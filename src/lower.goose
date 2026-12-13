@@ -41,8 +41,8 @@ fn check_function(ir: IR, f: Node) {
 fn bend_type(ty: i64, memory: bool) -> const u8[:] {
     if ty == BOOL { return "Bool"; }
     if ty == BYTES && memory { return "List<&2, Nat>"; }
-    if ty == U8 || ty == U64 || ty == I64 || ty == BYTES { return "Nat"; }
-    fail("unsupported type, expected bool, u8, u64, i64 or const u8[:]");
+    if ty == I8 || ty == U8 || ty == U64 || ty == I64 || ty == BYTES { return "Nat"; }
+    fail("unsupported type, expected bool, i8, u8, u64, i64 or const u8[:]");
     return "";
 }
 
@@ -74,7 +74,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     if n.coerced >= 0 { reject(ir, n, "implicit conversion"); }
     if n.kind == N_NAME {
         for b, i in c.bindings {
-            if b.symbol == n.symbol && b.ty == n.ty {
+            if b.symbol >= 0 && b.symbol == n.symbol && b.ty == n.ty {
                 out.append(str("v", i));
                 return;
             }
@@ -90,6 +90,8 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&) {
         out.append("S.binary("); out.append(binary_op(ir, n)); out.append(", S.Exact{}, ");
         expr(c, n.left, work, out); out.append(", ");
         expr(c, n.right, work, out); out.push(')');
+    } else if n.kind == N_CAST && n.ty == I8 && ir.nodes[n.left].ty == U8 && (n.flags & F_WRAPPING_CAST) != 0 {
+        out.append("S.wrap_i8("); expr(c, n.left, work, out); out.push(')');
     } else if n.kind == N_CAST && n.ty == U64 && ir.nodes[n.left].ty == I64 {
         // i64 parameters are already represented by their u64 bit patterns.
         // A checked conversion is only total on a slice length.
@@ -115,8 +117,8 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&) {
                 ir.nodes[n.left].symbol != n.symbol { reject(ir, n, "expected a direct call"); }
             let f = ir.nodes[s.declaration];
             check_function(ir, f);
-            if ir.nodes[f.left].ty != n.ty || ir.nodes[f.left].next >= 0 {
-                reject(ir, n, "expected one call result without conversion");
+            if ir.nodes[f.left].next < 0 && ir.nodes[f.left].ty != n.ty {
+                reject(ir, n, "call result conversion");
             }
             var seen = false;
             for k in work.pending { if k == s.declaration { seen = true; } }
@@ -189,13 +191,32 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     id = ir.nodes[f.right].first;
     while id >= 0 && ir.nodes[id].kind == N_VARIABLE {
         let n = ir.nodes[id];
-        if (n.flags & F_VAR) != 0 || n.symbol < 0 || n.right < 0 || n.ty != ir.nodes[n.right].ty {
+        if (n.flags & F_VAR) != 0 || n.symbol < 0 || n.right < 0 ||
+            ((n.flags & F_MULTI) == 0 && n.ty != ir.nodes[n.right].ty) {
             reject(ir, n, "expected immutable let without conversion");
         }
         out.append(str("  +v", bindings.len, " : S.Value = "));
         expr(Context { ir, bindings, f }, n.right, work, out);
         out.push(10);
-        bindings.push(Binding { n.symbol, n.ty });
+        if (n.flags & F_MULTI) != 0 {
+            if n.first < 0 || ir.nodes[n.first].next < 0 || ir.nodes[n.right].kind != N_CALL {
+                reject(ir, n, "expected a pair from a direct call");
+            }
+            let a = ir.nodes[n.first];
+            let b = ir.nodes[a.next];
+            if a.kind != N_BINDING || b.kind != N_BINDING || b.next >= 0 || a.symbol != n.symbol ||
+                b.symbol < 0 || (a.flags & F_VAR) != 0 || (b.flags & F_VAR) != 0 {
+                reject(ir, n, "expected two immutable bindings");
+            }
+            let pair = bindings.len;
+            bindings.push(Binding { -1, ir.nodes[n.right].ty });
+            out.append(str("  +v", bindings.len, " : S.Value = S.first(v", pair, ")\n"));
+            bindings.push(Binding { a.symbol, a.ty });
+            out.append(str("  +v", bindings.len, " : S.Value = S.second(v", pair, ")\n"));
+            bindings.push(Binding { b.symbol, b.ty });
+        } else {
+            bindings.push(Binding { n.symbol, n.ty });
+        }
         id = n.next;
     }
     let c = Context { ir, bindings, f };
@@ -257,7 +278,7 @@ fn lower(ir: IR, selected: const u8[:], out: u8[>..]&) {
         let ty = ir.nodes[id].ty;
         if i > 0 { out.append(", "); args.append(", "); }
         out.append(str("+p", i, ": ", bend_type(ty, memory)));
-        let convert = if ty == BOOL { "bit" } else if ty == BYTES {
+        let convert = if ty == BOOL { "bit" } else if ty == I8 { "i8" } else if ty == BYTES {
             if memory { "view" } else { "extent" }
         } else { "word" };
         args.append(str("S.", convert, "(p", i, ")"));

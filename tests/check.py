@@ -347,6 +347,18 @@ def changed_call(work, folder):
     print("Changes to a helper's instruction bytes and the call binding were rejected")
 
 
+def signed_reader():
+    for level in ("-O0", "-O2"):
+        folder = verify(LIBRARY, "read_i8", ROOT / "examples/read_i8", "--params", "const u8[:],i64",
+                        "--wasm", level)
+        meta = json.loads((folder / "receipt.json").read_text())["wasm"]
+        expected = ["range_ok", "read_u8"] if level == "-O0" else ["range_ok"]
+        if [f["name"] for f in meta["callees"]] != expected:
+            raise AssertionError(f"unexpected call graph in {level} reader")
+        run("node", ROOT / "tests/wasm.mjs", folder)
+    print("All 256 signed byte patterns passed before and after inlining")
+
+
 with tempfile.TemporaryDirectory() as directory:
     work = Path(directory)
     select = work / "select"
@@ -361,6 +373,7 @@ with tempfile.TemporaryDirectory() as directory:
     compare(work, folder, reader)
     changed_wasm(work, folder)
     changed_call(work, reader)
+    signed_reader()
     classifiers = [(LIBRARY.with_name("std.goose"), "is_space", "space")]
     if SELFHOST.is_dir():
         classifiers += [(SELFHOST / "lexer.goose", "lex_digit", "lexer"),

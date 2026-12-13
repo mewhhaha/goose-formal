@@ -12,6 +12,7 @@ import json
 # Type IDs in goosew selfhost/model.goose, checked against the type table.
 TYPES = {
     1: ("bool", "Bool", 2, 1, 0),
+    2: ("i8", "Nat", 3, 8, 0),
     5: ("i64", "Nat", 3, 64, 0),
     6: ("u8", "Nat", 3, 8, 1),
     9: ("u64", "Nat", 3, 64, 1),
@@ -86,7 +87,7 @@ class Capture:
         args = ", ".join(names)
         env = "G.EmptyEnv{}"
         for i, ty in enumerate(self.parameters):
-            tag = {1: "bit", 12: "view" if self.memory else "extent"}.get(ty, "word")
+            tag = {1: "bit", 2: "i8", 12: "view" if self.memory else "extent"}.get(ty, "word")
             env = f"G.Bind{{{i}n, S.{tag}(p{i}), {env}}}"
 
         imports = """import Base
@@ -215,7 +216,9 @@ class Projection:
         prefixes = []
         for n in statements[:-1]:
             self.record(n)
-            if n["kind"] == 10:
+            if n["kind"] == 10 and n["flags"] & (1 << 23):
+                prefixes.extend(self.unpack(fn, n, scope))
+            elif n["kind"] == 10:
                 value = self.term(n["right"], scope)
                 require(row(self.nodes, n["right"])["type_id"] == n["type_id"], "implicit let cast")
                 slot = self.bind(fn, n, 10, scope)
@@ -238,6 +241,29 @@ class Projection:
         self.active.remove(key)
         return entry
 
+    def unpack(self, fn, decl, scope):
+        source = row(self.nodes, decl["right"])
+        self.record(source)
+        pair = row(self.types, source["type_id"])
+        parts = list(chain(self.nodes, decl["first"]))
+        require(source["kind"] == 20 and source["coerced_type"] == -1 and source["captures"] == -1
+                and pair["kind"] == 13 and pair["count"] == 2 and len(parts) == 2
+                and not decl["flags"] & 1 and parts[0]["symbol"] == decl["symbol"],
+                "expected an immutable two-result call")
+        types = [p["type_id"] for p in parts]
+        require(types == [n["type_id"] for n in chain(self.nodes, pair["first"])],
+                "tuple type mismatch")
+        value = self.call(source, scope, types)
+        # A synthetic slot retains the call result, so projections never
+        # duplicate the evaluation of either argument or callee.
+        temp = len(self.bindings)
+        self.bindings[-1-decl["id"]] = {"slot": temp, "name": None, "owner": fn["id"],
+                                       "type": "pair", "node": decl["id"]}
+        a, b = [self.bind(fn, n, 48, scope) for n in parts]
+        return [f"G.Let{{{temp}n, {value},",
+                f"G.Let{{{a}n, G.First{{G.Name{{{temp}n}}}},",
+                f"G.Let{{{b}n, G.Second{{G.Name{{{temp}n}}}},"]
+
     def returned(self, fn, ret, results, scope):
         self.record(ret)
         require(ret["kind"] == 33 and ret["symbol"] == fn["symbol"] and ret["next"] == -1,
@@ -248,7 +274,7 @@ class Projection:
         result = parts[0] if len(parts) == 1 else f"G.Pair{{{parts[0]}, {parts[1]}}}"
         return "G.Return{" + result + "}"
 
-    def call(self, n, scope):
+    def call(self, n, scope, results=None):
         symbol = row(self.symbols, n["symbol"])
         args = list(chain(self.nodes, n["first"]))
         if symbol["flags"] & 64:
@@ -264,7 +290,7 @@ class Projection:
         values = [self.term(a["id"], scope) for a in args]
         target = self.function(fn)
         require([a["type_id"] for a in args] == target["params"]
-                and [n["type_id"]] == target["results"], "call signature mismatch")
+                and (results or [n["type_id"]]) == target["results"], "call signature mismatch")
         frame = f"body{target['index']}()"
         for slot, value in reversed(list(zip(target["slots"], values))):
             frame = f"G.Let{{{slot}n, {value}, {frame}}}"
@@ -302,6 +328,9 @@ class Projection:
             return f"G.If{{{term(n['left'])}, {term(n['right'])}, {term(n['third'])}}}"
         if k == 11 and row(nodes, n["first"])["next"] == -1:
             return "G.Block{" + term(n["first"]) + "}"
+        if k == 45 and ty == 2 and n["flags"] & 512:
+            require(row(nodes, n["left"])["type_id"] == 6, "expected u8 as! i8")
+            return "G.WrapI8{" + term(n["left"]) + "}"
         if k == 45 and ty == 9:
             source = row(nodes, n["left"])
             wrapping = n["flags"] & 512

@@ -1,6 +1,7 @@
 import Base
 import ./Semantics.bend as S
 import ./Signed.bend as Z
+import ./Refine.bend as R
 import ./Wasm.bend as W
 
 def append(xs: List<&2, Nat>, ys: List<&2, Nat>) -> List<&2, Nat>:
@@ -90,15 +91,8 @@ def no_address_wrap(base, i, size, limit, valid, fits):
     case 1n+b 1n+l:
       no_address_wrap(b, i, size, l, valid, fits)
 
-def Defined(v: S.Value) -> Type:
-  match v:
-    case S.Fault{}:
-      Empty
-    case S.Good{a}:
-      Unit
-
 def failure(v: S.Atom, eq: {S.Fault{} == S.Good{v} : S.Value}) -> Empty:
-  %Equal.sym(S.Value, S.Fault{}, S.Good{v}, eq) : Defined(_)
+  %Equal.sym(S.Value, S.Fault{}, S.Good{v}, eq) : R.Defined(_)
   Unit{}
 
 law load_in_bounds:

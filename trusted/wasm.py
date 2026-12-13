@@ -95,7 +95,7 @@ def locate(ir, function, source, stats, module):
     expect(rank < len(indices) and indices[rank] < len(signatures), "missing signature")
     signature = signatures[indices[rank]]
     def abi(types):
-        return bytes(0x7f if t in (1, 6) else 0x7e for t in types)
+        return bytes(0x7f if t in (1, 2, 6) else 0x7e for t in types)
 
     expect(signature == (abi(function["params"]), abi(function["results"])),
            "Wasm signature differs from Goose ABI")
@@ -126,7 +126,7 @@ def locate(ir, function, source, stats, module):
 
 
 PLAIN = {
-    0x6a: "Add32", 0xa7: "Wrap64",
+    0x6a: "Add32", 0xa7: "Wrap64", 0xc0: "Extend8",
     0x46: "Eq32", 0x47: "Ne32", 0x49: "Lt32", 0x4b: "Gt32", 0x4d: "Le32", 0x4f: "Ge32",
     0x45: "Eqz32", 0x51: "Eq64", 0x52: "Ne64", 0x54: "Lt64", 0x56: "Gt64",
     0x58: "Le64", 0x5a: "Ge64", 0x71: "And32", 0x7d: "Sub64", 0x88: "Shr64",
@@ -238,7 +238,7 @@ class Target:
                 else:
                     slot = f"W.Packed{{ptr{i}, p{i}, Nil{{}}}}"
             else:
-                slot = {1: "W.Flag", 6: "W.Small"}.get(t, "W.Long") + f"{{p{i}}}"
+                slot = {1: "W.Flag", 2: "W.Signed8", 6: "W.Small"}.get(t, "W.Long") + f"{{p{i}}}"
             locals_ = f"W.SetAt{{{i}n, {slot}, {locals_}}}"
         binder = "".join(f"  for {param.lstrip('+')}\n" for param in params)
         vals = ", ".join(names)
@@ -321,7 +321,7 @@ def compiled({", ".join(names + ["m", "answer", "ok"])}):
 
 
 def decode(ir, captured, source, stats, module):
-    expect(captured.results in ([1], [6, 1]), "unsupported result signature")
+    expect(captured.results in ([1], [6, 1], [2, 1]), "unsupported result signature")
     functions = captured.evidence["functions"]
     reached = {e["id"] for e in stats["function_names"]}
     located = {}

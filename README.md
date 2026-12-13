@@ -29,7 +29,8 @@ cover both representations of the input.
 
 ## Prove a byte reader
 
-Run `make read` to check the unmodified offset overload of `binary.read_u8`.
+Run `make read` to check the unmodified offset overloads of
+`binary.read_u8` and `binary.read_i8`. To select just one, run
 
 ```sh
 ./gooxedo verify ../goose-to-wasm/build/bin/stdlib/binary.goose read_u8 \
@@ -50,6 +51,11 @@ early return, the two result values and a read from an immutable buffer.
 On Wasm, it also checks the instructions of both functions, the call
 binding and the result of the byte load. [Memory.bend](src/Memory.bend)
 proves that this load agrees with absolute indexing in linear memory.
+
+The [signed reader](examples/read_i8) calls the unsigned reader, unpacks
+both results and reinterprets the byte as an i8. Its contract preserves the
+eight bits with a signed tag. The Wasm proof tracks `i32.extend8_s` and
+the runtime test checks every signed result from −128 through 127.
 
 ## Verify parts of the compiler
 
@@ -146,16 +152,16 @@ proof files and a stable checkout. Receipts are unsigned audit records.
 ## Scope
 
 The input is a top-level function with one or two results. Use `--params`
-for overloaded names. Supported types are `bool`, `u8`, `u64`, `i64` as an
-unsigned bit pattern and `const u8[:]`. Slice arguments use a Nat length
+for overloaded names. Supported types are `bool`, `u8`, `u64`, `i8` and
+`i64` as bit patterns, and `const u8[:]`. Slice arguments use a Nat length
 when only the length is observed. When the call graph reads bytes or
 returns a view, the model takes a `List<&2, Nat>` of bytes.
 
 The source fragment supports immutable lets, unsigned comparisons,
-u64 subtraction, conversion with `as! u64`, slice length and indexing,
-boolean logic, conditional expressions, direct acyclic single-result
-calls and guards that return early. Unsupported operations stop extraction.
-The Wasm proof accepts boolean results and `(u8, bool)` pairs in the
+u64 subtraction, conversion with `as! u64` and `as! i8`, slice length and
+indexing, boolean logic, conditional expressions, direct acyclic calls,
+pair destructuring and guards that return early. Unsupported operations
+stop extraction. Wasm results can be boolean, `(u8, bool)` or `(i8, bool)` in the
 [supported instruction subset](docs/wasm.md).
 
 ## What is proved

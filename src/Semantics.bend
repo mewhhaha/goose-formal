@@ -5,6 +5,7 @@ import Base
 type Atom is Data:
   Bit{value: Bool}
   Word{value: Nat}
+  Int{width: Nat, bits: Nat}
   View{offset: Nat, size: Nat, buffer: List<&2, Nat>}
   Pair{first: Atom, second: Atom}
 
@@ -49,6 +50,32 @@ def length(value: Value) -> Value:
 
 def pair(first: Atom, second: Atom) -> Value:
   Good{Pair{first, second}}
+
+def first(v: Value) -> Value:
+  match v:
+    case Good{Pair{a, b}}:
+      Good{a}
+    case _:
+      Fault{}
+
+def second(v: Value) -> Value:
+  match v:
+    case Good{Pair{a, b}}:
+      Good{b}
+    case _:
+      Fault{}
+
+# Same-width as! preserves all eight bits. Retain the signed type so
+# a Wasm result must pass through the signed extension instruction.
+def i8(n: Nat) -> Value:
+  Good{Int{8n, n}}
+
+def wrap_i8(v: Value) -> Value:
+  match v:
+    case Good{Word{n}}:
+      i8(n)
+    case _:
+      Fault{}
 
 def fetch(data: List<&2, Nat>, i: Nat) -> Value:
   match data i:

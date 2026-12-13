@@ -19,6 +19,7 @@ type Instr is Data:
   Wrap64{}
   Add32{}
   Load8{}
+  Extend8{}
   Abort{index: Nat}
   And32{}
   Eqz32{}
@@ -51,6 +52,7 @@ type Code is Data:
 type Slot is Data:
   Flag{bit: Bool}
   Small{byte: Nat}
+  Signed8{bits: Nat}
   Long{word: Nat}
   Packed{address: Nat, length: Nat, data: List<&2, Nat>}
   Pointer{address: Nat, data: List<&2, Nat>}
@@ -187,6 +189,12 @@ def step(i: Instr, stack: Stack, +ls: Locals, +sp: Slot, m: Nat) -> Flow:
       Run{ls, Push{Address{ptr, i, data}, s}, sp}
     case Load8{} Push{Address{ptr, +i, +data}, s}:
       Fork{Nat.is_lt(i, S.count(data)), Run{ls, Push{Small{byte(data, i)}, s}, sp}, Trap{}}
+    case Extend8{} Push{Small{x}, s}:
+      Run{ls, Push{Signed8{x}, s}, sp}
+    case Extend8{} Push{Flag{False{}}, s}:
+      Run{ls, Push{Signed8{0n}, s}, sp}
+    case Extend8{} Push{Flag{True{}}, s}:
+      Run{ls, Push{Signed8{1n}, s}, sp}
     case Abort{target} _:
       Trap{}
     case op Push{Small{b}, Push{Small{a}, s}}:
@@ -259,6 +267,8 @@ def observe(f: Flow) -> S.Value:
       S.word(x)
     case Run{ls, Push{Flag{b}, EmptyStack{}}, Saved{}}:
       S.bit(b)
+    case Run{ls, Push{Flag{b}, Push{Signed8{x}, EmptyStack{}}}, Saved{}}:
+      S.Good{S.Pair{S.Int{8n, x}, S.Bit{b}}}
     case Run{ls, Push{Flag{b}, Push{Small{x}, EmptyStack{}}}, Saved{}}:
       S.Good{S.Pair{S.Word{x}, S.Bit{b}}}
     case Run{ls, Push{Flag{b}, Push{Flag{False{}}, EmptyStack{}}}, Saved{}}:

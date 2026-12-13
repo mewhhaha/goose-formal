@@ -57,6 +57,13 @@ frame. Returning restores the caller's locals and passes back the result
 stack. A call to an error handler followed by `unreachable` is modeled
 as a fault. A successful result therefore excludes that path.
 
+The same target checks `read_i8`. At `-O0` the module calls `read_u8`,
+which in turn calls `range_ok`. At `-O2` the first call is inlined.
+The source capture is independent of this decision. The Wasm proof
+compares the two implementations with their respective compiled code,
+requiring the signed result to come from `i32.extend8_s`. The interpreter
+represents that signed value by the low byte and an explicit signed tag.
+
 The [memory proofs](../src/Memory.bend) cover a packed slice and an i64
 index. The interpreter retains the slice and the full index when it sees
 the two `i32.wrap_i64` instructions, `i32.add` and `i32.load8_u`. It

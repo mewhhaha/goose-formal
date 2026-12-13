@@ -10,6 +10,9 @@ type Expr is Data:
   Length{slice: Expr}
   Index{slice: Expr, at: Expr}
   Pair{first: Expr, second: Expr}
+  First{pair: Expr}
+  Second{pair: Expr}
+  WrapI8{operand: Expr}
   Call{function: Nat, frame: Expr}
   CastU64{operand: Expr}
   WrapU64{operand: Expr}
@@ -47,6 +50,12 @@ def eval(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.apply(~S.index, eval(x, env, policy), eval(y, env, policy))
     case Pair{x, y}:
       S.apply(~S.pair, eval(x, env, policy), eval(y, env, policy))
+    case First{p}:
+      S.first(eval(p, env, policy))
+    case Second{p}:
+      S.second(eval(p, env, policy))
+    case WrapI8{x}:
+      S.wrap_i8(eval(x, env, policy))
     case Call{id, frame}:
       # Each direct call has a fresh frame of parameter lets followed
       # by the callee body. The caller environment is immutable.

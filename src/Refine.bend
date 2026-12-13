@@ -56,6 +56,8 @@ def choose(
       f
     case S.Good{S.Word{w}}:
       Unit{}
+    case S.Good{S.Int{width, bits}}:
+      Unit{}
     case S.Good{S.View{i, j, d}}:
       Unit{}
     case S.Good{S.Pair{x, y}}:
@@ -131,6 +133,8 @@ def right(
       Unit{}
     case S.Good{S.Bit{t}}:
       Unit{}
+    case S.Good{S.Int{width, bits}}:
+      Unit{}
     case S.Good{S.View{i, j, d}}:
       Unit{}
     case S.Good{S.Pair{x, y}}:
@@ -152,6 +156,8 @@ def binary(
     case S.Good{S.Word{n}}:
       %p : Refines(S.right(op, S.Exact{}, n, x), S.binary(op, S.Modulo{m}, _, y))
       right(op, m, n, x, y, q)
+    case S.Good{S.Int{width, bits}}:
+      Unit{}
     case S.Good{S.View{i, j, d}}:
       Unit{}
     case S.Good{S.Pair{u, v}}:
@@ -187,6 +193,12 @@ def simulation(e, env, m):
       {==}
     case G.Integer{n}:
       {==}
+    case G.First{x}:
+      unary(~S.first, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}), simulation(x, env, m), {==})
+    case G.Second{x}:
+      unary(~S.second, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}), simulation(x, env, m), {==})
+    case G.WrapI8{x}:
+      unary(~S.wrap_i8, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}), simulation(x, env, m), {==})
     case G.Length{x}:
       unary(~S.length, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}), simulation(x, env, m), {==})
     case G.Call{id, frame}:

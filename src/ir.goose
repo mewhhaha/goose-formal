@@ -18,8 +18,10 @@ let N_INDEX = 22;
 let N_IF = 27;
 let N_RETURN = 33;
 let N_CAST = 45;
+let N_BINDING = 48;
 
 let BOOL = 1;
+let I8 = 2;
 let I64 = 5;
 let U8 = 6;
 let U64 = 9;
@@ -28,6 +30,7 @@ let F_VAR = 1;
 let F_GENERIC = 128;
 let F_CHECKED = 256;
 let F_WRAPPING_CAST = 512;
+let F_MULTI = 8388608;
 let S_BUILTIN = 64;
 
 struct Node {
