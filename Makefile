@@ -12,3 +12,7 @@ build/extract: src/main.goose src/ir.goose src/lower.goose Makefile
 .PHONY: range
 range:
 	GOOSEW="$(GOOSEW)" ./gooxedo verify "$(BINARY)" range_ok examples/range
+
+.PHONY: test
+test:
+	GOOSEW="$(GOOSEW)" python3 tests/check.py "$(GOOSEW)"

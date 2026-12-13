@@ -1,0 +1,137 @@
+"""Cross-check the real stdlib predicate, both backends and the proof boundary."""
+
+import hashlib
+import itertools
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+GOOSEW = Path(shutil.which(sys.argv[1])).resolve()
+LIBRARY = GOOSEW.parent / "stdlib/binary.goose"
+CLI = ROOT / "gooxedo"
+
+
+def run(*args, **kwargs):
+    return subprocess.check_output(args, **kwargs)
+
+
+def verify(source, name, proofs, *, failure=None):
+    cmd = [CLI, "verify", source, name, proofs]
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    output = result.stdout + result.stderr
+    if failure:
+        if result.returncode == 0 or failure not in output:
+            raise AssertionError(f"expected rejection containing {failure!r}\n{output}")
+        for line in result.stderr.splitlines():
+            if line.startswith("Proof directory "):
+                folder = Path(line.removeprefix("Proof directory "))
+                if (folder / "receipt.json").exists():
+                    raise AssertionError("failed check produced a receipt")
+        return
+    if result.returncode:
+        raise AssertionError(output)
+    receipt = Path(result.stdout.splitlines()[-1])
+    record = json.loads(receipt.read_text())
+    if record["sources_sha256"][str(source.resolve())] != hashlib.sha256(source.read_bytes()).hexdigest():
+        raise AssertionError("receipt is for a different source")
+    for artifact, digest in record["artifacts_sha256"].items():
+        if hashlib.sha256((receipt.parent / artifact).read_bytes()).hexdigest() != digest:
+            raise AssertionError(f"receipt mismatch for {artifact}")
+    return receipt.parent
+
+
+def compare(work, folder):
+    # The independent oracle uses signed inputs and arbitrary-precision sums.
+    values = [-(2**63), -1, *range(18), 2**31, 2**47 - 1, 2**53 + 1, 2**63 - 1]
+    cases = list(itertools.product(range(17), values, values))
+    expected = bytes(49 if a >= 0 and b >= 0 and a + b <= n else 48 for n, a, b in cases)
+    literals = ", ".join(str(i) if i != -(2**63) else "-9223372036854775807 - 1" for i in values)
+    source = work / "driver.goose"
+    source.write_text(f"""import binary;
+import os;
+
+fn main() {{
+    var data: u8[16] = [0; 16];
+    let cases: i64[{len(values)}] = [{literals}];
+    var results: u8[>..] = [];
+    for n in 17 {{
+        for offset in cases {{
+            for size in cases {{
+                results.push(if binary::range_ok(data[..n], offset, size) {{ '1' }} else {{ '0' }});
+            }}
+        }}
+    }}
+    write_stdout(results);
+}}
+""")
+    run(GOOSEW, source, "--target", "c", "-O2", "-o", work / "driver.c")
+    run("clang", "-std=gnu11", work / "driver.c", "-o", work / "native", "-lm", "-ldl", "-pthread")
+    native = run(work / "native")
+    wasm = run(GOOSEW, source, "-O2", "-o", work / "driver.wasm", "--runner", "node", "--run")
+    for backend, actual in [("native", native), ("Wasm", wasm)]:
+        if len(actual) != len(expected):
+            raise AssertionError(f"{backend} returned {len(actual)} answers for {len(cases)} cases")
+        for case, got, want in zip(cases, actual, expected):
+            if got != want:
+                raise AssertionError(f"{backend} disagrees with the specification on {case}")
+
+    # Bend's JS interface accepts Nats as host Numbers. Keep all these
+    # arguments below 2^48. The universal kernel proof has no such limit.
+    run("bend", folder / "Model.bend", "-o", work / "model.mjs")
+    js = """import model from './model.mjs';
+import { readFileSync } from 'node:fs';
+for (const row of JSON.parse(readFileSync(0, 'utf8'))) {
+  const x = model.run(...row);
+  if (x.$ !== 'Some') throw Error('undefined result on ' + row);
+  process.stdout.write(x.value ? '1' : '0');
+}"""
+    indices = [i for i, (_, a, b) in enumerate(cases) if 0 <= a < 2**48 and 0 <= b < 2**48]
+    data = json.dumps([cases[i] for i in indices]).encode()
+    model = run("node", "--input-type=module", "-e", js, cwd=work, input=data)
+    if model != bytes(native[i] for i in indices):
+        raise AssertionError("compiled Bend model disagrees with native Goose")
+    print(f"{len(cases)} cases per Goose backend, {len(indices)} direct Bend comparisons passed")
+
+
+def rejection_checks(work):
+    source = LIBRARY.read_text()
+    path = work / "mutant.goose"
+    for before, after, reason in [
+        ("(size as! u64) <=", "(size as! u64) <", "SOME PROOFS FAIL"),
+        ("start <= data.len as u64 && ", "", "SOME PROOFS FAIL"),
+        ("at as! u64", "at as u64", "checked signed cast"),
+        ("let start =", "var start =", "immutable let"),
+    ]:
+        if before not in source:
+            raise AssertionError("range fixture has changed")
+        path.write_text(source.replace(before, after, 1))
+        verify(path, "range_ok", ROOT / "examples/range", failure=reason)
+
+    # A true theorem about something else cannot certify this function.
+    (work / "LAWS.bend").write_text("""import Base
+import ./Model.bend as Model
+
+law unrelated:
+  {True{} == True{} : Bool}
+""")
+    (work / "PROOF.bend").write_text("""import Base
+import ./LAWS.bend as Laws
+
+def Laws.unrelated(): {==}
+""")
+    verify(LIBRARY, "range_ok", work, failure="must refer directly to Model.run")
+    print("Source mutations, unsupported operations and unrelated law rejected")
+
+
+with tempfile.TemporaryDirectory() as directory:
+    work = Path(directory)
+    select = ROOT / "examples/select"
+    verify(select / "select.goose", "select", select)
+    folder = verify(LIBRARY, "range_ok", ROOT / "examples/range")
+    compare(work, folder)
+    rejection_checks(work)

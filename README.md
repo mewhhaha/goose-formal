@@ -62,3 +62,17 @@ skip an invalid operand. Eager lets always propagate failure.
 This proof trusts the compiler frontend, extraction, modeling of Goose
 values and operations, and Bend's translation to BendTT. It covers the
 selected predicate, not callers, the compiler or generated machine code.
+
+## Check the translation
+
+Run `make test` with Node.js available. This verifies both examples,
+checks receipt hashes and requires rejection of a changed comparison, a
+missing subtraction guard, unsupported operations and an unrelated theorem.
+
+The differential check runs the installed library on native C and direct
+Wasm for 9,792 inputs per backend. The independent specification uses
+signed offsets and sizes and an unbounded sum. The cases include empty
+slices, exact fits and both i64 extremes. It also compares 6,800 of those
+results directly to the Bend model through the JavaScript backend. That
+subset uses nonnegative inputs below 2^48 so every unsigned magnitude fits
+the host interface. The inductive proof covers all natural numbers.
