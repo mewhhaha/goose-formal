@@ -60,3 +60,16 @@ def defined(+model: S.Value, +ok: Bool, +answer: Nat, +guard: S.Value,
   %Equal.sym(S.Value,guard,S.bit(True{}),premise) :
     {S.within(Q.flag(_),S.word(answer)) == S.word(answer) : S.Value}
   {==}
+
+def predicate(+model: Maybe<&2,Bool>, +ok: Bool, +answer: Bool, +guard: S.Value,
+              complete: {model == Q.needed(ok,answer) : Maybe<&2,Bool>},
+              domain: {guard == S.bit(ok) : S.Value},
+              premise: {guard == S.bit(True{}) : S.Value}) ->
+  {model == Some{answer} : Maybe<&2,Bool>}:
+  %Equal.sym(Maybe<&2,Bool>,model,Q.needed(ok,answer),complete) :
+    {_ == Some{answer} : Maybe<&2,Bool>}
+  %domain :
+    {Q.needed(Q.flag(_),answer) == Some{answer} : Maybe<&2,Bool>}
+  %Equal.sym(S.Value,guard,S.bit(True{}),premise) :
+    {Q.needed(Q.flag(_),answer) == Some{answer} : Maybe<&2,Bool>}
+  {==}

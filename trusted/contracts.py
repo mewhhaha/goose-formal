@@ -53,6 +53,8 @@ def condition(expr, args):
         if kind == "i32":
             key = ("G.Widen32", key)
         cell = ("G.Column", field, ("G.Pair", key, ("G.Integer", ordinal)))
+        if domain == "bit":
+            return "bit", ("G.Binary", ("S.Ne",), cell, ("G.Integer", 0))
         if domain == "i16":
             return "i16", ("G.WrapI16", cell)
         return domain, cell
@@ -68,8 +70,8 @@ def condition(expr, args):
     if op in ("signed<", "signed<=", "signed>", "signed>=") and kinds in (["i64"] * 2, ["i32"] * 2):
         suffix = "32" if kinds[0] == "i32" else ""
         return "bit", ("G.Binary", ("S.Signed" + BINARY[op[6:]] + suffix,), *terms)
-    if op == "negative" and kinds in (["i32"], ["i64"]):
-        name = "S.SignedLt32" if kinds[0] == "i32" else "S.SignedLt"
+    if op in ("negative", "positive") and kinds in (["i32"], ["i64"]):
+        name = ("S.SignedLt" if op == "negative" else "S.SignedGt") + ("32" if kinds[0] == "i32" else "")
         return "bit", ("G.Binary", (name,), *terms, ("G.Integer", 0))
     kinds = ["word" if k in ("i32", "i64") else k for k in kinds]
     if op in BINARY:

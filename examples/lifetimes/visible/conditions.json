@@ -1,0 +1,9 @@
+[
+  {"function": "life_visible", "requires":
+    ["||", ["==", ["field", "l", "island"], 0],
+      ["&&", ["<", "cell", ["len", ["field", "l", "cell_keys"]]],
+        ["||", ["cell", ["field", "l", "cell_keys"], "cell", "global"],
+          ["&&", ["<", "cell", ["len", ["field", "l", "cells"]]],
+            ["<", ["widen", ["cell", ["field", "l", "cells"], "cell", "frame"]],
+              ["len", ["field", "l", "frames"]]]]]]]}
+]

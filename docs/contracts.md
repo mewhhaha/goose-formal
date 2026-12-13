@@ -99,6 +99,10 @@ A cell expression names a column by its Goose field name. Only columns
 already observed by the program are available. An out-of-range lookup
 in an evaluated condition faults, so the input fails the precondition.
 Short-circuit operators let the condition avoid that lookup altogether.
+A Boolean column can guard a later lookup. For example, the
+[visibility contract](../examples/lifetimes/visible/conditions.json)
+requires a frame only when the current island is nonzero and the key
+identifies a local cell.
 The [function result example](../examples/tables/result/conditions.json)
 also shows how to follow a signed 32-bit link through three tables.
 The kernel audit reconstructs the table and column ordinals and checks
@@ -121,7 +125,7 @@ a parameter or a JSON array with the operation first.
 | `["widen", x]` | Sign-extend an i16 to i32 or an i32 to i64 |
 | `["+", a, b]` | Addition of natural magnitudes without truncation |
 | `["<=", a, b]` and `<`, `>`, `>=`, `==`, `!=` | Comparisons of natural magnitudes |
-| `["negative", x]` | Sign test on an i32 or i64 parameter or field |
+| `["negative", x]`, `["positive", x]` | Strict signed comparison of an i32 or i64 with zero |
 | `["signed<", x, y]` and `signed<=`, `signed>`, `signed>=` | Signed comparisons of two i32 or two i64 expressions |
 | `["field", "p", "name"]` | Observed scalar or table member of a record parameter |
 | `["cell", table, index, "column"]` | Read an observed column of a table field at an i32 or i64 index. An i32 index is sign-extended. |

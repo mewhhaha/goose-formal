@@ -1,0 +1,8 @@
+[
+  {"function": "life_cyclic", "requires":
+    ["||", ["!", ["positive", "frame"]],
+      ["&&", ["<", "frame", ["len", ["field", "l", "frames"]]],
+        ["||", ["cell", ["field", "l", "frames"], "frame", "recursive_call"],
+          ["<", ["cell", ["field", "l", "frames"], "frame", "function_node"],
+            ["len", ["field", "p", "nodes"]]]]]]}
+]

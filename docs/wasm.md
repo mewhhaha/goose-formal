@@ -147,6 +147,14 @@ bits through `i32.load16_s` and the redundant `i32.extend16_s`, then
 sign-extends them for the comparison and the returned i64. The runtime
 check covers every signed 16-bit depth, including unaligned rows.
 
+[Cycle detection](../examples/lifetimes/cyclic) reads a Boolean byte
+at offset 253 of a 704-byte frame. When false it reads the function
+index in the same frame and checks bit 4 of the function node flags.
+Optimized Wasm can reuse the first bounds check. The proof covers both
+forms. [Cell visibility](../examples/lifetimes/visible) uses a Boolean
+at offset 20 of a 21-byte key to decide whether to follow a signed
+32-bit frame link. Both require canonical Boolean bytes, 0 or 1.
+
 The [optimizer facts](../examples/tables/facts/laws) use an inline
 slice of 16-byte rows. An `i32.load` reads exactly four bytes at the
 start of each row. The [load proof](../src/Records.bend) decodes these

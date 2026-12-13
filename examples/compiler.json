@@ -20,6 +20,8 @@
   {"function": "opt_type_unsigned", "module": "optimizer.goose", "proofs": "tables/unsigned"},
   {"function": "cg_enum_image", "module": "codegen.goose", "proofs": "tables/queries"},
   {"function": "life_alt_depth", "module": "checker_lifetimes.goose", "proofs": "lifetimes/alt-depth", "contracts": "lifetimes/alt-depth/conditions.json"},
+  {"function": "life_cyclic", "module": "checker_lifetimes.goose", "proofs": "lifetimes/cyclic", "contracts": "lifetimes/cyclic/conditions.json"},
+  {"function": "life_visible", "module": "checker_lifetimes.goose", "proofs": "lifetimes/visible", "contracts": "lifetimes/visible/conditions.json"},
   {"function": "life_alt_type", "module": "checker_lifetimes.goose", "proofs": "lifetimes/alt-type", "contracts": "lifetimes/alt-type/conditions.json"},
   {"function": "life_is_ref", "module": "checker_lifetimes.goose", "proofs": "tables/refs", "contracts": "tables/refs/life_is_ref.json"},
   {"function": "life_plain_ref", "module": "checker_lifetimes.goose", "proofs": "tables/refs", "contracts": "tables/refs/life_plain_ref.json"},

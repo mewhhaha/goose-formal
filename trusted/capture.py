@@ -468,9 +468,9 @@ class Projection:
         decl = row(self.nodes, access["symbol"])
         ty = access["type_id"]
         self.check_type(ty)
-        require(decl["id"] in table["fields"] and ty in (3, 4, 5, 6, 8, 9) and decl["type_id"] == ty
+        require(decl["id"] in table["fields"] and ty in (1, 3, 4, 5, 6, 8, 9) and decl["type_id"] == ty
                 and self.record(decl)["text"] == self.record(access)["text"]
-                and self.types[ty]["size"] == TYPES[ty][3] // 8, "invalid table column")
+                and self.types[ty]["size"] == (1 if ty == 1 else TYPES[ty][3] // 8), "invalid table column")
         ordinal = table["fields"].index(decl["id"])
         info = {"ordinal": ordinal, "offset": decl["integer"], "type": ty,
                 "name": self.record(decl)["text"]}
@@ -481,6 +481,8 @@ class Projection:
         if row(self.nodes, index["right"])["type_id"] == 4:
             key = f"G.Widen32{{{key}}}"
         cell = f"G.Column{{{tab}, G.Pair{{{key}, G.Integer{{{ordinal}n}}}}}}"
+        if ty == 1:
+            return f"G.Binary{{S.Ne{{}}, {cell}, G.Integer{{0n}}}}"
         return f"G.WrapI16{{{cell}}}" if ty == 3 else cell
 
     def bind(self, fn, n, kind, scope, reference=None, mutable=False):

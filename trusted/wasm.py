@@ -244,7 +244,8 @@ class Target:
                 if table := field.get("table"):
                     columns = "W.Unknown{}"
                     for col in reversed(table["columns"]):
-                        width = {3: "Halfword", 4: "Dword", 5: "Word", 6: "Byte", 8: "Dword", 9: "Word"}[col["type"]]
+                        width = {1: "Boolean", 3: "Halfword", 4: "Dword", 5: "Word",
+                                 6: "Byte", 8: "Dword", 9: "Word"}[col["type"]]
                         columns = (f"W.Column{{{col['offset']}n, {col['ordinal']}n, "
                                    f"W.{width}{{}}, {columns}}}")
                     slot = f"W.Rows{{data{i}, {table['stride']}n, {columns}, p{i}}}"

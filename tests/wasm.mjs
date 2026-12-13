@@ -96,6 +96,12 @@ const instance = new WebAssembly.Instance(module, imports);
 const call = instance.exports[exported ? name : "x"];
 const ids = [-(1n << 63n), -1n, ...Array.from({length: 256}, (_, i) => BigInt(i)),
   (1n << 53n) + 1n, (1n << 63n) - 1n];
+function tableHeader(bytes, header, data, count) {
+  bytes.writeUInt32LE(data, header);
+  bytes.writeUInt32LE(count, header + 4);
+  bytes.writeUInt32LE(0, header + 20);
+}
+
 const classifiers = {
   check_integer: i => 2n <= i && i <= 9n,
   check_unsigned: i => 6n <= i && i <= 9n,
@@ -266,6 +272,75 @@ if (name === "select") {
     for (const bad of [ids[0], -1n, BigInt(n), 1n << 32n, ids.at(-1)]) assert.equal(call(c, bad), -1n);
     assert.deepEqual(bytes, before);
     assert.equal(instance.exports.a.value, 0);
+  }
+} else if (name === "life_cyclic") {
+  const bytes = Buffer.from(instance.exports.memory.buffer);
+  const p = 131, l = 863, header = 6533;
+  const nodes = bytes.length - 64 * 3, frames = nodes - 704 * 4;
+  bytes.writeUInt32LE(header, p + 16);
+  tableHeader(bytes, header, nodes, 0);
+  tableHeader(bytes, l + 256, frames, 0);
+  for (const id of [ids[0], -1n, 0n]) assert.equal(call(p, l, id), 0);
+  tableHeader(bytes, l + 256, frames, 4);
+  bytes.fill(0x5b, frames);
+  for (let i = 1; i < 4; i++) {
+    bytes.writeBigInt64LE(-1n, frames + 704 * i);
+    bytes[frames + 704 * i + 253] = 1;
+    assert.equal(call(p, l, BigInt(i)), 1); // no reachable node
+    bytes.writeBigInt64LE(BigInt(3 - i), frames + 704 * i);
+    bytes[frames + 704 * i + 253] = 0;
+  }
+  tableHeader(bytes, header, nodes, 3);
+  for (let k = 0n; k < 64n; k++) {
+    const flags = [1n << k, BigInt.asUintN(64, ~(1n << k)), 0n];
+    flags.forEach((v, i) => bytes.writeBigUInt64LE(v, nodes + i * 64 + 8));
+    for (let i = 1; i < 4; i++) assert.equal(call(p, l, BigInt(i)), Number((flags[3 - i] & 16n) !== 0n));
+  }
+  assert.equal(instance.exports.a.value, 0);
+  for (const bad of [4n, 1n << 32n, ids.at(-1)]) {
+    assert.throws(() => call(p, l, bad), /unreachable|unexpected import call/);
+  }
+  for (const bad of [-1n, 3n, 1n << 32n]) {
+    bytes.writeBigInt64LE(bad, frames + 704);
+    assert.throws(() => call(p, l, 1n), /unreachable|unexpected import call/);
+  }
+} else if (name === "life_visible") {
+  const bytes = Buffer.from(instance.exports.memory.buffer);
+  const l = 131, frames = bytes.length - 704 * 3, cells = frames - 59 * 3, keys = cells - 21 * 4;
+  bytes.fill(0x5b, keys);
+  tableHeader(bytes, l + 208, cells, 0);
+  tableHeader(bytes, l + 256, frames, 0);
+  tableHeader(bytes, l + 1320, keys, 0);
+  bytes.writeBigInt64LE(0n, l + 2720);
+  for (const id of ids) assert.equal(call(l, id), 1);
+  tableHeader(bytes, l + 1320, keys, 4);
+  bytes[keys + 21 * 3 + 20] = 1;
+  bytes.writeBigInt64LE(1n, l + 2720);
+  assert.equal(call(l, 3n), 1); // both downstream tables empty
+  tableHeader(bytes, l + 208, cells, 3);
+  tableHeader(bytes, l + 256, frames, 3);
+  const islands = [ids[0], -1n, (1n << 48n) + 1n];
+  islands.forEach((v, i) => {
+    bytes[keys + 21 * i + 20] = 0;
+    bytes.writeInt32LE(2 - i, cells + 59 * i + 4);
+    bytes.writeBigInt64LE(v, frames + 704 * i + 334);
+  });
+  for (const current of [...ids, ...islands]) {
+    bytes.writeBigInt64LE(current, l + 2720);
+    for (let i = 0; i < 3; i++) {
+      assert.equal(call(l, BigInt(i)), Number(current === 0n || current === islands[2 - i]));
+    }
+    assert.equal(call(l, 3n), 1);
+  }
+  assert.equal(instance.exports.a.value, 0);
+  for (const bad of [ids[0], -1n, 4n, 1n << 32n, ids.at(-1)]) {
+    assert.throws(() => call(l, bad), /unreachable|unexpected import call/);
+  }
+  bytes[keys + 21 * 3 + 20] = 0;
+  assert.throws(() => call(l, 3n), /unreachable|unexpected import call/);
+  for (const bad of [-2147483648, -1, 3, 2147483647]) {
+    bytes.writeInt32LE(bad, cells + 4);
+    assert.throws(() => call(l, 0n), /unreachable|unexpected import call/);
   }
 } else if (name === "life_alt_depth") {
   const memory = instance.exports.memory.buffer;

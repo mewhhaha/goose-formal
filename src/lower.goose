@@ -192,7 +192,8 @@ fn column_key(ir: IR, row: Node, access: Node) -> i64 {
     if row.left < 0 || row.right < 0 || row.ty < 0 || row.coerced >= 0 ||
        (ir.nodes[row.right].ty != I64 && ir.nodes[row.right].ty != I32) ||
        ir.types[ir.nodes[row.left].ty].element != row.ty ||
-       (access.ty != I64 && access.ty != I32 && access.ty != I16 && access.ty != U64 && access.ty != U32 && access.ty != U8) {
+       (access.ty != I64 && access.ty != I32 && access.ty != I16 && access.ty != BOOL &&
+        access.ty != U64 && access.ty != U32 && access.ty != U8) {
         reject(ir, row, "expected scalar column and signed row index");
     }
     var ordinal = 0;
@@ -318,12 +319,14 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         let row = ir.nodes[n.left];
         let key = column_key(ir, row, n);
         let slot, pos = table_member(c, ir.nodes[row.left], work);
+        if n.ty == BOOL { out.append("S.binary(S.Ne{}, S.Exact{}, "); }
         if n.ty == I16 { out.append("S.wrap_i16("); }
         out.append(str("S.apply(~S.column, S.member(v", slot, ", ", pos, "n), S.apply(~S.pair, "));
         if ir.nodes[row.right].ty == I32 { out.append("S.widen32("); }
         expr(c, row.right, work, out);
         if ir.nodes[row.right].ty == I32 { out.push(')'); }
         out.append(str(", S.word(", key, "n)))"));
+        if n.ty == BOOL { out.append(", S.word(0n))"); }
         if n.ty == I16 { out.push(')'); }
     } else if n.kind == N_MEMBER && (c.cell < 0 || edits(ir, c.function)) {
         let slot, position = member(c, n, work);
