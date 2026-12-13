@@ -282,6 +282,10 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None):
         if receipt["wasm"].get("result_abi") == "indirect":
             receipt["assumptions"].append(
                 "The extra output address denotes a writable 16-byte cursor disjoint from all inputs.")
+        if receipt["wasm"].get("scratch_bytes"):
+            receipt["assumptions"].append(
+                "Global 0 starts a disjoint 48-byte writable scratch area ending at or below global 10 "
+                "and within the current memory of fewer than 65536 pages. Scratch contents may change.")
         if 12 in captured.results or captured.product:
             receipt["assumptions"].append(
                 "The originating slice ends below 2^32, so even its one-past pointer fits in i32.")

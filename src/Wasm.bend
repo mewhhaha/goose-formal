@@ -10,6 +10,16 @@ type Instr is Data:
   Tee{index: Nat}
   ReadSP{}
   WriteSP{}
+  ReadFrame{}
+  WriteFrame{}
+  ReadLimit{}
+  Pages{}
+  Grow{}
+  Copy{}
+  StoreNext64{}
+  Shr32{}
+  Sub32{}
+  MinusOne{}
   Br{depth: Nat}
   BrIf{depth: Nat}
   False32{}
@@ -96,6 +106,10 @@ type Slot is Data:
   Ref{location: Nat, address: Nat, data: List<&2, Nat>, position: Nat}
   Position{}
   Dest{address: Nat, offset: Nat}
+  Frame{offset: Nat}
+  Ceiling{}
+  PageCount{}
+  Capacity{}
   Saved{}
   Mask{}
   Unknown{}
@@ -114,7 +128,7 @@ type Stack is Data:
 type State is Data:
   Plain{global: Slot}
   Borrowed{global: Slot, data: List<&2, Nat>, position: Nat}
-  Returning{base: State, output: Locals}
+  Returning{base: State, output: Locals, scratch: Locals, top: Nat}
 
 def initial(arg: Slot) -> State:
   match arg:
@@ -128,13 +142,13 @@ def initial(arg: Slot) -> State:
 def prepare(ls: Locals, base: State) -> State:
   match ls:
     case SetAt{i, Dest{addr, 0n}, rest}:
-      Returning{base, BaseLocals{}}
+      Returning{base, BaseLocals{}, BaseLocals{}, 0n}
     case _:
       base
 
 def read_sp(state: State) -> Slot:
   match state:
-    case Returning{base, out}:
+    case Returning{base, out, scratch, top}:
       read_sp(base)
     case Plain{sp}:
       sp
@@ -143,8 +157,8 @@ def read_sp(state: State) -> Slot:
 
 def write_sp(state: State, value: Slot) -> State:
   match state:
-    case Returning{base, out}:
-      Returning{write_sp(base, value), out}
+    case Returning{base, out, scratch, top}:
+      Returning{write_sp(base, value), out, scratch, top}
     case Plain{sp}:
       Plain{value}
     case Borrowed{sp, data, pos}:
@@ -239,6 +253,10 @@ def push(value: Slot, ls: Locals, stack: Stack, state: State) -> Flow:
 
 def load64(stack: Stack, ls: Locals, state: State) -> Flow:
   match stack state:
+    case Push{Ref{location, ptr, data, old}, s} Returning{Borrowed{sp, +xs, pos}, out, scratch, top}:
+      Run{ls, Push{Packed{ptr, S.count(xs), xs}, s}, Returning{Borrowed{sp, xs, pos}, out, scratch, top}}
+    case Push{Position{}, s} Returning{Borrowed{sp, xs, +pos}, out, scratch, top}:
+      Run{ls, Push{Long{pos}, s}, Returning{Borrowed{sp, xs, pos}, out, scratch, top}}
     case Push{Ref{location, ptr, data, old}, s} Borrowed{sp, +xs, pos}:
       Run{ls, Push{Packed{ptr, S.count(xs), xs}, s}, Borrowed{sp, xs, pos}}
     case Push{Position{}, s} Borrowed{sp, xs, +pos}:
@@ -259,12 +277,60 @@ def add64(a: Nat, b: Nat, buffer: Slot, ls: Locals, stack: Stack, state: State) 
     case _:
       Trap{}
 
+# Frame offsets are relative to the incoming global 0. The ABI reserves
+# 48 contiguous bytes below global 10 and the allocated page boundary.
+# Only stores and copies inside the *currently* allocated frame succeed.
+def room(+at: Nat, size: Nat, top: Nat) -> Bool:
+  Bool.and(Nat.is_eq(Nat.mod(at, 8n), 0n), Nat.is_le(Nat.add(at, size), top))
+
+def frame(state: State) -> Slot:
+  match state:
+    case Returning{base, out, scratch, top}:
+      Frame{top}
+    case _:
+      Unknown{}
+
+def resize(+offset: Nat, ls: Locals, s: Stack, state: State) -> Flow:
+  match state:
+    case Returning{base, out, scratch, old}:
+      Fork{Nat.is_le(offset, 48n), Run{ls, s, Returning{base, out, scratch, offset}}, Trap{}}
+    case _:
+      Trap{}
+
+# Read both source words before updating either word. This also implements
+# the overlapping case of memory.copy. Never read uninitialized bytes.
+def copy_words(a: Slot, b: Slot, dst: Slot, ls: Locals, s: Stack, state: State) -> Flow:
+  match a b dst state:
+    case Unknown{} _ _ _:
+      Trap{}
+    case _ Unknown{} _ _:
+      Trap{}
+    case x y Frame{+d} Returning{base, out, mem, +top}:
+      next : Locals = SetAt{Nat.add(d, 8n), y, SetAt{d, x, mem}}
+      Fork{room(d, 16n, top), Run{ls, s, Returning{base, out, next, top}}, Trap{}}
+    case x y Dest{addr, 0n} Returning{base, out, mem, top}:
+      Run{ls, s, Returning{base, SetAt{8n, y, SetAt{0n, x, out}}, mem, top}}
+    case _ _ _ _:
+      Trap{}
+
+def copy_record(+src: Nat, dst: Slot, ls: Locals, s: Stack, state: State) -> Flow:
+  match state:
+    case Returning{base, out, +mem, +top}:
+      next = copy_words(get(mem, src), get(mem, Nat.add(src, 8n)), dst, ls, s, Returning{base, out, mem, top})
+      Fork{room(src, 16n, top), next, Trap{}}
+    case _:
+      Trap{}
+
 def store64(stack: Stack, ls: Locals, state: State) -> Flow:
   match stack state:
-    case Push{v, Push{Dest{addr, 0n}, s}} Returning{base, out}:
-      Run{ls, s, Returning{base, SetAt{0n, v, out}}}
-    case Push{v, Push{Dest{addr, 8n}, s}} Returning{base, out}:
-      Run{ls, s, Returning{base, SetAt{8n, v, out}}}
+    case Push{v, Push{Dest{addr, 0n}, s}} Returning{base, out, scratch, top}:
+      Run{ls, s, Returning{base, SetAt{0n, v, out}, scratch, top}}
+    case Push{v, Push{Dest{addr, 8n}, s}} Returning{base, out, scratch, top}:
+      Run{ls, s, Returning{base, SetAt{8n, v, out}, scratch, top}}
+    case Push{v, Push{Frame{+at}, s}} Returning{base, out, mem, +top}:
+      Fork{room(at, 8n, top), Run{ls, s, Returning{base, out, SetAt{at, v, mem}, top}}, Trap{}}
+    case Push{Long{next}, Push{Position{}, s}} Returning{Borrowed{sp, xs, old}, out, mem, top}:
+      Run{ls, s, Returning{Borrowed{sp, xs, next}, out, mem, top}}
     case Push{Long{next}, Push{Position{}, s}} Borrowed{sp, xs, old}:
       Run{ls, s, Borrowed{sp, xs, next}}
     case _ _:
@@ -289,6 +355,29 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{read_sp(state), s}, state}
     case WriteSP{} Push{x, s}:
       Run{ls, s, write_sp(state, x)}
+    case ReadFrame{} s:
+      push(frame(state), ls, s, state)
+    case WriteFrame{} Push{Frame{at}, s}:
+      resize(at, ls, s, state)
+    case ReadLimit{} s:
+      Run{ls, Push{Ceiling{}, s}, state}
+    case Pages{} s:
+      Run{ls, Push{PageCount{}, s}, state}
+    case Shl32{} Push{Small{16n}, Push{PageCount{}, s}}:
+      Run{ls, Push{Capacity{}, s}, state}
+    case Add32{} Push{Small{n}, Push{Frame{at}, s}}:
+      +end = Nat.add(at, n)
+      Fork{Nat.is_le(end, 48n), Run{ls, Push{Frame{end}, s}, state}, Trap{}}
+    case Lt32{} Push{Frame{b}, Push{Frame{a}, s}}:
+      Run{ls, Push{Flag{Nat.is_lt(a, b)}, s}, state}
+    case Gt32{} Push{Ceiling{}, Push{Frame{at}, s}}:
+      Run{ls, Push{Flag{False{}}, s}, state}
+    case Gt32{} Push{Capacity{}, Push{Frame{at}, s}}:
+      Run{ls, Push{Flag{False{}}, s}, state}
+    case StoreNext64{} Push{v, Push{Frame{at}, s}}:
+      store64(Push{v, Push{Frame{Nat.add(at, 8n)}, s}}, ls, state)
+    case Copy{} Push{Small{16n}, Push{Frame{src}, Push{dst, s}}}:
+      copy_record(src, dst, ls, s, state)
     case Br{d} EmptyStack{}:
       Jump{d, ls, state}
     case BrIf{d} Push{Flag{b}, EmptyStack{}}:
@@ -742,9 +831,9 @@ def indirect(stack: Stack, +out: Locals) -> S.Value:
 # Decode an ABI result only when the original global has been restored.
 def observe(f: Flow) -> S.Value:
   match f:
-    case Run{ls, stack, Returning{Plain{Saved{}}, out}}:
+    case Run{ls, stack, Returning{Plain{Saved{}}, out, scratch, 0n}}:
       indirect(stack, out)
-    case Run{ls, stack, Returning{Borrowed{Saved{}, data, pos}, out}}:
+    case Run{ls, stack, Returning{Borrowed{Saved{}, data, pos}, out, scratch, 0n}}:
       S.apply(~S.pair, indirect(stack, out), S.cursor(data, pos))
     case Run{ls, stack, Plain{Saved{}}}:
       result(stack)

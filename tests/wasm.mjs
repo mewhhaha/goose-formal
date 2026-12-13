@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-function expose(module, index) {
+function expose(module, index, kind = 0, name = "x") {
   let i = 8;
   function encode(n) {
     const bytes = [];
@@ -31,7 +31,7 @@ function expose(module, index) {
     if (id === 7) {
       const end = i + size;
       const count = uleb();
-      const header = [...encode(count + 1), 1, 120, 0, ...encode(index)];
+      const header = [...encode(count + 1), 1, name.charCodeAt(0), kind, ...encode(index)];
       return Buffer.concat([module.subarray(0, start),
         Buffer.from([7, ...encode(header.length + end - i), ...header]), module.subarray(i)]);
     }
@@ -67,7 +67,8 @@ const dir = process.argv[2];
 const { wasm, function: name } = JSON.parse(readFileSync(join(dir, "receipt.json")));
 const original = readFileSync(join(dir, "Module.wasm"));
 const exported = wasm.exports.includes(name);
-const module = new WebAssembly.Module(exported ? original : expose(original, wasm.function_index));
+const body = exported ? original : expose(original, wasm.function_index);
+const module = new WebAssembly.Module(wasm.scratch_bytes ? expose(body, 0, 3, "s") : body);
 const imports = {};
 for (const dependency of WebAssembly.Module.imports(module)) {
   (imports[dependency.module] ??= {})[dependency.name] = () => {
@@ -218,7 +219,7 @@ if (name === "select") {
       assert(actual.equals(expected));
     }
   }
-} else if (name === "skip" || name === "read_bytes" || name === "read_name") {
+} else if (["skip", "read_bytes", "read_name", "subreader"].includes(name)) {
   const { bytes, offsets } = JSON.parse(readFileSync(0, "utf8"));
   const cases = offsets.map(BigInt);
   const memory = instance.exports.memory.buffer;
@@ -246,9 +247,24 @@ if (name === "select") {
           actual.writeBigInt64LE(at, record + 8);
           expected.writeBigInt64LE(ok ? at + size : at, record + 8);
         }
-        const answer = wasm.record ? call(record, size) : call(slice, at, size);
-        assert.deepEqual(answer, name === "skip" ? Number(ok) : [want, Number(ok)],
-          `${name} at ${at} size ${size} in ${len}`);
+        if (name === "subreader") {
+          const dest = 513;
+          const sp = instance.exports.s.value;
+          const limit = sp + wasm.scratch_bytes;
+          assert(sp > 1025 + bytes.length && limit <= actual.length - Math.max(16, len));
+          actual.fill(0xff, dest, dest + 16);
+          actual.fill(0xa5, sp, limit);
+          expected.writeBigUInt64LE(want, dest);
+          expected.writeBigInt64LE(0n, dest + 8);
+          assert.deepEqual(call(record, size, dest), [dest, Number(ok)]);
+          assert.equal(instance.exports.s.value, sp);
+          // The only unspecified bytes in this postcondition are scratch.
+          expected.set(actual.subarray(sp, limit), sp);
+        } else {
+          const answer = wasm.record ? call(record, size) : call(slice, at, size);
+          assert.deepEqual(answer, name === "skip" ? Number(ok) : [want, Number(ok)],
+            `${name} at ${at} size ${size} in ${len}`);
+        }
         assert.equal(instance.exports.memory.buffer, memory);
         assert(actual.equals(expected), `memory mismatch at ${at} size ${size} in ${len}`);
       }

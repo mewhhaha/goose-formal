@@ -20,6 +20,26 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       35n <> 1n <> tail
     case W.WriteSP{}:
       36n <> 1n <> tail
+    case W.ReadFrame{}:
+      35n <> 0n <> tail
+    case W.WriteFrame{}:
+      36n <> 0n <> tail
+    case W.ReadLimit{}:
+      35n <> 10n <> tail
+    case W.Pages{}:
+      63n <> 0n <> tail
+    case W.Grow{}:
+      64n <> 0n <> tail
+    case W.Copy{}:
+      252n <> 10n <> 0n <> 0n <> tail
+    case W.StoreNext64{}:
+      55n <> 3n <> 8n <> tail
+    case W.Shr32{}:
+      118n <> tail
+    case W.Sub32{}:
+      107n <> tail
+    case W.MinusOne{}:
+      65n <> 127n <> tail
     case W.Br{d}:
       12n <> d <> tail
     case W.BrIf{d}:
@@ -30,7 +50,8 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       65n <> 1n <> tail
     case W.Small32{+n}:
       # Positive signed LEB128 needs a zero sign byte for 64..127.
-      65n <> Bool.pick(List<&2, Nat>, Nat.is_lt(n, 64n), n <> tail, Nat.add(n, 128n) <> 0n <> tail)
+      65n <> Bool.pick(List<&2, Nat>, Nat.is_lt(n, 64n), n <> tail,
+        Bool.pick(List<&2, Nat>, Nat.is_lt(n, 128n), Nat.add(n, 128n) <> 0n <> tail, n <> 1n <> tail))
     case W.Mask16{}:
       65n <> 255n <> 255n <> 3n <> tail
     case W.Shl32{}:

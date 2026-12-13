@@ -54,7 +54,7 @@ def locate(ir, function, source, stats, module):
 PLAIN = {
     0x1a: "Drop", 0x7c: "Add64",
     0xbe: "From32", 0xbf: "From64", 0xbc: "To32", 0xbd: "To64",
-    0x74: "Shl32", 0xc1: "Extend16",
+    0x6b: "Sub32", 0x76: "Shr32", 0x74: "Shl32", 0xc1: "Extend16",
     0xad: "Extend32", 0x86: "Shl64", 0x84: "Or64", 0x72: "Or32",
     0x6a: "Add32", 0xa7: "Wrap64", 0xc0: "Extend8",
     0x46: "Eq32", 0x47: "Ne32", 0x49: "Lt32", 0x4b: "Gt32", 0x4d: "Le32", 0x4f: "Ge32",
@@ -73,8 +73,16 @@ def instruction(r, op):
         expect(index < 128, "multi-byte local or label index")
         return f"{INDEXED[op]}{{{index}n}}"
     if op in (0x23, 0x24):
-        expect(r.byte() == 1, "only the stack pointer global is supported")
-        return "ReadSP{}" if op == 0x23 else "WriteSP{}"
+        tag = {(0x23, 1): "ReadSP", (0x24, 1): "WriteSP", (0x23, 0): "ReadFrame",
+               (0x24, 0): "WriteFrame", (0x23, 10): "ReadLimit"}.get((op, r.byte()))
+        expect(tag, "unsupported global")
+        return tag + "{}"
+    if op in (0x3f, 0x40):
+        expect(r.byte() == 0, "expected default memory")
+        return "Pages{}" if op == 0x3f else "Grow{}"
+    if op == 0xfc:
+        expect(r.take(3) == bytes([10, 0, 0]), "expected local memory.copy")
+        return "Copy{}"
     if op == 0x41:
         n = r.byte()
         if n in (0, 1):
@@ -83,6 +91,10 @@ def instruction(r, op):
             if n >= 192:
                 r.byte()
             return f"Small32{{{n & 127}n}}"
+        if n == 127:
+            return "MinusOne{}"
+        if 128 <= n < 255 and r.byte() == 1:
+            return f"Small32{{{n}n}}"
         expect(n == 255, "unsupported i32.const")
         second = r.byte()
         if second == 1:
@@ -96,7 +108,10 @@ def instruction(r, op):
             n -= 128
         return "Count64{}" if n == 32 else f"Const64{{{n}n}}"
     if op in (0x29, 0x37):
-        expect(r.u32() == 3 and r.u32() == 0, "expected aligned word operation with zero offset")
+        align, offset = r.u32(), r.u32()
+        if op == 0x37 and (align, offset) == (3, 8):
+            return "StoreNext64{}"
+        expect((align, offset) == (3, 0), "expected aligned word operation with zero offset")
         return "Load64{}" if op == 0x29 else "Store64{}"
     if op == 0x2d:
         expect(r.u32() == 0 and r.u32() == 0, "expected byte load with zero offset")
@@ -321,6 +336,8 @@ def decode(ir, captured, source, stats, module):
     visit(main)
     meta = located[main][1]
     meta["memory"] = captured.memory
+    if any("W.ReadFrame{}" in b.code for b in bodies.values()):
+        meta["scratch_bytes"] = 48
     if captured.reference:
         meta["record"] = {"bytes": 16, "slice_offset": 0, "position_offset": 8}
     meta["callees"] = [located[i][1] for i in bodies if i != main]

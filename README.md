@@ -108,6 +108,13 @@ input buffer and zero initial position. Gooxedo recognizes both the
 optimized two-value return and the unoptimized writes through a separate
 result pointer. It checks which convention the module actually uses.
 
+`make read` checks [`subreader`](examples/subreader) as well. On success
+the child starts at position zero over the requested region of the
+original buffer. The parent advances by that region's size. On failure
+the parent stays put and the child starts at zero over the empty prefix.
+The [compiled proof](docs/wasm.md#returning-a-record) assumes a writable
+output record and 48 disjoint bytes of scratch space.
+
 `make read` verifies [`skip`](examples/skip) for arbitrary positions and
 sizes. It checks the complete range before changing the cursor. Skipping
 zero bytes at the end succeeds. Skipping past the end returns false and

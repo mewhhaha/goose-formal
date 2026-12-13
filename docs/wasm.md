@@ -48,7 +48,8 @@ global 1 restored to its incoming value. A fork
 retains two alternatives through the rest of the block. The test selects
 one at observation, so only faults on that path count. The interpreter
 supports a single-counter loop and excludes calls into the host.
-The only memory write supported is to an exclusive record's position field.
+Writes are confined to the exclusive cursor position, output record
+and bounded scratch space where those are part of the ABI.
 
 ## Byte loads and calls
 
@@ -135,6 +136,32 @@ The record model assumes the specified layout and interpretation of
 64-bit memory operations. The runtime test compares every byte of linear
 memory with the expected post-state, including unaligned records and
 records at the end of memory.
+
+## Returning a record
+
+[`reader`](../examples/reader_init) either returns two i64 values or
+writes both fields into a caller-provided record and returns its address.
+The checked Wasm signature determines which convention applies.
+An indirect result needs 16 writable bytes disjoint from all inputs.
+Both words start uninitialized in the model. Observation requires the
+original result address and both fields.
+
+[`subreader`](../examples/subreader/BACKEND.bend) also returns a success
+flag and updates a parent cursor. In the tested builds the compiler
+uses 32 bytes of temporary storage at `-O0` and 48 at `-O2`. The interpreter
+represents addresses relative to the incoming value of global 0.
+The caller supplies 48 disjoint writable bytes from that address, ending
+at or below global 10 and within the current memory. Memory must have
+fewer than 65,536 pages so its size in bytes fits in a u32. These bounds
+justify the comparisons in the prologue. A path that needs
+`memory.grow` faults in this model.
+
+Every store and 16-byte `memory.copy` must fit in the active frame or
+output record. A copy reads both initialized words before writing either.
+The proof checks restoration of global 0 and leaves scratch contents
+unspecified. Runtime checks prefill the output with nonzero bytes,
+read the actual global before and after each call, and compare all
+linear memory outside the reserved area.
 
 ## Returning a slice
 

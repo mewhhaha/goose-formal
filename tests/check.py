@@ -141,7 +141,7 @@ for (const [n, at, size] of cases) {
     print(f"{len(cases)} {name} cases per overload and backend, {len(indices)} per Bend model passed")
 
 
-def compare(work, folder, reader, cursor, advance, skip, fields):
+def compare(work, folder, reader, cursor, advance, skip, children, fields):
     # The independent oracle uses signed inputs and arbitrary-precision sums.
     values = [-(2**63), -1, *range(18), 2**31, 2**47 - 1, 2**53 + 1, 2**63 - 1]
     cases = list(itertools.product(range(17), values, values))
@@ -159,6 +159,8 @@ def compare(work, folder, reader, cursor, advance, skip, fields):
     run("node", ROOT / "tests/wasm.mjs", cursor, input=request)
     run("node", ROOT / "tests/wasm.mjs", advance, input=request)
     run("node", ROOT / "tests/wasm.mjs", skip, input=request)
+    for child in children:
+        run("node", ROOT / "tests/wasm.mjs", child, input=request)
     observed = run("node", ROOT / "tests/wasm.mjs", reader, input=request)
     if observed != b"".join(answers):
         raise AssertionError("verified Wasm reader disagrees with byte specification")
@@ -723,6 +725,28 @@ def changed_pointer(work, folder):
     print("A re-encoded slice with the wrong starting address failed execution equivalence")
 
 
+def changed_frame(work, folder):
+    case = work / "wrong_child"
+    shutil.copytree(folder, case)
+    path = case / "Target.bend"
+    original = path.read_text()
+    # Corrupt the second field without changing the parent update. Then
+    # preserve the correct output but omit restoration of the frame.
+    for old, new, encoded, changed in [
+        ("W.StoreNext64{}", "W.Store64{}", "55n, 3n, 8n", "55n, 3n, 0n"),
+        ("W.WriteFrame{}", "W.Drop{}", "36n, 0n", "26n"),
+    ]:
+        if old not in original or encoded not in original:
+            raise AssertionError("subreader frame changed")
+        text = new.join(original.rsplit(old, 1))
+        path.write_text(changed.join(text.rsplit(encoded, 1)))
+        result = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case,
+                                capture_output=True, text=True)
+        if not result.returncode or "Target.execution" not in result.stdout + result.stderr:
+            raise AssertionError(f"unexpected scratch proof result: {result}")
+    print("An uninitialized child field and a leaked frame both failed execution equivalence")
+
+
 def changed_store(work, folder):
     case = work / "wrong_increment"
     shutil.copytree(folder, case)
@@ -758,7 +782,9 @@ with tempfile.TemporaryDirectory() as directory:
     borrow, consume = readers["read_bytes", "const u8[:],i64,i64"], readers["read_bytes", "Reader&,i64"]
     field, name_cursor = readers["read_name", "const u8[:],i64,i64"], readers["read_name", "Reader&,i64"]
     run(CLI, "replay", name_cursor / "receipt.json")
-    compare(work, folder, reader, cursor, readers["advance"], readers["skip"],
+    children = (readers["subreader"], verify(LIBRARY, "subreader", ROOT / "examples/subreader", "--wasm", "-O0"))
+    changed_frame(work, children[0])
+    compare(work, folder, reader, cursor, readers["advance"], readers["skip"], children,
             {"read_bytes": (borrow, consume), "read_name": (field, name_cursor)})
     contract_checks(work, readers["advance"], cursor)
     changed_bindings(work, folder)
