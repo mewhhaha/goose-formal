@@ -15,20 +15,31 @@ def refl(v: S.Value) -> Refines(v, v):
   match v:
     case S.Fault{}:
       Unit{}
-    case S.Bit{b}:
-      {==}
-    case S.Word{w}:
+    case S.Good{x}:
       {==}
 
-def invert(a: S.Value, b: S.Value, p: Refines(a, b)) -> Refines(S.invert(a), S.invert(b)):
+def unary(~op: S.Value -> S.Value, a: S.Value, b: S.Value, p: Refines(a, b),
+          strict: {op(S.Fault{}) == S.Fault{} : S.Value}) -> Refines(op(a), op(b)):
   match a:
     case S.Fault{}:
+      %Equal.sym(S.Value, op(S.Fault{}), S.Fault{}, strict) : Refines(_, op(b))
       Unit{}
-    case S.Word{n}:
+    case S.Good{x}:
+      %p : Refines(op(S.Good{x}), op(_))
+      refl(op(S.Good{x}))
+
+def strict(~op: S.Atom -> S.Atom -> S.Value, a: S.Value, b: S.Value, x: S.Value, y: S.Value,
+           p: Refines(a, b), q: Refines(x, y)) ->
+  Refines(S.apply(~op, a, x), S.apply(~op, b, y)):
+  match a x:
+    case S.Fault{} _:
       Unit{}
-    case S.Bit{x}:
-      %p : Refines(S.invert(S.Bit{x}), S.invert(_))
-      {==}
+    case S.Good{u} S.Fault{}:
+      Unit{}
+    case S.Good{u} S.Good{v}:
+      %p : Refines(op(u, v), S.apply(~op, _, y))
+      %q : Refines(op(u, v), S.apply(~op, S.Good{u}, _))
+      refl(op(u, v))
 
 def choose(
   a: S.Value, b: S.Value, y: S.Value, z: S.Value, u: S.Value, v: S.Value,
@@ -37,14 +48,18 @@ def choose(
   match a:
     case S.Fault{}:
       Unit{}
-    case S.Word{n}:
-      Unit{}
-    case S.Bit{True{}}:
+    case S.Good{S.Bit{True{}}}:
       %p : Refines(y, S.choose(_, z, v))
       t
-    case S.Bit{False{}}:
+    case S.Good{S.Bit{False{}}}:
       %p : Refines(u, S.choose(_, z, v))
       f
+    case S.Good{S.Word{w}}:
+      Unit{}
+    case S.Good{S.View{i, j, d}}:
+      Unit{}
+    case S.Good{S.Pair{x, y}}:
+      Unit{}
 
 def logic(
   op: S.Op, x: Bool, a: S.Value, b: S.Value, p: Refines(a, b)
@@ -111,10 +126,14 @@ def right(
   match a:
     case S.Fault{}:
       Unit{}
-    case S.Bit{t}:
+    case S.Good{S.Bit{t}}:
       Unit{}
-    case S.Word{y}:
-      %p : Refines(S.right(op, S.Exact{}, x, S.Word{y}), S.right(op, S.Modulo{m}, x, _))
+    case S.Good{S.View{i, j, d}}:
+      Unit{}
+    case S.Good{S.Pair{x, y}}:
+      Unit{}
+    case S.Good{S.Word{y}}:
+      %p : Refines(S.right(op, S.Exact{}, x, S.word(y)), S.right(op, S.Modulo{m}, x, _))
       arithmetic(op, m, x, y)
 
 def binary(
@@ -124,12 +143,16 @@ def binary(
   match a:
     case S.Fault{}:
       Unit{}
-    case S.Bit{t}:
+    case S.Good{S.Bit{t}}:
       %p : Refines(S.logic(op, t, x), S.binary(op, S.Modulo{m}, _, y))
       logic(op, t, x, y, q)
-    case S.Word{n}:
+    case S.Good{S.Word{n}}:
       %p : Refines(S.right(op, S.Exact{}, n, x), S.binary(op, S.Modulo{m}, _, y))
       right(op, m, n, x, y, q)
+    case S.Good{S.View{i, j, d}}:
+      Unit{}
+    case S.Good{S.Pair{u, v}}:
+      Unit{}
 
 # In the successful cases rewrite the machine environment at the newly
 # bound symbol. The tail induction hypothesis then uses a common environment.
@@ -143,11 +166,8 @@ def bind(
   match a:
     case S.Fault{}:
       Unit{}
-    case S.Word{w}:
-      %p : Refines(G.eval(body, G.Bind{sym, S.Word{w}, env}, S.Exact{}), S.seq(_, G.eval(body, G.Bind{sym, _, env}, S.Modulo{m})))
-      ih
-    case S.Bit{t}:
-      %p : Refines(G.eval(body, G.Bind{sym, S.Bit{t}, env}, S.Exact{}), S.seq(_, G.eval(body, G.Bind{sym, _, env}, S.Modulo{m})))
+    case S.Good{v}:
+      %p : Refines(G.eval(body, G.Bind{sym, S.Good{v}, env}, S.Exact{}), S.seq(_, G.eval(body, G.Bind{sym, _, env}, S.Modulo{m})))
       ih
 
 law simulation:
@@ -165,13 +185,23 @@ def simulation(e, env, m):
     case G.Integer{n}:
       {==}
     case G.Length{x}:
-      simulation(x, env, m)
+      unary(~S.length, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}), simulation(x, env, m), {==})
+    case G.Call{id, frame}:
+      simulation(frame, env, m)
+    case G.Index{x, y}:
+      strict(~S.index, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}),
+             G.eval(y, env, S.Exact{}), G.eval(y, env, S.Modulo{m}),
+             simulation(x, env, m), simulation(y, env, m))
+    case G.Pair{x, y}:
+      strict(~S.pair, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}),
+             G.eval(y, env, S.Exact{}), G.eval(y, env, S.Modulo{m}),
+             simulation(x, env, m), simulation(y, env, m))
     case G.CastU64{x}:
       simulation(x, env, m)
     case G.WrapU64{x}:
       simulation(x, env, m)
     case G.Not{x}:
-      invert(G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}), simulation(x, env, m))
+      unary(~S.invert, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}), simulation(x, env, m), {==})
     case G.Binary{op, x, y}:
       binary(op, m,
              G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}),
@@ -211,9 +241,7 @@ def answer(
   match x:
     case S.Fault{}:
       Empty.absurd({S.predicate(y) == Some{b} : Maybe<&2, Bool>}, impossible(b, p))
-    case S.Word{w}:
-      Empty.absurd({S.predicate(y) == Some{b} : Maybe<&2, Bool>}, impossible(b, p))
-    case S.Bit{t}:
+    case S.Good{t}:
       %h : {S.predicate(_) == Some{b} : Maybe<&2, Bool>}
       p
 
@@ -222,3 +250,10 @@ def success(
   p: {S.predicate(G.eval(e, env, S.Exact{})) == Some{b} : Maybe<&2, Bool>}
 ) -> {S.predicate(G.eval(e, env, S.Modulo{m})) == Some{b} : Maybe<&2, Bool>}:
   answer(G.eval(e, env, S.Exact{}), G.eval(e, env, S.Modulo{m}), b, simulation(e, env, m), p)
+
+def returned(+e: G.Expr, +env: G.Env, +m: Nat, v: S.Atom,
+  p: {G.eval(e, env, S.Exact{}) == S.Good{v} : S.Value}
+) -> {G.eval(e, env, S.Modulo{m}) == S.Good{v} : S.Value}:
+  Equal.sym(S.Value, S.Good{v}, G.eval(e, env, S.Modulo{m}),
+    %p : Refines(_, G.eval(e, env, S.Modulo{m}))
+    simulation(e, env, m))

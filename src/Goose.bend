@@ -2,12 +2,15 @@ import Base
 import ./Semantics.bend as S
 
 # The pre-optimization, symbol-resolved fragment of the Goose AST.
-# Symbol numbers are unique within the selected function.
+# Symbol numbers are unique across the captured call graph.
 type Expr is Data:
   Name{symbol: Nat}
   Boolean{value: Bool}
   Integer{value: Nat}
   Length{slice: Expr}
+  Index{slice: Expr, at: Expr}
+  Pair{first: Expr, second: Expr}
+  Call{function: Nat, frame: Expr}
   CastU64{operand: Expr}
   WrapU64{operand: Expr}
   Not{operand: Expr}
@@ -26,7 +29,7 @@ def lookup(env: Env, +symbol: Nat) -> S.Value:
     case EmptyEnv{}:
       S.Fault{}
     case Bind{id, v, prev}:
-      S.choose(S.Bit{Nat.is_eq(id, symbol)}, v, lookup(prev, symbol))
+      S.choose(S.bit(Nat.is_eq(id, symbol)), v, lookup(prev, symbol))
 
 # The only checked cast admitted here is from a slice length, which is
 # nonnegative. Reinterpreting i64 bits as u64 also preserves the word.
@@ -35,11 +38,19 @@ def eval(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
     case Name{sym}:
       lookup(env, sym)
     case Boolean{b}:
-      S.Bit{b}
+      S.bit(b)
     case Integer{n}:
-      S.Word{n}
+      S.word(n)
     case Length{xs}:
-      eval(xs, env, policy)
+      S.length(eval(xs, env, policy))
+    case Index{x, y}:
+      S.apply(~S.index, eval(x, env, policy), eval(y, env, policy))
+    case Pair{x, y}:
+      S.apply(~S.pair, eval(x, env, policy), eval(y, env, policy))
+    case Call{id, frame}:
+      # Each direct call has a fresh frame of parameter lets followed
+      # by the callee body. The caller environment is immutable.
+      eval(frame, env, policy)
     case CastU64{x}:
       eval(x, env, policy)
     case WrapU64{x}:

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate and check Bend proofs for a selected Goose predicate."""
+"""Generate and check Bend proofs for a selected Goose function."""
 
 import argparse
 import json
@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 
-from trusted.capture import capture
+from trusted.capture import capture, select
 from trusted.kernel import VERDICT, audit, digest, kernel_check
 from trusted.wasm import decode
 
@@ -20,7 +20,7 @@ BUILD = ROOT / "build"
 EXTRACT = BUILD / "extract"
 LOCAL_COMPILER = ROOT.parent / "goose-to-wasm/build/bin/goosew"
 SEMANTICS = ("Semantics.bend", "Goose.bend", "Refine.bend")
-PROOF_LIBRARY = ("Finite.bend",)
+PROOF_LIBRARY = ("Finite.bend", "Signed.bend")
 USER_PROOFS = ("LAWS.bend", "PROOF.bend")
 ARTIFACTS = (*SEMANTICS, *USER_PROOFS, "Model.bend", "Capture.bend",
              "Verify.bend", "capture.json", "Proof.bendtt")
@@ -47,7 +47,7 @@ def identify(executable, flag, expected):
     return path, {"version": version, "sha256": digest(path.read_bytes())}
 
 
-def extract(source, function, optimization=None):
+def extract(source, function, optimization=None, params=None):
     compiler = os.environ.get("GOOSEW", LOCAL_COMPILER if LOCAL_COMPILER.is_file() else "goosew")
     goosew, tool = identify(compiler, "--version", "goose-to-wasm v2026.6-2 (Goose v2026.6)")
     run("make", "-s", "build/extract", f"GOOSEW={goosew}", cwd=ROOT)
@@ -59,15 +59,18 @@ def extract(source, function, optimization=None):
         options = ["--library", f"-O{optimization}"]
     flags = [*options, "--check", "--dump-ir"]
     ir = run(goosew, *flags, source)
-    model = run(EXTRACT, function, data=ir)
     tables = json.loads(ir)
+    selected = select(tables, function, params)
+    model = run(EXTRACT, function, str(selected["id"]), data=ir)
     paths = [Path(p).resolve() for p in tables["sources"]]
     inputs = {str(p): digest(p.read_bytes()) for p in paths}
     if paths[0] != source or inputs[str(source)] != source_hash:
         raise ValueError("input changed during extraction")
-    captured = capture(tables, function)
+    captured = capture(tables, function, params)
     target = None
     if options:
+        if not captured.predicate or captured.memory:
+            raise ValueError("the Wasm proof currently requires a predicate without memory access")
         with tempfile.TemporaryDirectory(dir=BUILD) as directory:
             stats = Path(directory) / "stats.json"
             binary = Path(directory) / "Module.wasm"
@@ -79,7 +82,8 @@ def extract(source, function, optimization=None):
             quoted.metadata.update(optimization=optimization, flags=options)
             target = quoted, wasm
     return model, captured, target, {
-        "source": str(source), "function": function, "sources_sha256": inputs,
+        "source": str(source), "function": function, "params": params, "sources_sha256": inputs,
+        "signature": {"parameters": captured.parameters, "results": captured.results},
         "goosew": tool, "flags": flags, "ir_sha256": digest(ir),
         "extractor_sha256": digest(EXTRACT.read_bytes()),
     }
@@ -127,7 +131,9 @@ def check(folder, model, captured, target, receipt, proofs):
         "assumptions": [
             "goosew correctly checks the source and exports its pre-optimization IR.",
             "The IR projection and the Bend reference interpreter faithfully represent Goose.",
-            "i64 inputs are their unsigned bit patterns. Byte slices are valid and represented by length.",
+            "i64 inputs are unsigned bit patterns. Integers and slice lengths are in range.",
+            ("Slices supply exactly their valid bytes, each in 0 through 255." if captured.memory
+             else "Byte slices used only for their lengths supply that length."),
             "Bend elaboration preserves the stated laws and the installed BendTT checker is correct.",
         ],
         "excluded": ["callers", "compiler correctness", "optimized code", "runtime behavior"],
@@ -187,7 +193,8 @@ def replay(path, kernel_only):
         compare(receipt["artifacts_sha256"][name], digest((proofs / name).read_bytes()), name)
     for filename, sha in receipt["sources_sha256"].items():
         compare(sha, digest(Path(filename).read_bytes()), filename)
-    extraction = extract(source, receipt["function"], wasm["optimization"] if wasm else None)
+    extraction = extract(source, receipt["function"], wasm["optimization"] if wasm else None,
+                         receipt.get("params"))
     with tempfile.TemporaryDirectory(dir=BUILD) as temp:
         fresh = check(Path(temp), *extraction, proofs)
         compare(receipt, fresh, "recompiled receipt")
@@ -202,6 +209,7 @@ def main():
         cmd = sub.add_parser(name, help=help_text)
         cmd.add_argument("source", type=Path)
         cmd.add_argument("function")
+        cmd.add_argument("--params", help="select an overload by comma-separated parameter types")
         if name == "verify":
             cmd.add_argument("proofs", type=Path, help="directory with LAWS.bend and PROOF.bend")
             cmd.add_argument("--wasm", action="store_true", help="prove the direct Wasm32 library body")
@@ -215,12 +223,12 @@ def main():
         replay(args.receipt.resolve(), args.kernel_only)
         return
     if args.command == "model":
-        sys.stdout.buffer.write(extract(args.source.resolve(), args.function)[0])
+        sys.stdout.buffer.write(extract(args.source.resolve(), args.function, params=args.params)[0])
     else:
         if args.O is not None and not args.wasm:
             parser.error("-O requires --wasm")
         level = (2 if args.O is None else args.O) if args.wasm else None
-        verify(*extract(args.source.resolve(), args.function, level), args.proofs)
+        verify(*extract(args.source.resolve(), args.function, level, args.params), args.proofs)
 
 
 if __name__ == "__main__":

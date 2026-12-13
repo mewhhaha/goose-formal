@@ -1,11 +1,77 @@
 import Base
 
-# A word denotes its unsigned magnitude. i64 parameters enter as their
-# bit patterns, and byte slices enter as their valid length in bytes.
-type Value is Data:
-  Fault{}
+# Loaded words are unsigned magnitudes. A borrowed view keeps the original
+# buffer, an offset relative to its start, and a count of accessible bytes.
+type Atom is Data:
   Bit{value: Bool}
   Word{value: Nat}
+  View{offset: Nat, size: Nat, buffer: List<&2, Nat>}
+  Pair{first: Atom, second: Atom}
+
+type Value is Data:
+  Fault{}
+  Good{value: Atom}
+
+def word(n: Nat) -> Value:
+  Good{Word{n}}
+
+def bit(b: Bool) -> Value:
+  Good{Bit{b}}
+
+def count(data: List<&2, Nat>) -> Nat:
+  match data:
+    case Nil{}:
+      0n
+    case h <> t:
+      1n+count(t)
+
+def view(+data: List<&2, Nat>) -> Value:
+  Good{View{0n, count(data), data}}
+
+# Length-only signatures supply a size but no readable backing store.
+def extent(size: Nat) -> Value:
+  Good{View{0n, size, Nil{}}}
+
+# Strict primitives inspect both operands before returning a result.
+def apply(~op: Atom -> Atom -> Value, first: Value, second: Value) -> Value:
+  match first second:
+    case Good{a} Good{b}:
+      op(a, b)
+    case _ _:
+      Fault{}
+
+def length(value: Value) -> Value:
+  match value:
+    case Good{View{offset, size, buffer}}:
+      word(size)
+    case _:
+      Fault{}
+
+def pair(first: Atom, second: Atom) -> Value:
+  Good{Pair{first, second}}
+
+def fetch(data: List<&2, Nat>, i: Nat) -> Value:
+  match data i:
+    case Nil{} _:
+      Fault{}
+    case h <> t 0n:
+      word(h)
+    case h <> t 1n+j:
+      fetch(t, j)
+
+def within(ok: Bool, result: Value) -> Value:
+  match ok:
+    case True{}:
+      result
+    case False{}:
+      Fault{}
+
+def index(view: Atom, at: Atom) -> Value:
+  match view at:
+    case View{offset, size, buffer} Word{+i}:
+      within(Nat.is_lt(i, size), fetch(buffer, Nat.add(offset, i)))
+    case _ _:
+      Fault{}
 
 type Policy is Data:
   Exact{}
@@ -24,24 +90,24 @@ type Op is Data:
 
 def predicate(x: Value) -> Maybe<&2, Bool>:
   match x:
-    case Bit{v}:
+    case Good{Bit{v}}:
       Some{v}
     case _:
       None{}
 
 def invert(x: Value) -> Value:
   match x:
-    case Bit{v}:
-      Bit{Bool.not(v)}
+    case Good{Bit{v}}:
+      Good{Bit{Bool.not(v)}}
     case _:
       Fault{}
 
 # A skipped operand cannot affect the result, even if it would fault.
 def choose(c: Value, yes: Value, no: Value) -> Value:
   match c:
-    case Bit{True{}}:
+    case Good{Bit{True{}}}:
       yes
-    case Bit{False{}}:
+    case Good{Bit{False{}}}:
       no
     case _:
       Fault{}
@@ -57,9 +123,9 @@ def seq(initial: Value, rest: Value) -> Value:
 def logic(op: Op, a: Bool, b: Value) -> Value:
   match op:
     case And{}:
-      choose(Bit{a}, b, Bit{False{}})
+      choose(Good{Bit{a}}, b, Good{Bit{False{}}})
     case Or{}:
-      choose(Bit{a}, Bit{True{}}, b)
+      choose(Good{Bit{a}}, Good{Bit{True{}}}, b)
     case _:
       Fault{}
 
@@ -68,7 +134,7 @@ def logic(op: Op, a: Bool, b: Value) -> Value:
 def checked(ok: Bool, difference: Nat) -> Value:
   match ok:
     case True{}:
-      Word{difference}
+      Good{Word{difference}}
     case False{}:
       Fault{}
 
@@ -84,22 +150,22 @@ def subtract(ok: Bool, policy: Policy, a: Nat, b: Nat) -> Value:
     case Exact{}:
       checked(ok, Nat.sub(a, b))
     case Modulo{m}:
-      Word{difference(ok, m, a, b)}
+      Good{Word{difference(ok, m, a, b)}}
 
 def arithmetic(op: Op, policy: Policy, +a: Nat, +b: Nat) -> Value:
   match op:
     case Eq{}:
-      Bit{Nat.is_eq(a, b)}
+      Good{Bit{Nat.is_eq(a, b)}}
     case Ne{}:
-      Bit{Nat.is_ne(a, b)}
+      Good{Bit{Nat.is_ne(a, b)}}
     case Lt{}:
-      Bit{Nat.is_lt(a, b)}
+      Good{Bit{Nat.is_lt(a, b)}}
     case Gt{}:
-      Bit{Nat.is_gt(a, b)}
+      Good{Bit{Nat.is_gt(a, b)}}
     case Le{}:
-      Bit{Nat.is_le(a, b)}
+      Good{Bit{Nat.is_le(a, b)}}
     case Ge{}:
-      Bit{Nat.is_ge(a, b)}
+      Good{Bit{Nat.is_ge(a, b)}}
     case Sub{}:
       subtract(Nat.is_le(b, a), policy, a, b)
     case _:
@@ -107,7 +173,7 @@ def arithmetic(op: Op, policy: Policy, +a: Nat, +b: Nat) -> Value:
 
 def right(op: Op, policy: Policy, a: Nat, b: Value) -> Value:
   match b:
-    case Word{y}:
+    case Good{Word{y}}:
       arithmetic(op, policy, a, y)
     case _:
       Fault{}
@@ -116,7 +182,9 @@ def binary(op: Op, policy: Policy, a: Value, b: Value) -> Value:
   match a:
     case Fault{}:
       Fault{}
-    case Bit{x}:
+    case Good{Bit{x}}:
       logic(op, x, b)
-    case Word{x}:
+    case Good{Word{x}}:
       right(op, policy, x, b)
+    case _:
+      Fault{}

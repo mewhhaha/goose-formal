@@ -46,18 +46,21 @@ def verify(source, name, proofs, *options, failure=None):
     return receipt.parent
 
 
-def compare(work, folder):
+def compare(work, folder, reader):
     # The independent oracle uses signed inputs and arbitrary-precision sums.
     values = [-(2**63), -1, *range(18), 2**31, 2**47 - 1, 2**53 + 1, 2**63 - 1]
     cases = list(itertools.product(range(17), values, values))
     expected = bytes(49 if a >= 0 and b >= 0 and a + b <= n else 48 for n, a, b in cases)
+    sample = [0, 255, 17, 128, 1, 0, 42, 63, 254, 127, 91, 13, 10, 32, 192, 7]
+    reads = [(sample[:n], a) for n in range(17) for a in values]
+    answers = [bytes([xs[i], 1]) if 0 <= i < len(xs) else bytes(2) for xs, i in reads]
     literals = ", ".join(str(i) if i != -(2**63) else "-9223372036854775807 - 1" for i in values)
     source = work / "driver.goose"
     source.write_text(f"""import binary;
 import os;
 
 fn main() {{
-    var data: u8[16] = [0; 16];
+    var data: u8[16] = [{", ".join(map(str, sample))}];
     let cases: i64[{len(values)}] = [{literals}];
     var results: u8[>..] = [];
     for n in 17 {{
@@ -65,6 +68,13 @@ fn main() {{
             for size in cases {{
                 results.push(if binary::range_ok(data[..n], offset, size) {{ '1' }} else {{ '0' }});
             }}
+        }}
+    }}
+    for n in 17 {{
+        for offset in cases {{
+            let value, ok = binary::read_u8(data[..n], offset);
+            results.push(value);
+            results.push(if ok {{ 1 }} else {{ 0 }});
         }}
     }}
     write_stdout(results);
@@ -76,7 +86,11 @@ fn main() {{
     wasm = run(GOOSEW, source, "-O2", "-o", work / "driver.wasm", "--runner", "node", "--run")
     proven = run("node", ROOT / "tests/wasm.mjs", folder,
                  input=json.dumps([str(i) for i in values]).encode())
-    for backend, actual in [("native", native), ("Wasm", wasm), ("proven Wasm body", proven)]:
+    for backend, actual in [("native", native), ("Wasm", wasm)]:
+        if actual[len(cases):] != b"".join(answers):
+            raise AssertionError(f"{backend} disagrees with the byte reader specification")
+    for backend, actual in [("native", native[:len(cases)]), ("Wasm", wasm[:len(cases)]),
+                            ("proven Wasm body", proven)]:
         if len(actual) != len(expected):
             raise AssertionError(f"{backend} returned {len(actual)} answers for {len(cases)} cases")
         for case, got, want in zip(cases, actual, expected):
@@ -99,6 +113,23 @@ for (const row of JSON.parse(readFileSync(0, 'utf8'))) {
     if model != bytes(native[i] for i in indices):
         raise AssertionError("compiled Bend model disagrees with native Goose")
     print(f"{len(cases)} cases per Goose backend, {len(indices)} direct Bend comparisons passed")
+
+    run("bend", reader / "Model.bend", "-o", work / "reader.mjs")
+    js = """import reader from './reader.mjs';
+import { readFileSync } from 'node:fs';
+for (const [bytes, offset] of JSON.parse(readFileSync(0, 'utf8'))) {
+  const data = bytes.reduceRight((tail, head) => ({$: 'Con', head, tail}), {$: 'Nil'});
+  const result = reader.run(data, offset);
+  if (result.$ !== 'Good' || result.value.$ !== 'Pair') throw Error('missing reader result');
+  const {first, second} = result.value;
+  process.stdout.write(Buffer.from([first.value, Number(second.value)]));
+}"""
+    chosen = [i for i, (_, offset) in enumerate(reads) if 0 <= offset < 2**48]
+    data = json.dumps([reads[i] for i in chosen]).encode()
+    model = run("node", "--input-type=module", "-e", js, cwd=work, input=data)
+    if model != b"".join(answers[i] for i in chosen):
+        raise AssertionError("Bend reader model disagrees with the byte specification")
+    print(f"{len(reads)} byte reads per Goose backend, {len(chosen)} Bend comparisons passed")
 
 
 def rejection_checks(work):
@@ -134,6 +165,17 @@ import ./LAWS.bend as Laws
 def Laws.unrelated(): {==}
 """)
     verify(LIBRARY, "range_ok", work, failure="must refer directly to Model.run")
+    verify(LIBRARY, "read_u8", ROOT / "examples/read_u8", failure="ambiguous function")
+    for before, after in [
+        ("(size as! u64) <=", "(size as! u64) <"),
+        ("!range_ok(data, at, 1)", "!range_ok(data, at, 0)"),
+        ("return data[at], true", "return data[0], true"),
+    ]:
+        if before not in source:
+            raise AssertionError("byte reader fixture has changed")
+        path.write_text(source.replace(before, after, 1))
+        verify(path, "read_u8", ROOT / "examples/read_u8", "--params", "const u8[:],i64",
+               failure="SOME PROOFS FAIL")
     print("Source mutations, unsupported operations and unrelated law rejected")
 
 
@@ -233,7 +275,8 @@ with tempfile.TemporaryDirectory() as directory:
     run("node", ROOT / "tests/wasm.mjs", selection)
     replay_checks(work, selection, select / "select.goose")
     folder = verify(LIBRARY, "range_ok", ROOT / "examples/range", "--wasm", "-O2")
-    compare(work, folder)
+    reader = verify(LIBRARY, "read_u8", ROOT / "examples/read_u8", "--params", "const u8[:],i64")
+    compare(work, folder, reader)
     changed_wasm(work, folder)
     classifiers = [(LIBRARY.with_name("std.goose"), "is_space", "space")]
     if SELFHOST.is_dir():

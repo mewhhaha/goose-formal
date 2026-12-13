@@ -10,9 +10,12 @@ build/extract: src/main.goose src/ir.goose src/lower.goose Makefile
 	"$(GOOSEW)" src/main.goose --target c -o build/extract.c
 	$(CC) -std=gnu11 build/extract.c -lm -ldl -pthread -o $@
 
-.PHONY: range wasm compiler
+.PHONY: range wasm compiler read
 range:
 	GOOSEW="$(GOOSEW)" ./gooxedo verify "$(BINARY)" range_ok examples/range
+
+read:
+	GOOSEW="$(GOOSEW)" ./gooxedo verify "$(BINARY)" read_u8 examples/read_u8 --params "const u8[:],i64"
 
 wasm:
 	GOOSEW="$(GOOSEW)" ./gooxedo verify "$(BINARY)" range_ok examples/range --wasm -O2

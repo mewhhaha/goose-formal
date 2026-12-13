@@ -191,9 +191,9 @@ def exec(+code: Code, f: Flow, +m: Nat) -> Flow:
 def observe(f: Flow) -> S.Value:
   match f:
     case Run{ls, Push{Flag{b}, EmptyStack{}}, Saved{}}:
-      S.Bit{b}
+      S.bit(b)
     case Fork{b, y, n}:
-      S.choose(S.Bit{b}, observe(y), observe(n))
+      S.choose(S.bit(b), observe(y), observe(n))
     case _:
       S.Fault{}
 

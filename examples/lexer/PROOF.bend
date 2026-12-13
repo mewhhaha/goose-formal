@@ -28,7 +28,7 @@ def upper(a: Nat, b: Nat) -> {Nat.is_le(a, b) == Nat.is_lt(a, 1n+b) : Bool}:
       upper(x, y)
 
 def both(a: Bool, b: Bool) ->
-  {S.predicate(S.logic(S.And{}, a, S.Bit{b})) == Some{Bool.and(a, b)} : Maybe<&2, Bool>}:
+  {S.predicate(S.logic(S.And{}, a, S.bit(b))) == Some{Bool.and(a, b)} : Maybe<&2, Bool>}:
   match a:
     case False{}:
       {==}

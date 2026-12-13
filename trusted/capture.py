@@ -44,113 +44,249 @@ def chain(nodes, i):
         i = n["next"]
 
 
+def select(ir, name, params=None):
+    nodes, tokens = ir["nodes"], ir["tokens"]
+    root = row(nodes, 0)
+    require(root["kind"] == 0, "missing root module")
+    matches = [n for n in chain(nodes, root["first"]) if n["kind"] == 3
+               and row(tokens, n["token"])["source"] == 0
+               and row(tokens, n["token"])["text"] == name]
+    if params is not None:
+        types = {v[0]: k for k, v in TYPES.items()}
+        requested = [s.strip() for s in params.split(",")] if params.strip() else []
+        require(all(t in types for t in requested), "unsupported parameter type in --params")
+        wanted = [types[t] for t in requested]
+        matches = [f for f in matches if [p["type_id"] for p in chain(nodes, f["first"])] == wanted]
+    require(matches, "no matching top-level function in the input module")
+    require(len(matches) == 1, "ambiguous function, select an overload with --params")
+    return matches[0]
+
+
 @dataclass
 class Capture:
     parameters: list
-    tree: str
+    results: list
+    definitions: list
     evidence: dict
+
+    @property
+    def memory(self):
+        return self.evidence["uses_memory"]
+
+    @property
+    def predicate(self):
+        return self.results == [1]
+
+    def param_type(self, ty):
+        return "List<&2, Nat>" if ty == 12 and self.memory else TYPES[ty][1]
 
     def modules(self):
         names = [f"p{i}" for i in range(len(self.parameters))]
-        params = [f"{name}: {TYPES[ty][1]}" for name, ty in zip(names, self.parameters)]
+        params = [f"{name}: {self.param_type(ty)}" for name, ty in zip(names, self.parameters)]
         args = ", ".join(names)
         env = "G.EmptyEnv{}"
         for i, ty in enumerate(self.parameters):
-            tag = "Bit" if ty == 1 else "Word"
-            env = f"G.Bind{{{i}n, S.{tag}{{p{i}}}, {env}}}"
+            tag = {1: "bit", 12: "view" if self.memory else "extent"}.get(ty, "word")
+            env = f"G.Bind{{{i}n, S.{tag}(p{i}), {env}}}"
 
         imports = """import Base
 import ./Semantics.bend as S
 import ./Goose.bend as G
 """
-        program = imports + f"""
-def tree() -> G.Expr:
-  {self.tree}
+        program = imports + "\n" + "\n\n".join(self.definitions) + f"""
 
 def inputs({", ".join(params)}) -> G.Env:
   {env}
 """
         context = "".join(f"  for {param}\n" for param in params)
         invocation = f"Model.run({args})"
-        evaluate = f"G.eval(C.tree(), C.inputs({args}), "
+
+        def evaluation(policy):
+            value = f"G.eval(C.tree(), C.inputs({args}), {policy})"
+            return f"S.predicate({value})" if self.predicate else value
+
+        result = "Maybe<&2, Bool>" if self.predicate else "S.Value"
+        payload = "Bool" if self.predicate else "S.Atom"
+        success = "Some{answer}" if self.predicate else "S.Good{answer}"
+        lemma = "success" if self.predicate else "returned"
         proof = imports + f"""import ./Refine.bend as R
 import ./Capture.bend as C
 import ./Model.bend as Model
 import ./PROOF.bend as User
 
 law translation:
-{context}  {{{invocation} == S.predicate({evaluate}S.Exact{{}})) : Maybe<&2, Bool>}}
+{context}  {{{invocation} == {evaluation('S.Exact{}')} : {result}}}
 
 def translation({args}):
   {{==}}
 
 law preservation:
 {context}  for modulus: Nat
-  for answer: Bool
-  for ok: {{{invocation} == Some{{answer}} : Maybe<&2, Bool>}}
-  {{S.predicate({evaluate}S.Modulo{{modulus}})) == Some{{answer}} : Maybe<&2, Bool>}}
+  for answer: {payload}
+  for ok: {{{invocation} == {success} : {result}}}
+  {{{evaluation('S.Modulo{modulus}')} == {success} : {result}}}
 
 def preservation({", ".join(names + ["modulus", "answer", "ok"])}):
-  R.success(C.tree(), C.inputs({args}), modulus, answer, ok)
+  R.{lemma}(C.tree(), C.inputs({args}), modulus, answer, ok)
 """
         return {"Capture.bend": program, "Verify.bend": proof,
                 "capture.json": json.dumps(self.evidence, indent=2) + "\n"}
 
 
-def capture(ir, name):
-    nodes, tokens, types, symbols = (ir[k] for k in ("nodes", "tokens", "types", "symbols"))
-    root = row(nodes, 0)
-    require(root["kind"] == 0, "missing root module")
-    matches = [n for n in chain(nodes, root["first"]) if n["kind"] == 3
-               and row(tokens, n["token"])["source"] == 0
-               and row(tokens, n["token"])["text"] == name]
-    require(len(matches) == 1, "expected one top-level function in the input module")
-    fn = matches[0]
-    signature = row(types, fn["type_id"])
-    require(signature["kind"] == 10 and signature["declaration"] == fn["id"]
-            and signature["element"] == 1 and fn["flags"] & 256
-            and fn["third"] == -1 and fn["captures"] == -1, "unsupported function signature")
-    require(row(nodes, fn["left"])["next"] == -1, "multiple results")
-    params = list(chain(nodes, fn["first"]))
-    block = row(nodes, fn["right"])
-    require(block["kind"] == 11, "expected function body")
-    statements = list(chain(nodes, block["first"]))
-    require(statements and statements[-1]["kind"] == 33, "missing final return")
-    *locals_, ret = statements
-    require(ret["symbol"] == fn["symbol"], "nonlocal return")
-    bindings, projection = {}, {}
+class Projection:
+    """Capture each reachable function once. Slots are unique across frames."""
 
-    def record(n):
-        projection[n["id"]] = n
-        return row(tokens, n["token"])
+    def __init__(self, ir):
+        self.nodes = ir["nodes"]
+        self.tokens = ir["tokens"]
+        self.types = ir["types"]
+        self.symbols = ir["symbols"]
+        self.bindings = {}
+        self.projection = {}
+        self.functions = {}
+        self.active = set()
+        self.definitions = []
+        self.memory = False
 
-    def bind(n, kind):
-        t = record(n)
-        sym = row(symbols, n["symbol"])
-        ty = n["type_id"]
-        require(n["kind"] == kind and ty in TYPES and not n["flags"] & 1
-                and sym["node"] == n["id"] and sym["type_id"] == ty
-                and sym["owner"] == fn["id"] and sym["id"] not in bindings,
-                f"unsupported binding on line {t['line']}")
-        tyrow = row(types, ty)
-        require(tuple(tyrow[k] for k in ("kind", "count", "flags")) == TYPES[ty][2:],
+    def record(self, n):
+        self.projection[n["id"]] = n
+        return row(self.tokens, n["token"])
+
+    def check_type(self, ty):
+        require(ty in TYPES, f"unsupported type {ty}")
+        t = row(self.types, ty)
+        require(tuple(t[k] for k in ("kind", "count", "flags")) == TYPES[ty][2:],
                 "unexpected type table")
-        require(ty != 12 or tyrow["element"] == 6, "expected byte slice")
-        bindings[sym["id"]] = {"slot": len(bindings), "name": t["text"],
-                               "type": TYPES[ty][0], "node": n["id"]}
+        require(ty != 12 or t["element"] == 6, "expected byte slice")
 
-    def term(i):
+    def bind(self, fn, n, kind, scope):
+        t = self.record(n)
+        sym = row(self.symbols, n["symbol"])
+        ty = n["type_id"]
+        self.check_type(ty)
+        require(n["kind"] == kind and not n["flags"] & 1 and n["coerced_type"] == -1
+                and sym["node"] == n["id"] and sym["type_id"] == ty
+                and sym["owner"] == fn["id"] and sym["id"] not in self.bindings,
+                f"unsupported binding on line {t['line']}")
+        scope.add(sym["id"])
+        slot = len(self.bindings)
+        self.bindings[sym["id"]] = {"slot": slot, "name": t["text"], "owner": fn["id"],
+                                    "type": TYPES[ty][0], "node": n["id"]}
+        return slot
+
+    def function(self, fn):
+        key = fn["id"]
+        require(key not in self.active, "recursive call graph")
+        if key in self.functions:
+            return self.functions[key]
+        self.active.add(key)
+        token = self.record(fn)
+        sig = row(self.types, fn["type_id"])
+        sym = row(self.symbols, fn["symbol"])
+        require(fn["kind"] == 3 and fn["flags"] & (8 | 128 | 256 | 65536 | (1 << 54)) == 256
+                and fn["third"] == -1 and fn["captures"] == -1 and sym["owner"] == -1
+                and sym["node"] == key and sig["kind"] == 10 and sig["declaration"] == key
+                and sig["first"] == fn["first"], "unsupported function signature")
+        results = []
+        for n in chain(self.nodes, fn["left"]):
+            self.record(n)
+            self.check_type(n["type_id"])
+            results.append(n["type_id"])
+        require(len(results) in (1, 2), "expected one or two results")
+        if len(results) == 1:
+            require(sig["element"] == results[0], "result type mismatch")
+        else:
+            pair = row(self.types, sig["element"])
+            require(pair["kind"] == 13 and pair["first"] == fn["left"]
+                    and pair["count"] == 2, "result tuple mismatch")
+        self.memory |= 12 in results
+        params = list(chain(self.nodes, fn["first"]))
+        scope = set()
+        slots = [self.bind(fn, p, 4, scope) for p in params]
+        entry = {"root": key, "function": token["text"], "source": token["source"],
+                 "index": len(self.functions), "params": [p["type_id"] for p in params],
+                 "slots": slots, "results": results}
+        self.functions[key] = entry
+        block = row(self.nodes, fn["right"])
+        self.record(block)
+        require(block["kind"] == 11, "expected function body")
+        statements = list(chain(self.nodes, block["first"]))
+        require(statements and statements[-1]["kind"] == 33, "missing final return")
+        prefixes = []
+        for n in statements[:-1]:
+            self.record(n)
+            if n["kind"] == 10:
+                value = self.term(n["right"], scope)
+                require(row(self.nodes, n["right"])["type_id"] == n["type_id"], "implicit let cast")
+                slot = self.bind(fn, n, 10, scope)
+                prefixes.append(f"G.Let{{{slot}n, {value},")
+            elif n["kind"] == 27 and n["third"] == -1 and n["type_id"] == 0:
+                require(row(self.nodes, n["left"])["type_id"] == 1, "non-boolean guard")
+                cond = self.term(n["left"], scope)
+                branch = row(self.nodes, n["right"])
+                self.record(branch)
+                require(branch["kind"] == 11, "expected guard block")
+                early = self.returned(fn, row(self.nodes, branch["first"]), results, scope)
+                prefixes.append(f"G.If{{{cond}, G.Block{{{early}}},")
+            else:
+                raise ValueError(f"IR capture: unsupported statement {n['id']}")
+        tree = self.returned(fn, statements[-1], results, scope)
+        for prefix in reversed(prefixes):
+            tree = f"{prefix}\n    {tree}}}"
+        label = "tree" if entry["index"] == 0 else f"body{entry['index']}"
+        self.definitions.append(f"def {label}() -> G.Expr:\n  G.Block{{{tree}}}")
+        self.active.remove(key)
+        return entry
+
+    def returned(self, fn, ret, results, scope):
+        self.record(ret)
+        require(ret["kind"] == 33 and ret["symbol"] == fn["symbol"] and ret["next"] == -1,
+                "expected final local return")
+        values = list(chain(self.nodes, ret["first"]))
+        require([v["type_id"] for v in values] == results, "wrong return types")
+        parts = [self.term(v["id"], scope) for v in values]
+        result = parts[0] if len(parts) == 1 else f"G.Pair{{{parts[0]}, {parts[1]}}}"
+        return "G.Return{" + result + "}"
+
+    def call(self, n, scope):
+        symbol = row(self.symbols, n["symbol"])
+        args = list(chain(self.nodes, n["first"]))
+        if symbol["flags"] & 64:
+            require(n["type_id"] == 5 and symbol["node"] == -1
+                    and row(self.tokens, symbol["name_token"])["text"] == "len"
+                    and len(args) == 1 and args[0]["type_id"] == 12, "unsupported builtin call")
+            return "G.Length{" + self.term(args[0]["id"], scope) + "}"
+        ref = row(self.nodes, n["left"])
+        self.record(ref)
+        require(ref["kind"] == 17 and ref["symbol"] == symbol["id"], "expected direct callee")
+        fn = row(self.nodes, symbol["node"])
+        require(fn["symbol"] == symbol["id"], "wrong call target")
+        values = [self.term(a["id"], scope) for a in args]
+        target = self.function(fn)
+        require([a["type_id"] for a in args] == target["params"]
+                and [n["type_id"]] == target["results"], "call signature mismatch")
+        frame = f"body{target['index']}()"
+        for slot, value in reversed(list(zip(target["slots"], values))):
+            frame = f"G.Let{{{slot}n, {value}, {frame}}}"
+        return f"G.Call{{{target['index']}n, {frame}}}"
+
+    def term(self, i, scope):
+        nodes, bindings = self.nodes, self.bindings
+
+        def term(j):
+            return self.term(j, scope)
+
         n = row(nodes, i)
-        t = record(n)
+        t = self.record(n)
         k, ty, sym = n["kind"], n["type_id"], n["symbol"]
         require(n["coerced_type"] == -1 and n["captures"] == -1 and ty in TYPES,
                 f"unsupported type or coercion at node {i}")
-        if k == 17 and sym in bindings:
+        if k == 17 and sym in scope:
             require(bindings[sym]["type"] == TYPES[ty][0], "name type changed")
             return f"G.Name{{{bindings[sym]['slot']}n}}"
         if k == 15 and ty == 1 and t["text"] in ("true", "false"):
             return "G.Boolean{" + t["text"].title() + "{}}"
-        if k == 12 and ty in (6, 9) and 0 <= n["integer"] < 1 << TYPES[ty][3]:
+        if k == 12 and ty in (5, 6, 9) and 0 <= n["integer"] < 1 << (63 if ty == 5 else TYPES[ty][3]):
             return f"G.Integer{{{n['integer']}n}}"
         if k == 18 and t["text"] == "!" and ty == 1:
             return "G.Not{" + term(n["left"]) + "}"
@@ -169,34 +305,25 @@ def capture(ir, name):
         if k == 45 and ty == 9:
             source = row(nodes, n["left"])
             wrapping = n["flags"] & 512
-            require(source["type_id"] == 5 and (wrapping or source["kind"] == 20),
+            require(source["type_id"] == 5 and (wrapping or (source["kind"] == 20
+                    and row(self.symbols, source["symbol"])["flags"] & 64)),
                     "unsupported cast")
             return ("G.WrapU64{" if wrapping else "G.CastU64{") + term(n["left"]) + "}"
-        if k == 20 and ty == 5:
-            callee = row(symbols, sym)
-            arg = row(nodes, n["first"])
-            require(callee["flags"] & 64 and callee["node"] == -1
-                    and row(tokens, callee["name_token"])["text"] == "len"
-                    and arg["next"] == -1 and arg["type_id"] == 12, "unsupported call")
-            return "G.Length{" + term(arg["id"]) + "}"
+        if k == 20:
+            return self.call(n, scope)
+        if k == 22 and ty == 6 and t["text"] == "[":
+            require(row(nodes, n["left"])["type_id"] == 12 and row(nodes, n["right"])["type_id"] == 5
+                    and n["third"] == -1 and sym == -1, "unsupported indexing")
+            self.memory = True
+            return f"G.Index{{{term(n['left'])}, {term(n['right'])}}}"
         raise ValueError(f"IR capture: unsupported node {i} on line {t['line']}")
 
-    for n in (fn, block, ret):
-        record(n)
-    for p in params:
-        bind(p, 4)
-    initializers = []
-    for local in locals_:
-        init = term(local["right"])
-        require(row(nodes, local["right"])["type_id"] == local["type_id"], "implicit let cast")
-        bind(local, 10)
-        initializers.append((bindings[local["symbol"]]["slot"], init))
-    result = row(nodes, ret["first"])
-    require(result["next"] == -1 and result["type_id"] == 1, "expected bool return")
-    tree = "G.Return{" + term(result["id"]) + "}"
-    for slot, init in reversed(initializers):
-        tree = f"G.Let{{{slot}n, {init},\n    {tree}}}"
-    evidence = {"function": name, "root": fn["id"], "symbols": bindings,
-                "nodes": list(projection.values()),
-                "tokens": [tokens[i] for i in sorted({n["token"] for n in projection.values()})]}
-    return Capture([p["type_id"] for p in params], "G.Block{" + tree + "}", evidence)
+
+def capture(ir, name, params=None):
+    project = Projection(ir)
+    fn = project.function(select(ir, name, params))
+    nodes = list(project.projection.values())
+    evidence = {"function": name, "root": fn["root"], "symbols": project.bindings,
+                "uses_memory": project.memory, "functions": list(project.functions.values()),
+                "nodes": nodes, "tokens": [ir["tokens"][i] for i in sorted({n["token"] for n in nodes})]}
+    return Capture(fn["params"], fn["results"], project.definitions, evidence)

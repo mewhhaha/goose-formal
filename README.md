@@ -1,6 +1,6 @@
 # Gooxedo
 
-Gooxedo verifies Goose predicates with Bend. A Goose program reads checked
+Gooxedo verifies Goose functions with Bend. A Goose program reads checked
 IR from `goosew --check --dump-ir` and generates a Bend model of the selected
 function. BendTT checks the user's proofs and two more theorems connecting
 the generated model to a [Goose interpreter written in Bend](src/Goose.bend).
@@ -26,6 +26,27 @@ cover both representations of the input.
   be nonnegative and their sum must fit. The proof splits each word into its
   sign bit and low bits. It works for any sign bit weight above the slice
   length, including 2^63 for valid i64 lengths.
+
+## Prove a byte reader
+
+Run `make read` to check the unmodified offset overload of `binary.read_u8`.
+
+```sh
+./gooxedo verify ../goose-to-wasm/build/bin/stdlib/binary.goose read_u8 \
+  examples/read_u8 --params "const u8[:],i64"
+```
+
+The [specification](examples/read_u8/LAWS.bend) walks the input list at
+the requested position. It returns the byte and `true` if present, or
+zero and `false` if absent. The [proof](examples/read_u8/PROOF.bend)
+proceeds by induction on the list and the offset. A second theorem covers
+every negative i64 offset on a valid slice. Both require a successful
+return. An out-of-bounds load produces a fault and cannot satisfy them.
+
+The extractor follows the checked call into `range_ok` and uses its actual
+body. The independent capture resolves the same symbol and records a
+frame of argument bindings and the callee body. This proof includes the
+early return, the two result values and a read from an immutable buffer.
 
 ## Verify parts of the compiler
 
@@ -105,12 +126,17 @@ The receipt is an audit record, not a signed attestation.
 
 ## Scope
 
-The input must be a unique top-level function returning a single bool.
-Parameters represent booleans, u8 and u64 magnitudes, i64 bit patterns interpreted
-as unsigned values, or byte slice lengths. Supported operations include
-immutable lets, unsigned comparisons, u64 subtraction, conversion with
-`as! u64`, slice length, boolean logic and conditional expressions.
-Unsupported operations stop extraction.
+The input is a top-level function with one or two results. Use `--params`
+for overloaded names. Supported types are `bool`, `u8`, `u64`, `i64` as an
+unsigned bit pattern and `const u8[:]`. Slice arguments use a Nat length
+when only the length is observed. When the call graph reads bytes or
+returns a view, the model takes a `List<&2, Nat>` of bytes.
+
+The source fragment supports immutable lets, unsigned comparisons,
+u64 subtraction, conversion with `as! u64`, slice length and indexing,
+boolean logic, conditional expressions, direct acyclic single-result
+calls and guards that return early. Unsupported operations stop extraction.
+The Wasm proof currently accepts predicates without memory access.
 
 ## What is proved
 
@@ -122,11 +148,12 @@ conversions and expression order. The two paths meet in `Verify.bend`.
 1. **Translation.** For every input, the generated model equals evaluation
    of that tree under the exact arithmetic policy. This equality includes
    failures. It does not depend on the strength of the user's specification.
-2. **Preservation.** Whenever the model answers `Some{b}`, the interpreter
-   under the wrapping policy returns the same answer. The underlying
+2. **Preservation.** Whenever the model answers `Some{b}` for a predicate
+   or `S.Good{answer}` for any other signature, the interpreter under the
+   wrapping policy returns the same answer. The underlying
    [inductive proof](src/Refine.bend) covers every expression and environment
-   in this fragment. It handles eager lets, skipped operands and both arms
-   of conditionals.
+   in this fragment. It handles eager lets and arguments, skipped operands,
+   both arms of conditionals, indexing and pairs.
 
 [Goose §6.2](https://github.com/aardappel/goose/blob/052dc6ff8d749decc0346ee1bb73dc2772385115/docs/goose_spec.md#62-integer-semantics)
 defines unsigned subtraction modulo the word size. [Semantics.bend](src/Semantics.bend)
@@ -137,12 +164,12 @@ claim about the wrapped result.
 
 The source proof trusts the compiler frontend, the projection, the interpretation
 of Goose operations and values, and Bend's elaboration and kernel. It
-covers the selected predicate. Callers, optimization and generated machine
+covers the selected function and its captured callees. Callers, optimization and generated machine
 code remain outside this proof.
 
 ## Check the translation
 
-Run `make test` with Node.js available. This verifies both examples,
+Run `make test` with Node.js available. This verifies the examples,
 checks receipt hashes and requires rejection of a changed comparison, a
 missing subtraction guard, unsupported operations and an unrelated theorem.
 
