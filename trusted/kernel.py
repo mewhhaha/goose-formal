@@ -49,8 +49,8 @@ def kernel_check(folder):
     return {"sha256": digest(kernel.read_bytes())}
 
 
-def nat(v):
-    if type(v) is not int or not 0 <= v <= 255:
+def nat(v, maximum=255):
+    if type(v) is not int or not 0 <= v <= maximum:
         raise ValueError("outside supported kernel byte or index range")
     return "(.Succ, (" * v + "(.Zero, ())" + ", ()))" * v
 
@@ -121,6 +121,34 @@ def input_definition(kernel, name, types, result_type, term):
         raise ValueError(f"unexpected {name}.inputs argument binding in BendTT")
 
 
+def projected_fields(capture, record):
+    """Check all field extents and rebuild the ordered set of member reads."""
+    nodes = {n["id"]: n for n in capture["nodes"]}
+    tokens = {t["id"]: t["text"] for t in capture["tokens"]}
+    decl = nodes[record["declaration"]]
+    if decl["kind"] != 5 or decl["flags"] & (1 << 43) or decl["type_id"] != record["element"]:
+        raise ValueError("invalid projected record declaration")
+    expected = []
+    offset = 0
+    current = decl["first"]
+    used = {n["symbol"] for n in nodes.values() if n["kind"] == 21}
+    for i, (field, size) in enumerate(zip(record["fields"], record["sizes"], strict=True)):
+        node = nodes[field]
+        if (node["kind"] != 6 or field != current or node["integer"] != offset
+                or type(size) is not int or size <= 0):
+            raise ValueError("invalid projected field layout")
+        if field in used:
+            ty = node["type_id"]
+            if size != {1: 1, 6: 1, 5: 8, 9: 8}.get(ty):
+                raise ValueError("unsupported projected field width")
+            expected.append({"ordinal": i, "offset": offset, "type": ty, "name": tokens[node["token"]]})
+        offset += size
+        current = node["next"]
+    if current != -1 or offset != record["bytes"] or expected != record["observed"]:
+        raise ValueError("inconsistent projected record fields")
+    return expected
+
+
 def audit_inputs(kernel, signature, capture, function, target):
     """Rebuild the kernel input definitions from the declaration's ABI.
 
@@ -136,6 +164,8 @@ def audit_inputs(kernel, signature, capture, function, target):
         raise ValueError("inconsistent captured declaration")
     ref = root.get("reference")
     writer = root.get("writer")
+    projected = root.get("projected")
+    fields = []
     memory = capture["uses_memory"]
     params = root["params"]
     if ref:
@@ -146,8 +176,13 @@ def audit_inputs(kernel, signature, capture, function, target):
         if ref or not memory or not params or params[0] != writer["id"] or root["results"]:
             raise ValueError("invalid output buffer argument")
         params = [12, *params[1:]]
+    if projected:
+        if ref or writer or not memory or not params or params[0] != projected["id"]:
+            raise ValueError("invalid projected record argument")
+        fields = projected_fields(capture, projected)
+        params = [field["type"] for field in fields] + params[1:]
     if (signature["parameters"] != params or signature["results"] != root["results"]
-            or signature.get("writer") != writer
+            or signature.get("writer") != writer or signature.get("projected") != projected
             or signature.get("reference") != ref or signature["memory"] != memory
             or signature.get("product") != root.get("product")):
         raise ValueError("captured declaration differs from proof signature")
@@ -157,6 +192,20 @@ def audit_inputs(kernel, signature, capture, function, target):
     machine = []
     next_pointer = len(params)
     record = next_pointer + params.count(12)
+    if projected:
+        value = "Semantics_3a_blank"
+        cells = constructor("Wasm_3a_Unknown")
+        for i, field in reversed(list(enumerate(fields))):
+            tag = "bit" if field["type"] == 1 else "word"
+            ordinal = nat(field["ordinal"], 8191)
+            offset = nat(field["offset"], 8191)
+            value = f"(Semantics_3a_put {ordinal} (Semantics_3a_{tag} x{i}) {value})"
+            kind = {1: "Flag", 6: "Small", 5: "Long", 9: "Long"}[field["type"]]
+            slot = constructor("Wasm_3a_" + kind, f"x{i}")
+            cells = constructor("Wasm_3a_Cell", offset, slot, cells)
+        env = constructor("Goose_3a_Bind", nat(0), value, env)
+        address = constructor("Wasm_3a_Record", f"x{record}", nat(0), cells)
+        frame = constructor("Wasm_3a_SetAt", nat(0), address, frame)
     for i, t in enumerate(params):
         if t not in TYPES:
             raise ValueError("unknown input type")
@@ -164,7 +213,7 @@ def audit_inputs(kernel, signature, capture, function, target):
         name = f"x{i}"
         formals.append((name, ty))
         machine.append(("+" + name if memory and t == 12 else name, ty))
-        if ref and i == 1:
+        if (ref and i == 1) or i < len(fields):
             continue
         if t == 12:
             pointer = f"x{next_pointer}"
@@ -190,12 +239,12 @@ def audit_inputs(kernel, signature, capture, function, target):
             if writer and t in (5, 9):
                 kind = "Wide"
             slot = constructor("Wasm_3a_" + kind, name)
-        index = nat(i - int(bool(ref) and i > 1))
+        index = nat(i - int(bool(ref) and i > 1) + int(bool(projected)) - len(fields))
         env = constructor("Goose_3a_Bind", index, value, env)
         frame = constructor("Wasm_3a_SetAt", index, slot, frame)
     input_definition(kernel, "Capture", formals, "Goose_3a_Env", env)
     if target is not None:
-        machine.extend((f"x{i}", "Nat") for i in range(len(params), record + int(bool(ref))))
+        machine.extend((f"x{i}", "Nat") for i in range(len(params), record + int(bool(ref or projected))))
         if target.get("result_abi") == "indirect":
             dest = f"x{len(machine)}"
             machine.append((dest, "Nat"))
@@ -276,7 +325,7 @@ def exact_checks(kernel, signature, wasm, contracts):
     runner = evaluate(count)
     if wasm is not None:
         actuals = [f"+x{i}" if memory and t == 12 else f"x{i}" for i, t in enumerate(params)]
-        pointers = (params.count(12) + int(bool(signature.get("reference")))
+        pointers = (params.count(12) + int(bool(signature.get("reference") or signature.get("projected")))
                     + int(wasm.get("result_abi") == "indirect"))
         actuals += [f"x{count+i}" for i in range(pointers)]
         inputs = formals + ["Nat"] * (pointers + 1)
@@ -322,6 +371,11 @@ def audit(folder, target, signature, function, scope):
                 raise ValueError("preconditions differ from receipt")
             contracts.audit(kernel, nat, constructor)
     checks = exact_checks(kernel, signature, target, contracts) if signature else {}
+    if target and signature and signature.get("projected"):
+        statement = re.search(r"^Records_3a_linear__load : (.+) =$", kernel, re.M)
+        if not statement:
+            raise ValueError("missing record load correspondence in BendTT")
+        checks["linear_load"] = statement[1]
     if signature and signature.get("reference"):
         for name in ("advance_bound", "first_addend", "second_addend"):
             label = "Bounds_3a_" + name.replace("_", "__")

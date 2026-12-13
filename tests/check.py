@@ -108,11 +108,71 @@ def changed_resolver(work, folder):
     print("Wrong resolver results and high call-index digits were rejected")
 
 
+def record_calls(work):
+    # The helper and caller use disjoint fields. Skip the unused field
+    # without changing its contribution to the byte displacement.
+    path = work / "projection.goose"
+    path.write_text("""struct Token { code: u8, unused: i64, pending: bool }
+fn carry(t: const Token&) -> bool { return t.pending; }
+fn current(t: const Token&) -> i64 {
+    if carry(t) { return 40; }
+    return t.code;
+}
+export fn sample(code: u8, pending: bool) -> i64 {
+    var t = Token {code, 0, pending};
+    return current(t);
+}
+""")
+    folder = verify(path, "current", ROOT / "examples/records/kind",
+                    "--params", "const Token&", "--wasm", "-O0")
+    run(CLI, "replay", folder / "receipt.json", "--kernel-only")
+    # A store changes the frame, even when it leaves the returned
+    # value untouched. It cannot be treated as a read-only input.
+    path.write_text(path.read_text().replace("const Token&", "Token&")
+                    .replace("if carry(t)", "t.unused += 1; if carry(t)"))
+    verify(path, "current", ROOT / "examples/records/kind", failure="read-only record")
+    print("Record reads through a direct reborrow passed and an unmodeled store was rejected")
+
+
+def changed_field(work, folder):
+    case = work / "wrong_field"
+    shutil.copytree(folder, case)
+    code = case / "Target.bend"
+    original = code.read_text()
+    if original.count("W.Small32{37n}") != 1 or original.count("65n, 37n, 106n") != 1:
+        raise AssertionError("unexpected parser field load")
+    # Read the adjacent byte. It lies inside the record, but this
+    # program has no right to assume that it holds the same value.
+    code.write_text(original.replace("W.Small32{37n}", "W.Small32{36n}")
+                    .replace("65n, 37n, 106n", "65n, 36n, 106n"))
+    check = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case,
+                           capture_output=True, text=True)
+    if not check.returncode or "execution" not in check.stdout + check.stderr:
+        raise AssertionError(f"unexpected field verdict: {check}")
+    code.write_text(original)
+    # Even if the signature and both digests are consistent, the
+    # independent declaration walk must reject a false byte offset.
+    path = case / "receipt.json"
+    record = json.loads(path.read_text())
+    evidence = case / "capture.json"
+    capture = json.loads(evidence.read_text())
+    for item in (capture["functions"][0], record["signature"]):
+        item["projected"]["observed"][0]["offset"] += 1
+    evidence.write_text(json.dumps(capture))
+    record["artifacts_sha256"]["capture.json"] = hashlib.sha256(evidence.read_bytes()).hexdigest()
+    path.write_text(json.dumps(record))
+    check = subprocess.run([CLI, "replay", path, "--kernel-only"], capture_output=True, text=True)
+    if not check.returncode or "inconsistent projected record fields" not in check.stderr:
+        raise AssertionError(f"unexpected projected input verdict: {check}")
+    print("A wrong field load and a stale record layout were rejected")
+
+
 def compiler_examples(work):
     folders = batch(SELFHOST / "main.goose", ROOT / "examples/compiler.json")
     for name, folder in folders.items():
         run("node", ROOT / "tests/wasm.mjs", folder)
     changed_resolver(work, folders["source_absolute"])
+    changed_field(work, folders["parse_kind"])
     print(f"{len(folders)} compiler functions passed runtime checks against independent oracles")
 
 
@@ -931,6 +991,7 @@ with tempfile.TemporaryDirectory() as directory:
     float_readers(work)
     writers(work)
     changed_writes(work)
+    record_calls(work)
     if SELFHOST.is_dir():
         compiler_examples(work)
     else:

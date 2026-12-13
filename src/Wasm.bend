@@ -132,6 +132,10 @@ type Slot is Data:
   Available{added: Nat, spare: Nat}
   Available64{added: Nat, spare: Nat}
   Wide{bits: Nat}
+  # Read-only fields keyed by actual byte offsets. Missing offsets
+  # and reads with the wrong width always fault.
+  Record{address: Nat, offset: Nat, fields: Slot}
+  Cell{offset: Nat, value: Slot, rest: Slot}
   Dest{address: Nat, offset: Nat}
   Frame{offset: Nat}
   Ceiling{}
@@ -284,6 +288,24 @@ def push(value: Slot, ls: Locals, stack: Stack, state: State) -> Flow:
       Trap{}
     case x:
       Run{ls, Push{x, stack}, state}
+
+def field(cells: Slot, +offset: Nat) -> Slot:
+  match cells:
+    case Cell{key, value, rest}:
+      Bool.pick(Slot, Nat.is_eq(key, offset), value, field(rest, offset))
+    case _:
+      Unknown{}
+
+def load_field(value: Slot, wide: Bool, ls: Locals, stack: Stack, state: State) -> Flow:
+  match value wide:
+    case Flag{x} False{}:
+      Run{ls, Push{Flag{x}, stack}, state}
+    case Small{x} False{}:
+      Run{ls, Push{Small{x}, stack}, state}
+    case Long{x} True{}:
+      Run{ls, Push{Long{x}, stack}, state}
+    case _ _:
+      Trap{}
 
 def load64(stack: Stack, ls: Locals, state: State) -> Flow:
   match stack state:
@@ -602,6 +624,18 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{Dest{addr, 8n}, s}, state}
     case Add32{} Push{Small{8n}, Push{Ref{location, ptr, data, pos}, s}}:
       Run{ls, Push{Position{}, s}, state}
+    case Add32{} Push{Flag{True{}}, Push{Record{ptr, 0n, fields}, s}}:
+      Run{ls, Push{Record{ptr, 1n, fields}, s}, state}
+    case Add32{} Push{Small{n}, Push{Record{ptr, 0n, fields}, s}}:
+      Run{ls, Push{Record{ptr, n, fields}, s}, state}
+    case Add32{} Push{Large{n}, Push{Record{ptr, 0n, fields}, s}}:
+      Run{ls, Push{Record{ptr, n, fields}, s}, state}
+    case Add32{} Push{Mask{}, Push{Record{ptr, 0n, fields}, s}}:
+      Run{ls, Push{Record{ptr, 255n, fields}, s}, state}
+    case Load8{} Push{Record{ptr, at, fields}, s}:
+      load_field(field(fields, at), False{}, ls, s, state)
+    case Load64{} Push{Record{ptr, at, fields}, s}:
+      load_field(field(fields, at), True{}, ls, s, state)
     case Load64{} s:
       load64(s, ls, state)
     case Store64{} s:

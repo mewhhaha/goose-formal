@@ -235,7 +235,7 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [16 functions](examples/compiler.json)
+as one optimized Wasm library and proves [19 functions](examples/compiler.json)
 in that build. The proofs include calls that the optimizer inlines.
 
 - [The lexer](examples/lexer) recognizes exactly the decimal digits.
@@ -246,6 +246,10 @@ in that build. The proofs include calls that the optimizer inlines.
   `..` alone or followed by either separator. The proofs cover empty input,
   all byte values and the guard on every load. These are syntax checks.
   They make no claim about filesystem normalization or resolution.
+- [Record reads](examples/records) connect the parser's pending `>` to
+  the current token kind, the bounds analysis stop flag to `needs_serial`
+  and the code generator's raw-value test to equality with a nonnegative
+  node number. The last condition rules out matching negative sentinels.
 - The [parser](examples/assignment) and [code generator](examples/operator)
   share a [specification of assignments](src/Compiler.bend). For example,
   `+=` and `++` both use addition. Only the former is a binary assignment.
@@ -293,6 +297,24 @@ s=../goose-to-wasm/selfhost
 ./gooxedo verify "$s/main.goose" opt_flip_cmp examples/flip \
   --module "$s/optimizer.goose" --wasm -O2
 ```
+
+## Read fields of a borrowed record
+
+For a leading `T&` or `const T&` used only for scalar reads, the value
+parameters to `Model.run` start with the fields the function or a direct
+callee reads, in declaration order. Other arguments follow. For example,
+
+```sh
+./gooxedo verify ../goose-to-wasm/selfhost/main.goose parse_kind examples/records/kind \
+  --module ../goose-to-wasm/selfhost/parser.goose --wasm -O2
+```
+
+This checks `Model.run(kind, half_angle)`. The field `kind` is a byte and
+`half_angle` a Boolean. When `half_angle` is true the answer is always the
+token ID 40. Otherwise it is the unchanged value of `kind`. Inspect
+`signature.projected.observed` in the receipt for the input names, field
+ordinals, type IDs and byte offsets. The [memory proof](src/Records.bend)
+relates these loads to reads of the corresponding bytes in linear memory.
 
 ## Verify a function
 
@@ -454,6 +476,9 @@ for overloaded names. Supported types are `bool`, signed and unsigned 8-,
 and `const u8[:]`. Slice arguments use a Nat length
 when only the length is observed. When the call graph reads bytes or
 returns a view, the model takes a `List<&2, Nat>` of bytes.
+A leading read-only record projection supports `bool`, `u8`, `i64` and
+`u64` fields of ordinary packed records and same-type direct reborrows.
+The two-field mutable cursor and dynamic output buffer have separate profiles.
 
 The source fragment supports immutable lets, checked module constants
 with integer literal initializers, unsigned and signed i64 comparisons,

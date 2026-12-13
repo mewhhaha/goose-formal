@@ -150,6 +150,7 @@ def extract_many(source, requests, optimization, archive=None):
             "signature": {"parameters": captured.parameters, "results": captured.results,
                           "memory": captured.memory, "reference": captured.reference,
                           **({"writer": captured.writer} if captured.writer else {}),
+                          **({"projected": captured.projected} if captured.projected else {}),
                           **({"product": captured.product} if captured.product else {})},
         }))
     return results
@@ -157,7 +158,7 @@ def extract_many(source, requests, optimization, archive=None):
 
 def hashes(folder, target, version=FORMAT):
     extras = (*WASM_FILES, "Target.bend", "Module.wasm") if target is not None else ()
-    optional = ("Memory.bend", "Store.bend", "Bounds.bend", "Slices.bend", "Packing.bend", "Scan.bend", "Loop.bend")
+    optional = ("Memory.bend", "Records.bend", "Store.bend", "Bounds.bend", "Slices.bend", "Packing.bend", "Scan.bend", "Loop.bend")
     helpers = [name for name in (*PROOF_LIBRARY, *EXAMPLE_LIBRARIES, *optional) if (folder / name).exists()]
     if target and (folder / "BACKEND.bend").exists():
         helpers.append("BACKEND.bend")
@@ -198,6 +199,10 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None):
             shutil.copyfile(ROOT / "src" / name, folder / name)
         if captured.memory:
             shutil.copyfile(ROOT / "src/Memory.bend", folder / "Memory.bend")
+        if captured.projected:
+            for name in ("Records.bend", "Endian.bend"):
+                shutil.copyfile(ROOT / "src" / name, folder / name)
+            modules["Verify.bend"] = "import ./Records.bend as Records\n" + modules["Verify.bend"]
         if captured.writer:
             shutil.copyfile(ROOT / "src/Store.bend", folder / "Store.bend")
             modules["Verify.bend"] = "import ./Store.bend as Store\n" + modules["Verify.bend"]
@@ -284,6 +289,12 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None):
         receipt["assumptions"].append(
             "The dynamic byte buffer is live and exclusive, its elements are bytes, "
             "and successful allocation of the appended bytes is possible.")
+    if captured.projected:
+        description = ", ".join(f"{f['name']} at byte {f['offset']}"
+                                for f in captured.projected["observed"])
+        receipt["assumptions"].append(
+            f"The leading {captured.projected['name']} reference is live, stable and correctly typed "
+            f"throughout the call. Its projected inputs in declaration order are {description or 'empty'}.")
     if captured.reference:
         receipt["assumptions"].append(
             "The leading mutable record reference is live and exclusive. Its byte buffer is immutable.")
@@ -299,10 +310,14 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None):
                 "Its arena cursor is at the end of the buffer, at or above the arena floor, with "
                 f"{receipt['wasm']['spare_bytes']} writable bytes before the control block. "
                 "Header, payload and allocator metadata are disjoint and within fewer than 65536 pages.")
-        elif captured.memory:
+        elif captured.memory and (captured.reference or 12 in captured.parameters):
             receipt["assumptions"].append(
                 "The immutable slice occupies valid linear memory at its packed address, "
                 "with address + length <= 2^32.")
+        if captured.projected:
+            receipt["assumptions"].append(
+                f"The packed {captured.projected['bytes']}-byte record fits in linear memory at its "
+                "base pointer. Each observed field contains its input in little-endian order.")
         if receipt["wasm"].get("result_abi") == "indirect":
             receipt["assumptions"].append(
                 "The extra output address denotes a writable 16-byte cursor disjoint from all inputs.")

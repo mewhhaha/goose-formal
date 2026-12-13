@@ -30,6 +30,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
   match e:
     case G.Abort{}:
       G.Abort{}
+    case G.Member{i, ordinal}:
+      G.Member{i, ordinal}
     case G.Name{i}:
       G.Name{i}
     case G.Boolean{b}:

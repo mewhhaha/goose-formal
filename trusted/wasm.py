@@ -37,6 +37,9 @@ def locate(ir, function, source, stats, module):
                and all(ir["types"][f["type_id"]]["size"] == 8 for f in fields),
                "unsupported Wasm32 cursor layout")
 
+    if record := function.get("projected"):
+        expect(ir["pointer_bytes"] == 4 and ir["types"][record["id"]]["size"] == 4,
+               "expected a Wasm32 record reference")
     if writer := function.get("writer"):
         expect(ir["pointer_bytes"] == 4 and ir["types"][writer["id"]]["size"] == 4
                and ir["types"][writer["element"]]["size"] == 24,
@@ -211,8 +214,15 @@ class Target:
         params = [f"{name}: {capture.param_type(ty)}" for name, ty in zip(names, parameters)]
         args = ", ".join(names)
         locals_ = "W.BaseLocals{}"
+        fields = capture.projected["observed"] if capture.projected else []
+        if capture.projected:
+            cells = "W.Unknown{}"
+            for i, field in reversed(list(enumerate(fields))):
+                tag = {1: "Flag", 6: "Small", 5: "Long", 9: "Long"}[field["type"]]
+                cells = f"W.Cell{{{field['offset']}n, W.{tag}{{p{i}}}, {cells}}}"
+            locals_ = f"W.SetAt{{0n, W.Record{{record, 0n, {cells}}}, {locals_}}}"
         for i, t in enumerate(parameters):
-            if capture.reference and i == 1:
+            if (capture.reference and i == 1) or i < len(fields):
                 continue
             if t == 12:
                 names.append(f"ptr{i}")
@@ -232,13 +242,13 @@ class Target:
                 slot = f"W.Output{{ptr0, p0, {self.metadata['spare_bytes']}n}}"
             if capture.reference and i == 0:
                 slot = "W.Ref{record, ptr0, p0, p1}"
-            index = i - int(bool(capture.reference) and i > 0)
+            index = i - int(bool(capture.reference) and i > 0) + int(bool(capture.projected)) - len(fields)
             locals_ = f"W.SetAt{{{index}n, {slot}, {locals_}}}"
-        if capture.reference:
+        if capture.reference or capture.projected:
             names.append("record")
             params.append("record: Nat")
         if self.metadata.get("result_abi") == "indirect":
-            index = len(parameters) - int(bool(capture.reference))
+            index = len(capture.evidence["functions"][0]["params"])
             names.append("dest")
             params.append("dest: Nat")
             locals_ = f"W.SetAt{{{index}n, W.Dest{{dest, 0n}}, {locals_}}}"
@@ -248,9 +258,9 @@ class Target:
         goose = f"G.eval(C.tree(), C.inputs({args}), S.Modulo{{m}})"
         body = "  {==}"
         booleans = [f"p{i}" for i, t in enumerate(parameters) if t == 1]
-        if parameters == [12, 5] and capture.memory and not (capture.reference or capture.writer):
+        if not capture.projected and parameters == [12, 5] and capture.memory and not (capture.reference or capture.writer):
             body = offset_cases(capture, "execution(t, i, ptr0, m)")
-        elif parameters in ([6], [5], [9]):
+        elif not capture.projected and parameters in ([6], [5], [9]):
             # Different short-circuit trees need not reduce to the same
             # symbolic term. Split at small literals, then check one
             # universal case for the entire tail, including negative i64s.

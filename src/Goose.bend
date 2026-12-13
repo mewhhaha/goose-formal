@@ -7,6 +7,7 @@ type Expr is Data:
   # Explicit failure of a checked sum or a caller obligation.
   Abort{}
   Name{symbol: Nat}
+  Member{symbol: Nat, ordinal: Nat}
   Boolean{value: Bool}
   Constant{slot: Nat, value: Nat}
   Integer{value: Nat}
@@ -61,6 +62,8 @@ def eval(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.Fault{}
     case Name{sym}:
       lookup(env, sym)
+    case Member{sym, ordinal}:
+      S.member(lookup(env, sym), ordinal)
     case Boolean{b}:
       S.bit(b)
     case Constant{slot, n}:

@@ -115,6 +115,41 @@ if (name === "select") {
   for (let c = 0; c < 256; c++) {
     assert.equal(call(c), Number(oracle.test(String.fromCharCode(c))), name + "(" + c + ")");
   }
+} else if (["parse_kind", "cg_raw_value", "opt_bound_stopped"].includes(name)) {
+  // The concrete byte offsets below come from the compiler record
+  // declarations. They are intentionally independent of the receipt.
+  const size = {parse_kind: 86, cg_raw_value: 361, opt_bound_stopped: 18}[name];
+  const memory = instance.exports.memory.buffer;
+  const actual = Buffer.from(memory);
+  const expected = Buffer.from(memory.slice(0));
+  assert.equal(instance.exports.a.value, 0);
+  for (const base of [131, memory.byteLength - size]) {
+    actual.fill(0x5b, base, base + size);
+    expected.fill(0x5b, base, base + size);
+    if (name === "parse_kind") {
+      for (let kind = 0; kind < 256; kind++) for (const half of [0, 1]) {
+        actual[base + 32] = expected[base + 32] = kind;
+        actual[base + 37] = expected[base + 37] = half;
+        assert.equal(call(base), BigInt(half ? 40 : kind));
+      }
+    } else if (name === "cg_raw_value") {
+      for (const stored of ids) {
+        actual.writeBigInt64LE(stored, base + 289);
+        expected.writeBigInt64LE(stored, base + 289);
+        for (const node of [stored, stored ^ 1n, stored ^ (1n << 48n), -1n]) {
+          assert.equal(call(base, node), Number(node >= 0n && node === stored));
+        }
+      }
+    } else {
+      for (const serial of [0, 1]) {
+        actual[base + 17] = expected[base + 17] = serial;
+        assert.equal(call(base), serial);
+      }
+    }
+    assert.equal(instance.exports.memory.buffer, memory);
+    assert.equal(instance.exports.a.value, 0);
+    assert.deepEqual(actual, expected);
+  }
 } else if (name === "source_absolute" || name === "source_path_spelling") {
   assert.equal(instance.exports.a.value, 0);
   const memory = instance.exports.memory.buffer;

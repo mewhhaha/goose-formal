@@ -93,7 +93,7 @@ law calls:
             if t == 12:
                 names.append(f"ptr{i}")
                 context += f"  for +ptr{i}: Nat\n"
-        if capture.reference:
+        if capture.reference or capture.projected:
             names.append("record")
             context += "  for +record: Nat\n"
         if target[0].metadata.get("result_abi") == "indirect":

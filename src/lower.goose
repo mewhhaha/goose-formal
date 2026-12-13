@@ -5,7 +5,7 @@ import ir;
 // its arguments, even if a parameter is unused in the body.
 struct Binding { symbol: i64, ty: i64 }
 struct Context { ir: IR, bindings: const Binding[:], function: Node, cell: i64 }
-struct Work { memory: bool = false, pending: i64[>..] }
+root struct Work { memory: bool = false, pending: i64[>..], fields: i64[>..] }
 
 fn reject(ir: IR, n: Node, why: const u8[:]) {
     let line = if n.token >= 0 { ir.tokens[n.token].line } else { 0 };
@@ -76,6 +76,50 @@ fn cursor_type(ir: IR, ty: i64) -> bool {
     let ref_type = ir.types[ty];
     if ref_type.kind != 7 || ref_type.flags != 0 || ref_type.element < 0 { return false; }
     return cursor_value(ir, ref_type.element);
+}
+
+// A plain record reference can be observed through scalar fields. For
+// a mutable borrow every use must still be a read or a direct reborrow
+// into the same profile. No record value may escape.
+fn projected(ir: IR, ty: i64) -> bool {
+    if ty < 0 || cursor_type(ir, ty) { return false; }
+    let r = ir.types[ty];
+    if r.kind != 7 || (r.flags != 0 && r.flags != 4) || r.element < 0 { return false; }
+    let t = ir.types[r.element];
+    return t.kind == 8 && t.flags == 0;
+}
+
+fn member(c: Context, n: Node, work: Work&) -> i64 {
+    let ir = c.ir;
+    if c.function.first < 0 || n.left < 0 { reject(ir, n, "expected record member"); }
+    let param = ir.nodes[c.function.first];
+    let base = ir.nodes[n.left];
+    if !projected(ir, param.ty) || base.kind != N_UNARY || base.integer != 23 ||
+       base.ty != ir.types[param.ty].element || base.coerced >= 0 || base.left < 0 {
+        reject(ir, n, "expected dereferenced record");
+    }
+    let arg = ir.nodes[base.left];
+    if arg.kind != N_NAME || arg.ty != param.ty || arg.symbol != param.symbol || arg.coerced >= 0 {
+        reject(ir, n, "expected the leading reference");
+    }
+    var ordinal = 0;
+    var id = ir.types[base.ty].first;
+    while id >= 0 {
+        let field = ir.nodes[id];
+        if field.kind != N_FIELD { reject(ir, field, "expected field declaration"); }
+        if n.symbol == id {
+            if n.ty != field.ty || (n.ty != BOOL && n.ty != U8 && n.ty != I64 && n.ty != U64) {
+                reject(ir, n, "unsupported record field type");
+            }
+            work.fields.push(id);
+            work.memory = true;
+            return ordinal;
+        }
+        ordinal += 1;
+        id = field.next;
+    }
+    reject(ir, n, "field outside the leading record");
+    return -1;
 }
 
 fn stateful(ir: IR, f: Node) -> bool {
@@ -167,11 +211,14 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         out.append("S.apply(~S.pair, ");
         expr(c, data.right, work, out); out.append(", ");
         expr(c, pos.right, work, out); out.push(')');
+    } else if n.kind == N_MEMBER && c.cell < 0 {
+        let position = member(c, n, work);
+        out.append(str("S.member(v0, ", position, "n)"));
     } else if n.kind == N_MEMBER {
         let field = cursor_field(c, n);
         out.append(str(if field == 0 { "S.first(v" } else { "S.second(v" }, c.cell, ")"));
     } else if n.kind == N_NAME {
-        if cursor_type(ir, n.ty) { reject(ir, n, "reference escape"); }
+        if cursor_type(ir, n.ty) || projected(ir, n.ty) { reject(ir, n, "reference escape"); }
         for b, i in c.bindings {
             if b.symbol >= 0 && b.symbol == n.symbol && b.ty == n.ty {
                 out.append(str("v", i));
@@ -379,6 +426,13 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                         reject(ir, n, "expected reborrow of the exclusive reference");
                     }
                     out.append(str("v", c.cell));
+                } else if arg_id == n.first && projected(ir, ir.nodes[param_id].ty) {
+                    let a = ir.nodes[arg_id];
+                    if a.kind != N_NAME || a.coerced >= 0 || c.function.first < 0 ||
+                       a.symbol != ir.nodes[c.function.first].symbol {
+                        reject(ir, n, "expected a direct record reborrow");
+                    }
+                    out.append("v0");
                 } else if arg_id == guarded {
                     emit_sum(c, ir.nodes[arg_id], work, out);
                 } else {
@@ -405,10 +459,15 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
 fn emit_result(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     let ir = c.ir;
     if id < 0 { reject(ir, c.function, "missing return"); }
+    if ir.nodes[id].kind == N_ASSIGN && c.function.first >= 0 &&
+       projected(ir, ir.nodes[c.function.first].ty) {
+        reject(ir, ir.nodes[id], "write to a read-only record projection");
+    }
     let ret = ir.nodes[id];
     let expected = ir.nodes[c.function.left];
     if ret.kind != N_RETURN || ret.symbol != c.function.symbol || ret.next >= 0 || ret.first < 0 ||
-        ir.nodes[ret.first].ty != expected.ty {
+        (ir.nodes[ret.first].ty != expected.ty &&
+         !(expected.ty == I64 && ir.nodes[ret.first].ty == U8 && expected.next < 0)) {
         reject(ir, ret, "expected a final return without conversion");
     }
     let second = ir.nodes[ret.first].next;
@@ -487,7 +546,7 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     while id >= 0 {
         let p = ir.nodes[id];
         if p.kind != N_PARAM || p.symbol < 0 { reject(ir, p, "unsupported parameter"); }
-        if bindings.len > 0 && (cursor_type(ir, p.ty) || buffer_type(ir, p.ty)) {
+        if bindings.len > 0 && (cursor_type(ir, p.ty) || buffer_type(ir, p.ty) || projected(ir, p.ty)) {
             reject(ir, p, "multiple or non-leading references");
         }
         if bindings.len > 0 { out.append(", "); }
@@ -661,6 +720,7 @@ fn lower(ir: IR, target: i64, selected: const u8[:], out: u8[>..]&) {
     var bodies: u8[>..] = [];
     var aliases: u8[>..] = [];
     var memory = false;
+    var fields: i64[>..] = [];
     out.append("import Base\nimport ./Semantics.bend as S\n\n");
     while stack.len > 0 {
         let index = stack.pop();
@@ -672,11 +732,12 @@ fn lower(ir: IR, target: i64, selected: const u8[:], out: u8[>..]&) {
         }
         if defs[index].emitted { continue; }
         if defs[index].start >= 0 { reject(ir, ir.nodes[index], "recursive call graph"); }
-        var work = Work { pending: [], .. };
+        var work = Work { pending: [], fields: [], .. };
         defs[index].start = bodies.len;
         emit_function(ir, index, work, bodies);
         defs[index].end = bodies.len;
         if work.memory { memory = true; }
+        fields.append(work.fields);
         stack.push(-1 - index);
         for callee, i in work.pending {
             stack.push(callee);
@@ -691,7 +752,33 @@ fn lower(ir: IR, target: i64, selected: const u8[:], out: u8[>..]&) {
     var id = f.first;
     while id >= 0 {
         let ty = ir.nodes[id].ty;
-        if i > 0 { out.append(", "); args.append(", "); }
+        if i > 0 { out.append(", "); }
+        if id != f.first { args.append(", "); }
+        if projected(ir, ty) {
+            if id != f.first { reject(ir, f, "only one leading reference is supported"); }
+            // Parameter order follows the declaration, including when
+            // different callees use different subsets of the fields.
+            var field_id = ir.types[ir.types[ty].element].first;
+            var ordinal = 0;
+            while field_id >= 0 {
+                var used = false;
+                for referenced in fields { if referenced == field_id { used = true; } }
+                let field = ir.nodes[field_id];
+                if used {
+                    if i != 0 { out.append(", "); }
+                    out.append(str("+p", i, ": ", bend_type(field.ty, memory)));
+                    let convert = if field.ty == BOOL { "bit" } else { "word" };
+                    args.append(str("S.put(", ordinal, "n, S.", convert, "(p", i, "), "));
+                    i += 1;
+                }
+                field_id = field.next;
+                ordinal += 1;
+            }
+            args.append("S.blank()");
+            for k in i { args.push(')'); }
+            id = ir.nodes[id].next;
+            continue;
+        }
         if buffer_type(ir, ty) {
             if i != 0 { reject(ir, f, "only one leading reference is supported"); }
             out.append("+p0: List<&2, Nat>");

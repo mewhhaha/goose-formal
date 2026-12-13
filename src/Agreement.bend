@@ -30,6 +30,10 @@ def entry(x: S.Value, b: Bool, -rest: Type, ok: F.accept(S.predicate(x), b, rest
       match ok:
     case S.Good{S.Float{w, n}} _:
       match ok:
+    case S.Good{S.EmptyRecord{}} _:
+      match ok:
+    case S.Good{S.Field{key, value, rest}} _:
+      match ok:
     case S.Good{S.Buffer{start, xs}} _:
       match ok:
     case S.Good{S.View{o, n, data}} _:

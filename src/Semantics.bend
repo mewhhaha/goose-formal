@@ -12,6 +12,8 @@ type Atom is Data:
   View{offset: Nat, size: Nat, buffer: List<&2, Nat>}
   Pair{first: Atom, second: Atom}
   Buffer{prefix: List<&2, Nat>, appended: List<&2, Nat>}
+  EmptyRecord{}
+  Field{ordinal: Nat, value: Atom, rest: Atom}
 
 type Value is Data:
   Fault{}
@@ -42,6 +44,18 @@ def apply(~op: Atom -> Atom -> Value, first: Value, second: Value) -> Value:
   match first second:
     case Good{a} Good{b}:
       op(a, b)
+    case _ _:
+      Fault{}
+
+# Only fields used by the body or a callee need a value. The keys
+# here are declaration ordinals, independent of byte layout.
+def blank() -> Value:
+  Good{EmptyRecord{}}
+
+def put(ordinal: Nat, value: Value, record: Value) -> Value:
+  match value record:
+    case Good{v} Good{r}:
+      Good{Field{ordinal, v, r}}
     case _ _:
       Fault{}
 
@@ -250,6 +264,20 @@ def advance(cell: Atom, by: Atom) -> Value:
 # call returns a pair consisting of its result and the final record.
 def finish(first_result: Value, +outcome: Value) -> Value:
   seq(outcome, apply(~pair, apply(~pair, first_result, first(outcome)), second(outcome)))
+
+def find_field(record: Atom, +ordinal: Nat) -> Value:
+  match record:
+    case Field{key, value, rest}:
+      choose(bit(Nat.is_eq(key, ordinal)), Good{value}, find_field(rest, ordinal))
+    case _:
+      Fault{}
+
+def member(record: Value, ordinal: Nat) -> Value:
+  match record:
+    case Good{r}:
+      find_field(r, ordinal)
+    case Fault{}:
+      Fault{}
 
 def logic(op: Op, a: Bool, b: Value) -> Value:
   match op:

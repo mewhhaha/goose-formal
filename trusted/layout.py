@@ -124,7 +124,7 @@ def layout(module):
 
 
 def checked_signature(function, actual):
-    reference = function.get("reference") or function.get("writer")
+    reference = function.get("reference") or function.get("writer") or function.get("projected")
     ref_id = reference["id"] if reference else None
 
     def abi(types):
@@ -146,7 +146,7 @@ def checked_signature(function, actual):
 
 
 def describe(function):
-    reference = function.get("reference") or function.get("writer")
+    reference = function.get("reference") or function.get("writer") or function.get("projected")
     ref_id = reference["id"] if reference else None
     product = function.get("product")
     results = [product["name"] if product and i == product["id"] else TYPES[i][0]

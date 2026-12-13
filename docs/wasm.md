@@ -51,6 +51,26 @@ supports a single-counter loop and excludes calls into the host.
 Each supported mutable input has a separate memory profile. Unknown
 addresses and accesses outside that profile produce a fault.
 
+## Packed records
+
+For [scalar field reads](../examples/records) the source interpreter keys
+fields by declaration ordinal. The Wasm interpreter uses the byte offset
+from the actual address calculation. The checker walks *all* fields to
+verify the layout, including fields omitted from the proof inputs. The
+kernel audit reconstructs the source environment and Wasm frame separately.
+An offset with no corresponding field, a different access width or a store
+through this read-only reference faults. For example, `cg_raw_value` uses
+an eight-byte little-endian load at offset 289.
+
+The incoming record must be live, stable and correctly typed. Its full
+extent must fit in linear memory. A mutable reference used by this profile
+still requires exclusive access. The [linear_load proof](../src/Records.bend)
+assumes the selected cell contains the value represented at the field start
+and relates an interpreter step to decoding bytes at the *absolute* address.
+It quantifies over arbitrary bytes before the record and on both sides of
+the field. Canonical booleans occupy one byte. Alignment is unnecessary for
+Wasm integer loads.
+
 ## Byte loads and calls
 
 `make read` checks `read_u8` and its call to `range_ok`. A call consumes

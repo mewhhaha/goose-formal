@@ -71,7 +71,8 @@ def select(ir, name, params=None, module=0):
                     return "u8[>..]&"
                 if item["kind"] == 8:
                     decl = row(nodes, item["declaration"])
-                    return row(tokens, decl["token"])["text"] + "&"
+                    prefix = "const " if ref["flags"] == 4 else ""
+                    return prefix + row(tokens, decl["token"])["text"] + "&"
             return None
 
         requested = [s.strip() for s in params.split(",")] if params.strip() else []
@@ -97,6 +98,10 @@ class Capture:
         return self.evidence["functions"][0]["reference"]
 
     @property
+    def projected(self):
+        return self.evidence["functions"][0].get("projected")
+
+    @property
     def writer(self):
         return self.evidence["functions"][0].get("writer")
 
@@ -118,10 +123,17 @@ class Capture:
         env = "G.EmptyEnv{}"
         if self.reference:
             env = f"G.Bind{{0n, S.cursor(p0, p1), {env}}}"
+        fields = self.projected["observed"] if self.projected else []
+        if self.projected:
+            record = "S.blank()"
+            for i, field in reversed(list(enumerate(fields))):
+                tag = "bit" if field["type"] == 1 else "word"
+                record = f"S.put({field['ordinal']}n, S.{tag}(p{i}), {record})"
+            env = f"G.Bind{{0n, {record}, {env}}}"
         for i, ty in enumerate(self.parameters):
-            if self.reference and i < 2:
+            if (self.reference and i < 2) or i < len(fields):
                 continue
-            slot = i - int(bool(self.reference))
+            slot = i - int(bool(self.reference)) + int(bool(self.projected)) - len(fields)
             tag = {1: "bit", 2: "i8", 3: "i16", 10: "f32", 11: "f64", 12: "view" if self.memory else "extent"}.get(ty, "word")
             if i == 0 and self.writer:
                 tag = "buffer"
@@ -183,6 +195,7 @@ class Projection:
         self.constants = {}
         self.intrinsics = {}
         self.products = {}
+        self.records = {}
         self.projection = {}
         self.functions = {}
         self.active = set()
@@ -213,7 +226,8 @@ class Projection:
         declaration = row(self.nodes, record["declaration"])
         name = self.record(declaration)["text"]
         fields = list(chain(self.nodes, record["first"]))
-        require(declaration["kind"] == 5 and declaration["type_id"] == record["id"]
+        require(declaration["kind"] == 5 and not declaration["flags"] & (1 << 43)
+                and declaration["type_id"] == record["id"]
                 and record["first"] == declaration["first"]
                 and [f["type_id"] for f in fields] == [12, 5]
                 and all(f["kind"] == 6 for f in fields), "unsupported reference layout")
@@ -223,13 +237,44 @@ class Projection:
         self.memory = True
         return {"name": name, "id": ty, "fields": [f["id"] for f in fields]}
 
+    def record_reference(self, ty):
+        """Check the entire field sequence, even though only some values are used."""
+        if ty in self.records:
+            return self.records[ty]
+        ref = row(self.types, ty)
+        require(ref["kind"] == 7 and ref["flags"] in (0, 4), "unsupported reference flags")
+        table = row(self.types, ref["element"])
+        require(table["kind"] == 8 and table["flags"] == 0, "expected ordinary record")
+        decl = row(self.nodes, table["declaration"])
+        fields = list(chain(self.nodes, table["first"]))
+        require(decl["kind"] == 5 and not decl["flags"] & (1 << 43) and decl["type_id"] == table["id"]
+                and decl["first"] == table["first"] and fields, "invalid record declaration")
+        sizes = []
+        offset = 0
+        for field in fields:
+            item = row(self.types, field["type_id"])
+            require(field["kind"] == 6 and field["integer"] == offset and item["size"] > 0,
+                    "inconsistent packed field layout")
+            sizes.append(item["size"])
+            offset += item["size"]
+            self.record(field)
+        require(table["size"] == offset, "inconsistent packed record size")
+        prefix = "const " if ref["flags"] == 4 else ""
+        self.memory = True
+        self.records[ty] = {
+            "id": ty, "name": prefix + self.record(decl)["text"] + "&",
+            "element": table["id"], "declaration": decl["id"], "bytes": offset,
+            "fields": [f["id"] for f in fields], "sizes": sizes, "observed": [],
+        }
+        return self.records[ty]
+
     def ref_name(self, n, scope):
         self.record(n)
         require(n["kind"] == 17 and n["symbol"] in scope and n["coerced_type"] == -1
                 and n["captures"] == -1, "invalid reference name")
         binding = self.bindings[n["symbol"]]
         owner = self.functions[binding["owner"]]
-        ref = owner["reference"] or owner.get("writer")
+        ref = owner["reference"] or owner.get("writer") or owner.get("projected")
         require(ref and binding["type"] == ref["name"] and n["type_id"] == ref["id"],
                 "wrong reference binding")
         return binding["slot"], ref
@@ -247,7 +292,17 @@ class Projection:
         require(deref["type_id"] == ref["element"] and field["id"] in ref["fields"]
                 and self.record(field)["text"] == token["text"]
                 and n["type_id"] == field["type_id"], "field does not belong to reference")
-        return slot, ref["fields"].index(field["id"])
+        ordinal = ref["fields"].index(field["id"])
+        if "observed" in ref:
+            ty = field["type_id"]
+            self.check_type(ty)
+            require(ty in (1, 5, 6, 9) and ref["sizes"][ordinal] == (1 if ty in (1, 6) else 8),
+                    "unsupported record field type")
+            info = {"ordinal": ordinal, "type": ty, "name": token["text"], "offset": field["integer"]}
+            if info not in ref["observed"]:
+                ref["observed"].append(info)
+                ref["observed"].sort(key=lambda f: f["ordinal"])
+        return slot, ordinal, "observed" in ref
 
     def bind(self, fn, n, kind, scope, reference=None, mutable=False):
         t = self.record(n)
@@ -301,7 +356,7 @@ class Projection:
         self.memory |= 12 in results
         params = list(chain(self.nodes, fn["first"]))
         scope = set()
-        ref = writer = None
+        ref = writer = projected = None
         if not results:
             require(params, "expected a leading byte buffer for a void function")
             ty = row(self.types, params[0]["type_id"])
@@ -314,8 +369,14 @@ class Projection:
             writer = {"name": "u8[>..]&", "id": ty["id"], "element": buf["id"]}
             self.memory = True
         elif params and row(self.types, params[0]["type_id"])["kind"] == 7:
-            ref = self.reference(params[0]["type_id"])
-        slots = [self.bind(fn, p, 4, scope, (ref or writer) if i == 0 else None)
+            ty = row(self.types, params[0]["type_id"])
+            table = row(self.types, ty["element"])
+            if (ty["flags"] == 0 and table["kind"] == 8 and
+                    [f["type_id"] for f in chain(self.nodes, table["first"])] == [12, 5]):
+                ref = self.reference(ty["id"])
+            else:
+                projected = self.record_reference(ty["id"])
+        slots = [self.bind(fn, p, 4, scope, (ref or writer or projected) if i == 0 else None)
                  for i, p in enumerate(params)]
         entry = {"root": key, "function": token["text"], "source": token["source"],
                  "index": len(self.functions), "params": [p["type_id"] for p in params],
@@ -324,6 +385,8 @@ class Projection:
             entry["writer"] = writer
         if product:
             entry["product"] = product
+        if projected:
+            entry["projected"] = projected
         self.functions[key] = entry
         block = row(self.nodes, fn["right"])
         self.record(block)
@@ -405,8 +468,8 @@ class Projection:
                 and action["type_id"] == 0 and action["symbol"] == -1
                 and row(self.nodes, action["right"])["type_id"] == 5,
                 "unsupported field update")
-        slot, field = self.member(row(self.nodes, action["left"]), scope)
-        require(field == 1, "expected cursor increment")
+        slot, field, projected = self.member(row(self.nodes, action["left"]), scope)
+        require(not projected and field == 1, "expected cursor increment")
         amount = self.term(action["right"], scope)
         previous = f"G.Name{{{slot}n}}"
         return slot, previous, f"G.Advance{{{previous}, {amount}}}"
@@ -497,7 +560,9 @@ class Projection:
         require(ret["kind"] == 33 and ret["symbol"] == fn["symbol"] and ret["next"] == -1,
                 "expected final local return")
         values = list(chain(self.nodes, ret["first"]))
-        require([v["type_id"] for v in values] == results, "wrong return types")
+        actual = [v["type_id"] for v in values]
+        # A u8 magnitude is unchanged when widened to i64.
+        require(actual == results or (actual == [6] and results == [5]), "wrong return types")
         entry = self.functions[fn["id"]]
         last = values[-1]
         if (entry["reference"] and last["kind"] == 20 and last["first"] >= 0
@@ -539,11 +604,13 @@ class Projection:
         target = self.function(fn)
         require(bool(target["reference"] or target.get("writer")) == effect, "call effect mismatch")
         values = []
-        if effect:
+        borrowed = effect or bool(target.get("projected"))
+        if borrowed:
             require(args, "missing reference argument")
-            slot, _ = self.ref_name(args[0], scope)
+            slot, actual = self.ref_name(args[0], scope)
+            require(actual["id"] == target["params"][0], "reference type mismatch")
             values.append(f"G.Name{{{slot}n}}")
-        values.extend(self.term(a["id"], scope) for a in args[int(effect):])
+        values.extend(self.term(a["id"], scope) for a in args[int(borrowed):])
         require([a["type_id"] for a in args] == target["params"]
                 and ([n["type_id"]] if results is None else results) == target["results"], "call signature mismatch")
         # Float the range check on a pure offset argument outside the
@@ -654,7 +721,9 @@ class Projection:
                 values.append(term(part["right"]))
             return f"G.Pair{{{values[0]}, {values[1]}}}"
         if k == 21:
-            slot, field = self.member(n, scope)
+            slot, field, projected = self.member(n, scope)
+            if projected:
+                return f"G.Member{{{slot}n, {field}n}}"
             return ("G.First{" if field == 0 else "G.Second{") + f"G.Name{{{slot}n}}}}"
         if k == 17 and sym in scope:
             require(bindings[sym]["type"] == TYPES[ty][0], "name type changed")
@@ -792,6 +861,8 @@ def capture(ir, name, params=None, module=0):
     if project.constants:
         evidence["constants"] = project.constants
     parameters = [12, 5, *fn["params"][1:]] if fn["reference"] else fn["params"]
+    if record := fn.get("projected"):
+        parameters = [f["type"] for f in record["observed"]] + fn["params"][1:]
     if fn.get("writer"):
         parameters = [12, *fn["params"][1:]]
     return Capture(parameters, fn["results"], project.definitions, evidence)

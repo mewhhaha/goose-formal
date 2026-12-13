@@ -60,6 +60,10 @@ def choose(
       Unit{}
     case S.Good{S.Float{width, bits}}:
       Unit{}
+    case S.Good{S.EmptyRecord{}}:
+      Unit{}
+    case S.Good{S.Field{key, value, rest}}:
+      Unit{}
     case S.Good{S.Buffer{start, xs}}:
       Unit{}
     case S.Good{S.View{i, j, d}}:
@@ -163,6 +167,10 @@ def right(
       Unit{}
     case S.Good{S.Float{width, bits}}:
       Unit{}
+    case S.Good{S.EmptyRecord{}}:
+      Unit{}
+    case S.Good{S.Field{key, value, rest}}:
+      Unit{}
     case S.Good{S.Buffer{start, xs}}:
       Unit{}
     case S.Good{S.View{i, j, d}}:
@@ -189,6 +197,10 @@ def binary(
     case S.Good{S.Int{width, bits}}:
       Unit{}
     case S.Good{S.Float{width, bits}}:
+      Unit{}
+    case S.Good{S.EmptyRecord{}}:
+      Unit{}
+    case S.Good{S.Field{key, value, rest}}:
       Unit{}
     case S.Good{S.Buffer{start, xs}}:
       Unit{}
@@ -236,6 +248,8 @@ def simulation(e, env, m):
   match e:
     case G.Abort{}:
       Unit{}
+    case G.Member{sym, ordinal}:
+      refl(S.member(G.lookup(env, sym), ordinal))
     case G.Name{sym}:
       refl(G.lookup(env, sym))
     case G.Boolean{b}:
