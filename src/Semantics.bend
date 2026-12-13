@@ -110,10 +110,20 @@ def concat(xs: List<&2, Nat>, ys: List<&2, Nat>) -> List<&2, Nat>:
     case a <> tail:
       a <> concat(tail, ys)
 
+def within(ok: Bool, result: Value) -> Value:
+  match ok:
+    case True{}:
+      result
+    case False{}:
+      Fault{}
+
 def splice(out: Atom, bytes: Atom) -> Value:
   match out bytes:
     case Buffer{prefix, xs} Buffer{Nil{}, ys}:
       Good{Buffer{prefix, concat(xs, ys)}}
+    case Buffer{prefix, xs} View{0n, size, +ys}:
+      # Only a whole input slice can be appended in this fragment.
+      within(Nat.is_eq(size,count(ys)), Good{Buffer{prefix, concat(xs,ys)}})
     case _ _:
       Fault{}
 
@@ -240,13 +250,6 @@ def fetch(data: List<&2, Nat>, i: Nat) -> Value:
       word(h)
     case h <> t 1n+j:
       fetch(t, j)
-
-def within(ok: Bool, result: Value) -> Value:
-  match ok:
-    case True{}:
-      result
-    case False{}:
-      Fault{}
 
 # A checked conversion to an unsigned width requires its input bit
 # pattern to fit. This also excludes negative i64 inputs when narrowing.

@@ -85,7 +85,7 @@ const original = readFileSync(join(dir, "Module.wasm"));
 const exported = wasm.exports.includes(name);
 const body = exported ? original : expose(original, wasm.function_index);
 const globals = wasm.scratch_bytes ? expose(body, 0, 3, "s") : body;
-const module = new WebAssembly.Module(wasm.spare_bytes || wasm.empty_channels ? expose(globals, 11, 3, "a") : globals);
+const module = new WebAssembly.Module(wasm.spare_bytes || wasm.spare_lengths || wasm.empty_channels ? expose(globals, 11, 3, "a") : globals);
 const imports = {};
 for (const dependency of WebAssembly.Module.imports(module)) {
   (imports[dependency.module] ??= {})[dependency.name] = () => {
@@ -1033,6 +1033,47 @@ if (name === "select") {
       assert(actual.equals(expected));
     }
   }
+} else if (name === "wb_raw" || name === "cc_text") {
+  const memory = instance.exports.memory.buffer;
+  const actual = Buffer.from(memory);
+  const expected = Buffer.from(actual);
+  assert.equal(wasm.spare_bytes, 0);
+  assert.deepEqual(wasm.spare_lengths, [1]);
+  const end = actual.length - 32;
+  const middle = Math.floor(end / 2);
+  assert(middle > 70000);
+  let checks = 0;
+  for (const prefix of [0, 1, 257]) {
+    for (const len of [0, 1, 2, 3, 4, 7, 8, 15, 16, 47, 48, 49, 255, 256, 4095, 65535, 65536, 65537]) {
+      // The first destination ends exactly at the allocator. The
+      // second source ends at the very last byte of linear memory.
+      for (const [base, pool, src] of [[end - len - prefix, end, 1025], [1025, middle, actual.length - len]]) {
+        const header = 257;
+        const dst = base + prefix;
+        for (const mem of [actual, expected]) {
+          mem.fill(0, header, header + 24);
+          mem.writeUInt32LE(base, header);
+          mem.writeUInt32LE(prefix, header + 4);
+          mem.writeUInt32LE(pool, header + 8);
+          mem.writeUInt32LE(dst, pool);
+          mem.writeUInt32LE(base, pool + 8);
+          for (let i = 0; i < prefix; i++) mem[base + i] = 17 + 53 * i;
+          for (let i = 0; i < len; i++) mem[src + i] = 97 * i + (i >> 8);
+        }
+        expected.copy(expected, dst, src, src + len);
+        expected.writeUInt32LE(prefix + len, header + 4);
+        expected.writeUInt32LE(dst + len, pool);
+        for (let i = 0; i < len; i++) actual[dst + i] = expected[dst + i] ^ 255;
+        const slice = (BigInt(len) << 32n) | BigInt(src);
+        assert.equal(call(header, slice), undefined);
+        assert.equal(instance.exports.a.value, 0);
+        assert.equal(instance.exports.memory.buffer, memory);
+        assert(actual.equals(expected), `${name} length ${len} prefix ${prefix}`);
+        checks++;
+      }
+    }
+  }
+  console.log(name, checks, "memory comparisons");
 } else if (["wb_pair", "wb_triplet", "wb_copy", "wb_fill"].includes(name)) {
   const memory = instance.exports.memory.buffer;
   const actual = Buffer.from(memory);

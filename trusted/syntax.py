@@ -12,7 +12,7 @@ import json
 from pathlib import Path
 import re
 
-from .capture import TYPES, borrows
+from .capture import TYPES, parameter_name
 
 
 # Longest punctuation first. Comments and strings in other declarations
@@ -401,9 +401,8 @@ class Checked:
     def check_function(self, f):
         decl = self.nodes[f["root"]]
         parsed = self.parser(decl).function()
-        refs = borrows(f)
-        params = tuple((self.at(p), refs[i]["name"] if i < len(refs) else TYPES[p["type_id"]][0])
-                       for i, p in enumerate(self.children(decl["first"])))
+        params = tuple((self.at(p), parameter_name(f, p["type_id"]))
+                       for p in self.children(decl["first"]))
         results = tuple(TYPES[k][0] if k in TYPES else f["product"]["name"] for k in f["results"])
         self.bindings = {self.at(v)[1]: v["symbol"] for v in self.children(decl["first"])}
         expected = self.at(decl), params, results, self.shape(decl["right"])

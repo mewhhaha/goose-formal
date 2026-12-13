@@ -474,10 +474,26 @@ def changed_bulk_write(work, folder):
     print("A shifted bulk write and a changed Wasm data segment were rejected")
 
 
+def changed_reservation(work, folder):
+    case = work / "wrong_capacity"
+    shutil.copytree(folder, case)
+    path = case / "receipt.json"
+    receipt = json.loads(path.read_text())
+    # Remove the input length, leaving only the zero fixed reservation.
+    # Otherwise this could claim success with no space for the append.
+    del receipt["wasm"]["spare_lengths"]
+    path.write_text(json.dumps(receipt))
+    result = subprocess.run([CLI, "replay", path, "--kernel-only"], capture_output=True, text=True)
+    if not result.returncode or "unexpected Target.inputs argument binding" not in result.stderr:
+        raise AssertionError(f"ignored the variable part of the reservation: {result}")
+    print("A slice copy with its input length omitted from the reservation was rejected")
+
+
 def compiler_examples(work):
     folders = batch(SELFHOST / "main.goose", ROOT / "examples/compiler.json")
     for name, folder in folders.items():
         run("node", ROOT / "tests/wasm.mjs", folder)
+    changed_reservation(work, folders["wb_raw"])
     changed_bulk_write(work, folders["wb_copy"])
     changed_resolver(work, folders["source_absolute"])
     changed_field(work, folders["parse_kind"])

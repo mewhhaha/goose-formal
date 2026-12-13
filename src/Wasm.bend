@@ -727,6 +727,16 @@ def transfer(n: Nat, src: Slot, dst: Slot, ls: Locals, s: Stack, +state: State) 
     case k ptr +st:
       write_bytes(block_load(k, ptr, st), dst, ls, s, st)
 
+# After i32.wrap_i64 on a slice length, extending the low word
+# recovers the length. The reservation already fits in a Wasm32 address.
+def extend_count(+n: Nat, ls: Locals, s: Stack, +state: State) -> Flow:
+  match state:
+    case Writing{sp, prefix, suffix, length, cursor, +spare, area}:
+      next : State = Writing{sp, prefix, suffix, length, cursor, spare, area}
+      Fork{Nat.is_le(n,spare), Run{ls, Push{Long{n}, s}, next}, Trap{}}
+    case _:
+      Trap{}
+
 def load16(address: Slot, state: State) -> Slot:
   match address state:
     case Record{ptr, at, fields} _:
@@ -793,6 +803,9 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       write_bytes(Parcel{zeros(n)}, Frame{at}, ls, s, state)
     case Copy{} Push{Small{n}, Push{src, Push{dst, s}}}:
       transfer(n, src, dst, ls, s, state)
+    case Copy{} Push{Offset{n}, Push{Pointer{ptr, +data}, Push{Frontier{pos, spare}, s}}}:
+      copied = write_bytes(Parcel{data}, Frontier{pos, spare}, ls, s, state)
+      Fork{Nat.is_eq(n,S.count(data)), copied, Trap{}}
     case Copy{} Push{Offset{n}, Push{Frame{at}, Push{Frontier{pos, spare}, s}}}:
       write_bytes(block_load(n, Frame{at}, state), Frontier{pos, spare}, ls, s, state)
     case Add32{} Push{Flag{True{}}, Push{Used{+n, +spare}, s}}:
@@ -821,8 +834,8 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{Long{n}, s}, state}
     case Wrap64{} Push{FrameView{at, n}, s}:
       Run{ls, Push{Frame{at}, s}, state}
-    case Extend32{} Push{Offset{+n}, s}:
-      Fork{Nat.is_le(n,48n), Run{ls, Push{Long{n}, s}, state}, Trap{}}
+    case Extend32{} Push{Offset{n}, s}:
+      extend_count(n, ls, s, state)
     case Mul64{} Push{Long{1n}, Push{Long{n}, s}}:
       Run{ls, Push{Long{n}, s}, state}
     case Extend32{} Push{Used{n, spare}, s}:

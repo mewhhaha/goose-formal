@@ -334,7 +334,7 @@ def audit_inputs(kernel, signature, capture, function, target):
     if writer:
         if ref or not memory or not params or params[0] != writer["id"] or root["results"]:
             raise ValueError("invalid output buffer argument")
-        params = [12, *params[1:]]
+        params = [12, *(12 if t == writer.get("slice_id") else t for t in params[1:])]
     if projected:
         records = [projected, *projected.get("others", [])]
         if (ref or writer or not memory or params[:len(records)] != [r["id"] for r in records]
@@ -429,7 +429,13 @@ def audit_inputs(kernel, signature, capture, function, target):
                 slot = constructor("Wasm_3a_Ref", f"x{record}", pointer, name, "x1")
             elif writer and i == 0:
                 value = f"(Semantics_3a_buffer {name})"
-                capacity = nat(target["spare_bytes"]) if target is not None else nat(0)
+                fixed = target["spare_bytes"] if target is not None else 0
+                capacity = nat(fixed)
+                for j, pos in enumerate(target.get("spare_lengths", []) if target else []):
+                    if type(pos) is not int or not 0 < pos < len(params) or params[pos] != 12:
+                        raise ValueError("invalid input slice in writer reservation")
+                    count = f"(Semantics_3a_count x{pos})"
+                    capacity = f"(Nat.add {capacity} {count})" if j or fixed else count
                 extra = []
                 if "\nWasm_3a_Workspace :" in kernel:
                     image = constructor("Wasm_3a_Unknown")

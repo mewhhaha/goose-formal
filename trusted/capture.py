@@ -51,6 +51,20 @@ def chain(nodes, i):
         i = n["next"]
 
 
+def mutable_bytes(t):
+    return (t["kind"] == 6 and t["element"] == 6 and t["array_kind"] == 5
+            and t["storage"] == t["flags"] == 0 and t["count"] == -1)
+
+
+def parameter_name(fn, ty):
+    for ref in borrows(fn):
+        if ref["id"] == ty:
+            return ref["name"]
+    if fn.get("writer", {}).get("slice_id") == ty:
+        return "u8[:]"
+    return TYPES[ty][0]
+
+
 def select(ir, name, params=None, module=0):
     nodes, tokens = ir["nodes"], ir["tokens"]
     roots = [n for n in nodes if n["kind"] == 0 and row(tokens, n["token"])["source"] == module]
@@ -65,6 +79,8 @@ def select(ir, name, params=None, module=0):
             if ty in TYPES:
                 return TYPES[ty][0]
             ref = row(ir["types"], ty)
+            if mutable_bytes(ref):
+                return "u8[:]"
             if ref["kind"] == 7:
                 item = row(ir["types"], ref["element"])
                 if item["kind"] == 5 and item["array_kind"] == 3 and item["element"] == 6:
@@ -576,8 +592,15 @@ class Projection:
                 references.append(self.record_reference(ty["id"]))
             if len(references) > 1:
                 projected = {**projected, "others": references[1:]}
-        slots = [self.bind(fn, p, 4, scope, references[i] if i < len(references) else None)
-                 for i, p in enumerate(params)]
+        slots = []
+        for i, p in enumerate(params):
+            desc = references[i] if i < len(references) else None
+            if writer and i and p["type_id"] not in TYPES:
+                t = row(self.types, p["type_id"])
+                if mutable_bytes(t):
+                    require(writer.setdefault("slice_id", t["id"]) == t["id"], "mixed slice representations")
+                    desc = {"name": "u8[:]"}
+            slots.append(self.bind(fn, p, 4, scope, desc))
         entry = {"root": key, "function": token["text"], "source": token["source"],
                  "index": len(self.functions), "params": [p["type_id"] for p in params],
                  "slots": slots, "results": results, "reference": ref}
@@ -700,11 +723,15 @@ class Projection:
             arg = args[1]
             self.record(arg)
             require(n["type_id"] == 0 and arg["kind"] == 17 and arg["symbol"] in scope
-                    and arg["captures"] == arg["coerced_type"] == -1, "expected a fixed byte array local")
+                    and arg["captures"] == arg["coerced_type"] == -1, "expected a byte array or slice name")
             binding = self.bindings[arg["symbol"]]
             decl = row(self.nodes, binding["node"])
-            require(decl["kind"] == 10 and decl["type_id"] == arg["type_id"]
-                    and row(self.nodes, decl["right"])["kind"] == 24, "invalid array argument")
+            require(decl["type_id"] == arg["type_id"], "array argument changed type")
+            if decl["kind"] == 4:
+                require(binding["type"] in ("const u8[:]", "u8[:]"), "expected a byte slice")
+            else:
+                require(decl["kind"] == 10 and row(self.nodes, decl["right"])["kind"] == 24,
+                        "expected an initialized fixed array")
             return f"G.Append{{G.Name{{{slot}n}}, G.Name{{{binding['slot']}n}}}}"
         require(name == "push" and args[1]["type_id"] == 6
                 and ret["kind"] == 7 and ret["element"] == 6 and ret["flags"] == 0,
@@ -986,6 +1013,10 @@ class Projection:
         n = row(nodes, i)
         t = self.record(n)
         k, ty, sym = n["kind"], n["type_id"], n["symbol"]
+        if k == 17 and sym in scope and bindings[sym]["type"] == "u8[:]":
+            require(n["coerced_type"] == n["captures"] == -1
+                    and row(nodes, bindings[sym]["node"])["type_id"] == ty, "slice name type changed")
+            return f"G.Name{{{bindings[sym]['slot']}n}}"
         require(n["coerced_type"] == -1 and n["captures"] == -1
                 and (ty in TYPES or (k in (20, 26) and ty in self.products)),
                 f"unsupported type or coercion at node {i}")
@@ -1230,8 +1261,8 @@ def capture_root(ir, root):
     if records := projected_records(fn):
         fields = [f["type"] for record in records for f in record["observed"]]
         parameters = fields + fn["params"][len(records):]
-    if fn.get("writer"):
-        parameters = [12, *fn["params"][1:]]
+    if writer := fn.get("writer"):
+        parameters = [12, *(12 if t == writer.get("slice_id") else t for t in fn["params"][1:])]
     checked = {"root": root, "pointer_bytes": project.pointer_bytes}
     for key, table in tables.items():
         checked[key] = [table.used[i] for i in sorted(table.used)]

@@ -301,7 +301,12 @@ class Target:
                     a = data["address"]
                     values = ", ".join(f"{b}n" for b in data["bytes"])
                     image = f"W.Image{{{a & 127}n, {(a >> 7) & 127}n, {a >> 14}n, [{values}]}}"
-                slot = f"W.Output{{ptr0, p0, {self.metadata['spare_bytes']}n, {image}}}"
+                fixed = self.metadata["spare_bytes"]
+                amount = f"{fixed}n" if fixed else ""
+                for pos in self.metadata.get("spare_lengths", []):
+                    count = f"S.count(p{pos})"
+                    amount = f"Nat.add({amount}, {count})" if amount else count
+                slot = f"W.Output{{ptr0, p0, {amount or '0n'}, {image}}}"
             if capture.reference and i == 0:
                 slot = "W.Ref{record, ptr0, p0, p1}"
             index = i - int(bool(capture.reference) and i > 0) + len(capture.records) - first
@@ -458,20 +463,37 @@ def decode(ir, captured, source, stats, module):
 
         def reservation(root):
             if root not in sizes:
+                inputs = {p["symbol"]: i for i, p in enumerate(chain(nodes, nodes[root]["first"]))}
+                lengths = []
                 size = 0
                 for stmt in chain(nodes, nodes[nodes[root]["right"]]["first"]):
                     if stmt["kind"] == 10:
                         continue
                     target = ir["symbols"][stmt["symbol"]]
+                    args = list(chain(nodes, stmt["first"]))
+
+                    def length_of(arg):
+                        expect(arg["kind"] == 17 and arg["symbol"] in inputs
+                               and ir["types"][arg["type_id"]]["size"] == 8,
+                               "expected a whole input slice in a writer call")
+                        return inputs[arg["symbol"]]
+
                     if target["flags"] & 64:
-                        arg = nodes[nodes[stmt["first"]]["next"]]
-                        size += 1 if arg["type_id"] == 6 else ir["types"][arg["type_id"]]["count"]
+                        ty = ir["types"][args[1]["type_id"]]
+                        if ty["kind"] == 6:
+                            lengths.append(length_of(args[1]))
+                        else:
+                            size += 1 if ty["id"] == 6 else ty["count"]
                     else:
-                        size += reservation(target["node"])
-                sizes[root] = size
+                        added, used = reservation(target["node"])
+                        size += added
+                        lengths.extend(length_of(args[i]) for i in used)
+                sizes[root] = size, lengths
             return sizes[root]
 
-        spare = reservation(functions[0]["root"])
+        spare, lengths = reservation(functions[0]["root"])
+        if lengths:
+            meta["spare_lengths"] = lengths
         if images:
             expect(len(images) == 1, "expected one static byte range")
             meta["static_data"] = module.image(*next(iter(images)))

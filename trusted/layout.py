@@ -6,7 +6,7 @@ Wasm validation and only interprets sections needed for the bindings.
 
 from dataclasses import dataclass
 
-from .capture import TYPES, borrows
+from .capture import TYPES, borrows, parameter_name
 
 
 def expect(ok, why):
@@ -172,13 +172,11 @@ def checked_signature(function, actual):
 
 
 def describe(function):
-    references = {r["id"]: r["name"] for r in borrows(function)}
     product = function.get("product")
     results = [product["name"] if product and i == product["id"] else TYPES[i][0]
                for i in function["results"]]
     return {"name": function["function"], "results": results,
-            "parameters": [references[i] if i in references else TYPES[i][0]
-                           for i in function["params"]]}
+            "parameters": [parameter_name(function, i) for i in function["params"]]}
 
 
 def helper_signature(actual):

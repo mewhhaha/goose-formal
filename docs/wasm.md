@@ -381,8 +381,10 @@ The Wasm32 entry conditions for these functions are as follows.
 * The arena cursor at offset 0 of the control block points just past the
   original bytes. It is at or above the arena floor at offset 8.
   The region has at least `spare_bytes` writable bytes before the control
-  block. This number is a constant in the checked target inputs.
-  For the library writers it equals the width of the field.
+  block. For the library writers it equals the width of the field.
+  A writer that appends a slice additionally needs the length of each
+  parameter listed in `spare_lengths`, once per occurrence. Both parts
+  of the reservation are checked in the kernel input.
 * The header, payload reservation and control block are disjoint, live
   and inside the current memory of fewer than 65,536 pages. The explicit
   address arithmetic checks apply to every prefix satisfying these bounds.
@@ -398,6 +400,17 @@ The [runtime comparison](../tests/wasm.mjs) checks the whole memory,
 including header and arena metadata. Each destination byte is initialized
 with the complement of the expected result to expose missing stores.
 For floats the test uses a Wasm adapter to pass the exact payload bits.
+
+### Appending a whole input slice
+
+The [slice writers](../examples/emission/slice) accept `const u8[:]` or
+`u8[:]`. Only the output buffer can change. Each input must be readable
+for its full length and disjoint from the writable regions. The
+interpreter checks the length of the copy against the source, the
+capacity and the number of bytes appended. The [proof](../examples/emission/slice/BACKEND.bend)
+uses induction on the slice length to discharge these comparisons for
+every size. The Wasm32 entry conditions still require the buffer and
+reservation to fit in memory.
 
 ### Fixed byte arrays
 

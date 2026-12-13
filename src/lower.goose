@@ -296,6 +296,13 @@ recursive fn emit_sum(c: Context, at: Node, work: Work&, out: u8[>..]&) {
     expr(c, at.right, work, out); out.push(')');
 }
 
+// A mutable slice may be read as the source of a copy. The supported
+// writer statements can only update their leading exclusive buffer.
+fn byte_slice(t: Ty) -> bool {
+    t.kind == 6 && t.element == U8 && t.count < 0 && t.storage == 0 &&
+        ((t.array_kind == 0 && t.flags == 4) || (t.array_kind == 5 && t.flags == 0))
+}
+
 fn fixed_bytes(t: Ty) -> bool {
     t.kind == 5 && t.array_kind == 0 && t.element == U8 && t.storage == 0 && t.flags == 0 && t.count > 0
 }
@@ -547,8 +554,9 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                 }
                 let arg = ir.nodes[base.next];
                 if ir.tokens[s.name].append_name {
-                    if n.ty != 0 || arg.kind != N_NAME || !fixed_bytes(ir.types[arg.ty]) {
-                        reject(ir, n, "expected a fixed byte array");
+                    if n.ty != 0 || arg.kind != N_NAME ||
+                       (!fixed_bytes(ir.types[arg.ty]) && !byte_slice(ir.types[arg.ty])) {
+                        reject(ir, n, "expected a fixed byte array or whole input slice");
                     }
                     out.append(str("S.apply(~S.splice, v", c.cell, ", "));
                 } else {
@@ -1080,6 +1088,13 @@ fn lower(ir: IR, target: i64, selected: const u8[:], out: u8[>..]&) {
             out.append("+p0: List<&2, Nat>, +p1: Nat");
             args.append("S.cursor(p0, p1)");
             i = 2;
+            id = ir.nodes[id].next;
+            continue;
+        }
+        if writer(ir, f) && byte_slice(ir.types[ty]) {
+            out.append(str("+p", i, ": List<&2, Nat>"));
+            args.append(str("S.view(p", i, ")"));
+            i += 1;
             id = ir.nodes[id].next;
             continue;
         }

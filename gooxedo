@@ -416,10 +416,15 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             "Incoming booleans are canonical, slices are packed length-high and words are in range.",
         ])
         if captured.writer:
+            capacity = str(receipt["wasm"]["spare_bytes"])
+            if lengths := receipt["wasm"].get("spare_lengths"):
+                capacity += "".join(f" + len(p{i})" for i in lengths)
+                receipt["assumptions"].append(
+                    "The input byte slices remain readable and disjoint from all writable regions.")
             receipt["assumptions"].append(
                 "The exclusive 24-byte buffer uses inline length and has no forwarding list (global 11 is zero). "
                 "Its arena cursor is at the end of the buffer, at or above the arena floor, with "
-                f"{receipt['wasm']['spare_bytes']} writable bytes before the control block. "
+                f"{capacity} writable bytes before the control block. "
                 "Header, payload and allocator metadata are disjoint and within fewer than 65536 pages.")
         elif captured.memory and (captured.reference or 12 in captured.parameters):
             receipt["assumptions"].append(

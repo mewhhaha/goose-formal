@@ -172,7 +172,7 @@ def argument_types(fn, params):
     records = projected_records(fn)
     for position, param in enumerate(params):
         ty = param["type"]
-        kind = {"bool": "bit", "const u8[:]": "bytes", "i64": "i64",
+        kind = {"bool": "bit", "const u8[:]": "bytes", "u8[:]": "bytes", "i64": "i64",
                 "i16": "i16", "i32": "i32", "u8": "word", "u16": "word", "u32": "word", "u64": "word"}.get(ty)
         if fn.get("reference") and ty == fn["reference"]["name"]:
             kind = "cursor"
