@@ -121,6 +121,13 @@ reference is at offset 20 and the stride is 180. The type kind occupies
 the first eight bytes of each row. Projected data must describe the
 corresponding little-endian bit patterns in the live allocation.
 
+The [optimizer facts](../examples/tables/facts/laws) use an inline
+slice of 16-byte rows. An `i32.load` reads exactly four bytes at the
+start of each row. The [load proof](../src/Records.bend) decodes these
+bytes as a little-endian word. Substituting an eight-byte load would
+also read the call counter. The verifier rejects that change even if
+a subsequent mask discards the extra bits.
+
 The interpreter carries the original i64 index through address calculation.
 Before treating the resulting pointer as a row, it checks that the scale
 matches the declared stride and that the index is in bounds. These checks

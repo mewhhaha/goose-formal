@@ -102,6 +102,8 @@ def logic(
       Unit{}
     case S.Ge{} _:
       Unit{}
+    case S.BitOr{width} _:
+      Unit{}
     case S.BitAnd{width} _:
       Unit{}
     case S.SignedLt{} _:
@@ -143,6 +145,8 @@ def arithmetic(
   op: S.Op, m: Nat, +a: Nat, +b: Nat
 ) -> Refines(S.arithmetic(op, S.Exact{}, a, b), S.arithmetic(op, S.Modulo{m}, a, b)):
   match op:
+    case S.BitOr{width}:
+      {==}
     case S.BitAnd{width}:
       {==}
     case S.SignedLt{}:

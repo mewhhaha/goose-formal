@@ -169,7 +169,7 @@ fn table_member(c: Context, base: Node, work: Work&) -> i64 {
 fn column_key(ir: IR, row: Node, access: Node) -> i64 {
     if row.left < 0 || row.right < 0 || row.ty < 0 || row.coerced >= 0 || ir.nodes[row.right].ty != I64 ||
        ir.types[ir.nodes[row.left].ty].element != row.ty ||
-       (access.ty != I64 && access.ty != U64 && access.ty != U8) {
+       (access.ty != I64 && access.ty != U64 && access.ty != U32 && access.ty != U8) {
         reject(ir, row, "expected scalar column and signed row index");
     }
     var ordinal = 0;
@@ -237,7 +237,7 @@ fn binary_op(ir: IR, n: Node) -> const u8[:] {
         if n.integer == 37 { return "S.Eq{}"; }
         if n.integer == 38 { return "S.Ne{}"; }
     }
-    if (a == U64 || a == U8 || a == I64) && b == a && n.aux == a {
+    if (a == U64 || a == U32 || a == U8 || a == I64) && b == a && n.aux == a {
         if n.integer == 22 && a == U64 && n.ty == U64 { return "S.Sub{}"; }
         if n.ty == BOOL {
             if n.integer == 37 { return "S.Eq{}"; }
@@ -373,6 +373,11 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             reject(ir, n, "expected an in-range constant logical shift");
         }
         out.append("S.apply(~S.shr, ");
+        expr(c, n.left, work, out); out.append(", ");
+        expr(c, n.right, work, out); out.push(')');
+    } else if n.kind == N_BINARY && n.integer == 50 && n.ty == U32 && n.aux == U32 &&
+              ir.nodes[n.left].ty == U32 && ir.nodes[n.right].ty == U32 {
+        out.append("S.binary(S.BitOr{32n}, S.Exact{}, ");
         expr(c, n.left, work, out); out.append(", ");
         expr(c, n.right, work, out); out.push(')');
     } else if n.kind == N_BINARY && n.integer == 50 && n.ty >= U16 && n.ty <= U64 && n.aux == n.ty {

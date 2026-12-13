@@ -235,13 +235,13 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [58 functions](examples/compiler.json)
-in that build. They include 51 compiler routines and seven
+as one optimized Wasm library and proves [60 functions](examples/compiler.json)
+in that build. They include 53 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,745 implemented top-level functions in the checked selfhost sources
+2,743 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
 - [The lexer](examples/lexer) recognizes exactly the decimal digits.
@@ -252,6 +252,10 @@ as unproved. This count depends on the checkout.
   `..` alone or followed by either separator. The proofs cover empty input,
   all byte values and the guard on every load. These are syntax checks.
   They make no claim about filesystem normalization or resolution.
+- [Optimizer facts](examples/tables/facts/laws) identify an index
+  variable by bit three of a 32-bit flags word. A symbol is immutable
+  exactly when it has a valid entry and neither the direct-write nor
+  the address-taken bit is set. Both predicates reject missing IDs.
 - [Linearity](examples/tables/flags/laws/type_is_linear.bend) tests bit
   three of the type flags. Missing IDs return false. A [nonlocal target](examples/tables/refs/laws/cg_nonlocal_target.bend)
   has bit 61 of the node flags set. A negative function ID returns false
@@ -621,8 +625,8 @@ returns a view, the model takes a `List<&2, Nat>` of bytes.
 A leading record projection supports `bool`, `u8`, `i64` and
 `u64` fields of ordinary packed records and supported Wasm32 root frames.
 A leading record can also hold a reference to a dynamic array of packed
-records or a const slice of them. Read-only lookups support `u8`, `i64`
-and `u64` fields of the rows.
+records or a const slice of them. Read-only lookups support `u8`, `u32`,
+`i64` and `u64` fields of the rows.
 A direct reborrow can pass the same reference type to a read-only helper.
 Only void functions may update projected scalar fields. Supported updates
 are assignment, `-=` and `--` on 64-bit counters, and direct calls.
@@ -642,7 +646,8 @@ on these constants faults and cannot meet the totality requirement.
 The source fragment supports immutable lets, checked module constants
 with integer literal initializers, unsigned and signed i64 comparisons,
 u64 subtraction, same-width wrapping casts between signed and unsigned,
-unsigned narrowing, bitwise AND, constant logical right shifts, byte pushes,
+unsigned narrowing, bitwise AND, u32 OR, constant logical right shifts,
+byte pushes,
 joining disjoint unsigned halves, bounded offset sums, slice length and
 indexing, bounded subslices, boolean logic, conditional expressions, direct acyclic calls,
 pair destructuring, bounded byte scans and guards that return early.

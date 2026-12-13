@@ -7,6 +7,8 @@
   {"function": "cg_nonlocal_target", "module": "codegen.goose", "proofs": "tables/refs", "contracts": "tables/refs/cg_nonlocal_target.json"},
   {"function": "parse_at_fatal_eof", "module": "parser.goose", "proofs": "parser/fatal", "contracts": "parser/fatal/conditions.json"},
   {"function": "parse_kind", "module": "parser.goose", "proofs": "records/kind"},
+  {"function": "opt_sym_immutable", "module": "optimizer.goose", "proofs": "tables/facts"},
+  {"function": "opt_is_index_var", "module": "optimizer.goose", "proofs": "tables/facts"},
   {"function": "opt_bound_stopped", "module": "optimizer.goose", "proofs": "records/stopped"},
   {"function": "opt_may_contain_array", "module": "optimizer.goose", "proofs": "tables/contains"},
   {"function": "cg_type_kind", "module": "codegen.goose", "proofs": "tables/kind"},

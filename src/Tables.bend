@@ -96,7 +96,7 @@ def row_address(base, i, n, stride, byte, limit, valid, field, fits):
 # fields may come before it, and the rest of the layout is arbitrary.
 type Prefix is Data:
   Start{}
-  Earlier{offset: Nat, key: Nat, wide: Bool, rest: Prefix}
+  Earlier{offset: Nat, key: Nat, width: W.Width, rest: Prefix}
 
 def Apart(prefix: Prefix, +at: Nat) -> Type:
   match prefix:
@@ -105,15 +105,12 @@ def Apart(prefix: Prefix, +at: Nat) -> Type:
     case Earlier{i, k, w, t}:
       {Nat.is_eq(i,at) == False{} : Bool} & Apart(t,at)
 
-def columns(prefix: Prefix, at: Nat, key: Nat, wide: Bool, tail: W.Slot) -> W.Slot:
+def columns(prefix: Prefix, at: Nat, key: Nat, width: W.Width, tail: W.Slot) -> W.Slot:
   match prefix:
     case Start{}:
-      W.Column{at, key, wide, tail}
+      W.Column{at, key, width, tail}
     case Earlier{i, k, w, t}:
-      W.Column{i, k, w, columns(t, at, key, wide, tail)}
-
-def value(wide: Bool, +n: Nat) -> W.Slot:
-  Bool.pick(W.Slot, wide, W.Long{n}, W.Small{n})
+      W.Column{i, k, w, columns(t, at, key, width, tail)}
 
 def equal(+n: Nat) -> {Nat.is_eq(n,n) == True{} : Bool}:
   match n:
@@ -122,30 +119,23 @@ def equal(+n: Nat) -> {Nat.is_eq(n,n) == True{} : Bool}:
     case 1n+m:
       equal(m)
 
-def lookup(prefix: Prefix, +at: Nat, key: Nat, +wide: Bool, tail: W.Slot,
+def lookup(prefix: Prefix, +at: Nat, key: Nat, +width: W.Width, tail: W.Slot,
            +row: List<&2, Nat>, apart: Apart(prefix,at)) ->
-  {W.field(W.project(columns(prefix,at,key,wide,tail), row), at) ==
-    value(wide,S.cell(row,key)) : W.Slot}:
+  {W.field(W.project(columns(prefix,at,key,width,tail), row), at) ==
+    W.column_value(width,S.cell(row,key)) : W.Slot}:
   match prefix:
     case Start{}:
       %Equal.sym(Bool, Nat.is_eq(at,at), True{}, equal(at)) :
-        {Bool.pick(W.Slot, _, value(wide,S.cell(row,key)), W.field(W.project(tail,row),at)) ==
-          value(wide,S.cell(row,key)) : W.Slot}
+        {Bool.pick(W.Slot, _, W.column_value(width,S.cell(row,key)), W.field(W.project(tail,row),at)) ==
+          W.column_value(width,S.cell(row,key)) : W.Slot}
       {==}
     case Earlier{i,k,w,t}:
       (miss, more) = apart
       %Equal.sym(Bool, Nat.is_eq(i,at), False{}, miss) :
-        {Bool.pick(W.Slot, _, value(w,S.cell(row,k)),
-           W.field(W.project(columns(t,at,key,wide,tail),row), at)) ==
-         value(wide,S.cell(row,key)) : W.Slot}
-      lookup(t,at,key,wide,tail,row,more)
-
-def width(wide: Bool) -> R.Width:
-  match wide:
-    case True{}:
-      R.Word{}
-    case False{}:
-      R.Byte{}
+        {Bool.pick(W.Slot, _, W.column_value(w,S.cell(row,k)),
+           W.field(W.project(columns(t,at,key,width,tail),row), at)) ==
+         W.column_value(width,S.cell(row,key)) : W.Slot}
+      lookup(t,at,key,width,tail,row,more)
 
 # The representation premise concerns the bytes of a single declared
 # column. The conclusion concerns the actual Wasm load in linear memory.
@@ -153,7 +143,7 @@ law column_load:
   for +earlier: Prefix
   for +row: List<&2, Nat>
   for +key: Nat
-  for +wide: Bool
+  for +width: W.Width
   for +columns_after: W.Slot
   for +prefix: List<&2, Nat>
   for +pad: List<&2, Nat>
@@ -163,26 +153,26 @@ law column_load:
   for state: W.State
   for m: Nat
   for apart: Apart(earlier,S.count(pad))
-  for encoded: {value(wide,S.cell(row,key)) == R.read(width(wide),bytes) : W.Slot}
-  {W.step(R.instruction(width(wide)),
+  for encoded: {W.column_value(width,S.cell(row,key)) == R.read(width,bytes) : W.Slot}
+  {W.step(R.instruction(width),
     W.Push{W.Record{S.count(prefix), S.count(pad),
-      W.project(columns(earlier,S.count(pad),key,wide,columns_after),row)},s},ls,state,m) ==
-   W.load_field(R.read(width(wide),R.absolute(prefix,pad,bytes)), R.wide(width(wide)),
+      W.project(columns(earlier,S.count(pad),key,width,columns_after),row)},s},ls,state,m) ==
+   W.read_field(R.read(width,R.absolute(prefix,pad,bytes)), width,
       ls,s,state) : W.Flow}
 
-def column_load(earlier, row, key, wide, columns_after, prefix, pad, bytes, s, ls, state, m, apart, encoded):
+def column_load(earlier, row, key, width, columns_after, prefix, pad, bytes, s, ls, state, m, apart, encoded):
   +earlier = earlier
   +row = row
   +key = key
-  +wide = wide
+  +width = width
   +columns_after = columns_after
   +pad = pad
   +bytes = bytes
   +at = S.count(pad)
-  +fields = W.project(columns(earlier,at,key,wide,columns_after),row)
-  R.linear_load(width(wide), prefix, pad, bytes, fields, s, ls, state, m,
-    Equal.trans(W.Slot, W.field(fields,at), value(wide,S.cell(row,key)), R.read(width(wide),bytes),
-      lookup(earlier,at,key,wide,columns_after,row,apart), encoded))
+  +fields = W.project(columns(earlier,at,key,width,columns_after),row)
+  R.linear_load(width, prefix, pad, bytes, fields, s, ls, state, m,
+    Equal.trans(W.Slot, W.field(fields,at), W.column_value(width,S.cell(row,key)), R.read(width,bytes),
+      lookup(earlier,at,key,width,columns_after,row,apart), encoded))
 
 # Collect explicit unsigned checks separately in the main body and
 # the helpers it calls. Inlining can move or eliminate a check.

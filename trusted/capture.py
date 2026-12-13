@@ -430,9 +430,9 @@ class Projection:
         decl = row(self.nodes, access["symbol"])
         ty = access["type_id"]
         self.check_type(ty)
-        require(decl["id"] in table["fields"] and ty in (5, 6, 9) and decl["type_id"] == ty
+        require(decl["id"] in table["fields"] and ty in (5, 6, 8, 9) and decl["type_id"] == ty
                 and self.record(decl)["text"] == self.record(access)["text"]
-                and self.types[ty]["size"] == (1 if ty == 6 else 8), "invalid table column")
+                and self.types[ty]["size"] == TYPES[ty][3] // 8, "invalid table column")
         ordinal = table["fields"].index(decl["id"])
         info = {"ordinal": ordinal, "offset": decl["integer"], "type": ty,
                 "name": self.record(decl)["text"]}
@@ -921,7 +921,7 @@ class Projection:
         if k == 17 and sym in scope:
             require(bindings[sym]["type"] == TYPES[ty][0], "name type changed")
             return f"G.Name{{{bindings[sym]['slot']}n}}"
-        if k == 17 and ty in (5, 6, 9):
+        if k == 17 and ty in (5, 6, 8, 9):
             symbol = row(self.symbols, sym)
             require(symbol["owner"] == -1 and symbol["flags"] == 2, "expected a module constant")
             decl = row(nodes, symbol["node"])
@@ -978,6 +978,8 @@ class Projection:
             return f"G.Limit{{G.Name{{{fn['slots'][0]}n}}, {total}}}"
         if k == 19 and t["text"] == "|" and ty in (7, 8, 9):
             require(sym == -1 and n["integer"] == t["kind"], "expected built-in bitwise OR")
+            if ty == 8 and n["aux"] == ty == row(nodes, n["left"])["type_id"] == row(nodes, n["right"])["type_id"]:
+                return f"G.Binary{{S.BitOr{{32n}}, {term(n['left'])}, {term(n['right'])}}}"
             return self.join(n, scope)
         if k == 19 and t["text"] == ">>":
             amount = row(nodes, n["right"])
@@ -997,7 +999,7 @@ class Projection:
             return f"G.Binary{{S.{OPS[t['text']]}{{}}, {term(n['left'])}, {term(n['right'])}}}"
         if k == 19 and t["text"] in OPS:
             op = t["text"]
-            allowed = (1,) if op in ("&&", "||") else (9,) if op == "-" else (5, 6, 9)
+            allowed = (1,) if op in ("&&", "||") else (9,) if op == "-" else (5, 6, 8, 9)
             operand = row(nodes, n["left"])["type_id"]
             require(sym == -1 and n["integer"] == t["kind"] and ty == (9 if op == "-" else 1)
                     and operand in allowed and row(nodes, n["right"])["type_id"] == operand,

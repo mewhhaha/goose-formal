@@ -15,6 +15,7 @@ type Test is Data:
   # An i64 power too large for a literal uses its compact encoding.
   BitAt{field: Nat, index: Nat, extra: Nat}
   HighBit{field: Nat, index: Nat}
+  Clear{field: Nat, width: Nat, mask: Nat}
   Both{left: Test, right: Test}
   Either{left: Test, right: Test}
 
@@ -38,6 +39,8 @@ def matches(t: Test) -> Bool:
       B.test(k,n)
     case HighBit{n,k}:
       B.test(k,n)
+    case Clear{n,bits,mask}:
+      Nat.is_eq(B.masked(bits,n,mask),0n)
     case Nonnegative{n}:
       Cmp.is_ge(Z.compare(n,0n))
     case Both{a, b}:
@@ -63,6 +66,9 @@ def source(t: Test, +inside: Bool, +p: S.Policy) -> S.Value:
     case HighBit{n,k}:
       S.binary(S.Ne{},p,S.binary(S.BitAnd{64n},p,
         S.within(inside,S.word(n)),S.power(k)),S.word(0n))
+    case Clear{n,bits,mask}:
+      S.binary(S.Eq{},p,S.binary(S.BitAnd{bits},p,
+        S.within(inside,S.word(n)),S.word(mask)),S.word(0n))
     case Nonnegative{n}:
       S.binary(S.SignedGe{}, p, S.within(inside, S.word(n)), S.word(0n))
     case Both{a, b}:
@@ -103,6 +109,8 @@ def present(t: Test) -> {source(t,True{},S.Exact{}) == S.bit(matches(t)) : S.Val
     case HighBit{+n,+k}:
       %Equal.sym(Bool,high_seen(n,k),B.test(k,n),B.present(B.test(k,n),k)) :
         {S.bit(_) == S.bit(B.test(k,n)) : S.Value}
+      {==}
+    case Clear{n,bits,mask}:
       {==}
     case Nonnegative{n}:
       {==}
@@ -188,6 +196,8 @@ def control(t: Test, +order: Cmp, +checks: Nat, +k: Rest) -> S.Value:
       load(checks,order,resume(S.bit(seen(n,i,extra)), k))
     case HighBit{n,i}:
       load(checks,order,resume(S.bit(high_seen(n,i)), k))
+    case Clear{n,bits,mask}:
+      load(checks,order,resume(S.bit(Nat.is_eq(B.masked(bits,n,mask),0n)), k))
     case Nonnegative{n}:
       load(checks,order,resume(S.bit(Cmp.is_ge(Z.compare(n,0n))), k))
     case Both{+a,b}:
@@ -234,6 +244,8 @@ def outcome(t: Test, +inside: Bool) -> Maybe<&2,Bool>:
       needed(inside,seen(n,k,extra))
     case HighBit{n,k}:
       needed(inside,high_seen(n,k))
+    case Clear{n,bits,mask}:
+      needed(inside,Nat.is_eq(B.masked(bits,n,mask),0n))
     case Nonnegative{n}:
       needed(inside,Cmp.is_ge(Z.compare(n,0n)))
     case Both{a,b}:
@@ -286,6 +298,12 @@ def normalized(t: Test, +inside: Bool, +p: S.Policy) ->
         case False{}:
           {==}
     case HighBit{n,k}:
+      match inside:
+        case True{}:
+          {==}
+        case False{}:
+          {==}
+    case Clear{n,bits,mask}:
       match inside:
         case True{}:
           {==}
@@ -385,6 +403,8 @@ def evaluated(t: Test, +order: Cmp, +checks: Nat, +k: Rest) ->
       loaded(checks,order,k,seen(n,i,extra))
     case HighBit{n,i}:
       loaded(checks,order,k,high_seen(n,i))
+    case Clear{n,bits,mask}:
+      loaded(checks,order,k,Nat.is_eq(B.masked(bits,n,mask),0n))
     case Nonnegative{n}:
       loaded(checks,order,k,Cmp.is_ge(Z.compare(n,0n)))
     case Both{+a,+b}:

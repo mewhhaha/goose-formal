@@ -254,23 +254,25 @@ def linear_store(c, prefix, pad, rest, earlier, key, tail, original, ls, s, sp, 
    offset(prefix, at, v, M.append(pad, old), M.append(pad, new),
      padded(pad, v, old, new, at_field(c,rest))))
 
-def alias(+width: R.Width, base: Nat, at: Nat, initial: W.Slot, +fields: W.Slot, sp: W.Slot,
+def alias(+width: W.Width, base: Nat, at: Nat, initial: W.Slot, +fields: W.Slot, sp: W.Slot,
           ls: W.Locals, s: W.Stack, m: Nat) ->
   {W.step(R.instruction(width), W.Push{W.Mutable{base, at, initial}, s},
      ls, W.Editing{sp, fields}, m) ==
    W.step(R.instruction(width), W.Push{W.Record{base, at, fields}, s},
      ls, W.Editing{sp, fields}, m) : W.Flow}:
   match width:
-    case R.Boolean{}:
+    case W.Boolean{}:
       {==}
-    case R.Byte{}:
+    case W.Byte{}:
       {==}
-    case R.Word{}:
+    case W.Dword{}:
+      {==}
+    case W.Word{}:
       {==}
 
 # Even a pointer made before a call reads the current memory.
 law current_load:
-  for +width: R.Width
+  for +width: W.Width
   for +prefix: List<&2, Nat>
   for +pad: List<&2, Nat>
   for +tail: List<&2, Nat>
@@ -283,7 +285,7 @@ law current_load:
   for stored: {W.field(fields, S.count(pad)) == R.read(width, tail) : W.Slot}
   {W.step(R.instruction(width), W.Push{W.Mutable{S.count(prefix), S.count(pad), initial}, s},
           ls, W.Editing{sp, fields}, m) ==
-    W.load_field(R.read(width, R.absolute(prefix,pad,tail)), R.wide(width),
+    W.read_field(R.read(width, R.absolute(prefix,pad,tail)), width,
                  ls, s, W.Editing{sp, fields}) : W.Flow}
 
 def current_load(width, prefix, pad, tail, initial, fields, sp, s, ls, m, stored):
@@ -301,6 +303,6 @@ def current_load(width, prefix, pad, tail, initial, fields, sp, s, ls, m, stored
   Equal.trans(W.Flow,
     W.step(R.instruction(width), W.Push{W.Mutable{base, at, initial}, s}, ls, state, m),
     W.step(R.instruction(width), W.Push{W.Record{base, at, fields}, s}, ls, state, m),
-    W.load_field(R.read(width, R.absolute(prefix,pad,tail)), R.wide(width), ls, s, state),
+    W.read_field(R.read(width, R.absolute(prefix,pad,tail)), width, ls, s, state),
     alias(width, base, at, initial, fields, sp, ls, s, m),
     R.linear_load(width, prefix, pad, tail, fields, s, ls, state, m, stored))

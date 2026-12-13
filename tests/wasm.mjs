@@ -113,6 +113,29 @@ if (name === "select") {
   for (const c of [0, 1]) for (const a of [0, 1]) for (const b of [0, 1]) {
     assert.equal(call(c, a, b), c ? a : b);
   }
+} else if (["opt_is_index_var", "opt_sym_immutable"].includes(name)) {
+  const memory = instance.exports.memory.buffer;
+  const bytes = Buffer.from(memory);
+  const record = 131;
+  const values = Array.from({length: 512}, (_, i) => i < 256 ? i : 0xffffff00 + i - 256);
+  for (const n of [0, 1, values.length]) {
+    const first = memory.byteLength - n * 16;
+    bytes.writeUInt32LE(first, record);
+    bytes.writeUInt32LE(n, record + 4);
+    bytes.fill(0x5b, first);
+    for (let i = 0; i < n; i++) bytes.writeUInt32LE(values[i], first + i * 16);
+    const before = Buffer.from(bytes);
+    for (let i = 0; i < n; i++) {
+      const flags = values[i];
+      const index = (flags & 8) !== 0;
+      const immutable = (flags & 2) === 0 && (flags & 4) === 0;
+      assert.equal(call(record, BigInt(i)), Number(name === "opt_is_index_var" ? index : immutable));
+    }
+    for (const i of [ids[0], -1n, BigInt(n), 1n << 32n, ids.at(-1)]) assert.equal(call(record, i), 0);
+    assert.deepEqual(bytes, before);
+    assert.equal(instance.exports.memory.buffer, memory);
+    assert.equal(instance.exports.a.value, 0);
+  }
 } else if (["type_is_linear", "cg_nonlocal_target"].includes(name)) {
   const memory = instance.exports.memory.buffer;
   const bytes = Buffer.from(memory);

@@ -106,6 +106,14 @@ type Code is Data:
 # Tagged subsets of the machine integers. Flag holds a canonical i32
 # boolean. Packed holds a direct Wasm32 slice, pointer low, length high.
 # Saved is the incoming value of global 1, never used in arithmetic.
+# The byte width is explicit even for two fields with the same
+# logical magnitude. Booleans have a canonical one-byte encoding.
+type Width is Data:
+  Boolean{}
+  Byte{}
+  Dword{}
+  Word{}
+
 type Slot is Data:
   Flag{bit: Bool}
   Small{byte: Nat}
@@ -151,7 +159,7 @@ type Slot is Data:
   # binds the logical key to its offset in the physical row.
   Header{address: Nat, slice: Slot}
   Rows{base: Nat, stride: Nat, columns: Slot, rows: List<&2, List<&2, Nat>>}
-  Column{offset: Nat, ordinal: Nat, wide: Bool, rest: Slot}
+  Column{offset: Nat, ordinal: Nat, width: Width, rest: Slot}
   RowBase{base: Nat, stride: Nat, columns: Slot, rows: List<&2, List<&2, Nat>>}
   Scaled{index: Nat, stride: Nat}
   # All aliases of a writable record share the current field map in
@@ -342,18 +350,39 @@ def load_field(value: Slot, wide: Bool, ls: Locals, stack: Stack, state: State) 
     case _ _:
       Trap{}
 
-def descriptor(value: Slot) -> Slot:
+def loaded32(value: Slot) -> Slot:
   match value:
     case Header{ptr, packed}:
       Header{ptr, packed}
+    case Full32{v}:
+      Full32{v}
     case _:
       Unknown{}
 
+def read_field(value: Slot, width: Width, ls: Locals, stack: Stack, state: State) -> Flow:
+  match width:
+    case Dword{}:
+      push(loaded32(value),ls,stack,state)
+    case Word{}:
+      load_field(value,True{},ls,stack,state)
+    case _:
+      load_field(value,False{},ls,stack,state)
+
+def column_value(width: Width, v: Nat) -> Slot:
+  match width:
+    case Boolean{}:
+      Flag{Nat.is_ne(v,0n)}
+    case Byte{}:
+      Small{v}
+    case Dword{}:
+      Full32{v}
+    case Word{}:
+      Long{v}
+
 def project(columns: Slot, +row: List<&2, Nat>) -> Slot:
   match columns:
-    case Column{at, key, wide, more}:
-      +v = S.cell(row, key)
-      Cell{at, Bool.pick(Slot, wide, Long{v}, Small{v}), project(more, row)}
+    case Column{at, key, width, more}:
+      Cell{at, column_value(width,S.cell(row,key)), project(more, row)}
     case _:
       Unknown{}
 
@@ -530,8 +559,12 @@ def load32(offset: Nat, address: Slot, state: State) -> Slot:
   match offset address state:
     case 20n Header{ptr, packed} _:
       Flag{False{}}
+    case 0n Record{ptr, at, fields} _:
+      loaded32(field(fields,at))
+    case 0n Mutable{ptr, at, initial} Editing{sp, fields}:
+      loaded32(field(fields,at))
     case i Record{ptr, at, fields} _:
-      descriptor(field(fields, Nat.add(at, i)))
+      loaded32(field(fields, Nat.add(at, i)))
     case 20n Output{h, xs, n} Writing{sp, prefix, suffix, length, cursor, spare}:
       Flag{False{}}
     case 4n Output{h, xs, n} Writing{sp, prefix, suffix, length, cursor, spare}:
@@ -666,6 +699,8 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{Long{32n}, s}, state}
     case And64{} Push{Power{bits}, Push{Long{v}, s}}:
       Run{ls, Push{Long{B.single(bits,v)}, s}, state}
+    case And32{} Push{Small{mask}, Push{Full32{x}, s}}:
+      Run{ls, Push{Full32{B.masked(32n,x,mask)}, s}, state}
     case And32{} Push{Flag{True{}}, Push{Small{x}, s}}:
       Run{ls, Push{Small{B.masked(8n,x,1n)}, s}, state}
     case And32{} Push{Small{mask}, Push{Small{x}, s}}:
@@ -726,8 +761,14 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{Long{B.join(32n, lo, hi)}, s}, state}
     case Or64{} Push{Extended{lo}, Push{Raised{32n, hi}, s}}:
       Run{ls, Push{Long{B.join(32n, lo, hi)}, s}, state}
+    case Or32{} Push{Small{b}, Push{Small{a}, s}}:
+      Run{ls, Push{Small{B.value(B.union(B.digits(32n,a),B.digits(32n,b)))}, s}, state}
     case Or32{} Push{Flag{b}, Push{Flag{a}, s}}:
       Run{ls, Push{Flag{Bool.or(a, b)}, s}, state}
+    case Eq32{} Push{Flag{False{}}, Push{Full32{x}, s}}:
+      Run{ls, Push{Flag{Nat.is_eq(x, 0n)}, s}, state}
+    case Ne32{} Push{Flag{False{}}, Push{Full32{x}, s}}:
+      Run{ls, Push{Flag{Nat.is_ne(x, 0n)}, s}, state}
     case Ne32{} Push{Flag{False{}}, Push{Small{x}, s}}:
       Run{ls, Push{Flag{Nat.is_ne(x, 0n)}, s}, state}
     case Eq32{} Push{Flag{False{}}, Push{Small{x}, s}}:

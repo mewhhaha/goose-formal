@@ -180,3 +180,35 @@ def compiled(+negative: Bool, +past: Bool, +explicit: Nat, +order: Cmp, +checks:
   {run(negative,past,explicit,order,checks,kind,rule) ==
    eval(rule,lookup(negative,past,Cmp.is_lt(order),kind),Cmp.is_lt(order),p) : S.Value}:
   followed(negative,past,explicit,order,checks,kind,rule,Q.Finish{},p,strict)
+
+# Both type and optimizer tables use this pattern. A signed lower
+# and upper guard together establish the unsigned bound of the load.
+def flag_rule(nonnegative: Bool, below: Bool, field: Q.Test) -> Q.Test:
+  Q.Both{Q.Both{Q.Given{nonnegative},Q.Given{below}},field}
+
+def guarded_flags(+order: Cmp, +field: Q.Test) ->
+  {S.predicate(Q.source(flag_rule(True{},Cmp.is_lt(order),field),Cmp.is_lt(order),S.Exact{})) ==
+    Some{Bool.and(Cmp.is_lt(order),Q.matches(field))} : Maybe<&2,Bool>}:
+  match order:
+    case LT{}:
+      Q.permitted(field,True{},{==})
+    case EQ{}:
+      {==}
+    case GT{}:
+      {==}
+
+def flag_classification(+neg: Bool, +huge: Bool, +id: Nat, +size: Nat, +field: Q.Test) ->
+  {S.predicate(Q.source(flag_rule(Cmp.is_ge(Z.order(neg,False{},id,0n)),
+    Cmp.is_lt(Z.order(neg,huge,id,size)),field),Nat.is_lt(id,size),S.Exact{})) ==
+    Some{Bool.and(valid(neg,huge,Nat.is_lt(id,size)),Q.matches(field))} : Maybe<&2,Bool>}:
+  match neg huge id:
+    case True{} _ _:
+      {==}
+    case False{} True{} 0n:
+      {==}
+    case False{} True{} 1n+n:
+      {==}
+    case False{} False{} 0n:
+      guarded_flags(Nat.cmp(0n,size),field)
+    case False{} False{} 1n+n:
+      guarded_flags(Nat.cmp(1n+n,size),field)

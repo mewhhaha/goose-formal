@@ -183,7 +183,7 @@ def table_layout(field, nodes, tokens, types):
         if (i in fields or col["kind"] != 6 or col["integer"] != offset or item["size"] <= 0):
             raise ValueError("invalid column offset")
         if i in used:
-            if (ty not in (5, 6, 9) or item["size"] != (1 if ty == 6 else 8)
+            if (ty not in (5, 6, 8, 9) or item["size"] != TYPES[ty][3] // 8
                     or tuple(item[k] for k in ("kind", "count", "flags")) != TYPES[ty][2:]):
                 raise ValueError("unsupported column type")
             used.remove(i)
@@ -309,7 +309,14 @@ def audit_inputs(kernel, signature, capture, function, target):
             if table:
                 columns = constructor("Wasm_3a_Unknown")
                 for col in reversed(table["columns"]):
-                    width = constructor("False" if col["type"] == 6 else "True")
+                    if "\nWasm_3a_Width :" in kernel:
+                        tag = {5: "Word", 6: "Byte", 8: "Dword", 9: "Word"}[col["type"]]
+                        width = constructor("Wasm_3a_" + tag)
+                    else:
+                        # Earlier table receipts used a Boolean byte/word selector.
+                        if col["type"] == 8:
+                            raise ValueError("32-bit column in a legacy table")
+                        width = constructor("False" if col["type"] == 6 else "True")
                     columns = constructor("Wasm_3a_Column", nat(col["offset"], 8191),
                                           nat(col["ordinal"], 8191), width, columns)
                 ptr = addresses[i]

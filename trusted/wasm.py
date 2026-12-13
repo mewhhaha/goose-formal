@@ -239,8 +239,9 @@ class Target:
                 if table := field.get("table"):
                     columns = "W.Unknown{}"
                     for col in reversed(table["columns"]):
+                        width = {5: "Word", 6: "Byte", 8: "Dword", 9: "Word"}[col["type"]]
                         columns = (f"W.Column{{{col['offset']}n, {col['ordinal']}n, "
-                                   f"{col['type'] != 6}{{}}, {columns}}}")
+                                   f"W.{width}{{}}, {columns}}}")
                     slot = f"W.Rows{{data{i}, {table['stride']}n, {columns}, p{i}}}"
                     if table["mode"] == "dynamic":
                         slot = f"W.Header{{header{i}, {slot}}}"

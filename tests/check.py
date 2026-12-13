@@ -338,6 +338,25 @@ def changed_cursor_guard(work, folder):
     print("An unsigned replacement for the signed token cursor test was rejected")
 
 
+def changed_column_width(work, folder):
+    case = work / "bad_column_width"
+    shutil.copytree(folder, case)
+    code = case / "Target.bend"
+    original = code.read_text()
+    # Reading an adjacent field as well would preserve the flags'
+    # low bits. A value-only runtime test could miss this wrong load.
+    load = "W.Load32{0n},\n    W.Step{W.Small32{6n}"
+    if original.count(load) != 1 or original.count("40n, 2n, 0n, 65n, 6n") != 1:
+        raise AssertionError("unexpected optimizer flags load")
+    code.write_text(original.replace(load, load.replace("W.Load32{0n}", "W.Load64{}"))
+                    .replace("40n, 2n, 0n, 65n, 6n", "41n, 3n, 0n, 65n, 6n"))
+    check = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case,
+                           capture_output=True, text=True)
+    if not check.returncode or "Target.execution" not in check.stdout + check.stderr:
+        raise AssertionError(f"wrong column load width was accepted: {check}")
+    print("A re-encoded eight-byte load at a four-byte column was rejected")
+
+
 def compiler_examples(work):
     folders = batch(SELFHOST / "main.goose", ROOT / "examples/compiler.json")
     for name, folder in folders.items():
@@ -349,6 +368,7 @@ def compiler_examples(work):
     changed_restore(work, folders["cg_relative_type"])
     changed_threshold(work, folders["cg_static_prefix"])
     changed_cursor_guard(work, folders["parse_at_fatal_eof"])
+    changed_column_width(work, folders["opt_sym_immutable"])
     changed_root_frame(work, folders["life_dest_reached"])
     print(f"{len(folders)} compiler functions passed runtime checks against independent oracles")
 
