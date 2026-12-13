@@ -586,6 +586,8 @@ the six private endian decoders and `advance` have entry preconditions.
 The compiled proofs also depend on the memory and ABI assumptions in
 each receipt. See the [Wasm profiles](docs/wasm.md).
 
+Each member's checked rows must match the common checked IR, even
+when a changed field would have no effect on the generated program.
 Both replay modes rebuild the inventory from the archived IR, reproduce
 the selected input trees and symbol mappings and check the individual
 BendTT proofs. Full replay also regenerates all the receipts from one
@@ -655,17 +657,28 @@ sources and law files, then repeats the build in a fresh directory. It
 requires the original paths, compiler versions and binary digests.
 Kernel-only replay works on a copy of the proof directory with just
 Python, Gooxedo and BendTT. It checks the artifact hashes, theorem
-statements and proof terms. For versions 4 and 5, it reconstructs the Goose
-and Wasm argument bindings from the captured signature. It compares
-every constructor and literal of the [captured program](trusted/kernel.py)
-with the BendTT definition used by the interpreter, including the bodies
-of direct and transitive callees. It also locates the selected body and each callee in the saved module again,
+statements and proof terms. New receipts use format 6. Each proof directory
+contains a `CheckedRows.json` with the nodes, tokens, types and symbols
+read while capturing the root and its callees. Replay runs the
+[projection](trusted/capture.py) again on those rows. It requires the
+same rows, evidence and Bend program, including the control flow and
+which symbols each name denotes.
+
+For formats 4 through 6, replay reconstructs the Goose and Wasm argument
+bindings from the captured signature. It compares every constructor
+and literal of the [captured program](trusted/kernel.py) with the BendTT
+definition used by the interpreter, including direct and transitive
+callees. It also locates each Wasm body in the saved module again,
 checking the offsets, exports, local declarations and call signatures.
-The source files and compiler symbol mapping require full replay.
-Version 4 receipts require totality on all inputs. Version 5 additionally
-records explicit contracts, checks the kernel definitions against them
-and reports any entry condition that limits totality. Kernel-only replay
-accepts version 3 receipts with a notice that they predate totality.
+Format 4 requires totality on all inputs. Formats 5 and 6 can bind
+explicit preconditions and check them against the kernel terms.
+Kernel-only replay accepts version 3 receipts with a notice that they
+predate totality.
+
+Individual receipts establish agreement starting at the saved root.
+A module archive additionally checks function selection and symbol
+mapping against the complete saved tables. To check that those inputs
+come from the original source files, use full replay.
 
 Review the laws for strength. A tautology about `Model.run` could still
 satisfy the user contract check. The independent totality obligation

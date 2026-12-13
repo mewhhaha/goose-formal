@@ -195,7 +195,8 @@ d=examples/guard
 
 ## Receipt review
 
-A format 5 receipt includes the matched entry and callee conditions.
+A format 6 receipt with contracts includes the matched entry and callee
+conditions. Older format 5 receipts also include those conditions.
 The verifier copies the exact JSON, the translated expressions and
 any additional proof module into the proof directory. Both replay modes
 check the expressions in the exported BendTT definitions and the full

@@ -786,6 +786,23 @@ def replay_checks(work, verified, source):
         raise AssertionError(f"source change not detected: {stale}")
     run(CLI, "replay", receipt, "--kernel-only")
 
+    # Swap the checked branches, keeping all the original names, types
+    # and proof terms intact. This used to need the original checkout.
+    case = work / "swapped_rows"
+    shutil.copytree(verified, case)
+    path = case / "CheckedRows.json"
+    rows = json.loads(path.read_text())
+    branch = next(n for n in rows["nodes"] if n["kind"] == 27)
+    branch["right"], branch["third"] = branch["third"], branch["right"]
+    path.write_text(json.dumps(rows, separators=(",", ":")) + "\n")
+    data = json.loads(receipt.read_text())
+    data["artifacts_sha256"][path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    (case / receipt.name).write_text(json.dumps(data))
+    changed = subprocess.run([CLI, "replay", case / receipt.name, "--kernel-only"],
+                             capture_output=True, text=True)
+    if not changed.returncode or "Capture.bend differs from checked rows" not in changed.stderr:
+        raise AssertionError(f"unbound checked branches in proof: {changed}")
+
     # Extra blocks preserve the interpreter result, so the kernel can
     # prove all the original laws about a different tree. Restore the
     # real projection to make the mismatch visible only across artifacts.
@@ -914,6 +931,18 @@ def module_checks(work):
     first, second = record["functions"]
     source.rename(work / "hidden.goose")
     run(CLI, "replay", manifest, "--kernel-only")
+    # An unobserved part of a symbol can leave the projection unchanged.
+    # A module also binds these rows to the common checked artifact.
+    rows = manifest.parent / f"function-{first['root']}" / "CheckedRows.json"
+    raw = rows.read_bytes()
+    checked = json.loads(raw)
+    checked["symbols"][0]["scope"] += 1
+    rows.write_text(json.dumps(checked, separators=(",", ":")) + "\n")
+    result = subprocess.run([CLI, "replay", manifest, "--kernel-only"], capture_output=True, text=True)
+    if not result.returncode or "checked rows from full IR" not in result.stderr:
+        raise AssertionError(f"unbound module rows: {result}")
+    rows.write_bytes(raw)
+
     # Omitting a member from the list must fail even with every file
     # still present and all individual proofs valid.
     manifest.write_text(json.dumps({**record, "functions": [first]}))

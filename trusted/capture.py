@@ -98,6 +98,11 @@ class Capture:
     results: list
     definitions: list
     evidence: dict
+    checked_rows: dict | None = None
+
+    def rows_json(self):
+        require(self.checked_rows is not None, "missing checked rows")
+        return json.dumps(self.checked_rows, separators=(",", ":")) + "\n"
 
     @property
     def memory(self):
@@ -1140,13 +1145,42 @@ class Projection:
         raise ValueError(f"IR capture: unsupported node {i} on line {t['line']}")
 
 
+TABLES = ("nodes", "tokens", "types", "symbols")
+
+
+class ReadTable:
+    """Track actual IR dependencies, including type and symbol checks."""
+
+    def __init__(self, source):
+        self.source = source
+        self.limit = len(source) if isinstance(source, list) else max(source, default=-1) + 1
+        self.used = {}
+
+    def __len__(self):
+        return self.limit
+
+    def __getitem__(self, index):
+        try:
+            item = self.source[index]
+        except (IndexError, KeyError) as error:
+            raise ValueError(f"IR capture: missing checked row {index}") from error
+        self.used[index] = item
+        return item
+
+
 def capture(ir, name, params=None, module=0):
-    project = Projection(ir)
-    fn = project.function(select(ir, name, params, module))
+    return capture_root(ir, select(ir, name, params, module)["id"])
+
+
+def capture_root(ir, root):
+    tables = {name: ReadTable(ir[name]) for name in TABLES}
+    project = Projection(dict(tables, pointer_bytes=ir.get("pointer_bytes")))
+    fn = project.function(row(project.nodes, root))
+    name = fn["function"]
     nodes = list(project.projection.values())
     evidence = {"function": name, "root": fn["root"], "symbols": project.bindings,
                 "uses_memory": project.memory, "functions": list(project.functions.values()),
-                "nodes": nodes, "tokens": [ir["tokens"][i] for i in sorted({n["token"] for n in nodes if n["token"] >= 0})]}
+                "nodes": nodes, "tokens": [project.tokens[i] for i in sorted({n["token"] for n in nodes if n["token"] >= 0})]}
     if project.components:
         evidence["components"] = list(project.components.values())
     if project.intrinsics:
@@ -1159,4 +1193,31 @@ def capture(ir, name, params=None, module=0):
         parameters = fields + fn["params"][len(records):]
     if fn.get("writer"):
         parameters = [12, *fn["params"][1:]]
-    return Capture(parameters, fn["results"], project.definitions, evidence)
+    checked = {"root": root, "pointer_bytes": project.pointer_bytes}
+    for key, table in tables.items():
+        checked[key] = [table.used[i] for i in sorted(table.used)]
+    return Capture(parameters, fn["results"], project.definitions, evidence, checked)
+
+
+def replay_rows(folder):
+    """Repeat the projection from exactly the rows used during capture.
+
+    Function selection in the full module still requires Checked.json or
+    recompilation. This checks every dependency starting at the saved root.
+    """
+    raw = (folder / "CheckedRows.json").read_text()
+    checked = json.loads(raw)
+    ir = {"pointer_bytes": checked["pointer_bytes"]}
+    for key in TABLES:
+        table = {}
+        for item in checked[key]:
+            i = item["id"]
+            require(type(i) is int and i >= 0 and i not in table, f"invalid {key} row")
+            table[i] = item
+        ir[key] = table
+    captured = capture_root(ir, checked["root"])
+    require(captured.rows_json() == raw, "checked row inventory differs")
+    regenerated = captured.modules()
+    for name in ("Capture.bend", "capture.json"):
+        require((folder / name).read_text() == regenerated[name],
+                f"{name} differs from checked rows")

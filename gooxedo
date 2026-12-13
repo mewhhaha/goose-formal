@@ -14,7 +14,7 @@ import sys
 import tempfile
 
 from trusted import modulecheck
-from trusted.capture import Projection, capture, select
+from trusted.capture import Projection, capture, replay_rows, select
 from trusted.contracts import describe, read_contracts
 from trusted.kernel import VERDICT, audit, digest, kernel_check, kernel_path
 from trusted.layout import layout
@@ -35,8 +35,7 @@ USER_PROOFS = ("LAWS.bend", "PROOF.bend")
 ARTIFACTS = (*SEMANTICS, *USER_PROOFS, "Model.bend", "Capture.bend",
              "Verify.bend", "capture.json", "Proof.bendtt")
 WASM_FILES = ("Wasm.bend", "Encode.bend")
-FORMAT = 4
-CONTRACT_FORMAT = 5
+FORMAT = 6
 
 
 def run(*args, data=None, cwd=None, env=None):
@@ -199,7 +198,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
     return results
 
 
-def hashes(folder, target, version=FORMAT):
+def hashes(folder, target, version, contracts):
     extras = (*WASM_FILES, "Target.bend", "Module.wasm") if target is not None else ()
     optional = ("Memory.bend", "Records.bend", "RecordWrite.bend", "Tables.bend", "Store.bend", "Bounds.bend", "Slices.bend", "Packing.bend", "Scan.bend", "Loop.bend")
     helpers = [name for name in (*PROOF_LIBRARY, *EXAMPLE_LIBRARIES, *optional) if (folder / name).exists()]
@@ -207,7 +206,9 @@ def hashes(folder, target, version=FORMAT):
         helpers.append("BACKEND.bend")
     if version >= 4:
         helpers.append("Safety.bend")
-    if version >= CONTRACT_FORMAT:
+    if version >= 6:
+        helpers.append("CheckedRows.json")
+    if contracts:
         helpers += ["contracts.json", "Contracts.bend", "Requires.bend"]
         if (folder / "CALLS.bend").exists():
             helpers.append("CALLS.bend")
@@ -239,10 +240,12 @@ def copy_helpers(folder):
                 pending.append(folder / name)
 
 
-def check(folder, model, captured, target, receipt, proofs, conditions=None):
+def check(folder, model, captured, target, receipt, proofs, conditions=None, version=FORMAT):
     bend, tool = identify("bend", "version", "bend 2.0.41")
     (folder / "Model.bend").write_bytes(model)
     modules = captured.modules()
+    if version >= 6:
+        modules["CheckedRows.json"] = captured.rows_json()
     kinds = {n["kind"] for n in captured.evidence["nodes"]}
     for name, needed in (("Bounds", captured.memory), ("Slices", kinds & {23, 28}), ("Scan", 28 in kinds)):
         if needed:
@@ -283,9 +286,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None):
         modules["Verify.bend"] = imports + modules["Verify.bend"] + "\n" + finish
     contracts = None
     manual_calls = False
-    version = FORMAT
     if conditions:
-        version = CONTRACT_FORMAT
         shutil.copyfile(conditions, folder / "contracts.json")
         contracts = read_contracts(folder / "contracts.json", captured.evidence)
         receipt["contracts"] = {"path": str(conditions.resolve()), **contracts.scope}
@@ -322,6 +323,8 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None):
     if verdict != VERDICT or not proof.is_file():
         raise ValueError(f"no complete BendTT verdict\n{verdict}")
     bendtt = {"sha256": digest(kernel.read_bytes())}
+    if version >= 6:
+        replay_rows(folder)
     claims, checks = audit(folder, receipt.get("wasm"), receipt["signature"], receipt["function"],
                            receipt.get("contracts"))
     for path, fingerprint in receipt["sources_sha256"].items():
@@ -330,7 +333,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None):
     receipt.update({
         "format": version, "verdict": verdict, "bend": tool, "bendtt": bendtt,
         "proofs": str(proofs), "claims": claims, "checks": checks,
-        "artifacts_sha256": hashes(folder, target, version),
+        "artifacts_sha256": hashes(folder, target, version, contracts),
         "assumptions": [
             "goosew correctly checks the source and exports its pre-optimization IR.",
             "The IR projection and the Bend reference interpreter faithfully represent Goose.",
@@ -467,16 +470,22 @@ def compare(expected, actual, label):
 def saved_proof(path, kernel_only=False):
     receipt = json.loads(path.read_text())
     folder = path.parent
-    if not (kernel_only and receipt["format"] == 3):
-        compare(CONTRACT_FORMAT if "contracts" in receipt else FORMAT, receipt["format"], "receipt format")
-        if not isinstance(receipt["signature"], dict) or not receipt["signature"]:
-            raise ValueError("missing function signature")
+    version = receipt["format"]
+    supported = {FORMAT, 5 if "contracts" in receipt else 4}
+    if kernel_only and "contracts" not in receipt:
+        supported.add(3)
+    if type(version) is not int or version not in supported:
+        raise ValueError("unsupported receipt format")
+    if version >= 4 and (not isinstance(receipt["signature"], dict) or not receipt["signature"]):
+        raise ValueError("missing function signature")
     compare(VERDICT, receipt["verdict"], "verdict")
     wasm = receipt.get("wasm")
-    compare(receipt["artifacts_sha256"], hashes(folder, wasm, receipt["format"]), "artifact")
+    compare(receipt["artifacts_sha256"], hashes(folder, wasm, version, "contracts" in receipt), "artifact")
     kernel_check(folder)
-    claims, checks = audit(folder, wasm, receipt["signature"] if receipt["format"] >= 4 else None,
+    claims, checks = audit(folder, wasm, receipt["signature"] if version >= 4 else None,
                            receipt["function"], receipt.get("contracts"))
+    if version >= 6:
+        replay_rows(folder)
     compare(receipt["claims"], claims, "stated laws")
     compare(receipt["checks"], checks, "translation statements")
     return receipt
@@ -500,7 +509,7 @@ def original_request(receipt):
 
 def reproduce(receipt, request, extraction):
     with tempfile.TemporaryDirectory(dir=BUILD) as temp:
-        fresh = check(Path(temp), *extraction, request.proofs, request.contracts)
+        fresh = check(Path(temp), *extraction, request.proofs, request.contracts, receipt["format"])
         compare(receipt, fresh, "recompiled receipt")
 
 
@@ -534,6 +543,10 @@ def replay(path, kernel_only):
     if kernel_only:
         if receipt["format"] == 3:
             print("Legacy format 3 receipt. Totality was not required.")
+        elif receipt["format"] < 6:
+            print("Legacy receipt without independent checked rows.")
+        else:
+            print("Reconstructed the interpreter input from the saved checked rows.")
         print("BendTT replay passed. The source and compilation were not rechecked.")
         return
     request = original_request(receipt)

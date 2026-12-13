@@ -131,6 +131,9 @@ def inventory(folder, wasm, tree=None, complete=True):
                 same(sha, shared.setdefault(filename, sha), "shared proof library " + filename)
         projected = capture(ir, name, receipt.get("params"), index)
         same(projected.evidence["root"], root, "overload")
+        if receipt["format"] >= 6:
+            same((path.parent / "CheckedRows.json").read_text(), projected.rows_json(),
+                 "checked rows from full IR")
         same(json.loads((path.parent / "capture.json").read_text()),
              json.loads(json.dumps(projected.evidence)), "captured nodes")
         same((path.parent / "Capture.bend").read_bytes(),
