@@ -936,9 +936,48 @@ fn query(t: const Table&, id: i64) -> i64 {
     print("Conditional return proved. Weaker bounds, an empty domain and an unguarded call failed")
 
 
+def changed_interpreter(work, verified):
+    # The selected program never evaluates literals. Reversing the
+    # interpretation of a literal leaves every selected theorem provable.
+    # Require the saved kernel to use the exact reference evaluator even
+    # on operations that are not exercised by this particular program.
+    case = work / "different_interpreter"
+    shutil.copytree(verified, case)
+    path = case / "Goose.bend"
+    original = path.read_text()
+    branch = "case Boolean{b}:\n      S.bit(b)"
+    if original.count(branch) != 1:
+        raise AssertionError("Goose Boolean branch changed")
+    path.write_text(original.replace(branch, branch.replace("S.bit(b)", "S.bit(Bool.not(b))")))
+    run("bend", "Verify.bend", "-o", "Proof.bendtt", cwd=case)
+    # Restore the original library text and change just the elaborated
+    # definitions. Checking archived source hashes alone misses this.
+    path.write_text(original)
+    receipt = case / "receipt.json"
+    data = json.loads(receipt.read_text())
+    data["artifacts_sha256"]["Proof.bendtt"] = hashlib.sha256((case / "Proof.bendtt").read_bytes()).hexdigest()
+    receipt.write_text(json.dumps(data))
+    result = subprocess.run([CLI, "replay", receipt, "--kernel-only"], capture_output=True, text=True)
+    if not result.returncode or "unrecognized source interpreter" not in result.stderr:
+        raise AssertionError(f"unexpected interpreter replay result: {result}")
+    # Requiring the current format must cover an attempted downgrade.
+    data["format"] = 7
+    del data["checks"]["interpreters"]
+    receipt.write_text(json.dumps(data))
+    cmd = [CLI, "replay", receipt, "--kernel-only"]
+    old = subprocess.run(cmd, capture_output=True, text=True)
+    if old.returncode or "Legacy receipt" not in old.stderr:
+        raise AssertionError(f"missing legacy notice: {old}")
+    result = subprocess.run([*cmd, "--require-current"], capture_output=True, text=True)
+    if not result.returncode or "expected format" not in result.stderr:
+        raise AssertionError(f"legacy interpreter passed current replay: {result}")
+    print("A different but well-typed evaluator and a receipt downgrade were rejected")
+
+
 def replay_checks(work, verified, source):
     receipt = verified / "receipt.json"
-    run(CLI, "replay", receipt)
+    run(CLI, "replay", receipt, "--require-current")
+    changed_interpreter(work, verified)
     source.write_text(source.read_text().replace("{ yes }", "{ no }"))
     stale = subprocess.run([CLI, "replay", receipt], capture_output=True, text=True)
     if not stale.returncode or f"{source} mismatch" not in stale.stderr:
@@ -1131,7 +1170,7 @@ def module_checks(work):
     record = json.loads(manifest.read_text())
     first, second = record["functions"]
     source.rename(work / "hidden.goose")
-    run(CLI, "replay", manifest, "--kernel-only")
+    run(CLI, "replay", manifest, "--kernel-only", "--require-current")
     # An unobserved part of a symbol can leave the projection unchanged.
     # A module also binds these rows to the common checked artifact.
     rows = manifest.parent / f"function-{first['root']}" / "CheckedRows.json"

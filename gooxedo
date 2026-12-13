@@ -37,7 +37,7 @@ USER_PROOFS = ("LAWS.bend", "PROOF.bend")
 ARTIFACTS = (*SEMANTICS, *USER_PROOFS, "Model.bend", "Capture.bend",
              "Verify.bend", "capture.json", "Proof.bendtt")
 WASM_FILES = ("Wasm.bend", "Encode.bend")
-FORMAT = 7
+FORMAT = 8
 
 
 def run(*args, data=None, cwd=None, env=None):
@@ -358,7 +358,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
     if version >= 6:
         replay_rows(folder)
     claims, checks = audit(folder, receipt.get("wasm"), receipt["signature"], receipt["function"],
-                           receipt.get("contracts"), post)
+                           receipt.get("contracts"), post, pin=version >= 8)
     if proofs is None:
         automatic_claims(claims, checks, post)
     for path, fingerprint in receipt["sources_sha256"].items():
@@ -516,11 +516,13 @@ def compare(expected, actual, label):
         raise ValueError(f"{label} mismatch")
 
 
-def saved_proof(path, kernel_only=False):
+def saved_proof(path, kernel_only=False, current=False):
     receipt = json.loads(path.read_text())
     folder = path.parent
     version = receipt["format"]
-    supported = {FORMAT, 6, 5 if "contracts" in receipt else 4}
+    if current and version != FORMAT:
+        raise ValueError(f"expected format {FORMAT} receipt, got {version}")
+    supported = {FORMAT, 7, 6, 5 if "contracts" in receipt else 4}
     if kernel_only and "contracts" not in receipt:
         supported.add(3)
     if type(version) is not int or version not in supported:
@@ -534,7 +536,7 @@ def saved_proof(path, kernel_only=False):
     compare(receipt["artifacts_sha256"], hashes(folder, wasm, version, "contracts" in receipt), "artifact")
     kernel_check(folder)
     claims, checks = audit(folder, wasm, receipt["signature"] if version >= 4 else None,
-                           receipt["function"], receipt.get("contracts"), receipt.get("returns"))
+                           receipt["function"], receipt.get("contracts"), receipt.get("returns"), pin=version >= 8)
     if version >= 6:
         replay_rows(folder)
     if version >= 7:
@@ -568,7 +570,14 @@ def reproduce(receipt, request, extraction):
         compare(receipt, fresh, "recompiled receipt")
 
 
-def replay_module(path, archive, kernel_only):
+def report_reference(receipts):
+    if all(r["format"] >= 8 for r in receipts):
+        print("Checked the interpreter definitions against Gooxedo's reference fingerprints.")
+    else:
+        print("Legacy receipt without independent interpreter fingerprints.", file=sys.stderr)
+
+
+def replay_module(path, archive, kernel_only, current):
     # Rebuild the declaration inventory before consulting the supplied
     # list. A missing member must fail even if every listed file checks.
     if archive["format"] == modulecheck.TREE_FORMAT:
@@ -579,7 +588,8 @@ def replay_module(path, archive, kernel_only):
         rebuilt = modulecheck.inventory(path.parent, archive["wasm"])
     compare(archive, rebuilt, "module receipt")
     paths = [modulecheck.member(path.parent, fn["root"]) for fn in rebuilt["functions"]]
-    records = [saved_proof(item) for item in paths]
+    records = [saved_proof(item, current=current) for item in paths]
+    report_reference(records)
     if not kernel_only:
         requests = [original_request(receipt) for receipt in records]
         extracted = extract_many(Path(archive["source"]), requests, archive.get("optimization"))
@@ -589,11 +599,12 @@ def replay_module(path, archive, kernel_only):
     print("BendTT module replay passed without recompilation." if kernel_only else "Full module replay passed.")
 
 
-def replay(path, kernel_only):
+def replay(path, kernel_only, current):
     archive = json.loads(path.read_text())
     if archive["format"] in (modulecheck.FORMAT, modulecheck.TREE_FORMAT):
-        return replay_module(path, archive, kernel_only)
-    receipt = saved_proof(path, kernel_only)
+        return replay_module(path, archive, kernel_only, current)
+    receipt = saved_proof(path, kernel_only, current)
+    report_reference([receipt])
     report_scope(receipt)
     if kernel_only:
         if receipt["format"] == 3:
@@ -648,9 +659,11 @@ def main():
     cmd.add_argument("receipt", type=Path)
     cmd.add_argument("--kernel-only", action="store_true",
                      help="check the saved proof without the original source or compilers")
+    cmd.add_argument("--require-current", action="store_true",
+                     help="reject receipts older than the current format, including module members")
     args = parser.parse_args()
     if args.command == "replay":
-        replay(args.receipt.resolve(), args.kernel_only)
+        replay(args.receipt.resolve(), args.kernel_only, args.require_current)
         return
     if args.command == "survey":
         survey(args.source.resolve(), args.tree.resolve() if args.tree else None, args.O, args.json)

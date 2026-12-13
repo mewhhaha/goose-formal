@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 
+from . import reference
 from .capture import TYPES
 from .contracts import read_contracts, render, return_value
 from .layout import audit_layout
@@ -568,7 +569,7 @@ def exact_checks(kernel, signature, wasm, contracts, post):
     return {name.split("_3a_")[-1]: body for name, body in expected.items()}
 
 
-def audit(folder, target, signature, function, scope, post=None):
+def audit(folder, target, signature, function, scope, post=None, *, pin=False):
     # Check linkage. A human must still review the laws for strength.
     laws = (folder / "LAWS.bend").read_text()
     kernel = (folder / "Proof.bendtt").read_text()
@@ -599,6 +600,8 @@ def audit(folder, target, signature, function, scope, post=None):
             if f"\nLAWS_3a_expected : Goose_3a_Expr =\n  {term}\n" not in kernel:
                 raise ValueError("unexpected return expression in BendTT")
     checks = exact_checks(kernel, signature, target, contracts, post) if signature else {}
+    if pin:
+        checks["interpreters"] = reference.audit(folder, kernel, target is not None, scope is not None)
     if target and signature and signature.get("projected"):
         statement = re.search(r"^Records_3a_linear__load : (.+) =$", kernel, re.M)
         if not statement:
@@ -660,10 +663,10 @@ def audit(folder, target, signature, function, scope, post=None):
                     raise ValueError(f"missing {name} statement in BendTT")
                 checks[name] = statement[1]
         legacy = [("execution", "Goose_3a_eval"), ("compiled", "Model_3a_run")]
-        for name, reference in ([] if signature else legacy):
+        for name, expected_reference in ([] if signature else legacy):
             statement = re.search(rf"^Target_3a_{name} : (.+) =$", kernel, re.M)
             if not statement or not all(word in statement[1] for word in
-                                        ("Wasm_3a_run", "Target_3a_code", reference)):
+                                        ("Wasm_3a_run", "Target_3a_code", expected_reference)):
                 raise ValueError(f"missing {name} statement in BendTT")
             checks[name] = statement[1]
     return claims, checks

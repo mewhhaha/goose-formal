@@ -757,9 +757,42 @@ sources and law files, then repeats the build in a fresh directory. It
 requires the original paths, compiler versions and binary digests.
 Kernel-only replay works on a copy of the proof directory with just
 Python, Gooxedo and BendTT. It checks the artifact hashes, theorem
-statements and proof terms. New receipts use format 7. Both replay modes
-check the archived source files against their SHA-256 digests and repeat
-the [syntax comparison](#check-the-source).
+statements and proof terms. New receipts use format 8. Both replay modes
+compare the kernel definitions of the interpreters and their dependencies
+with [reference fingerprints](trusted/reference.json) shipped with
+Gooxedo. Use a trusted copy of Gooxedo to replay a proof.
+
+```sh
+./gooxedo replay path/to/receipt.json --kernel-only --require-current
+```
+
+`--require-current` rejects older formats, including an older member
+of a module archive. Without it, replay accepts supported earlier versions
+with a notice about missing interpreter fingerprints. Since format 7,
+both modes check the archived source files against their SHA-256 digests
+and repeat the [syntax comparison](#check-the-source).
+
+### Interpreter identity
+
+An equality in a proof depends on the definitions on both sides. A
+proof for a function with no Boolean literals, for example, can still
+check if the evaluator reverses the meanings of `true` and `false`.
+The [replay check](trusted/reference.py) compares the actual BendTT
+definitions with a reference compiled without user proofs or generated
+models. It checks the Goose evaluator, the Wasm machine and encoder
+when used, and the contract transformation when used. It also checks
+the corresponding archived Bend source files. The check establishes
+which interpreter was used. Whether it faithfully models the language
+remains a review question.
+
+Bend numbers specializations of `S.apply` in first-use order. The
+fingerprint assigns them stable names in order of reference from the
+checked definitions, retaining every use, type and body. To review a
+library change, run `python3 -m trusted.reference` and compare the
+candidate entries with `trusted/reference.json`. Keep earlier entries
+when adding a reviewed version so existing receipts remain replayable.
+
+### Captured program and inputs
 
 Since format 6 each proof directory contains `CheckedRows.json` with the nodes, tokens, types and symbols
 read while capturing the root and its callees. Replay runs the
@@ -767,7 +800,7 @@ read while capturing the root and its callees. Replay runs the
 same rows, evidence and Bend program, including the control flow and
 which symbols each name denotes.
 
-For formats 4 through 7, replay reconstructs the Goose and Wasm argument
+For formats 4 and later, replay reconstructs the Goose and Wasm argument
 bindings from the captured signature. It compares every constructor
 and literal of the [captured program](trusted/kernel.py) with the BendTT
 definition used by the interpreter, including direct and transitive

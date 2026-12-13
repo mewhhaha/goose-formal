@@ -1,0 +1,126 @@
+"""Bind the Goose and Wasm semantics to the actual declarations in BendTT.
+
+Run python3 -m trusted.reference after reviewing a change to the trusted
+interpreters. The command prints candidate fingerprints, never accepts them.
+"""
+
+import hashlib
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+
+
+PROFILES = Path(__file__).with_name("reference.json")
+LIBRARIES = {
+    "source": ("Signed", "Bits", "Semantics", "Goose"),
+    "wasm": ("Wasm", "Encode"),
+    "contracts": ("Contracts",),
+}
+ROOTS = {
+    "source": ("Goose_3a_", "Semantics_3a_"),
+    "wasm": ("Wasm_3a_", "Encode_3a_"),
+    "contracts": ("Contracts_3a_",),
+}
+HEADER = re.compile(r"(?:opaque )?([a-zA-Z0-9_.]+) : ")
+TOKEN = re.compile(r"[.a-zA-Z0-9_]+")
+SPECIALIZATION = re.compile(r"Semantics_3a_apply\.qv(?:_[0-9]+)?")
+ASSIGNMENT = re.compile(r"![+-]?x[0-9]+ = |=>|==|=")
+
+
+def declarations(book):
+    """Split only the canonical two-line declarations printed by Bend.
+
+    BendTT itself checks the syntax and the proof. Reject comments, extra
+    headers and shadowing. In a term the only single '=' is a let binding.
+    """
+    found = {}
+    for chunk in book.rstrip("\n").split("\n\n"):
+        declaration, newline, body = chunk.partition("\n")
+        header = HEADER.match(declaration)
+        if (not header or not declaration.endswith(" =") or not newline or not body.startswith("  ")
+                or "\n" in body or "#" in chunk or "\x00" in chunk
+                or re.search(r"\bopaque\b", chunk[header.end():])
+                or "=" in ASSIGNMENT.findall(declaration[:-2] + body)):
+            raise ValueError(f"unrecognized BendTT declaration near {chunk[:69]}")
+        if header[1] in found:
+            raise ValueError(f"duplicate BendTT definition {header[1]}")
+        found[header[1]] = chunk
+    return found
+
+
+def closure(definitions, group):
+    """Visit definitions in a fixed order, including types and bodies.
+
+    Bend specializes S.apply once per primitive, assigning .qv indices in
+    order of first use. A model or proof helper can change this order.
+    Assign a fresh identifier on the first *reference* from the trusted
+    modules. Replace it at every use and in its definition. Retain the
+    full type, implementation, opaque flag and all other names verbatim.
+    """
+    pending = sorted(name for name in definitions
+                     if name.startswith(ROOTS[group]) and not SPECIALIZATION.fullmatch(name))
+    seen = set(pending)
+    aliases = {}
+    result = []
+    for name in pending:
+        text = definitions[name]
+        for word in TOKEN.findall(text):
+            if word in definitions and word not in seen:
+                pending.append(word)
+                seen.add(word)
+                if SPECIALIZATION.fullmatch(word):
+                    # NUL cannot occur in an accepted input.
+                    aliases[word] = f"\0{len(aliases)}\0"
+        if "Semantics_3a_apply.qv" in text:
+            text = TOKEN.sub(lambda match: aliases.get(match[0], match[0]), text)
+        result.append(text)
+    return result
+
+
+def profile(folder, definitions, group):
+    blocks = closure(definitions, group)
+    files = [lib + ".bend" for lib in LIBRARIES[group]]
+    return {
+        "declarations": len(blocks),
+        "kernel_sha256": hashlib.sha256("\n\n".join(blocks).encode()).hexdigest(),
+        "files": {name: hashlib.sha256((folder / name).read_bytes()).hexdigest() for name in files},
+    }
+
+
+def audit(folder, book, target, contracts):
+    definitions = declarations(book)
+    groups = ["source"]
+    if target or "Encode_3a_bytes" in definitions:
+        groups.append("wasm")
+    if contracts or "Contracts_3a_enforce" in definitions:
+        groups.append("contracts")
+    trusted = json.loads(PROFILES.read_text())
+    checked = {}
+    for group in groups:
+        actual = profile(folder, definitions, group)
+        if actual not in trusted[group]:
+            raise ValueError(f"unrecognized {group} interpreter in BendTT or archived library")
+        checked[group] = actual["kernel_sha256"]
+    return checked
+
+
+def candidate(src):
+    # Generate the reference without any projection, target, model or
+    # user laws. No file from a receipt participates in this operation.
+    with tempfile.TemporaryDirectory() as work:
+        folder = Path(work)
+        for names in LIBRARIES.values():
+            for name in names:
+                shutil.copyfile(src / f"{name}.bend", folder / f"{name}.bend")
+        (folder / "Reference.bend").write_text(
+            "import Base\nimport ./Encode.bend as E\nimport ./Contracts.bend as K\n")
+        subprocess.run(["bend", "Reference.bend", "-o", "Reference.bendtt"], cwd=folder, check=True)
+        definitions = declarations((folder / "Reference.bendtt").read_text())
+        return {key: [profile(folder, definitions, key)] for key in LIBRARIES}
+
+
+if __name__ == "__main__":
+    print(json.dumps(candidate(PROFILES.parent.parent / "src"), indent=2))
