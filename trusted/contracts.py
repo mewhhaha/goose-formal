@@ -152,7 +152,8 @@ def read_contracts(path, capture):
         index = fn["index"]
         require(index not in selected, f"duplicate precondition for {rule['function']}")
         args = {}
-        for param in params:
+        records = projected_records(fn)
+        for position, param in enumerate(params):
             ty = param["type"]
             kind = {"bool": "bit", "const u8[:]": "bytes", "i64": "i64",
                     "i32": "word", "u8": "word", "u16": "word", "u32": "word", "u64": "word"}.get(ty)
@@ -161,10 +162,8 @@ def read_contracts(path, capture):
             require(param["owner"] == fn["root"] and param["name"] not in args,
                     "invalid parameter binding")
             args[param["name"]] = (kind, param["slot"])
-            records = projected_records(fn)
-            index = fn["slots"].index(param["slot"])
-            if index < len(records) and ty == records[index]["name"]:
-                for field in records[index]["observed"]:
+            if position < len(records) and ty == records[position]["name"]:
+                for field in records[position]["observed"]:
                     member = (param["name"], field["name"])
                     require(member not in args, "ambiguous projected field")
                     domain = "table" if "table" in field else {1: "bit", 5: "i64", 6: "word", 9: "word"}[field["type"]]
