@@ -107,7 +107,7 @@ const classifiers = {
 };
 const requiredRows = ["life_is_ref", "life_plain_ref", "validation_varint", "cc_packed_pool_ref"];
 const guardedRows = ["cg_relative_type", "cc_relative_cell", "cg_aggregate", "cc_aggregate",
-                     "cg_scalar_type", "cg_scalar_slot_type", "cc_value_form"];
+                     "cg_scalar_type", "cg_scalar_slot_type", "cc_value_form", "cg_encoded_scalar"];
 if (name === "select") {
   assert(exported);
   for (const c of [0, 1]) for (const a of [0, 1]) for (const b of [0, 1]) {
@@ -146,6 +146,47 @@ if (name === "select") {
     assert.deepEqual(bytes, before);
   }
   assert.throws(() => call(record, 0n, BigInt(rows.length)), /unreachable|unexpected import call/);
+} else if (name === "cg_unforwarded_type") {
+  const memory = instance.exports.memory.buffer;
+  const bytes = Buffer.from(memory);
+  const record = 131, header = 1235;
+  // Row zero names itself. The first four scalar rows follow it.
+  // Include non-scalars, invalid element IDs and nested fixed arrays.
+  const rows = [
+    {kind: 5n, array: 0n, element: 0n},
+    {kind: 1n}, {kind: 2n}, {kind: 3n, storage: 0n, index: -1n}, {kind: 4n},
+    {kind: 3n, storage: 0n, index: 0n}, {kind: 3n, storage: 1n, index: -1n}, {kind: 7n},
+    {kind: 5n, array: 0n, element: 9n}, {kind: 5n, array: 0n, element: 2n},
+  ];
+  for (const array of [0n, 1n, 3n, 4n, -1n]) {
+    for (const element of ids) rows.push({kind: 5n, array, element});
+  }
+  for (const n of [0, 1, 9, 10, rows.length]) {
+    const first = memory.byteLength - n * 180;
+    bytes.writeUInt32LE(header, record + 20);
+    bytes.writeUInt32LE(first, header);
+    bytes.writeUInt32LE(n, header + 4);
+    bytes.writeUInt32LE(0, header + 20);
+    bytes.fill(0x5b, first);
+    for (let i = 0; i < n; i++) {
+      const row = first + i * 180;
+      const {kind, element = -1n, array = 0n, storage = 0n, index = -1n} = rows[i];
+      for (const [at, x] of [[0, kind], [8, element], [72, array], [80, storage], [112, index]]) {
+        bytes.writeBigInt64LE(x, row + at);
+      }
+    }
+    const before = Buffer.from(bytes);
+    const scalar = id => id >= 1n && id <= 4n && id < BigInt(n);
+    for (let i = 0; i < n; i++) {
+      const {kind, element, array} = rows[i];
+      const accept = scalar(BigInt(i)) || (kind === 5n && array === 0n && scalar(element));
+      assert.equal(call(record, BigInt(i)), Number(accept));
+    }
+    for (const id of [-1n, ids[0], BigInt(n), 1n << 32n, ids.at(-1)]) assert.equal(call(record, id), 0);
+    assert.equal(instance.exports.a.value, 0);
+    assert.equal(instance.exports.memory.buffer, memory);
+    assert.deepEqual(bytes, before);
+  }
 } else if (["cg_owner", "cc_owner"].includes(name)) {
   const memory = instance.exports.memory.buffer;
   const bytes = Buffer.from(memory);
@@ -236,6 +277,7 @@ if (name === "select") {
       case "cg_scalar_slot_type":
         return kind === 2n || kind === 4n ||
           (kind === 3n && storage === 0n && index < 0n && (width === 32n || width === 64n));
+      case "cg_encoded_scalar": return storage === 1n || (kind === 7n && length === 0n);
       case "cc_value_form":
         return (kind === 7n && length >= 0n) || (kind === 3n && storage !== 0n);
       case "life_is_ref": return kind === 6n || kind === 7n;

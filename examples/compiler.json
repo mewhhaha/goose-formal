@@ -19,6 +19,8 @@
   {"function": "cg_scalar_type", "module": "codegen.goose", "proofs": "tables/queries"},
   {"function": "cg_scalar_slot_type", "module": "codegen.goose", "proofs": "tables/slot"},
   {"function": "cc_value_form", "module": "codegen_c.goose", "proofs": "tables/form"},
+  {"function": "cg_encoded_scalar", "module": "codegen.goose", "proofs": "tables/encoded"},
+  {"function": "cg_unforwarded_type", "module": "codegen.goose", "proofs": "tables/unforwarded"},
   {"function": "cc_owner", "module": "codegen_c.goose", "proofs": "tables/owner"},
   {"function": "cg_owner", "module": "codegen.goose", "proofs": "tables/owner"},
   {"function": "cc_array_kind", "module": "codegen_c_storage.goose", "proofs": "tables/array-kind", "contracts": "tables/array-kind/conditions.json"},
