@@ -1,0 +1,4 @@
+[
+  {"function": "life_plain_ref", "requires":
+    ["||", ["negative", "ty"], ["<", "ty", ["len", ["field", "p", "types"]]]]}
+]

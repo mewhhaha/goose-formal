@@ -183,3 +183,26 @@ def column_load(earlier, row, key, wide, columns_after, prefix, pad, bytes, s, l
   R.linear_load(width(wide), prefix, pad, bytes, fields, s, ls, state, m,
     Equal.trans(W.Slot, W.field(fields,at), value(wide,S.cell(row,key)), R.read(width(wide),bytes),
       lookup(earlier,at,key,wide,columns_after,row,apart), encoded))
+
+# Count explicit unsigned bounds checks in the current body. A
+# separately compiled callee has its own schedule.
+def checks(code: W.Code) -> Nat:
+  match code:
+    case W.End{}:
+      0n
+    case W.Step{W.Ge64{}, rest}:
+      1n+checks(rest)
+    case W.Step{_, rest}:
+      checks(rest)
+    case W.Call{_, _, _, rest}:
+      checks(rest)
+    case W.Block{body, rest}:
+      Nat.add(checks(body), checks(rest))
+    case W.Loop{body, rest}:
+      Nat.add(checks(body), checks(rest))
+    case W.If32{yes, no, rest}:
+      Nat.add(checks(yes), Nat.add(checks(no), checks(rest)))
+    case W.If64{yes, no, rest}:
+      Nat.add(checks(yes), Nat.add(checks(no), checks(rest)))
+    case W.IfVoid{yes, rest}:
+      Nat.add(checks(yes), checks(rest))

@@ -1,0 +1,4 @@
+[
+  {"function": "cc_packed_pool_ref", "requires":
+    ["||", ["negative", "id"], ["<", "id", ["len", ["field", "p", "types"]]]]}
+]

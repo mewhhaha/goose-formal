@@ -30,9 +30,19 @@ def condition(expr, args):
         return domain, ("G.Name", slot)
     require(isinstance(expr, list) and expr and isinstance(expr[0], str), "expected an expression")
     op = expr[0]
+    if op == "field":
+        require(len(expr) == 3 and all(isinstance(s, str) for s in expr[1:]),
+                "field expects a parameter and field name")
+        key = tuple(expr[1:])
+        require(key in args, f"unknown or unobserved field {expr[1]}.{expr[2]}")
+        kind, slot, ordinal = args[key]
+        return kind, ("G.Member", slot, ordinal)
     operands = [condition(e, args) for e in expr[1:]]
     kinds = [t for t, _ in operands]
     terms = [v for _, v in operands]
+    if op == "negative" and kinds == ["i64"]:
+        return "bit", ("G.Binary", ("S.SignedLt",), *terms, ("G.Integer", 0))
+    kinds = ["word" if k == "i64" else k for k in kinds]
     if op in BINARY:
         kind = "bit" if op in ("&&", "||") else "word"
         require(kinds == [kind, kind], f"{op} expects two {kind} arguments")
@@ -42,7 +52,7 @@ def condition(expr, args):
         return "word", ("G.Endpoint", *terms)
     if op == "!" and kinds == ["bit"]:
         return "bit", ("G.Not", *terms)
-    if op == "len" and kinds == ["bytes"]:
+    if op == "len" and kinds in (["bytes"], ["table"]):
         return "word", ("G.Length", *terms)
     if op == "data" and kinds == ["cursor"]:
         return "bytes", ("G.First", *terms)
@@ -72,6 +82,8 @@ def describe(expr):
         return json.dumps(expr)
     op = expr[0]
     operands = [describe(e) for e in expr[1:]]
+    if op == "field":
+        return ".".join(operands)
     if len(operands) == 2:
         return f"({operands[0]} {op} {operands[1]})"
     if op == "!":
@@ -138,13 +150,20 @@ def read_contracts(path, capture):
         args = {}
         for param in params:
             ty = param["type"]
-            kind = {"bool": "bit", "const u8[:]": "bytes", "i64": "word",
+            kind = {"bool": "bit", "const u8[:]": "bytes", "i64": "i64",
                     "i32": "word", "u8": "word", "u16": "word", "u32": "word", "u64": "word"}.get(ty)
             if fn.get("reference") and ty == fn["reference"]["name"]:
                 kind = "cursor"
             require(param["owner"] == fn["root"] and param["name"] not in args,
                     "invalid parameter binding")
             args[param["name"]] = (kind, param["slot"])
+            record = fn.get("projected")
+            if record and param["slot"] == fn["slots"][0] and ty == record["name"]:
+                for field in record["observed"]:
+                    member = (param["name"], field["name"])
+                    require(member not in args, "ambiguous projected field")
+                    domain = "table" if "table" in field else {1: "bit", 5: "i64", 6: "word", 9: "word"}[field["type"]]
+                    args[member] = (domain, param["slot"], field["ordinal"])
         kind, term = condition(rule["requires"], args)
         require(kind == "bit", "precondition must return bool")
         selected[index] = rule

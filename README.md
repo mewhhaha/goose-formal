@@ -235,13 +235,13 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [36 functions](examples/compiler.json)
-in that build. They include 29 compiler routines and seven
+as one optimized Wasm library and proves [40 functions](examples/compiler.json)
+in that build. They include 33 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,767 implemented top-level functions in the checked selfhost sources
+2,763 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
 - [The lexer](examples/lexer) recognizes exactly the decimal digits.
@@ -256,6 +256,11 @@ as unproved. This count depends on the checkout.
   return the selected kind or `TY_UNKNOWN` for a negative or missing ID.
   The same proof covers the explicit index check at `-O0` and the
   optimized load that relies on the earlier guard at `-O2`.
+- [Type predicates](examples/tables/refs/laws) classify references and
+  slices, plain references, varint storage and packed pool references.
+  Each [entry condition](docs/contracts.md#indices-into-record-tables)
+  permits all negative IDs, which return false without a read. For
+  nonnegative IDs the caller must supply a valid row.
 - [Popping an instantiation](examples/records/pop) decrements the depth
   in `Program` by one if it is positive and leaves it alone otherwise.
   The compiled proof covers the conditional store to the unaligned field.

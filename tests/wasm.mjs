@@ -110,6 +110,50 @@ if (name === "select") {
   for (const c of [0, 1]) for (const a of [0, 1]) for (const b of [0, 1]) {
     assert.equal(call(c, a, b), c ? a : b);
   }
+} else if (["life_is_ref", "life_plain_ref", "validation_varint", "cc_packed_pool_ref"].includes(name)) {
+  const memory = instance.exports.memory.buffer;
+  const bytes = Buffer.from(memory);
+  const fields = [-1n, 0n, 1n, ids[0], ids.at(-1)];
+  const rows = [];
+  for (const kind of [0n, 3n, 6n, 7n, 8n, -1n, (1n << 48n) + 7n]) {
+    for (const storage of fields) for (const length of fields) for (const pool of fields) {
+      rows.push({kind, storage, length, pool});
+    }
+  }
+  const matches = ({kind, storage, length, pool}) => {
+    switch (name) {
+      case "life_is_ref": return kind === 6n || kind === 7n;
+      case "life_plain_ref": return kind === 6n || (kind === 7n && length < 0n);
+      case "validation_varint": return kind === 3n && storage === 1n;
+      case "cc_packed_pool_ref": return kind === 7n && length === 0n && pool >= 0n;
+    }
+  };
+  const record = 131, header = 1235;
+  assert.equal(instance.exports.a.value, 0);
+  for (const n of [0, 1, rows.length]) {
+    const first = memory.byteLength - n * 180;
+    bytes.writeUInt32LE(header, record + 20);
+    bytes.writeUInt32LE(first, header);
+    bytes.writeUInt32LE(n, header + 4);
+    bytes.writeUInt32LE(0, header + 20);
+    bytes.fill(0x6d, first);
+    for (let i = 0; i < n; i++) {
+      const row = first + i * 180;
+      bytes.writeBigInt64LE(rows[i].kind, row);
+      bytes.writeBigInt64LE(rows[i].storage, row + 80);
+      bytes.writeBigInt64LE(rows[i].length, row + 88);
+      bytes.writeBigInt64LE(rows[i].pool, row + 104);
+    }
+    const before = Buffer.from(bytes);
+    for (const id of [-1n, ids[0]]) assert.equal(call(record, id), 0);
+    for (let i = 0; i < n; i++) assert.equal(call(record, BigInt(i)), Number(matches(rows[i])));
+    assert.equal(instance.exports.a.value, 0);
+    assert.equal(instance.exports.memory.buffer, memory);
+    assert.deepEqual(bytes, before);
+  }
+  // The actual body must fail at the first positive index excluded
+  // by the contract. Its error path can abort via the host.
+  assert.throws(() => call(record, BigInt(rows.length)), /unreachable|unexpected import call/);
 } else if (["cg_type_kind", "cc_kind"].includes(name)) {
   const memory = instance.exports.memory.buffer;
   const bytes = Buffer.from(memory);

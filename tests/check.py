@@ -254,6 +254,35 @@ def changed_table(work, folder):
     print("A re-encoded wrong stride and a false table column offset were rejected")
 
 
+def table_contract(work, folder):
+    case = work / "unchecked_row"
+    shutil.copytree(folder, case)
+    # Admitting id == len would allow a real out-of-bounds load.
+    # Check that the proof cannot be reused under that weaker premise.
+    req = case / "Requires.bend"
+    original = req.read_text()
+    req.write_text(original.replace("S.Lt{}", "S.Le{}"))
+    check = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case,
+                           capture_output=True, text=True)
+    if not check.returncode or "Safety.total" not in check.stdout + check.stderr:
+        raise AssertionError(f"weakened table bound was accepted: {check}")
+    req.write_text(original)
+    # A caller cannot silently bind a same-named parameter to a
+    # different table with no matching projection.
+    record = case / "receipt.json"
+    rules = case / "contracts.json"
+    receipt = json.loads(record.read_text())
+    entry = receipt["contracts"]["entry"]
+    entry["requires"][2][2][1][2] = "nodes"
+    rules.write_text(json.dumps([entry]))
+    receipt["artifacts_sha256"]["contracts.json"] = hashlib.sha256(rules.read_bytes()).hexdigest()
+    record.write_text(json.dumps(receipt))
+    check = subprocess.run([CLI, "replay", record, "--kernel-only"], capture_output=True, text=True)
+    if not check.returncode or "unknown or unobserved field p.nodes" not in check.stderr:
+        raise AssertionError(f"unobserved table was accepted: {check}")
+    print("Off-by-one bounds and switching the precondition to an unobserved table were rejected")
+
+
 def compiler_examples(work):
     folders = batch(SELFHOST / "main.goose", ROOT / "examples/compiler.json")
     for name, folder in folders.items():
@@ -261,6 +290,7 @@ def compiler_examples(work):
     changed_resolver(work, folders["source_absolute"])
     changed_field(work, folders["parse_kind"])
     changed_table(work, folders["cg_type_kind"])
+    table_contract(work, folders["life_is_ref"])
     changed_root_frame(work, folders["life_dest_reached"])
     print(f"{len(folders)} compiler functions passed runtime checks against independent oracles")
 

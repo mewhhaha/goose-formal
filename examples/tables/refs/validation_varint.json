@@ -1,0 +1,4 @@
+[
+  {"function": "validation_varint", "requires":
+    ["||", ["negative", "type_id"], ["<", "type_id", ["len", ["field", "p", "types"]]]]}
+]

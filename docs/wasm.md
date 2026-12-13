@@ -111,6 +111,16 @@ The execution theorem takes the record base, header address and table
 base as separate arguments where applicable. These are symbolic pointers.
 The caller supplies the live regions and valid typed contents.
 
+The [shared predicate proof](../src/Query.bend) handles short-circuit
+combinations of cell comparisons. It represents the result as true,
+false or a failed access. Induction on the predicate relates both the
+source expression and the compiled branches to this result. A repeated
+read may reuse a previous bounds check. The proof counts explicit
+checks in the body and still checks the address for every access.
+The [examples](../examples/tables/refs) specialize this theorem to
+the actual expressions and instruction sequences. Their caller must
+establish the documented upper bound on nonnegative IDs.
+
 ## Scalar field updates
 
 A void function taking an exclusive record may update projected fields.

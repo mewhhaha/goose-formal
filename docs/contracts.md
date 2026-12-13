@@ -41,6 +41,26 @@ executes. The [caller proof](../examples/reader/CALLS.bend) uses the
 first read's success bit to justify the update. It works even when the
 Wasm optimizer inlines the helper.
 
+## Indices into record tables
+
+The lifetime checker's [life_is_ref](../examples/tables/refs/laws/life_is_ref.bend)
+returns false on a negative type ID. Otherwise the checker reads the type
+kind and tests for a reference or slice. The function itself has no upper
+bound guard. Its [contract](../examples/tables/refs/life_is_ref.json)
+requires a valid row on the path that reads the table.
+
+```json
+[
+  {"function": "life_is_ref", "requires":
+    ["||", ["negative", "ty"], ["<", "ty", ["len", ["field", "p", "types"]]]]}
+]
+```
+
+The field must be part of the checked projection. The audit reconstructs
+its ordinal from the declaration and checks the corresponding member
+expression in BendTT. The proof includes the empty-table case for negative
+IDs. Admitting the first index past the end breaks the proof of totality.
+
 ## Writing a condition
 
 Use a nonempty JSON list. Each rule must identify one declaration
@@ -56,7 +76,9 @@ a parameter or a JSON array with the operation first.
 | `["!", a]`, `["&&", a, b]`, `["||", a, b]` | Boolean operations with short-circuit evaluation |
 | `["+", a, b]` | Addition of natural magnitudes without truncation |
 | `["<=", a, b]` and `<`, `>`, `>=`, `==`, `!=` | Comparisons of natural magnitudes |
-| `["len", bytes]` | Length of a byte slice |
+| `["negative", x]` | Signed sign test on an i64 parameter or field |
+| `["field", "p", "name"]` | Observed scalar or table member of the leading record |
+| `["len", xs]` | Length of a byte slice or table |
 | `["data", r]`, `["position", r]` | Slice and position of a cursor reference |
 
 Integers in conditions are the unsigned bit patterns of `u8`, `u64`
