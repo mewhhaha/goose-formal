@@ -1033,9 +1033,10 @@ if (name === "select") {
       assert(actual.equals(expected));
     }
   }
-} else if (name.startsWith("write_") || name === "wb_byte" || name === "cache_put_u8") {
+} else if (name.startsWith("write_") || name === "wb_byte" || /^cache_put_u(8|32|64)$/.test(name)) {
   const byteMask = name === "wb_byte" || name === "cache_put_u8";
   const [, kind, bits, order] = byteMask ? [name, "i", "8", "le"] :
+    name.startsWith("cache_put_u") ? [name, "u", name.slice(-2), "le"] :
     /^write_([iuf])(8|16|32|64)(le|be)?$/.exec(name);
   const inputBits = byteMask ? 64 : Number(bits);
   const width = Number(bits) / 8;

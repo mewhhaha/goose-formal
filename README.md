@@ -303,13 +303,13 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [74 functions](examples/compiler.json)
-in that build. They include 67 compiler routines and seven
+as one optimized Wasm library and proves [76 functions](examples/compiler.json)
+in that build. They include 69 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,729 implemented top-level functions in the checked selfhost sources
+2,727 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
 - The [Wasm instruction and cache byte writers](examples/emission/byte)
@@ -317,6 +317,11 @@ as unproved. This count depends on the checkout.
   buffer. The [mask proof](src/Mask.bend) shows why the checked `as u8`
   always succeeds and why the emitted `i32.wrap_i64` and second mask
   preserve the byte.
+- The [32-bit and 64-bit cache writers](examples/emission/cache) append
+  four or eight bytes in little-endian order. Reading at the old end of
+  the buffer recovers every input of the declared width. The
+  [proof](src/MaskWrite.bend) covers both checked narrowing steps in
+  the 64-bit writer and the two calls to the 32-bit writer.
 - [The lexer](examples/lexer) recognizes exactly the decimal digits.
 - The [path predicates](examples/paths) recognize rooted paths and explicit
   current and parent directory paths. With a representable length, a leading

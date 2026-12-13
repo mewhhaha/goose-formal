@@ -13,6 +13,8 @@
   {"function": "opt_may_contain_array", "module": "optimizer.goose", "proofs": "tables/contains"},
   {"function": "wb_byte", "module": "wasm.goose", "proofs": "emission/byte"},
   {"function": "cache_put_u8", "module": "cache.goose", "proofs": "emission/byte"},
+  {"function": "cache_put_u32", "module": "cache.goose", "proofs": "emission/cache"},
+  {"function": "cache_put_u64", "module": "cache.goose", "proofs": "emission/cache"},
   {"function": "cg_type_kind", "module": "codegen.goose", "proofs": "tables/kind"},
   {"function": "cc_kind", "module": "codegen_c_storage.goose", "proofs": "tables/kind"},
   {"function": "life_covers", "module": "checker_lifetimes.goose", "proofs": "lifetimes/covers"},
