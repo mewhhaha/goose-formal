@@ -20,6 +20,8 @@ read:
 	GOOSEW="$(GOOSEW)" ./gooxedo verify "$(BINARY)" read_u8 examples/reader --params "Reader&" --wasm -O2
 	GOOSEW="$(GOOSEW)" ./gooxedo verify "$(BINARY)" read_bytes examples/read_bytes --params "const u8[:],i64,i64" --wasm -O2
 	GOOSEW="$(GOOSEW)" ./gooxedo verify "$(BINARY)" read_bytes examples/reader_bytes --params "Reader&,i64" --wasm -O2
+	GOOSEW="$(GOOSEW)" ./gooxedo verify "$(BINARY)" read_name examples/read_name --params "const u8[:],i64,i64"
+	GOOSEW="$(GOOSEW)" ./gooxedo verify "$(BINARY)" read_name examples/reader_name --params "Reader&,i64"
 
 wasm:
 	GOOSEW="$(GOOSEW)" ./gooxedo verify "$(BINARY)" range_ok examples/range --wasm -O2

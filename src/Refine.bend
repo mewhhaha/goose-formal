@@ -179,6 +179,19 @@ def bind(
       %p : Refines(G.eval(body, G.Bind{sym, S.Good{v}, env}, S.Exact{}), S.seq(_, G.eval(body, G.Bind{sym, _, env}, S.Modulo{m})))
       ih
 
+def scan(op: S.Op, byte: Nat, a: S.Value, b: S.Value, x: S.Value, y: S.Value,
+         p: Refines(a, b), q: Refines(x, y)) ->
+  Refines(S.scan(op, byte, a, x), S.scan(op, byte, b, y)):
+  match a x:
+    case S.Fault{} _:
+      Unit{}
+    case S.Good{z} S.Fault{}:
+      Unit{}
+    case S.Good{u} S.Good{v}:
+      %p : Refines(S.scan(op, byte, S.Good{u}, S.Good{v}), S.scan(op, byte, _, y))
+      %q : Refines(S.scan(op, byte, S.Good{u}, S.Good{v}), S.scan(op, byte, S.Good{u}, _))
+      refl(S.scan(op, byte, S.Good{u}, S.Good{v}))
+
 law simulation:
   for +e: G.Expr
   for +env: G.Env
@@ -215,6 +228,10 @@ def simulation(e, env, m):
       strict(~S.subview, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}),
              G.eval(y, env, S.Exact{}), G.eval(y, env, S.Modulo{m}),
              simulation(x, env, m), simulation(y, env, m))
+    case G.While{x, y, op, byte}:
+      scan(op, byte, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}),
+           G.eval(y, env, S.Exact{}), G.eval(y, env, S.Modulo{m}),
+           simulation(x, env, m), simulation(y, env, m))
     case G.Advance{x, y}:
       strict(~S.advance, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}),
              G.eval(y, env, S.Exact{}), G.eval(y, env, S.Modulo{m}),

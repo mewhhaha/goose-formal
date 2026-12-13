@@ -91,7 +91,7 @@ def extract(source, function, optimization=None, params=None):
 
 def hashes(folder, target, version=FORMAT):
     extras = (*WASM_FILES, "Target.bend", "Module.wasm") if target is not None else ()
-    optional = ("Memory.bend", "Bounds.bend", "Slices.bend", "Packing.bend")
+    optional = ("Memory.bend", "Bounds.bend", "Slices.bend", "Packing.bend", "Scan.bend")
     helpers = [name for name in (*PROOF_LIBRARY, *optional) if (folder / name).exists()]
     if target and (folder / "BACKEND.bend").exists():
         helpers.append("BACKEND.bend")
@@ -104,12 +104,11 @@ def check(folder, model, captured, target, receipt, proofs):
     bend, tool = identify("bend", "version", "bend 2.0.41")
     (folder / "Model.bend").write_bytes(model)
     modules = captured.modules()
-    if captured.memory:
-        shutil.copyfile(ROOT / "src/Bounds.bend", folder / "Bounds.bend")
-        modules["Verify.bend"] = "import ./Bounds.bend as Bounds\n" + modules["Verify.bend"]
-    if any(n["kind"] == 23 for n in captured.evidence["nodes"]):
-        shutil.copyfile(ROOT / "src/Slices.bend", folder / "Slices.bend")
-        modules["Verify.bend"] = "import ./Slices.bend as Slices\n" + modules["Verify.bend"]
+    kinds = {n["kind"] for n in captured.evidence["nodes"]}
+    for name, needed in (("Bounds", captured.memory), ("Slices", kinds & {23, 28}), ("Scan", 28 in kinds)):
+        if needed:
+            shutil.copyfile(ROOT / "src" / f"{name}.bend", folder / f"{name}.bend")
+            modules["Verify.bend"] = f"import ./{name}.bend as {name}\n" + modules["Verify.bend"]
     if target is not None:
         quoted, wasm = target
         (folder / "Module.wasm").write_bytes(wasm)

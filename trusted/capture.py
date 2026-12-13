@@ -222,13 +222,13 @@ class Projection:
                 and n["type_id"] == field["type_id"], "field does not belong to reference")
         return slot, ref["fields"].index(field["id"])
 
-    def bind(self, fn, n, kind, scope, reference=None):
+    def bind(self, fn, n, kind, scope, reference=None, mutable=False):
         t = self.record(n)
         sym = row(self.symbols, n["symbol"])
         ty = n["type_id"]
         if reference is None:
             self.check_type(ty)
-        require(n["kind"] == kind and not n["flags"] & 1 and n["coerced_type"] == -1
+        require(n["kind"] == kind and bool(n["flags"] & 1) == mutable and n["coerced_type"] == -1
                 and sym["node"] == n["id"] and sym["type_id"] == ty
                 and sym["owner"] == fn["id"] and sym["id"] not in self.bindings,
                 f"unsupported binding on line {t['line']}")
@@ -282,10 +282,13 @@ class Projection:
         statements = list(chain(self.nodes, block["first"]))
         require(statements and statements[-1]["kind"] == 33, "missing final return")
         prefixes = []
-        for n in statements[:-1]:
+        pending = iter(statements[:-1])
+        for n in pending:
             self.record(n)
             if n["kind"] == 10 and n["flags"] & (1 << 23):
                 prefixes.extend(self.unpack(fn, n, scope))
+            elif n["kind"] == 10 and n["flags"] & 1:
+                prefixes.append(self.scan(fn, n, next(pending, None), scope))
             elif n["kind"] == 10:
                 value = self.term(n["right"], scope)
                 require(row(self.nodes, n["right"])["type_id"] == n["type_id"], "implicit let cast")
@@ -322,6 +325,57 @@ class Projection:
         self.definitions.append(f"def {label}() -> G.Expr:\n  G.Block{{{tree}}}")
         self.active.remove(key)
         return entry
+
+    def scan(self, fn, decl, loop, scope):
+        """One counter with no other assignments, calls or body statements."""
+        require(loop is not None, "missing loop after mutable counter")
+
+        def part(n, kind, ty, spelling=None):
+            token = self.record(n)
+            require(n["kind"] == kind and n["type_id"] == ty
+                    and n["coerced_type"] == n["captures"] == -1
+                    and (spelling is None or token["text"] == spelling),
+                    f"invalid scan at node {n['id']}")
+            if kind in (19, 36):
+                require(n["integer"] == token["kind"] and n["symbol"] == -1,
+                        "expected primitive comparison or increment")
+            return token["text"]
+
+        get = lambda i: row(self.nodes, i)
+        start = get(decl["right"])
+        part(start, 12, 5)
+        require(decl["type_id"] == 5 and start["integer"] == 0, "counter must start at zero")
+        slot = self.bind(fn, decl, 10, scope, mutable=True)
+        part(loop, 28, 0, "while")
+        require(loop["third"] == -1, "unsupported loop clause")
+        cond, body = get(loop["left"]), get(loop["right"])
+        part(cond, 19, 1, "&&")
+        part(body, 11, 0)
+        inc = get(body["first"])
+        part(inc, 36, 0, "++")
+        require(inc["right"] == inc["next"] == -1, "expected just a counter increment")
+        bound, test = get(cond["left"]), get(cond["right"])
+        part(bound, 19, 1, "<")
+        op = part(test, 19, 1)
+        require(op in ("==", "!=", "<", ">", "<=", ">="), "unsupported byte test")
+        length, read, byte = get(bound["right"]), get(test["left"]), get(test["right"])
+        part(length, 20, 5)
+        require(row(self.symbols, length["symbol"])["flags"] & 64, "expected builtin length")
+        part(get(length["first"]), 17, 12)
+        part(read, 22, 6, "[")
+        require(read["third"] == read["symbol"] == -1, "unexpected scan access")
+        part(get(read["left"]), 17, 12)
+        part(byte, 12, 6)
+        require(0 <= byte["integer"] <= 255, "invalid byte literal")
+        for position in (bound["left"], read["right"], inc["left"]):
+            use = get(position)
+            part(use, 17, 5)
+            require(use["symbol"] == decl["symbol"], "wrong counter in scan")
+        limit = self.term(length["id"], scope)
+        data = self.term(read["left"], scope)
+        value = f"G.While{{{limit}, {data}, S.{OPS[op]}{{}}, {byte['integer']}n}}"
+        self.memory = True
+        return f"G.Let{{{slot}n, {value},"
 
     def unpack(self, fn, decl, scope):
         source = row(self.nodes, decl["right"])

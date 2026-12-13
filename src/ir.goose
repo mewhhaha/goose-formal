@@ -19,6 +19,7 @@ let N_MEMBER = 21;
 let N_INDEX = 22;
 let N_SLICE = 23;
 let N_IF = 27;
+let N_WHILE = 28;
 let N_RETURN = 33;
 let N_ASSIGN = 36;
 let N_CAST = 45;

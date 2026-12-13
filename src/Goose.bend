@@ -11,6 +11,8 @@ type Expr is Data:
   Index{slice: Expr, at: Expr}
   Endpoint{left: Expr, right: Expr}
   Slice{slice: Expr, bounds: Expr}
+  # A zero-based i64 counter, bounded by a length and incremented by one.
+  While{limit: Expr, data: Expr, op: S.Op, byte: Nat}
   Advance{record: Expr, amount: Expr}
   Pair{first: Expr, second: Expr}
   First{pair: Expr}
@@ -55,6 +57,8 @@ def eval(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.apply(~S.endpoint, eval(x, env, policy), eval(y, env, policy))
     case Slice{x, y}:
       S.apply(~S.subview, eval(x, env, policy), eval(y, env, policy))
+    case While{bound, data, op, byte}:
+      S.scan(op, byte, eval(bound, env, policy), eval(data, env, policy))
     case Advance{x, y}:
       S.apply(~S.advance, eval(x, env, policy), eval(y, env, policy))
     case Pair{x, y}:

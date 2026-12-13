@@ -104,6 +104,31 @@ The [Wasm proof](docs/wasm.md#returning-a-slice) also checks the packed
 pointer and length. It requires a single input buffer, with an end
 address representable in 32 bits.
 
+## Prove a loop
+
+`make read` checks the [offset](examples/read_name) and
+[stateful](examples/reader_name) overloads of `binary.read_name`.
+The function validates an entire fixed-width field and returns the
+bytes before its first zero, or the whole field if there is no zero.
+The cursor consumes the **field width** even if the returned name is
+empty. An invalid field leaves the position unchanged.
+
+[Scan.bend](src/Scan.bend) specifies the name by dropping the bytes
+before the field and counting its nonzero prefix. The proof relates
+this list operation to the actual indexed loop by induction on the
+remaining field width. The invariant keeps the absolute position at
+`at + i`, with `i` bytes visited and `width - i` left. It proves that
+the length check stops the scan before the first invalid index. A
+separate lemma bounds each enabled increment in signed arithmetic.
+
+The supported statement form is `var i = 0;` followed by
+`while i < field.len && field[i] != 0 { i++; }`. Other byte comparison
+operators and byte constants also work. Both inputs to the scan must
+be local slice names. The index must be the same symbol at the bound,
+load and increment. The model executes the guard again when the budget
+of `field.len` increments runs out. A still-true guard faults, so a
+successful proof covers all iterations for every input length.
+
 ## Verify parts of the compiler
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
@@ -216,7 +241,7 @@ returns a view, the model takes a `List<&2, Nat>` of bytes.
 The source fragment supports immutable lets, unsigned comparisons,
 u64 subtraction, conversion with `as! u64` and `as! i8`, slice length and
 indexing, bounded subslices, boolean logic, conditional expressions, direct acyclic calls,
-pair destructuring and guards that return early. Unsupported operations
+pair destructuring, bounded byte scans and guards that return early. Unsupported operations
 stop extraction. Wasm results can be boolean, `(u8, bool)`, `(i8, bool)`
 or `(const u8[:], bool)` in the
 [supported instruction subset](docs/wasm.md).
@@ -268,5 +293,5 @@ slices, exact fits and both i64 extremes. It also compares 6,800 of those
 results directly to the Bend model through the JavaScript backend. That
 subset uses nonnegative inputs below 2^48 so every unsigned magnitude fits
 the host interface. The inductive proof covers all natural numbers.
-For each of those same cases the suite checks both slice readers,
+For each of those same cases the suite checks the slice and name readers,
 including the success flags, actual bytes and final cursor position.

@@ -4,8 +4,7 @@ import ./Slices.bend as V
 import ./Model.bend as Model
 
 def result(+data: List<&2, Nat>, +pos: Nat, +size: Nat, +ok: Bool) -> S.Atom:
-  next = Bool.pick(Nat, ok, Nat.add(pos, size), pos)
-  S.Pair{V.answer(data, pos, size, ok), S.Pair{S.View{0n, S.count(data), data}, S.Word{next}}}
+  V.consumed(data, pos, size, size, ok)
 
 def expected(+data: List<&2, Nat>, +pos: Nat, +size: Nat) -> S.Atom:
   result(data, pos, size, V.fits(S.count(data), pos, size))

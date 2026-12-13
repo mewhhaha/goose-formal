@@ -258,3 +258,34 @@ def binary(op: Op, policy: Policy, a: Value, b: Value) -> Value:
       right(op, policy, x, b)
     case _:
       Fault{}
+
+# var i = 0; while i < limit && data[i] op byte { i++; }
+# The comparison short-circuits the load. At zero remaining iterations
+# the guard must be false. Exhaustion with a true guard is a fault.
+def scan_test(+limit: Nat, data: Atom, op: Op, byte: Nat, +i: Nat) -> Value:
+  choose(bit(Nat.is_lt(i, limit)), binary(op, Exact{}, index(data, Word{i}), word(byte)), bit(False{}))
+
+def scan_steps(remaining: Nat, +limit: Nat, +data: Atom, +op: Op, +byte: Nat, +i: Nat) -> Value:
+  match remaining:
+    case 0n:
+      choose(scan_test(limit, data, op, byte, i), Fault{}, word(i))
+    case 1n+n:
+      choose(scan_test(limit, data, op, byte, i), scan_steps(n, limit, data, op, byte, 1n+i), word(i))
+
+def scan_value(op: Op, byte: Nat, limit: Atom, data: Atom) -> Value:
+  match limit:
+    case Word{+n}:
+      scan_steps(n, n, data, op, byte, 0n)
+    case _:
+      Fault{}
+
+def scan(op: Op, byte: Nat, limit: Value, data: Value) -> Value:
+  match limit data:
+    case Good{size} Good{view}:
+      scan_value(op, byte, size, view)
+    case _ _:
+      Fault{}
+
+# A strict binding inside an expression, for example after an early return.
+def bind(+value: Value, body: @+v:Value -> Value) -> Value:
+  seq(value, body(value))

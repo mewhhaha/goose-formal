@@ -150,3 +150,33 @@ def accepted(data: List<&2, Nat>, at: Nat, size: Nat, ok: Bool, valid: B.Truth(o
       match valid:
     case True{}:
       ({==}, valid)
+
+# A field reader may return fewer bytes than it consumes. The entire
+# field must fit before the cursor moves, even for an empty prefix.
+def consumed(+data: List<&2, Nat>, +pos: Nat, width: Nat, n: Nat, +ok: Bool) -> S.Atom:
+  next = Bool.pick(Nat, ok, Nat.add(pos, width), pos)
+  S.Pair{answer(data, pos, n, ok), S.Pair{S.View{0n, S.count(data), data}, S.Word{next}}}
+
+def consume(+cell: S.Value, size: S.Value, +out: S.Value) -> S.Value:
+  +ok = S.second(out)
+  +next = S.choose(ok, S.apply(~S.advance, cell, size), cell)
+  S.seq(out, S.seq(S.first(out), S.seq(ok, S.seq(next,
+    S.apply(~S.pair, S.apply(~S.pair, S.first(out), ok), next)))))
+
+def commit(data: List<&2, Nat>, pos: Nat, size: Nat, +next: S.Value) -> S.Value:
+  S.seq(next, S.apply(~S.pair, S.Good{answer(data, pos, size, True{})}, next))
+
+def finish(+data: List<&2, Nat>, +pos: Nat, +size: Nat, +n: Nat, ok: Bool,
+           valid: {ok == fits(S.count(data), pos, size) : Bool}) ->
+  {consume(S.cursor(data, pos), S.word(size), S.Good{answer(data, pos, n, ok)}) ==
+    S.Good{consumed(data, pos, size, n, ok)} : S.Value}:
+  match ok:
+    case False{}:
+      {==}
+    case True{}:
+      +goal : S.Value = S.Good{consumed(data, pos, size, n, True{})}
+      %B.swap(pos, size) :
+        {commit(data, pos, n, S.within(Nat.is_le(_, S.count(data)), S.cursor(data, _))) == goal : S.Value}
+      %valid :
+        {commit(data, pos, n, S.within(_, S.cursor(data, Nat.add(pos, size)))) == goal : S.Value}
+      {==}

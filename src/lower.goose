@@ -249,6 +249,52 @@ fn emit_result(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     if c.cell >= 0 && !effect { out.append(str(", v", c.cell, ")")); }
 }
 
+fn counter(n: Node, symbol: i64) -> bool {
+    n.kind == N_NAME && n.symbol == symbol && n.ty == I64 && n.coerced < 0
+}
+
+// Only the counter can change. Both input slices are local names,
+// so the limit and the view remain constant throughout the scan.
+fn emit_scan(c: Context, decl: Node, scan: Node, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    if decl.ty != I64 || decl.symbol < 0 || (decl.flags & (F_VAR | F_MULTI)) != F_VAR ||
+        decl.right < 0 || scan.kind != N_WHILE || scan.left < 0 || scan.right < 0 || scan.third >= 0 {
+        reject(ir, decl, "expected a bounded byte scan");
+    }
+    let start = ir.nodes[decl.right];
+    let cond = ir.nodes[scan.left];
+    let body = ir.nodes[scan.right];
+    if start.kind != N_INTEGER || start.ty != I64 || start.integer != 0 ||
+        cond.kind != N_BINARY || cond.integer != 52 || cond.ty != BOOL || body.kind != N_BLOCK || body.first < 0 {
+        reject(ir, scan, "expected a zero-based scan with a short-circuit test");
+    }
+    let step = ir.nodes[body.first];
+    let bound = ir.nodes[cond.left];
+    let test = ir.nodes[cond.right];
+    if step.kind != N_ASSIGN || step.integer != 34 || step.right >= 0 || step.next >= 0 ||
+        !counter(ir.nodes[step.left], decl.symbol) ||
+        bound.kind != N_BINARY || bound.integer != 39 || bound.aux != I64 ||
+        !counter(ir.nodes[bound.left], decl.symbol) || test.kind != N_BINARY || test.ty != BOOL {
+        reject(ir, scan, "expected i < view.len and a single i++");
+    }
+    let length = ir.nodes[bound.right];
+    let read = ir.nodes[test.left];
+    let byte = ir.nodes[test.right];
+    if length.kind != N_CALL || length.symbol < 0 || (ir.symbols[length.symbol].flags & S_BUILTIN) == 0 ||
+        length.first < 0 || ir.nodes[length.first].kind != N_NAME || read.kind != N_INDEX || read.ty != U8 ||
+        ir.nodes[read.left].kind != N_NAME || ir.nodes[read.left].ty != BYTES ||
+        !counter(ir.nodes[read.right], decl.symbol) ||
+        byte.kind != N_INTEGER || byte.ty != U8 || byte.integer < 0 || byte.integer > 255 {
+        reject(ir, scan, "expected a byte comparison at the counter");
+    }
+    work.memory = true;
+    out.append(str("S.bind(S.scan(", binary_op(ir, test), ", ", byte.integer, "n, "));
+    expr(c, bound.right, work, out);
+    out.append(", ");
+    expr(c, read.left, work, out);
+    out.append(str("), +v", c.bindings.len, " => "));
+}
+
 fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     let f = ir.nodes[index];
     check_function(ir, f);
@@ -271,6 +317,7 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     id = ir.nodes[f.right].first;
     while id >= 0 && ir.nodes[id].kind == N_VARIABLE {
         let n = ir.nodes[id];
+        if (n.flags & F_VAR) != 0 && n.next >= 0 && ir.nodes[n.next].kind == N_WHILE { break; }
         if (n.flags & F_VAR) != 0 || n.symbol < 0 || n.right < 0 ||
             ((n.flags & F_MULTI) == 0 && n.ty != ir.nodes[n.right].ty) {
             reject(ir, n, "expected immutable let without conversion");
@@ -335,7 +382,15 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         close += 1;
         id = branch.next;
     }
-    emit_result(c, id, work, out);
+    if id >= 0 && ir.nodes[id].kind == N_VARIABLE && ir.nodes[id].next >= 0 {
+        let decl = ir.nodes[id];
+        let scan = ir.nodes[decl.next];
+        emit_scan(c, decl, scan, work, out);
+        bindings.push(Binding { decl.symbol, decl.ty });
+        id = scan.next;
+        close += 1;
+    }
+    emit_result(Context { ir, bindings, f, cell }, id, work, out);
     for i in close { out.push(')'); }
     out.append("\n\n");
 }
