@@ -70,6 +70,12 @@ The [64-bit reader](examples/binary/u64be) calls two 32-bit readers.
 A regrouping lemma proves that its nested shifts still implement that
 same byte-by-byte interpretation.
 
+`make helpers` also verifies the six internal decoders such as
+[`u64be`](examples/binary/helpers/laws/u64be.bend). Each expects enough
+bytes for one complete field. Its [preconditions](examples/binary/helpers/u64be.json)
+also specify how many bytes the nested calls need. The public offset
+readers prove those requirements themselves and accept every offset.
+
 The [bit proofs](src/Bits.bend) explain when a shifted OR has that
 arithmetic meaning. They prove that a bounded integer can be recovered
 from its bits, that the two fields are disjoint, and that joining two

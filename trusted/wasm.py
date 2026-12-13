@@ -9,6 +9,7 @@ from itertools import product
 from pathlib import Path
 
 from .layout import checked_signature, expect
+from .obligations import offset_cases
 
 
 def locate(ir, function, source, stats, module):
@@ -192,19 +193,7 @@ class Target:
         body = "  {==}"
         booleans = [f"p{i}" for i, t in enumerate(parameters) if t == 1]
         if parameters == [12, 5] and capture.memory and not capture.reference:
-            # Expose the finite prefix inspected by this read. The final
-            # branch quantifies over the entire remaining list, and the
-            # induction handles all offsets.
-            width = max((1 << (n["type_id"] - 6) for n in capture.evidence["nodes"]
-                         if n["kind"] == 19 and n["integer"] == 50 and n["type_id"] in (7, 8, 9)),
-                        default=1)
-            body = "  match p0 p1:\n    case Nil{} 1n+i:\n      {==}\n"
-            heads = ""
-            for i in range(width + 1):
-                body += f"    case {heads}Nil{{}} 0n:\n      {{==}}\n"
-                heads += f"x{i} <> "
-            body += f"    case {heads}t 0n:\n      {{==}}\n"
-            body += "    case h <> t 1n+i:\n      execution(t, i, ptr0, m)"
+            body = offset_cases(capture, "execution(t, i, ptr0, m)")
         elif parameters in ([6], [5], [9]):
             # Different short-circuit trees need not reduce to the same
             # symbolic term. Split at small literals, then check one

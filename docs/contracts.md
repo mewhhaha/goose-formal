@@ -84,6 +84,27 @@ does not establish that it includes all the inputs you intended.
   outside the selected program require their own checks. Gooxedo does
   not discover contracts from other invocations.
 
+## Nested fields
+
+`make helpers` verifies the six private binary decoders. Compare the
+following two uses of the same [contract file](../examples/binary/helpers/u64be.json).
+
+```sh
+lib=../goose-to-wasm/build/bin/stdlib/binary.goose
+rules=examples/binary/helpers/u64be.json
+./gooxedo verify "$lib" u64be examples/binary/helpers --contracts "$rules" --wasm -O2
+./gooxedo verify "$lib" read_u64be examples/binary/u64be --params 'const u8[:],i64' --contracts "$rules" --wasm -O2
+```
+
+In the first proof, the caller must supply eight bytes starting at
+`at`. The two four-byte reads and their two-byte reads each have a
+checked requirement. In the second proof, the public function checks
+the range before it invokes the decoder. Its receipt has no entry
+precondition. Both proofs use induction on the offset, with separate
+cases for the list prefixes that affect the result.
+
+## Conditional calls
+
 The [small Boolean example](../examples/guard) shows why call checks
 matter. Both `flag && identity(flag)` and `identity(flag)` return the
 input. Only the first respects a requirement that `identity` receive

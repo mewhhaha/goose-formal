@@ -120,8 +120,9 @@ if (name === "select") {
   for (const token of ids) {
     assert.equal(call(token), mapping.get(token) ?? (flip ? token : 0n), name + "(" + token + ")");
   }
-} else if ((name === "read_i8" && wasm.record) || /^read_[iuf](16|32|64)(le|be)$/.test(name)) {
-  const [, sign, bits, order] = /^read_([iuf])(8|16|32|64)(le|be)?$/.exec(name);
+} else if ((name === "read_i8" && wasm.record) || /^(read_[iuf]|u)(16|32|64)(le|be)$/.test(name)) {
+  const helper = !name.startsWith("read_");
+  const [, sign, bits, order] = /^(?:read_)?([iuf])(8|16|32|64)(le|be)?$/.exec(name);
   const width = Number(bits) / 8;
   const signed = sign === "i";
   const read = sign === "f" ? bitResults(call, width === 8, wasm.record) : call;
@@ -143,12 +144,14 @@ if (name === "select") {
       }
       for (const offset of offsets) {
         const ok = offset >= 0n && offset + BigInt(width) <= size;
+        if (helper && !ok) continue; // These six functions require a complete field.
         const want = ok ? view[get](Number(offset), order === "le") : width === 8 ? 0n : 0;
         if (wasm.record) {
           actual.writeBigInt64LE(offset, record + 8);
           expected.writeBigInt64LE(ok ? offset + BigInt(width) : offset, record + 8);
         }
-        let [value, flag] = wasm.record ? read(record) : read(slice, offset);
+        const result = wasm.record ? read(record) : read(slice, offset);
+        let [value, flag] = helper ? [result, 1] : result;
         // Wasm i32 and i64 cross the JS boundary as signed integers.
         if (!signed && width === 4) value >>>= 0;
         if (!signed && width === 8) value = BigInt.asUintN(64, value);

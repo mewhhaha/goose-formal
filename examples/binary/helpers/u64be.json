@@ -1,0 +1,5 @@
+[
+  {"function": "u16be", "params": "const u8[:],i64", "requires": ["<=", ["+", 2, "at"], ["len", "data"]]},
+  {"function": "u32be", "params": "const u8[:],i64", "requires": ["<=", ["+", 4, "at"], ["len", "data"]]},
+  {"function": "u64be", "params": "const u8[:],i64", "requires": ["<=", ["+", 8, "at"], ["len", "data"]]}
+]

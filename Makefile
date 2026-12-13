@@ -10,7 +10,7 @@ build/extract: src/main.goose src/ir.goose src/lower.goose Makefile
 	"$(GOOSEW)" src/main.goose --target c -o build/extract.c
 	$(CC) -std=gnu11 -O2 build/extract.c -lm -ldl -pthread -o $@
 
-.PHONY: range wasm compiler transforms read words cursors floats
+.PHONY: range wasm compiler transforms read words cursors floats helpers
 range:
 	GOOSEW="$(GOOSEW)" ./gooxedo verify "$(BINARY)" range_ok examples/range
 
@@ -25,6 +25,9 @@ cursors:
 
 floats:
 	GOOSEW="$(GOOSEW)" ./gooxedo batch "$(BINARY)" examples/floats.json --wasm -O2
+
+helpers:
+	GOOSEW="$(GOOSEW)" ./gooxedo batch "$(BINARY)" examples/helpers.json --wasm -O2
 
 wasm:
 	GOOSEW="$(GOOSEW)" ./gooxedo verify "$(BINARY)" range_ok examples/range --wasm -O2

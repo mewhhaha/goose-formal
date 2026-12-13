@@ -1,0 +1,8 @@
+[
+  {"function": "u16le", "proofs": "binary/helpers", "contracts": "binary/helpers/u16le.json"},
+  {"function": "u32le", "proofs": "binary/helpers", "contracts": "binary/helpers/u32le.json"},
+  {"function": "u64le", "proofs": "binary/helpers", "contracts": "binary/helpers/u64le.json"},
+  {"function": "u16be", "proofs": "binary/helpers", "contracts": "binary/helpers/u16be.json"},
+  {"function": "u32be", "proofs": "binary/helpers", "contracts": "binary/helpers/u32be.json"},
+  {"function": "u64be", "proofs": "binary/helpers", "contracts": "binary/helpers/u64be.json"}
+]

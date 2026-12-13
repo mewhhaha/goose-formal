@@ -594,9 +594,24 @@ def changed_call(work, folder):
 
 
 def word_readers(work):
+    helpers = batch(LIBRARY, ROOT / "examples/helpers.json")
+    for folder in helpers.values():
+        record = json.loads((folder / "receipt.json").read_text())
+        if not record["contracts"]["entry"] or "satisfiable" not in record["checks"]:
+            raise AssertionError("unchecked or vacuous field requirement")
+        run("node", ROOT / "tests/wasm.mjs", folder)
     folders = batch(LIBRARY, ROOT / "examples/words.json")
     for folder in folders.values():
+        record = json.loads((folder / "receipt.json").read_text())
+        if record["contracts"]["entry"] is not None or "calls" not in record["checks"]:
+            raise AssertionError("the public read must establish every private field requirement")
         run("node", ROOT / "tests/wasm.mjs", folder)
+    wrong = work / "wrong_field.json"
+    rules = json.loads((ROOT / "examples/binary/helpers/u16le.json").read_text())
+    rules[0]["requires"][1][1] = 3
+    wrong.write_text(json.dumps(rules))
+    verify(LIBRARY, "read_u16le", ROOT / "examples/binary/u16le", "--params", "const u8[:],i64",
+           "--contracts", wrong, failure="Location: Safety.calls")
     cursors = batch(LIBRARY, ROOT / "examples/cursors.json")
     for folder in cursors.values():
         record = json.loads((folder / "receipt.json").read_text())

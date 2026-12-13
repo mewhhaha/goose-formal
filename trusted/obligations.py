@@ -8,6 +8,23 @@ from itertools import product
 import re
 
 
+def offset_cases(capture, step):
+    # Expose the finite prefix inspected by this read. The final
+    # branch quantifies over the entire remaining list, and the
+    # induction handles all offsets.
+    width = max((1 << (n["type_id"] - 6) for n in capture.evidence["nodes"]
+                 if n["kind"] == 19 and n["integer"] == 50 and n["type_id"] in (7, 8, 9)),
+                default=1)
+    body = "  match p0 p1:\n    case Nil{} 1n+i:\n      {==}\n"
+    heads = ""
+    for i in range(width + 1):
+        body += f"    case {heads}Nil{{}} 0n:\n      {{==}}\n"
+        heads += f"x{i} <> "
+    body += f"    case {heads}t 0n:\n      {{==}}\n"
+    body += "    case h <> t 1n+i:\n      " + step
+    return body
+
+
 def automatic(capture, names):
     # First try conversion on symbolic inputs, splitting small boolean
     # signatures. Users can supply Safety.total for dependent arguments.
@@ -88,7 +105,11 @@ law calls:
         machine = f"S.predicate({machine})"
     check = imports + modules["Verify.bend"]
     if calls and not manual_calls and not re.search(r"^def Safety\.calls\s*\(", proof, re.M):
-        check += f"\ndef Safety.calls({total_args}):\n  {{==}}\n"
+        body = "  {==}"
+        if capture.parameters == [12, 5] and capture.memory and not capture.reference:
+            step = "Safety.calls(t, i, allowed)" if entry else "Safety.calls(t, i)"
+            body = offset_cases(capture, step)
+        check += f"\ndef Safety.calls({total_args}):\n{body}\n"
     if not re.search(r"^def Safety\.total\s*\(", proof, re.M):
         check += f"""
 def Safety.total({total_args}):
