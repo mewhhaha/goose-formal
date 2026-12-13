@@ -498,6 +498,48 @@ def contract_checks(work, advance, cursor):
     print("Precondition replay passed, altered assumptions, invalid calls and vacuity rejected")
 
 
+def module_checks(work):
+    # Two indistinguishable implementations still need distinct bindings.
+    # Prove both under one build, including the private function.
+    source = work / "two.goose"
+    example = ROOT / "examples/select"
+    code = (example / "select.goose").read_text()
+    source.write_text(code.replace("export fn select", "fn second") + code)
+    plans = []
+    for name in ("select", "second"):
+        plan = work / (name + ".json")
+        plan.write_text(json.dumps([{"function": name, "proofs": str(example)}]))
+        plans.append(plan)
+    for requests, error in [([plans[0]], "1 missing"), ([*plans, plans[0]], "duplicate declarations")]:
+        result = subprocess.run([CLI, "batch", source, *requests, "--complete"], capture_output=True, text=True)
+        if not result.returncode or error not in result.stderr:
+            raise AssertionError(f"unreliable coverage check: {result}")
+    out = run(CLI, "batch", source, *plans, "--complete", "--wasm", "-O2")
+    manifest = Path(out.decode().splitlines()[-1])
+    run(CLI, "replay", manifest)
+    record = json.loads(manifest.read_text())
+    first, second = record["functions"]
+    source.rename(work / "hidden.goose")
+    run(CLI, "replay", manifest, "--kernel-only")
+    # Omitting a member from the list must fail even with every file
+    # still present and all individual proofs valid.
+    manifest.write_text(json.dumps({**record, "functions": [first]}))
+    result = subprocess.run([CLI, "replay", manifest, "--kernel-only"], capture_output=True, text=True)
+    if not result.returncode or "module receipt / functions mismatch" not in result.stderr:
+        raise AssertionError(f"missing receipt accepted: {result}")
+    # Replacing a proof with another valid one cannot change the
+    # declaration it belongs to, even after updating the member digest.
+    path = manifest.parent / f"function-{first['root']}" / "receipt.json"
+    other = manifest.parent / f"function-{second['root']}" / "receipt.json"
+    path.write_bytes(other.read_bytes())
+    first["receipt_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    manifest.write_text(json.dumps(record))
+    result = subprocess.run([CLI, "replay", manifest, "--kernel-only"], capture_output=True, text=True)
+    if not result.returncode or "module receipt mismatch for function name" not in result.stderr:
+        raise AssertionError(f"substituted function accepted: {result}")
+    print("Module coverage, full replay, standalone replay and omitted or substituted members checked")
+
+
 def changed_bindings(work, folder):
     case = work / "altered_abi"
     shutil.copytree(folder, case)
@@ -830,8 +872,9 @@ with tempfile.TemporaryDirectory() as directory:
     selection = verify(select / "select.goose", "select", select, "--wasm", "-O0")
     run("node", ROOT / "tests/wasm.mjs", selection)
     replay_checks(work, selection, select / "select.goose")
-    folder = verify(LIBRARY, "range_ok", ROOT / "examples/range", "--wasm", "-O2")
+    module_checks(work)
     readers = batch(LIBRARY, ROOT / "examples/read.json")
+    folder = readers["range_ok"]
     reader, cursor = readers["read_u8", "const u8[:],i64"], readers["read_u8", "Reader&"]
     for init in (readers["reader"], verify(LIBRARY, "reader", ROOT / "examples/reader_init", "--wasm", "-O0")):
         run("node", ROOT / "tests/wasm.mjs", init)

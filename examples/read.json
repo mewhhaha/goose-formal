@@ -1,4 +1,5 @@
 [
+  {"function": "range_ok", "proofs": "range"},
   {"function": "reader", "proofs": "reader_init"},
   {"function": "read_u8", "params": "const u8[:],i64", "proofs": "read_u8"},
   {"function": "read_i8", "params": "const u8[:],i64", "proofs": "read_i8"},

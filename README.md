@@ -16,6 +16,10 @@ With a sibling goose-to-wasm checkout built, run `make range`. For another
 installation, run `make range GOOSEW=/path/to/bin/goosew`. Set `BINARY` to
 the path of the library file if it is outside the adjacent stdlib directory.
 
+With Node.js installed, `make binary` checks the [whole binary module](#check-a-whole-module)
+in one compilation. The pinned library has 69 implemented top-level
+functions, including overloaded and private functions.
+
 The [two laws](examples/range/LAWS.bend) for
 [binary.range_ok](https://github.com/mewhhaha/goose-to-wasm/blob/main/stdlib/binary.goose)
 cover both representations of the input.
@@ -336,7 +340,7 @@ proof with `bend path/to/Verify.bend --verdict`.
 ./gooxedo batch ../goose-to-wasm/selfhost/main.goose examples/transforms.json --wasm -O2
 ```
 
-Give `batch` a nonempty JSON list of requests. Each request specifies
+Give `batch` one or more nonempty JSON lists of requests. Each request specifies
 `function` and `proofs`. Add `module` to select an import, or `params` to
 choose an overload. The optional `contracts` field names a file of
 preconditions for that request. Module paths are relative to the root
@@ -348,6 +352,37 @@ The Goose extractor reads the tables once. Each function still has
 its own independently checked proof and replayable receipt. If a
 proof fails, the command exits unsuccessfully and earlier successful
 receipts remain valid. No receipt is issued for the failed proof.
+
+## Check a whole module
+
+```sh
+make binary
+# Use the module.json path printed on the last line.
+./gooxedo replay build/module-.../module.json --kernel-only
+./gooxedo replay build/module-.../module.json
+```
+
+The [Make target](Makefile) combines the reading, endian, cursor,
+floating-point and writing plans with `batch --complete --wasm -O2`.
+The [inventory check](trusted/modulecheck.py) walks the entry module's
+checked declarations and requires one proof per implemented top-level
+function. It rejects missing functions, duplicates and extra roots.
+Imported and nested functions and declarations without bodies are
+outside this count. Direct calls still have to satisfy the individual
+function checks.
+
+The module directory includes the checked IR, one subdirectory per
+function and, for Wasm, the binary and compiler symbol data. Gooxedo
+writes `module.json` only after every check succeeds. It lists each
+declaration, its claims and any entry precondition. In `binary.goose`
+the six private endian decoders and `advance` have entry preconditions.
+The compiled proofs also depend on the memory and ABI assumptions in
+each receipt. See the [Wasm profiles](docs/wasm.md).
+
+Both replay modes rebuild the inventory from the archived IR, reproduce
+the selected input trees and symbol mappings and check the individual
+BendTT proofs. Full replay also regenerates all the receipts from one
+fresh compilation. Keep the entire module directory together.
 
 ## Prove the compiled Wasm body
 
