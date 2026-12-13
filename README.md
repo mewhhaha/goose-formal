@@ -235,8 +235,11 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [25 functions](examples/compiler.json)
-in that build. The proofs include calls that the optimizer inlines.
+as one optimized Wasm library and proves [33 functions](examples/compiler.json)
+in that build. They include 26 compiler routines and seven
+[platform fallbacks](examples/platform). The latter report a single job,
+lack of native services or failure. They cover only the fallback bodies
+linked into this library. Native providers have separate implementations.
 
 - [The lexer](examples/lexer) recognizes exactly the decimal digits.
 - The [path predicates](examples/paths) recognize rooted paths and explicit
@@ -260,7 +263,9 @@ in that build. The proofs include calls that the optimizer inlines.
   [lower](examples/checker/min) and [upper](examples/checker/max) bounds
   also cover every type ID. The upper query returns an i64, so it caps
   the u64 answer at the largest signed i64. The proofs check the mathematical
-  values after decoding the bit patterns.
+  values after decoding the bit patterns. The [token conversion](examples/checker/token)
+  maps the twelve primitive tokens to type IDs, including the shared ID
+  for varint and i64, and returns -1 for every other token.
 - [The lifetime checker](examples/checker/cautious) uses the false fallback
   exactly for query IDs 2 and 6. This law covers the choice of fallback.
   Whether that choice is safe in context remains open.

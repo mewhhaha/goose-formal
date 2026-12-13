@@ -110,6 +110,34 @@ if (name === "select") {
   for (const c of [0, 1]) for (const a of [0, 1]) for (const b of [0, 1]) {
     assert.equal(call(c, a, b), c ? a : b);
   }
+} else if (name === "check_primitive_token") {
+  const table = [1n, 5n, 2n, 3n, 4n, 5n, 6n, 7n, 8n, 9n, 10n, 11n];
+  for (const id of ids) {
+    assert.equal(call(id), table[Number(id - 89n)] ?? -1n);
+  }
+} else if (name.startsWith("gp_")) {
+  const bytes = Buffer.from(instance.exports.memory.buffer);
+  const initial = Buffer.from(bytes);
+  const view = n => (n << 32n) | 131n;
+  const cases = {
+    gp_native_available: () => assert.equal(call(), 0),
+    gp_default_jobs: () => assert.equal(call(), 1n),
+    gp_watch_daemon_check: () => assert.equal(call(), 0),
+    gp_watch_output_matches: n => assert.equal(call(view(n)), 0),
+    gp_watch_probe_events: n => {
+      for (const setup of [0, 1]) assert.equal(call(view(n), setup), 0);
+    },
+    gp_daemon_client: n => {
+      for (const mode of ids) assert.equal(call(mode, view(n), view(16n - n)), -1n);
+    },
+    gp_wtime_aot_emit: n => {
+      for (const id of ids) assert.equal(call(id, ~id, n, view(n), view(0n), view(16n - n)), -1n);
+    },
+  };
+  assert(Object.hasOwn(cases, name));
+  for (let n = 0n; n <= (call.length ? 16n : 0n); n++) cases[name](n);
+  assert.equal(instance.exports.memory.buffer, bytes.buffer);
+  assert.deepEqual(bytes, initial);
 } else if (["lex_digit", "cc_split_word", "cc_word_byte", "is_space"].includes(name)) {
   const oracle = {lex_digit: /[0-9]/, is_space: /[\t-\r ]/}[name] ?? /[A-Za-z0-9_]/;
   for (let c = 0; c < 256; c++) {

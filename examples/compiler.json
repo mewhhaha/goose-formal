@@ -23,5 +23,13 @@
   {"function": "cg_invert_comparison", "module": "codegen.goose", "proofs": "invert"},
   {"function": "cg_assignment_operator", "module": "codegen.goose", "proofs": "operator"},
   {"function": "cc_word_byte", "module": "codegen_c.goose", "proofs": "word"},
-  {"function": "cc_split_word", "module": "codegen_c_split.goose", "proofs": "word"}
+  {"function": "cc_split_word", "module": "codegen_c_split.goose", "proofs": "word"},
+  {"function": "check_primitive_token", "module": "checker.goose", "proofs": "checker/token"},
+  {"function": "gp_wtime_aot_emit", "module": "driver.goose", "proofs": "platform/aot"},
+  {"function": "gp_daemon_client", "module": "watch.goose", "proofs": "platform/client"},
+  {"function": "gp_watch_probe_events", "module": "watch.goose", "proofs": "platform/probe"},
+  {"function": "gp_watch_output_matches", "module": "watch.goose", "proofs": "platform/output"},
+  {"function": "gp_native_available", "module": "parallel.goose", "proofs": "platform/unavailable"},
+  {"function": "gp_default_jobs", "module": "parallel.goose", "proofs": "platform/serial"},
+  {"function": "gp_watch_daemon_check", "module": "watch.goose", "proofs": "platform/unavailable"}
 ]
