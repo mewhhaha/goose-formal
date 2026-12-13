@@ -16,6 +16,7 @@
   {"function": "life_covers", "module": "checker_lifetimes.goose", "proofs": "lifetimes/covers"},
   {"function": "life_future_hash_match", "module": "checker_lifetimes.goose", "proofs": "lifetimes/future"},
   {"function": "check_specialization_head", "module": "checker.goose", "proofs": "checker/head"},
+  {"function": "cg_unsigned", "module": "codegen.goose", "proofs": "tables/wasm-unsigned"},
   {"function": "opt_type_unsigned", "module": "optimizer.goose", "proofs": "tables/unsigned"},
   {"function": "cg_enum_image", "module": "codegen.goose", "proofs": "tables/queries"},
   {"function": "life_alt_type", "module": "checker_lifetimes.goose", "proofs": "lifetimes/alt-type", "contracts": "lifetimes/alt-type/conditions.json"},

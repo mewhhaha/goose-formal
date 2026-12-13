@@ -108,7 +108,7 @@ const classifiers = {
 const requiredRows = ["life_is_ref", "life_plain_ref", "validation_varint", "cc_packed_pool_ref"];
 const guardedRows = ["cg_relative_type", "cc_relative_cell", "cg_aggregate", "cc_aggregate",
                      "cg_scalar_type", "cg_scalar_slot_type", "cc_value_form", "cg_encoded_scalar",
-                     "opt_type_unsigned", "cg_enum_image"];
+                     "opt_type_unsigned", "cg_unsigned", "cg_enum_image"];
 if (name === "select") {
   assert(exported);
   for (const c of [0, 1]) for (const a of [0, 1]) for (const b of [0, 1]) {
@@ -564,6 +564,7 @@ if (name === "select") {
   }
   const matches = ({kind, storage, length, pool, index, flags, width}, id) => {
     switch (name) {
+      case "cg_unsigned": return kind === 2n || kind === 7n || (flags & 1n) !== 0n;
       case "opt_type_unsigned": return kind === 3n && (flags & 1n) !== 0n;
       case "cg_enum_image": return kind === 9n && (flags & 0x80000000n) !== 0n;
       case "cg_relative_type":

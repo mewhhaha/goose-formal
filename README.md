@@ -235,13 +235,13 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [68 functions](examples/compiler.json)
-in that build. They include 61 compiler routines and seven
+as one optimized Wasm library and proves [69 functions](examples/compiler.json)
+in that build. They include 62 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,735 implemented top-level functions in the checked selfhost sources
+2,734 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
 - [The lexer](examples/lexer) recognizes exactly the decimal digits.
@@ -273,7 +273,9 @@ as unproved. This count depends on the checkout.
   exactly when it has a valid entry and neither the direct-write nor
   the address-taken bit is set. Both predicates reject missing IDs.
   [Unsigned integer detection](examples/tables/unsigned) requires an
-  integer kind and the low flag bit. [Enum image storage](examples/tables/queries/laws/cg_enum_image.bend)
+  integer kind and the low flag bit. The [Wasm generator](examples/tables/wasm-unsigned)
+  also uses unsigned instructions for booleans and references, and
+  otherwise checks the flag on any valid row. [Enum image storage](examples/tables/queries/laws/cg_enum_image.bend)
   requires the enum kind and flag bit 31.
 - [Linearity](examples/tables/flags/laws/type_is_linear.bend) tests bit
   three of the type flags. Missing IDs return false. A [nonlocal target](examples/tables/refs/laws/cg_nonlocal_target.bend)
