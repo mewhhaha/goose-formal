@@ -4,7 +4,7 @@ import ./Wasm.bend as W
 # Canonical Wasm encoding for the supported instruction subset. Local
 # and label indices are single-byte LEBs (<128) in the accepted profile.
 # The list of bytes will be compared to the original code section.
-def instr(i: W.Instr, tail: List<&2, Nat>) -> List<&2, Nat>:
+def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
   match i:
     case W.Get{n}:
       32n <> n <> tail
@@ -24,6 +24,9 @@ def instr(i: W.Instr, tail: List<&2, Nat>) -> List<&2, Nat>:
       65n <> 0n <> tail
     case W.True32{}:
       65n <> 1n <> tail
+    case W.Small32{+n}:
+      # Positive signed LEB128 needs a zero sign byte for 64..127.
+      65n <> Bool.pick(List<&2, Nat>, Nat.is_lt(n, 64n), n <> tail, Nat.add(n, 128n) <> 0n <> tail)
     case W.Mask32{}:
       65n <> 255n <> 1n <> tail
     case W.Count64{}:
@@ -36,6 +39,18 @@ def instr(i: W.Instr, tail: List<&2, Nat>) -> List<&2, Nat>:
       136n <> tail
     case W.Sub64{}:
       125n <> tail
+    case W.Eq32{}:
+      70n <> tail
+    case W.Ne32{}:
+      71n <> tail
+    case W.Lt32{}:
+      73n <> tail
+    case W.Gt32{}:
+      75n <> tail
+    case W.Le32{}:
+      77n <> tail
+    case W.Ge32{}:
+      79n <> tail
     case W.Eq64{}:
       81n <> tail
     case W.Ne64{}:

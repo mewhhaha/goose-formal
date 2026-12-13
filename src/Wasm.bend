@@ -12,12 +12,19 @@ type Instr is Data:
   BrIf{depth: Nat}
   False32{}
   True32{}
+  Small32{value: Nat}
   Mask32{}
   Count64{}
   And32{}
   Eqz32{}
   Shr64{}
   Sub64{}
+  Eq32{}
+  Ne32{}
+  Lt32{}
+  Gt32{}
+  Le32{}
+  Ge32{}
   Eq64{}
   Ne64{}
   Lt64{}
@@ -36,6 +43,7 @@ type Code is Data:
 # Saved is the incoming value of global 1, never used in arithmetic.
 type Slot is Data:
   Flag{bit: Bool}
+  Small{byte: Nat}
   Long{word: Nat}
   Packed{address: Nat, length: Nat}
   Saved{}
@@ -65,6 +73,23 @@ def get(locals: Locals, +index: Nat) -> Slot:
       Unknown{}
     case SetAt{i, v, prev}:
       Bool.pick(Slot, Nat.is_eq(index, i), v, get(prev, index))
+
+def compare32(instr: Instr, a: Nat, b: Nat) -> Slot:
+  match instr:
+    case Eq32{}:
+      Flag{Nat.is_eq(a, b)}
+    case Ne32{}:
+      Flag{Nat.is_ne(a, b)}
+    case Lt32{}:
+      Flag{Nat.is_lt(a, b)}
+    case Gt32{}:
+      Flag{Nat.is_gt(a, b)}
+    case Le32{}:
+      Flag{Nat.is_le(a, b)}
+    case Ge32{}:
+      Flag{Nat.is_ge(a, b)}
+    case _:
+      Unknown{}
 
 def compare(instr: Instr, +a: Nat, +b: Nat, modulus: Nat) -> Slot:
   match instr:
@@ -111,16 +136,22 @@ def step(i: Instr, stack: Stack, +ls: Locals, +sp: Slot, m: Nat) -> Flow:
       Run{ls, Push{Flag{False{}}, s}, sp}
     case True32{} s:
       Run{ls, Push{Flag{True{}}, s}, sp}
+    case Small32{n} s:
+      Run{ls, Push{Small{n}, s}, sp}
     case Mask32{} s:
       Run{ls, Push{Mask{}, s}, sp}
     case Count64{} s:
       Run{ls, Push{Count{}, s}, sp}
     case And32{} Push{Mask{}, Push{Flag{b}, s}}:
       Run{ls, Push{Flag{b}, s}, sp}
+    case And32{} Push{Mask{}, Push{Small{x}, s}}:
+      Run{ls, Push{Small{x}, s}, sp}
     case Eqz32{} Push{Flag{b}, s}:
       Run{ls, Push{Flag{Bool.not(b)}, s}, sp}
     case Shr64{} Push{Count{}, Push{Packed{addr, len}, s}}:
       Run{ls, Push{Long{len}, s}, sp}
+    case op Push{Small{b}, Push{Small{a}, s}}:
+      Run{ls, Push{compare32(op, a, b), s}, sp}
     case op Push{Long{b}, Push{Long{a}, s}}:
       Run{ls, Push{compare(op, a, b, m), s}, sp}
     case _ _:

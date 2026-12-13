@@ -20,6 +20,7 @@ let N_CAST = 45;
 
 let BOOL = 1;
 let I64 = 5;
+let U8 = 6;
 let U64 = 9;
 let BYTES = 12;
 let F_VAR = 1;

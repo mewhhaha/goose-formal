@@ -94,7 +94,7 @@ def locate(ir, capture, source, stats, module):
     funcs.done()
     expect(rank < len(indices) and indices[rank] < len(signatures), "missing signature")
     signature = signatures[indices[rank]]
-    expected = bytes(0x7f if t == 1 else 0x7e for t in capture.parameters)
+    expected = bytes(0x7f if t in (1, 6) else 0x7e for t in capture.parameters)
     expect(signature == (expected, b"\x7f"), "Wasm signature differs from Goose ABI")
     exported = []
     exports = sections[7]
@@ -122,6 +122,7 @@ def locate(ir, capture, source, stats, module):
 
 
 PLAIN = {
+    0x46: "Eq32", 0x47: "Ne32", 0x49: "Lt32", 0x4b: "Gt32", 0x4d: "Le32", 0x4f: "Ge32",
     0x45: "Eqz32", 0x51: "Eq64", 0x52: "Ne64", 0x54: "Lt64", 0x56: "Gt64",
     0x58: "Le64", 0x5a: "Ge64", 0x71: "And32", 0x7d: "Sub64", 0x88: "Shr64",
 }
@@ -142,6 +143,10 @@ def instruction(r, op):
         n = r.byte()
         if n in (0, 1):
             return "True32{}" if n else "False32{}"
+        if n < 64 or (192 <= n <= 255 and r.data[r.i:r.i+1] == b"\0"):
+            if n >= 192:
+                r.byte()
+            return f"Small32{{{n & 127}n}}"
         expect(n == 255 and r.byte() == 1, "unsupported i32.const")
         return "Mask32{}"
     if op == 0x42:
@@ -184,7 +189,7 @@ class Target:
                 params.append(f"ptr{i}: Nat")
                 slot = f"W.Packed{{ptr{i}, p{i}}}"
             else:
-                slot = ("W.Flag" if t == 1 else "W.Long") + f"{{p{i}}}"
+                slot = {1: "W.Flag", 6: "W.Small"}.get(t, "W.Long") + f"{{p{i}}}"
             locals_ = f"W.SetAt{{{i}n, {slot}, {locals_}}}"
         binder = "".join(f"  for {param}\n" for param in params)
         vals = ", ".join(names)
@@ -192,7 +197,13 @@ class Target:
         goose = f"G.eval(C.tree(), C.inputs({args}), S.Modulo{{m}})"
         body = "  {==}"
         booleans = [f"p{i}" for i, t in enumerate(parameters) if t == 1]
-        if 0 < len(booleans) <= 6:
+        if parameters == [6]:
+            # Different short-circuit trees need not reduce to the same
+            # symbolic term. Cover the byte domain and the entire Nat tail.
+            body = "  match p0:\n"
+            body += "".join(f"    case {n}n:\n      {{==}}\n" for n in range(256))
+            body += "    case 256n+rest:\n      {==}"
+        elif 0 < len(booleans) <= 6:
             # Case splitting is only a proof-search convenience. For larger
             # signatures try conversion directly instead of generating 2^n arms.
             body = "  match " + " ".join(booleans) + ":\n"

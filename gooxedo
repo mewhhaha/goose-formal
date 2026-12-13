@@ -20,6 +20,7 @@ BUILD = ROOT / "build"
 EXTRACT = BUILD / "extract"
 LOCAL_COMPILER = ROOT.parent / "goose-to-wasm/build/bin/goosew"
 SEMANTICS = ("Semantics.bend", "Goose.bend", "Refine.bend")
+PROOF_LIBRARY = ("Finite.bend",)
 USER_PROOFS = ("LAWS.bend", "PROOF.bend")
 ARTIFACTS = (*SEMANTICS, *USER_PROOFS, "Model.bend", "Capture.bend",
              "Verify.bend", "capture.json", "Proof.bendtt")
@@ -86,7 +87,8 @@ def extract(source, function, optimization=None):
 
 def hashes(folder, target):
     extras = (*WASM_FILES, "Target.bend", "Module.wasm") if target is not None else ()
-    return {name: digest((folder / name).read_bytes()) for name in (*ARTIFACTS, *extras)}
+    helpers = [name for name in PROOF_LIBRARY if (folder / name).exists()]
+    return {name: digest((folder / name).read_bytes()) for name in (*ARTIFACTS, *extras, *helpers)}
 
 
 def check(folder, model, captured, target, receipt, proofs):
@@ -103,7 +105,7 @@ def check(folder, model, captured, target, receipt, proofs):
         modules["Verify.bend"] = "import ./Target.bend as Target\n" + modules["Verify.bend"]
     for name, text in modules.items():
         (folder / name).write_text(text)
-    for name in SEMANTICS:
+    for name in (*SEMANTICS, *PROOF_LIBRARY):
         shutil.copyfile(ROOT / "src" / name, folder / name)
     for name in USER_PROOFS:
         shutil.copyfile(proofs / name, folder / name)

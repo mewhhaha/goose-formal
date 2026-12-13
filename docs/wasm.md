@@ -52,8 +52,11 @@ has no loops, calls into the host or memory writes.
   function with its body stay trusted. Gooxedo uses the compiler's reached
   function IDs in the [order used by cg_collect](https://github.com/mewhhaha/goose-to-wasm/blob/v2026.6-2/selfhost/codegen.goose).
   For exports it cross-checks the default public name and index.
-- Booleans are canonical i32 values 0 or 1. `i32.and` with 255 leaves
-  these values unchanged. The low 32 bits of a packed slice are the
+- Booleans are canonical i32 values 0 or 1. Bytes are i32 values in
+  0 through 255. Masking either with 255 leaves it unchanged. The byte
+  classifiers use unsigned i32 comparisons. For a single u8 input
+  the generated execution proof splits all 256 cases and also checks
+  the symbolic tail in the Nat model. The low 32 bits of a packed slice are the
   address and the high 32 bits are its length. Shifting that word right
   by 32 yields the length. These are explicit ABI abstractions.
 - The [instruction model](../src/Wasm.bend) and its

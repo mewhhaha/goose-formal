@@ -35,8 +35,8 @@ fn find_function(ir: IR) -> Node {
 
 fn bend_type(ty: i64) -> const u8[:] {
     if ty == BOOL { return "Bool"; }
-    if ty == U64 || ty == I64 || ty == BYTES { return "Nat"; }
-    fail("unsupported type, expected bool, u64, i64 or const u8[:]");
+    if ty == U8 || ty == U64 || ty == I64 || ty == BYTES { return "Nat"; }
+    fail("unsupported type, expected bool, u8, u64, i64 or const u8[:]");
     return "";
 }
 
@@ -47,8 +47,8 @@ fn binary_op(ir: IR, n: Node) -> const u8[:] {
         if n.integer == 52 { return "S.And{}"; }
         if n.integer == 53 { return "S.Or{}"; }
     }
-    if a == U64 && b == U64 && n.aux == U64 {
-        if n.integer == 22 && n.ty == U64 { return "S.Sub{}"; }
+    if (a == U64 || a == U8) && b == a && n.aux == a {
+        if n.integer == 22 && a == U64 && n.ty == U64 { return "S.Sub{}"; }
         if n.ty == BOOL {
             if n.integer == 37 { return "S.Eq{}"; }
             if n.integer == 38 { return "S.Ne{}"; }
@@ -80,7 +80,7 @@ recursive fn expr(c: Context, id: i64, out: u8[>..]&) {
         reject(ir, n, "unbound name or global");
     } else if n.kind == N_BOOL && n.ty == BOOL {
         out.append(if n.integer == 0 { "S.Bit{False{}}" } else { "S.Bit{True{}}" });
-    } else if n.kind == N_INTEGER && n.ty == U64 && n.integer >= 0 {
+    } else if n.kind == N_INTEGER && (n.ty == U64 || n.ty == U8) && n.integer >= 0 {
         out.append(str("S.Word{", n.integer, "n}"));
     } else if n.kind == N_UNARY && n.integer == 47 && n.ty == BOOL && ir.nodes[n.left].ty == BOOL {
         out.append("S.invert("); expr(c, n.left, out); out.push(')');

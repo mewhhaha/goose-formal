@@ -27,6 +27,23 @@ cover both representations of the input.
   sign bit and low bits. It works for any sign bit weight above the slice
   length, including 2^63 for valid i64 lengths.
 
+## Verify parts of the compiler
+
+Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
+path to its `selfhost` directory. Gooxedo checks two functions from the
+compiler sources, compiled as separate Wasm libraries at `-O2`.
+
+- [The lexer](examples/lexer) recognizes exactly the decimal digits.
+- [The C source splitter](examples/word) recognizes exactly the ASCII
+  word bytes in `[A-Za-z0-9_]`.
+
+The [lexer proof](examples/lexer/PROOF.bend) uses induction on comparisons.
+The [word proof](examples/word/PROOF.bend) and the standard library
+[whitespace proof](examples/space) use a [Bend lemma](src/Finite.bend)
+that evaluates a finite prefix and requires a proof for every remaining
+natural number. These are local contracts. Compiler correctness would
+also require proving the effect of the surrounding passes on programs.
+
 ## Verify a function
 
 ```sh
@@ -89,9 +106,9 @@ The receipt is an audit record, not a signed attestation.
 ## Scope
 
 The input must be a unique top-level function returning a single bool.
-Parameters represent booleans, u64 magnitudes, i64 bit patterns interpreted
+Parameters represent booleans, u8 and u64 magnitudes, i64 bit patterns interpreted
 as unsigned values, or byte slice lengths. Supported operations include
-immutable lets, unsigned comparisons and subtraction, conversion with
+immutable lets, unsigned comparisons, u64 subtraction, conversion with
 `as! u64`, slice length, boolean logic and conditional expressions.
 Unsupported operations stop extraction.
 

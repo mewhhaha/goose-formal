@@ -13,6 +13,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 GOOSEW = Path(shutil.which(sys.argv[1])).resolve()
 LIBRARY = GOOSEW.parent / "stdlib/binary.goose"
+SELFHOST = Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT.parent / "goose-to-wasm/selfhost"
 CLI = ROOT / "gooxedo"
 
 
@@ -234,4 +235,14 @@ with tempfile.TemporaryDirectory() as directory:
     folder = verify(LIBRARY, "range_ok", ROOT / "examples/range", "--wasm", "-O2")
     compare(work, folder)
     changed_wasm(work, folder)
+    classifiers = [(LIBRARY.with_name("std.goose"), "is_space", "space")]
+    if SELFHOST.is_dir():
+        classifiers += [(SELFHOST / "lexer.goose", "lex_digit", "lexer"),
+                        (SELFHOST / "codegen_c_split.goose", "cc_split_word", "word")]
+    else:
+        print("No selfhost checkout, skipping compiler examples")
+    for source, name, example in classifiers:
+        verified = verify(source, name, ROOT / "examples" / example, "--wasm", "-O2")
+        run("node", ROOT / "tests/wasm.mjs", verified)
+        print(f"{name} passed all 256 byte inputs in the proven Wasm body")
     rejection_checks(work)

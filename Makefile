@@ -1,6 +1,7 @@
 LOCAL_GOOSEW := ../goose-to-wasm/build/bin/goosew
 GOOSEW ?= $(if $(wildcard $(LOCAL_GOOSEW)),$(LOCAL_GOOSEW),goosew)
 BINARY ?= $(dir $(realpath $(shell command -v "$(GOOSEW)")))stdlib/binary.goose
+SELFHOST ?= ../goose-to-wasm/selfhost
 CC = clang
 
 build/extract: src/main.goose src/ir.goose src/lower.goose Makefile
@@ -9,13 +10,17 @@ build/extract: src/main.goose src/ir.goose src/lower.goose Makefile
 	"$(GOOSEW)" src/main.goose --target c -o build/extract.c
 	$(CC) -std=gnu11 build/extract.c -lm -ldl -pthread -o $@
 
-.PHONY: range wasm
+.PHONY: range wasm compiler
 range:
 	GOOSEW="$(GOOSEW)" ./gooxedo verify "$(BINARY)" range_ok examples/range
 
 wasm:
 	GOOSEW="$(GOOSEW)" ./gooxedo verify "$(BINARY)" range_ok examples/range --wasm -O2
 
+compiler:
+	GOOSEW="$(GOOSEW)" ./gooxedo verify "$(SELFHOST)/lexer.goose" lex_digit examples/lexer --wasm -O2
+	GOOSEW="$(GOOSEW)" ./gooxedo verify "$(SELFHOST)/codegen_c_split.goose" cc_split_word examples/word --wasm -O2
+
 .PHONY: test
 test:
-	GOOSEW="$(GOOSEW)" python3 tests/check.py "$(GOOSEW)"
+	GOOSEW="$(GOOSEW)" python3 tests/check.py "$(GOOSEW)" "$(SELFHOST)"

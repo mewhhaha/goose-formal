@@ -49,6 +49,11 @@ if (name === "select") {
   for (const c of [0, 1]) for (const a of [0, 1]) for (const b of [0, 1]) {
     assert.equal(call(c, a, b), c ? a : b);
   }
+} else if (["lex_digit", "cc_split_word", "is_space"].includes(name)) {
+  const oracle = {lex_digit: /[0-9]/, cc_split_word: /[A-Za-z0-9_]/, is_space: /[\t-\r ]/}[name];
+  for (let c = 0; c < 256; c++) {
+    assert.equal(call(c), Number(oracle.test(String.fromCharCode(c))), name + "(" + c + ")");
+  }
 } else {
   assert.equal(name, "range_ok");
   const values = JSON.parse(readFileSync(0, "utf8")).map(BigInt);

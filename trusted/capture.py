@@ -13,6 +13,7 @@ import json
 TYPES = {
     1: ("bool", "Bool", 2, 1, 0),
     5: ("i64", "Nat", 3, 64, 0),
+    6: ("u8", "Nat", 3, 8, 1),
     9: ("u64", "Nat", 3, 64, 1),
     12: ("const u8[:]", "Nat", 6, -1, 4),
 }
@@ -149,15 +150,16 @@ def capture(ir, name):
             return f"G.Name{{{bindings[sym]['slot']}n}}"
         if k == 15 and ty == 1 and t["text"] in ("true", "false"):
             return "G.Boolean{" + t["text"].title() + "{}}"
-        if k == 12 and ty == 9 and n["integer"] >= 0:
+        if k == 12 and ty in (6, 9) and 0 <= n["integer"] < 1 << TYPES[ty][3]:
             return f"G.Integer{{{n['integer']}n}}"
         if k == 18 and t["text"] == "!" and ty == 1:
             return "G.Not{" + term(n["left"]) + "}"
         if k == 19 and t["text"] in OPS:
             op = t["text"]
-            operand = 1 if op in ("&&", "||") else 9
+            allowed = (1,) if op in ("&&", "||") else (9,) if op == "-" else (6, 9)
+            operand = row(nodes, n["left"])["type_id"]
             require(sym == -1 and n["integer"] == t["kind"] and ty == (9 if op == "-" else 1)
-                    and all(row(nodes, n[x])["type_id"] == operand for x in ("left", "right")),
+                    and operand in allowed and row(nodes, n["right"])["type_id"] == operand,
                     f"unsupported operator types at node {i}")
             return f"G.Binary{{S.{OPS[op]}{{}}, {term(n['left'])}, {term(n['right'])}}}"
         if k == 27 and ty == 1:
