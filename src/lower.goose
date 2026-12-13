@@ -119,6 +119,12 @@ fn binary_op(ir: IR, n: Node) -> const u8[:] {
     return "";
 }
 
+recursive fn emit_sum(c: Context, at: Node, work: Work&, out: u8[>..]&) {
+    out.append("S.apply(~S.endpoint, ");
+    expr(c, at.left, work, out); out.append(", ");
+    expr(c, at.right, work, out); out.push(')');
+}
+
 recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect: bool = false) {
     let ir = c.ir;
     let n = ir.nodes[id];
@@ -159,9 +165,8 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
               c.function.first >= 0 && ir.nodes[c.function.first].ty == BYTES {
         // A successful offset addition must fit the leading slice.
         work.memory = true;
-        out.append("S.apply(~S.capped, v0, S.apply(~S.endpoint, ");
-        expr(c, n.left, work, out); out.append(", ");
-        expr(c, n.right, work, out); out.append("))");
+        out.append("S.apply(~S.capped, v0, ");
+        emit_sum(c, n, work, out); out.push(')');
     } else if n.kind == N_BINARY && n.integer == 50 && n.ty >= U16 && n.ty <= U64 && n.aux == n.ty {
         // Only disjoint equal-width halves. Wider or differently shifted
         // operands would require the general bitwise OR operation.
@@ -212,9 +217,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         let at = ir.nodes[n.right];
         if at.kind == N_BINARY && at.integer == 21 && at.aux == I64 && at.coerced < 0 &&
            ir.nodes[at.left].ty == I64 && ir.nodes[at.right].ty == I64 {
-            out.append("S.apply(~S.endpoint, ");
-            expr(c, at.left, work, out); out.append(", ");
-            expr(c, at.right, work, out); out.push(')');
+            emit_sum(c, at, work, out);
         } else { expr(c, n.right, work, out); }
         out.push(')');
     } else if n.kind == N_SLICE && n.ty == BYTES && ir.nodes[n.left].ty == BYTES && n.third >= 0 {
@@ -231,8 +234,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         if hi.kind == N_BINARY && hi.integer == 21 && hi.aux == I64 &&
            ir.nodes[hi.left].ty == I64 && ir.nodes[hi.right].ty == I64 {
             // Only here can a successful slice check also bound this sum.
-            out.append("S.apply(~S.endpoint, "); expr(c, hi.left, work, out); out.append(", ");
-            expr(c, hi.right, work, out); out.push(')');
+            emit_sum(c, hi, work, out);
         } else {
             expr(c, n.third, work, out);
         }
@@ -258,6 +260,25 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             var seen = false;
             for k in work.pending { if k == s.declaration { seen = true; } }
             if !seen { work.pending.push(s.declaration); }
+            // For f(slice, pos + k), guard the call before binding its
+            // arguments. This keeps the successful offset available
+            // to every load in the callee. Only duplicate a pure sum.
+            var guarded = -1;
+            if n.first >= 0 && ir.nodes[n.first].kind == N_NAME && ir.nodes[n.first].ty == BYTES &&
+               c.function.first >= 0 && ir.nodes[c.function.first].ty == BYTES &&
+               ir.nodes[n.first].symbol == ir.nodes[c.function.first].symbol && ir.nodes[n.first].next >= 0 {
+                let next = ir.nodes[n.first].next;
+                let at = ir.nodes[next];
+                if at.next < 0 && at.kind == N_BINARY && at.integer == 21 && at.aux == I64 &&
+                   at.ty == I64 && at.coerced < 0 && ir.nodes[at.left].ty == I64 &&
+                   ir.nodes[at.right].ty == I64 && ir.nodes[at.left].kind == N_NAME && ir.nodes[at.right].kind == N_INTEGER {
+                    guarded = next;
+                    work.memory = true;
+                    out.append("S.choose(S.binary(S.Le{}, S.Exact{}, ");
+                    emit_sum(c, at, work, out);
+                    out.append(", S.length(v0)), ");
+                }
+            }
             out.append(str("fn", s.declaration, "("));
             var arg_id = n.first;
             var param_id = f.first;
@@ -269,6 +290,8 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                         reject(ir, n, "expected reborrow of the exclusive reference");
                     }
                     out.append(str("v", c.cell));
+                } else if arg_id == guarded {
+                    emit_sum(c, ir.nodes[arg_id], work, out);
                 } else {
                     expr(c, arg_id, work, out);
                 }
@@ -277,6 +300,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             }
             if arg_id >= 0 || param_id >= 0 { reject(ir, n, "wrong argument count"); }
             out.push(')');
+            if guarded >= 0 { out.append(", S.Fault{})"); }
         }
     } else if n.kind == N_IF && n.ty == BOOL && n.third >= 0 {
         out.append("S.choose("); expr(c, n.left, work, out);

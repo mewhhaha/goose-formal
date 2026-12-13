@@ -60,12 +60,15 @@ the runtime test checks every signed result from −128 through 127.
 
 ## Prove an endian conversion
 
-`make words` verifies the 16-bit offset readers for both byte orders
-and both signednesses. For example, `read_u16le` must return the low
+`make words` verifies the signed and unsigned 16-, 32- and 64-bit offset
+readers in both byte orders. For example, `read_u16le` must return the low
 byte plus 256 times the next byte. It must return `(0, false)` whenever
 either byte is missing. The [specification](src/Endian.bend) slices
 the list, orders the digits from low to high and interprets them in
 base 256. The [proof](examples/binary/u16le) covers every list and offset.
+The [64-bit reader](examples/binary/u64be) calls two 32-bit readers.
+A regrouping lemma proves that its nested shifts still implement that
+same byte-by-byte interpretation.
 
 The [bit proofs](src/Bits.bend) explain when a shifted OR has that
 arithmetic meaning. They prove that a bounded integer can be recovered
@@ -392,3 +395,6 @@ subset uses nonnegative inputs below 2^48 so every unsigned magnitude fits
 the host interface. The inductive proof covers all natural numbers.
 For each of those same cases the suite checks the slice and name readers,
 including the success flags, actual bytes and final cursor position.
+For each multi-byte integer reader the suite compares the verified Wasm
+body to `DataView` on 1,000 calls including truncation, all-ones input,
+negative offsets and unaligned addresses. It also checks the entire memory.

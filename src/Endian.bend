@@ -69,3 +69,23 @@ def narrow(width: Nat, value: S.Atom) -> S.Atom:
       S.Pair{S.Int{width, bits}, S.Bit{ok}}
     case other:
       other
+
+# Implementation-shaped inputs for the regrouping lemmas only. The
+# contract above continues to interpret an arbitrary list a byte at a time.
+def quad(a: Nat, b: Nat, c: Nat, d: Nat) -> Nat:
+  B.join(16n, B.join(8n, a, b), B.join(8n, c, d))
+
+def four_bytes(a: Nat, b: Nat, c: Nat, d: Nat) ->
+  {quad(a, b, c, d) == decode([a, b, c, d]) : Nat}:
+  B.regroup(8n, 8n, a, b, B.join(8n, c, d))
+
+def eight_bytes(+a: Nat, +b: Nat, +c: Nat, +d: Nat, +e: Nat, +f: Nat, +g: Nat, +h: Nat) ->
+  {B.join(32n, quad(a, b, c, d), quad(e, f, g, h)) == decode([a, b, c, d, e, f, g, h]) : Nat}:
+  +high = quad(e, f, g, h)
+  %four_bytes(e, f, g, h) :
+    {B.join(32n, quad(a, b, c, d), high) == B.join(8n, a, B.join(8n, b, B.join(8n, c, B.join(8n, d, _)))) : Nat}
+  %B.regroup(8n, 8n, c, d, high) :
+    {B.join(32n, quad(a, b, c, d), high) == B.join(8n, a, B.join(8n, b, _)) : Nat}
+  %B.regroup(8n, 8n, a, b, B.join(16n, B.join(8n, c, d), high)) :
+    {B.join(32n, quad(a, b, c, d), high) == _ : Nat}
+  B.regroup(16n, 16n, B.join(8n, a, b), B.join(8n, c, d), high)

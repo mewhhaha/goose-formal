@@ -457,10 +457,25 @@ class Projection:
         values.extend(self.term(a["id"], scope) for a in args[int(effect):])
         require([a["type_id"] for a in args] == target["params"]
                 and (results or [n["type_id"]]) == target["results"], "call signature mismatch")
+        # Float the range check on a pure offset argument outside the
+        # corresponding call. The operands here can only be immutable
+        # names and a literal, and all are checked by term() above.
+        check = None
+        if target["params"] == [12, 5] and args[0]["kind"] == 17 and args[1]["kind"] == 19:
+            at = args[1]
+            if (row(self.tokens, at["token"])["text"] == "+"
+                    and row(self.nodes, at["left"])["kind"] == 17
+                    and row(self.nodes, at["right"])["kind"] == 12):
+                owner = self.functions[self.bindings[args[0]["symbol"]]["owner"]]
+                if owner["params"][:1] == [12] and values[0] == f"G.Name{{{owner['slots'][0]}n}}":
+                    values[1] = (f"G.Endpoint{{{self.term(at['left'], scope)}, "
+                                 f"{self.term(at['right'], scope)}}}")
+                    check = f"G.Binary{{S.Le{{}}, {values[1]}, G.Length{{{values[0]}}}}}"
         frame = f"body{target['index']}()"
         for slot, value in reversed(list(zip(target["slots"], values))):
             frame = f"G.Let{{{slot}n, {value}, {frame}}}"
-        return f"G.Call{{{target['index']}n, {frame}}}"
+        call = f"G.Call{{{target['index']}n, {frame}}}"
+        return f"G.If{{{check}, {call}, G.Abort{{}}}}" if check else call
 
     def join(self, n, scope):
         """Check the precise widening, shift and disjoint OR on two limbs."""

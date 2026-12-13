@@ -2,5 +2,13 @@
   {"function": "read_u16le", "params": "const u8[:],i64", "proofs": "binary/u16le"},
   {"function": "read_i16le", "params": "const u8[:],i64", "proofs": "binary/i16le"},
   {"function": "read_u16be", "params": "const u8[:],i64", "proofs": "binary/u16be"},
-  {"function": "read_i16be", "params": "const u8[:],i64", "proofs": "binary/i16be"}
+  {"function": "read_i16be", "params": "const u8[:],i64", "proofs": "binary/i16be"},
+  {"function": "read_u32le", "params": "const u8[:],i64", "proofs": "binary/u32le"},
+  {"function": "read_i32le", "params": "const u8[:],i64", "proofs": "binary/i32le"},
+  {"function": "read_u32be", "params": "const u8[:],i64", "proofs": "binary/u32be"},
+  {"function": "read_i32be", "params": "const u8[:],i64", "proofs": "binary/i32be"},
+  {"function": "read_u64le", "params": "const u8[:],i64", "proofs": "binary/u64le"},
+  {"function": "read_i64le", "params": "const u8[:],i64", "proofs": "binary/i64le"},
+  {"function": "read_u64be", "params": "const u8[:],i64", "proofs": "binary/u64be"},
+  {"function": "read_i64be", "params": "const u8[:],i64", "proofs": "binary/i64be"}
 ]

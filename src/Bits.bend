@@ -285,3 +285,50 @@ def no_truncation(n, lo, hi, left, right):
   %combine(n, lo, hi, left, right) : Z.Below(_, Z.weight(Nat.add(n, n)))
   %packed_width(n, lo, hi) : Z.Below(value(packed(n, lo, hi)), Z.weight(_))
   bounded(packed(n, lo, hi))
+
+def shift_sum(+n: Nat, +a: Nat, +b: Nat) ->
+  {shift(n, Nat.add(a, b)) == Nat.add(shift(n, a), shift(n, b)) : Nat}:
+  match n:
+    case 0n:
+      {==}
+    case 1n+k:
+      +k = k
+      %twice_add(shift(k, a), shift(k, b)) : {Z.twice(shift(k, Nat.add(a, b))) == _ : Nat}
+      %shift_sum(k, a, b) : {Z.twice(shift(k, Nat.add(a, b))) == Z.twice(_) : Nat}
+      {==}
+
+def shift_twice(n: Nat, m: Nat, x: Nat) ->
+  {shift(n, shift(m, x)) == shift(Nat.add(n, m), x) : Nat}:
+  match n:
+    case 0n:
+      {==}
+    case 1n+k:
+      %shift_twice(k, m, x) : {Z.twice(shift(k, shift(m, x))) == Z.twice(_) : Nat}
+      {==}
+
+def associate(x: Nat, y: Nat, z: Nat) ->
+  {Nat.add(Nat.add(x, y), z) == Nat.add(x, Nat.add(y, z)) : Nat}:
+  match x:
+    case 0n:
+      {==}
+    case 1n+i:
+      %associate(i, y, z) : {1n+Nat.add(Nat.add(i, y), z) == 1n+_ : Nat}
+      {==}
+
+# The implementation groups pairs of halves. The specification consumes
+# one digit at a time. This reassociates any adjacent pair of fields.
+law regroup:
+  for +n: Nat
+  for +m: Nat
+  for +a: Nat
+  for +b: Nat
+  for +c: Nat
+  {join(Nat.add(n, m), join(n, a, b), c) == join(n, a, join(m, b, c)) : Nat}
+
+def regroup(n, m, a, b, c):
+  %Equal.sym(Nat, shift(n, join(m, b, c)), Nat.add(shift(n, b), shift(n, shift(m, c))),
+             shift_sum(n, b, shift(m, c))) :
+    {join(Nat.add(n, m), join(n, a, b), c) == Nat.add(a, _) : Nat}
+  %shift_twice(n, m, c) :
+    {Nat.add(join(n, a, b), _) == Nat.add(a, Nat.add(shift(n, b), shift(n, shift(m, c)))) : Nat}
+  associate(a, shift(n, b), shift(n, shift(m, c)))

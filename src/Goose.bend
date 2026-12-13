@@ -4,7 +4,7 @@ import ./Semantics.bend as S
 # The pre-optimization, symbol-resolved fragment of the Goose AST.
 # Symbol numbers are unique across the captured call graph.
 type Expr is Data:
-  # Used only in the instrumented copy for caller obligations.
+  # Explicit failure of a checked sum or a caller obligation.
   Abort{}
   Name{symbol: Nat}
   Boolean{value: Bool}
