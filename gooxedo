@@ -91,7 +91,8 @@ def extract(source, function, optimization=None, params=None):
 
 def hashes(folder, target, version=FORMAT):
     extras = (*WASM_FILES, "Target.bend", "Module.wasm") if target is not None else ()
-    helpers = [name for name in (*PROOF_LIBRARY, "Memory.bend", "Bounds.bend", "Slices.bend") if (folder / name).exists()]
+    optional = ("Memory.bend", "Bounds.bend", "Slices.bend", "Packing.bend")
+    helpers = [name for name in (*PROOF_LIBRARY, *optional) if (folder / name).exists()]
     if target and (folder / "BACKEND.bend").exists():
         helpers.append("BACKEND.bend")
     if version >= 4:
@@ -117,6 +118,8 @@ def check(folder, model, captured, target, receipt, proofs):
             shutil.copyfile(ROOT / "src" / name, folder / name)
         if captured.memory:
             shutil.copyfile(ROOT / "src/Memory.bend", folder / "Memory.bend")
+        if (folder / "Slices.bend").exists():
+            shutil.copyfile(ROOT / "src/Packing.bend", folder / "Packing.bend")
         manual = (proofs / "BACKEND.bend").is_file()
         modules["Target.bend"], finish = quoted.modules(captured, manual)
         imports = "import ./Target.bend as Target\n"
@@ -169,6 +172,9 @@ def check(folder, model, captured, target, receipt, proofs):
             receipt["assumptions"].append(
                 "The immutable slice occupies valid linear memory at its packed address, "
                 "with address + length <= 2^32.")
+        if 12 in captured.results:
+            receipt["assumptions"].append(
+                "The originating slice ends below 2^32, so even its one-past pointer fits in i32.")
         if captured.reference:
             receipt["assumptions"].append(
                 "The exclusive 16-byte Wasm record is disjoint from the slice. "

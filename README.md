@@ -100,6 +100,10 @@ bounds and admits an i64 addition as the upper endpoint only. The
 the signed type whenever the slice succeeds and the input length is
 valid. A missing lower bound is zero.
 
+The [Wasm proof](docs/wasm.md#returning-a-slice) also checks the packed
+pointer and length. It requires a single input buffer, with an end
+address representable in 32 bits.
+
 ## Verify parts of the compiler
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
@@ -213,7 +217,8 @@ The source fragment supports immutable lets, unsigned comparisons,
 u64 subtraction, conversion with `as! u64` and `as! i8`, slice length and
 indexing, bounded subslices, boolean logic, conditional expressions, direct acyclic calls,
 pair destructuring and guards that return early. Unsupported operations
-stop extraction. Wasm results can be boolean, `(u8, bool)` or `(i8, bool)` in the
+stop extraction. Wasm results can be boolean, `(u8, bool)`, `(i8, bool)`
+or `(const u8[:], bool)` in the
 [supported instruction subset](docs/wasm.md).
 
 ## What is proved

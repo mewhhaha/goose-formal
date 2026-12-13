@@ -65,6 +65,8 @@ def compare(work, folder, reader, cursor, borrow, consume):
         result = bytes([ok, len(data)]) + data
         views.append(result * 2 + (at + len(data)).to_bytes(8, "little", signed=True))
     request = json.dumps({"bytes": sample, "offsets": list(map(str, values))}).encode()
+    for form in (borrow, consume):
+        run("node", ROOT / "tests/wasm.mjs", form, input=request)
     run("node", ROOT / "tests/wasm.mjs", cursor, input=request)
     observed = run("node", ROOT / "tests/wasm.mjs", reader, input=request)
     if observed != b"".join(answers):
@@ -462,6 +464,26 @@ def signed_reader():
     print("All 256 signed byte patterns passed before and after inlining")
 
 
+def changed_pointer(work, folder):
+    case = work / "wrong_origin"
+    shutil.copytree(folder, case)
+    path = case / "Target.bend"
+    text = path.read_text()
+    # Use size as the pointer displacement while retaining the correct
+    # length, flag and byte encoding for the new instruction stream.
+    code = "W.Get{5n},\n    W.Step{W.Wrap64{}"
+    encoded = "32n, 5n, 167n, 106n"
+    if text.count(code) != 1 or text.count(encoded) != 1:
+        raise AssertionError("slice address calculation changed")
+    path.write_text(text.replace(code, code.replace("5n", "2n"))
+                    .replace(encoded, encoded.replace("5n", "2n")))
+    result = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case,
+                            capture_output=True, text=True)
+    if not result.returncode or "Target.execution" not in result.stdout + result.stderr:
+        raise AssertionError(f"unexpected pointer proof result: {result}")
+    print("A re-encoded slice with the wrong starting address failed execution equivalence")
+
+
 def changed_store(work, folder):
     case = work / "wrong_increment"
     shutil.copytree(folder, case)
@@ -494,12 +516,15 @@ with tempfile.TemporaryDirectory() as directory:
                     "--wasm", "-O2")
     cursor = verify(LIBRARY, "read_u8", ROOT / "examples/reader", "--params", "Reader&",
                     "--wasm", "-O2")
-    borrow = verify(LIBRARY, "read_bytes", ROOT / "examples/read_bytes", "--params", "const u8[:],i64,i64")
-    consume = verify(LIBRARY, "read_bytes", ROOT / "examples/reader_bytes", "--params", "Reader&,i64")
+    borrow = verify(LIBRARY, "read_bytes", ROOT / "examples/read_bytes", "--params", "const u8[:],i64,i64",
+                    "--wasm", "-O2")
+    consume = verify(LIBRARY, "read_bytes", ROOT / "examples/reader_bytes", "--params", "Reader&,i64",
+                     "--wasm", "-O2")
     compare(work, folder, reader, cursor, borrow, consume)
     changed_wasm(work, folder)
     changed_call(work, reader)
     changed_store(work, cursor)
+    changed_pointer(work, borrow)
     signed_reader()
     classifiers = [(LIBRARY.with_name("std.goose"), "is_space", "space")]
     if SELFHOST.is_dir():

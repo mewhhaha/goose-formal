@@ -138,6 +138,7 @@ def locate(ir, function, source, stats, module):
 
 PLAIN = {
     0x1a: "Drop", 0x7c: "Add64",
+    0xad: "Extend32", 0x86: "Shl64", 0x84: "Or64", 0x72: "Or32",
     0x6a: "Add32", 0xa7: "Wrap64", 0xc0: "Extend8",
     0x46: "Eq32", 0x47: "Ne32", 0x49: "Lt32", 0x4b: "Gt32", 0x4d: "Le32", 0x4f: "Ge32",
     0x45: "Eqz32", 0x51: "Eq64", 0x52: "Ne64", 0x54: "Lt64", 0x56: "Gt64",
@@ -347,7 +348,9 @@ law compiled:
 
 
 def decode(ir, captured, source, stats, module):
-    expect(captured.results in ([1], [6, 1], [2, 1]), "unsupported result signature")
+    expect(captured.results in ([1], [6, 1], [2, 1], [12, 1]), "unsupported result signature")
+    if 12 in captured.results:
+        expect(captured.parameters.count(12) == 1, "returned view needs exactly one input buffer")
     functions = captured.evidence["functions"]
     reached = {e["id"] for e in stats["function_names"]}
     located = {}

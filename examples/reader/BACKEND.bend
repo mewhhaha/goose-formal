@@ -4,6 +4,7 @@ import ./Goose.bend as G
 import ./Capture.bend as C
 import ./Refine.bend as R
 import ./Wasm.bend as W
+import ./Bounds.bend as B
 import ./Target.bend as Target
 import ./LAWS.bend as Laws
 import ./PROOF.bend as User
@@ -17,7 +18,7 @@ def paths(+xs: List<&2, Nat>, +i: Nat, m: Nat, hit: S.Value, +miss: S.Value) -> 
     S.choose(S.bit(Nat.is_le(1n, S.difference(m, n, i))),
       S.choose(S.bit(Nat.is_ge(i, n)), S.Fault{},
         S.choose(S.bit(Nat.is_lt(i, n)),
-          S.choose(S.bit(Nat.is_le(1n+i, n)), hit, S.Fault{}), S.Fault{})), miss), miss)
+          S.choose(S.bit(Nat.is_le(Nat.add(i, 1n), n)), hit, S.Fault{}), S.Fault{})), miss), miss)
 
 def decide(xs: List<&2, Nat>, i: Nat, m: Nat, hit: S.Value, miss: S.Value) ->
   {paths(xs, i, m, hit, miss) == S.choose(S.bit(Laws.fits(xs, i)), hit, miss) : S.Value}:
@@ -48,7 +49,7 @@ def selected(xs: List<&2, Nat>, i: Nat) ->
       selected(t, n)
 
 def hit(xs: List<&2, Nat>, i: Nat, v: Nat) -> S.Value:
-  S.Good{Laws.result(xs, i, v, True{})}
+  S.apply(~S.pair, S.Good{S.Pair{S.Word{v}, S.Bit{True{}}}}, S.cursor(xs, Nat.add(i, 1n)))
 
 def miss(xs: List<&2, Nat>, i: Nat) -> S.Value:
   S.Good{Laws.result(xs, i, 0n, False{})}
@@ -58,6 +59,9 @@ def merge(xs: List<&2, Nat>, i: Nat, v: Nat, ok: Bool) ->
    S.Good{Laws.result(xs, i, Bool.pick(Nat, ok, v, 0n), ok)} : S.Value}:
   match ok:
     case True{}:
+      %B.swap(1n, i) :
+        {S.apply(~S.pair, S.Good{S.Pair{S.Word{v}, S.Bit{True{}}}}, S.cursor(xs, _)) ==
+          S.Good{Laws.result(xs, i, v, True{})} : S.Value}
       {==}
     case False{}:
       {==}

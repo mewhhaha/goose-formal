@@ -47,8 +47,8 @@ incoming stack pointer. A result requires the expected stack shape and
 global 1 restored to its incoming value. A fork
 retains two alternatives through the rest of the block. The test selects
 one at observation, so only faults on that path count. The interpreter
-has no loops or calls into the host. The only write supported is a
-bounded increment of an exclusive record's position field.
+has no loops or calls into the host. The only write supported is to
+an exclusive record's position field.
 
 ## Byte loads and calls
 
@@ -88,7 +88,8 @@ packed slice at offset 0 and the i64 position at offset 8. The caller must
 supply a valid, exclusive record disjoint from the slice. The interpreter
 tracks the position as a cell shared by nested calls. It recognizes the
 typed field loads, addition and store, and includes the final cell and
-byte buffer in its observation. A store beyond the length faults.
+byte buffer in its observation. An addition beyond the length faults
+before its result can be used or stored.
 
 The [execution proof](../examples/reader/BACKEND.bend) keeps the success
 and failure states abstract while proving the branch conditions by
@@ -101,6 +102,29 @@ The record model assumes the specified layout and interpretation of
 64-bit memory operations. The runtime test compares every byte of linear
 memory with the expected post-state, including unaligned records and
 records at the end of memory.
+
+## Returning a slice
+
+The [offset reader](../examples/read_bytes/BACKEND.bend) and
+[mutable reader](../examples/reader_bytes/BACKEND.bend) compile to
+functions returning an i64 and an i32 success flag. A returned view
+requires exactly one input buffer so the base address is unambiguous.
+The interpreter tracks the original base and the displacement through
+`i32.wrap_i64`, `i32.add` and `i64.extend_i32_u`. It also tracks the
+length through `i64.sub` and `i64.shl`. Combining the two halves with
+`i64.or` requires the entire view to fit the backing buffer.
+
+[Packing.bend](../src/Packing.bend) proves that the range check, the
+two unsigned comparisons and the subtraction give the expected view.
+The `pointer_fits` and `length_fits` lemmas cover the address and
+packing sequence. For a returned view, require base + input length
+**strictly below** 2^32. An empty view at the end can have a one-past
+pointer, even though no byte would be loaded there. The split into
+pointer and length and the meaning of the shift remain ABI assumptions.
+
+The runtime test invokes each compiled overload with empty, exact-fit,
+negative and oversized requests, including both i64 extremes. It compares
+the whole packed word, flag and linear memory on every call.
 
 ## Assumptions and limits
 

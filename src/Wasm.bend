@@ -17,6 +17,10 @@ type Instr is Data:
   Count64{}
   Const64{value: Nat}
   Wrap64{}
+  Extend32{}
+  Shl64{}
+  Or64{}
+  Or32{}
   Add32{}
   Load8{}
   Load64{}
@@ -59,12 +63,14 @@ type Slot is Data:
   Signed8{bits: Nat}
   Long{word: Nat}
   Packed{address: Nat, length: Nat, data: List<&2, Nat>}
+  Region{base: Nat, offset: Nat, length: Nat, data: List<&2, Nat>}
+  Low{base: Nat, offset: Nat, data: List<&2, Nat>}
+  High{length: Nat}
   Pointer{address: Nat, data: List<&2, Nat>}
   Offset{value: Nat}
   Address{base: Nat, offset: Nat, data: List<&2, Nat>}
   Ref{location: Nat, address: Nat, data: List<&2, Nat>, position: Nat}
   Position{}
-  Sum{left: Nat, right: Nat}
   Saved{}
   Mask{}
   Count{}
@@ -138,6 +144,15 @@ def compare32(instr: Instr, a: Nat, b: Nat) -> Slot:
     case _:
       Unknown{}
 
+# The unoptimized backend checks whether an empty prefix fits. Expose
+# the zero case directly so this test reduces for a symbolic length.
+def greater(a: Nat, b: Nat) -> Bool:
+  match a:
+    case 0n:
+      False{}
+    case 1n+n:
+      Nat.is_gt(1n+n, b)
+
 def compare(instr: Instr, +a: Nat, +b: Nat, modulus: Nat) -> Slot:
   match instr:
     case Eq64{}:
@@ -147,7 +162,7 @@ def compare(instr: Instr, +a: Nat, +b: Nat, modulus: Nat) -> Slot:
     case Lt64{}:
       Flag{Nat.is_lt(a, b)}
     case Gt64{}:
-      Flag{Nat.is_gt(a, b)}
+      Flag{greater(a, b)}
     case Le64{}:
       Flag{Nat.is_le(a, b)}
     case Ge64{}:
@@ -185,13 +200,23 @@ def load64(stack: Stack, ls: Locals, state: State) -> Flow:
     case _ _:
       Trap{}
 
-# A sum can only be committed to the position field and must fit the
-# buffer length. This excludes wrapping the i64 addition on success.
+# Admitted sums are slice endpoints and cursor advances. Require every
+# evaluated sum to fit the originating buffer, before any use of its bits.
+def add64(a: Nat, b: Nat, buffer: Slot, ls: Locals, stack: Stack, state: State) -> Flow:
+  match buffer:
+    case Packed{ptr, len, data}:
+      +next = Nat.add(a, b)
+      Fork{Nat.is_le(next, S.count(data)), Run{ls, Push{Long{next}, stack}, state}, Trap{}}
+    case Ref{location, ptr, data, pos}:
+      +next = Nat.add(a, b)
+      Fork{Nat.is_le(next, S.count(data)), Run{ls, Push{Long{next}, stack}, state}, Trap{}}
+    case _:
+      Trap{}
+
 def store64(stack: Stack, ls: Locals, state: State) -> Flow:
   match stack state:
-    case Push{Sum{pos, by}, Push{Position{}, s}} Borrowed{sp, +xs, old}:
-      +next = Nat.add(by, pos)
-      Fork{Nat.is_le(next, S.count(xs)), Run{ls, s, Borrowed{sp, xs, next}}, Trap{}}
+    case Push{Long{next}, Push{Position{}, s}} Borrowed{sp, xs, old}:
+      Run{ls, s, Borrowed{sp, xs, next}}
     case _ _:
       Trap{}
 
@@ -229,16 +254,31 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{Flag{b}, s}, state}
     case And32{} Push{Mask{}, Push{Small{x}, s}}:
       Run{ls, Push{Small{x}, s}, state}
+    case Or32{} Push{Flag{b}, Push{Flag{a}, s}}:
+      Run{ls, Push{Flag{Bool.or(a, b)}, s}, state}
     case Eqz32{} Push{Flag{b}, s}:
       Run{ls, Push{Flag{Bool.not(b)}, s}, state}
     case Shr64{} Push{Count{}, Push{Packed{addr, len, data}, s}}:
+      Run{ls, Push{Long{len}, s}, state}
+    case Shr64{} Push{Count{}, Push{Region{base, offset, len, data}, s}}:
       Run{ls, Push{Long{len}, s}, state}
     case Const64{n} s:
       Run{ls, Push{Long{n}, s}, state}
     case Wrap64{} Push{Packed{ptr, size, data}, s}:
       Run{ls, Push{Pointer{ptr, data}, s}, state}
+    case Wrap64{} Push{Region{base, offset, size, data}, s}:
+      Run{ls, Push{Address{base, offset, data}, s}, state}
     case Wrap64{} Push{Long{n}, s}:
       Run{ls, Push{Offset{n}, s}, state}
+    case Extend32{} Push{Pointer{ptr, data}, s}:
+      Run{ls, Push{Low{ptr, 0n, data}, s}, state}
+    case Extend32{} Push{Address{ptr, at, data}, s}:
+      Run{ls, Push{Low{ptr, at, data}, s}, state}
+    case Shl64{} Push{Count{}, Push{Long{n}, s}}:
+      Run{ls, Push{High{n}, s}, state}
+    case Or64{} Push{High{+n}, Push{Low{ptr, +at, +data}, s}}:
+      Fork{Nat.is_le(Nat.add(at, n), S.count(data)),
+        Run{ls, Push{Region{ptr, at, n, data}, s}, state}, Trap{}}
     case Drop{} Push{x, s}:
       Run{ls, s, state}
     case Add32{} Push{Small{8n}, Push{Ref{location, ptr, data, pos}, s}}:
@@ -248,9 +288,11 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
     case Store64{} s:
       store64(s, ls, state)
     case Add64{} Push{Long{by}, Push{Long{pos}, s}}:
-      Run{ls, Push{Sum{pos, by}, s}, state}
+      add64(pos, by, get(ls, 0n), ls, s, state)
     case Add32{} Push{Offset{i}, Push{Pointer{ptr, data}, s}}:
       Run{ls, Push{Address{ptr, i, data}, s}, state}
+    case Add32{} Push{Offset{i}, Push{Address{ptr, at, data}, s}}:
+      Run{ls, Push{Address{ptr, Nat.add(at, i), data}, s}, state}
     case Load8{} Push{Address{ptr, +i, +data}, s}:
       Fork{Nat.is_lt(i, S.count(data)), Run{ls, Push{Small{byte(data, i)}, s}, state}, Trap{}}
     case Extend8{} Push{Small{x}, s}:
@@ -330,6 +372,8 @@ def result(stack: Stack) -> S.Value:
       S.word(x)
     case Push{Flag{b}, EmptyStack{}}:
       S.bit(b)
+    case Push{Flag{b}, Push{Region{ptr, at, n, data}, EmptyStack{}}}:
+      S.Good{S.Pair{S.View{at, n, data}, S.Bit{b}}}
     case Push{Flag{b}, Push{Signed8{x}, EmptyStack{}}}:
       S.Good{S.Pair{S.Int{8n, x}, S.Bit{b}}}
     case Push{Flag{b}, Push{Small{x}, EmptyStack{}}}:

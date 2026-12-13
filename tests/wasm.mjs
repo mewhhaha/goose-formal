@@ -65,6 +65,36 @@ if (name === "select") {
   for (const i of [-1n, -(1n << 63n), 256n, (1n << 63n) - 1n]) {
     assert.deepEqual(call(slice, i), [0, 0]);
   }
+} else if (name === "read_bytes") {
+  const { bytes, offsets } = JSON.parse(readFileSync(0, "utf8"));
+  const cases = offsets.map(BigInt);
+  const memory = instance.exports.memory.buffer;
+  const actual = Buffer.from(memory);
+  const expected = Buffer.from(actual);
+  for (let len = 0; len <= bytes.length; len++) {
+    const placements = wasm.record
+      ? [[257, actual.length - len], [actual.length - 16, 1025]]
+      : [[null, 0], [null, 1025], [null, actual.length - len]];
+    for (const [record, data] of placements) {
+      const slice = (BigInt(len) << 32n) | BigInt(data);
+      for (const mem of [actual, expected]) {
+        mem.set(bytes.slice(0, len), data);
+        if (wasm.record) mem.writeBigUInt64LE(slice, record);
+      }
+      for (const at of cases) for (const size of cases) {
+        const ok = at >= 0n && size >= 0n && at + size <= len;
+        const want = ok ? (size << 32n) | (BigInt(data) + at) : BigInt(data);
+        if (wasm.record) {
+          actual.writeBigInt64LE(at, record + 8);
+          expected.writeBigInt64LE(ok ? at + size : at, record + 8);
+        }
+        const answer = wasm.record ? call(record, size) : call(slice, at, size);
+        assert.deepEqual(answer, [want, Number(ok)], `view at ${at} size ${size} in ${len}`);
+        assert.equal(instance.exports.memory.buffer, memory);
+        assert(actual.equals(expected), `memory mismatch at ${at} size ${size} in ${len}`);
+      }
+    }
+  }
 } else if (name === "read_u8" && wasm.record) {
   const { bytes, offsets } = JSON.parse(readFileSync(0, "utf8"));
   const memory = instance.exports.memory.buffer;
