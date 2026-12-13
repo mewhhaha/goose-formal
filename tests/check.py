@@ -786,6 +786,28 @@ def replay_checks(work, verified, source):
         raise AssertionError(f"source change not detected: {stale}")
     run(CLI, "replay", receipt, "--kernel-only")
 
+    # Extra blocks preserve the interpreter result, so the kernel can
+    # prove all the original laws about a different tree. Restore the
+    # real projection to make the mismatch visible only across artifacts.
+    case = work / "different_tree"
+    shutil.copytree(verified, case)
+    captured = case / "Capture.bend"
+    program = captured.read_text()
+    old = "G.Block{G.Name{1n}}"
+    if program.count(old) != 1:
+        raise AssertionError("selection tree changed")
+    captured.write_text(program.replace(old, "G.Block{" + old + "}"))
+    run("bend", "Verify.bend", "-o", "Proof.bendtt", cwd=case)
+    captured.write_text(program)
+    data = json.loads(receipt.read_text())
+    path = case / "Proof.bendtt"
+    data["artifacts_sha256"][path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    (case / receipt.name).write_text(json.dumps(data))
+    changed = subprocess.run([CLI, "replay", case / receipt.name, "--kernel-only"],
+                             capture_output=True, text=True)
+    if not changed.returncode or "captured tree differs from BendTT" not in changed.stderr:
+        raise AssertionError(f"unbound interpreter input in proof: {changed}")
+
     # Changing the answer in a theorem and updating its file digest should
     # still fail in the standalone kernel, even without the source checkout.
     case = work / "changed"

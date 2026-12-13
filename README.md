@@ -656,8 +656,10 @@ requires the original paths, compiler versions and binary digests.
 Kernel-only replay works on a copy of the proof directory with just
 Python, Gooxedo and BendTT. It checks the artifact hashes, theorem
 statements and proof terms. For versions 4 and 5, it reconstructs the Goose
-and Wasm argument bindings from the captured signature. It also
-locates the selected body and each callee in the saved module again,
+and Wasm argument bindings from the captured signature. It compares
+every constructor and literal of the [captured program](trusted/kernel.py)
+with the BendTT definition used by the interpreter, including the bodies
+of direct and transitive callees. It also locates the selected body and each callee in the saved module again,
 checking the offsets, exports, local declarations and call signatures.
 The source files and compiler symbol mapping require full replay.
 Version 4 receipts require totality on all inputs. Version 5 additionally

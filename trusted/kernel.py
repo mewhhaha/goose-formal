@@ -121,6 +121,64 @@ def input_definition(kernel, name, types, result_type, term):
         raise ValueError(f"unexpected {name}.inputs argument binding in BendTT")
 
 
+def capture_term(source, limit):
+    """Quote one closed Capture.bend constructor expression in BendTT syntax.
+
+    Reads only the grammar produced by the independent IR projection.
+    Calls can reference a captured body, never arbitrary Bend definitions.
+    """
+    stream = re.finditer(r"\s+|[0-9]+n|body[1-9][0-9]*\(\)|(?:[GS]\.[A-Z][A-Za-z0-9]*|True|False)\{|.", source)
+    tokens = (m[0] for m in stream if not m[0].isspace())
+
+    def value(token):
+        if token.endswith("n") and token[:-1].isdigit():
+            # Each successor in the saved kernel file takes at least one byte.
+            return nat(int(token[:-1]), limit)
+        if token.endswith("()"):
+            return "Capture_3a_" + token[:-2]
+        if len(token) < 2 or not token.endswith("{"):
+            raise ValueError("invalid captured constructor")
+        tag = token[:-1].replace("G.", "Goose_3a_").replace("S.", "Semantics_3a_")
+        fields = []
+        first = next(tokens, "")
+        if first != "}":
+            fields.append(value(first))
+            while (delimiter := next(tokens, "")) == ",":
+                fields.append(value(next(tokens, "")))
+            if delimiter != "}":
+                raise ValueError("invalid captured constructor fields")
+        return constructor(tag, *fields)
+
+    result = value(next(tokens, ""))
+    if next(tokens, None) is not None:
+        raise ValueError("trailing captured expression")
+    return result
+
+
+def audit_tree(kernel, source, functions):
+    """Check all bodies in the interpreter input, including direct callees."""
+    if [fn["index"] for fn in functions] != list(range(len(functions))):
+        raise ValueError("invalid captured function order")
+    expected = {"tree", *(f"body{i}" for i in range(1, len(functions)))}
+    program, sep, _ = source.partition("\n\ndef inputs(")
+    header, *definitions = program.split("\n\n")
+    if not sep or header != "import Base\nimport ./Semantics.bend as S\nimport ./Goose.bend as G":
+        raise ValueError("unexpected capture module")
+    compiled = dict(re.findall(r"^Capture_3a_(\w+) : Goose_3a_Expr =\n  (.+)$", kernel, re.M))
+    if compiled.keys() != expected:
+        raise ValueError("unexpected captured functions in BendTT")
+    for definition in definitions:
+        match = re.fullmatch(r"def (\w+)\(\) -> G\.Expr:\n  (.+)", definition, re.S)
+        if not match or match[1] not in expected:
+            raise ValueError("unexpected captured function definition")
+        name, body = match.groups()
+        expected.remove(name)
+        if compiled[name] != capture_term(body, len(compiled[name])):
+            raise ValueError(f"captured {name} differs from BendTT")
+    if expected:
+        raise ValueError("missing captured function definition")
+
+
 def component_alignment(t, nodes):
     """Reconstruct natural alignment from the archived type entry."""
     if t["tail"] != -1 or t["storage"]:
@@ -514,6 +572,7 @@ def audit(folder, target, signature, function, scope):
     if signature:
         capture = json.loads((folder / "capture.json").read_text())
         audit_inputs(kernel, signature, capture, function, target)
+        audit_tree(kernel, (folder / "Capture.bend").read_text(), capture["functions"])
         if scope is not None:
             contracts = read_contracts(folder / "contracts.json", capture)
             if contracts.scope != {k: v for k, v in scope.items() if k != "path"}:
