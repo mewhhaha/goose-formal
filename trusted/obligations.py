@@ -96,6 +96,9 @@ law calls:
         if capture.reference:
             names.append("record")
             context += "  for +record: Nat\n"
+        if target[0].metadata.get("result_abi") == "indirect":
+            names.append("dest")
+            context += "  for +dest: Nat\n"
         machine = f"W.run(Target.code(), Target.inputs({', '.join(names)}), m)"
         transport = "Target.compiled"
     else:

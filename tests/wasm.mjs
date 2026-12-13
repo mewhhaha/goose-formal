@@ -195,6 +195,29 @@ if (name === "select") {
   for (const i of [-1n, -(1n << 63n), 256n, (1n << 63n) - 1n]) {
     assert.deepEqual(call(slice, i), [0, 0]);
   }
+} else if (name === "reader") {
+  const memory = instance.exports.memory.buffer;
+  const actual = Buffer.from(memory);
+  const expected = Buffer.from(actual);
+  for (const len of [0, 1, 7, 16, 1024]) {
+    for (const [data, dest] of [[actual.length - len, 257], [1025, actual.length - 16]]) {
+      for (const mem of [actual, expected]) {
+        mem.fill(0x5a, data, data + len);
+        mem.fill(0xff, dest, dest + 16);
+      }
+      const slice = (BigInt(len) << 32n) | BigInt(data);
+      if (wasm.result_abi === "indirect") {
+        assert.equal(call(slice, dest), dest);
+        expected.writeBigUInt64LE(slice, dest);
+        expected.writeBigUInt64LE(0n, dest + 8);
+      } else {
+        assert.equal(wasm.result_abi, "direct");
+        assert.deepEqual(call(slice), [slice, 0n]);
+      }
+      assert.equal(instance.exports.memory.buffer, memory);
+      assert(actual.equals(expected));
+    }
+  }
 } else if (name === "skip" || name === "read_bytes" || name === "read_name") {
   const { bytes, offsets } = JSON.parse(readFileSync(0, "utf8"));
   const cases = offsets.map(BigInt);

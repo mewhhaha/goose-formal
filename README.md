@@ -103,6 +103,11 @@ arithmetic is outside this fragment.
 
 ## Prove a state transition
 
+`make read` checks [`reader`](examples/reader_init), including the exact
+input buffer and zero initial position. Gooxedo recognizes both the
+optimized two-value return and the unoptimized writes through a separate
+result pointer. It checks which convention the module actually uses.
+
 `make read` verifies [`skip`](examples/skip) for arbitrary positions and
 sizes. It checks the complete range before changing the cursor. Skipping
 zero bytes at the end succeeds. Skipping past the end returns false and

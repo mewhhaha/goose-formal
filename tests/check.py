@@ -69,9 +69,7 @@ def batch(source, plan):
         if (record.get("module"), record["params"]) != (module, request.get("params")):
             raise AssertionError("proof points at a different module or overload")
         hashes.add((record["ir_sha256"], record["artifacts_sha256"]["Module.wasm"]))
-        key = request["proofs"] if "params" in request else request["function"]
-        if (plan.parent / request["proofs"] / "laws").is_dir():
-            key = request["proofs"] + "/" + request["function"]
+        key = (request["function"], request["params"]) if "params" in request else request["function"]
         folders[key] = folder
     if len(hashes) != 1 or len(set(folders.values())) != len(receipts):
         raise AssertionError("expected separate proofs of the same compilation")
@@ -618,13 +616,13 @@ def word_readers(work):
         if "calls" not in record["checks"]:
             raise AssertionError("cursor receipt missing the advance precondition proof")
         run("node", ROOT / "tests/wasm.mjs", folder)
-    run(CLI, "replay", cursors["binary/cursor/read_i16be"] / "receipt.json")
+    run(CLI, "replay", cursors["read_i16be", "Reader&"] / "receipt.json")
     print(f"{len(folders)} offset and {len(cursors)} cursor reads matched DataView and expected memory")
 
     # Mutate both the quoted operand and the corresponding instruction
     # bytes. The encoding theorem still holds, the execution theorem fails.
     case = work / "shift"
-    shutil.copytree(folders["binary/u16le"], case)
+    shutil.copytree(folders["read_u16le", "const u8[:],i64"], case)
     path = case / "Target.bend"
     text = path.read_text()
     for before, after in (("W.Const64{8n}", "W.Const64{7n}"),
@@ -754,9 +752,11 @@ with tempfile.TemporaryDirectory() as directory:
     replay_checks(work, selection, select / "select.goose")
     folder = verify(LIBRARY, "range_ok", ROOT / "examples/range", "--wasm", "-O2")
     readers = batch(LIBRARY, ROOT / "examples/read.json")
-    reader, cursor = readers["read_u8"], readers["reader"]
-    borrow, consume = readers["read_bytes"], readers["reader_bytes"]
-    field, name_cursor = readers["read_name"], readers["reader_name"]
+    reader, cursor = readers["read_u8", "const u8[:],i64"], readers["read_u8", "Reader&"]
+    for init in (readers["reader"], verify(LIBRARY, "reader", ROOT / "examples/reader_init", "--wasm", "-O0")):
+        run("node", ROOT / "tests/wasm.mjs", init)
+    borrow, consume = readers["read_bytes", "const u8[:],i64,i64"], readers["read_bytes", "Reader&,i64"]
+    field, name_cursor = readers["read_name", "const u8[:],i64,i64"], readers["read_name", "Reader&,i64"]
     run(CLI, "replay", name_cursor / "receipt.json")
     compare(work, folder, reader, cursor, readers["advance"], readers["skip"],
             {"read_bytes": (borrow, consume), "read_name": (field, name_cursor)})

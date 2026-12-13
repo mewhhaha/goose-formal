@@ -95,6 +95,10 @@ class Capture:
         return self.evidence["functions"][0]["reference"]
 
     @property
+    def product(self):
+        return self.evidence["functions"][0].get("product")
+
+    @property
     def predicate(self):
         return not self.reference and self.results == [1]
 
@@ -170,6 +174,7 @@ class Projection:
         self.bindings = {}
         self.constants = {}
         self.intrinsics = {}
+        self.products = {}
         self.projection = {}
         self.functions = {}
         self.active = set()
@@ -190,7 +195,12 @@ class Projection:
     def reference(self, ty):
         ref = row(self.types, ty)
         require(ref["kind"] == 7 and ref["flags"] == 0, "expected exclusive reference")
-        record = row(self.types, ref["element"])
+        product = self.cursor_value(ref["element"])
+        return {"name": product["name"] + "&", "id": ty, "element": ref["element"],
+                "fields": product["fields"]}
+
+    def cursor_value(self, ty):
+        record = row(self.types, ty)
         require(record["kind"] == 8 and record["flags"] == 0, "expected ordinary record")
         declaration = row(self.nodes, record["declaration"])
         name = self.record(declaration)["text"]
@@ -203,8 +213,7 @@ class Projection:
             self.check_type(field["type_id"])
             self.record(field)
         self.memory = True
-        return {"name": name + "&", "id": ty, "element": ref["element"],
-                "fields": [f["id"] for f in fields]}
+        return {"name": name, "id": ty, "fields": [f["id"] for f in fields]}
 
     def ref_name(self, n, scope):
         self.record(n)
@@ -262,10 +271,15 @@ class Projection:
                 and sym["node"] == key and sig["kind"] == 10 and sig["declaration"] == key
                 and sig["first"] == fn["first"], "unsupported function signature")
         results = []
+        product = None
         for n in chain(self.nodes, fn["left"]):
             self.record(n)
-            self.check_type(n["type_id"])
-            results.append(n["type_id"])
+            ty = n["type_id"]
+            if not results and row(self.types, ty)["kind"] == 8:
+                product = self.products[ty] = self.cursor_value(ty)
+            else:
+                self.check_type(ty)
+            results.append(ty)
         require(len(results) in (1, 2), "expected one or two results")
         if len(results) == 1:
             require(sig["element"] == results[0], "result type mismatch")
@@ -284,6 +298,8 @@ class Projection:
         entry = {"root": key, "function": token["text"], "source": token["source"],
                  "index": len(self.functions), "params": [p["type_id"] for p in params],
                  "slots": slots, "results": results, "reference": ref}
+        if product:
+            entry["product"] = product
         self.functions[key] = entry
         block = row(self.nodes, fn["right"])
         self.record(block)
@@ -405,16 +421,23 @@ class Projection:
         types = [p["type_id"] for p in parts]
         require(types == [n["type_id"] for n in chain(self.nodes, pair["first"])],
                 "tuple type mismatch")
-        value = self.call(source, scope, types)
+        caller = self.functions[fn["id"]]
+        effect = (caller["reference"] is not None and source["first"] != -1 and
+                  row(self.nodes, source["first"])["type_id"] == caller["reference"]["id"])
+        value = self.call(source, scope, types, effect=effect)
         # A synthetic slot retains the call result, so projections never
         # duplicate the evaluation of either argument or callee.
         temp = len(self.bindings)
         self.bindings[-1-decl["id"]] = {"slot": temp, "name": None, "owner": fn["id"],
                                        "type": "pair", "node": decl["id"]}
         a, b = [self.bind(fn, n, 48, scope) for n in parts]
-        return [f"G.Let{{{temp}n, {value},",
-                f"G.Let{{{a}n, G.First{{G.Name{{{temp}n}}}},",
-                f"G.Let{{{b}n, G.Second{{G.Name{{{temp}n}}}},"]
+        prefix = [f"G.Let{{{temp}n, {value},"]
+        if effect:
+            cell = caller["slots"][0]
+            prefix.extend([f"G.Let{{{cell}n, G.Second{{G.Name{{{temp}n}}}},",
+                           f"G.Let{{{temp}n, G.First{{G.Name{{{temp}n}}}},"])
+        return prefix + [f"G.Let{{{a}n, G.First{{G.Name{{{temp}n}}}},",
+                         f"G.Let{{{b}n, G.Second{{G.Name{{{temp}n}}}},"]
 
     def returned(self, fn, ret, results, scope):
         self.record(ret)
@@ -554,8 +577,29 @@ class Projection:
         n = row(nodes, i)
         t = self.record(n)
         k, ty, sym = n["kind"], n["type_id"], n["symbol"]
-        require(n["coerced_type"] == -1 and n["captures"] == -1 and ty in TYPES,
+        require(n["coerced_type"] == -1 and n["captures"] == -1
+                and (ty in TYPES or (k in (20, 26) and ty in self.products)),
                 f"unsupported type or coercion at node {i}")
+        if k == 26 and ty in self.products:
+            label = row(nodes, n["left"])
+            self.record(label)
+            parts = list(chain(nodes, n["first"]))
+            require(label["kind"] == 38 and label["type_id"] == ty
+                    and [field["symbol"] for field in parts] == self.products[ty]["fields"],
+                    "expected cursor fields in declaration order")
+            values = []
+            for part, kind in zip(parts, [12, 5], strict=True):
+                # Positional initializers have a synthetic binding and
+                # no token of their own. Its symbol is the field node.
+                if part["token"] == -1:
+                    self.projection[part["id"]] = part
+                else:
+                    self.record(part)
+                require(part["kind"] == 48 and part["coerced_type"] == part["captures"] == -1
+                        and part["type_id"] == row(nodes, part["right"])["type_id"] == kind,
+                        "unsupported cursor initializer")
+                values.append(term(part["right"]))
+            return f"G.Pair{{{values[0]}, {values[1]}}}"
         if k == 21:
             slot, field = self.member(n, scope)
             return ("G.First{" if field == 0 else "G.Second{") + f"G.Name{{{slot}n}}}}"
@@ -675,7 +719,7 @@ def capture(ir, name, params=None, module=0):
     nodes = list(project.projection.values())
     evidence = {"function": name, "root": fn["root"], "symbols": project.bindings,
                 "uses_memory": project.memory, "functions": list(project.functions.values()),
-                "nodes": nodes, "tokens": [ir["tokens"][i] for i in sorted({n["token"] for n in nodes})]}
+                "nodes": nodes, "tokens": [ir["tokens"][i] for i in sorted({n["token"] for n in nodes if n["token"] >= 0})]}
     if project.intrinsics:
         evidence["intrinsics"] = project.intrinsics
     if project.constants:

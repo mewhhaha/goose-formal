@@ -95,6 +95,7 @@ type Slot is Data:
   Address{base: Nat, offset: Nat, data: List<&2, Nat>}
   Ref{location: Nat, address: Nat, data: List<&2, Nat>, position: Nat}
   Position{}
+  Dest{address: Nat, offset: Nat}
   Saved{}
   Mask{}
   Unknown{}
@@ -113,6 +114,7 @@ type Stack is Data:
 type State is Data:
   Plain{global: Slot}
   Borrowed{global: Slot, data: List<&2, Nat>, position: Nat}
+  Returning{base: State, output: Locals}
 
 def initial(arg: Slot) -> State:
   match arg:
@@ -121,8 +123,19 @@ def initial(arg: Slot) -> State:
     case _:
       Plain{Saved{}}
 
+# An indirect result starts with two uninitialized fields. A separate
+# address space encodes the ABI's disjointness and lifetime requirement.
+def prepare(ls: Locals, base: State) -> State:
+  match ls:
+    case SetAt{i, Dest{addr, 0n}, rest}:
+      Returning{base, BaseLocals{}}
+    case _:
+      base
+
 def read_sp(state: State) -> Slot:
   match state:
+    case Returning{base, out}:
+      read_sp(base)
     case Plain{sp}:
       sp
     case Borrowed{sp, data, pos}:
@@ -130,6 +143,8 @@ def read_sp(state: State) -> Slot:
 
 def write_sp(state: State, value: Slot) -> State:
   match state:
+    case Returning{base, out}:
+      Returning{write_sp(base, value), out}
     case Plain{sp}:
       Plain{value}
     case Borrowed{sp, data, pos}:
@@ -246,6 +261,10 @@ def add64(a: Nat, b: Nat, buffer: Slot, ls: Locals, stack: Stack, state: State) 
 
 def store64(stack: Stack, ls: Locals, state: State) -> Flow:
   match stack state:
+    case Push{v, Push{Dest{addr, 0n}, s}} Returning{base, out}:
+      Run{ls, s, Returning{base, SetAt{0n, v, out}}}
+    case Push{v, Push{Dest{addr, 8n}, s}} Returning{base, out}:
+      Run{ls, s, Returning{base, SetAt{8n, v, out}}}
     case Push{Long{next}, Push{Position{}, s}} Borrowed{sp, xs, old}:
       Run{ls, s, Borrowed{sp, xs, next}}
     case _ _:
@@ -367,6 +386,8 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
         Run{ls, Push{Region{ptr, at, n, data}, s}, state}, Trap{}}
     case Drop{} Push{x, s}:
       Run{ls, s, state}
+    case Add32{} Push{Small{8n}, Push{Dest{addr, 0n}, s}}:
+      Run{ls, Push{Dest{addr, 8n}, s}, state}
     case Add32{} Push{Small{8n}, Push{Ref{location, ptr, data, pos}, s}}:
       Run{ls, Push{Position{}, s}, state}
     case Load64{} s:
@@ -659,8 +680,19 @@ def exec(+code: Code, f: Flow, +m: Nat) -> Flow:
     case _ _:
       Trap{}
 
+def product(view: Slot, position: Slot) -> S.Value:
+  match view position:
+    case Packed{ptr, size, data} Long{i}:
+      S.Good{S.Pair{S.View{0n, size, data}, S.Word{i}}}
+    case Region{base, at, size, data} Long{i}:
+      S.Good{S.Pair{S.View{at, size, data}, S.Word{i}}}
+    case _ _:
+      S.Fault{}
+
 def result(stack: Stack) -> S.Value:
   match stack:
+    case Push{Long{i}, Push{view, EmptyStack{}}}:
+      product(view, Long{i})
     case Push{Long{x}, EmptyStack{}}:
       S.word(x)
     case Push{Half{x}, EmptyStack{}}:
@@ -696,9 +728,24 @@ def result(stack: Stack) -> S.Value:
     case _:
       S.Fault{}
 
+# A returned address must be the incoming destination itself. Unwritten
+# fields have Unknown values, which product rejects.
+def indirect(stack: Stack, +out: Locals) -> S.Value:
+  match stack:
+    case Push{Dest{addr, 0n}, EmptyStack{}}:
+      product(get(out, 0n), get(out, 8n))
+    case Push{Flag{b}, Push{Dest{addr, 0n}, EmptyStack{}}}:
+      S.apply(~S.pair, product(get(out, 0n), get(out, 8n)), S.bit(b))
+    case _:
+      S.Fault{}
+
 # Decode an ABI result only when the original global has been restored.
 def observe(f: Flow) -> S.Value:
   match f:
+    case Run{ls, stack, Returning{Plain{Saved{}}, out}}:
+      indirect(stack, out)
+    case Run{ls, stack, Returning{Borrowed{Saved{}, data, pos}, out}}:
+      S.apply(~S.pair, indirect(stack, out), S.cursor(data, pos))
     case Run{ls, stack, Plain{Saved{}}}:
       result(stack)
     case Run{ls, stack, Borrowed{Saved{}, data, pos}}:
@@ -710,4 +757,4 @@ def observe(f: Flow) -> S.Value:
 
 def run(code: Code, locals: Locals, m: Nat) -> S.Value:
   +ls = locals
-  observe(exec(code, Run{ls, EmptyStack{}, initial(get(ls, 0n))}, m))
+  observe(exec(code, Run{ls, EmptyStack{}, prepare(ls, initial(get(ls, 0n)))}, m))

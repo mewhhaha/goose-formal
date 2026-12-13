@@ -43,16 +43,21 @@ fn check_function(ir: IR, f: Node) {
 }
 
 // Recognize the layout, independent of the record and field names.
-fn cursor_type(ir: IR, ty: i64) -> bool {
+fn cursor_value(ir: IR, ty: i64) -> bool {
     if ty < 0 { return false; }
-    let ref_type = ir.types[ty];
-    if ref_type.kind != 7 || ref_type.flags != 0 || ref_type.element < 0 { return false; }
-    let product = ir.types[ref_type.element];
+    let product = ir.types[ty];
     if product.kind != 8 || product.first < 0 || product.flags != 0 { return false; }
     let a = ir.nodes[product.first];
     if a.kind != N_FIELD || a.ty != BYTES || a.next < 0 { return false; }
     let b = ir.nodes[a.next];
     return b.kind == N_FIELD && b.ty == I64 && b.next < 0;
+}
+
+fn cursor_type(ir: IR, ty: i64) -> bool {
+    if ty < 0 { return false; }
+    let ref_type = ir.types[ty];
+    if ref_type.kind != 7 || ref_type.flags != 0 || ref_type.element < 0 { return false; }
+    return cursor_value(ir, ref_type.element);
 }
 
 fn stateful(ir: IR, f: Node) -> bool {
@@ -129,7 +134,22 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
     let ir = c.ir;
     let n = ir.nodes[id];
     if n.coerced >= 0 { reject(ir, n, "implicit conversion"); }
-    if n.kind == N_MEMBER {
+    if n.kind == N_PRODUCT && cursor_value(ir, n.ty) && n.first >= 0 {
+        let data = ir.nodes[n.first];
+        if data.next < 0 { reject(ir, n, "missing cursor field"); }
+        let pos = ir.nodes[data.next];
+        let first = ir.types[n.ty].first;
+        if data.kind != N_BINDING || pos.kind != N_BINDING || pos.next >= 0 ||
+           data.symbol != first || pos.symbol != ir.nodes[first].next ||
+           data.ty != BYTES || pos.ty != I64 || data.right < 0 || pos.right < 0 ||
+           ir.nodes[data.right].ty != BYTES || ir.nodes[pos.right].ty != I64 {
+            reject(ir, n, "expected a cursor literal in declaration order");
+        }
+        work.memory = true;
+        out.append("S.apply(~S.pair, ");
+        expr(c, data.right, work, out); out.append(", ");
+        expr(c, pos.right, work, out); out.push(')');
+    } else if n.kind == N_MEMBER {
         let field = cursor_field(c, n);
         out.append(str(if field == 0 { "S.first(v" } else { "S.second(v" }, c.cell, ")"));
     } else if n.kind == N_NAME {
@@ -433,8 +453,9 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
             ((n.flags & F_MULTI) == 0 && n.ty != ir.nodes[n.right].ty) {
             reject(ir, n, "expected immutable let without conversion");
         }
+        let effect = (n.flags & F_MULTI) != 0 && effect_call(ir, n.right);
         out.append(str("  +v", bindings.len, " : S.Value = "));
-        expr(Context { ir, bindings, f, cell }, n.right, work, out);
+        expr(Context { ir, bindings, f, cell }, n.right, work, out, effect);
         out.push(10);
         if (n.flags & F_MULTI) != 0 {
             if n.first < 0 || ir.nodes[n.first].next < 0 || ir.nodes[n.right].kind != N_CALL {
@@ -445,6 +466,16 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
             if a.kind != N_BINDING || b.kind != N_BINDING || b.next >= 0 || a.symbol != n.symbol ||
                 b.symbol < 0 || (a.flags & F_VAR) != 0 || (b.flags & F_VAR) != 0 {
                 reject(ir, n, "expected two immutable bindings");
+            }
+            if effect {
+                // Capture the call once. All subsequent field accesses
+                // see the returned state, even in later call arguments.
+                let outcome = bindings.len;
+                bindings.push(Binding { -1, ir.nodes[n.right].ty });
+                cell = bindings.len;
+                out.append(str("  +v", cell, " : S.Value = S.second(v", outcome, ")\n"));
+                bindings.push(Binding { -1, ir.nodes[f.first].ty });
+                out.append(str("  +v", bindings.len, " : S.Value = S.first(v", outcome, ")\n"));
             }
             let pair = bindings.len;
             bindings.push(Binding { -1, ir.nodes[n.right].ty });
@@ -471,9 +502,9 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
             }
             out.append(str("  +v", bindings.len, " : S.Value = S.choose("));
             expr(before, branch.left, work, out);
-            out.append(", S.apply(~S.advance, v0, ");
+            out.append(str(", S.apply(~S.advance, v", cell, ", "));
             expr(before, change.right, work, out);
-            out.append("), v0)\n");
+            out.append(str("), v", cell, ")\n"));
             cell = bindings.len;
             bindings.push(Binding { -1, ir.nodes[f.first].ty });
             id = branch.next;

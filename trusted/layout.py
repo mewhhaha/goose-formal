@@ -132,15 +132,26 @@ def checked_signature(function, actual):
         return bytes(0x7f if t in (1, 2, 3, 4, 6, 7, 8, ref_id) else codes.get(t, 0x7e)
                      for t in types)
 
-    expect(actual == (abi(function["params"]), abi(function["results"])),
-           "Wasm signature differs from Goose ABI")
+    params = abi(function["params"])
+    results = function["results"]
+    if product := function.get("product"):
+        expect(results in ([product["id"]], [product["id"], 1]), "unexpected product result")
+        if len(results) == 1 and actual == (params, b"\x7e\x7e"):
+            return {**describe(function), "result_abi": "direct"}
+        expect(actual == (params + b"\x7f", b"\x7f" + abi(results[1:])),
+               "missing or invalid Wasm return pointer")
+        return {**describe(function), "result_abi": "indirect"}
+    expect(actual == (params, abi(results)), "Wasm signature differs from Goose ABI")
     return describe(function)
 
 
 def describe(function):
     reference = function.get("reference")
     ref_id = reference["id"] if reference else None
-    return {"name": function["function"], "results": [TYPES[i][0] for i in function["results"]],
+    product = function.get("product")
+    results = [product["name"] if product and i == product["id"] else TYPES[i][0]
+               for i in function["results"]]
+    return {"name": function["function"], "results": results,
             "parameters": [reference["name"] if i == ref_id else TYPES[i][0]
                            for i in function["params"]]}
 
@@ -158,7 +169,8 @@ def audit_layout(module, target, functions):
         names = {key: entry[key] for key in ("name", "parameters", "results")}
         candidates = [fn for fn in candidates if describe(fn) == names]
         expect(candidates, "function name or signature differs from captured declaration")
-        checked_signature(candidates[0], actual)
+        verified = checked_signature(candidates[0], actual)
+        expect(verified.get("result_abi") == entry.get("result_abi"), "wrong record result ABI")
     cursor = {"bytes": 16, "slice_offset": 0, "position_offset": 8}
     expect(target.get("record") == (cursor if functions[0].get("reference") else None),
            "saved record does not match the cursor ABI")

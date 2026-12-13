@@ -86,7 +86,8 @@ def audit_links(kernel, module, target):
     links = []
     used = set()
     for i, arity in target["calls"]:
-        if i not in callees or len(callees[i]["parameters"]) != arity:
+        if (i not in callees or len(callees[i]["parameters"]) +
+                int(callees[i].get("result_abi") == "indirect") != arity):
             raise ValueError("missing Wasm callee or wrong arity")
         links.append(f"(.Encode_3a_Link, ({nat(i)}, ({nat(arity)}, (Target_3a_callee{i}, ()))))")
         used.add(i)
@@ -112,7 +113,7 @@ def input_definition(kernel, name, types, result_type, term):
         raise ValueError(f"unexpected {name}.inputs argument binding in BendTT")
 
 
-def audit_inputs(kernel, signature, capture, function, has_wasm):
+def audit_inputs(kernel, signature, capture, function, target):
     """Rebuild the kernel input definitions from the declaration's ABI.
 
     The translation and execution theorems use named input functions.
@@ -133,7 +134,8 @@ def audit_inputs(kernel, signature, capture, function, has_wasm):
             raise ValueError("invalid cursor argument")
         params = [12, 5, *params[1:]]
     if (signature["parameters"] != params or signature["results"] != root["results"]
-            or signature.get("reference") != ref or signature["memory"] != memory):
+            or signature.get("reference") != ref or signature["memory"] != memory
+            or signature.get("product") != root.get("product")):
         raise ValueError("captured declaration differs from proof signature")
     env = constructor("Goose_3a_EmptyEnv")
     frame = constructor("Wasm_3a_BaseLocals")
@@ -172,8 +174,13 @@ def audit_inputs(kernel, signature, capture, function, has_wasm):
         env = constructor("Goose_3a_Bind", index, value, env)
         frame = constructor("Wasm_3a_SetAt", index, slot, frame)
     input_definition(kernel, "Capture", formals, "Goose_3a_Env", env)
-    if has_wasm:
+    if target is not None:
         machine.extend((f"x{i}", "Nat") for i in range(len(params), record + int(bool(ref))))
+        if target.get("result_abi") == "indirect":
+            dest = f"x{len(machine)}"
+            machine.append((dest, "Nat"))
+            slot = constructor("Wasm_3a_Dest", dest, nat(0))
+            frame = constructor("Wasm_3a_SetAt", nat(len(root["params"])), slot, frame)
         input_definition(kernel, "Target", machine, "Wasm_3a_Locals", frame)
 
 
@@ -249,7 +256,8 @@ def exact_checks(kernel, signature, wasm, contracts):
     runner = evaluate(count)
     if wasm is not None:
         actuals = [f"+x{i}" if memory and t == 12 else f"x{i}" for i, t in enumerate(params)]
-        pointers = params.count(12) + int(bool(signature.get("reference")))
+        pointers = (params.count(12) + int(bool(signature.get("reference")))
+                    + int(wasm.get("result_abi") == "indirect"))
         actuals += [f"x{count+i}" for i in range(pointers)]
         inputs = formals + ["Nat"] * (pointers + 1)
         slots = apply("Target_3a_inputs", actuals)
@@ -287,7 +295,7 @@ def audit(folder, target, signature, function, scope):
     contracts = None
     if signature:
         capture = json.loads((folder / "capture.json").read_text())
-        audit_inputs(kernel, signature, capture, function, target is not None)
+        audit_inputs(kernel, signature, capture, function, target)
         if scope is not None:
             contracts = read_contracts(folder / "contracts.json", capture)
             if contracts.scope != {k: v for k, v in scope.items() if k != "path"}:

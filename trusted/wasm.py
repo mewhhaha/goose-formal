@@ -37,6 +37,15 @@ def locate(ir, function, source, stats, module):
                and all(ir["types"][f["type_id"]]["size"] == 8 for f in fields),
                "unsupported Wasm32 cursor layout")
 
+    if product := function.get("product"):
+        record = ir["types"][product["id"]]
+        fields = [ir["nodes"][i] for i in product["fields"]]
+        expect(ir["pointer_bytes"] == 4 and record["size"] == 16
+               and [f["integer"] for f in fields] == [0, 8]
+               and [f["type_id"] for f in fields] == [12, 5]
+               and all(ir["types"][f["type_id"]]["size"] == 8 for f in fields),
+               "unsupported result record layout")
+
     if ir["nodes"][root]["flags"] & 4:
         expect(meta["exports"] == [name], "expected default export name")
     return body, {**meta, **checked_signature(function, signature)}
@@ -186,6 +195,11 @@ class Target:
         if capture.reference:
             names.append("record")
             params.append("record: Nat")
+        if self.metadata.get("result_abi") == "indirect":
+            index = len(parameters) - int(bool(capture.reference))
+            names.append("dest")
+            params.append("dest: Nat")
+            locals_ = f"W.SetAt{{{index}n, W.Dest{{dest, 0n}}, {locals_}}}"
         binder = "".join(f"  for {param.lstrip('+')}\n" for param in params)
         vals = ", ".join(names)
         wasm = f"W.run(code(), inputs({vals}), m)"
@@ -264,9 +278,9 @@ law compiled:
 
 
 def decode(ir, captured, source, stats, module):
-    expect(captured.results in ([1], [5], [7], [8], [9], [12, 1])
+    expect(captured.product or captured.results in ([1], [5], [7], [8], [9], [12, 1])
            or captured.results in ([i, 1] for i in range(2, 12)), "unsupported result signature")
-    if 12 in captured.results:
+    if 12 in captured.results or captured.product:
         expect(captured.parameters.count(12) == 1, "returned view needs exactly one input buffer")
     functions = captured.evidence["functions"]
     reached = {e["id"] for e in stats["function_names"]}
@@ -301,7 +315,8 @@ def decode(ir, captured, source, stats, module):
             reader.done()
             bodies[i] = Body(instructions, code, calls)
             active.remove(i)
-        return len(located[i][1]["parameters"])
+        meta = located[i][1]
+        return len(meta["parameters"]) + int(meta.get("result_abi") == "indirect")
 
     visit(main)
     meta = located[main][1]
