@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Generate and check Bend proofs for a selected Goose predicate."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+ROOT = Path(__file__).resolve().parent
+BUILD = ROOT / "build"
+EXTRACT = BUILD / "extract"
+LOCAL_COMPILER = ROOT.parent / "goose-to-wasm/build/bin/goosew"
+
+
+def run(*args, data=None, cwd=None):
+    result = subprocess.run(args, input=data, stdout=subprocess.PIPE, cwd=cwd)
+    if result.returncode:
+        sys.stderr.buffer.write(result.stdout)
+        raise ValueError(f"{Path(args[0]).name} failed (exit {result.returncode})")
+    return result.stdout
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def identify(executable, flag, expected):
+    path = shutil.which(executable)
+    if not path:
+        raise ValueError(f"cannot find {executable}, expected {expected}")
+    path = Path(path).resolve()
+    version = run(path, flag).decode().strip()
+    if version != expected:
+        raise ValueError(f"expected {expected}, found {version} at {path}")
+    return path, {"version": version, "sha256": digest(path.read_bytes())}
+
+
+def extract(source, function):
+    compiler = os.environ.get("GOOSEW", LOCAL_COMPILER if LOCAL_COMPILER.is_file() else "goosew")
+    goosew, tool = identify(compiler, "--version", "goose-to-wasm v2026.6-2 (Goose v2026.6)")
+    run("make", "-s", "build/extract", f"GOOSEW={goosew}", cwd=ROOT)
+    source_hash = digest(source.read_bytes())
+    flags = ["--check", "--dump-ir"]
+    ir = run(goosew, *flags, source)
+    model = run(EXTRACT, function, data=ir)
+    paths = [Path(p).resolve() for p in json.loads(ir)["sources"]]
+    inputs = {str(p): digest(p.read_bytes()) for p in paths}
+    if paths[0] != source or inputs[str(source)] != source_hash:
+        raise ValueError("input changed during extraction")
+    return model, {
+        "source": str(source), "function": function, "sources_sha256": inputs,
+        "goosew": tool, "flags": flags, "ir_sha256": digest(ir),
+        "extractor_sha256": digest(EXTRACT.read_bytes()),
+    }
+
+
+def audit(laws, kernel):
+    # Require the theorem statements themselves to mention the generated
+    # predicate. This checks linkage only. A human must review their strength.
+    names = re.findall(r"^law ([A-Za-z][A-Za-z0-9_]*):", laws, re.M)
+    if not names or len(names) != len(re.findall(r"^law\b", laws, re.M)):
+        raise ValueError("expected named 'law name:' declarations in LAWS.bend")
+    if not re.search(r"^Model_3a_run : ", kernel, re.M):
+        raise ValueError("generated Model.run missing from BendTT")
+    claims = {}
+    for name in names:
+        encoded = "LAWS_3a_" + name.replace("_", "__")
+        match = re.search(rf"^{encoded} : (.+) =$", kernel, re.M)
+        if not match or not re.search(r"\bModel_3a_run\b", match[1]):
+            raise ValueError(f"law {name} must refer directly to Model.run")
+        claims[name] = match[1]
+    return claims
+
+
+def verify(model, receipt, proofs):
+    bend, tool = identify("bend", "version", "bend 2.0.41")
+    # Use a fresh directory for every run. Failed checks never receive a
+    # receipt and cannot accidentally reuse a previous Model.bend.
+    folder = Path(tempfile.mkdtemp(prefix="proof-", dir=BUILD))
+    print(f"Proof directory {folder}", file=sys.stderr, flush=True)
+    (folder / "Model.bend").write_bytes(model)
+    shutil.copyfile(ROOT / "src/Semantics.bend", folder / "Semantics.bend")
+    for name in ("LAWS.bend", "PROOF.bend"):
+        shutil.copyfile(proofs / name, folder / name)
+    verdict = run(bend, "PROOF.bend", "--verdict", cwd=folder).decode().strip()
+    if verdict != "ALL PROOFS CHECK":
+        raise ValueError(f"no complete BendTT verdict\n{verdict}")
+    run(bend, "PROOF.bend", "-o", "Proof.bendtt", cwd=folder)
+    claims = audit((folder / "LAWS.bend").read_text(),
+                   (folder / "Proof.bendtt").read_text())
+    receipt.update({
+        "format": 1, "verdict": verdict, "bend": tool, "claims": claims,
+        "artifacts_sha256": {p.name: digest(p.read_bytes()) for p in sorted(folder.iterdir())},
+        "assumptions": [
+            "goosew correctly checks the source and exports its pre-optimization IR.",
+            "The extractor and Semantics.bend faithfully model the supported operations.",
+            "i64 inputs are their unsigned bit patterns. Byte slices are valid and represented by length.",
+            "Bend elaboration preserves the stated laws and the installed BendTT checker is correct.",
+        ],
+        "excluded": ["callers", "compiler correctness", "optimized code", "runtime behavior"],
+    })
+    path = folder / "receipt.json"
+    path.write_text(json.dumps(receipt, indent=2, ensure_ascii=False) + "\n")
+    print(f"{verdict}  {receipt['function']}  {', '.join(claims)}")
+    print(path)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    for name, help_text in [("model", "print the generated Bend model"),
+                            ("verify", "check the supplied laws and write a receipt")]:
+        cmd = sub.add_parser(name, help=help_text)
+        cmd.add_argument("source", type=Path)
+        cmd.add_argument("function")
+        if name == "verify":
+            cmd.add_argument("proofs", type=Path, help="directory with LAWS.bend and PROOF.bend")
+    args = parser.parse_args()
+    model, receipt = extract(args.source.resolve(), args.function)
+    if args.command == "model":
+        sys.stdout.buffer.write(model)
+    else:
+        verify(model, receipt, args.proofs)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError) as error:
+        sys.exit(f"gooxedo: {error}")

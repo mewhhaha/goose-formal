@@ -8,7 +8,7 @@ against the generated code and rechecks it with BendTT.
 ## Prove a standard library function
 
 Use [goosew v2026.6-2](https://github.com/mewhhaha/goose-to-wasm),
-[Bend 2.0.41](https://github.com/bendlang/bend), Make and Clang on Linux.
+[Bend 2.0.41](https://github.com/bendlang/bend), Python 3.10+, Make and Clang on Linux.
 With a sibling goose-to-wasm checkout built, run `make range`. For another
 installation, run `make range GOOSEW=/path/to/bin/goosew`. Set `BINARY` to
 the path of the library file if it is outside the adjacent stdlib directory.
@@ -18,7 +18,33 @@ The [law](examples/range/LAWS.bend) for
 says the guard accepts exactly when the mathematical sum of the unsigned
 offset and size fits in the slice. It also proves no evaluated subtraction
 underflows. Negative i64 arguments become unsigned values larger than any
-valid slice length. Inspect the generated `build/range/Model.bend`.
+valid slice length.
+
+## Verify a function
+
+```sh
+./gooxedo model examples/select/select.goose select
+./gooxedo verify examples/select/select.goose select examples/select
+```
+
+The first command prints the generated Bend definition. The second takes a
+directory containing [LAWS.bend](examples/select/LAWS.bend) and
+[PROOF.bend](examples/select/PROOF.bend). To add a proof, import
+`./Model.bend as Model` in your laws, declare each `law name:` using
+`Model.run` directly, and fill the laws in your proof file. Parameters
+follow the Goose declaration order. The CLI builds the extractor on demand.
+Set `GOOSEW` to override the sibling compiler or the one on your PATH.
+
+Each run of `verify` gets a new directory in `build/`. On success the last
+line names a JSON receipt. It records input hashes, compiler flags, tool
+versions, the BendTT statements and the assumptions. Beside it are the four
+Bend modules and a separate export of the kernel input, `Proof.bendtt`.
+Recheck the modules with `bend path/to/PROOF.bend --verdict`.
+
+Inspect both the law and the generated `Model.bend`. The CLI checks that the
+kernel statement mentions the generated predicate, but a tautology can
+satisfy that condition. Use trusted local proof files and a stable checkout.
+The receipt is an audit record, not a signed attestation.
 
 ## Scope
 
