@@ -21,8 +21,7 @@ wasm:
 	GOOSEW="$(GOOSEW)" ./gooxedo verify "$(BINARY)" range_ok examples/range --wasm -O2
 
 compiler:
-	GOOSEW="$(GOOSEW)" ./gooxedo verify "$(SELFHOST)/lexer.goose" lex_digit examples/lexer --wasm -O2
-	GOOSEW="$(GOOSEW)" ./gooxedo verify "$(SELFHOST)/codegen_c_split.goose" cc_split_word examples/word --wasm -O2
+	GOOSEW="$(GOOSEW)" ./gooxedo batch "$(SELFHOST)/main.goose" examples/compiler.json --wasm -O2
 
 transforms:
 	GOOSEW="$(GOOSEW)" ./gooxedo batch "$(SELFHOST)/main.goose" examples/transforms.json --wasm -O2

@@ -1,0 +1,16 @@
+[
+  {"function": "lex_digit", "module": "lexer.goose", "proofs": "lexer"},
+  {"function": "parse_assignment", "module": "parser.goose", "proofs": "assignment"},
+  {"function": "check_integer", "module": "checker.goose", "proofs": "checker/integer"},
+  {"function": "check_unsigned", "module": "checker.goose", "proofs": "checker/unsigned"},
+  {"function": "check_float", "module": "checker.goose", "proofs": "checker/float"},
+  {"function": "check_numeric", "module": "checker.goose", "proofs": "checker/numeric"},
+  {"function": "check_integer_bits", "module": "checker.goose", "proofs": "checker/width"},
+  {"function": "check_array_member_builtin", "module": "checker.goose", "proofs": "checker/array_member"},
+  {"function": "life_cautious", "module": "checker_lifetimes.goose", "proofs": "checker/cautious"},
+  {"function": "opt_flip_cmp", "module": "optimizer.goose", "proofs": "flip"},
+  {"function": "cg_invert_comparison", "module": "codegen.goose", "proofs": "invert"},
+  {"function": "cg_assignment_operator", "module": "codegen.goose", "proofs": "operator"},
+  {"function": "cc_word_byte", "module": "codegen_c.goose", "proofs": "word"},
+  {"function": "cc_split_word", "module": "codegen_c_split.goose", "proofs": "word"}
+]

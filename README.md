@@ -137,21 +137,35 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 ## Verify parts of the compiler
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
-path to its `selfhost` directory. Gooxedo checks two functions from the
-compiler sources, compiled as separate Wasm libraries at `-O2`.
+path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
+as one optimized Wasm library and proves [14 functions](examples/compiler.json)
+in that build. The proofs include calls that the optimizer inlines.
 
 - [The lexer](examples/lexer) recognizes exactly the decimal digits.
-- [The C source splitter](examples/word) recognizes exactly the ASCII
-  word bytes in `[A-Za-z0-9_]`.
+- The [parser](examples/assignment) and [code generator](examples/operator)
+  share a [specification of assignments](src/Compiler.bend). For example,
+  `+=` and `++` both use addition. Only the former is a binary assignment.
+- [The type checker](examples/checker) classifies signed, unsigned, floating
+  and numeric types, computes integer widths, and recognizes built-in array
+  member IDs. The primitive table includes the result on other IDs. For
+  instance, the width query returns 64 on non-integers.
+- [The lifetime checker](examples/checker/cautious) uses the false fallback
+  exactly for query IDs 2 and 6. This law covers the choice of fallback.
+  Whether that choice is safe in context remains open.
+- Both C backend [word tests](examples/word) recognize exactly the ASCII
+  bytes in `[A-Za-z0-9_]`.
 
 The [lexer proof](examples/lexer/PROOF.bend) uses induction on comparisons.
 The [word proof](examples/word/PROOF.bend) and the standard library
 [whitespace proof](examples/space) use a [Bend lemma](src/Finite.bend)
 that evaluates a finite prefix and requires a proof for every remaining
-natural number.
+natural number. The [signed interval proof](src/Intervals.bend) rules out
+every other bit pattern, including negatives. The [execution proof](examples/checker/numeric/BACKEND.bend)
+for `check_numeric` compares the short-circuit expression in the IR with
+the nested branches that remain after inlining.
 
-Run `make transforms` to compile the entire self-hosted compiler as a
-Wasm library and check two transformations in that context.
+The same batch checks two comparison transformations. Run `make transforms`
+for just these two proofs.
 
 - [Operand reversal](examples/flip/LAWS.bend) proves that `opt_flip_cmp`
   preserves the branch decision when the two arguments trade places.

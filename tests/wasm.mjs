@@ -53,23 +53,48 @@ for (const dependency of WebAssembly.Module.imports(module)) {
 }
 const instance = new WebAssembly.Instance(module, imports);
 const call = instance.exports[exported ? name : "x"];
+const ids = [-(1n << 63n), -1n, ...Array.from({length: 256}, (_, i) => BigInt(i)),
+  (1n << 53n) + 1n, (1n << 63n) - 1n];
+const classifiers = {
+  check_integer: i => 2n <= i && i <= 9n,
+  check_unsigned: i => 6n <= i && i <= 9n,
+  check_float: i => i === 10n || i === 11n,
+  check_numeric: i => 2n <= i && i <= 11n,
+  check_array_member_builtin: i => [2n, 16n, 17n].includes(i) || (23n <= i && i <= 40n),
+  life_cautious: i => i !== 2n && i !== 6n,
+  parse_assignment: i => [18n, 36n, 45n, 46n].includes(i) || (26n <= i && i <= 33n),
+};
 if (name === "select") {
   assert(exported);
   for (const c of [0, 1]) for (const a of [0, 1]) for (const b of [0, 1]) {
     assert.equal(call(c, a, b), c ? a : b);
   }
-} else if (["lex_digit", "cc_split_word", "is_space"].includes(name)) {
-  const oracle = {lex_digit: /[0-9]/, cc_split_word: /[A-Za-z0-9_]/, is_space: /[\t-\r ]/}[name];
+} else if (["lex_digit", "cc_split_word", "cc_word_byte", "is_space"].includes(name)) {
+  const oracle = {lex_digit: /[0-9]/, is_space: /[\t-\r ]/}[name] ?? /[A-Za-z0-9_]/;
   for (let c = 0; c < 256; c++) {
     assert.equal(call(c), Number(oracle.test(String.fromCharCode(c))), name + "(" + c + ")");
+  }
+} else if (Object.hasOwn(classifiers, name)) {
+  for (const id of ids) assert.equal(call(id), Number(classifiers[name](id)), name + "(" + id + ")");
+} else if (name === "check_integer_bits") {
+  for (const id of ids) {
+    const width = 2n <= id && id <= 9n ? 8n << ((id - 2n) % 4n) : 64n;
+    assert.equal(call(id), width, name + "(" + id + ")");
+  }
+} else if (name === "cg_assignment_operator") {
+  for (const id of ids) {
+    let operator = id;
+    if (26n <= id && id <= 30n) operator -= 5n;
+    if (31n <= id && id <= 33n) operator += 18n;
+    if (34n <= id && id <= 35n) operator -= 13n;
+    if (45n <= id && id <= 46n) operator -= 2n;
+    assert.equal(call(id), operator, name + "(" + id + ")");
   }
 } else if (name === "opt_flip_cmp" || name === "cg_invert_comparison") {
   const flip = name === "opt_flip_cmp";
   const pairs = flip ? [[39, 40], [41, 42]] : [[19, 20], [37, 38], [39, 42], [40, 41]];
   const mapping = new Map(pairs.flatMap(([a, b]) => [[BigInt(a), BigInt(b)], [BigInt(b), BigInt(a)]]));
-  const inputs = [-(1n << 63n), -1n, ...Array.from({length: 256}, (_, i) => BigInt(i)),
-    (1n << 53n) + 1n, (1n << 63n) - 1n];
-  for (const token of inputs) {
+  for (const token of ids) {
     assert.equal(call(token), mapping.get(token) ?? (flip ? token : 0n), name + "(" + token + ")");
   }
 } else if (name === "read_i8") {

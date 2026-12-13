@@ -69,18 +69,17 @@ def batch(source, plan):
         if (record.get("module"), record["params"]) != (module, request.get("params")):
             raise AssertionError("proof points at a different module or overload")
         hashes.add((record["ir_sha256"], record["artifacts_sha256"]["Module.wasm"]))
-        folders[request["proofs"]] = folder
+        folders[request["proofs"] if "params" in request else request["function"]] = folder
     if len(hashes) != 1 or len(set(folders.values())) != len(receipts):
         raise AssertionError("expected separate proofs of the same compilation")
     return folders
 
 
-def compiler_transforms():
-    folders = batch(SELFHOST / "main.goose", ROOT / "examples/transforms.json")
-    for example, name in (("flip", "opt_flip_cmp"), ("invert", "cg_invert_comparison")):
-        folder = folders[example]
+def compiler_examples():
+    folders = batch(SELFHOST / "main.goose", ROOT / "examples/compiler.json")
+    for name, folder in folders.items():
         run("node", ROOT / "tests/wasm.mjs", folder)
-        print(f"{name} passed 260 token inputs in the compiled selfhost library")
+    print(f"{len(folders)} compiler functions passed byte and signed i64 runtime checks")
 
 
 def view_answer(name, sample, n, at, size):
@@ -610,16 +609,12 @@ with tempfile.TemporaryDirectory() as directory:
     changed_pointer(work, borrow)
     changed_loop(work, field)
     signed_reader()
-    classifiers = [(LIBRARY.with_name("std.goose"), "is_space", "space")]
     if SELFHOST.is_dir():
-        classifiers += [(SELFHOST / "lexer.goose", "lex_digit", "lexer"),
-                        (SELFHOST / "codegen_c_split.goose", "cc_split_word", "word")]
-        compiler_transforms()
+        compiler_examples()
     else:
         print("No selfhost checkout, skipping compiler examples")
-    for source, name, example in classifiers:
-        verified = verify(source, name, ROOT / "examples" / example, "--wasm", "-O2")
-        run("node", ROOT / "tests/wasm.mjs", verified)
-        print(f"{name} passed all 256 byte inputs in the proven Wasm body")
+    space = verify(LIBRARY.with_name("std.goose"), "is_space", ROOT / "examples/space", "--wasm", "-O2")
+    run("node", ROOT / "tests/wasm.mjs", space)
+    print("is_space passed all 256 byte inputs in the proven Wasm body")
     rejection_checks(work)
     partial_contract(work)
