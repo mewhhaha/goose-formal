@@ -1,5 +1,7 @@
 [
   {"function": "lex_digit", "module": "lexer.goose", "proofs": "lexer"},
+  {"function": "source_absolute", "module": "sources.goose", "proofs": "paths/absolute"},
+  {"function": "source_path_spelling", "module": "sources.goose", "proofs": "paths/spelling"},
   {"function": "parse_assignment", "module": "parser.goose", "proofs": "assignment"},
   {"function": "check_integer", "module": "checker.goose", "proofs": "checker/integer"},
   {"function": "check_unsigned", "module": "checker.goose", "proofs": "checker/unsigned"},

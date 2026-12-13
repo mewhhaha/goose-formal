@@ -3,6 +3,16 @@ import ./Semantics.bend as S
 import ./Signed.bend as Z
 import ./Bits.bend as B
 
+# Two base-128 digits, least significant first. Two groups suffice
+# for direct calls to the compiler and for its two-byte immediates.
+type Immediate is Data:
+  Groups{low: Nat, high: Nat}
+
+def number(i: Immediate) -> Nat:
+  match i:
+    case Groups{low, high}:
+      Nat.add(low, Nat.mul(high, 128n))
+
 # A small, structured fragment of the direct Wasm32 backend.
 type Instr is Data:
   Get{index: Nat}
@@ -17,7 +27,7 @@ type Instr is Data:
   Load32{offset: Nat}
   Store32{offset: Nat}
   StoreByte{}
-  DeadCall{index: Nat}
+  DeadCall{index: Immediate}
   Pages{}
   Grow{}
   Copy{}
@@ -30,6 +40,7 @@ type Instr is Data:
   False32{}
   True32{}
   Small32{value: Nat}
+  Large32{value: Immediate}
   Mask32{}
   Mask16{}
   Shl32{}
@@ -52,7 +63,7 @@ type Instr is Data:
   Add64{}
   Drop{}
   Extend8{}
-  Abort{index: Nat}
+  Abort{index: Immediate}
   And32{}
   Eqz32{}
   Shr64{}
@@ -81,7 +92,7 @@ type Code is Data:
   Loop{body: Code, next: Code}
   If32{yes: Code, no: Code, next: Code}
   IfVoid{yes: Code, next: Code}
-  Call{index: Nat, arity: Nat, body: Code, next: Code}
+  Call{index: Immediate, arity: Nat, body: Code, next: Code}
 
 # Tagged subsets of the machine integers. Flag holds a canonical i32
 # boolean. Packed holds a direct Wasm32 slice, pointer low, length high.
@@ -89,6 +100,7 @@ type Code is Data:
 type Slot is Data:
   Flag{bit: Bool}
   Small{byte: Nat}
+  Large{value: Nat}
   Signed8{bits: Nat}
   Signed16{bits: Nat}
   Half{bits: Nat}
@@ -361,13 +373,6 @@ def store64(stack: Stack, ls: Locals, state: State) -> Flow:
 # Ordinary u8[>..] header. At entry the arena cursor is at the end of
 # this buffer. A zero length tag selects the inline length at offset 4.
 # The forwarding list (global 11) is empty for this exclusive profile.
-def aliases(state: State) -> Slot:
-  match state:
-    case Writing{sp, prefix, suffix, length, cursor, spare}:
-      Flag{False{}}
-    case _:
-      Unknown{}
-
 def load32(offset: Nat, address: Slot, state: State) -> Slot:
   match offset address state:
     case 20n Output{h, xs, n} Writing{sp, prefix, suffix, length, cursor, spare}:
@@ -428,8 +433,9 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{read_sp(state), s}, state}
     case WriteSP{} Push{x, s}:
       Run{ls, s, write_sp(state, x)}
+    # The receipt requires global 11 to be zero for this profile.
     case ReadAliases{} s:
-      push(aliases(state), ls, s, state)
+      Run{ls, Push{Flag{False{}}, s}, state}
     case Load32{offset} Push{address, s}:
       push(load32(offset, address, state), ls, s, state)
     case Store32{offset} s:
@@ -487,6 +493,8 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{Flag{False{}}, s}, state}
     case True32{} s:
       Run{ls, Push{Flag{True{}}, s}, state}
+    case Large32{n} s:
+      Run{ls, Push{Large{number(n)}, s}, state}
     case Small32{n} s:
       Run{ls, Push{Small{n}, s}, state}
     case Mask32{} s:
@@ -541,6 +549,8 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{Full32{B.join(16n, lo, hi)}, s}, state}
     case Or32{} Push{Half{lo}, Push{Raised{16n, hi}, s}}:
       Run{ls, Push{Full32{B.join(16n, lo, hi)}, s}, state}
+    case Extend32{} Push{Small{x}, s}:
+      Run{ls, Push{Long{x}, s}, state}
     case Extend32{} Push{Full32{x}, s}:
       Run{ls, Push{Extended{x}, s}, state}
     case Shl64{} Push{Long{32n}, Push{Extended{x}, s}}:
@@ -600,6 +610,10 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       add64(pos, by, get(ls, 0n), ls, s, state)
     case Add64{} Push{Long{by}, Push{Index{i, limit}, s}}:
       increment(by, i, limit, ls, s, state)
+    case Add32{} Push{Flag{True{}}, Push{Pointer{ptr, data}, s}}:
+      Run{ls, Push{Address{ptr, 1n, data}, s}, state}
+    case Add32{} Push{Small{n}, Push{Pointer{ptr, data}, s}}:
+      Run{ls, Push{Address{ptr, n, data}, s}, state}
     case Add32{} Push{Offset{i}, Push{Pointer{ptr, data}, s}}:
       Run{ls, Push{Address{ptr, i, data}, s}, state}
     case Add32{} Push{Offset{i}, Push{Address{ptr, at, data}, s}}:
@@ -607,6 +621,8 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
     case Add32{} Push{Offset{amount}, Push{Frontier{+n, +spare}, s}}:
       ok = Bool.and(Nat.is_eq(amount, 1n), Nat.is_lt(n, spare))
       Fork{ok, Run{ls, Push{Frontier{1n+n, spare}, s}, state}, Trap{}}
+    case Load8{} Push{Pointer{ptr, +data}, s}:
+      Fork{Nat.is_lt(0n, S.count(data)), Run{ls, Push{Small{byte(data, 0n)}, s}, state}, Trap{}}
     case Load8{} Push{Address{ptr, +i, +data}, s}:
       Fork{Nat.is_lt(i, S.count(data)), Run{ls, Push{Small{byte(data, i)}, s}, state}, Trap{}}
     # A returned narrow integer may already be sign-extended.
@@ -873,11 +889,15 @@ def once(f: Flow) -> Flow:
       other
 
 def loop_result(body: Code, ls: Locals, state: State, first: Flow) -> Flow:
-  match state:
-    case Writing{sp, prefix, suffix, length, cursor, spare}:
+  match body:
+    case Step{Get{c}, Step{Get{bound}, tail}}:
+      repeat(Step{Get{c}, Step{Get{bound}, tail}}, ls, state)
+    case Step{ReadAliases{}, tail}:
       once(first)
-    case other:
-      repeat(body, ls, other)
+    case Step{Get{c}, Step{Eqz32{}, tail}}:
+      once(first)
+    case _:
+      Trap{}
 
 def exec(+code: Code, f: Flow, +m: Nat) -> Flow:
   match code f:

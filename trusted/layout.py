@@ -157,6 +157,8 @@ def describe(function):
 
 
 def helper_signature(actual):
+    if actual == (b"\x7f\x7f", b"\x7f"):
+        return {"name": "$resolve", "runtime": True, "parameters": ["i32", "i32"], "results": ["i32"]}
     expect(actual == (b"\x7f\x7f", b""), "unexpected forwarding helper signature")
     return {"name": "$forward", "runtime": True, "parameters": ["i32", "i32"], "results": []}
 
@@ -169,8 +171,10 @@ def audit_layout(module, target, functions):
         for key, value in fields.items():
             expect(entry[key] == value, f"saved function boundary or ABI mismatch at {key}")
         if position and entry.get("runtime"):
-            expect(functions[0].get("writer") and all(entry[key] == value for key, value in
-                   helper_signature(actual).items()), "invalid runtime helper binding")
+            expect(functions[0].get("writer") or target.get("empty_channels"),
+                   "missing runtime forwarding assumption")
+            expect(all(entry[key] == value for key, value in helper_signature(actual).items()),
+                   "invalid runtime helper binding")
             continue
         # An overloaded call may share a name with the root or other
         # callees. Match the parameter types before comparing ABI slots.

@@ -60,6 +60,22 @@ any saved operands. Void blocks and guards also preserve operands below
 their inputs. A call to an error handler followed by `unreachable` is modeled
 as a fault. A successful result therefore excludes that path.
 
+The compiler's [path predicates](../examples/paths) use fixed byte
+offsets. Each access still has to land inside its own slice. The
+compiler build also emits a call to a runtime address resolver before
+each load. The receipt includes that helper's actual bytes and assumes
+no active forwarding channels (global 11 is zero). The interpreter
+follows the two loop exits in the helper. Any taken back edge there
+faults. The proof therefore checks that the helper returns the address
+that the load needs.
+
+Direct calls support indices below 16384. Both seven-bit groups of
+each index appear in the linkage theorem. The [auditor](../trusted/kernel.py)
+reconstructs those groups from the function index independently. The
+[encoder](../src/Encode.bend) emits a continuation bit only with a
+nonzero high group. This avoids repeated division of large unary
+indices when checking a call-heavy body.
+
 The same target checks `read_i8`. At `-O0` the module calls `read_u8`,
 which in turn calls `range_ok`. At `-O2` the first call is inlined.
 The source capture is independent of this decision. The Wasm proof

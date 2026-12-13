@@ -1,9 +1,14 @@
 import Base
 import ./Wasm.bend as W
 
-# Unsigned LEB128 for direct call indices through 255.
-def target(+index: Nat, +tail: List<&2, Nat>) -> List<&2, Nat>:
-  index <> Bool.pick(List<&2, Nat>, Nat.is_lt(index, 128n), tail, 1n <> tail)
+# Encode a function index from its low and high seven-bit groups.
+# The same digits are checked against the callee in the linkage law.
+def target(index: W.Immediate, tail: List<&2, Nat>) -> List<&2, Nat>:
+  match index:
+    case W.Groups{low, 0n}:
+      low <> tail
+    case W.Groups{low, 1n+h}:
+      (128n+low) <> (1n+h) <> tail
 
 # Canonical Wasm encoding for the supported instruction subset. Local
 # and label indices are single-byte LEBs (<128) in the accepted profile.
@@ -58,6 +63,8 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       65n <> 0n <> tail
     case W.True32{}:
       65n <> 1n <> tail
+    case W.Large32{n}:
+      65n <> target(n, tail)
     case W.Small32{+n}:
       # Positive signed LEB128 needs a zero sign byte for 64..127.
       65n <> Bool.pick(List<&2, Nat>, Nat.is_lt(n, 64n), n <> tail,
@@ -172,7 +179,7 @@ def bytes(code: W.Code) -> List<&2, Nat>:
 # In addition to encoding each body, bind every direct call's index
 # and arity to the exact code executed in that call's fresh frame.
 type Binding is Data:
-  Link{index: Nat, arity: Nat, body: W.Code}
+  Link{index: W.Immediate, arity: Nat, body: W.Code}
 
 def links(code: W.Code, after: List<&2, Binding>) -> List<&2, Binding>:
   match code:

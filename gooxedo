@@ -26,7 +26,7 @@ EXTRACT = BUILD / "extract"
 LOCAL_COMPILER = ROOT.parent / "goose-to-wasm/build/bin/goosew"
 SEMANTICS = ("Semantics.bend", "Goose.bend", "Refine.bend")
 PROOF_LIBRARY = ("Finite.bend", "Signed.bend", "Comparison.bend", "Bits.bend")
-EXAMPLE_LIBRARIES = ("Agreement.bend", "Intervals.bend", "Compiler.bend", "Endian.bend", "Field.bend", "Write.bend")
+EXAMPLE_LIBRARIES = ("Agreement.bend", "Intervals.bend", "Compiler.bend", "Endian.bend", "Field.bend", "Write.bend", "Paths.bend")
 USER_PROOFS = ("LAWS.bend", "PROOF.bend")
 ARTIFACTS = (*SEMANTICS, *USER_PROOFS, "Model.bend", "Capture.bend",
              "Verify.bend", "capture.json", "Proof.bendtt")
@@ -306,6 +306,9 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None):
         if receipt["wasm"].get("result_abi") == "indirect":
             receipt["assumptions"].append(
                 "The extra output address denotes a writable 16-byte cursor disjoint from all inputs.")
+        if receipt["wasm"].get("empty_channels"):
+            receipt["assumptions"].append(
+                "The runtime address resolver has no active forwarding channels (global 11 is zero).")
         if receipt["wasm"].get("scratch_bytes"):
             receipt["assumptions"].append(
                 "Global 0 starts a disjoint 48-byte writable scratch area ending at or below global 10 "

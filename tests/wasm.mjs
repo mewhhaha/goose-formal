@@ -85,7 +85,7 @@ const original = readFileSync(join(dir, "Module.wasm"));
 const exported = wasm.exports.includes(name);
 const body = exported ? original : expose(original, wasm.function_index);
 const globals = wasm.scratch_bytes ? expose(body, 0, 3, "s") : body;
-const module = new WebAssembly.Module(wasm.spare_bytes ? expose(globals, 11, 3, "a") : globals);
+const module = new WebAssembly.Module(wasm.spare_bytes || wasm.empty_channels ? expose(globals, 11, 3, "a") : globals);
 const imports = {};
 for (const dependency of WebAssembly.Module.imports(module)) {
   (imports[dependency.module] ??= {})[dependency.name] = () => {
@@ -115,6 +115,34 @@ if (name === "select") {
   for (let c = 0; c < 256; c++) {
     assert.equal(call(c), Number(oracle.test(String.fromCharCode(c))), name + "(" + c + ")");
   }
+} else if (name === "source_absolute" || name === "source_path_spelling") {
+  assert.equal(instance.exports.a.value, 0);
+  const memory = instance.exports.memory.buffer;
+  const actual = Buffer.from(memory);
+  const expected = Buffer.from(actual);
+  // Check spelling, with no platform-specific path normalization. Use
+  // Latin-1 to give each byte exactly one code unit including NUL.
+  const test = bytes => {
+    const text = Buffer.from(bytes).toString("latin1");
+    const rooted = /^[/\\]|^.:./s.test(text);
+    const relative = /^\.{1,2}(?:[/\\]|$)/.test(text);
+    const matches = rooted || (name === "source_path_spelling" && relative);
+    for (const base of [131, memory.byteLength - bytes.length]) {
+      actual.set(bytes, base);
+      expected.set(bytes, base);
+      const slice = (BigInt(bytes.length) << 32n) | BigInt(base);
+      assert.equal(call(slice), Number(matches), name + "(" + bytes + ")");
+    }
+  };
+  test([]);
+  for (let i = 0; i < 256; i++) {
+    for (const bytes of [[i], [46, i], [46, 46, i], [i, 58], [i, 58, 0], [46, i, 97, 98]]) {
+      test(bytes);
+    }
+  }
+  assert.equal(instance.exports.memory.buffer, memory);
+  assert.equal(instance.exports.a.value, 0);
+  assert.deepEqual(actual, expected);
 } else if (Object.hasOwn(classifiers, name)) {
   for (const id of ids) assert.equal(call(id), Number(classifiers[name](id)), name + "(" + id + ")");
 } else if (name === "check_integer_bits") {

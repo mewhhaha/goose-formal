@@ -76,11 +76,44 @@ def batch(source, plan):
     return folders
 
 
-def compiler_examples():
+def changed_resolver(work, folder):
+    case = work / "wrong_address"
+    shutil.copytree(folder, case)
+    record = json.loads((case / "receipt.json").read_text())["wasm"]
+    resolver, = [c for c in record["callees"] if c.get("name") == "$resolve"]
+    if not record["empty_channels"]:
+        raise AssertionError("missing resolver assumption")
+    i = resolver["function_index"]
+    path = case / "Target.bend"
+    original = path.read_text()
+    # Change the resolver to return the width of the access. The
+    # encoding still matches the changed code. The byte proof must fail.
+    # Separately re-encode a different high digit on the first direct
+    # call while keeping the old callee, arity and its body.
+    for before, after, encoded, changed, reason in [
+        ("W.Get{0n},\n    W.End{}", "W.Get{1n},\n    W.End{}",
+         "32n, 0n, 11n]", "32n, 1n, 11n]", "execution"),
+        (f"W.Call{{W.Groups{{{i % 128}n, {i // 128}n}}",
+         f"W.Call{{W.Groups{{{i % 128}n, {i // 128 - 1}n}}",
+         f"16n, {128 + i % 128}n, {i // 128}n",
+         f"16n, {128 + i % 128}n, {i // 128 - 1}n", "linkage"),
+    ]:
+        if before not in original or encoded not in original or i < 256:
+            raise AssertionError("unexpected address resolver fixture")
+        path.write_text(original.replace(before, after, 1).replace(encoded, changed, 1))
+        fail = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case,
+                              capture_output=True, text=True)
+        if not fail.returncode or reason not in fail.stdout + fail.stderr:
+            raise AssertionError(f"unexpected resolver verdict: {fail}")
+    print("Wrong resolver results and high call-index digits were rejected")
+
+
+def compiler_examples(work):
     folders = batch(SELFHOST / "main.goose", ROOT / "examples/compiler.json")
     for name, folder in folders.items():
         run("node", ROOT / "tests/wasm.mjs", folder)
-    print(f"{len(folders)} compiler functions passed byte and signed i64 runtime checks")
+    changed_resolver(work, folders["source_absolute"])
+    print(f"{len(folders)} compiler functions passed runtime checks against independent oracles")
 
 
 def view_answer(name, sample, n, at, size):
@@ -626,8 +659,9 @@ def changed_call(work, folder):
     path = case / "Target.bend"
     text = path.read_text()
     index = callee["function_index"]
-    call = f"W.Call{{{index}n, 3n, callee{index}()"
-    path.write_text(text.replace(call, f"W.Call{{{index}n, 3n, W.End{{}}", 1))
+    digits = f"W.Groups{{{index % 128}n, {index // 128}n}}"
+    call = f"W.Call{{{digits}, 3n, callee{index}()"
+    path.write_text(text.replace(call, f"W.Call{{{digits}, 3n, W.End{{}}", 1))
     result = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case,
                             capture_output=True, text=True)
     if not result.returncode or "linkage" not in result.stdout + result.stderr:
@@ -898,7 +932,7 @@ with tempfile.TemporaryDirectory() as directory:
     writers(work)
     changed_writes(work)
     if SELFHOST.is_dir():
-        compiler_examples()
+        compiler_examples(work)
     else:
         print("No selfhost checkout, skipping compiler examples")
     space = verify(LIBRARY.with_name("std.goose"), "is_space", ROOT / "examples/space", "--wasm", "-O2")

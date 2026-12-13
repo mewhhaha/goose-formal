@@ -89,7 +89,15 @@ def audit_links(kernel, module, target):
         if (i not in callees or len(callees[i]["parameters"]) +
                 int(callees[i].get("result_abi") == "indirect") != arity):
             raise ValueError("missing Wasm callee or wrong arity")
-        links.append(f"(.Encode_3a_Link, ({nat(i)}, ({nat(arity)}, (Target_3a_callee{i}, ()))))")
+        # Older archives bound a single natural below 256. New ones
+        # bind both digits directly, independently of the decoder.
+        if target.get("index_encoding") == "uleb2":
+            if type(i) is not int or not 0 <= i < 16384:
+                raise ValueError("outside supported two-group function index range")
+            index = constructor("Wasm_3a_Groups", nat(i & 127), nat(i >> 7))
+        else:
+            index = nat(i)
+        links.append(constructor("Encode_3a_Link", index, nat(arity), f"Target_3a_callee{i}"))
         used.add(i)
     line = ("Target_3a_linkage : {(Encode_3a_calls Target_3a_code) == "
             + vector(links) + " : (List -.Q2 -Encode_3a_Binding)} =")

@@ -235,10 +235,17 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [14 functions](examples/compiler.json)
+as one optimized Wasm library and proves [16 functions](examples/compiler.json)
 in that build. The proofs include calls that the optimizer inlines.
 
 - [The lexer](examples/lexer) recognizes exactly the decimal digits.
+- The [path predicates](examples/paths) recognize rooted paths and explicit
+  current and parent directory paths. With a representable length, a leading
+  slash or backslash suffices. A colon in byte two needs a third byte. That
+  includes `C:x` and excludes `C:`. The spelling check also accepts `.` and
+  `..` alone or followed by either separator. The proofs cover empty input,
+  all byte values and the guard on every load. These are syntax checks.
+  They make no claim about filesystem normalization or resolution.
 - The [parser](examples/assignment) and [code generator](examples/operator)
   share a [specification of assignments](src/Compiler.bend). For example,
   `+=` and `++` both use addition. Only the former is a binary assignment.

@@ -69,6 +69,11 @@ PLAIN = {
 INDEXED = {0x20: "Get", 0x21: "Set", 0x22: "Tee", 0x0c: "Br", 0x0d: "BrIf"}
 
 
+def groups(index):
+    expect(0 <= index < 16384, "unsupported two-group immediate")
+    return f"W.Groups{{{index % 128}n, {index // 128}n}}"
+
+
 def instruction(r, op):
     if op in PLAIN:
         return PLAIN[op] + "{}"
@@ -97,12 +102,13 @@ def instruction(r, op):
             return f"Small32{{{n & 127}n}}"
         if n == 127:
             return "MinusOne{}"
-        if 128 <= n < 255 and r.byte() == 1:
-            return f"Small32{{{n}n}}"
-        expect(n == 255, "unsupported i32.const")
+        expect(n >= 128, "unsupported i32.const")
         second = r.byte()
         if second == 1:
-            return "Mask32{}"
+            return "Mask32{}" if n == 255 else f"Small32{{{n}n}}"
+        if 2 <= second < 64:
+            return f"Large32{{{groups((n & 127) + (second << 7))}}}"
+        expect(n == 255, "unsupported i32.const")
         expect(second == 255 and r.byte() == 3, "unsupported i32 mask")
         return "Mask16{}"
     if op == 0x42:
@@ -113,7 +119,7 @@ def instruction(r, op):
         return "Count64{}" if n == 32 else f"Const64{{{n}n}}"
     if op in (0x28, 0x36):
         align, offset = r.u32(), r.u32()
-        expect(align == 2 and offset in (0, 4, 8, 16, 20), "unsupported i32 field access")
+        expect(align == 2 and offset in (0, 4, 8, 12, 16, 20), "unsupported i32 field access")
         tag = "Load32" if op == 0x28 else "Store32"
         return f"{tag}{{{offset}n}}"
     if op == 0x3a:
@@ -152,20 +158,20 @@ def sequence(r, call, stop=0x0b, local_depth=None):
                 ops.append("W.If32{" + yes + ", " + no)
         elif op == 0x10:
             index = r.u32()
-            expect(index <= 255, "unsupported function index")
+            expect(index < 16384, "unsupported function index")
             if r.data[r.i:r.i+1] == b"\0":
                 # Emitted failure handler followed by unreachable. Its
                 # execution is a fault, so success requires skipping it.
                 r.byte()
-                ops.append(f"W.Step{{W.Abort{{{index}n}}")
+                ops.append(f"W.Step{{W.Abort{{{groups(index)}}}")
             else:
                 arity = call(index)
                 if arity is None:
                     # Unspecialized helpers are unconditionally a fault.
                     # A successful execution must bypass this call site.
-                    ops.append(f"W.Step{{W.DeadCall{{{index}n}}")
+                    ops.append(f"W.Step{{W.DeadCall{{{groups(index)}}}")
                 else:
-                    ops.append(f"W.Call{{{index}n, {arity}n, callee{index}()")
+                    ops.append(f"W.Call{{{groups(index)}, {arity}n, callee{index}()")
         else:
             if local_depth is not None and op in (0x0c, 0x0d):
                 expect(r.i < len(r.data) and r.data[r.i] < local_depth, "branch exits value conditional")
@@ -262,7 +268,7 @@ class Target:
                               for pattern in product(("True{}", "False{}"), repeat=len(booleans)))
         main = self.metadata["function_index"]
         definitions = "\n\n".join(b.declaration(None if i == main else i) for i, b in self.bodies.items())
-        links = ", ".join(f"E.Link{{{i}n, {arity}n, callee{i}()}}" for i, arity in self.metadata["calls"])
+        links = ", ".join(f"E.Link{{{groups(i)}, {arity}n, callee{i}()}}" for i, arity in self.metadata["calls"])
         result = "Maybe<&2, Bool>" if capture.predicate else "S.Value"
         payload = "Bool" if capture.predicate else "S.Atom"
         success = "Some{answer}" if capture.predicate else "S.Good{answer}"
@@ -342,13 +348,14 @@ def decode(ir, captured, source, stats, module):
             calls = []
 
             def call(j):
-                if captured.writer and j not in located:
-                    # The normal append path calls a runtime forwarding
-                    # loop with (header, field offset). Bind its actual
-                    # code and signature even though it has no Goose AST.
+                if captured.memory and j not in located:
+                    # The runtime can forward a store or resolve a
+                    # pointer before a load. Bind the actual code and
+                    # signature even though there is no Goose AST.
                     runtime, sig, fields = module.body(j)
                     head = runtime.data[runtime.i:runtime.i+6]
                     if head != b"\x02\x40\x03\x40\x23\x0b":
+                        expect(captured.writer, f"unresolved call to function {j}")
                         return None
                     located[j] = runtime, {**fields, **helper_signature(sig)}
                 arity = visit(j)
@@ -373,10 +380,16 @@ def decode(ir, captured, source, stats, module):
         spare = sum(bodies[i].code.count("W.StoreByte{}") for i in bodies_used)
         expect(spare <= 255, "writer exceeds supported reservation")
         meta["spare_bytes"] = spare
+    for i, body in bodies.items():
+        if "W.ReadAliases{}" in body.code and not captured.writer:
+            expect(located[i][1].get("runtime"), "forwarding list read outside runtime helper")
+            meta["empty_channels"] = True
     if any("W.ReadFrame{}" in b.code for b in bodies.values()):
         meta["scratch_bytes"] = 48
     if captured.reference:
         meta["record"] = {"bytes": 16, "slice_offset": 0, "position_offset": 8}
     meta["callees"] = [located[i][1] for i in bodies if i != main]
     meta["calls"] = bodies[main].calls
+    if meta["calls"]:
+        meta["index_encoding"] = "uleb2"
     return Target(meta, bodies)
