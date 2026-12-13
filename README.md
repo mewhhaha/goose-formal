@@ -47,6 +47,24 @@ Bend modules, a projection of the compiler tables in `capture.json` and
 an export of the kernel input in `Proof.bendtt`. Recheck the combined
 proof with `bend path/to/Verify.bend --verdict`.
 
+## Replay a receipt
+
+The verifier runs the standalone BendTT kernel on the saved `Proof.bendtt`
+before issuing a receipt. A standard Bend installation builds the kernel
+using Lean 4.34.0 on first use. Set `BENDTT` if you have a separate build.
+
+```sh
+./gooxedo replay path/to/receipt.json
+./gooxedo replay path/to/receipt.json --kernel-only
+```
+
+Full replay checks the artifact hashes and saved proof, checks the original
+sources and law files, then repeats the build in a fresh directory. It
+requires the original paths, compiler versions and binary digests.
+Kernel-only replay works on a copy of the proof directory with just
+Python, Gooxedo and BendTT. It checks the artifact hashes, theorem
+statements and proof terms. It makes no source or build claim.
+
 Inspect both the law and the generated `Model.bend`. The CLI checks that the
 kernel statement mentions the generated predicate, but a tautology can
 satisfy that condition. Use trusted local proof files and a stable checkout.

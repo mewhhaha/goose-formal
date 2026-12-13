@@ -157,11 +157,43 @@ def run(+condition: Bool, +yes: Bool, +no: Bool) -> Maybe<&2, Bool>:
     print("A mistranslated model satisfying its user law failed the IR proof")
 
 
+def replay_checks(work, verified, source):
+    receipt = verified / "receipt.json"
+    run(CLI, "replay", receipt)
+    source.write_text(source.read_text().replace("{ yes }", "{ no }"))
+    stale = subprocess.run([CLI, "replay", receipt], capture_output=True, text=True)
+    if not stale.returncode or f"{source} mismatch" not in stale.stderr:
+        raise AssertionError(f"source change not detected: {stale}")
+    run(CLI, "replay", receipt, "--kernel-only")
+
+    # Changing the answer in a theorem and updating its file digest should
+    # still fail in the standalone kernel, even without the source checkout.
+    case = work / "changed"
+    shutil.copytree(verified, case)
+    path = case / "Proof.bendtt"
+    text = path.read_text()
+    before = next(line for line in text.splitlines() if line.startswith("LAWS_3a_select__true :"))
+    after = before.replace("(.Some, (x0, ()))", "(.Some, (x1, ()))")
+    if before == after:
+        raise AssertionError("BendTT encoding changed")
+    path.write_text(text.replace(before, after))
+    data = json.loads(receipt.read_text())
+    data["artifacts_sha256"][path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    (case / receipt.name).write_text(json.dumps(data))
+    changed = subprocess.run([CLI, "replay", case / receipt.name, "--kernel-only"],
+                             capture_output=True, text=True)
+    if not changed.returncode or "BendTT rejected" not in changed.stderr:
+        raise AssertionError(f"changed theorem not rejected by the kernel: {changed}")
+    print("Full and standalone replay passed, stale source and changed theorem rejected")
+
+
 with tempfile.TemporaryDirectory() as directory:
     work = Path(directory)
-    select = ROOT / "examples/select"
+    select = work / "select"
+    shutil.copytree(ROOT / "examples/select", select)
     selection = verify(select / "select.goose", "select", select)
     mistranslation(work, selection)
+    replay_checks(work, selection, select / "select.goose")
     folder = verify(LIBRARY, "range_ok", ROOT / "examples/range")
     compare(work, folder)
     rejection_checks(work)

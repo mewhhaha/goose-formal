@@ -2,23 +2,27 @@
 """Generate and check Bend proofs for a selected Goose predicate."""
 
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
 import tempfile
 
 from trusted.capture import capture
+from trusted.kernel import VERDICT, audit, digest, kernel_check
 
 
 ROOT = Path(__file__).resolve().parent
 BUILD = ROOT / "build"
 EXTRACT = BUILD / "extract"
 LOCAL_COMPILER = ROOT.parent / "goose-to-wasm/build/bin/goosew"
+SEMANTICS = ("Semantics.bend", "Goose.bend", "Refine.bend")
+USER_PROOFS = ("LAWS.bend", "PROOF.bend")
+ARTIFACTS = (*SEMANTICS, *USER_PROOFS, "Model.bend", "Capture.bend",
+             "Verify.bend", "capture.json", "Proof.bendtt")
+FORMAT = 3
 
 
 def run(*args, data=None, cwd=None):
@@ -27,10 +31,6 @@ def run(*args, data=None, cwd=None):
         sys.stderr.buffer.write(result.stdout)
         raise ValueError(f"{Path(args[0]).name} failed (exit {result.returncode})")
     return result.stdout
-
-
-def digest(data):
-    return hashlib.sha256(data).hexdigest()
 
 
 def identify(executable, flag, expected):
@@ -64,53 +64,34 @@ def extract(source, function):
     }
 
 
-def audit(laws, kernel):
-    # Require the theorem statements themselves to mention the generated
-    # predicate. This checks linkage only. A human must review their strength.
-    names = re.findall(r"^law ([A-Za-z][A-Za-z0-9_]*):", laws, re.M)
-    if not names or len(names) != len(re.findall(r"^law\b", laws, re.M)):
-        raise ValueError("expected named 'law name:' declarations in LAWS.bend")
-    if not re.search(r"^Model_3a_run : ", kernel, re.M):
-        raise ValueError("generated Model.run missing from BendTT")
-    claims = {}
-    for name in names:
-        encoded = "LAWS_3a_" + name.replace("_", "__")
-        match = re.search(rf"^{encoded} : (.+) =$", kernel, re.M)
-        if not match or not re.search(r"\bModel_3a_run\b", match[1]):
-            raise ValueError(f"law {name} must refer directly to Model.run")
-        claims[name] = match[1]
-    checks = {}
-    for name in ("translation", "preservation"):
-        statement = re.search(rf"^{name} : (.+) =$", kernel, re.M)
-        if not statement or not all(word in statement[1] for word in
-                                    ("Model_3a_run", "Goose_3a_eval", "Capture_3a_tree")):
-            raise ValueError(f"missing {name} statement in BendTT")
-        checks[name] = statement[1]
-    return claims, checks
+def hashes(folder):
+    return {name: digest((folder / name).read_bytes()) for name in ARTIFACTS}
 
 
-def verify(model, captured, receipt, proofs):
+def check(folder, model, captured, receipt, proofs):
     bend, tool = identify("bend", "version", "bend 2.0.41")
-    # Use a fresh directory for every run. Failed checks never receive a
-    # receipt and cannot accidentally reuse a previous Model.bend.
-    folder = Path(tempfile.mkdtemp(prefix="proof-", dir=BUILD))
-    print(f"Proof directory {folder}", file=sys.stderr, flush=True)
     (folder / "Model.bend").write_bytes(model)
     for name, text in captured.modules().items():
         (folder / name).write_text(text)
-    for name in ("Semantics.bend", "Goose.bend", "Refine.bend"):
+    for name in SEMANTICS:
         shutil.copyfile(ROOT / "src" / name, folder / name)
-    for name in ("LAWS.bend", "PROOF.bend"):
+    for name in USER_PROOFS:
         shutil.copyfile(proofs / name, folder / name)
     verdict = run(bend, "Verify.bend", "--verdict", cwd=folder).decode().strip()
-    if verdict != "ALL PROOFS CHECK":
+    if verdict != VERDICT:
         raise ValueError(f"no complete BendTT verdict\n{verdict}")
     run(bend, "Verify.bend", "-o", "Proof.bendtt", cwd=folder)
-    claims, checks = audit((folder / "LAWS.bend").read_text(),
-                           (folder / "Proof.bendtt").read_text())
+    # The export is a separate elaboration. Require the exact bytes that
+    # we publish to pass the standalone kernel too.
+    bendtt = kernel_check(folder)
+    claims, checks = audit(folder)
+    for path, fingerprint in receipt["sources_sha256"].items():
+        if digest(Path(path).read_bytes()) != fingerprint:
+            raise ValueError(f"source changed while checking {path}")
     receipt.update({
-        "format": 2, "verdict": verdict, "bend": tool, "claims": claims, "checks": checks,
-        "artifacts_sha256": {p.name: digest(p.read_bytes()) for p in sorted(folder.iterdir())},
+        "format": FORMAT, "verdict": verdict, "bend": tool, "bendtt": bendtt,
+        "proofs": str(proofs), "claims": claims, "checks": checks,
+        "artifacts_sha256": hashes(folder),
         "assumptions": [
             "goosew correctly checks the source and exports its pre-optimization IR.",
             "The IR projection and the Bend reference interpreter faithfully represent Goose.",
@@ -119,10 +100,55 @@ def verify(model, captured, receipt, proofs):
         ],
         "excluded": ["callers", "compiler correctness", "optimized code", "runtime behavior"],
     })
+    return receipt
+
+
+def verify(model, captured, receipt, proofs):
+    # A failed run cannot inherit a prior proof or receipt.
+    folder = Path(tempfile.mkdtemp(prefix="proof-", dir=BUILD))
+    print(f"Proof directory {folder}", file=sys.stderr, flush=True)
+    record = check(folder, model, captured, receipt, proofs.resolve())
     path = folder / "receipt.json"
-    path.write_text(json.dumps(receipt, indent=2, ensure_ascii=False) + "\n")
-    print(f"{verdict}  {receipt['function']}  {', '.join(claims)}")
+    path.write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n")
+    print(f"{VERDICT}  {record['function']}  {', '.join(record['claims'])}")
     print(path)
+
+
+def compare(expected, actual, label):
+    if expected != actual:
+        if isinstance(expected, dict) and isinstance(actual, dict):
+            keys = sorted(expected.keys() | actual.keys())
+            for key in keys:
+                if key not in actual or key not in expected:
+                    raise ValueError(f"{label} mismatch at {key}")
+                compare(expected[key], actual[key], f"{label} / {key}")
+        raise ValueError(f"{label} mismatch")
+
+
+def replay(path, kernel_only):
+    receipt = json.loads(path.read_text())
+    folder = path.parent
+    compare(FORMAT, receipt["format"], "receipt format")
+    compare(VERDICT, receipt["verdict"], "verdict")
+    compare(receipt["artifacts_sha256"], hashes(folder), "artifact")
+    kernel_check(folder)
+    claims, checks = audit(folder)
+    compare(receipt["claims"], claims, "stated laws")
+    compare(receipt["checks"], checks, "translation statements")
+    if kernel_only:
+        print("BendTT replay passed. The source and compilation were not rechecked.")
+        return
+    source = Path(receipt["source"]).resolve()
+    proofs = Path(receipt["proofs"]).resolve()
+    for name in USER_PROOFS:
+        compare(receipt["artifacts_sha256"][name], digest((proofs / name).read_bytes()), name)
+    for filename, sha in receipt["sources_sha256"].items():
+        compare(sha, digest(Path(filename).read_bytes()), filename)
+    extraction = extract(source, receipt["function"])
+    with tempfile.TemporaryDirectory(dir=BUILD) as temp:
+        fresh = check(Path(temp), *extraction, proofs)
+        compare(receipt, fresh, "recompiled receipt")
+    print(f"Full replay passed for {receipt['function']} ({', '.join(claims)})")
 
 
 def main():
@@ -135,7 +161,14 @@ def main():
         cmd.add_argument("function")
         if name == "verify":
             cmd.add_argument("proofs", type=Path, help="directory with LAWS.bend and PROOF.bend")
+    cmd = sub.add_parser("replay", help="check a saved receipt and reproduce the proof")
+    cmd.add_argument("receipt", type=Path)
+    cmd.add_argument("--kernel-only", action="store_true",
+                     help="check the saved proof without the original source or compilers")
     args = parser.parse_args()
+    if args.command == "replay":
+        replay(args.receipt.resolve(), args.kernel_only)
+        return
     model, captured, receipt = extract(args.source.resolve(), args.function)
     if args.command == "model":
         sys.stdout.buffer.write(model)
@@ -146,5 +179,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, KeyError, TypeError) as error:
         sys.exit(f"gooxedo: {error}")
