@@ -27,8 +27,12 @@ let N_BINDING = 48;
 
 let BOOL = 1;
 let I8 = 2;
+let I16 = 3;
+let I32 = 4;
 let I64 = 5;
 let U8 = 6;
+let U16 = 7;
+let U32 = 8;
 let U64 = 9;
 let BYTES = 12;
 let F_VAR = 1;

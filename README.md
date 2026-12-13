@@ -58,6 +58,21 @@ both results and reinterprets the byte as an i8. Its contract preserves the
 eight bits with a signed tag. The Wasm proof tracks `i32.extend8_s` and
 the runtime test checks every signed result from −128 through 127.
 
+## Prove an endian conversion
+
+`make words` verifies the 16-bit offset readers for both byte orders
+and both signednesses. For example, `read_u16le` must return the low
+byte plus 256 times the next byte. It must return `(0, false)` whenever
+either byte is missing. The [specification](src/Endian.bend) slices
+the list, orders the digits from low to high and interprets them in
+base 256. The [proof](examples/binary/u16le) covers every list and offset.
+
+The [bit proofs](src/Bits.bend) explain when a shifted OR has that
+arithmetic meaning. They prove that a bounded integer can be recovered
+from its bits, that the two fields are disjoint, and that joining two
+`n`-bit values fits in `2n` bits. See the [Wasm checks](docs/wasm.md#integer-reads)
+for how this applies to the emitted instructions.
+
 ## Prove a state transition
 
 `make read` also verifies the [stateful overload](examples/reader) of
@@ -313,17 +328,18 @@ proof files and a stable checkout. Receipts are unsigned audit records.
 ## Scope
 
 The input is a top-level function with one or two results. Use `--params`
-for overloaded names. Supported types are `bool`, `u8`, `u64`, `i8` and
-`i64` as bit patterns, and `const u8[:]`. Slice arguments use a Nat length
+for overloaded names. Supported types are `bool`, signed and unsigned 8-,
+16-, 32- and 64-bit integers as bit patterns, and `const u8[:]`. Slice arguments use a Nat length
 when only the length is observed. When the call graph reads bytes or
 returns a view, the model takes a `List<&2, Nat>` of bytes.
 
 The source fragment supports immutable lets, checked module constants
 with integer literal initializers, unsigned and signed i64 comparisons,
-u64 subtraction, conversion with `as! u64` and `as! i8`, slice length and
+u64 subtraction, same-width wrapping casts from unsigned to signed,
+`as! u64` on i64, joining disjoint unsigned halves, bounded offset sums, slice length and
 indexing, bounded subslices, boolean logic, conditional expressions, direct acyclic calls,
 pair destructuring, bounded byte scans and guards that return early. Unsupported operations
-stop extraction. Wasm results can be boolean, `i64`, `u64`, `(u8, bool)`, `(i8, bool)`
+stop extraction. Wasm results can be boolean, `i64`, `u16`, `u32`, `u64`, an integer paired with a boolean
 or `(const u8[:], bool)` in the
 [supported instruction subset](docs/wasm.md).
 

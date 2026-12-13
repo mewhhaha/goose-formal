@@ -1,5 +1,6 @@
 import Base
 import ./Signed.bend as Z
+import ./Bits.bend as B
 
 # Loaded words are unsigned magnitudes. A borrowed view keeps the original
 # buffer, an offset relative to its start, and a count of accessible bytes.
@@ -78,6 +79,16 @@ def wrap_i8(v: Value) -> Value:
     case _:
       Fault{}
 
+def i16(n: Nat) -> Value:
+  Good{Int{16n, n}}
+
+def wrap_i16(v: Value) -> Value:
+  match v:
+    case Good{Word{n}}:
+      i16(n)
+    case _:
+      Fault{}
+
 def fetch(data: List<&2, Nat>, i: Nat) -> Value:
   match data i:
     case Nil{} _:
@@ -101,12 +112,19 @@ def index(view: Atom, at: Atom) -> Value:
     case _ _:
       Fault{}
 
-# A mathematical sum is admitted only as the upper endpoint of a slice.
-# A successful bounds check then implies it fits the signed length type.
+# A mathematical sum in a program is checked against a slice length,
+# either here or by the subslice operation. In a precondition it is exact.
 def endpoint(a: Atom, b: Atom) -> Value:
   match a b:
     case Word{x} Word{y}:
       word(Nat.add(x, y))
+    case _ _:
+      Fault{}
+
+def capped(view: Atom, position: Atom) -> Value:
+  match view position:
+    case View{off, size, data} Word{+i}:
+      within(Nat.is_le(i, size), word(i))
     case _ _:
       Fault{}
 
@@ -135,6 +153,8 @@ type Op is Data:
   SignedGt{}
   SignedLe{}
   SignedGe{}
+  # Widen two n-bit unsigned operands and shift one of them by n bits.
+  Join{width: Nat, low_first: Bool}
   Sub{}
 
 def predicate(x: Value) -> Maybe<&2, Bool>:
@@ -249,6 +269,10 @@ def arithmetic(op: Op, policy: Policy, +a: Nat, +b: Nat) -> Value:
       bit(Cmp.is_le(Z.compare(a, b)))
     case SignedGe{}:
       bit(Cmp.is_ge(Z.compare(a, b)))
+    case Join{n, True{}}:
+      word(B.join(n, a, b))
+    case Join{n, False{}}:
+      word(B.join(n, b, a))
     case Sub{}:
       subtract(policy, a, b)
     case _:

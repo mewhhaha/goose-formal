@@ -163,9 +163,10 @@ def audit_inputs(kernel, signature, capture, function, has_wasm):
                 value = f"(Semantics_3a_extent {name})"
                 slot = constructor("Wasm_3a_Packed", pointer, name, constructor("Nil"))
         else:
-            tag = {1: "bit", 2: "i8"}.get(t, "word")
+            tag = {1: "bit", 2: "i8", 3: "i16"}.get(t, "word")
             value = f"(Semantics_3a_{tag} {name})"
-            kind = {1: "Flag", 2: "Signed8", 6: "Small"}.get(t, "Long")
+            kind = {1: "Flag", 2: "Signed8", 3: "Signed16", 4: "Full32",
+                    6: "Small", 7: "Half", 8: "Full32"}.get(t, "Long")
             slot = constructor("Wasm_3a_" + kind, name)
         index = nat(i - int(bool(ref) and i > 1))
         env = constructor("Goose_3a_Bind", index, value, env)

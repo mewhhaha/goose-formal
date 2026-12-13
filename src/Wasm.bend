@@ -1,6 +1,7 @@
 import Base
 import ./Semantics.bend as S
 import ./Signed.bend as Z
+import ./Bits.bend as B
 
 # A small, structured fragment of the direct Wasm32 backend.
 type Instr is Data:
@@ -15,6 +16,9 @@ type Instr is Data:
   True32{}
   Small32{value: Nat}
   Mask32{}
+  Mask16{}
+  Shl32{}
+  Extend16{}
   Count64{}
   Const64{value: Nat}
   Wrap64{}
@@ -67,6 +71,12 @@ type Slot is Data:
   Flag{bit: Bool}
   Small{byte: Nat}
   Signed8{bits: Nat}
+  Signed16{bits: Nat}
+  Half{bits: Nat}
+  Full32{bits: Nat}
+  Extended{bits: Nat}
+  Raised{width: Nat, bits: Nat}
+  LowMask{}
   Long{word: Nat}
   Length{word: Nat}
   Index{word: Nat, limit: Nat}
@@ -270,12 +280,48 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{Small{n}, s}, state}
     case Mask32{} s:
       Run{ls, Push{Mask{}, s}, state}
+    case Mask16{} s:
+      Run{ls, Push{LowMask{}, s}, state}
     case Count64{} s:
       Run{ls, Push{Long{32n}, s}, state}
     case And32{} Push{Mask{}, Push{Flag{b}, s}}:
       Run{ls, Push{Flag{b}, s}, state}
     case And32{} Push{Mask{}, Push{Small{x}, s}}:
       Run{ls, Push{Small{x}, s}, state}
+    # A shift is accepted only at the width of the narrow operand.
+    # B.combine and B.no_truncation justify the disjoint masks and OR.
+    case And32{} Push{LowMask{}, Push{Flag{b}, s}}:
+      Run{ls, Push{Flag{b}, s}, state}
+    case And32{} Push{LowMask{}, Push{Small{x}, s}}:
+      Run{ls, Push{Small{x}, s}, state}
+    case And32{} Push{LowMask{}, Push{Half{x}, s}}:
+      Run{ls, Push{Half{x}, s}, state}
+    case And32{} Push{LowMask{}, Push{Raised{8n, x}, s}}:
+      Run{ls, Push{Raised{8n, x}, s}, state}
+    case And32{} Push{LowMask{}, Push{Offset{8n}, s}}:
+      Run{ls, Push{Offset{8n}, s}, state}
+    case And32{} Push{Small{15n}, Push{Offset{8n}, s}}:
+      Run{ls, Push{Offset{8n}, s}, state}
+    case Shl32{} Push{Offset{8n}, Push{Small{x}, s}}:
+      Run{ls, Push{Raised{8n, x}, s}, state}
+    case Shl32{} Push{Offset{16n}, Push{Half{x}, s}}:
+      Run{ls, Push{Raised{16n, x}, s}, state}
+    case Or32{} Push{Raised{8n, hi}, Push{Small{lo}, s}}:
+      Run{ls, Push{Half{B.join(8n, lo, hi)}, s}, state}
+    case Or32{} Push{Small{lo}, Push{Raised{8n, hi}, s}}:
+      Run{ls, Push{Half{B.join(8n, lo, hi)}, s}, state}
+    case Or32{} Push{Raised{16n, hi}, Push{Half{lo}, s}}:
+      Run{ls, Push{Full32{B.join(16n, lo, hi)}, s}, state}
+    case Or32{} Push{Half{lo}, Push{Raised{16n, hi}, s}}:
+      Run{ls, Push{Full32{B.join(16n, lo, hi)}, s}, state}
+    case Extend32{} Push{Full32{x}, s}:
+      Run{ls, Push{Extended{x}, s}, state}
+    case Shl64{} Push{Long{32n}, Push{Extended{x}, s}}:
+      Run{ls, Push{Raised{32n, x}, s}, state}
+    case Or64{} Push{Raised{32n, hi}, Push{Extended{lo}, s}}:
+      Run{ls, Push{Long{B.join(32n, lo, hi)}, s}, state}
+    case Or64{} Push{Extended{lo}, Push{Raised{32n, hi}, s}}:
+      Run{ls, Push{Long{B.join(32n, lo, hi)}, s}, state}
     case Or32{} Push{Flag{b}, Push{Flag{a}, s}}:
       Run{ls, Push{Flag{Bool.or(a, b)}, s}, state}
     case Eq32{} Push{Flag{False{}}, Push{Small{x}, s}}:
@@ -331,6 +377,10 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{Address{ptr, Nat.add(at, i), data}, s}, state}
     case Load8{} Push{Address{ptr, +i, +data}, s}:
       Fork{Nat.is_lt(i, S.count(data)), Run{ls, Push{Small{byte(data, i)}, s}, state}, Trap{}}
+    case Extend16{} Push{Half{x}, s}:
+      Run{ls, Push{Signed16{x}, s}, state}
+    case Extend16{} Push{Flag{False{}}, s}:
+      Run{ls, Push{Signed16{0n}, s}, state}
     case Extend8{} Push{Small{x}, s}:
       Run{ls, Push{Signed8{x}, s}, state}
     case Extend8{} Push{Flag{False{}}, s}:
@@ -357,11 +407,45 @@ def leave(f: Flow) -> Flow:
     case other:
       other
 
-# The supported calls have just the arguments on the stack. The last
-# argument is on top and fills the highest numbered parameter.
+# A block or call cannot consume operands below its inputs. Keep the
+# older operands in the caller, then put the results back on top.
+def append(values: Stack, saved: Stack) -> Stack:
+  match values:
+    case EmptyStack{}:
+      saved
+    case Push{v, rest}:
+      Push{v, append(rest, saved)}
+
+def restore_paths(+saved: Stack, f: Flow) -> Flow:
+  match f:
+    case Run{ls, stack, state}:
+      Run{ls, append(stack, saved), state}
+    case Fork{b, yes, no}:
+      Fork{b, restore_paths(saved, yes), restore_paths(saved, no)}
+    case other:
+      other
+
+def restore(saved: Stack, f: Flow) -> Flow:
+  match saved:
+    case EmptyStack{}:
+      f
+    case rest:
+      restore_paths(rest, f)
+
+def pending(arity: Nat, stack: Stack) -> Stack:
+  match arity stack:
+    case 0n rest:
+      rest
+    case 1n+n Push{x, rest}:
+      pending(n, rest)
+    case _ _:
+      EmptyStack{}
+
+# The last argument fills the highest numbered parameter. Underflow
+# traps here before the pending operands can be observed.
 def enter(+arity: Nat, stack: Stack, ls: Locals, state: State) -> Flow:
   match arity stack:
-    case 0n EmptyStack{}:
+    case 0n _:
       Run{ls, EmptyStack{}, state}
     case 1n+n Push{x, rest}:
       enter(n, rest, SetAt{n, x, ls}, state)
@@ -537,16 +621,16 @@ def exec(+code: Code, f: Flow, +m: Nat) -> Flow:
       Jump{d, ls, state}
     case Step{i, tail} Run{ls, s, state}:
       exec(tail, step(i, s, ls, state, m), m)
-    case Block{body, tail} Run{ls, EmptyStack{}, state}:
-      exec(tail, leave(exec(body, Run{ls, EmptyStack{}, state}, m)), m)
+    case Block{body, tail} Run{ls, saved, state}:
+      exec(tail, restore(saved, leave(exec(body, Run{ls, EmptyStack{}, state}, m))), m)
     case Loop{body, tail} Run{ls, EmptyStack{}, state}:
       exec(tail, repeat(body, ls, state), m)
-    case Call{index, arity, body, tail} Run{+ls, stack, state}:
+    case Call{index, +arity, body, tail} Run{+ls, +stack, state}:
       called = exec(body, enter(arity, stack, BaseLocals{}, state), m)
-      exec(tail, resume(called, ls), m)
-    case IfVoid{yes, tail} Run{ls, Push{Flag{b}, EmptyStack{}}, state}:
+      exec(tail, restore(pending(arity, stack), resume(called, ls)), m)
+    case IfVoid{yes, tail} Run{ls, Push{Flag{b}, saved}, state}:
       +state : Flow = Run{ls, EmptyStack{}, state}
-      exec(tail, leave(Fork{b, exec(yes, state, m), state}), m)
+      exec(tail, restore(saved, leave(Fork{b, exec(yes, state, m), state})), m)
     case If32{yes, no, tail} Run{ls, Push{Flag{b}, s}, state}:
       +state : Flow = Run{ls, s, state}
       paths : Flow = Fork{b, exec(yes, state, m), exec(no, state, m)}
@@ -558,12 +642,24 @@ def result(stack: Stack) -> S.Value:
   match stack:
     case Push{Long{x}, EmptyStack{}}:
       S.word(x)
+    case Push{Half{x}, EmptyStack{}}:
+      S.word(x)
+    case Push{Full32{x}, EmptyStack{}}:
+      S.word(x)
     case Push{Small{x}, EmptyStack{}}:
       S.word(x)
     case Push{Flag{b}, EmptyStack{}}:
       S.bit(b)
     case Push{Flag{b}, Push{Region{ptr, at, n, data}, EmptyStack{}}}:
       S.Good{S.Pair{S.View{at, n, data}, S.Bit{b}}}
+    case Push{Flag{b}, Push{Signed16{x}, EmptyStack{}}}:
+      S.Good{S.Pair{S.Int{16n, x}, S.Bit{b}}}
+    case Push{Flag{b}, Push{Half{x}, EmptyStack{}}}:
+      S.Good{S.Pair{S.Word{x}, S.Bit{b}}}
+    case Push{Flag{b}, Push{Full32{x}, EmptyStack{}}}:
+      S.Good{S.Pair{S.Word{x}, S.Bit{b}}}
+    case Push{Flag{b}, Push{Long{x}, EmptyStack{}}}:
+      S.Good{S.Pair{S.Word{x}, S.Bit{b}}}
     case Push{Flag{b}, Push{Signed8{x}, EmptyStack{}}}:
       S.Good{S.Pair{S.Int{8n, x}, S.Bit{b}}}
     case Push{Flag{b}, Push{Small{x}, EmptyStack{}}}:

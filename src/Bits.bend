@@ -1,0 +1,287 @@
+import Base
+import ./Signed.bend as Z
+
+# Unsigned words are bit lists with the least significant bit first.
+# Keep the executable arithmetic symbolic even for 64-bit magnitudes.
+def value(bits: List<&2, Bool>) -> Nat:
+  match bits:
+    case Nil{}:
+      0n
+    case False{} <> xs:
+      Z.twice(value(xs))
+    case True{} <> xs:
+      1n+Z.twice(value(xs))
+
+def width(bits: List<&2, Bool>) -> Nat:
+  match bits:
+    case Nil{}:
+      0n
+    case b <> xs:
+      1n+width(xs)
+
+def shift(n: Nat, x: Nat) -> Nat:
+  match n:
+    case 0n:
+      x
+    case 1n+k:
+      Z.twice(shift(k, x))
+
+def join(n: Nat, lo: Nat, hi: Nat) -> Nat:
+  Nat.add(lo, shift(n, hi))
+
+def zeros(n: Nat, high: List<&2, Bool>) -> List<&2, Bool>:
+  match n:
+    case 0n:
+      high
+    case 1n+k:
+      False{} <> zeros(k, high)
+
+def union(a: List<&2, Bool>, b: List<&2, Bool>) -> List<&2, Bool>:
+  match a b:
+    case Nil{} bs:
+      bs
+    case x <> xs Nil{}:
+      x <> xs
+    case x <> xs y <> ys:
+      Bool.or(x, y) <> union(xs, ys)
+
+law shifted:
+  for n: Nat
+  for bits: List<&2, Bool>
+  {value(zeros(n, bits)) == shift(n, value(bits)) : Nat}
+
+def shifted(n, bits):
+  match n:
+    case 0n:
+      {==}
+    case 1n+k:
+      %shifted(k, bits) : {Z.twice(value(zeros(k, bits))) == Z.twice(_) : Nat}
+      {==}
+
+def twice_add(x: Nat, y: Nat) ->
+  {Z.twice(Nat.add(x, y)) == Nat.add(Z.twice(x), Z.twice(y)) : Nat}:
+  match x:
+    case 0n:
+      {==}
+    case 1n+i:
+      %twice_add(i, y) : {2n+Z.twice(Nat.add(i, y)) == 2n+_ : Nat}
+      {==}
+
+# Bitwise OR after widening and shifting the high half has no carry.
+law disjoint_or:
+  for +lo: List<&2, Bool>
+  for hi: List<&2, Bool>
+  {value(union(lo, zeros(width(lo), hi))) == join(width(lo), value(lo), value(hi)) : Nat}
+
+def disjoint_or(lo, hi):
+  match lo:
+    case Nil{}:
+      {==}
+    case False{} <> xs:
+      +hi = hi
+      %twice_add(value(xs), shift(width(xs), value(hi))) :
+        {Z.twice(value(union(xs, zeros(width(xs), hi)))) == _ : Nat}
+      %disjoint_or(xs, hi) :
+        {Z.twice(value(union(xs, zeros(width(xs), hi)))) == Z.twice(_) : Nat}
+      {==}
+    case True{} <> xs:
+      +hi = hi
+      %twice_add(value(xs), shift(width(xs), value(hi))) :
+        {1n+Z.twice(value(union(xs, zeros(width(xs), hi)))) == 1n+_ : Nat}
+      %disjoint_or(xs, hi) :
+        {1n+Z.twice(value(union(xs, zeros(width(xs), hi)))) == 1n+Z.twice(_) : Nat}
+      {==}
+
+def impossible(x: Nat, p: Z.Below(x, 0n)) -> Empty:
+  match x:
+    case 0n:
+      p
+    case 1n+n:
+      p
+
+def doubled(x: Nat, b: Nat, small: Z.Below(x, 1n+b)) ->
+  Z.Below(1n+Z.twice(x), 2n+Z.twice(b)):
+  match x b:
+    case 0n _:
+      Unit{}
+    case 1n+i 0n:
+      Empty.absurd(Z.Below(1n+Z.twice(1n+i), 2n), impossible(i, small))
+    case 1n+i 1n+j:
+      doubled(i, j, small)
+
+def lower(x: Nat, b: Nat, small: Z.Below(1n+x, b)) -> Z.Below(x, b):
+  match x b:
+    case _ 0n:
+      match small:
+    case 0n 1n+j:
+      Unit{}
+    case 1n+i 1n+j:
+      lower(i, j, small)
+
+law bounded:
+  for +bits: List<&2, Bool>
+  Z.Below(value(bits), Z.weight(width(bits)))
+
+def bounded(bits):
+  match bits:
+    case Nil{}:
+      Unit{}
+    case True{} <> xs:
+      doubled(value(xs), Z.mask(width(xs)), bounded(xs))
+    case False{} <> xs:
+      lower(Z.twice(value(xs)), Z.weight(1n+width(xs)),
+        doubled(value(xs), Z.mask(width(xs)), bounded(xs)))
+
+law total_width:
+  for +lo: List<&2, Bool>
+  for +hi: List<&2, Bool>
+  {width(union(lo, zeros(width(lo), hi))) == Nat.add(width(lo), width(hi)) : Nat}
+
+def total_width(lo, hi):
+  match lo:
+    case Nil{}:
+      {==}
+    case x <> xs:
+      %total_width(xs, hi) :
+        {1n+width(union(xs, zeros(width(xs), hi))) == 1n+_ : Nat}
+      {==}
+
+# Recover the fixed-width list of bits of any in-range magnitude.
+def odd(x: Nat) -> Bool:
+  match x:
+    case 0n:
+      False{}
+    case 1n:
+      True{}
+    case 1n+1n+y:
+      odd(y)
+
+def half(x: Nat) -> Nat:
+  match x:
+    case 0n:
+      0n
+    case 1n:
+      0n
+    case 1n+1n+y:
+      1n+half(y)
+
+def digits(n: Nat, +x: Nat) -> List<&2, Bool>:
+  match n:
+    case 0n:
+      Nil{}
+    case 1n+k:
+      odd(x) <> digits(k, half(x))
+
+def push(b: Bool, x: Nat) -> Nat:
+  match b:
+    case False{}:
+      Z.twice(x)
+    case True{}:
+      1n+Z.twice(x)
+
+def push_step(b: Bool, x: Nat) -> {push(b, 1n+x) == 2n+push(b, x) : Nat}:
+  match b:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def unwind(+x: Nat) -> {push(odd(x), half(x)) == x : Nat}:
+  match x:
+    case 0n:
+      {==}
+    case 1n:
+      {==}
+    case 1n+1n+y:
+      %unwind(y) : {push(odd(y), 1n+half(y)) == 2n+_ : Nat}
+      push_step(odd(y), half(y))
+
+def halves(x: Nat, b: Nat, small: Z.Below(x, Z.twice(b))) -> Z.Below(half(x), b):
+  match x b:
+    case 0n 0n:
+      match small:
+    case 0n 1n+j:
+      Unit{}
+    case 1n 0n:
+      match small:
+    case 1n 1n+j:
+      Unit{}
+    case 1n+1n+i 0n:
+      match small:
+    case 1n+1n+i 1n+j:
+      halves(i, j, small)
+
+def prepend(b: Bool, xs: List<&2, Bool>) ->
+  {value(b <> xs) == push(b, value(xs)) : Nat}:
+  match b:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+law recover:
+  for n: Nat
+  for +x: Nat
+  for fits: Z.Below(x, Z.weight(n))
+  {value(digits(n, x)) == x : Nat}
+
+def recover(n, x, fits):
+  match n x:
+    case 0n 0n:
+      {==}
+    case 0n 1n+i:
+      Empty.absurd({0n == 1n+i : Nat}, impossible(i, fits))
+    case 1n+k y:
+      +k = k
+      %unwind(y) : {value(digits(1n+k, y)) == _ : Nat}
+      %recover(k, half(y), halves(y, Z.weight(k), fits)) :
+        {value(digits(1n+k, y)) == push(odd(y), _) : Nat}
+      prepend(odd(y), digits(k, half(y)))
+
+def size(n: Nat, +x: Nat) -> {width(digits(n, x)) == n : Nat}:
+  match n:
+    case 0n:
+      {==}
+    case 1n+k:
+      %size(k, half(x)) : {1n+width(digits(k, half(x))) == 1n+_ : Nat}
+      {==}
+
+def packed(+n: Nat, lo: Nat, hi: Nat) -> List<&2, Bool>:
+  union(digits(n, lo), zeros(n, digits(n, hi)))
+
+law combine:
+  for +n: Nat
+  for +lo: Nat
+  for +hi: Nat
+  for left: Z.Below(lo, Z.weight(n))
+  for right: Z.Below(hi, Z.weight(n))
+  {value(packed(n, lo, hi)) == join(n, lo, hi) : Nat}
+
+def combine(n, lo, hi, left, right):
+  %recover(n, lo, left) : {value(packed(n, lo, hi)) == join(n, _, hi) : Nat}
+  %recover(n, hi, right) : {value(packed(n, lo, hi)) == join(n, value(digits(n, lo)), _) : Nat}
+  %size(n, lo) :
+    {value(union(digits(n, lo), zeros(_, digits(n, hi)))) ==
+      join(_, value(digits(n, lo)), value(digits(n, hi))) : Nat}
+  disjoint_or(digits(n, lo), digits(n, hi))
+
+def packed_width(+n: Nat, +lo: Nat, +hi: Nat) ->
+  {width(packed(n, lo, hi)) == Nat.add(n, n) : Nat}:
+  %size(n, hi) : {width(packed(n, lo, hi)) == Nat.add(n, _) : Nat}
+  %size(n, lo) :
+    {width(union(digits(n, lo), zeros(_, digits(n, hi)))) ==
+      Nat.add(_, width(digits(n, hi))) : Nat}
+  total_width(digits(n, lo), digits(n, hi))
+
+law no_truncation:
+  for +n: Nat
+  for +lo: Nat
+  for +hi: Nat
+  for left: Z.Below(lo, Z.weight(n))
+  for right: Z.Below(hi, Z.weight(n))
+  Z.Below(join(n, lo, hi), Z.weight(Nat.add(n, n)))
+
+def no_truncation(n, lo, hi, left, right):
+  %combine(n, lo, hi, left, right) : Z.Below(_, Z.weight(Nat.add(n, n)))
+  %packed_width(n, lo, hi) : Z.Below(value(packed(n, lo, hi)), Z.weight(_))
+  bounded(packed(n, lo, hi))

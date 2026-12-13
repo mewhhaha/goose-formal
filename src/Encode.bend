@@ -31,6 +31,12 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
     case W.Small32{+n}:
       # Positive signed LEB128 needs a zero sign byte for 64..127.
       65n <> Bool.pick(List<&2, Nat>, Nat.is_lt(n, 64n), n <> tail, Nat.add(n, 128n) <> 0n <> tail)
+    case W.Mask16{}:
+      65n <> 255n <> 255n <> 3n <> tail
+    case W.Shl32{}:
+      116n <> tail
+    case W.Extend16{}:
+      193n <> tail
     case W.Mask32{}:
       65n <> 255n <> 1n <> tail
     case W.Const64{+n}:

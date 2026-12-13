@@ -35,11 +35,7 @@ def high(bits: Nat, n: Nat) -> Bool:
       high(w, Nat.div(1n+p, 2n))
 
 def twice(x: Nat) -> Nat:
-  match x:
-    case 0n:
-      0n
-    case 1n+y:
-      1n+1n+twice(y)
+  Nat.mul(x, 2n)
 
 # Represent the sign weight by its predecessor so its positivity
 # reduces even when the number of bits is symbolic.

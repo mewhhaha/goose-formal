@@ -139,7 +139,7 @@ def read_contracts(path, capture):
         for param in params:
             ty = param["type"]
             kind = {"bool": "bit", "const u8[:]": "bytes", "i64": "word",
-                    "u8": "word", "u64": "word"}.get(ty)
+                    "i32": "word", "u8": "word", "u16": "word", "u32": "word", "u64": "word"}.get(ty)
             if fn.get("reference") and ty == fn["reference"]["name"]:
                 kind = "cursor"
             require(param["owner"] == fn["root"] and param["name"] not in args,

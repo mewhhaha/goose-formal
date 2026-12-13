@@ -44,6 +44,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Index{enforce(x, rules), enforce(y, rules)}
     case G.Endpoint{x, y}:
       G.Endpoint{enforce(x, rules), enforce(y, rules)}
+    case G.Limit{x, y}:
+      G.Limit{enforce(x, rules), enforce(y, rules)}
     case G.Slice{x, y}:
       G.Slice{enforce(x, rules), enforce(y, rules)}
     case G.While{x, y, op, b}:
@@ -58,6 +60,10 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Second{enforce(x, rules)}
     case G.WrapI8{x}:
       G.WrapI8{enforce(x, rules)}
+    case G.WrapI16{x}:
+      G.WrapI16{enforce(x, rules)}
+    case G.Reinterpret{w, x}:
+      G.Reinterpret{w, enforce(x, rules)}
     case G.CastU64{x}:
       G.CastU64{enforce(x, rules)}
     case G.WrapU64{x}:

@@ -13,6 +13,7 @@ type Expr is Data:
   Length{slice: Expr}
   Index{slice: Expr, at: Expr}
   Endpoint{left: Expr, right: Expr}
+  Limit{view: Expr, sum: Expr}
   Slice{slice: Expr, bounds: Expr}
   # A zero-based i64 counter, bounded by a length and incremented by one.
   While{limit: Expr, data: Expr, op: S.Op, byte: Nat}
@@ -21,6 +22,8 @@ type Expr is Data:
   First{pair: Expr}
   Second{pair: Expr}
   WrapI8{operand: Expr}
+  WrapI16{operand: Expr}
+  Reinterpret{width: Nat, operand: Expr}
   Call{function: Nat, frame: Expr}
   CastU64{operand: Expr}
   WrapU64{operand: Expr}
@@ -62,6 +65,8 @@ def eval(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.apply(~S.index, eval(x, env, policy), eval(y, env, policy))
     case Endpoint{x, y}:
       S.apply(~S.endpoint, eval(x, env, policy), eval(y, env, policy))
+    case Limit{x, y}:
+      S.apply(~S.capped, eval(x, env, policy), eval(y, env, policy))
     case Slice{x, y}:
       S.apply(~S.subview, eval(x, env, policy), eval(y, env, policy))
     case While{bound, data, op, byte}:
@@ -76,6 +81,10 @@ def eval(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.second(eval(p, env, policy))
     case WrapI8{x}:
       S.wrap_i8(eval(x, env, policy))
+    case WrapI16{x}:
+      S.wrap_i16(eval(x, env, policy))
+    case Reinterpret{width, x}:
+      eval(x, env, policy)
     case Call{id, frame}:
       # Each direct call has a fresh frame of parameter lets followed
       # by the callee body. The caller environment is immutable.

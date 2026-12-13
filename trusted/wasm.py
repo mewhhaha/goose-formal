@@ -43,6 +43,7 @@ def locate(ir, function, source, stats, module):
 
 PLAIN = {
     0x1a: "Drop", 0x7c: "Add64",
+    0x74: "Shl32", 0xc1: "Extend16",
     0xad: "Extend32", 0x86: "Shl64", 0x84: "Or64", 0x72: "Or32",
     0x6a: "Add32", 0xa7: "Wrap64", 0xc0: "Extend8",
     0x46: "Eq32", 0x47: "Ne32", 0x49: "Lt32", 0x4b: "Gt32", 0x4d: "Le32", 0x4f: "Ge32",
@@ -71,8 +72,12 @@ def instruction(r, op):
             if n >= 192:
                 r.byte()
             return f"Small32{{{n & 127}n}}"
-        expect(n == 255 and r.byte() == 1, "unsupported i32.const")
-        return "Mask32{}"
+        expect(n == 255, "unsupported i32.const")
+        second = r.byte()
+        if second == 1:
+            return "Mask32{}"
+        expect(second == 255 and r.byte() == 3, "unsupported i32 mask")
+        return "Mask16{}"
     if op == 0x42:
         n = r.byte()
         if n >= 64:
@@ -169,7 +174,9 @@ class Target:
                 else:
                     slot = f"W.Packed{{ptr{i}, p{i}, Nil{{}}}}"
             else:
-                slot = {1: "W.Flag", 2: "W.Signed8", 6: "W.Small"}.get(t, "W.Long") + f"{{p{i}}}"
+                tag = {1: "Flag", 2: "Signed8", 3: "Signed16", 4: "Full32",
+                       6: "Small", 7: "Half", 8: "Full32"}.get(t, "Long")
+                slot = f"W.{tag}{{p{i}}}"
             if capture.reference and i == 0:
                 slot = "W.Ref{record, ptr0, p0, p1}"
             index = i - int(bool(capture.reference) and i > 0)
@@ -184,17 +191,19 @@ class Target:
         body = "  {==}"
         booleans = [f"p{i}" for i, t in enumerate(parameters) if t == 1]
         if parameters == [12, 5] and capture.memory and not capture.reference:
-            body = """  match p0 p1:
-    case Nil{} 0n:
-      {==}
-    case Nil{} 1n+i:
-      {==}
-    case h <> Nil{} 0n:
-      {==}
-    case h <> v <> t 0n:
-      {==}
-    case h <> t 1n+i:
-      execution(t, i, ptr0, m)"""
+            # Expose the finite prefix inspected by this read. The final
+            # branch quantifies over the entire remaining list, and the
+            # induction handles all offsets.
+            width = max((1 << (n["type_id"] - 6) for n in capture.evidence["nodes"]
+                         if n["kind"] == 19 and n["integer"] == 50 and n["type_id"] in (7, 8, 9)),
+                        default=1)
+            body = "  match p0 p1:\n    case Nil{} 1n+i:\n      {==}\n"
+            heads = ""
+            for i in range(width + 1):
+                body += f"    case {heads}Nil{{}} 0n:\n      {{==}}\n"
+                heads += f"x{i} <> "
+            body += f"    case {heads}t 0n:\n      {{==}}\n"
+            body += "    case h <> t 1n+i:\n      execution(t, i, ptr0, m)"
         elif parameters in ([6], [5], [9]):
             # Different short-circuit trees need not reduce to the same
             # symbolic term. Split at small literals, then check one
@@ -265,7 +274,8 @@ law compiled:
 
 
 def decode(ir, captured, source, stats, module):
-    expect(captured.results in ([1], [5], [9], [6, 1], [2, 1], [12, 1]), "unsupported result signature")
+    expect(captured.results in ([1], [5], [7], [8], [9], [12, 1])
+           or captured.results in ([i, 1] for i in range(2, 10)), "unsupported result signature")
     if 12 in captured.results:
         expect(captured.parameters.count(12) == 1, "returned view needs exactly one input buffer")
     functions = captured.evidence["functions"]

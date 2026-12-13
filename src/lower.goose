@@ -86,8 +86,8 @@ fn cursor_field(c: Context, n: Node) -> i64 {
 fn bend_type(ty: i64, memory: bool) -> const u8[:] {
     if ty == BOOL { return "Bool"; }
     if ty == BYTES && memory { return "List<&2, Nat>"; }
-    if ty == I8 || ty == U8 || ty == U64 || ty == I64 || ty == BYTES { return "Nat"; }
-    fail("unsupported type, expected bool, i8, u8, u64, i64 or const u8[:]");
+    if (ty >= I8 && ty <= U64) || ty == BYTES { return "Nat"; }
+    fail("unsupported type, expected bool, integer or const u8[:]");
     return "";
 }
 
@@ -150,16 +150,52 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         reject(ir, n, "unbound name or unsupported global");
     } else if n.kind == N_BOOL && n.ty == BOOL {
         out.append(if n.integer == 0 { "S.bit(False{})" } else { "S.bit(True{})" });
-    } else if n.kind == N_INTEGER && (n.ty == U64 || n.ty == U8 || n.ty == I64) && n.integer >= 0 {
+    } else if n.kind == N_INTEGER && n.ty >= I32 && n.ty <= U64 && n.integer >= 0 {
         out.append(str("S.word(", n.integer, "n)"));
     } else if n.kind == N_UNARY && n.integer == 47 && n.ty == BOOL && ir.nodes[n.left].ty == BOOL {
         out.append("S.invert("); expr(c, n.left, work, out); out.push(')');
+    } else if n.kind == N_BINARY && n.integer == 21 && n.ty == I64 && n.aux == I64 &&
+              ir.nodes[n.left].ty == I64 && ir.nodes[n.right].ty == I64 &&
+              c.function.first >= 0 && ir.nodes[c.function.first].ty == BYTES {
+        // A successful offset addition must fit the leading slice.
+        work.memory = true;
+        out.append("S.apply(~S.capped, v0, S.apply(~S.endpoint, ");
+        expr(c, n.left, work, out); out.append(", ");
+        expr(c, n.right, work, out); out.append("))");
+    } else if n.kind == N_BINARY && n.integer == 50 && n.ty >= U16 && n.ty <= U64 && n.aux == n.ty {
+        // Only disjoint equal-width halves. Wider or differently shifted
+        // operands would require the general bitwise OR operation.
+        let low_first = ir.nodes[n.left].ty == n.ty - 1;
+        let low = if low_first { n.left } else { n.right };
+        let shift = ir.nodes[if low_first { n.right } else { n.left }];
+        let width = if n.ty == U16 { 8 } else if n.ty == U32 { 16 } else { 32 };
+        if ir.nodes[low].ty != n.ty - 1 || shift.kind != N_BINARY || shift.integer != 43 ||
+           shift.ty != n.ty || shift.aux != n.ty || shift.coerced >= 0 {
+            reject(ir, n, "expected two disjoint unsigned halves");
+        }
+        let cast = ir.nodes[shift.left];
+        let count = ir.nodes[shift.right];
+        if count.kind != N_INTEGER || count.integer != width || count.ty != I64 || count.coerced >= 0 ||
+           cast.kind != N_CAST || cast.ty != n.ty || cast.coerced >= 0 || (cast.flags & F_WRAPPING_CAST) != 0 ||
+           ir.nodes[cast.left].ty != n.ty - 1 {
+            reject(ir, n, "expected a widening cast and half-width shift");
+        }
+        out.append(str("S.binary(S.Join{", width, "n, ", if low_first { "True{}" } else { "False{}" }, "}, S.Exact{}, "));
+        expr(c, if low_first { low } else { cast.left }, work, out);
+        out.append(", ");
+        expr(c, if low_first { cast.left } else { low }, work, out);
+        out.push(')');
     } else if n.kind == N_BINARY {
         out.append("S.binary("); out.append(binary_op(ir, n)); out.append(", S.Exact{}, ");
         expr(c, n.left, work, out); out.append(", ");
         expr(c, n.right, work, out); out.push(')');
     } else if n.kind == N_CAST && n.ty == I8 && ir.nodes[n.left].ty == U8 && (n.flags & F_WRAPPING_CAST) != 0 {
         out.append("S.wrap_i8("); expr(c, n.left, work, out); out.push(')');
+    } else if n.kind == N_CAST && n.ty >= I16 && n.ty <= I64 &&
+              ir.nodes[n.left].ty == n.ty + 4 && (n.flags & F_WRAPPING_CAST) != 0 {
+        if n.ty == I16 { out.append("S.wrap_i16("); }
+        expr(c, n.left, work, out);
+        if n.ty == I16 { out.push(')'); }
     } else if n.kind == N_CAST && n.ty == U64 && ir.nodes[n.left].ty == I64 {
         // i64 parameters are already represented by their u64 bit patterns.
         // A checked conversion is only total on a slice length.
@@ -171,7 +207,16 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
     } else if n.kind == N_INDEX && n.ty == U8 && ir.nodes[n.left].ty == BYTES && ir.nodes[n.right].ty == I64 {
         work.memory = true;
         out.append("S.apply(~S.index, "); expr(c, n.left, work, out); out.append(", ");
-        expr(c, n.right, work, out); out.push(')');
+        // The index operation itself checks the mathematical sum against
+        // this view's length. No intermediate word can escape the check.
+        let at = ir.nodes[n.right];
+        if at.kind == N_BINARY && at.integer == 21 && at.aux == I64 && at.coerced < 0 &&
+           ir.nodes[at.left].ty == I64 && ir.nodes[at.right].ty == I64 {
+            out.append("S.apply(~S.endpoint, ");
+            expr(c, at.left, work, out); out.append(", ");
+            expr(c, at.right, work, out); out.push(')');
+        } else { expr(c, n.right, work, out); }
+        out.push(')');
     } else if n.kind == N_SLICE && n.ty == BYTES && ir.nodes[n.left].ty == BYTES && n.third >= 0 {
         let hi = ir.nodes[n.third];
         if hi.ty != I64 || hi.coerced >= 0 || (n.right >= 0 && ir.nodes[n.right].ty != I64) {
@@ -490,7 +535,7 @@ fn lower(ir: IR, target: i64, selected: const u8[:], out: u8[>..]&) {
             continue;
         }
         out.append(str("+p", i, ": ", bend_type(ty, memory)));
-        let convert = if ty == BOOL { "bit" } else if ty == I8 { "i8" } else if ty == BYTES {
+        let convert = if ty == BOOL { "bit" } else if ty == I8 { "i8" } else if ty == I16 { "i16" } else if ty == BYTES {
             if memory { "view" } else { "extent" }
         } else { "word" };
         args.append(str("S.", convert, "(p", i, ")"));

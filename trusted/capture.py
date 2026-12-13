@@ -13,8 +13,12 @@ import json
 TYPES = {
     1: ("bool", "Bool", 2, 1, 0),
     2: ("i8", "Nat", 3, 8, 0),
+    3: ("i16", "Nat", 3, 16, 0),
+    4: ("i32", "Nat", 3, 32, 0),
     5: ("i64", "Nat", 3, 64, 0),
     6: ("u8", "Nat", 3, 8, 1),
+    7: ("u16", "Nat", 3, 16, 1),
+    8: ("u32", "Nat", 3, 32, 1),
     9: ("u64", "Nat", 3, 64, 1),
     12: ("const u8[:]", "Nat", 6, -1, 4),
 }
@@ -106,7 +110,7 @@ class Capture:
             if self.reference and i < 2:
                 continue
             slot = i - int(bool(self.reference))
-            tag = {1: "bit", 2: "i8", 12: "view" if self.memory else "extent"}.get(ty, "word")
+            tag = {1: "bit", 2: "i8", 3: "i16", 12: "view" if self.memory else "extent"}.get(ty, "word")
             env = f"G.Bind{{{slot}n, S.{tag}(p{i}), {env}}}"
 
         imports = """import Base
@@ -458,6 +462,33 @@ class Projection:
             frame = f"G.Let{{{slot}n, {value}, {frame}}}"
         return f"G.Call{{{target['index']}n, {frame}}}"
 
+    def join(self, n, scope):
+        """Check the precise widening, shift and disjoint OR on two limbs."""
+        ty = n["type_id"]
+        width = TYPES[ty][3] // 2
+        self.check_type(ty)
+        half = {7: 6, 8: 7, 9: 8}[ty]
+        self.check_type(half)
+        a, b = (row(self.nodes, n[k]) for k in ("left", "right"))
+        low_first = a["type_id"] == half
+        low, shifted = (a, b) if low_first else (b, a)
+        op = self.record(shifted)
+        require(n["aux"] == ty and low["type_id"] == half
+                and shifted["kind"] == 19 and op["text"] == "<<" and op["kind"] == shifted["integer"]
+                and shifted["aux"] == ty and shifted["type_id"] == ty and shifted["symbol"] == -1,
+                "expected a disjoint unsigned shift and OR")
+        widened, count = (row(self.nodes, shifted[k]) for k in ("left", "right"))
+        conversion = self.record(widened)
+        self.record(count)
+        require(widened["kind"] == 45 and conversion["text"] == "as" and not widened["flags"] & 512
+                and widened["type_id"] == ty and row(self.nodes, widened["left"])["type_id"] == half
+                and count["kind"] == 12 and count["type_id"] == 5 and count["integer"] == width
+                and all(part["coerced_type"] == part["captures"] == -1 for part in (shifted, widened, count)),
+                "expected a widening cast and half-width shift")
+        operands = [low["id"], widened["left"]]
+        first, second = [self.term(i, scope) for i in (operands if low_first else reversed(operands))]
+        return f"G.Binary{{S.Join{{{width}n, {low_first}{{}}}}, {first}, {second}}}"
+
     def term(self, i, scope):
         nodes, bindings = self.nodes, self.bindings
 
@@ -496,10 +527,23 @@ class Projection:
             return f"G.Constant{{{slot['slot']}n, {value['integer']}n}}"
         if k == 15 and ty == 1 and t["text"] in ("true", "false"):
             return "G.Boolean{" + t["text"].title() + "{}}"
-        if k == 12 and ty in (5, 6, 9) and 0 <= n["integer"] < 1 << (63 if ty == 5 else TYPES[ty][3]):
+        if k == 12 and ty in (4, 5, 6, 7, 8, 9) and 0 <= n["integer"] < 1 << (TYPES[ty][3] - int(ty in (4, 5))):
             return f"G.Integer{{{n['integer']}n}}"
         if k == 18 and t["text"] == "!" and ty == 1:
             return "G.Not{" + term(n["left"]) + "}"
+        if k == 19 and t["text"] == "+" and ty == 5:
+            owners = {self.bindings[s]["owner"] for s in scope}
+            require(len(owners) == 1, "expected slice parameter for offset addition")
+            fn = self.functions[owners.pop()]
+            require(fn["params"][:1] == [12] and n["aux"] == 5 and sym == -1 and n["integer"] == t["kind"]
+                    and all(row(nodes, n[side])["type_id"] == 5 for side in ("left", "right")),
+                    "expected i64 offset addition with a leading slice")
+            self.memory = True
+            total = f"G.Endpoint{{{term(n['left'])}, {term(n['right'])}}}"
+            return f"G.Limit{{G.Name{{{fn['slots'][0]}n}}, {total}}}"
+        if k == 19 and t["text"] == "|" and ty in (7, 8, 9):
+            require(sym == -1 and n["integer"] == t["kind"], "expected built-in bitwise OR")
+            return self.join(n, scope)
         if k == 19 and t["text"] in OPS:
             op = t["text"]
             allowed = (1,) if op in ("&&", "||") else (9,) if op == "-" else (5, 6, 9)
@@ -516,6 +560,10 @@ class Projection:
         if k == 45 and ty == 2 and n["flags"] & 512:
             require(row(nodes, n["left"])["type_id"] == 6, "expected u8 as! i8")
             return "G.WrapI8{" + term(n["left"]) + "}"
+        if k == 45 and ty in (3, 4, 5) and n["flags"] & 512:
+            require(row(nodes, n["left"])["type_id"] == ty + 4, "expected same-width unsigned source")
+            tag = "G.WrapI16{" if ty == 3 else f"G.Reinterpret{{{TYPES[ty][3]}n, "
+            return tag + term(n["left"]) + "}"
         if k == 45 and ty == 9:
             source = row(nodes, n["left"])
             wrapping = n["flags"] & 512
@@ -529,7 +577,18 @@ class Projection:
             require(row(nodes, n["left"])["type_id"] == 12 and row(nodes, n["right"])["type_id"] == 5
                     and n["third"] == -1 and sym == -1, "unsupported indexing")
             self.memory = True
-            return f"G.Index{{{term(n['left'])}, {term(n['right'])}}}"
+            data = term(n["left"])
+            at = row(nodes, n["right"])
+            token = self.record(at)
+            if at["kind"] == 19 and token["text"] == "+":
+                require(at["integer"] == token["kind"] and at["aux"] == 5
+                        and at["symbol"] == at["coerced_type"] == at["captures"] == -1
+                        and row(nodes, at["left"])["type_id"] == row(nodes, at["right"])["type_id"] == 5,
+                        "expected i64 index sum")
+                index = f"G.Endpoint{{{term(at['left'])}, {term(at['right'])}}}"
+            else:
+                index = term(at["id"])
+            return f"G.Index{{{data}, {index}}}"
         if k == 23 and ty == 12 and t["text"] == "[":
             require(row(nodes, n["left"])["type_id"] == 12 and sym == -1
                     and n["third"] != -1, "expected a byte slice with an upper bound")

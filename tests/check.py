@@ -589,6 +589,45 @@ def changed_call(work, folder):
     print("Changes to a helper's instruction bytes and the call binding were rejected")
 
 
+def word_readers(work):
+    folders = batch(LIBRARY, ROOT / "examples/words.json")
+    for folder in folders.values():
+        run("node", ROOT / "tests/wasm.mjs", folder)
+    print(f"{len(folders)} binary integer readers matched DataView and the expected memory")
+
+    # Mutate both the quoted operand and the corresponding instruction
+    # bytes. The encoding theorem still holds, the execution theorem fails.
+    case = work / "shift"
+    shutil.copytree(folders["binary/u16le"], case)
+    path = case / "Target.bend"
+    text = path.read_text()
+    for before, after in (("W.Const64{8n}", "W.Const64{7n}"),
+                          ("66n, 8n, 167n", "66n, 7n, 167n")):
+        if text.count(before) != 1:
+            raise AssertionError("unexpected word reader layout")
+        text = text.replace(before, after)
+    path.write_text(text)
+    result = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case,
+                            capture_output=True, text=True)
+    if not result.returncode or "execution" not in result.stdout + result.stderr:
+        raise AssertionError("changed Wasm shift escaped the execution check")
+
+    source = LIBRARY.read_text()
+    path = work / "wrong_word.goose"
+    for before, after, reason in [
+        ("as u16 << 8", "as u16 << 7", "half-width shift"),
+        ("return u16le(data, at)", "return u16be(data, at)", "SOME PROOFS FAIL"),
+        ("!range_ok(data, at, 2)", "!range_ok(data, at, 1)", "SOME PROOFS FAIL"),
+        ("data[at + 1] as u16", "data[at] as u16", "SOME PROOFS FAIL"),
+    ]:
+        if before not in source:
+            raise AssertionError("binary word fixture has changed")
+        path.write_text(source.replace(before, after, 1))
+        verify(path, "read_u16le", ROOT / "examples/binary/u16le", "--params", "const u8[:],i64",
+               failure=reason)
+    print("Wrong shifts, byte order, width guard and byte offset were rejected")
+
+
 def signed_reader():
     for level in ("-O0", "-O2"):
         folder = verify(LIBRARY, "read_i8", ROOT / "examples/read_i8", "--params", "const u8[:],i64",
@@ -684,6 +723,7 @@ with tempfile.TemporaryDirectory() as directory:
     changed_pointer(work, borrow)
     changed_loop(work, field)
     signed_reader()
+    word_readers(work)
     if SELFHOST.is_dir():
         compiler_examples()
     else:

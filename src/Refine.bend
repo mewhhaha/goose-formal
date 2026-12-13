@@ -95,6 +95,8 @@ def logic(
       Unit{}
     case S.SignedGe{} _:
       Unit{}
+    case S.Join{n, low} _:
+      Unit{}
     case S.Sub{} _:
       Unit{}
 
@@ -121,6 +123,10 @@ def arithmetic(
     case S.SignedLe{}:
       {==}
     case S.SignedGe{}:
+      {==}
+    case S.Join{n, True{}}:
+      {==}
+    case S.Join{n, False{}}:
       {==}
     case S.Sub{}:
       subtract(m, a, b)
@@ -232,6 +238,10 @@ def simulation(e, env, m):
       unary(~S.second, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}), simulation(x, env, m), {==})
     case G.WrapI8{x}:
       unary(~S.wrap_i8, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}), simulation(x, env, m), {==})
+    case G.WrapI16{x}:
+      unary(~S.wrap_i16, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}), simulation(x, env, m), {==})
+    case G.Reinterpret{w, x}:
+      simulation(x, env, m)
     case G.Length{x}:
       unary(~S.length, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}), simulation(x, env, m), {==})
     case G.Call{id, frame}:
@@ -242,6 +252,10 @@ def simulation(e, env, m):
              simulation(x, env, m), simulation(y, env, m))
     case G.Endpoint{x, y}:
       strict(~S.endpoint, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}),
+             G.eval(y, env, S.Exact{}), G.eval(y, env, S.Modulo{m}),
+             simulation(x, env, m), simulation(y, env, m))
+    case G.Limit{x, y}:
+      strict(~S.capped, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}),
              G.eval(y, env, S.Exact{}), G.eval(y, env, S.Modulo{m}),
              simulation(x, env, m), simulation(y, env, m))
     case G.Slice{x, y}:

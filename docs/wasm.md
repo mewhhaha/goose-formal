@@ -52,10 +52,11 @@ The only memory write supported is to an exclusive record's position field.
 
 ## Byte loads and calls
 
-`make read` checks `read_u8` and its call to `range_ok`. Calls in this
-fragment have just the arguments on the stack. The callee gets a fresh
-frame. Returning restores the caller's locals and passes back the result
-stack. A call to an error handler followed by `unreachable` is modeled
+`make read` checks `read_u8` and its call to `range_ok`. A call consumes
+its arguments from the top of the stack and starts a fresh frame.
+Returning restores the caller's locals and places the results above
+any saved operands. Void blocks and guards also preserve operands below
+their inputs. A call to an error handler followed by `unreachable` is modeled
 as a fault. A successful result therefore excludes that path.
 
 The same target checks `read_i8`. At `-O0` the module calls `read_u8`,
@@ -64,6 +65,24 @@ The source capture is independent of this decision. The Wasm proof
 compares the two implementations with their respective compiled code,
 requiring the signed result to come from `i32.extend8_s`. The interpreter
 represents that signed value by the low byte and an explicit signed tag.
+
+## Integer reads
+
+`make words` checks the compiled integer readers against a
+[bytewise specification](../src/Endian.bend). A 16-bit read must load
+two bytes in bounds, shift the high byte by eight and OR it with the
+low byte. Either evaluation order is supported. A signed 16-bit result
+uses `i32.extend16_s`. For 32- and 64-bit integers the ABI directly
+carries the bit pattern.
+
+The evaluator retains the width of an unsigned value and recognizes
+only the matching half-width shift, disjoint OR, and redundant masks.
+[Bits.bend](../src/Bits.bend) proves the arithmetic used for those
+operations under the usual input width assumptions. The runtime tests
+call the captured body at unaligned addresses and at the end of memory,
+compare the result with JavaScript's `DataView` and check all memory.
+
+## Addressing memory
 
 The [memory proofs](../src/Memory.bend) cover a packed slice and an i64
 index. The interpreter retains the slice and the full index when it sees

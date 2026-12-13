@@ -127,7 +127,7 @@ def checked_signature(function, actual):
     ref_id = reference["id"] if reference else None
 
     def abi(types):
-        return bytes(0x7f if t in (1, 2, 6, ref_id) else 0x7e for t in types)
+        return bytes(0x7f if t in (1, 2, 3, 4, 6, 7, 8, ref_id) else 0x7e for t in types)
 
     expect(actual == (abi(function["params"]), abi(function["results"])),
            "Wasm signature differs from Goose ABI")

@@ -1,0 +1,6 @@
+[
+  {"function": "read_u16le", "params": "const u8[:],i64", "proofs": "binary/u16le"},
+  {"function": "read_i16le", "params": "const u8[:],i64", "proofs": "binary/i16le"},
+  {"function": "read_u16be", "params": "const u8[:],i64", "proofs": "binary/u16be"},
+  {"function": "read_i16be", "params": "const u8[:],i64", "proofs": "binary/i16be"}
+]

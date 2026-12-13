@@ -97,6 +97,44 @@ if (name === "select") {
   for (const token of ids) {
     assert.equal(call(token), mapping.get(token) ?? (flip ? token : 0n), name + "(" + token + ")");
   }
+} else if (/^read_[iu](16|32|64)(le|be)$/.test(name)) {
+  const [, sign, bits, order] = /^read_([iu])(16|32|64)(le|be)$/.exec(name);
+  const width = Number(bits) / 8;
+  const signed = sign === "i";
+  const bytes = Uint8Array.of(0xff, 0x80, 0, 0x7f, 0x42, 0x33, 0x19, 0x99,
+    0x48, 0x23, 0x97, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff);
+  const view = new DataView(bytes.buffer);
+  const get = "get" + (width === 8 ? "Big" : "") + (signed ? "Int" : "Uint") + bits;
+  const offsets = [-(1n << 63n), -1n, ...Array.from({ length: bytes.length + 2 }, (_, i) => BigInt(i)),
+    (1n << 32n) + 1n, (1n << 63n) - 1n];
+  const memory = instance.exports.memory.buffer;
+  const actual = Buffer.from(memory);
+  const expected = Buffer.from(actual);
+  for (let size = 0; size <= bytes.length; ++size) {
+    for (const [base, record] of [[1025, actual.length - 16], [actual.length - size, 257]]) {
+      const slice = (BigInt(size) << 32n) | BigInt(base);
+      for (const mem of [actual, expected]) {
+        mem.set(bytes.subarray(0, size), base);
+        if (wasm.record) mem.writeBigUInt64LE(slice, record);
+      }
+      for (const offset of offsets) {
+        const ok = offset >= 0n && offset + BigInt(width) <= size;
+        const want = ok ? view[get](Number(offset), order === "le") : width === 8 ? 0n : 0;
+        if (wasm.record) {
+          actual.writeBigInt64LE(offset, record + 8);
+          expected.writeBigInt64LE(ok ? offset + BigInt(width) : offset, record + 8);
+        }
+        let [value, flag] = wasm.record ? call(record) : call(slice, offset);
+        // Wasm i32 and i64 cross the JS boundary as signed integers.
+        if (!signed && width === 4) value >>>= 0;
+        if (!signed && width === 8) value = BigInt.asUintN(64, value);
+        const context = name + " at " + offset + ", length " + size;
+        assert.deepEqual([value, flag], [want, Number(ok)], context);
+        assert.equal(instance.exports.memory.buffer, memory);
+        assert(actual.equals(expected), "memory mismatch for " + context);
+      }
+    }
+  }
 } else if (name === "read_i8") {
   const mem = new Uint8Array(instance.exports.memory.buffer);
   const base = mem.length - 256;

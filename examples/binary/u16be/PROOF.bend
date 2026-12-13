@@ -1,0 +1,22 @@
+import Base
+import ./Endian.bend as E
+import ./LAWS.bend as Laws
+import ./Safety.bend as Safety
+
+def Laws.big_endian(xs, pos):
+  match xs pos:
+    case Nil{} 0n:
+      {==}
+    case Nil{} 1n+i:
+      {==}
+    case a <> Nil{} 0n:
+      {==}
+    case a <> b <> Nil{} 0n:
+      {==}
+    case a <> b <> c <> t 0n:
+      {==}
+    case a <> t 1n+i:
+      Laws.big_endian(t, i)
+
+def Safety.total(xs, pos):
+  (E.read(False{}, 2n, xs, pos), Laws.big_endian(xs, pos))
