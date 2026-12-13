@@ -294,7 +294,10 @@ class Target:
                        6: "Small", 7: "Half", 8: "Full32", 10: "Float32", 11: "Float64"}.get(t, "Long")
                 if capture.writer and t in (5, 9):
                     tag = "Wide"
-                slot = f"W.{tag}{{p{i}}}"
+                value = f"p{i}"
+                if tag == "Wide" and capture.writer.get("loop_bound"):
+                    value = f"S.bits64({value})"
+                slot = f"W.{tag}{{{value}}}"
             if capture.writer and i == 0:
                 image = "W.Unknown{}"
                 if data := self.metadata.get("static_data"):
@@ -398,6 +401,62 @@ law compiled:
         return (program, finish) if manual else (program + finish, "")
 
 
+def writer_space(ir, functions):
+    """Fixed maximum over early exits, plus every possible slice length."""
+    nodes, sizes = ir["nodes"], {}
+    limits = {f["root"]: f.get("writer", {}).get("loop_bound") for f in functions}
+
+    def reservation(root):
+        if root in sizes:
+            return sizes[root]
+        inputs = {p["symbol"]: i for i, p in enumerate(chain(nodes, nodes[root]["first"]))}
+
+        def length_of(arg):
+            expect(arg["kind"] == 17 and arg["symbol"] in inputs
+                   and ir["types"][arg["type_id"]]["size"] == 8,
+                   "expected a whole input slice in a writer call")
+            return inputs[arg["symbol"]]
+
+        def amount(stmt):
+            expect(stmt["kind"] == 20, "expected writer call")
+            target = ir["symbols"][stmt["symbol"]]
+            args = list(chain(nodes, stmt["first"]))
+            if target["flags"] & 64:
+                ty = ir["types"][args[1]["type_id"]]
+                if ty["kind"] == 6:
+                    return 0, [length_of(args[1])]
+                return (1 if ty["id"] == 6 else ty["count"]), []
+            added, used = reservation(target["node"])
+            return added, [length_of(args[i]) for i in used]
+
+        def block(body):
+            size = early = 0
+            lengths = []
+            for stmt in chain(nodes, nodes[body]["first"]):
+                if stmt["kind"] in (10, 36):
+                    continue
+                if stmt["kind"] == 27:
+                    actions = list(chain(nodes, nodes[stmt["right"]]["first"]))
+                    if actions[-1]["kind"] == 33 and len(actions) == 2:
+                        added, used = amount(actions[0])
+                        early = max(early, size + added)
+                        lengths.extend(used)
+                elif stmt["kind"] == 30:
+                    added, used = block(stmt["right"])
+                    size += limits[root] * added
+                    lengths.extend(used * limits[root])
+                else:
+                    added, used = amount(stmt)
+                    size += added
+                    lengths.extend(used)
+            return max(size, early), lengths
+
+        sizes[root] = block(nodes[root]["right"])
+        return sizes[root]
+
+    return reservation(functions[0]["root"])
+
+
 def decode(ir, captured, source, stats, module):
     expect(captured.writer or captured.product or (captured.projected and not captured.results)
            or captured.results in ([1], [5], [7], [8], [9], [12, 1])
@@ -458,40 +517,7 @@ def decode(ir, captured, source, stats, module):
         # Count the projected source writes, independent of how many
         # temporary stores the optimizer uses. Wasm checks the limit
         # on each actual payload write and both final header values.
-        nodes = ir["nodes"]
-        sizes = {}
-
-        def reservation(root):
-            if root not in sizes:
-                inputs = {p["symbol"]: i for i, p in enumerate(chain(nodes, nodes[root]["first"]))}
-                lengths = []
-                size = 0
-                for stmt in chain(nodes, nodes[nodes[root]["right"]]["first"]):
-                    if stmt["kind"] == 10:
-                        continue
-                    target = ir["symbols"][stmt["symbol"]]
-                    args = list(chain(nodes, stmt["first"]))
-
-                    def length_of(arg):
-                        expect(arg["kind"] == 17 and arg["symbol"] in inputs
-                               and ir["types"][arg["type_id"]]["size"] == 8,
-                               "expected a whole input slice in a writer call")
-                        return inputs[arg["symbol"]]
-
-                    if target["flags"] & 64:
-                        ty = ir["types"][args[1]["type_id"]]
-                        if ty["kind"] == 6:
-                            lengths.append(length_of(args[1]))
-                        else:
-                            size += 1 if ty["id"] == 6 else ty["count"]
-                    else:
-                        added, used = reservation(target["node"])
-                        size += added
-                        lengths.extend(length_of(args[i]) for i in used)
-                sizes[root] = size, lengths
-            return sizes[root]
-
-        spare, lengths = reservation(functions[0]["root"])
+        spare, lengths = writer_space(ir, functions)
         if lengths:
             meta["spare_lengths"] = lengths
         if images:

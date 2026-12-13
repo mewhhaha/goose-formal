@@ -28,6 +28,14 @@ type Value is Data:
 def word(n: Nat) -> Value:
   Good{Word{n}}
 
+# Turn an arbitrary natural parameter into the 64-bit pattern supplied
+# at a word-valued ABI boundary.
+def bits64(x: Nat) -> Nat:
+  B.low(64n,x)
+
+def word64(x: Nat) -> Value:
+  word(bits64(x))
+
 def boundary(negative: Bool, bits: Nat) -> Value:
   Good{Limit{negative, bits}}
 
@@ -145,6 +153,18 @@ def shr(value: Atom, count: Atom) -> Value:
   match value count:
     case Word{x} Word{n}:
       word(B.high(n, x))
+    case _ _:
+      Fault{}
+
+# Arithmetic i64 shift by an in-range constant. Replicate the sign bit
+# in the vacated high positions and keep the remaining low positions.
+def signed_shift(+x: Nat, +n: Nat) -> Nat:
+  B.fill(Z.high(63n,x),Nat.sub(64n,n),n,B.high(n,x))
+
+def shr_signed(value: Atom, count: Atom) -> Value:
+  match value count:
+    case Word{x} Word{n}:
+      word(signed_shift(x,n))
     case _ _:
       Fault{}
 
@@ -511,6 +531,8 @@ def threshold(op: Op, inclusive: Bool, bits: Nat, x: Nat) -> Value:
     # A compact 2^32-1 mask keeps the low 32 bits (Mask.low_mask).
     case BitAnd{64n} True{}:
       word(B.low(bits,x))
+    case Lt{} False{}:
+      bit(Bool.not(Z.high(bits,x)))
     case SignedLt{} False{}:
       bit(Z.fits(bits, x))
     case SignedLe{} True{}:
@@ -570,6 +592,15 @@ def scan(op: Op, byte: Nat, limit: Value, data: Value) -> Value:
       scan_value(op, byte, size, view)
     case _ _:
       Fault{}
+
+# A continuing writer supplies both live locals. An early return
+# supplies the completed buffer. A fault propagates without another step.
+def resume(result: Value, step: @+a:Value -> @+b:Value -> Value) -> Value:
+  match result:
+    case Good{Pair{x,y}}:
+      step(Good{x},Good{y})
+    case other:
+      other
 
 # A strict binding inside an expression, for example after an early return.
 def bind(+value: Value, body: @+v:Value -> Value) -> Value:

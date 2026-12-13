@@ -1453,6 +1453,46 @@ def writers(work):
     changed_writer_code(work, folders["write_u8"])
 
 
+def bounded_writers(work):
+    # The tenth iteration terminates normally. A one-bit change needs
+    # one more iteration, and a reversed guard exits after the first.
+    path = work / "bounded.goose"
+    template = """fn bounded(out: u8[>..]&, b: u8) {
+    var count: u64 = 512;
+    loop {
+        out.push(b);
+        count = count >> 1;
+        if count == 0 { return; }
+    }
+}
+"""
+    proofs = work / "bounded"
+    proofs.mkdir()
+    (proofs / "LAWS.bend").write_text("""import Base
+import ./Semantics.bend as S
+import ./Model.bend as Model
+
+law ten:
+  for +xs: List<&2,Nat>
+  for +b: Nat
+  {Model.run(xs,b) == S.Good{S.Buffer{xs,[b,b,b,b,b,b,b,b,b,b]}} : S.Value}
+""")
+    (proofs / "PROOF.bend").write_text("""import Base
+import ./LAWS.bend as L
+
+def L.ten(xs,b):
+  {==}
+""")
+    path.write_text(template)
+    folder = verify(path, "bounded", proofs)
+    run(CLI, "replay", folder / "receipt.json", "--kernel-only")
+    for changed in [template.replace("512", "1024"), template.replace("==", "!="),
+                    template.replace(">> 1", ">> 2")]:
+        path.write_text(changed)
+        verify(path, "bounded", proofs, failure="SOME PROOFS FAIL")
+    print("Ten writer iterations passed. Exhaustion, reversed exit and wrong shift were rejected.")
+
+
 def checked_casts(work):
     # A ninth bit can reach a checked u8 conversion. Prematurely
     # truncating it would make both functions seem total.
@@ -1630,6 +1670,7 @@ with tempfile.TemporaryDirectory() as directory:
     float_readers(work)
     writers(work)
     checked_casts(work)
+    bounded_writers(work)
     changed_writes(work)
     record_calls(work)
     shared_records(work)

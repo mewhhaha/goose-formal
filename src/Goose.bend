@@ -31,6 +31,9 @@ type Expr is Data:
   Narrow{width: Nat, operand: Expr}
   CheckedNarrow{width: Nat, operand: Expr}
   Shr{operand: Expr, count: Expr}
+  SignedShr{operand: Expr, count: Expr}
+  Loop{limit: Nat, out: Nat, state: Nat, body: Expr}
+  Step{out: Nat, state: Nat, body: Expr, rest: Expr}
   Pair{first: Expr, second: Expr}
   First{pair: Expr}
   Second{pair: Expr}
@@ -64,16 +67,47 @@ def lookup(env: Env, +symbol: Nat) -> S.Value:
     case Bind{id, v, prev}:
       S.choose(S.bit(Nat.is_eq(id, symbol)), v, lookup(prev, symbol))
 
-# The only checked cast admitted here is from a slice length, which is
-# nonnegative. Reinterpreting i64 bits as u64 also preserves the word.
-def eval(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
+# A step returns a buffer on exit, a pair of new values on fall-through.
+# Keep the next iteration separate so an evaluated step is only used once.
+def copies(fuel: Nat, +out: Nat, +state: Nat, +body: Expr) -> Expr:
+  match fuel:
+    case 0n:
+      Abort{}
+    case 1n+n:
+      Step{out,state,body,copies(n,out,state,body)}
+
+# Writer loops occur in statement position. Keep the updates as ordinary
+# strict lets. A path exhausting the budget must fail the totality proof.
+def prepare(e: Expr) -> Expr:
   match e:
+    case Loop{limit, out, state, body}:
+      copies(limit,out,state,prepare(body))
+    case Call{i, frame}:
+      Call{i,prepare(frame)}
+    case Block{x}:
+      Block{prepare(x)}
+    case Return{x}:
+      Return{prepare(x)}
+    case Let{i, x, tail}:
+      Let{i,prepare(x),prepare(tail)}
+    case If{c, y, n}:
+      If{c,prepare(y),prepare(n)}
+    case other:
+      other
+
+def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
+  match e:
+    case Step{out, state, body, rest}:
+      S.resume(execute(body,env,policy),
+        +a => +b => execute(rest,Bind{state,b,Bind{out,a,env}},policy))
+    case Loop{limit, out, state, body}:
+      S.Fault{}
     case Abort{}:
       S.Fault{}
     case Name{sym}:
       lookup(env, sym)
     case Update{sym, ordinal, x}:
-      S.update(eval(x, env, policy), lookup(env, sym), ordinal)
+      S.update(execute(x, env, policy), lookup(env, sym), ordinal)
     case Member{sym, ordinal}:
       S.member(lookup(env, sym), ordinal)
     case Boolean{b}:
@@ -89,77 +123,82 @@ def eval(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
     case Integer{n}:
       S.word(n)
     case Length{xs}:
-      S.length(eval(xs, env, policy))
+      S.length(execute(xs, env, policy))
     case Index{x, y}:
-      S.apply(~S.index, eval(x, env, policy), eval(y, env, policy))
+      S.apply(~S.index, execute(x, env, policy), execute(y, env, policy))
     case Column{x, y}:
-      S.apply(~S.column, eval(x, env, policy), eval(y, env, policy))
+      S.apply(~S.column, execute(x, env, policy), execute(y, env, policy))
     case Endpoint{x, y}:
-      S.apply(~S.endpoint, eval(x, env, policy), eval(y, env, policy))
+      S.apply(~S.endpoint, execute(x, env, policy), execute(y, env, policy))
     case Limit{x, y}:
-      S.apply(~S.capped, eval(x, env, policy), eval(y, env, policy))
+      S.apply(~S.capped, execute(x, env, policy), execute(y, env, policy))
     case Slice{x, y}:
-      S.apply(~S.subview, eval(x, env, policy), eval(y, env, policy))
+      S.apply(~S.subview, execute(x, env, policy), execute(y, env, policy))
     case While{bound, data, op, byte}:
-      S.scan(op, byte, eval(bound, env, policy), eval(data, env, policy))
+      S.scan(op, byte, execute(bound, env, policy), execute(data, env, policy))
     case EmptyBytes{}:
       S.buffer(Nil{})
     case Append{x, y}:
-      S.apply(~S.splice, eval(x, env, policy), eval(y, env, policy))
+      S.apply(~S.splice, execute(x, env, policy), execute(y, env, policy))
     case Push{x, y}:
-      S.apply(~S.push, eval(x, env, policy), eval(y, env, policy))
+      S.apply(~S.push, execute(x, env, policy), execute(y, env, policy))
     case Unsigned{x}:
-      S.unsigned(eval(x, env, policy))
+      S.unsigned(execute(x, env, policy))
     case CheckedNarrow{w, x}:
-      S.apply(~S.checked_narrow, S.word(w), eval(x, env, policy))
+      S.apply(~S.checked_narrow, S.word(w), execute(x, env, policy))
     case Narrow{w, x}:
-      S.apply(~S.narrow, S.word(w), eval(x, env, policy))
+      S.apply(~S.narrow, S.word(w), execute(x, env, policy))
+    case SignedShr{x, y}:
+      S.apply(~S.shr_signed, execute(x, env, policy), execute(y, env, policy))
     case Shr{x, y}:
-      S.apply(~S.shr, eval(x, env, policy), eval(y, env, policy))
+      S.apply(~S.shr, execute(x, env, policy), execute(y, env, policy))
     case Advance{x, y}:
-      S.apply(~S.advance, eval(x, env, policy), eval(y, env, policy))
+      S.apply(~S.advance, execute(x, env, policy), execute(y, env, policy))
     case Pair{x, y}:
-      S.apply(~S.pair, eval(x, env, policy), eval(y, env, policy))
+      S.apply(~S.pair, execute(x, env, policy), execute(y, env, policy))
     case First{p}:
-      S.first(eval(p, env, policy))
+      S.first(execute(p, env, policy))
     case Second{p}:
-      S.second(eval(p, env, policy))
+      S.second(execute(p, env, policy))
     case From32{x}:
-      S.from32(eval(x, env, policy))
+      S.from32(execute(x, env, policy))
     case From64{x}:
-      S.from64(eval(x, env, policy))
+      S.from64(execute(x, env, policy))
     case To32{x}:
-      S.to32(eval(x, env, policy))
+      S.to32(execute(x, env, policy))
     case To64{x}:
-      S.to64(eval(x, env, policy))
+      S.to64(execute(x, env, policy))
     case WrapI8{x}:
-      S.wrap_i8(eval(x, env, policy))
+      S.wrap_i8(execute(x, env, policy))
     case WrapI16{x}:
-      S.wrap_i16(eval(x, env, policy))
+      S.wrap_i16(execute(x, env, policy))
     case Widen16{x}:
-      S.widen16(eval(x, env, policy))
+      S.widen16(execute(x, env, policy))
     case Widen32{x}:
-      S.widen32(eval(x, env, policy))
+      S.widen32(execute(x, env, policy))
     case Reinterpret{width, x}:
-      eval(x, env, policy)
+      execute(x, env, policy)
     case Call{id, frame}:
       # Each direct call has a fresh frame of parameter lets followed
       # by the callee body. The caller environment is immutable.
-      eval(frame, env, policy)
+      execute(frame, env, policy)
     case CastU64{x}:
-      eval(x, env, policy)
+      execute(x, env, policy)
     case WrapU64{x}:
-      eval(x, env, policy)
+      execute(x, env, policy)
     case Not{x}:
-      S.invert(eval(x, env, policy))
+      S.invert(execute(x, env, policy))
     case Binary{op, x, y}:
-      S.binary(op, policy, eval(x, env, policy), eval(y, env, policy))
+      S.binary(op, policy, execute(x, env, policy), execute(y, env, policy))
     case If{c, y, n}:
-      S.choose(eval(c, env, policy), eval(y, env, policy), eval(n, env, policy))
+      S.choose(execute(c, env, policy), execute(y, env, policy), execute(n, env, policy))
     case Let{sym, x, rest}:
-      +v = eval(x, env, policy)
-      S.seq(v, eval(rest, Bind{sym, v, env}, policy))
+      +v = execute(x, env, policy)
+      S.seq(v, execute(rest, Bind{sym, v, env}, policy))
     case Return{x}:
-      eval(x, env, policy)
+      execute(x, env, policy)
     case Block{x}:
-      eval(x, env, policy)
+      execute(x, env, policy)
+
+def eval(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
+  execute(prepare(e),env,policy)

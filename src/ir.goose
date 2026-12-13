@@ -22,6 +22,7 @@ let N_ARRAY = 24;
 let N_PRODUCT = 26;
 let N_IF = 27;
 let N_WHILE = 28;
+let N_LOOP = 30;
 let N_RETURN = 33;
 let N_ASSIGN = 36;
 let N_CAST = 45;

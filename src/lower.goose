@@ -364,11 +364,10 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         out.append(str(if field == 0 { "S.first(v" } else { "S.second(v" }, c.cell, ")"));
     } else if n.kind == N_NAME {
         if cursor_type(ir, n.ty) || projected(ir, n.ty) { reject(ir, n, "reference escape"); }
-        for b, i in c.bindings {
-            if b.symbol >= 0 && b.symbol == n.symbol && b.ty == n.ty {
-                out.append(str("v", i));
-                return;
-            }
+        let i = latest(c.bindings, n.symbol);
+        if i >= 0 && n.symbol >= 0 && c.bindings[i].ty == n.ty {
+            out.append(str("v", i));
+            return;
         }
         // A module constant has a checked immutable declaration, a
         // literal initializer and no conversions. Resolve by symbol.
@@ -432,18 +431,19 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         work.memory = true;
         out.append("S.apply(~S.capped, v0, ");
         emit_sum(c, n, work, out); out.push(')');
-    } else if n.kind == N_BINARY && n.integer == 44 && n.ty >= U8 && n.ty <= U64 && n.aux == n.ty {
+    } else if n.kind == N_BINARY && n.integer == 44 && n.ty >= I64 && n.ty <= U64 && n.aux == n.ty {
         let amount = ir.nodes[n.right];
         if ir.nodes[n.left].ty != n.ty || amount.kind != N_INTEGER || amount.ty != I64 ||
-           amount.integer < 0 || amount.integer >= (8 << (n.ty - U8)) {
-            reject(ir, n, "expected an in-range constant logical shift");
+           amount.integer < 0 || amount.integer >= (if n.ty == I64 { 64 } else { 8 << (n.ty - U8) }) {
+            reject(ir, n, "expected an in-range constant right shift");
         }
-        out.append("S.apply(~S.shr, ");
+        out.append(if n.ty == I64 { "S.apply(~S.shr_signed, " } else { "S.apply(~S.shr, " });
         expr(c, n.left, work, out); out.append(", ");
         expr(c, n.right, work, out); out.push(')');
-    } else if n.kind == N_BINARY && n.integer == 50 && n.ty == U32 && n.aux == U32 &&
-              ir.nodes[n.left].ty == U32 && ir.nodes[n.right].ty == U32 {
-        out.append("S.binary(S.BitOr{32n}, S.Exact{}, ");
+    } else if n.kind == N_BINARY && n.integer == 50 && n.ty >= I64 && n.ty <= U64 && n.aux == n.ty &&
+              ir.nodes[n.left].ty == n.ty && ir.nodes[n.right].ty == n.ty {
+        let width = if n.ty == I64 { 64 } else { 8 << (n.ty - U8) };
+        out.append(str("S.binary(S.BitOr{", width, "n}, S.Exact{}, "));
         expr(c, n.left, work, out); out.append(", ");
         expr(c, n.right, work, out); out.push(')');
     } else if n.kind == N_BINARY && n.integer == 50 && n.ty >= U16 && n.ty <= U64 && n.aux == n.ty {
@@ -790,9 +790,198 @@ recursive fn edit(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     } else { reject(ir, n, "expected a field update or record reborrow"); }
 }
 
+// Writer locals are immutable Bend values. Each assignment introduces
+// a fresh version and a fall-through edge passes the latest versions.
+fn latest(bs: const Binding[:], sym: i64) -> i64 {
+    var i = bs.len;
+    while i > 0 {
+        i -= 1;
+        if bs[i].symbol == sym { return i; }
+    }
+    return -1;
+}
+
+fn has_loop(ir: IR, f: Node) -> bool {
+    var id = ir.nodes[f.right].first;
+    while id >= 0 {
+        if ir.nodes[id].kind == N_LOOP { return true; }
+        id = ir.nodes[id].next;
+    }
+    return false;
+}
+
+fn writer_signature(count: i64, out: u8[>..]&, step: bool) {
+    for i in count {
+        if i > 0 || step { out.append(", "); }
+        out.append(str("+v", i, ": S.Value"));
+    }
+    out.append(") -> S.Value:\n");
+}
+
+fn writer_edge(index: i64, bindings: const Binding[:], width: i64, state: i64, out: u8[>..]&) {
+    out.append(str("round", index, if state >= 0 { "(n" } else { "(10n" }));
+    for i in width {
+        if state >= 0 && bindings[i].symbol == bindings[0].symbol {
+            out.append(", buffer");
+        } else if state >= 0 && bindings[i].symbol == state {
+            out.append(", next");
+        } else {
+            out.append(str(", v", latest(bindings, bindings[i].symbol)));
+        }
+    }
+    out.push(')');
+}
+
+fn writer_action(c: Context, id: i64, work: Work&, out: u8[>..]&) {
+    let n = c.ir.nodes[id];
+    if n.kind != N_CALL || n.symbol < 0 ||
+       ((c.ir.symbols[n.symbol].flags & S_BUILTIN) == 0 && n.ty != 0) {
+        reject(c.ir, n, "expected a byte write or void writer call");
+    }
+    expr(c, id, work, out, true);
+}
+
+fn writer_return(c: Context, id: i64, work: Work&, out: u8[>..]&) {
+    var ret = id;
+    if c.ir.nodes[id].kind == N_CALL {
+        writer_action(c, id, work, out);
+        ret = c.ir.nodes[id].next;
+    } else {
+        out.append(str("v", c.cell));
+    }
+    if ret < 0 || c.ir.nodes[ret].kind != N_RETURN || c.ir.nodes[ret].symbol != c.function.symbol ||
+       c.ir.nodes[ret].first >= 0 || c.ir.nodes[ret].next >= 0 {
+        reject(c.ir, c.ir.nodes[id], "expected an early void return");
+    }
+}
+
+fn writer_assignment(c: Context, n: Node, condition: i64, work: Work&, out: u8[>..]&) -> Binding {
+    let ir = c.ir;
+    if n.integer != 36 || n.left < 0 || n.right < 0 || n.ty != 0 { reject(ir, n, "expected assignment"); }
+    let lhs = ir.nodes[n.left];
+    let prev = latest(c.bindings, lhs.symbol);
+    if lhs.kind != N_NAME || lhs.symbol < 0 || lhs.coerced >= 0 || prev < 0 ||
+       c.bindings[prev].ty != lhs.ty || ir.nodes[n.right].ty != lhs.ty { reject(ir, n, "expected local update"); }
+    let decl = ir.symbols[lhs.symbol].declaration;
+    if decl < 0 || ir.nodes[decl].kind != N_VARIABLE || (ir.nodes[decl].flags & F_VAR) == 0 {
+        reject(ir, n, "expected mutable local");
+    }
+    if condition >= 0 {
+        out.append("S.choose("); expr(c, condition, work, out); out.append(", ");
+    }
+    expr(c, n.right, work, out);
+    if condition >= 0 { out.append(str(", v", prev, ")")); }
+    return Binding { lhs.symbol, lhs.ty };
+}
+
+// Generate a recursive function on the budget. The independent capture
+// keeps a loop node and the interpreter expands only its continuing paths.
+fn emit_writer(ir: IR, index: i64, work: Work&, result: u8[>..]&) {
+    let f = ir.nodes[index];
+    var bindings: Binding[>..] = [];
+    var out: u8[>..] = [];
+    var entry: u8[>..] = [];
+    var id = f.first;
+    while id >= 0 {
+        let p = ir.nodes[id];
+        if p.kind != N_PARAM || p.symbol < 0 { reject(ir, p, "unsupported parameter"); }
+        bindings.push(Binding { p.symbol, p.ty });
+        id = p.next;
+    }
+    out.append(str("def fn", index, "("));
+    writer_signature(bindings.len, out, false);
+    out.append("  ");
+    var closes = bindings.len;
+    for i in closes { out.append(str("S.seq(v", i, ", ")); }
+    id = ir.nodes[f.right].first;
+    var width = 0;
+    var state = -1;
+    var cell = 0;
+    while id >= 0 {
+        let action = ir.nodes[id];
+        if action.kind == N_LOOP {
+            if width != 0 || action.next >= 0 || action.right < 0 || ir.nodes[action.right].kind != N_BLOCK {
+                reject(ir, action, "expected a final writer loop");
+            }
+            width = bindings.len;
+            if state < 0 { reject(ir, action, "expected one mutable local carried by the writer loop"); }
+            writer_edge(index, bindings, width, -1, out);
+            for i in closes { out.push(')'); }
+            out.append("\n\n");
+            entry.append(out);
+            out.clear();
+            closes = 0;
+            out.append(str("def round", index, "(fuel: Nat"));
+            writer_signature(width, out, true);
+            out.append("  match fuel:\n    case 0n:\n      S.Fault{}\n    case 1n+n:\n      S.resume(");
+            id = ir.nodes[action.right].first;
+            continue;
+        }
+        var op = id;
+        var condition = -1;
+        if action.kind == N_IF {
+            if action.ty != 0 || action.third >= 0 || action.left < 0 || ir.nodes[action.left].ty != BOOL ||
+               action.right < 0 || ir.nodes[action.right].kind != N_BLOCK || ir.nodes[action.right].first < 0 {
+                reject(ir, action, "expected a guarded writer action");
+            }
+            op = ir.nodes[action.right].first;
+            condition = action.left;
+            if ir.nodes[op].kind != N_ASSIGN {
+                out.append("S.choose(");
+                expr(Context { ir, bindings, f, cell }, condition, work, out);
+                out.append(", ");
+                writer_return(Context { ir, bindings, f, cell }, op, work, out);
+                out.append(", ");
+                closes++;
+                id = action.next;
+                continue;
+            }
+            if ir.nodes[op].next >= 0 { reject(ir, action, "expected a single conditional update"); }
+        }
+        out.append("S.bind(");
+        let n = ir.nodes[op];
+        let slot = bindings.len;
+        if n.kind == N_VARIABLE {
+            if n.symbol < 0 || (n.flags & F_MULTI) != 0 || n.right < 0 ||
+               n.ty != ir.nodes[n.right].ty || n.coerced >= 0 { reject(ir, n, "expected a single writer local"); }
+            expr(Context { ir, bindings, f, cell }, n.right, work, out);
+            if width == 0 && (n.flags & F_VAR) != 0 {
+                state = if state != -1 { -2 } else { n.symbol };
+            }
+            bindings.push(Binding { n.symbol, n.ty });
+        } else if n.kind == N_ASSIGN {
+            let item = writer_assignment(Context { ir, bindings, f, cell }, n, condition, work, out);
+            bindings.push(item);
+        } else {
+            writer_action(Context { ir, bindings, f, cell }, op, work, out);
+            cell = slot;
+            bindings.push(Binding { ir.nodes[f.first].symbol, ir.nodes[f.first].ty });
+        }
+        out.append(str(", +v", slot, " => "));
+        closes++;
+        id = action.next;
+    }
+    if width == 0 { out.append(str("v", cell)); }
+    else { out.append(str("S.apply(~S.pair, v", cell, ", v", latest(bindings, state), ")")); }
+    for i in closes { out.push(')'); }
+    if width > 0 {
+        out.append(", +buffer => +next => ");
+        writer_edge(index, bindings, width, state, out);
+        out.push(')');
+    }
+    out.append("\n\n");
+    result.append(out);
+    result.append(entry);
+}
+
 fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     let f = ir.nodes[index];
     check_function(ir, f);
+    if writer(ir, f) {
+        work.memory = true;
+        emit_writer(ir, index, work, out);
+        return;
+    }
     var bindings: Binding[>..] = [];
     var cell = if stateful(ir, f) { 0 } else { -1 };
     if cell >= 0 { work.memory = true; }
@@ -835,41 +1024,6 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         for i in cell { out.append(str("S.seq(v", i, ", ")); }
         out.append(str("v", cell));
         for i in cell { out.push(')'); }
-        out.append("\n\n");
-        return;
-    }
-    if writer(ir, f) {
-        // An immutable local keeps its own slot. Only effectful calls
-        // replace the binding for the exclusive buffer.
-        while id >= 0 {
-            let action = ir.nodes[id];
-            if action.kind == N_VARIABLE {
-                if action.symbol < 0 || (action.flags & (F_VAR | F_MULTI)) != 0 || action.right < 0 ||
-                   action.ty != ir.nodes[action.right].ty || action.coerced >= 0 {
-                    reject(ir, action, "expected an immutable writer local");
-                }
-                out.append(str("  +v", bindings.len, " : S.Value = "));
-                expr(Context { ir, bindings, f, cell }, action.right, work, out);
-                out.push(10);
-                bindings.push(Binding { action.symbol, action.ty });
-                id = action.next;
-                continue;
-            }
-            if action.kind != N_CALL || action.symbol < 0 ||
-               ((ir.symbols[action.symbol].flags & S_BUILTIN) == 0 && action.ty != 0) {
-                reject(ir, action, "expected a byte write or void writer call");
-            }
-            out.append(str("  +v", bindings.len, " : S.Value = "));
-            expr(Context { ir, bindings, f, cell }, id, work, out, true);
-            out.push(10);
-            cell = bindings.len;
-            bindings.push(Binding { -1, ir.nodes[f.first].ty });
-            id = action.next;
-        }
-        out.append("  ");
-        for i in bindings.len { out.append(str("S.seq(v", i, ", ")); }
-        out.append(str("v", cell));
-        for i in bindings.len { out.push(')'); }
         out.append("\n\n");
         return;
     }
@@ -1102,6 +1256,8 @@ fn lower(ir: IR, target: i64, selected: const u8[:], out: u8[>..]&) {
         let convert = if ty == BOOL { "bit" } else if ty == I8 { "i8" } else if ty == I16 { "i16" }
             else if ty == F32 { "f32" } else if ty == F64 { "f64" } else if ty == BYTES {
             if memory { "view" } else { "extent" }
+        } else if writer(ir, f) && (ty == I64 || ty == U64) && has_loop(ir, f) {
+            "word64"
         } else { "word" };
         args.append(str("S.", convert, "(p", i, ")"));
         i += 1;

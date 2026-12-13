@@ -197,6 +197,8 @@ class Capture:
                 continue
             slot = i - int(bool(self.reference)) + len(self.records) - first
             tag = {1: "bit", 2: "i8", 3: "i16", 10: "f32", 11: "f64", 12: "view" if self.memory else "extent"}.get(ty, "word")
+            if self.writer and self.writer.get("loop_bound") and ty in (5, 9):
+                tag = "word64"
             if i == 0 and self.writer:
                 tag = "buffer"
             env = f"G.Bind{{{slot}n, S.{tag}(p{i}), {env}}}"
@@ -629,13 +631,7 @@ class Projection:
                 if n["next"] != -1:
                     prefixes.append(f"G.Let{{{slots[0]}n, {tree},")
         elif writer:
-            for n in statements:
-                if n["kind"] == 10:
-                    slot, value = self.writer_local(fn, n, scope)
-                else:
-                    slot, value = slots[0], self.write_action(n, scope)
-                prefixes.append(f"G.Let{{{slot}n, {value},")
-            tree = f"G.Name{{{slots[0]}n}}"
+            tree = self.writer_body(fn, statements, scope, slots[0], writer)
         else:
             require(statements and statements[-1]["kind"] == 33, "missing final return")
             tree = self.statements(fn, statements, results, scope, prefixes)
@@ -681,13 +677,80 @@ class Projection:
             value = f"G.Binary{{S.{tag}{{}}, G.Member{{{slot}n, {key}n}}, {value}}}"
         return f"G.Update{{{slot}n, {key}n, {value}}}"
 
+    def writer_body(self, fn, statements, scope, out, writer, state=None):
+        """Keep loop control and all updates in the captured syntax tree."""
+        prefixes = []
+        tree = (f"G.Pair{{G.Name{{{out}n}}, G.Name{{{state}n}}}}"
+                if state is not None else f"G.Name{{{out}n}}")
+        for n in statements:
+            k = n["kind"]
+            if k == 30:
+                self.record(n)
+                require(state is None and n["next"] == n["third"] == n["left"] == -1
+                        and n["type_id"] == 0, "expected a final writer loop")
+                block = row(self.nodes, n["right"])
+                self.record(block)
+                require(block["kind"] == 11, "expected a loop body")
+                writer["loop_bound"] = 10
+                live = [self.bindings[s]["slot"] for s in scope
+                        if row(self.nodes, self.bindings[s]["node"])["flags"] & 1]
+                require(len(live) == 1, "expected one mutable local carried by the writer loop")
+                body = self.writer_body(fn, chain(self.nodes, block["first"]), scope.copy(), out, writer, live[0])
+                tree = f"G.Loop{{10n, {out}n, {live[0]}n, G.Block{{{body}}}}}"
+                break
+            if k == 27:
+                self.record(n)
+                block = row(self.nodes, n["right"])
+                self.record(block)
+                require(n["type_id"] == 0 and n["third"] == -1 and block["kind"] == 11
+                        and row(self.nodes, n["left"])["type_id"] == 1, "expected a guarded writer action")
+                test = self.term(n["left"], scope)
+                actions = list(chain(self.nodes, block["first"]))
+                if len(actions) == 1 and actions[0]["kind"] == 36:
+                    slot, update = self.writer_assign(actions[0], scope)
+                    value = f"G.If{{{test}, {update}, G.Name{{{slot}n}}}}"
+                else:
+                    require(len(actions) in (1, 2), "expected an early writer return")
+                    ret = actions[-1]
+                    self.record(ret)
+                    require(ret["kind"] == 33 and ret["first"] == -1 and ret["symbol"] == fn["symbol"],
+                            "expected a void return from the same writer")
+                    result = self.write_action(actions[0], scope) if len(actions) == 2 else f"G.Name{{{out}n}}"
+                    prefixes.append(f"G.If{{{test}, G.Block{{G.Return{{{result}}}}},")
+                    continue
+            elif k == 10:
+                slot, value = self.writer_local(fn, n, scope)
+            elif k == 36:
+                slot, value = self.writer_assign(n, scope)
+            else:
+                slot, value = out, self.write_action(n, scope)
+            prefixes.append(f"G.Let{{{slot}n, {value},")
+        for prefix in reversed(prefixes):
+            tree = f"{prefix}\n    {tree}}}"
+        return tree
+
+    def writer_assign(self, n, scope):
+        token = self.record(n)
+        lhs = row(self.nodes, n["left"])
+        self.record(lhs)
+        sym = lhs["symbol"]
+        require(token["text"] == "=" and n["integer"] == token["kind"] and n["type_id"] == 0
+                and lhs["kind"] == 17 and sym in scope and lhs["captures"] == lhs["coerced_type"] == -1,
+                "expected assignment to a local name")
+        binding = self.bindings[sym]
+        decl = row(self.nodes, binding["node"])
+        require(decl["kind"] == 10 and decl["flags"] & 1 and lhs["type_id"] in TYPES
+                and lhs["type_id"] == decl["type_id"] == row(self.nodes, n["right"])["type_id"],
+                "expected an unconverted mutable local assignment")
+        return binding["slot"], self.term(n["right"], scope)
+
     def writer_local(self, fn, n, scope):
         init = row(self.nodes, n["right"])
         require(not n["flags"] & (1 << 23) and n["type_id"] == init["type_id"],
-                "expected an immutable writer local without conversion")
+                "expected a single writer local without conversion")
         if init["kind"] != 24:
             value = self.term(init["id"], scope)
-            return self.bind(fn, n, 10, scope), value
+            return self.bind(fn, n, 10, scope, mutable=bool(n["flags"] & 1)), value
         self.record(init)
         ty = row(self.types, n["type_id"])
         items = list(chain(self.nodes, init["first"]))
@@ -1106,18 +1169,19 @@ class Projection:
             self.memory = True
             total = f"G.Endpoint{{{term(n['left'])}, {term(n['right'])}}}"
             return f"G.Limit{{G.Name{{{fn['slots'][0]}n}}, {total}}}"
-        if k == 19 and t["text"] == "|" and ty in (7, 8, 9):
+        if k == 19 and t["text"] == "|" and ty in (5, 6, 7, 8, 9):
             require(sym == -1 and n["integer"] == t["kind"], "expected built-in bitwise OR")
-            if ty == 8 and n["aux"] == ty == row(nodes, n["left"])["type_id"] == row(nodes, n["right"])["type_id"]:
-                return f"G.Binary{{S.BitOr{{32n}}, {term(n['left'])}, {term(n['right'])}}}"
+            if n["aux"] == ty == row(nodes, n["left"])["type_id"] == row(nodes, n["right"])["type_id"]:
+                return f"G.Binary{{S.BitOr{{{TYPES[ty][3]}n}}, {term(n['left'])}, {term(n['right'])}}}"
             return self.join(n, scope)
         if k == 19 and t["text"] == ">>":
             amount = row(nodes, n["right"])
-            require(ty in (6, 7, 8, 9) and ty == n["aux"] == row(nodes, n["left"])["type_id"]
+            require(ty in (5, 6, 7, 8, 9) and ty == n["aux"] == row(nodes, n["left"])["type_id"]
                     and sym == -1 and n["integer"] == t["kind"] and amount["kind"] == 12
                     and amount["type_id"] == 5 and 0 <= amount["integer"] < TYPES[ty][3],
-                    "expected an in-range constant logical shift")
-            return f"G.Shr{{{term(n['left'])}, {term(n['right'])}}}"
+                    "expected an in-range constant right shift")
+            tag = "SignedShr" if ty == 5 else "Shr"
+            return f"G.{tag}{{{term(n['left'])}, {term(n['right'])}}}"
         if k == 19 and t["text"] == "&":
             require(sym == -1 and t["kind"] == n["integer"] == 49 and ty in (5, 6, 8, 9)
                     and ty == n["aux"] == row(nodes, n["left"])["type_id"] == row(nodes, n["right"])["type_id"],

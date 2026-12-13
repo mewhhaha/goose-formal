@@ -273,15 +273,15 @@ def binary(
 def bind(
   sym: Nat, env: G.Env, body: G.Expr, m: Nat,
   a: S.Value, b: S.Value, p: Refines(a, b),
-  ih: Refines(G.eval(body, G.Bind{sym, a, env}, S.Exact{}),
-              G.eval(body, G.Bind{sym, a, env}, S.Modulo{m}))
-) -> Refines(S.seq(a, G.eval(body, G.Bind{sym, a, env}, S.Exact{})),
-             S.seq(b, G.eval(body, G.Bind{sym, b, env}, S.Modulo{m}))):
+  ih: Refines(G.execute(body, G.Bind{sym, a, env}, S.Exact{}),
+              G.execute(body, G.Bind{sym, a, env}, S.Modulo{m}))
+) -> Refines(S.seq(a, G.execute(body, G.Bind{sym, a, env}, S.Exact{})),
+             S.seq(b, G.execute(body, G.Bind{sym, b, env}, S.Modulo{m}))):
   match a:
     case S.Fault{}:
       Unit{}
     case S.Good{v}:
-      %p : Refines(G.eval(body, G.Bind{sym, S.Good{v}, env}, S.Exact{}), S.seq(_, G.eval(body, G.Bind{sym, _, env}, S.Modulo{m})))
+      %p : Refines(G.execute(body, G.Bind{sym, S.Good{v}, env}, S.Exact{}), S.seq(_, G.execute(body, G.Bind{sym, _, env}, S.Modulo{m})))
       ih
 
 def scan(op: S.Op, byte: Nat, a: S.Value, b: S.Value, x: S.Value, y: S.Value,
@@ -306,19 +306,74 @@ def update(record: S.Value, key: Nat, a: S.Value, b: S.Value, same: Refines(a, b
       %same : Refines(S.update(S.Good{v}, record, key), S.update(_, record, key))
       refl(S.update(S.Good{v}, record, key))
 
-law simulation:
+def resume_both(part: S.Atom,
+    f: @+a:S.Value -> @+b:S.Value -> S.Value,
+    g: @+a:S.Value -> @+b:S.Value -> S.Value,
+    ih: @+a:S.Value -> @+b:S.Value -> Refines(f(a,b),g(a,b))) ->
+  Refines(S.resume(S.Good{part},f),S.resume(S.Good{part},g)):
+  match part:
+    case S.Pair{x,y}:
+      ih(S.Good{x},S.Good{y})
+    case S.Bit{b}:
+      {==}
+    case S.Word{x}:
+      {==}
+    case S.Limit{s,n}:
+      {==}
+    case S.Power{n}:
+      {==}
+    case S.Int{w,n}:
+      {==}
+    case S.Float{w,n}:
+      {==}
+    case S.View{i,j,xs}:
+      {==}
+    case S.Buffer{xs,ys}:
+      {==}
+    case S.Table{rows}:
+      {==}
+    case S.EmptyRecord{}:
+      {==}
+    case S.Field{i,x,xs}:
+      {==}
+
+def resume(x: S.Value, y: S.Value, p: Refines(x,y),
+    f: @+a:S.Value -> @+b:S.Value -> S.Value,
+    g: @+a:S.Value -> @+b:S.Value -> S.Value,
+    ih: @+a:S.Value -> @+b:S.Value -> Refines(f(a,b),g(a,b))) ->
+  Refines(S.resume(x,f),S.resume(y,g)):
+  match x:
+    case S.Fault{}:
+      Unit{}
+    case S.Good{v}:
+      %p : Refines(S.resume(S.Good{v},f),S.resume(_,g))
+      resume_both(v,f,g,ih)
+
+law execute_simulation:
   for +e: G.Expr
   for +env: G.Env
   for +m: Nat
-  Refines(G.eval(e, env, S.Exact{}), G.eval(e, env, S.Modulo{m}))
+  Refines(G.execute(e, env, S.Exact{}), G.execute(e, env, S.Modulo{m}))
 
-def simulation(e, env, m):
+def execute_simulation(e, env, m):
   match e:
+    case G.Step{+out, +state, body, +rest}:
+      resume(G.execute(body,env,S.Exact{}), G.execute(body,env,S.Modulo{m}),
+        execute_simulation(body,env,m),
+        +a => +b => G.execute(rest,G.Bind{state,b,G.Bind{out,a,env}},S.Exact{}),
+        +a => +b => G.execute(rest,G.Bind{state,b,G.Bind{out,a,env}},S.Modulo{m}),
+        +a => +b => execute_simulation(rest,G.Bind{state,b,G.Bind{out,a,env}},m))
+    case G.Loop{limit, out, state, body}:
+      Unit{}
+    case G.SignedShr{x, y}:
+      strict(~S.shr_signed, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
+             G.execute(y, env, S.Exact{}), G.execute(y, env, S.Modulo{m}),
+             execute_simulation(x, env, m), execute_simulation(y, env, m))
     case G.Abort{}:
       Unit{}
     case G.Update{sym, ordinal, x}:
-      update(G.lookup(env, sym), ordinal, G.eval(x, env, S.Exact{}),
-        G.eval(x, env, S.Modulo{m}), simulation(x, env, m))
+      update(G.lookup(env, sym), ordinal, G.execute(x, env, S.Exact{}),
+        G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m))
     case G.Member{sym, ordinal}:
       refl(S.member(G.lookup(env, sym), ordinal))
     case G.Name{sym}:
@@ -336,109 +391,118 @@ def simulation(e, env, m):
     case G.Integer{n}:
       {==}
     case G.First{x}:
-      unary(~S.first, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}), simulation(x, env, m), {==})
+      unary(~S.first, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
     case G.Second{x}:
-      unary(~S.second, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}), simulation(x, env, m), {==})
+      unary(~S.second, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
     case G.From32{x}:
-      unary(~S.from32, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}), simulation(x, env, m), {==})
+      unary(~S.from32, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
     case G.From64{x}:
-      unary(~S.from64, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}), simulation(x, env, m), {==})
+      unary(~S.from64, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
     case G.To32{x}:
-      unary(~S.to32, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}), simulation(x, env, m), {==})
+      unary(~S.to32, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
     case G.To64{x}:
-      unary(~S.to64, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}), simulation(x, env, m), {==})
+      unary(~S.to64, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
     case G.WrapI8{x}:
-      unary(~S.wrap_i8, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}), simulation(x, env, m), {==})
+      unary(~S.wrap_i8, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
     case G.WrapI16{x}:
-      unary(~S.wrap_i16, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}), simulation(x, env, m), {==})
+      unary(~S.wrap_i16, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
     case G.Widen16{x}:
-      unary(~S.widen16, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}), simulation(x, env, m), {==})
+      unary(~S.widen16, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
     case G.Widen32{x}:
-      unary(~S.widen32, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}), simulation(x, env, m), {==})
+      unary(~S.widen32, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
     case G.Reinterpret{w, x}:
-      simulation(x, env, m)
+      execute_simulation(x, env, m)
     case G.Length{x}:
-      unary(~S.length, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}), simulation(x, env, m), {==})
+      unary(~S.length, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
     case G.Call{id, frame}:
-      simulation(frame, env, m)
+      execute_simulation(frame, env, m)
     case G.Index{x, y}:
-      strict(~S.index, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}),
-             G.eval(y, env, S.Exact{}), G.eval(y, env, S.Modulo{m}),
-             simulation(x, env, m), simulation(y, env, m))
+      strict(~S.index, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
+             G.execute(y, env, S.Exact{}), G.execute(y, env, S.Modulo{m}),
+             execute_simulation(x, env, m), execute_simulation(y, env, m))
     case G.Column{x, y}:
-      strict(~S.column, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}),
-             G.eval(y, env, S.Exact{}), G.eval(y, env, S.Modulo{m}),
-             simulation(x, env, m), simulation(y, env, m))
+      strict(~S.column, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
+             G.execute(y, env, S.Exact{}), G.execute(y, env, S.Modulo{m}),
+             execute_simulation(x, env, m), execute_simulation(y, env, m))
     case G.Endpoint{x, y}:
-      strict(~S.endpoint, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}),
-             G.eval(y, env, S.Exact{}), G.eval(y, env, S.Modulo{m}),
-             simulation(x, env, m), simulation(y, env, m))
+      strict(~S.endpoint, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
+             G.execute(y, env, S.Exact{}), G.execute(y, env, S.Modulo{m}),
+             execute_simulation(x, env, m), execute_simulation(y, env, m))
     case G.Limit{x, y}:
-      strict(~S.capped, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}),
-             G.eval(y, env, S.Exact{}), G.eval(y, env, S.Modulo{m}),
-             simulation(x, env, m), simulation(y, env, m))
+      strict(~S.capped, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
+             G.execute(y, env, S.Exact{}), G.execute(y, env, S.Modulo{m}),
+             execute_simulation(x, env, m), execute_simulation(y, env, m))
     case G.Slice{x, y}:
-      strict(~S.subview, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}),
-             G.eval(y, env, S.Exact{}), G.eval(y, env, S.Modulo{m}),
-             simulation(x, env, m), simulation(y, env, m))
+      strict(~S.subview, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
+             G.execute(y, env, S.Exact{}), G.execute(y, env, S.Modulo{m}),
+             execute_simulation(x, env, m), execute_simulation(y, env, m))
     case G.While{x, y, op, byte}:
-      scan(op, byte, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}),
-           G.eval(y, env, S.Exact{}), G.eval(y, env, S.Modulo{m}),
-           simulation(x, env, m), simulation(y, env, m))
+      scan(op, byte, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
+           G.execute(y, env, S.Exact{}), G.execute(y, env, S.Modulo{m}),
+           execute_simulation(x, env, m), execute_simulation(y, env, m))
     case G.EmptyBytes{}:
       {==}
     case G.Append{x, y}:
-      strict(~S.splice, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}),
-             G.eval(y, env, S.Exact{}), G.eval(y, env, S.Modulo{m}),
-             simulation(x, env, m), simulation(y, env, m))
+      strict(~S.splice, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
+             G.execute(y, env, S.Exact{}), G.execute(y, env, S.Modulo{m}),
+             execute_simulation(x, env, m), execute_simulation(y, env, m))
     case G.Push{x, y}:
-      strict(~S.push, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}),
-             G.eval(y, env, S.Exact{}), G.eval(y, env, S.Modulo{m}),
-             simulation(x, env, m), simulation(y, env, m))
+      strict(~S.push, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
+             G.execute(y, env, S.Exact{}), G.execute(y, env, S.Modulo{m}),
+             execute_simulation(x, env, m), execute_simulation(y, env, m))
     case G.Shr{x, y}:
-      strict(~S.shr, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}),
-             G.eval(y, env, S.Exact{}), G.eval(y, env, S.Modulo{m}),
-             simulation(x, env, m), simulation(y, env, m))
+      strict(~S.shr, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
+             G.execute(y, env, S.Exact{}), G.execute(y, env, S.Modulo{m}),
+             execute_simulation(x, env, m), execute_simulation(y, env, m))
     case G.Unsigned{x}:
-      unary(~S.unsigned, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}), simulation(x, env, m), {==})
+      unary(~S.unsigned, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
     case G.CheckedNarrow{+w, x}:
-      strict(~S.checked_narrow, S.word(w), S.word(w), G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}),
-             {==}, simulation(x, env, m))
+      strict(~S.checked_narrow, S.word(w), S.word(w), G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
+             {==}, execute_simulation(x, env, m))
     case G.Narrow{+w, x}:
-      strict(~S.narrow, S.word(w), S.word(w), G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}),
-             {==}, simulation(x, env, m))
+      strict(~S.narrow, S.word(w), S.word(w), G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
+             {==}, execute_simulation(x, env, m))
     case G.Advance{x, y}:
-      strict(~S.advance, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}),
-             G.eval(y, env, S.Exact{}), G.eval(y, env, S.Modulo{m}),
-             simulation(x, env, m), simulation(y, env, m))
+      strict(~S.advance, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
+             G.execute(y, env, S.Exact{}), G.execute(y, env, S.Modulo{m}),
+             execute_simulation(x, env, m), execute_simulation(y, env, m))
     case G.Pair{x, y}:
-      strict(~S.pair, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}),
-             G.eval(y, env, S.Exact{}), G.eval(y, env, S.Modulo{m}),
-             simulation(x, env, m), simulation(y, env, m))
+      strict(~S.pair, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
+             G.execute(y, env, S.Exact{}), G.execute(y, env, S.Modulo{m}),
+             execute_simulation(x, env, m), execute_simulation(y, env, m))
     case G.CastU64{x}:
-      simulation(x, env, m)
+      execute_simulation(x, env, m)
     case G.WrapU64{x}:
-      simulation(x, env, m)
+      execute_simulation(x, env, m)
     case G.Not{x}:
-      unary(~S.invert, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}), simulation(x, env, m), {==})
+      unary(~S.invert, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
     case G.Binary{op, x, y}:
       binary(op, m,
-             G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}),
-             G.eval(y, env, S.Exact{}), G.eval(y, env, S.Modulo{m}),
-             simulation(x, env, m), simulation(y, env, m))
+             G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
+             G.execute(y, env, S.Exact{}), G.execute(y, env, S.Modulo{m}),
+             execute_simulation(x, env, m), execute_simulation(y, env, m))
     case G.If{c, y, n}:
-      choose(G.eval(c, env, S.Exact{}), G.eval(c, env, S.Modulo{m}),
-             G.eval(y, env, S.Exact{}), G.eval(y, env, S.Modulo{m}),
-             G.eval(n, env, S.Exact{}), G.eval(n, env, S.Modulo{m}),
-             simulation(c, env, m), simulation(y, env, m), simulation(n, env, m))
+      choose(G.execute(c, env, S.Exact{}), G.execute(c, env, S.Modulo{m}),
+             G.execute(y, env, S.Exact{}), G.execute(y, env, S.Modulo{m}),
+             G.execute(n, env, S.Exact{}), G.execute(n, env, S.Modulo{m}),
+             execute_simulation(c, env, m), execute_simulation(y, env, m), execute_simulation(n, env, m))
     case G.Let{sym, x, tail}:
-      +v = G.eval(x, env, S.Exact{})
-      bind(sym, env, tail, m, v, G.eval(x, env, S.Modulo{m}), simulation(x, env, m),
-           simulation(tail, G.Bind{sym, v, env}, m))
+      +v = G.execute(x, env, S.Exact{})
+      bind(sym, env, tail, m, v, G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m),
+           execute_simulation(tail, G.Bind{sym, v, env}, m))
     case G.Return{x}:
-      simulation(x, env, m)
+      execute_simulation(x, env, m)
     case G.Block{x}:
-      simulation(x, env, m)
+      execute_simulation(x, env, m)
+
+law simulation:
+  for +e: G.Expr
+  for +env: G.Env
+  for +m: Nat
+  Refines(G.eval(e, env, S.Exact{}), G.eval(e, env, S.Modulo{m}))
+
+def simulation(e, env, m):
+  execute_simulation(G.prepare(e),env,m)
 
 def HasAnswer(x: Maybe<&2, Bool>) -> Type:
   match x:

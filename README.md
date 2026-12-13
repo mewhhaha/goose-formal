@@ -213,6 +213,29 @@ reserved scratch space. Verify one directly with
   --module ../goose-to-wasm/selfhost/wasm.goose --wasm -O2
 ```
 
+### Variable-length integers
+
+The [unsigned LEB128 writer](examples/emission/uleb) treats all 64 bits
+of its signed argument as an unsigned number. The [proof](src/LebWrite.bend)
+checks the one-byte and two-byte fast paths and the loop. It shows
+that the appended bytes decode to that pattern, have the shortest
+possible length and take at most ten bytes. To check the Goose source, run
+
+```sh
+./gooxedo verify ../goose-to-wasm/selfhost/main.goose wb_u examples/emission/uleb \
+  --module ../goose-to-wasm/selfhost/wasm.goose
+```
+
+A final `loop` in a byte writer can carry the output and one mutable
+local into its next iteration. The translator generates a recursive
+function on a ten-step budget. The [interpreter](src/Goose.bend)
+independently expands the captured loop and binds both values again
+after each step. An early return completes the write. Reaching the
+end of the tenth iteration without returning faults, so acceptance
+requires a proof that every admitted input terminates within the bound.
+For these writers the model maps each i64 or u64 input to its low
+64 bits at the function boundary.
+
 ## Prove a state transition
 
 `make read` checks [`reader`](examples/reader_init), including the exact

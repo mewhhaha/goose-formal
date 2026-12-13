@@ -202,13 +202,15 @@ class Parser:
                 rhs = None if op[1] in ("++", "--") else self.expression()
                 value = ("update", op, value, rhs)
             items.append(value)
-            if self.text != "}" and value[0] not in ("if", "while", "block"):
+            if self.text != "}" and value[0] not in ("if", "while", "loop", "block"):
                 self.take(";")
             else:
                 self.accept(";")
         return "block", brace, tuple(items)
 
     def expression(self):
+        if self.text == "loop":
+            return "loop", self.take(), self.block()
         if self.text in ("if", "while"):
             token = self.take()
             test = self.binary(1, restricted=True)
@@ -379,6 +381,8 @@ class Checked:
             return "product", token, self.at(self.nodes[left]), fields
         if k in (27, 28):
             return ("if" if k == 27 else "while"), token, self.shape(left), self.shape(right), self.shape(n["third"])
+        if k == 30:
+            return "loop", token, self.shape(right)
         if k == 33:
             args = tuple(self.shape(v["id"]) for v in items)
             if token[1] == "return":

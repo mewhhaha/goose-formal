@@ -458,6 +458,9 @@ def audit_inputs(kernel, signature, capture, function, target):
                     6: "Small", 7: "Half", 8: "Full32", 10: "Float32", 11: "Float64"}.get(t, "Long")
             if writer and t in (5, 9):
                 kind = "Wide"
+                if writer.get("loop_bound"):
+                    value = f"(Semantics_3a_word64 {name})"
+                    name = f"(Semantics_3a_bits64 {name})"
             slot = constructor("Wasm_3a_" + kind, name)
         index = nat(i - int(bool(ref) and i > 1) + len(groups) - len(fields))
         env = constructor("Goose_3a_Bind", index, value, env)
