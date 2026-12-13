@@ -2,17 +2,19 @@
 """Generate and check Bend proofs for a selected Goose function."""
 
 import argparse
+from collections import Counter
 from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 
 from trusted import modulecheck
-from trusted.capture import capture, select
+from trusted.capture import Projection, capture, select
 from trusted.contracts import describe, read_contracts
 from trusted.kernel import VERDICT, audit, digest, kernel_check, kernel_path
 from trusted.layout import layout
@@ -86,12 +88,12 @@ def extract(source, function, optimization=None, params=None, module=None):
     return extract_many(source, [request], optimization)[0]
 
 
-def extract_many(source, requests, optimization, archive=None):
-    compiler = os.environ.get("GOOSEW", LOCAL_COMPILER if LOCAL_COMPILER.is_file() else "goosew")
-    goosew, tool = identify(compiler, "--version", "goose-to-wasm v2026.6-2 (Goose v2026.6)")
-    run("make", "-s", "build/extract", f"GOOSEW={goosew}", cwd=ROOT)
-    targets = [(r.module or source).resolve() for r in requests]
-    initial = {str(p): digest(p.read_bytes()) for p in {source, *targets}}
+def compiler():
+    executable = os.environ.get("GOOSEW", LOCAL_COMPILER if LOCAL_COMPILER.is_file() else "goosew")
+    return identify(executable, "--version", "goose-to-wasm v2026.6-2 (Goose v2026.6)")
+
+
+def checked_ir(goosew, source, optimization):
     options = []
     if optimization is not None:
         if optimization not in (0, 1, 2):
@@ -99,6 +101,45 @@ def extract_many(source, requests, optimization, archive=None):
         options = ["--library", f"-O{optimization}"]
     flags = [*options, "--check", "--dump-ir"]
     ir = run(goosew, *flags, source)
+    return options, flags, ir
+
+
+def survey(source, tree, level, machine):
+    goosew, tool = compiler()
+    _, flags, ir = checked_ir(goosew, source, level)
+    tables = json.loads(ir)
+    failures = Counter()
+    functions = []
+    for root, (name, line, index) in modulecheck.declarations(tables, tree).items():
+        item = {"root": root, "function": name, "line": line, "module": tables["sources"][index]}
+        try:
+            Projection(tables).function(tables["nodes"][root])
+        except ValueError as exc:
+            reason = str(exc).removeprefix("IR capture: ")
+            item["rejection"] = reason
+            failures[re.sub(r"\b[0-9]+\b", "*", reason)] += 1
+        functions.append(item)
+    accepted = len(functions) - sum(failures.values())
+    if machine:
+        print(json.dumps({"source": str(source), "tree": str(tree) if tree else None,
+                          "goosew": tool, "flags": flags, "ir_sha256": digest(ir),
+                          "projected": accepted, "rejections": dict(failures.most_common()),
+                          "functions": functions}, indent=2))
+    else:
+        print(f"Source projection accepted {accepted}/{len(functions)} implemented top-level functions")
+        print("No proofs or Wasm checks were run.")
+        if failures:
+            print("First rejection per remaining function")
+        for reason, count in failures.most_common():
+            print(f"{count:6}  {reason}")
+
+
+def extract_many(source, requests, optimization, archive=None, tree=None, complete=True):
+    goosew, tool = compiler()
+    run("make", "-s", "build/extract", f"GOOSEW={goosew}", cwd=ROOT)
+    targets = [(r.module or source).resolve() for r in requests]
+    initial = {str(p): digest(p.read_bytes()) for p in {source, *targets}}
+    options, flags, ir = checked_ir(goosew, source, optimization)
     tables = json.loads(ir)
     paths = [Path(p).resolve() for p in tables["sources"]]
     selectors = []
@@ -111,7 +152,7 @@ def extract_many(source, requests, optimization, archive=None):
         node = select(tables, request.function, request.params, index)
         selectors.extend([request.function, str(node["id"])])
     if archive:
-        modulecheck.require_all(tables, map(int, selectors[1::2]))
+        modulecheck.require_selection(tables, map(int, selectors[1::2]), tree, complete)
         (archive / "Checked.json").write_bytes(ir)
     models = run(EXTRACT, *selectors, data=ir).split(b"\0")
     if len(models) != len(requests) or not all(models):
@@ -426,7 +467,12 @@ def reproduce(receipt, request, extraction):
 def replay_module(path, archive, kernel_only):
     # Rebuild the declaration inventory before consulting the supplied
     # list. A missing member must fail even if every listed file checks.
-    rebuilt = modulecheck.inventory(path.parent, archive["wasm"])
+    if archive["format"] == modulecheck.TREE_FORMAT:
+        if type(archive.get("complete")) is not bool or not isinstance(archive.get("tree"), str):
+            raise ValueError("invalid coverage receipt")
+        rebuilt = modulecheck.inventory(path.parent, archive["wasm"], Path(archive["tree"]), archive["complete"])
+    else:
+        rebuilt = modulecheck.inventory(path.parent, archive["wasm"])
     compare(archive, rebuilt, "module receipt")
     paths = [modulecheck.member(path.parent, fn["root"]) for fn in rebuilt["functions"]]
     records = [saved_proof(item) for item in paths]
@@ -441,7 +487,7 @@ def replay_module(path, archive, kernel_only):
 
 def replay(path, kernel_only):
     archive = json.loads(path.read_text())
-    if archive["format"] == modulecheck.FORMAT:
+    if archive["format"] in (modulecheck.FORMAT, modulecheck.TREE_FORMAT):
         return replay_module(path, archive, kernel_only)
     receipt = saved_proof(path, kernel_only)
     report_scope(receipt)
@@ -468,7 +514,9 @@ def main():
         if name == "batch":
             cmd.add_argument("plans", nargs="+", type=Path, help="JSON lists of proof requests")
             cmd.add_argument("--complete", action="store_true",
-                             help="require every implemented top-level function in the entry module")
+                             help="require every implemented top-level function in scope")
+            cmd.add_argument("--coverage", type=Path, metavar="DIR",
+                             help="archive proofs and gaps across checked modules under DIR")
         else:
             cmd.add_argument("function")
             cmd.add_argument("--module", type=Path, help="select the function in this imported source file")
@@ -479,6 +527,11 @@ def main():
         if name != "model":
             cmd.add_argument("--wasm", action="store_true", help="prove the direct Wasm32 library body")
             cmd.add_argument("-O", type=int, choices=(0, 1, 2), help="Wasm optimization level (default 2)")
+    cmd = sub.add_parser("survey", help="find source projection gaps without running proofs")
+    cmd.add_argument("source", type=Path)
+    cmd.add_argument("--tree", type=Path, help="consider checked sources under this directory")
+    cmd.add_argument("-O", type=int, choices=(0, 1, 2), help="check the IR with library build flags")
+    cmd.add_argument("--json", action="store_true", help="include every declaration and diagnostic")
     cmd = sub.add_parser("replay", help="check a saved receipt and reproduce the proof")
     cmd.add_argument("receipt", type=Path)
     cmd.add_argument("--kernel-only", action="store_true",
@@ -486,6 +539,9 @@ def main():
     args = parser.parse_args()
     if args.command == "replay":
         replay(args.receipt.resolve(), args.kernel_only)
+        return
+    if args.command == "survey":
+        survey(args.source.resolve(), args.tree.resolve() if args.tree else None, args.O, args.json)
         return
     if args.command == "model":
         sys.stdout.buffer.write(extract(args.source.resolve(), args.function, params=args.params,
@@ -495,21 +551,24 @@ def main():
             parser.error("-O requires --wasm")
         level = (2 if args.O is None else args.O) if args.wasm else None
         source = args.source.resolve()
-        archive = None
+        archive = tree = None
+        complete = False
         if args.command == "batch":
             requests = [r for p in args.plans for r in read_plan(p.resolve(), source)]
-            if args.complete:
+            complete = args.complete
+            tree = args.coverage.resolve() if args.coverage else None
+            if complete or tree:
                 BUILD.mkdir(exist_ok=True)
                 archive = Path(tempfile.mkdtemp(prefix="module-", dir=BUILD))
                 print(f"Module directory {archive}", file=sys.stderr, flush=True)
         else:
             requests = [Request(args.function, args.params, args.module, args.proofs, args.contracts)]
-        extractions = extract_many(source, requests, level, archive)
+        extractions = extract_many(source, requests, level, archive, tree, complete)
 
         for request, extraction in zip(requests, extractions, strict=True):
             report(*verify(*extraction, request.proofs, request.contracts, archive))
         if archive:
-            index = modulecheck.inventory(archive, args.wasm)
+            index = modulecheck.inventory(archive, args.wasm, tree, complete)
             path = archive / "module.json"
             path.write_text(json.dumps(index, indent=2, ensure_ascii=False) + "\n")
             modulecheck.summarize(index)

@@ -658,6 +658,44 @@ def module_checks(work):
     print("Module coverage, full replay, standalone replay and omitted or substituted members checked")
 
 
+def tree_checks(work):
+    scope = work / "tree"
+    scope.mkdir()
+    example = ROOT / "examples/select"
+    module = scope / "helper.goose"
+    shutil.copyfile(example / "select.goose", module)
+    source = scope / "entry.goose"
+    source.write_text("""import helper;
+fn pending(x: bool) -> bool { !x }
+fn triple(x: bool) -> bool, bool, bool { return x, x, x; }
+""")
+    plan = work / "tree.json"
+    plan.write_text(json.dumps([{"function": "select", "proofs": str(example), "module": module.name}]))
+    survey = json.loads(run(CLI, "survey", source, "--tree", scope, "--json", "-O2"))
+    if (survey["projected"] != 2 or len(survey["functions"]) != 3 or
+            [x["function"] for x in survey["functions"] if "rejection" in x] != ["triple"]):
+        raise AssertionError(f"unreliable projection survey: {survey}")
+    command = [CLI, "batch", source, plan, "--coverage", scope, "--wasm", "-O2"]
+    failed = subprocess.run([*command, "--complete"], capture_output=True, text=True)
+    if not failed.returncode or "2 missing" not in failed.stderr:
+        raise AssertionError(f"incomplete tree accepted: {failed}")
+    path = Path(run(*command).decode().splitlines()[-1])
+    record = json.loads(path.read_text())
+    if (record["ir_sha256"] != survey["ir_sha256"] or
+            [s["module"] for s in record["functions"]] != [str(module)] or
+            [s["function"] for s in record["unproved"]] != ["pending", "triple"]):
+        raise AssertionError("incorrect coverage of an imported function")
+    run(CLI, "replay", path)
+    scope.rename(work / "hidden-tree")
+    run(CLI, "replay", path, "--kernel-only")
+    record["unproved"].pop()
+    path.write_text(json.dumps(record))
+    failed = subprocess.run([CLI, "replay", path, "--kernel-only"], capture_output=True, text=True)
+    if not failed.returncode or "module receipt / unproved mismatch" not in failed.stderr:
+        raise AssertionError(f"an unproved declaration was hidden: {failed}")
+    print("Cross-module coverage and standalone replay include all unproved declarations")
+
+
 def changed_bindings(work, folder):
     case = work / "altered_abi"
     shutil.copytree(folder, case)
@@ -992,6 +1030,7 @@ with tempfile.TemporaryDirectory() as directory:
     run("node", ROOT / "tests/wasm.mjs", selection)
     replay_checks(work, selection, select / "select.goose")
     module_checks(work)
+    tree_checks(work)
     readers = batch(LIBRARY, ROOT / "examples/read.json")
     folder = readers["range_ok"]
     reader, cursor = readers["read_u8", "const u8[:],i64"], readers["read_u8", "Reader&"]

@@ -42,7 +42,7 @@ wasm:
 	GOOSEW="$(GOOSEW)" ./gooxedo verify "$(BINARY)" range_ok examples/range --wasm -O2
 
 compiler:
-	GOOSEW="$(GOOSEW)" ./gooxedo batch "$(SELFHOST)/main.goose" examples/compiler.json --wasm -O2
+	GOOSEW="$(GOOSEW)" ./gooxedo batch "$(SELFHOST)/main.goose" examples/compiler.json --coverage "$(SELFHOST)" --wasm -O2
 
 transforms:
 	GOOSEW="$(GOOSEW)" ./gooxedo batch "$(SELFHOST)/main.goose" examples/transforms.json --wasm -O2

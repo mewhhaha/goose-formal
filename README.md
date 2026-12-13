@@ -240,6 +240,9 @@ in that build. They include 26 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
+The [coverage receipt](#measure-coverage-across-modules) lists the other
+2,770 implemented top-level functions in the checked selfhost sources
+as unproved. This count depends on the checkout.
 
 - [The lexer](examples/lexer) recognizes exactly the decimal digits.
 - The [path predicates](examples/paths) recognize rooted paths and explicit
@@ -427,6 +430,32 @@ Both replay modes rebuild the inventory from the archived IR, reproduce
 the selected input trees and symbol mappings and check the individual
 BendTT proofs. Full replay also regenerates all the receipts from one
 fresh compilation. Keep the entire module directory together.
+
+## Measure coverage across modules
+
+```sh
+src=../goose-to-wasm/selfhost
+./gooxedo survey "$src/main.goose" --tree "$src" -O2
+./gooxedo batch "$src/main.goose" examples/compiler.json --coverage "$src" --wasm -O2
+./gooxedo replay build/module-.../module.json
+```
+
+`survey` runs the source projection for each implemented top-level
+function in the entry module. `--tree DIR` expands the scope to all
+modules under DIR in this compilation. Add `--json` for names, paths,
+lines, node IDs and the first diagnostic for each rejected function.
+`-O2` uses the library build flags when asking for checked IR.
+Acceptance means the projection could read the body and its callees.
+The survey runs neither the Goose model generator nor any proofs.
+
+`batch --coverage DIR` uses the same tree scope and writes a replayable
+`module.json`. Its `functions` list contains the proved declarations.
+Its `unproved` list includes every other declaration in scope, even those
+used as helpers without separate receipts. Add `--complete` to require
+a proof of every such function. Both replay modes recompute the two lists
+from the checked IR and member receipts. This inventory includes private
+functions and overloads. Files outside the compilation, nested functions
+and declarations without bodies are outside the count.
 
 ## Prove the compiled Wasm body
 
