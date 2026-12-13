@@ -957,6 +957,8 @@ class Projection:
                 return "G.Boundary{True{}, 63n}"
             if 8191 < x < (1 << 63) and x & (x + 1) == 0:
                 return f"G.Boundary{{False{{}}, {x.bit_length()}n}}"
+            if 8191 < x < (1 << 63) and x & (x - 1) == 0:
+                return f"G.Power{{{x.bit_length() - 1}n}}"
         if k == 12 and ty in (4, 5, 6, 7, 8, 9) and 0 <= n["integer"] < 1 << (TYPES[ty][3] - int(ty in (4, 5))):
             return f"G.Integer{{{n['integer']}n}}"
         if k == 18 and t["text"] == "!" and ty == 1:

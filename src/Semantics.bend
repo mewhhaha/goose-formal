@@ -9,6 +9,7 @@ type Atom is Data:
   Word{value: Nat}
   # Compact i64 bit pattern for a constant of the form -2^n or 2^n - 1.
   Limit{negative: Bool, bits: Nat}
+  Power{bits: Nat}
   Int{width: Nat, bits: Nat}
   Float{width: Nat, bits: Nat}
   View{offset: Nat, size: Nat, buffer: List<&2, Nat>}
@@ -30,12 +31,17 @@ def word(n: Nat) -> Value:
 def boundary(negative: Bool, bits: Nat) -> Value:
   Good{Limit{negative, bits}}
 
+def power(bits: Nat) -> Value:
+  Good{Power{bits}}
+
 # Decode the compact literal without changing a dynamic value. Keeping
 # it symbolic until this point avoids a unary expansion of 2^64 - 1.
 def decoded(value: Value) -> Value:
   match value:
     case Good{Limit{sign, bits}}:
       word(B.boundary(sign, bits))
+    case Good{Power{bits}}:
+      word(Z.weight(bits))
     case other:
       other
 
@@ -432,10 +438,29 @@ def arithmetic(op: Op, policy: Policy, +a: Nat, +b: Nat) -> Value:
     case _:
       Fault{}
 
+# The right operand is a nonnegative i64 constant. Keep the two
+# comparison forms separate in the syntax and only combine them here.
+def threshold(op: Op, inclusive: Bool, bits: Nat, x: Nat) -> Value:
+  match op inclusive:
+    case SignedLt{} False{}:
+      bit(Z.fits(bits, x))
+    case SignedLe{} True{}:
+      bit(Z.fits(bits, x))
+    case SignedGe{} False{}:
+      bit(Bool.not(Z.fits(bits, x)))
+    case SignedGt{} True{}:
+      bit(Bool.not(Z.fits(bits, x)))
+    case _ _:
+      Fault{}
+
 def right(op: Op, policy: Policy, a: Nat, b: Value) -> Value:
   match b:
     case Good{Word{y}}:
       arithmetic(op, policy, a, y)
+    case Good{Power{bits}}:
+      threshold(op, False{}, bits, a)
+    case Good{Limit{False{}, bits}}:
+      threshold(op, True{}, bits, a)
     case _:
       Fault{}
 

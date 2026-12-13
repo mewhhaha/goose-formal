@@ -13,6 +13,7 @@ type Expr is Data:
   Constant{slot: Nat, value: Nat}
   Integer{value: Nat}
   Boundary{negative: Bool, bits: Nat}
+  Power{bits: Nat}
   Length{slice: Expr}
   Index{slice: Expr, at: Expr}
   Column{table: Expr, address: Expr}
@@ -75,6 +76,8 @@ def eval(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.word(n)
     case Boundary{sign, bits}:
       S.boundary(sign, bits)
+    case Power{bits}:
+      S.power(bits)
     case Integer{n}:
       S.word(n)
     case Length{xs}:

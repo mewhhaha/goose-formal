@@ -42,6 +42,27 @@ def boundary(+negative: Bool, bits: Nat, tail: List<&2, Nat>) -> List<&2, Nat>:
     case 7n+k:
       Bool.pick(Nat, negative, 128n, 255n) <> boundary(negative, k, tail)
 
+# Positive 2^bits in signed LEB. Bit six would make a one-byte
+# immediate negative, so that case takes a zero extension byte.
+def power(bits: Nat, tail: List<&2, Nat>) -> List<&2, Nat>:
+  match bits:
+    case 0n:
+      1n <> tail
+    case 1n:
+      2n <> tail
+    case 2n:
+      4n <> tail
+    case 3n:
+      8n <> tail
+    case 4n:
+      16n <> tail
+    case 5n:
+      32n <> tail
+    case 6n:
+      192n <> 0n <> tail
+    case 7n+k:
+      128n <> power(k, tail)
+
 # Canonical Wasm encoding for the supported instruction subset. Local
 # and label indices are single-byte LEBs (<128) in the accepted profile.
 # The list of bytes will be compared to the original code section.
@@ -131,6 +152,8 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       65n <> 255n <> 1n <> tail
     case W.Extended64{value}:
       66n <> target(value, tail)
+    case W.Power64{bits}:
+      66n <> power(bits, tail)
     case W.Boundary64{sign, bits}:
       66n <> boundary(sign, bits, tail)
     case W.Const64{+n}:

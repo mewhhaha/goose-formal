@@ -23,6 +23,7 @@
   {"function": "cg_unforwarded_type", "module": "codegen.goose", "proofs": "tables/unforwarded"},
   {"function": "cc_owner", "module": "codegen_c.goose", "proofs": "tables/owner"},
   {"function": "cg_owner", "module": "codegen.goose", "proofs": "tables/owner"},
+  {"function": "cg_static_prefix", "module": "codegen.goose", "proofs": "tables/prefix", "contracts": "tables/prefix/conditions.json"},
   {"function": "cc_array_kind", "module": "codegen_c_storage.goose", "proofs": "tables/array-kind", "contracts": "tables/array-kind/conditions.json"},
   {"function": "cg_same_destination", "module": "codegen.goose", "proofs": "tables/destination", "contracts": "tables/destination/conditions.json"},
   {"function": "cg_raw_value", "module": "codegen.goose", "proofs": "records/raw"},

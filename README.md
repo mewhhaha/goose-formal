@@ -235,13 +235,13 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [54 functions](examples/compiler.json)
-in that build. They include 47 compiler routines and seven
+as one optimized Wasm library and proves [55 functions](examples/compiler.json)
+in that build. They include 48 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,749 implemented top-level functions in the checked selfhost sources
+2,748 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
 - [The lexer](examples/lexer) recognizes exactly the decimal digits.
@@ -287,6 +287,10 @@ as unproved. This count depends on the checkout.
   Wasm also recognizes variable arrays and runtime-limited arrays,
   and excludes primitive IDs. These proofs establish the two predicates
   under the table model. They do not prove the allocator correct.
+- [Static length prefixes](examples/tables/prefix) take 1, 2, 4 or 8
+  bytes according to the signed count. An owner or a kind other than
+  `A_LIMITED` uses zero bytes. The first field read requires a
+  [valid type ID](examples/tables/prefix/conditions.json).
 - [The C array kind query](examples/tables/array-kind) maps slices to
   `A_SLICE` and otherwise reads `array_kind`. Its fallback needs a valid
   row even for negative IDs, which the [contract](examples/tables/array-kind/conditions.json)

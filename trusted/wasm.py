@@ -134,6 +134,8 @@ def instruction(r, op):
             return "Count64{}" if n == 32 else f"Const64{{{n}n}}"
         if 128 <= n < 8192:
             return f"Extended64{{{groups(n)}}}"
+        if n > 0 and n & (n - 1) == 0:
+            return f"Power64{{{n.bit_length() - 1}n}}"
         power = -n if n < 0 else n + 1
         expect(power & (power - 1) == 0, "unsupported i64.const")
         return f"Boundary64{{{n < 0}{{}}, {power.bit_length() - 1}n}}"

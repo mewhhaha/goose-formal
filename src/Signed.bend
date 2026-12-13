@@ -117,3 +117,72 @@ def order(left: Bool, right: Bool, a: Nat, b: Nat) -> Cmp:
 
 def compare(+a: Nat, +b: Nat) -> Cmp:
   order(high(63n, a), high(63n, b), a, b)
+
+# Signed x < 2^k, equivalently x <= 2^k - 1, for a nonnegative
+# right operand. A negative x satisfies either comparison.
+def fits(k: Nat, +x: Nat) -> Bool:
+  Bool.or(high(63n, x), Bool.not(high(k, x)))
+
+def reverse(+c: Cmp) -> {Bool.not(Cmp.is_ge(c)) == Cmp.is_lt(c) : Bool}:
+  match c:
+    case LT{}:
+      {==}
+    case EQ{}:
+      {==}
+    case GT{}:
+      {==}
+
+def closed(+x: Nat, +y: Nat) -> {Nat.is_lt(x, 1n+y) == Nat.is_le(x, y) : Bool}:
+  match x y:
+    case 0n 0n:
+      {==}
+    case 0n 1n+k:
+      {==}
+    case 1n 0n:
+      {==}
+    case 2n+i 0n:
+      {==}
+    case 1n+i 1n+j:
+      closed(i, j)
+
+def within(+k: Nat, +x: Nat) -> {Bool.not(high(k, x)) == Nat.is_lt(x, weight(k)) : Bool}:
+  %Equal.sym(Bool, high(k, x), Nat.is_ge(x, weight(k)), sign_threshold(k, x)) :
+    {Bool.not(_) == Nat.is_lt(x, weight(k)) : Bool}
+  reverse(Nat.cmp(x, weight(k)))
+
+def open_order(+sign: Bool, +k: Nat, +x: Nat) ->
+  {Bool.or(sign, Bool.not(high(k, x))) ==
+    Cmp.is_lt(order(sign, False{}, x, weight(k))) : Bool}:
+  match sign:
+    case True{}:
+      {==}
+    case False{}:
+      within(k, x)
+
+def closed_order(+sign: Bool, +k: Nat, +x: Nat) ->
+  {Bool.or(sign, Bool.not(high(k, x))) ==
+    Cmp.is_le(order(sign, False{}, x, mask(k))) : Bool}:
+  match sign:
+    case True{}:
+      {==}
+    case False{}:
+      Equal.trans(Bool, Bool.not(high(k, x)), Nat.is_lt(x, weight(k)), Nat.is_le(x, mask(k)),
+        within(k, x), closed(x, mask(k)))
+
+law open_threshold:
+  for +k: Nat
+  for +x: Nat
+  {fits(k, x) == Cmp.is_lt(order(high(63n, x), False{}, x, weight(k))) : Bool}
+
+def open_threshold(k, x):
+  +x = x
+  open_order(high(63n, x), k, x)
+
+law closed_threshold:
+  for +k: Nat
+  for +x: Nat
+  {fits(k, x) == Cmp.is_le(order(high(63n, x), False{}, x, mask(k))) : Bool}
+
+def closed_threshold(k, x):
+  +x = x
+  closed_order(high(63n, x), k, x)

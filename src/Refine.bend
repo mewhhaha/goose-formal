@@ -63,6 +63,8 @@ def choose(
       Unit{}
     case S.Good{S.Limit{sign, bits}}:
       Unit{}
+    case S.Good{S.Power{bits}}:
+      Unit{}
     case S.Good{S.Table{rows}}:
       Unit{}
     case S.Good{S.EmptyRecord{}}:
@@ -184,8 +186,14 @@ def right(
       Unit{}
     case S.Good{S.Float{width, bits}}:
       Unit{}
-    case S.Good{S.Limit{sign, bits}}:
+    case S.Good{S.Limit{True{}, bits}}:
       Unit{}
+    case S.Good{S.Limit{False{}, bits}}:
+      %p : Refines(S.threshold(op, True{}, bits, x), S.right(op, S.Modulo{m}, x, _))
+      refl(S.threshold(op, True{}, bits, x))
+    case S.Good{S.Power{bits}}:
+      %p : Refines(S.threshold(op, False{}, bits, x), S.right(op, S.Modulo{m}, x, _))
+      refl(S.threshold(op, False{}, bits, x))
     case S.Good{S.Table{rows}}:
       Unit{}
     case S.Good{S.EmptyRecord{}}:
@@ -220,6 +228,8 @@ def binary(
     case S.Good{S.Float{width, bits}}:
       Unit{}
     case S.Good{S.Limit{sign, bits}}:
+      Unit{}
+    case S.Good{S.Power{bits}}:
       Unit{}
     case S.Good{S.Table{rows}}:
       Unit{}
@@ -292,6 +302,8 @@ def simulation(e, env, m):
     case G.Boolean{b}:
       {==}
     case G.Constant{slot, n}:
+      {==}
+    case G.Power{bits}:
       {==}
     case G.Boundary{sign, bits}:
       {==}

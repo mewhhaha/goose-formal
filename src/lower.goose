@@ -334,6 +334,14 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         }
         if value == 0 {
             out.append(str("S.boundary(False{}, ", bits, "n)"));
+        } else if (n.integer & (n.integer - 1)) == 0 {
+            var power = n.integer;
+            var shift = 0;
+            while power > 1 {
+                power = power >> 1;
+                shift += 1;
+            }
+            out.append(str("S.power(", shift, "n)"));
         } else {
             out.append(str("S.word(", n.integer, "n)"));
         }

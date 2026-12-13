@@ -381,3 +381,37 @@ def present_as(+t: Test, +p: S.Policy) ->
     {_ == S.bit(matches(t)) : S.Value}
   %normalized(t,True{},S.Exact{}) : {_ == S.bit(matches(t)) : S.Value}
   present(t)
+
+# eqz followed by br_if selects the opposite continuation. Invalid
+# conditions, including a failed earlier load, still fault.
+def uninvert(+x: S.Value, +yes: S.Value, +no: S.Value) ->
+  {resume(x,Inverted{no,yes}) == S.choose(x,yes,no) : S.Value}:
+  match x:
+    case S.Good{S.Bit{True{}}}:
+      {==}
+    case S.Good{S.Bit{False{}}}:
+      {==}
+    case S.Good{S.Word{w}}:
+      {==}
+    case S.Good{S.Int{w,n}}:
+      {==}
+    case S.Good{S.Float{w,n}}:
+      {==}
+    case S.Good{S.Limit{sign,n}}:
+      {==}
+    case S.Good{S.Power{n}}:
+      {==}
+    case S.Good{S.Table{rows}}:
+      {==}
+    case S.Good{S.EmptyRecord{}}:
+      {==}
+    case S.Good{S.Field{key,value,rest}}:
+      {==}
+    case S.Good{S.Buffer{start,xs}}:
+      {==}
+    case S.Good{S.View{i,j,d}}:
+      {==}
+    case S.Good{S.Pair{x,y}}:
+      {==}
+    case S.Fault{}:
+      {==}

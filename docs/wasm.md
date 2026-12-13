@@ -53,8 +53,8 @@ addresses and accesses outside that profile produce a fault.
 
 ## Integer bounds
 
-The signed i64 literal decoder recognizes small positive values, negative
-powers of two and positive masks. The [encoder](../src/Encode.bend)
+The signed i64 literal decoder recognizes small positive values,
+positive and negative powers of two, and positive masks. The [encoder](../src/Encode.bend)
 constructs the signed LEB128 bytes for the latter forms in groups of seven
 bits, including the final sign bit. The byte theorem checks that encoding
 against the instruction span. For the [lower limit](../examples/checker/min)
@@ -62,6 +62,15 @@ the numerical proof adds the magnitude to the decoded answer. The sum
 is exactly 2^64 for a signed type. For the [upper limit](../examples/checker/max)
 the successor is the corresponding power of two. Both queries fall
 back to the signed 64-bit bounds outside the integer type IDs.
+
+For the [static prefix](../examples/tables/prefix) the signed comparisons
+with 65536 and 4294967295 select a two- or four-byte length field. The
+[threshold proofs](../src/Signed.bend) show that for a nonnegative right
+operand, `x < 2^k` and `x <= 2^k - 1` both hold exactly when the sign bit
+of `x` is set or shifting out its low `k` bits leaves zero. The decoder
+keeps the positive power and mask distinct. The proof follows the
+bounds check on the first type access and all repeated loads, including
+the branches where no length field is stored.
 
 ## Packed records
 

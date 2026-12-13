@@ -40,6 +40,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Boolean{b}
     case G.Boundary{sign, bits}:
       G.Boundary{sign, bits}
+    case G.Power{bits}:
+      G.Power{bits}
     case G.Integer{i}:
       G.Integer{i}
     case G.Constant{slot, n}:

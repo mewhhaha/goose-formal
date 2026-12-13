@@ -187,7 +187,7 @@ if (name === "select") {
     assert.equal(instance.exports.memory.buffer, memory);
     assert.deepEqual(bytes, before);
   }
-} else if (["cg_owner", "cc_owner"].includes(name)) {
+} else if (["cg_owner", "cc_owner", "cg_static_prefix"].includes(name)) {
   const memory = instance.exports.memory.buffer;
   const bytes = Buffer.from(memory);
   const record = 131, header = 1235;
@@ -220,12 +220,22 @@ if (name === "select") {
       const growing = array === 3n || array === 4n;
       const variable = array === 1n || (array === 2n && count < 0n);
       const owner = name === "cc_owner" ? growing : i >= 13 && (growing || variable);
-      assert.equal(call(record, BigInt(i)), Number(kind === 5n && owner));
+      if (name === "cg_static_prefix") {
+        const width = count < 256n ? 1n : count < 65536n ? 2n : count <= 0xffffffffn ? 4n : 8n;
+        assert.equal(call(record, BigInt(i)), array !== 2n || (kind === 5n && owner) ? 0n : width);
+      } else {
+        assert.equal(call(record, BigInt(i)), Number(kind === 5n && owner));
+      }
     }
-    for (const id of [-1n, ids[0], BigInt(n), 1n << 32n, ids.at(-1)]) assert.equal(call(record,id), 0);
+    if (name !== "cg_static_prefix") {
+      for (const id of [-1n, ids[0], BigInt(n), 1n << 32n, ids.at(-1)]) assert.equal(call(record,id), 0);
+    }
     assert.equal(instance.exports.a.value, 0);
     assert.equal(instance.exports.memory.buffer, memory);
     assert.deepEqual(bytes, before);
+  }
+  if (name === "cg_static_prefix") {
+    assert.throws(() => call(record, BigInt(rows.length)), /unreachable|unexpected import call/);
   }
 } else if (name === "cc_array_kind") {
   const memory = instance.exports.memory.buffer;

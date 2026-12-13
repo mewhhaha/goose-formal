@@ -303,6 +303,24 @@ def changed_restore(work, folder):
     print("A nonempty channel restore after an inlined lookup was rejected")
 
 
+def changed_threshold(work, folder):
+    case = work / "bad_threshold"
+    shutil.copytree(folder, case)
+    code = case / "Target.bend"
+    original = code.read_text()
+    # Lower the 16-bit cutoff to 15 bits. Keep the executable model
+    # and signed LEB in agreement so only the semantics can reject it.
+    if original.count("W.Power64{16n}") != 1 or original.count("66n, 128n, 128n, 4n") != 1:
+        raise AssertionError("unexpected two-byte prefix threshold")
+    code.write_text(original.replace("W.Power64{16n}", "W.Power64{15n}")
+                    .replace("66n, 128n, 128n, 4n", "66n, 128n, 128n, 2n"))
+    check = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case,
+                           capture_output=True, text=True)
+    if not check.returncode or "Target.execution" not in check.stdout + check.stderr:
+        raise AssertionError(f"wrong length threshold was accepted: {check}")
+    print("A re-encoded 15-bit cutoff for the 16-bit length field was rejected")
+
+
 def compiler_examples(work):
     folders = batch(SELFHOST / "main.goose", ROOT / "examples/compiler.json")
     for name, folder in folders.items():
@@ -312,6 +330,7 @@ def compiler_examples(work):
     changed_table(work, folders["cg_type_kind"])
     table_contract(work, folders["life_is_ref"])
     changed_restore(work, folders["cg_relative_type"])
+    changed_threshold(work, folders["cg_static_prefix"])
     changed_root_frame(work, folders["life_dest_reached"])
     print(f"{len(folders)} compiler functions passed runtime checks against independent oracles")
 
