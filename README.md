@@ -21,8 +21,21 @@ With the [tools below](#prove-a-standard-library-function) installed, try
 `--auto` asks Bend to prove that every admitted input produces a defined
 answer. With `--wasm` it must also prove the emitted code returns that
 same answer. The receipt calls this law `defined`. It leaves the intended
-answer unspecified. Use a [proof directory](#verify-a-function) to
-require a particular behavior.
+answer unspecified.
+
+Use `--returns` for a specific result. This proves that the Goose
+conditional agrees with a Boolean formula for every input and that
+the compiled Wasm body returns the same answer.
+
+```sh
+./gooxedo verify examples/select/select.goose select --wasm -O2 \
+  --returns '["||", ["&&", "condition", "yes"], ["&&", ["!", "condition"], "no"]]'
+```
+
+[Six compiler examples](examples/contracts.json) use the same
+[expression language](docs/contracts.md#specify-the-return-value).
+Run `make contracts` to check them together. For more general laws and
+inductive proofs, supply a [proof directory](#verify-a-function).
 
 [Auto.bend](src/Auto.bend) builds a decision tree from the captured
 program. It proves by induction that negation, short-circuit operators
@@ -580,7 +593,7 @@ in those files. Review them before sharing the directory.
 ```
 
 Give `batch` one or more nonempty JSON lists of requests. Each request specifies
-`function` and either `proofs` or `"auto": true`. Add `module` to select an import, or `params` to
+`function` and one of `proofs`, `returns` or `"auto": true`. Add `module` to select an import, or `params` to
 choose an overload. The optional `contracts` field names a file of
 preconditions for that request. Module paths are relative to the root
 source's directory. Proof and contract paths are relative to the JSON file. See the

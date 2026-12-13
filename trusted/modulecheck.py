@@ -143,6 +143,8 @@ def inventory(folder, wasm, tree=None, complete=True):
         entry = {"root": root, "function": name, "line": line, "params": receipt.get("params"),
                  "claims": list(receipt["claims"]), "requires": receipt.get("contracts", {}).get("entry"),
                  "receipt_sha256": digest(content)}
+        if "returns" in receipt:
+            entry["returns"] = receipt["returns"]
         if tree is not None:
             entry["module"] = str(module)
         if wasm:

@@ -61,15 +61,25 @@ def condition(expr, args):
     operands = [condition(e, args) for e in expr[1:]]
     kinds = [t for t, _ in operands]
     terms = [v for _, v in operands]
-    if op == "if" and kinds == ["bit", "bit", "bit"]:
-        return "bit", ("G.If", *terms)
+    if op == "if" and len(kinds) == 3 and kinds[0] == "bit":
+        if kinds[1] == kinds[2] and kinds[1] in ("bit", "i32", "i64", "word"):
+            return kinds[1], ("G.If", *terms)
+        if all(k in ("i32", "i64", "word") for k in kinds[1:]):
+            return "word", ("G.If", *terms)
+    if op in ("==", "!=") and kinds == ["bit", "bit"]:
+        yes, no = terms[1], ("G.Not", terms[1])
+        return "bit", ("G.If", terms[0], yes, no) if op == "==" else ("G.If", terms[0], no, yes)
     if op == "widen" and kinds == ["i16"]:
         return "i32", ("G.Widen16", *terms)
     if op == "widen" and kinds == ["i32"]:
         return "i64", ("G.Widen32", *terms)
-    if op in ("signed<", "signed<=", "signed>", "signed>=") and kinds in (["i64"] * 2, ["i32"] * 2):
-        suffix = "32" if kinds[0] == "i32" else ""
-        return "bit", ("G.Binary", ("S.Signed" + BINARY[op[6:]] + suffix,), *terms)
+    if op in ("signed<", "signed<=", "signed>", "signed>=") and len(kinds) == 2:
+        for i in range(2):
+            if type(expr[i + 1]) is int and kinds[1 - i] in ("i32", "i64"):
+                kinds[i] = kinds[1 - i]
+        if kinds[0] == kinds[1] and kinds[0] in ("i32", "i64"):
+            suffix = "32" if kinds[0] == "i32" else ""
+            return "bit", ("G.Binary", ("S.Signed" + BINARY[op[6:]] + suffix,), *terms)
     if op in ("negative", "positive") and kinds in (["i32"], ["i64"]):
         name = ("S.SignedLt" if op == "negative" else "S.SignedGt") + ("32" if kinds[0] == "i32" else "")
         return "bit", ("G.Binary", (name,), *terms, ("G.Integer", 0))
@@ -157,6 +167,48 @@ def unique_keys(items):
     return result
 
 
+def argument_types(fn, params):
+    args = {}
+    records = projected_records(fn)
+    for position, param in enumerate(params):
+        ty = param["type"]
+        kind = {"bool": "bit", "const u8[:]": "bytes", "i64": "i64",
+                "i16": "i16", "i32": "i32", "u8": "word", "u16": "word", "u32": "word", "u64": "word"}.get(ty)
+        if fn.get("reference") and ty == fn["reference"]["name"]:
+            kind = "cursor"
+        require(param["owner"] == fn["root"] and param["name"] not in args,
+                "invalid parameter binding")
+        args[param["name"]] = (kind, param["slot"])
+        if position < len(records) and ty == records[position]["name"]:
+            for field in records[position]["observed"]:
+                member = (param["name"], field["name"])
+                require(member not in args, "ambiguous projected field")
+                domain = "table" if "table" in field else SCALAR_DOMAINS[field["type"]]
+                args[member] = (domain, param["slot"], field["ordinal"])
+                for col in field.get("table", {}).get("columns", []):
+                    key = (*member, col["name"])
+                    require(key not in args, "ambiguous projected column")
+                    args[key] = (SCALAR_DOMAINS[col["type"]], col["ordinal"])
+    return args
+
+
+def return_value(expr, capture):
+    """Build the expected result independently of the function body."""
+    root = capture["functions"][0]
+    slots = {p["slot"]: p for p in capture["symbols"].values()}
+    params = [slots[i] for i in root["slots"]]
+    require(not root.get("reference") and len(root["results"]) == 1,
+            "returns expects one scalar result and no cursor state")
+    result = root["results"][0]
+    kind, term = condition(expr, argument_types(root, params))
+    if result == 1:
+        require(kind == "bit", "expected a Boolean result expression")
+    else:
+        require(result in (4, 5, 6, 7, 8, 9) and kind in ("word", "i32", "i64"),
+                "expected an integer word result expression")
+    return term
+
+
 def read_contracts(path, capture):
     requests = json.loads(path.read_text(), object_pairs_hook=unique_keys)
     require(isinstance(requests, list) and requests, "expected a nonempty list")
@@ -182,27 +234,7 @@ def read_contracts(path, capture):
         fn, params = matches[0]
         index = fn["index"]
         require(index not in selected, f"duplicate precondition for {rule['function']}")
-        args = {}
-        records = projected_records(fn)
-        for position, param in enumerate(params):
-            ty = param["type"]
-            kind = {"bool": "bit", "const u8[:]": "bytes", "i64": "i64",
-                    "i16": "i16", "i32": "i32", "u8": "word", "u16": "word", "u32": "word", "u64": "word"}.get(ty)
-            if fn.get("reference") and ty == fn["reference"]["name"]:
-                kind = "cursor"
-            require(param["owner"] == fn["root"] and param["name"] not in args,
-                    "invalid parameter binding")
-            args[param["name"]] = (kind, param["slot"])
-            if position < len(records) and ty == records[position]["name"]:
-                for field in records[position]["observed"]:
-                    member = (param["name"], field["name"])
-                    require(member not in args, "ambiguous projected field")
-                    domain = "table" if "table" in field else SCALAR_DOMAINS[field["type"]]
-                    args[member] = (domain, param["slot"], field["ordinal"])
-                    for col in field.get("table", {}).get("columns", []):
-                        key = (*member, col["name"])
-                        require(key not in args, "ambiguous projected column")
-                        args[key] = (SCALAR_DOMAINS[col["type"]], col["ordinal"])
+        args = argument_types(fn, params)
         kind, term = condition(rule["requires"], args)
         require(kind == "bit", "precondition must return bool")
         selected[index] = rule

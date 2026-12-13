@@ -16,7 +16,7 @@ import tempfile
 import proof_search
 from trusted import modulecheck, syntax
 from trusted.capture import capture, capture_root, replay_rows, select
-from trusted.contracts import describe, read_contracts
+from trusted.contracts import describe, read_contracts, render, return_value, unique_keys
 from trusted.kernel import VERDICT, audit, digest, kernel_check, kernel_path
 from trusted.layout import layout
 from trusted.obligations import require_total
@@ -65,30 +65,32 @@ class Request:
     module: Path | None = None
     proofs: Path | None = None
     contracts: Path | None = None
+    returns: object | None = None
 
 
 def read_plan(plan, source):
-    items = json.loads(plan.read_text())
+    items = json.loads(plan.read_text(), object_pairs_hook=unique_keys)
     if not isinstance(items, list) or not items:
         raise ValueError("expected a nonempty JSON list of proof requests")
     requests = []
     for i, item in enumerate(items):
         if (not isinstance(item, dict) or "function" not in item
-                or ("proofs" in item) == ("auto" in item)
+                or ("proofs" in item) == ("auto" in item or "returns" in item)
                 or ("auto" in item and item["auto"] is not True)
-                or item.keys() - {"function", "proofs", "auto", "module", "params", "contracts"}
+                or ("returns" in item and item["returns"] is None)
+                or item.keys() - {"function", "proofs", "auto", "module", "params", "contracts", "returns"}
                 or any(not isinstance(v, str) or (k != "params" and not v.strip())
-                       for k, v in item.items() if k != "auto")):
+                       for k, v in item.items() if k not in ("auto", "returns"))):
             raise ValueError(f"invalid proof request at index {i}")
         module = source.parent / item["module"] if "module" in item else None
         contracts = plan.parent / item["contracts"] if "contracts" in item else None
         proofs = plan.parent / item["proofs"] if "proofs" in item else None
-        requests.append(Request(item["function"], item.get("params"), module, proofs, contracts))
+        requests.append(Request(item["function"], item.get("params"), module, proofs, contracts, item.get("returns")))
     return requests
 
 
-def extract(source, function, optimization=None, params=None, module=None):
-    request = Request(function, params, Path(module) if module else None)
+def extract(source, function, optimization=None, params=None, module=None, returns=None):
+    request = Request(function, params, Path(module) if module else None, returns=returns)
     return extract_many(source, [request], optimization)[0]
 
 
@@ -193,6 +195,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
             target = quoted, wasm
         results.append((model, captured, target, {
             **shared, "function": request.function, "params": request.params,
+            **({"returns": request.returns} if request.returns is not None else {}),
             **({"module": str(path)} if path != source else {}),
             "signature": {"parameters": captured.parameters, "results": captured.results,
                           "memory": captured.memory, "reference": captured.reference,
@@ -302,10 +305,12 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         if contracts.calls and proofs is not None and (proofs / "CALLS.bend").is_file():
             manual_calls = True
             shutil.copyfile(proofs / "CALLS.bend", folder / "CALLS.bend")
-    proof = (proofs / "PROOF.bend").read_text() if proofs else proof_search.script(captured, contracts)
+    post = receipt.get("returns")
+    expected = render(return_value(post, captured.evidence)) if post is not None else None
+    proof = (proofs / "PROOF.bend").read_text() if proofs else proof_search.script(captured, contracts, post)
     require_total(modules, captured, target, proof, contracts, manual_calls)
     if proofs is None:
-        modules["LAWS.bend"] = proof_search.defined_law(modules["Safety.bend"])
+        modules["LAWS.bend"] = proof_search.laws(modules["Safety.bend"], captured, contracts, expected)
         modules["PROOF.bend"] = proof
     for name, text in modules.items():
         (folder / name).write_text(text)
@@ -346,9 +351,9 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
     if version >= 6:
         replay_rows(folder)
     claims, checks = audit(folder, receipt.get("wasm"), receipt["signature"], receipt["function"],
-                           receipt.get("contracts"))
+                           receipt.get("contracts"), post)
     if proofs is None:
-        compare({"defined": checks["total"]}, claims, "automatic totality law")
+        automatic_claims(claims, checks, post)
     for path, fingerprint in receipt["sources_sha256"].items():
         if digest(Path(path).read_bytes()) != fingerprint:
             raise ValueError(f"source changed while checking {path}")
@@ -447,8 +452,17 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
     return receipt
 
 
+def automatic_claims(claims, checks, post):
+    expected = {"defined": checks["total"]}
+    if post is not None:
+        expected["returns"] = checks["returns"]
+    compare(expected, claims, "automatic laws")
+
+
 def report_scope(record):
-    if "proofs" in record and record["proofs"] is None:
+    if "returns" in record:
+        print("Returns " + describe(record["returns"]))
+    elif "proofs" in record and record["proofs"] is None:
         print("Automatic totality proof. No user postcondition was supplied.")
     if "contracts" in record:
         scope = record["contracts"]
@@ -502,18 +516,20 @@ def saved_proof(path, kernel_only=False):
         raise ValueError("unsupported receipt format")
     if version >= 4 and (not isinstance(receipt["signature"], dict) or not receipt["signature"]):
         raise ValueError("missing function signature")
+    if "returns" in receipt and (version < 7 or receipt["returns"] is None or receipt["proofs"] is not None):
+        raise ValueError("invalid automatic postcondition")
     compare(VERDICT, receipt["verdict"], "verdict")
     wasm = receipt.get("wasm")
     compare(receipt["artifacts_sha256"], hashes(folder, wasm, version, "contracts" in receipt), "artifact")
     kernel_check(folder)
     claims, checks = audit(folder, wasm, receipt["signature"] if version >= 4 else None,
-                           receipt["function"], receipt.get("contracts"))
+                           receipt["function"], receipt.get("contracts"), receipt.get("returns"))
     if version >= 6:
         replay_rows(folder)
     if version >= 7:
         syntax.replay_sources(folder, receipt)
     if receipt.get("proofs") is None and version >= 7:
-        compare({"defined": checks["total"]}, claims, "automatic totality law")
+        automatic_claims(claims, checks, receipt.get("returns"))
     compare(receipt["claims"], claims, "stated laws")
     compare(receipt["checks"], checks, "translation statements")
     return receipt
@@ -532,7 +548,7 @@ def original_request(receipt):
     for filename, sha in receipt["sources_sha256"].items():
         compare(sha, digest(Path(filename).read_bytes()), filename)
     module = Path(receipt["module"]) if "module" in receipt else None
-    return Request(receipt["function"], receipt.get("params"), module, proofs, conditions)
+    return Request(receipt["function"], receipt.get("params"), module, proofs, conditions, receipt.get("returns"))
 
 
 def reproduce(receipt, request, extraction):
@@ -581,7 +597,7 @@ def replay(path, kernel_only):
         return
     request = original_request(receipt)
     extraction = extract(Path(receipt["source"]).resolve(), request.function,
-                         receipt.get("wasm", {}).get("optimization"), request.params, request.module)
+                         receipt.get("wasm", {}).get("optimization"), request.params, request.module, request.returns)
     reproduce(receipt, request, extraction)
     print(f"Full replay passed for {receipt['function']} ({', '.join(receipt['claims'])})")
 
@@ -607,6 +623,7 @@ def main():
         if name == "verify":
             cmd.add_argument("proofs", nargs="?", type=Path, help="directory containing the Bend laws and proofs")
             cmd.add_argument("--auto", action="store_true", help="prove totality without a proof directory")
+            cmd.add_argument("--returns", metavar="EXPR", help="prove the expected result given as a JSON expression")
             cmd.add_argument("--contracts", type=Path, help="explicit entry and callee preconditions")
         if name != "model":
             cmd.add_argument("--wasm", action="store_true", help="prove the direct Wasm32 library body")
@@ -646,9 +663,14 @@ def main():
                 archive = Path(tempfile.mkdtemp(prefix="module-", dir=BUILD))
                 print(f"Module directory {archive}", file=sys.stderr, flush=True)
         else:
-            if args.auto == (args.proofs is not None):
-                parser.error("choose either a proof directory or --auto")
-            requests = [Request(args.function, args.params, args.module, args.proofs, args.contracts)]
+            if (args.auto or args.returns is not None) == (args.proofs is not None):
+                parser.error("choose a proof directory, --auto or --returns")
+            post = None
+            if args.returns is not None:
+                post = json.loads(args.returns)
+                if post is None:
+                    parser.error("--returns requires a JSON expression")
+            requests = [Request(args.function, args.params, args.module, args.proofs, args.contracts, post)]
         extractions = extract_many(source, requests, level, archive, tree, complete)
 
         for request, extraction in zip(requests, extractions, strict=True):

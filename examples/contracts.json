@@ -1,0 +1,16 @@
+[
+  {"function": "lex_digit", "module": "lexer.goose",
+   "returns": ["&&", ["<=", 48, "c"], ["<", "c", 58]]},
+  {"function": "parse_kind", "module": "parser.goose",
+   "returns": ["if", ["field", "c", "half_angle"], 40, ["field", "c", "kind"]]},
+  {"function": "life_equal", "module": "checker_lifetimes.goose",
+   "returns": ["==", "a", "b"]},
+  {"function": "opt_flip_cmp", "module": "optimizer.goose",
+   "returns": ["if", ["==", "op", 39], 40,
+                ["if", ["==", "op", 40], 39,
+                 ["if", ["==", "op", 41], 42,
+                  ["if", ["==", "op", 42], 41, "op"]]]]},
+  {"function": "check_integer", "module": "checker.goose",
+   "returns": ["&&", ["signed>=", "type_id", 2], ["signed<=", "type_id", 9]]},
+  {"function": "gp_default_jobs", "module": "parallel.goose", "returns": 1}
+]

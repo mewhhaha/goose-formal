@@ -801,7 +801,23 @@ fn strict(data: const u8[:], at: i64) -> bool {
         raise AssertionError("automatic proof lost a call or misstated its scope")
     run(CLI, "replay", receipt)
     verify(path, "strict", "--auto", failure="L.defined")
-    print("Automatic proof handled symbolic control flow and rejected an unused fallible let")
+
+    # The independent interval omits the redundant x != 44 comparison.
+    # Altering either end must lose the proof, even for one byte.
+    inside = ["&&", [">=", "x", 42], ["<=", "x", 45]]
+    spec = ["if", inside, 3, 7]
+    folder = verify(path, "decide", "--returns", json.dumps(spec), "--wasm", "-O2")
+    result = folder / "receipt.json"
+    run(CLI, "replay", result)
+    changed = json.loads(result.read_text())
+    changed["returns"][1][2][2] = 44
+    result.write_text(json.dumps(changed))
+    audit = subprocess.run([CLI, "replay", result, "--kernel-only"], capture_output=True, text=True)
+    if not audit.returncode or "unexpected return expression" not in audit.stderr:
+        raise AssertionError(f"unbound return contract: {audit}")
+    verify(path, "decide", "--returns", json.dumps(changed["returns"]), failure="L.returns")
+    verify(path, "decide", "--returns", "false", failure="integer word result")
+    print("Automatic totality and return proofs checked. A dropped let and changed interval were rejected")
 
 
 def replay_checks(work, verified, source):

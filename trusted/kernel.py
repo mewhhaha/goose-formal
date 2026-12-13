@@ -9,7 +9,7 @@ import shutil
 import subprocess
 
 from .capture import TYPES
-from .contracts import read_contracts
+from .contracts import read_contracts, render, return_value
 from .layout import audit_layout
 
 
@@ -454,7 +454,7 @@ def audit_inputs(kernel, signature, capture, function, target):
         input_definition(kernel, "Target", machine, "Wasm_3a_Locals", frame)
 
 
-def exact_checks(kernel, signature, wasm, contracts):
+def exact_checks(kernel, signature, wasm, contracts, post):
     """Match the whole theorem, including quantifiers and all premises.
 
     Reconstruct the expected BendTT terms from the checked signature, without
@@ -518,6 +518,10 @@ def exact_checks(kernel, signature, wasm, contracts):
         "Safety_3a_total": (domain(formals) + f"(Exists -{payload} -λ-x{witness} => "
                             + answers(model, witness) + ")"),
     }
+    if post is not None:
+        expected_value = f"(Goose_3a_eval LAWS_3a_expected +{env} +(.Semantics_3a_Exact, ()))"
+        expected["LAWS_3a_returns"] = (domain(formals)
+            + f"{{{model} == {observe(expected_value)} : {result}}}")
     if conditional:
         possible = condition
         for i, ty in reversed(list(enumerate(formals))):
@@ -552,7 +556,7 @@ def exact_checks(kernel, signature, wasm, contracts):
     return {name.split("_3a_")[-1]: body for name, body in expected.items()}
 
 
-def audit(folder, target, signature, function, scope):
+def audit(folder, target, signature, function, scope, post=None):
     # Check linkage. A human must still review the laws for strength.
     laws = (folder / "LAWS.bend").read_text()
     kernel = (folder / "Proof.bendtt").read_text()
@@ -578,7 +582,11 @@ def audit(folder, target, signature, function, scope):
             if contracts.scope != {k: v for k, v in scope.items() if k != "path"}:
                 raise ValueError("preconditions differ from receipt")
             contracts.audit(kernel, nat, constructor)
-    checks = exact_checks(kernel, signature, target, contracts) if signature else {}
+        if post is not None:
+            term = render(return_value(post, capture), (nat, constructor))
+            if f"\nLAWS_3a_expected : Goose_3a_Expr =\n  {term}\n" not in kernel:
+                raise ValueError("unexpected return expression in BendTT")
+    checks = exact_checks(kernel, signature, target, contracts, post) if signature else {}
     if target and signature and signature.get("projected"):
         statement = re.search(r"^Records_3a_linear__load : (.+) =$", kernel, re.M)
         if not statement:

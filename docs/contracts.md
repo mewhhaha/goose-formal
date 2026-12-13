@@ -1,4 +1,4 @@
-# Preconditions and calls
+# Contracts, results and calls
 
 A precondition describes the inputs a caller must supply. With no
 preconditions Gooxedo requires a successful result on every input.
@@ -108,6 +108,37 @@ also shows how to follow a signed 32-bit link through three tables.
 The kernel audit reconstructs the table and column ordinals and checks
 the entire condition against the term in the proof.
 
+## Specify the return value
+
+The automatic prover can check an exact Boolean or integer result using
+[the expression forms below](#writing-a-condition). Here the lexer must
+accept digits 48 through 57. The implementation uses an inclusive upper
+bound. The specification states the equivalent half-open interval.
+
+```sh
+src=../goose-to-wasm/selfhost
+./gooxedo verify "$src/main.goose" lex_digit --module "$src/lexer.goose" \
+  --returns '["&&", ["<=", 48, "c"], ["<", "c", 58]]' --wasm -O2
+```
+
+Pass a JSON expression to `--returns` or put it in a batch entry under
+`returns`. A parameter name is a JSON string. Results can be `bool`,
+`i32`, `i64`, `u8`, `u16`, `u32` or `u64`. Integer results denote bit
+patterns. For tuples, cursor state or other result types, write Bend laws.
+
+The verifier generates two laws. `defined` rules out a fault. `returns`
+equates the model with the expected expression evaluated in the original
+parameter environment. Both quantify over the same inputs and any
+entry precondition. The ordinary translation and compilation obligations
+still apply. Replay rebuilds the expression in BendTT syntax from the
+receipt and verifies the exact statement of each law.
+
+For a small Boolean signature the proof may enumerate its cases. For
+one integer input it can reduce a finite prefix, then prove a single
+universal case for the entire remaining range. A wrong result at even
+one point prevents a verdict. Incomplete proof search can also fail
+on correct functions.
+
 ## Writing a condition
 
 Use a nonempty JSON list. Each rule must identify one declaration
@@ -121,12 +152,12 @@ a parameter or a JSON array with the operation first.
 | --- | --- |
 | `true`, `false`, `0` through `255` | Boolean or small natural literal |
 | `["!", a]`, `["&&", a, b]`, `["||", a, b]` | Boolean operations with short-circuit evaluation |
-| `["if", test, yes, no]` | Evaluate the selected Boolean condition |
+| `["if", test, yes, no]` | Evaluate the selected arm. Both arms must be Boolean or both must be words. |
 | `["widen", x]` | Sign-extend an i16 to i32 or an i32 to i64 |
 | `["+", a, b]` | Addition of natural magnitudes without truncation |
-| `["<=", a, b]` and `<`, `>`, `>=`, `==`, `!=` | Comparisons of natural magnitudes |
+| `["<=", a, b]` and `<`, `>`, `>=`, `==`, `!=` | Compare natural magnitudes. Equality and inequality also accept two Booleans. |
 | `["negative", x]`, `["positive", x]` | Strict signed comparison of an i32 or i64 with zero |
-| `["signed<", x, y]` and `signed<=`, `signed>`, `signed>=` | Signed comparisons of two i32 or two i64 expressions |
+| `["signed<", x, y]` and `signed<=`, `signed>`, `signed>=` | Signed comparisons of two i32 or two i64 expressions. One operand may be a small literal. |
 | `["field", "p", "name"]` | Observed scalar or table member of a record parameter |
 | `["cell", table, index, "column"]` | Read an observed column of a table field at an i32 or i64 index. An i32 index is sign-extended. |
 | `["len", xs]` | Length of a byte slice or table |
