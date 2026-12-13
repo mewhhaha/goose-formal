@@ -145,6 +145,31 @@ if (name === "select") {
     assert.deepEqual(bytes, before);
   }
   assert.throws(() => call(record, 0n, BigInt(rows.length)), /unreachable|unexpected import call/);
+} else if (name === "cc_array_kind") {
+  const memory = instance.exports.memory.buffer;
+  const bytes = Buffer.from(memory);
+  const record = 131, header = 1235;
+  const kinds = [0n, 5n, 6n, 7n, 13n, (1n << 48n) + 6n, -1n];
+  const rows = kinds.flatMap(kind => ids.map(field => [kind, field]));
+  const first = memory.byteLength - rows.length * 180;
+  bytes.writeUInt32LE(header, record + 20);
+  bytes.writeUInt32LE(first, header);
+  bytes.writeUInt32LE(rows.length, header + 4);
+  bytes.writeUInt32LE(0, header + 20);
+  bytes.fill(0x5b, first);
+  for (const [i, [kind, field]] of rows.entries()) {
+    bytes.writeBigInt64LE(kind, first + i * 180);
+    bytes.writeBigInt64LE(field, first + i * 180 + 72);
+  }
+  const before = Buffer.from(bytes);
+  for (const [i, [kind, field]] of rows.entries()) {
+    assert.equal(call(record, BigInt(i)), kind === 6n ? 5n : field);
+  }
+  assert.equal(instance.exports.a.value, 0);
+  assert.equal(instance.exports.memory.buffer, memory);
+  assert.deepEqual(bytes, before);
+  // A missing type falls through to the unguarded array_kind read.
+  assert.throws(() => call(record, -1n), /unreachable|unexpected import call/);
 } else if (requiredRows.includes(name) || guardedRows.includes(name)) {
   const memory = instance.exports.memory.buffer;
   const bytes = Buffer.from(memory);

@@ -1,0 +1,3 @@
+[
+  {"function": "cc_array_kind", "requires": ["<", "type_id", ["len", ["field", "p", "types"]]]}
+]
