@@ -235,13 +235,13 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [55 functions](examples/compiler.json)
-in that build. They include 48 compiler routines and seven
+as one optimized Wasm library and proves [58 functions](examples/compiler.json)
+in that build. They include 51 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,748 implemented top-level functions in the checked selfhost sources
+2,745 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
 - [The lexer](examples/lexer) recognizes exactly the decimal digits.
@@ -252,6 +252,14 @@ as unproved. This count depends on the checkout.
   `..` alone or followed by either separator. The proofs cover empty input,
   all byte values and the guard on every load. These are syntax checks.
   They make no claim about filesystem normalization or resolution.
+- [Linearity](examples/tables/flags/laws/type_is_linear.bend) tests bit
+  three of the type flags. Missing IDs return false. A [nonlocal target](examples/tables/refs/laws/cg_nonlocal_target.bend)
+  has bit 61 of the node flags set. A negative function ID returns false
+  and a nonnegative ID requires a valid node.
+- [Fatal end of input](examples/parser/fatal) requires an active cursor,
+  token kind zero and flag bit zero set. The [precondition](examples/parser/fatal/conditions.json)
+  requires an in-range token only when the signed cursor precedes its
+  end. Both token loads use the same borrowed slice.
 - [Type table lookups](examples/tables/kind) in both code generators
   return the selected kind or `TY_UNKNOWN` for a negative or missing ID.
   The same proof covers the explicit index check at `-O0` and the
@@ -626,13 +634,15 @@ An i64 constant of the form `-2^n` or a large `2^n - 1` uses
 i64 compact in Bend. Use `S.decoded(value)` to obtain the unsigned bit
 pattern as a word. The [negative power lemma](src/Bits.bend) proves that
 adding the magnitude to the encoded negative value gives the modulus.
-This compact form supports returning the constant. An unsupported use
-of it in arithmetic faults and cannot meet the totality requirement.
+Large positive powers use `S.Power{n}`. The [signed threshold laws](src/Signed.bend)
+cover comparisons against powers and their predecessors, and the
+[bit laws](src/Bits.bend) cover one-bit masks. Unsupported arithmetic
+on these constants faults and cannot meet the totality requirement.
 
 The source fragment supports immutable lets, checked module constants
 with integer literal initializers, unsigned and signed i64 comparisons,
 u64 subtraction, same-width wrapping casts between signed and unsigned,
-unsigned narrowing, constant logical right shifts, byte pushes,
+unsigned narrowing, bitwise AND, constant logical right shifts, byte pushes,
 joining disjoint unsigned halves, bounded offset sums, slice length and
 indexing, bounded subslices, boolean logic, conditional expressions, direct acyclic calls,
 pair destructuring, bounded byte scans and guards that return early.

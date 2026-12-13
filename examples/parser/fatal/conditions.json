@@ -1,0 +1,5 @@
+[
+  {"function": "parse_at_fatal_eof", "requires":
+    ["||", ["!", ["signed<", ["field", "c", "at"], ["field", "c", "end"]]],
+           ["<", ["field", "c", "at"], ["len", ["field", "c", "tokens"]]]]}
+]

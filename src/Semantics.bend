@@ -257,6 +257,7 @@ type Policy is Data:
   Modulo{modulus: Nat}
 
 type Op is Data:
+  BitAnd{width: Nat}
   And{}
   Or{}
   Eq{}
@@ -419,6 +420,8 @@ def arithmetic(op: Op, policy: Policy, +a: Nat, +b: Nat) -> Value:
       Good{Bit{Nat.is_le(a, b)}}
     case Ge{}:
       Good{Bit{Nat.is_ge(a, b)}}
+    case BitAnd{width}:
+      word(B.masked(width,a,b))
     case SignedLt{}:
       bit(Cmp.is_lt(Z.compare(a, b)))
     case SignedGt{}:
@@ -442,6 +445,8 @@ def arithmetic(op: Op, policy: Policy, +a: Nat, +b: Nat) -> Value:
 # comparison forms separate in the syntax and only combine them here.
 def threshold(op: Op, inclusive: Bool, bits: Nat, x: Nat) -> Value:
   match op inclusive:
+    case BitAnd{64n} False{}:
+      word(B.single(bits,x))
     case SignedLt{} False{}:
       bit(Z.fits(bits, x))
     case SignedLe{} True{}:

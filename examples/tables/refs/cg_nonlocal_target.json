@@ -1,0 +1,4 @@
+[
+  {"function": "cg_nonlocal_target", "requires":
+    ["||", ["negative", "function"], ["<", "function", ["len", ["field", "p", "nodes"]]]]}
+]

@@ -186,6 +186,8 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       16n <> target(i, 0n <> tail)
     case W.Count64{}:
       66n <> 32n <> tail
+    case W.And64{}:
+      131n <> tail
     case W.And32{}:
       113n <> tail
     case W.Eqz32{}:

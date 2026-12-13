@@ -939,7 +939,10 @@ class Projection:
                     "expected an in-range integer literal for a global")
             slot = self.constants.setdefault(sym, {"slot": len(self.constants), "name": name["text"],
                                                    "declaration": decl["id"], "literal": value["id"]})
-            return f"G.Constant{{{slot['slot']}n, {value['integer']}n}}"
+            x = value["integer"]
+            if ty == 5 and x > 8191 and x & (x - 1) == 0:
+                return f"G.NamedPower{{{slot['slot']}n, {x.bit_length() - 1}n}}"
+            return f"G.Constant{{{slot['slot']}n, {x}n}}"
         if k == 15 and ty == 1 and t["text"] in ("true", "false"):
             return "G.Boolean{" + t["text"].title() + "{}}"
         if k == 18 and t["text"] == "-" and ty == 5:
@@ -983,6 +986,15 @@ class Projection:
                     and amount["type_id"] == 5 and 0 <= amount["integer"] < TYPES[ty][3],
                     "expected an in-range constant logical shift")
             return f"G.Shr{{{term(n['left'])}, {term(n['right'])}}}"
+        if k == 19 and t["text"] == "&":
+            require(sym == -1 and t["kind"] == n["integer"] == 49 and ty in (5, 6, 8, 9)
+                    and ty == n["aux"] == row(nodes, n["left"])["type_id"] == row(nodes, n["right"])["type_id"],
+                    "expected bitwise AND on equal-width integers")
+            return f"G.Binary{{S.BitAnd{{{TYPES[ty][3]}n}}, {term(n['left'])}, {term(n['right'])}}}"
+        if k == 19 and t["text"] in ("==", "!=") and n["aux"] == 5 and {
+                row(nodes, n["left"])["type_id"], row(nodes, n["right"])["type_id"]} == {5, 6}:
+            require(sym == -1 and ty == 1 and t["kind"] == n["integer"], "expected byte comparison in i64")
+            return f"G.Binary{{S.{OPS[t['text']]}{{}}, {term(n['left'])}, {term(n['right'])}}}"
         if k == 19 and t["text"] in OPS:
             op = t["text"]
             allowed = (1,) if op in ("&&", "||") else (9,) if op == "-" else (5, 6, 9)

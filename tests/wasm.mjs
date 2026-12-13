@@ -113,6 +113,73 @@ if (name === "select") {
   for (const c of [0, 1]) for (const a of [0, 1]) for (const b of [0, 1]) {
     assert.equal(call(c, a, b), c ? a : b);
   }
+} else if (["type_is_linear", "cg_nonlocal_target"].includes(name)) {
+  const memory = instance.exports.memory.buffer;
+  const bytes = Buffer.from(memory);
+  const linear = name === "type_is_linear";
+  const record = 131, header = 1235;
+  const [offset, stride, field, mask] = linear ? [20, 180, 40, 8n] : [16, 64, 8, 1n << 61n];
+  const flags = [0n, -1n, mask - 1n, mask, mask + 1n, ~mask];
+  for (let bit = 0n; bit < 64n; bit++) {
+    flags.push(1n << bit, ~(1n << bit));
+  }
+  bytes.writeUInt32LE(header, record + offset);
+  bytes.writeUInt32LE(0, header + 20);
+  for (const n of [0, 1, flags.length]) {
+    const first = memory.byteLength - n * stride;
+    bytes.writeUInt32LE(first, header);
+    bytes.writeUInt32LE(n, header + 4);
+    bytes.fill(0x5b, first);
+    for (let i = 0; i < n; i++) {
+      bytes.writeBigInt64LE(BigInt.asIntN(64, flags[i]), first + i * stride + field);
+    }
+    const before = Buffer.from(bytes);
+    for (let i = 0; i < n; i++) {
+      assert.equal(call(record, BigInt(i)), Number((flags[i] & mask) !== 0n));
+    }
+    for (const i of [ids[0], -1n]) assert.equal(call(record, i), 0);
+    if (linear) for (const i of [BigInt(n), 1n << 32n, ids.at(-1)]) assert.equal(call(record, i), 0);
+    assert.deepEqual(bytes, before);
+    assert.equal(instance.exports.memory.buffer, memory);
+    assert.equal(instance.exports.a.value, 0);
+  }
+  if (!linear) assert.throws(() => call(record, BigInt(flags.length)), /unreachable|unexpected import call/);
+} else if (name === "parse_at_fatal_eof") {
+  const memory = instance.exports.memory.buffer;
+  const bytes = Buffer.from(memory);
+  const record = 131, n = 256 * 3, first = memory.byteLength - n * 32;
+  bytes.writeUInt32LE(first, record + 24);
+  bytes.writeUInt32LE(0, record + 28);
+  const cursor = (at, end) => {
+    bytes.writeBigInt64LE(at, record + 8);
+    bytes.writeBigInt64LE(end, record + 16);
+    const result = call(record);
+    assert.equal(bytes.readBigInt64LE(record + 8), at);
+    assert.equal(bytes.readBigInt64LE(record + 16), end);
+    return result;
+  };
+  // No token storage is needed for an inactive cursor, even when
+  // signed and unsigned comparisons would give different answers.
+  for (const [at, end] of [[0n, 0n], [0n, -1n], [-1n, ids[0]], [ids.at(-1), 0n]]) {
+    assert.equal(cursor(at, end), 0);
+  }
+  bytes.writeUInt32LE(n, record + 28);
+  bytes.fill(0x65, first);
+  for (let i = 0; i < n; i++) {
+    bytes[first + i * 32 + 30] = [0, 1, 255][Math.floor(i / 256)];
+    bytes[first + i * 32 + 31] = i % 256;
+  }
+  const before = Buffer.from(bytes);
+  for (let i = 0; i < n; i++) {
+    const at = BigInt(i);
+    assert.equal(cursor(at, at), 0);
+    assert.equal(cursor(at, BigInt(n)), Number(i < 256 && i % 2 === 1));
+  }
+  before.copy(bytes, record + 8, record + 8, record + 24);
+  assert.deepEqual(bytes, before);
+  assert.equal(instance.exports.memory.buffer, memory);
+  assert.equal(instance.exports.a.value, 0);
+  assert.throws(() => cursor(BigInt(n), BigInt(n + 1)), /unreachable|unexpected import call/);
 } else if (name === "cg_same_destination") {
   const memory = instance.exports.memory.buffer;
   const bytes = Buffer.from(memory);

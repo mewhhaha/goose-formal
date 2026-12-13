@@ -424,3 +424,156 @@ def negative_power(n, k):
     {Nat.add(shift(n, 1n), shift(n, Z.mask(k))) == _ : Nat}
   Equal.sym(Nat, shift(n, Z.weight(k)), Nat.add(shift(n, 1n), shift(n, Z.mask(k))),
     shift_sum(n, 1n, Z.mask(k)))
+
+# Bitwise AND stops when the mask is exhausted. This keeps small flags
+# cheap even on a large word. The second definition is its specification
+# on lists of bits, without the early return.
+def masked(n: Nat, +x: Nat, y: Nat) -> Nat:
+  match n y:
+    case 0n _:
+      0n
+    case 1n+k 0n:
+      0n
+    case 1n+k 1n+m:
+      +m = m
+      push(Bool.and(odd(1n+m),odd(x)),masked(k,half(x),half(1n+m)))
+
+def intersect(xs: List<&2,Bool>, ys: List<&2,Bool>) -> List<&2,Bool>:
+  match xs ys:
+    case a <> left b <> right:
+      Bool.and(b,a) <> intersect(left,right)
+    case _ _:
+      Nil{}
+
+def clear(n: Nat, x: Nat) -> {0n == Z.twice(masked(n,x,0n)) : Nat}:
+  match n:
+    case 0n:
+      {==}
+    case 1n+i:
+      {==}
+
+law and_digits:
+  for +n: Nat
+  for +x: Nat
+  for +y: Nat
+  {masked(n,x,y) == value(intersect(digits(n,x),digits(n,y))) : Nat}
+
+def and_digits(n,x,y):
+  match n y:
+    case 0n _:
+      {==}
+    case 1n+k 0n:
+      +x = x
+      +k = k
+      %and_digits(k,half(x),0n) : {0n == Z.twice(_) : Nat}
+      clear(k,half(x))
+    case 1n+k 1n+m:
+      +x = x
+      +m = m
+      +k = k
+      +bit = Bool.and(odd(1n+m),odd(x))
+      +tail = intersect(digits(k,half(x)),digits(k,half(1n+m)))
+      +word = push(bit,masked(k,half(x),half(1n+m)))
+      %Equal.sym(Nat,value(bit <> tail),push(bit,value(tail)),prepend(bit,tail)) :
+        {word == _ : Nat}
+      %and_digits(k,half(x),half(1n+m)) : {word == push(bit,_) : Nat}
+      {==}
+
+# Compact one-bit masks, including flags far above bit 32.
+def test(k: Nat, x: Nat) -> Bool:
+  odd(high(k,x))
+
+# Defer the large weight until the selected bit is known.
+def place(k: Nat, selected: Bool) -> Nat:
+  match selected:
+    case True{}:
+      Z.weight(k)
+    case False{}:
+      0n
+
+def single(+k: Nat, x: Nat) -> Nat:
+  place(k,test(k,x))
+
+def even(n: Nat) -> {odd(Z.twice(n)) == False{} : Bool}:
+  match n:
+    case 0n:
+      {==}
+    case 1n+m:
+      even(m)
+
+def halve(n: Nat) -> {half(Z.twice(n)) == n : Nat}:
+  match n:
+    case 0n:
+      {==}
+    case 1n+m:
+      %halve(m) : {1n+half(Z.twice(m)) == 1n+_ : Nat}
+      {==}
+
+def twice_bit(+b: Bool, +k: Nat) ->
+  {Z.twice(place(k,b)) ==
+    place(1n+k,b) : Nat}:
+  match b:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def last_bit(+b: Bool, n: Nat, x: Nat) ->
+  {push(Bool.and(True{},b),masked(n,x,0n)) == place(0n,b) : Nat}:
+  match b n:
+    case True{} 0n:
+      {==}
+    case True{} 1n+k:
+      {==}
+    case False{} 0n:
+      {==}
+    case False{} 1n+k:
+      {==}
+
+law one_hot:
+  for +k: Nat
+  for +extra: Nat
+  for +x: Nat
+  {masked(Nat.add(k,1n+extra),x,Z.weight(k)) == single(k,x) : Nat}
+
+def one_hot(k,extra,x):
+  match k:
+    case 0n:
+      +x = x
+      last_bit(odd(x),extra,half(x))
+    case 1n+i:
+      +x = x
+      +i = i
+      +extra = extra
+      +n = Nat.add(i,1n+extra)
+      +m = Z.weight(i)
+      +goal = single(1n+i,x)
+      %Equal.sym(Bool,odd(Z.twice(m)),False{},even(m)) :
+        {push(Bool.and(_,odd(x)),masked(n,half(x),half(Z.twice(m)))) == goal : Nat}
+      %Equal.sym(Nat,half(Z.twice(m)),m,halve(m)) :
+        {Z.twice(masked(n,half(x),_)) == goal : Nat}
+      %Equal.sym(Nat,masked(n,half(x),m),single(i,half(x)),one_hot(i,extra,half(x))) :
+        {Z.twice(_) == goal : Nat}
+      twice_bit(test(i,half(x)),i)
+
+def present(+b: Bool, +k: Nat) ->
+  {Nat.is_ne(place(k,b),0n) == b : Bool}:
+  match b:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+law masked_bit:
+  for +k: Nat
+  for +extra: Nat
+  for +x: Nat
+  {Nat.is_ne(masked(Nat.add(k,1n+extra),x,Z.weight(k)),0n) == test(k,x) : Bool}
+
+def masked_bit(k,extra,x):
+  +k = k
+  +x = x
+  +extra = extra
+  %Equal.sym(Nat,masked(Nat.add(k,1n+extra),x,Z.weight(k)),single(k,x),one_hot(k,extra,x)) :
+    {Nat.is_ne(_,0n) == test(k,x) : Bool}
+  present(test(k,x),k)

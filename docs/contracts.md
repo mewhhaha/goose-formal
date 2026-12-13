@@ -76,14 +76,19 @@ a parameter or a JSON array with the operation first.
 | `["!", a]`, `["&&", a, b]`, `["||", a, b]` | Boolean operations with short-circuit evaluation |
 | `["+", a, b]` | Addition of natural magnitudes without truncation |
 | `["<=", a, b]` and `<`, `>`, `>=`, `==`, `!=` | Comparisons of natural magnitudes |
-| `["negative", x]` | Signed sign test on an i64 parameter or field |
+| `["negative", x]` | Sign test on an i64 parameter or field |
+| `["signed<", x, y]` and `signed<=`, `signed>`, `signed>=` | Signed comparisons of two i64 parameters or fields |
 | `["field", "p", "name"]` | Observed scalar or table member of the leading record |
 | `["len", xs]` | Length of a byte slice or table |
 | `["data", r]`, `["position", r]` | Slice and position of a cursor reference |
 
 Integers in conditions are the unsigned bit patterns of `u8`, `u64`
 or `i64` arguments. For example, `-1` in an i64 argument has magnitude
-2^64 − 1. Check the resulting domain carefully. Proving it nonempty
+2^64 − 1. The [parser cursor contract](../examples/parser/fatal/conditions.json)
+uses a signed comparison to decide whether the code will load a token,
+then compares the index magnitude with the slice length. For example,
+`at = -1` and `end = 0` would trigger the load, so the contract excludes
+this input. Check the resulting domain carefully. Proving it nonempty
 does not establish that it includes all the inputs you intended.
 
 ## Proof obligations

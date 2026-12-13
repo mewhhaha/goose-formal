@@ -72,6 +72,18 @@ keeps the positive power and mask distinct. The proof follows the
 bounds check on the first type access and all repeated loads, including
 the branches where no length field is stored.
 
+## Flag tests
+
+The [bitwise proof](../src/Bits.bend) relates the finite AND operation
+to the intersection of two bit lists. It proves that masking with
+`2^k` and testing for a nonzero result selects bit `k` at any width
+greater than `k`. The interpreter can therefore represent large masks
+by their bit position without materializing a unary numeral. The
+[node flags proof](../examples/tables/refs/laws/cg_nonlocal_target.bend)
+uses bit 61. The [parser](../examples/parser/fatal) loads byte fields
+at offsets 30 and 31 of a 32-byte token, zero-extends the kind for
+comparison with an i64 and tests the low bit of the flags.
+
 ## Packed records
 
 For [scalar field reads](../examples/records) the source interpreter keys

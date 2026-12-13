@@ -72,6 +72,7 @@ type Instr is Data:
   Extend8{}
   Abort{index: Immediate}
   And32{}
+  And64{}
   Eqz32{}
   Shr64{}
   Sub64{}
@@ -273,6 +274,8 @@ def greater(a: Nat, b: Nat) -> Bool:
 
 def compare(instr: Instr, +a: Nat, +b: Nat, modulus: Nat) -> Slot:
   match instr:
+    case And64{}:
+      Long{B.masked(64n,a,b)}
     case Eq64{}:
       Flag{Nat.is_eq(a, b)}
     case Ne64{}:
@@ -661,6 +664,12 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{LowMask{}, s}, state}
     case Count64{} s:
       Run{ls, Push{Long{32n}, s}, state}
+    case And64{} Push{Power{bits}, Push{Long{v}, s}}:
+      Run{ls, Push{Long{B.single(bits,v)}, s}, state}
+    case And32{} Push{Flag{True{}}, Push{Small{x}, s}}:
+      Run{ls, Push{Small{B.masked(8n,x,1n)}, s}, state}
+    case And32{} Push{Small{mask}, Push{Small{x}, s}}:
+      Run{ls, Push{Small{B.masked(8n,x,mask)}, s}, state}
     case And32{} Push{Mask{}, Push{Signed8{x}, s}}:
       Run{ls, Push{Small{x}, s}, state}
     case And32{} Push{LowMask{}, Push{Signed16{x}, s}}:
@@ -719,6 +728,8 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{Long{B.join(32n, lo, hi)}, s}, state}
     case Or32{} Push{Flag{b}, Push{Flag{a}, s}}:
       Run{ls, Push{Flag{Bool.or(a, b)}, s}, state}
+    case Ne32{} Push{Flag{False{}}, Push{Small{x}, s}}:
+      Run{ls, Push{Flag{Nat.is_ne(x, 0n)}, s}, state}
     case Eq32{} Push{Flag{False{}}, Push{Small{x}, s}}:
       Run{ls, Push{Flag{Nat.is_eq(x, 0n)}, s}, state}
     case Eqz32{} Push{Flag{b}, s}:

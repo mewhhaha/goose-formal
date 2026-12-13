@@ -1,6 +1,7 @@
 import Base
 import ./Semantics.bend as S
 import ./Signed.bend as Z
+import ./Bits.bend as B
 
 # A test on one row can combine ordinary facts (such as an index's
 # sign) with comparisons that first have to read a table cell.
@@ -10,8 +11,18 @@ type Test is Data:
   Differs{field: Nat, value: Nat}
   Negative{field: Nat}
   Nonnegative{field: Nat}
+  # Width is index + 1 + remaining high bits for an ordinary mask.
+  # An i64 power too large for a literal uses its compact encoding.
+  BitAt{field: Nat, index: Nat, extra: Nat}
+  HighBit{field: Nat, index: Nat}
   Both{left: Test, right: Test}
   Either{left: Test, right: Test}
+
+def seen(n: Nat, +k: Nat, extra: Nat) -> Bool:
+  Nat.is_ne(B.masked(Nat.add(k,1n+extra),n,Z.weight(k)),0n)
+
+def high_seen(n: Nat, k: Nat) -> Bool:
+  Nat.is_ne(B.single(k,n),0n)
 
 def matches(t: Test) -> Bool:
   match t:
@@ -23,6 +34,10 @@ def matches(t: Test) -> Bool:
       Nat.is_ne(n,k)
     case Negative{n}:
       Cmp.is_lt(Z.compare(n,0n))
+    case BitAt{n,k,extra}:
+      B.test(k,n)
+    case HighBit{n,k}:
+      B.test(k,n)
     case Nonnegative{n}:
       Cmp.is_ge(Z.compare(n,0n))
     case Both{a, b}:
@@ -42,6 +57,12 @@ def source(t: Test, +inside: Bool, +p: S.Policy) -> S.Value:
       S.binary(S.Ne{}, p, S.within(inside, S.word(n)), S.word(k))
     case Negative{n}:
       S.binary(S.SignedLt{}, p, S.within(inside, S.word(n)), S.word(0n))
+    case BitAt{n,+k,extra}:
+      S.binary(S.Ne{},p,S.binary(S.BitAnd{Nat.add(k,1n+extra)},p,
+        S.within(inside,S.word(n)),S.word(Z.weight(k))),S.word(0n))
+    case HighBit{n,k}:
+      S.binary(S.Ne{},p,S.binary(S.BitAnd{64n},p,
+        S.within(inside,S.word(n)),S.power(k)),S.word(0n))
     case Nonnegative{n}:
       S.binary(S.SignedGe{}, p, S.within(inside, S.word(n)), S.word(0n))
     case Both{a, b}:
@@ -74,6 +95,14 @@ def present(t: Test) -> {source(t,True{},S.Exact{}) == S.bit(matches(t)) : S.Val
     case Differs{n, k}:
       {==}
     case Negative{n}:
+      {==}
+    case BitAt{+n,+k,+extra}:
+      %Equal.sym(Bool,seen(n,k,extra),B.test(k,n),B.masked_bit(k,extra,n)) :
+        {S.bit(_) == S.bit(B.test(k,n)) : S.Value}
+      {==}
+    case HighBit{+n,+k}:
+      %Equal.sym(Bool,high_seen(n,k),B.test(k,n),B.present(B.test(k,n),k)) :
+        {S.bit(_) == S.bit(B.test(k,n)) : S.Value}
       {==}
     case Nonnegative{n}:
       {==}
@@ -155,6 +184,10 @@ def control(t: Test, +order: Cmp, +checks: Nat, +k: Rest) -> S.Value:
       load(checks,order,resume(S.bit(Nat.is_ne(n,v)), k))
     case Negative{n}:
       load(checks,order,resume(S.bit(Cmp.is_lt(Z.compare(n,0n))), k))
+    case BitAt{n,i,extra}:
+      load(checks,order,resume(S.bit(seen(n,i,extra)), k))
+    case HighBit{n,i}:
+      load(checks,order,resume(S.bit(high_seen(n,i)), k))
     case Nonnegative{n}:
       load(checks,order,resume(S.bit(Cmp.is_ge(Z.compare(n,0n))), k))
     case Both{+a,b}:
@@ -197,6 +230,10 @@ def outcome(t: Test, +inside: Bool) -> Maybe<&2,Bool>:
       needed(inside,Nat.is_ne(n,v))
     case Negative{n}:
       needed(inside,Cmp.is_lt(Z.compare(n,0n)))
+    case BitAt{n,k,extra}:
+      needed(inside,seen(n,k,extra))
+    case HighBit{n,k}:
+      needed(inside,high_seen(n,k))
     case Nonnegative{n}:
       needed(inside,Cmp.is_ge(Z.compare(n,0n)))
     case Both{a,b}:
@@ -237,6 +274,18 @@ def normalized(t: Test, +inside: Bool, +p: S.Policy) ->
         case False{}:
           {==}
     case Negative{n}:
+      match inside:
+        case True{}:
+          {==}
+        case False{}:
+          {==}
+    case BitAt{n,k,extra}:
+      match inside:
+        case True{}:
+          {==}
+        case False{}:
+          {==}
+    case HighBit{n,k}:
       match inside:
         case True{}:
           {==}
@@ -332,6 +381,10 @@ def evaluated(t: Test, +order: Cmp, +checks: Nat, +k: Rest) ->
       loaded(checks,order,k,Nat.is_ne(n,v))
     case Negative{n}:
       loaded(checks,order,k,Cmp.is_lt(Z.compare(n,0n)))
+    case BitAt{n,i,extra}:
+      loaded(checks,order,k,seen(n,i,extra))
+    case HighBit{n,i}:
+      loaded(checks,order,k,high_seen(n,i))
     case Nonnegative{n}:
       loaded(checks,order,k,Cmp.is_ge(Z.compare(n,0n)))
     case Both{+a,+b}:

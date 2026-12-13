@@ -321,6 +321,23 @@ def changed_threshold(work, folder):
     print("A re-encoded 15-bit cutoff for the 16-bit length field was rejected")
 
 
+def changed_cursor_guard(work, folder):
+    case = work / "bad_cursor_guard"
+    shutil.copytree(folder, case)
+    guard = case / "Requires.bend"
+    original = guard.read_text()
+    # With at = -1 and end = 0, an unsigned comparison would let
+    # the caller skip the required token bounds check.
+    if original.count("S.SignedLt{}") != 1:
+        raise AssertionError("missing signed cursor condition")
+    guard.write_text(original.replace("S.SignedLt{}", "S.Lt{}"))
+    check = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case,
+                           capture_output=True, text=True)
+    if not check.returncode or "Safety.total" not in check.stdout + check.stderr:
+        raise AssertionError(f"unsigned cursor guard was accepted: {check}")
+    print("An unsigned replacement for the signed token cursor test was rejected")
+
+
 def compiler_examples(work):
     folders = batch(SELFHOST / "main.goose", ROOT / "examples/compiler.json")
     for name, folder in folders.items():
@@ -331,6 +348,7 @@ def compiler_examples(work):
     table_contract(work, folders["life_is_ref"])
     changed_restore(work, folders["cg_relative_type"])
     changed_threshold(work, folders["cg_static_prefix"])
+    changed_cursor_guard(work, folders["parse_at_fatal_eof"])
     changed_root_frame(work, folders["life_dest_reached"])
     print(f"{len(folders)} compiler functions passed runtime checks against independent oracles")
 

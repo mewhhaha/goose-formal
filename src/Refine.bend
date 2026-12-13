@@ -102,6 +102,8 @@ def logic(
       Unit{}
     case S.Ge{} _:
       Unit{}
+    case S.BitAnd{width} _:
+      Unit{}
     case S.SignedLt{} _:
       Unit{}
     case S.SignedGt{} _:
@@ -141,6 +143,8 @@ def arithmetic(
   op: S.Op, m: Nat, +a: Nat, +b: Nat
 ) -> Refines(S.arithmetic(op, S.Exact{}, a, b), S.arithmetic(op, S.Modulo{m}, a, b)):
   match op:
+    case S.BitAnd{width}:
+      {==}
     case S.SignedLt{}:
       {==}
     case S.SignedGt{}:
@@ -300,6 +304,8 @@ def simulation(e, env, m):
     case G.Name{sym}:
       refl(G.lookup(env, sym))
     case G.Boolean{b}:
+      {==}
+    case G.NamedPower{slot, bits}:
       {==}
     case G.Constant{slot, n}:
       {==}

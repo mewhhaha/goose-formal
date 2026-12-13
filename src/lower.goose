@@ -227,6 +227,16 @@ fn binary_op(ir: IR, n: Node) -> const u8[:] {
         if n.integer == 52 { return "S.And{}"; }
         if n.integer == 53 { return "S.Or{}"; }
     }
+    if a == b && n.aux == a && n.ty == a && n.integer == 49 {
+        if a == I64 || a == U64 { return "S.BitAnd{64n}"; }
+        if a == U8 { return "S.BitAnd{8n}"; }
+        if a == U32 { return "S.BitAnd{32n}"; }
+    }
+    // A byte has the same magnitude after zero-extension to i64.
+    if n.aux == I64 && n.ty == BOOL && ((a == U8 && b == I64) || (a == I64 && b == U8)) {
+        if n.integer == 37 { return "S.Eq{}"; }
+        if n.integer == 38 { return "S.Ne{}"; }
+    }
     if (a == U64 || a == U8 || a == I64) && b == a && n.aux == a {
         if n.integer == 22 && a == U64 && n.ty == U64 { return "S.Sub{}"; }
         if n.ty == BOOL {

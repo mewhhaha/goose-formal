@@ -40,6 +40,8 @@ def condition(expr, args):
     operands = [condition(e, args) for e in expr[1:]]
     kinds = [t for t, _ in operands]
     terms = [v for _, v in operands]
+    if op in ("signed<", "signed<=", "signed>", "signed>=") and kinds == ["i64", "i64"]:
+        return "bit", ("G.Binary", ("S.Signed" + BINARY[op[6:]],), *terms)
     if op == "negative" and kinds == ["i64"]:
         return "bit", ("G.Binary", ("S.SignedLt",), *terms, ("G.Integer", 0))
     kinds = ["word" if k == "i64" else k for k in kinds]

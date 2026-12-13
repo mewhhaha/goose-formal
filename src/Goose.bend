@@ -11,6 +11,7 @@ type Expr is Data:
   Update{symbol: Nat, ordinal: Nat, value: Expr}
   Boolean{value: Bool}
   Constant{slot: Nat, value: Nat}
+  NamedPower{slot: Nat, bits: Nat}
   Integer{value: Nat}
   Boundary{negative: Bool, bits: Nat}
   Power{bits: Nat}
@@ -72,6 +73,8 @@ def eval(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.member(lookup(env, sym), ordinal)
     case Boolean{b}:
       S.bit(b)
+    case NamedPower{slot, bits}:
+      S.power(bits)
     case Constant{slot, n}:
       S.word(n)
     case Boundary{sign, bits}:
