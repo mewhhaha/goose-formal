@@ -60,6 +60,8 @@ def choose(
       Unit{}
     case S.Good{S.Float{width, bits}}:
       Unit{}
+    case S.Good{S.Buffer{start, xs}}:
+      Unit{}
     case S.Good{S.View{i, j, d}}:
       Unit{}
     case S.Good{S.Pair{x, y}}:
@@ -161,6 +163,8 @@ def right(
       Unit{}
     case S.Good{S.Float{width, bits}}:
       Unit{}
+    case S.Good{S.Buffer{start, xs}}:
+      Unit{}
     case S.Good{S.View{i, j, d}}:
       Unit{}
     case S.Good{S.Pair{x, y}}:
@@ -185,6 +189,8 @@ def binary(
     case S.Good{S.Int{width, bits}}:
       Unit{}
     case S.Good{S.Float{width, bits}}:
+      Unit{}
+    case S.Good{S.Buffer{start, xs}}:
       Unit{}
     case S.Good{S.View{i, j, d}}:
       Unit{}
@@ -280,6 +286,19 @@ def simulation(e, env, m):
       scan(op, byte, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}),
            G.eval(y, env, S.Exact{}), G.eval(y, env, S.Modulo{m}),
            simulation(x, env, m), simulation(y, env, m))
+    case G.Push{x, y}:
+      strict(~S.push, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}),
+             G.eval(y, env, S.Exact{}), G.eval(y, env, S.Modulo{m}),
+             simulation(x, env, m), simulation(y, env, m))
+    case G.Shr{x, y}:
+      strict(~S.shr, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}),
+             G.eval(y, env, S.Exact{}), G.eval(y, env, S.Modulo{m}),
+             simulation(x, env, m), simulation(y, env, m))
+    case G.Unsigned{x}:
+      unary(~S.unsigned, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}), simulation(x, env, m), {==})
+    case G.Narrow{+w, x}:
+      strict(~S.narrow, S.word(w), S.word(w), G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}),
+             {==}, simulation(x, env, m))
     case G.Advance{x, y}:
       strict(~S.advance, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}),
              G.eval(y, env, S.Exact{}), G.eval(y, env, S.Modulo{m}),

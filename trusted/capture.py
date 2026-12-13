@@ -67,6 +67,8 @@ def select(ir, name, params=None, module=0):
             ref = row(ir["types"], ty)
             if ref["kind"] == 7:
                 item = row(ir["types"], ref["element"])
+                if item["kind"] == 5 and item["array_kind"] == 3 and item["element"] == 6:
+                    return "u8[>..]&"
                 if item["kind"] == 8:
                     decl = row(nodes, item["declaration"])
                     return row(tokens, decl["token"])["text"] + "&"
@@ -95,6 +97,10 @@ class Capture:
         return self.evidence["functions"][0]["reference"]
 
     @property
+    def writer(self):
+        return self.evidence["functions"][0].get("writer")
+
+    @property
     def product(self):
         return self.evidence["functions"][0].get("product")
 
@@ -117,6 +123,8 @@ class Capture:
                 continue
             slot = i - int(bool(self.reference))
             tag = {1: "bit", 2: "i8", 3: "i16", 10: "f32", 11: "f64", 12: "view" if self.memory else "extent"}.get(ty, "word")
+            if i == 0 and self.writer:
+                tag = "buffer"
             env = f"G.Bind{{{slot}n, S.{tag}(p{i}), {env}}}"
 
         imports = """import Base
@@ -220,7 +228,8 @@ class Projection:
         require(n["kind"] == 17 and n["symbol"] in scope and n["coerced_type"] == -1
                 and n["captures"] == -1, "invalid reference name")
         binding = self.bindings[n["symbol"]]
-        ref = self.functions[binding["owner"]]["reference"]
+        owner = self.functions[binding["owner"]]
+        ref = owner["reference"] or owner.get("writer")
         require(ref and binding["type"] == ref["name"] and n["type_id"] == ref["id"],
                 "wrong reference binding")
         return binding["slot"], ref
@@ -280,8 +289,10 @@ class Projection:
             else:
                 self.check_type(ty)
             results.append(ty)
-        require(len(results) in (1, 2), "expected one or two results")
-        if len(results) == 1:
+        require(len(results) <= 2, "expected at most two results")
+        if not results:
+            require(sig["element"] == 0, "expected void signature")
+        elif len(results) == 1:
             require(sig["element"] == results[0], "result type mismatch")
         else:
             pair = row(self.types, sig["element"])
@@ -290,14 +301,27 @@ class Projection:
         self.memory |= 12 in results
         params = list(chain(self.nodes, fn["first"]))
         scope = set()
-        ref = None
-        if params and row(self.types, params[0]["type_id"])["kind"] == 7:
+        ref = writer = None
+        if not results:
+            require(params, "expected a leading byte buffer for a void function")
+            ty = row(self.types, params[0]["type_id"])
+            require(ty["kind"] == 7 and ty["flags"] == 0, "expected an exclusive buffer reference")
+            buf = row(self.types, ty["element"])
+            require(buf["kind"] == 5 and buf["array_kind"] == 3 and buf["element"] == 6
+                    and buf["flags"] == buf["storage"] == 0 and buf["count"] == -1,
+                    "expected an ordinary dynamic byte buffer")
+            self.check_type(6)
+            writer = {"name": "u8[>..]&", "id": ty["id"], "element": buf["id"]}
+            self.memory = True
+        elif params and row(self.types, params[0]["type_id"])["kind"] == 7:
             ref = self.reference(params[0]["type_id"])
-        slots = [self.bind(fn, p, 4, scope, ref if i == 0 else None)
+        slots = [self.bind(fn, p, 4, scope, (ref or writer) if i == 0 else None)
                  for i, p in enumerate(params)]
         entry = {"root": key, "function": token["text"], "source": token["source"],
                  "index": len(self.functions), "params": [p["type_id"] for p in params],
                  "slots": slots, "results": results, "reference": ref}
+        if writer:
+            entry["writer"] = writer
         if product:
             entry["product"] = product
         self.functions[key] = entry
@@ -305,8 +329,43 @@ class Projection:
         self.record(block)
         require(block["kind"] == 11, "expected function body")
         statements = list(chain(self.nodes, block["first"]))
-        require(statements and statements[-1]["kind"] == 33, "missing final return")
         prefixes = []
+        if writer:
+            for n in statements:
+                value = self.write_action(n, scope)
+                prefixes.append(f"G.Let{{{slots[0]}n, {value},")
+            tree = f"G.Name{{{slots[0]}n}}"
+        else:
+            require(statements and statements[-1]["kind"] == 33, "missing final return")
+            tree = self.statements(fn, statements, results, scope, prefixes)
+        for prefix in reversed(prefixes):
+            tree = f"{prefix}\n    {tree}}}"
+        label = "tree" if entry["index"] == 0 else f"body{entry['index']}"
+        self.definitions.append(f"def {label}() -> G.Expr:\n  G.Block{{{tree}}}")
+        self.active.remove(key)
+        return entry
+
+    def write_action(self, n, scope):
+        self.record(n)
+        require(n["kind"] == 20 and n["coerced_type"] == n["captures"] == -1,
+                "expected a push or void writer call")
+        sym = row(self.symbols, n["symbol"])
+        if not sym["flags"] & 64:
+            require(n["type_id"] == 0, "expected a void writer call")
+            return self.call(n, scope, results=[], effect=True)
+        args = list(chain(self.nodes, n["first"]))
+        ret = row(self.types, n["type_id"])
+        label = row(self.nodes, n["left"])
+        self.record(label)
+        require(sym["node"] == -1 and label["kind"] == 17 and label["symbol"] == n["symbol"]
+                and row(self.tokens, sym["name_token"])["text"] == "push"
+                and len(args) == 2 and args[1]["type_id"] == 6
+                and ret["kind"] == 7 and ret["element"] == 6 and ret["flags"] == 0,
+                "expected the byte push builtin")
+        slot, _ = self.ref_name(args[0], scope)
+        return f"G.Push{{G.Name{{{slot}n}}, {self.term(args[1]['id'], scope)}}}"
+
+    def statements(self, fn, statements, results, scope, prefixes):
         pending = iter(statements[:-1])
         for n in pending:
             self.record(n)
@@ -338,13 +397,7 @@ class Projection:
                 prefixes.append(f"G.Let{{{slot}n, {updated},")
             else:
                 raise ValueError(f"IR capture: unsupported statement {n['id']}")
-        tree = self.returned(fn, statements[-1], results, scope)
-        for prefix in reversed(prefixes):
-            tree = f"{prefix}\n    {tree}}}"
-        label = "tree" if entry["index"] == 0 else f"body{entry['index']}"
-        self.definitions.append(f"def {label}() -> G.Expr:\n  G.Block{{{tree}}}")
-        self.active.remove(key)
-        return entry
+        return self.returned(fn, statements[-1], results, scope)
 
     def increment(self, action, scope):
         token = self.record(action)
@@ -484,7 +537,7 @@ class Projection:
             require(not (results or effect), "external call with multiple results or effects")
             return self.intrinsic(n, fn, args, scope)
         target = self.function(fn)
-        require(bool(target["reference"]) == effect, "call effect mismatch")
+        require(bool(target["reference"] or target.get("writer")) == effect, "call effect mismatch")
         values = []
         if effect:
             require(args, "missing reference argument")
@@ -492,7 +545,7 @@ class Projection:
             values.append(f"G.Name{{{slot}n}}")
         values.extend(self.term(a["id"], scope) for a in args[int(effect):])
         require([a["type_id"] for a in args] == target["params"]
-                and (results or [n["type_id"]]) == target["results"], "call signature mismatch")
+                and ([n["type_id"]] if results is None else results) == target["results"], "call signature mismatch")
         # Float the range check on a pure offset argument outside the
         # corresponding call. The operands here can only be immutable
         # names and a literal, and all are checked by term() above.
@@ -644,6 +697,13 @@ class Projection:
         if k == 19 and t["text"] == "|" and ty in (7, 8, 9):
             require(sym == -1 and n["integer"] == t["kind"], "expected built-in bitwise OR")
             return self.join(n, scope)
+        if k == 19 and t["text"] == ">>":
+            amount = row(nodes, n["right"])
+            require(ty in (6, 7, 8, 9) and ty == n["aux"] == row(nodes, n["left"])["type_id"]
+                    and sym == -1 and n["integer"] == t["kind"] and amount["kind"] == 12
+                    and amount["type_id"] == 5 and 0 <= amount["integer"] < TYPES[ty][3],
+                    "expected an in-range constant logical shift")
+            return f"G.Shr{{{term(n['left'])}, {term(n['right'])}}}"
         if k == 19 and t["text"] in OPS:
             op = t["text"]
             allowed = (1,) if op in ("&&", "||") else (9,) if op == "-" else (5, 6, 9)
@@ -657,6 +717,13 @@ class Projection:
             return f"G.If{{{term(n['left'])}, {term(n['right'])}, {term(n['third'])}}}"
         if k == 11 and row(nodes, n["first"])["next"] == -1:
             return "G.Block{" + term(n["first"]) + "}"
+        if k == 45 and ty in (6, 7, 8) and n["flags"] & 512:
+            src = row(nodes, n["left"])["type_id"]
+            if ty < src <= 9:
+                return f"G.Narrow{{{TYPES[ty][3]}n, {term(n['left'])}}}"
+            require(src == ty - 4, "expected a same-width signed source")
+            tag = "G.Unsigned{" if ty != 8 else "G.Reinterpret{32n, "
+            return tag + term(n["left"]) + "}"
         if k == 45 and ty == 2 and n["flags"] & 512:
             require(row(nodes, n["left"])["type_id"] == 6, "expected u8 as! i8")
             return "G.WrapI8{" + term(n["left"]) + "}"
@@ -725,4 +792,6 @@ def capture(ir, name, params=None, module=0):
     if project.constants:
         evidence["constants"] = project.constants
     parameters = [12, 5, *fn["params"][1:]] if fn["reference"] else fn["params"]
+    if fn.get("writer"):
+        parameters = [12, *fn["params"][1:]]
     return Capture(parameters, fn["results"], project.definitions, evidence)

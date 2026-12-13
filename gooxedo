@@ -25,7 +25,7 @@ EXTRACT = BUILD / "extract"
 LOCAL_COMPILER = ROOT.parent / "goose-to-wasm/build/bin/goosew"
 SEMANTICS = ("Semantics.bend", "Goose.bend", "Refine.bend")
 PROOF_LIBRARY = ("Finite.bend", "Signed.bend", "Comparison.bend", "Bits.bend")
-EXAMPLE_LIBRARIES = ("Agreement.bend", "Intervals.bend", "Compiler.bend", "Endian.bend", "Field.bend")
+EXAMPLE_LIBRARIES = ("Agreement.bend", "Intervals.bend", "Compiler.bend", "Endian.bend", "Field.bend", "Write.bend")
 USER_PROOFS = ("LAWS.bend", "PROOF.bend")
 ARTIFACTS = (*SEMANTICS, *USER_PROOFS, "Model.bend", "Capture.bend",
              "Verify.bend", "capture.json", "Proof.bendtt")
@@ -142,6 +142,7 @@ def extract_many(source, requests, optimization):
             **({"module": str(path)} if path != source else {}),
             "signature": {"parameters": captured.parameters, "results": captured.results,
                           "memory": captured.memory, "reference": captured.reference,
+                          **({"writer": captured.writer} if captured.writer else {}),
                           **({"product": captured.product} if captured.product else {})},
         }))
     return results
@@ -239,6 +240,9 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None):
     proof = (folder / "Proof.bendtt").resolve()
     env = dict(os.environ, BENDTT=str(ROOT / "trusted/record.py"),
                GOOXEDO_KERNEL=str(kernel), GOOXEDO_PROOF=str(proof))
+    # Keep temporary elaboration files on the same filesystem as the
+    # proof when the caller has not chosen a different scratch directory.
+    env.setdefault("TMPDIR", str(folder.resolve()))
     verdict = run(bend, "Verify.bend", "--verdict", cwd=folder, env=env).decode().strip()
     if verdict != VERDICT or not proof.is_file():
         raise ValueError(f"no complete BendTT verdict\n{verdict}")
@@ -266,6 +270,10 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None):
         receipt["assumptions"].append(f"The source intrinsic {link['text']} preserves all payload bits.")
     if contracts and contracts.entry:
         receipt["assumptions"].append("Callers must establish the entry precondition in contracts.json.")
+    if captured.writer:
+        receipt["assumptions"].append(
+            "The dynamic byte buffer is live and exclusive, its elements are bytes, "
+            "and successful allocation of the appended bytes is possible.")
     if captured.reference:
         receipt["assumptions"].append(
             "The leading mutable record reference is live and exclusive. Its byte buffer is immutable.")

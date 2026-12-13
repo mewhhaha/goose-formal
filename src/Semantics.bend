@@ -11,6 +11,7 @@ type Atom is Data:
   Float{width: Nat, bits: Nat}
   View{offset: Nat, size: Nat, buffer: List<&2, Nat>}
   Pair{first: Atom, second: Atom}
+  Buffer{prefix: List<&2, Nat>, appended: List<&2, Nat>}
 
 type Value is Data:
   Fault{}
@@ -41,6 +42,46 @@ def apply(~op: Atom -> Atom -> Value, first: Value, second: Value) -> Value:
   match first second:
     case Good{a} Good{b}:
       op(a, b)
+    case _ _:
+      Fault{}
+
+# Split the post-state at the initial length. The prefix is retained
+# verbatim and appended bytes are in increasing address order.
+def buffer(data: List<&2, Nat>) -> Value:
+  Good{Buffer{data, Nil{}}}
+
+def append(xs: List<&2, Nat>, x: Nat) -> List<&2, Nat>:
+  match xs:
+    case Nil{}:
+      x <> Nil{}
+    case a <> tail:
+      a <> append(tail, x)
+
+def push(out: Atom, value: Atom) -> Value:
+  match out value:
+    case Buffer{prefix, xs} Word{x}:
+      Good{Buffer{prefix, append(xs, x)}}
+    case _ _:
+      Fault{}
+
+def unsigned(v: Value) -> Value:
+  match v:
+    case Good{Int{width, x}}:
+      word(x)
+    case _:
+      Fault{}
+
+def narrow(width: Atom, value: Atom) -> Value:
+  match width value:
+    case Word{n} Word{x}:
+      word(B.low(n, x))
+    case _ _:
+      Fault{}
+
+def shr(value: Atom, count: Atom) -> Value:
+  match value count:
+    case Word{x} Word{n}:
+      word(B.high(n, x))
     case _ _:
       Fault{}
 

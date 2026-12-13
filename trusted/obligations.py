@@ -109,7 +109,7 @@ law calls:
     check = imports + modules["Verify.bend"]
     if calls and not manual_calls and not re.search(r"^def Safety\.calls\s*\(", proof, re.M):
         body = "  {==}"
-        if capture.parameters == [12, 5] and capture.memory and not capture.reference:
+        if capture.parameters == [12, 5] and capture.memory and not (capture.reference or capture.writer):
             step = "Safety.calls(t, i, allowed)" if entry else "Safety.calls(t, i)"
             body = offset_cases(capture, step)
         check += f"\ndef Safety.calls({total_args}):\n{body}\n"

@@ -127,13 +127,19 @@ def audit_inputs(kernel, signature, capture, function, target):
             or root["slots"] != list(range(len(root["params"])))):
         raise ValueError("inconsistent captured declaration")
     ref = root.get("reference")
+    writer = root.get("writer")
     memory = capture["uses_memory"]
     params = root["params"]
     if ref:
         if not memory or not params or params[0] != ref["id"]:
             raise ValueError("invalid cursor argument")
         params = [12, 5, *params[1:]]
+    if writer:
+        if ref or not memory or not params or params[0] != writer["id"] or root["results"]:
+            raise ValueError("invalid output buffer argument")
+        params = [12, *params[1:]]
     if (signature["parameters"] != params or signature["results"] != root["results"]
+            or signature.get("writer") != writer
             or signature.get("reference") != ref or signature["memory"] != memory
             or signature.get("product") != root.get("product")):
         raise ValueError("captured declaration differs from proof signature")
@@ -158,6 +164,9 @@ def audit_inputs(kernel, signature, capture, function, target):
             if ref and i == 0:
                 value = "(Semantics_3a_cursor +x0 x1)"
                 slot = constructor("Wasm_3a_Ref", f"x{record}", pointer, name, "x1")
+            elif writer and i == 0:
+                value = f"(Semantics_3a_buffer {name})"
+                slot = constructor("Wasm_3a_Output", pointer, name)
             elif memory:
                 value = f"(Semantics_3a_view +{name})"
                 slot = constructor("Wasm_3a_Packed", pointer, f"(Semantics_3a_count {name})", name)

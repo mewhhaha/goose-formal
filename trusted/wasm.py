@@ -221,7 +221,7 @@ class Target:
         goose = f"G.eval(C.tree(), C.inputs({args}), S.Modulo{{m}})"
         body = "  {==}"
         booleans = [f"p{i}" for i, t in enumerate(parameters) if t == 1]
-        if parameters == [12, 5] and capture.memory and not capture.reference:
+        if parameters == [12, 5] and capture.memory and not (capture.reference or capture.writer):
             body = offset_cases(capture, "execution(t, i, ptr0, m)")
         elif parameters in ([6], [5], [9]):
             # Different short-circuit trees need not reduce to the same

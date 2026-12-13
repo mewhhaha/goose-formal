@@ -172,6 +172,18 @@ def digits(n: Nat, +x: Nat) -> List<&2, Bool>:
     case 1n+k:
       odd(x) <> digits(k, half(x))
 
+# A narrowing unsigned conversion keeps the low n bits. Logical
+# right shift discards those same bits, without rounding up.
+def low(n: Nat, x: Nat) -> Nat:
+  value(digits(n, x))
+
+def high(n: Nat, x: Nat) -> Nat:
+  match n:
+    case 0n:
+      x
+    case 1n+k:
+      high(k, half(x))
+
 def push(b: Bool, x: Nat) -> Nat:
   match b:
     case False{}:
@@ -332,3 +344,48 @@ def regroup(n, m, a, b, c):
   %shift_twice(n, m, c) :
     {Nat.add(join(n, a, b), _) == Nat.add(a, Nat.add(shift(n, b), shift(n, shift(m, c)))) : Nat}
   associate(a, shift(n, b), shift(n, shift(m, c)))
+
+# Decompose the low n+k bits at an arbitrary bit boundary. In particular
+# this proves a narrowing conversion and a shift reconstruct a word.
+def low_step(+n: Nat, +x: Nat) ->
+  {push(odd(x), low(n, half(x))) == low(1n+n, x) : Nat}:
+  Equal.sym(Nat, low(1n+n, x), push(odd(x), low(n, half(x))),
+    prepend(odd(x), digits(n, half(x))))
+
+def push_add(b: Bool, +lo: Nat, +hi: Nat) ->
+  {Nat.add(push(b, lo), Z.twice(hi)) == push(b, Nat.add(lo, hi)) : Nat}:
+  match b:
+    case True{}:
+      %twice_add(lo, hi) : {1n+_ == 1n+Z.twice(Nat.add(lo, hi)) : Nat}
+      {==}
+    case False{}:
+      %twice_add(lo, hi) : {_ == Z.twice(Nat.add(lo, hi)) : Nat}
+      {==}
+
+law split:
+  for +n: Nat
+  for +k: Nat
+  for +x: Nat
+  {join(n, low(n, x), low(k, high(n, x))) == low(Nat.add(n, k), x) : Nat}
+
+def split(n, k, x):
+  match n:
+    case 0n:
+      {==}
+    case 1n+i:
+      +i = i
+      +lo = push(odd(x), low(i, half(x)))
+      +hi = low(k, high(i, half(x)))
+      %low_step(i, x) : {join(1n+i, _, hi) == low(1n+Nat.add(i, k), x) : Nat}
+      %low_step(Nat.add(i, k), x) : {join(1n+i, lo, hi) == _ : Nat}
+      %split(i, k, half(x)) : {join(1n+i, lo, hi) == push(odd(x), _) : Nat}
+      push_add(odd(x), low(i, half(x)), shift(i, hi))
+
+law low_fits:
+  for +n: Nat
+  for +x: Nat
+  Z.Below(low(n, x), Z.weight(n))
+
+def low_fits(n, x):
+  %size(n, x) : Z.Below(low(n, x), Z.weight(_))
+  bounded(digits(n, x))

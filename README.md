@@ -101,6 +101,28 @@ reinterpretation intrinsics with matching signatures. The compiled proof
 checks the actual Wasm reinterpretation instructions. Floating-point
 arithmetic is outside this fragment.
 
+## Prove a byte writer
+
+`make write` checks [all 18 binary writers](examples/write.json) at
+the source level. Each function takes a leading exclusive `u8[>..]&`
+and returns no Goose value. The proof observes the final buffer instead.
+For example, to check a big-endian float writer, run
+
+```sh
+./gooxedo verify ../goose-to-wasm/build/bin/stdlib/binary.goose write_f64be \
+  examples/binary/write
+```
+
+The [laws](examples/binary/write/laws/write_f64be.bend) keep the original
+byte list intact and specify the exact suffix in address order.
+The [round-trip proof](src/Write.bend) then applies the
+[reader specification](src/Endian.bend) at the old length. It recovers
+the entire payload for every input that fits its declared width,
+including the bits of signed integers and floating-point values.
+This proof uses the specification of the offset reader. It does not
+execute a second Goose function. It assumes the buffer has enough
+resources to append the requested bytes.
+
 ## Prove a state transition
 
 `make read` checks [`reader`](examples/reader_init), including the exact
@@ -381,7 +403,8 @@ proof files and a stable checkout. Receipts are unsigned audit records.
 
 ## Scope
 
-The input is a top-level function with one or two results. Use `--params`
+The input is a top-level function with one or two results, or a void
+function that appends to an exclusive byte array. Use `--params`
 for overloaded names. Supported types are `bool`, signed and unsigned 8-,
 16-, 32- and 64-bit integers as bit patterns, `f32` and `f64` payloads,
 and `const u8[:]`. Slice arguments use a Nat length
@@ -390,12 +413,14 @@ returns a view, the model takes a `List<&2, Nat>` of bytes.
 
 The source fragment supports immutable lets, checked module constants
 with integer literal initializers, unsigned and signed i64 comparisons,
-u64 subtraction, same-width wrapping casts from unsigned to signed,
-`as! u64` on i64, joining disjoint unsigned halves, bounded offset sums, slice length and
+u64 subtraction, same-width wrapping casts between signed and unsigned,
+unsigned narrowing, constant logical right shifts, byte pushes,
+joining disjoint unsigned halves, bounded offset sums, slice length and
 indexing, bounded subslices, boolean logic, conditional expressions, direct acyclic calls,
 pair destructuring, bounded byte scans and guards that return early. Unsupported operations
 stop extraction. Wasm results can be boolean, `i64`, `u16`, `u32`, `u64`, a number paired with a boolean
-or `(const u8[:], bool)` in the
+or `(const u8[:], bool)`. A two-field cursor record can also be returned
+alone or with a boolean in the
 [supported instruction subset](docs/wasm.md).
 
 ## What is proved

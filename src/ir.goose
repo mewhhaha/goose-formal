@@ -52,11 +52,11 @@ struct Node {
     integer: i64 = 0, flags: i64 = 0, coerced: i64 = -1,
 }
 struct Token {
-    source: i64 = -1, line: i64 = -1, target: i64 = -1, len_name: bool = false,
+    source: i64 = -1, line: i64 = -1, target: i64 = -1, len_name: bool = false, push_name: bool = false,
     from_bits: i64 = -1, to_bits: i64 = -1,
 }
 struct Symbol { flags: i64 = 0, declaration: i64 = -1, name: i64 = -1 }
-struct Ty { kind: i64 = -1, element: i64 = -1, first: i64 = -1, flags: i64 = 0 }
+struct Ty { array_kind: i64 = -1, storage: i64 = -1, kind: i64 = -1, element: i64 = -1, first: i64 = -1, flags: i64 = 0 }
 struct IR { nodes: const Node[:], tokens: const Token[:], symbols: const Symbol[:], types: const Ty[:] }
 
 fn fail(message: const u8[:]) {
@@ -106,6 +106,7 @@ fn read_token(r: json::Reader&, requests: u8[:][:]) -> Token {
             let s = json::read_string(r, scratch);
             t.target = target_index(requests, s);
             t.len_name = s == "len";
+            t.push_name = s == "push";
             if s == "\"gs_f32_from_bits\"" { t.from_bits = F32; }
             if s == "\"gs_f64_from_bits\"" { t.from_bits = F64; }
             if s == "\"gs_f32_to_bits\"" { t.to_bits = F32; }
@@ -130,6 +131,8 @@ fn read_type(r: json::Reader&) -> Ty {
     var t = Ty { .. };
     json::each_member(r) { k =>
         if k == "kind" { t.kind = json::read_int(r); }
+        else if k == "array_kind" { t.array_kind = json::read_int(r); }
+        else if k == "storage" { t.storage = json::read_int(r); }
         else if k == "element" { t.element = json::read_int(r); }
         else if k == "first" { t.first = json::read_int(r); }
         else if k == "flags" { t.flags = json::read_int(r); }

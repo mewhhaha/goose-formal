@@ -1,0 +1,20 @@
+[
+  {"function": "write_u8", "proofs": "binary/write"},
+  {"function": "write_i8", "proofs": "binary/write"},
+  {"function": "write_u16le", "proofs": "binary/write"},
+  {"function": "write_i16le", "proofs": "binary/write"},
+  {"function": "write_u32le", "proofs": "binary/write"},
+  {"function": "write_i32le", "proofs": "binary/write"},
+  {"function": "write_u64le", "proofs": "binary/write"},
+  {"function": "write_i64le", "proofs": "binary/write"},
+  {"function": "write_f32le", "proofs": "binary/write"},
+  {"function": "write_f64le", "proofs": "binary/write"},
+  {"function": "write_u16be", "proofs": "binary/write"},
+  {"function": "write_i16be", "proofs": "binary/write"},
+  {"function": "write_u32be", "proofs": "binary/write"},
+  {"function": "write_i32be", "proofs": "binary/write"},
+  {"function": "write_u64be", "proofs": "binary/write"},
+  {"function": "write_i64be", "proofs": "binary/write"},
+  {"function": "write_f32be", "proofs": "binary/write"},
+  {"function": "write_f64be", "proofs": "binary/write"}
+]

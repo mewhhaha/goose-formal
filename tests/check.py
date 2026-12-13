@@ -659,6 +659,27 @@ def word_readers(work):
     print("Wrong shifts, byte order, width guard and byte offset were rejected")
 
 
+def changed_writes(work):
+    path = work / "changed_writes.goose"
+    source = LIBRARY.read_text()
+    low = "out.push(v as! u8);"
+    high = "out.push((v >> 8) as! u8);"
+    pair = low + "\n    " + high
+    for before, after in [
+        (high, "out.push((v >> 7) as! u8);"),
+        (pair, high + "\n    " + low),
+        (pair, low),
+    ]:
+        if before not in source:
+            raise AssertionError("writer fixture has changed")
+        path.write_text(source.replace(before, after, 1))
+        verify(path, "write_u16le", ROOT / "examples/binary/write", failure="SOME PROOFS FAIL")
+    wrong = "write_u16le(out, (v >> 16) as! u16);"
+    path.write_text(source.replace(wrong, "write_u16le(out, v as! u16);", 1))
+    verify(path, "write_u32le", ROOT / "examples/binary/write", failure="SOME PROOFS FAIL")
+    print("Wrong shifts, byte order, missing pushes and duplicate halves were rejected")
+
+
 def float_readers(work):
     readers = batch(LIBRARY, ROOT / "examples/floats.json")
     for folder in readers.values():
@@ -796,6 +817,7 @@ with tempfile.TemporaryDirectory() as directory:
     signed_reader()
     word_readers(work)
     float_readers(work)
+    changed_writes(work)
     if SELFHOST.is_dir():
         compiler_examples()
     else:

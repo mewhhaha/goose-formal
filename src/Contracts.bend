@@ -50,6 +50,14 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Slice{enforce(x, rules), enforce(y, rules)}
     case G.While{x, y, op, b}:
       G.While{enforce(x, rules), enforce(y, rules), op, b}
+    case G.Push{x, y}:
+      G.Push{enforce(x, rules), enforce(y, rules)}
+    case G.Shr{x, y}:
+      G.Shr{enforce(x, rules), enforce(y, rules)}
+    case G.Unsigned{x}:
+      G.Unsigned{enforce(x, rules)}
+    case G.Narrow{w, x}:
+      G.Narrow{w, enforce(x, rules)}
     case G.Advance{x, y}:
       G.Advance{enforce(x, rules), enforce(y, rules)}
     case G.Pair{x, y}:

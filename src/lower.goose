@@ -32,10 +32,28 @@ fn find_function(ir: IR, target: i64, selected: const u8[:]) -> i64 {
     return found;
 }
 
+// A leading exclusive reference to an ordinary dynamic byte array.
+// A writer returns its post-state in the model and no Goose value.
+fn buffer_type(ir: IR, ty: i64) -> bool {
+    if ty < 0 { return false; }
+    let r = ir.types[ty];
+    if r.kind != 7 || r.flags != 0 || r.element < 0 { return false; }
+    let a = ir.types[r.element];
+    return a.kind == 5 && a.array_kind == 3 && a.storage == 0 && a.flags == 0 && a.element == U8;
+}
+
+fn writer(ir: IR, f: Node) -> bool {
+    return f.first >= 0 && buffer_type(ir, ir.nodes[f.first].ty);
+}
+
 fn check_function(ir: IR, f: Node) {
     let disallowed = F_GENERIC | 65536 | 18014398509481984; // thread and coroutine
     if f.kind != N_FUNCTION || (f.flags & (F_CHECKED | disallowed)) != F_CHECKED || f.right < 0 || f.third >= 0 {
         reject(ir, f, "expected a checked, non-generic function body");
+    }
+    if writer(ir, f) {
+        if f.left >= 0 { reject(ir, f, "expected a void byte writer"); }
+        return;
     }
     if f.left < 0 { reject(ir, f, "expected a result"); }
     let a = ir.nodes[f.left];
@@ -61,7 +79,7 @@ fn cursor_type(ir: IR, ty: i64) -> bool {
 }
 
 fn stateful(ir: IR, f: Node) -> bool {
-    return f.first >= 0 && cursor_type(ir, ir.nodes[f.first].ty);
+    return f.first >= 0 && (cursor_type(ir, ir.nodes[f.first].ty) || writer(ir, f));
 }
 
 fn effect_call(ir: IR, id: i64) -> bool {
@@ -187,6 +205,15 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         work.memory = true;
         out.append("S.apply(~S.capped, v0, ");
         emit_sum(c, n, work, out); out.push(')');
+    } else if n.kind == N_BINARY && n.integer == 44 && n.ty >= U8 && n.ty <= U64 && n.aux == n.ty {
+        let amount = ir.nodes[n.right];
+        if ir.nodes[n.left].ty != n.ty || amount.kind != N_INTEGER || amount.ty != I64 ||
+           amount.integer < 0 || amount.integer >= (8 << (n.ty - U8)) {
+            reject(ir, n, "expected an in-range constant logical shift");
+        }
+        out.append("S.apply(~S.shr, ");
+        expr(c, n.left, work, out); out.append(", ");
+        expr(c, n.right, work, out); out.push(')');
     } else if n.kind == N_BINARY && n.integer == 50 && n.ty >= U16 && n.ty <= U64 && n.aux == n.ty {
         // Only disjoint equal-width halves. Wider or differently shifted
         // operands would require the general bitwise OR operation.
@@ -214,6 +241,16 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         out.append("S.binary("); out.append(binary_op(ir, n)); out.append(", S.Exact{}, ");
         expr(c, n.left, work, out); out.append(", ");
         expr(c, n.right, work, out); out.push(')');
+    } else if n.kind == N_CAST && n.ty >= U8 && n.ty <= U32 && (n.flags & F_WRAPPING_CAST) != 0 {
+        let from = ir.nodes[n.left].ty;
+        if from > n.ty && from <= U64 {
+            out.append(str("S.apply(~S.narrow, S.word(", 8 << (n.ty - U8), "n), "));
+            expr(c, n.left, work, out); out.push(')');
+        } else if from == n.ty - 4 {
+            if n.ty != U32 { out.append("S.unsigned("); }
+            expr(c, n.left, work, out);
+            if n.ty != U32 { out.push(')'); }
+        } else { reject(ir, n, "unsupported conversion to unsigned"); }
     } else if n.kind == N_CAST && n.ty == I8 && ir.nodes[n.left].ty == U8 && (n.flags & F_WRAPPING_CAST) != 0 {
         out.append("S.wrap_i8("); expr(c, n.left, work, out); out.push(')');
     } else if n.kind == N_CAST && n.ty >= I16 && n.ty <= I64 &&
@@ -262,6 +299,19 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
     } else if n.kind == N_CALL && n.symbol >= 0 {
         let s = ir.symbols[n.symbol];
         if (s.flags & S_BUILTIN) != 0 {
+            if allow_effect && writer(ir, c.function) && s.declaration == -1 && s.name >= 0 &&
+                ir.tokens[s.name].push_name && n.first >= 0 {
+                let base = ir.nodes[n.first];
+                if base.kind != N_NAME || base.symbol != ir.nodes[c.function.first].symbol ||
+                   base.ty != ir.nodes[c.function.first].ty || base.next < 0 ||
+                   ir.nodes[base.next].ty != U8 || ir.nodes[base.next].next >= 0 ||
+                   ir.types[n.ty].kind != 7 || ir.types[n.ty].element != U8 {
+                    reject(ir, n, "expected a byte pushed to the exclusive buffer");
+                }
+                out.append(str("S.apply(~S.push, v", c.cell, ", "));
+                expr(c, base.next, work, out); out.push(')');
+                return;
+            }
             if n.ty != I64 || s.declaration != -1 || s.name < 0 || !ir.tokens[s.name].len_name ||
                 n.first < 0 || ir.nodes[n.first].ty != BYTES || ir.nodes[n.first].next >= 0 {
                 reject(ir, n, "unsupported builtin call");
@@ -293,7 +343,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             check_function(ir, f);
             let mutates = stateful(ir, f);
             if mutates && (!allow_effect || c.cell < 0) { reject(ir, n, "effectful call outside tail position"); }
-            if ir.nodes[f.left].next < 0 && ir.nodes[f.left].ty != n.ty {
+            if (f.left < 0 && n.ty != 0) || (f.left >= 0 && ir.nodes[f.left].next < 0 && ir.nodes[f.left].ty != n.ty) {
                 reject(ir, n, "call result conversion");
             }
             var seen = false;
@@ -437,7 +487,9 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     while id >= 0 {
         let p = ir.nodes[id];
         if p.kind != N_PARAM || p.symbol < 0 { reject(ir, p, "unsupported parameter"); }
-        if bindings.len > 0 && cursor_type(ir, p.ty) { reject(ir, p, "multiple or non-leading references"); }
+        if bindings.len > 0 && (cursor_type(ir, p.ty) || buffer_type(ir, p.ty)) {
+            reject(ir, p, "multiple or non-leading references");
+        }
         if bindings.len > 0 { out.append(", "); }
         out.append(str("+v", bindings.len, ": S.Value"));
         bindings.push(Binding { p.symbol, p.ty });
@@ -446,6 +498,29 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     out.append(") -> S.Value:\n");
     if ir.nodes[f.right].kind != N_BLOCK { reject(ir, f, "expected a function block"); }
     id = ir.nodes[f.right].first;
+    if writer(ir, f) {
+        // Each statement reborrows the current buffer, never its original
+        // value. Only a direct writer call or the push builtin may do so.
+        while id >= 0 {
+            let action = ir.nodes[id];
+            if action.kind != N_CALL || action.symbol < 0 ||
+               ((ir.symbols[action.symbol].flags & S_BUILTIN) == 0 && action.ty != 0) {
+                reject(ir, action, "expected a push or void writer call");
+            }
+            out.append(str("  +v", bindings.len, " : S.Value = "));
+            expr(Context { ir, bindings, f, cell }, id, work, out, true);
+            out.push(10);
+            cell = bindings.len;
+            bindings.push(Binding { -1, ir.nodes[f.first].ty });
+            id = action.next;
+        }
+        out.append("  ");
+        for i in bindings.len { out.append(str("S.seq(v", i, ", ")); }
+        out.append(str("v", cell));
+        for i in bindings.len { out.push(')'); }
+        out.append("\n\n");
+        return;
+    }
     while id >= 0 && ir.nodes[id].kind == N_VARIABLE {
         let n = ir.nodes[id];
         if (n.flags & F_VAR) != 0 && n.next >= 0 && ir.nodes[n.next].kind == N_WHILE { break; }
@@ -617,6 +692,14 @@ fn lower(ir: IR, target: i64, selected: const u8[:], out: u8[>..]&) {
     while id >= 0 {
         let ty = ir.nodes[id].ty;
         if i > 0 { out.append(", "); args.append(", "); }
+        if buffer_type(ir, ty) {
+            if i != 0 { reject(ir, f, "only one leading reference is supported"); }
+            out.append("+p0: List<&2, Nat>");
+            args.append("S.buffer(p0)");
+            i = 1;
+            id = ir.nodes[id].next;
+            continue;
+        }
         if cursor_type(ir, ty) {
             if i != 0 { reject(ir, f, "only one leading reference is supported"); }
             out.append("+p0: List<&2, Nat>, +p1: Nat");
