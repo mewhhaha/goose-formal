@@ -13,8 +13,8 @@ import subprocess
 import sys
 import tempfile
 
-from trusted import modulecheck
-from trusted.capture import Projection, capture, replay_rows, select
+from trusted import modulecheck, syntax
+from trusted.capture import capture, capture_root, replay_rows, select
 from trusted.contracts import describe, read_contracts
 from trusted.kernel import VERDICT, audit, digest, kernel_check, kernel_path
 from trusted.layout import layout
@@ -35,7 +35,7 @@ USER_PROOFS = ("LAWS.bend", "PROOF.bend")
 ARTIFACTS = (*SEMANTICS, *USER_PROOFS, "Model.bend", "Capture.bend",
              "Verify.bend", "capture.json", "Proof.bendtt")
 WASM_FILES = ("Wasm.bend", "Encode.bend")
-FORMAT = 6
+FORMAT = 7
 
 
 def run(*args, data=None, cwd=None, env=None):
@@ -114,7 +114,9 @@ def survey(source, tree, level, machine):
     for root, (name, line, index) in modulecheck.declarations(tables, tree).items():
         item = {"root": root, "function": name, "line": line, "module": tables["sources"][index]}
         try:
-            Projection(tables).function(tables["nodes"][root])
+            captured = capture_root(tables, root)
+            files = syntax.collect(captured.checked_rows, tables["sources"])
+            syntax.check_syntax(captured.evidence, captured.checked_rows, files)
         except ValueError as exc:
             reason = str(exc).removeprefix("IR capture: ")
             item["rejection"] = reason
@@ -208,6 +210,8 @@ def hashes(folder, target, version, contracts):
         helpers.append("Safety.bend")
     if version >= 6:
         helpers.append("CheckedRows.json")
+    if version >= 7:
+        helpers.append("Sources.json")
     if contracts:
         helpers += ["contracts.json", "Contracts.bend", "Requires.bend"]
         if (folder / "CALLS.bend").exists():
@@ -298,6 +302,9 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
     require_total(modules, captured, target, (proofs / "PROOF.bend").read_text(), contracts, manual_calls)
     for name, text in modules.items():
         (folder / name).write_text(text)
+    if version >= 7:
+        syntax.write_sources(folder, captured, receipt)
+        syntax.replay_sources(folder, receipt)
     for name in (*SEMANTICS, *PROOF_LIBRARY):
         shutil.copyfile(ROOT / "src" / name, folder / name)
     for name in USER_PROOFS:
@@ -471,7 +478,7 @@ def saved_proof(path, kernel_only=False):
     receipt = json.loads(path.read_text())
     folder = path.parent
     version = receipt["format"]
-    supported = {FORMAT, 5 if "contracts" in receipt else 4}
+    supported = {FORMAT, 6, 5 if "contracts" in receipt else 4}
     if kernel_only and "contracts" not in receipt:
         supported.add(3)
     if type(version) is not int or version not in supported:
@@ -486,6 +493,8 @@ def saved_proof(path, kernel_only=False):
                            receipt["function"], receipt.get("contracts"))
     if version >= 6:
         replay_rows(folder)
+    if version >= 7:
+        syntax.replay_sources(folder, receipt)
     compare(receipt["claims"], claims, "stated laws")
     compare(receipt["checks"], checks, "translation statements")
     return receipt
@@ -547,7 +556,9 @@ def replay(path, kernel_only):
             print("Legacy receipt without independent checked rows.")
         else:
             print("Reconstructed the interpreter input from the saved checked rows.")
-        print("BendTT replay passed. The source and compilation were not rechecked.")
+        if receipt["format"] >= 7:
+            print("Checked the saved source syntax and file hashes.")
+        print("BendTT replay passed. The original checkout and compilation were not rechecked.")
         return
     request = original_request(receipt)
     extraction = extract(Path(receipt["source"]).resolve(), request.function,

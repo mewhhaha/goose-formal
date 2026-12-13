@@ -1,0 +1,465 @@
+"""Cross-check the source of each captured Goose function against the IR.
+
+Parse only the supported function grammar. Use byte positions in both
+trees, so even repeated occurrences of a name have distinct identities.
+The source parser runs without the compiler's tokens, types or grouping.
+"""
+
+from bisect import bisect_left
+from functools import lru_cache
+import hashlib
+import json
+from pathlib import Path
+import re
+
+from .capture import TYPES, borrows
+
+
+# Longest punctuation first. Comments and strings in other declarations
+# must hide any apparent function or operator inside them.
+TOKEN = re.compile(rb"""
+    [\x20\t\r\n]+ | //[^\n]* | /\* | """
+    rb'"""[\s\S]*?""" | "(?:[^"\\]|\\.)*" | '
+    rb"""'(?:[^'\\]|\\.)*' | [a-zA-Z_][a-zA-Z0-9_]* | 0[xX][a-fA-F0-9_]+ | [0-9][0-9_]*
+    | >>= | <<= | \.[!=]= | [!=+*/%<>&^|-]= | -> | :: | \+\+ | -- | && | \|\| | << | >> | \.\. | .
+""", re.X)
+COMMENT = re.compile(rb"/\*|\*/")
+ESCAPES = {"0": 0, "n": 10, "t": 9, "r": 13, "'": 39, '"': 34, "\\": 92}
+LEVELS = ("||", "&&", "== !=", "< <= > >=", "|", "^", "&", "<< >>", "+ -", "* / %")
+PRECEDENCE = {op: i for i, ops in enumerate(LEVELS, 1) for op in ops.split()}
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(f"source check: {message}")
+
+
+def tokenize(data):
+    pos = 3 if data.startswith(b"\xef\xbb\xbf") else 0
+    while pos < len(data):
+        match = TOKEN.match(data, pos)
+        require(match, f"invalid token at byte {pos}")
+        start, pos = match.span()
+        raw = match[0]
+        if raw.isspace() or raw.startswith(b"//"):
+            continue
+        if raw == b"/*":
+            depth = 1
+            for mark in COMMENT.finditer(data, pos):
+                depth += 1 if mark[0] == b"/*" else -1
+                if depth == 0:
+                    pos = mark.end()
+                    break
+            require(depth == 0, f"unterminated block comment at byte {start}")
+            continue
+        yield start, raw.decode("utf8")
+    yield len(data), ""
+
+
+class Source:
+    def __init__(self, data):
+        self.tokens = list(tokenize(data))
+        self.lines = [0, *(m.end() for m in re.finditer(rb"\n", data))]
+        self.size = len(data)
+
+    def locate(self, row):
+        line, column = row["line"], row["column"]
+        require(1 <= line <= len(self.lines) and column >= 1, "invalid source coordinates")
+        offset = self.lines[line - 1] + column - 1
+        end = self.lines[line] if line < len(self.lines) else self.size
+        i = bisect_left(self.tokens, (offset,))
+        require(offset < end and self.tokens[i] == (offset, row["text"]),
+                f"token at line {line}, column {column} differs from source")
+        return i
+
+
+def integer(text):
+    if text.startswith("'"):
+        raw = text[1:-1]
+        if raw.startswith("\\"):
+            if re.fullmatch(r"\\x[0-9a-fA-F]{2}", raw):
+                return int(raw[2:], 16)
+            require(raw[1:] in ESCAPES, "invalid byte escape")
+            return ESCAPES[raw[1:]]
+        require(len(raw.encode()) == 1, "expected a single byte")
+        return ord(raw)
+    if re.fullmatch(r"0[xX][0-9a-fA-F]+(?:_[0-9a-fA-F]+)*", text):
+        return int(text, 16)
+    require(re.fullmatch(r"[0-9]+(?:_[0-9]+)*", text), "expected an integer")
+    return int(text)
+
+
+class Parser:
+    """Independent precedence parser. Tokens are (byte offset, spelling)."""
+
+    def __init__(self, source, start):
+        self.tokens = source.tokens
+        self.i = start
+
+    @property
+    def text(self):
+        return self.tokens[self.i][1]
+
+    def take(self, expected=None):
+        token = self.tokens[self.i]
+        require(token[1] and (expected is None or expected == token[1]),
+                f"expected {expected!r} at byte {token[0]}, found {token[1]!r}")
+        self.i += 1
+        return token
+
+    def accept(self, expected):
+        if self.text == expected:
+            self.take()
+            return True
+        return False
+
+    def name(self):
+        token = self.take()
+        require(re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", token[1]), f"expected name at byte {token[0]}")
+        return token
+
+    def type_name(self):
+        prefix = "const " if self.accept("const") else ""
+        name = prefix + self.name()[1]
+        if self.accept("["):
+            if self.accept(":"):
+                name += "[:]"
+            else:
+                self.take(">")
+                self.take("..")
+                name += "[>..]"
+            self.take("]")
+        if self.accept("&"):
+            name += "&"
+        return name
+
+    def series(self, item, stop):
+        values = []
+        while self.text != stop:
+            values.append(item())
+            if not self.accept(","):
+                break
+        return tuple(values)
+
+    def parameter(self):
+        name = self.name()
+        self.take(":")
+        return name, self.type_name()
+
+    def signature(self):
+        self.take("fn")
+        name = self.name()
+        self.take("(")
+        params = self.series(self.parameter, ")")
+        self.take(")")
+        results = self.series(self.type_name, "{") if self.accept("->") else ()
+        return name, params, results
+
+    def function(self):
+        return (*self.signature(), self.block())
+
+    def initializer(self):
+        name = None
+        if self.tokens[self.i + 1][1] == ":":
+            name = self.name()
+            self.take(":")
+        return name, self.expression()
+
+    def binding(self):
+        name = self.name()
+        if self.accept(":"):
+            self.type_name()
+        return name
+
+    def declaration(self):
+        mutable = self.take()[1] == "var"
+        names = self.series(self.binding, "=")
+        self.take("=")
+        value = self.expression()
+        self.take(";")
+        return "decl", mutable, names, value
+
+    def block(self):
+        brace = self.take("{")
+        items = []
+        while not self.accept("}"):
+            if self.text in ("let", "var"):
+                items.append(self.declaration())
+                continue
+            if self.text == "return":
+                token = self.take()
+                values = self.series(self.expression, ";")
+                self.take(";")
+                items.append(("return", token, values))
+                continue
+            value = self.expression()
+            if self.text in ("=", "-=", "+=", "++", "--"):
+                op = self.take()
+                rhs = None if op[1] in ("++", "--") else self.expression()
+                value = ("update", op, value, rhs)
+            items.append(value)
+            if self.text != "}" and value[0] not in ("if", "while", "block"):
+                self.take(";")
+            else:
+                self.accept(";")
+        return "block", brace, tuple(items)
+
+    def expression(self):
+        if self.text in ("if", "while"):
+            token = self.take()
+            test = self.binary(1, restricted=True)
+            body = self.block()
+            other = None
+            if token[1] == "if" and self.accept("else"):
+                other = self.expression() if self.text == "if" else self.block()
+            return token[1], token, test, body, other
+        if self.text == "{":
+            return self.block()
+        return self.binary(1)
+
+    def binary(self, minimum, restricted=False):
+        left = self.unary(restricted)
+        while (level := PRECEDENCE.get(self.text, 0)) >= minimum:
+            token = self.take()
+            left = ("binary", token, left, self.binary(level + 1, restricted))
+        return left
+
+    def unary(self, restricted):
+        if self.text in ("-", "!"):
+            token = self.take()
+            value = self.unary(restricted)
+            if token[1] == "-" and value[0] == "integer" and value[2] == 1 << 63:
+                return "integer", token, -(1 << 63)
+            return "unary", token, value
+        if self.accept("("):
+            value = self.expression()
+            self.take(")")
+        elif self.text in ("true", "false"):
+            value = ("bool", self.take())
+        elif self.text and (self.text[0].isdigit() or self.text[0] == "'"):
+            token = self.take()
+            value = ("integer", token, integer(token[1]))
+        else:
+            name = self.name()
+            if self.accept("("):
+                value = ("call", name, self.series(self.expression, ")"))
+                self.take(")")
+            elif not restricted and self.text == "{":
+                value = ("product", self.take(), name, self.series(self.initializer, "}"))
+                self.take("}")
+            else:
+                value = ("name", name)
+        while True:
+            if self.accept("."):
+                field = self.name()
+                if self.accept("("):
+                    value = ("call", field, (value, *self.series(self.expression, ")")))
+                    self.take(")")
+                else:
+                    value = ("member", field, value)
+            elif self.text == "as":
+                value = ("cast", self.take(), value, self.accept("!"), self.type_name())
+            elif self.text == "[":
+                token = self.take()
+                lo = None if self.text == ".." else self.expression()
+                if self.accept(".."):
+                    hi = None if self.text == "]" else self.expression()
+                    value = ("slice", token, value, lo, hi)
+                else:
+                    value = ("index", token, value, lo)
+                self.take("]")
+            else:
+                return value
+
+
+@lru_cache(maxsize=8)
+def source_file(data):
+    return Source(data)
+
+
+class Checked:
+    """Retain the source-visible structure of a checked function."""
+
+    def __init__(self, evidence, rows, sources):
+        self.nodes = {n["id"]: n for n in evidence["nodes"]}
+        self.tokens = {t["id"]: t for t in rows["tokens"]}
+        self.sources = sources
+        self.constants = {c["name"]: int(i) for i, c in evidence.get("constants", {}).items()}
+        self.targets = {n["symbol"]: self.tokens[n["token"]]["text"] for n in self.nodes.values()
+                        if n["kind"] == 3}
+        self.builtins = {s["id"]: self.tokens[s["name_token"]]["text"] for s in rows["symbols"]
+                         if s["flags"] & 64 and s["name_token"] in self.tokens}
+        self.bindings = {}
+        self.positions = {}
+        for i, t in self.tokens.items():
+            source = sources[t["source"]]
+            self.positions[i] = source.locate(t)
+
+    def at(self, n):
+        i = n["token"]
+        require(self.tokens[i]["source"] == self.module, f"node {n['id']} outside source module")
+        return self.sources[self.module].tokens[self.positions[i]]
+
+    def children(self, head):
+        seen = set()
+        while head != -1:
+            require(head not in seen, "cyclic node list")
+            seen.add(head)
+            yield self.nodes[head]
+            head = self.nodes[head]["next"]
+
+    def shape(self, index):
+        if index == -1:
+            return None
+        n = self.nodes[index]
+        k = n["kind"]
+        token = self.at(n)
+        left, right = n["left"], n["right"]
+        items = self.children(n["first"])
+        if k == 10:
+            names = tuple(items) or (n,)
+            value = self.shape(right)
+            self.bindings.update({self.at(v)[1]: v["symbol"] for v in names})
+            return "decl", bool(n["flags"] & 1), tuple(map(self.at, names)), value
+        if k == 11:
+            outer = self.bindings.copy()
+            body = tuple(self.shape(v["id"]) for v in items)
+            self.bindings = outer
+            return "block", token, body
+        if k == 12:
+            return "integer", token, n["integer"]
+        if k == 15:
+            return "bool", token
+        if k == 17:
+            symbol = self.bindings.get(token[1], self.constants.get(token[1]))
+            require(symbol == n["symbol"], f"{token[1]} at byte {token[0]} resolves to a different binding")
+            return "name", token
+        if k == 18:
+            # The type checker inserts dereferences for borrowed records.
+            if n["integer"] == 23 and token[1] != "*":
+                return self.shape(left)
+            return "unary", token, self.shape(left)
+        if k == 19:
+            return "binary", token, self.shape(left), self.shape(right)
+        if k == 20:
+            args = tuple(self.shape(v["id"]) for v in items)
+            target = self.targets.get(n["symbol"])
+            if target is None:
+                require(token[1] in ("len", "push") and token[1] == self.builtins.get(n["symbol"]),
+                        "unexpected builtin name")
+                pos = self.positions[n["token"]]
+                origin = self.sources[self.module].tokens
+                if token[1] == "len" and origin[pos - 1][1] == "." and origin[pos + 1][1] != "(":
+                    require(len(args) == 1, "invalid length receiver")
+                    return "member", token, args[0]
+            else:
+                require(token[1] == target, f"call at byte {token[0]} names a different function")
+            return "call", token, args
+        if k == 21:
+            return "member", token, self.shape(left)
+        if k == 22:
+            return "index", token, self.shape(left), self.shape(right)
+        if k == 23:
+            return "slice", token, self.shape(left), self.shape(right), self.shape(n["third"])
+        if k == 26:
+            fields = tuple((self.at(v) if v["token"] != -1 else None, self.shape(v["right"])) for v in items)
+            return "product", token, self.at(self.nodes[left]), fields
+        if k in (27, 28):
+            return ("if" if k == 27 else "while"), token, self.shape(left), self.shape(right), self.shape(n["third"])
+        if k == 33:
+            args = tuple(self.shape(v["id"]) for v in items)
+            if token[1] == "return":
+                return "return", token, args
+            require(len(args) == 1, "invalid implicit return")
+            return args[0]
+        if k == 36:
+            return "update", token, self.shape(left), self.shape(right)
+        if k == 45:
+            return "cast", token, self.shape(left), bool(n["flags"] & 512), TYPES[n["type_id"]][0]
+        raise ValueError(f"source check: unsupported expression {k}")
+
+    def parser(self, decl):
+        t = decl["token"]
+        self.module = self.tokens[t]["source"]
+        start = self.positions[t] - 1
+        require(start >= 0, "missing declaration keyword")
+        return Parser(self.sources[self.module], start)
+
+    def check_function(self, f):
+        decl = self.nodes[f["root"]]
+        parsed = self.parser(decl).function()
+        refs = borrows(f)
+        params = tuple((self.at(p), refs[i]["name"] if i < len(refs) else TYPES[p["type_id"]][0])
+                       for i, p in enumerate(self.children(decl["first"])))
+        results = tuple(TYPES[k][0] if k in TYPES else f["product"]["name"] for k in f["results"])
+        self.bindings = {self.at(v)[1]: v["symbol"] for v in self.children(decl["first"])}
+        expected = self.at(decl), params, results, self.shape(decl["right"])
+        require(parsed == expected, f"{f['function']} differs from checked syntax")
+
+    def check_intrinsic(self, root, link):
+        decl = self.nodes[root]
+        parser = self.parser(decl)
+        name, params, results = parser.signature()
+        param, ret = self.nodes[decl["first"]], self.nodes[decl["left"]]
+        require(name == self.at(decl) and params == ((self.at(param), TYPES[param["type_id"]][0]),)
+                and results == (TYPES[ret["type_id"]][0],), "intrinsic signature mismatch")
+        parser.take("=")
+        source = self.sources[self.module]
+        require(link["source"] == self.module and source.locate(link) == parser.i, "intrinsic link mismatch")
+        parser.take(link["text"])
+        parser.take(";")
+
+    def check_constant(self, c):
+        decl = self.nodes[c["declaration"]]
+        parsed = self.parser(decl).declaration()
+        require(parsed == self.shape(decl["id"]), f"{c['name']} differs from checked syntax")
+
+
+def check_syntax(evidence, rows, data):
+    sources = {i: source_file(raw) for i, raw in data.items()}
+    checked = Checked(evidence, rows, sources)
+    for f in evidence["functions"]:
+        checked.check_function(f)
+    for c in evidence.get("constants", {}).values():
+        checked.check_constant(c)
+    for root, link in evidence.get("intrinsics", {}).items():
+        checked.check_intrinsic(int(root), link)
+
+
+def indices(rows):
+    return sorted({t["source"] for t in rows["tokens"]})
+
+
+def collect(rows, paths):
+    used = indices(rows)
+    require(all(type(i) is int and 0 <= i < len(paths) for i in used), "unknown source index")
+    return {i: Path(paths[i]).read_bytes() for i in used}
+
+
+def write_sources(folder, captured, receipt):
+    # Archive complete files so the bytes can be checked against their
+    # original SHA-256 digests, even if the checkout no longer exists.
+    data = collect(captured.checked_rows, list(receipt["sources_sha256"]))
+    payload = {i: text.decode() for i, text in data.items()}
+    (folder / "Sources.json").write_text(json.dumps(payload, ensure_ascii=False) + "\n")
+
+
+def replay_sources(folder, receipt):
+    """Only read archived files in this mode. Receipt paths are labels."""
+    evidence = json.loads((folder / "capture.json").read_text())
+    rows = json.loads((folder / "CheckedRows.json").read_text())
+    sources = json.loads((folder / "Sources.json").read_bytes())
+    hashes = receipt["sources_sha256"]
+    paths = list(hashes)
+    used = indices(rows)
+    require(list(sources) == list(map(str, used)), "wrong source inventory")
+    data = {}
+    for i in used:
+        require(type(i) is int and 0 <= i < len(paths), "unknown source index")
+        raw = sources[str(i)].encode()
+        require(hashlib.sha256(raw).hexdigest() == hashes[paths[i]], f"source {i} hash mismatch")
+        data[i] = raw
+    root = evidence["functions"][0]["source"]
+    require(root in data and paths[root] == receipt.get("module", receipt["source"]),
+            "wrong source for entry point")
+    check_syntax(evidence, rows, data)

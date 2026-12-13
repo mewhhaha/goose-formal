@@ -786,6 +786,48 @@ def replay_checks(work, verified, source):
         raise AssertionError(f"source change not detected: {stale}")
     run(CLI, "replay", receipt, "--kernel-only")
 
+    # Insert an operator into whitespace. Every saved token still has
+    # the exact same spelling, byte offset and line. Recomputing both
+    # digests cannot make the proof apply to the different expression.
+    case = work / "missing_operator"
+    shutil.copytree(verified, case)
+    path = case / "Sources.json"
+    files = json.loads(path.read_text())
+    files["0"] = files["0"].replace("{ yes }", "{!yes }")
+    path.write_text(json.dumps(files) + "\n")
+    data = json.loads(receipt.read_text())
+    data["sources_sha256"][str(source.resolve())] = hashlib.sha256(files["0"].encode()).hexdigest()
+    data["artifacts_sha256"][path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    (case / receipt.name).write_text(json.dumps(data))
+    changed = subprocess.run([CLI, "replay", case / receipt.name, "--kernel-only"],
+                             capture_output=True, text=True)
+    if not changed.returncode or "select differs from checked syntax" not in changed.stderr:
+        raise AssertionError(f"source and checked tree disagree: {changed}")
+
+    # Change both the source and recorded token. The type and use
+    # position survive, but the IR still points at the other parameter.
+    case = work / "wrong_symbol"
+    shutil.copytree(verified, case)
+    data = json.loads(receipt.read_text())
+    path = case / "Sources.json"
+    files = json.loads(path.read_text())
+    files["0"] = files["0"].replace("{ yes }", "{ no  }")
+    path.write_text(json.dumps(files) + "\n")
+    data["sources_sha256"][str(source.resolve())] = hashlib.sha256(files["0"].encode()).hexdigest()
+    data["artifacts_sha256"][path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    for artifact, style in [("capture.json", {"indent": 2}), ("CheckedRows.json", {"separators": (",", ":")})]:
+        path = case / artifact
+        changed = json.loads(path.read_text())
+        token = next(t for t in changed["tokens"] if t["text"] == "yes" and t["line"] == 2)
+        token["text"] = "no"
+        path.write_text(json.dumps(changed, **style) + "\n")
+        data["artifacts_sha256"][path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    (case / receipt.name).write_text(json.dumps(data))
+    changed = subprocess.run([CLI, "replay", case / receipt.name, "--kernel-only"],
+                             capture_output=True, text=True)
+    if not changed.returncode or "resolves to a different binding" not in changed.stderr:
+        raise AssertionError(f"unbound reference in checked source: {changed}")
+
     # Swap the checked branches, keeping all the original names, types
     # and proof terms intact. This used to need the original checkout.
     case = work / "swapped_rows"

@@ -2,8 +2,10 @@
 
 Gooxedo verifies Goose functions with Bend. A Goose program reads checked
 IR from `goosew --check --dump-ir` and generates a Bend model of the selected
-function. BendTT checks the user's proofs, requires a defined result for
-every admitted input and checks agreement with a [Goose interpreter in Bend](src/Goose.bend).
+function. An [independent parser](trusted/syntax.py) compares the source
+of each captured function with the checked IR. BendTT checks the user's
+proofs, requires a defined result for every admitted input and checks
+agreement with a [Goose interpreter in Bend](src/Goose.bend).
 By default every input is admitted.
 With `--wasm` it also proves that the selected compiled Wasm32 body preserves
 the answer for the supported instruction subset.
@@ -541,6 +543,10 @@ Bend modules, a projection of the compiler tables in `capture.json` and
 an export of the kernel input in `Proof.bendtt`. Recheck the combined
 proof with `bend path/to/Verify.bend --verdict`.
 
+**Proof directories include source code.** `Sources.json` contains complete
+files that supplied tokens, including imports and unrelated declarations
+in those files. Review them before sharing the directory.
+
 ## Check several functions together
 
 ```sh
@@ -607,7 +613,8 @@ function in the entry module. `--tree DIR` expands the scope to all
 modules under DIR in this compilation. Add `--json` for names, paths,
 lines, node IDs and the first diagnostic for each rejected function.
 `-O2` uses the library build flags when asking for checked IR.
-Acceptance means the projection could read the body and its callees.
+Acceptance means the projection could read the body and its callees
+and the independent source parser agreed on their structure.
 The survey runs neither the Goose model generator nor any proofs.
 
 `batch --coverage DIR` uses the same tree scope and writes a replayable
@@ -657,20 +664,23 @@ sources and law files, then repeats the build in a fresh directory. It
 requires the original paths, compiler versions and binary digests.
 Kernel-only replay works on a copy of the proof directory with just
 Python, Gooxedo and BendTT. It checks the artifact hashes, theorem
-statements and proof terms. New receipts use format 6. Each proof directory
-contains a `CheckedRows.json` with the nodes, tokens, types and symbols
+statements and proof terms. New receipts use format 7. Both replay modes
+check the archived source files against their SHA-256 digests and repeat
+the [syntax comparison](#check-the-source).
+
+Since format 6 each proof directory contains `CheckedRows.json` with the nodes, tokens, types and symbols
 read while capturing the root and its callees. Replay runs the
 [projection](trusted/capture.py) again on those rows. It requires the
 same rows, evidence and Bend program, including the control flow and
 which symbols each name denotes.
 
-For formats 4 through 6, replay reconstructs the Goose and Wasm argument
+For formats 4 through 7, replay reconstructs the Goose and Wasm argument
 bindings from the captured signature. It compares every constructor
 and literal of the [captured program](trusted/kernel.py) with the BendTT
 definition used by the interpreter, including direct and transitive
 callees. It also locates each Wasm body in the saved module again,
 checking the offsets, exports, local declarations and call signatures.
-Format 4 requires totality on all inputs. Formats 5 and 6 can bind
+Format 4 requires totality on all inputs. Later versions can bind
 explicit preconditions and check them against the kernel terms.
 Kernel-only replay accepts version 3 receipts with a notice that they
 predate totality.
@@ -732,6 +742,30 @@ or `(const u8[:], bool)`. Two-field cursor returns, alone or with a
 boolean, void field updates and byte writers are also covered in the
 [supported instruction subset](docs/wasm.md).
 
+## Check the source
+
+The [source parser](trusted/syntax.py) tokenizes the original UTF-8 bytes
+independently of the compiler, including nested comments, and checks
+the spelling and location of each saved token. Starting at the captured
+function name, it parses the signature and body with the
+[Goose precedence rules](https://github.com/aardappel/goose/blob/052dc6ff8d749decc0346ee1bb73dc2772385115/docs/goose_spec.md#appendix-d-grammar-sketch-informative).
+It compares statement order, branches, operand grouping, fields, indexing,
+calls, casts and literals with a source-level view of the checked nodes.
+It also checks which parameter or local a name denotes, the definitions
+of module constants and the link names of bit reinterpretation intrinsics.
+
+For example, inserting `!` into whitespace before a Boolean variable can
+leave every recorded token at its original byte offset. The independent
+parse finds an extra operation. The [replay tests](tests/check.py)
+exercise this case and a variable use that points to the wrong parameter
+of the same type, even after updating the file hashes.
+
+This is a Python consistency check. It still relies on the compiler for
+function selection, type checking, overload resolution, implicit
+conversions, layout and the meaning of language features outside this
+grammar. It checks the captured declarations within their files. It
+does not type-check the entire application.
+
 ## What is proved
 
 The [trusted projection](trusted/capture.py) reads the compiler tables
@@ -761,8 +795,9 @@ implements that policy with a modulus parameter (2^64 for u64). The exact
 policy reports `None` or `S.Fault{}` when an evaluated u64 subtraction
 underflows. The totality requirement excludes such wrapping on every admitted input.
 
-The source proof trusts the compiler frontend, the projection, the interpretation
-of Goose operations and values, and Bend's elaboration and kernel. It
+The source proof trusts the remaining compiler frontend decisions, the
+independent syntax check, the projection, the interpretation of Goose
+operations and values, and Bend's elaboration and kernel. It
 covers the selected function and its captured callees. Callers, optimization and generated machine
 code remain outside this proof.
 

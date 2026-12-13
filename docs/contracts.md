@@ -195,8 +195,8 @@ d=examples/guard
 
 ## Receipt review
 
-A format 6 receipt with contracts includes the matched entry and callee
-conditions. Older format 5 receipts also include those conditions.
+A receipt with contracts includes the matched entry and callee conditions.
+Explicit contracts have been supported since format 5.
 The verifier copies the exact JSON, the translated expressions and
 any additional proof module into the proof directory. Both replay modes
 check the expressions in the exported BendTT definitions and the full
