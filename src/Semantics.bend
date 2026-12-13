@@ -55,16 +55,12 @@ def seq(initial: Value, rest: Value) -> Value:
       rest
 
 def logic(op: Op, a: Bool, b: Value) -> Value:
-  match op a:
-    case And{} False{}:
-      Bit{False{}}
-    case And{} True{}:
-      b
-    case Or{} True{}:
-      Bit{True{}}
-    case Or{} False{}:
-      b
-    case _ _:
+  match op:
+    case And{}:
+      choose(Bit{a}, b, Bit{False{}})
+    case Or{}:
+      choose(Bit{a}, Bit{True{}}, b)
+    case _:
       Fault{}
 
 # Goose unsigned subtraction wraps, including in debug builds (spec 6.2).
@@ -76,19 +72,19 @@ def checked(ok: Bool, difference: Nat) -> Value:
     case False{}:
       Fault{}
 
-def wrapped(ok: Bool, m: Nat, a: Nat, b: Nat) -> Value:
+def difference(ok: Bool, m: Nat, a: Nat, b: Nat) -> Nat:
   match ok:
     case True{}:
-      Word{Nat.sub(a, b)}
+      Nat.sub(a, b)
     case False{}:
-      Word{Nat.sub(Nat.add(m, a), b)}
+      Nat.sub(Nat.add(m, a), b)
 
 def subtract(ok: Bool, policy: Policy, a: Nat, b: Nat) -> Value:
   match policy:
     case Exact{}:
       checked(ok, Nat.sub(a, b))
     case Modulo{m}:
-      wrapped(ok, m, a, b)
+      Word{difference(ok, m, a, b)}
 
 def arithmetic(op: Op, policy: Policy, +a: Nat, +b: Nat) -> Value:
   match op:

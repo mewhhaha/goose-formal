@@ -20,8 +20,8 @@ def run(*args, **kwargs):
     return subprocess.check_output(args, **kwargs)
 
 
-def verify(source, name, proofs, *, failure=None):
-    cmd = [CLI, "verify", source, name, proofs]
+def verify(source, name, proofs, *options, failure=None):
+    cmd = [CLI, "verify", source, name, proofs, *options]
     result = subprocess.run(cmd, capture_output=True, text=True)
     output = result.stdout + result.stderr
     if failure:
@@ -73,7 +73,9 @@ fn main() {{
     run("clang", "-std=gnu11", work / "driver.c", "-o", work / "native", "-lm", "-ldl", "-pthread")
     native = run(work / "native")
     wasm = run(GOOSEW, source, "-O2", "-o", work / "driver.wasm", "--runner", "node", "--run")
-    for backend, actual in [("native", native), ("Wasm", wasm)]:
+    proven = run("node", ROOT / "tests/wasm.mjs", folder,
+                 input=json.dumps([str(i) for i in values]).encode())
+    for backend, actual in [("native", native), ("Wasm", wasm), ("proven Wasm body", proven)]:
         if len(actual) != len(expected):
             raise AssertionError(f"{backend} returned {len(actual)} answers for {len(cases)} cases")
         for case, got, want in zip(cases, actual, expected):
@@ -187,13 +189,49 @@ def replay_checks(work, verified, source):
     print("Full and standalone replay passed, stale source and changed theorem rejected")
 
 
+def changed_wasm(work, folder):
+    case = work / "altered_wasm"
+    shutil.copytree(folder, case)
+    receipt = case / "receipt.json"
+    record = json.loads(receipt.read_text())
+    path = case / "Module.wasm"
+    data = bytearray(path.read_bytes())
+    meta = record["wasm"]
+    start, end = meta["instruction_offset"], meta["end_offset"]
+    # Change the last i64.le_u into i64.lt_u. This remains a valid module.
+    i = data.rindex(0x58, start, end)
+    data[i] = 0x54
+    path.write_bytes(data)
+    record["artifacts_sha256"][path.name] = hashlib.sha256(data).hexdigest()
+    receipt.write_text(json.dumps(record))
+    result = subprocess.run([CLI, "replay", receipt, "--kernel-only"],
+                            capture_output=True, text=True)
+    if not result.returncode or "differ from the BendTT encoding theorem" not in result.stderr:
+        raise AssertionError(f"unbound machine code: {result}")
+
+    # Even a new proof of encoding the changed instruction sequence must
+    # fail the separate semantic equality between Wasm and Goose.
+    path = case / "Target.bend"
+    text = path.read_text()
+    text = "W.Lt64{}".join(text.rsplit("W.Le64{}", 1))
+    text = "84n".join(text.rsplit("88n", 1))
+    path.write_text(text)
+    result = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case,
+                            capture_output=True, text=True)
+    if not result.returncode or "execution" not in result.stdout + result.stderr:
+        raise AssertionError(f"unexpected backend proof result: {result}")
+    print("Both changed Wasm bytes and a correctly re-encoded wrong body were rejected")
+
+
 with tempfile.TemporaryDirectory() as directory:
     work = Path(directory)
     select = work / "select"
     shutil.copytree(ROOT / "examples/select", select)
-    selection = verify(select / "select.goose", "select", select)
-    mistranslation(work, selection)
+    mistranslation(work, verify(select / "select.goose", "select", select))
+    selection = verify(select / "select.goose", "select", select, "--wasm", "-O0")
+    run("node", ROOT / "tests/wasm.mjs", selection)
     replay_checks(work, selection, select / "select.goose")
-    folder = verify(LIBRARY, "range_ok", ROOT / "examples/range")
+    folder = verify(LIBRARY, "range_ok", ROOT / "examples/range", "--wasm", "-O2")
     compare(work, folder)
+    changed_wasm(work, folder)
     rejection_checks(work)

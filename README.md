@@ -4,6 +4,8 @@ Gooxedo verifies Goose predicates with Bend. A Goose program reads checked
 IR from `goosew --check --dump-ir` and generates a Bend model of the selected
 function. BendTT checks the user's proofs and two more theorems connecting
 the generated model to a [Goose interpreter written in Bend](src/Goose.bend).
+With `--wasm` it also proves that the selected compiled Wasm32 body preserves
+the answer for the supported instruction subset.
 
 ## Prove a standard library function
 
@@ -46,6 +48,20 @@ versions, the BendTT statements and the assumptions. Beside it are the
 Bend modules, a projection of the compiler tables in `capture.json` and
 an export of the kernel input in `Proof.bendtt`. Recheck the combined
 proof with `bend path/to/Verify.bend --verdict`.
+
+## Prove the compiled Wasm body
+
+With Node.js available, use `make wasm` for `binary.range_ok` or run
+the following command for the exported selection example.
+
+```sh
+./gooxedo verify examples/select/select.goose select examples/select --wasm -O2
+```
+
+The proof checks the instruction bytes in `Module.wasm`, the result of
+the Wasm interpreter and the connection to the user's model. It targets
+a particular compiled function. See [the Wasm proof boundary](docs/wasm.md)
+for supported operations, ABI assumptions and inspection commands.
 
 ## Replay a receipt
 
@@ -102,7 +118,7 @@ policy reports `None` when an evaluated subtraction underflows. A law
 requiring `Some` rules out such wrapping. A law about `None` makes no
 claim about the wrapped result.
 
-The proof trusts the compiler frontend, the projection, the interpretation
+The source proof trusts the compiler frontend, the projection, the interpretation
 of Goose operations and values, and Bend's elaboration and kernel. It
 covers the selected predicate. Callers, optimization and generated machine
 code remain outside this proof.

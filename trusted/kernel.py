@@ -44,7 +44,26 @@ def kernel_check(folder):
     return {"sha256": digest(kernel.read_bytes())}
 
 
-def audit(folder):
+def audit_encoding(kernel, module, target):
+    # Reconstruct the expected kernel statement from the actual byte span.
+    # This never consults the decoded instructions or the Bend source.
+    start, end = target["instruction_offset"], target["end_offset"]
+    if not 0 <= start < end <= len(module):
+        raise ValueError("invalid Wasm instruction span")
+    data = module[start:end]
+
+    def nat(v):
+        return "(.Succ, (" * v + "(.Zero, ())" + ", ()))" * v
+
+    deep = "".join("(.Con, (" + nat(v) + ", (" for v in data)
+    deep += "(.Nil, ())" + ", ())))" * len(data)
+    statement = "Target_3a_encoding : {(Encode_3a_bytes Target_3a_code) == "
+    if statement + deep + " : (List -.Q2 -Nat)} =" not in kernel.splitlines():
+        raise ValueError("Wasm instructions differ from the BendTT encoding theorem")
+    return digest(data)
+
+
+def audit(folder, target=None):
     # Check linkage. A human must still review the laws for strength.
     laws = (folder / "LAWS.bend").read_text()
     kernel = (folder / "Proof.bendtt").read_text()
@@ -67,4 +86,13 @@ def audit(folder):
                                     ("Model_3a_run", "Goose_3a_eval", "Capture_3a_tree")):
             raise ValueError(f"missing {name} statement in BendTT")
         checks[name] = statement[1]
+    if target is not None:
+        module = (folder / "Module.wasm").read_bytes()
+        checks["encoded_instructions_sha256"] = audit_encoding(kernel, module, target)
+        for name, reference in [("execution", "Goose_3a_eval"), ("compiled", "Model_3a_run")]:
+            statement = re.search(rf"^Target_3a_{name} : (.+) =$", kernel, re.M)
+            if not statement or not all(word in statement[1] for word in
+                                        ("Wasm_3a_run", "Target_3a_code", reference)):
+                raise ValueError(f"missing {name} statement in BendTT")
+            checks[name] = statement[1]
     return claims, checks
