@@ -33,37 +33,20 @@ def row_bound(xs, i, key, v, success):
   +i = i
   below(i, S.rows(xs), A.passed(Nat.is_lt(i, S.rows(xs)), S.word(S.cell(S.row_at(xs,i),key)), v, success))
 
-def extra(i: Nat, n: Nat, rest: Nat, p: Z.Below(i,n)) -> Z.Below(i,Nat.add(n,rest)):
-  match i n:
-    case _ 0n:
-      match p:
-    case 0n 1n+y:
-      Unit{}
-    case 1n+x 1n+y:
-      extra(x,y,rest,p)
-
-def shift(width: Nat, i: Nat, n: Nat, p: Z.Below(i,n)) ->
-  Z.Below(Nat.add(width,i), Nat.add(width,n)):
-  match width:
-    case 0n:
-      p
-    case 1n+w:
-      shift(w,i,n,p)
-
 def position(i: Nat, n: Nat, +stride: Nat, +byte: Nat, valid: Z.Below(i,n), field: Z.Below(byte,stride)) ->
   Z.Below(Nat.add(Nat.mul(i,stride),byte), Nat.mul(n,stride)):
   match i n:
     case _ 0n:
       match valid:
     case 0n 1n+y:
-      extra(byte,stride,Nat.mul(y,stride),field)
+      A.room(byte,stride,Nat.mul(y,stride),field)
     case 1n+x 1n+y:
       +x = x
       +y = y
       %Equal.sym(Nat, Nat.add(Nat.add(stride,Nat.mul(x,stride)),byte),
         Nat.add(stride,Nat.add(Nat.mul(x,stride),byte)), B.associate(stride,Nat.mul(x,stride),byte)) :
         Z.Below(_, Nat.mul(1n+y,stride))
-      shift(stride, Nat.add(Nat.mul(x,stride),byte), Nat.mul(y,stride),
+      A.offset_below(stride, Nat.add(Nat.mul(x,stride),byte), Nat.mul(y,stride),
         position(x,y,stride,byte,valid,field))
 
 # Instantiate limit with 2^32 and byte with any byte of the field,

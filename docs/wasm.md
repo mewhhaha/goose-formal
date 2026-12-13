@@ -136,7 +136,9 @@ at byte 16 and the ID at byte 48 of a 64-byte row. Both paths use
 `i64.extend_i32_s` on the index and the result. The
 [sign extension proof](../src/Bits.bend) relates the extended bit pattern
 to the input by adding the difference between the two powers of two
-exactly when the sign bit is set.
+exactly when the sign bit is set. [Bounds.bend](../src/Bounds.bend)
+proves that the output fits the wider word, has the same sign bit and
+denotes the same signed value for every input width and extension size.
 
 The [optimizer facts](../examples/tables/facts/laws) use an inline
 slice of 16-byte rows. An `i32.load` reads exactly four bytes at the
