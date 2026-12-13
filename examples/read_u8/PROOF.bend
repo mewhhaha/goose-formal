@@ -1,4 +1,5 @@
 import Base
+import ./Safety.bend as Safety
 import ./LAWS.bend as Laws
 
 def Laws.read_byte(xs, i):
@@ -24,3 +25,6 @@ def Laws.negative_byte(xs, weight, low, valid):
       {==}
     case h <> t 1n+w:
       Laws.negative_byte(t, w, low, valid)
+
+def Safety.total(xs, i):
+  (Laws.read(xs, i), Laws.read_byte(xs, i))

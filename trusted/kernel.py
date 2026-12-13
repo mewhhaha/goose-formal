@@ -92,7 +92,79 @@ def audit_links(kernel, module, target):
     return {str(i): audit_encoding(kernel, module, entry, i) for i, entry in callees.items()}
 
 
-def audit(folder, target=None):
+def exact_checks(kernel, signature, wasm):
+    """Match the whole theorem, including quantifiers and all premises.
+
+    Reconstruct the expected BendTT terms from the checked signature, without
+    parsing either the generator's Bend source or the user's proof script.
+    """
+    params = signature["parameters"]
+    memory = signature["memory"]
+    if wasm is not None and wasm["memory"] != memory:
+        raise ValueError("inconsistent memory profile")
+    predicate = signature["results"] == [1]
+    result = "(Maybe -.Q2 -Bool)" if predicate else "Semantics_3a_Value"
+    payload = "Bool" if predicate else "Semantics_3a_Atom"
+    constructor = ".Some" if predicate else ".Semantics_3a_Good"
+    formals = ["Bool" if t == 1 else "(List -.Q2 -Nat)" if memory and t == 12 else "Nat"
+               for t in params]
+    count = len(params)
+
+    def bind(types, reuse=False):
+        mark = "+" if reuse else ""
+        return "".join(f"∀{mark}x{i} : {ty} -> " for i, ty in enumerate(types))
+
+    def apply(label, args):
+        return f"({label} {' '.join(args)})" if args else label
+
+    model = apply("Model_3a_run", [f"+x{i}" for i in range(count)])
+    env = apply("Capture_3a_inputs", [f"x{i}" for i in range(count)])
+
+    def evaluate(modulus=None):
+        policy = ("(.Semantics_3a_Exact, ())" if modulus is None
+                  else f"(.Semantics_3a_Modulo, (x{modulus}, ()))")
+        return f"(Goose_3a_eval Capture_3a_tree +{env} +{policy})"
+
+    def observe(term):
+        return f"(Semantics_3a_predicate {term})" if predicate else term
+
+    def answers(term, i):
+        return f"{{{term} == ({constructor}, (x{i}, ())) : {result}}}"
+
+    def transfer(inputs, runner, reuse):
+        i = len(inputs)
+        return (bind(inputs, reuse) + f"∀x{i} : {payload} -> ∀x{i+1} : {answers(model, i)} -> "
+                + answers(observe(runner), i))
+
+    expected = {
+        "translation": bind(formals) + f"{{{model} == {observe(evaluate())} : {result}}}",
+        "preservation": transfer(formals + ["Nat"], evaluate(count), False),
+        "Safety_3a_total": (bind(formals, True) + f"(Exists -{payload} -λ-x{count} => "
+                            + answers(model, count) + ")"),
+    }
+    inputs = formals + ["Nat"]
+    runner = evaluate(count)
+    if wasm is not None:
+        actuals = [f"+x{i}" if memory and t == 12 else f"x{i}" for i, t in enumerate(params)]
+        actuals += [f"x{count+i}" for i in range(params.count(12))]
+        inputs = formals + ["Nat"] * (params.count(12) + 1)
+        slots = apply("Target_3a_inputs", actuals)
+        m = len(actuals)
+        runner = f"(Wasm_3a_run Target_3a_code {slots} x{m})"
+        expected["Target_3a_execution"] = (bind(inputs)
+            + f"{{{runner} == {evaluate(m)} : Semantics_3a_Value}}")
+        expected["Target_3a_compiled"] = transfer(inputs, runner, True)
+    i = len(inputs)
+    expected["certified"] = (bind(inputs, True) + f"(Exists -{payload} -λ-x{i} => "
+                             + f"(Pair -{answers(model, i)} -{answers(observe(runner), i)}))")
+    statements = set(kernel.splitlines())
+    for name, body in expected.items():
+        if f"{name} : {body} =" not in statements:
+            raise ValueError(f"unexpected {name} statement in BendTT")
+    return {name.split("_3a_")[-1]: body for name, body in expected.items()}
+
+
+def audit(folder, target=None, signature=None):
     # Check linkage. A human must still review the laws for strength.
     laws = (folder / "LAWS.bend").read_text()
     kernel = (folder / "Proof.bendtt").read_text()
@@ -108,8 +180,9 @@ def audit(folder, target=None):
         if not match or not re.search(r"\bModel_3a_run\b", match[1]):
             raise ValueError(f"law {name} must refer directly to Model.run")
         claims[name] = match[1]
-    checks = {}
-    for name in ("translation", "preservation"):
+    checks = exact_checks(kernel, signature, target) if signature else {}
+    # Format 3 receipts predate unconditional totality and exact statement checks.
+    for name in (() if signature else ("translation", "preservation")):
         statement = re.search(rf"^{name} : (.+) =$", kernel, re.M)
         if not statement or not all(word in statement[1] for word in
                                     ("Model_3a_run", "Goose_3a_eval", "Capture_3a_tree")):
@@ -127,7 +200,8 @@ def audit(folder, target=None):
                 if not statement:
                     raise ValueError(f"missing {name} statement in BendTT")
                 checks[name] = statement[1]
-        for name, reference in [("execution", "Goose_3a_eval"), ("compiled", "Model_3a_run")]:
+        legacy = [("execution", "Goose_3a_eval"), ("compiled", "Model_3a_run")]
+        for name, reference in ([] if signature else legacy):
             statement = re.search(rf"^Target_3a_{name} : (.+) =$", kernel, re.M)
             if not statement or not all(word in statement[1] for word in
                                         ("Wasm_3a_run", "Target_3a_code", reference)):

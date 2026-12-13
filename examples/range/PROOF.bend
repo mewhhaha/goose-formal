@@ -1,4 +1,5 @@
 import Base
+import ./Safety.bend as Safety
 import ./Signed.bend as Z
 import ./LAWS.bend as Laws
 import ./Model.bend as Model
@@ -73,3 +74,6 @@ def Laws.signed_range(len, weight, at, size, valid):
       negative_size(len, weight, a, s, valid)
     case Z.Negative{a} s:
       negative_offset(len, weight, a, Z.unsigned(weight, s), valid)
+
+def Safety.total(len, at, size):
+  (Nat.is_le(Nat.add(at, size), len), Laws.range_exact(len, at, size))

@@ -38,6 +38,8 @@ def verify(source, name, proofs, *options, failure=None):
         raise AssertionError(output)
     receipt = Path(result.stdout.splitlines()[-1])
     record = json.loads(receipt.read_text())
+    if "total" not in record["checks"] or "certified" not in record["checks"]:
+        raise AssertionError("receipt is missing totality or agreement")
     if record["sources_sha256"][str(source.resolve())] != hashlib.sha256(source.read_bytes()).hexdigest():
         raise AssertionError("receipt is for a different source")
     for artifact, digest in record["artifacts_sha256"].items():
@@ -168,7 +170,8 @@ import ./LAWS.bend as Laws
 
 def Laws.unrelated(): {==}
 """)
-    verify(LIBRARY, "range_ok", work, failure="must refer directly to Model.run")
+    verify(ROOT / "examples/select/select.goose", "select", work,
+           failure="must refer directly to Model.run")
     verify(LIBRARY, "read_u8", ROOT / "examples/read_u8", failure="ambiguous function")
     for before, after in [
         ("(size as! u64) <=", "(size as! u64) <"),
@@ -181,6 +184,28 @@ def Laws.unrelated(): {==}
         verify(path, "read_u8", ROOT / "examples/read_u8", "--params", "const u8[:],i64",
                failure="SOME PROOFS FAIL")
     print("Source mutations, unsupported operations and unrelated law rejected")
+
+
+def partial_contract(work):
+    # This law is true and does refer directly to Model.run. It leaves all
+    # but one input uncovered, including an access to an empty slice.
+    path = work / "lookup.goose"
+    path.write_text("fn lookup(data: const u8[:], at: i64) -> u8 { data[at] }\n")
+    (work / "LAWS.bend").write_text("""import Base
+import ./Semantics.bend as S
+import ./Model.bend as Model
+
+law first:
+  {Model.run([7n], 0n) == S.Good{S.Word{7n}} : S.Value}
+""")
+    (work / "PROOF.bend").write_text("""import Base
+import ./LAWS.bend as Laws
+
+def Laws.first():
+  {==}
+""")
+    verify(path, "lookup", work, failure="Safety.total")
+    print("A true but incomplete law cannot cover an out-of-bounds read")
 
 
 def mistranslation(work, verified):
@@ -233,6 +258,26 @@ def replay_checks(work, verified, source):
                              capture_output=True, text=True)
     if not changed.returncode or "BendTT rejected" not in changed.stderr:
         raise AssertionError(f"changed theorem not rejected by the kernel: {changed}")
+    # This time the theorem and its proof are both valid, but the
+    # conclusion has acquired an impossible extra premise.
+    case = work / "narrowed"
+    shutil.copytree(verified, case)
+    verify_file = case / "Verify.bend"
+    prefix, claim = verify_file.read_text().split("law certified:")
+    claim = claim.replace("  (&answer:", "  for impossible: Empty\n  (&answer:", 1)
+    claim = claim.replace("def certified(p0, p1, p2, m):", "def certified(p0, p1, p2, m, impossible):")
+    verify_file.write_text(prefix + "law certified:" + claim)
+    run("bend", "Verify.bend", "-o", "Proof.bendtt", cwd=case)
+    data = json.loads(receipt.read_text())
+    for file in ("Verify.bend", "Proof.bendtt"):
+        data["artifacts_sha256"][file] = hashlib.sha256((case / file).read_bytes()).hexdigest()
+    line = next(s for s in (case / "Proof.bendtt").read_text().splitlines() if s.startswith("certified : "))
+    data["checks"]["certified"] = line.removeprefix("certified : ").removesuffix(" =")
+    (case / receipt.name).write_text(json.dumps(data))
+    changed = subprocess.run([CLI, "replay", case / receipt.name, "--kernel-only"],
+                             capture_output=True, text=True)
+    if not changed.returncode or "unexpected certified statement" not in changed.stderr:
+        raise AssertionError(f"narrowed conclusion not rejected by statement audit: {changed}")
     print("Full and standalone replay passed, stale source and changed theorem rejected")
 
 
@@ -327,3 +372,4 @@ with tempfile.TemporaryDirectory() as directory:
         run("node", ROOT / "tests/wasm.mjs", verified)
         print(f"{name} passed all 256 byte inputs in the proven Wasm body")
     rejection_checks(work)
+    partial_contract(work)

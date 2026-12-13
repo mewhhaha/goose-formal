@@ -260,3 +260,44 @@ def returned(+e: G.Expr, +env: G.Env, +m: Nat, v: S.Atom,
   Equal.sym(S.Value, S.Good{v}, G.eval(e, env, S.Modulo{m}),
     %p : Refines(_, G.eval(e, env, S.Modulo{m}))
     simulation(e, env, m))
+
+def duplicate(-A: Type, -x: A, -y: A, p: {x == y : A}) -> {x == y : A} & {x == y : A}:
+  %p : {x == _ : A} & {x == _ : A}
+  ({==}, {==})
+
+def both(-P: Type, -Q: Type, ps: P & P, f: P -> Q) -> P & Q:
+  (p, q) = ps
+  (p, f(q))
+
+def together(-A: Data, -B: Data, -answer: A -> B, -model: B, -machine: B,
+  total: (&x:A -> {model == answer(x) : B}),
+  carry: @x:A -> {model == answer(x) : B} -> {machine == answer(x) : B}
+) -> (&x:A -> {model == answer(x) : B} & {machine == answer(x) : B}):
+  (+x, ok) = total
+  (x, both({model == answer(x) : B}, {machine == answer(x) : B},
+           duplicate(B, model, answer(x), ok), p => carry(x, p)))
+
+# Simple total functions reduce to a successful constructor on symbolic
+# inputs. More complex functions supply the witness in PROOF.bend.
+def bit_result(x: Maybe<&2, Bool>, ok: HasAnswer(x)) ->
+  (&b:Bool -> {x == Some{b} : Maybe<&2, Bool>}):
+  match x:
+    case None{}:
+      match ok:
+    case Some{b}:
+      (b, {==})
+
+def Defined(v: S.Value) -> Type:
+  match v:
+    case S.Fault{}:
+      Empty
+    case S.Good{x}:
+      Unit
+
+def value_result(x: S.Value, ok: Defined(x)) ->
+  (&v:S.Atom -> {x == S.Good{v} : S.Value}):
+  match x:
+    case S.Fault{}:
+      match ok:
+    case S.Good{v}:
+      (v, {==})

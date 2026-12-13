@@ -2,8 +2,8 @@
 
 Gooxedo verifies Goose functions with Bend. A Goose program reads checked
 IR from `goosew --check --dump-ir` and generates a Bend model of the selected
-function. BendTT checks the user's proofs and two more theorems connecting
-the generated model to a [Goose interpreter written in Bend](src/Goose.bend).
+function. BendTT checks the user's proofs, requires a defined result for
+every input and checks agreement with a [Goose interpreter in Bend](src/Goose.bend).
 With `--wasm` it also proves that the selected compiled Wasm32 body preserves
 the answer for the supported instruction subset.
 
@@ -83,6 +83,20 @@ directory containing [LAWS.bend](examples/select/LAWS.bend) and
 follow the Goose declaration order. The CLI builds the extractor on demand.
 Set `GOOSEW` to override the sibling compiler or the one on your PATH.
 
+Every successful run must establish `Safety.total`. The verifier tries
+reduction and small boolean case splits automatically. If that fails,
+import `./Safety.bend as Safety` in your `PROOF.bend` and supply a witness.
+For example, the reader proof reuses its universal contract.
+
+```python
+def Safety.total(xs, i):
+  (Laws.read(xs, i), Laws.read_byte(xs, i))
+```
+
+The first component is the expected answer and the second proves that
+the exact model returns it successfully. See the generated `Safety.bend`
+for the required statement. The current profile has no user preconditions.
+
 Each run of `verify` gets a new directory in `build/`. On success the last
 line names a JSON receipt. It records input hashes, compiler flags, tool
 versions, the BendTT statements and the assumptions. Beside it are the
@@ -120,12 +134,14 @@ sources and law files, then repeats the build in a fresh directory. It
 requires the original paths, compiler versions and binary digests.
 Kernel-only replay works on a copy of the proof directory with just
 Python, Gooxedo and BendTT. It checks the artifact hashes, theorem
-statements and proof terms. It makes no source or build claim.
+statements and proof terms. It makes no source or build claim. Version 4
+receipts require totality. Kernel-only replay accepts version 3 receipts
+with a notice that they predate this requirement.
 
-Inspect both the law and the generated `Model.bend`. The CLI checks that the
-kernel statement mentions the generated predicate, but a tautology can
-satisfy that condition. Use trusted local proof files and a stable checkout.
-The receipt is an audit record, not a signed attestation.
+Review the laws for strength. A tautology about `Model.run` could still
+satisfy the user contract check. The independent totality obligation
+rules out modeled faults even with a weak contract. Use trusted local
+proof files and a stable checkout. Receipts are unsigned audit records.
 
 ## Scope
 
@@ -158,13 +174,18 @@ conversions and expression order. The two paths meet in `Verify.bend`.
    [inductive proof](src/Refine.bend) covers every expression and environment
    in this fragment. It handles eager lets and arguments, skipped operands,
    both arms of conditionals, indexing and pairs.
+3. **Totality and agreement.** The `certified` theorem gives one successful
+   answer for every input and proves that both the model and the wrapping
+   Goose interpreter return it. With `--wasm` the second equality concerns
+   the compiled Wasm body. The separate execution proof relates that body
+   to the Goose interpreter. The [auditor](trusted/kernel.py) reconstructs
+   the full kernel statements for these obligations from the signature.
 
 [Goose §6.2](https://github.com/aardappel/goose/blob/052dc6ff8d749decc0346ee1bb73dc2772385115/docs/goose_spec.md#62-integer-semantics)
 defines unsigned subtraction modulo the word size. [Semantics.bend](src/Semantics.bend)
 implements that policy with a modulus parameter (2^64 for u64). The exact
-policy reports `None` when an evaluated subtraction underflows. A law
-requiring `Some` rules out such wrapping. A law about `None` makes no
-claim about the wrapped result.
+policy reports `None` or `S.Fault{}` when an evaluated u64 subtraction
+underflows. The totality requirement excludes such wrapping on any input.
 
 The source proof trusts the compiler frontend, the projection, the interpretation
 of Goose operations and values, and Bend's elaboration and kernel. It

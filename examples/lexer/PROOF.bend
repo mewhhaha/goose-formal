@@ -1,4 +1,5 @@
 import Base
+import ./Safety.bend as Safety
 import ./LAWS.bend as Laws
 import ./Semantics.bend as S
 import ./Model.bend as Model
@@ -39,3 +40,6 @@ def Laws.decimal_digit(c):
   %lower(c, 48n) : {Model.run(c) == Some{Bool.and(_, Nat.is_lt(c, 58n))} : Maybe<&2, Bool>}
   %upper(c, 57n) : {Model.run(c) == Some{Bool.and(Nat.is_ge(c, 48n), _)} : Maybe<&2, Bool>}
   both(Nat.is_ge(c, 48n), Nat.is_le(c, 57n))
+
+def Safety.total(c):
+  (Bool.and(Nat.is_le(48n, c), Nat.is_lt(c, 58n)), Laws.decimal_digit(c))

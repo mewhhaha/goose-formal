@@ -12,6 +12,7 @@ import tempfile
 
 from trusted.capture import capture, select
 from trusted.kernel import VERDICT, audit, digest, kernel_check
+from trusted.obligations import require_total
 from trusted.wasm import decode
 
 
@@ -25,7 +26,7 @@ USER_PROOFS = ("LAWS.bend", "PROOF.bend")
 ARTIFACTS = (*SEMANTICS, *USER_PROOFS, "Model.bend", "Capture.bend",
              "Verify.bend", "capture.json", "Proof.bendtt")
 WASM_FILES = ("Wasm.bend", "Encode.bend")
-FORMAT = 3
+FORMAT = 4
 
 
 def run(*args, data=None, cwd=None):
@@ -81,15 +82,18 @@ def extract(source, function, optimization=None, params=None):
             target = quoted, wasm
     return model, captured, target, {
         "source": str(source), "function": function, "params": params, "sources_sha256": inputs,
-        "signature": {"parameters": captured.parameters, "results": captured.results},
+        "signature": {"parameters": captured.parameters, "results": captured.results,
+                      "memory": captured.memory},
         "goosew": tool, "flags": flags, "ir_sha256": digest(ir),
         "extractor_sha256": digest(EXTRACT.read_bytes()),
     }
 
 
-def hashes(folder, target):
+def hashes(folder, target, version=FORMAT):
     extras = (*WASM_FILES, "Target.bend", "Module.wasm") if target is not None else ()
     helpers = [name for name in (*PROOF_LIBRARY, "Memory.bend") if (folder / name).exists()]
+    if version >= 4:
+        helpers.append("Safety.bend")
     return {name: digest((folder / name).read_bytes()) for name in (*ARTIFACTS, *extras, *helpers)}
 
 
@@ -107,6 +111,7 @@ def check(folder, model, captured, target, receipt, proofs):
             shutil.copyfile(ROOT / "src/Memory.bend", folder / "Memory.bend")
         modules["Target.bend"] = quoted.module(captured)
         modules["Verify.bend"] = "import ./Target.bend as Target\n" + modules["Verify.bend"]
+    require_total(modules, captured, target, (proofs / "PROOF.bend").read_text())
     for name, text in modules.items():
         (folder / name).write_text(text)
     for name in (*SEMANTICS, *PROOF_LIBRARY):
@@ -120,7 +125,7 @@ def check(folder, model, captured, target, receipt, proofs):
     # The export is a separate elaboration. Require the exact bytes that
     # we publish to pass the standalone kernel too.
     bendtt = kernel_check(folder)
-    claims, checks = audit(folder, receipt.get("wasm"))
+    claims, checks = audit(folder, receipt.get("wasm"), receipt["signature"])
     for path, fingerprint in receipt["sources_sha256"].items():
         if digest(Path(path).read_bytes()) != fingerprint:
             raise ValueError(f"source changed while checking {path}")
@@ -180,15 +185,20 @@ def compare(expected, actual, label):
 def replay(path, kernel_only):
     receipt = json.loads(path.read_text())
     folder = path.parent
-    compare(FORMAT, receipt["format"], "receipt format")
+    if not (kernel_only and receipt["format"] == 3):
+        compare(FORMAT, receipt["format"], "receipt format")
+        if not isinstance(receipt["signature"], dict) or not receipt["signature"]:
+            raise ValueError("missing function signature")
     compare(VERDICT, receipt["verdict"], "verdict")
     wasm = receipt.get("wasm")
-    compare(receipt["artifacts_sha256"], hashes(folder, wasm), "artifact")
+    compare(receipt["artifacts_sha256"], hashes(folder, wasm, receipt["format"]), "artifact")
     kernel_check(folder)
-    claims, checks = audit(folder, wasm)
+    claims, checks = audit(folder, wasm, receipt["signature"] if receipt["format"] >= 4 else None)
     compare(receipt["claims"], claims, "stated laws")
     compare(receipt["checks"], checks, "translation statements")
     if kernel_only:
+        if receipt["format"] == 3:
+            print("Legacy format 3 receipt. Totality was not required.")
         print("BendTT replay passed. The source and compilation were not rechecked.")
         return
     source = Path(receipt["source"]).resolve()
