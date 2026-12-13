@@ -19,6 +19,7 @@
   {"function": "cg_unsigned", "module": "codegen.goose", "proofs": "tables/wasm-unsigned"},
   {"function": "opt_type_unsigned", "module": "optimizer.goose", "proofs": "tables/unsigned"},
   {"function": "cg_enum_image", "module": "codegen.goose", "proofs": "tables/queries"},
+  {"function": "life_alt_depth", "module": "checker_lifetimes.goose", "proofs": "lifetimes/alt-depth", "contracts": "lifetimes/alt-depth/conditions.json"},
   {"function": "life_alt_type", "module": "checker_lifetimes.goose", "proofs": "lifetimes/alt-type", "contracts": "lifetimes/alt-type/conditions.json"},
   {"function": "life_is_ref", "module": "checker_lifetimes.goose", "proofs": "tables/refs", "contracts": "tables/refs/life_is_ref.json"},
   {"function": "life_plain_ref", "module": "checker_lifetimes.goose", "proofs": "tables/refs", "contracts": "tables/refs/life_plain_ref.json"},

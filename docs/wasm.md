@@ -140,6 +140,13 @@ exactly when the sign bit is set. [Bounds.bend](../src/Bounds.bend)
 proves that the output fits the wider word, has the same sign bit and
 denotes the same signed value for every input width and extension size.
 
+[Lifetime depth](../examples/lifetimes/alt-depth) also uses the embedded
+root table. Its signed 16-bit column starts at byte 60. The load proof
+reads exactly two little-endian bytes. The interpreter retains their raw
+bits through `i32.load16_s` and the redundant `i32.extend16_s`, then
+sign-extends them for the comparison and the returned i64. The runtime
+check covers every signed 16-bit depth, including unaligned rows.
+
 The [optimizer facts](../examples/tables/facts/laws) use an inline
 slice of 16-byte rows. An `i32.load` reads exactly four bytes at the
 start of each row. The [load proof](../src/Records.bend) decodes these

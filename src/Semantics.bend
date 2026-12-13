@@ -198,6 +198,15 @@ def wrap_i16(v: Value) -> Value:
     case _:
       Fault{}
 
+# Widening an i16 first produces the signed i32 representation
+# used by the Wasm comparison instructions.
+def widen16(v: Value) -> Value:
+  match v:
+    case Good{Int{16n, n}}:
+      word(B.extend(15n, 16n, n))
+    case _:
+      Fault{}
+
 # I32 fields carry their unsigned representation until a signed
 # operation interprets the sign bit. Widening preserves the signed value.
 def widen32(v: Value) -> Value:

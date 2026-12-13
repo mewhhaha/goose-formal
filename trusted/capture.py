@@ -468,7 +468,7 @@ class Projection:
         decl = row(self.nodes, access["symbol"])
         ty = access["type_id"]
         self.check_type(ty)
-        require(decl["id"] in table["fields"] and ty in (4, 5, 6, 8, 9) and decl["type_id"] == ty
+        require(decl["id"] in table["fields"] and ty in (3, 4, 5, 6, 8, 9) and decl["type_id"] == ty
                 and self.record(decl)["text"] == self.record(access)["text"]
                 and self.types[ty]["size"] == TYPES[ty][3] // 8, "invalid table column")
         ordinal = table["fields"].index(decl["id"])
@@ -480,7 +480,8 @@ class Projection:
         key = self.term(index["right"], scope)
         if row(self.nodes, index["right"])["type_id"] == 4:
             key = f"G.Widen32{{{key}}}"
-        return f"G.Column{{{tab}, G.Pair{{{key}, G.Integer{{{ordinal}n}}}}}}"
+        cell = f"G.Column{{{tab}, G.Pair{{{key}, G.Integer{{{ordinal}n}}}}}}"
+        return f"G.WrapI16{{{cell}}}" if ty == 3 else cell
 
     def bind(self, fn, n, kind, scope, reference=None, mutable=False):
         t = self.record(n)
@@ -802,7 +803,7 @@ class Projection:
         actual = [v["type_id"] for v in values]
         # A u8 magnitude is unchanged when widened to i64.
         entry = self.functions[fn["id"]]
-        widen = actual == [4] and results == [5] and not entry["reference"]
+        widen = actual in ([3], [4]) and results == [5] and not entry["reference"]
         require(actual == results or widen or (actual == [6] and results == [5]), "wrong return types")
         last = values[-1]
         if (entry["reference"] and last["kind"] == 20 and last["first"] >= 0
@@ -822,6 +823,8 @@ class Projection:
         parts = [self.term(v["id"], scope) for v in values]
         result = parts[0] if len(parts) == 1 else f"G.Pair{{{parts[0]}, {parts[1]}}}"
         if widen:
+            if actual == [3]:
+                result = f"G.Widen16{{{result}}}"
             result = f"G.Widen32{{{result}}}"
         if entry["reference"]:
             result = f"G.Pair{{{result}, G.Name{{{entry['slots'][0]}n}}}}"
@@ -1053,13 +1056,21 @@ class Projection:
         if k == 19 and t["text"] in OPS:
             op = t["text"]
             allowed = (1,) if op in ("&&", "||") else (9,) if op == "-" else (4, 5, 6, 8, 9)
-            operand = row(nodes, n["left"])["type_id"]
+            left = row(nodes, n["left"])["type_id"]
+            right = row(nodes, n["right"])["type_id"]
+            promoted = {left, right} == {3, 4} and n["aux"] == 4
+            operand = 4 if promoted else left
             require(sym == -1 and n["integer"] == t["kind"] and ty == (9 if op == "-" else 1)
-                    and operand in allowed and row(nodes, n["right"])["type_id"] == operand,
+                    and operand in allowed and (left == right or promoted),
                     f"unsupported operator types at node {i}")
             prefix = "Signed" if operand in (4, 5) and op in ("<", ">", "<=", ">=") else ""
             suffix = "32" if prefix and operand == 4 else ""
-            return f"G.Binary{{S.{prefix}{OPS[op]}{suffix}{{}}, {term(n['left'])}, {term(n['right'])}}}"
+            x, y = term(n["left"]), term(n["right"])
+            if left == 3:
+                x = f"G.Widen16{{{x}}}"
+            if right == 3:
+                y = f"G.Widen16{{{y}}}"
+            return f"G.Binary{{S.{prefix}{OPS[op]}{suffix}{{}}, {x}, {y}}}"
         if k == 27 and ty == 1:
             return f"G.If{{{term(n['left'])}, {term(n['right'])}, {term(n['third'])}}}"
         if k == 11 and row(nodes, n["first"])["next"] == -1:

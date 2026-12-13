@@ -118,7 +118,7 @@ a parameter or a JSON array with the operation first.
 | `true`, `false`, `0` through `255` | Boolean or small natural literal |
 | `["!", a]`, `["&&", a, b]`, `["||", a, b]` | Boolean operations with short-circuit evaluation |
 | `["if", test, yes, no]` | Evaluate the selected Boolean condition |
-| `["widen", x]` | Sign-extend an i32 to an i64 |
+| `["widen", x]` | Sign-extend an i16 to i32 or an i32 to i64 |
 | `["+", a, b]` | Addition of natural magnitudes without truncation |
 | `["<=", a, b]` and `<`, `>`, `>=`, `==`, `!=` | Comparisons of natural magnitudes |
 | `["negative", x]` | Sign test on an i32 or i64 parameter or field |
@@ -129,7 +129,8 @@ a parameter or a JSON array with the operation first.
 | `["data", r]`, `["position", r]` | Slice and position of a cursor reference |
 
 Ordinary comparisons use the natural magnitudes of integer bit patterns.
-The supported integer arguments are `u8`, `u16`, `u32`, `u64`, `i32` and `i64`. For example, `-1` in an i64 argument has magnitude
+The supported integer arguments are `u8`, `u16`, `u32`, `u64`, `i16`, `i32` and `i64`.
+Widen signed i16 inputs before using them in comparisons. For example, `-1` in an i64 argument has magnitude
 2^64 − 1. The [parser cursor contract](../examples/parser/fatal/conditions.json)
 uses a signed comparison to decide whether the code will load a token,
 then compares the index magnitude with the slice length. For example,

@@ -66,6 +66,7 @@ type Instr is Data:
   Or32{}
   Add32{}
   Load8{}
+  LoadS16{}
   Load64{}
   Store64{}
   Add64{}
@@ -116,6 +117,7 @@ type Code is Data:
 type Width is Data:
   Boolean{}
   Byte{}
+  Halfword{}
   Dword{}
   Word{}
 
@@ -366,6 +368,13 @@ def load_field(value: Slot, wide: Bool, ls: Locals, stack: Stack, state: State) 
     case _ _:
       Trap{}
 
+def loaded16(value: Slot) -> Slot:
+  match value:
+    case Signed16{v}:
+      Signed16{v}
+    case _:
+      Unknown{}
+
 def loaded32(value: Slot) -> Slot:
   match value:
     case Header{ptr, packed}:
@@ -377,6 +386,8 @@ def loaded32(value: Slot) -> Slot:
 
 def read_field(value: Slot, width: Width, ls: Locals, stack: Stack, state: State) -> Flow:
   match width:
+    case Halfword{}:
+      push(loaded16(value),ls,stack,state)
     case Dword{}:
       push(loaded32(value),ls,stack,state)
     case Word{}:
@@ -390,6 +401,8 @@ def column_value(width: Width, v: Nat) -> Slot:
       Flag{Nat.is_ne(v,0n)}
     case Byte{}:
       Small{v}
+    case Halfword{}:
+      Signed16{v}
     case Dword{}:
       Full32{v}
     case Word{}:
@@ -624,6 +637,15 @@ def store_byte(+at: Nat, b: Nat, ls: Locals, s: Stack, state: State) -> Flow:
     case _:
       Trap{}
 
+def load16(address: Slot, state: State) -> Slot:
+  match address state:
+    case Record{ptr, at, fields} _:
+      loaded16(field(fields,at))
+    case Mutable{ptr, at, initial} Editing{sp, fields}:
+      loaded16(field(fields,at))
+    case _ _:
+      Unknown{}
+
 def as_word(x: Nat, state: State) -> Slot:
   match state:
     case Writing{sp, prefix, suffix, length, cursor, spare}:
@@ -657,6 +679,8 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
     # value would invalidate the premise of all subsequent reads.
     case RestoreAliases{} Push{Flag{False{}}, s}:
       Run{ls, s, state}
+    case LoadS16{} Push{address, s}:
+      push(load16(address,state), ls, s, state)
     case Load32{offset} Push{address, s}:
       push(load32(offset, address, state), ls, s, state)
     case Store32{offset} s:
@@ -792,6 +816,8 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{Small{B.value(B.union(B.digits(32n,a),B.digits(32n,b)))}, s}, state}
     case Or32{} Push{Flag{b}, Push{Flag{a}, s}}:
       Run{ls, Push{Flag{Bool.or(a, b)}, s}, state}
+    case ExtendS32{} Push{Signed16{x}, s}:
+      Run{ls, Push{Long{B.extend(31n, 32n, B.extend(15n, 16n, x))}, s}, state}
     case ExtendS32{} Push{Full32{x}, s}:
       Run{ls, Push{Long{B.extend(31n, 32n, x)}, s}, state}
     case Eqz32{} Push{Full32{x}, s}:
@@ -961,6 +987,10 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       push(compare32(op, a, b), ls, s, state)
     case op Push{Flag{b}, Push{Full32{a}, s}}:
       push(compare32(op, a, Bool.pick(Nat, b, 1n, 0n)), ls, s, state)
+    case op Push{Signed16{b}, Push{Full32{a}, s}}:
+      push(compare32(op, a, B.extend(15n,16n,b)), ls, s, state)
+    case op Push{Full32{b}, Push{Signed16{a}, s}}:
+      push(compare32(op, B.extend(15n,16n,a), b), ls, s, state)
     case op Push{Full32{b}, Push{Full32{a}, s}}:
       push(compare32(op, a, b), ls, s, state)
     case op Push{Long{b}, Push{Long{a}, s}}:

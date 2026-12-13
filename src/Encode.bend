@@ -182,6 +182,8 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       55n <> 3n <> 0n <> tail
     case W.Add64{}:
       124n <> tail
+    case W.LoadS16{}:
+      46n <> 1n <> 0n <> tail
     case W.Load8{}:
       45n <> 0n <> 0n <> tail
     case W.Abort{i}:

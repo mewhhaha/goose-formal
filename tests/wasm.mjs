@@ -267,6 +267,37 @@ if (name === "select") {
     assert.deepEqual(bytes, before);
     assert.equal(instance.exports.a.value, 0);
   }
+} else if (name === "life_alt_depth") {
+  const memory = instance.exports.memory.buffer;
+  const bytes = Buffer.from(memory);
+  const l = 131, alt = 5521, n = 257;
+  const first = bytes.length - 63 * n;
+  bytes.writeUInt32LE(first, l + 64);
+  bytes.writeUInt32LE(n, l + 68);
+  bytes.writeUInt32LE(0, l + 84);
+  bytes.fill(0x5b, first);
+  const bounds = [-2147483648, -32769, -1, 0, 1, 32768, 2147483647];
+  // Every i16 bit pattern appears once at an independently selected
+  // row. The 63-byte stride alternates aligned and unaligned reads.
+  for (let depth = -32768; depth <= 32767; depth++) {
+    const row = (depth + 32768) % n;
+    bytes.writeInt16LE(depth, first + 63 * row + 60);
+    bytes.writeInt32LE(row, alt);
+    bytes.writeBigInt64LE(0n, l + 2720);
+    for (const bound of bounds) {
+      bytes.writeInt32LE(bound, alt + 12);
+      assert.equal(call(l, alt), BigInt(Math.max(depth, bound)));
+    }
+    bytes.writeBigInt64LE(depth % 2 ? ids[0] : 1n, l + 2720);
+    assert.equal(call(l, alt), BigInt(depth));
+    assert.equal(bytes.readInt16LE(first + 63 * row + 60), depth);
+  }
+  assert.equal(instance.exports.memory.buffer, memory);
+  assert.equal(instance.exports.a.value, 0);
+  for (const row of [-2147483648, -1, n, 2147483647]) {
+    bytes.writeInt32LE(row, alt);
+    assert.throws(() => call(l, alt), /unreachable|unexpected import call/);
+  }
 } else if (name === "life_alt_type") {
   const memory = instance.exports.memory.buffer;
   const bytes = Buffer.from(memory);

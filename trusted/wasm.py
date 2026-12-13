@@ -141,6 +141,9 @@ def instruction(r, op):
         power = -n if n < 0 else n + 1
         expect(power & (power - 1) == 0, "unsupported i64.const")
         return f"Boundary64{{{n < 0}{{}}, {power.bit_length() - 1}n}}"
+    if op == 0x2e:
+        expect((r.u32(), r.u32()) == (1, 0), "unsupported signed i16 load")
+        return "LoadS16{}"
     if op in (0x28, 0x36):
         align, offset = r.u32(), r.u32()
         expect(align == 2 and offset in (0, 4, 8, 12, 16, 20), "unsupported i32 field access")
@@ -241,7 +244,7 @@ class Target:
                 if table := field.get("table"):
                     columns = "W.Unknown{}"
                     for col in reversed(table["columns"]):
-                        width = {4: "Dword", 5: "Word", 6: "Byte", 8: "Dword", 9: "Word"}[col["type"]]
+                        width = {3: "Halfword", 4: "Dword", 5: "Word", 6: "Byte", 8: "Dword", 9: "Word"}[col["type"]]
                         columns = (f"W.Column{{{col['offset']}n, {col['ordinal']}n, "
                                    f"W.{width}{{}}, {columns}}}")
                     slot = f"W.Rows{{data{i}, {table['stride']}n, {columns}, p{i}}}"

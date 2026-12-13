@@ -235,13 +235,13 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [69 functions](examples/compiler.json)
-in that build. They include 62 compiler routines and seven
+as one optimized Wasm library and proves [70 functions](examples/compiler.json)
+in that build. They include 63 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,734 implemented top-level functions in the checked selfhost sources
+2,733 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
 - [The lexer](examples/lexer) recognizes exactly the decimal digits.
@@ -263,6 +263,9 @@ as unproved. This count depends on the checkout.
   the new step. This property does not rule out hash collisions.
 - [Specialization lookup](examples/checker/head) reads the head of
   the chain for an original function. Missing entries return `-1`.
+- [Lifetime depth](examples/lifetimes/alt-depth) reads a signed
+  16-bit depth. Outside an island it returns the signed maximum of
+  that depth and the 32-bit bound. Inside it returns the depth alone.
 - [Lifetime alternative types](examples/lifetimes/alt-type) come from
   a program node for a nonnegative component and a lifetime root otherwise.
   The [precondition](examples/lifetimes/alt-type/conditions.json) requires
@@ -675,7 +678,7 @@ A leading record projection supports `bool`, `u8`, `i64` and
 Read-only projections also support `i32` and `u32` fields. A record can
 hold a dynamic array of packed records, a reference to one or a const
 slice of them. Lookups use an `i32` or `i64` index and support `u8`,
-`i32`, `u32`, `i64` and `u64` fields of the rows.
+`i16`, `i32`, `u32`, `i64` and `u64` fields of the rows.
 Leading read-only record parameters can be reborrowed by a helper
 in any order. Reference types must match exactly.
 Only void functions may update projected scalar fields. Supported updates

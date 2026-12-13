@@ -192,7 +192,7 @@ fn column_key(ir: IR, row: Node, access: Node) -> i64 {
     if row.left < 0 || row.right < 0 || row.ty < 0 || row.coerced >= 0 ||
        (ir.nodes[row.right].ty != I64 && ir.nodes[row.right].ty != I32) ||
        ir.types[ir.nodes[row.left].ty].element != row.ty ||
-       (access.ty != I64 && access.ty != I32 && access.ty != U64 && access.ty != U32 && access.ty != U8) {
+       (access.ty != I64 && access.ty != I32 && access.ty != I16 && access.ty != U64 && access.ty != U32 && access.ty != U8) {
         reject(ir, row, "expected scalar column and signed row index");
     }
     var ordinal = 0;
@@ -244,8 +244,10 @@ fn bend_type(ty: i64, memory: bool) -> const u8[:] {
 }
 
 fn binary_op(ir: IR, n: Node) -> const u8[:] {
-    let a = ir.nodes[n.left].ty;
-    let b = ir.nodes[n.right].ty;
+    let left = ir.nodes[n.left].ty;
+    let right = ir.nodes[n.right].ty;
+    let a = if n.aux == I32 && left == I16 && right == I32 { I32 } else { left };
+    let b = if n.aux == I32 && right == I16 && left == I32 { I32 } else { right };
     if a == BOOL && b == BOOL && n.ty == BOOL {
         if n.integer == 52 { return "S.And{}"; }
         if n.integer == 53 { return "S.Or{}"; }
@@ -316,11 +318,13 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         let row = ir.nodes[n.left];
         let key = column_key(ir, row, n);
         let slot, pos = table_member(c, ir.nodes[row.left], work);
+        if n.ty == I16 { out.append("S.wrap_i16("); }
         out.append(str("S.apply(~S.column, S.member(v", slot, ", ", pos, "n), S.apply(~S.pair, "));
         if ir.nodes[row.right].ty == I32 { out.append("S.widen32("); }
         expr(c, row.right, work, out);
         if ir.nodes[row.right].ty == I32 { out.push(')'); }
         out.append(str(", S.word(", key, "n)))"));
+        if n.ty == I16 { out.push(')'); }
     } else if n.kind == N_MEMBER && (c.cell < 0 || edits(ir, c.function)) {
         let slot, position = member(c, n, work);
         out.append(str("S.member(v", slot, ", ", position, "n)"));
@@ -436,8 +440,14 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         out.push(')');
     } else if n.kind == N_BINARY {
         out.append("S.binary("); out.append(binary_op(ir, n)); out.append(", S.Exact{}, ");
-        expr(c, n.left, work, out); out.append(", ");
-        expr(c, n.right, work, out); out.push(')');
+        if ir.nodes[n.left].ty == I16 { out.append("S.widen16("); }
+        expr(c, n.left, work, out);
+        if ir.nodes[n.left].ty == I16 { out.push(')'); }
+        out.append(", ");
+        if ir.nodes[n.right].ty == I16 { out.append("S.widen16("); }
+        expr(c, n.right, work, out);
+        if ir.nodes[n.right].ty == I16 { out.push(')'); }
+        out.push(')');
     } else if n.kind == N_CAST && n.ty >= U8 && n.ty <= U32 && (n.flags & F_WRAPPING_CAST) != 0 {
         let from = ir.nodes[n.left].ty;
         if from > n.ty && from <= U64 {
@@ -618,7 +628,7 @@ fn emit_result(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     if ret.kind != N_RETURN || ret.symbol != c.function.symbol || ret.next >= 0 || ret.first < 0 ||
         (ir.nodes[ret.first].ty != expected.ty &&
          !(expected.ty == I64 && expected.next < 0 && (ir.nodes[ret.first].ty == U8 ||
-           (ir.nodes[ret.first].ty == I32 && c.cell < 0)))) {
+           ((ir.nodes[ret.first].ty == I16 || ir.nodes[ret.first].ty == I32) && c.cell < 0)))) {
         reject(ir, ret, "expected a final return without conversion");
     }
     let second = ir.nodes[ret.first].next;
@@ -633,9 +643,12 @@ fn emit_result(c: Context, id: i64, work: Work&, out: u8[>..]&) {
         if ir.nodes[second].ty == BYTES { work.memory = true; }
         out.append(if effect { "S.finish(" } else { "S.apply(~S.pair, " });
     }
-    let widen = ir.nodes[ret.first].ty == I32 && expected.ty == I64;
+    let narrow = ir.nodes[ret.first].ty;
+    let widen = (narrow == I16 || narrow == I32) && expected.ty == I64;
     if widen { out.append("S.widen32("); }
+    if widen && narrow == I16 { out.append("S.widen16("); }
     expr(c, ret.first, work, out, effect && second < 0);
+    if widen && narrow == I16 { out.push(')'); }
     if widen { out.push(')'); }
     if second >= 0 {
         out.append(", "); expr(c, second, work, out, effect); out.push(')');

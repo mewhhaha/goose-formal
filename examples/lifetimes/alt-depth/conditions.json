@@ -1,0 +1,4 @@
+[
+  {"function": "life_alt_depth", "requires":
+    ["<", ["widen", ["field", "alt", "root"]], ["len", ["field", "l", "roots"]]]}
+]

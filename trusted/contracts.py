@@ -12,7 +12,7 @@ from .capture import projected_records
 
 BINARY = {"&&": "And", "||": "Or", "==": "Eq", "!=": "Ne",
           "<": "Lt", "<=": "Le", ">": "Gt", ">=": "Ge"}
-SCALAR_DOMAINS = {1: "bit", 4: "i32", 5: "i64", 6: "word", 8: "word", 9: "word"}
+SCALAR_DOMAINS = {1: "bit", 3: "i16", 4: "i32", 5: "i64", 6: "word", 8: "word", 9: "word"}
 MODULES = {"G": "Goose", "S": "Semantics", "K": "Contracts"}
 
 
@@ -52,12 +52,17 @@ def condition(expr, args):
         require(kind in ("i32", "i64"), "cell expects a signed row index")
         if kind == "i32":
             key = ("G.Widen32", key)
-        return domain, ("G.Column", field, ("G.Pair", key, ("G.Integer", ordinal)))
+        cell = ("G.Column", field, ("G.Pair", key, ("G.Integer", ordinal)))
+        if domain == "i16":
+            return "i16", ("G.WrapI16", cell)
+        return domain, cell
     operands = [condition(e, args) for e in expr[1:]]
     kinds = [t for t, _ in operands]
     terms = [v for _, v in operands]
     if op == "if" and kinds == ["bit", "bit", "bit"]:
         return "bit", ("G.If", *terms)
+    if op == "widen" and kinds == ["i16"]:
+        return "i32", ("G.Widen16", *terms)
     if op == "widen" and kinds == ["i32"]:
         return "i64", ("G.Widen32", *terms)
     if op in ("signed<", "signed<=", "signed>", "signed>=") and kinds in (["i64"] * 2, ["i32"] * 2):
@@ -180,7 +185,7 @@ def read_contracts(path, capture):
         for position, param in enumerate(params):
             ty = param["type"]
             kind = {"bool": "bit", "const u8[:]": "bytes", "i64": "i64",
-                    "i32": "i32", "u8": "word", "u16": "word", "u32": "word", "u64": "word"}.get(ty)
+                    "i16": "i16", "i32": "i32", "u8": "word", "u16": "word", "u32": "word", "u64": "word"}.get(ty)
             if fn.get("reference") and ty == fn["reference"]["name"]:
                 kind = "cursor"
             require(param["owner"] == fn["root"] and param["name"] not in args,

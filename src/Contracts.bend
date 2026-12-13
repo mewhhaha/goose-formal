@@ -90,6 +90,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.WrapI8{enforce(x, rules)}
     case G.WrapI16{x}:
       G.WrapI16{enforce(x, rules)}
+    case G.Widen16{x}:
+      G.Widen16{enforce(x, rules)}
     case G.Widen32{x}:
       G.Widen32{enforce(x, rules)}
     case G.Reinterpret{w, x}:
