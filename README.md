@@ -44,10 +44,25 @@ kernel must also establish that evaluating this tree is exactly the
 model computation. For example, an unused local initialized with an
 out-of-bounds read cannot disappear from the proof.
 
-The search works best for classifiers and read-only record predicates.
-Some correct programs still require custom proofs, especially guarded
-memory accesses. An unsuccessful attempt leaves the generated goals
-in its proof directory. It issues no receipt.
+For a projected table and an i64 index, the search also tries to prove
+that all reached reads are in bounds. For example, from a checkout
+next to `goose-to-wasm`, run
+
+```sh
+./gooxedo verify ../goose-to-wasm/selfhost/main.goose cg_scalar_type \
+  --module ../goose-to-wasm/selfhost/codegen.goose --auto
+```
+
+[Guard.bend](src/Guard.bend) proves that passing both signed bounds
+tests implies the unsigned row check. The search considers the outcomes
+of each test and can use a helper's fallback value to rule out a later
+read. BendTT checks that specializing these cases to the actual index
+and length reproduces the model. A check on one index cannot justify
+a read at another by substituting the same abstract test.
+
+Some correct programs still require custom proofs, particularly for
+dependent indices and Wasm control flow. An unsuccessful attempt leaves
+the generated goals in its proof directory. It issues no receipt.
 
 ## Prove a standard library function
 

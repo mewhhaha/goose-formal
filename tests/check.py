@@ -820,6 +820,34 @@ fn strict(data: const u8[:], at: i64) -> bool {
     print("Automatic totality and return proofs checked. A dropped let and changed interval were rejected")
 
 
+def automatic_table(work):
+    path = work / "guards.goose"
+    path.write_text("""struct Cell { code: i64, flags: u32 }
+struct Table { cells: Cell[>..] }
+fn query(t: const Table&, id: i64) -> i64 {
+    if id < 0 || id >= t.cells.len { return 0; }
+    return t.cells[id].code;
+}
+fn accepts(t: const Table&, id: i64) -> bool {
+    query(t, id) == 1 && t.cells[id].flags != 0
+}
+fn unchecked(t: const Table&, id: i64) -> i64 {
+    if id < 0 || id > t.cells.len { return 0; }
+    return t.cells[id].code;
+}
+fn other_index(t: const Table&, id: i64) -> bool {
+    query(t, 1) == 1 && t.cells[id].code != 0
+}
+""")
+    # A nonzero result from the helper licenses the second read only
+    # when the call and the read have the same index.
+    folder = verify(path, "accepts", "--auto")
+    run(CLI, "replay", folder / "receipt.json", "--kernel-only")
+    verify(path, "unchecked", "--auto", failure="Location: checked")
+    verify(path, "other_index", "--auto", failure="L.defined")
+    print("Guarded lookup proved. A one-past-end access and a guard on another row were rejected")
+
+
 def replay_checks(work, verified, source):
     receipt = verified / "receipt.json"
     run(CLI, "replay", receipt)
@@ -1419,6 +1447,7 @@ with tempfile.TemporaryDirectory() as directory:
     run("node", ROOT / "tests/wasm.mjs", selection)
     replay_checks(work, selection, select / "select.goose")
     automatic_checks(work)
+    automatic_table(work)
     module_checks(work)
     tree_checks(work)
     readers = batch(LIBRARY, ROOT / "examples/read.json")

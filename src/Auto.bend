@@ -1,6 +1,7 @@
 import Base
 import ./Semantics.bend as S
 import ./Goose.bend as G
+import ./Guard.bend as H
 import ./Query.bend as Q
 
 # A candidate proof splits paths at Boolean operations. It still has
@@ -12,26 +13,29 @@ type Test is Data:
   Either{left: Test, right: Test}
   Select{test: Test, yes: Test, no: Test}
 
-def test(+e: G.Expr, +env: G.Env) -> Test:
+def test_with(+e: G.Expr, +env: G.Env, +mode: H.Mode) -> Test:
   match e:
     case G.Block{x}:
-      test(x,env)
+      test_with(x,env,mode)
     case G.Return{x}:
-      test(x,env)
+      test_with(x,env,mode)
     case G.Let{i,x,body}:
-      test(body,G.Bind{i,G.eval(x,env,S.Exact{}),env})
+      test_with(body,G.Bind{i,H.guess(mode,x,env),env},mode)
     case G.Call{index,frame}:
-      test(frame,env)
+      test_with(frame,env,mode)
     case G.Not{x}:
-      Flip{test(x,env)}
+      Flip{test_with(x,env,mode)}
     case G.Binary{S.And{},a,b}:
-      Both{test(a,env),test(b,env)}
+      Both{test_with(a,env,mode),test_with(b,env,mode)}
     case G.Binary{S.Or{},a,b}:
-      Either{test(a,env),test(b,env)}
+      Either{test_with(a,env,mode),test_with(b,env,mode)}
     case G.If{c,y,n}:
-      Select{test(c,env),test(y,env),test(n,env)}
+      Select{test_with(c,env,mode),test_with(y,env,mode),test_with(n,env,mode)}
     case _:
-      Known{Q.flag(G.eval(e,env,S.Exact{}))}
+      Known{Q.flag(H.guess(mode,e,env))}
+
+def test(e: G.Expr, env: G.Env) -> Test:
+  test_with(e,env,H.Plain{})
 
 def code(t: Test) -> S.Value:
   match t:
@@ -118,20 +122,23 @@ def atom(v: S.Value) -> S.Atom:
     case S.Fault{}:
       S.Word{0n}
 
-def tree(+e: G.Expr, +env: G.Env) -> Tree:
+def tree_with(+e: G.Expr, +env: G.Env, +mode: H.Mode) -> Tree:
   match e:
     case G.Block{x}:
-      tree(x,env)
+      tree_with(x,env,mode)
     case G.Return{x}:
-      tree(x,env)
+      tree_with(x,env,mode)
     case G.Let{i,x,body}:
-      tree(body,G.Bind{i,G.eval(x,env,S.Exact{}),env})
+      tree_with(body,G.Bind{i,H.guess(mode,x,env),env},mode)
     case G.Call{index,frame}:
-      tree(frame,env)
+      tree_with(frame,env,mode)
     case G.If{c,y,n}:
-      Branch{test(c,env),tree(y,env),tree(n,env)}
+      Branch{test_with(c,env,mode),tree_with(y,env,mode),tree_with(n,env,mode)}
     case _:
-      Answer{atom(G.eval(e,env,S.Exact{}))}
+      Answer{atom(H.guess(mode,e,env))}
+
+def tree(e: G.Expr, env: G.Env) -> Tree:
+  tree_with(e,env,H.Plain{})
 
 def execute(t: Tree) -> S.Value:
   match t:

@@ -52,20 +52,67 @@ def return_proof(capture, names, expected):
     return "  {==}"
 
 
+def row_search(predicate):
+    """Abstract the signed bounds tests and the unsigned access check.
+
+    Application to the concrete inputs must convert to Model.run. A guess
+    that conflates two different indices will fail at that last step.
+    """
+    goal = "H.visit(C.tree(),C.inputs(rows,id),inside,lo,hi)"
+    if predicate:
+        goal = f"S.predicate({goal})"
+        result, ty, answer = "Maybe<&2,Bool>", "Bool", "Some{answer}"
+        method, decision = "predicate", "test_with"
+    else:
+        result, ty, answer = "S.Value", "S.Atom", "S.Good{answer}"
+        method, decision = "result", "tree_with"
+
+    cases = []
+    orders = ["LT{}", "EQ{}", "GT{}"]
+    for inside, lo, hi in product(["True{}", "False{}"], orders, orders):
+        args = f"{inside},{lo},{hi}"
+        if inside == "False{}" and lo != "LT{}" and hi == "LT{}":
+            proof = f"Empty.absurd(Goal({args},rows,id),valid)"
+        else:
+            proof = f"A.{method}(A.{decision}(C.tree(),C.inputs(rows,id),H.Row{{{args}}}))"
+        cases.append(f"    case {inside} {lo} {hi}:\n      {proof}")
+
+    prefix = f"""import ./Signed.bend as Z
+import ./Guard.bend as H
+import ./Semantics.bend as S
+
+def Goal(inside: Bool, lo: Cmp, hi: Cmp, rows: List<&2,List<&2,Nat>>, id: Nat) -> Type:
+  (&answer:{ty} -> {{{goal} == {answer} : {result}}})
+
+def checked(+inside: Bool, +lo: Cmp, +hi: Cmp, +rows: List<&2,List<&2,Nat>>, +id: Nat,
+            valid: H.Covered(inside,lo,hi)) -> Goal(inside,lo,hi,rows,id):
+  match inside lo hi:
+""" + "\n".join(cases) + "\n"
+    body = """  +p0 = p0
+  +p1 = p1
+  +size = S.rows(p0)
+  checked(Nat.is_lt(p1,size),Z.compare(p1,0n),Z.compare(p1,size),p0,p1,H.covered(p1,size))"""
+    return prefix, body
+
+
 def script(capture, contracts, expected):
     names = [f"p{i}" for i in range(len(capture.parameters))]
     entry = contracts and contracts.entry
     args = ", ".join(names)
     binders = ", ".join(names + (["allowed"] if entry else []))
     decision, proof = ("test", "predicate") if capture.predicate else ("tree", "result")
+    prefix = ""
+    body = f"  A.{proof}(A.{decision}(C.tree(),C.inputs({args})))"
+    if 0 in capture.tables and capture.parameters[1:] == [5]:
+        prefix, body = row_search(capture.predicate)
     text = f"""import Base
 import ./Auto.bend as A
 import ./Capture.bend as C
 import ./Safety.bend as Safety
 import ./LAWS.bend as L
-
+{prefix}
 def L.defined({binders}):
-  A.{proof}(A.{decision}(C.tree(),C.inputs({args})))
+{body}
 
 def Safety.total({binders}):
   L.defined({binders})

@@ -373,6 +373,10 @@ def audit_inputs(kernel, signature, capture, function, target):
             ordinal = nat(field["ordinal"], 8191)
             offset = nat(field["offset"], 8191)
             value = f"(Semantics_3a_put {ordinal} (Semantics_3a_{tag} x{i}) {value})"
+            # Source proofs have no target module. Their absence of a Wasm
+            # width type says nothing about the format of a table column.
+            if target is None:
+                continue
             if table:
                 columns = constructor("Wasm_3a_Unknown")
                 for col in reversed(table["columns"]):
