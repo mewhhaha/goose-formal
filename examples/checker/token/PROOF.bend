@@ -24,6 +24,8 @@ def inverse(v: S.Value) -> {swap(swap(v)) == v : S.Value}:
       {==}
     case S.Good{S.Limit{True{}, 1n+n}}:
       {==}
+    case S.Good{S.Power{n}}:
+      {==}
     case S.Good{S.Limit{False{}, n}}:
       {==}
     case S.Good{S.Word{1n+n}}:
