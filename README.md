@@ -160,6 +160,13 @@ The length is positive, fits the byte budget and cannot be shortened by
 one byte. Ten bytes suffice for all 64-bit patterns. Run
 `bend src/Leb.bend --verdict` to check the arithmetic independently.
 
+The [signed LEB128 proofs](src/Sleb.bend) reserve the high bit of the
+last group for the sign. They cover both extremes of `i64` and show
+that the shortest encoding decodes to the original 64-bit pattern.
+The [complement lemmas](src/Complement.bend) represent a negative value
+as `-1 - x` and prove how its magnitude changes under arithmetic right
+shift. Run `bend src/Sleb.bend --verdict` for the signed arithmetic.
+
 `make cursors` checks the same integer formats through `Reader&` and
 also checks the signed byte overload. Each [contract](examples/binary/cursor/laws)
 specifies the byte order, width and any narrow signed extension.
