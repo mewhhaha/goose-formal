@@ -44,23 +44,52 @@ def kernel_check(folder):
     return {"sha256": digest(kernel.read_bytes())}
 
 
-def audit_encoding(kernel, module, target):
+def nat(v):
+    if type(v) is not int or not 0 <= v <= 255:
+        raise ValueError("outside supported kernel byte or index range")
+    return "(.Succ, (" * v + "(.Zero, ())" + ", ()))" * v
+
+
+def vector(items):
+    values = list(items)
+    return ("".join("(.Con, (" + v + ", (" for v in values)
+            + "(.Nil, ())" + ", ())))" * len(values))
+
+
+def audit_encoding(kernel, module, target, callee=None):
     # Reconstruct the expected kernel statement from the actual byte span.
     # This never consults the decoded instructions or the Bend source.
     start, end = target["instruction_offset"], target["end_offset"]
     if not 0 <= start < end <= len(module):
         raise ValueError("invalid Wasm instruction span")
     data = module[start:end]
-
-    def nat(v):
-        return "(.Succ, (" * v + "(.Zero, ())" + ", ()))" * v
-
-    deep = "".join("(.Con, (" + nat(v) + ", (" for v in data)
-    deep += "(.Nil, ())" + ", ())))" * len(data)
-    statement = "Target_3a_encoding : {(Encode_3a_bytes Target_3a_code) == "
-    if statement + deep + " : (List -.Q2 -Nat)} =" not in kernel.splitlines():
+    suffix = str(callee) if callee is not None else ""
+    label = "callee" + suffix if suffix else "code"
+    statement = f"Target_3a_encoding{suffix} : {{(Encode_3a_bytes Target_3a_{label}) == "
+    if statement + vector(map(nat, data)) + " : (List -.Q2 -Nat)} =" not in kernel.splitlines():
         raise ValueError("Wasm instructions differ from the BendTT encoding theorem")
     return digest(data)
+
+
+def audit_links(kernel, module, target):
+    callees = {}
+    for entry in target["callees"]:
+        i = entry["function_index"]
+        if i in callees or i == target["function_index"]:
+            raise ValueError("duplicate Wasm function binding")
+        callees[i] = entry
+    links = []
+    used = set()
+    for i, arity in target["calls"]:
+        if i not in callees or len(callees[i]["parameters"]) != arity:
+            raise ValueError("missing Wasm callee or wrong arity")
+        links.append(f"(.Encode_3a_Link, ({nat(i)}, ({nat(arity)}, (Target_3a_callee{i}, ()))))")
+        used.add(i)
+    line = ("Target_3a_linkage : {(Encode_3a_calls Target_3a_code) == "
+            + vector(links) + " : (List -.Q2 -Encode_3a_Binding)} =")
+    if used != set(callees) or line not in kernel.splitlines():
+        raise ValueError("Wasm call graph differs from the BendTT linkage theorem")
+    return {str(i): audit_encoding(kernel, module, entry, i) for i, entry in callees.items()}
 
 
 def audit(folder, target=None):
@@ -89,6 +118,15 @@ def audit(folder, target=None):
     if target is not None:
         module = (folder / "Module.wasm").read_bytes()
         checks["encoded_instructions_sha256"] = audit_encoding(kernel, module, target)
+        if "calls" in target or "Target_3a_linkage : " in kernel:
+            checks["encoded_callees_sha256"] = audit_links(kernel, module, target)
+        if target.get("memory"):
+            for name in ("absolute_load", "load_in_bounds", "no_address_wrap", "effective_address"):
+                label = "Memory_3a_" + name.replace("_", "__")
+                statement = re.search(rf"^{label} : (.+) =$", kernel, re.M)
+                if not statement:
+                    raise ValueError(f"missing {name} statement in BendTT")
+                checks[name] = statement[1]
         for name, reference in [("execution", "Goose_3a_eval"), ("compiled", "Model_3a_run")]:
             statement = re.search(rf"^Target_3a_{name} : (.+) =$", kernel, re.M)
             if not statement or not all(word in statement[1] for word in

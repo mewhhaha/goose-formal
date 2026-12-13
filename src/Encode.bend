@@ -1,6 +1,10 @@
 import Base
 import ./Wasm.bend as W
 
+# Unsigned LEB128 for direct call indices through 255.
+def target(+index: Nat, +tail: List<&2, Nat>) -> List<&2, Nat>:
+  index <> Bool.pick(List<&2, Nat>, Nat.is_lt(index, 128n), tail, 1n <> tail)
+
 # Canonical Wasm encoding for the supported instruction subset. Local
 # and label indices are single-byte LEBs (<128) in the accepted profile.
 # The list of bytes will be compared to the original code section.
@@ -29,6 +33,16 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       65n <> Bool.pick(List<&2, Nat>, Nat.is_lt(n, 64n), n <> tail, Nat.add(n, 128n) <> 0n <> tail)
     case W.Mask32{}:
       65n <> 255n <> 1n <> tail
+    case W.Const64{n}:
+      66n <> n <> tail
+    case W.Wrap64{}:
+      167n <> tail
+    case W.Add32{}:
+      106n <> tail
+    case W.Load8{}:
+      45n <> 0n <> 0n <> tail
+    case W.Abort{i}:
+      16n <> target(i, 0n <> tail)
     case W.Count64{}:
       66n <> 32n <> tail
     case W.And32{}:
@@ -72,8 +86,35 @@ def emit(code: W.Code, after: List<&2, Nat>) -> List<&2, Nat>:
       instr(i, emit(next, after))
     case W.Block{body, next}:
       2n <> 64n <> emit(body, 11n <> emit(next, after))
+    case W.Call{i, arity, body, next}:
+      16n <> target(i, emit(next, after))
+    case W.IfVoid{yes, next}:
+      4n <> 64n <> emit(yes, 11n <> emit(next, after))
     case W.If32{yes, no, next}:
       4n <> 127n <> emit(yes, 5n <> emit(no, 11n <> emit(next, after)))
 
 def bytes(code: W.Code) -> List<&2, Nat>:
   emit(code, [11n])
+
+# In addition to encoding each body, bind every direct call's index
+# and arity to the exact code executed in that call's fresh frame.
+type Binding is Data:
+  Link{index: Nat, arity: Nat, body: W.Code}
+
+def links(code: W.Code, after: List<&2, Binding>) -> List<&2, Binding>:
+  match code:
+    case W.End{}:
+      after
+    case W.Step{instr, next}:
+      links(next, after)
+    case W.Block{body, next}:
+      links(body, links(next, after))
+    case W.If32{yes, no, next}:
+      links(yes, links(no, links(next, after)))
+    case W.IfVoid{yes, next}:
+      links(yes, links(next, after))
+    case W.Call{i, arity, +body, next}:
+      Link{i, arity, body} <> links(body, links(next, after))
+
+def calls(code: W.Code) -> List<&2, Binding>:
+  links(code, [])

@@ -33,7 +33,7 @@ Run `make read` to check the unmodified offset overload of `binary.read_u8`.
 
 ```sh
 ./gooxedo verify ../goose-to-wasm/build/bin/stdlib/binary.goose read_u8 \
-  examples/read_u8 --params "const u8[:],i64"
+  examples/read_u8 --params "const u8[:],i64" --wasm -O2
 ```
 
 The [specification](examples/read_u8/LAWS.bend) walks the input list at
@@ -47,6 +47,9 @@ The extractor follows the checked call into `range_ok` and uses its actual
 body. The independent capture resolves the same symbol and records a
 frame of argument bindings and the callee body. This proof includes the
 early return, the two result values and a read from an immutable buffer.
+On Wasm, it also checks the instructions of both functions, the call
+binding and the result of the byte load. [Memory.bend](src/Memory.bend)
+proves that this load agrees with absolute indexing in linear memory.
 
 ## Verify parts of the compiler
 
@@ -136,7 +139,8 @@ The source fragment supports immutable lets, unsigned comparisons,
 u64 subtraction, conversion with `as! u64`, slice length and indexing,
 boolean logic, conditional expressions, direct acyclic single-result
 calls and guards that return early. Unsupported operations stop extraction.
-The Wasm proof currently accepts predicates without memory access.
+The Wasm proof accepts boolean results and `(u8, bool)` pairs in the
+[supported instruction subset](docs/wasm.md).
 
 ## What is proved
 

@@ -88,21 +88,24 @@ def logic(
     case S.Sub{} _:
       Unit{}
 
-def subtract(
-  ok: Bool, m: Nat, a: Nat, b: Nat
-) -> Refines(S.subtract(ok, S.Exact{}, a, b), S.subtract(ok, S.Modulo{m}, a, b)):
-  match ok:
-    case True{}:
+def subtract(m: Nat, a: Nat, b: Nat) ->
+  Refines(S.subtract(S.Exact{}, a, b), S.subtract(S.Modulo{m}, a, b)):
+  match a b:
+    case 0n 0n:
       {==}
-    case False{}:
+    case 0n 1n+y:
       Unit{}
+    case 1n+x 0n:
+      {==}
+    case 1n+x 1n+y:
+      subtract(m, x, y)
 
 def arithmetic(
   op: S.Op, m: Nat, +a: Nat, +b: Nat
 ) -> Refines(S.arithmetic(op, S.Exact{}, a, b), S.arithmetic(op, S.Modulo{m}, a, b)):
   match op:
     case S.Sub{}:
-      subtract(Nat.is_le(b, a), m, a, b)
+      subtract(m, a, b)
     case S.And{}:
       Unit{}
     case S.Or{}:

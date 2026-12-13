@@ -52,9 +52,9 @@ class Reader:
         expect(self.i == len(self.data), "trailing bytes in section")
 
 
-def locate(ir, capture, source, stats, module):
+def locate(ir, function, source, stats, module):
     """Match the order of ordinary functions in goosew's cg_collect."""
-    root = capture.evidence["root"]
+    root = function["root"]
     ordinary = {}
     for entry in stats["function_names"]:
         index = entry["id"]
@@ -62,7 +62,7 @@ def locate(ir, capture, source, stats, module):
             n = ir["nodes"][index]
             if n["kind"] in (3, 43) and n["flags"] & (8 | 128 | 256) == 256:
                 ordinary[index] = entry
-    name = capture.evidence["function"]
+    name = function["function"]
     expect(root in ordinary and ordinary[root]["name"] == name
            and Path(ordinary[root]["source"]).resolve() == source, "function not found in build")
     rank = len(ordinary) - 1
@@ -94,8 +94,11 @@ def locate(ir, capture, source, stats, module):
     funcs.done()
     expect(rank < len(indices) and indices[rank] < len(signatures), "missing signature")
     signature = signatures[indices[rank]]
-    expected = bytes(0x7f if t in (1, 6) else 0x7e for t in capture.parameters)
-    expect(signature == (expected, b"\x7f"), "Wasm signature differs from Goose ABI")
+    def abi(types):
+        return bytes(0x7f if t in (1, 6) else 0x7e for t in types)
+
+    expect(signature == (abi(function["params"]), abi(function["results"])),
+           "Wasm signature differs from Goose ABI")
     exported = []
     exports = sections[7]
     for _ in range(exports.u32()):
@@ -115,13 +118,15 @@ def locate(ir, capture, source, stats, module):
         num, ty = body.u32(), body.byte()
         expect(ty in (0x7e, 0x7f), "non-integer local")
         locals_.append([num, "i32" if ty == 0x7f else "i64"])
-    return body, {"function_index": count + rank, "exports": exported,
-                  "parameters": [TYPES[i][0] for i in capture.parameters],
+    return body, {"function_index": count + rank, "exports": exported, "name": name,
+                  "results": [TYPES[i][0] for i in function["results"]],
+                  "parameters": [TYPES[i][0] for i in function["params"]],
                   "local_groups": locals_, "body_offset": body.base,
                   "instruction_offset": body.base + body.i, "end_offset": body.base + len(body.data)}
 
 
 PLAIN = {
+    0x6a: "Add32", 0xa7: "Wrap64",
     0x46: "Eq32", 0x47: "Ne32", 0x49: "Lt32", 0x4b: "Gt32", 0x4d: "Le32", 0x4f: "Ge32",
     0x45: "Eqz32", 0x51: "Eq64", 0x52: "Ne64", 0x54: "Lt64", 0x56: "Gt64",
     0x58: "Le64", 0x5a: "Ge64", 0x71: "And32", 0x7d: "Sub64", 0x88: "Shr64",
@@ -150,22 +155,41 @@ def instruction(r, op):
         expect(n == 255 and r.byte() == 1, "unsupported i32.const")
         return "Mask32{}"
     if op == 0x42:
-        expect(r.byte() == 32, "unsupported i64.const")
-        return "Count64{}"
+        n = r.byte()
+        expect(n < 64, "unsupported i64.const")
+        return "Count64{}" if n == 32 else f"Const64{{{n}n}}"
+    if op == 0x2d:
+        expect(r.u32() == 0 and r.u32() == 0, "expected byte load with zero offset")
+        return "Load8{}"
     raise ValueError(f"Wasm capture: unsupported opcode 0x{op:02x} at byte {r.base+r.i-1}")
 
 
-def sequence(r, stop=0x0b, allow_jump=True):
+def sequence(r, call, stop=0x0b, allow_jump=True):
     ops = []
     while (op := r.byte()) != stop:
         if op == 2:
             expect(r.byte() == 0x40, "expected empty block type")
-            ops.append("W.Block{" + sequence(r, allow_jump=allow_jump))
+            ops.append("W.Block{" + sequence(r, call, allow_jump=allow_jump))
         elif op == 4:
-            expect(r.byte() == 0x7f, "expected i32 conditional")
-            yes = sequence(r, 5, False)
-            no = sequence(r, 11, False)
-            ops.append("W.If32{" + yes + ", " + no)
+            kind = r.byte()
+            if kind == 0x40:
+                ops.append("W.IfVoid{" + sequence(r, call, allow_jump=allow_jump))
+            else:
+                expect(kind == 0x7f, "expected i32 conditional")
+                yes = sequence(r, call, 5, False)
+                no = sequence(r, call, 11, False)
+                ops.append("W.If32{" + yes + ", " + no)
+        elif op == 0x10:
+            index = r.u32()
+            expect(index <= 255, "unsupported function index")
+            if r.data[r.i:r.i+1] == b"\0":
+                # Emitted failure handler followed by unreachable. Its
+                # execution is a fault, so success requires skipping it.
+                r.byte()
+                ops.append(f"W.Step{{W.Abort{{{index}n}}")
+            else:
+                arity = call(index)
+                ops.append(f"W.Call{{{index}n, {arity}n, callee{index}()")
         else:
             expect(allow_jump or op not in (0x0c, 0x0d), "jump inside value conditional")
             ops.append("W.Step{W." + instruction(r, op))
@@ -173,31 +197,68 @@ def sequence(r, stop=0x0b, allow_jump=True):
 
 
 @dataclass
-class Target:
-    metadata: dict
+class Body:
     instructions: bytes
     code: str
+    calls: list
 
-    def module(self, parameters):
+    def declaration(self, index):
+        suffix = str(index) if index is not None else ""
+        label = "callee" + suffix if suffix else "code"
+        data = ", ".join(f"{n}n" for n in self.instructions)
+        return f"""def {label}() -> W.Code:
+  {self.code}
+
+law encoding{suffix}:
+  {{E.bytes({label}()) == [{data}] : List<&2, Nat>}}
+
+def encoding{suffix}():
+  {{==}}"""
+
+
+@dataclass
+class Target:
+    metadata: dict
+    bodies: dict
+
+    def module(self, capture):
+        parameters = capture.parameters
+        memory_import = "import ./Memory.bend as Memory\n" if capture.memory else ""
         names = [f"p{i}" for i in range(len(parameters))]
-        params = [f"{name}: {TYPES[ty][1]}" for name, ty in zip(names, parameters)]
+        params = [f"{name}: {capture.param_type(ty)}" for name, ty in zip(names, parameters)]
         args = ", ".join(names)
         locals_ = "W.BaseLocals{}"
         for i, t in enumerate(parameters):
             if t == 12:
                 names.append(f"ptr{i}")
                 params.append(f"ptr{i}: Nat")
-                slot = f"W.Packed{{ptr{i}, p{i}}}"
+                if capture.memory:
+                    params[i] = "+" + params[i]
+                    slot = f"W.Packed{{ptr{i}, S.count(p{i}), p{i}}}"
+                else:
+                    slot = f"W.Packed{{ptr{i}, p{i}, Nil{{}}}}"
             else:
                 slot = {1: "W.Flag", 6: "W.Small"}.get(t, "W.Long") + f"{{p{i}}}"
             locals_ = f"W.SetAt{{{i}n, {slot}, {locals_}}}"
-        binder = "".join(f"  for {param}\n" for param in params)
+        binder = "".join(f"  for {param.lstrip('+')}\n" for param in params)
         vals = ", ".join(names)
         wasm = f"W.run(code(), inputs({vals}), m)"
         goose = f"G.eval(C.tree(), C.inputs({args}), S.Modulo{{m}})"
         body = "  {==}"
         booleans = [f"p{i}" for i, t in enumerate(parameters) if t == 1]
-        if parameters == [6]:
+        if parameters == [12, 5] and capture.memory:
+            body = """  match p0 p1:
+    case Nil{} 0n:
+      {==}
+    case Nil{} 1n+i:
+      {==}
+    case h <> Nil{} 0n:
+      {==}
+    case h <> v <> t 0n:
+      {==}
+    case h <> t 1n+i:
+      execution(t, i, ptr0, m)"""
+        elif parameters == [6]:
             # Different short-circuit trees need not reduce to the same
             # symbolic term. Cover the byte domain and the entire Nat tail.
             body = "  match p0:\n"
@@ -209,7 +270,15 @@ class Target:
             body = "  match " + " ".join(booleans) + ":\n"
             body += "\n".join(f"    case {' '.join(pattern)}:\n      {{==}}"
                               for pattern in product(("True{}", "False{}"), repeat=len(booleans)))
-        data = ", ".join(f"{n}n" for n in self.instructions)
+        main = self.metadata["function_index"]
+        definitions = "\n\n".join(b.declaration(None if i == main else i) for i, b in self.bodies.items())
+        links = ", ".join(f"E.Link{{{i}n, {arity}n, callee{i}()}}" for i, arity in self.metadata["calls"])
+        result = "Maybe<&2, Bool>" if capture.predicate else "S.Value"
+        payload = "Bool" if capture.predicate else "S.Atom"
+        success = "Some{answer}" if capture.predicate else "S.Good{answer}"
+        lemma = "success" if capture.predicate else "returned"
+        observed = f"S.predicate({wasm})" if capture.predicate else wasm
+        hole = "S.predicate(_)" if capture.predicate else "_"
         reusable = binder.replace("for ", "for +")
         execution = "execution(" + ", ".join(names + ["m"]) + ")"
         return f"""import Base
@@ -220,17 +289,16 @@ import ./Model.bend as Model
 import ./Refine.bend as R
 import ./Wasm.bend as W
 import ./Encode.bend as E
-
-def code() -> W.Code:
-  {self.code}
+{memory_import}
+{definitions}
 
 def inputs({", ".join(params)}) -> W.Locals:
   {locals_}
 
-law encoding:
-  {{E.bytes(code()) == [{data}] : List<&2, Nat>}}
+law linkage:
+  {{E.calls(code()) == [{links}] : List<&2, E.Binding>}}
 
-def encoding():
+def linkage():
   {{==}}
 
 law execution:
@@ -242,19 +310,56 @@ def execution({", ".join(names + ["m"])}):
 
 law compiled:
 {reusable}  for +m: Nat
-  for answer: Bool
-  for ok: {{Model.run({args}) == Some{{answer}} : Maybe<&2, Bool>}}
-  {{S.predicate({wasm}) == Some{{answer}} : Maybe<&2, Bool>}}
+  for answer: {payload}
+  for ok: {{Model.run({args}) == {success} : {result}}}
+  {{{observed} == {success} : {result}}}
 
 def compiled({", ".join(names + ["m", "answer", "ok"])}):
-  %Equal.sym(S.Value, {wasm}, {goose}, {execution}) : {{S.predicate(_) == Some{{answer}} : Maybe<&2, Bool>}}
-  R.success(C.tree(), C.inputs({args}), m, answer, ok)
+  %Equal.sym(S.Value, {wasm}, {goose}, {execution}) : {{{hole} == {success} : {result}}}
+  R.{lemma}(C.tree(), C.inputs({args}), m, answer, ok)
 """
 
 
 def decode(ir, captured, source, stats, module):
-    reader, meta = locate(ir, captured, source, stats, module)
-    instructions = reader.data[reader.i:]
-    code = sequence(reader)
-    reader.done()
-    return Target(meta, instructions, code)
+    expect(captured.results in ([1], [6, 1]), "unsupported result signature")
+    functions = captured.evidence["functions"]
+    reached = {e["id"] for e in stats["function_names"]}
+    located = {}
+    for fn in functions:
+        if fn["index"] and fn["root"] not in reached:
+            continue
+        path = Path(ir["sources"][fn["source"]]).resolve()
+        reader, meta = locate(ir, fn, path if fn["index"] else source, stats, module)
+        index = meta["function_index"]
+        expect(index not in located, "two declarations mapped to the same body")
+        located[index] = reader, meta
+    main = next(iter(located))
+    bodies = {}
+    active = set()
+
+    def visit(i):
+        expect(i in located and i not in active, f"unresolved or recursive call to function {i}")
+        if i not in bodies:
+            active.add(i)
+            reader, _ = located[i]
+            instructions = reader.data[reader.i:]
+            calls = []
+
+            def call(j):
+                arity = visit(j)
+                calls.append([j, arity])
+                calls.extend(bodies[j].calls)
+                return arity
+
+            code = sequence(reader, call)
+            reader.done()
+            bodies[i] = Body(instructions, code, calls)
+            active.remove(i)
+        return len(located[i][1]["parameters"])
+
+    visit(main)
+    meta = located[main][1]
+    meta["memory"] = captured.memory
+    meta["callees"] = [located[i][1] for i in bodies if i != main]
+    meta["calls"] = bodies[main].calls
+    return Target(meta, bodies)

@@ -54,6 +54,10 @@ def compare(work, folder, reader):
     sample = [0, 255, 17, 128, 1, 0, 42, 63, 254, 127, 91, 13, 10, 32, 192, 7]
     reads = [(sample[:n], a) for n in range(17) for a in values]
     answers = [bytes([xs[i], 1]) if 0 <= i < len(xs) else bytes(2) for xs, i in reads]
+    request = json.dumps({"bytes": sample, "offsets": list(map(str, values))}).encode()
+    observed = run("node", ROOT / "tests/wasm.mjs", reader, input=request)
+    if observed != b"".join(answers):
+        raise AssertionError("verified Wasm reader disagrees with byte specification")
     literals = ", ".join(str(i) if i != -(2**63) else "-9223372036854775807 - 1" for i in values)
     source = work / "driver.goose"
     source.write_text(f"""import binary;
@@ -129,7 +133,7 @@ for (const [bytes, offset] of JSON.parse(readFileSync(0, 'utf8'))) {
     model = run("node", "--input-type=module", "-e", js, cwd=work, input=data)
     if model != b"".join(answers[i] for i in chosen):
         raise AssertionError("Bend reader model disagrees with the byte specification")
-    print(f"{len(reads)} byte reads per Goose backend, {len(chosen)} Bend comparisons passed")
+    print(f"{len(reads)} byte reads per backend and per Wasm placement, {len(chosen)} Bend comparisons passed")
 
 
 def rejection_checks(work):
@@ -266,6 +270,38 @@ def changed_wasm(work, folder):
     print("Both changed Wasm bytes and a correctly re-encoded wrong body were rejected")
 
 
+def changed_call(work, folder):
+    case = work / "altered_call"
+    shutil.copytree(folder, case)
+    receipt = case / "receipt.json"
+    record = json.loads(receipt.read_text())
+    callee, = record["wasm"]["callees"]
+    path = case / "Module.wasm"
+    data = bytearray(path.read_bytes())
+    i = data.rindex(0x58, callee["instruction_offset"], callee["end_offset"])
+    data[i] = 0x54
+    path.write_bytes(data)
+    record["artifacts_sha256"][path.name] = hashlib.sha256(data).hexdigest()
+    receipt.write_text(json.dumps(record))
+    result = subprocess.run([CLI, "replay", receipt, "--kernel-only"],
+                            capture_output=True, text=True)
+    if not result.returncode or "differ from the BendTT encoding theorem" not in result.stderr:
+        raise AssertionError("changed callee escaped the saved encoding proof")
+
+    # A different frame body leaves both instruction encodings intact.
+    # The call-graph proof must still detect the substitution.
+    path = case / "Target.bend"
+    text = path.read_text()
+    index = callee["function_index"]
+    call = f"W.Call{{{index}n, 3n, callee{index}()"
+    path.write_text(text.replace(call, f"W.Call{{{index}n, 3n, W.End{{}}", 1))
+    result = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case,
+                            capture_output=True, text=True)
+    if not result.returncode or "linkage" not in result.stdout + result.stderr:
+        raise AssertionError(f"unbound Wasm call: {result}")
+    print("Changes to a helper's instruction bytes and the call binding were rejected")
+
+
 with tempfile.TemporaryDirectory() as directory:
     work = Path(directory)
     select = work / "select"
@@ -275,9 +311,11 @@ with tempfile.TemporaryDirectory() as directory:
     run("node", ROOT / "tests/wasm.mjs", selection)
     replay_checks(work, selection, select / "select.goose")
     folder = verify(LIBRARY, "range_ok", ROOT / "examples/range", "--wasm", "-O2")
-    reader = verify(LIBRARY, "read_u8", ROOT / "examples/read_u8", "--params", "const u8[:],i64")
+    reader = verify(LIBRARY, "read_u8", ROOT / "examples/read_u8", "--params", "const u8[:],i64",
+                    "--wasm", "-O2")
     compare(work, folder, reader)
     changed_wasm(work, folder)
+    changed_call(work, reader)
     classifiers = [(LIBRARY.with_name("std.goose"), "is_space", "space")]
     if SELFHOST.is_dir():
         classifiers += [(SELFHOST / "lexer.goose", "lex_digit", "lexer"),

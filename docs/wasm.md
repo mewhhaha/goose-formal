@@ -21,29 +21,56 @@ instruction bytes. The end offset is exclusive. A private function such as
 `range_ok` has no public name in the Wasm export table.
 
 [Target generation](../trusted/wasm.py) reads the module and writes
-`Target.bend`. The generated file contains three independent obligations.
+`Target.bend`. The generated file contains the following obligations.
 
 1. `encoding` proves that the [Bend encoder](../src/Encode.bend) applied to
    the quoted code produces exactly the original instruction bytes,
    including the terminating `end`. During verification and replay,
    [the receipt auditor](../trusted/kernel.py) reconstructs the literal
    byte list in the kernel statement directly from `Module.wasm`.
-2. `execution` proves that the [Wasm interpreter](../src/Wasm.bend)
+   Direct callees each get their own encoding theorem.
+2. `linkage` connects every direct call's index and arity to the exact
+   body the interpreter executes. The auditor reconstructs this list from
+   the receipt and checks each callee's bytes against the module.
+3. `execution` proves that the [Wasm interpreter](../src/Wasm.bend)
    running this code equals the [Goose interpreter](../src/Goose.bend)
    running the independently captured function with wrapping arithmetic.
    The proof quantifies over input values, slice addresses and modulus.
    At the Wasm ABI the modulus for i64 subtraction is 2^64.
-3. `compiled` uses that equality and the [arithmetic refinement](../src/Refine.bend).
-   If the model returns `Some{b}`, the Wasm observation must return that
-   same `Some{b}`. For example, the signed range law supplies this premise
+4. `compiled` uses that equality and the [arithmetic refinement](../src/Refine.bend).
+   If the model returns `Some{b}` or `S.Good{answer}`, the Wasm observation
+   must agree. For example, the signed range law supplies this premise
    for every pair of signed arguments and every valid length.
 
 The Wasm interpreter tracks locals, the operand stack, branches and the
-incoming stack pointer. It only returns a boolean if the final stack holds
-one boolean and global 1 has been restored to its incoming value. A fork
+incoming stack pointer. A result requires the expected stack shape and
+global 1 restored to its incoming value. A fork
 retains two alternatives through the rest of the block. The test selects
 one at observation, so only faults on that path count. The interpreter
 has no loops, calls into the host or memory writes.
+
+## Byte loads and calls
+
+`make read` checks `read_u8` and its call to `range_ok`. Calls in this
+fragment have just the arguments on the stack. The callee gets a fresh
+frame. Returning restores the caller's locals and passes back the result
+stack. A call to an error handler followed by `unreachable` is modeled
+as a fault. A successful result therefore excludes that path.
+
+The [memory proofs](../src/Memory.bend) cover a packed slice and an i64
+index. The interpreter retains the slice and the full index when it sees
+the two `i32.wrap_i64` instructions, `i32.add` and `i32.load8_u`. It
+requires the load to be in the original slice. This is stronger than
+the engine's check against the end of linear memory.
+
+- `absolute_load` proves that the sequence agrees with indexing the
+  full memory at the base address plus the index, with that same slice
+  check, for arbitrary bytes before and after the slice.
+- `load_in_bounds` and `effective_address` show that a successful load is
+  within the slice and that its address is below the memory limit.
+  At a limit of 2^32 this excludes truncation and wrapping on that path.
+- The ABI assumes the supplied bytes occupy the specified immutable
+  memory range and the base address plus length is at most 2^32.
 
 ## Assumptions and limits
 
@@ -79,4 +106,6 @@ The differential test calls the exported `select` directly. For the private
 range helper it adds a test-only name to a copy of the export section.
 The code section stays byte-for-byte unchanged. It calls that helper with
 two different slice addresses for each boundary case and checks both
-against an independent signed specification.
+against an independent signed specification. The byte reader is also
+called on slices at zero, at an unaligned address and ending exactly
+at the end of linear memory. An invalid read at the end would trap.

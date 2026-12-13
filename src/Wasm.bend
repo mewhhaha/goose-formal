@@ -15,6 +15,11 @@ type Instr is Data:
   Small32{value: Nat}
   Mask32{}
   Count64{}
+  Const64{value: Nat}
+  Wrap64{}
+  Add32{}
+  Load8{}
+  Abort{index: Nat}
   And32{}
   Eqz32{}
   Shr64{}
@@ -37,6 +42,8 @@ type Code is Data:
   Step{instr: Instr, next: Code}
   Block{body: Code, next: Code}
   If32{yes: Code, no: Code, next: Code}
+  IfVoid{yes: Code, next: Code}
+  Call{index: Nat, arity: Nat, body: Code, next: Code}
 
 # Tagged subsets of the machine integers. Flag holds a canonical i32
 # boolean. Packed holds a direct Wasm32 slice, pointer low, length high.
@@ -45,7 +52,10 @@ type Slot is Data:
   Flag{bit: Bool}
   Small{byte: Nat}
   Long{word: Nat}
-  Packed{address: Nat, length: Nat}
+  Packed{address: Nat, length: Nat, data: List<&2, Nat>}
+  Pointer{address: Nat, data: List<&2, Nat>}
+  Offset{value: Nat}
+  Address{base: Nat, offset: Nat, data: List<&2, Nat>}
   Saved{}
   Mask{}
   Count{}
@@ -106,16 +116,33 @@ def compare(instr: Instr, +a: Nat, +b: Nat, modulus: Nat) -> Slot:
     case Ge64{}:
       Flag{Nat.is_ge(a, b)}
     case Sub64{}:
-      Long{S.difference(Nat.is_le(b, a), modulus, a, b)}
+      Long{S.difference(modulus, a, b)}
     case _:
       Unknown{}
 
-# Only valid applications of these instructions are used. An unmodeled
-# slot cannot stand for an answer or for the incoming stack pointer.
+# Relative byte addressing for a slice in linear memory. An invalid
+# offset traps before any value from this total lookup is observable.
+def byte(data: List<&2, Nat>, i: Nat) -> Nat:
+  match data i:
+    case Nil{} _:
+      0n
+    case h <> t 0n:
+      h
+    case h <> t 1n+j:
+      byte(t, j)
+
+# Fail on an unsupported use even when the value would later be discarded.
+def push(value: Slot, ls: Locals, stack: Stack, sp: Slot) -> Flow:
+  match value:
+    case Unknown{}:
+      Trap{}
+    case x:
+      Run{ls, Push{x, stack}, sp}
+
 def step(i: Instr, stack: Stack, +ls: Locals, +sp: Slot, m: Nat) -> Flow:
   match i stack:
     case Get{n} s:
-      Run{ls, Push{get(ls, n), s}, sp}
+      push(get(ls, n), ls, s, sp)
     case Set{n} Push{x, s}:
       Run{SetAt{n, x, ls}, s, sp}
     case Tee{n} Push{+x, s}:
@@ -148,12 +175,24 @@ def step(i: Instr, stack: Stack, +ls: Locals, +sp: Slot, m: Nat) -> Flow:
       Run{ls, Push{Small{x}, s}, sp}
     case Eqz32{} Push{Flag{b}, s}:
       Run{ls, Push{Flag{Bool.not(b)}, s}, sp}
-    case Shr64{} Push{Count{}, Push{Packed{addr, len}, s}}:
+    case Shr64{} Push{Count{}, Push{Packed{addr, len, data}, s}}:
       Run{ls, Push{Long{len}, s}, sp}
+    case Const64{n} s:
+      Run{ls, Push{Long{n}, s}, sp}
+    case Wrap64{} Push{Packed{ptr, size, data}, s}:
+      Run{ls, Push{Pointer{ptr, data}, s}, sp}
+    case Wrap64{} Push{Long{n}, s}:
+      Run{ls, Push{Offset{n}, s}, sp}
+    case Add32{} Push{Offset{i}, Push{Pointer{ptr, data}, s}}:
+      Run{ls, Push{Address{ptr, i, data}, s}, sp}
+    case Load8{} Push{Address{ptr, +i, +data}, s}:
+      Fork{Nat.is_lt(i, S.count(data)), Run{ls, Push{Small{byte(data, i)}, s}, sp}, Trap{}}
+    case Abort{target} _:
+      Trap{}
     case op Push{Small{b}, Push{Small{a}, s}}:
-      Run{ls, Push{compare32(op, a, b), s}, sp}
+      push(compare32(op, a, b), ls, s, sp)
     case op Push{Long{b}, Push{Long{a}, s}}:
-      Run{ls, Push{compare(op, a, b, m), s}, sp}
+      push(compare(op, a, b, m), ls, s, sp)
     case _ _:
       Trap{}
 
@@ -168,6 +207,26 @@ def leave(f: Flow) -> Flow:
     case other:
       other
 
+# The supported calls have just the arguments on the stack. The last
+# argument is on top and fills the highest numbered parameter.
+def enter(+arity: Nat, stack: Stack, ls: Locals, sp: Slot) -> Flow:
+  match arity stack:
+    case 0n EmptyStack{}:
+      Run{ls, EmptyStack{}, sp}
+    case 1n+n Push{x, rest}:
+      enter(n, rest, SetAt{n, x, ls}, sp)
+    case _ _:
+      Trap{}
+
+def resume(result: Flow, +caller: Locals) -> Flow:
+  match result:
+    case Run{frame, stack, sp}:
+      Run{caller, stack, sp}
+    case Fork{b, yes, no}:
+      Fork{b, resume(yes, caller), resume(no, caller)}
+    case _:
+      Trap{}
+
 def exec(+code: Code, f: Flow, +m: Nat) -> Flow:
   match code f:
     case End{} x:
@@ -180,6 +239,12 @@ def exec(+code: Code, f: Flow, +m: Nat) -> Flow:
       exec(tail, step(i, s, ls, sp, m), m)
     case Block{body, tail} Run{ls, EmptyStack{}, sp}:
       exec(tail, leave(exec(body, Run{ls, EmptyStack{}, sp}, m)), m)
+    case Call{index, arity, body, tail} Run{+ls, stack, sp}:
+      called = exec(body, enter(arity, stack, BaseLocals{}, sp), m)
+      exec(tail, resume(called, ls), m)
+    case IfVoid{yes, tail} Run{ls, Push{Flag{b}, EmptyStack{}}, sp}:
+      +state : Flow = Run{ls, EmptyStack{}, sp}
+      exec(tail, leave(Fork{b, exec(yes, state, m), state}), m)
     case If32{yes, no, tail} Run{ls, Push{Flag{b}, s}, sp}:
       +state : Flow = Run{ls, s, sp}
       paths : Flow = Fork{b, exec(yes, state, m), exec(no, state, m)}
@@ -187,11 +252,19 @@ def exec(+code: Code, f: Flow, +m: Nat) -> Flow:
     case _ _:
       Trap{}
 
-# A valid observation requires one result and the original global.
+# Decode an ABI result only when the original global has been restored.
 def observe(f: Flow) -> S.Value:
   match f:
+    case Run{ls, Push{Small{x}, EmptyStack{}}, Saved{}}:
+      S.word(x)
     case Run{ls, Push{Flag{b}, EmptyStack{}}, Saved{}}:
       S.bit(b)
+    case Run{ls, Push{Flag{b}, Push{Small{x}, EmptyStack{}}}, Saved{}}:
+      S.Good{S.Pair{S.Word{x}, S.Bit{b}}}
+    case Run{ls, Push{Flag{b}, Push{Flag{False{}}, EmptyStack{}}}, Saved{}}:
+      S.Good{S.Pair{S.Word{0n}, S.Bit{b}}}
+    case Run{ls, Push{Flag{b}, Push{Flag{True{}}, EmptyStack{}}}, Saved{}}:
+      S.Good{S.Pair{S.Word{1n}, S.Bit{b}}}
     case Fork{b, y, n}:
       S.choose(S.bit(b), observe(y), observe(n))
     case _:

@@ -138,19 +138,25 @@ def checked(ok: Bool, difference: Nat) -> Value:
     case False{}:
       Fault{}
 
-def difference(ok: Bool, m: Nat, a: Nat, b: Nat) -> Nat:
-  match ok:
-    case True{}:
-      Nat.sub(a, b)
-    case False{}:
-      Nat.sub(Nat.add(m, a), b)
+# Cancel a common prefix. If only the subtrahend has bytes left,
+# subtract that remainder from the word modulus.
+def difference(m: Nat, a: Nat, b: Nat) -> Nat:
+  match a b:
+    case 0n 0n:
+      0n
+    case 0n 1n+y:
+      Nat.sub(m, 1n+y)
+    case 1n+x 0n:
+      1n+x
+    case 1n+x 1n+y:
+      difference(m, x, y)
 
-def subtract(ok: Bool, policy: Policy, a: Nat, b: Nat) -> Value:
+def subtract(policy: Policy, +a: Nat, +b: Nat) -> Value:
   match policy:
     case Exact{}:
-      checked(ok, Nat.sub(a, b))
+      checked(Nat.is_le(b, a), Nat.sub(a, b))
     case Modulo{m}:
-      Good{Word{difference(ok, m, a, b)}}
+      word(difference(m, a, b))
 
 def arithmetic(op: Op, policy: Policy, +a: Nat, +b: Nat) -> Value:
   match op:
@@ -167,7 +173,7 @@ def arithmetic(op: Op, policy: Policy, +a: Nat, +b: Nat) -> Value:
     case Ge{}:
       Good{Bit{Nat.is_ge(a, b)}}
     case Sub{}:
-      subtract(Nat.is_le(b, a), policy, a, b)
+      subtract(policy, a, b)
     case _:
       Fault{}
 

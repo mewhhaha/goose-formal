@@ -69,8 +69,6 @@ def extract(source, function, optimization=None, params=None):
     captured = capture(tables, function, params)
     target = None
     if options:
-        if not captured.predicate or captured.memory:
-            raise ValueError("the Wasm proof currently requires a predicate without memory access")
         with tempfile.TemporaryDirectory(dir=BUILD) as directory:
             stats = Path(directory) / "stats.json"
             binary = Path(directory) / "Module.wasm"
@@ -91,7 +89,7 @@ def extract(source, function, optimization=None, params=None):
 
 def hashes(folder, target):
     extras = (*WASM_FILES, "Target.bend", "Module.wasm") if target is not None else ()
-    helpers = [name for name in PROOF_LIBRARY if (folder / name).exists()]
+    helpers = [name for name in (*PROOF_LIBRARY, "Memory.bend") if (folder / name).exists()]
     return {name: digest((folder / name).read_bytes()) for name in (*ARTIFACTS, *extras, *helpers)}
 
 
@@ -105,7 +103,9 @@ def check(folder, model, captured, target, receipt, proofs):
         receipt["wasm"] = quoted.metadata
         for name in WASM_FILES:
             shutil.copyfile(ROOT / "src" / name, folder / name)
-        modules["Target.bend"] = quoted.module(captured.parameters)
+        if captured.memory:
+            shutil.copyfile(ROOT / "src/Memory.bend", folder / "Memory.bend")
+        modules["Target.bend"] = quoted.module(captured)
         modules["Verify.bend"] = "import ./Target.bend as Target\n" + modules["Verify.bend"]
     for name, text in modules.items():
         (folder / name).write_text(text)
@@ -144,7 +144,11 @@ def check(folder, model, captured, target, receipt, proofs):
             "Wasm.bend and Encode.bend model the supported Wasm32 instructions and ABI.",
             "Incoming booleans are canonical, slices are packed length-high and words are in range.",
         ])
-        receipt["excluded"] = ["callers", "other functions", "compiler correctness in general",
+        if captured.memory:
+            receipt["assumptions"].append(
+                "The immutable slice occupies valid linear memory at its packed address, "
+                "with address + length <= 2^32.")
+        receipt["excluded"] = ["callers", "functions outside the proof", "compiler correctness in general",
                                "runtime and host", "native code"]
     return receipt
 

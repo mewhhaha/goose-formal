@@ -54,6 +54,24 @@ if (name === "select") {
   for (let c = 0; c < 256; c++) {
     assert.equal(call(c), Number(oracle.test(String.fromCharCode(c))), name + "(" + c + ")");
   }
+} else if (name === "read_u8") {
+  const { bytes, offsets } = JSON.parse(readFileSync(0, "utf8"));
+  const mem = new Uint8Array(instance.exports.memory.buffer);
+  const output = [];
+  for (let size = 0; size <= bytes.length; ++size) {
+    for (const address of [0, 1025, mem.length - size]) {
+      // The final placement makes an access at size trap in the engine.
+      mem.set(bytes.slice(0, size), address);
+      const slice = (BigInt(size) << 32n) | BigInt(address);
+      for (const offset of offsets.map(BigInt)) {
+        const answer = call(slice, offset);
+        const expected = offset >= 0n && offset < size ? [bytes[Number(offset)], 1] : [0, 0];
+        assert.deepEqual(answer, expected, `read_u8 at ${address} size ${size} offset ${offset}`);
+        if (address === 0) output.push(...answer);
+      }
+    }
+  }
+  process.stdout.write(Buffer.from(output));
 } else {
   assert.equal(name, "range_ok");
   const values = JSON.parse(readFileSync(0, "utf8")).map(BigInt);
