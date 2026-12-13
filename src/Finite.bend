@@ -127,6 +127,8 @@ def word(observed: S.Value, expected: Nat, ok: Passed(compare(observed, expected
       match ok:
     case S.Good{S.Float{w, n}}:
       match ok:
+    case S.Good{S.Limit{sign, bits}}:
+      match ok:
     case S.Good{S.EmptyRecord{}}:
       match ok:
     case S.Good{S.Field{key, value, rest}}:

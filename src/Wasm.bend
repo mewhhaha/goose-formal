@@ -51,6 +51,8 @@ type Instr is Data:
   To64{}
   Count64{}
   Const64{value: Nat}
+  Extended64{value: Immediate}
+  Boundary64{negative: Bool, bits: Nat}
   Wrap64{}
   Extend32{}
   Shl64{}
@@ -111,6 +113,7 @@ type Slot is Data:
   Raised{width: Nat, bits: Nat}
   LowMask{}
   Long{word: Nat}
+  Limit{negative: Bool, bits: Nat}
   Length{word: Nat}
   Index{word: Nat, limit: Nat}
   Packed{address: Nat, length: Nat, data: List<&2, Nat>}
@@ -599,6 +602,10 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{Flag{Nat.is_ge(i, n)}, s}, state}
     case Gt64{} Push{Length{n}, Push{Long{i}, s}}:
       Run{ls, Push{Flag{greater(i, n)}, s}, state}
+    case Extended64{value} s:
+      Run{ls, Push{Long{number(value)}, s}, state}
+    case Boundary64{sign, bits} s:
+      Run{ls, Push{Limit{sign, bits}, s}, state}
     case Const64{n} s:
       Run{ls, Push{Long{n}, s}, state}
     case Wrap64{} Push{Packed{ptr, size, data}, s}:
@@ -974,6 +981,8 @@ def result(stack: Stack) -> S.Value:
   match stack:
     case Push{Long{i}, Push{view, EmptyStack{}}}:
       product(view, Long{i})
+    case Push{Limit{negative, bits}, EmptyStack{}}:
+      S.boundary(negative, bits)
     case Push{Long{x}, EmptyStack{}}:
       S.word(x)
     case Push{Half{x}, EmptyStack{}}:

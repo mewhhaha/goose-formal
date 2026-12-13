@@ -60,6 +60,8 @@ def choose(
       Unit{}
     case S.Good{S.Float{width, bits}}:
       Unit{}
+    case S.Good{S.Limit{sign, bits}}:
+      Unit{}
     case S.Good{S.EmptyRecord{}}:
       Unit{}
     case S.Good{S.Field{key, value, rest}}:
@@ -167,6 +169,8 @@ def right(
       Unit{}
     case S.Good{S.Float{width, bits}}:
       Unit{}
+    case S.Good{S.Limit{sign, bits}}:
+      Unit{}
     case S.Good{S.EmptyRecord{}}:
       Unit{}
     case S.Good{S.Field{key, value, rest}}:
@@ -197,6 +201,8 @@ def binary(
     case S.Good{S.Int{width, bits}}:
       Unit{}
     case S.Good{S.Float{width, bits}}:
+      Unit{}
+    case S.Good{S.Limit{sign, bits}}:
       Unit{}
     case S.Good{S.EmptyRecord{}}:
       Unit{}
@@ -255,6 +261,8 @@ def simulation(e, env, m):
     case G.Boolean{b}:
       {==}
     case G.Constant{slot, n}:
+      {==}
+    case G.Boundary{sign, bits}:
       {==}
     case G.Integer{n}:
       {==}

@@ -115,11 +115,24 @@ def instruction(r, op):
         expect(second == 255 and r.byte() == 3, "unsupported i32 mask")
         return "Mask16{}"
     if op == 0x42:
-        n = r.byte()
-        if n >= 64:
-            expect(192 <= n <= 255 and r.byte() == 0, "unsupported i64.const")
-            n -= 128
-        return "Count64{}" if n == 32 else f"Const64{{{n}n}}"
+        n = 0
+        for shift in range(0, 64, 7):
+            byte = r.byte()
+            n |= (byte & 127) << shift
+            if byte < 128:
+                if byte & 64:
+                    n -= 1 << (shift + 7)
+                break
+        else:
+            raise ValueError("invalid i64 immediate")
+        expect(-(1 << 63) <= n < 1 << 63, "out-of-range i64.const")
+        if 0 <= n < 128:
+            return "Count64{}" if n == 32 else f"Const64{{{n}n}}"
+        if 128 <= n < 8192:
+            return f"Extended64{{{groups(n)}}}"
+        power = -n if n < 0 else n + 1
+        expect(power & (power - 1) == 0, "unsupported i64.const")
+        return f"Boundary64{{{n < 0}{{}}, {power.bit_length() - 1}n}}"
     if op in (0x28, 0x36):
         align, offset = r.u32(), r.u32()
         expect(align == 2 and offset in (0, 4, 8, 12, 16, 20), "unsupported i32 field access")
@@ -264,9 +277,11 @@ class Target:
             # Different short-circuit trees need not reduce to the same
             # symbolic term. Split at small literals, then check one
             # universal case for the entire tail, including negative i64s.
+            nodes = capture.evidence["nodes"]
+            returned = {n["first"] for n in nodes if n["kind"] == 33}
             count = 256 if parameters == [6] else 1 + max(
-                (n["integer"] for n in capture.evidence["nodes"]
-                 if n["kind"] == 12 and 0 <= n["integer"] < 128), default=0)
+                (n["integer"] for n in nodes if n["kind"] == 12 and n["id"] not in returned
+                 and 0 <= n["integer"] < 128), default=0)
             body = "  match p0:\n"
             body += "".join(f"    case {n}n:\n      {{==}}\n" for n in range(count))
             body += f"    case {count}n+rest:\n      {{==}}"

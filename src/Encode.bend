@@ -10,6 +10,28 @@ def target(index: W.Immediate, tail: List<&2, Nat>) -> List<&2, Nat>:
     case W.Groups{low, 1n+h}:
       (128n+low) <> (1n+h) <> tail
 
+# Signed LEB for -2^bits and 2^bits - 1. Each full group consumes
+# seven zeros or seven ones respectively. The final group reserves
+# its top bit for the sign.
+def boundary(+negative: Bool, bits: Nat, tail: List<&2, Nat>) -> List<&2, Nat>:
+  match bits:
+    case 0n:
+      Bool.pick(Nat, negative, 127n, 0n) <> tail
+    case 1n:
+      Bool.pick(Nat, negative, 126n, 1n) <> tail
+    case 2n:
+      Bool.pick(Nat, negative, 124n, 3n) <> tail
+    case 3n:
+      Bool.pick(Nat, negative, 120n, 7n) <> tail
+    case 4n:
+      Bool.pick(Nat, negative, 112n, 15n) <> tail
+    case 5n:
+      Bool.pick(Nat, negative, 96n, 31n) <> tail
+    case 6n:
+      Bool.pick(Nat, negative, 64n, 63n) <> tail
+    case 7n+k:
+      Bool.pick(Nat, negative, 128n, 255n) <> boundary(negative, k, tail)
+
 # Canonical Wasm encoding for the supported instruction subset. Local
 # and label indices are single-byte LEBs (<128) in the accepted profile.
 # The list of bytes will be compared to the original code section.
@@ -85,6 +107,10 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       193n <> tail
     case W.Mask32{}:
       65n <> 255n <> 1n <> tail
+    case W.Extended64{value}:
+      66n <> target(value, tail)
+    case W.Boundary64{sign, bits}:
+      66n <> boundary(sign, bits, tail)
     case W.Const64{+n}:
       66n <> Bool.pick(List<&2, Nat>, Nat.is_lt(n, 64n), n <> tail, Nat.add(n, 128n) <> 0n <> tail)
     case W.Wrap64{}:

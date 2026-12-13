@@ -749,6 +749,21 @@ class Projection:
             return f"G.Constant{{{slot['slot']}n, {value['integer']}n}}"
         if k == 15 and ty == 1 and t["text"] in ("true", "false"):
             return "G.Boolean{" + t["text"].title() + "{}}"
+        if k == 18 and t["text"] == "-" and ty == 5:
+            magnitude = row(nodes, n["left"])
+            self.record(magnitude)
+            x = magnitude["integer"]
+            require(n["integer"] == t["kind"] == 22 and n["symbol"] == -1
+                    and magnitude["kind"] == 12 and magnitude["type_id"] == 5
+                    and magnitude["coerced_type"] == magnitude["captures"] == -1
+                    and 0 < x < 1 << 63 and x & (x - 1) == 0, "expected a negative power of two")
+            return f"G.Boundary{{True{{}}, {x.bit_length() - 1}n}}"
+        if k == 12 and ty == 5:
+            x = n["integer"]
+            if x == -(1 << 63):
+                return "G.Boundary{True{}, 63n}"
+            if 8191 < x < (1 << 63) and x & (x + 1) == 0:
+                return f"G.Boundary{{False{{}}, {x.bit_length()}n}}"
         if k == 12 and ty in (4, 5, 6, 7, 8, 9) and 0 <= n["integer"] < 1 << (TYPES[ty][3] - int(ty in (4, 5))):
             return f"G.Integer{{{n['integer']}n}}"
         if k == 18 and t["text"] == "!" and ty == 1:

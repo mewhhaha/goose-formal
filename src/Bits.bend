@@ -389,3 +389,38 @@ law low_fits:
 def low_fits(n, x):
   %size(n, x) : Z.Below(low(n, x), Z.weight(_))
   bounded(digits(n, x))
+
+# A run of ones denotes either a positive upper bound or the 64-bit
+# representation of a negative power of two. Keep the bit count small
+# even when the value itself is the minimal or maximal signed i64.
+def boundary(negative: Bool, +bits: Nat) -> Nat:
+  match negative:
+    case True{}:
+      shift(bits, Z.mask(Nat.sub(64n, bits)))
+    case False{}:
+      Z.mask(bits)
+
+def scale_weight(n: Nat, k: Nat) ->
+  {shift(n, Z.weight(k)) == Z.weight(Nat.add(n, k)) : Nat}:
+  match n:
+    case 0n:
+      {==}
+    case 1n+i:
+      %scale_weight(i, k) :
+        {Z.twice(shift(i, Z.weight(k))) == Z.twice(_) : Nat}
+      {==}
+
+# At width n+k, the bit pattern with n trailing zeros and k ones
+# represents -2^n because adding its magnitude gives the modulus.
+law negative_power:
+  for +n: Nat
+  for +k: Nat
+  {Nat.add(shift(n, 1n), shift(n, Z.mask(k))) == Z.weight(Nat.add(n, k)) : Nat}
+
+def negative_power(n, k):
+  +n = n
+  +k = k
+  %scale_weight(n, k) :
+    {Nat.add(shift(n, 1n), shift(n, Z.mask(k))) == _ : Nat}
+  Equal.sym(Nat, shift(n, Z.weight(k)), Nat.add(shift(n, 1n), shift(n, Z.mask(k))),
+    shift_sum(n, 1n, Z.mask(k)))

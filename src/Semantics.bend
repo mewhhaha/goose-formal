@@ -7,6 +7,8 @@ import ./Bits.bend as B
 type Atom is Data:
   Bit{value: Bool}
   Word{value: Nat}
+  # Compact i64 bit pattern for a constant of the form -2^n or 2^n - 1.
+  Limit{negative: Bool, bits: Nat}
   Int{width: Nat, bits: Nat}
   Float{width: Nat, bits: Nat}
   View{offset: Nat, size: Nat, buffer: List<&2, Nat>}
@@ -21,6 +23,18 @@ type Value is Data:
 
 def word(n: Nat) -> Value:
   Good{Word{n}}
+
+def boundary(negative: Bool, bits: Nat) -> Value:
+  Good{Limit{negative, bits}}
+
+# Decode the compact literal without changing a dynamic value. Keeping
+# it symbolic until this point avoids a unary expansion of 2^64 - 1.
+def decoded(value: Value) -> Value:
+  match value:
+    case Good{Limit{sign, bits}}:
+      word(B.boundary(sign, bits))
+    case other:
+      other
 
 def bit(b: Bool) -> Value:
   Good{Bit{b}}

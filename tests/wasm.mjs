@@ -180,6 +180,16 @@ if (name === "select") {
   assert.deepEqual(actual, expected);
 } else if (Object.hasOwn(classifiers, name)) {
   for (const id of ids) assert.equal(call(id), Number(classifiers[name](id)), name + "(" + id + ")");
+} else if (name === "check_min" || name === "check_max") {
+  for (const id of ids) {
+    // The upper query itself returns a signed i64, even for a u64.
+    const signed = 2n <= id && id <= 5n;
+    const unsigned = 6n <= id && id <= 9n;
+    const bits = signed || unsigned ? 8n << ((id - 2n) % 4n) : 64n;
+    const low = unsigned ? 0n : -(1n << (bits - 1n));
+    const high = (1n << (unsigned && bits < 64n ? bits : bits - 1n)) - 1n;
+    assert.equal(call(id), name === "check_min" ? low : high, name + "(" + id + ")");
+  }
 } else if (name === "check_integer_bits") {
   for (const id of ids) {
     const width = 2n <= id && id <= 9n ? 8n << ((id - 2n) % 4n) : 64n;

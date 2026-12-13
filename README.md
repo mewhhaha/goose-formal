@@ -235,7 +235,7 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [19 functions](examples/compiler.json)
+as one optimized Wasm library and proves [21 functions](examples/compiler.json)
 in that build. The proofs include calls that the optimizer inlines.
 
 - [The lexer](examples/lexer) recognizes exactly the decimal digits.
@@ -256,7 +256,11 @@ in that build. The proofs include calls that the optimizer inlines.
 - [The type checker](examples/checker) classifies signed, unsigned, floating
   and numeric types, computes integer widths, and recognizes built-in array
   member IDs. The primitive table includes the result on other IDs. For
-  instance, the width query returns 64 on non-integers.
+  instance, the width query returns 64 on non-integers. The
+  [lower](examples/checker/min) and [upper](examples/checker/max) bounds
+  also cover every type ID. The upper query returns an i64, so it caps
+  the u64 answer at the largest signed i64. The proofs check the mathematical
+  values after decoding the bit patterns.
 - [The lifetime checker](examples/checker/cautious) uses the false fallback
   exactly for query IDs 2 and 6. This law covers the choice of fallback.
   Whether that choice is safe in context remains open.
@@ -479,6 +483,14 @@ returns a view, the model takes a `List<&2, Nat>` of bytes.
 A leading read-only record projection supports `bool`, `u8`, `i64` and
 `u64` fields of ordinary packed records and same-type direct reborrows.
 The two-field mutable cursor and dynamic output buffer have separate profiles.
+
+An i64 constant of the form `-2^n` or a large `2^n - 1` uses
+`S.Limit{negative, n}`. This keeps literals such as the most negative
+i64 compact in Bend. Use `S.decoded(value)` to obtain the unsigned bit
+pattern as a word. The [negative power lemma](src/Bits.bend) proves that
+adding the magnitude to the encoded negative value gives the modulus.
+This compact form supports returning the constant. An unsupported use
+of it in arithmetic faults and cannot meet the totality requirement.
 
 The source fragment supports immutable lets, checked module constants
 with integer literal initializers, unsigned and signed i64 comparisons,

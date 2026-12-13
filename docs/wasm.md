@@ -51,6 +51,18 @@ supports a single-counter loop and excludes calls into the host.
 Each supported mutable input has a separate memory profile. Unknown
 addresses and accesses outside that profile produce a fault.
 
+## Integer bounds
+
+The signed i64 literal decoder recognizes small positive values, negative
+powers of two and positive masks. The [encoder](../src/Encode.bend)
+constructs the signed LEB128 bytes for the latter forms in groups of seven
+bits, including the final sign bit. The byte theorem checks that encoding
+against the instruction span. For the [lower limit](../examples/checker/min)
+the numerical proof adds the magnitude to the decoded answer. The sum
+is exactly 2^64 for a signed type. For the [upper limit](../examples/checker/max)
+the successor is the corresponding power of two. Both queries fall
+back to the signed 64-bit bounds outside the integer type IDs.
+
 ## Packed records
 
 For [scalar field reads](../examples/records) the source interpreter keys

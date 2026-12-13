@@ -11,6 +11,7 @@ type Expr is Data:
   Boolean{value: Bool}
   Constant{slot: Nat, value: Nat}
   Integer{value: Nat}
+  Boundary{negative: Bool, bits: Nat}
   Length{slice: Expr}
   Index{slice: Expr, at: Expr}
   Endpoint{left: Expr, right: Expr}
@@ -68,6 +69,8 @@ def eval(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.bit(b)
     case Constant{slot, n}:
       S.word(n)
+    case Boundary{sign, bits}:
+      S.boundary(sign, bits)
     case Integer{n}:
       S.word(n)
     case Length{xs}:
