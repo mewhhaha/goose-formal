@@ -113,6 +113,29 @@ if (name === "select") {
   for (const c of [0, 1]) for (const a of [0, 1]) for (const b of [0, 1]) {
     assert.equal(call(c, a, b), c ? a : b);
   }
+} else if (name === "overlap") {
+  const memory = instance.exports.memory.buffer;
+  const bytes = Buffer.from(memory);
+  const a = 131, b = 183;
+  const intervals = [[ids[0], -2n], [-5n, -1n], [-1n, 0n], [0n, 1n], [-2n, 1n],
+                     [-1n, ids.at(-1)], [3n, 4n], [2n, 2n], [4n, -3n]];
+  for (const [lo, hi] of intervals) {
+    bytes.writeBigInt64LE(lo, a);
+    bytes.writeBigInt64LE(hi, a + 8);
+    assert.equal(call(a, a), Number(lo < hi));
+    for (const [x, y] of intervals) {
+      bytes.writeBigInt64LE(x, b);
+      bytes.writeBigInt64LE(y, b + 8);
+      const before = Buffer.from(bytes);
+      const want = lo < hi && x < y
+        ? (lo > x ? lo : x) < (hi < y ? hi : y)
+        : lo < y && x < hi;
+      assert.equal(call(a, b), Number(want));
+      assert.equal(call(b, a), Number(want));
+      assert.deepEqual(bytes, before);
+      assert.equal(instance.exports.memory.buffer, memory);
+    }
+  }
 } else if (["opt_is_index_var", "opt_sym_immutable"].includes(name)) {
   const memory = instance.exports.memory.buffer;
   const bytes = Buffer.from(memory);

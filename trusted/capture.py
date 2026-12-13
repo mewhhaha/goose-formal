@@ -82,6 +82,16 @@ def select(ir, name, params=None, module=0):
     return matches[0]
 
 
+def projected_records(function):
+    record = function.get("projected")
+    return [record, *record.get("others", [])] if record else []
+
+
+def borrows(function):
+    leading = function.get("reference") or function.get("writer")
+    return [leading] if leading else projected_records(function)
+
+
 @dataclass
 class Capture:
     parameters: list
@@ -114,10 +124,23 @@ class Capture:
         return not self.reference and self.results == [1]
 
     @property
+    def records(self):
+        return projected_records(self.evidence["functions"][0])
+
+    @property
+    def record_pointers(self):
+        count = len(self.records) or int(bool(self.reference))
+        return ["record" if not i else f"record{i}" for i in range(count)]
+
+    @property
+    def fields(self):
+        return [field for record in self.records for field in record["observed"]]
+
+    @property
     def tables(self):
         if not self.projected:
             return {}
-        return {i: f["table"] for i, f in enumerate(self.projected["observed"]) if "table" in f}
+        return {i: f["table"] for i, f in enumerate(self.fields) if "table" in f}
 
     @property
     def table_pointers(self):
@@ -129,7 +152,7 @@ class Capture:
         return names
 
     def param_type(self, ty):
-        if ty not in TYPES and any(f["type"] == ty and "table" in f for f in self.projected["observed"]):
+        if ty not in TYPES and any(f["type"] == ty and "table" in f for f in self.fields):
             return "List<&2, List<&2, Nat>>"
         return "List<&2, Nat>" if ty == 12 and self.memory else TYPES[ty][1]
 
@@ -140,17 +163,18 @@ class Capture:
         env = "G.EmptyEnv{}"
         if self.reference:
             env = f"G.Bind{{0n, S.cursor(p0, p1), {env}}}"
-        fields = self.projected["observed"] if self.projected else []
-        if self.projected:
+        first = 0
+        for index, layout in enumerate(self.records):
             record = "S.blank()"
-            for i, field in reversed(list(enumerate(fields))):
+            for i, field in reversed(list(enumerate(layout["observed"], first))):
                 tag = "table" if "table" in field else "bit" if field["type"] == 1 else "word"
                 record = f"S.put({field['ordinal']}n, S.{tag}(p{i}), {record})"
-            env = f"G.Bind{{0n, {record}, {env}}}"
+            env = f"G.Bind{{{index}n, {record}, {env}}}"
+            first += len(layout["observed"])
         for i, ty in enumerate(self.parameters):
-            if (self.reference and i < 2) or i < len(fields):
+            if (self.reference and i < 2) or i < first:
                 continue
-            slot = i - int(bool(self.reference)) + int(bool(self.projected)) - len(fields)
+            slot = i - int(bool(self.reference)) + len(self.records) - first
             tag = {1: "bit", 2: "i8", 3: "i16", 10: "f32", 11: "f64", 12: "view" if self.memory else "extent"}.get(ty, "word")
             if i == 0 and self.writer:
                 tag = "buffer"
@@ -214,6 +238,9 @@ class Projection:
         self.intrinsics = {}
         self.products = {}
         self.records = {}
+        # The extractor projects the union of the fields used for each
+        # declaration. A const and an exclusive borrow share the layout.
+        self.observed = {}
         self.components = {}
         self.projection = {}
         self.functions = {}
@@ -318,7 +345,8 @@ class Projection:
         self.records[ty] = {
             "id": ty, "name": prefix + self.record(decl)["text"] + "&",
             "element": table["id"], "declaration": decl["id"], "bytes": offset,
-            "fields": [f["id"] for f in fields], "sizes": sizes, "observed": [],
+            "fields": [f["id"] for f in fields], "sizes": sizes,
+            "observed": self.observed.setdefault(table["id"], []),
             **({"frame_offsets": offsets} if owner else {}),
         }
         return self.records[ty]
@@ -329,8 +357,11 @@ class Projection:
                 and n["captures"] == -1, "invalid reference name")
         binding = self.bindings[n["symbol"]]
         owner = self.functions[binding["owner"]]
-        ref = owner["reference"] or owner.get("writer") or owner.get("projected")
-        require(ref and binding["type"] == ref["name"] and n["type_id"] == ref["id"],
+        position = owner["slots"].index(binding["slot"])
+        refs = borrows(owner)
+        require(position < len(refs), "expected a record parameter")
+        ref = refs[position]
+        require(binding["type"] == ref["name"] and n["type_id"] == ref["id"],
                 "wrong reference binding")
         return binding["slot"], ref
 
@@ -518,7 +549,17 @@ class Projection:
                 ref = self.reference(ty["id"])
             else:
                 projected = self.record_reference(ty["id"])
-        slots = [self.bind(fn, p, 4, scope, (ref or writer or projected) if i == 0 else None)
+        leading = ref or writer or projected
+        references = [leading] if leading else []
+        if projected and results:
+            for param in params[1:]:
+                ty = row(self.types, param["type_id"])
+                if ty["kind"] != 7:
+                    break
+                references.append(self.record_reference(ty["id"]))
+            if len(references) > 1:
+                projected = {**projected, "others": references[1:]}
+        slots = [self.bind(fn, p, 4, scope, references[i] if i < len(references) else None)
                  for i, p in enumerate(params)]
         entry = {"root": key, "function": token["text"], "source": token["source"],
                  "index": len(self.functions), "params": [p["type_id"] for p in params],
@@ -794,13 +835,13 @@ class Projection:
         target = self.function(fn)
         require(bool(target["reference"] or not target["results"]) == effect, "call effect mismatch")
         values = []
-        borrowed = effect or bool(target.get("projected"))
-        if borrowed:
-            require(args, "missing reference argument")
-            slot, actual = self.ref_name(args[0], scope)
-            require(actual["id"] == target["params"][0], "reference type mismatch")
+        borrowed = borrows(target)
+        require(len(args) >= len(borrowed), "missing reference argument")
+        for a, expected in zip(args, borrowed):
+            slot, actual = self.ref_name(a, scope)
+            require(actual["id"] == expected["id"], "reference type mismatch")
             values.append(f"G.Name{{{slot}n}}")
-        values.extend(self.term(a["id"], scope) for a in args[int(borrowed):])
+        values.extend(self.term(a["id"], scope) for a in args[len(borrowed):])
         require([a["type_id"] for a in args] == target["params"]
                 and ([n["type_id"]] if results is None else results) == target["results"], "call signature mismatch")
         # Float the range check on a pure offset argument outside the
@@ -1087,8 +1128,9 @@ def capture(ir, name, params=None, module=0):
     if project.constants:
         evidence["constants"] = project.constants
     parameters = [12, 5, *fn["params"][1:]] if fn["reference"] else fn["params"]
-    if record := fn.get("projected"):
-        parameters = [f["type"] for f in record["observed"]] + fn["params"][1:]
+    if records := projected_records(fn):
+        fields = [f["type"] for record in records for f in record["observed"]]
+        parameters = fields + fn["params"][len(records):]
     if fn.get("writer"):
         parameters = [12, *fn["params"][1:]]
     return Capture(parameters, fn["results"], project.definitions, evidence)

@@ -78,7 +78,7 @@ a parameter or a JSON array with the operation first.
 | `["<=", a, b]` and `<`, `>`, `>=`, `==`, `!=` | Comparisons of natural magnitudes |
 | `["negative", x]` | Sign test on an i64 parameter or field |
 | `["signed<", x, y]` and `signed<=`, `signed>`, `signed>=` | Signed comparisons of two i64 parameters or fields |
-| `["field", "p", "name"]` | Observed scalar or table member of the leading record |
+| `["field", "p", "name"]` | Observed scalar or table member of a record parameter |
 | `["len", xs]` | Length of a byte slice or table |
 | `["data", r]`, `["position", r]` | Slice and position of a cursor reference |
 

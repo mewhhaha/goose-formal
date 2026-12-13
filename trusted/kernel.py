@@ -263,6 +263,7 @@ def audit_inputs(kernel, signature, capture, function, target):
     writer = root.get("writer")
     projected = root.get("projected")
     fields = []
+    groups = []
     memory = capture["uses_memory"]
     params = root["params"]
     if ref:
@@ -274,10 +275,16 @@ def audit_inputs(kernel, signature, capture, function, target):
             raise ValueError("invalid output buffer argument")
         params = [12, *params[1:]]
     if projected:
-        if ref or writer or not memory or not params or params[0] != projected["id"]:
+        records = [projected, *projected.get("others", [])]
+        if (ref or writer or not memory or params[:len(records)] != [r["id"] for r in records]
+                or len(records) > 1 and not root["results"]
+                or any("others" in r for r in records[1:])):
             raise ValueError("invalid projected record argument")
-        fields = projected_fields(capture, projected)
-        params = [field["type"] for field in fields] + params[1:]
+        for layout in records:
+            observed = projected_fields(capture, layout)
+            groups.append((len(fields), observed))
+            fields.extend(observed)
+        params = [field["type"] for field in fields] + params[len(records):]
     if (signature["parameters"] != params or signature["results"] != root["results"]
             or signature.get("writer") != writer or signature.get("projected") != projected
             or signature.get("reference") != ref or signature["memory"] != memory
@@ -290,17 +297,17 @@ def audit_inputs(kernel, signature, capture, function, target):
     next_pointer = len(params)
     record = next_pointer + params.count(12)
     addresses = {}
-    next_table = record + 1
+    next_table = record + len(groups)
     for i, field in enumerate(fields):
         if table := field.get("table"):
             if not root["results"]:
                 raise ValueError("unsupported writable table argument")
             addresses[i] = next_table
             next_table += 1 + int(table["mode"] == "dynamic")
-    if projected:
+    for position, (first, observed) in enumerate(groups):
         value = "Semantics_3a_blank"
         cells = constructor("Wasm_3a_Unknown")
-        for i, field in reversed(list(enumerate(fields))):
+        for i, field in reversed(list(enumerate(observed, first))):
             table = field.get("table")
             tag = "table" if table else "bit" if field["type"] == 1 else "word"
             ordinal = nat(field["ordinal"], 8191)
@@ -330,10 +337,10 @@ def audit_inputs(kernel, signature, capture, function, target):
                 cells = constructor("Wasm_3a_Cell", offset, slot, cells)
             else:
                 cells = constructor("Wasm_3a_Entry", offset, ordinal, slot, cells)
-        env = constructor("Goose_3a_Bind", nat(0), value, env)
+        env = constructor("Goose_3a_Bind", nat(position), value, env)
         shape = "Record" if root["results"] else "Mutable"
-        address = constructor("Wasm_3a_" + shape, f"x{record}", nat(0), cells)
-        frame = constructor("Wasm_3a_SetAt", nat(0), address, frame)
+        address = constructor("Wasm_3a_" + shape, f"x{record + position}", nat(0), cells)
+        frame = constructor("Wasm_3a_SetAt", nat(position), address, frame)
     for i, t in enumerate(params):
         if i in addresses:
             ty = ROWS
@@ -370,7 +377,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             if writer and t in (5, 9):
                 kind = "Wide"
             slot = constructor("Wasm_3a_" + kind, name)
-        index = nat(i - int(bool(ref) and i > 1) + int(bool(projected)) - len(fields))
+        index = nat(i - int(bool(ref) and i > 1) + len(groups) - len(fields))
         env = constructor("Goose_3a_Bind", index, value, env)
         frame = constructor("Wasm_3a_SetAt", index, slot, frame)
     input_definition(kernel, "Capture", formals, "Goose_3a_Env", env)
@@ -398,7 +405,9 @@ def exact_checks(kernel, signature, wasm, contracts):
     result = "(Maybe -.Q2 -Bool)" if predicate else "Semantics_3a_Value"
     payload = "Bool" if predicate else "Semantics_3a_Atom"
     constructor = ".Some" if predicate else ".Semantics_3a_Good"
-    fields = (signature.get("projected") or {}).get("observed", [])
+    first = signature.get("projected")
+    records = [first, *first.get("others", [])] if first else []
+    fields = [f for r in records for f in r["observed"]]
     tables = {i: f["table"] for i, f in enumerate(fields) if "table" in f}
     formals = [ROWS if i in tables else "Bool" if t == 1
                else "(List -.Q2 -Nat)" if memory and t == 12 else "Nat"
@@ -460,7 +469,7 @@ def exact_checks(kernel, signature, wasm, contracts):
     if wasm is not None:
         actuals = [f"+x{i}" if memory and t == 12 else f"x{i}" for i, t in enumerate(params)]
         pointers = (params.count(12) + sum(1 + int(t["mode"] == "dynamic") for t in tables.values())
-                    + int(bool(signature.get("reference") or signature.get("projected")))
+                    + int(bool(signature.get("reference"))) + len(records)
                     + int(wasm.get("result_abi") == "indirect"))
         actuals += [f"x{count+i}" for i in range(pointers)]
         inputs = formals + ["Nat"] * (pointers + 1)
@@ -511,7 +520,8 @@ def audit(folder, target, signature, function, scope):
         if not statement:
             raise ValueError("missing record load correspondence in BendTT")
         checks["linear_load"] = statement[1]
-        if any("table" in f for f in signature["projected"]["observed"]):
+        first = signature["projected"]
+        if any("table" in f for r in [first, *first.get("others", [])] for f in r["observed"]):
             for name in ("row_bound", "row_address", "column_load"):
                 label = "Tables_3a_" + name.replace("_", "__")
                 statement = re.search(rf"^{label} : (.+) =$", kernel, re.M)

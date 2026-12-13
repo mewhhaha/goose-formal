@@ -7,6 +7,8 @@ The kernel audit checks the exact definitions against these terms.
 from dataclasses import dataclass
 import json
 
+from .capture import projected_records
+
 
 BINARY = {"&&": "And", "||": "Or", "==": "Eq", "!=": "Ne",
           "<": "Lt", "<=": "Le", ">": "Gt", ">=": "Ge"}
@@ -159,9 +161,10 @@ def read_contracts(path, capture):
             require(param["owner"] == fn["root"] and param["name"] not in args,
                     "invalid parameter binding")
             args[param["name"]] = (kind, param["slot"])
-            record = fn.get("projected")
-            if record and param["slot"] == fn["slots"][0] and ty == record["name"]:
-                for field in record["observed"]:
+            records = projected_records(fn)
+            index = fn["slots"].index(param["slot"])
+            if index < len(records) and ty == records[index]["name"]:
+                for field in records[index]["observed"]:
                     member = (param["name"], field["name"])
                     require(member not in args, "ambiguous projected field")
                     domain = "table" if "table" in field else {1: "bit", 5: "i64", 6: "word", 9: "word"}[field["type"]]

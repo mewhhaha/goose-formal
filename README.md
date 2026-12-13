@@ -397,6 +397,27 @@ token ID 40. Otherwise it is the unchanged value of `kind`. Inspect
 ordinals, type IDs and byte offsets. The [memory proof](src/Records.bend)
 relates these loads to reads of the corresponding bytes in linear memory.
 
+### Pass several borrowed records
+
+```sh
+d=examples/records/overlap
+./gooxedo verify "$d/intervals.goose" overlap "$d" --wasm -O2
+```
+
+The [interval example](examples/records/overlap) passes two records to
+a helper, then passes them in reverse order. For nonempty half-open
+intervals the predicate tests whether they intersect. The theorem
+specifies the signed endpoint comparisons for all inputs.
+
+Group the record arguments at the start of the signature. The model
+takes each record's observed fields in turn. Here its arguments are
+`a.start, a.end, b.start, b.end`. Two references to the same record type
+share the list of observed fields. They have separate values and Wasm
+base addresses. Every shared byte must have consistent contents, and
+exclusive borrows must obey the Goose aliasing rules. Additional layouts
+are listed in `signature.projected.others`. The [input audit](trusted/kernel.py)
+checks each parameter's slot and address, including after inlining.
+
 ## Look up a field in a table
 
 ```sh
@@ -627,7 +648,8 @@ A leading record projection supports `bool`, `u8`, `i64` and
 A leading record can also hold a reference to a dynamic array of packed
 records or a const slice of them. Read-only lookups support `u8`, `u32`,
 `i64` and `u64` fields of the rows.
-A direct reborrow can pass the same reference type to a read-only helper.
+Leading read-only record parameters can be reborrowed by a helper
+in any order. Reference types must match exactly.
 Only void functions may update projected scalar fields. Supported updates
 are assignment, `-=` and `--` on 64-bit counters, and direct calls.
 A guarded branch can contain one such operation.

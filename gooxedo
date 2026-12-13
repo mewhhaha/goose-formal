@@ -349,12 +349,16 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None):
         receipt["assumptions"].append(
             "The dynamic byte buffer is live and exclusive, its elements are bytes, "
             "and successful allocation of the appended bytes is possible.")
-    if captured.projected:
-        description = ", ".join(f"{f['name']} at byte {f['offset']}"
-                                for f in captured.projected["observed"])
+    for i, layout in enumerate(captured.records):
+        description = ", ".join(f"{f['name']} at byte {f['offset']}" for f in layout["observed"])
+        position = "leading" if not i else f"parameter {i + 1}"
         receipt["assumptions"].append(
-            f"The leading {captured.projected['name']} reference is live, stable and correctly typed "
+            f"The {position} {layout['name']} reference is live, stable and correctly typed "
             f"throughout the call. Its projected inputs in declaration order are {description or 'empty'}.")
+    if len(captured.records) > 1:
+        receipt["assumptions"].append(
+            "Each reference obeys its Goose borrowing rules. All projections of shared bytes must agree.")
+    if captured.projected:
         for i, table in captured.tables.items():
             columns = ", ".join(f"{c['name']} at ordinal {c['ordinal']}" for c in table["columns"])
             receipt["assumptions"].append(
@@ -384,10 +388,10 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None):
             receipt["assumptions"].append(
                 "The immutable slice occupies valid linear memory at its packed address, "
                 "with address + length <= 2^32.")
-        if captured.projected:
-            shape = "aligned root frame" if "frame_offsets" in captured.projected else "packed record"
+        for layout in captured.records:
+            shape = "aligned root frame" if "frame_offsets" in layout else "packed record"
             receipt["assumptions"].append(
-                f"The {captured.projected['bytes']}-byte {shape} fits in linear memory at its "
+                f"The {layout['bytes']}-byte {shape} fits in linear memory at its "
                 "base pointer. Each observed field contains its input in little-endian order.")
         for i, table in captured.tables.items():
             descriptor = ("a valid 24-byte dynamic array header with zero tag at offset 20"

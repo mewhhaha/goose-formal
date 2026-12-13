@@ -93,10 +93,7 @@ law calls:
             if t == 12:
                 names.append(f"ptr{i}")
                 context += f"  for +ptr{i}: Nat\n"
-        if capture.reference or capture.projected:
-            names.append("record")
-            context += "  for +record: Nat\n"
-        for pointer in capture.table_pointers:
+        for pointer in capture.record_pointers + capture.table_pointers:
             names.append(pointer)
             context += f"  for +{pointer}: Nat\n"
         if target[0].metadata.get("result_abi") == "indirect":

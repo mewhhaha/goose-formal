@@ -6,7 +6,7 @@ Wasm validation and only interprets sections needed for the bindings.
 
 from dataclasses import dataclass
 
-from .capture import TYPES
+from .capture import TYPES, borrows
 
 
 def expect(ok, why):
@@ -124,12 +124,11 @@ def layout(module):
 
 
 def checked_signature(function, actual):
-    reference = function.get("reference") or function.get("writer") or function.get("projected")
-    ref_id = reference["id"] if reference else None
+    references = {r["id"]: r["name"] for r in borrows(function)}
 
     def abi(types):
         codes = {10: 0x7d, 11: 0x7c}
-        return bytes(0x7f if t in (1, 2, 3, 4, 6, 7, 8, ref_id) else codes.get(t, 0x7e)
+        return bytes(0x7f if t in (1, 2, 3, 4, 6, 7, 8) or t in references else codes.get(t, 0x7e)
                      for t in types)
 
     params = abi(function["params"])
@@ -146,13 +145,12 @@ def checked_signature(function, actual):
 
 
 def describe(function):
-    reference = function.get("reference") or function.get("writer") or function.get("projected")
-    ref_id = reference["id"] if reference else None
+    references = {r["id"]: r["name"] for r in borrows(function)}
     product = function.get("product")
     results = [product["name"] if product and i == product["id"] else TYPES[i][0]
                for i in function["results"]]
     return {"name": function["function"], "results": results,
-            "parameters": [reference["name"] if i == ref_id else TYPES[i][0]
+            "parameters": [references[i] if i in references else TYPES[i][0]
                            for i in function["params"]]}
 
 

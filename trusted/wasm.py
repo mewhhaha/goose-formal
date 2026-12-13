@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from itertools import product
 from pathlib import Path
 
+from .capture import projected_records
 from .layout import checked_signature, expect, helper_signature
 from .obligations import offset_cases
 
@@ -37,7 +38,7 @@ def locate(ir, function, source, stats, module):
                and all(ir["types"][f["type_id"]]["size"] == 8 for f in fields),
                "unsupported Wasm32 cursor layout")
 
-    if record := function.get("projected"):
+    for record in projected_records(function):
         expect(ir["pointer_bytes"] == 4 and ir["types"][record["id"]]["size"] == 4,
                "expected a Wasm32 record reference")
     if writer := function.get("writer"):
@@ -232,10 +233,10 @@ class Target:
         params = [f"{name}: {capture.param_type(ty)}" for name, ty in zip(names, parameters)]
         args = ", ".join(names)
         locals_ = "W.BaseLocals{}"
-        fields = capture.projected["observed"] if capture.projected else []
-        if capture.projected:
+        first = 0
+        for index, layout in enumerate(capture.records):
             cells = "W.Unknown{}"
-            for i, field in reversed(list(enumerate(fields))):
+            for i, field in reversed(list(enumerate(layout["observed"], first))):
                 if table := field.get("table"):
                     columns = "W.Unknown{}"
                     for col in reversed(table["columns"]):
@@ -253,9 +254,11 @@ class Target:
                 else:
                     cells = f"W.Entry{{{field['offset']}n, {field['ordinal']}n, {slot}, {cells}}}"
             shape = "Record" if capture.results else "Mutable"
-            locals_ = f"W.SetAt{{0n, W.{shape}{{record, 0n, {cells}}}, {locals_}}}"
+            base = capture.record_pointers[index]
+            locals_ = f"W.SetAt{{{index}n, W.{shape}{{{base}, 0n, {cells}}}, {locals_}}}"
+            first += len(layout["observed"])
         for i, t in enumerate(parameters):
-            if (capture.reference and i == 1) or i < len(fields):
+            if (capture.reference and i == 1) or i < first:
                 continue
             if t == 12:
                 names.append(f"ptr{i}")
@@ -275,12 +278,9 @@ class Target:
                 slot = f"W.Output{{ptr0, p0, {self.metadata['spare_bytes']}n}}"
             if capture.reference and i == 0:
                 slot = "W.Ref{record, ptr0, p0, p1}"
-            index = i - int(bool(capture.reference) and i > 0) + int(bool(capture.projected)) - len(fields)
+            index = i - int(bool(capture.reference) and i > 0) + len(capture.records) - first
             locals_ = f"W.SetAt{{{index}n, {slot}, {locals_}}}"
-        if capture.reference or capture.projected:
-            names.append("record")
-            params.append("record: Nat")
-        for pointer in capture.table_pointers:
+        for pointer in capture.record_pointers + capture.table_pointers:
             names.append(pointer)
             params.append(f"{pointer}: Nat")
         if self.metadata.get("result_abi") == "indirect":

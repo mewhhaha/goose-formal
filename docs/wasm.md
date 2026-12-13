@@ -104,6 +104,14 @@ It quantifies over arbitrary bytes before the record and on both sides of
 the field. Canonical booleans occupy one byte. Alignment is unnecessary for
 Wasm integer loads.
 
+Read-only calls can have several leading record references. Each has
+a separate Wasm local and a symbolic base address. The proof of a load
+uses the fields of the record that produced its address. The [example](../examples/records/overlap)
+checks both direct and inlined calls with two same-typed arguments.
+The ABI proof inputs include each address independently of how many
+fields are observed. If the caller aliases shared references, their
+descriptions of the same memory must agree.
+
 ## Record tables
 
 An observed table field in a record is a packed slice or a pointer to a

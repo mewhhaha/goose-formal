@@ -134,6 +134,36 @@ export fn sample(code: u8, pending: bool) -> i64 {
     print("Record reads through a direct reborrow passed and an unmodeled store was rejected")
 
 
+def shared_records(work):
+    proofs = ROOT / "examples/records/overlap"
+    source = proofs / "intervals.goose"
+    for level in ("-O0", "-O2"):
+        folder = verify(source, "overlap", proofs, "--params", "const Interval&,const Interval&",
+                        "--wasm", level)
+        run("node", ROOT / "tests/wasm.mjs", folder)
+        run(CLI, "replay", folder / "receipt.json", "--kernel-only")
+
+    # The fields themselves do not depend on the symbolic base.
+    # Swapping the two pointers must still fail the input audit.
+    case = work / "swapped_pointers"
+    shutil.copytree(folder, case)
+    target = case / "Target.bend"
+    text = target.read_text().replace("W.Record{record1,", "W.Record{temp,")
+    target.write_text(text.replace("W.Record{record,", "W.Record{record1,")
+                      .replace("W.Record{temp,", "W.Record{record,"))
+    run("bend", "Verify.bend", "-o", "Proof.bendtt", cwd=case)
+    receipt = case / "receipt.json"
+    record = json.loads(receipt.read_text())
+    for file in ("Target.bend", "Proof.bendtt"):
+        record["artifacts_sha256"][file] = hashlib.sha256((case / file).read_bytes()).hexdigest()
+    receipt.write_text(json.dumps(record))
+    changed = subprocess.run([CLI, "replay", receipt, "--kernel-only"],
+                             capture_output=True, text=True)
+    if not changed.returncode or "unexpected Target.inputs argument binding" not in changed.stderr:
+        raise AssertionError(f"swapped record addresses were accepted: {changed}")
+    print("Two same-type borrows passed with reordered calls and aliasing. Swapped addresses were rejected")
+
+
 def record_updates(work):
     example = ROOT / "examples/records/snapshot"
     slow, fast = [verify(example / "record.goose", "set_depth", example, "--wasm", level)
@@ -1228,6 +1258,7 @@ with tempfile.TemporaryDirectory() as directory:
     writers(work)
     changed_writes(work)
     record_calls(work)
+    shared_records(work)
     record_updates(work)
     if SELFHOST.is_dir():
         compiler_examples(work)

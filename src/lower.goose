@@ -118,19 +118,37 @@ fn row_type(ir: IR, ty: i64) -> i64 {
     return element;
 }
 
-fn member(c: Context, n: Node, work: Work&, table: bool = false) -> i64 {
+// A read-only call may take several record parameters of the same
+// type. Resolve the actual binding by symbol, including reborrows.
+fn record_local(c: Context, arg: Node) -> i64 {
+    let ir = c.ir;
+    if arg.kind == N_NAME && arg.coerced < 0 && projected(ir, arg.ty) {
+        var id = c.function.first;
+        var slot = 0;
+        while id >= 0 {
+            let param = ir.nodes[id];
+            if !projected(ir, param.ty) { break; }
+            if arg.symbol == param.symbol && arg.ty == param.ty {
+                return if c.cell < 0 { slot } else { c.cell };
+            }
+            id = param.next;
+            slot += 1;
+        }
+    }
+    reject(ir, arg, "expected a direct record reborrow");
+    return -1;
+}
+
+fn member(c: Context, n: Node, work: Work&, table: bool = false) -> i64, i64 {
     let ir = c.ir;
     if n.kind != N_MEMBER || c.function.first < 0 || n.left < 0 { reject(ir, n, "expected record member"); }
-    let param = ir.nodes[c.function.first];
     let base = ir.nodes[n.left];
-    if !projected(ir, param.ty) || base.kind != N_UNARY || base.integer != 23 ||
-       base.ty != ir.types[param.ty].element || base.coerced >= 0 || base.left < 0 {
+    if base.kind != N_UNARY || base.integer != 23 || base.coerced >= 0 || base.left < 0 {
         reject(ir, n, "expected dereferenced record");
     }
     let arg = ir.nodes[base.left];
-    if arg.kind != N_NAME || arg.ty != param.ty || arg.symbol != param.symbol || arg.coerced >= 0 {
-        reject(ir, n, "expected the leading reference");
-    }
+    let slot = record_local(c, arg);
+    if base.ty != ir.types[arg.ty].element { reject(ir, base, "wrong record type"); }
     var ordinal = 0;
     var id = ir.types[base.ty].first;
     while id >= 0 {
@@ -144,16 +162,16 @@ fn member(c: Context, n: Node, work: Work&, table: bool = false) -> i64 {
             }
             work.fields.push(id);
             work.memory = true;
-            return ordinal;
+            return slot, ordinal;
         }
         ordinal += 1;
         id = field.next;
     }
-    reject(ir, n, "field outside the leading record");
-    return -1;
+    reject(ir, n, "field outside the borrowed record");
+    return -1, -1;
 }
 
-fn table_member(c: Context, base: Node, work: Work&) -> i64 {
+fn table_member(c: Context, base: Node, work: Work&) -> i64, i64 {
     let ir = c.ir;
     if base.coerced < 0 && base.kind == N_UNARY && base.integer == 23 && base.left >= 0 {
         let owner = ir.nodes[base.left];
@@ -163,7 +181,7 @@ fn table_member(c: Context, base: Node, work: Work&) -> i64 {
         return member(c, base, work, true);
     }
     reject(ir, base, "expected a record table");
-    return -1;
+    return -1, -1;
 }
 
 fn column_key(ir: IR, row: Node, access: Node) -> i64 {
@@ -286,13 +304,13 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
     } else if n.kind == N_MEMBER && n.left >= 0 && ir.nodes[n.left].kind == N_INDEX {
         let row = ir.nodes[n.left];
         let key = column_key(ir, row, n);
-        let pos = table_member(c, ir.nodes[row.left], work);
-        out.append(str("S.apply(~S.column, S.member(v0, ", pos, "n), S.apply(~S.pair, "));
+        let slot, pos = table_member(c, ir.nodes[row.left], work);
+        out.append(str("S.apply(~S.column, S.member(v", slot, ", ", pos, "n), S.apply(~S.pair, "));
         expr(c, row.right, work, out);
         out.append(str(", S.word(", key, "n)))"));
     } else if n.kind == N_MEMBER && (c.cell < 0 || edits(ir, c.function)) {
-        let position = member(c, n, work);
-        out.append(str("S.member(v", if c.cell < 0 { 0 } else { c.cell }, ", ", position, "n)"));
+        let slot, position = member(c, n, work);
+        out.append(str("S.member(v", slot, ", ", position, "n)"));
     } else if n.kind == N_MEMBER {
         let field = cursor_field(c, n);
         out.append(str(if field == 0 { "S.first(v" } else { "S.second(v" }, c.cell, ")"));
@@ -485,8 +503,8 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             if ir.nodes[n.first].ty == BYTES {
                 out.append("S.length("); expr(c, n.first, work, out); out.push(')');
             } else {
-                let pos = table_member(c, ir.nodes[n.first], work);
-                out.append(str("S.length(S.member(v0, ", pos, "n))"));
+                let slot, pos = table_member(c, ir.nodes[n.first], work);
+                out.append(str("S.length(S.member(v", slot, ", ", pos, "n))"));
             }
         } else {
             if s.declaration < 0 || n.left < 0 || ir.nodes[n.left].kind != N_NAME ||
@@ -550,13 +568,8 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                         reject(ir, n, "expected reborrow of the exclusive reference");
                     }
                     out.append(str("v", c.cell));
-                } else if arg_id == n.first && projected(ir, ir.nodes[param_id].ty) {
-                    let a = ir.nodes[arg_id];
-                    if a.kind != N_NAME || a.coerced >= 0 || c.function.first < 0 ||
-                       a.symbol != ir.nodes[c.function.first].symbol {
-                        reject(ir, n, "expected a direct record reborrow");
-                    }
-                    out.append(str("v", if c.cell < 0 { 0 } else { c.cell }));
+                } else if projected(ir, ir.nodes[param_id].ty) {
+                    out.append(str("v", record_local(c, ir.nodes[arg_id])));
                 } else if arg_id == guarded {
                     emit_sum(c, ir.nodes[arg_id], work, out);
                 } else {
@@ -680,7 +693,8 @@ recursive fn edit(c: Context, id: i64, work: Work&, out: u8[>..]&) {
         expr(c, id, work, out, true);
     } else if n.kind == N_ASSIGN && n.left >= 0 && ir.nodes[n.left].kind == N_MEMBER {
         let target = ir.nodes[n.left];
-        let key = member(c, target, work);
+        let slot, key = member(c, target, work);
+        if slot != c.cell { reject(ir, target, "update to a different record"); }
         out.append("S.update(");
         if n.integer == 36 && n.right >= 0 && ir.nodes[n.right].ty == target.ty {
             expr(c, n.right, work, out);
@@ -708,8 +722,9 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     while id >= 0 {
         let p = ir.nodes[id];
         if p.kind != N_PARAM || p.symbol < 0 { reject(ir, p, "unsupported parameter"); }
-        if bindings.len > 0 && (cursor_type(ir, p.ty) || buffer_type(ir, p.ty) || projected(ir, p.ty)) {
-            reject(ir, p, "multiple or non-leading references");
+        if bindings.len > 0 && (cursor_type(ir, p.ty) || buffer_type(ir, p.ty) ||
+           (projected(ir, p.ty) && (cell >= 0 || !projected(ir, bindings[bindings.len - 1].ty)))) {
+            reject(ir, p, "expected leading read-only record references");
         }
         if bindings.len > 0 { out.append(", "); }
         out.append(str("+v", bindings.len, ": S.Value"));
@@ -940,10 +955,9 @@ fn lower(ir: IR, target: i64, selected: const u8[:], out: u8[>..]&) {
     var id = f.first;
     while id >= 0 {
         let ty = ir.nodes[id].ty;
-        if i > 0 { out.append(", "); }
         if id != f.first { args.append(", "); }
         if projected(ir, ty) {
-            if id != f.first { reject(ir, f, "only one leading reference is supported"); }
+            let start = i;
             // Parameter order follows the declaration, including when
             // different callees use different subsets of the fields.
             var field_id = ir.types[ir.types[ty].element].first;
@@ -965,10 +979,11 @@ fn lower(ir: IR, target: i64, selected: const u8[:], out: u8[>..]&) {
                 ordinal += 1;
             }
             args.append("S.blank()");
-            for k in i { args.push(')'); }
+            for k in i - start { args.push(')'); }
             id = ir.nodes[id].next;
             continue;
         }
+        if i > 0 { out.append(", "); }
         if buffer_type(ir, ty) {
             if i != 0 { reject(ir, f, "only one leading reference is supported"); }
             out.append("+p0: List<&2, Nat>");
