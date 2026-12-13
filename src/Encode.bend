@@ -10,6 +10,16 @@ def target(index: W.Immediate, tail: List<&2, Nat>) -> List<&2, Nat>:
     case W.Groups{low, 1n+h}:
       (128n+low) <> (1n+h) <> tail
 
+# A positive two-group constant needs a third, zero group if the
+# second group has its sign bit set. Source line numbers can exceed
+# 8191 even when all function indices fit in two unsigned groups.
+def positive(n: W.Immediate, tail: List<&2,Nat>) -> List<&2,Nat>:
+  match n:
+    case W.Groups{low,64n+high}:
+      (128n+low) <> (192n+high) <> 0n <> tail
+    case pair:
+      target(pair,tail)
+
 # Signed LEB for -2^bits and 2^bits - 1. Each full group consumes
 # seven zeros or seven ones respectively. The final group reserves
 # its top bit for the sign.
@@ -55,6 +65,8 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       35n <> 10n <> tail
     case W.ReadAliases{}:
       35n <> 11n <> tail
+    case W.RestoreAliases{}:
+      36n <> 11n <> tail
     case W.Load32{offset}:
       40n <> 2n <> offset <> tail
     case W.Store32{offset}:
@@ -96,7 +108,7 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
     case W.True32{}:
       65n <> 1n <> tail
     case W.Large32{n}:
-      65n <> target(n, tail)
+      65n <> positive(n, tail)
     case W.Small32{+n}:
       # Positive signed LEB128 needs a zero sign byte for 64..127.
       65n <> Bool.pick(List<&2, Nat>, Nat.is_lt(n, 64n), n <> tail,

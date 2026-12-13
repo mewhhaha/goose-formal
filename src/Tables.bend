@@ -184,25 +184,31 @@ def column_load(earlier, row, key, wide, columns_after, prefix, pad, bytes, s, l
     Equal.trans(W.Slot, W.field(fields,at), value(wide,S.cell(row,key)), R.read(width(wide),bytes),
       lookup(earlier,at,key,wide,columns_after,row,apart), encoded))
 
-# Count explicit unsigned bounds checks in the current body. A
-# separately compiled callee has its own schedule.
-def checks(code: W.Code) -> Nat:
+# Collect explicit unsigned checks separately in the main body and
+# the helpers it calls. Inlining can move or eliminate a check.
+def count_checks(code: W.Code, +calls: Bool) -> Nat:
   match code:
     case W.End{}:
       0n
     case W.Step{W.Ge64{}, rest}:
-      1n+checks(rest)
+      Nat.add(Bool.pick(Nat,calls,0n,1n),count_checks(rest,calls))
     case W.Step{_, rest}:
-      checks(rest)
-    case W.Call{_, _, _, rest}:
-      checks(rest)
+      count_checks(rest,calls)
+    case W.Call{_, _, body, rest}:
+      Nat.add(Bool.pick(Nat,calls,count_checks(body,False{}),0n),count_checks(rest,calls))
     case W.Block{body, rest}:
-      Nat.add(checks(body), checks(rest))
+      Nat.add(count_checks(body,calls),count_checks(rest,calls))
     case W.Loop{body, rest}:
-      Nat.add(checks(body), checks(rest))
+      Nat.add(count_checks(body,calls),count_checks(rest,calls))
     case W.If32{yes, no, rest}:
-      Nat.add(checks(yes), Nat.add(checks(no), checks(rest)))
+      Nat.add(count_checks(yes,calls),Nat.add(count_checks(no,calls),count_checks(rest,calls)))
     case W.If64{yes, no, rest}:
-      Nat.add(checks(yes), Nat.add(checks(no), checks(rest)))
+      Nat.add(count_checks(yes,calls),Nat.add(count_checks(no,calls),count_checks(rest,calls)))
     case W.IfVoid{yes, rest}:
-      Nat.add(checks(yes), checks(rest))
+      Nat.add(count_checks(yes,calls),count_checks(rest,calls))
+
+def checks(code: W.Code) -> Nat:
+  count_checks(code,False{})
+
+def helper_checks(code: W.Code) -> Nat:
+  count_checks(code,True{})

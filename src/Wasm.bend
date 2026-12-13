@@ -24,6 +24,7 @@ type Instr is Data:
   WriteFrame{}
   ReadLimit{}
   ReadAliases{}
+  RestoreAliases{}
   Load32{offset: Nat}
   Store32{offset: Nat}
   StoreByte{}
@@ -587,6 +588,10 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
     # The receipt requires global 11 to be zero for this profile.
     case ReadAliases{} s:
       Run{ls, Push{Flag{False{}}, s}, state}
+    # Inlined helpers save and restore this global. A nonzero
+    # value would invalidate the premise of all subsequent reads.
+    case RestoreAliases{} Push{Flag{False{}}, s}:
+      Run{ls, s, state}
     case Load32{offset} Push{address, s}:
       push(load32(offset, address, state), ls, s, state)
     case Store32{offset} s:

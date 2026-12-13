@@ -121,6 +121,13 @@ The [examples](../examples/tables/refs) specialize this theorem to
 the actual expressions and instruction sequences. Their caller must
 establish the documented upper bound on nonnegative IDs.
 
+The [type query proof](../src/TypeQuery.bend) also covers predicates
+that call a guarded lookup. For example, `cg_relative_type` checks that
+the result denotes a reference before reading `length_storage`. The
+lookup returns zero for a missing ID, so the second access is skipped.
+Each rule must prove the zero case and the correspondence of the real
+instruction stream, including when a helper call disappears.
+
 ## Scalar field updates
 
 A void function taking an exclusive record may update projected fields.
@@ -178,6 +185,13 @@ no active forwarding channels (global 11 is zero). The interpreter
 follows the two loop exits in the helper. Any taken back edge there
 faults. The proof therefore checks that the helper returns the address
 that the load needs.
+
+Inlined lookups can also save global 11 to a local and restore it on
+each return path. The table profile accepts a restore only when the
+value is still zero. This maintains the premise across successive
+helper calls. The encoder checks both global instructions and signed
+line number immediates through 16383, including the extra zero group
+needed to represent positive values above 8191.
 
 Direct calls support indices below 16384. Both seven-bit groups of
 each index appear in the linkage theorem. The [auditor](../trusted/kernel.py)

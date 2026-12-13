@@ -86,7 +86,8 @@ def instruction(r, op):
         return f"{INDEXED[op]}{{{index}n}}"
     if op in (0x23, 0x24):
         tag = {(0x23, 1): "ReadSP", (0x24, 1): "WriteSP", (0x23, 0): "ReadFrame",
-               (0x24, 0): "WriteFrame", (0x23, 10): "ReadLimit", (0x23, 11): "ReadAliases"}.get((op, r.byte()))
+               (0x24, 0): "WriteFrame", (0x23, 10): "ReadLimit", (0x23, 11): "ReadAliases",
+               (0x24, 11): "RestoreAliases"}.get((op, r.byte()))
         expect(tag, "unsupported global")
         return tag + "{}"
     if op in (0x3f, 0x40):
@@ -111,6 +112,9 @@ def instruction(r, op):
             return "Mask32{}" if n == 255 else f"Small32{{{n}n}}"
         if 2 <= second < 64:
             return f"Large32{{{groups((n & 127) + (second << 7))}}}"
+        if second >= 192 and r.data[r.i:r.i+1] == b"\0":
+            r.byte()
+            return f"Large32{{{groups((n & 127) + ((second & 127) << 7))}}}"
         expect(n == 255, "unsupported i32.const")
         expect(second == 255 and r.byte() == 3, "unsupported i32 mask")
         return "Mask16{}"
@@ -422,10 +426,15 @@ def decode(ir, captured, source, stats, module):
         spare = sum(bodies[i].code.count("W.StoreByte{}") for i in bodies_used)
         expect(spare <= 255, "writer exceeds supported reservation")
         meta["spare_bytes"] = spare
+    resolver = any(located[i][1].get("runtime") for i in bodies)
     for i, body in bodies.items():
+        if "W.RestoreAliases{}" in body.code:
+            expect(captured.tables and resolver, "unexpected forwarding list restore")
         if "W.ReadAliases{}" in body.code and not captured.writer:
-            expect(located[i][1].get("runtime"), "forwarding list read outside runtime helper")
-            meta["empty_channels"] = True
+            expect(located[i][1].get("runtime") or (captured.tables and resolver),
+                   "forwarding list read outside resolver profile")
+    if resolver and not captured.writer:
+        meta["empty_channels"] = True
     if any("W.ReadFrame{}" in b.code for b in bodies.values()):
         meta["scratch_bytes"] = 48
     if captured.reference:

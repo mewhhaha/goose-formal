@@ -283,6 +283,26 @@ def table_contract(work, folder):
     print("Off-by-one bounds and switching the precondition to an unobserved table were rejected")
 
 
+def changed_restore(work, folder):
+    case = work / "bad_restore"
+    shutil.copytree(folder, case)
+    code = case / "Target.bend"
+    original = code.read_text()
+    # Replace the first saved empty channel list with a nonzero
+    # value and update the corresponding Wasm instruction bytes.
+    restore = "W.Get{5n},\n    W.Step{W.RestoreAliases{}"
+    encoded = "32n, 5n, 36n, 11n"
+    if original.count(restore) != 2 or original.count(encoded) != 2:
+        raise AssertionError("unexpected inlined channel save/restore")
+    code.write_text(original.replace(restore, restore.replace("Get{5n}", "True32{}"), 1)
+                    .replace(encoded, "65n, 1n, 36n, 11n", 1))
+    check = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case,
+                           capture_output=True, text=True)
+    if not check.returncode or "Target.execution" not in check.stdout + check.stderr:
+        raise AssertionError(f"wrong channel restore was accepted: {check}")
+    print("A nonempty channel restore after an inlined lookup was rejected")
+
+
 def compiler_examples(work):
     folders = batch(SELFHOST / "main.goose", ROOT / "examples/compiler.json")
     for name, folder in folders.items():
@@ -291,6 +311,7 @@ def compiler_examples(work):
     changed_field(work, folders["parse_kind"])
     changed_table(work, folders["cg_type_kind"])
     table_contract(work, folders["life_is_ref"])
+    changed_restore(work, folders["cg_relative_type"])
     changed_root_frame(work, folders["life_dest_reached"])
     print(f"{len(folders)} compiler functions passed runtime checks against independent oracles")
 

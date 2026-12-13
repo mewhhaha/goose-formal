@@ -105,23 +105,33 @@ const classifiers = {
   life_cautious: i => i !== 2n && i !== 6n,
   parse_assignment: i => [18n, 36n, 45n, 46n].includes(i) || (26n <= i && i <= 33n),
 };
+const requiredRows = ["life_is_ref", "life_plain_ref", "validation_varint", "cc_packed_pool_ref"];
+const guardedRows = ["cg_relative_type", "cc_relative_cell", "cg_aggregate", "cc_aggregate", "cg_scalar_type"];
 if (name === "select") {
   assert(exported);
   for (const c of [0, 1]) for (const a of [0, 1]) for (const b of [0, 1]) {
     assert.equal(call(c, a, b), c ? a : b);
   }
-} else if (["life_is_ref", "life_plain_ref", "validation_varint", "cc_packed_pool_ref"].includes(name)) {
+} else if (requiredRows.includes(name) || guardedRows.includes(name)) {
   const memory = instance.exports.memory.buffer;
   const bytes = Buffer.from(memory);
   const fields = [-1n, 0n, 1n, ids[0], ids.at(-1)];
   const rows = [];
-  for (const kind of [0n, 3n, 6n, 7n, 8n, -1n, (1n << 48n) + 7n]) {
+  // Put an array at both sides of the Wasm generator's primitive cutoff.
+  const kinds = [5n, 0n, 1n, 2n, 3n, 4n, 6n, 7n, 8n, 9n, 10n, 11n, 12n, 13n, -1n, (1n << 48n) + 7n];
+  for (const kind of kinds) {
     for (const storage of fields) for (const length of fields) for (const pool of fields) {
-      rows.push({kind, storage, length, pool});
+      rows.push({kind, storage, length, pool, index: ~length});
     }
   }
-  const matches = ({kind, storage, length, pool}) => {
+  const matches = ({kind, storage, length, pool, index}, id) => {
     switch (name) {
+      case "cg_relative_type":
+      case "cc_relative_cell": return kind === 7n && length >= 0n;
+      case "cg_aggregate": return id >= 13 && [5n, 8n, 9n].includes(kind);
+      case "cc_aggregate": return [5n, 8n, 9n, 13n].includes(kind);
+      case "cg_scalar_type":
+        return [1n, 2n, 4n].includes(kind) || (kind === 3n && storage === 0n && index < 0n);
       case "life_is_ref": return kind === 6n || kind === 7n;
       case "life_plain_ref": return kind === 6n || (kind === 7n && length < 0n);
       case "validation_varint": return kind === 3n && storage === 1n;
@@ -130,7 +140,7 @@ if (name === "select") {
   };
   const record = 131, header = 1235;
   assert.equal(instance.exports.a.value, 0);
-  for (const n of [0, 1, rows.length]) {
+  for (const n of [0, 1, 13, 14, rows.length]) {
     const first = memory.byteLength - n * 180;
     bytes.writeUInt32LE(header, record + 20);
     bytes.writeUInt32LE(first, header);
@@ -143,17 +153,23 @@ if (name === "select") {
       bytes.writeBigInt64LE(rows[i].storage, row + 80);
       bytes.writeBigInt64LE(rows[i].length, row + 88);
       bytes.writeBigInt64LE(rows[i].pool, row + 104);
+      bytes.writeBigInt64LE(rows[i].index, row + 112);
     }
     const before = Buffer.from(bytes);
     for (const id of [-1n, ids[0]]) assert.equal(call(record, id), 0);
-    for (let i = 0; i < n; i++) assert.equal(call(record, BigInt(i)), Number(matches(rows[i])));
+    for (let i = 0; i < n; i++) assert.equal(call(record, BigInt(i)), Number(matches(rows[i], i)));
+    if (guardedRows.includes(name)) {
+      for (const id of [BigInt(n), 1n << 32n, ids.at(-1)]) assert.equal(call(record, id), 0);
+    }
     assert.equal(instance.exports.a.value, 0);
     assert.equal(instance.exports.memory.buffer, memory);
     assert.deepEqual(bytes, before);
   }
   // The actual body must fail at the first positive index excluded
   // by the contract. Its error path can abort via the host.
-  assert.throws(() => call(record, BigInt(rows.length)), /unreachable|unexpected import call/);
+  if (requiredRows.includes(name)) {
+    assert.throws(() => call(record, BigInt(rows.length)), /unreachable|unexpected import call/);
+  }
 } else if (["cg_type_kind", "cc_kind", "opt_may_contain_array"].includes(name)) {
   const memory = instance.exports.memory.buffer;
   const bytes = Buffer.from(memory);
