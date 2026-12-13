@@ -142,7 +142,7 @@ PLAIN = {
     0x6a: "Add32", 0xa7: "Wrap64", 0xc0: "Extend8",
     0x46: "Eq32", 0x47: "Ne32", 0x49: "Lt32", 0x4b: "Gt32", 0x4d: "Le32", 0x4f: "Ge32",
     0x45: "Eqz32", 0x51: "Eq64", 0x52: "Ne64", 0x54: "Lt64", 0x56: "Gt64",
-    0x58: "Le64", 0x5a: "Ge64", 0x71: "And32", 0x7d: "Sub64", 0x88: "Shr64",
+    0x58: "Le64", 0x59: "GeS64", 0x5a: "Ge64", 0x71: "And32", 0x7d: "Sub64", 0x88: "Shr64",
 }
 INDEXED = {0x20: "Get", 0x21: "Set", 0x22: "Tee", 0x0c: "Br", 0x0d: "BrIf"}
 
@@ -183,9 +183,10 @@ def instruction(r, op):
 def sequence(r, call, stop=0x0b, allow_jump=True):
     ops = []
     while (op := r.byte()) != stop:
-        if op == 2:
+        if op in (2, 3):
             expect(r.byte() == 0x40, "expected empty block type")
-            ops.append("W.Block{" + sequence(r, call, allow_jump=allow_jump))
+            label = "Block" if op == 2 else "Loop"
+            ops.append("W." + label + "{" + sequence(r, call, allow_jump=allow_jump))
         elif op == 4:
             kind = r.byte()
             if kind == 0x40:

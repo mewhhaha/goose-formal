@@ -45,11 +45,13 @@ type Instr is Data:
   Gt64{}
   Le64{}
   Ge64{}
+  GeS64{}
 
 type Code is Data:
   End{}
   Step{instr: Instr, next: Code}
   Block{body: Code, next: Code}
+  Loop{body: Code, next: Code}
   If32{yes: Code, no: Code, next: Code}
   IfVoid{yes: Code, next: Code}
   Call{index: Nat, arity: Nat, body: Code, next: Code}
@@ -62,6 +64,8 @@ type Slot is Data:
   Small{byte: Nat}
   Signed8{bits: Nat}
   Long{word: Nat}
+  Length{word: Nat}
+  Index{word: Nat, limit: Nat}
   Packed{address: Nat, length: Nat, data: List<&2, Nat>}
   Region{base: Nat, offset: Nat, length: Nat, data: List<&2, Nat>}
   Low{base: Nat, offset: Nat, data: List<&2, Nat>}
@@ -220,6 +224,13 @@ def store64(stack: Stack, ls: Locals, state: State) -> Flow:
     case _ _:
       Trap{}
 
+def increment(amount: Nat, +i: Nat, +limit: Nat, ls: Locals, s: Stack, state: State) -> Flow:
+  match amount:
+    case 1n:
+      Fork{Nat.is_lt(i, limit), Run{ls, Push{Index{1n+i, limit}, s}, state}, Trap{}}
+    case _:
+      Trap{}
+
 def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
   match i stack:
     case Get{n} s:
@@ -256,12 +267,22 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{Small{x}, s}, state}
     case Or32{} Push{Flag{b}, Push{Flag{a}, s}}:
       Run{ls, Push{Flag{Bool.or(a, b)}, s}, state}
+    case Eq32{} Push{Flag{False{}}, Push{Small{x}, s}}:
+      Run{ls, Push{Flag{Nat.is_eq(x, 0n)}, s}, state}
     case Eqz32{} Push{Flag{b}, s}:
       Run{ls, Push{Flag{Bool.not(b)}, s}, state}
     case Shr64{} Push{Count{}, Push{Packed{addr, len, data}, s}}:
       Run{ls, Push{Long{len}, s}, state}
     case Shr64{} Push{Count{}, Push{Region{base, offset, len, data}, s}}:
-      Run{ls, Push{Long{len}, s}, state}
+      Run{ls, Push{Length{len}, s}, state}
+    # Length is a packed u32. Index starts at zero and cannot advance
+    # past the chosen length. Signed and unsigned i64 comparisons agree.
+    case GeS64{} Push{Length{n}, Push{Index{i, limit}, s}}:
+      Run{ls, Push{Flag{Nat.is_ge(i, n)}, s}, state}
+    case Ge64{} Push{Length{n}, Push{Index{i, limit}, s}}:
+      Run{ls, Push{Flag{Nat.is_ge(i, n)}, s}, state}
+    case Gt64{} Push{Length{n}, Push{Long{i}, s}}:
+      Run{ls, Push{Flag{greater(i, n)}, s}, state}
     case Const64{n} s:
       Run{ls, Push{Long{n}, s}, state}
     case Wrap64{} Push{Packed{ptr, size, data}, s}:
@@ -270,6 +291,8 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{Address{base, offset, data}, s}, state}
     case Wrap64{} Push{Long{n}, s}:
       Run{ls, Push{Offset{n}, s}, state}
+    case Wrap64{} Push{Index{i, limit}, s}:
+      Run{ls, Push{Offset{i}, s}, state}
     case Extend32{} Push{Pointer{ptr, data}, s}:
       Run{ls, Push{Low{ptr, 0n, data}, s}, state}
     case Extend32{} Push{Address{ptr, at, data}, s}:
@@ -289,6 +312,8 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       store64(s, ls, state)
     case Add64{} Push{Long{by}, Push{Long{pos}, s}}:
       add64(pos, by, get(ls, 0n), ls, s, state)
+    case Add64{} Push{Long{by}, Push{Index{i, limit}, s}}:
+      increment(by, i, limit, ls, s, state)
     case Add32{} Push{Offset{i}, Push{Pointer{ptr, data}, s}}:
       Run{ls, Push{Address{ptr, i, data}, s}, state}
     case Add32{} Push{Offset{i}, Push{Address{ptr, at, data}, s}}:
@@ -341,6 +366,156 @@ def resume(result: Flow, +caller: Locals) -> Flow:
     case _:
       Trap{}
 
+# A loop can only change its first tested local. Replace each other
+# local.get with its fixed value and give the changing local index 0
+# inside the private iteration frame. Writes to other locals, the global
+# or memory, as well as calls and nested loops, are unsupported.
+type Line is Data:
+  Finish{}
+  Immediate{value: Slot, tail: Line}
+  Do{op: Instr, tail: Line}
+  Check{tail: Line}
+  Invalid{}
+
+def resolve_op(i: Instr, +tail: Line, index: Nat, ls: Locals) -> Line:
+  match i:
+    case Get{+j}:
+      Bool.pick(Line, Nat.is_eq(index, j), Do{Get{0n}, tail}, Immediate{get(ls, j), tail})
+    case Set{j}:
+      Bool.pick(Line, Nat.is_eq(index, j), Do{Set{0n}, tail}, Invalid{})
+    case Tee{j}:
+      Invalid{}
+    case WriteSP{}:
+      Invalid{}
+    case ReadSP{}:
+      Invalid{}
+    case Store64{}:
+      Invalid{}
+    case Load64{}:
+      Invalid{}
+    case Sub64{}:
+      Invalid{}
+    case op:
+      Do{op, tail}
+
+def resolve(code: Code, +index: Nat, +ls: Locals) -> Line:
+  match code:
+    case End{}:
+      Finish{}
+    case Step{i, rest}:
+      resolve_op(i, resolve(rest, index, ls), index, ls)
+    case IfVoid{Step{Small32{line}, Step{Abort{target}, End{}}}, rest}:
+      Check{resolve(rest, index, ls)}
+    case _:
+      Invalid{}
+
+# Each iteration runs the same instruction semantics as surrounding
+# code. An explicit abort block in the unoptimized body is a trap on
+# its taken branch. The supported loop has no modular subtraction.
+def execute_line(+ops: Line, f: Flow) -> Flow:
+  match ops f:
+    case Finish{} flow:
+      flow
+    case c Fork{b, l, r}:
+      Fork{b, execute_line(c, l), execute_line(c, r)}
+    case _ Jump{d, ls, state}:
+      Jump{d, ls, state}
+    case Do{i, tail} Run{ls, s, state}:
+      execute_line(tail, step(i, s, ls, state, 0n))
+    case Immediate{v, tail} Run{ls, s, state}:
+      execute_line(tail, push(v, ls, s, state))
+    case Check{tail} Run{ls, Push{Flag{b}, EmptyStack{}}, state}:
+      Fork{b, Trap{}, execute_line(tail, Run{ls, EmptyStack{}, state})}
+    case _ _:
+      Trap{}
+
+type Turn is Data:
+  More{index: Nat}
+  Stop{index: Nat}
+  Bad{}
+
+def branch(depth: Nat, counter: Slot) -> Turn:
+  match depth counter:
+    case 0n Index{i, limit}:
+      More{i}
+    case 1n Index{i, limit}:
+      Stop{i}
+    case _ _:
+      Bad{}
+
+def outcome(f: Flow) -> Turn:
+  match f:
+    case Jump{d, ls, Plain{Saved{}}}:
+      branch(d, get(ls, 0n))
+    case Fork{b, y, n}:
+      Bool.pick(Turn, b, outcome(y), outcome(n))
+    case _:
+      Bad{}
+
+def turn(ops: Line, limit: Nat, i: Nat) -> Turn:
+  ls : Locals = SetAt{0n, Index{i, limit}, BaseLocals{}}
+  outcome(execute_line(ops, Run{ls, EmptyStack{}, Plain{Saved{}}}))
+
+def forward(t: Turn) -> Nat:
+  match t:
+    case More{i}:
+      i
+    case _:
+      0n
+
+def resume_turn(t: Turn, next: S.Value) -> S.Value:
+  match t:
+    case More{i}:
+      next
+    case Stop{i}:
+      S.word(i)
+    case Bad{}:
+      S.Fault{}
+
+# A final iteration must branch out of the loop. Never infer an exit
+# solely from the counter reaching a bound or from running out of fuel.
+def roll(fuel: Nat, +ops: Line, +limit: Nat, i: Nat) -> S.Value:
+  match fuel:
+    case 0n:
+      resume_turn(turn(ops, limit, i), S.Fault{})
+    case 1n+n:
+      +t = turn(ops, limit, i)
+      resume_turn(t, roll(n, ops, limit, forward(t)))
+
+def completed(result: S.Value) -> Bool:
+  match result:
+    case S.Good{S.Word{i}}:
+      True{}
+    case _:
+      False{}
+
+def tally(result: S.Value) -> Nat:
+  match result:
+    case S.Good{S.Word{i}}:
+      i
+    case _:
+      0n
+
+def exit_loop(+result: S.Value, counter: Nat, ls: Locals, state: State) -> Flow:
+  Fork{completed(result), Jump{0n, SetAt{counter, Long{tally(result)}, ls}, state}, Trap{}}
+
+def start_loop(counter: Slot, bound: Slot, ops: Line) -> S.Value:
+  match counter bound:
+    case Long{0n} Length{+n}:
+      roll(n, ops, n, 0n)
+    case Long{0n} Region{base, offset, +n, data}:
+      roll(n, ops, n, 0n)
+    case _ _:
+      S.Fault{}
+
+def repeat(+body: Code, +ls: Locals, state: State) -> Flow:
+  match body:
+    case Step{Get{+c}, Step{Get{+bound}, tail}}:
+      code : Code = Step{Get{c}, Step{Get{bound}, tail}}
+      exit_loop(start_loop(get(ls, c), get(ls, bound), resolve(code, c, ls)), c, ls, state)
+    case _:
+      Trap{}
+
 def exec(+code: Code, f: Flow, +m: Nat) -> Flow:
   match code f:
     case End{} x:
@@ -353,6 +528,8 @@ def exec(+code: Code, f: Flow, +m: Nat) -> Flow:
       exec(tail, step(i, s, ls, state, m), m)
     case Block{body, tail} Run{ls, EmptyStack{}, state}:
       exec(tail, leave(exec(body, Run{ls, EmptyStack{}, state}, m)), m)
+    case Loop{body, tail} Run{ls, EmptyStack{}, state}:
+      exec(tail, repeat(body, ls, state), m)
     case Call{index, arity, body, tail} Run{+ls, stack, state}:
       called = exec(body, enter(arity, stack, BaseLocals{}, state), m)
       exec(tail, resume(called, ls), m)

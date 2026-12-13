@@ -129,6 +129,11 @@ load and increment. The model executes the guard again when the budget
 of `field.len` increments runs out. A still-true guard faults, so a
 successful proof covers all iterations for every input length.
 
+With `--wasm` the [instruction proof](src/Loop.bend) runs the quoted
+loop for that same input width. It covers both the repeated bounds
+check at `-O0` and the cached pointer and length at `-O2`. See the
+[Wasm loop model](docs/wasm.md#loops) for the restrictions.
+
 ## Verify parts of the compiler
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the

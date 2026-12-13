@@ -95,6 +95,8 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       88n <> tail
     case W.Ge64{}:
       90n <> tail
+    case W.GeS64{}:
+      89n <> tail
 
 def emit(code: W.Code, after: List<&2, Nat>) -> List<&2, Nat>:
   match code:
@@ -104,6 +106,8 @@ def emit(code: W.Code, after: List<&2, Nat>) -> List<&2, Nat>:
       instr(i, emit(next, after))
     case W.Block{body, next}:
       2n <> 64n <> emit(body, 11n <> emit(next, after))
+    case W.Loop{body, next}:
+      3n <> 64n <> emit(body, 11n <> emit(next, after))
     case W.Call{i, arity, body, next}:
       16n <> target(i, emit(next, after))
     case W.IfVoid{yes, next}:
@@ -126,6 +130,8 @@ def links(code: W.Code, after: List<&2, Binding>) -> List<&2, Binding>:
     case W.Step{instr, next}:
       links(next, after)
     case W.Block{body, next}:
+      links(body, links(next, after))
+    case W.Loop{body, next}:
       links(body, links(next, after))
     case W.If32{yes, no, next}:
       links(yes, links(no, links(next, after)))

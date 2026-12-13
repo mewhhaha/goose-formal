@@ -47,8 +47,8 @@ incoming stack pointer. A result requires the expected stack shape and
 global 1 restored to its incoming value. A fork
 retains two alternatives through the rest of the block. The test selects
 one at observation, so only faults on that path count. The interpreter
-has no loops or calls into the host. The only write supported is to
-an exclusive record's position field.
+supports a single-counter loop and excludes calls into the host.
+The only memory write supported is to an exclusive record's position field.
 
 ## Byte loads and calls
 
@@ -125,6 +125,37 @@ pointer and length and the meaning of the shift remain ABI assumptions.
 The runtime test invokes each compiled overload with empty, exact-fit,
 negative and oversized requests, including both i64 extremes. It compares
 the whole packed word, flag and linear memory on every call.
+
+## Loops
+
+The [pure](../examples/read_name/BACKEND.bend) and
+[stateful](../examples/reader_name/BACKEND.bend) name readers use an
+actual Wasm `loop` inside a `block`. A `br 0` repeats the loop. A
+`br_if 1` exits the enclosing block. The encoder includes both branch
+depths in the byte theorem.
+
+The [interpreter](../src/Wasm.bend) reads the first two locals in the
+loop header as a zero-initialized counter and a packed view or its
+length. It resolves other locals to their fixed values. Only the
+counter can change. Instructions in the loop use the same `step` as
+the rest of the function. An explicit error block traps on its taken
+path. Calls, nested loops, global access, stores and other local writes
+inside the loop fall outside this profile.
+
+The counter and length are both bounded by a u32 slice length, so
+the `i64.ge_s` test agrees with a comparison of naturals. The interpreter
+allows at most that many back edges and one final exit test. Another
+back edge faults. The [loop proof](../src/Loop.bend) checks both exits
+against the instructions, then proves by induction that the returned
+counter is the length of the longest nonzero prefix. Its `stuck` law
+shows that an unconditional back edge never returns at any budget.
+
+At `-O0` the loop extracts the length twice per iteration and can abort
+on the second test. At `-O2` the address and length are already in locals.
+The proof uses the emitted code to choose a candidate layout. Kernel
+conversion requires the candidate to agree with the loop actually
+executed. The final packed length comes from that counter. The cursor
+store uses the full field width.
 
 ## Assumptions and limits
 

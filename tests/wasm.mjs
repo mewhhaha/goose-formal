@@ -65,7 +65,7 @@ if (name === "select") {
   for (const i of [-1n, -(1n << 63n), 256n, (1n << 63n) - 1n]) {
     assert.deepEqual(call(slice, i), [0, 0]);
   }
-} else if (name === "read_bytes") {
+} else if (name === "read_bytes" || name === "read_name") {
   const { bytes, offsets } = JSON.parse(readFileSync(0, "utf8"));
   const cases = offsets.map(BigInt);
   const memory = instance.exports.memory.buffer;
@@ -83,7 +83,12 @@ if (name === "select") {
       }
       for (const at of cases) for (const size of cases) {
         const ok = at >= 0n && size >= 0n && at + size <= len;
-        const want = ok ? (size << 32n) | (BigInt(data) + at) : BigInt(data);
+        let returned = ok ? size : 0n;
+        if (ok && name === "read_name") {
+          const zero = bytes.indexOf(0, Number(at));
+          if (zero !== -1 && BigInt(zero) < at + size) returned = BigInt(zero) - at;
+        }
+        const want = ok ? (returned << 32n) | (BigInt(data) + at) : BigInt(data);
         if (wasm.record) {
           actual.writeBigInt64LE(at, record + 8);
           expected.writeBigInt64LE(ok ? at + size : at, record + 8);
@@ -93,6 +98,26 @@ if (name === "select") {
         assert.equal(instance.exports.memory.buffer, memory);
         assert(actual.equals(expected), `memory mismatch at ${at} size ${size} in ${len}`);
       }
+    }
+  }
+  if (name === "read_name") {
+    // Exercise a long-running loop with the field ending at the last
+    // accessible byte. Its cursor consumes even the padding after NUL.
+    const length = 4097, base = actual.length - length, record = 513;
+    const slice = (BigInt(length) << 32n) | BigInt(base);
+    for (const beforeZero of [length, length - 1, 257, 0]) {
+      for (const mem of [actual, expected]) {
+        mem.fill(255, base);
+        if (beforeZero < length) mem[base + beforeZero] = 0;
+        if (wasm.record) mem.writeBigUInt64LE(slice, record);
+      }
+      if (wasm.record) {
+        actual.writeBigInt64LE(0n, record + 8);
+        expected.writeBigInt64LE(BigInt(length), record + 8);
+      }
+      const answer = wasm.record ? call(record, BigInt(length)) : call(slice, 0n, BigInt(length));
+      assert.deepEqual(answer, [(BigInt(beforeZero) << 32n) | BigInt(base), 1]);
+      assert(actual.equals(expected));
     }
   }
 } else if (name === "read_u8" && wasm.record) {

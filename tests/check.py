@@ -118,8 +118,9 @@ def compare(work, folder, reader, cursor, fields):
                    for (_, offset), answer in zip(reads, answers)]
     views = {name: [view_answer(name, sample, *case) for case in cases] for name in fields}
     request = json.dumps({"bytes": sample, "offsets": list(map(str, values))}).encode()
-    for form in fields["read_bytes"]:
-        run("node", ROOT / "tests/wasm.mjs", form, input=request)
+    for pair in fields.values():
+        for form in pair:
+            run("node", ROOT / "tests/wasm.mjs", form, input=request)
     run("node", ROOT / "tests/wasm.mjs", cursor, input=request)
     observed = run("node", ROOT / "tests/wasm.mjs", reader, input=request)
     if observed != b"".join(answers):
@@ -494,6 +495,26 @@ def signed_reader():
     print("All 256 signed byte patterns passed before and after inlining")
 
 
+def changed_loop(work, folder):
+    case = work / "stuck_loop"
+    shutil.copytree(folder, case)
+    path = case / "Target.bend"
+    text = path.read_text()
+    # br_if 0 jumps to the loop header with the same counter on a NUL
+    # byte. br_if 1 exits. The modified loop is still valid Wasm.
+    code = "W.Eq32{},\n    W.Step{W.BrIf{1n}"
+    encoded = "65n, 0n, 70n, 13n, 1n"
+    if text.count(code) != 1 or text.count(encoded) != 1:
+        raise AssertionError("name loop exit changed")
+    path.write_text(text.replace(code, code.replace("1n", "0n"))
+                    .replace(encoded, encoded.replace("1n", "0n")))
+    result = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case,
+                            capture_output=True, text=True)
+    if not result.returncode or "Target.execution" not in result.stdout + result.stderr:
+        raise AssertionError(f"unexpected loop proof result: {result}")
+    print("A re-encoded back edge in place of a loop exit failed execution equivalence")
+
+
 def changed_pointer(work, folder):
     case = work / "wrong_origin"
     shutil.copytree(folder, case)
@@ -550,13 +571,16 @@ with tempfile.TemporaryDirectory() as directory:
                     "--wasm", "-O2")
     consume = verify(LIBRARY, "read_bytes", ROOT / "examples/reader_bytes", "--params", "Reader&,i64",
                      "--wasm", "-O2")
-    field = verify(LIBRARY, "read_name", ROOT / "examples/read_name", "--params", "const u8[:],i64,i64")
-    name_cursor = verify(LIBRARY, "read_name", ROOT / "examples/reader_name", "--params", "Reader&,i64")
+    field = verify(LIBRARY, "read_name", ROOT / "examples/read_name", "--params", "const u8[:],i64,i64",
+                   "--wasm", "-O2")
+    name_cursor = verify(LIBRARY, "read_name", ROOT / "examples/reader_name", "--params", "Reader&,i64",
+                         "--wasm", "-O2")
     compare(work, folder, reader, cursor, {"read_bytes": (borrow, consume), "read_name": (field, name_cursor)})
     changed_wasm(work, folder)
     changed_call(work, reader)
     changed_store(work, cursor)
     changed_pointer(work, borrow)
+    changed_loop(work, field)
     signed_reader()
     classifiers = [(LIBRARY.with_name("std.goose"), "is_space", "space")]
     if SELFHOST.is_dir():
