@@ -1,0 +1,78 @@
+import Base
+import ./Goose.bend as G
+import ./Semantics.bend as S
+
+# Each check uses the callee's parameter symbols. Insert it once,
+# after all the argument lets and before the callee's first statement.
+type Rules is Data:
+  NoChecks{}
+  CheckCall{function: Nat, condition: G.Expr, rest: Rules}
+
+def insert(frame: G.Expr, pre: G.Expr) -> G.Expr:
+  match frame:
+    case G.Let{slot, arg, rest}:
+      G.Let{slot, arg, insert(rest, pre)}
+    case G.Block{body}:
+      G.If{pre, G.Block{body}, G.Abort{}}
+    case _:
+      G.Abort{}
+
+def guard(rules: Rules, +id: Nat, +frame: G.Expr) -> G.Expr:
+  match rules:
+    case NoChecks{}:
+      frame
+    case CheckCall{target, pre, rest}:
+      Bool.pick(G.Expr, Nat.is_eq(id, target), insert(frame, pre), guard(rest, id, frame))
+
+# Preserve evaluation order, including short-circuiting. Traverse
+# argument expressions and callee bodies as well as the root function.
+def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
+  match e:
+    case G.Abort{}:
+      G.Abort{}
+    case G.Name{i}:
+      G.Name{i}
+    case G.Boolean{b}:
+      G.Boolean{b}
+    case G.Integer{i}:
+      G.Integer{i}
+    case G.Constant{slot, n}:
+      G.Constant{slot, n}
+    case G.Length{x}:
+      G.Length{enforce(x, rules)}
+    case G.Index{x, y}:
+      G.Index{enforce(x, rules), enforce(y, rules)}
+    case G.Endpoint{x, y}:
+      G.Endpoint{enforce(x, rules), enforce(y, rules)}
+    case G.Slice{x, y}:
+      G.Slice{enforce(x, rules), enforce(y, rules)}
+    case G.While{x, y, op, b}:
+      G.While{enforce(x, rules), enforce(y, rules), op, b}
+    case G.Advance{x, y}:
+      G.Advance{enforce(x, rules), enforce(y, rules)}
+    case G.Pair{x, y}:
+      G.Pair{enforce(x, rules), enforce(y, rules)}
+    case G.First{x}:
+      G.First{enforce(x, rules)}
+    case G.Second{x}:
+      G.Second{enforce(x, rules)}
+    case G.WrapI8{x}:
+      G.WrapI8{enforce(x, rules)}
+    case G.CastU64{x}:
+      G.CastU64{enforce(x, rules)}
+    case G.WrapU64{x}:
+      G.WrapU64{enforce(x, rules)}
+    case G.Not{x}:
+      G.Not{enforce(x, rules)}
+    case G.Call{+id, frame}:
+      G.Call{id, guard(rules, id, enforce(frame, rules))}
+    case G.Binary{op, x, y}:
+      G.Binary{op, enforce(x, rules), enforce(y, rules)}
+    case G.If{c, y, n}:
+      G.If{enforce(c, rules), enforce(y, rules), enforce(n, rules)}
+    case G.Let{i, x, body}:
+      G.Let{i, enforce(x, rules), enforce(body, rules)}
+    case G.Block{x}:
+      G.Block{enforce(x, rules)}
+    case G.Return{x}:
+      G.Return{enforce(x, rules)}

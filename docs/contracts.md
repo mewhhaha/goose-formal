@@ -1,0 +1,104 @@
+# Preconditions and calls
+
+A precondition describes the inputs a caller must supply. With no
+preconditions Gooxedo requires a successful result on every input.
+Opt in with `--contracts FILE` or the `contracts` field of a batch request.
+
+## A cursor that moves after a successful read
+
+```sh
+lib=../goose-to-wasm/build/bin/stdlib/binary.goose
+spec=examples/advance/conditions.json
+./gooxedo verify "$lib" advance examples/advance --contracts "$spec" --wasm
+./gooxedo verify "$lib" read_u8 examples/reader --params 'Reader&' --contracts "$spec" --wasm
+```
+
+The [file](../examples/advance/conditions.json) names the declaration
+and gives its condition as an expression over the function's parameters.
+
+```json
+[
+  {
+    "function": "advance",
+    "params": "Reader&,bool,i64",
+    "requires": ["||", ["!", "ok"],
+      ["<=", ["+", "size", ["position", "r"]], ["len", ["data", "r"]]]]
+  }
+]
+```
+
+For `advance`, the result is **conditional**. If `ok` is false the
+position stays unchanged, even for an invalid starting position or
+size. If `ok` is true the mathematical sum of size and position must
+fit in the input slice. That excludes negative i64 bit patterns on
+valid slices. In this case the position increases by exactly `size`.
+The [proof](../examples/advance/PROOF.bend) supplies a concrete witness
+that a one-byte advance is possible.
+
+For `read_u8`, the result is **unconditional**. The precondition applies
+to a captured helper. The caller must meet it every time that helper
+executes. The [caller proof](../examples/reader/CALLS.bend) uses the
+first read's success bit to justify the update. It works even when the
+Wasm optimizer inlines the helper.
+
+## Writing a condition
+
+Use a nonempty JSON list. Each rule must identify one declaration
+within the selected function and its captured callees. Specify the
+optional comma-separated `params` to distinguish overloads. A missing
+or ambiguous match, duplicate rule or ill-typed expression stops the check.
+Use source parameter names as strings. Each expression is a literal,
+a parameter or a JSON array with the operation first.
+
+| Form | Meaning |
+| --- | --- |
+| `true`, `false`, `0` through `255` | Boolean or small natural literal |
+| `["!", a]`, `["&&", a, b]`, `["||", a, b]` | Boolean operations with short-circuit evaluation |
+| `["+", a, b]` | Addition of natural magnitudes without truncation |
+| `["<=", a, b]` and `<`, `>`, `>=`, `==`, `!=` | Comparisons of natural magnitudes |
+| `["len", bytes]` | Length of a byte slice |
+| `["data", r]`, `["position", r]` | Slice and position of a cursor reference |
+
+Integers in conditions are the unsigned bit patterns of `u8`, `u64`
+or `i64` arguments. For example, `-1` in an i64 argument has magnitude
+2^64 − 1. Check the resulting domain carefully. Proving it nonempty
+does not establish that it includes all the inputs you intended.
+
+## Proof obligations
+
+- An entry condition becomes an explicit premise of `Safety.total` and
+  `certified`. Supply `Safety.satisfiable` in `PROOF.bend` with witnesses for
+  every input and a proof that the condition holds. The witness is in
+  the modeled domain. The calling convention and memory assumptions
+  remain separate.
+- A callee condition creates `Safety.calls`. The [instrumentation](../src/Contracts.bend)
+  inserts a guard after argument binding and before the callee body.
+  A failed guard produces a fault. The theorem requires the checked copy
+  of the program to return the same result as the original under exact
+  evaluation. Totality rules out two matching faults. The proof covers
+  nested calls and follows the original short-circuit control flow.
+  Supply this proof in `CALLS.bend` or `PROOF.bend` if reduction alone
+  cannot establish it.
+- The unmodified IR tree still determines translation, preservation
+  and Wasm execution. Contracts add no runtime instructions. Calls from
+  outside the selected program require their own checks. Gooxedo does
+  not discover contracts from other invocations.
+
+The [small Boolean example](../examples/guard) shows why call checks
+matter. Both `flag && identity(flag)` and `identity(flag)` return the
+input. Only the first respects a requirement that `identity` receive
+`true`. Run the example with
+
+```sh
+d=examples/guard
+./gooxedo verify "$d/guard.goose" guarded "$d" --contracts "$d/contracts.json" --wasm
+```
+
+## Receipt review
+
+A format 5 receipt includes the matched entry and callee conditions.
+The verifier copies the exact JSON, the translated expressions and
+any additional proof module into the proof directory. Both replay modes
+check the expressions in the exported BendTT definitions and the full
+signatures of the added obligations. Full replay also reads the original
+contract file and reproduces the compilation.

@@ -1,0 +1,158 @@
+"""Translate explicit parameter conditions into closed Goose AST terms.
+
+Use the same small expression language in the proof and in the receipt.
+The kernel audit checks the exact definitions against these terms.
+"""
+
+from dataclasses import dataclass
+import json
+
+
+BINARY = {"&&": "And", "||": "Or", "==": "Eq", "!=": "Ne",
+          "<": "Lt", "<=": "Le", ">": "Gt", ">=": "Ge"}
+MODULES = {"G": "Goose", "S": "Semantics", "K": "Contracts"}
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(f"contract: {message}")
+
+
+def condition(expr, args):
+    if type(expr) is bool:
+        return "bit", ("G.Boolean", ("True" if expr else "False",))
+    if type(expr) is int:
+        require(0 <= expr <= 255, "integer literals must be in 0..255")
+        return "word", ("G.Integer", expr)
+    if type(expr) is str:
+        require(expr in args, f"unknown parameter {expr!r}")
+        domain, slot = args[expr]
+        return domain, ("G.Name", slot)
+    require(isinstance(expr, list) and expr and isinstance(expr[0], str), "expected an expression")
+    op = expr[0]
+    operands = [condition(e, args) for e in expr[1:]]
+    kinds = [t for t, _ in operands]
+    terms = [v for _, v in operands]
+    if op in BINARY:
+        kind = "bit" if op in ("&&", "||") else "word"
+        require(kinds == [kind, kind], f"{op} expects two {kind} arguments")
+        return "bit", ("G.Binary", ("S." + BINARY[op],), *terms)
+    # Addition in a contract is mathematical, never truncated.
+    if op == "+" and kinds == ["word", "word"]:
+        return "word", ("G.Endpoint", *terms)
+    if op == "!" and kinds == ["bit"]:
+        return "bit", ("G.Not", *terms)
+    if op == "len" and kinds == ["bytes"]:
+        return "word", ("G.Length", *terms)
+    if op == "data" and kinds == ["cursor"]:
+        return "bytes", ("G.First", *terms)
+    if op == "position" and kinds == ["cursor"]:
+        return "word", ("G.Second", *terms)
+    raise ValueError(f"contract: unsupported operation {op!r} on {kinds}")
+
+
+def render(expr, kernel=None):
+    if type(expr) is int:
+        return kernel[0](expr) if kernel else f"{expr}n"
+    tag, *items = expr
+    fields = [render(v, kernel) for v in items]
+    if kernel:
+        if "." in tag:
+            module, name = tag.split(".")
+            tag = MODULES[module] + "_3a_" + name
+        return kernel[1](tag, *fields)
+    return tag + "{" + ", ".join(fields) + "}"
+
+
+def describe(expr):
+    """Display the checked condition in familiar infix notation."""
+    if isinstance(expr, str):
+        return expr
+    if not isinstance(expr, list):
+        return json.dumps(expr)
+    op = expr[0]
+    operands = [describe(e) for e in expr[1:]]
+    if len(operands) == 2:
+        return f"({operands[0]} {op} {operands[1]})"
+    if op == "!":
+        return f"!{operands[0]}"
+    return f"{op}({operands[0]})"
+
+
+@dataclass
+class Contracts:
+    entry: tuple | None
+    calls: tuple | None
+    scope: dict
+
+    def definitions(self):
+        if self.entry is not None:
+            yield "entry", "G.Expr", "Goose_3a_Expr", self.entry
+        if self.calls is not None:
+            yield "rules", "K.Rules", "Contracts_3a_Rules", self.calls
+
+    def program(self):
+        imports = ("import Base\nimport ./Goose.bend as G\nimport ./Semantics.bend as S\n"
+                   "import ./Contracts.bend as K\n")
+        return imports + "".join(f"\ndef {name}() -> {ty}:\n  {render(value)}\n"
+                                 for name, ty, _, value in self.definitions())
+
+    def audit(self, kernel, nat, constructor):
+        for name, _, ty, value in self.definitions():
+            body = render(value, (nat, constructor))
+            require(f"\nRequires_3a_{name} : {ty} =\n  {body}\n" in kernel,
+                    f"unexpected {name} definition in BendTT")
+
+
+def unique_keys(items):
+    result = dict(items)
+    require(len(items) == len(result), "duplicate JSON key")
+    return result
+
+
+def read_contracts(path, capture):
+    requests = json.loads(path.read_text(), object_pairs_hook=unique_keys)
+    require(isinstance(requests, list) and requests, "expected a nonempty list")
+    slots = {s["slot"]: s for s in capture["symbols"].values()}
+    selected = {}
+    conditions = {}
+    for rule in requests:
+        require(isinstance(rule, dict) and {"function", "requires"} <= rule.keys()
+                and not rule.keys() - {"function", "params", "requires"}
+                and isinstance(rule["function"], str) and isinstance(rule.get("params", ""), str),
+                "expected function, optional params and requires")
+        matches = []
+        for fn in capture["functions"]:
+            if rule["function"] != fn["function"]:
+                continue
+            params = [slots[i] for i in fn["slots"]]
+            if "params" in rule:
+                labels = [p.strip() for p in rule["params"].split(",")] if rule["params"].strip() else []
+                if labels != [p["type"] for p in params]:
+                    continue
+            matches.append((fn, params))
+        require(len(matches) == 1, f"expected one captured declaration for {rule['function']!r}")
+        fn, params = matches[0]
+        index = fn["index"]
+        require(index not in selected, f"duplicate precondition for {rule['function']}")
+        args = {}
+        for param in params:
+            ty = param["type"]
+            kind = {"bool": "bit", "const u8[:]": "bytes", "i64": "word",
+                    "u8": "word", "u64": "word"}.get(ty)
+            if fn.get("reference") and ty == fn["reference"]["name"]:
+                kind = "cursor"
+            require(param["owner"] == fn["root"] and param["name"] not in args,
+                    "invalid parameter binding")
+            args[param["name"]] = (kind, param["slot"])
+        kind, term = condition(rule["requires"], args)
+        require(kind == "bit", "precondition must return bool")
+        selected[index] = rule
+        conditions[index] = term
+    entry = conditions.pop(0, None)
+    calls = None
+    for index in reversed(sorted(conditions)):
+        calls = ("K.CheckCall", index, conditions[index], calls or ("K.NoChecks",))
+    scope = {"entry": selected.get(0),
+             "calls": [{"index": k, **selected[k]} for k in sorted(conditions)]}
+    return Contracts(entry, calls, scope)

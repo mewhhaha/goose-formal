@@ -4,6 +4,8 @@ import ./Semantics.bend as S
 # The pre-optimization, symbol-resolved fragment of the Goose AST.
 # Symbol numbers are unique across the captured call graph.
 type Expr is Data:
+  # Used only in the instrumented copy for caller obligations.
+  Abort{}
   Name{symbol: Nat}
   Boolean{value: Bool}
   Constant{slot: Nat, value: Nat}
@@ -44,6 +46,8 @@ def lookup(env: Env, +symbol: Nat) -> S.Value:
 # nonnegative. Reinterpreting i64 bits as u64 also preserves the word.
 def eval(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
   match e:
+    case Abort{}:
+      S.Fault{}
     case Name{sym}:
       lookup(env, sym)
     case Boolean{b}:

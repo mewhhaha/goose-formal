@@ -216,6 +216,8 @@ law simulation:
 
 def simulation(e, env, m):
   match e:
+    case G.Abort{}:
+      Unit{}
     case G.Name{sym}:
       refl(G.lookup(env, sym))
     case G.Boolean{b}:

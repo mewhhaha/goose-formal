@@ -27,7 +27,7 @@ def automatic(capture, names):
     return "\n".join(lines)
 
 
-def require_total(modules, capture, target, proof):
+def require_total(modules, capture, target, proof, contracts=None, manual_calls=False):
     names = [f"p{i}" for i in range(len(capture.parameters))]
     context = "".join(f"  for +{n}: {capture.param_type(t)}\n"
                       for n, t in zip(names, capture.parameters))
@@ -36,14 +36,40 @@ def require_total(modules, capture, target, proof):
     payload = "Bool" if capture.predicate else "S.Atom"
     success = "Some{answer}" if capture.predicate else "S.Good{answer}"
     equality = f"{{Model.run({args}) == {success} : {result}}}"
+    entry = contracts and contracts.entry
+    calls = contracts and contracts.calls
+    condition = (f"{{G.eval(Requires.entry(), C.inputs({args}), S.Exact{{}}) == "
+                 "S.bit(True{}) : S.Value}")
+    premise = f"  for allowed: {condition}\n" if entry else ""
+    extra = ["allowed"] if entry else []
+    total_args = ", ".join(names + extra)
+    dependencies = ""
+    if contracts:
+        dependencies = ("import ./Goose.bend as G\nimport ./Capture.bend as C\n"
+                        "import ./Contracts.bend as K\nimport ./Requires.bend as Requires\n")
     modules["Safety.bend"] = f"""import Base
 import ./Semantics.bend as S
 import ./Model.bend as Model
-
+{dependencies}
 law total:
-{context}  (&answer:{payload} -> {equality})
+{context}{premise}  (&answer:{payload} -> {equality})
+"""
+    if entry:
+        witness = condition
+        for n, t in reversed(list(zip(names, capture.parameters))):
+            witness = f"(&{n}:{capture.param_type(t)} -> {witness})"
+        modules["Safety.bend"] += f"\nlaw satisfiable:\n  {witness}\n"
+    if calls:
+        modules["Safety.bend"] += f"""
+law calls:
+{context}{premise}  {{G.eval(K.enforce(C.tree(), Requires.rules()), C.inputs({args}), S.Exact{{}}) ==
+    G.eval(C.tree(), C.inputs({args}), S.Exact{{}}) : S.Value}}
 """
     imports = "import ./Safety.bend as Safety\n"
+    if contracts:
+        imports += "import ./Requires.bend as Requires\n"
+    if manual_calls:
+        imports += "import ./CALLS.bend as Calls\n"
     if target:
         imports += "import ./Wasm.bend as W\n"
         for i, t in enumerate(capture.parameters):
@@ -61,21 +87,23 @@ law total:
     if capture.predicate:
         machine = f"S.predicate({machine})"
     check = imports + modules["Verify.bend"]
+    if calls and not manual_calls and not re.search(r"^def Safety\.calls\s*\(", proof, re.M):
+        check += f"\ndef Safety.calls({total_args}):\n  {{==}}\n"
     if not re.search(r"^def Safety\.total\s*\(", proof, re.M):
         check += f"""
-def Safety.total({args}):
+def Safety.total({total_args}):
 {automatic(capture, names[:len(capture.parameters)])}
 """
     params = ", ".join(names + ["m"])
     modules["Verify.bend"] = check + f"""
 law certified:
 {context}  for +m: Nat
-  (&answer:{payload} ->
+{premise}  (&answer:{payload} ->
     {equality} &
     {{{machine} == {success} : {result}}})
 
-def certified({params}):
+def certified({", ".join(names + ["m"] + extra)}):
   R.together({payload}, {result}, answer => {success}, Model.run({args}),
-    {machine}, Safety.total({args}),
+    {machine}, Safety.total({total_args}),
     answer => ok => {transport}({params}, answer, ok))
 """

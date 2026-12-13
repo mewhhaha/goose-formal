@@ -1,0 +1,8 @@
+[
+  {
+    "function": "advance",
+    "params": "Reader&,bool,i64",
+    "requires": ["||", ["!", "ok"],
+      ["<=", ["+", "size", ["position", "r"]], ["len", ["data", "r"]]]]
+  }
+]

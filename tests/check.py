@@ -140,7 +140,7 @@ for (const [n, at, size] of cases) {
     print(f"{len(cases)} {name} cases per overload and backend, {len(indices)} per Bend model passed")
 
 
-def compare(work, folder, reader, cursor, fields):
+def compare(work, folder, reader, cursor, advance, fields):
     # The independent oracle uses signed inputs and arbitrary-precision sums.
     values = [-(2**63), -1, *range(18), 2**31, 2**47 - 1, 2**53 + 1, 2**63 - 1]
     cases = list(itertools.product(range(17), values, values))
@@ -156,6 +156,7 @@ def compare(work, folder, reader, cursor, fields):
         for form in pair:
             run("node", ROOT / "tests/wasm.mjs", form, input=request)
     run("node", ROOT / "tests/wasm.mjs", cursor, input=request)
+    run("node", ROOT / "tests/wasm.mjs", advance, input=request)
     observed = run("node", ROOT / "tests/wasm.mjs", reader, input=request)
     if observed != b"".join(answers):
         raise AssertionError("verified Wasm reader disagrees with byte specification")
@@ -451,6 +452,48 @@ def replay_checks(work, verified, source):
     print("Full and standalone replay passed, stale source and changed theorem rejected")
 
 
+def contract_checks(work, advance, cursor):
+    root = json.loads((advance / "receipt.json").read_text())
+    caller = json.loads((cursor / "receipt.json").read_text())
+    if "satisfiable" not in root["checks"] or root["contracts"]["entry"] is None:
+        raise AssertionError("conditional receipt is missing its precondition or witness")
+    if "calls" not in caller["checks"] or caller["contracts"]["entry"] is not None:
+        raise AssertionError("reader must discharge the call without an entry precondition")
+    run(CLI, "replay", advance / "receipt.json")
+    run(CLI, "replay", cursor / "receipt.json")
+
+    # Change both the saved contract and its display metadata, with the
+    # correct new hash. The existing proof still checks the old condition.
+    case = work / "changed_condition"
+    shutil.copytree(advance, case)
+    root["contracts"]["entry"]["requires"] = True
+    rules = case / "contracts.json"
+    rules.write_text(json.dumps([root["contracts"]["entry"]]))
+    root["artifacts_sha256"]["contracts.json"] = hashlib.sha256(rules.read_bytes()).hexdigest()
+    receipt = case / "receipt.json"
+    receipt.write_text(json.dumps(root))
+    changed = subprocess.run([CLI, "replay", receipt, "--kernel-only"],
+                             capture_output=True, text=True)
+    if not changed.returncode or "unexpected entry definition" not in changed.stderr:
+        raise AssertionError(f"precondition change escaped the audit: {changed}")
+
+    # Both programs implement Boolean identity. Only the short-circuit
+    # version satisfies the callee's precondition on all executed calls.
+    example = work / "guard"
+    shutil.copytree(ROOT / "examples/guard", example)
+    source = example / "guard.goose"
+    contracts = example / "contracts.json"
+    verify(source, "guarded", example, "--contracts", contracts, "--wasm")
+    source.write_text(source.read_text().replace("flag && identity", "identity"))
+    verify(source, "guarded", example, "--wasm")
+    verify(source, "guarded", example, "--contracts", contracts, "--wasm", failure="Safety.calls")
+    contracts.write_text('[{"function": "guarded", "requires": false}]')
+    with (example / "PROOF.bend").open("a") as proof:
+        proof.write("\ndef Safety.satisfiable():\n  (False{}, {==})\n")
+    verify(source, "guarded", example, "--contracts", contracts, failure="Safety.satisfiable")
+    print("Precondition replay passed, altered assumptions, invalid calls and vacuity rejected")
+
+
 def changed_bindings(work, folder):
     case = work / "altered_abi"
     shutil.copytree(folder, case)
@@ -631,7 +674,9 @@ with tempfile.TemporaryDirectory() as directory:
     borrow, consume = readers["read_bytes"], readers["reader_bytes"]
     field, name_cursor = readers["read_name"], readers["reader_name"]
     run(CLI, "replay", name_cursor / "receipt.json")
-    compare(work, folder, reader, cursor, {"read_bytes": (borrow, consume), "read_name": (field, name_cursor)})
+    compare(work, folder, reader, cursor, readers["advance"],
+            {"read_bytes": (borrow, consume), "read_name": (field, name_cursor)})
+    contract_checks(work, readers["advance"], cursor)
     changed_bindings(work, folder)
     changed_wasm(work, folder)
     changed_call(work, reader)

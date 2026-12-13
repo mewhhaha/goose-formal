@@ -12,6 +12,7 @@ import sys
 import tempfile
 
 from trusted.capture import capture, select
+from trusted.contracts import describe, read_contracts
 from trusted.kernel import VERDICT, audit, digest, kernel_check
 from trusted.layout import layout
 from trusted.obligations import require_total
@@ -30,6 +31,7 @@ ARTIFACTS = (*SEMANTICS, *USER_PROOFS, "Model.bend", "Capture.bend",
              "Verify.bend", "capture.json", "Proof.bendtt")
 WASM_FILES = ("Wasm.bend", "Encode.bend")
 FORMAT = 4
+CONTRACT_FORMAT = 5
 
 
 def run(*args, data=None, cwd=None):
@@ -57,6 +59,7 @@ class Request:
     params: str | None = None
     module: Path | None = None
     proofs: Path | None = None
+    contracts: Path | None = None
 
 
 def read_plan(plan, source):
@@ -66,12 +69,14 @@ def read_plan(plan, source):
     requests = []
     for i, item in enumerate(items):
         if (not isinstance(item, dict) or not {"function", "proofs"} <= item.keys()
-                or item.keys() - {"function", "proofs", "module", "params"}
+                or item.keys() - {"function", "proofs", "module", "params", "contracts"}
                 or any(not isinstance(v, str) or (k != "params" and not v.strip())
                        for k, v in item.items())):
             raise ValueError(f"invalid proof request at index {i}")
         module = source.parent / item["module"] if "module" in item else None
-        requests.append(Request(item["function"], item.get("params"), module, plan.parent / item["proofs"]))
+        contracts = plan.parent / item["contracts"] if "contracts" in item else None
+        requests.append(Request(item["function"], item.get("params"), module,
+                                plan.parent / item["proofs"], contracts))
     return requests
 
 
@@ -149,10 +154,14 @@ def hashes(folder, target, version=FORMAT):
         helpers.append("BACKEND.bend")
     if version >= 4:
         helpers.append("Safety.bend")
+    if version >= CONTRACT_FORMAT:
+        helpers += ["contracts.json", "Contracts.bend", "Requires.bend"]
+        if (folder / "CALLS.bend").exists():
+            helpers.append("CALLS.bend")
     return {name: digest((folder / name).read_bytes()) for name in (*ARTIFACTS, *extras, *helpers)}
 
 
-def check(folder, model, captured, target, receipt, proofs):
+def check(folder, model, captured, target, receipt, proofs, conditions=None):
     bend, tool = identify("bend", "version", "bend 2.0.41")
     (folder / "Model.bend").write_bytes(model)
     modules = captured.modules()
@@ -180,14 +189,27 @@ def check(folder, model, captured, target, receipt, proofs):
             shutil.copyfile(proofs / "BACKEND.bend", folder / "BACKEND.bend")
             imports += "import ./BACKEND.bend as Backend\n"
         modules["Verify.bend"] = imports + modules["Verify.bend"] + "\n" + finish
-    require_total(modules, captured, target, (proofs / "PROOF.bend").read_text())
+    contracts = None
+    manual_calls = False
+    version = FORMAT
+    if conditions:
+        version = CONTRACT_FORMAT
+        shutil.copyfile(conditions, folder / "contracts.json")
+        contracts = read_contracts(folder / "contracts.json", captured.evidence)
+        receipt["contracts"] = {"path": str(conditions.resolve()), **contracts.scope}
+        shutil.copyfile(ROOT / "src/Contracts.bend", folder / "Contracts.bend")
+        modules["Requires.bend"] = contracts.program()
+        if contracts.calls and (proofs / "CALLS.bend").is_file():
+            manual_calls = True
+            shutil.copyfile(proofs / "CALLS.bend", folder / "CALLS.bend")
+    require_total(modules, captured, target, (proofs / "PROOF.bend").read_text(), contracts, manual_calls)
     for name, text in modules.items():
         (folder / name).write_text(text)
     for name in (*SEMANTICS, *PROOF_LIBRARY):
         shutil.copyfile(ROOT / "src" / name, folder / name)
     for name in USER_PROOFS:
         shutil.copyfile(proofs / name, folder / name)
-    examples = [folder / name for name in (*USER_PROOFS, "BACKEND.bend")]
+    examples = [folder / name for name in (*USER_PROOFS, "BACKEND.bend", "CALLS.bend")]
     imports = b"\n".join(p.read_bytes() for p in examples if p.is_file())
     for name in EXAMPLE_LIBRARIES:
         if name.encode() in imports:
@@ -199,14 +221,15 @@ def check(folder, model, captured, target, receipt, proofs):
     # The export is a separate elaboration. Require the exact bytes that
     # we publish to pass the standalone kernel too.
     bendtt = kernel_check(folder)
-    claims, checks = audit(folder, receipt.get("wasm"), receipt["signature"], receipt["function"])
+    claims, checks = audit(folder, receipt.get("wasm"), receipt["signature"], receipt["function"],
+                           receipt.get("contracts"))
     for path, fingerprint in receipt["sources_sha256"].items():
         if digest(Path(path).read_bytes()) != fingerprint:
             raise ValueError(f"source changed while checking {path}")
     receipt.update({
-        "format": FORMAT, "verdict": verdict, "bend": tool, "bendtt": bendtt,
+        "format": version, "verdict": verdict, "bend": tool, "bendtt": bendtt,
         "proofs": str(proofs), "claims": claims, "checks": checks,
-        "artifacts_sha256": hashes(folder, target),
+        "artifacts_sha256": hashes(folder, target, version),
         "assumptions": [
             "goosew correctly checks the source and exports its pre-optimization IR.",
             "The IR projection and the Bend reference interpreter faithfully represent Goose.",
@@ -217,6 +240,8 @@ def check(folder, model, captured, target, receipt, proofs):
         ],
         "excluded": ["callers", "compiler correctness", "optimized code", "runtime behavior"],
     })
+    if contracts and contracts.entry:
+        receipt["assumptions"].append("Callers must establish the entry precondition in contracts.json.")
     if captured.reference:
         receipt["assumptions"].append(
             "The leading mutable record reference is live and exclusive. Its byte buffer is immutable.")
@@ -242,14 +267,24 @@ def check(folder, model, captured, target, receipt, proofs):
     return receipt
 
 
-def verify(model, captured, target, receipt, proofs):
+def report_scope(record):
+    if "contracts" in record:
+        scope = record["contracts"]
+        if scope["entry"] is not None:
+            print("Conditional on " + describe(scope["entry"]["requires"]))
+        for rule in scope["calls"]:
+            print(f"Checked calls to {rule['function']} against " + describe(rule["requires"]))
+
+
+def verify(model, captured, target, receipt, proofs, conditions=None):
     # A failed run cannot inherit a prior proof or receipt.
     folder = Path(tempfile.mkdtemp(prefix="proof-", dir=BUILD))
     print(f"Proof directory {folder}", file=sys.stderr, flush=True)
-    record = check(folder, model, captured, target, receipt, proofs.resolve())
+    record = check(folder, model, captured, target, receipt, proofs.resolve(), conditions)
     path = folder / "receipt.json"
     path.write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n")
     print(f"{VERDICT}  {record['function']}  {', '.join(record['claims'])}")
+    report_scope(record)
     if target is not None:
         print(f"Wasm32 -O{record['wasm']['optimization']} function {record['wasm']['function_index']}")
     print(path, flush=True)
@@ -270,7 +305,7 @@ def replay(path, kernel_only):
     receipt = json.loads(path.read_text())
     folder = path.parent
     if not (kernel_only and receipt["format"] == 3):
-        compare(FORMAT, receipt["format"], "receipt format")
+        compare(CONTRACT_FORMAT if "contracts" in receipt else FORMAT, receipt["format"], "receipt format")
         if not isinstance(receipt["signature"], dict) or not receipt["signature"]:
             raise ValueError("missing function signature")
     compare(VERDICT, receipt["verdict"], "verdict")
@@ -278,9 +313,10 @@ def replay(path, kernel_only):
     compare(receipt["artifacts_sha256"], hashes(folder, wasm, receipt["format"]), "artifact")
     kernel_check(folder)
     claims, checks = audit(folder, wasm, receipt["signature"] if receipt["format"] >= 4 else None,
-                           receipt["function"])
+                           receipt["function"], receipt.get("contracts"))
     compare(receipt["claims"], claims, "stated laws")
     compare(receipt["checks"], checks, "translation statements")
+    report_scope(receipt)
     if kernel_only:
         if receipt["format"] == 3:
             print("Legacy format 3 receipt. Totality was not required.")
@@ -288,8 +324,12 @@ def replay(path, kernel_only):
         return
     source = Path(receipt["source"]).resolve()
     proofs = Path(receipt["proofs"]).resolve()
-    for name in (*USER_PROOFS, "BACKEND.bend"):
-        if name == "BACKEND.bend" and name not in receipt["artifacts_sha256"]:
+    conditions = None
+    if "contracts" in receipt:
+        conditions = Path(receipt["contracts"]["path"])
+        compare(receipt["artifacts_sha256"]["contracts.json"], digest(conditions.read_bytes()), "contracts")
+    for name in (*USER_PROOFS, "BACKEND.bend", "CALLS.bend"):
+        if name not in receipt["artifacts_sha256"]:
             continue
         compare(receipt["artifacts_sha256"][name], digest((proofs / name).read_bytes()), name)
     for filename, sha in receipt["sources_sha256"].items():
@@ -297,7 +337,7 @@ def replay(path, kernel_only):
     extraction = extract(source, receipt["function"], wasm["optimization"] if wasm else None,
                          receipt.get("params"), receipt.get("module"))
     with tempfile.TemporaryDirectory(dir=BUILD) as temp:
-        fresh = check(Path(temp), *extraction, proofs)
+        fresh = check(Path(temp), *extraction, proofs, conditions)
         compare(receipt, fresh, "recompiled receipt")
     print(f"Full replay passed for {receipt['function']} ({', '.join(claims)})")
 
@@ -318,6 +358,7 @@ def main():
             cmd.add_argument("--params", help="select an overload by comma-separated parameter types")
         if name == "verify":
             cmd.add_argument("proofs", type=Path, help="directory with LAWS.bend and PROOF.bend")
+            cmd.add_argument("--contracts", type=Path, help="explicit entry and callee preconditions")
         if name != "model":
             cmd.add_argument("--wasm", action="store_true", help="prove the direct Wasm32 library body")
             cmd.add_argument("-O", type=int, choices=(0, 1, 2), help="Wasm optimization level (default 2)")
@@ -340,9 +381,9 @@ def main():
         if args.command == "batch":
             requests = read_plan(args.plan.resolve(), source)
         else:
-            requests = [Request(args.function, args.params, args.module, args.proofs)]
+            requests = [Request(args.function, args.params, args.module, args.proofs, args.contracts)]
         for request, extraction in zip(requests, extract_many(source, requests, level)):
-            verify(*extraction, request.proofs)
+            verify(*extraction, request.proofs, request.contracts)
 
 
 if __name__ == "__main__":

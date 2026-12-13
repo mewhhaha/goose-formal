@@ -3,7 +3,8 @@
 Gooxedo verifies Goose functions with Bend. A Goose program reads checked
 IR from `goosew --check --dump-ir` and generates a Bend model of the selected
 function. BendTT checks the user's proofs, requires a defined result for
-every input and checks agreement with a [Goose interpreter in Bend](src/Goose.bend).
+every admitted input and checks agreement with a [Goose interpreter in Bend](src/Goose.bend).
+By default every input is admitted.
 With `--wasm` it also proves that the selected compiled Wasm32 body preserves
 the answer for the supported instruction subset.
 
@@ -64,7 +65,8 @@ the runtime test checks every signed result from −128 through 127.
 
 ```sh
 ./gooxedo verify ../goose-to-wasm/build/bin/stdlib/binary.goose read_u8 \
-  examples/reader --params 'Reader&' --wasm -O2
+  examples/reader --params 'Reader&' --wasm -O2 \
+  --contracts examples/advance/conditions.json
 ```
 
 The proof covers every initial byte list and position. A successful read
@@ -82,6 +84,13 @@ direct reborrow by the last call in a return. It rejects escaping references
 and additional reference parameters. Liveness, exclusivity and stability
 of the backing buffer are caller obligations. The [compiled proof](examples/reader/BACKEND.bend)
 includes the store to the position field and the final record.
+
+The helper [`advance`](examples/advance) takes a success flag and size
+from its caller. When the flag is true, the new position must fit in the
+buffer. The [caller proof](examples/reader/CALLS.bend) shows that the
+reader always meets that requirement. The reader has no entry condition.
+See [preconditions and calls](docs/contracts.md) for running these checks
+independently or supplying another contract.
 
 ## Prove a borrowed slice
 
@@ -220,7 +229,8 @@ def Safety.total(xs, i):
 
 The first component is the expected answer and the second proves that
 the exact model returns it successfully. See the generated `Safety.bend`
-for the required statement. The current profile has no user preconditions.
+for the required statement. Use [`--contracts`](docs/contracts.md) to
+state a precondition explicitly or check the inputs to captured callees.
 
 Each run of `verify` gets a new directory in `build/`. On success the last
 line names a JSON receipt. It records input hashes, compiler flags, tool
@@ -237,8 +247,9 @@ proof with `bend path/to/Verify.bend --verdict`.
 
 Give `batch` a nonempty JSON list of requests. Each request specifies
 `function` and `proofs`. Add `module` to select an import, or `params` to
-choose an overload. Module paths are relative to the root source's
-directory. Proof paths are relative to the JSON file. See the
+choose an overload. The optional `contracts` field names a file of
+preconditions for that request. Module paths are relative to the root
+source's directory. Proof and contract paths are relative to the JSON file. See the
 [compiler](examples/transforms.json) and [reader](examples/read.json) lists.
 
 The compiler emits one checked IR dump and, with `--wasm`, one module.
@@ -283,17 +294,20 @@ sources and law files, then repeats the build in a fresh directory. It
 requires the original paths, compiler versions and binary digests.
 Kernel-only replay works on a copy of the proof directory with just
 Python, Gooxedo and BendTT. It checks the artifact hashes, theorem
-statements and proof terms. For version 4, it reconstructs the Goose
+statements and proof terms. For versions 4 and 5, it reconstructs the Goose
 and Wasm argument bindings from the captured signature. It also
 locates the selected body and each callee in the saved module again,
 checking the offsets, exports, local declarations and call signatures.
 The source files and compiler symbol mapping require full replay.
-Version 4 receipts require totality. Kernel-only replay accepts version 3
-receipts with a notice that they predate this requirement.
+Version 4 receipts require totality on all inputs. Version 5 additionally
+records explicit contracts, checks the kernel definitions against them
+and reports any entry condition that limits totality. Kernel-only replay
+accepts version 3 receipts with a notice that they predate totality.
 
 Review the laws for strength. A tautology about `Model.run` could still
 satisfy the user contract check. The independent totality obligation
-rules out modeled faults even with a weak contract. Use trusted local
+rules out modeled faults on the admitted inputs even with a weak law.
+Review the preconditions as well as the postconditions. Use trusted local
 proof files and a stable checkout. Receipts are unsigned audit records.
 
 ## Scope
@@ -330,7 +344,7 @@ conversions and expression order. The two paths meet in `Verify.bend`.
    in this fragment. It handles eager lets and arguments, skipped operands,
    both arms of conditionals, indexing and pairs.
 3. **Totality and agreement.** The `certified` theorem gives one successful
-   answer for every input and proves that both the model and the wrapping
+   answer for every admitted input and proves that both the model and the wrapping
    Goose interpreter return it. With `--wasm` the second equality concerns
    the compiled Wasm body. The separate execution proof relates that body
    to the Goose interpreter. The [auditor](trusted/kernel.py) reconstructs
@@ -340,7 +354,7 @@ conversions and expression order. The two paths meet in `Verify.bend`.
 defines unsigned subtraction modulo the word size. [Semantics.bend](src/Semantics.bend)
 implements that policy with a modulus parameter (2^64 for u64). The exact
 policy reports `None` or `S.Fault{}` when an evaluated u64 subtraction
-underflows. The totality requirement excludes such wrapping on any input.
+underflows. The totality requirement excludes such wrapping on every admitted input.
 
 The source proof trusts the compiler frontend, the projection, the interpretation
 of Goose operations and values, and Bend's elaboration and kernel. It

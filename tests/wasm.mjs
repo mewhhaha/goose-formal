@@ -163,6 +163,28 @@ if (name === "select") {
       assert(actual.equals(expected));
     }
   }
+} else if (name === "advance") {
+  const { bytes, offsets } = JSON.parse(readFileSync(0, "utf8"));
+  const cases = offsets.map(BigInt);
+  const memory = instance.exports.memory.buffer;
+  const actual = Buffer.from(memory);
+  const expected = Buffer.from(actual);
+  for (let len = 0; len <= bytes.length; len++) {
+    for (const [record, data] of [[257, actual.length - len], [actual.length - 16, 1025]]) {
+      for (const mem of [actual, expected]) {
+        mem.set(bytes.slice(0, len), data);
+        mem.writeBigUInt64LE((BigInt(len) << 32n) | BigInt(data), record);
+      }
+      for (const pos of cases) for (const size of cases) for (const ok of [0, 1]) {
+        if (ok && (pos < 0n || size < 0n || pos + size > len)) continue;
+        actual.writeBigInt64LE(pos, record + 8);
+        expected.writeBigInt64LE(ok ? pos + size : pos, record + 8);
+        assert.equal(call(record, ok, size), ok);
+        assert.equal(instance.exports.memory.buffer, memory);
+        assert(actual.equals(expected), `advance mismatch at ${pos} size ${size} flag ${ok}`);
+      }
+    }
+  }
 } else if (name === "read_u8" && wasm.record) {
   const { bytes, offsets } = JSON.parse(readFileSync(0, "utf8"));
   const memory = instance.exports.memory.buffer;

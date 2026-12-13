@@ -9,6 +9,7 @@ import shutil
 import subprocess
 
 from .capture import TYPES
+from .contracts import read_contracts
 from .layout import audit_layout
 
 
@@ -175,7 +176,7 @@ def audit_inputs(kernel, signature, capture, function, has_wasm):
         input_definition(kernel, "Target", machine, "Wasm_3a_Locals", frame)
 
 
-def exact_checks(kernel, signature, wasm):
+def exact_checks(kernel, signature, wasm, contracts):
     """Match the whole theorem, including quantifiers and all premises.
 
     Reconstruct the expected BendTT terms from the checked signature, without
@@ -219,12 +220,30 @@ def exact_checks(kernel, signature, wasm):
         return (bind(inputs, reuse) + f"∀x{i} : {payload} -> ∀x{i+1} : {answers(model, i)} -> "
                 + answers(observe(runner), i))
 
+    conditional = bool(contracts and contracts.entry)
+    condition = (f"{{(Goose_3a_eval Requires_3a_entry +{env} +(.Semantics_3a_Exact, ())) == "
+                 "(Semantics_3a_bit (.True, ())) : Semantics_3a_Value}")
+
+    def domain(inputs):
+        extra = f"∀x{len(inputs)} : {condition} -> " if conditional else ""
+        return bind(inputs, True) + extra
+
+    witness = count + int(conditional)
     expected = {
         "translation": bind(formals) + f"{{{model} == {observe(evaluate())} : {result}}}",
         "preservation": transfer(formals + ["Nat"], evaluate(count), False),
-        "Safety_3a_total": (bind(formals, True) + f"(Exists -{payload} -λ-x{count} => "
-                            + answers(model, count) + ")"),
+        "Safety_3a_total": (domain(formals) + f"(Exists -{payload} -λ-x{witness} => "
+                            + answers(model, witness) + ")"),
     }
+    if conditional:
+        possible = condition
+        for i, ty in reversed(list(enumerate(formals))):
+            possible = f"(Exists -{ty} -λ-x{i} => {possible})"
+        expected["Safety_3a_satisfiable"] = possible
+    if contracts and contracts.calls:
+        tree = "(Contracts_3a_enforce Capture_3a_tree +Requires_3a_rules)"
+        guarded = f"(Goose_3a_eval {tree} +{env} +(.Semantics_3a_Exact, ()))"
+        expected["Safety_3a_calls"] = domain(formals) + f"{{{guarded} == {evaluate()} : Semantics_3a_Value}}"
     inputs = formals + ["Nat"]
     runner = evaluate(count)
     if wasm is not None:
@@ -238,8 +257,8 @@ def exact_checks(kernel, signature, wasm):
         expected["Target_3a_execution"] = (bind(inputs)
             + f"{{{runner} == {evaluate(m)} : Semantics_3a_Value}}")
         expected["Target_3a_compiled"] = transfer(inputs, runner, True)
-    i = len(inputs)
-    expected["certified"] = (bind(inputs, True) + f"(Exists -{payload} -λ-x{i} => "
+    i = len(inputs) + int(conditional)
+    expected["certified"] = (domain(inputs) + f"(Exists -{payload} -λ-x{i} => "
                              + f"(Pair -{answers(model, i)} -{answers(observe(runner), i)}))")
     statements = set(kernel.splitlines())
     for name, body in expected.items():
@@ -248,7 +267,7 @@ def exact_checks(kernel, signature, wasm):
     return {name.split("_3a_")[-1]: body for name, body in expected.items()}
 
 
-def audit(folder, target, signature, function):
+def audit(folder, target, signature, function, scope):
     # Check linkage. A human must still review the laws for strength.
     laws = (folder / "LAWS.bend").read_text()
     kernel = (folder / "Proof.bendtt").read_text()
@@ -264,10 +283,16 @@ def audit(folder, target, signature, function):
         if not match or not re.search(r"\bModel_3a_run\b", match[1]):
             raise ValueError(f"law {name} must refer directly to Model.run")
         claims[name] = match[1]
+    contracts = None
     if signature:
         capture = json.loads((folder / "capture.json").read_text())
         audit_inputs(kernel, signature, capture, function, target is not None)
-    checks = exact_checks(kernel, signature, target) if signature else {}
+        if scope is not None:
+            contracts = read_contracts(folder / "contracts.json", capture)
+            if contracts.scope != {k: v for k, v in scope.items() if k != "path"}:
+                raise ValueError("preconditions differ from receipt")
+            contracts.audit(kernel, nat, constructor)
+    checks = exact_checks(kernel, signature, target, contracts) if signature else {}
     if signature and signature.get("reference"):
         for name in ("advance_bound", "first_addend", "second_addend"):
             label = "Bounds_3a_" + name.replace("_", "__")
