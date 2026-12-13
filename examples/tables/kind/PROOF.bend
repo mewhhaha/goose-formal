@@ -1,42 +1,30 @@
 import Base
 import ./Semantics.bend as S
 import ./Signed.bend as Z
+import ./TypeQuery.bend as K
 import ./LAWS.bend as Laws
 import ./Safety.bend as Safety
+import ./Model.bend as Model
 
-def guarded(+order: Cmp, +kind: Nat) ->
-  {S.choose(S.bit(Cmp.is_ge(order)), S.word(0n), S.within(Cmp.is_lt(order), S.word(kind))) ==
-    S.word(Bool.pick(Nat, Cmp.is_lt(order), kind, 0n)) : S.Value}:
-  match order:
-    case LT{}:
+def word_or_zero(+inside: Bool, +v: Nat) ->
+  {S.Good{Bool.pick(S.Atom,inside,S.Word{v},S.Word{0n})} ==
+    S.word(Bool.pick(Nat,inside,v,0n)) : S.Value}:
+  match inside:
+    case True{}:
       {==}
-    case EQ{}:
+    case False{}:
       {==}
-    case GT{}:
-      {==}
-
-def safe(+neg: Bool, +huge: Bool, +id: Nat, +size: Nat, +kind: Nat) ->
-  {S.choose(S.choose(S.bit(Cmp.is_lt(Z.order(neg, False{}, id, 0n))), S.bit(True{}),
-             S.bit(Cmp.is_ge(Z.order(neg, huge, id, size)))),
-    S.word(0n), S.within(Nat.is_lt(id,size), S.word(kind))) ==
-    S.word(Bool.pick(Nat, Laws.eligible(neg,huge,Nat.is_lt(id,size)), kind, 0n)) : S.Value}:
-  match neg huge id:
-    case True{} _ _:
-      {==}
-    case False{} True{} 0n:
-      {==}
-    case False{} True{} 1n+n:
-      {==}
-    case False{} False{} 0n:
-      guarded(Nat.cmp(0n,size), kind)
-    case False{} False{} 1n+n:
-      guarded(Nat.cmp(1n+n,size), kind)
 
 def Laws.type_kind(data, id):
   +data = data
   +id = id
   +size = S.rows(data)
-  safe(Z.high(63n, id), Z.high(63n, size), id, size, S.cell(S.row_at(data,id),0n))
+  +value = S.cell(S.row_at(data,id),0n)
+  +inside = Laws.eligible(Z.high(63n,id),Z.high(63n,size),Nat.is_lt(id,size))
+  Equal.trans(S.Value,Model.run(data,id),
+    S.Good{Bool.pick(S.Atom,inside,S.Word{value},S.Word{0n})},S.word(Laws.kind(data,id)),
+    K.lookup_safe(Z.high(63n,id),Z.high(63n,size),id,size,value,S.Word{0n}),
+    word_or_zero(inside,value))
 
 def Safety.total(data, id):
   +data = data

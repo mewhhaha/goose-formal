@@ -149,6 +149,7 @@ def permitted(t: Test, +inside: Bool, ok: {S.bit(inside) == S.bit(True{}) : S.Va
 # with the remaining program distributed into each branch.
 type Rest is Data:
   Finish{}
+  Negate{}
   ContinueWith{yes: S.Value, no: S.Value}
   Inverted{zero: S.Value, nonzero: S.Value}
 
@@ -156,6 +157,8 @@ def resume(x: S.Value, k: Rest) -> S.Value:
   match k:
     case Finish{}:
       x
+    case Negate{}:
+      S.invert(x)
     case ContinueWith{yes,no}:
       S.choose(x, yes, no)
     case Inverted{zero,nonzero}:
@@ -204,7 +207,6 @@ def control(t: Test, +order: Cmp, +checks: Nat, +k: Rest) -> S.Value:
       control(a,order,checks,ContinueWith{control(b,order,after(a,checks),k), resume(S.bit(False{}),k)})
     case Either{+a,b}:
       control(a,order,checks,ContinueWith{resume(S.bit(True{}),k), control(b,order,after(a,checks),k)})
-
 
 # A three-way result keeps a failed read distinct from false.
 def wrapped(b: Maybe<&2,Bool>) -> S.Value:
@@ -340,6 +342,8 @@ def distribute(+conj: Bool, +x: Maybe<&2,Bool>, +y: Maybe<&2,Bool>, +k: Rest) ->
       {==}
     case True{} None{} Finish{}:
       {==}
+    case True{} None{} Negate{}:
+      {==}
     case True{} None{} ContinueWith{_,_}:
       {==}
     case True{} None{} Inverted{_,_}:
@@ -349,6 +353,8 @@ def distribute(+conj: Bool, +x: Maybe<&2,Bool>, +y: Maybe<&2,Bool>, +k: Rest) ->
     case False{} Some{False{}} _:
       {==}
     case False{} None{} Finish{}:
+      {==}
+    case False{} None{} Negate{}:
       {==}
     case False{} None{} ContinueWith{_,_}:
       {==}
@@ -363,11 +369,15 @@ def loaded(+checks: Nat, +order: Cmp, +k: Rest, +b: Bool) ->
       {==}
     case 0n EQ{} Finish{}:
       {==}
+    case 0n EQ{} Negate{}:
+      {==}
     case 0n EQ{} ContinueWith{_,_}:
       {==}
     case 0n EQ{} Inverted{_,_}:
       {==}
     case 0n GT{} Finish{}:
+      {==}
+    case 0n GT{} Negate{}:
       {==}
     case 0n GT{} ContinueWith{_,_}:
       {==}
@@ -377,11 +387,15 @@ def loaded(+checks: Nat, +order: Cmp, +k: Rest, +b: Bool) ->
       {==}
     case 1n+i EQ{} Finish{}:
       {==}
+    case 1n+i EQ{} Negate{}:
+      {==}
     case 1n+i EQ{} ContinueWith{_,_}:
       {==}
     case 1n+i EQ{} Inverted{_,_}:
       {==}
     case 1n+i GT{} Finish{}:
+      {==}
+    case 1n+i GT{} Negate{}:
       {==}
     case 1n+i GT{} ContinueWith{_,_}:
       {==}
@@ -441,6 +455,8 @@ def stopped(+rest: Rest) -> {S.Fault{} == resume(S.Fault{},rest) : S.Value}:
   match rest:
     case Finish{}:
       {==}
+    case Negate{}:
+      {==}
     case ContinueWith{_,_}:
       {==}
     case Inverted{_,_}:
@@ -488,3 +504,15 @@ def uninvert(+x: S.Value, +yes: S.Value, +no: S.Value) ->
       {==}
     case S.Fault{}:
       {==}
+
+# For pure predicates all leaves are already available. No row check
+# remains, and an optional final negation distributes into every exit.
+def decision(+t: Test) ->
+  {S.predicate(source(t,True{},S.Exact{})) == Some{matches(t)} : Maybe<&2,Bool>}:
+  permitted(t,True{},{==})
+
+def negative_decision(+t: Test) ->
+  {S.predicate(S.invert(source(t,True{},S.Exact{}))) == Some{Bool.not(matches(t))} : Maybe<&2,Bool>}:
+  %Equal.sym(S.Value,source(t,True{},S.Exact{}),S.bit(matches(t)),present(t)) :
+    {S.predicate(S.invert(_)) == Some{Bool.not(matches(t))} : Maybe<&2,Bool>}
+  {==}

@@ -107,7 +107,8 @@ const classifiers = {
 };
 const requiredRows = ["life_is_ref", "life_plain_ref", "validation_varint", "cc_packed_pool_ref"];
 const guardedRows = ["cg_relative_type", "cc_relative_cell", "cg_aggregate", "cc_aggregate",
-                     "cg_scalar_type", "cg_scalar_slot_type", "cc_value_form", "cg_encoded_scalar"];
+                     "cg_scalar_type", "cg_scalar_slot_type", "cc_value_form", "cg_encoded_scalar",
+                     "opt_type_unsigned", "cg_enum_image"];
 if (name === "select") {
   assert(exported);
   for (const c of [0, 1]) for (const a of [0, 1]) for (const b of [0, 1]) {
@@ -135,6 +136,77 @@ if (name === "select") {
       assert.deepEqual(bytes, before);
       assert.equal(instance.exports.memory.buffer, memory);
     }
+  }
+} else if (name === "life_covers") {
+  const bytes = Buffer.from(instance.exports.memory.buffer);
+  const a = 261, b = bytes.length - 27;
+  const values = [-2147483648, -1, 0, 1, 2147483647];
+  const check = (x, y, flags, incoming) => {
+    for (const [at, fields, bits] of [[a, x, flags], [b, y, incoming]]) {
+      for (const [i, off] of [4, 8, 12, 20].entries()) bytes.writeInt32LE(fields[i], at + off);
+      bytes[at + 24] = bits & 1;
+      bytes[at + 25] = (bits >> 1) & 1;
+      bytes[at + 26] = (bits >> 2) & 1;
+    }
+    const compatible = (flags & ~incoming & 3) === 0 && (incoming & ~flags & 4) === 0;
+    const covers = compatible && x[2] >= y[2] && [0, 1, 3].every(i => x[i] < 0 || x[i] === y[i]);
+    assert.equal(call(a, b), Number(covers));
+    assert.equal(call(a, a), 1);
+    assert.equal(call(b, b), 1);
+  };
+  bytes.fill(0x5b, a, a + 27);
+  bytes.fill(0x69, b);
+  for (let flags = 0; flags < 8; flags++) for (let incoming = 0; incoming < 8; incoming++) {
+    for (let i = 0; i < 4; i++) for (const old of values) for (const fresh of values) {
+      const x = [4, 5, 6, 7], y = x.slice();
+      x[i] = old;
+      y[i] = fresh;
+      check(x, y, flags, incoming);
+    }
+  }
+  assert.equal(instance.exports.a.value, 0);
+} else if (name === "life_future_hash_match") {
+  const memory = instance.exports.memory.buffer;
+  const bytes = Buffer.from(memory);
+  const at = bytes.length - 60;
+  const hash = 0x8000000000000001n, outer = 0xffffffffffffffffn;
+  bytes.writeBigUInt64LE(hash, at);
+  bytes.writeBigUInt64LE(outer, at + 8);
+  const steps = [-2147483648, -1, 0, 1, 2147483647];
+  const sites = [ids[0], -1n, 0n, ids.at(-1)];
+  sites.forEach((v, i) => bytes.writeBigInt64LE(v, at + 28 + i * 8));
+  for (const seq of [...sites, 1n]) for (const step of steps) {
+    bytes.writeBigInt64LE(seq, at + 16);
+    bytes.writeInt32LE(step, at + 24);
+    const before = Buffer.from(bytes);
+    for (const next of steps) for (const h of [hash, 1n]) {
+      const args = [h, outer, seq, next, ...sites];
+      assert.equal(call(at, ...args), Number(h === hash || (seq > 0n && step >= next)));
+      for (const i of [1, 2, 4, 5, 6, 7]) {
+        const changed = args.slice();
+        changed[i] ^= 1n << 45n;
+        assert.equal(call(at, ...changed), Number(h === hash));
+      }
+    }
+    assert.deepEqual(bytes, before);
+  }
+  assert.equal(instance.exports.a.value, 0);
+} else if (name === "check_specialization_head") {
+  const memory = instance.exports.memory.buffer;
+  const bytes = Buffer.from(memory);
+  const c = 131, header = c + 804;
+  for (const n of [0, 1, ids.length]) {
+    const first = memory.byteLength - n * 16;
+    bytes.writeUInt32LE(first, header);
+    bytes.writeUInt32LE(n, header + 4);
+    bytes.writeUInt32LE(0, header + 20);
+    bytes.fill(0x5b, first);
+    for (let i = 0; i < n; i++) bytes.writeBigInt64LE(ids[i], first + i * 16);
+    const before = Buffer.from(bytes);
+    for (let i = 0; i < n; i++) assert.equal(call(c, BigInt(i)), ids[i]);
+    for (const bad of [ids[0], -1n, BigInt(n), 1n << 32n, ids.at(-1)]) assert.equal(call(c, bad), -1n);
+    assert.deepEqual(bytes, before);
+    assert.equal(instance.exports.a.value, 0);
   }
 } else if (name === "life_alt_type") {
   const memory = instance.exports.memory.buffer;
@@ -427,11 +499,14 @@ if (name === "select") {
   const kinds = [5n, 0n, 1n, 2n, 3n, 4n, 6n, 7n, 8n, 9n, 10n, 11n, 12n, 13n, -1n, (1n << 48n) + 7n];
   for (const kind of kinds) {
     for (const storage of fields) for (const length of fields) for (const pool of fields) {
-      rows.push({kind, storage, length, pool, index: ~length, width: widths[fields.indexOf(pool)]});
+      const flags = [0n, 1n, 1n << 31n, 0x7fffffffn, -1n][fields.indexOf(pool)];
+      rows.push({kind, storage, length, pool, index: ~length, flags, width: widths[fields.indexOf(pool)]});
     }
   }
-  const matches = ({kind, storage, length, pool, index, width}, id) => {
+  const matches = ({kind, storage, length, pool, index, flags, width}, id) => {
     switch (name) {
+      case "opt_type_unsigned": return kind === 3n && (flags & 1n) !== 0n;
+      case "cg_enum_image": return kind === 9n && (flags & 0x80000000n) !== 0n;
       case "cg_relative_type":
       case "cc_relative_cell": return kind === 7n && length >= 0n;
       case "cg_aggregate": return id >= 13 && [5n, 8n, 9n].includes(kind);
@@ -463,6 +538,7 @@ if (name === "select") {
       const row = first + i * 180;
       bytes.writeBigInt64LE(rows[i].kind, row);
       bytes.writeBigInt64LE(rows[i].width, row + 16);
+      bytes.writeBigInt64LE(rows[i].flags, row + 40);
       bytes.writeBigInt64LE(rows[i].storage, row + 80);
       bytes.writeBigInt64LE(rows[i].length, row + 88);
       bytes.writeBigInt64LE(rows[i].pool, row + 104);

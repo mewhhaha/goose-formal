@@ -212,3 +212,56 @@ def flag_classification(+neg: Bool, +huge: Bool, +id: Nat, +size: Nat, +field: Q
       guarded_flags(Nat.cmp(0n,size),field)
     case False{} False{} 1n+n:
       guarded_flags(Nat.cmp(1n+n,size),field)
+
+# A checked index may select a stored word or a fixed sentinel.
+# Keeping the sentinel symbolic also covers the compact i64 -1.
+def in_range(+order: Cmp, +kind: Nat, +missing: S.Atom) ->
+  {S.choose(S.bit(Cmp.is_ge(order)), S.Good{missing}, S.within(Cmp.is_lt(order), S.word(kind))) ==
+    S.Good{Bool.pick(S.Atom, Cmp.is_lt(order), S.Word{kind}, missing)} : S.Value}:
+  match order:
+    case LT{}:
+      {==}
+    case EQ{}:
+      {==}
+    case GT{}:
+      {==}
+
+def lookup_safe(+neg: Bool, +huge: Bool, +id: Nat, +size: Nat, +kind: Nat, +missing: S.Atom) ->
+  {S.choose(S.choose(S.bit(Cmp.is_lt(Z.order(neg, False{}, id, 0n))), S.bit(True{}),
+             S.bit(Cmp.is_ge(Z.order(neg, huge, id, size)))),
+    S.Good{missing}, S.within(Nat.is_lt(id,size), S.word(kind))) ==
+    S.Good{Bool.pick(S.Atom, valid(neg,huge,Nat.is_lt(id,size)), S.Word{kind}, missing)} : S.Value}:
+  match neg huge id:
+    case True{} _ _:
+      {==}
+    case False{} True{} 0n:
+      {==}
+    case False{} True{} 1n+n:
+      {==}
+    case False{} False{} 0n:
+      in_range(Nat.cmp(0n,size), kind, missing)
+    case False{} False{} 1n+n:
+      in_range(Nat.cmp(1n+n,size), kind, missing)
+
+def lookup_path(+negative: Bool, +past: Bool, +checks: Nat, +order: Cmp,
+                +value: Nat, +missing: S.Atom) ->
+  {branches(negative,past,S.Good{missing},Q.load(checks,order,S.word(value))) ==
+   S.choose(S.choose(S.bit(negative),S.bit(True{}),S.bit(past)),S.Good{missing},
+     S.within(Cmp.is_lt(order),S.word(value))) : S.Value}:
+  match negative past checks order:
+    case True{} _ _ _:
+      {==}
+    case False{} True{} _ _:
+      {==}
+    case False{} False{} 1n+n LT{}:
+      {==}
+    case False{} False{} 1n+n EQ{}:
+      {==}
+    case False{} False{} 1n+n GT{}:
+      {==}
+    case False{} False{} 0n LT{}:
+      {==}
+    case False{} False{} 0n EQ{}:
+      {==}
+    case False{} False{} 0n GT{}:
+      {==}
