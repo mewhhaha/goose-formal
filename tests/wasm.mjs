@@ -154,10 +154,11 @@ if (name === "select") {
   // The actual body must fail at the first positive index excluded
   // by the contract. Its error path can abort via the host.
   assert.throws(() => call(record, BigInt(rows.length)), /unreachable|unexpected import call/);
-} else if (["cg_type_kind", "cc_kind"].includes(name)) {
+} else if (["cg_type_kind", "cc_kind", "opt_may_contain_array"].includes(name)) {
   const memory = instance.exports.memory.buffer;
   const bytes = Buffer.from(memory);
-  const values = [0n, 3n, 6n, 7n, -1n, ids[0], ids.at(-1), 0x7f0080ff3322n];
+  const values = [0n, 3n, 6n, 7n, -1n, ids[0], ids.at(-1), 0x7f0080ff3322n,
+                  4n, 5n, 8n, 9n, 10n, (1n << 48n) + 5n];
   assert.equal(instance.exports.a.value, 0);
   for (const n of [0, 1, 2, values.length]) for (const end of [false, true]) {
     const record = end ? 131 : memory.byteLength - 374;
@@ -172,7 +173,10 @@ if (name === "select") {
     for (let i = 0; i < n; i++) bytes.writeBigInt64LE(values[i], first + 180 * i);
     const before = Buffer.from(bytes);
     for (const id of ids) {
-      const expected = id >= 0n && id < BigInt(n) ? values[Number(id)] : 0n;
+      const valid = id >= 0n && id < BigInt(n);
+      const kind = valid ? values[Number(id)] : 0n;
+      const expected = name === "opt_may_contain_array"
+        ? Number(!valid || [5n, 6n, 7n, 8n, 9n].includes(kind)) : kind;
       assert.equal(call(record, id), expected, name + "(" + id + ")");
     }
     assert.equal(instance.exports.a.value, 0);

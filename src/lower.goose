@@ -808,43 +808,44 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
             id = branch.next;
         }
     }
-    let c = Context { ir, bindings, f, cell };
     out.append("  ");
     for i in bindings.len { out.append(str("S.seq(v", i, ", ")); }
     var close = bindings.len;
-    while id >= 0 && ir.nodes[id].kind == N_IF {
-        let branch = ir.nodes[id];
-        if branch.third >= 0 || branch.ty != 0 || ir.nodes[branch.left].ty != BOOL ||
-            ir.nodes[branch.right].kind != N_BLOCK { reject(ir, branch, "expected a returning guard"); }
-        out.append("S.choose("); expr(c, branch.left, work, out); out.append(", ");
-        emit_result(c, ir.nodes[branch.right].first, work, out);
-        out.append(",\n    ");
-        close += 1;
-        id = branch.next;
-    }
-    // Updates after a returning guard belong only to the fall-through
-    // path. Give each new version of the cursor a strict value binding.
-    while cell >= 0 && id >= 0 && ir.nodes[id].kind == N_ASSIGN {
-        let change = ir.nodes[id];
-        let before = Context { ir, bindings, f, cell };
-        if change.ty != 0 || change.integer != 26 || change.right < 0 ||
-           ir.nodes[change.right].ty != I64 || cursor_field(before, ir.nodes[change.left]) != 1 {
-            reject(ir, change, "expected a cursor increment");
-        }
-        out.append(str("S.bind(S.apply(~S.advance, v", cell, ", "));
-        expr(before, change.right, work, out);
-        cell = bindings.len;
-        out.append(str("), +v", cell, " => "));
-        bindings.push(Binding { -1, ir.nodes[f.first].ty });
-        id = change.next;
-        close += 1;
-    }
-    if id >= 0 && ir.nodes[id].kind == N_VARIABLE && ir.nodes[id].next >= 0 {
-        let decl = ir.nodes[id];
-        let scan = ir.nodes[decl.next];
-        emit_scan(Context { ir, bindings, f, cell }, decl, scan, work, out);
-        bindings.push(Binding { decl.symbol, decl.ty });
-        id = scan.next;
+    // Keep every initializer on its own fall-through path. Hoisting
+    // p.types[id] above an early return would fault on a rejected id.
+    while id >= 0 {
+        let c = Context { ir, bindings, f, cell };
+        let n = ir.nodes[id];
+        if n.kind == N_IF {
+            if n.third >= 0 || n.ty != 0 || ir.nodes[n.left].ty != BOOL ||
+                ir.nodes[n.right].kind != N_BLOCK { reject(ir, n, "expected a returning guard"); }
+            out.append("S.choose("); expr(c, n.left, work, out); out.append(", ");
+            emit_result(c, ir.nodes[n.right].first, work, out);
+            out.append(",\n    ");
+        } else if cell >= 0 && n.kind == N_ASSIGN {
+            if n.ty != 0 || n.integer != 26 || n.right < 0 ||
+               ir.nodes[n.right].ty != I64 || cursor_field(c, ir.nodes[n.left]) != 1 {
+                reject(ir, n, "expected a cursor increment");
+            }
+            out.append(str("S.bind(S.apply(~S.advance, v", cell, ", "));
+            expr(c, n.right, work, out);
+            cell = bindings.len;
+            out.append(str("), +v", cell, " => "));
+            bindings.push(Binding { -1, ir.nodes[f.first].ty });
+        } else if n.kind == N_VARIABLE && (n.flags & F_VAR) == 0 {
+            if (n.flags & F_MULTI) != 0 || n.symbol < 0 || n.right < 0 || n.ty != ir.nodes[n.right].ty {
+                reject(ir, n, "expected a single immutable let without conversion");
+            }
+            out.append("S.bind(");
+            expr(c, n.right, work, out);
+            out.append(str(", +v", bindings.len, " => "));
+            bindings.push(Binding { n.symbol, n.ty });
+        } else if n.kind == N_VARIABLE && n.next >= 0 {
+            emit_scan(c, n, ir.nodes[n.next], work, out);
+            bindings.push(Binding { n.symbol, n.ty });
+            id = n.next;
+        } else { break; }
+        id = ir.nodes[id].next;
         close += 1;
     }
     emit_result(Context { ir, bindings, f, cell }, id, work, out);

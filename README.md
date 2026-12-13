@@ -235,13 +235,13 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [40 functions](examples/compiler.json)
-in that build. They include 33 compiler routines and seven
+as one optimized Wasm library and proves [41 functions](examples/compiler.json)
+in that build. They include 34 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,763 implemented top-level functions in the checked selfhost sources
+2,762 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
 - [The lexer](examples/lexer) recognizes exactly the decimal digits.
@@ -256,6 +256,11 @@ as unproved. This count depends on the checkout.
   return the selected kind or `TY_UNKNOWN` for a negative or missing ID.
   The same proof covers the explicit index check at `-O0` and the
   optimized load that relies on the earlier guard at `-O2`.
+- [The optimizer](examples/tables/contains) returns true for a missing
+  type ID. On a valid row it returns true exactly for kinds 5 through 9.
+  The proof shows the field read happens only after the guard. Whether
+  that set of kinds is sufficient for every optimization is a separate
+  question.
 - [Type predicates](examples/tables/refs/laws) classify references and
   slices, plain references, varint storage and packed pool references.
   Each [entry condition](docs/contracts.md#indices-into-record-tables)
@@ -596,8 +601,9 @@ u64 subtraction, same-width wrapping casts between signed and unsigned,
 unsigned narrowing, constant logical right shifts, byte pushes,
 joining disjoint unsigned halves, bounded offset sums, slice length and
 indexing, bounded subslices, boolean logic, conditional expressions, direct acyclic calls,
-pair destructuring, bounded byte scans and guards that return early. Unsupported operations
-stop extraction. Wasm results can be boolean, `i64`, `u16`, `u32`, `u64`, a number paired with a boolean
+pair destructuring, bounded byte scans and guards that return early.
+A single immutable binding after a guard runs only on fall-through.
+Unsupported operations stop extraction. Wasm results can be boolean, `i64`, `u16`, `u32`, `u64`, a number paired with a boolean
 or `(const u8[:], bool)`. Two-field cursor returns, alone or with a
 boolean, void field updates and byte writers are also covered in the
 [supported instruction subset](docs/wasm.md).

@@ -5,6 +5,7 @@
   {"function": "pop_instantiation", "module": "model.goose", "proofs": "records/pop"},
   {"function": "parse_kind", "module": "parser.goose", "proofs": "records/kind"},
   {"function": "opt_bound_stopped", "module": "optimizer.goose", "proofs": "records/stopped"},
+  {"function": "opt_may_contain_array", "module": "optimizer.goose", "proofs": "tables/contains"},
   {"function": "cg_type_kind", "module": "codegen.goose", "proofs": "tables/kind"},
   {"function": "cc_kind", "module": "codegen_c_storage.goose", "proofs": "tables/kind"},
   {"function": "life_is_ref", "module": "checker_lifetimes.goose", "proofs": "tables/refs", "contracts": "tables/refs/life_is_ref.json"},
