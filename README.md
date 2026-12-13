@@ -316,8 +316,10 @@ in the kernel export and includes the extra file in replay.
 
 ## Replay a receipt
 
-The verifier runs the standalone BendTT kernel on the saved `Proof.bendtt`
-before issuing a receipt. A standard Bend installation builds the kernel
+During `bend --verdict`, a [small adapter](trusted/record.py) saves
+the kernel input as `Proof.bendtt` and runs the standalone BendTT kernel
+on that file. Gooxedo requires the complete verdict and audits the
+statements in those same bytes before issuing a receipt. A standard Bend installation builds the kernel
 using Lean 4.34.0 on first use. Set `BENDTT` if you have a separate build.
 
 ```sh

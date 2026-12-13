@@ -13,7 +13,7 @@ import tempfile
 
 from trusted.capture import capture, select
 from trusted.contracts import describe, read_contracts
-from trusted.kernel import VERDICT, audit, digest, kernel_check
+from trusted.kernel import VERDICT, audit, digest, kernel_check, kernel_path
 from trusted.layout import layout
 from trusted.obligations import require_total
 from trusted.wasm import decode
@@ -34,8 +34,8 @@ FORMAT = 4
 CONTRACT_FORMAT = 5
 
 
-def run(*args, data=None, cwd=None):
-    result = subprocess.run(args, input=data, stdout=subprocess.PIPE, cwd=cwd)
+def run(*args, data=None, cwd=None, env=None):
+    result = subprocess.run(args, input=data, stdout=subprocess.PIPE, cwd=cwd, env=env)
     if result.returncode:
         sys.stderr.buffer.write(result.stdout)
         raise ValueError(f"{Path(args[0]).name} failed (exit {result.returncode})")
@@ -225,13 +225,23 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None):
     for name in EXAMPLE_LIBRARIES:
         if name.encode() in imports:
             shutil.copyfile(ROOT / "src" / name, folder / name)
-    verdict = run(bend, "Verify.bend", "--verdict", cwd=folder).decode().strip()
-    if verdict != VERDICT:
+    try:
+        kernel = kernel_path()
+    except ValueError:
+        if os.environ.get("BENDTT"):
+            raise
+        # A fresh Bend installation builds its kernel on first use.
+        run(bend, "Signed.bend", "--verdict", cwd=folder)
+        kernel = kernel_path()
+    # Keep Bend's normal --verdict scope and kernel checks. Archive
+    # this very elaboration instead of separately exporting a second one.
+    proof = (folder / "Proof.bendtt").resolve()
+    env = dict(os.environ, BENDTT=str(ROOT / "trusted/record.py"),
+               GOOXEDO_KERNEL=str(kernel), GOOXEDO_PROOF=str(proof))
+    verdict = run(bend, "Verify.bend", "--verdict", cwd=folder, env=env).decode().strip()
+    if verdict != VERDICT or not proof.is_file():
         raise ValueError(f"no complete BendTT verdict\n{verdict}")
-    run(bend, "Verify.bend", "-o", "Proof.bendtt", cwd=folder)
-    # The export is a separate elaboration. Require the exact bytes that
-    # we publish to pass the standalone kernel too.
-    bendtt = kernel_check(folder)
+    bendtt = {"sha256": digest(kernel.read_bytes())}
     claims, checks = audit(folder, receipt.get("wasm"), receipt["signature"], receipt["function"],
                            receipt.get("contracts"))
     for path, fingerprint in receipt["sources_sha256"].items():
