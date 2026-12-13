@@ -1,0 +1,161 @@
+"""Read the integer function ABI and code extents from a Wasm v1 module.
+
+This reader is shared by compilation and saved-proof replay. It trusts
+Wasm validation and only interprets sections needed for the bindings.
+"""
+
+from dataclasses import dataclass
+
+from .capture import TYPES
+
+
+def expect(ok, why):
+    if not ok:
+        raise ValueError(f"Wasm capture: {why}")
+
+
+class Reader:
+    def __init__(self, data, base=0):
+        self.data = data
+        self.base = base
+        self.i = 0
+
+    def take(self, n):
+        i = self.i
+        self.i += n
+        expect(self.i <= len(self.data), "incomplete binary")
+        return self.data[i:self.i]
+
+    def byte(self):
+        return self.take(1)[0]
+
+    def u32(self):
+        n = 0
+        for bit in range(0, 35, 7):
+            x = self.byte()
+            n |= (x & 127) << bit
+            if x < 128:
+                expect(n < 2**32, "invalid u32")
+                return n
+        raise ValueError("Wasm capture: unterminated u32")
+
+    def vector(self):
+        return self.take(self.u32())
+
+    def part(self):
+        n = self.u32()
+        return Reader(self.take(n), self.base + self.i - n)
+
+    def done(self):
+        expect(self.i == len(self.data), "trailing bytes in section")
+
+
+@dataclass
+class Layout:
+    imported: int
+    signatures: list
+    exports: dict
+    code: bytes
+    bodies: list
+
+    def body(self, index):
+        expect(type(index) is int, "invalid function index")
+        rank = index - self.imported
+        expect(0 <= rank < len(self.bodies), "missing defined function")
+        base, offset, length = self.bodies[rank]
+        body = Reader(self.code[offset:offset + length], base)
+        groups = []
+        for _ in range(body.u32()):
+            num, ty = body.u32(), body.byte()
+            expect(ty in (0x7e, 0x7f), "non-integer local")
+            groups.append([num, "i32" if ty == 0x7f else "i64"])
+        return body, self.signatures[rank], {
+            "function_index": index, "exports": self.exports.get(index, []), "local_groups": groups,
+            "body_offset": base, "instruction_offset": base + body.i, "end_offset": base + length,
+        }
+
+
+def layout(module):
+    r = Reader(module)
+    expect(r.take(8) == b"\0asm\1\0\0\0", "expected Wasm v1")
+    sections = {}
+    while r.i < len(module):
+        kind = r.byte()
+        section = r.part()
+        if kind != 0:
+            expect(kind not in sections, "duplicate section")
+            sections[kind] = section
+    types = sections[1]
+    signatures = []
+    for _ in range(types.u32()):
+        expect(types.byte() == 0x60, "expected function type")
+        signatures.append((types.vector(), types.vector()))
+    types.done()
+    imports = sections[2]
+    count = imports.u32()
+    for _ in range(count):
+        imports.vector()
+        imports.vector()
+        expect(imports.byte() == 0, "only function imports are supported")
+        imports.u32()
+    imports.done()
+    funcs = sections[3]
+    indices = [funcs.u32() for _ in range(funcs.u32())]
+    funcs.done()
+    expect(all(i < len(signatures) for i in indices), "missing signature")
+    exported = {}
+    exports = sections[7]
+    for _ in range(exports.u32()):
+        label, kind, i = exports.vector(), exports.byte(), exports.u32()
+        if kind == 0:
+            exported.setdefault(i, []).append(label.decode())
+    exports.done()
+    code = sections[10]
+    expect(code.u32() == len(indices), "inconsistent function count")
+    bodies = []
+    for _ in indices:
+        length = code.u32()
+        bodies.append((code.base + code.i, code.i, length))
+        code.i += length
+        expect(code.i <= len(code.data), "incomplete code body")
+    code.done()
+    return Layout(count, [signatures[i] for i in indices], exported, code.data, bodies)
+
+
+def checked_signature(function, actual):
+    reference = function.get("reference")
+    ref_id = reference["id"] if reference else None
+
+    def abi(types):
+        return bytes(0x7f if t in (1, 2, 6, ref_id) else 0x7e for t in types)
+
+    expect(actual == (abi(function["params"]), abi(function["results"])),
+           "Wasm signature differs from Goose ABI")
+    return describe(function)
+
+
+def describe(function):
+    reference = function.get("reference")
+    ref_id = reference["id"] if reference else None
+    return {"name": function["function"], "results": [TYPES[i][0] for i in function["results"]],
+            "parameters": [reference["name"] if i == ref_id else TYPES[i][0]
+                           for i in function["params"]]}
+
+
+def audit_layout(module, target, functions):
+    """Recompute all named extents and ABI shapes from the saved module."""
+    parsed = layout(module)
+    for position, entry in enumerate([target, *target.get("callees", [])]):
+        _, actual, fields = parsed.body(entry["function_index"])
+        for key, value in fields.items():
+            expect(entry[key] == value, f"saved function boundary or ABI mismatch at {key}")
+        # An overloaded call may share a name with the root or other
+        # callees. Match the parameter types before comparing ABI slots.
+        candidates = functions[:1] if position == 0 else functions[1:]
+        names = {key: entry[key] for key in ("name", "parameters", "results")}
+        candidates = [fn for fn in candidates if describe(fn) == names]
+        expect(candidates, "function name or signature differs from captured declaration")
+        checked_signature(candidates[0], actual)
+    cursor = {"bytes": 16, "slice_offset": 0, "position_offset": 8}
+    expect(target.get("record") == (cursor if functions[0].get("reference") else None),
+           "saved record does not match the cursor ABI")

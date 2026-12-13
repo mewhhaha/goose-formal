@@ -1,11 +1,15 @@
 """Recheck the exported proof bytes with BendTT and audit their statements."""
 
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
+
+from .capture import TYPES
+from .layout import audit_layout
 
 
 VERDICT = "ALL PROOFS CHECK"
@@ -92,6 +96,85 @@ def audit_links(kernel, module, target):
     return {str(i): audit_encoding(kernel, module, entry, i) for i, entry in callees.items()}
 
 
+def constructor(label, *fields):
+    value = "()"
+    for field in reversed(fields):
+        value = f"({field}, {value})"
+    return f"(.{label}, {value})"
+
+
+def input_definition(kernel, name, types, result_type, term):
+    signature = "".join(f"∀{arg} : {ty} -> " for arg, ty in types)
+    binders = "".join(f"λ{arg} => " for arg, _ in types)
+    expected = f"{name}_3a_inputs : {signature}{result_type} =\n  {binders}{term}\n"
+    if "\n" + expected not in kernel:
+        raise ValueError(f"unexpected {name}.inputs argument binding in BendTT")
+
+
+def audit_inputs(kernel, signature, capture, function, has_wasm):
+    """Rebuild the kernel input definitions from the declaration's ABI.
+
+    The translation and execution theorems use named input functions.
+    Even an unused address must receive its designated argument.
+    """
+    if not capture.get("functions"):
+        raise ValueError("missing captured declaration")
+    root = capture["functions"][0]
+    if (root["function"] != function or capture["function"] != function
+            or capture["root"] != root["root"] or root["index"] != 0
+            or root["slots"] != list(range(len(root["params"])))):
+        raise ValueError("inconsistent captured declaration")
+    ref = root.get("reference")
+    memory = capture["uses_memory"]
+    params = root["params"]
+    if ref:
+        if not memory or not params or params[0] != ref["id"]:
+            raise ValueError("invalid cursor argument")
+        params = [12, 5, *params[1:]]
+    if (signature["parameters"] != params or signature["results"] != root["results"]
+            or signature.get("reference") != ref or signature["memory"] != memory):
+        raise ValueError("captured declaration differs from proof signature")
+    env = constructor("Goose_3a_EmptyEnv")
+    frame = constructor("Wasm_3a_BaseLocals")
+    formals = []
+    machine = []
+    next_pointer = len(params)
+    record = next_pointer + params.count(12)
+    for i, t in enumerate(params):
+        if t not in TYPES:
+            raise ValueError("unknown input type")
+        ty = "(List -.Q2 -Nat)" if memory and t == 12 else TYPES[t][1]
+        name = f"x{i}"
+        formals.append((name, ty))
+        machine.append(("+" + name if memory and t == 12 else name, ty))
+        if ref and i == 1:
+            continue
+        if t == 12:
+            pointer = f"x{next_pointer}"
+            next_pointer += 1
+            if ref and i == 0:
+                value = "(Semantics_3a_cursor +x0 x1)"
+                slot = constructor("Wasm_3a_Ref", f"x{record}", pointer, name, "x1")
+            elif memory:
+                value = f"(Semantics_3a_view +{name})"
+                slot = constructor("Wasm_3a_Packed", pointer, f"(Semantics_3a_count {name})", name)
+            else:
+                value = f"(Semantics_3a_extent {name})"
+                slot = constructor("Wasm_3a_Packed", pointer, name, constructor("Nil"))
+        else:
+            tag = {1: "bit", 2: "i8"}.get(t, "word")
+            value = f"(Semantics_3a_{tag} {name})"
+            kind = {1: "Flag", 2: "Signed8", 6: "Small"}.get(t, "Long")
+            slot = constructor("Wasm_3a_" + kind, name)
+        index = nat(i - int(bool(ref) and i > 1))
+        env = constructor("Goose_3a_Bind", index, value, env)
+        frame = constructor("Wasm_3a_SetAt", index, slot, frame)
+    input_definition(kernel, "Capture", formals, "Goose_3a_Env", env)
+    if has_wasm:
+        machine.extend((f"x{i}", "Nat") for i in range(len(params), record + int(bool(ref))))
+        input_definition(kernel, "Target", machine, "Wasm_3a_Locals", frame)
+
+
 def exact_checks(kernel, signature, wasm):
     """Match the whole theorem, including quantifiers and all premises.
 
@@ -165,7 +248,7 @@ def exact_checks(kernel, signature, wasm):
     return {name.split("_3a_")[-1]: body for name, body in expected.items()}
 
 
-def audit(folder, target=None, signature=None):
+def audit(folder, target, signature, function):
     # Check linkage. A human must still review the laws for strength.
     laws = (folder / "LAWS.bend").read_text()
     kernel = (folder / "Proof.bendtt").read_text()
@@ -181,6 +264,9 @@ def audit(folder, target=None, signature=None):
         if not match or not re.search(r"\bModel_3a_run\b", match[1]):
             raise ValueError(f"law {name} must refer directly to Model.run")
         claims[name] = match[1]
+    if signature:
+        capture = json.loads((folder / "capture.json").read_text())
+        audit_inputs(kernel, signature, capture, function, target is not None)
     checks = exact_checks(kernel, signature, target) if signature else {}
     if signature and signature.get("reference"):
         for name in ("advance_bound", "first_addend", "second_addend"):
@@ -198,6 +284,8 @@ def audit(folder, target=None, signature=None):
         checks[name] = statement[1]
     if target is not None:
         module = (folder / "Module.wasm").read_bytes()
+        if signature:
+            audit_layout(module, target, capture["functions"])
         checks["encoded_instructions_sha256"] = audit_encoding(kernel, module, target)
         if "calls" in target or "Target_3a_linkage : " in kernel:
             checks["encoded_callees_sha256"] = audit_links(kernel, module, target)

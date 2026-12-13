@@ -8,48 +8,7 @@ from dataclasses import dataclass
 from itertools import product
 from pathlib import Path
 
-from .capture import TYPES
-
-
-def expect(ok, why):
-    if not ok:
-        raise ValueError(f"Wasm capture: {why}")
-
-
-class Reader:
-    def __init__(self, data, base=0):
-        self.data = data
-        self.base = base
-        self.i = 0
-
-    def take(self, n):
-        i = self.i
-        self.i += n
-        expect(self.i <= len(self.data), "incomplete binary")
-        return self.data[i:self.i]
-
-    def byte(self):
-        return self.take(1)[0]
-
-    def u32(self):
-        n = 0
-        for bit in range(0, 35, 7):
-            x = self.byte()
-            n |= (x & 127) << bit
-            if x < 128:
-                expect(n < 2**32, "invalid u32")
-                return n
-        raise ValueError("Wasm capture: unterminated u32")
-
-    def vector(self):
-        return self.take(self.u32())
-
-    def part(self):
-        n = self.u32()
-        return Reader(self.take(n), self.base + self.i - n)
-
-    def done(self):
-        expect(self.i == len(self.data), "trailing bytes in section")
+from .layout import checked_signature, expect
 
 
 def locate(ir, function, source, stats, module):
@@ -66,34 +25,7 @@ def locate(ir, function, source, stats, module):
     expect(root in ordinary and ordinary[root]["name"] == name
            and Path(ordinary[root]["source"]).resolve() == source, "function not found in build")
     rank = len(ordinary) - 1
-    r = Reader(module)
-    expect(r.take(8) == b"\0asm\1\0\0\0", "expected Wasm v1")
-    sections = {}
-    while r.i < len(module):
-        kind = r.byte()
-        section = r.part()
-        if kind != 0:
-            expect(kind not in sections, "duplicate section")
-            sections[kind] = section
-    types = sections[1]
-    signatures = []
-    for _ in range(types.u32()):
-        expect(types.byte() == 0x60, "expected function type")
-        signatures.append((types.vector(), types.vector()))
-    types.done()
-    imports = sections[2]
-    count = imports.u32()
-    for _ in range(count):
-        imports.vector()
-        imports.vector()
-        expect(imports.byte() == 0, "only function imports are supported")
-        imports.u32()
-    imports.done()
-    funcs = sections[3]
-    indices = [funcs.u32() for _ in range(funcs.u32())]
-    funcs.done()
-    expect(rank < len(indices) and indices[rank] < len(signatures), "missing signature")
-    signature = signatures[indices[rank]]
+    body, signature, meta = module.body(module.imported + rank)
     reference = function["reference"]
     ref_id = reference["id"] if reference else None
     if reference:
@@ -104,36 +36,9 @@ def locate(ir, function, source, stats, module):
                and all(ir["types"][f["type_id"]]["size"] == 8 for f in fields),
                "unsupported Wasm32 cursor layout")
 
-    def abi(types):
-        return bytes(0x7f if t in (1, 2, 6, ref_id) else 0x7e for t in types)
-
-    expect(signature == (abi(function["params"]), abi(function["results"])),
-           "Wasm signature differs from Goose ABI")
-    exported = []
-    exports = sections[7]
-    for _ in range(exports.u32()):
-        label, kind, i = exports.vector(), exports.byte(), exports.u32()
-        if kind == 0 and i == count + rank:
-            exported.append(label.decode())
-    exports.done()
     if ir["nodes"][root]["flags"] & 4:
-        expect(exported == [name], "expected default export name")
-    code = sections[10]
-    expect(code.u32() == len(indices), "inconsistent function count")
-    for _ in range(rank):
-        code.vector()
-    body = code.part()
-    locals_ = []
-    for _ in range(body.u32()):
-        num, ty = body.u32(), body.byte()
-        expect(ty in (0x7e, 0x7f), "non-integer local")
-        locals_.append([num, "i32" if ty == 0x7f else "i64"])
-    return body, {"function_index": count + rank, "exports": exported, "name": name,
-                  "results": [TYPES[i][0] for i in function["results"]],
-                  "parameters": [reference["name"] if i == ref_id else TYPES[i][0]
-                                 for i in function["params"]],
-                  "local_groups": locals_, "body_offset": body.base,
-                  "instruction_offset": body.base + body.i, "end_offset": body.base + len(body.data)}
+        expect(meta["exports"] == [name], "expected default export name")
+    return body, {**meta, **checked_signature(function, signature)}
 
 
 PLAIN = {

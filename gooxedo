@@ -13,6 +13,7 @@ import tempfile
 
 from trusted.capture import capture, select
 from trusted.kernel import VERDICT, audit, digest, kernel_check
+from trusted.layout import layout
 from trusted.obligations import require_total
 from trusted.wasm import decode
 
@@ -119,6 +120,7 @@ def extract_many(source, requests, optimization):
             run("node", "-e", "if (!WebAssembly.validate(require('node:fs').readFileSync(0))) "
                               "throw Error('invalid Wasm module')", data=wasm)
             stats = json.loads(summary.read_text())
+            module = layout(wasm)
     shared = {
         "source": str(source), "sources_sha256": inputs, "goosew": tool, "flags": flags,
         "ir_sha256": digest(ir), "extractor_sha256": digest(EXTRACT.read_bytes()),
@@ -127,7 +129,7 @@ def extract_many(source, requests, optimization):
     for request, path, model, captured in zip(requests, targets, models, checked):
         target = None
         if options:
-            quoted = decode(tables, captured, path, stats, wasm)
+            quoted = decode(tables, captured, path, stats, module)
             quoted.metadata.update(optimization=optimization, flags=options)
             target = quoted, wasm
         results.append((model, captured, target, {
@@ -197,7 +199,7 @@ def check(folder, model, captured, target, receipt, proofs):
     # The export is a separate elaboration. Require the exact bytes that
     # we publish to pass the standalone kernel too.
     bendtt = kernel_check(folder)
-    claims, checks = audit(folder, receipt.get("wasm"), receipt["signature"])
+    claims, checks = audit(folder, receipt.get("wasm"), receipt["signature"], receipt["function"])
     for path, fingerprint in receipt["sources_sha256"].items():
         if digest(Path(path).read_bytes()) != fingerprint:
             raise ValueError(f"source changed while checking {path}")
@@ -275,7 +277,8 @@ def replay(path, kernel_only):
     wasm = receipt.get("wasm")
     compare(receipt["artifacts_sha256"], hashes(folder, wasm, receipt["format"]), "artifact")
     kernel_check(folder)
-    claims, checks = audit(folder, wasm, receipt["signature"] if receipt["format"] >= 4 else None)
+    claims, checks = audit(folder, wasm, receipt["signature"] if receipt["format"] >= 4 else None,
+                           receipt["function"])
     compare(receipt["claims"], claims, "stated laws")
     compare(receipt["checks"], checks, "translation statements")
     if kernel_only:

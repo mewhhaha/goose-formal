@@ -451,6 +451,35 @@ def replay_checks(work, verified, source):
     print("Full and standalone replay passed, stale source and changed theorem rejected")
 
 
+def changed_bindings(work, folder):
+    case = work / "altered_abi"
+    shutil.copytree(folder, case)
+    receipt = case / "receipt.json"
+    record = json.loads(receipt.read_text())
+    record["wasm"]["function_index"] += 1
+    receipt.write_text(json.dumps(record))
+    changed = subprocess.run([CLI, "replay", receipt, "--kernel-only"],
+                             capture_output=True, text=True)
+    if not changed.returncode or "saved function boundary or ABI mismatch" not in changed.stderr:
+        raise AssertionError(f"unbound function index: {changed}")
+
+    # range_ok observes only the length, so even a proof of execution
+    # with a constant pointer passes the type checker. The ABI still
+    # requires the incoming pointer to occupy the right part of the word.
+    record["wasm"]["function_index"] -= 1
+    target = case / "Target.bend"
+    target.write_text(target.read_text().replace("W.Packed{ptr0, p0", "W.Packed{0n, p0", 1))
+    run("bend", "Verify.bend", "-o", "Proof.bendtt", cwd=case)
+    for file in ("Target.bend", "Proof.bendtt"):
+        record["artifacts_sha256"][file] = hashlib.sha256((case / file).read_bytes()).hexdigest()
+    receipt.write_text(json.dumps(record))
+    changed = subprocess.run([CLI, "replay", receipt, "--kernel-only"],
+                             capture_output=True, text=True)
+    if not changed.returncode or "unexpected Target.inputs argument binding" not in changed.stderr:
+        raise AssertionError(f"unbound packed address: {changed}")
+    print("Standalone replay rejected an incorrect function index and a discarded slice pointer")
+
+
 def changed_wasm(work, folder):
     case = work / "altered_wasm"
     shutil.copytree(folder, case)
@@ -603,6 +632,7 @@ with tempfile.TemporaryDirectory() as directory:
     field, name_cursor = readers["read_name"], readers["reader_name"]
     run(CLI, "replay", name_cursor / "receipt.json")
     compare(work, folder, reader, cursor, {"read_bytes": (borrow, consume), "read_name": (field, name_cursor)})
+    changed_bindings(work, folder)
     changed_wasm(work, folder)
     changed_call(work, reader)
     changed_store(work, cursor)

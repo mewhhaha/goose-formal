@@ -283,9 +283,13 @@ sources and law files, then repeats the build in a fresh directory. It
 requires the original paths, compiler versions and binary digests.
 Kernel-only replay works on a copy of the proof directory with just
 Python, Gooxedo and BendTT. It checks the artifact hashes, theorem
-statements and proof terms. It makes no source or build claim. Version 4
-receipts require totality. Kernel-only replay accepts version 3 receipts
-with a notice that they predate this requirement.
+statements and proof terms. For version 4, it reconstructs the Goose
+and Wasm argument bindings from the captured signature. It also
+locates the selected body and each callee in the saved module again,
+checking the offsets, exports, local declarations and call signatures.
+The source files and compiler symbol mapping require full replay.
+Version 4 receipts require totality. Kernel-only replay accepts version 3
+receipts with a notice that they predate this requirement.
 
 Review the laws for strength. A tautology about `Model.run` could still
 satisfy the user contract check. The independent totality obligation

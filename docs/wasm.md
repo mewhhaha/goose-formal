@@ -159,6 +159,13 @@ store uses the full field width.
 
 ## Assumptions and limits
 
+- Both initial verification and standalone replay read the saved module's
+  type, import, function, export and code sections. The [section reader](../trusted/layout.py)
+  checks the recorded body and instruction offsets against the selected
+  function index. The [kernel audit](../trusted/kernel.py) checks the
+  exact input definitions, including argument order, slot types, address
+  arguments and the expansion of a cursor reference into slice and position.
+  Even a pointer that the function never uses must occupy its ABI slot.
 - A valid instance is already available. Node.js checks module validity with
   `WebAssembly.validate`. Parsing the sections and associating the selected
   function with its body stay trusted. Gooxedo uses the compiler's reached
