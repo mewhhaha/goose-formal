@@ -412,6 +412,16 @@ then gives the complete suffix. The two fast paths use separate proofs
 for one and two bytes. A signed shift appears on the two-byte path.
 Its guard ensures that the sign bit is clear.
 
+The [`wb_s` proof](../examples/emission/sleb/BACKEND.bend) also covers
+both paths through each signed range check. In the loop the compiler
+short circuits its test with nested `if` blocks. The
+[signed loop proof](../src/SignedMachine.bend) shows that the selected
+flag agrees with the sign bit of the last group and the arithmetic
+quotient. Returning requires either zero with bit 6 clear or minus one
+with bit 6 set. Otherwise the writer sets bit 7 and continues with the
+quotient. The proof includes the feedback of the resulting locals and
+the incremented length and cursor into the next iteration.
+
 The machine follows branches to the loop header with ten iterations
 available. Trying to begin an eleventh iteration traps. The length,
 arena cursor and payload must agree at the final return. The
@@ -422,10 +432,11 @@ reservation and that taking the exit bypasses `unreachable`.
 
 The array needs ten spare bytes even for smaller arguments. The
 two-byte fast path uses the scratch frame described below. The compiled
-test calls the actual function with boundary cases for all ten lengths
+test calls both functions with boundary cases for all ten lengths
 and compares memory outside the scratch area, including any unused
-reservation. A separate test flips `i64.ne` to `i64.eq` on the back edge,
-adjusts the encoding theorem and checks that the step proof fails.
+reservation. Separate tests flip `i64.ne` to `i64.eq` in the unsigned
+back edge and the signed termination flag, adjust the encoding theorem
+and check that each step proof fails.
 
 ### Appending a whole input slice
 

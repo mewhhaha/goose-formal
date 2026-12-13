@@ -34,7 +34,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Intervals.bend", "Compiler.bend", "Endia
                      "Owner.bend", "Scalar.bend", "Lifetime.bend", "Lookup.bend", "Auto.bend", "Guard.bend",
                      "PathSearch.bend", "Assume.bend", "Mask.bend", "MaskWrite.bend", "Leb.bend",
                      "Groups.bend", "LebWrite.bend", "LebMachine.bend", "Complement.bend",
-                     "Sleb.bend", "SignedGroups.bend", "SignedWrite.bend")
+                     "Sleb.bend", "SignedGroups.bend", "SignedWrite.bend", "SignedMachine.bend")
 USER_PROOFS = ("LAWS.bend", "PROOF.bend")
 ARTIFACTS = (*SEMANTICS, *USER_PROOFS, "Model.bend", "Capture.bend",
              "Verify.bend", "capture.json", "Proof.bendtt")

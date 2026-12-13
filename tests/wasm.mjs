@@ -1074,18 +1074,28 @@ if (name === "select") {
     }
   }
   console.log(name, checks, "memory comparisons");
-} else if (["wb_u", "wb_pair", "wb_triplet", "wb_copy", "wb_fill"].includes(name)) {
+} else if (["wb_u", "wb_s", "wb_pair", "wb_triplet", "wb_copy", "wb_fill"].includes(name)) {
   const memory = instance.exports.memory.buffer;
   const actual = Buffer.from(memory);
   const expected = Buffer.from(actual);
   const literal = {wb_copy: [0xfc, 10, 0, 0], wb_fill: [0xfc, 11, 0]}[name];
-  const width = literal?.length ?? (name === "wb_u" ? 10 : name === "wb_pair" ? 2 : 3);
+  const integer = name === "wb_u" || name === "wb_s";
+  const width = literal?.length ?? (integer ? 10 : name === "wb_pair" ? 2 : 3);
   const vectors = [];
-  if (name === "wb_u") {
-    // Independent division oracle over exact unsigned 64-bit inputs.
+  if (integer) {
+    // Select the smallest representable width independently of the
+    // loop exit, then divide the fixed-width bit pattern into groups.
+    const signed = name === "wb_s";
     const words = new Set([0n, 1n, -1n, -2n]);
-    for (let k = 7n; k <= 63n; k += 7n) {
-      for (let d = -2n; d <= 2n; d++) words.add((2n ** k) + d);
+    for (let k = signed ? 6n : 7n; k <= 63n; k += 7n) {
+      for (let d = -2n; d <= 2n; d++) {
+        words.add((2n ** k) + d);
+        if (signed) words.add(-(2n ** k) + d);
+      }
+    }
+    if (signed) {
+      words.add(-(2n ** 63n));
+      words.add(2n ** 63n - 1n);
     }
     let seed = 0x194a48n;
     for (let i = 0; i < 128; i++) {
@@ -1093,13 +1103,18 @@ if (name === "select") {
       words.add(seed);
     }
     for (const word of words) {
-      let value = BigInt.asUintN(64, word);
-      const bytes = [];
-      while (value >= 128n) {
-        bytes.push(128 + Number(value % 128n));
-        value /= 128n;
+      const value = signed ? BigInt.asIntN(64, word) : BigInt.asUintN(64, word);
+      let groups = 1;
+      for (; groups < width; groups++) {
+        const bound = 2n ** BigInt(7 * groups - Number(signed));
+        if (value >= -bound && value < bound) break;
       }
-      bytes.push(Number(value));
+      let bits = BigInt.asUintN(7 * groups, value);
+      const bytes = [];
+      for (let j = 0; j < groups; j++) {
+        bytes.push((j + 1 < groups ? 128 : 0) + Number(bits % 128n));
+        bits /= 128n;
+      }
       vectors.push([[BigInt.asIntN(64, word)], bytes]);
     }
     assert.equal(new Set(vectors.map(([, bytes]) => bytes.length)).size, width);

@@ -13,6 +13,7 @@
   {"function": "opt_may_contain_array", "module": "optimizer.goose", "proofs": "tables/contains"},
   {"function": "wb_byte", "module": "wasm.goose", "proofs": "emission/byte"},
   {"function": "wb_u", "module": "wasm.goose", "proofs": "emission/uleb"},
+  {"function": "wb_s", "module": "wasm.goose", "proofs": "emission/sleb"},
   {"function": "wb_pair", "module": "wasm.goose", "proofs": "emission/pair"},
   {"function": "wb_triplet", "module": "wasm.goose", "proofs": "emission/triplet"},
   {"function": "wb_copy", "module": "wasm.goose", "proofs": "emission/bulk"},

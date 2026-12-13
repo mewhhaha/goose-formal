@@ -474,16 +474,16 @@ def changed_bulk_write(work, folder):
     print("A shifted bulk write and a changed Wasm data segment were rejected")
 
 
-def changed_leb_exit(work, folder):
+def changed_leb_exit(work, folder, name):
     # Reverse the actual loop exit and re-encode the changed comparison.
     # This leaves encoding and linkage intact, but breaks the step proof.
-    case = work / "wrong_leb_exit"
+    case = work / f"wrong_{name}_exit"
     shutil.copytree(folder, case)
     path = case / "Target.bend"
     original = path.read_text()
-    encoded = "82n, 13n, 0n, 12n, 3n"
+    encoded = {"wb_u": "82n, 13n, 0n, 12n, 3n", "wb_s": "82n, 5n, 65n, 0n, 11n, 11n"}[name]
     if original.count("W.Ne64{}") != 1 or original.count(encoded) != 1:
-        raise AssertionError("wb_u exit changed")
+        raise AssertionError(f"{name} exit changed")
     path.write_text(original.replace("W.Ne64{}", "W.Eq64{}")
                     .replace(encoded, encoded.replace("82n", "81n")))
     # A failed symbolic equality can print a large expanded proof term.
@@ -494,7 +494,7 @@ def changed_leb_exit(work, folder):
         tail = output.read().decode(errors="replace")
     if not check.returncode or "Location: step" not in tail:
         raise AssertionError(f"unexpected loop proof result: {tail}")
-    print("A re-encoded change to the unsigned LEB128 loop exit was rejected")
+    print(f"A re-encoded change to the {name} loop exit was rejected")
 
 
 def changed_reservation(work, folder):
@@ -516,7 +516,8 @@ def compiler_examples(work):
     folders = batch(SELFHOST / "main.goose", ROOT / "examples/compiler.json")
     for name, folder in folders.items():
         run("node", ROOT / "tests/wasm.mjs", folder)
-    changed_leb_exit(work, folders["wb_u"])
+    for name in ("wb_u", "wb_s"):
+        changed_leb_exit(work, folders[name], name)
     changed_reservation(work, folders["wb_raw"])
     changed_bulk_write(work, folders["wb_copy"])
     changed_resolver(work, folders["source_absolute"])

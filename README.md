@@ -242,7 +242,7 @@ decodes back to all 64 input bits, including the minimum signed integer.
 
 ```sh
 ./gooxedo verify ../goose-to-wasm/selfhost/main.goose wb_s examples/emission/sleb \
-  --module ../goose-to-wasm/selfhost/wasm.goose
+  --module ../goose-to-wasm/selfhost/wasm.goose --wasm -O2
 ```
 
 A final `loop` in a byte writer can carry the output and one mutable
@@ -256,7 +256,7 @@ For these writers the model maps each i64 or u64 input to its low
 64 bits at the function boundary.
 
 The [machine proof](docs/wasm.md#variable-length-integers) checks the
-actual loop body in the Wasm library. At `-O0` it follows a call to
+actual loop bodies for both encodings. At `-O0` it follows a call to
 `wb_pair`. At `-O2` it checks the inlined two-byte write and restores the
 scratch frame. Both require ten spare bytes in the destination.
 
@@ -366,17 +366,18 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [83 functions](examples/compiler.json)
-in that build. They include 76 compiler routines and seven
+as one optimized Wasm library and proves [84 functions](examples/compiler.json)
+in that build. They include 77 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,720 implemented top-level functions in the checked selfhost sources
+2,719 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
-- [`wb_u`](examples/emission/uleb) emits the shortest unsigned LEB128
-  encoding for every 64-bit input, including those with the sign bit set.
+- [`wb_u`](examples/emission/uleb) and [`wb_s`](examples/emission/sleb)
+  emit the shortest unsigned and signed LEB128 encodings for every 64-bit
+  input. Both decoders recover all 64 bits, including the sign bit.
 - The [Wasm instruction and cache byte writers](examples/emission/byte)
   append exactly the low eight bits of an i64, preserving the original
   buffer. The [mask proof](src/Mask.bend) shows why the checked `as u8`

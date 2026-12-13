@@ -762,6 +762,16 @@ def increment(amount: Nat, +i: Nat, +limit: Nat, ls: Locals, s: Stack, state: St
     case _:
       Trap{}
 
+# Separate the word operation from its bit expansion. Both cases
+# evaluate the same expression. Waiting for the left operand
+# lets BendTT compare the operands before it visits 64 individual bits.
+def union(+a: Nat, b: Nat) -> Nat:
+  match a:
+    case 0n:
+      B.value(B.union(B.digits(64n,0n),B.digits(64n,b)))
+    case 1n+i:
+      B.value(B.union(B.digits(64n,1n+i),B.digits(64n,b)))
+
 def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
   match i stack:
     case Get{n} s:
@@ -912,7 +922,7 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
     case Ge64{} Push{Power{bits}, Push{Wide{a}, s}}:
       Run{ls, Push{Flag{Z.high(bits,a)}, s}, state}
     case Or64{} Push{Long{b}, Push{Wide{a}, s}}:
-      Run{ls, Push{Wide{B.value(B.union(B.digits(64n,a),B.digits(64n,b)))}, s}, state}
+      Run{ls, Push{Wide{union(a,b)}, s}, state}
     case And64{} Push{Long{mask}, Push{Wide{x}, s}}:
       Run{ls, Push{Wide{B.masked(64n,x,mask)}, s}, state}
     case And64{} Push{Limit{False{},32n}, Push{Wide{x}, s}}:

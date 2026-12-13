@@ -414,8 +414,16 @@ def invert(+x: Nat, +a: S.Value, +b: S.Value, +c: S.Value) ->
 def single(xs: List<&2,Nat>, x: Nat) -> S.Value:
   S.Good{S.Buffer{xs,[low(x)]}}
 
+def unpack(+a: Nat, +b: Nat) ->
+  {W.union(a,b) == F.combine(64n,a,b) : Nat}:
+  match a:
+    case 0n:
+      {==}
+    case 1n+i:
+      {==}
+
 def leading(x: Nat) -> Nat:
-  low(F.combine(64n,B.masked(64n,x,127n),128n))
+  low(W.union(B.masked(64n,x,127n),128n))
 
 def pair(xs: List<&2,Nat>, +x: Nat) -> S.Value:
   S.Good{S.Buffer{xs,[leading(x),low(S.signed_shift(x,7n))]}}
@@ -429,6 +437,8 @@ def last(+x: Nat, stop: {B.high(7n,x) == 0n : Nat}) ->
 def start_byte(+x: Nat) -> {leading(x) == 128n+B.low(7n,x) : Nat}:
   +full = F.combine(64n,B.masked(64n,x,127n),128n)
   +a : Nat = 128n+B.low(7n,x)
+  +v = B.masked(64n,x,127n)
+  %Equal.sym(Nat,W.union(v,128n),full,unpack(v,128n)) : {low(_) == a : Nat}
   %Equal.sym(Nat,full,a,F.set(x)) : {low(_) == a : Nat}
   %Equal.sym(Nat,low(a),B.low(8n,a),narrow(a)) : {_ == a : Nat}
   B.recover(8n,a,F.high8(x))
