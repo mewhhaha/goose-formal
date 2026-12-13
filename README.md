@@ -10,6 +10,32 @@ By default every input is admitted.
 With `--wasm` it also proves that the selected compiled Wasm32 body preserves
 the answer for the supported instruction subset.
 
+## Get a proof without a script
+
+With the [tools below](#prove-a-standard-library-function) installed, try
+
+```sh
+./gooxedo verify examples/select/select.goose select --auto --wasm -O2
+```
+
+`--auto` asks Bend to prove that every admitted input produces a defined
+answer. With `--wasm` it must also prove the emitted code returns that
+same answer. The receipt calls this law `defined`. It leaves the intended
+answer unspecified. Use a [proof directory](#verify-a-function) to
+require a particular behavior.
+
+[Auto.bend](src/Auto.bend) builds a decision tree from the captured
+program. It proves by induction that negation, short-circuit operators
+and conditional branches on total leaves always give a result. The
+kernel must also establish that evaluating this tree is exactly the
+model computation. For example, an unused local initialized with an
+out-of-bounds read cannot disappear from the proof.
+
+The search works best for classifiers and read-only record predicates.
+Some correct programs still require custom proofs, especially guarded
+memory accesses. An unsuccessful attempt leaves the generated goals
+in its proof directory. It issues no receipt.
+
 ## Prove a standard library function
 
 Use [goosew v2026.6-2](https://github.com/mewhhaha/goose-to-wasm),
@@ -554,7 +580,7 @@ in those files. Review them before sharing the directory.
 ```
 
 Give `batch` one or more nonempty JSON lists of requests. Each request specifies
-`function` and `proofs`. Add `module` to select an import, or `params` to
+`function` and either `proofs` or `"auto": true`. Add `module` to select an import, or `params` to
 choose an overload. The optional `contracts` field names a file of
 preconditions for that request. Module paths are relative to the root
 source's directory. Proof and contract paths are relative to the JSON file. See the

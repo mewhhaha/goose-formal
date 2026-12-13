@@ -777,6 +777,33 @@ def run(+condition: Bool, +yes: Bool, +no: Bool) -> Maybe<&2, Bool>:
     print("A mistranslated model satisfying its user law failed the IR proof")
 
 
+def automatic_checks(work):
+    # The helper and its caller each use symbolic short-circuit conditions.
+    # An ignored let still has to evaluate successfully on every input.
+    path = work / "decide.goose"
+    path.write_text("""fn outside(x: u8) -> bool { x < 42 || x > 45 }
+export fn decide(x: u8) -> i64 {
+    if outside(x) && x != 44 { return 7; }
+    return 3;
+}
+fn strict(data: const u8[:], at: i64) -> bool {
+    let ignored = data[at];
+    return true;
+}
+""")
+    plan = work / "automatic.json"
+    plan.write_text(json.dumps([{"function": "decide", "auto": True}]))
+    output = run(CLI, "batch", path, plan, "--wasm", "-O0")
+    receipt = Path(output.decode().splitlines()[-1])
+    record = json.loads(receipt.read_text())
+    if (record["claims"] != {"defined": record["checks"]["total"]} or record["proofs"] is not None
+            or not record["wasm"]["callees"]):
+        raise AssertionError("automatic proof lost a call or misstated its scope")
+    run(CLI, "replay", receipt)
+    verify(path, "strict", "--auto", failure="L.defined")
+    print("Automatic proof handled symbolic control flow and rejected an unused fallible let")
+
+
 def replay_checks(work, verified, source):
     receipt = verified / "receipt.json"
     run(CLI, "replay", receipt)
@@ -1375,6 +1402,7 @@ with tempfile.TemporaryDirectory() as directory:
     selection = verify(select / "select.goose", "select", select, "--wasm", "-O0")
     run("node", ROOT / "tests/wasm.mjs", selection)
     replay_checks(work, selection, select / "select.goose")
+    automatic_checks(work)
     module_checks(work)
     tree_checks(work)
     readers = batch(LIBRARY, ROOT / "examples/read.json")
