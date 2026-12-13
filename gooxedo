@@ -210,6 +210,8 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
 def hashes(folder, target, version, contracts):
     extras = (*WASM_FILES, "Target.bend", "Module.wasm") if target is not None else ()
     optional = ("Memory.bend", "Records.bend", "RecordWrite.bend", "Tables.bend", "Store.bend", "Bounds.bend", "Slices.bend", "Packing.bend", "Scan.bend", "Loop.bend")
+    if target is None:
+        optional += WASM_FILES
     helpers = [name for name in (*PROOF_LIBRARY, *EXAMPLE_LIBRARIES, *optional) if (folder / name).exists()]
     if target and (folder / "BACKEND.bend").exists():
         helpers.append("BACKEND.bend")
@@ -241,7 +243,7 @@ def copy_helpers(folder):
     """Include transitive proof dependencies from the library allowlist."""
     pending = [folder / name for name in (*USER_PROOFS, "BACKEND.bend", "CALLS.bend")
                if (folder / name).is_file()]
-    available = {*EXAMPLE_LIBRARIES, "Slices.bend", "Packing.bend"}
+    available = {*EXAMPLE_LIBRARIES, *WASM_FILES, "Slices.bend", "Packing.bend"}
     while pending:
         source = pending.pop().read_text()
         for name in re.findall(r"^import\s+\./(\w+\.bend)\b", source, re.M):
@@ -441,6 +443,10 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         if receipt["wasm"].get("empty_channels"):
             receipt["assumptions"].append(
                 "The runtime address resolver has no active forwarding channels (global 11 is zero).")
+        if data := receipt["wasm"].get("static_data"):
+            receipt["assumptions"].append(
+                f"The {len(data['bytes'])} bytes at address {data['address']} still contain "
+                "the module's initialized data and are disjoint from all writable memory regions.")
         if receipt["wasm"].get("scratch_bytes"):
             receipt["assumptions"].append(
                 "Global 0 starts a disjoint 48-byte writable scratch area ending at or below global 10 "

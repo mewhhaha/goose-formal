@@ -436,10 +436,49 @@ def changed_extension(work, folder):
     print("A zero-extended signed type ID was rejected")
 
 
+def changed_bulk_write(work, folder):
+    case = work / "wrong_bulk_write"
+    shutil.copytree(folder, case)
+    # Point the last memory.copy at the *end* of the reservation. Even
+    # a matching encoding law cannot establish the execution theorem.
+    path = case / "Target.bend"
+    original = path.read_text()
+    dest = "W.Get{6n},\n    W.Step{W.Get{8n},\n    W.Step{W.Wrap64{},\n    W.Step{W.Get{2n},\n    W.Step{W.Copy{}"
+    encoded = "32n, 6n, 32n, 8n, 167n, 32n, 2n, 252n, 10n, 0n, 0n"
+    if original.count(dest) != 1 or original.count(encoded) != 1:
+        raise AssertionError("wb_copy layout changed")
+    path.write_text(original.replace(dest, dest.replace("6n", "7n")).replace(encoded, encoded.replace("6n", "7n")))
+    result = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case,
+                            capture_output=True, text=True)
+    if not result.returncode or "Location: execution" not in result.stdout + result.stderr:
+        raise AssertionError(f"unexpected bulk write proof result: {result}")
+    path.write_text(original)
+    # The last occurrence in this build is the byte array in the data
+    # section. Change its second byte without touching any instructions.
+    module = case / "Module.wasm"
+    contents = bytearray(module.read_bytes())
+    literal = bytes([0xfc, 10, 0, 0])
+    offset = contents.rindex(literal)
+    contents[offset + 1] = 11
+    module.write_bytes(contents)
+    path = case / "receipt.json"
+    receipt = json.loads(path.read_text())
+    receipt["artifacts_sha256"]["Module.wasm"] = hashlib.sha256(contents).hexdigest()
+    for expected in ("saved literal differs", "unexpected Target.inputs argument binding"):
+        path.write_text(json.dumps(receipt))
+        changed = subprocess.run([CLI, "replay", path, "--kernel-only"], capture_output=True, text=True)
+        if not changed.returncode or expected not in changed.stderr:
+            raise AssertionError(f"unexpected static data replay result: {changed}")
+        # Updating the metadata as well must still fail against BendTT.
+        receipt["wasm"]["static_data"]["bytes"][1] = 11
+    print("A shifted bulk write and a changed Wasm data segment were rejected")
+
+
 def compiler_examples(work):
     folders = batch(SELFHOST / "main.goose", ROOT / "examples/compiler.json")
     for name, folder in folders.items():
         run("node", ROOT / "tests/wasm.mjs", folder)
+    changed_bulk_write(work, folders["wb_copy"])
     changed_resolver(work, folders["source_absolute"])
     changed_field(work, folders["parse_kind"])
     changed_table(work, folders["cg_type_kind"])

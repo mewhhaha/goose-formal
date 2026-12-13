@@ -24,6 +24,8 @@ type Expr is Data:
   # A zero-based i64 counter, bounded by a length and incremented by one.
   While{limit: Expr, data: Expr, op: S.Op, byte: Nat}
   Advance{record: Expr, amount: Expr}
+  EmptyBytes{}
+  Append{buffer: Expr, bytes: Expr}
   Push{buffer: Expr, byte: Expr}
   Unsigned{operand: Expr}
   Narrow{width: Nat, operand: Expr}
@@ -100,6 +102,10 @@ def eval(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.apply(~S.subview, eval(x, env, policy), eval(y, env, policy))
     case While{bound, data, op, byte}:
       S.scan(op, byte, eval(bound, env, policy), eval(data, env, policy))
+    case EmptyBytes{}:
+      S.buffer(Nil{})
+    case Append{x, y}:
+      S.apply(~S.splice, eval(x, env, policy), eval(y, env, policy))
     case Push{x, y}:
       S.apply(~S.push, eval(x, env, policy), eval(y, env, policy))
     case Unsigned{x}:

@@ -32,6 +32,11 @@ type Instr is Data:
   Pages{}
   Grow{}
   Copy{}
+  Fill{}
+  LoadPair{}
+  StorePair{}
+  Static32{lo: Nat, mid: Nat, hi: Nat}
+  Mul64{}
   StoreNext64{}
   Mul32{}
   LoadField{wide: Bool, offset: Immediate}
@@ -150,7 +155,15 @@ type Slot is Data:
   Position{}
   # Distinguish the existing byte prefix from the append frontier.
   # Length and address increments are relative to the incoming values.
-  Output{header: Nat, prefix: List<&2, Nat>, spare: Nat}
+  Output{header: Nat, prefix: List<&2, Nat>, spare: Nat, image: Slot}
+  # Three positive signed LEB groups identify initialized module data.
+  Image{lo: Nat, mid: Nat, hi: Nat, bytes: List<&2, Nat>}
+  Static{lo: Nat, mid: Nat, hi: Nat}
+  Parcel{bytes: List<&2, Nat>}
+  SliceBase{offset: Nat}
+  FrameView{offset: Nat, length: Nat}
+  # Relative to the pre-call buffer length, with an explicit u32 bound.
+  Used64{added: Nat, spare: Nat}
   Used{added: Nat, spare: Nat}
   Pool{}
   Floor{}
@@ -194,10 +207,13 @@ type Stack is Data:
 # Stack-pointer state and the optional exclusive cursor cell are carried
 # through nested calls. Ref denotes the sole incoming record address,
 # Position that address plus 8. The first field is immutable.
+type Workspace is Data:
+  Area{top: Nat, bytes: Locals, image: Slot}
+
 type State is Data:
   Plain{global: Slot}
   Editing{global: Slot, fields: Slot}
-  Writing{global: Slot, prefix: List<&2, Nat>, suffix: List<&2, Nat>, length: Nat, cursor: Nat, spare: Nat}
+  Writing{global: Slot, prefix: List<&2, Nat>, suffix: List<&2, Nat>, length: Nat, cursor: Nat, spare: Nat, area: Workspace}
   Borrowed{global: Slot, data: List<&2, Nat>, position: Nat}
   Returning{base: State, output: Locals, scratch: Locals, top: Nat}
 
@@ -205,8 +221,8 @@ def initial(arg: Slot) -> State:
   match arg:
     case Mutable{addr, 0n, fields}:
       Editing{Saved{}, fields}
-    case Output{addr, prefix, spare}:
-      Writing{Saved{}, prefix, Nil{}, 0n, 0n, spare}
+    case Output{addr, prefix, spare, image}:
+      Writing{Saved{}, prefix, Nil{}, 0n, 0n, spare, Area{0n, BaseLocals{}, image}}
     case Ref{location, ptr, data, pos}:
       Borrowed{Saved{}, data, pos}
     case _:
@@ -225,7 +241,7 @@ def read_sp(state: State) -> Slot:
   match state:
     case Returning{base, out, scratch, top}:
       read_sp(base)
-    case Writing{sp, prefix, suffix, length, cursor, spare}:
+    case Writing{sp, prefix, suffix, length, cursor, spare, area}:
       sp
     case Editing{sp, fields}:
       sp
@@ -238,8 +254,8 @@ def write_sp(state: State, value: Slot) -> State:
   match state:
     case Returning{base, out, scratch, top}:
       Returning{write_sp(base, value), out, scratch, top}
-    case Writing{sp, prefix, suffix, length, cursor, spare}:
-      Writing{value, prefix, suffix, length, cursor, spare}
+    case Writing{sp, prefix, suffix, length, cursor, spare, area}:
+      Writing{value, prefix, suffix, length, cursor, spare, area}
     case Editing{sp, fields}:
       Editing{value, fields}
     case Plain{sp}:
@@ -530,6 +546,8 @@ def room(+at: Nat, size: Nat, top: Nat) -> Bool:
 
 def frame(state: State) -> Slot:
   match state:
+    case Writing{sp, prefix, suffix, length, cursor, spare, Area{top, bytes, image}}:
+      Frame{top}
     case Returning{base, out, scratch, top}:
       Frame{top}
     case _:
@@ -537,6 +555,9 @@ def frame(state: State) -> Slot:
 
 def resize(+offset: Nat, ls: Locals, s: Stack, state: State) -> Flow:
   match state:
+    case Writing{sp, prefix, suffix, length, cursor, spare, Area{old, bytes, image}}:
+      next : State = Writing{sp, prefix, suffix, length, cursor, spare, Area{offset, bytes, image}}
+      Fork{Nat.is_le(offset, 48n), Run{ls, s, next}, Trap{}}
     case Returning{base, out, scratch, old}:
       Fork{Nat.is_le(offset, 48n), Run{ls, s, Returning{base, out, scratch, offset}}, Trap{}}
     case _:
@@ -605,25 +626,25 @@ def load32(offset: Nat, address: Slot, state: State) -> Slot:
       tag_or_field(field(fields, at), field(fields, Nat.add(at, 20n)))
     case i Record{ptr, at, fields} _:
       loaded32(field(fields, Nat.add(at, i)))
-    case 20n Output{h, xs, n} Writing{sp, prefix, suffix, length, cursor, spare}:
+    case 20n Output{h, xs, n, image} Writing{sp, prefix, suffix, length, cursor, spare, area}:
       Flag{False{}}
-    case 4n Output{h, xs, n} Writing{sp, prefix, suffix, length, cursor, spare}:
+    case 4n Output{h, xs, n, image} Writing{sp, prefix, suffix, length, cursor, spare, area}:
       Used{length, spare}
-    case 8n Output{h, xs, n} Writing{sp, prefix, suffix, length, cursor, spare}:
+    case 8n Output{h, xs, n, image} Writing{sp, prefix, suffix, length, cursor, spare, area}:
       Pool{}
-    case 0n Pool{} Writing{sp, prefix, suffix, length, cursor, spare}:
+    case 0n Pool{} Writing{sp, prefix, suffix, length, cursor, spare, area}:
       Frontier{cursor, spare}
-    case 8n Pool{} Writing{sp, prefix, suffix, length, cursor, spare}:
+    case 8n Pool{} Writing{sp, prefix, suffix, length, cursor, spare, area}:
       Floor{}
     case _ _ _:
       Unknown{}
 
 def store32(offset: Nat, stack: Stack, ls: Locals, state: State) -> Flow:
   match offset stack state:
-    case 0n Push{Frontier{next, n}, Push{Pool{}, s}} Writing{sp, prefix, suffix, length, cursor, spare}:
-      Run{ls, s, Writing{sp, prefix, suffix, length, next, spare}}
-    case 4n Push{Used{next, n}, Push{Output{h, xs, k}, s}} Writing{sp, prefix, suffix, length, cursor, spare}:
-      Run{ls, s, Writing{sp, prefix, suffix, next, cursor, spare}}
+    case 0n Push{Frontier{next, n}, Push{Pool{}, s}} Writing{sp, prefix, suffix, length, cursor, spare, area}:
+      Run{ls, s, Writing{sp, prefix, suffix, length, next, spare, area}}
+    case 4n Push{Used{next, n}, Push{Output{h, xs, k, image}, s}} Writing{sp, prefix, suffix, length, cursor, spare, area}:
+      Run{ls, s, Writing{sp, prefix, suffix, next, cursor, spare, area}}
     case _ _ _:
       Trap{}
 
@@ -631,11 +652,80 @@ def store32(offset: Nat, stack: Stack, ls: Locals, state: State) -> Flow:
 # through a stale cursor, or one past the reservation, is a fault.
 def store_byte(+at: Nat, b: Nat, ls: Locals, s: Stack, state: State) -> Flow:
   match state:
-    case Writing{sp, prefix, +suffix, length, cursor, +spare}:
+    case Writing{sp, prefix, +suffix, length, cursor, +spare, area}:
       ok = Bool.and(Nat.is_eq(at, S.count(suffix)), Nat.is_lt(at, spare))
-      Fork{ok, Run{ls, s, Writing{sp, prefix, S.append(suffix, b), length, cursor, spare}}, Trap{}}
+      Fork{ok, Run{ls, s, Writing{sp, prefix, S.append(suffix, b), length, cursor, spare, area}}, Trap{}}
     case _:
       Trap{}
+
+# Snapshot all source bytes before changing the destination. Scratch
+# addresses must be inside the allocated frame. An uninitialized byte
+# invalidates the entire read, even when the ranges overlap.
+def cons_byte(head: Slot, tail: Slot) -> Slot:
+  match head tail:
+    case Small{x} Parcel{xs}:
+      Parcel{x <> xs}
+    case _ _:
+      Unknown{}
+
+def fetch(size: Nat, +at: Nat, +mem: Locals) -> Slot:
+  match size:
+    case 0n:
+      Parcel{Nil{}}
+    case 1n+n:
+      cons_byte(get(mem, at), fetch(n, 1n+at, mem))
+
+def snapshot_bytes(+size: Nat, src: Slot, area: Workspace) -> Slot:
+  match src area:
+    case Frame{+at} Area{top, bytes, image}:
+      Bool.pick(Slot, Nat.is_le(Nat.add(at, size), top), fetch(size, at, bytes), Unknown{})
+    case Static{a, b, c} Area{top, bytes, Image{x, y, z, +payload}}:
+      address = Bool.and(Nat.is_eq(a,x), Bool.and(Nat.is_eq(b,y), Nat.is_eq(c,z)))
+      valid = Bool.and(address, Nat.is_eq(size,S.count(payload)))
+      Bool.pick(Slot, valid, Parcel{payload}, Unknown{})
+    case _ _:
+      Unknown{}
+
+def put_bytes(data: List<&2,Nat>, +at: Nat, mem: Locals) -> Locals:
+  match data:
+    case Nil{}:
+      mem
+    case x <> xs:
+      put_bytes(xs, 1n+at, SetAt{at, Small{x}, mem})
+
+def zeros(n: Nat) -> List<&2,Nat>:
+  match n:
+    case 0n:
+      Nil{}
+    case 1n+k:
+      0n <> zeros(k)
+
+def write_bytes(data: Slot, dst: Slot, ls: Locals, s: Stack, state: State) -> Flow:
+  match data dst state:
+    case Parcel{+xs} Frame{+at} Writing{sp, prefix, suffix, len, cursor, spare, Area{+top, bytes, image}}:
+      ok = Nat.is_le(Nat.add(at, S.count(xs)), top)
+      area : Workspace = Area{top, put_bytes(xs, at, bytes), image}
+      Fork{ok, Run{ls, s, Writing{sp, prefix, suffix, len, cursor, spare, area}}, Trap{}}
+    case Parcel{+xs} Frontier{+at, n} Writing{sp, prefix, +suffix, len, cursor, +spare, area}:
+      ok = Bool.and(Nat.is_eq(at, S.count(suffix)), Nat.is_le(Nat.add(at, S.count(xs)), spare))
+      next : State = Writing{sp, prefix, S.concat(suffix, xs), len, cursor, spare, area}
+      Fork{ok, Run{ls, s, next}, Trap{}}
+    case _ _ _:
+      Trap{}
+
+def block_load(n: Nat, src: Slot, state: State) -> Slot:
+  match state:
+    case Writing{sp, prefix, suffix, len, cursor, spare, area}:
+      snapshot_bytes(n, src, area)
+    case _:
+      Unknown{}
+
+def transfer(n: Nat, src: Slot, dst: Slot, ls: Locals, s: Stack, +state: State) -> Flow:
+  match n src state:
+    case 16n Frame{at} Returning{base, out, bytes, top}:
+      copy_record(at, dst, ls, s, Returning{base, out, bytes, top})
+    case k ptr +st:
+      write_bytes(block_load(k, ptr, st), dst, ls, s, st)
 
 def load16(address: Slot, state: State) -> Slot:
   match address state:
@@ -648,7 +738,7 @@ def load16(address: Slot, state: State) -> Slot:
 
 def as_word(x: Nat, state: State) -> Slot:
   match state:
-    case Writing{sp, prefix, suffix, length, cursor, spare}:
+    case Writing{sp, prefix, suffix, length, cursor, spare, area}:
       Wide{x}
     case _:
       Long{x}
@@ -687,6 +777,24 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       store32(offset, s, ls, state)
     case StoreByte{} Push{Small{byte}, Push{Frontier{at, n}, s}}:
       store_byte(at, byte, ls, s, state)
+    case Static32{lo, mid, hi} s:
+      Run{ls, Push{Static{lo, mid, hi}, s}, state}
+    case LoadPair{} Push{Frame{at}, s}:
+      push(block_load(2n, Frame{at}, state), ls, s, state)
+    case StorePair{} Push{Flag{False{}}, Push{Frame{at}, s}}:
+      write_bytes(Parcel{[0n,0n]}, Frame{at}, ls, s, state)
+    case StorePair{} Push{Parcel{a <> b <> Nil{}}, Push{Frame{at}, s}}:
+      write_bytes(Parcel{[a,b]}, Frame{at}, ls, s, state)
+    case StoreByte{} Push{Small{x}, Push{Frame{at}, s}}:
+      write_bytes(Parcel{[x]}, Frame{at}, ls, s, state)
+    case StoreByte{} Push{Flag{b}, Push{Frame{at}, s}}:
+      write_bytes(Parcel{[Bool.pick(Nat,b,1n,0n)]}, Frame{at}, ls, s, state)
+    case Fill{} Push{Small{n}, Push{Flag{False{}}, Push{Frame{at}, s}}}:
+      write_bytes(Parcel{zeros(n)}, Frame{at}, ls, s, state)
+    case Copy{} Push{Small{n}, Push{src, Push{dst, s}}}:
+      transfer(n, src, dst, ls, s, state)
+    case Copy{} Push{Offset{n}, Push{Frame{at}, Push{Frontier{pos, spare}, s}}}:
+      write_bytes(block_load(n, Frame{at}, state), Frontier{pos, spare}, ls, s, state)
     case Add32{} Push{Flag{True{}}, Push{Used{+n, +spare}, s}}:
       Fork{Nat.is_lt(n, spare), Run{ls, Push{Used{1n+n, spare}, s}, state}, Trap{}}
     # The arena floor is at or below the initial cursor. The complete
@@ -701,8 +809,31 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{Available{n, spare}, s}, state}
     case Extend32{} Push{Available{n, spare}, s}:
       Run{ls, Push{Available64{n, spare}, s}, state}
-    case Gt64{} Push{Available64{n, spare}, Push{Long{1n}, s}}:
-      Fork{Nat.is_lt(n, spare), Run{ls, Push{Flag{False{}}, s}, state}, Trap{}}
+    case Gt64{} Push{Available64{n, spare}, Push{Long{by}, s}}:
+      Fork{Nat.is_le(Nat.add(n, by), spare), Run{ls, Push{Flag{False{}}, s}, state}, Trap{}}
+    # The scratch slice is packed into i64 as a 32-bit pointer and
+    # a 32-bit byte count. Preserve both until the final memory.copy.
+    case Extend32{} Push{Frame{at}, s}:
+      Run{ls, Push{SliceBase{at}, s}, state}
+    case Or64{} Push{High{+n}, Push{SliceBase{at}, s}}:
+      Fork{Nat.is_le(n,48n), Run{ls, Push{FrameView{at,n}, s}, state}, Trap{}}
+    case Shr64{} Push{Long{32n}, Push{FrameView{at, n}, s}}:
+      Run{ls, Push{Long{n}, s}, state}
+    case Wrap64{} Push{FrameView{at, n}, s}:
+      Run{ls, Push{Frame{at}, s}, state}
+    case Extend32{} Push{Offset{+n}, s}:
+      Fork{Nat.is_le(n,48n), Run{ls, Push{Long{n}, s}, state}, Trap{}}
+    case Mul64{} Push{Long{1n}, Push{Long{n}, s}}:
+      Run{ls, Push{Long{n}, s}, state}
+    case Extend32{} Push{Used{n, spare}, s}:
+      Run{ls, Push{Used64{n, spare}, s}, state}
+    case Add64{} Push{Long{by}, Push{Used64{n, +spare}, s}}:
+      +end = Nat.add(n, by)
+      Fork{Nat.is_le(end, spare), Run{ls, Push{Used64{end, spare}, s}, state}, Trap{}}
+    case Gt64{} Push{Limit{False{},32n}, Push{Used64{n, spare}, s}}:
+      Run{ls, Push{Flag{False{}}, s}, state}
+    case Wrap64{} Push{Used64{n, spare}, s}:
+      Run{ls, Push{Used{n, spare}, s}, state}
     case ReadFrame{} s:
       push(frame(state), ls, s, state)
     case WriteFrame{} Push{Frame{at}, s}:
@@ -713,6 +844,9 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{PageCount{}, s}, state}
     case Shl32{} Push{Small{16n}, Push{PageCount{}, s}}:
       Run{ls, Push{Capacity{}, s}, state}
+    case Add32{} Push{Flag{b}, Push{Frame{at}, s}}:
+      +end = Nat.add(at, Bool.pick(Nat,b,1n,0n))
+      Fork{Nat.is_le(end, 48n), Run{ls, Push{Frame{end}, s}, state}, Trap{}}
     case Add32{} Push{Small{n}, Push{Frame{at}, s}}:
       +end = Nat.add(at, n)
       Fork{Nat.is_le(end, 48n), Run{ls, Push{Frame{end}, s}, state}, Trap{}}
@@ -724,8 +858,6 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{Flag{False{}}, s}, state}
     case StoreNext64{} Push{v, Push{Frame{at}, s}}:
       store64(Push{v, Push{Frame{Nat.add(at, 8n)}, s}}, ls, state)
-    case Copy{} Push{Small{16n}, Push{Frame{src}, Push{dst, s}}}:
-      copy_record(src, dst, ls, s, state)
     case Br{d} EmptyStack{}:
       Jump{d, ls, state}
     case BrIf{d} Push{Flag{b}, EmptyStack{}}:
@@ -959,9 +1091,9 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{Address{ptr, i, data}, s}, state}
     case Add32{} Push{Offset{i}, Push{Address{ptr, at, data}, s}}:
       Run{ls, Push{Address{ptr, Nat.add(at, i), data}, s}, state}
-    case Add32{} Push{Offset{amount}, Push{Frontier{+n, +spare}, s}}:
-      ok = Bool.and(Nat.is_eq(amount, 1n), Nat.is_lt(n, spare))
-      Fork{ok, Run{ls, Push{Frontier{1n+n, spare}, s}, state}, Trap{}}
+    case Add32{} Push{Offset{amount}, Push{Frontier{n, +spare}, s}}:
+      +end = Nat.add(n, amount)
+      Fork{Nat.is_le(end, spare), Run{ls, Push{Frontier{end, spare}, s}, state}, Trap{}}
     case Load8{} Push{Pointer{ptr, +data}, s}:
       Fork{Nat.is_lt(0n, S.count(data)), Run{ls, Push{Small{byte(data, 0n)}, s}, state}, Trap{}}
     case Load8{} Push{Address{ptr, +i, +data}, s}:
@@ -1348,7 +1480,7 @@ def observe(f: Flow) -> S.Value:
   match f:
     case Run{ls, EmptyStack{}, Editing{Saved{}, fields}}:
       snapshot(fields)
-    case Run{ls, EmptyStack{}, Writing{Saved{}, prefix, +suffix, length, cursor, spare}}:
+    case Run{ls, EmptyStack{}, Writing{Saved{}, prefix, +suffix, length, cursor, spare, Area{0n, bytes, image}}}:
       ok = Bool.and(Nat.is_eq(length, S.count(suffix)), Nat.is_eq(cursor, S.count(suffix)))
       S.choose(S.bit(ok), S.Good{S.Buffer{prefix, suffix}}, S.Fault{})
     case Run{ls, stack, Returning{Plain{Saved{}}, out, scratch, 0n}}:

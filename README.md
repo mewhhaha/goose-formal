@@ -197,6 +197,16 @@ requires a contiguous buffer with room for the append in its arena,
 an inline length and no active header publication channels. It proves
 that the payload, length and arena cursor agree on return.
 
+A writer can also bind a fully initialized local array and append it,
+for example `let bytes: u8[2] = [first, second]; out.append(bytes);`.
+The [compiled array examples](examples/emission) use 48 bytes of
+reserved scratch space. Verify one directly with
+
+```sh
+./gooxedo verify ../goose-to-wasm/selfhost/main.goose wb_copy examples/emission/bulk \
+  --module ../goose-to-wasm/selfhost/wasm.goose --wasm -O2
+```
+
 ## Prove a state transition
 
 `make read` checks [`reader`](examples/reader_init), including the exact
@@ -303,13 +313,13 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [76 functions](examples/compiler.json)
-in that build. They include 69 compiler routines and seven
+as one optimized Wasm library and proves [80 functions](examples/compiler.json)
+in that build. They include 73 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,727 implemented top-level functions in the checked selfhost sources
+2,723 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
 - The [Wasm instruction and cache byte writers](examples/emission/byte)
@@ -317,6 +327,13 @@ as unproved. This count depends on the checkout.
   buffer. The [mask proof](src/Mask.bend) shows why the checked `as u8`
   always succeeds and why the emitted `i32.wrap_i64` and second mask
   preserve the byte.
+- [Byte pairs](examples/emission/pair) and
+  [triplets](examples/emission/triplet) preserve argument order.
+  The [bulk instruction writers](examples/emission/bulk) emit exactly
+  the [encoder's](src/Encode.bend) bytes for `memory.copy` and
+  `memory.fill` on memory zero. These proofs include the local arrays,
+  their initialization and the append. The compiled copy writer reads
+  a literal from the module's data section.
 - The [32-bit and 64-bit cache writers](examples/emission/cache) append
   four or eight bytes in little-endian order. Reading at the old end of
   the buffer recovers every input of the declared width. The

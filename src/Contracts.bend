@@ -62,6 +62,10 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Slice{enforce(x, rules), enforce(y, rules)}
     case G.While{x, y, op, b}:
       G.While{enforce(x, rules), enforce(y, rules), op, b}
+    case G.EmptyBytes{}:
+      G.EmptyBytes{}
+    case G.Append{x, y}:
+      G.Append{enforce(x, rules), enforce(y, rules)}
     case G.Push{x, y}:
       G.Push{enforce(x, rules), enforce(y, rules)}
     case G.Shr{x, y}:

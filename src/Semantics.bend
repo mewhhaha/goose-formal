@@ -101,6 +101,22 @@ def push(out: Atom, value: Atom) -> Value:
     case _ _:
       Fault{}
 
+# Fresh fixed byte arrays have no incoming prefix. Appending one
+# copies its contents by value, retaining the caller's prefix.
+def concat(xs: List<&2, Nat>, ys: List<&2, Nat>) -> List<&2, Nat>:
+  match xs:
+    case Nil{}:
+      ys
+    case a <> tail:
+      a <> concat(tail, ys)
+
+def splice(out: Atom, bytes: Atom) -> Value:
+  match out bytes:
+    case Buffer{prefix, xs} Buffer{Nil{}, ys}:
+      Good{Buffer{prefix, concat(xs, ys)}}
+    case _ _:
+      Fault{}
+
 def unsigned(v: Value) -> Value:
   match v:
     case Good{Int{width, x}}:

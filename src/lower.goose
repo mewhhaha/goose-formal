@@ -296,11 +296,32 @@ recursive fn emit_sum(c: Context, at: Node, work: Work&, out: u8[>..]&) {
     expr(c, at.right, work, out); out.push(')');
 }
 
+fn fixed_bytes(t: Ty) -> bool {
+    t.kind == 5 && t.array_kind == 0 && t.element == U8 && t.storage == 0 && t.flags == 0 && t.count > 0
+}
+
 recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect: bool = false) {
     let ir = c.ir;
     let n = ir.nodes[id];
     if n.coerced >= 0 { reject(ir, n, "implicit conversion"); }
-    if n.kind == N_PRODUCT && cursor_value(ir, n.ty) && n.first >= 0 {
+    if n.kind == N_ARRAY && fixed_bytes(ir.types[n.ty]) && writer(ir, c.function) {
+        let count = ir.types[n.ty].count;
+        var item = n.first;
+        var size = 0;
+        while item >= 0 {
+            if ir.nodes[item].ty != U8 { reject(ir, n, "expected byte array elements"); }
+            size++;
+            item = ir.nodes[item].next;
+        }
+        if size != count { reject(ir, n, "array length mismatch"); }
+        for i in count { out.append("S.apply(~S.push, "); }
+        out.append("S.buffer(Nil{})");
+        item = n.first;
+        while item >= 0 {
+            out.append(", "); expr(c, item, work, out); out.push(')');
+            item = ir.nodes[item].next;
+        }
+    } else if n.kind == N_PRODUCT && cursor_value(ir, n.ty) && n.first >= 0 {
         let data = ir.nodes[n.first];
         if data.next < 0 { reject(ir, n, "missing cursor field"); }
         let pos = ir.nodes[data.next];
@@ -517,15 +538,25 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         let s = ir.symbols[n.symbol];
         if (s.flags & S_BUILTIN) != 0 {
             if allow_effect && writer(ir, c.function) && s.declaration == -1 && s.name >= 0 &&
-                ir.tokens[s.name].push_name && n.first >= 0 {
+                (ir.tokens[s.name].push_name || ir.tokens[s.name].append_name) && n.first >= 0 {
                 let base = ir.nodes[n.first];
                 if base.kind != N_NAME || base.symbol != ir.nodes[c.function.first].symbol ||
                    base.ty != ir.nodes[c.function.first].ty || base.next < 0 ||
-                   ir.nodes[base.next].ty != U8 || ir.nodes[base.next].next >= 0 ||
-                   ir.types[n.ty].kind != 7 || ir.types[n.ty].element != U8 {
-                    reject(ir, n, "expected a byte pushed to the exclusive buffer");
+                   base.coerced >= 0 || ir.nodes[base.next].next >= 0 {
+                    reject(ir, n, "expected a write to the exclusive buffer");
                 }
-                out.append(str("S.apply(~S.push, v", c.cell, ", "));
+                let arg = ir.nodes[base.next];
+                if ir.tokens[s.name].append_name {
+                    if n.ty != 0 || arg.kind != N_NAME || !fixed_bytes(ir.types[arg.ty]) {
+                        reject(ir, n, "expected a fixed byte array");
+                    }
+                    out.append(str("S.apply(~S.splice, v", c.cell, ", "));
+                } else {
+                    if arg.ty != U8 || ir.types[n.ty].kind != 7 || ir.types[n.ty].element != U8 {
+                        reject(ir, n, "expected a byte pushed to the exclusive buffer");
+                    }
+                    out.append(str("S.apply(~S.push, v", c.cell, ", "));
+                }
                 expr(c, base.next, work, out); out.push(')');
                 return;
             }
@@ -800,13 +831,25 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         return;
     }
     if writer(ir, f) {
-        // Each statement reborrows the current buffer, never its original
-        // value. Only a direct writer call or the push builtin may do so.
+        // An immutable local keeps its own slot. Only effectful calls
+        // replace the binding for the exclusive buffer.
         while id >= 0 {
             let action = ir.nodes[id];
+            if action.kind == N_VARIABLE {
+                if action.symbol < 0 || (action.flags & (F_VAR | F_MULTI)) != 0 || action.right < 0 ||
+                   action.ty != ir.nodes[action.right].ty || action.coerced >= 0 {
+                    reject(ir, action, "expected an immutable writer local");
+                }
+                out.append(str("  +v", bindings.len, " : S.Value = "));
+                expr(Context { ir, bindings, f, cell }, action.right, work, out);
+                out.push(10);
+                bindings.push(Binding { action.symbol, action.ty });
+                id = action.next;
+                continue;
+            }
             if action.kind != N_CALL || action.symbol < 0 ||
                ((ir.symbols[action.symbol].flags & S_BUILTIN) == 0 && action.ty != 0) {
-                reject(ir, action, "expected a push or void writer call");
+                reject(ir, action, "expected a byte write or void writer call");
             }
             out.append(str("  +v", bindings.len, " : S.Value = "));
             expr(Context { ir, bindings, f, cell }, id, work, out, true);

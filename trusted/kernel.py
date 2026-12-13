@@ -429,7 +429,15 @@ def audit_inputs(kernel, signature, capture, function, target):
             elif writer and i == 0:
                 value = f"(Semantics_3a_buffer {name})"
                 capacity = nat(target["spare_bytes"]) if target is not None else nat(0)
-                slot = constructor("Wasm_3a_Output", pointer, name, capacity)
+                extra = []
+                if "\nWasm_3a_Workspace :" in kernel:
+                    image = constructor("Wasm_3a_Unknown")
+                    if target and (data := target.get("static_data")):
+                        a = data["address"]
+                        image = constructor("Wasm_3a_Image", nat(a & 127), nat(a >> 7 & 127),
+                                            nat(a >> 14), vector(map(nat, data["bytes"])))
+                    extra.append(image)
+                slot = constructor("Wasm_3a_Output", pointer, name, capacity, *extra)
             elif memory:
                 value = f"(Semantics_3a_view +{name})"
                 slot = constructor("Wasm_3a_Packed", pointer, f"(Semantics_3a_count {name})", name)
@@ -638,6 +646,12 @@ def audit(folder, target, signature, function, scope, post=None):
                                         ("Store_3a_put", "Store_3a_memory", "Store_3a_run")):
                 raise ValueError("missing absolute_store theorem in BendTT")
             checks["absolute_store"] = statement[1]
+            if "\nWasm_3a_Workspace :" in kernel:
+                statement = re.search(r"^Store_3a_absolute__copy : (.+) =$", kernel, re.M)
+                if not statement or not all(token in statement[1] for token in
+                                            ("Store_3a_put__block", "Store_3a_memory", "Store_3a_block")):
+                    raise ValueError("missing absolute_copy theorem in BendTT")
+                checks["absolute_copy"] = statement[1]
         if target.get("memory"):
             for name in ("absolute_load", "load_in_bounds", "no_address_wrap", "effective_address"):
                 label = "Memory_3a_" + name.replace("_", "__")

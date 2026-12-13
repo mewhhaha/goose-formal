@@ -57,6 +57,32 @@ class Layout:
     exports: dict
     code: bytes
     bodies: list
+    data: bytes = b""
+
+    def image(self, address, width):
+        """Read an initialized range after all active segments, in order."""
+        expect(type(width) is int and 0 < width <= 48 and type(address) is int
+               and 0 <= address < 1 << 20, "invalid static byte range")
+        initialized = [None] * width
+        r = Reader(self.data)
+        for _ in range(r.u32()):
+            mode = r.u32()
+            if mode == 1:  # Passive contents do not initialize memory.
+                r.vector()
+                continue
+            expect(mode == 0 or mode == 2 and r.u32() == 0, "expected active data in memory zero")
+            expect(r.byte() == 0x41, "expected constant data offset")
+            base = r.u32()
+            expect(not r.data[r.i - 1] & 64 and base < 1 << 31 and r.byte() == 11,
+                   "unsupported data offset")
+            contents = r.vector()
+            start = max(base, address)
+            end = min(base + len(contents), address + width)
+            if start < end:
+                initialized[start-address:end-address] = contents[start-base:end-base]
+        r.done()
+        expect(None not in initialized, "static bytes absent from active segments")
+        return {"address": address, "bytes": initialized}
 
     def body(self, index):
         expect(type(index) is int, "invalid function index")
@@ -120,7 +146,8 @@ def layout(module):
         code.i += length
         expect(code.i <= len(code.data), "incomplete code body")
     code.done()
-    return Layout(count, [signatures[i] for i in indices], exported, code.data, bodies)
+    return Layout(count, [signatures[i] for i in indices], exported, code.data, bodies,
+                  sections[11].data if 11 in sections else b"")
 
 
 def checked_signature(function, actual):
@@ -164,6 +191,10 @@ def helper_signature(actual):
 def audit_layout(module, target, functions):
     """Recompute all named extents and ABI shapes from the saved module."""
     parsed = layout(module)
+    if "static_data" in target:
+        image = target["static_data"]
+        expect(functions[0].get("writer") and image == parsed.image(image["address"], len(image["bytes"])),
+               "saved literal differs from the module data section")
     for position, entry in enumerate([target, *target.get("callees", [])]):
         _, actual, fields = parsed.body(entry["function_index"])
         for key, value in fields.items():

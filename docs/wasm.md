@@ -399,6 +399,40 @@ including header and arena metadata. Each destination byte is initialized
 with the complement of the expected result to expose missing stores.
 For floats the test uses a Wasm adapter to pass the exact payload bits.
 
+### Fixed byte arrays
+
+A local fixed array is a fresh sequence with an empty prefix. Its
+initializer must supply a byte for every element. The two projections
+check the array type and bind the local once. A later `out.append(bytes)`
+copies the sequence in order. The source write count determines the
+Wasm reservation even if the optimizer makes extra temporary stores.
+
+For the [pair](../examples/emission/pair), [triplet](../examples/emission/triplet)
+and [instruction](../examples/emission/bulk) writers, global 0 starts
+a disjoint 48-byte writable scratch area ending at or below global 10
+and the current memory limit. The machine checks every access against
+the portion currently allocated. It tracks individual bytes including
+zero initialization by `memory.fill`, and the two bytes of an unaligned
+`i32.load16_u` or `i32.store16`. Reads of uninitialized bytes fault.
+The stack top must be restored. Scratch contents are unspecified on return.
+
+The machine snapshots a `memory.copy` source before changing any
+destination byte. The `absolute_copy` theorem in
+[Store.bend](../src/Store.bend) proves that a payload copy replaces
+exactly its span in a flat byte list. It applies for arbitrary prefixes,
+previous writes and surrounding memory, given a source snapshot and
+enough space. It covers the payload operation. The frame, length and
+arena cursor have separate checks.
+
+The `wb_copy` example reads a four-byte constant from linear memory.
+The [layout reader](../trusted/layout.py) replays the active data segments
+in order, including overlaps. The audit checks the initialized bytes and
+their address against the module and the exact BendTT input. The code
+proof checks that the instruction uses this address and length. At
+entry these bytes must still hold the initialized values and be disjoint
+from the writable regions. The current profile accepts one such literal
+at a positive three-group signed LEB address.
+
 Paths that grow memory, use a variable-length header or call an
 unmodeled runtime helper cannot succeed in this proof. Their call
 instructions are included in the encoding check. The interpreter treats

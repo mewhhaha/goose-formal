@@ -1033,6 +1033,55 @@ if (name === "select") {
       assert(actual.equals(expected));
     }
   }
+} else if (["wb_pair", "wb_triplet", "wb_copy", "wb_fill"].includes(name)) {
+  const memory = instance.exports.memory.buffer;
+  const actual = Buffer.from(memory);
+  const expected = Buffer.from(actual);
+  const literal = {wb_copy: [0xfc, 10, 0, 0], wb_fill: [0xfc, 11, 0]}[name];
+  const width = literal?.length ?? (name === "wb_pair" ? 2 : 3);
+  assert.equal(wasm.spare_bytes, width);
+  const sp = instance.exports.s.value;
+  const limit = sp + wasm.scratch_bytes;
+  const end = actual.length - 32;
+  assert(sp > 8208 && limit <= end - 512);
+  if (name === "wb_copy") {
+    const {address, bytes} = wasm.static_data;
+    assert.deepEqual(bytes, literal);
+    assert.deepEqual([...actual.subarray(address, address + width)], literal);
+  }
+  let checks = 0;
+  for (const len of [0, 1, 19, 257]) {
+    for (const [header, base, pool] of [[257, end - len - width, end], [end, 1025, 8192]]) {
+      for (const mem of [actual, expected]) {
+        mem.fill(0, header, header + 24);
+        mem.writeUInt32LE(base, header);
+        mem.writeUInt32LE(pool, header + 8);
+        mem.writeUInt32LE(base, pool + 8);
+        for (let i = 0; i < len; i++) mem[base + i] = 17 + 53 * i;
+      }
+      // Each position takes all 256 byte values with distinct neighbors.
+      for (let i = 0; i < (literal ? 1 : 256); i++) {
+        const payload = literal ?? [i, i ^ 0xff, (i * 13 + 19) & 255].slice(0, width);
+        const guard = base + len;
+        actual.writeUInt32LE(len, header + 4);
+        actual.writeUInt32LE(guard, pool);
+        expected.writeUInt32LE(len + width, header + 4);
+        expected.writeUInt32LE(guard + width, pool);
+        expected.set(payload, guard);
+        actual.set(payload.map(x => x ^ 0xff), guard);
+        actual.fill(0xa5, sp, limit);
+        assert.equal(call(header, ...(literal ? [] : payload)), undefined);
+        assert.equal(instance.exports.s.value, sp);
+        assert.equal(instance.exports.a.value, 0);
+        assert.equal(instance.exports.memory.buffer, memory);
+        // Only the reserved scratch region may contain arbitrary bytes.
+        expected.set(actual.subarray(sp, limit), sp);
+        assert(actual.equals(expected), `${name} payload ${payload} at length ${len}`);
+        checks++;
+      }
+    }
+  }
+  console.log(name, checks, "memory comparisons");
 } else if (name.startsWith("write_") || name === "wb_byte" || /^cache_put_u(8|32|64)$/.test(name)) {
   const byteMask = name === "wb_byte" || name === "cache_put_u8";
   const [, kind, bits, order] = byteMask ? [name, "i", "8", "le"] :

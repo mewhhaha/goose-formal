@@ -385,6 +385,12 @@ def simulation(e, env, m):
       scan(op, byte, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}),
            G.eval(y, env, S.Exact{}), G.eval(y, env, S.Modulo{m}),
            simulation(x, env, m), simulation(y, env, m))
+    case G.EmptyBytes{}:
+      {==}
+    case G.Append{x, y}:
+      strict(~S.splice, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}),
+             G.eval(y, env, S.Exact{}), G.eval(y, env, S.Modulo{m}),
+             simulation(x, env, m), simulation(y, env, m))
     case G.Push{x, y}:
       strict(~S.push, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}),
              G.eval(y, env, S.Exact{}), G.eval(y, env, S.Modulo{m}),

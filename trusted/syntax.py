@@ -124,6 +124,8 @@ class Parser:
         if self.accept("["):
             if self.accept(":"):
                 name += "[:]"
+            elif self.text.isdecimal():
+                name += "[" + self.take()[1] + "]"
             else:
                 self.take(">")
                 self.take("..")
@@ -168,7 +170,9 @@ class Parser:
     def binding(self):
         name = self.name()
         if self.accept(":"):
-            self.type_name()
+            declared = self.type_name()
+            if re.fullmatch(r"u8\[[0-9]+\]", declared):
+                return name, declared
         return name
 
     def declaration(self):
@@ -234,6 +238,9 @@ class Parser:
         if self.accept("("):
             value = self.expression()
             self.take(")")
+        elif self.text == "[":
+            value = ("array", self.take(), self.series(self.expression, "]"))
+            self.take("]")
         elif self.text in ("true", "false"):
             value = ("bool", self.take())
         elif self.text and (self.text[0].isdigit() or self.text[0] == "'"):
@@ -320,7 +327,11 @@ class Checked:
             names = tuple(items) or (n,)
             value = self.shape(right)
             self.bindings.update({self.at(v)[1]: v["symbol"] for v in names})
-            return "decl", bool(n["flags"] & 1), tuple(map(self.at, names)), value
+            labels = tuple(map(self.at, names))
+            if value and value[0] == "array":
+                require(len(labels) == 1, "expected a single fixed array binding")
+                labels = ((labels[0], f"u8[{len(value[2])}]"),)
+            return "decl", bool(n["flags"] & 1), labels, value
         if k == 11:
             outer = self.bindings.copy()
             body = tuple(self.shape(v["id"]) for v in items)
@@ -345,7 +356,7 @@ class Checked:
             args = tuple(self.shape(v["id"]) for v in items)
             target = self.targets.get(n["symbol"])
             if target is None:
-                require(token[1] in ("len", "push") and token[1] == self.builtins.get(n["symbol"]),
+                require(token[1] in ("len", "push", "append") and token[1] == self.builtins.get(n["symbol"]),
                         "unexpected builtin name")
                 pos = self.positions[n["token"]]
                 origin = self.sources[self.module].tokens
@@ -361,6 +372,8 @@ class Checked:
             return "index", token, self.shape(left), self.shape(right)
         if k == 23:
             return "slice", token, self.shape(left), self.shape(right), self.shape(n["third"])
+        if k == 24:
+            return "array", token, tuple(self.shape(v["id"]) for v in items)
         if k == 26:
             fields = tuple((self.at(v) if v["token"] != -1 else None, self.shape(v["right"])) for v in items)
             return "product", token, self.at(self.nodes[left]), fields

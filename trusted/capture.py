@@ -607,8 +607,11 @@ class Projection:
                     prefixes.append(f"G.Let{{{slots[0]}n, {tree},")
         elif writer:
             for n in statements:
-                value = self.write_action(n, scope)
-                prefixes.append(f"G.Let{{{slots[0]}n, {value},")
+                if n["kind"] == 10:
+                    slot, value = self.writer_local(fn, n, scope)
+                else:
+                    slot, value = slots[0], self.write_action(n, scope)
+                prefixes.append(f"G.Let{{{slot}n, {value},")
             tree = f"G.Name{{{slots[0]}n}}"
         else:
             require(statements and statements[-1]["kind"] == 33, "missing final return")
@@ -655,10 +658,32 @@ class Projection:
             value = f"G.Binary{{S.{tag}{{}}, G.Member{{{slot}n, {key}n}}, {value}}}"
         return f"G.Update{{{slot}n, {key}n, {value}}}"
 
+    def writer_local(self, fn, n, scope):
+        init = row(self.nodes, n["right"])
+        require(not n["flags"] & (1 << 23) and n["type_id"] == init["type_id"],
+                "expected an immutable writer local without conversion")
+        if init["kind"] != 24:
+            value = self.term(init["id"], scope)
+            return self.bind(fn, n, 10, scope), value
+        self.record(init)
+        ty = row(self.types, n["type_id"])
+        items = list(chain(self.nodes, init["first"]))
+        require(init["coerced_type"] == init["captures"] == -1
+                and ty["kind"] == 5 and ty["array_kind"] == ty["flags"] == ty["storage"] == 0
+                and ty["element"] == 6 and ty["count"] == len(items) == ty["size"] > 0,
+                "expected fully initialized fixed byte array")
+        self.check_type(6)
+        value = "G.EmptyBytes{}"
+        for item in items:
+            require(item["type_id"] == 6, "expected byte array element")
+            value = f"G.Push{{{value}, {self.term(item['id'], scope)}}}"
+        desc = {"name": f"u8[{len(items)}]"}
+        return self.bind(fn, n, 10, scope, desc), value
+
     def write_action(self, n, scope):
         self.record(n)
         require(n["kind"] == 20 and n["coerced_type"] == n["captures"] == -1,
-                "expected a push or void writer call")
+                "expected a byte write or void writer call")
         sym = row(self.symbols, n["symbol"])
         if not sym["flags"] & 64:
             require(n["type_id"] == 0, "expected a void writer call")
@@ -668,11 +693,22 @@ class Projection:
         label = row(self.nodes, n["left"])
         self.record(label)
         require(sym["node"] == -1 and label["kind"] == 17 and label["symbol"] == n["symbol"]
-                and row(self.tokens, sym["name_token"])["text"] == "push"
-                and len(args) == 2 and args[1]["type_id"] == 6
+                and len(args) == 2, "expected a byte writer builtin")
+        slot, _ = self.ref_name(args[0], scope)
+        name = row(self.tokens, sym["name_token"])["text"]
+        if name == "append":
+            arg = args[1]
+            self.record(arg)
+            require(n["type_id"] == 0 and arg["kind"] == 17 and arg["symbol"] in scope
+                    and arg["captures"] == arg["coerced_type"] == -1, "expected a fixed byte array local")
+            binding = self.bindings[arg["symbol"]]
+            decl = row(self.nodes, binding["node"])
+            require(decl["kind"] == 10 and decl["type_id"] == arg["type_id"]
+                    and row(self.nodes, decl["right"])["kind"] == 24, "invalid array argument")
+            return f"G.Append{{G.Name{{{slot}n}}, G.Name{{{binding['slot']}n}}}}"
+        require(name == "push" and args[1]["type_id"] == 6
                 and ret["kind"] == 7 and ret["element"] == 6 and ret["flags"] == 0,
                 "expected the byte push builtin")
-        slot, _ = self.ref_name(args[0], scope)
         return f"G.Push{{G.Name{{{slot}n}}, {self.term(args[1]['id'], scope)}}}"
 
     def statements(self, fn, statements, results, scope, prefixes):

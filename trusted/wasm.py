@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from itertools import product
 from pathlib import Path
 
-from .capture import projected_records
+from .capture import chain, projected_records
 from .layout import checked_signature, expect, helper_signature
 from .obligations import offset_cases
 
@@ -60,7 +60,7 @@ def locate(ir, function, source, stats, module):
 
 
 PLAIN = {
-    0x1a: "Drop", 0x7c: "Add64",
+    0x1a: "Drop", 0x7c: "Add64", 0x7e: "Mul64",
     0xbe: "From32", 0xbf: "From64", 0xbc: "To32", 0xbd: "To64",
     0x6b: "Sub32", 0x76: "Shr32", 0x74: "Shl32", 0xc1: "Extend16",
     0xac: "ExtendS32", 0xad: "Extend32", 0x86: "Shl64", 0x83: "And64", 0x84: "Or64", 0x72: "Or32",
@@ -79,7 +79,7 @@ def groups(index):
     return f"W.Groups{{{index % 128}n, {index // 128}n}}"
 
 
-def instruction(r, op):
+def instruction(r, op, images=None):
     if op in PLAIN:
         return PLAIN[op] + "{}"
     if op in INDEXED:
@@ -96,7 +96,11 @@ def instruction(r, op):
         expect(r.byte() == 0, "expected default memory")
         return "Pages{}" if op == 0x3f else "Grow{}"
     if op == 0xfc:
-        expect(r.take(3) == bytes([10, 0, 0]), "expected local memory.copy")
+        operation = r.u32()
+        if operation == 11:
+            expect(r.byte() == 0, "expected local memory.fill")
+            return "Fill{}"
+        expect(operation == 10 and r.take(2) == bytes([0, 0]), "expected local memory.copy")
         return "Copy{}"
     if op == 0x41:
         n = r.byte()
@@ -117,9 +121,16 @@ def instruction(r, op):
         if second >= 192 and r.data[r.i:r.i+1] == b"\0":
             r.byte()
             return f"Large32{{{groups((n & 127) + ((second & 127) << 7))}}}"
-        expect(n == 255, "unsupported i32.const")
-        expect(second == 255 and r.byte() == 3, "unsupported i32 mask")
-        return "Mask16{}"
+        expect(second >= 128, "unsupported i32.const")
+        third = r.byte()
+        if (n, second, third) == (255, 255, 3):
+            return "Mask16{}"
+        # Retain all three LEB groups. The following literal length is
+        # only a hint for choosing which initialized bytes to quote.
+        expect(images is not None and 0 < third < 64 and r.data[r.i:r.i+1] == b"\x41"
+               and r.i + 2 <= len(r.data), "unsupported i32.const")
+        images.add(((n & 127) + ((second & 127) << 7) + (third << 14), r.data[r.i+1]))
+        return f"Static32{{{n & 127}n, {second & 127}n, {third}n}}"
     if op == 0x42:
         n = 0
         for shift in range(0, 64, 7):
@@ -141,6 +152,9 @@ def instruction(r, op):
         power = -n if n < 0 else n + 1
         expect(power & (power - 1) == 0, "unsupported i64.const")
         return f"Boundary64{{{n < 0}{{}}, {power.bit_length() - 1}n}}"
+    if op in (0x2f, 0x3b):
+        expect((r.u32(), r.u32()) == (0, 0), "expected unaligned halfword access")
+        return "LoadPair{}" if op == 0x2f else "StorePair{}"
     if op == 0x2e:
         expect((r.u32(), r.u32()) == (1, 0), "unsupported signed i16 load")
         return "LoadS16{}"
@@ -162,7 +176,7 @@ def instruction(r, op):
     raise ValueError(f"Wasm capture: unsupported opcode 0x{op:02x} at byte {r.base+r.i-1}")
 
 
-def sequence(r, call, stop=0x0b, local_depth=None):
+def sequence(r, call, stop=0x0b, local_depth=None, images=None):
     # In a value conditional, branches may target nested void blocks
     # without crossing the value-producing label.
     inner = None if local_depth is None else local_depth + 1
@@ -171,16 +185,16 @@ def sequence(r, call, stop=0x0b, local_depth=None):
         if op in (2, 3):
             expect(r.byte() == 0x40, "expected empty block type")
             label = "Block" if op == 2 else "Loop"
-            ops.append("W." + label + "{" + sequence(r, call, local_depth=inner))
+            ops.append("W." + label + "{" + sequence(r, call, local_depth=inner, images=images))
         elif op == 4:
             kind = r.byte()
             if kind == 0x40:
-                ops.append("W.IfVoid{" + sequence(r, call, local_depth=inner))
+                ops.append("W.IfVoid{" + sequence(r, call, local_depth=inner, images=images))
             else:
                 expect(kind in (0x7f, 0x7e), "expected integer conditional")
                 tag = "If32" if kind == 0x7f else "If64"
-                yes = sequence(r, call, 5, 0)
-                no = sequence(r, call, 11, 0)
+                yes = sequence(r, call, 5, 0, images)
+                no = sequence(r, call, 11, 0, images)
                 ops.append("W." + tag + "{" + yes + ", " + no)
         elif op == 0x10:
             index = r.u32()
@@ -201,7 +215,7 @@ def sequence(r, call, stop=0x0b, local_depth=None):
         else:
             if local_depth is not None and op in (0x0c, 0x0d):
                 expect(r.i < len(r.data) and r.data[r.i] < local_depth, "branch exits value conditional")
-            ops.append("W.Step{W." + instruction(r, op))
+            ops.append("W.Step{W." + instruction(r, op, images))
     return "".join(op + ",\n    " for op in ops) + "W.End{}" + "}" * len(ops)
 
 
@@ -282,7 +296,12 @@ class Target:
                     tag = "Wide"
                 slot = f"W.{tag}{{p{i}}}"
             if capture.writer and i == 0:
-                slot = f"W.Output{{ptr0, p0, {self.metadata['spare_bytes']}n}}"
+                image = "W.Unknown{}"
+                if data := self.metadata.get("static_data"):
+                    a = data["address"]
+                    values = ", ".join(f"{b}n" for b in data["bytes"])
+                    image = f"W.Image{{{a & 127}n, {(a >> 7) & 127}n, {a >> 14}n, [{values}]}}"
+                slot = f"W.Output{{ptr0, p0, {self.metadata['spare_bytes']}n, {image}}}"
             if capture.reference and i == 0:
                 slot = "W.Ref{record, ptr0, p0, p1}"
             index = i - int(bool(capture.reference) and i > 0) + len(capture.records) - first
@@ -394,6 +413,7 @@ def decode(ir, captured, source, stats, module):
     main = next(iter(located))
     bodies = {}
     active = set()
+    images = set() if captured.writer else None
 
     def visit(i):
         expect(i in located and i not in active, f"unresolved or recursive call to function {i}")
@@ -419,7 +439,7 @@ def decode(ir, captured, source, stats, module):
                 calls.extend(bodies[j].calls)
                 return arity
 
-            code = sequence(reader, call)
+            code = sequence(reader, call, images=images)
             reader.done()
             bodies[i] = Body(instructions, code, calls)
             active.remove(i)
@@ -430,10 +450,31 @@ def decode(ir, captured, source, stats, module):
     meta = located[main][1]
     meta["memory"] = captured.memory
     if captured.writer:
-        # Count stores once per call site. The limit becomes an actual
-        # input to the interpreter. A repeated loop cannot exceed it.
-        bodies_used = [main, *(j for j, _ in bodies[main].calls)]
-        spare = sum(bodies[i].code.count("W.StoreByte{}") for i in bodies_used)
+        # Count the projected source writes, independent of how many
+        # temporary stores the optimizer uses. Wasm checks the limit
+        # on each actual payload write and both final header values.
+        nodes = ir["nodes"]
+        sizes = {}
+
+        def reservation(root):
+            if root not in sizes:
+                size = 0
+                for stmt in chain(nodes, nodes[nodes[root]["right"]]["first"]):
+                    if stmt["kind"] == 10:
+                        continue
+                    target = ir["symbols"][stmt["symbol"]]
+                    if target["flags"] & 64:
+                        arg = nodes[nodes[stmt["first"]]["next"]]
+                        size += 1 if arg["type_id"] == 6 else ir["types"][arg["type_id"]]["count"]
+                    else:
+                        size += reservation(target["node"])
+                sizes[root] = size
+            return sizes[root]
+
+        spare = reservation(functions[0]["root"])
+        if images:
+            expect(len(images) == 1, "expected one static byte range")
+            meta["static_data"] = module.image(*next(iter(images)))
         expect(spare <= 255, "writer exceeds supported reservation")
         meta["spare_bytes"] = spare
     resolver = any(located[i][1].get("runtime") for i in bodies)

@@ -18,6 +18,7 @@ let N_CALL = 20;
 let N_MEMBER = 21;
 let N_INDEX = 22;
 let N_SLICE = 23;
+let N_ARRAY = 24;
 let N_PRODUCT = 26;
 let N_IF = 27;
 let N_WHILE = 28;
@@ -54,10 +55,11 @@ struct Node {
 }
 struct Token {
     source: i64 = -1, line: i64 = -1, target: i64 = -1, len_name: bool = false, push_name: bool = false,
+    append_name: bool = false,
     from_bits: i64 = -1, to_bits: i64 = -1,
 }
 struct Symbol { flags: i64 = 0, declaration: i64 = -1, name: i64 = -1 }
-struct Ty { declaration: i64 = -1, array_kind: i64 = -1, storage: i64 = -1, kind: i64 = -1, element: i64 = -1, first: i64 = -1, flags: i64 = 0 }
+struct Ty { count: i64 = -1, declaration: i64 = -1, array_kind: i64 = -1, storage: i64 = -1, kind: i64 = -1, element: i64 = -1, first: i64 = -1, flags: i64 = 0 }
 struct IR { nodes: const Node[:], tokens: const Token[:], symbols: const Symbol[:], types: const Ty[:] }
 
 fn fail(message: const u8[:]) {
@@ -108,6 +110,7 @@ fn read_token(r: json::Reader&, requests: u8[:][:]) -> Token {
             t.target = target_index(requests, s);
             t.len_name = s == "len";
             t.push_name = s == "push";
+            t.append_name = s == "append";
             if s == "\"gs_f32_from_bits\"" { t.from_bits = F32; }
             if s == "\"gs_f64_from_bits\"" { t.from_bits = F64; }
             if s == "\"gs_f32_to_bits\"" { t.to_bits = F32; }
@@ -133,6 +136,7 @@ fn read_type(r: json::Reader&) -> Ty {
     json::each_member(r) { k =>
         if k == "kind" { t.kind = json::read_int(r); }
         else if k == "declaration" { t.declaration = json::read_int(r); }
+        else if k == "count" { t.count = json::read_int(r); }
         else if k == "array_kind" { t.array_kind = json::read_int(r); }
         else if k == "storage" { t.storage = json::read_int(r); }
         else if k == "element" { t.element = json::read_int(r); }

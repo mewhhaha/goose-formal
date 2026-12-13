@@ -102,6 +102,16 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       64n <> 0n <> tail
     case W.Copy{}:
       252n <> 10n <> 0n <> 0n <> tail
+    case W.Fill{}:
+      252n <> 11n <> 0n <> tail
+    case W.LoadPair{}:
+      47n <> 0n <> 0n <> tail
+    case W.StorePair{}:
+      59n <> 0n <> 0n <> tail
+    case W.Static32{a, b, c}:
+      65n <> Nat.add(128n,a) <> Nat.add(128n,b) <> c <> tail
+    case W.Mul64{}:
+      126n <> tail
     case W.Mul32{}:
       108n <> tail
     case W.LoadField{True{}, offset}:
