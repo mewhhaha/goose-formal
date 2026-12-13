@@ -86,8 +86,8 @@ fn cursor_field(c: Context, n: Node) -> i64 {
 fn bend_type(ty: i64, memory: bool) -> const u8[:] {
     if ty == BOOL { return "Bool"; }
     if ty == BYTES && memory { return "List<&2, Nat>"; }
-    if (ty >= I8 && ty <= U64) || ty == BYTES { return "Nat"; }
-    fail("unsupported type, expected bool, integer or const u8[:]");
+    if (ty >= I8 && ty <= F64) || ty == BYTES { return "Nat"; }
+    fail("unsupported type, expected bool, integer, float bits or const u8[:]");
     return "";
 }
 
@@ -251,6 +251,25 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             if s.declaration < 0 || n.left < 0 || ir.nodes[n.left].kind != N_NAME ||
                 ir.nodes[n.left].symbol != n.symbol { reject(ir, n, "expected a direct call"); }
             let f = ir.nodes[s.declaration];
+            if (f.flags & 8) != 0 {
+                // These four width-preserving intrinsics have direct Wasm
+                // reinterpret instructions. No foreign call is executed.
+                if f.kind != N_FUNCTION || f.integer < 0 || f.right >= 0 || n.first < 0 ||
+                   ir.nodes[n.first].next >= 0 || f.left < 0 || f.first < 0 ||
+                   ir.nodes[f.left].ty != n.ty || ir.nodes[f.left].next >= 0 ||
+                   ir.nodes[f.first].next >= 0 || ir.nodes[f.first].ty != ir.nodes[n.first].ty {
+                    reject(ir, n, "unsupported external call");
+                }
+                let tok = ir.tokens[f.integer];
+                let arg = ir.nodes[n.first].ty;
+                if tok.from_bits == n.ty && (n.ty == F32 || n.ty == F64) && arg == n.ty - 2 {
+                    out.append(if n.ty == F32 { "S.from32(" } else { "S.from64(" });
+                } else if tok.to_bits == arg && (arg == F32 || arg == F64) && n.ty == arg - 2 {
+                    out.append(if arg == F32 { "S.to32(" } else { "S.to64(" });
+                } else { reject(ir, n, "unsupported external call"); }
+                expr(c, n.first, work, out); out.push(')');
+                return;
+            }
             check_function(ir, f);
             let mutates = stateful(ir, f);
             if mutates && (!allow_effect || c.cell < 0) { reject(ir, n, "effectful call outside tail position"); }
@@ -559,7 +578,8 @@ fn lower(ir: IR, target: i64, selected: const u8[:], out: u8[>..]&) {
             continue;
         }
         out.append(str("+p", i, ": ", bend_type(ty, memory)));
-        let convert = if ty == BOOL { "bit" } else if ty == I8 { "i8" } else if ty == I16 { "i16" } else if ty == BYTES {
+        let convert = if ty == BOOL { "bit" } else if ty == I8 { "i8" } else if ty == I16 { "i16" }
+            else if ty == F32 { "f32" } else if ty == F64 { "f64" } else if ty == BYTES {
             if memory { "view" } else { "extent" }
         } else { "word" };
         args.append(str("S.", convert, "(p", i, ")"));

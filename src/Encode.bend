@@ -35,6 +35,14 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       65n <> 255n <> 255n <> 3n <> tail
     case W.Shl32{}:
       116n <> tail
+    case W.From32{}:
+      190n <> tail
+    case W.From64{}:
+      191n <> tail
+    case W.To32{}:
+      188n <> tail
+    case W.To64{}:
+      189n <> tail
     case W.Extend16{}:
       193n <> tail
     case W.Mask32{}:

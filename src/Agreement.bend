@@ -28,6 +28,8 @@ def entry(x: S.Value, b: Bool, -rest: Type, ok: F.accept(S.predicate(x), b, rest
       match ok:
     case S.Good{S.Int{w, n}} _:
       match ok:
+    case S.Good{S.Float{w, n}} _:
+      match ok:
     case S.Good{S.View{o, n, data}} _:
       match ok:
     case S.Good{S.Pair{a, d}} _:

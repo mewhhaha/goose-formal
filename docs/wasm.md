@@ -82,6 +82,20 @@ operations under the usual input width assumptions. The runtime tests
 call the captured body at unaligned addresses and at the end of memory,
 compare the result with JavaScript's `DataView` and check all memory.
 
+## Floating-point payloads
+
+The binary readers use `gs_f32_from_bits` and `gs_f64_from_bits`.
+The IR capture checks the literal external symbol, argument and result
+types. The Wasm proof tracks the width and payload through
+`f32.reinterpret_i32` or `f64.reinterpret_i64`, both in calls and after
+inlining. It requires the exact payload on return, even for NaNs.
+
+The [runtime comparison](../tests/wasm.mjs) imports the compiled reader
+into a small second Wasm module. It converts the result back to integer
+bits there, before a JavaScript conversion could change a NaN.
+The cases include negative zero, infinities, a subnormal value and
+quiet and signaling NaNs with nonzero payloads.
+
 ## Addressing memory
 
 The [memory proofs](../src/Memory.bend) cover a packed slice and an i64

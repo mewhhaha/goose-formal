@@ -19,6 +19,10 @@ type Instr is Data:
   Mask16{}
   Shl32{}
   Extend16{}
+  From32{}
+  From64{}
+  To32{}
+  To64{}
   Count64{}
   Const64{value: Nat}
   Wrap64{}
@@ -74,6 +78,8 @@ type Slot is Data:
   Signed16{bits: Nat}
   Half{bits: Nat}
   Full32{bits: Nat}
+  Float32{bits: Nat}
+  Float64{bits: Nat}
   Extended{bits: Nat}
   Raised{width: Nat, bits: Nat}
   LowMask{}
@@ -382,6 +388,16 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{Signed8{x}, s}, state}
     case Extend16{} Push{Signed16{x}, s}:
       Run{ls, Push{Signed16{x}, s}, state}
+    case From32{} Push{Full32{x}, s}:
+      Run{ls, Push{Float32{x}, s}, state}
+    case From32{} Push{Flag{False{}}, s}:
+      Run{ls, Push{Float32{0n}, s}, state}
+    case From64{} Push{Long{x}, s}:
+      Run{ls, Push{Float64{x}, s}, state}
+    case To32{} Push{Float32{x}, s}:
+      Run{ls, Push{Full32{x}, s}, state}
+    case To64{} Push{Float64{x}, s}:
+      Run{ls, Push{Long{x}, s}, state}
     case Extend16{} Push{Half{x}, s}:
       Run{ls, Push{Signed16{x}, s}, state}
     case Extend16{} Push{Flag{False{}}, s}:
@@ -657,6 +673,10 @@ def result(stack: Stack) -> S.Value:
       S.bit(b)
     case Push{Flag{b}, Push{Region{ptr, at, n, data}, EmptyStack{}}}:
       S.Good{S.Pair{S.View{at, n, data}, S.Bit{b}}}
+    case Push{Flag{b}, Push{Float32{x}, EmptyStack{}}}:
+      S.Good{S.Pair{S.Float{32n, x}, S.Bit{b}}}
+    case Push{Flag{b}, Push{Float64{x}, EmptyStack{}}}:
+      S.Good{S.Pair{S.Float{64n, x}, S.Bit{b}}}
     case Push{Flag{b}, Push{Signed16{x}, EmptyStack{}}}:
       S.Good{S.Pair{S.Int{16n, x}, S.Bit{b}}}
     case Push{Flag{b}, Push{Half{x}, EmptyStack{}}}:

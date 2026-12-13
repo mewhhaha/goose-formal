@@ -34,6 +34,8 @@ let U8 = 6;
 let U16 = 7;
 let U32 = 8;
 let U64 = 9;
+let F32 = 10;
+let F64 = 11;
 let BYTES = 12;
 let F_VAR = 1;
 let F_GENERIC = 128;
@@ -50,6 +52,7 @@ struct Node {
 }
 struct Token {
     source: i64 = -1, line: i64 = -1, target: i64 = -1, len_name: bool = false,
+    from_bits: i64 = -1, to_bits: i64 = -1,
 }
 struct Symbol { flags: i64 = 0, declaration: i64 = -1, name: i64 = -1 }
 struct Ty { kind: i64 = -1, element: i64 = -1, first: i64 = -1, flags: i64 = 0 }
@@ -102,6 +105,10 @@ fn read_token(r: json::Reader&, requests: u8[:][:]) -> Token {
             let s = json::read_string(r, scratch);
             t.target = target_index(requests, s);
             t.len_name = s == "len";
+            if s == "\"gs_f32_from_bits\"" { t.from_bits = F32; }
+            if s == "\"gs_f64_from_bits\"" { t.from_bits = F64; }
+            if s == "\"gs_f32_to_bits\"" { t.to_bits = F32; }
+            if s == "\"gs_f64_to_bits\"" { t.to_bits = F64; }
         } else { json::skip(r); }
     };
     return t;

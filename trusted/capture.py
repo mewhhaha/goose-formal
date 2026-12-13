@@ -20,6 +20,8 @@ TYPES = {
     7: ("u16", "Nat", 3, 16, 1),
     8: ("u32", "Nat", 3, 32, 1),
     9: ("u64", "Nat", 3, 64, 1),
+    10: ("f32", "Nat", 4, 32, 0),
+    11: ("f64", "Nat", 4, 64, 0),
     12: ("const u8[:]", "Nat", 6, -1, 4),
 }
 # Use the operator spelling from the token, independently of the lowering
@@ -110,7 +112,7 @@ class Capture:
             if self.reference and i < 2:
                 continue
             slot = i - int(bool(self.reference))
-            tag = {1: "bit", 2: "i8", 3: "i16", 12: "view" if self.memory else "extent"}.get(ty, "word")
+            tag = {1: "bit", 2: "i8", 3: "i16", 10: "f32", 11: "f64", 12: "view" if self.memory else "extent"}.get(ty, "word")
             env = f"G.Bind{{{slot}n, S.{tag}(p{i}), {env}}}"
 
         imports = """import Base
@@ -167,6 +169,7 @@ class Projection:
         self.symbols = ir["symbols"]
         self.bindings = {}
         self.constants = {}
+        self.intrinsics = {}
         self.projection = {}
         self.functions = {}
         self.active = set()
@@ -447,6 +450,9 @@ class Projection:
         require(ref["kind"] == 17 and ref["symbol"] == symbol["id"], "expected direct callee")
         fn = row(self.nodes, symbol["node"])
         require(fn["symbol"] == symbol["id"], "wrong call target")
+        if fn["flags"] & 8:
+            require(not (results or effect), "external call with multiple results or effects")
+            return self.intrinsic(n, fn, args, scope)
         target = self.function(fn)
         require(bool(target["reference"]) == effect, "call effect mismatch")
         values = []
@@ -466,8 +472,9 @@ class Projection:
             if (row(self.tokens, at["token"])["text"] == "+"
                     and row(self.nodes, at["left"])["kind"] == 17
                     and row(self.nodes, at["right"])["kind"] == 12):
-                owner = self.functions[self.bindings[args[0]["symbol"]]["owner"]]
-                if owner["params"][:1] == [12] and values[0] == f"G.Name{{{owner['slots'][0]}n}}":
+                binding = self.bindings[args[0]["symbol"]]
+                owner = self.functions[binding["owner"]]
+                if owner["params"][:1] == [12] and binding["slot"] == owner["slots"][0]:
                     values[1] = (f"G.Endpoint{{{self.term(at['left'], scope)}, "
                                  f"{self.term(at['right'], scope)}}}")
                     check = f"G.Binary{{S.Le{{}}, {values[1]}, G.Length{{{values[0]}}}}}"
@@ -476,6 +483,33 @@ class Projection:
             frame = f"G.Let{{{slot}n, {value}, {frame}}}"
         call = f"G.Call{{{target['index']}n, {frame}}}"
         return f"G.If{{{check}, {call}, G.Abort{{}}}}" if check else call
+
+    def intrinsic(self, n, fn, args, scope):
+        self.record(fn)
+        symbol = row(self.symbols, fn["symbol"])
+        signature = row(self.types, fn["type_id"])
+        require(fn["kind"] == 3 and fn["flags"] & (8 | 128 | 256 | 65536 | (1 << 54)) == 264
+                and fn["right"] == fn["third"] == fn["captures"] == -1 and symbol["owner"] == -1
+                and symbol["type_id"] == fn["type_id"] and signature["kind"] == 10
+                and signature["declaration"] == fn["id"] and signature["first"] == fn["first"]
+                and len(args) == 1, "unsupported external call")
+        link = row(self.tokens, fn["integer"])
+        operations = {'"gs_f32_from_bits"': (8, 10, "From32"), '"gs_f64_from_bits"': (9, 11, "From64"),
+                      '"gs_f32_to_bits"': (10, 8, "To32"), '"gs_f64_to_bits"': (11, 9, "To64")}
+        require(link["kind"] == 4 and link["text"] in operations, "unsupported external call")
+        source, result, op = operations[link["text"]]
+        self.check_type(source)
+        self.check_type(result)
+        param = row(self.nodes, fn["first"])
+        ret = row(self.nodes, fn["left"])
+        self.record(param)
+        self.record(ret)
+        require(param["kind"] == 4 and param["next"] == ret["next"] == -1
+                and param["type_id"] == args[0]["type_id"] == source
+                and signature["element"] == ret["type_id"] == n["type_id"] == result,
+                "wrong bit reinterpretation signature")
+        self.intrinsics[fn["id"]] = link
+        return f"G.{op}{{{self.term(args[0]['id'], scope)}}}"
 
     def join(self, n, scope):
         """Check the precise widening, shift and disjoint OR on two limbs."""
@@ -635,6 +669,8 @@ def capture(ir, name, params=None, module=0):
     evidence = {"function": name, "root": fn["root"], "symbols": project.bindings,
                 "uses_memory": project.memory, "functions": list(project.functions.values()),
                 "nodes": nodes, "tokens": [ir["tokens"][i] for i in sorted({n["token"] for n in nodes})]}
+    if project.intrinsics:
+        evidence["intrinsics"] = project.intrinsics
     if project.constants:
         evidence["constants"] = project.constants
     parameters = [12, 5, *fn["params"][1:]] if fn["reference"] else fn["params"]

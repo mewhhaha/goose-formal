@@ -58,6 +58,14 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.First{enforce(x, rules)}
     case G.Second{x}:
       G.Second{enforce(x, rules)}
+    case G.From32{x}:
+      G.From32{enforce(x, rules)}
+    case G.From64{x}:
+      G.From64{enforce(x, rules)}
+    case G.To32{x}:
+      G.To32{enforce(x, rules)}
+    case G.To64{x}:
+      G.To64{enforce(x, rules)}
     case G.WrapI8{x}:
       G.WrapI8{enforce(x, rules)}
     case G.WrapI16{x}:

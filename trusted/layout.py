@@ -67,8 +67,9 @@ class Layout:
         groups = []
         for _ in range(body.u32()):
             num, ty = body.u32(), body.byte()
-            expect(ty in (0x7e, 0x7f), "non-integer local")
-            groups.append([num, "i32" if ty == 0x7f else "i64"])
+            types = {0x7f: "i32", 0x7e: "i64", 0x7d: "f32", 0x7c: "f64"}
+            expect(ty in types, "non-numeric local")
+            groups.append([num, types[ty]])
         return body, self.signatures[rank], {
             "function_index": index, "exports": self.exports.get(index, []), "local_groups": groups,
             "body_offset": base, "instruction_offset": base + body.i, "end_offset": base + length,
@@ -127,7 +128,9 @@ def checked_signature(function, actual):
     ref_id = reference["id"] if reference else None
 
     def abi(types):
-        return bytes(0x7f if t in (1, 2, 3, 4, 6, 7, 8, ref_id) else 0x7e for t in types)
+        codes = {10: 0x7d, 11: 0x7c}
+        return bytes(0x7f if t in (1, 2, 3, 4, 6, 7, 8, ref_id) else codes.get(t, 0x7e)
+                     for t in types)
 
     expect(actual == (abi(function["params"]), abi(function["results"])),
            "Wasm signature differs from Goose ABI")

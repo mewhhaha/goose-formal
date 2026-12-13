@@ -87,6 +87,14 @@ zero and leaves the original position intact. The proof checks the
 The [Wasm proof](examples/binary/cursor/BACKEND.bend) compares the return
 values and the full cursor, including the original byte list.
 
+`make floats` covers the eight binary32 and binary64 offset and cursor
+readers in both byte orders. Their [contracts](examples/binary/offset/laws)
+specify the exact bits of the result, including signed zeros and NaN
+payloads. The source interpretation recognizes only the declared bit
+reinterpretation intrinsics with matching signatures. The compiled proof
+checks the actual Wasm reinterpretation instructions. Floating-point
+arithmetic is outside this fragment.
+
 ## Prove a state transition
 
 `make read` also verifies the [stateful overload](examples/reader) of
@@ -352,7 +360,8 @@ proof files and a stable checkout. Receipts are unsigned audit records.
 
 The input is a top-level function with one or two results. Use `--params`
 for overloaded names. Supported types are `bool`, signed and unsigned 8-,
-16-, 32- and 64-bit integers as bit patterns, and `const u8[:]`. Slice arguments use a Nat length
+16-, 32- and 64-bit integers as bit patterns, `f32` and `f64` payloads,
+and `const u8[:]`. Slice arguments use a Nat length
 when only the length is observed. When the call graph reads bytes or
 returns a view, the model takes a `List<&2, Nat>` of bytes.
 
@@ -362,7 +371,7 @@ u64 subtraction, same-width wrapping casts from unsigned to signed,
 `as! u64` on i64, joining disjoint unsigned halves, bounded offset sums, slice length and
 indexing, bounded subslices, boolean logic, conditional expressions, direct acyclic calls,
 pair destructuring, bounded byte scans and guards that return early. Unsupported operations
-stop extraction. Wasm results can be boolean, `i64`, `u16`, `u32`, `u64`, an integer paired with a boolean
+stop extraction. Wasm results can be boolean, `i64`, `u16`, `u32`, `u64`, a number paired with a boolean
 or `(const u8[:], bool)` in the
 [supported instruction subset](docs/wasm.md).
 

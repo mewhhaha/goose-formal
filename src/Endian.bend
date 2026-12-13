@@ -91,17 +91,24 @@ def eight_bytes(+a: Nat, +b: Nat, +c: Nat, +d: Nat, +e: Nat, +f: Nat, +g: Nat, +
     {B.join(32n, quad(a, b, c, d), high) == _ : Nat}
   B.regroup(16n, 16n, B.join(8n, a, b), B.join(8n, c, d), high)
 
-# A zero extension width means an ordinary Wasm word. Narrow signed
-# results retain their bit pattern and required extension width.
-def typed(extend: Nat, bits: Nat) -> S.Atom:
-  match extend:
-    case 0n:
-      S.Word{bits}
-    case 1n+n:
-      S.Int{1n+n, bits}
+# Integers at full ABI width, narrow signed extension, or an exact
+# IEEE interchange bit pattern. No host floating arithmetic is needed.
+type Format is Data:
+  Plain{}
+  Signed{width: Nat}
+  IEEE{width: Nat}
 
-def selected(extend: Nat, +ok: Bool, bits: Nat) -> S.Atom:
-  S.Pair{typed(extend, Bool.pick(Nat, ok, bits, 0n)), S.Bit{ok}}
+def typed(form: Format, bits: Nat) -> S.Atom:
+  match form:
+    case Plain{}:
+      S.Word{bits}
+    case Signed{w}:
+      S.Int{w, bits}
+    case IEEE{w}:
+      S.Float{w, bits}
+
+def selected(form: Format, +ok: Bool, bits: Nat) -> S.Atom:
+  S.Pair{typed(form, Bool.pick(Nat, ok, bits, 0n)), S.Bit{ok}}
 
 def digits(little: Bool, width: Nat, xs: List<&2, Nat>, pos: Nat) -> List<&2, Nat>:
   +bytes = prefix(width, skip(pos, xs))
@@ -110,14 +117,17 @@ def digits(little: Bool, width: Nat, xs: List<&2, Nat>, pos: Nat) -> List<&2, Na
 def fits(width: Nat, xs: List<&2, Nat>, pos: Nat) -> Bool:
   Nat.is_le(Nat.add(width, pos), S.count(xs))
 
+def field(little: Bool, +width: Nat, form: Format, +xs: List<&2, Nat>, +pos: Nat) -> S.Atom:
+  selected(form, fits(width, xs, pos), decode(digits(little, width, xs, pos)))
+
 def position(+xs: List<&2, Nat>, i: Nat) -> S.Atom:
   S.Pair{S.View{0n, S.count(xs), xs}, S.Word{i}}
 
-def updated(extend: Nat, xs: List<&2, Nat>, before: Nat, after: Nat, +ok: Bool, bits: Nat) -> S.Atom:
-  S.Pair{selected(extend, ok, bits), position(xs, Bool.pick(Nat, ok, after, before))}
+def updated(form: Format, xs: List<&2, Nat>, before: Nat, after: Nat, +ok: Bool, bits: Nat) -> S.Atom:
+  S.Pair{selected(form, ok, bits), position(xs, Bool.pick(Nat, ok, after, before))}
 
-def cursor(little: Bool, +width: Nat, extend: Nat, +xs: List<&2, Nat>, +pos: Nat) -> S.Atom:
-  updated(extend, xs, pos, Nat.add(width, pos), fits(width, xs, pos),
+def cursor(little: Bool, +width: Nat, form: Format, +xs: List<&2, Nat>, +pos: Nat) -> S.Atom:
+  updated(form, xs, pos, Nat.add(width, pos), fits(width, xs, pos),
     decode(digits(little, width, xs, pos)))
 
 def full(k: Nat, xs: List<&2, Nat>) ->

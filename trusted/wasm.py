@@ -43,6 +43,7 @@ def locate(ir, function, source, stats, module):
 
 PLAIN = {
     0x1a: "Drop", 0x7c: "Add64",
+    0xbe: "From32", 0xbf: "From64", 0xbc: "To32", 0xbd: "To64",
     0x74: "Shl32", 0xc1: "Extend16",
     0xad: "Extend32", 0x86: "Shl64", 0x84: "Or64", 0x72: "Or32",
     0x6a: "Add32", 0xa7: "Wrap64", 0xc0: "Extend8",
@@ -175,7 +176,7 @@ class Target:
                     slot = f"W.Packed{{ptr{i}, p{i}, Nil{{}}}}"
             else:
                 tag = {1: "Flag", 2: "Signed8", 3: "Signed16", 4: "Full32",
-                       6: "Small", 7: "Half", 8: "Full32"}.get(t, "Long")
+                       6: "Small", 7: "Half", 8: "Full32", 10: "Float32", 11: "Float64"}.get(t, "Long")
                 slot = f"W.{tag}{{p{i}}}"
             if capture.reference and i == 0:
                 slot = "W.Ref{record, ptr0, p0, p1}"
@@ -275,7 +276,7 @@ law compiled:
 
 def decode(ir, captured, source, stats, module):
     expect(captured.results in ([1], [5], [7], [8], [9], [12, 1])
-           or captured.results in ([i, 1] for i in range(2, 10)), "unsupported result signature")
+           or captured.results in ([i, 1] for i in range(2, 12)), "unsupported result signature")
     if 12 in captured.results:
         expect(captured.parameters.count(12) == 1, "returned view needs exactly one input buffer")
     functions = captured.evidence["functions"]

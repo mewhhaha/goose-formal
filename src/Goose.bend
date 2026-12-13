@@ -21,6 +21,10 @@ type Expr is Data:
   Pair{first: Expr, second: Expr}
   First{pair: Expr}
   Second{pair: Expr}
+  From32{operand: Expr}
+  From64{operand: Expr}
+  To32{operand: Expr}
+  To64{operand: Expr}
   WrapI8{operand: Expr}
   WrapI16{operand: Expr}
   Reinterpret{width: Nat, operand: Expr}
@@ -79,6 +83,14 @@ def eval(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.first(eval(p, env, policy))
     case Second{p}:
       S.second(eval(p, env, policy))
+    case From32{x}:
+      S.from32(eval(x, env, policy))
+    case From64{x}:
+      S.from64(eval(x, env, policy))
+    case To32{x}:
+      S.to32(eval(x, env, policy))
+    case To64{x}:
+      S.to64(eval(x, env, policy))
     case WrapI8{x}:
       S.wrap_i8(eval(x, env, policy))
     case WrapI16{x}:

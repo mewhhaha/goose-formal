@@ -71,7 +71,7 @@ def batch(source, plan):
         hashes.add((record["ir_sha256"], record["artifacts_sha256"]["Module.wasm"]))
         key = request["proofs"] if "params" in request else request["function"]
         if (plan.parent / request["proofs"] / "laws").is_dir():
-            key = request["function"]
+            key = request["proofs"] + "/" + request["function"]
         folders[key] = folder
     if len(hashes) != 1 or len(set(folders.values())) != len(receipts):
         raise AssertionError("expected separate proofs of the same compilation")
@@ -602,7 +602,7 @@ def word_readers(work):
         if "calls" not in record["checks"]:
             raise AssertionError("cursor receipt missing the advance precondition proof")
         run("node", ROOT / "tests/wasm.mjs", folder)
-    run(CLI, "replay", cursors["read_i16be"] / "receipt.json")
+    run(CLI, "replay", cursors["binary/cursor/read_i16be"] / "receipt.json")
     print(f"{len(folders)} offset and {len(cursors)} cursor reads matched DataView and expected memory")
 
     # Mutate both the quoted operand and the corresponding instruction
@@ -641,6 +641,20 @@ def word_readers(work):
     verify(path, "read_u16le", ROOT / "examples/binary/cursor", "--params", "Reader&",
            failure="SOME PROOFS FAIL")
     print("Wrong shifts, byte order, width guard and byte offset were rejected")
+
+
+def float_readers(work):
+    readers = batch(LIBRARY, ROOT / "examples/floats.json")
+    for folder in readers.values():
+        run("node", ROOT / "tests/wasm.mjs", folder)
+    print(f"{len(readers)} float readers preserved every tested bit including signaling NaN payloads")
+
+    # The source-level assumption attaches to the exact external name
+    # and signature. A different external function cannot inherit it.
+    path = work / "wrong_external.goose"
+    path.write_text(LIBRARY.read_text().replace("gs_f32_from_bits", "other_bit_reader", 1))
+    verify(path, "read_f32le", ROOT / "examples/binary/offset", "--params", "const u8[:],i64",
+           failure="unsupported external call")
 
 
 def signed_reader():
@@ -739,6 +753,7 @@ with tempfile.TemporaryDirectory() as directory:
     changed_loop(work, field)
     signed_reader()
     word_readers(work)
+    float_readers(work)
     if SELFHOST.is_dir():
         compiler_examples()
     else:

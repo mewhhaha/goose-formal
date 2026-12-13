@@ -58,6 +58,8 @@ def choose(
       Unit{}
     case S.Good{S.Int{width, bits}}:
       Unit{}
+    case S.Good{S.Float{width, bits}}:
+      Unit{}
     case S.Good{S.View{i, j, d}}:
       Unit{}
     case S.Good{S.Pair{x, y}}:
@@ -157,6 +159,8 @@ def right(
       Unit{}
     case S.Good{S.Int{width, bits}}:
       Unit{}
+    case S.Good{S.Float{width, bits}}:
+      Unit{}
     case S.Good{S.View{i, j, d}}:
       Unit{}
     case S.Good{S.Pair{x, y}}:
@@ -179,6 +183,8 @@ def binary(
       %p : Refines(S.right(op, S.Exact{}, n, x), S.binary(op, S.Modulo{m}, _, y))
       right(op, m, n, x, y, q)
     case S.Good{S.Int{width, bits}}:
+      Unit{}
+    case S.Good{S.Float{width, bits}}:
       Unit{}
     case S.Good{S.View{i, j, d}}:
       Unit{}
@@ -236,6 +242,14 @@ def simulation(e, env, m):
       unary(~S.first, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}), simulation(x, env, m), {==})
     case G.Second{x}:
       unary(~S.second, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}), simulation(x, env, m), {==})
+    case G.From32{x}:
+      unary(~S.from32, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}), simulation(x, env, m), {==})
+    case G.From64{x}:
+      unary(~S.from64, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}), simulation(x, env, m), {==})
+    case G.To32{x}:
+      unary(~S.to32, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}), simulation(x, env, m), {==})
+    case G.To64{x}:
+      unary(~S.to64, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}), simulation(x, env, m), {==})
     case G.WrapI8{x}:
       unary(~S.wrap_i8, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}), simulation(x, env, m), {==})
     case G.WrapI16{x}:

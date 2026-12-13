@@ -40,6 +40,29 @@ function expose(module, index) {
   throw Error("missing Wasm export table");
 }
 
+// Reinterpret float results inside Wasm. Passing an f32 to JS first
+// could quiet a signaling NaN or change its payload. The tiny adapter
+// imports the original function directly and passes the flag through.
+function bitResults(fn, wide, record) {
+  const section = (id, bytes) => [id, bytes.length, ...bytes];
+  const params = record ? [0x7f] : [0x7e, 0x7e];
+  const type = result => [0x60, params.length, ...params, 2, result, 0x7f];
+  const body = [
+    1, 1, 0x7f, // one local to save the flag
+    ...params.flatMap((_, i) => [0x20, i]), 0x10, 0, // arguments and call
+    0x21, params.length, wide ? 0xbd : 0xbc, 0x20, params.length, 0x0b,
+  ];
+  const adapter = new WebAssembly.Module(Uint8Array.of(
+    0, 97, 115, 109, 1, 0, 0, 0,
+    ...section(1, [2, ...type(wide ? 0x7c : 0x7d), ...type(wide ? 0x7e : 0x7f)]),
+    ...section(2, [1, 1, 109, 1, 102, 0, 0]), // import m.f
+    ...section(3, [1, 1]),
+    ...section(7, [1, 1, 120, 0, 1]), // export x
+    ...section(10, [1, body.length, ...body]),
+  ));
+  return new WebAssembly.Instance(adapter, {m: {f: fn}}).exports.x;
+}
+
 const dir = process.argv[2];
 const { wasm, function: name } = JSON.parse(readFileSync(join(dir, "receipt.json")));
 const original = readFileSync(join(dir, "Module.wasm"));
@@ -97,10 +120,11 @@ if (name === "select") {
   for (const token of ids) {
     assert.equal(call(token), mapping.get(token) ?? (flip ? token : 0n), name + "(" + token + ")");
   }
-} else if ((name === "read_i8" && wasm.record) || /^read_[iu](16|32|64)(le|be)$/.test(name)) {
-  const [, sign, bits, order] = /^read_([iu])(8|16|32|64)(le|be)?$/.exec(name);
+} else if ((name === "read_i8" && wasm.record) || /^read_[iuf](16|32|64)(le|be)$/.test(name)) {
+  const [, sign, bits, order] = /^read_([iuf])(8|16|32|64)(le|be)?$/.exec(name);
   const width = Number(bits) / 8;
   const signed = sign === "i";
+  const read = sign === "f" ? bitResults(call, width === 8, wasm.record) : call;
   const bytes = Uint8Array.of(0xff, 0x80, 0, 0x7f, 0x42, 0x33, 0x19, 0x99,
     0x48, 0x23, 0x97, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff);
   const view = new DataView(bytes.buffer);
@@ -124,7 +148,7 @@ if (name === "select") {
           actual.writeBigInt64LE(offset, record + 8);
           expected.writeBigInt64LE(ok ? offset + BigInt(width) : offset, record + 8);
         }
-        let [value, flag] = wasm.record ? call(record) : call(slice, offset);
+        let [value, flag] = wasm.record ? read(record) : read(slice, offset);
         // Wasm i32 and i64 cross the JS boundary as signed integers.
         if (!signed && width === 4) value >>>= 0;
         if (!signed && width === 8) value = BigInt.asUintN(64, value);
@@ -133,6 +157,28 @@ if (name === "select") {
         assert.equal(instance.exports.memory.buffer, memory);
         assert(actual.equals(expected), "memory mismatch for " + context);
       }
+    }
+  }
+  if (sign === "f") {
+    const patterns = width === 4
+      ? [0, 0x80000000, 1, 0x7f800000, 0xff800000, 0x7fc01234, 0x7f801234, 0xff800123]
+      : [0n, 0x8000000000000000n, 1n, 0x7ff0000000000000n, 0xfff0000000000000n,
+        0x7ff8000000001234n, 0x7ff0000000001234n, 0xfff0000000000123n];
+    const record = 257;
+    const base = actual.length - width;
+    const slice = (BigInt(width) << 32n) | BigInt(base);
+    for (const raw of patterns) {
+      for (const mem of [actual, expected]) {
+        new DataView(mem.buffer, mem.byteOffset, mem.length)[get.replace("get", "set")](base, raw, order === "le");
+        if (wasm.record) {
+          mem.writeBigUInt64LE(slice, record);
+          mem.writeBigInt64LE(mem === expected ? BigInt(width) : 0n, record + 8);
+        }
+      }
+      const [value, flag] = wasm.record ? read(record) : read(slice, 0n);
+      assert.equal(flag, 1);
+      assert.equal(width === 4 ? value >>> 0 : BigInt.asUintN(64, value), raw);
+      assert(actual.equals(expected));
     }
   }
 } else if (name === "read_i8") {

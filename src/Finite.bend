@@ -125,6 +125,8 @@ def word(observed: S.Value, expected: Nat, ok: Passed(compare(observed, expected
       match ok:
     case S.Good{S.Int{w, n}}:
       match ok:
+    case S.Good{S.Float{w, n}}:
+      match ok:
     case S.Good{S.View{o, n, xs}}:
       match ok:
     case S.Good{S.Pair{a, b}}:

@@ -8,6 +8,7 @@ type Atom is Data:
   Bit{value: Bool}
   Word{value: Nat}
   Int{width: Nat, bits: Nat}
+  Float{width: Nat, bits: Nat}
   View{offset: Nat, size: Nat, buffer: List<&2, Nat>}
   Pair{first: Atom, second: Atom}
 
@@ -326,3 +327,52 @@ def scan(op: Op, byte: Nat, limit: Value, data: Value) -> Value:
 # A strict binding inside an expression, for example after an early return.
 def bind(+value: Value, body: @+v:Value -> Value) -> Value:
   seq(value, body(value))
+
+# IEEE interchange bits, with no arithmetic or host conversion.
+def f32(bits: Nat) -> Value:
+  Good{Float{32n, bits}}
+
+def from32(v: Value) -> Value:
+  match v:
+    case Good{Word{bits}}:
+      f32(bits)
+    case _:
+      Fault{}
+
+def to32(v: Value) -> Value:
+  match v:
+    case Good{Float{32n, bits}}:
+      word(bits)
+    case _:
+      Fault{}
+
+law roundtrip32:
+  for bits: Nat
+  {to32(from32(word(bits))) == word(bits) : Value}
+
+def roundtrip32(bits):
+  {==}
+
+def f64(bits: Nat) -> Value:
+  Good{Float{64n, bits}}
+
+def from64(v: Value) -> Value:
+  match v:
+    case Good{Word{bits}}:
+      f64(bits)
+    case _:
+      Fault{}
+
+def to64(v: Value) -> Value:
+  match v:
+    case Good{Float{64n, bits}}:
+      word(bits)
+    case _:
+      Fault{}
+
+law roundtrip64:
+  for bits: Nat
+  {to64(from64(word(bits))) == word(bits) : Value}
+
+def roundtrip64(bits):
+  {==}

@@ -10,6 +10,7 @@ import ./Endian.bend as E
 import ./Target.bend as Target
 import ./LAWS.bend as Laws
 import ./PROOF.bend as User
+import ./Field.bend as Field
 
 # Observe the emitted load checks and offset additions in evaluation
 # order. The kernel checks that the actual W.run reduces to these paths.
@@ -70,15 +71,15 @@ def paths(+xs: List<&2, Nat>, +i: Nat, m: Nat, +data: List<&2, Nat>, old: Nat, n
   +n = S.count(xs)
   +w = Laws.width()
   bits = assembled(w, xs, i)
-  hit : S.Value = S.Good{E.updated(Laws.extend(), data, 0n, next, True{}, bits)}
-  +miss : S.Value = S.Good{E.updated(Laws.extend(), data, old, 0n, False{}, 0n)}
+  hit : S.Value = S.Good{E.updated(Laws.format(), data, 0n, next, True{}, bits)}
+  +miss : S.Value = S.Good{E.updated(Laws.format(), data, old, 0n, False{}, 0n)}
   S.choose(S.bit(Nat.is_le(i, n)),
     S.choose(S.bit(Nat.is_le(w, S.difference(m, n, i))),
       checks(w, i, n, added(Nat.add(i, w), n, hit)), miss), miss)
 
 def decide(+xs: List<&2, Nat>, +i: Nat, m: Nat, data: List<&2, Nat>, old: Nat, next: Nat) ->
   {paths(xs, i, m, data, old, next) ==
-    S.Good{E.updated(Laws.extend(), data, old, next, User.fits(xs, i), E.grouped(User.bytes(xs, i)))} : S.Value}:
+    S.Good{E.updated(Laws.format(), data, old, next, Field.fits(xs, i), E.grouped(Field.bytes(xs, i)))} : S.Value}:
   match xs i:
     case Nil{} 1n+n:
       {==}
@@ -107,12 +108,12 @@ def decide(+xs: List<&2, Nat>, +i: Nat, m: Nat, data: List<&2, Nat>, old: Nat, n
 
 def exact(+xs: List<&2, Nat>, +i: Nat, m: Nat) ->
   {paths(xs, i, m, xs, i, Nat.add(i, Laws.width())) == S.Good{User.expected(xs, i)} : S.Value}:
-  %E.regroup(User.bytes(xs, i)) :
+  %E.regroup(Field.bytes(xs, i)) :
     {paths(xs, i, m, xs, i, Nat.add(i, Laws.width())) ==
-      S.Good{E.updated(Laws.extend(), xs, i, Nat.add(Laws.width(), i), User.fits(xs, i), _)} : S.Value}
+      S.Good{E.updated(Laws.format(), xs, i, Nat.add(Laws.width(), i), Field.fits(xs, i), _)} : S.Value}
   %A.swap(i, Laws.width()) :
     {paths(xs, i, m, xs, i, Nat.add(i, Laws.width())) ==
-      S.Good{E.updated(Laws.extend(), xs, i, _, User.fits(xs, i), E.grouped(User.bytes(xs, i)))} : S.Value}
+      S.Good{E.updated(Laws.format(), xs, i, _, Field.fits(xs, i), E.grouped(Field.bytes(xs, i)))} : S.Value}
   decide(xs, i, m, xs, i, Nat.add(i, Laws.width()))
 
 def Target.execution(data, pos, ptr, location, modulus):
