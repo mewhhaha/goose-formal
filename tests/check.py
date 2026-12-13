@@ -101,9 +101,15 @@ for (const row of JSON.parse(readFileSync(0, 'utf8'))) {
 def rejection_checks(work):
     source = LIBRARY.read_text()
     path = work / "mutant.goose"
+    guard = "start <= data.len as u64"
+    bound = "(size as! u64) <= data.len as u64 - start"
     for before, after, reason in [
         ("(size as! u64) <=", "(size as! u64) <", "SOME PROOFS FAIL"),
-        ("start <= data.len as u64 && ", "", "SOME PROOFS FAIL"),
+        (guard + " && ", "", "SOME PROOFS FAIL"),
+        (guard + " && " + bound, bound + " && " + guard, "SOME PROOFS FAIL"),
+        (guard + " && " + bound,
+         "let left = data.len as u64 - start; " + guard + " && (size as! u64) <= left",
+         "SOME PROOFS FAIL"),
         ("at as! u64", "at as u64", "checked signed cast"),
         ("let start =", "var start =", "immutable let"),
     ]:

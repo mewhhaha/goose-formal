@@ -13,12 +13,17 @@ With a sibling goose-to-wasm checkout built, run `make range`. For another
 installation, run `make range GOOSEW=/path/to/bin/goosew`. Set `BINARY` to
 the path of the library file if it is outside the adjacent stdlib directory.
 
-The [law](examples/range/LAWS.bend) for
+The [two laws](examples/range/LAWS.bend) for
 [binary.range_ok](https://github.com/mewhhaha/goose-to-wasm/blob/main/stdlib/binary.goose)
-says the guard accepts exactly when the mathematical sum of the unsigned
-offset and size fits in the slice. It also proves no evaluated subtraction
-underflows. Negative i64 arguments become unsigned values larger than any
-valid slice length.
+cover both representations of the input.
+
+- `range_exact` proves that the guard accepts exactly when the mathematical
+  sum of the unsigned offset and size fits in the slice. No evaluated
+  subtraction underflows.
+- `signed_range` proves the equivalent signed contract. Both arguments must
+  be nonnegative and their sum must fit. The proof splits each word into its
+  sign bit and low bits. It works for any sign bit weight above the slice
+  length, including 2^63 for valid i64 lengths.
 
 ## Verify a function
 
