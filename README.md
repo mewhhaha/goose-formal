@@ -83,6 +83,23 @@ and additional reference parameters. Liveness, exclusivity and stability
 of the backing buffer are caller obligations. The [compiled proof](examples/reader/BACKEND.bend)
 includes the store to the position field and the final record.
 
+## Prove a borrowed slice
+
+`make read` checks the [offset](examples/read_bytes) and
+[stateful](examples/reader_bytes) overloads of `binary.read_bytes`.
+On success the returned view has the requested offset and length in
+the original input. Every index inside it reads the corresponding byte
+in that input. On failure it is the empty prefix, even if the offset
+was past the end. The cursor moves by the requested size on success
+and stays put on failure. An empty read at the end succeeds.
+
+The model represents `data[lo..hi]` by retaining the whole backing list
+and adjusting the view's starting offset and length. It checks both
+bounds and admits an i64 addition as the upper endpoint only. The
+[endpoint proof](src/Slices.bend) shows that the mathematical sum fits
+the signed type whenever the slice succeeds and the input length is
+valid. A missing lower bound is zero.
+
 ## Verify parts of the compiler
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
@@ -194,7 +211,7 @@ returns a view, the model takes a `List<&2, Nat>` of bytes.
 
 The source fragment supports immutable lets, unsigned comparisons,
 u64 subtraction, conversion with `as! u64` and `as! i8`, slice length and
-indexing, boolean logic, conditional expressions, direct acyclic calls,
+indexing, bounded subslices, boolean logic, conditional expressions, direct acyclic calls,
 pair destructuring and guards that return early. Unsupported operations
 stop extraction. Wasm results can be boolean, `(u8, bool)` or `(i8, bool)` in the
 [supported instruction subset](docs/wasm.md).
@@ -246,3 +263,5 @@ slices, exact fits and both i64 extremes. It also compares 6,800 of those
 results directly to the Bend model through the JavaScript backend. That
 subset uses nonnegative inputs below 2^48 so every unsigned magnitude fits
 the host interface. The inductive proof covers all natural numbers.
+For each of those same cases the suite checks both slice readers,
+including the success flags, actual bytes and final cursor position.

@@ -454,6 +454,27 @@ class Projection:
                     and n["third"] == -1 and sym == -1, "unsupported indexing")
             self.memory = True
             return f"G.Index{{{term(n['left'])}, {term(n['right'])}}}"
+        if k == 23 and ty == 12 and t["text"] == "[":
+            require(row(nodes, n["left"])["type_id"] == 12 and sym == -1
+                    and n["third"] != -1, "expected a byte slice with an upper bound")
+            self.memory = True
+            data = term(n["left"])
+            low = "G.Integer{0n}"
+            if n["right"] != -1:
+                require(row(nodes, n["right"])["type_id"] == 5, "invalid lower bound")
+                low = term(n["right"])
+            hi = row(nodes, n["third"])
+            token = self.record(hi)
+            require(hi["type_id"] == 5, "invalid upper bound")
+            if hi["kind"] == 19 and token["text"] == "+":
+                require(hi["integer"] == token["kind"] and hi["symbol"] == -1
+                        and hi["coerced_type"] == hi["captures"] == -1
+                        and all(row(nodes, hi[side])["type_id"] == 5 for side in ("left", "right")),
+                        "expected a signed endpoint sum")
+                high = f"G.Endpoint{{{term(hi['left'])}, {term(hi['right'])}}}"
+            else:
+                high = term(n["third"])
+            return f"G.Slice{{{data}, G.Pair{{{low}, {high}}}}}"
         raise ValueError(f"IR capture: unsupported node {i} on line {t['line']}")
 
 

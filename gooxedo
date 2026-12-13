@@ -91,7 +91,7 @@ def extract(source, function, optimization=None, params=None):
 
 def hashes(folder, target, version=FORMAT):
     extras = (*WASM_FILES, "Target.bend", "Module.wasm") if target is not None else ()
-    helpers = [name for name in (*PROOF_LIBRARY, "Memory.bend", "Bounds.bend") if (folder / name).exists()]
+    helpers = [name for name in (*PROOF_LIBRARY, "Memory.bend", "Bounds.bend", "Slices.bend") if (folder / name).exists()]
     if target and (folder / "BACKEND.bend").exists():
         helpers.append("BACKEND.bend")
     if version >= 4:
@@ -103,9 +103,12 @@ def check(folder, model, captured, target, receipt, proofs):
     bend, tool = identify("bend", "version", "bend 2.0.41")
     (folder / "Model.bend").write_bytes(model)
     modules = captured.modules()
-    if captured.reference:
+    if captured.memory:
         shutil.copyfile(ROOT / "src/Bounds.bend", folder / "Bounds.bend")
         modules["Verify.bend"] = "import ./Bounds.bend as Bounds\n" + modules["Verify.bend"]
+    if any(n["kind"] == 23 for n in captured.evidence["nodes"]):
+        shutil.copyfile(ROOT / "src/Slices.bend", folder / "Slices.bend")
+        modules["Verify.bend"] = "import ./Slices.bend as Slices\n" + modules["Verify.bend"]
     if target is not None:
         quoted, wasm = target
         (folder / "Module.wasm").write_bytes(wasm)

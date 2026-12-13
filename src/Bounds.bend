@@ -96,3 +96,30 @@ def advance_bound(offset, size, xs, pos, amount, sign, v, legal, success):
   +sum = Nat.add(amount, pos)
   next : S.Value = S.Good{S.Pair{S.View{offset, size, xs}, S.Word{sum}}}
   le_below(sum, size, sign, passed(Nat.is_le(sum, size), next, v, success), legal)
+
+def right_zero(n: Nat) -> {Nat.add(n, 0n) == n : Nat}:
+  match n:
+    case 0n:
+      {==}
+    case 1n+i:
+      %right_zero(i) : {1n+Nat.add(i, 0n) == 1n+_ : Nat}
+      {==}
+
+def right_succ(a: Nat, b: Nat) -> {Nat.add(a, 1n+b) == 1n+Nat.add(a, b) : Nat}:
+  match a:
+    case 0n:
+      {==}
+    case 1n+i:
+      %right_succ(i, b) : {1n+Nat.add(i, 1n+b) == 1n+_ : Nat}
+      {==}
+
+def swap(a: Nat, +b: Nat) -> {Nat.add(a, b) == Nat.add(b, a) : Nat}:
+  match a:
+    case 0n:
+      Equal.sym(Nat, Nat.add(b, 0n), b, right_zero(b))
+    case 1n+i:
+      +i = i
+      %Equal.sym(Nat, Nat.add(b, 1n+i), 1n+Nat.add(b, i), right_succ(b, i)) :
+        {Nat.add(1n+i, b) == _ : Nat}
+      %swap(i, b) : {1n+Nat.add(i, b) == 1n+_ : Nat}
+      {==}

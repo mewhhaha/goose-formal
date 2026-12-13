@@ -149,6 +149,26 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         work.memory = true;
         out.append("S.apply(~S.index, "); expr(c, n.left, work, out); out.append(", ");
         expr(c, n.right, work, out); out.push(')');
+    } else if n.kind == N_SLICE && n.ty == BYTES && ir.nodes[n.left].ty == BYTES && n.third >= 0 {
+        let hi = ir.nodes[n.third];
+        if hi.ty != I64 || hi.coerced >= 0 || (n.right >= 0 && ir.nodes[n.right].ty != I64) {
+            reject(ir, n, "expected i64 slice bounds");
+        }
+        work.memory = true;
+        out.append("S.apply(~S.subview, "); expr(c, n.left, work, out);
+        out.append(", S.apply(~S.pair, ");
+        if n.right < 0 { out.append("S.word(0n)"); }
+        else { expr(c, n.right, work, out); }
+        out.append(", ");
+        if hi.kind == N_BINARY && hi.integer == 21 && hi.aux == I64 &&
+           ir.nodes[hi.left].ty == I64 && ir.nodes[hi.right].ty == I64 {
+            // Only here can a successful slice check also bound this sum.
+            out.append("S.apply(~S.endpoint, "); expr(c, hi.left, work, out); out.append(", ");
+            expr(c, hi.right, work, out); out.push(')');
+        } else {
+            expr(c, n.third, work, out);
+        }
+        out.append("))");
     } else if n.kind == N_CALL && n.symbol >= 0 {
         let s = ir.symbols[n.symbol];
         if (s.flags & S_BUILTIN) != 0 {

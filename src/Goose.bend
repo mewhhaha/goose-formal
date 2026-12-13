@@ -9,6 +9,8 @@ type Expr is Data:
   Integer{value: Nat}
   Length{slice: Expr}
   Index{slice: Expr, at: Expr}
+  Endpoint{left: Expr, right: Expr}
+  Slice{slice: Expr, bounds: Expr}
   Advance{record: Expr, amount: Expr}
   Pair{first: Expr, second: Expr}
   First{pair: Expr}
@@ -49,6 +51,10 @@ def eval(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.length(eval(xs, env, policy))
     case Index{x, y}:
       S.apply(~S.index, eval(x, env, policy), eval(y, env, policy))
+    case Endpoint{x, y}:
+      S.apply(~S.endpoint, eval(x, env, policy), eval(y, env, policy))
+    case Slice{x, y}:
+      S.apply(~S.subview, eval(x, env, policy), eval(y, env, policy))
     case Advance{x, y}:
       S.apply(~S.advance, eval(x, env, policy), eval(y, env, policy))
     case Pair{x, y}:

@@ -48,7 +48,7 @@ def verify(source, name, proofs, *options, failure=None):
     return receipt.parent
 
 
-def compare(work, folder, reader, cursor):
+def compare(work, folder, reader, cursor, borrow, consume):
     # The independent oracle uses signed inputs and arbitrary-precision sums.
     values = [-(2**63), -1, *range(18), 2**31, 2**47 - 1, 2**53 + 1, 2**63 - 1]
     cases = list(itertools.product(range(17), values, values))
@@ -58,6 +58,12 @@ def compare(work, folder, reader, cursor):
     answers = [bytes([xs[i], 1]) if 0 <= i < len(xs) else bytes(2) for xs, i in reads]
     transitions = [answer + (offset + answer[1]).to_bytes(8, "little", signed=True)
                    for (_, offset), answer in zip(reads, answers)]
+    views = []
+    for n, at, size in cases:
+        ok = at >= 0 and size >= 0 and at + size <= n
+        data = bytes(sample[at:at + size]) if ok else b""
+        result = bytes([ok, len(data)]) + data
+        views.append(result * 2 + (at + len(data)).to_bytes(8, "little", signed=True))
     request = json.dumps({"bytes": sample, "offsets": list(map(str, values))}).encode()
     run("node", ROOT / "tests/wasm.mjs", cursor, input=request)
     observed = run("node", ROOT / "tests/wasm.mjs", reader, input=request)
@@ -96,6 +102,23 @@ fn main() {{
             binary::write_i64le(results, r.pos);
         }}
     }}
+    for n in 17 {{
+        for offset in cases {{
+            for size in cases {{
+                let part, ok = binary::read_bytes(data[..n], offset, size);
+                results.push(if ok {{ 1 }} else {{ 0 }});
+                results.push(part.len as u8);
+                results.append(part);
+                var r = binary::reader(data[..n]);
+                r.pos = offset;
+                let slice, success = binary::read_bytes(r, size);
+                results.push(if success {{ 1 }} else {{ 0 }});
+                results.push(slice.len as u8);
+                results.append(slice);
+                binary::write_i64le(results, r.pos);
+            }}
+        }}
+    }}
     write_stdout(results);
 }}
 """)
@@ -109,8 +132,11 @@ fn main() {{
         state_start = len(cases) + 2 * len(reads)
         if actual[len(cases):state_start] != b"".join(answers):
             raise AssertionError(f"{backend} disagrees with the byte reader specification")
-        if actual[state_start:] != b"".join(transitions):
+        slice_start = state_start + 10 * len(reads)
+        if actual[state_start:slice_start] != b"".join(transitions):
             raise AssertionError(f"{backend} disagrees with the reader state transitions")
+        if actual[slice_start:] != b"".join(views):
+            raise AssertionError(f"{backend} disagrees with the borrowed bytes or cursor position")
     for backend, actual in [("native", native[:len(cases)]), ("Wasm", wasm[:len(cases)]),
                             ("proven Wasm body", proven)]:
         if len(actual) != len(expected):
@@ -135,6 +161,33 @@ for (const row of JSON.parse(readFileSync(0, 'utf8'))) {
     if model != bytes(native[i] for i in indices):
         raise AssertionError("compiled Bend model disagrees with native Goose")
     print(f"{len(cases)} cases per Goose backend, {len(indices)} direct Bend comparisons passed")
+
+    run("bend", borrow / "Model.bend", "-o", work / "borrow.mjs")
+    run("bend", consume / "Model.bend", "-o", work / "consume.mjs")
+    js = """import borrow from './borrow.mjs';
+import consume from './consume.mjs';
+import { readFileSync } from 'node:fs';
+import { deepStrictEqual } from 'node:assert';
+const {sample, cases} = JSON.parse(readFileSync(0, 'utf8'));
+for (const [n, at, size] of cases) {
+  const data = sample.slice(0, n).reduceRight((tail, head) => ({$: 'Con', head, tail}), {$: 'Nil'});
+  const view = borrow.run(data, at, size).value;
+  const {first: answer, second: record} = consume.run(data, at, size).value;
+  deepStrictEqual(view, answer);
+  deepStrictEqual(record.first.buffer, data);
+  deepStrictEqual(view.first.buffer, data);
+  const {offset, size: len} = view.first;
+  if (offset !== (view.second.value ? at : 0)) throw Error('wrong view origin');
+  const part = Buffer.from([Number(view.second.value), len, ...sample.slice(offset, offset + len)]);
+  const next = Buffer.alloc(8);
+  next.writeBigInt64LE(BigInt(record.second.value));
+  process.stdout.write(Buffer.concat([part, part, next]));
+}"""
+    data = json.dumps({"sample": sample, "cases": [cases[i] for i in indices]}).encode()
+    model = run("node", "--input-type=module", "-e", js, cwd=work, input=data)
+    if model != b"".join(views[i] for i in indices):
+        raise AssertionError("Bend slice readers disagree with the borrowed bytes or cursor position")
+    print(f"{len(cases)} slices per overload and backend, {len(indices)} per Bend model passed")
 
     run("bend", reader / "Model.bend", "-o", work / "reader.mjs")
     js = """import reader from './reader.mjs';
@@ -222,6 +275,16 @@ def Laws.unrelated(): {==}
             raise AssertionError("cursor fixture has changed")
         path.write_text(source.replace(before, after))
         verify(path, "read_u8", ROOT / "examples/reader", "--params", "Reader&",
+               failure="SOME PROOFS FAIL")
+    for before, after, example, params in [
+        ("data[at..at + size]", "data[0..at + size]", "read_bytes", "const u8[:],i64,i64"),
+        ("data[..0], false", "data[..1], false", "read_bytes", "const u8[:],i64,i64"),
+        ("r.pos += size;", "r.pos += 1;", "reader_bytes", "Reader&,i64"),
+    ]:
+        if before not in source:
+            raise AssertionError("slice fixture has changed")
+        path.write_text(source.replace(before, after, 1))
+        verify(path, "read_bytes", ROOT / "examples" / example, "--params", params,
                failure="SOME PROOFS FAIL")
     print("Source mutations, unsupported operations and unrelated law rejected")
 
@@ -431,7 +494,9 @@ with tempfile.TemporaryDirectory() as directory:
                     "--wasm", "-O2")
     cursor = verify(LIBRARY, "read_u8", ROOT / "examples/reader", "--params", "Reader&",
                     "--wasm", "-O2")
-    compare(work, folder, reader, cursor)
+    borrow = verify(LIBRARY, "read_bytes", ROOT / "examples/read_bytes", "--params", "const u8[:],i64,i64")
+    consume = verify(LIBRARY, "read_bytes", ROOT / "examples/reader_bytes", "--params", "Reader&,i64")
+    compare(work, folder, reader, cursor, borrow, consume)
     changed_wasm(work, folder)
     changed_call(work, reader)
     changed_store(work, cursor)
