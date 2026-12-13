@@ -69,6 +69,14 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       64n <> 0n <> tail
     case W.Copy{}:
       252n <> 10n <> 0n <> 0n <> tail
+    case W.LoadField{True{}, offset}:
+      41n <> 3n <> target(offset, tail)
+    case W.LoadField{False{}, offset}:
+      45n <> 0n <> target(offset, tail)
+    case W.StoreField{True{}, offset}:
+      55n <> 3n <> target(offset, tail)
+    case W.StoreField{False{}, offset}:
+      58n <> 0n <> target(offset, tail)
     case W.StoreNext64{}:
       55n <> 3n <> 8n <> tail
     case W.Shr32{}:

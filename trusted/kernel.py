@@ -239,9 +239,13 @@ def audit_inputs(kernel, signature, capture, function, target):
             value = f"(Semantics_3a_put {ordinal} (Semantics_3a_{tag} x{i}) {value})"
             kind = {1: "Flag", 6: "Small", 5: "Long", 9: "Long"}[field["type"]]
             slot = constructor("Wasm_3a_" + kind, f"x{i}")
-            cells = constructor("Wasm_3a_Cell", offset, slot, cells)
+            if root["results"]:
+                cells = constructor("Wasm_3a_Cell", offset, slot, cells)
+            else:
+                cells = constructor("Wasm_3a_Entry", offset, ordinal, slot, cells)
         env = constructor("Goose_3a_Bind", nat(0), value, env)
-        address = constructor("Wasm_3a_Record", f"x{record}", nat(0), cells)
+        shape = "Record" if root["results"] else "Mutable"
+        address = constructor("Wasm_3a_" + shape, f"x{record}", nat(0), cells)
         frame = constructor("Wasm_3a_SetAt", nat(0), address, frame)
     for i, t in enumerate(params):
         if t not in TYPES:
@@ -413,6 +417,13 @@ def audit(folder, target, signature, function, scope):
         if not statement:
             raise ValueError("missing record load correspondence in BendTT")
         checks["linear_load"] = statement[1]
+        if not signature["results"]:
+            for name in ("current_load", "linear_store"):
+                label = "RecordWrite_3a_" + name.replace("_", "__")
+                statement = re.search(rf"^{label} : (.+) =$", kernel, re.M)
+                if not statement:
+                    raise ValueError(f"missing {name} statement in BendTT")
+                checks[name] = statement[1]
     if signature and signature.get("reference"):
         for name in ("advance_bound", "first_addend", "second_addend"):
             label = "Bounds_3a_" + name.replace("_", "__")

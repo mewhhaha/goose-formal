@@ -226,6 +226,7 @@ type Op is Data:
   # Widen two n-bit unsigned operands and shift one of them by n bits.
   Join{width: Nat, low_first: Bool}
   Sub{}
+  SignedSub{}
 
 def predicate(x: Value) -> Maybe<&2, Bool>:
   match x:
@@ -293,6 +294,23 @@ def member(record: Value, ordinal: Nat) -> Value:
     case Fault{}:
       Fault{}
 
+# Update an existing field. Keep the order and all other fields. A
+# missing key or a failed right-hand side makes the whole update fail.
+def replace(record: Atom, +ordinal: Nat, +value: Atom) -> Value:
+  match record:
+    case Field{+key, old, +rest}:
+      choose(bit(Nat.is_eq(key, ordinal)),
+        Good{Field{key, value, rest}}, put(key, Good{old}, replace(rest, ordinal, value)))
+    case _:
+      Fault{}
+
+def update(value: Value, record: Value, ordinal: Nat) -> Value:
+  match value record:
+    case Good{v} Good{r}:
+      replace(r, ordinal, v)
+    case _ _:
+      Fault{}
+
 def logic(op: Op, a: Bool, b: Value) -> Value:
   match op:
     case And{}:
@@ -331,6 +349,16 @@ def subtract(policy: Policy, +a: Nat, +b: Nat) -> Value:
     case Modulo{m}:
       word(difference(m, a, b))
 
+# The exact counter fragment admits 0 <= b <= a < 2^63. No subtraction
+# in this range can underflow or overflow signed i64. After lowering,
+# i64.sub acts directly on the bit patterns.
+def debit(policy: Policy, negative: Bool, a: Nat, b: Nat) -> Value:
+  match policy negative:
+    case Exact{} True{}:
+      Fault{}
+    case p _:
+      subtract(p, a, b)
+
 def arithmetic(op: Op, policy: Policy, +a: Nat, +b: Nat) -> Value:
   match op:
     case Eq{}:
@@ -359,6 +387,8 @@ def arithmetic(op: Op, policy: Policy, +a: Nat, +b: Nat) -> Value:
       word(B.join(n, b, a))
     case Sub{}:
       subtract(policy, a, b)
+    case SignedSub{}:
+      debit(policy, Z.high(63n, a), a, b)
     case _:
       Fault{}
 

@@ -134,6 +134,34 @@ export fn sample(code: u8, pending: bool) -> i64 {
     print("Record reads through a direct reborrow passed and an unmodeled store was rejected")
 
 
+def record_updates(work):
+    example = ROOT / "examples/records/snapshot"
+    slow, fast = [verify(example / "record.goose", "set_depth", example, "--wasm", level)
+                  for level in ("-O0", "-O2")]
+    for folder in (slow, fast):
+        run("node", ROOT / "tests/wasm.mjs", folder)
+        receipt = json.loads((folder / "receipt.json").read_text())
+        if not {"linear_store", "current_load"} <= receipt["checks"].keys():
+            raise AssertionError("missing correspondence between the field map and memory")
+    # Send the helper's store to a different *valid* same-width field.
+    # The returned control state is unchanged and the overwritten value
+    # is dead. The postcondition must still detect the lost snapshot.
+    case = work / "lost_write"
+    shutil.copytree(fast, case)
+    code = case / "Target.bend"
+    original = code.read_text()
+    store = "W.StoreField{True{}, W.Groups{10n, 0n}}"
+    if original.count(store) != 1 or original.count("55n, 3n, 10n") != 1:
+        raise AssertionError("missing inlined snapshot store")
+    code.write_text(original.replace(store, store.replace("10n", "1n"))
+                    .replace("55n, 3n, 10n", "55n, 3n, 1n"))
+    check = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case,
+                           capture_output=True, text=True)
+    if not check.returncode or "execution" not in check.stdout + check.stderr:
+        raise AssertionError(f"unexpected field update verdict: {check}")
+    print("Record writes survived direct calls and inlining. A re-encoded lost snapshot was rejected")
+
+
 def changed_field(work, folder):
     case = work / "wrong_field"
     shutil.copytree(folder, case)
@@ -1056,6 +1084,7 @@ with tempfile.TemporaryDirectory() as directory:
     writers(work)
     changed_writes(work)
     record_calls(work)
+    record_updates(work)
     if SELFHOST.is_dir():
         compiler_examples(work)
     else:

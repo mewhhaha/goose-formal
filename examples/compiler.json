@@ -2,6 +2,7 @@
   {"function": "lex_digit", "module": "lexer.goose", "proofs": "lexer"},
   {"function": "source_absolute", "module": "sources.goose", "proofs": "paths/absolute"},
   {"function": "source_path_spelling", "module": "sources.goose", "proofs": "paths/spelling"},
+  {"function": "pop_instantiation", "module": "model.goose", "proofs": "records/pop"},
   {"function": "parse_kind", "module": "parser.goose", "proofs": "records/kind"},
   {"function": "opt_bound_stopped", "module": "optimizer.goose", "proofs": "records/stopped"},
   {"function": "cg_raw_value", "module": "codegen.goose", "proofs": "records/raw"},

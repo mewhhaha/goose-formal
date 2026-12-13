@@ -32,6 +32,8 @@ type Instr is Data:
   Grow{}
   Copy{}
   StoreNext64{}
+  LoadField{wide: Bool, offset: Immediate}
+  StoreField{wide: Bool, offset: Immediate}
   Shr32{}
   Sub32{}
   MinusOne{}
@@ -139,6 +141,10 @@ type Slot is Data:
   # and reads with the wrong width always fault.
   Record{address: Nat, offset: Nat, fields: Slot}
   Cell{offset: Nat, value: Slot, rest: Slot}
+  # All aliases of a writable record share the current field map in
+  # State. The initial fields travel in the pointer only for entry.
+  Mutable{address: Nat, offset: Nat, initial: Slot}
+  Entry{offset: Nat, ordinal: Nat, value: Slot, rest: Slot}
   Dest{address: Nat, offset: Nat}
   Frame{offset: Nat}
   Ceiling{}
@@ -161,12 +167,15 @@ type Stack is Data:
 # Position that address plus 8. The first field is immutable.
 type State is Data:
   Plain{global: Slot}
+  Editing{global: Slot, fields: Slot}
   Writing{global: Slot, prefix: List<&2, Nat>, suffix: List<&2, Nat>, length: Nat, cursor: Nat, spare: Nat}
   Borrowed{global: Slot, data: List<&2, Nat>, position: Nat}
   Returning{base: State, output: Locals, scratch: Locals, top: Nat}
 
 def initial(arg: Slot) -> State:
   match arg:
+    case Mutable{addr, 0n, fields}:
+      Editing{Saved{}, fields}
     case Output{addr, prefix, spare}:
       Writing{Saved{}, prefix, Nil{}, 0n, 0n, spare}
     case Ref{location, ptr, data, pos}:
@@ -189,6 +198,8 @@ def read_sp(state: State) -> Slot:
       read_sp(base)
     case Writing{sp, prefix, suffix, length, cursor, spare}:
       sp
+    case Editing{sp, fields}:
+      sp
     case Plain{sp}:
       sp
     case Borrowed{sp, data, pos}:
@@ -200,6 +211,8 @@ def write_sp(state: State, value: Slot) -> State:
       Returning{write_sp(base, value), out, scratch, top}
     case Writing{sp, prefix, suffix, length, cursor, spare}:
       Writing{value, prefix, suffix, length, cursor, spare}
+    case Editing{sp, fields}:
+      Editing{value, fields}
     case Plain{sp}:
       Plain{value}
     case Borrowed{sp, data, pos}:
@@ -294,6 +307,8 @@ def push(value: Slot, ls: Locals, stack: Stack, state: State) -> Flow:
 
 def field(cells: Slot, +offset: Nat) -> Slot:
   match cells:
+    case Entry{key, ordinal, value, rest}:
+      Bool.pick(Slot, Nat.is_eq(key, offset), value, field(rest, offset))
     case Cell{key, value, rest}:
       Bool.pick(Slot, Nat.is_eq(key, offset), value, field(rest, offset))
     case _:
@@ -309,6 +324,76 @@ def load_field(value: Slot, wide: Bool, ls: Locals, stack: Stack, state: State) 
       Run{ls, Push{Long{x}, stack}, state}
     case _ _:
       Trap{}
+
+def read_current(at: Nat, wide: Bool, ls: Locals, stack: Stack, state: State) -> Flow:
+  match state:
+    case Editing{sp, +fields}:
+      load_field(field(fields, at), wide, ls, stack, Editing{sp, fields})
+    case _:
+      Trap{}
+
+# A typed store must hit the first byte of a known field. The operation
+# fails on a missing address, partial overwrite or incompatible value.
+def replace_field(old: Slot, new: Slot, wide: Bool, at: Nat, ordinal: Nat, rest: Slot) -> Slot:
+  match old new wide:
+    case Long{x} Long{n} True{}:
+      Entry{at, ordinal, Long{n}, rest}
+    case Small{x} Small{n} False{}:
+      Entry{at, ordinal, Small{n}, rest}
+    case Flag{x} Flag{b} False{}:
+      Entry{at, ordinal, Flag{b}, rest}
+    case _ _ _:
+      Unknown{}
+
+def keep_field(at: Nat, ordinal: Nat, old: Slot, tail: Slot) -> Slot:
+  match tail:
+    case Unknown{}:
+      Unknown{}
+    case rest:
+      Entry{at, ordinal, old, rest}
+
+def overwrite(fields: Slot, +at: Nat, +value: Slot, +wide: Bool) -> Slot:
+  match fields:
+    case Entry{+offset, +ordinal, +old, +rest}:
+      Bool.pick(Slot, Nat.is_eq(offset, at),
+        replace_field(old, value, wide, offset, ordinal, rest),
+        keep_field(offset, ordinal, old, overwrite(rest, at, value, wide)))
+    case _:
+      Unknown{}
+
+def stored(fields: Slot, sp: Slot, ls: Locals, stack: Stack) -> Flow:
+  match fields:
+    case Unknown{}:
+      Trap{}
+    case cells:
+      Run{ls, stack, Editing{sp, cells}}
+
+def write_current(at: Nat, value: Slot, wide: Bool, ls: Locals, stack: Stack, state: State) -> Flow:
+  match state:
+    case Editing{sp, fields}:
+      stored(overwrite(fields, at, value, wide), sp, ls, stack)
+    case _:
+      Trap{}
+
+def scalar(v: Slot) -> S.Value:
+  match v:
+    case Long{n}:
+      S.word(n)
+    case Small{n}:
+      S.word(n)
+    case Flag{b}:
+      S.bit(b)
+    case _:
+      S.Fault{}
+
+def snapshot(fields: Slot) -> S.Value:
+  match fields:
+    case Entry{off, ordinal, v, tail}:
+      S.put(ordinal, scalar(v), snapshot(tail))
+    case Unknown{}:
+      S.blank()
+    case _:
+      S.Fault{}
 
 def load64(stack: Stack, ls: Locals, state: State) -> Flow:
   match stack state:
@@ -631,6 +716,30 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{Dest{addr, 8n}, s}, state}
     case Add32{} Push{Small{8n}, Push{Ref{location, ptr, data, pos}, s}}:
       Run{ls, Push{Position{}, s}, state}
+    case Add32{} Push{Flag{True{}}, Push{Mutable{ptr, 0n, fields}, s}}:
+      Run{ls, Push{Mutable{ptr, 1n, fields}, s}, state}
+    case Add32{} Push{Small{n}, Push{Mutable{ptr, 0n, fields}, s}}:
+      Run{ls, Push{Mutable{ptr, n, fields}, s}, state}
+    case Add32{} Push{Large{n}, Push{Mutable{ptr, 0n, fields}, s}}:
+      Run{ls, Push{Mutable{ptr, n, fields}, s}, state}
+    case Add32{} Push{Mask{}, Push{Mutable{ptr, 0n, fields}, s}}:
+      Run{ls, Push{Mutable{ptr, 255n, fields}, s}, state}
+    case LoadField{wide, off} Push{Mutable{ptr, at, initial}, s}:
+      read_current(Nat.add(at, number(off)), wide, ls, s, state)
+    case LoadField{wide, off} Push{Record{ptr, at, fields}, s}:
+      load_field(field(fields, Nat.add(at, number(off))), wide, ls, s, state)
+    case StoreField{wide, off} Push{v, Push{Mutable{ptr, at, initial}, s}}:
+      write_current(Nat.add(at, number(off)), v, wide, ls, s, state)
+    case StoreNext64{} Push{v, Push{Mutable{ptr, at, initial}, s}}:
+      write_current(Nat.add(at, 8n), v, True{}, ls, s, state)
+    case Load8{} Push{Mutable{ptr, at, initial}, s}:
+      read_current(at, False{}, ls, s, state)
+    case Load64{} Push{Mutable{ptr, at, initial}, s}:
+      read_current(at, True{}, ls, s, state)
+    case StoreByte{} Push{v, Push{Mutable{ptr, at, initial}, s}}:
+      write_current(at, v, False{}, ls, s, state)
+    case Store64{} Push{v, Push{Mutable{ptr, at, initial}, s}}:
+      write_current(at, v, True{}, ls, s, state)
     case Add32{} Push{Flag{True{}}, Push{Record{ptr, 0n, fields}, s}}:
       Run{ls, Push{Record{ptr, 1n, fields}, s}, state}
     case Add32{} Push{Small{n}, Push{Record{ptr, 0n, fields}, s}}:
@@ -1032,6 +1141,8 @@ def indirect(stack: Stack, +out: Locals) -> S.Value:
 # Decode an ABI result only when the original global has been restored.
 def observe(f: Flow) -> S.Value:
   match f:
+    case Run{ls, EmptyStack{}, Editing{Saved{}, fields}}:
+      snapshot(fields)
     case Run{ls, EmptyStack{}, Writing{Saved{}, prefix, +suffix, length, cursor, spare}}:
       ok = Bool.and(Nat.is_eq(length, S.count(suffix)), Nat.is_eq(cursor, S.count(suffix)))
       S.choose(S.bit(ok), S.Good{S.Buffer{prefix, suffix}}, S.Fault{})

@@ -46,6 +46,14 @@ fn writer(ir: IR, f: Node) -> bool {
     return f.first >= 0 && buffer_type(ir, ir.nodes[f.first].ty);
 }
 
+// A void function can also expose the final scalar fields of a single
+// exclusive record. Cursors have a separate, fixed state representation.
+fn edits(ir: IR, f: Node) -> bool {
+    if f.first < 0 || f.left >= 0 { return false; }
+    let ty = ir.nodes[f.first].ty;
+    return projected(ir, ty) && ir.types[ty].flags == 0;
+}
+
 fn check_function(ir: IR, f: Node) {
     let disallowed = F_GENERIC | 65536 | 18014398509481984; // thread and coroutine
     if f.kind != N_FUNCTION || (f.flags & (F_CHECKED | disallowed)) != F_CHECKED || f.right < 0 || f.third >= 0 {
@@ -55,6 +63,7 @@ fn check_function(ir: IR, f: Node) {
         if f.left >= 0 { reject(ir, f, "expected a void byte writer"); }
         return;
     }
+    if edits(ir, f) { return; }
     if f.left < 0 { reject(ir, f, "expected a result"); }
     let a = ir.nodes[f.left];
     if a.next >= 0 && ir.nodes[a.next].next >= 0 { reject(ir, f, "expected one or two results"); }
@@ -80,8 +89,8 @@ fn cursor_type(ir: IR, ty: i64) -> bool {
 }
 
 // A plain record reference can be observed through scalar fields. For
-// a mutable borrow every use must still be a read or a direct reborrow
-// into the same profile. No record value may escape.
+// a non-void function every use must still be a read or a reborrow
+// by a read-only helper. No reference value may escape.
 fn projected(ir: IR, ty: i64) -> bool {
     if ty < 0 || cursor_type(ir, ty) { return false; }
     let r = ir.types[ty];
@@ -124,7 +133,7 @@ fn member(c: Context, n: Node, work: Work&) -> i64 {
 }
 
 fn stateful(ir: IR, f: Node) -> bool {
-    return f.first >= 0 && (cursor_type(ir, ir.nodes[f.first].ty) || writer(ir, f));
+    return f.first >= 0 && (cursor_type(ir, ir.nodes[f.first].ty) || writer(ir, f) || edits(ir, f));
 }
 
 fn effect_call(ir: IR, id: i64) -> bool {
@@ -212,9 +221,9 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         out.append("S.apply(~S.pair, ");
         expr(c, data.right, work, out); out.append(", ");
         expr(c, pos.right, work, out); out.push(')');
-    } else if n.kind == N_MEMBER && c.cell < 0 {
+    } else if n.kind == N_MEMBER && (c.cell < 0 || edits(ir, c.function)) {
         let position = member(c, n, work);
-        out.append(str("S.member(v0, ", position, "n)"));
+        out.append(str("S.member(v", if c.cell < 0 { 0 } else { c.cell }, ", ", position, "n)"));
     } else if n.kind == N_MEMBER {
         let field = cursor_field(c, n);
         out.append(str(if field == 0 { "S.first(v" } else { "S.second(v" }, c.cell, ")"));
@@ -460,7 +469,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                        a.symbol != ir.nodes[c.function.first].symbol {
                         reject(ir, n, "expected a direct record reborrow");
                     }
-                    out.append("v0");
+                    out.append(str("v", if c.cell < 0 { 0 } else { c.cell }));
                 } else if arg_id == guarded {
                     emit_sum(c, ir.nodes[arg_id], work, out);
                 } else {
@@ -563,6 +572,44 @@ fn emit_scan(c: Context, decl: Node, scan: Node, work: Work&, out: u8[>..]&) {
     out.append(str("), +v", c.bindings.len, " => "));
 }
 
+// Each action consumes one version and returns its successor. Guarded
+// branches that skip a write return the incoming version unchanged.
+recursive fn edit(c: Context, id: i64, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    let n = ir.nodes[id];
+    if n.ty != 0 || n.coerced >= 0 { reject(ir, n, "expected a void record action"); }
+    if n.kind == N_IF && n.left >= 0 && ir.nodes[n.left].ty == BOOL && n.right >= 0 {
+        out.append("S.choose(");
+        expr(c, n.left, work, out);
+        out.append(", ");
+        edit(c, n.right, work, out);
+        out.append(", ");
+        if n.third < 0 { out.append(str("v", c.cell)); }
+        else { edit(c, n.third, work, out); }
+        out.push(')');
+    } else if n.kind == N_BLOCK && n.first >= 0 && ir.nodes[n.first].next < 0 {
+        edit(c, n.first, work, out);
+    } else if n.kind == N_CALL && effect_call(ir, id) {
+        expr(c, id, work, out, true);
+    } else if n.kind == N_ASSIGN && n.left >= 0 && ir.nodes[n.left].kind == N_MEMBER {
+        let target = ir.nodes[n.left];
+        let key = member(c, target, work);
+        out.append("S.update(");
+        if n.integer == 36 && n.right >= 0 && ir.nodes[n.right].ty == target.ty {
+            expr(c, n.right, work, out);
+        } else if (target.ty == I64 || target.ty == U64) &&
+                  ((n.integer == 27 && n.right >= 0 && ir.nodes[n.right].ty == target.ty) ||
+                   (n.integer == 35 && n.right < 0)) {
+            out.append(if target.ty == I64 { "S.binary(S.SignedSub{}, " } else { "S.binary(S.Sub{}, " });
+            out.append(str("S.Exact{}, S.member(v", c.cell, ", ", key, "n), "));
+            if n.right < 0 { out.append("S.word(1n)"); }
+            else { expr(c, n.right, work, out); }
+            out.push(')');
+        } else { reject(ir, n, "unsupported record assignment"); }
+        out.append(str(", v", c.cell, ", ", key, "n)"));
+    } else { reject(ir, n, "expected a field update or record reborrow"); }
+}
+
 fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     let f = ir.nodes[index];
     check_function(ir, f);
@@ -585,6 +632,31 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     out.append(") -> S.Value:\n");
     if ir.nodes[f.right].kind != N_BLOCK { reject(ir, f, "expected a function block"); }
     id = ir.nodes[f.right].first;
+    if edits(ir, f) {
+        if id < 0 { reject(ir, f, "empty record body"); }
+        while id >= 0 {
+            let action = ir.nodes[id];
+            // The checker wraps a final void expression in a return.
+            var change = id;
+            if action.kind == N_RETURN {
+                if action.symbol != f.symbol || action.next >= 0 || action.first < 0 ||
+                   ir.nodes[action.first].next >= 0 { reject(ir, action, "expected a final action"); }
+                change = action.first;
+            }
+            out.append(str("  +v", bindings.len, " : S.Value = "));
+            edit(Context { ir, bindings, f, cell }, change, work, out);
+            out.push(10);
+            cell = bindings.len;
+            bindings.push(Binding { -1, ir.nodes[f.first].ty });
+            id = action.next;
+        }
+        out.append("  ");
+        for i in cell { out.append(str("S.seq(v", i, ", ")); }
+        out.append(str("v", cell));
+        for i in cell { out.push(')'); }
+        out.append("\n\n");
+        return;
+    }
     if writer(ir, f) {
         // Each statement reborrows the current buffer, never its original
         // value. Only a direct writer call or the push builtin may do so.

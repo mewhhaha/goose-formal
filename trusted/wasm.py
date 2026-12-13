@@ -138,18 +138,16 @@ def instruction(r, op):
         expect(align == 2 and offset in (0, 4, 8, 12, 16, 20), "unsupported i32 field access")
         tag = "Load32" if op == 0x28 else "Store32"
         return f"{tag}{{{offset}n}}"
-    if op == 0x3a:
-        expect(r.u32() == r.u32() == 0, "expected byte store at zero offset")
-        return "StoreByte{}"
-    if op in (0x29, 0x37):
+    if op in (0x29, 0x37, 0x2d, 0x3a):
         align, offset = r.u32(), r.u32()
-        if op == 0x37 and (align, offset) == (3, 8):
+        wide = op in (0x29, 0x37)
+        expect(align == (3 if wide else 0), "expected natural alignment hint")
+        if not offset:
+            return {0x29: "Load64{}", 0x37: "Store64{}", 0x2d: "Load8{}", 0x3a: "StoreByte{}"}[op]
+        if op == 0x37 and offset == 8:
             return "StoreNext64{}"
-        expect((align, offset) == (3, 0), "expected aligned word operation with zero offset")
-        return "Load64{}" if op == 0x29 else "Store64{}"
-    if op == 0x2d:
-        expect(r.u32() == 0 and r.u32() == 0, "expected byte load with zero offset")
-        return "Load8{}"
+        tag = "LoadField" if op in (0x29, 0x2d) else "StoreField"
+        return f"{tag}{{{wide}{{}}, {groups(offset)}}}"
     raise ValueError(f"Wasm capture: unsupported opcode 0x{op:02x} at byte {r.base+r.i-1}")
 
 
@@ -232,8 +230,12 @@ class Target:
             cells = "W.Unknown{}"
             for i, field in reversed(list(enumerate(fields))):
                 tag = {1: "Flag", 6: "Small", 5: "Long", 9: "Long"}[field["type"]]
-                cells = f"W.Cell{{{field['offset']}n, W.{tag}{{p{i}}}, {cells}}}"
-            locals_ = f"W.SetAt{{0n, W.Record{{record, 0n, {cells}}}, {locals_}}}"
+                if capture.results:
+                    cells = f"W.Cell{{{field['offset']}n, W.{tag}{{p{i}}}, {cells}}}"
+                else:
+                    cells = f"W.Entry{{{field['offset']}n, {field['ordinal']}n, W.{tag}{{p{i}}}, {cells}}}"
+            shape = "Record" if capture.results else "Mutable"
+            locals_ = f"W.SetAt{{0n, W.{shape}{{record, 0n, {cells}}}, {locals_}}}"
         for i, t in enumerate(parameters):
             if (capture.reference and i == 1) or i < len(fields):
                 continue
@@ -345,7 +347,8 @@ law compiled:
 
 
 def decode(ir, captured, source, stats, module):
-    expect(captured.writer or captured.product or captured.results in ([1], [5], [7], [8], [9], [12, 1])
+    expect(captured.writer or captured.product or (captured.projected and not captured.results)
+           or captured.results in ([1], [5], [7], [8], [9], [12, 1])
            or captured.results in ([i, 1] for i in range(2, 12)), "unsupported result signature")
     if 12 in captured.results or captured.product:
         expect(captured.parameters.count(12) == 1, "returned view needs exactly one input buffer")

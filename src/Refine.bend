@@ -1,4 +1,5 @@
 import Base
+import ./Signed.bend as Z
 import ./Semantics.bend as S
 import ./Goose.bend as G
 
@@ -107,6 +108,8 @@ def logic(
       Unit{}
     case S.Join{n, low} _:
       Unit{}
+    case S.SignedSub{} _:
+      Unit{}
     case S.Sub{} _:
       Unit{}
 
@@ -121,6 +124,14 @@ def subtract(m: Nat, a: Nat, b: Nat) ->
       {==}
     case 1n+x 1n+y:
       subtract(m, x, y)
+
+def debit(m: Nat, negative: Bool, a: Nat, b: Nat) ->
+  Refines(S.debit(S.Exact{}, negative, a, b), S.debit(S.Modulo{m}, negative, a, b)):
+  match negative:
+    case True{}:
+      Unit{}
+    case False{}:
+      subtract(m, a, b)
 
 def arithmetic(
   op: S.Op, m: Nat, +a: Nat, +b: Nat
@@ -138,6 +149,8 @@ def arithmetic(
       {==}
     case S.Join{n, False{}}:
       {==}
+    case S.SignedSub{}:
+      debit(m, Z.high(63n, a), a, b)
     case S.Sub{}:
       subtract(m, a, b)
     case S.And{}:
@@ -244,6 +257,15 @@ def scan(op: S.Op, byte: Nat, a: S.Value, b: S.Value, x: S.Value, y: S.Value,
       %q : Refines(S.scan(op, byte, S.Good{u}, S.Good{v}), S.scan(op, byte, S.Good{u}, _))
       refl(S.scan(op, byte, S.Good{u}, S.Good{v}))
 
+def update(record: S.Value, key: Nat, a: S.Value, b: S.Value, same: Refines(a, b)) ->
+  Refines(S.update(a, record, key), S.update(b, record, key)):
+  match a:
+    case S.Fault{}:
+      Unit{}
+    case S.Good{v}:
+      %same : Refines(S.update(S.Good{v}, record, key), S.update(_, record, key))
+      refl(S.update(S.Good{v}, record, key))
+
 law simulation:
   for +e: G.Expr
   for +env: G.Env
@@ -254,6 +276,9 @@ def simulation(e, env, m):
   match e:
     case G.Abort{}:
       Unit{}
+    case G.Update{sym, ordinal, x}:
+      update(G.lookup(env, sym), ordinal, G.eval(x, env, S.Exact{}),
+        G.eval(x, env, S.Modulo{m}), simulation(x, env, m))
     case G.Member{sym, ordinal}:
       refl(S.member(G.lookup(env, sym), ordinal))
     case G.Name{sym}:

@@ -199,7 +199,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
 
 def hashes(folder, target, version=FORMAT):
     extras = (*WASM_FILES, "Target.bend", "Module.wasm") if target is not None else ()
-    optional = ("Memory.bend", "Records.bend", "Store.bend", "Bounds.bend", "Slices.bend", "Packing.bend", "Scan.bend", "Loop.bend")
+    optional = ("Memory.bend", "Records.bend", "RecordWrite.bend", "Store.bend", "Bounds.bend", "Slices.bend", "Packing.bend", "Scan.bend", "Loop.bend")
     helpers = [name for name in (*PROOF_LIBRARY, *EXAMPLE_LIBRARIES, *optional) if (folder / name).exists()]
     if target and (folder / "BACKEND.bend").exists():
         helpers.append("BACKEND.bend")
@@ -244,6 +244,10 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None):
             for name in ("Records.bend", "Endian.bend"):
                 shutil.copyfile(ROOT / "src" / name, folder / name)
             modules["Verify.bend"] = "import ./Records.bend as Records\n" + modules["Verify.bend"]
+            if not captured.results:
+                for name in ("RecordWrite.bend", "Store.bend", "Write.bend"):
+                    shutil.copyfile(ROOT / "src" / name, folder / name)
+                modules["Verify.bend"] = "import ./RecordWrite.bend as RecordWrite\n" + modules["Verify.bend"]
         if captured.writer:
             shutil.copyfile(ROOT / "src/Store.bend", folder / "Store.bend")
             modules["Verify.bend"] = "import ./Store.bend as Store\n" + modules["Verify.bend"]
@@ -336,6 +340,10 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None):
         receipt["assumptions"].append(
             f"The leading {captured.projected['name']} reference is live, stable and correctly typed "
             f"throughout the call. Its projected inputs in declaration order are {description or 'empty'}.")
+        if not captured.results:
+            receipt["assumptions"].append(
+                "The referenced record is exclusive and disjoint from all other inputs. "
+                "The result is the final projection of every read or written field.")
     if captured.reference:
         receipt["assumptions"].append(
             "The leading mutable record reference is live and exclusive. Its byte buffer is immutable.")

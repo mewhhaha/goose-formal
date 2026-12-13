@@ -8,6 +8,7 @@ type Expr is Data:
   Abort{}
   Name{symbol: Nat}
   Member{symbol: Nat, ordinal: Nat}
+  Update{symbol: Nat, ordinal: Nat, value: Expr}
   Boolean{value: Bool}
   Constant{slot: Nat, value: Nat}
   Integer{value: Nat}
@@ -63,6 +64,8 @@ def eval(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.Fault{}
     case Name{sym}:
       lookup(env, sym)
+    case Update{sym, ordinal, x}:
+      S.update(eval(x, env, policy), lookup(env, sym), ordinal)
     case Member{sym, ordinal}:
       S.member(lookup(env, sym), ordinal)
     case Boolean{b}:

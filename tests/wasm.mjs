@@ -110,6 +110,45 @@ if (name === "select") {
   for (const c of [0, 1]) for (const a of [0, 1]) for (const b of [0, 1]) {
     assert.equal(call(c, a, b), c ? a : b);
   }
+} else if (name === "pop_instantiation" || name === "set_depth") {
+  const memory = instance.exports.memory.buffer;
+  const bytes = Buffer.from(memory);
+  const expected = Buffer.from(bytes);
+  const size = name === "pop_instantiation" ? 374 : 18;
+  for (const base of [131, memory.byteLength - size]) {
+    const set = (offset, value) => {
+      bytes.writeBigInt64LE(value, base + offset);
+      expected.writeBigInt64LE(value, base + offset);
+    };
+    const check = () => {
+      assert.equal(instance.exports.memory.buffer, memory);
+      assert.deepEqual(bytes.subarray(base, base + size), expected.subarray(base, base + size));
+    };
+    bytes.fill(0x5b, base, base + size);
+    expected.fill(0x5b, base, base + size);
+    if (name === "pop_instantiation") {
+      for (const depth of ids) {
+        set(221, depth);
+        assert.equal(call(base), undefined);
+        if (depth > 0n) expected.writeBigInt64LE(depth - 1n, base + 221);
+        check();
+      }
+    } else {
+      for (const depth of ids) for (const flag of [0, 1]) {
+        for (const next of [depth, ~depth, depth ^ (1n << 48n)]) {
+          bytes[base] = flag;
+          set(1, depth);
+          set(10, ~depth);
+          assert.equal(call(base, next), undefined);
+          expected.writeBigInt64LE(depth, base + 10);
+          expected.writeBigInt64LE(next, base + 1);
+          expected[base] = Number(depth === next);
+          check();
+        }
+      }
+    }
+    assert.deepEqual(bytes, expected);
+  }
 } else if (name === "check_primitive_token") {
   const table = [1n, 5n, 2n, 3n, 4n, 5n, 6n, 7n, 8n, 9n, 10n, 11n];
   for (const id of ids) {

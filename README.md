@@ -235,13 +235,13 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [33 functions](examples/compiler.json)
-in that build. They include 26 compiler routines and seven
+as one optimized Wasm library and proves [34 functions](examples/compiler.json)
+in that build. They include 27 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,770 implemented top-level functions in the checked selfhost sources
+2,769 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
 - [The lexer](examples/lexer) recognizes exactly the decimal digits.
@@ -252,6 +252,9 @@ as unproved. This count depends on the checkout.
   `..` alone or followed by either separator. The proofs cover empty input,
   all byte values and the guard on every load. These are syntax checks.
   They make no claim about filesystem normalization or resolution.
+- [Popping an instantiation](examples/records/pop) decrements the depth
+  in `Program` by one if it is positive and leaves it alone otherwise.
+  The compiled proof covers the conditional store to the unaligned field.
 - [Record reads](examples/records) connect the parser's pending `>` to
   the current token kind, the bounds analysis stop flag to `needs_serial`
   and the code generator's raw-value test to equality with a nonnegative
@@ -333,6 +336,27 @@ token ID 40. Otherwise it is the unchanged value of `kind`. Inspect
 `signature.projected.observed` in the receipt for the input names, field
 ordinals, type IDs and byte offsets. The [memory proof](src/Records.bend)
 relates these loads to reads of the corresponding bytes in linear memory.
+
+## Update a borrowed record
+
+```sh
+./gooxedo verify examples/records/snapshot/record.goose set_depth \
+  examples/records/snapshot --wasm -O2
+```
+
+A void function can use an exclusive leading record argument, assign
+scalar fields, guard a write, and pass the record to a helper. The result
+of `Model.run` is the final projection of every field read or written,
+in declaration order. The [example](examples/records/snapshot) saves the
+old depth through a helper, writes a new depth, then compares the two.
+Its law specifies all three resulting fields. A fourth, unobserved byte
+must be preserved. Run at `-O0` to check the separate call.
+
+The [counter example](examples/records/pop) uses `-=`. A checked signed
+decrement requires `0 <= amount <= current < 2^63` when executed.
+The [refinement theorem](src/Refine.bend) proves that a successful
+calculation agrees with modular subtraction. See the [record store
+proof](src/RecordWrite.bend) for the corresponding memory operation.
 
 ## Verify a function
 
@@ -514,15 +538,18 @@ proof files and a stable checkout. Receipts are unsigned audit records.
 ## Scope
 
 The input is a top-level function with one or two results, or a void
-function that appends to an exclusive byte array. Use `--params`
+function that updates an exclusive record or appends to a byte array. Use `--params`
 for overloaded names. Supported types are `bool`, signed and unsigned 8-,
 16-, 32- and 64-bit integers as bit patterns, `f32` and `f64` payloads,
 and `const u8[:]`. Slice arguments use a Nat length
 when only the length is observed. When the call graph reads bytes or
 returns a view, the model takes a `List<&2, Nat>` of bytes.
-A leading read-only record projection supports `bool`, `u8`, `i64` and
+A leading record projection supports `bool`, `u8`, `i64` and
 `u64` fields of ordinary packed records and supported Wasm32 root frames.
 A direct reborrow can pass the same reference type to a read-only helper.
+Only void functions may update projected scalar fields. Supported updates
+are assignment, `-=` and `--` on 64-bit counters, and direct calls.
+A guarded branch can contain one such operation.
 The two-field mutable cursor and dynamic output buffer have separate profiles.
 
 An i64 constant of the form `-2^n` or a large `2^n - 1` uses
@@ -542,7 +569,7 @@ indexing, bounded subslices, boolean logic, conditional expressions, direct acyc
 pair destructuring, bounded byte scans and guards that return early. Unsupported operations
 stop extraction. Wasm results can be boolean, `i64`, `u16`, `u32`, `u64`, a number paired with a boolean
 or `(const u8[:], bool)`. Two-field cursor returns, alone or with a
-boolean, and void byte writers are also covered in the
+boolean, void field updates and byte writers are also covered in the
 [supported instruction subset](docs/wasm.md).
 
 ## What is proved

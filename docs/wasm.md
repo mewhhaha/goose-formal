@@ -83,6 +83,27 @@ It quantifies over arbitrary bytes before the record and on both sides of
 the field. Canonical booleans occupy one byte. Alignment is unnecessary for
 Wasm integer loads.
 
+## Scalar field updates
+
+A void function taking an exclusive record may update projected fields.
+All pointers derived from this borrow refer to one evolving map. Each
+entry carries its byte offset, declaration ordinal and typed value.
+Callees share the map, so a pointer saved before a call sees subsequent
+writes. An unrecognized address, incompatible type or partial store
+produces a fault. A normal return requires an empty operand stack and
+a restored stack pointer. It exposes the map in declaration order.
+
+[RecordWrite.bend](../src/RecordWrite.bend) checks two facts for the
+effective address. `current_load` relates a load through any such alias
+to decoding the current bytes. `linear_store` relates a typed store to
+replacing the corresponding byte or eight little-endian bytes in flat
+memory. It preserves every other projected cell and all surrounding
+bytes. The proof assumes a live, correctly laid out, exclusive record
+with valid scalar representations, disjoint from other inputs. Address
+arithmetic may use an explicit `i32.add` or the memory instruction's
+static offset. The [snapshot example](../examples/records/snapshot)
+exercises both encodings and checks the caller after a helper returns.
+
 ## Root owners
 
 A Goose `root struct` owns separately stored components. Its checked

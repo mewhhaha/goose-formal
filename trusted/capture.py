@@ -397,16 +397,19 @@ class Projection:
         scope = set()
         ref = writer = projected = None
         if not results:
-            require(params, "expected a leading byte buffer for a void function")
+            require(params, "expected an exclusive reference for a void function")
             ty = row(self.types, params[0]["type_id"])
-            require(ty["kind"] == 7 and ty["flags"] == 0, "expected an exclusive buffer reference")
+            require(ty["kind"] == 7 and ty["flags"] == 0, "expected a leading exclusive reference")
             buf = row(self.types, ty["element"])
-            require(buf["kind"] == 5 and buf["array_kind"] == 3 and buf["element"] == 6
-                    and buf["flags"] == buf["storage"] == 0 and buf["count"] == -1,
-                    "expected an ordinary dynamic byte buffer")
-            self.check_type(6)
-            writer = {"name": "u8[>..]&", "id": ty["id"], "element": buf["id"]}
-            self.memory = True
+            if buf["kind"] == 8:
+                projected = self.record_reference(ty["id"])
+            else:
+                require(buf["kind"] == 5 and buf["array_kind"] == 3 and buf["element"] == 6
+                        and buf["flags"] == buf["storage"] == 0 and buf["count"] == -1,
+                        "expected an ordinary dynamic byte buffer")
+                self.check_type(6)
+                writer = {"name": "u8[>..]&", "id": ty["id"], "element": buf["id"]}
+                self.memory = True
         elif params and row(self.types, params[0]["type_id"])["kind"] == 7:
             ty = row(self.types, params[0]["type_id"])
             table = row(self.types, ty["element"])
@@ -433,7 +436,19 @@ class Projection:
         require(block["kind"] == 11, "expected function body")
         statements = list(chain(self.nodes, block["first"]))
         prefixes = []
-        if writer:
+        if projected and not results:
+            require(statements, "empty record body")
+            for n in statements:
+                if n["kind"] == 33:
+                    self.record(n)
+                    actions = list(chain(self.nodes, n["first"]))
+                    require(n["next"] == -1 and n["symbol"] == fn["symbol"] and len(actions) == 1,
+                            "expected a final record action")
+                    n = actions[0]
+                tree = self.edit_action(n, scope, slots[0])
+                if n["next"] != -1:
+                    prefixes.append(f"G.Let{{{slots[0]}n, {tree},")
+        elif writer:
             for n in statements:
                 value = self.write_action(n, scope)
                 prefixes.append(f"G.Let{{{slots[0]}n, {value},")
@@ -447,6 +462,41 @@ class Projection:
         self.definitions.append(f"def {label}() -> G.Expr:\n  G.Block{{{tree}}}")
         self.active.remove(key)
         return entry
+
+    def edit_action(self, n, scope, slot):
+        token = self.record(n)
+        require(n["type_id"] == 0 and n["coerced_type"] == n["captures"] == -1,
+                "expected a void action")
+        if n["kind"] == 11:
+            actions = list(chain(self.nodes, n["first"]))
+            require(len(actions) == 1, "expected one action in a record branch")
+            return self.edit_action(actions[0], scope, slot)
+        if n["kind"] == 27:
+            require(row(self.nodes, n["left"])["type_id"] == 1, "expected a boolean guard")
+            guard = self.term(n["left"], scope)
+            yes = self.edit_action(row(self.nodes, n["right"]), scope, slot)
+            no = (self.edit_action(row(self.nodes, n["third"]), scope, slot)
+                  if n["third"] != -1 else f"G.Name{{{slot}n}}")
+            return f"G.If{{{guard}, {yes}, {no}}}"
+        if n["kind"] == 20:
+            return self.call(n, scope, results=[], effect=True)
+        require(n["kind"] == 36 and n["integer"] == token["kind"], "expected a record update")
+        field = row(self.nodes, n["left"])
+        base, key, projected = self.member(field, scope)
+        require(base == slot and projected, "expected an exclusive record member")
+        ty = field["type_id"]
+        op = token["text"]
+        if op == "--":
+            require(n["right"] == -1, "unexpected decrement operand")
+            value = "G.Integer{1n}"
+        else:
+            require(row(self.nodes, n["right"])["type_id"] == ty, "assignment conversion")
+            value = self.term(n["right"], scope)
+        if op != "=":
+            require(ty in (5, 9) and op in ("-=", "--"), "unsupported record assignment")
+            tag = "SignedSub" if ty == 5 else "Sub"
+            value = f"G.Binary{{S.{tag}{{}}, G.Member{{{slot}n, {key}n}}, {value}}}"
+        return f"G.Update{{{slot}n, {key}n, {value}}}"
 
     def write_action(self, n, scope):
         self.record(n)
@@ -642,7 +692,7 @@ class Projection:
             require(not (results or effect), "external call with multiple results or effects")
             return self.intrinsic(n, fn, args, scope)
         target = self.function(fn)
-        require(bool(target["reference"] or target.get("writer")) == effect, "call effect mismatch")
+        require(bool(target["reference"] or not target["results"]) == effect, "call effect mismatch")
         values = []
         borrowed = effect or bool(target.get("projected"))
         if borrowed:
