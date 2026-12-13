@@ -97,8 +97,8 @@ if (name === "select") {
   for (const token of ids) {
     assert.equal(call(token), mapping.get(token) ?? (flip ? token : 0n), name + "(" + token + ")");
   }
-} else if (/^read_[iu](16|32|64)(le|be)$/.test(name)) {
-  const [, sign, bits, order] = /^read_([iu])(16|32|64)(le|be)$/.exec(name);
+} else if ((name === "read_i8" && wasm.record) || /^read_[iu](16|32|64)(le|be)$/.test(name)) {
+  const [, sign, bits, order] = /^read_([iu])(8|16|32|64)(le|be)?$/.exec(name);
   const width = Number(bits) / 8;
   const signed = sign === "i";
   const bytes = Uint8Array.of(0xff, 0x80, 0, 0x7f, 0x42, 0x33, 0x19, 0x99,

@@ -377,6 +377,11 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{Address{ptr, Nat.add(at, i), data}, s}, state}
     case Load8{} Push{Address{ptr, +i, +data}, s}:
       Fork{Nat.is_lt(i, S.count(data)), Run{ls, Push{Small{byte(data, i)}, s}, state}, Trap{}}
+    # A returned narrow integer may already be sign-extended.
+    case Extend8{} Push{Signed8{x}, s}:
+      Run{ls, Push{Signed8{x}, s}, state}
+    case Extend16{} Push{Signed16{x}, s}:
+      Run{ls, Push{Signed16{x}, s}, state}
     case Extend16{} Push{Half{x}, s}:
       Run{ls, Push{Signed16{x}, s}, state}
     case Extend16{} Push{Flag{False{}}, s}:

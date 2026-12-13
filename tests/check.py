@@ -69,7 +69,10 @@ def batch(source, plan):
         if (record.get("module"), record["params"]) != (module, request.get("params")):
             raise AssertionError("proof points at a different module or overload")
         hashes.add((record["ir_sha256"], record["artifacts_sha256"]["Module.wasm"]))
-        folders[request["proofs"] if "params" in request else request["function"]] = folder
+        key = request["proofs"] if "params" in request else request["function"]
+        if (plan.parent / request["proofs"] / "laws").is_dir():
+            key = request["function"]
+        folders[key] = folder
     if len(hashes) != 1 or len(set(folders.values())) != len(receipts):
         raise AssertionError("expected separate proofs of the same compilation")
     return folders
@@ -593,7 +596,14 @@ def word_readers(work):
     folders = batch(LIBRARY, ROOT / "examples/words.json")
     for folder in folders.values():
         run("node", ROOT / "tests/wasm.mjs", folder)
-    print(f"{len(folders)} binary integer readers matched DataView and the expected memory")
+    cursors = batch(LIBRARY, ROOT / "examples/cursors.json")
+    for folder in cursors.values():
+        record = json.loads((folder / "receipt.json").read_text())
+        if "calls" not in record["checks"]:
+            raise AssertionError("cursor receipt missing the advance precondition proof")
+        run("node", ROOT / "tests/wasm.mjs", folder)
+    run(CLI, "replay", cursors["read_i16be"] / "receipt.json")
+    print(f"{len(folders)} offset and {len(cursors)} cursor reads matched DataView and expected memory")
 
     # Mutate both the quoted operand and the corresponding instruction
     # bytes. The encoding theorem still holds, the execution theorem fails.
@@ -625,6 +635,11 @@ def word_readers(work):
         path.write_text(source.replace(before, after, 1))
         verify(path, "read_u16le", ROOT / "examples/binary/u16le", "--params", "const u8[:],i64",
                failure=reason)
+    # A two-byte read must advance by two even when its result fits in
+    # one byte. Returning the right number alone is insufficient.
+    path.write_text(source.replace("advance(r, ok, 2)", "advance(r, ok, 1)", 1))
+    verify(path, "read_u16le", ROOT / "examples/binary/cursor", "--params", "Reader&",
+           failure="SOME PROOFS FAIL")
     print("Wrong shifts, byte order, width guard and byte offset were rejected")
 
 

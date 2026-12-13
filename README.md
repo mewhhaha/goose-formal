@@ -76,6 +76,17 @@ from its bits, that the two fields are disjoint, and that joining two
 `n`-bit values fits in `2n` bits. See the [Wasm checks](docs/wasm.md#integer-reads)
 for how this applies to the emitted instructions.
 
+`make cursors` checks the same integer formats through `Reader&` and
+also checks the signed byte overload. Each [contract](examples/binary/cursor/laws)
+specifies the byte order, width and any narrow signed extension.
+The [source proof](examples/binary/cursor/PROOF.bend) shows that the
+offset reader returned exactly the field requested. A complete field
+advances the position by its entire width. An incomplete field returns
+zero and leaves the original position intact. The proof checks the
+[condition on each call](examples/binary/cursor/CALLS.bend) to `advance`.
+The [Wasm proof](examples/binary/cursor/BACKEND.bend) compares the return
+values and the full cursor, including the original byte list.
+
 ## Prove a state transition
 
 `make read` also verifies the [stateful overload](examples/reader) of
@@ -234,6 +245,13 @@ Set `GOOSEW` to override the sibling compiler or the one on your PATH.
 For proofs about calls, `Model.callee0`, `Model.callee1` and subsequent
 aliases denote distinct direct callees in order of first use. These take
 and return `S.Value` and keep the proof independent of compiler node IDs.
+
+A family of functions can share the same `PROOF.bend`, `BACKEND.bend`
+and `CALLS.bend`. If the directory has no `LAWS.bend`, Gooxedo looks
+for `laws/FUNCTION.bend`. It copies the selected statement to
+`LAWS.bend` in the proof directory and checks its hash again on replay.
+For example, the [cursor batch](examples/cursors.json) uses one proof
+script and a separate statement for each function.
 
 Every successful run must establish `Safety.total`. The verifier tries
 reduction and small boolean case splits automatically. If that fails,

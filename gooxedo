@@ -161,6 +161,17 @@ def hashes(folder, target, version=FORMAT):
     return {name: digest((folder / name).read_bytes()) for name in (*ARTIFACTS, *extras, *helpers)}
 
 
+def proof_file(directory, name, function):
+    # A family may share proof scripts, with a separate statement for
+    # every function. Use the same selection when replaying the source.
+    path = directory / name
+    if name == "LAWS.bend" and not path.is_file() and (directory / "laws").is_dir():
+        if not function.isidentifier():
+            raise ValueError("expected an identifier for a family of proofs")
+        return directory / "laws" / f"{function}.bend"
+    return path
+
+
 def check(folder, model, captured, target, receipt, proofs, conditions=None):
     bend, tool = identify("bend", "version", "bend 2.0.41")
     (folder / "Model.bend").write_bytes(model)
@@ -208,7 +219,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None):
     for name in (*SEMANTICS, *PROOF_LIBRARY):
         shutil.copyfile(ROOT / "src" / name, folder / name)
     for name in USER_PROOFS:
-        shutil.copyfile(proofs / name, folder / name)
+        shutil.copyfile(proof_file(proofs, name, receipt["function"]), folder / name)
     examples = [folder / name for name in (*USER_PROOFS, "BACKEND.bend", "CALLS.bend")]
     imports = b"\n".join(p.read_bytes() for p in examples if p.is_file())
     for name in EXAMPLE_LIBRARIES:
@@ -331,7 +342,7 @@ def replay(path, kernel_only):
     for name in (*USER_PROOFS, "BACKEND.bend", "CALLS.bend"):
         if name not in receipt["artifacts_sha256"]:
             continue
-        compare(receipt["artifacts_sha256"][name], digest((proofs / name).read_bytes()), name)
+        compare(receipt["artifacts_sha256"][name], digest(proof_file(proofs, name, receipt["function"]).read_bytes()), name)
     for filename, sha in receipt["sources_sha256"].items():
         compare(sha, digest(Path(filename).read_bytes()), filename)
     extraction = extract(source, receipt["function"], wasm["optimization"] if wasm else None,
@@ -357,7 +368,7 @@ def main():
             cmd.add_argument("--module", type=Path, help="select the function in this imported source file")
             cmd.add_argument("--params", help="select an overload by comma-separated parameter types")
         if name == "verify":
-            cmd.add_argument("proofs", type=Path, help="directory with LAWS.bend and PROOF.bend")
+            cmd.add_argument("proofs", type=Path, help="directory with PROOF.bend and LAWS.bend or laws/FUNCTION.bend")
             cmd.add_argument("--contracts", type=Path, help="explicit entry and callee preconditions")
         if name != "model":
             cmd.add_argument("--wasm", action="store_true", help="prove the direct Wasm32 library body")
