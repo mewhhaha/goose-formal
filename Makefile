@@ -18,7 +18,7 @@ read:
 	GOOSEW="$(GOOSEW)" ./gooxedo batch "$(BINARY)" examples/read.json --wasm -O2
 
 write:
-	GOOSEW="$(GOOSEW)" ./gooxedo batch "$(BINARY)" examples/write.json
+	GOOSEW="$(GOOSEW)" ./gooxedo batch "$(BINARY)" examples/write.json --wasm -O2
 
 words:
 	GOOSEW="$(GOOSEW)" ./gooxedo batch "$(BINARY)" examples/words.json --wasm -O2

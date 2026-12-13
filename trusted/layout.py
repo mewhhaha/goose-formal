@@ -124,7 +124,7 @@ def layout(module):
 
 
 def checked_signature(function, actual):
-    reference = function.get("reference")
+    reference = function.get("reference") or function.get("writer")
     ref_id = reference["id"] if reference else None
 
     def abi(types):
@@ -146,7 +146,7 @@ def checked_signature(function, actual):
 
 
 def describe(function):
-    reference = function.get("reference")
+    reference = function.get("reference") or function.get("writer")
     ref_id = reference["id"] if reference else None
     product = function.get("product")
     results = [product["name"] if product and i == product["id"] else TYPES[i][0]
@@ -156,6 +156,11 @@ def describe(function):
                            for i in function["params"]]}
 
 
+def helper_signature(actual):
+    expect(actual == (b"\x7f\x7f", b""), "unexpected forwarding helper signature")
+    return {"name": "$forward", "runtime": True, "parameters": ["i32", "i32"], "results": []}
+
+
 def audit_layout(module, target, functions):
     """Recompute all named extents and ABI shapes from the saved module."""
     parsed = layout(module)
@@ -163,6 +168,10 @@ def audit_layout(module, target, functions):
         _, actual, fields = parsed.body(entry["function_index"])
         for key, value in fields.items():
             expect(entry[key] == value, f"saved function boundary or ABI mismatch at {key}")
+        if position and entry.get("runtime"):
+            expect(functions[0].get("writer") and all(entry[key] == value for key, value in
+                   helper_signature(actual).items()), "invalid runtime helper binding")
+            continue
         # An overloaded call may share a name with the root or other
         # callees. Match the parameter types before comparing ABI slots.
         candidates = functions[:1] if position == 0 else functions[1:]

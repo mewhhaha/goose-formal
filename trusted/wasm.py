@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from itertools import product
 from pathlib import Path
 
-from .layout import checked_signature, expect
+from .layout import checked_signature, expect, helper_signature
 from .obligations import offset_cases
 
 
@@ -37,6 +37,10 @@ def locate(ir, function, source, stats, module):
                and all(ir["types"][f["type_id"]]["size"] == 8 for f in fields),
                "unsupported Wasm32 cursor layout")
 
+    if writer := function.get("writer"):
+        expect(ir["pointer_bytes"] == 4 and ir["types"][writer["id"]]["size"] == 4
+               and ir["types"][writer["element"]]["size"] == 24,
+               "unsupported Wasm32 dynamic buffer layout")
     if product := function.get("product"):
         record = ir["types"][product["id"]]
         fields = [ir["nodes"][i] for i in product["fields"]]
@@ -74,7 +78,7 @@ def instruction(r, op):
         return f"{INDEXED[op]}{{{index}n}}"
     if op in (0x23, 0x24):
         tag = {(0x23, 1): "ReadSP", (0x24, 1): "WriteSP", (0x23, 0): "ReadFrame",
-               (0x24, 0): "WriteFrame", (0x23, 10): "ReadLimit"}.get((op, r.byte()))
+               (0x24, 0): "WriteFrame", (0x23, 10): "ReadLimit", (0x23, 11): "ReadAliases"}.get((op, r.byte()))
         expect(tag, "unsupported global")
         return tag + "{}"
     if op in (0x3f, 0x40):
@@ -107,6 +111,14 @@ def instruction(r, op):
             expect(192 <= n <= 255 and r.byte() == 0, "unsupported i64.const")
             n -= 128
         return "Count64{}" if n == 32 else f"Const64{{{n}n}}"
+    if op in (0x28, 0x36):
+        align, offset = r.u32(), r.u32()
+        expect(align == 2 and offset in (0, 4, 8, 16, 20), "unsupported i32 field access")
+        tag = "Load32" if op == 0x28 else "Store32"
+        return f"{tag}{{{offset}n}}"
+    if op == 0x3a:
+        expect(r.u32() == r.u32() == 0, "expected byte store at zero offset")
+        return "StoreByte{}"
     if op in (0x29, 0x37):
         align, offset = r.u32(), r.u32()
         if op == 0x37 and (align, offset) == (3, 8):
@@ -148,7 +160,12 @@ def sequence(r, call, stop=0x0b, local_depth=None):
                 ops.append(f"W.Step{{W.Abort{{{index}n}}")
             else:
                 arity = call(index)
-                ops.append(f"W.Call{{{index}n, {arity}n, callee{index}()")
+                if arity is None:
+                    # Unspecialized helpers are unconditionally a fault.
+                    # A successful execution must bypass this call site.
+                    ops.append(f"W.Step{{W.DeadCall{{{index}n}}")
+                else:
+                    ops.append(f"W.Call{{{index}n, {arity}n, callee{index}()")
         else:
             if local_depth is not None and op in (0x0c, 0x0d):
                 expect(r.i < len(r.data) and r.data[r.i] < local_depth, "branch exits value conditional")
@@ -202,7 +219,11 @@ class Target:
             else:
                 tag = {1: "Flag", 2: "Signed8", 3: "Signed16", 4: "Full32",
                        6: "Small", 7: "Half", 8: "Full32", 10: "Float32", 11: "Float64"}.get(t, "Long")
+                if capture.writer and t in (5, 9):
+                    tag = "Wide"
                 slot = f"W.{tag}{{p{i}}}"
+            if capture.writer and i == 0:
+                slot = f"W.Output{{ptr0, p0, {self.metadata['spare_bytes']}n}}"
             if capture.reference and i == 0:
                 slot = "W.Ref{record, ptr0, p0, p1}"
             index = i - int(bool(capture.reference) and i > 0)
@@ -293,7 +314,7 @@ law compiled:
 
 
 def decode(ir, captured, source, stats, module):
-    expect(captured.product or captured.results in ([1], [5], [7], [8], [9], [12, 1])
+    expect(captured.writer or captured.product or captured.results in ([1], [5], [7], [8], [9], [12, 1])
            or captured.results in ([i, 1] for i in range(2, 12)), "unsupported result signature")
     if 12 in captured.results or captured.product:
         expect(captured.parameters.count(12) == 1, "returned view needs exactly one input buffer")
@@ -321,6 +342,15 @@ def decode(ir, captured, source, stats, module):
             calls = []
 
             def call(j):
+                if captured.writer and j not in located:
+                    # The normal append path calls a runtime forwarding
+                    # loop with (header, field offset). Bind its actual
+                    # code and signature even though it has no Goose AST.
+                    runtime, sig, fields = module.body(j)
+                    head = runtime.data[runtime.i:runtime.i+6]
+                    if head != b"\x02\x40\x03\x40\x23\x0b":
+                        return None
+                    located[j] = runtime, {**fields, **helper_signature(sig)}
                 arity = visit(j)
                 calls.append([j, arity])
                 calls.extend(bodies[j].calls)
@@ -336,6 +366,13 @@ def decode(ir, captured, source, stats, module):
     visit(main)
     meta = located[main][1]
     meta["memory"] = captured.memory
+    if captured.writer:
+        # Count stores once per call site. The limit becomes an actual
+        # input to the interpreter. A repeated loop cannot exceed it.
+        bodies_used = [main, *(j for j, _ in bodies[main].calls)]
+        spare = sum(bodies[i].code.count("W.StoreByte{}") for i in bodies_used)
+        expect(spare <= 255, "writer exceeds supported reservation")
+        meta["spare_bytes"] = spare
     if any("W.ReadFrame{}" in b.code for b in bodies.values()):
         meta["scratch_bytes"] = 48
     if captured.reference:

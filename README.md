@@ -103,14 +103,14 @@ arithmetic is outside this fragment.
 
 ## Prove a byte writer
 
-`make write` checks [all 18 binary writers](examples/write.json) at
-the source level. Each function takes a leading exclusive `u8[>..]&`
+`make write` checks [all 18 binary writers](examples/write.json) and
+their Wasm bodies. Each function takes a leading exclusive `u8[>..]&`
 and returns no Goose value. The proof observes the final buffer instead.
 For example, to check a big-endian float writer, run
 
 ```sh
 ./gooxedo verify ../goose-to-wasm/build/bin/stdlib/binary.goose write_f64be \
-  examples/binary/write
+  examples/binary/write --wasm -O2
 ```
 
 The [laws](examples/binary/write/laws/write_f64be.bend) keep the original
@@ -120,8 +120,10 @@ The [round-trip proof](src/Write.bend) then applies the
 the entire payload for every input that fits its declared width,
 including the bits of signed integers and floating-point values.
 This proof uses the specification of the offset reader. It does not
-execute a second Goose function. It assumes the buffer has enough
-resources to append the requested bytes.
+execute a second Goose function. The [compiled proof](docs/wasm.md#appending-bytes)
+requires a contiguous buffer with room for the append in its arena,
+an inline length and no active header publication channels. It proves
+that the payload, length and arena cursor agree on return.
 
 ## Prove a state transition
 
@@ -419,8 +421,8 @@ joining disjoint unsigned halves, bounded offset sums, slice length and
 indexing, bounded subslices, boolean logic, conditional expressions, direct acyclic calls,
 pair destructuring, bounded byte scans and guards that return early. Unsupported operations
 stop extraction. Wasm results can be boolean, `i64`, `u16`, `u32`, `u64`, a number paired with a boolean
-or `(const u8[:], bool)`. A two-field cursor record can also be returned
-alone or with a boolean in the
+or `(const u8[:], bool)`. Two-field cursor returns, alone or with a
+boolean, and void byte writers are also covered in the
 [supported instruction subset](docs/wasm.md).
 
 ## What is proved

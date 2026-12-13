@@ -150,7 +150,7 @@ def extract_many(source, requests, optimization):
 
 def hashes(folder, target, version=FORMAT):
     extras = (*WASM_FILES, "Target.bend", "Module.wasm") if target is not None else ()
-    optional = ("Memory.bend", "Bounds.bend", "Slices.bend", "Packing.bend", "Scan.bend", "Loop.bend")
+    optional = ("Memory.bend", "Store.bend", "Bounds.bend", "Slices.bend", "Packing.bend", "Scan.bend", "Loop.bend")
     helpers = [name for name in (*PROOF_LIBRARY, *EXAMPLE_LIBRARIES, *optional) if (folder / name).exists()]
     if target and (folder / "BACKEND.bend").exists():
         helpers.append("BACKEND.bend")
@@ -191,6 +191,9 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None):
             shutil.copyfile(ROOT / "src" / name, folder / name)
         if captured.memory:
             shutil.copyfile(ROOT / "src/Memory.bend", folder / "Memory.bend")
+        if captured.writer:
+            shutil.copyfile(ROOT / "src/Store.bend", folder / "Store.bend")
+            modules["Verify.bend"] = "import ./Store.bend as Store\n" + modules["Verify.bend"]
         if (folder / "Slices.bend").exists():
             shutil.copyfile(ROOT / "src/Packing.bend", folder / "Packing.bend")
         if 28 in kinds:
@@ -283,7 +286,13 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None):
             "Wasm.bend and Encode.bend model the supported Wasm32 instructions and ABI.",
             "Incoming booleans are canonical, slices are packed length-high and words are in range.",
         ])
-        if captured.memory:
+        if captured.writer:
+            receipt["assumptions"].append(
+                "The exclusive 24-byte buffer uses inline length and has no forwarding list (global 11 is zero). "
+                "Its arena cursor is at the end of the buffer, at or above the arena floor, with "
+                f"{receipt['wasm']['spare_bytes']} writable bytes before the control block. "
+                "Header, payload and allocator metadata are disjoint and within fewer than 65536 pages.")
+        elif captured.memory:
             receipt["assumptions"].append(
                 "The immutable slice occupies valid linear memory at its packed address, "
                 "with address + length <= 2^32.")

@@ -659,6 +659,41 @@ def word_readers(work):
     print("Wrong shifts, byte order, width guard and byte offset were rejected")
 
 
+def changed_writer_code(work, folder):
+    case = work / "wrong_store"
+    shutil.copytree(folder, case)
+    path = case / "Target.bend"
+    original = path.read_text()
+    # Validly re-encode a different metadata field, stale arena cursor,
+    # and a back edge in the compiler-supplied forwarding helper.
+    for old, new, encoded, changed in [
+        ("W.Store32{4n}", "W.Store32{0n}", "54n, 2n, 4n", "54n, 2n, 0n"),
+        ("W.Get{7n},\n    W.Step{W.Store32{0n}", "W.Get{6n},\n    W.Step{W.Store32{0n}",
+         "32n, 5n, 32n, 7n, 54n", "32n, 5n, 32n, 6n, 54n"),
+        ("W.BrIf{2n}", "W.BrIf{0n}", "13n, 2n", "13n, 0n"),
+    ]:
+        if original.count(old) != 1 or original.count(encoded) != 1:
+            raise AssertionError("write_u8 layout changed")
+        path.write_text(original.replace(old, new).replace(encoded, changed))
+        result = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case,
+                                capture_output=True, text=True)
+        if not result.returncode or "Location: execution" not in result.stdout + result.stderr:
+            raise AssertionError(f"unexpected writer proof result: {result}")
+    print("Wrong length address, stale arena cursor and looping forwarding helper were rejected")
+
+
+def writers(work):
+    folders = batch(LIBRARY, ROOT / "examples/write.json")
+    for folder in folders.values():
+        record = json.loads((folder / "receipt.json").read_text())
+        if "absolute_store" not in record["checks"]:
+            raise AssertionError("payload store missing a linear memory proof")
+        run("node", ROOT / "tests/wasm.mjs", folder)
+    print(f"{len(folders)} compiled writers matched DataView and their complete memory post-state")
+    run(CLI, "replay", folders["write_u8"] / "receipt.json")
+    changed_writer_code(work, folders["write_u8"])
+
+
 def changed_writes(work):
     path = work / "changed_writes.goose"
     source = LIBRARY.read_text()
@@ -817,6 +852,7 @@ with tempfile.TemporaryDirectory() as directory:
     signed_reader()
     word_readers(work)
     float_readers(work)
+    writers(work)
     changed_writes(work)
     if SELFHOST.is_dir():
         compiler_examples()

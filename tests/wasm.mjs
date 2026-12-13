@@ -63,12 +63,29 @@ function bitResults(fn, wide, record) {
   return new WebAssembly.Instance(adapter, {m: {f: fn}}).exports.x;
 }
 
+// Cast the incoming payload in Wasm before the float writer sees it.
+function bitInputs(fn, wide) {
+  const section = (id, bytes) => [id, bytes.length, ...bytes];
+  const type = input => [0x60, 2, 0x7f, input, 0];
+  const body = [0, 0x20, 0, 0x20, 1, wide ? 0xbf : 0xbe, 0x10, 0, 0x0b];
+  const adapter = new WebAssembly.Module(Uint8Array.of(
+    0, 97, 115, 109, 1, 0, 0, 0,
+    ...section(1, [2, ...type(wide ? 0x7c : 0x7d), ...type(wide ? 0x7e : 0x7f)]),
+    ...section(2, [1, 1, 109, 1, 102, 0, 0]),
+    ...section(3, [1, 1]),
+    ...section(7, [1, 1, 120, 0, 1]),
+    ...section(10, [1, body.length, ...body]),
+  ));
+  return new WebAssembly.Instance(adapter, {m: {f: fn}}).exports.x;
+}
+
 const dir = process.argv[2];
 const { wasm, function: name } = JSON.parse(readFileSync(join(dir, "receipt.json")));
 const original = readFileSync(join(dir, "Module.wasm"));
 const exported = wasm.exports.includes(name);
 const body = exported ? original : expose(original, wasm.function_index);
-const module = new WebAssembly.Module(wasm.scratch_bytes ? expose(body, 0, 3, "s") : body);
+const globals = wasm.scratch_bytes ? expose(body, 0, 3, "s") : body;
+const module = new WebAssembly.Module(wasm.spare_bytes ? expose(globals, 11, 3, "a") : globals);
 const imports = {};
 for (const dependency of WebAssembly.Module.imports(module)) {
   (imports[dependency.module] ??= {})[dependency.name] = () => {
@@ -185,6 +202,52 @@ if (name === "select") {
       assert(actual.equals(expected));
     }
   }
+} else if (name.startsWith("write_")) {
+  const [, kind, bits, order] = /^write_([iuf])(8|16|32|64)(le|be)?$/.exec(name);
+  const width = Number(bits) / 8;
+  const write = kind === "f" ? bitInputs(call, width === 8) : call;
+  const memory = instance.exports.memory.buffer;
+  const actual = Buffer.from(memory);
+  const expected = Buffer.from(actual);
+  const view = new DataView(expected.buffer, expected.byteOffset, expected.length);
+  const set = "set" + (width === 8 ? "Big" : "") + "Uint" + bits;
+  assert.equal(wasm.spare_bytes, width);
+  assert.equal(instance.exports.a.value, 0);
+  const patterns = new Set([0n, -1n, 1n, 0x0102030405060708n, 0xff800123n, 0x7f800123n,
+    0x7fc01234n, 0x7ff0000000000123n, 0xfff0000000000123n, 0x7ff8000000000123n]);
+  for (let i = 0n; i < BigInt(bits); i++) {
+    patterns.add(1n << i);
+    patterns.add(~(1n << i));
+  }
+  if (width === 1) for (let i = 0n; i < 256n; i++) patterns.add(i);
+  const payloads = new Set([...patterns].map(x => BigInt.asUintN(Number(bits), x)));
+  for (const len of [0, 1, 19, 257]) {
+    const end = actual.length - 32;
+    // Include unaligned records and an exactly full arena after the push.
+    for (const [header, base, pool] of [[257, end - len - width, end], [end, 1025, 8192]]) {
+      for (const mem of [actual, expected]) {
+        mem.fill(0, header, header + 24);
+        mem.writeUInt32LE(base, header);
+        mem.writeUInt32LE(pool, header + 8);
+        mem.writeUInt32LE(base, pool + 8);
+        for (let i = 0; i < len; i++) mem[base + i] = 17 + 53 * i;
+      }
+      for (const raw of payloads) {
+        actual.writeUInt32LE(len, header + 4);
+        actual.writeUInt32LE(base + len, pool);
+        expected.writeUInt32LE(len + width, header + 4);
+        expected.writeUInt32LE(base + len + width, pool);
+        view[set](base + len, width === 8 ? raw : Number(raw), order === "le");
+        for (let i = base + len; i < base + len + width; i++) actual[i] = expected[i] ^ 255;
+        const value = kind === "i" ? BigInt.asIntN(Number(bits), raw) : raw;
+        assert.equal(write(header, width === 8 ? value : Number(value)), undefined);
+        assert.equal(instance.exports.memory.buffer, memory);
+        assert.equal(instance.exports.a.value, 0);
+        assert(actual.equals(expected), `${name} payload ${raw} at length ${len}`);
+      }
+    }
+  }
+  console.log(name, payloads.size * 8, "memory comparisons");
 } else if (name === "read_i8") {
   const mem = new Uint8Array(instance.exports.memory.buffer);
   const base = mem.length - 256;

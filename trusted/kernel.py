@@ -166,7 +166,8 @@ def audit_inputs(kernel, signature, capture, function, target):
                 slot = constructor("Wasm_3a_Ref", f"x{record}", pointer, name, "x1")
             elif writer and i == 0:
                 value = f"(Semantics_3a_buffer {name})"
-                slot = constructor("Wasm_3a_Output", pointer, name)
+                capacity = nat(target["spare_bytes"]) if target is not None else nat(0)
+                slot = constructor("Wasm_3a_Output", pointer, name, capacity)
             elif memory:
                 value = f"(Semantics_3a_view +{name})"
                 slot = constructor("Wasm_3a_Packed", pointer, f"(Semantics_3a_count {name})", name)
@@ -178,6 +179,8 @@ def audit_inputs(kernel, signature, capture, function, target):
             value = f"(Semantics_3a_{tag} {name})"
             kind = {1: "Flag", 2: "Signed8", 3: "Signed16", 4: "Full32",
                     6: "Small", 7: "Half", 8: "Full32", 10: "Float32", 11: "Float64"}.get(t, "Long")
+            if writer and t in (5, 9):
+                kind = "Wide"
             slot = constructor("Wasm_3a_" + kind, name)
         index = nat(i - int(bool(ref) and i > 1))
         env = constructor("Goose_3a_Bind", index, value, env)
@@ -332,6 +335,12 @@ def audit(folder, target, signature, function, scope):
         checks["encoded_instructions_sha256"] = audit_encoding(kernel, module, target)
         if "calls" in target or "Target_3a_linkage : " in kernel:
             checks["encoded_callees_sha256"] = audit_links(kernel, module, target)
+        if signature and signature.get("writer"):
+            statement = re.search(r"^Store_3a_absolute__store : (.+) =$", kernel, re.M)
+            if not statement or not all(token in statement[1] for token in
+                                        ("Store_3a_put", "Store_3a_memory", "Store_3a_run")):
+                raise ValueError("missing absolute_store theorem in BendTT")
+            checks["absolute_store"] = statement[1]
         if target.get("memory"):
             for name in ("absolute_load", "load_in_bounds", "no_address_wrap", "effective_address"):
                 label = "Memory_3a_" + name.replace("_", "__")

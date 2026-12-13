@@ -13,6 +13,11 @@ type Instr is Data:
   ReadFrame{}
   WriteFrame{}
   ReadLimit{}
+  ReadAliases{}
+  Load32{offset: Nat}
+  Store32{offset: Nat}
+  StoreByte{}
+  DeadCall{index: Nat}
   Pages{}
   Grow{}
   Copy{}
@@ -105,6 +110,16 @@ type Slot is Data:
   Address{base: Nat, offset: Nat, data: List<&2, Nat>}
   Ref{location: Nat, address: Nat, data: List<&2, Nat>, position: Nat}
   Position{}
+  # Distinguish the existing byte prefix from the append frontier.
+  # Length and address increments are relative to the incoming values.
+  Output{header: Nat, prefix: List<&2, Nat>, spare: Nat}
+  Used{added: Nat, spare: Nat}
+  Pool{}
+  Floor{}
+  Frontier{added: Nat, spare: Nat}
+  Available{added: Nat, spare: Nat}
+  Available64{added: Nat, spare: Nat}
+  Wide{bits: Nat}
   Dest{address: Nat, offset: Nat}
   Frame{offset: Nat}
   Ceiling{}
@@ -127,11 +142,14 @@ type Stack is Data:
 # Position that address plus 8. The first field is immutable.
 type State is Data:
   Plain{global: Slot}
+  Writing{global: Slot, prefix: List<&2, Nat>, suffix: List<&2, Nat>, length: Nat, cursor: Nat, spare: Nat}
   Borrowed{global: Slot, data: List<&2, Nat>, position: Nat}
   Returning{base: State, output: Locals, scratch: Locals, top: Nat}
 
 def initial(arg: Slot) -> State:
   match arg:
+    case Output{addr, prefix, spare}:
+      Writing{Saved{}, prefix, Nil{}, 0n, 0n, spare}
     case Ref{location, ptr, data, pos}:
       Borrowed{Saved{}, data, pos}
     case _:
@@ -150,6 +168,8 @@ def read_sp(state: State) -> Slot:
   match state:
     case Returning{base, out, scratch, top}:
       read_sp(base)
+    case Writing{sp, prefix, suffix, length, cursor, spare}:
+      sp
     case Plain{sp}:
       sp
     case Borrowed{sp, data, pos}:
@@ -159,6 +179,8 @@ def write_sp(state: State, value: Slot) -> State:
   match state:
     case Returning{base, out, scratch, top}:
       Returning{write_sp(base, value), out, scratch, top}
+    case Writing{sp, prefix, suffix, length, cursor, spare}:
+      Writing{value, prefix, suffix, length, cursor, spare}
     case Plain{sp}:
       Plain{value}
     case Borrowed{sp, data, pos}:
@@ -336,6 +358,57 @@ def store64(stack: Stack, ls: Locals, state: State) -> Flow:
     case _ _:
       Trap{}
 
+# Ordinary u8[>..] header. At entry the arena cursor is at the end of
+# this buffer. A zero length tag selects the inline length at offset 4.
+# The forwarding list (global 11) is empty for this exclusive profile.
+def aliases(state: State) -> Slot:
+  match state:
+    case Writing{sp, prefix, suffix, length, cursor, spare}:
+      Flag{False{}}
+    case _:
+      Unknown{}
+
+def load32(offset: Nat, address: Slot, state: State) -> Slot:
+  match offset address state:
+    case 20n Output{h, xs, n} Writing{sp, prefix, suffix, length, cursor, spare}:
+      Flag{False{}}
+    case 4n Output{h, xs, n} Writing{sp, prefix, suffix, length, cursor, spare}:
+      Used{length, spare}
+    case 8n Output{h, xs, n} Writing{sp, prefix, suffix, length, cursor, spare}:
+      Pool{}
+    case 0n Pool{} Writing{sp, prefix, suffix, length, cursor, spare}:
+      Frontier{cursor, spare}
+    case 8n Pool{} Writing{sp, prefix, suffix, length, cursor, spare}:
+      Floor{}
+    case _ _ _:
+      Unknown{}
+
+def store32(offset: Nat, stack: Stack, ls: Locals, state: State) -> Flow:
+  match offset stack state:
+    case 0n Push{Frontier{next, n}, Push{Pool{}, s}} Writing{sp, prefix, suffix, length, cursor, spare}:
+      Run{ls, s, Writing{sp, prefix, suffix, length, next, spare}}
+    case 4n Push{Used{next, n}, Push{Output{h, xs, k}, s}} Writing{sp, prefix, suffix, length, cursor, spare}:
+      Run{ls, s, Writing{sp, prefix, suffix, next, cursor, spare}}
+    case _ _ _:
+      Trap{}
+
+# The only writable payload address is the next fresh byte. Storing
+# through a stale cursor, or one past the reservation, is a fault.
+def store_byte(+at: Nat, b: Nat, ls: Locals, s: Stack, state: State) -> Flow:
+  match state:
+    case Writing{sp, prefix, +suffix, length, cursor, +spare}:
+      ok = Bool.and(Nat.is_eq(at, S.count(suffix)), Nat.is_lt(at, spare))
+      Fork{ok, Run{ls, s, Writing{sp, prefix, S.append(suffix, b), length, cursor, spare}}, Trap{}}
+    case _:
+      Trap{}
+
+def as_word(x: Nat, state: State) -> Slot:
+  match state:
+    case Writing{sp, prefix, suffix, length, cursor, spare}:
+      Wide{x}
+    case _:
+      Long{x}
+
 def increment(amount: Nat, +i: Nat, +limit: Nat, ls: Locals, s: Stack, state: State) -> Flow:
   match amount:
     case 1n:
@@ -355,6 +428,30 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{read_sp(state), s}, state}
     case WriteSP{} Push{x, s}:
       Run{ls, s, write_sp(state, x)}
+    case ReadAliases{} s:
+      push(aliases(state), ls, s, state)
+    case Load32{offset} Push{address, s}:
+      push(load32(offset, address, state), ls, s, state)
+    case Store32{offset} s:
+      store32(offset, s, ls, state)
+    case StoreByte{} Push{Small{byte}, Push{Frontier{at, n}, s}}:
+      store_byte(at, byte, ls, s, state)
+    case Add32{} Push{Flag{True{}}, Push{Used{+n, +spare}, s}}:
+      Fork{Nat.is_lt(n, spare), Run{ls, Push{Used{1n+n, spare}, s}, state}, Trap{}}
+    # The arena floor is at or below the initial cursor. The complete
+    # reservation fits below the control block and within current memory.
+    case Lt32{} Push{Floor{}, Push{Frontier{n, spare}, s}}:
+      Run{ls, Push{Flag{False{}}, s}, state}
+    case Gt32{} Push{Pool{}, Push{Frontier{n, spare}, s}}:
+      Run{ls, Push{Flag{False{}}, s}, state}
+    case Gt32{} Push{Capacity{}, Push{Frontier{n, spare}, s}}:
+      Run{ls, Push{Flag{False{}}, s}, state}
+    case Sub32{} Push{Frontier{n, spare}, Push{Pool{}, s}}:
+      Run{ls, Push{Available{n, spare}, s}, state}
+    case Extend32{} Push{Available{n, spare}, s}:
+      Run{ls, Push{Available64{n, spare}, s}, state}
+    case Gt64{} Push{Available64{n, spare}, Push{Long{1n}, s}}:
+      Fork{Nat.is_lt(n, spare), Run{ls, Push{Flag{False{}}, s}, state}, Trap{}}
     case ReadFrame{} s:
       push(frame(state), ls, s, state)
     case WriteFrame{} Push{Frame{at}, s}:
@@ -398,6 +495,22 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{LowMask{}, s}, state}
     case Count64{} s:
       Run{ls, Push{Long{32n}, s}, state}
+    case And32{} Push{Mask{}, Push{Signed8{x}, s}}:
+      Run{ls, Push{Small{x}, s}, state}
+    case And32{} Push{LowMask{}, Push{Signed16{x}, s}}:
+      Run{ls, Push{Half{x}, s}, state}
+    case And32{} Push{Mask{}, Push{Half{x}, s}}:
+      Run{ls, Push{Small{B.low(8n, x)}, s}, state}
+    case And32{} Push{LowMask{}, Push{Full32{x}, s}}:
+      Run{ls, Push{Half{B.low(16n, x)}, s}, state}
+    case Shr32{} Push{Offset{8n}, Push{Half{x}, s}}:
+      Run{ls, Push{Half{B.high(8n, x)}, s}, state}
+    case Shr32{} Push{Offset{16n}, Push{Full32{x}, s}}:
+      Run{ls, Push{Full32{B.high(16n, x)}, s}, state}
+    case Shr64{} Push{Long{32n}, Push{Wide{x}, s}}:
+      Run{ls, Push{Wide{B.high(32n, x)}, s}, state}
+    case Wrap64{} Push{Wide{x}, s}:
+      Run{ls, Push{Full32{B.low(32n, x)}, s}, state}
     case And32{} Push{Mask{}, Push{Flag{b}, s}}:
       Run{ls, Push{Flag{b}, s}, state}
     case And32{} Push{Mask{}, Push{Small{x}, s}}:
@@ -491,6 +604,9 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{Address{ptr, i, data}, s}, state}
     case Add32{} Push{Offset{i}, Push{Address{ptr, at, data}, s}}:
       Run{ls, Push{Address{ptr, Nat.add(at, i), data}, s}, state}
+    case Add32{} Push{Offset{amount}, Push{Frontier{+n, +spare}, s}}:
+      ok = Bool.and(Nat.is_eq(amount, 1n), Nat.is_lt(n, spare))
+      Fork{ok, Run{ls, Push{Frontier{1n+n, spare}, s}, state}, Trap{}}
     case Load8{} Push{Address{ptr, +i, +data}, s}:
       Fork{Nat.is_lt(i, S.count(data)), Run{ls, Push{Small{byte(data, i)}, s}, state}, Trap{}}
     # A returned narrow integer may already be sign-extended.
@@ -507,7 +623,7 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
     case To32{} Push{Float32{x}, s}:
       Run{ls, Push{Full32{x}, s}, state}
     case To64{} Push{Float64{x}, s}:
-      Run{ls, Push{Long{x}, s}, state}
+      Run{ls, Push{as_word(x, state), s}, state}
     case Extend16{} Push{Half{x}, s}:
       Run{ls, Push{Signed16{x}, s}, state}
     case Extend16{} Push{Flag{False{}}, s}:
@@ -742,6 +858,27 @@ def repeat(+body: Code, +ls: Locals, state: State) -> Flow:
     case _:
       Trap{}
 
+# The forwarding helper can exit through both nested loops immediately.
+# Execute their real instructions once. Any taken back edge is a fault
+# unless the loop belongs to the separately proved bounded scan profile.
+def once(f: Flow) -> Flow:
+  match f:
+    case Jump{0n, ls, state}:
+      Trap{}
+    case Jump{1n+i, ls, state}:
+      Jump{i, ls, state}
+    case Fork{b, yes, no}:
+      Fork{b, once(yes), once(no)}
+    case other:
+      other
+
+def loop_result(body: Code, ls: Locals, state: State, first: Flow) -> Flow:
+  match state:
+    case Writing{sp, prefix, suffix, length, cursor, spare}:
+      once(first)
+    case other:
+      repeat(body, ls, other)
+
 def exec(+code: Code, f: Flow, +m: Nat) -> Flow:
   match code f:
     case End{} x:
@@ -754,8 +891,9 @@ def exec(+code: Code, f: Flow, +m: Nat) -> Flow:
       exec(tail, step(i, s, ls, state, m), m)
     case Block{body, tail} Run{ls, saved, state}:
       exec(tail, restore(saved, leave(exec(body, Run{ls, EmptyStack{}, state}, m))), m)
-    case Loop{body, tail} Run{ls, EmptyStack{}, state}:
-      exec(tail, repeat(body, ls, state), m)
+    case Loop{+body, tail} Run{+ls, EmptyStack{}, +state}:
+      first = exec(body, Run{ls, EmptyStack{}, state}, m)
+      exec(tail, loop_result(body, ls, state, first), m)
     case Call{index, +arity, body, tail} Run{+ls, +stack, state}:
       called = exec(body, enter(arity, stack, BaseLocals{}, state), m)
       exec(tail, restore(pending(arity, stack), resume(called, ls)), m)
@@ -831,6 +969,9 @@ def indirect(stack: Stack, +out: Locals) -> S.Value:
 # Decode an ABI result only when the original global has been restored.
 def observe(f: Flow) -> S.Value:
   match f:
+    case Run{ls, EmptyStack{}, Writing{Saved{}, prefix, +suffix, length, cursor, spare}}:
+      ok = Bool.and(Nat.is_eq(length, S.count(suffix)), Nat.is_eq(cursor, S.count(suffix)))
+      S.choose(S.bit(ok), S.Good{S.Buffer{prefix, suffix}}, S.Fault{})
     case Run{ls, stack, Returning{Plain{Saved{}}, out, scratch, 0n}}:
       indirect(stack, out)
     case Run{ls, stack, Returning{Borrowed{Saved{}, data, pos}, out, scratch, 0n}}:

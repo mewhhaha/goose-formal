@@ -48,8 +48,8 @@ global 1 restored to its incoming value. A fork
 retains two alternatives through the rest of the block. The test selects
 one at observation, so only faults on that path count. The interpreter
 supports a single-counter loop and excludes calls into the host.
-Writes are confined to the exclusive cursor position, output record
-and bounded scratch space where those are part of the ABI.
+Each supported mutable input has a separate memory profile. Unknown
+addresses and accesses outside that profile produce a fault.
 
 ## Byte loads and calls
 
@@ -162,6 +162,45 @@ The proof checks restoration of global 0 and leaves scratch contents
 unspecified. Runtime checks prefill the output with nonzero bytes,
 read the actual global before and after each call, and compare all
 linear memory outside the reserved area.
+
+## Appending bytes
+
+The [binary writers](../examples/write.json) mutate an ordinary
+`u8[>..]&` array. The sole observable result is the post-state. The
+Wasm interpreter starts with the same arbitrary prefix as the source.
+It tracks three changes independently, the bytes added, the increase in
+the array's length and the advance of the allocator cursor. A successful
+return requires an empty operand stack and exact agreement of all three.
+
+The Wasm32 entry conditions for these functions are as follows.
+
+* The header occupies 24 bytes. Its length is inline at offset 4, its
+  arena pointer at 8 and its length tag at 20 is zero.
+* The arena cursor at offset 0 of the control block points just past the
+  original bytes. It is at or above the arena floor at offset 8.
+  The region has at least `spare_bytes` writable bytes before the control
+  block. This number is a constant in the checked target inputs.
+  For the library writers it equals the width of the field.
+* The header, payload reservation and control block are disjoint, live
+  and inside the current memory of fewer than 65,536 pages. The explicit
+  address arithmetic checks apply to every prefix satisfying these bounds.
+* There are no active header publication channels. Global 11 is zero.
+  Gooxedo quotes the compiler-supplied publication helper and follows its
+  actual nested loop exit. A taken back edge in that helper faults.
+
+The model admits a payload store only at the next unused byte within
+the reservation. [Store.bend](../src/Store.bend) proves that a step there
+corresponds to replacing one byte at its absolute index in a flat memory
+list, preserving the original prefix and arbitrary surrounding bytes.
+The [runtime comparison](../tests/wasm.mjs) checks the whole memory,
+including header and arena metadata. Each destination byte is initialized
+with the complement of the expected result to expose missing stores.
+For floats the test uses a Wasm adapter to pass the exact payload bits.
+
+Paths that grow memory, use a variable-length header or call an
+unmodeled runtime helper cannot succeed in this proof. Their call
+instructions are included in the encoding check. The interpreter treats
+them as faults and the execution proof must establish that they are skipped.
 
 ## Returning a slice
 

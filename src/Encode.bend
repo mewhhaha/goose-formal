@@ -26,6 +26,16 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       36n <> 0n <> tail
     case W.ReadLimit{}:
       35n <> 10n <> tail
+    case W.ReadAliases{}:
+      35n <> 11n <> tail
+    case W.Load32{offset}:
+      40n <> 2n <> offset <> tail
+    case W.Store32{offset}:
+      54n <> 2n <> offset <> tail
+    case W.StoreByte{}:
+      58n <> 0n <> 0n <> tail
+    case W.DeadCall{index}:
+      16n <> target(index, tail)
     case W.Pages{}:
       63n <> 0n <> tail
     case W.Grow{}:
