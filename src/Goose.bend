@@ -37,6 +37,7 @@ type Expr is Data:
   To64{operand: Expr}
   WrapI8{operand: Expr}
   WrapI16{operand: Expr}
+  Widen32{operand: Expr}
   Reinterpret{width: Nat, operand: Expr}
   Call{function: Nat, frame: Expr}
   CastU64{operand: Expr}
@@ -125,6 +126,8 @@ def eval(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.wrap_i8(eval(x, env, policy))
     case WrapI16{x}:
       S.wrap_i16(eval(x, env, policy))
+    case Widen32{x}:
+      S.widen32(eval(x, env, policy))
     case Reinterpret{width, x}:
       eval(x, env, policy)
     case Call{id, frame}:

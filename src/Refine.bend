@@ -114,6 +114,14 @@ def logic(
       Unit{}
     case S.SignedGe{} _:
       Unit{}
+    case S.SignedLt32{} _:
+      Unit{}
+    case S.SignedGt32{} _:
+      Unit{}
+    case S.SignedLe32{} _:
+      Unit{}
+    case S.SignedGe32{} _:
+      Unit{}
     case S.Join{n, low} _:
       Unit{}
     case S.SignedSub{} _:
@@ -156,6 +164,14 @@ def arithmetic(
     case S.SignedLe{}:
       {==}
     case S.SignedGe{}:
+      {==}
+    case S.SignedLt32{}:
+      {==}
+    case S.SignedGt32{}:
+      {==}
+    case S.SignedLe32{}:
+      {==}
+    case S.SignedGe32{}:
       {==}
     case S.Join{n, True{}}:
       {==}
@@ -335,6 +351,8 @@ def simulation(e, env, m):
       unary(~S.wrap_i8, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}), simulation(x, env, m), {==})
     case G.WrapI16{x}:
       unary(~S.wrap_i16, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}), simulation(x, env, m), {==})
+    case G.Widen32{x}:
+      unary(~S.widen32, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}), simulation(x, env, m), {==})
     case G.Reinterpret{w, x}:
       simulation(x, env, m)
     case G.Length{x}:

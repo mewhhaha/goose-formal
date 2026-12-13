@@ -99,7 +99,7 @@ fn projected(ir: IR, ty: i64) -> bool {
     return t.kind == 8 && t.flags == 0;
 }
 
-// A table field is either a borrowed dynamic record array or a packed
+// A table field stores an embedded or borrowed array header or a packed
 // slice. Only length and scalar reads from an indexed row are allowed.
 fn row_type(ir: IR, ty: i64) -> i64 {
     if ty < 0 { return -1; }
@@ -108,6 +108,8 @@ fn row_type(ir: IR, ty: i64) -> i64 {
     if outer.kind == 7 && (outer.flags == 0 || outer.flags == 4) && outer.element >= 0 {
         let a = ir.types[outer.element];
         if a.kind == 5 && a.array_kind == 3 && a.storage == 0 && a.flags == 0 { element = a.element; }
+    } else if outer.kind == 5 && outer.array_kind == 3 && outer.storage == 0 && outer.flags == 0 {
+        element = outer.element;
     } else if outer.kind == 6 && outer.flags == 4 && outer.array_kind == 5 {
         element = outer.element;
     }
@@ -156,7 +158,8 @@ fn member(c: Context, n: Node, work: Work&, table: bool = false) -> i64, i64 {
         if field.kind != N_FIELD { reject(ir, field, "expected field declaration"); }
         if n.symbol == id {
             let supported = if table { row_type(ir, n.ty) >= 0 && c.cell < 0 }
-                            else { n.ty == BOOL || n.ty == U8 || n.ty == I64 || n.ty == U64 };
+                            else { n.ty == BOOL || n.ty == U8 || n.ty == I64 || n.ty == U64 ||
+                                   ((n.ty == I32 || n.ty == U32) && c.cell < 0) };
             if n.ty != field.ty || !supported {
                 reject(ir, n, "unsupported record field type");
             }
@@ -177,7 +180,8 @@ fn table_member(c: Context, base: Node, work: Work&) -> i64, i64 {
         let owner = ir.nodes[base.left];
         if owner.ty >= 0 && ir.types[owner.ty].kind == 7 && ir.types[owner.ty].element == base.ty &&
            owner.coerced < 0 { return member(c, owner, work, true); }
-    } else if base.coerced < 0 && base.kind == N_MEMBER && ir.types[base.ty].kind == 6 {
+    } else if base.coerced < 0 && base.kind == N_MEMBER && base.ty >= 0 &&
+              (ir.types[base.ty].kind == 5 || ir.types[base.ty].kind == 6) {
         return member(c, base, work, true);
     }
     reject(ir, base, "expected a record table");
@@ -185,9 +189,10 @@ fn table_member(c: Context, base: Node, work: Work&) -> i64, i64 {
 }
 
 fn column_key(ir: IR, row: Node, access: Node) -> i64 {
-    if row.left < 0 || row.right < 0 || row.ty < 0 || row.coerced >= 0 || ir.nodes[row.right].ty != I64 ||
+    if row.left < 0 || row.right < 0 || row.ty < 0 || row.coerced >= 0 ||
+       (ir.nodes[row.right].ty != I64 && ir.nodes[row.right].ty != I32) ||
        ir.types[ir.nodes[row.left].ty].element != row.ty ||
-       (access.ty != I64 && access.ty != U64 && access.ty != U32 && access.ty != U8) {
+       (access.ty != I64 && access.ty != I32 && access.ty != U64 && access.ty != U32 && access.ty != U8) {
         reject(ir, row, "expected scalar column and signed row index");
     }
     var ordinal = 0;
@@ -255,11 +260,17 @@ fn binary_op(ir: IR, n: Node) -> const u8[:] {
         if n.integer == 37 { return "S.Eq{}"; }
         if n.integer == 38 { return "S.Ne{}"; }
     }
-    if (a == U64 || a == U32 || a == U8 || a == I64) && b == a && n.aux == a {
+    if (a == U64 || a == U32 || a == U8 || a == I64 || a == I32) && b == a && n.aux == a {
         if n.integer == 22 && a == U64 && n.ty == U64 { return "S.Sub{}"; }
         if n.ty == BOOL {
             if n.integer == 37 { return "S.Eq{}"; }
             if n.integer == 38 { return "S.Ne{}"; }
+            if a == I32 {
+                if n.integer == 39 { return "S.SignedLt32{}"; }
+                if n.integer == 40 { return "S.SignedGt32{}"; }
+                if n.integer == 41 { return "S.SignedLe32{}"; }
+                if n.integer == 42 { return "S.SignedGe32{}"; }
+            }
             if a == I64 {
                 if n.integer == 39 { return "S.SignedLt{}"; }
                 if n.integer == 40 { return "S.SignedGt{}"; }
@@ -306,7 +317,9 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         let key = column_key(ir, row, n);
         let slot, pos = table_member(c, ir.nodes[row.left], work);
         out.append(str("S.apply(~S.column, S.member(v", slot, ", ", pos, "n), S.apply(~S.pair, "));
+        if ir.nodes[row.right].ty == I32 { out.append("S.widen32("); }
         expr(c, row.right, work, out);
+        if ir.nodes[row.right].ty == I32 { out.push(')'); }
         out.append(str(", S.word(", key, "n)))"));
     } else if n.kind == N_MEMBER && (c.cell < 0 || edits(ir, c.function)) {
         let slot, position = member(c, n, work);
@@ -604,7 +617,8 @@ fn emit_result(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     let expected = ir.nodes[c.function.left];
     if ret.kind != N_RETURN || ret.symbol != c.function.symbol || ret.next >= 0 || ret.first < 0 ||
         (ir.nodes[ret.first].ty != expected.ty &&
-         !(expected.ty == I64 && ir.nodes[ret.first].ty == U8 && expected.next < 0)) {
+         !(expected.ty == I64 && expected.next < 0 && (ir.nodes[ret.first].ty == U8 ||
+           (ir.nodes[ret.first].ty == I32 && c.cell < 0)))) {
         reject(ir, ret, "expected a final return without conversion");
     }
     let second = ir.nodes[ret.first].next;
@@ -619,7 +633,10 @@ fn emit_result(c: Context, id: i64, work: Work&, out: u8[>..]&) {
         if ir.nodes[second].ty == BYTES { work.memory = true; }
         out.append(if effect { "S.finish(" } else { "S.apply(~S.pair, " });
     }
+    let widen = ir.nodes[ret.first].ty == I32 && expected.ty == I64;
+    if widen { out.append("S.widen32("); }
     expr(c, ret.first, work, out, effect && second < 0);
+    if widen { out.push(')'); }
     if second >= 0 {
         out.append(", "); expr(c, second, work, out, effect); out.push(')');
     }

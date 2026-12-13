@@ -387,6 +387,24 @@ def changed_column_width(work, folder):
     print("A re-encoded eight-byte load at a four-byte column was rejected")
 
 
+def changed_extension(work, folder):
+    case = work / "zero_extend"
+    shutil.copytree(folder, case)
+    code = case / "Target.bend"
+    original = code.read_text()
+    # Leave the index checks alone and change just the returned type ID.
+    store = "W.ExtendS32{},\n    W.Step{W.Set{3n}"
+    if original.count(store) != 2 or original.count("172n, 33n, 3n") != 2:
+        raise AssertionError("unexpected lifetime type conversion")
+    code.write_text(original.replace(store, store.replace("ExtendS32", "Extend32"), 1)
+                    .replace("172n, 33n, 3n", "173n, 33n, 3n", 1))
+    check = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case,
+                           capture_output=True, text=True)
+    if not check.returncode or "Target.execution" not in check.stdout + check.stderr:
+        raise AssertionError(f"zero-extended type ID was accepted: {check}")
+    print("A zero-extended signed type ID was rejected")
+
+
 def compiler_examples(work):
     folders = batch(SELFHOST / "main.goose", ROOT / "examples/compiler.json")
     for name, folder in folders.items():
@@ -400,6 +418,7 @@ def compiler_examples(work):
     changed_cursor_guard(work, folders["parse_at_fatal_eof"])
     changed_column_width(work, folders["opt_sym_immutable"])
     changed_root_frame(work, folders["life_dest_reached"])
+    changed_extension(work, folders["life_alt_type"])
     print(f"{len(folders)} compiler functions passed runtime checks against independent oracles")
 
 

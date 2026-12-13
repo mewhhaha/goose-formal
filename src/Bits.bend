@@ -577,3 +577,60 @@ def masked_bit(k,extra,x):
   %Equal.sym(Nat,masked(Nat.add(k,1n+extra),x,Z.weight(k)),single(k,x),one_hot(k,extra,x)) :
     {Nat.is_ne(_,0n) == test(k,x) : Bool}
   present(test(k,x),k)
+
+# Extending a signed word copies its top bit into all added bits.
+# Keep the new high part under the sign test until the bit is known.
+def fill(sign: Bool, width: Nat, extra: Nat, x: Nat) -> Nat:
+  match sign:
+    case True{}:
+      Nat.add(shift(width,Z.mask(extra)),x)
+    case False{}:
+      x
+
+def extend(+top: Nat, extra: Nat, +x: Nat) -> Nat:
+  fill(Z.high(top,x),1n+top,extra,x)
+
+# A signed representation x at width w denotes x - sign * 2^w.
+# Moving both subtractions across the equality leaves natural sums.
+def bias(sign: Bool, width: Nat) -> Nat:
+  match sign:
+    case True{}:
+      Z.weight(width)
+    case False{}:
+      0n
+
+def unit_weight(n: Nat) -> {shift(n,1n) == Z.weight(n) : Nat}:
+  match n:
+    case 0n:
+      {==}
+    case 1n+i:
+      %unit_weight(i) : {Z.twice(shift(i,1n)) == Z.twice(_) : Nat}
+      {==}
+
+def preserved(+sign: Bool, +width: Nat, +extra: Nat, +x: Nat) ->
+  {Nat.add(bias(sign,width),fill(sign,width,extra,x)) ==
+   Nat.add(bias(sign,Nat.add(width,extra)),x) : Nat}:
+  match sign:
+    case False{}:
+      {==}
+    case True{}:
+      %negative_power(width,extra) :
+        {Nat.add(Z.weight(width),Nat.add(shift(width,Z.mask(extra)),x)) == Nat.add(_,x) : Nat}
+      %unit_weight(width) :
+        {Nat.add(_,Nat.add(shift(width,Z.mask(extra)),x)) ==
+         Nat.add(Nat.add(shift(width,1n),shift(width,Z.mask(extra))),x) : Nat}
+      Equal.sym(Nat,Nat.add(Nat.add(shift(width,1n),shift(width,Z.mask(extra))),x),
+        Nat.add(shift(width,1n),Nat.add(shift(width,Z.mask(extra)),x)),
+        associate(shift(width,1n),shift(width,Z.mask(extra)),x))
+
+law signed_extension:
+  for +top: Nat
+  for +extra: Nat
+  for +x: Nat
+  {Nat.add(bias(Z.high(top,x),1n+top),extend(top,extra,x)) ==
+   Nat.add(bias(Z.high(top,x),Nat.add(1n+top,extra)),x) : Nat}
+
+def signed_extension(top, extra, x):
+  +top = top
+  +x = x
+  preserved(Z.high(top,x),1n+top,extra,x)

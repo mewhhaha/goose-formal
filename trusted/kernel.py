@@ -152,6 +152,8 @@ def table_layout(field, nodes, tokens, types):
         if (array["kind"], array["array_kind"], array["size"], array["flags"], array["count"]) != (5, 3, 24, 0, -1):
             raise ValueError("invalid dynamic table")
         mode = "dynamic"
+    elif (outer["kind"], outer["array_kind"], outer["size"], outer["flags"], outer["count"]) == (5, 3, 24, 0, -1):
+        mode, array = "inline", outer
     elif (outer["kind"], outer["size"], outer["flags"], outer["array_kind"]) == (6, 8, 4, 5):
         mode, array = "slice", outer
     else:
@@ -183,7 +185,7 @@ def table_layout(field, nodes, tokens, types):
         if (i in fields or col["kind"] != 6 or col["integer"] != offset or item["size"] <= 0):
             raise ValueError("invalid column offset")
         if i in used:
-            if (ty not in (5, 6, 8, 9) or item["size"] != TYPES[ty][3] // 8
+            if (ty not in (4, 5, 6, 8, 9) or item["size"] != TYPES[ty][3] // 8
                     or tuple(item[k] for k in ("kind", "count", "flags")) != TYPES[ty][2:]):
                 raise ValueError("unsupported column type")
             used.remove(i)
@@ -232,7 +234,7 @@ def projected_fields(capture, record):
                 info["table"] = table_layout(field, nodes, tokens, components)
                 if size != components[ty]["size"]:
                     raise ValueError("inconsistent table field size")
-            elif size != {1: 1, 6: 1, 5: 8, 9: 8}.get(ty):
+            elif size != {1: 1, 4: 4, 6: 1, 8: 4, 5: 8, 9: 8}.get(ty):
                 raise ValueError("unsupported projected field width")
             expected.append(info)
         offset += size
@@ -317,11 +319,11 @@ def audit_inputs(kernel, signature, capture, function, target):
                 columns = constructor("Wasm_3a_Unknown")
                 for col in reversed(table["columns"]):
                     if "\nWasm_3a_Width :" in kernel:
-                        tag = {5: "Word", 6: "Byte", 8: "Dword", 9: "Word"}[col["type"]]
+                        tag = {4: "Dword", 5: "Word", 6: "Byte", 8: "Dword", 9: "Word"}[col["type"]]
                         width = constructor("Wasm_3a_" + tag)
                     else:
                         # Earlier table receipts used a Boolean byte/word selector.
-                        if col["type"] == 8:
+                        if col["type"] in (4, 8):
                             raise ValueError("32-bit column in a legacy table")
                         width = constructor("False" if col["type"] == 6 else "True")
                     columns = constructor("Wasm_3a_Column", nat(col["offset"], 8191),
@@ -330,8 +332,10 @@ def audit_inputs(kernel, signature, capture, function, target):
                 slot = constructor("Wasm_3a_Rows", f"x{ptr}", nat(table["stride"], 8191), columns, f"x{i}")
                 if table["mode"] == "dynamic":
                     slot = constructor("Wasm_3a_Header", f"x{ptr + 1}", slot)
+                elif table["mode"] == "inline":
+                    slot = constructor("Wasm_3a_Inline", slot)
             else:
-                kind = {1: "Flag", 6: "Small", 5: "Long", 9: "Long"}[field["type"]]
+                kind = {1: "Flag", 4: "Full32", 8: "Full32", 6: "Small", 5: "Long", 9: "Long"}[field["type"]]
                 slot = constructor("Wasm_3a_" + kind, f"x{i}")
             if root["results"]:
                 cells = constructor("Wasm_3a_Cell", offset, slot, cells)

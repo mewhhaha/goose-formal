@@ -61,6 +61,21 @@ its ordinal from the declaration and checks the corresponding member
 expression in BendTT. The proof includes the empty-table case for negative
 IDs. Admitting the first index past the end breaks the proof of totality.
 
+The [alternative type contract](../examples/lifetimes/alt-type/conditions.json)
+selects between two tables. A negative signed 32-bit component means
+the lifetime root supplies the type. The root index can be arbitrary on
+the other path. A negative index widens to a 64-bit pattern above every
+valid Wasm32 table length.
+
+```json
+[
+  {"function": "life_alt_type", "requires":
+    ["if", ["negative", ["field", "alt", "component"]],
+      ["<", ["widen", ["field", "alt", "root"]], ["len", ["field", "l", "roots"]]],
+      ["<", ["widen", ["field", "alt", "component"]], ["len", ["field", "p", "nodes"]]]]}
+]
+```
+
 ## Writing a condition
 
 Use a nonempty JSON list. Each rule must identify one declaration
@@ -74,16 +89,18 @@ a parameter or a JSON array with the operation first.
 | --- | --- |
 | `true`, `false`, `0` through `255` | Boolean or small natural literal |
 | `["!", a]`, `["&&", a, b]`, `["||", a, b]` | Boolean operations with short-circuit evaluation |
+| `["if", test, yes, no]` | Evaluate the selected Boolean condition |
+| `["widen", x]` | Sign-extend an i32 to an i64 |
 | `["+", a, b]` | Addition of natural magnitudes without truncation |
 | `["<=", a, b]` and `<`, `>`, `>=`, `==`, `!=` | Comparisons of natural magnitudes |
-| `["negative", x]` | Sign test on an i64 parameter or field |
-| `["signed<", x, y]` and `signed<=`, `signed>`, `signed>=` | Signed comparisons of two i64 parameters or fields |
+| `["negative", x]` | Sign test on an i32 or i64 parameter or field |
+| `["signed<", x, y]` and `signed<=`, `signed>`, `signed>=` | Signed comparisons of two i32 or two i64 expressions |
 | `["field", "p", "name"]` | Observed scalar or table member of a record parameter |
 | `["len", xs]` | Length of a byte slice or table |
 | `["data", r]`, `["position", r]` | Slice and position of a cursor reference |
 
-Integers in conditions are the unsigned bit patterns of `u8`, `u64`
-or `i64` arguments. For example, `-1` in an i64 argument has magnitude
+Ordinary comparisons use the natural magnitudes of integer bit patterns.
+The supported integer arguments are `u8`, `u16`, `u32`, `u64`, `i32` and `i64`. For example, `-1` in an i64 argument has magnitude
 2^64 − 1. The [parser cursor contract](../examples/parser/fatal/conditions.json)
 uses a signed comparison to decide whether the code will load a token,
 then compares the index magnitude with the slice length. For example,

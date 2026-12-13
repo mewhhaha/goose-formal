@@ -136,6 +136,47 @@ if (name === "select") {
       assert.equal(instance.exports.memory.buffer, memory);
     }
   }
+} else if (name === "life_alt_type") {
+  const memory = instance.exports.memory.buffer;
+  const bytes = Buffer.from(memory);
+  const p = 131, l = 863, alt = 6251, header = 6533;
+  const nodeIDs = [-2147483648, -9, 0, 3, 2147483647];
+  const rootIDs = [2147483647, 0, -4, -2147483648];
+  bytes.writeUInt32LE(header, p + 16);
+  for (const [nn, nr] of [[nodeIDs.length, 0], [0, rootIDs.length], [nodeIDs.length, rootIDs.length]]) {
+    const nodes = memory.byteLength - nn * 64;
+    const roots = nodes - nr * 63;
+    bytes.writeUInt32LE(nodes, header);
+    bytes.writeUInt32LE(nn, header + 4);
+    bytes.writeUInt32LE(0, header + 20);
+    bytes.writeUInt32LE(roots, l + 64);
+    bytes.writeUInt32LE(nr, l + 68);
+    bytes.writeUInt32LE(0, l + 84);
+    bytes.fill(0x5b, roots);
+    for (let i = 0; i < nn; i++) bytes.writeInt32LE(nodeIDs[i], nodes + i * 64 + 48);
+    for (let i = 0; i < nr; i++) bytes.writeInt32LE(rootIDs[i], roots + i * 63 + 12);
+    const before = Buffer.from(bytes);
+    for (let i = 0; i < nn; i++) for (const r of [-2147483648, -1, 0, nr, 2147483647]) {
+      bytes.writeInt32LE(i, alt + 20);
+      bytes.writeInt32LE(r, alt);
+      assert.equal(call(p, l, alt), BigInt(nodeIDs[i]));
+    }
+    for (let i = 0; i < nr; i++) for (const c of [-2147483648, -2, -1]) {
+      bytes.writeInt32LE(c, alt + 20);
+      bytes.writeInt32LE(i, alt);
+      assert.equal(call(p, l, alt), BigInt(rootIDs[i]));
+    }
+    before.writeInt32LE(bytes.readInt32LE(alt), alt);
+    before.writeInt32LE(bytes.readInt32LE(alt + 20), alt + 20);
+    assert.deepEqual(bytes, before);
+    assert.equal(instance.exports.memory.buffer, memory);
+    assert.equal(instance.exports.a.value, 0);
+  }
+  for (const [component, root] of [[nodeIDs.length, 0], [2147483647, 0], [-1, -1], [-1, rootIDs.length]]) {
+    bytes.writeInt32LE(component, alt + 20);
+    bytes.writeInt32LE(root, alt);
+    assert.throws(() => call(p, l, alt), /unreachable|unexpected import call/);
+  }
 } else if (["opt_is_index_var", "opt_sym_immutable"].includes(name)) {
   const memory = instance.exports.memory.buffer;
   const bytes = Buffer.from(memory);

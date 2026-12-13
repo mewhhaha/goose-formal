@@ -63,10 +63,11 @@ PLAIN = {
     0x1a: "Drop", 0x7c: "Add64",
     0xbe: "From32", 0xbf: "From64", 0xbc: "To32", 0xbd: "To64",
     0x6b: "Sub32", 0x76: "Shr32", 0x74: "Shl32", 0xc1: "Extend16",
-    0xad: "Extend32", 0x86: "Shl64", 0x83: "And64", 0x84: "Or64", 0x72: "Or32",
+    0xac: "ExtendS32", 0xad: "Extend32", 0x86: "Shl64", 0x83: "And64", 0x84: "Or64", 0x72: "Or32",
     0x6a: "Add32", 0x6c: "Mul32", 0xa7: "Wrap64", 0xc0: "Extend8",
     0x46: "Eq32", 0x47: "Ne32", 0x49: "Lt32", 0x4b: "Gt32", 0x4d: "Le32", 0x4f: "Ge32",
     0x45: "Eqz32", 0x51: "Eq64", 0x52: "Ne64", 0x54: "Lt64", 0x56: "Gt64",
+    0x48: "LtS32", 0x4a: "GtS32", 0x4c: "LeS32", 0x4e: "GeS32",
     0x53: "LtS64", 0x55: "GtS64", 0x57: "LeS64",
     0x58: "Le64", 0x59: "GeS64", 0x5a: "Ge64", 0x71: "And32", 0x7d: "Sub64", 0x88: "Shr64",
 }
@@ -240,14 +241,16 @@ class Target:
                 if table := field.get("table"):
                     columns = "W.Unknown{}"
                     for col in reversed(table["columns"]):
-                        width = {5: "Word", 6: "Byte", 8: "Dword", 9: "Word"}[col["type"]]
+                        width = {4: "Dword", 5: "Word", 6: "Byte", 8: "Dword", 9: "Word"}[col["type"]]
                         columns = (f"W.Column{{{col['offset']}n, {col['ordinal']}n, "
                                    f"W.{width}{{}}, {columns}}}")
                     slot = f"W.Rows{{data{i}, {table['stride']}n, {columns}, p{i}}}"
                     if table["mode"] == "dynamic":
                         slot = f"W.Header{{header{i}, {slot}}}"
+                    elif table["mode"] == "inline":
+                        slot = f"W.Inline{{{slot}}}"
                 else:
-                    tag = {1: "Flag", 6: "Small", 5: "Long", 9: "Long"}[field["type"]]
+                    tag = {1: "Flag", 4: "Full32", 8: "Full32", 6: "Small", 5: "Long", 9: "Long"}[field["type"]]
                     slot = f"W.{tag}{{p{i}}}"
                 if capture.results:
                     cells = f"W.Cell{{{field['offset']}n, {slot}, {cells}}}"

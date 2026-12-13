@@ -59,6 +59,7 @@ type Instr is Data:
   Boundary64{negative: Bool, bits: Nat}
   Power64{bits: Nat}
   Wrap64{}
+  ExtendS32{}
   Extend32{}
   Shl64{}
   Or64{}
@@ -88,6 +89,10 @@ type Instr is Data:
   Gt64{}
   Le64{}
   Ge64{}
+  LtS32{}
+  GtS32{}
+  LeS32{}
+  GeS32{}
   LtS64{}
   GtS64{}
   LeS64{}
@@ -157,6 +162,7 @@ type Slot is Data:
   Cell{offset: Nat, value: Slot, rest: Slot}
   # A non-segmented array descriptor or a packed slice. A column
   # binds the logical key to its offset in the physical row.
+  Inline{slice: Slot}
   Header{address: Nat, slice: Slot}
   Rows{base: Nat, stride: Nat, columns: Slot, rows: List<&2, List<&2, Nat>>}
   Column{offset: Nat, ordinal: Nat, width: Width, rest: Slot}
@@ -260,6 +266,14 @@ def compare32(instr: Instr, a: Nat, b: Nat) -> Slot:
       Flag{Nat.is_eq(a, b)}
     case Ne32{}:
       Flag{Nat.is_ne(a, b)}
+    case LtS32{}:
+      Flag{Cmp.is_lt(Z.compare32(a, b))}
+    case GtS32{}:
+      Flag{Cmp.is_gt(Z.compare32(a, b))}
+    case LeS32{}:
+      Flag{Cmp.is_le(Z.compare32(a, b))}
+    case GeS32{}:
+      Flag{Cmp.is_ge(Z.compare32(a, b))}
     case Lt32{}:
       Flag{Nat.is_lt(a, b)}
     case Gt32{}:
@@ -339,6 +353,8 @@ def field(cells: Slot, +offset: Nat) -> Slot:
 
 def load_field(value: Slot, wide: Bool, ls: Locals, stack: Stack, state: State) -> Flow:
   match value wide:
+    case Inline{rows} True{}:
+      push(rows, ls, stack, state)
     case Rows{addr, stride, columns, rows} True{}:
       Run{ls, Push{Rows{addr, stride, columns, rows}, stack}, state}
     case Flag{x} False{}:
@@ -552,6 +568,15 @@ def store64(stack: Stack, ls: Locals, state: State) -> Flow:
     case _ _:
       Trap{}
 
+# An embedded header owns 24 bytes. Its tag is a separate four-byte
+# read at offset 20. Other records may have an ordinary field there.
+def tag_or_field(at: Slot, normal: Slot) -> Slot:
+  match at:
+    case Inline{rows}:
+      Flag{False{}}
+    case _:
+      loaded32(normal)
+
 # Ordinary u8[>..] header. At entry the arena cursor is at the end of
 # this buffer. A zero length tag selects the inline length at offset 4.
 # The forwarding list (global 11) is empty for this exclusive profile.
@@ -563,6 +588,8 @@ def load32(offset: Nat, address: Slot, state: State) -> Slot:
       loaded32(field(fields,at))
     case 0n Mutable{ptr, at, initial} Editing{sp, fields}:
       loaded32(field(fields,at))
+    case 20n Record{ptr, +at, +fields} _:
+      tag_or_field(field(fields, at), field(fields, Nat.add(at, 20n)))
     case i Record{ptr, at, fields} _:
       loaded32(field(fields, Nat.add(at, i)))
     case 20n Output{h, xs, n} Writing{sp, prefix, suffix, length, cursor, spare}:
@@ -765,10 +792,10 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{Small{B.value(B.union(B.digits(32n,a),B.digits(32n,b)))}, s}, state}
     case Or32{} Push{Flag{b}, Push{Flag{a}, s}}:
       Run{ls, Push{Flag{Bool.or(a, b)}, s}, state}
-    case Eq32{} Push{Flag{False{}}, Push{Full32{x}, s}}:
+    case ExtendS32{} Push{Full32{x}, s}:
+      Run{ls, Push{Long{B.extend(31n, 32n, x)}, s}, state}
+    case Eqz32{} Push{Full32{x}, s}:
       Run{ls, Push{Flag{Nat.is_eq(x, 0n)}, s}, state}
-    case Ne32{} Push{Flag{False{}}, Push{Full32{x}, s}}:
-      Run{ls, Push{Flag{Nat.is_ne(x, 0n)}, s}, state}
     case Ne32{} Push{Flag{False{}}, Push{Small{x}, s}}:
       Run{ls, Push{Flag{Nat.is_ne(x, 0n)}, s}, state}
     case Eq32{} Push{Flag{False{}}, Push{Small{x}, s}}:
@@ -931,6 +958,10 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
     case Abort{target} _:
       Trap{}
     case op Push{Small{b}, Push{Small{a}, s}}:
+      push(compare32(op, a, b), ls, s, state)
+    case op Push{Flag{b}, Push{Full32{a}, s}}:
+      push(compare32(op, a, Bool.pick(Nat, b, 1n, 0n)), ls, s, state)
+    case op Push{Full32{b}, Push{Full32{a}, s}}:
       push(compare32(op, a, b), ls, s, state)
     case op Push{Long{b}, Push{Long{a}, s}}:
       push(compare(op, a, b, m), ls, s, state)

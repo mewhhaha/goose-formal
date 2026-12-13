@@ -42,11 +42,17 @@ def condition(expr, args):
     operands = [condition(e, args) for e in expr[1:]]
     kinds = [t for t, _ in operands]
     terms = [v for _, v in operands]
-    if op in ("signed<", "signed<=", "signed>", "signed>=") and kinds == ["i64", "i64"]:
-        return "bit", ("G.Binary", ("S.Signed" + BINARY[op[6:]],), *terms)
-    if op == "negative" and kinds == ["i64"]:
-        return "bit", ("G.Binary", ("S.SignedLt",), *terms, ("G.Integer", 0))
-    kinds = ["word" if k == "i64" else k for k in kinds]
+    if op == "if" and kinds == ["bit", "bit", "bit"]:
+        return "bit", ("G.If", *terms)
+    if op == "widen" and kinds == ["i32"]:
+        return "i64", ("G.Widen32", *terms)
+    if op in ("signed<", "signed<=", "signed>", "signed>=") and kinds in (["i64"] * 2, ["i32"] * 2):
+        suffix = "32" if kinds[0] == "i32" else ""
+        return "bit", ("G.Binary", ("S.Signed" + BINARY[op[6:]] + suffix,), *terms)
+    if op == "negative" and kinds in (["i32"], ["i64"]):
+        name = "S.SignedLt32" if kinds[0] == "i32" else "S.SignedLt"
+        return "bit", ("G.Binary", (name,), *terms, ("G.Integer", 0))
+    kinds = ["word" if k in ("i32", "i64") else k for k in kinds]
     if op in BINARY:
         kind = "bit" if op in ("&&", "||") else "word"
         require(kinds == [kind, kind], f"{op} expects two {kind} arguments")
@@ -88,6 +94,8 @@ def describe(expr):
     operands = [describe(e) for e in expr[1:]]
     if op == "field":
         return ".".join(operands)
+    if op == "if":
+        return f"(if {operands[0]} then {operands[1]} else {operands[2]})"
     if len(operands) == 2:
         return f"({operands[0]} {op} {operands[1]})"
     if op == "!":
@@ -156,7 +164,7 @@ def read_contracts(path, capture):
         for position, param in enumerate(params):
             ty = param["type"]
             kind = {"bool": "bit", "const u8[:]": "bytes", "i64": "i64",
-                    "i32": "word", "u8": "word", "u16": "word", "u32": "word", "u64": "word"}.get(ty)
+                    "i32": "i32", "u8": "word", "u16": "word", "u32": "word", "u64": "word"}.get(ty)
             if fn.get("reference") and ty == fn["reference"]["name"]:
                 kind = "cursor"
             require(param["owner"] == fn["root"] and param["name"] not in args,
@@ -166,7 +174,8 @@ def read_contracts(path, capture):
                 for field in records[position]["observed"]:
                     member = (param["name"], field["name"])
                     require(member not in args, "ambiguous projected field")
-                    domain = "table" if "table" in field else {1: "bit", 5: "i64", 6: "word", 9: "word"}[field["type"]]
+                    domains = {1: "bit", 4: "i32", 5: "i64", 6: "word", 8: "word", 9: "word"}
+                    domain = "table" if "table" in field else domains[field["type"]]
                     args[member] = (domain, param["slot"], field["ordinal"])
         kind, term = condition(rule["requires"], args)
         require(kind == "bit", "precondition must return bool")

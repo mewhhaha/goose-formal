@@ -198,6 +198,15 @@ def wrap_i16(v: Value) -> Value:
     case _:
       Fault{}
 
+# I32 fields carry their unsigned representation until a signed
+# operation interprets the sign bit. Widening preserves the signed value.
+def widen32(v: Value) -> Value:
+  match v:
+    case Good{Word{n}}:
+      word(B.extend(31n, 32n, n))
+    case _:
+      Fault{}
+
 def fetch(data: List<&2, Nat>, i: Nat) -> Value:
   match data i:
     case Nil{} _:
@@ -271,6 +280,10 @@ type Op is Data:
   SignedGt{}
   SignedLe{}
   SignedGe{}
+  SignedLt32{}
+  SignedGt32{}
+  SignedLe32{}
+  SignedGe32{}
   # Widen two n-bit unsigned operands and shift one of them by n bits.
   Join{width: Nat, low_first: Bool}
   Sub{}
@@ -433,6 +446,14 @@ def arithmetic(op: Op, policy: Policy, +a: Nat, +b: Nat) -> Value:
       bit(Cmp.is_le(Z.compare(a, b)))
     case SignedGe{}:
       bit(Cmp.is_ge(Z.compare(a, b)))
+    case SignedLt32{}:
+      bit(Cmp.is_lt(Z.compare32(a, b)))
+    case SignedGt32{}:
+      bit(Cmp.is_gt(Z.compare32(a, b)))
+    case SignedLe32{}:
+      bit(Cmp.is_le(Z.compare32(a, b)))
+    case SignedGe32{}:
+      bit(Cmp.is_ge(Z.compare32(a, b)))
     case Join{n, True{}}:
       word(B.join(n, a, b))
     case Join{n, False{}}:

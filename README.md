@@ -235,13 +235,13 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [60 functions](examples/compiler.json)
-in that build. They include 53 compiler routines and seven
+as one optimized Wasm library and proves [61 functions](examples/compiler.json)
+in that build. They include 54 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,743 implemented top-level functions in the checked selfhost sources
+2,742 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
 - [The lexer](examples/lexer) recognizes exactly the decimal digits.
@@ -252,6 +252,11 @@ as unproved. This count depends on the checkout.
   `..` alone or followed by either separator. The proofs cover empty input,
   all byte values and the guard on every load. These are syntax checks.
   They make no claim about filesystem normalization or resolution.
+- [Lifetime alternative types](examples/lifetimes/alt-type) come from
+  a program node for a nonnegative component and a lifetime root otherwise.
+  The [precondition](examples/lifetimes/alt-type/conditions.json) requires
+  a valid row only on the selected path. The result preserves negative
+  32-bit type IDs when widened to 64 bits.
 - [Optimizer facts](examples/tables/facts/laws) identify an index
   variable by bit three of a 32-bit flags word. A symbol is immutable
   exactly when it has a valid entry and neither the direct-write nor
@@ -645,9 +650,10 @@ when only the length is observed. When the call graph reads bytes or
 returns a view, the model takes a `List<&2, Nat>` of bytes.
 A leading record projection supports `bool`, `u8`, `i64` and
 `u64` fields of ordinary packed records and supported Wasm32 root frames.
-A leading record can also hold a reference to a dynamic array of packed
-records or a const slice of them. Read-only lookups support `u8`, `u32`,
-`i64` and `u64` fields of the rows.
+Read-only projections also support `i32` and `u32` fields. A record can
+hold a dynamic array of packed records, a reference to one or a const
+slice of them. Lookups use an `i32` or `i64` index and support `u8`,
+`i32`, `u32`, `i64` and `u64` fields of the rows.
 Leading read-only record parameters can be reborrowed by a helper
 in any order. Reference types must match exactly.
 Only void functions may update projected scalar fields. Supported updates

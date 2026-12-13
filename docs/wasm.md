@@ -114,8 +114,8 @@ descriptions of the same memory must agree.
 
 ## Record tables
 
-An observed table field in a record is a packed slice or a pointer to a
-24-byte dynamic array header. For a dynamic array, the 32-bit tag at
+An observed table field in a record is a packed slice, a 24-byte dynamic
+array header or a pointer to such a header. For a dynamic array, the 32-bit tag at
 offset 20 must be zero. The first eight bytes contain the base and length,
 each a u32, length high. The path for a different tag contains a runtime
 call. Its body is outside this profile. Executing that call faults in the
@@ -128,6 +128,15 @@ ordinal, byte offset and width to the inputs. For `Program.types` the
 reference is at offset 20 and the stride is 180. The type kind occupies
 the first eight bytes of each row. Projected data must describe the
 corresponding little-endian bit patterns in the live allocation.
+
+For [life_alt_type](../examples/lifetimes/alt-type), `Lifetimes.roots`
+uses a header embedded at byte 64 of a 5048-byte root frame. Its type
+ID is at byte 12 of a 63-byte row. `Program.nodes` uses a header pointer
+at byte 16 and the ID at byte 48 of a 64-byte row. Both paths use
+`i64.extend_i32_s` on the index and the result. The
+[sign extension proof](../src/Bits.bend) relates the extended bit pattern
+to the input by adding the difference between the two powers of two
+exactly when the sign bit is set.
 
 The [optimizer facts](../examples/tables/facts/laws) use an inline
 slice of 16-byte rows. An `i32.load` reads exactly four bytes at the

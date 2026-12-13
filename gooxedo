@@ -395,7 +395,8 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None):
                 "base pointer. Each observed field contains its input in little-endian order.")
         for i, table in captured.tables.items():
             descriptor = ("a valid 24-byte dynamic array header with zero tag at offset 20"
-                          if table["mode"] == "dynamic" else "an inline packed slice")
+                          if table["mode"] == "dynamic" else "an embedded 24-byte array header with zero tag at offset 20"
+                          if table["mode"] == "inline" else "an inline packed slice")
             receipt["assumptions"].append(
                 f"p{i} has {descriptor}. Its packed base and length are valid u32s. "
                 f"All {table['stride']}-byte rows fit in memory. Scalar fields are little-endian.")

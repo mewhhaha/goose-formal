@@ -390,7 +390,10 @@ class Projection:
                     info["table"] = self.table_layout(ty)
             else:
                 self.check_type(ty)
-                require(ty in (1, 5, 6, 9) and ref["sizes"][ordinal] == (1 if ty in (1, 6) else 8),
+                width = {1: 1, 5: 8, 6: 1, 9: 8}
+                if self.functions[next(iter(self.functions))]["results"]:
+                    width.update({4: 4, 8: 4})
+                require(ref["sizes"][ordinal] == width.get(ty),
                         "unsupported record field type")
             if not present:
                 ref["observed"].append(info)
@@ -411,6 +414,10 @@ class Projection:
                     and array["size"] == 24 and not array["flags"] and array["count"] == -1,
                     "expected a reference to a dynamic array")
             mode = "dynamic"
+        elif outer["kind"] == 5:
+            require(outer["array_kind"] == 3 and outer["size"] == 24 and not outer["flags"]
+                    and outer["count"] == -1, "expected an embedded dynamic array")
+            mode, array = "inline", outer
         else:
             require(outer["kind"] == 6 and outer["size"] == 8 and outer["flags"] == 4
                     and outer["array_kind"] == 5, "expected a const record slice")
@@ -449,7 +456,7 @@ class Projection:
                     "expected implicit array dereference")
         else:
             base = n
-            require(row(self.types, n["type_id"])["kind"] == 6, "expected a table slice")
+            require(row(self.types, n["type_id"])["kind"] in (5, 6), "expected table storage")
         return self.member(base, scope, indexed=True)
 
     def column(self, access, index, scope):
@@ -457,11 +464,11 @@ class Projection:
         tab, table = self.table(row(self.nodes, index["left"]), scope)
         require(op["text"] == "[" and index["type_id"] == table["row"]
                 and index["coerced_type"] == index["captures"] == index["symbol"] == -1
-                and row(self.nodes, index["right"])["type_id"] == 5, "invalid table index")
+                and row(self.nodes, index["right"])["type_id"] in (4, 5), "invalid table index")
         decl = row(self.nodes, access["symbol"])
         ty = access["type_id"]
         self.check_type(ty)
-        require(decl["id"] in table["fields"] and ty in (5, 6, 8, 9) and decl["type_id"] == ty
+        require(decl["id"] in table["fields"] and ty in (4, 5, 6, 8, 9) and decl["type_id"] == ty
                 and self.record(decl)["text"] == self.record(access)["text"]
                 and self.types[ty]["size"] == TYPES[ty][3] // 8, "invalid table column")
         ordinal = table["fields"].index(decl["id"])
@@ -471,6 +478,8 @@ class Projection:
             table["columns"].append(info)
             table["columns"].sort(key=lambda item: item["ordinal"])
         key = self.term(index["right"], scope)
+        if row(self.nodes, index["right"])["type_id"] == 4:
+            key = f"G.Widen32{{{key}}}"
         return f"G.Column{{{tab}, G.Pair{{{key}, G.Integer{{{ordinal}n}}}}}}"
 
     def bind(self, fn, n, kind, scope, reference=None, mutable=False):
@@ -792,8 +801,9 @@ class Projection:
         values = list(chain(self.nodes, ret["first"]))
         actual = [v["type_id"] for v in values]
         # A u8 magnitude is unchanged when widened to i64.
-        require(actual == results or (actual == [6] and results == [5]), "wrong return types")
         entry = self.functions[fn["id"]]
+        widen = actual == [4] and results == [5] and not entry["reference"]
+        require(actual == results or widen or (actual == [6] and results == [5]), "wrong return types")
         last = values[-1]
         if (entry["reference"] and last["kind"] == 20 and last["first"] >= 0
                 and row(self.nodes, last["first"])["type_id"] == entry["reference"]["id"]):
@@ -811,6 +821,8 @@ class Projection:
             return f"G.Let{{{slot}n, {outcome}, G.Return{{G.Pair{{{pair}, G.Second{{{name}}}}}}}}}"
         parts = [self.term(v["id"], scope) for v in values]
         result = parts[0] if len(parts) == 1 else f"G.Pair{{{parts[0]}, {parts[1]}}}"
+        if widen:
+            result = f"G.Widen32{{{result}}}"
         if entry["reference"]:
             result = f"G.Pair{{{result}, G.Name{{{entry['slots'][0]}n}}}}"
         return "G.Return{" + result + "}"
@@ -1040,13 +1052,14 @@ class Projection:
             return f"G.Binary{{S.{OPS[t['text']]}{{}}, {term(n['left'])}, {term(n['right'])}}}"
         if k == 19 and t["text"] in OPS:
             op = t["text"]
-            allowed = (1,) if op in ("&&", "||") else (9,) if op == "-" else (5, 6, 8, 9)
+            allowed = (1,) if op in ("&&", "||") else (9,) if op == "-" else (4, 5, 6, 8, 9)
             operand = row(nodes, n["left"])["type_id"]
             require(sym == -1 and n["integer"] == t["kind"] and ty == (9 if op == "-" else 1)
                     and operand in allowed and row(nodes, n["right"])["type_id"] == operand,
                     f"unsupported operator types at node {i}")
-            prefix = "Signed" if operand == 5 and op in ("<", ">", "<=", ">=") else ""
-            return f"G.Binary{{S.{prefix}{OPS[op]}{{}}, {term(n['left'])}, {term(n['right'])}}}"
+            prefix = "Signed" if operand in (4, 5) and op in ("<", ">", "<=", ">=") else ""
+            suffix = "32" if prefix and operand == 4 else ""
+            return f"G.Binary{{S.{prefix}{OPS[op]}{suffix}{{}}, {term(n['left'])}, {term(n['right'])}}}"
         if k == 27 and ty == 1:
             return f"G.If{{{term(n['left'])}, {term(n['right'])}, {term(n['third'])}}}"
         if k == 11 and row(nodes, n["first"])["next"] == -1:

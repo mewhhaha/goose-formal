@@ -1,0 +1,6 @@
+[
+  {"function": "life_alt_type", "requires":
+    ["if", ["negative", ["field", "alt", "component"]],
+      ["<", ["widen", ["field", "alt", "root"]], ["len", ["field", "l", "roots"]]],
+      ["<", ["widen", ["field", "alt", "component"]], ["len", ["field", "p", "nodes"]]]]}
+]

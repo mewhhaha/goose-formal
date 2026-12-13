@@ -118,6 +118,9 @@ def order(left: Bool, right: Bool, a: Nat, b: Nat) -> Cmp:
 def compare(+a: Nat, +b: Nat) -> Cmp:
   order(high(63n, a), high(63n, b), a, b)
 
+def compare32(+a: Nat, +b: Nat) -> Cmp:
+  order(high(31n, a), high(31n, b), a, b)
+
 # Signed x < 2^k, equivalently x <= 2^k - 1, for a nonnegative
 # right operand. A negative x satisfies either comparison.
 def fits(k: Nat, +x: Nat) -> Bool:

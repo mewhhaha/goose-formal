@@ -13,6 +13,7 @@
   {"function": "opt_may_contain_array", "module": "optimizer.goose", "proofs": "tables/contains"},
   {"function": "cg_type_kind", "module": "codegen.goose", "proofs": "tables/kind"},
   {"function": "cc_kind", "module": "codegen_c_storage.goose", "proofs": "tables/kind"},
+  {"function": "life_alt_type", "module": "checker_lifetimes.goose", "proofs": "lifetimes/alt-type", "contracts": "lifetimes/alt-type/conditions.json"},
   {"function": "life_is_ref", "module": "checker_lifetimes.goose", "proofs": "tables/refs", "contracts": "tables/refs/life_is_ref.json"},
   {"function": "life_plain_ref", "module": "checker_lifetimes.goose", "proofs": "tables/refs", "contracts": "tables/refs/life_plain_ref.json"},
   {"function": "validation_varint", "module": "checker_validation.goose", "proofs": "tables/refs", "contracts": "tables/refs/validation_varint.json"},
