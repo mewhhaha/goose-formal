@@ -137,6 +137,10 @@ class Capture:
         return self.evidence["functions"][0].get("writer")
 
     @property
+    def counter_loop(self):
+        return self.evidence["functions"][0].get("counter_loop")
+
+    @property
     def product(self):
         return self.evidence["functions"][0].get("product")
 
@@ -197,7 +201,7 @@ class Capture:
                 continue
             slot = i - int(bool(self.reference)) + len(self.records) - first
             tag = {1: "bit", 2: "i8", 3: "i16", 10: "f32", 11: "f64", 12: "view" if self.memory else "extent"}.get(ty, "word")
-            if self.writer and self.writer.get("loop_bound") and ty in (5, 9):
+            if (self.counter_loop or self.writer and self.writer.get("loop_bound")) and ty in (5, 9):
                 tag = "word64"
             if i == 0 and self.writer:
                 tag = "buffer"
@@ -808,7 +812,10 @@ class Projection:
             if n["kind"] == 10 and n["flags"] & (1 << 23):
                 prefixes.extend(self.unpack(fn, n, scope))
             elif n["kind"] == 10 and n["flags"] & 1:
-                prefixes.append(self.scan(fn, n, next(pending, None), scope))
+                second = next(pending, None)
+                if second and second["kind"] == 10 and second["flags"] & 1:
+                    return self.counting_loop(fn, n, second, next(pending, None), statements[-1], results, scope)
+                prefixes.append(self.scan(fn, n, second, scope))
             elif n["kind"] == 10:
                 value = self.term(n["right"], scope)
                 require(row(self.nodes, n["right"])["type_id"] == n["type_id"], "implicit let cast")
@@ -846,6 +853,58 @@ class Projection:
         amount = self.term(action["right"], scope)
         previous = f"G.Name{{{slot}n}}"
         return slot, previous, f"G.Advance{{{previous}, {amount}}}"
+
+    def counting_loop(self, fn, decl, state, loop, ret, results, scope):
+        """A terminal while loop with a counter and a shifting word."""
+        get = lambda i: row(self.nodes, i)
+        entry = self.functions[fn["id"]]
+        require(results == [5] and not entry["reference"] and loop is not None
+                and loop["next"] == ret["id"], "expected a final counting loop")
+        start = get(decl["right"])
+        # The loop budget limits even a nonterminating source to at most
+        # ten increments in the interpreter. No accepted sum can overflow.
+        require(start["kind"] == 12 and start["type_id"] == decl["type_id"] == 5
+                and 0 <= start["integer"] <= 255 and state["type_id"] in (5, 9)
+                and get(state["right"])["type_id"] == state["type_id"]
+                and not (state["flags"] | decl["flags"]) & (1 << 23), "invalid counter or shifted word")
+        init = self.term(start["id"], scope)
+        a = self.bind(fn, decl, 10, scope, mutable=True)
+        seed = self.term(state["right"], scope)
+        b = self.bind(fn, state, 10, scope, mutable=True)
+        body, guard = get(loop["right"]), get(loop["left"])
+        self.record(body)
+        require(self.record(loop)["text"] == "while" and loop["kind"] == 28 and body["kind"] == 11
+                and loop["type_id"] == body["type_id"] == 0 and guard["type_id"] == 1
+                and loop["third"] == -1 and loop["captures"] == loop["coerced_type"] == -1,
+                "invalid counting loop")
+        condition = self.term(guard["id"], scope)
+        updates = list(chain(self.nodes, body["first"]))
+        require(len(updates) == 2, "expected increment and shift")
+        inc, shift = updates
+        for op, action, local in (("++", inc, decl), (">>=", shift, state)):
+            token = self.record(action)
+            lhs = get(action["left"])
+            self.record(lhs)
+            require(action["kind"] == 36 and action["type_id"] == 0 and action["symbol"] == -1
+                    and action["coerced_type"] == action["captures"] == -1
+                    and token["text"] == op and action["integer"] == token["kind"]
+                    and lhs["kind"] == 17 and lhs["symbol"] == local["symbol"]
+                    and lhs["type_id"] == local["type_id"] and lhs["coerced_type"] == lhs["captures"] == -1,
+                    "invalid counter update")
+        count = get(shift["right"])
+        require(inc["right"] == -1 and count["kind"] == 12 and count["type_id"] == 5
+                and 0 <= count["integer"] < 64, "invalid count or shift amount")
+        amount = self.term(count["id"], scope)
+        answer = self.returned(fn, ret, results, scope)
+        require(get(ret["first"])["kind"] == 17 and get(ret["first"])["symbol"] == decl["symbol"],
+                "expected return of the counter")
+        op = "SignedShr" if state["type_id"] == 5 else "Shr"
+        new = f"G.Endpoint{{G.Integer{{1n}}, G.Name{{{a}n}}}}"
+        remaining = f"G.{op}{{G.Name{{{b}n}}, {amount}}}"
+        iteration = f"G.If{{{condition}, G.Pair{{{new}, {remaining}}}, {answer}}}"
+        entry["counter_loop"] = 10
+        rounds = f"G.Loop{{10n, {a}n, {b}n, {iteration}}}"
+        return f"G.Let{{{a}n, {init}, G.Let{{{b}n, {seed}, {rounds}}}}}"
 
     def scan(self, fn, decl, loop, scope):
         """One counter with no other assignments, calls or body statements."""

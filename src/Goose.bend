@@ -67,7 +67,7 @@ def lookup(env: Env, +symbol: Nat) -> S.Value:
     case Bind{id, v, prev}:
       S.choose(S.bit(Nat.is_eq(id, symbol)), v, lookup(prev, symbol))
 
-# A step returns a buffer on exit, a pair of new values on fall-through.
+# A step returns its answer on exit, a pair of new values on fall-through.
 # Keep the next iteration separate so an evaluated step is only used once.
 def copies(fuel: Nat, +out: Nat, +state: Nat, +body: Expr) -> Expr:
   match fuel:

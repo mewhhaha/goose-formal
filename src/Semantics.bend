@@ -629,8 +629,8 @@ def scan(op: Op, byte: Nat, limit: Value, data: Value) -> Value:
     case _ _:
       Fault{}
 
-# A continuing writer supplies both live locals. An early return
-# supplies the completed buffer. A fault propagates without another step.
+# A continuing loop supplies both live locals. Its answer (a buffer
+# or a counter) and any fault propagate without another step.
 def resume(result: Value, step: @+a:Value -> @+b:Value -> Value) -> Value:
   match result:
     case Good{Pair{x,y}}:

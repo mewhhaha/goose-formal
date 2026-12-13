@@ -293,10 +293,10 @@ class Target:
             else:
                 tag = {1: "Flag", 2: "Signed8", 3: "Signed16", 4: "Full32",
                        6: "Small", 7: "Half", 8: "Full32", 10: "Float32", 11: "Float64"}.get(t, "Long")
-                if capture.writer and t in (5, 9):
+                if (capture.writer or capture.counter_loop) and t in (5, 9):
                     tag = "Wide"
                 value = f"p{i}"
-                if tag == "Wide" and capture.writer.get("loop_bound"):
+                if tag == "Wide" and (capture.counter_loop or capture.writer.get("loop_bound")):
                     value = f"S.bits64({value})"
                 slot = f"W.{tag}{{{value}}}"
             if capture.writer and i == 0:

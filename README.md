@@ -260,6 +260,22 @@ actual loop bodies for both encodings. At `-O0` it follows a call to
 `wb_pair`. At `-O2` it checks the inlined two-byte write and restores the
 scratch frame. Both require ten spare bytes in the destination.
 
+The [size proofs](src/Width.bend) tie `wb_u_width` and `wb_s_width`
+to the exact number of bytes each writer appends for the same argument.
+For a nonnegative local index, `wb_local_len` counts one opcode plus
+the unsigned encoding of the index. It returns two on negative inputs.
+
+```sh
+./gooxedo verify ../goose-to-wasm/selfhost/main.goose wb_s_width examples/emission/signed-width \
+  --module ../goose-to-wasm/selfhost/wasm.goose
+```
+
+These functions end with a `while` loop that increments a counter and
+right-shifts another local by a constant. The extractor checks that
+the counter starts at an integer literal from 0 to 255. Ten evaluations
+of the guard allow at most nine increments before a successful return.
+The proofs establish that this budget suffices for all 64-bit inputs.
+
 ## Prove a state transition
 
 `make read` checks [`reader`](examples/reader_init), including the exact

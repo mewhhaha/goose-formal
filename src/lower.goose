@@ -801,16 +801,91 @@ fn latest(bs: const Binding[:], sym: i64) -> i64 {
     return -1;
 }
 
+// Two local integers survive the back edge. The first is a small
+// counter, the second is reassigned by a constant right shift.
+fn counted(ir: IR, n: Node) -> bool {
+    if n.kind != N_VARIABLE || (n.flags & F_VAR) == 0 || n.next < 0 { return false; }
+    let second = ir.nodes[n.next];
+    return second.kind == N_VARIABLE && (second.flags & F_VAR) != 0 &&
+           second.next >= 0 && ir.nodes[second.next].kind == N_WHILE;
+}
+
+fn emit_counted(c: Context, index: i64, decl: Node, start: i64, close: i64, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    let state = ir.nodes[decl.next];
+    let loop_node = ir.nodes[state.next];
+    if c.cell >= 0 || ir.nodes[c.function.left].ty != I64 || ir.nodes[c.function.left].next >= 0 ||
+       decl.ty != I64 || (decl.flags & F_MULTI) != 0 || decl.right < 0 || decl.symbol < 0 ||
+       ir.nodes[decl.right].kind != N_INTEGER || ir.nodes[decl.right].ty != I64 ||
+       ir.nodes[decl.right].integer < 0 || ir.nodes[decl.right].integer > 255 ||
+       (state.ty != U64 && state.ty != I64) || (state.flags & F_MULTI) != 0 ||
+       state.symbol < 0 || state.right < 0 || ir.nodes[state.right].ty != state.ty ||
+       loop_node.left < 0 || ir.nodes[loop_node.left].ty != BOOL || loop_node.third >= 0 ||
+       loop_node.right < 0 || ir.nodes[loop_node.right].kind != N_BLOCK ||
+       ir.nodes[loop_node.right].first < 0 || loop_node.next < 0 {
+        reject(ir, decl, "expected two integer locals followed by a counting loop");
+    }
+    let inc = ir.nodes[ir.nodes[loop_node.right].first];
+    let ret = ir.nodes[loop_node.next];
+    if inc.kind != N_ASSIGN || inc.integer != 34 || inc.left < 0 || inc.right >= 0 ||
+       !counter(ir.nodes[inc.left], decl.symbol) || inc.next < 0 ||
+       ret.kind != N_RETURN || ret.symbol != c.function.symbol || ret.next >= 0 ||
+       ret.first < 0 || ir.nodes[ret.first].next >= 0 || !counter(ir.nodes[ret.first], decl.symbol) {
+        reject(ir, inc, "expected increment and final return of the counter");
+    }
+    let shift = ir.nodes[inc.next];
+    if shift.kind != N_ASSIGN || shift.integer != 46 || shift.next >= 0 || shift.left < 0 ||
+       ir.nodes[shift.left].kind != N_NAME || ir.nodes[shift.left].symbol != state.symbol ||
+       ir.nodes[shift.left].ty != state.ty || ir.nodes[shift.left].coerced >= 0 ||
+       shift.right < 0 || ir.nodes[shift.right].kind != N_INTEGER || ir.nodes[shift.right].ty != I64 ||
+       ir.nodes[shift.right].integer < 0 || ir.nodes[shift.right].integer >= 64 {
+        reject(ir, shift, "expected a constant right shift of the other local");
+    }
+
+    var bindings: Binding[>..] = [];
+    bindings.append(c.bindings);
+    let pos = bindings.len;
+    out.append("S.bind(");
+    expr(c, decl.right, work, out);
+    out.append(str(", +v", pos, " => S.bind("));
+    bindings.push(Binding { decl.symbol, decl.ty });
+    expr(Context { ir, bindings, c.function, -1 }, state.right, work, out);
+    bindings.push(Binding { state.symbol, state.ty });
+    out.append(str(", +v", pos + 1, " => round", index, "(10n"));
+    for i in bindings.len { out.append(str(", v", i)); }
+    for i in close + 3 { out.push(')'); }
+    // Bend needs the recursion before its first use. Move only this
+    // declaration, preserving earlier functions in the same buffer.
+    var entry: u8[>..] = [];
+    entry.append(out[start..]);
+    out.resize(start, 0);
+    out.append(str("def round", index, "(fuel: Nat"));
+    loop_signature(bindings.len, out, true);
+    out.append("  match fuel:\n    case 0n:\n      S.Fault{}\n    case 1n+n:\n      S.resume(S.choose(");
+    let active = Context { ir, bindings, c.function, -1 };
+    expr(active, loop_node.left, work, out);
+    // Initial value at most 255 and at most ten increments. Thus the
+    // mathematical sum agrees with signed addition even in debug mode.
+    out.append(str(", S.apply(~S.pair, S.apply(~S.endpoint, S.word(1n), v", pos, "), S.apply(~S.",
+                   if state.ty == I64 { "shr_signed" } else { "shr" }, ", v", pos + 1, ", "));
+    expr(active, shift.right, work, out);
+    out.append(str(")), v", pos, "), +a => +b => round", index, "(n"));
+    for i in pos { out.append(str(", v", i)); }
+    out.append(", a, b))\n\n");
+    out.append(entry);
+    out.append("\n\n");
+}
+
 fn has_loop(ir: IR, f: Node) -> bool {
     var id = ir.nodes[f.right].first;
     while id >= 0 {
-        if ir.nodes[id].kind == N_LOOP { return true; }
+        if ir.nodes[id].kind == N_LOOP || counted(ir, ir.nodes[id]) { return true; }
         id = ir.nodes[id].next;
     }
     return false;
 }
 
-fn writer_signature(count: i64, out: u8[>..]&, step: bool) {
+fn loop_signature(count: i64, out: u8[>..]&, step: bool) {
     for i in count {
         if i > 0 || step { out.append(", "); }
         out.append(str("+v", i, ": S.Value"));
@@ -889,7 +964,7 @@ fn emit_writer(ir: IR, index: i64, work: Work&, result: u8[>..]&) {
         id = p.next;
     }
     out.append(str("def fn", index, "("));
-    writer_signature(bindings.len, out, false);
+    loop_signature(bindings.len, out, false);
     out.append("  ");
     var closes = bindings.len;
     for i in closes { out.append(str("S.seq(v", i, ", ")); }
@@ -912,7 +987,7 @@ fn emit_writer(ir: IR, index: i64, work: Work&, result: u8[>..]&) {
             out.clear();
             closes = 0;
             out.append(str("def round", index, "(fuel: Nat"));
-            writer_signature(width, out, true);
+            loop_signature(width, out, true);
             out.append("  match fuel:\n    case 0n:\n      S.Fault{}\n    case 1n+n:\n      S.resume(");
             id = ir.nodes[action.right].first;
             continue;
@@ -975,6 +1050,7 @@ fn emit_writer(ir: IR, index: i64, work: Work&, result: u8[>..]&) {
 }
 
 fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
+    let start = out.len;
     let f = ir.nodes[index];
     check_function(ir, f);
     if writer(ir, f) {
@@ -1029,7 +1105,7 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     }
     while id >= 0 && ir.nodes[id].kind == N_VARIABLE {
         let n = ir.nodes[id];
-        if (n.flags & F_VAR) != 0 && n.next >= 0 && ir.nodes[n.next].kind == N_WHILE { break; }
+        if counted(ir, n) || ((n.flags & F_VAR) != 0 && n.next >= 0 && ir.nodes[n.next].kind == N_WHILE) { break; }
         if (n.flags & F_VAR) != 0 || n.symbol < 0 || n.right < 0 ||
             ((n.flags & F_MULTI) == 0 && n.ty != ir.nodes[n.right].ty) {
             reject(ir, n, "expected immutable let without conversion");
@@ -1123,6 +1199,9 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
             expr(c, n.right, work, out);
             out.append(str(", +v", bindings.len, " => "));
             bindings.push(Binding { n.symbol, n.ty });
+        } else if counted(ir, n) {
+            emit_counted(c, index, n, start, close, work, out);
+            return;
         } else if n.kind == N_VARIABLE && n.next >= 0 {
             emit_scan(c, n, ir.nodes[n.next], work, out);
             bindings.push(Binding { n.symbol, n.ty });
@@ -1256,7 +1335,7 @@ fn lower(ir: IR, target: i64, selected: const u8[:], out: u8[>..]&) {
         let convert = if ty == BOOL { "bit" } else if ty == I8 { "i8" } else if ty == I16 { "i16" }
             else if ty == F32 { "f32" } else if ty == F64 { "f64" } else if ty == BYTES {
             if memory { "view" } else { "extent" }
-        } else if writer(ir, f) && (ty == I64 || ty == U64) && has_loop(ir, f) {
+        } else if (ty == I64 || ty == U64) && has_loop(ir, f) {
             "word64"
         } else { "word" };
         args.append(str("S.", convert, "(p", i, ")"));

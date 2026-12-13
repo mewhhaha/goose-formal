@@ -270,21 +270,30 @@ def grow(+n: Nat, +x: Nat, fit: Z.Below(x,Z.weight(n))) ->
   %A.swap(n,1n) : Z.Below(x,Z.weight(_))
   A.filled(False{},n,1n,x,fit)
 
-# The upper seven positions of an arithmetic shift are copies of
-# the old sign. The result is a re-encoding of the smaller magnitude.
+# An arithmetic shift replicates the old sign in every vacated bit.
+# The resulting pattern is the re-encoding of the smaller magnitude.
+def shift_by(+k: Nat, +n: Nat, +s: Bool, +x: Nat,
+             fit: Z.Below(x,Z.weight(Nat.add(k,n))) & Z.Below(x,Z.weight(Nat.add(k,n)))) ->
+  {B.fill(Z.high(Nat.add(k,n),word(Nat.add(k,1n+n),s,x)),1n+n,k,B.high(k,word(Nat.add(k,1n+n),s,x))) ==
+   word(Nat.add(k,1n+n),s,B.high(k,x)) : Nat}:
+  (p,q) = fit
+  +width = Nat.add(k,1n+n)
+  +v = word(width,s,x)
+  +a = B.high(k,x)
+  %Equal.sym(Bool,Z.high(Nat.add(k,n),v),s,
+    %Equal.sym(Nat,width,1n+Nat.add(k,n),A.right_succ(k,n)) : {Z.high(Nat.add(k,n),word(_,s,x)) == s : Bool}
+    sign(Nat.add(k,n),s,x,p)) :
+    {B.fill(_,1n+n,k,B.high(k,v)) == word(width,s,a) : Nat}
+  %Equal.sym(Nat,B.high(k,v),word(1n+n,s,a),upper(k,1n+n,s,x)) :
+    {B.fill(s,1n+n,k,_) == word(width,s,a) : Nat}
+  %A.swap(1n+n,k) : {B.fill(s,1n+n,k,word(1n+n,s,a)) == word(_,s,a) : Nat}
+  widen(1n+n,k,s,a,grow(n,a,D.quotient(k,n,x,q)))
+
 def shift(+n: Nat, +s: Bool, +x: Nat,
           fit: Z.Below(x,Z.weight(7n+n)) & Z.Below(x,Z.weight(7n+n))) ->
   {B.fill(Z.high(7n+n,word(8n+n,s,x)),1n+n,7n,B.high(7n,word(8n+n,s,x))) ==
    word(8n+n,s,B.high(7n,x)) : Nat}:
-  (p,q) = fit
-  +v = word(8n+n,s,x)
-  +a = B.high(7n,x)
-  %Equal.sym(Bool,Z.high(7n+n,v),s,sign(7n+n,s,x,p)) :
-    {B.fill(_,1n+n,7n,B.high(7n,v)) == word(8n+n,s,a) : Nat}
-  %Equal.sym(Nat,B.high(7n,v),word(1n+n,s,a),upper(7n,1n+n,s,x)) :
-    {B.fill(s,1n+n,7n,_) == word(8n+n,s,a) : Nat}
-  %A.swap(1n+n,7n) : {B.fill(s,1n+n,7n,word(1n+n,s,a)) == word(_,s,a) : Nat}
-  widen(1n+n,7n,s,a,grow(n,a,D.quotient(7n,n,x,q)))
+  shift_by(7n,n,s,x,fit)
 
 # Separate use sites can need the same finite bound, for example to
 # establish a sign test and to justify a shift by seven bits.

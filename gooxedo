@@ -34,7 +34,10 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Intervals.bend", "Compiler.bend", "Endia
                      "Owner.bend", "Scalar.bend", "Lifetime.bend", "Lookup.bend", "Auto.bend", "Guard.bend",
                      "PathSearch.bend", "Assume.bend", "Mask.bend", "MaskWrite.bend", "Leb.bend",
                      "Groups.bend", "LebWrite.bend", "LebMachine.bend", "Complement.bend",
-                     "Sleb.bend", "SignedGroups.bend", "SignedWrite.bend", "SignedMachine.bend")
+                     "Sleb.bend", "SignedGroups.bend", "SignedWrite.bend", "SignedMachine.bend",
+                     "Width.bend")
+SUPPORT_FILES = ("Memory.bend", "Records.bend", "RecordWrite.bend", "Tables.bend", "Store.bend",
+                 "Bounds.bend", "Slices.bend", "Packing.bend", "Scan.bend", "Loop.bend")
 USER_PROOFS = ("LAWS.bend", "PROOF.bend")
 ARTIFACTS = (*SEMANTICS, *USER_PROOFS, "Model.bend", "Capture.bend",
              "Verify.bend", "capture.json", "Proof.bendtt")
@@ -211,7 +214,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
 
 def hashes(folder, target, version, contracts):
     extras = (*WASM_FILES, "Target.bend", "Module.wasm") if target is not None else ()
-    optional = ("Memory.bend", "Records.bend", "RecordWrite.bend", "Tables.bend", "Store.bend", "Bounds.bend", "Slices.bend", "Packing.bend", "Scan.bend", "Loop.bend")
+    optional = SUPPORT_FILES
     if target is None:
         optional += WASM_FILES
     helpers = [name for name in (*PROOF_LIBRARY, *EXAMPLE_LIBRARIES, *optional) if (folder / name).exists()]
@@ -245,7 +248,7 @@ def copy_helpers(folder):
     """Include transitive proof dependencies from the library allowlist."""
     pending = [folder / name for name in (*USER_PROOFS, "BACKEND.bend", "CALLS.bend")
                if (folder / name).is_file()]
-    available = {*EXAMPLE_LIBRARIES, *WASM_FILES, "Slices.bend", "Packing.bend"}
+    available = {*EXAMPLE_LIBRARIES, *WASM_FILES, *SUPPORT_FILES}
     while pending:
         source = pending.pop().read_text()
         for name in re.findall(r"^import\s+\./(\w+\.bend)\b", source, re.M):
@@ -262,7 +265,9 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
     if version >= 6:
         modules["CheckedRows.json"] = captured.rows_json()
     kinds = {n["kind"] for n in captured.evidence["nodes"]}
-    for name, needed in (("Bounds", captured.memory), ("Slices", kinds & {23, 28}), ("Scan", 28 in kinds)):
+    # A scalar counter loop shares the while node with a byte scan.
+    scan = 28 in kinds and captured.memory
+    for name, needed in (("Bounds", captured.memory), ("Slices", 23 in kinds or scan), ("Scan", scan)):
         if needed:
             shutil.copyfile(ROOT / "src" / f"{name}.bend", folder / f"{name}.bend")
             modules["Verify.bend"] = f"import ./{name}.bend as {name}\n" + modules["Verify.bend"]
@@ -290,7 +295,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             modules["Verify.bend"] = "import ./Store.bend as Store\n" + modules["Verify.bend"]
         if (folder / "Slices.bend").exists():
             shutil.copyfile(ROOT / "src/Packing.bend", folder / "Packing.bend")
-        if 28 in kinds:
+        if scan:
             shutil.copyfile(ROOT / "src/Loop.bend", folder / "Loop.bend")
         backend = proof_search.backend(captured, quoted) if proofs is None else None
         external = backend is not None or (proofs is not None and (proofs / "BACKEND.bend").is_file())

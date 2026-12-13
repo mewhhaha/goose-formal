@@ -456,9 +456,9 @@ def audit_inputs(kernel, signature, capture, function, target):
             value = f"(Semantics_3a_{tag} {name})"
             kind = {1: "Flag", 2: "Signed8", 3: "Signed16", 4: "Full32",
                     6: "Small", 7: "Half", 8: "Full32", 10: "Float32", 11: "Float64"}.get(t, "Long")
-            if writer and t in (5, 9):
+            if (writer or root.get("counter_loop")) and t in (5, 9):
                 kind = "Wide"
-                if writer.get("loop_bound"):
+                if root.get("counter_loop") or writer.get("loop_bound"):
                     value = f"(Semantics_3a_word64 {name})"
                     name = f"(Semantics_3a_bits64 {name})"
             slot = constructor("Wasm_3a_" + kind, name)
