@@ -235,13 +235,13 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [50 functions](examples/compiler.json)
-in that build. They include 43 compiler routines and seven
+as one optimized Wasm library and proves [52 functions](examples/compiler.json)
+in that build. They include 45 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,753 implemented top-level functions in the checked selfhost sources
+2,751 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
 - [The lexer](examples/lexer) recognizes exactly the decimal digits.
@@ -272,6 +272,11 @@ as unproved. This count depends on the checkout.
   Each [entry condition](docs/contracts.md#indices-into-record-tables)
   permits all negative IDs, which return false without a read. For
   nonnegative IDs the caller must supply a valid row.
+- [Scalar slots](examples/tables/slot) accept bool, float, and ordinary
+  non-index integers with width 32 or 64. The C generator uses its
+  [register representation](examples/tables/form) for relative references
+  and integers with nonzero storage. Both proofs follow nested lookups
+  through separate calls and through inlining.
 - [Array ownership tests](examples/tables/owner) differ between the
   code generators. Both recognize growing and grow-shrink arrays.
   Wasm also recognizes variable arrays and runtime-limited arrays,

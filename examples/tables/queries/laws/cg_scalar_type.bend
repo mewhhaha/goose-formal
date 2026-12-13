@@ -1,7 +1,7 @@
 import Base
 import ./Semantics.bend as S
 import ./Signed.bend as Z
-import ./Query.bend as Q
+import ./Scalar.bend as U
 import ./TypeQuery.bend as K
 import ./Model.bend as Model
 
@@ -10,9 +10,7 @@ def threshold(id: Nat) -> Cmp:
   EQ{}
 
 def rule(+row: List<&2,Nat>) -> K.Rule:
-  K.Bound{K.EitherOf{K.EitherOf{K.EitherOf{K.KindIs{1n},K.KindIs{2n}},K.KindIs{4n}},
-    K.BothOf{K.BothOf{K.KindIs{3n},K.Read{Q.EqualTo{S.cell(row,10n),0n}}},
-      K.Read{Q.Negative{S.cell(row,14n)}}}}}
+  U.scalar(row)
 
 def result(+data: List<&2,List<&2,Nat>>, +id: Nat) -> Bool:
   +size = S.rows(data)

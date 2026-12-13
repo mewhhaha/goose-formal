@@ -115,15 +115,9 @@ def field_correct(+wasm: Bool, +array: Nat, +count: Nat, +extra: Nat, +rest: Q.R
     Q.resume(field(wasm,array,count,True{},p),rest) : S.Value}:
   match wasm:
     case True{}:
-      +tests = cases(True{},array,count)
-      %Equal.sym(S.Value,Q.source(tests,True{},p),Q.wrapped(Q.outcome(tests,True{})),Q.normalized(tests,True{},p)) :
-        {Q.control(tests,LT{},extra,rest) == Q.resume(_,rest) : S.Value}
-      Q.evaluated(tests,LT{},extra,rest)
+      Q.resumed(cases(True{},array,count),LT{},extra,rest,p)
     case False{}:
-      +tests = cases(False{},array,count)
-      %Equal.sym(S.Value,Q.source(tests,True{},p),Q.wrapped(Q.outcome(tests,True{})),Q.normalized(tests,True{},p)) :
-        {Q.control(tests,LT{},extra,rest) == Q.resume(_,rest) : S.Value}
-      Q.evaluated(tests,LT{},extra,rest)
+      Q.resumed(cases(False{},array,count),LT{},extra,rest,p)
 
 def entered(+explicit: Nat, +array_type: Bool, +wasm: Bool, +array: Nat, +count: Nat,
   +extra: Nat, +rest: Q.Rest, +p: S.Policy) ->
@@ -139,13 +133,6 @@ def entered(+explicit: Nat, +array_type: Bool, +wasm: Bool, +array: Nat, +count:
       field_correct(wasm,array,count,extra,rest,p)
     case 1n+n True{}:
       field_correct(wasm,array,count,extra,rest,p)
-
-def stopped(+rest: Q.Rest) -> {S.Fault{} == Q.resume(S.Fault{},rest) : S.Value}:
-  match rest:
-    case Q.Finish{}:
-      {==}
-    case Q.ContinueWith{_,_}:
-      {==}
 
 # The rest of the caller can use the owner bit directly or branch
 # on it. If the helper fails, neither continuation may run.
@@ -165,10 +152,10 @@ def compiled(+small: Bool, +neg: Bool, +past: Bool, +explicit: Nat, +order: Cmp,
     case False{} False{} False{} 1n+n LT{}:
       entered(1n+n,Nat.is_eq(kind,5n),wasm,array,count,extra,rest,p)
     case False{} False{} False{} 0n EQ{}:
-      stopped(rest)
+      Q.stopped(rest)
     case False{} False{} False{} 0n GT{}:
-      stopped(rest)
+      Q.stopped(rest)
     case False{} False{} False{} 1n+n EQ{}:
-      stopped(rest)
+      Q.stopped(rest)
     case False{} False{} False{} 1n+n GT{}:
-      stopped(rest)
+      Q.stopped(rest)

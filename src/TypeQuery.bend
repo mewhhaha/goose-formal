@@ -78,15 +78,15 @@ def test(rule: Rule, kind: Nat) -> Bool:
 def decision(negative: Bool, huge: Bool, inside: Bool, rule: Rule, kind: Nat) -> Bool:
   Bool.and(valid(negative,huge,inside),test(rule,kind))
 
-def checked(+order: Cmp, +kind: Nat, +rule: Rule,
-  unknown: {eval(rule,S.word(0n),Cmp.is_lt(order),S.Exact{}) == S.bit(False{}) : S.Value}) ->
-  {eval(rule,lookup(False{},Cmp.is_ge(order),Cmp.is_lt(order),kind),Cmp.is_lt(order),S.Exact{}) ==
+def checked(+order: Cmp, +kind: Nat, +rule: Rule, +p: S.Policy,
+  unknown: {eval(rule,S.word(0n),Cmp.is_lt(order),p) == S.bit(False{}) : S.Value}) ->
+  {eval(rule,lookup(False{},Cmp.is_ge(order),Cmp.is_lt(order),kind),Cmp.is_lt(order),p) ==
     S.bit(Bool.and(Cmp.is_lt(order),test(rule,kind))) : S.Value}:
   match order:
     case LT{}:
-      %concrete(rule,kind,True{},S.Exact{}) :
+      %concrete(rule,kind,True{},p) :
         {_ == S.bit(test(rule,kind)) : S.Value}
-      Q.present(fill(rule,kind))
+      Q.present_as(fill(rule,kind),p)
     case EQ{}:
       unknown
     case GT{}:
@@ -95,10 +95,10 @@ def checked(+order: Cmp, +kind: Nat, +rule: Rule,
 # If a nonzero kind test succeeds, subsequent comparisons in the
 # selected branch can use the same row. The zero case is a proof
 # obligation on the particular rule, including any skipped reads.
-def classify(+neg: Bool, +huge: Bool, +id: Nat, +size: Nat, +kind: Nat, +rule: Rule,
-  unknown: {eval(rule,S.word(0n),Nat.is_lt(id,size),S.Exact{}) == S.bit(False{}) : S.Value}) ->
+def classify_as(+neg: Bool, +huge: Bool, +id: Nat, +size: Nat, +kind: Nat, +rule: Rule, +p: S.Policy,
+  unknown: {eval(rule,S.word(0n),Nat.is_lt(id,size),p) == S.bit(False{}) : S.Value}) ->
   {eval(rule,lookup(Cmp.is_lt(Z.order(neg,False{},id,0n)),Cmp.is_ge(Z.order(neg,huge,id,size)),
-      Nat.is_lt(id,size),kind),Nat.is_lt(id,size),S.Exact{}) ==
+      Nat.is_lt(id,size),kind),Nat.is_lt(id,size),p) ==
     S.bit(decision(neg,huge,Nat.is_lt(id,size),rule,kind)) : S.Value}:
   match neg huge id:
     case True{} _ _:
@@ -108,53 +108,75 @@ def classify(+neg: Bool, +huge: Bool, +id: Nat, +size: Nat, +kind: Nat, +rule: R
     case False{} True{} 1n+n:
       unknown
     case False{} False{} 0n:
-      checked(Nat.cmp(0n,size),kind,rule,unknown)
+      checked(Nat.cmp(0n,size),kind,rule,p,unknown)
     case False{} False{} 1n+i:
-      checked(Nat.cmp(1n+i,size),kind,rule,unknown)
+      checked(Nat.cmp(1n+i,size),kind,rule,p,unknown)
 
-def machine(+rule: Rule, +kind: Nat, +order: Cmp, +checks: Nat, +p: S.Policy) ->
-  {Q.control(fill(rule,kind),order,checks,Q.Finish{}) ==
-    eval(rule,S.word(kind),Cmp.is_lt(order),p) : S.Value}:
-  +tests = fill(rule,kind)
-  Equal.trans(S.Value,Q.control(tests,order,checks,Q.Finish{}),
-    Q.source(tests,Cmp.is_lt(order),p),eval(rule,S.word(kind),Cmp.is_lt(order),p),
-    Q.compiled(tests,order,checks,p),concrete(rule,kind,Cmp.is_lt(order),p))
+def classify(+neg: Bool, +huge: Bool, +id: Nat, +size: Nat, +kind: Nat, +rule: Rule,
+  unknown: {eval(rule,S.word(0n),Nat.is_lt(id,size),S.Exact{}) == S.bit(False{}) : S.Value}) ->
+  {eval(rule,lookup(Cmp.is_lt(Z.order(neg,False{},id,0n)),Cmp.is_ge(Z.order(neg,huge,id,size)),
+      Nat.is_lt(id,size),kind),Nat.is_lt(id,size),S.Exact{}) ==
+    S.bit(decision(neg,huge,Nat.is_lt(id,size),rule,kind)) : S.Value}:
+  classify_as(neg,huge,id,size,kind,rule,S.Exact{},unknown)
 
-def access(+explicit: Nat, +order: Cmp, +checks: Nat, +kind: Nat, +rule: Rule, +p: S.Policy,
+def machine(+rule: Rule, +kind: Nat, +order: Cmp, +checks: Nat, +rest: Q.Rest, +p: S.Policy) ->
+  {Q.control(fill(rule,kind),order,checks,rest) ==
+    Q.resume(eval(rule,S.word(kind),Cmp.is_lt(order),p),rest) : S.Value}:
+  %concrete(rule,kind,Cmp.is_lt(order),p) :
+    {Q.control(fill(rule,kind),order,checks,rest) == Q.resume(_,rest) : S.Value}
+  Q.resumed(fill(rule,kind),order,checks,rest,p)
+
+def stopped(+rest: Q.Rest, +value: S.Value, bad: {S.Fault{} == value : S.Value}) ->
+  {S.Fault{} == Q.resume(value,rest) : S.Value}:
+  %bad : {S.Fault{} == Q.resume(_,rest) : S.Value}
+  Q.stopped(rest)
+
+def access(+explicit: Nat, +order: Cmp, +checks: Nat, +kind: Nat, +rule: Rule, +rest: Q.Rest, +p: S.Policy,
   strict: {S.Fault{} == eval(rule,S.Fault{},Cmp.is_lt(order),p) : S.Value}) ->
-  {Q.load(explicit,order,Q.control(fill(rule,kind),order,checks,Q.Finish{})) ==
-    eval(rule,S.within(Cmp.is_lt(order),S.word(kind)),Cmp.is_lt(order),p) : S.Value}:
+  {Q.load(explicit,order,Q.control(fill(rule,kind),order,checks,rest)) ==
+    Q.resume(eval(rule,S.within(Cmp.is_lt(order),S.word(kind)),Cmp.is_lt(order),p),rest) : S.Value}:
   match explicit order:
     case 0n LT{}:
-      machine(rule,kind,LT{},checks,p)
+      machine(rule,kind,LT{},checks,rest,p)
     case 1n+n LT{}:
-      machine(rule,kind,LT{},checks,p)
+      machine(rule,kind,LT{},checks,rest,p)
     case 0n EQ{}:
-      strict
+      stopped(rest,eval(rule,S.Fault{},False{},p),strict)
     case 1n+n EQ{}:
-      strict
+      stopped(rest,eval(rule,S.Fault{},False{},p),strict)
     case 0n GT{}:
-      strict
+      stopped(rest,eval(rule,S.Fault{},False{},p),strict)
     case 1n+n GT{}:
-      strict
+      stopped(rest,eval(rule,S.Fault{},False{},p),strict)
 
 def branches(negative: Bool, past: Bool, +missing: S.Value, found: S.Value) -> S.Value:
   S.choose(S.bit(negative),missing,S.choose(S.bit(Bool.not(past)),found,missing))
 
+def flow(negative: Bool, past: Bool, explicit: Nat, +order: Cmp, +checks: Nat, kind: Nat,
+  +rule: Rule, +rest: Q.Rest) -> S.Value:
+  branches(negative,past,Q.control(fill(rule,0n),order,checks,rest),
+    Q.load(explicit,order,Q.control(fill(rule,kind),order,checks,rest)))
+
+def followed(+negative: Bool, +past: Bool, +explicit: Nat, +order: Cmp, +checks: Nat, +kind: Nat,
+  +rule: Rule, +rest: Q.Rest, +p: S.Policy,
+  strict: {S.Fault{} == eval(rule,S.Fault{},Cmp.is_lt(order),p) : S.Value}) ->
+  {flow(negative,past,explicit,order,checks,kind,rule,rest) ==
+   Q.resume(eval(rule,lookup(negative,past,Cmp.is_lt(order),kind),Cmp.is_lt(order),p),rest) : S.Value}:
+  match negative past:
+    case True{} _:
+      machine(rule,0n,order,checks,rest,p)
+    case False{} True{}:
+      machine(rule,0n,order,checks,rest,p)
+    case False{} False{}:
+      access(explicit,order,checks,kind,rule,rest,p,strict)
+
 def run(negative: Bool, past: Bool, explicit: Nat, +order: Cmp, +checks: Nat, kind: Nat,
   +rule: Rule) -> S.Value:
-  branches(negative,past,Q.control(fill(rule,0n),order,checks,Q.Finish{}),
-    Q.load(explicit,order,Q.control(fill(rule,kind),order,checks,Q.Finish{})))
+  flow(negative,past,explicit,order,checks,kind,rule,Q.Finish{})
 
 def compiled(+negative: Bool, +past: Bool, +explicit: Nat, +order: Cmp, +checks: Nat, +kind: Nat,
   +rule: Rule, +p: S.Policy,
   strict: {S.Fault{} == eval(rule,S.Fault{},Cmp.is_lt(order),p) : S.Value}) ->
   {run(negative,past,explicit,order,checks,kind,rule) ==
    eval(rule,lookup(negative,past,Cmp.is_lt(order),kind),Cmp.is_lt(order),p) : S.Value}:
-  match negative past:
-    case True{} _:
-      machine(rule,0n,order,checks,p)
-    case False{} True{}:
-      machine(rule,0n,order,checks,p)
-    case False{} False{}:
-      access(explicit,order,checks,kind,rule,p,strict)
+  followed(negative,past,explicit,order,checks,kind,rule,Q.Finish{},p,strict)

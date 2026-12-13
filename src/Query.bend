@@ -7,6 +7,7 @@ import ./Signed.bend as Z
 type Test is Data:
   Given{b: Bool}
   EqualTo{field: Nat, value: Nat}
+  Differs{field: Nat, value: Nat}
   Negative{field: Nat}
   Nonnegative{field: Nat}
   Both{left: Test, right: Test}
@@ -18,6 +19,8 @@ def matches(t: Test) -> Bool:
       b
     case EqualTo{n, k}:
       Nat.is_eq(n,k)
+    case Differs{n, k}:
+      Nat.is_ne(n,k)
     case Negative{n}:
       Cmp.is_lt(Z.compare(n,0n))
     case Nonnegative{n}:
@@ -35,6 +38,8 @@ def source(t: Test, +inside: Bool, +p: S.Policy) -> S.Value:
       S.bit(b)
     case EqualTo{n, k}:
       S.binary(S.Eq{}, p, S.within(inside, S.word(n)), S.word(k))
+    case Differs{n, k}:
+      S.binary(S.Ne{}, p, S.within(inside, S.word(n)), S.word(k))
     case Negative{n}:
       S.binary(S.SignedLt{}, p, S.within(inside, S.word(n)), S.word(0n))
     case Nonnegative{n}:
@@ -65,6 +70,8 @@ def present(t: Test) -> {source(t,True{},S.Exact{}) == S.bit(matches(t)) : S.Val
     case Given{b}:
       {==}
     case EqualTo{n, k}:
+      {==}
+    case Differs{n, k}:
       {==}
     case Negative{n}:
       {==}
@@ -106,6 +113,7 @@ def permitted(t: Test, +inside: Bool, ok: {S.bit(inside) == S.bit(True{}) : S.Va
 type Rest is Data:
   Finish{}
   ContinueWith{yes: S.Value, no: S.Value}
+  Inverted{zero: S.Value, nonzero: S.Value}
 
 def resume(x: S.Value, k: Rest) -> S.Value:
   match k:
@@ -113,6 +121,8 @@ def resume(x: S.Value, k: Rest) -> S.Value:
       x
     case ContinueWith{yes,no}:
       S.choose(x, yes, no)
+    case Inverted{zero,nonzero}:
+      S.choose(S.invert(x),zero,nonzero)
 
 # An optimizer may omit repeated checks after an access to the
 # same row. This schedule can account for any prefix of explicit
@@ -141,6 +151,8 @@ def control(t: Test, +order: Cmp, +checks: Nat, +k: Rest) -> S.Value:
       resume(S.bit(b), k)
     case EqualTo{n, v}:
       load(checks,order,resume(S.bit(Nat.is_eq(n,v)), k))
+    case Differs{n, v}:
+      load(checks,order,resume(S.bit(Nat.is_ne(n,v)), k))
     case Negative{n}:
       load(checks,order,resume(S.bit(Cmp.is_lt(Z.compare(n,0n))), k))
     case Nonnegative{n}:
@@ -181,6 +193,8 @@ def outcome(t: Test, +inside: Bool) -> Maybe<&2,Bool>:
       Some{b}
     case EqualTo{n,v}:
       needed(inside,Nat.is_eq(n,v))
+    case Differs{n,v}:
+      needed(inside,Nat.is_ne(n,v))
     case Negative{n}:
       needed(inside,Cmp.is_lt(Z.compare(n,0n)))
     case Nonnegative{n}:
@@ -211,6 +225,12 @@ def normalized(t: Test, +inside: Bool, +p: S.Policy) ->
     case Given{b}:
       {==}
     case EqualTo{n,v}:
+      match inside:
+        case True{}:
+          {==}
+        case False{}:
+          {==}
+    case Differs{n,v}:
       match inside:
         case True{}:
           {==}
@@ -255,6 +275,8 @@ def distribute(+conj: Bool, +x: Maybe<&2,Bool>, +y: Maybe<&2,Bool>, +k: Rest) ->
       {==}
     case True{} None{} ContinueWith{_,_}:
       {==}
+    case True{} None{} Inverted{_,_}:
+      {==}
     case False{} Some{True{}} _:
       {==}
     case False{} Some{False{}} _:
@@ -262,6 +284,8 @@ def distribute(+conj: Bool, +x: Maybe<&2,Bool>, +y: Maybe<&2,Bool>, +k: Rest) ->
     case False{} None{} Finish{}:
       {==}
     case False{} None{} ContinueWith{_,_}:
+      {==}
+    case False{} None{} Inverted{_,_}:
       {==}
 
 def loaded(+checks: Nat, +order: Cmp, +k: Rest, +b: Bool) ->
@@ -274,9 +298,13 @@ def loaded(+checks: Nat, +order: Cmp, +k: Rest, +b: Bool) ->
       {==}
     case 0n EQ{} ContinueWith{_,_}:
       {==}
+    case 0n EQ{} Inverted{_,_}:
+      {==}
     case 0n GT{} Finish{}:
       {==}
     case 0n GT{} ContinueWith{_,_}:
+      {==}
+    case 0n GT{} Inverted{_,_}:
       {==}
     case 1n+i LT{} _:
       {==}
@@ -284,9 +312,13 @@ def loaded(+checks: Nat, +order: Cmp, +k: Rest, +b: Bool) ->
       {==}
     case 1n+i EQ{} ContinueWith{_,_}:
       {==}
+    case 1n+i EQ{} Inverted{_,_}:
+      {==}
     case 1n+i GT{} Finish{}:
       {==}
     case 1n+i GT{} ContinueWith{_,_}:
+      {==}
+    case 1n+i GT{} Inverted{_,_}:
       {==}
 
 def evaluated(t: Test, +order: Cmp, +checks: Nat, +k: Rest) ->
@@ -296,6 +328,8 @@ def evaluated(t: Test, +order: Cmp, +checks: Nat, +k: Rest) ->
       {==}
     case EqualTo{n,v}:
       loaded(checks,order,k,Nat.is_eq(n,v))
+    case Differs{n,v}:
+      loaded(checks,order,k,Nat.is_ne(n,v))
     case Negative{n}:
       loaded(checks,order,k,Cmp.is_lt(Z.compare(n,0n)))
     case Nonnegative{n}:
@@ -319,9 +353,31 @@ def evaluated(t: Test, +order: Cmp, +checks: Nat, +k: Rest) ->
         resume(wrapped(outcome(Either{a,b},inside)),k),evaluated(a,order,checks,next),
         distribute(False{},outcome(a,inside),outcome(b,inside),k))
 
+def resumed(+t: Test, +order: Cmp, +checks: Nat, +rest: Rest, +p: S.Policy) ->
+  {control(t,order,checks,rest) == resume(source(t,Cmp.is_lt(order),p),rest) : S.Value}:
+  +inside = Cmp.is_lt(order)
+  %Equal.sym(S.Value,source(t,inside,p),wrapped(outcome(t,inside)),normalized(t,inside,p)) :
+    {control(t,order,checks,rest) == resume(_,rest) : S.Value}
+  evaluated(t,order,checks,rest)
+
 def compiled(+t: Test, +order: Cmp, +checks: Nat, +p: S.Policy) ->
   {control(t,order,checks,Finish{}) == source(t,Cmp.is_lt(order),p) : S.Value}:
-  +inside = Cmp.is_lt(order)
-  Equal.trans(S.Value,control(t,order,checks,Finish{}),wrapped(outcome(t,inside)),source(t,inside,p),
-    evaluated(t,order,checks,Finish{}),
-    Equal.sym(S.Value,source(t,inside,p),wrapped(outcome(t,inside)),normalized(t,inside,p)))
+  resumed(t,order,checks,Finish{},p)
+
+def stopped(+rest: Rest) -> {S.Fault{} == resume(S.Fault{},rest) : S.Value}:
+  match rest:
+    case Finish{}:
+      {==}
+    case ContinueWith{_,_}:
+      {==}
+    case Inverted{_,_}:
+      {==}
+
+# Comparisons do not use the arithmetic policy. Reuse an exact
+# classification under the wrapping policy of compiled callers.
+def present_as(+t: Test, +p: S.Policy) ->
+  {source(t,True{},p) == S.bit(matches(t)) : S.Value}:
+  %Equal.sym(S.Value,source(t,True{},p),wrapped(outcome(t,True{})),normalized(t,True{},p)) :
+    {_ == S.bit(matches(t)) : S.Value}
+  %normalized(t,True{},S.Exact{}) : {_ == S.bit(matches(t)) : S.Value}
+  present(t)

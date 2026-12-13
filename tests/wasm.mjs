@@ -106,7 +106,8 @@ const classifiers = {
   parse_assignment: i => [18n, 36n, 45n, 46n].includes(i) || (26n <= i && i <= 33n),
 };
 const requiredRows = ["life_is_ref", "life_plain_ref", "validation_varint", "cc_packed_pool_ref"];
-const guardedRows = ["cg_relative_type", "cc_relative_cell", "cg_aggregate", "cc_aggregate", "cg_scalar_type"];
+const guardedRows = ["cg_relative_type", "cc_relative_cell", "cg_aggregate", "cc_aggregate",
+                     "cg_scalar_type", "cg_scalar_slot_type", "cc_value_form"];
 if (name === "select") {
   assert(exported);
   for (const c of [0, 1]) for (const a of [0, 1]) for (const b of [0, 1]) {
@@ -213,16 +214,18 @@ if (name === "select") {
 } else if (requiredRows.includes(name) || guardedRows.includes(name)) {
   const memory = instance.exports.memory.buffer;
   const bytes = Buffer.from(memory);
+  const result = name === "cc_value_form" ? BigInt : Number;
   const fields = [-1n, 0n, 1n, ids[0], ids.at(-1)];
+  const widths = [8n, 32n, 64n, (1n << 48n) + 32n, -1n];
   const rows = [];
   // Put an array at both sides of the Wasm generator's primitive cutoff.
   const kinds = [5n, 0n, 1n, 2n, 3n, 4n, 6n, 7n, 8n, 9n, 10n, 11n, 12n, 13n, -1n, (1n << 48n) + 7n];
   for (const kind of kinds) {
     for (const storage of fields) for (const length of fields) for (const pool of fields) {
-      rows.push({kind, storage, length, pool, index: ~length});
+      rows.push({kind, storage, length, pool, index: ~length, width: widths[fields.indexOf(pool)]});
     }
   }
-  const matches = ({kind, storage, length, pool, index}, id) => {
+  const matches = ({kind, storage, length, pool, index, width}, id) => {
     switch (name) {
       case "cg_relative_type":
       case "cc_relative_cell": return kind === 7n && length >= 0n;
@@ -230,6 +233,11 @@ if (name === "select") {
       case "cc_aggregate": return [5n, 8n, 9n, 13n].includes(kind);
       case "cg_scalar_type":
         return [1n, 2n, 4n].includes(kind) || (kind === 3n && storage === 0n && index < 0n);
+      case "cg_scalar_slot_type":
+        return kind === 2n || kind === 4n ||
+          (kind === 3n && storage === 0n && index < 0n && (width === 32n || width === 64n));
+      case "cc_value_form":
+        return (kind === 7n && length >= 0n) || (kind === 3n && storage !== 0n);
       case "life_is_ref": return kind === 6n || kind === 7n;
       case "life_plain_ref": return kind === 6n || (kind === 7n && length < 0n);
       case "validation_varint": return kind === 3n && storage === 1n;
@@ -248,16 +256,17 @@ if (name === "select") {
     for (let i = 0; i < n; i++) {
       const row = first + i * 180;
       bytes.writeBigInt64LE(rows[i].kind, row);
+      bytes.writeBigInt64LE(rows[i].width, row + 16);
       bytes.writeBigInt64LE(rows[i].storage, row + 80);
       bytes.writeBigInt64LE(rows[i].length, row + 88);
       bytes.writeBigInt64LE(rows[i].pool, row + 104);
       bytes.writeBigInt64LE(rows[i].index, row + 112);
     }
     const before = Buffer.from(bytes);
-    for (const id of [-1n, ids[0]]) assert.equal(call(record, id), 0);
-    for (let i = 0; i < n; i++) assert.equal(call(record, BigInt(i)), Number(matches(rows[i], i)));
+    for (const id of [-1n, ids[0]]) assert.equal(call(record, id), result(false));
+    for (let i = 0; i < n; i++) assert.equal(call(record, BigInt(i)), result(matches(rows[i], i)));
     if (guardedRows.includes(name)) {
-      for (const id of [BigInt(n), 1n << 32n, ids.at(-1)]) assert.equal(call(record, id), 0);
+      for (const id of [BigInt(n), 1n << 32n, ids.at(-1)]) assert.equal(call(record, id), result(false));
     }
     assert.equal(instance.exports.a.value, 0);
     assert.equal(instance.exports.memory.buffer, memory);
