@@ -139,6 +139,36 @@ universal case for the entire remaining range. A wrong result at even
 one point prevents a verdict. Incomplete proof search can also fail
 on correct functions.
 
+## Automatic proofs with preconditions
+
+Combine `--contracts` with `--auto` or `--returns`. For example, the
+[reference classifier](../examples/tables/refs/life_is_ref.json)
+accepts a negative sentinel or a valid type index. On a negative input
+the answer must be false. Otherwise it recognizes type kinds 7 and 6.
+
+```sh
+src=../goose-to-wasm/selfhost
+./gooxedo verify "$src/main.goose" life_is_ref --module "$src/checker_lifetimes.goose" \
+  --contracts examples/tables/refs/life_is_ref.json --wasm -O2 \
+  --returns '["if", ["negative", "ty"], false,
+              ["||", ["==", ["cell", ["field", "p", "types"], "ty", "kind"], 7],
+                     ["==", ["cell", ["field", "p", "types"], "ty", "kind"], 6]]]'
+```
+
+[Assume.bend](../src/Assume.bend) proves that a guard can be removed
+when the caller supplies the premise. Proof search can use this rule to
+discard impossible branches. The final theorem still requires every
+admitted input to return successfully. For a callee condition it also
+checks that the instrumented calls agree with the original calls.
+
+A separate existence proof rules out vacuous results. Bend evaluates the
+actual condition on at most 48 candidate inputs, starting with zeros,
+false flags and empty lists. The search also tries values near constants
+and short lists of zeros or empty rows. These candidates serve only to
+prove that at least one input is admitted. They never limit the universal
+proof. A satisfiable condition can need a witness outside the search.
+Use a proof directory to supply one.
+
 ## Writing a condition
 
 Use a nonempty JSON list. Each rule must identify one declaration
@@ -160,7 +190,7 @@ a parameter or a JSON array with the operation first.
 | `["signed<", x, y]` and `signed<=`, `signed>`, `signed>=` | Signed comparisons of two i32 or two i64 expressions. One operand may be a small literal. |
 | `["field", "p", "name"]` | Observed scalar or table member of a record parameter |
 | `["cell", table, index, "column"]` | Read an observed column of a table field at an i32 or i64 index. An i32 index is sign-extended. |
-| `["len", xs]` | Length of a byte slice or table |
+| `["len", xs]` | Length of a byte slice or table, usable as i64 in signed comparisons |
 | `["data", r]`, `["position", r]` | Slice and position of a cursor reference |
 
 Ordinary comparisons use the natural magnitudes of integer bit patterns.
@@ -176,7 +206,8 @@ does not establish that it includes all the inputs you intended.
 ## Proof obligations
 
 - An entry condition becomes an explicit premise of `Safety.total` and
-  `certified`. Supply `Safety.satisfiable` in `PROOF.bend` with witnesses for
+  `certified`. For a handwritten proof supply `Safety.satisfiable` in
+  `PROOF.bend` with witnesses for
   every input and a proof that the condition holds. The witness is in
   the modeled domain. The calling convention and memory assumptions
   remain separate.
@@ -221,7 +252,7 @@ input. Only the first respects a requirement that `identity` receive
 
 ```sh
 d=examples/guard
-./gooxedo verify "$d/guard.goose" guarded "$d" --contracts "$d/contracts.json" --wasm
+./gooxedo verify "$d/guard.goose" guarded --contracts "$d/contracts.json" --returns '"flag"' --wasm
 ```
 
 ## Receipt review

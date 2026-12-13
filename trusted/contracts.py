@@ -94,7 +94,7 @@ def condition(expr, args):
     if op == "!" and kinds == ["bit"]:
         return "bit", ("G.Not", *terms)
     if op == "len" and kinds in (["bytes"], ["table"]):
-        return "word", ("G.Length", *terms)
+        return "i64", ("G.Length", *terms)
     if op == "data" and kinds == ["cursor"]:
         return "bytes", ("G.First", *terms)
     if op == "position" and kinds == ["cursor"]:

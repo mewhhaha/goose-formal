@@ -45,5 +45,10 @@
   {"function": "gp_watch_output_matches", "module": "watch.goose", "auto": true},
   {"function": "gp_native_available", "module": "parallel.goose", "auto": true},
   {"function": "gp_default_jobs", "module": "parallel.goose", "auto": true},
-  {"function": "gp_watch_daemon_check", "module": "watch.goose", "auto": true}
+  {"function": "gp_watch_daemon_check", "module": "watch.goose", "auto": true},
+  {"function": "cg_nonlocal_target", "module": "codegen.goose", "contracts": "tables/refs/cg_nonlocal_target.json", "auto": true},
+  {"function": "life_is_ref", "module": "checker_lifetimes.goose", "contracts": "tables/refs/life_is_ref.json", "auto": true},
+  {"function": "life_plain_ref", "module": "checker_lifetimes.goose", "contracts": "tables/refs/life_plain_ref.json", "auto": true},
+  {"function": "validation_varint", "module": "checker_validation.goose", "contracts": "tables/refs/validation_varint.json", "auto": true},
+  {"function": "cc_packed_pool_ref", "module": "codegen_c_storage.goose", "contracts": "tables/refs/cc_packed_pool_ref.json", "auto": true}
 ]

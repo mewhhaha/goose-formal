@@ -854,6 +854,49 @@ fn other_index(t: const Table&, id: i64) -> bool {
     print("Guarded lookup proved. A one-past-end access and a guard on another row were rejected")
 
 
+def automatic_conditions(work):
+    # Both the empty table and a first index just past the end are
+    # excluded by the strict bound. A witness has to supply a row.
+    path = work / "access.goose"
+    path.write_text("""struct Item { code: i64 }
+struct Table { cells: const Item[:] }
+fn at(t: const Table&, id: i64) -> i64 { return t.cells[id].code; }
+fn query(t: const Table&, id: i64) -> i64 {
+    if id < 0 || id >= t.cells.len { return 0; }
+    return t.cells[id].code;
+}
+""")
+    conditions = work / "conditions.json"
+
+    def require(name, expression):
+        conditions.write_text(json.dumps([{"function": name, "requires": expression}]))
+
+    table = ["field", "t", "cells"]
+    cell = json.dumps(["cell", table, "id", "code"])
+    length = ["len", table]
+    require("at", ["<", "id", length])
+    folder = verify(path, "at", "--contracts", conditions, "--returns", cell, "--wasm")
+    run(CLI, "replay", folder / "receipt.json", "--kernel-only")
+    require("at", ["<=", "id", length])
+    verify(path, "at", "--contracts", conditions, "--auto", failure="Location: checked")
+    require("query", ["&&", ["signed>=", "id", 0], ["signed<", "id", length]])
+    verify(path, "query", "--contracts", conditions, "--returns", cell)
+    require("query", ["&&", ["signed>=", "id", 0], ["signed<=", "id", length]])
+    verify(path, "query", "--contracts", conditions, "--returns", cell, failure="check_return")
+
+    select = ROOT / "examples/select/select.goose"
+    require("select", "condition")
+    verify(select, "select", "--contracts", conditions, "--returns", '"yes"')
+    require("select", ["&&", "condition", ["!", "condition"]])
+    verify(select, "select", "--contracts", conditions, "--returns", '"yes"', failure="Safety.satisfiable")
+    guarded = ROOT / "examples/guard"
+    options = ("--contracts", guarded / "contracts.json", "--returns", '"flag"')
+    verify(guarded / "guard.goose", "guarded", *options, "--wasm")
+    path.write_text((guarded / "guard.goose").read_text().replace("flag && identity", "identity"))
+    verify(path, "guarded", *options, failure="check_calls")
+    print("Conditional return proved. Weaker bounds, an empty domain and an unguarded call failed")
+
+
 def replay_checks(work, verified, source):
     receipt = verified / "receipt.json"
     run(CLI, "replay", receipt)
@@ -1454,6 +1497,7 @@ with tempfile.TemporaryDirectory() as directory:
     replay_checks(work, selection, select / "select.goose")
     automatic_checks(work)
     automatic_table(work)
+    automatic_conditions(work)
     module_checks(work)
     tree_checks(work)
     readers = batch(LIBRARY, ROOT / "examples/read.json")

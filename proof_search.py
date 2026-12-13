@@ -52,13 +52,36 @@ def return_proof(capture, names, expected):
     return "  {==}"
 
 
-def row_search(predicate):
-    """Abstract the signed bounds tests and the unsigned access check.
+def row_cases(goal, lemma, claim, attempt):
+    """Split all possible signed comparisons and the actual row check.
 
     Application to the concrete inputs must convert to Model.run. A guess
     that conflates two different indices will fail at that last step.
     """
-    goal = "H.visit(C.tree(),C.inputs(rows,id),inside,lo,hi)"
+    cases = []
+    orders = ["LT{}", "EQ{}", "GT{}"]
+    for inside, lo, hi in product(["True{}", "False{}"], orders, orders):
+        args = f"{inside},{lo},{hi}"
+        if inside == "False{}" and lo != "LT{}" and hi == "LT{}":
+            proof = f"Empty.absurd({goal}({args},rows,id),valid)"
+        else:
+            proof = attempt.replace("BOUNDS", args)
+        cases.append(f"    case {inside} {lo} {hi}:\n      {proof}")
+
+    prefix = f"""
+def {goal}(+inside: Bool, +lo: Cmp, +hi: Cmp, +rows: List<&2,List<&2,Nat>>, +id: Nat) -> Type:
+  {claim}
+
+def {lemma}(+inside: Bool, +lo: Cmp, +hi: Cmp, +rows: List<&2,List<&2,Nat>>, +id: Nat,
+            valid: H.Covered(inside,lo,hi)) -> {goal}(inside,lo,hi,rows,id):
+  match inside lo hi:
+""" + "\n".join(cases) + "\n"
+    body = f"{lemma}(Nat.is_lt(p1,size),Z.compare(p1,0n),Z.compare(p1,size),p0,p1,H.covered(p1,size))"
+    return prefix, body
+
+
+def row_search(predicate, tree):
+    goal = f"H.visit({tree},C.inputs(rows,id),inside,lo,hi)"
     if predicate:
         goal = f"S.predicate({goal})"
         result, ty, answer = "Maybe<&2,Bool>", "Bool", "Some{answer}"
@@ -66,71 +89,184 @@ def row_search(predicate):
     else:
         result, ty, answer = "S.Value", "S.Atom", "S.Good{answer}"
         method, decision = "result", "tree_with"
+    claim = f"(&answer:{ty} -> {{{goal} == {answer} : {result}}})"
+    attempt = f"A.{method}(A.{decision}({tree},C.inputs(rows,id),H.Row{{BOUNDS}}))"
+    return row_cases("Goal", "checked", claim, attempt)
 
-    cases = []
-    orders = ["LT{}", "EQ{}", "GT{}"]
-    for inside, lo, hi in product(["True{}", "False{}"], orders, orders):
-        args = f"{inside},{lo},{hi}"
-        if inside == "False{}" and lo != "LT{}" and hi == "LT{}":
-            proof = f"Empty.absurd(Goal({args},rows,id),valid)"
+
+def samples(capture, requires):
+    # Look near constants from the precondition. Bound the effort on
+    # large signatures. An unsuccessful search cannot prove existence.
+    values = {0, 1}
+    for n in literals(requires):
+        values.update((max(0, n - 1), n, n + 1))
+    choices = []
+    for i, t in enumerate(capture.parameters):
+        ty = capture.param_type(t)
+        if ty == "Bool":
+            choices.append(["False{}", "True{}"])
+        elif ty == "Nat":
+            choices.append([f"{n}n" for n in sorted(values)])
         else:
-            proof = f"A.{method}(A.{decision}(C.tree(),C.inputs(rows,id),H.Row{{{args}}}))"
-        cases.append(f"    case {inside} {lo} {hi}:\n      {proof}")
+            item = "Nil{}" if i in capture.tables else "0n"
+            choices.append(["Nil{}"] + ["[" + ", ".join([item] * n) + "]"
+                                        for n in sorted(values) if 0 < n <= 8])
 
-    prefix = f"""import ./Signed.bend as Z
-import ./Guard.bend as H
-import ./Semantics.bend as S
+    # Give every coordinate a chance before trying combinations.
+    zero = [c[0] for c in choices]
+    yield tuple(zero)
+    for i, domain in enumerate(choices):
+        for x in domain[1:]:
+            yield tuple(zero[:i] + [x] + zero[i+1:])
+    yield from product(*choices)
 
-def Goal(inside: Bool, lo: Cmp, hi: Cmp, rows: List<&2,List<&2,Nat>>, id: Nat) -> Type:
-  (&answer:{ty} -> {{{goal} == {answer} : {result}}})
 
-def checked(+inside: Bool, +lo: Cmp, +hi: Cmp, +rows: List<&2,List<&2,Nat>>, +id: Nat,
-            valid: H.Covered(inside,lo,hi)) -> Goal(inside,lo,hi,rows,id):
-  match inside lo hi:
-""" + "\n".join(cases) + "\n"
-    body = """  +p0 = p0
-  +p1 = p1
-  +size = S.rows(p0)
-  checked(Nat.is_lt(p1,size),Z.compare(p1,0n),Z.compare(p1,size),p0,p1,H.covered(p1,size))"""
-    return prefix, body
+def witness(capture, names, requires):
+    """Let Bend evaluate the original precondition on closed inputs."""
+    choices = []
+    for sample in samples(capture, requires):
+        if sample not in choices:
+            choices.append(sample)
+        if len(choices) >= 48:
+            break
+
+    fields = [f"{n}: {capture.param_type(t)}" for n, t in zip(names, capture.parameters)]
+    args = ", ".join(names)
+    result = "{G.eval(Requires.entry(),C.inputs(" + args + "),S.Exact{}) == S.bit(True{}) : S.Value}"
+    answer = "ok"
+    for field, name in reversed(list(zip(fields, names))):
+        result = f"(&{field} -> {result})"
+        answer = f"({name},{answer})"
+    trials = ",\n    ".join("Trial{" + ",".join(args) + "}" for args in choices[1:])
+    initial = "Trial{" + ",".join(choices[0]) + "}"
+    return f"""
+type Sample is Data:
+  Trial{{{", ".join(fields)}}}
+
+def check(s: Sample) -> S.Value:
+  match s:
+    case Trial{{{args}}}:
+      G.eval(Requires.entry(),C.inputs({args}),S.Exact{{}})
+
+def search(options: List<&2,Sample>) -> Sample:
+  match options:
+    case Nil{{}}:
+      {initial}
+    case +x <> xs:
+      Bool.pick(Sample,Q.flag(check(x)),x,search(xs))
+
+def pack(+s: Sample, ok: {{check(s) == S.bit(True{{}}) : S.Value}}) ->
+  {result}:
+  match s:
+    case Trial{{{args}}}:
+      {answer}
+
+def Safety.satisfiable():
+  pack(search([{initial}{", " if trials else ""}{trials}]),{{==}})
+"""
+
+
+def agreement(capture, names, binders, repeat, row, entry, calls, spec):
+    # For Boolean arguments and small integer tests prove the equality
+    # after case splitting. For a table, reuse the proof of coverage at
+    # every access. The caller must supply the actual entry proof.
+    if calls:
+        law, name = "Safety.calls", "check_calls"
+        left, right = "K.enforce(C.tree(),Requires.rules())", "C.tree()"
+    else:
+        law, name = "L.returns", "check_return"
+        left, right = "C.tree()", "L.expected()"
+    guard = "Requires.entry()" if entry else "G.Boolean{True{}}"
+    evidence = "allowed" if entry else "{==}"
+    args = ", ".join(names)
+    expressions = (guard, left, right)
+    if row:
+        goal = "CallAgreement" if calls else "ReturnAgreement"
+        claim = "U.Agree(" + ",\n    ".join(
+            f"H.visit({expr},C.inputs(rows,id),inside,lo,hi)" for expr in expressions) + ")"
+        prefix, check = row_cases(goal, name, claim, "{==}")
+    else:
+        params = ", ".join(f"+{n}: {capture.param_type(t)}" for n, t in zip(names, capture.parameters))
+        values = ",\n    ".join(f"G.eval({expr},C.inputs({args}),S.Exact{{}})" for expr in expressions)
+        body = return_proof(capture, names, spec)
+        prefix = f"\ndef {name}({params}) ->\n  U.Agree({values}):\n{body}\n"
+        check = f"{name}({args})"
+    method = "same_bit" if capture.predicate and not calls else "equal"
+    terms = ",\n    ".join(f"G.eval({expr},env,S.Exact{{}})" for expr in expressions)
+    return prefix + f"""
+def {law}({binders}):
+{repeat}  +env = C.inputs({args})
+  U.{method}({terms},{evidence},
+    {check})
+"""
 
 
 def script(capture, contracts, expected):
     names = [f"p{i}" for i in range(len(capture.parameters))]
     entry = contracts and contracts.entry
+    calls = contracts and contracts.calls and not (capture.memory and capture.parameters == [12, 5])
     args = ", ".join(names)
     binders = ", ".join(names + (["allowed"] if entry else []))
     decision, proof = ("test", "predicate") if capture.predicate else ("tree", "result")
-    prefix = ""
-    body = f"  A.{proof}(A.{decision}(C.tree(),C.inputs({args})))"
-    if 0 in capture.tables and capture.parameters[1:] == [5]:
-        prefix, body = row_search(capture.predicate)
-    text = f"""import Base
+    row = 0 in capture.tables and capture.parameters[1:] == [5]
+    imports = """import Base
 import ./Auto.bend as A
 import ./Capture.bend as C
 import ./Safety.bend as Safety
 import ./LAWS.bend as L
-{prefix}
+"""
+    if entry or row or calls:
+        imports += "import ./Semantics.bend as S\n"
+    if row:
+        imports += "import ./Signed.bend as Z\nimport ./Guard.bend as H\n"
+
+    if entry or calls or (row and expected is not None):
+        imports += "import ./Goose.bend as G\nimport ./Assume.bend as U\n"
+    if entry or calls:
+        imports += "import ./Requires.bend as Requires\n"
+    if calls:
+        imports += "import ./Contracts.bend as K\n"
+
+    tree = "C.tree()"
+    if entry:
+        imports += "import ./Query.bend as Q\n"
+        other = "G.Boolean{False{}}" if capture.predicate else "G.Integer{0n}"
+        tree = f"G.If{{Requires.entry(),C.tree(),{other}}}"
+
+    prefix = ""
+    if row:
+        prefix, term = row_search(capture.predicate, tree)
+    else:
+        term = f"A.{proof}(A.{decision}({tree},C.inputs({args})))"
+
+    repeat = "".join(f"  +{n} = {n}\n" for n in names) if entry or row else ""
+    if row:
+        repeat += "  +size = S.rows(p0)\n"
+    cond = "G.eval(Requires.entry(),env,S.Exact{})"
+    actual = "G.eval(C.tree(),env,S.Exact{})"
+    if entry:
+        method = "predicate" if capture.predicate else "value"
+        term = f"+env = C.inputs({args})\n  U.{method}({cond},{actual},allowed,\n    {term})"
+
+    text = f"""{imports}{prefix}
 def L.defined({binders}):
-{body}
+{repeat}  {term}
 
 def Safety.total({binders}):
   L.defined({binders})
 """
     if entry:
-        # A concrete inhabitant is required even if the body is total
-        # on all inputs. Try empty lists, zero words and false flags.
-        witness = "{==}"
-        for t in reversed(capture.parameters):
-            ty = capture.param_type(t)
-            default = "False{}" if ty == "Bool" else "0n" if ty == "Nat" else "Nil{}"
-            witness = f"({default}, {witness})"
-        text += f"\ndef Safety.satisfiable():\n  {witness}\n"
+        text += witness(capture, names, contracts.scope["entry"]["requires"])
+    requirements = [contracts.scope["entry"]["requires"]] if entry else []
+    if calls:
+        rules = [item["requires"] for item in contracts.scope["calls"]]
+        duplicates = repeat or "".join(f"  +{n} = {n}\n" for n in names)
+        text += agreement(capture, names, binders, duplicates, row, entry, True, ["guards", *requirements, *rules])
     if expected is not None:
-        text += f"""
-def L.returns({binders}):
-{return_proof(capture, names, expected)}
-"""
+        if entry or row:
+            text += agreement(capture, names, binders, repeat, row, entry, False, ["spec", expected, *requirements])
+        else:
+            text += f"\ndef L.returns({binders}):\n{return_proof(capture, names, expected)}\n"
     return text
 
 
@@ -141,6 +277,8 @@ def table_paths(capture, root, direct):
   +row = S.row_at(p0,p1)
   +checks = T.checks(Target.code())
 """
+    if root.startswith("G.Return{G.Column{"):
+        return setup + "  Read.checked(checks,order,S.word(D.column(body,row)))"
     local = root.startswith("G.If{G.Binary{S.Or{}") and "G.Let{" in root
     if len(capture.definitions) == 1 and capture.predicate and not local:
         return setup + "  Q.compiled(D.tests(body,env,row),order,checks,S.Modulo{m})"
@@ -201,6 +339,7 @@ def backend(capture, target=None):
     if 0 in capture.tables and capture.parameters[1:] == [5]:
         imports = """import ./Signed.bend as Z
 import ./Tables.bend as T
+import ./Lookup.bend as Read
 import ./TypeQuery.bend as K
 import ./Auto.bend as A
 """

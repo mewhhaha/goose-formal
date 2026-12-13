@@ -32,7 +32,7 @@ the compiled Wasm body returns the same answer.
   --returns '["||", ["&&", "condition", "yes"], ["&&", ["!", "condition"], "no"]]'
 ```
 
-[Six compiler examples](examples/contracts.json) use the same
+[Twelve compiler examples](examples/contracts.json) use the same
 [expression language](docs/contracts.md#specify-the-return-value).
 Run `make contracts` to check them together. For more general laws and
 inductive proofs, supply a [proof directory](#verify-a-function).
@@ -62,8 +62,9 @@ a read at another by substituting the same abstract test.
 
 Run `make automatic` to check [the automatic cases](examples/automatic.json)
 through optimized Wasm. They are a subset of [the compiler checks](examples/compiler.json).
-The automatic run proves totality and compilation agreement. The handwritten
-proofs in `make compiler` also specify what each function should compute.
+The automatic run proves totality and compilation agreement. Five cases
+require [entry conditions](docs/contracts.md#automatic-proofs-with-preconditions).
+The handwritten proofs in `make compiler` also specify what each function should compute.
 
 [PathSearch.bend](src/PathSearch.bend) builds a candidate decision tree
 for the machine code. A conditional jump can reverse a comparison, and

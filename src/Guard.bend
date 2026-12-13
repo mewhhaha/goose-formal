@@ -74,8 +74,8 @@ def covered(+id: Nat, +size: Nat) ->
   Covered(Nat.is_lt(id,size),Z.compare(id,0n),Z.compare(id,size)):
   signed(Z.high(63n,id),Z.high(63n,size),id,size)
 
-# These are guesses about recurring subexpressions, not extra rules of
-# Goose execution. The caller has to prove the resulting term converts
+# Guess which subexpressions refer to the index. The caller must
+# prove the resulting term converts
 # to the exact model for the given table, index and body.
 type Mode is Data:
   Plain{}
@@ -88,8 +88,11 @@ def access(inside: Bool, table: S.Value, address: S.Value) -> S.Value:
     case _ _:
       S.Fault{}
 
-def compare(+op: S.Op, +x: G.Expr, +y: G.Expr, lo: Cmp, hi: Cmp, a: S.Value, b: S.Value) -> S.Value:
+def compare(+op: S.Op, +x: G.Expr, +y: G.Expr, inside: Bool, lo: Cmp, hi: Cmp,
+            a: S.Value, b: S.Value) -> S.Value:
   match op x y:
+    case S.Lt{} G.Name{i} G.Length{xs}:
+      S.bit(inside)
     case S.SignedLt{} G.Name{i} G.Integer{0n}:
       S.bit(Cmp.is_lt(lo))
     case S.SignedGe{} G.Name{i} G.Integer{0n}:
@@ -117,7 +120,7 @@ def visit(+e: G.Expr, +env: G.Env, +inside: Bool, +lo: Cmp, +hi: Cmp) -> S.Value
     case G.If{c,y,n}:
       S.choose(visit(c,env,inside,lo,hi),visit(y,env,inside,lo,hi),visit(n,env,inside,lo,hi))
     case G.Binary{op,+x,+y}:
-      compare(op,x,y,lo,hi,visit(x,env,inside,lo,hi),visit(y,env,inside,lo,hi))
+      compare(op,x,y,inside,lo,hi,visit(x,env,inside,lo,hi),visit(y,env,inside,lo,hi))
     case G.Column{t,a}:
       access(inside,G.eval(t,env,S.Exact{}),G.eval(a,env,S.Exact{}))
     case _:
