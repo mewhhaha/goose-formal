@@ -111,6 +111,12 @@ def inventory(folder, wasm):
             same(optimization, result.setdefault("optimization", optimization), "optimization level")
             flags = ["--library", f"-O{optimization}"]
             projected_target = decode(ir, projected, source, stats, binary).metadata
+            # Older receipts bound each call to a single natural
+            # below 256. The kernel audit still checks that original
+            # statement. The physical indices and bytes must agree.
+            if ("index_encoding" not in target and projected_target.get("index_encoding") == "uleb2"
+                    and all(index < 256 for index, _ in projected_target["calls"])):
+                projected_target.pop("index_encoding")
             same(target, {**projected_target, "optimization": optimization, "flags": flags}, "Wasm body")
             entry["function_index"] = target["function_index"]
         result["functions"].append(entry)
