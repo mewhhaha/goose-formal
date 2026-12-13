@@ -154,6 +154,12 @@ from its bits, that the two fields are disjoint, and that joining two
 `n`-bit values fits in `2n` bits. See the [Wasm checks](docs/wasm.md#integer-reads)
 for how this applies to the emitted instructions.
 
+The [unsigned LEB128 proofs](src/Leb.bend) cover arbitrary bit widths.
+Given enough output space, a strict decoder recovers the original number.
+The length is positive, fits the byte budget and cannot be shortened by
+one byte. Ten bytes suffice for all 64-bit patterns. Run
+`bend src/Leb.bend --verdict` to check the arithmetic independently.
+
 `make cursors` checks the same integer formats through `Reader&` and
 also checks the signed byte overload. Each [contract](examples/binary/cursor/laws)
 specifies the byte order, width and any narrow signed extension.
