@@ -254,7 +254,11 @@ as unproved. This count depends on the checkout.
   They make no claim about filesystem normalization or resolution.
 - [Lifetime coverage](examples/lifetimes/covers) tests whether an
   existing alternative admits the incoming one for the same root.
-  [Future hash matching](examples/lifetimes/future) accepts the same
+  It is [reflexive and transitive](examples/lifetimes/covers/LAWS.bend).
+  If A covers B and B covers C, the checker can retain A when C arrives.
+  This result includes negative wildcard IDs and signed depth bounds.
+  The root is chosen by the caller. The helper does not compare root IDs.
+- [Future hash matching](examples/lifetimes/future) accepts the same
   hash or a compatible active sequence whose saved step is at least
   the new step. This property does not rule out hash collisions.
 - [Specialization lookup](examples/checker/head) reads the head of
