@@ -145,6 +145,46 @@ if (name === "select") {
     assert.deepEqual(bytes, before);
   }
   assert.throws(() => call(record, 0n, BigInt(rows.length)), /unreachable|unexpected import call/);
+} else if (["cg_owner", "cc_owner"].includes(name)) {
+  const memory = instance.exports.memory.buffer;
+  const bytes = Buffer.from(memory);
+  const record = 131, header = 1235;
+  const rows = [];
+  for (const kind of [5n, 6n, 7n, 0n, (1n << 48n) + 5n]) {
+    for (const array of [3n, 0n, 1n, 2n, 4n, 5n, -1n, (1n << 48n) + 3n]) {
+      for (const count of [ids[0], -1n, 0n, 1n, 255n, 256n, 65535n, 65536n,
+                           0xffffffffn, 0x100000000n, ids.at(-1), -17n, 32n, 64n]) {
+        rows.push({kind, array, count});
+      }
+    }
+  }
+  assert.equal(instance.exports.a.value, 0);
+  for (const n of [0, 13, 14, rows.length]) {
+    const first = memory.byteLength - n * 180;
+    bytes.writeUInt32LE(header, record + 20);
+    bytes.writeUInt32LE(first, header);
+    bytes.writeUInt32LE(n, header + 4);
+    bytes.writeUInt32LE(0, header + 20);
+    bytes.fill(0x5b, first);
+    for (let i = 0; i < n; i++) {
+      const row = first + i * 180;
+      bytes.writeBigInt64LE(rows[i].kind, row);
+      bytes.writeBigInt64LE(rows[i].count, row + 16);
+      bytes.writeBigInt64LE(rows[i].array, row + 72);
+    }
+    const before = Buffer.from(bytes);
+    for (let i = 0; i < n; i++) {
+      const {kind, array, count} = rows[i];
+      const growing = array === 3n || array === 4n;
+      const variable = array === 1n || (array === 2n && count < 0n);
+      const owner = name === "cc_owner" ? growing : i >= 13 && (growing || variable);
+      assert.equal(call(record, BigInt(i)), Number(kind === 5n && owner));
+    }
+    for (const id of [-1n, ids[0], BigInt(n), 1n << 32n, ids.at(-1)]) assert.equal(call(record,id), 0);
+    assert.equal(instance.exports.a.value, 0);
+    assert.equal(instance.exports.memory.buffer, memory);
+    assert.deepEqual(bytes, before);
+  }
 } else if (name === "cc_array_kind") {
   const memory = instance.exports.memory.buffer;
   const bytes = Buffer.from(memory);

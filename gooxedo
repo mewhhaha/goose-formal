@@ -28,7 +28,9 @@ EXTRACT = BUILD / "extract"
 LOCAL_COMPILER = ROOT.parent / "goose-to-wasm/build/bin/goosew"
 SEMANTICS = ("Semantics.bend", "Goose.bend", "Refine.bend")
 PROOF_LIBRARY = ("Finite.bend", "Signed.bend", "Comparison.bend", "Bits.bend")
-EXAMPLE_LIBRARIES = ("Agreement.bend", "Intervals.bend", "Compiler.bend", "Endian.bend", "Field.bend", "Write.bend", "Paths.bend", "Query.bend", "TypeQuery.bend")
+EXAMPLE_LIBRARIES = ("Agreement.bend", "Intervals.bend", "Compiler.bend", "Endian.bend",
+                     "Field.bend", "Write.bend", "Paths.bend", "Query.bend", "TypeQuery.bend",
+                     "Owner.bend")
 USER_PROOFS = ("LAWS.bend", "PROOF.bend")
 ARTIFACTS = (*SEMANTICS, *USER_PROOFS, "Model.bend", "Capture.bend",
              "Verify.bend", "capture.json", "Proof.bendtt")
@@ -223,6 +225,20 @@ def proof_file(directory, name, function):
     return path
 
 
+def copy_helpers(folder):
+    """Include transitive proof dependencies from the library allowlist."""
+    pending = [folder / name for name in (*USER_PROOFS, "BACKEND.bend", "CALLS.bend")
+               if (folder / name).is_file()]
+    available = {*EXAMPLE_LIBRARIES, "Slices.bend", "Packing.bend"}
+    while pending:
+        source = pending.pop().read_text()
+        for name in re.findall(r"^import\s+\./(\w+\.bend)\b", source, re.M):
+            if name in available:
+                available.remove(name)
+                shutil.copyfile(ROOT / "src" / name, folder / name)
+                pending.append(folder / name)
+
+
 def check(folder, model, captured, target, receipt, proofs, conditions=None):
     bend, tool = identify("bend", "version", "bend 2.0.41")
     (folder / "Model.bend").write_bytes(model)
@@ -285,11 +301,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None):
         shutil.copyfile(ROOT / "src" / name, folder / name)
     for name in USER_PROOFS:
         shutil.copyfile(proof_file(proofs, name, receipt["function"]), folder / name)
-    examples = [folder / name for name in (*USER_PROOFS, "BACKEND.bend", "CALLS.bend")]
-    imports = b"\n".join(p.read_bytes() for p in examples if p.is_file())
-    for name in (*EXAMPLE_LIBRARIES, "Slices.bend", "Packing.bend"):
-        if name.encode() in imports:
-            shutil.copyfile(ROOT / "src" / name, folder / name)
+    copy_helpers(folder)
     try:
         kernel = kernel_path()
     except ValueError:
