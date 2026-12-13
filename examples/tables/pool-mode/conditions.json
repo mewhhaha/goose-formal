@@ -1,0 +1,8 @@
+[
+  {"function": "cc_pool_mode", "requires":
+    ["||", ["negative", "symbol"],
+      ["&&", ["<", "symbol", ["len", ["field", "p", "symbols"]]],
+        ["||", ["negative", ["cell", ["field", "p", "symbols"], "symbol", "node"]],
+          ["<", ["cell", ["field", "p", "symbols"], "symbol", "node"],
+            ["len", ["field", "p", "nodes"]]]]]]}
+]

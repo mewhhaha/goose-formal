@@ -1,0 +1,11 @@
+[
+  {"function": "cg_result_type", "requires":
+    ["||", ["negative", "function"],
+      ["&&", ["<", "function", ["len", ["field", "p", "nodes"]]],
+        ["||", ["negative", ["cell", ["field", "p", "nodes"], "function", "symbol"]],
+          ["&&", ["<", ["widen", ["cell", ["field", "p", "nodes"], "function", "symbol"]],
+                    ["len", ["field", "p", "symbols"]]],
+            ["<", ["cell", ["field", "p", "symbols"],
+                     ["cell", ["field", "p", "nodes"], "function", "symbol"], "type_id"],
+              ["len", ["field", "p", "types"]]]]]]]}
+]

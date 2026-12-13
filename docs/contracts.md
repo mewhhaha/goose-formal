@@ -76,6 +76,34 @@ valid Wasm32 table length.
 ]
 ```
 
+## Following table links
+
+A table cell can supply the index of a later lookup. For instance, the
+[C code generator](../examples/tables/pool-mode) reads a symbol to get
+a node number. Either negative sentinel means no pool. Otherwise a
+second lookup reads the node flags. The [condition](../examples/tables/pool-mode/conditions.json)
+guards the first read before it refers to the node number.
+
+```json
+[
+  {"function": "cc_pool_mode", "requires":
+    ["||", ["negative", "symbol"],
+      ["&&", ["<", "symbol", ["len", ["field", "p", "symbols"]]],
+        ["||", ["negative", ["cell", ["field", "p", "symbols"], "symbol", "node"]],
+          ["<", ["cell", ["field", "p", "symbols"], "symbol", "node"],
+            ["len", ["field", "p", "nodes"]]]]]]}
+]
+```
+
+A cell expression names a column by its Goose field name. Only columns
+already observed by the program are available. An out-of-range lookup
+in an evaluated condition faults, so the input fails the precondition.
+Short-circuit operators let the condition avoid that lookup altogether.
+The [function result example](../examples/tables/result/conditions.json)
+also shows how to follow a signed 32-bit link through three tables.
+The kernel audit reconstructs the table and column ordinals and checks
+the entire condition against the term in the proof.
+
 ## Writing a condition
 
 Use a nonempty JSON list. Each rule must identify one declaration
@@ -96,6 +124,7 @@ a parameter or a JSON array with the operation first.
 | `["negative", x]` | Sign test on an i32 or i64 parameter or field |
 | `["signed<", x, y]` and `signed<=`, `signed>`, `signed>=` | Signed comparisons of two i32 or two i64 expressions |
 | `["field", "p", "name"]` | Observed scalar or table member of a record parameter |
+| `["cell", table, index, "column"]` | Read an observed column of a table field at an i32 or i64 index. An i32 index is sign-extended. |
 | `["len", xs]` | Length of a byte slice or table |
 | `["data", r]`, `["position", r]` | Slice and position of a cursor reference |
 

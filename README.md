@@ -235,13 +235,13 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [66 functions](examples/compiler.json)
-in that build. They include 59 compiler routines and seven
+as one optimized Wasm library and proves [68 functions](examples/compiler.json)
+in that build. They include 61 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,737 implemented top-level functions in the checked selfhost sources
+2,735 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
 - [The lexer](examples/lexer) recognizes exactly the decimal digits.
@@ -308,6 +308,12 @@ as unproved. This count depends on the checkout.
   [register representation](examples/tables/form) for relative references
   and integers with nonzero storage. Both proofs follow nested lookups
   through separate calls and through inlining.
+- [Function result types](examples/tables/result) follow the node's
+  symbol number to a type ID, then return that type's element. A negative
+  function or symbol returns `TYPE_VOID`. The [C pool mode](examples/tables/pool-mode)
+  follows a symbol to its node. Bits 17 and 18 determine whether the
+  pool is absent, reusable, or reusable for slices. The [contracts](docs/contracts.md#following-table-links)
+  check each link only when the function follows it.
 - [Encoded scalars](examples/tables/encoded) have storage code 1 or are
   references with zero length storage. The [unforwarded type predicate](examples/tables/unforwarded)
   accepts scalars and fixed arrays whose element ID names a scalar.

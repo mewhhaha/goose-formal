@@ -137,6 +137,65 @@ if (name === "select") {
       assert.equal(instance.exports.memory.buffer, memory);
     }
   }
+} else if (name === "cg_result_type" || name === "cc_pool_mode") {
+  const memory = instance.exports.memory.buffer;
+  const bytes = Buffer.from(memory);
+  const p = 131;
+  const table = (offset, header, first, n) => {
+    bytes.writeUInt32LE(header, p + offset);
+    bytes.writeUInt32LE(first, header);
+    bytes.writeUInt32LE(n, header + 4);
+    bytes.writeUInt32LE(0, header + 20);
+  };
+  const lookup = i => call(p, BigInt(i));
+  const missing = i => assert.throws(() => lookup(i), /unreachable|unexpected import call/);
+  table(16, 1053, bytes.length, 0);
+  table(20, 1093, bytes.length, 0);
+  table(48, 1133, bytes.length, 0);
+  for (const i of [ids[0], -1n]) assert.equal(lookup(i), 0n);
+  if (name === "cg_result_type") {
+    const returns = [-1n, ids[0], 77n, 0n, ids.at(-1)];
+    const typeIDs = [4n, 3n, 1n, 0n, 2n, -1n, 5n, 1n << 32n];
+    const symbols = [-1, -2147483648, 2, 4, 0, 3, 1, 8, 2147483647, 5, 6, 7];
+    const types = bytes.length - 180 * returns.length;
+    const syms = types - 112 * typeIDs.length;
+    const nodes = syms - 64 * symbols.length;
+    bytes.fill(0x5b, nodes);
+    table(16, 1053, nodes, symbols.length);
+    symbols.forEach((v, i) => bytes.writeInt32LE(v, nodes + 64 * i + 52));
+    for (const i of [0, 1]) assert.equal(lookup(i), 0n);
+    table(20, 1093, types, returns.length);
+    table(48, 1133, syms, typeIDs.length);
+    typeIDs.forEach((v, i) => bytes.writeBigInt64LE(v, syms + 112 * i + 8));
+    returns.forEach((v, i) => bytes.writeBigInt64LE(v, types + 180 * i + 8));
+    const before = Buffer.from(bytes);
+    for (let i = 2; i < 7; i++) assert.equal(lookup(i), returns[Number(typeIDs[symbols[i]])]);
+    assert.deepEqual(bytes, before);
+    // Bad symbol, bad type and bad original node, respectively.
+    for (const i of [7, 8, 9, 10, 11, symbols.length, 1n << 32n]) missing(i);
+  } else {
+    const flags = [0n, -1n, 1n << 17n, 1n << 18n, 3n << 17n];
+    for (let i = 0n; i < 64n; i++) flags.push(1n << i, ~(1n << i));
+    const refs = [ids[0], -1n, ...flags.map((_, i) => BigInt(flags.length - i - 1)),
+                  BigInt(flags.length), 1n << 32n];
+    const nodes = bytes.length - 64 * flags.length;
+    const syms = nodes - 112 * refs.length;
+    bytes.fill(0x5b, syms);
+    table(48, 1133, syms, refs.length);
+    refs.forEach((v, i) => bytes.writeBigInt64LE(v, syms + 112 * i + 16));
+    for (const i of [0, 1]) assert.equal(lookup(i), 0n);
+    table(16, 1053, nodes, flags.length);
+    flags.forEach((v, i) => bytes.writeBigInt64LE(BigInt.asIntN(64, v), nodes + 64 * i + 8));
+    const before = Buffer.from(bytes);
+    for (let i = 2; i < refs.length - 2; i++) {
+      const mode = (flags[Number(refs[i])] >> 17n) & 3n;
+      assert.equal(lookup(i), [0n, 1n, 0n, 2n][Number(mode)]);
+    }
+    assert.deepEqual(bytes, before);
+    for (const i of [refs.length - 2, refs.length - 1, refs.length, ids.at(-1)]) missing(i);
+  }
+  assert.equal(instance.exports.memory.buffer, memory);
+  assert.equal(instance.exports.a.value, 0);
 } else if (name === "life_covers") {
   const bytes = Buffer.from(instance.exports.memory.buffer);
   const a = 261, b = bytes.length - 27;

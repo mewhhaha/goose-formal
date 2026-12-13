@@ -12,6 +12,7 @@ from .capture import projected_records
 
 BINARY = {"&&": "And", "||": "Or", "==": "Eq", "!=": "Ne",
           "<": "Lt", "<=": "Le", ">": "Gt", ">=": "Ge"}
+SCALAR_DOMAINS = {1: "bit", 4: "i32", 5: "i64", 6: "word", 8: "word", 9: "word"}
 MODULES = {"G": "Goose", "S": "Semantics", "K": "Contracts"}
 
 
@@ -39,6 +40,19 @@ def condition(expr, args):
         require(key in args, f"unknown or unobserved field {expr[1]}.{expr[2]}")
         kind, slot, ordinal = args[key]
         return kind, ("G.Member", slot, ordinal)
+    if op == "cell":
+        require(len(expr) == 4 and type(expr[3]) is str, "cell expects a table, index and column")
+        tab, field = condition(expr[1], args)
+        require(tab == "table" and isinstance(expr[1], list) and expr[1][0] == "field",
+                "cell expects an observed table field")
+        column = (*expr[1][1:], expr[3])
+        require(column in args, f"unknown or unobserved column {expr[3]!r}")
+        domain, ordinal = args[column]
+        kind, key = condition(expr[2], args)
+        require(kind in ("i32", "i64"), "cell expects a signed row index")
+        if kind == "i32":
+            key = ("G.Widen32", key)
+        return domain, ("G.Column", field, ("G.Pair", key, ("G.Integer", ordinal)))
     operands = [condition(e, args) for e in expr[1:]]
     kinds = [t for t, _ in operands]
     terms = [v for _, v in operands]
@@ -94,6 +108,8 @@ def describe(expr):
     operands = [describe(e) for e in expr[1:]]
     if op == "field":
         return ".".join(operands)
+    if op == "cell":
+        return f"{operands[0]}[{operands[1]}].{operands[2]}"
     if op == "if":
         return f"(if {operands[0]} then {operands[1]} else {operands[2]})"
     if len(operands) == 2:
@@ -174,9 +190,12 @@ def read_contracts(path, capture):
                 for field in records[position]["observed"]:
                     member = (param["name"], field["name"])
                     require(member not in args, "ambiguous projected field")
-                    domains = {1: "bit", 4: "i32", 5: "i64", 6: "word", 8: "word", 9: "word"}
-                    domain = "table" if "table" in field else domains[field["type"]]
+                    domain = "table" if "table" in field else SCALAR_DOMAINS[field["type"]]
                     args[member] = (domain, param["slot"], field["ordinal"])
+                    for col in field.get("table", {}).get("columns", []):
+                        key = (*member, col["name"])
+                        require(key not in args, "ambiguous projected column")
+                        args[key] = (SCALAR_DOMAINS[col["type"]], col["ordinal"])
         kind, term = condition(rule["requires"], args)
         require(kind == "bit", "precondition must return bool")
         selected[index] = rule

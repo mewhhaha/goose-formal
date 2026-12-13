@@ -313,6 +313,37 @@ def table_contract(work, folder):
     print("Off-by-one bounds and switching the precondition to an unobserved table were rejected")
 
 
+def dependent_contract(work, folder):
+    case = work / "dependent_contract"
+    shutil.copytree(folder, case)
+    req = case / "Requires.bend"
+    original = req.read_text()
+    # Admit type_id == len(types), retaining both earlier guards.
+    prefix, comparison, suffix = original.rpartition("S.Lt{}")
+    if not comparison or "G.Column{" not in suffix or "G.Widen32{" not in suffix:
+        raise AssertionError("missing dependent type bound")
+    req.write_text(prefix + "S.Le{}" + suffix)
+    check = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case,
+                           capture_output=True, text=True)
+    if not check.returncode or "Safety.total" not in check.stdout + check.stderr:
+        raise AssertionError(f"weakened type bound was accepted: {check}")
+    req.write_text(original)
+    # Rehash the condition after changing the column read. The new
+    # column exists in the source but has no corresponding input here.
+    record = case / "receipt.json"
+    rules = case / "contracts.json"
+    receipt = json.loads(record.read_text())
+    entry = receipt["contracts"]["entry"]
+    entry["requires"] = json.loads(json.dumps(entry["requires"]).replace('"type_id"', '"node"'))
+    rules.write_text(json.dumps([entry]))
+    receipt["artifacts_sha256"]["contracts.json"] = hashlib.sha256(rules.read_bytes()).hexdigest()
+    record.write_text(json.dumps(receipt))
+    check = subprocess.run([CLI, "replay", record, "--kernel-only"], capture_output=True, text=True)
+    if not check.returncode or "unknown or unobserved column" not in check.stderr:
+        raise AssertionError(f"unobserved column was accepted: {check}")
+    print("A weakened dependent bound and an unobserved column were rejected")
+
+
 def changed_restore(work, folder):
     case = work / "bad_restore"
     shutil.copytree(folder, case)
@@ -413,6 +444,7 @@ def compiler_examples(work):
     changed_field(work, folders["parse_kind"])
     changed_table(work, folders["cg_type_kind"])
     table_contract(work, folders["life_is_ref"])
+    dependent_contract(work, folders["cg_result_type"])
     changed_restore(work, folders["cg_relative_type"])
     changed_threshold(work, folders["cg_static_prefix"])
     changed_cursor_guard(work, folders["parse_at_fatal_eof"])
