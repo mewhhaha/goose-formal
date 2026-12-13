@@ -82,6 +82,8 @@ type Instr is Data:
   And64{}
   Eqz32{}
   Shr64{}
+  ShrS64{}
+  Unreachable{}
   Sub64{}
   Eq32{}
   Ne32{}
@@ -893,6 +895,16 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{LowMask{}, s}, state}
     case Count64{} s:
       Run{ls, Push{Long{32n}, s}, state}
+    case Eq64{} Push{Long{b}, Push{Wide{a}, s}}:
+      Run{ls, Push{Flag{Nat.is_eq(a,b)}, s}, state}
+    case Ne64{} Push{Long{b}, Push{Wide{a}, s}}:
+      Run{ls, Push{Flag{Nat.is_ne(a,b)}, s}, state}
+    case Ge64{} Push{Long{b}, Push{Wide{a}, s}}:
+      Run{ls, Push{Flag{Nat.is_ge(a,b)}, s}, state}
+    case Ge64{} Push{Power{bits}, Push{Wide{a}, s}}:
+      Run{ls, Push{Flag{Z.high(bits,a)}, s}, state}
+    case Or64{} Push{Long{b}, Push{Wide{a}, s}}:
+      Run{ls, Push{Wide{B.value(B.union(B.digits(64n,a),B.digits(64n,b)))}, s}, state}
     case And64{} Push{Long{mask}, Push{Wide{x}, s}}:
       Run{ls, Push{Wide{B.masked(64n,x,mask)}, s}, state}
     case And64{} Push{Limit{False{},32n}, Push{Wide{x}, s}}:
@@ -923,6 +935,10 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{Full32{B.high(16n, x)}, s}, state}
     case Shr32{} Push{Offset{24n}, Push{Full32{x}, s}}:
       Run{ls, Push{Full32{B.high(24n, x)}, s}, state}
+    case ShrS64{} Push{Long{7n}, Push{Wide{x}, s}}:
+      Run{ls, Push{Wide{S.signed_shift(x,7n)}, s}, state}
+    case Shr64{} Push{Long{7n}, Push{Wide{x}, s}}:
+      Run{ls, Push{Wide{B.high(7n,x)}, s}, state}
     case Shr64{} Push{Long{32n}, Push{Wide{x}, s}}:
       Run{ls, Push{Wide{B.high(32n, x)}, s}, state}
     case Wrap64{} Push{Wide{x}, s}:
@@ -1136,6 +1152,8 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{Signed8{0n}, s}, state}
     case Extend8{} Push{Flag{True{}}, s}:
       Run{ls, Push{Signed8{1n}, s}, state}
+    case Unreachable{} _:
+      Trap{}
     case Abort{target} _:
       Trap{}
     case op Push{Small{b}, Push{Small{a}, s}}:
@@ -1393,37 +1411,100 @@ def loop_result(body: Code, ls: Locals, state: State, first: Flow) -> Flow:
     case _:
       Trap{}
 
-def exec(+code: Code, f: Flow, +m: Nat) -> Flow:
+def machine(~handle: Code -> Locals -> State -> Flow -> Nat -> Nat -> Flow,
+            +code: Code, f: Flow, +m: Nat, +limit: Nat) -> Flow:
   match code f:
     case End{} x:
       x
     case c Fork{b, l, r}:
-      Fork{b, exec(c, l, m), exec(c, r, m)}
+      Fork{b, machine(~handle, c, l, m, limit), machine(~handle, c, r, m, limit)}
     case _ Jump{d, ls, state}:
       Jump{d, ls, state}
     case Step{i, tail} Run{ls, s, state}:
-      exec(tail, step(i, s, ls, state, m), m)
+      machine(~handle, tail, step(i, s, ls, state, m), m, limit)
     case Block{body, tail} Run{ls, saved, state}:
-      exec(tail, restore(saved, leave(exec(body, Run{ls, EmptyStack{}, state}, m))), m)
+      machine(~handle, tail, restore(saved, leave(machine(~handle, body, Run{ls, EmptyStack{}, state}, m, limit))), m, limit)
     case Loop{+body, tail} Run{+ls, EmptyStack{}, +state}:
-      first = exec(body, Run{ls, EmptyStack{}, state}, m)
-      exec(tail, loop_result(body, ls, state, first), m)
+      first = machine(~handle, body, Run{ls, EmptyStack{}, state}, m, limit)
+      machine(~handle, tail, handle(body, ls, state, first, m, limit), m, limit)
     case Call{index, +arity, body, tail} Run{+ls, +stack, state}:
-      called = exec(body, enter(arity, stack, BaseLocals{}, state), m)
-      exec(tail, restore(pending(arity, stack), resume(called, ls)), m)
+      called = machine(~handle, body, enter(arity, stack, BaseLocals{}, state), m, limit)
+      machine(~handle, tail, restore(pending(arity, stack), resume(called, ls)), m, limit)
     case IfVoid{yes, tail} Run{ls, Push{Flag{b}, saved}, state}:
       +state : Flow = Run{ls, EmptyStack{}, state}
-      exec(tail, restore(saved, leave(Fork{b, exec(yes, state, m), state})), m)
+      machine(~handle, tail, restore(saved, leave(Fork{b, machine(~handle, yes, state, m, limit), state})), m, limit)
     case If64{yes, no, tail} Run{ls, Push{Flag{b}, s}, state}:
       +state : Flow = Run{ls, s, state}
-      paths : Flow = Fork{b, exec(yes, state, m), exec(no, state, m)}
-      exec(tail, leave(paths), m)
+      paths : Flow = Fork{b, machine(~handle, yes, state, m, limit), machine(~handle, no, state, m, limit)}
+      machine(~handle, tail, leave(paths), m, limit)
     case If32{yes, no, tail} Run{ls, Push{Flag{b}, s}, state}:
       +state : Flow = Run{ls, s, state}
-      paths : Flow = Fork{b, exec(yes, state, m), exec(no, state, m)}
-      exec(tail, leave(paths), m)
+      paths : Flow = Fork{b, machine(~handle, yes, state, m, limit), machine(~handle, no, state, m, limit)}
+      machine(~handle, tail, leave(paths), m, limit)
     case _ _:
       Trap{}
+
+def nested(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
+  loop_result(body,ls,state,first)
+
+# Bring the leading argument, the frame temporary and the first local
+# read by the body to the front of the lookup chain. LebMachine.visible
+# proves that these writes of the current values preserve every lookup.
+def refresh(+key: Nat, +ls: Locals) -> Locals:
+  SetAt{key,get(ls,key),ls}
+
+def first_local(body: Code) -> Nat:
+  match body:
+    case Step{Get{i}, tail}:
+      i
+    case _:
+      0n
+
+def window(body: Code, ls: Locals) -> Locals:
+  refresh(first_local(body),refresh(2n,refresh(0n,ls)))
+
+def iteration(body: Code, ls: Locals, state: State, m: Nat) -> Flow:
+  machine(~nested,body,Run{ls,EmptyStack{},state},m,0n)
+
+# Keep the next iteration suspended while proving one step at a
+# symbolic remaining budget. Both cases execute the identical body.
+def scheduled(remaining: Nat, body: Code, ls: Locals, state: State, m: Nat) -> Flow:
+  match remaining:
+    case 0n:
+      iteration(body,ls,state,m)
+    case 1n+n:
+      iteration(body,ls,state,m)
+
+# Re-execute the exact quoted body on each branch to the loop header.
+# Only this edge consumes budget. A deeper branch exits the loop, and
+# the enclosing block consumes its own label separately.
+def rounds(+fuel: Nat, +body: Code, f: Flow, +m: Nat) -> Flow:
+  match fuel f:
+    case k Fork{b, yes, no}:
+      +k : Nat = k
+      Fork{b,rounds(k,body,yes,m),rounds(k,body,no,m)}
+    case 0n Jump{0n, ls, state}:
+      Trap{}
+    case 1n+n Jump{0n, ls, state}:
+      +n = n
+      rounds(n,body,scheduled(n,body,window(body,ls),state,m),m)
+    case _ Jump{1n+d, ls, state}:
+      Jump{d,ls,state}
+    case _ other:
+      other
+
+def bounded(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
+  match body:
+    case Step{Get{i},Step{Const64{mask},rest}}:
+      rounds(limit,Step{Get{i},Step{Const64{mask},rest}},Jump{0n,ls,state},m)
+    case other:
+      loop_result(other,ls,state,first)
+
+def limited(code: Code, f: Flow, m: Nat, limit: Nat) -> Flow:
+  machine(~bounded,code,f,m,limit)
+
+def exec(code: Code, f: Flow, m: Nat) -> Flow:
+  limited(code,f,m,10n)
 
 def product(view: Slot, position: Slot) -> S.Value:
   match view position:
@@ -1509,6 +1590,9 @@ def observe(f: Flow) -> S.Value:
     case _:
       S.Fault{}
 
-def run(code: Code, locals: Locals, m: Nat) -> S.Value:
+def run_with(code: Code, locals: Locals, m: Nat, limit: Nat) -> S.Value:
   +ls = locals
-  observe(exec(code, Run{ls, EmptyStack{}, prepare(ls, initial(get(ls, 0n)))}, m))
+  observe(limited(code,Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))},m,limit))
+
+def run(code: Code, locals: Locals, m: Nat) -> S.Value:
+  run_with(code,locals,m,10n)

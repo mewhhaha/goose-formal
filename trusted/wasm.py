@@ -60,6 +60,7 @@ def locate(ir, function, source, stats, module):
 
 
 PLAIN = {
+    0x00: "Unreachable", 0x87: "ShrS64",
     0x1a: "Drop", 0x7c: "Add64", 0x7e: "Mul64",
     0xbe: "From32", 0xbf: "From64", 0xbc: "To32", 0xbd: "To64",
     0x6b: "Sub32", 0x76: "Shr32", 0x74: "Shl32", 0xc1: "Extend16",

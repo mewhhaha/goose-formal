@@ -1074,12 +1074,44 @@ if (name === "select") {
     }
   }
   console.log(name, checks, "memory comparisons");
-} else if (["wb_pair", "wb_triplet", "wb_copy", "wb_fill"].includes(name)) {
+} else if (["wb_u", "wb_pair", "wb_triplet", "wb_copy", "wb_fill"].includes(name)) {
   const memory = instance.exports.memory.buffer;
   const actual = Buffer.from(memory);
   const expected = Buffer.from(actual);
   const literal = {wb_copy: [0xfc, 10, 0, 0], wb_fill: [0xfc, 11, 0]}[name];
-  const width = literal?.length ?? (name === "wb_pair" ? 2 : 3);
+  const width = literal?.length ?? (name === "wb_u" ? 10 : name === "wb_pair" ? 2 : 3);
+  const vectors = [];
+  if (name === "wb_u") {
+    // Independent division oracle over exact unsigned 64-bit inputs.
+    const words = new Set([0n, 1n, -1n, -2n]);
+    for (let k = 7n; k <= 63n; k += 7n) {
+      for (let d = -2n; d <= 2n; d++) words.add((2n ** k) + d);
+    }
+    let seed = 0x194a48n;
+    for (let i = 0; i < 128; i++) {
+      seed = BigInt.asUintN(64, 6364136223846793005n * seed + 1442695040888963407n);
+      words.add(seed);
+    }
+    for (const word of words) {
+      let value = BigInt.asUintN(64, word);
+      const bytes = [];
+      while (value >= 128n) {
+        bytes.push(128 + Number(value % 128n));
+        value /= 128n;
+      }
+      bytes.push(Number(value));
+      vectors.push([[BigInt.asIntN(64, word)], bytes]);
+    }
+    assert.equal(new Set(vectors.map(([, bytes]) => bytes.length)).size, width);
+  } else if (literal) {
+    vectors.push([[], literal]);
+  } else {
+    // Each position takes all 256 byte values with distinct neighbors.
+    for (let i = 0; i < 256; i++) {
+      const payload = [i, i ^ 0xff, (i * 13 + 19) & 255].slice(0, width);
+      vectors.push([payload, payload]);
+    }
+  }
   assert.equal(wasm.spare_bytes, width);
   const sp = instance.exports.s.value;
   const limit = sp + wasm.scratch_bytes;
@@ -1100,18 +1132,16 @@ if (name === "select") {
         mem.writeUInt32LE(base, pool + 8);
         for (let i = 0; i < len; i++) mem[base + i] = 17 + 53 * i;
       }
-      // Each position takes all 256 byte values with distinct neighbors.
-      for (let i = 0; i < (literal ? 1 : 256); i++) {
-        const payload = literal ?? [i, i ^ 0xff, (i * 13 + 19) & 255].slice(0, width);
+      for (const [args, payload] of vectors) {
         const guard = base + len;
         actual.writeUInt32LE(len, header + 4);
         actual.writeUInt32LE(guard, pool);
-        expected.writeUInt32LE(len + width, header + 4);
-        expected.writeUInt32LE(guard + width, pool);
+        expected.writeUInt32LE(len + payload.length, header + 4);
+        expected.writeUInt32LE(guard + payload.length, pool);
         expected.set(payload, guard);
         actual.set(payload.map(x => x ^ 0xff), guard);
         actual.fill(0xa5, sp, limit);
-        assert.equal(call(header, ...(literal ? [] : payload)), undefined);
+        assert.equal(call(header, ...args), undefined);
         assert.equal(instance.exports.s.value, sp);
         assert.equal(instance.exports.a.value, 0);
         assert.equal(instance.exports.memory.buffer, memory);

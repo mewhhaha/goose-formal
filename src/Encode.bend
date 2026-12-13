@@ -206,6 +206,10 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       113n <> tail
     case W.Eqz32{}:
       69n <> tail
+    case W.Unreachable{}:
+      0n <> tail
+    case W.ShrS64{}:
+      135n <> tail
     case W.Shr64{}:
       136n <> tail
     case W.Sub64{}:
