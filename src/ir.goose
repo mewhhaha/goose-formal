@@ -1,0 +1,110 @@
+// Fields consumed from goosew v2026.6-2 --dump-ir. The compiler owns the
+// input format. Node links are indices, and -1 means no link.
+import os;
+import json;
+
+let N_MODULE = 0;
+let N_FUNCTION = 3;
+let N_PARAM = 4;
+let N_VARIABLE = 10;
+let N_BLOCK = 11;
+let N_INTEGER = 12;
+let N_BOOL = 15;
+let N_NAME = 17;
+let N_UNARY = 18;
+let N_BINARY = 19;
+let N_CALL = 20;
+let N_IF = 27;
+let N_RETURN = 33;
+let N_CAST = 45;
+
+let BOOL = 1;
+let I64 = 5;
+let U64 = 9;
+let BYTES = 12;
+let F_VAR = 1;
+let F_GENERIC = 128;
+let F_CHECKED = 256;
+let F_WRAPPING_CAST = 512;
+let S_BUILTIN = 64;
+
+struct Node {
+    kind: i64 = -1, token: i64 = -1, ty: i64 = -1, symbol: i64 = -1,
+    left: i64 = -1, right: i64 = -1, third: i64 = -1,
+    first: i64 = -1, next: i64 = -1, aux: i64 = -1,
+    integer: i64 = 0, flags: i64 = 0, coerced: i64 = -1,
+}
+struct Token {
+    source: i64 = -1, line: i64 = -1, target: bool = false, len_name: bool = false,
+}
+struct Symbol { flags: i64 = 0, declaration: i64 = -1, name: i64 = -1 }
+struct IR { nodes: const Node[:], tokens: const Token[:], symbols: const Symbol[:] }
+
+fn fail(message: const u8[:]) {
+    write_stderr("gooxedo: "); write_stderr(message); write_stderr("\n");
+    exit(1);
+}
+
+fn read_node(r: json::Reader&) -> Node {
+    var n = Node { .. };
+    json::each_member(r) { k =>
+        let v = json::read_int(r);
+        if k == "kind" { n.kind = v; }
+        else if k == "token" { n.token = v; }
+        else if k == "type_id" { n.ty = v; }
+        else if k == "symbol" { n.symbol = v; }
+        else if k == "left" { n.left = v; }
+        else if k == "right" { n.right = v; }
+        else if k == "third" { n.third = v; }
+        else if k == "first" { n.first = v; }
+        else if k == "next" { n.next = v; }
+        else if k == "aux" { n.aux = v; }
+        else if k == "integer" { n.integer = v; }
+        else if k == "flags" { n.flags = v; }
+        else if k == "coerced_type" { n.coerced = v; }
+    };
+    return n;
+}
+
+fn read_token(r: json::Reader&, target: const u8[:]) -> Token {
+    var t = Token { .. };
+    json::each_member(r) { k =>
+        if k == "source" { t.source = json::read_int(r); }
+        else if k == "line" { t.line = json::read_int(r); }
+        else if k == "text" {
+            var scratch: u8[>..] = [];
+            let s = json::read_string(r, scratch);
+            t.target = s == target;
+            t.len_name = s == "len";
+        } else { json::skip(r); }
+    };
+    return t;
+}
+
+fn read_symbol(r: json::Reader&) -> Symbol {
+    var s = Symbol { .. };
+    json::each_member(r) { k =>
+        if k == "flags" { s.flags = json::read_int(r); }
+        else if k == "node" { s.declaration = json::read_int(r); }
+        else if k == "name_token" { s.name = json::read_int(r); }
+        else { json::skip(r); }
+    };
+    return s;
+}
+
+fn read_ir(text: const u8[:], target: const u8[:], nodes: Node[>..]&, tokens: Token[>..]&, symbols: Symbol[>..]&) {
+    var r = json::reader(text);
+    json::each_member(r) { key =>
+        if key == "nodes" {
+            json::each_element(r) { nodes.push(read_node(r)); };
+        } else if key == "tokens" {
+            json::each_element(r) { tokens.push(read_token(r, target)); };
+        } else if key == "symbols" {
+            json::each_element(r) { symbols.push(read_symbol(r)); };
+        } else { json::skip(r); }
+    };
+    if !json::finish(r) { fail(json::message(r)); }
+    if nodes.len == 0 || nodes[0].kind != N_MODULE || tokens.len == 0 || symbols.len == 0 {
+        fail("expected goosew checked IR");
+    }
+}

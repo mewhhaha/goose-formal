@@ -1,0 +1,16 @@
+import lower;
+
+fn main() {
+    let argv = args();
+    if argv.len != 2 { fail("expected a function name"); }
+    var text: u8[>..] = [];
+    read_stdin(text);
+    var nodes: Node[>..] = [];
+    var tokens: Token[>..] = [];
+    var symbols: Symbol[>..] = [];
+    read_ir(text, argv[1], nodes, tokens, symbols);
+    let ir = IR { nodes: nodes, tokens: tokens, symbols: symbols };
+    var out: u8[>..] = [];
+    lower(ir, out);
+    write_stdout(out);
+}

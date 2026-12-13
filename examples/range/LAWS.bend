@@ -7,4 +7,4 @@ law range_exact:
   for len: Nat
   for at: Nat
   for size: Nat
-  {Model.run(len, at, size) == Some{Nat.is_le(Nat.add(at, size), len)} : Maybe<Bool>}
+  {Model.run(len, at, size) == Some{Nat.is_le(Nat.add(at, size), len)} : Maybe<&2, Bool>}
