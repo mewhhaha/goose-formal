@@ -99,9 +99,28 @@ fn projected(ir: IR, ty: i64) -> bool {
     return t.kind == 8 && t.flags == 0;
 }
 
-fn member(c: Context, n: Node, work: Work&) -> i64 {
+// A table field is either a borrowed dynamic record array or a packed
+// slice. Only length and scalar reads from an indexed row are allowed.
+fn row_type(ir: IR, ty: i64) -> i64 {
+    if ty < 0 { return -1; }
+    let outer = ir.types[ty];
+    var element = -1;
+    if outer.kind == 7 && (outer.flags == 0 || outer.flags == 4) && outer.element >= 0 {
+        let a = ir.types[outer.element];
+        if a.kind == 5 && a.array_kind == 3 && a.storage == 0 && a.flags == 0 { element = a.element; }
+    } else if outer.kind == 6 && outer.flags == 4 && outer.array_kind == 5 {
+        element = outer.element;
+    }
+    if element < 0 { return -1; }
+    let t = ir.types[element];
+    if t.kind != 8 || t.flags != 0 || t.declaration < 0 ||
+       (ir.nodes[t.declaration].flags & F_ROOT) != 0 { return -1; }
+    return element;
+}
+
+fn member(c: Context, n: Node, work: Work&, table: bool = false) -> i64 {
     let ir = c.ir;
-    if c.function.first < 0 || n.left < 0 { reject(ir, n, "expected record member"); }
+    if n.kind != N_MEMBER || c.function.first < 0 || n.left < 0 { reject(ir, n, "expected record member"); }
     let param = ir.nodes[c.function.first];
     let base = ir.nodes[n.left];
     if !projected(ir, param.ty) || base.kind != N_UNARY || base.integer != 23 ||
@@ -118,7 +137,9 @@ fn member(c: Context, n: Node, work: Work&) -> i64 {
         let field = ir.nodes[id];
         if field.kind != N_FIELD { reject(ir, field, "expected field declaration"); }
         if n.symbol == id {
-            if n.ty != field.ty || (n.ty != BOOL && n.ty != U8 && n.ty != I64 && n.ty != U64) {
+            let supported = if table { row_type(ir, n.ty) >= 0 && c.cell < 0 }
+                            else { n.ty == BOOL || n.ty == U8 || n.ty == I64 || n.ty == U64 };
+            if n.ty != field.ty || !supported {
                 reject(ir, n, "unsupported record field type");
             }
             work.fields.push(id);
@@ -129,6 +150,37 @@ fn member(c: Context, n: Node, work: Work&) -> i64 {
         id = field.next;
     }
     reject(ir, n, "field outside the leading record");
+    return -1;
+}
+
+fn table_member(c: Context, base: Node, work: Work&) -> i64 {
+    let ir = c.ir;
+    if base.coerced < 0 && base.kind == N_UNARY && base.integer == 23 && base.left >= 0 {
+        let owner = ir.nodes[base.left];
+        if owner.ty >= 0 && ir.types[owner.ty].kind == 7 && ir.types[owner.ty].element == base.ty &&
+           owner.coerced < 0 { return member(c, owner, work, true); }
+    } else if base.coerced < 0 && base.kind == N_MEMBER && ir.types[base.ty].kind == 6 {
+        return member(c, base, work, true);
+    }
+    reject(ir, base, "expected a record table");
+    return -1;
+}
+
+fn column_key(ir: IR, row: Node, access: Node) -> i64 {
+    if row.left < 0 || row.right < 0 || row.ty < 0 || row.coerced >= 0 || ir.nodes[row.right].ty != I64 ||
+       ir.types[ir.nodes[row.left].ty].element != row.ty ||
+       (access.ty != I64 && access.ty != U64 && access.ty != U8) {
+        reject(ir, row, "expected scalar column and signed row index");
+    }
+    var ordinal = 0;
+    var id = ir.types[row.ty].first;
+    while id >= 0 {
+        let field = ir.nodes[id];
+        if field.kind == N_FIELD && id == access.symbol && field.ty == access.ty { return ordinal; }
+        ordinal += 1;
+        id = field.next;
+    }
+    reject(ir, access, "field outside the indexed row");
     return -1;
 }
 
@@ -221,6 +273,13 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         out.append("S.apply(~S.pair, ");
         expr(c, data.right, work, out); out.append(", ");
         expr(c, pos.right, work, out); out.push(')');
+    } else if n.kind == N_MEMBER && n.left >= 0 && ir.nodes[n.left].kind == N_INDEX {
+        let row = ir.nodes[n.left];
+        let key = column_key(ir, row, n);
+        let pos = table_member(c, ir.nodes[row.left], work);
+        out.append(str("S.apply(~S.column, S.member(v0, ", pos, "n), S.apply(~S.pair, "));
+        expr(c, row.right, work, out);
+        out.append(str(", S.word(", key, "n)))"));
     } else if n.kind == N_MEMBER && (c.cell < 0 || edits(ir, c.function)) {
         let position = member(c, n, work);
         out.append(str("S.member(v", if c.cell < 0 { 0 } else { c.cell }, ", ", position, "n)"));
@@ -397,10 +456,15 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                 return;
             }
             if n.ty != I64 || s.declaration != -1 || s.name < 0 || !ir.tokens[s.name].len_name ||
-                n.first < 0 || ir.nodes[n.first].ty != BYTES || ir.nodes[n.first].next >= 0 {
+                n.first < 0 || ir.nodes[n.first].next >= 0 {
                 reject(ir, n, "unsupported builtin call");
             }
-            out.append("S.length("); expr(c, n.first, work, out); out.push(')');
+            if ir.nodes[n.first].ty == BYTES {
+                out.append("S.length("); expr(c, n.first, work, out); out.push(')');
+            } else {
+                let pos = table_member(c, ir.nodes[n.first], work);
+                out.append(str("S.length(S.member(v0, ", pos, "n))"));
+            }
         } else {
             if s.declaration < 0 || n.left < 0 || ir.nodes[n.left].kind != N_NAME ||
                 ir.nodes[n.left].symbol != n.symbol { reject(ir, n, "expected a direct call"); }
@@ -866,8 +930,10 @@ fn lower(ir: IR, target: i64, selected: const u8[:], out: u8[>..]&) {
                 let field = ir.nodes[field_id];
                 if used {
                     if i != 0 { out.append(", "); }
-                    out.append(str("+p", i, ": ", bend_type(field.ty, memory)));
-                    let convert = if field.ty == BOOL { "bit" } else { "word" };
+                    let table = row_type(ir, field.ty) >= 0;
+                    let kind = if table { "List<&2, List<&2, Nat>>" } else { bend_type(field.ty, memory) };
+                    out.append(str("+p", i, ": ", kind));
+                    let convert = if table { "table" } else if field.ty == BOOL { "bit" } else { "word" };
                     args.append(str("S.put(", ordinal, "n, S.", convert, "(p", i, "), "));
                     i += 1;
                 }

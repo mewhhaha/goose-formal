@@ -83,6 +83,34 @@ It quantifies over arbitrary bytes before the record and on both sides of
 the field. Canonical booleans occupy one byte. Alignment is unnecessary for
 Wasm integer loads.
 
+## Record tables
+
+An observed table field in a record is a packed slice or a pointer to a
+24-byte dynamic array header. For a dynamic array, the 32-bit tag at
+offset 20 must be zero. The first eight bytes contain the base and length,
+each a u32, length high. The path for a different tag contains a runtime
+call. Its body is outside this profile. Executing that call faults in the
+interpreter, so every successful proof must show the branch is skipped.
+
+Each row represents a packed, non-root Goose record. Its declared fields
+determine the row stride. The [kernel audit](../trusted/kernel.py) checks
+the entire row layout before binding each observed column's declaration
+ordinal, byte offset and width to the inputs. For `Program.types` the
+reference is at offset 20 and the stride is 180. The type kind occupies
+the first eight bytes of each row. Projected data must describe the
+corresponding little-endian bit patterns in the live allocation.
+
+The interpreter carries the original i64 index through address calculation.
+Before treating the resulting pointer as a row, it checks that the scale
+matches the declared stride and that the index is in bounds. These checks
+are required even after optimization. [Tables.bend](../src/Tables.bend)
+proves that a successful source read uses an in-range index, that every
+addressed byte in a valid row fits when the entire table fits, and that
+the resulting field load agrees with its representation in linear memory.
+The execution theorem takes the record base, header address and table
+base as separate arguments where applicable. These are symbolic pointers.
+The caller supplies the live regions and valid typed contents.
+
 ## Scalar field updates
 
 A void function taking an exclusive record may update projected fields.

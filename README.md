@@ -235,13 +235,13 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [34 functions](examples/compiler.json)
-in that build. They include 27 compiler routines and seven
+as one optimized Wasm library and proves [36 functions](examples/compiler.json)
+in that build. They include 29 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,769 implemented top-level functions in the checked selfhost sources
+2,767 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
 - [The lexer](examples/lexer) recognizes exactly the decimal digits.
@@ -252,6 +252,10 @@ as unproved. This count depends on the checkout.
   `..` alone or followed by either separator. The proofs cover empty input,
   all byte values and the guard on every load. These are syntax checks.
   They make no claim about filesystem normalization or resolution.
+- [Type table lookups](examples/tables/kind) in both code generators
+  return the selected kind or `TY_UNKNOWN` for a negative or missing ID.
+  The same proof covers the explicit index check at `-O0` and the
+  optimized load that relies on the earlier guard at `-O2`.
 - [Popping an instantiation](examples/records/pop) decrements the depth
   in `Program` by one if it is positive and leaves it alone otherwise.
   The compiled proof covers the conditional store to the unaligned field.
@@ -336,6 +340,24 @@ token ID 40. Otherwise it is the unchanged value of `kind`. Inspect
 `signature.projected.observed` in the receipt for the input names, field
 ordinals, type IDs and byte offsets. The [memory proof](src/Records.bend)
 relates these loads to reads of the corresponding bytes in linear memory.
+
+## Look up a field in a table
+
+```sh
+s=../goose-to-wasm/selfhost
+./gooxedo verify "$s/main.goose" cg_type_kind examples/tables/kind \
+  --module "$s/codegen.goose" --wasm -O2
+```
+
+Here `Model.run(rows, id)` takes a list of rows from `Program.types`.
+Each row is a list of bit patterns indexed by declaration ordinal.
+An omitted trailing field denotes zero. An index outside the table
+faults if the lookup executes. The [law](examples/tables/kind/LAWS.bend)
+gives the exact result for all IDs and lists, including empty tables.
+The [address proof](src/Tables.bend) shows why the product of the
+index and row stride, followed by a field offset, fits within a valid
+allocation. The [Wasm profile](docs/wasm.md#record-tables) describes
+the memory assumptions behind the proof.
 
 ## Update a borrowed record
 
@@ -546,6 +568,9 @@ when only the length is observed. When the call graph reads bytes or
 returns a view, the model takes a `List<&2, Nat>` of bytes.
 A leading record projection supports `bool`, `u8`, `i64` and
 `u64` fields of ordinary packed records and supported Wasm32 root frames.
+A leading record can also hold a reference to a dynamic array of packed
+records or a const slice of them. Read-only lookups support `u8`, `i64`
+and `u64` fields of the rows.
 A direct reborrow can pass the same reference type to a read-only helper.
 Only void functions may update projected scalar fields. Supported updates
 are assignment, `-=` and `--` on 64-bit counters, and direct calls.

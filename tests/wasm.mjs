@@ -110,6 +110,31 @@ if (name === "select") {
   for (const c of [0, 1]) for (const a of [0, 1]) for (const b of [0, 1]) {
     assert.equal(call(c, a, b), c ? a : b);
   }
+} else if (["cg_type_kind", "cc_kind"].includes(name)) {
+  const memory = instance.exports.memory.buffer;
+  const bytes = Buffer.from(memory);
+  const values = [0n, 3n, 6n, 7n, -1n, ids[0], ids.at(-1), 0x7f0080ff3322n];
+  assert.equal(instance.exports.a.value, 0);
+  for (const n of [0, 1, 2, values.length]) for (const end of [false, true]) {
+    const record = end ? 131 : memory.byteLength - 374;
+    const header = 1235;
+    const first = end ? memory.byteLength - 180 * n : 2071;
+    bytes.fill(0x5b, record, record + 374);
+    bytes.writeUInt32LE(header, record + 20);
+    bytes.writeUInt32LE(first, header);
+    bytes.writeUInt32LE(n, header + 4);
+    bytes.writeUInt32LE(0, header + 20);
+    bytes.fill(0x6d, first, first + n * 180);
+    for (let i = 0; i < n; i++) bytes.writeBigInt64LE(values[i], first + 180 * i);
+    const before = Buffer.from(bytes);
+    for (const id of ids) {
+      const expected = id >= 0n && id < BigInt(n) ? values[Number(id)] : 0n;
+      assert.equal(call(record, id), expected, name + "(" + id + ")");
+    }
+    assert.equal(instance.exports.a.value, 0);
+    assert.equal(instance.exports.memory.buffer, memory);
+    assert.deepEqual(bytes, before);
+  }
 } else if (name === "pop_instantiation" || name === "set_depth") {
   const memory = instance.exports.memory.buffer;
   const bytes = Buffer.from(memory);

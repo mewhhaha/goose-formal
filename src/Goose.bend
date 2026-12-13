@@ -15,6 +15,7 @@ type Expr is Data:
   Boundary{negative: Bool, bits: Nat}
   Length{slice: Expr}
   Index{slice: Expr, at: Expr}
+  Column{table: Expr, address: Expr}
   Endpoint{left: Expr, right: Expr}
   Limit{view: Expr, sum: Expr}
   Slice{slice: Expr, bounds: Expr}
@@ -80,6 +81,8 @@ def eval(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.length(eval(xs, env, policy))
     case Index{x, y}:
       S.apply(~S.index, eval(x, env, policy), eval(y, env, policy))
+    case Column{x, y}:
+      S.apply(~S.column, eval(x, env, policy), eval(y, env, policy))
     case Endpoint{x, y}:
       S.apply(~S.endpoint, eval(x, env, policy), eval(y, env, policy))
     case Limit{x, y}:

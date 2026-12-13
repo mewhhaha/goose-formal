@@ -14,6 +14,9 @@ type Atom is Data:
   View{offset: Nat, size: Nat, buffer: List<&2, Nat>}
   Pair{first: Atom, second: Atom}
   Buffer{prefix: List<&2, Nat>, appended: List<&2, Nat>}
+  # A finite row maps declaration ordinals to scalar bit patterns.
+  # Trailing zero fields may be omitted. An absent row always faults.
+  Table{rows: List<&2, List<&2, Nat>>}
   EmptyRecord{}
   Field{ordinal: Nat, value: Atom, rest: Atom}
 
@@ -113,10 +116,40 @@ def shr(value: Atom, count: Atom) -> Value:
     case _ _:
       Fault{}
 
+def table(rows: List<&2, List<&2, Nat>>) -> Value:
+  Good{Table{rows}}
+
+def rows(data: List<&2, List<&2, Nat>>) -> Nat:
+  match data:
+    case Nil{}:
+      0n
+    case h <> t:
+      1n+rows(t)
+
+def row_at(data: List<&2, List<&2, Nat>>, index: Nat) -> List<&2, Nat>:
+  match data index:
+    case Nil{} _:
+      []
+    case h <> t 0n:
+      h
+    case h <> t 1n+n:
+      row_at(t, n)
+
+def cell(row: List<&2, Nat>, ordinal: Nat) -> Nat:
+  match row ordinal:
+    case Nil{} _:
+      0n
+    case h <> t 0n:
+      h
+    case h <> t 1n+n:
+      cell(t, n)
+
 def length(value: Value) -> Value:
   match value:
     case Good{View{offset, size, buffer}}:
       word(size)
+    case Good{Table{data}}:
+      word(rows(data))
     case _:
       Fault{}
 
@@ -173,6 +206,13 @@ def within(ok: Bool, result: Value) -> Value:
     case True{}:
       result
     case False{}:
+      Fault{}
+
+def column(tab: Atom, address: Atom) -> Value:
+  match tab address:
+    case Table{+data} Pair{Word{+i}, Word{k}}:
+      within(Nat.is_lt(i, rows(data)), word(cell(row_at(data, i), k)))
+    case _ _:
       Fault{}
 
 def index(view: Atom, at: Atom) -> Value:

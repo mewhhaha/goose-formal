@@ -63,6 +63,8 @@ def choose(
       Unit{}
     case S.Good{S.Limit{sign, bits}}:
       Unit{}
+    case S.Good{S.Table{rows}}:
+      Unit{}
     case S.Good{S.EmptyRecord{}}:
       Unit{}
     case S.Good{S.Field{key, value, rest}}:
@@ -184,6 +186,8 @@ def right(
       Unit{}
     case S.Good{S.Limit{sign, bits}}:
       Unit{}
+    case S.Good{S.Table{rows}}:
+      Unit{}
     case S.Good{S.EmptyRecord{}}:
       Unit{}
     case S.Good{S.Field{key, value, rest}}:
@@ -216,6 +220,8 @@ def binary(
     case S.Good{S.Float{width, bits}}:
       Unit{}
     case S.Good{S.Limit{sign, bits}}:
+      Unit{}
+    case S.Good{S.Table{rows}}:
       Unit{}
     case S.Good{S.EmptyRecord{}}:
       Unit{}
@@ -315,6 +321,10 @@ def simulation(e, env, m):
       simulation(frame, env, m)
     case G.Index{x, y}:
       strict(~S.index, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}),
+             G.eval(y, env, S.Exact{}), G.eval(y, env, S.Modulo{m}),
+             simulation(x, env, m), simulation(y, env, m))
+    case G.Column{x, y}:
+      strict(~S.column, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}),
              G.eval(y, env, S.Exact{}), G.eval(y, env, S.Modulo{m}),
              simulation(x, env, m), simulation(y, env, m))
     case G.Endpoint{x, y}:

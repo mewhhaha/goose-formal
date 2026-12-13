@@ -32,6 +32,7 @@ type Instr is Data:
   Grow{}
   Copy{}
   StoreNext64{}
+  Mul32{}
   LoadField{wide: Bool, offset: Immediate}
   StoreField{wide: Bool, offset: Immediate}
   Shr32{}
@@ -95,6 +96,7 @@ type Code is Data:
   Block{body: Code, next: Code}
   Loop{body: Code, next: Code}
   If32{yes: Code, no: Code, next: Code}
+  If64{yes: Code, no: Code, next: Code}
   IfVoid{yes: Code, next: Code}
   Call{index: Immediate, arity: Nat, body: Code, next: Code}
 
@@ -141,6 +143,13 @@ type Slot is Data:
   # and reads with the wrong width always fault.
   Record{address: Nat, offset: Nat, fields: Slot}
   Cell{offset: Nat, value: Slot, rest: Slot}
+  # A non-segmented array descriptor or a packed slice. A column
+  # binds the logical key to its offset in the physical row.
+  Header{address: Nat, slice: Slot}
+  Rows{base: Nat, stride: Nat, columns: Slot, rows: List<&2, List<&2, Nat>>}
+  Column{offset: Nat, ordinal: Nat, wide: Bool, rest: Slot}
+  RowBase{base: Nat, stride: Nat, columns: Slot, rows: List<&2, List<&2, Nat>>}
+  Scaled{index: Nat, stride: Nat}
   # All aliases of a writable record share the current field map in
   # State. The initial fields travel in the pointer only for entry.
   Mutable{address: Nat, offset: Nat, initial: Slot}
@@ -316,6 +325,8 @@ def field(cells: Slot, +offset: Nat) -> Slot:
 
 def load_field(value: Slot, wide: Bool, ls: Locals, stack: Stack, state: State) -> Flow:
   match value wide:
+    case Rows{addr, stride, columns, rows} True{}:
+      Run{ls, Push{Rows{addr, stride, columns, rows}, stack}, state}
     case Flag{x} False{}:
       Run{ls, Push{Flag{x}, stack}, state}
     case Small{x} False{}:
@@ -324,6 +335,32 @@ def load_field(value: Slot, wide: Bool, ls: Locals, stack: Stack, state: State) 
       Run{ls, Push{Long{x}, stack}, state}
     case _ _:
       Trap{}
+
+def descriptor(value: Slot) -> Slot:
+  match value:
+    case Header{ptr, packed}:
+      Header{ptr, packed}
+    case _:
+      Unknown{}
+
+def project(columns: Slot, +row: List<&2, Nat>) -> Slot:
+  match columns:
+    case Column{at, key, wide, more}:
+      +v = S.cell(row, key)
+      Cell{at, Bool.pick(Slot, wide, Long{v}, Small{v}), project(more, row)}
+    case _:
+      Unknown{}
+
+# Delay narrowing the i64 index through i32.wrap and i32.mul. The
+# offset must use the actual stride, and the original index must be
+# in range even if the backend omitted a redundant bounds check.
+def row_address(base: Nat, +stride: Nat, columns: Slot, +rows: List<&2, List<&2, Nat>>,
+                +index: Nat, factor: Nat, ls: Locals, s: Stack, state: State) -> Flow:
+  at = Nat.add(base, Nat.mul(index, stride))
+  cells = project(columns, S.row_at(rows, index))
+  Fork{Nat.is_eq(stride, factor),
+       Fork{Nat.is_lt(index, S.rows(rows)), Run{ls, Push{Record{at, 0n, cells}, s}, state}, Trap{}},
+       Trap{}}
 
 def read_current(at: Nat, wide: Bool, ls: Locals, stack: Stack, state: State) -> Flow:
   match state:
@@ -485,6 +522,10 @@ def store64(stack: Stack, ls: Locals, state: State) -> Flow:
 # The forwarding list (global 11) is empty for this exclusive profile.
 def load32(offset: Nat, address: Slot, state: State) -> Slot:
   match offset address state:
+    case 20n Header{ptr, packed} _:
+      Flag{False{}}
+    case i Record{ptr, at, fields} _:
+      descriptor(field(fields, Nat.add(at, i)))
     case 20n Output{h, xs, n} Writing{sp, prefix, suffix, length, cursor, spare}:
       Flag{False{}}
     case 4n Output{h, xs, n} Writing{sp, prefix, suffix, length, cursor, spare}:
@@ -675,6 +716,24 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{Flag{Nat.is_eq(x, 0n)}, s}, state}
     case Eqz32{} Push{Flag{b}, s}:
       Run{ls, Push{Flag{Bool.not(b)}, s}, state}
+    case Load64{} Push{Header{address, packed}, s}:
+      push(packed, ls, s, state)
+    case Shr64{} Push{Long{32n}, Push{Rows{ptr, stride, columns, rows}, s}}:
+      Run{ls, Push{Long{S.rows(rows)}, s}, state}
+    case Wrap64{} Push{Rows{ptr, stride, columns, rows}, s}:
+      Run{ls, Push{RowBase{ptr, stride, columns, rows}, s}, state}
+    case Mul32{} Push{Small{n}, Push{Offset{i}, s}}:
+      Run{ls, Push{Scaled{i, n}, s}, state}
+    case Mul32{} Push{Large{n}, Push{Offset{i}, s}}:
+      Run{ls, Push{Scaled{i, n}, s}, state}
+    case Shl32{} Push{Small{n}, Push{Offset{i}, s}}:
+      Run{ls, Push{Scaled{i, Z.weight(n)}, s}, state}
+    case Shl32{} Push{Flag{True{}}, Push{Offset{i}, s}}:
+      Run{ls, Push{Scaled{i, 2n}, s}, state}
+    case Add32{} Push{Scaled{i, n}, Push{RowBase{base, stride, columns, rows}, s}}:
+      row_address(base, stride, columns, rows, i, n, ls, s, state)
+    case Add32{} Push{Offset{i}, Push{RowBase{base, stride, columns, rows}, s}}:
+      row_address(base, stride, columns, rows, i, 1n, ls, s, state)
     case Shr64{} Push{Long{32n}, Push{Packed{addr, len, data}, s}}:
       Run{ls, Push{Long{len}, s}, state}
     case Shr64{} Push{Long{32n}, Push{Region{base, offset, len, data}, s}}:
@@ -1070,6 +1129,10 @@ def exec(+code: Code, f: Flow, +m: Nat) -> Flow:
     case IfVoid{yes, tail} Run{ls, Push{Flag{b}, saved}, state}:
       +state : Flow = Run{ls, EmptyStack{}, state}
       exec(tail, restore(saved, leave(Fork{b, exec(yes, state, m), state})), m)
+    case If64{yes, no, tail} Run{ls, Push{Flag{b}, s}, state}:
+      +state : Flow = Run{ls, s, state}
+      paths : Flow = Fork{b, exec(yes, state, m), exec(no, state, m)}
+      exec(tail, leave(paths), m)
     case If32{yes, no, tail} Run{ls, Push{Flag{b}, s}, state}:
       +state : Flow = Run{ls, s, state}
       paths : Flow = Fork{b, exec(yes, state, m), exec(no, state, m)}

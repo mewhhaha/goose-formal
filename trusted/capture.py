@@ -113,7 +113,24 @@ class Capture:
     def predicate(self):
         return not self.reference and self.results == [1]
 
+    @property
+    def tables(self):
+        if not self.projected:
+            return {}
+        return {i: f["table"] for i, f in enumerate(self.projected["observed"]) if "table" in f}
+
+    @property
+    def table_pointers(self):
+        names = []
+        for i, table in self.tables.items():
+            names.append(f"data{i}")
+            if table["mode"] == "dynamic":
+                names.append(f"header{i}")
+        return names
+
     def param_type(self, ty):
+        if ty not in TYPES and any(f["type"] == ty and "table" in f for f in self.projected["observed"]):
+            return "List<&2, List<&2, Nat>>"
         return "List<&2, Nat>" if ty == 12 and self.memory else TYPES[ty][1]
 
     def modules(self):
@@ -127,7 +144,7 @@ class Capture:
         if self.projected:
             record = "S.blank()"
             for i, field in reversed(list(enumerate(fields))):
-                tag = "bit" if field["type"] == 1 else "word"
+                tag = "table" if "table" in field else "bit" if field["type"] == 1 else "word"
                 record = f"S.put({field['ordinal']}n, S.{tag}(p{i}), {record})"
             env = f"G.Bind{{0n, {record}, {env}}}"
         for i, ty in enumerate(self.parameters):
@@ -317,7 +334,7 @@ class Projection:
                 "wrong reference binding")
         return binding["slot"], ref
 
-    def member(self, n, scope):
+    def member(self, n, scope, indexed=False):
         token = self.record(n)
         require(n["kind"] == 21 and n["coerced_type"] == -1, "expected field access")
         deref = row(self.nodes, n["left"])
@@ -333,15 +350,97 @@ class Projection:
         ordinal = ref["fields"].index(field["id"])
         if "observed" in ref:
             ty = field["type_id"]
-            self.check_type(ty)
-            require(ty in (1, 5, 6, 9) and ref["sizes"][ordinal] == (1 if ty in (1, 6) else 8),
-                    "unsupported record field type")
             offset = ref["frame_offsets"][ordinal] if "frame_offsets" in ref else field["integer"]
             info = {"ordinal": ordinal, "type": ty, "name": token["text"], "offset": offset}
-            if info not in ref["observed"]:
+            present = next((f for f in ref["observed"] if f["ordinal"] == ordinal), None)
+            if indexed:
+                require(self.functions[next(iter(self.functions))]["results"], "table access in an update")
+                if not present:
+                    info["table"] = self.table_layout(ty)
+            else:
+                self.check_type(ty)
+                require(ty in (1, 5, 6, 9) and ref["sizes"][ordinal] == (1 if ty in (1, 6) else 8),
+                        "unsupported record field type")
+            if not present:
                 ref["observed"].append(info)
                 ref["observed"].sort(key=lambda f: f["ordinal"])
+            if indexed:
+                return f"G.Member{{{slot}n, {ordinal}n}}", (present or info)["table"]
+        require(not indexed, "expected a record table")
         return slot, ordinal, "observed" in ref
+
+    def table_layout(self, ty):
+        outer = row(self.types, ty)
+        self.components[ty] = outer
+        if outer["kind"] == 7:
+            array = row(self.types, outer["element"])
+            self.components[array["id"]] = array
+            require(outer["size"] == 4 and outer["flags"] in (0, 4)
+                    and array["kind"] == 5 and array["array_kind"] == 3
+                    and array["size"] == 24 and not array["flags"] and array["count"] == -1,
+                    "expected a reference to a dynamic array")
+            mode = "dynamic"
+        else:
+            require(outer["kind"] == 6 and outer["size"] == 8 and outer["flags"] == 4
+                    and outer["array_kind"] == 5, "expected a const record slice")
+            mode = "slice"
+            array = outer
+        item = row(self.types, array["element"])
+        self.components[item["id"]] = item
+        require(item["kind"] == 8 and not item["flags"] and
+                all(t["storage"] == 0 and t["tail"] == -1 and t["length_storage"] == -1
+                    for t in (outer, array, item)), "expected ordinary record elements")
+        decl = row(self.nodes, item["declaration"])
+        self.record(decl)
+        require(decl["kind"] == 5 and not decl["flags"] & (1 << 43)
+                and decl["type_id"] == item["id"] and item["first"] == decl["first"],
+                "expected a packed record table")
+        offset = 0
+        fields = []
+        for field in chain(self.nodes, item["first"]):
+            self.record(field)
+            component = row(self.types, field["type_id"])
+            self.components[component["id"]] = component
+            require(field["kind"] == 6 and field["integer"] == offset and component["size"] > 0,
+                    "invalid table column layout")
+            offset += component["size"]
+            fields.append(field["id"])
+        require(0 < offset == item["size"] <= 8191, "unsupported record stride")
+        return {"mode": mode, "row": item["id"], "stride": offset, "fields": fields, "columns": []}
+
+    def table(self, n, scope):
+        self.record(n)
+        require(n["coerced_type"] == n["captures"] == -1, "table conversion")
+        if n["kind"] == 18:
+            base = row(self.nodes, n["left"])
+            ty = row(self.types, base["type_id"])
+            require(n["integer"] == 23 and ty["kind"] == 7 and ty["element"] == n["type_id"],
+                    "expected implicit array dereference")
+        else:
+            base = n
+            require(row(self.types, n["type_id"])["kind"] == 6, "expected a table slice")
+        return self.member(base, scope, indexed=True)
+
+    def column(self, access, index, scope):
+        op = self.record(index)
+        tab, table = self.table(row(self.nodes, index["left"]), scope)
+        require(op["text"] == "[" and index["type_id"] == table["row"]
+                and index["coerced_type"] == index["captures"] == index["symbol"] == -1
+                and row(self.nodes, index["right"])["type_id"] == 5, "invalid table index")
+        decl = row(self.nodes, access["symbol"])
+        ty = access["type_id"]
+        self.check_type(ty)
+        require(decl["id"] in table["fields"] and ty in (5, 6, 9) and decl["type_id"] == ty
+                and self.record(decl)["text"] == self.record(access)["text"]
+                and self.types[ty]["size"] == (1 if ty == 6 else 8), "invalid table column")
+        ordinal = table["fields"].index(decl["id"])
+        info = {"ordinal": ordinal, "offset": decl["integer"], "type": ty,
+                "name": self.record(decl)["text"]}
+        if info not in table["columns"]:
+            table["columns"].append(info)
+            table["columns"].sort(key=lambda item: item["ordinal"])
+        key = self.term(index["right"], scope)
+        return f"G.Column{{{tab}, G.Pair{{{key}, G.Integer{{{ordinal}n}}}}}}"
 
     def bind(self, fn, n, kind, scope, reference=None, mutable=False):
         t = self.record(n)
@@ -681,8 +780,9 @@ class Projection:
         if symbol["flags"] & 64:
             require(n["type_id"] == 5 and symbol["node"] == -1
                     and row(self.tokens, symbol["name_token"])["text"] == "len"
-                    and len(args) == 1 and args[0]["type_id"] == 12, "unsupported builtin call")
-            return "G.Length{" + self.term(args[0]["id"], scope) + "}"
+                    and len(args) == 1, "unsupported builtin call")
+            data = self.term(args[0]["id"], scope) if args[0]["type_id"] == 12 else self.table(args[0], scope)[0]
+            return "G.Length{" + data + "}"
         ref = row(self.nodes, n["left"])
         self.record(ref)
         require(ref["kind"] == 17 and ref["symbol"] == symbol["id"], "expected direct callee")
@@ -811,6 +911,9 @@ class Projection:
                 values.append(term(part["right"]))
             return f"G.Pair{{{values[0]}, {values[1]}}}"
         if k == 21:
+            base = row(self.nodes, n["left"])
+            if base["kind"] == 22:
+                return self.column(n, base, scope)
             slot, field, projected = self.member(n, scope)
             if projected:
                 return f"G.Member{{{slot}n, {field}n}}"

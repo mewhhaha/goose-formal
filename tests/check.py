@@ -219,12 +219,48 @@ def changed_root_frame(work, folder):
     print("Substituting frontend offsets for the Wasm root frame was rejected")
 
 
+def changed_table(work, folder):
+    case = work / "wrong_table"
+    shutil.copytree(folder, case)
+    code = case / "Target.bend"
+    original = code.read_text()
+    # Keep the header read, guard and declared stride unchanged. Only the
+    # scale factor of the index changes, along with its actual LEB bytes.
+    scale = "W.Small32{180n},\n    W.Step{W.Mul32{}"
+    encoded = "65n, 180n, 1n, 108n"
+    if original.count(scale) != 1 or original.count(encoded) != 1:
+        raise AssertionError("unexpected type table addressing")
+    code.write_text(original.replace(scale, scale.replace("180n", "179n"))
+                    .replace(encoded, encoded.replace("180n", "179n")))
+    check = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case,
+                           capture_output=True, text=True)
+    if not check.returncode or "Target.execution" not in check.stdout + check.stderr:
+        raise AssertionError(f"unexpected table verdict: {check}")
+    code.write_text(original)
+    # A consistently edited receipt and capture still have to match
+    # the complete row declaration on standalone replay.
+    path = case / "receipt.json"
+    evidence = case / "capture.json"
+    record = json.loads(path.read_text())
+    capture = json.loads(evidence.read_text())
+    for item in (capture["functions"][0], record["signature"]):
+        item["projected"]["observed"][0]["table"]["columns"][0]["offset"] += 8
+    evidence.write_text(json.dumps(capture))
+    record["artifacts_sha256"]["capture.json"] = hashlib.sha256(evidence.read_bytes()).hexdigest()
+    path.write_text(json.dumps(record))
+    check = subprocess.run([CLI, "replay", path, "--kernel-only"], capture_output=True, text=True)
+    if not check.returncode or "inconsistent projected record fields" not in check.stderr:
+        raise AssertionError(f"unexpected table layout verdict: {check}")
+    print("A re-encoded wrong stride and a false table column offset were rejected")
+
+
 def compiler_examples(work):
     folders = batch(SELFHOST / "main.goose", ROOT / "examples/compiler.json")
     for name, folder in folders.items():
         run("node", ROOT / "tests/wasm.mjs", folder)
     changed_resolver(work, folders["source_absolute"])
     changed_field(work, folders["parse_kind"])
+    changed_table(work, folders["cg_type_kind"])
     changed_root_frame(work, folders["life_dest_reached"])
     print(f"{len(folders)} compiler functions passed runtime checks against independent oracles")
 

@@ -141,6 +141,61 @@ def component_alignment(t, nodes):
     raise ValueError("unsupported component in root frame")
 
 
+ROWS = "(List -.Q2 -(List -.Q2 -Nat))"
+
+
+def table_layout(field, nodes, tokens, types):
+    """Derive stride, offsets and column ordinals from archived declarations."""
+    outer = types[nodes[field]["type_id"]]
+    if (outer["kind"], outer["size"]) == (7, 4) and outer["flags"] in (0, 4):
+        array = types[outer["element"]]
+        if (array["kind"], array["array_kind"], array["size"], array["flags"], array["count"]) != (5, 3, 24, 0, -1):
+            raise ValueError("invalid dynamic table")
+        mode = "dynamic"
+    elif (outer["kind"], outer["size"], outer["flags"], outer["array_kind"]) == (6, 8, 4, 5):
+        mode, array = "slice", outer
+    else:
+        raise ValueError("invalid table reference")
+    record = types[array["element"]]
+    decl = nodes[record["declaration"]]
+    if (record["kind"] != 8 or record["flags"] or decl["kind"] != 5
+            or decl["flags"] & (1 << 43) or decl["type_id"] != record["id"]
+            or decl["first"] != record["first"]
+            or any(t["storage"] or t["tail"] != -1 or t["length_storage"] != -1
+                   for t in (outer, array, record))):
+        raise ValueError("invalid row type")
+    used = set()
+    for node in nodes.values():
+        if node["kind"] == 21 and nodes[node["left"]]["kind"] == 22:
+            index = nodes[node["left"]]
+            ref = nodes[index["left"]]
+            base = nodes[ref["left"]] if ref["kind"] == 18 else ref
+            if base["symbol"] == field:
+                if index["type_id"] != record["id"] or base["type_id"] != outer["id"]:
+                    raise ValueError("inconsistent table element")
+                used.add(node["symbol"])
+    fields, columns = [], []
+    offset, i = 0, record["first"]
+    while i != -1:
+        col = nodes[i]
+        ty = col["type_id"]
+        item = types[ty]
+        if (i in fields or col["kind"] != 6 or col["integer"] != offset or item["size"] <= 0):
+            raise ValueError("invalid column offset")
+        if i in used:
+            if (ty not in (5, 6, 9) or item["size"] != (1 if ty == 6 else 8)
+                    or tuple(item[k] for k in ("kind", "count", "flags")) != TYPES[ty][2:]):
+                raise ValueError("unsupported column type")
+            used.remove(i)
+            columns.append({"ordinal": len(fields), "offset": offset, "name": tokens[col["token"]], "type": ty})
+        fields.append(i)
+        offset += item["size"]
+        i = col["next"]
+    if used or not 0 < offset == record["size"] <= 8191:
+        raise ValueError("inconsistent table stride or columns")
+    return {"mode": mode, "row": record["id"], "stride": offset, "fields": fields, "columns": columns}
+
+
 def projected_fields(capture, record):
     """Check all field extents and rebuild the ordered set of member reads."""
     nodes = {n["id"]: n for n in capture["nodes"]}
@@ -172,9 +227,14 @@ def projected_fields(capture, record):
             offsets.append(offset)
         if field in used:
             ty = node["type_id"]
-            if size != {1: 1, 6: 1, 5: 8, 9: 8}.get(ty):
+            info = {"ordinal": i, "offset": offset, "type": ty, "name": tokens[node["token"]]}
+            if ty not in TYPES:
+                info["table"] = table_layout(field, nodes, tokens, components)
+                if size != components[ty]["size"]:
+                    raise ValueError("inconsistent table field size")
+            elif size != {1: 1, 6: 1, 5: 8, 9: 8}.get(ty):
                 raise ValueError("unsupported projected field width")
-            expected.append({"ordinal": i, "offset": offset, "type": ty, "name": tokens[node["token"]]})
+            expected.append(info)
         offset += size
         current = node["next"]
     if root:
@@ -229,16 +289,36 @@ def audit_inputs(kernel, signature, capture, function, target):
     machine = []
     next_pointer = len(params)
     record = next_pointer + params.count(12)
+    addresses = {}
+    next_table = record + 1
+    for i, field in enumerate(fields):
+        if table := field.get("table"):
+            if not root["results"]:
+                raise ValueError("unsupported writable table argument")
+            addresses[i] = next_table
+            next_table += 1 + int(table["mode"] == "dynamic")
     if projected:
         value = "Semantics_3a_blank"
         cells = constructor("Wasm_3a_Unknown")
         for i, field in reversed(list(enumerate(fields))):
-            tag = "bit" if field["type"] == 1 else "word"
+            table = field.get("table")
+            tag = "table" if table else "bit" if field["type"] == 1 else "word"
             ordinal = nat(field["ordinal"], 8191)
             offset = nat(field["offset"], 8191)
             value = f"(Semantics_3a_put {ordinal} (Semantics_3a_{tag} x{i}) {value})"
-            kind = {1: "Flag", 6: "Small", 5: "Long", 9: "Long"}[field["type"]]
-            slot = constructor("Wasm_3a_" + kind, f"x{i}")
+            if table:
+                columns = constructor("Wasm_3a_Unknown")
+                for col in reversed(table["columns"]):
+                    width = constructor("False" if col["type"] == 6 else "True")
+                    columns = constructor("Wasm_3a_Column", nat(col["offset"], 8191),
+                                          nat(col["ordinal"], 8191), width, columns)
+                ptr = addresses[i]
+                slot = constructor("Wasm_3a_Rows", f"x{ptr}", nat(table["stride"], 8191), columns, f"x{i}")
+                if table["mode"] == "dynamic":
+                    slot = constructor("Wasm_3a_Header", f"x{ptr + 1}", slot)
+            else:
+                kind = {1: "Flag", 6: "Small", 5: "Long", 9: "Long"}[field["type"]]
+                slot = constructor("Wasm_3a_" + kind, f"x{i}")
             if root["results"]:
                 cells = constructor("Wasm_3a_Cell", offset, slot, cells)
             else:
@@ -248,9 +328,12 @@ def audit_inputs(kernel, signature, capture, function, target):
         address = constructor("Wasm_3a_" + shape, f"x{record}", nat(0), cells)
         frame = constructor("Wasm_3a_SetAt", nat(0), address, frame)
     for i, t in enumerate(params):
-        if t not in TYPES:
+        if i in addresses:
+            ty = ROWS
+        elif t in TYPES:
+            ty = "(List -.Q2 -Nat)" if memory and t == 12 else TYPES[t][1]
+        else:
             raise ValueError("unknown input type")
-        ty = "(List -.Q2 -Nat)" if memory and t == 12 else TYPES[t][1]
         name = f"x{i}"
         formals.append((name, ty))
         machine.append(("+" + name if memory and t == 12 else name, ty))
@@ -285,7 +368,7 @@ def audit_inputs(kernel, signature, capture, function, target):
         frame = constructor("Wasm_3a_SetAt", index, slot, frame)
     input_definition(kernel, "Capture", formals, "Goose_3a_Env", env)
     if target is not None:
-        machine.extend((f"x{i}", "Nat") for i in range(len(params), record + int(bool(ref or projected))))
+        machine.extend((f"x{i}", "Nat") for i in range(len(params), next_table if projected else record + int(bool(ref))))
         if target.get("result_abi") == "indirect":
             dest = f"x{len(machine)}"
             machine.append((dest, "Nat"))
@@ -308,8 +391,11 @@ def exact_checks(kernel, signature, wasm, contracts):
     result = "(Maybe -.Q2 -Bool)" if predicate else "Semantics_3a_Value"
     payload = "Bool" if predicate else "Semantics_3a_Atom"
     constructor = ".Some" if predicate else ".Semantics_3a_Good"
-    formals = ["Bool" if t == 1 else "(List -.Q2 -Nat)" if memory and t == 12 else "Nat"
-               for t in params]
+    fields = (signature.get("projected") or {}).get("observed", [])
+    tables = {i: f["table"] for i, f in enumerate(fields) if "table" in f}
+    formals = [ROWS if i in tables else "Bool" if t == 1
+               else "(List -.Q2 -Nat)" if memory and t == 12 else "Nat"
+               for i, t in enumerate(params)]
     count = len(params)
 
     def bind(types, reuse=False):
@@ -366,7 +452,8 @@ def exact_checks(kernel, signature, wasm, contracts):
     runner = evaluate(count)
     if wasm is not None:
         actuals = [f"+x{i}" if memory and t == 12 else f"x{i}" for i, t in enumerate(params)]
-        pointers = (params.count(12) + int(bool(signature.get("reference") or signature.get("projected")))
+        pointers = (params.count(12) + sum(1 + int(t["mode"] == "dynamic") for t in tables.values())
+                    + int(bool(signature.get("reference") or signature.get("projected")))
                     + int(wasm.get("result_abi") == "indirect"))
         actuals += [f"x{count+i}" for i in range(pointers)]
         inputs = formals + ["Nat"] * (pointers + 1)
@@ -417,6 +504,13 @@ def audit(folder, target, signature, function, scope):
         if not statement:
             raise ValueError("missing record load correspondence in BendTT")
         checks["linear_load"] = statement[1]
+        if any("table" in f for f in signature["projected"]["observed"]):
+            for name in ("row_bound", "row_address", "column_load"):
+                label = "Tables_3a_" + name.replace("_", "__")
+                statement = re.search(rf"^{label} : (.+) =$", kernel, re.M)
+                if not statement:
+                    raise ValueError(f"missing {name} statement in BendTT")
+                checks[name] = statement[1]
         if not signature["results"]:
             for name in ("current_load", "linear_store"):
                 label = "RecordWrite_3a_" + name.replace("_", "__")

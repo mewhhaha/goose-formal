@@ -48,6 +48,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Length{enforce(x, rules)}
     case G.Index{x, y}:
       G.Index{enforce(x, rules), enforce(y, rules)}
+    case G.Column{x, y}:
+      G.Column{enforce(x, rules), enforce(y, rules)}
     case G.Endpoint{x, y}:
       G.Endpoint{enforce(x, rules), enforce(y, rules)}
     case G.Limit{x, y}:

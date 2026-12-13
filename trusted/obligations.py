@@ -96,6 +96,9 @@ law calls:
         if capture.reference or capture.projected:
             names.append("record")
             context += "  for +record: Nat\n"
+        for pointer in capture.table_pointers:
+            names.append(pointer)
+            context += f"  for +{pointer}: Nat\n"
         if target[0].metadata.get("result_abi") == "indirect":
             names.append("dest")
             context += "  for +dest: Nat\n"

@@ -69,6 +69,8 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       64n <> 0n <> tail
     case W.Copy{}:
       252n <> 10n <> 0n <> 0n <> tail
+    case W.Mul32{}:
+      108n <> tail
     case W.LoadField{True{}, offset}:
       41n <> 3n <> target(offset, tail)
     case W.LoadField{False{}, offset}:
@@ -204,6 +206,8 @@ def emit(code: W.Code, after: List<&2, Nat>) -> List<&2, Nat>:
       16n <> target(i, emit(next, after))
     case W.IfVoid{yes, next}:
       4n <> 64n <> emit(yes, 11n <> emit(next, after))
+    case W.If64{yes, no, next}:
+      4n <> 126n <> emit(yes, 5n <> emit(no, 11n <> emit(next, after)))
     case W.If32{yes, no, next}:
       4n <> 127n <> emit(yes, 5n <> emit(no, 11n <> emit(next, after)))
 
@@ -225,6 +229,8 @@ def links(code: W.Code, after: List<&2, Binding>) -> List<&2, Binding>:
       links(body, links(next, after))
     case W.Loop{body, next}:
       links(body, links(next, after))
+    case W.If64{yes, no, next}:
+      links(yes, links(no, links(next, after)))
     case W.If32{yes, no, next}:
       links(yes, links(no, links(next, after)))
     case W.IfVoid{yes, next}:

@@ -63,7 +63,7 @@ PLAIN = {
     0xbe: "From32", 0xbf: "From64", 0xbc: "To32", 0xbd: "To64",
     0x6b: "Sub32", 0x76: "Shr32", 0x74: "Shl32", 0xc1: "Extend16",
     0xad: "Extend32", 0x86: "Shl64", 0x84: "Or64", 0x72: "Or32",
-    0x6a: "Add32", 0xa7: "Wrap64", 0xc0: "Extend8",
+    0x6a: "Add32", 0x6c: "Mul32", 0xa7: "Wrap64", 0xc0: "Extend8",
     0x46: "Eq32", 0x47: "Ne32", 0x49: "Lt32", 0x4b: "Gt32", 0x4d: "Le32", 0x4f: "Ge32",
     0x45: "Eqz32", 0x51: "Eq64", 0x52: "Ne64", 0x54: "Lt64", 0x56: "Gt64",
     0x53: "LtS64", 0x55: "GtS64", 0x57: "LeS64",
@@ -166,10 +166,11 @@ def sequence(r, call, stop=0x0b, local_depth=None):
             if kind == 0x40:
                 ops.append("W.IfVoid{" + sequence(r, call, local_depth=inner))
             else:
-                expect(kind == 0x7f, "expected i32 conditional")
+                expect(kind in (0x7f, 0x7e), "expected integer conditional")
+                tag = "If32" if kind == 0x7f else "If64"
                 yes = sequence(r, call, 5, 0)
                 no = sequence(r, call, 11, 0)
-                ops.append("W.If32{" + yes + ", " + no)
+                ops.append("W." + tag + "{" + yes + ", " + no)
         elif op == 0x10:
             index = r.u32()
             expect(index < 16384, "unsupported function index")
@@ -229,11 +230,21 @@ class Target:
         if capture.projected:
             cells = "W.Unknown{}"
             for i, field in reversed(list(enumerate(fields))):
-                tag = {1: "Flag", 6: "Small", 5: "Long", 9: "Long"}[field["type"]]
-                if capture.results:
-                    cells = f"W.Cell{{{field['offset']}n, W.{tag}{{p{i}}}, {cells}}}"
+                if table := field.get("table"):
+                    columns = "W.Unknown{}"
+                    for col in reversed(table["columns"]):
+                        columns = (f"W.Column{{{col['offset']}n, {col['ordinal']}n, "
+                                   f"{col['type'] != 6}{{}}, {columns}}}")
+                    slot = f"W.Rows{{data{i}, {table['stride']}n, {columns}, p{i}}}"
+                    if table["mode"] == "dynamic":
+                        slot = f"W.Header{{header{i}, {slot}}}"
                 else:
-                    cells = f"W.Entry{{{field['offset']}n, {field['ordinal']}n, W.{tag}{{p{i}}}, {cells}}}"
+                    tag = {1: "Flag", 6: "Small", 5: "Long", 9: "Long"}[field["type"]]
+                    slot = f"W.{tag}{{p{i}}}"
+                if capture.results:
+                    cells = f"W.Cell{{{field['offset']}n, {slot}, {cells}}}"
+                else:
+                    cells = f"W.Entry{{{field['offset']}n, {field['ordinal']}n, {slot}, {cells}}}"
             shape = "Record" if capture.results else "Mutable"
             locals_ = f"W.SetAt{{0n, W.{shape}{{record, 0n, {cells}}}, {locals_}}}"
         for i, t in enumerate(parameters):
@@ -262,6 +273,9 @@ class Target:
         if capture.reference or capture.projected:
             names.append("record")
             params.append("record: Nat")
+        for pointer in capture.table_pointers:
+            names.append(pointer)
+            params.append(f"{pointer}: Nat")
         if self.metadata.get("result_abi") == "indirect":
             index = len(capture.evidence["functions"][0]["params"])
             names.append("dest")
@@ -383,7 +397,7 @@ def decode(ir, captured, source, stats, module):
                     runtime, sig, fields = module.body(j)
                     head = runtime.data[runtime.i:runtime.i+6]
                     if head != b"\x02\x40\x03\x40\x23\x0b":
-                        expect(captured.writer, f"unresolved call to function {j}")
+                        expect(captured.writer or captured.tables, f"unresolved call to function {j}")
                         return None
                     located[j] = runtime, {**fields, **helper_signature(sig)}
                 arity = visit(j)

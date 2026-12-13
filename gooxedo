@@ -199,7 +199,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
 
 def hashes(folder, target, version=FORMAT):
     extras = (*WASM_FILES, "Target.bend", "Module.wasm") if target is not None else ()
-    optional = ("Memory.bend", "Records.bend", "RecordWrite.bend", "Store.bend", "Bounds.bend", "Slices.bend", "Packing.bend", "Scan.bend", "Loop.bend")
+    optional = ("Memory.bend", "Records.bend", "RecordWrite.bend", "Tables.bend", "Store.bend", "Bounds.bend", "Slices.bend", "Packing.bend", "Scan.bend", "Loop.bend")
     helpers = [name for name in (*PROOF_LIBRARY, *EXAMPLE_LIBRARIES, *optional) if (folder / name).exists()]
     if target and (folder / "BACKEND.bend").exists():
         helpers.append("BACKEND.bend")
@@ -244,6 +244,9 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None):
             for name in ("Records.bend", "Endian.bend"):
                 shutil.copyfile(ROOT / "src" / name, folder / name)
             modules["Verify.bend"] = "import ./Records.bend as Records\n" + modules["Verify.bend"]
+            if captured.tables:
+                shutil.copyfile(ROOT / "src/Tables.bend", folder / "Tables.bend")
+                modules["Verify.bend"] = "import ./Tables.bend as Tables\n" + modules["Verify.bend"]
             if not captured.results:
                 for name in ("RecordWrite.bend", "Store.bend", "Write.bend"):
                     shutil.copyfile(ROOT / "src" / name, folder / name)
@@ -340,6 +343,12 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None):
         receipt["assumptions"].append(
             f"The leading {captured.projected['name']} reference is live, stable and correctly typed "
             f"throughout the call. Its projected inputs in declaration order are {description or 'empty'}.")
+        for i, table in captured.tables.items():
+            columns = ", ".join(f"{c['name']} at ordinal {c['ordinal']}" for c in table["columns"])
+            receipt["assumptions"].append(
+                f"p{i} is a live read-only table of rows in declaration order. "
+                f"Each observed scalar has its declared bit width. Missing trailing values denote zero. "
+                f"Observed columns are {columns or 'none'}.")
         if not captured.results:
             receipt["assumptions"].append(
                 "The referenced record is exclusive and disjoint from all other inputs. "
@@ -368,6 +377,12 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None):
             receipt["assumptions"].append(
                 f"The {captured.projected['bytes']}-byte {shape} fits in linear memory at its "
                 "base pointer. Each observed field contains its input in little-endian order.")
+        for i, table in captured.tables.items():
+            descriptor = ("a valid 24-byte dynamic array header with zero tag at offset 20"
+                          if table["mode"] == "dynamic" else "an inline packed slice")
+            receipt["assumptions"].append(
+                f"p{i} has {descriptor}. Its packed base and length are valid u32s. "
+                f"All {table['stride']}-byte rows fit in memory. Scalar fields are little-endian.")
         if receipt["wasm"].get("result_abi") == "indirect":
             receipt["assumptions"].append(
                 "The extra output address denotes a writable 16-byte cursor disjoint from all inputs.")
