@@ -33,8 +33,8 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       65n <> Bool.pick(List<&2, Nat>, Nat.is_lt(n, 64n), n <> tail, Nat.add(n, 128n) <> 0n <> tail)
     case W.Mask32{}:
       65n <> 255n <> 1n <> tail
-    case W.Const64{n}:
-      66n <> n <> tail
+    case W.Const64{+n}:
+      66n <> Bool.pick(List<&2, Nat>, Nat.is_lt(n, 64n), n <> tail, Nat.add(n, 128n) <> 0n <> tail)
     case W.Wrap64{}:
       167n <> tail
     case W.Extend32{}:
@@ -95,6 +95,12 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       88n <> tail
     case W.Ge64{}:
       90n <> tail
+    case W.LtS64{}:
+      83n <> tail
+    case W.GtS64{}:
+      85n <> tail
+    case W.LeS64{}:
+      87n <> tail
     case W.GeS64{}:
       89n <> tail
 

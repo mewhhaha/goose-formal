@@ -148,8 +148,33 @@ The [lexer proof](examples/lexer/PROOF.bend) uses induction on comparisons.
 The [word proof](examples/word/PROOF.bend) and the standard library
 [whitespace proof](examples/space) use a [Bend lemma](src/Finite.bend)
 that evaluates a finite prefix and requires a proof for every remaining
-natural number. These are local contracts. Compiler correctness would
-also require proving the effect of the surrounding passes on programs.
+natural number.
+
+Run `make transforms` to compile the entire self-hosted compiler as a
+Wasm library and check two transformations in that context.
+
+- [Operand reversal](examples/flip/LAWS.bend) proves that `opt_flip_cmp`
+  preserves the branch decision when the two arguments trade places.
+- [Branch negation](examples/invert/LAWS.bend) proves that
+  `cg_invert_comparison` complements the decision.
+
+Each proof covers all eight [comparison tokens](src/Comparison.bend)
+and every less, equal and greater outcome. Separate laws cover the
+returned token for **every** input, including unknown IDs. The order
+reversal lemmas cover unsigned and signed integer comparisons. These
+contracts assume the pinned token meanings and total ordering. They
+exclude unordered floating-point comparisons. The checks cover the
+two helpers. The decision to apply them at each call site remains open.
+
+The `--module` option selects a declaration within the root's checked
+imports. Both paths are recorded for replay. For example, from a
+sibling checkout layout run
+
+```sh
+s=../goose-to-wasm/selfhost
+./gooxedo verify "$s/main.goose" opt_flip_cmp examples/flip \
+  --module "$s/optimizer.goose" --wasm -O2
+```
 
 ## Verify a function
 
@@ -243,11 +268,12 @@ for overloaded names. Supported types are `bool`, `u8`, `u64`, `i8` and
 when only the length is observed. When the call graph reads bytes or
 returns a view, the model takes a `List<&2, Nat>` of bytes.
 
-The source fragment supports immutable lets, unsigned comparisons,
+The source fragment supports immutable lets, checked module constants
+with integer literal initializers, unsigned and signed i64 comparisons,
 u64 subtraction, conversion with `as! u64` and `as! i8`, slice length and
 indexing, bounded subslices, boolean logic, conditional expressions, direct acyclic calls,
 pair destructuring, bounded byte scans and guards that return early. Unsupported operations
-stop extraction. Wasm results can be boolean, `(u8, bool)`, `(i8, bool)`
+stop extraction. Wasm results can be boolean, `i64`, `u64`, `(u8, bool)`, `(i8, bool)`
 or `(const u8[:], bool)` in the
 [supported instruction subset](docs/wasm.md).
 

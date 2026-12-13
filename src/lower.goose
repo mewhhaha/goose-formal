@@ -14,15 +14,19 @@ fn reject(ir: IR, n: Node, why: const u8[:]) {
 
 fn find_function(ir: IR, selected: const u8[:]) -> i64 {
     var found = -1;
-    var id = ir.nodes[0].first;
-    while id >= 0 {
-        let n = ir.nodes[id];
-        if n.kind == N_FUNCTION && ir.tokens[n.token].source == 0 && ir.tokens[n.token].target &&
-            (selected.len == 0 || str(id) == selected) {
-            if found >= 0 { fail("ambiguous function name in input module"); }
-            found = id;
+    for module, index in ir.nodes {
+        if module.kind != N_MODULE || (selected.len == 0 && index != 0) { continue; }
+        var id = module.first;
+        while id >= 0 {
+            let n = ir.nodes[id];
+            if n.kind == N_FUNCTION && ir.tokens[n.token].target &&
+                ir.tokens[n.token].source == ir.tokens[module.token].source &&
+                (selected.len == 0 || str(id) == selected) {
+                if found >= 0 { fail("ambiguous function name in input module"); }
+                found = id;
+            }
+            id = n.next;
         }
-        id = n.next;
     }
     if found < 0 { fail("no such top-level function in input module"); }
     return found;
@@ -94,11 +98,17 @@ fn binary_op(ir: IR, n: Node) -> const u8[:] {
         if n.integer == 52 { return "S.And{}"; }
         if n.integer == 53 { return "S.Or{}"; }
     }
-    if (a == U64 || a == U8) && b == a && n.aux == a {
+    if (a == U64 || a == U8 || a == I64) && b == a && n.aux == a {
         if n.integer == 22 && a == U64 && n.ty == U64 { return "S.Sub{}"; }
         if n.ty == BOOL {
             if n.integer == 37 { return "S.Eq{}"; }
             if n.integer == 38 { return "S.Ne{}"; }
+            if a == I64 {
+                if n.integer == 39 { return "S.SignedLt{}"; }
+                if n.integer == 40 { return "S.SignedGt{}"; }
+                if n.integer == 41 { return "S.SignedLe{}"; }
+                if n.integer == 42 { return "S.SignedGe{}"; }
+            }
             if n.integer == 39 { return "S.Lt{}"; }
             if n.integer == 40 { return "S.Gt{}"; }
             if n.integer == 41 { return "S.Le{}"; }
@@ -124,7 +134,20 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                 return;
             }
         }
-        reject(ir, n, "unbound name or global");
+        // A module constant has a checked immutable declaration, a
+        // literal initializer and no conversions. Resolve by symbol.
+        if n.symbol >= 0 && ir.symbols[n.symbol].flags == 2 && ir.symbols[n.symbol].declaration >= 0 {
+            let decl = ir.nodes[ir.symbols[n.symbol].declaration];
+            if decl.kind == N_VARIABLE && decl.symbol == n.symbol && decl.ty == n.ty &&
+               decl.flags == F_CHECKED && decl.right >= 0 && decl.coerced < 0 {
+                let value = ir.nodes[decl.right];
+                if value.kind == N_INTEGER && value.ty == n.ty {
+                    expr(c, decl.right, work, out);
+                    return;
+                }
+            }
+        }
+        reject(ir, n, "unbound name or unsupported global");
     } else if n.kind == N_BOOL && n.ty == BOOL {
         out.append(if n.integer == 0 { "S.bit(False{})" } else { "S.bit(True{})" });
     } else if n.kind == N_INTEGER && (n.ty == U64 || n.ty == U8 || n.ty == I64) && n.integer >= 0 {

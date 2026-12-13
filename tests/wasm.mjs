@@ -6,6 +6,15 @@ import { join } from "node:path";
 
 function expose(module, index) {
   let i = 8;
+  function encode(n) {
+    const bytes = [];
+    do {
+      const byte = n & 127;
+      n >>>= 7;
+      bytes.push(n ? byte | 128 : byte);
+    } while (n);
+    return bytes;
+  }
   function uleb() {
     let n = 0, bit = 0, v;
     do {
@@ -20,11 +29,11 @@ function expose(module, index) {
     const id = module[i++];
     const size = uleb();
     if (id === 7) {
-      // The pinned library has a small export list and function index.
+      const end = i + size;
       const count = uleb();
-      assert(size + 4 < 128 && count + 1 < 128 && index < 128);
+      const header = [...encode(count + 1), 1, 120, 0, ...encode(index)];
       return Buffer.concat([module.subarray(0, start),
-        Buffer.from([7, size + 4, count + 1, 1, 120, 0, index]), module.subarray(i)]);
+        Buffer.from([7, ...encode(header.length + end - i), ...header]), module.subarray(i)]);
     }
     i += size;
   }
@@ -53,6 +62,15 @@ if (name === "select") {
   const oracle = {lex_digit: /[0-9]/, cc_split_word: /[A-Za-z0-9_]/, is_space: /[\t-\r ]/}[name];
   for (let c = 0; c < 256; c++) {
     assert.equal(call(c), Number(oracle.test(String.fromCharCode(c))), name + "(" + c + ")");
+  }
+} else if (name === "opt_flip_cmp" || name === "cg_invert_comparison") {
+  const flip = name === "opt_flip_cmp";
+  const pairs = flip ? [[39, 40], [41, 42]] : [[19, 20], [37, 38], [39, 42], [40, 41]];
+  const mapping = new Map(pairs.flatMap(([a, b]) => [[BigInt(a), BigInt(b)], [BigInt(b), BigInt(a)]]));
+  const inputs = [-(1n << 63n), -1n, ...Array.from({length: 256}, (_, i) => BigInt(i)),
+    (1n << 53n) + 1n, (1n << 63n) - 1n];
+  for (const token of inputs) {
+    assert.equal(call(token), mapping.get(token) ?? (flip ? token : 0n), name + "(" + token + ")");
   }
 } else if (name === "read_i8") {
   const mem = new Uint8Array(instance.exports.memory.buffer);

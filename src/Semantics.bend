@@ -1,4 +1,5 @@
 import Base
+import ./Signed.bend as Z
 
 # Loaded words are unsigned magnitudes. A borrowed view keeps the original
 # buffer, an offset relative to its start, and a count of accessible bytes.
@@ -130,6 +131,10 @@ type Op is Data:
   Gt{}
   Le{}
   Ge{}
+  SignedLt{}
+  SignedGt{}
+  SignedLe{}
+  SignedGe{}
   Sub{}
 
 def predicate(x: Value) -> Maybe<&2, Bool>:
@@ -236,6 +241,14 @@ def arithmetic(op: Op, policy: Policy, +a: Nat, +b: Nat) -> Value:
       Good{Bit{Nat.is_le(a, b)}}
     case Ge{}:
       Good{Bit{Nat.is_ge(a, b)}}
+    case SignedLt{}:
+      bit(Cmp.is_lt(Z.compare(a, b)))
+    case SignedGt{}:
+      bit(Cmp.is_gt(Z.compare(a, b)))
+    case SignedLe{}:
+      bit(Cmp.is_le(Z.compare(a, b)))
+    case SignedGe{}:
+      bit(Cmp.is_ge(Z.compare(a, b)))
     case Sub{}:
       subtract(policy, a, b)
     case _:

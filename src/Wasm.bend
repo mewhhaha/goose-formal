@@ -1,5 +1,6 @@
 import Base
 import ./Semantics.bend as S
+import ./Signed.bend as Z
 
 # A small, structured fragment of the direct Wasm32 backend.
 type Instr is Data:
@@ -45,6 +46,9 @@ type Instr is Data:
   Gt64{}
   Le64{}
   Ge64{}
+  LtS64{}
+  GtS64{}
+  LeS64{}
   GeS64{}
 
 type Code is Data:
@@ -77,7 +81,6 @@ type Slot is Data:
   Position{}
   Saved{}
   Mask{}
-  Count{}
   Unknown{}
 
 type Locals is Data:
@@ -171,6 +174,14 @@ def compare(instr: Instr, +a: Nat, +b: Nat, modulus: Nat) -> Slot:
       Flag{Nat.is_le(a, b)}
     case Ge64{}:
       Flag{Nat.is_ge(a, b)}
+    case LtS64{}:
+      Flag{Cmp.is_lt(Z.compare(a, b))}
+    case GtS64{}:
+      Flag{Cmp.is_gt(Z.compare(a, b))}
+    case LeS64{}:
+      Flag{Cmp.is_le(Z.compare(a, b))}
+    case GeS64{}:
+      Flag{Cmp.is_ge(Z.compare(a, b))}
     case Sub64{}:
       Long{S.difference(modulus, a, b)}
     case _:
@@ -260,7 +271,7 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
     case Mask32{} s:
       Run{ls, Push{Mask{}, s}, state}
     case Count64{} s:
-      Run{ls, Push{Count{}, s}, state}
+      Run{ls, Push{Long{32n}, s}, state}
     case And32{} Push{Mask{}, Push{Flag{b}, s}}:
       Run{ls, Push{Flag{b}, s}, state}
     case And32{} Push{Mask{}, Push{Small{x}, s}}:
@@ -271,9 +282,9 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{Flag{Nat.is_eq(x, 0n)}, s}, state}
     case Eqz32{} Push{Flag{b}, s}:
       Run{ls, Push{Flag{Bool.not(b)}, s}, state}
-    case Shr64{} Push{Count{}, Push{Packed{addr, len, data}, s}}:
+    case Shr64{} Push{Long{32n}, Push{Packed{addr, len, data}, s}}:
       Run{ls, Push{Long{len}, s}, state}
-    case Shr64{} Push{Count{}, Push{Region{base, offset, len, data}, s}}:
+    case Shr64{} Push{Long{32n}, Push{Region{base, offset, len, data}, s}}:
       Run{ls, Push{Length{len}, s}, state}
     # Length is a packed u32. Index starts at zero and cannot advance
     # past the chosen length. Signed and unsigned i64 comparisons agree.
@@ -297,7 +308,7 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{Low{ptr, 0n, data}, s}, state}
     case Extend32{} Push{Address{ptr, at, data}, s}:
       Run{ls, Push{Low{ptr, at, data}, s}, state}
-    case Shl64{} Push{Count{}, Push{Long{n}, s}}:
+    case Shl64{} Push{Long{32n}, Push{Long{n}, s}}:
       Run{ls, Push{High{n}, s}, state}
     case Or64{} Push{High{+n}, Push{Low{ptr, +at, +data}, s}}:
       Fork{Nat.is_le(Nat.add(at, n), S.count(data)),
@@ -545,6 +556,8 @@ def exec(+code: Code, f: Flow, +m: Nat) -> Flow:
 
 def result(stack: Stack) -> S.Value:
   match stack:
+    case Push{Long{x}, EmptyStack{}}:
+      S.word(x)
     case Push{Small{x}, EmptyStack{}}:
       S.word(x)
     case Push{Flag{b}, EmptyStack{}}:

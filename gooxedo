@@ -21,7 +21,7 @@ BUILD = ROOT / "build"
 EXTRACT = BUILD / "extract"
 LOCAL_COMPILER = ROOT.parent / "goose-to-wasm/build/bin/goosew"
 SEMANTICS = ("Semantics.bend", "Goose.bend", "Refine.bend")
-PROOF_LIBRARY = ("Finite.bend", "Signed.bend")
+PROOF_LIBRARY = ("Finite.bend", "Signed.bend", "Comparison.bend")
 USER_PROOFS = ("LAWS.bend", "PROOF.bend")
 ARTIFACTS = (*SEMANTICS, *USER_PROOFS, "Model.bend", "Capture.bend",
              "Verify.bend", "capture.json", "Proof.bendtt")
@@ -48,11 +48,13 @@ def identify(executable, flag, expected):
     return path, {"version": version, "sha256": digest(path.read_bytes())}
 
 
-def extract(source, function, optimization=None, params=None):
+def extract(source, function, optimization=None, params=None, module=None):
     compiler = os.environ.get("GOOSEW", LOCAL_COMPILER if LOCAL_COMPILER.is_file() else "goosew")
     goosew, tool = identify(compiler, "--version", "goose-to-wasm v2026.6-2 (Goose v2026.6)")
     run("make", "-s", "build/extract", f"GOOSEW={goosew}", cwd=ROOT)
     source_hash = digest(source.read_bytes())
+    target_source = Path(module).resolve() if module else source
+    target_hash = digest(target_source.read_bytes())
     options = []
     if optimization is not None:
         if optimization not in (0, 1, 2):
@@ -61,13 +63,16 @@ def extract(source, function, optimization=None, params=None):
     flags = [*options, "--check", "--dump-ir"]
     ir = run(goosew, *flags, source)
     tables = json.loads(ir)
-    selected = select(tables, function, params)
-    model = run(EXTRACT, function, str(selected["id"]), data=ir)
     paths = [Path(p).resolve() for p in tables["sources"]]
+    if paths.count(target_source) != 1:
+        raise ValueError(f"expected exactly one checked module for {target_source}")
+    index = paths.index(target_source)
+    selected = select(tables, function, params, index)
+    model = run(EXTRACT, function, str(selected["id"]), data=ir)
     inputs = {str(p): digest(p.read_bytes()) for p in paths}
-    if paths[0] != source or inputs[str(source)] != source_hash:
+    if paths[0] != source or inputs[str(source)] != source_hash or inputs[str(target_source)] != target_hash:
         raise ValueError("input changed during extraction")
-    captured = capture(tables, function, params)
+    captured = capture(tables, function, params, index)
     target = None
     if options:
         with tempfile.TemporaryDirectory(dir=BUILD) as directory:
@@ -77,11 +82,12 @@ def extract(source, function, optimization=None, params=None):
             wasm = binary.read_bytes()
             run("node", "-e", "if (!WebAssembly.validate(require('node:fs').readFileSync(0))) "
                               "throw Error('invalid Wasm module')", data=wasm)
-            quoted = decode(tables, captured, source, json.loads(stats.read_text()), wasm)
+            quoted = decode(tables, captured, target_source, json.loads(stats.read_text()), wasm)
             quoted.metadata.update(optimization=optimization, flags=options)
             target = quoted, wasm
     return model, captured, target, {
         "source": str(source), "function": function, "params": params, "sources_sha256": inputs,
+        **({"module": str(target_source)} if index else {}),
         "signature": {"parameters": captured.parameters, "results": captured.results,
                       "memory": captured.memory, "reference": captured.reference},
         "goosew": tool, "flags": flags, "ir_sha256": digest(ir),
@@ -237,7 +243,7 @@ def replay(path, kernel_only):
     for filename, sha in receipt["sources_sha256"].items():
         compare(sha, digest(Path(filename).read_bytes()), filename)
     extraction = extract(source, receipt["function"], wasm["optimization"] if wasm else None,
-                         receipt.get("params"))
+                         receipt.get("params"), receipt.get("module"))
     with tempfile.TemporaryDirectory(dir=BUILD) as temp:
         fresh = check(Path(temp), *extraction, proofs)
         compare(receipt, fresh, "recompiled receipt")
@@ -252,6 +258,7 @@ def main():
         cmd = sub.add_parser(name, help=help_text)
         cmd.add_argument("source", type=Path)
         cmd.add_argument("function")
+        cmd.add_argument("--module", type=Path, help="select the function in this imported source file")
         cmd.add_argument("--params", help="select an overload by comma-separated parameter types")
         if name == "verify":
             cmd.add_argument("proofs", type=Path, help="directory with LAWS.bend and PROOF.bend")
@@ -266,12 +273,13 @@ def main():
         replay(args.receipt.resolve(), args.kernel_only)
         return
     if args.command == "model":
-        sys.stdout.buffer.write(extract(args.source.resolve(), args.function, params=args.params)[0])
+        sys.stdout.buffer.write(extract(args.source.resolve(), args.function, params=args.params,
+                                        module=args.module)[0])
     else:
         if args.O is not None and not args.wasm:
             parser.error("-O requires --wasm")
         level = (2 if args.O is None else args.O) if args.wasm else None
-        verify(*extract(args.source.resolve(), args.function, level, args.params), args.proofs)
+        verify(*extract(args.source.resolve(), args.function, level, args.params, args.module), args.proofs)
 
 
 if __name__ == "__main__":

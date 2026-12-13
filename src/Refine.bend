@@ -87,6 +87,14 @@ def logic(
       Unit{}
     case S.Ge{} _:
       Unit{}
+    case S.SignedLt{} _:
+      Unit{}
+    case S.SignedGt{} _:
+      Unit{}
+    case S.SignedLe{} _:
+      Unit{}
+    case S.SignedGe{} _:
+      Unit{}
     case S.Sub{} _:
       Unit{}
 
@@ -106,6 +114,14 @@ def arithmetic(
   op: S.Op, m: Nat, +a: Nat, +b: Nat
 ) -> Refines(S.arithmetic(op, S.Exact{}, a, b), S.arithmetic(op, S.Modulo{m}, a, b)):
   match op:
+    case S.SignedLt{}:
+      {==}
+    case S.SignedGt{}:
+      {==}
+    case S.SignedLe{}:
+      {==}
+    case S.SignedGe{}:
+      {==}
     case S.Sub{}:
       subtract(m, a, b)
     case S.And{}:
@@ -203,6 +219,8 @@ def simulation(e, env, m):
     case G.Name{sym}:
       refl(G.lookup(env, sym))
     case G.Boolean{b}:
+      {==}
+    case G.Constant{slot, n}:
       {==}
     case G.Integer{n}:
       {==}

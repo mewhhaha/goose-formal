@@ -6,6 +6,7 @@ import ./Semantics.bend as S
 type Expr is Data:
   Name{symbol: Nat}
   Boolean{value: Bool}
+  Constant{slot: Nat, value: Nat}
   Integer{value: Nat}
   Length{slice: Expr}
   Index{slice: Expr, at: Expr}
@@ -47,6 +48,8 @@ def eval(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       lookup(env, sym)
     case Boolean{b}:
       S.bit(b)
+    case Constant{slot, n}:
+      S.word(n)
     case Integer{n}:
       S.word(n)
     case Length{xs}:

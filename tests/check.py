@@ -48,6 +48,20 @@ def verify(source, name, proofs, *options, failure=None):
     return receipt.parent
 
 
+def compiler_transforms():
+    root = SELFHOST / "main.goose"
+    for name, example, unit in (("opt_flip_cmp", "flip", "optimizer"),
+                                ("cg_invert_comparison", "invert", "codegen")):
+        module = SELFHOST / f"{unit}.goose"
+        folder = verify(root, name, ROOT / "examples" / example,
+                        "--module", module, "--wasm", "-O2")
+        record = json.loads((folder / "receipt.json").read_text())
+        if record.get("module") != str(module.resolve()):
+            raise AssertionError("proof points at a different imported module")
+        run("node", ROOT / "tests/wasm.mjs", folder)
+        print(f"{name} passed 260 token inputs in the compiled selfhost library")
+
+
 def view_answer(name, sample, n, at, size):
     ok = at >= 0 and size >= 0 and at + size <= n
     field = bytes(sample[at:at + size]) if ok else b""
@@ -586,6 +600,7 @@ with tempfile.TemporaryDirectory() as directory:
     if SELFHOST.is_dir():
         classifiers += [(SELFHOST / "lexer.goose", "lex_digit", "lexer"),
                         (SELFHOST / "codegen_c_split.goose", "cc_split_word", "word")]
+        compiler_transforms()
     else:
         print("No selfhost checkout, skipping compiler examples")
     for source, name, example in classifiers:

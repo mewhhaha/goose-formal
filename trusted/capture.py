@@ -45,12 +45,13 @@ def chain(nodes, i):
         i = n["next"]
 
 
-def select(ir, name, params=None):
+def select(ir, name, params=None, module=0):
     nodes, tokens = ir["nodes"], ir["tokens"]
-    root = row(nodes, 0)
-    require(root["kind"] == 0, "missing root module")
+    roots = [n for n in nodes if n["kind"] == 0 and row(tokens, n["token"])["source"] == module]
+    require(len(roots) == 1, "expected exactly one matching module")
+    root = roots[0]
     matches = [n for n in chain(nodes, root["first"]) if n["kind"] == 3
-               and row(tokens, n["token"])["source"] == 0
+               and row(tokens, n["token"])["source"] == module
                and row(tokens, n["token"])["text"] == name]
     if params is not None:
         def label(p):
@@ -161,6 +162,7 @@ class Projection:
         self.types = ir["types"]
         self.symbols = ir["symbols"]
         self.bindings = {}
+        self.constants = {}
         self.projection = {}
         self.functions = {}
         self.active = set()
@@ -473,6 +475,25 @@ class Projection:
         if k == 17 and sym in scope:
             require(bindings[sym]["type"] == TYPES[ty][0], "name type changed")
             return f"G.Name{{{bindings[sym]['slot']}n}}"
+        if k == 17 and ty in (5, 6, 9):
+            symbol = row(self.symbols, sym)
+            require(symbol["owner"] == -1 and symbol["flags"] == 2, "expected a module constant")
+            decl = row(nodes, symbol["node"])
+            name = self.record(decl)
+            require(decl["kind"] == 10 and decl["flags"] == 256 and decl["symbol"] == sym
+                    and decl["token"] == symbol["name_token"] and name["text"] == t["text"]
+                    and decl["coerced_type"] == decl["captures"] == -1
+                    and symbol["type_id"] == decl["type_id"] == ty, "expected immutable global")
+            value = row(nodes, decl["right"])
+            self.record(value)
+            self.check_type(ty)
+            require(value["kind"] == 12 and value["type_id"] == ty
+                    and value["coerced_type"] == value["captures"] == -1
+                    and 0 <= value["integer"] < 1 << (63 if ty == 5 else TYPES[ty][3]),
+                    "expected an in-range integer literal for a global")
+            slot = self.constants.setdefault(sym, {"slot": len(self.constants), "name": name["text"],
+                                                   "declaration": decl["id"], "literal": value["id"]})
+            return f"G.Constant{{{slot['slot']}n, {value['integer']}n}}"
         if k == 15 and ty == 1 and t["text"] in ("true", "false"):
             return "G.Boolean{" + t["text"].title() + "{}}"
         if k == 12 and ty in (5, 6, 9) and 0 <= n["integer"] < 1 << (63 if ty == 5 else TYPES[ty][3]):
@@ -481,12 +502,13 @@ class Projection:
             return "G.Not{" + term(n["left"]) + "}"
         if k == 19 and t["text"] in OPS:
             op = t["text"]
-            allowed = (1,) if op in ("&&", "||") else (9,) if op == "-" else (6, 9)
+            allowed = (1,) if op in ("&&", "||") else (9,) if op == "-" else (5, 6, 9)
             operand = row(nodes, n["left"])["type_id"]
             require(sym == -1 and n["integer"] == t["kind"] and ty == (9 if op == "-" else 1)
                     and operand in allowed and row(nodes, n["right"])["type_id"] == operand,
                     f"unsupported operator types at node {i}")
-            return f"G.Binary{{S.{OPS[op]}{{}}, {term(n['left'])}, {term(n['right'])}}}"
+            prefix = "Signed" if operand == 5 and op in ("<", ">", "<=", ">=") else ""
+            return f"G.Binary{{S.{prefix}{OPS[op]}{{}}, {term(n['left'])}, {term(n['right'])}}}"
         if k == 27 and ty == 1:
             return f"G.If{{{term(n['left'])}, {term(n['right'])}, {term(n['third'])}}}"
         if k == 11 and row(nodes, n["first"])["next"] == -1:
@@ -532,12 +554,14 @@ class Projection:
         raise ValueError(f"IR capture: unsupported node {i} on line {t['line']}")
 
 
-def capture(ir, name, params=None):
+def capture(ir, name, params=None, module=0):
     project = Projection(ir)
-    fn = project.function(select(ir, name, params))
+    fn = project.function(select(ir, name, params, module))
     nodes = list(project.projection.values())
     evidence = {"function": name, "root": fn["root"], "symbols": project.bindings,
                 "uses_memory": project.memory, "functions": list(project.functions.values()),
                 "nodes": nodes, "tokens": [ir["tokens"][i] for i in sorted({n["token"] for n in nodes})]}
+    if project.constants:
+        evidence["constants"] = project.constants
     parameters = [12, 5, *fn["params"][1:]] if fn["reference"] else fn["params"]
     return Capture(parameters, fn["results"], project.definitions, evidence)

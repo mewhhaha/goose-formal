@@ -142,6 +142,7 @@ PLAIN = {
     0x6a: "Add32", 0xa7: "Wrap64", 0xc0: "Extend8",
     0x46: "Eq32", 0x47: "Ne32", 0x49: "Lt32", 0x4b: "Gt32", 0x4d: "Le32", 0x4f: "Ge32",
     0x45: "Eqz32", 0x51: "Eq64", 0x52: "Ne64", 0x54: "Lt64", 0x56: "Gt64",
+    0x53: "LtS64", 0x55: "GtS64", 0x57: "LeS64",
     0x58: "Le64", 0x59: "GeS64", 0x5a: "Ge64", 0x71: "And32", 0x7d: "Sub64", 0x88: "Shr64",
 }
 INDEXED = {0x20: "Get", 0x21: "Set", 0x22: "Tee", 0x0c: "Br", 0x0d: "BrIf"}
@@ -169,7 +170,9 @@ def instruction(r, op):
         return "Mask32{}"
     if op == 0x42:
         n = r.byte()
-        expect(n < 64, "unsupported i64.const")
+        if n >= 64:
+            expect(192 <= n <= 255 and r.byte() == 0, "unsupported i64.const")
+            n -= 128
         return "Count64{}" if n == 32 else f"Const64{{{n}n}}"
     if op in (0x29, 0x37):
         expect(r.u32() == 3 and r.u32() == 0, "expected aligned word operation with zero offset")
@@ -180,21 +183,24 @@ def instruction(r, op):
     raise ValueError(f"Wasm capture: unsupported opcode 0x{op:02x} at byte {r.base+r.i-1}")
 
 
-def sequence(r, call, stop=0x0b, allow_jump=True):
+def sequence(r, call, stop=0x0b, local_depth=None):
+    # In a value conditional, branches may target nested void blocks
+    # without crossing the value-producing label.
+    inner = None if local_depth is None else local_depth + 1
     ops = []
     while (op := r.byte()) != stop:
         if op in (2, 3):
             expect(r.byte() == 0x40, "expected empty block type")
             label = "Block" if op == 2 else "Loop"
-            ops.append("W." + label + "{" + sequence(r, call, allow_jump=allow_jump))
+            ops.append("W." + label + "{" + sequence(r, call, local_depth=inner))
         elif op == 4:
             kind = r.byte()
             if kind == 0x40:
-                ops.append("W.IfVoid{" + sequence(r, call, allow_jump=allow_jump))
+                ops.append("W.IfVoid{" + sequence(r, call, local_depth=inner))
             else:
                 expect(kind == 0x7f, "expected i32 conditional")
-                yes = sequence(r, call, 5, False)
-                no = sequence(r, call, 11, False)
+                yes = sequence(r, call, 5, 0)
+                no = sequence(r, call, 11, 0)
                 ops.append("W.If32{" + yes + ", " + no)
         elif op == 0x10:
             index = r.u32()
@@ -208,7 +214,8 @@ def sequence(r, call, stop=0x0b, allow_jump=True):
                 arity = call(index)
                 ops.append(f"W.Call{{{index}n, {arity}n, callee{index}()")
         else:
-            expect(allow_jump or op not in (0x0c, 0x0d), "jump inside value conditional")
+            if local_depth is not None and op in (0x0c, 0x0d):
+                expect(r.i < len(r.data) and r.data[r.i] < local_depth, "branch exits value conditional")
             ops.append("W.Step{W." + instruction(r, op))
     return "".join(op + ",\n    " for op in ops) + "W.End{}" + "}" * len(ops)
 
@@ -283,12 +290,16 @@ class Target:
       {==}
     case h <> t 1n+i:
       execution(t, i, ptr0, m)"""
-        elif parameters == [6]:
+        elif parameters in ([6], [5], [9]):
             # Different short-circuit trees need not reduce to the same
-            # symbolic term. Cover the byte domain and the entire Nat tail.
+            # symbolic term. Split at small literals, then check one
+            # universal case for the entire tail, including negative i64s.
+            count = 256 if parameters == [6] else 1 + max(
+                (n["integer"] for n in capture.evidence["nodes"]
+                 if n["kind"] == 12 and 0 <= n["integer"] < 128), default=0)
             body = "  match p0:\n"
-            body += "".join(f"    case {n}n:\n      {{==}}\n" for n in range(256))
-            body += "    case 256n+rest:\n      {==}"
+            body += "".join(f"    case {n}n:\n      {{==}}\n" for n in range(count))
+            body += f"    case {count}n+rest:\n      {{==}}"
         elif 0 < len(booleans) <= 6:
             # Case splitting is only a proof-search convenience. For larger
             # signatures try conversion directly instead of generating 2^n arms.
@@ -349,7 +360,7 @@ law compiled:
 
 
 def decode(ir, captured, source, stats, module):
-    expect(captured.results in ([1], [6, 1], [2, 1], [12, 1]), "unsupported result signature")
+    expect(captured.results in ([1], [5], [9], [6, 1], [2, 1], [12, 1]), "unsupported result signature")
     if 12 in captured.results:
         expect(captured.parameters.count(12) == 1, "returned view needs exactly one input buffer")
     functions = captured.evidence["functions"]
