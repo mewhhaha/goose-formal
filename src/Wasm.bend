@@ -19,6 +19,10 @@ type Instr is Data:
   Wrap64{}
   Add32{}
   Load8{}
+  Load64{}
+  Store64{}
+  Add64{}
+  Drop{}
   Extend8{}
   Abort{index: Nat}
   And32{}
@@ -58,6 +62,9 @@ type Slot is Data:
   Pointer{address: Nat, data: List<&2, Nat>}
   Offset{value: Nat}
   Address{base: Nat, offset: Nat, data: List<&2, Nat>}
+  Ref{location: Nat, address: Nat, data: List<&2, Nat>, position: Nat}
+  Position{}
+  Sum{left: Nat, right: Nat}
   Saved{}
   Mask{}
   Count{}
@@ -71,11 +78,39 @@ type Stack is Data:
   EmptyStack{}
   Push{top: Slot, rest: Stack}
 
+# Stack-pointer state and the optional exclusive cursor cell are carried
+# through nested calls. Ref denotes the sole incoming record address,
+# Position that address plus 8. The first field is immutable.
+type State is Data:
+  Plain{global: Slot}
+  Borrowed{global: Slot, data: List<&2, Nat>, position: Nat}
+
+def initial(arg: Slot) -> State:
+  match arg:
+    case Ref{location, ptr, data, pos}:
+      Borrowed{Saved{}, data, pos}
+    case _:
+      Plain{Saved{}}
+
+def read_sp(state: State) -> Slot:
+  match state:
+    case Plain{sp}:
+      sp
+    case Borrowed{sp, data, pos}:
+      sp
+
+def write_sp(state: State, value: Slot) -> State:
+  match state:
+    case Plain{sp}:
+      Plain{value}
+    case Borrowed{sp, data, pos}:
+      Borrowed{value, data, pos}
+
 # Fork records both continuations until the return is observed. Its
 # condition chooses one, so a trap on a skipped path has no effect.
 type Flow is Data:
-  Run{locals: Locals, stack: Stack, sp: Slot}
-  Jump{depth: Nat, locals: Locals, sp: Slot}
+  Run{locals: Locals, stack: Stack, state: State}
+  Jump{depth: Nat, locals: Locals, state: State}
   Fork{condition: Bool, yes: Flow, no: Flow}
   Trap{}
 
@@ -134,82 +169,111 @@ def byte(data: List<&2, Nat>, i: Nat) -> Nat:
       byte(t, j)
 
 # Fail on an unsupported use even when the value would later be discarded.
-def push(value: Slot, ls: Locals, stack: Stack, sp: Slot) -> Flow:
+def push(value: Slot, ls: Locals, stack: Stack, state: State) -> Flow:
   match value:
     case Unknown{}:
       Trap{}
     case x:
-      Run{ls, Push{x, stack}, sp}
+      Run{ls, Push{x, stack}, state}
 
-def step(i: Instr, stack: Stack, +ls: Locals, +sp: Slot, m: Nat) -> Flow:
+def load64(stack: Stack, ls: Locals, state: State) -> Flow:
+  match stack state:
+    case Push{Ref{location, ptr, data, old}, s} Borrowed{sp, +xs, pos}:
+      Run{ls, Push{Packed{ptr, S.count(xs), xs}, s}, Borrowed{sp, xs, pos}}
+    case Push{Position{}, s} Borrowed{sp, xs, +pos}:
+      Run{ls, Push{Long{pos}, s}, Borrowed{sp, xs, pos}}
+    case _ _:
+      Trap{}
+
+# A sum can only be committed to the position field and must fit the
+# buffer length. This excludes wrapping the i64 addition on success.
+def store64(stack: Stack, ls: Locals, state: State) -> Flow:
+  match stack state:
+    case Push{Sum{pos, by}, Push{Position{}, s}} Borrowed{sp, +xs, old}:
+      +next = Nat.add(by, pos)
+      Fork{Nat.is_le(next, S.count(xs)), Run{ls, s, Borrowed{sp, xs, next}}, Trap{}}
+    case _ _:
+      Trap{}
+
+def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
   match i stack:
     case Get{n} s:
-      push(get(ls, n), ls, s, sp)
+      push(get(ls, n), ls, s, state)
     case Set{n} Push{x, s}:
-      Run{SetAt{n, x, ls}, s, sp}
+      Run{SetAt{n, x, ls}, s, state}
     case Tee{n} Push{+x, s}:
-      Run{SetAt{n, x, ls}, Push{x, s}, sp}
+      Run{SetAt{n, x, ls}, Push{x, s}, state}
     case ReadSP{} s:
-      Run{ls, Push{sp, s}, sp}
+      Run{ls, Push{read_sp(state), s}, state}
     case WriteSP{} Push{x, s}:
-      Run{ls, s, x}
+      Run{ls, s, write_sp(state, x)}
     case Br{d} EmptyStack{}:
-      Jump{d, ls, sp}
+      Jump{d, ls, state}
     case BrIf{d} Push{Flag{b}, EmptyStack{}}:
-      Fork{b, Jump{d, ls, sp}, Run{ls, EmptyStack{}, sp}}
+      Fork{b, Jump{d, ls, state}, Run{ls, EmptyStack{}, state}}
     case Br{d} _:
       Trap{}
     case BrIf{d} _:
       Trap{}
     case False32{} s:
-      Run{ls, Push{Flag{False{}}, s}, sp}
+      Run{ls, Push{Flag{False{}}, s}, state}
     case True32{} s:
-      Run{ls, Push{Flag{True{}}, s}, sp}
+      Run{ls, Push{Flag{True{}}, s}, state}
     case Small32{n} s:
-      Run{ls, Push{Small{n}, s}, sp}
+      Run{ls, Push{Small{n}, s}, state}
     case Mask32{} s:
-      Run{ls, Push{Mask{}, s}, sp}
+      Run{ls, Push{Mask{}, s}, state}
     case Count64{} s:
-      Run{ls, Push{Count{}, s}, sp}
+      Run{ls, Push{Count{}, s}, state}
     case And32{} Push{Mask{}, Push{Flag{b}, s}}:
-      Run{ls, Push{Flag{b}, s}, sp}
+      Run{ls, Push{Flag{b}, s}, state}
     case And32{} Push{Mask{}, Push{Small{x}, s}}:
-      Run{ls, Push{Small{x}, s}, sp}
+      Run{ls, Push{Small{x}, s}, state}
     case Eqz32{} Push{Flag{b}, s}:
-      Run{ls, Push{Flag{Bool.not(b)}, s}, sp}
+      Run{ls, Push{Flag{Bool.not(b)}, s}, state}
     case Shr64{} Push{Count{}, Push{Packed{addr, len, data}, s}}:
-      Run{ls, Push{Long{len}, s}, sp}
+      Run{ls, Push{Long{len}, s}, state}
     case Const64{n} s:
-      Run{ls, Push{Long{n}, s}, sp}
+      Run{ls, Push{Long{n}, s}, state}
     case Wrap64{} Push{Packed{ptr, size, data}, s}:
-      Run{ls, Push{Pointer{ptr, data}, s}, sp}
+      Run{ls, Push{Pointer{ptr, data}, s}, state}
     case Wrap64{} Push{Long{n}, s}:
-      Run{ls, Push{Offset{n}, s}, sp}
+      Run{ls, Push{Offset{n}, s}, state}
+    case Drop{} Push{x, s}:
+      Run{ls, s, state}
+    case Add32{} Push{Small{8n}, Push{Ref{location, ptr, data, pos}, s}}:
+      Run{ls, Push{Position{}, s}, state}
+    case Load64{} s:
+      load64(s, ls, state)
+    case Store64{} s:
+      store64(s, ls, state)
+    case Add64{} Push{Long{by}, Push{Long{pos}, s}}:
+      Run{ls, Push{Sum{pos, by}, s}, state}
     case Add32{} Push{Offset{i}, Push{Pointer{ptr, data}, s}}:
-      Run{ls, Push{Address{ptr, i, data}, s}, sp}
+      Run{ls, Push{Address{ptr, i, data}, s}, state}
     case Load8{} Push{Address{ptr, +i, +data}, s}:
-      Fork{Nat.is_lt(i, S.count(data)), Run{ls, Push{Small{byte(data, i)}, s}, sp}, Trap{}}
+      Fork{Nat.is_lt(i, S.count(data)), Run{ls, Push{Small{byte(data, i)}, s}, state}, Trap{}}
     case Extend8{} Push{Small{x}, s}:
-      Run{ls, Push{Signed8{x}, s}, sp}
+      Run{ls, Push{Signed8{x}, s}, state}
     case Extend8{} Push{Flag{False{}}, s}:
-      Run{ls, Push{Signed8{0n}, s}, sp}
+      Run{ls, Push{Signed8{0n}, s}, state}
     case Extend8{} Push{Flag{True{}}, s}:
-      Run{ls, Push{Signed8{1n}, s}, sp}
+      Run{ls, Push{Signed8{1n}, s}, state}
     case Abort{target} _:
       Trap{}
     case op Push{Small{b}, Push{Small{a}, s}}:
-      push(compare32(op, a, b), ls, s, sp)
+      push(compare32(op, a, b), ls, s, state)
     case op Push{Long{b}, Push{Long{a}, s}}:
-      push(compare(op, a, b, m), ls, s, sp)
+      push(compare(op, a, b, m), ls, s, state)
     case _ _:
       Trap{}
 
 def leave(f: Flow) -> Flow:
   match f:
-    case Jump{0n, ls, sp}:
-      Run{ls, EmptyStack{}, sp}
-    case Jump{1n+d, ls, sp}:
-      Jump{d, ls, sp}
+    case Jump{0n, ls, state}:
+      Run{ls, EmptyStack{}, state}
+    case Jump{1n+d, ls, state}:
+      Jump{d, ls, state}
     case Fork{b, y, n}:
       Fork{b, leave(y), leave(n)}
     case other:
@@ -217,19 +281,19 @@ def leave(f: Flow) -> Flow:
 
 # The supported calls have just the arguments on the stack. The last
 # argument is on top and fills the highest numbered parameter.
-def enter(+arity: Nat, stack: Stack, ls: Locals, sp: Slot) -> Flow:
+def enter(+arity: Nat, stack: Stack, ls: Locals, state: State) -> Flow:
   match arity stack:
     case 0n EmptyStack{}:
-      Run{ls, EmptyStack{}, sp}
+      Run{ls, EmptyStack{}, state}
     case 1n+n Push{x, rest}:
-      enter(n, rest, SetAt{n, x, ls}, sp)
+      enter(n, rest, SetAt{n, x, ls}, state)
     case _ _:
       Trap{}
 
 def resume(result: Flow, +caller: Locals) -> Flow:
   match result:
-    case Run{frame, stack, sp}:
-      Run{caller, stack, sp}
+    case Run{frame, stack, state}:
+      Run{caller, stack, state}
     case Fork{b, yes, no}:
       Fork{b, resume(yes, caller), resume(no, caller)}
     case _:
@@ -241,44 +305,54 @@ def exec(+code: Code, f: Flow, +m: Nat) -> Flow:
       x
     case c Fork{b, l, r}:
       Fork{b, exec(c, l, m), exec(c, r, m)}
-    case _ Jump{d, ls, sp}:
-      Jump{d, ls, sp}
-    case Step{i, tail} Run{ls, s, sp}:
-      exec(tail, step(i, s, ls, sp, m), m)
-    case Block{body, tail} Run{ls, EmptyStack{}, sp}:
-      exec(tail, leave(exec(body, Run{ls, EmptyStack{}, sp}, m)), m)
-    case Call{index, arity, body, tail} Run{+ls, stack, sp}:
-      called = exec(body, enter(arity, stack, BaseLocals{}, sp), m)
+    case _ Jump{d, ls, state}:
+      Jump{d, ls, state}
+    case Step{i, tail} Run{ls, s, state}:
+      exec(tail, step(i, s, ls, state, m), m)
+    case Block{body, tail} Run{ls, EmptyStack{}, state}:
+      exec(tail, leave(exec(body, Run{ls, EmptyStack{}, state}, m)), m)
+    case Call{index, arity, body, tail} Run{+ls, stack, state}:
+      called = exec(body, enter(arity, stack, BaseLocals{}, state), m)
       exec(tail, resume(called, ls), m)
-    case IfVoid{yes, tail} Run{ls, Push{Flag{b}, EmptyStack{}}, sp}:
-      +state : Flow = Run{ls, EmptyStack{}, sp}
+    case IfVoid{yes, tail} Run{ls, Push{Flag{b}, EmptyStack{}}, state}:
+      +state : Flow = Run{ls, EmptyStack{}, state}
       exec(tail, leave(Fork{b, exec(yes, state, m), state}), m)
-    case If32{yes, no, tail} Run{ls, Push{Flag{b}, s}, sp}:
-      +state : Flow = Run{ls, s, sp}
+    case If32{yes, no, tail} Run{ls, Push{Flag{b}, s}, state}:
+      +state : Flow = Run{ls, s, state}
       paths : Flow = Fork{b, exec(yes, state, m), exec(no, state, m)}
       exec(tail, leave(paths), m)
     case _ _:
       Trap{}
 
+def result(stack: Stack) -> S.Value:
+  match stack:
+    case Push{Small{x}, EmptyStack{}}:
+      S.word(x)
+    case Push{Flag{b}, EmptyStack{}}:
+      S.bit(b)
+    case Push{Flag{b}, Push{Signed8{x}, EmptyStack{}}}:
+      S.Good{S.Pair{S.Int{8n, x}, S.Bit{b}}}
+    case Push{Flag{b}, Push{Small{x}, EmptyStack{}}}:
+      S.Good{S.Pair{S.Word{x}, S.Bit{b}}}
+    case Push{Flag{b}, Push{Flag{False{}}, EmptyStack{}}}:
+      S.Good{S.Pair{S.Word{0n}, S.Bit{b}}}
+    case Push{Flag{b}, Push{Flag{True{}}, EmptyStack{}}}:
+      S.Good{S.Pair{S.Word{1n}, S.Bit{b}}}
+    case _:
+      S.Fault{}
+
 # Decode an ABI result only when the original global has been restored.
 def observe(f: Flow) -> S.Value:
   match f:
-    case Run{ls, Push{Small{x}, EmptyStack{}}, Saved{}}:
-      S.word(x)
-    case Run{ls, Push{Flag{b}, EmptyStack{}}, Saved{}}:
-      S.bit(b)
-    case Run{ls, Push{Flag{b}, Push{Signed8{x}, EmptyStack{}}}, Saved{}}:
-      S.Good{S.Pair{S.Int{8n, x}, S.Bit{b}}}
-    case Run{ls, Push{Flag{b}, Push{Small{x}, EmptyStack{}}}, Saved{}}:
-      S.Good{S.Pair{S.Word{x}, S.Bit{b}}}
-    case Run{ls, Push{Flag{b}, Push{Flag{False{}}, EmptyStack{}}}, Saved{}}:
-      S.Good{S.Pair{S.Word{0n}, S.Bit{b}}}
-    case Run{ls, Push{Flag{b}, Push{Flag{True{}}, EmptyStack{}}}, Saved{}}:
-      S.Good{S.Pair{S.Word{1n}, S.Bit{b}}}
+    case Run{ls, stack, Plain{Saved{}}}:
+      result(stack)
+    case Run{ls, stack, Borrowed{Saved{}, data, pos}}:
+      S.apply(~S.pair, result(stack), S.cursor(data, pos))
     case Fork{b, y, n}:
       S.choose(S.bit(b), observe(y), observe(n))
     case _:
       S.Fault{}
 
 def run(code: Code, locals: Locals, m: Nat) -> S.Value:
-  observe(exec(code, Run{locals, EmptyStack{}, Saved{}}, m))
+  +ls = locals
+  observe(exec(code, Run{ls, EmptyStack{}, initial(get(ls, 0n))}, m))

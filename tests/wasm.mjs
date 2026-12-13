@@ -65,6 +65,28 @@ if (name === "select") {
   for (const i of [-1n, -(1n << 63n), 256n, (1n << 63n) - 1n]) {
     assert.deepEqual(call(slice, i), [0, 0]);
   }
+} else if (name === "read_u8" && wasm.record) {
+  const { bytes, offsets } = JSON.parse(readFileSync(0, "utf8"));
+  const memory = instance.exports.memory.buffer;
+  const actual = Buffer.from(memory);
+  const expected = Buffer.from(actual);
+  for (let size = 0; size <= bytes.length; ++size) {
+    for (const [record, data] of [[257, actual.length - size], [actual.length - 16, 1025]]) {
+      for (const mem of [actual, expected]) {
+        mem.set(bytes.slice(0, size), data);
+        mem.writeBigUInt64LE((BigInt(size) << 32n) | BigInt(data), record);
+      }
+      for (const offset of offsets.map(BigInt)) {
+        actual.writeBigInt64LE(offset, record + 8);
+        const ok = offset >= 0n && offset < size;
+        const want = ok ? [bytes[Number(offset)], 1] : [0, 0];
+        expected.writeBigInt64LE(ok ? offset + 1n : offset, record + 8);
+        assert.deepEqual(call(record), want);
+        assert.equal(instance.exports.memory.buffer, memory);
+        assert(actual.equals(expected), `memory mismatch at record ${record}, offset ${offset}`);
+      }
+    }
+  }
 } else if (name === "read_u8") {
   const { bytes, offsets } = JSON.parse(readFileSync(0, "utf8"));
   const mem = new Uint8Array(instance.exports.memory.buffer);

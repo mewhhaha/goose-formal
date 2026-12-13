@@ -70,8 +70,6 @@ def extract(source, function, optimization=None, params=None):
     captured = capture(tables, function, params)
     target = None
     if options:
-        if captured.reference:
-            raise ValueError("the Wasm proof does not yet support exclusive references")
         with tempfile.TemporaryDirectory(dir=BUILD) as directory:
             stats = Path(directory) / "stats.json"
             binary = Path(directory) / "Module.wasm"
@@ -94,6 +92,8 @@ def extract(source, function, optimization=None, params=None):
 def hashes(folder, target, version=FORMAT):
     extras = (*WASM_FILES, "Target.bend", "Module.wasm") if target is not None else ()
     helpers = [name for name in (*PROOF_LIBRARY, "Memory.bend", "Bounds.bend") if (folder / name).exists()]
+    if target and (folder / "BACKEND.bend").exists():
+        helpers.append("BACKEND.bend")
     if version >= 4:
         helpers.append("Safety.bend")
     return {name: digest((folder / name).read_bytes()) for name in (*ARTIFACTS, *extras, *helpers)}
@@ -114,8 +114,13 @@ def check(folder, model, captured, target, receipt, proofs):
             shutil.copyfile(ROOT / "src" / name, folder / name)
         if captured.memory:
             shutil.copyfile(ROOT / "src/Memory.bend", folder / "Memory.bend")
-        modules["Target.bend"] = quoted.module(captured)
-        modules["Verify.bend"] = "import ./Target.bend as Target\n" + modules["Verify.bend"]
+        manual = (proofs / "BACKEND.bend").is_file()
+        modules["Target.bend"], finish = quoted.modules(captured, manual)
+        imports = "import ./Target.bend as Target\n"
+        if manual:
+            shutil.copyfile(proofs / "BACKEND.bend", folder / "BACKEND.bend")
+            imports += "import ./BACKEND.bend as Backend\n"
+        modules["Verify.bend"] = imports + modules["Verify.bend"] + "\n" + finish
     require_total(modules, captured, target, (proofs / "PROOF.bend").read_text())
     for name, text in modules.items():
         (folder / name).write_text(text)
@@ -161,6 +166,10 @@ def check(folder, model, captured, target, receipt, proofs):
             receipt["assumptions"].append(
                 "The immutable slice occupies valid linear memory at its packed address, "
                 "with address + length <= 2^32.")
+        if captured.reference:
+            receipt["assumptions"].append(
+                "The exclusive 16-byte Wasm record is disjoint from the slice. "
+                "Its packed slice and i64 position are at byte offsets 0 and 8.")
         receipt["excluded"] = ["callers", "functions outside the proof", "compiler correctness in general",
                                "runtime and host", "native code"]
     return receipt
@@ -211,7 +220,9 @@ def replay(path, kernel_only):
         return
     source = Path(receipt["source"]).resolve()
     proofs = Path(receipt["proofs"]).resolve()
-    for name in USER_PROOFS:
+    for name in (*USER_PROOFS, "BACKEND.bend"):
+        if name == "BACKEND.bend" and name not in receipt["artifacts_sha256"]:
+            continue
         compare(receipt["artifacts_sha256"][name], digest((proofs / name).read_bytes()), name)
     for filename, sha in receipt["sources_sha256"].items():
         compare(sha, digest(Path(filename).read_bytes()), filename)

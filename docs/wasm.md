@@ -47,7 +47,8 @@ incoming stack pointer. A result requires the expected stack shape and
 global 1 restored to its incoming value. A fork
 retains two alternatives through the rest of the block. The test selects
 one at observation, so only faults on that path count. The interpreter
-has no loops, calls into the host or memory writes.
+has no loops or calls into the host. The only write supported is a
+bounded increment of an exclusive record's position field.
 
 ## Byte loads and calls
 
@@ -78,6 +79,28 @@ the engine's check against the end of linear memory.
   At a limit of 2^32 this excludes truncation and wrapping on that path.
 - The ABI assumes the supplied bytes occupy the specified immutable
   memory range and the base address plus length is at most 2^32.
+
+## A mutable record
+
+The `Reader&` overload takes a Wasm32 address. The verifier checks the
+compiler's field offsets and sizes. It expects a 16-byte record with the
+packed slice at offset 0 and the i64 position at offset 8. The caller must
+supply a valid, exclusive record disjoint from the slice. The interpreter
+tracks the position as a cell shared by nested calls. It recognizes the
+typed field loads, addition and store, and includes the final cell and
+byte buffer in its observation. A store beyond the length faults.
+
+The [execution proof](../examples/reader/BACKEND.bend) keeps the success
+and failure states abstract while proving the branch conditions by
+induction. It then uses the source contract to show that both the result
+and the final record agree. The kernel checks that these branches are
+exactly the behavior of the quoted instructions. At `-O0` this includes
+calls to `read_u8` and `advance`. At `-O2` both are inlined.
+
+The record model assumes the specified layout and interpretation of
+64-bit memory operations. The runtime test compares every byte of linear
+memory with the expected post-state, including unaligned records and
+records at the end of memory.
 
 ## Assumptions and limits
 

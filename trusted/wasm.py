@@ -94,8 +94,18 @@ def locate(ir, function, source, stats, module):
     funcs.done()
     expect(rank < len(indices) and indices[rank] < len(signatures), "missing signature")
     signature = signatures[indices[rank]]
+    reference = function["reference"]
+    ref_id = reference["id"] if reference else None
+    if reference:
+        layout = ir["types"][reference["element"]]
+        fields = [ir["nodes"][i] for i in reference["fields"]]
+        expect(ir["pointer_bytes"] == 4 and ir["types"][ref_id]["size"] == 4
+               and layout["size"] == 16 and [f["integer"] for f in fields] == [0, 8]
+               and all(ir["types"][f["type_id"]]["size"] == 8 for f in fields),
+               "unsupported Wasm32 cursor layout")
+
     def abi(types):
-        return bytes(0x7f if t in (1, 2, 6) else 0x7e for t in types)
+        return bytes(0x7f if t in (1, 2, 6, ref_id) else 0x7e for t in types)
 
     expect(signature == (abi(function["params"]), abi(function["results"])),
            "Wasm signature differs from Goose ABI")
@@ -120,12 +130,14 @@ def locate(ir, function, source, stats, module):
         locals_.append([num, "i32" if ty == 0x7f else "i64"])
     return body, {"function_index": count + rank, "exports": exported, "name": name,
                   "results": [TYPES[i][0] for i in function["results"]],
-                  "parameters": [TYPES[i][0] for i in function["params"]],
+                  "parameters": [reference["name"] if i == ref_id else TYPES[i][0]
+                                 for i in function["params"]],
                   "local_groups": locals_, "body_offset": body.base,
                   "instruction_offset": body.base + body.i, "end_offset": body.base + len(body.data)}
 
 
 PLAIN = {
+    0x1a: "Drop", 0x7c: "Add64",
     0x6a: "Add32", 0xa7: "Wrap64", 0xc0: "Extend8",
     0x46: "Eq32", 0x47: "Ne32", 0x49: "Lt32", 0x4b: "Gt32", 0x4d: "Le32", 0x4f: "Ge32",
     0x45: "Eqz32", 0x51: "Eq64", 0x52: "Ne64", 0x54: "Lt64", 0x56: "Gt64",
@@ -158,6 +170,9 @@ def instruction(r, op):
         n = r.byte()
         expect(n < 64, "unsupported i64.const")
         return "Count64{}" if n == 32 else f"Const64{{{n}n}}"
+    if op in (0x29, 0x37):
+        expect(r.u32() == 3 and r.u32() == 0, "expected aligned word operation with zero offset")
+        return "Load64{}" if op == 0x29 else "Store64{}"
     if op == 0x2d:
         expect(r.u32() == 0 and r.u32() == 0, "expected byte load with zero offset")
         return "Load8{}"
@@ -221,7 +236,7 @@ class Target:
     metadata: dict
     bodies: dict
 
-    def module(self, capture):
+    def modules(self, capture, manual=False):
         parameters = capture.parameters
         memory_import = "import ./Memory.bend as Memory\n" if capture.memory else ""
         names = [f"p{i}" for i in range(len(parameters))]
@@ -229,6 +244,8 @@ class Target:
         args = ", ".join(names)
         locals_ = "W.BaseLocals{}"
         for i, t in enumerate(parameters):
+            if capture.reference and i == 1:
+                continue
             if t == 12:
                 names.append(f"ptr{i}")
                 params.append(f"ptr{i}: Nat")
@@ -239,14 +256,20 @@ class Target:
                     slot = f"W.Packed{{ptr{i}, p{i}, Nil{{}}}}"
             else:
                 slot = {1: "W.Flag", 2: "W.Signed8", 6: "W.Small"}.get(t, "W.Long") + f"{{p{i}}}"
-            locals_ = f"W.SetAt{{{i}n, {slot}, {locals_}}}"
+            if capture.reference and i == 0:
+                slot = "W.Ref{record, ptr0, p0, p1}"
+            index = i - int(bool(capture.reference) and i > 0)
+            locals_ = f"W.SetAt{{{index}n, {slot}, {locals_}}}"
+        if capture.reference:
+            names.append("record")
+            params.append("record: Nat")
         binder = "".join(f"  for {param.lstrip('+')}\n" for param in params)
         vals = ", ".join(names)
         wasm = f"W.run(code(), inputs({vals}), m)"
         goose = f"G.eval(C.tree(), C.inputs({args}), S.Modulo{{m}})"
         body = "  {==}"
         booleans = [f"p{i}" for i, t in enumerate(parameters) if t == 1]
-        if parameters == [12, 5] and capture.memory:
+        if parameters == [12, 5] and capture.memory and not capture.reference:
             body = """  match p0 p1:
     case Nil{} 0n:
       {==}
@@ -280,8 +303,15 @@ class Target:
         observed = f"S.predicate({wasm})" if capture.predicate else wasm
         hole = "S.predicate(_)" if capture.predicate else "_"
         reusable = binder.replace("for ", "for +")
-        execution = "execution(" + ", ".join(names + ["m"]) + ")"
-        return f"""import Base
+        arguments = ", ".join(names + ["m"])
+        implementation = "" if manual else f"def execution({arguments}):\n{body}\n"
+        prefix = "Target." if manual else ""
+        invocation = f"W.run({prefix}code(), {prefix}inputs({vals}), m)"
+        finish = f"""def {prefix}compiled({arguments}, answer, ok):
+  %Equal.sym(S.Value, {invocation}, {goose}, {prefix}execution({arguments})) : {{{hole} == {success} : {result}}}
+  R.{lemma}(C.tree(), C.inputs({args}), m, answer, ok)
+"""
+        program = f"""import Base
 import ./Semantics.bend as S
 import ./Goose.bend as G
 import ./Capture.bend as C
@@ -305,19 +335,15 @@ law execution:
 {binder}  for m: Nat
   {{{wasm} == {goose} : S.Value}}
 
-def execution({", ".join(names + ["m"])}):
-{body}
-
+{implementation}
 law compiled:
 {reusable}  for +m: Nat
   for answer: {payload}
   for ok: {{Model.run({args}) == {success} : {result}}}
   {{{observed} == {success} : {result}}}
 
-def compiled({", ".join(names + ["m", "answer", "ok"])}):
-  %Equal.sym(S.Value, {wasm}, {goose}, {execution}) : {{{hole} == {success} : {result}}}
-  R.{lemma}(C.tree(), C.inputs({args}), m, answer, ok)
 """
+        return (program, finish) if manual else (program + finish, "")
 
 
 def decode(ir, captured, source, stats, module):
@@ -360,6 +386,8 @@ def decode(ir, captured, source, stats, module):
     visit(main)
     meta = located[main][1]
     meta["memory"] = captured.memory
+    if captured.reference:
+        meta["record"] = {"bytes": 16, "slice_offset": 0, "position_offset": 8}
     meta["callees"] = [located[i][1] for i in bodies if i != main]
     meta["calls"] = bodies[main].calls
     return Target(meta, bodies)

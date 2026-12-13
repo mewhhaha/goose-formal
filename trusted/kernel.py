@@ -146,8 +146,9 @@ def exact_checks(kernel, signature, wasm):
     runner = evaluate(count)
     if wasm is not None:
         actuals = [f"+x{i}" if memory and t == 12 else f"x{i}" for i, t in enumerate(params)]
-        actuals += [f"x{count+i}" for i in range(params.count(12))]
-        inputs = formals + ["Nat"] * (params.count(12) + 1)
+        pointers = params.count(12) + int(bool(signature.get("reference")))
+        actuals += [f"x{count+i}" for i in range(pointers)]
+        inputs = formals + ["Nat"] * (pointers + 1)
         slots = apply("Target_3a_inputs", actuals)
         m = len(actuals)
         runner = f"(Wasm_3a_run Target_3a_code {slots} x{m})"

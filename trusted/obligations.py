@@ -50,6 +50,9 @@ law total:
             if t == 12:
                 names.append(f"ptr{i}")
                 context += f"  for +ptr{i}: Nat\n"
+        if capture.reference:
+            names.append("record")
+            context += "  for +record: Nat\n"
         machine = f"W.run(Target.code(), Target.inputs({', '.join(names)}), m)"
         transport = "Target.compiled"
     else:

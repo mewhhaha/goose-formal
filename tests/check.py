@@ -59,6 +59,7 @@ def compare(work, folder, reader, cursor):
     transitions = [answer + (offset + answer[1]).to_bytes(8, "little", signed=True)
                    for (_, offset), answer in zip(reads, answers)]
     request = json.dumps({"bytes": sample, "offsets": list(map(str, values))}).encode()
+    run("node", ROOT / "tests/wasm.mjs", cursor, input=request)
     observed = run("node", ROOT / "tests/wasm.mjs", reader, input=request)
     if observed != b"".join(answers):
         raise AssertionError("verified Wasm reader disagrees with byte specification")
@@ -398,6 +399,25 @@ def signed_reader():
     print("All 256 signed byte patterns passed before and after inlining")
 
 
+def changed_store(work, folder):
+    case = work / "wrong_increment"
+    shutil.copytree(folder, case)
+    path = case / "Target.bend"
+    text = path.read_text()
+    # Keep both the byte read and success flag intact. Re-encode only
+    # the constant consumed by i64.add before writing the cursor field.
+    before = "66n, 1n, 124n"
+    if text.count(before) != 1:
+        raise AssertionError("cursor addition no longer inlined as expected")
+    text = "W.Const64{2n}".join(text.rsplit("W.Const64{1n}", 1))
+    path.write_text(text.replace(before, "66n, 2n, 124n"))
+    result = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case,
+                            capture_output=True, text=True)
+    if not result.returncode or "Target.execution" not in result.stdout + result.stderr:
+        raise AssertionError(f"unexpected cursor proof result: {result}")
+    print("A re-encoded store of the wrong cursor position failed execution equivalence")
+
+
 with tempfile.TemporaryDirectory() as directory:
     work = Path(directory)
     select = work / "select"
@@ -409,10 +429,12 @@ with tempfile.TemporaryDirectory() as directory:
     folder = verify(LIBRARY, "range_ok", ROOT / "examples/range", "--wasm", "-O2")
     reader = verify(LIBRARY, "read_u8", ROOT / "examples/read_u8", "--params", "const u8[:],i64",
                     "--wasm", "-O2")
-    cursor = verify(LIBRARY, "read_u8", ROOT / "examples/reader", "--params", "Reader&")
+    cursor = verify(LIBRARY, "read_u8", ROOT / "examples/reader", "--params", "Reader&",
+                    "--wasm", "-O2")
     compare(work, folder, reader, cursor)
     changed_wasm(work, folder)
     changed_call(work, reader)
+    changed_store(work, cursor)
     signed_reader()
     classifiers = [(LIBRARY.with_name("std.goose"), "is_space", "space")]
     if SELFHOST.is_dir():

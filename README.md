@@ -64,7 +64,7 @@ the runtime test checks every signed result from −128 through 127.
 
 ```sh
 ./gooxedo verify ../goose-to-wasm/build/bin/stdlib/binary.goose read_u8 \
-  examples/reader --params 'Reader&'
+  examples/reader --params 'Reader&' --wasm -O2
 ```
 
 The proof covers every initial byte list and position. A successful read
@@ -79,9 +79,9 @@ model takes the initial bytes and position as separate arguments. The
 result pairs the function's return values with the final record. The
 extractor supports field reads, a guarded `+=` on the position and a
 direct reborrow by the last call in a return. It rejects escaping references
-and additional reference parameters. Liveness, exclusivity and stability of
-the backing buffer are caller obligations. The proof currently checks the
-source for this profile.
+and additional reference parameters. Liveness, exclusivity and stability
+of the backing buffer are caller obligations. The [compiled proof](examples/reader/BACKEND.bend)
+includes the store to the position field and the final record.
 
 ## Verify parts of the compiler
 
@@ -152,6 +152,12 @@ The proof checks the instruction bytes in `Module.wasm`, the result of
 the Wasm interpreter and the connection to the user's model. It targets
 a particular compiled function. See [the Wasm proof boundary](docs/wasm.md)
 for supported operations, ABI assumptions and inspection commands.
+
+If automatic reduction does not prove execution equivalence, add
+`BACKEND.bend` to the proof directory. Import `./Target.bend as Target`
+and implement `def Target.execution(...)` against the generated law.
+The verifier still generates the statement, checks its complete type
+in the kernel export and includes the extra file in replay.
 
 ## Replay a receipt
 
