@@ -211,7 +211,8 @@ def right(
     case S.Good{S.Float{width, bits}}:
       Unit{}
     case S.Good{S.Limit{True{}, bits}}:
-      Unit{}
+      %p : Refines(S.negative(op, bits, x), S.right(op, S.Modulo{m}, x, _))
+      refl(S.negative(op, bits, x))
     case S.Good{S.Limit{False{}, bits}}:
       %p : Refines(S.threshold(op, True{}, bits, x), S.right(op, S.Modulo{m}, x, _))
       refl(S.threshold(op, True{}, bits, x))

@@ -901,6 +901,14 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{Flag{Nat.is_ne(a,b)}, s}, state}
     case Ge64{} Push{Long{b}, Push{Wide{a}, s}}:
       Run{ls, Push{Flag{Nat.is_ge(a,b)}, s}, state}
+    case Eq64{} Push{Limit{True{}, bits}, Push{Wide{a}, s}}:
+      Run{ls, Push{Flag{S.negative_equal(bits,a)}, s}, state}
+    case LtS64{} Push{Limit{True{}, bits}, Push{Wide{a}, s}}:
+      Run{ls, Push{Flag{Bool.not(S.lower_bound(bits,a))}, s}, state}
+    case GeS64{} Push{Long{b}, Push{Wide{a}, s}}:
+      Run{ls, Push{Flag{Cmp.is_ge(Z.compare(a,b))}, s}, state}
+    case GeS64{} Push{Power{bits}, Push{Wide{a}, s}}:
+      Run{ls, Push{Flag{Bool.not(Z.fits(bits,a))}, s}, state}
     case Ge64{} Push{Power{bits}, Push{Wide{a}, s}}:
       Run{ls, Push{Flag{Z.high(bits,a)}, s}, state}
     case Or64{} Push{Long{b}, Push{Wide{a}, s}}:

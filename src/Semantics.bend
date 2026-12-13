@@ -544,6 +544,40 @@ def threshold(op: Op, inclusive: Bool, bits: Nat, x: Nat) -> Value:
     case _ _:
       Fault{}
 
+# For a negative word x, the unsigned comparison with -2^k is a
+# threshold on the quotient after removing the low k positions.
+# SignedGroups.lower_bound proves this evaluation with 64-bit operands.
+def lower_bound(+k: Nat, +x: Nat) -> Bool:
+  Bool.or(Bool.not(Z.high(63n,x)),Z.high(Nat.sub(64n,k),1n+B.high(k,x)))
+
+# The all-ones value lies immediately before 2^64. Detect it with
+# two adjacent threshold tests so comparison never builds that numeral.
+def negative_equal(k: Nat, +x: Nat) -> Bool:
+  match k:
+    case 0n:
+      Bool.and(Z.high(64n,1n+x),Bool.not(Z.high(64n,x)))
+    case 1n+i:
+      Nat.is_eq(x,B.boundary(True{},1n+i))
+
+# Compare the actual 64-bit pattern of a compact negative constant.
+# Equality works on bits, while ordered comparisons must inspect signs.
+def negative(op: Op, bits: Nat, x: Nat) -> Value:
+  match op:
+    case Eq{}:
+      bit(negative_equal(bits,x))
+    case Ne{}:
+      bit(Nat.is_ne(x,B.boundary(True{},bits)))
+    case SignedLt{}:
+      bit(Bool.not(lower_bound(bits,x)))
+    case SignedGe{}:
+      bit(lower_bound(bits,x))
+    case SignedGt{}:
+      bit(Cmp.is_gt(Z.compare(x,B.boundary(True{},bits))))
+    case SignedLe{}:
+      bit(Cmp.is_le(Z.compare(x,B.boundary(True{},bits))))
+    case _:
+      Fault{}
+
 def right(op: Op, policy: Policy, a: Nat, b: Value) -> Value:
   match b:
     case Good{Word{y}}:
@@ -552,6 +586,8 @@ def right(op: Op, policy: Policy, a: Nat, b: Value) -> Value:
       threshold(op, False{}, bits, a)
     case Good{Limit{False{}, bits}}:
       threshold(op, True{}, bits, a)
+    case Good{Limit{True{}, bits}}:
+      negative(op, bits, a)
     case _:
       Fault{}
 

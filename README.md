@@ -234,6 +234,17 @@ source and the emitted Wasm, run
   --module ../goose-to-wasm/selfhost/wasm.goose --wasm -O2
 ```
 
+For [signed LEB128](examples/emission/sleb), the [source proof](src/SignedWrite.bend)
+checks the two fast paths from −64 through 63 and from −8192 through
+8191. It also checks the loop's arithmetic shift and sign-dependent
+exit. The [codec](src/Sleb.bend) proves that the shortest encoding
+decodes back to all 64 input bits, including the minimum signed integer.
+
+```sh
+./gooxedo verify ../goose-to-wasm/selfhost/main.goose wb_s examples/emission/sleb \
+  --module ../goose-to-wasm/selfhost/wasm.goose
+```
+
 A final `loop` in a byte writer can carry the output and one mutable
 local into its next iteration. The translator generates a recursive
 function on a ten-step budget. The [interpreter](src/Goose.bend)

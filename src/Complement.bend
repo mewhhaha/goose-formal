@@ -285,3 +285,14 @@ def shift(+n: Nat, +s: Bool, +x: Nat,
     {B.fill(s,1n+n,7n,_) == word(8n+n,s,a) : Nat}
   %A.swap(1n+n,7n) : {B.fill(s,1n+n,7n,word(1n+n,s,a)) == word(_,s,a) : Nat}
   widen(1n+n,7n,s,a,grow(n,a,D.quotient(7n,n,x,q)))
+
+# Separate use sites can need the same finite bound, for example to
+# establish a sign test and to justify a shift by seven bits.
+def twice(+x: Nat, +bound: Nat, fit: Z.Below(x,bound)) -> Z.Below(x,bound) & Z.Below(x,bound):
+  match x bound:
+    case _ 0n:
+      match fit:
+    case 0n 1n+n:
+      (Unit{},Unit{})
+    case 1n+i 1n+j:
+      twice(i,j,fit)
