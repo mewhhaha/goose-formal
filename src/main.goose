@@ -8,8 +8,9 @@ fn main() {
     var nodes: Node[>..] = [];
     var tokens: Token[>..] = [];
     var symbols: Symbol[>..] = [];
-    read_ir(text, argv[1], nodes, tokens, symbols);
-    let ir = IR { nodes: nodes, tokens: tokens, symbols: symbols };
+    var types: Ty[>..] = [];
+    read_ir(text, argv[1], nodes, tokens, symbols, types);
+    let ir = IR { nodes, tokens, symbols, types };
     var out: u8[>..] = [];
     lower(ir, if argv.len == 3 { argv[2] } else { "" }, out);
     write_stdout(out);

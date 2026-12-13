@@ -48,7 +48,7 @@ def verify(source, name, proofs, *options, failure=None):
     return receipt.parent
 
 
-def compare(work, folder, reader):
+def compare(work, folder, reader, cursor):
     # The independent oracle uses signed inputs and arbitrary-precision sums.
     values = [-(2**63), -1, *range(18), 2**31, 2**47 - 1, 2**53 + 1, 2**63 - 1]
     cases = list(itertools.product(range(17), values, values))
@@ -56,6 +56,8 @@ def compare(work, folder, reader):
     sample = [0, 255, 17, 128, 1, 0, 42, 63, 254, 127, 91, 13, 10, 32, 192, 7]
     reads = [(sample[:n], a) for n in range(17) for a in values]
     answers = [bytes([xs[i], 1]) if 0 <= i < len(xs) else bytes(2) for xs, i in reads]
+    transitions = [answer + (offset + answer[1]).to_bytes(8, "little", signed=True)
+                   for (_, offset), answer in zip(reads, answers)]
     request = json.dumps({"bytes": sample, "offsets": list(map(str, values))}).encode()
     observed = run("node", ROOT / "tests/wasm.mjs", reader, input=request)
     if observed != b"".join(answers):
@@ -83,6 +85,16 @@ fn main() {{
             results.push(if ok {{ 1 }} else {{ 0 }});
         }}
     }}
+    for n in 17 {{
+        for offset in cases {{
+            var r = binary::reader(data[..n]);
+            r.pos = offset;
+            let value, ok = binary::read_u8(r);
+            results.push(value);
+            results.push(if ok {{ 1 }} else {{ 0 }});
+            binary::write_i64le(results, r.pos);
+        }}
+    }}
     write_stdout(results);
 }}
 """)
@@ -93,8 +105,11 @@ fn main() {{
     proven = run("node", ROOT / "tests/wasm.mjs", folder,
                  input=json.dumps([str(i) for i in values]).encode())
     for backend, actual in [("native", native), ("Wasm", wasm)]:
-        if actual[len(cases):] != b"".join(answers):
+        state_start = len(cases) + 2 * len(reads)
+        if actual[len(cases):state_start] != b"".join(answers):
             raise AssertionError(f"{backend} disagrees with the byte reader specification")
+        if actual[state_start:] != b"".join(transitions):
+            raise AssertionError(f"{backend} disagrees with the reader state transitions")
     for backend, actual in [("native", native[:len(cases)]), ("Wasm", wasm[:len(cases)]),
                             ("proven Wasm body", proven)]:
         if len(actual) != len(expected):
@@ -136,6 +151,23 @@ for (const [bytes, offset] of JSON.parse(readFileSync(0, 'utf8'))) {
     if model != b"".join(answers[i] for i in chosen):
         raise AssertionError("Bend reader model disagrees with the byte specification")
     print(f"{len(reads)} byte reads per backend and per Wasm placement, {len(chosen)} Bend comparisons passed")
+    run("bend", cursor / "Model.bend", "-o", work / "cursor.mjs")
+    js = """import cursor from './cursor.mjs';
+import { readFileSync } from 'node:fs';
+for (const [bytes, offset] of JSON.parse(readFileSync(0, 'utf8'))) {
+  const data = bytes.reduceRight((tail, head) => ({$: 'Con', head, tail}), {$: 'Nil'});
+  const result = cursor.run(data, offset);
+  const {first: answer, second: record} = result.value;
+  const output = Buffer.alloc(10);
+  output[0] = answer.first.value;
+  output[1] = Number(answer.second.value);
+  output.writeBigInt64LE(BigInt(record.second.value), 2);
+  process.stdout.write(output);
+}"""
+    trace = run("node", "--input-type=module", "-e", js, cwd=work, input=data)
+    if trace != b"".join(transitions[i] for i in chosen):
+        raise AssertionError("Bend reader model disagrees with the state transitions")
+    print(f"{len(reads)} cursor transitions per backend, {len(chosen)} Bend comparisons passed")
 
 
 def rejection_checks(work):
@@ -182,6 +214,13 @@ def Laws.unrelated(): {==}
             raise AssertionError("byte reader fixture has changed")
         path.write_text(source.replace(before, after, 1))
         verify(path, "read_u8", ROOT / "examples/read_u8", "--params", "const u8[:],i64",
+               failure="SOME PROOFS FAIL")
+    for before, after in [("advance(r, ok, 1)", "advance(r, ok, 2)"),
+                          ("if ok { r.pos += size; }", "if !ok { r.pos += size; }")]:
+        if before not in source:
+            raise AssertionError("cursor fixture has changed")
+        path.write_text(source.replace(before, after))
+        verify(path, "read_u8", ROOT / "examples/reader", "--params", "Reader&",
                failure="SOME PROOFS FAIL")
     print("Source mutations, unsupported operations and unrelated law rejected")
 
@@ -370,7 +409,8 @@ with tempfile.TemporaryDirectory() as directory:
     folder = verify(LIBRARY, "range_ok", ROOT / "examples/range", "--wasm", "-O2")
     reader = verify(LIBRARY, "read_u8", ROOT / "examples/read_u8", "--params", "const u8[:],i64",
                     "--wasm", "-O2")
-    compare(work, folder, reader)
+    cursor = verify(LIBRARY, "read_u8", ROOT / "examples/reader", "--params", "Reader&")
+    compare(work, folder, reader, cursor)
     changed_wasm(work, folder)
     changed_call(work, reader)
     signed_reader()

@@ -207,6 +207,10 @@ def simulation(e, env, m):
       strict(~S.index, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}),
              G.eval(y, env, S.Exact{}), G.eval(y, env, S.Modulo{m}),
              simulation(x, env, m), simulation(y, env, m))
+    case G.Advance{x, y}:
+      strict(~S.advance, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}),
+             G.eval(y, env, S.Exact{}), G.eval(y, env, S.Modulo{m}),
+             simulation(x, env, m), simulation(y, env, m))
     case G.Pair{x, y}:
       strict(~S.pair, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}),
              G.eval(y, env, S.Exact{}), G.eval(y, env, S.Modulo{m}),

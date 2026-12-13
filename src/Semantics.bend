@@ -147,6 +147,26 @@ def seq(initial: Value, rest: Value) -> Value:
     case _:
       rest
 
+# For an exclusive two-field reference, pass the old record by value and
+# return the new record alongside the result. The immutable bytes stay put.
+def cursor(+xs: List<&2, Nat>, position: Nat) -> Value:
+  Good{Pair{View{0n, count(xs), xs}, Word{position}}}
+
+# Require a mathematical sum no greater than the slice length. On a
+# valid i64 slice this also excludes signed overflow and negative operands.
+def advance(cell: Atom, by: Atom) -> Value:
+  match cell by:
+    case Pair{View{offset, +len, data}, Word{pos}} Word{amount}:
+      +next = Nat.add(amount, pos)
+      within(Nat.is_le(next, len), Good{Pair{View{offset, len, data}, Word{next}}})
+    case _ _:
+      Fault{}
+
+# Combine a pure first return value with an effectful last call. The
+# call returns a pair consisting of its result and the final record.
+def finish(first_result: Value, +outcome: Value) -> Value:
+  seq(outcome, apply(~pair, apply(~pair, first_result, first(outcome)), second(outcome)))
+
 def logic(op: Op, a: Bool, b: Value) -> Value:
   match op:
     case And{}:

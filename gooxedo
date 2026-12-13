@@ -70,6 +70,8 @@ def extract(source, function, optimization=None, params=None):
     captured = capture(tables, function, params)
     target = None
     if options:
+        if captured.reference:
+            raise ValueError("the Wasm proof does not yet support exclusive references")
         with tempfile.TemporaryDirectory(dir=BUILD) as directory:
             stats = Path(directory) / "stats.json"
             binary = Path(directory) / "Module.wasm"
@@ -83,7 +85,7 @@ def extract(source, function, optimization=None, params=None):
     return model, captured, target, {
         "source": str(source), "function": function, "params": params, "sources_sha256": inputs,
         "signature": {"parameters": captured.parameters, "results": captured.results,
-                      "memory": captured.memory},
+                      "memory": captured.memory, "reference": captured.reference},
         "goosew": tool, "flags": flags, "ir_sha256": digest(ir),
         "extractor_sha256": digest(EXTRACT.read_bytes()),
     }
@@ -91,7 +93,7 @@ def extract(source, function, optimization=None, params=None):
 
 def hashes(folder, target, version=FORMAT):
     extras = (*WASM_FILES, "Target.bend", "Module.wasm") if target is not None else ()
-    helpers = [name for name in (*PROOF_LIBRARY, "Memory.bend") if (folder / name).exists()]
+    helpers = [name for name in (*PROOF_LIBRARY, "Memory.bend", "Bounds.bend") if (folder / name).exists()]
     if version >= 4:
         helpers.append("Safety.bend")
     return {name: digest((folder / name).read_bytes()) for name in (*ARTIFACTS, *extras, *helpers)}
@@ -101,6 +103,9 @@ def check(folder, model, captured, target, receipt, proofs):
     bend, tool = identify("bend", "version", "bend 2.0.41")
     (folder / "Model.bend").write_bytes(model)
     modules = captured.modules()
+    if captured.reference:
+        shutil.copyfile(ROOT / "src/Bounds.bend", folder / "Bounds.bend")
+        modules["Verify.bend"] = "import ./Bounds.bend as Bounds\n" + modules["Verify.bend"]
     if target is not None:
         quoted, wasm = target
         (folder / "Module.wasm").write_bytes(wasm)
@@ -143,6 +148,9 @@ def check(folder, model, captured, target, receipt, proofs):
         ],
         "excluded": ["callers", "compiler correctness", "optimized code", "runtime behavior"],
     })
+    if captured.reference:
+        receipt["assumptions"].append(
+            "The leading mutable record reference is live and exclusive. Its byte buffer is immutable.")
     if target is not None:
         receipt["assumptions"].extend([
             "The validated module has the recorded function boundaries, signature and symbol mapping.",

@@ -102,7 +102,7 @@ def exact_checks(kernel, signature, wasm):
     memory = signature["memory"]
     if wasm is not None and wasm["memory"] != memory:
         raise ValueError("inconsistent memory profile")
-    predicate = signature["results"] == [1]
+    predicate = not signature.get("reference") and signature["results"] == [1]
     result = "(Maybe -.Q2 -Bool)" if predicate else "Semantics_3a_Value"
     payload = "Bool" if predicate else "Semantics_3a_Atom"
     constructor = ".Some" if predicate else ".Semantics_3a_Good"
@@ -181,6 +181,13 @@ def audit(folder, target=None, signature=None):
             raise ValueError(f"law {name} must refer directly to Model.run")
         claims[name] = match[1]
     checks = exact_checks(kernel, signature, target) if signature else {}
+    if signature and signature.get("reference"):
+        for name in ("advance_bound", "first_addend", "second_addend"):
+            label = "Bounds_3a_" + name.replace("_", "__")
+            statement = re.search(rf"^{label} : (.+) =$", kernel, re.M)
+            if not statement:
+                raise ValueError(f"missing {name} statement in BendTT")
+            checks[name] = statement[1]
     # Format 3 receipts predate unconditional totality and exact statement checks.
     for name in (() if signature else ("translation", "preservation")):
         statement = re.search(rf"^{name} : (.+) =$", kernel, re.M)

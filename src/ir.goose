@@ -6,6 +6,7 @@ import json;
 let N_MODULE = 0;
 let N_FUNCTION = 3;
 let N_PARAM = 4;
+let N_FIELD = 6;
 let N_VARIABLE = 10;
 let N_BLOCK = 11;
 let N_INTEGER = 12;
@@ -14,9 +15,11 @@ let N_NAME = 17;
 let N_UNARY = 18;
 let N_BINARY = 19;
 let N_CALL = 20;
+let N_MEMBER = 21;
 let N_INDEX = 22;
 let N_IF = 27;
 let N_RETURN = 33;
+let N_ASSIGN = 36;
 let N_CAST = 45;
 let N_BINDING = 48;
 
@@ -43,7 +46,8 @@ struct Token {
     source: i64 = -1, line: i64 = -1, target: bool = false, len_name: bool = false,
 }
 struct Symbol { flags: i64 = 0, declaration: i64 = -1, name: i64 = -1 }
-struct IR { nodes: const Node[:], tokens: const Token[:], symbols: const Symbol[:] }
+struct Ty { kind: i64 = -1, element: i64 = -1, first: i64 = -1, flags: i64 = 0 }
+struct IR { nodes: const Node[:], tokens: const Token[:], symbols: const Symbol[:], types: const Ty[:] }
 
 fn fail(message: const u8[:]) {
     write_stderr("gooxedo: "); write_stderr(message); write_stderr("\n");
@@ -97,7 +101,20 @@ fn read_symbol(r: json::Reader&) -> Symbol {
     return s;
 }
 
-fn read_ir(text: const u8[:], target: const u8[:], nodes: Node[>..]&, tokens: Token[>..]&, symbols: Symbol[>..]&) {
+fn read_type(r: json::Reader&) -> Ty {
+    var t = Ty { .. };
+    json::each_member(r) { k =>
+        if k == "kind" { t.kind = json::read_int(r); }
+        else if k == "element" { t.element = json::read_int(r); }
+        else if k == "first" { t.first = json::read_int(r); }
+        else if k == "flags" { t.flags = json::read_int(r); }
+        else { json::skip(r); }
+    };
+    return t;
+}
+
+fn read_ir(text: const u8[:], target: const u8[:], nodes: Node[>..]&, tokens: Token[>..]&,
+           symbols: Symbol[>..]&, types: Ty[>..]&) {
     var r = json::reader(text);
     json::each_member(r) { key =>
         if key == "nodes" {
@@ -106,10 +123,12 @@ fn read_ir(text: const u8[:], target: const u8[:], nodes: Node[>..]&, tokens: To
             json::each_element(r) { tokens.push(read_token(r, target)); };
         } else if key == "symbols" {
             json::each_element(r) { symbols.push(read_symbol(r)); };
+        } else if key == "types" {
+            json::each_element(r) { types.push(read_type(r)); };
         } else { json::skip(r); }
     };
     if !json::finish(r) { fail(json::message(r)); }
-    if nodes.len == 0 || nodes[0].kind != N_MODULE || tokens.len == 0 || symbols.len == 0 {
+    if nodes.len == 0 || nodes[0].kind != N_MODULE || tokens.len == 0 || symbols.len == 0 || types.len == 0 {
         fail("expected goosew checked IR");
     }
 }

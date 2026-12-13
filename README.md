@@ -57,6 +57,32 @@ both results and reinterprets the byte as an i8. Its contract preserves the
 eight bits with a signed tag. The Wasm proof tracks `i32.extend8_s` and
 the runtime test checks every signed result from −128 through 127.
 
+## Prove a state transition
+
+`make read` also verifies the [stateful overload](examples/reader) of
+`binary.read_u8`. Select it by its reference type.
+
+```sh
+./gooxedo verify ../goose-to-wasm/build/bin/stdlib/binary.goose read_u8 \
+  examples/reader --params 'Reader&'
+```
+
+The proof covers every initial byte list and position. A successful read
+advances the position by exactly one, including when the byte is zero.
+An unsuccessful read leaves the position unchanged. Both paths preserve
+the entire byte buffer. [Bounds.bend](src/Bounds.bend) proves that a
+successful increment fits in a signed word if the slice length does.
+
+The reference profile accepts one leading exclusive reference to an
+ordinary record with fields `const u8[:]` and `i64` in that order. The
+model takes the initial bytes and position as separate arguments. The
+result pairs the function's return values with the final record. The
+extractor supports field reads, a guarded `+=` on the position and a
+direct reborrow by the last call in a return. It rejects escaping references
+and additional reference parameters. Liveness, exclusivity and stability of
+the backing buffer are caller obligations. The proof currently checks the
+source for this profile.
+
 ## Verify parts of the compiler
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
@@ -88,6 +114,9 @@ directory containing [LAWS.bend](examples/select/LAWS.bend) and
 `Model.run` directly, and fill the laws in your proof file. Parameters
 follow the Goose declaration order. The CLI builds the extractor on demand.
 Set `GOOSEW` to override the sibling compiler or the one on your PATH.
+For proofs about calls, `Model.callee0`, `Model.callee1` and subsequent
+aliases denote distinct direct callees in order of first use. These take
+and return `S.Value` and keep the proof independent of compiler node IDs.
 
 Every successful run must establish `Safety.total`. The verifier tries
 reduction and small boolean case splits automatically. If that fails,
