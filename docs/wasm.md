@@ -83,6 +83,25 @@ It quantifies over arbitrary bytes before the record and on both sides of
 the field. Canonical booleans occupy one byte. Alignment is unnecessary for
 Wasm integer loads.
 
+## Root owners
+
+A Goose `root struct` owns separately stored components. Its checked
+layout reserves a pointer for each field. In the emitted Wasm32 frame the
+components themselves appear in declaration order with natural alignment.
+For example, the lifetime checker's destination fields have checked offsets
+656 and 660. The actual loads are at offsets 2792 and 2800 in a 5048-byte
+frame.
+
+[Capture](../trusted/capture.py) computes the second layout from component
+types and includes those entries in `capture.json`. [Replay](../trusted/kernel.py)
+reconstructs the aligned offsets before matching the Wasm inputs. The
+supported components are primitive scalars, byte slices, ordinary four-byte
+references, dynamic arrays with 24-byte control blocks and ordinary fixed
+packed records. The program can observe the same scalar field types as in
+the packed profile. Every other component contributes to the layout only.
+The relationship between this frame model and the Wasm32 ABI is assumed.
+The encoding and execution theorems check the actual function against it.
+
 ## Byte loads and calls
 
 `make read` checks `read_u8` and its call to `range_ok`. A call consumes

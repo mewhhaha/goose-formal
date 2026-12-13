@@ -121,22 +121,55 @@ def input_definition(kernel, name, types, result_type, term):
         raise ValueError(f"unexpected {name}.inputs argument binding in BendTT")
 
 
+def component_alignment(t, nodes):
+    """Reconstruct natural alignment from the archived type entry."""
+    if t["tail"] != -1 or t["storage"]:
+        raise ValueError("unsupported root storage")
+    ty, kind, size = t["id"], t["kind"], t["size"]
+    if ty in TYPES and tuple(t[k] for k in ("kind", "count", "flags")) == TYPES[ty][2:]:
+        width = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 2, 8: 4, 9: 8, 10: 4, 11: 8, 12: 8}[ty]
+        if width == size:
+            return width
+    if kind == 5 and (t["array_kind"], size, t["flags"]) == (3, 24, 0):
+        return 4
+    if kind == 7 and size == 4 and t["length_storage"] == -1:
+        return 4
+    if kind == 8 and not t["flags"]:
+        decl = nodes[t["declaration"]]
+        if decl["kind"] == 5 and not decl["flags"] & (1 << 43) and decl["type_id"] == ty:
+            return 1
+    raise ValueError("unsupported component in root frame")
+
+
 def projected_fields(capture, record):
     """Check all field extents and rebuild the ordered set of member reads."""
     nodes = {n["id"]: n for n in capture["nodes"]}
     tokens = {t["id"]: t["text"] for t in capture["tokens"]}
     decl = nodes[record["declaration"]]
-    if decl["kind"] != 5 or decl["flags"] & (1 << 43) or decl["type_id"] != record["element"]:
+    root = bool(decl["flags"] & (1 << 43))
+    components = {item["id"]: item for item in capture.get("components", [])}
+    if (decl["kind"] != 5 or decl["type_id"] != record["element"]
+            or root != ("frame_offsets" in record)):
         raise ValueError("invalid projected record declaration")
     expected = []
     offset = 0
+    offsets = []
+    widest = 4
     current = decl["first"]
     used = {n["symbol"] for n in nodes.values() if n["kind"] == 21}
     for i, (field, size) in enumerate(zip(record["fields"], record["sizes"], strict=True)):
         node = nodes[field]
-        if (node["kind"] != 6 or field != current or node["integer"] != offset
+        if (node["kind"] != 6 or field != current or node["integer"] != (i * 4 if root else offset)
                 or type(size) is not int or size <= 0):
             raise ValueError("invalid projected field layout")
+        if root:
+            item = components[node["type_id"]]
+            if size != item["size"]:
+                raise ValueError("root component size mismatch")
+            align = component_alignment(item, nodes)
+            offset += -offset % align
+            widest = max(widest, align)
+            offsets.append(offset)
         if field in used:
             ty = node["type_id"]
             if size != {1: 1, 6: 1, 5: 8, 9: 8}.get(ty):
@@ -144,6 +177,10 @@ def projected_fields(capture, record):
             expected.append({"ordinal": i, "offset": offset, "type": ty, "name": tokens[node["token"]]})
         offset += size
         current = node["next"]
+    if root:
+        offset += -offset % widest
+        if offsets != record["frame_offsets"]:
+            raise ValueError("inconsistent root frame offsets")
     if current != -1 or offset != record["bytes"] or expected != record["observed"]:
         raise ValueError("inconsistent projected record fields")
     return expected

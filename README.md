@@ -235,7 +235,7 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [21 functions](examples/compiler.json)
+as one optimized Wasm library and proves [25 functions](examples/compiler.json)
 in that build. The proofs include calls that the optimizer inlines.
 
 - [The lexer](examples/lexer) recognizes exactly the decimal digits.
@@ -264,6 +264,12 @@ in that build. The proofs include calls that the optimizer inlines.
 - [The lifetime checker](examples/checker/cautious) uses the false fallback
   exactly for query IDs 2 and 6. This law covers the choice of fallback.
   Whether that choice is safe in context remains open.
+- [Lifetime state](examples/lifetimes) covers canonical ID equality, the
+  condition for using the active destination, and the global epoch predicate.
+  The latter accepts a dependency on the current epoch, or on a settled
+  nonnegative epoch if the reference epoch and live count still agree
+  with the snapshot. The proofs assume the supplied IDs and state. They
+  do not establish that the interning and update algorithms maintain them.
 - Both C backend [word tests](examples/word) recognize exactly the ASCII
   bytes in `[A-Za-z0-9_]`.
 
@@ -481,7 +487,8 @@ and `const u8[:]`. Slice arguments use a Nat length
 when only the length is observed. When the call graph reads bytes or
 returns a view, the model takes a `List<&2, Nat>` of bytes.
 A leading read-only record projection supports `bool`, `u8`, `i64` and
-`u64` fields of ordinary packed records and same-type direct reborrows.
+`u64` fields of ordinary packed records and supported Wasm32 root frames.
+A direct reborrow can pass the same reference type to a read-only helper.
 The two-field mutable cursor and dynamic output buffer have separate profiles.
 
 An i64 constant of the form `-2^n` or a large `2^n - 1` uses

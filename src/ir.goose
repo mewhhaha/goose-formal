@@ -40,6 +40,7 @@ let F64 = 11;
 let BYTES = 12;
 let F_VAR = 1;
 let F_GENERIC = 128;
+let F_ROOT: i64 = 8796093022208;
 let F_CHECKED = 256;
 let F_WRAPPING_CAST = 512;
 let F_MULTI = 8388608;
@@ -56,7 +57,7 @@ struct Token {
     from_bits: i64 = -1, to_bits: i64 = -1,
 }
 struct Symbol { flags: i64 = 0, declaration: i64 = -1, name: i64 = -1 }
-struct Ty { array_kind: i64 = -1, storage: i64 = -1, kind: i64 = -1, element: i64 = -1, first: i64 = -1, flags: i64 = 0 }
+struct Ty { declaration: i64 = -1, array_kind: i64 = -1, storage: i64 = -1, kind: i64 = -1, element: i64 = -1, first: i64 = -1, flags: i64 = 0 }
 struct IR { nodes: const Node[:], tokens: const Token[:], symbols: const Symbol[:], types: const Ty[:] }
 
 fn fail(message: const u8[:]) {
@@ -131,6 +132,7 @@ fn read_type(r: json::Reader&) -> Ty {
     var t = Ty { .. };
     json::each_member(r) { k =>
         if k == "kind" { t.kind = json::read_int(r); }
+        else if k == "declaration" { t.declaration = json::read_int(r); }
         else if k == "array_kind" { t.array_kind = json::read_int(r); }
         else if k == "storage" { t.storage = json::read_int(r); }
         else if k == "element" { t.element = json::read_int(r); }

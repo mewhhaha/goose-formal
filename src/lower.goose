@@ -64,7 +64,8 @@ fn check_function(ir: IR, f: Node) {
 fn cursor_value(ir: IR, ty: i64) -> bool {
     if ty < 0 { return false; }
     let product = ir.types[ty];
-    if product.kind != 8 || product.first < 0 || product.flags != 0 { return false; }
+    if product.kind != 8 || product.first < 0 || product.flags != 0 || product.declaration < 0 ||
+       (ir.nodes[product.declaration].flags & F_ROOT) != 0 { return false; }
     let a = ir.nodes[product.first];
     if a.kind != N_FIELD || a.ty != BYTES || a.next < 0 { return false; }
     let b = ir.nodes[a.next];

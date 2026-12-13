@@ -115,6 +115,53 @@ if (name === "select") {
   for (let c = 0; c < 256; c++) {
     assert.equal(call(c), Number(oracle.test(String.fromCharCode(c))), name + "(" + c + ")");
   }
+} else if (["life_equal", "life_same_list", "life_dest_reached", "life_cls_global_ok"].includes(name)) {
+  const memory = instance.exports.memory.buffer;
+  const actual = Buffer.from(memory);
+  const expected = Buffer.from(memory.slice(0));
+  const sample = [ids[0], -2n, -1n, 0n, 1n, 2n, ...ids.slice(-2)];
+  for (const base of [131, memory.byteLength - 5048]) {
+    const set = (offset, value) => {
+      actual.writeBigInt64LE(value, base + offset);
+      expected.writeBigInt64LE(value, base + offset);
+    };
+    actual.fill(0x5b, base, base + 5048);
+    expected.fill(0x5b, base, base + 5048);
+    if (name === "life_dest_reached") {
+      for (const dest of ids) for (const reach of sample) {
+        set(2792, dest);
+        set(2800, reach);
+        for (const place of [0n, dest, dest ^ 1n]) {
+          assert.equal(call(base, place), place !== 0n && place === dest ? reach : -1n);
+        }
+      }
+    } else if (name === "life_cls_global_ok") {
+      for (const current of sample) for (const settled of sample) {
+        set(1696, current);
+        set(2456, settled);
+        const refs = current ^ 1n;
+        const live = settled ^ 2n;
+        set(2440, refs);
+        set(2448, live);
+        for (const olderRefs of [refs, refs ^ 2n]) for (const olderLive of [live, live ^ 1n]) {
+          set(2464, olderRefs);
+          set(2472, olderLive);
+          for (const dep of [current, settled, settled ^ 1n]) {
+            const ok = dep === current ||
+              (settled >= 0n && dep === settled && olderRefs === refs && olderLive === live);
+            assert.equal(call(base, dep), Number(ok));
+          }
+        }
+      }
+    } else {
+      for (const a of ids) for (const b of [a, a ^ 1n, a ^ (1n << 48n)]) {
+        assert.equal(call(base, a, b), Number(a === b));
+      }
+    }
+    assert.equal(instance.exports.memory.buffer, memory);
+    if (wasm.empty_channels) assert.equal(instance.exports.a.value, 0);
+    assert.deepEqual(actual, expected);
+  }
 } else if (["parse_kind", "cg_raw_value", "opt_bound_stopped"].includes(name)) {
   // The concrete byte offsets below come from the compiler record
   // declarations. They are intentionally independent of the receipt.

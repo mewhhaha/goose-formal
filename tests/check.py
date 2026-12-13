@@ -167,12 +167,37 @@ def changed_field(work, folder):
     print("A wrong field load and a stale record layout were rejected")
 
 
+def changed_root_frame(work, folder):
+    case = work / "wrong_frame_offset"
+    shutil.copytree(folder, case)
+    path = case / "receipt.json"
+    record = json.loads(path.read_text())
+    evidence = case / "capture.json"
+    capture = json.loads(evidence.read_text())
+    # The checked root contains pointer-sized slots. Substituting
+    # their frontend offsets into the aligned frame must be caught,
+    # even with the metadata and file digests updated together.
+    for item in (capture["functions"][0], record["signature"]):
+        owner = item["projected"]
+        for field in owner["observed"]:
+            i = field["ordinal"]
+            owner["frame_offsets"][i] = field["offset"] = 4 * i
+    evidence.write_text(json.dumps(capture))
+    record["artifacts_sha256"]["capture.json"] = hashlib.sha256(evidence.read_bytes()).hexdigest()
+    path.write_text(json.dumps(record))
+    check = subprocess.run([CLI, "replay", path, "--kernel-only"], capture_output=True, text=True)
+    if not check.returncode or "inconsistent root frame offsets" not in check.stderr:
+        raise AssertionError(f"unexpected root frame verdict: {check}")
+    print("Substituting frontend offsets for the Wasm root frame was rejected")
+
+
 def compiler_examples(work):
     folders = batch(SELFHOST / "main.goose", ROOT / "examples/compiler.json")
     for name, folder in folders.items():
         run("node", ROOT / "tests/wasm.mjs", folder)
     changed_resolver(work, folders["source_absolute"])
     changed_field(work, folders["parse_kind"])
+    changed_root_frame(work, folders["life_dest_reached"])
     print(f"{len(folders)} compiler functions passed runtime checks against independent oracles")
 
 

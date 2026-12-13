@@ -187,6 +187,7 @@ class Projection:
     """Capture each reachable function once. Slots are unique across frames."""
 
     def __init__(self, ir):
+        self.pointer_bytes = ir.get("pointer_bytes")
         self.nodes = ir["nodes"]
         self.tokens = ir["tokens"]
         self.types = ir["types"]
@@ -196,6 +197,7 @@ class Projection:
         self.intrinsics = {}
         self.products = {}
         self.records = {}
+        self.components = {}
         self.projection = {}
         self.functions = {}
         self.active = set()
@@ -237,6 +239,28 @@ class Projection:
         self.memory = True
         return {"name": name, "id": ty, "fields": [f["id"] for f in fields]}
 
+    def root_alignment(self, item):
+        """Slot alignment for the supported Wasm32 root-owner components."""
+        kind, size = item["kind"], item["size"]
+        require(self.pointer_bytes == 4 and item["storage"] == 0 and item["tail"] == -1,
+                "unsupported root storage")
+        if item["id"] in TYPES:
+            self.check_type(item["id"])
+            expected = 1 if kind == 2 else 8 if kind == 6 else item["count"] // 8
+            require(expected == size, "unexpected scalar size")
+            return size
+        if kind == 5 and item["array_kind"] == 3 and size == 24 and not item["flags"]:
+            return 4
+        if kind == 7 and size == 4 and item["length_storage"] == -1:
+            return 4
+        if kind == 8 and not item["flags"]:
+            decl = row(self.nodes, item["declaration"])
+            require(decl["kind"] == 5 and not decl["flags"] & (1 << 43)
+                    and decl["type_id"] == item["id"], "unsupported nested owner")
+            self.record(decl)
+            return 1
+        raise ValueError("IR capture: unsupported root component")
+
     def record_reference(self, ty):
         """Check the entire field sequence, even though only some values are used."""
         if ty in self.records:
@@ -247,24 +271,38 @@ class Projection:
         require(table["kind"] == 8 and table["flags"] == 0, "expected ordinary record")
         decl = row(self.nodes, table["declaration"])
         fields = list(chain(self.nodes, table["first"]))
-        require(decl["kind"] == 5 and not decl["flags"] & (1 << 43) and decl["type_id"] == table["id"]
+        require(decl["kind"] == 5 and decl["type_id"] == table["id"]
                 and decl["first"] == table["first"] and fields, "invalid record declaration")
-        sizes = []
+        # A root has one pointer per field in the checked table. The
+        # emitted frame instead contains the components themselves.
+        owner = bool(decl["flags"] & (1 << 43))
+        sizes, offsets = [], []
         offset = 0
-        for field in fields:
+        widest = 4
+        for i, field in enumerate(fields):
             item = row(self.types, field["type_id"])
-            require(field["kind"] == 6 and field["integer"] == offset and item["size"] > 0,
-                    "inconsistent packed field layout")
+            require(field["kind"] == 6 and field["integer"] == (4 * i if owner else offset)
+                    and item["size"] > 0, "inconsistent checked field layout")
+            if owner:
+                alignment = self.root_alignment(item)
+                self.components[item["id"]] = item
+                offset = (offset + alignment - 1) // alignment * alignment
+                widest = max(widest, alignment)
+            offsets.append(offset)
             sizes.append(item["size"])
             offset += item["size"]
             self.record(field)
-        require(table["size"] == offset, "inconsistent packed record size")
+        require(table["size"] == (len(fields) * 4 if owner else offset),
+                "inconsistent checked record size")
+        if owner:
+            offset = (offset + widest - 1) // widest * widest
         prefix = "const " if ref["flags"] == 4 else ""
         self.memory = True
         self.records[ty] = {
             "id": ty, "name": prefix + self.record(decl)["text"] + "&",
             "element": table["id"], "declaration": decl["id"], "bytes": offset,
             "fields": [f["id"] for f in fields], "sizes": sizes, "observed": [],
+            **({"frame_offsets": offsets} if owner else {}),
         }
         return self.records[ty]
 
@@ -298,7 +336,8 @@ class Projection:
             self.check_type(ty)
             require(ty in (1, 5, 6, 9) and ref["sizes"][ordinal] == (1 if ty in (1, 6) else 8),
                     "unsupported record field type")
-            info = {"ordinal": ordinal, "type": ty, "name": token["text"], "offset": field["integer"]}
+            offset = ref["frame_offsets"][ordinal] if "frame_offsets" in ref else field["integer"]
+            info = {"ordinal": ordinal, "type": ty, "name": token["text"], "offset": offset}
             if info not in ref["observed"]:
                 ref["observed"].append(info)
                 ref["observed"].sort(key=lambda f: f["ordinal"])
@@ -372,6 +411,7 @@ class Projection:
             ty = row(self.types, params[0]["type_id"])
             table = row(self.types, ty["element"])
             if (ty["flags"] == 0 and table["kind"] == 8 and
+                    not row(self.nodes, table["declaration"])["flags"] & (1 << 43) and
                     [f["type_id"] for f in chain(self.nodes, table["first"])] == [12, 5]):
                 ref = self.reference(ty["id"])
             else:
@@ -871,6 +911,8 @@ def capture(ir, name, params=None, module=0):
     evidence = {"function": name, "root": fn["root"], "symbols": project.bindings,
                 "uses_memory": project.memory, "functions": list(project.functions.values()),
                 "nodes": nodes, "tokens": [ir["tokens"][i] for i in sorted({n["token"] for n in nodes if n["token"] >= 0})]}
+    if project.components:
+        evidence["components"] = list(project.components.values())
     if project.intrinsics:
         evidence["intrinsics"] = project.intrinsics
     if project.constants:

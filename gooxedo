@@ -315,8 +315,9 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None):
                 "The immutable slice occupies valid linear memory at its packed address, "
                 "with address + length <= 2^32.")
         if captured.projected:
+            shape = "aligned root frame" if "frame_offsets" in captured.projected else "packed record"
             receipt["assumptions"].append(
-                f"The packed {captured.projected['bytes']}-byte record fits in linear memory at its "
+                f"The {captured.projected['bytes']}-byte {shape} fits in linear memory at its "
                 "base pointer. Each observed field contains its input in little-endian order.")
         if receipt["wasm"].get("result_abi") == "indirect":
             receipt["assumptions"].append(
