@@ -44,15 +44,18 @@ fn binary_op(ir: IR, n: Node) -> const u8[:] {
     let a = ir.nodes[n.left].ty;
     let b = ir.nodes[n.right].ty;
     if a == BOOL && b == BOOL && n.ty == BOOL {
-        if n.integer == 52 { return "S.and"; }
-        if n.integer == 53 { return "S.or"; }
+        if n.integer == 52 { return "S.And{}"; }
+        if n.integer == 53 { return "S.Or{}"; }
     }
     if a == U64 && b == U64 && n.aux == U64 {
-        if n.integer == 22 && n.ty == U64 { return "S.sub"; }
+        if n.integer == 22 && n.ty == U64 { return "S.Sub{}"; }
         if n.ty == BOOL {
-            if n.integer == 37 || n.integer == 38 { return "S.eq"; }
-            if n.integer == 39 || n.integer == 40 { return "S.lt"; }
-            if n.integer == 41 || n.integer == 42 { return "S.le"; }
+            if n.integer == 37 { return "S.Eq{}"; }
+            if n.integer == 38 { return "S.Ne{}"; }
+            if n.integer == 39 { return "S.Lt{}"; }
+            if n.integer == 40 { return "S.Gt{}"; }
+            if n.integer == 41 { return "S.Le{}"; }
+            if n.integer == 42 { return "S.Ge{}"; }
         }
     }
     reject(ir, n, "unsupported binary operator or operand types");
@@ -66,28 +69,25 @@ recursive fn expr(c: Context, id: i64, out: u8[>..]&) {
     if n.kind == N_NAME {
         for b, i in c.bindings {
             if b.symbol == n.symbol && b.ty == n.ty {
-                if b.parameter { out.append(str("Some{p", i, "}")); }
+                if b.parameter {
+                    out.append(if b.ty == BOOL { "S.Bit{" } else { "S.Word{" });
+                    out.append(str("p", i, "}"));
+                }
                 else { out.append(str("v", i)); }
                 return;
             }
         }
         reject(ir, n, "unbound name or global");
     } else if n.kind == N_BOOL && n.ty == BOOL {
-        out.append(if n.integer == 0 { "Some{False{}}" } else { "Some{True{}}" });
+        out.append(if n.integer == 0 { "S.Bit{False{}}" } else { "S.Bit{True{}}" });
     } else if n.kind == N_INTEGER && n.ty == U64 && n.integer >= 0 {
-        out.append(str("Some{", n.integer, "n}"));
+        out.append(str("S.Word{", n.integer, "n}"));
     } else if n.kind == N_UNARY && n.integer == 47 && n.ty == BOOL && ir.nodes[n.left].ty == BOOL {
-        out.append("S.not("); expr(c, n.left, out); out.push(')');
+        out.append("S.invert("); expr(c, n.left, out); out.push(')');
     } else if n.kind == N_BINARY {
-        let op = binary_op(ir, n);
-        let swap = n.integer == 40 || n.integer == 42; // > and >=
-        if n.integer == 38 { out.append("S.not("); } // !=
-        out.append(op); out.push('(');
-        expr(c, if swap { n.right } else { n.left }, out);
-        out.append(", ");
-        expr(c, if swap { n.left } else { n.right }, out);
-        out.push(')');
-        if n.integer == 38 { out.push(')'); }
+        out.append("S.binary("); out.append(binary_op(ir, n)); out.append(", S.Exact{}, ");
+        expr(c, n.left, out); out.append(", ");
+        expr(c, n.right, out); out.push(')');
     } else if n.kind == N_CAST && n.ty == U64 && ir.nodes[n.left].ty == I64 {
         // i64 parameters are already represented by their u64 bit patterns.
         // A checked conversion is only total on a slice length.
@@ -136,7 +136,7 @@ fn lower(ir: IR, out: u8[>..]&) {
         if (n.flags & F_VAR) != 0 || n.symbol < 0 || n.right < 0 || n.ty != ir.nodes[n.right].ty {
             reject(ir, n, "expected immutable let without conversion");
         }
-        out.append(str("  +v", bindings.len, " : Maybe<&2, ", bend_type(n.ty), "> = "));
+        out.append(str("  +v", bindings.len, " : S.Value = "));
         expr(Context { ir: ir, bindings: bindings }, n.right, out);
         out.push(10);
         bindings.push(Binding { symbol: n.symbol, ty: n.ty, parameter: false });
@@ -148,11 +148,11 @@ fn lower(ir: IR, out: u8[>..]&) {
         ir.nodes[ret.first].next >= 0 || ir.nodes[ret.first].ty != BOOL {
         reject(ir, ret, "expected a single final bool return");
     }
-    out.append("  ");
+    out.append("  S.predicate(");
     for i in count..bindings.len {
-        out.append(str("S.seq(", bend_type(bindings[i].ty), ", v", i, ", "));
+        out.append(str("S.seq(v", i, ", "));
     }
     expr(Context { ir: ir, bindings: bindings }, ret.first, out);
     for i in count..bindings.len { out.push(')'); }
-    out.push(10);
+    out.append(")\n");
 }

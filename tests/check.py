@@ -134,10 +134,34 @@ def Laws.unrelated(): {==}
     print("Source mutations, unsupported operations and unrelated law rejected")
 
 
+def mistranslation(work, verified):
+    # A model that always returns the first branch satisfies the true-branch
+    # law on its own. Only the universal translation check sees the error.
+    case = work / "mistranslated"
+    case.mkdir()
+    for path in verified.glob("*.bend"):
+        shutil.copyfile(path, case / path.name)
+    for name in ("LAWS.bend", "PROOF.bend"):
+        path = case / name
+        path.write_text("\n\n".join(path.read_text().split("\n\n")[:2]) + "\n")
+    (case / "Model.bend").write_text("""import Base
+
+def run(+condition: Bool, +yes: Bool, +no: Bool) -> Maybe<&2, Bool>:
+  Some{yes}
+""")
+    run("bend", "PROOF.bend", "--verdict", cwd=case)
+    check = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case,
+                           capture_output=True, text=True)
+    if check.returncode == 0 or "translation" not in check.stdout + check.stderr:
+        raise AssertionError(f"mistranslation did not fail as expected: {check}")
+    print("A mistranslated model satisfying its user law failed the IR proof")
+
+
 with tempfile.TemporaryDirectory() as directory:
     work = Path(directory)
     select = ROOT / "examples/select"
-    verify(select / "select.goose", "select", select)
+    selection = verify(select / "select.goose", "select", select)
+    mistranslation(work, selection)
     folder = verify(LIBRARY, "range_ok", ROOT / "examples/range")
     compare(work, folder)
     rejection_checks(work)

@@ -12,6 +12,8 @@ import subprocess
 import sys
 import tempfile
 
+from trusted.capture import capture
+
 
 ROOT = Path(__file__).resolve().parent
 BUILD = ROOT / "build"
@@ -50,11 +52,12 @@ def extract(source, function):
     flags = ["--check", "--dump-ir"]
     ir = run(goosew, *flags, source)
     model = run(EXTRACT, function, data=ir)
-    paths = [Path(p).resolve() for p in json.loads(ir)["sources"]]
+    tables = json.loads(ir)
+    paths = [Path(p).resolve() for p in tables["sources"]]
     inputs = {str(p): digest(p.read_bytes()) for p in paths}
     if paths[0] != source or inputs[str(source)] != source_hash:
         raise ValueError("input changed during extraction")
-    return model, {
+    return model, capture(tables, function), {
         "source": str(source), "function": function, "sources_sha256": inputs,
         "goosew": tool, "flags": flags, "ir_sha256": digest(ir),
         "extractor_sha256": digest(EXTRACT.read_bytes()),
@@ -76,31 +79,41 @@ def audit(laws, kernel):
         if not match or not re.search(r"\bModel_3a_run\b", match[1]):
             raise ValueError(f"law {name} must refer directly to Model.run")
         claims[name] = match[1]
-    return claims
+    checks = {}
+    for name in ("translation", "preservation"):
+        statement = re.search(rf"^{name} : (.+) =$", kernel, re.M)
+        if not statement or not all(word in statement[1] for word in
+                                    ("Model_3a_run", "Goose_3a_eval", "Capture_3a_tree")):
+            raise ValueError(f"missing {name} statement in BendTT")
+        checks[name] = statement[1]
+    return claims, checks
 
 
-def verify(model, receipt, proofs):
+def verify(model, captured, receipt, proofs):
     bend, tool = identify("bend", "version", "bend 2.0.41")
     # Use a fresh directory for every run. Failed checks never receive a
     # receipt and cannot accidentally reuse a previous Model.bend.
     folder = Path(tempfile.mkdtemp(prefix="proof-", dir=BUILD))
     print(f"Proof directory {folder}", file=sys.stderr, flush=True)
     (folder / "Model.bend").write_bytes(model)
-    shutil.copyfile(ROOT / "src/Semantics.bend", folder / "Semantics.bend")
+    for name, text in captured.modules().items():
+        (folder / name).write_text(text)
+    for name in ("Semantics.bend", "Goose.bend", "Refine.bend"):
+        shutil.copyfile(ROOT / "src" / name, folder / name)
     for name in ("LAWS.bend", "PROOF.bend"):
         shutil.copyfile(proofs / name, folder / name)
-    verdict = run(bend, "PROOF.bend", "--verdict", cwd=folder).decode().strip()
+    verdict = run(bend, "Verify.bend", "--verdict", cwd=folder).decode().strip()
     if verdict != "ALL PROOFS CHECK":
         raise ValueError(f"no complete BendTT verdict\n{verdict}")
-    run(bend, "PROOF.bend", "-o", "Proof.bendtt", cwd=folder)
-    claims = audit((folder / "LAWS.bend").read_text(),
-                   (folder / "Proof.bendtt").read_text())
+    run(bend, "Verify.bend", "-o", "Proof.bendtt", cwd=folder)
+    claims, checks = audit((folder / "LAWS.bend").read_text(),
+                           (folder / "Proof.bendtt").read_text())
     receipt.update({
-        "format": 1, "verdict": verdict, "bend": tool, "claims": claims,
+        "format": 2, "verdict": verdict, "bend": tool, "claims": claims, "checks": checks,
         "artifacts_sha256": {p.name: digest(p.read_bytes()) for p in sorted(folder.iterdir())},
         "assumptions": [
             "goosew correctly checks the source and exports its pre-optimization IR.",
-            "The extractor and Semantics.bend faithfully model the supported operations.",
+            "The IR projection and the Bend reference interpreter faithfully represent Goose.",
             "i64 inputs are their unsigned bit patterns. Byte slices are valid and represented by length.",
             "Bend elaboration preserves the stated laws and the installed BendTT checker is correct.",
         ],
@@ -123,11 +136,11 @@ def main():
         if name == "verify":
             cmd.add_argument("proofs", type=Path, help="directory with LAWS.bend and PROOF.bend")
     args = parser.parse_args()
-    model, receipt = extract(args.source.resolve(), args.function)
+    model, captured, receipt = extract(args.source.resolve(), args.function)
     if args.command == "model":
         sys.stdout.buffer.write(model)
     else:
-        verify(model, receipt, args.proofs)
+        verify(model, captured, receipt, args.proofs)
 
 
 if __name__ == "__main__":

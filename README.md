@@ -2,8 +2,8 @@
 
 Gooxedo verifies Goose predicates with Bend. A Goose program reads checked
 IR from `goosew --check --dump-ir` and generates a Bend model of the selected
-function. A separate law states the intended behavior. Bend checks the proof
-against the generated code and rechecks it with BendTT.
+function. BendTT checks the user's proofs and two more theorems connecting
+the generated model to a [Goose interpreter written in Bend](src/Goose.bend).
 
 ## Prove a standard library function
 
@@ -42,9 +42,10 @@ Set `GOOSEW` to override the sibling compiler or the one on your PATH.
 
 Each run of `verify` gets a new directory in `build/`. On success the last
 line names a JSON receipt. It records input hashes, compiler flags, tool
-versions, the BendTT statements and the assumptions. Beside it are the four
-Bend modules and a separate export of the kernel input, `Proof.bendtt`.
-Recheck the modules with `bend path/to/PROOF.bend --verdict`.
+versions, the BendTT statements and the assumptions. Beside it are the
+Bend modules, a projection of the compiler tables in `capture.json` and
+an export of the kernel input in `Proof.bendtt`. Recheck the combined
+proof with `bend path/to/Verify.bend --verdict`.
 
 Inspect both the law and the generated `Model.bend`. The CLI checks that the
 kernel statement mentions the generated predicate, but a tautology can
@@ -60,13 +61,33 @@ immutable lets, unsigned comparisons and subtraction, conversion with
 `as! u64`, slice length, boolean logic and conditional expressions.
 Unsupported operations stop extraction.
 
-[Semantics.bend](src/Semantics.bend) uses `None` for arithmetic outside
-the model. A law requiring `Some` excludes this case. Short-circuiting can
-skip an invalid operand. Eager lets always propagate failure.
+## What is proved
 
-This proof trusts the compiler frontend, extraction, modeling of Goose
-values and operations, and Bend's translation to BendTT. It covers the
-selected predicate, not callers, the compiler or generated machine code.
+The [trusted projection](trusted/capture.py) reads the compiler tables
+independently of the [Goose generator](src/lower.goose). It writes
+`Capture.bend` with syntax as data, preserving symbol references,
+conversions and expression order. The two paths meet in `Verify.bend`.
+
+1. **Translation.** For every input, the generated model equals evaluation
+   of that tree under the exact arithmetic policy. This equality includes
+   failures. It does not depend on the strength of the user's specification.
+2. **Preservation.** Whenever the model answers `Some{b}`, the interpreter
+   under the wrapping policy returns the same answer. The underlying
+   [inductive proof](src/Refine.bend) covers every expression and environment
+   in this fragment. It handles eager lets, skipped operands and both arms
+   of conditionals.
+
+[Goose §6.2](https://github.com/aardappel/goose/blob/052dc6ff8d749decc0346ee1bb73dc2772385115/docs/goose_spec.md#62-integer-semantics)
+defines unsigned subtraction modulo the word size. [Semantics.bend](src/Semantics.bend)
+implements that policy with a modulus parameter (2^64 for u64). The exact
+policy reports `None` when an evaluated subtraction underflows. A law
+requiring `Some` rules out such wrapping. A law about `None` makes no
+claim about the wrapped result.
+
+The proof trusts the compiler frontend, the projection, the interpretation
+of Goose operations and values, and Bend's elaboration and kernel. It
+covers the selected predicate. Callers, optimization and generated machine
+code remain outside this proof.
 
 ## Check the translation
 
