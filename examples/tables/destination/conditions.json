@@ -1,0 +1,6 @@
+[
+  {"function": "cg_same_destination", "requires":
+    ["||", ["||", ["negative", "left"], ["negative", "right"]],
+      ["&&", ["<", "left", ["len", ["field", "f", "construction_destinations"]]],
+             ["<", "right", ["len", ["field", "f", "construction_destinations"]]]]]}
+]

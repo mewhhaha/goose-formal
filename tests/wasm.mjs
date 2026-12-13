@@ -112,6 +112,39 @@ if (name === "select") {
   for (const c of [0, 1]) for (const a of [0, 1]) for (const b of [0, 1]) {
     assert.equal(call(c, a, b), c ? a : b);
   }
+} else if (name === "cg_same_destination") {
+  const memory = instance.exports.memory.buffer;
+  const bytes = Buffer.from(memory);
+  const values = [0n, 1n, -1n, (1n << 48n) + 1n, ids[0], ids.at(-1)];
+  const rows = values.flatMap(ty => values.map(addr => [ty, addr]));
+  rows.push(rows[1]); // matching values in different slots
+  const record = 131, header = 1235;
+  assert.equal(instance.exports.a.value, 0);
+  for (const n of [0, 1, rows.length]) {
+    const first = memory.byteLength - n * 67;
+    bytes.writeUInt32LE(header, record + 53);
+    bytes.writeUInt32LE(first, header);
+    bytes.writeUInt32LE(n, header + 4);
+    bytes.writeUInt32LE(0, header + 20);
+    bytes.fill(0x5b, first);
+    for (let i = 0; i < n; i++) {
+      bytes.writeBigInt64LE(rows[i][0], first + i * 67);
+      bytes.writeBigInt64LE(rows[i][1], first + i * 67 + 8);
+    }
+    const before = Buffer.from(bytes);
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+      const match = rows[i].every((v, k) => rows[j][k] === v);
+      assert.equal(call(record, BigInt(i), BigInt(j)), Number(match));
+    }
+    for (const bad of [ids[0], -1n]) for (const other of ids) {
+      assert.equal(call(record, bad, other), 0);
+      assert.equal(call(record, other, bad), 0);
+    }
+    assert.equal(instance.exports.a.value, 0);
+    assert.equal(instance.exports.memory.buffer, memory);
+    assert.deepEqual(bytes, before);
+  }
+  assert.throws(() => call(record, 0n, BigInt(rows.length)), /unreachable|unexpected import call/);
 } else if (requiredRows.includes(name) || guardedRows.includes(name)) {
   const memory = instance.exports.memory.buffer;
   const bytes = Buffer.from(memory);
