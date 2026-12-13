@@ -36,8 +36,13 @@ def verify(source, name, proofs, *options, failure=None):
         return
     if result.returncode:
         raise AssertionError(output)
-    receipt = Path(result.stdout.splitlines()[-1])
+    return checked_folder(Path(result.stdout.splitlines()[-1]), source, name)
+
+
+def checked_folder(receipt, source, name):
     record = json.loads(receipt.read_text())
+    if record["function"] != name:
+        raise AssertionError("wrong function in receipt")
     if "total" not in record["checks"] or "certified" not in record["checks"]:
         raise AssertionError("receipt is missing totality or agreement")
     if record["sources_sha256"][str(source.resolve())] != hashlib.sha256(source.read_bytes()).hexdigest():
@@ -48,16 +53,32 @@ def verify(source, name, proofs, *options, failure=None):
     return receipt.parent
 
 
+def batch(source, plan):
+    result = subprocess.run([CLI, "batch", source, plan, "--wasm", "-O2"],
+                            capture_output=True, text=True)
+    if result.returncode:
+        raise AssertionError(result.stdout + result.stderr)
+    output = result.stdout
+    receipts = [Path(line) for line in output.splitlines() if line.endswith("/receipt.json")]
+    folders = {}
+    hashes = set()
+    for request, receipt in zip(json.loads(plan.read_text()), receipts, strict=True):
+        folder = checked_folder(receipt, source, request["function"])
+        record = json.loads(receipt.read_text())
+        module = str((source.parent / request["module"]).resolve()) if "module" in request else None
+        if (record.get("module"), record["params"]) != (module, request.get("params")):
+            raise AssertionError("proof points at a different module or overload")
+        hashes.add((record["ir_sha256"], record["artifacts_sha256"]["Module.wasm"]))
+        folders[request["proofs"]] = folder
+    if len(hashes) != 1 or len(set(folders.values())) != len(receipts):
+        raise AssertionError("expected separate proofs of the same compilation")
+    return folders
+
+
 def compiler_transforms():
-    root = SELFHOST / "main.goose"
-    for name, example, unit in (("opt_flip_cmp", "flip", "optimizer"),
-                                ("cg_invert_comparison", "invert", "codegen")):
-        module = SELFHOST / f"{unit}.goose"
-        folder = verify(root, name, ROOT / "examples" / example,
-                        "--module", module, "--wasm", "-O2")
-        record = json.loads((folder / "receipt.json").read_text())
-        if record.get("module") != str(module.resolve()):
-            raise AssertionError("proof points at a different imported module")
+    folders = batch(SELFHOST / "main.goose", ROOT / "examples/transforms.json")
+    for example, name in (("flip", "opt_flip_cmp"), ("invert", "cg_invert_comparison")):
+        folder = folders[example]
         run("node", ROOT / "tests/wasm.mjs", folder)
         print(f"{name} passed 260 token inputs in the compiled selfhost library")
 
@@ -577,18 +598,11 @@ with tempfile.TemporaryDirectory() as directory:
     run("node", ROOT / "tests/wasm.mjs", selection)
     replay_checks(work, selection, select / "select.goose")
     folder = verify(LIBRARY, "range_ok", ROOT / "examples/range", "--wasm", "-O2")
-    reader = verify(LIBRARY, "read_u8", ROOT / "examples/read_u8", "--params", "const u8[:],i64",
-                    "--wasm", "-O2")
-    cursor = verify(LIBRARY, "read_u8", ROOT / "examples/reader", "--params", "Reader&",
-                    "--wasm", "-O2")
-    borrow = verify(LIBRARY, "read_bytes", ROOT / "examples/read_bytes", "--params", "const u8[:],i64,i64",
-                    "--wasm", "-O2")
-    consume = verify(LIBRARY, "read_bytes", ROOT / "examples/reader_bytes", "--params", "Reader&,i64",
-                     "--wasm", "-O2")
-    field = verify(LIBRARY, "read_name", ROOT / "examples/read_name", "--params", "const u8[:],i64,i64",
-                   "--wasm", "-O2")
-    name_cursor = verify(LIBRARY, "read_name", ROOT / "examples/reader_name", "--params", "Reader&,i64",
-                         "--wasm", "-O2")
+    readers = batch(LIBRARY, ROOT / "examples/read.json")
+    reader, cursor = readers["read_u8"], readers["reader"]
+    borrow, consume = readers["read_bytes"], readers["reader_bytes"]
+    field, name_cursor = readers["read_name"], readers["reader_name"]
+    run(CLI, "replay", name_cursor / "receipt.json")
     compare(work, folder, reader, cursor, {"read_bytes": (borrow, consume), "read_name": (field, name_cursor)})
     changed_wasm(work, folder)
     changed_call(work, reader)

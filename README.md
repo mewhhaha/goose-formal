@@ -215,6 +215,24 @@ Bend modules, a projection of the compiler tables in `capture.json` and
 an export of the kernel input in `Proof.bendtt`. Recheck the combined
 proof with `bend path/to/Verify.bend --verdict`.
 
+## Check several functions together
+
+```sh
+./gooxedo batch ../goose-to-wasm/selfhost/main.goose examples/transforms.json --wasm -O2
+```
+
+Give `batch` a nonempty JSON list of requests. Each request specifies
+`function` and `proofs`. Add `module` to select an import, or `params` to
+choose an overload. Module paths are relative to the root source's
+directory. Proof paths are relative to the JSON file. See the
+[compiler](examples/transforms.json) and [reader](examples/read.json) lists.
+
+The compiler emits one checked IR dump and, with `--wasm`, one module.
+The Goose extractor reads the tables once. Each function still has
+its own independently checked proof and replayable receipt. If a
+proof fails, the command exits unsuccessfully and earlier successful
+receipts remain valid. No receipt is issued for the failed proof.
+
 ## Prove the compiled Wasm body
 
 With Node.js available, use `make wasm` for `binary.range_ok` or run

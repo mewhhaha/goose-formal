@@ -1,0 +1,9 @@
+[
+  {"function": "read_u8", "params": "const u8[:],i64", "proofs": "read_u8"},
+  {"function": "read_i8", "params": "const u8[:],i64", "proofs": "read_i8"},
+  {"function": "read_u8", "params": "Reader&", "proofs": "reader"},
+  {"function": "read_bytes", "params": "const u8[:],i64,i64", "proofs": "read_bytes"},
+  {"function": "read_bytes", "params": "Reader&,i64", "proofs": "reader_bytes"},
+  {"function": "read_name", "params": "const u8[:],i64,i64", "proofs": "read_name"},
+  {"function": "read_name", "params": "Reader&,i64", "proofs": "reader_name"}
+]

@@ -15,13 +15,7 @@ range:
 	GOOSEW="$(GOOSEW)" ./gooxedo verify "$(BINARY)" range_ok examples/range
 
 read:
-	GOOSEW="$(GOOSEW)" ./gooxedo verify "$(BINARY)" read_u8 examples/read_u8 --params "const u8[:],i64" --wasm -O2
-	GOOSEW="$(GOOSEW)" ./gooxedo verify "$(BINARY)" read_i8 examples/read_i8 --params "const u8[:],i64" --wasm -O2
-	GOOSEW="$(GOOSEW)" ./gooxedo verify "$(BINARY)" read_u8 examples/reader --params "Reader&" --wasm -O2
-	GOOSEW="$(GOOSEW)" ./gooxedo verify "$(BINARY)" read_bytes examples/read_bytes --params "const u8[:],i64,i64" --wasm -O2
-	GOOSEW="$(GOOSEW)" ./gooxedo verify "$(BINARY)" read_bytes examples/reader_bytes --params "Reader&,i64" --wasm -O2
-	GOOSEW="$(GOOSEW)" ./gooxedo verify "$(BINARY)" read_name examples/read_name --params "const u8[:],i64,i64" --wasm -O2
-	GOOSEW="$(GOOSEW)" ./gooxedo verify "$(BINARY)" read_name examples/reader_name --params "Reader&,i64" --wasm -O2
+	GOOSEW="$(GOOSEW)" ./gooxedo batch "$(BINARY)" examples/read.json --wasm -O2
 
 wasm:
 	GOOSEW="$(GOOSEW)" ./gooxedo verify "$(BINARY)" range_ok examples/range --wasm -O2
@@ -31,8 +25,7 @@ compiler:
 	GOOSEW="$(GOOSEW)" ./gooxedo verify "$(SELFHOST)/codegen_c_split.goose" cc_split_word examples/word --wasm -O2
 
 transforms:
-	GOOSEW="$(GOOSEW)" ./gooxedo verify "$(SELFHOST)/main.goose" opt_flip_cmp examples/flip --module "$(SELFHOST)/optimizer.goose" --wasm -O2
-	GOOSEW="$(GOOSEW)" ./gooxedo verify "$(SELFHOST)/main.goose" cg_invert_comparison examples/invert --module "$(SELFHOST)/codegen.goose" --wasm -O2
+	GOOSEW="$(GOOSEW)" ./gooxedo batch "$(SELFHOST)/main.goose" examples/transforms.json --wasm -O2
 
 .PHONY: test
 test:

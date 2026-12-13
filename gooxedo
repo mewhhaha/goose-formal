@@ -2,6 +2,7 @@
 """Generate and check Bend proofs for a selected Goose function."""
 
 import argparse
+from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
@@ -48,13 +49,41 @@ def identify(executable, flag, expected):
     return path, {"version": version, "sha256": digest(path.read_bytes())}
 
 
+@dataclass(frozen=True)
+class Request:
+    function: str
+    params: str | None = None
+    module: Path | None = None
+    proofs: Path | None = None
+
+
+def read_plan(plan, source):
+    items = json.loads(plan.read_text())
+    if not isinstance(items, list) or not items:
+        raise ValueError("expected a nonempty JSON list of proof requests")
+    requests = []
+    for i, item in enumerate(items):
+        if (not isinstance(item, dict) or not {"function", "proofs"} <= item.keys()
+                or item.keys() - {"function", "proofs", "module", "params"}
+                or any(not isinstance(v, str) or (k != "params" and not v.strip())
+                       for k, v in item.items())):
+            raise ValueError(f"invalid proof request at index {i}")
+        module = source.parent / item["module"] if "module" in item else None
+        requests.append(Request(item["function"], item.get("params"), module, plan.parent / item["proofs"]))
+    return requests
+
+
 def extract(source, function, optimization=None, params=None, module=None):
+    request = Request(function, params, Path(module) if module else None)
+    return extract_many(source, [request], optimization)[0]
+
+
+def extract_many(source, requests, optimization):
     compiler = os.environ.get("GOOSEW", LOCAL_COMPILER if LOCAL_COMPILER.is_file() else "goosew")
     goosew, tool = identify(compiler, "--version", "goose-to-wasm v2026.6-2 (Goose v2026.6)")
     run("make", "-s", "build/extract", f"GOOSEW={goosew}", cwd=ROOT)
-    source_hash = digest(source.read_bytes())
-    target_source = Path(module).resolve() if module else source
-    target_hash = digest(target_source.read_bytes())
+    targets = [(r.module or source).resolve() for r in requests]
+    initial = {str(p): digest(p.read_bytes()) for p in {source, *targets}}
     options = []
     if optimization is not None:
         if optimization not in (0, 1, 2):
@@ -64,35 +93,49 @@ def extract(source, function, optimization=None, params=None, module=None):
     ir = run(goosew, *flags, source)
     tables = json.loads(ir)
     paths = [Path(p).resolve() for p in tables["sources"]]
-    if paths.count(target_source) != 1:
-        raise ValueError(f"expected exactly one checked module for {target_source}")
-    index = paths.index(target_source)
-    selected = select(tables, function, params, index)
-    model = run(EXTRACT, function, str(selected["id"]), data=ir)
+    selectors = []
+    indices = []
+    for request, path in zip(requests, targets):
+        if paths.count(path) != 1:
+            raise ValueError(f"expected exactly one checked module for {path}")
+        index = paths.index(path)
+        indices.append(index)
+        node = select(tables, request.function, request.params, index)
+        selectors.extend([request.function, str(node["id"])])
+    models = run(EXTRACT, *selectors, data=ir).split(b"\0")
+    if len(models) != len(requests) or not all(models):
+        raise ValueError("extractor did not return one model per function")
     inputs = {str(p): digest(p.read_bytes()) for p in paths}
-    if paths[0] != source or inputs[str(source)] != source_hash or inputs[str(target_source)] != target_hash:
+    if paths[0] != source or any(inputs.get(p) != value for p, value in initial.items()):
         raise ValueError("input changed during extraction")
-    captured = capture(tables, function, params, index)
-    target = None
+    checked = [capture(tables, r.function, r.params, index) for r, index in zip(requests, indices)]
     if options:
         with tempfile.TemporaryDirectory(dir=BUILD) as directory:
-            stats = Path(directory) / "stats.json"
+            summary = Path(directory) / "stats.json"
             binary = Path(directory) / "Module.wasm"
-            run(goosew, *options, source, "--wasm-stats", stats, "-o", binary)
+            run(goosew, *options, source, "--wasm-stats", summary, "-o", binary)
             wasm = binary.read_bytes()
             run("node", "-e", "if (!WebAssembly.validate(require('node:fs').readFileSync(0))) "
                               "throw Error('invalid Wasm module')", data=wasm)
-            quoted = decode(tables, captured, target_source, json.loads(stats.read_text()), wasm)
+            stats = json.loads(summary.read_text())
+    shared = {
+        "source": str(source), "sources_sha256": inputs, "goosew": tool, "flags": flags,
+        "ir_sha256": digest(ir), "extractor_sha256": digest(EXTRACT.read_bytes()),
+    }
+    results = []
+    for request, path, model, captured in zip(requests, targets, models, checked):
+        target = None
+        if options:
+            quoted = decode(tables, captured, path, stats, wasm)
             quoted.metadata.update(optimization=optimization, flags=options)
             target = quoted, wasm
-    return model, captured, target, {
-        "source": str(source), "function": function, "params": params, "sources_sha256": inputs,
-        **({"module": str(target_source)} if index else {}),
-        "signature": {"parameters": captured.parameters, "results": captured.results,
-                      "memory": captured.memory, "reference": captured.reference},
-        "goosew": tool, "flags": flags, "ir_sha256": digest(ir),
-        "extractor_sha256": digest(EXTRACT.read_bytes()),
-    }
+        results.append((model, captured, target, {
+            **shared, "function": request.function, "params": request.params,
+            **({"module": str(path)} if path != source else {}),
+            "signature": {"parameters": captured.parameters, "results": captured.results,
+                          "memory": captured.memory, "reference": captured.reference},
+        }))
+    return results
 
 
 def hashes(folder, target, version=FORMAT):
@@ -201,7 +244,7 @@ def verify(model, captured, target, receipt, proofs):
     print(f"{VERDICT}  {record['function']}  {', '.join(record['claims'])}")
     if target is not None:
         print(f"Wasm32 -O{record['wasm']['optimization']} function {record['wasm']['function_index']}")
-    print(path)
+    print(path, flush=True)
 
 
 def compare(expected, actual, label):
@@ -254,14 +297,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     for name, help_text in [("model", "print the generated Bend model"),
-                            ("verify", "check the supplied laws and write a receipt")]:
+                            ("verify", "check the supplied laws and write a receipt"),
+                            ("batch", "check multiple functions from one compilation")]:
         cmd = sub.add_parser(name, help=help_text)
         cmd.add_argument("source", type=Path)
-        cmd.add_argument("function")
-        cmd.add_argument("--module", type=Path, help="select the function in this imported source file")
-        cmd.add_argument("--params", help="select an overload by comma-separated parameter types")
+        if name == "batch":
+            cmd.add_argument("plan", type=Path, help="JSON list of proof requests")
+        else:
+            cmd.add_argument("function")
+            cmd.add_argument("--module", type=Path, help="select the function in this imported source file")
+            cmd.add_argument("--params", help="select an overload by comma-separated parameter types")
         if name == "verify":
             cmd.add_argument("proofs", type=Path, help="directory with LAWS.bend and PROOF.bend")
+        if name != "model":
             cmd.add_argument("--wasm", action="store_true", help="prove the direct Wasm32 library body")
             cmd.add_argument("-O", type=int, choices=(0, 1, 2), help="Wasm optimization level (default 2)")
     cmd = sub.add_parser("replay", help="check a saved receipt and reproduce the proof")
@@ -279,7 +327,13 @@ def main():
         if args.O is not None and not args.wasm:
             parser.error("-O requires --wasm")
         level = (2 if args.O is None else args.O) if args.wasm else None
-        verify(*extract(args.source.resolve(), args.function, level, args.params, args.module), args.proofs)
+        source = args.source.resolve()
+        if args.command == "batch":
+            requests = read_plan(args.plan.resolve(), source)
+        else:
+            requests = [Request(args.function, args.params, args.module, args.proofs)]
+        for request, extraction in zip(requests, extract_many(source, requests, level)):
+            verify(*extraction, request.proofs)
 
 
 if __name__ == "__main__":

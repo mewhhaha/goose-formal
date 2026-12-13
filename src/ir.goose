@@ -45,7 +45,7 @@ struct Node {
     integer: i64 = 0, flags: i64 = 0, coerced: i64 = -1,
 }
 struct Token {
-    source: i64 = -1, line: i64 = -1, target: bool = false, len_name: bool = false,
+    source: i64 = -1, line: i64 = -1, target: i64 = -1, len_name: bool = false,
 }
 struct Symbol { flags: i64 = 0, declaration: i64 = -1, name: i64 = -1 }
 struct Ty { kind: i64 = -1, element: i64 = -1, first: i64 = -1, flags: i64 = 0 }
@@ -77,7 +77,18 @@ fn read_node(r: json::Reader&) -> Node {
     return n;
 }
 
-fn read_token(r: json::Reader&, target: const u8[:]) -> Token {
+// Equal names in different overloads share the same name index. The
+// independently selected declaration ID disambiguates them in lower.
+fn target_index(requests: u8[:][:], name: const u8[:]) -> i64 {
+    var i = 0;
+    while i < requests.len {
+        if name == requests[i] { return i; }
+        i += 2;
+    }
+    return -1;
+}
+
+fn read_token(r: json::Reader&, requests: u8[:][:]) -> Token {
     var t = Token { .. };
     json::each_member(r) { k =>
         if k == "source" { t.source = json::read_int(r); }
@@ -85,7 +96,7 @@ fn read_token(r: json::Reader&, target: const u8[:]) -> Token {
         else if k == "text" {
             var scratch: u8[>..] = [];
             let s = json::read_string(r, scratch);
-            t.target = s == target;
+            t.target = target_index(requests, s);
             t.len_name = s == "len";
         } else { json::skip(r); }
     };
@@ -115,14 +126,14 @@ fn read_type(r: json::Reader&) -> Ty {
     return t;
 }
 
-fn read_ir(text: const u8[:], target: const u8[:], nodes: Node[>..]&, tokens: Token[>..]&,
+fn read_ir(text: const u8[:], requests: u8[:][:], nodes: Node[>..]&, tokens: Token[>..]&,
            symbols: Symbol[>..]&, types: Ty[>..]&) {
     var r = json::reader(text);
     json::each_member(r) { key =>
         if key == "nodes" {
             json::each_element(r) { nodes.push(read_node(r)); };
         } else if key == "tokens" {
-            json::each_element(r) { tokens.push(read_token(r, target)); };
+            json::each_element(r) { tokens.push(read_token(r, requests)); };
         } else if key == "symbols" {
             json::each_element(r) { symbols.push(read_symbol(r)); };
         } else if key == "types" {

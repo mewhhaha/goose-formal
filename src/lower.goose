@@ -12,14 +12,14 @@ fn reject(ir: IR, n: Node, why: const u8[:]) {
     fail(str("line ", line, " (node kind ", n.kind, "): ", why));
 }
 
-fn find_function(ir: IR, selected: const u8[:]) -> i64 {
+fn find_function(ir: IR, target: i64, selected: const u8[:]) -> i64 {
     var found = -1;
     for module, index in ir.nodes {
         if module.kind != N_MODULE || (selected.len == 0 && index != 0) { continue; }
         var id = module.first;
         while id >= 0 {
             let n = ir.nodes[id];
-            if n.kind == N_FUNCTION && ir.tokens[n.token].target &&
+            if n.kind == N_FUNCTION && ir.tokens[n.token].target == target &&
                 ir.tokens[n.token].source == ir.tokens[module.token].source &&
                 (selected.len == 0 || str(id) == selected) {
                 if found >= 0 { fail("ambiguous function name in input module"); }
@@ -441,8 +441,8 @@ fn emit_alias(ir: IR, index: i64, position: i64, out: u8[>..]&) {
 // and reject recursive call graphs instead of unfolding them.
 struct Definition { start: i64 = -1, end: i64 = -1, emitted: bool = false }
 
-fn lower(ir: IR, selected: const u8[:], out: u8[>..]&) {
-    let root = find_function(ir, selected);
+fn lower(ir: IR, target: i64, selected: const u8[:], out: u8[>..]&) {
+    let root = find_function(ir, target, selected);
     let f = ir.nodes[root];
     var defs: Definition[>..] = [];
     for i in ir.nodes.len { defs.push(Definition { .. }); }

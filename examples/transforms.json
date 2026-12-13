@@ -1,0 +1,4 @@
+[
+  {"function": "opt_flip_cmp", "module": "optimizer.goose", "proofs": "flip"},
+  {"function": "cg_invert_comparison", "module": "codegen.goose", "proofs": "invert"}
+]
