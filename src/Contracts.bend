@@ -68,6 +68,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Shr{enforce(x, rules), enforce(y, rules)}
     case G.Unsigned{x}:
       G.Unsigned{enforce(x, rules)}
+    case G.CheckedNarrow{w, x}:
+      G.CheckedNarrow{w, enforce(x, rules)}
     case G.Narrow{w, x}:
       G.Narrow{w, enforce(x, rules)}
     case G.Advance{x, y}:

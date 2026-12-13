@@ -303,15 +303,20 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [72 functions](examples/compiler.json)
-in that build. They include 65 compiler routines and seven
+as one optimized Wasm library and proves [74 functions](examples/compiler.json)
+in that build. They include 67 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,731 implemented top-level functions in the checked selfhost sources
+2,729 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
+- The [Wasm instruction and cache byte writers](examples/emission/byte)
+  append exactly the low eight bits of an i64, preserving the original
+  buffer. The [mask proof](src/Mask.bend) shows why the checked `as u8`
+  always succeeds and why the emitted `i32.wrap_i64` and second mask
+  preserve the byte.
 - [The lexer](examples/lexer) recognizes exactly the decimal digits.
 - The [path predicates](examples/paths) recognize rooted paths and explicit
   current and parent directory paths. With a representable length, a leading
@@ -784,7 +789,7 @@ are assignment, `-=` and `--` on 64-bit counters, and direct calls.
 A guarded branch can contain one such operation.
 The two-field mutable cursor and dynamic output buffer have separate profiles.
 
-An i64 constant of the form `-2^n` or a large `2^n - 1` uses
+An i64 constant of the form `-2^n` or a large i64 or u64 `2^n - 1` uses
 `S.Limit{negative, n}`. This keeps literals such as the most negative
 i64 compact in Bend. Use `S.decoded(value)` to obtain the unsigned bit
 pattern as a word. The [negative power lemma](src/Bits.bend) proves that
@@ -797,7 +802,8 @@ on these constants faults and cannot meet the totality requirement.
 The source fragment supports immutable lets, checked module constants
 with integer literal initializers, unsigned and signed i64 comparisons,
 u64 subtraction, same-width wrapping casts between signed and unsigned,
-unsigned narrowing, bitwise AND, u32 OR, constant logical right shifts,
+unsigned narrowing, checked casts from i64 or a wider unsigned word to
+u8, u16 or u32, bitwise AND, u32 OR, constant logical right shifts,
 byte pushes,
 joining disjoint unsigned halves, bounded offset sums, slice length and
 indexing, bounded subslices, boolean logic, conditional expressions, direct acyclic calls,

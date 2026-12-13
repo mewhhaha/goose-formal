@@ -1033,8 +1033,11 @@ if (name === "select") {
       assert(actual.equals(expected));
     }
   }
-} else if (name.startsWith("write_")) {
-  const [, kind, bits, order] = /^write_([iuf])(8|16|32|64)(le|be)?$/.exec(name);
+} else if (name.startsWith("write_") || name === "wb_byte" || name === "cache_put_u8") {
+  const byteMask = name === "wb_byte" || name === "cache_put_u8";
+  const [, kind, bits, order] = byteMask ? [name, "i", "8", "le"] :
+    /^write_([iuf])(8|16|32|64)(le|be)?$/.exec(name);
+  const inputBits = byteMask ? 64 : Number(bits);
   const width = Number(bits) / 8;
   const write = kind === "f" ? bitInputs(call, width === 8) : call;
   const memory = instance.exports.memory.buffer;
@@ -1046,12 +1049,15 @@ if (name === "select") {
   assert.equal(instance.exports.a.value, 0);
   const patterns = new Set([0n, -1n, 1n, 0x0102030405060708n, 0xff800123n, 0x7f800123n,
     0x7fc01234n, 0x7ff0000000000123n, 0xfff0000000000123n, 0x7ff8000000000123n]);
-  for (let i = 0n; i < BigInt(bits); i++) {
+  for (let i = 0n; i < BigInt(inputBits); i++) {
     patterns.add(1n << i);
     patterns.add(~(1n << i));
   }
-  if (width === 1) for (let i = 0n; i < 256n; i++) patterns.add(i);
-  const payloads = new Set([...patterns].map(x => BigInt.asUintN(Number(bits), x)));
+  if (width === 1) for (let i = 0n; i < 256n; i++) {
+    patterns.add(i);
+    if (byteMask) patterns.add(0xfedcba9876543200n | i);
+  }
+  const payloads = new Set([...patterns].map(x => BigInt.asUintN(inputBits, x)));
   for (const len of [0, 1, 19, 257]) {
     const end = actual.length - 32;
     // Include unaligned records and an exactly full arena after the push.
@@ -1068,10 +1074,10 @@ if (name === "select") {
         actual.writeUInt32LE(base + len, pool);
         expected.writeUInt32LE(len + width, header + 4);
         expected.writeUInt32LE(base + len + width, pool);
-        view[set](base + len, width === 8 ? raw : Number(raw), order === "le");
+        view[set](base + len, width === 8 ? raw : Number(BigInt.asUintN(Number(bits), raw)), order === "le");
         for (let i = base + len; i < base + len + width; i++) actual[i] = expected[i] ^ 255;
-        const value = kind === "i" ? BigInt.asIntN(Number(bits), raw) : raw;
-        assert.equal(write(header, width === 8 ? value : Number(value)), undefined);
+        const value = kind === "i" ? BigInt.asIntN(inputBits, raw) : raw;
+        assert.equal(write(header, inputBits === 64 ? value : Number(value)), undefined);
         assert.equal(instance.exports.memory.buffer, memory);
         assert.equal(instance.exports.a.value, 0);
         assert(actual.equals(expected), `${name} payload ${raw} at length ${len}`);

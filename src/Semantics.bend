@@ -232,6 +232,15 @@ def within(ok: Bool, result: Value) -> Value:
     case False{}:
       Fault{}
 
+# A checked conversion to an unsigned width requires its input bit
+# pattern to fit. This also excludes negative i64 inputs when narrowing.
+def checked_narrow(width: Atom, value: Atom) -> Value:
+  match width value:
+    case Word{n} Word{+x}:
+      within(Bool.not(Z.high(n,x)),word(x))
+    case _ _:
+      Fault{}
+
 def column(tab: Atom, address: Atom) -> Value:
   match tab address:
     case Table{+data} Pair{Word{+i}, Word{k}}:
@@ -480,6 +489,9 @@ def threshold(op: Op, inclusive: Bool, bits: Nat, x: Nat) -> Value:
   match op inclusive:
     case BitAnd{64n} False{}:
       word(B.single(bits,x))
+    # A compact 2^32-1 mask keeps the low 32 bits (Mask.low_mask).
+    case BitAnd{64n} True{}:
+      word(B.low(bits,x))
     case SignedLt{} False{}:
       bit(Z.fits(bits, x))
     case SignedLe{} True{}:

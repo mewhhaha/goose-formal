@@ -1017,9 +1017,9 @@ class Projection:
                     and magnitude["coerced_type"] == magnitude["captures"] == -1
                     and 0 < x < 1 << 63 and x & (x - 1) == 0, "expected a negative power of two")
             return f"G.Boundary{{True{{}}, {x.bit_length() - 1}n}}"
-        if k == 12 and ty == 5:
+        if k == 12 and ty in (5, 9):
             x = n["integer"]
-            if x == -(1 << 63):
+            if ty == 5 and x == -(1 << 63):
                 return "G.Boundary{True{}, 63n}"
             if 8191 < x < (1 << 63) and x & (x + 1) == 0:
                 return f"G.Boundary{{False{{}}, {x.bit_length()}n}}"
@@ -1082,8 +1082,11 @@ class Projection:
             return f"G.If{{{term(n['left'])}, {term(n['right'])}, {term(n['third'])}}}"
         if k == 11 and row(nodes, n["first"])["next"] == -1:
             return "G.Block{" + term(n["first"]) + "}"
-        if k == 45 and ty in (6, 7, 8) and n["flags"] & 512:
+        if k == 45 and ty in (6, 7, 8):
             src = row(nodes, n["left"])["type_id"]
+            if not n["flags"] & 512:
+                require(src == 5 or ty < src <= 9, "checked narrowing requires a wider integer")
+                return f"G.CheckedNarrow{{{TYPES[ty][3]}n, {term(n['left'])}}}"
             if ty < src <= 9:
                 return f"G.Narrow{{{TYPES[ty][3]}n, {term(n['left'])}}}"
             require(src == ty - 4, "expected a same-width signed source")

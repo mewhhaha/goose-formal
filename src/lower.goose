@@ -373,7 +373,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         out.append(str("S.boundary(True{}, ", bits, "n)"));
     } else if n.kind == N_INTEGER && n.ty == I64 && n.integer == -9223372036854775808 {
         out.append("S.boundary(True{}, 63n)");
-    } else if n.kind == N_INTEGER && n.ty == I64 && n.integer > 8191 {
+    } else if n.kind == N_INTEGER && (n.ty == I64 || n.ty == U64) && n.integer > 8191 {
         var value = n.integer;
         var bits = 0;
         while (value & 1) != 0 {
@@ -451,6 +451,13 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         expr(c, n.right, work, out);
         if ir.nodes[n.right].ty == I16 { out.push(')'); }
         out.push(')');
+    } else if n.kind == N_CAST && n.ty >= U8 && n.ty <= U32 && (n.flags & F_WRAPPING_CAST) == 0 {
+        let from = ir.nodes[n.left].ty;
+        if from != I64 && (from <= n.ty || from > U64) {
+            reject(ir, n, "expected a wider integer for checked narrowing");
+        }
+        out.append(str("S.apply(~S.checked_narrow, S.word(", 8 << (n.ty - U8), "n), "));
+        expr(c, n.left, work, out); out.push(')');
     } else if n.kind == N_CAST && n.ty >= U8 && n.ty <= U32 && (n.flags & F_WRAPPING_CAST) != 0 {
         let from = ir.nodes[n.left].ty;
         if from > n.ty && from <= U64 {

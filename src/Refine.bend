@@ -395,6 +395,9 @@ def simulation(e, env, m):
              simulation(x, env, m), simulation(y, env, m))
     case G.Unsigned{x}:
       unary(~S.unsigned, G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}), simulation(x, env, m), {==})
+    case G.CheckedNarrow{+w, x}:
+      strict(~S.checked_narrow, S.word(w), S.word(w), G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}),
+             {==}, simulation(x, env, m))
     case G.Narrow{+w, x}:
       strict(~S.narrow, S.word(w), S.word(w), G.eval(x, env, S.Exact{}), G.eval(x, env, S.Modulo{m}),
              {==}, simulation(x, env, m))

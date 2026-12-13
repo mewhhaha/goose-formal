@@ -1359,6 +1359,18 @@ def writers(work):
     changed_writer_code(work, folders["write_u8"])
 
 
+def checked_casts(work):
+    # A ninth bit can reach a checked u8 conversion. Prematurely
+    # truncating it would make both functions seem total.
+    path = work / "casts.goose"
+    path.write_text("""fn checked(x: u64) -> u8 { return (x & 511) as u8; }
+fn wrapping(x: u64) -> u8 { return (x & 511) as! u8; }
+""")
+    verify(path, "wrapping", "--auto")
+    verify(path, "checked", "--auto", failure="L.defined")
+    print("A ninth bit ruled out unconditional success of a checked u8 conversion")
+
+
 def changed_writes(work):
     path = work / "changed_writes.goose"
     source = LIBRARY.read_text()
@@ -1523,6 +1535,7 @@ with tempfile.TemporaryDirectory() as directory:
     word_readers(work)
     float_readers(work)
     writers(work)
+    checked_casts(work)
     changed_writes(work)
     record_calls(work)
     shared_records(work)

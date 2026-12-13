@@ -748,6 +748,10 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{LowMask{}, s}, state}
     case Count64{} s:
       Run{ls, Push{Long{32n}, s}, state}
+    case And64{} Push{Long{mask}, Push{Wide{x}, s}}:
+      Run{ls, Push{Wide{B.masked(64n,x,mask)}, s}, state}
+    case And64{} Push{Limit{False{},32n}, Push{Wide{x}, s}}:
+      Run{ls, Push{Wide{B.low(32n,x)}, s}, state}
     case And64{} Push{Power{bits}, Push{Long{v}, s}}:
       Run{ls, Push{Long{B.single(bits,v)}, s}, state}
     case And32{} Push{Small{mask}, Push{Full32{x}, s}}:
@@ -760,14 +764,20 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{Small{x}, s}, state}
     case And32{} Push{LowMask{}, Push{Signed16{x}, s}}:
       Run{ls, Push{Half{x}, s}, state}
+    case And32{} Push{Mask{}, Push{Full32{x}, s}}:
+      Run{ls, Push{Small{B.low(8n,x)}, s}, state}
     case And32{} Push{Mask{}, Push{Half{x}, s}}:
       Run{ls, Push{Small{B.low(8n, x)}, s}, state}
     case And32{} Push{LowMask{}, Push{Full32{x}, s}}:
       Run{ls, Push{Half{B.low(16n, x)}, s}, state}
     case Shr32{} Push{Offset{8n}, Push{Half{x}, s}}:
       Run{ls, Push{Half{B.high(8n, x)}, s}, state}
+    case Shr32{} Push{Offset{8n}, Push{Full32{x}, s}}:
+      Run{ls, Push{Full32{B.high(8n, x)}, s}, state}
     case Shr32{} Push{Offset{16n}, Push{Full32{x}, s}}:
       Run{ls, Push{Full32{B.high(16n, x)}, s}, state}
+    case Shr32{} Push{Offset{24n}, Push{Full32{x}, s}}:
+      Run{ls, Push{Full32{B.high(24n, x)}, s}, state}
     case Shr64{} Push{Long{32n}, Push{Wide{x}, s}}:
       Run{ls, Push{Wide{B.high(32n, x)}, s}, state}
     case Wrap64{} Push{Wide{x}, s}:

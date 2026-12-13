@@ -27,6 +27,7 @@ type Expr is Data:
   Push{buffer: Expr, byte: Expr}
   Unsigned{operand: Expr}
   Narrow{width: Nat, operand: Expr}
+  CheckedNarrow{width: Nat, operand: Expr}
   Shr{operand: Expr, count: Expr}
   Pair{first: Expr, second: Expr}
   First{pair: Expr}
@@ -103,6 +104,8 @@ def eval(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.apply(~S.push, eval(x, env, policy), eval(y, env, policy))
     case Unsigned{x}:
       S.unsigned(eval(x, env, policy))
+    case CheckedNarrow{w, x}:
+      S.apply(~S.checked_narrow, S.word(w), eval(x, env, policy))
     case Narrow{w, x}:
       S.apply(~S.narrow, S.word(w), eval(x, env, policy))
     case Shr{x, y}:
