@@ -845,6 +845,12 @@ fn other_index(t: const Table&, id: i64) -> bool {
     run(CLI, "replay", folder / "receipt.json", "--kernel-only")
     verify(path, "unchecked", "--auto", failure="Location: checked")
     verify(path, "other_index", "--auto", failure="L.defined")
+    # Slice-backed tables compile to two signed lt tests. At -O2 the
+    # compiler inlines query and removes its explicit range check.
+    path.write_text(path.read_text().replace("cells: Cell[>..]", "cells: const Cell[:]"))
+    for level in ("-O0", "-O2"):
+        folder = verify(path, "accepts", "--auto", "--wasm", level)
+        run(CLI, "replay", folder / "receipt.json", "--kernel-only")
     print("Guarded lookup proved. A one-past-end access and a guard on another row were rejected")
 
 

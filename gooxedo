@@ -31,7 +31,8 @@ SEMANTICS = ("Semantics.bend", "Goose.bend", "Refine.bend")
 PROOF_LIBRARY = ("Finite.bend", "Signed.bend", "Comparison.bend", "Bits.bend")
 EXAMPLE_LIBRARIES = ("Agreement.bend", "Intervals.bend", "Compiler.bend", "Endian.bend",
                      "Field.bend", "Write.bend", "Paths.bend", "Query.bend", "TypeQuery.bend",
-                     "Owner.bend", "Scalar.bend", "Lifetime.bend", "Lookup.bend", "Auto.bend", "Guard.bend")
+                     "Owner.bend", "Scalar.bend", "Lifetime.bend", "Lookup.bend", "Auto.bend", "Guard.bend",
+                     "PathSearch.bend")
 USER_PROOFS = ("LAWS.bend", "PROOF.bend")
 ARTIFACTS = (*SEMANTICS, *USER_PROOFS, "Model.bend", "Capture.bend",
              "Verify.bend", "capture.json", "Proof.bendtt")
@@ -287,11 +288,15 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             shutil.copyfile(ROOT / "src/Packing.bend", folder / "Packing.bend")
         if 28 in kinds:
             shutil.copyfile(ROOT / "src/Loop.bend", folder / "Loop.bend")
-        manual = proofs is not None and (proofs / "BACKEND.bend").is_file()
-        modules["Target.bend"], finish = quoted.modules(captured, manual)
+        backend = proof_search.backend(captured, quoted) if proofs is None else None
+        external = backend is not None or (proofs is not None and (proofs / "BACKEND.bend").is_file())
+        modules["Target.bend"], finish = quoted.modules(captured, external)
         imports = "import ./Target.bend as Target\n"
-        if manual:
-            shutil.copyfile(proofs / "BACKEND.bend", folder / "BACKEND.bend")
+        if external:
+            if backend is not None:
+                modules["BACKEND.bend"] = backend
+            else:
+                shutil.copyfile(proofs / "BACKEND.bend", folder / "BACKEND.bend")
             imports += "import ./BACKEND.bend as Backend\n"
         modules["Verify.bend"] = imports + modules["Verify.bend"] + "\n" + finish
     contracts = None

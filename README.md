@@ -50,7 +50,7 @@ next to `goose-to-wasm`, run
 
 ```sh
 ./gooxedo verify ../goose-to-wasm/selfhost/main.goose cg_scalar_type \
-  --module ../goose-to-wasm/selfhost/codegen.goose --auto
+  --module ../goose-to-wasm/selfhost/codegen.goose --auto --wasm -O2
 ```
 
 [Guard.bend](src/Guard.bend) proves that passing both signed bounds
@@ -59,6 +59,17 @@ of each test and can use a helper's fallback value to rule out a later
 read. BendTT checks that specializing these cases to the actual index
 and length reproduces the model. A check on one index cannot justify
 a read at another by substituting the same abstract test.
+
+Run `make automatic` to check [the automatic cases](examples/automatic.json)
+through optimized Wasm. They are a subset of [the compiler checks](examples/compiler.json).
+The automatic run proves totality and compilation agreement. The handwritten
+proofs in `make compiler` also specify what each function should compute.
+
+[PathSearch.bend](src/PathSearch.bend) builds a candidate decision tree
+for the machine code. A conditional jump can reverse a comparison, and
+inlining can remove a repeated bounds check. The candidate must still
+match both the captured function and the machine interpreter's result
+on the exact instruction bytes.
 
 Some correct programs still require custom proofs, particularly for
 dependent indices and Wasm control flow. An unsuccessful attempt leaves
