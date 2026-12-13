@@ -311,20 +311,15 @@ class Projection:
                 require(branch["kind"] == 11, "expected guard block")
                 action = row(self.nodes, branch["first"])
                 if action["kind"] == 36:
-                    change = self.record(action)
-                    require(change["text"] == "+=" and action["integer"] == change["kind"]
-                            and action["next"] == -1 and action["type_id"] == 0
-                            and row(self.nodes, action["right"])["type_id"] == 5,
-                            "unsupported field update")
-                    slot, field = self.member(row(self.nodes, action["left"]), scope)
-                    require(field == 1, "expected cursor increment")
-                    amount = self.term(action["right"], scope)
-                    previous = f"G.Name{{{slot}n}}"
-                    updated = f"G.Advance{{{previous}, {amount}}}"
+                    require(action["next"] == -1, "expected a single guarded update")
+                    slot, previous, updated = self.increment(action, scope)
                     prefixes.append(f"G.Let{{{slot}n, G.If{{{cond}, {updated}, {previous}}},")
                 else:
                     early = self.returned(fn, action, results, scope)
                     prefixes.append(f"G.If{{{cond}, G.Block{{{early}}},")
+            elif n["kind"] == 36:
+                slot, _, updated = self.increment(n, scope)
+                prefixes.append(f"G.Let{{{slot}n, {updated},")
             else:
                 raise ValueError(f"IR capture: unsupported statement {n['id']}")
         tree = self.returned(fn, statements[-1], results, scope)
@@ -334,6 +329,18 @@ class Projection:
         self.definitions.append(f"def {label}() -> G.Expr:\n  G.Block{{{tree}}}")
         self.active.remove(key)
         return entry
+
+    def increment(self, action, scope):
+        token = self.record(action)
+        require(token["text"] == "+=" and action["integer"] == token["kind"]
+                and action["type_id"] == 0 and action["symbol"] == -1
+                and row(self.nodes, action["right"])["type_id"] == 5,
+                "unsupported field update")
+        slot, field = self.member(row(self.nodes, action["left"]), scope)
+        require(field == 1, "expected cursor increment")
+        amount = self.term(action["right"], scope)
+        previous = f"G.Name{{{slot}n}}"
+        return slot, previous, f"G.Advance{{{previous}, {amount}}}"
 
     def scan(self, fn, decl, loop, scope):
         """One counter with no other assignments, calls or body statements."""

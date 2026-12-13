@@ -493,10 +493,27 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         close += 1;
         id = branch.next;
     }
+    // Updates after a returning guard belong only to the fall-through
+    // path. Give each new version of the cursor a strict value binding.
+    while cell >= 0 && id >= 0 && ir.nodes[id].kind == N_ASSIGN {
+        let change = ir.nodes[id];
+        let before = Context { ir, bindings, f, cell };
+        if change.ty != 0 || change.integer != 26 || change.right < 0 ||
+           ir.nodes[change.right].ty != I64 || cursor_field(before, ir.nodes[change.left]) != 1 {
+            reject(ir, change, "expected a cursor increment");
+        }
+        out.append(str("S.bind(S.apply(~S.advance, v", cell, ", "));
+        expr(before, change.right, work, out);
+        cell = bindings.len;
+        out.append(str("), +v", cell, " => "));
+        bindings.push(Binding { -1, ir.nodes[f.first].ty });
+        id = change.next;
+        close += 1;
+    }
     if id >= 0 && ir.nodes[id].kind == N_VARIABLE && ir.nodes[id].next >= 0 {
         let decl = ir.nodes[id];
         let scan = ir.nodes[decl.next];
-        emit_scan(c, decl, scan, work, out);
+        emit_scan(Context { ir, bindings, f, cell }, decl, scan, work, out);
         bindings.push(Binding { decl.symbol, decl.ty });
         id = scan.next;
         close += 1;

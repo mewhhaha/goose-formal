@@ -222,7 +222,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None):
         shutil.copyfile(proof_file(proofs, name, receipt["function"]), folder / name)
     examples = [folder / name for name in (*USER_PROOFS, "BACKEND.bend", "CALLS.bend")]
     imports = b"\n".join(p.read_bytes() for p in examples if p.is_file())
-    for name in EXAMPLE_LIBRARIES:
+    for name in (*EXAMPLE_LIBRARIES, "Slices.bend", "Packing.bend"):
         if name.encode() in imports:
             shutil.copyfile(ROOT / "src" / name, folder / name)
     try:

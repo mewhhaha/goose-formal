@@ -143,7 +143,7 @@ for (const [n, at, size] of cases) {
     print(f"{len(cases)} {name} cases per overload and backend, {len(indices)} per Bend model passed")
 
 
-def compare(work, folder, reader, cursor, advance, fields):
+def compare(work, folder, reader, cursor, advance, skip, fields):
     # The independent oracle uses signed inputs and arbitrary-precision sums.
     values = [-(2**63), -1, *range(18), 2**31, 2**47 - 1, 2**53 + 1, 2**63 - 1]
     cases = list(itertools.product(range(17), values, values))
@@ -160,6 +160,7 @@ def compare(work, folder, reader, cursor, advance, fields):
             run("node", ROOT / "tests/wasm.mjs", form, input=request)
     run("node", ROOT / "tests/wasm.mjs", cursor, input=request)
     run("node", ROOT / "tests/wasm.mjs", advance, input=request)
+    run("node", ROOT / "tests/wasm.mjs", skip, input=request)
     observed = run("node", ROOT / "tests/wasm.mjs", reader, input=request)
     if observed != b"".join(answers):
         raise AssertionError("verified Wasm reader disagrees with byte specification")
@@ -742,7 +743,7 @@ with tempfile.TemporaryDirectory() as directory:
     borrow, consume = readers["read_bytes"], readers["reader_bytes"]
     field, name_cursor = readers["read_name"], readers["reader_name"]
     run(CLI, "replay", name_cursor / "receipt.json")
-    compare(work, folder, reader, cursor, readers["advance"],
+    compare(work, folder, reader, cursor, readers["advance"], readers["skip"],
             {"read_bytes": (borrow, consume), "read_name": (field, name_cursor)})
     contract_checks(work, readers["advance"], cursor)
     changed_bindings(work, folder)

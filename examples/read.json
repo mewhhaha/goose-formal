@@ -1,6 +1,7 @@
 [
   {"function": "read_u8", "params": "const u8[:],i64", "proofs": "read_u8"},
   {"function": "read_i8", "params": "const u8[:],i64", "proofs": "read_i8"},
+  {"function": "skip", "proofs": "skip"},
   {"function": "advance", "proofs": "advance", "contracts": "advance/conditions.json"},
   {"function": "read_u8", "params": "Reader&", "proofs": "reader", "contracts": "advance/conditions.json"},
   {"function": "read_bytes", "params": "const u8[:],i64,i64", "proofs": "read_bytes"},

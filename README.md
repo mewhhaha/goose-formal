@@ -97,6 +97,11 @@ arithmetic is outside this fragment.
 
 ## Prove a state transition
 
+`make read` verifies [`skip`](examples/skip) for arbitrary positions and
+sizes. It checks the complete range before changing the cursor. Skipping
+zero bytes at the end succeeds. Skipping past the end returns false and
+leaves the cursor unchanged.
+
 `make read` also verifies the [stateful overload](examples/reader) of
 `binary.read_u8`. Select it by its reference type.
 
