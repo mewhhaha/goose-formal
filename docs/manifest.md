@@ -118,3 +118,23 @@ checked nodes. Individual projection probes rejected signed i64 division
 and remainder, u32 left shift and complement, i64 to i32 narrowing and
 f64 addition. A nonzero count in the proof column establishes coverage
 only for the particular types, bounds, policies and paths in those proofs.
+
+## Changes since the baseline
+
+At `28b3895`, explicit signed i32 to i64 widening brought the compiler plan
+to 202 functions. Four new functions passed source and Wasm checks at
+both optimization levels. They are `cg_function`, `cg_elements_function`,
+`cg_binding_head` and `check_spec_hash_head`. The latter checks the
+masked index against the table length, including zero and positive
+non-power-of-two lengths.
+
+The four callers in the table above now supply all five missing rules.
+The generated proofs compare the instrumented calls against the original
+evaluation under the caller's entry condition. The
+[`same_name` proof](../examples/tokens/same/CALLS.bend) handles the
+fast path separately. Only the branch comparing spellings must establish
+both text ranges. Including `opt_local_array_sym`, this accounts for six
+conditional pairs within the plan. Three captured pairs reach a
+specialization of `same_bytes` outside the plan. The proof still uses
+captured bodies, so the inventory does not establish a reusable summary
+or cover callers elsewhere in the compiler.

@@ -382,6 +382,23 @@ def dependent_contract(work, folder):
     print("A weakened dependent bound and an unobserved column were rejected")
 
 
+def impossible_call_bound(work, folder):
+    case = work / "impossible_call_bound"
+    shutil.copytree(folder, case)
+    req = case / "Requires.bend"
+    # cg_emit_type accepts a real row. Make cg_diverges require a
+    # negative index even when its caller supplies an in-bounds row.
+    prefix, marker, rule = req.read_text().partition("def rules()")
+    length = "G.Length{G.Member{3n, 4n}}"
+    if rule.count(length) != 1:
+        raise AssertionError("missing node bound in the call rule")
+    req.write_text(prefix + marker + rule.replace(length, "G.Integer{0n}"))
+    check = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case,
+                           capture_output=True, text=True)
+    if not check.returncode or "Safety.calls" not in check.stdout + check.stderr:
+        raise AssertionError(f"impossible helper bound was accepted: {check}")
+
+
 def changed_call_mask(work, folder):
     case = work / "changed_call_mask"
     shutil.copytree(folder, case)
@@ -853,6 +870,7 @@ def compiler_examples(work):
     table_contract(work, folders["life_is_ref"])
     dependent_contract(work, folders["cg_result_type"])
     changed_call_mask(work, folders["opt_receiver_stable"])
+    impossible_call_bound(work, folders["cg_emit_type"])
     changed_restore(work, folders["cg_relative_type"])
     changed_threshold(work, folders["cg_static_prefix"])
     changed_cursor_guard(work, folders["parse_at_fatal_eof"])

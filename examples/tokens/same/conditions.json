@@ -19,5 +19,11 @@
             ["&&", ["<=", ["widen", ["cell", ["field", "p", "tokens"], "b", "start"]],
                          ["widen", ["cell", ["field", "p", "tokens"], "b", "end"]]],
                    ["<=", ["widen", ["cell", ["field", "p", "tokens"], "b", "end"]],
-                         ["len", ["field", "p", "text"]]]]]]]]}
+                         ["len", ["field", "p", "text"]]]]]]]]},
+  {"function": "token_text_ro", "requires":
+    ["||", ["||", ["negative", "token"], ["signed>=", "token", ["len", ["field", "p", "tokens"]]]],
+      ["&&", ["<=", ["widen", ["cell", ["field", "p", "tokens"], "token", "start"]],
+                    ["widen", ["cell", ["field", "p", "tokens"], "token", "end"]]],
+             ["<=", ["widen", ["cell", ["field", "p", "tokens"], "token", "end"]],
+                    ["len", ["field", "p", "text"]]]]]}
 ]

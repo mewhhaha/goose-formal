@@ -2,5 +2,6 @@
   {
     "function": "cg_emit_type",
     "requires": ["<", "node", ["len", ["field", "p", "nodes"]]]
-  }
+  },
+  {"function": "cg_diverges", "requires": ["||", ["negative", "node"], ["<", "node", ["len", ["field", "p", "nodes"]]]]}
 ]

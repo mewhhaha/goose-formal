@@ -2,8 +2,8 @@
 
 Each helper abstracts a single comparison (or flag) simultaneously in the
 remaining goals. Its cases are justified by conversion or by smaller helpers.
-All three original obligations -- totality, a requested result, and target
-agreement -- are still checked against the actual interpreters by BendTT.
+BendTT still checks totality, call conditions, the requested result and
+target agreement against the actual interpreters.
 """
 
 import re
@@ -270,7 +270,7 @@ def eligible(capture, contracts):
         or capture.product
         or capture.reference
         or 12 in capture.parameters
-        or (contracts and contracts.calls)
+        or (contracts and contracts.calls and not contracts.entry)
     ):
         return False
     # A signed widening after a table lookup must stay inside the
@@ -376,6 +376,19 @@ import ./Assume.bend as U
     if entry:
         script.append(proof_search.witness(capture, names, contracts.scope["entry"]["requires"]))
     guards = set(total.used_guards)
+    if contracts and contracts.calls:
+        # Compare the instrumented tree to the original under exactly
+        # the same entry guard. Totality excludes two matching faults.
+        script[0] += "import ./Contracts.bend as K\n"
+        rules = book.invoke("Requires_3a_rules", ())
+        enforced = evaluate(book.invoke("Contracts_3a_enforce", (tree, rules)))
+        check = Search(book, params, "calls")
+        fault = wrap("Semantics_3a_Fault")
+        term = check.obligation("Safety.calls", guarded(enforced, fault), guarded(actual, fault))
+        guarded_tree = "G.eval(K.enforce(C.tree(),Requires.rules()),env,S.Exact{})"
+        body = f"U.equal({condition},{guarded_tree},{observed},allowed,\n    {term})"
+        guards.update(check.used_guards)
+        script.extend([*check.definitions, *check.helpers, f"def Safety.calls({binders}):\n{repeat}  {body}"])
     if expected is not None:
         desired = evaluate(book.invoke("expected", ()))
         post = Search(book, params, "post")
