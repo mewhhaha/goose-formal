@@ -46,6 +46,8 @@ def inverse(v: S.Value) -> {swap(swap(v)) == v : S.Value}:
       {==}
     case S.Good{S.Table{rows}}:
       {==}
+    case S.Good{S.Row{cells}}:
+      {==}
     case S.Good{S.EmptyRecord{}}:
       {==}
     case S.Fault{}:

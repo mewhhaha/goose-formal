@@ -214,13 +214,52 @@ fn table_member(c: Context, base: Node, work: Work&) -> i64, i64 {
     return -1, -1;
 }
 
-fn column_key(ir: IR, row: Node, access: Node) -> i64 {
-    if row.left < 0 || row.right < 0 || row.ty < 0 || row.coerced >= 0 ||
+fn check_row(ir: IR, row: Node) {
+    if row.kind != N_INDEX || row.left < 0 || row.right < 0 || row.ty < 0 || row.coerced >= 0 ||
        (ir.nodes[row.right].ty != I64 && ir.nodes[row.right].ty != I32) ||
-       ir.types[ir.nodes[row.left].ty].element != row.ty ||
-       (access.ty != I64 && access.ty != I32 && access.ty != I16 && access.ty != BOOL &&
-        access.ty != U64 && access.ty != U32 && access.ty != U8) {
-        reject(ir, row, "expected scalar column and signed row index");
+       ir.nodes[row.left].ty < 0 || ir.types[ir.nodes[row.left].ty].element != row.ty ||
+       ir.types[row.ty].kind != 8 {
+        reject(ir, row, "expected a record row and signed index");
+    }
+}
+
+// A let can borrow a row or copy it. All observations are reads. The
+// index expression and bounds check stay at the original binding site.
+fn row_value(ir: IR, value: Node) -> i64 {
+    if value.ty < 0 || value.coerced >= 0 { return -1; }
+    let ty = ir.types[value.ty];
+    if value.kind == N_UNARY && value.integer == 49 && value.left >= 0 &&
+       ty.kind == 7 && ty.flags == 4 && ty.element == ir.nodes[value.left].ty &&
+       ir.nodes[value.left].kind == N_INDEX {
+        return value.left;
+    }
+    return -1;
+}
+
+fn local_row(c: Context, field: Node) -> i64 {
+    let ir = c.ir;
+    if field.left < 0 { return -1; }
+    let base = ir.nodes[field.left];
+    let by_ref = base.kind == N_UNARY && base.integer == 23 && base.left >= 0;
+    let name = if by_ref { ir.nodes[base.left] } else { base };
+    if name.kind != N_NAME || name.symbol < 0 { return -1; }
+    let slot = latest(c.bindings, name.symbol);
+    let at = ir.symbols[name.symbol].declaration;
+    if slot < 0 || at < 0 || ir.nodes[at].kind != N_VARIABLE { return -1; }
+    let decl = ir.nodes[at];
+    if decl.ty != name.ty || name.ty != c.bindings[slot].ty || decl.right < 0 ||
+       (decl.flags & F_VAR) != 0 || name.coerced >= 0 || base.coerced >= 0 { return -1; }
+    let origin = ir.nodes[decl.right];
+    let index = if by_ref { row_value(ir, origin) } else { decl.right };
+    if index < 0 || ir.nodes[index].kind != N_INDEX || base.ty != ir.nodes[index].ty { return -1; }
+    check_row(ir, ir.nodes[index]);
+    return slot;
+}
+
+fn column_key(ir: IR, row: Node, access: Node) -> i64 {
+    if access.ty != I64 && access.ty != I32 && access.ty != I16 && access.ty != BOOL &&
+       access.ty != U64 && access.ty != U32 && access.ty != U8 {
+        reject(ir, row, "expected a scalar column");
     }
     var ordinal = 0;
     var id = ir.types[row.ty].first;
@@ -273,8 +312,10 @@ fn bend_type(ty: i64, memory: bool) -> const u8[:] {
 fn binary_op(ir: IR, n: Node) -> const u8[:] {
     let left = ir.nodes[n.left].ty;
     let right = ir.nodes[n.right].ty;
-    let a = if n.aux == I32 && left == I16 && right == I32 { I32 } else { left };
-    let b = if n.aux == I32 && right == I16 && left == I32 { I32 } else { right };
+    let promote = (n.aux == I32 && ((left == I16 && right == I32) || (left == I32 && right == I16))) ||
+                  (n.aux == I64 && ((left == I32 && right == I64) || (left == I64 && right == I32)));
+    let a = if promote { n.aux } else { left };
+    let b = if promote { n.aux } else { right };
     if a == BOOL && b == BOOL && n.ty == BOOL {
         if n.integer == 52 { return "S.And{}"; }
         if n.integer == 53 { return "S.Or{}"; }
@@ -371,6 +412,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         expr(c, pos.right, work, out); out.push(')');
     } else if n.kind == N_MEMBER && n.left >= 0 && ir.nodes[n.left].kind == N_INDEX {
         let row = ir.nodes[n.left];
+        check_row(ir, row);
         let key = column_key(ir, row, n);
         let slot, pos = table_member(c, ir.nodes[row.left], work);
         if n.ty == BOOL { out.append("S.binary(S.Ne{}, S.Exact{}, "); }
@@ -380,6 +422,23 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         expr(c, row.right, work, out);
         if ir.nodes[row.right].ty == I32 { out.push(')'); }
         out.append(str(", S.word(", key, "n)))"));
+        if n.ty == BOOL { out.append(", S.word(0n))"); }
+        if n.ty == I16 { out.push(')'); }
+    } else if (n.kind == N_INDEX && n.ty >= 0 && ir.types[n.ty].kind == 8) || row_value(ir, n) >= 0 {
+        let row = if n.kind == N_INDEX { n } else { ir.nodes[n.left] };
+        check_row(ir, row);
+        let slot, pos = table_member(c, ir.nodes[row.left], work);
+        out.append(str("S.apply(~S.index, S.member(v", slot, ", ", pos, "n), "));
+        if ir.nodes[row.right].ty == I32 { out.append("S.widen32("); }
+        expr(c, row.right, work, out);
+        if ir.nodes[row.right].ty == I32 { out.push(')'); }
+        out.push(')');
+    } else if n.kind == N_MEMBER && local_row(c, n) >= 0 {
+        let slot = local_row(c, n);
+        let key = column_key(ir, ir.nodes[n.left], n);
+        if n.ty == BOOL { out.append("S.binary(S.Ne{}, S.Exact{}, "); }
+        if n.ty == I16 { out.append("S.wrap_i16("); }
+        out.append(str("S.member(v", slot, ", ", key, "n)"));
         if n.ty == BOOL { out.append(", S.word(0n))"); }
         if n.ty == I16 { out.push(')'); }
     } else if n.kind == N_MEMBER && (c.cell < 0 || edits(ir, c.function)) {
@@ -507,13 +566,17 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         out.push(')');
     } else if n.kind == N_BINARY {
         out.append("S.binary("); out.append(binary_op(ir, n)); out.append(", S.Exact{}, ");
+        let widen_left = n.aux == I64 && ir.nodes[n.left].ty == I32;
         if ir.nodes[n.left].ty == I16 { out.append("S.widen16("); }
+        if widen_left { out.append("S.widen32("); }
         expr(c, n.left, work, out);
-        if ir.nodes[n.left].ty == I16 { out.push(')'); }
+        if ir.nodes[n.left].ty == I16 || widen_left { out.push(')'); }
         out.append(", ");
+        let widen_right = n.aux == I64 && ir.nodes[n.right].ty == I32;
         if ir.nodes[n.right].ty == I16 { out.append("S.widen16("); }
+        if widen_right { out.append("S.widen32("); }
         expr(c, n.right, work, out);
-        if ir.nodes[n.right].ty == I16 { out.push(')'); }
+        if ir.nodes[n.right].ty == I16 || widen_right { out.push(')'); }
         out.push(')');
     } else if n.kind == N_CAST && n.ty >= U8 && n.ty <= U32 && (n.flags & F_WRAPPING_CAST) == 0 {
         let from = ir.nodes[n.left].ty;

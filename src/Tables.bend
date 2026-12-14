@@ -185,3 +185,26 @@ def checks(code: W.Code) -> Nat:
 
 def helper_checks(code: W.Code) -> Nat:
   count_checks(code,True{})
+
+def inspect(+inside: Bool, +cells: List<&2,Nat>, +key: Nat) ->
+  {S.member(S.within(inside,S.Good{S.Row{cells}}),key) ==
+   S.within(inside,S.word(S.cell(cells,key))) : S.Value}:
+  match inside:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+# Reading from a bound row observes the same field and the same fault
+# as a direct read from the immutable table.
+law row_field:
+  for +xs: List<&2,List<&2,Nat>>
+  for +i: Nat
+  for +key: Nat
+  {S.member(S.index(S.Table{xs},S.Word{i}),key) ==
+   S.column(S.Table{xs},S.Pair{S.Word{i},S.Word{key}}) : S.Value}
+
+def row_field(xs,i,key):
+  +xs = xs
+  +i = i
+  inspect(Nat.is_lt(i,S.rows(xs)),S.row_at(xs,i),key)

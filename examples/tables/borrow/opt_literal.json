@@ -1,0 +1,3 @@
+[
+  {"function": "opt_literal", "requires": ["||", ["negative", "node"], ["<", "node", ["len", ["field", "p", "nodes"]]]]}
+]

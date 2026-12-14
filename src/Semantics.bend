@@ -18,6 +18,8 @@ type Atom is Data:
   # A finite row maps declaration ordinals to scalar bit patterns.
   # Trailing zero fields may be omitted. An absent row always faults.
   Table{rows: List<&2, List<&2, Nat>>}
+  # A local read-only row holds the scalar fields at the binding site.
+  Row{cells: List<&2,Nat>}
   EmptyRecord{}
   Field{ordinal: Nat, value: Atom, rest: Atom}
 
@@ -289,6 +291,8 @@ def column(tab: Atom, address: Atom) -> Value:
 
 def index(view: Atom, at: Atom) -> Value:
   match view at:
+    case Table{+xs} Word{+i}:
+      within(Nat.is_lt(i,rows(xs)),Good{Row{row_at(xs,i)}})
     case View{offset, size, buffer} Word{+i}:
       within(Nat.is_lt(i, size), fetch(buffer, Nat.add(offset, i)))
     case _ _:
@@ -400,6 +404,8 @@ def finish(first_result: Value, +outcome: Value) -> Value:
 
 def find_field(record: Atom, +ordinal: Nat) -> Value:
   match record:
+    case Row{cells}:
+      word(cell(cells,ordinal))
     case Field{key, value, rest}:
       choose(bit(Nat.is_eq(key, ordinal)), Good{value}, find_field(rest, ordinal))
     case _:

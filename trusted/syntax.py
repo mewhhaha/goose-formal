@@ -171,7 +171,7 @@ class Parser:
         name = self.name()
         if self.accept(":"):
             declared = self.type_name()
-            if re.fullmatch(r"u8\[[0-9]+\]", declared):
+            if re.fullmatch(r"u8\[[0-9]+\]", declared) or declared.endswith("&"):
                 return name, declared
         return name
 
@@ -293,6 +293,8 @@ class Checked:
         self.nodes = {n["id"]: n for n in evidence["nodes"]}
         self.tokens = {t["id"]: t for t in rows["tokens"]}
         self.sources = sources
+        self.borrow_types = {v["node"]: v["type"] for v in evidence["symbols"].values()
+                             if v["type"].endswith("&")}
         self.constants = {c["name"]: int(i) for i, c in evidence.get("constants", {}).items()}
         for g in evidence.get("globals", []):
             require(g["name"] not in self.constants, "ambiguous global name")
@@ -333,6 +335,9 @@ class Checked:
             value = self.shape(right)
             self.bindings.update({self.at(v)[1]: v["symbol"] for v in names})
             labels = tuple(map(self.at, names))
+            if index in self.borrow_types:
+                require(len(labels) == 1 and value[0] == "index", "expected an indexed row borrow")
+                labels = ((labels[0], self.borrow_types[index]),)
             if value and value[0] == "array":
                 require(len(labels) == 1, "expected a single fixed array binding")
                 labels = ((labels[0], f"u8[{len(value[2])}]"),)
@@ -352,6 +357,8 @@ class Checked:
             return "name", token
         if k == 18:
             # The type checker inserts dereferences for borrowed records.
+            if n["integer"] == 49 and token[1] == "[" and self.nodes[left]["kind"] == 22:
+                return self.shape(left)
             if n["integer"] == 23 and token[1] != "*":
                 return self.shape(left)
             return "unary", token, self.shape(left)

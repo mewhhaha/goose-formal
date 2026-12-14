@@ -1050,6 +1050,20 @@ fn unchecked(t: const Table&, id: i64) -> i64 {
 fn other_index(t: const Table&, id: i64) -> bool {
     query(t, 1) == 1 && t.cells[id].code != 0
 }
+fn ignored(t: const Table&, id: i64) -> bool {
+    let c: const Cell& = t.cells[id];
+    return true;
+}
+fn too_late(t: const Table&, id: i64) -> bool {
+    let c: const Cell& = t.cells[id];
+    if id < 0 || id >= t.cells.len { return false; }
+    return c.code == 42;
+}
+fn copied(t: const Table&, id: i64) -> bool {
+    if id < 0 || id >= t.cells.len { return false; }
+    let c = t.cells[id];
+    return c.code == 42;
+}
 """)
     # A nonzero result from the helper licenses the second read only
     # when the call and the read have the same index.
@@ -1057,13 +1071,18 @@ fn other_index(t: const Table&, id: i64) -> bool {
     run(CLI, "replay", folder / "receipt.json", "--kernel-only")
     verify(path, "unchecked", "--auto", failure="Location: checked")
     verify(path, "other_index", "--auto", failure="L.defined")
+    # Indexing at a let is strict, including when optimization could
+    # remove every subsequent use of the local value.
+    for name in ("ignored", "too_late"):
+        verify(path, name, "--auto", "--library", failure="Location: checked")
+    verify(path, "copied", "--auto", "--library")
     # Slice-backed tables compile to two signed lt tests. At -O2 the
     # compiler inlines query and removes its explicit range check.
     path.write_text(path.read_text().replace("cells: Cell[>..]", "cells: const Cell[:]"))
     for level in ("-O0", "-O2"):
         folder = verify(path, "accepts", "--auto", "--wasm", level)
         run(CLI, "replay", folder / "receipt.json", "--kernel-only")
-    print("Guarded lookup proved. A one-past-end access and a guard on another row were rejected")
+    print("Guarded rows passed. Missing, late and unrelated bounds checks were rejected")
 
 
 def automatic_conditions(work):

@@ -1,0 +1,3 @@
+[
+  {"function": "check_addressable", "requires": ["||", ["negative", "node"], ["<", "node", ["len", ["field", "p", "nodes"]]]]}
+]

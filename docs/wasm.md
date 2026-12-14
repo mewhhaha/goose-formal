@@ -158,6 +158,14 @@ each a u32, length high. The path for a different tag contains a runtime
 call. Its body is outside this profile. Executing that call faults in the
 interpreter, so every successful proof must show the branch is skipped.
 
+A local row borrow keeps the address produced by the checked index
+operation. The Wasm interpreter uses the same record field map for
+all reads through that address. The [independent layout audit](../trusted/kernel.py)
+traces each field access back through the let binding and the checked
+index to the table declaration. The [automatic proof](../src/PathSearch.bend)
+checks the guard and the shared load before proving the remaining
+predicate on a row. A failed load prevents the whole body from running.
+
 Each row represents a packed, non-root Goose record. Its declared fields
 determine the row stride. The [kernel audit](../trusted/kernel.py) checks
 the entire row layout before binding each observed column's declaration

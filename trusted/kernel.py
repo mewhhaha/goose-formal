@@ -207,6 +207,34 @@ def component_alignment(t, nodes):
 ROWS = "(List -.Q2 -(List -.Q2 -Nat))"
 
 
+def indexed_base(member, nodes, bindings, types):
+    """Trace a field read to its checked index, including local rows."""
+    access = nodes[member["left"]]
+    if access["kind"] == 22:
+        return access
+    indirect = access["kind"] == 18 and access["integer"] == 23
+    name = nodes[access["left"]] if indirect else access
+    if name["kind"] != 17 or name["symbol"] not in bindings:
+        return None
+    local = bindings[name["symbol"]]
+    value = nodes[local["right"]]
+    if indirect:
+        if value["kind"] != 18 or value["integer"] != 49:
+            return None
+        index = nodes[value["left"]]
+        ref = types[value["type_id"]]
+        if (ref["kind"], ref["flags"], ref["size"], ref["element"]) != (7, 4, 4, index["type_id"]):
+            raise ValueError("invalid const row reference")
+    else:
+        index = value
+    if index["kind"] != 22:
+        return None
+    if (local["flags"] & 1 or local["type_id"] != name["type_id"]
+            or local["type_id"] != value["type_id"] or access["type_id"] != index["type_id"]):
+        raise ValueError("inconsistent table row binding")
+    return index
+
+
 def table_layout(field, nodes, tokens, types):
     """Derive stride, offsets and column ordinals from archived declarations."""
     outer = types[nodes[field]["type_id"]]
@@ -230,15 +258,19 @@ def table_layout(field, nodes, tokens, types):
                    for t in (outer, array, record))):
         raise ValueError("invalid row type")
     used = set()
+    bindings = {n["symbol"]: n for n in nodes.values() if n["kind"] == 10 and n["right"] >= 0}
     for node in nodes.values():
-        if node["kind"] == 21 and nodes[node["left"]]["kind"] == 22:
-            index = nodes[node["left"]]
-            ref = nodes[index["left"]]
-            base = nodes[ref["left"]] if ref["kind"] == 18 else ref
-            if base["symbol"] == field:
-                if index["type_id"] != record["id"] or base["type_id"] != outer["id"]:
-                    raise ValueError("inconsistent table element")
-                used.add(node["symbol"])
+        if node["kind"] != 21:
+            continue
+        index = indexed_base(node, nodes, bindings, types)
+        if index is None:
+            continue
+        ref = nodes[index["left"]]
+        base = nodes[ref["left"]] if ref["kind"] == 18 else ref
+        if base["symbol"] == field:
+            if index["type_id"] != record["id"] or base["type_id"] != outer["id"]:
+                raise ValueError("inconsistent table element")
+            used.add(node["symbol"])
     fields, columns = [], []
     offset, i = 0, record["first"]
     while i != -1:

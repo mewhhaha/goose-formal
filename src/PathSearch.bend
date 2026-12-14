@@ -5,6 +5,7 @@ import ./Query.bend as Q
 import ./TypeQuery.bend as K
 import ./Signed.bend as Z
 import ./Bits.bend as B
+import ./Lookup.bend as D
 
 # Reify the comparisons of a decision tree. A proposed proof must
 # convert both to the exact Wasm execution and to the captured Goose
@@ -199,3 +200,47 @@ def local(+negative: Bool, +past: Bool, +missing: S.Value, +order: Cmp, +checks:
   fallback(negative,past,missing,Q.load(checks,order,Q.control(K.fill(rule,value),order,0n,Q.Finish{})),
     K.eval(rule,S.within(Cmp.is_lt(order),S.word(value)),Cmp.is_lt(order),p),
     K.access(checks,order,0n,value,rule,Q.Finish{},p,strict))
+
+# Move a single bounds check in front of a predicate on a local row
+# or scalar. Even an unused binding must succeed before the body runs.
+def slot(e: G.Expr) -> Nat:
+  match e:
+    case G.Let{i,x,tail}:
+      i
+    case _:
+      0n
+
+def initial(e: G.Expr) -> G.Expr:
+  match e:
+    case G.Let{i,x,tail}:
+      x
+    case _:
+      G.Abort{}
+
+def remaining(e: G.Expr) -> G.Expr:
+  match e:
+    case G.Let{i,x,tail}:
+      tail
+    case _:
+      G.Abort{}
+
+def bound(+hit: Bool, +v: S.Atom, +slot: Nat, +tail: G.Expr, +env: G.Env, +t: Q.Test, +p: S.Policy,
+          read: {Q.source(t,True{},p) == G.eval(tail,G.Bind{slot,S.Good{v},env},p) : S.Value}) ->
+  {S.within(hit,Q.control(t,LT{},0n,Q.Finish{})) ==
+   S.bind(S.within(hit,S.Good{v}),+x => G.eval(tail,G.Bind{slot,x,env},p)) : S.Value}:
+  match hit:
+    case False{}:
+      {==}
+    case True{}:
+      %read : {Q.control(t,LT{},0n,Q.Finish{}) == _ : S.Value}
+      Q.compiled(t,LT{},0n,p)
+
+def loaded(+order: Cmp, +checks: Nat, +v: S.Atom, +slot: Nat, +tail: G.Expr, +env: G.Env, +t: Q.Test, +p: S.Policy,
+           read: {Q.source(t,True{},p) == G.eval(tail,G.Bind{slot,S.Good{v},env},p) : S.Value}) ->
+  {Q.load(checks,order,Q.control(t,LT{},0n,Q.Finish{})) ==
+   S.bind(S.within(Cmp.is_lt(order),S.Good{v}),+x => G.eval(tail,G.Bind{slot,x,env},p)) : S.Value}:
+  +body = Q.control(t,LT{},0n,Q.Finish{})
+  +hit = Cmp.is_lt(order)
+  %Equal.sym(S.Value,Q.load(checks,order,body),S.within(hit,body),D.checked(checks,order,body)) :
+    {_ == S.bind(S.within(hit,S.Good{v}),+x => G.eval(tail,G.Bind{slot,x,env},p)) : S.Value}
+  bound(hit,v,slot,tail,env,t,p,read)

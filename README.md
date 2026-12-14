@@ -425,15 +425,19 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [123 functions](examples/compiler.json)
-in that build. They include 116 compiler routines and seven
+as one optimized Wasm library and proves [127 functions](examples/compiler.json)
+in that build. They include 120 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,680 implemented top-level functions in the checked selfhost sources
+2,676 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
+- [Four contracts](examples/tables/borrow) cover addressable syntax,
+  literal nodes, divergence in the C generator and plain references
+  or slices in the lifetime checker. Each predicate rejects negative
+  IDs. A nonnegative ID must be in bounds.
 - [`cg_wasm_type`](examples/codegen/type) returns the specified Wasm
   type code for each kind, bit width and target. The [law](examples/codegen/type/LAWS.bend)
   distinguishes missing IDs, which yield zero, from unrecognized tags
@@ -750,6 +754,24 @@ index and row stride, followed by a field offset, fits within a valid
 allocation. The [Wasm profile](docs/wasm.md#record-tables) describes
 the memory assumptions behind the proof.
 
+A function can bind a read-only row before testing its fields.
+
+```goose
+if node < 0 { return false; }
+let n: const Node& = p.nodes[node];
+return n.kind == N_NAME || n.kind == N_INDEX || n.kind == N_MEMBER ||
+    n.kind == N_UNARY && n.integer == T_MUL;
+```
+
+This is the body of `check_addressable`. Its [entry condition](examples/tables/borrow/check_addressable.json)
+requires a valid node only after the early return. The [compiler plan](examples/compiler.json)
+gives the exact return expression, including sign extension of the i32
+node kind before comparison with i64 tags. The source verifier checks
+the index at the binding site. Moving the guard after the binding
+cannot make the read safe, even if the body never uses the row.
+The [row_field law](src/Tables.bend) proves that a field read from
+the bound row agrees with the direct lookup, including on failure.
+
 ## Update a borrowed record
 
 ```sh
@@ -1021,6 +1043,10 @@ Read-only projections also support `i32` and `u32` fields. A record can
 hold a dynamic array of packed records, a reference to one or a const
 slice of them. Lookups use an `i32` or `i64` index and support `bool`, `u8`,
 `i16`, `i32`, `u32`, `i64` and `u64` fields of the rows.
+A read-only local may borrow a row with an explicit `const T&` type or
+copy it with an inferred `let`. Its fields can be read throughout the
+binding's scope. A Wasm proof of a copy also requires the backend to
+support its concrete storage, which may involve a scratch frame.
 Leading read-only record parameters can be reborrowed by a helper
 in any order. Reference types must match exactly.
 Only void functions may update projected scalar fields. Supported updates

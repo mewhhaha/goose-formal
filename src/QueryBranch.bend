@@ -53,6 +53,8 @@ def share(+x: S.Value, +hit: Bool, +n: Nat, +yes: S.Value, +no: S.Value, +p: S.P
       {==}
     case S.Good{S.Table{rows}}:
       {==}
+    case S.Good{S.Row{cells}}:
+      {==}
     case S.Good{S.EmptyRecord{}}:
       {==}
     case S.Good{S.Field{key,value,rest}}:

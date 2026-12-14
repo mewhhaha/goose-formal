@@ -270,6 +270,7 @@ class Projection:
         self.types = ir["types"]
         self.symbols = ir["symbols"]
         self.bindings = {}
+        self.local_rows = {}
         self.constants = {}
         self.globals = {}
         self.intrinsics = {}
@@ -561,12 +562,21 @@ class Projection:
             require(row(self.types, n["type_id"])["kind"] in (5, 6), "expected table storage")
         return self.member(base, scope, indexed=True)
 
-    def column(self, access, index, scope):
+    def row_index(self, index, scope):
         op = self.record(index)
         tab, table = self.table(row(self.nodes, index["left"]), scope)
-        require(op["text"] == "[" and index["type_id"] == table["row"]
+        require(index["kind"] == 22 and op["text"] == "[" and index["type_id"] == table["row"]
                 and index["coerced_type"] == index["captures"] == index["symbol"] == -1
                 and row(self.nodes, index["right"])["type_id"] in (4, 5), "invalid table index")
+        return tab, table
+
+    def row_key(self, index, scope):
+        key = self.term(index["right"], scope)
+        if row(self.nodes, index["right"])["type_id"] == 4:
+            key = f"G.Widen32{{{key}}}"
+        return key
+
+    def observe_column(self, access, table):
         decl = row(self.nodes, access["symbol"])
         ty = access["type_id"]
         self.check_type(ty)
@@ -579,13 +589,69 @@ class Projection:
         if info not in table["columns"]:
             table["columns"].append(info)
             table["columns"].sort(key=lambda item: item["ordinal"])
-        key = self.term(index["right"], scope)
-        if row(self.nodes, index["right"])["type_id"] == 4:
-            key = f"G.Widen32{{{key}}}"
-        cell = f"G.Column{{{tab}, G.Pair{{{key}, G.Integer{{{ordinal}n}}}}}}"
+        return ordinal
+
+    @staticmethod
+    def column_value(ty, cell):
         if ty == 1:
             return f"G.Binary{{S.Ne{{}}, {cell}, G.Integer{{0n}}}}"
         return f"G.WrapI16{{{cell}}}" if ty == 3 else cell
+
+    def column(self, access, index, scope):
+        tab, table = self.row_index(index, scope)
+        ordinal = self.observe_column(access, table)
+        key = self.row_key(index, scope)
+        cell = f"G.Column{{{tab}, G.Pair{{{key}, G.Integer{{{ordinal}n}}}}}}"
+        return self.column_value(access["type_id"], cell)
+
+    def bind_row(self, fn, n, scope):
+        # Both a copy and a const borrow observe the same immutable
+        # row. Keep the check at the let, even if no field is read.
+        typ = row(self.types, n["type_id"])
+        value = row(self.nodes, n["right"])
+        borrowed = typ["kind"] == 7
+        require(fn["left"] >= 0 and value["type_id"] == typ["id"]
+                and value["captures"] == value["coerced_type"] == -1, "invalid row binding")
+        if borrowed:
+            self.record(value)
+            self.components[typ["id"]] = typ
+            require(typ["flags"] == 4 and typ["size"] == 4 and typ["storage"] == 0
+                    and typ["tail"] == typ["length_storage"] == -1
+                    and value["kind"] == 18 and value["integer"] == 49
+                    and value["symbol"] == -1, "expected a const row borrow")
+            index = row(self.nodes, value["left"])
+            require(index["token"] == value["token"] and index["type_id"] == typ["element"],
+                    "expected an implicit borrow of the indexed row")
+        else:
+            require(typ["kind"] == 8 and n["left"] == -1, "expected an inferred row copy")
+            index = value
+        tab, table = self.row_index(index, scope)
+        key = self.row_key(index, scope)
+        item = row(self.types, table["row"])
+        name = self.record(row(self.nodes, item["declaration"]))["text"]
+        info = {"name": f"const {name}&" if borrowed else name}
+        slot = self.bind(fn, n, 10, scope, info)
+        self.local_rows[n["symbol"]] = (table, borrowed)
+        return slot, f"G.Index{{{tab}, {key}}}"
+
+    def local_column(self, access, base, scope):
+        indirect = base["kind"] == 18
+        name = row(self.nodes, base["left"]) if indirect else base
+        sym = name["symbol"]
+        if name["kind"] != 17 or sym not in self.local_rows:
+            return None
+        table, borrowed = self.local_rows[sym]
+        binding = self.bindings[sym]
+        self.record(base)
+        require(sym in scope and indirect == borrowed and base["type_id"] == table["row"]
+                and (not indirect or base["integer"] == 23)
+                and base["coerced_type"] == base["captures"] == -1
+                and self.record(name)["text"] == binding["name"]
+                and name["coerced_type"] == name["captures"] == -1
+                and name["type_id"] == row(self.nodes, binding["node"])["type_id"],
+                "inconsistent local row reference")
+        ordinal = self.observe_column(access, table)
+        return self.column_value(access["type_id"], f"G.Member{{{binding['slot']}n, {ordinal}n}}")
 
     def bind(self, fn, n, kind, scope, reference=None, mutable=False):
         t = self.record(n)
@@ -920,9 +986,12 @@ class Projection:
                     return self.counting_loop(fn, n, second, next(pending, None), statements[-1], results, scope)
                 prefixes.append(self.scan(fn, n, second, scope))
             elif n["kind"] == 10:
-                value = self.term(n["right"], scope)
-                require(row(self.nodes, n["right"])["type_id"] == n["type_id"], "implicit let cast")
-                slot = self.bind(fn, n, 10, scope)
+                if n["type_id"] not in TYPES and row(self.types, n["type_id"])["kind"] in (7, 8):
+                    slot, value = self.bind_row(fn, n, scope)
+                else:
+                    value = self.term(n["right"], scope)
+                    require(row(self.nodes, n["right"])["type_id"] == n["type_id"], "implicit let cast")
+                    slot = self.bind(fn, n, 10, scope)
                 prefixes.append(f"G.Let{{{slot}n, {value},")
             elif n["kind"] == 27 and n["third"] == -1 and n["type_id"] == 0:
                 require(row(self.nodes, n["left"])["type_id"] == 1, "non-boolean guard")
@@ -1277,6 +1346,8 @@ class Projection:
             base = row(self.nodes, n["left"])
             if base["kind"] == 22:
                 return self.column(n, base, scope)
+            if local := self.local_column(n, base, scope):
+                return local
             slot, field, projected = self.member(n, scope)
             if projected:
                 return f"G.Member{{{slot}n, {field}n}}"
@@ -1368,8 +1439,8 @@ class Projection:
             allowed = (1,) if op in ("&&", "||") else (9,) if op == "-" else (4, 5, 6, 8, 9)
             left = row(nodes, n["left"])["type_id"]
             right = row(nodes, n["right"])["type_id"]
-            promoted = {left, right} == {3, 4} and n["aux"] == 4
-            operand = 4 if promoted else left
+            promoted = ({left, right}, n["aux"]) in (({3, 4}, 4), ({4, 5}, 5))
+            operand = n["aux"] if promoted else left
             require(sym == -1 and n["integer"] == t["kind"] and ty == (9 if op == "-" else 1)
                     and operand in allowed and (left == right or promoted),
                     f"unsupported operator types at node {i}")
@@ -1378,8 +1449,12 @@ class Projection:
             x, y = term(n["left"]), term(n["right"])
             if left == 3:
                 x = f"G.Widen16{{{x}}}"
+            elif left == 4 and operand == 5:
+                x = f"G.Widen32{{{x}}}"
             if right == 3:
                 y = f"G.Widen16{{{y}}}"
+            elif right == 4 and operand == 5:
+                y = f"G.Widen32{{{y}}}"
             return f"G.Binary{{S.{prefix}{OPS[op]}{suffix}{{}}, {x}, {y}}}"
         if k == 27 and ty == 1:
             return f"G.If{{{term(n['left'])}, {term(n['right'])}, {term(n['third'])}}}"

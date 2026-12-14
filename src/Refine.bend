@@ -67,6 +67,8 @@ def choose(
       Unit{}
     case S.Good{S.Table{rows}}:
       Unit{}
+    case S.Good{S.Row{cells}}:
+      Unit{}
     case S.Good{S.EmptyRecord{}}:
       Unit{}
     case S.Good{S.Field{key, value, rest}}:
@@ -221,6 +223,8 @@ def right(
       refl(S.threshold(op, False{}, bits, x))
     case S.Good{S.Table{rows}}:
       Unit{}
+    case S.Good{S.Row{cells}}:
+      Unit{}
     case S.Good{S.EmptyRecord{}}:
       Unit{}
     case S.Good{S.Field{key, value, rest}}:
@@ -257,6 +261,8 @@ def binary(
     case S.Good{S.Power{bits}}:
       Unit{}
     case S.Good{S.Table{rows}}:
+      Unit{}
+    case S.Good{S.Row{cells}}:
       Unit{}
     case S.Good{S.EmptyRecord{}}:
       Unit{}
@@ -359,6 +365,8 @@ def resume_both(part: S.Atom,
     case S.Buffer{xs,ys}:
       {==}
     case S.Table{rows}:
+      {==}
+    case S.Row{cells}:
       {==}
     case S.EmptyRecord{}:
       {==}

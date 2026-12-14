@@ -294,6 +294,17 @@ def table_paths(capture, root, direct):
 """
     if root.startswith("G.Return{G.Column{"):
         return setup + "  Read.checked(checks,order,S.word(D.column(body,row)))"
+    if (capture.predicate and root.startswith("G.If{G.Binary{S.SignedLt{}")
+            and "G.Let{" in root and ("G.Index{" in root or "G.Column{" in root)):
+        return setup + """  +block = D.no(body)
+  +slot = D.slot(block)
+  +tail = D.remaining(block)
+  +v = A.atom(H.visit(D.initial(block),env,True{},EQ{},LT{}))
+  +test = D.tests(tail,G.Bind{slot,S.Good{v},env},row)
+  +p : S.Policy = S.Modulo{m}
+  +code = Q.load(checks,order,Q.control(test,LT{},0n,Q.Finish{}))
+  +src = S.bind(S.within(Cmp.is_lt(order),S.Good{v}),+x => G.eval(tail,G.Bind{slot,x,env},p))
+  D.cutoff(Z.compare(p1,0n),code,src,D.loaded(order,checks,v,slot,tail,env,test,p,{==}))"""
     local = root.startswith("G.If{G.Binary{S.Or{}") and "G.Let{" in root
     if len(capture.definitions) == 1 and capture.predicate and not local:
         return setup + "  Q.compiled(D.tests(body,env,row),order,checks,S.Modulo{m})"
@@ -356,6 +367,7 @@ def backend(capture, target=None):
 import ./Tables.bend as T
 import ./Lookup.bend as Read
 import ./TypeQuery.bend as K
+import ./Guard.bend as H
 import ./Auto.bend as A
 """
         # A br_if after two signed less-than tests skips the fallback

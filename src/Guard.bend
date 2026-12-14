@@ -88,6 +88,13 @@ def access(inside: Bool, table: S.Value, address: S.Value) -> S.Value:
     case _ _:
       S.Fault{}
 
+def borrow(inside: Bool, table: S.Value, index: S.Value) -> S.Value:
+  match table index:
+    case S.Good{S.Table{rows}} S.Good{S.Word{i}}:
+      S.within(inside,S.Good{S.Row{S.row_at(rows,i)}})
+    case _ _:
+      S.apply(~S.index,table,index)
+
 def compare(+op: S.Op, +x: G.Expr, +y: G.Expr, inside: Bool, lo: Cmp, hi: Cmp,
             a: S.Value, b: S.Value) -> S.Value:
   match op x y:
@@ -117,10 +124,18 @@ def visit(+e: G.Expr, +env: G.Env, +inside: Bool, +lo: Cmp, +hi: Cmp) -> S.Value
       S.seq(v,visit(body,G.Bind{i,v,env},inside,lo,hi))
     case G.Not{x}:
       S.invert(visit(x,env,inside,lo,hi))
+    case G.Widen32{x}:
+      S.widen32(visit(x,env,inside,lo,hi))
+    case G.Widen16{x}:
+      S.widen16(visit(x,env,inside,lo,hi))
+    case G.WrapI16{x}:
+      S.wrap_i16(visit(x,env,inside,lo,hi))
     case G.If{c,y,n}:
       S.choose(visit(c,env,inside,lo,hi),visit(y,env,inside,lo,hi),visit(n,env,inside,lo,hi))
     case G.Binary{op,+x,+y}:
       compare(op,x,y,inside,lo,hi,visit(x,env,inside,lo,hi),visit(y,env,inside,lo,hi))
+    case G.Index{t,i}:
+      borrow(inside,G.eval(t,env,S.Exact{}),G.eval(i,env,S.Exact{}))
     case G.Column{t,a}:
       access(inside,G.eval(t,env,S.Exact{}),G.eval(a,env,S.Exact{}))
     case _:

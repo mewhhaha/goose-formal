@@ -213,6 +213,7 @@ a parameter or a JSON array with the operation first.
 | Form | Meaning |
 | --- | --- |
 | `true`, `false`, `0` through `8191` | Boolean or small natural literal |
+| `68719476736` and other powers of two up to `2^62` | A single bit, for example the mask for `F_DIVERGES`. Write the integer in decimal. |
 | `4294967295` and other `2^k - 1` up to `k = 63` | Exact width limits. Write the integer in decimal. The model represents large limits symbolically. |
 | `["!", a]`, `["&&", a, b]`, `["||", a, b]` | Boolean operations with short-circuit evaluation |
 | `["if", test, yes, no]` | Evaluate the selected arm. Both arms must be Boolean or both must be words. |

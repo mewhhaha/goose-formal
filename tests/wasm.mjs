@@ -152,7 +152,7 @@ const classifiers = {
   life_cautious: i => i !== 2n && i !== 6n,
   parse_assignment: i => [18n, 36n, 45n, 46n].includes(i) || (26n <= i && i <= 33n),
 };
-const requiredRows = ["life_is_ref", "life_plain_ref", "validation_varint", "cc_packed_pool_ref"];
+const requiredRows = ["life_is_ref", "life_plain_ref", "life_type_plain_ref_or_slice", "validation_varint", "cc_packed_pool_ref"];
 const guardedRows = ["cg_relative_type", "cc_relative_cell", "cg_aggregate", "cc_aggregate",
                      "cg_scalar_type", "cg_scalar_slot_type", "cc_value_form", "cg_encoded_scalar",
                      "opt_type_unsigned", "cg_unsigned", "cg_enum_image"];
@@ -951,6 +951,44 @@ if (name in widths || name === "wB_control_offset") {
   assert.deepEqual(bytes, before);
   // A missing type falls through to the unguarded array_kind read.
   assert.throws(() => call(record, -1n), /unreachable|unexpected import call/);
+} else if (["check_addressable", "opt_literal", "cc_diverges"].includes(name)) {
+  const memory = instance.exports.memory.buffer;
+  const bytes = Buffer.from(memory);
+  const record = 131, header = 1235;
+  const rows = [];
+  const kinds = [-2147483648, -1, ...Array.from({length: 50}, (_, i) => i), 2147483647];
+  for (const kind of kinds) for (const integer of [23n, -1n, (1n << 32n) + 23n]) {
+    for (const flags of [0n, 1n << 35n, 1n << 36n, ~(1n << 36n), -1n]) {
+      rows.push({kind, integer, flags});
+    }
+  }
+  bytes.writeUInt32LE(header, record + 16);
+  for (const n of [0, 1, rows.length]) {
+    const first = bytes.length - n * 64;
+    tableHeader(bytes, header, first, n);
+    for (let i = 0; i < n; i++) {
+      const row = first + i * 64;
+      bytes.writeBigInt64LE(rows[i].integer, row);
+      bytes.writeBigInt64LE(rows[i].flags, row + 8);
+      bytes.writeInt32LE(rows[i].kind, row + 16);
+    }
+    const before = Buffer.from(bytes);
+    for (const i of [ids[0], -1n]) assert.equal(call(record, i), 0);
+    for (let i = 0; i < n; i++) {
+      const {kind, integer, flags} = rows[i];
+      const yes = name === "check_addressable"
+        ? [17, 21, 22].includes(kind) || (kind === 18 && integer === 23n)
+        : name === "opt_literal" ? [12, 13, 15, 16].includes(kind)
+        : [33, 34, 35].includes(kind) || (flags & (1n << 36n)) !== 0n;
+      assert.equal(call(record, BigInt(i)), Number(yes));
+    }
+    assert.equal(instance.exports.memory.buffer, memory);
+    assert.equal(instance.exports.a.value, 0);
+    assert(bytes.equals(before));
+    for (const bad of [BigInt(n), 1n << 32n, ids.at(-1)]) {
+      assert.throws(() => call(record, bad), /unreachable|unexpected import call/);
+    }
+  }
 } else if (requiredRows.includes(name) || guardedRows.includes(name)) {
   const memory = instance.exports.memory.buffer;
   const bytes = Buffer.from(memory);
@@ -984,6 +1022,7 @@ if (name in widths || name === "wB_control_offset") {
       case "cc_value_form":
         return (kind === 7n && length >= 0n) || (kind === 3n && storage !== 0n);
       case "life_is_ref": return kind === 6n || kind === 7n;
+      case "life_type_plain_ref_or_slice":
       case "life_plain_ref": return kind === 6n || (kind === 7n && length < 0n);
       case "validation_varint": return kind === 3n && storage === 1n;
       case "cc_packed_pool_ref": return kind === 7n && length === 0n && pool >= 0n;
