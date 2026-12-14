@@ -12,6 +12,9 @@ type Expr is Data:
   Boolean{value: Bool}
   Constant{slot: Nat, value: Nat}
   NamedPower{slot: Nat, bits: Nat}
+  NamedLimit{slot: Nat, bits: Nat}
+  NamedMagnitude{slot: Nat, groups: List<&2,Nat>}
+  Magnitude{groups: List<&2,Nat>}
   Integer{value: Nat}
   Boundary{negative: Bool, bits: Nat}
   Power{bits: Nat}
@@ -121,6 +124,12 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.member(lookup(env, sym), ordinal)
     case Boolean{b}:
       S.bit(b)
+    case Magnitude{groups}:
+      S.magnitude(groups)
+    case NamedMagnitude{slot,groups}:
+      S.magnitude(groups)
+    case NamedLimit{slot,bits}:
+      S.boundary(False{},bits)
     case NamedPower{slot, bits}:
       S.power(bits)
     case Constant{slot, n}:

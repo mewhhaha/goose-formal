@@ -34,6 +34,8 @@ def entry(x: S.Value, b: Bool, -rest: Type, ok: F.accept(S.predicate(x), b, rest
       match ok:
     case S.Good{S.Power{bits}} _:
       match ok:
+    case S.Good{S.Flags{bits}} _:
+      match ok:
     case S.Good{S.Table{rows}} _:
       match ok:
     case S.Good{S.Row{cells}} _:

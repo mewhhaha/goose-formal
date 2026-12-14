@@ -172,6 +172,9 @@ def instruction(r, op, images=None):
         if n > 0 and n & (n - 1) == 0:
             return f"Power64{{{n.bit_length() - 1}n}}"
         power = -n if n < 0 else n + 1
+        if n > 0 and power & (power - 1):
+            payloads = [f"{n >> i & 127}n" for i in range(0, n.bit_length(), 7)]
+            return "Magnitude64{[" + ", ".join(payloads) + "]}"
         expect(power & (power - 1) == 0, "unsupported i64.const")
         return f"Boundary64{{{n < 0}{{}}, {power.bit_length() - 1}n}}"
     if op in (0x2f, 0x3b):

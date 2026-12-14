@@ -513,7 +513,14 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             }
             out.append(str("S.power(", shift, "n)"));
         } else {
-            out.append(str("S.word(", n.integer, "n)"));
+            var rest = n.integer;
+            out.append("S.magnitude([");
+            while rest > 0 {
+                out.append(str(rest & 127, "n"));
+                rest = rest >> 7;
+                if rest != 0 { out.append(", "); }
+            }
+            out.append("])");
         }
     } else if n.kind == N_INTEGER && n.ty >= I32 && n.ty <= U64 && n.integer >= 0 {
         out.append(str("S.word(", n.integer, "n)"));

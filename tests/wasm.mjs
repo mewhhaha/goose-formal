@@ -522,6 +522,49 @@ if (name === "at" && signature.projected) {
     assert(bytes.equals(before));
     assert.equal(instance.exports.a.value, 0);
   }
+} else if (name === "ready" || name === "exact") {
+  const pattern = (1n << 62n) | (1n << 8n) | 1n;
+  const exact = (1n << 63n) - 2n;
+  for (const word of [0n, -1n, pattern, exact]) {
+    const flags = Array.from({length: 64}, (_, i) => word ^ (1n << BigInt(i)));
+    for (const x of [word, ...flags]) {
+      const expected = name === "ready" ? (x & pattern) === pattern : x === exact;
+      assert.equal(call(x), Number(expected));
+    }
+  }
+} else if (name === "cc_thread_function") {
+  const types = [{kind: 10}, {kind: 1}, {kind: 10}];
+  const nodes = [];
+  for (const kind of [3, 5]) for (const type of [-1, 0, 1, 2, 3]) {
+    for (let bits = 0; bits < 16; bits++) {
+      const flags = [7n, 8n, 13n, 16n].reduce((acc, bit, i) =>
+        bits & (1 << i) ? acc | (1n << bit) : acc, -(1n << 63n));
+      nodes.push({kind, type, flags});
+    }
+  }
+  const {p, bytes} = programTables(nodes, types, []);
+  const base = bytes.readUInt32LE(bytes.readUInt32LE(p + 16));
+  const dest = instance.exports.s.value;
+  assert.equal(wasm.scratch_bytes, 64);
+  assert(dest >= 1200 && dest + 64 <= base);
+  const before = Buffer.from(bytes);
+  for (const [i, {flags, kind, type}] of nodes.entries()) {
+    const thread = !!(flags & (1n << 16n)), checked = !!(flags & 256n);
+    const reachable = !!(flags & (1n << 13n)), generic = !!(flags & 128n);
+    const readType = kind === 3 && thread && checked && reachable && !generic && type >= 0;
+    if (readType && type >= types.length) {
+      assert.throws(() => call(p, BigInt(i)), /unreachable|unexpected import call/);
+      instance.exports.s.value = dest;
+      continue;
+    }
+    assert.equal(call(p, BigInt(i)), Number(readType && types[type].kind === 10));
+    assert.equal(instance.exports.s.value, dest);
+    assert.equal(instance.exports.a.value, 0);
+    const at = base + 64 * i;
+    assert(bytes.subarray(dest, dest + 64).equals(before.subarray(at, at + 64)));
+  }
+  assert(bytes.subarray(0, dest).equals(before.subarray(0, dest)));
+  assert(bytes.subarray(dest + 64).equals(before.subarray(dest + 64)));
 } else if (name === "cc_physical_cell_width" || name === "ci_index_global") {
   const symbols = [{flags: 2n}, {flags: 1n}, {flags: -3n}, {flags: -1n}];
   const types = [];

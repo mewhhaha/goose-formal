@@ -50,7 +50,17 @@ def share(+x: S.Value, +hit: Bool, +n: Nat, +yes: S.Value, +no: S.Value, +p: S.P
     case S.Good{S.Limit{sign,n}}:
       {==}
     case S.Good{S.Power{n}}:
-      {==}
+      match hit:
+        case True{}:
+          {==}
+        case False{}:
+          {==}
+    case S.Good{S.Flags{n}}:
+      match hit:
+        case True{}:
+          {==}
+        case False{}:
+          {==}
     case S.Good{S.Table{rows}}:
       {==}
     case S.Good{S.Row{cells}}:

@@ -10,6 +10,7 @@ type Atom is Data:
   # Compact i64 bit pattern for a constant of the form -2^n or 2^n - 1.
   Limit{negative: Bool, bits: Nat}
   Power{bits: Nat}
+  Flags{bits: List<&2,Bool>}
   Int{width: Nat, bits: Nat}
   Float{width: Nat, bits: Nat}
   View{offset: Nat, size: Nat, buffer: List<&2, Nat>}
@@ -41,6 +42,9 @@ def word64(x: Nat) -> Value:
 def boundary(negative: Bool, bits: Nat) -> Value:
   Good{Limit{negative, bits}}
 
+def magnitude(groups: List<&2,Nat>) -> Value:
+  Good{Flags{B.expand(groups,64n)}}
+
 def power(bits: Nat) -> Value:
   Good{Power{bits}}
 
@@ -52,6 +56,8 @@ def decoded(value: Value) -> Value:
       word(B.boundary(sign, bits))
     case Good{Power{bits}}:
       word(Z.weight(bits))
+    case Good{Flags{bits}}:
+      word(B.value(bits))
     case other:
       other
 
@@ -532,6 +538,8 @@ def arithmetic(op: Op, policy: Policy, +a: Nat, +b: Nat) -> Value:
 # comparison forms separate in the syntax and only combine them here.
 def threshold(op: Op, inclusive: Bool, bits: Nat, x: Nat) -> Value:
   match op inclusive:
+    case BitOr{64n} False{}:
+      Good{Flags{B.union(B.digits(64n,x),B.unit64(bits))}}
     case BitAnd{64n} False{}:
       word(B.single(bits,x))
     # A compact 2^32-1 mask keeps the low 32 bits (Mask.low_mask).
@@ -584,10 +592,23 @@ def negative(op: Op, bits: Nat, x: Nat) -> Value:
     case _:
       Fault{}
 
+def with_flags(op: Op, a: Nat, xs: List<&2,Bool>) -> Value:
+  match op:
+    case BitAnd{64n}:
+      word(B.value(B.intersect(B.digits(64n,a),xs)))
+    case Eq{}:
+      bit(B.matches(xs,a))
+    case Ne{}:
+      bit(Bool.not(B.matches(xs,a)))
+    case _:
+      Fault{}
+
 def right(op: Op, policy: Policy, a: Nat, b: Value) -> Value:
   match b:
     case Good{Word{y}}:
       arithmetic(op, policy, a, y)
+    case Good{Flags{bits}}:
+      with_flags(op,a,bits)
     case Good{Power{bits}}:
       threshold(op, False{}, bits, a)
     case Good{Limit{False{}, bits}}:
@@ -595,6 +616,19 @@ def right(op: Op, policy: Policy, a: Nat, b: Value) -> Value:
     case Good{Limit{True{}, bits}}:
       negative(op, bits, a)
     case _:
+      Fault{}
+
+# Preserve a union of named flags in bit form. Converting intermediate
+# masks to unary naturals can exhaust the kernel before the next OR.
+def combine(b: Value, op: Op, xs: List<&2,Bool>) -> Value:
+  match b op:
+    case Good{Word{n}} BitOr{64n}:
+      Good{Flags{B.union(xs,B.digits(64n,n))}}
+    case Good{Power{n}} BitOr{64n}:
+      Good{Flags{B.union(xs,B.unit64(n))}}
+    case Good{Flags{ys}} BitOr{64n}:
+      Good{Flags{B.union(xs,ys)}}
+    case _ _:
       Fault{}
 
 def binary(op: Op, policy: Policy, a: Value, b: Value) -> Value:
@@ -605,6 +639,10 @@ def binary(op: Op, policy: Policy, a: Value, b: Value) -> Value:
       logic(op, x, b)
     case Good{Word{x}}:
       right(op, policy, x, b)
+    case Good{Power{n}}:
+      combine(b, op, B.unit64(n))
+    case Good{Flags{xs}}:
+      combine(b, op, xs)
     case _:
       Fault{}
 

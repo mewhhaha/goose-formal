@@ -131,6 +131,8 @@ def word(observed: S.Value, expected: Nat, ok: Passed(compare(observed, expected
       match ok:
     case S.Good{S.Power{bits}}:
       match ok:
+    case S.Good{S.Flags{bits}}:
+      match ok:
     case S.Good{S.Table{rows}}:
       match ok:
     case S.Good{S.Row{cells}}:

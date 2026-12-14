@@ -172,6 +172,27 @@ def digits(n: Nat, +x: Nat) -> List<&2, Bool>:
     case 1n+k:
       odd(x) <> digits(k, half(x))
 
+# A compact literal has a list of seven-bit payloads, lowest first.
+# Consume at most the requested width and pad missing high bits by zero.
+def prefix_bits(n: Nat, +x: Nat, tail: List<&2,Bool>) -> List<&2,Bool>:
+  match n:
+    case 0n:
+      tail
+    case 1n+k:
+      odd(x) <> prefix_bits(k,half(x),tail)
+
+def expand(groups: List<&2,Nat>, n: Nat) -> List<&2,Bool>:
+  match groups n:
+    case Nil{} k:
+      zeros(k,Nil{})
+    case x <> xs 7n+k:
+      prefix_bits(7n,x,expand(xs,k))
+    case x <> xs k:
+      digits(k,x)
+
+def unit64(+n: Nat) -> List<&2,Bool>:
+  zeros(n,True{} <> zeros(Nat.sub(63n,n),Nil{}))
+
 # A narrowing unsigned conversion keeps the low n bits. Logical
 # right shift discards those same bits, without rounding up.
 def low(n: Nat, x: Nat) -> Nat:
@@ -445,6 +466,17 @@ def intersect(xs: List<&2,Bool>, ys: List<&2,Bool>) -> List<&2,Bool>:
     case _ _:
       Nil{}
 
+# Compare a natural with a compact pattern without constructing the
+# natural on the right. Reject any remaining high bits of the input.
+def matches(bits: List<&2,Bool>, +x: Nat) -> Bool:
+  match bits:
+    case Nil{}:
+      Nat.is_eq(x,0n)
+    case True{} <> xs:
+      Bool.and(odd(x),matches(xs,half(x)))
+    case False{} <> xs:
+      Bool.and(Bool.not(odd(x)),matches(xs,half(x)))
+
 def clear(n: Nat, x: Nat) -> {0n == Z.twice(masked(n,x,0n)) : Nat}:
   match n:
     case 0n:
@@ -634,3 +666,140 @@ def signed_extension(top, extra, x):
   +top = top
   +x = x
   preserved(Z.high(top,x),1n+top,extra,x)
+
+# Equality of magnitudes splits into a parity check followed by
+# equality of the remaining magnitudes. Neither input needs a bound.
+def and_false(x: Bool) -> {Bool.and(x,False{}) == False{} : Bool}:
+  match x:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def same_bit(b: Bool, x: Nat) -> Bool:
+  match b:
+    case True{}:
+      odd(x)
+    case False{}:
+      Bool.not(odd(x))
+
+def check_bit(+b: Bool, +x: Nat, +k: Nat) ->
+  {Bool.and(same_bit(b,x),Nat.is_eq(half(x),k)) == Nat.is_eq(x,push(b,k)) : Bool}:
+  match b x k:
+    case True{} 0n 0n:
+      {==}
+    case True{} 0n 1n+n:
+      {==}
+    case True{} 1n 0n:
+      {==}
+    case True{} 1n 1n+n:
+      {==}
+    case True{} 2n+y 0n:
+      and_false(odd(y))
+    case True{} 2n+y 1n+n:
+      check_bit(True{},y,n)
+    case False{} 0n 0n:
+      {==}
+    case False{} 0n 1n+n:
+      {==}
+    case False{} 1n 0n:
+      {==}
+    case False{} 1n 1n+n:
+      {==}
+    case False{} 2n+y 0n:
+      and_false(Bool.not(odd(y)))
+    case False{} 2n+y 1n+n:
+      check_bit(False{},y,n)
+
+law matches_value:
+  for +bits: List<&2,Bool>
+  for +x: Nat
+  {matches(bits,x) == Nat.is_eq(x,value(bits)) : Bool}
+
+def matches_value(bits,x):
+  match bits:
+    case Nil{}:
+      {==}
+    case True{} <> xs:
+      +xs = xs
+      +x = x
+      %Equal.sym(Bool,matches(xs,half(x)),Nat.is_eq(half(x),value(xs)),matches_value(xs,half(x))) :
+        {Bool.and(odd(x),_) == Nat.is_eq(x,value(True{} <> xs)) : Bool}
+      check_bit(True{},x,value(xs))
+    case False{} <> xs:
+      +xs = xs
+      +x = x
+      %Equal.sym(Bool,matches(xs,half(x)),Nat.is_eq(half(x),value(xs)),matches_value(xs,half(x))) :
+        {Bool.and(Bool.not(odd(x)),_) == Nat.is_eq(x,value(False{} <> xs)) : Bool}
+      check_bit(False{},x,value(xs))
+
+def prefix_value(+n: Nat, +x: Nat, +tail: List<&2,Bool>) ->
+  {join(n,low(n,x),value(tail)) == value(prefix_bits(n,x,tail)) : Nat}:
+  match n:
+    case 0n:
+      {==}
+    case 1n+i:
+      +i = i
+      +lo = low(i,half(x))
+      +hi = value(tail)
+      +xs = prefix_bits(i,half(x),tail)
+      %low_step(i,x) : {join(1n+i,_,hi) == value(odd(x) <> xs) : Nat}
+      %Equal.sym(Nat,value(odd(x) <> xs),push(odd(x),value(xs)),prepend(odd(x),xs)) :
+        {join(1n+i,push(odd(x),lo),hi) == _ : Nat}
+      %prefix_value(i,half(x),tail) :
+        {join(1n+i,push(odd(x),lo),hi) == push(odd(x),_) : Nat}
+      push_add(odd(x),lo,shift(i,hi))
+
+def payload_width(groups: List<&2,Nat>, extra: Nat) -> Nat:
+  match groups:
+    case Nil{}:
+      extra
+    case x <> xs:
+      7n+payload_width(xs,extra)
+
+def payload_value(groups: List<&2,Nat>) -> Nat:
+  match groups:
+    case Nil{}:
+      0n
+    case x <> xs:
+      join(7n,low(7n,x),payload_value(xs))
+
+def padded(n: Nat) -> {0n == value(zeros(n,Nil{})) : Nat}:
+  match n:
+    case 0n:
+      {==}
+    case 1n+k:
+      %padded(k) : {0n == Z.twice(_) : Nat}
+      {==}
+
+# At any sufficient width the interpreter reads exactly the base-128
+# value of the payloads. Extra high bits make no difference.
+law expand_value:
+  for +groups: List<&2,Nat>
+  for +extra: Nat
+  {payload_value(groups) == value(expand(groups,payload_width(groups,extra))) : Nat}
+
+def expand_value(groups,extra):
+  match groups:
+    case Nil{}:
+      padded(extra)
+    case x <> xs:
+      +xs = xs
+      +x = x
+      +extra = extra
+      +rest = expand(xs,payload_width(xs,extra))
+      %Equal.sym(Nat,payload_value(xs),value(rest),expand_value(xs,extra)) :
+        {join(7n,low(7n,x),_) == value(prefix_bits(7n,x,rest)) : Nat}
+      prefix_value(7n,x,rest)
+
+law unit_value:
+  for +n: Nat
+  {value(unit64(n)) == Z.weight(n) : Nat}
+
+def unit_value(n):
+  +n = n
+  +tail = zeros(Nat.sub(63n,n),Nil{})
+  %Equal.sym(Nat,value(unit64(n)),shift(n,value(True{} <> tail)),shifted(n,True{} <> tail)) :
+    {_ == Z.weight(n) : Nat}
+  %padded(Nat.sub(63n,n)) : {shift(n,1n+Z.twice(_)) == Z.weight(n) : Nat}
+  unit_weight(n)

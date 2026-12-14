@@ -50,6 +50,12 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Power{bits}
     case G.Integer{i}:
       G.Integer{i}
+    case G.Magnitude{groups}:
+      G.Magnitude{groups}
+    case G.NamedMagnitude{slot,groups}:
+      G.NamedMagnitude{slot,groups}
+    case G.NamedLimit{slot,bits}:
+      G.NamedLimit{slot,bits}
     case G.NamedPower{slot, bits}:
       G.NamedPower{slot, bits}
     case G.Constant{slot, n}:

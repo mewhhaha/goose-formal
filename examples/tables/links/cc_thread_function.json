@@ -1,0 +1,21 @@
+[
+  {
+    "function": "cc_thread_function",
+    "requires": ["&&",
+      ["<", "node", ["len", ["field", "p", "nodes"]]],
+      ["||",
+        ["!",
+          ["&&",
+            ["&&",
+              ["&&",
+                ["==", ["widen", ["cell", ["field", "p", "nodes"], "node", "kind"]], 3],
+                ["==",
+                  ["mask", 64, ["cell", ["field", "p", "nodes"], "node", "flags"], 73984],
+                  73984]],
+              ["==", ["mask", 64, ["cell", ["field", "p", "nodes"], "node", "flags"], 128], 0]],
+            ["signed>=", ["cell", ["field", "p", "nodes"], "node", "type_id"], 0]]],
+        ["<",
+          ["widen", ["cell", ["field", "p", "nodes"], "node", "type_id"]],
+          ["len", ["field", "p", "types"]]]]]
+  }
+]

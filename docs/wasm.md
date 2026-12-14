@@ -85,6 +85,30 @@ uses bit 61. The [parser](../examples/parser/fatal) loads byte fields
 at offsets 30 and 31 of a 32-byte token, zero-extends the kind for
 comparison with an i64 and tests the low bit of the flags.
 
+For a composite mask, the compiler may fold multiple OR operations
+into a single `i64.const`. In `cc_thread_function` the named bits
+16, 8 and 13 become 73984. The decoder quotes positive composite
+constants as seven-bit payloads, least significant first. The encoder
+reconstructs the exact signed LEB, including a final zero sign byte
+when the top payload is at least 64. The captured OR operations still
+have to reduce to the same bits as those payloads.
+
+Three [general theorems](../src/Bits.bend) justify the representation.
+`unit_value` assigns a single bit its power-of-two weight.
+`expand_value` proves that at any sufficient width the expanded
+pattern has the base-128 value of the payloads. `matches_value`
+proves the compact comparison equivalent to numeric equality even
+when the input has extra high bits. A proof of an equality or mask
+test does not imply support for every operator on large literals.
+
+The [standalone example](../examples/masks) tests a mask with bit 62
+set and compares a word with 9223372036854775806. Both constants need
+ten signed LEB bytes.
+
+```sh
+./gooxedo batch examples/masks/masks.goose examples/masks/plan.json --complete --wasm -O2
+```
+
 ## Module flags
 
 A proof can depend on the current value of a module-level Boolean

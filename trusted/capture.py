@@ -260,6 +260,14 @@ def preservation({", ".join(names + ["modulus", "answer", "ok"])}):
                 "capture.json": json.dumps(self.evidence, indent=2) + "\n"}
 
 
+def payloads(n):
+    """Quote every seven-bit payload. Keep large literals out of unary Nat syntax."""
+    groups = "Nil{}"
+    for shift in reversed(range(0, n.bit_length(), 7)):
+        groups = f"Con{{{n >> shift & 127}n, {groups}}}"
+    return groups
+
+
 class Projection:
     """Capture each reachable function once. Slots are unique across frames."""
 
@@ -1376,8 +1384,12 @@ class Projection:
             slot = self.constants.setdefault(sym, {"slot": len(self.constants), "name": name["text"],
                                                    "declaration": decl["id"], "literal": value["id"]})
             x = value["integer"]
-            if ty == 5 and x > 8191 and x & (x - 1) == 0:
+            if ty in (5, 9) and 8191 < x < 1 << 63 and x & (x + 1) == 0:
+                return f"G.NamedLimit{{{slot['slot']}n, {x.bit_length()}n}}"
+            if ty in (5, 9) and 8191 < x < 1 << 63 and x & (x - 1) == 0:
                 return f"G.NamedPower{{{slot['slot']}n, {x.bit_length() - 1}n}}"
+            if ty in (5, 9) and 8191 < x < 1 << 63:
+                return f"G.NamedMagnitude{{{slot['slot']}n, {payloads(x)}}}"
             return f"G.Constant{{{slot['slot']}n, {x}n}}"
         if k == 15 and ty == 1 and t["text"] in ("true", "false"):
             return "G.Boolean{" + t["text"].title() + "{}}"
@@ -1398,6 +1410,8 @@ class Projection:
                 return f"G.Boundary{{False{{}}, {x.bit_length()}n}}"
             if 8191 < x < (1 << 63) and x & (x - 1) == 0:
                 return f"G.Power{{{x.bit_length() - 1}n}}"
+            if 8191 < x < (1 << 63):
+                return f"G.Magnitude{{{payloads(x)}}}"
         if k == 12 and ty in (4, 5, 6, 7, 8, 9) and 0 <= n["integer"] < 1 << (TYPES[ty][3] - int(ty in (4, 5))):
             return f"G.Integer{{{n['integer']}n}}"
         if k == 18 and t["text"] == "!" and ty == 1:

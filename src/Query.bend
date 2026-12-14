@@ -490,6 +490,8 @@ def uninvert(+x: S.Value, +yes: S.Value, +no: S.Value) ->
       {==}
     case S.Good{S.Power{n}}:
       {==}
+    case S.Good{S.Flags{n}}:
+      {==}
     case S.Good{S.Table{rows}}:
       {==}
     case S.Good{S.Row{cells}}:

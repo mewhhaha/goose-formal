@@ -1,4 +1,5 @@
 import Base
+import ./Bits.bend as B
 import ./Signed.bend as Z
 import ./Semantics.bend as S
 import ./Goose.bend as G
@@ -64,6 +65,8 @@ def choose(
     case S.Good{S.Limit{sign, bits}}:
       Unit{}
     case S.Good{S.Power{bits}}:
+      Unit{}
+    case S.Good{S.Flags{xs}}:
       Unit{}
     case S.Good{S.Table{rows}}:
       Unit{}
@@ -218,6 +221,9 @@ def right(
     case S.Good{S.Limit{False{}, bits}}:
       %p : Refines(S.threshold(op, True{}, bits, x), S.right(op, S.Modulo{m}, x, _))
       refl(S.threshold(op, True{}, bits, x))
+    case S.Good{S.Flags{bits}}:
+      %p : Refines(S.with_flags(op,x,bits), S.right(op, S.Modulo{m}, x, _))
+      refl(S.with_flags(op,x,bits))
     case S.Good{S.Power{bits}}:
       %p : Refines(S.threshold(op, False{}, bits, x), S.right(op, S.Modulo{m}, x, _))
       refl(S.threshold(op, False{}, bits, x))
@@ -239,6 +245,15 @@ def right(
       %p : Refines(S.right(op, S.Exact{}, x, S.word(y)), S.right(op, S.Modulo{m}, x, _))
       arithmetic(op, m, x, y)
 
+def combine(op: S.Op, bits: List<&2,Bool>, x: S.Value, y: S.Value, q: Refines(x,y)) ->
+  Refines(S.combine(x,op,bits), S.combine(y,op,bits)):
+  match x:
+    case S.Fault{}:
+      Unit{}
+    case S.Good{v}:
+      %q : Refines(S.combine(S.Good{v},op,bits), S.combine(_,op,bits))
+      refl(S.combine(S.Good{v},op,bits))
+
 def binary(
   op: S.Op, m: Nat, a: S.Value, b: S.Value, x: S.Value, y: S.Value,
   p: Refines(a, b), q: Refines(x, y)
@@ -259,7 +274,11 @@ def binary(
     case S.Good{S.Limit{sign, bits}}:
       Unit{}
     case S.Good{S.Power{bits}}:
-      Unit{}
+      %p : Refines(S.combine(x,op,B.unit64(bits)), S.binary(op,S.Modulo{m},_,y))
+      combine(op,B.unit64(bits),x,y,q)
+    case S.Good{S.Flags{xs}}:
+      %p : Refines(S.combine(x,op,xs), S.binary(op,S.Modulo{m},_,y))
+      combine(op,xs,x,y,q)
     case S.Good{S.Table{rows}}:
       Unit{}
     case S.Good{S.Row{cells}}:
@@ -356,6 +375,8 @@ def resume_both(part: S.Atom,
       {==}
     case S.Power{n}:
       {==}
+    case S.Flags{bits}:
+      {==}
     case S.Int{w,n}:
       {==}
     case S.Float{w,n}:
@@ -415,6 +436,12 @@ def execute_simulation(e, env, m):
     case G.Name{sym}:
       refl(G.lookup(env, sym))
     case G.Boolean{b}:
+      {==}
+    case G.Magnitude{groups}:
+      {==}
+    case G.NamedMagnitude{slot,groups}:
+      {==}
+    case G.NamedLimit{slot,bits}:
       {==}
     case G.NamedPower{slot, bits}:
       {==}

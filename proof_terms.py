@@ -155,6 +155,39 @@ def natural(n):
     return v
 
 
+def literal_mask(bits):
+    """Recognize closed unions of 64-bit flags in the source expression."""
+    if bits.name == "Bits_3a_unit64":
+        bit = bits.args[0]
+        if bit.name == "#" and bit.args[0] < 63:
+            return 1 << bit.args[0]
+    if bits.name == "Bits_3a_digits":
+        width, value = bits.args
+        if width == Term("#", (64,)) and value.name == "#":
+            return value.args[0]
+    if bits.name == "Bits_3a_expand" and bits.args[1] == Term("#", (64,)):
+        groups = bits.args[0]
+        word = 0
+        shift = 0
+        while groups.name == ".Con" and groups.args[0].name == "#" and shift < 63:
+            word |= groups.args[0].args[0] << shift
+            groups = groups.args[1]
+            shift += 7
+        return word if groups.name == ".Nil" else None
+    if bits.name == "Bits_3a_union":
+        a, b = map(literal_mask, bits.args)
+        if a is not None and b is not None:
+            return a | b
+    return None
+
+
+def expanded_mask(n):
+    groups = Term(".Nil")
+    for shift in reversed(range(0, n.bit_length(), 7)):
+        groups = Term(".Con", (Term("#", (n >> shift & 127,)), groups))
+    return Term("Bits_3a_expand", (groups, Term("#", (64,))))
+
+
 class Neutral(Exception):
     """Pattern matching needs more information about an open argument."""
 
@@ -241,6 +274,12 @@ class Book:
             arg = self.quote(args[0])
             if arg.name == "#" and arg.args[0] < 10:
                 return natural(1 << arg.args[0])
+        # Treat constant folding as a candidate conversion. Bend must
+        # still reduce each source OR to exactly the emitted payloads.
+        if fn == "Bits_3a_union":
+            bits = self.wrap_call(fn, args)
+            mask = literal_mask(bits)
+            return expanded_mask(mask) if mask is not None and mask > 8191 else bits
         # Leave bit arithmetic on open operands in its original form.
         if fn.startswith(("Bits_3a_", "Signed_3a_")):
             return self.wrap_call(fn, args)

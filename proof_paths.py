@@ -59,7 +59,7 @@ class Search:
             for t in terms(arg):
                 if t.name in ("Nat.cmp", "Signed_3a_compare", "Signed_3a_compare32"):
                     return t, "Cmp", ["LT", "EQ", "GT"]
-                if t.name in ("Bits_3a_test", "Signed_3a_high") or (
+                if t.name in ("Bits_3a_test", "Bits_3a_matches", "Signed_3a_high") or (
                     t.name.startswith("$") and self.params[t.name[1:]] == "Bool"
                 ):
                     return t, "Bool", ["True", "False"]

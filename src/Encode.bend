@@ -20,6 +20,17 @@ def positive(n: W.Immediate, tail: List<&2,Nat>) -> List<&2,Nat>:
     case pair:
       target(pair,tail)
 
+# Positive signed LEB from a list of unsigned seven-bit payloads.
+# Extend a top payload of 64..127 by one zero sign group.
+def magnitude(groups: List<&2,Nat>, +tail: List<&2,Nat>) -> List<&2,Nat>:
+  match groups:
+    case Nil{}:
+      0n <> tail
+    case +x <> Nil{}:
+      Bool.pick(List<&2,Nat>,Nat.is_lt(x,64n),x <> tail,(128n+x) <> 0n <> tail)
+    case x <> y <> rest:
+      (128n+x) <> magnitude(y <> rest,tail)
+
 # Signed LEB for -2^bits and 2^bits - 1. Each full group consumes
 # seven zeros or seven ones respectively. The final group reserves
 # its top bit for the sign.
@@ -180,6 +191,8 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       193n <> tail
     case W.Mask32{}:
       65n <> 255n <> 1n <> tail
+    case W.Magnitude64{groups}:
+      66n <> magnitude(groups,tail)
     case W.Extended64{value}:
       66n <> target(value, tail)
     case W.Power64{bits}:

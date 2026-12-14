@@ -1202,6 +1202,31 @@ def page_resolver(work, folder):
     print("The page resolver passed. A missing range assumption and a re-encoded wrong address failed")
 
 
+def compact_masks(work):
+    fixture = ROOT / "examples/masks"
+    folders = batch(fixture / "masks.goose", fixture / "plan.json")
+    for folder in folders.values():
+        run("node", ROOT / "tests/wasm.mjs", folder)
+        run(CLI, "replay", folder / "receipt.json", "--kernel-only", "--require-current")
+    case = work / "wrong_high_bit"
+    shutil.copytree(folders["exact"], case)
+    code = case / "Target.bend"
+    original = code.read_text()
+    # Change bit 56. Both the instruction and its final nonzero group
+    # change together. Keep the final zero sign byte and total length.
+    operand = "127n, 127n, 127n]}"
+    encoded = "255n, 255n, 255n, 0n, 81n"
+    if original.count(operand) != 1 or original.count(encoded) != 1:
+        raise AssertionError("unexpected i64.const encoding")
+    code.write_text(original.replace(operand, "127n, 127n, 126n]}")
+                    .replace(encoded, "255n, 255n, 254n, 0n, 81n"))
+    check = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case,
+                           capture_output=True, text=True)
+    if not check.returncode or "Location: execution" not in check.stdout + check.stderr:
+        raise AssertionError(f"unexpected constant verdict: {check}")
+    print("Large masks passed. Changing bit 56 of a re-encoded i64 constant was rejected")
+
+
 def signed_index(work):
     path = work / "narrow.goose"
     path.write_text("""struct Cell { code: i64 }
@@ -2048,6 +2073,7 @@ with tempfile.TemporaryDirectory() as directory:
     automatic_checks(work)
     automatic_table(work)
     dependent_queries(work)
+    compact_masks(work)
     signed_index(work)
     automatic_conditions(work)
     module_checks(work)

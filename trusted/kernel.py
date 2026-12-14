@@ -132,7 +132,7 @@ def capture_term(source, limit):
     Reads only the grammar produced by the independent IR projection.
     Calls can reference a captured body, never arbitrary Bend definitions.
     """
-    stream = re.finditer(r"\s+|[0-9]+n|body[1-9][0-9]*\(\)|(?:[GS]\.[A-Z][A-Za-z0-9]*|True|False)\{|.", source)
+    stream = re.finditer(r"\s+|[0-9]+n|body[1-9][0-9]*\(\)|(?:[GS]\.[A-Z][A-Za-z0-9]*|True|False|Con|Nil)\{|.", source)
     tokens = (m[0] for m in stream if not m[0].isspace())
 
     def value(token):

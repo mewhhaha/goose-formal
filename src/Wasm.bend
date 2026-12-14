@@ -70,6 +70,7 @@ type Instr is Data:
   Count64{}
   Const64{value: Nat}
   Extended64{value: Immediate}
+  Magnitude64{groups: List<&2,Nat>}
   Boundary64{negative: Bool, bits: Nat}
   Power64{bits: Nat}
   Wrap64{}
@@ -153,6 +154,7 @@ type Slot is Data:
   Long{word: Nat}
   Limit{negative: Bool, bits: Nat}
   Power{bits: Nat}
+  Pattern{bits: List<&2,Bool>}
   Length{word: Nat}
   Index{word: Nat, limit: Nat}
   Packed{address: Nat, length: Nat, data: List<&2, Nat>}
@@ -1087,6 +1089,12 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{v, s}, state}
     case And64{} Push{Limit{False{},32n}, Push{Wide{x}, s}}:
       Run{ls, Push{Wide{B.low(32n,x)}, s}, state}
+    case And64{} Push{Pattern{xs}, Push{Long{v}, s}}:
+      Run{ls, Push{Long{B.value(B.intersect(B.digits(64n,v),xs))}, s}, state}
+    case Eq64{} Push{Pattern{xs}, Push{Long{v}, s}}:
+      Run{ls, Push{Flag{B.matches(xs,v)}, s}, state}
+    case Ne64{} Push{Pattern{xs}, Push{Long{v}, s}}:
+      Run{ls, Push{Flag{Bool.not(B.matches(xs,v))}, s}, state}
     case And64{} Push{Power{bits}, Push{Long{v}, s}}:
       Run{ls, Push{Long{B.single(bits,v)}, s}, state}
     case And32{} Push{Small{mask}, Push{Full32{x}, s}}:
@@ -1239,6 +1247,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Flag{Bool.not(Z.fits(bits, v))}, s}, state}
     case Power64{bits} s:
       Run{ls, Push{Power{bits}, s}, state}
+    case Magnitude64{groups} s:
+      Run{ls, Push{Pattern{B.expand(groups,64n)}, s}, state}
     case Extended64{value} s:
       Run{ls, Push{Long{number(value)}, s}, state}
     case Boundary64{sign, bits} s:
@@ -1637,6 +1647,8 @@ def result(stack: Stack) -> S.Value:
       product(view, Long{i})
     case Push{Limit{negative, bits}, EmptyStack{}}:
       S.boundary(negative, bits)
+    case Push{Pattern{xs}, EmptyStack{}}:
+      S.Good{S.Flags{xs}}
     case Push{Power{bits}, EmptyStack{}}:
       S.power(bits)
     case Push{Long{x}, EmptyStack{}}:
