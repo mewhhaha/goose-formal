@@ -493,13 +493,13 @@ encoding and the loop invariant.
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [172 functions](examples/compiler.json)
-in that build. They include 165 compiler routines and seven
+as one optimized Wasm library and proves [173 functions](examples/compiler.json)
+in that build. They include 166 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,631 implemented top-level functions in the checked selfhost sources
+2,630 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
 - `opt_add_safe` and `opt_sub_safe` return true exactly when the signed
@@ -649,6 +649,8 @@ as unproved. This count depends on the checkout.
   steps](examples/buckets/mix). Its [summary key](examples/buckets/summary)
   mixes a scaled frame ID with an existing hash. Both results
   fit in the nonnegative signed range.
+- [Type hashing](examples/buckets/type) folds over five fields, using
+  the all-ones word in place of the declaration ID for array types.
 - [Lifetime flags](examples/lifetimes/flags) pack the exact, slot-read
   and byte-view fields of a borrowed record into bits zero through two.
 - [The lexer](examples/lexer) recognizes exactly the decimal digits.

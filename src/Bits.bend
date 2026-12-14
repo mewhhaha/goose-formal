@@ -462,6 +462,24 @@ def exclusive(n: Nat, x: Nat, y: Nat) -> Nat:
     case 1n+t:
       exclusive_bits(n,x,1n+t)
 
+# In a branch such as (hash ^ -1), reduce the negative literal only
+# when its left operand is known. While checking open machine code the
+# exponent is small, but expanding the all-ones value in unary is not.
+def xor_negative(x: Nat, k: Nat) -> Nat:
+  match x:
+    case 0n:
+      exclusive(64n,0n,boundary(True{},k))
+    case 1n+y:
+      exclusive(64n,1n+y,boundary(True{},k))
+
+def xor_boundary(x: Nat, k: Nat) ->
+  {xor_negative(x,k) == exclusive(64n,x,boundary(True{},k)) : Nat}:
+  match x:
+    case 0n:
+      {==}
+    case 1n+y:
+      {==}
+
 # Bitwise AND stops when the mask is exhausted. This keeps small flags
 # cheap even on a large word. The second definition is its specification
 # on lists of bits, without the early return.

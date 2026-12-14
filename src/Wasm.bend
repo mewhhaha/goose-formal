@@ -1011,7 +1011,7 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     case Xor64{} Push{Long{b}, Push{Pattern{xs}, s}}:
       Run{ls, Push{Long{S.seeded(64n,xs,b)}, s}, state}
     case Xor64{} Push{Limit{True{},k}, Push{Long{a}, s}}:
-      Run{ls, Push{Long{B.exclusive(64n,a,B.boundary(True{},k))}, s}, state}
+      Run{ls, Push{Long{B.xor_negative(a,k)}, s}, state}
     case Xor64{} Push{Long{b}, Push{Long{a}, s}}:
       Run{ls, Push{Long{B.exclusive(64n,a,b)}, s}, state}
     case Shr64{} Push{Long{+n}, Push{Long{x}, s}}:

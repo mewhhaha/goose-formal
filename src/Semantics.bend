@@ -785,7 +785,7 @@ def negative_equal(k: Nat, +x: Nat) -> Bool:
 def negative(op: Op, bits: Nat, x: Nat) -> Value:
   match op:
     case BitXor{64n}:
-      word(B.exclusive(64n,x,B.boundary(True{},bits)))
+      word(B.xor_negative(x,bits))
     case Eq{}:
       bit(negative_equal(bits,x))
     case Ne{}:

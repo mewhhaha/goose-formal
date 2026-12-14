@@ -129,6 +129,13 @@ list length. Further components use the ordinary word operation.
 The checker sees the two calls in the unoptimized body and their
 inlined arithmetic in the optimized body.
 
+[TypeHash.sound](../src/TypeHash.bend) applies that same fold to the
+kind, element, count, flags and declaration in [`type_hash`](../examples/buckets/type).
+For arrays (kind 5) the last component is always the 64-bit pattern of
+`-1`. The Wasm branch skips this substitution when the kind differs
+from 5. [Bits.xor_boundary](../src/Bits.bend) justifies delaying expansion
+of the negative constant until the left operand is available.
+
 ## Hash buckets
 
 [`node_extra_bucket`](../examples/buckets/extra) multiplies the id by

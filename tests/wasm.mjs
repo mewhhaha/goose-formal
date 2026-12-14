@@ -1792,6 +1792,16 @@ if (name === "at" && signature.projected) {
       }
     }
   }
+} else if (name === "type_hash") {
+  for (const [i, x] of ids.entries()) {
+    const element = ids[(i * 13 + 19) % ids.length];
+    const count = ids[(i * 17 + 7) % ids.length];
+    const flags = ids[(i * 31 + 1) % ids.length];
+    for (const kind of [x, 5n, 6n]) {
+      const expected = hashFields([kind, element, count, flags, kind === 5n ? -1n : x]);
+      assert.equal(call(kind, element, count, flags, x), expected);
+    }
+  }
 } else if (name === "validation_c_identifier") {
   const {memory, a} = instance.exports;
   const bytes = Buffer.from(memory.buffer);
