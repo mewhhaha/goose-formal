@@ -109,6 +109,14 @@ ten signed LEB bytes.
 ./gooxedo batch examples/masks/masks.goose examples/masks/plan.json --complete --wasm -O2
 ```
 
+For [`cg_zero_default_scalar`](../examples/tables/links/cg_zero_default_scalar.json),
+the compiler checks whether clearing the sign bit of a floating-point
+literal leaves zero. [`low_mask` and `signed_zero`](../src/Mask.bend)
+prove that a mask of the low `n` bits is truncation and the result
+is zero exactly when the low `n+1` bits are zero or `2^n`. The proof
+uses the stored bit pattern, so it covers both signs of zero without
+a floating-point conversion. The receipt includes both statements.
+
 ## Module flags
 
 A proof can depend on the current value of a module-level Boolean

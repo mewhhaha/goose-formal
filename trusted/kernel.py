@@ -685,6 +685,19 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False):
     checks = exact_checks(kernel, signature, target, contracts, post) if signature else {}
     if pin:
         checks["interpreters"] = reference.audit(folder, kernel, target is not None, scope is not None)
+    if "\nMask_3a_signed__zero :" in kernel:
+        whole = f"(Bits_3a_low {constructor('Succ', 'x0')} x1)"
+        zero = ("∀+x0 : Nat -> ∀+x1 : Nat -> "
+                "{(Nat.is__eq (Bits_3a_low x0 x1) (.Zero, ())) == "
+                f"(Bool.or (Nat.is__eq {whole} (.Zero, ())) "
+                f"(Nat.is__eq {whole} (Signed_3a_weight x0))) : Bool}}")
+        mask = ("∀+x0 : Nat -> ∀+x1 : Nat -> ∀+x2 : Nat -> "
+                "{(Bits_3a_masked (Nat.add x0 x1) +x2 (Signed_3a_mask x0)) == (Bits_3a_low x0 x2) : Nat}")
+        for name, expected in (("low_mask", mask), ("signed_zero", zero)):
+            label = "Mask_3a_" + name.replace("_", "__")
+            if f"{label} : {expected} =" not in kernel.splitlines():
+                raise ValueError(f"missing exact {name} statement in BendTT")
+            checks[name] = expected
     if target and signature and signature.get("projected"):
         statement = re.search(r"^Records_3a_linear__load : (.+) =$", kernel, re.M)
         if not statement:

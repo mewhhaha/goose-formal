@@ -142,3 +142,68 @@ def lower(n,k,x):
       %lower(w,k,B.half(x)) :
         {B.low(1n+w,B.push(B.odd(x),a)) == B.push(B.odd(x),_) : Nat}
       kept_bit(w,B.odd(x),a)
+
+# Equality with an even number. Bit zero must be clear and the
+# remaining digits must match exactly.
+def even_equal(+b: Bool,+x: Nat,+y: Nat) ->
+  {Bool.and(Bool.not(b),Nat.is_eq(x,y)) == Nat.is_eq(B.push(b,x),Z.twice(y)) : Bool}:
+  %low_bit(b,x) :
+    {Bool.and(Bool.not(_),Nat.is_eq(x,y)) == Nat.is_eq(B.push(b,x),Z.twice(y)) : Bool}
+  %rest(b,x) :
+    {Bool.and(Bool.not(B.odd(B.push(b,x))),Nat.is_eq(_,y)) == Nat.is_eq(B.push(b,x),Z.twice(y)) : Bool}
+  B.check_bit(False{},B.push(b,x),y)
+
+def either_zero(+x: Nat,+sign: Nat) -> Bool:
+  Bool.or(Nat.is_eq(x,0n),Nat.is_eq(x,sign))
+
+def sign_only(b: Bool) -> {True{} == either_zero(B.push(b,0n),1n) : Bool}:
+  match b:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def distribute(+b: Bool,+x: Bool,+y: Bool) ->
+  {Bool.and(Bool.not(b),Bool.or(x,y)) ==
+   Bool.or(Bool.and(Bool.not(b),x),Bool.and(Bool.not(b),y)) : Bool}:
+  match b:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def sign_step(+b: Bool,+lo: Nat,+whole: Nat,+sign: Nat,
+    ih: {Nat.is_eq(lo,0n) == either_zero(whole,sign) : Bool}) ->
+  {Nat.is_eq(B.push(b,lo),0n) == either_zero(B.push(b,whole),Z.twice(sign)) : Bool}:
+  +x = B.push(b,whole)
+  +a = Bool.and(Bool.not(b),Nat.is_eq(whole,0n))
+  %even_equal(b,lo,0n) : {_ == either_zero(x,Z.twice(sign)) : Bool}
+  %even_equal(b,whole,0n) :
+    {Bool.and(Bool.not(b),Nat.is_eq(lo,0n)) == Bool.or(_,Nat.is_eq(x,Z.twice(sign))) : Bool}
+  %even_equal(b,whole,sign) :
+    {Bool.and(Bool.not(b),Nat.is_eq(lo,0n)) == Bool.or(a,_) : Bool}
+  %Equal.sym(Bool,Nat.is_eq(lo,0n),either_zero(whole,sign),ih) :
+    {Bool.and(Bool.not(b),_) == Bool.or(a,Bool.and(Bool.not(b),Nat.is_eq(whole,sign))) : Bool}
+  distribute(b,Nat.is_eq(whole,0n),Nat.is_eq(whole,sign))
+
+# Ignoring the high sign bit accepts exactly the two zero encodings,
+# including the sign-only pattern for negative zero.
+law signed_zero:
+  for +n: Nat
+  for +x: Nat
+  {Nat.is_eq(B.low(n,x),0n) ==
+   Bool.or(Nat.is_eq(B.low(1n+n,x),0n),Nat.is_eq(B.low(1n+n,x),Z.weight(n))) : Bool}
+
+def signed_zero(n,x):
+  match n:
+    case 0n:
+      %B.low_step(0n,x) : {True{} == either_zero(_,1n) : Bool}
+      sign_only(B.odd(x))
+    case 1n+k:
+      +k = k
+      +x = x
+      +lo = B.low(k,B.half(x))
+      +all = B.low(1n+k,B.half(x))
+      %B.low_step(k,x) : {Nat.is_eq(_,0n) == either_zero(B.low(2n+k,x),Z.weight(1n+k)) : Bool}
+      %B.low_step(1n+k,x) : {Nat.is_eq(B.push(B.odd(x),lo),0n) == either_zero(_,Z.weight(1n+k)) : Bool}
+      sign_step(B.odd(x),lo,all,Z.weight(k),signed_zero(k,B.half(x)))

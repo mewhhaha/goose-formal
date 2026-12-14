@@ -246,6 +246,9 @@ import ./LAWS.bend as L
 import ./Assume.bend as U
 """
     )
+    if any("G.Boundary{False{}, 63n}" in body and "S.BitAnd{64n}" in body
+           for body in capture.definitions):
+        imports += "import ./Mask.bend as Mask\n"
     if entry:
         imports += "import ./Requires.bend as Requires\nimport ./Query.bend as Q\n"
     binders = ", ".join(names + (["allowed"] if entry else []))

@@ -167,7 +167,7 @@ function programTables(nodes, types, symbols) {
       }
     });
   }
-  rows(16, 1053, 64, nodes, [["flags", 8], ["kind", 16, 32], ["first", 24, 32], ["right", 40, 32],
+  rows(16, 1053, 64, nodes, [["integer", 0], ["flags", 8], ["kind", 16, 32], ["first", 24, 32], ["right", 40, 32],
                             ["third", 44, 32], ["type", 48, 32], ["symbol", 52, 32]]);
   rows(20, 1093, 180, types, [["kind", 0], ["element", 8], ["count", 16], ["declaration", 24],
                                ["flags", 40], ["size", 56], ["array", 72], ["storage", 80],
@@ -532,6 +532,37 @@ if (name === "at" && signature.projected) {
       assert.equal(call(x), Number(expected));
     }
   }
+} else if (name === "cg_zero_default_scalar") {
+  const types = [{kind: 3, storage: 0}, {kind: 3, storage: 32}, {kind: 2}, {kind: 4},
+                 {kind: 6}, {kind: 1}, {kind: 7}];
+  const nodes = [];
+  for (const kind of [12, 13, 15, 24, 25]) for (const first of [-1, 0, 1]) {
+    for (const integer of [0n, -(1n << 63n), 1n, -(1n << 63n) + 1n, -1n, 0x7ff0000000000000n]) {
+      nodes.push({kind, integer, first});
+    }
+  }
+  const {p, readOnly} = programTables(nodes, types, []);
+  const word = Buffer.alloc(8);
+  readOnly(() => {
+    for (const id of [-1, ...types.keys(), types.length, 1n << 32n]) {
+      const t = types[id];
+      const tag = t?.storage ? undefined : ({2: 15, 3: 12, 4: 13, 6: 24})[t?.kind];
+      for (const i of [-1, ...nodes.keys(), nodes.length]) {
+        const node = nodes[i];
+        if (tag && i === nodes.length) {
+          assert.throws(() => call(p, BigInt(id), BigInt(i)), /unreachable|unexpected import call/);
+          continue;
+        }
+        let expected = !!tag && i < 0;
+        if (node && node.kind === tag) {
+          word.writeBigInt64LE(node.integer);
+          expected = tag === 13 ? word.readDoubleLE() === 0
+            : tag === 24 ? node.first < 0 : node.integer === 0n;
+        }
+        assert.equal(call(p, BigInt(id), BigInt(i)), Number(expected));
+      }
+    }
+  });
 } else if (name === "cc_thread_function") {
   const types = [{kind: 10}, {kind: 1}, {kind: 10}];
   const nodes = [];

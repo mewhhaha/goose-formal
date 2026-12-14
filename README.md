@@ -444,15 +444,20 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [149 functions](examples/compiler.json)
-in that build. They include 142 compiler routines and seven
+as one optimized Wasm library and proves [150 functions](examples/compiler.json)
+in that build. They include 143 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,654 implemented top-level functions in the checked selfhost sources
+2,653 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
+- `cg_zero_default_scalar` recognizes zero initializers for integers,
+  booleans, floating-point values and empty slices. The
+  [signed-zero proof](src/Mask.bend) shows why the compiler accepts
+  both floating-point zeros. The default node needs to be in bounds
+  only when its ID is nonnegative and the type can use that default.
 - `cc_thread_function` checks the node kind, all three required flags,
   the absence of the generic flag and the function type. It only
   requires a valid type index when the preceding tests pass and
