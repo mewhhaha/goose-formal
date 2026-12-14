@@ -578,6 +578,26 @@ def oversized_decimal(work, folder):
     print("A decimal multiplier enlarged by 2^64 with matching tokens and hashes was rejected")
 
 
+def changed_token_start(work, folder):
+    # Read end twice and adjust the encoded bytes to match. The returned
+    # view is always empty on a successful lookup, even for nonempty spans.
+    case = work / "wrong_token_start"
+    shutil.copytree(folder, case)
+    path = case / "Target.bend"
+    original = path.read_text()
+    operand = "W.Small32{8n}"
+    encoded = "65n, 8n, 106n, 65n, 4n"
+    if original.count(operand) != 1 or original.count(encoded) != 1:
+        raise AssertionError("unexpected token start address")
+    changed = original.replace(operand, "W.Small32{12n}")
+    path.write_text(changed.replace(encoded, encoded.replace("8n", "12n")))
+    result = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case,
+                            capture_output=True, text=True)
+    if not result.returncode or "Location: Target.execution" not in result.stdout + result.stderr:
+        raise AssertionError(f"unexpected token slice proof result: {result}")
+    print("A re-encoded load of the token end in place of its start was rejected")
+
+
 def changed_compiler_loop(work, folder, name):
     # Also re-encode the change so encoding and linkage still hold.
     case = work / f"wrong_{name}_loop"
@@ -731,6 +751,7 @@ def compiler_examples(work):
     for name in ("wb_u", "wb_s", "wb_s_width", "same_bytes", "bytes_hash", "lin_scope_is_inside",
                  "operation_value_type"):
         changed_compiler_loop(work, folders[name], name)
+    changed_token_start(work, folders["token_text"])
     unchecked_links(work, folders["lin_scope_is_inside"])
     changed_accumulator_type(work, folders["bytes_hash"])
     oversized_decimal(work, folders["node_extra_bucket"])

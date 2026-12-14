@@ -85,6 +85,7 @@ def groups(index):
 class Static:
     flags: set
     ranges: set
+    empty_views: bool = False
 
 
 def instruction(r, op, images=None, byte_result=False):
@@ -185,6 +186,8 @@ def instruction(r, op, images=None, byte_result=False):
             return "Count64{}" if n == 32 else f"Const64{{{n}n}}"
         if 128 <= n < 8192:
             return f"Extended64{{{groups(n)}}}"
+        if images and images.empty_views and 8192 <= n < 1 << 20:
+            return f"EmptyView{{{n & 127}n, {n >> 7 & 127}n, {n >> 14}n}}"
         if n > 0 and n & (n - 1) == 0:
             return f"Power64{{{n.bit_length() - 1}n}}"
         power = -n if n < 0 else n + 1
@@ -311,7 +314,11 @@ class Target:
                                  6: "Byte", 8: "Dword", 9: "Word"}[col["type"]]
                         columns = (f"W.Column{{{col['offset']}n, {col['ordinal']}n, "
                                    f"W.{width}{{}}, {columns}}}")
-                    slot = f"W.Rows{{data{i}, {table['stride']}n, {columns}, p{i}}}"
+                    if table["row"] == 6:
+                        params[i] = "+" + params[i]
+                        slot = f"W.Packed{{data{i}, S.count(p{i}), p{i}}}"
+                    else:
+                        slot = f"W.Rows{{data{i}, {table['stride']}n, {columns}, p{i}}}"
                     if table["mode"] == "dynamic":
                         slot = f"W.Header{{header{i}, {slot}}}"
                     elif table["mode"] == "inline":
@@ -541,10 +548,12 @@ def writer_space(ir, functions):
 
 def decode(ir, captured, source, stats, module):
     expect(captured.writer or captured.product or (captured.projected and not captured.results)
+           or (len(captured.results) == 1 and captured.returns_view)
            or captured.results in ([1], [5], [6], [7], [8], [9], [12, 1])
            or captured.results in ([i, 1] for i in range(2, 12)), "unsupported result signature")
-    if 12 in captured.results or captured.product:
-        expect(captured.parameters.count(12) == 1, "returned view needs exactly one input buffer")
+    if captured.returns_view:
+        buffers = captured.parameters.count(12) + sum(t["row"] == 6 for t in captured.tables.values())
+        expect(buffers == 1, "returned view needs exactly one input buffer")
     functions = captured.evidence["functions"]
     reached = {e["id"] for e in stats["function_names"]}
     located = {}
@@ -559,8 +568,9 @@ def decode(ir, captured, source, stats, module):
     main = next(iter(located))
     bodies = {}
     active = set()
-    images = (Static({g["address"] for g in captured.globals}, set())
-              if captured.writer or captured.globals else None)
+    empty_views = any(n["kind"] == 14 for n in captured.evidence["nodes"])
+    images = (Static({g["address"] for g in captured.globals}, set(), empty_views)
+              if captured.writer or captured.globals or empty_views else None)
 
     def visit(i):
         expect(i in located and i not in active, f"unresolved or recursive call to function {i}")

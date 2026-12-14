@@ -1,0 +1,8 @@
+[
+  {"function": "token_text_ro", "requires":
+    ["||", ["||", ["negative", "token"], ["signed>=", "token", ["len", ["field", "p", "tokens"]]]],
+      ["&&", ["<=", ["widen", ["cell", ["field", "p", "tokens"], "token", "start"]],
+                    ["widen", ["cell", ["field", "p", "tokens"], "token", "end"]]],
+             ["<=", ["widen", ["cell", ["field", "p", "tokens"], "token", "end"]],
+                    ["len", ["field", "p", "text"]]]]]}
+]

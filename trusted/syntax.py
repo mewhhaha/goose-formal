@@ -246,6 +246,8 @@ class Parser:
         elif self.text == "[":
             value = ("array", self.take(), self.series(self.expression, "]"))
             self.take("]")
+        elif self.text == '""':
+            value = ("string", self.take())
         elif self.text in ("true", "false"):
             value = ("bool", self.take())
         elif self.text and (self.text[0].isdigit() or self.text[0] == "'"):
@@ -353,6 +355,8 @@ class Checked:
             body = tuple(self.shape(v["id"]) for v in items)
             self.bindings = outer
             return "block", token, body
+        if k == 14:
+            return "string", token
         if k == 12:
             # The IR transports the bits of a u64 in a signed field.
             # Compare the source spelling with the full unsigned integer.
@@ -436,7 +440,8 @@ class Checked:
         parsed = self.parser(decl).function()
         params = tuple((self.at(p), parameter_name(f, p["type_id"]))
                        for p in self.children(decl["first"]))
-        results = tuple(TYPES[k][0] if k in TYPES else f["product"]["name"] for k in f["results"])
+        results = tuple("u8[:]" if f.get("slice_result") == k else TYPES[k][0] if k in TYPES
+                        else f["product"]["name"] for k in f["results"])
         self.bindings = {self.at(v)[1]: v["symbol"] for v in self.children(decl["first"])}
         expected = self.at(decl), params, results, self.shape(decl["right"])
         require(parsed == expected, f"{f['function']} differs from checked syntax")

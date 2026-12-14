@@ -34,6 +34,7 @@ type Expr is Data:
   While{limit: Expr, data: Expr, op: S.Op, byte: Nat}
   Advance{record: Expr, amount: Expr}
   EmptyBytes{}
+  EmptyView{}
   Append{buffer: Expr, bytes: Expr}
   Push{buffer: Expr, byte: Expr}
   Unsigned{operand: Expr}
@@ -284,6 +285,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.apply(~S.subview, execute(x, env, policy), execute(y, env, policy))
     case While{bound, data, op, byte}:
       S.scan(op, byte, execute(bound, env, policy), execute(data, env, policy))
+    case EmptyView{}:
+      S.view(Nil{})
     case EmptyBytes{}:
       S.buffer(Nil{})
     case Append{x, y}:

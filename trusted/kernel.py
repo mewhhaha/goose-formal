@@ -250,6 +250,12 @@ def table_layout(field, nodes, tokens, types):
     else:
         raise ValueError("invalid table reference")
     record = types[array["element"]]
+    if record["id"] == 6:
+        if (mode == "slice" or tuple(record[k] for k in ("kind", "count", "flags", "size")) != (3, 8, 1, 1)
+                or any(t["storage"] or t["tail"] != -1 or t["length_storage"] != -1
+                       for t in (outer, array, record))):
+            raise ValueError("invalid byte storage")
+        return {"mode": mode, "row": 6, "stride": 1, "fields": [], "columns": []}
     decl = nodes[record["declaration"]]
     if (record["kind"] != 8 or record["flags"] or decl["kind"] != 5
             or decl["flags"] & (1 << 43) or decl["type_id"] != record["id"]
@@ -428,10 +434,12 @@ def audit_inputs(kernel, signature, capture, function, target):
         cells = constructor("Wasm_3a_Unknown")
         for i, field in reversed(list(enumerate(observed, first))):
             table = field.get("table")
-            tag = "table" if table else "bit" if field["type"] == 1 else "word"
+            tag = ("view" if table and table["row"] == 6 else
+                   "table" if table else "bit" if field["type"] == 1 else "word")
             ordinal = nat(field["ordinal"], 8191)
             offset = nat(field["offset"], 8191)
-            value = f"(Semantics_3a_put {ordinal} (Semantics_3a_{tag} x{i}) {value})"
+            arg = f"+x{i}" if tag == "view" else f"x{i}"
+            value = f"(Semantics_3a_put {ordinal} (Semantics_3a_{tag} {arg}) {value})"
             # Source proofs have no target module. Their absence of a Wasm
             # width type says nothing about the format of a table column.
             if target is None:
@@ -451,7 +459,10 @@ def audit_inputs(kernel, signature, capture, function, target):
                     columns = constructor("Wasm_3a_Column", nat(col["offset"], 8191),
                                           nat(col["ordinal"], 8191), width, columns)
                 ptr = addresses[i]
-                slot = constructor("Wasm_3a_Rows", f"x{ptr}", nat(table["stride"], 8191), columns, f"x{i}")
+                if table["row"] == 6:
+                    slot = constructor("Wasm_3a_Packed", f"x{ptr}", f"(Semantics_3a_count x{i})", f"x{i}")
+                else:
+                    slot = constructor("Wasm_3a_Rows", f"x{ptr}", nat(table["stride"], 8191), columns, f"x{i}")
                 if table["mode"] == "dynamic":
                     slot = constructor("Wasm_3a_Header", f"x{ptr + 1}", slot)
                 elif table["mode"] == "inline":
@@ -469,14 +480,15 @@ def audit_inputs(kernel, signature, capture, function, target):
         frame = constructor("Wasm_3a_SetAt", nat(position), address, frame)
     for i, t in enumerate(params):
         if i in addresses:
-            ty = ROWS
+            ty = "(List -.Q2 -Nat)" if fields[i]["table"]["row"] == 6 else ROWS
         elif t in TYPES:
             ty = "(List -.Q2 -Nat)" if memory and t == 12 else TYPES[t][1]
         else:
             raise ValueError("unknown input type")
         name = f"x{i}"
         formals.append((name, ty))
-        machine.append(("+" + name if memory and t == 12 else name, ty))
+        reused = (memory and t == 12) or (i in addresses and fields[i]["table"]["row"] == 6)
+        machine.append(("+" + name if reused else name, ty))
         if i >= ordinary:
             index = nat(flags[i - ordinary]["slot"])
             env = constructor("Goose_3a_Bind", index, f"(Semantics_3a_bit {name})", env)
@@ -574,7 +586,8 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None):
     records = [first, *first.get("others", [])] if first else []
     fields = [f for r in records for f in r["observed"]]
     tables = {i: f["table"] for i, f in enumerate(fields) if "table" in f}
-    formals = [ROWS if i in tables else "Bool" if t == 1
+    formals = ["(List -.Q2 -Nat)" if i in tables and tables[i]["row"] == 6 else
+               ROWS if i in tables else "Bool" if t == 1
                else "(List -.Q2 -Nat)" if memory and t == 12 else "Nat"
                for i, t in enumerate(params)]
     count = len(params)
@@ -636,7 +649,8 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None):
     inputs = formals + ["Nat"]
     runner = evaluate(count)
     if wasm is not None:
-        actuals = [f"+x{i}" if memory and t == 12 else f"x{i}" for i, t in enumerate(params)]
+        actuals = [f"+x{i}" if (memory and t == 12) or (i in tables and tables[i]["row"] == 6)
+                   else f"x{i}" for i, t in enumerate(params)]
         pointers = (params.count(12) + sum(1 + int(t["mode"] == "dynamic") for t in tables.values())
                     + int(bool(signature.get("reference"))) + len(records)
                     + int(wasm.get("result_abi") == "indirect"))

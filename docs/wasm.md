@@ -898,6 +898,29 @@ The runtime test invokes each compiled overload with empty, exact-fit,
 negative and oversized requests, including both i64 extremes. It compares
 the whole packed word, flag and linear memory on every call.
 
+### Token text
+
+The [token accessors](../examples/tokens/text) return a single packed
+i64. The input record contains two dynamic arrays. The text header
+supplies a byte list and the token header supplies 32-byte rows.
+The quoted loads at offsets 8 and 12 read the two signed i32 indices.
+[TokenMachine.bend](../src/TokenMachine.bend) proves that the unsigned
+bounds checks after sign extension admit exactly an ordered interval
+within the text. On this path the i64 subtraction gives its mathematical
+length and adding the length to the offset recovers the upper endpoint.
+[Token.bend](../src/Token.bend) relates the result to the complete backing
+list, the exact offset and the length. It also covers rejected intervals.
+
+An out-of-range token ID takes a different path. The quoted three-group
+i64 literal has both continuation payloads below 128 and its last payload
+below 64. Its length half is zero. No byte at that literal's address is
+read. The empty literal's address is unobservable in the result theorem.
+A valid empty interval still retains its offset in the program text,
+including at the one-past address. The source declaration of `token_text`
+says `u8[:]` and its checked function type marks the result read-only.
+Both projections preserve the value of the slice for reads. The proof
+does not transfer write permission.
+
 ## Slice iteration
 
 [`same_bytes`](../examples/iterate/same) operates on two packed

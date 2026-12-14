@@ -56,6 +56,11 @@ def mutable_bytes(t):
             and t["storage"] == t["flags"] == 0 and t["count"] == -1)
 
 
+def byte_view(t):
+    return (t["kind"] == 6 and t["element"] == 6 and t["count"] == -1 and t["storage"] == 0
+            and t["size"] == 8 and (t["array_kind"], t["flags"]) in ((0, 4), (5, 0), (5, 4)))
+
+
 def parameter_name(fn, ty):
     for ref in borrows(fn):
         if ref["id"] == ty:
@@ -175,6 +180,10 @@ class Capture:
         return self.evidence["functions"][0].get("product")
 
     @property
+    def returns_view(self):
+        return 12 in self.results or "slice_result" in self.evidence["functions"][0] or bool(self.product)
+
+    @property
     def predicate(self):
         return not self.reference and self.results == [1]
 
@@ -207,8 +216,10 @@ class Capture:
         return names
 
     def param_type(self, ty):
-        if ty not in TYPES and any(f["type"] == ty and "table" in f for f in self.fields):
-            return "List<&2, List<&2, Nat>>"
+        if ty not in TYPES:
+            for field in self.fields:
+                if field["type"] == ty and "table" in field:
+                    return "List<&2, Nat>" if field["table"]["row"] == 6 else "List<&2, List<&2, Nat>>"
         return "List<&2, Nat>" if ty == 12 and self.memory else TYPES[ty][1]
 
     def modules(self):
@@ -222,7 +233,8 @@ class Capture:
         for index, layout in enumerate(self.records):
             record = "S.blank()"
             for i, field in reversed(list(enumerate(layout["observed"], first))):
-                tag = "table" if "table" in field else "bit" if field["type"] == 1 else "word"
+                tag = ("view" if field.get("table", {}).get("row") == 6 else
+                       "table" if "table" in field else "bit" if field["type"] == 1 else "word")
                 record = f"S.put({field['ordinal']}n, S.{tag}(p{i}), {record})"
             env = f"G.Bind{{{index}n, {record}, {env}}}"
             first += len(layout["observed"])
@@ -579,9 +591,14 @@ class Projection:
             array = outer
         item = row(self.types, array["element"])
         self.components[item["id"]] = item
-        require(item["kind"] == 8 and not item["flags"] and
-                all(t["storage"] == 0 and t["tail"] == -1 and t["length_storage"] == -1
-                    for t in (outer, array, item)), "expected ordinary record elements")
+        require(all(t["storage"] == 0 and t["tail"] == -1 and t["length_storage"] == -1
+                    for t in (outer, array, item)), "expected ordinary table storage")
+        if item["id"] == 6:
+            self.check_type(6)
+            require(item["size"] == 1 and mode in ("inline", "dynamic"), "invalid byte buffer")
+            self.memory = True
+            return {"mode": mode, "row": 6, "stride": 1, "fields": [], "columns": []}
+        require(item["kind"] == 8 and not item["flags"], "expected ordinary record elements")
         decl = row(self.nodes, item["declaration"])
         self.record(decl)
         require(decl["kind"] == 5 and not decl["flags"] & (1 << 43)
@@ -616,7 +633,8 @@ class Projection:
     def row_index(self, index, scope):
         op = self.record(index)
         tab, table = self.table(row(self.nodes, index["left"]), scope)
-        require(index["kind"] == 22 and op["text"] == "[" and index["type_id"] == table["row"]
+        require(table["row"] != 6 and index["kind"] == 22 and op["text"] == "["
+                and index["type_id"] == table["row"]
                 and index["coerced_type"] == index["captures"] == index["symbol"] == -1
                 and row(self.nodes, index["right"])["type_id"] in (4, 5), "invalid table index")
         return tab, table
@@ -735,12 +753,16 @@ class Projection:
                 and sym["node"] == key and sig["kind"] == 10 and sig["declaration"] == key
                 and sig["first"] == fn["first"], "unsupported function signature")
         results = []
-        product = None
+        product = slice_result = None
         for n in chain(self.nodes, fn["left"]):
             self.record(n)
             ty = n["type_id"]
             if not results and row(self.types, ty)["kind"] == 8:
                 product = self.products[ty] = self.cursor_value(ty)
+            elif not results and mutable_bytes(row(self.types, ty)):
+                require(byte_view(row(self.types, ty)) and n["next"] == -1, "expected one mutable slice")
+                slice_result = ty
+                self.memory = True
             else:
                 self.check_type(ty)
             results.append(ty)
@@ -748,7 +770,14 @@ class Projection:
         if not results:
             require(sig["element"] == 0, "expected void signature")
         elif len(results) == 1:
-            require(sig["element"] == results[0], "result type mismatch")
+            if slice_result and sig["element"] != slice_result:
+                # The resolved function can freeze a declared u8[:] result
+                # (e.g. a branch returns ""). We only observe the bytes.
+                resolved = row(self.types, sig["element"])
+                require(byte_view(resolved) and resolved["array_kind"] == 5 and resolved["flags"] == 4,
+                        "invalid read-only slice result")
+            else:
+                require(sig["element"] == results[0], "result type mismatch")
         else:
             pair = row(self.types, sig["element"])
             require(pair["kind"] == 13 and pair["first"] == fn["left"]
@@ -816,6 +845,8 @@ class Projection:
             entry["writer"] = writer
         if product:
             entry["product"] = product
+        if slice_result is not None:
+            entry["slice_result"] = slice_result
         if projected:
             entry["projected"] = projected
         self.functions[key] = entry
@@ -1375,7 +1406,10 @@ class Projection:
         # A u8 magnitude is unchanged when widened to i64.
         entry = self.functions[fn["id"]]
         widen = actual in ([3], [4]) and results == [5] and not entry["reference"]
-        require(actual == results or widen or (actual == [6] and results == [5]), "wrong return types")
+        view = (len(values) == 1 and (results == [12] or "slice_result" in entry)
+                and (values[0]["kind"] == 14 or
+                     (results == [12] and mutable_bytes(row(self.types, actual[0])))))
+        require(actual == results or widen or view or (actual == [6] and results == [5]), "wrong return types")
         last = values[-1]
         if (entry["reference"] and last["kind"] == 20 and last["first"] >= 0
                 and row(self.nodes, last["first"])["type_id"] == entry["reference"]["id"]):
@@ -1526,8 +1560,15 @@ class Projection:
             require(n["coerced_type"] == n["captures"] == -1
                     and row(nodes, bindings[sym]["node"])["type_id"] == ty, "slice name type changed")
             return f"G.Name{{{bindings[sym]['slot']}n}}"
+        if k == 14:
+            require(t["text"] == '""' and byte_view(row(self.types, ty)) and n["integer"] == 0
+                    and all(n[key] == -1 for key in ("first", "left", "right", "third", "symbol",
+                                                    "coerced_type", "captures")), "invalid empty byte literal")
+            self.memory = True
+            return "G.EmptyView{}"
         require(n["coerced_type"] == -1 and n["captures"] == -1
-                and (ty in TYPES or (k in (20, 26) and ty in self.products)),
+                and (ty in TYPES or (k in (20, 26) and ty in self.products)
+                     or (k == 23 and mutable_bytes(row(self.types, ty)) and byte_view(row(self.types, ty)))),
                 f"unsupported type or coercion at node {i}")
         if k == 26 and ty in self.products:
             label = row(nodes, n["left"])
@@ -1740,26 +1781,33 @@ class Projection:
             else:
                 index = term(at["id"])
             return f"G.Index{{{data}, {index}}}"
-        if k == 23 and ty == 12 and t["text"] == "[":
-            require(row(nodes, n["left"])["type_id"] == 12 and sym == -1
-                    and n["third"] != -1, "expected a byte slice with an upper bound")
+        if k == 23 and byte_view(row(self.types, ty)) and t["text"] == "[":
+            require(sym == -1 and n["third"] != -1, "expected a byte slice with an upper bound")
             self.memory = True
-            data = term(n["left"])
-            low = "G.Integer{0n}"
-            if n["right"] != -1:
-                require(row(nodes, n["right"])["type_id"] == 5, "invalid lower bound")
-                low = term(n["right"])
+            base = row(nodes, n["left"])
+            if base["type_id"] == 12:
+                require(ty == 12, "cannot make a mutable slice from a const slice")
+                data = term(n["left"])
+            else:
+                data, table = self.table(base, scope)
+                require(table["row"] == 6, "expected a byte buffer")
+
+            def endpoint(bound):
+                require(bound["type_id"] in (4, 5), "invalid slice bound")
+                value = term(bound["id"])
+                return f"G.Widen32{{{value}}}" if bound["type_id"] == 4 else value
+
+            low = "G.Integer{0n}" if n["right"] == -1 else endpoint(row(nodes, n["right"]))
             hi = row(nodes, n["third"])
             token = self.record(hi)
-            require(hi["type_id"] == 5, "invalid upper bound")
-            if hi["kind"] == 19 and token["text"] == "+":
+            if hi["type_id"] == 5 and hi["kind"] == 19 and token["text"] == "+":
                 require(hi["integer"] == token["kind"] and hi["symbol"] == -1
                         and hi["coerced_type"] == hi["captures"] == -1
                         and all(row(nodes, hi[side])["type_id"] == 5 for side in ("left", "right")),
                         "expected a signed endpoint sum")
                 high = f"G.Endpoint{{{term(hi['left'])}, {term(hi['right'])}}}"
             else:
-                high = term(n["third"])
+                high = endpoint(hi)
             return f"G.Slice{{{data}, G.Pair{{{low}, {high}}}}}"
         raise ValueError(f"IR capture: unsupported node {i} on line {t['line']}")
 

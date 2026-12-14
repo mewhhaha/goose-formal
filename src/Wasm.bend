@@ -73,6 +73,7 @@ type Instr is Data:
   Const64{value: Nat}
   Extended64{value: Immediate}
   Magnitude64{groups: List<&2,Nat>}
+  EmptyView{low: Nat, mid: Nat, high: Nat}
   Boundary64{negative: Bool, bits: Nat}
   Power64{bits: Nat}
   Wrap64{}
@@ -1278,6 +1279,12 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Flag{Bool.not(Z.fits(bits, v))}, s}, state}
     case Power64{bits} s:
       Run{ls, Push{Power{bits}, s}, state}
+    # A nonnegative three-group i64 literal fits in the pointer half.
+    # Preserve the pointer but grant access to no initialized bytes.
+    case EmptyView{+low, +mid, +high} s:
+      ok = Bool.and(Nat.is_lt(low,128n),Bool.and(Nat.is_lt(mid,128n),Nat.is_lt(high,64n)))
+      ptr = number(Groups{low,number(Groups{mid,high})})
+      Fork{ok,Run{ls,Push{Packed{ptr,0n,Nil{}},s},state},Trap{}}
     case Magnitude64{groups} s:
       Run{ls, Push{Pattern{B.expand(groups,64n)}, s}, state}
     case Extended64{value} s:
@@ -1680,6 +1687,10 @@ def product(view: Slot, position: Slot) -> S.Value:
 
 def result(stack: Stack) -> S.Value:
   match stack:
+    case Push{Packed{base, size, data}, EmptyStack{}}:
+      S.Good{S.View{0n, size, data}}
+    case Push{Region{base, at, size, data}, EmptyStack{}}:
+      S.Good{S.View{at, size, data}}
     case Push{Long{i}, Push{view, EmptyStack{}}}:
       product(view, Long{i})
     case Push{Limit{negative, bits}, EmptyStack{}}:

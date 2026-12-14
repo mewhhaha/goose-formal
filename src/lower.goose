@@ -126,7 +126,7 @@ fn projected(ir: IR, ty: i64) -> bool {
 }
 
 // A table field stores an embedded or borrowed array header or a packed
-// slice. Only length and scalar reads from an indexed row are allowed.
+// slice. Byte arrays also support read-only views of bounded intervals.
 fn row_type(ir: IR, ty: i64) -> i64 {
     if ty < 0 { return -1; }
     let outer = ir.types[ty];
@@ -140,6 +140,7 @@ fn row_type(ir: IR, ty: i64) -> i64 {
         element = outer.element;
     }
     if element < 0 { return -1; }
+    if element == U8 { return U8; }
     let t = ir.types[element];
     if t.kind != 8 || t.flags != 0 || t.declaration < 0 ||
        (ir.nodes[t.declaration].flags & F_ROOT) != 0 { return -1; }
@@ -378,7 +379,11 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
     let ir = c.ir;
     let n = ir.nodes[id];
     if n.coerced >= 0 { reject(ir, n, "implicit conversion"); }
-    if n.kind == N_ARRAY && fixed_bytes(ir.types[n.ty]) && writer(ir, c.function) {
+    if n.kind == N_STRING && n.token >= 0 && ir.tokens[n.token].empty_string &&
+       ir.types[n.ty].kind == 6 && ir.types[n.ty].element == U8 {
+        work.memory = true;
+        out.append("S.view(Nil{})");
+    } else if n.kind == N_ARRAY && fixed_bytes(ir.types[n.ty]) && writer(ir, c.function) {
         let count = ir.types[n.ty].count;
         var item = n.first;
         var size = 0;
@@ -679,18 +684,31 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             emit_sum(c, at, work, out);
         } else { expr(c, n.right, work, out); }
         out.push(')');
-    } else if n.kind == N_SLICE && n.ty == BYTES && ir.nodes[n.left].ty == BYTES && n.third >= 0 {
+    } else if n.kind == N_SLICE && byte_slice(ir.types[n.ty]) && n.third >= 0 {
         let hi = ir.nodes[n.third];
-        if hi.ty != I64 || hi.coerced >= 0 || (n.right >= 0 && ir.nodes[n.right].ty != I64) {
-            reject(ir, n, "expected i64 slice bounds");
+        let base = ir.nodes[n.left];
+        if (hi.ty != I64 && hi.ty != I32) || hi.coerced >= 0 ||
+           (n.right >= 0 && ir.nodes[n.right].ty != I64 && ir.nodes[n.right].ty != I32) {
+            reject(ir, n, "expected signed slice bounds");
         }
         work.memory = true;
-        out.append("S.apply(~S.subview, "); expr(c, n.left, work, out);
+        out.append("S.apply(~S.subview, ");
+        if base.ty == BYTES {
+            expr(c, n.left, work, out);
+        } else {
+            if row_type(ir, base.ty) != U8 { reject(ir, base, "expected byte storage"); }
+            let slot, pos = table_member(c, base, work);
+            out.append(str("S.member(v", slot, ", ", pos, "n)"));
+        }
         out.append(", S.apply(~S.pair, ");
         if n.right < 0 { out.append("S.word(0n)"); }
-        else { expr(c, n.right, work, out); }
+        else if ir.nodes[n.right].ty == I32 {
+            out.append("S.widen32("); expr(c, n.right, work, out); out.push(')');
+        } else { expr(c, n.right, work, out); }
         out.append(", ");
-        if hi.kind == N_BINARY && hi.integer == 21 && hi.aux == I64 &&
+        if hi.ty == I32 {
+            out.append("S.widen32("); expr(c, n.third, work, out); out.push(')');
+        } else if hi.kind == N_BINARY && hi.integer == 21 && hi.aux == I64 &&
            ir.nodes[hi.left].ty == I64 && ir.nodes[hi.right].ty == I64 {
             // Only here can a successful slice check also bound this sum.
             emit_sum(c, hi, work, out);
@@ -841,6 +859,9 @@ fn emit_result(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     let expected = ir.nodes[c.function.left];
     if ret.kind != N_RETURN || ret.symbol != c.function.symbol || ret.next >= 0 || ret.first < 0 ||
         (ir.nodes[ret.first].ty != expected.ty &&
+         !(expected.next < 0 && byte_slice(ir.types[expected.ty]) &&
+           (ir.nodes[ret.first].kind == N_STRING ||
+            (expected.ty == BYTES && byte_slice(ir.types[ir.nodes[ret.first].ty])))) &&
          !(expected.ty == I64 && expected.next < 0 && (ir.nodes[ret.first].ty == U8 ||
            ((ir.nodes[ret.first].ty == I16 || ir.nodes[ret.first].ty == I32) && c.cell < 0)))) {
         reject(ir, ret, "expected a final return without conversion");
@@ -1727,10 +1748,13 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
                 let field = ir.nodes[field_id];
                 if used {
                     if i != 0 { out.append(", "); }
-                    let table = row_type(ir, field.ty) >= 0;
-                    let kind = if table { "List<&2, List<&2, Nat>>" } else { bend_type(field.ty, memory) };
+                    let row = row_type(ir, field.ty);
+                    let kind = if row == U8 { "List<&2, Nat>" }
+                               else if row >= 0 { "List<&2, List<&2, Nat>>" }
+                               else { bend_type(field.ty, memory) };
                     out.append(str("+p", i, ": ", kind));
-                    let convert = if table { "table" } else if field.ty == BOOL { "bit" } else { "word" };
+                    let convert = if row == U8 { "view" } else if row >= 0 { "table" }
+                                  else if field.ty == BOOL { "bit" } else { "word" };
                     args.append(str("S.put(", ordinal, "n, S.", convert, "(p", i, "), "));
                     i += 1;
                 }

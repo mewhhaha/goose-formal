@@ -2000,6 +2000,42 @@ if (name === "at" && signature.projected) {
     check([c, 95]);
     check([65, 122, 57, 48, c]);
   }
+} else if (name === "token_text" || name === "token_text_ro") {
+  const {p, bytes, readOnly} = programTables([], [], []);
+  const tokens = [[0, 0], [1, 4], [4, 4], [0, 16385], [16385, 16385],
+    [127, 256], [10000, 16385], [0, 16386], [1, 0], [-1, 1], [-1, -1],
+    [0, -2147483648], [0, 2147483647], [-2147483648, -2147483648]];
+  const end = bytes.length, base = end - 16385;
+  const rows = base - tokens.length * 32 - 6;
+  bytes.writeUInt32LE(1173, p);
+  bytes.writeUInt32LE(1213, p + 12);
+  tableHeader(bytes, 1173, base, end - base);
+  tableHeader(bytes, 1213, rows, tokens.length);
+  bytes.fill(0x5b, rows, base);
+  for (let i = base; i < end; i++) bytes[i] = Math.imul(i, 97) ^ (i >>> 4);
+  tokens.forEach(([start, stop], i) => {
+    bytes.writeInt32LE(start, rows + 32 * i + 8);
+    bytes.writeInt32LE(stop, rows + 32 * i + 12);
+  });
+  assert(wasm.empty_channels);
+  readOnly(() => {
+    for (const id of ids) {
+      if (id < 0n || id >= BigInt(tokens.length)) {
+        assert.equal(call(p, id) >> 32n, 0n);
+        continue;
+      }
+      const [start, stop] = tokens[Number(id)];
+      if (start < 0 || stop < start || stop > end - base) {
+        assert.throws(() => call(p, id), /unreachable|unexpected import call/);
+        continue;
+      }
+      const result = call(p, id);
+      assert.equal(Number(result & 0xffffffffn), base + start);
+      assert.equal(Number(result >> 32n), stop - start);
+    }
+  });
+  tableHeader(bytes, 1213, end, 0);
+  readOnly(() => assert.equal(call(p, 0n) >> 32n, 0n));
 } else if (name === "same_bytes") {
   const {memory, a} = instance.exports;
   const bytes = Buffer.from(memory.buffer);

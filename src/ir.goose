@@ -10,6 +10,7 @@ let N_FIELD = 6;
 let N_VARIABLE = 10;
 let N_BLOCK = 11;
 let N_INTEGER = 12;
+let N_STRING = 14;
 let N_BOOL = 15;
 let N_NAME = 17;
 let N_UNARY = 18;
@@ -57,7 +58,7 @@ struct Node {
 }
 struct Token {
     source: i64 = -1, line: i64 = -1, target: i64 = -1, len_name: bool = false, push_name: bool = false,
-    append_name: bool = false,
+    append_name: bool = false, empty_string: bool = false,
     from_bits: i64 = -1, to_bits: i64 = -1,
 }
 struct Symbol { flags: i64 = 0, declaration: i64 = -1, name: i64 = -1 }
@@ -113,6 +114,7 @@ fn read_token(r: json::Reader&, requests: u8[:][:]) -> Token {
             t.len_name = s == "len";
             t.push_name = s == "push";
             t.append_name = s == "append";
+            t.empty_string = s == "\"\"";
             if s == "\"gs_f32_from_bits\"" { t.from_bits = F32; }
             if s == "\"gs_f64_from_bits\"" { t.from_bits = F64; }
             if s == "\"gs_f32_to_bits\"" { t.to_bits = F32; }

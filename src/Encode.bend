@@ -231,6 +231,8 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       193n <> tail
     case W.Mask32{}:
       65n <> 255n <> 1n <> tail
+    case W.EmptyView{low, mid, high}:
+      66n <> literal64([low,mid,high],tail)
     case W.Magnitude64{groups}:
       66n <> literal64(groups,tail)
     case W.Extended64{value}:

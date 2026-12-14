@@ -271,7 +271,8 @@ def argument_types(fn, params, capture):
             for field in records[position]["observed"]:
                 member = (param["name"], field["name"])
                 require(member not in args, "ambiguous projected field")
-                domain = "table" if "table" in field else SCALAR_DOMAINS[field["type"]]
+                domain = ("bytes" if field.get("table", {}).get("row") == 6 else
+                          "table" if "table" in field else SCALAR_DOMAINS[field["type"]])
                 args[member] = (domain, param["slot"], field["ordinal"])
                 for col in field.get("table", {}).get("columns", []):
                     key = (*member, col["name"])

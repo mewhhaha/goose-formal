@@ -194,7 +194,8 @@ def checked_signature(function, actual):
 
 def describe(function):
     product = function.get("product")
-    results = [product["name"] if product and i == product["id"] else TYPES[i][0]
+    results = ["u8[:]" if function.get("slice_result") == i else
+               product["name"] if product and i == product["id"] else TYPES[i][0]
                for i in function["results"]]
     return {"name": function["function"], "results": results,
             "parameters": [parameter_name(function, i) for i in function["params"]]}

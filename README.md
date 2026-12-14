@@ -550,15 +550,22 @@ statement about the emitted instructions.
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [184 functions](examples/compiler.json)
-in that build. They include 177 compiler routines and seven
+as one optimized Wasm library and proves [186 functions](examples/compiler.json)
+in that build. They include 179 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,619 implemented top-level functions in the checked selfhost sources
+2,617 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
+- [`token_text` and `token_text_ro`](examples/tokens/text) return an empty
+  literal for a negative or past-the-end token ID. For an existing token
+  they return a view of the original program text from `start` up to
+  `end`. The [entry condition](examples/tokens/text/token_text.json)
+  requires an ordered, in-bounds byte range only for the selected row.
+  The proof covers reading the result. It makes no claim about writes
+  through a returned slice.
 - `opt_add_safe` and `opt_sub_safe` return true exactly when the signed
   mathematical result is representable in i64. Both
   [optimizer proofs](examples/optimizer/overflow) are unconditional and

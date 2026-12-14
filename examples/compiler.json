@@ -44,6 +44,8 @@
   {"function": "wb_byte", "module": "wasm.goose", "proofs": "emission/byte"},
   {"function": "wb_u", "module": "wasm.goose", "proofs": "emission/uleb"},
   {"function": "wb_s", "module": "wasm.goose", "proofs": "emission/sleb"},
+  {"function": "token_text", "module": "model.goose", "proofs": "tokens/text", "contracts": "tokens/text/token_text.json"},
+  {"function": "token_text_ro", "module": "model.goose", "proofs": "tokens/text", "contracts": "tokens/text/token_text_ro.json"},
   {"function": "same_bytes", "module": "model.goose", "proofs": "iterate/same"},
   {"function": "validation_c_identifier", "module": "checker_validation.goose", "proofs": "iterate/identifier"},
   {"function": "bytes_hash", "module": "model.goose", "proofs": "iterate/hash"},
