@@ -937,6 +937,44 @@ fn writer_return(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     }
 }
 
+// A terminal if expression in a void writer is an implicit return.
+// Only the chosen block runs. Pass each call its predecessor's buffer.
+recursive fn writer_choice(c: Context, id: i64, work: Work&, out: u8[>..]&) {
+    let n = c.ir.nodes[id];
+    if n.kind == N_IF {
+        if n.ty != 0 || n.left < 0 || c.ir.nodes[n.left].ty != BOOL ||
+           n.right < 0 || c.ir.nodes[n.right].kind != N_BLOCK {
+            reject(c.ir, n, "expected a writer condition");
+        }
+        out.append("S.choose(");
+        expr(c, n.left, work, out);
+        out.append(", ");
+        writer_choice(c, n.right, work, out);
+        out.append(", ");
+        if n.third < 0 { out.append(str("v", c.cell)); }
+        else { writer_choice(c, n.third, work, out); }
+        out.push(')');
+        return;
+    }
+    if n.kind != N_BLOCK || n.ty != 0 { reject(c.ir, n, "expected a writer block"); }
+    var op = n.first;
+    var cell = c.cell;
+    var count = 0;
+    while op >= 0 {
+        let call = c.ir.nodes[op];
+        if call.kind != N_CALL || call.symbol < 0 { reject(c.ir, call, "expected a writer action"); }
+        let builtin = (c.ir.symbols[call.symbol].flags & S_BUILTIN) != 0;
+        out.append(if builtin { "S.bind(" } else { "S.chain(" });
+        writer_action(Context { c.ir, c.bindings, c.function, cell }, op, work, out);
+        cell = c.bindings.len + count;
+        out.append(str(", +v", cell, " => "));
+        count++;
+        op = call.next;
+    }
+    out.append(str("v", cell));
+    for i in count { out.push(')'); }
+}
+
 fn writer_assignment(c: Context, n: Node, condition: i64, work: Work&, out: u8[>..]&) -> Binding {
     let ir = c.ir;
     if n.integer != 36 || n.left < 0 || n.right < 0 || n.ty != 0 { reject(ir, n, "expected assignment"); }
@@ -979,8 +1017,18 @@ fn emit_writer(ir: IR, index: i64, work: Work&, result: u8[>..]&) {
     var width = 0;
     var state = -1;
     var cell = 0;
+    var done = false;
     while id >= 0 {
         let action = ir.nodes[id];
+        if action.kind == N_RETURN {
+            if width != 0 || action.next >= 0 || action.symbol != f.symbol || action.first < 0 ||
+               ir.nodes[action.first].next >= 0 || ir.nodes[action.first].kind != N_IF {
+                reject(ir, action, "expected a final writer condition");
+            }
+            writer_choice(Context { ir, bindings, f, cell }, action.first, work, out);
+            done = true;
+            break;
+        }
         if action.kind == N_LOOP {
             if width != 0 || action.next >= 0 || action.right < 0 || ir.nodes[action.right].kind != N_BLOCK {
                 reject(ir, action, "expected a final writer loop");
@@ -1044,8 +1092,8 @@ fn emit_writer(ir: IR, index: i64, work: Work&, result: u8[>..]&) {
         closes++;
         id = action.next;
     }
-    if width == 0 { out.append(str("v", cell)); }
-    else { out.append(str("S.apply(~S.pair, v", cell, ", v", latest(bindings, state), ")")); }
+    if width != 0 { out.append(str("S.apply(~S.pair, v", cell, ", v", latest(bindings, state), ")")); }
+    else if !done { out.append(str("v", cell)); }
     for i in closes { out.push(')'); }
     if width > 0 {
         out.append(", +buffer => +next => ");

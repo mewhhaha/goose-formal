@@ -29,10 +29,15 @@ def copied(+width: Bool, length: Bool, +room: Bool, size: Bool, fresh: Bool, val
   last = guard(size,guard(fresh,value))
   guard(width,guard(length,guard(width,guard(room,guard(room,last)))))
 
-def call(writer: W.Code, ptr: Nat, xs: List<&2,Nat>, x: Nat, m: Nat, fuel: Nat) -> S.Value:
-  W.run_with(writer,H.arguments(ptr,xs,B.low(64n,x)),m,fuel)
+type Writer is Data:
+  Procedure{code: W.Code, budget: Nat}
 
-def run(fields: List<&2,Field>, +writer: W.Code, +ptr: Nat, +xs: List<&2,Nat>, +ys: List<&2,Nat>,
+def call(writer: Writer, ptr: Nat, xs: List<&2,Nat>, x: Nat, m: Nat, fuel: Nat) -> S.Value:
+  match writer:
+    case Procedure{code,budget}:
+      W.run_in(code,H.arguments(ptr,xs,B.low(64n,x)),m,fuel,budget)
+
+def run(fields: List<&2,Field>, +writer: Writer, +ptr: Nat, +xs: List<&2,Nat>, +ys: List<&2,Nat>,
         +i: Nat, +j: Nat, +cap: Nat, +m: Nat, +fuel: Nat) -> S.Value:
   match fields:
     case Nil{}:
@@ -215,7 +220,7 @@ def split(+f: Field, +fs: List<&2,Field>, +ys: List<&2,Nat>, +cap: Nat,
 
 # A proof obligation for each real integer call. Single-byte stores
 # and memory.copy are expanded into checks by run itself.
-def Obligation(f: Field, writer: W.Code, ptr: Nat, m: Nat) -> Type:
+def Obligation(f: Field, writer: Writer, ptr: Nat, m: Nat) -> Type:
   match f:
     case Byte{x}:
       Unit
@@ -224,14 +229,14 @@ def Obligation(f: Field, writer: W.Code, ptr: Nat, m: Nat) -> Type:
     case Unsigned{x}:
       {call(writer,ptr,Nil{},x,m,10n) == P.buffer(Nil{},P.unsigned(x)) : S.Value}
 
-def Calls(fs: List<&2,Field>, +writer: W.Code, +ptr: Nat, +m: Nat) -> Type:
+def Calls(fs: List<&2,Field>, +writer: Writer, +ptr: Nat, +m: Nat) -> Type:
   match fs:
     case Nil{}:
       Unit
     case f <> rest:
       Obligation(f,writer,ptr,m) & Calls(rest,writer,ptr,m)
 
-def balanced(fs: List<&2,Field>, writer: W.Code, ptr: Nat, xs: List<&2,Nat>, +ys: List<&2,Nat>,
+def balanced(fs: List<&2,Field>, writer: Writer, ptr: Nat, xs: List<&2,Nat>, +ys: List<&2,Nat>,
              cap: Nat, m: Nat) -> S.Value:
   +i = S.count(ys)
   run(fs,writer,ptr,xs,ys,i,i,cap,m,10n)
@@ -274,13 +279,13 @@ def leased(+i: Nat, +n: Nat, +cap: Nat, +value: S.Value,
   %limit(n,10n,fits) : {guard(_,value) == value : S.Value}
   {==}
 
-def resume(+result: S.Value, rest: List<&2,Field>, writer: W.Code, ptr: Nat, xs: List<&2,Nat>,
+def resume(+result: S.Value, rest: List<&2,Field>, writer: Writer, ptr: Nat, xs: List<&2,Nat>,
            +ys: List<&2,Nat>, +cap: Nat, m: Nat) -> S.Value:
   +i = S.count(ys)
   ok = Bool.and(W.reserved(i,i,i,cap),W.intact(result))
   guard(ok,balanced(rest,writer,ptr,xs,S.concat(ys,W.emitted(result)),cap,m))
 
-def integer(+x: Nat, +rest: List<&2,Field>, +writer: W.Code, +ptr: Nat, +xs: List<&2,Nat>,
+def integer(+x: Nat, +rest: List<&2,Field>, +writer: Writer, +ptr: Nat, +xs: List<&2,Nat>,
             +ys: List<&2,Nat>, +cap: Nat, +m: Nat,
             room: Z.Below(Nat.add(S.count(ys),10n),1n+cap),
             ok: Obligation(Unsigned{x},writer,ptr,m)) ->
@@ -291,7 +296,7 @@ def integer(+x: Nat, +rest: List<&2,Field>, +writer: W.Code, +ptr: Nat, +xs: Lis
     {resume(_,rest,writer,ptr,xs,ys,cap,m) == next : S.Value}
   leased(S.count(ys),S.count(P.unsigned(x)),cap,next,room,small(Unsigned{x}))
 
-def copy(+data: List<&2,Nat>, +rest: List<&2,Field>, +writer: W.Code, +ptr: Nat, +xs: List<&2,Nat>,
+def copy(+data: List<&2,Nat>, +rest: List<&2,Field>, +writer: Writer, +ptr: Nat, +xs: List<&2,Nat>,
          +ys: List<&2,Nat>, +cap: Nat, +m: Nat,
          room: Z.Below(Nat.add(S.count(ys),S.count(data)),1n+cap)) ->
   {balanced(Raw{data} <> rest,writer,ptr,xs,ys,cap,m) ==
@@ -306,7 +311,7 @@ def copy(+data: List<&2,Nat>, +rest: List<&2,Field>, +writer: W.Code, +ptr: Nat,
     {now == run(rest,writer,ptr,xs,tail,_,_,cap,m,10n) : S.Value}
   enough_copy(i,n,cap,next,C.twice(len,1n+cap,room))
 
-def byte(+x: Nat, +rest: List<&2,Field>, +writer: W.Code, +ptr: Nat, +xs: List<&2,Nat>,
+def byte(+x: Nat, +rest: List<&2,Field>, +writer: Writer, +ptr: Nat, +xs: List<&2,Nat>,
          +ys: List<&2,Nat>, +cap: Nat, +m: Nat,
          room: Z.Below(Nat.add(S.count(ys),1n),1n+cap)) ->
   {balanced(Byte{x} <> rest,writer,ptr,xs,ys,cap,m) ==
@@ -326,7 +331,7 @@ def byte(+x: Nat, +rest: List<&2,Field>, +writer: W.Code, +ptr: Nat, +xs: List<&
   available(i,cap,next,%H.increment(i) : Z.Below(_,1n+cap)
     room)
 
-def one(f: Field, +rest: List<&2,Field>, +writer: W.Code, +ptr: Nat, +xs: List<&2,Nat>,
+def one(f: Field, +rest: List<&2,Field>, +writer: Writer, +ptr: Nat, +xs: List<&2,Nat>,
         +ys: List<&2,Nat>, +cap: Nat, +m: Nat,
         room: Z.Below(Nat.add(S.count(ys),width(f)),1n+cap), ok: Obligation(f,writer,ptr,m)) ->
   {balanced(f <> rest,writer,ptr,xs,ys,cap,m) ==
@@ -373,7 +378,7 @@ def append(+f: Field, fs: List<&2,Field>) ->
     case g <> rest:
       {==}
 
-def progress(+f: Field, +fs: List<&2,Field>, +writer: W.Code, +ptr: Nat, +xs: List<&2,Nat>,
+def progress(+f: Field, +fs: List<&2,Field>, +writer: Writer, +ptr: Nat, +xs: List<&2,Nat>,
              +ys: List<&2,Nat>, +cap: Nat, +m: Nat,
              room: Z.Below(Nat.add(S.count(ys),width(f)),1n+cap) & Room(fs,S.concat(ys,item(f)),cap),
              calls: Obligation(f,writer,ptr,m) & Calls(fs,writer,ptr,m),
@@ -392,7 +397,7 @@ def progress(+f: Field, +fs: List<&2,Field>, +writer: W.Code, +ptr: Nat, +xs: Li
 
 law correct:
   for fs: List<&2,Field>
-  for +writer: W.Code
+  for +writer: Writer
   for +ptr: Nat
   for +xs: List<&2,Nat>
   for +ys: List<&2,Nat>
@@ -418,7 +423,7 @@ def correct(fs,writer,ptr,xs,ys,cap,m,room,calls):
 
 # Specialize the invariant only after the emitted program, ABI inputs
 # and chosen linked body have been checked for an arbitrary loop budget.
-def certified(+fs: List<&2,Field>, +code: W.Code, +ls: W.Locals, +writer: W.Code,
+def certified(+fs: List<&2,Field>, +code: W.Code, +ls: W.Locals, +writer: Writer,
               +ptr: Nat, +xs: List<&2,Nat>, +m: Nat, +want: List<&2,Nat>, +source: S.Value,
               program: {W.run_with(code,ls,m,10n) ==
                         run(fs,writer,ptr,xs,Nil{},0n,0n,capacity(fs),m,10n) : S.Value},

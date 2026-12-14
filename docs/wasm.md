@@ -477,8 +477,33 @@ counters at the end of its segment. Only the actual bytes advance the
 caller's counters. The [store theorems](../src/Store.bend) relate this
 return to a block replacement in flat memory at the base address plus
 the original length plus the preceding fields. Bytes outside the
-replacement are unchanged. Static data and an active scratch frame
-are excluded at this boundary.
+replacement are unchanged. The segment accepts no static data.
+
+### Writing instructions with immediates
+
+The [opcode](../examples/emission/instruction) and [memory](../examples/emission/memory)
+writers have fixed-array fast paths. The [source proof](../src/Immediate.bend)
+shows exactly when the argument fits in seven or fourteen bits.
+The [machine proof](../src/ImmediateMachine.bend) accounts for reversed
+branch tests, the mask on each output byte and calls to the loop
+writer on the remaining path. The clauses specify byte sequences for
+every argument, including invalid opcodes and alignments.
+
+A caller can hold a live scratch frame across one of these calls.
+An optimized body allocates 16 bytes before the call. The callee
+has 32 bytes left of the original 48. Its scratch addresses are
+relative to that boundary. The machine subtracts the active allocation,
+checks each new frame address and allocation against the remaining
+space, and restores the caller's top on return. It forgets temporary
+contents, so any later read must first initialize those bytes. A
+repeated loop pass cannot allocate new scratch. The
+[`scratch_bound` theorem](../src/Store.bend) shows that the two checks
+are equivalent to bounding the sum of the frame sizes.
+
+The [encoder](../src/Encode.bend) traverses the actual instruction
+tree and all linked bodies to determine whether any use global zero.
+The `scratch` theorem binds the resulting reservation to the module
+on both creation and replay. It includes uses in untaken branches.
 
 ### Appending a whole input slice
 

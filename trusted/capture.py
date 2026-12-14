@@ -688,6 +688,14 @@ class Projection:
                 if state is not None else f"G.Name{{{out}n}}")
         for n in statements:
             k = n["kind"]
+            if k == 33:
+                self.record(n)
+                branch = row(self.nodes, n["first"])
+                require(state is None and n["next"] == -1 and n["symbol"] == fn["symbol"]
+                        and n["type_id"] == 0 and branch["kind"] == 27 and branch["next"] == -1,
+                        "expected return of a terminal writer condition")
+                tree = f"G.Return{{{self.writer_choice(branch, scope, out)}}}"
+                break
             if k == 30:
                 self.record(n)
                 require(state is None and n["next"] == n["third"] == n["left"] == -1
@@ -732,6 +740,26 @@ class Projection:
         for prefix in reversed(prefixes):
             tree = f"{prefix}\n    {tree}}}"
         return tree
+
+    def writer_choice(self, n, scope, out):
+        self.record(n)
+        require(n["type_id"] == 0 and n["coerced_type"] == n["captures"] == -1,
+                "unexpected writer branch conversion")
+        if n["kind"] == 27:
+            first = row(self.nodes, n["right"])
+            require(first["kind"] == 11 and row(self.nodes, n["left"])["type_id"] == 1,
+                    "invalid terminal writer condition")
+            test = self.term(n["left"], scope)
+            yes = self.writer_choice(first, scope, out)
+            no = (self.writer_choice(row(self.nodes, n["third"]), scope, out)
+                  if n["third"] >= 0 else f"G.Name{{{out}n}}")
+            return f"G.If{{{test}, {yes}, {no}}}"
+        require(n["kind"] == 11, "expected writer actions in each branch")
+        calls = [self.write_action(s, scope) for s in chain(self.nodes, n["first"])]
+        tree = f"G.Name{{{out}n}}"
+        for call in reversed(calls):
+            tree = f"G.Let{{{out}n, {call}, {tree}}}"
+        return f"G.Block{{{tree}}}"
 
     def writer_assign(self, n, scope):
         token = self.record(n)

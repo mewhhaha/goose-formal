@@ -562,13 +562,13 @@ def frame(state: State) -> Slot:
     case _:
       Unknown{}
 
-def resize(+offset: Nat, ls: Locals, s: Stack, state: State) -> Flow:
+def resize(+offset: Nat, budget: Nat, ls: Locals, s: Stack, state: State) -> Flow:
   match state:
     case Writing{sp, prefix, suffix, length, cursor, spare, Area{old, bytes, image}}:
       next : State = Writing{sp, prefix, suffix, length, cursor, spare, Area{offset, bytes, image}}
-      Fork{Nat.is_le(offset, 48n), Run{ls, s, next}, Trap{}}
+      Fork{Nat.is_le(offset, budget), Run{ls, s, next}, Trap{}}
     case Returning{base, out, scratch, old}:
-      Fork{Nat.is_le(offset, 48n), Run{ls, s, Returning{base, out, scratch, offset}}, Trap{}}
+      Fork{Nat.is_le(offset, budget), Run{ls, s, Returning{base, out, scratch, offset}}, Trap{}}
     case _:
       Trap{}
 
@@ -779,7 +779,11 @@ def union(+a: Nat, b: Nat) -> Nat:
     case 1n+i:
       B.value(B.union(B.digits(64n,1n+i),B.digits(64n,b)))
 
-def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
+# Initial allowance for the scratch area at global zero.
+def scratch() -> Nat:
+  48n
+
+def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget: Nat) -> Flow:
   match i stack:
     case Get{n} s:
       push(get(ls, n), ls, s, state)
@@ -850,7 +854,7 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
     case Extend32{} Push{Frame{at}, s}:
       Run{ls, Push{SliceBase{at}, s}, state}
     case Or64{} Push{High{+n}, Push{SliceBase{at}, s}}:
-      Fork{Nat.is_le(n,48n), Run{ls, Push{FrameView{at,n}, s}, state}, Trap{}}
+      Fork{Nat.is_le(n,scratch()), Run{ls, Push{FrameView{at,n}, s}, state}, Trap{}}
     case Shr64{} Push{Long{32n}, Push{FrameView{at, n}, s}}:
       Run{ls, Push{Long{n}, s}, state}
     case Wrap64{} Push{FrameView{at, n}, s}:
@@ -871,7 +875,7 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
     case ReadFrame{} s:
       push(frame(state), ls, s, state)
     case WriteFrame{} Push{Frame{at}, s}:
-      resize(at, ls, s, state)
+      resize(at, budget, ls, s, state)
     case ReadLimit{} s:
       Run{ls, Push{Ceiling{}, s}, state}
     case Pages{} s:
@@ -880,10 +884,10 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{Capacity{}, s}, state}
     case Add32{} Push{Flag{b}, Push{Frame{at}, s}}:
       +end = Nat.add(at, Bool.pick(Nat,b,1n,0n))
-      Fork{Nat.is_le(end, 48n), Run{ls, Push{Frame{end}, s}, state}, Trap{}}
+      Fork{Nat.is_le(end, budget), Run{ls, Push{Frame{end}, s}, state}, Trap{}}
     case Add32{} Push{Small{n}, Push{Frame{at}, s}}:
       +end = Nat.add(at, n)
-      Fork{Nat.is_le(end, 48n), Run{ls, Push{Frame{end}, s}, state}, Trap{}}
+      Fork{Nat.is_le(end, budget), Run{ls, Push{Frame{end}, s}, state}, Trap{}}
     case Lt32{} Push{Frame{b}, Push{Frame{a}, s}}:
       Run{ls, Push{Flag{Nat.is_lt(a, b)}, s}, state}
     case Gt32{} Push{Ceiling{}, Push{Frame{at}, s}}:
@@ -1208,6 +1212,9 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       push(compare(op, a, b, m), ls, s, state)
     case _ _:
       Trap{}
+
+def step(i: Instr, stack: Stack, ls: Locals, state: State, m: Nat) -> Flow:
+  step_with(i,stack,ls,state,m,scratch())
 
 def leave(f: Flow) -> Flow:
   match f:
@@ -1557,14 +1564,14 @@ def looping(code: Code) -> Bool:
 
 type Invocation is Data:
   Ordinary{entry: Flow}
-  Segment{entry: Flow, prefix: List<&2,Nat>, suffix: List<&2,Nat>, length: Nat, cursor: Nat, spare: Nat}
+  Segment{entry: Flow, prefix: List<&2,Nat>, suffix: List<&2,Nat>, length: Nat, cursor: Nat, spare: Nat, top: Nat}
 
 def subframe(ptr: Nat, x: Nat, state: State) -> Invocation:
   match state:
-    case Writing{Saved{},xs,ys,i,j,cap,Area{0n,bytes,Unknown{}}}:
+    case Writing{Saved{},xs,ys,i,j,cap,Area{top,bytes,Unknown{}}}:
       +out : Slot = Output{ptr,Nil{},10n,Unknown{}}
       ls : Locals = SetAt{1n,Wide{B.low(64n,x)},SetAt{0n,out,BaseLocals{}}}
-      Segment{Run{ls,EmptyStack{},initial(out)},xs,ys,i,j,cap}
+      Segment{Run{ls,EmptyStack{},initial(out)},xs,ys,i,j,cap,top}
     case _:
       Ordinary{Trap{}}
 
@@ -1588,7 +1595,7 @@ def begin(invocation: Invocation) -> Flow:
   match invocation:
     case Ordinary{entry}:
       entry
-    case Segment{entry,xs,ys,i,j,cap}:
+    case Segment{entry,xs,ys,i,j,cap,top}:
       entry
 
 def intact(result: S.Value) -> Bool:
@@ -1605,6 +1612,16 @@ def emitted(result: S.Value) -> List<&2,Nat>:
     case _:
       Nil{}
 
+# Frame offsets in a segment start at the incoming scratch pointer.
+# Every allocation and every new frame address must fit the remaining
+# part of the same region. Ordinary calls keep the caller's coordinates.
+def unallocated(invocation: Invocation, budget: Nat) -> Nat:
+  match invocation:
+    case Ordinary{entry}:
+      budget
+    case Segment{entry,xs,ys,i,j,cap,top}:
+      Nat.sub(budget,top)
+
 # The caller must have published both counters before transferring
 # control. observe checks them again relative to the callee's start.
 # Only a successful invocation can expose the enlarged suffix. Drop
@@ -1613,51 +1630,51 @@ def reserved(i: Nat, j: Nat, +size: Nat, cap: Nat) -> Bool:
   Bool.and(Nat.is_eq(i,size),Bool.and(Nat.is_eq(j,size),Nat.is_le(Nat.add(size,10n),cap)))
 
 def merge(+result: S.Value, ls: Locals, +xs: List<&2,Nat>, +ys: List<&2,Nat>,
-          i: Nat, j: Nat, +cap: Nat) -> Flow:
+          i: Nat, j: Nat, +cap: Nat, top: Nat) -> Flow:
   ok = Bool.and(reserved(i,j,S.count(ys),cap),intact(result))
   +next = S.concat(ys,emitted(result))
   +size = S.count(next)
-  state : State = Writing{Saved{},xs,next,size,size,cap,Area{0n,BaseLocals{},Unknown{}}}
+  state : State = Writing{Saved{},xs,next,size,size,cap,Area{top,BaseLocals{},Unknown{}}}
   Fork{ok,Run{ls,EmptyStack{},state},Trap{}}
 
 def return_to(invocation: Invocation, result: Flow, ls: Locals) -> Flow:
   match invocation:
     case Ordinary{entry}:
       resume(result,ls)
-    case Segment{entry,xs,ys,i,j,cap}:
-      merge(observe(result),ls,xs,ys,i,j,cap)
+    case Segment{entry,xs,ys,i,j,cap,top}:
+      merge(observe(result),ls,xs,ys,i,j,cap,top)
 
 def machine(~handle: Code -> Locals -> State -> Flow -> Nat -> Nat -> Flow,
-            +code: Code, f: Flow, +m: Nat, +limit: Nat) -> Flow:
+            +code: Code, f: Flow, +m: Nat, +limit: Nat, +budget: Nat) -> Flow:
   match code f:
     case End{} x:
       x
     case c Fork{b, l, r}:
-      Fork{b, machine(~handle, c, l, m, limit), machine(~handle, c, r, m, limit)}
+      Fork{b, machine(~handle, c, l, m, limit, budget), machine(~handle, c, r, m, limit, budget)}
     case _ Jump{d, ls, state}:
       Jump{d, ls, state}
     case Step{i, tail} Run{ls, s, state}:
-      machine(~handle, tail, step(i, s, ls, state, m), m, limit)
+      machine(~handle, tail, step_with(i, s, ls, state, m, budget), m, limit, budget)
     case Block{body, tail} Run{ls, saved, state}:
-      machine(~handle, tail, restore(saved, leave(machine(~handle, body, Run{ls, EmptyStack{}, state}, m, limit))), m, limit)
+      machine(~handle, tail, restore(saved, leave(machine(~handle, body, Run{ls, EmptyStack{}, state}, m, limit, budget))), m, limit, budget)
     case Loop{+body, tail} Run{+ls, EmptyStack{}, +state}:
-      first = machine(~handle, body, Run{ls, EmptyStack{}, state}, m, limit)
-      machine(~handle, tail, handle(body, ls, state, first, m, limit), m, limit)
+      first = machine(~handle, body, Run{ls, EmptyStack{}, state}, m, limit, budget)
+      machine(~handle, tail, handle(body, ls, state, first, m, limit), m, limit, budget)
     case Call{index, +arity, +body, tail} Run{ls, +stack, state}:
       +context = invoke(body, arity, stack, state)
-      called = machine(~handle, body, begin(context), m, limit)
-      machine(~handle, tail, restore(pending(arity, stack), return_to(context, called, ls)), m, limit)
+      called = machine(~handle, body, begin(context), m, limit, unallocated(context,budget))
+      machine(~handle, tail, restore(pending(arity, stack), return_to(context, called, ls)), m, limit, budget)
     case IfVoid{yes, tail} Run{ls, Push{Flag{b}, saved}, state}:
       +state : Flow = Run{ls, EmptyStack{}, state}
-      machine(~handle, tail, restore(saved, leave(Fork{b, machine(~handle, yes, state, m, limit), state})), m, limit)
+      machine(~handle, tail, restore(saved, leave(Fork{b, machine(~handle, yes, state, m, limit, budget), state})), m, limit, budget)
     case If64{yes, no, tail} Run{ls, Push{Flag{b}, s}, state}:
       +state : Flow = Run{ls, s, state}
-      paths : Flow = Fork{b, machine(~handle, yes, state, m, limit), machine(~handle, no, state, m, limit)}
-      machine(~handle, tail, leave(paths), m, limit)
+      paths : Flow = Fork{b, machine(~handle, yes, state, m, limit, budget), machine(~handle, no, state, m, limit, budget)}
+      machine(~handle, tail, leave(paths), m, limit, budget)
     case If32{yes, no, tail} Run{ls, Push{Flag{b}, s}, state}:
       +state : Flow = Run{ls, s, state}
-      paths : Flow = Fork{b, machine(~handle, yes, state, m, limit), machine(~handle, no, state, m, limit)}
-      machine(~handle, tail, leave(paths), m, limit)
+      paths : Flow = Fork{b, machine(~handle, yes, state, m, limit, budget), machine(~handle, no, state, m, limit, budget)}
+      machine(~handle, tail, leave(paths), m, limit, budget)
     case _ _:
       Trap{}
 
@@ -1683,7 +1700,9 @@ def window(body: Code, ls: Locals) -> Locals:
   refresh(first_local(body),refresh(2n,refresh(0n,ls)))
 
 def iteration(body: Code, ls: Locals, state: State, m: Nat) -> Flow:
-  machine(~nested,body,Run{ls,EmptyStack{},state},m,0n)
+  # A repeated pass can use existing initialized scratch, but it
+  # cannot allocate a fresh frame or advance the scratch pointer.
+  machine(~nested,body,Run{ls,EmptyStack{},state},m,0n,0n)
 
 # Keep the next iteration suspended while proving one step at a
 # symbolic remaining budget. Both cases execute the identical body.
@@ -1721,15 +1740,21 @@ def bounded(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Na
     case other:
       loop_result(other,ls,state,first)
 
+def limited_in(code: Code, f: Flow, m: Nat, limit: Nat, budget: Nat) -> Flow:
+  machine(~bounded,code,f,m,limit,budget)
+
 def limited(code: Code, f: Flow, m: Nat, limit: Nat) -> Flow:
-  machine(~bounded,code,f,m,limit)
+  limited_in(code,f,m,limit,scratch())
 
 def exec(code: Code, f: Flow, m: Nat) -> Flow:
   limited(code,f,m,10n)
 
+def run_in(code: Code, +ls: Locals, m: Nat, limit: Nat, budget: Nat) -> S.Value:
+  start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
+  observe(limited_in(code,start,m,limit,budget))
+
 def run_with(code: Code, locals: Locals, m: Nat, limit: Nat) -> S.Value:
-  +ls = locals
-  observe(limited(code,Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))},m,limit))
+  run_in(code,locals,m,limit,scratch())
 
 def run(code: Code, locals: Locals, m: Nat) -> S.Value:
   run_with(code,locals,m,10n)

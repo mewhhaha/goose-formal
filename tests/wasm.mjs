@@ -1281,16 +1281,28 @@ if (name === "select") {
     }
   }
   console.log(name, checks, "memory comparisons");
-} else if (["wb_u", "wb_s", "wb_pair", "wb_triplet", "wb_copy", "wb_fill"].includes(name)) {
+} else if (["wb_u", "wb_s", "wb_op", "wb_mem", "wb_pair", "wb_triplet", "wb_copy", "wb_fill"].includes(name)) {
   const memory = instance.exports.memory.buffer;
   const actual = Buffer.from(memory);
   const expected = Buffer.from(actual);
   const literal = {wb_copy: [0xfc, 10, 0, 0], wb_fill: [0xfc, 11, 0]}[name];
   const integer = name === "wb_u" || name === "wb_s";
-  const width = literal?.length ?? (integer ? 10 : name === "wb_pair" ? 2 : 3);
+  const immediate = {wb_op: 11, wb_mem: 12}[name];
+  const width = literal?.length ?? immediate ?? (integer ? 10 : name === "wb_pair" ? 2 : 3);
   const vectors = [];
   if (integer) {
     vectors.push(...lebVectors(name === "wb_s"));
+  } else if (immediate) {
+    // Vary the high bits independently of the two encoded fields.
+    let i = 0;
+    for (const [[value], encoded] of lebVectors(false)) {
+      const tag = (i++ * 151 + 37) & 255;
+      const alignment = (tag ^ 0x55) & 127;
+      const op = BigInt(tag) - (1n << 48n);
+      const align = BigInt(alignment) + 128n + (1n << 55n);
+      if (name === "wb_op") vectors.push([[op, value], [tag, ...encoded]]);
+      else vectors.push([[op, align, value], [tag, alignment, ...encoded]]);
+    }
   } else if (literal) {
     vectors.push([[], literal]);
   } else {

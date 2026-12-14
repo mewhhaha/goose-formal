@@ -588,6 +588,20 @@ def changed_reservation(work, folder):
     print("A slice copy with its input length omitted from the reservation was rejected")
 
 
+def changed_scratch(work, folder):
+    case = work / "missing_scratch"
+    shutil.copytree(folder, case)
+    path = case / "receipt.json"
+    receipt = json.loads(path.read_text())
+    del receipt["wasm"]["scratch_bytes"]
+    receipt["checks"]["scratch_bytes"] = 0
+    path.write_text(json.dumps(receipt))
+    result = subprocess.run([CLI, "replay", path, "--kernel-only"], capture_output=True, text=True)
+    if not result.returncode or "scratch reservation differs" not in result.stderr:
+        raise AssertionError(f"ignored the missing scratch reservation: {result}")
+    print("Omitting a linked writer's scratch allowance was rejected")
+
+
 def compiler_examples(work):
     folders = batch(SELFHOST / "main.goose", ROOT / "examples/compiler.json")
     for name, folder in folders.items():
@@ -595,6 +609,7 @@ def compiler_examples(work):
     for name in ("wb_u", "wb_s", "wb_s_width"):
         changed_leb_loop(work, folders[name], name)
     changed_signature(work, folders["wb_signature"])
+    changed_scratch(work, folders["wb_name"])
     changed_reservation(work, folders["wb_raw"])
     changed_bulk_write(work, folders["wb_copy"])
     changed_resolver(work, folders["source_absolute"])

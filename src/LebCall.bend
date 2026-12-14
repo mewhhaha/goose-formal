@@ -12,14 +12,17 @@ import ./Wasm.bend as W
 def code() -> W.Code:
   Target.writer0()
 
+def space() -> Nat:
+  H.allowance(Target.code())
+
 def k() -> H.Layout:
-  H.layout(code())
+  H.layout_in(code(),space())
 
 def ops() -> W.Code:
   H.body(code())
 
 def emitted(+fuel: Nat, +ptr: Nat, +xs: List<&2,Nat>, +x: Nat, +m: Nat) ->
-  {W.run_with(code(),H.arguments(ptr,xs,x),m,fuel) == H.entry(k(),ops(),ptr,xs,x,m,fuel,fuel) : S.Value}:
+  {W.run_in(code(),H.arguments(ptr,xs,x),m,fuel,space()) == H.entry(k(),ops(),ptr,xs,x,m,fuel,fuel) : S.Value}:
   {==}
 
 def start(+n: Nat, +ptr: Nat, +xs: List<&2,Nat>, +x: Nat, +m: Nat) ->
@@ -77,24 +80,17 @@ def complete(+n: Nat, +ptr: Nat, +xs: List<&2,Nat>, +x: Nat, +m: Nat, fit: D.Fit
 
 def pick(+fuel: Nat, +ptr: Nat, +xs: List<&2,Nat>, +x: Nat, +m: Nat,
          done: {H.section(k(),ops(),ptr,xs,x,m,fuel,fuel) == S.Good{S.Buffer{xs,D.encode(10n,x)}} : S.Value}) ->
-  {W.run_with(code(),H.arguments(ptr,xs,x),m,fuel) ==
+  {W.run_in(code(),H.arguments(ptr,xs,x),m,fuel,space()) ==
    S.Good{S.Buffer{xs,D.encode(10n,x)}} : S.Value}:
   +slow = H.section(k(),ops(),ptr,xs,x,m,fuel,fuel)
   +expected : S.Value = S.Good{S.Buffer{xs,D.encode(10n,x)}}
-  Equal.trans(S.Value,W.run_with(code(),H.arguments(ptr,xs,x),m,fuel),
+  Equal.trans(S.Value,W.run_in(code(),H.arguments(ptr,xs,x),m,fuel,space()),
     H.entry(k(),ops(),ptr,xs,x,m,fuel,fuel),expected,
     emitted(fuel,ptr,xs,x,m),H.fast(xs,x,slow,done))
 
-def alias(+code: W.Code, +ls: W.Locals, +m: Nat) ->
-  {W.run(code,ls,m) == W.run_with(code,ls,m,10n) : S.Value}:
-  {==}
-
 def correct(+xs: List<&2,Nat>, +x: Nat, +ptr: Nat, +m: Nat) ->
-  {W.run(code(),H.arguments(ptr,xs,B.low(64n,x)),m) ==
+  {W.run_in(code(),H.arguments(ptr,xs,B.low(64n,x)),m,10n,space()) ==
    S.Good{S.Buffer{xs,D.encode(10n,B.low(64n,x))}} : S.Value}:
   +v = B.low(64n,x)
-  +ls = H.arguments(ptr,xs,v)
   done = complete(10n,ptr,xs,v,m,D.word(x),H.capacity())
-  Equal.trans(S.Value,W.run(code(),ls,m),W.run_with(code(),ls,m,10n),
-    S.Good{S.Buffer{xs,D.encode(10n,v)}},alias(code(),ls,m),
-    pick(10n,ptr,xs,v,m,done))
+  pick(10n,ptr,xs,v,m,done)

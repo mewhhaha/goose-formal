@@ -43,15 +43,34 @@ def visible(body,ls,i):
 # The optimized form saves global zero in local 2 and allocates an
 # eight-byte frame for the inlined two-byte fast path.
 type Layout is Data:
-  Framed{}
-  Bare{}
+  Framed{remaining: Nat}
+  Bare{remaining: Nat}
 
-def layout(code: W.Code) -> Layout:
+def budget(k: Layout) -> Nat:
+  match k:
+    case Bare{n}:
+      n
+    case Framed{n}:
+      n
+
+def layout_in(code: W.Code, remaining: Nat) -> Layout:
   match code:
     case W.Step{W.ReadFrame{},tail}:
-      Framed{}
+      Framed{remaining}
     case _:
-      Bare{}
+      Bare{remaining}
+
+def layout(code: W.Code) -> Layout:
+  layout_in(code,W.scratch())
+
+# Propose a scratch allowance from the caller's prologue. The proof
+# at each call site must match this to the actual live allocation.
+def allowance(caller: W.Code) -> Nat:
+  match caller:
+    case W.Step{W.ReadFrame{},W.Step{W.Tee{i},W.Step{W.Small32{n},W.Step{W.Add32{},tail}}}}:
+      Bool.pick(Nat,W.looping(tail),W.scratch(),Nat.sub(W.scratch(),n))
+    case _:
+      W.scratch()
 
 def found(a: W.Code, b: W.Code) -> W.Code:
   match a:
@@ -83,34 +102,34 @@ def body(code: W.Code) -> W.Code:
 
 def counter(k: Layout) -> Nat:
   match k:
-    case Bare{}:
+    case Bare{n}:
       8n
-    case Framed{}:
+    case Framed{n}:
       10n
 
 def top(k: Layout) -> Nat:
   match k:
-    case Bare{}:
+    case Bare{n}:
       0n
-    case Framed{}:
+    case Framed{n}:
       8n
 
 def epilogue(k: Layout) -> W.Code:
   match k:
-    case Bare{}:
+    case Bare{n}:
       W.End{}
-    case Framed{}:
+    case Framed{n}:
       W.Step{W.Get{2n},W.Step{W.WriteFrame{},W.End{}}}
 
 def final(k: Layout, f: W.Flow, m: Nat, limit: Nat) -> S.Value:
   match k:
-    case Bare{}:
+    case Bare{n}:
       W.observe(f)
-    case Framed{}:
-      W.observe(W.limited(epilogue(Framed{}),f,m,limit))
+    case Framed{+n}:
+      W.observe(W.limited_in(epilogue(Framed{n}),f,m,limit,n))
 
-def finish(k: Layout, flow: W.Flow, +m: Nat) -> S.Value:
-  skip = W.exec(W.Step{W.Unreachable{},W.End{}},W.leave(flow),m)
+def finish(+k: Layout, flow: W.Flow, +m: Nat) -> S.Value:
+  skip = W.limited_in(W.Step{W.Unreachable{},W.End{}},W.leave(flow),m,10n,budget(k))
   final(k,W.leave(skip),m,10n)
 
 def output(ptr: Nat, xs: List<&2,Nat>) -> W.Slot:
@@ -118,9 +137,9 @@ def output(ptr: Nat, xs: List<&2,Nat>) -> W.Slot:
 
 def saved(k: Layout, ls: W.Locals) -> W.Slot:
   match k:
-    case Bare{}:
+    case Bare{n}:
       W.get(ls,2n)
-    case Framed{}:
+    case Framed{n}:
       W.Frame{0n}
 
 def seed(+k: Layout, +ls: W.Locals, ptr: Nat, xs: List<&2,Nat>, x: Nat) -> W.Locals:
@@ -152,9 +171,9 @@ def flagged(x: Nat) -> Nat:
 
 def temporary(k: Layout) -> Nat:
   match k:
-    case Bare{}:
+    case Bare{n}:
       2n
-    case Framed{}:
+    case Framed{n}:
       3n
 
 # The exact versions of the locals at the back edge. The optional
@@ -476,9 +495,9 @@ def arguments(ptr: Nat, xs: List<&2,Nat>, x: Nat) -> W.Locals:
 
 def allocate(k: Layout, ls: W.Locals) -> W.Locals:
   match k:
-    case Bare{}:
+    case Bare{n}:
       ls
-    case Framed{}:
+    case Framed{n}:
       W.SetAt{3n,W.Frame{0n},W.SetAt{3n,W.Frame{8n},W.SetAt{2n,W.Frame{0n},ls}}}
 
 def start(+k: Layout, ptr: Nat, xs: List<&2,Nat>, +x: Nat) -> W.Locals:
@@ -489,8 +508,8 @@ def section(+k: Layout, +ops: W.Code, ptr: Nat, +xs: List<&2,Nat>, +x: Nat,
   ls = start(k,ptr,xs,x)
   input = state(k,xs,Nil{},0n,0n)
   jump = W.rounds(fuel,ops,W.Jump{0n,ls,input},m)
-  after = W.limited(W.End{},jump,m,limit)
-  skip = W.limited(W.Step{W.Unreachable{},W.End{}},W.leave(after),m,limit)
+  after = W.limited_in(W.End{},jump,m,limit,budget(k))
+  skip = W.limited_in(W.Step{W.Unreachable{},W.End{}},W.leave(after),m,limit,budget(k))
   final(k,W.leave(skip),m,limit)
 
 def entry(+k: Layout, ops: W.Code, ptr: Nat, +xs: List<&2,Nat>, +x: Nat, m: Nat, limit: Nat, fuel: Nat) -> S.Value:

@@ -211,8 +211,8 @@ def count(xs: List<&2,Nat>, +ys: List<&2,Nat>) ->
 
 # A returned segment publishes the relative length and cursor in
 # the caller's coordinate system, and discards all scratch contents.
-def publish(ls: W.Locals, prefix: List<&2,Nat>, xs: List<&2,Nat>, +len: Nat, spare: Nat) -> W.Flow:
-  area : W.Workspace = W.Area{0n,W.BaseLocals{},W.Unknown{}}
+def publish(ls: W.Locals, prefix: List<&2,Nat>, xs: List<&2,Nat>, +len: Nat, spare: Nat, top: Nat) -> W.Flow:
+  area : W.Workspace = W.Area{top,W.BaseLocals{},W.Unknown{}}
   state : W.State = W.Writing{W.Saved{},prefix,xs,len,len,spare,area}
   W.Fork{True{},W.Run{ls,W.EmptyStack{},state},W.Trap{}}
 
@@ -233,24 +233,25 @@ law segment_return:
   for +xs: List<&2,Nat>
   for +data: List<&2,Nat>
   for +spare: Nat
+  for +top: Nat
   for returned: {W.observe(flow) == S.Good{S.Buffer{Nil{},data}} : S.Value}
   for room: {True{} == Nat.is_le(Nat.add(S.count(xs),10n),spare) : Bool}
   for fits: {True{} == Nat.is_le(S.count(data),10n) : Bool}
-  {W.merge(W.observe(flow),ls,prefix,xs,S.count(xs),S.count(xs),spare) ==
-   publish(ls,prefix,S.concat(xs,data),Nat.add(S.count(xs),S.count(data)),spare) : W.Flow}
+  {W.merge(W.observe(flow),ls,prefix,xs,S.count(xs),S.count(xs),spare,top) ==
+   publish(ls,prefix,S.concat(xs,data),Nat.add(S.count(xs),S.count(data)),spare,top) : W.Flow}
 
-def segment_return(flow,ls,prefix,xs,data,spare,returned,room,fits):
+def segment_return(flow,ls,prefix,xs,data,spare,top,returned,room,fits):
   +i = S.count(xs)
   +end = S.concat(xs,data)
   +n = S.count(end)
   +v : S.Value = S.Good{S.Buffer{Nil{},data}}
-  %count(xs,data) : {W.merge(W.observe(flow),ls,prefix,xs,i,i,spare) == publish(ls,prefix,end,_,spare) : W.Flow}
+  %count(xs,data) : {W.merge(W.observe(flow),ls,prefix,xs,i,i,spare,top) == publish(ls,prefix,end,_,spare,top) : W.Flow}
   %Equal.sym(S.Value,W.observe(flow),v,returned) :
-    {W.merge(_,ls,prefix,xs,i,i,spare) == publish(ls,prefix,end,n,spare) : W.Flow}
-  +area : W.Workspace = W.Area{0n,W.BaseLocals{},W.Unknown{}}
+    {W.merge(_,ls,prefix,xs,i,i,spare,top) == publish(ls,prefix,end,n,spare,top) : W.Flow}
+  +area : W.Workspace = W.Area{top,W.BaseLocals{},W.Unknown{}}
   +state : W.State = W.Writing{W.Saved{},prefix,end,n,n,spare,area}
   %accepted(i,S.count(data),spare,room,fits) :
-    {W.Fork{_,W.Run{ls,W.EmptyStack{},state},W.Trap{}} == publish(ls,prefix,end,n,spare) : W.Flow}
+    {W.Fork{_,W.Run{ls,W.EmptyStack{},state},W.Trap{}} == publish(ls,prefix,end,n,spare,top) : W.Flow}
   {==}
 
 # The scratch reservation is an upper bound. Only the bytes the
@@ -264,6 +265,7 @@ law absolute_segment:
   for +rest: List<&2,Nat>
   for +data: List<&2,Nat>
   for +spare: Nat
+  for +top: Nat
   for +ls: W.Locals
   for +flow: W.Flow
   for returned: {W.observe(flow) == S.Good{S.Buffer{Nil{},data}} : S.Value}
@@ -272,18 +274,45 @@ law absolute_segment:
   for fits: {True{} == Nat.is_le(S.count(data),10n) : Bool}
   {put_block(Nat.add(S.count(before),Nat.add(S.count(prefix),S.count(xs))),data,
        M.append(before,M.append(prefix,M.append(xs,M.append(old,rest))))) ==
-   memory(W.merge(W.observe(flow),ls,prefix,xs,S.count(xs),S.count(xs),spare),before,rest) :
+   memory(W.merge(W.observe(flow),ls,prefix,xs,S.count(xs),S.count(xs),spare,top),before,rest) :
    Maybe<&2,List<&2,Nat>>}
 
-def absolute_segment(before,prefix,xs,old,rest,data,spare,ls,flow,returned,width,room,fits):
+def absolute_segment(before,prefix,xs,old,rest,data,spare,top,ls,flow,returned,width,room,fits):
   +original = M.append(xs,M.append(old,rest))
   +end = M.append(S.concat(xs,data),rest)
   +i = S.count(xs)
   +pos = Nat.add(S.count(prefix),i)
-  +f = W.merge(W.observe(flow),ls,prefix,xs,i,i,spare)
-  +success = publish(ls,prefix,S.concat(xs,data),Nat.add(i,S.count(data)),spare)
-  %Equal.sym(W.Flow,f,success,segment_return(flow,ls,prefix,xs,data,spare,returned,room,fits)) :
+  +f = W.merge(W.observe(flow),ls,prefix,xs,i,i,spare,top)
+  +success = publish(ls,prefix,S.concat(xs,data),Nat.add(i,S.count(data)),spare,top)
+  %Equal.sym(W.Flow,f,success,segment_return(flow,ls,prefix,xs,data,spare,top,returned,room,fits)) :
     {put_block(Nat.add(S.count(before),pos),data,M.append(before,M.append(prefix,original))) ==
      memory(_,before,rest) : Maybe<&2,List<&2,Nat>>}
   block_offset(before,pos,data,M.append(prefix,original),M.append(prefix,end),
     block_offset(prefix,i,data,original,end,block_at(xs,data,old,rest,width)))
+
+# Subtracting the caller's allocation and checking a new frame there
+# leaves exactly the offsets that fit in the original scratch region.
+law scratch_bound:
+  for +budget: Nat
+  for +top: Nat
+  for +width: Nat
+  for entry: W.Flow
+  for xs: List<&2,Nat>
+  for ys: List<&2,Nat>
+  for i: Nat
+  for j: Nat
+  for cap: Nat
+  {Bool.and(Nat.is_le(top,budget),
+     Nat.is_le(width,W.unallocated(W.Segment{entry,xs,ys,i,j,cap,top},budget))) ==
+   Nat.is_le(Nat.add(top,width),budget) : Bool}
+
+def scratch_bound(budget,top,width,entry,xs,ys,i,j,cap):
+  match budget top:
+    case 0n 0n:
+      {==}
+    case 0n 1n+t:
+      {==}
+    case 1n+b 0n:
+      {==}
+    case 1n+b 1n+t:
+      scratch_bound(b,t,width,entry,xs,ys,i,j,cap)

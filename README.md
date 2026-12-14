@@ -220,6 +220,19 @@ reserved scratch space. Verify one directly with
   --module ../goose-to-wasm/selfhost/wasm.goose --wasm -O2
 ```
 
+A terminal `if` in a writer may select between blocks of byte appends
+and direct calls. For example, [`wb_op`](examples/emission/instruction)
+uses two or three bytes for a small immediate and calls the shared
+integer writer for larger values. The [memory instruction writer](examples/emission/memory)
+also writes an alignment byte. Their laws cover every input, including
+the two boundaries where the implementations change.
+
+```sh
+s=../goose-to-wasm/selfhost
+./gooxedo verify "$s/main.goose" wb_mem examples/emission/memory \
+  --module "$s/wasm.goose" --wasm -O2
+```
+
 ### Variable-length integers
 
 The [unsigned LEB128 writer](examples/emission/uleb) treats all 64 bits
@@ -412,13 +425,13 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [96 functions](examples/compiler.json)
-in that build. They include 89 compiler routines and seven
+as one optimized Wasm library and proves [98 functions](examples/compiler.json)
+in that build. They include 91 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,707 implemented top-level functions in the checked selfhost sources
+2,705 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
 - [`wb_u`](examples/emission/uleb) and [`wb_s`](examples/emission/sleb)
@@ -428,6 +441,10 @@ as unproved. This count depends on the checkout.
   [`wb_s_width`](examples/emission/signed-width) predict those exact
   lengths. [`wb_local_len`](examples/emission/local-width) also counts
   the opcode for a nonnegative local index.
+- [`wb_op`](examples/emission/instruction) writes the low eight bits
+  of the opcode and the shortest unsigned encoding of the immediate.
+  [`wb_mem`](examples/emission/memory) places the low seven bits of
+  the alignment between the opcode and encoded offset.
 - [Names](examples/emission/name), [sections](examples/emission/section),
   [signatures](examples/emission/signature), [imports](examples/emission/import)
   and [exports](examples/emission/export) append the specified fields

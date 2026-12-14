@@ -303,3 +303,31 @@ def links(code: W.Code, after: List<&2, Binding>) -> List<&2, Binding>:
 
 def calls(code: W.Code) -> List<&2, Binding>:
   links(code, [])
+
+# A scratch frame used by an inlined or linked helper is still a
+# requirement on the entry to the root. Count even unreachable uses.
+def framed(code: W.Code) -> Bool:
+  match code:
+    case W.End{}:
+      False{}
+    case W.Step{W.ReadFrame{},tail}:
+      True{}
+    case W.Step{W.WriteFrame{},tail}:
+      True{}
+    case W.Step{i,tail}:
+      framed(tail)
+    case W.Block{body,tail}:
+      Bool.or(framed(body),framed(tail))
+    case W.Loop{body,tail}:
+      Bool.or(framed(body),framed(tail))
+    case W.Call{i,arity,body,tail}:
+      Bool.or(framed(body),framed(tail))
+    case W.IfVoid{yes,tail}:
+      Bool.or(framed(yes),framed(tail))
+    case W.If32{yes,no,tail}:
+      Bool.or(framed(yes),Bool.or(framed(no),framed(tail)))
+    case W.If64{yes,no,tail}:
+      Bool.or(framed(yes),Bool.or(framed(no),framed(tail)))
+
+def scratch(code: W.Code) -> Nat:
+  Bool.pick(Nat,framed(code),W.scratch(),0n)

@@ -398,6 +398,12 @@ law linkage:
 def linkage():
   {{==}}
 
+law scratch:
+  {{E.scratch(code()) == {self.metadata.get("scratch_bytes", 0)}n : Nat}}
+
+def scratch():
+  {{==}}
+
 law execution:
 {binder}  for m: Nat
   {{{wasm} == {goose} : S.Value}}
@@ -441,6 +447,15 @@ def writer_space(ir, functions):
             added, used = reservation(target["node"])
             return added, [length_of(args[i]) for i in used]
 
+        def choice(index):
+            n = nodes[index]
+            if n["kind"] == 11:
+                return block(index)
+            expect(n["kind"] == 27, "expected terminal writer condition")
+            a, xs = choice(n["right"])
+            b, ys = choice(n["third"]) if n["third"] >= 0 else (0, [])
+            return max(a, b), xs + ys
+
         def block(body):
             size = early = 0
             lengths = []
@@ -453,6 +468,10 @@ def writer_space(ir, functions):
                         added, used = amount(actions[0])
                         early = max(early, size + added)
                         lengths.extend(used)
+                elif stmt["kind"] == 33:
+                    added, used = choice(stmt["first"])
+                    size += added
+                    lengths.extend(used)
                 elif stmt["kind"] == 30:
                     added, used = block(stmt["right"])
                     size += limits[root] * added
@@ -546,7 +565,7 @@ def decode(ir, captured, source, stats, module):
                    "forwarding list read outside resolver profile")
     if resolver and not captured.writer:
         meta["empty_channels"] = True
-    if any("W.ReadFrame{}" in b.code for b in bodies.values()):
+    if any("W.ReadFrame{}" in b.code or "W.WriteFrame{}" in b.code for b in bodies.values()):
         meta["scratch_bytes"] = 48
     if captured.reference:
         meta["record"] = {"bytes": 16, "slice_offset": 0, "position_offset": 8}

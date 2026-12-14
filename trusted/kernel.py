@@ -652,6 +652,12 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False):
         checks["encoded_instructions_sha256"] = audit_encoding(kernel, module, target)
         if "calls" in target or "Target_3a_linkage : " in kernel:
             checks["encoded_callees_sha256"] = audit_links(kernel, module, target)
+        if "\nEncode_3a_scratch :" in kernel:
+            size = target.get("scratch_bytes", 0)
+            expected = f"{{(Encode_3a_scratch Target_3a_code) == {nat(size)} : Nat}}"
+            if f"Target_3a_scratch : {expected} =" not in kernel.splitlines():
+                raise ValueError("scratch reservation differs from the BendTT theorem")
+            checks["scratch_bytes"] = size
         if signature and signature.get("writer"):
             statement = re.search(r"^Store_3a_absolute__store : (.+) =$", kernel, re.M)
             if not statement or not all(token in statement[1] for token in
@@ -673,6 +679,11 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False):
                                                 (*tokens, "Wasm_3a_observe", "Wasm_3a_merge")):
                         raise ValueError(f"missing {name} theorem in BendTT")
                     checks[name] = statement[1]
+            if "\nWasm_3a_unallocated :" in kernel:
+                statement = re.search(r"^Store_3a_scratch__bound : (.+) =$", kernel, re.M)
+                if not statement or "Wasm_3a_unallocated" not in statement[1]:
+                    raise ValueError("missing scratch_bound theorem in BendTT")
+                checks["scratch_bound"] = statement[1]
         if target.get("memory"):
             for name in ("absolute_load", "load_in_bounds", "no_address_wrap", "effective_address"):
                 label = "Memory_3a_" + name.replace("_", "__")

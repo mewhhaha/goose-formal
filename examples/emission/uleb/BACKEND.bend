@@ -19,6 +19,10 @@ def arguments(+xs: List<&2,Nat>, +x: Nat, +ptr: Nat) ->
 def root() -> {Call.code() == Target.code() : W.Code}:
   {==}
 
+def primary(+ls: W.Locals, +m: Nat) ->
+  {W.run(Call.code(),ls,m) == W.run_in(Call.code(),ls,m,10n,Call.space()) : S.Value}:
+  {==}
+
 def Target.execution(xs,x,ptr,m):
   +xs = xs
   +x = x
@@ -30,5 +34,7 @@ def Target.execution(xs,x,ptr,m):
     {W.run(Target.code(),_,m) == source : S.Value}
   %root() : {W.run(_,H.arguments(ptr,xs,B.low(64n,x)),m) == source : S.Value}
   Equal.trans(S.Value,W.run(Call.code(),H.arguments(ptr,xs,B.low(64n,x)),m),S.Good{v},source,
-    Call.correct(xs,x,ptr,m),
+    Equal.trans(S.Value,W.run(Call.code(),H.arguments(ptr,xs,B.low(64n,x)),m),
+      W.run_in(Call.code(),H.arguments(ptr,xs,B.low(64n,x)),m,10n,Call.space()),S.Good{v},
+      primary(H.arguments(ptr,xs,B.low(64n,x)),m),Call.correct(xs,x,ptr,m)),
     Equal.sym(S.Value,source,S.Good{v},R.returned(C.tree(),C.inputs(xs,x),m,v,L.emit(xs,x))))
