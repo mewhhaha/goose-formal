@@ -793,6 +793,40 @@ The runtime test invokes each compiled overload with empty, exact-fit,
 negative and oversized requests, including both i64 extremes. It compares
 the whole packed word, flag and linear memory on every call.
 
+## Slice iteration
+
+[`same_bytes`](../examples/iterate/same) operates on two packed
+slices. Both ranges must be live and readable, and overlapping
+positions must agree. The proof permits shared storage. The resolver
+profile assumes no active forwarding channels (global 11 is zero).
+These ABI conditions apply even though the source contract needs no
+extra precondition.
+
+The [source interpreter](../src/Goose.bend) expands a `for` over a
+parameter into one checked read per element, with an explicit
+continuation for normal completion. Each step either returns early or
+passes a value and the next index to its successor. A failed read
+propagates a fault. The [translation proof](../examples/iterate/same/PROOF.bend)
+relates that expansion to a direct recursive model for every input
+length, including zero.
+
+The Wasm interpreter gives an unsigned counter loop one pass per
+element plus a final test. It executes the quoted body on each
+backedge, including the resolver calls, and traps on exhaustion.
+[Backedge.bend](../src/Backedge.bend) proves that bringing the first
+nine locals to the front of the assignment history preserves every
+local lookup. The history still contains all higher indices.
+
+The [invariant](../src/Sequence.bend) relates the index to the
+unconsumed suffix of each list. [Iteration.bend](../src/Iteration.bend)
+proves that a nonempty suffix makes the load and increment safe and
+that the load returns its head. An empty suffix forces the exit test.
+The [execution proof](../examples/iterate/same/BACKEND.bend) uses
+these facts for both loads, the extra second-slice check at `-O0`,
+the mismatch branch, and the final return. The result agrees with
+elementwise list equality. The compiler plan checks the selected
+top-level body, with no claim about inlined copies at other sites.
+
 ## Loops
 
 The [pure](../examples/read_name/BACKEND.bend) and

@@ -1,5 +1,5 @@
 import Base
-import ./Finite.bend as N
+import ./Backedge.bend as Edge
 import ./Bits.bend as B
 import ./Bounds.bend as A
 import ./Groups.bend as F
@@ -13,19 +13,6 @@ import ./Slices.bend as L
 import ./Store.bend as T
 import ./Wasm.bend as W
 
-def selected(+ls: W.Locals, +i: Nat, +j: Nat, b: Bool, p: {Nat.is_eq(i,j) == b : Bool}) ->
-  {Bool.pick(W.Slot,b,W.get(ls,j),W.get(ls,i)) == W.get(ls,i) : W.Slot}:
-  match b:
-    case True{}:
-      %N.reflect(i,j,%Equal.sym(Bool,Nat.is_eq(i,j),True{},p) : N.Passed(Some{_}) Unit{}) : {W.get(ls,_) == W.get(ls,i) : W.Slot}
-      {==}
-    case False{}:
-      {==}
-
-def view(+ls: W.Locals, +i: Nat, +key: Nat) ->
-  {W.get(W.refresh(key,ls),i) == W.get(ls,i) : W.Slot}:
-  selected(ls,i,key,Nat.is_eq(i,key),{==})
-
 law visible:
   for body: W.Code
   for +ls: W.Locals
@@ -36,9 +23,9 @@ def visible(body,ls,i):
   +n = W.first_local(body)
   +saved = W.refresh(0n,ls)
   +frame = W.refresh(2n,saved)
-  %view(ls,i,0n) : {W.get(W.refresh(n,frame),i) == _ : W.Slot}
-  %view(saved,i,2n) : {W.get(W.refresh(n,frame),i) == _ : W.Slot}
-  view(frame,i,n)
+  %Edge.view(ls,i,0n) : {W.get(W.refresh(n,frame),i) == _ : W.Slot}
+  %Edge.view(saved,i,2n) : {W.get(W.refresh(n,frame),i) == _ : W.Slot}
+  Edge.view(frame,i,n)
 
 # The optimized form saves global zero in local 2 and allocates an
 # eight-byte frame for the inlined two-byte fast path.
@@ -72,33 +59,8 @@ def allowance(caller: W.Code) -> Nat:
     case _:
       W.scratch()
 
-def found(a: W.Code, b: W.Code) -> W.Code:
-  match a:
-    case W.End{}:
-      b
-    case c:
-      c
-
-# These projections only suggest an invariant. Definitional equality
-# with the execution of the entire encoded program is required below.
 def body(code: W.Code) -> W.Code:
-  match code:
-    case W.End{}:
-      W.End{}
-    case W.Step{i,tail}:
-      body(tail)
-    case W.Call{i,arity,callee,tail}:
-      body(tail)
-    case W.Block{inner,tail}:
-      found(body(inner),body(tail))
-    case W.Loop{inner,tail}:
-      inner
-    case W.If32{yes,no,tail}:
-      body(tail)
-    case W.If64{yes,no,tail}:
-      body(tail)
-    case W.IfVoid{yes,tail}:
-      body(tail)
+  Edge.body(code)
 
 def counter(k: Layout) -> Nat:
   match k:

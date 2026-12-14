@@ -60,7 +60,7 @@ def parameter_name(fn, ty):
     for ref in borrows(fn):
         if ref["id"] == ty:
             return ref["name"]
-    if fn.get("writer", {}).get("slice_id") == ty:
+    if fn.get("writer", {}).get("slice_id") == ty or fn.get("slice_id") == ty:
         return "u8[:]"
     return TYPES[ty][0]
 
@@ -143,6 +143,10 @@ class Capture:
     @property
     def writer(self):
         return self.evidence["functions"][0].get("writer")
+
+    @property
+    def traversal(self):
+        return self.evidence["functions"][0].get("traversal", False)
 
     @property
     def counter_loop(self):
@@ -241,6 +245,21 @@ def inputs({", ".join(params)}) -> G.Env:
         payload = "Bool" if self.predicate else "S.Atom"
         success = "Some{answer}" if self.predicate else "S.Good{answer}"
         lemma = "success" if self.predicate else "returned"
+        verified = f"R.{lemma}(C.tree(), C.inputs({args}), modulus, answer, ok)"
+        translate = "{==}"
+        bridge = ""
+        if self.traversal:
+            translate = f"User.translation({args})"
+            inputs = ", ".join("+" + p for p in params)
+            bridge = f"""def translated({inputs}, +modulus: Nat, +answer: {payload},
+               ok: {{{invocation} == {success} : {result}}}) ->
+  {{{evaluation('S.Modulo{modulus}')} == {success} : {result}}}:
+  R.{lemma}(C.tree(), C.inputs({args}), modulus, answer,
+    %translation({args}) : {{_ == {success} : {result}}}
+    ok)
+
+"""
+            verified = f"translated({args}, modulus, answer, ok)"
         proof = imports + f"""import ./Refine.bend as R
 import ./Capture.bend as C
 import ./Model.bend as Model
@@ -250,16 +269,16 @@ law translation:
 {context}  {{{invocation} == {evaluation('S.Exact{}')} : {result}}}
 
 def translation({args}):
-  {{==}}
+  {translate}
 
-law preservation:
+{bridge}law preservation:
 {context}  for modulus: Nat
   for answer: {payload}
   for ok: {{{invocation} == {success} : {result}}}
   {{{evaluation('S.Modulo{modulus}')} == {success} : {result}}}
 
 def preservation({", ".join(names + ["modulus", "answer", "ok"])}):
-  R.{lemma}(C.tree(), C.inputs({args}), modulus, answer, ok)
+  {verified}
 """
         return {"Capture.bend": program, "Verify.bend": proof,
                 "capture.json": json.dumps(self.evidence, indent=2) + "\n"}
@@ -754,6 +773,7 @@ class Projection:
             if len(references) > 1:
                 projected = {**projected, "others": references[1:]}
         slots = []
+        slice_id = None
         for i, p in enumerate(params):
             desc = references[i] if i < len(references) else None
             if writer and i and p["type_id"] not in TYPES:
@@ -761,10 +781,19 @@ class Projection:
                 if mutable_bytes(t):
                     require(writer.setdefault("slice_id", t["id"]) == t["id"], "mixed slice representations")
                     desc = {"name": "u8[:]"}
+            elif not leading and p["type_id"] not in TYPES:
+                t = row(self.types, p["type_id"])
+                if mutable_bytes(t):
+                    require(slice_id in (None, t["id"]), "mixed slice representations")
+                    slice_id = t["id"]
+                    desc = {"name": "u8[:]"}
+                    self.memory = True
             slots.append(self.bind(fn, p, 4, scope, desc))
         entry = {"root": key, "function": token["text"], "source": token["source"],
                  "index": len(self.functions), "params": [p["type_id"] for p in params],
                  "slots": slots, "results": results, "reference": ref}
+        if slice_id is not None:
+            entry["slice_id"] = slice_id
         if writer:
             entry["writer"] = writer
         if product:
@@ -1021,12 +1050,56 @@ class Projection:
                 else:
                     early = self.returned(fn, action, results, scope)
                     prefixes.append(f"G.If{{{cond}, G.Block{{{early}}},")
+            elif n["kind"] == 29:
+                require(n["next"] == statements[-1]["id"], "expected a final slice traversal")
+                return self.traverse(fn, n, statements[-1], results, scope)
             elif n["kind"] == 36:
                 slot, _, updated = self.increment(n, scope)
                 prefixes.append(f"G.Let{{{slot}n, {updated},")
             else:
                 raise ValueError(f"IR capture: unsupported statement {n['id']}")
         return self.returned(fn, statements[-1], results, scope)
+
+    def traverse(self, fn, loop, last, results, scope):
+        source = row(self.nodes, loop["left"])
+        block = row(self.nodes, loop["right"])
+        self.record(block)
+        require(loop["type_id"] == 0 and loop["third"] == loop["coerced_type"] == loop["captures"] == -1
+                and source["kind"] == 17 and source["symbol"] in scope and block["kind"] == 11
+                and len(results) == 1, "expected a traversal of one slice")
+        entry = self.functions[fn["id"]]
+        self.term(source["id"], scope)
+        src = self.bindings[source["symbol"]]["slot"]
+        require(entry["index"] == 0 and src in entry["slots"]
+                and source["type_id"] in (12, entry.get("slice_id")), "expected a byte slice parameter")
+        names = list(chain(self.nodes, loop["first"]))
+        require([v["type_id"] for v in names] in ([6], [6, 5]), "expected byte and optional i64 index")
+        inner = scope.copy()
+        slots = [self.bind(fn, v, 48, inner) for v in names]
+        item = slots[0]
+        # An omitted index is private to the loop. Its slot cannot be
+        # named by the source body and is outside all live bindings.
+        if len(slots) == 2:
+            index = slots[1]
+        else:
+            index = len(self.bindings)
+            self.bindings[-1-loop["id"]] = {"slot": index, "name": None, "owner": fn["id"],
+                                             "type": "i64", "node": loop["id"]}
+        test = row(self.nodes, block["first"])
+        self.record(test)
+        require(test["kind"] == 27 and test["type_id"] == 0 and test["next"] == test["third"] == -1
+                and row(self.nodes, test["left"])["type_id"] == 1, "expected a guarded loop return")
+        then = row(self.nodes, test["right"])
+        self.record(then)
+        require(then["kind"] == 11, "expected a block after the loop guard")
+        cond = self.term(test["left"], inner)
+        early = self.returned(fn, row(self.nodes, then["first"]), results, inner)
+        finish = self.returned(fn, last, results, scope)
+        self.memory = True
+        entry["traversal"] = True
+        advance = f"G.Pair{{G.Integer{{0n}}, G.Endpoint{{G.Integer{{1n}}, G.Name{{{index}n}}}}}}"
+        body = f"G.If{{{cond}, G.Block{{{early}}}, {advance}}}"
+        return f"G.Each{{{src}n, {item}n, {index}n, {item}n, {body}, {finish}}}"
 
     def increment(self, action, scope):
         token = self.record(action)
@@ -1514,8 +1587,10 @@ class Projection:
         if k == 20:
             return self.call(n, scope)
         if k == 22 and ty == 6 and t["text"] == "[":
-            require(row(nodes, n["left"])["type_id"] == 12 and row(nodes, n["right"])["type_id"] == 5
-                    and n["third"] == -1 and sym == -1, "unsupported indexing")
+            data_type = row(nodes, n["left"])["type_id"]
+            require((data_type == 12 or mutable_bytes(row(self.types, data_type)))
+                    and row(nodes, n["right"])["type_id"] == 5 and n["third"] == sym == -1,
+                    "unsupported indexing")
             self.memory = True
             data = term(n["left"])
             at = row(nodes, n["right"])
@@ -1604,6 +1679,8 @@ def capture_root(ir, root):
         parameters = fields + fn["params"][len(records):]
     if writer := fn.get("writer"):
         parameters = [12, *(12 if t == writer.get("slice_id") else t for t in fn["params"][1:])]
+    if "slice_id" in fn:
+        parameters = [12 if t == fn["slice_id"] else t for t in parameters]
     if flags:
         evidence["globals"] = flags
         parameters = [*parameters, *([1] * len(flags))]

@@ -1699,6 +1699,44 @@ if (name === "at" && signature.projected) {
   for (const id of ids) {
     assert.equal(call(id), table[Number(id - 89n)] ?? -1n);
   }
+} else if (name === "same_bytes") {
+  const {memory, a} = instance.exports;
+  const bytes = Buffer.from(memory.buffer);
+  const before = Buffer.alloc(bytes.length);
+  const slice = (p, n) => BigInt(p) | (BigInt(n) << 32n);
+  assert(wasm.empty_channels);
+  let seed = 8093;
+  function compare(p, n, q, m) {
+    bytes.copy(before);
+    const equal = before.subarray(p, p + n).equals(before.subarray(q, q + m));
+    assert.equal(call(slice(p, n), slice(q, m)), Number(equal));
+    assert.equal(memory.buffer, bytes.buffer);
+    assert(bytes.equals(before));
+    assert.equal(a.value, 0);
+  }
+  for (const n of [0, 1, 2, 3, 10, 11, 127, 128, 255, 256, 4097, 16385]) {
+    const p = 131, q = bytes.length - n;
+    assert(p + n < q);
+    for (let i = 0; i < n; ++i) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      bytes[p + i] = seed >>> 24;
+    }
+    bytes.copy(bytes, q, p, p + n);
+    compare(p, n, q, n);
+    compare(q, n, q, n);
+    compare(p, n + 1, q, n);
+    if (!n) continue;
+    compare(q, n, p, n - 1);
+    for (const j of new Set([0, n >> 1, n - 1])) {
+      bytes[q + j] ^= 0x80;
+      compare(p, n, q, n);
+      bytes[q + j] ^= 0x80;
+    }
+    bytes.fill(0x5a, p, p + n + 1);
+    compare(p, n, p + 1, n);
+    bytes[p + n] = 0;
+    compare(p + 1, n, p, n);
+  }
 } else if (name.startsWith("gp_")) {
   const bytes = Buffer.from(instance.exports.memory.buffer);
   const initial = Buffer.from(bytes);

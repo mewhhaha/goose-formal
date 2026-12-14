@@ -459,6 +459,8 @@ def execute_simulation(e, env, m):
         +a => +b => G.execute(rest,G.Bind{state,b,G.Bind{out,a,env}},S.Exact{}),
         +a => +b => G.execute(rest,G.Bind{state,b,G.Bind{out,a,env}},S.Modulo{m}),
         +a => +b => execute_simulation(rest,G.Bind{state,b,G.Bind{out,a,env}},m))
+    case G.Each{src, item, index, acc, body, finish}:
+      Unit{}
     case G.Loop{limit, out, state, body}:
       Unit{}
     case G.SignedShr{x, y}:
@@ -609,7 +611,7 @@ law simulation:
   Refines(G.eval(e, env, S.Exact{}), G.eval(e, env, S.Modulo{m}))
 
 def simulation(e, env, m):
-  execute_simulation(G.prepare(e),env,m)
+  execute_simulation(G.prepare(env,e),env,m)
 
 def HasAnswer(x: Maybe<&2, Bool>) -> Type:
   match x:

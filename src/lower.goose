@@ -632,7 +632,8 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             reject(ir, n, "checked signed cast requires a slice length");
         }
         expr(c, n.left, work, out);
-    } else if n.kind == N_INDEX && n.ty == U8 && ir.nodes[n.left].ty == BYTES && ir.nodes[n.right].ty == I64 {
+    } else if n.kind == N_INDEX && n.ty == U8 && ir.nodes[n.left].ty >= 0 &&
+              byte_slice(ir.types[ir.nodes[n.left].ty]) && ir.nodes[n.right].ty == I64 {
         work.memory = true;
         out.append("S.apply(~S.index, "); expr(c, n.left, work, out); out.append(", ");
         // The index operation itself checks the mathematical sum against
@@ -694,7 +695,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                 reject(ir, n, "unsupported builtin call");
             }
             let input = ir.nodes[n.first].ty;
-            if input == BYTES || (writer(ir, c.function) && input >= 0 && byte_slice(ir.types[input])) {
+            if input >= 0 && byte_slice(ir.types[input]) {
                 out.append("S.length("); expr(c, n.first, work, out); out.push(')');
             } else {
                 let slot, pos = table_member(c, ir.nodes[n.first], work);
@@ -1232,6 +1233,70 @@ fn emit_writer(ir: IR, index: i64, work: Work&, result: u8[>..]&) {
     result.append(entry);
 }
 
+// Traverse the whole slice or leave through a guarded early return.
+// The generated recursive function consumes one byte of fuel per step.
+fn emit_each(c: Context, n: Node, start: i64, close: i64, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    if c.cell >= 0 || n.first < 0 || n.right < 0 || n.left < 0 || n.next < 0 ||
+       n.third >= 0 || ir.nodes[c.function.left].next >= 0 {
+        reject(ir, n, "expected a slice traversal and a final return");
+    }
+    let source = ir.nodes[n.left];
+    let input = latest(c.bindings, source.symbol);
+    let item = ir.nodes[n.first];
+    let loop_body = ir.nodes[n.right];
+    if source.kind != N_NAME || input < 0 || source.ty < 0 || !byte_slice(ir.types[source.ty]) ||
+       item.kind != N_BINDING || item.ty != U8 || item.symbol < 0 || loop_body.kind != N_BLOCK || loop_body.first < 0 {
+        reject(ir, n, "expected a byte slice and byte binding");
+    }
+    let test = ir.nodes[loop_body.first];
+    if test.kind != N_IF || test.third >= 0 || test.next >= 0 || test.left < 0 || test.right < 0 ||
+       ir.nodes[test.left].ty != BOOL || ir.nodes[test.right].kind != N_BLOCK {
+        reject(ir, test, "expected a guarded return");
+    }
+    var bindings: Binding[>..] = [];
+    bindings.append(c.bindings);
+    let pos = bindings.len;
+    if item.next >= 0 {
+        let ix = ir.nodes[item.next];
+        if ix.kind != N_BINDING || ix.ty != I64 || ix.symbol < 0 || ix.next >= 0 {
+            reject(ir, ix, "expected an i64 index");
+        }
+        bindings.push(Binding { ix.symbol, I64 });
+    } else {
+        bindings.push(Binding { -1, I64 });
+    }
+    bindings.push(Binding { item.symbol, U8 });
+    work.memory = true;
+    out.append(str("traverse(S.span(v", input, ")"));
+    for i in pos { out.append(str(", v", i)); }
+    out.append(", 0n");
+    flag_args(work.shared, true, false, out);
+    for i in close + 1 { out.push(')'); }
+    var entry: u8[>..] = [];
+    entry.append(out[start..]);
+    out.resize(start, 0);
+    out.append("def traverse(fuel: Nat");
+    for i in pos { out.append(str(", +v", i, ": S.Value")); }
+    out.append(", +at: Nat");
+    flag_args(work.shared, true, true, out);
+    out.append(") -> S.Value:\n  match fuel:\n    case 0n:\n      ");
+    emit_result(c, n.next, work, out);
+    out.append(str("\n    case 1n+n:\n      +v", pos, " = S.word(at)\n      "));
+    out.append(str("S.bind(S.apply(~S.index, v", input, ", v", pos, "), +v", pos + 1, " => S.choose("));
+    let active = Context { ir, bindings, c.function, -1 };
+    expr(active, test.left, work, out);
+    out.append(", ");
+    emit_result(active, ir.nodes[test.right].first, work, out);
+    out.append(", traverse(n");
+    for i in pos { out.append(str(", v", i)); }
+    out.append(", 1n+at");
+    flag_args(work.shared, true, false, out);
+    out.append(")))\n\n");
+    out.append(entry);
+    out.append("\n\n");
+}
+
 fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     let start = out.len;
     let f = ir.nodes[index];
@@ -1383,6 +1448,9 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
             expr(c, n.right, work, out);
             out.append(str(", +v", bindings.len, " => "));
             bindings.push(Binding { n.symbol, n.ty });
+        } else if n.kind == N_FOR {
+            emit_each(c, n, start, close, work, out);
+            return;
         } else if counted(ir, n) {
             emit_counted(c, index, n, start, close, work, out);
             return;
@@ -1525,7 +1593,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
             id = ir.nodes[id].next;
             continue;
         }
-        if writer(ir, f) && byte_slice(ir.types[ty]) {
+        if (writer(ir, f) || ty != BYTES) && byte_slice(ir.types[ty]) {
             out.append(str("+p", i, ": List<&2, Nat>"));
             args.append(str("S.view(p", i, ")"));
             i += 1;

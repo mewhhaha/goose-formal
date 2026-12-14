@@ -382,6 +382,11 @@ def audit_inputs(kernel, signature, capture, function, target):
             groups.append((len(fields), observed))
             fields.extend(observed)
         params = [field["type"] for field in fields] + params[len(records):]
+    if "slice_id" in root:
+        kind = root["slice_id"]
+        if ref or writer or projected or not memory or kind in TYPES or kind not in params:
+            raise ValueError("invalid input slice")
+        params = [12 if t == kind else t for t in params]
     ordinary = len(params)
     flags = capture.get("globals", [])
     params = params + [1] * len(flags)

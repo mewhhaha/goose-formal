@@ -527,13 +527,20 @@ def changed_bulk_write(work, folder):
     print("A shifted bulk write and a changed Wasm data segment were rejected")
 
 
-def changed_leb_loop(work, folder, name):
+def changed_compiler_loop(work, folder, name):
     # Also re-encode the change so encoding and linkage still hold.
     case = work / f"wrong_{name}_loop"
     shutil.copytree(folder, case)
     path = case / "Target.bend"
     original = path.read_text()
-    if name == "wb_s_width":
+    if name == "same_bytes":
+        # Skip every other byte while retaining the two load checks.
+        encoded = "66n, 1n, 124n"
+        if original.count("W.Const64{1n}") != 1 or original.count(encoded) != 1:
+            raise AssertionError("unexpected byte loop increment")
+        modified = original.replace("W.Const64{1n}", "W.Const64{2n}").replace(encoded, "66n, 2n, 124n")
+        location = "stop"
+    elif name == "wb_s_width":
         # Changing the second shift drops sign extension at the back edge.
         head, op, tail = original.rpartition("W.ShrS64{}")
         if not op or head.count(op) != 1 or tail.count("66n, 7n, 135n") != 1:
@@ -626,8 +633,8 @@ def compiler_examples(work):
     folders = batch(SELFHOST / "main.goose", ROOT / "examples/compiler.json")
     for name, folder in folders.items():
         run("node", ROOT / "tests/wasm.mjs", folder)
-    for name in ("wb_u", "wb_s", "wb_s_width"):
-        changed_leb_loop(work, folders[name], name)
+    for name in ("wb_u", "wb_s", "wb_s_width", "same_bytes"):
+        changed_compiler_loop(work, folders[name], name)
     changed_signature(work, folders["wb_signature"])
     changed_scratch(work, folders["wb_name"])
     changed_reservation(work, folders["wb_raw"])

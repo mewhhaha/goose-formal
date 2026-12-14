@@ -28,6 +28,8 @@ def guard(rules: Rules, +id: Nat, +frame: G.Expr) -> G.Expr:
 # argument expressions and callee bodies as well as the root function.
 def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
   match e:
+    case G.Each{src, item, ix, acc, body, finish}:
+      G.Each{src,item,ix,acc,enforce(body,rules),enforce(finish,rules)}
     case G.Loop{limit, out, state, body}:
       G.Loop{limit,out,state,enforce(body,rules)}
     case G.Step{out, state, body, rest}:

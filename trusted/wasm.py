@@ -404,9 +404,11 @@ class Target:
         implementation = "" if manual else f"def execution({arguments}):\n{body}\n"
         prefix = "Target." if manual else ""
         invocation = f"W.run({prefix}code(), {prefix}inputs({vals}), m)"
+        transfer = (f"preservation({args}, m, answer, ok)" if manual and capture.traversal
+                    else f"R.{lemma}(C.tree(), C.inputs({args}), m, answer, ok)")
         finish = f"""def {prefix}compiled({arguments}, answer, ok):
   %Equal.sym(S.Value, {invocation}, {goose}, {prefix}execution({arguments})) : {{{hole} == {success} : {result}}}
-  R.{lemma}(C.tree(), C.inputs({args}), m, answer, ok)
+  {transfer}
 """
         program = f"""import Base
 import ./Semantics.bend as S

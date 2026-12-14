@@ -204,6 +204,13 @@ def cell(row: List<&2, Nat>, ordinal: Nat) -> Nat:
     case h <> t 1n+n:
       cell(t, n)
 
+def span(value: Value) -> Nat:
+  match value:
+    case Good{View{off,n,data}}:
+      n
+    case _:
+      0n
+
 def length(value: Value) -> Value:
   match value:
     case Good{View{offset, size, buffer}}:

@@ -1215,6 +1215,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Scaled{signed_index(31n,32n,i), 2n}, s}, state}
     case Add32{} Push{Full32{i}, Push{RowBase{base, stride, columns, rows}, s}}:
       row_address(base, stride, columns, rows, signed_index(31n,32n,i), 1n, ls, s, state)
+    case Mul32{} Push{Flag{True{}}, Push{Offset{i}, s}}:
+      Run{ls, Push{Offset{i}, s}, state}
     case Mul32{} Push{Small{n}, Push{Offset{i}, s}}:
       Run{ls, Push{Scaled{i, n}, s}, state}
     case Mul32{} Push{Large{n}, Push{Offset{i}, s}}:
@@ -1907,6 +1909,24 @@ def first_local(body: Code) -> Nat:
 def window(body: Code, ls: Locals) -> Locals:
   refresh(first_local(body),refresh(2n,refresh(0n,ls)))
 
+# A uniform view for slice loops. Repeating the current values of the
+# first few locals makes the next iteration independent of the depth of
+# the assignment history. Higher indices are still read from that history.
+def prefix(n: Nat, +ls: Locals) -> Locals:
+  match n:
+    case 0n:
+      ls
+    case 1n+i:
+      +i = i
+      SetAt{i,get(ls,i),prefix(i,ls)}
+
+def resume_locals(body: Code, ls: Locals) -> Locals:
+  match body:
+    case Step{Get{i},Step{Get{j},Step{Ge64{},ops}}}:
+      prefix(9n,ls)
+    case other:
+      window(other,ls)
+
 def iteration(body: Code, ls: Locals, state: State, m: Nat) -> Flow:
   # A repeated pass can use existing initialized scratch, but it
   # cannot allocate a fresh frame or advance the scratch pointer.
@@ -1933,14 +1953,26 @@ def rounds(+fuel: Nat, +body: Code, f: Flow, +m: Nat) -> Flow:
       Trap{}
     case 1n+n Jump{0n, ls, state}:
       +n = n
-      rounds(n,body,scheduled(n,body,window(body,ls),state,m),m)
+      rounds(n,body,scheduled(n,body,resume_locals(body,ls),state,m),m)
     case _ Jump{1n+d, ls, state}:
       Jump{d,ls,state}
     case _ other:
       other
 
+# An unsigned counter loop may enter once for each element and
+# once more to test for completion. An extra backedge still traps.
+def counted(bound: Slot, body: Code, ls: Locals, state: State, m: Nat) -> Flow:
+  match bound:
+    case Long{n}:
+      rounds(1n+n,body,Jump{0n,ls,state},m)
+    case _:
+      Trap{}
+
 def bounded(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
   match body:
+    case Step{Get{i},Step{Get{+j},Step{Ge64{},ops}}}:
+      +ls = ls
+      counted(get(ls,j),Step{Get{i},Step{Get{j},Step{Ge64{},ops}}},ls,state,m)
     case Step{Get{i},Step{Const64{mask},rest}}:
       rounds(limit,Step{Get{i},Step{Const64{mask},rest}},Jump{0n,ls,state},m)
     case Block{Step{Get{i},tail},rest}:

@@ -447,17 +447,37 @@ loop for that same input width. It covers both the repeated bounds
 check at `-O0` and the cached pointer and length at `-O2`. See the
 [Wasm loop model](docs/wasm.md#loops) for the restrictions.
 
+### Iterate over a byte slice
+
+The compiler's [`same_bytes`](examples/iterate/same) compares two
+`u8[:]` parameters. Its contract says the result is true exactly when
+the lists are equal. A different length or the first unequal byte
+ends the comparison, and two empty inputs compare equal.
+
+```sh
+./gooxedo verify ../goose-to-wasm/selfhost/main.goose same_bytes \
+  examples/iterate/same --module ../goose-to-wasm/selfhost/model.goose --wasm -O2
+```
+
+A final `for c, i in a` or `for c in a` followed by a return can
+contain a single guarded return. The [source proof](examples/iterate/same/PROOF.bend)
+supplies a `translation` lemma for the generated recursion. Gooxedo fixes
+its statement and checks it against the captured program. The
+[Wasm proof](examples/iterate/same/BACKEND.bend) uses the same suffix
+invariant with the actual byte loads and branches. See the
+[iteration argument](docs/wasm.md#slice-iteration).
+
 ## Verify parts of the compiler
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [156 functions](examples/compiler.json)
-in that build. They include 149 compiler routines and seven
+as one optimized Wasm library and proves [157 functions](examples/compiler.json)
+in that build. They include 150 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,647 implemented top-level functions in the checked selfhost sources
+2,646 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
 - `opt_add_safe` and `opt_sub_safe` return true exactly when the signed
