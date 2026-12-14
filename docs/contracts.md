@@ -231,6 +231,13 @@ row would force every subsequent row to repeat, including the endpoint.
 [The source proof](../src/PathSource.bend) checks that the program takes
 exactly those steps.
 
+[PathBound](../src/PathBound.bend) proves that a walk with *any*
+finite budget that returns a value also returns it with one visit per
+row plus a final guard. Each step removes exactly one available row.
+The `cutoff` law records both this implication and equality of all
+results, including faults, above the bound. Together these establish
+that no terminating path is lost by the choice of budget.
+
 ## Specify the return value
 
 The automatic prover can check an exact Boolean or integer result using

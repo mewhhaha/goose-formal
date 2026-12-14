@@ -535,6 +535,17 @@ find the start of an exit list. It returns the first matching exit
 or a negative sentinel. The proof covers both tables. An unused
 link after a match places no restriction on the call.
 
+### Check the iteration limit
+
+The eight table walks above include a `cutoff` law. With the stated
+input conditions, any finite run that returns a value agrees with the
+verified result. Once the number of visits exceeds the number of rows,
+all larger budgets also agree. The [counting proof](src/PathBound.bend)
+uses the number of unvisited rows, so taking a forward link is safe.
+The two parent walks use their decreasing row numbers instead.
+See [the machine proof](docs/wasm.md#table-walks) for the corresponding
+statement about the emitted instructions.
+
 ## Verify parts of the compiler
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the

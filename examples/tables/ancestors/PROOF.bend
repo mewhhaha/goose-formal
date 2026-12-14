@@ -1,4 +1,7 @@
 import Base
+import ./PathBound.bend as D
+import ./Complement.bend as Twice
+import ./Threshold.bend as H
 import ./Edges.bend as E
 import ./Requires.bend as Requires
 import ./Bits.bend as B
@@ -59,31 +62,31 @@ def translation(+xs: List<&2,List<&2,Nat>>, +a: Nat, +b: Nat) ->
     {Model.run(xs,a,b) == S.predicate(_) : Maybe<&2,Bool>}
   {==}
 
-def found(+b: Bool, +r: Bool, +v: S.Value, ok: {v == S.bit(r) : S.Value}) ->
-  {S.choose(S.bit(b),S.bit(True{}),v) == S.bit(Bool.or(b,r)) : S.Value}:
-  match b:
+def carry(hit: Bool, +r: Bool, +n: Nat, +len: Nat, +v: S.Value, proof: D.Cutoff(len,n,v,S.bit(r))) ->
+  D.Cutoff(1n+len,1n+n,S.choose(S.bit(hit),S.bit(True{}),v),S.bit(Bool.or(hit,r))):
+  match hit:
     case True{}:
-      {==}
+      (ok => {==},room => {==})
     case False{}:
-      ok
+      proof
 
-def advance(+n: Nat, +xs: List<&2,List<&2,Nat>>, +a: Nat, +b: Nat, +i: Nat, +r: Bool,
+def advance(+n: Nat, +xs: List<&2,List<&2,Nat>>, +a: Nat, +b: Nat, +i: Nat, +len: Nat, +r: Bool,
             active: {Cmp.is_ge(Z.compare(i,0n)) == True{} : Bool},
             inside: {Nat.is_lt(i,S.rows(xs)) == True{} : Bool},
-            rest: {state(n,xs,a,b,L.next(xs,0n,False{},i)) == S.bit(r) : S.Value}) ->
-  {state(1n+n,xs,a,b,i) == S.bit(Bool.or(Nat.is_eq(i,b),r)) : S.Value}:
+            rest: D.Cutoff(len,n,state(n,xs,a,b,L.next(xs,0n,False{},i)),S.bit(r))) ->
+  D.Cutoff(1n+len,1n+n,state(1n+n,xs,a,b,i),S.bit(Bool.or(Nat.is_eq(i,b),r))):
   +x = S.cell(S.row_at(xs,i),0n)
   +root = S.put(7n,S.table(xs),S.blank())
   +hit = S.bit(Nat.is_eq(i,b))
   +step = S.within(Nat.is_lt(i,S.rows(xs)),S.word(x))
+  +want = S.bit(Bool.or(Nat.is_eq(i,b),r))
   %Equal.sym(Bool,Cmp.is_ge(Z.compare(i,0n)),True{},active) :
-    {S.choose(S.bit(_),S.choose(hit,S.bit(True{}),
-      S.seq(step,Model.walk(n,root,S.word(a),S.word(b),step))),S.bit(False{})) ==
-     S.bit(Bool.or(Nat.is_eq(i,b),r)) : S.Value}
+    D.Cutoff(1n+len,1n+n,S.choose(S.bit(_),S.choose(hit,S.bit(True{}),
+      S.seq(step,Model.walk(n,root,S.word(a),S.word(b),step))),S.bit(False{})),want)
   %Equal.sym(Bool,Nat.is_lt(i,S.rows(xs)),True{},inside) :
-    {S.choose(hit,S.bit(True{}),S.bind(S.within(_,S.word(x)),
-      +v => Model.walk(n,root,S.word(a),S.word(b),v))) == S.bit(Bool.or(Nat.is_eq(i,b),r)) : S.Value}
-  found(Nat.is_eq(i,b),r,state(n,xs,a,b,x),rest)
+    D.Cutoff(1n+len,1n+n,S.choose(hit,S.bit(True{}),S.bind(S.within(_,S.word(x)),
+      +v => Model.walk(n,root,S.word(a),S.word(b),v))),want)
+  carry(Nat.is_eq(i,b),r,n,len,state(n,xs,a,b,x),rest)
 
 def finish(+n: Nat, +xs: List<&2,List<&2,Nat>>, +a: Nat, +b: Nat, +i: Nat,
            inactive: {Cmp.is_ge(Z.compare(i,0n)) == False{} : Bool}) ->
@@ -96,19 +99,57 @@ def finish(+n: Nat, +xs: List<&2,List<&2,Nat>>, +a: Nat, +b: Nat, +i: Nat,
   {==}
 
 def search(ids: List<&2,Nat>, n: Nat, +xs: List<&2,List<&2,Nat>>, +a: Nat, +b: Nat, +i: Nat,
-           path: L.Path(ids,xs,0n,False{},i), room: Z.Below(S.count(ids),1n+n)) ->
-  {state(1n+n,xs,a,b,i) == S.bit(L.contains(ids,b)) : S.Value}:
+           path: L.Path(ids,xs,0n,False{},i)) ->
+  D.Cutoff(S.count(ids),n,state(n,xs,a,b,i),S.bit(L.contains(ids,b))):
   match ids n:
-    case Nil{} k:
-      finish(k,xs,a,b,i,L.negative(Z.compare(i,0n),path))
-    case +x <> +tail 0n:
-      Empty.absurd({state(1n,xs,a,b,i) == S.bit(L.contains(x <> tail,b)) : S.Value},
-        B.impossible(S.count(tail),room))
+    case +list 0n:
+      (ok => Empty.absurd({S.Fault{} == S.bit(L.contains(list,b)) : S.Value},ok),
+       room => Empty.absurd({S.Fault{} == S.bit(L.contains(list,b)) : S.Value},B.impossible(S.count(list),room)))
+    case Nil{} 1n+ +k:
+      %Equal.sym(S.Value,state(1n+k,xs,a,b,i),S.bit(False{}),
+         finish(k,xs,a,b,i,L.negative(Z.compare(i,0n),path))) :
+        D.Cutoff(0n,1n+k,_,S.bit(False{}))
+      (ok => {==},room => {==})
     case +x <> +tail 1n+ +k:
       (eq,active,inside,rest) = path
-      %Equal.sym(Nat,x,i,eq) : {state(2n+k,xs,a,b,i) == S.bit(L.contains(_ <> tail,b)) : S.Value}
-      advance(1n+k,xs,a,b,i,L.contains(tail,b),active,inside,
-        search(tail,k,xs,a,b,L.next(xs,0n,False{},i),rest,room))
+      %Equal.sym(Nat,x,i,eq) :
+        D.Cutoff(1n+S.count(tail),1n+k,state(1n+k,xs,a,b,i),S.bit(L.contains(_ <> tail,b)))
+      advance(k,xs,a,b,i,S.count(tail),L.contains(tail,b),active,inside,
+        search(tail,k,xs,a,b,L.next(xs,0n,False{},i),rest))
+
+def widen(+k: Nat, +rows: Nat, +n: Nat, +v: S.Value, +w: S.Value, cap: Z.Below(k,1n+rows),
+          proof: D.Cutoff(k,n,v,w)) -> D.Cutoff(rows,n,v,w):
+  (partial,full) = proof
+  (partial,room => full(H.grow(k,1n+rows,n,cap,room)))
+
+def result(+ids: List<&2,Nat>, +xs: List<&2,List<&2,Nat>>, +a: Nat, +b: Nat,
+           path: L.Path(ids,xs,0n,False{},a), room: Z.Below(S.count(ids),1n+S.rows(xs))) ->
+  {Model.run(xs,a,b) == Some{L.contains(ids,b)} : Maybe<&2,Bool>}:
+  +n = S.rows(xs)
+  +v = state(1n+n,xs,a,b,a)
+  +w = S.bit(L.contains(ids,b))
+  %D.answer(v,w,n,widen(S.count(ids),n,1n+n,v,w,room,search(ids,1n+n,xs,a,b,a,path))) :
+    {Model.run(xs,a,b) == S.predicate(_) : Maybe<&2,Bool>}
+  {==}
+
+def cutoff(+n: Nat, +xs: List<&2,List<&2,Nat>>, +a: Nat, +b: Nat, route: L.Route(S.rows(xs),xs,0n,False{},a)) ->
+  D.Cutoff(S.rows(xs),n,state(n,xs,a,b,a),Laws.value(Model.run(xs,a,b))):
+  (+ids,path,room) = route
+  +v = state(n,xs,a,b,a)
+  +rows = S.rows(xs)
+  +k = S.count(ids)
+  L.twice(L.Path(ids,xs,0n,False{},a),D.Cutoff(rows,n,v,Laws.value(Model.run(xs,a,b))),
+    L.copy(ids,xs,0n,False{},a,path),left => right =>
+    L.twice(Z.Below(k,1n+rows),D.Cutoff(rows,n,v,Laws.value(Model.run(xs,a,b))),
+      Twice.twice(k,1n+rows,room),p => q =>
+      %Equal.sym(Maybe<&2,Bool>,Model.run(xs,a,b),Some{L.contains(ids,b)},result(ids,xs,a,b,left,p)) :
+        D.Cutoff(rows,n,v,Laws.value(_))
+      widen(k,rows,n,v,S.bit(L.contains(ids,b)),q,search(ids,n,xs,a,b,a,right))))
+
+def Laws.cutoff(n,xs,a,b,ok):
+  +xs = xs
+  +a = a
+  cutoff(n,xs,a,b,L.finite(xs,0n,False{},a,ok))
 
 def answer(+xs: List<&2,List<&2,Nat>>, +a: Nat, +b: Nat, route: L.Route(S.rows(xs),xs,0n,False{},a)) ->
   (&ids:List<&2,Nat> -> L.Path(ids,xs,0n,False{},a) &
@@ -116,9 +157,7 @@ def answer(+xs: List<&2,List<&2,Nat>>, +a: Nat, +b: Nat, route: L.Route(S.rows(x
   (+ids,path,room) = route
   (ids,R.both(L.Path(ids,xs,0n,False{},a),
     {Model.run(xs,a,b) == Some{L.contains(ids,b)} : Maybe<&2,Bool>},L.copy(ids,xs,0n,False{},a,path),
-    p => %search(ids,S.rows(xs),xs,a,b,a,p,room) :
-           {Model.run(xs,a,b) == S.predicate(_) : Maybe<&2,Bool>}
-         {==}))
+    p => result(ids,xs,a,b,p,room)))
 
 def Laws.ancestors(xs,a,b,ok):
   +xs = xs

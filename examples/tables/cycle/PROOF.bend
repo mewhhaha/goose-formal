@@ -56,6 +56,9 @@ def Laws.resolves(xs,i,ok):
 def Laws.necessary(xs,i,ok):
   P.necessary(~advance,xs,i,ok)
 
+def Laws.cutoff(n,xs,i):
+  P.cutoff(~advance,n,xs,i)
+
 def Safety.total(xs,a,ok):
   +xs = xs
   +a = a

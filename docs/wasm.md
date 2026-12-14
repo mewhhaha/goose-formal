@@ -1019,6 +1019,27 @@ ID from the frame table, then switches to the descriptor at offset
 link load in the 53-byte exit rows. The number of exits determines
 the loop budget, regardless of how many frames there are.
 
+### Any finite number of visits
+
+The [machine proof](../src/PathMachine.bend) runs the recorded code
+with an arbitrary visit budget via `W.run_with`. The `budget` lemma
+compares that execution to the same walk specification as the source
+at the same budget. The `cutoff` lemma combines this with
+[the count of available rows](../src/PathBound.bend). A shorter run
+can exhaust its budget early, but any returned value agrees with the
+standard model. Every budget larger than the row count gives the same
+outcome, even for an invalid path. The usual execution theorem uses
+this result at exactly one visit more than the row count.
+[Exit lookup](../examples/tables/exit/BACKEND.bend) proves the same
+statements with an initial frame read.
+
+[The ancestor searches](../examples/tables/ancestors/BACKEND.bend)
+also agree between source and machine at each budget. Their cutoff
+argument assumes descending parent links and a valid start, using
+the full parent path as a bound even for a successful early return.
+These are statements about finite interpreter runs. The Wasm binary
+has no budget counter.
+
 ## Assumptions and limits
 
 - Both initial verification and standalone replay read the saved module's

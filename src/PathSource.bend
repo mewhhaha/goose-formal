@@ -6,6 +6,7 @@ import ./LAWS.bend as A
 import ./Links.bend as L
 import ./Model.bend as Model
 import ./PathComplete.bend as D
+import ./PathBound.bend as B
 import ./PathLoop.bend as U
 import ./Refine.bend as R
 import ./Semantics.bend as S
@@ -62,3 +63,9 @@ def total(xs: List<&2,List<&2,Nat>>, a: Nat, v: S.Value, result: Resolution(xs,a
   (&answer:S.Atom -> {v == S.Good{answer} : S.Value}):
   (ids,j,path,len,end) = result
   (S.Word{j},end)
+
+def cutoff(~rule: StepRule(), +n: Nat, +xs: List<&2,List<&2,Nat>>, +a: Nat) ->
+  B.Cutoff(S.rows(xs),n,state(n,xs,a,a),Model.run(xs,a)):
+  +m : Nat = 1n+S.rows(xs)
+  B.transfer(S.rows(xs),n,state(n,xs,a,a),Model.run(xs,a),spec(n,xs,a),spec(m,xs,a),
+    connect(~rule,n,xs,a,a),connect(~rule,m,xs,a,a),B.cutoff(n,xs,A.key(),A.narrow(),A.gate(),a))

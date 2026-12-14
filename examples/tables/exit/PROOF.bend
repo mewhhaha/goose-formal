@@ -1,4 +1,5 @@
 import Base
+import ./PathBound.bend as B
 import ./Capture.bend as T
 import ./Chains.bend as C
 import ./Goose.bend as G
@@ -84,15 +85,38 @@ def begin(inside: Bool, +i: Nat, +v: S.Value, f: @+a:S.Value -> S.Value,
     case False{}:
       {==}
 
-def result(+fs: List<&2,List<&2,Nat>>, +xs: List<&2,List<&2,Nat>>, +frame: Nat, node: Nat) -> S.Value:
-  S.within(Nat.is_lt(frame,S.rows(fs)),spec(1n+S.rows(xs),xs,node,A.first(fs,frame)))
+def bounded(n: Nat, +fs: List<&2,List<&2,Nat>>, xs: List<&2,List<&2,Nat>>, +frame: Nat, node: Nat) -> S.Value:
+  S.within(Nat.is_lt(frame,S.rows(fs)),spec(n,xs,node,A.first(fs,frame)))
 
-def agree(+fs: List<&2,List<&2,Nat>>, +xs: List<&2,List<&2,Nat>>, +frame: Nat, +node: Nat) ->
-  {Model.run(fs,xs,frame,node) == result(fs,xs,frame,node) : S.Value}:
-  +n : Nat = 1n+S.rows(xs)
+def result(fs: List<&2,List<&2,Nat>>, +xs: List<&2,List<&2,Nat>>, frame: Nat, node: Nat) -> S.Value:
+  bounded(1n+S.rows(xs),fs,xs,frame,node)
+
+def arbitrary(+n: Nat, +fs: List<&2,List<&2,Nat>>, +xs: List<&2,List<&2,Nat>>, +frame: Nat, +node: Nat) ->
+  {A.trial(n,fs,xs,frame,node) == bounded(n,fs,xs,frame,node) : S.Value}:
   +i = A.first(fs,frame)
   begin(Nat.is_lt(frame,S.rows(fs)),i,spec(n,xs,node,i),+v => Model.walk(n,root(fs,xs,frame),S.word(node),v),
     connect(n,fs,xs,frame,node,i))
+
+def agree(+fs: List<&2,List<&2,Nat>>, +xs: List<&2,List<&2,Nat>>, +frame: Nat, +node: Nat) ->
+  {Model.run(fs,xs,frame,node) == result(fs,xs,frame,node) : S.Value}:
+  arbitrary(1n+S.rows(xs),fs,xs,frame,node)
+
+def cutoff(+n: Nat, +fs: List<&2,List<&2,Nat>>, +xs: List<&2,List<&2,Nat>>, +frame: Nat, +node: Nat,
+           +value: S.Value, eq: {value == bounded(n,fs,xs,frame,node) : S.Value}) ->
+  B.Cutoff(S.rows(xs),n,value,Model.run(fs,xs,frame,node)):
+  +i = A.first(fs,frame)
+  B.transfer(S.rows(xs),n,value,Model.run(fs,xs,frame,node),bounded(n,fs,xs,frame,node),
+    result(fs,xs,frame,node),eq,agree(fs,xs,frame,node),
+    B.restrict(Nat.is_lt(frame,S.rows(fs)),S.rows(xs),n,spec(n,xs,node,i),spec(1n+S.rows(xs),xs,node,i),
+      B.cutoff(n,xs,1n,True{},A.gate(node),i)))
+
+def A.cutoff(n,fs,xs,frame,node):
+  +fs = fs
+  +xs = xs
+  +n = n
+  +frame = frame
+  +node = node
+  cutoff(n,fs,xs,frame,node,A.trial(n,fs,xs,frame,node),arbitrary(n,fs,xs,frame,node))
 
 def Answer(+xs: List<&2,List<&2,Nat>>, i: Nat, node: Nat, v: S.Value) -> Type:
   C.Answer(1n+S.rows(xs),xs,1n,True{},A.gate(node),Nil{},i,v)

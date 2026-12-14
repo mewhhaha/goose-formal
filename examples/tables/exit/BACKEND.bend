@@ -1,4 +1,5 @@
 import Base
+import ./PathBound.bend as D
 import ./Capture.bend as T
 import ./Goose.bend as G
 import ./Iteration.bend as I
@@ -38,22 +39,22 @@ def ready(mem: Memory, node: Nat, i: Nat, +ls: W.Locals) -> W.Locals:
     W.SetAt{5n,W.Saved{},W.SetAt{4n,W.get(ls,4n),W.SetAt{3n,W.Long{i},
     W.SetAt{2n,W.get(ls,2n),W.SetAt{1n,W.Long{node},W.SetAt{0n,record(mem,0n),ls}}}}}}}}}
 
-def run(n: Nat, mem: Memory, +node: Nat, +m: Nat, i: Nat, ls: W.Locals) -> S.Value:
+def run(+limit: Nat, n: Nat, mem: Memory, +node: Nat, +m: Nat, i: Nat, ls: W.Locals) -> S.Value:
   match mem:
     case Tables{fs,+xs,f,p,d,e}:
       +state : Memory = Tables{fs,xs,f,p,d,e}
-      B.finish(I.run(n,B.ops(),ready(state,node,i,ls),m),1n+S.rows(xs),m)
+      B.finish(I.run(n,B.ops(),ready(state,node,i,ls),m),limit,m)
 
-def enter(+fs: List<&2,List<&2,Nat>>, +xs: List<&2,List<&2,Nat>>, +f: Nat, +node: Nat,
+def enter(+k: Nat, +fs: List<&2,List<&2,Nat>>, +xs: List<&2,List<&2,Nat>>, +f: Nat, +node: Nat,
           +p: Nat, +d: Nat, +e: Nat, +m: Nat) ->
-  {W.walk(Target.code(),Target.inputs(fs,xs,f,node,p,d,e),m,xs) ==
-    Q.load(1n,Nat.cmp(f,S.rows(fs)),run(S.rows(xs),Tables{fs,xs,f,p,d,e},node,m,A.first(fs,f),
+  {W.run_with(Target.code(),Target.inputs(fs,xs,f,node,p,d,e),m,1n+k) ==
+    Q.load(1n,Nat.cmp(f,S.rows(fs)),run(1n+k,k,Tables{fs,xs,f,p,d,e},node,m,A.first(fs,f),
       start(fs,xs,f,node,p,d,e))) : S.Value}:
   +mem : Memory = Tables{fs,xs,f,p,d,e}
   +ls = ready(mem,node,A.first(fs,f),start(fs,xs,f,node,p,d,e))
-  +limit : Nat = 1n+S.rows(xs)
-  %I.ended_with(I.run(S.rows(xs),B.ops(),ls,m),m,limit) :
-    {W.walk(Target.code(),Target.inputs(fs,xs,f,node,p,d,e),m,xs) ==
+  +limit : Nat = 1n+k
+  %I.ended_with(I.run(k,B.ops(),ls,m),m,limit) :
+    {W.run_with(Target.code(),Target.inputs(fs,xs,f,node,p,d,e),m,1n+k) ==
      Q.load(1n,Nat.cmp(f,S.rows(fs)),B.finish(_,limit,m)) : S.Value}
   {==}
 
@@ -73,15 +74,15 @@ def registers(mem: Memory, node: Nat, +i: Nat, ls: W.Locals) -> W.Locals:
       +rows : W.Slot = W.Rows{e,53n,cols,xs}
       W.SetAt{3n,W.Long{P.next(xs,i)},cached(rows,header,cached(rows,header,ready(state,node,i,ls)))}
 
-def stop(fs: List<&2,List<&2,Nat>>, +xs: List<&2,List<&2,Nat>>, f: Nat, +node: Nat,
+def stop(+limit: Nat, fs: List<&2,List<&2,Nat>>, +xs: List<&2,List<&2,Nat>>, f: Nat, +node: Nat,
          p: Nat, d: Nat, e: Nat, m: Nat, +i: Nat, ls: W.Locals) ->
-  {run(0n,Tables{fs,xs,f,p,d,e},node,m,i,ls) == one(xs,i,node,S.Fault{}) : S.Value}:
+  {run(limit,0n,Tables{fs,xs,f,p,d,e},node,m,i,ls) == one(xs,i,node,S.Fault{}) : S.Value}:
   {==}
 
-def step(+n: Nat, +fs: List<&2,List<&2,Nat>>, +xs: List<&2,List<&2,Nat>>, +f: Nat, +node: Nat,
+def step(+limit: Nat, +n: Nat, +fs: List<&2,List<&2,Nat>>, +xs: List<&2,List<&2,Nat>>, +f: Nat, +node: Nat,
          +p: Nat, +d: Nat, +e: Nat, +m: Nat, +i: Nat, +ls: W.Locals) ->
-  {run(1n+n,Tables{fs,xs,f,p,d,e},node,m,i,ls) ==
-   one(xs,i,node,run(n,Tables{fs,xs,f,p,d,e},node,m,P.next(xs,i),
+  {run(limit,1n+n,Tables{fs,xs,f,p,d,e},node,m,i,ls) ==
+   one(xs,i,node,run(limit,n,Tables{fs,xs,f,p,d,e},node,m,P.next(xs,i),
      registers(Tables{fs,xs,f,p,d,e},node,i,ls))) : S.Value}:
   {==}
 
@@ -93,22 +94,22 @@ def advance(+n: Nat, +xs: List<&2,List<&2,Nat>>, +node: Nat, +i: Nat, +v: S.Valu
   B.decide(False{},Z.compare(i,0n),A.gate(node),S.row_at(xs,i),Nat.cmp(i,S.rows(xs)),i,
     P.spec(n,xs,node,P.next(xs,i)))
 
-def simulate(n: Nat, +fs: List<&2,List<&2,Nat>>, +xs: List<&2,List<&2,Nat>>, +f: Nat, +node: Nat,
+def simulate(+limit: Nat, n: Nat, +fs: List<&2,List<&2,Nat>>, +xs: List<&2,List<&2,Nat>>, +f: Nat, +node: Nat,
              +p: Nat, +d: Nat, +e: Nat, +m: Nat, +i: Nat, +ls: W.Locals) ->
-  {run(n,Tables{fs,xs,f,p,d,e},node,m,i,ls) == P.spec(1n+n,xs,node,i) : S.Value}:
+  {run(limit,n,Tables{fs,xs,f,p,d,e},node,m,i,ls) == P.spec(1n+n,xs,node,i) : S.Value}:
   match n:
     case 0n:
       %advance(0n,xs,node,i,S.Fault{},{==}) :
-        {run(0n,Tables{fs,xs,f,p,d,e},node,m,i,ls) == _ : S.Value}
-      stop(fs,xs,f,node,p,d,e,m,i,ls)
+        {run(limit,0n,Tables{fs,xs,f,p,d,e},node,m,i,ls) == _ : S.Value}
+      stop(limit,fs,xs,f,node,p,d,e,m,i,ls)
     case 1n+ +k:
       +mem : Memory = Tables{fs,xs,f,p,d,e}
       +j = P.next(xs,i)
       +next = registers(mem,node,i,ls)
-      %advance(1n+k,xs,node,i,run(k,mem,node,m,j,next),
-          simulate(k,fs,xs,f,node,p,d,e,m,j,next)) :
-        {run(1n+k,mem,node,m,i,ls) == _ : S.Value}
-      step(k,fs,xs,f,node,p,d,e,m,i,ls)
+      %advance(1n+k,xs,node,i,run(limit,k,mem,node,m,j,next),
+          simulate(limit,k,fs,xs,f,node,p,d,e,m,j,next)) :
+        {run(limit,1n+k,mem,node,m,i,ls) == _ : S.Value}
+      step(limit,k,fs,xs,f,node,p,d,e,m,i,ls)
 
 def load(order: Cmp, +v: S.Value, +w: S.Value, eq: {v == w : S.Value}) ->
   {Q.load(1n,order,v) == S.within(Cmp.is_lt(order),w) : S.Value}:
@@ -120,6 +121,30 @@ def load(order: Cmp, +v: S.Value, +w: S.Value, eq: {v == w : S.Value}) ->
     case GT{}:
       {==}
 
+def budget(n: Nat, +fs: List<&2,List<&2,Nat>>, +xs: List<&2,List<&2,Nat>>, +f: Nat, +node: Nat,
+           +p: Nat, +d: Nat, +e: Nat, +m: Nat) ->
+  {W.run_with(Target.code(),Target.inputs(fs,xs,f,node,p,d,e),m,n) == P.bounded(n,fs,xs,f,node) : S.Value}:
+  match n:
+    case 0n:
+      %load(Nat.cmp(f,S.rows(fs)),S.Fault{},S.Fault{},{==}) :
+        {W.run_with(Target.code(),Target.inputs(fs,xs,f,node,p,d,e),m,0n) == _ : S.Value}
+      {==}
+    case 1n+ +k:
+      +mem : Memory = Tables{fs,xs,f,p,d,e}
+      +value = W.run_with(Target.code(),Target.inputs(fs,xs,f,node,p,d,e),m,1n+k)
+      +i = A.first(fs,f)
+      +ls = start(fs,xs,f,node,p,d,e)
+      %load(Nat.cmp(f,S.rows(fs)),run(1n+k,k,mem,node,m,i,ls),P.spec(1n+k,xs,node,i),
+        simulate(1n+k,k,fs,xs,f,node,p,d,e,m,i,ls)) : {value == _ : S.Value}
+      enter(k,fs,xs,f,node,p,d,e,m)
+
+def cutoff(+n: Nat, +fs: List<&2,List<&2,Nat>>, +xs: List<&2,List<&2,Nat>>, +f: Nat, +node: Nat,
+           +p: Nat, +d: Nat, +e: Nat, +m: Nat) ->
+  D.Cutoff(S.rows(xs),n,W.run_with(Target.code(),Target.inputs(fs,xs,f,node,p,d,e),m,n),
+    Model.run(fs,xs,f,node)):
+  P.cutoff(n,fs,xs,f,node,W.run_with(Target.code(),Target.inputs(fs,xs,f,node,p,d,e),m,n),
+    budget(n,fs,xs,f,node,p,d,e,m))
+
 def Target.execution(fs,xs,f,node,p,d,e,m):
   +fs = fs
   +xs = xs
@@ -129,15 +154,7 @@ def Target.execution(fs,xs,f,node,p,d,e,m):
   +d = d
   +e = e
   +m = m
-  +mem : Memory = Tables{fs,xs,f,p,d,e}
   +value = W.walk(Target.code(),Target.inputs(fs,xs,f,node,p,d,e),m,xs)
-  +n = S.rows(xs)
-  +i = A.first(fs,f)
-  +ls = start(fs,xs,f,node,p,d,e)
   %Equal.sym(S.Value,G.eval(T.tree(),T.inputs(fs,xs,f,node),S.Modulo{m}),Model.run(fs,xs,f,node),
     P.source(fs,xs,f,node,S.Modulo{m})) : {value == _ : S.Value}
-  %Equal.sym(S.Value,Model.run(fs,xs,f,node),P.result(fs,xs,f,node),P.agree(fs,xs,f,node)) :
-    {value == _ : S.Value}
-  %load(Nat.cmp(f,S.rows(fs)),run(n,mem,node,m,i,ls),P.spec(1n+n,xs,node,i),
-    simulate(n,fs,xs,f,node,p,d,e,m,i,ls)) : {value == _ : S.Value}
-  enter(fs,xs,f,node,p,d,e,m)
+  D.answer(value,Model.run(fs,xs,f,node),S.rows(xs),cutoff(1n+S.rows(xs),fs,xs,f,node,p,d,e,m))
