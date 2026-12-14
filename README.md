@@ -1347,6 +1347,9 @@ in the kernel export and includes the extra file in replay.
 
 ## Replay a receipt
 
+See the [trust inventory and detached checker](docs/trust.md) to review a
+single function offline with Python, BendTT and a previously approved certificate.
+
 During `bend --verdict`, a [small adapter](trusted/record.py) saves
 the kernel input as `Proof.bendtt` and runs the standalone BendTT kernel
 on that file. Gooxedo requires the complete verdict and audits the

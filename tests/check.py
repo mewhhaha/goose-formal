@@ -1829,6 +1829,65 @@ def replay_checks(work, verified, source):
     print("Full and standalone replay passed, stale source and changed theorem rejected")
 
 
+def certificate_checks(work, verified):
+    offline = work / "detached"
+    offline.mkdir()
+    tool = shutil.copy(ROOT / "tools/certificate.py", offline)
+    cert = offline / "contract.json"
+    run(sys.executable, "-I", tool, "issue", verified / "receipt.json", cert, "--gooxedo", CLI)
+    pin = hashlib.sha256(cert.read_bytes()).hexdigest()
+    kernel = run(sys.executable, "-c", "from trusted.kernel import kernel_path; print(kernel_path())",
+                 cwd=ROOT).decode().strip()
+    evidence = offline / "evidence"
+    shutil.copytree(verified, evidence)
+    receipt = evidence / "receipt.json"
+    cmd = [sys.executable, "-I", tool, "check", receipt, cert, "--kernel", kernel, "--expect", pin]
+
+    def check(error=None):
+        result = subprocess.run(cmd, cwd=offline, env={"PATH": "", "TMPDIR": str(offline)},
+                                capture_output=True, text=True)
+        if error is None:
+            if result.returncode or "BendTT confirmed" not in result.stdout:
+                raise AssertionError(result)
+        elif result.returncode == 0 or error not in result.stderr:
+            raise AssertionError(result)
+
+    # Remove the original proof and Goose files from their recorded paths.
+    (work / "guard").rename(work / "hidden")
+    try:
+        check()
+        for name, old, new in [
+            ("Sources.json", b"flag", b"swap"),
+            ("contracts.json", b"identity", b"guarded"),
+            ("Proof.bendtt", b"Capture_3a_inputs", b"Capture_3a_other"),
+            ("Proof.bendtt", b"Goose_3a_eval", b"Goose_3a_test"),
+            ("LAWS.bend", b"Some{flag}", b"Some{True{}}"),
+        ]:
+            path = evidence / name
+            original = path.read_bytes()
+            assert old in original, name
+            path.write_bytes(original.replace(old, new))
+            check(f"{name} digest mismatch")
+            # Updating both the receipt and an externally supplied certificate
+            # cannot extend the reviewer's previously trusted pin.
+            raw = receipt.read_bytes()
+            record = json.loads(raw)
+            record["artifacts_sha256"][name] = hashlib.sha256(path.read_bytes()).hexdigest()
+            receipt.write_text(json.dumps(record))
+            check("unrecognized receipt digest")
+            approved = cert.read_bytes()
+            forged = json.loads(approved)
+            forged["receipt_sha256"] = hashlib.sha256(receipt.read_bytes()).hexdigest()
+            cert.write_text(json.dumps(forged))
+            check("unrecognized certificate digest")
+            cert.write_bytes(approved)
+            receipt.write_bytes(raw)
+            path.write_bytes(original)
+    finally:
+        (work / "hidden").rename(work / "guard")
+    print("Detached proof checked without project inputs. Evidence and certificate edits rejected")
+
+
 def contract_checks(work, advance, cursor):
     root = json.loads((advance / "receipt.json").read_text())
     caller = json.loads((cursor / "receipt.json").read_text())
@@ -1860,7 +1919,8 @@ def contract_checks(work, advance, cursor):
     shutil.copytree(ROOT / "examples/guard", example)
     source = example / "guard.goose"
     contracts = example / "contracts.json"
-    verify(source, "guarded", example, "--contracts", contracts, "--wasm")
+    verified = verify(source, "guarded", example, "--contracts", contracts, "--wasm")
+    certificate_checks(work, verified)
     source.write_text(source.read_text().replace("flag && identity", "identity"))
     verify(source, "guarded", example, "--wasm")
     verify(source, "guarded", example, "--contracts", contracts, "--wasm", failure="Safety.calls")
