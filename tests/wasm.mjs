@@ -239,6 +239,49 @@ if (name in widths || name === "wB_control_offset") {
     assert(bytes.equals(before));
   }
   assert.equal(instance.exports.a.value, 0);
+} else if (name === "cg_size" || name === "cg_slot_size") {
+  const memory = instance.exports.memory.buffer;
+  const bytes = Buffer.from(memory);
+  const {address} = signature.globals[0];
+  const p = 131, header = 533;
+  bytes.writeUInt32LE(header, p + 20);
+  // Place the same owning array on either side of the reserved ID boundary.
+  const rows = Array.from({length: 14}, () => [5n, -1n, 0n, 3n, 1n, 0n]);
+  for (const size of [ids[0], -1n, 0n, 7n, ids.at(-1)]) {
+    for (const mode of [-1n, 0n, 1n, 2n, 3n, 4n, (1n << 32n) + 2n]) {
+      for (const count of [ids[0], -1n, 0n, ids.at(-1)]) rows.push([5n, count, size, mode, 0n, -1n]);
+    }
+    for (const kind of [0n, 3n, 6n, 7n, 8n, 9n, 10n, (1n << 32n) + 7n]) {
+      for (const v of [ids[0], -1n, 0n, 1n, 2n, 1n << 32n, ids.at(-1)]) {
+        rows.push([kind, -1n, size, 1n, v, v]);
+      }
+    }
+  }
+  for (const wide of [0, 1]) for (const n of [0, 13, 14, rows.length]) {
+    const first = bytes.length - 180 * n;
+    assert(first > address);
+    bytes[address] = wide;
+    tableHeader(bytes, header, first, n);
+    for (let i = 0; i < n; i++) {
+      const row = first + 180 * i;
+      [0, 16, 56, 72, 80, 88].forEach((at, j) => bytes.writeBigInt64LE(rows[i][j], row + at));
+    }
+    const before = Buffer.from(bytes);
+    for (const i of [ids[0], -1n, n, 1n << 32n, ids.at(-1)]) assert.equal(call(p, BigInt(i)), 0n);
+    for (let i = 0; i < n; i++) {
+      const [tag, count, size, mode, storage, length] = rows[i];
+      let expected = size;
+      if (i >= 13 && [5n, 8n, 9n].includes(tag) && size === 0n) expected = 1n;
+      if (tag === 10n || (tag === 3n && storage === 1n)) expected = 8n;
+      const owner = [1n, 3n, 4n].includes(mode) || (mode === 2n && count < 0n);
+      if (i >= 13 && tag === 5n && owner) expected = wide ? 48n : 24n;
+      if (name === "cg_slot_size" && tag === 7n && length === 0n) expected = 10n;
+      assert.equal(call(p, BigInt(i)), expected, name + " row " + i);
+    }
+    assert.equal(instance.exports.memory.buffer, memory);
+    assert.equal(instance.exports.a.value, 0);
+    assert(bytes.equals(before));
+  }
 } else if (name === "cg_raw_append_type") {
   const bytes = Buffer.from(instance.exports.memory.buffer);
   const {address} = signature.globals[0];
