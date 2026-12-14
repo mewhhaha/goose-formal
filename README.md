@@ -535,10 +535,27 @@ into two slots with a common starting bucket and checks three failures.
 `Masked` uses FNV-1a and linear probing. With correct stored hashes,
 the `filtered` law justifies comparing hash and length before bytes.
 
-This audit models a fixed probe plan and immutable spellings. Checking
-the mutations and resizing in the Goose implementation of `intern_ident`
-remains separate work. The comparison and safety proofs apply even to
-tables with inconsistent keys. The [machine proof](docs/wasm.md#comparing-names)
+[Rehash.bend](src/Rehash.bend) models the resize loop. It moves the old
+representatives into an empty table, probing only for vacancies. The
+`relocation` law shows why that shortcut works when each representative
+has a distinct spelling. The executable `ready` condition checks that
+property and a reachable vacancy at each move. Under this condition,
+`retained` proves that every previously issued ID included in the move
+still resolves to its original spelling and key. The new probe plan
+and insertion order can differ from the originals. The `rehashed` law
+for `same_name` needs only the two tokens' links to those representatives
+and valid spans.
+
+The [runtime test](tests/interner.goose) exercises the actual `intern_ident`
+and `same_name` functions with the default allocation and a four-slot
+table. It checks wraparound, distinct names with the same full hash,
+duplicate names and three successive resizes in both Wasm builds.
+The model assumes stable bytes. Proving that the producer copies every
+representative, preserves storage and has room for every move, including
+the behavior on allocation failure, remains [open](https://github.com/mewhhaha/gooxedo/issues/5).
+
+The comparison and safety proofs apply even to tables with inconsistent
+keys. The [machine proof](docs/wasm.md#comparing-names)
 checks the linked `-O0` and inlined `-O2` forms of both lookups and both
 byte comparisons.
 

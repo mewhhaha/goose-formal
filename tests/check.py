@@ -803,6 +803,30 @@ def changed_scratch(work, folder):
     print("Omitting a linked writer's scratch allowance was rejected")
 
 
+def interner(work):
+    # Use the actual producer and consumer, with a small initial capacity
+    # to force growth and a separate run exercising the default allocation.
+    project = work / "interner"
+    project.mkdir()
+    shutil.copyfile(SELFHOST / "model.goose", project / "model.goose")
+    driver = project / "interner.goose"
+    shutil.copyfile(ROOT / "tests/interner.goose", driver)
+    for level in ("-O0", "-O2"):
+        wasm = project / f"interner{level}.wasm"
+        run(GOOSEW, driver, "--library", level, "-o", wasm)
+        run("node", "-e", """const mod = new WebAssembly.Module(require("fs").readFileSync(process.argv[1]));
+const imports = {};
+for (const {module, name} of WebAssembly.Module.imports(mod)) {
+  (imports[module] ??= {})[name] = () => { throw Error(name); };
+}
+for (const size of [0n, 4n]) {
+  const instance = new WebAssembly.Instance(mod, imports);
+  const code = instance.exports.check(size);
+  if (code !== 0n) throw Error("interner check " + code + " at initial size " + size);
+}""", wasm, timeout=30)
+    print("Both Wasm builds retained identifier IDs through wraparound, hash collisions and three resizes")
+
+
 def compiler_examples(work):
     folders = batch(SELFHOST / "main.goose", ROOT / "examples/compiler.json")
     for name, folder in folders.items():
@@ -2389,6 +2413,7 @@ with tempfile.TemporaryDirectory() as directory:
     shared_records(work)
     record_updates(work)
     if SELFHOST.is_dir():
+        interner(work)
         compiler_examples(work)
     else:
         print("No selfhost checkout, skipping compiler examples")

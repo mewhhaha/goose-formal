@@ -6,6 +6,7 @@ import ./LAWS.bend as L
 import ./Model.bend as Model
 import ./Names.bend as N
 import ./Intern.bend as I
+import ./Rehash.bend as H
 import ./Refine.bend as R
 import ./Safety.bend as Safety
 import ./Semantics.bend as S
@@ -129,3 +130,17 @@ def L.interned(data,rows,i,j,log,plan,checked,left,right):
   +data = data
   +rows = rows
   L.spelling(data,rows,i,j,I.certified(log,plan,data,rows,checked),left,right)
+
+def L.rehashed(data,rows,i,j,ids,plan,ok,a,b,left,right):
+  +data = data
+  +rows = rows
+  +i = i
+  +j = j
+  +x = N.load(rows,i)
+  +y = N.load(rows,j)
+  +n = S.count(data)
+  %Equal.sym(Maybe<&2,Bool>,Model.run(data,rows,i,j),S.predicate(N.same(data,rows,i,j)),
+    L.comparison(data,rows,i,j)) : {_ == Some{N.bytes(data,x,y)} : Maybe<&2,Bool>}
+  N.agree(Nat.is_eq(i,j),N.shortcut(x,y),N.valid(n,x),N.valid(n,y),Nat.is_eq(N.key(x),N.key(y)),
+    N.bytes(data,x,y),left,right,p => N.reflexive(data,rows,i,j,p),
+    fast => H.compare(ids,plan,data,rows,i,j,ok,a,b))

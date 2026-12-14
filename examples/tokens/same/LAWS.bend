@@ -10,6 +10,7 @@ import ./Window.bend as V
 import ./Model.bend as Model
 import ./Names.bend as N
 import ./Intern.bend as I
+import ./Rehash.bend as H
 import ./Semantics.bend as S
 
 law comparison:
@@ -49,6 +50,22 @@ law interned:
   for +log: List<&2,Nat>
   for +plan: I.Plan
   for checked: A.Truth(I.audit(log,plan,data,rows))
+  for left: A.Truth(T.valid(data,rows,i))
+  for right: A.Truth(T.valid(data,rows,j))
+  {Model.run(data,rows,i,j) == Some{V.same(X.selected(data,rows,i),X.selected(data,rows,j))} : Maybe<&2,Bool>}
+
+# A resize can change both the probe plan and the insertion order.
+# Only the two compared tokens need links to the relocated representatives.
+law rehashed:
+  for +data: List<&2,Nat>
+  for +rows: List<&2,List<&2,Nat>>
+  for +i: Nat
+  for +j: Nat
+  for +ids: List<&2,Nat>
+  for +plan: I.Plan
+  for ok: A.Truth(H.ready(ids,plan,I.Source{data,rows}))
+  for a: H.reference(ids,data,rows,i)
+  for b: H.reference(ids,data,rows,j)
   for left: A.Truth(T.valid(data,rows,i))
   for right: A.Truth(T.valid(data,rows,j))
   {Model.run(data,rows,i,j) == Some{V.same(X.selected(data,rows,i),X.selected(data,rows,j))} : Maybe<&2,Bool>}
