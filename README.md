@@ -1147,6 +1147,14 @@ its own independently checked proof and replayable receipt. If a
 proof fails, the command exits unsuccessfully and earlier successful
 receipts remain valid. No receipt is issued for the failed proof.
 
+Set `GOOXEDO_JOBS` to a positive integer to run independent checks
+concurrently, for example `GOOXEDO_JOBS=4 make compiler`. The default is
+one job. Module replay uses the same setting. Each worker needs memory
+for a separate checker. Results on standard output follow plan order,
+although work directories on standard error may appear in any order.
+On failure, jobs already running can finish and leave individual receipts.
+The module receipt requires the entire batch to pass.
+
 ## Check a whole module
 
 ```sh

@@ -3,6 +3,7 @@
 
 import argparse
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import json
 import os
@@ -12,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from threading import Lock
 
 import proof_paths
 import proof_search
@@ -57,6 +59,22 @@ ARTIFACTS = (*SEMANTICS, *USER_PROOFS, "Model.bend", "Capture.bend",
              "Verify.bend", "capture.json", "Proof.bendtt")
 WASM_FILES = ("Wasm.bend", "Encode.bend")
 FORMAT = 8
+KERNEL_INIT = Lock()
+
+
+def independent(fn, items):
+    """Run isolated proof jobs, preserving request order and propagating failures."""
+    jobs = int(os.environ.get("GOOXEDO_JOBS", "1"))
+    if jobs < 1:
+        raise ValueError("GOOXEDO_JOBS must be a positive integer")
+    if jobs == 1:
+        yield from map(fn, items)
+        return
+    pool = ThreadPoolExecutor(max_workers=jobs)
+    try:
+        yield from pool.map(fn, items)
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
 
 
 def run(*args, data=None, cwd=None, env=None):
@@ -365,14 +383,15 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         for name in USER_PROOFS:
             shutil.copyfile(proof_file(proofs, name, receipt["function"]), folder / name)
     copy_helpers(folder)
-    try:
-        kernel = kernel_path()
-    except ValueError:
-        if os.environ.get("BENDTT"):
-            raise
-        # A fresh Bend installation builds its kernel on first use.
-        run(bend, "Signed.bend", "--verdict", cwd=folder)
-        kernel = kernel_path()
+    # A fresh Bend installation builds one shared kernel on first use.
+    with KERNEL_INIT:
+        try:
+            kernel = kernel_path()
+        except ValueError:
+            if os.environ.get("BENDTT"):
+                raise
+            run(bend, "Signed.bend", "--verdict", cwd=folder)
+            kernel = kernel_path()
     # Keep Bend's normal --verdict scope and kernel checks. Archive
     # this very elaboration instead of separately exporting a second one.
     proof = (folder / "Proof.bendtt").resolve()
@@ -646,14 +665,15 @@ def replay_module(path, archive, kernel_only, current):
         rebuilt = modulecheck.inventory(path.parent, archive["wasm"])
     compare(archive, rebuilt, "module receipt")
     paths = [modulecheck.member(path.parent, fn["root"]) for fn in rebuilt["functions"]]
-    records = [saved_proof(item, current=current) for item in paths]
+    records = list(independent(lambda item: saved_proof(item, current=current), paths))
     report_reference(records)
     if not kernel_only:
         requests = [original_request(receipt) for receipt in records]
         extracted = extract_many(Path(archive["source"]), requests, archive.get("optimization"),
                                  library="--library" in archive["flags"])
-        for receipt, request, extraction in zip(records, requests, extracted, strict=True):
-            reproduce(receipt, request, extraction)
+        jobs = zip(records, requests, extracted, strict=True)
+        for _ in independent(lambda job: reproduce(*job), jobs):
+            pass
     modulecheck.summarize(archive)
     print("BendTT module replay passed without recompilation." if kernel_only else "Full module replay passed.")
 
@@ -760,8 +780,12 @@ def main():
             requests = [Request(args.function, args.params, args.module, args.proofs, args.contracts, post)]
         extractions = extract_many(source, requests, level, archive, tree, complete, args.library)
 
-        for request, extraction in zip(requests, extractions, strict=True):
-            report(*verify(*extraction, request.proofs, request.contracts, archive))
+        def verify_one(job):
+            request, extraction = job
+            return verify(*extraction, request.proofs, request.contracts, archive)
+
+        for result in independent(verify_one, zip(requests, extractions, strict=True)):
+            report(*result)
         if archive:
             index = modulecheck.inventory(archive, args.wasm, tree, complete)
             path = archive / "module.json"
