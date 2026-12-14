@@ -162,6 +162,7 @@ type Slot is Data:
   Length{word: Nat}
   Index{word: Nat, limit: Nat}
   Packed{address: Nat, length: Nat, data: List<&2, Nat>}
+  EmptySlice{low: Nat, mid: Nat, high: Nat}
   Region{base: Nat, offset: Nat, length: Nat, data: List<&2, Nat>}
   Low{base: Nat, offset: Nat, data: List<&2, Nat>}
   High{length: Nat}
@@ -602,6 +603,9 @@ def add64(a: Nat, b: Nat, buffer: Slot, ls: Locals, stack: Stack, state: State) 
     case Wide{source}:
       +next = Nat.add(b,a)
       Fork{Bool.not(Z.high(63n,next)), Run{ls, Push{Long{next}, stack}, state}, Trap{}}
+    case EmptySlice{low, mid, high}:
+      +next = Nat.add(a, b)
+      Fork{Nat.is_le(next, 0n), Run{ls, Push{Long{next}, stack}, state}, Trap{}}
     case Packed{ptr, len, data}:
       +next = Nat.add(a, b)
       Fork{Nat.is_le(next, S.count(data)), Run{ls, Push{Long{next}, stack}, state}, Trap{}}
@@ -1257,6 +1261,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       row_address(base, stride, columns, rows, i, n, ls, s, state)
     case Add32{} Push{Offset{i}, Push{RowBase{base, stride, columns, rows}, s}}:
       row_address(base, stride, columns, rows, i, 1n, ls, s, state)
+    case Shr64{} Push{Long{32n}, Push{EmptySlice{low, mid, high}, s}}:
+      Run{ls, Push{Long{0n}, s}, state}
     case Shr64{} Push{Long{32n}, Push{Packed{addr, len, data}, s}}:
       Run{ls, Push{Long{len}, s}, state}
     case Shr64{} Push{Long{32n}, Push{Region{base, offset, len, data}, s}}:
@@ -1291,8 +1297,7 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     # Preserve the pointer but grant access to no initialized bytes.
     case EmptyView{+low, +mid, +high} s:
       ok = Bool.and(Nat.is_lt(low,128n),Bool.and(Nat.is_lt(mid,128n),Nat.is_lt(high,64n)))
-      ptr = number(Groups{low,number(Groups{mid,high})})
-      Fork{ok,Run{ls,Push{Packed{ptr,0n,Nil{}},s},state},Trap{}}
+      Fork{ok,Run{ls,Push{EmptySlice{low,mid,high},s},state},Trap{}}
     case Magnitude64{groups} s:
       Run{ls, Push{Pattern{B.expand(groups,64n)}, s}, state}
     case Extended64{value} s:
@@ -1301,6 +1306,11 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Limit{sign, bits}, s}, state}
     case Const64{n} s:
       Run{ls, Push{Long{n}, s}, state}
+    # Keep literal pointer groups compact in saved locals and calls.
+    # Convert them at i32.wrap_i64, which actually asks for the address.
+    case Wrap64{} Push{EmptySlice{low, mid, high}, s}:
+      ptr = number(Groups{low,number(Groups{mid,high})})
+      Run{ls, Push{Pointer{ptr, Nil{}}, s}, state}
     case Wrap64{} Push{Packed{ptr, size, data}, s}:
       Run{ls, Push{Pointer{ptr, data}, s}, state}
     case Wrap64{} Push{Region{base, offset, size, data}, s}:
@@ -1686,6 +1696,8 @@ def loop_result(body: Code, ls: Locals, state: State, first: Flow) -> Flow:
 
 def product(view: Slot, position: Slot) -> S.Value:
   match view position:
+    case EmptySlice{low, mid, high} Long{i}:
+      S.Good{S.Pair{S.View{0n, 0n, Nil{}}, S.Word{i}}}
     case Packed{ptr, size, data} Long{i}:
       S.Good{S.Pair{S.View{0n, size, data}, S.Word{i}}}
     case Region{base, at, size, data} Long{i}:
@@ -1695,6 +1707,8 @@ def product(view: Slot, position: Slot) -> S.Value:
 
 def result(stack: Stack) -> S.Value:
   match stack:
+    case Push{EmptySlice{low, mid, high}, EmptyStack{}}:
+      S.view(Nil{})
     case Push{Packed{base, size, data}, EmptyStack{}}:
       S.Good{S.View{0n, size, data}}
     case Push{Region{base, at, size, data}, EmptyStack{}}:

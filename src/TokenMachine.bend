@@ -121,3 +121,34 @@ def branch(+neg: Bool, +past: Bool, +order: Cmp, +data: List<&2,Nat>, +r: List<&
       {==}
     case False{} False{}:
       indexed(order,data,r)
+
+# Keeping the address as its three payloads in locals preserves the
+# pointer and length projections and the value returned to Goose.
+def eager(low: Nat, mid: Nat, high: Nat) -> W.Slot:
+  W.Packed{W.number(W.Groups{low,W.number(W.Groups{mid,high})}),0n,Nil{}}
+
+def pointer(x: W.Slot, ls: W.Locals, s: W.Stack, state: W.State, m: Nat) -> W.Flow:
+  W.step(W.Wrap64{},W.Push{x,s},ls,state,m)
+
+def length(x: W.Slot, ls: W.Locals, s: W.Stack, state: W.State, m: Nat) -> W.Flow:
+  W.step(W.Shr64{},W.Push{W.Long{32n},W.Push{x,s}},ls,state,m)
+
+law empty_slice:
+  for +lo: Nat
+  for +mid: Nat
+  for +hi: Nat
+  for +ls: W.Locals
+  for +s: W.Stack
+  for +state: W.State
+  for +m: Nat
+  for +a: Nat
+  for +b: Nat
+  {W.add64(a,b,W.EmptySlice{lo,mid,hi},ls,s,state) == W.add64(a,b,eager(lo,mid,hi),ls,s,state) : W.Flow} &
+  {W.product(W.EmptySlice{lo,mid,hi},W.Long{a}) == W.product(eager(lo,mid,hi),W.Long{a}) : S.Value} &
+  {pointer(W.EmptySlice{lo,mid,hi},ls,s,state,m) == pointer(eager(lo,mid,hi),ls,s,state,m) : W.Flow} &
+  {length(W.EmptySlice{lo,mid,hi},ls,s,state,m) == length(eager(lo,mid,hi),ls,s,state,m) : W.Flow} &
+  {W.result(W.Push{W.EmptySlice{lo,mid,hi},W.EmptyStack{}}) ==
+   W.result(W.Push{eager(lo,mid,hi),W.EmptyStack{}}) : S.Value}
+
+def empty_slice(lo,mid,hi,ls,s,state,m,a,b):
+  ({==},{==},{==},{==},{==})

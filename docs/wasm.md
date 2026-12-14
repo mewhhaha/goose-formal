@@ -913,8 +913,12 @@ list, the exact offset and the length. It also covers rejected intervals.
 
 An out-of-range token ID takes a different path. The quoted three-group
 i64 literal has both continuation payloads below 128 and its last payload
-below 64. Its length half is zero. No byte at that literal's address is
-read. The empty literal's address is unobservable in the result theorem.
+below 64. Its length half is zero. The interpreter retains the three
+payloads in locals and materializes the pointer on `i32.wrap_i64`.
+The `empty_slice` law checks that this representation gives the same
+pointer, length, bounds and return values as an eagerly packed empty
+slice. No byte at that address is read. The empty literal's address
+is unobservable in the result theorem.
 A valid empty interval still retains its offset in the program text,
 including at the one-past address. The source declaration of `token_text`
 says `u8[:]` and its checked function type marks the result read-only.
