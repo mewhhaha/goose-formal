@@ -404,6 +404,7 @@ a parameter or a JSON array with the operation first.
 | `["mask", width, a, b]` | Bitwise AND of the two words truncated to 8, 16, 32 or 64 bits |
 | `["<=", a, b]` and `<`, `>`, `>=`, `==`, `!=` | Compare natural magnitudes. Equality and inequality also accept two Booleans. |
 | `["negative", x]`, `["positive", x]` | Strict signed comparison of an i32 or i64 with zero |
+| `["linear-table", slots, rows]` | The [slot array](../examples/tables/probe) has a power-of-two length below 2^63, contains a zero, and every entry is a nonnegative i32 no larger than the row count |
 | `["earlier", table, column]` | Every signed link is negative or points to a strictly earlier row |
 | `["acyclic", table, column, start, test]` | [The selected path](#paths-in-either-direction) stays in bounds and never repeats |
 | `["signed<", x, y]` and `signed<=`, `signed>`, `signed>=` | Signed comparisons of two i32 or two i64 expressions. One operand may be a small literal. |

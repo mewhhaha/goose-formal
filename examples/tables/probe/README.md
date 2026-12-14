@@ -1,8 +1,9 @@
 # Linear probing in node_extra_slot
 
-This proof is in progress. It is excluded from the compiler coverage plan.
-The [verification roadmap](https://github.com/mewhhaha/gooxedo/issues/1)
-tracks the remaining work.
+The [source law](LAWS.bend) proves that the actual lookup returns the first
+vacant slot or matching node. It includes a witness for every skipped
+position. The [Wasm proof](https://github.com/mewhhaha/gooxedo/issues/4)
+is pending, so this function is excluded from the compiler coverage plan.
 
 The [entry condition](requires.json) checks for a power-of-two capacity
 below the i64 sign bit, a vacant slot, and nonnegative signed i32 entries
@@ -19,30 +20,22 @@ that are either zero or one-based references into the node table.
   to the captured Goose interpreter. [ProbeExact](../../../src/ProbeExact.bend)
   proves the loaded entry and signed index calculation give the specified
   stop test.
+- [ProbeResult](../../../src/ProbeResult.bend) connects the hash, mask,
+  guard and step to the generated loop. If the first match follows
+  `d` misses, any budget of at least `d + 1` visits returns that slot.
+  Shorter budgets fault. Since `d` is strictly below capacity, one pass
+  suffices.
 
-The connection from the abstract search to the whole extracted loop,
-the safety obligations and the Wasm execution proof are still open.
-Run the following from the repository root with the sibling compiler
-checkout to check the components against freshly generated inputs.
-This command does not produce a verification receipt.
+From the repository root with the sibling compiler checkout, run
 
 ```sh
-python3 - <<'PY'
-import runpy, shutil, subprocess, tempfile
-from pathlib import Path
-from trusted.contracts import read_contracts
-api = runpy.run_path("gooxedo")
-src = Path("../goose-to-wasm/selfhost").resolve()
-model, capture, _, _ = api["extract"](src / "main.goose", "node_extra_slot", 2, module=src / "model.goose")
-req = read_contracts(Path("examples/tables/probe/requires.json"), capture.evidence)
-with tempfile.TemporaryDirectory(dir="build") as directory:
-    work = Path(directory)
-    for path in Path("src").glob("*.bend"):
-        shutil.copy(path, work)
-    (work / "Model.bend").write_bytes(model)
-    (work / "Capture.bend").write_text(capture.modules()["Capture.bend"])
-    (work / "Requires.bend").write_text(req.program())
-    for name in ("Requires", "ProbeStep", "ProbeExact"):
-        subprocess.run(["bend", name + ".bend", "--verdict"], cwd=work, check=True)
-PY
+src=../goose-to-wasm/selfhost
+proof=examples/tables/probe
+./gooxedo verify "$src/main.goose" node_extra_slot "$proof" --library \
+  --module "$src/model.goose" --contracts "$proof/requires.json"
 ```
+
+Use `./gooxedo replay` with the printed receipt path to reconstruct the
+inputs and check the proof again. This contract does not establish that
+a producer stored every key along its correct probe path. That stronger
+property requires an invariant on insertion and resizing.
