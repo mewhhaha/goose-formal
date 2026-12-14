@@ -1198,6 +1198,49 @@ def module_flags(work):
     print("Both flag layouts matched the exported setter. A re-encoded swapped load was rejected")
 
 
+def law_files(work):
+    # A standalone project with no handwritten proof files, outside the checkout.
+    project = work / "calendar"
+    shutil.copytree(ROOT / "examples/calendar", project)
+    source = project / "calendar.goose"
+    laws = project / "weekday.bend"
+    out = run(CLI, "batch", source, project / "plan.json", "--complete", "--wasm", "-O2")
+    module = Path(out.decode().splitlines()[-1])
+    run(CLI, "replay", module)
+    claims = {}
+    for result in module.parent.glob("function-*/receipt.json"):
+        record = json.loads(result.read_text())
+        folder = checked_folder(result, source, record["function"])
+        run("node", ROOT / "tests/wasm.mjs", folder)
+        claims[record["function"]] = set(record["claims"])
+    if claims != {"weekday": {"monday_to_friday"}, "working_day": {"holiday", "ordinary_day"}}:
+        raise AssertionError(f"lost an input law: {claims}")
+
+    # The archived statement remains checkable, but full replay must bind
+    # the user's current law file. Saturday is a counterexample to the edit.
+    laws.write_text(laws.read_text().replace("6n", "7n"))
+    run(CLI, "replay", module, "--kernel-only")
+    stale = subprocess.run([CLI, "replay", module], capture_output=True, text=True)
+    if not stale.returncode or "LAWS.bend mismatch" not in stale.stderr:
+        raise AssertionError(f"changed law file escaped replay: {stale}")
+    verify(source, "weekday", laws, "--wasm", "-O2", failure="L.monday_to_friday")
+    laws.write_text("""import Base
+import ./Model.bend as Model
+
+law unrelated:
+  {True{} == True{} : Bool}
+""")
+    verify(source, "weekday", laws, "--library", failure="must refer directly to Model.run")
+    recursive = project / "until.goose"
+    recursive.write_text("""export recursive fn until(day: i64) -> bool {
+    if day == 0 { return false; }
+    return until(day - 1);
+}
+""")
+    verify(recursive, "until", "--auto", "--library", failure="recursive call graph")
+    print("Bend law files passed module replay and 260 Wasm cases. False and unrelated laws failed")
+
+
 def automatic_checks(work):
     # The helper and its caller each use symbolic short-circuit conditions.
     # An ignored let still has to evaluate successfully on every input.
@@ -2302,6 +2345,7 @@ with tempfile.TemporaryDirectory() as directory:
     run("node", ROOT / "tests/wasm.mjs", selection)
     replay_checks(work, selection, select / "select.goose")
     module_flags(work)
+    law_files(work)
     automatic_checks(work)
     automatic_table(work)
     dependent_queries(work)

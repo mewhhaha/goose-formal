@@ -10,6 +10,32 @@ By default every input is admitted.
 With `--wasm` it also proves that the selected compiled Wasm32 body preserves
 the answer for the supported instruction subset.
 
+## Write a law in Bend
+
+With the [tools below](#prove-a-standard-library-function) installed, give
+Gooxedo a Goose file, a function name and a Bend file. For example,
+[weekday](examples/calendar/calendar.goose) accepts days 1 through 5.
+The [law](examples/calendar/weekday.bend) expresses that as a half-open interval.
+
+```python
+import Base
+import ./Model.bend as Model
+
+law monday_to_friday:
+  for +day: Nat
+  {Model.run(day) == Some{Bool.and(Nat.is_le(1n, day), Nat.is_lt(day, 6n))} : Maybe<&2, Bool>}
+```
+
+```sh
+d=examples/calendar
+./gooxedo verify "$d/calendar.goose" weekday "$d/weekday.bend" --wasm -O2
+```
+
+Gooxedo generates the model and tries to prove the law, totality and
+agreement with the emitted Wasm. BendTT checks the proof. The final line
+gives the receipt path. The [calendar walkthrough](examples/calendar)
+also covers module replay, a false claim and an unsupported program.
+
 ## Get a proof without a script
 
 With the [tools below](#prove-a-standard-library-function) installed, try
@@ -1088,8 +1114,16 @@ proof](src/RecordWrite.bend) for the corresponding memory operation.
 ./gooxedo verify examples/select/select.goose select examples/select
 ```
 
-The first command prints the generated Bend definition. The second takes a
-directory containing [LAWS.bend](examples/select/LAWS.bend) and
+The first command prints the generated Bend definition. To have Gooxedo try
+a proof, pass a law file directly, for example
+`./gooxedo verify examples/select/select.goose select examples/select/LAWS.bend --wasm`.
+Use a separate line for each `for` binder. Gooxedo tries reduction,
+case splits on up to six Boolean binders, or a split at small constants
+for a single `Nat` binder. It leaves a universal case above the split.
+Full replay checks the original law file and regenerates the proof.
+A batch plan can use a law file path in its `proofs` field too.
+
+For handwritten proofs, the second command above takes a directory containing [LAWS.bend](examples/select/LAWS.bend) and
 [PROOF.bend](examples/select/PROOF.bend). To add a proof, import
 `./Model.bend as Model` in your laws, declare each `law name:` using
 `Model.run` directly, and fill the laws in your proof file. Parameters

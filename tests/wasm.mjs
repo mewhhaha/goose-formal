@@ -409,6 +409,16 @@ if (name === "at" && signature.projected) {
     assert.deepEqual(signature.globals.map(g => bytes[g.address]), [fallback, override]);
     for (const enabled of [0, 1]) assert.equal(call(enabled), override ? enabled : fallback);
   }
+} else if (name === "weekday") {
+  assert(exported);
+  for (let day = 0; day < 256; day++) {
+    assert.equal(call(day), Number(day >= 1 && day <= 5));
+  }
+} else if (name === "working_day") {
+  assert(exported);
+  for (const weekday of [0, 1]) for (const holiday of [0, 1]) {
+    assert.equal(call(weekday, holiday), holiday ? 0 : weekday);
+  }
 } else if (name === "select") {
   assert(exported);
   for (const c of [0, 1]) for (const a of [0, 1]) for (const b of [0, 1]) {

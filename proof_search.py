@@ -2,6 +2,7 @@
 
 
 from itertools import product
+import re
 
 
 def laws(safety, capture, contracts, expected):
@@ -36,15 +37,20 @@ def literals(expr):
 
 
 def return_proof(capture, names, expected):
+    number = names[0] if capture.parameters in ([6], [5], [9], [4], [7], [8]) else None
+    flags = [name for name, ty in zip(names, capture.parameters) if ty == 1]
+    return reduction(capture, number, flags, literals(expected))
+
+
+def reduction(capture, number, flags, extra=()):
     # Compute small closed branches and leave an open successor tail.
     # Large constants need no enumeration when conversion suffices.
-    if capture.parameters in ([6], [5], [9], [4], [7], [8]):
-        bound = 1 + max((*literals(expected), *(n["integer"] for n in capture.evidence["nodes"]
+    if number is not None:
+        bound = 1 + max((*extra, *(n["integer"] for n in capture.evidence["nodes"]
                         if n["kind"] == 12 and 0 <= n["integer"] <= 255)), default=-1)
         if bound > 0:
             cases = "".join(f"    case {i}n:\n      {{==}}\n" for i in range(bound))
-            return f"  match p0:\n{cases}    case {bound}n+tail:\n      {{==}}"
-    flags = [name for name, ty in zip(names, capture.parameters) if ty == 1]
+            return f"  match {number}:\n{cases}    case {bound}n+tail:\n      {{==}}"
     if 0 < len(flags) <= 6:
         body = "  match " + " ".join(flags) + ":\n"
         return body + "\n".join(f"    case {' '.join(pattern)}:\n      {{==}}"
@@ -220,7 +226,52 @@ def {law}({binders}):
 """
 
 
-def script(capture, contracts, expected):
+def totality(binders, body, supplied_laws):
+    # With a user statement the totality witness belongs to Safety
+    # directly. Do not require or inject an extra user law named defined.
+    if supplied_laws:
+        return f"def Safety.total({binders}):\n{body}"
+    return f"""def L.defined({binders}):
+{body}
+
+def Safety.total({binders}):
+  L.defined({binders})"""
+
+
+def fill_laws(source, capture):
+    """Propose ordinary Bend terms, leaving the input statements untouched."""
+    # Read just enough syntax to choose cases. Bend parses and checks the
+    # original file. A missed binder or literal can only cost a proof.
+    source = re.sub(r"#[^\n]*", "", source)
+    parts = re.split(r"^law ([A-Za-z][A-Za-z0-9_]*):[ \t]*$", source, flags=re.M)
+    proofs = []
+    for law, body in zip(parts[1::2], parts[2::2]):
+        types = []
+        for line in body.splitlines():
+            text = line.strip()
+            if not text:
+                continue
+            if not text.startswith("for "):
+                break
+            binder = re.fullmatch(r"for\s+[+~-]?[A-Za-z_]\w*\s*:\s*(.+)", text)
+            if not binder:
+                raise ValueError(f"expected a binder on its own line in law {law}")
+            types.append(binder[1])
+        args = [f"arg{k}" for k in range(len(types))]
+        flags = [name for name, ty in zip(args, types) if ty == "Bool"]
+        number = args[0] if types == ["Nat"] else None
+        proofs.append(f"def L.{law}({', '.join(args)}):")
+        # A law may express <= 57 as < 58. Split past both bounds so that
+        # comparison on the remaining open tail can reduce as well.
+        extra = (int(n) for n in re.findall(r"\b([0-9]{1,3})n\b", body) if int(n) <= 255)
+        proofs.append(reduction(capture, number, flags, extra))
+        proofs.append("")
+    if not proofs:
+        raise ValueError("expected at least one named Bend law")
+    return "\n".join(proofs)
+
+
+def script(capture, contracts, expected, supplied_laws=False):
     names = [f"p{i}" for i in range(len(capture.parameters))]
     entry = contracts and contracts.entry
     calls = contracts and contracts.calls and not (capture.memory and capture.parameters == [12, 5])
@@ -267,13 +318,8 @@ import ./LAWS.bend as L
         method = "predicate" if capture.predicate else "value"
         term = f"+env = C.inputs({args})\n  U.{method}({cond},{actual},allowed,\n    {term})"
 
-    text = f"""{imports}{prefix}
-def L.defined({binders}):
-{repeat}  {term}
-
-def Safety.total({binders}):
-  L.defined({binders})
-"""
+    total = totality(binders, f"{repeat}  {term}", supplied_laws)
+    text = f"{imports}{prefix}\n{total}\n"
     if entry:
         text += witness(capture, names, contracts.scope["entry"]["requires"])
     requirements = [contracts.scope["entry"]["requires"]] if entry else []

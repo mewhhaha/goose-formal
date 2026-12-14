@@ -307,6 +307,8 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         if needed:
             shutil.copyfile(ROOT / "src" / f"{name}.bend", folder / f"{name}.bend")
             modules["Verify.bend"] = f"import ./{name}.bend as {name}\n" + modules["Verify.bend"]
+    supplied_laws = proofs is not None and proofs.is_file()
+    generate = proofs is None or supplied_laws
     contracts = None
     manual_calls = False
     if conditions:
@@ -315,12 +317,12 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         receipt["contracts"] = {"path": str(conditions.resolve()), **contracts.scope}
         shutil.copyfile(ROOT / "src/Contracts.bend", folder / "Contracts.bend")
         modules["Requires.bend"] = contracts.program()
-        if contracts.calls and proofs is not None and (proofs / "CALLS.bend").is_file():
+        if contracts.calls and not generate and (proofs / "CALLS.bend").is_file():
             manual_calls = True
             shutil.copyfile(proofs / "CALLS.bend", folder / "CALLS.bend")
     post = receipt.get("returns")
     expected = render(return_value(post, captured.evidence)) if post is not None else None
-    split = proofs is None and proof_paths.eligible(captured, contracts)
+    split = generate and proof_paths.eligible(captured, contracts)
     if target is not None:
         quoted, wasm = target
         (folder / "Module.wasm").write_bytes(wasm)
@@ -347,30 +349,34 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             shutil.copyfile(ROOT / "src/Packing.bend", folder / "Packing.bend")
         if scan:
             shutil.copyfile(ROOT / "src/Loop.bend", folder / "Loop.bend")
-        backend = proof_search.backend(captured, quoted) if proofs is None and not split else None
-        external = split or backend is not None or (proofs is not None and (proofs / "BACKEND.bend").is_file())
+        backend = proof_search.backend(captured, quoted) if generate and not split else None
+        external = split or backend is not None or (not generate and (proofs / "BACKEND.bend").is_file())
         modules["Target.bend"], finish = quoted.modules(captured, external)
         imports = "import ./Target.bend as Target\n"
         if external:
             if backend is not None:
                 modules["BACKEND.bend"] = backend
-            elif proofs:
+            elif not generate:
                 shutil.copyfile(proofs / "BACKEND.bend", folder / "BACKEND.bend")
             imports += "import ./BACKEND.bend as Backend\n"
         modules["Verify.bend"] = imports + modules["Verify.bend"] + "\n" + finish
     if captured.arithmetic:
         modules["Verify.bend"] = "import ./SignedMath.bend as SignedMath\n" + modules["Verify.bend"]
     if split:
-        proof, backend = proof_paths.propose(bend, run, ROOT / "src", modules, captured, contracts, expected)
+        proof, backend = proof_paths.propose(bend, run, ROOT / "src", modules, captured, contracts, expected, supplied_laws)
         if backend is not None:
             modules["BACKEND.bend"] = backend
-    elif proofs:
+    elif not generate:
         proof = (proofs / "PROOF.bend").read_text()
     else:
-        proof = proof_search.script(captured, contracts, post)
+        proof = proof_search.script(captured, contracts, post, supplied_laws)
+    if supplied_laws:
+        shutil.copyfile(proofs, folder / "LAWS.bend")
+        proof += "\n" + proof_search.fill_laws((folder / "LAWS.bend").read_text(), captured)
     require_total(modules, captured, target, proof, contracts, manual_calls)
     if proofs is None:
         modules["LAWS.bend"] = proof_search.laws(modules["Safety.bend"], captured, contracts, expected)
+    if generate:
         modules["PROOF.bend"] = proof
     for name, text in modules.items():
         (folder / name).write_text(text)
@@ -379,7 +385,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         syntax.replay_sources(folder, receipt)
     for name in (*SEMANTICS, *PROOF_LIBRARY):
         shutil.copyfile(ROOT / "src" / name, folder / name)
-    if proofs is not None:
+    if not generate:
         for name in USER_PROOFS:
             shutil.copyfile(proof_file(proofs, name, receipt["function"]), folder / name)
     copy_helpers(folder)
@@ -403,8 +409,11 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
     try:
         verdict = run(bend, "Verify.bend", "--verdict", cwd=folder, env=env).decode().strip()
     except ValueError as error:
-        if proofs is not None:
+        if not generate:
             raise
+        if supplied_laws:
+            raise ValueError(f"{error}. Automatic proof did not close. Inspect {folder}/PROOF.bend "
+                             "or supply a directory with LAWS.bend and PROOF.bend.") from error
         raise ValueError(f"{error}. Automatic proof did not close. See the goals in {folder}") from error
     if verdict != VERDICT or not proof.is_file():
         raise ValueError(f"no complete BendTT verdict\n{verdict}")
@@ -631,10 +640,14 @@ def original_request(receipt):
     if "contracts" in receipt:
         conditions = Path(receipt["contracts"]["path"])
         compare(receipt["artifacts_sha256"]["contracts.json"], digest(conditions.read_bytes()), "contracts")
-    for name in (*USER_PROOFS, "BACKEND.bend", "CALLS.bend"):
-        if proofs is None or name not in receipt["artifacts_sha256"]:
-            continue
-        compare(receipt["artifacts_sha256"][name], digest(proof_file(proofs, name, receipt["function"]).read_bytes()), name)
+    if proofs is not None and proofs.is_file():
+        # reproduce() regenerates the proof scripts and compares every hash.
+        compare(receipt["artifacts_sha256"]["LAWS.bend"], digest(proofs.read_bytes()), "LAWS.bend")
+    elif proofs is not None:
+        for name in (*USER_PROOFS, "BACKEND.bend", "CALLS.bend"):
+            if name in receipt["artifacts_sha256"]:
+                actual = proof_file(proofs, name, receipt["function"])
+                compare(receipt["artifacts_sha256"][name], digest(actual.read_bytes()), name)
     for filename, sha in receipt["sources_sha256"].items():
         compare(sha, digest(Path(filename).read_bytes()), filename)
     module = Path(receipt["module"]) if "module" in receipt else None
@@ -725,7 +738,7 @@ def main():
             cmd.add_argument("--module", type=Path, help="select the function in this imported source file")
             cmd.add_argument("--params", help="select an overload by comma-separated parameter types")
         if name == "verify":
-            cmd.add_argument("proofs", nargs="?", type=Path, help="directory containing the Bend laws and proofs")
+            cmd.add_argument("proofs", nargs="?", type=Path, help="Bend law file or directory containing laws and proofs")
             cmd.add_argument("--auto", action="store_true", help="prove totality without a proof directory")
             cmd.add_argument("--returns", metavar="EXPR", help="prove the expected result given as a JSON expression")
             cmd.add_argument("--contracts", type=Path, help="explicit entry and callee preconditions")
@@ -771,7 +784,7 @@ def main():
                 print(f"Module directory {archive}", file=sys.stderr, flush=True)
         else:
             if (args.auto or args.returns is not None) == (args.proofs is not None):
-                parser.error("choose a proof directory, --auto or --returns")
+                parser.error("choose a law file, proof directory, --auto or --returns")
             post = None
             if args.returns is not None:
                 post = json.loads(args.returns)

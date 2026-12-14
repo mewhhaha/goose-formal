@@ -1452,6 +1452,11 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Trap{}
     case op Push{Small{b}, Push{Small{a}, s}}:
       push(compare32(op, a, b), ls, s, state)
+    # i32.const 0 and 1 use Flag even when compared to a byte.
+    case op Push{Flag{b}, Push{Small{a}, s}}:
+      push(compare32(op, a, Bool.pick(Nat, b, 1n, 0n)), ls, s, state)
+    case op Push{Small{b}, Push{Flag{a}, s}}:
+      push(compare32(op, Bool.pick(Nat, a, 1n, 0n), b), ls, s, state)
     case op Push{Flag{b}, Push{Full32{a}, s}}:
       push(compare32(op, a, Bool.pick(Nat, b, 1n, 0n)), ls, s, state)
     case op Push{Signed16{b}, Push{Full32{a}, s}}:

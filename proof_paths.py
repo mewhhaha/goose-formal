@@ -305,7 +305,7 @@ def inspect(bend, run, source, modules, expected):
         return Book((dest / "Inspect.bendtt").read_text())
 
 
-def proof(book, capture, contracts, expected, target):
+def proof(book, capture, contracts, expected, target, supplied_laws=False):
     params = {f"p{i}": capture.param_type(ty) for i, ty in enumerate(capture.parameters)}
     names = list(params)
     args = ", ".join(names)
@@ -359,11 +359,7 @@ import ./Assume.bend as U
         imports,
         *total.definitions,
         *total.helpers,
-        f"""def L.defined({binders}):
-{repeat}  {result}
-
-def Safety.total({binders}):
-  L.defined({binders})""",
+        proof_search.totality(binders, f"{repeat}  {result}", supplied_laws),
     ]
     if entry:
         script.append(proof_search.witness(capture, names, contracts.scope["entry"]["requires"]))
@@ -420,7 +416,7 @@ def Safety.total({binders}):
     return "\n\n".join(script) + "\n", backend
 
 
-def propose(bend, run, source, modules, capture, contracts, expected):
+def propose(bend, run, source, modules, capture, contracts, expected, supplied_laws=False):
     book = inspect(bend, run, source, modules, expected)
     # BendTT represents naturals and lists as nested constructor pairs.
     # The recursion limit is shared by all threads. Keep another search
@@ -430,7 +426,7 @@ def propose(bend, run, source, modules, capture, contracts, expected):
         limit = sys.getrecursionlimit()
         try:
             sys.setrecursionlimit(max(limit, 8000))
-            return proof(book, capture, contracts, expected, "Target.bend" in modules)
+            return proof(book, capture, contracts, expected, "Target.bend" in modules, supplied_laws)
         except RecursionError as exc:
             raise Unsupported("branch search reached the recursion limit") from exc
         except (IndexError, KeyError, StopIteration, Neutral) as exc:

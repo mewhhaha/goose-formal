@@ -1,0 +1,4 @@
+[
+  {"function": "weekday", "proofs": "weekday.bend"},
+  {"function": "working_day", "proofs": "holidays.bend"}
+]
