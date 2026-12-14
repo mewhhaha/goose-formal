@@ -1699,6 +1699,27 @@ if (name === "at" && signature.projected) {
   for (const id of ids) {
     assert.equal(call(id), table[Number(id - 89n)] ?? -1n);
   }
+} else if (name === "validation_c_identifier") {
+  const {memory, a} = instance.exports;
+  const bytes = Buffer.from(memory.buffer);
+  const before = Buffer.alloc(bytes.length);
+  assert(wasm.empty_channels);
+  function check(input) {
+    const data = Buffer.from(input, "latin1");
+    const start = bytes.length - data.length;
+    data.copy(bytes, start);
+    bytes.copy(before);
+    const expected = /^[A-Za-z_][A-Za-z0-9_]*$/.test(data.toString("latin1"));
+    assert.equal(call(BigInt(start) | (BigInt(data.length) << 32n)), Number(expected));
+    assert.equal(memory.buffer, bytes.buffer);
+    assert(bytes.equals(before));
+    assert.equal(a.value, 0);
+  }
+  for (const text of ["", "0", "9", "_", "do", "aa_0", "4_a", "a0b", "_".repeat(4097)]) check(text);
+  for (let c = 0; c < 256; ++c) {
+    check([c, 95]);
+    check([65, 122, 57, 48, c]);
+  }
 } else if (name === "same_bytes") {
   const {memory, a} = instance.exports;
   const bytes = Buffer.from(memory.buffer);

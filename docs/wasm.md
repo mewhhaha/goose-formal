@@ -827,6 +827,14 @@ the mismatch branch, and the final return. The result agrees with
 elementwise list equality. The compiler plan checks the selected
 top-level body, with no claim about inlined copies at other sites.
 
+[`validation_c_identifier`](../examples/iterate/identifier/BACKEND.bend)
+uses the same suffix witness with an implicit index. It checks the
+empty path before reading the initial character. Subsequent branches
+join at the increment if any character class matches. For each range
+the proof relates the lower-bound branch and inclusive upper test to
+one conjunction, then combines the alternatives. This proves the
+[ASCII predicate](../src/Identifier.bend) including its endpoints.
+
 ## Loops
 
 The [pure](../examples/read_name/BACKEND.bend) and

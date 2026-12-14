@@ -44,6 +44,7 @@
   {"function": "wb_u", "module": "wasm.goose", "proofs": "emission/uleb"},
   {"function": "wb_s", "module": "wasm.goose", "proofs": "emission/sleb"},
   {"function": "same_bytes", "module": "model.goose", "proofs": "iterate/same"},
+  {"function": "validation_c_identifier", "module": "checker_validation.goose", "proofs": "iterate/identifier"},
   {"function": "wb_u_width", "module": "wasm.goose", "proofs": "emission/unsigned-width"},
   {"function": "wb_s_width", "module": "wasm.goose", "proofs": "emission/signed-width"},
   {"function": "wb_local_len", "module": "wasm.goose", "proofs": "emission/local-width"},

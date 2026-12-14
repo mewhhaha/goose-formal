@@ -467,17 +467,23 @@ its statement and checks it against the captured program. The
 invariant with the actual byte loads and branches. See the
 [iteration argument](docs/wasm.md#slice-iteration).
 
+The same induction proves [`validation_c_identifier`](examples/iterate/identifier).
+It accepts an ASCII letter or underscore followed by
+zero or more ASCII letters, digits or underscores. The
+[specification](src/Identifier.bend) treats keywords like any other
+matching name. A separate compiler function checks for reserved words.
+
 ## Verify parts of the compiler
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [157 functions](examples/compiler.json)
-in that build. They include 150 compiler routines and seven
+as one optimized Wasm library and proves [158 functions](examples/compiler.json)
+in that build. They include 151 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,646 implemented top-level functions in the checked selfhost sources
+2,645 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
 - `opt_add_safe` and `opt_sub_safe` return true exactly when the signed
