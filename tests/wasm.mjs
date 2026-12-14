@@ -177,8 +177,8 @@ function programTables(nodes, types, symbols, destinations) {
       }
     });
   }
-  rows(16, 1053, 64, nodes, [["integer", 0], ["flags", 8], ["kind", 16, 32], ["first", 24, 32], ["right", 40, 32],
-                            ["third", 44, 32], ["type", 48, 32], ["symbol", 52, 32]]);
+  rows(16, 1053, 64, nodes, [["integer", 0], ["flags", 8], ["kind", 16, 32], ["first", 24, 32],
+                            ["left", 36, 32], ["right", 40, 32], ["third", 44, 32], ["type", 48, 32], ["symbol", 52, 32]]);
   rows(20, 1093, 180, types, [["kind", 0], ["element", 8], ["count", 16], ["declaration", 24],
                                ["flags", 40], ["size", 56], ["array", 72], ["storage", 80],
                                ["length", 88], ["pool", 104], ["indexType", 112]]);
@@ -1831,6 +1831,35 @@ if (name === "at" && signature.projected) {
       }
     }
   }
+} else if (["cg_hoist_unwrap", "opt_unwrap_deref", "lin_unwrap_synth"].includes(name)) {
+  const synth = name === "lin_unwrap_synth";
+  const flag = 1n << 34n;
+  for (const n of [0, 1, 2, 29, 257]) {
+    const order = Array.from({length: n}, (_, i) => (i * 73) % n);
+    for (const mixed of [false, true]) {
+      const nodes = [], endpoints = [];
+      let endpoint = -2147483648n;
+      for (let k = n - 1; k >= 0; --k) {
+        const i = order[k];
+        // Mutually distinguish an unrelated node, a real dereference,
+        // a synthetic non-dereference and a synthetic dereference.
+        const kind = mixed && k % 17 === 0 ? -1 : 18;
+        const integer = mixed && k % 17 === 5 ? 24n : 23n;
+        const flags = mixed && k % 17 === 8 ? ~flag : -1n;
+        const take = kind === 18 && (synth ? (flags & flag) !== 0n : integer === 23n);
+        if (!take) endpoint = BigInt(i);
+        endpoints[i] = endpoint;
+        nodes[i] = {kind, integer, flags, left: take ? (order[k + 1] ?? -2147483648) : i};
+      }
+      const {p, readOnly} = programTables(nodes, [], []);
+      readOnly(() => {
+        for (const [i, expected] of endpoints.entries()) assert.equal(call(p, BigInt(i)), expected);
+        for (const i of [ids[0], -1n]) assert.equal(call(p, i), i);
+      });
+    }
+  }
+  const {p} = programTables([{kind: 18, integer: 23n, flags: flag, left: 1}], [], []);
+  assert.throws(() => call(p, 0n), /unreachable|unexpected import call/);
 } else if (name === "operation_value_type") {
   for (const n of [0, 1, 2, 11, 257]) {
     // Multiplication by a unit permutes the IDs. Exercise forward and

@@ -1,0 +1,5 @@
+[
+  {"function": "cg_hoist_unwrap", "requires":
+    ["acyclic", ["field", "p", "nodes"], "left", "node",
+      ["&&", ["==", "kind", 18], ["==", "integer", 23]]]}
+]

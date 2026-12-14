@@ -1000,6 +1000,13 @@ or sentinel once the path condition holds. When a cycle violates that
 condition, the bounded interpreters can fault while the actual Wasm
 continues running. No termination claim applies on that path.
 
+The [syntax-tree proofs](../examples/tables/unwrap) add a second
+condition on the same row. The optimizer and code generator read
+the operator at offset zero. The linearity checker tests bit 34 of
+the flags at offset eight. The proofs check that the kind and left
+link are signed 32-bit loads, including the sign extension when a
+link is negative.
+
 ## Assumptions and limits
 
 - Both initial verification and standalone replay read the saved module's

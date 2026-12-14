@@ -1,0 +1,5 @@
+[
+  {"function": "opt_unwrap_deref", "requires":
+    ["acyclic", ["field", "p", "nodes"], "left", "node",
+      ["&&", ["==", "kind", 18], ["==", "integer", 23]]]}
+]

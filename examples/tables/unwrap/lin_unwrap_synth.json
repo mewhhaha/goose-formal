@@ -1,0 +1,5 @@
+[
+  {"function": "lin_unwrap_synth", "requires":
+    ["acyclic", ["field", "p", "nodes"], "left", "node",
+      ["&&", ["==", "kind", 18], ["bit-set", "flags", 34]]]}
+]

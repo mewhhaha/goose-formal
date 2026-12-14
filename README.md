@@ -519,17 +519,23 @@ forward and backward links. Only the path from the given type matters.
 The proof also establishes the converse. Every input for which the
 model produces a value satisfies the condition.
 
+Three [syntax-tree walks](examples/tables/unwrap) follow the same
+path argument with signed 32-bit links. `cg_hoist_unwrap` and
+`opt_unwrap_deref` skip unary dereferences. `lin_unwrap_synth` skips
+unary nodes with the synthetic flag instead. Each proof identifies
+the first node the function keeps, or the sign-extended sentinel.
+
 ## Verify parts of the compiler
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [179 functions](examples/compiler.json)
-in that build. They include 172 compiler routines and seven
+as one optimized Wasm library and proves [182 functions](examples/compiler.json)
+in that build. They include 175 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,624 implemented top-level functions in the checked selfhost sources
+2,621 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
 - `opt_add_safe` and `opt_sub_safe` return true exactly when the signed
