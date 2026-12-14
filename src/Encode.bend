@@ -108,6 +108,8 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       47n <> 0n <> 0n <> tail
     case W.StorePair{}:
       59n <> 0n <> 0n <> tail
+    case W.Static32{a, b, 0n}:
+      65n <> positive(W.Groups{a, b}, tail)
     case W.Static32{a, b, c}:
       65n <> Nat.add(128n,a) <> Nat.add(128n,b) <> c <> tail
     case W.Mul64{}:

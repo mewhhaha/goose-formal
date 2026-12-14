@@ -202,6 +202,9 @@ type Slot is Data:
 
 type Locals is Data:
   BaseLocals{}
+  # Immutable module inputs below the ordinary local bindings. The
+  # three address digits are in little-endian base 128.
+  FlagAt{low: Nat, mid: Nat, high: Nat, bit: Bool, prev: Locals}
   SetAt{index: Nat, value: Slot, prev: Locals}
 
 type Stack is Data:
@@ -279,8 +282,27 @@ def get(locals: Locals, +index: Nat) -> Slot:
   match locals:
     case BaseLocals{}:
       Unknown{}
+    case FlagAt{a, b, c, bit, prev}:
+      Unknown{}
     case SetAt{i, v, prev}:
       Bool.pick(Slot, Nat.is_eq(index, i), v, get(prev, index))
+
+def shared(ls: Locals) -> Locals:
+  match ls:
+    case SetAt{i, v, prev}:
+      shared(prev)
+    case rest:
+      rest
+
+def read_flag(ls: Locals, +a: Nat, +b: Nat, +c: Nat) -> Slot:
+  match ls:
+    case BaseLocals{}:
+      Unknown{}
+    case SetAt{i, v, prev}:
+      read_flag(prev, a, b, c)
+    case FlagAt{x, y, z, bit, prev}:
+      same = Bool.and(Nat.is_eq(a,x), Bool.and(Nat.is_eq(b,y), Nat.is_eq(c,z)))
+      Bool.pick(Slot, same, Flag{bit}, read_flag(prev, a, b, c))
 
 def compare32(instr: Instr, a: Nat, b: Nat) -> Slot:
   match instr:
@@ -1126,6 +1148,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       write_current(Nat.add(at, number(off)), v, wide, ls, s, state)
     case StoreNext64{} Push{v, Push{Mutable{ptr, at, initial}, s}}:
       write_current(Nat.add(at, 8n), v, True{}, ls, s, state)
+    case Load8{} Push{Static{a, b, c}, s}:
+      push(read_flag(ls, a, b, c), ls, s, state)
     case Load8{} Push{Mutable{ptr, at, initial}, s}:
       read_current(at, False{}, ls, s, state)
     case Load64{} Push{Mutable{ptr, at, initial}, s}:
@@ -1566,30 +1590,30 @@ type Invocation is Data:
   Ordinary{entry: Flow}
   Segment{entry: Flow, prefix: List<&2,Nat>, suffix: List<&2,Nat>, length: Nat, cursor: Nat, spare: Nat, top: Nat}
 
-def subframe(ptr: Nat, x: Nat, state: State) -> Invocation:
+def subframe(ptr: Nat, x: Nat, state: State, base: Locals) -> Invocation:
   match state:
     case Writing{Saved{},xs,ys,i,j,cap,Area{top,bytes,Unknown{}}}:
       +out : Slot = Output{ptr,Nil{},10n,Unknown{}}
-      ls : Locals = SetAt{1n,Wide{B.low(64n,x)},SetAt{0n,out,BaseLocals{}}}
+      ls : Locals = SetAt{1n,Wide{B.low(64n,x)},SetAt{0n,out,base}}
       Segment{Run{ls,EmptyStack{},initial(out)},xs,ys,i,j,cap,top}
     case _:
       Ordinary{Trap{}}
 
-def writer_call(loop: Bool, ptr: Nat, out: Slot, x: Nat, state: State) -> Invocation:
+def writer_call(loop: Bool, ptr: Nat, out: Slot, x: Nat, state: State, base: Locals) -> Invocation:
   match loop:
     case True{}:
-      subframe(ptr,x,state)
+      subframe(ptr,x,state,base)
     case False{}:
-      Ordinary{enter(2n,Push{Wide{x},Push{out,EmptyStack{}}},BaseLocals{},state)}
+      Ordinary{enter(2n,Push{Wide{x},Push{out,EmptyStack{}}},base,state)}
 
-def invoke(body: Code, +arity: Nat, +stack: Stack, state: State) -> Invocation:
+def invoke(body: Code, +arity: Nat, +stack: Stack, state: State, base: Locals) -> Invocation:
   match arity stack:
     case 2n Push{Long{x},Push{Output{+ptr,xs,n,image},rest}}:
-      writer_call(looping(body),ptr,Output{ptr,xs,n,image},x,state)
+      writer_call(looping(body),ptr,Output{ptr,xs,n,image},x,state,base)
     case 2n Push{Wide{x},Push{Output{+ptr,xs,n,image},rest}}:
-      writer_call(looping(body),ptr,Output{ptr,xs,n,image},x,state)
+      writer_call(looping(body),ptr,Output{ptr,xs,n,image},x,state,base)
     case a s:
-      Ordinary{enter(a,s,BaseLocals{},state)}
+      Ordinary{enter(a,s,base,state)}
 
 def begin(invocation: Invocation) -> Flow:
   match invocation:
@@ -1660,8 +1684,8 @@ def machine(~handle: Code -> Locals -> State -> Flow -> Nat -> Nat -> Flow,
     case Loop{+body, tail} Run{+ls, EmptyStack{}, +state}:
       first = machine(~handle, body, Run{ls, EmptyStack{}, state}, m, limit, budget)
       machine(~handle, tail, handle(body, ls, state, first, m, limit), m, limit, budget)
-    case Call{index, +arity, +body, tail} Run{ls, +stack, state}:
-      +context = invoke(body, arity, stack, state)
+    case Call{index, +arity, +body, tail} Run{+ls, +stack, state}:
+      +context = invoke(body, arity, stack, state, shared(ls))
       called = machine(~handle, body, begin(context), m, limit, unallocated(context,budget))
       machine(~handle, tail, restore(pending(arity, stack), return_to(context, called, ls)), m, limit, budget)
     case IfVoid{yes, tail} Run{ls, Push{Flag{b}, saved}, state}:

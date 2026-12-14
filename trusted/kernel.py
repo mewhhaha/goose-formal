@@ -346,13 +346,30 @@ def audit_inputs(kernel, signature, capture, function, target):
             groups.append((len(fields), observed))
             fields.extend(observed)
         params = [field["type"] for field in fields] + params[len(records):]
+    ordinary = len(params)
+    flags = capture.get("globals", [])
+    params = params + [1] * len(flags)
     if (signature["parameters"] != params or signature["results"] != root["results"]
+            or signature.get("globals", []) != flags
             or signature.get("writer") != writer or signature.get("projected") != projected
             or signature.get("reference") != ref or signature["memory"] != memory
             or signature.get("product") != root.get("product")):
         raise ValueError("captured declaration differs from proof signature")
     env = constructor("Goose_3a_EmptyEnv")
     frame = constructor("Wasm_3a_BaseLocals")
+    previous = -1
+    for i, flag in enumerate(flags, ordinary):
+        address = flag["address"]
+        symbol = capture["symbols"][str(flag["symbol"])]
+        if (symbol != {"name": flag["name"], "type": "bool", "owner": -1,
+                       "node": flag["declaration"], "slot": flag["slot"]}
+                or flag["slot"] < len(root["params"]) or not previous < address < (1 << 32)
+                or target is not None and address >= 1 << 20):
+            raise ValueError("invalid module flag binding")
+        previous = address
+        if target is not None:
+            frame = constructor("Wasm_3a_FlagAt", nat(address & 127), nat(address >> 7 & 127),
+                                nat(address >> 14), f"x{i}", frame)
     formals = []
     machine = []
     next_pointer = len(params)
@@ -419,6 +436,10 @@ def audit_inputs(kernel, signature, capture, function, target):
         name = f"x{i}"
         formals.append((name, ty))
         machine.append(("+" + name if memory and t == 12 else name, ty))
+        if i >= ordinary:
+            index = nat(flags[i - ordinary]["slot"])
+            env = constructor("Goose_3a_Bind", index, f"(Semantics_3a_bit {name})", env)
+            continue
         if (ref and i == 1) or i < len(fields):
             continue
         if t == 12:

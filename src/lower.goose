@@ -5,7 +5,33 @@ import ir;
 // its arguments, even if a parameter is unused in the body.
 struct Binding { symbol: i64, ty: i64 }
 struct Context { ir: IR, bindings: const Binding[:], function: Node, cell: i64 }
-root struct Work { memory: bool = false, pending: i64[>..], fields: i64[>..] }
+root struct Work {
+    memory: bool = false, pending: i64[>..], fields: i64[>..],
+    flags: i64[>..], shared: i64[>..]
+}
+
+// Thread the module flags read by this call graph through every
+// generated definition. A flag is the value at entry, even when its
+// checked declaration has a literal initializer.
+fn flag_args(shared: const i64[:], has_args: bool, signature: bool, out: u8[>..]&) {
+    for sym, i in shared {
+        if i > 0 || has_args { out.append(", "); }
+        if signature { out.push('+'); }
+        out.append(str("g", sym));
+        if signature { out.append(": Bool"); }
+    }
+}
+
+fn collect_flag(flags: i64[>..]&, sym: i64) {
+    for id in flags { if id == sym { return; } }
+    var i = flags.len;
+    flags.push(sym);
+    while i > 0 && flags[i - 1] > sym {
+        flags[i] = flags[i - 1];
+        i -= 1;
+    }
+    flags[i] = sym;
+}
 
 fn reject(ir: IR, n: Node, why: const u8[:]) {
     let line = if n.token >= 0 { ir.tokens[n.token].line } else { 0 };
@@ -369,6 +395,16 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             out.append(str("v", i));
             return;
         }
+        if n.ty == BOOL && n.symbol >= 0 && ir.symbols[n.symbol].flags == 10 && ir.symbols[n.symbol].declaration >= 0 {
+            let decl = ir.nodes[ir.symbols[n.symbol].declaration];
+            if decl.kind == N_VARIABLE && decl.symbol == n.symbol && decl.ty == BOOL &&
+               decl.flags == (F_CHECKED | F_VAR) && decl.right >= 0 && decl.coerced < 0 &&
+               ir.nodes[decl.right].kind == N_BOOL {
+                collect_flag(work.flags, n.symbol);
+                out.append(str("S.bit(g", n.symbol, ")"));
+                return;
+            }
+        }
         // A module constant has a checked immutable declaration, a
         // literal initializer and no conversions. Resolve by symbol.
         if n.symbol >= 0 && ir.symbols[n.symbol].flags == 2 && ir.symbols[n.symbol].declaration >= 0 {
@@ -658,6 +694,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                 param_id = ir.nodes[param_id].next;
             }
             if arg_id >= 0 || param_id >= 0 { reject(ir, n, "wrong argument count"); }
+            flag_args(work.shared, n.first >= 0, false, out);
             out.push(')');
             if guarded >= 0 { out.append(", S.Fault{})"); }
         }
@@ -860,6 +897,7 @@ fn emit_counted(c: Context, index: i64, decl: Node, start: i64, close: i64, work
     bindings.push(Binding { state.symbol, state.ty });
     out.append(str(", +v", pos + 1, " => round", index, "(10n"));
     for i in bindings.len { out.append(str(", v", i)); }
+    flag_args(work.shared, true, false, out);
     for i in close + 3 { out.push(')'); }
     // Bend needs the recursion before its first use. Move only this
     // declaration, preserving earlier functions in the same buffer.
@@ -867,7 +905,7 @@ fn emit_counted(c: Context, index: i64, decl: Node, start: i64, close: i64, work
     entry.append(out[start..]);
     out.resize(start, 0);
     out.append(str("def round", index, "(fuel: Nat"));
-    loop_signature(bindings.len, out, true);
+    loop_signature(work.shared, bindings.len, out, true);
     out.append("  match fuel:\n    case 0n:\n      S.Fault{}\n    case 1n+n:\n      S.resume(S.choose(");
     let active = Context { ir, bindings, c.function, -1 };
     expr(active, loop_node.left, work, out);
@@ -878,7 +916,9 @@ fn emit_counted(c: Context, index: i64, decl: Node, start: i64, close: i64, work
     expr(active, shift.right, work, out);
     out.append(str(")), v", pos, "), +a => +b => round", index, "(n"));
     for i in pos { out.append(str(", v", i)); }
-    out.append(", a, b))\n\n");
+    out.append(", a, b");
+    flag_args(work.shared, true, false, out);
+    out.append("))\n\n");
     out.append(entry);
     out.append("\n\n");
 }
@@ -892,15 +932,16 @@ fn has_loop(ir: IR, f: Node) -> bool {
     return false;
 }
 
-fn loop_signature(count: i64, out: u8[>..]&, step: bool) {
+fn loop_signature(shared: const i64[:], count: i64, out: u8[>..]&, step: bool) {
     for i in count {
         if i > 0 || step { out.append(", "); }
         out.append(str("+v", i, ": S.Value"));
     }
+    flag_args(shared, count > 0 || step, true, out);
     out.append(") -> S.Value:\n");
 }
 
-fn writer_edge(index: i64, bindings: const Binding[:], width: i64, state: i64, out: u8[>..]&) {
+fn writer_edge(shared: const i64[:], index: i64, bindings: const Binding[:], width: i64, state: i64, out: u8[>..]&) {
     out.append(str("round", index, if state >= 0 { "(n" } else { "(10n" }));
     for i in width {
         if state >= 0 && bindings[i].symbol == bindings[0].symbol {
@@ -911,6 +952,7 @@ fn writer_edge(index: i64, bindings: const Binding[:], width: i64, state: i64, o
             out.append(str(", v", latest(bindings, bindings[i].symbol)));
         }
     }
+    flag_args(shared, true, false, out);
     out.push(')');
 }
 
@@ -1009,7 +1051,7 @@ fn emit_writer(ir: IR, index: i64, work: Work&, result: u8[>..]&) {
         id = p.next;
     }
     out.append(str("def fn", index, "("));
-    loop_signature(bindings.len, out, false);
+    loop_signature(work.shared, bindings.len, out, false);
     out.append("  ");
     var closes = bindings.len;
     for i in closes { out.append(str("S.seq(v", i, ", ")); }
@@ -1035,14 +1077,14 @@ fn emit_writer(ir: IR, index: i64, work: Work&, result: u8[>..]&) {
             }
             width = bindings.len;
             if state < 0 { reject(ir, action, "expected one mutable local carried by the writer loop"); }
-            writer_edge(index, bindings, width, -1, out);
+            writer_edge(work.shared, index, bindings, width, -1, out);
             for i in closes { out.push(')'); }
             out.append("\n\n");
             entry.append(out);
             out.clear();
             closes = 0;
             out.append(str("def round", index, "(fuel: Nat"));
-            loop_signature(width, out, true);
+            loop_signature(work.shared, width, out, true);
             out.append("  match fuel:\n    case 0n:\n      S.Fault{}\n    case 1n+n:\n      S.resume(");
             id = ir.nodes[action.right].first;
             continue;
@@ -1097,7 +1139,7 @@ fn emit_writer(ir: IR, index: i64, work: Work&, result: u8[>..]&) {
     for i in closes { out.push(')'); }
     if width > 0 {
         out.append(", +buffer => +next => ");
-        writer_edge(index, bindings, width, state, out);
+        writer_edge(work.shared, index, bindings, width, state, out);
         out.push(')');
     }
     out.append("\n\n");
@@ -1131,6 +1173,7 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         bindings.push(Binding { p.symbol, p.ty });
         id = p.next;
     }
+    flag_args(work.shared, bindings.len > 0, true, out);
     out.append(") -> S.Value:\n");
     if ir.nodes[f.right].kind != N_BLOCK { reject(ir, f, "expected a function block"); }
     id = ir.nodes[f.right].first;
@@ -1273,7 +1316,7 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
 
 // Proofs can refer to the direct callees in order of first use. These
 // aliases survive renumbering of unrelated nodes in the input module.
-fn emit_alias(ir: IR, index: i64, position: i64, out: u8[>..]&) {
+fn emit_alias(ir: IR, shared: const i64[:], index: i64, position: i64, out: u8[>..]&) {
     out.append(str("def callee", position, "("));
     var args: u8[>..] = [];
     var id = ir.nodes[index].first;
@@ -1285,6 +1328,8 @@ fn emit_alias(ir: IR, index: i64, position: i64, out: u8[>..]&) {
         id = ir.nodes[id].next;
         i += 1;
     }
+    flag_args(shared, i > 0, true, out);
+    flag_args(shared, i > 0, false, args);
     out.append(str(") -> S.Value:\n  fn", index, "("));
     out.append(args);
     out.append(")\n\n");
@@ -1296,6 +1341,17 @@ struct Definition { start: i64 = -1, end: i64 = -1, emitted: bool = false }
 
 fn lower(ir: IR, target: i64, selected: const u8[:], out: u8[>..]&) {
     let root = find_function(ir, target, selected);
+    // Most graphs read no flags. Re-emit only when the discovery pass
+    // found implicit arguments in this definition or a transitive callee.
+    var flags: i64[>..] = [];
+    var draft: u8[>..] = [];
+    emit_graph(ir, root, [], flags, draft);
+    if flags.len == 0 { out.append(draft); return; }
+    var observed: i64[>..] = [];
+    emit_graph(ir, root, flags, observed, out);
+}
+
+fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8[>..]&) {
     let f = ir.nodes[root];
     var defs: Definition[>..] = [];
     for i in ir.nodes.len { defs.push(Definition { .. }); }
@@ -1315,16 +1371,18 @@ fn lower(ir: IR, target: i64, selected: const u8[:], out: u8[>..]&) {
         }
         if defs[index].emitted { continue; }
         if defs[index].start >= 0 { reject(ir, ir.nodes[index], "recursive call graph"); }
-        var work = Work { pending: [], fields: [], .. };
+        var work = Work { pending: [], fields: [], flags: [], shared: [], .. };
+        work.shared.append(shared);
         defs[index].start = bodies.len;
         emit_function(ir, index, work, bodies);
         defs[index].end = bodies.len;
         if work.memory { memory = true; }
         fields.append(work.fields);
+        for sym in work.flags { collect_flag(flags, sym); }
         stack.push(-1 - index);
         for callee, i in work.pending {
             stack.push(callee);
-            if index == root { emit_alias(ir, callee, i, aliases); }
+            if index == root { emit_alias(ir, shared, callee, i, aliases); }
         }
     }
 
@@ -1397,6 +1455,13 @@ fn lower(ir: IR, target: i64, selected: const u8[:], out: u8[>..]&) {
         args.append(str("S.", convert, "(p", i, ")"));
         i += 1;
         id = ir.nodes[id].next;
+    }
+    for sym, j in shared {
+        if i > 0 { out.append(", "); }
+        if f.first >= 0 || j > 0 { args.append(", "); }
+        out.append(str("+p", i, ": Bool"));
+        args.append(str("p", i));
+        i += 1;
     }
     let predicate = !stateful(ir, f) && ir.nodes[f.left].ty == BOOL && ir.nodes[f.left].next < 0;
     out.append(if predicate { ") -> Maybe<&2, Bool>:\n  S.predicate(" } else { ") -> S.Value:\n  " });

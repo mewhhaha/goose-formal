@@ -120,7 +120,7 @@ function lebVectors(signed) {
 }
 
 const dir = process.argv[2];
-const { wasm, function: name } = JSON.parse(readFileSync(join(dir, "receipt.json")));
+const { wasm, signature, function: name } = JSON.parse(readFileSync(join(dir, "receipt.json")));
 const original = readFileSync(join(dir, "Module.wasm"));
 const exported = wasm.exports.includes(name);
 const body = exported ? original : expose(original, wasm.function_index);
@@ -156,7 +156,41 @@ const requiredRows = ["life_is_ref", "life_plain_ref", "validation_varint", "cc_
 const guardedRows = ["cg_relative_type", "cc_relative_cell", "cg_aggregate", "cc_aggregate",
                      "cg_scalar_type", "cg_scalar_slot_type", "cc_value_form", "cg_encoded_scalar",
                      "opt_type_unsigned", "cg_unsigned", "cg_enum_image"];
-if (name === "select") {
+const widths = {
+  wa: [0x7fn, 0x7en], ws: [0x7en, 0x7bn], wc_bytes: [24n, 48n], wa_bytes: [4n, 8n],
+  wn_limit: [0xffffffffn, (1n << 62n) - 1n], wG_limit: [0xffffffffn, (1n << 63n) - 1n],
+  cache_watch_active: [0, 1],
+};
+const wordOps = {
+  wa_extend_s: [[0xac], []], wa_wrap: [[0xa7], []], wa_extend: [[0xad], []],
+  wa_from_i32: [[], [0xad]], wa_to_i32: [[], [0xa7]], wa_truth: [[], [0x50, 0x45]],
+  ws_ptr: [[0xa7], [0xfd, 0x1d, 0x00]],
+};
+if (name in widths || name === "wB_control_offset") {
+  const {name: flag, address} = signature.globals[0];
+  assert.equal(flag, name === "cache_watch_active" ? "watch_active" : "cg_wide");
+  const actual = Buffer.from(instance.exports.memory.buffer);
+  assert.equal(instance.exports.a.value, 0);
+  for (const bit of [1, 0, 1]) {
+    actual[address] = bit;
+    actual[address + 1] = actual[address - 1] = bit ^ 1;
+    const before = Buffer.from(actual);
+    if (name === "wB_control_offset") {
+      for (const x of ids) assert.equal(call(x), bit && x === 4n ? 8n : x);
+    } else assert.equal(call(), widths[name][bit]);
+    assert(actual.equals(before));
+    assert.equal(instance.exports.a.value, 0);
+  }
+} else if (name === "choose") {
+  const {configure, memory} = instance.exports;
+  assert.deepEqual(signature.globals.map(g => g.name), ["fallback", "override"]);
+  const bytes = Buffer.from(memory.buffer);
+  for (const fallback of [0, 1]) for (const override of [0, 1]) {
+    configure(fallback, override);
+    assert.deepEqual(signature.globals.map(g => bytes[g.address]), [fallback, override]);
+    for (const enabled of [0, 1]) assert.equal(call(enabled), override ? enabled : fallback);
+  }
+} else if (name === "select") {
   assert(exported);
   for (const c of [0, 1]) for (const a of [0, 1]) for (const b of [0, 1]) {
     assert.equal(call(c, a, b), c ? a : b);
@@ -1281,16 +1315,20 @@ if (name === "select") {
     }
   }
   console.log(name, checks, "memory comparisons");
-} else if (["wb_u", "wb_s", "wb_op", "wb_mem", "wb_pair", "wb_triplet", "wb_copy", "wb_fill"].includes(name)) {
+} else if (name in wordOps || ["wb_u", "wb_s", "wb_op", "wb_mem", "wb_pair", "wb_triplet", "wb_copy", "wb_fill"].includes(name)) {
   const memory = instance.exports.memory.buffer;
   const actual = Buffer.from(memory);
   const expected = Buffer.from(actual);
   const literal = {wb_copy: [0xfc, 10, 0, 0], wb_fill: [0xfc, 11, 0]}[name];
   const integer = name === "wb_u" || name === "wb_s";
   const immediate = {wb_op: 11, wb_mem: 12}[name];
-  const width = literal?.length ?? immediate ?? (integer ? 10 : name === "wb_pair" ? 2 : 3);
+  const width = literal?.length ?? immediate ?? (name in wordOps ? ({ws_ptr: 12, wa_truth: 2}[name] ?? 1)
+    : integer ? 10 : name === "wb_pair" ? 2 : 3);
   const vectors = [];
-  if (integer) {
+  if (name in wordOps) {
+    assert.equal(signature.globals[0].name, "cg_wide");
+    for (const bit of [0, 1]) vectors.push([[], wordOps[name][bit], bit]);
+  } else if (integer) {
     vectors.push(...lebVectors(name === "wb_s"));
   } else if (immediate) {
     // Vary the high bits independently of the two encoded fields.
@@ -1313,10 +1351,10 @@ if (name === "select") {
     }
   }
   assert.equal(wasm.spare_bytes, width);
-  const sp = instance.exports.s.value;
-  const limit = sp + wasm.scratch_bytes;
+  const sp = instance.exports.s?.value ?? 0;
+  const limit = sp + (wasm.scratch_bytes ?? 0);
   const end = actual.length - 32;
-  assert(sp > 8208 && limit <= end - 512);
+  assert((!wasm.scratch_bytes || sp > 8208) && limit <= end - 512);
   if (name === "wb_copy") {
     const {address, bytes} = wasm.static_data;
     assert.deepEqual(bytes, literal);
@@ -1332,7 +1370,11 @@ if (name === "select") {
         mem.writeUInt32LE(base, pool + 8);
         for (let i = 0; i < len; i++) mem[base + i] = 17 + 53 * i;
       }
-      for (const [args, payload] of vectors) {
+      for (const [args, payload, bit] of vectors) {
+        if (bit !== undefined) {
+          const {address} = signature.globals[0];
+          actual[address] = expected[address] = bit;
+        }
         const guard = base + len;
         actual.writeUInt32LE(len, header + 4);
         actual.writeUInt32LE(guard, pool);
@@ -1342,7 +1384,7 @@ if (name === "select") {
         actual.set(payload.map(x => x ^ 0xff), guard);
         actual.fill(0xa5, sp, limit);
         assert.equal(call(header, ...args), undefined);
-        assert.equal(instance.exports.s.value, sp);
+        if (wasm.scratch_bytes) assert.equal(instance.exports.s.value, sp);
         assert.equal(instance.exports.a.value, 0);
         assert.equal(instance.exports.memory.buffer, memory);
         // Only the reserved scratch region may contain arbitrary bytes.

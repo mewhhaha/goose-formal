@@ -294,6 +294,9 @@ class Checked:
         self.tokens = {t["id"]: t for t in rows["tokens"]}
         self.sources = sources
         self.constants = {c["name"]: int(i) for i, c in evidence.get("constants", {}).items()}
+        for g in evidence.get("globals", []):
+            require(g["name"] not in self.constants, "ambiguous global name")
+            self.constants[g["name"]] = g["symbol"]
         self.targets = {n["symbol"]: self.tokens[n["token"]]["text"] for n in self.nodes.values()
                         if n["kind"] == 3}
         self.builtins = {s["id"]: self.tokens[s["name_token"]]["text"] for s in rows["symbols"]
@@ -436,7 +439,7 @@ def check_syntax(evidence, rows, data):
     checked = Checked(evidence, rows, sources)
     for f in evidence["functions"]:
         checked.check_function(f)
-    for c in evidence.get("constants", {}).values():
+    for c in (*evidence.get("constants", {}).values(), *evidence.get("globals", [])):
         checked.check_constant(c)
     for root, link in evidence.get("intrinsics", {}).items():
         checked.check_intrinsic(int(root), link)

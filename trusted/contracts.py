@@ -25,7 +25,9 @@ def condition(expr, args):
     if type(expr) is bool:
         return "bit", ("G.Boolean", ("True" if expr else "False",))
     if type(expr) is int:
-        require(0 <= expr <= 255, "integer literals must be in 0..255")
+        if 255 < expr < (1 << 63) and expr & (expr + 1) == 0:
+            return "word", ("G.Boundary", ("False",), expr.bit_length())
+        require(0 <= expr <= 255, "expected 0..255 or 2^k - 1 for k <= 63")
         return "word", ("G.Integer", expr)
     if type(expr) is str:
         require(expr in args, f"unknown parameter {expr!r}")
@@ -175,7 +177,7 @@ def unique_keys(items):
     return result
 
 
-def argument_types(fn, params):
+def argument_types(fn, params, capture):
     args = {}
     records = projected_records(fn)
     for position, param in enumerate(params):
@@ -197,6 +199,9 @@ def argument_types(fn, params):
                     key = (*member, col["name"])
                     require(key not in args, "ambiguous projected column")
                     args[key] = (SCALAR_DOMAINS[col["type"]], col["ordinal"])
+    for flag in capture.get("globals", []):
+        # A parameter in this declaration can shadow a module name.
+        args.setdefault(flag["name"], ("bit", flag["slot"]))
     return args
 
 
@@ -208,7 +213,7 @@ def return_value(expr, capture):
     require(not root.get("reference") and len(root["results"]) == 1,
             "returns expects one scalar result and no cursor state")
     result = root["results"][0]
-    kind, term = condition(expr, argument_types(root, params))
+    kind, term = condition(expr, argument_types(root, params, capture))
     if result == 1:
         require(kind == "bit", "expected a Boolean result expression")
     else:
@@ -242,7 +247,7 @@ def read_contracts(path, capture):
         fn, params = matches[0]
         index = fn["index"]
         require(index not in selected, f"duplicate precondition for {rule['function']}")
-        args = argument_types(fn, params)
+        args = argument_types(fn, params, capture)
         kind, term = condition(rule["requires"], args)
         require(kind == "bit", "precondition must return bool")
         selected[index] = rule

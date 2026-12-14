@@ -138,7 +138,8 @@ src=../goose-to-wasm/selfhost
 ```
 
 Pass a JSON expression to `--returns` or put it in a batch entry under
-`returns`. A parameter name is a JSON string. Results can be `bool`,
+`returns`. Use a JSON string for a parameter or an observed Boolean
+module variable. A parameter with the same spelling takes precedence. Results can be `bool`,
 `i32`, `i64`, `u8`, `u16`, `u32` or `u64`. Integer results denote bit
 patterns. For tuples, cursor state or other result types, write Bend laws.
 
@@ -197,6 +198,7 @@ a parameter or a JSON array with the operation first.
 | Form | Meaning |
 | --- | --- |
 | `true`, `false`, `0` through `255` | Boolean or small natural literal |
+| `4294967295` and other `2^k - 1` up to `k = 63` | Exact width limits. Write the integer in decimal. The model represents large limits symbolically. |
 | `["!", a]`, `["&&", a, b]`, `["||", a, b]` | Boolean operations with short-circuit evaluation |
 | `["if", test, yes, no]` | Evaluate the selected arm. Both arms must be Boolean or both must be words. |
 | `["widen", x]` | Sign-extend an i16 to i32 or an i32 to i64 |

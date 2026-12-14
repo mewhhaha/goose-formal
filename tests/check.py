@@ -950,6 +950,45 @@ def run(+condition: Bool, +yes: Bool, +no: Bool) -> Maybe<&2, Bool>:
     print("A mistranslated model satisfying its user law failed the IR proof")
 
 
+def module_flags(work):
+    # The caller reads the later flag first. The helper must still see
+    # the earlier flag under both direct calls and inlining.
+    source = ROOT / "examples/flags/flags.goose"
+    condition = '["if", "override", "enabled", "fallback"]'
+    for level in ("-O2", "-O0"):
+        folder = verify(source, "choose", "--returns", condition, "--wasm", level)
+        run("node", ROOT / "tests/wasm.mjs", folder)
+        run(CLI, "replay", folder / "receipt.json", "--kernel-only", "--require-current")
+
+    sys.path.insert(0, str(ROOT))
+    from trusted.kernel import constructor, kernel_check, nat, vector
+    sys.path.pop(0)
+    # Point the caller at the callee's input and update the code bytes.
+    # This still encodes and links, but disagrees on mixed flag values.
+    def address(low):
+        return constructor("Wasm_3a_Static32", nat(low), nat(8), nat(0))
+
+    meta = json.loads((folder / "receipt.json").read_text())["wasm"]
+    data = (folder / "Module.wasm").read_bytes()[meta["instruction_offset"]:meta["end_offset"]]
+    pattern = bytes([65, 129, 8, 45])
+    book = (folder / "Proof.bendtt").read_text()
+    if book.count(address(1)) != 1 or data.count(pattern) != 1:
+        raise AssertionError("unexpected module flag addresses")
+    changed = data.replace(pattern, bytes([65, 128, 8, 45]))
+    book = book.replace(address(1), address(0)).replace(vector(map(nat, data)), vector(map(nat, changed)))
+    case = work / "wrong_flag"
+    case.mkdir()
+    (case / "Proof.bendtt").write_text(book)
+    try:
+        kernel_check(case)
+    except ValueError as error:
+        if "In Target_3a_execution:" not in str(error) or "In Target_3a_encoding:" in str(error):
+            raise
+    else:
+        raise AssertionError("a load from the other module flag was accepted")
+    print("Both flag layouts matched the exported setter. A re-encoded swapped load was rejected")
+
+
 def automatic_checks(work):
     # The helper and its caller each use symbolic short-circuit conditions.
     # An ignored let still has to evaluate successfully on every input.
@@ -1846,6 +1885,7 @@ with tempfile.TemporaryDirectory() as directory:
     selection = verify(select / "select.goose", "select", select, "--wasm", "-O0")
     run("node", ROOT / "tests/wasm.mjs", selection)
     replay_checks(work, selection, select / "select.goose")
+    module_flags(work)
     automatic_checks(work)
     automatic_table(work)
     automatic_conditions(work)

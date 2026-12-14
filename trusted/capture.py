@@ -121,6 +121,10 @@ class Capture:
         return json.dumps(self.checked_rows, separators=(",", ":")) + "\n"
 
     @property
+    def globals(self):
+        return self.evidence.get("globals", [])
+
+    @property
     def memory(self):
         return self.evidence["uses_memory"]
 
@@ -196,7 +200,12 @@ class Capture:
                 record = f"S.put({field['ordinal']}n, S.{tag}(p{i}), {record})"
             env = f"G.Bind{{{index}n, {record}, {env}}}"
             first += len(layout["observed"])
+        ordinary = len(self.parameters) - len(self.globals)
         for i, ty in enumerate(self.parameters):
+            if i >= ordinary:
+                slot = self.globals[i - ordinary]["slot"]
+                env = f"G.Bind{{{slot}n, S.bit(p{i}), {env}}}"
+                continue
             if (self.reference and i < 2) or i < first:
                 continue
             slot = i - int(bool(self.reference)) + len(self.records) - first
@@ -262,6 +271,7 @@ class Projection:
         self.symbols = ir["symbols"]
         self.bindings = {}
         self.constants = {}
+        self.globals = {}
         self.intrinsics = {}
         self.products = {}
         self.records = {}
@@ -339,6 +349,78 @@ class Projection:
         ref = row(self.types, ty)
         require(ref["kind"] == 7 and ref["flags"] in (0, 4), "unsupported reference flags")
         table = row(self.types, ref["element"])
+        decl, fields, sizes, offsets, offset, _ = self.record_layout(table)
+        owner = bool(decl["flags"] & (1 << 43))
+        prefix = "const " if ref["flags"] == 4 else ""
+        self.memory = True
+        self.records[ty] = {
+            "id": ty, "name": prefix + self.record(decl)["text"] + "&",
+            "element": table["id"], "declaration": decl["id"], "bytes": offset,
+            "fields": [f["id"] for f in fields], "sizes": sizes,
+            "observed": self.observed.setdefault(table["id"], []),
+            **({"frame_offsets": offsets} if owner else {}),
+        }
+        return self.records[ty]
+
+    def global_size(self, item):
+        """Reconstruct Wasm32 cg_collect layout before the last observed flag."""
+        require(self.pointer_bytes == 4 and item["storage"] == 0 and item["tail"] == -1,
+                "unsupported module storage")
+        if item["kind"] == 8:
+            *_, size, align = self.record_layout(item, capture=False)
+            return size, align
+        if item["kind"] == 5 and item["array_kind"] == 0:
+            element = row(self.types, item["element"])
+            require(element["id"] in TYPES and item["flags"] in (0, 4)
+                    and item["count"] > 0 and item["size"] == element["size"] * item["count"],
+                    "unsupported fixed array in module layout")
+            return item["size"], self.root_alignment(element)
+        return item["size"], self.root_alignment(item)
+
+    def global_layout(self):
+        address = 1024
+        for i in range(max(self.globals) + 1):
+            symbol = row(self.symbols, i)
+            if not symbol["flags"] & 2 or symbol["type_id"] < 0:
+                continue
+            decl = row(self.nodes, symbol["node"])
+            require(symbol["owner"] == -1 and symbol["flags"] in (2, 10)
+                    and decl["kind"] == 10 and decl["symbol"] == i
+                    and decl["type_id"] == symbol["type_id"], "unsupported module data declaration")
+            size, align = self.global_size(row(self.types, symbol["type_id"]))
+            address += -address % align
+            require(size > 0 and address + size <= 1 << 32, "invalid module allocation")
+            if i in self.globals:
+                self.globals[i]["address"] = address
+            address += size
+        return [self.globals[i] for i in sorted(self.globals)]
+
+    def flag(self, sym, token):
+        symbol = row(self.symbols, sym)
+        require(symbol["owner"] == -1 and symbol["flags"] == 10, "expected a module flag")
+        decl = row(self.nodes, symbol["node"])
+        name = self.record(decl)
+        require(decl["kind"] == 10 and decl["flags"] == 257 and decl["symbol"] == sym
+                and decl["token"] == symbol["name_token"] and name["text"] == token["text"]
+                and decl["coerced_type"] == decl["captures"] == decl["first"] == -1
+                and symbol["type_id"] == decl["type_id"] == 1, "invalid module flag")
+        value = row(self.nodes, decl["right"])
+        initial = self.record(value)
+        self.check_type(1)
+        require(value["kind"] == 15 and value["type_id"] == 1
+                and value["coerced_type"] == value["captures"] == -1
+                and initial["text"] in ("true", "false")
+                and value["integer"] == int(initial["text"] == "true"), "invalid initial flag")
+        if sym not in self.globals:
+            require(sym not in self.bindings, "duplicate flag binding")
+            slot = len(self.bindings)
+            self.bindings[sym] = {"slot": slot, "owner": -1, "node": decl["id"],
+                                  "type": "bool", "name": name["text"]}
+            self.globals[sym] = {"slot": slot, "symbol": sym, "declaration": decl["id"],
+                                 "name": name["text"]}
+        return f"G.Name{{{self.globals[sym]['slot']}n}}"
+
+    def record_layout(self, table, capture=True):
         require(table["kind"] == 8 and table["flags"] == 0, "expected ordinary record")
         decl = row(self.nodes, table["declaration"])
         fields = list(chain(self.nodes, table["first"]))
@@ -356,27 +438,20 @@ class Projection:
                     and item["size"] > 0, "inconsistent checked field layout")
             if owner:
                 alignment = self.root_alignment(item)
-                self.components[item["id"]] = item
+                if capture:
+                    self.components[item["id"]] = item
                 offset = (offset + alignment - 1) // alignment * alignment
                 widest = max(widest, alignment)
             offsets.append(offset)
             sizes.append(item["size"])
             offset += item["size"]
-            self.record(field)
+            if capture:
+                self.record(field)
         require(table["size"] == (len(fields) * 4 if owner else offset),
                 "inconsistent checked record size")
         if owner:
             offset = (offset + widest - 1) // widest * widest
-        prefix = "const " if ref["flags"] == 4 else ""
-        self.memory = True
-        self.records[ty] = {
-            "id": ty, "name": prefix + self.record(decl)["text"] + "&",
-            "element": table["id"], "declaration": decl["id"], "bytes": offset,
-            "fields": [f["id"] for f in fields], "sizes": sizes,
-            "observed": self.observed.setdefault(table["id"], []),
-            **({"frame_offsets": offsets} if owner else {}),
-        }
-        return self.records[ty]
+        return decl, fields, sizes, offsets, offset, widest if owner else 1
 
     def ref_name(self, n, scope):
         self.record(n)
@@ -1209,6 +1284,8 @@ class Projection:
         if k == 17 and sym in scope:
             require(bindings[sym]["type"] == TYPES[ty][0], "name type changed")
             return f"G.Name{{{bindings[sym]['slot']}n}}"
+        if k == 17 and ty == 1:
+            return self.flag(sym, t)
         if k == 17 and ty in (5, 6, 8, 9):
             symbol = row(self.symbols, sym)
             require(symbol["owner"] == -1 and symbol["flags"] == 2, "expected a module constant")
@@ -1406,6 +1483,7 @@ def capture_root(ir, root):
     project = Projection(dict(tables, pointer_bytes=ir.get("pointer_bytes")))
     fn = project.function(row(project.nodes, root))
     name = fn["function"]
+    flags = project.global_layout() if project.globals else []
     nodes = list(project.projection.values())
     evidence = {"function": name, "root": fn["root"], "symbols": project.bindings,
                 "uses_memory": project.memory, "functions": list(project.functions.values()),
@@ -1422,6 +1500,9 @@ def capture_root(ir, root):
         parameters = fields + fn["params"][len(records):]
     if writer := fn.get("writer"):
         parameters = [12, *(12 if t == writer.get("slice_id") else t for t in fn["params"][1:])]
+    if flags:
+        evidence["globals"] = flags
+        parameters = [*parameters, *([1] * len(flags))]
     checked = {"root": root, "pointer_bytes": project.pointer_bytes}
     for key, table in tables.items():
         checked[key] = [table.used[i] for i in sorted(table.used)]

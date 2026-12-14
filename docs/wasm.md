@@ -85,6 +85,42 @@ uses bit 61. The [parser](../examples/parser/fatal) loads byte fields
 at offsets 30 and 31 of a 32-byte token, zero-extends the kind for
 comparison with an i64 and tests the low bit of the flags.
 
+## Module flags
+
+A proof can depend on the current value of a module-level Boolean
+variable. For example, [choose](../examples/flags/flags.goose) reads
+one flag and calls a helper that reads another.
+
+```sh
+./gooxedo verify examples/flags/flags.goose choose --wasm -O0 \
+  --returns '["if", "override", "enabled", "fallback"]'
+```
+
+The Goose extractor passes each flag read by the call graph to the
+generated functions. Independently, the capture binds each flag to a
+distinct interpreter slot. The receipt lists these inputs in symbol
+order after the ordinary arguments. The proof covers every assignment,
+even if the initializer was a literal. The compiler can fold a flag
+with no writers to its initializer. Such a constant body fails a proof
+that requires both states to be observable.
+
+The Wasm32 layout check starts at byte 1024. It uses the preceding
+module declarations in symbol order, their sizes and their alignments.
+For a root owner, the components occupy the frame directly. Fixed arrays
+use the size and alignment of their elements. This profile assumes the
+compiler's ordinary allocation order and no component aliases. The
+checked rows include the types and symbols needed to repeat this calculation.
+
+`FlagAt` binds a canonical Boolean byte at the resulting address,
+independently of Wasm locals. Nested calls inherit the bindings. The
+encoder checks the actual address digits and the interpreter traps
+on a load with no matching binding. The receipt requires the flag bytes
+to stay disjoint from all writes, including scratch writes. The
+[example test](../tests/check.py) calls an exported setter to check
+both addresses and both values. It also checks that changing one load
+to the other flag and updating its encoded bytes breaks the execution
+proof. The setter itself has no proof.
+
 ## Packed records
 
 For [scalar field reads](../examples/records) the source interpreter keys

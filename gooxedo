@@ -210,6 +210,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
             **({"module": str(path)} if path != source else {}),
             "signature": {"parameters": captured.parameters, "results": captured.results,
                           "memory": captured.memory, "reference": captured.reference,
+                          **({"globals": captured.globals} if captured.globals else {}),
                           **({"writer": captured.writer} if captured.writer else {}),
                           **({"projected": captured.projected} if captured.projected else {}),
                           **({"product": captured.product} if captured.product else {})},
@@ -407,6 +408,13 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
     if len(captured.records) > 1:
         receipt["assumptions"].append(
             "Each reference obeys its Goose borrowing rules. All projections of shared bytes must agree.")
+    for i, flag in enumerate(captured.globals, len(captured.parameters) - len(captured.globals)):
+        receipt["assumptions"].append(
+            f"p{i} is the entry value of module flag {flag['name']}. It stays constant during the call.")
+        if target is not None:
+            receipt["assumptions"].append(
+                f"Byte {flag['address']} contains p{i} as 0 or 1 and is disjoint from all writes. "
+                "Module globals follow the Wasm32 declaration layout without component aliases.")
     if captured.projected:
         for i, table in captured.tables.items():
             columns = ", ".join(f"{c['name']} at ordinal {c['ordinal']}" for c in table["columns"])

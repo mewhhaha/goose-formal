@@ -28,7 +28,7 @@ law returns:
 
 
 def literals(expr):
-    if type(expr) is int:
+    if type(expr) is int and 0 <= expr <= 255:
         yield expr
     if isinstance(expr, list):
         for arg in expr[1:]:
@@ -351,7 +351,8 @@ import ./Auto.bend as A
         proof = table_paths(capture, root, direct)
     elif capture.tables:
         return None
-    elif root.startswith("G.If{") and capture.projected:
+    elif root.startswith("G.If{") and (capture.projected or
+            capture.globals and root.startswith("G.If{G.Binary{S.And{}")):
         proof = "  t = D.tests(D.condition(body),env,Nil{})\n"
         if capture.predicate:
             proof += """  D.paths(t,D.tests(D.yes(body),env,Nil{}),D.tests(D.no(body),env,Nil{}),S.Modulo{m})"""
@@ -365,9 +366,23 @@ import ./Auto.bend as A
     else:
         return None
     names = [f"p{i}" for i in range(len(capture.parameters))]
-    args = ", ".join(names)
     binders = ", ".join(names + capture.record_pointers + capture.table_pointers + ["m"])
     repeated = "  +p0 = p0\n  +p1 = p1\n" if capture.tables else ""
+
+    def candidate(arguments):
+        args = ", ".join(arguments)
+        return f"{repeated}  +body = D.unwrap(C.tree())\n  +env = C.inputs({args})\n{proof}"
+
+    body = candidate(names)
+    if 0 < len(capture.globals) <= 3:
+        # A br_if may invert the flag at the head of a compound test.
+        # Split the flags, leaving other conditions to the branch proof.
+        n = len(capture.globals)
+        cases = []
+        for pattern in product(("True{}", "False{}"), repeat=n):
+            case = candidate([*names[:-n], *pattern])
+            cases.append(f"    case {' '.join(pattern)}:\n" + "\n".join("    " + line for line in case.splitlines()))
+        body = f"  match {' '.join(names[-n:])}:\n" + "\n".join(cases)
     return f"""import Base
 import ./Semantics.bend as S
 import ./Goose.bend as G
@@ -377,7 +392,5 @@ import ./PathSearch.bend as D
 import ./Target.bend as Target
 {imports}
 def Target.execution({binders}):
-{repeated}  +body = D.unwrap(C.tree())
-  +env = C.inputs({args})
-{proof}
+{body}
 """

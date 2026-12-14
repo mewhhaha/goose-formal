@@ -80,6 +80,12 @@ def groups(index):
     return f"W.Groups{{{index % 128}n, {index // 128}n}}"
 
 
+@dataclass
+class Static:
+    flags: set
+    ranges: set
+
+
 def instruction(r, op, images=None):
     if op in PLAIN:
         return PLAIN[op] + "{}"
@@ -117,6 +123,13 @@ def instruction(r, op, images=None):
         second = r.byte()
         if second == 1:
             return "Mask32{}" if n == 255 else f"Small32{{{n}n}}"
+        # Small modules place their first global at 1024. Static32
+        # records a zero high group there, including sign-padded LEBs.
+        if images and ((n & 127) + ((second & 127) << 7)) in images.flags:
+            if second < 64 or second >= 192 and r.data[r.i:r.i+1] == b"\0":
+                if second >= 192:
+                    r.byte()
+                return f"Static32{{{n & 127}n, {second & 127}n, 0n}}"
         if 2 <= second < 64:
             return f"Large32{{{groups((n & 127) + (second << 7))}}}"
         if second >= 192 and r.data[r.i:r.i+1] == b"\0":
@@ -124,13 +137,16 @@ def instruction(r, op, images=None):
             return f"Large32{{{groups((n & 127) + ((second & 127) << 7))}}}"
         expect(second >= 128, "unsupported i32.const")
         third = r.byte()
+        address = (n & 127) + ((second & 127) << 7) + (third << 14)
+        if images and 0 < third < 64 and address in images.flags:
+            return f"Static32{{{n & 127}n, {second & 127}n, {third}n}}"
         if (n, second, third) == (255, 255, 3):
             return "Mask16{}"
         # Retain all three LEB groups. The following literal length is
         # only a hint for choosing which initialized bytes to quote.
         expect(images is not None and 0 < third < 64 and r.data[r.i:r.i+1] == b"\x41"
                and r.i + 2 <= len(r.data), "unsupported i32.const")
-        images.add(((n & 127) + ((second & 127) << 7) + (third << 14), r.data[r.i+1]))
+        images.ranges.add((address, r.data[r.i+1]))
         return f"Static32{{{n & 127}n, {second & 127}n, {third}n}}"
     if op == 0x42:
         n = 0
@@ -252,6 +268,11 @@ class Target:
         params = [f"{name}: {capture.param_type(ty)}" for name, ty in zip(names, parameters)]
         args = ", ".join(names)
         locals_ = "W.BaseLocals{}"
+        ordinary = len(parameters) - len(capture.globals)
+        for i, flag in enumerate(capture.globals, ordinary):
+            a = flag["address"]
+            expect(a < 1 << 20, "global address exceeds three signed LEB groups")
+            locals_ = f"W.FlagAt{{{a & 127}n, {a >> 7 & 127}n, {a >> 14}n, p{i}, {locals_}}}"
         first = 0
         for index, layout in enumerate(capture.records):
             cells = "W.Unknown{}"
@@ -279,7 +300,7 @@ class Target:
             base = capture.record_pointers[index]
             locals_ = f"W.SetAt{{{index}n, W.{shape}{{{base}, 0n, {cells}}}, {locals_}}}"
             first += len(layout["observed"])
-        for i, t in enumerate(parameters):
+        for i, t in enumerate(parameters[:ordinary]):
             if (capture.reference and i == 1) or i < first:
                 continue
             if t == 12:
@@ -508,7 +529,8 @@ def decode(ir, captured, source, stats, module):
     main = next(iter(located))
     bodies = {}
     active = set()
-    images = set() if captured.writer else None
+    images = (Static({g["address"] for g in captured.globals}, set())
+              if captured.writer or captured.globals else None)
 
     def visit(i):
         expect(i in located and i not in active, f"unresolved or recursive call to function {i}")
@@ -519,7 +541,7 @@ def decode(ir, captured, source, stats, module):
             calls = []
 
             def call(j):
-                if captured.memory and j not in located:
+                if (captured.memory or captured.globals) and j not in located:
                     # The runtime can forward a store or resolve a
                     # pointer before a load. Bind the actual code and
                     # signature even though there is no Goose AST.
@@ -551,9 +573,9 @@ def decode(ir, captured, source, stats, module):
         spare, lengths = writer_space(ir, functions)
         if lengths:
             meta["spare_lengths"] = lengths
-        if images:
-            expect(len(images) == 1, "expected one static byte range")
-            meta["static_data"] = module.image(*next(iter(images)))
+        if images.ranges:
+            expect(len(images.ranges) == 1, "expected one static byte range")
+            meta["static_data"] = module.image(*next(iter(images.ranges)))
         expect(spare <= 255, "writer exceeds supported reservation")
         meta["spare_bytes"] = spare
     resolver = any(located[i][1].get("runtime") for i in bodies)

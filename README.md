@@ -425,15 +425,22 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [98 functions](examples/compiler.json)
-in that build. They include 91 compiler routines and seven
+as one optimized Wasm library and proves [113 functions](examples/compiler.json)
+in that build. They include 106 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,705 implemented top-level functions in the checked selfhost sources
+2,690 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
+- [Module flags](docs/wasm.md#module-flags) are quantified over both
+  values. The return contracts check the address and slice type codes
+  (`wa` and `ws`), their sizes and limits, `wB_control_offset` and the
+  watch-mode query. Seven [address writers](examples/emission/address)
+  append exactly the required opcodes for each mode, including the empty
+  sequence when no conversion is needed. The compiler runs in Wasm32
+  in both cases. The flag selects the target it is generating.
 - [`wb_u`](examples/emission/uleb) and [`wb_s`](examples/emission/sleb)
   emit the shortest unsigned and signed LEB128 encodings for every 64-bit
   input. Both decoders recover all 64 bits, including the sign bit.
@@ -1008,7 +1015,8 @@ cover comparisons against powers and their predecessors, and the
 on these constants faults and cannot meet the totality requirement.
 
 The source fragment supports immutable lets, checked module constants
-with integer literal initializers, unsigned and signed i64 comparisons,
+with integer literal initializers, reads of Boolean module variables,
+unsigned and signed i64 comparisons,
 u64 subtraction, same-width wrapping casts between signed and unsigned,
 unsigned narrowing, checked casts from i64 or a wider unsigned word to
 u8, u16 or u32, bitwise AND, u32 OR, constant logical right shifts,
