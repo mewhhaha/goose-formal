@@ -12,9 +12,13 @@ import sys
 import tempfile
 from itertools import product
 from pathlib import Path
+from threading import Lock
 
 import proof_search
 from proof_terms import Book, Neutral, Term, Unsupported, wrap
+
+
+_reduction_lock = Lock()
 
 
 def terms(t):
@@ -418,12 +422,18 @@ def Safety.total({binders}):
 
 def propose(bend, run, source, modules, capture, contracts, expected):
     book = inspect(bend, run, source, modules, expected)
-    limit = sys.getrecursionlimit()
-    try:
-        # BendTT uses nested constructor pairs for every natural and list.
-        sys.setrecursionlimit(max(limit, 8000))
-        return proof(book, capture, contracts, expected, "Target.bend" in modules)
-    except (RecursionError, IndexError, KeyError, StopIteration, Neutral) as exc:
-        raise Unsupported("branch search could not reduce the exported program") from exc
-    finally:
-        sys.setrecursionlimit(limit)
+    # BendTT represents naturals and lists as nested constructor pairs.
+    # The recursion limit is shared by all threads. Keep another search
+    # from restoring it during reduction. Bend and BendTT run outside
+    # this section and can check different functions concurrently.
+    with _reduction_lock:
+        limit = sys.getrecursionlimit()
+        try:
+            sys.setrecursionlimit(max(limit, 8000))
+            return proof(book, capture, contracts, expected, "Target.bend" in modules)
+        except RecursionError as exc:
+            raise Unsupported("branch search reached the recursion limit") from exc
+        except (IndexError, KeyError, StopIteration, Neutral) as exc:
+            raise Unsupported("branch search could not reduce the exported program") from exc
+        finally:
+            sys.setrecursionlimit(limit)
