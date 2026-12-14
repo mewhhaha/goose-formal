@@ -382,13 +382,13 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [89 functions](examples/compiler.json)
-in that build. They include 82 compiler routines and seven
+as one optimized Wasm library and proves [91 functions](examples/compiler.json)
+in that build. They include 84 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,714 implemented top-level functions in the checked selfhost sources
+2,712 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
 - [`wb_u`](examples/emission/uleb) and [`wb_s`](examples/emission/sleb)
@@ -488,6 +488,11 @@ as unproved. This count depends on the checkout.
   symbol number present in both the symbol table and the optimizer's
   bounds facts. It excludes globals, captured variables and variables
   whose address is taken. Both input lengths are arbitrary and can differ.
+- [`opt_local_array_sym`](examples/optimizer/array) tests for a local
+  array. [`opt_receiver_stable`](examples/optimizer/receiver) must
+  satisfy the helper's [condition](docs/contracts.md#conditional-calls-through-symbol-and-type-tables)
+  exactly when it calls it. Both proofs account for skipped reads,
+  missing symbols, type numbers outside the table and flag masks.
 - [The optimizer](examples/tables/contains) returns true for a missing
   type ID. On a valid row it returns true exactly for kinds 5 through 9.
   The proof shows the field read happens only after the guard. Whether

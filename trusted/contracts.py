@@ -33,6 +33,12 @@ def condition(expr, args):
         return domain, ("G.Name", slot)
     require(isinstance(expr, list) and expr and isinstance(expr[0], str), "expected an expression")
     op = expr[0]
+    if op == "mask":
+        require(len(expr) == 4 and type(expr[1]) is int and expr[1] in (8, 16, 32, 64),
+                "mask expects a bit width of 8, 16, 32 or 64 and two words")
+        operands = [condition(e, args) for e in expr[2:]]
+        require(all(k in ("i32", "i64", "word") for k, _ in operands), "mask expects words")
+        return "word", ("G.Binary", ("S.BitAnd", expr[1]), *(term for _, term in operands))
     if op == "field":
         require(len(expr) == 3 and all(isinstance(s, str) for s in expr[1:]),
                 "field expects a parameter and field name")
@@ -123,6 +129,8 @@ def describe(expr):
         return json.dumps(expr)
     op = expr[0]
     operands = [describe(e) for e in expr[1:]]
+    if op == "mask":
+        return f"mask{operands[0]}({operands[1]}, {operands[2]})"
     if op == "field":
         return ".".join(operands)
     if op == "cell":

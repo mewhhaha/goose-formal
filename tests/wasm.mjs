@@ -180,6 +180,56 @@ if (name === "select") {
       assert.equal(instance.exports.memory.buffer, memory);
     }
   }
+} else if (name === "opt_local_array_sym" || name === "opt_receiver_stable") {
+  const memory = instance.exports.memory.buffer;
+  const bytes = Buffer.from(memory);
+  const p = 131, o = 541, symbols = 1297, facts = 2211, types = 2613;
+  const receiver = name === "opt_receiver_stable";
+  bytes.writeUInt32LE(1033, p + 48);
+  bytes.writeUInt32LE(1065, p + 20);
+  bytes.writeUInt32LE(facts, o);
+  const rows = [
+    // symbol flags, address-taken flags, type index
+    [0n, 0, 0n], [0n, 0, 1n], [0n, 0, -1n], [2n, 0, 2n], [128n, 0, ids.at(-1)],
+    [0n, 4, 2n], [1n, 0x80000000, 1n], [0n, 0, 2n], [0n, 0, 1n << 32n],
+  ];
+  rows.forEach(([flags, attr, type], i) => {
+    bytes.writeBigInt64LE(flags, symbols + 112 * i + 40);
+    bytes.writeBigInt64LE(type, symbols + 112 * i + 8);
+    bytes.writeUInt32LE(attr, facts + 16 * i);
+  });
+  const kinds = [6n, 5n];
+  kinds.forEach((kind, i) => bytes.writeBigInt64LE(kind, types + 180 * i));
+  const indices = [ids[0], -1n, ...rows.map((_, i) => BigInt(i)), 9n, 1n << 32n, ids.at(-1)];
+  let checks = 0, excluded = 0;
+  for (const [ns, nf, nt] of [[0, 0, 0], [0, 1, 0], [7, 9, 2], [9, 7, 0], [9, 9, 1], [9, 9, 2]]) {
+    tableHeader(bytes, 1033, symbols, ns);
+    tableHeader(bytes, 1065, types, nt);
+    bytes.writeUInt32LE(nf, o + 4);
+    const lookup = i => {
+      if (i < 0n || i >= nf) return false;
+      if (i >= ns) return null;
+      const [flags, attr, type] = rows[i];
+      if ((flags & 130n) !== 0n || (attr & 4) || type < 0n) return false;
+      return type < nt ? kinds[type] === 5n : null;
+    };
+    for (const i of indices) {
+      for (const [field, pure] of receiver ? [[-1n, 0], [0n, 0], [1n, 0], [ids[0], 1], [-1n, 1]] : [[-1n, 0]]) {
+        const expected = pure || (field < 0n && lookup(i));
+        const invoke = () => receiver ? call(p, o, i, field, pure) : call(p, o, i);
+        if (expected === null) {
+          assert.throws(invoke, /unreachable|unexpected import call/);
+          excluded++;
+        } else {
+          assert.equal(invoke(), Number(expected));
+          checks++;
+        }
+      }
+    }
+  }
+  assert(checks > 0 && excluded > 0);
+  assert.equal(instance.exports.memory.buffer, memory);
+  console.log(name, checks, "admitted cases and", excluded, "out-of-contract traps");
 } else if (name === "opt_index_safe") {
   const memory = instance.exports.memory.buffer;
   const bytes = Buffer.from(memory);

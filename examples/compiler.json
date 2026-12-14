@@ -11,6 +11,8 @@
   {"function": "opt_is_index_var", "module": "optimizer.goose", "proofs": "tables/facts"},
   {"function": "opt_bound_stopped", "module": "optimizer.goose", "proofs": "records/stopped"},
   {"function": "opt_index_safe", "module": "optimizer.goose", "proofs": "optimizer/index"},
+  {"function": "opt_local_array_sym", "module": "optimizer.goose", "proofs": "optimizer/array", "contracts": "optimizer/array/conditions.json"},
+  {"function": "opt_receiver_stable", "module": "optimizer.goose", "proofs": "optimizer/receiver", "contracts": "optimizer/receiver/conditions.json"},
   {"function": "opt_may_contain_array", "module": "optimizer.goose", "proofs": "tables/contains"},
   {"function": "wb_byte", "module": "wasm.goose", "proofs": "emission/byte"},
   {"function": "wb_u", "module": "wasm.goose", "proofs": "emission/uleb"},

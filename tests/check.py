@@ -344,6 +344,39 @@ def dependent_contract(work, folder):
     print("A weakened dependent bound and an unobserved column were rejected")
 
 
+def changed_call_mask(work, folder):
+    case = work / "changed_call_mask"
+    shutil.copytree(folder, case)
+    req = case / "Requires.bend"
+    original = req.read_text()
+    # Check bit 1 in the helper and bit 2 on entry. A symbol whose
+    # address is taken can then need a type row that the caller skipped.
+    before, middle, after = original.rpartition("G.Integer{4n}")
+    if not middle or "S.BitAnd{32n}" not in before.partition("def rules()")[2]:
+        raise AssertionError("missing optimizer flag test")
+    req.write_text(before + "G.Integer{2n}" + after)
+    check = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case,
+                           capture_output=True, text=True)
+    if not check.returncode or "Safety.calls" not in check.stdout + check.stderr:
+        raise AssertionError(f"helper mask change was accepted: {check}")
+    req.write_text(original)
+    # A consistently rehashed, well-typed condition must still agree
+    # with the actual term checked by the kernel.
+    record = case / "receipt.json"
+    rules = case / "contracts.json"
+    receipt = json.loads(record.read_text())
+    scope = receipt["contracts"]
+    helper = scope["calls"][0]
+    helper["requires"] = json.loads(json.dumps(helper["requires"]).replace('"flags"], 4]', '"flags"], 2]'))
+    rules.write_text(json.dumps([scope["entry"], {k: v for k, v in helper.items() if k != "index"}]))
+    receipt["artifacts_sha256"]["contracts.json"] = hashlib.sha256(rules.read_bytes()).hexdigest()
+    record.write_text(json.dumps(receipt))
+    check = subprocess.run([CLI, "replay", record, "--kernel-only"], capture_output=True, text=True)
+    if not check.returncode or "unexpected rules definition" not in check.stderr:
+        raise AssertionError(f"altered mask in saved contract was accepted: {check}")
+    print("Changing the callee's flag mask failed the call proof and standalone replay")
+
+
 def changed_restore(work, folder):
     case = work / "bad_restore"
     shutil.copytree(folder, case)
@@ -533,6 +566,7 @@ def compiler_examples(work):
     changed_table(work, folders["cg_type_kind"])
     table_contract(work, folders["life_is_ref"])
     dependent_contract(work, folders["cg_result_type"])
+    changed_call_mask(work, folders["opt_receiver_stable"])
     changed_restore(work, folders["cg_relative_type"])
     changed_threshold(work, folders["cg_static_prefix"])
     changed_cursor_guard(work, folders["parse_at_fatal_eof"])

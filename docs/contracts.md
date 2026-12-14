@@ -76,6 +76,22 @@ valid Wasm32 table length.
 ]
 ```
 
+## Conditional calls through symbol and type tables
+
+The optimizer's [array test](../examples/optimizer/array/conditions.json)
+reads a symbol only when a nonnegative index is within the optimizer's
+facts. It tests bits 1 and 7 of the symbol flags and bit 2 of the facts.
+Only an eligible symbol with a nonnegative type ID needs a row in the
+types table. The [proof](../src/ArraySymbol.bend) characterizes the whole
+domain, including the inputs that would reach an invalid row.
+
+The [receiver test](../examples/optimizer/receiver/conditions.json)
+calls that helper only for impure arguments and a negative field number.
+Its proof checks the helper's condition on precisely that path. The
+[shared proof for table reads](../src/Rows.bend) follows short-circuit
+branches and allows the compiler to eliminate the second explicit
+index check. The machine still checks each memory access.
+
 ## Following table links
 
 A table cell can supply the index of a later lookup. For instance, the
@@ -185,6 +201,7 @@ a parameter or a JSON array with the operation first.
 | `["if", test, yes, no]` | Evaluate the selected arm. Both arms must be Boolean or both must be words. |
 | `["widen", x]` | Sign-extend an i16 to i32 or an i32 to i64 |
 | `["+", a, b]` | Addition of natural magnitudes without truncation |
+| `["mask", width, a, b]` | Bitwise AND of the two words truncated to 8, 16, 32 or 64 bits |
 | `["<=", a, b]` and `<`, `>`, `>=`, `==`, `!=` | Compare natural magnitudes. Equality and inequality also accept two Booleans. |
 | `["negative", x]`, `["positive", x]` | Strict signed comparison of an i32 or i64 with zero |
 | `["signed<", x, y]` and `signed<=`, `signed>`, `signed>=` | Signed comparisons of two i32 or two i64 expressions. One operand may be a small literal. |

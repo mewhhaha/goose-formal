@@ -1,0 +1,25 @@
+[
+  {"function": "opt_receiver_stable", "requires":
+    ["if", "args_pure", true,
+      ["if", ["negative", "field"],
+        ["if", ["&&", ["signed>=", "sym", 0], ["signed<", "sym", ["len", ["field", "o", "facts"]]]],
+          ["&&", ["<", "sym", ["len", ["field", "p", "symbols"]]],
+            ["if", ["&&",
+                     ["&&", ["==", ["mask", 64, ["cell", ["field", "p", "symbols"], "sym", "flags"], 130], 0],
+                            ["==", ["mask", 32, ["cell", ["field", "o", "facts"], "sym", "flags"], 4], 0]],
+                     ["signed>=", ["cell", ["field", "p", "symbols"], "sym", "type_id"], 0]],
+              ["<", ["cell", ["field", "p", "symbols"], "sym", "type_id"], ["len", ["field", "p", "types"]]],
+              true]],
+          true],
+        true]]},
+  {"function": "opt_local_array_sym", "requires":
+    ["if", ["&&", ["signed>=", "sym", 0], ["signed<", "sym", ["len", ["field", "o", "facts"]]]],
+      ["&&", ["<", "sym", ["len", ["field", "p", "symbols"]]],
+        ["if", ["&&",
+                 ["&&", ["==", ["mask", 64, ["cell", ["field", "p", "symbols"], "sym", "flags"], 130], 0],
+                        ["==", ["mask", 32, ["cell", ["field", "o", "facts"], "sym", "flags"], 4], 0]],
+                 ["signed>=", ["cell", ["field", "p", "symbols"], "sym", "type_id"], 0]],
+          ["<", ["cell", ["field", "p", "symbols"], "sym", "type_id"], ["len", ["field", "p", "types"]]],
+          true]],
+      true]}
+]
