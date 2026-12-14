@@ -444,16 +444,27 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [136 functions](examples/compiler.json)
-in that build. They include 129 compiler routines and seven
+as one optimized Wasm library and proves [145 functions](examples/compiler.json)
+in that build. They include 138 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,667 implemented top-level functions in the checked selfhost sources
+2,658 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
-- [Six linked-table contracts](examples/tables/links) cover storage
+- The [table contracts](examples/tables/links) include `life_same`.
+  Equal IDs agree without a read, even when both are negative. Distinct
+  nonnegative IDs require two rows. Equality then depends on the type
+  kind and its relevant fields, such as the declaration for structs
+  and the width and signedness for integers. `life_elsewhere` follows a
+  root into a lifetime frame only for positive frame numbers.
+- `cg_result_channels` and `cg_fixed_result_channel` apply different
+  dispatch rules to calls. `cg_emit_type` substitutes the void type
+  for a missing type on a diverging node. Other proofs cover control
+  flow expressions, built-in calls, empty values in the linearity
+  checker and the length prefix for arrays in the C backend.
+- Six other [linked-table contracts](examples/tables/links) cover storage
   bindings in both code generators, literal parameters, root structs,
   optional references and locally owned variables. For example,
   `check_own_local` follows a node to a symbol and then to a type. The

@@ -1,0 +1,6 @@
+[
+  {
+    "function": "check_is_value_cfg",
+    "requires": ["<", "node", ["len", ["field", "p", "nodes"]]]
+  }
+]

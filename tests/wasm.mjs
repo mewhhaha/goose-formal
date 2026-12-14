@@ -167,9 +167,11 @@ function programTables(nodes, types, symbols) {
       }
     });
   }
-  rows(16, 1053, 64, nodes, [["flags", 8], ["kind", 16, 32], ["type", 48, 32], ["symbol", 52, 32]]);
-  rows(20, 1093, 180, types, [["kind", 0], ["declaration", 24], ["flags", 40]]);
-  rows(48, 1133, 112, symbols, [["type", 8], ["node", 16], ["flags", 40], ["owner", 56]]);
+  rows(16, 1053, 64, nodes, [["flags", 8], ["kind", 16, 32], ["first", 24, 32], ["right", 40, 32],
+                            ["third", 44, 32], ["type", 48, 32], ["symbol", 52, 32]]);
+  rows(20, 1093, 180, types, [["kind", 0], ["element", 8], ["count", 16], ["declaration", 24],
+                               ["flags", 40], ["array", 72], ["length", 88]]);
+  rows(48, 1133, 112, symbols, [["type", 8], ["node", 16], ["flags", 40], ["owner", 56], ["index", 72]]);
   const readOnly = run => {
     const before = Buffer.from(bytes);
     run();
@@ -479,6 +481,153 @@ if (name === "lookup" && wasm.empty_pages) {
       assert.equal(instance.exports.memory.buffer, memory);
       assert(before.equals(bytes));
     }
+  }
+} else if (name === "life_same") {
+  const types = [];
+  for (let kind = 0; kind <= 11; kind++) {
+    const row = {kind, declaration: 2, count: 8, element: -1, flags: 4n, array: 1};
+    types.push(row, {...row, flags: 6n});
+    for (const field of ["declaration", "count", "element", "flags", "array"]) {
+      types.push({...row, [field]: BigInt(row[field]) + 1n});
+    }
+  }
+  const {p, readOnly} = programTables([], types, []);
+  const equal = (x, y) => {
+    if (x.kind !== y.kind) return false;
+    switch (x.kind) {
+      case 8: case 9: return x.declaration === y.declaration;
+      case 3: return x.count === y.count && !((x.flags ^ y.flags) & 1n);
+      case 4: return x.count === y.count;
+      case 5: return x.array === y.array && x.element === y.element;
+      case 6: case 7: return x.element === y.element;
+      default: return true;
+    }
+  };
+  readOnly(() => {
+    for (const a of [ids[0], -1n, ...types.keys(), 1n << 32n, ids.at(-1)]) {
+      assert.equal(call(p, BigInt(a), BigInt(a)), 1);
+      assert.equal(call(p, BigInt(a), -1n), Number(a === -1n));
+      assert.equal(call(p, -1n, BigInt(a)), Number(a === -1n));
+    }
+    types.forEach((x, i) => types.forEach((y, j) => {
+      assert.equal(call(p, BigInt(i), BigInt(j)), Number(equal(x, y)));
+    }));
+  });
+  for (const bad of [BigInt(types.length), 1n << 32n]) {
+    assert.throws(() => call(p, bad, 0n), /unreachable|unexpected import call/);
+    assert.throws(() => call(p, 0n, bad), /unreachable|unexpected import call/);
+  }
+} else if (name === "cc_prefix") {
+  const types = [];
+  for (const array of [-1, 0, 1, 2, 3]) for (const count of [ids[0], -1n, 0n, ids.at(-1)]) {
+    for (const length of [ids[0], -1n, 0n, 1n, 4n, ids.at(-1)]) types.push({array, count, length});
+  }
+  const {p, readOnly} = programTables([], types, []);
+  readOnly(() => {
+    types.forEach(({array, count, length}, i) => {
+      const expected = array === 1 && length > 0n ? length
+        : array === 2 && count >= 0n ? (length > 0n ? length : 1n) : 0n;
+      assert.equal(call(p, BigInt(i)), expected);
+    });
+  });
+  for (const id of [-1n, BigInt(types.length), 1n << 32n]) {
+    assert.throws(() => call(p, id), /unreachable|unexpected import call/);
+  }
+} else if (name === "life_elsewhere") {
+  const memory = instance.exports.memory.buffer;
+  const bytes = Buffer.from(memory);
+  const roots = [], frames = [-1n, 0n, 1n, (1n << 32n) + 1n, ids.at(-1)];
+  for (const frame of [-2147483648, -1, 0, 1, 2, 3, 4, 5, 2147483647]) {
+    for (const owner of [-2147483648, -1, 0, 1, 2, 2147483647]) roots.push({frame, owner});
+  }
+  const p = 131, f = bytes.length - 704 * frames.length, r = f - 63 * roots.length;
+  tableHeader(bytes, p + 64, r, roots.length);
+  tableHeader(bytes, p + 256, f, frames.length);
+  roots.forEach(({frame, owner}, i) => {
+    bytes.writeInt32LE(frame, r + i * 63 + 4);
+    bytes.writeInt32LE(owner, r + i * 63 + 52);
+  });
+  frames.forEach((island, i) => bytes.writeBigInt64LE(island, f + i * 704 + 334));
+  for (const island of frames) {
+    bytes.writeBigInt64LE(island, p + 2720);
+    const before = Buffer.from(bytes);
+    roots.forEach(({frame, owner}, i) => {
+      if (frame >= frames.length) return;
+      const elsewhere = (frame > 0 && frames[frame] !== island) || (owner >= 0 && BigInt(owner) !== island);
+      assert.equal(call(p, BigInt(i)), Number(elsewhere));
+    });
+    assert.equal(instance.exports.memory.buffer, memory);
+    assert.equal(instance.exports.a.value, 0);
+    assert(bytes.equals(before));
+  }
+  for (const root of [-1, roots.length - 1, roots.length]) {
+    assert.throws(() => call(p, BigInt(root)), /unreachable|unexpected import call/);
+  }
+} else if (name === "check_is_value_cfg" || name === "cg_emit_type") {
+  const nodes = [];
+  for (const kind of [-1, ...Array.from({length: 50}, (_, i) => i), 2147483647]) {
+    for (const type of [-2147483648, -1, 0, 7, 2147483647]) {
+      for (const flags of [0n, 64n, 1n << 25n, 1n << 36n, -1n]) nodes.push({kind, type, flags});
+    }
+  }
+  const {p, readOnly} = programTables(nodes, [], []);
+  readOnly(() => {
+    nodes.forEach(({kind, type, flags}, i) => {
+      if (name === "cg_emit_type") {
+        const diverges = Boolean(flags & (1n << 36n)) && ![3, 43, 12, 13, 14, 15, 16, 17].includes(kind);
+        assert.equal(call(p, BigInt(i)), type < 0 && diverges ? 0n : BigInt(type));
+      } else {
+        for (const breaks of [0, 1]) {
+          const yes = kind === 27 || kind === 31 || (kind === 11 && Boolean(flags & 64n))
+            || (breaks && (kind === 30 || (kind === 11 && Boolean(flags & (1n << 25n)))));
+          assert.equal(call(p, BigInt(i), breaks), Number(yes));
+        }
+      }
+    });
+  });
+  for (const id of [-1n, BigInt(nodes.length), 1n << 32n]) {
+    assert.throws(() => call(p, id, 0), /unreachable|unexpected import call/);
+  }
+} else if (["lin_holds_nothing", "validation_builtin", "cg_result_channels", "cg_fixed_result_channel"].includes(name)) {
+  const nodes = [], symbols = [];
+  for (const flags of [0n, 64n, -65n, -1n]) {
+    for (const index of [-1n, 14n, 15n, (1n << 32n) + 14n]) symbols.push({flags, index});
+  }
+  for (const kind of [0, 11, 16, 19, 20, 21, 24, 27, 28, 30, 31, 44]) {
+    for (const symbol of [-1, ...symbols.keys(), symbols.length, 2147483647]) {
+      for (const flags of [0n, 1n << 33n]) nodes.push({kind, symbol, flags, first: -1, right: -1, third: -1});
+    }
+  }
+  for (const field of ["first", "right", "third"]) {
+    nodes.push({kind: 24, first: -1, right: -1, third: -1, [field]: 0, symbol: -1, flags: 0n});
+  }
+  const {p, readOnly} = programTables(nodes, [], symbols);
+  const bad = [];
+  const validation = name === "validation_builtin";
+  const linear = name === "lin_holds_nothing";
+  readOnly(() => {
+    if (linear || validation) assert.equal(call(p, -1n, 14n), 0);
+    else bad.push(-1);
+    nodes.forEach(({kind, symbol, flags, first, right, third}, i) => {
+      const dispatch = name === "cg_result_channels" && (flags & (1n << 33n)) !== 0n;
+      if (kind === 20 && symbol >= symbols.length && !dispatch) return bad.push(i);
+      const builtin = symbol >= 0 && symbol < symbols.length && Boolean(symbols[symbol].flags & 64n);
+      if (validation) {
+        for (const index of [14n, 15n, -1n, (1n << 32n) + 14n]) {
+          const yes = kind === 20 && builtin && symbols[symbol].index === index;
+          assert.equal(call(p, BigInt(i), index), Number(yes));
+        }
+      } else {
+        const yes = linear
+          ? kind === 16 || (kind === 24 && Math.max(first, right, third) < 0)
+            || (kind === 20 && builtin && symbols[symbol].index === 14n)
+          : kind === 20 ? !dispatch && !builtin : [11, 27, 28, 30, 31, 44].includes(kind);
+        assert.equal(call(p, BigInt(i)), Number(yes));
+      }
+    });
+  });
+  for (const i of [...bad, nodes.length, 1n << 32n]) {
+    assert.throws(() => call(p, BigInt(i), 14n), /unreachable|unexpected import call/);
   }
 } else if (["cg_storage_binding", "cc_storage_binding", "root_struct_type", "check_literal_parameter",
             "validation_optional", "check_own_local"].includes(name)) {

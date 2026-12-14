@@ -1,0 +1,12 @@
+[
+  {
+    "function": "life_elsewhere",
+    "requires": ["&&",
+      ["<", "root", ["len", ["field", "l", "roots"]]],
+      ["||",
+        ["!", ["positive", ["cell", ["field", "l", "roots"], "root", "frame"]]],
+        ["<",
+          ["widen", ["cell", ["field", "l", "roots"], "root", "frame"]],
+          ["len", ["field", "l", "frames"]]]]]
+  }
+]

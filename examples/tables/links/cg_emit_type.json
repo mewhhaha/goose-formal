@@ -1,0 +1,6 @@
+[
+  {
+    "function": "cg_emit_type",
+    "requires": ["<", "node", ["len", ["field", "p", "nodes"]]]
+  }
+]

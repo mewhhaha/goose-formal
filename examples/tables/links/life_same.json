@@ -1,0 +1,10 @@
+[
+  {
+    "function": "life_same",
+    "requires": ["||",
+      ["||", ["||", ["==", "a", "b"], ["negative", "a"]], ["negative", "b"]],
+      ["&&",
+        ["<", "a", ["len", ["field", "p", "types"]]],
+        ["<", "b", ["len", ["field", "p", "types"]]]]]
+  }
+]
