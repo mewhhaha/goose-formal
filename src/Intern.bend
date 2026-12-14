@@ -552,3 +552,301 @@ law collisions:
 
 def collisions():
   {==}
+
+# The two successful branches of intern_ident store Token.integer
+# (column 0) and Token.text_start (column 3). Short rows and missing
+# tokens have no write permission. They remain unchanged in this model.
+def stamp(row: List<&2,Nat>, h: Nat, k: Nat) -> List<&2,Nat>:
+  match row:
+    case Nil{}:
+      Nil{}
+    case a <> Nil{}:
+      [a]
+    case a <> b <> Nil{}:
+      [a,b]
+    case a <> b <> c <> Nil{}:
+      [a,b,c]
+    case a <> b <> c <> d <> tail:
+      h <> b <> c <> k <> tail
+
+def Writable(row: List<&2,Nat>) -> Type:
+  match row:
+    case a <> b <> c <> d <> tail:
+      Unit
+    case _:
+      Empty
+
+def update(rows: List<&2,List<&2,Nat>>, i: Nat, h: Nat, k: Nat) -> List<&2,List<&2,Nat>>:
+  match rows i:
+    case Nil{} _:
+      Nil{}
+    case row <> rest 0n:
+      stamp(row,h,k) <> rest
+    case row <> rest 1n+j:
+      row <> update(rest,j,h,k)
+
+def Stored(+row: List<&2,Nat>, h: Nat, k: Nat) -> Type:
+  {S.cell(row,0n) == h : Nat} & {S.cell(row,3n) == k : Nat}
+
+def store(+row: List<&2,Nat>, +h: Nat, +k: Nat, valid: Writable(row)) ->
+  Stored(stamp(row,h,k),h,k):
+  match row:
+    case Nil{}:
+      match valid:
+    case a <> Nil{}:
+      match valid:
+    case a <> b <> Nil{}:
+      match valid:
+    case a <> b <> c <> Nil{}:
+      match valid:
+    case a <> b <> c <> d <> tail:
+      ({==},{==})
+
+law stored:
+  for +rows: List<&2,List<&2,Nat>>
+  for +i: Nat
+  for +h: Nat
+  for +k: Nat
+  for valid: Writable(S.row_at(rows,i))
+  Stored(S.row_at(update(rows,i,h,k),i),h,k)
+
+def stored(rows,i,h,k,valid):
+  match rows i:
+    case Nil{} _:
+      match valid:
+    case +row <> rest 0n:
+      store(row,h,k,valid)
+    case row <> rest 1n+j:
+      stored(rest,j,h,k,valid)
+
+def height(+rows: List<&2,List<&2,Nat>>, i: Nat, +h: Nat, +k: Nat) ->
+  {S.rows(update(rows,i,h,k)) == S.rows(rows) : Nat}:
+  match rows i:
+    case Nil{} _:
+      {==}
+    case row <> rest 0n:
+      {==}
+    case row <> +rest 1n+ +j:
+      %height(rest,j,h,k) : {1n+S.rows(update(rest,j,h,k)) == 1n+_ : Nat}
+      {==}
+
+def read_text(data: List<&2,Nat>, +size: Nat, +j: Nat, row: List<&2,Nat>) -> List<&2,Nat>:
+  V.content(N.part(data,N.At{Cmp.is_lt(Z.compare(j,0n)),Cmp.is_ge(Z.compare(j,size)),Nat.is_lt(j,size),row}))
+
+def offsets(+row: List<&2,Nat>, h: Nat, k: Nat, +data: List<&2,Nat>, +size: Nat, +j: Nat) ->
+  {read_text(data,size,j,stamp(row,h,k)) == read_text(data,size,j,row) : List<&2,Nat>}:
+  match row:
+    case Nil{}:
+      {==}
+    case a <> Nil{}:
+      {==}
+    case a <> b <> Nil{}:
+      {==}
+    case a <> b <> c <> Nil{}:
+      {==}
+    case a <> b <> c <> d <> tail:
+      {==}
+
+def unchanged(+rows: List<&2,List<&2,Nat>>, i: Nat, +at: Nat, h: Nat, k: Nat,
+              +data: List<&2,Nat>, +size: Nat, +j: Nat) ->
+  {read_text(data,size,j,S.row_at(update(rows,i,h,k),at)) ==
+   read_text(data,size,j,S.row_at(rows,at)) : List<&2,Nat>}:
+  match rows i at:
+    case Nil{} _ _:
+      {==}
+    case row <> rest 0n 0n:
+      offsets(row,h,k,data,size,j)
+    case row <> rest 0n 1n+y:
+      {==}
+    case row <> rest 1n+x 0n:
+      {==}
+    case row <> rest 1n+x 1n+y:
+      unchanged(rest,x,y,h,k,data,size,j)
+
+# j may be the updated token, a different token or a missing token.
+law spelling_frame:
+  for +data: List<&2,Nat>
+  for +rows: List<&2,List<&2,Nat>>
+  for +i: Nat
+  for +h: Nat
+  for +k: Nat
+  for +j: Nat
+  {word(Source{data,update(rows,i,h,k)},j) == word(Source{data,rows},j) : List<&2,Nat>}
+
+def spelling_frame(data,rows,i,h,k,j):
+  +data = data
+  +rows = rows
+  +i = i
+  +h = h
+  +k = k
+  +j = j
+  %Equal.sym(Nat,S.rows(update(rows,i,h,k)),S.rows(rows),height(rows,i,h,k)) :
+    {read_text(data,_,j,S.row_at(update(rows,i,h,k),j)) == word(Source{data,rows},j) : List<&2,Nat>}
+  unchanged(rows,i,j,h,k,data,S.rows(rows),j)
+
+# A probe compares only spellings. Transfer a successful lookup across
+# a metadata update, including the saved representative's spelling.
+def Frame(+old: Corpus, +new: Corpus) -> Type:
+  @+j:Nat -> {word(new,j) == word(old,j) : List<&2,Nat>}
+
+def inspect_frame(+v: Nat, +slot: Nat, +old: Corpus, +new: Corpus, +w: List<&2,Nat>,
+                  +r: Search, frame: Frame(old,new)) ->
+  {inspect(v,slot,new,w,r) == inspect(v,slot,old,w,r) : Search}:
+  match v:
+    case 0n:
+      {==}
+    case 1n+ +rep:
+      %frame(rep) : {prefer(Q.equal(w,word(new,rep)),rep,r) == prefer(Q.equal(w,_),rep,r) : Search}
+      {==}
+
+type Change is Data:
+  Stamp{data: List<&2,Nat>, rows: List<&2,List<&2,Nat>>, i: Nat, h: Nat, k: Nat}
+
+def before(change: Change) -> Corpus:
+  match change:
+    case Stamp{data,rows,i,h,k}:
+      Source{data,rows}
+
+def after(change: Change) -> Corpus:
+  match change:
+    case Stamp{data,rows,i,h,k}:
+      Source{data,update(rows,i,h,k)}
+
+def frame(+change: Change) -> Frame(before(change),after(change)):
+  match change:
+    case Stamp{+data,+rows,+i,+h,+k}:
+      +j => spelling_frame(data,rows,i,h,k,j)
+
+def find_frame(+slots: List<&2,Nat>, +t: Table, +change: Change, +w: List<&2,Nat>) ->
+  {find(slots,t,after(change),w) == find(slots,t,before(change),w) : Search}:
+  match slots:
+    case Nil{}:
+      {==}
+    case +slot <> +rest:
+      +old = before(change)
+      +new = after(change)
+      %Equal.sym(Search,find(rest,t,new,w),find(rest,t,old,w),find_frame(rest,t,change,w)) :
+        {inspect(entry(t,slot),slot,new,w,_) == find(slot <> rest,t,old,w) : Search}
+      inspect_frame(entry(t,slot),slot,old,new,w,find(rest,t,old,w),frame(change))
+
+def still_found(+r: Search, +old: Corpus, +new: Corpus, +w: List<&2,Nat>, +k: Nat,
+                frame: Frame(old,new), ok: Located(r,old,w,k)) ->
+  Located(r,new,w,k):
+  match r:
+    case Hit{+rep}:
+      %Equal.sym(List<&2,Nat>,word(new,rep),word(old,rep),frame(rep)) :
+        {k == 1n+rep : Nat} & {w == _ : List<&2,Nat>}
+      ok
+    case Hole{slot}:
+      match ok:
+    case Full{}:
+      match ok:
+
+def transfer(+plan: Plan, +t: Table, +change: Change, +j: Nat, +k: Nat,
+             ok: Index(plan,t,before(change),word(before(change),j),k)) ->
+  Index(plan,t,after(change),word(after(change),j),k):
+  +old = before(change)
+  +new = after(change)
+  +w = word(old,j)
+  +slots = path(plan,w)
+  %Equal.sym(List<&2,Nat>,word(new,j),w,frame(change)(j)) : Index(plan,t,new,_,k)
+  %Equal.sym(Search,find(slots,t,new,w),find(slots,t,old,w),find_frame(slots,t,change,w)) :
+    Located(_,new,w,k)
+  still_found(find(slots,t,old,w),old,new,w,k,frame(change),ok)
+
+# For an insertion into a hole or a duplicate hit, the write stores
+# the issued ID and a subsequent lookup still returns exactly that ID.
+law insert_token:
+  for +data: List<&2,Nat>
+  for +rows: List<&2,List<&2,Nat>>
+  for +plan: Plan
+  for +t: Table
+  for +i: Nat
+  for +h: Nat
+  for +k: Nat
+  for valid: Writable(S.row_at(rows,i))
+  for issued_id: Issued(lookup(plan,t,Source{data,rows},word(Source{data,rows},i)),i,k)
+  Stored(S.row_at(update(rows,i,h,k),i),h,k) &
+    Index(plan,add(plan,t,Source{data,rows},i),Source{data,update(rows,i,h,k)},
+      word(Source{data,update(rows,i,h,k)},i),k)
+
+def insert_token(data,rows,plan,t,i,h,k,valid,issued_id):
+  +data = data
+  +rows = rows
+  +plan = plan
+  +t = t
+  +i = i
+  +h = h
+  +k = k
+  +c : Corpus = Source{data,rows}
+  (stored(rows,i,h,k,valid),
+    transfer(plan,add(plan,t,c,i),Stamp{data,rows,i,h,k},i,k,
+      insert(path(plan,word(c,i)),t,c,i,k,issued_id)))
+
+def untouched(+rows: List<&2,List<&2,Nat>>, i: Nat, +j: Nat, h: Nat, k: Nat,
+              apart: A.Truth(Bool.not(Nat.is_eq(i,j)))) ->
+  {S.row_at(update(rows,i,h,k),j) == S.row_at(rows,j) : List<&2,Nat>}:
+  match rows i j:
+    case Nil{} _ _:
+      {==}
+    case row <> rest 0n 0n:
+      match apart:
+    case row <> rest 0n 1n+y:
+      {==}
+    case row <> rest 1n+x 0n:
+      {==}
+    case row <> rest 1n+x 1n+y:
+      untouched(rest,x,y,h,k,apart)
+
+# The new slot and the two metadata stores preserve a different
+# token's entire row and its earlier lookup, even for equal spellings.
+law previous_token:
+  for +data: List<&2,Nat>
+  for +rows: List<&2,List<&2,Nat>>
+  for +plan: Plan
+  for +t: Table
+  for +i: Nat
+  for +h: Nat
+  for +k: Nat
+  for +j: Nat
+  for +id: Nat
+  for apart: A.Truth(Bool.not(Nat.is_eq(i,j)))
+  for past: Index(plan,t,Source{data,rows},word(Source{data,rows},j),id)
+  {S.row_at(update(rows,i,h,k),j) == S.row_at(rows,j) : List<&2,Nat>} &
+    Index(plan,add(plan,t,Source{data,rows},i),Source{data,update(rows,i,h,k)},
+      word(Source{data,update(rows,i,h,k)},j),id)
+
+def previous_token(data,rows,plan,t,i,h,k,j,id,apart,past):
+  +data = data
+  +rows = rows
+  +plan = plan
+  +t = t
+  +i = i
+  +h = h
+  +k = k
+  +j = j
+  +id = id
+  +c : Corpus = Source{data,rows}
+  +w = word(c,j)
+  (untouched(rows,i,j,h,k,apart),
+    transfer(plan,add(plan,t,c,i),Stamp{data,rows,i,h,k},j,id,
+      preserve(path(plan,w),t,lookup(plan,t,c,word(c,i)),i,c,w,id,past)))
+
+def linked(+plan: Plan, +t: Table, +data: List<&2,Nat>, +rows: List<&2,List<&2,Nat>>, +i: Nat,
+           +h: Nat, +k: Nat,
+           pair: Stored(S.row_at(rows,i),h,k) & Index(plan,t,Source{data,rows},word(Source{data,rows},i),k)) ->
+  Index(plan,t,Source{data,rows},word(Source{data,rows},i),N.key(N.load(rows,i))):
+  ((hash,id),found) = pair
+  %Equal.sym(Nat,S.cell(S.row_at(rows,i),3n),k,id) :
+    Index(plan,t,Source{data,rows},word(Source{data,rows},i),_)
+  found
+
+def retained_link(+plan: Plan, +t: Table, +data: List<&2,Nat>, +rows: List<&2,List<&2,Nat>>,
+                  +old: List<&2,Nat>, +j: Nat,
+                  pair: {S.row_at(rows,j) == old : List<&2,Nat>} &
+                    Index(plan,t,Source{data,rows},word(Source{data,rows},j),S.cell(old,3n))) ->
+  Index(plan,t,Source{data,rows},word(Source{data,rows},j),N.key(N.load(rows,j))):
+  (eq,found) = pair
+  %Equal.sym(List<&2,Nat>,S.row_at(rows,j),old,eq) :
+    Index(plan,t,Source{data,rows},word(Source{data,rows},j),S.cell(_,3n))
+  found

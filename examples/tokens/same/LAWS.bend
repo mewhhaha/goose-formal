@@ -86,3 +86,24 @@ law resized:
   for left: A.Truth(T.valid(data,rows,i))
   for right: A.Truth(T.valid(data,rows,j))
   {Model.run(data,rows,i,j) == Some{V.same(X.selected(data,rows,i),X.selected(data,rows,j))} : Maybe<&2,Bool>}
+
+# Compare a newly published identifier with an earlier one. The earlier
+# token's key was valid before the insertion. No relation between their
+# spellings or keys is assumed.
+law inserted:
+  for +data: List<&2,Nat>
+  for +rows: List<&2,List<&2,Nat>>
+  for +i: Nat
+  for +j: Nat
+  for +h: Nat
+  for +k: Nat
+  for +plan: I.Plan
+  for +t: I.Table
+  for apart: A.Truth(Bool.not(Nat.is_eq(i,j)))
+  for valid: I.Writable(S.row_at(rows,i))
+  for issued: I.Issued(I.lookup(plan,t,I.Source{data,rows},I.word(I.Source{data,rows},i)),i,k)
+  for prior: I.Index(plan,t,I.Source{data,rows},I.word(I.Source{data,rows},j),N.key(N.load(rows,j)))
+  for left: A.Truth(T.valid(data,I.update(rows,i,h,k),i))
+  for right: A.Truth(T.valid(data,I.update(rows,i,h,k),j))
+  {Model.run(data,I.update(rows,i,h,k),i,j) ==
+   Some{V.same(X.selected(data,I.update(rows,i,h,k),i),X.selected(data,I.update(rows,i,h,k),j))} : Maybe<&2,Bool>}

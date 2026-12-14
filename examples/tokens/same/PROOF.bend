@@ -165,3 +165,27 @@ def L.resized(data,rows,i,j,log,steps,mask,plan,a,b,ok,left,right):
     H.gathered(I.path(prior,I.word(c,j)),H.buckets(n),t,c,I.word(c,j),kb,
       H.masked_path(steps,mask,I.word(c,j)),I.indexed(log,prior,c,j,kb,b)),
     left,right)
+
+def L.inserted(data,rows,i,j,h,k,plan,t,apart,valid,issued,prior,left,right):
+  +data = data
+  +rows = rows
+  +i = i
+  +j = j
+  +h = h
+  +k = k
+  +plan = plan
+  +t = t
+  +next = I.update(rows,i,h,k)
+  +c : I.Corpus = I.Source{data,next}
+  +table = I.add(plan,t,I.Source{data,rows},i)
+  +x = N.load(next,i)
+  +y = N.load(next,j)
+  +n = S.count(data)
+  %Equal.sym(Maybe<&2,Bool>,Model.run(data,next,i,j),S.predicate(N.same(data,next,i,j)),
+    L.comparison(data,next,i,j)) : {_ == Some{N.bytes(data,x,y)} : Maybe<&2,Bool>}
+  N.agree(Nat.is_eq(i,j),N.shortcut(x,y),N.valid(n,x),N.valid(n,y),Nat.is_eq(N.key(x),N.key(y)),
+    N.bytes(data,x,y),left,right,p => N.reflexive(data,next,i,j,p),
+    fast => I.canonical(plan,table,c,N.key(x),N.key(y),I.word(c,i),I.word(c,j),
+      I.linked(plan,table,data,next,i,h,k,I.insert_token(data,rows,plan,t,i,h,k,valid,issued)),
+      I.retained_link(plan,table,data,next,S.row_at(rows,j),j,
+        I.previous_token(data,rows,plan,t,i,h,k,j,N.key(N.load(rows,j)),apart,prior))))

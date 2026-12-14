@@ -138,3 +138,21 @@ conditional pairs within the plan. Three captured pairs reach a
 specialization of `same_bytes` outside the plan. The proof still uses
 captured bodies, so the inventory does not establish a reusable summary
 or cover callers elsewhere in the compiler.
+
+## Mutation experiment at b0de783
+
+Of the 2,601 declarations outside the 202-member plan, 138 failed
+directly with `expected a void action`. In an isolated Python projection
+experiment, accepting local bindings before a record update moved 95
+past that diagnostic. **Zero of the 138 passed projection.** Among
+the next diagnostics were 25 table accesses during updates and 24
+invalid row bindings. Both `intern_ident` and `intern_ident_token` reached
+the row-binding failure. The experiment was discarded.
+
+Supporting these functions requires tracking which record and array a
+row refers to and when that row ceases to be valid. In `intern_ident`
+the token metadata, table entries and count change, while the text
+providing the identifier bytes must remain stable. The
+[metadata proof](../src/Intern.bend) establishes the spelling property
+for the modeled row update. Projecting the producer and validating
+its stores and allocation behavior are separate obligations.

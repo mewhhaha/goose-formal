@@ -541,6 +541,17 @@ into two slots with a common starting bucket and checks three failures.
 `Masked` uses FNV-1a and linear probing. With correct stored hashes,
 the `filtered` law justifies comparing hash and length before bytes.
 
+The [`inserted` law](examples/tokens/same/LAWS.bend) compares a newly
+interned token with a different token whose ID was valid before the
+insertion. It covers both a new slot and a duplicate hit. The
+[token update](src/Intern.bend) writes the supplied hash and issued ID
+to columns 0 and 3. It proves that all spellings, the earlier token's
+entire row and its lookup survive the update. Given a writable target
+row, a successful issuance and valid text ranges, `same_name` on the
+updated rows returns byte equality. The lookup model compares bytes
+directly. Matching the real hash filter requires the extra hash
+consistency premise above.
+
 [Rehash.bend](src/Rehash.bend) models the resize loop. It moves the old
 representatives into an empty table, probing only for vacancies. The
 `relocation` law shows why that shortcut works when each representative
@@ -566,9 +577,10 @@ The [runtime test](tests/interner.goose) exercises the actual `intern_ident`
 and `same_name` functions with the default allocation and a four-slot
 table. It checks wraparound, distinct names with the same full hash,
 duplicate names and three successive resizes in both Wasm builds.
-The model assumes stable bytes. Connecting the actual producer's array
-writes to the scan, proving space for every move and covering allocation
-failure remain [open](https://github.com/mewhhaha/gooxedo/issues/5).
+The model keeps the backing text fixed and uses natural numbers for
+IDs. Connecting the actual producer's array writes to these updates,
+proving the ID fits a positive i32, proving space for every move and
+covering allocation failure remain [open](https://github.com/mewhhaha/gooxedo/issues/5).
 
 The comparison and safety proofs apply even to tables with inconsistent
 keys. The [machine proof](docs/wasm.md#comparing-names)
