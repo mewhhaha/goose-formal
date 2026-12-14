@@ -69,3 +69,20 @@ law rehashed:
   for left: A.Truth(T.valid(data,rows,i))
   for right: A.Truth(T.valid(data,rows,j))
   {Model.run(data,rows,i,j) == Some{V.same(X.selected(data,rows,i),X.selected(data,rows,j))} : Maybe<&2,Bool>}
+
+# Derive both links from the original insertions and the masked probe plan.
+law resized:
+  for +data: List<&2,Nat>
+  for +rows: List<&2,List<&2,Nat>>
+  for +i: Nat
+  for +j: Nat
+  for +log: List<&2,Nat>
+  for +steps: Nat
+  for +mask: Nat
+  for +plan: I.Plan
+  for a: I.Recorded(log,I.Masked{steps,mask},data,rows,i)
+  for b: I.Recorded(log,I.Masked{steps,mask},data,rows,j)
+  for ok: A.Truth(H.ready(H.moves(1n+mask,I.replay(log,I.Masked{steps,mask},I.Source{data,rows})),plan,I.Source{data,rows}))
+  for left: A.Truth(T.valid(data,rows,i))
+  for right: A.Truth(T.valid(data,rows,j))
+  {Model.run(data,rows,i,j) == Some{V.same(X.selected(data,rows,i),X.selected(data,rows,j))} : Maybe<&2,Bool>}

@@ -144,3 +144,24 @@ def L.rehashed(data,rows,i,j,ids,plan,ok,a,b,left,right):
   N.agree(Nat.is_eq(i,j),N.shortcut(x,y),N.valid(n,x),N.valid(n,y),Nat.is_eq(N.key(x),N.key(y)),
     N.bytes(data,x,y),left,right,p => N.reflexive(data,rows,i,j,p),
     fast => H.compare(ids,plan,data,rows,i,j,ok,a,b))
+
+def L.resized(data,rows,i,j,log,steps,mask,plan,a,b,ok,left,right):
+  +data = data
+  +rows = rows
+  +i = i
+  +j = j
+  +log = log
+  +steps = steps
+  +mask = mask
+  +prior : I.Plan = I.Masked{steps,mask}
+  +n : Nat = 1n+mask
+  +c : I.Corpus = I.Source{data,rows}
+  +t = I.replay(log,prior,c)
+  +ka = N.key(N.load(rows,i))
+  +kb = N.key(N.load(rows,j))
+  L.rehashed(data,rows,i,j,H.moves(n,t),plan,ok,
+    H.gathered(I.path(prior,I.word(c,i)),H.buckets(n),t,c,I.word(c,i),ka,
+      H.masked_path(steps,mask,I.word(c,i)),I.indexed(log,prior,c,i,ka,a)),
+    H.gathered(I.path(prior,I.word(c,j)),H.buckets(n),t,c,I.word(c,j),kb,
+      H.masked_path(steps,mask,I.word(c,j)),I.indexed(log,prior,c,j,kb,b)),
+    left,right)

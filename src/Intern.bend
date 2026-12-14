@@ -213,8 +213,14 @@ def orbit(n: Nat, +slot: Nat, +mask: Nat) -> List<&2,Nat>:
     case 1n+k:
       slot <> orbit(k,B.masked(64n,1n+slot,mask),mask)
 
+# Keep the seed symbolic until the spelling is known. Eager expansion
+# during conversion would construct the FNV offset as a unary Nat.
 def digest(w: List<&2,Nat>) -> Nat:
-  H.fold(w,32n,B.value(H.prime_bits()),B.value(H.seed_bits()))
+  match w:
+    case Nil{}:
+      B.value(H.seed_bits())
+    case b <> rest:
+      H.fold(b <> rest,32n,B.value(H.prime_bits()),B.value(H.seed_bits()))
 
 # intern_ident first checks the saved hash and the byte count. If the
 # saved hashes are correct, the two filters preserve exact equality.

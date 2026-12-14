@@ -552,13 +552,23 @@ and insertion order can differ from the originals. The `rehashed` law
 for `same_name` needs only the two tokens' links to those representatives
 and valid spans.
 
+The [`resized` law](examples/tokens/same/LAWS.bend) derives those links
+from the original insertion records. The scan visits buckets zero through
+the old mask, skips vacant buckets and converts each positive entry
+to its zero-based token ID. It builds the list in reverse so rebuilding
+from the tail preserves the compiler's order. The `masked` proof bounds
+the first hash and every subsequent probe, including wraparound. The
+`gathered` proof shows that a successful lookup must therefore have its
+representative in the collected list. Neither token has to be the
+representative itself. The model still requires `ready` for the new table.
+
 The [runtime test](tests/interner.goose) exercises the actual `intern_ident`
 and `same_name` functions with the default allocation and a four-slot
 table. It checks wraparound, distinct names with the same full hash,
 duplicate names and three successive resizes in both Wasm builds.
-The model assumes stable bytes. Proving that the producer copies every
-representative, preserves storage and has room for every move, including
-the behavior on allocation failure, remains [open](https://github.com/mewhhaha/gooxedo/issues/5).
+The model assumes stable bytes. Connecting the actual producer's array
+writes to the scan, proving space for every move and covering allocation
+failure remain [open](https://github.com/mewhhaha/gooxedo/issues/5).
 
 The comparison and safety proofs apply even to tables with inconsistent
 keys. The [machine proof](docs/wasm.md#comparing-names)
