@@ -598,9 +598,9 @@ def changed_token_start(work, folder):
     print("A re-encoded load of the token end in place of its start was rejected")
 
 
-def changed_compiler_loop(work, folder, name):
+def changed_compiler_code(work, folder, name):
     # Also re-encode the change so encoding and linkage still hold.
-    case = work / f"wrong_{name}_loop"
+    case = work / f"wrong_{name}_code"
     shutil.copytree(folder, case)
     path = case / "Target.bend"
     original = path.read_text()
@@ -630,6 +630,15 @@ def changed_compiler_loop(work, folder, name):
             raise AssertionError("unexpected reference tag")
         modified = original.replace(tag, "W.Const64{8n}").replace(encoded, "66n, 8n, 81n")
         location = "stop"
+    elif name == "same_name":
+        # Admit a zero key on the left. The other token can then
+        # bypass spelling comparison even though the first lacks a key.
+        test, encoded = "W.LeS32{}", "65n, 0n, 76n, 13n, 0n"
+        if original.count(test) != 2 or original.count(encoded) != 2:
+            raise AssertionError("unexpected interned key checks")
+        modified = original.replace(test, "W.LtS32{}", 1)
+        modified = modified.replace(encoded, encoded.replace("76n", "72n"), 1)
+        location = "read_both"
     elif name == "token_is":
         # Change only the second loop. Advancing two bytes per step
         # can miss a difference inside an otherwise valid interval.
@@ -667,8 +676,8 @@ def changed_compiler_loop(work, folder, name):
         output.seek(max(0, output.tell() - 2048))
         tail = output.read().decode(errors="replace")
     if not check.returncode or f"Location: {location}" not in tail:
-        raise AssertionError(f"unexpected loop proof result: {tail}")
-    print(f"A re-encoded change to the {name} loop was rejected")
+        raise AssertionError(f"unexpected compiler proof result: {tail}")
+    print(f"A re-encoded change to {name} was rejected")
 
 
 def unchecked_links(work, folder):
@@ -757,9 +766,9 @@ def compiler_examples(work):
     folders = batch(SELFHOST / "main.goose", ROOT / "examples/compiler.json")
     for name, folder in folders.items():
         run("node", ROOT / "tests/wasm.mjs", folder)
-    for name in ("wb_u", "wb_s", "wb_s_width", "same_bytes", "token_is", "bytes_hash", "lin_scope_is_inside",
+    for name in ("wb_u", "wb_s", "wb_s_width", "same_bytes", "same_name", "token_is", "bytes_hash", "lin_scope_is_inside",
                  "operation_value_type"):
-        changed_compiler_loop(work, folders[name], name)
+        changed_compiler_code(work, folders[name], name)
     changed_token_start(work, folders["token_text"])
     unchecked_links(work, folders["lin_scope_is_inside"])
     changed_accumulator_type(work, folders["bytes_hash"])

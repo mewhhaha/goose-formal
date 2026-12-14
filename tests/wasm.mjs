@@ -2000,6 +2000,69 @@ if (name === "at" && signature.projected) {
     check([c, 95]);
     check([65, 122, 57, 48, c]);
   }
+} else if (name === "same_name") {
+  const {p, bytes, readOnly} = programTables([], [], []);
+  const n = 8193, length = 2 * n + 1024, base = bytes.length - length;
+  const tokens = [
+    // The same key can stand for different bytes in an inconsistent
+    // table. Different positive keys can also have the same spelling.
+    [1, 4, 17, 1], [2, 5, 17, 1], [1, 4, 18, 1], [1, 4, 0, 1],
+    [1, 4, -1, 1], [1, 4, -2147483648, 1], [2, 5, 17, 255],
+    [1, 4, 2147483647, 1], [1, 4, 17, 0], [1, 4, 0, 0],
+    [0, 0, 0, 1], [length, length, 0, 1], [0, n, 0, 1], [n, 2 * n, 0, 1],
+    [1, n + 1, 0, 1], [2 * n, length - 1, 0, 1], [2 * n + 1, length, 0, 1],
+    // A bad span is harmless on the index and interned-key shortcuts.
+    [-1, 0, 17, 1], [5, 4, 18, 1], [0, length + 1, 17, 1],
+    [0, -2147483648, 0, 1], [2, 1, 17, 2], [0, 2147483647, 0, 0],
+  ];
+  const rows = base - tokens.length * 32 - 6;
+  assert(rows > 4100 && wasm.empty_channels);
+  bytes.writeUInt32LE(1173, p);
+  bytes.writeUInt32LE(1213, p + 12);
+  tableHeader(bytes, 1173, base, length);
+  tableHeader(bytes, 1213, rows, tokens.length);
+  bytes.fill(0x5b, rows, base);
+  const text = bytes.subarray(base);
+  for (let i = 0; i < n; i++) text[i] = Math.imul(i, 97) ^ (i >>> 4);
+  text.copy(text, n, 0, n);
+  text.fill(0xcf, 2 * n);
+  tokens.forEach(([start, stop, key, kind], i) => {
+    const row = rows + i * 32;
+    bytes.writeInt32LE(start, row + 8);
+    bytes.writeInt32LE(stop, row + 12);
+    bytes.writeInt32LE(key, row + 16);
+    bytes[row + 30] = kind;
+  });
+  const key = t => t && t[3] === 1 && t[2] > 0;
+  const valid = t => !t || (t[0] >= 0 && t[0] <= t[1] && t[1] <= length);
+  const spelling = t => t ? text.subarray(t[0], t[1]) : Buffer.alloc(0);
+  const ids = [-(1n << 63n), -1n, ...tokens.map((_, i) => BigInt(i)),
+               BigInt(tokens.length), 1n << 32n, (1n << 63n) - 1n];
+  function compare(a, b) {
+    const x = tokens[a], y = tokens[b];
+    if (a === b) assert.equal(call(p, a, b), 1);
+    else if (key(x) && key(y)) assert.equal(call(p, a, b), Number(x[2] === y[2]));
+    else if (!valid(x) || !valid(y)) {
+      assert.throws(() => call(p, a, b), /unreachable|unexpected import call/);
+    } else {
+      const expected = Number(spelling(x).equals(spelling(y)));
+      assert.equal(call(p, a, b), expected);
+    }
+  }
+  readOnly(() => {
+    for (const a of ids) for (const b of ids) compare(a, b);
+  });
+  for (const at of [0, n >> 1, n - 1]) {
+    text[n + at] ^= 0x80;
+    readOnly(() => {
+      compare(12n, 13n);
+      compare(13n, 12n);
+    });
+    text[n + at] ^= 0x80;
+  }
+  tableHeader(bytes, 1213, bytes.length, 0);
+  readOnly(() => assert.equal(call(p, 0n, 1n), 1));
+  console.log("same_name", ids.length ** 2 + 7, "name comparisons");
 } else if (["token_text", "token_text_ro", "token_is"].includes(name)) {
   const {p, bytes, readOnly} = programTables([], [], []);
   const tokens = [[0, 0], [1, 4], [4, 4], [0, 16385], [16385, 16385],

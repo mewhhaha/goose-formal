@@ -1,4 +1,5 @@
 import Base
+import ./CompareMachine.bend as D
 import ./Backedge.bend as Edge
 import ./Iteration.bend as I
 import ./Semantics.bend as S
@@ -54,82 +55,17 @@ def linked() -> Bool:
 def other(b: V.Range) -> V.Range:
   V.whole(V.data(b))
 
-def packed(c: M.Context, +b: V.Range) -> W.Slot:
-  I.packed(M.right(c),V.data(b))
-
-def ready(called: Bool, +i: Nat, +a: V.Range, +b: V.Range, +c: M.Context, +ls: W.Locals) -> W.Locals:
-  match called:
-    case True{}:
-      W.SetAt{8n,W.Length{V.size(a)},W.SetAt{7n,W.Index{i,V.size(a)},W.SetAt{6n,W.get(ls,6n),
-      W.SetAt{5n,W.get(ls,5n),W.SetAt{4n,M.base(M.left(c),a),W.SetAt{3n,W.Saved{},
-      W.SetAt{2n,W.get(ls,2n),W.SetAt{1n,packed(c,b),W.SetAt{0n,M.slot(M.left(c),a),ls}}}}}}}}}
-    case False{}:
-      W.SetAt{12n,W.Length{V.size(a)},W.SetAt{11n,W.Index{i,V.size(a)},W.SetAt{10n,packed(c,b),
-      W.SetAt{9n,W.get(ls,9n),W.SetAt{8n,W.get(ls,8n),W.SetAt{7n,M.base(M.left(c),a),
-      W.SetAt{6n,W.Saved{},W.SetAt{5n,W.get(ls,5n),W.SetAt{4n,W.Flag{False{}},W.SetAt{3n,W.get(ls,3n),
-      W.SetAt{2n,W.get(ls,2n),W.SetAt{1n,W.get(ls,1n),W.SetAt{0n,W.get(ls,0n),ls}}}}}}}}}}}}}
-
-def update(i: Nat, a: V.Range, b: V.Range, c: M.Context, ls: W.Locals) -> W.Locals:
-  +i = i
-  +a = a
-  +bound = V.size(a)
-  +reg = ready(linked(),i,a,b,c,ls)
-  +x = M.load(a,i)
-  Bool.pick(W.Locals,linked(),
-    W.SetAt{7n,W.Index{1n+i,bound},W.SetAt{6n,W.Index{i,bound},W.SetAt{5n,W.Small{x},reg}}},
-    W.SetAt{11n,W.Index{1n+i,bound},W.SetAt{9n,W.Index{i,bound},W.SetAt{8n,W.Small{x},reg}}})
-
-def head(ls: W.Locals) -> W.Slot:
-  match ls:
-    case W.SetAt{i,v,old}:
-      v
-    case _:
-      W.Unknown{}
-
-def skip(ls: W.Locals) -> W.Locals:
-  match ls:
-    case W.SetAt{i,v,old}:
-      old
-    case _:
-      W.BaseLocals{}
-
-# Rebuild only the stack of writes over the saved stack pointer. The
-# equality on entry checks the sequence and the saved value itself.
-def saved(keys: List<&2,Nat>, +ls: W.Locals) -> W.Locals:
-  match keys:
-    case Nil{}:
-      W.SetAt{4n,W.Saved{},skip(ls)}
-    case x <> xs:
-      W.SetAt{x,head(ls),saved(xs,skip(ls))}
-
-def finish(called: Bool, f: W.Flow, +m: Nat, ls: W.Locals) -> S.Value:
-  match called:
-    case True{}:
-      yes : W.Code = W.Step{W.True32{},W.Step{W.Set{2n},W.Step{W.Br{0n},W.End{}}}}
-      out : W.Code = W.Step{W.Get{3n},W.Step{W.WriteSP{},W.Step{W.Get{2n},W.End{}}}}
-      save : W.Code = W.Step{W.Set{3n},W.Step{W.Br{0n},W.End{}}}
-      done : W.Code = W.Step{W.Get{4n},W.Step{W.WriteSP{},W.Step{W.Get{3n},W.End{}}}}
-      frame = saved([9n,8n,7n,6n,5n,7n,5n,5n],ls)
-      compared = W.exec(out,W.leave(W.exec(yes,W.leave(f),m)),m)
-      W.observe(W.exec(done,W.leave(W.exec(save,W.resume(compared,frame),m)),m))
-    case False{}:
-      yes : W.Code = W.Step{W.True32{},W.Step{W.Set{5n},W.Step{W.Get{4n},
-        W.Step{W.RestoreAliases{},W.Step{W.Br{0n},W.End{}}}}}}
-      save : W.Code = W.Step{W.Get{5n},W.Step{W.Set{3n},W.Step{W.Br{0n},W.End{}}}}
-      done : W.Code = W.Step{W.Get{6n},W.Step{W.WriteSP{},W.Step{W.Get{3n},W.End{}}}}
-      W.observe(W.exec(done,W.leave(W.exec(save,W.leave(W.exec(yes,W.leave(f),m)),m)),m))
-
 def attempt(n: Nat, i: Nat, a: V.Range, b: V.Range, c: M.Context, ls: W.Locals) -> S.Value:
   +c = c
   +m = M.policy(c)
-  finish(linked(),I.run(n,ops(),ready(linked(),i,a,b,c,ls),m),m,M.saved(c))
+  D.finish(False{},linked(),I.run(n,ops(),D.ready(False{},linked(),i,a,b,c,ls),m),m,M.saved(c))
 
 def after(n: Nat, +i: Nat, +a: V.Range, +b: V.Range, +c: M.Context, ls: W.Locals) -> S.Value:
   match n:
     case 0n:
       S.Fault{}
     case 1n+k:
-      attempt(k,1n+i,a,b,c,update(i,a,b,c,ls))
+      attempt(k,1n+i,a,b,c,D.update(False{},linked(),i,a,b,c,ls))
 
 # Relate one execution of the selected instructions to the shared
 # interval invariant for both linked calls and inlined bodies.
@@ -151,7 +87,7 @@ def walk(n: Nat, +i: Nat, +a: V.Range, +b: V.Range, +c: M.Context, +ls: W.Locals
       M.stop(linked(),i,a,other(b),lhs)
     case 1n+ +k:
       +r = other(b)
-      +regs = update(i,a,b,c,ls)
+      +regs = D.update(False{},linked(),i,a,b,c,ls)
       +next = attempt(k,1n+i,a,b,c,regs)
       %Equal.sym(S.Value,attempt(1n+k,i,a,b,c,ls),M.one(linked(),i,a,r,next),step(1n+k,i,a,b,c,ls)) :
         {_ == S.bit(V.rest(1n+k,i,a,r)) : S.Value}
@@ -183,19 +119,8 @@ def previous(called: Bool, +data: List<&2,Nat>, +rows: List<&2,List<&2,Nat>>, +i
     W.SetAt{11n,W.Long{T.stop(r)},W.SetAt{10n,W.Long{T.start(r)},W.SetAt{9n,text,W.SetAt{7n,view,
     W.SetAt{4n,entry,W.SetAt{9n,table,W.SetAt{4n,fields,W.SetAt{7n,fields,W.SetAt{6n,W.Saved{},args}}}}}}}}})
 
-def initial(called: Bool, +a: V.Range, +b: V.Range, +c: M.Context) -> W.Locals:
-  +n = V.size(a)
-  +v = M.slot(M.left(c),a)
-  +w = packed(c,b)
-  +ptr = M.base(M.left(c),a)
-  Bool.pick(W.Locals,called,
-    W.SetAt{7n,W.Index{0n,n},W.SetAt{4n,ptr,W.SetAt{8n,W.Length{n},W.SetAt{7n,W.Long{0n},
-    W.SetAt{6n,v,W.SetAt{3n,W.Saved{},W.SetAt{0n,v,W.SetAt{1n,w,W.BaseLocals{}}}}}}}}},
-    W.SetAt{11n,W.Index{0n,n},W.SetAt{7n,ptr,W.SetAt{12n,W.Length{n},W.SetAt{11n,W.Long{0n},
-    W.SetAt{4n,W.Flag{False{}},W.SetAt{10n,w,W.SetAt{9n,v,M.saved(c)}}}}}}})
-
 def compared_at(+a: V.Range, +b: V.Range, +c: M.Context) -> S.Value:
-  S.choose(S.bit(Nat.is_eq(V.size(a),V.size(b))),attempt(V.size(a),0n,a,b,c,initial(linked(),a,b,c)),S.bit(False{}))
+  S.choose(S.bit(Nat.is_eq(V.size(a),V.size(b))),attempt(V.size(a),0n,a,b,c,D.initial(False{},linked(),a,b,c)),S.bit(False{}))
 
 def entry(+data: List<&2,Nat>, +rows: List<&2,List<&2,Nat>>, +id: Nat, +ys: List<&2,Nat>,
           +q: Nat, +record: Nat, +p: Nat, +h: Nat, +token: Nat, +header: Nat, +m: Nat) ->
@@ -206,12 +131,12 @@ def entry(+data: List<&2,Nat>, +rows: List<&2,List<&2,Nat>>, +id: Nat, +ys: List
   +c : M.Context = M.State{p,q,m,previous(linked(),data,rows,id,p,h,token,header,args)}
   +a = K.part(data,S.row_at(rows,id))
   +b = V.whole(ys)
-  +ls = ready(linked(),0n,a,b,c,initial(linked(),a,b,c))
+  +ls = D.ready(False{},linked(),0n,a,b,c,D.initial(False{},linked(),a,b,c))
   +flow = I.run(V.size(a),ops(),ls,m)
   +len = Nat.is_eq(V.size(a),V.size(b))
   %I.ended(flow,m) :
     {W.run(Target.code(),args,m) == K.machine(data,rows,id,ys,
-      S.choose(S.bit(len),finish(linked(),_,m,M.saved(c)),S.bit(False{}))) : S.Value}
+      S.choose(S.bit(len),D.finish(False{},linked(),_,m,M.saved(c)),S.bit(False{}))) : S.Value}
   {==}
 
 def Target.execution(data,rows,id,ys,q,record,p,h,token,header,m):
@@ -237,4 +162,4 @@ def Target.execution(data,rows,id,ys,q,record,p,h,token,header,m):
     {_ == source : S.Value}
   %Equal.sym(S.Value,source,X.same(data,rows,id,ys),User.exact(S.Modulo{m},data,rows,id,ys)) :
     {machine == _ : S.Value}
-  K.result(data,rows,id,ys,out,fit => compared(a,b,c,initial(linked(),a,b,c),fit))
+  K.result(data,rows,id,ys,out,fit => compared(a,b,c,D.initial(False{},linked(),a,b,c),fit))

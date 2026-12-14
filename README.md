@@ -497,12 +497,14 @@ The separate `spelling` law assumes both texts can be read and that
 [the interner's keys](src/Names.bend) agree exactly when the corresponding
 byte lists agree. Establishing that invariant for the table producer
 remains a separate obligation. The comparison and safety proofs work
-even for tables with inconsistent keys.
+even for tables with inconsistent keys. The [machine proof](docs/wasm.md#comparing-names)
+checks the linked `-O0` and inlined `-O2` forms of both lookups and both
+byte comparisons.
 
 ```sh
 ./gooxedo verify ../goose-to-wasm/selfhost/main.goose same_name \
   examples/tokens/same --module ../goose-to-wasm/selfhost/model.goose \
-  --library --contracts examples/tokens/same/conditions.json
+  --wasm -O2 --contracts examples/tokens/same/conditions.json
 ```
 
 The same induction proves [`validation_c_identifier`](examples/iterate/identifier).
@@ -588,13 +590,13 @@ statement about the emitted instructions.
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [187 functions](examples/compiler.json)
-in that build. They include 180 compiler routines and seven
+as one optimized Wasm library and proves [188 functions](examples/compiler.json)
+in that build. They include 181 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,616 implemented top-level functions in the checked selfhost sources
+2,615 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
 - [`token_text` and `token_text_ro`](examples/tokens/text) return an empty

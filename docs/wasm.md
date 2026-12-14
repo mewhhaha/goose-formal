@@ -994,6 +994,43 @@ the proof relates the lower-bound branch and inclusive upper test to
 one conjunction, then combines the alternatives. This proves the
 [ASCII predicate](../src/Identifier.bend) including its endpoints.
 
+### Comparing names
+
+[`same_name`](../examples/tokens/same/LAWS.bend) has two shortcuts.
+Equal indices return true, even when both are out of range. Two
+present identifiers with positive `text_start` fields compare their
+keys. A zero or negative key, or a token of another kind, requires
+the text comparison. The [safety proof](../examples/tokens/same/PROOF.bend)
+shows that the entry condition is necessary and sufficient for
+a boolean result. In particular a malformed span on an existing row
+causes a fault exactly when this call needs to read it.
+
+The [execution proof](../examples/tokens/same/BACKEND.bend) splits the
+quoted program into blocks. It proves a prefix for arbitrary remaining
+instructions and checks that putting the suffix back reconstructs the
+actual program. In each proof the input to the next block includes the
+operand stack and the history of local assignments. This keeps the
+checker from expanding the entire decision tree at each step.
+
+- If either index is missing, two lookups each return a literal empty
+  slice or a checked interval. [NameMachine.bend](../src/NameMachine.bend)
+  passes each result to the next operation and propagates faults.
+  The branch condition rules out the case of two present tokens here.
+  If only the second is missing, a positive first length exits on the
+  length test. Zero length exits at the first loop guard.
+- For two present tokens, the execution proof checks both row addresses,
+  the token kinds at offset 30 and both signed keys at offset 16.
+  A failed key test leads to two interval checks and possibly a loop.
+  [CompareMachine.bend](../src/CompareMachine.bend) supplies the register
+  layouts used by this comparison and by `token_is`. The two intervals
+  can overlap. Their respective starting offsets are kept throughout
+  the induction over the emitted loop body.
+
+These results apply even if the table has inconsistent keys. To infer
+equality of byte lists from a successful key comparison, the separate
+`spelling` law requires readable texts and the
+[`Interned` invariant](../src/Names.bend) on the input table.
+
 ## Loops
 
 The [pure](../examples/read_name/BACKEND.bend) and
