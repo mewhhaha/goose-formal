@@ -203,6 +203,42 @@ if (name in widths || name === "wB_control_offset") {
       assert(bytes.equals(before));
     }
   }
+} else if (name === "cg_wasm_type") {
+  const bytes = Buffer.from(instance.exports.memory.buffer);
+  const {address} = signature.globals[0];
+  const p = 131, header = 533;
+  bytes.writeUInt32LE(header, p + 20);
+  const rows = [];
+  for (const tag of [ids[0], -1n, ...ids.slice(2, 17), 1n << 32n, ids.at(-1)]) {
+    for (const width of [ids[0], -1n, 0n, 31n, 32n, 33n, 63n, 64n, 65n, ids.at(-1)]) {
+      rows.push({tag, width});
+    }
+  }
+  const base = bytes.length - 180 * rows.length;
+  assert(base > address);
+  rows.forEach(({tag, width}, i) => {
+    bytes.writeBigInt64LE(tag, base + 180 * i);
+    bytes.writeBigInt64LE(width, base + 180 * i + 16);
+  });
+  for (const wide of [0, 1]) for (const count of [0, 13, rows.length]) {
+    const ptr = wide ? 0x7en : 0x7fn;
+    bytes[address] = wide;
+    tableHeader(bytes, header, base, count);
+    const before = Buffer.from(bytes);
+    for (const i of [ids[0], -1n, ...rows.keys(), rows.length, 1n << 32n, ids.at(-1)]) {
+      let expected = 0n;
+      if (i >= 0 && i < count) {
+        const {tag, width} = rows[i];
+        const codes = [0n, 0x40n, 0x7fn, width === 64n ? 0x7en : 0x7fn,
+          width === 32n ? 0x7dn : 0x7cn, ptr, wide ? 0x7bn : 0x7en,
+          ptr, ptr, ptr, 0x7en, 0n, 0n, 0n];
+        expected = codes[tag] ?? 0x7fn;
+      }
+      assert.equal(call(p, BigInt(i)), expected);
+    }
+    assert(bytes.equals(before));
+  }
+  assert.equal(instance.exports.a.value, 0);
 } else if (name === "cg_raw_append_type") {
   const bytes = Buffer.from(instance.exports.memory.buffer);
   const {address} = signature.globals[0];

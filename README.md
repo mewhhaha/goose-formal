@@ -425,15 +425,20 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [120 functions](examples/compiler.json)
-in that build. They include 113 compiler routines and seven
+as one optimized Wasm library and proves [121 functions](examples/compiler.json)
+in that build. They include 114 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,683 implemented top-level functions in the checked selfhost sources
+2,682 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
+- [`cg_wasm_type`](examples/codegen/type) returns the specified Wasm
+  type code for each kind, bit width and target. The [law](examples/codegen/type/LAWS.bend)
+  distinguishes missing IDs, which yield zero, from unrecognized tags
+  in an existing row, which yield `i32`. The [guard proof](src/TypeRow.bend)
+  relates the signed ID tests to the unsigned bounds checks on reads.
 - [`cg_global_pool_stride`](examples/tables/pool-stride) returns zero
   for a disabled pool, missing symbol or negative node. A nonnegative
   link it follows must be in bounds. Reusable slices take 512 bytes
