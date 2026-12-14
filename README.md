@@ -1210,6 +1210,35 @@ although work directories on standard error may appear in any order.
 On failure, jobs already running can finish and leave individual receipts.
 The module receipt requires the entire batch to pass.
 
+### Resume an interrupted batch
+
+Add `--checkpoint` to print a SHA-256 pin on standard error after
+each successful proof. Save the last pin, the proof directories and
+`build/checkpoints/`. For example, from a checkout with the tools installed,
+
+```sh
+d=examples/calendar
+mkdir -p build
+./gooxedo batch "$d/calendar.goose" "$d/plan.json" --complete --wasm \
+  --checkpoint 2>build/calendar-progress.log
+pin=$(awk '/^Checkpoint / {v=$2} END {print v}' build/calendar-progress.log)
+./gooxedo batch "$d/calendar.goose" "$d/plan.json" --complete --wasm --resume "$pin"
+```
+
+Use a pin from your own successful checks. It anchors the association
+between the original Bend files and the kernel input. A pin supplied
+by someone else would let them choose that association. Use full replay
+to validate received proofs against your checkout.
+
+Resume rebuilds the Goose input and the requested Wasm, generates fresh
+obligations and checks every dependency against the pinned index.
+For a match, Gooxedo copies the elaborated proof into a fresh directory
+and runs BendTT and the receipt audits again. A missing file or changed
+input triggers normal elaboration. A corrupt index or proof fails the run.
+Only imports of Base and local files in the proof directory qualify.
+If you lost the pin, start again with `--checkpoint`. See the
+[measurements and limitations](docs/performance.md).
+
 ## Check a whole module
 
 ```sh

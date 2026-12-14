@@ -15,6 +15,7 @@ import sys
 import tempfile
 from threading import Lock
 
+import checkpoints
 import proof_paths
 import proof_search
 from trusted import modulecheck, syntax
@@ -303,7 +304,32 @@ def copy_helpers(folder):
                 pending.append(folder / name)
 
 
-def check(folder, model, captured, target, receipt, proofs, conditions=None, version=FORMAT):
+def elaborate(folder, bend, kernel, proof, generate, proofs, law_source):
+    # Keep Bend scope and kernel checks. Archive
+    # this very elaboration instead of separately exporting a second one.
+    env = dict(os.environ, BENDTT=str(ROOT / "trusted/record.py"),
+               GOOXEDO_KERNEL=str(kernel), GOOXEDO_PROOF=str(proof))
+    # Keep temporary elaboration files on the same filesystem as the
+    # proof when the caller has not chosen a different scratch directory.
+    env.setdefault("TMPDIR", str(folder.resolve()))
+    result = subprocess.run([bend, "Verify.bend", "--verdict"], cwd=folder, env=env, capture_output=True)
+    # Keep each worker's Bend diagnostic together in parallel batches.
+    sys.stderr.buffer.write(result.stderr + (result.stdout if result.returncode else b""))
+    if result.returncode:
+        message = f"bend failed (exit {result.returncode})"
+        if law_source is not None:
+            hint = proof_search.law_diagnostic(proofs, law_source, result.stderr.decode(errors="replace"))
+            message += (f"\n{hint}\nInspect the generated proofs in {folder} "
+                        "or supply a directory with LAWS.bend and PROOF.bend.")
+        elif generate:
+            message += f". Automatic proof did not close. See the goals in {folder}"
+        raise ValueError(message)
+    verdict = result.stdout.decode().strip()
+    if verdict != VERDICT or not proof.is_file():
+        raise ValueError(f"no complete BendTT verdict\n{verdict}")
+
+
+def check(folder, model, captured, target, receipt, proofs, conditions=None, version=FORMAT, progress=None):
     bend, tool = identify("bend", "version", "bend 2.0.41")
     (folder / "Model.bend").write_bytes(model)
     modules = captured.modules()
@@ -317,6 +343,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             shutil.copyfile(ROOT / "src" / f"{name}.bend", folder / f"{name}.bend")
             modules["Verify.bend"] = f"import ./{name}.bend as {name}\n" + modules["Verify.bend"]
     supplied_laws = proofs is not None and proofs.is_file()
+    law_source = None
     generate = proofs is None or supplied_laws
     contracts = None
     manual_calls = False
@@ -408,29 +435,13 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 raise
             run(bend, "Signed.bend", "--verdict", cwd=folder)
             kernel = kernel_path()
-    # Keep Bend's normal --verdict scope and kernel checks. Archive
-    # this very elaboration instead of separately exporting a second one.
     proof = (folder / "Proof.bendtt").resolve()
-    env = dict(os.environ, BENDTT=str(ROOT / "trusted/record.py"),
-               GOOXEDO_KERNEL=str(kernel), GOOXEDO_PROOF=str(proof))
-    # Keep temporary elaboration files on the same filesystem as the
-    # proof when the caller has not chosen a different scratch directory.
-    env.setdefault("TMPDIR", str(folder.resolve()))
-    result = subprocess.run([bend, "Verify.bend", "--verdict"], cwd=folder, env=env, capture_output=True)
-    # Keep each worker's Bend diagnostic together in parallel batches.
-    sys.stderr.buffer.write(result.stderr + (result.stdout if result.returncode else b""))
-    if result.returncode:
-        message = f"bend failed (exit {result.returncode})"
-        if supplied_laws:
-            hint = proof_search.law_diagnostic(proofs, law_source, result.stderr.decode(errors="replace"))
-            message += (f"\n{hint}\nInspect the generated proofs in {folder} "
-                        "or supply a directory with LAWS.bend and PROOF.bend.")
-        elif generate:
-            message += f". Automatic proof did not close. See the goals in {folder}"
-        raise ValueError(message)
-    verdict = result.stdout.decode().strip()
-    if verdict != VERDICT or not proof.is_file():
-        raise ValueError(f"no complete BendTT verdict\n{verdict}")
+    key = checkpoints.fingerprint(folder, receipt, tool, kernel, version) if progress else None
+    if progress and progress.restore(key, proof):
+        kernel_check(folder)
+        print(f"Rechecked checkpoint proof for {receipt['function']}", file=sys.stderr, flush=True)
+    else:
+        elaborate(folder, bend, kernel, proof, generate, proofs, law_source)
     bendtt = {"sha256": digest(kernel.read_bytes())}
     if version >= 6:
         replay_rows(folder)
@@ -442,7 +453,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         if digest(Path(path).read_bytes()) != fingerprint:
             raise ValueError(f"source changed while checking {path}")
     receipt.update({
-        "format": version, "verdict": verdict, "bend": tool, "bendtt": bendtt,
+        "format": version, "verdict": VERDICT, "bend": tool, "bendtt": bendtt,
         "proofs": str(proofs) if proofs else None, "claims": claims, "checks": checks,
         "artifacts_sha256": hashes(folder, target, version, contracts),
         "assumptions": [
@@ -560,6 +571,8 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 "Its packed slice and i64 position are at byte offsets 0 and 8.")
         receipt["excluded"] = ["callers", "functions outside the proof", "compiler correctness in general",
                                "runtime and host", "native code"]
+    if progress:
+        progress.publish(key, proof, receipt["artifacts_sha256"]["Proof.bendtt"])
     return receipt
 
 
@@ -583,7 +596,7 @@ def report_scope(record):
             print(f"Checked calls to {rule['function']} against " + describe(rule["requires"]))
 
 
-def verify(model, captured, target, receipt, proofs, conditions=None, archive=None):
+def verify(model, captured, target, receipt, proofs, conditions=None, archive=None, progress=None):
     # A failed run cannot inherit a prior proof or receipt.
     if archive:
         folder = modulecheck.member(archive, captured.evidence["root"]).parent
@@ -592,7 +605,8 @@ def verify(model, captured, target, receipt, proofs, conditions=None, archive=No
         folder = Path(tempfile.mkdtemp(prefix="proof-", dir=BUILD))
     print(f"Proof directory {folder}", file=sys.stderr, flush=True)
     try:
-        record = check(folder, model, captured, target, receipt, proofs.resolve() if proofs else None, conditions)
+        record = check(folder, model, captured, target, receipt, proofs.resolve() if proofs else None, conditions,
+                       progress=progress)
     except ValueError as error:
         # Locate the selected declaration, including imported modules and overloads.
         evidence = captured.evidence
@@ -759,6 +773,10 @@ def main():
         cmd.add_argument("--library", action="store_true", help=library_help)
         if name == "batch":
             cmd.add_argument("plans", nargs="+", type=Path, help="JSON lists of proof requests")
+            reuse = cmd.add_mutually_exclusive_group()
+            reuse.add_argument("--checkpoint", action="store_true", help="print a resume pin after each checked proof")
+            reuse.add_argument("--resume", metavar="SHA256",
+                               help="recheck matching proofs from a trusted local checkpoint and continue")
             cmd.add_argument("--complete", action="store_true",
                              help="require every implemented top-level function in scope")
             cmd.add_argument("--coverage", type=Path, metavar="DIR",
@@ -802,10 +820,12 @@ def main():
             parser.error("-O requires --wasm")
         level = (2 if args.O is None else args.O) if args.wasm else None
         source = args.source.resolve()
-        archive = tree = None
+        archive = tree = progress = None
         complete = False
         if args.command == "batch":
             requests = [r for p in args.plans for r in read_plan(p.resolve(), source)]
+            if args.checkpoint or args.resume is not None:
+                progress = checkpoints.Checkpoints(BUILD, args.resume)
             complete = args.complete
             tree = args.coverage.resolve() if args.coverage else None
             if complete or tree:
@@ -825,7 +845,7 @@ def main():
 
         def verify_one(job):
             request, extraction = job
-            return verify(*extraction, request.proofs, request.contracts, archive)
+            return verify(*extraction, request.proofs, request.contracts, archive, progress)
 
         for result in independent(verify_one, zip(requests, extractions, strict=True)):
             report(*result)

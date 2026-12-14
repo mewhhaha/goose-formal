@@ -3,6 +3,7 @@
 import hashlib
 import itertools
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -1267,6 +1268,55 @@ law unrelated:
     print("Bend law files passed module replay and 260 Wasm cases. False and unrelated laws failed")
 
 
+def checkpoints(work):
+    project = work / "resume"
+    shutil.copytree(ROOT / "examples/calendar", project)
+    command = [CLI, "batch", project / "calendar.goose", project / "plan.json", "--complete", "--wasm"]
+
+    def batch_run(*options, error=None, jobs="1"):
+        result = subprocess.run([*command, *options], env=dict(os.environ, GOOXEDO_JOBS=jobs),
+                                capture_output=True, text=True)
+        if error:
+            if not result.returncode or error not in result.stderr or "/module.json" in result.stdout:
+                raise AssertionError(f"checkpoint should have failed: {result}")
+        elif result.returncode:
+            raise AssertionError(result)
+        return result
+
+    def pins(result):
+        return [s.split()[1] for s in result.stderr.splitlines() if s.startswith("Checkpoint ")]
+
+    # Fail after the first success. Fix the second law, leave the first
+    # unchanged and require a fresh complete module with one resumed member.
+    second = project / "holidays.bend"
+    good = second.read_text()
+    second.write_text(good.replace("Some{False{}}", "Some{True{}}"))
+    failed = batch_run("--checkpoint", error="could not prove law holiday")
+    first, = pins(failed)
+    second.write_text(good)
+    resumed = batch_run("--resume", first, jobs="2")
+    if resumed.stderr.count("Rechecked checkpoint proof") != 1 or "proof for weekday" not in resumed.stderr:
+        raise AssertionError(resumed)
+    run(CLI, "replay", resumed.stdout.splitlines()[-1], "--kernel-only")
+    complete = pins(resumed)[-1]
+    original = project / "weekday.bend"
+    correct = original.read_text()
+    original.write_text(correct.replace("6n", "7n"))
+    changed = batch_run("--resume", complete, error="day = 6n")
+    if "Rechecked checkpoint proof for weekday" in changed.stderr:
+        raise AssertionError("an edited law reused an old proof")
+    original.write_text(correct)
+    # Corrupt only the interrupted copy. The fresh module stays independent.
+    member = Path(failed.stdout.splitlines()[-1]).parent / "Proof.bendtt"
+    member.write_bytes(b"corrupt")
+    batch_run("--resume", first, error="checkpoint proof mismatch")
+    run(CLI, "replay", resumed.stdout.splitlines()[-1])
+    index = ROOT / "build" / "checkpoints" / (first + ".json")
+    index.write_text("{}")
+    batch_run("--resume", first, error="checkpoint index mismatch")
+    print("Interrupted batch resumed. Altered law, proof and checkpoint index rejected")
+
+
 def automatic_checks(work):
     # The helper and its caller each use symbolic short-circuit conditions.
     # An ignored let still has to evaluate successfully on every input.
@@ -2387,6 +2437,7 @@ with tempfile.TemporaryDirectory() as directory:
     replay_checks(work, selection, select / "select.goose")
     module_flags(work)
     law_files(work)
+    checkpoints(work)
     automatic_checks(work)
     automatic_table(work)
     dependent_queries(work)
