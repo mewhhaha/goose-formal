@@ -254,112 +254,222 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
     case Block{x}:
       execute(x, env, policy)
 
+# Keep a single occurrence of the incoming scope in the recursive
+# traversal. The exact value supplies the budget of a later loop.
+def extend_scope(symbol: Nat, value: Expr, +env: Env) -> Env:
+  Bind{symbol,execute(value,env,S.Exact{}),env}
+
 # Expand bounded loops wherever a callee occurs. A loop inside an
 # argument, condition or conversion has the same budget as a root loop.
 # Exhaustion reaches Abort and must be excluded by the totality proof.
-def prepare(e: Expr, +env: Env) -> Expr:
+def expand(e: Expr, +env: Env) -> Expr:
   match e:
     case Search{record, field, key, narrow, column, small, wanted, start}:
-      Search{record,field,key,narrow,column,small,wanted,prepare(start,env)}
+      Search{record,field,key,narrow,column,small,wanted,expand(start,env)}
     case Chain{record, field, key, narrow, gate, start}:
-      Chain{record,field,key,narrow,gate,prepare(start,env)}
+      Chain{record,field,key,narrow,gate,expand(start,env)}
     case Walk{record, field, slot, test, stop, found, step, finish}:
       fuel = S.visits(S.member(lookup(env,record),field))
-      walk(fuel,slot,prepare(test,env),prepare(stop,env),prepare(found,env),prepare(step,env),prepare(finish,env))
+      walk(fuel,slot,expand(test,env),expand(stop,env),expand(found,env),expand(step,env),expand(finish,env))
     case Loop{limit, out, state, body}:
-      copies(limit,out,state,prepare(body,env),Abort{})
+      copies(limit,out,state,expand(body,env),Abort{})
     case Each{+src, item, index, acc, body, finish}:
-      iteration(lookup(env,src),src,item,index,acc,prepare(body,env),prepare(finish,env))
+      iteration(lookup(env,src),src,item,index,acc,expand(body,env),expand(finish,env))
     case Update{symbol, ordinal, value}:
-      Update{symbol, ordinal, prepare(value,env)}
+      Update{symbol, ordinal, expand(value,env)}
     case Length{slice}:
-      Length{prepare(slice,env)}
+      Length{expand(slice,env)}
     case Index{slice, at}:
-      Index{prepare(slice,env), prepare(at,env)}
+      Index{expand(slice,env), expand(at,env)}
     case Column{table, address}:
-      Column{prepare(table,env), prepare(address,env)}
+      Column{expand(table,env), expand(address,env)}
     case Endpoint{left, right}:
-      Endpoint{prepare(left,env), prepare(right,env)}
+      Endpoint{expand(left,env), expand(right,env)}
     case Limit{view, sum}:
-      Limit{prepare(view,env), prepare(sum,env)}
+      Limit{expand(view,env), expand(sum,env)}
     case Slice{slice, bounds}:
-      Slice{prepare(slice,env), prepare(bounds,env)}
+      Slice{expand(slice,env), expand(bounds,env)}
     case While{limit, data, op, byte}:
-      While{prepare(limit,env), prepare(data,env), op, byte}
+      While{expand(limit,env), expand(data,env), op, byte}
     case Advance{record, amount}:
-      Advance{prepare(record,env), prepare(amount,env)}
+      Advance{expand(record,env), expand(amount,env)}
     case Append{buffer, bytes}:
-      Append{prepare(buffer,env), prepare(bytes,env)}
+      Append{expand(buffer,env), expand(bytes,env)}
     case Push{buffer, byte}:
-      Push{prepare(buffer,env), prepare(byte,env)}
+      Push{expand(buffer,env), expand(byte,env)}
     case Unsigned{operand}:
-      Unsigned{prepare(operand,env)}
+      Unsigned{expand(operand,env)}
     case Narrow{width, operand}:
-      Narrow{width, prepare(operand,env)}
+      Narrow{width, expand(operand,env)}
     case CheckedNarrow{width, operand}:
-      CheckedNarrow{width, prepare(operand,env)}
+      CheckedNarrow{width, expand(operand,env)}
     case Shr{operand, count}:
-      Shr{prepare(operand,env), prepare(count,env)}
+      Shr{expand(operand,env), expand(count,env)}
     case SignedShr{operand, count}:
-      SignedShr{prepare(operand,env), prepare(count,env)}
+      SignedShr{expand(operand,env), expand(count,env)}
     case Step{out, state, body, rest}:
-      Step{out, state, prepare(body,env), prepare(rest,env)}
+      Step{out, state, expand(body,env), expand(rest,env)}
     case Pair{first, second}:
-      Pair{prepare(first,env), prepare(second,env)}
+      Pair{expand(first,env), expand(second,env)}
     case First{pair}:
-      First{prepare(pair,env)}
+      First{expand(pair,env)}
     case Second{pair}:
-      Second{prepare(pair,env)}
+      Second{expand(pair,env)}
     case From32{operand}:
-      From32{prepare(operand,env)}
+      From32{expand(operand,env)}
     case From64{operand}:
-      From64{prepare(operand,env)}
+      From64{expand(operand,env)}
     case To32{operand}:
-      To32{prepare(operand,env)}
+      To32{expand(operand,env)}
     case To64{operand}:
-      To64{prepare(operand,env)}
+      To64{expand(operand,env)}
     case WrapI8{operand}:
-      WrapI8{prepare(operand,env)}
+      WrapI8{expand(operand,env)}
     case WrapI16{operand}:
-      WrapI16{prepare(operand,env)}
+      WrapI16{expand(operand,env)}
     case Widen16{operand}:
-      Widen16{prepare(operand,env)}
+      Widen16{expand(operand,env)}
     case Widen32{operand}:
-      Widen32{prepare(operand,env)}
+      Widen32{expand(operand,env)}
     case WidenUnsigned{source, target, operand}:
-      WidenUnsigned{source,target,prepare(operand,env)}
+      WidenUnsigned{source,target,expand(operand,env)}
     case CheckedSigned{k, operand}:
-      CheckedSigned{k,prepare(operand,env)}
+      CheckedSigned{k,expand(operand,env)}
     case Reinterpret{width, operand}:
-      Reinterpret{width, prepare(operand,env)}
+      Reinterpret{width, expand(operand,env)}
     case Call{function, frame}:
-      Call{function, prepare(frame,env)}
+      Call{function, expand(frame,env)}
     case CastU64{operand}:
-      CastU64{prepare(operand,env)}
+      CastU64{expand(operand,env)}
     case WrapU64{operand}:
-      WrapU64{prepare(operand,env)}
+      WrapU64{expand(operand,env)}
     case Not{operand}:
-      Not{prepare(operand,env)}
+      Not{expand(operand,env)}
     case Compute{op, check, left, right}:
-      Compute{op, check, prepare(left,env), prepare(right,env)}
+      Compute{op, check, expand(left,env), expand(right,env)}
     case Binary{op, left, right}:
-      Binary{op, prepare(left,env), prepare(right,env)}
+      Binary{op, expand(left,env), expand(right,env)}
     case If{condition, yes, no}:
-      If{prepare(condition,env), prepare(yes,env), prepare(no,env)}
+      If{expand(condition,env), expand(yes,env), expand(no,env)}
     case Let{+symbol, initial, rest}:
       # Size loops in the scope of their actual arguments. In particular
       # the extent of a borrowed subslice need not equal any root input.
       # Only the unrolling budget comes from this exact evaluation.
       # execute still evaluates every binding under its own policy.
-      +value = prepare(initial,env)
-      scope : Env = Bind{symbol,execute(value,env,S.Exact{}),env}
-      Let{symbol,value,prepare(rest,scope)}
+      +value = expand(initial,env)
+      scope = extend_scope(symbol,value,env)
+      Let{symbol,value,expand(rest,scope)}
     case Return{result}:
-      Return{prepare(result,env)}
+      Return{expand(result,env)}
     case Block{body}:
-      Block{prepare(body,env)}
+      Block{expand(body,env)}
     case other:
       other
+
+# Only Walk, Loop and Each need syntactic unrolling. A bounded scan
+# (While) is already a primitive of execute. Inspect children including
+# call frames, where an iteration can use a caller's borrowed slice.
+# For ordinary expression trees, skip the construction of environments
+# and execute the original syntax directly.
+def needs_expansion(e: Expr) -> Bool:
+  match e:
+    case Search{record, field, key, narrow, column, small, wanted, start}:
+      needs_expansion(start)
+    case Chain{record, field, key, narrow, gate, start}:
+      needs_expansion(start)
+    case Walk{record, field, slot, test, stop, found, step, finish}:
+      True{}
+    case Loop{limit, out, state, body}:
+      True{}
+    case Each{src, item, index, acc, body, finish}:
+      True{}
+    case Update{symbol, ordinal, value}:
+      needs_expansion(value)
+    case Length{slice}:
+      needs_expansion(slice)
+    case Index{slice, at}:
+      Bool.or(needs_expansion(slice),needs_expansion(at))
+    case Column{table, address}:
+      Bool.or(needs_expansion(table),needs_expansion(address))
+    case Endpoint{left, right}:
+      Bool.or(needs_expansion(left),needs_expansion(right))
+    case Limit{view, sum}:
+      Bool.or(needs_expansion(view),needs_expansion(sum))
+    case Slice{slice, bounds}:
+      Bool.or(needs_expansion(slice),needs_expansion(bounds))
+    case While{limit, data, op, byte}:
+      Bool.or(needs_expansion(limit),needs_expansion(data))
+    case Advance{record, amount}:
+      Bool.or(needs_expansion(record),needs_expansion(amount))
+    case Append{buffer, bytes}:
+      Bool.or(needs_expansion(buffer),needs_expansion(bytes))
+    case Push{buffer, byte}:
+      Bool.or(needs_expansion(buffer),needs_expansion(byte))
+    case Unsigned{operand}:
+      needs_expansion(operand)
+    case Narrow{width, operand}:
+      needs_expansion(operand)
+    case CheckedNarrow{width, operand}:
+      needs_expansion(operand)
+    case Shr{operand, count}:
+      Bool.or(needs_expansion(operand),needs_expansion(count))
+    case SignedShr{operand, count}:
+      Bool.or(needs_expansion(operand),needs_expansion(count))
+    case Step{out, state, body, rest}:
+      Bool.or(needs_expansion(body),needs_expansion(rest))
+    case Pair{first, second}:
+      Bool.or(needs_expansion(first),needs_expansion(second))
+    case First{pair}:
+      needs_expansion(pair)
+    case Second{pair}:
+      needs_expansion(pair)
+    case From32{operand}:
+      needs_expansion(operand)
+    case From64{operand}:
+      needs_expansion(operand)
+    case To32{operand}:
+      needs_expansion(operand)
+    case To64{operand}:
+      needs_expansion(operand)
+    case WrapI8{operand}:
+      needs_expansion(operand)
+    case WrapI16{operand}:
+      needs_expansion(operand)
+    case Widen16{operand}:
+      needs_expansion(operand)
+    case Widen32{operand}:
+      needs_expansion(operand)
+    case WidenUnsigned{source, target, operand}:
+      needs_expansion(operand)
+    case CheckedSigned{k, operand}:
+      needs_expansion(operand)
+    case Reinterpret{width, operand}:
+      needs_expansion(operand)
+    case Call{function, frame}:
+      needs_expansion(frame)
+    case CastU64{operand}:
+      needs_expansion(operand)
+    case WrapU64{operand}:
+      needs_expansion(operand)
+    case Not{operand}:
+      needs_expansion(operand)
+    case Compute{op, check, left, right}:
+      Bool.or(needs_expansion(left),needs_expansion(right))
+    case Binary{op, left, right}:
+      Bool.or(needs_expansion(left),needs_expansion(right))
+    case If{condition, yes, no}:
+      Bool.or(needs_expansion(condition),Bool.or(needs_expansion(yes),needs_expansion(no)))
+    case Let{symbol, initial, rest}:
+      Bool.or(needs_expansion(initial),needs_expansion(rest))
+    case Return{result}:
+      needs_expansion(result)
+    case Block{body}:
+      needs_expansion(body)
+    case other:
+      False{}
+
+def prepare(+e: Expr, env: Env) -> Expr:
+  Bool.pick(Expr,needs_expansion(e),expand(e,env),e)
 
 def eval(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
   execute(prepare(e,env),env,policy)

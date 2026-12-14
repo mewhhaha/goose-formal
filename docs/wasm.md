@@ -934,11 +934,19 @@ profile assumes no active forwarding channels (global 11 is zero).
 These ABI conditions apply even though the source contract needs no
 extra precondition.
 
-The [source interpreter](../src/Goose.bend) expands a `for` over a
-parameter into one checked read per element, with an explicit
-continuation for normal completion. Each step either returns early or
-passes a value and the next index to its successor. A failed read
-propagates a fault. The [translation proof](../examples/iterate/same/PROOF.bend)
+The [source interpreter](../src/Goose.bend) first checks which
+expressions need expansion. It visits call frames and both sides of
+branches. Only table walks, bounded loops and slice iterations need
+unrolling. Trees without any of those constructs execute directly,
+including primitive bounded scans. This avoids rebuilding a chain
+of local bindings just to prepare an expression that has no loop
+budget to compute.
+
+The interpreter expands a `for` over a parameter into one checked
+read per element, with an explicit continuation for normal completion.
+Each step either returns early or passes a value and the next index
+to its successor. A failed read propagates a fault.
+The [translation proof](../examples/iterate/same/PROOF.bend)
 relates that expansion to a direct recursive model for every input
 length, including zero.
 
