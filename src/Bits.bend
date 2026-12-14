@@ -446,6 +446,14 @@ def negative_power(n, k):
   Equal.sym(Nat, shift(n, Z.weight(k)), Nat.add(shift(n, 1n), shift(n, Z.mask(k))),
     shift_sum(n, 1n, Z.mask(k)))
 
+# Process the low bit of each operand before dividing both by two.
+def exclusive(n: Nat, +x: Nat, +y: Nat) -> Nat:
+  match n:
+    case 0n:
+      0n
+    case 1n+k:
+      push(Bool.xor(odd(y),odd(x)),exclusive(k,half(x),half(y)))
+
 # Bitwise AND stops when the mask is exhausted. This keeps small flags
 # cheap even on a large word. The second definition is its specification
 # on lists of bits, without the early return.

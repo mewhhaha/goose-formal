@@ -533,7 +533,16 @@ def changed_compiler_loop(work, folder, name):
     shutil.copytree(folder, case)
     path = case / "Target.bend"
     original = path.read_text()
-    if name == "same_bytes":
+    if name == "bytes_hash":
+        # Change the top group of the initial hash and its signed LEB.
+        literal = "W.Literal32{[69n, 59n, 114n, 8n, 8n]}"
+        encoded = "65n, 197n, 187n, 242n, 136n, 120n"
+        if original.count(literal) != 1 or original.count(encoded) != 1:
+            raise AssertionError("unexpected FNV offset basis")
+        modified = original.replace(literal, literal.replace("8n]}", "9n]}"))
+        modified = modified.replace(encoded, encoded.replace("120n", "121n"))
+        location = "enter"
+    elif name == "same_bytes":
         # Skip every other byte while retaining the two load checks.
         encoded = "66n, 1n, 124n"
         if original.count("W.Const64{1n}") != 1 or original.count(encoded) != 1:
@@ -633,7 +642,7 @@ def compiler_examples(work):
     folders = batch(SELFHOST / "main.goose", ROOT / "examples/compiler.json")
     for name, folder in folders.items():
         run("node", ROOT / "tests/wasm.mjs", folder)
-    for name in ("wb_u", "wb_s", "wb_s_width", "same_bytes"):
+    for name in ("wb_u", "wb_s", "wb_s_width", "same_bytes", "bytes_hash"):
         changed_compiler_loop(work, folders[name], name)
     changed_signature(work, folders["wb_signature"])
     changed_scratch(work, folders["wb_name"])

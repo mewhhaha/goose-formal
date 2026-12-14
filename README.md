@@ -473,17 +473,31 @@ zero or more ASCII letters, digits or underscores. The
 [specification](src/Identifier.bend) treats keywords like any other
 matching name. A separate compiler function checks for reserved words.
 
+### Carry a hash through a loop
+
+[`bytes_hash`](examples/iterate/hash) initializes an unsigned local,
+assigns it once per byte, and returns it as an i64. Its
+[contract](examples/iterate/hash/LAWS.bend) proves the 32-bit FNV-1a
+result and an incremental law. Processing a suffix with the prefix
+hash as its seed gives the same answer as processing the whole input.
+
+The lifetime checker's [`life_hash_step`](examples/lifetimes/hash)
+uses a 64-bit multiplication and a final XOR with a logical right shift.
+The proofs share [word and bit arithmetic](src/Hash.bend).
+See [the hash argument](docs/wasm.md#hash-arithmetic) for the literal
+encoding and the loop invariant.
+
 ## Verify parts of the compiler
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [158 functions](examples/compiler.json)
-in that build. They include 151 compiler routines and seven
+as one optimized Wasm library and proves [160 functions](examples/compiler.json)
+in that build. They include 153 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,645 implemented top-level functions in the checked selfhost sources
+2,643 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
 - `opt_add_safe` and `opt_sub_safe` return true exactly when the signed

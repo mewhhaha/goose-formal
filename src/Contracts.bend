@@ -52,6 +52,10 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Power{bits}
     case G.Integer{i}:
       G.Integer{i}
+    case G.Literal32{groups}:
+      G.Literal32{groups}
+    case G.WidenUnsigned{source,target,x}:
+      G.WidenUnsigned{source,target,enforce(x,rules)}
     case G.Magnitude{groups}:
       G.Magnitude{groups}
     case G.NamedMagnitude{slot,groups}:

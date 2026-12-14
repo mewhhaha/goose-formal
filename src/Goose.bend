@@ -14,6 +14,8 @@ type Expr is Data:
   NamedPower{slot: Nat, bits: Nat}
   NamedLimit{slot: Nat, bits: Nat}
   NamedMagnitude{slot: Nat, groups: List<&2,Nat>}
+  Literal32{groups: List<&2,Nat>}
+  WidenUnsigned{source: Nat, target: Nat, operand: Expr}
   Magnitude{groups: List<&2,Nat>}
   Integer{value: Nat}
   Boundary{negative: Bool, bits: Nat}
@@ -161,6 +163,8 @@ def prepare(+env: Env, e: Expr) -> Expr:
       Widen16{prepare(env,operand)}
     case Widen32{operand}:
       Widen32{prepare(env,operand)}
+    case WidenUnsigned{source, target, operand}:
+      WidenUnsigned{source,target,prepare(env,operand)}
     case Reinterpret{width, operand}:
       Reinterpret{width, prepare(env,operand)}
     case Call{function, frame}:
@@ -214,6 +218,10 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.member(lookup(env, sym), ordinal)
     case Boolean{b}:
       S.bit(b)
+    case Literal32{groups}:
+      S.literal32(groups)
+    case WidenUnsigned{source, target, operand}:
+      S.widen_unsigned(execute(operand,env,policy))
     case Magnitude{groups}:
       S.magnitude(groups)
     case NamedMagnitude{slot,groups}:

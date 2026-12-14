@@ -42,7 +42,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Intervals.bend", "Compiler.bend", "Endia
                      "ImmediateMachine.bend", "Memarg.bend", "Arithmetic.bend",
                      "Residue.bend", "SignedOrder.bend", "SignedMath.bend",
                      "Threshold.bend", "Edges.bend", "Overflow.bend", "Positive.bend", "Sequence.bend",
-                     "Backedge.bend", "Iteration.bend", "Identifier.bend")
+                     "Backedge.bend", "Iteration.bend", "Identifier.bend", "Hash.bend")
 SUPPORT_FILES = ("Memory.bend", "Records.bend", "RecordWrite.bend", "Tables.bend", "Store.bend",
                  "Bounds.bend", "Slices.bend", "Packing.bend", "Scan.bend", "Loop.bend")
 USER_PROOFS = ("LAWS.bend", "PROOF.bend")

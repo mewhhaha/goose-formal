@@ -495,6 +495,16 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         out.append(str("S.boundary(True{}, ", bits, "n)"));
     } else if n.kind == N_INTEGER && n.ty == I64 && n.integer == -9223372036854775808 {
         out.append("S.boundary(True{}, 63n)");
+    } else if n.kind == N_INTEGER && n.ty == U32 && n.integer > 8191 {
+        if n.integer > 4294967295 { reject(ir, n, "u32 literal out of range"); }
+        var rest = n.integer;
+        out.append("S.literal32([");
+        while rest > 0 {
+            out.append(str(rest & 127, "n"));
+            rest = rest >> 7;
+            if rest != 0 { out.append(", "); }
+        }
+        out.append("])");
     } else if n.kind == N_INTEGER && (n.ty == I64 || n.ty == U64) && n.integer > 8191 {
         var value = n.integer;
         var bits = 0;
@@ -557,6 +567,13 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         out.append(if n.ty == I64 { "S.apply(~S.shr_signed, " } else { "S.apply(~S.shr, " });
         expr(c, n.left, work, out); out.append(", ");
         expr(c, n.right, work, out); out.push(')');
+    } else if n.kind == N_BINARY && (n.integer == 51 || n.integer == 23) &&
+              n.ty >= U8 && n.ty <= U64 && n.aux == n.ty && n.symbol < 0 &&
+              ir.nodes[n.left].ty == n.ty && ir.nodes[n.right].ty == n.ty {
+        let op = if n.integer == 51 { "BitXor" } else { "Multiply" };
+        out.append(str("S.binary(S.", op, "{", 8 << (n.ty - U8), "n}, S.Exact{}, "));
+        expr(c, n.left, work, out); out.append(", ");
+        expr(c, n.right, work, out); out.push(')');
     } else if n.kind == N_BINARY && n.integer == 50 && n.ty >= I64 && n.ty <= U64 && n.aux == n.ty &&
               ir.nodes[n.left].ty == n.ty && ir.nodes[n.right].ty == n.ty {
         let width = if n.ty == I64 { 64 } else { 8 << (n.ty - U8) };
@@ -600,6 +617,10 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         expr(c, n.right, work, out);
         if ir.nodes[n.right].ty == I16 || widen_right { out.push(')'); }
         out.push(')');
+    } else if n.kind == N_CAST && (n.flags & F_WRAPPING_CAST) == 0 &&
+              ir.nodes[n.left].ty >= U8 && ir.nodes[n.left].ty <= U32 &&
+              ((n.ty > ir.nodes[n.left].ty && n.ty <= U64) || n.ty == I64) {
+        out.append("S.widen_unsigned("); expr(c, n.left, work, out); out.push(')');
     } else if n.kind == N_CAST && n.ty >= U8 && n.ty <= U32 && (n.flags & F_WRAPPING_CAST) == 0 {
         let from = ir.nodes[n.left].ty;
         if from != I64 && (from <= n.ty || from > U64) {
@@ -1235,7 +1256,7 @@ fn emit_writer(ir: IR, index: i64, work: Work&, result: u8[>..]&) {
 
 // Traverse the whole slice or leave through a guarded early return.
 // The generated recursive function consumes one byte of fuel per step.
-fn emit_each(c: Context, n: Node, start: i64, close: i64, work: Work&, out: u8[>..]&) {
+fn emit_each(c: Context, n: Node, carry: i64, start: i64, close: i64, work: Work&, out: u8[>..]&) {
     let ir = c.ir;
     if c.cell >= 0 || n.first < 0 || n.right < 0 || n.left < 0 || n.next < 0 ||
        n.third >= 0 || ir.nodes[c.function.left].next >= 0 {
@@ -1250,7 +1271,13 @@ fn emit_each(c: Context, n: Node, start: i64, close: i64, work: Work&, out: u8[>
         reject(ir, n, "expected a byte slice and byte binding");
     }
     let test = ir.nodes[loop_body.first];
-    if test.kind != N_IF || test.third >= 0 || test.next >= 0 || test.left < 0 || test.right < 0 ||
+    if carry >= 0 {
+        if test.kind != N_ASSIGN || test.integer != 36 || test.next >= 0 || test.left < 0 || test.right < 0 ||
+           ir.nodes[test.left].kind != N_NAME || ir.nodes[test.left].symbol != c.bindings[carry].symbol ||
+           ir.nodes[test.right].ty != c.bindings[carry].ty {
+            reject(ir, test, "expected one accumulator assignment");
+        }
+    } else if test.kind != N_IF || test.third >= 0 || test.next >= 0 || test.left < 0 || test.right < 0 ||
        ir.nodes[test.left].ty != BOOL || ir.nodes[test.right].kind != N_BLOCK {
         reject(ir, test, "expected a guarded return");
     }
@@ -1283,13 +1310,23 @@ fn emit_each(c: Context, n: Node, start: i64, close: i64, work: Work&, out: u8[>
     out.append(") -> S.Value:\n  match fuel:\n    case 0n:\n      ");
     emit_result(c, n.next, work, out);
     out.append(str("\n    case 1n+n:\n      +v", pos, " = S.word(at)\n      "));
-    out.append(str("S.bind(S.apply(~S.index, v", input, ", v", pos, "), +v", pos + 1, " => S.choose("));
+    out.append(str("S.bind(S.apply(~S.index, v", input, ", v", pos, "), +v", pos + 1, " => "));
     let active = Context { ir, bindings, c.function, -1 };
-    expr(active, test.left, work, out);
-    out.append(", ");
-    emit_result(active, ir.nodes[test.right].first, work, out);
-    out.append(", traverse(n");
-    for i in pos { out.append(str(", v", i)); }
+    if carry >= 0 {
+        out.append("S.bind(");
+        expr(active, test.right, work, out);
+        out.append(", +updated => traverse(n");
+    } else {
+        out.append("S.choose(");
+        expr(active, test.left, work, out);
+        out.append(", ");
+        emit_result(active, ir.nodes[test.right].first, work, out);
+        out.append(", traverse(n");
+    }
+    for i in pos {
+        if i == carry { out.append(", updated"); }
+        else { out.append(str(", v", i)); }
+    }
     out.append(", 1n+at");
     flag_args(work.shared, true, false, out);
     out.append(")))\n\n");
@@ -1354,7 +1391,8 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     }
     while id >= 0 && ir.nodes[id].kind == N_VARIABLE {
         let n = ir.nodes[id];
-        if counted(ir, n) || ((n.flags & F_VAR) != 0 && n.next >= 0 && ir.nodes[n.next].kind == N_WHILE) { break; }
+        if counted(ir, n) || ((n.flags & F_VAR) != 0 && n.next >= 0 &&
+            (ir.nodes[n.next].kind == N_WHILE || ir.nodes[n.next].kind == N_FOR)) { break; }
         if (n.flags & F_VAR) != 0 || n.symbol < 0 || n.right < 0 ||
             ((n.flags & F_MULTI) == 0 && n.ty != ir.nodes[n.right].ty) {
             reject(ir, n, "expected immutable let without conversion");
@@ -1448,8 +1486,20 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
             expr(c, n.right, work, out);
             out.append(str(", +v", bindings.len, " => "));
             bindings.push(Binding { n.symbol, n.ty });
+        } else if n.kind == N_VARIABLE && n.next >= 0 && ir.nodes[n.next].kind == N_FOR {
+            if n.symbol < 0 || (n.flags & F_MULTI) != 0 || n.right < 0 || n.ty < U8 ||
+               n.ty > U64 || ir.nodes[n.right].ty != n.ty {
+                reject(ir, n, "expected an unsigned accumulator");
+            }
+            let carry = bindings.len;
+            out.append("S.bind(");
+            expr(c, n.right, work, out);
+            out.append(str(", +v", carry, " => "));
+            bindings.push(Binding { n.symbol, n.ty });
+            emit_each(Context { ir, bindings, f, cell }, ir.nodes[n.next], carry, start, close + 1, work, out);
+            return;
         } else if n.kind == N_FOR {
-            emit_each(c, n, start, close, work, out);
+            emit_each(c, n, -1, start, close, work, out);
             return;
         } else if counted(ir, n) {
             emit_counted(c, index, n, start, close, work, out);

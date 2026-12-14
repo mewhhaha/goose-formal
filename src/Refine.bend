@@ -107,6 +107,10 @@ def logic(
       Unit{}
     case S.Ge{} _:
       Unit{}
+    case S.BitXor{width} _:
+      Unit{}
+    case S.Multiply{width} _:
+      Unit{}
     case S.BitOr{width} _:
       Unit{}
     case S.BitAnd{width} _:
@@ -197,6 +201,10 @@ def arithmetic(
   op: S.Op, m: Nat, +a: Nat, +b: Nat
 ) -> Refines(S.arithmetic(op, S.Exact{}, a, b), S.arithmetic(op, S.effective(S.Modulo{m},op), a, b)):
   match op:
+    case S.BitXor{width}:
+      {==}
+    case S.Multiply{width}:
+      {==}
     case S.BitOr{width}:
       {==}
     case S.BitAnd{width}:
@@ -478,6 +486,10 @@ def execute_simulation(e, env, m):
       refl(G.lookup(env, sym))
     case G.Boolean{b}:
       {==}
+    case G.Literal32{groups}:
+      {==}
+    case G.WidenUnsigned{source,target,x}:
+      unary(~S.widen_unsigned,G.execute(x,env,S.Exact{}),G.execute(x,env,S.Modulo{m}),execute_simulation(x,env,m),{==})
     case G.Magnitude{groups}:
       {==}
     case G.NamedMagnitude{slot,groups}:

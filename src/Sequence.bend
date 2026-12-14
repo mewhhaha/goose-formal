@@ -166,3 +166,28 @@ def branch(+test: S.Value, +early: Bool, +carry: S.Atom, +i: Nat, +rest: S.Value
       {==}
     case S.Fault{}:
       {==}
+
+# A successful update supplies the next accumulator and index. In the
+# generated recursion the same update is a strict, single-result let.
+def carry_step(+update: S.Value, +i: Nat,
+               f: @+a:S.Value -> @+b:S.Value -> S.Value,
+               g: @+v:S.Value -> S.Value,
+               ih: @+v:S.Value -> {f(v,S.word(1n+i)) == g(v) : S.Value}) ->
+  {S.resume(S.apply(~S.pair,update,S.word(1n+i)),f) == S.bind(update,g) : S.Value}:
+  match update:
+    case S.Fault{}:
+      {==}
+    case S.Good{x}:
+      ih(S.Good{x})
+
+def carry(+item: S.Value, +i: Nat, update: @+x:S.Value -> S.Value,
+          f: @+a:S.Value -> @+b:S.Value -> S.Value,
+          g: @+v:S.Value -> S.Value,
+          ih: @+v:S.Value -> {f(v,S.word(1n+i)) == g(v) : S.Value}) ->
+  {S.resume(S.bind(item,+x => S.apply(~S.pair,update(x),S.word(1n+i))),f) ==
+   S.bind(item,+x => S.bind(update(x),g)) : S.Value}:
+  match item:
+    case S.Fault{}:
+      {==}
+    case S.Good{x}:
+      carry_step(update(S.Good{x}),i,f,g,ih)

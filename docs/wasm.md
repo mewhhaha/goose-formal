@@ -75,6 +75,43 @@ keeps the positive power and mask distinct. The proof follows the
 bounds check on the first type access and all repeated loads, including
 the branches where no length field is stored.
 
+## Hash arithmetic
+
+[`bytes_hash`](../examples/iterate/hash/LAWS.bend) computes FNV-1a
+using the [32-bit parameters in RFC 9923](https://www.rfc-editor.org/rfc/rfc9923.html#section-5).
+It starts with `0x811c9dc5`. For each byte it XORs the byte with the
+current hash, multiplies by `0x01000193`, and takes the residue modulo
+2^32. The result is zero-extended to i64.
+
+The [arithmetic proof](../src/Hash.bend) checks the two constants
+against their octets. It relates the interpreter's XOR to pairing
+corresponding bits and proves that decoding the stored accumulator
+after a multiplication gives the mathematical residue. The input
+sequence can be split at any position. An induction over the first
+piece proves the concatenation law for any seed, multiplier and width.
+
+The [source translation](../examples/iterate/hash/PROOF.bend) checks
+the strict initializer, assignment and return against the captured
+loop. The [instruction proof](../examples/iterate/hash/BACKEND.bend)
+tracks the remaining input and the accumulator in Wasm local 6.
+Both use the same representation theorem and the same readable
+slice and empty forwarding channel assumptions as [slice iteration](#slice-iteration).
+
+Wasm uses signed LEB128 for `i32.const`. The top four bits of the
+unsigned initial value encode as the last payload of a five-group
+signed immediate, with the three unused bits set to the sign bit.
+The [encoder](../src/Encode.bend) reconstructs those bits, including
+the final byte `0x78` for the offset basis. A negative test changes
+both the high group and the quoted byte. Encoding still succeeds
+and the loop entry proof fails.
+
+[`life_hash_step`](../examples/lifetimes/hash/LAWS.bend) XORs two
+64-bit patterns, multiplies modulo 2^64 by `0x100000001b3`, then
+XORs the product with itself shifted right by 29 bits. Its second
+argument is a signed i64 whose wrapping cast preserves the bits.
+The theorem concerns this one update, including the final logical
+shift. Neither proof makes a claim about collision resistance.
+
 ## Signed addition and subtraction
 
 [Goose §6.2](https://github.com/aardappel/goose/blob/052dc6ff8d749decc0346ee1bb73dc2772385115/docs/goose_spec.md#62-integer-semantics)

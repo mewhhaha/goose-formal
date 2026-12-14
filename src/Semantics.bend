@@ -42,6 +42,19 @@ def word64(x: Nat) -> Value:
 def boundary(negative: Bool, bits: Nat) -> Value:
   Good{Limit{negative, bits}}
 
+# Retain a large unsigned 32-bit literal as seven-bit payloads.
+def literal32(groups: List<&2,Nat>) -> Value:
+  Good{Flags{B.expand(groups,32n)}}
+
+def widen_unsigned(v: Value) -> Value:
+  match v:
+    case Good{Flags{bits}}:
+      word(B.value(bits))
+    case Good{Word{x}}:
+      word(x)
+    case _:
+      Fault{}
+
 def magnitude(groups: List<&2,Nat>) -> Value:
   Good{Flags{B.expand(groups,64n)}}
 
@@ -340,6 +353,8 @@ type Policy is Data:
   Modulo{modulus: Nat}
 
 type Op is Data:
+  BitXor{width: Nat}
+  Multiply{width: Nat}
   BitAnd{width: Nat}
   BitOr{width: Nat}
   And{}
@@ -632,6 +647,22 @@ def debit(policy: Policy, negative: Bool, a: Nat, b: Nat) -> Value:
     case p _:
       subtract(p, a, b)
 
+def multiply(width: Nat, a: Nat, b: Nat) -> Nat:
+  match a:
+    case 0n:
+      0n
+    case 1n+i:
+      Nat.mod(Nat.mul(1n+i,b),Z.weight(width))
+
+# Keep an immediate as a short bit vector until the variable operand
+# is available. Hash.literal_product proves the same modular product.
+def by_literal(width: Nat, a: Nat, bits: List<&2,Bool>) -> Nat:
+  match a:
+    case 0n:
+      0n
+    case 1n+i:
+      multiply(width,1n+i,B.value(bits))
+
 def arithmetic(op: Op, policy: Policy, +a: Nat, +b: Nat) -> Value:
   match op:
     case Eq{}:
@@ -646,6 +677,10 @@ def arithmetic(op: Op, policy: Policy, +a: Nat, +b: Nat) -> Value:
       Good{Bit{Nat.is_le(a, b)}}
     case Ge{}:
       Good{Bit{Nat.is_ge(a, b)}}
+    case BitXor{width}:
+      word(B.exclusive(width,a,b))
+    case Multiply{width}:
+      word(multiply(width,a,b))
     case BitOr{+width}:
       word(B.value(B.union(B.digits(width,a),B.digits(width,b))))
     case BitAnd{width}:
@@ -737,6 +772,10 @@ def negative(op: Op, bits: Nat, x: Nat) -> Value:
 
 def with_flags(op: Op, a: Nat, xs: List<&2,Bool>) -> Value:
   match op:
+    case Multiply{32n}:
+      Good{Flags{B.digits(32n,by_literal(32n,a,xs))}}
+    case Multiply{64n}:
+      word(by_literal(64n,a,xs))
     case BitAnd{64n}:
       word(B.value(B.intersect(B.digits(64n,a),xs)))
     case Eq{}:
@@ -765,6 +804,8 @@ def right(op: Op, policy: Policy, a: Nat, b: Value) -> Value:
 # masks to unary naturals can exhaust the kernel before the next OR.
 def combine(b: Value, op: Op, xs: List<&2,Bool>) -> Value:
   match b op:
+    case Good{Word{n}} BitXor{width}:
+      word(B.exclusive(width,B.value(xs),n))
     case Good{Word{n}} BitOr{64n}:
       Good{Flags{B.union(xs,B.digits(64n,n))}}
     case Good{Power{n}} BitOr{64n}:

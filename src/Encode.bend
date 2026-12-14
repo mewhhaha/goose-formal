@@ -31,6 +31,15 @@ def magnitude(groups: List<&2,Nat>, +tail: List<&2,Nat>) -> List<&2,Nat>:
     case x <> y <> rest:
       (128n+x) <> magnitude(y <> rest,tail)
 
+# A signed five-group i32 immediate has four value bits in its
+# final payload. Replicate bit 31 into its three sign extension bits.
+def literal32(groups: List<&2,Nat>, tail: List<&2,Nat>) -> List<&2,Nat>:
+  match groups:
+    case a <> b <> c <> d <> (8n+e) <> Nil{}:
+      (128n+a) <> (128n+b) <> (128n+c) <> (128n+d) <> (120n+e) <> tail
+    case other:
+      magnitude(other,tail)
+
 # Signed LEB for -2^bits and 2^bits - 1. Each full group consumes
 # seven zeros or seven ones respectively. The final group reserves
 # its top bit for the sign.
@@ -169,6 +178,12 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       65n <> 0n <> tail
     case W.True32{}:
       65n <> 1n <> tail
+    case W.Literal32{groups}:
+      65n <> literal32(groups,tail)
+    case W.Xor64{}:
+      133n <> tail
+    case W.Xor32{}:
+      115n <> tail
     case W.Large32{n}:
       65n <> positive(n, tail)
     case W.Small32{+n}:

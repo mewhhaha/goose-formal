@@ -65,8 +65,8 @@ PLAIN = {
     0x1a: "Drop", 0x7c: "Add64", 0x7e: "Mul64",
     0xbe: "From32", 0xbf: "From64", 0xbc: "To32", 0xbd: "To64",
     0x6b: "Sub32", 0x76: "Shr32", 0x74: "Shl32", 0xc1: "Extend16",
-    0xac: "ExtendS32", 0xad: "Extend32", 0x86: "Shl64", 0x83: "And64", 0x84: "Or64", 0x72: "Or32",
-    0x6a: "Add32", 0x6c: "Mul32", 0xa7: "Wrap64", 0xc0: "Extend8",
+    0xac: "ExtendS32", 0xad: "Extend32", 0x86: "Shl64", 0x83: "And64", 0x84: "Or64", 0x85: "Xor64", 0x72: "Or32",
+    0x6a: "Add32", 0x6c: "Mul32", 0x73: "Xor32", 0xa7: "Wrap64", 0xc0: "Extend8",
     0x46: "Eq32", 0x47: "Ne32", 0x49: "Lt32", 0x4b: "Gt32", 0x4d: "Le32", 0x4f: "Ge32",
     0x45: "Eqz32", 0x51: "Eq64", 0x52: "Ne64", 0x54: "Lt64", 0x56: "Gt64",
     0x48: "LtS32", 0x4a: "GtS32", 0x4c: "LeS32", 0x4e: "GeS32",
@@ -142,6 +142,20 @@ def instruction(r, op, images=None):
             return f"Large32{{{groups((n & 127) + ((second & 127) << 7))}}}"
         expect(second >= 128, "unsupported i32.const")
         third = r.byte()
+        if third >= 128:
+            parts = [n & 127, second & 127, third & 127]
+            fourth = r.byte()
+            parts.append(fourth & 127)
+            if fourth >= 128:
+                top = r.byte()
+                expect(top < 8 or 120 <= top < 128, "invalid signed i32 high group")
+                if top:
+                    parts.append(top & 15)
+            else:
+                expect(fourth < 64, "unsupported short negative i32.const")
+                if fourth == 0:
+                    parts.pop()
+            return "Literal32{[" + ", ".join(f"{p}n" for p in parts) + "]}"
         address = (n & 127) + ((second & 127) << 7) + (third << 14)
         if images and 0 < third < 64 and address in images.flags:
             return f"Static32{{{n & 127}n, {second & 127}n, {third}n}}"

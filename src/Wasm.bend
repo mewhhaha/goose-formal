@@ -58,6 +58,8 @@ type Instr is Data:
   False32{}
   True32{}
   Small32{value: Nat}
+  Literal32{groups: List<&2,Nat>}
+  Xor32{}
   Large32{value: Immediate}
   Mask32{}
   Mask16{}
@@ -78,6 +80,7 @@ type Instr is Data:
   Extend32{}
   Shl64{}
   Or64{}
+  Xor64{}
   Or32{}
   Add32{}
   Load8{}
@@ -1005,6 +1008,12 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Frame{at}, s}, state}
     case Extend32{} Push{Offset{n}, s}:
       extend_count(n, ls, s, state)
+    case Xor64{} Push{Long{b}, Push{Long{a}, s}}:
+      Run{ls, Push{Long{B.exclusive(64n,a,b)}, s}, state}
+    case Shr64{} Push{Long{+n}, Push{Long{x}, s}}:
+      Fork{Nat.is_lt(n,64n),Run{ls, Push{Long{B.high(n,x)}, s}, state},Trap{}}
+    case Mul64{} Push{Pattern{bits}, Push{Long{x}, s}}:
+      Run{ls, Push{Long{S.by_literal(64n,x,bits)}, s}, state}
     case Mul64{} Push{Long{1n}, Push{Long{n}, s}}:
       Run{ls, Push{Long{n}, s}, state}
     case Extend32{} Push{Used{n, spare}, s}:
@@ -1052,6 +1061,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Flag{False{}}, s}, state}
     case True32{} s:
       Run{ls, Push{Flag{True{}}, s}, state}
+    case Literal32{groups} s:
+      Run{ls, Push{Pattern{B.expand(groups,32n)}, s}, state}
     case Large32{n} s:
       Run{ls, Push{Large{number(n)}, s}, state}
     case Small32{n} s:
@@ -1173,6 +1184,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Full32{B.join(16n, lo, hi)}, s}, state}
     case Extend32{} Push{Small{x}, s}:
       Run{ls, Push{Long{x}, s}, state}
+    case Extend32{} Push{Pattern{bits}, s}:
+      Run{ls, Push{Extended{B.value(bits)}, s}, state}
     case Extend32{} Push{Full32{x}, s}:
       Run{ls, Push{Extended{x}, s}, state}
     case Shl64{} Push{Long{32n}, Push{Extended{x}, s}}:
@@ -1203,6 +1216,16 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Long{S.rows(rows)}, s}, state}
     case Wrap64{} Push{Rows{ptr, stride, columns, rows}, s}:
       Run{ls, Push{RowBase{ptr, stride, columns, rows}, s}, state}
+    case Xor32{} Push{Small{y}, Push{Pattern{xs}, s}}:
+      Run{ls, Push{Full32{B.exclusive(32n,B.value(xs),y)}, s}, state}
+    case Xor32{} Push{Small{y}, Push{Full32{x}, s}}:
+      Run{ls, Push{Full32{B.exclusive(32n,x,y)}, s}, state}
+    case Xor32{} Push{Full32{y}, Push{Full32{x}, s}}:
+      Run{ls, Push{Full32{B.exclusive(32n,x,y)}, s}, state}
+    case Mul32{} Push{Pattern{ys}, Push{Full32{x}, s}}:
+      Run{ls, Push{Pattern{B.digits(32n,S.by_literal(32n,x,ys))}, s}, state}
+    case Mul32{} Push{Full32{y}, Push{Full32{x}, s}}:
+      Run{ls, Push{Full32{S.multiply(32n,x,y)}, s}, state}
     # The optimizer can cancel i32.wrap_i64(i64.extend_i32_s(x)).
     # Keep the signed index used by Goose for the row bounds check.
     case Mul32{} Push{Small{n}, Push{Full32{i}, s}}:
@@ -1664,6 +1687,8 @@ def result(stack: Stack) -> S.Value:
     case Push{Long{x}, EmptyStack{}}:
       S.word(x)
     case Push{Half{x}, EmptyStack{}}:
+      S.word(x)
+    case Push{Extended{x}, EmptyStack{}}:
       S.word(x)
     case Push{Full32{x}, EmptyStack{}}:
       S.word(x)

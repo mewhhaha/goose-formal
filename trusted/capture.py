@@ -1025,6 +1025,16 @@ class Projection:
                 prefixes.extend(self.unpack(fn, n, scope))
             elif n["kind"] == 10 and n["flags"] & 1:
                 second = next(pending, None)
+                if second and second["kind"] == 29:
+                    self.record(second)
+                    ty = n["type_id"]
+                    require(second["next"] == statements[-1]["id"] and ty in (6, 7, 8, 9)
+                            and row(self.nodes, n["right"])["type_id"] == ty,
+                            "expected one unsigned accumulator and a final traversal")
+                    value = self.term(n["right"], scope)
+                    slot = self.bind(fn, n, 10, scope, mutable=True)
+                    prefixes.append(f"G.Let{{{slot}n, {value},")
+                    return self.traverse(fn, second, statements[-1], results, scope, n)
                 if second and second["kind"] == 10 and second["flags"] & 1:
                     return self.counting_loop(fn, n, second, next(pending, None), statements[-1], results, scope)
                 prefixes.append(self.scan(fn, n, second, scope))
@@ -1060,7 +1070,7 @@ class Projection:
                 raise ValueError(f"IR capture: unsupported statement {n['id']}")
         return self.returned(fn, statements[-1], results, scope)
 
-    def traverse(self, fn, loop, last, results, scope):
+    def traverse(self, fn, loop, last, results, scope, accumulator=None):
         source = row(self.nodes, loop["left"])
         block = row(self.nodes, loop["right"])
         self.record(block)
@@ -1085,21 +1095,38 @@ class Projection:
             index = len(self.bindings)
             self.bindings[-1-loop["id"]] = {"slot": index, "name": None, "owner": fn["id"],
                                              "type": "i64", "node": loop["id"]}
-        test = row(self.nodes, block["first"])
-        self.record(test)
-        require(test["kind"] == 27 and test["type_id"] == 0 and test["next"] == test["third"] == -1
-                and row(self.nodes, test["left"])["type_id"] == 1, "expected a guarded loop return")
-        then = row(self.nodes, test["right"])
-        self.record(then)
-        require(then["kind"] == 11, "expected a block after the loop guard")
-        cond = self.term(test["left"], inner)
-        early = self.returned(fn, row(self.nodes, then["first"]), results, inner)
+        action = row(self.nodes, block["first"])
+        token = self.record(action)
+        require(action["type_id"] == 0 and action["next"] == action["third"] == -1,
+                "expected a single loop action")
+        if accumulator is None:
+            require(action["kind"] == 27 and row(self.nodes, action["left"])["type_id"] == 1,
+                    "expected a guarded loop return")
+            then = row(self.nodes, action["right"])
+            self.record(then)
+            require(then["kind"] == 11, "expected a block after the loop guard")
+            cond = self.term(action["left"], inner)
+            early = self.returned(fn, row(self.nodes, then["first"]), results, inner)
+            carry = item
+            update = "G.Integer{0n}"
+        else:
+            lhs = row(self.nodes, action["left"])
+            rhs = row(self.nodes, action["right"])
+            require(action["kind"] == 36 and action["symbol"] == -1 and token["text"] == "="
+                    and action["integer"] == token["kind"] == 36 and lhs["kind"] == 17
+                    and lhs["symbol"] == accumulator["symbol"]
+                    and lhs["type_id"] == rhs["type_id"] == accumulator["type_id"],
+                    "expected an assignment to the loop accumulator")
+            self.term(lhs["id"], inner)
+            carry = self.bindings[lhs["symbol"]]["slot"]
+            update = self.term(rhs["id"], inner)
         finish = self.returned(fn, last, results, scope)
         self.memory = True
         entry["traversal"] = True
-        advance = f"G.Pair{{G.Integer{{0n}}, G.Endpoint{{G.Integer{{1n}}, G.Name{{{index}n}}}}}}"
-        body = f"G.If{{{cond}, G.Block{{{early}}}, {advance}}}"
-        return f"G.Each{{{src}n, {item}n, {index}n, {item}n, {body}, {finish}}}"
+        body = f"G.Pair{{{update}, G.Endpoint{{G.Integer{{1n}}, G.Name{{{index}n}}}}}}"
+        if accumulator is None:
+            body = f"G.If{{{cond}, G.Block{{{early}}}, {body}}}"
+        return f"G.Each{{{src}n, {item}n, {index}n, {carry}n, {body}, {finish}}}"
 
     def increment(self, action, scope):
         token = self.record(action)
@@ -1481,6 +1508,8 @@ class Projection:
                     and magnitude["coerced_type"] == magnitude["captures"] == -1
                     and 0 < x < 1 << 63 and x & (x - 1) == 0, "expected a negative power of two")
             return f"G.Boundary{{True{{}}, {x.bit_length() - 1}n}}"
+        if k == 12 and ty == 8 and 8191 < n["integer"] < 1 << 32:
+            return f"G.Literal32{{{payloads(n['integer'])}}}"
         if k == 12 and ty in (5, 9):
             x = n["integer"]
             if ty == 5 and x == -(1 << 63):
@@ -1512,6 +1541,12 @@ class Projection:
             values = [term(n[side]) for side in ("left", "right")]
             a, b = [f"G.Widen32{{{v}}}" if t == 4 else v for t, v in zip(types, values)]
             return f"G.Compute{{S.{op}{{}}, False{{}}, {a}, {b}}}"
+        if k == 19 and t["text"] in ("^", "*") and ty in (6, 7, 8, 9):
+            op, kind = ("BitXor", 51) if t["text"] == "^" else ("Multiply", 23)
+            require(sym == -1 and t["kind"] == n["integer"] == kind
+                    and ty == n["aux"] == row(nodes, n["left"])["type_id"] == row(nodes, n["right"])["type_id"],
+                    "expected equal-width unsigned operands")
+            return f"G.Binary{{S.{op}{{{TYPES[ty][3]}n}}, {term(n['left'])}, {term(n['right'])}}}"
         if k == 19 and t["text"] == "|" and ty in (5, 6, 7, 8, 9):
             require(sym == -1 and n["integer"] == t["kind"], "expected built-in bitwise OR")
             if n["aux"] == ty == row(nodes, n["left"])["type_id"] == row(nodes, n["right"])["type_id"]:
@@ -1560,6 +1595,10 @@ class Projection:
             return f"G.If{{{term(n['left'])}, {term(n['right'])}, {term(n['third'])}}}"
         if k == 11 and row(nodes, n["first"])["next"] == -1:
             return "G.Block{" + term(n["first"]) + "}"
+        if k == 45 and ty in (5, 7, 8, 9) and not n["flags"] & 512:
+            src = row(nodes, n["left"])["type_id"]
+            if src in (6, 7, 8) and TYPES[src][3] < TYPES[ty][3]:
+                return f"G.WidenUnsigned{{{TYPES[src][3]}n, {TYPES[ty][3]}n, {term(n['left'])}}}"
         if k == 45 and ty in (6, 7, 8):
             src = row(nodes, n["left"])["type_id"]
             if not n["flags"] & 512:

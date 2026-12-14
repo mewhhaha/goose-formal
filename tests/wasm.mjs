@@ -1699,6 +1699,44 @@ if (name === "at" && signature.projected) {
   for (const id of ids) {
     assert.equal(call(id), table[Number(id - 89n)] ?? -1n);
   }
+} else if (name === "bytes_hash") {
+  const {memory, a} = instance.exports;
+  const bytes = Buffer.from(memory.buffer);
+  const before = Buffer.alloc(bytes.length);
+  assert(wasm.empty_channels);
+  function check(data, expected) {
+    const start = bytes.length - data.length;
+    bytes.set(data, start);
+    bytes.copy(before);
+    let hash = 0x811c9dc5n;
+    for (const byte of data) hash = BigInt.asUintN(32, (hash ^ BigInt(byte)) * 0x01000193n);
+    if (expected !== undefined) assert.equal(hash, expected);
+    assert.equal(call(BigInt(start) | (BigInt(data.length) << 32n)), hash);
+    assert.equal(memory.buffer, bytes.buffer);
+    assert(bytes.equals(before));
+    assert.equal(a.value, 0);
+  }
+  // RFC 9923's 32-bit test vectors, without a string terminator.
+  check([], 0x811c9dc5n);
+  check(Buffer.from("a"), 0xe40c292cn);
+  check(Buffer.from("foobar"), 0xbf9cf968n);
+  for (let c = 0; c < 256; ++c) check([c]);
+  for (const length of [2, 10, 11, 127, 128, 256, 4097, 16385]) {
+    check(Buffer.from(Array.from({length}, (_, i) => (i * 197 + (i >> 7)) & 255)));
+  }
+} else if (name === "life_hash_step") {
+  const samples = [...ids];
+  let seed = 0x517cc1b727220a95n;
+  for (let i = 0; i < 128; ++i) {
+    seed = BigInt.asUintN(64, seed * 6364136223846793005n + 1442695040888963407n);
+    samples.push(seed);
+  }
+  for (const h of samples) {
+    for (const part of [0n, 1n, -1n, 1n << 29n, ids[0], ids.at(-1), h, ~h]) {
+      const x = BigInt.asUintN(64, (h ^ part) * 0x100000001b3n);
+      assert.equal(call(h, part), BigInt.asIntN(64, x ^ (x >> 29n)));
+    }
+  }
 } else if (name === "validation_c_identifier") {
   const {memory, a} = instance.exports;
   const bytes = Buffer.from(memory.buffer);
