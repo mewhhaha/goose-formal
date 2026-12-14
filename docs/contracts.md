@@ -68,6 +68,23 @@ next subtraction. Logical AND and OR short-circuit in evaluation order.
 The existing `+` operator still denotes an unbounded sum of natural
 magnitudes, as used for slice endpoints.
 
+## Integer arrays
+
+For an observed `i32`, `u32`, `i64` or `u64` array field, `value` names
+the single element column. For example, the following postcondition for
+`check_variable_index` returns the signed sentinel for missing indices.
+
+```json
+["if", ["||", ["negative", "symbol"],
+              ["signed>=", "symbol", ["len", ["field", "c", "variable_lookup"]]]],
+  -1, ["cell", ["field", "c", "variable_lookup"], "symbol", "value"]]
+```
+
+The index expression is evaluated before the bounds check. A function
+that observes only an array length cannot mention its elements in a
+contract. The [capture count contract](../examples/tables/integers/cg_capture_count.json)
+follows an integer lookup into a record array and allows a missing row.
+
 ## Indices into record tables
 
 The lifetime checker's [life_is_ref](../examples/tables/refs/laws/life_is_ref.bend)
@@ -391,7 +408,7 @@ a parameter or a JSON array with the operation first.
 | `["acyclic", table, column, start, test]` | [The selected path](#paths-in-either-direction) stays in bounds and never repeats |
 | `["signed<", x, y]` and `signed<=`, `signed>`, `signed>=` | Signed comparisons of two i32 or two i64 expressions. One operand may be a small literal. |
 | `["field", "p", "name"]` | Observed scalar or table member of a record parameter |
-| `["cell", table, index, "column"]` | Read an observed column of a table field at an i32 or i64 index. An i32 index is sign-extended. |
+| `["cell", table, index, "column"]` | Read an observed column (`value` for integer elements) at an i32 or i64 index. An i32 index is sign-extended. |
 | `["len", xs]` | Length of a byte slice or table, usable as i64 in signed comparisons |
 | `["data", r]`, `["position", r]` | Slice and position of a cursor reference |
 

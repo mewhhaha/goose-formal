@@ -419,3 +419,68 @@ def boundary_equal(k,v):
         minus_one(v),Equal.sym(Bool,Nat.is_eq(v,B.boundary(True{},0n)),Nat.is_eq(v,Z.mask(64n)),pattern(v)))
     case 1n+i:
       {==}
+
+# Comparing a returned sentinel against zero only needs its top bit.
+# At width n+1 a shift by k pushes that bit out exactly when k >= n+1.
+def shift_empty(k: Nat) -> {B.shift(k,0n) == 0n : Nat}:
+  match k:
+    case 0n:
+      {==}
+    case 1n+i:
+      %Equal.sym(Nat,B.shift(i,0n),0n,shift_empty(i)) : {Z.twice(_) == 0n : Nat}
+      {==}
+
+def never_below_zero(i: Nat) -> {False{} == Nat.is_lt(i,0n) : Bool}:
+  match i:
+    case 0n:
+      {==}
+    case 1n+j:
+      {==}
+
+def retained(+n: Nat, +k: Nat) ->
+  {Nat.is_ne(B.high(n,B.shift(k,Z.mask(Nat.sub(1n+n,k)))),0n) == Nat.is_lt(k,1n+n) : Bool}:
+  match n k:
+    case +m 0n:
+      %Equal.sym(Nat,B.high(m,Z.mask(1n+m)),1n,top(m)) : {Nat.is_ne(_,0n) == True{} : Bool}
+      {==}
+    case 0n 1n+ +i:
+      %Equal.sym(Nat,B.shift(1n+i,0n),0n,shift_empty(1n+i)) : {Nat.is_ne(_,0n) == Nat.is_lt(i,0n) : Bool}
+      never_below_zero(i)
+    case 1n+ +m 1n+ +i:
+      +tail = B.shift(i,Z.mask(Nat.sub(1n+m,i)))
+      %Equal.sym(Nat,B.half(Z.twice(tail)),tail,B.halve(tail)) :
+        {Nat.is_ne(B.high(m,_),0n) == Nat.is_lt(i,1n+m) : Bool}
+      retained(m,i)
+
+law sentinel_sign:
+  for +k: Nat
+  {Z.high(63n,B.boundary(True{},k)) == Nat.is_lt(k,64n) : Bool}
+
+def sentinel_sign(k):
+  +k = k
+  +v = B.boundary(True{},k)
+  %Equal.sym(Bool,Z.high(63n,v),Nat.is_ne(B.high(63n,v),0n),F.large(63n,v)) :
+    {_ == Nat.is_lt(k,64n) : Bool}
+  retained(63n,k)
+
+def sign_test(+s: Bool, +v: Nat) ->
+  {Cmp.is_lt(Z.order(s,False{},v,0n)) == s : Bool}:
+  match s v:
+    case True{} _:
+      {==}
+    case False{} 0n:
+      {==}
+    case False{} 1n+n:
+      {==}
+
+law sentinel_test:
+  for +k: Nat
+  {S.against_zero(S.word(0n),S.SignedLt{},k) ==
+   S.bit(Cmp.is_lt(Z.compare(B.boundary(True{},k),0n))) : S.Value}
+
+def sentinel_test(k):
+  +k = k
+  +v = B.boundary(True{},k)
+  %sentinel_sign(k) : {S.bit(_) == S.bit(Cmp.is_lt(Z.compare(v,0n))) : S.Value}
+  %sign_test(Z.high(63n,v),v) : {S.bit(_) == S.bit(Cmp.is_lt(Z.compare(v,0n))) : S.Value}
+  {==}

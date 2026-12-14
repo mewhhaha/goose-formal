@@ -1,0 +1,21 @@
+[
+  {
+    "function": "cg_capture_head",
+    "requires": ["||",
+      ["negative",
+        ["if",
+          ["||",
+            ["negative", "function"],
+            ["signed>=", "function", ["len", ["field", "m", "capture_row_by_node"]]]],
+          -1,
+          ["cell", ["field", "m", "capture_row_by_node"], "function", "value"]]],
+      ["<",
+        ["if",
+          ["||",
+            ["negative", "function"],
+            ["signed>=", "function", ["len", ["field", "m", "capture_row_by_node"]]]],
+          -1,
+          ["cell", ["field", "m", "capture_row_by_node"], "function", "value"]],
+        ["len", ["field", "m", "capture_rows"]]]]
+  }
+]

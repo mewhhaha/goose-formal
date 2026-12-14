@@ -287,6 +287,11 @@ def changed_table(work, folder):
     if not check.returncode or "Target.execution" not in check.stdout + check.stderr:
         raise AssertionError(f"unexpected table verdict: {check}")
     code.write_text(original)
+    wrong_table_layout(case)
+    print("A re-encoded wrong stride and a false table column offset were rejected")
+
+
+def wrong_table_layout(case, header_only=False):
     # A consistently edited receipt and capture still have to match
     # the complete row declaration on standalone replay.
     path = case / "receipt.json"
@@ -294,14 +299,26 @@ def changed_table(work, folder):
     record = json.loads(path.read_text())
     capture = json.loads(evidence.read_text())
     for item in (capture["functions"][0], record["signature"]):
-        item["projected"]["observed"][0]["table"]["columns"][0]["offset"] += 8
+        table = item["projected"]["observed"][0]["table"]
+        if header_only:
+            if table["row"] != 4 or table["columns"]:
+                raise AssertionError("expected only an i32 array header")
+            table["columns"].append({"name": "value", "type": 4, "offset": 0, "ordinal": 0})
+        else:
+            table["columns"][0]["offset"] += 8
     evidence.write_text(json.dumps(capture))
     record["artifacts_sha256"]["capture.json"] = hashlib.sha256(evidence.read_bytes()).hexdigest()
     path.write_text(json.dumps(record))
     check = subprocess.run([CLI, "replay", path, "--kernel-only"], capture_output=True, text=True)
     if not check.returncode or "inconsistent projected record fields" not in check.stderr:
         raise AssertionError(f"unexpected table layout verdict: {check}")
-    print("A re-encoded wrong stride and a false table column offset were rejected")
+
+
+def unobserved_element(work, folder):
+    case = work / "unobserved_element"
+    shutil.copytree(folder, case)
+    wrong_table_layout(case, header_only=True)
+    print("An extra column in a length-only integer array receipt was rejected")
 
 
 def table_contract(work, folder):
@@ -780,6 +797,7 @@ def compiler_examples(work):
     changed_resolver(work, folders["source_absolute"])
     changed_field(work, folders["parse_kind"])
     changed_table(work, folders["cg_type_kind"])
+    unobserved_element(work, folders["life_index_bucket"])
     changed_row_copy(work, folders["cc_physical_cell_width"])
     table_contract(work, folders["life_is_ref"])
     dependent_contract(work, folders["cg_result_type"])

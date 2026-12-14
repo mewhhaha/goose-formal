@@ -357,7 +357,14 @@ index to the table declaration. The [automatic proof](../src/PathSearch.bend)
 checks the guard and the shared load before proving the remaining
 predicate on a row. A failed load prevents the whole body from running.
 
-Each row represents a packed, non-root Goose record. Its declared fields
+An integer array uses 4-byte or 8-byte rows with a single column at
+offset zero. The [input audit](../trusted/kernel.py) checks element
+kind, signedness and width against the archived type and recomputes
+whether the function observes that column. A length-only lookup such
+as `life_index_bucket` receives no column. Both embedded array headers
+and headers reached through a pointer are covered by the compiler proofs.
+
+For record arrays each row is a packed, non-root Goose record. Its declared fields
 determine the row stride. The [kernel audit](../trusted/kernel.py) checks
 the entire row layout before binding each observed column's declaration
 ordinal, byte offset and width to the inputs. For `Program.types` the

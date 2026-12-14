@@ -999,6 +999,17 @@ def effective(policy: Policy, op: Op) -> Policy:
     case _ _:
       Exact{}
 
+# A helper can return a compact -2^k sentinel. Its signed bit is
+# set exactly for k < 64. Larger exponents wrap to zero at this width.
+def against_zero(b: Value, op: Op, k: Nat) -> Value:
+  match b op:
+    case Good{Word{0n}} SignedLt{}:
+      bit(Nat.is_lt(k,64n))
+    case Good{Word{0n}} SignedGe{}:
+      bit(Nat.is_ge(k,64n))
+    case _ _:
+      Fault{}
+
 def binary_with(op: Op, policy: Policy, a: Value, b: Value) -> Value:
   match a:
     case Fault{}:
@@ -1007,6 +1018,8 @@ def binary_with(op: Op, policy: Policy, a: Value, b: Value) -> Value:
       logic(op, x, b)
     case Good{Word{x}}:
       right(op, policy, x, b)
+    case Good{Limit{True{},k}}:
+      against_zero(b,op,k)
     case Good{Power{n}}:
       combine(b, op, B.unit64(n))
     case Good{Flags{xs}}:

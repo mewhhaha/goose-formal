@@ -422,6 +422,16 @@ def push(value: Slot, ls: Locals, stack: Stack, state: State) -> Flow:
     case x:
       Run{ls, Push{x, stack}, state}
 
+# Keep the exponent compact when testing a returned negative power.
+def limit_order(x: Nat, k: Nat, less: Bool) -> Slot:
+  match x less:
+    case 0n True{}:
+      Flag{Nat.is_lt(k,64n)}
+    case 0n False{}:
+      Flag{Nat.is_ge(k,64n)}
+    case _ _:
+      Unknown{}
+
 def field(cells: Slot, +offset: Nat) -> Slot:
   match cells:
     case RowData{stride, fields}:
@@ -1092,6 +1102,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Flag{S.negative_equal(bits,a)}, s}, state}
     case LtS64{} Push{Limit{True{}, bits}, Push{Wide{a}, s}}:
       Run{ls, Push{Flag{Bool.not(S.lower_bound(bits,a))}, s}, state}
+    case LtS64{} Push{Long{b}, Push{Limit{True{},k}, s}}:
+      push(limit_order(b,k,True{}),ls,s,state)
+    case GeS64{} Push{Long{b}, Push{Limit{True{},k}, s}}:
+      push(limit_order(b,k,False{}),ls,s,state)
     case LtS64{} Push{Long{b}, Push{Wide{a}, s}}:
       Run{ls, Push{Flag{Cmp.is_lt(Z.compare(a,b))}, s}, state}
     case LeS64{} Push{Long{b}, Push{Wide{a}, s}}:

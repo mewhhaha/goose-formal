@@ -256,6 +256,29 @@ def table_layout(field, nodes, tokens, types):
                        for t in (outer, array, record))):
             raise ValueError("invalid byte storage")
         return {"mode": mode, "row": 6, "stride": 1, "fields": [], "columns": []}
+    if record["id"] in (4, 5, 8, 9):
+        ty = record["id"]
+        stride = TYPES[ty][3] // 8
+        if (tuple(record[k] for k in ("kind", "count", "flags")) != TYPES[ty][2:]
+                or record["size"] != stride
+                or any(t["storage"] or t["tail"] != -1 or t["length_storage"] != -1
+                       for t in (outer, array, record))):
+            raise ValueError("invalid integer table storage")
+        # A length query observes the header alone. Only an actual
+        # element read permits a load at byte offset zero in each row.
+        columns = []
+        for index in nodes.values():
+            if index["kind"] != 22:
+                continue
+            ref = nodes[index["left"]]
+            base = nodes[ref["left"]] if ref["kind"] == 18 and ref["integer"] == 23 else ref
+            if base["kind"] != 21 or base["symbol"] != field:
+                continue
+            if (index["type_id"] != ty or base["type_id"] != outer["id"]
+                    or ref["type_id"] != array["id"] or nodes[index["right"]]["type_id"] not in (4, 5)):
+                raise ValueError("inconsistent integer table element")
+            columns = [{"ordinal": 0, "offset": 0, "type": ty, "name": "value"}]
+        return {"mode": mode, "row": ty, "stride": stride, "fields": [], "columns": columns}
     decl = nodes[record["declaration"]]
     if (record["kind"] != 8 or record["flags"] or decl["kind"] != 5
             or decl["flags"] & (1 << 43) or decl["type_id"] != record["id"]

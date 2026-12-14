@@ -1,0 +1,3 @@
+[
+  {"function": "check_name_bucket", "requires": ["positive", ["len", ["field", "c", "name_table"]]]}
+]

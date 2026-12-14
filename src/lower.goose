@@ -126,7 +126,12 @@ fn projected(ir: IR, ty: i64) -> bool {
 }
 
 // A table field stores an embedded or borrowed array header or a packed
-// slice. Byte arrays also support read-only views of bounded intervals.
+// slice. Integer elements occupy column zero of one-word rows. Byte
+// arrays also support read-only views of bounded intervals.
+fn scalar_element(ty: i64) -> bool {
+    ty == I32 || ty == U32 || ty == I64 || ty == U64
+}
+
 fn row_type(ir: IR, ty: i64) -> i64 {
     if ty < 0 { return -1; }
     let outer = ir.types[ty];
@@ -140,7 +145,7 @@ fn row_type(ir: IR, ty: i64) -> i64 {
         element = outer.element;
     }
     if element < 0 { return -1; }
-    if element == U8 { return U8; }
+    if element == U8 || scalar_element(element) { return element; }
     let t = ir.types[element];
     if t.kind != 8 || t.flags != 0 || t.declaration < 0 ||
        (ir.nodes[t.declaration].flags & F_ROOT) != 0 { return -1; }
@@ -415,6 +420,18 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         out.append("S.apply(~S.pair, ");
         expr(c, data.right, work, out); out.append(", ");
         expr(c, pos.right, work, out); out.push(')');
+    } else if n.kind == N_INDEX && scalar_element(n.ty) {
+        if n.left < 0 || n.right < 0 || n.third >= 0 || n.symbol >= 0 ||
+           row_type(ir, ir.nodes[n.left].ty) != n.ty ||
+           (ir.nodes[n.right].ty != I64 && ir.nodes[n.right].ty != I32) {
+            reject(ir, n, "expected an integer table and signed index");
+        }
+        let slot, pos = table_member(c, ir.nodes[n.left], work);
+        out.append(str("S.apply(~S.column, S.member(v", slot, ", ", pos, "n), S.apply(~S.pair, "));
+        if ir.nodes[n.right].ty == I32 { out.append("S.widen32("); }
+        expr(c, n.right, work, out);
+        if ir.nodes[n.right].ty == I32 { out.push(')'); }
+        out.append(", S.word(0n)))");
     } else if n.kind == N_MEMBER && n.left >= 0 && ir.nodes[n.left].kind == N_INDEX {
         let row = ir.nodes[n.left];
         check_row(ir, row);

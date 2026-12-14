@@ -1,0 +1,3 @@
+[
+  {"function": "life_index_bucket", "requires": ["positive", ["len", ["field", "l", "effect_heads"]]]}
+]

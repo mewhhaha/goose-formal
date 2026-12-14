@@ -1120,6 +1120,56 @@ if (name === "at" && signature.projected) {
     assert.deepEqual(bytes, before);
   }
   assert.equal(instance.exports.a.value, 0);
+} else if (["check_context_float", "check_environment_head", "check_nonnegative_get",
+            "check_variable_index", "cg_capture_row"].includes(name)) {
+  const bytes = Buffer.from(instance.exports.memory.buffer);
+  const c = 131;
+  const offset = {check_context_float: 1008, check_environment_head: 416,
+                  check_nonnegative_get: 680, check_variable_index: 116}[name];
+  const header = name === "cg_capture_row" ? 2057 : c + offset;
+  if (name === "cg_capture_row") bytes.writeUInt32LE(header, c + 146);
+  const fallback = name === "check_nonnegative_get" ? -2n : -1n;
+  for (const n of [0, 1, ids.length]) {
+    const first = bytes.length - 8 * n;
+    tableHeader(bytes, header, first, n);
+    for (let i = 0; i < n; i++) bytes.writeBigInt64LE(ids[i], first + 8 * i);
+    const before = Buffer.from(bytes);
+    for (const i of [...ids, BigInt(n - 1), BigInt(n), 1n << 32n]) {
+      assert.equal(call(c, i), i >= 0n && i < n ? ids[Number(i)] : fallback);
+    }
+    assert.deepEqual(bytes, before);
+    assert.equal(instance.exports.a.value, 0);
+  }
+  console.log(name, 3 * (ids.length + 3), "integer array reads and guarded misses");
+} else if (name === "cg_capture_head" || name === "cg_capture_count") {
+  const bytes = Buffer.from(instance.exports.memory.buffer);
+  const m = 131, rows = 2057, lookup = 2101;
+  bytes.writeUInt32LE(rows, m + 142);
+  bytes.writeUInt32LE(lookup, m + 146);
+  const keys = [2n, -1n, 0n, -(1n << 63n), 1n, 3n, 1n << 32n];
+  const first = bytes.length - 24 * 3, start = first - 8 * keys.length;
+  keys.forEach((v, i) => bytes.writeBigInt64LE(v, start + 8 * i));
+  tableHeader(bytes, lookup, start, keys.length);
+  const heads = [0n, 1n << 51n, -1n], counts = [2n, 0n, 32767n];
+  bytes.fill(0x5b, first);
+  heads.forEach((v, i) => {
+    bytes.writeBigInt64LE(v, first + 24 * i);
+    bytes.writeBigInt64LE(counts[i], first + 24 * i + 16);
+  });
+  const result = name === "cg_capture_head" ? heads : counts;
+  const fallback = name === "cg_capture_head" ? -1n : 0n;
+  for (const n of [0, 1, 3]) {
+    tableHeader(bytes, rows, first, n);
+    const before = Buffer.from(bytes);
+    for (const i of [...ids, 1n << 32n]) {
+      const row = i >= 0n && i < keys.length ? keys[Number(i)] : -1n;
+      if (row < n) assert.equal(call(m, i), row < 0n ? fallback : result[Number(row)]);
+    }
+    assert.deepEqual(bytes, before);
+    assert.equal(instance.exports.a.value, 0);
+  }
+  assert.throws(() => call(m, 5n), /unreachable|unexpected import call/);
+  console.log(name, "checked missing, negative and out-of-range capture rows");
 } else if (name === "check_specialization_head") {
   const memory = instance.exports.memory.buffer;
   const bytes = Buffer.from(memory);
@@ -1854,6 +1904,26 @@ if (name === "at" && signature.projected) {
       }
     }
   }
+} else if (name === "check_name_bucket" || name === "life_index_bucket") {
+  const nameTable = name === "check_name_bucket";
+  const bytes = Buffer.from(instance.exports.memory.buffer);
+  const c = 131, header = c + (nameTable ? 296 : 1060);
+  for (const n of [1, 2, 3, 5, 16, 255, 512]) {
+    const data = bytes.length - 4 * n;
+    bytes.fill(0x5b, data);
+    tableHeader(bytes, header, data, n);
+    const before = Buffer.from(bytes);
+    for (const [i, x] of ids.entries()) {
+      const y = ids[(19 * i + 41) % ids.length];
+      const h = BigInt.asUintN(64, (x * 11400714819323198485n) ^ (y * 14029467366897019727n));
+      const actual = nameTable ? call(c, x, y) : call(c, x);
+      assert.equal(actual, (nameTable ? h ^ (h >> 31n) : x) & BigInt(n - 1));
+      assert(actual >= 0n && actual < n);
+    }
+    assert.deepEqual(bytes, before);
+    assert.equal(instance.exports.a.value, 0);
+  }
+  console.log(name, 7 * ids.length, "indices with embedded table lengths");
 } else if (name === "life_pair_bucket" || name === "life_read_bucket") {
   const read = name === "life_read_bucket";
   for (const [i, x] of ids.entries()) {

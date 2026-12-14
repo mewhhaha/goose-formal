@@ -598,6 +598,11 @@ class Projection:
             require(item["size"] == 1 and mode in ("inline", "dynamic"), "invalid byte buffer")
             self.memory = True
             return {"mode": mode, "row": 6, "stride": 1, "fields": [], "columns": []}
+        if item["id"] in (4, 5, 8, 9):
+            self.check_type(item["id"])
+            width = TYPES[item["id"]][3] // 8
+            require(item["size"] == width, "invalid integer element width")
+            return {"mode": mode, "row": item["id"], "stride": width, "fields": [], "columns": []}
         require(item["kind"] == 8 and not item["flags"], "expected ordinary record elements")
         decl = row(self.nodes, item["declaration"])
         self.record(decl)
@@ -630,9 +635,10 @@ class Projection:
             require(row(self.types, n["type_id"])["kind"] in (5, 6), "expected table storage")
         return self.member(base, scope, indexed=True)
 
-    def row_index(self, index, scope):
+    def row_index(self, index, scope, scalar=False):
         op = self.record(index)
         tab, table = self.table(row(self.nodes, index["left"]), scope)
+        require((table["row"] in (4, 5, 8, 9)) == scalar, "wrong table element shape")
         require(table["row"] != 6 and index["kind"] == 22 and op["text"] == "["
                 and index["type_id"] == table["row"]
                 and index["coerced_type"] == index["captures"] == index["symbol"] == -1
@@ -1776,6 +1782,12 @@ class Projection:
             return ("G.WrapU64{" if wrapping else "G.CastU64{") + term(n["left"]) + "}"
         if k == 20:
             return self.call(n, scope)
+        if k == 22 and ty in (4, 5, 8, 9):
+            tab, table = self.row_index(n, scope, scalar=True)
+            require(n["third"] == -1, "unexpected integer index bound")
+            # A scalar element is the entire row, at offset and ordinal zero.
+            table["columns"] = [{"name": "value", "type": ty, "offset": 0, "ordinal": 0}]
+            return f"G.Column{{{tab}, G.Pair{{{self.row_key(n, scope)}, G.Integer{{0n}}}}}}"
         if k == 22 and ty == 6 and t["text"] == "[":
             data_type = row(nodes, n["left"])["type_id"]
             require(byte_view(row(self.types, data_type))

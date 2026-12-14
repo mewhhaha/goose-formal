@@ -163,3 +163,31 @@ def slot(+v: S.Value, +x: Nat, +value: Nat, +count: Nat, body: {v == finish(63n,
          algorithm: {x == value : Nat}, ok: Positive(63n,count)) -> Correct(v,64n,value,count):
   %Equal.sym(S.Value,v,finish(63n,x,count),body) : Correct(_,64n,value,count)
   index(61n,x,value,count,algorithm,ok)
+
+# A signed AND needs no concluding unsigned-to-signed conversion.
+def signed_mask(+k: Nat, x: Nat, count: Nat) -> S.Value:
+  S.binary(S.BitAnd{1n+k},S.Exact{},S.word(x),subtract(k,count))
+
+def masked_index(+k: Nat, +x: Nat, +t: Nat, clear: {Z.high(2n+k,1n+t) == False{} : Bool}) ->
+  Correct(signed_mask(2n+k,x,1n+t),3n+k,x,1n+t):
+  (%Equal.sym(S.Value,subtract(2n+k,1n+t),S.word(t),predecessor(k,t,clear)) :
+    {S.binary(S.BitAnd{3n+k},S.Exact{},S.word(x),_) == S.word(K.select(3n+k,x,t)) : S.Value}
+   K.selection(3n+k,x,t,x,{==}),
+   selected(3n+k,x,t))
+
+law direct:
+  for +k: Nat
+  for +x: Nat
+  for +count: Nat
+  for ok: Positive(2n+k,count)
+  Correct(signed_mask(2n+k,x,count),3n+k,x,count)
+
+def direct(k,x,count,ok):
+  match count:
+    case 0n:
+      Empty.absurd(Correct(signed_mask(2n+k,x,0n),3n+k,x,0n),impossible(ok))
+    case 1n+ +t:
+      +k = k
+      +n : Nat = 2n+k
+      masked_index(k,x,t,Pair.fst({Z.high(n,1n+t) == False{} : Bool},K.Allowed(n,1n+t),
+        signs(Z.high(n,1n+t),t,ok)))

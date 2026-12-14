@@ -605,13 +605,13 @@ statement about the emitted instructions.
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [188 functions](examples/compiler.json)
-in that build. They include 181 compiler routines and seven
+as one optimized Wasm library and proves [197 functions](examples/compiler.json)
+in that build. They include 190 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,615 implemented top-level functions in the checked selfhost sources
+2,606 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
 - [`token_text` and `token_text_ro`](examples/tokens/text) return an empty
@@ -764,9 +764,12 @@ as unproved. This count depends on the checkout.
   two 64-bit products after mixing in a right shift. `node_extra_bucket`
   accepts all masks. The checked conversions in the other six routines
   require the mask to fit below 2^63. Masks may have gaps.
-  Two further [bucket index proofs](src/BucketIndex.bend) show that
+  The [bucket index proofs](src/BucketIndex.bend) show that
   `life_pair_bucket` and `life_read_bucket` return a valid index for
   every positive signed count, including non-powers of two.
+  [`check_name_bucket`](examples/buckets/name) and
+  [`life_index_bucket`](examples/buckets/index) derive their masks
+  from the lengths of integer arrays. Neither reads an element.
 - The lifetime checker combines two inputs with [successive hash
   steps](examples/buckets/mix). Its [summary key](examples/buckets/summary)
   mixes a scaled frame ID with an existing hash. Both results
@@ -1023,6 +1026,17 @@ The [address proof](src/Tables.bend) shows why the product of the
 index and row stride, followed by a field offset, fits within a valid
 allocation. The [Wasm profile](docs/wasm.md#record-tables) describes
 the memory assumptions behind the proof.
+
+An integer array has a single column named `value` at ordinal zero.
+For example, `[[3n], [1n]]` represents two elements. Four checker
+lookups and `cg_capture_row` return a negative sentinel on a missing
+index, including when the table is empty. The automatic proofs for
+`cg_capture_head` and `cg_capture_count` follow that result into a
+second array only when it is nonnegative. Their
+[entry conditions](examples/tables/integers) require a valid second
+index on just that branch. The [sign proof](src/SignedGroups.bend)
+checks how comparing a compact negative power of two with zero
+relates to its 64-bit pattern.
 
 A function can bind a read-only row before testing its fields.
 

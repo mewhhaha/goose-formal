@@ -330,6 +330,15 @@ def combine(op: S.Op, bits: List<&2,Bool>, x: S.Value, y: S.Value, q: Refines(x,
       %q : Refines(S.combine(S.Good{v},op,bits), S.combine(_,op,bits))
       refl(S.combine(S.Good{v},op,bits))
 
+def against_zero(op: S.Op, k: Nat, x: S.Value, y: S.Value, q: Refines(x,y)) ->
+  Refines(S.against_zero(x,op,k), S.against_zero(y,op,k)):
+  match x:
+    case S.Fault{}:
+      Unit{}
+    case S.Good{v}:
+      %q : Refines(S.against_zero(S.Good{v},op,k), S.against_zero(_,op,k))
+      refl(S.against_zero(S.Good{v},op,k))
+
 def binary(
   op: S.Op, m: Nat, a: S.Value, b: S.Value, x: S.Value, y: S.Value,
   p: Refines(a, b), q: Refines(x, y)
@@ -347,7 +356,10 @@ def binary(
       Unit{}
     case S.Good{S.Float{width, bits}}:
       Unit{}
-    case S.Good{S.Limit{sign, bits}}:
+    case S.Good{S.Limit{True{},bits}}:
+      %p : Refines(S.against_zero(x,op,bits), S.binary(op,S.Modulo{m},_,y))
+      against_zero(op,bits,x,y,q)
+    case S.Good{S.Limit{False{},bits}}:
       Unit{}
     case S.Good{S.Power{bits}}:
       %p : Refines(S.combine(x,op,B.unit64(bits)), S.binary(op,S.Modulo{m},_,y))
