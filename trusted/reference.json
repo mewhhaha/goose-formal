@@ -149,6 +149,16 @@
         "Semantics.bend": "43460f846d8cf59339f2aa945bd264f8eb7e2d781ae8e662061a883f246a752f",
         "Goose.bend": "e0bb9b05004a7c5ed4a16cbd260ba9be44733035969cb668ee1c23532ebc5689"
       }
+    },
+    {
+      "declarations": 221,
+      "kernel_sha256": "7fb937f1f9aa2cb3dbf8b68cbf04dda34f9da34ccbfac6dc8323be000552c133",
+      "files": {
+        "Signed.bend": "4b1d9643dee650025e2bbccee2deee82d706e9dcd22198d7c714f3b9ae0c5c2b",
+        "Bits.bend": "9e3a0fbd92e6e641a6594e4198dfcc8ea691ec37bd60b86627be03afe5de8da4",
+        "Semantics.bend": "aa7c14ac5b3c3399d1906b2ac88582467d239ef7f0e80bc75bad62b1bf84616b",
+        "Goose.bend": "e0bb9b05004a7c5ed4a16cbd260ba9be44733035969cb668ee1c23532ebc5689"
+      }
     }
   ],
   "wasm": [
@@ -333,6 +343,14 @@
       "kernel_sha256": "9b1e7a6ea80f399757ca0fcee9adc4116dd08fb9753c927ac9b04190e8f91e15",
       "files": {
         "Wasm.bend": "896eef146a9adaefdbd50e3f54b2f47dd13705c4a66f7a659daf8c5d5902f864",
+        "Encode.bend": "cc698ddfc2b8e1169a828864377cd9bea12ae612c9e6f57d3173424d1528a0b3"
+      }
+    },
+    {
+      "declarations": 272,
+      "kernel_sha256": "41593f49e4af60dfcfac09d982ca515a5eed72dbf534606c5b5d430ce324afbb",
+      "files": {
+        "Wasm.bend": "1053ff277002b4a7b5058d5800b44adc8b26c0785b7782ce3e651afd47dc0926",
         "Encode.bend": "cc698ddfc2b8e1169a828864377cd9bea12ae612c9e6f57d3173424d1528a0b3"
       }
     }
@@ -552,6 +570,16 @@
     {
       "declarations": 220,
       "kernel_sha256": "67182505049a607c410da51d234bb07ffb05ffcac58b7265aca81471c2b18e31",
+      "files": {
+        "Store.bend": "6a0fbe753434cc3d21893c96b52ea049857b247edbbd49397b954867291e8f79",
+        "Memory.bend": "5f8d6a16d4975a812a018c1b8a8b45c9e2016426f7aa9ee0e3abf16778a0b40d",
+        "Bounds.bend": "ae5b5726f285bd2270f878c2183df78345b2096ba3adf197f9f987364d265326",
+        "Refine.bend": "f7b940c4935be7644d1cc559fc972af752953b22b43ff6a1552b6692fe74463a"
+      }
+    },
+    {
+      "declarations": 223,
+      "kernel_sha256": "04d11fc441f3b1b122ceb701fb4817845a030df2b458675ab6ac5ee86fbe472c",
       "files": {
         "Store.bend": "6a0fbe753434cc3d21893c96b52ea049857b247edbbd49397b954867291e8f79",
         "Memory.bend": "5f8d6a16d4975a812a018c1b8a8b45c9e2016426f7aa9ee0e3abf16778a0b40d",

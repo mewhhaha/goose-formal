@@ -119,6 +119,16 @@ XOR on words of any positive width.
 The theorem concerns this one update, including the final logical
 shift. Neither proof makes a claim about collision resistance.
 
+[Mix.from_seed](../src/Mix.bend) proves that a sequence of one or more
+hash steps followed by a single right shift fits the signed range.
+The [two-component hash](../examples/buckets/mix) starts with
+`1469598103934665603`. Its first XOR reads that constant one bit at
+a time. [Hash.seeded](../src/Hash.bend) proves this gives the same
+word as XOR with the integer value of the bit list, for any width and
+list length. Further components use the ordinary word operation.
+The checker sees the two calls in the unoptimized body and their
+inlined arithmetic in the optimized body.
+
 ## Hash buckets
 
 [`node_extra_bucket`](../examples/buckets/extra) multiplies the id by

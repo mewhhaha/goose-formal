@@ -831,12 +831,31 @@ def right(op: Op, policy: Policy, a: Nat, b: Value) -> Value:
     case _:
       Fault{}
 
+# XOR a compact literal a bit at a time. Never materialize the entire
+# seed as a unary number before the variable operand is known. Missing
+# high bits are zero. Hash.seeded proves equivalence for any width.
+def pattern_xor(width: Nat, bits: List<&2,Bool>, +x: Nat) -> Nat:
+  match width bits:
+    case 0n _:
+      0n
+    case 1n+n Nil{}:
+      B.exclusive_bits(1n+n,0n,x)
+    case 1n+n b <> tail:
+      B.push(Bool.xor(B.odd(x),b),pattern_xor(n,tail,B.half(x)))
+
+def seeded(width: Nat, bits: List<&2,Bool>, x: Nat) -> Nat:
+  match x:
+    case 0n:
+      pattern_xor(width,bits,0n)
+    case 1n+y:
+      pattern_xor(width,bits,1n+y)
+
 # Preserve a union of named flags in bit form. Converting intermediate
 # masks to unary naturals can exhaust the kernel before the next OR.
 def combine(b: Value, op: Op, xs: List<&2,Bool>) -> Value:
   match b op:
     case Good{Word{n}} BitXor{width}:
-      word(B.exclusive(width,B.value(xs),n))
+      word(seeded(width,xs,n))
     case Good{Word{n}} BitOr{64n}:
       Good{Flags{B.union(xs,B.digits(64n,n))}}
     case Good{Power{n}} BitOr{64n}:

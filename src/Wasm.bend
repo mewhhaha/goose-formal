@@ -1009,7 +1009,7 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     case Extend32{} Push{Offset{n}, s}:
       extend_count(n, ls, s, state)
     case Xor64{} Push{Long{b}, Push{Pattern{xs}, s}}:
-      Run{ls, Push{Long{B.exclusive(64n,B.value(xs),b)}, s}, state}
+      Run{ls, Push{Long{S.seeded(64n,xs,b)}, s}, state}
     case Xor64{} Push{Limit{True{},k}, Push{Long{a}, s}}:
       Run{ls, Push{Long{B.exclusive(64n,a,B.boundary(True{},k))}, s}, state}
     case Xor64{} Push{Long{b}, Push{Long{a}, s}}:
@@ -1221,7 +1221,7 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     case Wrap64{} Push{Rows{ptr, stride, columns, rows}, s}:
       Run{ls, Push{RowBase{ptr, stride, columns, rows}, s}, state}
     case Xor32{} Push{Small{y}, Push{Pattern{xs}, s}}:
-      Run{ls, Push{Full32{B.exclusive(32n,B.value(xs),y)}, s}, state}
+      Run{ls, Push{Full32{S.seeded(32n,xs,y)}, s}, state}
     case Xor32{} Push{Small{y}, Push{Full32{x}, s}}:
       Run{ls, Push{Full32{B.exclusive(32n,x,y)}, s}, state}
     case Xor32{} Push{Full32{y}, Push{Full32{x}, s}}:

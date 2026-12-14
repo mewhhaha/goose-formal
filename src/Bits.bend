@@ -447,12 +447,20 @@ def negative_power(n, k):
     shift_sum(n, 1n, Z.mask(k)))
 
 # Process the low bit of each operand before dividing both by two.
-def exclusive(n: Nat, +x: Nat, +y: Nat) -> Nat:
+def exclusive_bits(n: Nat, +x: Nat, +y: Nat) -> Nat:
   match n:
     case 0n:
       0n
     case 1n+k:
-      push(Bool.xor(odd(y),odd(x)),exclusive(k,half(x),half(y)))
+      push(Bool.xor(odd(y),odd(x)),exclusive_bits(k,half(x),half(y)))
+
+# Delay the bit computation while the right operand is unknown.
+def exclusive(n: Nat, x: Nat, y: Nat) -> Nat:
+  match y:
+    case 0n:
+      exclusive_bits(n,x,0n)
+    case 1n+t:
+      exclusive_bits(n,x,1n+t)
 
 # Bitwise AND stops when the mask is exhausted. This keeps small flags
 # cheap even on a large word. The second definition is its specification

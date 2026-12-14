@@ -137,6 +137,15 @@ for (const dependency of WebAssembly.Module.imports(module)) {
 }
 const instance = new WebAssembly.Instance(module, imports);
 const call = instance.exports[exported ? name : "x"];
+function hashFields(fields) {
+  let h = 1469598103934665603n;
+  for (const x of fields) {
+    h = BigInt.asUintN(64, (h ^ x) * 0x100000001b3n);
+    h ^= h >> 29n;
+  }
+  return h >> 1n;
+}
+
 const ids = [-(1n << 63n), -1n, ...Array.from({length: 256}, (_, i) => BigInt(i)),
   (1n << 53n) + 1n, (1n << 63n) - 1n];
 function tableHeader(bytes, header, data, count) {
@@ -1757,7 +1766,7 @@ if (name === "at" && signature.projected) {
     assert.equal(call(p), mask);
     assert.deepEqual(bytes.subarray(p), before);
   }
-} else if (name === "life_hash_step" || name === "life_hash_finish") {
+} else if (["life_hash_step", "life_hash_finish", "life_summary_key", "life_mix"].includes(name)) {
   const samples = [...ids];
   let seed = 0x517cc1b727220a95n;
   for (let i = 0; i < 128; ++i) {
@@ -1772,8 +1781,15 @@ if (name === "at" && signature.projected) {
       continue;
     }
     for (const part of [0n, 1n, -1n, 1n << 29n, ids[0], ids.at(-1), h, ~h]) {
-      const x = BigInt.asUintN(64, (h ^ part) * 0x100000001b3n);
-      assert.equal(call(h, part), BigInt.asIntN(64, x ^ (x >> 29n)));
+      if (name === "life_summary_key") {
+        const x = BigInt.asUintN(64, (h * 0x9e3779b97f4a7c15n) ^ part);
+        assert.equal(call(h, part), (x ^ (x >> 29n)) >> 1n);
+      } else if (name === "life_mix") {
+        assert.equal(call(h, part), hashFields([h, part]));
+      } else {
+        const x = BigInt.asUintN(64, (h ^ part) * 0x100000001b3n);
+        assert.equal(call(h, part), BigInt.asIntN(64, x ^ (x >> 29n)));
+      }
     }
   }
 } else if (name === "validation_c_identifier") {

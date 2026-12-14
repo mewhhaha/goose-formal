@@ -1,5 +1,6 @@
 import Base
 import ./Bits.bend as B
+import ./Mask.bend as M
 import ./Residue.bend as R
 import ./Semantics.bend as S
 import ./Signed.bend as Z
@@ -16,13 +17,13 @@ def pairs(xs: List<&2,Bool>, ys: List<&2,Bool>) -> List<&2,Bool>:
 def xor(+n: Nat, a: Nat, b: Nat) -> Nat:
   B.value(pairs(B.digits(n,a),B.digits(n,b)))
 
-law pointwise:
+law pointwise_bits:
   for +n: Nat
   for +a: Nat
   for +b: Nat
-  {B.exclusive(n,a,b) == xor(n,a,b) : Nat}
+  {B.exclusive_bits(n,a,b) == xor(n,a,b) : Nat}
 
-def pointwise(n,a,b):
+def pointwise_bits(n,a,b):
   match n:
     case 0n:
       {==}
@@ -31,9 +32,22 @@ def pointwise(n,a,b):
       +bit = Bool.xor(B.odd(b),B.odd(a))
       +tail = pairs(B.digits(k,B.half(a)),B.digits(k,B.half(b)))
       %Equal.sym(Nat,B.value(bit <> tail),B.push(bit,B.value(tail)),B.prepend(bit,tail)) :
-        {B.exclusive(1n+k,a,b) == _ : Nat}
-      %pointwise(k,B.half(a),B.half(b)) : {B.exclusive(1n+k,a,b) == B.push(bit,_) : Nat}
+        {B.exclusive_bits(1n+k,a,b) == _ : Nat}
+      %pointwise_bits(k,B.half(a),B.half(b)) : {B.exclusive_bits(1n+k,a,b) == B.push(bit,_) : Nat}
       {==}
+
+law pointwise:
+  for +n: Nat
+  for +a: Nat
+  for +b: Nat
+  {B.exclusive(n,a,b) == xor(n,a,b) : Nat}
+
+def pointwise(n,a,b):
+  match b:
+    case 0n:
+      pointwise_bits(n,a,0n)
+    case 1n+t:
+      pointwise_bits(n,a,1n+t)
 
 law product:
   for +n: Nat
@@ -125,11 +139,52 @@ law width:
 def width(xs):
   seed_bound(xs,B.value(prime_bits()),seed_bits(),{==})
 
+# The runtime consumes a compact seed directly, including for a
+# nonempty list shorter or longer than the width of the XOR.
+law pattern_xor:
+  for +n: Nat
+  for +bits: List<&2,Bool>
+  for +x: Nat
+  {S.pattern_xor(n,bits,x) == B.exclusive_bits(n,B.value(bits),x) : Nat}
+
+def pattern_xor(n,bits,x):
+  match n bits:
+    case 0n _:
+      {==}
+    case 1n+i Nil{}:
+      {==}
+    case 1n+ +i +b <> +tail:
+      +x = x
+      +lo = B.value(tail)
+      +v = B.push(b,lo)
+      +lhs = S.pattern_xor(1n+i,b <> tail,x)
+      %Equal.sym(Nat,B.value(b <> tail),v,B.prepend(b,tail)) :
+        {lhs == B.exclusive_bits(1n+i,_,x) : Nat}
+      %Equal.sym(Bool,B.odd(v),b,M.low_bit(b,lo)) :
+        {lhs == B.push(Bool.xor(B.odd(x),_),B.exclusive_bits(i,B.half(v),B.half(x))) : Nat}
+      %Equal.sym(Nat,B.half(v),lo,M.rest(b,lo)) :
+        {lhs == B.push(Bool.xor(B.odd(x),b),B.exclusive_bits(i,_,B.half(x))) : Nat}
+      %pattern_xor(i,tail,B.half(x)) : {lhs == B.push(Bool.xor(B.odd(x),b),_) : Nat}
+      {==}
+
+law seeded:
+  for +n: Nat
+  for +bits: List<&2,Bool>
+  for +x: Nat
+  {S.seeded(n,bits,x) == B.exclusive(n,B.value(bits),x) : Nat}
+
+def seeded(n,bits,x):
+  match x:
+    case 0n:
+      pattern_xor(n,bits,0n)
+    case 1n+y:
+      pattern_xor(n,bits,1n+y)
+
 # Keep the accumulator as a fixed-width sequence between iterations.
 # The multiplication has already reduced the product modulo 2^n, so
 # writing the sequence and reading it back loses no information.
 def push(+n: Nat, k: List<&2,Bool>, h: List<&2,Bool>, c: Nat) -> List<&2,Bool>:
-  B.digits(n,S.by_literal(n,B.exclusive(n,B.value(h),c),k))
+  B.digits(n,S.by_literal(n,S.seeded(n,h,c),k))
 
 def encoded(xs: List<&2,Nat>, +n: Nat, +k: List<&2,Bool>, h: List<&2,Bool>) -> List<&2,Bool>:
   match xs:
@@ -155,6 +210,8 @@ def literal_product(+n: Nat, a: Nat, +bits: List<&2,Bool>) ->
 def pushed(+n: Nat, +k: List<&2,Bool>, +h: List<&2,Bool>, +c: Nat) ->
   {B.value(push(n,k,h,c)) == mix(n,B.value(k),B.value(h),c) : Nat}:
   +x = B.exclusive(n,B.value(h),c)
+  %Equal.sym(Nat,S.seeded(n,h,c),x,seeded(n,h,c)) :
+    {B.value(B.digits(n,S.by_literal(n,_,k))) == mix(n,B.value(k),B.value(h),c) : Nat}
   %Equal.sym(Nat,S.by_literal(n,x,k),S.multiply(n,x,B.value(k)),literal_product(n,x,k)) :
     {B.value(B.digits(n,_)) == mix(n,B.value(k),B.value(h),c) : Nat}
   decoded(n,B.value(k),B.value(h),c)
