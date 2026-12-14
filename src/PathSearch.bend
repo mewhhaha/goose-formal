@@ -224,22 +224,117 @@ def remaining(e: G.Expr) -> G.Expr:
     case _:
       G.Abort{}
 
-def bound(+hit: Bool, +v: S.Atom, +slot: Nat, +tail: G.Expr, +env: G.Env, +t: Q.Test, +p: S.Policy,
-          read: {Q.source(t,True{},p) == G.eval(tail,G.Bind{slot,S.Good{v},env},p) : S.Value}) ->
-  {S.within(hit,Q.control(t,LT{},0n,Q.Finish{})) ==
+# Statements can branch repeatedly after a row has been bound. The
+# code generator emits a separate inverted jump for each conjunct.
+type Decision is Data:
+  Yield{result: Q.Test}
+  Guard{test: Q.Test, yes: Decision, no: Decision}
+
+def decide(+e: G.Expr, +env: G.Env, +row: List<&2,Nat>) -> Decision:
+  match e:
+    case G.Block{x}:
+      decide(x,env,row)
+    case G.Return{x}:
+      decide(x,env,row)
+    case G.Let{i,x,tail}:
+      decide(tail,G.Bind{i,G.eval(x,env,S.Exact{}),env},row)
+    case G.If{c,y,n}:
+      Guard{tests(c,env,row),decide(y,env,row),decide(n,env,row)}
+    case _:
+      Yield{tests(e,env,row)}
+
+def jump(t: Q.Test, yes: S.Value, +no: S.Value) -> S.Value:
+  match t:
+    case Q.Both{left,right}:
+      jump(left,jump(right,yes,no),no)
+    case other:
+      Q.control(other,LT{},0n,Q.Inverted{no,yes})
+
+def together(+x: Bool, +y: S.Value, +a: S.Value, +b: S.Value, p: S.Policy) ->
+  {S.choose(S.bit(x),S.choose(y,a,b),b) ==
+   S.choose(S.binary(S.And{},p,S.bit(x),y),a,b) : S.Value}:
+  match x:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def jump_correct(t: Q.Test, +yes: S.Value, +no: S.Value, +p: S.Policy) ->
+  {jump(t,yes,no) == S.choose(Q.source(t,True{},p),yes,no) : S.Value}:
+  match t:
+    case Q.Both{+a,+b}:
+      +x = Q.source(a,True{},p)
+      +y = Q.source(b,True{},p)
+      +goal = S.choose(S.binary(S.And{},p,x,y),yes,no)
+      %Equal.sym(S.Value,jump(a,jump(b,yes,no),no),S.choose(x,jump(b,yes,no),no),
+        jump_correct(a,jump(b,yes,no),no,p)) :
+        {_ == goal : S.Value}
+      %Equal.sym(S.Value,jump(b,yes,no),S.choose(y,yes,no),jump_correct(b,yes,no,p)) :
+        {S.choose(x,_,no) == goal : S.Value}
+      %Equal.sym(S.Value,x,S.bit(Q.matches(a)),Q.present_as(a,p)) :
+        {S.choose(_,S.choose(y,yes,no),no) == S.choose(S.binary(S.And{},p,_,y),yes,no) : S.Value}
+      together(Q.matches(a),y,yes,no,p)
+    case Q.Given{b}:
+      branch(Q.Given{b},yes,no,p)
+    case Q.EqualTo{n,k}:
+      branch(Q.EqualTo{n,k},yes,no,p)
+    case Q.Differs{n,k}:
+      branch(Q.Differs{n,k},yes,no,p)
+    case Q.Negative{n}:
+      branch(Q.Negative{n},yes,no,p)
+    case Q.Nonnegative{n}:
+      branch(Q.Nonnegative{n},yes,no,p)
+    case Q.BitAt{n,i,x}:
+      branch(Q.BitAt{n,i,x},yes,no,p)
+    case Q.HighBit{n,i}:
+      branch(Q.HighBit{n,i},yes,no,p)
+    case Q.Clear{n,w,m}:
+      branch(Q.Clear{n,w,m},yes,no,p)
+    case Q.Either{a,b}:
+      branch(Q.Either{a,b},yes,no,p)
+
+def source(tree: Decision, +p: S.Policy) -> S.Value:
+  match tree:
+    case Yield{t}:
+      Q.source(t,True{},p)
+    case Guard{t,y,n}:
+      S.choose(Q.source(t,True{},p),source(y,p),source(n,p))
+
+def run(tree: Decision) -> S.Value:
+  match tree:
+    case Yield{t}:
+      Q.control(t,LT{},0n,Q.Finish{})
+    case Guard{t,y,n}:
+      jump(t,run(y),run(n))
+
+def compiled(tree: Decision, +p: S.Policy) ->
+  {run(tree) == source(tree,p) : S.Value}:
+  match tree:
+    case Yield{t}:
+      Q.compiled(t,LT{},0n,p)
+    case Guard{+t,+y,+n}:
+      %compiled(y,p) :
+        {jump(t,run(y),run(n)) == S.choose(Q.source(t,True{},p),_,source(n,p)) : S.Value}
+      %compiled(n,p) :
+        {jump(t,run(y),run(n)) == S.choose(Q.source(t,True{},p),run(y),_) : S.Value}
+      jump_correct(t,run(y),run(n),p)
+
+def bound(+hit: Bool, +v: S.Atom, +slot: Nat, +tail: G.Expr, +env: G.Env, +t: Decision, +p: S.Policy,
+          read: {source(t,p) == G.eval(tail,G.Bind{slot,S.Good{v},env},p) : S.Value}) ->
+  {S.within(hit,run(t)) ==
    S.bind(S.within(hit,S.Good{v}),+x => G.eval(tail,G.Bind{slot,x,env},p)) : S.Value}:
   match hit:
     case False{}:
       {==}
     case True{}:
-      %read : {Q.control(t,LT{},0n,Q.Finish{}) == _ : S.Value}
-      Q.compiled(t,LT{},0n,p)
+      %read : {run(t) == _ : S.Value}
+      compiled(t,p)
 
-def loaded(+order: Cmp, +checks: Nat, +v: S.Atom, +slot: Nat, +tail: G.Expr, +env: G.Env, +t: Q.Test, +p: S.Policy,
-           read: {Q.source(t,True{},p) == G.eval(tail,G.Bind{slot,S.Good{v},env},p) : S.Value}) ->
-  {Q.load(checks,order,Q.control(t,LT{},0n,Q.Finish{})) ==
+def loaded(+order: Cmp, +checks: Nat, +v: S.Atom, +slot: Nat, +tail: G.Expr, +env: G.Env, +t: Decision, +p: S.Policy,
+           read: {source(t,p) == G.eval(tail,G.Bind{slot,S.Good{v},env},p) : S.Value}) ->
+  {Q.load(checks,order,run(t)) ==
    S.bind(S.within(Cmp.is_lt(order),S.Good{v}),+x => G.eval(tail,G.Bind{slot,x,env},p)) : S.Value}:
-  +body = Q.control(t,LT{},0n,Q.Finish{})
+  +body = run(t)
   +hit = Cmp.is_lt(order)
   %Equal.sym(S.Value,Q.load(checks,order,body),S.within(hit,body),D.checked(checks,order,body)) :
     {_ == S.bind(S.within(hit,S.Good{v}),+x => G.eval(tail,G.Bind{slot,x,env},p)) : S.Value}

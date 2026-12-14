@@ -425,19 +425,25 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [127 functions](examples/compiler.json)
-in that build. They include 120 compiler routines and seven
+as one optimized Wasm library and proves [130 functions](examples/compiler.json)
+in that build. They include 123 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,676 implemented top-level functions in the checked selfhost sources
+2,673 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
-- [Four contracts](examples/tables/borrow) cover addressable syntax,
-  literal nodes, divergence in the C generator and plain references
-  or slices in the lifetime checker. Each predicate rejects negative
-  IDs. A nonnegative ID must be in bounds.
+- [Five contracts](examples/tables/borrow) cover addressable syntax,
+  literal nodes, divergence in the C and Wasm generators and plain
+  references or slices in the lifetime checker. Each predicate rejects
+  negative IDs. A nonnegative ID must be in bounds. For example, a
+  literal marked as diverging passes the C generator's test and fails
+  the Wasm generator's test.
+- The [branch proofs](src/PathSearch.bend) also cover the optimizer's
+  recursive purity test for types (`opt_is_rec_pure_type`) and the
+  Wasm generator's local slot eligibility test (`cg_local_slot_type`).
+  Both return false for any out-of-bounds ID.
 - [`cg_wasm_type`](examples/codegen/type) returns the specified Wasm
   type code for each kind, bit width and target. The [law](examples/codegen/type/LAWS.bend)
   distinguishes missing IDs, which yield zero, from unrecognized tags

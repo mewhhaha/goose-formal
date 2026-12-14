@@ -1,0 +1,3 @@
+[
+  {"function": "cg_diverges", "requires": ["||", ["negative", "node"], ["<", "node", ["len", ["field", "p", "nodes"]]]]}
+]

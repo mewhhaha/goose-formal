@@ -153,7 +153,8 @@ const classifiers = {
   parse_assignment: i => [18n, 36n, 45n, 46n].includes(i) || (26n <= i && i <= 33n),
 };
 const requiredRows = ["life_is_ref", "life_plain_ref", "life_type_plain_ref_or_slice", "validation_varint", "cc_packed_pool_ref"];
-const guardedRows = ["cg_relative_type", "cc_relative_cell", "cg_aggregate", "cc_aggregate",
+const guardedRows = ["cg_local_slot_type", "opt_is_rec_pure_type",
+                     "cg_relative_type", "cc_relative_cell", "cg_aggregate", "cc_aggregate",
                      "cg_scalar_type", "cg_scalar_slot_type", "cc_value_form", "cg_encoded_scalar",
                      "opt_type_unsigned", "cg_unsigned", "cg_enum_image"];
 const widths = {
@@ -951,7 +952,7 @@ if (name in widths || name === "wB_control_offset") {
   assert.deepEqual(bytes, before);
   // A missing type falls through to the unguarded array_kind read.
   assert.throws(() => call(record, -1n), /unreachable|unexpected import call/);
-} else if (["check_addressable", "opt_literal", "cc_diverges"].includes(name)) {
+} else if (["check_addressable", "opt_literal", "cc_diverges", "cg_diverges"].includes(name)) {
   const memory = instance.exports.memory.buffer;
   const bytes = Buffer.from(memory);
   const record = 131, header = 1235;
@@ -979,7 +980,9 @@ if (name in widths || name === "wB_control_offset") {
       const yes = name === "check_addressable"
         ? [17, 21, 22].includes(kind) || (kind === 18 && integer === 23n)
         : name === "opt_literal" ? [12, 13, 15, 16].includes(kind)
-        : [33, 34, 35].includes(kind) || (flags & (1n << 36n)) !== 0n;
+        : name === "cg_diverges"
+          ? (flags & (1n << 36n)) !== 0n && ![3, 43, 12, 13, 14, 15, 16, 17].includes(kind)
+          : [33, 34, 35].includes(kind) || (flags & (1n << 36n)) !== 0n;
       assert.equal(call(record, BigInt(i)), Number(yes));
     }
     assert.equal(instance.exports.memory.buffer, memory);
@@ -1006,6 +1009,11 @@ if (name in widths || name === "wB_control_offset") {
   }
   const matches = ({kind, storage, length, pool, index, flags, width}, id) => {
     switch (name) {
+      case "cg_local_slot_type":
+        return [2n, 4n, 6n, 10n].includes(kind) || (kind === 3n && storage === 0n)
+          || (kind === 7n && length < 0n);
+      case "opt_is_rec_pure_type":
+        return [1n, 2n, 4n, 6n, 7n].includes(kind) || (kind === 3n && storage === 0n);
       case "cg_unsigned": return kind === 2n || kind === 7n || (flags & 1n) !== 0n;
       case "opt_type_unsigned": return kind === 3n && (flags & 1n) !== 0n;
       case "cg_enum_image": return kind === 9n && (flags & 0x80000000n) !== 0n;
