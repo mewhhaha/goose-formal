@@ -158,6 +158,16 @@ checked cast. [Bucket.limited](../src/Bucket.bend) proves by induction
 that applying any such mask gives a value below the sign weight.
 This does not require the mask to be a contiguous run of low ones.
 
+The [pair](../examples/buckets/pair_index) and
+[read](../examples/buckets/read_index) lookups construct a mask from
+`count - 1`. The latter also XORs in a third product before the shift.
+[BucketIndex.index](../src/BucketIndex.bend) proves that a positive
+signed count suffices for the subtraction, the conversion and the
+strict bound on the resulting index. Its induction proves that a bitwise
+AND is at most the mask. For a count of 6, for instance, the mask is 5,
+so only indices 0, 1, 4 and 5 are possible. The bound makes no assumption
+about how evenly those indices are used.
+
 The source parser checks the full unsigned integer against the signed
 64-bit field used in checked IR. The upper half of the unsigned range
 appears in Wasm as a negative i64 immediate. The [encoder](../src/Encode.bend)

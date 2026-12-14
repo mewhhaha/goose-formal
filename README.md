@@ -493,13 +493,13 @@ encoding and the loop invariant.
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [174 functions](examples/compiler.json)
-in that build. They include 167 compiler routines and seven
+as one optimized Wasm library and proves [176 functions](examples/compiler.json)
+in that build. They include 169 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,629 implemented top-level functions in the checked selfhost sources
+2,627 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
 - `opt_add_safe` and `opt_sub_safe` return true exactly when the signed
@@ -645,6 +645,9 @@ as unproved. This count depends on the checkout.
   two 64-bit products after mixing in a right shift. `node_extra_bucket`
   accepts all masks. The checked conversions in the other six routines
   require the mask to fit below 2^63. Masks may have gaps.
+  Two further [bucket index proofs](src/BucketIndex.bend) show that
+  `life_pair_bucket` and `life_read_bucket` return a valid index for
+  every positive signed count, including non-powers of two.
 - The lifetime checker combines two inputs with [successive hash
   steps](examples/buckets/mix). Its [summary key](examples/buckets/summary)
   mixes a scaled frame ID with an existing hash. Both results

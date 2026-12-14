@@ -1756,6 +1756,18 @@ if (name === "at" && signature.projected) {
       }
     }
   }
+} else if (name === "life_pair_bucket" || name === "life_read_bucket") {
+  const read = name === "life_read_bucket";
+  for (const [i, x] of ids.entries()) {
+    const y = ids[(13 * i + 19) % ids.length], z = ids[(17 * i + 11) % ids.length];
+    const h = BigInt.asUintN(64, (x * 11400714819323198485n) ^ (y * 14029467366897019727n)
+      ^ (read ? z * 1099511628211n : 0n));
+    for (const count of [1n, 2n, 3n, 7n, 8n, 65537n, 1n << 61n, ids.at(-1)]) {
+      const actual = read ? call(x, y, z, count) : call(x, y, count);
+      assert.equal(actual, (h ^ (h >> 29n)) & (count - 1n));
+      assert(actual >= 0n && actual < count);
+    }
+  }
 } else if (name === "life_alt_flags") {
   const bytes = Buffer.from(instance.exports.memory.buffer);
   const p = bytes.length - 27;

@@ -1,0 +1,3 @@
+[
+  {"function": "life_pair_bucket", "requires": ["positive", "count"]}
+]
