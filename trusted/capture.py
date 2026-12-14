@@ -1807,6 +1807,8 @@ class Projection:
             return "G.Block{" + term(n["first"]) + "}"
         if k == 45 and ty in (5, 7, 8, 9) and not n["flags"] & 512:
             src = row(nodes, n["left"])["type_id"]
+            if ty == 5 and src == 4:
+                return "G.Widen32{" + term(n["left"]) + "}"
             if ty == 5 and src == 9:
                 return "G.CheckedSigned{63n, " + term(n["left"]) + "}"
             if src in (6, 7, 8) and TYPES[src][3] < TYPES[ty][3]:

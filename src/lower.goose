@@ -658,6 +658,9 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         if ir.nodes[n.right].ty == I16 || widen_right { out.push(')'); }
         out.push(')');
     } else if n.kind == N_CAST && (n.flags & F_WRAPPING_CAST) == 0 &&
+              n.ty == I64 && ir.nodes[n.left].ty == I32 {
+        out.append("S.widen32("); expr(c, n.left, work, out); out.push(')');
+    } else if n.kind == N_CAST && (n.flags & F_WRAPPING_CAST) == 0 &&
               n.ty == I64 && ir.nodes[n.left].ty == U64 {
         out.append("S.checked_signed(S.Exact{}, 63n, ");
         expr(c, n.left, work, out); out.push(')');

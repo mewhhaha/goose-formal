@@ -1,0 +1,22 @@
+[
+  {"function": "cg_binding_head", "requires":
+    ["||",
+      ["==", "index", ["len", ["field", "m", "functions"]]],
+      ["&&",
+        ["<", "index", ["len", ["field", "m", "functions"]]],
+        ["||",
+          ["!", ["cell", ["field", "m", "functions"], "index", "elements"]],
+          ["&&",
+            ["&&",
+              ["!", ["negative", ["cell", ["field", "m", "functions"], "index", "symbol"]]],
+              ["signed<",
+                ["cell", ["field", "m", "functions"], "index", "symbol"],
+                ["len", ["field", "m", "functions_by_symbol"]]]],
+            ["<",
+              ["widen",
+                ["cell",
+                  ["field", "m", "functions_by_symbol"],
+                  ["cell", ["field", "m", "functions"], "index", "symbol"],
+                  "first"]],
+              ["len", ["field", "m", "functions"]]]]]]]}
+]

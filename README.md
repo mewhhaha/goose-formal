@@ -654,15 +654,15 @@ statement about the emitted instructions.
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [198 functions](examples/compiler.json)
-in that build. They include 191 compiler routines and seven
+as one optimized Wasm library and proves [202 functions](examples/compiler.json)
+in that build. They include 195 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 See [bootstrap and platform assumptions](docs/platform.md) for the
 two-generation comparison, 44 Wasm imports and 52 platform declarations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,605 implemented top-level functions in the checked selfhost sources
+2,601 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
 - [`node_extra_slot`](examples/tables/probe) returns the first matching
@@ -1092,6 +1092,21 @@ second array only when it is nonnegative. Their
 index on just that branch. The [sign proof](src/SignedGroups.bend)
 checks how comparing a compact negative power of two with zero
 relates to its 64-bit pattern.
+
+An explicit `i32 as i64` preserves the sign. The [compiler plan](examples/compiler.json)
+checks `cg_function` and `cg_elements_function` against both signed columns
+of the function index, including the negative sentinel. The
+[`cg_binding_head` condition](examples/tables/integers/cg_binding_head.json)
+permits the start binding at the end of the function table. For a row
+marked `elements` it requires a valid symbol and a valid linked row.
+
+The [specialization hash proof](examples/checker/hash_head/LAWS.bend)
+checks `check_spec_hash_head`. It returns -1 for an empty table and
+otherwise sign-extends the entry at `hash & (length - 1)`. The
+[proof](examples/checker/hash_head/PROOF.bend) establishes the index
+bound for all positive signed lengths, including non-powers of two.
+The [Wasm proof](examples/checker/hash_head/BACKEND.bend) covers the
+additional bounds check in the unoptimized build.
 
 A function can bind a read-only row before testing its fields.
 

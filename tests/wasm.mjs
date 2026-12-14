@@ -1156,6 +1156,54 @@ if (name === "at" && signature.projected) {
     assert.equal(instance.exports.a.value, 0);
   }
   console.log(name, 3 * (ids.length + 3), "integer array reads and guarded misses");
+} else if (name === "cg_function" || name === "cg_elements_function") {
+  const bytes = Buffer.from(instance.exports.memory.buffer);
+  const m = 131, header = 2057;
+  bytes.writeUInt32LE(header, m + 130);
+  const entries = [[-2147483648, -1], [2147483647, -2147483648], [-1, 0],
+                   [0, 2147483647], [-123456, 123456], [42, -7]];
+  for (const n of [0, 1, entries.length]) {
+    const base = bytes.length - 8 * n;
+    tableHeader(bytes, header, base, n);
+    for (let k = 0; k < n; k++) {
+      bytes.writeInt32LE(entries[k][0], base + 8 * k);
+      bytes.writeInt32LE(entries[k][1], base + 8 * k + 4);
+    }
+    const before = Buffer.from(bytes);
+    for (const k of [...ids, 1n << 32n]) {
+      const [first, elements] = k >= 0n && k < n ? entries[Number(k)] : [-1, -1];
+      const result = name === "cg_elements_function" && elements >= 0 ? elements : first;
+      assert.equal(call(m, k), BigInt(result));
+    }
+    assert.deepEqual(bytes, before);
+    assert.equal(instance.exports.a.value, 0);
+  }
+} else if (name === "cg_binding_head") {
+  const bytes = Buffer.from(instance.exports.memory.buffer);
+  const m = 131, rows = 2057, lookup = 2101;
+  bytes.writeUInt32LE(rows, m + 126);
+  bytes.writeUInt32LE(lookup, m + 130);
+  bytes.writeBigInt64LE(-101n, m + 190);
+  const base = bytes.length - 3 * 103, symbols = base - 16;
+  bytes.fill(0x5b, symbols);
+  tableHeader(bytes, rows, base, 3);
+  tableHeader(bytes, lookup, symbols, 2);
+  bytes.writeInt32LE(-1, symbols);
+  bytes.writeInt32LE(2, symbols + 8);
+  for (let i = 0; i < 3; i++) {
+    bytes.writeBigInt64LE(i === 1 ? 1n : -1n, base + i * 103 + 8);
+    bytes[base + i * 103 + 65] = Number(i === 1);
+    bytes.writeBigInt64LE(BigInt(31 + i), base + i * 103 + 79);
+  }
+  const before = Buffer.from(bytes);
+  for (const [i, expected] of [31n, 33n, 33n, -101n].entries()) {
+    assert.equal(call(m, BigInt(i)), expected);
+  }
+  assert.deepEqual(bytes, before);
+  assert.equal(instance.exports.a.value, 0);
+  // A missing function link violates the elements-case premise.
+  bytes.writeInt32LE(-1, symbols + 8);
+  assert.throws(() => call(m, 1n), /unreachable|unexpected import call/);
 } else if (name === "cg_capture_head" || name === "cg_capture_count") {
   const bytes = Buffer.from(instance.exports.memory.buffer);
   const m = 131, rows = 2057, lookup = 2101;
@@ -1185,6 +1233,23 @@ if (name === "at" && signature.projected) {
   }
   assert.throws(() => call(m, 5n), /unreachable|unexpected import call/);
   console.log(name, "checked missing, negative and out-of-range capture rows");
+} else if (name === "check_spec_hash_head") {
+  const bytes = Buffer.from(instance.exports.memory.buffer);
+  const c = 131;
+  const values = [-2147483648, -1, 0, 2147483647, -9001, 3, 5, 7];
+  // Include non-power-of-two lengths to distinguish masking from modulo.
+  for (const n of [0, 1, 3, 5, values.length]) {
+    const base = bytes.length - 4 * n;
+    tableHeader(bytes, c + 828, base, n);
+    for (let i = 0; i < n; i++) bytes.writeInt32LE(values[i], base + 4 * i);
+    const before = Buffer.from(bytes);
+    for (const hash of ids) {
+      const expected = n ? BigInt(values[Number(hash & BigInt(n - 1))]) : -1n;
+      assert.equal(call(c, hash), expected);
+    }
+    assert.deepEqual(bytes, before);
+    assert.equal(instance.exports.a.value, 0);
+  }
 } else if (name === "check_specialization_head") {
   const memory = instance.exports.memory.buffer;
   const bytes = Buffer.from(memory);

@@ -273,6 +273,12 @@ def eligible(capture, contracts):
         or (contracts and contracts.calls)
     ):
         return False
+    # A signed widening after a table lookup must stay inside the
+    # successful branch. The simple row lemma assumes an unchanged word.
+    types = {n["id"]: n["type_id"] for n in capture.evidence["nodes"]}
+    if any(n["kind"] == 45 and n["type_id"] == 5 and types.get(n["left"]) == 4
+           for n in capture.evidence["nodes"]):
+        return True
     if not proof_search.indexed(capture):
         return True
     root = capture.definitions[-1].split("G.Block{", 1)[1]

@@ -1,0 +1,4 @@
+[{"function": "check_spec_hash_head", "requires":
+  ["||",
+    ["==", ["len", ["field", "c", "spec_hash_table"]], 0],
+    ["positive", ["len", ["field", "c", "spec_hash_table"]]]]}]
