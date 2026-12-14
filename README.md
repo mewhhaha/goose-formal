@@ -1243,6 +1243,32 @@ the selected input trees and symbol mappings and check the individual
 BendTT proofs. Full replay also regenerates all the receipts from one
 fresh compilation. Keep the entire module directory together.
 
+### Store a checkpoint
+
+Each function directory includes its own copy of the Wasm module so
+you can replay it separately. For storage, GNU tar and Zstandard can
+compress repeated files together without changing any receipts. Set
+`module` to the directory containing the printed `module.json`.
+
+```sh
+module=build/module-...
+archive="$PWD/build/$(basename "$module").tar.zst"
+parent=$(dirname "$module")
+name=$(basename "$module")
+tar --sort=name -C "$parent" -cf - "./$name" | zstd -T1 -3 --long=26 -o "$archive"
+zstd -dc "$archive" | tar -C "$parent" --compare -f -
+restore=$(mktemp -d "$parent/restore-XXXXXXXX")
+tar --zstd -xf "$archive" -C "$restore"
+./gooxedo replay "$restore/$name/module.json" --kernel-only
+```
+
+In the 198-function compiler run at `c9bc9fe`, the files totaled
+3.53 GB and the compressed archive was 91.5 MB. Extraction still
+needs space for the full files. To replay just one function, extract
+its directory by adding `"./$name/function-ROOT_ID"` to the extraction
+command and use that directory's `receipt.json` with `--kernel-only`.
+Full replay needs the original source paths, proof inputs and toolchain.
+
 ## Measure coverage across modules
 
 ```sh
