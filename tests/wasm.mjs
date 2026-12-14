@@ -145,24 +145,25 @@ function tableHeader(bytes, header, data, count) {
   bytes.writeUInt32LE(0, header + 20);
 }
 
-// Build the compiler's three dynamic arrays independently of the captured
+// Build the compiler's dynamic arrays independently of the captured
 // layouts. Put their rows against the end of memory and poison unused fields.
-function programTables(nodes, types, symbols) {
+function programTables(nodes, types, symbols, destinations) {
   const memory = instance.exports.memory.buffer;
   const bytes = Buffer.from(memory);
   const p = 131, c = 2041;
   let start = bytes.length;
-  function rows(field, header, stride, values, fields) {
+  function rows(field, header, stride, values, fields, owner = p) {
     start -= stride * values.length;
     assert(start >= c + 2000);
-    bytes.writeUInt32LE(header, p + field);
+    bytes.writeUInt32LE(header, owner + field);
     tableHeader(bytes, header, start, values.length);
     bytes.fill(0x5b, start, start + stride * values.length);
     values.forEach((value, i) => {
       for (const [key, offset, width] of fields) {
         if (value[key] === undefined) continue;
         const pos = start + i * stride + offset;
-        if (width === 32) bytes.writeInt32LE(value[key], pos);
+        if (width === 8) bytes.writeUInt8(value[key], pos);
+        else if (width === 32) bytes.writeInt32LE(value[key], pos);
         else bytes.writeBigInt64LE(BigInt(value[key]), pos);
       }
     });
@@ -173,6 +174,7 @@ function programTables(nodes, types, symbols) {
                                ["flags", 40], ["size", 56], ["array", 72], ["storage", 80],
                                ["length", 88], ["pool", 104], ["indexType", 112]]);
   rows(48, 1133, 112, symbols, [["type", 8], ["node", 16], ["flags", 40], ["owner", 56], ["index", 72]]);
+  if (destinations) rows(53, 1173, 67, destinations, [["type", 0], ["elements", 24, 8]], c);
   const readOnly = run => {
     const before = Buffer.from(bytes);
     run();
@@ -531,6 +533,64 @@ if (name === "at" && signature.projected) {
       const expected = name === "ready" ? (x & pattern) === pattern : x === exact;
       assert.equal(call(x), Number(expected));
     }
+  }
+} else if (name === "cg_value_array_receiver") {
+  const {name: flag, address} = signature.globals[0];
+  assert.equal(flag, "cg_dynamic_heap");
+  const effect = 1n << 61n;
+  const nodes = [], symbols = [], calls = [], targets = [];
+  const types = Array.from({length: 13}, () => ({kind: 5, array: 1, length: 4}));
+  // Every row in calls uses a separate function, symbol and result type.
+  function addCall(result, eligible, {kind = 20, flags = 1, remote = true, present = true} = {}) {
+    const type = types.push({element: result}) - 1;
+    const functionSymbol = symbols.push({type}) - 1;
+    const fn = nodes.push({symbol: functionSymbol, flags: remote ? effect : 0n}) - 1;
+    const symbol = symbols.push({flags, node: present ? fn : -1}) - 1;
+    const id = nodes.push({kind, symbol}) - 1;
+    calls.push({id, eligible});
+  }
+  const ordinary = types.push({kind: 5, array: 1, length: 4}) - 1;
+  addCall(ordinary, true);
+  addCall(ordinary, false, {kind: 21});
+  addCall(ordinary, false, {flags: 2});
+  addCall(ordinary, false, {remote: false});
+  addCall(ordinary, false, {present: false});
+  for (const id of [-1, 0, 12, 1n << 32n]) addCall(id, false);
+  for (const array of [0, 1, 2, 3, 4]) {
+    const result = types.push({kind: array === 1 ? 6 : 5, array, length: 4, count: -1}) - 1;
+    addCall(result, false);
+    for (const length of [4, 8]) {
+      const type = types.push({array, length}) - 1;
+      for (const elements of [0, 1]) targets.push({type, elements});
+    }
+  }
+  // Recover the copied record from its physical address for every
+  // result, including the early returns. The last five bytes are padding.
+  const {p, c, bytes} = programTables(nodes, types, symbols, targets);
+  const dest = instance.exports.s.value;
+  const base = bytes.readUInt32LE(bytes.readUInt32LE(c + 53));
+  assert.equal(wasm.scratch_bytes, 72);
+  assert(dest >= 1200 && dest + 72 <= base);
+  bytes.fill(0x9c, dest, dest + 72);
+  const before = Buffer.from(bytes);
+  for (const heap of [0, 1]) {
+    bytes[address] = before[address] = heap;
+    for (const {id, eligible} of calls) for (const [i, t] of targets.entries()) {
+      const to = types[t.type];
+      const grow = to.array === 3 || to.array === 4;
+      const expected = grow ? !heap : t.elements || (to.array === 1 && to.length !== 4);
+      assert.equal(call(p, c, BigInt(id), BigInt(i)), Number(eligible && expected));
+      assert.equal(instance.exports.s.value, dest);
+      assert.equal(instance.exports.a.value, 0);
+      const start = base + 67 * i;
+      assert(bytes.subarray(dest, dest + 67).equals(before.subarray(start, start + 67)));
+    }
+  }
+  assert(bytes.subarray(0, dest).equals(before.subarray(0, dest)));
+  assert(bytes.subarray(dest + 67).equals(before.subarray(dest + 67)));
+  for (const [node, at] of [[-1n, 0n], [BigInt(calls[1].id), BigInt(targets.length)]]) {
+    assert.throws(() => call(p, c, node, at), /unreachable|unexpected import call/);
+    instance.exports.s.value = dest;
   }
 } else if (name === "cg_zero_default_scalar") {
   const types = [{kind: 3, storage: 0}, {kind: 3, storage: 32}, {kind: 2}, {kind: 4},

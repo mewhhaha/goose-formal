@@ -48,6 +48,67 @@ class Search:
         self.memo = {}
         self.reduced = {}
         self.active = set()
+        self.uses = {}
+        self.shared = {}
+        self.definitions = []
+
+    def count(self, term):
+        """Detect shared subtrees. Count children once per distinct parent."""
+        if term.name == "#" or not term.args:
+            return
+        if term in self.uses:
+            self.uses[term] = 2
+            return
+        self.uses[term] = 1
+        for child in term.args:
+            self.count(child)
+
+    def abbreviate(self, term):
+        if term not in self.shared:
+            self.shared[term] = self.abbreviated(term)
+        return self.shared[term]
+
+    def abbreviated(self, term):
+        # Only share expressions with a known type and no local branch
+        # variables. The kernel unfolds each definition at its use sites.
+        if not term.args or term.name == "#":
+            return term
+        compact = Term(term.name, tuple(self.abbreviate(x) for x in term.args))
+        if self.uses.get(term) != 2:
+            return compact
+        result = {
+            "Semantics_3a_cell": "Nat",
+            "Bits_3a_extend": "Nat",
+            "Nat.cmp": "Cmp",
+            "Cmp.is__eq": "Bool",
+            "Cmp.is__ne": "Bool",
+            "Signed_3a_compare": "Cmp",
+            "Signed_3a_compare32": "Cmp",
+            ".Semantics_3a_Good": "S.Value",
+            "Semantics_3a_apply:column": "S.Value",
+            "Semantics_3a_choose": "S.Value",
+            "Semantics_3a_within": "S.Value",
+            "Semantics_3a_binary": "S.Value",
+            "Semantics_3a_seq": "S.Value",
+        }.get(term.name)
+        if result is None:
+            return compact
+        text = compact.pretty()
+        if len(text) < 70:
+            return compact
+        names = {a.name[1:] for a in terms(compact) if a.name.startswith("$")}
+        if not names.issubset(self.params):
+            return compact
+        args = [p for p in self.params if p in names]
+        params = ", ".join(f"+{p}: {self.params[p]}" for p in args)
+        name = f"{self.prefix}Expr{len(self.definitions)}"
+        definition = f"def {name}({params}) -> {result}:\n  {text}"
+        self.definitions.append(definition)
+        self.size += len(definition)
+        return Term(name, tuple(map(abstract, args)))
+
+    def render(self, term):
+        return self.abbreviate(term).pretty()
 
     def simplify(self, t):
         if t not in self.reduced:
@@ -99,7 +160,7 @@ class Search:
             return result
 
         goal = self.statement(
-            [x.pretty() for x in specialize(map(abstract, ("inside", "lo", "hi")))]
+            [self.render(x) for x in specialize(map(abstract, ("inside", "lo", "hi")))]
         )
         cases = []
         orders = ("LT", "EQ", "GT")
@@ -107,7 +168,7 @@ class Search:
             cs = [Term("." + tag) for tag in (bit, lo, hi)]
             branch = tuple(map(self.simplify, specialize(cs)))
             if bit == "False" and lo != "LT" and hi == "LT":
-                impossible = self.statement([x.pretty() for x in branch])
+                impossible = self.statement([self.render(x) for x in branch])
                 result = f"Empty.absurd({impossible},valid)"
             else:
                 result = self.prove(*branch)
@@ -144,6 +205,8 @@ class Search:
         if data in self.active or len(self.active) > 25 or len(self.memo) > 160:
             raise Unsupported("branch budget exhausted")
         self.active.add(data)
+        for t in data:
+            self.count(t)
         pivot, kind, cases = self.pivot(data)
         scope = {a.name[1:] for x in data for a in terms(x) if a.name.startswith("$")}
         args = [k for k in self.params if k in scope]
@@ -154,7 +217,7 @@ class Search:
         if coverage:
             value = self.covered(data, binders, args, *coverage)
         else:
-            goal = [replace(x, pivot, abstract("decision")).pretty() for x in data]
+            goal = [self.render(replace(x, pivot, abstract("decision"))) for x in data]
             body = []
             for ctor in cases:
                 specialized = tuple(
@@ -246,8 +309,10 @@ import ./LAWS.bend as L
 import ./Assume.bend as U
 """
     )
-    if any("G.Boundary{False{}, 63n}" in body and "S.BitAnd{64n}" in body
-           for body in capture.definitions):
+    if any(
+        "G.Boundary{False{}, 63n}" in body and "S.BitAnd{64n}" in body
+        for body in capture.definitions
+    ):
         imports += "import ./Mask.bend as Mask\n"
     if entry:
         imports += "import ./Requires.bend as Requires\nimport ./Query.bend as Q\n"
@@ -284,6 +349,7 @@ import ./Assume.bend as U
         result = f"U.{method}({condition},{observed},allowed,\n    {result})"
     script = [
         imports,
+        *total.definitions,
         *total.helpers,
         f"""def L.defined({binders}):
 {repeat}  {result}
@@ -310,7 +376,9 @@ def Safety.total({binders}):
   %proof : {S.predicate(x) == S.predicate(_) : Maybe<&2,Bool>}
   {==}""")
         guards.update(post.used_guards)
-        script.extend([*post.helpers, f"def L.returns({binders}):\n{repeat}  {term}"])
+        script.extend(
+            [*post.definitions, *post.helpers, f"def L.returns({binders}):\n{repeat}  {term}"]
+        )
     if guards:
         script[0] += "import ./Guard.bend as H\n"
     if "D.covered" in guards:
@@ -334,6 +402,7 @@ def Safety.total({binders}):
             "\n\n".join(
                 [
                     start,
+                    *machine.definitions,
                     *machine.helpers,
                     f"def Target.execution({', '.join(ps)}):\n{duplicate}  {term}",
                 ]

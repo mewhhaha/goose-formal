@@ -444,15 +444,20 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [150 functions](examples/compiler.json)
-in that build. They include 143 compiler routines and seven
+as one optimized Wasm library and proves [151 functions](examples/compiler.json)
+in that build. They include 144 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,653 implemented top-level functions in the checked selfhost sources
+2,652 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
+- `cg_value_array_receiver` decides when a call can use an array
+  destination. Its [contract](examples/tables/links/cg_value_array_receiver.json)
+  follows links through the node, symbol, type and destination tables.
+  It covers both values of the dynamic heap flag and the copy of the
+  67-byte destination record into a 72-byte frame.
 - `cg_zero_default_scalar` recognizes zero initializers for integers,
   booleans, floating-point values and empty slices. The
   [signed-zero proof](src/Mask.bend) shows why the compiler accepts

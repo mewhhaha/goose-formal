@@ -130,6 +130,7 @@ class Term:
 class Pair:
     first: object
     rest: object
+    quoted: Term | None = None
 
 
 @dataclass(slots=True)
@@ -198,6 +199,7 @@ class Book:
         # Parse lazily. Neither proof terms nor dependent types need to
         # be interpreted. Stopping at an unknown input leaves an open call.
         self.functions = {}
+        self.specialized = {}
         self.apply = {}
         self.fuel = 120_000
         self.nodes = 700_000
@@ -231,6 +233,11 @@ class Book:
             return value
         if type(value) is not Pair:
             raise Unsupported("expected a data constructor")
+        if value.quoted is None:
+            value.quoted = self.constructor(value)
+        return value.quoted
+
+    def constructor(self, value):
         first = self.force(value.first)
         fields = self.force(value.rest)
         args = []
@@ -246,7 +253,12 @@ class Book:
         return Term(first, tuple(args))
 
     def unquote(self, term):
-        """Resume evaluation after specializing the selected comparison."""
+        """Reuse every unchanged subterm across the branches of a single proof."""
+        if term not in self.specialized:
+            self.specialized[term] = self.resume(term)
+        return self.specialized[term]
+
+    def resume(self, term):
         name = term.name
         if name.startswith("$"):
             return term
@@ -280,6 +292,15 @@ class Book:
             bits = self.wrap_call(fn, args)
             mask = literal_mask(bits)
             return expanded_mask(mask) if mask is not None and mask > 8191 else bits
+        # Compare closed magnitudes once. The small signed cases have
+        # a clear sign bit. Treating 0 < 13 as unknown would introduce
+        # an unreachable array access in the owner test.
+        if fn in ("Nat.cmp", "Signed_3a_compare", "Signed_3a_compare32"):
+            a, b = map(self.quote, args)
+            if a.name == b.name == "#" and (fn == "Nat.cmp" or max(a.args[0], b.args[0]) < 256):
+                return wrap("LT" if a.args < b.args else "GT" if a.args > b.args else "EQ")
+            if fn != "Nat.cmp":
+                return Term(fn, (a, b))
         # Leave bit arithmetic on open operands in its original form.
         if fn.startswith(("Bits_3a_", "Signed_3a_")):
             return self.wrap_call(fn, args)

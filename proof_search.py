@@ -130,6 +130,10 @@ def samples(capture, requires):
     # Give every coordinate a chance before trying combinations.
     zero = [c[0] for c in choices]
     yield tuple(zero)
+    # A query may read multiple independent tables before testing
+    # either row. Try one minimal row in each before the product.
+    if len(capture.tables) > 1:
+        yield tuple(c[1] if i in capture.tables else c[0] for i, c in enumerate(choices))
     for i, domain in enumerate(choices):
         for x in domain[1:]:
             yield tuple(zero[:i] + [x] + zero[i+1:])

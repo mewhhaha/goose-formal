@@ -200,6 +200,19 @@ its cases. Repeated goals share a helper. This can handle branches ordered
 differently by the optimizer. The target proof still covers inputs outside
 the contract and checks agreement on faults as well as successful returns.
 
+For [`cg_value_array_receiver`](../examples/tables/links/cg_value_array_receiver.json)
+the destination and node are both read before testing whether the node
+is a call. Further bounds are conditional on the path through the symbol,
+function and type tables. For a variable array result from a nonlocal
+target, a growable destination is accepted only with the dynamic heap
+disabled. For other destinations the result depends on the elements
+flag or a difference in the two variable arrays' length storage.
+
+The generator evaluates each unchanged subexpression once per search.
+When a large expression occurs several times, it can also emit a named
+Bend definition with explicit parameters for the inputs it uses. These
+definitions expand during checking. They need no extra hypotheses.
+
 Some accesses need no entry condition. For `opt_call_default`, a
 nonnegative i32 symbol field is widened and compared as a signed
 i64 with the length. The [sign extension theorem](../src/Bounds.bend)
