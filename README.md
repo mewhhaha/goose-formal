@@ -659,6 +659,8 @@ in that build. They include 191 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
+See [bootstrap and platform assumptions](docs/platform.md) for the
+two-generation comparison, 44 Wasm imports and 52 platform declarations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
 2,605 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
@@ -1310,6 +1312,9 @@ command and use that directory's `receipt.json` with `--kernel-only`.
 Full replay needs the original source paths, proof inputs and toolchain.
 
 ## Measure coverage across modules
+
+The [compiler manifest](docs/manifest.md) groups source projection, proof
+and replay counts by module, record type, first failure and call dependency.
 
 ```sh
 src=../goose-to-wasm/selfhost

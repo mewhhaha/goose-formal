@@ -1,0 +1,218 @@
+"""Report projection, proof, replay and direct dependency coverage by declaration."""
+
+import argparse
+from collections import Counter, defaultdict
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from trusted import modulecheck, syntax
+from trusted.capture import Projection, capture_root, chain
+from trusted.kernel import digest
+
+
+class Trace(Projection):
+    """Repeat failed projections to find the innermost blocking callee."""
+
+    blocker = None
+
+    def function(self, fn):
+        try:
+            return super().function(fn)
+        except ValueError:
+            if self.blocker is None:
+                self.blocker = fn["id"]
+            raise
+
+
+def signature(ir, root):
+    records = set()
+    for arg in chain(ir["nodes"], ir["nodes"][root]["first"]):
+        if arg["type_id"] < 0:
+            continue
+        ty = ir["types"][arg["type_id"]]
+        if ty["kind"] == 7:
+            ty = ir["types"][ty["element"]]
+        if ty["kind"] == 8 and ty["declaration"] >= 0:
+            token = ir["nodes"][ty["declaration"]]["token"]
+            records.add(ir["tokens"][token]["text"])
+    return sorted(records)
+
+
+def body(ir, root):
+    # Walk checked body links, never the top-level declaration chain.
+    seen = set()
+    start = ir["nodes"][root]["right"]
+    pending = [start]
+    while pending:
+        i = pending.pop()
+        if i < 0 or i in seen:
+            continue
+        seen.add(i)
+        node = ir["nodes"][i]
+        yield node
+        if i != start:
+            pending.append(node["next"])
+        # Skip nested declarations, literals and function values.
+        if node["kind"] not in (1, 3, 5, 7, 9, 12, 13, 14, 15, 16, 35, 43, 47, 52):
+            pending.extend(node[k] for k in ("left", "right", "third", "first"))
+
+
+def observations(ir, root):
+    calls, other, operators, coercions = set(), Counter(), Counter(), Counter()
+    casts = Counter()
+    for n in body(ir, root):
+        if n["kind"] == 20:
+            sym = ir["symbols"][n["symbol"]] if n["symbol"] >= 0 else None
+            if n["flags"] & (1 << 33):
+                other["dispatch"] += 1
+            elif sym and sym["flags"] & 64:
+                other["builtin"] += 1
+            elif sym and sym["flags"] & 1 and sym["node"] >= 0:
+                calls.add(sym["node"])
+            else:
+                other["unresolved"] += 1
+        if n["kind"] == 45 and n["left"] >= 0:
+            src = ir["nodes"][n["left"]]["type_id"]
+            form = "as!" if n["flags"] & 512 else "as"
+            casts[f'{src} {form} {n["type_id"]}'] += 1
+        if n["kind"] in (18, 19, 36, 51):
+            # Implicit operations can reuse an operand's token. Keep opcode
+            # and type IDs so they cannot be confused with source spelling.
+            operators[f'{n["kind"]}/{n["integer"]}/{n["type_id"]}'] += 1
+        if n["coerced_type"] >= 0:
+            coercions[f'{n["type_id"]}->{n["coerced_type"]}'] += 1
+    return dict(callees=sorted(calls), other_calls=other, operators=operators, casts=casts, coercions=coercions)
+
+
+def diagnose(ir, root, sources):
+    try:
+        cap = capture_root(ir, root)
+    except ValueError as exc:
+        trace = Trace(ir)
+        try:
+            trace.function(ir["nodes"][root])
+        except ValueError as repeated:
+            if str(repeated) != str(exc):
+                raise ValueError(f"inconsistent projection failure for {root}") from repeated
+        return str(exc).removeprefix("IR capture: "), trace.blocker or root
+    try:
+        syntax.check_syntax(cap.evidence, cap.checked_rows,
+                            {i: sources[i] for i in syntax.indices(cap.checked_rows)})
+    except ValueError as exc:
+        return str(exc), root
+    return None, None
+
+
+def counts(rows):
+    return dict(declarations=len(rows), projected=sum(r["failure"] is None for r in rows),
+                blocked_by_callee=sum(r["blocker"] not in (None, r["root"]) for r in rows),
+                source_proofs=sum(r["source_proof"] for r in rows),
+                wasm_proofs=sum(r["wasm_proof"] for r in rows),
+                conditional=sum(r["entry"] is not None for r in rows),
+                replayed=sum(r["replayed"] for r in rows))
+
+
+def report(path, replay):
+    archive = json.loads(path.read_bytes())
+    folder = path.parent
+    raw = (folder / "Checked.json").read_bytes()
+    if digest(raw) != archive["ir_sha256"]:
+        raise ValueError("checked IR digest mismatch")
+    ir = json.loads(raw)
+    del raw
+    sources = {}
+    for i, name in enumerate(ir["sources"]):
+        data = Path(name).read_bytes()
+        if digest(data) != archive["sources_sha256"][name]:
+            raise ValueError("source changed: " + name)
+        sources[i] = data
+    tree = archive.get("tree")
+    declared = modulecheck.declarations(ir, tree)
+    members = {item["root"]: item for item in archive["functions"]}
+    roots = list(members) + [item["root"] for item in archive.get("unproved", [])]
+    if set(roots) != declared.keys() or len(roots) != len(declared) or len(members) != len(archive["functions"]):
+        raise ValueError("inconsistent declaration inventory")
+    if replay:
+        command = [ROOT / "gooxedo", "replay", path, "--require-current"]
+        if replay == "kernel":
+            command.append("--kernel-only")
+        subprocess.run(command, check=True, stdout=sys.stderr)
+
+    callers = defaultdict(set)
+    pairs = Counter()
+    modules, families, blockers = defaultdict(list), defaultdict(list), defaultdict(list)
+    first = Counter()
+    rows = []
+    for root, (name, line, index) in declared.items():
+        module = ir["sources"][index]
+        failure, blocker = diagnose(ir, root, sources)
+        if failure is not None:
+            first[re.sub(r"\b[0-9]+\b", "*", failure)] += 1
+            blockers[blocker].append(root)
+        row = dict(root=root, module=module, function=name, line=line, records=signature(ir, root),
+                   exported=bool(ir["nodes"][root]["flags"] & 4), failure=failure, blocker=blocker,
+                   source_proof=False, wasm_proof=False, entry=None, replayed=False,
+                   **observations(ir, root))
+        for callee in row["callees"]:
+            callers[callee].add(root)
+        if root in members:
+            member = modulecheck.member(folder, root)
+            data = member.read_bytes()
+            if digest(data) != members[root]["receipt_sha256"]:
+                raise ValueError(f"receipt mismatch for {root}")
+            receipt = json.loads(data)
+            if (receipt["ir_sha256"] != archive["ir_sha256"] or receipt["function"] != name
+                    or receipt["verdict"] != "ALL PROOFS CHECK" or "certified" not in receipt["checks"]):
+                raise ValueError(f"inconsistent proof for {root}")
+            captured = (member.parent / "capture.json").read_bytes()
+            if digest(captured) != receipt["artifacts_sha256"]["capture.json"]:
+                raise ValueError(f"capture mismatch for {root}")
+            conditions = {r["index"]: r["requires"] for r in receipt.get("contracts", {}).get("calls", [])}
+            row["captured_calls"] = []
+            for fn in json.loads(captured)["functions"][1:]:
+                dep = members.get(fn["root"])
+                if dep is None:
+                    status = "outside plan"
+                elif dep["requires"] is None:
+                    status = "unconditional"
+                elif fn["index"] not in conditions:
+                    status = "missing rule"
+                elif json.dumps(dep["requires"]["requires"], sort_keys=True) == json.dumps(
+                        conditions[fn["index"]], sort_keys=True):
+                    status = "matches"
+                else:
+                    status = "different rule"
+                row["captured_calls"].append(dict(root=fn["root"], function=fn["function"], status=status))
+                pairs[status] += 1
+            row.update(source_proof=True, wasm_proof="compiled" in receipt["checks"],
+                       entry=receipt.get("contracts", {}).get("entry"), replayed=bool(replay))
+        modules[module].append(row)
+        for record in row["records"]:
+            families[record].append(row)
+        rows.append(row)
+    for row in rows:
+        row["callers"] = sorted(callers[row["root"]])
+    external = {}
+    for callee in callers.keys() - declared.keys():
+        token = ir["tokens"][ir["nodes"][callee]["token"]]
+        external[callee] = dict(function=token["text"], line=token["line"],
+                                module=ir["sources"][token["source"]], callers=sorted(callers[callee]))
+    return dict(ir_sha256=archive["ir_sha256"], replay=replay, totals=counts(rows),
+                captured_calls=pairs, external=external,
+                modules={k: counts(v) for k, v in modules.items()},
+                records={k: counts(v) for k, v in families.items()},
+                first_failure=dict(first.most_common()), blocked_declarations=blockers, functions=rows)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("module", type=Path)
+    parser.add_argument("--replay", choices=("kernel", "full"), help="require successful replay before reporting")
+    args = parser.parse_args()
+    print(json.dumps(report(args.module.resolve(), args.replay), indent=2))

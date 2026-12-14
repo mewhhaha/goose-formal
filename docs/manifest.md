@@ -1,0 +1,120 @@
+# Compiler coverage by declaration
+
+Run [the manifest tool](../tools/manifest.py) with the `module.json`
+from a [compiler batch](../README.md#measure-coverage-across-modules).
+Keep the original sources available. To count only replays performed
+by this command use either `--replay kernel` or `--replay full`.
+
+```sh
+python3 tools/manifest.py "$receipt" --replay kernel > manifest.json
+jq '.totals, .modules, .records, .first_failure, .captured_calls' manifest.json
+jq '.functions[] | select(.entry != null) | {function, exported, callers, entry}' manifest.json
+jq '.functions[] | select(.records | index("CgModule")) | {function, line, failure, blocker}' manifest.json
+```
+
+Without a replay option the proof columns count reports in member
+receipts and the replay count is zero. Use replay before trusting the
+evidence. The report checks source and IR hashes and runs the current
+projection again. A new projector may accept more or fewer declarations
+than an old archive proves. IDs are local to the checked IR hash.
+
+## Baseline at 65dad4e
+
+On goose-to-wasm `2ac92981326333b71a1e6b3c911c69171c149cca`, library
+`-O2`, there were 2,803 implemented top-level declarations in 27 modules.
+The first diagnostic for every declaration matched `gooxedo survey --json`.
+A clean compiler batch produced 198 source and 198 Wasm proofs. The
+`--complete --coverage` run rejected the plan with 2,605 missing members.
+The earlier 198-member archive from `c9bc9fe` passed standalone kernel
+replay with the same checked IR and Wasm.
+
+| Parameter family | Declarations | Projected | Source proofs | Wasm proofs | Blocked in a callee | Conditional |
+|---|---:|---:|---:|---:|---:|---:|
+| All | 2803 | 198 | 198 | 198 | 379 | 72 |
+| Program | 1876 | 76 | 76 | 76 | 306 | 48 |
+| Checker | 336 | 9 | 9 | 9 | 45 | 4 |
+| CgModule | 323 | 4 | 4 | 4 | 19 | 3 |
+
+Families overlap. They count direct record and record-reference parameters.
+The tool traces a rejected projection to the innermost active declaration
+that raised the error. This gives one blocker per declaration. Other
+operations may still fail after that blocker is removed. For example,
+`cc_memo_get2` first blocks 41 declarations including itself.
+`cg_function` first blocks 16.
+
+* `Program` has direct failures such as `driver_emit_diag_json` at
+  driver.goose line 373 (type 379, an array reference). `warn_at`
+  is blocked in `record_diagnostic`.
+* `Checker` has a direct failure in `check_list_push` at checker.goose
+  line 268 (type 1653, CheckList reference). `check_lookup_scope` is
+  blocked in `check_lookup_scope_hashed`.
+* `CgModule` has a direct failure in `cg_signature_slot` at codegen.goose
+  line 440 (type 420, a slice). `cg_call_sroa_return` is blocked in
+  `cg_function`.
+
+The largest direct type failures included 210 mutable CgModule and
+124 mutable Checker references. An isolated experiment allowed multiple
+leading record references for void functions. **None of those 334
+functions passed projection.** The next failures included 217 unsupported
+void actions and 45 table accesses during an update. The experiment
+was discarded. Multi-record writes need explicit state for each modified
+record, field-level frame conditions and a rule for aliasing.
+
+## Calls
+
+`callees` and `callers` are distinct direct edges found by walking checked
+body links and resolving function symbols. `external` lists destinations
+outside the selected declarations. The walk skips nested declarations and
+function values. It includes dead branches and does not resolve indirect
+calls. Builtins, dispatch and unresolved sites have separate counts.
+There were four unresolved call nodes across three functions.
+
+The 72 conditional declarations had 580 direct incoming pairs from 452
+callers in scope. None of the 72 had the Goose export flag. This flag
+alone cannot rule out external use. Within the 198 proved declarations,
+the separately captured transitive trees contained 121 caller-callee pairs.
+112 targeted unconditional members, three reached `same_bytes` outside
+the plan and one matched the rule for `opt_local_array_sym`. Five lacked
+an explicit rule for a conditional member.
+
+| Caller | Required member rule missing from caller |
+|---|---|
+| same_name | token_text_ro |
+| cg_fixed_result_channel | cg_result_channels |
+| cg_emit_type | cg_diverges |
+| cg_value_array_receiver | cg_result_type and cg_nonlocal_target |
+
+A missing explicit rule does not establish a bad execution. The caller
+already proves its captured body. See [the module check](../examples/gate)
+for enforcing matching conditions on complete plans.
+
+## Operators and conversions
+
+The tool records counts per declaration by node kind, opcode and result
+type, plus cast pairs and nonempty `coerced_type` rows. The
+[pinned node definitions](https://github.com/mewhhaha/goose-to-wasm/blob/2ac92981326333b71a1e6b3c911c69171c149cca/selfhost/model.goose)
+distinguish unary operations, binary expressions, assignments and casts.
+Unary `*` includes implicit dereference. The
+[Goose specification, sections 6.1 through 6.3](https://github.com/aardappel/goose/blob/052dc6ff8d749decc0346ee1bb73dc2772385115/docs/goose_spec.md#6-expressions-and-arithmetic)
+also distinguishes value-preserving conversion, checked narrowing and
+wrapping conversion. The following counts are static occurrences in
+bodies, independent of how often the functions run.
+
+| Operation | All bodies | Bodies with proofs |
+|---|---:|---:|
+| Binary left shift | 231 | 0 |
+| Binary right shift | 257 | 35 |
+| Bitwise complement | 135 | 0 |
+| Division | 125 | 0 |
+| Remainder | 15 | 0 |
+| Compound addition | 1102 | 0 |
+| Cast nodes | 5762 | 84 |
+| i64 as i32 | 2257 | 0 |
+| i32 as i64 | 2235 | 0 |
+
+No nonempty `coerced_type` rows appeared in the traversed bodies.
+Implicit conversions can still be present in operand promotion or
+checked nodes. Individual projection probes rejected signed i64 division
+and remainder, u32 left shift and complement, i64 to i32 narrowing and
+f64 addition. A nonzero count in the proof column establishes coverage
+only for the particular types, bounds, policies and paths in those proofs.
