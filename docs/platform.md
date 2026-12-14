@@ -6,7 +6,9 @@ Use a trusted checkout of goose-to-wasm at
 `2ac92981326333b71a1e6b3c911c69171c149cca` and the compiler coverage
 archive produced by [make compiler](../README.md#measure-coverage-across-modules).
 Set `receipt` to its `module.json` path. The checker executes the two local
-compilers. Keep the original source paths available.
+compilers and builds a Linux probe using Clang, GNU C11, pthreads and
+a linker with `--gc-sections`. Use `--cc` to select the probe compiler.
+Keep the original source paths available.
 
 ```sh
 stage=$(mktemp -d)
@@ -79,8 +81,10 @@ The checked source tree has 52 `gp_` declarations. The
 also checks signatures and environment requirements. A name match alone
 cannot identify which native implementation ran.
 
-* 21 `gp_grow_*` helpers require sufficient initialized storage and
-  preservation of existing entries.
+* 21 `gp_grow_*` helpers must preserve existing entries and
+  provide writable space up to the requested length. Native reservation
+  alone does not establish a default value. Callers must initialize new
+  entries before reading them.
 * Eight dispatch and eight range routines cover parsing, checking, two
   lifetime passes, two optimization passes and C and Wasm generation.
   Every assigned range must finish once, outputs must be disjoint or
@@ -96,6 +100,41 @@ cannot identify which native implementation ran.
 
 Seven [fallback proofs](../examples/platform) cover availability, default
 jobs, AOT failure, three watch queries and the daemon client. **Zero
-native provider implementations have a formal proof here.** The bootstrap
-exercises part of the production compiler. It does not isolate native
-service behavior or demonstrate correct failure handling under faults.
+native provider implementations have a formal proof here.**
+
+## Native observations and remaining assumptions
+
+The [probe](../tests/providers.c) includes the regenerated single-unit C
+in a separate executable. It runs the runtime initializer and calls the
+private native routines directly. The following checks passed on the
+Linux setup above with the 202-member library.
+
+* Byte arrays grew through lengths 7, 8,193 and 65,537. Every old byte
+  survived. A smaller request preserved both length and contents.
+* File operations preserved embedded zeros and high bytes across write,
+  append, whole-file read and a range ending at EOF. Missing files and
+  a negative offset reported errors. Removal was observable.
+* A pool of four workers covered 1,031 items exactly once in each of
+  eight runs. Four workers saw the same generation at 64 pairs of
+  barriers. Empty ranges and serial execution declined parallel work.
+* The rebuilt compiler emitted the same Wasm with one and four requested
+  workers and an empty cache, then again with four and the populated
+  cache. Each cache contained the exact library under its content hash.
+  This checks the published bytes. It does not measure cache hits.
+
+These are finite examples. The probe uses a separate compilation of
+the same C, with assertions enabled. It cannot establish that the shipped
+binary selected a particular provider or that all schedules agree.
+The comparison assumes stable inputs, a private writable filesystem,
+a compatible Linux ABI, enough memory, address space and stack, and a
+scheduler that makes progress. It trusts the C toolchain and libraries,
+thread synchronization and atomics, CPU, filesystem and OS semantics,
+Python, Node's Wasm validator and SHA-256. It also trusts the supplied
+local stage and receipt paths. Never execute an untrusted stage.
+
+Uncovered behavior includes other element sizes and alias patterns,
+allocation exhaustion, faults during writes, competing cache writers,
+crash recovery, worker failure, clock and random sources, live watches,
+editor and daemon protocols, AOT, and hosts for the imported services
+above. The comparison disables the daemon. It provides no production
+guarantee for those paths or for untested inputs.
