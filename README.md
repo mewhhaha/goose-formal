@@ -425,15 +425,19 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [113 functions](examples/compiler.json)
-in that build. They include 106 compiler routines and seven
+as one optimized Wasm library and proves [115 functions](examples/compiler.json)
+in that build. They include 108 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,690 implemented top-level functions in the checked selfhost sources
+2,688 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
+- The contracts for `cg_fixed_vectors` and `cg_raw_append_type` check
+  when to emit vector operations and when a type is a growable byte
+  array with an inline length. The latter handles invalid type IDs and
+  checks for a 24-byte or 48-byte array header depending on the target.
 - [Module flags](docs/wasm.md#module-flags) are quantified over both
   values. The return contracts check the address and slice type codes
   (`wa` and `ws`), their sizes and limits, `wB_control_offset` and the

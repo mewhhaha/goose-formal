@@ -181,6 +181,55 @@ if (name in widths || name === "wB_control_offset") {
     assert(actual.equals(before));
     assert.equal(instance.exports.a.value, 0);
   }
+} else if (name === "cg_fixed_vectors") {
+  const bytes = Buffer.from(instance.exports.memory.buffer);
+  const {address} = signature.globals[0];
+  const p = bytes.length - 375;
+  const sizes = [ids[0], -1n, 0n, 15n, 16n, 17n, 127n, 255n, 256n, 257n, ids.at(-1)];
+  for (const wide of [0, 1]) for (const bundled of [0, 1]) {
+    bytes[address] = wide;
+    bytes[p + 234] = bundled;
+    for (const opt of [ids[0], -1n, 0n, 1n, 2n, 3n, ids.at(-1)]) {
+      bytes.writeBigInt64LE(opt, p + 136);
+      const before = Buffer.from(bytes);
+      for (const n of sizes) {
+        const use = !wide && bundled && opt >= 2n && n >= 16n && n <= 256n;
+        assert.equal(call(p, n), Number(use));
+      }
+      assert(bytes.equals(before));
+    }
+  }
+} else if (name === "cg_raw_append_type") {
+  const bytes = Buffer.from(instance.exports.memory.buffer);
+  const {address} = signature.globals[0];
+  const p = 131, header = 533;
+  bytes.writeUInt32LE(header, p + 20);
+  const rows = [];
+  for (const kind of [5n, 0n, 6n]) for (const element of [6n, 7n]) {
+    for (const mode of [3n, 2n, 4n]) for (const length of [-1n, 0n, ids[0]]) {
+      for (const size of [24n, 48n, 23n, 49n]) rows.push({kind, element, mode, length, size});
+    }
+  }
+  const base = bytes.length - 180 * rows.length;
+  assert(base > address);
+  rows.forEach(({kind, element, mode, length, size}, i) => {
+    const row = base + 180 * i;
+    for (const [at, value] of [[0, kind], [8, element], [56, size], [72, mode], [88, length]]) {
+      bytes.writeBigInt64LE(value, row + at);
+    }
+  });
+  for (const wide of [0, 1]) for (const count of [0, 1, rows.length]) {
+    bytes[address] = wide;
+    tableHeader(bytes, header, base, count);
+    const before = Buffer.from(bytes);
+    for (const i of [ids[0], -1n, ...rows.keys(), rows.length, 1n << 32n, ids.at(-1)]) {
+      const row = i >= 0 && i < count && rows[i];
+      const yes = row && row.kind === 5n && row.mode === 3n && row.element === 6n &&
+        row.length < 0n && row.size === (wide ? 48n : 24n);
+      assert.equal(call(p, BigInt(i)), Number(yes));
+    }
+    assert(bytes.equals(before));
+  }
 } else if (name === "choose") {
   const {configure, memory} = instance.exports;
   assert.deepEqual(signature.globals.map(g => g.name), ["fallback", "override"]);

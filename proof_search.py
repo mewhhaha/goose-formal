@@ -52,7 +52,13 @@ def return_proof(capture, names, expected):
     return "  {==}"
 
 
-def row_cases(goal, lemma, claim, attempt):
+def indexed(capture):
+    """Check one table and one index, optionally with up to two module flags."""
+    return (0 in capture.tables and len(capture.globals) <= 2
+            and capture.parameters[1:] == [5] + [1] * len(capture.globals))
+
+
+def row_cases(goal, lemma, claim, attempt, flags):
     """Split all possible signed comparisons and the actual row check.
 
     Application to the concrete inputs must convert to Model.run. A guess
@@ -60,28 +66,37 @@ def row_cases(goal, lemma, claim, attempt):
     """
     cases = []
     orders = ["LT{}", "EQ{}", "GT{}"]
-    for inside, lo, hi in product(["True{}", "False{}"], orders, orders):
-        args = f"{inside},{lo},{hi}"
+    bits = ["True{}", "False{}"]
+    keys = [f"g{i}" for i in range(len(flags))]
+    variables = "".join(f", {key}" for key in keys)
+    binders = "".join(f", +{key}: Bool" for key in keys)
+    args = "".join(f", {name}" for name in flags)
+    for inside, lo, hi, *values in product(bits, orders, orders, *([bits] * len(flags))):
+        bounds = f"{inside},{lo},{hi}"
+        suffix = "".join(f", {value}" for value in values)
         if inside == "False{}" and lo != "LT{}" and hi == "LT{}":
-            proof = f"Empty.absurd({goal}({args},rows,id),valid)"
+            proof = f"Empty.absurd({goal}({bounds},rows,id{suffix}),valid)"
         else:
-            proof = attempt.replace("BOUNDS", args)
-        cases.append(f"    case {inside} {lo} {hi}:\n      {proof}")
+            proof = attempt.replace("BOUNDS", bounds).replace("FLAGS", suffix)
+        pattern = " ".join([inside, lo, hi, *values])
+        cases.append(f"    case {pattern}:\n      {proof}")
 
+    claim = claim.replace("FLAGS", variables)
+    pattern = " ".join(["inside", "lo", "hi", *keys])
     prefix = f"""
-def {goal}(+inside: Bool, +lo: Cmp, +hi: Cmp, +rows: List<&2,List<&2,Nat>>, +id: Nat) -> Type:
+def {goal}(+inside: Bool, +lo: Cmp, +hi: Cmp, +rows: List<&2,List<&2,Nat>>, +id: Nat{binders}) -> Type:
   {claim}
 
-def {lemma}(+inside: Bool, +lo: Cmp, +hi: Cmp, +rows: List<&2,List<&2,Nat>>, +id: Nat,
-            valid: H.Covered(inside,lo,hi)) -> {goal}(inside,lo,hi,rows,id):
-  match inside lo hi:
+def {lemma}(+inside: Bool, +lo: Cmp, +hi: Cmp, +rows: List<&2,List<&2,Nat>>, +id: Nat{binders},
+            valid: H.Covered(inside,lo,hi)) -> {goal}(inside,lo,hi,rows,id{variables}):
+  match {pattern}:
 """ + "\n".join(cases) + "\n"
-    body = f"{lemma}(Nat.is_lt(p1,size),Z.compare(p1,0n),Z.compare(p1,size),p0,p1,H.covered(p1,size))"
+    body = f"{lemma}(Nat.is_lt(p1,size),Z.compare(p1,0n),Z.compare(p1,size),p0,p1{args},H.covered(p1,size))"
     return prefix, body
 
 
-def row_search(predicate, tree):
-    goal = f"H.visit({tree},C.inputs(rows,id),inside,lo,hi)"
+def row_search(predicate, tree, flags):
+    goal = f"H.visit({tree},C.inputs(rows,idFLAGS),inside,lo,hi)"
     if predicate:
         goal = f"S.predicate({goal})"
         result, ty, answer = "Maybe<&2,Bool>", "Bool", "Some{answer}"
@@ -90,8 +105,8 @@ def row_search(predicate, tree):
         result, ty, answer = "S.Value", "S.Atom", "S.Good{answer}"
         method, decision = "result", "tree_with"
     claim = f"(&answer:{ty} -> {{{goal} == {answer} : {result}}})"
-    attempt = f"A.{method}(A.{decision}({tree},C.inputs(rows,id),H.Row{{BOUNDS}}))"
-    return row_cases("Goal", "checked", claim, attempt)
+    attempt = f"A.{method}(A.{decision}({tree},C.inputs(rows,idFLAGS),H.Row{{BOUNDS}}))"
+    return row_cases("Goal", "checked", claim, attempt, flags)
 
 
 def samples(capture, requires):
@@ -183,8 +198,8 @@ def agreement(capture, names, binders, repeat, row, entry, calls, spec):
     if row:
         goal = "CallAgreement" if calls else "ReturnAgreement"
         claim = "U.Agree(" + ",\n    ".join(
-            f"H.visit({expr},C.inputs(rows,id),inside,lo,hi)" for expr in expressions) + ")"
-        prefix, check = row_cases(goal, name, claim, "{==}")
+            f"H.visit({expr},C.inputs(rows,idFLAGS),inside,lo,hi)" for expr in expressions) + ")"
+        prefix, check = row_cases(goal, name, claim, "{==}", names[2:])
     else:
         params = ", ".join(f"+{n}: {capture.param_type(t)}" for n, t in zip(names, capture.parameters))
         values = ",\n    ".join(f"G.eval({expr},C.inputs({args}),S.Exact{{}})" for expr in expressions)
@@ -208,7 +223,7 @@ def script(capture, contracts, expected):
     args = ", ".join(names)
     binders = ", ".join(names + (["allowed"] if entry else []))
     decision, proof = ("test", "predicate") if capture.predicate else ("tree", "result")
-    row = 0 in capture.tables and capture.parameters[1:] == [5]
+    row = indexed(capture)
     imports = """import Base
 import ./Auto.bend as A
 import ./Capture.bend as C
@@ -235,7 +250,7 @@ import ./LAWS.bend as L
 
     prefix = ""
     if row:
-        prefix, term = row_search(capture.predicate, tree)
+        prefix, term = row_search(capture.predicate, tree, names[2:])
     else:
         term = f"A.{proof}(A.{decision}({tree},C.inputs({args})))"
 
@@ -336,7 +351,7 @@ def backend(capture, target=None):
         return None
     root = capture.definitions[-1].split("G.Block{", 1)[1]
     imports = ""
-    if 0 in capture.tables and capture.parameters[1:] == [5]:
+    if indexed(capture):
         imports = """import ./Signed.bend as Z
 import ./Tables.bend as T
 import ./Lookup.bend as Read

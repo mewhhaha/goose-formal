@@ -56,6 +56,10 @@ def nat(v, maximum=255):
     return "(.Succ, (" * v + "(.Zero, ())" + ", ()))" * v
 
 
+def contract_nat(value):
+    return nat(value, 8191)
+
+
 def vector(items):
     values = list(items)
     return ("".join("(.Con, (" + v + ", (" for v in values)
@@ -624,9 +628,9 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False):
             contracts = read_contracts(folder / "contracts.json", capture)
             if contracts.scope != {k: v for k, v in scope.items() if k != "path"}:
                 raise ValueError("preconditions differ from receipt")
-            contracts.audit(kernel, nat, constructor)
+            contracts.audit(kernel, contract_nat, constructor)
         if post is not None:
-            term = render(return_value(post, capture), (nat, constructor))
+            term = render(return_value(post, capture), (contract_nat, constructor))
             if f"\nLAWS_3a_expected : Goose_3a_Expr =\n  {term}\n" not in kernel:
                 raise ValueError("unexpected return expression in BendTT")
     checks = exact_checks(kernel, signature, target, contracts, post) if signature else {}

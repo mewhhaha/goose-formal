@@ -52,6 +52,8 @@
   {"function": "cache_put_u8", "module": "cache.goose", "proofs": "emission/byte"},
   {"function": "cache_put_u32", "module": "cache.goose", "proofs": "emission/cache"},
   {"function": "cache_put_u64", "module": "cache.goose", "proofs": "emission/cache"},
+  {"function": "cg_fixed_vectors", "module": "codegen.goose", "returns": ["&&", ["&&", ["&&", ["&&", ["field", "p", "bundled_host"], ["signed>=", ["field", "p", "optimization"], 2]], ["!", "cg_wide"]], ["signed>=", "size", 16]], ["signed<=", "size", 256]]},
+  {"function": "cg_raw_append_type", "module": "codegen.goose", "returns": ["if", ["&&", ["signed>=", "id", 0], ["signed<", "id", ["len", ["field", "p", "types"]]]], ["&&", ["&&", ["&&", ["&&", ["==", ["cell", ["field", "p", "types"], "id", "kind"], 5], ["==", ["cell", ["field", "p", "types"], "id", "array_kind"], 3]], ["==", ["cell", ["field", "p", "types"], "id", "element"], 6]], ["negative", ["cell", ["field", "p", "types"], "id", "length_storage"]]], ["==", ["cell", ["field", "p", "types"], "id", "size"], ["if", "cg_wide", 48, 24]]], false]},
   {"function": "cg_type_kind", "module": "codegen.goose", "proofs": "tables/kind"},
   {"function": "cc_kind", "module": "codegen_c_storage.goose", "proofs": "tables/kind"},
   {"function": "life_covers", "module": "checker_lifetimes.goose", "proofs": "lifetimes/covers"},

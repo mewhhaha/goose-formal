@@ -150,6 +150,12 @@ entry precondition. The ordinary translation and compilation obligations
 still apply. Replay rebuilds the expression in BendTT syntax from the
 receipt and verifies the exact statement of each law.
 
+The automatic proof for one table and a signed row index can include
+up to two Boolean module inputs. It splits the flag values independently
+of the signed comparisons and the row bounds check. For example, the
+[`cg_raw_append_type` contract](../examples/compiler.json) requires
+a 48-byte header when `cg_wide` holds and a 24-byte header otherwise.
+
 For a small Boolean signature the proof may enumerate its cases. For
 one integer input it can reduce a finite prefix, then prove a single
 universal case for the entire remaining range. A wrong result at even
@@ -197,7 +203,7 @@ a parameter or a JSON array with the operation first.
 
 | Form | Meaning |
 | --- | --- |
-| `true`, `false`, `0` through `255` | Boolean or small natural literal |
+| `true`, `false`, `0` through `8191` | Boolean or small natural literal |
 | `4294967295` and other `2^k - 1` up to `k = 63` | Exact width limits. Write the integer in decimal. The model represents large limits symbolically. |
 | `["!", a]`, `["&&", a, b]`, `["||", a, b]` | Boolean operations with short-circuit evaluation |
 | `["if", test, yes, no]` | Evaluate the selected arm. Both arms must be Boolean or both must be words. |

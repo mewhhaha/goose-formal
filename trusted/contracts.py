@@ -25,9 +25,9 @@ def condition(expr, args):
     if type(expr) is bool:
         return "bit", ("G.Boolean", ("True" if expr else "False",))
     if type(expr) is int:
-        if 255 < expr < (1 << 63) and expr & (expr + 1) == 0:
+        if 8191 < expr < (1 << 63) and expr & (expr + 1) == 0:
             return "word", ("G.Boundary", ("False",), expr.bit_length())
-        require(0 <= expr <= 255, "expected 0..255 or 2^k - 1 for k <= 63")
+        require(0 <= expr <= 8191, "expected 0..8191 or 2^k - 1 for k <= 63")
         return "word", ("G.Integer", expr)
     if type(expr) is str:
         require(expr in args, f"unknown parameter {expr!r}")
