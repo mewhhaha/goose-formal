@@ -1218,7 +1218,8 @@ the spelling and location of each saved token. Starting at the captured
 function name, it parses the signature and body with the
 [Goose precedence rules](https://github.com/aardappel/goose/blob/052dc6ff8d749decc0346ee1bb73dc2772385115/docs/goose_spec.md#appendix-d-grammar-sketch-informative).
 It compares statement order, branches, operand grouping, fields, indexing,
-calls, casts and literals with a source-level view of the checked nodes.
+calls, casts, explicit binding types and literals with a source-level
+view of the checked nodes.
 It also checks which parameter or local a name denotes, the definitions
 of module constants and the link names of bit reinterpretation intrinsics.
 
@@ -1226,7 +1227,9 @@ For example, inserting `!` into whitespace before a Boolean variable can
 leave every recorded token at its original byte offset. The independent
 parse finds an extra operation. The [replay tests](tests/check.py)
 exercise this case and a variable use that points to the wrong parameter
-of the same type, even after updating the file hashes.
+of the same type, even after updating the file hashes. Changing the
+hash accumulator from `u32` to `u64` leaves those offsets intact too.
+The explicit annotation must agree with the checked local type.
 
 This is a Python consistency check. It still relies on the compiler for
 function selection, type checking, overload resolution, implicit

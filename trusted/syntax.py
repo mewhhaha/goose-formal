@@ -170,9 +170,7 @@ class Parser:
     def binding(self):
         name = self.name()
         if self.accept(":"):
-            declared = self.type_name()
-            if re.fullmatch(r"u8\[[0-9]+\]", declared) or declared.endswith("&"):
-                return name, declared
+            return name, self.type_name()
         return name
 
     def declaration(self):
@@ -346,6 +344,9 @@ class Checked:
             if value and value[0] == "array":
                 require(len(labels) == 1, "expected a single fixed array binding")
                 labels = ((labels[0], f"u8[{len(value[2])}]"),)
+            elif left != -1 and n["type_id"] in TYPES:
+                require(len(labels) == 1, "expected one typed binding")
+                labels = ((labels[0], TYPES[n["type_id"]][0]),)
             return "decl", bool(n["flags"] & 1), labels, value
         if k == 11:
             outer = self.bindings.copy()

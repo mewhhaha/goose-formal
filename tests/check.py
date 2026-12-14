@@ -527,6 +527,30 @@ def changed_bulk_write(work, folder):
     print("A shifted bulk write and a changed Wasm data segment were rejected")
 
 
+def changed_accumulator_type(work, folder):
+    # The annotation has its own token in the file, but no expression
+    # row. Keep every captured token at exactly the same byte offset.
+    case = work / "wrong_accumulator"
+    shutil.copytree(folder, case)
+    receipt = case / "receipt.json"
+    data = json.loads(receipt.read_text())
+    path = case / "Sources.json"
+    files = json.loads(path.read_text())
+    key = str(list(data["sources_sha256"]).index(data["module"]))
+    original = "var hash: u32 = 2166136261;"
+    if files[key].count(original) != 1:
+        raise AssertionError("unexpected byte hash declaration")
+    files[key] = files[key].replace(original, original.replace("u32", "u64"))
+    path.write_text(json.dumps(files) + "\n")
+    data["sources_sha256"][data["module"]] = hashlib.sha256(files[key].encode()).hexdigest()
+    data["artifacts_sha256"][path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    receipt.write_text(json.dumps(data))
+    result = subprocess.run([CLI, "replay", receipt, "--kernel-only"], capture_output=True, text=True)
+    if not result.returncode or "bytes_hash differs from checked syntax" not in result.stderr:
+        raise AssertionError(f"unexpected accumulator annotation verdict: {result}")
+    print("A changed accumulator width with matching file hashes was rejected")
+
+
 def changed_compiler_loop(work, folder, name):
     # Also re-encode the change so encoding and linkage still hold.
     case = work / f"wrong_{name}_loop"
@@ -644,6 +668,7 @@ def compiler_examples(work):
         run("node", ROOT / "tests/wasm.mjs", folder)
     for name in ("wb_u", "wb_s", "wb_s_width", "same_bytes", "bytes_hash"):
         changed_compiler_loop(work, folders[name], name)
+    changed_accumulator_type(work, folders["bytes_hash"])
     changed_signature(work, folders["wb_signature"])
     changed_scratch(work, folders["wb_name"])
     changed_reservation(work, folders["wb_raw"])
