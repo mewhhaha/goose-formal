@@ -1635,6 +1635,21 @@ def changed_interpreter(work, verified):
 def replay_checks(work, verified, source):
     receipt = verified / "receipt.json"
     run(CLI, "replay", receipt, "--require-current")
+    # Keep the theorem statement, but replace its proof and update the
+    # artifact digest. Full replay must bind the regenerated kernel input.
+    case = work / "different-proof"
+    shutil.copytree(verified, case)
+    book = case / "Proof.bendtt"
+    lines = book.read_text().splitlines(keepends=True)
+    start = next(i for i, line in enumerate(lines) if line.startswith("LAWS_3a_select__true :"))
+    lines[start + 1] = "  (.True, ())\n"
+    book.write_text("".join(lines))
+    data = json.loads(receipt.read_text())
+    data["artifacts_sha256"][book.name] = hashlib.sha256(book.read_bytes()).hexdigest()
+    (case / receipt.name).write_text(json.dumps(data))
+    altered = subprocess.run([CLI, "replay", case / receipt.name], capture_output=True, text=True)
+    if not altered.returncode or "recompiled receipt / artifacts_sha256 / Proof.bendtt mismatch" not in altered.stderr:
+        raise AssertionError(f"saved proof was not bound to the checked one: {altered}")
     changed_interpreter(work, verified)
     source.write_text(source.read_text().replace("{ yes }", "{ no }"))
     stale = subprocess.run([CLI, "replay", receipt], capture_output=True, text=True)

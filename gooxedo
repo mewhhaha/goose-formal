@@ -625,7 +625,8 @@ def compare(expected, actual, label):
         raise ValueError(f"{label} mismatch")
 
 
-def saved_proof(path, kernel_only=False, current=False):
+def audit_archive(path, kernel_only, current):
+    """Audit the stored artifacts. Full replay also requires reproduce()."""
     receipt = json.loads(path.read_text())
     folder = path.parent
     version = receipt["format"]
@@ -643,7 +644,8 @@ def saved_proof(path, kernel_only=False, current=False):
     compare(VERDICT, receipt["verdict"], "verdict")
     wasm = receipt.get("wasm")
     compare(receipt["artifacts_sha256"], hashes(folder, wasm, version, "contracts" in receipt), "artifact")
-    kernel_check(folder)
+    if kernel_only:
+        kernel_check(folder)
     claims, checks = audit(folder, wasm, receipt["signature"] if version >= 4 else None,
                            receipt["function"], receipt.get("contracts"), receipt.get("returns"), pin=version >= 8)
     if version >= 6:
@@ -680,6 +682,9 @@ def original_request(receipt):
 def reproduce(receipt, request, extraction):
     with tempfile.TemporaryDirectory(dir=BUILD) as temp:
         fresh = check(Path(temp), *extraction, request.proofs, request.contracts, receipt["format"])
+        # check() ran BendTT on the regenerated book. audit_archive()
+        # hashed the saved book independently. Require the exact same
+        # proof bytes and all other artifacts before accepting either.
         compare(receipt, fresh, "recompiled receipt")
 
 
@@ -701,8 +706,7 @@ def replay_module(path, archive, kernel_only, current):
         rebuilt = modulecheck.inventory(path.parent, archive["wasm"])
     compare(archive, rebuilt, "module receipt")
     paths = [modulecheck.member(path.parent, fn["root"]) for fn in rebuilt["functions"]]
-    records = list(independent(lambda item: saved_proof(item, current=current), paths))
-    report_reference(records)
+    records = list(independent(lambda item: audit_archive(item, kernel_only, current), paths))
     if not kernel_only:
         requests = [original_request(receipt) for receipt in records]
         extracted = extract_many(Path(archive["source"]), requests, archive.get("optimization"),
@@ -710,6 +714,7 @@ def replay_module(path, archive, kernel_only, current):
         jobs = zip(records, requests, extracted, strict=True)
         for _ in independent(lambda job: reproduce(*job), jobs):
             pass
+    report_reference(records)
     modulecheck.summarize(archive)
     print("BendTT module replay passed without recompilation." if kernel_only else "Full module replay passed.")
 
@@ -718,10 +723,10 @@ def replay(path, kernel_only, current):
     archive = json.loads(path.read_text())
     if archive["format"] in (modulecheck.FORMAT, modulecheck.TREE_FORMAT):
         return replay_module(path, archive, kernel_only, current)
-    receipt = saved_proof(path, kernel_only, current)
-    report_reference([receipt])
-    report_scope(receipt)
+    receipt = audit_archive(path, kernel_only, current)
     if kernel_only:
+        report_reference([receipt])
+        report_scope(receipt)
         if receipt["format"] == 3:
             print("Legacy format 3 receipt. Totality was not required.")
         elif receipt["format"] < 6:
@@ -737,6 +742,8 @@ def replay(path, kernel_only, current):
                          receipt.get("wasm", {}).get("optimization"), request.params, request.module, request.returns,
                          library="--library" in receipt["flags"])
     reproduce(receipt, request, extraction)
+    report_reference([receipt])
+    report_scope(receipt)
     print(f"Full replay passed for {receipt['function']} ({', '.join(receipt['claims'])})")
 
 

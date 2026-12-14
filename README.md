@@ -1329,9 +1329,11 @@ using Lean 4.34.0 on first use. Set `BENDTT` if you have a separate build.
 ./gooxedo replay path/to/receipt.json --kernel-only
 ```
 
-Full replay checks the artifact hashes and saved proof, checks the original
-sources and law files, then repeats the build in a fresh directory. It
-requires the original paths, compiler versions and binary digests.
+Full replay audits the saved artifacts, sources and law files, then repeats
+the build in a fresh directory. BendTT checks the regenerated proof once.
+Gooxedo requires the saved and regenerated kernel inputs to have identical
+SHA-256 digests and compares the entire receipts, including the original
+paths, compiler versions and binary digests.
 Kernel-only replay works on a copy of the proof directory with just
 Python, Gooxedo and BendTT. It checks the artifact hashes, theorem
 statements and proof terms. New receipts use format 8. Both replay modes
