@@ -200,12 +200,20 @@ its cases. Repeated goals share a helper. This can handle branches ordered
 differently by the optimizer. The target proof still covers inputs outside
 the contract and checks agreement on faults as well as successful returns.
 
+Some accesses need no entry condition. For `opt_call_default`, a
+nonnegative i32 symbol field is widened and compared as a signed
+i64 with the length. The [sign extension theorem](../src/Bounds.bend)
+lets a [guard lemma](../src/LinkedGuard.bend) exclude the case where
+both signed comparisons pass and the unsigned bounds check fails.
+The helper applies only when the index in all three tests agrees
+after the specified sign extension.
+
 The proposed helpers have no authority over the laws. BendTT must check
 them against the original terms, and the same independent receipt checks
 apply. Kernel-only replay uses the saved proof and skips search. A limit
 on reductions, proof size or branch depth can stop generation even when
-a hand-written proof would work. The search makes no general inference
-that two different comparisons are logically related.
+a hand-written proof would work. Other relationships between comparisons
+can require additional lemmas.
 
 ## Automatic proofs with preconditions
 
@@ -250,6 +258,7 @@ a parameter or a JSON array with the operation first.
 | --- | --- |
 | `true`, `false`, `0` through `8191` | Boolean or small natural literal |
 | `68719476736` and other powers of two up to `2^62` | A single bit, for example the mask for `F_DIVERGES`. Write the integer in decimal. |
+| `-1` and other `-2^k` for `0 ≤ k ≤ 63` | Signed i64 boundary literals. Write the integer in decimal. |
 | `4294967295` and other `2^k - 1` up to `k = 63` | Exact width limits. Write the integer in decimal. The model represents large limits symbolically. |
 | `["!", a]`, `["&&", a, b]`, `["||", a, b]` | Boolean operations with short-circuit evaluation |
 | `["if", test, yes, no]` | Evaluate the selected arm. Both arms must be Boolean or both must be words. |

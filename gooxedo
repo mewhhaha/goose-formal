@@ -34,7 +34,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Intervals.bend", "Compiler.bend", "Endia
                      "Field.bend", "Write.bend", "Paths.bend", "Query.bend", "TypeQuery.bend", "TypeRow.bend",
                      "TypeSize.bend", "SizeMachine.bend", "QueryBranch.bend",
                      "Owner.bend", "Scalar.bend", "Lifetime.bend", "Lookup.bend", "Auto.bend", "Guard.bend",
-                     "PathSearch.bend", "Assume.bend", "Mask.bend", "MaskWrite.bend", "Leb.bend",
+                     "PathSearch.bend", "LinkedGuard.bend", "Assume.bend", "Mask.bend", "MaskWrite.bend", "Leb.bend",
                      "Groups.bend", "LebWrite.bend", "LebMachine.bend", "Complement.bend",
                      "Sleb.bend", "SignedGroups.bend", "SignedWrite.bend", "SignedMachine.bend",
                      "Width.bend", "WidthMachine.bend", "Rows.bend", "ArraySymbol.bend", "Parts.bend",

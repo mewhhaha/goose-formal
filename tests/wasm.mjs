@@ -482,6 +482,30 @@ if (name === "lookup" && wasm.empty_pages) {
       assert(before.equals(bytes));
     }
   }
+} else if (name === "opt_call_default") {
+  const symbols = [];
+  for (const flags of [0n, 64n, -65n, -1n]) {
+    for (const index of [32n, 33n, 34n, 35n, (1n << 32n) + 33n]) symbols.push({flags, index});
+  }
+  for (const rows of [[], symbols]) {
+    const {p, c: node, bytes} = programTables([], [], rows);
+    const before = Buffer.from(bytes);
+    for (const kind of [-1, 19, 20, 21]) for (const aux of [-2147483648, -1, 0, 1, 2147483647]) {
+      for (const symbol of [-2147483648, -1, ...rows.keys(), rows.length, 2147483647]) {
+        for (const dst of [bytes, before]) {
+          dst.writeInt32LE(kind, node + 16);
+          dst.writeInt32LE(symbol, node + 52);
+          dst.writeInt32LE(aux, node + 60);
+        }
+        const entry = rows[symbol];
+        const allowed = kind === 20 && aux >= 0 && entry && (entry.flags & 64n)
+          && (entry.index === 33n || entry.index === 34n);
+        assert.equal(call(p, node), allowed ? BigInt(aux) : -1n);
+      }
+    }
+    assert(bytes.equals(before));
+    assert.equal(instance.exports.a.value, 0);
+  }
 } else if (name === "life_same") {
   const types = [];
   for (let kind = 0; kind <= 11; kind++) {

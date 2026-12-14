@@ -444,15 +444,20 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [145 functions](examples/compiler.json)
-in that build. They include 138 compiler routines and seven
+as one optimized Wasm library and proves [146 functions](examples/compiler.json)
+in that build. They include 139 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,658 implemented top-level functions in the checked selfhost sources
+2,657 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
+- `opt_call_default` returns the auxiliary index for eligible calls
+  to built-ins 33 and 34 and −1 otherwise. The
+  [mixed-width guard](src/LinkedGuard.bend) proves that the signed
+  comparisons on the symbol field and its widened value imply the
+  unsigned table check. This proof has no entry precondition.
 - The [table contracts](examples/tables/links) include `life_same`.
   Equal IDs agree without a read, even when both are negative. Distinct
   nonnegative IDs require two rows. Equality then depends on the type

@@ -10,6 +10,7 @@ import re
 import shutil
 import sys
 import tempfile
+from itertools import product
 from pathlib import Path
 
 import proof_search
@@ -37,6 +38,7 @@ def abstract(prefix):
 
 class Search:
     def __init__(self, book, params, prefix, predicate=False):
+        self.used_guards = set()
         self.predicate = predicate
         self.size = 0
         self.book = book
@@ -65,6 +67,59 @@ class Search:
             "could not prove the remaining branch " + str([x.pretty()[:225] for x in data])
         )
 
+    def bounds(self, data, pivot):
+        # The lower comparison can take place before sign extension.
+        # Require the *same* widened index in the upper and row checks.
+        if pivot.name not in ("Signed_3a_compare", "Signed_3a_compare32"):
+            return None
+        index, zero = pivot.args
+        if zero != Term("#", (0,)):
+            return None
+        wide = pivot.name.endswith("32")
+        key = Term("Bits_3a_extend", (Term("#", (31,)), Term("#", (32,)), index)) if wide else index
+        seen = dict.fromkeys(t for x in data for t in terms(x))
+        for upper in seen:
+            if upper.name != "Signed_3a_compare" or upper.args[0] != key:
+                continue
+            size = upper.args[1]
+            inside = Term("Cmp.is__lt", (Term("Nat.cmp", (key, size)),))
+            if inside in seen:
+                lemma = "D.covered" if wide else "H.covered"
+                self.used_guards.add(lemma)
+                return (inside, pivot, upper), f"{lemma}({index.pretty()}, {size.pretty()})"
+        return None
+
+    def covered(self, data, bindings, args, tests, valid):
+        # Give each case evidence that a passing signed interval test
+        # forces a successful unsigned read. Only two branches are empty.
+        def specialize(values):
+            result = data
+            for key, value in zip(tests, values):
+                result = tuple(replace(x, key, value) for x in result)
+            return result
+
+        goal = self.statement(
+            [x.pretty() for x in specialize(map(abstract, ("inside", "lo", "hi")))]
+        )
+        cases = []
+        orders = ("LT", "EQ", "GT")
+        for bit, lo, hi in product(("True", "False"), orders, orders):
+            cs = [Term("." + tag) for tag in (bit, lo, hi)]
+            branch = tuple(map(self.simplify, specialize(cs)))
+            if bit == "False" and lo != "LT" and hi == "LT":
+                impossible = self.statement([x.pretty() for x in branch])
+                result = f"Empty.absurd({impossible},valid)"
+            else:
+                result = self.prove(*branch)
+            pattern = " ".join(c.pretty() for c in cs)
+            cases.append(f"    case {pattern}:\n      {result}")
+        name = self.prefix + str(len(self.helpers))
+        self.helpers.append(
+            f"def {name}({bindings}+inside: Bool, +lo: Cmp, +hi: Cmp, valid: H.Covered(inside,lo,hi)) ->\n"
+            f"  {goal}:\n  match inside lo hi:\n" + "\n".join(cases)
+        )
+        return name + "(" + ", ".join([*args, *(t.pretty() for t in tests), valid]) + ")"
+
     def statement(self, goal):
         left = goal[0]
         if len(goal) == 2:
@@ -90,23 +145,29 @@ class Search:
             raise Unsupported("branch budget exhausted")
         self.active.add(data)
         pivot, kind, cases = self.pivot(data)
-        goal = [replace(x, pivot, abstract("decision")).pretty() for x in data]
-        body = []
-        for ctor in cases:
-            specialized = tuple(self.simplify(replace(x, pivot, Term("." + ctor))) for x in data)
-            proof = self.prove(*specialized)
-            body.append(f"    case {ctor}{{}}:\n      {proof}")
-        name = self.prefix + str(len(self.helpers))
         scope = {a.name[1:] for x in data for a in terms(x) if a.name.startswith("$")}
         args = [k for k in self.params if k in scope]
         binders = ", ".join(f"+{k}: {self.params[k]}" for k in args)
         if binders:
             binders += ", "
-        self.helpers.append(
-            f"def {name}({binders}decision: {kind}) ->\n  {self.statement(goal)}:\n  match decision:\n"
-            + "\n".join(body)
-        )
-        value = name + "(" + ", ".join([*args, pivot.pretty()]) + ")"
+        coverage = self.bounds(data, pivot) if self.prefix != "part" else None
+        if coverage:
+            value = self.covered(data, binders, args, *coverage)
+        else:
+            goal = [replace(x, pivot, abstract("decision")).pretty() for x in data]
+            body = []
+            for ctor in cases:
+                specialized = tuple(
+                    self.simplify(replace(x, pivot, Term("." + ctor))) for x in data
+                )
+                proof = self.prove(*specialized)
+                body.append(f"    case {ctor}{{}}:\n      {proof}")
+            name = self.prefix + str(len(self.helpers))
+            self.helpers.append(
+                f"def {name}({binders}decision: {kind}) ->\n  {self.statement(goal)}:\n  match decision:\n"
+                + "\n".join(body)
+            )
+            value = name + "(" + ", ".join([*args, pivot.pretty()]) + ")"
         self.size += len(self.helpers[-1])
         if self.size > 400_000:
             raise Unsupported("proof generation limit reached")
@@ -156,7 +217,9 @@ def inspect(bend, run, source, modules, expected):
             # Drop encoding laws and unrecovered proof holes. Use only
             # the emitted instruction bodies and the argument layout.
             code = re.findall(
-                r"^def (?:code|callee\d+|inputs)\(.*\n(?:  .*\n)+", modules["Target.bend"], re.MULTILINE
+                r"^def (?:code|callee\d+|inputs)\(.*\n(?:  .*\n)+",
+                modules["Target.bend"],
+                re.MULTILINE,
             )
             program = (
                 "import Base\nimport ./Wasm.bend as W\nimport ./Semantics.bend as S\n\n"
@@ -227,6 +290,7 @@ def Safety.total({binders}):
     ]
     if entry:
         script.append(proof_search.witness(capture, names, contracts.scope["entry"]["requires"]))
+    guards = set(total.used_guards)
     if expected is not None:
         desired = evaluate(book.invoke("expected", ()))
         post = Search(book, params, "post")
@@ -242,7 +306,12 @@ def Safety.total({binders}):
   {S.predicate(x) == S.predicate(y) : Maybe<&2,Bool>}:
   %proof : {S.predicate(x) == S.predicate(_) : Maybe<&2,Bool>}
   {==}""")
+        guards.update(post.used_guards)
         script.extend([*post.helpers, f"def L.returns({binders}):\n{repeat}  {term}"])
+    if guards:
+        script[0] += "import ./Guard.bend as H\n"
+    if "D.covered" in guards:
+        script[0] += "import ./LinkedGuard.bend as D\n"
     backend = None
     if target:
         # Execution is unconditional. Even on excluded rows, both

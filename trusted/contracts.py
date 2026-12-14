@@ -25,11 +25,13 @@ def condition(expr, args):
     if type(expr) is bool:
         return "bit", ("G.Boolean", ("True" if expr else "False",))
     if type(expr) is int:
+        if -(1 << 63) <= expr < 0 and (-expr) & (-expr - 1) == 0:
+            return "i64", ("G.Boundary", ("True",), (-expr).bit_length() - 1)
         if 8191 < expr < (1 << 63) and expr & (expr + 1) == 0:
             return "word", ("G.Boundary", ("False",), expr.bit_length())
         if 8191 < expr < (1 << 63) and expr & (expr - 1) == 0:
             return "word", ("G.Power", expr.bit_length() - 1)
-        require(0 <= expr <= 8191, "expected 0..8191, 2^k for k < 63 or 2^k - 1 for k <= 63")
+        require(0 <= expr <= 8191, "expected 0..8191, 2^k for k < 63, -2^k or 2^k - 1 for k <= 63")
         return "word", ("G.Integer", expr)
     if type(expr) is str:
         require(expr in args, f"unknown parameter {expr!r}")
