@@ -33,7 +33,7 @@ def verify(source, name, proofs, *options, failure=None):
                 folder = Path(line.removeprefix("Proof directory "))
                 if (folder / "receipt.json").exists():
                     raise AssertionError("failed check produced a receipt")
-        return
+        return output
     if result.returncode:
         raise AssertionError(output)
     return checked_folder(Path(result.stdout.splitlines()[-1]), source, name)
@@ -1223,7 +1223,9 @@ def law_files(work):
     stale = subprocess.run([CLI, "replay", module], capture_output=True, text=True)
     if not stale.returncode or "LAWS.bend mismatch" not in stale.stderr:
         raise AssertionError(f"changed law file escaped replay: {stale}")
-    verify(source, "weekday", laws, "--wasm", "-O2", failure="L.monday_to_friday")
+    failure = verify(source, "weekday", laws, "--wasm", "-O2", failure="L.monday_to_friday")
+    if (f"{source}:2:11" not in failure or f"{laws}:4:" not in failure or "day = 6n" not in failure):
+        raise AssertionError(f"missing original source, law or failed case: {failure}")
     laws.write_text("""import Base
 import ./Model.bend as Model
 

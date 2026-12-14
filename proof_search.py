@@ -238,25 +238,57 @@ def Safety.total({binders}):
   L.defined({binders})"""
 
 
-def fill_laws(source, capture):
-    """Propose ordinary Bend terms, leaving the input statements untouched."""
+def law_headers(source):
     # Read just enough syntax to choose cases. Bend parses and checks the
     # original file. A missed binder or literal can only cost a proof.
     source = re.sub(r"#[^\n]*", "", source)
     parts = re.split(r"^law ([A-Za-z][A-Za-z0-9_]*):[ \t]*$", source, flags=re.M)
-    proofs = []
+    line_no = 1 + parts[0].count("\n")
     for law, body in zip(parts[1::2], parts[2::2]):
-        types = []
+        binders = []
         for line in body.splitlines():
             text = line.strip()
             if not text:
                 continue
             if not text.startswith("for "):
                 break
-            binder = re.fullmatch(r"for\s+[+~-]?[A-Za-z_]\w*\s*:\s*(.+)", text)
+            binder = re.fullmatch(r"for\s+[+~-]?([A-Za-z_]\w*)\s*:\s*(.+)", text)
             if not binder:
                 raise ValueError(f"expected a binder on its own line in law {law}")
-            types.append(binder[1])
+            binders.append(binder.groups())
+        yield law, line_no, binders, body
+        line_no += body.count("\n")
+
+
+def law_diagnostic(path, source, error):
+    """Use Bend's failure context for hints only, never for a verdict."""
+    location = re.search(r"^Location: (\S+)", error, re.M)
+    goal = location[1] if location else ""
+    if goal.startswith("Target."):
+        return f"Could not prove Wasm agreement ({goal}). Inspect Target.bend and the emitted code."
+    if goal.startswith("Safety."):
+        return f"Could not prove {goal}. Check input preconditions and operations that can fail."
+    for law, line_no, binders, _ in law_headers(source):
+        if goal != f"L.{law}":
+            continue
+        message = f"{path}:{line_no}: could not prove law {law}"
+        # Only interpret the branch directly above the failing proof term.
+        case = re.search(r"^\d+ *\| +case ([^\n:]+):\n\d+>\| +\{==\}", error[location.end():].partition("-->")[0], re.M)
+        if case:
+            selected = [n for n, ty in binders if ty == "Bool" or (ty == "Nat" and len(binders) == 1)]
+            values = case[1].split()
+            if selected and len(selected) == len(values):
+                context = ", ".join(f"{n} = {v}" for n, v in zip(selected, values))
+                message += f" in case {context}"
+        return message
+    return f"Check the Bend statements in {path}."
+
+
+def fill_laws(source, capture):
+    """Propose ordinary Bend terms, leaving the input statements untouched."""
+    proofs = []
+    for law, _, binders, body in law_headers(source):
+        types = [ty for _, ty in binders]
         args = [f"arg{k}" for k in range(len(types))]
         flags = [name for name, ty in zip(args, types) if ty == "Bool"]
         number = args[0] if types == ["Nat"] else None

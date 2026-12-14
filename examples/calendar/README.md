@@ -38,8 +38,9 @@ sed 's/6n/7n/' examples/calendar/weekday.bend > "$d/weekday.bend"
 ./gooxedo verify "$d/calendar.goose" weekday "$d/weekday.bend" --wasm -O2
 ```
 
-This includes Saturday. The proof of `monday_to_friday` fails at day 6
-and the failed run issues no receipt. Full replay of the earlier receipt
+This includes Saturday. Gooxedo points to the declaration in
+`calendar.goose`, the law in `weekday.bend` and the failing case
+`day = 6n`. The failed run issues no receipt. Full replay of the earlier receipt
 now reports `LAWS.bend mismatch`. You can still check the archived
 proof with `./gooxedo replay "$receipt" --kernel-only`.
 

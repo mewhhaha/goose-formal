@@ -203,7 +203,15 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
     if archive:
         modulecheck.require_selection(tables, map(int, selectors[1::2]), tree, complete)
         (archive / "Checked.json").write_bytes(ir)
-    models = run(EXTRACT, *selectors, data=ir).split(b"\0")
+    try:
+        models = run(EXTRACT, *selectors, data=ir).split(b"\0")
+    except ValueError as error:
+        if len(requests) != 1:
+            raise
+        root = tables["nodes"][int(selectors[1])]
+        token = tables["tokens"][root["token"]]
+        where = f"{targets[0]}:{token['line']}:{token['column']}"
+        raise ValueError(f"{where}: {requests[0].function}: {error}") from error
     if len(models) != len(requests) or not all(models):
         raise ValueError("extractor did not return one model per function")
     inputs = {str(p): digest(p.read_bytes()) for p in paths}
@@ -372,7 +380,8 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         proof = proof_search.script(captured, contracts, post, supplied_laws)
     if supplied_laws:
         shutil.copyfile(proofs, folder / "LAWS.bend")
-        proof += "\n" + proof_search.fill_laws((folder / "LAWS.bend").read_text(), captured)
+        law_source = (folder / "LAWS.bend").read_text()
+        proof += "\n" + proof_search.fill_laws(law_source, captured)
     require_total(modules, captured, target, proof, contracts, manual_calls)
     if proofs is None:
         modules["LAWS.bend"] = proof_search.laws(modules["Safety.bend"], captured, contracts, expected)
@@ -406,15 +415,19 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
     # Keep temporary elaboration files on the same filesystem as the
     # proof when the caller has not chosen a different scratch directory.
     env.setdefault("TMPDIR", str(folder.resolve()))
-    try:
-        verdict = run(bend, "Verify.bend", "--verdict", cwd=folder, env=env).decode().strip()
-    except ValueError as error:
-        if not generate:
-            raise
+    result = subprocess.run([bend, "Verify.bend", "--verdict"], cwd=folder, env=env, capture_output=True)
+    # Keep each worker's Bend diagnostic together in parallel batches.
+    sys.stderr.buffer.write(result.stderr + (result.stdout if result.returncode else b""))
+    if result.returncode:
+        message = f"bend failed (exit {result.returncode})"
         if supplied_laws:
-            raise ValueError(f"{error}. Automatic proof did not close. Inspect {folder}/PROOF.bend "
-                             "or supply a directory with LAWS.bend and PROOF.bend.") from error
-        raise ValueError(f"{error}. Automatic proof did not close. See the goals in {folder}") from error
+            hint = proof_search.law_diagnostic(proofs, law_source, result.stderr.decode(errors="replace"))
+            message += (f"\n{hint}\nInspect the generated proofs in {folder} "
+                        "or supply a directory with LAWS.bend and PROOF.bend.")
+        elif generate:
+            message += f". Automatic proof did not close. See the goals in {folder}"
+        raise ValueError(message)
+    verdict = result.stdout.decode().strip()
     if verdict != VERDICT or not proof.is_file():
         raise ValueError(f"no complete BendTT verdict\n{verdict}")
     bendtt = {"sha256": digest(kernel.read_bytes())}
@@ -577,7 +590,16 @@ def verify(model, captured, target, receipt, proofs, conditions=None, archive=No
     else:
         folder = Path(tempfile.mkdtemp(prefix="proof-", dir=BUILD))
     print(f"Proof directory {folder}", file=sys.stderr, flush=True)
-    record = check(folder, model, captured, target, receipt, proofs.resolve() if proofs else None, conditions)
+    try:
+        record = check(folder, model, captured, target, receipt, proofs.resolve() if proofs else None, conditions)
+    except ValueError as error:
+        # Locate the selected declaration, including imported modules and overloads.
+        evidence = captured.evidence
+        root = next(n for n in evidence["nodes"] if n["id"] == evidence["root"])
+        token = next(t for t in evidence["tokens"] if t["id"] == root["token"])
+        source = receipt.get("module", receipt["source"])
+        where = f"{source}:{token['line']}:{token['column']}"
+        raise ValueError(f"{where}: {receipt['function']}: {error}") from error
     path = folder / "receipt.json"
     path.write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n")
     return path, record

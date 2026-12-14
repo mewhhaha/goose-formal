@@ -197,6 +197,12 @@ class Search:
             return f"(&a:Bool -> {{S.predicate({left}) == Some{{a}} : Maybe<&2,Bool>}})"
         return f"(&a:S.Atom -> {{{left} == S.Good{{a}} : S.Value}})"
 
+    def obligation(self, goal, *data):
+        try:
+            return self.prove(*data)
+        except Unsupported as error:
+            raise Unsupported(f"{goal}: {error}") from error
+
     def prove(self, *data):
         # A visible Good supplies an existential witness even when its
         # payload is an arbitrary expression in the theorem parameters.
@@ -351,7 +357,7 @@ import ./Assume.bend as U
         else book.invoke("Semantics_3a_word", (wrap("Zero"),))
     )
     total = Search(book, params, "total", capture.predicate)
-    result = total.prove(guarded(actual, outside))
+    result = total.obligation("Safety.total", guarded(actual, outside))
     if entry:
         method = "predicate" if capture.predicate else "value"
         result = f"U.{method}({condition},{observed},allowed,\n    {result})"
@@ -368,7 +374,7 @@ import ./Assume.bend as U
         desired = evaluate(book.invoke("expected", ()))
         post = Search(book, params, "post")
         fault = wrap("Semantics_3a_Fault")
-        term = post.prove(guarded(actual, fault), guarded(desired, fault))
+        term = post.obligation("L.returns", guarded(actual, fault), guarded(desired, fault))
         if entry:
             method = "same_bit" if capture.predicate else "equal"
             term = f"U.{method}({condition},{observed},G.eval(L.expected(),env,S.Exact{{}}),allowed,\n    {term})"
@@ -399,7 +405,7 @@ import ./Assume.bend as U
         code = book.invoke("Target_3a_code", ())
         compiled = book.invoke("Wasm_3a_run", (code, locals_, modulus))
         source_value = evaluate(tree, wrap("Semantics_3a_Modulo", modulus))
-        term = machine.prove(book.quote(compiled), book.quote(source_value))
+        term = machine.obligation("Target.execution", book.quote(compiled), book.quote(source_value))
         duplicate = "".join(f"  +{n} = {n}\n" for n in ps)
         start = IMPORTS + "import ./Wasm.bend as W\nimport ./Target.bend as Target\n"
         backend = (
