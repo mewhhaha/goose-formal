@@ -99,6 +99,16 @@
         "Semantics.bend": "7245542bd1f6a53bd7ab45ca0cf0b279b1476f820fbffa0fed854926581aa07c",
         "Goose.bend": "cb088f67eedddd4334cc18d4ff8b233bdbdc784ef9647969051a1c8661f32fb5"
       }
+    },
+    {
+      "declarations": 207,
+      "kernel_sha256": "616d47e78446a21ebcc56ea57dcd9d87705c66186b0164da12a5ef431a649f60",
+      "files": {
+        "Signed.bend": "4b1d9643dee650025e2bbccee2deee82d706e9dcd22198d7c714f3b9ae0c5c2b",
+        "Bits.bend": "4b2232921753f5002868e7f801433dce51319dca446b298e29b9a6dde893e5c0",
+        "Semantics.bend": "b3d61f6db98b569b7a4c426a787b27d0732bb7370b6b49c1e0454b553ce523f9",
+        "Goose.bend": "d2353ea41d919d779d55bdaf62b28fadc952071e5d03d7bfea45f1549bb7af02"
+      }
     }
   ],
   "wasm": [
@@ -251,6 +261,14 @@
       "kernel_sha256": "f0bcd06c1ba5c3b582d0d9f2a2562657cb8dd5778c439aa98919e99408e8e42a",
       "files": {
         "Wasm.bend": "f548797c4b513fba572fb2393ce1a1cbd568d8bd638de795ba11fc2701f1a9c8",
+        "Encode.bend": "b0c9567f8e1b6bc9f8dc7f5f9b898aa468b576ad4b5bafd30452d2a0393d136d"
+      }
+    },
+    {
+      "declarations": 258,
+      "kernel_sha256": "6f2ca56a50cc41ec4371f9ecf881059ef67f7217c796fa5531d4eee45ba05444",
+      "files": {
+        "Wasm.bend": "5067fd8f95473176cf0a598b851d79bedcfd4788ee8cbec6c33cf6990a9b16b2",
         "Encode.bend": "b0c9567f8e1b6bc9f8dc7f5f9b898aa468b576ad4b5bafd30452d2a0393d136d"
       }
     }
@@ -414,6 +432,16 @@
         "Memory.bend": "5f8d6a16d4975a812a018c1b8a8b45c9e2016426f7aa9ee0e3abf16778a0b40d",
         "Bounds.bend": "ae5b5726f285bd2270f878c2183df78345b2096ba3adf197f9f987364d265326",
         "Refine.bend": "936a4da235faac56f423751102a164a0134ddf9188574f197deee2d0f98089b8"
+      }
+    },
+    {
+      "declarations": 216,
+      "kernel_sha256": "c058564447e13a9e1068e14bd7f04481a84787b790781f8e43bb0f453c0d9f50",
+      "files": {
+        "Store.bend": "6a0fbe753434cc3d21893c96b52ea049857b247edbbd49397b954867291e8f79",
+        "Memory.bend": "5f8d6a16d4975a812a018c1b8a8b45c9e2016426f7aa9ee0e3abf16778a0b40d",
+        "Bounds.bend": "ae5b5726f285bd2270f878c2183df78345b2096ba3adf197f9f987364d265326",
+        "Refine.bend": "39dc750ef695b3a6cb7761e7ef97ae0101664e9cf8312d61180c8730e1dffc75"
       }
     }
   ]

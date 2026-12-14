@@ -1,0 +1,6 @@
+[
+  {
+    "function": "wb_counted_section_header",
+    "requires": ["<", ["+", "payload_len", 10], 4294967296]
+  }
+]

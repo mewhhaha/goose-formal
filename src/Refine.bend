@@ -195,7 +195,7 @@ def debit(m: Nat, negative: Bool, a: Nat, b: Nat) ->
 
 def arithmetic(
   op: S.Op, m: Nat, +a: Nat, +b: Nat
-) -> Refines(S.arithmetic(op, S.Exact{}, a, b), S.arithmetic(op, S.Modulo{m}, a, b)):
+) -> Refines(S.arithmetic(op, S.Exact{}, a, b), S.arithmetic(op, S.effective(S.Modulo{m},op), a, b)):
   match op:
     case S.BitOr{width}:
       {==}
@@ -244,7 +244,7 @@ def arithmetic(
 
 def right(
   op: S.Op, m: Nat, x: Nat, a: S.Value, b: S.Value, p: Refines(a, b)
-) -> Refines(S.right(op, S.Exact{}, x, a), S.right(op, S.Modulo{m}, x, b)):
+) -> Refines(S.right(op, S.Exact{}, x, a), S.right(op, S.effective(S.Modulo{m},op), x, b)):
   match a:
     case S.Fault{}:
       Unit{}
@@ -255,16 +255,16 @@ def right(
     case S.Good{S.Float{width, bits}}:
       Unit{}
     case S.Good{S.Limit{True{}, bits}}:
-      %p : Refines(S.negative(op, bits, x), S.right(op, S.Modulo{m}, x, _))
+      %p : Refines(S.negative(op, bits, x), S.right(op, S.effective(S.Modulo{m},op), x, _))
       refl(S.negative(op, bits, x))
     case S.Good{S.Limit{False{}, bits}}:
-      %p : Refines(S.threshold(op, True{}, bits, x), S.right(op, S.Modulo{m}, x, _))
+      %p : Refines(S.threshold(op, True{}, bits, x), S.right(op, S.effective(S.Modulo{m},op), x, _))
       refl(S.threshold(op, True{}, bits, x))
     case S.Good{S.Flags{bits}}:
-      %p : Refines(S.with_flags(op,x,bits), S.right(op, S.Modulo{m}, x, _))
+      %p : Refines(S.with_flags(op,x,bits), S.right(op, S.effective(S.Modulo{m},op), x, _))
       refl(S.with_flags(op,x,bits))
     case S.Good{S.Power{bits}}:
-      %p : Refines(S.threshold(op, False{}, bits, x), S.right(op, S.Modulo{m}, x, _))
+      %p : Refines(S.threshold(op, False{}, bits, x), S.right(op, S.effective(S.Modulo{m},op), x, _))
       refl(S.threshold(op, False{}, bits, x))
     case S.Good{S.Table{rows}}:
       Unit{}
@@ -281,7 +281,7 @@ def right(
     case S.Good{S.Pair{x, y}}:
       Unit{}
     case S.Good{S.Word{y}}:
-      %p : Refines(S.right(op, S.Exact{}, x, S.word(y)), S.right(op, S.Modulo{m}, x, _))
+      %p : Refines(S.right(op, S.Exact{}, x, S.word(y)), S.right(op, S.effective(S.Modulo{m},op), x, _))
       arithmetic(op, m, x, y)
 
 def combine(op: S.Op, bits: List<&2,Bool>, x: S.Value, y: S.Value, q: Refines(x,y)) ->

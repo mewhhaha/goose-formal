@@ -89,6 +89,17 @@ def final(+s: Bool, +x: Nat, p: {B.high(6n,x) == 0n : Nat} & {B.high(6n,x) == 0n
     {Some{Signed{s,C.word(7n,s,lo)}} == Some{Signed{s,_}} : Maybe<&2,Number>}
   {==}
 
+# Transport the bit count before applying the power of two. This avoids
+# reducing the unary weight of the two leading groups during conversion.
+def consume(+outer: Nat, +inner: Nat, +x: Nat,
+            size: {Nat.add(7n,6n+D.bits(inner)) == 6n+D.bits(outer) : Nat},
+            fit: Fits(1n+outer,x)) ->
+  Fits(1n+inner,B.high(7n,x)):
+  +tail : Nat = 6n+D.bits(inner)
+  D.quotient(7n,tail,x,
+    %Equal.sym(Nat,Nat.add(7n,tail),6n+D.bits(outer),size) : Z.Below(x,Z.weight(_))
+    fit)
+
 def remaining(n: Nat, +x: Nat, +y: Nat,
               eq: {B.high(6n,x) == 1n+y : Nat}, fit: Fits(1n+n,x)) ->
   Fits(n,B.high(7n,x)):
@@ -96,7 +107,8 @@ def remaining(n: Nat, +x: Nat, +y: Nat,
     case 0n:
       D.positive(y,%eq : Z.Below(_,1n) D.quotient(6n,0n,x,fit))
     case 1n+i:
-      D.quotient(7n,6n+D.bits(i),x,fit)
+      +i = i
+      consume(1n+i,i,x,{==},fit)
 
 def recover(+s: Bool, +x: Nat, +y: Nat, eq: {B.high(6n,x) == 1n+y : Nat}) ->
   {join(C.word(7n,s,x),Some{Signed{s,B.high(7n,x)}}) == Some{Signed{s,x}} : Maybe<&2,Number>}:
@@ -178,7 +190,8 @@ def one_more(+bytes: Nat, +x: Nat, +y: Nat,
     case 1n:
       small => impossible(y,%eq : {_ == 0n : Nat} C.zero(6n,x,small))
     case 2n+i:
-      small => need(D.quotient(7n,6n+D.bits(i),x,small))
+      +i = i
+      small => need(consume(1n+i,i,x,{==},small))
 
 def require_group(+n: Nat, +s: Bool, +x: Nat, +q: Nat, eq: {B.high(6n,x) == q : Nat} & {B.high(6n,x) == q : Nat},
                   fit: Fits(1n+n,x), f: Fits(n,B.high(7n,x)) ->

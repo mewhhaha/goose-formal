@@ -35,7 +35,7 @@ type Writer is Data:
 def call(writer: Writer, ptr: Nat, xs: List<&2,Nat>, x: Nat, m: Nat, fuel: Nat) -> S.Value:
   match writer:
     case Procedure{code,budget,base}:
-      W.run_in(code,H.arguments_in(base,ptr,xs,B.low(64n,x)),m,fuel,budget)
+      W.run_buffered(code,H.arguments_in(base,ptr,xs,B.low(64n,x)),m,fuel,budget)
 
 def run(fields: List<&2,Field>, +writer: Writer, +ptr: Nat, +xs: List<&2,Nat>, +ys: List<&2,Nat>,
         +i: Nat, +j: Nat, +cap: Nat, +m: Nat, +fuel: Nat) -> S.Value:

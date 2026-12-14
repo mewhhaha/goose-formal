@@ -1330,6 +1330,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Long{S.bound_result(S.Plus{},64n,negative,bits,b)}, s}, state}
     case Sub64{} Push{Long{b}, Push{Limit{negative,bits}, s}}:
       Run{ls, Push{Long{S.bound_result(S.Minus{},64n,negative,bits,b)}, s}, state}
+    case Add64{} Push{Long{b}, Push{Wide{a}, s}}:
+      Run{ls, Push{Wide{S.sum(64n,a,b)}, s}, state}
     case Add64{} Push{Long{by}, Push{Long{pos}, s}}:
       add64(pos, by, get(ls, 0n), ls, s, state)
     case Add64{} Push{Long{by}, Push{Index{i, limit}, s}}:
@@ -1775,13 +1777,6 @@ def invoke(body: Code, +arity: Nat, +stack: Stack, state: State, base: Locals) -
     case a s:
       Ordinary{enter(a,s,base,state)}
 
-def begin(invocation: Invocation) -> Flow:
-  match invocation:
-    case Ordinary{entry}:
-      entry
-    case Segment{entry,xs,ys,i,j,cap,top}:
-      entry
-
 def intact(result: S.Value) -> Bool:
   match result:
     case S.Good{S.Buffer{Nil{},more}}:
@@ -1828,39 +1823,66 @@ def return_to(invocation: Invocation, result: Flow, ls: Locals) -> Flow:
     case Segment{entry,xs,ys,i,j,cap,top}:
       merge(observe(result),ls,xs,ys,i,j,cap,top)
 
+# Wait for the segment budget before entering its body. Both arms
+# execute the original instructions. A proof with a symbolic budget
+# can reason about all caller paths without expanding every callee.
+def buffered(fuel: Nat, entry: Flow) -> Flow:
+  match fuel:
+    case 0n:
+      entry
+    case 1n+n:
+      entry
+
+def call_entry(action: Invocation, fuel: Nat) -> Flow:
+  match action:
+    case Segment{entry,xs,ys,i,j,cap,top}:
+      buffered(fuel,entry)
+    case Ordinary{entry}:
+      entry
+
+# An inlined helper uses the caller budget. A separate segment has
+# its own budget. In run both budgets are ten rounds.
+def call_limit(action: Invocation, caller: Nat, segment: Nat) -> Nat:
+  match action:
+    case Segment{entry,xs,ys,i,j,cap,top}:
+      segment
+    case Ordinary{entry}:
+      caller
+
 def machine(~handle: Code -> Locals -> State -> Flow -> Nat -> Nat -> Flow,
-            +code: Code, f: Flow, +m: Nat, +limit: Nat, +budget: Nat) -> Flow:
+            +code: Code, f: Flow, +m: Nat, +limit: Nat, +inner: Nat, +budget: Nat) -> Flow:
   match code f:
     case End{} x:
       x
     case c Fork{b, l, r}:
-      Fork{b, machine(~handle, c, l, m, limit, budget), machine(~handle, c, r, m, limit, budget)}
+      Fork{b, machine(~handle, c, l, m, limit, inner, budget), machine(~handle, c, r, m, limit, inner, budget)}
     case _ Jump{d, ls, state}:
       Jump{d, ls, state}
     case _ Exited{x, state}:
       Exited{x, state}
     case Step{i, tail} Run{ls, s, state}:
-      machine(~handle, tail, step_with(i, s, ls, state, m, budget), m, limit, budget)
+      machine(~handle, tail, step_with(i, s, ls, state, m, budget), m, limit, inner, budget)
     case Block{body, tail} Run{ls, saved, state}:
-      machine(~handle, tail, restore(saved, leave(machine(~handle, body, Run{ls, EmptyStack{}, state}, m, limit, budget))), m, limit, budget)
+      machine(~handle, tail, restore(saved, leave(machine(~handle, body, Run{ls, EmptyStack{}, state}, m, limit, inner, budget))), m, limit, inner, budget)
     case Loop{+body, tail} Run{+ls, EmptyStack{}, +state}:
-      first = machine(~handle, body, Run{ls, EmptyStack{}, state}, m, limit, budget)
-      machine(~handle, tail, handle(body, ls, state, first, m, limit), m, limit, budget)
+      first = machine(~handle, body, Run{ls, EmptyStack{}, state}, m, limit, inner, budget)
+      machine(~handle, tail, handle(body, ls, state, first, m, limit), m, limit, inner, budget)
     case Call{index, +arity, +body, tail} Run{+ls, +stack, state}:
       +context = invoke(body, arity, stack, state, shared(ls))
-      called = machine(~handle, body, begin(context), m, limit, unallocated(context,budget))
-      machine(~handle, tail, restore(pending(arity, stack), return_to(context, called, ls)), m, limit, budget)
+      called = machine(~handle, body, call_entry(context,inner), m,
+                       call_limit(context,limit,inner), inner, unallocated(context,budget))
+      machine(~handle, tail, restore(pending(arity, stack), return_to(context, called, ls)), m, limit, inner, budget)
     case IfVoid{yes, tail} Run{ls, Push{Flag{b}, saved}, state}:
       +state : Flow = Run{ls, EmptyStack{}, state}
-      machine(~handle, tail, restore(saved, leave(Fork{b, machine(~handle, yes, state, m, limit, budget), state})), m, limit, budget)
+      machine(~handle, tail, restore(saved, leave(Fork{b, machine(~handle, yes, state, m, limit, inner, budget), state})), m, limit, inner, budget)
     case If64{yes, no, tail} Run{ls, Push{Flag{b}, s}, state}:
       +state : Flow = Run{ls, s, state}
-      paths : Flow = Fork{b, machine(~handle, yes, state, m, limit, budget), machine(~handle, no, state, m, limit, budget)}
-      machine(~handle, tail, leave(paths), m, limit, budget)
+      paths : Flow = Fork{b, machine(~handle, yes, state, m, limit, inner, budget), machine(~handle, no, state, m, limit, inner, budget)}
+      machine(~handle, tail, leave(paths), m, limit, inner, budget)
     case If32{yes, no, tail} Run{ls, Push{Flag{b}, s}, state}:
       +state : Flow = Run{ls, s, state}
-      paths : Flow = Fork{b, machine(~handle, yes, state, m, limit, budget), machine(~handle, no, state, m, limit, budget)}
-      machine(~handle, tail, leave(paths), m, limit, budget)
+      paths : Flow = Fork{b, machine(~handle, yes, state, m, limit, inner, budget), machine(~handle, no, state, m, limit, inner, budget)}
+      machine(~handle, tail, leave(paths), m, limit, inner, budget)
     case _ _:
       Trap{}
 
@@ -1888,7 +1910,7 @@ def window(body: Code, ls: Locals) -> Locals:
 def iteration(body: Code, ls: Locals, state: State, m: Nat) -> Flow:
   # A repeated pass can use existing initialized scratch, but it
   # cannot allocate a fresh frame or advance the scratch pointer.
-  machine(~nested,body,Run{ls,EmptyStack{},state},m,0n,0n)
+  machine(~nested,body,Run{ls,EmptyStack{},state},m,0n,0n,0n)
 
 # Keep the next iteration suspended while proving one step at a
 # symbolic remaining budget. Both cases execute the identical body.
@@ -1926,8 +1948,8 @@ def bounded(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Na
     case other:
       loop_result(other,ls,state,first)
 
-def limited_in(code: Code, f: Flow, m: Nat, limit: Nat, budget: Nat) -> Flow:
-  machine(~bounded,code,f,m,limit,budget)
+def limited_in(code: Code, f: Flow, m: Nat, +limit: Nat, budget: Nat) -> Flow:
+  machine(~bounded,code,f,m,limit,limit,budget)
 
 def limited(code: Code, f: Flow, m: Nat, limit: Nat) -> Flow:
   limited_in(code,f,m,limit,scratch())
@@ -1938,6 +1960,14 @@ def exec(code: Code, f: Flow, m: Nat) -> Flow:
 def run_in(code: Code, +ls: Locals, m: Nat, limit: Nat, budget: Nat) -> S.Value:
   start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
   observe(limited_in(code,start,m,limit,budget))
+
+def run_buffered(code: Code, +ls: Locals, m: Nat, +limit: Nat, budget: Nat) -> S.Value:
+  start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
+  observe(limited_in(code,buffered(limit,start),m,limit,budget))
+
+def run_segments(+code: Code, +ls: Locals, m: Nat, limit: Nat, inner: Nat) -> S.Value:
+  start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
+  observe(machine(~bounded,code,start,m,limit,inner,allowance(code)))
 
 def run_with(code: Code, locals: Locals, m: Nat, limit: Nat) -> S.Value:
   +code = code

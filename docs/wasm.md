@@ -648,6 +648,31 @@ return to a block replacement in flat memory at the base address plus
 the original length plus the preceding fields. Bytes outside the
 replacement are unchanged. The segment accepts no static data.
 
+### Counted section headers
+
+[`wb_counted_section_header`](../examples/emission/counted) appends the
+low byte of the kind, the unsigned LEB128 encoding of the section length,
+then the unsigned LEB128 encoding of the count. The length includes the
+encoded count and excludes the kind and the length field itself. For
+example, a count of 128 occupies two bytes, so a payload of 126 bytes
+needs the two-byte length `80 01`.
+
+The [entry condition](../examples/emission/counted/conditions.json) leaves
+space for a ten-byte count in a 32-bit length. This conservative bound
+excludes some larger payloads that would fit with a short count. The
+[sum proof](../src/Positive.bend) shows that adding the actual width
+succeeds as a signed i64 operation and gives the mathematical length.
+The law covers the header in isolation. It says nothing about whether
+a later payload has that length or that many entries.
+
+The [execution proof](../examples/emission/counted/BACKEND.bend) handles
+both the call to `wb_u_width` and its inlined loop. At every exit it
+relates the remaining operations to two calls of the proved unsigned
+writer. The loop bound for a call stays symbolic until the composition
+step, which instantiates both bounds at ten. The wrapping equality also
+covers payloads outside the entry condition. The output needs 21 free
+bytes, regardless of the size of the subsequent payload.
+
 ### Writing instructions with immediates
 
 The [opcode](../examples/emission/instruction) and [memory](../examples/emission/memory)

@@ -767,7 +767,21 @@ def combine(b: Value, op: Op, xs: List<&2,Bool>) -> Value:
     case _ _:
       Fault{}
 
-def binary(op: Op, policy: Policy, a: Value, b: Value) -> Value:
+# Only subtraction consults the arithmetic policy among binary ops.
+# Select it before inspecting either operand, so even a conditional
+# or faulting expression can be passed intact to a bitwise writer.
+def effective(policy: Policy, op: Op) -> Policy:
+  match policy op:
+    case Exact{} _:
+      Exact{}
+    case Modulo{m} Sub{}:
+      Modulo{m}
+    case Modulo{m} SignedSub{}:
+      Modulo{m}
+    case _ _:
+      Exact{}
+
+def binary_with(op: Op, policy: Policy, a: Value, b: Value) -> Value:
   match a:
     case Fault{}:
       Fault{}
@@ -781,6 +795,9 @@ def binary(op: Op, policy: Policy, a: Value, b: Value) -> Value:
       combine(b, op, xs)
     case _:
       Fault{}
+
+def binary(+op: Op, policy: Policy, a: Value, b: Value) -> Value:
+  binary_with(op,effective(policy,op),a,b)
 
 # var i = 0; while i < limit && data[i] op byte { i++; }
 # The comparison short-circuits the load. At zero remaining iterations

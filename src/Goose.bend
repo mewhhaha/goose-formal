@@ -80,22 +80,91 @@ def copies(fuel: Nat, +out: Nat, +state: Nat, +body: Expr) -> Expr:
     case 1n+n:
       Step{out,state,body,copies(n,out,state,body)}
 
-# Writer loops occur in statement position. Keep the updates as ordinary
-# strict lets. A path exhausting the budget must fail the totality proof.
+# Expand bounded loops wherever a callee occurs. A loop inside an
+# argument, condition or conversion has the same budget as a root loop.
+# Exhaustion reaches Abort and must be excluded by the totality proof.
 def prepare(e: Expr) -> Expr:
   match e:
     case Loop{limit, out, state, body}:
       copies(limit,out,state,prepare(body))
-    case Call{i, frame}:
-      Call{i,prepare(frame)}
-    case Block{x}:
-      Block{prepare(x)}
-    case Return{x}:
-      Return{prepare(x)}
-    case Let{i, x, tail}:
-      Let{i,prepare(x),prepare(tail)}
-    case If{c, y, n}:
-      If{c,prepare(y),prepare(n)}
+    case Update{symbol, ordinal, value}:
+      Update{symbol, ordinal, prepare(value)}
+    case Length{slice}:
+      Length{prepare(slice)}
+    case Index{slice, at}:
+      Index{prepare(slice), prepare(at)}
+    case Column{table, address}:
+      Column{prepare(table), prepare(address)}
+    case Endpoint{left, right}:
+      Endpoint{prepare(left), prepare(right)}
+    case Limit{view, sum}:
+      Limit{prepare(view), prepare(sum)}
+    case Slice{slice, bounds}:
+      Slice{prepare(slice), prepare(bounds)}
+    case While{limit, data, op, byte}:
+      While{prepare(limit), prepare(data), op, byte}
+    case Advance{record, amount}:
+      Advance{prepare(record), prepare(amount)}
+    case Append{buffer, bytes}:
+      Append{prepare(buffer), prepare(bytes)}
+    case Push{buffer, byte}:
+      Push{prepare(buffer), prepare(byte)}
+    case Unsigned{operand}:
+      Unsigned{prepare(operand)}
+    case Narrow{width, operand}:
+      Narrow{width, prepare(operand)}
+    case CheckedNarrow{width, operand}:
+      CheckedNarrow{width, prepare(operand)}
+    case Shr{operand, count}:
+      Shr{prepare(operand), prepare(count)}
+    case SignedShr{operand, count}:
+      SignedShr{prepare(operand), prepare(count)}
+    case Step{out, state, body, rest}:
+      Step{out, state, prepare(body), prepare(rest)}
+    case Pair{first, second}:
+      Pair{prepare(first), prepare(second)}
+    case First{pair}:
+      First{prepare(pair)}
+    case Second{pair}:
+      Second{prepare(pair)}
+    case From32{operand}:
+      From32{prepare(operand)}
+    case From64{operand}:
+      From64{prepare(operand)}
+    case To32{operand}:
+      To32{prepare(operand)}
+    case To64{operand}:
+      To64{prepare(operand)}
+    case WrapI8{operand}:
+      WrapI8{prepare(operand)}
+    case WrapI16{operand}:
+      WrapI16{prepare(operand)}
+    case Widen16{operand}:
+      Widen16{prepare(operand)}
+    case Widen32{operand}:
+      Widen32{prepare(operand)}
+    case Reinterpret{width, operand}:
+      Reinterpret{width, prepare(operand)}
+    case Call{function, frame}:
+      Call{function, prepare(frame)}
+    case CastU64{operand}:
+      CastU64{prepare(operand)}
+    case WrapU64{operand}:
+      WrapU64{prepare(operand)}
+    case Not{operand}:
+      Not{prepare(operand)}
+    case Compute{op, check, left, right}:
+      Compute{op, check, prepare(left), prepare(right)}
+    case Binary{op, left, right}:
+      Binary{op, prepare(left), prepare(right)}
+    case If{condition, yes, no}:
+      If{prepare(condition), prepare(yes), prepare(no)}
+    case Let{symbol, initial, rest}:
+      Let{symbol, prepare(initial), prepare(rest)}
+    case Return{result}:
+      Return{prepare(result)}
+    case Block{body}:
+      Block{prepare(body)}
     case other:
       other
 

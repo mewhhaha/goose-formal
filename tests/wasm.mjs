@@ -1944,14 +1944,14 @@ if (name === "at" && signature.projected) {
     assert.equal(instance.exports.p.value, sp);
   }
   assert(before.equals(Buffer.from(instance.exports.memory.buffer)));
-} else if (["wb_name", "wb_section", "wb_signature", "wb_import", "wb_export"].includes(name)) {
+} else if (["wb_name", "wb_section", "wb_counted_section_header", "wb_signature", "wb_import", "wb_export"].includes(name)) {
   const layouts = {
     wb_name: [10, [1]], wb_section: [11, [2]], wb_signature: [21, [1, 2]],
-    wb_export: [21, [1]], wb_import: [31, [1, 2]],
+    wb_export: [21, [1]], wb_import: [31, [1, 2]], wb_counted_section_header: [21, []],
   };
   const [fixed, inputs] = layouts[name];
   assert.equal(wasm.spare_bytes, fixed);
-  assert.deepEqual(wasm.spare_lengths, inputs);
+  assert.deepEqual(wasm.spare_lengths ?? [], inputs);
   const memory = instance.exports.memory.buffer;
   const actual = Buffer.from(memory);
   const expected = Buffer.from(actual);
@@ -1963,7 +1963,7 @@ if (name === "at" && signature.projected) {
   let checks = 0;
   for (let i = 0; i < 256; i++) {
     const prefix = [0, 1, 19, 257][i % 4];
-    const a = lengths[i % lengths.length];
+    const a = inputs.length ? lengths[i % lengths.length] : 0;
     const b = inputs.length === 2 ? lengths[(i * 3 + 5) % lengths.length] : 0;
     const spare = fixed + a + b;
     // Alternate exact-fit payloads and source slices ending at the last
@@ -1992,7 +1992,13 @@ if (name === "at" && signature.projected) {
     const x = field(src, a), y = field(src + a, b);
     const tag = Buffer.of(i);
     const tail = Buffer.from(encoded);
+    // Check transitions where the length of the count changes the
+    // length of the payload field, plus the highest admitted payload.
+    const width = BigInt(tail.length);
+    const payload = [0n, 128n - width - 1n, 128n - width, 16384n - width - 1n,
+                     16384n - width, 2n ** 32n - 11n, 2n ** 63n - 1n, -1n][i % 8];
     const [args, parts] = {
+      wb_counted_section_header: [[kind, index, payload], [tag, Buffer.from(lebBytes(payload + width)), tail]],
       wb_name: [[first], [x]],
       wb_section: [[kind, first], [tag, x]],
       wb_signature: [[first, second], [Buffer.of(0x60), x, y]],

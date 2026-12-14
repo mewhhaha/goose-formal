@@ -55,6 +55,7 @@
   {"function": "wb_mem", "module": "wasm.goose", "proofs": "emission/memory"},
   {"function": "wb_name", "module": "wasm.goose", "proofs": "emission/name"},
   {"function": "wb_section", "module": "wasm.goose", "proofs": "emission/section"},
+  {"function": "wb_counted_section_header", "module": "wasm.goose", "proofs": "emission/counted", "contracts": "emission/counted/conditions.json"},
   {"function": "wb_signature", "module": "wasm.goose", "proofs": "emission/signature"},
   {"function": "wb_export", "module": "wasm.goose", "proofs": "emission/export"},
   {"function": "wb_import", "module": "wasm.goose", "proofs": "emission/import"},

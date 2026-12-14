@@ -276,6 +276,7 @@ source and the emitted Wasm, run
 position in an output buffer. The source and Wasm proofs cover a
 [length-prefixed name](examples/emission/name), a
 [section](examples/emission/section), a
+[counted section header](examples/emission/counted), a
 [function signature](examples/emission/signature) and
 [import](examples/emission/import) and [export](examples/emission/export)
 entries. Each law specifies the complete appended byte sequence, including
@@ -450,13 +451,13 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [155 functions](examples/compiler.json)
-in that build. They include 148 compiler routines and seven
+as one optimized Wasm library and proves [156 functions](examples/compiler.json)
+in that build. They include 149 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,648 implemented top-level functions in the checked selfhost sources
+2,647 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
 - `opt_add_safe` and `opt_sub_safe` return true exactly when the signed
@@ -569,6 +570,10 @@ as unproved. This count depends on the checkout.
   [signatures](examples/emission/signature), [imports](examples/emission/import)
   and [exports](examples/emission/export) append the specified fields
   in order, preserving the prefix across successive length encodings.
+- [Counted section headers](examples/emission/counted) use the encoded
+  width of the count when computing the section length. The
+  [proof](docs/wasm.md#counted-section-headers) covers every count
+  and payload sizes up to `2^32 - 11` inclusive.
 - The [Wasm instruction and cache byte writers](examples/emission/byte)
   append exactly the low eight bits of an i64, preserving the original
   buffer. The [mask proof](src/Mask.bend) shows why the checked `as u8`
