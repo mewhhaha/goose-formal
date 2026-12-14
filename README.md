@@ -450,15 +450,20 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [153 functions](examples/compiler.json)
-in that build. They include 146 compiler routines and seven
+as one optimized Wasm library and proves [155 functions](examples/compiler.json)
+in that build. They include 148 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,650 implemented top-level functions in the checked selfhost sources
+2,648 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
+- `opt_add_safe` and `opt_sub_safe` return true exactly when the signed
+  mathematical result is representable in i64. Both
+  [optimizer proofs](examples/optimizer/overflow) are unconditional and
+  include safety of the threshold arithmetic itself. See the
+  [endpoint argument](docs/wasm.md#optimizer-overflow-checks).
 - `cg_binding_result_type` returns `-2 - first` whenever the subtraction
   [fits](examples/codegen/binding.json). `cg_align` returns the input for
   alignment at most one. Otherwise its [contract](examples/codegen/align.json)

@@ -524,6 +524,19 @@ if (name === "at" && signature.projected) {
     assert(bytes.equals(before));
     assert.equal(instance.exports.a.value, 0);
   }
+} else if (name === "opt_add_safe" || name === "opt_sub_safe") {
+  const high = (1n << 63n) - 1n, low = -high - 1n;
+  const samples = [low, low + 1n, low + 2n, -2n, -1n, 0n, 1n, 2n, high - 2n, high - 1n, high];
+  for (let i = 2n; i < 63n; i++) samples.push(1n << i, -(1n << i));
+  for (const b of samples) {
+    const delta = name === "opt_add_safe" ? b : -b;
+    const edge = (delta > 0n ? high : low) - delta;
+    for (const a of [...samples, edge - 1n, edge, edge + 1n]) {
+      if (a < low || a > high) continue;
+      const result = name === "opt_add_safe" ? a + b : a - b;
+      assert.equal(call(a, b), Number(low <= result && result <= high));
+    }
+  }
 } else if (["add", "subtract", "cg_binding_result_type", "cg_align"].includes(name)) {
   const high = (1n << 63n) - 1n, low = -high - 1n;
   const inputs = [low, low + 1n, low + 2n, -256n, -2n, -1n, 0n, 1n, 2n, 3n,

@@ -1232,7 +1232,18 @@ def signed_math(work):
                            capture_output=True, text=True)
     if not check.returncode or "Target.execution" not in check.stdout + check.stderr:
         raise AssertionError(f"unexpected arithmetic verdict: {check}")
-    print("Signed sums and differences passed. A missing guard and a re-encoded subtraction failed")
+    # This rejects a + b == INT64_MAX when b is positive. Both source
+    # captures agree on the mistake, so the independent law must catch it.
+    wrong = work / "strict.goose"
+    wrong.write_text("""export fn opt_add_safe(a: i64, b: i64) -> bool {
+    if b > 0 { return a < 9223372036854775807 - b; }
+    if b < 0 { return a >= -9223372036854775808 - b; }
+    return true;
+}
+""")
+    verify(wrong, "opt_add_safe", ROOT / "examples/optimizer/overflow", "--library",
+           failure="Location: reduces")
+    print("Signed sums and differences passed. A missing guard, wrong opcode and strict endpoint failed")
 
 
 def compact_masks(work):

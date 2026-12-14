@@ -108,6 +108,25 @@ read from memory still rely on the documented ABI bounds. The arithmetic
 library is included in these receipts. The contract still determines
 which specific property of the program was proved.
 
+## Optimizer overflow checks
+
+The [optimizer contracts](../examples/optimizer/overflow/laws) use the
+same signed interval for addition and subtraction. They include
+all pairs of inputs, even when the arithmetic the compiler is considering
+would overflow. For example, `opt_sub_safe(0, INT64_MIN)` must return
+false. The optimizer can decide this without negating `INT64_MIN`.
+
+[Threshold.bend](../src/Threshold.bend) proves that a nonnegative
+increment needs only the upper bound check. A nonpositive increment
+needs only the lower bound. [Edges.bend](../src/Edges.bend) proves that
+computing the threshold with the inverse operation is safe on the
+chosen branch. [Overflow.bend](../src/Overflow.bend) connects the
+signed comparison with zero, the compressed i64 literals and the
+conditional returns to the interval test. A separate [execution
+proof](../examples/optimizer/overflow/BACKEND.bend) covers the reversed
+branch tests emitted by both Wasm builds. Changing `<=` to `<` in the
+positive branch of the addition check fails the source proof.
+
 ## Flag tests
 
 The [bitwise proof](../src/Bits.bend) relates the finite AND operation
