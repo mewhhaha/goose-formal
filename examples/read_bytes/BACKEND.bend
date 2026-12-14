@@ -35,7 +35,7 @@ def Target.execution(data, at, size, ptr, modulus):
   +ok = V.fits(S.count(data), at, size)
   Equal.trans(S.Value, run, S.Good{out}, source,
     Equal.trans(S.Value, run, S.choose(S.bit(ok), hit(data, at, size), miss(data)), S.Good{out},
-      P.packed(S.count(data), at, size, m, n => hit(data, at, n), miss(data)),
+      P.packed(S.count(data), at, size, 64n, n => hit(data, at, n), miss(data)),
       merge(data, at, size, ok)),
     Equal.sym(S.Value, source, S.Good{out},
       R.returned(C.tree(), C.inputs(data, at, size), m, out, Laws.borrow(data, at, size))))

@@ -84,6 +84,6 @@ def Target.execution(data, pos, ptr, location, modulus):
   +m = modulus
   Equal.trans(S.Value, W.run(Target.code(), Target.inputs(xs, i, ptr, location), m),
     S.Good{Laws.expected(xs, i)}, G.eval(C.tree(), C.inputs(xs, i), S.Modulo{m}),
-    exact(xs, i, m),
+    exact(xs, i, 64n),
     Equal.sym(S.Value, G.eval(C.tree(), C.inputs(xs, i), S.Modulo{m}), S.Good{Laws.expected(xs, i)},
       R.returned(C.tree(), C.inputs(xs, i), m, Laws.expected(xs, i), Laws.read_and_advance(xs, i))))

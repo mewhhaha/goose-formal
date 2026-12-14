@@ -35,6 +35,6 @@ def Target.execution(xs, at, requested, ptr, location, modulus):
   +no : S.Value = S.Good{Laws.result(data, pos, size, False{})}
   Equal.trans(S.Value, run, S.Good{out}, source,
     Equal.trans(S.Value, run, S.choose(S.bit(ok), yes, no), S.Good{out},
-      P.guard(S.count(data), pos, size, m, yes, no), decide(data, pos, size, ok)),
+      P.guard(S.count(data), pos, size, 64n, yes, no), decide(data, pos, size, ok)),
     Equal.sym(S.Value, source, S.Good{out},
       R.returned(C.tree(), C.inputs(data, pos, size), m, out, Laws.skip_if_available(data, pos, size))))

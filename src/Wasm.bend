@@ -394,7 +394,7 @@ def compare(instr: Instr, +a: Nat, +b: Nat, modulus: Nat) -> Slot:
     case GeS64{}:
       Flag{Cmp.is_ge(Z.compare(a, b))}
     case Sub64{}:
-      Long{S.difference(modulus, a, b)}
+      Long{S.difference(64n, a, b)}
     case _:
       Unknown{}
 

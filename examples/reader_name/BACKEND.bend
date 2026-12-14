@@ -49,7 +49,7 @@ def Target.execution(data, at, width, ptr, location, modulus):
   +entry = S.choose(S.bit(ok), field(layout, ptr, data, at, width, width, ok), miss(data, at))
   Equal.trans(S.Value, run, S.Good{out}, source,
     Equal.trans(S.Value, run, entry, S.Good{out},
-      P.packed(S.count(data), at, width, m,
+      P.packed(S.count(data), at, width, 64n,
         w => field(layout, ptr, data, at, width, w, ok), miss(data, at)),
       Equal.trans(S.Value, entry, S.choose(S.bit(ok), hit(data, at, width, n, ok), miss(data, at)), S.Good{out},
         L.selected(layout, ptr, data, at, width, x => hit(data, at, width, x, ok), miss(data, at), ok, {==}, {==}),

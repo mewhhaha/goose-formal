@@ -35,8 +35,10 @@ instruction bytes. The end offset is exclusive. A private function such as
 3. `execution` proves that the [Wasm interpreter](../src/Wasm.bend)
    running this code equals the [Goose interpreter](../src/Goose.bend)
    running the independently captured function with wrapping arithmetic.
-   The proof quantifies over input values, slice addresses and modulus.
-   At the Wasm ABI the modulus for i64 subtraction is 2^64.
+   The proof quantifies over input values and slice addresses. Both
+   interpreters fix the modulus of `i64.sub` at 2^64. Their signatures
+   still accept `m` so existing proof scripts can bind it. Earlier receipts
+   that used `m` as the modulus require `m = 2^64` at the Wasm ABI.
 4. `compiled` uses that equality and the [arithmetic refinement](../src/Refine.bend).
    If the model returns `Some{b}` or `S.Good{answer}`, the Wasm observation
    must agree. For example, the signed range law supplies this premise

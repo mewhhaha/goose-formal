@@ -461,23 +461,26 @@ def checked(ok: Bool, difference: Nat) -> Value:
 
 # Cancel a common prefix. If only the subtrahend has bytes left,
 # subtract that remainder from the word modulus.
-def difference(m: Nat, a: Nat, b: Nat) -> Nat:
+def difference(width: Nat, a: Nat, b: Nat) -> Nat:
   match a b:
     case 0n 0n:
       0n
     case 0n 1n+y:
-      Nat.sub(m, 1n+y)
+      Nat.sub(Z.weight(width), 1n+y)
     case 1n+x 0n:
       1n+x
     case 1n+x 1n+y:
-      difference(m, x, y)
+      difference(width, x, y)
 
+# The interpreter receives a compatibility parameter with the wrapping
+# policy. The i64 instruction itself fixes the modulus, including for
+# signed subtraction whose exact answer can have a negative sign.
 def subtract(policy: Policy, +a: Nat, +b: Nat) -> Value:
   match policy:
     case Exact{}:
       checked(Nat.is_le(b, a), Nat.sub(a, b))
     case Modulo{m}:
-      word(difference(m, a, b))
+      word(difference(64n, a, b))
 
 # The exact counter fragment admits 0 <= b <= a < 2^63. No subtraction
 # in this range can underflow or overflow signed i64. After lowering,

@@ -18,4 +18,4 @@ def skip(+order: Cmp, +before: S.Value, +after: S.Value) ->
 def Target.execution(d, record, m):
   +d = d
   skip(Z.compare(d, 0n), S.put(50n, S.word(d), S.blank()),
-    S.put(50n, S.word(S.difference(m, d, 1n)), S.blank()))
+    S.put(50n, S.word(S.difference(64n, d, 1n)), S.blank()))

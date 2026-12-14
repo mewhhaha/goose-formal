@@ -1197,7 +1197,11 @@ conversions and expression order. The two paths meet in `Verify.bend`.
 
 [Goose §6.2](https://github.com/aardappel/goose/blob/052dc6ff8d749decc0346ee1bb73dc2772385115/docs/goose_spec.md#62-integer-semantics)
 defines unsigned subtraction modulo the word size. [Semantics.bend](src/Semantics.bend)
-implements that policy with a modulus parameter (2^64 for u64). The exact
+fixes the wrapping width at 64 bits for both u64 subtraction and Wasm
+`i64.sub`. [Arithmetic.subtract](src/Arithmetic.bend) proves for any
+width and in-range operands that adding the subtrahend back to the result
+recovers the original pattern plus exactly one modulus if the operation
+borrowed. `subtract_fits` proves that the result fits the same width. The exact
 policy reports `None` or `S.Fault{}` when an evaluated u64 subtraction
 underflows. The totality requirement excludes such wrapping on every admitted input.
 
