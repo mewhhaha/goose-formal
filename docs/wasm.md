@@ -1007,6 +1007,12 @@ the flags at offset eight. The proofs check that the kind and left
 link are signed 32-bit loads, including the sign extension when a
 link is negative.
 
+The frame walk uses an inline descriptor at offset 256. Its cycle
+field is an unaligned i64 at offset 270 in a 704-byte row. The same
+proof checks all three reads and the leading signed comparison with
+zero. A positive index test skips the first row
+entirely.
+
 ## Assumptions and limits
 
 - Both initial verification and standalone replay read the saved module's

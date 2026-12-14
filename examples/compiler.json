@@ -57,6 +57,7 @@
   {"function": "cg_hoist_unwrap", "module": "codegen.goose", "proofs": "tables/unwrap", "contracts": "tables/unwrap/cg_hoist_unwrap.json"},
   {"function": "opt_unwrap_deref", "module": "optimizer.goose", "proofs": "tables/unwrap", "contracts": "tables/unwrap/opt_unwrap_deref.json"},
   {"function": "lin_unwrap_synth", "module": "checker.goose", "proofs": "tables/unwrap", "contracts": "tables/unwrap/lin_unwrap_synth.json"},
+  {"function": "life_cycle_head", "module": "checker_lifetimes.goose", "proofs": "tables/cycle", "contracts": "tables/cycle/conditions.json"},
   {"function": "node_extra_bucket", "module": "model.goose", "proofs": "buckets/extra"},
   {"function": "check_effect_slot", "module": "checker.goose", "proofs": "buckets/effect", "contracts": "buckets/effect/check_effect_slot.json"},
   {"function": "life_root_hash", "module": "checker_lifetimes.goose", "proofs": "buckets/root", "contracts": "buckets/root/life_root_hash.json"},

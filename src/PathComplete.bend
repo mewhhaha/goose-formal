@@ -9,11 +9,11 @@ import ./Signed.bend as Z
 
 # Read the history backwards. Every recorded row passed the selector
 # and led to the next recorded row or the current cursor.
-def Moves(negative: Bool, inside: Bool, active: Bool) -> Type:
-  A.Truth(Bool.and(Bool.not(negative),Bool.and(inside,active)))
+def Moves(sentinel: Bool, inside: Bool, active: Bool) -> Type:
+  A.Truth(Bool.and(Bool.not(sentinel),Bool.and(inside,active)))
 
-def Active(+xs: List<&2,List<&2,Nat>>, gate: S.Gate, +i: Nat) -> Type:
-  Moves(Cmp.is_lt(Z.compare(i,0n)),Nat.is_lt(i,S.rows(xs)),S.follows(gate,i,S.row_at(xs,i)))
+def Active(+xs: List<&2,List<&2,Nat>>, +gate: S.Gate, +i: Nat) -> Type:
+  Moves(S.stops(gate,Z.compare(i,0n)),Nat.is_lt(i,S.rows(xs)),S.follows(S.row_gate(gate),i,S.row_at(xs,i)))
 
 def History(ids: List<&2,Nat>, +xs: List<&2,List<&2,Nat>>, +key: Nat, +narrow: Bool,
             +gate: S.Gate, i: Nat) -> Type:
@@ -35,8 +35,8 @@ def copy(ids: List<&2,Nat>, +xs: List<&2,List<&2,Nat>>, +key: Nat, +narrow: Bool
       L.join({L.next(xs,key,narrow,x) == i : Nat},Active(xs,gate,x) & History(tail,xs,key,narrow,gate,x),
         R.duplicate(Nat,L.next(xs,key,narrow,x),i,eq),
         L.join(Active(xs,gate,x),History(tail,xs,key,narrow,gate,x),
-          L.duplicate(Bool.and(Bool.not(Cmp.is_lt(Z.compare(x,0n))),
-            Bool.and(Nat.is_lt(x,S.rows(xs)),S.follows(gate,x,S.row_at(xs,x)))),step),
+          L.duplicate(Bool.and(Bool.not(S.stops(gate,Z.compare(x,0n))),
+            Bool.and(Nat.is_lt(x,S.rows(xs)),S.follows(S.row_gate(gate),x,S.row_at(xs,x)))),step),
           copy(tail,xs,key,narrow,gate,x,rest)))
 
 def or_case(-P: Type, a: Bool, b: Bool, ok: A.Truth(Bool.or(a,b)),
@@ -110,14 +110,14 @@ def prepend(more: Bool, again: Bool, proof: Verified(again,more)) -> Verified(Fa
 
 # A repeated cursor must move and its successor must repeat. Induction
 # excludes the latter whenever that successor can finish successfully.
-def reflect(negative: Bool, inside: Bool, seen: Bool, active: Bool, +more: Bool,
+def reflect(sentinel: Bool, inside: Bool, seen: Bool, active: Bool, +more: Bool,
             +again: Bool, i: Nat, next: S.Value,
-            ok: R.Defined(C.select(negative,inside,active,i,next)),
-            prior: A.Truth(seen) -> Moves(negative,inside,active) & A.Truth(again),
-            go: Moves(negative,inside,active) -> R.Defined(next) -> Verified(again,more)) ->
-  Verified(seen,Bool.or(negative,Bool.and(inside,Bool.and(Bool.not(seen),
+            ok: R.Defined(C.select(sentinel,inside,active,i,next)),
+            prior: A.Truth(seen) -> Moves(sentinel,inside,active) & A.Truth(again),
+            go: Moves(sentinel,inside,active) -> R.Defined(next) -> Verified(again,more)) ->
+  Verified(seen,Bool.or(sentinel,Bool.and(inside,Bool.and(Bool.not(seen),
     Bool.or(Bool.not(active),more))))):
-  match negative inside seen active:
+  match sentinel inside seen active:
     case True{} _ False{} _:
       (Unit{},Unit{})
     case True{} _ True{} _:
@@ -145,8 +145,8 @@ def check(n: Nat, +xs: List<&2,List<&2,Nat>>, +key: Nat, +narrow: Bool,
       L.twice(History(visited,xs,key,narrow,gate,i),
         Verified(S.seen(visited,i),S.acyclic(1n+k,xs,key,narrow,gate,visited,i)),
         copy(visited,xs,key,narrow,gate,i,past),old => rest =>
-          reflect(Cmp.is_lt(Z.compare(i,0n)),Nat.is_lt(i,S.rows(xs)),S.seen(visited,i),
-            S.follows(gate,i,S.row_at(xs,i)),S.acyclic(k,xs,key,narrow,gate,i <> visited,j),
+          reflect(S.stops(gate,Z.compare(i,0n)),Nat.is_lt(i,S.rows(xs)),S.seen(visited,i),
+            S.follows(S.row_gate(gate),i,S.row_at(xs,i)),S.acyclic(k,xs,key,narrow,gate,i <> visited,j),
             S.seen(i <> visited,j),i,C.follow(k,xs,key,narrow,gate,j),ok,
             member => repeated(visited,xs,key,narrow,gate,i,i,old,member),
             step => done => check(k,xs,key,narrow,gate,i <> visited,j,({==},step,rest),done)))

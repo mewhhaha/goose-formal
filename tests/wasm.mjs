@@ -1206,6 +1206,33 @@ if (name === "at" && signature.projected) {
     bytes.writeInt32LE(bad, cells + 4);
     assert.throws(() => call(l, 0n), /unreachable|unexpected import call/);
   }
+} else if (name === "life_cycle_head") {
+  const memory = instance.exports.memory.buffer;
+  const bytes = Buffer.from(memory);
+  const l = 131;
+  for (const n of [0, 1, 2, 13, 67]) {
+    const first = bytes.length - 704 * n;
+    assert(first > l + 5304);
+    for (const end of ["self", "negative", "zero"]) {
+      tableHeader(bytes, l + 256, first, n);
+      bytes.fill(0x5b, first);
+      const order = Array.from({length: Math.max(n - 1, 0)}, (_, i) => 1 + (i * 17) % (n - 1));
+      const last = order.at(-1);
+      const target = end === "zero" ? 0n : BigInt(last ?? 0);
+      order.forEach((v, k) => {
+        const link = k + 1 < order.length ? BigInt(order[k + 1]) : end === "negative" ? ids[0] : target;
+        bytes.writeBigInt64LE(link, first + 704 * v + 270);
+      });
+      const before = Buffer.from(bytes);
+      for (const v of [ids[0], -1n, 0n]) assert.equal(call(l, v), v);
+      for (const v of order) assert.equal(call(l, BigInt(v)), target);
+      assert.equal(instance.exports.memory.buffer, memory);
+      assert.equal(instance.exports.a.value, 0);
+      assert(bytes.equals(before));
+    }
+  }
+  tableHeader(bytes, l + 256, bytes.length, 0);
+  assert.throws(() => call(l, 1n), /unreachable|unexpected import call/);
 } else if (name === "lin_scope_is_inside" || name === "coro_scope_is_inside") {
   const memory = instance.exports.memory.buffer;
   const bytes = Buffer.from(memory);

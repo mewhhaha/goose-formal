@@ -1955,6 +1955,8 @@ def resume_locals(body: Code, ls: Locals) -> Locals:
       prefix(9n,ls)
     case Step{Get{i},Step{Const64{0n},Step{GeS64{},ops}}}:
       prefix(9n,ls)
+    case Step{Get{i},Step{Const64{0n},Step{GtS64{},ops}}}:
+      prefix(9n,ls)
     case Step{Get{i},Step{Get{j},Step{Ge64{},ops}}}:
       prefix(9n,ls)
     case other:

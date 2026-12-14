@@ -515,6 +515,26 @@ def follows(g: Gate, +i: Nat, +row: List<&2,Nat>) -> Bool:
     case Both{a,b}:
       Bool.and(follows(a,i,row),follows(b,i,row))
 
+# When a positive-index test comes first, zero is a sentinel too.
+# It takes no row to decide this guard, including for an empty table.
+def stops(g: Gate, sign: Cmp) -> Bool:
+  match g:
+    case AboveZero{}:
+      Cmp.is_le(sign)
+    case Both{first,other}:
+      stops(first,sign)
+    case _:
+      Cmp.is_lt(sign)
+
+# Factor the leading signed comparison out of a conjunction. The
+# remaining test is evaluated only if the cursor needs a valid row.
+def row_gate(g: Gate) -> Gate:
+  match g:
+    case Both{AboveZero{},rest}:
+      rest
+    case test:
+      test
+
 def seen(ids: List<&2,Nat>, +i: Nat) -> Bool:
   match ids:
     case Nil{}:
@@ -532,9 +552,9 @@ def acyclic(n: Nat, +xs: List<&2,List<&2,Nat>>, +key: Nat, +narrow: Bool,
       False{}
     case 1n+k:
       +row = row_at(xs,i)
-      Bool.or(Cmp.is_lt(Z.compare(i,0n)),
+      Bool.or(stops(gate,Z.compare(i,0n)),
         Bool.and(Nat.is_lt(i,rows(xs)),Bool.and(Bool.not(seen(ids,i)),
-          Bool.or(Bool.not(follows(gate,i,row)),
+          Bool.or(Bool.not(follows(row_gate(gate),i,row)),
             acyclic(k,xs,key,narrow,gate,i <> ids,link(narrow,cell(row,key)))))))
 
 def check_path(start: Value, table: Value, key: Nat, narrow: Bool, gate: Gate) -> Value:

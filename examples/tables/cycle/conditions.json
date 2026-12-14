@@ -1,0 +1,6 @@
+[
+  {"function": "life_cycle_head", "requires":
+    ["acyclic", ["field", "l", "frames"], "cycle", "frame",
+      ["&&", ["positive", "$index"],
+             ["&&", ["nonnegative", "cycle"], ["!=", "cycle", "$index"]]]]}
+]

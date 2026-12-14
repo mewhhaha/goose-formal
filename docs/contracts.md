@@ -203,6 +203,11 @@ Row tests can compare a signed column to a tag from 0 to 8191 with
 combine tests with `&&`. They also support `["nonnegative", column]`,
 `["!=", column, "$index"]` and `["positive", "$index"]` for the
 current row number. Tests may use only columns the program observes.
+A leading `["positive", "$index"]` makes zero an additional sentinel.
+For [lifetime cycle heads](../examples/tables/cycle/conditions.json)
+that test comes before every field access. A frame whose link is
+negative or refers to itself is the endpoint. A longer reachable
+cycle is rejected.
 
 [Chains](../src/Chains.bend) turns a successful check into a list of
 distinct followed IDs and an endpoint. This relation is independent
