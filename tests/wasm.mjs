@@ -143,6 +143,41 @@ function tableHeader(bytes, header, data, count) {
   bytes.writeUInt32LE(0, header + 20);
 }
 
+// Build the compiler's three dynamic arrays independently of the captured
+// layouts. Put their rows against the end of memory and poison unused fields.
+function programTables(nodes, types, symbols) {
+  const memory = instance.exports.memory.buffer;
+  const bytes = Buffer.from(memory);
+  const p = 131, c = 2041;
+  let start = bytes.length;
+  function rows(field, header, stride, values, fields) {
+    start -= stride * values.length;
+    assert(start >= c + 2000);
+    bytes.writeUInt32LE(header, p + field);
+    tableHeader(bytes, header, start, values.length);
+    bytes.fill(0x5b, start, start + stride * values.length);
+    values.forEach((value, i) => {
+      for (const [key, offset, width] of fields) {
+        if (value[key] === undefined) continue;
+        const pos = start + i * stride + offset;
+        if (width === 32) bytes.writeInt32LE(value[key], pos);
+        else bytes.writeBigInt64LE(BigInt(value[key]), pos);
+      }
+    });
+  }
+  rows(16, 1053, 64, nodes, [["flags", 8], ["kind", 16, 32], ["type", 48, 32], ["symbol", 52, 32]]);
+  rows(20, 1093, 180, types, [["kind", 0], ["declaration", 24], ["flags", 40]]);
+  rows(48, 1133, 112, symbols, [["type", 8], ["node", 16], ["flags", 40], ["owner", 56]]);
+  const readOnly = run => {
+    const before = Buffer.from(bytes);
+    run();
+    assert.equal(instance.exports.memory.buffer, memory);
+    assert.equal(instance.exports.a.value, 0);
+    assert(bytes.equals(before));
+  };
+  return {p, c, bytes, readOnly};
+}
+
 const classifiers = {
   check_integer: i => 2n <= i && i <= 9n,
   check_unsigned: i => 6n <= i && i <= 9n,
@@ -421,6 +456,101 @@ if (name in widths || name === "wB_control_offset") {
       }
       assert.equal(instance.exports.memory.buffer, memory);
       assert(before.equals(bytes));
+    }
+  }
+} else if (["cg_storage_binding", "cc_storage_binding", "root_struct_type", "check_literal_parameter",
+            "validation_optional", "check_own_local"].includes(name)) {
+  const nodes = [], types = [], symbols = [];
+  const root = 1n << 43n;
+  const trap = /unreachable|unexpected import call/;
+  // Every valid link reaches an actual row. An invalid link must be
+  // skipped on a short circuit and trap when the next field is needed.
+  if (name.endsWith("_storage_binding")) {
+    for (const kind of [-2147483648, -1, 0, 3, 4, 5, 9, 10, 11, 47, 48, 49, 2147483647]) nodes.push({kind});
+    for (const node of [ids[0], -1, ...nodes.map((_, i) => nodes.length - 1 - i)]) symbols.push({node});
+    const valid = symbols.length;
+    for (const node of [nodes.length, 1n << 32n, ids.at(-1)]) symbols.push({node});
+    const {p, readOnly} = programTables(nodes, types, symbols);
+    readOnly(() => {
+      for (let i = 0; i < valid; i++) {
+        const node = symbols[i].node;
+        assert.equal(call(p, BigInt(i)), Number(node >= 0 && [4, 10, 48].includes(nodes[node].kind)));
+      }
+    });
+    for (const i of [-1, valid, valid + 1, valid + 2, symbols.length, 1n << 32n]) {
+      assert.throws(() => call(p, BigInt(i)), trap);
+    }
+  } else if (name === "root_struct_type") {
+    for (const kind of [-1, 4, 5, 6]) for (const flags of [0n, root, ~root, -1n]) nodes.push({kind, flags});
+    for (const kind of [7, 8, 9]) {
+      for (const declaration of [-1, ...nodes.keys(), nodes.length, 1n << 32n]) types.push({kind, declaration});
+    }
+    const {p, readOnly} = programTables(nodes, types, symbols);
+    readOnly(() => {
+      for (const i of [ids[0], -1n]) assert.equal(call(p, i), 0);
+      types.forEach(({kind, declaration}, i) => {
+        if (kind === 8 && declaration >= nodes.length) return;
+        const row = nodes[declaration];
+        const yes = kind === 8 && declaration >= 0 && row.kind === 5 && (row.flags & root) !== 0n;
+        assert.equal(call(p, BigInt(i)), Number(yes));
+      });
+    });
+    types.forEach(({kind, declaration}, i) => {
+      if (kind === 8 && declaration >= nodes.length) assert.throws(() => call(p, BigInt(i)), trap);
+    });
+    assert.throws(() => call(p, BigInt(types.length)), trap);
+  } else if (name === "validation_optional") {
+    for (const kind of [6, 7, 8]) for (const flags of [0n, 2n, -3n, -1n]) types.push({kind, flags});
+    for (const type of [-2147483648, -1, ...types.keys(), types.length, 2147483647]) nodes.push({type});
+    const {p, readOnly} = programTables(nodes, types, symbols);
+    readOnly(() => {
+      for (const i of [ids[0], -1n]) assert.equal(call(p, i), 0);
+      nodes.forEach(({type}, i) => {
+        if (type >= types.length) return;
+        const yes = type >= 0 && types[type].kind === 7 && (types[type].flags & 2n) !== 0n;
+        assert.equal(call(p, BigInt(i)), Number(yes));
+      });
+    });
+    for (const i of [nodes.length - 2, nodes.length - 1, nodes.length, 1n << 32n]) {
+      assert.throws(() => call(p, BigInt(i)), trap);
+    }
+  } else {
+    const own = name === "check_own_local";
+    for (const kind of [7, 6, 8]) types.push({kind});
+    for (const type of [-1, 1, 0, 2, 3, 1n << 32n]) {
+      for (const owner of [-1, 0, 1, (1n << 32n) + 1n]) {
+        for (const flags of [0n, 2n, 256n, -1n]) symbols.push({type, owner, flags});
+      }
+    }
+    for (const kind of [16, 17, 18]) {
+      for (const symbol of [-2147483648, -1, ...symbols.keys(), symbols.length, 2147483647]) {
+        nodes.push({kind, symbol});
+      }
+    }
+    const {p, c, bytes, readOnly} = programTables(nodes, types, symbols);
+    for (const fn of own ? [-1n, 0n, 1n, (1n << 32n) + 1n] : [0n]) {
+      bytes.writeBigInt64LE(fn, c + 1424);
+      const query = index => own ? call(p, c, BigInt(index)) : call(p, BigInt(index));
+      const bad = [];
+      readOnly(() => {
+        for (const i of [ids[0], -1n]) assert.equal(query(i), 0);
+        nodes.forEach(({kind, symbol}, i) => {
+          let yes = fn >= 0n && kind === 17 && symbol >= 0;
+          if (yes) {
+            if (symbol >= symbols.length) return bad.push(i);
+            const {owner, flags, type} = symbols[symbol];
+            if (own) {
+              yes = BigInt(owner) === fn && !(flags & 2n) && type >= 0;
+              if (yes && type >= types.length) return bad.push(i);
+              yes = yes && types[type].kind !== 7;
+            } else yes = (flags & 256n) !== 0n;
+          }
+          assert.equal(query(i), Number(yes));
+        });
+        if (fn < 0n) assert.equal(query(nodes.length), 0);
+      });
+      if (fn >= 0n) bad.push(nodes.length, 1n << 32n);
+      for (const i of bad) assert.throws(() => query(i), trap);
     }
   }
 } else if (["cg_result_type", "cc_pool_mode", "cg_global_pool_stride"].includes(name)) {

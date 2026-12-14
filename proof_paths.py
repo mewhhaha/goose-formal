@@ -1,0 +1,284 @@
+"""Propose proofs for dependent table queries by splitting open branch tests.
+
+Each helper abstracts a single comparison (or flag) simultaneously in the
+remaining goals. Its cases are justified by conversion or by smaller helpers.
+All three original obligations -- totality, a requested result, and target
+agreement -- are still checked against the actual interpreters by BendTT.
+"""
+
+import re
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+import proof_search
+from proof_terms import Book, Neutral, Term, Unsupported, wrap
+
+
+def terms(t):
+    yield t
+    if t.name != "#":
+        for a in t.args:
+            yield from terms(a)
+
+
+def replace(t, pivot, value):
+    if t == pivot:
+        return value
+    if not t.args or t.name == "#":
+        return t
+    return Term(t.name, tuple(replace(a, pivot, value) for a in t.args))
+
+
+def abstract(prefix):
+    return Term("$" + prefix)
+
+
+class Search:
+    def __init__(self, book, params, prefix, predicate=False):
+        self.predicate = predicate
+        self.size = 0
+        self.book = book
+        self.params = params
+        self.prefix = prefix
+        self.helpers = []
+        self.memo = {}
+        self.reduced = {}
+        self.active = set()
+
+    def simplify(self, t):
+        if t not in self.reduced:
+            self.reduced[t] = self.book.quote(self.book.unquote(t))
+        return self.reduced[t]
+
+    def pivot(self, data):
+        for arg in data:
+            for t in terms(arg):
+                if t.name in ("Nat.cmp", "Signed_3a_compare", "Signed_3a_compare32"):
+                    return t, "Cmp", ["LT", "EQ", "GT"]
+                if t.name in ("Bits_3a_test", "Signed_3a_high") or (
+                    t.name.startswith("$") and self.params[t.name[1:]] == "Bool"
+                ):
+                    return t, "Bool", ["True", "False"]
+        raise Unsupported(
+            "could not prove the remaining branch " + str([x.pretty()[:225] for x in data])
+        )
+
+    def statement(self, goal):
+        left = goal[0]
+        if len(goal) == 2:
+            return f"{{{left} == {goal[1]} : S.Value}}"
+        if self.predicate:
+            return f"(&a:Bool -> {{S.predicate({left}) == Some{{a}} : Maybe<&2,Bool>}})"
+        return f"(&a:S.Atom -> {{{left} == S.Good{{a}} : S.Value}})"
+
+    def prove(self, *data):
+        # A visible Good supplies an existential witness even when its
+        # payload is an arbitrary expression in the theorem parameters.
+        if len(data) == 1 and data[0].name == ".Semantics_3a_Good":
+            answer = data[0].args[0]
+            if not self.predicate:
+                return f"({answer.pretty()},{{==}})"
+            if answer.name == ".Semantics_3a_Bit":
+                return f"({answer.args[0].pretty()},{{==}})"
+        if data in self.memo:
+            return self.memo[data]
+        if len(data) == 2 and data[0] == data[1]:
+            return "{==}"
+        if data in self.active or len(self.active) > 25 or len(self.memo) > 160:
+            raise Unsupported("branch budget exhausted")
+        self.active.add(data)
+        pivot, kind, cases = self.pivot(data)
+        goal = [replace(x, pivot, abstract("decision")).pretty() for x in data]
+        body = []
+        for ctor in cases:
+            specialized = tuple(self.simplify(replace(x, pivot, Term("." + ctor))) for x in data)
+            proof = self.prove(*specialized)
+            body.append(f"    case {ctor}{{}}:\n      {proof}")
+        name = self.prefix + str(len(self.helpers))
+        scope = {a.name[1:] for x in data for a in terms(x) if a.name.startswith("$")}
+        args = [k for k in self.params if k in scope]
+        binders = ", ".join(f"+{k}: {self.params[k]}" for k in args)
+        if binders:
+            binders += ", "
+        self.helpers.append(
+            f"def {name}({binders}decision: {kind}) ->\n  {self.statement(goal)}:\n  match decision:\n"
+            + "\n".join(body)
+        )
+        value = name + "(" + ", ".join([*args, pivot.pretty()]) + ")"
+        self.size += len(self.helpers[-1])
+        if self.size > 400_000:
+            raise Unsupported("proof generation limit reached")
+        self.active.remove(data)
+        self.memo[data] = value
+        return value
+
+
+IMPORTS = """import Base
+import ./Semantics.bend as S
+import ./Goose.bend as G
+import ./Signed.bend as Z
+import ./Bits.bend as B
+import ./Capture.bend as C
+"""
+
+
+def eligible(capture, contracts):
+    """Keep the specialized arithmetic lemmas for simple guarded reads."""
+    if (
+        not capture.tables
+        or not capture.results
+        or capture.product
+        or capture.reference
+        or 12 in capture.parameters
+        or (contracts and contracts.calls)
+    ):
+        return False
+    if not proof_search.indexed(capture):
+        return True
+    root = capture.definitions[-1].split("G.Block{", 1)[1]
+    return contracts and contracts.entry and root.startswith("G.Let{")
+
+
+def inspect(bend, run, source, modules, expected):
+    """Ask the ordinary elaborator for the computational terms only."""
+    with tempfile.TemporaryDirectory() as temp:
+        dest = Path(temp)
+        for name in ("Goose", "Semantics", "Bits", "Signed", "Contracts", "Wasm"):
+            shutil.copyfile(source / f"{name}.bend", dest / f"{name}.bend")
+        (dest / "Capture.bend").write_text(modules["Capture.bend"])
+        imports = IMPORTS
+        if "Requires.bend" in modules:
+            (dest / "Requires.bend").write_text(modules["Requires.bend"])
+            imports += "import ./Requires.bend as Requires\n"
+        if "Target.bend" in modules:
+            # Drop encoding laws and unrecovered proof holes. Use only
+            # the emitted instruction bodies and the argument layout.
+            code = re.findall(
+                r"^def (?:code|callee\d+|inputs)\(.*\n(?:  .*\n)+", modules["Target.bend"], re.MULTILINE
+            )
+            program = (
+                "import Base\nimport ./Wasm.bend as W\nimport ./Semantics.bend as S\n\n"
+                + "\n".join(code)
+            )
+            (dest / "Target.bend").write_text(program)
+            imports += "import ./Target.bend as Target\n"
+        if expected is not None:
+            imports += f"\ndef expected() -> G.Expr:\n  {expected}\n"
+        (dest / "Inspect.bend").write_text(imports)
+        run(bend, "Inspect.bend", "-o", "Inspect.bendtt", cwd=dest)
+        return Book((dest / "Inspect.bendtt").read_text())
+
+
+def proof(book, capture, contracts, expected, target):
+    params = {f"p{i}": capture.param_type(ty) for i, ty in enumerate(capture.parameters)}
+    names = list(params)
+    args = ", ".join(names)
+    entry = contracts and contracts.entry
+    imports = (
+        IMPORTS
+        + """import ./Safety.bend as Safety
+import ./LAWS.bend as L
+import ./Assume.bend as U
+"""
+    )
+    if entry:
+        imports += "import ./Requires.bend as Requires\nimport ./Query.bend as Q\n"
+    binders = ", ".join(names + (["allowed"] if entry else []))
+    repeat = "".join(f"  +{n} = {n}\n" for n in names)
+    env = book.invoke("Capture_3a_inputs", tuple(map(abstract, names)))
+    tree = book.invoke("Capture_3a_tree", ())
+    exact = wrap("Semantics_3a_Exact")
+
+    def evaluate(body, policy=exact):
+        return book.invoke("Goose_3a_eval", (body, env, policy))
+
+    actual = evaluate(tree)
+    if entry:
+        guard = evaluate(book.invoke("Requires_3a_entry", ()))
+        repeat += f"  +env = C.inputs({args})\n"
+
+    def guarded(result, other):
+        if not entry:
+            return book.quote(result)
+        return book.quote(book.invoke("Semantics_3a_choose", (guard, result, other)))
+
+    condition = "G.eval(Requires.entry(),env,S.Exact{})"
+    observed = "G.eval(C.tree(),env,S.Exact{})"
+    outside = (
+        book.invoke("Semantics_3a_bit", (wrap("False"),))
+        if capture.predicate
+        else book.invoke("Semantics_3a_word", (wrap("Zero"),))
+    )
+    total = Search(book, params, "total", capture.predicate)
+    result = total.prove(guarded(actual, outside))
+    if entry:
+        method = "predicate" if capture.predicate else "value"
+        result = f"U.{method}({condition},{observed},allowed,\n    {result})"
+    script = [
+        imports,
+        *total.helpers,
+        f"""def L.defined({binders}):
+{repeat}  {result}
+
+def Safety.total({binders}):
+  L.defined({binders})""",
+    ]
+    if entry:
+        script.append(proof_search.witness(capture, names, contracts.scope["entry"]["requires"]))
+    if expected is not None:
+        desired = evaluate(book.invoke("expected", ()))
+        post = Search(book, params, "post")
+        fault = wrap("Semantics_3a_Fault")
+        term = post.prove(guarded(actual, fault), guarded(desired, fault))
+        if entry:
+            method = "same_bit" if capture.predicate else "equal"
+            term = f"U.{method}({condition},{observed},G.eval(L.expected(),env,S.Exact{{}}),allowed,\n    {term})"
+        elif capture.predicate:
+            term = f"same({observed},G.eval(L.expected(),env,S.Exact{{}}),{term})"
+            repeat += f"  +env = C.inputs({args})\n"
+            script.append("""def same(+x: S.Value,+y: S.Value, proof: {x == y : S.Value}) ->
+  {S.predicate(x) == S.predicate(y) : Maybe<&2,Bool>}:
+  %proof : {S.predicate(x) == S.predicate(_) : Maybe<&2,Bool>}
+  {==}""")
+        script.extend([*post.helpers, f"def L.returns({binders}):\n{repeat}  {term}"])
+    backend = None
+    if target:
+        # Execution is unconditional. Even on excluded rows, both
+        # machines must agree, including agreement on a fault.
+        vs = [*names, *capture.record_pointers, *capture.table_pointers]
+        ps = [*vs, "m"]
+        machine = Search(book, {**dict.fromkeys(ps, "Nat"), **params}, "part")
+        modulus = abstract("m")
+        locals_ = book.invoke("Target_3a_inputs", tuple(map(abstract, vs)))
+        code = book.invoke("Target_3a_code", ())
+        compiled = book.invoke("Wasm_3a_run", (code, locals_, modulus))
+        source_value = evaluate(tree, wrap("Semantics_3a_Modulo", modulus))
+        term = machine.prove(book.quote(compiled), book.quote(source_value))
+        duplicate = "".join(f"  +{n} = {n}\n" for n in ps)
+        start = IMPORTS + "import ./Wasm.bend as W\nimport ./Target.bend as Target\n"
+        backend = (
+            "\n\n".join(
+                [
+                    start,
+                    *machine.helpers,
+                    f"def Target.execution({', '.join(ps)}):\n{duplicate}  {term}",
+                ]
+            )
+            + "\n"
+        )
+    return "\n\n".join(script) + "\n", backend
+
+
+def propose(bend, run, source, modules, capture, contracts, expected):
+    book = inspect(bend, run, source, modules, expected)
+    limit = sys.getrecursionlimit()
+    try:
+        # BendTT uses nested constructor pairs for every natural and list.
+        sys.setrecursionlimit(max(limit, 8000))
+        return proof(book, capture, contracts, expected, "Target.bend" in modules)
+    except (RecursionError, IndexError, KeyError, StopIteration, Neutral) as exc:
+        raise Unsupported("branch search could not reduce the exported program") from exc
+    finally:
+        sys.setrecursionlimit(limit)

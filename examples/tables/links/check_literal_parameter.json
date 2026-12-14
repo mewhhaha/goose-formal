@@ -1,0 +1,17 @@
+[
+  {
+    "function": "check_literal_parameter",
+    "requires": ["||",
+      ["negative", "node"],
+      ["&&",
+        ["<", "node", ["len", ["field", "p", "nodes"]]],
+        ["||",
+          ["!",
+            ["&&",
+              ["==", ["widen", ["cell", ["field", "p", "nodes"], "node", "kind"]], 17],
+              ["signed>=", ["cell", ["field", "p", "nodes"], "node", "symbol"], 0]]],
+          ["<",
+            ["widen", ["cell", ["field", "p", "nodes"], "node", "symbol"]],
+            ["len", ["field", "p", "symbols"]]]]]]
+  }
+]

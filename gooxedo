@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 
+import proof_paths
 import proof_search
 from trusted import modulecheck, syntax
 from trusted.capture import capture, capture_root, replay_rows, select
@@ -278,6 +279,20 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         if needed:
             shutil.copyfile(ROOT / "src" / f"{name}.bend", folder / f"{name}.bend")
             modules["Verify.bend"] = f"import ./{name}.bend as {name}\n" + modules["Verify.bend"]
+    contracts = None
+    manual_calls = False
+    if conditions:
+        shutil.copyfile(conditions, folder / "contracts.json")
+        contracts = read_contracts(folder / "contracts.json", captured.evidence)
+        receipt["contracts"] = {"path": str(conditions.resolve()), **contracts.scope}
+        shutil.copyfile(ROOT / "src/Contracts.bend", folder / "Contracts.bend")
+        modules["Requires.bend"] = contracts.program()
+        if contracts.calls and proofs is not None and (proofs / "CALLS.bend").is_file():
+            manual_calls = True
+            shutil.copyfile(proofs / "CALLS.bend", folder / "CALLS.bend")
+    post = receipt.get("returns")
+    expected = render(return_value(post, captured.evidence)) if post is not None else None
+    split = proofs is None and proof_paths.eligible(captured, contracts)
     if target is not None:
         quoted, wasm = target
         (folder / "Module.wasm").write_bytes(wasm)
@@ -304,31 +319,25 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             shutil.copyfile(ROOT / "src/Packing.bend", folder / "Packing.bend")
         if scan:
             shutil.copyfile(ROOT / "src/Loop.bend", folder / "Loop.bend")
-        backend = proof_search.backend(captured, quoted) if proofs is None else None
-        external = backend is not None or (proofs is not None and (proofs / "BACKEND.bend").is_file())
+        backend = proof_search.backend(captured, quoted) if proofs is None and not split else None
+        external = split or backend is not None or (proofs is not None and (proofs / "BACKEND.bend").is_file())
         modules["Target.bend"], finish = quoted.modules(captured, external)
         imports = "import ./Target.bend as Target\n"
         if external:
             if backend is not None:
                 modules["BACKEND.bend"] = backend
-            else:
+            elif proofs:
                 shutil.copyfile(proofs / "BACKEND.bend", folder / "BACKEND.bend")
             imports += "import ./BACKEND.bend as Backend\n"
         modules["Verify.bend"] = imports + modules["Verify.bend"] + "\n" + finish
-    contracts = None
-    manual_calls = False
-    if conditions:
-        shutil.copyfile(conditions, folder / "contracts.json")
-        contracts = read_contracts(folder / "contracts.json", captured.evidence)
-        receipt["contracts"] = {"path": str(conditions.resolve()), **contracts.scope}
-        shutil.copyfile(ROOT / "src/Contracts.bend", folder / "Contracts.bend")
-        modules["Requires.bend"] = contracts.program()
-        if contracts.calls and proofs is not None and (proofs / "CALLS.bend").is_file():
-            manual_calls = True
-            shutil.copyfile(proofs / "CALLS.bend", folder / "CALLS.bend")
-    post = receipt.get("returns")
-    expected = render(return_value(post, captured.evidence)) if post is not None else None
-    proof = (proofs / "PROOF.bend").read_text() if proofs else proof_search.script(captured, contracts, post)
+    if split:
+        proof, backend = proof_paths.propose(bend, run, ROOT / "src", modules, captured, contracts, expected)
+        if backend is not None:
+            modules["BACKEND.bend"] = backend
+    elif proofs:
+        proof = (proofs / "PROOF.bend").read_text()
+    else:
+        proof = proof_search.script(captured, contracts, post)
     require_total(modules, captured, target, proof, contracts, manual_calls)
     if proofs is None:
         modules["LAWS.bend"] = proof_search.laws(modules["Safety.bend"], captured, contracts, expected)

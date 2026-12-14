@@ -1,0 +1,14 @@
+[
+  {
+    "function": "validation_optional",
+    "requires": ["||",
+      ["negative", "node"],
+      ["&&",
+        ["<", "node", ["len", ["field", "p", "nodes"]]],
+        ["||",
+          ["!", ["signed>=", ["cell", ["field", "p", "nodes"], "node", "type_id"], 0]],
+          ["<",
+            ["widen", ["cell", ["field", "p", "nodes"], "node", "type_id"]],
+            ["len", ["field", "p", "types"]]]]]]
+  }
+]

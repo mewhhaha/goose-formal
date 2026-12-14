@@ -171,6 +171,42 @@ universal case for the entire remaining range. A wrong result at even
 one point prevents a verdict. Incomplete proof search can also fail
 on correct functions.
 
+## Linked table queries
+
+A guard can justify a second lookup using a column of the first row.
+For example, the code generator's storage test reads a symbol's node ID.
+A negative link means false. Otherwise the node must exist and its kind
+must be variable (10), binding (48) or parameter (4). Both backends
+have a separate proof of this specification.
+
+```sh
+src=../goose-to-wasm/selfhost
+./gooxedo verify "$src/main.goose" cg_storage_binding \
+  --module "$src/codegen.goose" --wasm -O2 --auto \
+  --contracts examples/tables/links/cg_storage_binding.json
+```
+
+This checks definedness and compilation. The
+[compiler batch](../examples/compiler.json) adds the exact `returns`
+formula. The [entry condition](../examples/tables/links/cg_storage_binding.json)
+uses the symbol ID to bound the first read and the stored link to bound
+the second. A bound on the symbol ID alone cannot justify both reads.
+
+For these queries, [proof search](../proof_paths.py) asks Bend to export
+the interpreter definitions, then [partially evaluates](../proof_terms.py)
+them on arbitrary inputs. It proposes a Bend helper for a comparison or
+Boolean flag. Each helper abstracts that test in the goal and proves all
+its cases. Repeated goals share a helper. This can handle branches ordered
+differently by the optimizer. The target proof still covers inputs outside
+the contract and checks agreement on faults as well as successful returns.
+
+The proposed helpers have no authority over the laws. BendTT must check
+them against the original terms, and the same independent receipt checks
+apply. Kernel-only replay uses the saved proof and skips search. A limit
+on reductions, proof size or branch depth can stop generation even when
+a hand-written proof would work. The search makes no general inference
+that two different comparisons are logically related.
+
 ## Automatic proofs with preconditions
 
 Combine `--contracts` with `--auto` or `--returns`. For example, the

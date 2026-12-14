@@ -60,6 +60,12 @@ read. BendTT checks that specializing these cases to the actual index
 and length reproduces the model. A check on one index cannot justify
 a read at another by substituting the same abstract test.
 
+For queries that follow links between tables, a
+[proof generator](proof_paths.py) tries case splits directly on the
+two interpreters. It can prove different reads unreachable on different
+branches. See [linked table queries](docs/contracts.md#linked-table-queries)
+for the scope of the search and a runnable example.
+
 Run `make automatic` to check [the automatic cases](examples/automatic.json)
 through optimized Wasm. They are a subset of [the compiler checks](examples/compiler.json).
 The automatic run proves totality and compilation agreement. Five cases
@@ -425,15 +431,21 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [130 functions](examples/compiler.json)
-in that build. They include 123 compiler routines and seven
+as one optimized Wasm library and proves [136 functions](examples/compiler.json)
+in that build. They include 129 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,673 implemented top-level functions in the checked selfhost sources
+2,667 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
+- [Six linked-table contracts](examples/tables/links) cover storage
+  bindings in both code generators, literal parameters, root structs,
+  optional references and locally owned variables. For example,
+  `check_own_local` follows a node to a symbol and then to a type. The
+  [precondition](examples/tables/links/check_own_local.json) requires
+  each index to be valid only on paths that use it.
 - [Five contracts](examples/tables/borrow) cover addressable syntax,
   literal nodes, divergence in the C and Wasm generators and plain
   references or slices in the lifetime checker. Each predicate rejects

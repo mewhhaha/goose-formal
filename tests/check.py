@@ -1085,6 +1085,52 @@ fn copied(t: const Table&, id: i64) -> bool {
     print("Guarded rows passed. Missing, late and unrelated bounds checks were rejected")
 
 
+def dependent_queries(work):
+    path = work / "linked.goose"
+    path.write_text("""struct Link { target: i64 }
+struct Item { code: i64 }
+struct Tables { links: const Link[:], items: const Item[:] }
+fn lookup(t: const Tables&, id: i64) -> bool {
+    let n = t.links[id].target;
+    if n < 0 { return false; }
+    return t.items[n].code == 7;
+}
+""")
+    conditions = work / "linked.json"
+    links = ["field", "t", "links"]
+    items = ["field", "t", "items"]
+    index = ["cell", links, "id", "target"]
+
+    def bound(key):
+        requires = ["&&", ["<", "id", ["len", links]],
+                    ["||", ["negative", index], ["<", key, ["len", items]]]]
+        conditions.write_text(json.dumps([{"function": "lookup", "requires": requires}]))
+
+    def result(tag):
+        return json.dumps(["if", ["negative", index], False, ["==", ["cell", items, index, "code"], tag]])
+
+    args = ("--contracts", conditions, "--returns")
+    bound(index)
+    folder = verify(path, "lookup", *args, result(7), "--wasm", "-O2")
+    run(CLI, "replay", folder / "receipt.json")
+    # Use the same proof with a different tag in the return statement.
+    # This checks that the independently elaborated goal constrains the proof.
+    folder = Path(shutil.copytree(folder, work / "wrong-link-law"))
+    law = folder / "LAWS.bend"
+    text = law.read_text()
+    if "G.Integer{7n}" not in text:
+        raise AssertionError("missing literal in linked table contract")
+    law.write_text(text.replace("G.Integer{7n}", "G.Integer{8n}"))
+    bad = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=folder, capture_output=True, text=True)
+    if bad.returncode == 0 or "L.returns" not in bad.stdout + bad.stderr:
+        raise AssertionError(f"altered dependent return contract: {bad}")
+    verify(path, "lookup", *args, result(8), failure="could not prove the remaining branch")
+    # The first ID need not be the index stored in that row.
+    bound("id")
+    verify(path, "lookup", "--contracts", conditions, "--auto", failure="could not prove the remaining branch")
+    print("Linked queries passed. A changed answer and a bound on the wrong table index were rejected")
+
+
 def automatic_conditions(work):
     # Both the empty table and a first index just past the end are
     # excluded by the strict bound. A witness has to supply a row.
@@ -1907,6 +1953,7 @@ with tempfile.TemporaryDirectory() as directory:
     module_flags(work)
     automatic_checks(work)
     automatic_table(work)
+    dependent_queries(work)
     automatic_conditions(work)
     module_checks(work)
     tree_checks(work)

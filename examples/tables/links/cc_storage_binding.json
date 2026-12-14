@@ -1,0 +1,12 @@
+[
+  {
+    "function": "cc_storage_binding",
+    "requires": ["&&",
+      ["<", "symbol", ["len", ["field", "p", "symbols"]]],
+      ["||",
+        ["negative", ["cell", ["field", "p", "symbols"], "symbol", "node"]],
+        ["<",
+          ["cell", ["field", "p", "symbols"], "symbol", "node"],
+          ["len", ["field", "p", "nodes"]]]]]
+  }
+]

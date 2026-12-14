@@ -1,0 +1,299 @@
+"""Compute candidate case splits on open terms in Bend's exported data fragment.
+
+These reductions never enter the verifier. Their sole output is a proposal
+for an ordinary Bend proof. A failed conversion or a wrong guess leaves the
+original laws unproved. Unsupported terms and resource limits stop search.
+"""
+
+import re
+from dataclasses import dataclass
+
+
+class Unsupported(ValueError):
+    pass
+
+
+# Only the data and function fragment emitted for a closed interpreter.
+# Quantities and type annotations are irrelevant to finding a candidate.
+TOKEN = re.compile(r"λ|=>|->|\(,\)|\(\)|[\w.]+|\S", re.ASCII)
+
+
+class Reader:
+    def __init__(self, src):
+        if len(src) > 2_000_000:
+            raise Unsupported("declaration too large for branch search")
+        self.items = TOKEN.findall(src)
+        self.pos = 0
+
+    def take(self, expected=None):
+        token = self.items[self.pos]
+        self.pos += 1
+        if expected is not None and token != expected:
+            raise Unsupported(
+                f"expected {expected}, got {token} at {self.items[self.pos - 6 : self.pos + 5]}"
+            )
+        return token
+
+    def peek(self):
+        return self.items[self.pos]
+
+    def read(self):
+        t = self.take()
+        while t in ("+", "-"):
+            t = self.take()
+        if t == "λ":
+            if self.peek() != "{":
+                x = self.read()
+                self.take("=>")
+                return "bind", x[1], self.read()
+            self.take("{")
+            pat = self.take()
+            if pat == "}":
+                return ("impossible",)
+            self.take(":")
+            branch = self.read()
+            if pat == "(,)":
+                self.take("}")
+                return "pair_match", branch
+            self.take(";")
+            fallback = self.read()
+            self.take("}")
+            return "test", pat, branch, fallback
+        if t == "!":
+            x = self.read()
+            self.take("=")
+            v = self.read()
+            self.take(";")
+            return "let", x[1], v, self.read()
+        if t == "{":
+            v = self.read()
+            self.take(":")
+            self.read()
+            self.take("}")
+            return v
+        if t == "(":
+            f = self.read()
+            if self.peek() == ",":
+                self.take(",")
+                rest = self.read()
+                self.take(")")
+                return "pair", f, rest
+            args = []
+            while self.peek() != ")":
+                args.append(self.read())
+            self.take(")")
+            return "app", f, tuple(args)
+        if t.startswith(".") or t == "()":
+            return "tag", t
+        if t[0] == "x" and t[1:].isdigit():
+            return "var", int(t[1:])
+        if t[0].isalpha():
+            return "ref", t
+        raise Unsupported(f"unknown computational term: {t}")
+
+    def expression(self):
+        term = self.read()
+        if self.pos != len(self.items):
+            raise Unsupported("unread expression")
+        return term
+
+
+@dataclass(frozen=True, slots=True)
+class Term:
+    name: str
+    args: tuple = ()
+
+    def pretty(self):
+        if self.name.startswith("$"):
+            return self.name[1:]
+        if self.name == "#":
+            return str(self.args[0]) + "n"
+        ctor = self.name.startswith(".")
+        name = self.name.removeprefix(".").replace("__", "_")
+        for ns, short in [
+            ("Semantics", "S"),
+            ("Goose", "G"),
+            ("Bits", "B"),
+            ("Signed", "Z"),
+            ("Wasm", "W"),
+        ]:
+            name = name.replace(ns + "_3a_", short + ".")
+        args = ", ".join(a.pretty() for a in self.args)
+        if ctor:
+            return f"{name}{{{args}}}"
+        if name.startswith("S.apply:"):
+            return f"S.apply(~S.{name.split(':')[1]}, {args})"
+        return name + "(" + args + ")"
+
+
+@dataclass(slots=True)
+class Pair:
+    first: object
+    rest: object
+
+
+@dataclass(slots=True)
+class Suspension:
+    expr: tuple
+    env: tuple
+    value: object = None
+
+
+def wrap(tag, *args):
+    v = "()"
+    for k in reversed(args):
+        v = Pair(k, v)
+    return Pair("." + tag, v)
+
+
+def natural(n):
+    if n > 8191:
+        raise Unsupported("large unary natural")
+    v = wrap("Zero")
+    for i in range(n):
+        v = wrap("Succ", v)
+    return v
+
+
+class Neutral(Exception):
+    """Pattern matching needs more information about an open argument."""
+
+
+class Book:
+    def __init__(self, text):
+        self.raw = dict(re.findall(r"^(\S+) : [^\n]* =\n  ([^\n]+)$", text, re.MULTILINE))
+        # Parse lazily. Neither proof terms nor dependent types need to
+        # be interpreted. Stopping at an unknown input leaves an open call.
+        self.functions = {}
+        self.apply = {}
+        self.fuel = 120_000
+        self.nodes = 700_000
+        for fn, body in self.raw.items():
+            if fn.startswith("Semantics_3a_apply.qv"):
+                op = re.search(r"\(Semantics_3a_(\w+) ", body)
+                if op:
+                    self.apply[fn] = "Semantics_3a_apply:" + op[1]
+
+    def force(self, item):
+        if type(item) is Suspension:
+            if item.value is None:
+                item.value = self.evaluate(item.expr, item.env, [])
+                item.expr = item.env = ()
+            return item.value
+        return item
+
+    def data(self, value):
+        value = self.force(value)
+        if type(value) is Term:
+            raise Neutral
+        return value
+
+    def quote(self, value):
+        """Reify a (possibly suspended) result as first-order syntax."""
+        self.nodes -= 1
+        if self.nodes < 0:
+            raise Unsupported("term limit reached")
+        value = self.force(value)
+        if type(value) is Term:
+            return value
+        if type(value) is not Pair:
+            raise Unsupported("expected a data constructor")
+        first = self.force(value.first)
+        fields = self.force(value.rest)
+        args = []
+        while type(fields) is Pair:
+            args.append(self.quote(fields.first))
+            fields = self.force(fields.rest)
+        if fields != "()" or type(first) != str:
+            raise Unsupported("invalid tuple")
+        if first == ".Zero":
+            return Term("#", (0,))
+        if first == ".Succ" and args[0].name == "#":
+            return Term("#", (1 + args[0].args[0],))
+        return Term(first, tuple(args))
+
+    def unquote(self, term):
+        """Resume evaluation after specializing the selected comparison."""
+        name = term.name
+        if name.startswith("$"):
+            return term
+        if name == "#":
+            return natural(term.args[0])
+        args = tuple(self.unquote(a) for a in term.args)
+        if name.startswith("."):
+            return wrap(name[1:], *args)
+        if name.startswith("Semantics_3a_apply:"):
+            name = next(key for key, val in self.apply.items() if val == name)
+        return self.invoke(name, args)
+
+    def wrap_call(self, fn, args):
+        return Term(self.apply.get(fn, fn), tuple(self.quote(a) for a in args))
+
+    def invoke(self, fn, args):
+        self.fuel -= 1
+        if self.fuel < 0:
+            raise Unsupported("reduction limit")
+        if fn not in self.raw:
+            raise Unsupported(f"unknown function {fn}")
+        # Constant row strides often compile to shifts. Only normalize
+        # small exponents, never an arbitrary machine word in unary.
+        if fn == "Signed_3a_weight":
+            arg = self.quote(args[0])
+            if arg.name == "#" and arg.args[0] < 10:
+                return natural(1 << arg.args[0])
+        # Leave bit arithmetic on open operands in its original form.
+        if fn.startswith(("Bits_3a_", "Signed_3a_")):
+            return self.wrap_call(fn, args)
+        if fn not in self.functions:
+            try:
+                self.functions[fn] = Reader(self.raw[fn]).expression()
+            except (Unsupported, IndexError) as exc:
+                raise Unsupported(f"{fn}: {exc}") from exc
+        try:
+            return self.evaluate(self.functions[fn], (), list(reversed(args)))
+        except Neutral:
+            return self.wrap_call(fn, args)
+
+    def evaluate(self, expr, env, stack):
+        # Applications push arguments without forcing them. Force only
+        # at a match, to inspect a value or to report an open expression.
+        while True:
+            op = expr[0]
+            if op == "app":
+                stack.extend(Suspension(x, env) for x in reversed(expr[2]))
+                expr = expr[1]
+            elif op == "ref":
+                return self.invoke(expr[1], tuple(reversed(stack)))
+            elif op == "var":
+                v = env[expr[1]]
+                if not stack:
+                    return self.force(v)
+                if type(v) is Suspension and v.expr:
+                    expr, env = v.expr, v.env
+                else:
+                    raise Unsupported("not a function")
+            elif op == "tag":
+                return expr[1]
+            elif op == "pair":
+                return Pair(Suspension(expr[1], env), Suspension(expr[2], env))
+            elif op == "let" or op == "bind":
+                if expr[1] != len(env):
+                    raise Unsupported(f"non-sequential scope {expr[1]}/{len(env)}")
+                x = Suspension(expr[2], env) if op == "let" else stack.pop()
+                env = env + (x,)
+                expr = expr[-1]
+            elif op == "pair_match":
+                pair = self.data(stack.pop())
+                if type(pair) is not Pair:
+                    raise Unsupported("expected pair")
+                stack.extend((pair.rest, pair.first))
+                expr = expr[1]
+            elif op == "test":
+                label = self.data(stack[-1])
+                if label == expr[1]:
+                    stack.pop()
+                    expr = expr[2]
+                else:
+                    expr = expr[3]
+            else:
+                raise Unsupported("empty match")
