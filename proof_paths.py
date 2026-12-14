@@ -1,4 +1,4 @@
-"""Propose proofs for dependent table queries by splitting open branch tests.
+"""Propose proofs for table queries and signed arithmetic by splitting open branch tests.
 
 Each helper abstracts a single comparison (or flag) simultaneously in the
 remaining goals. Its cases are justified by conversion or by smaller helpers.
@@ -120,9 +120,13 @@ class Search:
             for t in terms(arg):
                 if t.name in ("Nat.cmp", "Signed_3a_compare", "Signed_3a_compare32"):
                     return t, "Cmp", ["LT", "EQ", "GT"]
-                if t.name in ("Bits_3a_test", "Bits_3a_matches", "Signed_3a_high") or (
-                    t.name.startswith("$") and self.params[t.name[1:]] == "Bool"
-                ):
+                if t.name in (
+                    "Bits_3a_test",
+                    "Bits_3a_matches",
+                    "Signed_3a_high",
+                    "Semantics_3a_safe",
+                    "Semantics_3a_bound__safe",
+                ) or (t.name.startswith("$") and self.params[t.name[1:]] == "Bool"):
                     return t, "Bool", ["True", "False"]
         raise Unsupported(
             "could not prove the remaining branch " + str([x.pretty()[:225] for x in data])
@@ -251,7 +255,7 @@ import ./Capture.bend as C
 def eligible(capture, contracts):
     """Keep the specialized arithmetic lemmas for simple guarded reads."""
     if (
-        not capture.tables
+        not (capture.tables or capture.arithmetic)
         or not capture.results
         or capture.product
         or capture.reference

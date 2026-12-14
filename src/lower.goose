@@ -6,7 +6,7 @@ import ir;
 struct Binding { symbol: i64, ty: i64 }
 struct Context { ir: IR, bindings: const Binding[:], function: Node, cell: i64 }
 root struct Work {
-    memory: bool = false, pending: i64[>..], fields: i64[>..],
+    memory: bool = false, arithmetic: bool = false, pending: i64[>..], fields: i64[>..],
     flags: i64[>..], shared: i64[>..]
 }
 
@@ -533,6 +533,21 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         work.memory = true;
         out.append("S.apply(~S.capped, v0, ");
         emit_sum(c, n, work, out); out.push(')');
+    } else if n.kind == N_BINARY && (n.integer == 21 || n.integer == 22) &&
+              n.ty == I64 && n.aux == I64 && n.symbol < 0 &&
+              (ir.nodes[n.left].ty == I64 || ir.nodes[n.left].ty == I32) &&
+              (ir.nodes[n.right].ty == I64 || ir.nodes[n.right].ty == I32) {
+        work.arithmetic = true;
+        out.append(if n.integer == 21 { "S.calculate(S.Plus{}, " } else { "S.calculate(S.Minus{}, " });
+        out.append("False{}, S.Exact{}, ");
+        if ir.nodes[n.left].ty == I32 { out.append("S.widen32("); }
+        expr(c, n.left, work, out);
+        if ir.nodes[n.left].ty == I32 { out.push(')'); }
+        out.append(", ");
+        if ir.nodes[n.right].ty == I32 { out.append("S.widen32("); }
+        expr(c, n.right, work, out);
+        if ir.nodes[n.right].ty == I32 { out.push(')'); }
+        out.push(')');
     } else if n.kind == N_BINARY && n.integer == 44 && n.ty >= I64 && n.ty <= U64 && n.aux == n.ty {
         let amount = ir.nodes[n.right];
         if ir.nodes[n.left].ty != n.ty || amount.kind != N_INTEGER || amount.ty != I64 ||
@@ -1429,6 +1444,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
     var bodies: u8[>..] = [];
     var aliases: u8[>..] = [];
     var memory = false;
+    var arithmetic = false;
     var fields: i64[>..] = [];
     out.append("import Base\nimport ./Semantics.bend as S\n\n");
     while stack.len > 0 {
@@ -1447,6 +1463,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
         emit_function(ir, index, work, bodies);
         defs[index].end = bodies.len;
         if work.memory { memory = true; }
+        if work.arithmetic { arithmetic = true; }
         fields.append(work.fields);
         for sym in work.flags { collect_flag(flags, sym); }
         stack.push(-1 - index);
@@ -1519,7 +1536,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
         let convert = if ty == BOOL { "bit" } else if ty == I8 { "i8" } else if ty == I16 { "i16" }
             else if ty == F32 { "f32" } else if ty == F64 { "f64" } else if ty == BYTES {
             if memory { "view" } else { "extent" }
-        } else if (ty == I64 || ty == U64) && has_loop(ir, f) {
+        } else if (ty == I64 || ty == U64) && (has_loop(ir, f) || arithmetic) {
             "word64"
         } else { "word" };
         args.append(str("S.", convert, "(p", i, ")"));

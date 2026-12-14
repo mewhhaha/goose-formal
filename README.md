@@ -37,6 +37,12 @@ the compiled Wasm body returns the same answer.
 Run `make contracts` to check them together. For more general laws and
 inductive proofs, supply a [proof directory](#verify-a-function).
 
+Run `make arithmetic` to verify [signed addition and subtraction](examples/arithmetic).
+The proof covers every pair of i64 inputs whose mathematical result fits
+the signed interval. The execution proof also covers overflowing pairs
+under wrapping arithmetic. See the [contract operators](docs/contracts.md#signed-arithmetic)
+and [arithmetic proof](docs/wasm.md#signed-addition-and-subtraction).
+
 [Auto.bend](src/Auto.bend) builds a decision tree from the captured
 program. It proves by induction that negation, short-circuit operators
 and conditional branches on total leaves always give a result. The
@@ -444,15 +450,21 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [151 functions](examples/compiler.json)
-in that build. They include 144 compiler routines and seven
+as one optimized Wasm library and proves [153 functions](examples/compiler.json)
+in that build. They include 146 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,652 implemented top-level functions in the checked selfhost sources
+2,650 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
+- `cg_binding_result_type` returns `-2 - first` whenever the subtraction
+  [fits](examples/codegen/binding.json). `cg_align` returns the input for
+  alignment at most one. Otherwise its [contract](examples/codegen/align.json)
+  requires the intermediate signed arithmetic to fit. The proof specifies
+  the resulting mask exactly for all such alignments, including values
+  that are not powers of two.
 - `cg_value_array_receiver` decides when a call can use an array
   destination. Its [contract](examples/tables/links/cg_value_array_receiver.json)
   follows links through the node, symbol, type and destination tables.
@@ -1134,7 +1146,7 @@ on these constants faults and cannot meet the totality requirement.
 
 The source fragment supports immutable lets, checked module constants
 with integer literal initializers, reads of Boolean module variables,
-unsigned and signed i64 comparisons,
+unsigned and signed i64 comparisons, checked i64 addition and subtraction,
 u64 subtraction, same-width wrapping casts between signed and unsigned,
 unsigned narrowing, checked casts from i64 or a wider unsigned word to
 u8, u16 or u32, bitwise AND, u32 OR, constant logical right shifts,

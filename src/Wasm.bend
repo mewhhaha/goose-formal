@@ -589,8 +589,8 @@ def load64(stack: Stack, ls: Locals, state: State) -> Flow:
     case _ _:
       Trap{}
 
-# Admitted sums are slice endpoints and cursor advances. Require every
-# evaluated sum to fit the originating buffer, before any use of its bits.
+# Specialize the slice and counter profiles to the bounds they prove.
+# An ordinary scalar sum returns the low 64 bits, including on overflow.
 def add64(a: Nat, b: Nat, buffer: Slot, ls: Locals, stack: Stack, state: State) -> Flow:
   match buffer:
     # Keep an integer counter exact. A sum in the negative half or
@@ -605,7 +605,7 @@ def add64(a: Nat, b: Nat, buffer: Slot, ls: Locals, stack: Stack, state: State) 
       +next = Nat.add(a, b)
       Fork{Nat.is_le(next, S.count(data)), Run{ls, Push{Long{next}, stack}, state}, Trap{}}
     case _:
-      Trap{}
+      Run{ls, Push{Long{S.sum(64n,a,b)}, stack}, state}
 
 # Frame offsets are relative to the incoming global 0. The ABI reserves
 # contiguous bytes below global 10 and the allocated page boundary.
@@ -1326,6 +1326,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       load64(s, ls, state)
     case Store64{} s:
       store64(s, ls, state)
+    case Add64{} Push{Long{b}, Push{Limit{negative,bits}, s}}:
+      Run{ls, Push{Long{S.bound_result(S.Plus{},64n,negative,bits,b)}, s}, state}
+    case Sub64{} Push{Long{b}, Push{Limit{negative,bits}, s}}:
+      Run{ls, Push{Long{S.bound_result(S.Minus{},64n,negative,bits,b)}, s}, state}
     case Add64{} Push{Long{by}, Push{Long{pos}, s}}:
       add64(pos, by, get(ls, 0n), ls, s, state)
     case Add64{} Push{Long{by}, Push{Index{i, limit}, s}}:

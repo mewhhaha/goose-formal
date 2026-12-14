@@ -90,6 +90,13 @@ def condition(expr, args):
         return "i32", ("G.Widen16", *terms)
     if op == "widen" and kinds == ["i32"]:
         return "i64", ("G.Widen32", *terms)
+    if op in ("add-safe", "sub-safe", "i64.add", "i64.sub"):
+        require(len(kinds) == 2 and all(kind == "i64" or type(arg) is int
+                                       for kind, arg in zip(kinds, expr[1:])),
+                f"{op} expects two signed i64 operands")
+        check = op.endswith("-safe")
+        math = "S.Plus" if op in ("add-safe", "i64.add") else "S.Minus"
+        return ("bit" if check else "i64"), ("G.Compute", (math,), ("True" if check else "False",), *terms)
     if op in ("signed<", "signed<=", "signed>", "signed>=") and len(kinds) == 2:
         for i in range(2):
             if type(expr[i + 1]) is int and kinds[1 - i] in ("i32", "i64"):
@@ -140,6 +147,8 @@ def describe(expr):
         return json.dumps(expr)
     op = expr[0]
     operands = [describe(e) for e in expr[1:]]
+    if op in ("add-safe", "sub-safe", "i64.add", "i64.sub"):
+        return f"{op}({operands[0]}, {operands[1]})"
     if op == "mask":
         return f"mask{operands[0]}({operands[1]}, {operands[2]})"
     if op == "field":

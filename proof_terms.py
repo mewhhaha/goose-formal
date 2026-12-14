@@ -302,6 +302,14 @@ class Book:
             if fn != "Nat.cmp":
                 return Term(fn, (a, b))
         # Leave bit arithmetic on open operands in its original form.
+        if fn in (
+            "Semantics_3a_safe",
+            "Semantics_3a_bound__safe",
+            "Semantics_3a_bound__result",
+            "Semantics_3a_sum",
+            "Semantics_3a_difference",
+        ):
+            return self.wrap_call(fn, args)
         if fn.startswith(("Bits_3a_", "Signed_3a_")):
             return self.wrap_call(fn, args)
         if fn not in self.functions:

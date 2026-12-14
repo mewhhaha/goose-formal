@@ -122,6 +122,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Not{enforce(x, rules)}
     case G.Call{+id, frame}:
       G.Call{id, guard(rules, id, enforce(frame, rules))}
+    case G.Compute{op, check, x, y}:
+      G.Compute{op, check, enforce(x, rules), enforce(y, rules)}
     case G.Binary{op, x, y}:
       G.Binary{op, enforce(x, rules), enforce(y, rules)}
     case G.If{c, y, n}:

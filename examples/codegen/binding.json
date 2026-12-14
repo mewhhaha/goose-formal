@@ -1,0 +1,3 @@
+[
+  {"function": "cg_binding_result_type", "requires": ["sub-safe", -2, "first"]}
+]

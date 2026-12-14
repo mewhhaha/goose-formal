@@ -75,6 +75,39 @@ keeps the positive power and mask distinct. The proof follows the
 bounds check on the first type access and all repeated loads, including
 the branches where no length field is stored.
 
+## Signed addition and subtraction
+
+[Goose §6.2](https://github.com/aardappel/goose/blob/052dc6ff8d749decc0346ee1bb73dc2772385115/docs/goose_spec.md#62-integer-semantics)
+checks signed overflow in debug builds and wraps in release builds.
+Gooxedo requires each evaluated operation to fit under the exact policy.
+For an ordinary scalar, Wasm `i64.add` and `i64.sub` use the residue
+modulo 2^64. The execution theorem compares wrapping evaluation on both
+sides. The totality proof rules out overflow on the admitted inputs.
+Slice offsets and loop counters retain their stronger bounds.
+
+The [signed order proof](../src/SignedOrder.bend) assigns each word of
+width `k + 1` its position in signed order. Write `H = 2^k`. The rank
+of the minimum is zero, the rank of zero is H, and a rank u denotes
+the signed integer u − H. For ranks u and v, the mathematical sum has
+rank u + v − H. The difference has rank u + H − v. Both tests compare
+natural sums before subtracting and require a rank in [0, 2H).
+
+[SignedMath.sound](../src/SignedMath.bend) proves that a passing check
+makes the machine result satisfy the corresponding integer equation.
+`SignedMath.complete` proves that any candidate rank in range satisfying
+the equation makes the interval test pass. `SignedMath.correct` connects
+that test to the shortcut for a zero second operand. The proof uses
+[congruence and uniqueness of residues](../src/Residue.bend), the
+[borrow law](../src/Arithmetic.bend), and the correspondence of rank
+order with signed comparison. Check all widths with
+`bend src/SignedMath.bend --verdict`.
+
+When the captured graph uses general signed arithmetic, standalone i64
+arguments enter the model and machine through their low 64 bits. Values
+read from memory still rely on the documented ABI bounds. The arithmetic
+library is included in these receipts. The contract still determines
+which specific property of the program was proved.
+
 ## Flag tests
 
 The [bitwise proof](../src/Bits.bend) relates the finite AND operation

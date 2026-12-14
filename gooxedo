@@ -39,7 +39,8 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Intervals.bend", "Compiler.bend", "Endia
                      "Sleb.bend", "SignedGroups.bend", "SignedWrite.bend", "SignedMachine.bend",
                      "Width.bend", "WidthMachine.bend", "Rows.bend", "ArraySymbol.bend", "Parts.bend",
                      "LebCall.bend", "Fields.bend", "FieldCalls.bend", "Octet.bend", "Immediate.bend",
-                     "ImmediateMachine.bend", "Memarg.bend", "Arithmetic.bend")
+                     "ImmediateMachine.bend", "Memarg.bend", "Arithmetic.bend",
+                     "Residue.bend", "SignedOrder.bend", "SignedMath.bend")
 SUPPORT_FILES = ("Memory.bend", "Records.bend", "RecordWrite.bend", "Tables.bend", "Store.bend",
                  "Bounds.bend", "Slices.bend", "Packing.bend", "Scan.bend", "Loop.bend")
 USER_PROOFS = ("LAWS.bend", "PROOF.bend")
@@ -254,7 +255,7 @@ def proof_file(directory, name, function):
 
 def copy_helpers(folder):
     """Include transitive proof dependencies from the library allowlist."""
-    pending = [folder / name for name in (*USER_PROOFS, "BACKEND.bend", "CALLS.bend")
+    pending = [folder / name for name in (*USER_PROOFS, "BACKEND.bend", "CALLS.bend", "Verify.bend")
                if (folder / name).is_file()]
     available = {*EXAMPLE_LIBRARIES, *WASM_FILES, *SUPPORT_FILES}
     while pending:
@@ -330,6 +331,8 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 shutil.copyfile(proofs / "BACKEND.bend", folder / "BACKEND.bend")
             imports += "import ./BACKEND.bend as Backend\n"
         modules["Verify.bend"] = imports + modules["Verify.bend"] + "\n" + finish
+    if captured.arithmetic:
+        modules["Verify.bend"] = "import ./SignedMath.bend as SignedMath\n" + modules["Verify.bend"]
     if split:
         proof, backend = proof_paths.propose(bend, run, ROOT / "src", modules, captured, contracts, expected)
         if backend is not None:

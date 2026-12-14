@@ -325,7 +325,8 @@ class Target:
                 if (capture.writer or capture.counter_loop) and t in (5, 9):
                     tag = "Wide"
                 value = f"p{i}"
-                if tag == "Wide" and (capture.counter_loop or capture.writer.get("loop_bound")):
+                if ((capture.arithmetic and t in (5, 9)) or
+                        tag == "Wide" and (capture.counter_loop or capture.writer.get("loop_bound"))):
                     value = f"S.bits64({value})"
                 slot = f"W.{tag}{{{value}}}"
             if capture.writer and i == 0:

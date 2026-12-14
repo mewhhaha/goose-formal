@@ -53,6 +53,7 @@ type Expr is Data:
   CastU64{operand: Expr}
   WrapU64{operand: Expr}
   Not{operand: Expr}
+  Compute{op: S.Math, check: Bool, left: Expr, right: Expr}
   Binary{op: S.Op, left: Expr, right: Expr}
   If{condition: Expr, yes: Expr, no: Expr}
   Let{symbol: Nat, initial: Expr, rest: Expr}
@@ -206,6 +207,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       execute(x, env, policy)
     case Not{x}:
       S.invert(execute(x, env, policy))
+    case Compute{op, check, x, y}:
+      S.calculate(op, check, policy, execute(x, env, policy), execute(y, env, policy))
     case Binary{op, x, y}:
       S.binary(op, policy, execute(x, env, policy), execute(y, env, policy))
     case If{c, y, n}:

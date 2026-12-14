@@ -1,0 +1,9 @@
+[
+  {
+    "function": "cg_align",
+    "requires": ["||", ["signed<=", "alignment", 1],
+      ["&&", ["add-safe", "value", "alignment"],
+        ["&&", ["sub-safe", ["i64.add", "value", "alignment"], 1],
+               ["sub-safe", 0, "alignment"]]]]
+  }
+]

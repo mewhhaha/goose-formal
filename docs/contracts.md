@@ -41,6 +41,33 @@ executes. The [caller proof](../examples/reader/CALLS.bend) uses the
 first read's success bit to justify the update. It works even when the
 Wasm optimizer inlines the helper.
 
+## Signed arithmetic
+
+For [this Goose function](../examples/arithmetic/arithmetic.goose), the
+precondition admits exactly the pairs whose signed sum fits in i64.
+
+```sh
+./gooxedo verify examples/arithmetic/arithmetic.goose add --wasm -O2 \
+  --contracts examples/arithmetic/add.json --returns '["i64.add","a","b"]'
+```
+
+```json
+[{"function": "add", "requires": ["add-safe", "a", "b"]}]
+```
+
+The check includes both endpoints, −2^63 and 2^63 − 1. Removing the
+precondition leaves a reachable overflow, so Gooxedo cannot prove
+totality. `sub-safe` and `i64.sub` have the corresponding meaning for
+subtraction. Use signed i64 operands or integer literals. For i32
+parameters use `["widen", x]` first.
+
+Conditions can be path dependent. In [cg_align](../examples/codegen/align.json),
+an alignment of one bypasses all arithmetic. On the other path,
+`value + alignment` must fit before the contract uses that sum in the
+next subtraction. Logical AND and OR short-circuit in evaluation order.
+The existing `+` operator still denotes an unbounded sum of natural
+magnitudes, as used for slice endpoints.
+
 ## Indices into record tables
 
 The lifetime checker's [life_is_ref](../examples/tables/refs/laws/life_is_ref.bend)
@@ -277,6 +304,8 @@ a parameter or a JSON array with the operation first.
 | `["if", test, yes, no]` | Evaluate the selected arm. Both arms must be Boolean or both must be words. |
 | `["widen", x]` | Sign-extend an i16 to i32 or an i32 to i64 |
 | `["+", a, b]` | Addition of natural magnitudes without truncation |
+| `["add-safe", x, y]`, `["sub-safe", x, y]` | Whether the mathematical signed result is representable in i64 |
+| `["i64.add", x, y]`, `["i64.sub", x, y]` | Signed sum or difference, checked for overflow under the exact policy |
 | `["mask", width, a, b]` | Bitwise AND of the two words truncated to 8, 16, 32 or 64 bits |
 | `["<=", a, b]` and `<`, `>`, `>=`, `==`, `!=` | Compare natural magnitudes. Equality and inequality also accept two Booleans. |
 | `["negative", x]`, `["positive", x]` | Strict signed comparison of an i32 or i64 with zero |

@@ -146,6 +146,45 @@ def subtract(m: Nat, a: Nat, b: Nat) ->
     case 1n+x 1n+y:
       subtract(m, x, y)
 
+def decide(m: Nat, check: Bool, ok: Bool, v: Nat) ->
+  Refines(S.decide(check,S.Exact{},ok,v), S.decide(check,S.Modulo{m},ok,v)):
+  match check ok:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      Unit{}
+
+def operands(+k: Nat, +op: S.Math, check: Bool, m: Nat, x: Maybe<&2,S.Operand>, y: Maybe<&2,Nat>) ->
+  Refines(S.operands(k,op,check,S.Exact{},x,y), S.operands(k,op,check,S.Modulo{m},x,y)):
+  match x y:
+    case Some{S.Plain{+a}} Some{+b}:
+      decide(m,check,S.safe(op,k,a,b),S.result(op,1n+k,a,b))
+    case Some{S.Edge{+s,+i}} Some{+b}:
+      decide(m,check,S.bound_safe(op,k,s,i,b),S.bound_result(op,1n+k,s,i,b))
+    case Some{S.Plain{a}} None{}:
+      Unit{}
+    case Some{S.Edge{s,i}} None{}:
+      Unit{}
+    case None{} _:
+      Unit{}
+
+def calculate(op: S.Math, check: Bool, m: Nat, a: S.Value, b: S.Value, x: S.Value, y: S.Value,
+              p: Refines(a,b), q: Refines(x,y)) ->
+  Refines(S.calculate(op,check,S.Exact{},a,x), S.calculate(op,check,S.Modulo{m},b,y)):
+  match a x:
+    case S.Fault{} _:
+      Unit{}
+    case S.Good{u} S.Fault{}:
+      Unit{}
+    case S.Good{u} S.Good{v}:
+      %p : Refines(S.calculate(op,check,S.Exact{},S.Good{u},S.Good{v}),
+                   S.calculate(op,check,S.Modulo{m},_,y))
+      %q : Refines(S.calculate(op,check,S.Exact{},S.Good{u},S.Good{v}),
+                   S.calculate(op,check,S.Modulo{m},S.Good{u},_))
+      operands(63n,op,check,m,S.literal(u),S.pattern(v))
+
 def debit(m: Nat, negative: Bool, a: Nat, b: Nat) ->
   Refines(S.debit(S.Exact{}, negative, a, b), S.debit(S.Modulo{m}, negative, a, b)):
   match negative:
@@ -539,6 +578,11 @@ def execute_simulation(e, env, m):
       execute_simulation(x, env, m)
     case G.Not{x}:
       unary(~S.invert, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
+    case G.Compute{op, check, x, y}:
+      calculate(op, check, m,
+                G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
+                G.execute(y, env, S.Exact{}), G.execute(y, env, S.Modulo{m}),
+                execute_simulation(x, env, m), execute_simulation(y, env, m))
     case G.Binary{op, x, y}:
       binary(op, m,
              G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),

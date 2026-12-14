@@ -524,6 +524,30 @@ if (name === "at" && signature.projected) {
     assert(bytes.equals(before));
     assert.equal(instance.exports.a.value, 0);
   }
+} else if (["add", "subtract", "cg_binding_result_type", "cg_align"].includes(name)) {
+  const high = (1n << 63n) - 1n, low = -high - 1n;
+  const inputs = [low, low + 1n, low + 2n, -256n, -2n, -1n, 0n, 1n, 2n, 3n,
+    4n, 8n, 15n, 16n, 256n, high - 2n, high - 1n, high];
+  for (const a of inputs) {
+    if (name === "cg_binding_result_type") {
+      assert.equal(call(a), BigInt.asIntN(64, -2n - a));
+      continue;
+    }
+    for (const b of inputs) {
+      // BigInt is unbounded. Only truncate at the Wasm boundary.
+      let answer;
+      if (name === "add") answer = a + b;
+      if (name === "subtract") answer = a - b;
+      if (name === "cg_align") {
+        answer = b <= 1n ? a : (a + b - 1n) & -b;
+        if (b > 1n && (b & (b - 1n)) === 0n) {
+          const remainder = ((a % b) + b) % b;
+          assert.equal(answer, remainder === 0n ? a : a + b - remainder);
+        }
+      }
+      assert.equal(call(a, b), BigInt.asIntN(64, answer));
+    }
+  }
 } else if (name === "ready" || name === "exact") {
   const pattern = (1n << 62n) | (1n << 8n) | 1n;
   const exact = (1n << 63n) - 2n;

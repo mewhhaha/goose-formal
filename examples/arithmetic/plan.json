@@ -1,0 +1,4 @@
+[
+  {"function": "add", "contracts": "add.json", "returns": ["i64.add", "a", "b"]},
+  {"function": "subtract", "contracts": "subtract.json", "returns": ["i64.sub", "a", "b"]}
+]

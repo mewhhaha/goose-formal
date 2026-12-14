@@ -482,6 +482,139 @@ def subtract(policy: Policy, +a: Nat, +b: Nat) -> Value:
     case Modulo{m}:
       word(difference(64n, a, b))
 
+# In rank order, zero has rank 2^k and the most negative word has
+# rank zero. A signed value x is represented by rank(x) minus 2^k.
+def offset(negative: Bool, half: Nat, x: Nat) -> Nat:
+  match negative:
+    case True{}:
+      Nat.sub(x,half)
+    case False{}:
+      Nat.add(half,x)
+
+def rank(+k: Nat, +x: Nat) -> Nat:
+  offset(Z.high(k,x),Z.weight(k),x)
+
+# The true result has rank a-b. Check both ends of the signed
+# interval without performing a possibly overflowing operation.
+def representable(k: Nat, +a: Nat, +b: Nat) -> Bool:
+  Bool.and(Nat.is_le(b,a),Nat.is_lt(a,Nat.add(b,Z.weight(1n+k))))
+
+type Math is Data:
+  Plus{}
+  Minus{}
+
+def test(op: Math, +k: Nat, x: Nat, y: Nat) -> Bool:
+  match op:
+    case Plus{}:
+      representable(k,Nat.add(x,y),Z.weight(k))
+    case Minus{}:
+      representable(k,Nat.add(x,Z.weight(k)),y)
+
+# Checking a zero second operand needs no arithmetic. This also
+# keeps the sign weight symbolic in proofs on open operands.
+def guard(op: Math, +k: Nat, y: Nat, x: Nat) -> Bool:
+  match y x:
+    case 0n _:
+      True{}
+    case 1n+j 0n:
+      test(op,k,rank(k,0n),rank(k,1n+j))
+    case 1n+j 1n+i:
+      test(op,k,rank(k,1n+i),rank(k,1n+j))
+
+def safe(op: Math, +k: Nat, x: Nat, y: Nat) -> Bool:
+  guard(op,k,y,x)
+
+# Defer division by the word modulus until both heads are known.
+# Arithmetic.addition proves this computes the residue of a+b.
+def sum(n: Nat, a: Nat, b: Nat) -> Nat:
+  match a b:
+    case 0n 0n:
+      0n
+    case 0n 1n+j:
+      Nat.mod(1n+j,Z.weight(n))
+    case 1n+i 0n:
+      Nat.mod(1n+i,Z.weight(n))
+    case 1n+i 1n+j:
+      Nat.mod(Nat.add(1n+i,1n+j),Z.weight(n))
+
+def result(op: Math, n: Nat, a: Nat, b: Nat) -> Nat:
+  match op:
+    case Plus{}:
+      sum(n,a,b)
+    case Minus{}:
+      difference(n,a,b)
+
+def decide(check: Bool, policy: Policy, ok: Bool, value: Nat) -> Value:
+  match check policy:
+    case True{} _:
+      bit(ok)
+    case False{} Exact{}:
+      checked(ok,value)
+    case False{} Modulo{m}:
+      word(value)
+
+# Keep a large left literal in its compact representation until the
+# right operand is known. SignedMath proves both conversions.
+def bound_result(op: Math, n: Nat, sign: Bool, bits: Nat, b: Nat) -> Nat:
+  match b:
+    case 0n:
+      result(op,n,B.boundary(sign,bits),0n)
+    case 1n+j:
+      result(op,n,B.boundary(sign,bits),1n+j)
+
+def bound_safe(op: Math, k: Nat, sign: Bool, bits: Nat, b: Nat) -> Bool:
+  match b:
+    case 0n:
+      True{}
+    case 1n+j:
+      safe(op,k,B.boundary(sign,bits),1n+j)
+
+type Operand is Data:
+  Plain{value: Nat}
+  Edge{negative: Bool, bits: Nat}
+
+def operands(+k: Nat, +op: Math, check: Bool, policy: Policy, x: Maybe<&2,Operand>, y: Maybe<&2,Nat>) -> Value:
+  match x y:
+    case Some{Plain{+a}} Some{+b}:
+      decide(check,policy,safe(op,k,a,b),result(op,1n+k,a,b))
+    case Some{Edge{+s,+i}} Some{+b}:
+      decide(check,policy,bound_safe(op,k,s,i,b),bound_result(op,1n+k,s,i,b))
+    case _ _:
+      Fault{}
+
+def pattern(v: Atom) -> Maybe<&2,Nat>:
+  match v:
+    case Word{n}:
+      Some{n}
+    case Limit{sign,n}:
+      Some{B.boundary(sign,n)}
+    case Power{n}:
+      Some{Z.weight(n)}
+    case Flags{xs}:
+      Some{B.value(xs)}
+    case _:
+      None{}
+
+def literal(v: Atom) -> Maybe<&2,Operand>:
+  match v:
+    case Word{n}:
+      Some{Plain{n}}
+    case Limit{sign,n}:
+      Some{Edge{sign,n}}
+    case Power{n}:
+      Some{Plain{Z.weight(n)}}
+    case Flags{xs}:
+      Some{Plain{B.value(xs)}}
+    case _:
+      None{}
+
+def calculate(op: Math, check: Bool, policy: Policy, x: Value, y: Value) -> Value:
+  match x y:
+    case Good{a} Good{b}:
+      operands(63n,op,check,policy,literal(a),pattern(b))
+    case _ _:
+      Fault{}
+
 # The exact counter fragment admits 0 <= b <= a < 2^63. No subtraction
 # in this range can underflow or overflow signed i64. After lowering,
 # i64.sub acts directly on the bit patterns.

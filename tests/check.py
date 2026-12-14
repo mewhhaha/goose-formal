@@ -1202,6 +1202,39 @@ def page_resolver(work, folder):
     print("The page resolver passed. A missing range assumption and a re-encoded wrong address failed")
 
 
+def signed_math(work):
+    fixture = ROOT / "examples/arithmetic"
+    source = fixture / "arithmetic.goose"
+    folders = batch(source, fixture / "plan.json")
+    for folder in folders.values():
+        run("node", ROOT / "tests/wasm.mjs", folder)
+        run(CLI, "replay", folder / "receipt.json", "--kernel-only", "--require-current")
+    # Omitting the premise must leave an overflow branch with no result.
+    # An adequate guard for subtraction cannot justify an addition result.
+    post = '["i64.add","a","b"]'
+    for name, options, expected in [
+        ("add", [], "S.Fault"),
+        ("subtract", ["--contracts", fixture / "subtract.json"], "S.difference"),
+    ]:
+        result = subprocess.run([CLI, "verify", source, name, "--returns", post, *options],
+                                capture_output=True, text=True)
+        if not result.returncode or expected not in result.stderr:
+            raise AssertionError(f"unexpected signed arithmetic result: {result}")
+    # Re-encode the changed opcode to leave encoding intact.
+    case = work / "wrong_arithmetic"
+    shutil.copytree(folders["add"], case)
+    code = case / "Target.bend"
+    original = code.read_text()
+    if original.count("W.Add64{}") != 1 or original.count("124n, 33n") != 1:
+        raise AssertionError("unexpected i64.add encoding")
+    code.write_text(original.replace("W.Add64{}", "W.Sub64{}").replace("124n, 33n", "125n, 33n"))
+    check = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case,
+                           capture_output=True, text=True)
+    if not check.returncode or "Target.execution" not in check.stdout + check.stderr:
+        raise AssertionError(f"unexpected arithmetic verdict: {check}")
+    print("Signed sums and differences passed. A missing guard and a re-encoded subtraction failed")
+
+
 def compact_masks(work):
     fixture = ROOT / "examples/masks"
     folders = batch(fixture / "masks.goose", fixture / "plan.json")
@@ -2074,6 +2107,7 @@ with tempfile.TemporaryDirectory() as directory:
     automatic_table(work)
     dependent_queries(work)
     compact_masks(work)
+    signed_math(work)
     signed_index(work)
     automatic_conditions(work)
     module_checks(work)

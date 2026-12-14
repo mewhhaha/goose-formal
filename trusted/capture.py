@@ -125,6 +125,10 @@ class Capture:
         return self.evidence.get("globals", [])
 
     @property
+    def arithmetic(self):
+        return self.evidence.get("signed_arithmetic", False)
+
+    @property
     def memory(self):
         return self.evidence["uses_memory"]
 
@@ -210,7 +214,8 @@ class Capture:
                 continue
             slot = i - int(bool(self.reference)) + len(self.records) - first
             tag = {1: "bit", 2: "i8", 3: "i16", 10: "f32", 11: "f64", 12: "view" if self.memory else "extent"}.get(ty, "word")
-            if (self.counter_loop or self.writer and self.writer.get("loop_bound")) and ty in (5, 9):
+            if ty in (5, 9) and (self.arithmetic or self.counter_loop
+                                  or self.writer and self.writer.get("loop_bound")):
                 tag = "word64"
             if i == 0 and self.writer:
                 tag = "buffer"
@@ -293,6 +298,7 @@ class Projection:
         self.active = set()
         self.definitions = []
         self.memory = False
+        self.arithmetic = False
 
     def record(self, n):
         self.projection[n["id"]] = n
@@ -1416,16 +1422,23 @@ class Projection:
             return f"G.Integer{{{n['integer']}n}}"
         if k == 18 and t["text"] == "!" and ty == 1:
             return "G.Not{" + term(n["left"]) + "}"
-        if k == 19 and t["text"] == "+" and ty == 5:
+        if k == 19 and t["text"] in ("+", "-") and ty == 5:
+            require(n["aux"] == 5 and sym == -1 and n["integer"] == t["kind"],
+                    "expected built-in i64 addition or subtraction")
+            types = [row(nodes, n[side])["type_id"] for side in ("left", "right")]
+            require(all(tid in (4, 5) for tid in types), "expected i32 or i64 operands")
             owners = {self.bindings[s]["owner"] for s in scope}
-            require(len(owners) == 1, "expected slice parameter for offset addition")
-            fn = self.functions[owners.pop()]
-            require(fn["params"][:1] == [12] and n["aux"] == 5 and sym == -1 and n["integer"] == t["kind"]
-                    and all(row(nodes, n[side])["type_id"] == 5 for side in ("left", "right")),
-                    "expected i64 offset addition with a leading slice")
-            self.memory = True
-            total = f"G.Endpoint{{{term(n['left'])}, {term(n['right'])}}}"
-            return f"G.Limit{{G.Name{{{fn['slots'][0]}n}}, {total}}}"
+            if t["text"] == "+" and types == [5, 5] and len(owners) == 1:
+                fn = self.functions[owners.pop()]
+                if fn["params"][:1] == [12]:
+                    self.memory = True
+                    total = f"G.Endpoint{{{term(n['left'])}, {term(n['right'])}}}"
+                    return f"G.Limit{{G.Name{{{fn['slots'][0]}n}}, {total}}}"
+            self.arithmetic = True
+            op = "Plus" if t["text"] == "+" else "Minus"
+            values = [term(n[side]) for side in ("left", "right")]
+            a, b = [f"G.Widen32{{{v}}}" if t == 4 else v for t, v in zip(types, values)]
+            return f"G.Compute{{S.{op}{{}}, False{{}}, {a}, {b}}}"
         if k == 19 and t["text"] == "|" and ty in (5, 6, 7, 8, 9):
             require(sym == -1 and n["integer"] == t["kind"], "expected built-in bitwise OR")
             if n["aux"] == ty == row(nodes, n["left"])["type_id"] == row(nodes, n["right"])["type_id"]:
@@ -1577,6 +1590,8 @@ def capture_root(ir, root):
     evidence = {"function": name, "root": fn["root"], "symbols": project.bindings,
                 "uses_memory": project.memory, "functions": list(project.functions.values()),
                 "nodes": nodes, "tokens": [project.tokens[i] for i in sorted({n["token"] for n in nodes if n["token"] >= 0})]}
+    if project.arithmetic:
+        evidence["signed_arithmetic"] = True
     if project.components:
         evidence["components"] = list(project.components.values())
     if project.intrinsics:
