@@ -109,6 +109,13 @@ and the loop entry proof fails.
 64-bit patterns, multiplies modulo 2^64 by `0x100000001b3`, then
 XORs the product with itself shifted right by 29 bits. Its second
 argument is a signed i64 whose wrapping cast preserves the bits.
+
+[`life_hash_finish`](../examples/lifetimes/finish/LAWS.bend) first XORs
+a word with its upper bits shifted down by 29, then multiplies by the
+same prime, XORs with a 31-bit shift and discards the low bit. Its proof
+checks the successive assignments against the current local and shows
+that the result fits below 2^63. The width argument applies to a final
+XOR on words of any positive width.
 The theorem concerns this one update, including the final logical
 shift. Neither proof makes a claim about collision resistance.
 

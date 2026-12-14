@@ -902,7 +902,7 @@ def rejection_checks(work):
          "let left = data.len as u64 - start; " + guard + " && (size as! u64) <= left",
          "SOME PROOFS FAIL"),
         ("at as! u64", "at as u64", "checked signed cast"),
-        ("let start =", "var start =", "immutable let"),
+        ("let start = at as! u64;", "var start = at as! u64; start = 0;", "SOME PROOFS FAIL"),
     ]:
         if before not in source:
             raise AssertionError("range fixture has changed")

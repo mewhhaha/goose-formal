@@ -903,7 +903,7 @@ class Projection:
                 test = self.term(n["left"], scope)
                 actions = list(chain(self.nodes, block["first"]))
                 if len(actions) == 1 and actions[0]["kind"] == 36:
-                    slot, update = self.writer_assign(actions[0], scope)
+                    slot, update = self.local_assign(actions[0], scope)
                     value = f"G.If{{{test}, {update}, G.Name{{{slot}n}}}}"
                 else:
                     require(len(actions) in (1, 2), "expected an early writer return")
@@ -917,7 +917,7 @@ class Projection:
             elif k == 10:
                 slot, value = self.writer_local(fn, n, scope)
             elif k == 36:
-                slot, value = self.writer_assign(n, scope)
+                slot, value = self.local_assign(n, scope)
             else:
                 slot, value = out, self.write_action(n, scope)
             prefixes.append(f"G.Let{{{slot}n, {value},")
@@ -945,12 +945,13 @@ class Projection:
             tree = f"G.Let{{{out}n, {call}, {tree}}}"
         return f"G.Block{{{tree}}}"
 
-    def writer_assign(self, n, scope):
+    def local_assign(self, n, scope):
         token = self.record(n)
         lhs = row(self.nodes, n["left"])
         self.record(lhs)
         sym = lhs["symbol"]
-        require(token["text"] == "=" and n["integer"] == token["kind"] and n["type_id"] == 0
+        require(n["kind"] == 36 and n["integer"] == token["kind"] and n["type_id"] == 0
+                and n["symbol"] == n["captures"] == n["coerced_type"] == -1
                 and lhs["kind"] == 17 and sym in scope and lhs["captures"] == lhs["coerced_type"] == -1,
                 "expected assignment to a local name")
         binding = self.bindings[sym]
@@ -958,7 +959,16 @@ class Projection:
         require(decl["kind"] == 10 and decl["flags"] & 1 and lhs["type_id"] in TYPES
                 and lhs["type_id"] == decl["type_id"] == row(self.nodes, n["right"])["type_id"],
                 "expected an unconverted mutable local assignment")
-        return binding["slot"], self.term(n["right"], scope)
+        value = self.term(n["right"], scope)
+        slot = binding["slot"]
+        if token["text"] == "=":
+            require(n["integer"] == 36, "expected ordinary assignment")
+            return slot, value
+        op = {("^=", 33): "BitXor", ("*=", 28): "Multiply", ("|=", 32): "BitOr"}.get(
+            (token["text"], n["integer"]))
+        ty = lhs["type_id"]
+        require(op is not None and ty in (6, 7, 8, 9), "unsupported compound assignment")
+        return slot, f"G.Binary{{S.{op}{{{TYPES[ty][3]}n}}, G.Name{{{slot}n}}, {value}}}"
 
     def writer_local(self, fn, n, scope):
         init = row(self.nodes, n["right"])
@@ -1017,13 +1027,21 @@ class Projection:
                 "expected the byte push builtin")
         return f"G.Push{{G.Name{{{slot}n}}, {self.term(args[1]['id'], scope)}}}"
 
+    def loop_seed(self, decl):
+        # A plain local can also precede another local. Only consume
+        # both here if they really introduce a two-variable while loop.
+        second = row(self.nodes, decl["next"])
+        return second["kind"] in (28, 29) or (
+            second["kind"] == 10 and second["flags"] & 1 and second["next"] != -1
+            and row(self.nodes, second["next"])["kind"] == 28)
+
     def statements(self, fn, statements, results, scope, prefixes):
         pending = iter(statements[:-1])
         for n in pending:
             self.record(n)
             if n["kind"] == 10 and n["flags"] & (1 << 23):
                 prefixes.extend(self.unpack(fn, n, scope))
-            elif n["kind"] == 10 and n["flags"] & 1:
+            elif n["kind"] == 10 and n["flags"] & 1 and self.loop_seed(n):
                 second = next(pending, None)
                 if second and second["kind"] == 29:
                     self.record(second)
@@ -1044,7 +1062,7 @@ class Projection:
                 else:
                     value = self.term(n["right"], scope)
                     require(row(self.nodes, n["right"])["type_id"] == n["type_id"], "implicit let cast")
-                    slot = self.bind(fn, n, 10, scope)
+                    slot = self.bind(fn, n, 10, scope, mutable=bool(n["flags"] & 1))
                 prefixes.append(f"G.Let{{{slot}n, {value},")
             elif n["kind"] == 27 and n["third"] == -1 and n["type_id"] == 0:
                 require(row(self.nodes, n["left"])["type_id"] == 1, "non-boolean guard")
@@ -1055,7 +1073,7 @@ class Projection:
                 action = row(self.nodes, branch["first"])
                 if action["kind"] == 36:
                     require(action["next"] == -1, "expected a single guarded update")
-                    slot, previous, updated = self.increment(action, scope)
+                    slot, previous, updated = self.update(action, scope)
                     prefixes.append(f"G.Let{{{slot}n, G.If{{{cond}, {updated}, {previous}}},")
                 else:
                     early = self.returned(fn, action, results, scope)
@@ -1064,7 +1082,7 @@ class Projection:
                 require(n["next"] == statements[-1]["id"], "expected a final slice traversal")
                 return self.traverse(fn, n, statements[-1], results, scope)
             elif n["kind"] == 36:
-                slot, _, updated = self.increment(n, scope)
+                slot, _, updated = self.update(n, scope)
                 prefixes.append(f"G.Let{{{slot}n, {updated},")
             else:
                 raise ValueError(f"IR capture: unsupported statement {n['id']}")
@@ -1128,7 +1146,10 @@ class Projection:
             body = f"G.If{{{cond}, G.Block{{{early}}}, {body}}}"
         return f"G.Each{{{src}n, {item}n, {index}n, {carry}n, {body}, {finish}}}"
 
-    def increment(self, action, scope):
+    def update(self, action, scope):
+        if row(self.nodes, action["left"])["kind"] == 17:
+            slot, new = self.local_assign(action, scope)
+            return slot, f"G.Name{{{slot}n}}", new
         token = self.record(action)
         require(token["text"] == "+=" and action["integer"] == token["kind"]
                 and action["type_id"] == 0 and action["symbol"] == -1

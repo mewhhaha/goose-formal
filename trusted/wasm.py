@@ -87,7 +87,7 @@ class Static:
     ranges: set
 
 
-def instruction(r, op, images=None):
+def instruction(r, op, images=None, byte_result=False):
     if op in PLAIN:
         return PLAIN[op] + "{}"
     if op in INDEXED:
@@ -116,7 +116,9 @@ def instruction(r, op, images=None):
         return "Copy{}"
     if op == 0x41:
         n = r.byte()
-        if n in (0, 1):
+        # Both views encode exactly the same i32.const. Byte-valued
+        # expressions use the integer view for 0 and 1 as well.
+        if n in (0, 1) and not byte_result:
             return "True32{}" if n else "False32{}"
         if n < 64 or (192 <= n <= 255 and r.data[r.i:r.i+1] == b"\0"):
             if n >= 192:
@@ -215,7 +217,7 @@ def instruction(r, op, images=None):
     raise ValueError(f"Wasm capture: unsupported opcode 0x{op:02x} at byte {r.base+r.i-1}")
 
 
-def sequence(r, call, stop=0x0b, local_depth=None, images=None):
+def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=False):
     # In a value conditional, branches may target nested void blocks
     # without crossing the value-producing label.
     inner = None if local_depth is None else local_depth + 1
@@ -224,16 +226,16 @@ def sequence(r, call, stop=0x0b, local_depth=None, images=None):
         if op in (2, 3):
             expect(r.byte() == 0x40, "expected empty block type")
             label = "Block" if op == 2 else "Loop"
-            ops.append("W." + label + "{" + sequence(r, call, local_depth=inner, images=images))
+            ops.append("W." + label + "{" + sequence(r, call, local_depth=inner, images=images, byte_result=byte_result))
         elif op == 4:
             kind = r.byte()
             if kind == 0x40:
-                ops.append("W.IfVoid{" + sequence(r, call, local_depth=inner, images=images))
+                ops.append("W.IfVoid{" + sequence(r, call, local_depth=inner, images=images, byte_result=byte_result))
             else:
                 expect(kind in (0x7f, 0x7e), "expected integer conditional")
                 tag = "If32" if kind == 0x7f else "If64"
-                yes = sequence(r, call, 5, 0, images)
-                no = sequence(r, call, 11, 0, images)
+                yes = sequence(r, call, 5, 0, images, byte_result)
+                no = sequence(r, call, 11, 0, images, byte_result)
                 ops.append("W." + tag + "{" + yes + ", " + no)
         elif op == 0x10:
             index = r.u32()
@@ -254,7 +256,7 @@ def sequence(r, call, stop=0x0b, local_depth=None, images=None):
         else:
             if local_depth is not None and op in (0x0c, 0x0d):
                 expect(r.i < len(r.data) and r.data[r.i] < local_depth, "branch exits value conditional")
-            ops.append("W.Step{W." + instruction(r, op, images))
+            ops.append("W.Step{W." + instruction(r, op, images, byte_result))
     return "".join(op + ",\n    " for op in ops) + "W.End{}" + "}" * len(ops)
 
 
@@ -536,7 +538,7 @@ def writer_space(ir, functions):
 
 def decode(ir, captured, source, stats, module):
     expect(captured.writer or captured.product or (captured.projected and not captured.results)
-           or captured.results in ([1], [5], [7], [8], [9], [12, 1])
+           or captured.results in ([1], [5], [6], [7], [8], [9], [12, 1])
            or captured.results in ([i, 1] for i in range(2, 12)), "unsupported result signature")
     if 12 in captured.results or captured.product:
         expect(captured.parameters.count(12) == 1, "returned view needs exactly one input buffer")
@@ -581,7 +583,7 @@ def decode(ir, captured, source, stats, module):
                 calls.extend(bodies[j].calls)
                 return arity
 
-            code = sequence(reader, call, images=images)
+            code = sequence(reader, call, images=images, byte_result=i == main and captured.results == [6])
             reader.done()
             bodies[i] = Body(instructions, code, calls)
             active.remove(i)

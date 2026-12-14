@@ -941,7 +941,7 @@ recursive fn edit(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     } else { reject(ir, n, "expected a field update or record reborrow"); }
 }
 
-// Writer locals are immutable Bend values. Each assignment introduces
+// Locals are immutable Bend values. Each assignment introduces
 // a fresh version and a fall-through edge passes the latest versions.
 fn latest(bs: const Binding[:], sym: i64) -> i64 {
     var i = bs.len;
@@ -1124,9 +1124,9 @@ recursive fn writer_choice(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     for i in count { out.push(')'); }
 }
 
-fn writer_assignment(c: Context, n: Node, condition: i64, work: Work&, out: u8[>..]&) -> Binding {
+fn local_assignment(c: Context, n: Node, condition: i64, work: Work&, out: u8[>..]&) -> Binding {
     let ir = c.ir;
-    if n.integer != 36 || n.left < 0 || n.right < 0 || n.ty != 0 { reject(ir, n, "expected assignment"); }
+    if n.kind != N_ASSIGN || n.left < 0 || n.right < 0 || n.ty != 0 { reject(ir, n, "expected assignment"); }
     let lhs = ir.nodes[n.left];
     let prev = latest(c.bindings, lhs.symbol);
     if lhs.kind != N_NAME || lhs.symbol < 0 || lhs.coerced >= 0 || prev < 0 ||
@@ -1138,7 +1138,17 @@ fn writer_assignment(c: Context, n: Node, condition: i64, work: Work&, out: u8[>
     if condition >= 0 {
         out.append("S.choose("); expr(c, condition, work, out); out.append(", ");
     }
-    expr(c, n.right, work, out);
+    if n.integer == 36 {
+        expr(c, n.right, work, out);
+    } else {
+        if lhs.ty < U8 || lhs.ty > U64 || (n.integer != 33 && n.integer != 28 && n.integer != 32) {
+            reject(ir, n, "unsupported compound assignment");
+        }
+        let op = if n.integer == 33 { "BitXor" } else if n.integer == 28 { "Multiply" } else { "BitOr" };
+        out.append(str("S.binary(S.", op, "{", 8 << (lhs.ty - U8), "n}, S.Exact{}, v", prev, ", "));
+        expr(c, n.right, work, out);
+        out.push(')');
+    }
     if condition >= 0 { out.append(str(", v", prev, ")")); }
     return Binding { lhs.symbol, lhs.ty };
 }
@@ -1230,7 +1240,7 @@ fn emit_writer(ir: IR, index: i64, work: Work&, result: u8[>..]&) {
             }
             bindings.push(Binding { n.symbol, n.ty });
         } else if n.kind == N_ASSIGN {
-            let item = writer_assignment(Context { ir, bindings, f, cell }, n, condition, work, out);
+            let item = local_assignment(Context { ir, bindings, f, cell }, n, condition, work, out);
             bindings.push(item);
         } else {
             writer_action(Context { ir, bindings, f, cell }, op, work, out);
@@ -1391,9 +1401,8 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     }
     while id >= 0 && ir.nodes[id].kind == N_VARIABLE {
         let n = ir.nodes[id];
-        if counted(ir, n) || ((n.flags & F_VAR) != 0 && n.next >= 0 &&
-            (ir.nodes[n.next].kind == N_WHILE || ir.nodes[n.next].kind == N_FOR)) { break; }
-        if (n.flags & F_VAR) != 0 || n.symbol < 0 || n.right < 0 ||
+        if (n.flags & F_VAR) != 0 { break; }
+        if n.symbol < 0 || n.right < 0 ||
             ((n.flags & F_MULTI) == 0 && n.ty != ir.nodes[n.right].ty) {
             reject(ir, n, "expected immutable let without conversion");
         }
@@ -1436,7 +1445,8 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     if cell >= 0 && id >= 0 && ir.nodes[id].kind == N_IF {
         let branch = ir.nodes[id];
         let body = ir.nodes[branch.right];
-        if body.kind == N_BLOCK && body.first >= 0 && ir.nodes[body.first].kind == N_ASSIGN {
+        if body.kind == N_BLOCK && body.first >= 0 && ir.nodes[body.first].kind == N_ASSIGN &&
+           ir.nodes[body.first].left >= 0 && ir.nodes[ir.nodes[body.first].left].kind == N_MEMBER {
             let change = ir.nodes[body.first];
             let before = Context { ir, bindings, f, cell };
             if branch.third >= 0 || branch.ty != 0 || ir.nodes[branch.left].ty != BOOL ||
@@ -1465,9 +1475,23 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         if n.kind == N_IF {
             if n.third >= 0 || n.ty != 0 || ir.nodes[n.left].ty != BOOL ||
                 ir.nodes[n.right].kind != N_BLOCK { reject(ir, n, "expected a returning guard"); }
-            out.append("S.choose("); expr(c, n.left, work, out); out.append(", ");
-            emit_result(c, ir.nodes[n.right].first, work, out);
-            out.append(",\n    ");
+            let action = ir.nodes[n.right].first;
+            if action >= 0 && ir.nodes[action].kind == N_ASSIGN {
+                if ir.nodes[action].next >= 0 { reject(ir, n, "expected a single guarded update"); }
+                out.append("S.bind(");
+                let next = local_assignment(c, ir.nodes[action], n.left, work, out);
+                out.append(str(", +v", bindings.len, " => "));
+                bindings.push(next);
+            } else {
+                out.append("S.choose("); expr(c, n.left, work, out); out.append(", ");
+                emit_result(c, action, work, out);
+                out.append(",\n    ");
+            }
+        } else if n.kind == N_ASSIGN && n.left >= 0 && ir.nodes[n.left].kind == N_NAME {
+            out.append("S.bind(");
+            let next = local_assignment(c, n, -1, work, out);
+            out.append(str(", +v", bindings.len, " => "));
+            bindings.push(next);
         } else if cell >= 0 && n.kind == N_ASSIGN {
             if n.ty != 0 || n.integer != 26 || n.right < 0 ||
                ir.nodes[n.right].ty != I64 || cursor_field(c, ir.nodes[n.left]) != 1 {
@@ -1478,9 +1502,10 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
             cell = bindings.len;
             out.append(str("), +v", cell, " => "));
             bindings.push(Binding { -1, ir.nodes[f.first].ty });
-        } else if n.kind == N_VARIABLE && (n.flags & F_VAR) == 0 {
+        } else if n.kind == N_VARIABLE && ((n.flags & F_VAR) == 0 ||
+                  (n.next >= 0 && ir.nodes[n.next].kind != N_FOR && ir.nodes[n.next].kind != N_WHILE && !counted(ir, n))) {
             if (n.flags & F_MULTI) != 0 || n.symbol < 0 || n.right < 0 || n.ty != ir.nodes[n.right].ty {
-                reject(ir, n, "expected a single immutable let without conversion");
+                reject(ir, n, "expected a single local without conversion");
             }
             out.append("S.bind(");
             expr(c, n.right, work, out);

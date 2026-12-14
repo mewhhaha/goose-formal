@@ -1730,7 +1730,17 @@ if (name === "at" && signature.projected) {
   for (const length of [2, 10, 11, 127, 128, 256, 4097, 16385]) {
     check(Buffer.from(Array.from({length}, (_, i) => (i * 197 + (i >> 7)) & 255)));
   }
-} else if (name === "life_hash_step") {
+} else if (name === "life_alt_flags") {
+  const bytes = Buffer.from(instance.exports.memory.buffer);
+  const p = bytes.length - 27;
+  bytes.fill(0xa5, p);
+  for (let mask = 0; mask < 8; mask++) {
+    for (let i = 0; i < 3; i++) bytes[p + 24 + i] = (mask >> i) & 1;
+    const before = Buffer.from(bytes.subarray(p));
+    assert.equal(call(p), mask);
+    assert.deepEqual(bytes.subarray(p), before);
+  }
+} else if (name === "life_hash_step" || name === "life_hash_finish") {
   const samples = [...ids];
   let seed = 0x517cc1b727220a95n;
   for (let i = 0; i < 128; ++i) {
@@ -1738,6 +1748,12 @@ if (name === "at" && signature.projected) {
     samples.push(seed);
   }
   for (const h of samples) {
+    if (name === "life_hash_finish") {
+      const u = BigInt.asUintN(64, h);
+      const x = BigInt.asUintN(64, (u ^ (u >> 29n)) * 0x100000001b3n);
+      assert.equal(call(h), (x ^ (x >> 31n)) >> 1n);
+      continue;
+    }
     for (const part of [0n, 1n, -1n, 1n << 29n, ids[0], ids.at(-1), h, ~h]) {
       const x = BigInt.asUintN(64, (h ^ part) * 0x100000001b3n);
       assert.equal(call(h, part), BigInt.asIntN(64, x ^ (x >> 29n)));

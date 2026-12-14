@@ -197,3 +197,31 @@ def mixed(n,k,shift,h,x):
   %exact(n,B.value(k),h,x) : {shifted(n,k,shift,h,x) == finish(n,shift,_) : Nat}
   %literal_product(n,a,k) : {shifted(n,k,shift,h,x) == finish(n,shift,_) : Nat}
   pointwise(n,y,B.high(shift,y))
+
+# XOR writes exactly one bit per pair of input digits. Discarding
+# its low bit always leaves a representable nonnegative signed word.
+def pair_width(n: Nat, a: Nat, b: Nat) ->
+  {B.width(pairs(B.digits(n,a),B.digits(n,b))) == n : Nat}:
+  match n:
+    case 0n:
+      {==}
+    case 1n+k:
+      %pair_width(k,B.half(a),B.half(b)) :
+        {B.width(pairs(B.digits(1n+k,a),B.digits(1n+k,b))) == 1n+_ : Nat}
+      {==}
+
+def fits(+n: Nat, +a: Nat, +b: Nat) -> Z.Below(xor(n,a,b),Z.weight(n)):
+  %pair_width(n,a,b) : Z.Below(xor(n,a,b),Z.weight(_))
+  B.bounded(pairs(B.digits(n,a),B.digits(n,b)))
+
+law reduced:
+  for +k: Nat
+  for +shift: Nat
+  for +x: Nat
+  Z.Below(B.half(finish(1n+k,shift,x)),Z.weight(k))
+
+def reduced(k,shift,x):
+  +k = k
+  +shift = shift
+  +x = x
+  B.halves(finish(1n+k,shift,x),Z.weight(k),fits(1n+k,x,B.high(shift,x)))

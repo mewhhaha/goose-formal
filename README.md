@@ -483,7 +483,9 @@ hash as its seed gives the same answer as processing the whole input.
 
 The lifetime checker's [`life_hash_step`](examples/lifetimes/hash)
 uses a 64-bit multiplication and a final XOR with a logical right shift.
-The proofs share [word and bit arithmetic](src/Hash.bend).
+Its [finalizer](examples/lifetimes/finish) mixes the high bits twice and
+returns a nonnegative signed value. The proofs share [word and bit
+arithmetic](src/Hash.bend).
 See [the hash argument](docs/wasm.md#hash-arithmetic) for the literal
 encoding and the loop invariant.
 
@@ -491,13 +493,13 @@ encoding and the loop invariant.
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [161 functions](examples/compiler.json)
-in that build. They include 154 compiler routines and seven
+as one optimized Wasm library and proves [163 functions](examples/compiler.json)
+in that build. They include 156 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,642 implemented top-level functions in the checked selfhost sources
+2,640 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
 - `opt_add_safe` and `opt_sub_safe` return true exactly when the signed
@@ -639,6 +641,8 @@ as unproved. This count depends on the checkout.
   the buffer recovers every input of the declared width. The
   [proof](src/MaskWrite.bend) covers both checked narrowing steps in
   the 64-bit writer and the two calls to the 32-bit writer.
+- [Lifetime flags](examples/lifetimes/flags) pack the exact, slot-read
+  and byte-view fields of a borrowed record into bits zero through two.
 - [The lexer](examples/lexer) recognizes exactly the decimal digits.
   Its [hexadecimal decoder](examples/lexer/hex) returns the digit value
   for `0`–`9`, `A`–`F` and `a`–`f`, and −1 for every other byte.
@@ -1206,8 +1210,12 @@ byte pushes,
 joining disjoint unsigned halves, bounded offset sums, slice length and
 indexing, bounded subslices, boolean logic, conditional expressions, direct acyclic calls,
 pair destructuring, bounded byte scans and guards that return early.
-A single immutable binding after a guard runs only on fall-through.
-Unsupported operations stop extraction. Wasm results can be boolean, `i64`, `u16`, `u32`, `u64`, a number paired with a boolean
+Local assignments introduce fresh values. The previous value is
+available on the right-hand side and survives a skipped update.
+The supported forms include `=`, unsigned `^=`, `|=` and `*=`, and a
+single update guarded by an `if`. A binding after a returning guard
+runs only on fall-through.
+Unsupported operations stop extraction. Wasm results can be boolean, `i64`, `u8`, `u16`, `u32`, `u64`, a number paired with a boolean
 or `(const u8[:], bool)`. Two-field cursor returns, alone or with a
 boolean, void field updates and byte writers are also covered in the
 [supported instruction subset](docs/wasm.md).
