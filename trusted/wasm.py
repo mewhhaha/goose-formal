@@ -188,8 +188,11 @@ def instruction(r, op, images=None, byte_result=False):
         if n > 0 and n & (n - 1) == 0:
             return f"Power64{{{n.bit_length() - 1}n}}"
         power = -n if n < 0 else n + 1
-        if n > 0 and power & (power - 1):
-            payloads = [f"{n >> i & 127}n" for i in range(0, n.bit_length(), 7)]
+        if power & (power - 1):
+            # Quote the low 64 bits. Encode.bend restores sign extension
+            # and checks the length and payloads against the module.
+            bits = n % (1 << 64)
+            payloads = [f"{bits >> i & 127}n" for i in range(0, bits.bit_length(), 7)]
             return "Magnitude64{[" + ", ".join(payloads) + "]}"
         expect(power & (power - 1) == 0, "unsupported i64.const")
         return f"Boundary64{{{n < 0}{{}}, {power.bit_length() - 1}n}}"

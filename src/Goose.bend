@@ -53,6 +53,7 @@ type Expr is Data:
   WrapI16{operand: Expr}
   Widen16{operand: Expr}
   Widen32{operand: Expr}
+  CheckedSigned{positive_bits: Nat, operand: Expr}
   Reinterpret{width: Nat, operand: Expr}
   Call{function: Nat, frame: Expr}
   CastU64{operand: Expr}
@@ -165,6 +166,8 @@ def prepare(+env: Env, e: Expr) -> Expr:
       Widen32{prepare(env,operand)}
     case WidenUnsigned{source, target, operand}:
       WidenUnsigned{source,target,prepare(env,operand)}
+    case CheckedSigned{k, operand}:
+      CheckedSigned{k,prepare(env,operand)}
     case Reinterpret{width, operand}:
       Reinterpret{width, prepare(env,operand)}
     case Call{function, frame}:
@@ -292,6 +295,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.widen16(execute(x, env, policy))
     case Widen32{x}:
       S.widen32(execute(x, env, policy))
+    case CheckedSigned{k, x}:
+      S.checked_signed(policy,k,execute(x,env,policy))
     case Reinterpret{width, x}:
       execute(x, env, policy)
     case Call{id, frame}:

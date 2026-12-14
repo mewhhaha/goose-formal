@@ -551,6 +551,33 @@ def changed_accumulator_type(work, folder):
     print("A changed accumulator width with matching file hashes was rejected")
 
 
+def oversized_decimal(work, folder):
+    # The unsigned literal and its out-of-range alias have the same low
+    # bits and the same number of digits. Update both copies of the token
+    # as well as the source, preserving the original signed IR field.
+    case = work / "oversized_decimal"
+    shutil.copytree(folder, case)
+    receipt = case / "receipt.json"
+    data = json.loads(receipt.read_text())
+    original = "11400714819323198485"
+    other = str(int(original) + (1 << 64))
+    for name in ("Sources.json", "capture.json", "CheckedRows.json"):
+        path = case / name
+        raw = path.read_text()
+        if original not in raw:
+            raise AssertionError(f"missing multiplier in {name}")
+        path.write_text(raw.replace(original, other))
+        data["artifacts_sha256"][name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    files = json.loads((case / "Sources.json").read_text())
+    key = str(list(data["sources_sha256"]).index(data["module"]))
+    data["sources_sha256"][data["module"]] = hashlib.sha256(files[key].encode()).hexdigest()
+    receipt.write_text(json.dumps(data))
+    result = subprocess.run([CLI, "replay", receipt, "--kernel-only"], capture_output=True, text=True)
+    if not result.returncode or "node_extra_bucket differs from checked syntax" not in result.stderr:
+        raise AssertionError(f"unexpected unsigned literal verdict: {result}")
+    print("A decimal multiplier enlarged by 2^64 with matching tokens and hashes was rejected")
+
+
 def changed_compiler_loop(work, folder, name):
     # Also re-encode the change so encoding and linkage still hold.
     case = work / f"wrong_{name}_loop"
@@ -669,6 +696,7 @@ def compiler_examples(work):
     for name in ("wb_u", "wb_s", "wb_s_width", "same_bytes", "bytes_hash"):
         changed_compiler_loop(work, folders[name], name)
     changed_accumulator_type(work, folders["bytes_hash"])
+    oversized_decimal(work, folders["node_extra_bucket"])
     changed_signature(work, folders["wb_signature"])
     changed_scratch(work, folders["wb_name"])
     changed_reservation(work, folders["wb_raw"])

@@ -495,6 +495,16 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         out.append(str("S.boundary(True{}, ", bits, "n)"));
     } else if n.kind == N_INTEGER && n.ty == I64 && n.integer == -9223372036854775808 {
         out.append("S.boundary(True{}, 63n)");
+    } else if n.kind == N_INTEGER && n.ty == U64 && n.integer < 0 {
+        // Preserve the high bit of the signed carrier. Nine complete
+        // groups leave just bit 63 for the tenth payload.
+        var bits = n.integer as! u64;
+        out.append("S.magnitude([");
+        for group in 9 {
+            out.append(str((bits & 127) as i64, "n, "));
+            bits = bits >> 7;
+        }
+        out.append("1n])");
     } else if n.kind == N_INTEGER && n.ty == U32 && n.integer > 8191 {
         if n.integer > 4294967295 { reject(ir, n, "u32 literal out of range"); }
         var rest = n.integer;
@@ -617,6 +627,10 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         expr(c, n.right, work, out);
         if ir.nodes[n.right].ty == I16 || widen_right { out.push(')'); }
         out.push(')');
+    } else if n.kind == N_CAST && (n.flags & F_WRAPPING_CAST) == 0 &&
+              n.ty == I64 && ir.nodes[n.left].ty == U64 {
+        out.append("S.checked_signed(S.Exact{}, 63n, ");
+        expr(c, n.left, work, out); out.push(')');
     } else if n.kind == N_CAST && (n.flags & F_WRAPPING_CAST) == 0 &&
               ir.nodes[n.left].ty >= U8 && ir.nodes[n.left].ty <= U32 &&
               ((n.ty > ir.nodes[n.left].ty && n.ty <= U64) || n.ty == I64) {

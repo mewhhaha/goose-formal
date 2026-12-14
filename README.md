@@ -493,13 +493,13 @@ encoding and the loop invariant.
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [163 functions](examples/compiler.json)
-in that build. They include 156 compiler routines and seven
+as one optimized Wasm library and proves [170 functions](examples/compiler.json)
+in that build. They include 163 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,640 implemented top-level functions in the checked selfhost sources
+2,633 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
 - `opt_add_safe` and `opt_sub_safe` return true exactly when the signed
@@ -641,6 +641,10 @@ as unproved. This count depends on the checkout.
   the buffer recovers every input of the declared width. The
   [proof](src/MaskWrite.bend) covers both checked narrowing steps in
   the 64-bit writer and the two calls to the 32-bit writer.
+- [Seven bucket calculations](examples/buckets) select bits of one or
+  two 64-bit products after mixing in a right shift. `node_extra_bucket`
+  accepts all masks. The checked conversions in the other six routines
+  require the mask to fit below 2^63. Masks may have gaps.
 - [Lifetime flags](examples/lifetimes/flags) pack the exact, slot-read
   and byte-view fields of a borrowed record into bits zero through two.
 - [The lexer](examples/lexer) recognizes exactly the decimal digits.
@@ -1205,7 +1209,8 @@ with integer literal initializers, reads of Boolean module variables,
 unsigned and signed i64 comparisons, checked i64 addition and subtraction,
 u64 subtraction, same-width wrapping casts between signed and unsigned,
 unsigned narrowing, checked casts from i64 or a wider unsigned word to
-u8, u16 or u32, bitwise AND, u32 OR, constant logical right shifts,
+u8, u16 or u32, checked u64 to i64 conversion, unsigned multiplication,
+bitwise AND, OR and XOR, constant logical right shifts,
 byte pushes,
 joining disjoint unsigned halves, bounded offset sums, slice length and
 indexing, bounded subslices, boolean logic, conditional expressions, direct acyclic calls,

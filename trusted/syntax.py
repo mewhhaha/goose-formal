@@ -354,7 +354,12 @@ class Checked:
             self.bindings = outer
             return "block", token, body
         if k == 12:
-            return "integer", token, n["integer"]
+            # The IR transports the bits of a u64 in a signed field.
+            # Compare the source spelling with the full unsigned integer.
+            x = n["integer"]
+            if n["type_id"] == 9 and -(1 << 63) <= x < 0:
+                x += 1 << 64
+            return "integer", token, x
         if k == 15:
             return "bool", token
         if k == 17:

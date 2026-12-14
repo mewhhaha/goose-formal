@@ -352,6 +352,22 @@ type Policy is Data:
   Exact{}
   Modulo{modulus: Nat}
 
+# A same-width unsigned-to-signed conversion needs a clear sign
+# bit under checked evaluation. Wrapping leaves the pattern alone.
+def unsigned_fits(k: Nat, v: Value) -> Bool:
+  match v:
+    case Good{Word{x}}:
+      Bool.not(Z.high(k,x))
+    case _:
+      False{}
+
+def checked_signed(policy: Policy, k: Nat, +v: Value) -> Value:
+  match policy:
+    case Exact{}:
+      within(unsigned_fits(k,v),v)
+    case Modulo{m}:
+      v
+
 type Op is Data:
   BitXor{width: Nat}
   Multiply{width: Nat}
@@ -736,6 +752,8 @@ def threshold(op: Op, inclusive: Bool, bits: Nat, x: Nat) -> Value:
       word(B.low(bits,x))
     case Lt{} False{}:
       bit(Bool.not(Z.high(bits,x)))
+    case Le{} True{}:
+      bit(Bool.not(Z.high(bits,x)))
     case SignedLt{} False{}:
       bit(Z.fits(bits, x))
     case SignedLe{} True{}:
@@ -766,6 +784,8 @@ def negative_equal(k: Nat, +x: Nat) -> Bool:
 # Equality works on bits, while ordered comparisons must inspect signs.
 def negative(op: Op, bits: Nat, x: Nat) -> Value:
   match op:
+    case BitXor{64n}:
+      word(B.exclusive(64n,x,B.boundary(True{},bits)))
     case Eq{}:
       bit(negative_equal(bits,x))
     case Ne{}:

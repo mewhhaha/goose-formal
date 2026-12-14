@@ -40,6 +40,31 @@ def literal32(groups: List<&2,Nat>, tail: List<&2,Nat>) -> List<&2,Nat>:
     case other:
       magnitude(other,tail)
 
+# A negative bit pattern has a tenth group containing only bit 63.
+# Fill the unused top bits with ones. A suffix of all ones can be
+# dropped exactly when the preceding payload already carries the sign.
+def ones(groups: List<&2,Nat>) -> Bool:
+  match groups:
+    case Nil{}:
+      True{}
+    case x <> xs:
+      Bool.and(Nat.is_eq(x,127n),ones(xs))
+
+def negative(groups: List<&2,Nat>, +tail: List<&2,Nat>) -> List<&2,Nat>:
+  match groups:
+    case Nil{}:
+      127n <> tail
+    case +x <> +xs:
+      Bool.pick(List<&2,Nat>, Bool.and(Nat.is_ge(x,64n),ones(xs)),
+        x <> tail, (128n+x) <> negative(xs,tail))
+
+def literal64(groups: List<&2,Nat>, tail: List<&2,Nat>) -> List<&2,Nat>:
+  match groups:
+    case a <> b <> c <> d <> e <> f <> g <> h <> i <> 1n <> Nil{}:
+      negative([a,b,c,d,e,f,g,h,i],tail)
+    case other:
+      magnitude(other,tail)
+
 # Signed LEB for -2^bits and 2^bits - 1. Each full group consumes
 # seven zeros or seven ones respectively. The final group reserves
 # its top bit for the sign.
@@ -207,7 +232,7 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
     case W.Mask32{}:
       65n <> 255n <> 1n <> tail
     case W.Magnitude64{groups}:
-      66n <> magnitude(groups,tail)
+      66n <> literal64(groups,tail)
     case W.Extended64{value}:
       66n <> target(value, tail)
     case W.Power64{bits}:

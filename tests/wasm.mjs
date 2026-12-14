@@ -1730,6 +1730,23 @@ if (name === "at" && signature.projected) {
   for (const length of [2, 10, 11, 127, 128, 256, 4097, 16385]) {
     check(Buffer.from(Array.from({length}, (_, i) => (i * 197 + (i >> 7)) & 255)));
   }
+} else if (["node_extra_bucket", "check_effect_slot", "life_root_hash", "life_frame_hash",
+            "life_span_hash", "life_walk_hash", "life_typed_hash"].includes(name)) {
+  const scale = (x, k) => BigInt.asUintN(64, x * k);
+  const two = ["life_frame_hash", "life_span_hash", "life_walk_hash", "life_typed_hash"].includes(name);
+  const factor = name === "life_root_hash" ? 0x100000001b3n : 0x9e3779b97f4a7c15n;
+  const shift = name === "node_extra_bucket" ? 32n : name === "check_effect_slot" ? 31n : 29n;
+  const masks = [0n, 1n, 7n, 0x12345n, 0x100000001n, 0x7fffffffffffffffn];
+  if (name === "node_extra_bucket") masks.push(-1n, -(1n << 63n));
+  for (const x of ids) {
+    for (const y of two ? [0n, 1n, -1n, ~x, ids[0], ids.at(-1)] : [0n]) {
+      const h = scale(x, factor) ^ scale(y, 0xc2b2ae3d27d4eb4fn);
+      for (const mask of masks) {
+        const expected = BigInt.asIntN(64, (h ^ (h >> shift)) & mask);
+        assert.equal(two ? call(x, y, mask) : call(x, mask), expected);
+      }
+    }
+  }
 } else if (name === "life_alt_flags") {
   const bytes = Buffer.from(instance.exports.memory.buffer);
   const p = bytes.length - 27;

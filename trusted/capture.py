@@ -1535,6 +1535,8 @@ class Projection:
             x = n["integer"]
             if ty == 5 and x == -(1 << 63):
                 return "G.Boundary{True{}, 63n}"
+            if ty == 9 and -(1 << 63) <= x < 0:
+                return f"G.Magnitude{{{payloads(x + (1 << 64))}}}"
             if 8191 < x < (1 << 63) and x & (x + 1) == 0:
                 return f"G.Boundary{{False{{}}, {x.bit_length()}n}}"
             if 8191 < x < (1 << 63) and x & (x - 1) == 0:
@@ -1618,6 +1620,8 @@ class Projection:
             return "G.Block{" + term(n["first"]) + "}"
         if k == 45 and ty in (5, 7, 8, 9) and not n["flags"] & 512:
             src = row(nodes, n["left"])["type_id"]
+            if ty == 5 and src == 9:
+                return "G.CheckedSigned{63n, " + term(n["left"]) + "}"
             if src in (6, 7, 8) and TYPES[src][3] < TYPES[ty][3]:
                 return f"G.WidenUnsigned{{{TYPES[src][3]}n, {TYPES[ty][3]}n, {term(n['left'])}}}"
         if k == 45 and ty in (6, 7, 8):

@@ -43,6 +43,14 @@ def strict(~op: S.Atom -> S.Atom -> S.Value, a: S.Value, b: S.Value, x: S.Value,
       %q : Refines(op(u, v), S.apply(~op, S.Good{u}, _))
       refl(op(u, v))
 
+def filtered(ok: Bool, v: S.Value, target: S.Value, p: Refines(v,target)) ->
+  Refines(S.within(ok,v),target):
+  match ok:
+    case True{}:
+      p
+    case False{}:
+      Unit{}
+
 def choose(
   a: S.Value, b: S.Value, y: S.Value, z: S.Value, u: S.Value, v: S.Value,
   p: Refines(a, b), t: Refines(y, z), f: Refines(u, v)
@@ -572,6 +580,9 @@ def execute_simulation(e, env, m):
              execute_simulation(x, env, m), execute_simulation(y, env, m))
     case G.Unsigned{x}:
       unary(~S.unsigned, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
+    case G.CheckedSigned{k, x}:
+      +v = G.execute(x,env,S.Exact{})
+      filtered(S.unsigned_fits(k,v),v,G.execute(x,env,S.Modulo{m}),execute_simulation(x,env,m))
     case G.CheckedNarrow{+w, x}:
       strict(~S.checked_narrow, S.word(w), S.word(w), G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
              {==}, execute_simulation(x, env, m))

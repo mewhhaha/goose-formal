@@ -119,6 +119,30 @@ XOR on words of any positive width.
 The theorem concerns this one update, including the final logical
 shift. Neither proof makes a claim about collision resistance.
 
+## Hash buckets
+
+[`node_extra_bucket`](../examples/buckets/extra) multiplies the id by
+`0x9e3779b97f4a7c15` modulo 2^64, XORs the product with its upper half
+and applies the full mask. The [effect](../examples/buckets/effect) and
+[root](../examples/buckets/root) lookups shift by 31 and 29 bits
+respectively. The latter uses `0x100000001b3` as its multiplier.
+[Frame, span, walk and typed hashes](../examples/buckets/pair) combine
+two products by XOR. The second multiplier is `0xc2b2ae3d27d4eb4f`.
+
+Only the first function reinterprets the signed result with a wrapping
+cast. For the other six, a clear high bit on the mask suffices for the
+checked cast. [Bucket.limited](../src/Bucket.bend) proves by induction
+that applying any such mask gives a value below the sign weight.
+This does not require the mask to be a contiguous run of low ones.
+
+The source parser checks the full unsigned integer against the signed
+64-bit field used in checked IR. The upper half of the unsigned range
+appears in Wasm as a negative i64 immediate. The [encoder](../src/Encode.bend)
+fills the high group with sign bits and omits redundant groups of ones
+only when the last retained group has its sign bit set. The proofs
+compare the multiplier bit lists with eight independent bytes and
+check the resulting instruction bytes against the original module.
+
 ## Signed addition and subtraction
 
 [Goose §6.2](https://github.com/aardappel/goose/blob/052dc6ff8d749decc0346ee1bb73dc2772385115/docs/goose_spec.md#62-integer-semantics)

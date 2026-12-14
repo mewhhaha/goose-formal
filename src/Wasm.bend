@@ -1008,6 +1008,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Frame{at}, s}, state}
     case Extend32{} Push{Offset{n}, s}:
       extend_count(n, ls, s, state)
+    case Xor64{} Push{Long{b}, Push{Pattern{xs}, s}}:
+      Run{ls, Push{Long{B.exclusive(64n,B.value(xs),b)}, s}, state}
+    case Xor64{} Push{Limit{True{},k}, Push{Long{a}, s}}:
+      Run{ls, Push{Long{B.exclusive(64n,a,B.boundary(True{},k))}, s}, state}
     case Xor64{} Push{Long{b}, Push{Long{a}, s}}:
       Run{ls, Push{Long{B.exclusive(64n,a,b)}, s}, state}
     case Shr64{} Push{Long{+n}, Push{Long{x}, s}}:
