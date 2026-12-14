@@ -21,6 +21,7 @@
   {"function": "wb_triplet", "module": "wasm.goose", "proofs": "emission/triplet"},
   {"function": "wb_copy", "module": "wasm.goose", "proofs": "emission/bulk"},
   {"function": "wb_fill", "module": "wasm.goose", "proofs": "emission/bulk"},
+  {"function": "driver_ansi", "module": "driver.goose", "proofs": "emission/ansi"},
   {"function": "wb_raw", "module": "wasm.goose", "proofs": "emission/slice"},
   {"function": "cc_text", "module": "codegen_c.goose", "proofs": "emission/slice"},
   {"function": "cache_put_u8", "module": "cache.goose", "proofs": "emission/byte"},

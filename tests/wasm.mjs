@@ -1080,12 +1080,14 @@ if (name === "select") {
     assert.equal(instance.exports.p.value, sp);
   }
   assert(before.equals(Buffer.from(instance.exports.memory.buffer)));
-} else if (name === "wb_raw" || name === "cc_text") {
+} else if (["wb_raw", "cc_text", "driver_ansi"].includes(name)) {
+  const ansi = name === "driver_ansi";
   const memory = instance.exports.memory.buffer;
   const actual = Buffer.from(memory);
   const expected = Buffer.from(actual);
-  assert.equal(wasm.spare_bytes, 0);
-  assert.deepEqual(wasm.spare_lengths, [1]);
+  const fixed = ansi ? 3 : 0;
+  assert.equal(wasm.spare_bytes, fixed);
+  assert.deepEqual(wasm.spare_lengths, [ansi ? 2 : 1]);
   const end = actual.length - 32;
   const middle = Math.floor(end / 2);
   assert(middle > 70000);
@@ -1094,7 +1096,9 @@ if (name === "select") {
     for (const len of [0, 1, 2, 3, 4, 7, 8, 15, 16, 47, 48, 49, 255, 256, 4095, 65535, 65536, 65537]) {
       // The first destination ends exactly at the allocator. The
       // second source ends at the very last byte of linear memory.
-      for (const [base, pool, src] of [[end - len - prefix, end, 1025], [1025, middle, actual.length - len]]) {
+      const spare = fixed + len;
+      const layouts = [[end - spare - prefix, end, 1025], [1025, middle, actual.length - len]];
+      for (const color of ansi ? [0, 1] : [null]) for (const [base, pool, src] of layouts) {
         const header = 257;
         const dst = base + prefix;
         for (const mem of [actual, expected]) {
@@ -1107,12 +1111,21 @@ if (name === "select") {
           for (let i = 0; i < prefix; i++) mem[base + i] = 17 + 53 * i;
           for (let i = 0; i < len; i++) mem[src + i] = 97 * i + (i >> 8);
         }
-        expected.copy(expected, dst, src, src + len);
-        expected.writeUInt32LE(prefix + len, header + 4);
-        expected.writeUInt32LE(dst + len, pool);
-        for (let i = 0; i < len; i++) actual[dst + i] = expected[dst + i] ^ 255;
+        let next = dst;
+        if (color !== 0) {
+          if (ansi) {
+            expected[next++] = 27;
+            expected[next++] = 91;
+          }
+          expected.copy(expected, next, src, src + len);
+          next += len;
+          if (ansi) expected[next++] = 109;
+        }
+        expected.writeUInt32LE(prefix + next - dst, header + 4);
+        expected.writeUInt32LE(next, pool);
+        for (let i = dst; i < next; i++) actual[i] = expected[i] ^ 255;
         const slice = (BigInt(len) << 32n) | BigInt(src);
-        assert.equal(call(header, slice), undefined);
+        assert.equal(ansi ? call(header, color, slice) : call(header, slice), undefined);
         assert.equal(instance.exports.a.value, 0);
         assert.equal(instance.exports.memory.buffer, memory);
         assert(actual.equals(expected), `${name} length ${len} prefix ${prefix}`);
