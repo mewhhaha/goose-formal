@@ -533,6 +533,23 @@ def audit_inputs(kernel, signature, capture, function, target):
         input_definition(kernel, "Target", machine, "Wasm_3a_Locals", frame)
 
 
+def copied_load_statement():
+    # The source address, padding before the field and the complete row
+    # are independent of the frame size and of the old frame contents.
+    payload = "(List -.Q2 -Nat)"
+    params = ["Wasm_3a_Width", payload, payload, payload, "Wasm_3a_Slot",
+              "Wasm_3a_Stack", "Wasm_3a_Locals", "Wasm_3a_Slot", "Nat", "Wasm_3a_Slot", "Nat"]
+    head = "".join(f"∀+x{i} : {kind} -> " for i, kind in enumerate(params))
+    length = "(Semantics_3a_count (Memory_3a_append x2 x3))"
+    at = "(Semantics_3a_count x2)"
+    after = constructor("Wasm_3a_Copying", "x7", "x8", "x4")
+    return (head + f"∀x11 : {{(Nat.is__le {length} x8) == (.True, ()) : Bool}} -> "
+            f"∀x12 : {{(Wasm_3a_field x4 +{at}) == (Records_3a_read x0 x3) : Wasm_3a_Slot}} -> "
+            f"{{(Tables_3a_from__copy x0 {at} x10 (Tables_3a_snapshot +{length} "
+            "(Semantics_3a_count x1) x4 x5 x6 x7 x8 x9 x10)) == (Wasm_3a_read__field "
+            f"(Records_3a_read x0 (Records_3a_absolute +x1 +x2 x3)) x0 x6 x5 {after}) : Wasm_3a_Flow}}")
+
+
 def exact_checks(kernel, signature, wasm, contracts, post):
     """Match the whole theorem, including quantifiers and all premises.
 
@@ -689,6 +706,11 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False):
                 if f"Tables_3a_wrapped__index : {expected} =" not in kernel.splitlines():
                     raise ValueError("missing exact index narrowing theorem in BendTT")
                 checks["wrapped_index"] = expected
+            if "\nWasm_3a_copy__row :" in kernel:
+                expected = copied_load_statement()
+                if f"Tables_3a_copied__load : {expected} =" not in kernel.splitlines():
+                    raise ValueError("missing exact copied field load theorem in BendTT")
+                checks["copied_load"] = expected
         if not signature["results"]:
             for name in ("current_load", "linear_store"):
                 label = "RecordWrite_3a_" + name.replace("_", "__")

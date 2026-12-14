@@ -267,3 +267,90 @@ def wrapped_index(top,extra,x,fit):
   +extra = extra
   Equal.trans(Nat, B.low(1n+top,B.extend(top,extra,x)), B.low(1n+top,x), x,
     low_fill(Z.high(top,x),1n+top,extra,x), B.recover(1n+top,x,fit))
+
+# Read from the new scratch state after memory.copy. An uninitialized
+# field, a failed transfer or a branch still in flight cannot be read.
+def from_copy(width: W.Width, at: Nat, m: Nat, copy: W.Flow) -> W.Flow:
+  match copy:
+    case W.Fork{True{}, W.Run{ls, s, state}, W.Trap{}}:
+      W.step(R.instruction(width), W.Push{W.Frame{at},s}, ls, state, m)
+    case _:
+      W.Trap{}
+
+def snapshot(+stride: Nat, src: Nat, cells: W.Slot, s: W.Stack, ls: W.Locals,
+             sp: W.Slot, top: Nat, old: W.Slot, m: Nat) -> W.Flow:
+  W.step(W.Copy{}, W.Push{W.Small{stride}, W.Push{W.Record{src,0n,W.RowData{stride,cells}},
+    W.Push{W.Frame{0n},s}}}, ls, W.Copying{sp, top, old}, m)
+
+def moved(+stride: Nat, +src: Nat, +cells: W.Slot, +s: W.Stack, +ls: W.Locals,
+          +sp: W.Slot, +top: Nat, +old: W.Slot, +m: Nat,
+          fits: {Nat.is_le(stride,top) == True{} : Bool}) ->
+  {snapshot(stride,src,cells,s,ls,sp,top,old,m) ==
+    W.Fork{True{},W.Run{ls,s,W.Copying{sp,top,cells}},W.Trap{}} : W.Flow}:
+  +loaded : W.Flow = W.Run{ls,s,W.Copying{sp,top,cells}}
+  +before = snapshot(stride,src,cells,s,ls,sp,top,old,m)
+  %fits : {before == W.Fork{_,loaded,W.Trap{}} : W.Flow}
+  %equal(stride) : {before == W.Fork{Bool.and(_,Nat.is_le(stride,top)),loaded,W.Trap{}} : W.Flow}
+  {==}
+
+def local_load(+width: W.Width, +at: Nat, +cells: W.Slot, +s: W.Stack,
+               +ls: W.Locals, +sp: W.Slot, +top: Nat, m: Nat) ->
+  {W.step(R.instruction(width), W.Push{W.Frame{at},s}, ls, W.Copying{sp,top,cells}, m) ==
+   W.read_field(W.field(cells,at), width, ls, s, W.Copying{sp,top,cells}) : W.Flow}:
+  match width:
+    case W.Boolean{}:
+      {==}
+    case W.Byte{}:
+      {==}
+    case W.Halfword{}:
+      {==}
+    case W.Dword{}:
+      {==}
+    case W.Word{}:
+      {==}
+
+# Copy the complete row, including the bytes preceding the observed
+# field. A subsequent load decodes the original little-endian bytes.
+law copied_load:
+  for +width: W.Width
+  for +prefix: List<&2,Nat>
+  for +pad: List<&2,Nat>
+  for +tail: List<&2,Nat>
+  for +cells: W.Slot
+  for +s: W.Stack
+  for +ls: W.Locals
+  for +sp: W.Slot
+  for +top: Nat
+  for +old: W.Slot
+  for +m: Nat
+  for fits: {Nat.is_le(S.count(M.append(pad,tail)),top) == True{} : Bool}
+  for stored: {W.field(cells,S.count(pad)) == R.read(width,tail) : W.Slot}
+  {from_copy(width,S.count(pad),m,
+    snapshot(S.count(M.append(pad,tail)),S.count(prefix),cells,s,ls,sp,top,old,m)) ==
+    W.read_field(R.read(width,R.absolute(prefix,pad,tail)),width,ls,s,W.Copying{sp,top,cells}) : W.Flow}
+
+def copied_load(width,prefix,pad,tail,cells,s,ls,sp,top,old,m,fits,stored):
+  +width = width
+  +prefix = prefix
+  +pad = pad
+  +tail = tail
+  +cells = cells
+  +s = s
+  +ls = ls
+  +sp = sp
+  +top = top
+  +old = old
+  +m = m
+  +n = S.count(M.append(pad,tail))
+  +src = S.count(prefix)
+  +at = S.count(pad)
+  +after : W.State = W.Copying{sp,top,cells}
+  +lhs = from_copy(width,at,m,snapshot(n,src,cells,s,ls,sp,top,old,m))
+  %Equal.sym(List<&2,Nat>,R.absolute(prefix,pad,tail),tail,R.address(prefix,pad,tail)) :
+    {lhs == W.read_field(R.read(width,_),width,ls,s,after) : W.Flow}
+  %stored :
+    {lhs == W.read_field(_,width,ls,s,after) : W.Flow}
+  %Equal.sym(W.Flow, snapshot(n,src,cells,s,ls,sp,top,old,m),
+      W.Fork{True{},W.Run{ls,s,after},W.Trap{}},moved(n,src,cells,s,ls,sp,top,old,m,fits)) :
+    {from_copy(width,at,m,_) == W.read_field(W.field(cells,at),width,ls,s,after) : W.Flow}
+  local_load(width,at,cells,s,ls,sp,top,m)

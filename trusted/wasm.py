@@ -7,6 +7,7 @@ The section boundaries, symbol association, function type and ABI are trusted.
 from dataclasses import dataclass
 from itertools import product
 from pathlib import Path
+import re
 
 from .capture import chain, projected_records
 from .layout import PAGE_PREFIX, checked_signature, expect, helper_signature
@@ -599,7 +600,10 @@ def decode(ir, captured, source, stats, module):
     if resolver and not captured.writer:
         meta["empty_channels"] = True
     if any("W.ReadFrame{}" in b.code or "W.WriteFrame{}" in b.code for b in bodies.values()):
-        meta["scratch_bytes"] = 48
+        prologue = re.match(r"W.Step\{W.ReadFrame\{\},W.Step\{W.Tee\{[0-9]+n\},"
+                            r"W.Step\{W.Small32\{([0-9]+)n\},W.Step\{W.Add32\{\},",
+                            "".join(bodies[main].code.split()))
+        meta["scratch_bytes"] = max(48, int(prologue[1])) if prologue else 48
     if captured.reference:
         meta["record"] = {"bytes": 16, "slice_offset": 0, "position_offset": 8}
     meta["callees"] = [located[i][1] for i in bodies if i != main]

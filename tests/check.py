@@ -249,6 +249,26 @@ def changed_root_frame(work, folder):
     print("Substituting frontend offsets for the Wasm root frame was rejected")
 
 
+def changed_row_copy(work, folder):
+    case = work / "short_row"
+    shutil.copytree(folder, case)
+    code = case / "Target.bend"
+    original = code.read_text()
+    # The last byte is unread. A partial snapshot could pass every
+    # return-value test, but must fail the full-row copy rule.
+    size = "W.Small32{180n},\n    W.Step{W.Copy{}"
+    encoded = "65n, 180n, 1n, 252n, 10n, 0n, 0n"
+    if original.count(size) != 1 or original.count(encoded) != 1:
+        raise AssertionError("unexpected type row copy")
+    code.write_text(original.replace(size, size.replace("180n", "179n"))
+                    .replace(encoded, encoded.replace("180n", "179n")))
+    check = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case,
+                           capture_output=True, text=True)
+    if not check.returncode or "Target.execution" not in check.stdout + check.stderr:
+        raise AssertionError(f"unexpected partial copy verdict: {check}")
+    print("A re-encoded row copy omitting the unread final byte was rejected")
+
+
 def changed_table(work, folder):
     case = work / "wrong_table"
     shutil.copytree(folder, case)
@@ -615,6 +635,7 @@ def compiler_examples(work):
     changed_resolver(work, folders["source_absolute"])
     changed_field(work, folders["parse_kind"])
     changed_table(work, folders["cg_type_kind"])
+    changed_row_copy(work, folders["cc_physical_cell_width"])
     table_contract(work, folders["life_is_ref"])
     dependent_contract(work, folders["cg_result_type"])
     changed_call_mask(work, folders["opt_receiver_stable"])

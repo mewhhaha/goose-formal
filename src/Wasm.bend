@@ -196,6 +196,8 @@ type Slot is Data:
   Column{offset: Nat, ordinal: Nat, width: Width, rest: Slot}
   RowBase{base: Nat, stride: Nat, columns: Slot, rows: List<&2, List<&2, Nat>>}
   Scaled{index: Nat, stride: Nat}
+  # Only an address of a complete checked row carries this size.
+  RowData{stride: Nat, fields: Slot}
   # All aliases of a writable record share the current field map in
   # State. The initial fields travel in the pointer only for entry.
   Mutable{address: Nat, offset: Nat, initial: Slot}
@@ -236,6 +238,7 @@ type Workspace is Data:
 
 type State is Data:
   Plain{global: Slot}
+  Copying{global: Slot, top: Nat, fields: Slot}
   Editing{global: Slot, fields: Slot}
   Writing{global: Slot, prefix: List<&2, Nat>, suffix: List<&2, Nat>, length: Nat, cursor: Nat, spare: Nat, area: Workspace}
   Borrowed{global: Slot, data: List<&2, Nat>, position: Nat}
@@ -269,6 +272,8 @@ def read_sp(state: State) -> Slot:
       sp
     case Editing{sp, fields}:
       sp
+    case Copying{sp, top, fields}:
+      sp
     case Plain{sp}:
       sp
     case Borrowed{sp, data, pos}:
@@ -282,6 +287,8 @@ def write_sp(state: State, value: Slot) -> State:
       Writing{value, prefix, suffix, length, cursor, spare, area}
     case Editing{sp, fields}:
       Editing{value, fields}
+    case Copying{sp, top, fields}:
+      Copying{value, top, fields}
     case Plain{sp}:
       Plain{value}
     case Borrowed{sp, data, pos}:
@@ -410,6 +417,8 @@ def push(value: Slot, ls: Locals, stack: Stack, state: State) -> Flow:
 
 def field(cells: Slot, +offset: Nat) -> Slot:
   match cells:
+    case RowData{stride, fields}:
+      field(fields,offset)
     case Entry{key, ordinal, value, rest}:
       Bool.pick(Slot, Nat.is_eq(key, offset), value, field(rest, offset))
     case Cell{key, value, rest}:
@@ -490,7 +499,7 @@ def signed_index(top: Nat, extra: Nat, x: Nat) -> Nat:
 def row_address(base: Nat, +stride: Nat, columns: Slot, +rows: List<&2, List<&2, Nat>>,
                 +index: Nat, factor: Nat, ls: Locals, s: Stack, state: State) -> Flow:
   at = Nat.add(base, Nat.mul(index, stride))
-  cells = project(columns, S.row_at(rows, index))
+  cells : Slot = RowData{stride, project(columns, S.row_at(rows, index))}
   Fork{Nat.is_eq(stride, factor),
        Fork{Nat.is_lt(index, S.rows(rows)), Run{ls, Push{Record{at, 0n, cells}, s}, state}, Trap{}},
        Trap{}}
@@ -597,13 +606,17 @@ def add64(a: Nat, b: Nat, buffer: Slot, ls: Locals, stack: Stack, state: State) 
       Trap{}
 
 # Frame offsets are relative to the incoming global 0. The ABI reserves
-# 48 contiguous bytes below global 10 and the allocated page boundary.
+# contiguous bytes below global 10 and the allocated page boundary.
 # Only stores and copies inside the *currently* allocated frame succeed.
 def room(+at: Nat, size: Nat, top: Nat) -> Bool:
   Bool.and(Nat.is_eq(Nat.mod(at, 8n), 0n), Nat.is_le(Nat.add(at, size), top))
 
 def frame(state: State) -> Slot:
   match state:
+    case Plain{sp}:
+      Frame{0n}
+    case Copying{sp, top, fields}:
+      Frame{top}
     case Writing{sp, prefix, suffix, length, cursor, spare, Area{top, bytes, image}}:
       Frame{top}
     case Returning{base, out, scratch, top}:
@@ -613,6 +626,11 @@ def frame(state: State) -> Slot:
 
 def resize(+offset: Nat, budget: Nat, ls: Locals, s: Stack, state: State) -> Flow:
   match state:
+    case Plain{sp}:
+      next : State = Copying{sp, offset, Unknown{}}
+      Fork{Nat.is_le(offset, budget), Run{ls, s, next}, Trap{}}
+    case Copying{sp, top, fields}:
+      Fork{Nat.is_eq(offset, 0n), Run{ls, s, Plain{sp}}, Trap{}}
     case Writing{sp, prefix, suffix, length, cursor, spare, Area{old, bytes, image}}:
       next : State = Writing{sp, prefix, suffix, length, cursor, spare, Area{offset, bytes, image}}
       Fork{Nat.is_le(offset, budget), Run{ls, s, next}, Trap{}}
@@ -674,6 +692,8 @@ def tag_or_field(at: Slot, normal: Slot) -> Slot:
 # The forwarding list (global 11) is empty for this exclusive profile.
 def load32(offset: Nat, address: Slot, state: State) -> Slot:
   match offset address state:
+    case n Frame{at} Copying{sp, top, fields}:
+      loaded32(field(fields, Nat.add(n, at)))
     case 20n Header{ptr, packed} _:
       Flag{False{}}
     case 0n Record{ptr, at, fields} _:
@@ -778,11 +798,31 @@ def block_load(n: Nat, src: Slot, state: State) -> Slot:
     case _:
       Unknown{}
 
-def transfer(n: Nat, src: Slot, dst: Slot, ls: Locals, s: Stack, +state: State) -> Flow:
-  match n src state:
-    case 16n Frame{at} Returning{base, out, bytes, top}:
+# The local copy profile permits one complete immutable row at frame
+# offset zero. The scratch area is disjoint from all input tables.
+def copy_row(dst: Slot, +width: Nat, stride: Nat, data: Slot, ls: Locals, s: Stack,
+             sp: Slot, +top: Nat) -> Flow:
+  match dst:
+    case Frame{0n}:
+      ok = Bool.and(Nat.is_eq(width, stride), Nat.is_le(width, top))
+      Fork{ok, Run{ls, s, Copying{sp, top, data}}, Trap{}}
+    case _:
+      Trap{}
+
+def copied(at: Nat, wide: Bool, ls: Locals, s: Stack, state: State) -> Flow:
+  match state:
+    case Copying{sp, top, +data}:
+      load_field(field(data, at), wide, ls, s, Copying{sp, top, data})
+    case _:
+      Trap{}
+
+def transfer(src: Slot, +state: State, n: Nat, dst: Slot, ls: Locals, s: Stack) -> Flow:
+  match src state n:
+    case Record{ptr, 0n, RowData{stride, data}} Copying{sp, top, old} width:
+      copy_row(dst, width, stride, data, ls, s, sp, top)
+    case Frame{at} Returning{base, out, bytes, top} 16n:
       copy_record(at, dst, ls, s, Returning{base, out, bytes, top})
-    case k ptr +st:
+    case ptr +st k:
       write_bytes(block_load(k, ptr, st), dst, ls, s, st)
 
 # After i32.wrap_i64 on a slice length, extending the low word
@@ -797,6 +837,8 @@ def extend_count(+n: Nat, ls: Locals, s: Stack, +state: State) -> Flow:
 
 def load16(address: Slot, state: State) -> Slot:
   match address state:
+    case Frame{at} Copying{sp, top, fields}:
+      loaded16(field(fields, at))
     case Record{ptr, at, fields} _:
       loaded16(field(fields,at))
     case Mutable{ptr, at, initial} Editing{sp, fields}:
@@ -831,6 +873,15 @@ def union(+a: Nat, b: Nat) -> Nat:
 # Initial allowance for the scratch area at global zero.
 def scratch() -> Nat:
   48n
+
+# A by-value temporary can be larger than the writer reservation.
+# Use the actual size from the frame allocation prefix when present.
+def allowance(code: Code) -> Nat:
+  match code:
+    case Step{ReadFrame{}, Step{Tee{i}, Step{Small32{+n}, Step{Add32{}, tail}}}}:
+      Bool.pick(Nat, Nat.is_gt(n, scratch()), n, scratch())
+    case _:
+      scratch()
 
 def pages(ls: Locals) -> Bool:
   match ls:
@@ -918,7 +969,7 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     case Fill{} Push{Small{n}, Push{Flag{False{}}, Push{Frame{at}, s}}}:
       write_bytes(Parcel{zeros(n)}, Frame{at}, ls, s, state)
     case Copy{} Push{Small{n}, Push{src, Push{dst, s}}}:
-      transfer(n, src, dst, ls, s, state)
+      transfer(src, state, n, dst, ls, s)
     case Copy{} Push{Offset{n}, Push{Pointer{ptr, +data}, Push{Frontier{pos, spare}, s}}}:
       copied = write_bytes(Parcel{data}, Frontier{pos, spare}, ls, s, state)
       Fork{Nat.is_eq(n,S.count(data)), copied, Trap{}}
@@ -1251,6 +1302,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Record{ptr, n, fields}, s}, state}
     case Add32{} Push{Mask{}, Push{Record{ptr, 0n, fields}, s}}:
       Run{ls, Push{Record{ptr, 255n, fields}, s}, state}
+    case Load8{} Push{Frame{at}, s}:
+      copied(at, False{}, ls, s, state)
+    case Load64{} Push{Frame{at}, s}:
+      copied(at, True{}, ls, s, state)
     case Load8{} Push{Record{ptr, at, fields}, s}:
       load_field(field(fields, at), False{}, ls, s, state)
     case Load64{} Push{Record{ptr, at, fields}, s}:
@@ -1867,7 +1922,8 @@ def run_in(code: Code, +ls: Locals, m: Nat, limit: Nat, budget: Nat) -> S.Value:
   observe(limited_in(code,start,m,limit,budget))
 
 def run_with(code: Code, locals: Locals, m: Nat, limit: Nat) -> S.Value:
-  run_in(code,locals,m,limit,scratch())
+  +code = code
+  run_in(code,locals,m,limit,allowance(code))
 
 def run(code: Code, locals: Locals, m: Nat) -> S.Value:
   run_with(code,locals,m,10n)

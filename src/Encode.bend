@@ -350,4 +350,5 @@ def framed(code: W.Code) -> Bool:
       Bool.or(framed(yes),Bool.or(framed(no),framed(tail)))
 
 def scratch(code: W.Code) -> Nat:
-  Bool.pick(Nat,framed(code),W.scratch(),0n)
+  +code = code
+  Bool.pick(Nat,framed(code),W.allowance(code),0n)

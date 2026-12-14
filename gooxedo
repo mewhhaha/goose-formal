@@ -485,9 +485,9 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             receipt["assumptions"].append(
                 f"The {len(data['bytes'])} bytes at address {data['address']} still contain "
                 "the module's initialized data and are disjoint from all writable memory regions.")
-        if receipt["wasm"].get("scratch_bytes"):
+        if scratch := receipt["wasm"].get("scratch_bytes"):
             receipt["assumptions"].append(
-                "Global 0 starts a disjoint 48-byte writable scratch area ending at or below global 10 "
+                f"Global 0 starts a disjoint {scratch}-byte writable scratch area ending at or below global 10 "
                 "and within the current memory of fewer than 65536 pages. Scratch contents may change.")
         if 12 in captured.results or captured.product:
             receipt["assumptions"].append(

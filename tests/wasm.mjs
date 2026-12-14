@@ -170,7 +170,8 @@ function programTables(nodes, types, symbols) {
   rows(16, 1053, 64, nodes, [["flags", 8], ["kind", 16, 32], ["first", 24, 32], ["right", 40, 32],
                             ["third", 44, 32], ["type", 48, 32], ["symbol", 52, 32]]);
   rows(20, 1093, 180, types, [["kind", 0], ["element", 8], ["count", 16], ["declaration", 24],
-                               ["flags", 40], ["array", 72], ["length", 88]]);
+                               ["flags", 40], ["size", 56], ["array", 72], ["storage", 80],
+                               ["length", 88], ["pool", 104], ["indexType", 112]]);
   rows(48, 1133, 112, symbols, [["type", 8], ["node", 16], ["flags", 40], ["owner", 56], ["index", 72]]);
   const readOnly = run => {
     const before = Buffer.from(bytes);
@@ -520,6 +521,50 @@ if (name === "at" && signature.projected) {
     }
     assert(bytes.equals(before));
     assert.equal(instance.exports.a.value, 0);
+  }
+} else if (name === "cc_physical_cell_width" || name === "ci_index_global") {
+  const symbols = [{flags: 2n}, {flags: 1n}, {flags: -3n}, {flags: -1n}];
+  const types = [];
+  if (name === "cc_physical_cell_width") {
+    for (const kind of [3, 5, 6, 7]) for (const array of [0, 1]) for (const element of [6, 7]) {
+      for (const storage of [0, 32, -1]) {
+        const k = BigInt(types.length);
+        types.push({kind, array, element, storage, length: (1n << 48n) + k, size: -97n - k});
+      }
+    }
+  } else {
+    for (const indexType of [-1, 0, 1n << 44n]) {
+      for (const pool of [-1, ...symbols.keys(), symbols.length, 1n << 32n]) types.push({indexType, pool});
+    }
+  }
+  const {p, bytes} = programTables([], types, symbols);
+  const base = bytes.readUInt32LE(bytes.readUInt32LE(p + 20));
+  const dest = instance.exports.s.value;
+  assert.equal(wasm.scratch_bytes, 184);
+  assert(dest >= 1200 && dest + 184 <= base);
+  bytes.fill(0xa6, dest, dest + 184);
+  const before = Buffer.from(bytes);
+  for (const [i, t] of types.entries()) {
+    let expected;
+    if (name === "cc_physical_cell_width") {
+      const byLength = t.kind === 7 || (t.kind === 5 && t.array === 1 && t.element === 6);
+      expected = byLength ? t.length : t.kind === 3 && t.storage ? 0n : t.size;
+    } else {
+      expected = Number(t.indexType >= 0 && !!((symbols[t.pool]?.flags ?? 0n) & 2n));
+    }
+    bytes.fill(0xa6, dest, dest + 180);
+    assert.equal(call(p, BigInt(i)), expected);
+    assert.equal(instance.exports.s.value, dest);
+    assert.equal(instance.exports.a.value, 0);
+    const start = base + 180 * i;
+    assert(bytes.subarray(dest, dest + 180).equals(before.subarray(start, start + 180)));
+    assert.equal(bytes.readUInt32LE(dest + 180), 0xa6a6a6a6);
+  }
+  assert(bytes.subarray(0, dest).equals(before.subarray(0, dest)));
+  assert(bytes.subarray(dest + 180).equals(before.subarray(dest + 180)));
+  for (const bad of [-1n, BigInt(types.length), 1n << 32n]) {
+    assert.throws(() => call(p, bad), /unreachable|unexpected import call/);
+    instance.exports.s.value = dest;
   }
 } else if (name === "life_same") {
   const types = [];

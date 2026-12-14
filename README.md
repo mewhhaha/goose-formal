@@ -444,15 +444,20 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [146 functions](examples/compiler.json)
-in that build. They include 139 compiler routines and seven
+as one optimized Wasm library and proves [148 functions](examples/compiler.json)
+in that build. They include 141 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,657 implemented top-level functions in the checked selfhost sources
+2,655 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
+- `cc_physical_cell_width` and `ci_index_global` copy a complete type
+  record into a local frame. The first selects a physical width and the
+  second follows a checked pool index to test the global flag. Their
+  [copy proof](src/Tables.bend) connects loads from the temporary to
+  the original field bytes. Both require a valid type index.
 - `opt_call_default` returns the auxiliary index for eligible calls
   to built-ins 33 and 34 and −1 otherwise. The
   [mixed-width guard](src/LinkedGuard.bend) proves that the signed

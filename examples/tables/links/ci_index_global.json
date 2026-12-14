@@ -1,0 +1,6 @@
+[
+  {
+    "function": "ci_index_global",
+    "requires": ["<", "id", ["len", ["field", "p", "types"]]]
+  }
+]
