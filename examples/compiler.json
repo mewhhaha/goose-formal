@@ -66,6 +66,7 @@
   {"function": "life_cycle_head", "module": "checker_lifetimes.goose", "proofs": "tables/cycle", "contracts": "tables/cycle/conditions.json"},
   {"function": "life_find_exit", "module": "checker_lifetimes.goose", "proofs": "tables/exit", "contracts": "tables/exit/conditions.json"},
   {"function": "node_extra_bucket", "module": "model.goose", "proofs": "buckets/extra"},
+  {"function": "node_extra_slot", "module": "model.goose", "proofs": "tables/probe", "contracts": "tables/probe/requires.json"},
   {"function": "check_effect_slot", "module": "checker.goose", "proofs": "buckets/effect", "contracts": "buckets/effect/check_effect_slot.json"},
   {"function": "life_root_hash", "module": "checker_lifetimes.goose", "proofs": "buckets/root", "contracts": "buckets/root/life_root_hash.json"},
   {"function": "life_walk_hash", "module": "checker_lifetimes.goose", "proofs": "buckets/pair", "contracts": "buckets/pair/life_walk_hash.json"},

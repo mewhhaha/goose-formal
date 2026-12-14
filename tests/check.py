@@ -639,6 +639,13 @@ def changed_compiler_code(work, folder, name):
         modified = original.replace(edge, edge.replace("Br{0n}", "Br{1n}"))
         modified = modified.replace(encoded, encoded[:-2] + "1n")
         location = "stop"
+    elif name == "node_extra_slot":
+        # Invert the occupied-row test and its opcode together.
+        encoded = "172n, 32n, 1n, 81n, 11n, 69n"
+        if original.count("W.Eq64{}") != 1 or original.count(encoded) != 1:
+            raise AssertionError("unexpected signed key comparison")
+        modified = original.replace("W.Eq64{}", "W.Ne64{}").replace(encoded, encoded.replace("81n", "82n"))
+        location = "stop"
     elif name == "operation_value_type":
         # Follow a different type tag while preserving code and byte agreement.
         tag = "W.Const64{7n}"
@@ -695,6 +702,23 @@ def changed_compiler_code(work, folder, name):
     if not check.returncode or f"Location: {location}" not in tail:
         raise AssertionError(f"unexpected compiler proof result: {tail}")
     print(f"A re-encoded change to {name} was rejected")
+
+
+def unchecked_probe(work, folder):
+    case = work / "full_table"
+    shutil.copytree(folder, case)
+    # Positive length alone admits a full table with no matching key.
+    req = case / "Requires.bend"
+    condition = "G.OpenTable{0n, 6n, 0n, 8n}"
+    if req.read_text().count(condition) != 1:
+        raise AssertionError("missing probe condition")
+    positive = "G.Binary{S.SignedGt{}, G.Length{G.Member{0n, 6n}}, G.Integer{0n}}"
+    req.write_text(req.read_text().replace(condition, positive))
+    check = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case,
+                           capture_output=True, text=True)
+    if not check.returncode or "Safety.total" not in check.stdout + check.stderr:
+        raise AssertionError(f"unexpected probe verdict: {(check.stdout + check.stderr)[-512:]}")
+    print("A weakened probe contract admitting a full table was rejected")
 
 
 def unchecked_links(work, folder):
@@ -784,10 +808,11 @@ def compiler_examples(work):
     for name, folder in folders.items():
         run("node", ROOT / "tests/wasm.mjs", folder)
     for name in ("wb_u", "wb_s", "wb_s_width", "same_bytes", "same_name", "token_is", "bytes_hash", "lin_scope_is_inside",
-                 "operation_value_type"):
+                 "operation_value_type", "node_extra_slot"):
         changed_compiler_code(work, folders[name], name)
     changed_token_start(work, folders["token_text"])
     unchecked_links(work, folders["lin_scope_is_inside"])
+    unchecked_probe(work, folders["node_extra_slot"])
     changed_accumulator_type(work, folders["bytes_hash"])
     oversized_decimal(work, folders["node_extra_bucket"])
     changed_signature(work, folders["wb_signature"])

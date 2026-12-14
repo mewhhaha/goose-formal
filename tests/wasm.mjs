@@ -1887,6 +1887,60 @@ if (name === "at" && signature.projected) {
   for (const length of [2, 10, 11, 127, 128, 256, 4097, 16385]) {
     check(Buffer.from(Array.from({length}, (_, i) => (i * 197 + (i >> 7)) & 255)));
   }
+} else if (name === "node_extra_slot") {
+  const memory = instance.exports.memory.buffer;
+  const bytes = Buffer.from(memory);
+  const p = 131, slotHeader = 2301, rowHeader = 2401;
+  bytes.writeUInt32LE(slotHeader, p + 24);
+  bytes.writeUInt32LE(rowHeader, p + 32);
+  let checks = 0, wrapped = 0;
+  for (const n of [1, 2, 4, 8, 32, 256]) {
+    const slots = bytes.length - 4 * n;
+    const rows = slots - 32 * n;
+    tableHeader(bytes, slotHeader, slots, n);
+    for (const key of [...ids, -2147483648n, 2147483647n]) {
+      const hash = BigInt.asUintN(64, key * 0x9e3779b97f4a7c15n);
+      const start = Number((hash ^ (hash >> 32n)) % BigInt(n));
+      // Leave one hole. For signed i32 keys also arrange two possible
+      // matches so that the implementation must select the earlier one.
+      for (const found of [false, true]) {
+        if (found && (n === 1 || BigInt.asIntN(32, key) !== key)) continue;
+        const hole = (start + n - 1) % n;
+        const entries = Array.from({length: n}, (_, i) => i === hole ? 0 : n - i);
+        const nodes = Array(n).fill(key === -1n ? 0 : -1);
+        if (found) {
+          for (const distance of [Math.floor((n - 2) / 2), n - 2]) {
+            nodes[entries[(start + distance) % n] - 1] = Number(key);
+          }
+        }
+        tableHeader(bytes, rowHeader, rows, n === 1 ? 0 : n);
+        bytes.fill(0x5b, rows, slots);
+        nodes.forEach((v, i) => bytes.writeInt32LE(v, rows + 32 * i));
+        entries.forEach((v, i) => bytes.writeInt32LE(v, slots + 4 * i));
+        const path = entries.slice(start).concat(entries.slice(0, start));
+        const distance = path.findIndex(x => x === 0 || BigInt(nodes[x - 1]) === key);
+        assert(distance >= 0);
+        const expected = (start + distance) % n;
+        if (expected < start) wrapped++;
+        assert.equal(call(p, key), BigInt(expected));
+        entries.forEach((v, i) => assert.equal(bytes.readInt32LE(slots + 4 * i), v));
+        checks++;
+      }
+    }
+  }
+  assert(wrapped > 0);
+  assert.equal(instance.exports.memory.buffer, memory);
+  assert.equal(instance.exports.a.value, 0);
+  // A nonzero invalid link must fault on the row read. A full table
+  // with no match is excluded by the contract and could run forever.
+  const slot = bytes.length - 4;
+  tableHeader(bytes, slotHeader, slot, 1);
+  tableHeader(bytes, rowHeader, slot, 0);
+  for (const invalid of [-1, 1, -2147483648]) {
+    bytes.writeInt32LE(invalid, slot);
+    assert.throws(() => call(p, 0n), /unreachable|unexpected import call/);
+  }
+  console.log(name, checks, "probes including", wrapped, "wraparounds");
 } else if (["node_extra_bucket", "check_effect_slot", "life_root_hash", "life_frame_hash",
             "life_span_hash", "life_walk_hash", "life_typed_hash"].includes(name)) {
   const scale = (x, k) => BigInt.asUintN(64, x * k);

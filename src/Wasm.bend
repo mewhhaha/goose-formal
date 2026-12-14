@@ -1005,6 +1005,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Flag{False{}}, s}, state}
     case Gt32{} Push{Capacity{}, Push{Frontier{n, spare}, s}}:
       Run{ls, Push{Flag{False{}}, s}, state}
+    case Sub32{} Push{Flag{True{}}, Push{Full32{x}, s}}:
+      Run{ls, Push{Full32{S.difference(32n,x,1n)}, s}, state}
     case Sub32{} Push{Frontier{n, spare}, Push{Pool{}, s}}:
       Run{ls, Push{Available{n, spare}, s}, state}
     case Extend32{} Push{Available{n, spare}, s}:
@@ -1998,6 +2000,8 @@ def prefix(n: Nat, +ls: Locals) -> Locals:
 
 def resume_locals(body: Code, ls: Locals) -> Locals:
   match body:
+    case Step{Get{i},Step{Large32{size},Call{index,2n,resolver,tail}}}:
+      prefix(8n,ls)
     case Step{Get{i},Step{Const64{0n},Step{LtS64{},ops}}}:
       prefix(9n,ls)
     case Step{Get{i},Step{Const64{0n},Step{GeS64{},ops}}}:
@@ -2061,6 +2065,10 @@ def bounded(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Na
     case Step{Get{+i},Step{Get{+j},Step{Ge64{},ops}}}:
       +ls = ls
       counted(get(ls,j),i,get(ls,i),Step{Get{i},Step{Get{j},Step{Ge64{},ops}}},ls,state,m)
+    # A probe starts by resolving a borrowed record on every visit.
+    # Preserve the whole instruction sequence and charge every backedge.
+    case Step{Get{i},Step{Large32{size},Call{index,2n,resolver,tail}}}:
+      rounds(limit,Step{Get{i},Step{Large32{size},Call{index,2n,resolver,tail}}},Jump{0n,ls,state},m)
     case Step{Get{i},Step{Const64{mask},rest}}:
       rounds(limit,Step{Get{i},Step{Const64{mask},rest}},Jump{0n,ls,state},m)
     case Block{Step{Get{i},tail},rest}:

@@ -1080,6 +1080,17 @@ each allow one visit per row plus one for the final guard.
 out of visits faults. The [path theorem](../src/Links.bend) rules out
 exhaustion for the admitted scope tables.
 
+The [linear probe proof](../examples/tables/probe/BACKEND.bend) follows
+an i64 cursor that wraps by masking. It loads a signed i32 entry from
+the slots array. Zero bypasses the second bounds check and read. Other
+entries are decremented at i32 width, sign-extended and used to index
+32-byte node records. The two arrays use pointers at offsets 24 and 32.
+The proof checks the direct and inlined hash computations, including
+the exchanged roles of locals 3 and 4. The `budget` lemma relates
+execution to the source loop for any visit limit, even on faulty inputs.
+The [source law](../examples/tables/probe/LAWS.bend) proves that a single
+pass suffices under the table condition.
+
 The [ancestor proof](../examples/tables/ancestors/BACKEND.bend) follows
 the actual branches, including the early return before the parent load.
 It checks the table descriptor at offset 68, the row stride of 120 bytes

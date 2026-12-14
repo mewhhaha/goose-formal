@@ -2,8 +2,8 @@
 
 The [source law](LAWS.bend) proves that the actual lookup returns the first
 vacant slot or matching node. It includes a witness for every skipped
-position. The [Wasm proof](https://github.com/mewhhaha/gooxedo/issues/4)
-is pending, so this function is excluded from the compiler coverage plan.
+position. The [Wasm proof](BACKEND.bend) connects this result to both
+the direct call at `-O0` and the inlined hash at `-O2`.
 
 The [entry condition](requires.json) checks for a power-of-two capacity
 below the i64 sign bit, a vacant slot, and nonnegative signed i32 entries
@@ -31,11 +31,11 @@ From the repository root with the sibling compiler checkout, run
 ```sh
 src=../goose-to-wasm/selfhost
 proof=examples/tables/probe
-./gooxedo verify "$src/main.goose" node_extra_slot "$proof" --library \
+./gooxedo verify "$src/main.goose" node_extra_slot "$proof" --wasm -O2 \
   --module "$src/model.goose" --contracts "$proof/requires.json"
 ```
 
-Use `./gooxedo replay` with the printed receipt path to reconstruct the
+Change `-O2` to `-O0` for the direct call. Use `./gooxedo replay` with the printed receipt path to reconstruct the
 inputs and check the proof again. This contract does not establish that
 a producer stored every key along its correct probe path. That stronger
 property requires an invariant on insertion and resizing.

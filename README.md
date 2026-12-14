@@ -605,15 +605,19 @@ statement about the emitted instructions.
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [197 functions](examples/compiler.json)
-in that build. They include 190 compiler routines and seven
+as one optimized Wasm library and proves [198 functions](examples/compiler.json)
+in that build. They include 191 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,606 implemented top-level functions in the checked selfhost sources
+2,605 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
+- [`node_extra_slot`](examples/tables/probe) returns the first matching
+  or vacant slot starting at the hashed position, even across wraparound.
+  The proof requires a power-of-two capacity below the sign bit, a
+  vacancy, and valid one-based references in occupied slots.
 - [`token_text` and `token_text_ro`](examples/tokens/text) return an empty
   literal for a negative or past-the-end token ID. For an existing token
   they return a view of the original program text from `start` up to
@@ -1373,7 +1377,8 @@ The supported forms include `=`, unsigned `^=`, `|=` and `*=`, and a
 single update guarded by an `if`. A binding after a returning guard
 runs only on fall-through. A terminal `while` loop can advance an
 i64 cursor through a table column, with an optional early return.
-An i32 link widens to i64 by sign extension.
+An i32 link widens to i64 by sign extension. A terminal `loop` may load
+an integer slot, test it for an early return, and advance the cursor.
 Unsupported operations stop extraction. Wasm results can be boolean, `i64`, `u8`, `u16`, `u32`, `u64`, a number paired with a boolean
 or `(const u8[:], bool)`. Two-field cursor returns, alone or with a
 boolean, void field updates and byte writers are also covered in the
