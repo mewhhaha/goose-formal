@@ -254,8 +254,109 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
     case Block{x}:
       execute(x, env, policy)
 
-# Keep a single occurrence of the incoming scope in the recursive
-# traversal. The exact value supplies the budget of a later loop.
+# Walk and Each read a bound from the environment. Loop has a fixed
+# budget but its body can still contain a dynamic traversal. Pass True
+# to find any expansion, False to find only those needing a scope.
+# While is a primitive of execute. Search its children too, including
+# call frames where an iteration can use a caller's borrowed slice.
+def needs_expansion(e: Expr, +fixed: Bool) -> Bool:
+  match e:
+    case Search{record, field, key, narrow, column, small, wanted, start}:
+      needs_expansion(start,fixed)
+    case Chain{record, field, key, narrow, gate, start}:
+      needs_expansion(start,fixed)
+    case Walk{record, field, slot, test, stop, found, step, finish}:
+      True{}
+    case Loop{limit, out, state, body}:
+      Bool.or(fixed,needs_expansion(body,fixed))
+    case Each{src, item, index, acc, body, finish}:
+      True{}
+    case Update{symbol, ordinal, value}:
+      needs_expansion(value,fixed)
+    case Length{slice}:
+      needs_expansion(slice,fixed)
+    case Index{slice, at}:
+      Bool.or(needs_expansion(slice,fixed),needs_expansion(at,fixed))
+    case Column{table, address}:
+      Bool.or(needs_expansion(table,fixed),needs_expansion(address,fixed))
+    case Endpoint{left, right}:
+      Bool.or(needs_expansion(left,fixed),needs_expansion(right,fixed))
+    case Limit{view, sum}:
+      Bool.or(needs_expansion(view,fixed),needs_expansion(sum,fixed))
+    case Slice{slice, bounds}:
+      Bool.or(needs_expansion(slice,fixed),needs_expansion(bounds,fixed))
+    case While{limit, data, op, byte}:
+      Bool.or(needs_expansion(limit,fixed),needs_expansion(data,fixed))
+    case Advance{record, amount}:
+      Bool.or(needs_expansion(record,fixed),needs_expansion(amount,fixed))
+    case Append{buffer, bytes}:
+      Bool.or(needs_expansion(buffer,fixed),needs_expansion(bytes,fixed))
+    case Push{buffer, byte}:
+      Bool.or(needs_expansion(buffer,fixed),needs_expansion(byte,fixed))
+    case Unsigned{operand}:
+      needs_expansion(operand,fixed)
+    case Narrow{width, operand}:
+      needs_expansion(operand,fixed)
+    case CheckedNarrow{width, operand}:
+      needs_expansion(operand,fixed)
+    case Shr{operand, count}:
+      Bool.or(needs_expansion(operand,fixed),needs_expansion(count,fixed))
+    case SignedShr{operand, count}:
+      Bool.or(needs_expansion(operand,fixed),needs_expansion(count,fixed))
+    case Step{out, state, body, rest}:
+      Bool.or(needs_expansion(body,fixed),needs_expansion(rest,fixed))
+    case Pair{first, second}:
+      Bool.or(needs_expansion(first,fixed),needs_expansion(second,fixed))
+    case First{pair}:
+      needs_expansion(pair,fixed)
+    case Second{pair}:
+      needs_expansion(pair,fixed)
+    case From32{operand}:
+      needs_expansion(operand,fixed)
+    case From64{operand}:
+      needs_expansion(operand,fixed)
+    case To32{operand}:
+      needs_expansion(operand,fixed)
+    case To64{operand}:
+      needs_expansion(operand,fixed)
+    case WrapI8{operand}:
+      needs_expansion(operand,fixed)
+    case WrapI16{operand}:
+      needs_expansion(operand,fixed)
+    case Widen16{operand}:
+      needs_expansion(operand,fixed)
+    case Widen32{operand}:
+      needs_expansion(operand,fixed)
+    case WidenUnsigned{source, target, operand}:
+      needs_expansion(operand,fixed)
+    case CheckedSigned{k, operand}:
+      needs_expansion(operand,fixed)
+    case Reinterpret{width, operand}:
+      needs_expansion(operand,fixed)
+    case Call{function, frame}:
+      needs_expansion(frame,fixed)
+    case CastU64{operand}:
+      needs_expansion(operand,fixed)
+    case WrapU64{operand}:
+      needs_expansion(operand,fixed)
+    case Not{operand}:
+      needs_expansion(operand,fixed)
+    case Compute{op, check, left, right}:
+      Bool.or(needs_expansion(left,fixed),needs_expansion(right,fixed))
+    case Binary{op, left, right}:
+      Bool.or(needs_expansion(left,fixed),needs_expansion(right,fixed))
+    case If{condition, yes, no}:
+      Bool.or(needs_expansion(condition,fixed),Bool.or(needs_expansion(yes,fixed),needs_expansion(no,fixed)))
+    case Let{symbol, initial, rest}:
+      Bool.or(needs_expansion(initial,fixed),needs_expansion(rest,fixed))
+    case Return{result}:
+      needs_expansion(result,fixed)
+    case Block{body}:
+      needs_expansion(body,fixed)
+    case other:
+      False{}
+
+# The exact value supplies the budget of a later loop.
 def extend_scope(symbol: Nat, value: Expr, +env: Env) -> Env:
   Bind{symbol,execute(value,env,S.Exact{}),env}
 
@@ -351,14 +452,16 @@ def expand(e: Expr, +env: Env) -> Expr:
       Binary{op, expand(left,env), expand(right,env)}
     case If{condition, yes, no}:
       If{expand(condition,env), expand(yes,env), expand(no,env)}
-    case Let{+symbol, initial, rest}:
+    case Let{+symbol, initial, +rest}:
       # Size loops in the scope of their actual arguments. In particular
       # the extent of a borrowed subslice need not equal any root input.
       # Only the unrolling budget comes from this exact evaluation.
       # execute still evaluates every binding under its own policy.
       +value = expand(initial,env)
-      scope = extend_scope(symbol,value,env)
-      Let{symbol,value,expand(rest,scope)}
+      # Choose before recursion. Even a discarded scope in the argument
+      # of expand duplicates the entire chain of previous initializers.
+      Let{symbol,value,Bool.pick(Expr,needs_expansion(rest,False{}),
+        expand(rest,extend_scope(symbol,value,env)),expand(rest,env))}
     case Return{result}:
       Return{expand(result,env)}
     case Block{body}:
@@ -366,110 +469,8 @@ def expand(e: Expr, +env: Env) -> Expr:
     case other:
       other
 
-# Only Walk, Loop and Each need syntactic unrolling. A bounded scan
-# (While) is already a primitive of execute. Inspect children including
-# call frames, where an iteration can use a caller's borrowed slice.
-# For ordinary expression trees, skip the construction of environments
-# and execute the original syntax directly.
-def needs_expansion(e: Expr) -> Bool:
-  match e:
-    case Search{record, field, key, narrow, column, small, wanted, start}:
-      needs_expansion(start)
-    case Chain{record, field, key, narrow, gate, start}:
-      needs_expansion(start)
-    case Walk{record, field, slot, test, stop, found, step, finish}:
-      True{}
-    case Loop{limit, out, state, body}:
-      True{}
-    case Each{src, item, index, acc, body, finish}:
-      True{}
-    case Update{symbol, ordinal, value}:
-      needs_expansion(value)
-    case Length{slice}:
-      needs_expansion(slice)
-    case Index{slice, at}:
-      Bool.or(needs_expansion(slice),needs_expansion(at))
-    case Column{table, address}:
-      Bool.or(needs_expansion(table),needs_expansion(address))
-    case Endpoint{left, right}:
-      Bool.or(needs_expansion(left),needs_expansion(right))
-    case Limit{view, sum}:
-      Bool.or(needs_expansion(view),needs_expansion(sum))
-    case Slice{slice, bounds}:
-      Bool.or(needs_expansion(slice),needs_expansion(bounds))
-    case While{limit, data, op, byte}:
-      Bool.or(needs_expansion(limit),needs_expansion(data))
-    case Advance{record, amount}:
-      Bool.or(needs_expansion(record),needs_expansion(amount))
-    case Append{buffer, bytes}:
-      Bool.or(needs_expansion(buffer),needs_expansion(bytes))
-    case Push{buffer, byte}:
-      Bool.or(needs_expansion(buffer),needs_expansion(byte))
-    case Unsigned{operand}:
-      needs_expansion(operand)
-    case Narrow{width, operand}:
-      needs_expansion(operand)
-    case CheckedNarrow{width, operand}:
-      needs_expansion(operand)
-    case Shr{operand, count}:
-      Bool.or(needs_expansion(operand),needs_expansion(count))
-    case SignedShr{operand, count}:
-      Bool.or(needs_expansion(operand),needs_expansion(count))
-    case Step{out, state, body, rest}:
-      Bool.or(needs_expansion(body),needs_expansion(rest))
-    case Pair{first, second}:
-      Bool.or(needs_expansion(first),needs_expansion(second))
-    case First{pair}:
-      needs_expansion(pair)
-    case Second{pair}:
-      needs_expansion(pair)
-    case From32{operand}:
-      needs_expansion(operand)
-    case From64{operand}:
-      needs_expansion(operand)
-    case To32{operand}:
-      needs_expansion(operand)
-    case To64{operand}:
-      needs_expansion(operand)
-    case WrapI8{operand}:
-      needs_expansion(operand)
-    case WrapI16{operand}:
-      needs_expansion(operand)
-    case Widen16{operand}:
-      needs_expansion(operand)
-    case Widen32{operand}:
-      needs_expansion(operand)
-    case WidenUnsigned{source, target, operand}:
-      needs_expansion(operand)
-    case CheckedSigned{k, operand}:
-      needs_expansion(operand)
-    case Reinterpret{width, operand}:
-      needs_expansion(operand)
-    case Call{function, frame}:
-      needs_expansion(frame)
-    case CastU64{operand}:
-      needs_expansion(operand)
-    case WrapU64{operand}:
-      needs_expansion(operand)
-    case Not{operand}:
-      needs_expansion(operand)
-    case Compute{op, check, left, right}:
-      Bool.or(needs_expansion(left),needs_expansion(right))
-    case Binary{op, left, right}:
-      Bool.or(needs_expansion(left),needs_expansion(right))
-    case If{condition, yes, no}:
-      Bool.or(needs_expansion(condition),Bool.or(needs_expansion(yes),needs_expansion(no)))
-    case Let{symbol, initial, rest}:
-      Bool.or(needs_expansion(initial),needs_expansion(rest))
-    case Return{result}:
-      needs_expansion(result)
-    case Block{body}:
-      needs_expansion(body)
-    case other:
-      False{}
-
 def prepare(+e: Expr, env: Env) -> Expr:
-  Bool.pick(Expr,needs_expansion(e),expand(e,env),e)
+  Bool.pick(Expr,needs_expansion(e,True{}),expand(e,env),e)
 
 def eval(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
   execute(prepare(e,env),env,policy)
