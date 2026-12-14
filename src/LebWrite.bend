@@ -126,12 +126,12 @@ def split(+x: Nat, +a: S.Value, +b: S.Value, +c: S.Value) ->
     S.choose(S.bit(Nat.is_lt(x,128n)),a,S.choose(S.bit(_),b,c)) : S.Value}
   {==}
 
-def choose(+xs: List<&2,Nat>, +lo: Nat, +hi: Nat, +q: Nat, +r: Nat,
+def choose(+xs: List<&2,Nat>, +ys: List<&2,Nat>, +lo: Nat, +hi: Nat, +q: Nat, +r: Nat,
     +tail: List<&2,Nat>, a: S.Value, b: S.Value, c: S.Value,
-    first: {q == 0n : Nat} -> {a == S.Good{S.Buffer{xs,[lo]}} : S.Value},
-    second: {r == 0n : Nat} -> {b == S.Good{S.Buffer{xs,[128n+lo,hi]}} : S.Value},
-    rest: {c == S.Good{S.Buffer{xs,D.emit(lo,q,D.emit(hi,r,tail))}} : S.Value}) ->
-  {branches(q,r,a,b,c) == S.Good{S.Buffer{xs,D.emit(lo,q,D.emit(hi,r,tail))}} : S.Value}:
+    first: {q == 0n : Nat} -> {a == S.Good{S.Buffer{xs,S.concat(ys,[lo])}} : S.Value},
+    second: {r == 0n : Nat} -> {b == S.Good{S.Buffer{xs,S.concat(ys,[128n+lo,hi])}} : S.Value},
+    rest: {c == S.Good{S.Buffer{xs,S.concat(ys,D.emit(lo,q,D.emit(hi,r,tail)))}} : S.Value}) ->
+  {branches(q,r,a,b,c) == S.Good{S.Buffer{xs,S.concat(ys,D.emit(lo,q,D.emit(hi,r,tail)))}} : S.Value}:
   match q r:
     case 0n _:
       first({==})
@@ -140,24 +140,24 @@ def choose(+xs: List<&2,Nat>, +lo: Nat, +hi: Nat, +q: Nat, +r: Nat,
     case 1n+y 1n+z:
       rest
 
-def dispatch(+xs: List<&2,Nat>, +x: Nat, +a: S.Value, +b: S.Value, +c: S.Value,
-    first: {B.high(7n,x) == 0n : Nat} -> {a == S.Good{S.Buffer{xs,[B.low(7n,x)]}} : S.Value},
+def dispatch(+xs: List<&2,Nat>, +ys: List<&2,Nat>, +x: Nat, +a: S.Value, +b: S.Value, +c: S.Value,
+    first: {B.high(7n,x) == 0n : Nat} -> {a == S.Good{S.Buffer{xs,S.concat(ys,[B.low(7n,x)])}} : S.Value},
     second: {B.high(14n,x) == 0n : Nat} ->
-      {b == S.Good{S.Buffer{xs,[128n+B.low(7n,x),B.low(7n,B.high(7n,x))]}} : S.Value},
-    rest: {c == S.Good{S.Buffer{xs,D.encode(10n,x)}} : S.Value}) ->
-  {paths(x,a,b,c) == S.Good{S.Buffer{xs,D.encode(10n,x)}} : S.Value}:
+      {b == S.Good{S.Buffer{xs,S.concat(ys,[128n+B.low(7n,x),B.low(7n,B.high(7n,x))])}} : S.Value},
+    rest: {c == S.Good{S.Buffer{xs,S.concat(ys,D.encode(10n,x))}} : S.Value}) ->
+  {paths(x,a,b,c) == S.Good{S.Buffer{xs,S.concat(ys,D.encode(10n,x))}} : S.Value}:
   +q = B.high(7n,x)
   +r = B.high(14n,x)
   %Equal.sym(S.Value,paths(x,a,b,c),branches(q,r,a,b,c),split(x,a,b,c)) :
-    {_ == S.Good{S.Buffer{xs,D.encode(10n,x)}} : S.Value}
-  choose(xs,B.low(7n,x),B.low(7n,q),q,r,D.encode(8n,r),a,b,c,first,second,rest)
+    {_ == S.Good{S.Buffer{xs,S.concat(ys,D.encode(10n,x))}} : S.Value}
+  choose(xs,ys,B.low(7n,x),B.low(7n,q),q,r,D.encode(8n,r),a,b,c,first,second,rest)
 
-def one(xs: List<&2,Nat>, x: Nat) -> S.Value:
-  S.apply(~S.push,S.buffer(xs),S.checked_narrow(S.Word{8n},S.Word{x}))
+def one(out: S.Value, x: Nat) -> S.Value:
+  S.apply(~S.push,out,S.checked_narrow(S.Word{8n},S.Word{x}))
 
-def array(xs: List<&2,Nat>, +a: S.Value, +b: S.Value) -> S.Value:
-  S.seq(a,S.seq(b,S.bind(S.apply(~S.push,S.apply(~S.push,S.buffer(Nil{}),a),b),
-    +arg => S.bind(S.apply(~S.splice,S.buffer(xs),arg),+out => out))))
+def array(+out: S.Value, +a: S.Value, +b: S.Value) -> S.Value:
+  S.seq(out,S.seq(a,S.seq(b,S.bind(S.apply(~S.push,S.apply(~S.push,S.buffer(Nil{}),a),b),
+    +arg => S.bind(S.apply(~S.splice,out,arg),+end => end)))))
 
 def marked(+x: Nat) -> S.Value:
   S.checked_narrow(S.Word{8n},S.Word{F.combine(64n,B.masked(64n,x,127n),128n)})
@@ -165,12 +165,14 @@ def marked(+x: Nat) -> S.Value:
 def other(x: Nat) -> S.Value:
   S.checked_narrow(S.Word{8n},S.Word{S.signed_shift(x,7n)})
 
-def two(xs: List<&2,Nat>, +x: Nat) -> S.Value:
-  array(xs,marked(x),other(x))
+def two(out: S.Value, +x: Nat) -> S.Value:
+  array(out,marked(x),other(x))
 
-def first(+xs: List<&2,Nat>, +x: Nat, stop: {B.high(7n,x) == 0n : Nat}) ->
-  {one(xs,x) == S.Good{S.Buffer{xs,[B.low(7n,x)]}} : S.Value}:
-  %F.final_cast(x,stop) : {one(xs,x) == S.apply(~S.push,S.buffer(xs),_) : S.Value}
+def first(+xs: List<&2,Nat>, +ys: List<&2,Nat>, +x: Nat, stop: {B.high(7n,x) == 0n : Nat}) ->
+  {one(S.Good{S.Buffer{xs,ys}},x) == S.Good{S.Buffer{xs,S.concat(ys,[B.low(7n,x)])}} : S.Value}:
+  +out : S.Value = S.Good{S.Buffer{xs,ys}}
+  %last(ys,B.low(7n,x)) : {one(out,x) == S.Good{S.Buffer{xs,_}} : S.Value}
+  %F.final_cast(x,stop) : {one(out,x) == S.apply(~S.push,out,_) : S.Value}
   {==}
 
 def upper(+x: Nat, stop: {B.high(14n,x) == 0n : Nat} & {B.high(14n,x) == 0n : Nat}) ->
@@ -180,16 +182,29 @@ def upper(+x: Nat, stop: {B.high(14n,x) == 0n : Nat} & {B.high(14n,x) == 0n : Na
     {S.checked_narrow(S.Word{8n},S.Word{_}) == S.word(B.low(7n,B.high(7n,x))) : S.Value}
   F.final_cast(B.high(7n,x),q)
 
-def second(+xs: List<&2,Nat>, +x: Nat, stop: {B.high(14n,x) == 0n : Nat}) ->
-  {two(xs,x) == S.Good{S.Buffer{xs,[128n+B.low(7n,x),B.low(7n,B.high(7n,x))]}} : S.Value}:
-  %F.continuation(x) : {two(xs,x) == array(xs,_,S.word(B.low(7n,B.high(7n,x)))) : S.Value}
-  %upper(x,R.duplicate(Nat,B.high(14n,x),0n,stop)) : {two(xs,x) == array(xs,marked(x),_) : S.Value}
+def second(+xs: List<&2,Nat>, +ys: List<&2,Nat>, +x: Nat, stop: {B.high(14n,x) == 0n : Nat}) ->
+  {two(S.Good{S.Buffer{xs,ys}},x) ==
+    S.Good{S.Buffer{xs,S.concat(ys,[128n+B.low(7n,x),B.low(7n,B.high(7n,x))])}} : S.Value}:
+  +out : S.Value = S.Good{S.Buffer{xs,ys}}
+  %F.continuation(x) : {two(out,x) == array(out,_,S.word(B.low(7n,B.high(7n,x)))) : S.Value}
+  %upper(x,R.duplicate(Nat,B.high(14n,x),0n,stop)) : {two(out,x) == array(out,marked(x),_) : S.Value}
   {==}
 
-def writer(xs: List<&2,Nat>, x: Nat) -> S.Value:
+# The same procedure can start at any point in an append sequence.
+def number(+out: S.Value, x: Nat) -> S.Value:
   +v = B.low(64n,x)
-  +xs = xs
-  paths(v,one(xs,v),two(xs,v),run(10n,S.buffer(xs),S.word(v)))
+  S.seq(out,paths(v,one(out,v),two(out,v),run(10n,out,S.word(v))))
+
+def integer(+xs: List<&2,Nat>, +ys: List<&2,Nat>, +x: Nat) ->
+  {number(S.Good{S.Buffer{xs,ys}},x) ==
+    S.Good{S.Buffer{xs,S.concat(ys,D.encode(10n,B.low(64n,x)))}} : S.Value}:
+  +v = B.low(64n,x)
+  +out : S.Value = S.Good{S.Buffer{xs,ys}}
+  dispatch(xs,ys,v,one(out,v),two(out,v),run(10n,out,S.word(v)),
+    p => first(xs,ys,v,p), p => second(xs,ys,v,p), loop(10n,xs,ys,v,D.word(x)))
+
+def writer(xs: List<&2,Nat>, x: Nat) -> S.Value:
+  number(S.buffer(xs),x)
 
 law correct:
   for +xs: List<&2,Nat>
@@ -197,6 +212,4 @@ law correct:
   {writer(xs,x) == S.Good{S.Buffer{xs,D.encode(10n,B.low(64n,x))}} : S.Value}
 
 def correct(xs,x):
-  +v = B.low(64n,x)
-  dispatch(xs,v,one(xs,v),two(xs,v),run(10n,S.buffer(xs),S.word(v)),
-    p => first(xs,v,p), p => second(xs,v,p), loop(10n,xs,Nil{},v,D.word(x)))
+  integer(xs,Nil{},x)

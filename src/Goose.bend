@@ -95,6 +95,15 @@ def prepare(e: Expr) -> Expr:
     case other:
       other
 
+# A direct call can rebind its first argument. This only chooses
+# which of two equivalent strict bindings to use (see Refine.strict_let).
+def replaces(sym: Nat, rhs: Expr) -> Bool:
+  match rhs:
+    case Call{id, Let{slot, Name{prior}, body}}:
+      Nat.is_eq(sym,prior)
+    case _:
+      False{}
+
 def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
   match e:
     case Step{out, state, body, rest}:
@@ -192,9 +201,9 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.binary(op, policy, execute(x, env, policy), execute(y, env, policy))
     case If{c, y, n}:
       S.choose(execute(c, env, policy), execute(y, env, policy), execute(n, env, policy))
-    case Let{sym, x, rest}:
-      +v = execute(x, env, policy)
-      S.seq(v, execute(rest, Bind{sym, v, env}, policy))
+    case Let{+sym, +x, rest}:
+      S.stage(replaces(sym,x), execute(x,env,policy),
+        +v => execute(rest,Bind{sym,v,env},policy))
     case Return{x}:
       execute(x, env, policy)
     case Block{x}:

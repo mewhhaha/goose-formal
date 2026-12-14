@@ -295,7 +295,7 @@ def choose(+xs: List<&2,Nat>, +s: Bool, +x: Nat, +a: S.Value, +b: S.Value, +c: S
            second: {b == S.Good{S.Buffer{xs,[128n+C.word(7n,s,x),C.word(7n,s,B.high(7n,x))]}} : S.Value},
            rest: {c == S.Good{S.Buffer{xs,T.encode(10n,s,x)}} : S.Value}) ->
   {P.branches(B.high(6n,x),B.high(13n,x),a,b,c) == S.Good{S.Buffer{xs,T.encode(10n,s,x)}} : S.Value}:
-  P.choose(xs,C.word(7n,s,x),C.word(7n,s,B.high(7n,x)),B.high(6n,x),B.high(13n,x),
+  P.choose(xs,Nil{},C.word(7n,s,x),C.word(7n,s,B.high(7n,x)),B.high(6n,x),B.high(13n,x),
     T.encode(8n,s,B.high(14n,x)),a,b,c,p => first,p => second,rest)
 
 def digit(v: Nat) -> S.Value:
@@ -305,7 +305,7 @@ def one(xs: List<&2,Nat>, v: Nat) -> S.Value:
   S.apply(~S.push,S.buffer(xs),digit(v))
 
 def two(xs: List<&2,Nat>, +v: Nat) -> S.Value:
-  P.array(xs,P.marked(v),digit(S.signed_shift(v,7n)))
+  P.array(S.buffer(xs),P.marked(v),digit(S.signed_shift(v,7n)))
 
 def first(+xs: List<&2,Nat>, +s: Bool, +x: Nat) ->
   {one(xs,C.word(64n,s,x)) == S.Good{S.Buffer{xs,[C.word(7n,s,x)]}} : S.Value}:
@@ -329,8 +329,8 @@ def second(+xs: List<&2,Nat>, +s: Bool, +x: Nat, fit: Z.Below(x,Z.weight(63n))) 
   +v = C.word(64n,s,x)
   +hi = C.word(7n,s,B.high(7n,x))
   %C.lower(7n,57n,s,x) : {two(xs,v) == S.Good{S.Buffer{xs,[128n+_,hi]}} : S.Value}
-  %F.continuation(v) : {two(xs,v) == P.array(xs,_,S.word(hi)) : S.Value}
-  %other(s,x,fit) : {two(xs,v) == P.array(xs,P.marked(v),_) : S.Value}
+  %F.continuation(v) : {two(xs,v) == P.array(S.buffer(xs),_,S.word(hi)) : S.Value}
+  %other(s,x,fit) : {two(xs,v) == P.array(S.buffer(xs),P.marked(v),_) : S.Value}
   {==}
 
 def whole(+n: Nat, +xs: List<&2,Nat>, +s: Bool, +x: Nat, valid: Z.Below(x,Z.weight(63n)), fit: T.Fits(n,x)) ->

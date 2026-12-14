@@ -271,6 +271,19 @@ def binary(
 
 # In the successful cases rewrite the machine environment at the newly
 # bound symbol. The tail induction hypothesis then uses a common environment.
+def next(refresh: Bool, sym: Nat, env: G.Env, body: G.Expr, p: S.Policy, value: S.Value) -> S.Value:
+  S.stage(refresh,value,+v => G.execute(body,G.Bind{sym,v,env},p))
+
+def strict_let(flag: Bool, +sym: Nat, +env: G.Env, +body: G.Expr, +p: S.Policy, +v: S.Value) ->
+  {next(flag,sym,env,body,p,v) == S.seq(v,G.execute(body,G.Bind{sym,v,env},p)) : S.Value}:
+  match flag v:
+    case False{} _:
+      {==}
+    case True{} S.Fault{}:
+      {==}
+    case True{} S.Good{x}:
+      {==}
+
 def bind(
   sym: Nat, env: G.Env, body: G.Expr, m: Nat,
   a: S.Value, b: S.Value, p: Refines(a, b),
@@ -284,6 +297,20 @@ def bind(
     case S.Good{v}:
       %p : Refines(G.execute(body, G.Bind{sym, S.Good{v}, env}, S.Exact{}), S.seq(_, G.execute(body, G.Bind{sym, _, env}, S.Modulo{m})))
       ih
+
+def staged(
+  +flag: Bool, +sym: Nat, +env: G.Env, +body: G.Expr, +m: Nat,
+  +a: S.Value, +b: S.Value, p: Refines(a, b),
+  ih: Refines(G.execute(body, G.Bind{sym, a, env}, S.Exact{}),
+              G.execute(body, G.Bind{sym, a, env}, S.Modulo{m}))
+) -> Refines(next(flag,sym,env,body,S.Exact{},a), next(flag,sym,env,body,S.Modulo{m},b)):
+  +left = next(flag,sym,env,body,S.Exact{},a)
+  +right = next(flag,sym,env,body,S.Modulo{m},b)
+  +x = S.seq(a,G.execute(body,G.Bind{sym,a,env},S.Exact{}))
+  +y = S.seq(b,G.execute(body,G.Bind{sym,b,env},S.Modulo{m}))
+  %Equal.sym(S.Value,left,x,strict_let(flag,sym,env,body,S.Exact{},a)) : Refines(_,right)
+  %Equal.sym(S.Value,right,y,strict_let(flag,sym,env,body,S.Modulo{m},b)) : Refines(x,_)
+  bind(sym,env,body,m,a,b,p,ih)
 
 def scan(op: S.Op, byte: Nat, a: S.Value, b: S.Value, x: S.Value, y: S.Value,
          p: Refines(a, b), q: Refines(x, y)) ->
@@ -489,7 +516,7 @@ def execute_simulation(e, env, m):
              execute_simulation(c, env, m), execute_simulation(y, env, m), execute_simulation(n, env, m))
     case G.Let{sym, x, tail}:
       +v = G.execute(x, env, S.Exact{})
-      bind(sym, env, tail, m, v, G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m),
+      staged(G.replaces(sym,x), sym, env, tail, m, v, G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m),
            execute_simulation(tail, G.Bind{sym, v, env}, m))
     case G.Return{x}:
       execute_simulation(x, env, m)

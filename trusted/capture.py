@@ -1029,7 +1029,9 @@ class Projection:
             require(n["type_id"] == 5 and symbol["node"] == -1
                     and row(self.tokens, symbol["name_token"])["text"] == "len"
                     and len(args) == 1, "unsupported builtin call")
-            data = self.term(args[0]["id"], scope) if args[0]["type_id"] == 12 else self.table(args[0], scope)[0]
+            arg = args[0]
+            is_bytes = arg["type_id"] == 12 or mutable_bytes(row(self.types, arg["type_id"]))
+            data = self.term(arg["id"], scope) if is_bytes else self.table(arg, scope)[0]
             return "G.Length{" + data + "}"
         ref = row(self.nodes, n["left"])
         self.record(ref)
@@ -1051,6 +1053,12 @@ class Projection:
         values.extend(self.term(a["id"], scope) for a in args[len(borrowed):])
         require([a["type_id"] for a in args] == target["params"]
                 and ([n["type_id"]] if results is None else results) == target["results"], "call signature mismatch")
+        # The bounded loop profile binds a word to its 64-bit machine
+        # pattern at every entry, including calls from another writer.
+        if target.get("counter_loop") or target.get("writer", {}).get("loop_bound"):
+            for i, t in enumerate(target["params"]):
+                if t in (5, 9):
+                    values[i] = f"G.Narrow{{64n, {values[i]}}}"
         # Float the range check on a pure offset argument outside the
         # corresponding call. The operands here can only be immutable
         # names and a literal, and all are checked by term() above.

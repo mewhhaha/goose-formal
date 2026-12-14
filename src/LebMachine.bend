@@ -469,7 +469,7 @@ def fast(+xs: List<&2,Nat>, +x: Nat, +slow: S.Value,
   +b = pair(xs,x)
   %Equal.sym(S.Value,select(x,a,b,slow),P.paths(x,a,b,slow),invert(x,a,b,slow)) :
     {_ == S.Good{S.Buffer{xs,D.encode(10n,x)}} : S.Value}
-  P.dispatch(xs,x,a,b,slow,p => first(xs,x,p),p => second(xs,x,p),ok)
+  P.dispatch(xs,Nil{},x,a,b,slow,p => first(xs,x,p),p => second(xs,x,p),ok)
 
 def arguments(ptr: Nat, xs: List<&2,Nat>, x: Nat) -> W.Locals:
   W.SetAt{1n,W.Wide{x},W.SetAt{0n,output(ptr,xs),W.BaseLocals{}}}

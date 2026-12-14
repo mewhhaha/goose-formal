@@ -642,6 +642,23 @@ def resume(result: Value, step: @+a:Value -> @+b:Value -> Value) -> Value:
 def bind(+value: Value, body: @+v:Value -> Value) -> Value:
   seq(value, body(value))
 
+# After a call mutates a reference, pattern-match its result once.
+# Passing the fresh atom to the continuation avoids substituting the
+# entire call at every later use. Both forms have identical strictness.
+def chain(value: Value, body: @+v:Value -> Value) -> Value:
+  match value:
+    case Fault{}:
+      Fault{}
+    case Good{a}:
+      body(Good{a})
+
+def stage(refresh: Bool, value: Value, body: @+v:Value -> Value) -> Value:
+  match refresh:
+    case True{}:
+      chain(value,body)
+    case False{}:
+      bind(value,body)
+
 # IEEE interchange bits, with no arithmetic or host conversion.
 def f32(bits: Nat) -> Value:
   Good{Float{32n, bits}}

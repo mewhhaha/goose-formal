@@ -572,7 +572,8 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                 n.first < 0 || ir.nodes[n.first].next >= 0 {
                 reject(ir, n, "unsupported builtin call");
             }
-            if ir.nodes[n.first].ty == BYTES {
+            let input = ir.nodes[n.first].ty;
+            if input == BYTES || (writer(ir, c.function) && input >= 0 && byte_slice(ir.types[input])) {
                 out.append("S.length("); expr(c, n.first, work, out); out.push(')');
             } else {
                 let slot, pos = table_member(c, ir.nodes[n.first], work);
@@ -644,6 +645,12 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                     out.append(str("v", record_local(c, ir.nodes[arg_id])));
                 } else if arg_id == guarded {
                     emit_sum(c, ir.nodes[arg_id], work, out);
+                } else if (ir.nodes[param_id].ty == I64 || ir.nodes[param_id].ty == U64) && has_loop(ir, f) {
+                    // Preserve the same parameter bit pattern as a direct
+                    // invocation of the bounded loop, including slice lengths.
+                    out.append("S.apply(~S.narrow, S.word(64n), ");
+                    expr(c, arg_id, work, out);
+                    out.push(')');
                 } else {
                     expr(c, arg_id, work, out);
                 }
@@ -1013,8 +1020,9 @@ fn emit_writer(ir: IR, index: i64, work: Work&, result: u8[>..]&) {
             }
             if ir.nodes[op].next >= 0 { reject(ir, action, "expected a single conditional update"); }
         }
-        out.append("S.bind(");
         let n = ir.nodes[op];
+        let transfer = n.kind == N_CALL && n.symbol >= 0 && (ir.symbols[n.symbol].flags & S_BUILTIN) == 0;
+        out.append(if transfer { "S.chain(" } else { "S.bind(" });
         let slot = bindings.len;
         if n.kind == N_VARIABLE {
             if n.symbol < 0 || (n.flags & F_MULTI) != 0 || n.right < 0 ||

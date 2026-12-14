@@ -234,6 +234,29 @@ source and the emitted Wasm, run
   --module ../goose-to-wasm/selfhost/wasm.goose --wasm -O2
 ```
 
+[Composite writers](src/Parts.bend) use the integer proof at any
+position in an output buffer. The source proofs cover a
+[length-prefixed name](examples/emission/name), a
+[section](examples/emission/section), a
+[function signature](examples/emission/signature) and
+[import](examples/emission/import) and [export](examples/emission/export)
+entries. Each law specifies the complete appended byte sequence, including
+the order of lengths, payloads, tags and indices. The lengths and indices
+are encoded as their low 64 bits. The laws describe what the compiler
+emits for arbitrary inputs. They do not require the result to be a
+well-formed Wasm module or the names to be valid UTF-8.
+
+```sh
+s=../goose-to-wasm/selfhost
+./gooxedo verify "$s/main.goose" wb_signature examples/emission/signature \
+  --module "$s/wasm.goose" --library
+```
+
+When a call replaces the writer's output, the interpreter binds the
+returned buffer once. [The strict binding proof](src/Refine.bend)
+shows this agrees with substituting the call at every later use,
+including the case where the call failed.
+
 For [signed LEB128](examples/emission/sleb), the [source proof](src/SignedWrite.bend)
 checks the two fast paths from −64 through 63 and from −8192 through
 8191. It also checks the loop's arithmetic shift and sign-dependent
@@ -603,6 +626,13 @@ s=../goose-to-wasm/selfhost
 ./gooxedo verify "$s/main.goose" opt_flip_cmp examples/flip \
   --module "$s/optimizer.goose" --wasm -O2
 ```
+
+Some functions are checked by Goose only in a library build.
+Use `--library` on `model`, `verify`, `batch` or `survey` to select
+that set of declarations. This still requires the checked flag on every
+captured function. The source receipt records the compiler flags and
+uses them again during full replay. `--wasm` already selects a library
+build and adds the binary proof.
 
 ## Read fields of a borrowed record
 

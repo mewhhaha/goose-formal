@@ -35,7 +35,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Intervals.bend", "Compiler.bend", "Endia
                      "PathSearch.bend", "Assume.bend", "Mask.bend", "MaskWrite.bend", "Leb.bend",
                      "Groups.bend", "LebWrite.bend", "LebMachine.bend", "Complement.bend",
                      "Sleb.bend", "SignedGroups.bend", "SignedWrite.bend", "SignedMachine.bend",
-                     "Width.bend", "WidthMachine.bend", "Rows.bend", "ArraySymbol.bend")
+                     "Width.bend", "WidthMachine.bend", "Rows.bend", "ArraySymbol.bend", "Parts.bend")
 SUPPORT_FILES = ("Memory.bend", "Records.bend", "RecordWrite.bend", "Tables.bend", "Store.bend",
                  "Bounds.bend", "Slices.bend", "Packing.bend", "Scan.bend", "Loop.bend")
 USER_PROOFS = ("LAWS.bend", "PROOF.bend")
@@ -95,9 +95,9 @@ def read_plan(plan, source):
     return requests
 
 
-def extract(source, function, optimization=None, params=None, module=None, returns=None):
+def extract(source, function, optimization=None, params=None, module=None, returns=None, library=False):
     request = Request(function, params, Path(module) if module else None, returns=returns)
-    return extract_many(source, [request], optimization)[0]
+    return extract_many(source, [request], optimization, library=library)[0]
 
 
 def compiler():
@@ -105,20 +105,23 @@ def compiler():
     return identify(executable, "--version", "goose-to-wasm v2026.6-2 (Goose v2026.6)")
 
 
-def checked_ir(goosew, source, optimization):
+def checked_ir(goosew, source, optimization, library=False):
     options = []
     if optimization is not None:
         if optimization not in (0, 1, 2):
             raise ValueError("unknown optimization level")
         options = ["--library", f"-O{optimization}"]
-    flags = [*options, "--check", "--dump-ir"]
+    # A library check can reach extra definitions even when the proof
+    # targets the source alone. Only --wasm requests a compiled artifact.
+    check_options = ["--library"] if library and not options else options
+    flags = [*check_options, "--check", "--dump-ir"]
     ir = run(goosew, *flags, source)
     return options, flags, ir
 
 
-def survey(source, tree, level, machine):
+def survey(source, tree, level, machine, library=False):
     goosew, tool = compiler()
-    _, flags, ir = checked_ir(goosew, source, level)
+    _, flags, ir = checked_ir(goosew, source, level, library)
     tables = json.loads(ir)
     failures = Counter()
     functions = []
@@ -148,12 +151,12 @@ def survey(source, tree, level, machine):
             print(f"{count:6}  {reason}")
 
 
-def extract_many(source, requests, optimization, archive=None, tree=None, complete=True):
+def extract_many(source, requests, optimization, archive=None, tree=None, complete=True, library=False):
     goosew, tool = compiler()
     run("make", "-s", "build/extract", f"GOOSEW={goosew}", cwd=ROOT)
     targets = [(r.module or source).resolve() for r in requests]
     initial = {str(p): digest(p.read_bytes()) for p in {source, *targets}}
-    options, flags, ir = checked_ir(goosew, source, optimization)
+    options, flags, ir = checked_ir(goosew, source, optimization, library)
     tables = json.loads(ir)
     paths = [Path(p).resolve() for p in tables["sources"]]
     selectors = []
@@ -604,7 +607,8 @@ def replay_module(path, archive, kernel_only, current):
     report_reference(records)
     if not kernel_only:
         requests = [original_request(receipt) for receipt in records]
-        extracted = extract_many(Path(archive["source"]), requests, archive.get("optimization"))
+        extracted = extract_many(Path(archive["source"]), requests, archive.get("optimization"),
+                                 library="--library" in archive["flags"])
         for receipt, request, extraction in zip(records, requests, extracted, strict=True):
             reproduce(receipt, request, extraction)
     modulecheck.summarize(archive)
@@ -631,7 +635,8 @@ def replay(path, kernel_only, current):
         return
     request = original_request(receipt)
     extraction = extract(Path(receipt["source"]).resolve(), request.function,
-                         receipt.get("wasm", {}).get("optimization"), request.params, request.module, request.returns)
+                         receipt.get("wasm", {}).get("optimization"), request.params, request.module, request.returns,
+                         library="--library" in receipt["flags"])
     reproduce(receipt, request, extraction)
     print(f"Full replay passed for {receipt['function']} ({', '.join(receipt['claims'])})")
 
@@ -639,11 +644,13 @@ def replay(path, kernel_only, current):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
+    library_help = "check the source as a library (implied by --wasm)"
     for name, help_text in [("model", "print the generated Bend model"),
                             ("verify", "check the supplied laws and write a receipt"),
                             ("batch", "check multiple functions from one compilation")]:
         cmd = sub.add_parser(name, help=help_text)
         cmd.add_argument("source", type=Path)
+        cmd.add_argument("--library", action="store_true", help=library_help)
         if name == "batch":
             cmd.add_argument("plans", nargs="+", type=Path, help="JSON lists of proof requests")
             cmd.add_argument("--complete", action="store_true",
@@ -664,6 +671,7 @@ def main():
             cmd.add_argument("-O", type=int, choices=(0, 1, 2), help="Wasm optimization level (default 2)")
     cmd = sub.add_parser("survey", help="find source projection gaps without running proofs")
     cmd.add_argument("source", type=Path)
+    cmd.add_argument("--library", action="store_true", help="check the source as a library (implied by -O)")
     cmd.add_argument("--tree", type=Path, help="consider checked sources under this directory")
     cmd.add_argument("-O", type=int, choices=(0, 1, 2), help="check the IR with library build flags")
     cmd.add_argument("--json", action="store_true", help="include every declaration and diagnostic")
@@ -678,11 +686,11 @@ def main():
         replay(args.receipt.resolve(), args.kernel_only, args.require_current)
         return
     if args.command == "survey":
-        survey(args.source.resolve(), args.tree.resolve() if args.tree else None, args.O, args.json)
+        survey(args.source.resolve(), args.tree.resolve() if args.tree else None, args.O, args.json, args.library)
         return
     if args.command == "model":
         sys.stdout.buffer.write(extract(args.source.resolve(), args.function, params=args.params,
-                                        module=args.module)[0])
+                                        module=args.module, library=args.library)[0])
     else:
         if args.O is not None and not args.wasm:
             parser.error("-O requires --wasm")
@@ -707,7 +715,7 @@ def main():
                 if post is None:
                     parser.error("--returns requires a JSON expression")
             requests = [Request(args.function, args.params, args.module, args.proofs, args.contracts, post)]
-        extractions = extract_many(source, requests, level, archive, tree, complete)
+        extractions = extract_many(source, requests, level, archive, tree, complete, args.library)
 
         for request, extraction in zip(requests, extractions, strict=True):
             report(*verify(*extraction, request.proofs, request.contracts, archive))

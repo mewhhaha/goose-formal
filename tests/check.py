@@ -1595,6 +1595,58 @@ def L.ten(xs,b):
     print("Ten writer iterations passed. Exhaustion, reversed exit and wrong shift were rejected.")
 
 
+def composed_writers(work):
+    # A length delivered by a mutable slice passes through a call before
+    # the splice. A mask of 511 can make the checked byte conversion
+    # fail even though the last operation accepts a slice of any size.
+    path = work / "frame.goose"
+    template = """fn tag(out: u8[>..]&, value: i64) { out.push((value & 255) as u8); }
+fn raw(out: u8[>..]&, data: u8[:]) { out.append(data); }
+fn frame(out: u8[>..]&, data: u8[:]) {
+    tag(out, data.len);
+    raw(out, data);
+}
+"""
+    proofs = work / "frame"
+    proofs.mkdir()
+    (proofs / "LAWS.bend").write_text("""import Base
+import ./Bits.bend as B
+import ./Semantics.bend as S
+import ./Model.bend as Model
+
+law frame:
+  for +xs: List<&2,Nat>
+  for +data: List<&2,Nat>
+  {Model.run(xs,data) == S.Good{S.Buffer{xs,B.low(8n,S.count(data)) <> data}} : S.Value}
+""")
+    (proofs / "PROOF.bend").write_text("""import Base
+import ./Bits.bend as B
+import ./LAWS.bend as L
+import ./Parts.bend as P
+import ./Safety.bend as Safety
+import ./Semantics.bend as S
+
+def L.frame(xs,data):
+  +data = data
+  P.correct(P.Then{P.Byte{S.count(data)},P.Return{P.Raw{data}}},xs,Nil{})
+
+def Safety.total(xs,data):
+  +xs = xs
+  +data = data
+  (S.Buffer{xs,B.low(8n,S.count(data)) <> data},L.frame(xs,data))
+""")
+    path.write_text(template)
+    folder = verify(path, "frame", proofs, "--library")
+    record = json.loads((folder / "receipt.json").read_text())
+    if "--library" not in record["flags"] or "wasm" in record:
+        raise AssertionError("incorrect source library scope")
+    run(CLI, "replay", folder / "receipt.json", "--require-current")
+    for changed in [template.replace("255", "511"), template.replace("data.len", "0")]:
+        path.write_text(changed)
+        verify(path, "frame", proofs, "--library", failure="SOME PROOFS FAIL")
+    print("Chained writer calls replayed. A failing cast and a dropped length were rejected.")
+
+
 def checked_casts(work):
     # A ninth bit can reach a checked u8 conversion. Prematurely
     # truncating it would make both functions seem total.
@@ -1773,6 +1825,7 @@ with tempfile.TemporaryDirectory() as directory:
     writers(work)
     checked_casts(work)
     bounded_writers(work)
+    composed_writers(work)
     bounded_counters(work)
     changed_writes(work)
     record_calls(work)

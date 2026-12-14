@@ -95,11 +95,11 @@ def chunk_ok(+xs: List<&2,Nat>, +before: List<&2,Nat>, +x: Nat, +p: S.Policy) ->
     {block(output(xs,before),_,p) == output(xs,added(before,n)) : S.Value}
   block_ok(xs,before,n,p)
 
-def returned(+v: S.Value) -> S.Value:
-  S.seq(v,v)
+def returned(v: S.Value) -> S.Value:
+  S.chain(v,+x => x)
 
-def second(+before: S.Value, x: Nat, p: S.Policy) -> S.Value:
-  S.seq(before,returned(chunk(before,x,p)))
+def second(before: S.Value, x: Nat, p: S.Policy) -> S.Value:
+  S.chain(before,+v => returned(chunk(v,x,p)))
 
 def both(xs: List<&2,Nat>, +x: Nat, +p: S.Policy) -> S.Value:
   second(chunk(S.buffer(xs),x,p),B.high(32n,x),p)
