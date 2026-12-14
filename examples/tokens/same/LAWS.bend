@@ -9,6 +9,7 @@ import ./TokenWindow.bend as X
 import ./Window.bend as V
 import ./Model.bend as Model
 import ./Names.bend as N
+import ./Intern.bend as I
 import ./Semantics.bend as S
 
 law comparison:
@@ -34,6 +35,20 @@ law spelling:
   for +i: Nat
   for +j: Nat
   for keys: N.Interned(data,rows)
+  for left: A.Truth(T.valid(data,rows,i))
+  for right: A.Truth(T.valid(data,rows,j))
+  {Model.run(data,rows,i,j) == Some{V.same(X.selected(data,rows,i),X.selected(data,rows,j))} : Maybe<&2,Bool>}
+
+# Obtain the invariant from successful insertion records, including
+# collisions. The producer's mutation of the Goose arrays is separate.
+law interned:
+  for +data: List<&2,Nat>
+  for +rows: List<&2,List<&2,Nat>>
+  for +i: Nat
+  for +j: Nat
+  for +log: List<&2,Nat>
+  for +plan: I.Plan
+  for checked: A.Truth(I.audit(log,plan,data,rows))
   for left: A.Truth(T.valid(data,rows,i))
   for right: A.Truth(T.valid(data,rows,j))
   {Model.run(data,rows,i,j) == Some{V.same(X.selected(data,rows,i),X.selected(data,rows,j))} : Maybe<&2,Bool>}

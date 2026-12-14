@@ -5,6 +5,7 @@ import ./Goose.bend as G
 import ./LAWS.bend as L
 import ./Model.bend as Model
 import ./Names.bend as N
+import ./Intern.bend as I
 import ./Refine.bend as R
 import ./Safety.bend as Safety
 import ./Semantics.bend as S
@@ -123,3 +124,8 @@ def L.spelling(data,rows,i,j,keys,left,right):
     L.comparison(data,rows,i,j)) : {_ == Some{N.bytes(data,a,b)} : Maybe<&2,Bool>}
   N.agree(Nat.is_eq(i,j),N.shortcut(a,b),N.valid(n,a),N.valid(n,b),Nat.is_eq(N.key(a),N.key(b)),
     N.bytes(data,a,b),left,right,p => N.reflexive(data,rows,i,j,p),keys(i)(j))
+
+def L.interned(data,rows,i,j,log,plan,checked,left,right):
+  +data = data
+  +rows = rows
+  L.spelling(data,rows,i,j,I.certified(log,plan,data,rows,checked),left,right)

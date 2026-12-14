@@ -47,7 +47,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Intervals.bend", "Compiler.bend", "Endia
                      "PathComplete.bend", "PathBound.bend", "PathLoop.bend", "PathSource.bend",
                      "PathBranch.bend", "PathMachine.bend", "Token.bend", "TokenMachine.bend",
                      "Each.bend", "Window.bend", "TokenWindow.bend", "WindowMachine.bend", "TokenCompare.bend",
-                     "CompareMachine.bend", "Names.bend", "NameMachine.bend")
+                     "CompareMachine.bend", "Names.bend", "NameMachine.bend", "Intern.bend")
 SUPPORT_FILES = ("Memory.bend", "Records.bend", "RecordWrite.bend", "Tables.bend", "Store.bend",
                  "Bounds.bend", "Slices.bend", "Packing.bend", "Scan.bend", "Loop.bend")
 USER_PROOFS = ("LAWS.bend", "PROOF.bend")

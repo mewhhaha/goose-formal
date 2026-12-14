@@ -493,11 +493,26 @@ spans only for the tokens whose text is needed. The `necessary` law
 and totality proof show that this condition characterizes exactly
 when the source model returns a boolean.
 
-The separate `spelling` law assumes both texts can be read and that
-[the interner's keys](src/Names.bend) agree exactly when the corresponding
-byte lists agree. Establishing that invariant for the table producer
-remains a separate obligation. The comparison and safety proofs work
-even for tables with inconsistent keys. The [machine proof](docs/wasm.md#comparing-names)
+The `spelling` law gives byte equality when both texts can be read and
+[the interner's keys](src/Names.bend) agree exactly when spellings agree.
+The `interned` law derives that invariant from an
+[executable insertion audit](src/Intern.bend). Supply a history of token
+IDs, newest first, and a probe plan. For each identifier with a positive
+key, the audit checks the key against the result at its last insertion.
+No pairwise comparison of stored keys is required.
+
+The proof starts with an empty table. An insertion reuses the first
+matching representative or takes the first vacancy, storing the token
+ID plus one. It preserves all earlier successful lookups. A full table
+can still reuse a key. The `collisions` example inserts `a`, `b`, `a`
+into two slots with a common starting bucket and checks three failures.
+`Masked` uses FNV-1a and linear probing. With correct stored hashes,
+the `filtered` law justifies comparing hash and length before bytes.
+
+This audit models a fixed probe plan and immutable spellings. Checking
+the mutations and resizing in the Goose implementation of `intern_ident`
+remains separate work. The comparison and safety proofs apply even to
+tables with inconsistent keys. The [machine proof](docs/wasm.md#comparing-names)
 checks the linked `-O0` and inlined `-O2` forms of both lookups and both
 byte comparisons.
 
