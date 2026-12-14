@@ -474,27 +474,35 @@ def changed_bulk_write(work, folder):
     print("A shifted bulk write and a changed Wasm data segment were rejected")
 
 
-def changed_leb_exit(work, folder, name):
-    # Reverse the actual loop exit and re-encode the changed comparison.
-    # This leaves encoding and linkage intact, but breaks the step proof.
-    case = work / f"wrong_{name}_exit"
+def changed_leb_loop(work, folder, name):
+    # Also re-encode the change so encoding and linkage still hold.
+    case = work / f"wrong_{name}_loop"
     shutil.copytree(folder, case)
     path = case / "Target.bend"
     original = path.read_text()
-    encoded = {"wb_u": "82n, 13n, 0n, 12n, 3n", "wb_s": "82n, 5n, 65n, 0n, 11n, 11n"}[name]
-    if original.count("W.Ne64{}") != 1 or original.count(encoded) != 1:
-        raise AssertionError(f"{name} exit changed")
-    path.write_text(original.replace("W.Ne64{}", "W.Eq64{}")
-                    .replace(encoded, encoded.replace("82n", "81n")))
+    if name == "wb_s_width":
+        # Changing the second shift drops sign extension at the back edge.
+        head, op, tail = original.rpartition("W.ShrS64{}")
+        if not op or head.count(op) != 1 or tail.count("66n, 7n, 135n") != 1:
+            raise AssertionError(f"{name} shifts changed")
+        modified = head + "W.Shr64{}" + tail.replace("66n, 7n, 135n", "66n, 7n, 136n")
+        location = "emitted"
+    else:
+        encoded = {"wb_u": "82n, 13n, 0n, 12n, 3n", "wb_s": "82n, 5n, 65n, 0n, 11n, 11n"}[name]
+        if original.count("W.Ne64{}") != 1 or original.count(encoded) != 1:
+            raise AssertionError(f"{name} exit changed")
+        modified = original.replace("W.Ne64{}", "W.Eq64{}").replace(encoded, encoded.replace("82n", "81n"))
+        location = "step"
+    path.write_text(modified)
     # A failed symbolic equality can print a large expanded proof term.
     with tempfile.TemporaryFile() as output:
         check = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case,
                                stdout=output, stderr=subprocess.STDOUT)
         output.seek(max(0, output.tell() - 2048))
         tail = output.read().decode(errors="replace")
-    if not check.returncode or "Location: step" not in tail:
+    if not check.returncode or f"Location: {location}" not in tail:
         raise AssertionError(f"unexpected loop proof result: {tail}")
-    print(f"A re-encoded change to the {name} loop exit was rejected")
+    print(f"A re-encoded change to the {name} loop was rejected")
 
 
 def changed_reservation(work, folder):
@@ -516,8 +524,8 @@ def compiler_examples(work):
     folders = batch(SELFHOST / "main.goose", ROOT / "examples/compiler.json")
     for name, folder in folders.items():
         run("node", ROOT / "tests/wasm.mjs", folder)
-    for name in ("wb_u", "wb_s"):
-        changed_leb_exit(work, folders[name], name)
+    for name in ("wb_u", "wb_s", "wb_s_width"):
+        changed_leb_loop(work, folders[name], name)
     changed_reservation(work, folders["wb_raw"])
     changed_bulk_write(work, folders["wb_copy"])
     changed_resolver(work, folders["source_absolute"])
@@ -1478,6 +1486,41 @@ def writers(work):
     changed_writer_code(work, folders["write_u8"])
 
 
+def bounded_counters(work):
+    # Nine increments leave the tenth guard check available to return.
+    # In the next case the right shift needs a tenth increment, and
+    # in the last case the guard would stay true forever.
+    path = work / "count.goose"
+    template = """fn count() -> i64 {
+    var length = 255;
+    var rest: u64 = 256;
+    while rest != 0 { length++; rest >>= 1; }
+    return length;
+}
+"""
+    proofs = work / "count"
+    proofs.mkdir()
+    (proofs / "LAWS.bend").write_text("""import Base
+import ./Semantics.bend as S
+import ./Model.bend as Model
+
+law nine:
+  {Model.run() == S.word(264n) : S.Value}
+""")
+    (proofs / "PROOF.bend").write_text("""import Base
+import ./LAWS.bend as L
+
+def L.nine():
+  {==}
+""")
+    path.write_text(template)
+    verify(path, "count", proofs)
+    for changed in (template.replace("256", "512"), template.replace(">>= 1", ">>= 0")):
+        path.write_text(changed)
+        verify(path, "count", proofs, failure="SOME PROOFS FAIL")
+    print("Nine increments passed. Exhaustion and a nonterminating counter loop were rejected.")
+
+
 def bounded_writers(work):
     # The tenth iteration terminates normally. A one-bit change needs
     # one more iteration, and a reversed guard exits after the first.
@@ -1696,6 +1739,7 @@ with tempfile.TemporaryDirectory() as directory:
     writers(work)
     checked_casts(work)
     bounded_writers(work)
+    bounded_counters(work)
     changed_writes(work)
     record_calls(work)
     shared_records(work)

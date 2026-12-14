@@ -531,6 +531,11 @@ def load64(stack: Stack, ls: Locals, state: State) -> Flow:
 # evaluated sum to fit the originating buffer, before any use of its bits.
 def add64(a: Nat, b: Nat, buffer: Slot, ls: Locals, stack: Stack, state: State) -> Flow:
   match buffer:
+    # Keep an integer counter exact. A sum in the negative half or
+    # beyond the i64 range is outside this nonnegative profile.
+    case Wide{source}:
+      +next = Nat.add(b,a)
+      Fork{Bool.not(Z.high(63n,next)), Run{ls, Push{Long{next}, stack}, state}, Trap{}}
     case Packed{ptr, len, data}:
       +next = Nat.add(a, b)
       Fork{Nat.is_le(next, S.count(data)), Run{ls, Push{Long{next}, stack}, state}, Trap{}}
@@ -915,6 +920,10 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{Flag{S.negative_equal(bits,a)}, s}, state}
     case LtS64{} Push{Limit{True{}, bits}, Push{Wide{a}, s}}:
       Run{ls, Push{Flag{Bool.not(S.lower_bound(bits,a))}, s}, state}
+    case LtS64{} Push{Long{b}, Push{Wide{a}, s}}:
+      Run{ls, Push{Flag{Cmp.is_lt(Z.compare(a,b))}, s}, state}
+    case LeS64{} Push{Long{b}, Push{Wide{a}, s}}:
+      Run{ls, Push{Flag{Cmp.is_le(Z.compare(a,b))}, s}, state}
     case GeS64{} Push{Long{b}, Push{Wide{a}, s}}:
       Run{ls, Push{Flag{Cmp.is_ge(Z.compare(a,b))}, s}, state}
     case GeS64{} Push{Power{bits}, Push{Wide{a}, s}}:
@@ -953,6 +962,10 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{Full32{B.high(16n, x)}, s}, state}
     case Shr32{} Push{Offset{24n}, Push{Full32{x}, s}}:
       Run{ls, Push{Full32{B.high(24n, x)}, s}, state}
+    case ShrS64{} Push{Long{14n}, Push{Wide{x}, s}}:
+      Run{ls, Push{Wide{S.signed_shift(x,14n)}, s}, state}
+    case Shr64{} Push{Long{14n}, Push{Wide{x}, s}}:
+      Run{ls, Push{Wide{B.high(14n,x)}, s}, state}
     case ShrS64{} Push{Long{7n}, Push{Wide{x}, s}}:
       Run{ls, Push{Wide{S.signed_shift(x,7n)}, s}, state}
     case Shr64{} Push{Long{7n}, Push{Wide{x}, s}}:
@@ -1473,6 +1486,8 @@ def refresh(+key: Nat, +ls: Locals) -> Locals:
 
 def first_local(body: Code) -> Nat:
   match body:
+    case Block{Step{Get{i}, tail}, rest}:
+      i
     case Step{Get{i}, tail}:
       i
     case _:
@@ -1515,6 +1530,8 @@ def bounded(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Na
   match body:
     case Step{Get{i},Step{Const64{mask},rest}}:
       rounds(limit,Step{Get{i},Step{Const64{mask},rest}},Jump{0n,ls,state},m)
+    case Block{Step{Get{i},tail},rest}:
+      rounds(limit,Block{Step{Get{i},tail},rest},Jump{0n,ls,state},m)
     case other:
       loop_result(other,ls,state,first)
 

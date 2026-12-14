@@ -267,7 +267,7 @@ the unsigned encoding of the index. It returns two on negative inputs.
 
 ```sh
 ./gooxedo verify ../goose-to-wasm/selfhost/main.goose wb_s_width examples/emission/signed-width \
-  --module ../goose-to-wasm/selfhost/wasm.goose
+  --module ../goose-to-wasm/selfhost/wasm.goose --wasm -O2
 ```
 
 These functions end with a `while` loop that increments a counter and
@@ -382,18 +382,22 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [84 functions](examples/compiler.json)
-in that build. They include 77 compiler routines and seven
+as one optimized Wasm library and proves [87 functions](examples/compiler.json)
+in that build. They include 80 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,719 implemented top-level functions in the checked selfhost sources
+2,716 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
 - [`wb_u`](examples/emission/uleb) and [`wb_s`](examples/emission/sleb)
   emit the shortest unsigned and signed LEB128 encodings for every 64-bit
   input. Both decoders recover all 64 bits, including the sign bit.
+- [`wb_u_width`](examples/emission/unsigned-width) and
+  [`wb_s_width`](examples/emission/signed-width) predict those exact
+  lengths. [`wb_local_len`](examples/emission/local-width) also counts
+  the opcode for a nonnegative local index.
 - The [Wasm instruction and cache byte writers](examples/emission/byte)
   append exactly the low eight bits of an i64, preserving the original
   buffer. The [mask proof](src/Mask.bend) shows why the checked `as u8`

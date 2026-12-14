@@ -438,6 +438,18 @@ reservation. Separate tests flip `i64.ne` to `i64.eq` in the unsigned
 back edge and the signed termination flag, adjust the encoding theorem
 and check that each step proof fails.
 
+The [size helpers](../src/WidthMachine.bend) also use the ten-iteration
+machine. Each proof matches the fast paths and the exact loop from its
+own body to the common traversal. The traversal tracks both live locals,
+checks the signed counter addition, proves that branching out restores
+the saved stack pointer and equates exhaustion with a source fault.
+The [source laws](../src/Width.bend) establish that every input finishes
+and connect the returned count to the encodings used by the writers.
+The runtime checks compare the result against the smallest payload
+width that can hold the input, including both sides of each length
+transition. Replacing the arithmetic shift on the signed back edge
+with a logical shift and changing its encoded byte fails the proof.
+
 ### Appending a whole input slice
 
 The [slice writers](../examples/emission/slice) accept `const u8[:]` or

@@ -79,12 +79,49 @@ function bitInputs(fn, wide) {
   return new WebAssembly.Instance(adapter, {m: {f: fn}}).exports.x;
 }
 
+function lebVectors(signed) {
+  // Select the smallest representable width independently of the
+  // loop exit, then divide the fixed-width bit pattern into groups.
+  const vectors = [];
+  const width = 10;
+  const words = new Set([0n, 1n, -1n, -2n, -(2n ** 63n), 2n ** 63n - 1n]);
+  for (let k = signed ? 6n : 7n; k <= 63n; k += 7n) {
+    for (let d = -2n; d <= 2n; d++) {
+      words.add((2n ** k) + d);
+      if (signed) words.add(-(2n ** k) + d);
+    }
+  }
+  let seed = 0x194a48n;
+  for (let i = 0; i < 128; i++) {
+    seed = BigInt.asUintN(64, 6364136223846793005n * seed + 1442695040888963407n);
+    words.add(seed);
+  }
+  for (const word of words) {
+    const value = signed ? BigInt.asIntN(64, word) : BigInt.asUintN(64, word);
+    let groups = 1;
+    for (; groups < width; groups++) {
+      const bound = 2n ** BigInt(7 * groups - Number(signed));
+      if (value >= -bound && value < bound) break;
+    }
+    let bits = BigInt.asUintN(7 * groups, value);
+    const bytes = [];
+    for (let j = 0; j < groups; j++) {
+      bytes.push((j + 1 < groups ? 128 : 0) + Number(bits % 128n));
+      bits /= 128n;
+    }
+    vectors.push([[BigInt.asIntN(64, word)], bytes]);
+  }
+  assert.equal(new Set(vectors.map(([, bytes]) => bytes.length)).size, width);
+  return vectors;
+}
+
 const dir = process.argv[2];
 const { wasm, function: name } = JSON.parse(readFileSync(join(dir, "receipt.json")));
 const original = readFileSync(join(dir, "Module.wasm"));
 const exported = wasm.exports.includes(name);
 const body = exported ? original : expose(original, wasm.function_index);
-const globals = wasm.scratch_bytes ? expose(body, 0, 3, "s") : body;
+const sizeHelper = ["wb_u_width", "wb_s_width", "wb_local_len"].includes(name);
+const globals = sizeHelper ? expose(body, 1, 3, "p") : wasm.scratch_bytes ? expose(body, 0, 3, "s") : body;
 const module = new WebAssembly.Module(wasm.spare_bytes || wasm.spare_lengths || wasm.empty_channels ? expose(globals, 11, 3, "a") : globals);
 const imports = {};
 for (const dependency of WebAssembly.Module.imports(module)) {
@@ -1033,6 +1070,16 @@ if (name === "select") {
       assert(actual.equals(expected));
     }
   }
+} else if (sizeHelper) {
+  const local = name === "wb_local_len";
+  const before = Buffer.from(new Uint8Array(instance.exports.memory.buffer));
+  const sp = instance.exports.p.value;
+  for (const [[value], bytes] of lebVectors(name === "wb_s_width")) {
+    const expected = local ? (value < 0n ? 2 : 1 + bytes.length) : bytes.length;
+    assert.equal(call(value), BigInt(expected), name + " of " + value);
+    assert.equal(instance.exports.p.value, sp);
+  }
+  assert(before.equals(Buffer.from(instance.exports.memory.buffer)));
 } else if (name === "wb_raw" || name === "cc_text") {
   const memory = instance.exports.memory.buffer;
   const actual = Buffer.from(memory);
@@ -1083,41 +1130,7 @@ if (name === "select") {
   const width = literal?.length ?? (integer ? 10 : name === "wb_pair" ? 2 : 3);
   const vectors = [];
   if (integer) {
-    // Select the smallest representable width independently of the
-    // loop exit, then divide the fixed-width bit pattern into groups.
-    const signed = name === "wb_s";
-    const words = new Set([0n, 1n, -1n, -2n]);
-    for (let k = signed ? 6n : 7n; k <= 63n; k += 7n) {
-      for (let d = -2n; d <= 2n; d++) {
-        words.add((2n ** k) + d);
-        if (signed) words.add(-(2n ** k) + d);
-      }
-    }
-    if (signed) {
-      words.add(-(2n ** 63n));
-      words.add(2n ** 63n - 1n);
-    }
-    let seed = 0x194a48n;
-    for (let i = 0; i < 128; i++) {
-      seed = BigInt.asUintN(64, 6364136223846793005n * seed + 1442695040888963407n);
-      words.add(seed);
-    }
-    for (const word of words) {
-      const value = signed ? BigInt.asIntN(64, word) : BigInt.asUintN(64, word);
-      let groups = 1;
-      for (; groups < width; groups++) {
-        const bound = 2n ** BigInt(7 * groups - Number(signed));
-        if (value >= -bound && value < bound) break;
-      }
-      let bits = BigInt.asUintN(7 * groups, value);
-      const bytes = [];
-      for (let j = 0; j < groups; j++) {
-        bytes.push((j + 1 < groups ? 128 : 0) + Number(bits % 128n));
-        bits /= 128n;
-      }
-      vectors.push([[BigInt.asIntN(64, word)], bytes]);
-    }
-    assert.equal(new Set(vectors.map(([, bytes]) => bytes.length)).size, width);
+    vectors.push(...lebVectors(name === "wb_s"));
   } else if (literal) {
     vectors.push([[], literal]);
   } else {
