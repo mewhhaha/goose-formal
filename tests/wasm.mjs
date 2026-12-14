@@ -409,6 +409,11 @@ if (name === "at" && signature.projected) {
     assert.deepEqual(signature.globals.map(g => bytes[g.address]), [fallback, override]);
     for (const enabled of [0, 1]) assert.equal(call(enabled), override ? enabled : fallback);
   }
+} else if (name === "gate") {
+  assert(exported);
+  for (const requested of [0, 1]) for (const ready of [0, 1]) {
+    assert.equal(call(requested, ready), requested && ready);
+  }
 } else if (name === "weekday") {
   assert(exported);
   for (let day = 0; day < 256; day++) {

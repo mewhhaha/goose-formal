@@ -747,7 +747,7 @@ def report_reference(receipts):
         print("Legacy receipt without independent interpreter fingerprints.", file=sys.stderr)
 
 
-def replay_module(path, archive, kernel_only, current):
+def replay_module(path, archive, kernel_only, current, check_calls):
     # Rebuild the declaration inventory before consulting the supplied
     # list. A missing member must fail even if every listed file checks.
     if archive["format"] == modulecheck.TREE_FORMAT:
@@ -766,15 +766,19 @@ def replay_module(path, archive, kernel_only, current):
         jobs = zip(records, requests, extracted, strict=True)
         for _ in independent(lambda job: reproduce(*job), jobs):
             pass
+    if check_calls:
+        print(*modulecheck.call_obligations(path.parent, rebuilt), sep="\n")
     report_reference(records)
     modulecheck.summarize(archive)
     print("BendTT module replay passed without recompilation." if kernel_only else "Full module replay passed.")
 
 
-def replay(path, kernel_only, current):
+def replay(path, kernel_only, current, check_calls=False):
     archive = json.loads(path.read_text())
     if archive["format"] in (modulecheck.FORMAT, modulecheck.TREE_FORMAT):
-        return replay_module(path, archive, kernel_only, current)
+        return replay_module(path, archive, kernel_only, current, check_calls)
+    if check_calls:
+        raise ValueError("--check-calls requires a module receipt")
     receipt = audit_archive(path, kernel_only, current)
     if kernel_only:
         report_reference([receipt])
@@ -816,6 +820,7 @@ def main():
             reuse.add_argument("--checkpoint", action="store_true", help="print a resume pin after each checked proof")
             reuse.add_argument("--resume", metavar="SHA256",
                                help="recheck matching proofs from a trusted local checkpoint and continue")
+            cmd.add_argument("--check-calls", action="store_true", help="match conditional calls across all module proofs")
             cmd.add_argument("--complete", action="store_true",
                              help="require every implemented top-level function in scope")
             cmd.add_argument("--coverage", type=Path, metavar="DIR",
@@ -845,11 +850,12 @@ def main():
     cmd.add_argument("receipt", type=Path)
     cmd.add_argument("--kernel-only", action="store_true",
                      help="check the saved proof without the original source or compilers")
+    cmd.add_argument("--check-calls", action="store_true", help="match conditional calls across all module proofs")
     cmd.add_argument("--require-current", action="store_true",
                      help="reject receipts older than the current format, including module members")
     args = parser.parse_args()
     if args.command == "replay":
-        replay(args.receipt.resolve(), args.kernel_only, args.require_current)
+        replay(args.receipt.resolve(), args.kernel_only, args.require_current, args.check_calls)
         return
     if args.command == "survey":
         survey(args.source.resolve(), args.tree.resolve() if args.tree else None, args.O, args.json, args.library)
@@ -868,7 +874,7 @@ def main():
             requests = [r for p in args.plans for r in read_plan(p.resolve(), source)]
             if args.checkpoint or args.resume is not None:
                 progress = checkpoints.Checkpoints(BUILD, args.resume)
-            complete = args.complete
+            complete = args.complete or args.check_calls
             tree = args.coverage.resolve() if args.coverage else None
             if complete or tree:
                 BUILD.mkdir(exist_ok=True)
@@ -900,6 +906,8 @@ def main():
             report(*result)
         if archive:
             index = modulecheck.inventory(archive, args.wasm, tree, complete)
+            if args.check_calls:
+                print(*modulecheck.call_obligations(archive, index), sep="\n")
             path = archive / "module.json"
             path.write_text(json.dumps(index, indent=2, ensure_ascii=False) + "\n")
             modulecheck.summarize(index)

@@ -312,7 +312,11 @@ def return_value(expr, capture):
 
 
 def read_contracts(path, capture):
-    requests = json.loads(path.read_text(), object_pairs_hook=unique_keys)
+    return parse_contracts(path.read_bytes(), capture)
+
+
+def parse_contracts(raw, capture):
+    requests = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_keys)
     require(isinstance(requests, list) and requests, "expected a nonempty list")
     slots = {s["slot"]: s for s in capture["symbols"].values()}
     selected = {}

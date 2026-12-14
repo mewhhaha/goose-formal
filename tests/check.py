@@ -1954,6 +1954,50 @@ def contract_checks(work, advance, cursor):
     print("Precondition replay passed, altered assumptions, invalid calls and vacuity rejected")
 
 
+def gate_checks(work):
+    project = work / "gate"
+    shutil.copytree(ROOT / "examples/gate", project)
+    source = project / "gate.goose"
+    plan = project / "plan.json"
+    command = [CLI, "batch", source, plan, "--wasm", "-O2"]
+    report = run(*command, "--check-calls").decode()
+    module = Path(report.splitlines()[-1])
+    receipt = json.loads(module.read_bytes())
+    gate = next(e for e in receipt["functions"] if e["function"] == "gate")
+    run("node", ROOT / "tests/wasm.mjs", module.parent / f"function-{gate['root']}")
+    replay = run(CLI, "replay", module, "--check-calls", "--kernel-only").decode()
+    for results in (report, replay):
+        if "Matched 3 conditional" not in results or "internal relay" not in results:
+            raise AssertionError(results)
+
+    # All individual proofs still succeed with an absent or weaker rule.
+    # Prove this with a normal complete batch, then require composition.
+    requests = json.loads(plan.read_bytes())
+    requests[-1]["contracts"] = "gate.json"
+    plan.write_text(json.dumps(requests))
+    rules = json.loads((project / "relay.json").read_bytes())
+    standalone = project / "gate.json"
+    standalone.write_text(json.dumps(rules[1:]))
+    archive = Path(run(*command, "--complete").decode().splitlines()[-1])
+    failure = subprocess.run([CLI, "replay", archive, "--kernel-only", "--check-calls"],
+                             text=True, capture_output=True)
+    if not failure.returncode or "has no call condition" not in failure.stderr or "-> accept" not in failure.stderr:
+        raise AssertionError(failure)
+    rules[0]["requires"] = True
+    standalone.write_text(json.dumps(rules))
+    failure = subprocess.run([*command, "--check-calls"], text=True, capture_output=True)
+    if not failure.returncode or "different call condition" not in failure.stderr:
+        raise AssertionError(failure)
+    folder = Path(next(line for line in failure.stderr.splitlines()
+                       if line.startswith("Module directory ")).removeprefix("Module directory "))
+    if (folder / "module.json").exists():
+        raise AssertionError("failed composition produced a module receipt")
+    rules[0]["requires"] = False
+    standalone.write_text(json.dumps(rules))
+    verify(source, "gate", "--auto", "--library", "--contracts", standalone, failure="check_calls")
+    print("Three nested call obligations matched. Missing, weaker and contradictory rules rejected")
+
+
 def module_checks(work):
     # Two indistinguishable implementations still need distinct bindings.
     # Prove both under one build, including the private function.
@@ -2530,6 +2574,7 @@ with tempfile.TemporaryDirectory() as directory:
     signed_index(work)
     automatic_conditions(work)
     module_checks(work)
+    gate_checks(work)
     tree_checks(work)
     readers = batch(LIBRARY, ROOT / "examples/read.json")
     folder = readers["range_ok"]

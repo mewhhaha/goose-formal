@@ -1247,6 +1247,11 @@ If you lost the pin, start again with `--checkpoint`. See the
 
 ## Check a whole module
 
+Use [`--check-calls`](examples/gate) on both batch and replay to require
+a complete module and match each conditional callee's entry requirement
+against the caller's checked rules, including nested calls. The example
+proves an unconditional public result through two conditional helpers.
+
 ```sh
 make binary
 # Use the module.json path printed on the last line.

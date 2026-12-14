@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 
 from .capture import capture, chain, row
+from .contracts import parse_contracts
 from .kernel import digest
 from .layout import layout
 from .wasm import decode
@@ -175,3 +176,70 @@ def summarize(archive):
     total = count + len(archive.get("unproved", []))
     print(f"Checked {count}/{total} implemented top-level functions in {scope}{target}")
     print(f"{count - conditional} without and {conditional} with entry preconditions")
+
+
+def call_obligations(folder, archive):
+    """Match the audited, transitive call rules to independently checked entries.
+
+    The common Checked.json binds the declaration IDs across all members.
+    Require all conditional descendants because Safety.calls instruments the
+    whole tree, including nested calls. Never infer implications between rules.
+    """
+    if archive.get("unproved"):
+        raise ValueError("call checks require complete coverage")
+    entries = {}
+    callers = {}
+    exported = set()
+    for item in archive["functions"]:
+        root = item["root"]
+        path = member(folder, root)
+        raw = path.read_bytes()
+        same(digest(raw), item["receipt_sha256"], "call receipt")
+        receipt = json.loads(raw)
+        if receipt["format"] != 8:
+            raise ValueError("call checks require format 8 members")
+        raw = (path.parent / "capture.json").read_bytes()
+        same(digest(raw), receipt["artifacts_sha256"]["capture.json"], "call tree")
+        capture = json.loads(raw)
+        if next(n for n in capture["nodes"] if n["id"] == root)["flags"] & 4:
+            exported.add(root)
+        rules = {}
+        entries[root] = None
+        if "contracts" in receipt:
+            # Resolve names and overloads in the caller's own binding context.
+            # Use canonical JSON to distinguish Boolean and integer literals.
+            raw = (path.parent / "contracts.json").read_bytes()
+            same(digest(raw), receipt["artifacts_sha256"]["contracts.json"], "call conditions")
+            conditions = parse_contracts(raw, capture)
+            entry = conditions.scope["entry"]
+            if entry:
+                entries[root] = json.dumps(entry["requires"], sort_keys=True)
+            for rule in conditions.scope["calls"]:
+                rules[rule["index"]] = json.dumps(rule["requires"], sort_keys=True)
+            if rules and "calls" not in receipt["checks"]:
+                raise ValueError("missing Safety.calls proof")
+        callers[root] = (item["function"], capture["functions"][1:], rules)
+
+    checked = 0
+    errors = []
+    remaining = []
+    for root, (caller, functions, rules) in callers.items():
+        if entries[root] is not None:
+            role = "export" if root in exported else "internal"
+            remaining.append(f"{role} {caller} (root {root}) requires {entries[root]}")
+        for fn in functions:
+            key = fn["root"]
+            label = f"{caller} (root {root}) -> {fn['function']} (root {key})"
+            if key not in entries:
+                errors.append(f"{label} has no member proof")
+            elif entries[key] is not None:
+                if fn["index"] not in rules:
+                    errors.append(f"{label} has no call condition")
+                elif rules[fn["index"]] != entries[key]:
+                    errors.append(f"{label} has a different call condition")
+                else:
+                    checked += 1
+    if errors:
+        raise ValueError("unresolved call obligations\n" + "\n".join(errors))
+    return [f"Matched {checked} conditional caller-callee pairs including nested calls.",
+            "Entry requirements for calls from outside the checked trees", *(remaining or ["None"])]

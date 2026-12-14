@@ -1,0 +1,5 @@
+[
+  {"function":"accept","contracts":"accept.json","returns":"value"},
+  {"function":"relay","contracts":"relay.json","returns":"enabled"},
+  {"function":"gate","contracts":"relay.json","returns":["&&","requested","ready"]}
+]
