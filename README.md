@@ -491,13 +491,13 @@ encoding and the loop invariant.
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [160 functions](examples/compiler.json)
-in that build. They include 153 compiler routines and seven
+as one optimized Wasm library and proves [161 functions](examples/compiler.json)
+in that build. They include 154 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,643 implemented top-level functions in the checked selfhost sources
+2,642 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
 - `opt_add_safe` and `opt_sub_safe` return true exactly when the signed
@@ -640,6 +640,8 @@ as unproved. This count depends on the checkout.
   [proof](src/MaskWrite.bend) covers both checked narrowing steps in
   the 64-bit writer and the two calls to the 32-bit writer.
 - [The lexer](examples/lexer) recognizes exactly the decimal digits.
+  Its [hexadecimal decoder](examples/lexer/hex) returns the digit value
+  for `0`–`9`, `A`–`F` and `a`–`f`, and −1 for every other byte.
 - The [path predicates](examples/paths) recognize rooted paths and explicit
   current and parent directory paths. With a representable length, a leading
   slash or backslash suffices. A colon in byte two needs a third byte. That

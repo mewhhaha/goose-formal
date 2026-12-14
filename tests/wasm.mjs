@@ -1699,6 +1699,12 @@ if (name === "at" && signature.projected) {
   for (const id of ids) {
     assert.equal(call(id), table[Number(id - 89n)] ?? -1n);
   }
+} else if (name === "lex_hex") {
+  for (let c = 0; c < 256; c++) {
+    const ch = String.fromCharCode(c);
+    const value = /^[0-9a-f]$/i.test(ch) ? parseInt(ch, 16) : -1;
+    assert.equal(call(c), BigInt(value), "lex_hex(" + c + ")");
+  }
 } else if (name === "bytes_hash") {
   const {memory, a} = instance.exports;
   const bytes = Buffer.from(memory.buffer);

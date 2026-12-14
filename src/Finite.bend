@@ -161,3 +161,26 @@ def words(~run: @+i:Nat -> S.Value, ~want: @+i:Nat -> Nat, count: Nat, +i: Nat,
   {run(i) == S.word(want(i)) : S.Value}:
   word(run(i), want(i), checked(compare(run(i), want(i)),
     prove(~(+x => compare(run(x), want(x))), ~always, count, 0n, i, ok)))
+
+# A prefix of proofs for any predicate, followed by one proof for
+# all remaining indices. Useful for results with several constructors
+# that would otherwise need a separate comparison and reflection lemma.
+def Prefix(-P: Nat -> Type, n: Nat, +s: Nat) -> Type:
+  match n:
+    case 0n:
+      @i:Nat -> P(Nat.add(s,i))
+    case 1n+k:
+      P(s) & Prefix(P,k,1n+s)
+
+def prefix(-P: Nat -> Type, n: Nat, +s: Nat, i: Nat, ok: Prefix(P,n,s)) -> P(Nat.add(s,i)):
+  match n i:
+    case 0n j:
+      ok(j)
+    case 1n+k 0n:
+      (a,_) = ok
+      %zero(s) : P(_)
+      a
+    case 1n+k 1n+ +j:
+      (_,t) = ok
+      %step(s,j) : P(_)
+      prefix(P,k,1n+s,j,t)

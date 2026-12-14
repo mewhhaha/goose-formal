@@ -1,4 +1,5 @@
 [
+  {"function": "lex_hex", "module": "lexer.goose", "proofs": "lexer/hex"},
   {"function": "lex_digit", "module": "lexer.goose", "proofs": "lexer"},
   {"function": "source_absolute", "module": "sources.goose", "proofs": "paths/absolute"},
   {"function": "source_path_spelling", "module": "sources.goose", "proofs": "paths/spelling"},

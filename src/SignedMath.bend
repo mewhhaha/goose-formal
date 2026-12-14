@@ -7,6 +7,7 @@ import ./Residue.bend as R
 import ./Arithmetic.bend as D
 import ./SignedOrder.bend as O
 import ./Complement.bend as C
+import ./Threshold.bend as T
 
 # If each operand and the result is translated by h, one extra
 # copy of h belongs on the result side of an addition.
@@ -173,6 +174,50 @@ def zero_equation(op: S.Math, +k: Nat, +u: Nat) ->
   %Equal.sym(Nat,S.rank(k,0n),Z.weight(k),zero(k)) : Equation(op,k,u,_,u)
   zero_rank(op,k,u)
 
+# H+y < 2H <= (H+x)+H. Also H+x < 2H and H <= H+y, so
+# (H+x)+H < (H+y)+2H. Both signed subtraction checks must pass.
+def lower(+h: Nat, +x: Nat, +y: Nat, fit: Z.Below(y,h)) ->
+  {Nat.is_le(Nat.add(h,y),Nat.add(Nat.add(h,x),h)) == True{} : Bool}:
+  +u = Nat.add(h,x)
+  %A.swap(h,u) : {Nat.is_le(Nat.add(h,y),_) == True{} : Bool}
+  T.le(Nat.add(h,y),Nat.add(h,u),A.weaken(Nat.add(h,y),Nat.add(h,u),
+    A.offset_below(h,y,u,A.room(y,h,x,fit))))
+
+def nonnegative(+k: Nat, +x: Nat, +y: Nat,
+                a: Z.Below(x,Z.weight(k)), b: Z.Below(y,Z.weight(k))) ->
+  {S.test(S.Minus{},k,Nat.add(Z.weight(k),x),Nat.add(Z.weight(k),y)) == True{} : Bool}:
+  +h = Z.weight(k)
+  +u = Nat.add(h,x)
+  +v = Nat.add(h,y)
+  +m = Z.weight(1n+k)
+  %Equal.sym(Bool,Nat.is_le(v,Nat.add(u,h)),True{},lower(h,x,y,b)) :
+    {Bool.and(_,Nat.is_lt(Nat.add(u,h),Nat.add(v,m))) == True{} : Bool}
+  T.ceiling(m,u,h,v,
+    %O.halves(k) : Z.Below(u,_)
+    A.offset_below(h,x,h,a),
+    A.room(h,1n+h,y,R.self(h)))
+
+def shortcut(+k: Nat, +x: Nat, +y: Nat, +sx: Bool, +sy: Bool,
+             a: O.Half(sx,Z.weight(k),x), b: O.Half(sy,Z.weight(k),y)) ->
+  {S.test(S.Minus{},k,S.offset(sx,Z.weight(k),x),S.offset(sy,Z.weight(k),y)) ==
+   Bool.or(Bool.not(Bool.or(sx,sy)),
+     S.test(S.Minus{},k,S.offset(sx,Z.weight(k),x),S.offset(sy,Z.weight(k),y))) : Bool}:
+  match sx sy:
+    case False{} False{}:
+      nonnegative(k,x,y,a,b)
+    case False{} True{}:
+      {==}
+    case True{} _:
+      {==}
+
+def quick(op: S.Math, +k: Nat, +x: Nat, +y: Nat) ->
+  {S.test(op,k,S.rank(k,x),S.rank(k,y)) == S.nonzero(op,k,x,y) : Bool}:
+  match op:
+    case S.Plus{}:
+      {==}
+    case S.Minus{}:
+      shortcut(k,x,y,Z.high(k,x),Z.high(k,y),O.sign(k,x),O.sign(k,y))
+
 def guarded(+op: S.Math, +k: Nat, +y: Nat, +x: Nat, vx: Z.Below(x,Z.weight(1n+k))) ->
   {S.test(op,k,S.rank(k,x),S.rank(k,y)) == S.safe(op,k,x,y) : Bool}:
   match y x:
@@ -181,9 +226,9 @@ def guarded(+op: S.Math, +k: Nat, +y: Nat, +x: Nat, vx: Z.Below(x,Z.weight(1n+k)
       +u = S.rank(k,v)
       complete(op,k,u,S.rank(k,0n),u,O.fits(k,v,vx),zero_equation(op,k,u))
     case 1n+j 0n:
-      {==}
+      quick(op,k,0n,1n+j)
     case 1n+j 1n+i:
-      {==}
+      quick(op,k,1n+i,1n+j)
 
 law correct:
   for +op: S.Math

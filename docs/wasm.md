@@ -133,7 +133,11 @@ natural sums before subtracting and require a rank in [0, 2H).
 makes the machine result satisfy the corresponding integer equation.
 `SignedMath.complete` proves that any candidate rank in range satisfying
 the equation makes the interval test pass. `SignedMath.correct` connects
-that test to the shortcut for a zero second operand. The proof uses
+that test to two shortcuts. Adding or subtracting zero always fits.
+Subtracting two nonnegative operands also fits because their difference
+lies between 1 − H and H − 1. This lets the [hexadecimal decoder
+proof](../examples/lexer/hex) evaluate the digit cases without computing
+a 64-bit rank for each one. The proof uses
 [congruence and uniqueness of residues](../src/Residue.bend), the
 [borrow law](../src/Arithmetic.bend), and the correspondence of rank
 order with signed comparison. Check all widths with

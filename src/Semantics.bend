@@ -532,6 +532,17 @@ def test(op: Math, +k: Nat, x: Nat, y: Nat) -> Bool:
     case Minus{}:
       representable(k,Nat.add(x,Z.weight(k)),y)
 
+# The difference of two values in [0,H) belongs to (-H,H).
+# Avoid reducing two copies of H for small unsigned inputs widened to
+# signed words. SignedMath.quick proves equivalence to the rank test.
+def nonzero(op: Math, +k: Nat, +x: Nat, +y: Nat) -> Bool:
+  match op:
+    case Plus{}:
+      test(Plus{},k,rank(k,x),rank(k,y))
+    case Minus{}:
+      Bool.or(Bool.not(Bool.or(Z.high(k,x),Z.high(k,y))),
+              test(Minus{},k,rank(k,x),rank(k,y)))
+
 # Checking a zero second operand needs no arithmetic. This also
 # keeps the sign weight symbolic in proofs on open operands.
 def guard(op: Math, +k: Nat, y: Nat, x: Nat) -> Bool:
@@ -539,9 +550,9 @@ def guard(op: Math, +k: Nat, y: Nat, x: Nat) -> Bool:
     case 0n _:
       True{}
     case 1n+j 0n:
-      test(op,k,rank(k,0n),rank(k,1n+j))
+      nonzero(op,k,0n,1n+j)
     case 1n+j 1n+i:
-      test(op,k,rank(k,1n+i),rank(k,1n+j))
+      nonzero(op,k,1n+i,1n+j)
 
 def safe(op: Math, +k: Nat, x: Nat, y: Nat) -> Bool:
   guard(op,k,y,x)
