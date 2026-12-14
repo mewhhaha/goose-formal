@@ -136,6 +136,12 @@ For arrays (kind 5) the last component is always the 64-bit pattern of
 from 5. [Bits.xor_boundary](../src/Bits.bend) justifies delaying expansion
 of the negative constant until the left operand is available.
 
+The [table lookup](../examples/buckets/type_of) requires the unsigned
+index to be below the type count. Its source law also covers bad
+indices, for which the lookup faults. The proof follows the address
+calculation with stride 180 and the five 64-bit loads at offsets 0,
+8, 16, 40 and 24, in that order. It executes the linked hash body.
+
 ## Hash buckets
 
 [`node_extra_bucket`](../examples/buckets/extra) multiplies the id by

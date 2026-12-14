@@ -1792,6 +1792,19 @@ if (name === "at" && signature.projected) {
       }
     }
   }
+} else if (name === "type_hash_of") {
+  const types = ids.map((x, i) => ({
+    kind: i % 3 === 0 ? 5n : ids[(19 * i + 2) % ids.length],
+    element: ids[(11 * i + 7) % ids.length], count: ids[(13 * i + 1) % ids.length],
+    flags: ids[(17 * i + 5) % ids.length], declaration: x,
+  }));
+  const {p, readOnly} = programTables([], types, []);
+  readOnly(() => {
+    for (const [i, t] of types.entries()) {
+      const expected = hashFields([t.kind, t.element, t.count, t.flags, t.kind === 5n ? -1n : t.declaration]);
+      assert.equal(call(p, BigInt(i)), expected);
+    }
+  });
 } else if (name === "type_hash") {
   for (const [i, x] of ids.entries()) {
     const element = ids[(i * 13 + 19) % ids.length];

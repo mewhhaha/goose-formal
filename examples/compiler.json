@@ -48,6 +48,7 @@
   {"function": "validation_c_identifier", "module": "checker_validation.goose", "proofs": "iterate/identifier"},
   {"function": "bytes_hash", "module": "model.goose", "proofs": "iterate/hash"},
   {"function": "type_hash", "module": "model.goose", "proofs": "buckets/type"},
+  {"function": "type_hash_of", "module": "model.goose", "proofs": "buckets/type_of", "contracts": "buckets/type_of/conditions.json"},
   {"function": "node_extra_bucket", "module": "model.goose", "proofs": "buckets/extra"},
   {"function": "check_effect_slot", "module": "checker.goose", "proofs": "buckets/effect", "contracts": "buckets/effect/check_effect_slot.json"},
   {"function": "life_root_hash", "module": "checker_lifetimes.goose", "proofs": "buckets/root", "contracts": "buckets/root/life_root_hash.json"},
