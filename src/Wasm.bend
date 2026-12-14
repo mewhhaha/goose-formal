@@ -482,6 +482,11 @@ def project(columns: Slot, +row: List<&2, Nat>) -> Slot:
 # Delay narrowing the i64 index through i32.wrap and i32.mul. The
 # offset must use the actual stride, and the original index must be
 # in range even if the backend omitted a redundant bounds check.
+# Keep the signed, widened index while computing a scaled row address.
+# Tables.wrapped_index proves the original low bits survive narrowing.
+def signed_index(top: Nat, extra: Nat, x: Nat) -> Nat:
+  B.extend(top, extra, x)
+
 def row_address(base: Nat, +stride: Nat, columns: Slot, +rows: List<&2, List<&2, Nat>>,
                 +index: Nat, factor: Nat, ls: Locals, s: Stack, state: State) -> Flow:
   at = Nat.add(base, Nat.mul(index, stride))
@@ -1137,6 +1142,18 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Long{S.rows(rows)}, s}, state}
     case Wrap64{} Push{Rows{ptr, stride, columns, rows}, s}:
       Run{ls, Push{RowBase{ptr, stride, columns, rows}, s}, state}
+    # The optimizer can cancel i32.wrap_i64(i64.extend_i32_s(x)).
+    # Keep the signed index used by Goose for the row bounds check.
+    case Mul32{} Push{Small{n}, Push{Full32{i}, s}}:
+      Run{ls, Push{Scaled{signed_index(31n,32n,i), n}, s}, state}
+    case Mul32{} Push{Large{n}, Push{Full32{i}, s}}:
+      Run{ls, Push{Scaled{signed_index(31n,32n,i), n}, s}, state}
+    case Shl32{} Push{Small{+n}, Push{Full32{i}, s}}:
+      Fork{Nat.is_lt(n,32n), Run{ls, Push{Scaled{signed_index(31n,32n,i), Z.weight(n)}, s}, state}, Trap{}}
+    case Shl32{} Push{Flag{True{}}, Push{Full32{i}, s}}:
+      Run{ls, Push{Scaled{signed_index(31n,32n,i), 2n}, s}, state}
+    case Add32{} Push{Full32{i}, Push{RowBase{base, stride, columns, rows}, s}}:
+      row_address(base, stride, columns, rows, signed_index(31n,32n,i), 1n, ls, s, state)
     case Mul32{} Push{Small{n}, Push{Offset{i}, s}}:
       Run{ls, Push{Scaled{i, n}, s}, state}
     case Mul32{} Push{Large{n}, Push{Offset{i}, s}}:

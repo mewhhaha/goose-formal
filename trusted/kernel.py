@@ -681,6 +681,14 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False):
                 if not statement:
                     raise ValueError(f"missing {name} statement in BendTT")
                 checks[name] = statement[1]
+            if "\nWasm_3a_signed__index :" in kernel:
+                width = constructor("Succ", "x0")
+                expected = ("∀+x0 : Nat -> ∀+x1 : Nat -> ∀+x2 : Nat -> "
+                            f"∀x3 : (Signed_3a_Below x2 (Signed_3a_weight {width})) -> "
+                            f"{{(Bits_3a_low {width} (Wasm_3a_signed__index x0 x1 x2)) == x2 : Nat}}")
+                if f"Tables_3a_wrapped__index : {expected} =" not in kernel.splitlines():
+                    raise ValueError("missing exact index narrowing theorem in BendTT")
+                checks["wrapped_index"] = expected
         if not signature["results"]:
             for name in ("current_load", "linear_store"):
                 label = "RecordWrite_3a_" + name.replace("_", "__")

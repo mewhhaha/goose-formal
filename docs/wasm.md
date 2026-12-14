@@ -207,6 +207,14 @@ bytes as a little-endian word. Substituting an eight-byte load would
 also read the call counter. The verifier rejects that change even if
 a subsequent mask discards the extra bits.
 
+For an i32 index, the optimizer may cancel the i64 sign extension and
+the i32 wrap in the address calculation. The interpreter retains the
+sign-extended index for its row check. The
+[`wrapped_index` theorem](../src/Tables.bend) proves that narrowing
+the extended value recovers the original bits for every input width and
+extension size, assuming the input fits. Replay checks the exact theorem
+statement for table proofs that use this interpreter.
+
 The interpreter carries the original i64 index through address calculation.
 Before treating the resulting pointer as a row, it checks that the scale
 matches the declared stride and that the index is in bounds. These checks

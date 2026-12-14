@@ -1181,6 +1181,29 @@ def page_resolver(work, folder):
     print("The page resolver passed. A missing range assumption and a re-encoded wrong address failed")
 
 
+def signed_index(work):
+    path = work / "narrow.goose"
+    path.write_text("""struct Cell { code: i64 }
+struct Table { cells: const Cell[:] }
+fn at(t: const Table&, key: i32) -> i64 {
+    if key >= 0 && key < t.cells.len { return t.cells[key].code; }
+    return -1;
+}
+""")
+    table = ["field", "t", "cells"]
+    valid = ["&&", ["signed>=", "key", 0], ["signed<", ["widen", "key"], ["len", table]]]
+    answer = ["if", valid, ["cell", table, "key", "code"], -1]
+    for level in ("-O0", "-O2"):
+        folder = verify(path, "at", "--returns", json.dumps(answer), "--wasm", level)
+        run("node", ROOT / "tests/wasm.mjs", folder)
+        run(CLI, "replay", folder / "receipt.json", "--kernel-only")
+    answer[-1] = -2
+    verify(path, "at", "--returns", json.dumps(answer), failure="could not prove the remaining branch")
+    path.write_text(path.read_text().replace("key < t.cells", "key <= t.cells"))
+    verify(path, "at", "--auto", failure="could not prove the remaining branch")
+    print("Signed index promotion passed. A changed sentinel and a one-past-end access were rejected")
+
+
 def automatic_conditions(work):
     # Both the empty table and a first index just past the end are
     # excluded by the strict bound. A witness has to supply a row.
@@ -2004,6 +2027,7 @@ with tempfile.TemporaryDirectory() as directory:
     automatic_checks(work)
     automatic_table(work)
     dependent_queries(work)
+    signed_index(work)
     automatic_conditions(work)
     module_checks(work)
     tree_checks(work)

@@ -210,7 +210,22 @@ const memarg = {
   wa_load: [[0x28, 2], [0x29, 3]], wa_store: [[0x36, 2], [0x37, 3]],
   ws_load: [[0x29, 3], [0xfd, 0, 3]], ws_store: [[0x37, 3], [0xfd, 11, 3]],
 };
-if (name === "lookup" && wasm.empty_pages) {
+if (name === "at" && signature.projected) {
+  const values = [5n, -8n, ids[0], ids.at(-1), (1n << 32n) + 1n];
+  const bytes = Buffer.from(instance.exports.memory.buffer);
+  const record = 513;
+  for (const n of [0, 1, values.length]) {
+    const data = bytes.length - 8 * n;
+    bytes.writeUInt32LE(data, record);
+    bytes.writeUInt32LE(n, record + 4);
+    for (let i = 0; i < n; ++i) bytes.writeBigInt64LE(values[i], data + 8 * i);
+    const before = Buffer.from(bytes);
+    for (const key of [-2147483648, -1, 0, 1, 2, 3, 4, n, 2147483647]) {
+      assert.equal(call(record, key), 0 <= key && key < n ? values[key] : -1n);
+    }
+    assert(bytes.equals(before));
+  }
+} else if (name === "lookup" && wasm.empty_pages) {
   const {memory, a, u} = instance.exports;
   const bytes = Buffer.from(memory.buffer);
   const links = [ids[0], -1, 2, 0, 1, 3, 1n << 32n];
