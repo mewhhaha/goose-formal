@@ -484,6 +484,27 @@ comparisons at `-O0` and both inlined loops at `-O2`.
   --wasm -O2 --contracts examples/tokens/is/conditions.json
 ```
 
+[`same_name`](examples/tokens/same/LAWS.bend) compares two token
+indices. Equal indices return true immediately. Two present identifiers
+with positive `text_start` fields compare those keys. All other pairs
+compare their spelling, treating a missing token as empty. The
+[entry contract](examples/tokens/same/conditions.json) requires valid
+spans only for the tokens whose text is needed. The `necessary` law
+and totality proof show that this condition characterizes exactly
+when the source model returns a boolean.
+
+The separate `spelling` law assumes both texts can be read and that
+[the interner's keys](src/Names.bend) agree exactly when the corresponding
+byte lists agree. Establishing that invariant for the table producer
+remains a separate obligation. The comparison and safety proofs work
+even for tables with inconsistent keys.
+
+```sh
+./gooxedo verify ../goose-to-wasm/selfhost/main.goose same_name \
+  examples/tokens/same --module ../goose-to-wasm/selfhost/model.goose \
+  --library --contracts examples/tokens/same/conditions.json
+```
+
 The same induction proves [`validation_c_identifier`](examples/iterate/identifier).
 It accepts an ASCII letter or underscore followed by
 zero or more ASCII letters, digits or underscores. The

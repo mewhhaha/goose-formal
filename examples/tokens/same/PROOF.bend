@@ -1,0 +1,125 @@
+import Base
+import ./Capture.bend as C
+import ./Each.bend as E
+import ./Goose.bend as G
+import ./LAWS.bend as L
+import ./Model.bend as Model
+import ./Names.bend as N
+import ./Refine.bend as R
+import ./Safety.bend as Safety
+import ./Semantics.bend as S
+import ./TokenWindow.bend as X
+
+def shallow(+data: List<&2,Nat>, +rows: List<&2,List<&2,Nat>>, +i: Nat, +j: Nat) ->
+  {Model.run(data,rows,i,j) == S.predicate(N.plain(Nat.is_eq(i,j),data,N.load(rows,i),N.load(rows,j))) : Maybe<&2,Bool>}:
+  +a = N.load(rows,i)
+  +b = N.load(rows,j)
+  +x = N.text(data,a)
+  +y = N.text(data,b)
+  +u = N.take(data,a)
+  +v = N.take(data,b)
+  %N.replace(Nat.is_eq(i,j),data,a,b,Model.callee0(x,y),Model.callee2(u,v),
+    E.shallow(~Model.traverse3,~(+x => +y => +j => {==}),~(+n => +x => +y => +j => {==}),x,y),
+    E.shallow(~Model.traverse1,~(+x => +y => +j => {==}),~(+n => +x => +y => +j => {==}),u,v)) :
+    {Model.run(data,rows,i,j) == S.predicate(_) : Maybe<&2,Bool>}
+  {==}
+
+def deep(+p: S.Policy, +data: List<&2,Nat>, +rows: List<&2,List<&2,Nat>>, +i: Nat, +j: Nat) -> S.Value:
+  +base = C.inputs(data,rows,i,j)
+  +a = N.load(rows,i)
+  +b = N.load(rows,j)
+  scope : G.Env = G.Bind{11n,N.token(b),G.Bind{10n,N.token(a),base}}
+  N.choose(Nat.is_eq(i,j),a,b,E.deep(~3n,p,N.text(data,a),N.text(data,b),base),
+    E.deep(~12n,p,N.take(data,a),N.take(data,b),scope))
+
+def opened(p: S.Policy, +data: List<&2,Nat>, +rows: List<&2,List<&2,Nat>>, +i: Nat, +j: Nat) ->
+  {G.eval(C.tree(),C.inputs(data,rows,i,j),p) == deep(p,data,rows,i,j) : S.Value}:
+  match p:
+    case S.Exact{}:
+      {==}
+    case S.Modulo{m}:
+      {==}
+
+def exact(+p: S.Policy, +data: List<&2,Nat>, +rows: List<&2,List<&2,Nat>>, +i: Nat, +j: Nat) ->
+  {G.eval(C.tree(),C.inputs(data,rows,i,j),p) == N.plain(Nat.is_eq(i,j),data,N.load(rows,i),N.load(rows,j)) : S.Value}:
+  +base = C.inputs(data,rows,i,j)
+  +a = N.load(rows,i)
+  +b = N.load(rows,j)
+  +x = N.text(data,a)
+  +y = N.text(data,b)
+  +u = N.take(data,a)
+  +v = N.take(data,b)
+  +scope : G.Env = G.Bind{11n,N.token(b),G.Bind{10n,N.token(a),base}}
+  %Equal.sym(S.Value,G.eval(C.tree(),base,p),deep(p,data,rows,i,j),opened(p,data,rows,i,j)) :
+    {_ == N.plain(Nat.is_eq(i,j),data,a,b) : S.Value}
+  N.replace(Nat.is_eq(i,j),data,a,b,E.deep(~3n,p,x,y,base),E.deep(~12n,p,u,v,scope),
+    E.call(~3n,~(+q => +k => +t => +e => E.proof(~3n,q,k,t,e,{==})),~(+t => +z => ({==},{==})),
+      ~(+q => +lo => +n => +xs => +y => +e => ({==},{==},{==})),p,x,y,base,N.input(data,a)),
+    E.call(~12n,~(+q => +k => +t => +e => E.proof(~12n,q,k,t,e,{==})),~(+t => +z => ({==},{==})),
+      ~(+q => +lo => +n => +xs => +y => +e => ({==},{==},{==})),p,u,v,scope,
+      X.argument(data,N.inside(a),N.row(a))))
+
+def translation(+data: List<&2,Nat>, +rows: List<&2,List<&2,Nat>>, +i: Nat, +j: Nat) ->
+  {Model.run(data,rows,i,j) == S.predicate(G.eval(C.tree(),C.inputs(data,rows,i,j),S.Exact{})) : Maybe<&2,Bool>}:
+  %Equal.sym(S.Value,G.eval(C.tree(),C.inputs(data,rows,i,j),S.Exact{}),
+    N.plain(Nat.is_eq(i,j),data,N.load(rows,i),N.load(rows,j)),exact(S.Exact{},data,rows,i,j)) :
+    {Model.run(data,rows,i,j) == S.predicate(_) : Maybe<&2,Bool>}
+  shallow(data,rows,i,j)
+
+def Safety.satisfiable():
+  ([111n,107n],[[0n,1n,2n],[0n,0n,2n]],0n,1n,{==})
+
+def L.comparison(data,rows,i,j):
+  +data = data
+  +rows = rows
+  +i = i
+  +j = j
+  %N.reduced(Nat.is_eq(i,j),data,N.load(rows,i),N.load(rows,j),N.ready(rows,i),N.ready(rows,j)) :
+    {Model.run(data,rows,i,j) == S.predicate(_) : Maybe<&2,Bool>}
+  shallow(data,rows,i,j)
+
+def Safety.total(data,rows,i,j,ok):
+  +data = data
+  +rows = rows
+  +i = i
+  +j = j
+  +a = N.load(rows,i)
+  +b = N.load(rows,j)
+  +eq = Nat.is_eq(i,j)
+  +size = S.count(data)
+  +word = N.answer(eq,data,a,b)
+  (word,
+    %Equal.sym(Maybe<&2,Bool>,Model.run(data,rows,i,j),S.predicate(N.same(data,rows,i,j)),
+      L.comparison(data,rows,i,j)) : {_ == Some{word} : Maybe<&2,Bool>}
+    N.total(N.safe(eq,size,a,b),word,
+      %N.condition(eq,size,a,b,N.ready(rows,i),N.ready(rows,j),
+        N.shortcut_test(a,b,N.ready(rows,i),N.ready(rows,j))) : {_ == S.bit(True{}) : S.Value}
+      ok))
+
+def L.necessary(data,rows,i,j,done):
+  +data = data
+  +rows = rows
+  +i = i
+  +j = j
+  +a = N.load(rows,i)
+  +b = N.load(rows,j)
+  +eq = Nat.is_eq(i,j)
+  +n = S.count(data)
+  %Equal.sym(S.Value,N.contract(eq,n,a,b),S.bit(N.safe(eq,n,a,b)),
+    N.condition(eq,n,a,b,N.ready(rows,i),N.ready(rows,j),N.shortcut_test(a,b,N.ready(rows,i),N.ready(rows,j)))) :
+    {_ == S.bit(True{}) : S.Value}
+  N.required(N.safe(eq,n,a,b),N.answer(eq,data,a,b),
+    %L.comparison(data,rows,i,j) : R.HasAnswer(_) done)
+
+def L.spelling(data,rows,i,j,keys,left,right):
+  +data = data
+  +rows = rows
+  +i = i
+  +j = j
+  +a = N.load(rows,i)
+  +b = N.load(rows,j)
+  +n = S.count(data)
+  %Equal.sym(Maybe<&2,Bool>,Model.run(data,rows,i,j),S.predicate(N.same(data,rows,i,j)),
+    L.comparison(data,rows,i,j)) : {_ == Some{N.bytes(data,a,b)} : Maybe<&2,Bool>}
+  N.agree(Nat.is_eq(i,j),N.shortcut(a,b),N.valid(n,a),N.valid(n,b),Nat.is_eq(N.key(a),N.key(b)),
+    N.bytes(data,a,b),left,right,p => N.reflexive(data,rows,i,j,p),keys(i)(j))

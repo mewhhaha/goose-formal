@@ -1,0 +1,39 @@
+import Base
+import ./Bounds.bend as A
+import ./Capture.bend as C
+import ./Goose.bend as G
+import ./Refine.bend as R
+import ./Requires.bend as Requires
+import ./Token.bend as T
+import ./TokenWindow.bend as X
+import ./Window.bend as V
+import ./Model.bend as Model
+import ./Names.bend as N
+import ./Semantics.bend as S
+
+law comparison:
+  for +data: List<&2,Nat>
+  for +rows: List<&2,List<&2,Nat>>
+  for +i: Nat
+  for +j: Nat
+  {Model.run(data,rows,i,j) == S.predicate(N.same(data,rows,i,j)) : Maybe<&2,Bool>}
+
+law necessary:
+  for +data: List<&2,Nat>
+  for +rows: List<&2,List<&2,Nat>>
+  for +i: Nat
+  for +j: Nat
+  for done: R.HasAnswer(Model.run(data,rows,i,j))
+  {G.eval(Requires.entry(),C.inputs(data,rows,i,j),S.Exact{}) == S.bit(True{}) : S.Value}
+
+# Equality of the actual byte lists when the table's interned keys
+# agree exactly with identifier spelling and both texts can be read.
+law spelling:
+  for +data: List<&2,Nat>
+  for +rows: List<&2,List<&2,Nat>>
+  for +i: Nat
+  for +j: Nat
+  for keys: N.Interned(data,rows)
+  for left: A.Truth(T.valid(data,rows,i))
+  for right: A.Truth(T.valid(data,rows,j))
+  {Model.run(data,rows,i,j) == Some{V.same(X.selected(data,rows,i),X.selected(data,rows,j))} : Maybe<&2,Bool>}

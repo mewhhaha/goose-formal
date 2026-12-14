@@ -1,0 +1,23 @@
+[
+  {"function": "same_name", "requires":
+    ["if", ["==", "a", "b"], true,
+      ["if", ["if", ["||", ["||", ["negative", "a"], ["signed>=", "a", ["len", ["field", "p", "tokens"]]]],
+                          ["||", ["negative", "b"], ["signed>=", "b", ["len", ["field", "p", "tokens"]]]]],
+                 false,
+                 ["&&", ["&&", ["&&", ["==", ["cell", ["field", "p", "tokens"], "a", "kind"], 1],
+                                      ["==", ["cell", ["field", "p", "tokens"], "b", "kind"], 1]],
+                               ["positive", ["cell", ["field", "p", "tokens"], "a", "text_start"]]],
+                        ["positive", ["cell", ["field", "p", "tokens"], "b", "text_start"]]]],
+        true,
+        ["&&",
+          ["||", ["||", ["negative", "a"], ["signed>=", "a", ["len", ["field", "p", "tokens"]]]],
+            ["&&", ["<=", ["widen", ["cell", ["field", "p", "tokens"], "a", "start"]],
+                         ["widen", ["cell", ["field", "p", "tokens"], "a", "end"]]],
+                   ["<=", ["widen", ["cell", ["field", "p", "tokens"], "a", "end"]],
+                         ["len", ["field", "p", "text"]]]]],
+          ["||", ["||", ["negative", "b"], ["signed>=", "b", ["len", ["field", "p", "tokens"]]]],
+            ["&&", ["<=", ["widen", ["cell", ["field", "p", "tokens"], "b", "start"]],
+                         ["widen", ["cell", ["field", "p", "tokens"], "b", "end"]]],
+                   ["<=", ["widen", ["cell", ["field", "p", "tokens"], "b", "end"]],
+                         ["len", ["field", "p", "text"]]]]]]]]}
+]
