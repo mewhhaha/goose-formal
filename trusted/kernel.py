@@ -664,6 +664,15 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False):
                                             ("Store_3a_put__block", "Store_3a_memory", "Store_3a_block")):
                     raise ValueError("missing absolute_copy theorem in BendTT")
                 checks["absolute_copy"] = statement[1]
+            if "\nWasm_3a_merge :" in kernel:
+                for name, tokens in (("absolute_segment", ("Store_3a_put__block", "Store_3a_memory")),
+                                     ("segment_return", ("Store_3a_publish",))):
+                    label = "Store_3a_" + name.replace("_", "__")
+                    statement = re.search(rf"^{label} : (.+) =$", kernel, re.M)
+                    if not statement or not all(token in statement[1] for token in
+                                                (*tokens, "Wasm_3a_observe", "Wasm_3a_merge")):
+                        raise ValueError(f"missing {name} theorem in BendTT")
+                    checks[name] = statement[1]
         if target.get("memory"):
             for name in ("absolute_load", "load_in_bounds", "no_address_wrap", "effective_address"):
                 label = "Memory_3a_" + name.replace("_", "__")

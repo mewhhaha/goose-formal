@@ -538,6 +538,41 @@ def changed_leb_loop(work, folder, name):
     print(f"A re-encoded change to the {name} loop was rejected")
 
 
+def changed_signature(work, folder):
+    # Work directly on the saved proof. This exercises the standalone
+    # kernel and avoids elaborating the whole loop for a diagnostic.
+    sys.path.insert(0, str(ROOT))
+    from trusted.kernel import constructor, kernel_check, nat, vector
+    sys.path.pop(0)
+
+    def operand(index):
+        return constructor("Wasm_3a_Get", nat(index)) + ", ((.Wasm_3a_Step, ((.Wasm_3a_Count64, ()),"
+
+    book = (folder / "Proof.bendtt").read_text()
+    header, start, body = book.partition("Target_3a_code : ")
+    code, end, rest = body.partition("\n\n")
+    target = json.loads((folder / "receipt.json").read_text())["wasm"]
+    data = (folder / "Module.wasm").read_bytes()[target["instruction_offset"]:target["end_offset"]]
+    # Keep both copies. Give the second length encoder the parameter
+    # list instead of the result list. Change the encoding law to match.
+    pattern = bytes([32, 2, 66, 32, 136, 16])
+    if code.count(operand(2)) != 1 or data.count(pattern) != 1:
+        raise AssertionError("wb_signature length operands changed")
+    modified = header + start + code.replace(operand(2), operand(1)) + end + rest
+    changed = data.replace(pattern, bytes([32, 1, 66, 32, 136, 16]))
+    case = work / "wrong_signature_length"
+    case.mkdir()
+    (case / "Proof.bendtt").write_text(modified.replace(vector(map(nat, data)), vector(map(nat, changed))))
+    try:
+        kernel_check(case)
+    except ValueError as error:
+        if "In BACKEND_3a_program:" not in str(error) or "In Target_3a_encoding:" in str(error):
+            raise
+    else:
+        raise AssertionError("wb_signature wrote the parameter count in both fields")
+    print("A re-encoded signature with the parameter count in both fields was rejected")
+
+
 def changed_reservation(work, folder):
     case = work / "wrong_capacity"
     shutil.copytree(folder, case)
@@ -559,6 +594,7 @@ def compiler_examples(work):
         run("node", ROOT / "tests/wasm.mjs", folder)
     for name in ("wb_u", "wb_s", "wb_s_width"):
         changed_leb_loop(work, folders[name], name)
+    changed_signature(work, folders["wb_signature"])
     changed_reservation(work, folders["wb_raw"])
     changed_bulk_write(work, folders["wb_copy"])
     changed_resolver(work, folders["source_absolute"])

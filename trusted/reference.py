@@ -18,11 +18,13 @@ LIBRARIES = {
     "source": ("Signed", "Bits", "Semantics", "Goose"),
     "wasm": ("Wasm", "Encode"),
     "contracts": ("Contracts",),
+    "store": ("Store", "Memory", "Bounds", "Refine"),
 }
 ROOTS = {
     "source": ("Goose_3a_", "Semantics_3a_"),
     "wasm": ("Wasm_3a_", "Encode_3a_"),
     "contracts": ("Contracts_3a_",),
+    "store": ("Store_3a_",),
 }
 HEADER = re.compile(r"(?:opaque )?([a-zA-Z0-9_.]+) : ")
 TOKEN = re.compile(r"[.a-zA-Z0-9_]+")
@@ -97,6 +99,10 @@ def audit(folder, book, target, contracts):
         groups.append("wasm")
     if contracts or "Contracts_3a_enforce" in definitions:
         groups.append("contracts")
+    # The first interpreter with isolated writer calls also pins the
+    # flat-memory interpretation and its correspondence theorems.
+    if "Wasm_3a_merge" in definitions and "Store_3a_absolute__store" in definitions:
+        groups.append("store")
     trusted = json.loads(PROFILES.read_text())
     checked = {}
     for group in groups:
@@ -116,7 +122,7 @@ def candidate(src):
             for name in names:
                 shutil.copyfile(src / f"{name}.bend", folder / f"{name}.bend")
         (folder / "Reference.bend").write_text(
-            "import Base\nimport ./Encode.bend as E\nimport ./Contracts.bend as K\n")
+            "import Base\nimport ./Encode.bend as E\nimport ./Contracts.bend as K\nimport ./Store.bend as T\n")
         subprocess.run(["bend", "Reference.bend", "-o", "Reference.bendtt"], cwd=folder, check=True)
         definitions = declarations((folder / "Reference.bendtt").read_text())
         return {key: [profile(folder, definitions, key)] for key in LIBRARIES}

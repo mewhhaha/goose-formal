@@ -199,3 +199,91 @@ def absolute_copy(before,prefix,xs,old,rest,data,spare,area,width,fits):
      Maybe<&2,List<&2,Nat>>}
   block_offset(before,pos,data,M.append(prefix,original),M.append(prefix,end),
     block_offset(prefix,S.count(xs),data,original,end,block_at(xs,data,old,rest,width)))
+
+def count(xs: List<&2,Nat>, +ys: List<&2,Nat>) ->
+  {S.count(S.concat(xs,ys)) == Nat.add(S.count(xs),S.count(ys)) : Nat}:
+  match xs:
+    case Nil{}:
+      {==}
+    case x <> +tail:
+      %count(tail,ys) : {1n+S.count(S.concat(tail,ys)) == 1n+_ : Nat}
+      {==}
+
+# A returned segment publishes the relative length and cursor in
+# the caller's coordinate system, and discards all scratch contents.
+def publish(ls: W.Locals, prefix: List<&2,Nat>, xs: List<&2,Nat>, +len: Nat, spare: Nat) -> W.Flow:
+  area : W.Workspace = W.Area{0n,W.BaseLocals{},W.Unknown{}}
+  state : W.State = W.Writing{W.Saved{},prefix,xs,len,len,spare,area}
+  W.Fork{True{},W.Run{ls,W.EmptyStack{},state},W.Trap{}}
+
+def accepted(+i: Nat, +n: Nat, +spare: Nat,
+             room: {True{} == Nat.is_le(Nat.add(i,10n),spare) : Bool},
+             fits: {True{} == Nat.is_le(n,10n) : Bool}) ->
+  {True{} == Bool.and(W.reserved(i,i,i,spare),Nat.is_le(n,10n)) : Bool}:
+  +step = Nat.is_le(Nat.add(i,10n),spare)
+  %Equal.sym(Bool,Nat.is_eq(i,i),True{},same(i)) :
+    {True{} == Bool.and(Bool.and(_,Bool.and(_,step)),Nat.is_le(n,10n)) : Bool}
+  %room : {True{} == Bool.and(_,Nat.is_le(n,10n)) : Bool}
+  fits
+
+law segment_return:
+  for +flow: W.Flow
+  for +ls: W.Locals
+  for +prefix: List<&2,Nat>
+  for +xs: List<&2,Nat>
+  for +data: List<&2,Nat>
+  for +spare: Nat
+  for returned: {W.observe(flow) == S.Good{S.Buffer{Nil{},data}} : S.Value}
+  for room: {True{} == Nat.is_le(Nat.add(S.count(xs),10n),spare) : Bool}
+  for fits: {True{} == Nat.is_le(S.count(data),10n) : Bool}
+  {W.merge(W.observe(flow),ls,prefix,xs,S.count(xs),S.count(xs),spare) ==
+   publish(ls,prefix,S.concat(xs,data),Nat.add(S.count(xs),S.count(data)),spare) : W.Flow}
+
+def segment_return(flow,ls,prefix,xs,data,spare,returned,room,fits):
+  +i = S.count(xs)
+  +end = S.concat(xs,data)
+  +n = S.count(end)
+  +v : S.Value = S.Good{S.Buffer{Nil{},data}}
+  %count(xs,data) : {W.merge(W.observe(flow),ls,prefix,xs,i,i,spare) == publish(ls,prefix,end,_,spare) : W.Flow}
+  %Equal.sym(S.Value,W.observe(flow),v,returned) :
+    {W.merge(_,ls,prefix,xs,i,i,spare) == publish(ls,prefix,end,n,spare) : W.Flow}
+  +area : W.Workspace = W.Area{0n,W.BaseLocals{},W.Unknown{}}
+  +state : W.State = W.Writing{W.Saved{},prefix,end,n,n,spare,area}
+  %accepted(i,S.count(data),spare,room,fits) :
+    {W.Fork{_,W.Run{ls,W.EmptyStack{},state},W.Trap{}} == publish(ls,prefix,end,n,spare) : W.Flow}
+  {==}
+
+# The scratch reservation is an upper bound. Only the bytes the
+# helper actually emitted are replaced, starting after both the
+# incoming prefix and any fields already written by this caller.
+law absolute_segment:
+  for +before: List<&2,Nat>
+  for +prefix: List<&2,Nat>
+  for +xs: List<&2,Nat>
+  for +old: List<&2,Nat>
+  for +rest: List<&2,Nat>
+  for +data: List<&2,Nat>
+  for +spare: Nat
+  for +ls: W.Locals
+  for +flow: W.Flow
+  for returned: {W.observe(flow) == S.Good{S.Buffer{Nil{},data}} : S.Value}
+  for width: {True{} == Nat.is_eq(S.count(data),S.count(old)) : Bool}
+  for room: {True{} == Nat.is_le(Nat.add(S.count(xs),10n),spare) : Bool}
+  for fits: {True{} == Nat.is_le(S.count(data),10n) : Bool}
+  {put_block(Nat.add(S.count(before),Nat.add(S.count(prefix),S.count(xs))),data,
+       M.append(before,M.append(prefix,M.append(xs,M.append(old,rest))))) ==
+   memory(W.merge(W.observe(flow),ls,prefix,xs,S.count(xs),S.count(xs),spare),before,rest) :
+   Maybe<&2,List<&2,Nat>>}
+
+def absolute_segment(before,prefix,xs,old,rest,data,spare,ls,flow,returned,width,room,fits):
+  +original = M.append(xs,M.append(old,rest))
+  +end = M.append(S.concat(xs,data),rest)
+  +i = S.count(xs)
+  +pos = Nat.add(S.count(prefix),i)
+  +f = W.merge(W.observe(flow),ls,prefix,xs,i,i,spare)
+  +success = publish(ls,prefix,S.concat(xs,data),Nat.add(i,S.count(data)),spare)
+  %Equal.sym(W.Flow,f,success,segment_return(flow,ls,prefix,xs,data,spare,returned,room,fits)) :
+    {put_block(Nat.add(S.count(before),pos),data,M.append(before,M.append(prefix,original))) ==
+     memory(_,before,rest) : Maybe<&2,List<&2,Nat>>}
+  block_offset(before,pos,data,M.append(prefix,original),M.append(prefix,end),
+    block_offset(prefix,i,data,original,end,block_at(xs,data,old,rest,width)))

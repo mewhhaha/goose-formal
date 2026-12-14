@@ -66,15 +66,6 @@ def assoc(xs: List<&2,Nat>, +ys: List<&2,Nat>, +zs: List<&2,Nat>) ->
       %assoc(tail,ys,zs) : {x <> S.concat(S.concat(tail,ys),zs) == x <> _ : List<&2,Nat>}
       {==}
 
-def count(xs: List<&2,Nat>, +ys: List<&2,Nat>) ->
-  {S.count(S.concat(xs,ys)) == Nat.add(S.count(xs),S.count(ys)) : Nat}:
-  match xs:
-    case Nil{}:
-      {==}
-    case x <> +tail:
-      %count(tail,ys) : {1n+S.count(S.concat(tail,ys)) == 1n+_ : Nat}
-      {==}
-
 def valid(+n: Nat) -> {True{} == Nat.is_eq(n,n) : Bool}:
   match n:
     case 0n:

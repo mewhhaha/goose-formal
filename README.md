@@ -235,7 +235,7 @@ source and the emitted Wasm, run
 ```
 
 [Composite writers](src/Parts.bend) use the integer proof at any
-position in an output buffer. The source proofs cover a
+position in an output buffer. The source and Wasm proofs cover a
 [length-prefixed name](examples/emission/name), a
 [section](examples/emission/section), a
 [function signature](examples/emission/signature) and
@@ -249,8 +249,15 @@ well-formed Wasm module or the names to be valid UTF-8.
 ```sh
 s=../goose-to-wasm/selfhost
 ./gooxedo verify "$s/main.goose" wb_signature examples/emission/signature \
-  --module "$s/wasm.goose" --library
+  --module "$s/wasm.goose" --wasm -O2
 ```
+
+For example, the signature proof follows two calls to the actual compiled
+length encoder. It proves that the result list starts after the parameter
+list, even when either is empty or a length uses multiple bytes. The
+[Wasm proof](docs/wasm.md#composite-writers) reserves ten bytes for
+each integer and uses only the space needed for its shortest encoding.
+Use `--library` in place of `--wasm -O2` for the source proof alone.
 
 When a call replaces the writer's output, the interpreter binds the
 returned buffer once. [The strict binding proof](src/Refine.bend)
@@ -405,13 +412,13 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [91 functions](examples/compiler.json)
-in that build. They include 84 compiler routines and seven
+as one optimized Wasm library and proves [96 functions](examples/compiler.json)
+in that build. They include 89 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,712 implemented top-level functions in the checked selfhost sources
+2,707 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
 - [`wb_u`](examples/emission/uleb) and [`wb_s`](examples/emission/sleb)
@@ -421,6 +428,10 @@ as unproved. This count depends on the checkout.
   [`wb_s_width`](examples/emission/signed-width) predict those exact
   lengths. [`wb_local_len`](examples/emission/local-width) also counts
   the opcode for a nonnegative local index.
+- [Names](examples/emission/name), [sections](examples/emission/section),
+  [signatures](examples/emission/signature), [imports](examples/emission/import)
+  and [exports](examples/emission/export) append the specified fields
+  in order, preserving the prefix across successive length encodings.
 - The [Wasm instruction and cache byte writers](examples/emission/byte)
   append exactly the low eight bits of an i64, preserving the original
   buffer. The [mask proof](src/Mask.bend) shows why the checked `as u8`
@@ -903,8 +914,10 @@ check if the evaluator reverses the meanings of `true` and `false`.
 The [replay check](trusted/reference.py) compares the actual BendTT
 definitions with a reference compiled without user proofs or generated
 models. It checks the Goose evaluator, the Wasm machine and encoder
-when used, and the contract transformation when used. It also checks
-the corresponding archived Bend source files. The check establishes
+when used, and the contract transformation when used. Starting with
+the machine for composite writers it also pins the [store model](src/Store.bend)
+and its correspondence proofs when present. It checks the corresponding
+archived Bend source files. The check establishes
 which interpreter was used. Whether it faithfully models the language
 remains a review question.
 

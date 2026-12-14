@@ -79,9 +79,25 @@ function bitInputs(fn, wide) {
   return new WebAssembly.Instance(adapter, {m: {f: fn}}).exports.x;
 }
 
-function lebVectors(signed) {
+function lebBytes(word, signed = false) {
   // Select the smallest representable width independently of the
   // loop exit, then divide the fixed-width bit pattern into groups.
+  const value = signed ? BigInt.asIntN(64, word) : BigInt.asUintN(64, word);
+  let groups = 1;
+  for (; groups < 10; groups++) {
+    const bound = 2n ** BigInt(7 * groups - Number(signed));
+    if (value >= -bound && value < bound) break;
+  }
+  let bits = BigInt.asUintN(7 * groups, value);
+  const bytes = [];
+  for (let j = 0; j < groups; j++) {
+    bytes.push((j + 1 < groups ? 128 : 0) + Number(bits % 128n));
+    bits /= 128n;
+  }
+  return bytes;
+}
+
+function lebVectors(signed) {
   const vectors = [];
   const width = 10;
   const words = new Set([0n, 1n, -1n, -2n, -(2n ** 63n), 2n ** 63n - 1n]);
@@ -97,19 +113,7 @@ function lebVectors(signed) {
     words.add(seed);
   }
   for (const word of words) {
-    const value = signed ? BigInt.asIntN(64, word) : BigInt.asUintN(64, word);
-    let groups = 1;
-    for (; groups < width; groups++) {
-      const bound = 2n ** BigInt(7 * groups - Number(signed));
-      if (value >= -bound && value < bound) break;
-    }
-    let bits = BigInt.asUintN(7 * groups, value);
-    const bytes = [];
-    for (let j = 0; j < groups; j++) {
-      bytes.push((j + 1 < groups ? 128 : 0) + Number(bits % 128n));
-      bits /= 128n;
-    }
-    vectors.push([[BigInt.asIntN(64, word)], bytes]);
+    vectors.push([[BigInt.asIntN(64, word)], lebBytes(word, signed)]);
   }
   assert.equal(new Set(vectors.map(([, bytes]) => bytes.length)).size, width);
   return vectors;
@@ -1152,6 +1156,77 @@ if (name === "select") {
     assert.equal(instance.exports.p.value, sp);
   }
   assert(before.equals(Buffer.from(instance.exports.memory.buffer)));
+} else if (["wb_name", "wb_section", "wb_signature", "wb_import", "wb_export"].includes(name)) {
+  const layouts = {
+    wb_name: [10, [1]], wb_section: [11, [2]], wb_signature: [21, [1, 2]],
+    wb_export: [21, [1]], wb_import: [31, [1, 2]],
+  };
+  const [fixed, inputs] = layouts[name];
+  assert.equal(wasm.spare_bytes, fixed);
+  assert.deepEqual(wasm.spare_lengths, inputs);
+  const memory = instance.exports.memory.buffer;
+  const actual = Buffer.from(memory);
+  const expected = Buffer.from(actual);
+  const sp = instance.exports.s.value;
+  const limit = sp + wasm.scratch_bytes;
+  const end = actual.length - 32;
+  const lengths = [0, 1, 2, 63, 64, 126, 127, 128, 129, 255, 256, 16383, 16384, 16385, 65535, 65536, 65537];
+  const indices = lebVectors(false);
+  let checks = 0;
+  for (let i = 0; i < 256; i++) {
+    const prefix = [0, 1, 19, 257][i % 4];
+    const a = lengths[i % lengths.length];
+    const b = inputs.length === 2 ? lengths[(i * 3 + 5) % lengths.length] : 0;
+    const spare = fixed + a + b;
+    // Alternate exact-fit payloads and source slices ending at the last
+    // byte of memory. All source ranges are disjoint from scratch space.
+    const [header, base, pool, src] = i % 2
+      ? [257, end - prefix - spare, end, 1025]
+      : [769, 2049, 196609, actual.length - a - b];
+    assert(sp > 196625 && limit < end - prefix - spare);
+    const dst = base + prefix;
+    for (const mem of [actual, expected]) {
+      mem.fill(0, header, header + 24);
+      mem.writeUInt32LE(base, header);
+      mem.writeUInt32LE(prefix, header + 4);
+      mem.writeUInt32LE(pool, header + 8);
+      mem.writeUInt32LE(dst, pool);
+      mem.writeUInt32LE(base, pool + 8);
+      mem.fill(0xa6, dst, dst + spare);
+      for (let j = 0; j < prefix; j++) mem[base + j] = 17 + 53 * j;
+      for (let j = 0; j < a + b; j++) mem[src + j] = 103 * j + (j >> 7) + i;
+    }
+    const slice = (pos, len) => (BigInt(len) << 32n) | BigInt(pos);
+    const first = slice(src, a), second = slice(src + a, b);
+    const kind = BigInt(i) - (i % 3 === 0 ? 1n << 63n : 0n);
+    const [[index], encoded] = indices[i % indices.length];
+    const field = (pos, len) => Buffer.concat([Buffer.from(lebBytes(BigInt(len))), expected.subarray(pos, pos + len)]);
+    const x = field(src, a), y = field(src + a, b);
+    const tag = Buffer.of(i);
+    const tail = Buffer.from(encoded);
+    const [args, parts] = {
+      wb_name: [[first], [x]],
+      wb_section: [[kind, first], [tag, x]],
+      wb_signature: [[first, second], [Buffer.of(0x60), x, y]],
+      wb_import: [[first, second, index], [x, y, Buffer.of(0), tail]],
+      wb_export: [[first, kind, index], [x, tag, tail]],
+    }[name];
+    const data = Buffer.concat(parts);
+    assert(data.length <= spare);
+    expected.set(data, dst);
+    expected.writeUInt32LE(prefix + data.length, header + 4);
+    expected.writeUInt32LE(dst + data.length, pool);
+    for (let j = 0; j < data.length; j++) actual[dst + j] = data[j] ^ 255;
+    actual.fill(0xa5, sp, limit);
+    assert.equal(call(header, ...args), undefined);
+    assert.equal(instance.exports.s.value, sp);
+    assert.equal(instance.exports.a.value, 0);
+    assert.equal(instance.exports.memory.buffer, memory);
+    expected.set(actual.subarray(sp, limit), sp);
+    assert(actual.equals(expected), `${name} prefix ${prefix} lengths ${a} and ${b}, index ${index}`);
+    checks++;
+  }
+  console.log(name, checks, "memory comparisons");
 } else if (["wb_raw", "cc_text", "driver_ansi"].includes(name)) {
   const ansi = name === "driver_ansi";
   const memory = instance.exports.memory.buffer;

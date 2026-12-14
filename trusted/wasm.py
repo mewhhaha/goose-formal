@@ -351,6 +351,17 @@ class Target:
                               for pattern in product(("True{}", "False{}"), repeat=len(booleans)))
         main = self.metadata["function_index"]
         definitions = "\n\n".join(b.declaration(None if i == main else i) for i, b in self.bodies.items())
+        # Suggest stable aliases for proofs that reason about a repeated
+        # writer call. The name only picks a candidate. The call's index,
+        # arity, linked instructions and execution are checked separately.
+        if capture.writer:
+            loops = {f["function"] for f in capture.evidence["functions"]
+                     if f.get("writer", {}).get("loop_bound")}
+            candidates = [b["function_index"] for b in (self.metadata, *self.metadata["callees"])
+                          if b["name"] in loops]
+            for k, index in enumerate(candidates):
+                label = "code" if index == main else f"callee{index}"
+                definitions += f"\n\ndef writer{k}() -> W.Code:\n  {label}()"
         links = ", ".join(f"E.Link{{{groups(i)}, {arity}n, callee{i}()}}" for i, arity in self.metadata["calls"])
         result = "Maybe<&2, Bool>" if capture.predicate else "S.Value"
         payload = "Bool" if capture.predicate else "S.Atom"

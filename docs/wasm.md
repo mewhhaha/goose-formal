@@ -450,6 +450,36 @@ width that can hold the input, including both sides of each length
 transition. Replacing the arithmetic shift on the signed back edge
 with a logical shift and changing its encoded byte fails the proof.
 
+### Composite writers
+
+[Names](../examples/emission/name), [sections](../examples/emission/section)
+and [signatures](../examples/emission/signature) combine length prefixes
+and whole slices. [Imports](../examples/emission/import) and
+[exports](../examples/emission/export) also include tags and indices.
+A signature reserves 21 bytes plus both slice lengths. One byte is for
+the tag and at most ten are for each length. The
+[field proof](../src/Fields.bend) establishes by induction that enough
+space remains for the next field, including when a length takes a
+single byte. The [mask proof](../src/Octet.bend) justifies the compact
+i64 tag representation across a mask and wrap.
+
+The [machine](../src/Wasm.bend) gives a two-argument loop writer its
+own segment at the current end. Both counters must equal the number of
+bytes already written and ten bytes must be available. The instruction
+tree selects this calling convention, irrespective of the function's
+name. The callee gets a fresh relative offset and can only append.
+The [loop proof](../src/LebCall.bend) runs the linked instructions.
+The [caller](../examples/emission/signature/BACKEND.bend) proves that
+these are the instructions executed at each call site.
+
+The callee must restore the stack, return no operands and leave both
+counters at the end of its segment. Only the actual bytes advance the
+caller's counters. The [store theorems](../src/Store.bend) relate this
+return to a block replacement in flat memory at the base address plus
+the original length plus the preceding fields. Bytes outside the
+replacement are unchanged. Static data and an active scratch frame
+are excluded at this boundary.
+
 ### Appending a whole input slice
 
 The [slice writers](../examples/emission/slice) accept `const u8[:]` or

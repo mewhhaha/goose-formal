@@ -173,6 +173,8 @@ type Slot is Data:
   Available{added: Nat, spare: Nat}
   Available64{added: Nat, spare: Nat}
   Wide{bits: Nat}
+  # The i64 low eight bits after i64.and with 255.
+  Octet{value: Nat}
   # Read-only fields keyed by actual byte offsets. Missing offsets
   # and reads with the wrong width always fault.
   Record{address: Nat, offset: Nat, fields: Slot}
@@ -804,6 +806,8 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       store32(offset, s, ls, state)
     case StoreByte{} Push{Small{byte}, Push{Frontier{at, n}, s}}:
       store_byte(at, byte, ls, s, state)
+    case StoreByte{} Push{Flag{b}, Push{Frontier{at, n}, s}}:
+      store_byte(at, Bool.pick(Nat,b,1n,0n), ls, s, state)
     case Static32{lo, mid, hi} s:
       Run{ls, Push{Static{lo, mid, hi}, s}, state}
     case LoadPair{} Push{Frame{at}, s}:
@@ -932,8 +936,9 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{Flag{Z.high(bits,a)}, s}, state}
     case Or64{} Push{Long{b}, Push{Wide{a}, s}}:
       Run{ls, Push{Wide{union(a,b)}, s}, state}
-    case And64{} Push{Long{mask}, Push{Wide{x}, s}}:
-      Run{ls, Push{Wide{B.masked(64n,x,mask)}, s}, state}
+    case And64{} Push{Long{+mask}, Push{Wide{+x}, s}}:
+      v = Bool.pick(Slot,Nat.is_eq(mask,255n),Octet{B.low(8n,x)},Wide{B.masked(64n,x,mask)})
+      Run{ls, Push{v, s}, state}
     case And64{} Push{Limit{False{},32n}, Push{Wide{x}, s}}:
       Run{ls, Push{Wide{B.low(32n,x)}, s}, state}
     case And64{} Push{Power{bits}, Push{Long{v}, s}}:
@@ -972,6 +977,8 @@ def step(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat) -> Flow:
       Run{ls, Push{Wide{B.high(7n,x)}, s}, state}
     case Shr64{} Push{Long{32n}, Push{Wide{x}, s}}:
       Run{ls, Push{Wide{B.high(32n, x)}, s}, state}
+    case Wrap64{} Push{Octet{x}, s}:
+      Run{ls, Push{Small{x}, s}, state}
     case Wrap64{} Push{Wide{x}, s}:
       Run{ls, Push{Full32{B.low(32n, x)}, s}, state}
     case And32{} Push{Mask{}, Push{Flag{b}, s}}:
@@ -1442,105 +1449,6 @@ def loop_result(body: Code, ls: Locals, state: State, first: Flow) -> Flow:
     case _:
       Trap{}
 
-def machine(~handle: Code -> Locals -> State -> Flow -> Nat -> Nat -> Flow,
-            +code: Code, f: Flow, +m: Nat, +limit: Nat) -> Flow:
-  match code f:
-    case End{} x:
-      x
-    case c Fork{b, l, r}:
-      Fork{b, machine(~handle, c, l, m, limit), machine(~handle, c, r, m, limit)}
-    case _ Jump{d, ls, state}:
-      Jump{d, ls, state}
-    case Step{i, tail} Run{ls, s, state}:
-      machine(~handle, tail, step(i, s, ls, state, m), m, limit)
-    case Block{body, tail} Run{ls, saved, state}:
-      machine(~handle, tail, restore(saved, leave(machine(~handle, body, Run{ls, EmptyStack{}, state}, m, limit))), m, limit)
-    case Loop{+body, tail} Run{+ls, EmptyStack{}, +state}:
-      first = machine(~handle, body, Run{ls, EmptyStack{}, state}, m, limit)
-      machine(~handle, tail, handle(body, ls, state, first, m, limit), m, limit)
-    case Call{index, +arity, body, tail} Run{+ls, +stack, state}:
-      called = machine(~handle, body, enter(arity, stack, BaseLocals{}, state), m, limit)
-      machine(~handle, tail, restore(pending(arity, stack), resume(called, ls)), m, limit)
-    case IfVoid{yes, tail} Run{ls, Push{Flag{b}, saved}, state}:
-      +state : Flow = Run{ls, EmptyStack{}, state}
-      machine(~handle, tail, restore(saved, leave(Fork{b, machine(~handle, yes, state, m, limit), state})), m, limit)
-    case If64{yes, no, tail} Run{ls, Push{Flag{b}, s}, state}:
-      +state : Flow = Run{ls, s, state}
-      paths : Flow = Fork{b, machine(~handle, yes, state, m, limit), machine(~handle, no, state, m, limit)}
-      machine(~handle, tail, leave(paths), m, limit)
-    case If32{yes, no, tail} Run{ls, Push{Flag{b}, s}, state}:
-      +state : Flow = Run{ls, s, state}
-      paths : Flow = Fork{b, machine(~handle, yes, state, m, limit), machine(~handle, no, state, m, limit)}
-      machine(~handle, tail, leave(paths), m, limit)
-    case _ _:
-      Trap{}
-
-def nested(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
-  loop_result(body,ls,state,first)
-
-# Bring the leading argument, the frame temporary and the first local
-# read by the body to the front of the lookup chain. LebMachine.visible
-# proves that these writes of the current values preserve every lookup.
-def refresh(+key: Nat, +ls: Locals) -> Locals:
-  SetAt{key,get(ls,key),ls}
-
-def first_local(body: Code) -> Nat:
-  match body:
-    case Block{Step{Get{i}, tail}, rest}:
-      i
-    case Step{Get{i}, tail}:
-      i
-    case _:
-      0n
-
-def window(body: Code, ls: Locals) -> Locals:
-  refresh(first_local(body),refresh(2n,refresh(0n,ls)))
-
-def iteration(body: Code, ls: Locals, state: State, m: Nat) -> Flow:
-  machine(~nested,body,Run{ls,EmptyStack{},state},m,0n)
-
-# Keep the next iteration suspended while proving one step at a
-# symbolic remaining budget. Both cases execute the identical body.
-def scheduled(remaining: Nat, body: Code, ls: Locals, state: State, m: Nat) -> Flow:
-  match remaining:
-    case 0n:
-      iteration(body,ls,state,m)
-    case 1n+n:
-      iteration(body,ls,state,m)
-
-# Re-execute the exact quoted body on each branch to the loop header.
-# Only this edge consumes budget. A deeper branch exits the loop, and
-# the enclosing block consumes its own label separately.
-def rounds(+fuel: Nat, +body: Code, f: Flow, +m: Nat) -> Flow:
-  match fuel f:
-    case k Fork{b, yes, no}:
-      +k : Nat = k
-      Fork{b,rounds(k,body,yes,m),rounds(k,body,no,m)}
-    case 0n Jump{0n, ls, state}:
-      Trap{}
-    case 1n+n Jump{0n, ls, state}:
-      +n = n
-      rounds(n,body,scheduled(n,body,window(body,ls),state,m),m)
-    case _ Jump{1n+d, ls, state}:
-      Jump{d,ls,state}
-    case _ other:
-      other
-
-def bounded(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
-  match body:
-    case Step{Get{i},Step{Const64{mask},rest}}:
-      rounds(limit,Step{Get{i},Step{Const64{mask},rest}},Jump{0n,ls,state},m)
-    case Block{Step{Get{i},tail},rest}:
-      rounds(limit,Block{Step{Get{i},tail},rest},Jump{0n,ls,state},m)
-    case other:
-      loop_result(other,ls,state,first)
-
-def limited(code: Code, f: Flow, m: Nat, limit: Nat) -> Flow:
-  machine(~bounded,code,f,m,limit)
-
-def exec(code: Code, f: Flow, m: Nat) -> Flow:
-  limited(code,f,m,10n)
-
 def product(view: Slot, position: Slot) -> S.Value:
   match view position:
     case Packed{ptr, size, data} Long{i}:
@@ -1624,6 +1532,200 @@ def observe(f: Flow) -> S.Value:
       S.choose(S.bit(b), observe(y), observe(n))
     case _:
       S.Fault{}
+
+# An integer writer called with the exclusive output reference can
+# use its own ten-byte reservation. The loop selects a calling convention,
+# never a result. The entire linked body still runs in the machine.
+def looping(code: Code) -> Bool:
+  match code:
+    case End{}:
+      False{}
+    case Loop{body,tail}:
+      True{}
+    case Block{inner,tail}:
+      Bool.or(looping(inner),looping(tail))
+    case IfVoid{yes,tail}:
+      Bool.or(looping(yes),looping(tail))
+    case If32{yes,no,tail}:
+      Bool.or(looping(yes),Bool.or(looping(no),looping(tail)))
+    case If64{yes,no,tail}:
+      Bool.or(looping(yes),Bool.or(looping(no),looping(tail)))
+    case Step{i,tail}:
+      looping(tail)
+    case Call{i,n,callee,tail}:
+      looping(tail)
+
+type Invocation is Data:
+  Ordinary{entry: Flow}
+  Segment{entry: Flow, prefix: List<&2,Nat>, suffix: List<&2,Nat>, length: Nat, cursor: Nat, spare: Nat}
+
+def subframe(ptr: Nat, x: Nat, state: State) -> Invocation:
+  match state:
+    case Writing{Saved{},xs,ys,i,j,cap,Area{0n,bytes,Unknown{}}}:
+      +out : Slot = Output{ptr,Nil{},10n,Unknown{}}
+      ls : Locals = SetAt{1n,Wide{B.low(64n,x)},SetAt{0n,out,BaseLocals{}}}
+      Segment{Run{ls,EmptyStack{},initial(out)},xs,ys,i,j,cap}
+    case _:
+      Ordinary{Trap{}}
+
+def writer_call(loop: Bool, ptr: Nat, out: Slot, x: Nat, state: State) -> Invocation:
+  match loop:
+    case True{}:
+      subframe(ptr,x,state)
+    case False{}:
+      Ordinary{enter(2n,Push{Wide{x},Push{out,EmptyStack{}}},BaseLocals{},state)}
+
+def invoke(body: Code, +arity: Nat, +stack: Stack, state: State) -> Invocation:
+  match arity stack:
+    case 2n Push{Long{x},Push{Output{+ptr,xs,n,image},rest}}:
+      writer_call(looping(body),ptr,Output{ptr,xs,n,image},x,state)
+    case 2n Push{Wide{x},Push{Output{+ptr,xs,n,image},rest}}:
+      writer_call(looping(body),ptr,Output{ptr,xs,n,image},x,state)
+    case a s:
+      Ordinary{enter(a,s,BaseLocals{},state)}
+
+def begin(invocation: Invocation) -> Flow:
+  match invocation:
+    case Ordinary{entry}:
+      entry
+    case Segment{entry,xs,ys,i,j,cap}:
+      entry
+
+def intact(result: S.Value) -> Bool:
+  match result:
+    case S.Good{S.Buffer{Nil{},more}}:
+      Nat.is_le(S.count(more),10n)
+    case _:
+      False{}
+
+def emitted(result: S.Value) -> List<&2,Nat>:
+  match result:
+    case S.Good{S.Buffer{prefix,more}}:
+      more
+    case _:
+      Nil{}
+
+# The caller must have published both counters before transferring
+# control. observe checks them again relative to the callee's start.
+# Only a successful invocation can expose the enlarged suffix. Drop
+# temporary stack contents because the callee can have reused them.
+def reserved(i: Nat, j: Nat, +size: Nat, cap: Nat) -> Bool:
+  Bool.and(Nat.is_eq(i,size),Bool.and(Nat.is_eq(j,size),Nat.is_le(Nat.add(size,10n),cap)))
+
+def merge(+result: S.Value, ls: Locals, +xs: List<&2,Nat>, +ys: List<&2,Nat>,
+          i: Nat, j: Nat, +cap: Nat) -> Flow:
+  ok = Bool.and(reserved(i,j,S.count(ys),cap),intact(result))
+  +next = S.concat(ys,emitted(result))
+  +size = S.count(next)
+  state : State = Writing{Saved{},xs,next,size,size,cap,Area{0n,BaseLocals{},Unknown{}}}
+  Fork{ok,Run{ls,EmptyStack{},state},Trap{}}
+
+def return_to(invocation: Invocation, result: Flow, ls: Locals) -> Flow:
+  match invocation:
+    case Ordinary{entry}:
+      resume(result,ls)
+    case Segment{entry,xs,ys,i,j,cap}:
+      merge(observe(result),ls,xs,ys,i,j,cap)
+
+def machine(~handle: Code -> Locals -> State -> Flow -> Nat -> Nat -> Flow,
+            +code: Code, f: Flow, +m: Nat, +limit: Nat) -> Flow:
+  match code f:
+    case End{} x:
+      x
+    case c Fork{b, l, r}:
+      Fork{b, machine(~handle, c, l, m, limit), machine(~handle, c, r, m, limit)}
+    case _ Jump{d, ls, state}:
+      Jump{d, ls, state}
+    case Step{i, tail} Run{ls, s, state}:
+      machine(~handle, tail, step(i, s, ls, state, m), m, limit)
+    case Block{body, tail} Run{ls, saved, state}:
+      machine(~handle, tail, restore(saved, leave(machine(~handle, body, Run{ls, EmptyStack{}, state}, m, limit))), m, limit)
+    case Loop{+body, tail} Run{+ls, EmptyStack{}, +state}:
+      first = machine(~handle, body, Run{ls, EmptyStack{}, state}, m, limit)
+      machine(~handle, tail, handle(body, ls, state, first, m, limit), m, limit)
+    case Call{index, +arity, +body, tail} Run{ls, +stack, state}:
+      +context = invoke(body, arity, stack, state)
+      called = machine(~handle, body, begin(context), m, limit)
+      machine(~handle, tail, restore(pending(arity, stack), return_to(context, called, ls)), m, limit)
+    case IfVoid{yes, tail} Run{ls, Push{Flag{b}, saved}, state}:
+      +state : Flow = Run{ls, EmptyStack{}, state}
+      machine(~handle, tail, restore(saved, leave(Fork{b, machine(~handle, yes, state, m, limit), state})), m, limit)
+    case If64{yes, no, tail} Run{ls, Push{Flag{b}, s}, state}:
+      +state : Flow = Run{ls, s, state}
+      paths : Flow = Fork{b, machine(~handle, yes, state, m, limit), machine(~handle, no, state, m, limit)}
+      machine(~handle, tail, leave(paths), m, limit)
+    case If32{yes, no, tail} Run{ls, Push{Flag{b}, s}, state}:
+      +state : Flow = Run{ls, s, state}
+      paths : Flow = Fork{b, machine(~handle, yes, state, m, limit), machine(~handle, no, state, m, limit)}
+      machine(~handle, tail, leave(paths), m, limit)
+    case _ _:
+      Trap{}
+
+def nested(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
+  loop_result(body,ls,state,first)
+
+# Bring the leading argument, the frame temporary and the first local
+# read by the body to the front of the lookup chain. LebMachine.visible
+# proves that these writes of the current values preserve every lookup.
+def refresh(+key: Nat, +ls: Locals) -> Locals:
+  SetAt{key,get(ls,key),ls}
+
+def first_local(body: Code) -> Nat:
+  match body:
+    case Block{Step{Get{i}, tail}, rest}:
+      i
+    case Step{Get{i}, tail}:
+      i
+    case _:
+      0n
+
+def window(body: Code, ls: Locals) -> Locals:
+  refresh(first_local(body),refresh(2n,refresh(0n,ls)))
+
+def iteration(body: Code, ls: Locals, state: State, m: Nat) -> Flow:
+  machine(~nested,body,Run{ls,EmptyStack{},state},m,0n)
+
+# Keep the next iteration suspended while proving one step at a
+# symbolic remaining budget. Both cases execute the identical body.
+def scheduled(remaining: Nat, body: Code, ls: Locals, state: State, m: Nat) -> Flow:
+  match remaining:
+    case 0n:
+      iteration(body,ls,state,m)
+    case 1n+n:
+      iteration(body,ls,state,m)
+
+# Re-execute the exact quoted body on each branch to the loop header.
+# Only this edge consumes budget. A deeper branch exits the loop, and
+# the enclosing block consumes its own label separately.
+def rounds(+fuel: Nat, +body: Code, f: Flow, +m: Nat) -> Flow:
+  match fuel f:
+    case k Fork{b, yes, no}:
+      +k : Nat = k
+      Fork{b,rounds(k,body,yes,m),rounds(k,body,no,m)}
+    case 0n Jump{0n, ls, state}:
+      Trap{}
+    case 1n+n Jump{0n, ls, state}:
+      +n = n
+      rounds(n,body,scheduled(n,body,window(body,ls),state,m),m)
+    case _ Jump{1n+d, ls, state}:
+      Jump{d,ls,state}
+    case _ other:
+      other
+
+def bounded(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
+  match body:
+    case Step{Get{i},Step{Const64{mask},rest}}:
+      rounds(limit,Step{Get{i},Step{Const64{mask},rest}},Jump{0n,ls,state},m)
+    case Block{Step{Get{i},tail},rest}:
+      rounds(limit,Block{Step{Get{i},tail},rest},Jump{0n,ls,state},m)
+    case other:
+      loop_result(other,ls,state,first)
+
+def limited(code: Code, f: Flow, m: Nat, limit: Nat) -> Flow:
+  machine(~bounded,code,f,m,limit)
+
+def exec(code: Code, f: Flow, m: Nat) -> Flow:
+  limited(code,f,m,10n)
 
 def run_with(code: Code, locals: Locals, m: Nat, limit: Nat) -> S.Value:
   +ls = locals
