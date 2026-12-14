@@ -65,7 +65,7 @@ def parameter_name(fn, ty):
     for ref in borrows(fn):
         if ref["id"] == ty:
             return ref["name"]
-    if fn.get("writer", {}).get("slice_id") == ty or fn.get("slice_id") == ty:
+    if fn.get("writer", {}).get("slice_id") == ty or ty in (fn.get("slice_id"), fn.get("frozen_slice_id")):
         return "u8[:]"
     return TYPES[ty][0]
 
@@ -820,7 +820,7 @@ class Projection:
             if len(references) > 1:
                 projected = {**projected, "others": references[1:]}
         slots = []
-        slice_id = None
+        slice_id = frozen_slice_id = None
         for i, p in enumerate(params):
             desc = references[i] if i < len(references) else None
             if writer and i and p["type_id"] not in TYPES:
@@ -835,12 +835,21 @@ class Projection:
                     slice_id = t["id"]
                     desc = {"name": "u8[:]"}
                     self.memory = True
+                elif self.functions and byte_view(t) and t["array_kind"] == 5 and t["flags"] == 4:
+                    # An inferred read-only specialization of u8[:]. The
+                    # raw declaration is checked again by syntax.py.
+                    require(frozen_slice_id in (None, t["id"]), "mixed read-only slice representations")
+                    frozen_slice_id = t["id"]
+                    desc = {"name": "u8[:]"}
+                    self.memory = True
             slots.append(self.bind(fn, p, 4, scope, desc))
         entry = {"root": key, "function": token["text"], "source": token["source"],
                  "index": len(self.functions), "params": [p["type_id"] for p in params],
                  "slots": slots, "results": results, "reference": ref}
         if slice_id is not None:
             entry["slice_id"] = slice_id
+        if frozen_slice_id is not None:
+            entry["frozen_slice_id"] = frozen_slice_id
         if writer:
             entry["writer"] = writer
         if product:
@@ -1201,8 +1210,8 @@ class Projection:
         entry = self.functions[fn["id"]]
         self.term(source["id"], scope)
         src = self.bindings[source["symbol"]]["slot"]
-        require(entry["index"] == 0 and src in entry["slots"]
-                and source["type_id"] in (12, entry.get("slice_id")), "expected a byte slice parameter")
+        require(src in entry["slots"] and source["type_id"] in
+                (12, entry.get("slice_id"), entry.get("frozen_slice_id")), "expected a byte slice parameter")
         names = list(chain(self.nodes, loop["first"]))
         require([v["type_id"] for v in names] in ([6], [6, 5]), "expected byte and optional i64 index")
         inner = scope.copy()
@@ -1244,6 +1253,7 @@ class Projection:
         finish = self.returned(fn, last, results, scope)
         self.memory = True
         entry["traversal"] = True
+        next(iter(self.functions.values()))["traversal"] = True
         body = f"G.Pair{{{update}, G.Endpoint{{G.Integer{{1n}}, G.Name{{{index}n}}}}}}"
         if accumulator is None:
             body = f"G.If{{{cond}, G.Block{{{early}}}, {body}}}"
@@ -1443,7 +1453,7 @@ class Projection:
                     and row(self.tokens, symbol["name_token"])["text"] == "len"
                     and len(args) == 1, "unsupported builtin call")
             arg = args[0]
-            is_bytes = arg["type_id"] == 12 or mutable_bytes(row(self.types, arg["type_id"]))
+            is_bytes = byte_view(row(self.types, arg["type_id"]))
             data = self.term(arg["id"], scope) if is_bytes else self.table(arg, scope)[0]
             return "G.Length{" + data + "}"
         ref = row(self.nodes, n["left"])
@@ -1464,7 +1474,10 @@ class Projection:
             require(actual["id"] == expected["id"], "reference type mismatch")
             values.append(f"G.Name{{{slot}n}}")
         values.extend(self.term(a["id"], scope) for a in args[len(borrowed):])
-        require([a["type_id"] for a in args] == target["params"]
+        require(len(args) == len(target["params"]) and
+                all(a["type_id"] == ty or
+                    (ty == target.get("frozen_slice_id") and byte_view(row(self.types, a["type_id"])))
+                    for a, ty in zip(args, target["params"]))
                 and ([n["type_id"]] if results is None else results) == target["results"], "call signature mismatch")
         # The bounded loop profile binds a word to its 64-bit machine
         # pattern at every entry, including calls from another writer.
@@ -1765,7 +1778,7 @@ class Projection:
             return self.call(n, scope)
         if k == 22 and ty == 6 and t["text"] == "[":
             data_type = row(nodes, n["left"])["type_id"]
-            require((data_type == 12 or mutable_bytes(row(self.types, data_type)))
+            require(byte_view(row(self.types, data_type))
                     and row(nodes, n["right"])["type_id"] == 5 and n["third"] == sym == -1,
                     "unsupported indexing")
             self.memory = True

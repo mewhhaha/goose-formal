@@ -667,7 +667,7 @@ law simulation:
   Refines(G.eval(e, env, S.Exact{}), G.eval(e, env, S.Modulo{m}))
 
 def simulation(e, env, m):
-  execute_simulation(G.prepare(env,e),env,m)
+  execute_simulation(G.prepare(e,env),env,m)
 
 def HasAnswer(x: Maybe<&2, Bool>) -> Type:
   match x:

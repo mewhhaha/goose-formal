@@ -6,7 +6,7 @@ import ir;
 struct Binding { symbol: i64, ty: i64 }
 struct Context { ir: IR, bindings: const Binding[:], function: Node, cell: i64 }
 root struct Work {
-    memory: bool = false, arithmetic: bool = false, pending: i64[>..], fields: i64[>..],
+    ordinal: i64 = 0, memory: bool = false, arithmetic: bool = false, pending: i64[>..], fields: i64[>..],
     flags: i64[>..], shared: i64[>..]
 }
 
@@ -368,7 +368,7 @@ recursive fn emit_sum(c: Context, at: Node, work: Work&, out: u8[>..]&) {
 // writer statements can only update their leading exclusive buffer.
 fn byte_slice(t: Ty) -> bool {
     t.kind == 6 && t.element == U8 && t.count < 0 && t.storage == 0 &&
-        ((t.array_kind == 0 && t.flags == 4) || (t.array_kind == 5 && t.flags == 0))
+        ((t.array_kind == 0 && t.flags == 4) || (t.array_kind == 5 && (t.flags == 0 || t.flags == 4)))
 }
 
 fn fixed_bytes(t: Ty) -> bool {
@@ -809,7 +809,10 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             var arg_id = n.first;
             var param_id = f.first;
             while arg_id >= 0 && param_id >= 0 {
-                if ir.nodes[arg_id].ty != ir.nodes[param_id].ty { reject(ir, n, "argument conversion"); }
+                let formal = ir.types[ir.nodes[param_id].ty];
+                if ir.nodes[arg_id].ty != ir.nodes[param_id].ty &&
+                   !(formal.flags == 4 && formal.array_kind == 5 && byte_slice(formal) &&
+                     byte_slice(ir.types[ir.nodes[arg_id].ty])) { reject(ir, n, "argument conversion"); }
                 if arg_id != n.first { out.append(", "); }
                 if mutates && arg_id == n.first {
                     if ir.nodes[arg_id].kind != N_NAME || ir.nodes[arg_id].symbol != ir.nodes[c.function.first].symbol {
@@ -1414,7 +1417,12 @@ fn emit_each(c: Context, n: Node, carry: i64, start: i64, close: i64, work: Work
     }
     bindings.push(Binding { item.symbol, U8 });
     work.memory = true;
-    out.append(str("traverse(S.span(v", input, ")"));
+    // Distinct callees can traverse different slices in one proof.
+    // Number their helpers by graph visit, independent of IR node IDs.
+    var helper: u8[>..] = [];
+    helper.append("traverse");
+    if work.ordinal != 0 { helper.append(str(work.ordinal)); }
+    out.append(str(helper, "(S.span(v", input, ")"));
     for i in pos { out.append(str(", v", i)); }
     out.append(", 0n");
     flag_args(work.shared, true, false, out);
@@ -1422,7 +1430,7 @@ fn emit_each(c: Context, n: Node, carry: i64, start: i64, close: i64, work: Work
     var entry: u8[>..] = [];
     entry.append(out[start..]);
     out.resize(start, 0);
-    out.append("def traverse(fuel: Nat");
+    out.append(str("def ", helper, "(fuel: Nat"));
     for i in pos { out.append(str(", +v", i, ": S.Value")); }
     out.append(", +at: Nat");
     flag_args(work.shared, true, true, out);
@@ -1434,13 +1442,13 @@ fn emit_each(c: Context, n: Node, carry: i64, start: i64, close: i64, work: Work
     if carry >= 0 {
         out.append("S.bind(");
         expr(active, test.right, work, out);
-        out.append(", +updated => traverse(n");
+        out.append(str(", +updated => ", helper, "(n"));
     } else {
         out.append("S.choose(");
         expr(active, test.left, work, out);
         out.append(", ");
         emit_result(active, ir.nodes[test.right].first, work, out);
-        out.append(", traverse(n");
+        out.append(str(", ", helper, "(n"));
     }
     for i in pos {
         if i == carry { out.append(", updated"); }
@@ -1696,6 +1704,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
     var defs: Definition[>..] = [];
     for i in ir.nodes.len { defs.push(Definition { .. }); }
     var stack: i64[>..] = [root];
+    var ordinal = 0;
     var bodies: u8[>..] = [];
     var aliases: u8[>..] = [];
     var memory = false;
@@ -1712,7 +1721,8 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
         }
         if defs[index].emitted { continue; }
         if defs[index].start >= 0 { reject(ir, ir.nodes[index], "recursive call graph"); }
-        var work = Work { pending: [], fields: [], flags: [], shared: [], .. };
+        var work = Work { ordinal: ordinal, pending: [], fields: [], flags: [], shared: [], .. };
+        ordinal++;
         work.shared.append(shared);
         defs[index].start = bodies.len;
         emit_function(ir, index, work, bodies);

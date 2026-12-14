@@ -467,6 +467,21 @@ its statement and checks it against the captured program. The
 invariant with the actual byte loads and branches. See the
 [iteration argument](docs/wasm.md#slice-iteration).
 
+Callees can traverse a slice computed by the caller. The source verifier
+computes its length after binding the actual arguments and checks the
+length again at loop entry. The [`token_is` proof](examples/tokens/is)
+uses two specializations of `same_bytes`. One compares an empty literal
+for a missing token, the other compares the token's interval within
+`Program.text`. [The comparison theorem](src/Window.bend) proves equality
+of the selected byte lists for arbitrary valid offsets and lengths,
+including overlapping slices. A failed range check remains a fault.
+
+```sh
+./gooxedo verify ../goose-to-wasm/selfhost/main.goose token_is \
+  examples/tokens/is --module ../goose-to-wasm/selfhost/model.goose \
+  --library --contracts examples/tokens/is/conditions.json
+```
+
 The same induction proves [`validation_c_identifier`](examples/iterate/identifier).
 It accepts an ASCII letter or underscore followed by
 zero or more ASCII letters, digits or underscores. The

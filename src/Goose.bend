@@ -113,107 +113,6 @@ def walk(fuel: Nat, +slot: Nat, +test: Expr, +stop: Expr, +found: Expr, +step: E
     case 1n+n:
       If{test,If{stop,found,Let{slot,step,walk(n,slot,test,stop,found,step,finish)}},finish}
 
-# Expand bounded loops wherever a callee occurs. A loop inside an
-# argument, condition or conversion has the same budget as a root loop.
-# Exhaustion reaches Abort and must be excluded by the totality proof.
-def prepare(+env: Env, e: Expr) -> Expr:
-  match e:
-    case Search{record, field, key, narrow, column, small, wanted, start}:
-      Search{record,field,key,narrow,column,small,wanted,prepare(env,start)}
-    case Chain{record, field, key, narrow, gate, start}:
-      Chain{record,field,key,narrow,gate,prepare(env,start)}
-    case Walk{record, field, slot, test, stop, found, step, finish}:
-      fuel = S.visits(S.member(lookup(env,record),field))
-      walk(fuel,slot,prepare(env,test),prepare(env,stop),prepare(env,found),prepare(env,step),prepare(env,finish))
-    case Loop{limit, out, state, body}:
-      copies(limit,out,state,prepare(env,body),Abort{})
-    case Each{+src, item, index, acc, body, finish}:
-      iteration(lookup(env,src),src,item,index,acc,prepare(env,body),prepare(env,finish))
-    case Update{symbol, ordinal, value}:
-      Update{symbol, ordinal, prepare(env,value)}
-    case Length{slice}:
-      Length{prepare(env,slice)}
-    case Index{slice, at}:
-      Index{prepare(env,slice), prepare(env,at)}
-    case Column{table, address}:
-      Column{prepare(env,table), prepare(env,address)}
-    case Endpoint{left, right}:
-      Endpoint{prepare(env,left), prepare(env,right)}
-    case Limit{view, sum}:
-      Limit{prepare(env,view), prepare(env,sum)}
-    case Slice{slice, bounds}:
-      Slice{prepare(env,slice), prepare(env,bounds)}
-    case While{limit, data, op, byte}:
-      While{prepare(env,limit), prepare(env,data), op, byte}
-    case Advance{record, amount}:
-      Advance{prepare(env,record), prepare(env,amount)}
-    case Append{buffer, bytes}:
-      Append{prepare(env,buffer), prepare(env,bytes)}
-    case Push{buffer, byte}:
-      Push{prepare(env,buffer), prepare(env,byte)}
-    case Unsigned{operand}:
-      Unsigned{prepare(env,operand)}
-    case Narrow{width, operand}:
-      Narrow{width, prepare(env,operand)}
-    case CheckedNarrow{width, operand}:
-      CheckedNarrow{width, prepare(env,operand)}
-    case Shr{operand, count}:
-      Shr{prepare(env,operand), prepare(env,count)}
-    case SignedShr{operand, count}:
-      SignedShr{prepare(env,operand), prepare(env,count)}
-    case Step{out, state, body, rest}:
-      Step{out, state, prepare(env,body), prepare(env,rest)}
-    case Pair{first, second}:
-      Pair{prepare(env,first), prepare(env,second)}
-    case First{pair}:
-      First{prepare(env,pair)}
-    case Second{pair}:
-      Second{prepare(env,pair)}
-    case From32{operand}:
-      From32{prepare(env,operand)}
-    case From64{operand}:
-      From64{prepare(env,operand)}
-    case To32{operand}:
-      To32{prepare(env,operand)}
-    case To64{operand}:
-      To64{prepare(env,operand)}
-    case WrapI8{operand}:
-      WrapI8{prepare(env,operand)}
-    case WrapI16{operand}:
-      WrapI16{prepare(env,operand)}
-    case Widen16{operand}:
-      Widen16{prepare(env,operand)}
-    case Widen32{operand}:
-      Widen32{prepare(env,operand)}
-    case WidenUnsigned{source, target, operand}:
-      WidenUnsigned{source,target,prepare(env,operand)}
-    case CheckedSigned{k, operand}:
-      CheckedSigned{k,prepare(env,operand)}
-    case Reinterpret{width, operand}:
-      Reinterpret{width, prepare(env,operand)}
-    case Call{function, frame}:
-      Call{function, prepare(env,frame)}
-    case CastU64{operand}:
-      CastU64{prepare(env,operand)}
-    case WrapU64{operand}:
-      WrapU64{prepare(env,operand)}
-    case Not{operand}:
-      Not{prepare(env,operand)}
-    case Compute{op, check, left, right}:
-      Compute{op, check, prepare(env,left), prepare(env,right)}
-    case Binary{op, left, right}:
-      Binary{op, prepare(env,left), prepare(env,right)}
-    case If{condition, yes, no}:
-      If{prepare(env,condition), prepare(env,yes), prepare(env,no)}
-    case Let{symbol, initial, rest}:
-      Let{symbol, prepare(env,initial), prepare(env,rest)}
-    case Return{result}:
-      Return{prepare(env,result)}
-    case Block{body}:
-      Block{prepare(env,body)}
-    case other:
-      other
-
 # A direct call can rebind its first argument. This only chooses
 # which of two equivalent strict bindings to use (see Refine.strict_let).
 def replaces(sym: Nat, rhs: Expr) -> Bool:
@@ -355,5 +254,112 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
     case Block{x}:
       execute(x, env, policy)
 
+# Expand bounded loops wherever a callee occurs. A loop inside an
+# argument, condition or conversion has the same budget as a root loop.
+# Exhaustion reaches Abort and must be excluded by the totality proof.
+def prepare(e: Expr, +env: Env) -> Expr:
+  match e:
+    case Search{record, field, key, narrow, column, small, wanted, start}:
+      Search{record,field,key,narrow,column,small,wanted,prepare(start,env)}
+    case Chain{record, field, key, narrow, gate, start}:
+      Chain{record,field,key,narrow,gate,prepare(start,env)}
+    case Walk{record, field, slot, test, stop, found, step, finish}:
+      fuel = S.visits(S.member(lookup(env,record),field))
+      walk(fuel,slot,prepare(test,env),prepare(stop,env),prepare(found,env),prepare(step,env),prepare(finish,env))
+    case Loop{limit, out, state, body}:
+      copies(limit,out,state,prepare(body,env),Abort{})
+    case Each{+src, item, index, acc, body, finish}:
+      iteration(lookup(env,src),src,item,index,acc,prepare(body,env),prepare(finish,env))
+    case Update{symbol, ordinal, value}:
+      Update{symbol, ordinal, prepare(value,env)}
+    case Length{slice}:
+      Length{prepare(slice,env)}
+    case Index{slice, at}:
+      Index{prepare(slice,env), prepare(at,env)}
+    case Column{table, address}:
+      Column{prepare(table,env), prepare(address,env)}
+    case Endpoint{left, right}:
+      Endpoint{prepare(left,env), prepare(right,env)}
+    case Limit{view, sum}:
+      Limit{prepare(view,env), prepare(sum,env)}
+    case Slice{slice, bounds}:
+      Slice{prepare(slice,env), prepare(bounds,env)}
+    case While{limit, data, op, byte}:
+      While{prepare(limit,env), prepare(data,env), op, byte}
+    case Advance{record, amount}:
+      Advance{prepare(record,env), prepare(amount,env)}
+    case Append{buffer, bytes}:
+      Append{prepare(buffer,env), prepare(bytes,env)}
+    case Push{buffer, byte}:
+      Push{prepare(buffer,env), prepare(byte,env)}
+    case Unsigned{operand}:
+      Unsigned{prepare(operand,env)}
+    case Narrow{width, operand}:
+      Narrow{width, prepare(operand,env)}
+    case CheckedNarrow{width, operand}:
+      CheckedNarrow{width, prepare(operand,env)}
+    case Shr{operand, count}:
+      Shr{prepare(operand,env), prepare(count,env)}
+    case SignedShr{operand, count}:
+      SignedShr{prepare(operand,env), prepare(count,env)}
+    case Step{out, state, body, rest}:
+      Step{out, state, prepare(body,env), prepare(rest,env)}
+    case Pair{first, second}:
+      Pair{prepare(first,env), prepare(second,env)}
+    case First{pair}:
+      First{prepare(pair,env)}
+    case Second{pair}:
+      Second{prepare(pair,env)}
+    case From32{operand}:
+      From32{prepare(operand,env)}
+    case From64{operand}:
+      From64{prepare(operand,env)}
+    case To32{operand}:
+      To32{prepare(operand,env)}
+    case To64{operand}:
+      To64{prepare(operand,env)}
+    case WrapI8{operand}:
+      WrapI8{prepare(operand,env)}
+    case WrapI16{operand}:
+      WrapI16{prepare(operand,env)}
+    case Widen16{operand}:
+      Widen16{prepare(operand,env)}
+    case Widen32{operand}:
+      Widen32{prepare(operand,env)}
+    case WidenUnsigned{source, target, operand}:
+      WidenUnsigned{source,target,prepare(operand,env)}
+    case CheckedSigned{k, operand}:
+      CheckedSigned{k,prepare(operand,env)}
+    case Reinterpret{width, operand}:
+      Reinterpret{width, prepare(operand,env)}
+    case Call{function, frame}:
+      Call{function, prepare(frame,env)}
+    case CastU64{operand}:
+      CastU64{prepare(operand,env)}
+    case WrapU64{operand}:
+      WrapU64{prepare(operand,env)}
+    case Not{operand}:
+      Not{prepare(operand,env)}
+    case Compute{op, check, left, right}:
+      Compute{op, check, prepare(left,env), prepare(right,env)}
+    case Binary{op, left, right}:
+      Binary{op, prepare(left,env), prepare(right,env)}
+    case If{condition, yes, no}:
+      If{prepare(condition,env), prepare(yes,env), prepare(no,env)}
+    case Let{+symbol, initial, rest}:
+      # Size loops in the scope of their actual arguments. In particular
+      # the extent of a borrowed subslice need not equal any root input.
+      # Only the unrolling budget comes from this exact evaluation.
+      # execute still evaluates every binding under its own policy.
+      +value = prepare(initial,env)
+      scope : Env = Bind{symbol,execute(value,env,S.Exact{}),env}
+      Let{symbol,value,prepare(rest,scope)}
+    case Return{result}:
+      Return{prepare(result,env)}
+    case Block{body}:
+      Block{prepare(body,env)}
+    case other:
+      other
+
 def eval(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
-  execute(prepare(env,e),env,policy)
+  execute(prepare(e,env),env,policy)
