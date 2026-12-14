@@ -490,6 +490,60 @@ def earlier(table: Value, key: Nat, narrow: Bool) -> Value:
     case _:
       Fault{}
 
+# A row selector uses only the observed columns of the current row.
+# An inactive edge imposes no requirement on its destination.
+type Gate is Data:
+  TagIs{key: Nat, narrow: Bool, tag: Nat}
+  BitSet{key: Nat, index: Nat}
+  Nonnegative{key: Nat, narrow: Bool}
+  Different{key: Nat, narrow: Bool}
+  AboveZero{}
+  Both{left: Gate, right: Gate}
+
+def follows(g: Gate, +i: Nat, +row: List<&2,Nat>) -> Bool:
+  match g:
+    case TagIs{key,narrow,tag}:
+      Nat.is_eq(link(narrow,cell(row,key)),tag)
+    case BitSet{key,index}:
+      Nat.is_ne(B.single(index,cell(row,key)),0n)
+    case Nonnegative{key,narrow}:
+      Cmp.is_ge(Z.compare(link(narrow,cell(row,key)),0n))
+    case Different{key,narrow}:
+      Nat.is_ne(link(narrow,cell(row,key)),i)
+    case AboveZero{}:
+      Cmp.is_gt(Z.compare(i,0n))
+    case Both{a,b}:
+      Bool.and(follows(a,i,row),follows(b,i,row))
+
+def seen(ids: List<&2,Nat>, +i: Nat) -> Bool:
+  match ids:
+    case Nil{}:
+      False{}
+    case x <> tail:
+      Bool.or(Nat.is_eq(x,i),seen(tail,i))
+
+# Check a simple path in a finite table. Reject a repeated vertex
+# or missing row. A negative sentinel needs no row. A terminal row
+# may hold any link, including a self-reference.
+def acyclic(n: Nat, +xs: List<&2,List<&2,Nat>>, +key: Nat, +narrow: Bool,
+            +gate: Gate, +ids: List<&2,Nat>, +i: Nat) -> Bool:
+  match n:
+    case 0n:
+      False{}
+    case 1n+k:
+      +row = row_at(xs,i)
+      Bool.or(Cmp.is_lt(Z.compare(i,0n)),
+        Bool.and(Nat.is_lt(i,rows(xs)),Bool.and(Bool.not(seen(ids,i)),
+          Bool.or(Bool.not(follows(gate,i,row)),
+            acyclic(k,xs,key,narrow,gate,i <> ids,link(narrow,cell(row,key)))))))
+
+def check_path(start: Value, table: Value, key: Nat, narrow: Bool, gate: Gate) -> Value:
+  match start table:
+    case Good{Word{i}} Good{Table{+xs}}:
+      bit(acyclic(1n+rows(xs),xs,key,narrow,gate,Nil{},i))
+    case _ _:
+      Fault{}
+
 def member(record: Value, ordinal: Nat) -> Value:
   match record:
     case Good{r}:

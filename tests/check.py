@@ -602,6 +602,14 @@ def changed_compiler_loop(work, folder, name):
         modified = original.replace(edge, edge.replace("Br{0n}", "Br{1n}"))
         modified = modified.replace(encoded, encoded[:-2] + "1n")
         location = "stop"
+    elif name == "operation_value_type":
+        # Follow a different type tag while preserving code and byte agreement.
+        tag = "W.Const64{7n}"
+        encoded = "66n, 7n, 81n"
+        if original.count(tag) != 1 or original.count(encoded) != 1:
+            raise AssertionError("unexpected reference tag")
+        modified = original.replace(tag, "W.Const64{8n}").replace(encoded, "66n, 8n, 81n")
+        location = "stop"
     elif name == "same_bytes":
         # Skip every other byte while retaining the two load checks.
         encoded = "66n, 1n, 124n"
@@ -720,7 +728,8 @@ def compiler_examples(work):
     folders = batch(SELFHOST / "main.goose", ROOT / "examples/compiler.json")
     for name, folder in folders.items():
         run("node", ROOT / "tests/wasm.mjs", folder)
-    for name in ("wb_u", "wb_s", "wb_s_width", "same_bytes", "bytes_hash", "lin_scope_is_inside"):
+    for name in ("wb_u", "wb_s", "wb_s_width", "same_bytes", "bytes_hash", "lin_scope_is_inside",
+                 "operation_value_type"):
         changed_compiler_loop(work, folders[name], name)
     unchecked_links(work, folders["lin_scope_is_inside"])
     changed_accumulator_type(work, folders["bytes_hash"])

@@ -1,0 +1,4 @@
+[
+  {"function": "operation_value_type", "requires":
+    ["acyclic", ["field", "p", "types"], "element", "type_id", ["==", "kind", 7]]}
+]

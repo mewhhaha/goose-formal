@@ -1831,6 +1831,31 @@ if (name === "at" && signature.projected) {
       }
     }
   }
+} else if (name === "operation_value_type") {
+  for (const n of [0, 1, 2, 11, 257]) {
+    // Multiplication by a unit permutes the IDs. Exercise forward and
+    // backward edges, a sentinel after the last row, and early stops.
+    const order = Array.from({length: n}, (_, i) => (i * 73) % n);
+    for (const stops of [false, true]) {
+      const types = [];
+      for (const [k, i] of order.entries()) {
+        const terminal = stops && (k === n - 1 || k % 17 === 9);
+        types[i] = terminal ? {kind: 4n, element: BigInt(i)} :
+          {kind: 7n, element: k + 1 < n ? BigInt(order[k + 1]) : ids[0]};
+      }
+      const {p, readOnly} = programTables([], types, []);
+      readOnly(() => {
+        let expected = ids[0];
+        for (const i of order.slice().reverse()) {
+          if (types[i].kind !== 7n) expected = BigInt(i);
+          assert.equal(call(p, BigInt(i)), expected);
+        }
+        for (const i of [ids[0], -1n]) assert.equal(call(p, i), i);
+      });
+    }
+  }
+  const {p} = programTables([], [{kind: 7n, element: 1n}], []);
+  assert.throws(() => call(p, 0n), /unreachable|unexpected import call/);
 } else if (name === "type_hash_of") {
   const types = ids.map((x, i) => ({
     kind: i % 3 === 0 ? 5n : ids[(19 * i + 2) % ids.length],

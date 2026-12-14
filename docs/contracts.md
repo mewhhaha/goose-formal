@@ -181,6 +181,37 @@ An acyclic table with a forward link can fail this condition, even if a
 particular lookup would stop immediately. The proof does not establish
 how the compiler builds these tables.
 
+### Paths in either direction
+
+The [type resolution contract](../examples/tables/resolve/conditions.json)
+specifies the link, starting ID and rule for taking a step.
+
+```json
+["acyclic", ["field", "p", "types"], "element", "type_id", ["==", "kind", 7]]
+```
+
+Starting at `type_id`, a negative ID ends the path. A nonnegative ID
+must name an existing row that has not already appeared on the path.
+If the test fails, the current row is the endpoint. Otherwise follow
+its `element` column. A self-link in a non-reference row is harmless.
+A reachable cycle of references or a link to a missing row fails the
+condition. Unreachable rows impose no restrictions. The start and link
+can be signed i32 or i64. Narrow values are sign extended.
+
+Row tests can compare a signed column to a tag from 0 to 8191 with
+`==`, select a zero-based bit from an i64 column with `bit-set`, or
+combine tests with `&&`. They also support `["nonnegative", column]`,
+`["!=", column, "$index"]` and `["positive", "$index"]` for the
+current row number. Tests may use only columns the program observes.
+
+[Chains](../src/Chains.bend) turns a successful check into a list of
+distinct followed IDs and an endpoint. This relation is independent
+of both interpreters. [PathComplete](../src/PathComplete.bend) proves
+that every successful bounded walk satisfies the condition. A repeated
+row would force every subsequent row to repeat, including the endpoint.
+[The source proof](../src/PathSource.bend) checks that the program takes
+exactly those steps.
+
 ## Specify the return value
 
 The automatic prover can check an exact Boolean or integer result using
@@ -331,6 +362,7 @@ a parameter or a JSON array with the operation first.
 | `["<=", a, b]` and `<`, `>`, `>=`, `==`, `!=` | Compare natural magnitudes. Equality and inequality also accept two Booleans. |
 | `["negative", x]`, `["positive", x]` | Strict signed comparison of an i32 or i64 with zero |
 | `["earlier", table, column]` | Every signed link is negative or points to a strictly earlier row |
+| `["acyclic", table, column, start, test]` | [The selected path](#paths-in-either-direction) stays in bounds and never repeats |
 | `["signed<", x, y]` and `signed<=`, `signed>`, `signed>=` | Signed comparisons of two i32 or two i64 expressions. One operand may be a small literal. |
 | `["field", "p", "name"]` | Observed scalar or table member of a record parameter |
 | `["cell", table, index, "column"]` | Read an observed column of a table field at an i32 or i64 index. An i32 index is sign-extended. |

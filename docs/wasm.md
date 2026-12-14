@@ -990,6 +990,16 @@ first nine locals. [Backedge](../src/Backedge.bend) proves that each
 lookup still returns the same value. [Iteration](../src/Iteration.bend)
 connects the loop exits to the enclosing blocks and return instructions.
 
+The [reference type proof](../src/PathMachine.bend) checks a different
+shape. An i64 cursor in local 3 drives two separate loads from a dynamic
+array. Each has a bounds check. A negative cursor skips both loads and
+a non-reference tag skips the second. The proof follows the captured
+instructions for each branch and for the exhausted budget. The
+[selector theorem](../src/Chains.bend) identifies the first non-reference
+or sentinel once the path condition holds. When a cycle violates that
+condition, the bounded interpreters can fault while the actual Wasm
+continues running. No termination claim applies on that path.
+
 ## Assumptions and limits
 
 - Both initial verification and standalone replay read the saved module's

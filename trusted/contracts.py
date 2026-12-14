@@ -21,6 +21,39 @@ def require(ok, message):
         raise ValueError(f"contract: {message}")
 
 
+def link_column(args, table, column):
+    require(type(column) is str, "expected a link column name")
+    target = (*table[1:], column)
+    require(target in args and args[target][0] in ("i32", "i64"),
+            f"expected an observed signed column {column!r}")
+    kind, ordinal = args[target]
+    return ordinal, ("True" if kind == "i32" else "False",)
+
+
+def row_test(test, args, table):
+    """Build a predicate on a single projected row and its index."""
+    require(isinstance(test, list) and test and type(test[0]) is str, "expected a row test")
+    op, *parts = test
+    if op == "&&" and len(parts) == 2:
+        return "S.Both", *(row_test(p, args, table) for p in parts)
+    if op == "positive" and parts == ["$index"]:
+        return ("S.AboveZero",)
+    if op == "!=" and len(parts) == 2 and parts[1] == "$index":
+        return "S.Different", *link_column(args, table, parts[0])
+    if op == "nonnegative" and len(parts) == 1:
+        return "S.Nonnegative", *link_column(args, table, parts[0])
+    if op in ("==", "bit-set") and len(parts) == 2:
+        ordinal, narrow = link_column(args, table, parts[0])
+        value = parts[1]
+        if op == "bit-set":
+            require(narrow == ("False",) and type(value) is int and 0 <= value < 64,
+                    "bit-set expects an i64 column and bit position 0 through 63")
+            return "S.BitSet", ordinal, value
+        require(type(value) is int and 0 <= value <= 8191, "expected a row tag from 0 through 8191")
+        return "S.TagIs", ordinal, narrow, value
+    raise ValueError(f"contract: invalid row test {test!r}")
+
+
 def condition(expr, args):
     if type(expr) is bool:
         return "bit", ("G.Boolean", ("True" if expr else "False",))
@@ -57,14 +90,19 @@ def condition(expr, args):
         require(key in args, f"unknown or unobserved field {expr[1]}.{expr[2]}")
         kind, slot, ordinal = args[key]
         return kind, ("G.Member", slot, ordinal)
-    if op == "earlier":
-        require(len(expr) == 3 and type(expr[2]) is str, "earlier expects a table and link column")
+    if op in ("earlier", "acyclic"):
+        require(len(expr) == (3 if op == "earlier" else 5), f"wrong operand count for {op}")
         domain, table = condition(expr[1], args)
-        require(domain == "table" and table[0] == "G.Member", "earlier expects an observed table")
-        target = (*expr[1][1:], expr[2])
-        require(target in args and args[target][0] in ("i32", "i64"), "earlier expects a signed link column")
-        kind, ordinal = args[target]
-        return "bit", ("G.Earlier", *table[1:], ordinal, ("True" if kind == "i32" else "False",))
+        require(domain == "table" and table[0] == "G.Member", f"{op} expects an observed table")
+        column = link_column(args, expr[1], expr[2])
+        if op == "earlier":
+            return "bit", ("G.Earlier", *table[1:], *column)
+        kind, start = condition(expr[3], args)
+        require(kind in ("i32", "i64"), "acyclic expects a signed start index")
+        if kind == "i32":
+            start = ("G.Widen32", start)
+        gate = row_test(expr[4], args, expr[1])
+        return "bit", ("G.Chain", *table[1:], *column, gate, start)
     if op == "cell":
         require(len(expr) == 4 and type(expr[3]) is str, "cell expects a table, index and column")
         tab, field = condition(expr[1], args)
@@ -161,6 +199,10 @@ def describe(expr):
         return f"mask{operands[0]}({operands[1]}, {operands[2]})"
     if op == "field":
         return ".".join(operands)
+    if op == "acyclic":
+        return f"acyclic({operands[0]}.{operands[1]}, {operands[2]}, {operands[3]})"
+    if op == "bit-set":
+        return f"bit_set({operands[0]}, {operands[1]})"
     if op == "earlier":
         return f"earlier({operands[0]}.{operands[1]})"
     if op == "cell":

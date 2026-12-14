@@ -30,6 +30,16 @@ def unary(~op: S.Value -> S.Value, a: S.Value, b: S.Value, p: Refines(a, b),
       %p : Refines(op(S.Good{x}), op(_))
       refl(op(S.Good{x}))
 
+def chain(a: S.Value, b: S.Value, +table: S.Value, +key: Nat, +narrow: Bool,
+          +gate: S.Gate, p: Refines(a,b)) ->
+  Refines(S.check_path(a,table,key,narrow,gate),S.check_path(b,table,key,narrow,gate)):
+  match a:
+    case S.Fault{}:
+      Unit{}
+    case S.Good{x}:
+      %p : Refines(S.check_path(S.Good{x},table,key,narrow,gate),S.check_path(_,table,key,narrow,gate))
+      refl(S.check_path(S.Good{x},table,key,narrow,gate))
+
 def strict(~op: S.Atom -> S.Atom -> S.Value, a: S.Value, b: S.Value, x: S.Value, y: S.Value,
            p: Refines(a, b), q: Refines(x, y)) ->
   Refines(S.apply(~op, a, x), S.apply(~op, b, y)):
@@ -475,6 +485,9 @@ def execute_simulation(e, env, m):
         +a => +b => G.execute(rest,G.Bind{state,b,G.Bind{out,a,env}},S.Exact{}),
         +a => +b => G.execute(rest,G.Bind{state,b,G.Bind{out,a,env}},S.Modulo{m}),
         +a => +b => execute_simulation(rest,G.Bind{state,b,G.Bind{out,a,env}},m))
+    case G.Chain{record, field, key, narrow, gate, start}:
+      chain(G.execute(start,env,S.Exact{}),G.execute(start,env,S.Modulo{m}),
+            S.member(G.lookup(env,record),field),key,narrow,gate,execute_simulation(start,env,m))
     case G.Earlier{record, field, key, narrow}:
       refl(S.earlier(S.member(G.lookup(env,record),field),key,narrow))
     case G.Walk{record, field, slot, test, stop, found, step, finish}:

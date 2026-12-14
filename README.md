@@ -508,17 +508,28 @@ constructs the path and proves its length is at most the number of rows.
 Establishing [that ordering](docs/contracts.md#descending-links) at
 each caller is a separate obligation.
 
+### Resolve a reference type
+
+`operation_value_type` follows `Type.element` while the type is a
+reference. [The proof](examples/tables/resolve/LAWS.bend) identifies
+each reference it follows and the exact result, either a negative
+sentinel or the first type of another kind. The
+[path condition](docs/contracts.md#paths-in-either-direction) admits
+forward and backward links. Only the path from the given type matters.
+The proof also establishes the converse. Every input for which the
+model produces a value satisfies the condition.
+
 ## Verify parts of the compiler
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [178 functions](examples/compiler.json)
-in that build. They include 171 compiler routines and seven
+as one optimized Wasm library and proves [179 functions](examples/compiler.json)
+in that build. They include 172 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,625 implemented top-level functions in the checked selfhost sources
+2,624 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
 - `opt_add_safe` and `opt_sub_safe` return true exactly when the signed

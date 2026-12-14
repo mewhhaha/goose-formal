@@ -24,6 +24,7 @@ type Expr is Data:
   Index{slice: Expr, at: Expr}
   Column{table: Expr, address: Expr}
   Earlier{record: Nat, field: Nat, key: Nat, narrow: Bool}
+  Chain{record: Nat, field: Nat, key: Nat, narrow: Bool, gate: S.Gate, start: Expr}
   Walk{record: Nat, field: Nat, slot: Nat, test: Expr, stop: Expr, found: Expr, step: Expr, finish: Expr}
   Endpoint{left: Expr, right: Expr}
   Limit{view: Expr, sum: Expr}
@@ -115,6 +116,8 @@ def walk(fuel: Nat, +slot: Nat, +test: Expr, +stop: Expr, +found: Expr, +step: E
 # Exhaustion reaches Abort and must be excluded by the totality proof.
 def prepare(+env: Env, e: Expr) -> Expr:
   match e:
+    case Chain{record, field, key, narrow, gate, start}:
+      Chain{record,field,key,narrow,gate,prepare(env,start)}
     case Walk{record, field, slot, test, stop, found, step, finish}:
       fuel = S.visits(S.member(lookup(env,record),field))
       walk(fuel,slot,prepare(env,test),prepare(env,stop),prepare(env,found),prepare(env,step),prepare(env,finish))
@@ -218,6 +221,8 @@ def replaces(sym: Nat, rhs: Expr) -> Bool:
 
 def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
   match e:
+    case Chain{record, field, key, narrow, gate, start}:
+      S.check_path(execute(start,env,policy),S.member(lookup(env,record),field),key,narrow,gate)
     case Earlier{record, field, key, narrow}:
       S.earlier(S.member(lookup(env,record),field),key,narrow)
     case Walk{record, field, slot, test, stop, found, step, finish}:
