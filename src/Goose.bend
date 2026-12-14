@@ -24,6 +24,7 @@ type Expr is Data:
   Index{slice: Expr, at: Expr}
   Column{table: Expr, address: Expr}
   Earlier{record: Nat, field: Nat, key: Nat, narrow: Bool}
+  Search{record: Nat, field: Nat, key: Nat, narrow: Bool, column: Nat, small: Bool, wanted: Nat, start: Expr}
   Chain{record: Nat, field: Nat, key: Nat, narrow: Bool, gate: S.Gate, start: Expr}
   Walk{record: Nat, field: Nat, slot: Nat, test: Expr, stop: Expr, found: Expr, step: Expr, finish: Expr}
   Endpoint{left: Expr, right: Expr}
@@ -116,6 +117,8 @@ def walk(fuel: Nat, +slot: Nat, +test: Expr, +stop: Expr, +found: Expr, +step: E
 # Exhaustion reaches Abort and must be excluded by the totality proof.
 def prepare(+env: Env, e: Expr) -> Expr:
   match e:
+    case Search{record, field, key, narrow, column, small, wanted, start}:
+      Search{record,field,key,narrow,column,small,wanted,prepare(env,start)}
     case Chain{record, field, key, narrow, gate, start}:
       Chain{record,field,key,narrow,gate,prepare(env,start)}
     case Walk{record, field, slot, test, stop, found, step, finish}:
@@ -221,6 +224,9 @@ def replaces(sym: Nat, rhs: Expr) -> Bool:
 
 def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
   match e:
+    case Search{record, field, key, narrow, column, small, wanted, start}:
+      S.search(execute(start,env,policy),lookup(env,wanted),S.member(lookup(env,record),field),
+        key,narrow,column,small)
     case Chain{record, field, key, narrow, gate, start}:
       S.check_path(execute(start,env,policy),S.member(lookup(env,record),field),key,narrow,gate)
     case Earlier{record, field, key, narrow}:

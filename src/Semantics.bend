@@ -497,6 +497,7 @@ type Gate is Data:
   BitSet{key: Nat, index: Nat}
   Nonnegative{key: Nat, narrow: Bool}
   Different{key: Nat, narrow: Bool}
+  NotEqual{key: Nat, narrow: Bool, value: Nat}
   AboveZero{}
   Both{left: Gate, right: Gate}
 
@@ -510,6 +511,8 @@ def follows(g: Gate, +i: Nat, +row: List<&2,Nat>) -> Bool:
       Cmp.is_ge(Z.compare(link(narrow,cell(row,key)),0n))
     case Different{key,narrow}:
       Nat.is_ne(link(narrow,cell(row,key)),i)
+    case NotEqual{key,narrow,value}:
+      Nat.is_ne(link(narrow,cell(row,key)),value)
     case AboveZero{}:
       Cmp.is_gt(Z.compare(i,0n))
     case Both{a,b}:
@@ -561,6 +564,14 @@ def check_path(start: Value, table: Value, key: Nat, narrow: Bool, gate: Gate) -
   match start table:
     case Good{Word{i}} Good{Table{+xs}}:
       bit(acyclic(1n+rows(xs),xs,key,narrow,gate,Nil{},i))
+    case _ _:
+      Fault{}
+
+def search(start: Value, wanted: Value, table: Value, key: Nat, narrow: Bool,
+           column: Nat, small: Bool) -> Value:
+  match start wanted:
+    case Good{Word{i}} Good{Word{x}}:
+      check_path(word(i),table,key,narrow,NotEqual{column,small,x})
     case _ _:
       Fault{}
 

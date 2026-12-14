@@ -1206,6 +1206,50 @@ if (name === "at" && signature.projected) {
     bytes.writeInt32LE(bad, cells + 4);
     assert.throws(() => call(l, 0n), /unreachable|unexpected import call/);
   }
+} else if (name === "life_find_exit") {
+  const memory = instance.exports.memory.buffer;
+  const bytes = Buffer.from(memory);
+  const l = 131, frames = 8001;
+  tableHeader(bytes, l + 256, frames, 3);
+  const current = i => bytes.writeBigInt64LE(i, l + 2592);
+  const entry = (i, start) => bytes.writeBigInt64LE(start, frames + 704 * i + 318);
+  entry(0, -1n);
+  entry(2, ids[0]);
+  for (const n of [0, 1, 2, 17, 257]) {
+    const first = bytes.length - n * 53;
+    assert(first > frames + 3 * 704);
+    tableHeader(bytes, l + 336, first, n);
+    bytes.fill(0x5b, first);
+    const order = Array.from({length: n}, (_, i) => (i * 73 + 1) % n);
+    entry(1, n ? BigInt(order[0]) : -1n);
+    const expected = new Map();
+    for (const [k, i] of order.entries()) {
+      const node = k + 1 === n ? -2147483648 : k % 9 - 3;
+      bytes.writeInt32LE(node, first + i * 53);
+      bytes.writeInt32LE(order[k + 1] ?? -2147483648, first + i * 53 + 4);
+      if (!expected.has(BigInt(node))) expected.set(BigInt(node), BigInt(i));
+    }
+    for (let frame = 0; frame < 3; frame++) {
+      current(BigInt(frame));
+      const before = Buffer.from(bytes);
+      for (const x of [-2147483648n, -3n, -2n, -1n, ...ids]) {
+        const absent = frame === 2 ? ids[0] : frame === 0 || !n ? -1n : -2147483648n;
+        assert.equal(call(l, x), frame === 1 ? expected.get(x) ?? absent : absent);
+      }
+      assert.equal(instance.exports.memory.buffer, memory);
+      assert.equal(instance.exports.a.value, 0);
+      assert(bytes.equals(before));
+    }
+  }
+  current(1n);
+  entry(1, 0n);
+  tableHeader(bytes, l + 336, bytes.length - 53, 1);
+  bytes.writeInt32LE(-17, bytes.length - 53);
+  bytes.writeInt32LE(1, bytes.length - 49);
+  assert.equal(call(l, -17n), 0n); // The invalid link is unused.
+  assert.throws(() => call(l, 4n), /unreachable|unexpected import call/);
+  current(3n);
+  assert.throws(() => call(l, -17n), /unreachable|unexpected import call/);
 } else if (name === "life_cycle_head") {
   const memory = instance.exports.memory.buffer;
   const bytes = Buffer.from(memory);

@@ -530,17 +530,22 @@ link while the current ID is positive and the link is nonnegative
 and different from that ID. A self-link ends the walk at its own
 frame. Zero ends it before a load, even for an empty table.
 
+[`life_find_exit`](examples/tables/exit) reads the current frame to
+find the start of an exit list. It returns the first matching exit
+or a negative sentinel. The proof covers both tables. An unused
+link after a match places no restriction on the call.
+
 ## Verify parts of the compiler
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [183 functions](examples/compiler.json)
-in that build. They include 176 compiler routines and seven
+as one optimized Wasm library and proves [184 functions](examples/compiler.json)
+in that build. They include 177 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,620 implemented top-level functions in the checked selfhost sources
+2,619 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
 - `opt_add_safe` and `opt_sub_safe` return true exactly when the signed

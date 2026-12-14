@@ -1013,6 +1013,12 @@ proof checks all three reads and the leading signed comparison with
 zero. A positive index test skips the first row
 entirely.
 
+[Exit lookup](../examples/tables/exit/BACKEND.bend) reads the first
+ID from the frame table, then switches to the descriptor at offset
+336. It checks the initial frame read separately from each node and
+link load in the 53-byte exit rows. The number of exits determines
+the loop budget, regardless of how many frames there are.
+
 ## Assumptions and limits
 
 - Both initial verification and standalone replay read the saved module's

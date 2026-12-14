@@ -40,6 +40,17 @@ def chain(a: S.Value, b: S.Value, +table: S.Value, +key: Nat, +narrow: Bool,
       %p : Refines(S.check_path(S.Good{x},table,key,narrow,gate),S.check_path(_,table,key,narrow,gate))
       refl(S.check_path(S.Good{x},table,key,narrow,gate))
 
+def search(+wanted: S.Value, +a: S.Value, +b: S.Value, +table: S.Value, +key: Nat, +narrow: Bool,
+           +column: Nat, +small: Bool, p: Refines(a,b)) ->
+  Refines(S.search(a,wanted,table,key,narrow,column,small),S.search(b,wanted,table,key,narrow,column,small)):
+  match a:
+    case S.Fault{}:
+      Unit{}
+    case S.Good{x}:
+      %p : Refines(S.search(S.Good{x},wanted,table,key,narrow,column,small),
+                   S.search(_,wanted,table,key,narrow,column,small))
+      refl(S.search(S.Good{x},wanted,table,key,narrow,column,small))
+
 def strict(~op: S.Atom -> S.Atom -> S.Value, a: S.Value, b: S.Value, x: S.Value, y: S.Value,
            p: Refines(a, b), q: Refines(x, y)) ->
   Refines(S.apply(~op, a, x), S.apply(~op, b, y)):
@@ -485,6 +496,9 @@ def execute_simulation(e, env, m):
         +a => +b => G.execute(rest,G.Bind{state,b,G.Bind{out,a,env}},S.Exact{}),
         +a => +b => G.execute(rest,G.Bind{state,b,G.Bind{out,a,env}},S.Modulo{m}),
         +a => +b => execute_simulation(rest,G.Bind{state,b,G.Bind{out,a,env}},m))
+    case G.Search{record, field, key, narrow, column, small, wanted, start}:
+      search(G.lookup(env,wanted),G.execute(start,env,S.Exact{}),G.execute(start,env,S.Modulo{m}),
+             S.member(G.lookup(env,record),field),key,narrow,column,small,execute_simulation(start,env,m))
     case G.Chain{record, field, key, narrow, gate, start}:
       chain(G.execute(start,env,S.Exact{}),G.execute(start,env,S.Modulo{m}),
             S.member(G.lookup(env,record),field),key,narrow,gate,execute_simulation(start,env,m))

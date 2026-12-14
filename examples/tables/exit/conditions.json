@@ -1,0 +1,6 @@
+[
+  {"function": "life_find_exit", "requires":
+    ["acyclic", ["field", "l", "exits"], "next",
+      ["cell", ["field", "l", "frames"], ["field", "l", "frame"], "first_exit"],
+      ["!=", "node", ["param", "node"]]]}
+]

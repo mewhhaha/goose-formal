@@ -209,6 +209,20 @@ that test comes before every field access. A frame whose link is
 negative or refers to itself is the endpoint. A longer reachable
 cycle is rejected.
 
+A search can also compare a signed column to an i64 parameter.
+For [exit lookup](../examples/tables/exit/conditions.json) the first
+ID comes from another table. The `param` form distinguishes the
+argument from the row column of the same name.
+
+```json
+["acyclic", ["field", "l", "exits"], "next",
+  ["cell", ["field", "l", "frames"], ["field", "l", "frame"], "first_exit"],
+  ["!=", "node", ["param", "node"]]]
+```
+
+A missing frame faults when evaluating the starting ID. A match
+makes the row terminal, so its next link may be invalid.
+
 [Chains](../src/Chains.bend) turns a successful check into a list of
 distinct followed IDs and an endpoint. This relation is independent
 of both interpreters. [PathComplete](../src/PathComplete.bend) proves

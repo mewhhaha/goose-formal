@@ -101,7 +101,15 @@ def condition(expr, args):
         require(kind in ("i32", "i64"), "acyclic expects a signed start index")
         if kind == "i32":
             start = ("G.Widen32", start)
-        gate = row_test(expr[4], args, expr[1])
+        test = expr[4]
+        if (isinstance(test, list) and len(test) == 3 and test[0] == "!="
+                and isinstance(test[2], list) and len(test[2]) == 2 and test[2][0] == "param"):
+            name = test[2][1]
+            require(type(name) is str and name in args and args[name][0] == "i64",
+                    "expected an i64 parameter for the search value")
+            compared = link_column(args, expr[1], test[1])
+            return "bit", ("G.Search", *table[1:], *column, *compared, args[name][1], start)
+        gate = row_test(test, args, expr[1])
         return "bit", ("G.Chain", *table[1:], *column, gate, start)
     if op == "cell":
         require(len(expr) == 4 and type(expr[3]) is str, "cell expects a table, index and column")
