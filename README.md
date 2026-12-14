@@ -475,11 +475,13 @@ for a missing token, the other compares the token's interval within
 `Program.text`. [The comparison theorem](src/Window.bend) proves equality
 of the selected byte lists for arbitrary valid offsets and lengths,
 including overlapping slices. A failed range check remains a fault.
+The [Wasm proof](examples/tokens/is/BACKEND.bend) covers the linked
+comparisons at `-O0` and both inlined loops at `-O2`.
 
 ```sh
 ./gooxedo verify ../goose-to-wasm/selfhost/main.goose token_is \
   examples/tokens/is --module ../goose-to-wasm/selfhost/model.goose \
-  --library --contracts examples/tokens/is/conditions.json
+  --wasm -O2 --contracts examples/tokens/is/conditions.json
 ```
 
 The same induction proves [`validation_c_identifier`](examples/iterate/identifier).
@@ -565,13 +567,13 @@ statement about the emitted instructions.
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [186 functions](examples/compiler.json)
-in that build. They include 179 compiler routines and seven
+as one optimized Wasm library and proves [187 functions](examples/compiler.json)
+in that build. They include 180 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,617 implemented top-level functions in the checked selfhost sources
+2,616 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
 - [`token_text` and `token_text_ro`](examples/tokens/text) return an empty

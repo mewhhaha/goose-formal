@@ -955,6 +955,25 @@ the mismatch branch, and the final return. The result agrees with
 elementwise list equality. The compiler plan checks the selected
 top-level body, with no claim about inlined copies at other sites.
 
+[`token_is`](../examples/tokens/is/BACKEND.bend) checks two such
+comparisons inside a caller. A negative or out-of-range token selects
+an empty slice. Otherwise the program borrows the interval between
+the token's start and end offsets. The source contract requires a
+well-formed interval only on this second path. The execution proof
+also relates invalid intervals to a fault.
+
+At `-O0` both branches invoke linked bodies. At `-O2` both are
+inlined. For the empty slice, the initial length and exit tests
+settle the result. For the borrowed interval, the interpreter can
+use the packed length as a bound once it has observed a zero initial
+counter. It checks every increment and keeps a prefix of at least
+nine locals through the register holding the bound. The
+[loop proof](../src/WindowMachine.bend) tracks each slice's base
+and relative index separately. It supplies both bounds for each
+pair of loads, including the explicit check on the second slice
+in the linked code. [TokenCompare.bend](../src/TokenCompare.bend)
+combines those results with the token lookup and the slice checks.
+
 [`validation_c_identifier`](../examples/iterate/identifier/BACKEND.bend)
 uses the same suffix witness with an implicit index. It checks the
 empty path before reading the initial character. Subsequent branches

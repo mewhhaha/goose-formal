@@ -630,6 +630,15 @@ def changed_compiler_loop(work, folder, name):
             raise AssertionError("unexpected reference tag")
         modified = original.replace(tag, "W.Const64{8n}").replace(encoded, "66n, 8n, 81n")
         location = "stop"
+    elif name == "token_is":
+        # Change only the second loop. Advancing two bytes per step
+        # can miss a difference inside an otherwise valid interval.
+        head, op, tail = original.rpartition("W.Const64{1n}")
+        before, encoded, after = tail.rpartition("66n, 1n, 124n")
+        if not op or not encoded or head.count(op) != 1 or before.count(encoded) != 1:
+            raise AssertionError("unexpected inlined token loop")
+        modified = head + "W.Const64{2n}" + before + "66n, 2n, 124n" + after
+        location = "step"
     elif name == "same_bytes":
         # Skip every other byte while retaining the two load checks.
         encoded = "66n, 1n, 124n"
@@ -748,7 +757,7 @@ def compiler_examples(work):
     folders = batch(SELFHOST / "main.goose", ROOT / "examples/compiler.json")
     for name, folder in folders.items():
         run("node", ROOT / "tests/wasm.mjs", folder)
-    for name in ("wb_u", "wb_s", "wb_s_width", "same_bytes", "bytes_hash", "lin_scope_is_inside",
+    for name in ("wb_u", "wb_s", "wb_s_width", "same_bytes", "token_is", "bytes_hash", "lin_scope_is_inside",
                  "operation_value_type"):
         changed_compiler_loop(work, folders[name], name)
     changed_token_start(work, folders["token_text"])

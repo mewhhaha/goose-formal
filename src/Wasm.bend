@@ -1263,6 +1263,14 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Length{len}, s}, state}
     # Length is a packed u32. Index starts at zero and cannot advance
     # past the chosen length. Signed and unsigned i64 comparisons agree.
+    case Eq64{} Push{Length{n}, Push{Length{k}, s}}:
+      Run{ls, Push{Flag{Nat.is_eq(k,n)}, s}, state}
+    case Eq64{} Push{Long{n}, Push{Length{k}, s}}:
+      Run{ls, Push{Flag{Nat.is_eq(k,n)}, s}, state}
+    case Eq64{} Push{Length{n}, Push{Long{k}, s}}:
+      Run{ls, Push{Flag{Nat.is_eq(k,n)}, s}, state}
+    case Ge64{} Push{Long{n}, Push{Index{i, limit}, s}}:
+      Run{ls, Push{Flag{Nat.is_ge(i,n)}, s}, state}
     case GeS64{} Push{Length{n}, Push{Index{i, limit}, s}}:
       Run{ls, Push{Flag{Nat.is_ge(i, n)}, s}, state}
     case Ge64{} Push{Length{n}, Push{Index{i, limit}, s}}:
@@ -1968,8 +1976,8 @@ def resume_locals(body: Code, ls: Locals) -> Locals:
       prefix(9n,ls)
     case Step{Get{i},Step{Const64{0n},Step{GtS64{},ops}}}:
       prefix(9n,ls)
-    case Step{Get{i},Step{Get{j},Step{Ge64{},ops}}}:
-      prefix(9n,ls)
+    case Step{Get{i},Step{Get{+j},Step{Ge64{},ops}}}:
+      prefix(Bool.pick(Nat,Nat.is_lt(j,9n),9n,1n+j),ls)
     case other:
       window(other,ls)
 
@@ -2007,18 +2015,24 @@ def rounds(+fuel: Nat, +body: Code, f: Flow, +m: Nat) -> Flow:
 
 # An unsigned counter loop may enter once for each element and
 # once more to test for completion. An extra backedge still traps.
-def counted(bound: Slot, body: Code, ls: Locals, state: State, m: Nat) -> Flow:
-  match bound:
-    case Long{n}:
+def counted(bound: Slot, counter: Nat, initial: Slot, body: Code, ls: Locals, state: State, m: Nat) -> Flow:
+  match bound initial:
+    case Long{n} _:
       rounds(1n+n,body,Jump{0n,ls,state},m)
-    case _:
+    # A subslice exposes a packed u32 length. Refine the counter
+    # only when the actual local starts at zero. Every increment
+    # still checks the bound before preserving the Index tag.
+    case Length{+n} Long{0n}:
+      frame : Locals = SetAt{counter,Index{0n,n},ls}
+      rounds(1n+n,body,Jump{0n,frame,state},m)
+    case _ _:
       Trap{}
 
 def bounded(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
   match body:
-    case Step{Get{i},Step{Get{+j},Step{Ge64{},ops}}}:
+    case Step{Get{+i},Step{Get{+j},Step{Ge64{},ops}}}:
       +ls = ls
-      counted(get(ls,j),Step{Get{i},Step{Get{j},Step{Ge64{},ops}}},ls,state,m)
+      counted(get(ls,j),i,get(ls,i),Step{Get{i},Step{Get{j},Step{Ge64{},ops}}},ls,state,m)
     case Step{Get{i},Step{Const64{mask},rest}}:
       rounds(limit,Step{Get{i},Step{Const64{mask},rest}},Jump{0n,ls,state},m)
     case Block{Step{Get{i},tail},rest}:

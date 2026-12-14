@@ -2000,7 +2000,7 @@ if (name === "at" && signature.projected) {
     check([c, 95]);
     check([65, 122, 57, 48, c]);
   }
-} else if (name === "token_text" || name === "token_text_ro") {
+} else if (["token_text", "token_text_ro", "token_is"].includes(name)) {
   const {p, bytes, readOnly} = programTables([], [], []);
   const tokens = [[0, 0], [1, 4], [4, 4], [0, 16385], [16385, 16385],
     [127, 256], [10000, 16385], [0, 16386], [1, 0], [-1, 1], [-1, -1],
@@ -2018,8 +2018,44 @@ if (name === "at" && signature.projected) {
     bytes.writeInt32LE(stop, rows + 32 * i + 12);
   });
   assert(wasm.empty_channels);
+  const slice = (p, n) => BigInt(p) | (BigInt(n) << 32n);
+  const compare = (id, ptr, n, expected) => {
+    const before = Buffer.from(bytes.subarray(ptr, ptr + n));
+    const equal = Number(expected.equals(before));
+    assert.equal(call(p, id, slice(ptr, n)), equal);
+    assert(bytes.subarray(ptr, ptr + n).equals(before));
+  };
   readOnly(() => {
     for (const id of ids) {
+      if (name === "token_is") {
+        if (id < 0n || id >= BigInt(tokens.length)) {
+          compare(id, end, 0, Buffer.alloc(0));
+          compare(id, base, 1, Buffer.alloc(0));
+          continue;
+        }
+        const [start, stop] = tokens[Number(id)];
+        if (start < 0 || stop < start || stop > end - base) {
+          assert.throws(() => call(p, id, slice(end, 0)), /unreachable|unexpected import call/);
+          continue;
+        }
+        const expected = bytes.subarray(base + start, base + stop);
+        const n = expected.length, q = rows - n - 7;
+        compare(id, base + start, n, expected);
+        compare(id, base, n, expected);
+        compare(id, base, n === 0 ? 1 : n - 1, expected);
+        const saved = Buffer.from(bytes.subarray(q, q + n));
+        expected.copy(bytes, q);
+        compare(id, q, n, expected);
+        if (n) {
+          for (const at of [0, n >> 1, n - 1]) {
+            bytes[q + at] ^= 0x80;
+            compare(id, q, n, expected);
+            bytes[q + at] ^= 0x80;
+          }
+        }
+        saved.copy(bytes, q);
+        continue;
+      }
       if (id < 0n || id >= BigInt(tokens.length)) {
         assert.equal(call(p, id) >> 32n, 0n);
         continue;
@@ -2035,7 +2071,10 @@ if (name === "at" && signature.projected) {
     }
   });
   tableHeader(bytes, 1213, end, 0);
-  readOnly(() => assert.equal(call(p, 0n) >> 32n, 0n));
+  readOnly(() => {
+    if (name === "token_is") compare(0n, end, 0, Buffer.alloc(0));
+    else assert.equal(call(p, 0n) >> 32n, 0n);
+  });
 } else if (name === "same_bytes") {
   const {memory, a} = instance.exports;
   const bytes = Buffer.from(memory.buffer);
