@@ -343,7 +343,7 @@ if (name in widths || name === "wB_control_offset") {
       assert(before.equals(bytes));
     }
   }
-} else if (name === "cg_result_type" || name === "cc_pool_mode") {
+} else if (["cg_result_type", "cc_pool_mode", "cg_global_pool_stride"].includes(name)) {
   const memory = instance.exports.memory.buffer;
   const bytes = Buffer.from(memory);
   const p = 131;
@@ -353,7 +353,10 @@ if (name in widths || name === "wB_control_offset") {
     bytes.writeUInt32LE(n, header + 4);
     bytes.writeUInt32LE(0, header + 20);
   };
-  const lookup = i => call(p, BigInt(i));
+  const stride = name === "cg_global_pool_stride";
+  const m = 2041;
+  bytes.writeBigInt64LE(0n, m + 476);
+  const lookup = i => stride ? call(p, m, BigInt(i)) : call(p, BigInt(i));
   const missing = i => assert.throws(() => lookup(i), /unreachable|unexpected import call/);
   table(16, 1053, bytes.length, 0);
   table(20, 1093, bytes.length, 0);
@@ -392,13 +395,29 @@ if (name in widths || name === "wB_control_offset") {
     for (const i of [0, 1]) assert.equal(lookup(i), 0n);
     table(16, 1053, nodes, flags.length);
     flags.forEach((v, i) => bytes.writeBigInt64LE(BigInt.asIntN(64, v), nodes + 64 * i + 8));
-    const before = Buffer.from(bytes);
-    for (let i = 2; i < refs.length - 2; i++) {
-      const mode = (flags[Number(refs[i])] >> 17n) & 3n;
-      assert.equal(lookup(i), [0n, 1n, 0n, 2n][Number(mode)]);
+    for (const wide of stride ? [0, 1] : [0]) {
+      if (stride) bytes[signature.globals[0].address] = wide;
+      for (const pool of stride ? [ids[0], -1n, 0n, ids.at(-1)] : [0n]) {
+        bytes.writeBigInt64LE(pool, m + 476);
+        const before = Buffer.from(bytes);
+        if (stride) {
+          for (const i of [ids[0], -1n, 0, 1, refs.length, 1n << 32n, ids.at(-1)]) {
+            assert.equal(lookup(i), 0n);
+          }
+        }
+        for (let i = 2; i < refs.length - 2; i++) {
+          const mode = Number(flags[Number(refs[i])] >> 17n & 3n);
+          const answer = stride ? [0n, wide ? 8n : 4n, 512n, 512n] : [0n, 1n, 0n, 2n];
+          assert.equal(lookup(i), pool < 0n ? 0n : answer[mode]);
+        }
+        assert.deepEqual(bytes, before);
+        for (const i of [refs.length - 2, refs.length - 1]) {
+          if (pool < 0n) assert.equal(lookup(i), 0n);
+          else missing(i);
+        }
+      }
     }
-    assert.deepEqual(bytes, before);
-    for (const i of [refs.length - 2, refs.length - 1, refs.length, ids.at(-1)]) missing(i);
+    if (!stride) for (const i of [refs.length, ids.at(-1)]) missing(i);
   }
   assert.equal(instance.exports.memory.buffer, memory);
   assert.equal(instance.exports.a.value, 0);

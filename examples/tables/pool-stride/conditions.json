@@ -1,0 +1,9 @@
+[
+  {"function": "cg_global_pool_stride", "requires":
+    ["||", ["||", ["||", ["negative", ["field", "m", "pool_global"]], ["negative", "sym"]],
+                    ["signed>=", "sym", ["len", ["field", "p", "symbols"]]]],
+      ["&&", ["<", "sym", ["len", ["field", "p", "symbols"]]],
+        ["||", ["negative", ["cell", ["field", "p", "symbols"], "sym", "node"]],
+          ["<", ["cell", ["field", "p", "symbols"], "sym", "node"],
+            ["len", ["field", "p", "nodes"]]]]]]}
+]

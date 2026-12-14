@@ -82,6 +82,7 @@
   {"function": "cg_scalar_slot_type", "module": "codegen.goose", "proofs": "tables/slot"},
   {"function": "cc_value_form", "module": "codegen_c.goose", "proofs": "tables/form"},
   {"function": "cg_result_type", "module": "codegen.goose", "proofs": "tables/result", "contracts": "tables/result/conditions.json"},
+  {"function": "cg_global_pool_stride", "module": "codegen.goose", "proofs": "tables/pool-stride", "contracts": "tables/pool-stride/conditions.json"},
   {"function": "cc_pool_mode", "module": "codegen_c_storage.goose", "proofs": "tables/pool-mode", "contracts": "tables/pool-mode/conditions.json"},
   {"function": "cg_encoded_scalar", "module": "codegen.goose", "proofs": "tables/encoded"},
   {"function": "cg_unforwarded_type", "module": "codegen.goose", "proofs": "tables/unforwarded"},

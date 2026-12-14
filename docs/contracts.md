@@ -111,6 +111,15 @@ guards the first read before it refers to the node number.
 ]
 ```
 
+The [Wasm generator](../examples/tables/pool-stride) also checks
+`m.pool_global`. When the pool is disabled, or the symbol is outside
+the table, its [contract](../examples/tables/pool-stride/conditions.json)
+requires no valid link. A live link must be in the node table. The
+answer then depends on the flags and the target address width.
+The two generators treat the flags differently. For instance, setting
+only bit 18 yields a stride of 512 in `cg_global_pool_stride` and
+mode zero in `cc_pool_mode`.
+
 A cell expression names a column by its Goose field name. Only columns
 already observed by the program are available. An out-of-range lookup
 in an evaluated condition faults, so the input fails the precondition.
