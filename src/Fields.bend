@@ -30,12 +30,12 @@ def copied(+width: Bool, length: Bool, +room: Bool, size: Bool, fresh: Bool, val
   guard(width,guard(length,guard(width,guard(room,guard(room,last)))))
 
 type Writer is Data:
-  Procedure{code: W.Code, budget: Nat}
+  Procedure{code: W.Code, budget: Nat, base: W.Locals}
 
 def call(writer: Writer, ptr: Nat, xs: List<&2,Nat>, x: Nat, m: Nat, fuel: Nat) -> S.Value:
   match writer:
-    case Procedure{code,budget}:
-      W.run_in(code,H.arguments(ptr,xs,B.low(64n,x)),m,fuel,budget)
+    case Procedure{code,budget,base}:
+      W.run_in(code,H.arguments_in(base,ptr,xs,B.low(64n,x)),m,fuel,budget)
 
 def run(fields: List<&2,Field>, +writer: Writer, +ptr: Nat, +xs: List<&2,Nat>, +ys: List<&2,Nat>,
         +i: Nat, +j: Nat, +cap: Nat, +m: Nat, +fuel: Nat) -> S.Value:

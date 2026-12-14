@@ -581,7 +581,7 @@ def decode(ir, captured, source, stats, module):
     resolver = any(located[i][1].get("runtime") for i in bodies)
     for i, body in bodies.items():
         if "W.RestoreAliases{}" in body.code:
-            expect(captured.tables and resolver, "unexpected forwarding list restore")
+            expect((captured.tables or captured.writer) and resolver, "unexpected forwarding list restore")
         if "W.ReadAliases{}" in body.code and not captured.writer:
             expect(located[i][1].get("runtime") or (captured.tables and resolver),
                    "forwarding list read outside resolver profile")

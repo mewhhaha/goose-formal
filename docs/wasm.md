@@ -525,6 +525,25 @@ branch tests, the mask on each output byte and calls to the loop
 writer on the remaining path. The clauses specify byte sequences for
 every argument, including invalid opcodes and alignments.
 
+The [load and store proofs](../examples/emission/memarg) quantify over
+the module flag `cg_wide` and every 64-bit offset. Each prefix below
+is in hexadecimal and ends with the alignment exponent. The
+[byte specification](../src/Memarg.bend) appends the shortest unsigned
+LEB128 encoding of the offset after that prefix.
+
+| Writer | Narrow target | Wide target |
+| --- | --- | --- |
+| `wa_load` | `28 02` | `29 03` |
+| `wa_store` | `36 02` | `37 03` |
+| `ws_load` | `29 03` | `fd 00 03` |
+| `ws_store` | `37 03` | `fd 0b 03` |
+
+The entry reservation is conservative. Address instructions need room
+for 12 bytes. Slice instructions reserve 31 bytes because the call
+analysis budgets ten bytes for each unsigned field, even when its
+value is constant. The proof follows the actual linked and inlined
+implementations, sharing the same module flag with each callee.
+
 A caller can hold a live scratch frame across one of these calls.
 An optimized body allocates 16 bytes before the call. The callee
 has 32 bytes left of the original 48. Its scratch addresses are

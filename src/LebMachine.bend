@@ -490,8 +490,11 @@ def fast(+xs: List<&2,Nat>, +x: Nat, +slow: S.Value,
     {_ == S.Good{S.Buffer{xs,D.encode(10n,x)}} : S.Value}
   P.dispatch(xs,Nil{},x,a,b,slow,p => first(xs,x,p),p => second(xs,x,p),ok)
 
+def arguments_in(base: W.Locals, ptr: Nat, xs: List<&2,Nat>, x: Nat) -> W.Locals:
+  W.SetAt{1n,W.Wide{x},W.SetAt{0n,output(ptr,xs),base}}
+
 def arguments(ptr: Nat, xs: List<&2,Nat>, x: Nat) -> W.Locals:
-  W.SetAt{1n,W.Wide{x},W.SetAt{0n,output(ptr,xs),W.BaseLocals{}}}
+  arguments_in(W.BaseLocals{},ptr,xs,x)
 
 def allocate(k: Layout, ls: W.Locals) -> W.Locals:
   match k:
@@ -500,17 +503,24 @@ def allocate(k: Layout, ls: W.Locals) -> W.Locals:
     case Framed{n}:
       W.SetAt{3n,W.Frame{0n},W.SetAt{3n,W.Frame{8n},W.SetAt{2n,W.Frame{0n},ls}}}
 
-def start(+k: Layout, ptr: Nat, xs: List<&2,Nat>, +x: Nat) -> W.Locals:
-  W.SetAt{counter(k),W.Wide{x},allocate(k,arguments(ptr,xs,x))}
+def start_in(base: W.Locals, +k: Layout, ptr: Nat, xs: List<&2,Nat>, +x: Nat) -> W.Locals:
+  W.SetAt{counter(k),W.Wide{x},allocate(k,arguments_in(base,ptr,xs,x))}
 
-def section(+k: Layout, +ops: W.Code, ptr: Nat, +xs: List<&2,Nat>, +x: Nat,
+def start(+k: Layout, ptr: Nat, xs: List<&2,Nat>, +x: Nat) -> W.Locals:
+  start_in(W.BaseLocals{},k,ptr,xs,x)
+
+def section_in(base: W.Locals, +k: Layout, +ops: W.Code, ptr: Nat, +xs: List<&2,Nat>, +x: Nat,
             +m: Nat, +limit: Nat, fuel: Nat) -> S.Value:
-  ls = start(k,ptr,xs,x)
+  ls = start_in(base,k,ptr,xs,x)
   input = state(k,xs,Nil{},0n,0n)
   jump = W.rounds(fuel,ops,W.Jump{0n,ls,input},m)
   after = W.limited_in(W.End{},jump,m,limit,budget(k))
   skip = W.limited_in(W.Step{W.Unreachable{},W.End{}},W.leave(after),m,limit,budget(k))
   final(k,W.leave(skip),m,limit)
 
-def entry(+k: Layout, ops: W.Code, ptr: Nat, +xs: List<&2,Nat>, +x: Nat, m: Nat, limit: Nat, fuel: Nat) -> S.Value:
-  select(x,single(xs,x),pair(xs,x),section(k,ops,ptr,xs,x,m,limit,fuel))
+def section(+k: Layout, +ops: W.Code, ptr: Nat, +xs: List<&2,Nat>, +x: Nat,
+            +m: Nat, +limit: Nat, fuel: Nat) -> S.Value:
+  section_in(W.BaseLocals{},k,ops,ptr,xs,x,m,limit,fuel)
+
+def entry_in(base: W.Locals, +k: Layout, ops: W.Code, ptr: Nat, +xs: List<&2,Nat>, +x: Nat, m: Nat, limit: Nat, fuel: Nat) -> S.Value:
+  select(x,single(xs,x),pair(xs,x),section_in(base,k,ops,ptr,xs,x,m,limit,fuel))

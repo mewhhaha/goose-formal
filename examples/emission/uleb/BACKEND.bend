@@ -13,7 +13,7 @@ import ./LebMachine.bend as H
 import ./LebCall.bend as Call
 
 def arguments(+xs: List<&2,Nat>, +x: Nat, +ptr: Nat) ->
-  {Target.inputs(xs,x,ptr) == H.arguments(ptr,xs,B.low(64n,x)) : W.Locals}:
+  {Target.inputs(xs,x,ptr) == H.arguments_in(W.BaseLocals{},ptr,xs,B.low(64n,x)) : W.Locals}:
   {==}
 
 def root() -> {Call.code() == Target.code() : W.Code}:
@@ -30,11 +30,11 @@ def Target.execution(xs,x,ptr,m):
   +m = m
   +v : S.Atom = S.Buffer{xs,D.encode(10n,B.low(64n,x))}
   +source = G.eval(C.tree(),C.inputs(xs,x),S.Modulo{m})
-  %Equal.sym(W.Locals,Target.inputs(xs,x,ptr),H.arguments(ptr,xs,B.low(64n,x)),arguments(xs,x,ptr)) :
+  %Equal.sym(W.Locals,Target.inputs(xs,x,ptr),H.arguments_in(W.BaseLocals{},ptr,xs,B.low(64n,x)),arguments(xs,x,ptr)) :
     {W.run(Target.code(),_,m) == source : S.Value}
-  %root() : {W.run(_,H.arguments(ptr,xs,B.low(64n,x)),m) == source : S.Value}
-  Equal.trans(S.Value,W.run(Call.code(),H.arguments(ptr,xs,B.low(64n,x)),m),S.Good{v},source,
-    Equal.trans(S.Value,W.run(Call.code(),H.arguments(ptr,xs,B.low(64n,x)),m),
-      W.run_in(Call.code(),H.arguments(ptr,xs,B.low(64n,x)),m,10n,Call.space()),S.Good{v},
-      primary(H.arguments(ptr,xs,B.low(64n,x)),m),Call.correct(xs,x,ptr,m)),
+  %root() : {W.run(_,H.arguments_in(W.BaseLocals{},ptr,xs,B.low(64n,x)),m) == source : S.Value}
+  Equal.trans(S.Value,W.run(Call.code(),H.arguments_in(W.BaseLocals{},ptr,xs,B.low(64n,x)),m),S.Good{v},source,
+    Equal.trans(S.Value,W.run(Call.code(),H.arguments_in(W.BaseLocals{},ptr,xs,B.low(64n,x)),m),
+      W.run_in(Call.code(),H.arguments_in(W.BaseLocals{},ptr,xs,B.low(64n,x)),m,10n,Call.space()),S.Good{v},
+      primary(H.arguments_in(W.BaseLocals{},ptr,xs,B.low(64n,x)),m),Call.correct(xs,x,ptr,m)),
     Equal.sym(S.Value,source,S.Good{v},R.returned(C.tree(),C.inputs(xs,x),m,v,L.emit(xs,x))))

@@ -22,7 +22,7 @@ def layout(+data: List<&2,Nat>) ->
 def program(+fuel: Nat, +xs: List<&2,Nat>, +data: List<&2,Nat>,
             +ptr: Nat, +data_ptr: Nat, +m: Nat) ->
   {W.run_with(Target.code(),Target.inputs(xs,data,ptr,data_ptr),m,fuel) ==
-   Y.run(fields(data),Y.Procedure{Call.code(),Call.space()},ptr,xs,Nil{},0n,0n,
+   Y.run(fields(data),Y.Procedure{Call.code(),Call.space(),W.BaseLocals{}},ptr,xs,Nil{},0n,0n,
          Y.capacity(fields(data)),m,fuel) : S.Value}:
   {==}
 
@@ -35,7 +35,7 @@ def Target.execution(xs,data,ptr,data_ptr,m):
   +fs = fields(data)
   +want = L.bytes(data)
   +env = C.inputs(xs,data)
-  Y.certified(fs,Target.code(),Target.inputs(xs,data,ptr,data_ptr),Y.Procedure{Call.code(),Call.space()},ptr,xs,m,
+  Y.certified(fs,Target.code(),Target.inputs(xs,data,ptr,data_ptr),Y.Procedure{Call.code(),Call.space(),W.BaseLocals{}},ptr,xs,m,
     want,G.eval(C.tree(),env,S.Modulo{m}),program(10n,xs,data,ptr,data_ptr,m),
     F.all(fs,ptr,m),layout(data),
     R.returned(C.tree(),env,m,S.Buffer{xs,want},L.emit(xs,data)))

@@ -425,13 +425,13 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [115 functions](examples/compiler.json)
-in that build. They include 108 compiler routines and seven
+as one optimized Wasm library and proves [119 functions](examples/compiler.json)
+in that build. They include 112 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,688 implemented top-level functions in the checked selfhost sources
+2,684 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
 - The contracts for `cg_fixed_vectors` and `cg_raw_append_type` check
@@ -456,6 +456,9 @@ as unproved. This count depends on the checkout.
   of the opcode and the shortest unsigned encoding of the immediate.
   [`wb_mem`](examples/emission/memory) places the low seven bits of
   the alignment between the opcode and encoded offset.
+- The [address and slice load and store writers](examples/emission/memarg)
+  choose the opcode, alignment and optional SIMD prefix for each target,
+  then append the shortest unsigned encoding of the offset.
 - [Names](examples/emission/name), [sections](examples/emission/section),
   [signatures](examples/emission/signature), [imports](examples/emission/import)
   and [exports](examples/emission/export) append the specified fields

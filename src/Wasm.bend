@@ -1007,6 +1007,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Small{x}, s}, state}
     case Wrap64{} Push{Wide{x}, s}:
       Run{ls, Push{Full32{B.low(32n, x)}, s}, state}
+    # A caller may pass an i64 constant where a separately compiled
+    # helper wraps and masks its argument before writing a byte.
+    case And32{} Push{Mask{}, Push{Offset{x}, s}}:
+      Run{ls, Push{Small{B.low(8n,B.low(32n,x))}, s}, state}
     case And32{} Push{Mask{}, Push{Flag{b}, s}}:
       Run{ls, Push{Flag{b}, s}, state}
     case And32{} Push{Mask{}, Push{Small{x}, s}}:

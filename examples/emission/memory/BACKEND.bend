@@ -33,7 +33,7 @@ def select(+writer: Y.Writer, +xs: List<&2,Nat>, +opcode: Nat, +a: Nat, +x: Nat,
 
 def program(+fuel: Nat, +xs: List<&2,Nat>, +opcode: Nat, +a: Nat, +x: Nat, +ptr: Nat, +m: Nat) ->
   {W.run_with(Target.code(),Target.inputs(xs,opcode,a,x,ptr),m,fuel) ==
-   paths(Y.Procedure{Call.code(),Call.space()},fuel,xs,opcode,a,x,ptr,m) : S.Value}:
+   paths(Y.Procedure{Call.code(),Call.space(),W.BaseLocals{}},fuel,xs,opcode,a,x,ptr,m) : S.Value}:
   {==}
 
 def Target.execution(xs,opcode,a,x,ptr,m):
@@ -46,7 +46,7 @@ def Target.execution(xs,opcode,a,x,ptr,m):
   +fs = fields(opcode,a,x)
   +want : S.Atom = S.Buffer{xs,L.bytes(opcode,a,x)}
   +env = C.inputs(xs,opcode,a,x)
-  I.link(Target.code(),Target.inputs(xs,opcode,a,x,ptr),m,paths(Y.Procedure{Call.code(),Call.space()},10n,xs,opcode,a,x,ptr,m),
+  I.link(Target.code(),Target.inputs(xs,opcode,a,x,ptr),m,paths(Y.Procedure{Call.code(),Call.space(),W.BaseLocals{}},10n,xs,opcode,a,x,ptr,m),
     G.eval(C.tree(),env,S.Modulo{m}),S.Good{want},program(10n,xs,opcode,a,x,ptr,m),
-    select(Y.Procedure{Call.code(),Call.space()},xs,opcode,a,x,ptr,m,F.all(fs,ptr,m)),
+    select(Y.Procedure{Call.code(),Call.space(),W.BaseLocals{}},xs,opcode,a,x,ptr,m,F.all(fs,ptr,m)),
     R.returned(C.tree(),env,m,want,L.emit(xs,opcode,a,x)))

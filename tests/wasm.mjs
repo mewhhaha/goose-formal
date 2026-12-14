@@ -166,6 +166,10 @@ const wordOps = {
   wa_from_i32: [[], [0xad]], wa_to_i32: [[], [0xa7]], wa_truth: [[], [0x50, 0x45]],
   ws_ptr: [[0xa7], [0xfd, 0x1d, 0x00]],
 };
+const memarg = {
+  wa_load: [[0x28, 2], [0x29, 3]], wa_store: [[0x36, 2], [0x37, 3]],
+  ws_load: [[0x29, 3], [0xfd, 0, 3]], ws_store: [[0x37, 3], [0xfd, 11, 3]],
+};
 if (name in widths || name === "wB_control_offset") {
   const {name: flag, address} = signature.globals[0];
   assert.equal(flag, name === "cache_watch_active" ? "watch_active" : "cg_wide");
@@ -1364,17 +1368,23 @@ if (name in widths || name === "wB_control_offset") {
     }
   }
   console.log(name, checks, "memory comparisons");
-} else if (name in wordOps || ["wb_u", "wb_s", "wb_op", "wb_mem", "wb_pair", "wb_triplet", "wb_copy", "wb_fill"].includes(name)) {
+} else if (name in wordOps || name in memarg || ["wb_u", "wb_s", "wb_op", "wb_mem", "wb_pair", "wb_triplet", "wb_copy", "wb_fill"].includes(name)) {
   const memory = instance.exports.memory.buffer;
   const actual = Buffer.from(memory);
   const expected = Buffer.from(actual);
   const literal = {wb_copy: [0xfc, 10, 0, 0], wb_fill: [0xfc, 11, 0]}[name];
   const integer = name === "wb_u" || name === "wb_s";
   const immediate = {wb_op: 11, wb_mem: 12}[name];
-  const width = literal?.length ?? immediate ?? (name in wordOps ? ({ws_ptr: 12, wa_truth: 2}[name] ?? 1)
-    : integer ? 10 : name === "wb_pair" ? 2 : 3);
+  const reserve = {ws_ptr: 12, wa_truth: 2, wa_load: 12, wa_store: 12, ws_load: 31, ws_store: 31};
+  const width = literal?.length ?? immediate ?? reserve[name] ??
+    (name in wordOps ? 1 : integer ? 10 : name === "wb_pair" ? 2 : 3);
   const vectors = [];
-  if (name in wordOps) {
+  if (name in memarg) {
+    assert.equal(signature.globals[0].name, "cg_wide");
+    for (const [args, encoded] of lebVectors(false)) {
+      for (const bit of [0, 1]) vectors.push([args, [...memarg[name][bit], ...encoded], bit]);
+    }
+  } else if (name in wordOps) {
     assert.equal(signature.globals[0].name, "cg_wide");
     for (const bit of [0, 1]) vectors.push([[], wordOps[name][bit], bit]);
   } else if (integer) {

@@ -21,12 +21,12 @@ def k() -> H.Layout:
 def ops() -> W.Code:
   H.body(code())
 
-def emitted(+fuel: Nat, +ptr: Nat, +xs: List<&2,Nat>, +x: Nat, +m: Nat) ->
-  {W.run_in(code(),H.arguments(ptr,xs,x),m,fuel,space()) == H.entry(k(),ops(),ptr,xs,x,m,fuel,fuel) : S.Value}:
+def emitted(+base: W.Locals, +fuel: Nat, +ptr: Nat, +xs: List<&2,Nat>, +x: Nat, +m: Nat) ->
+  {W.run_in(code(),H.arguments_in(base,ptr,xs,x),m,fuel,space()) == H.entry_in(base,k(),ops(),ptr,xs,x,m,fuel,fuel) : S.Value}:
   {==}
 
-def start(+n: Nat, +ptr: Nat, +xs: List<&2,Nat>, +x: Nat, +m: Nat) ->
-  {H.section(k(),ops(),ptr,xs,x,m,10n,n) == H.run(n,k(),ops(),H.start(k(),ptr,xs,x),ptr,xs,Nil{},x,m) : S.Value}:
+def start(+base: W.Locals, +n: Nat, +ptr: Nat, +xs: List<&2,Nat>, +x: Nat, +m: Nat) ->
+  {H.section_in(base,k(),ops(),ptr,xs,x,m,10n,n) == H.run(n,k(),ops(),H.start_in(base,k(),ptr,xs,x),ptr,xs,Nil{},x,m) : S.Value}:
   match n:
     case 0n:
       {==}
@@ -70,27 +70,32 @@ def traversal(n,ls,ptr,xs,ys,x,m,fit,room):
         H.advance(i,k(),ops(),ls,ptr,xs,ys,x,m,fit,room,
           +next => +bs => f => r => traversal(i,next,ptr,xs,bs,B.high(7n,x),m,f,r)))
 
-def complete(+n: Nat, +ptr: Nat, +xs: List<&2,Nat>, +x: Nat, +m: Nat, fit: D.Fits(n,x), room: H.Room(n,0n)) ->
-  {H.section(k(),ops(),ptr,xs,x,m,10n,n) == S.Good{S.Buffer{xs,D.encode(n,x)}} : S.Value}:
-  +ls = H.start(k(),ptr,xs,x)
-  +a = H.section(k(),ops(),ptr,xs,x,m,10n,n)
+def complete(+base: W.Locals, +n: Nat, +ptr: Nat, +xs: List<&2,Nat>, +x: Nat, +m: Nat, fit: D.Fits(n,x), room: H.Room(n,0n)) ->
+  {H.section_in(base,k(),ops(),ptr,xs,x,m,10n,n) == S.Good{S.Buffer{xs,D.encode(n,x)}} : S.Value}:
+  +ls = H.start_in(base,k(),ptr,xs,x)
+  +a = H.section_in(base,k(),ops(),ptr,xs,x,m,10n,n)
   +b = H.run(n,k(),ops(),ls,ptr,xs,Nil{},x,m)
   +c : S.Value = S.Good{S.Buffer{xs,D.encode(n,x)}}
-  Equal.trans(S.Value,a,b,c,start(n,ptr,xs,x,m),traversal(n,ls,ptr,xs,Nil{},x,m,fit,room))
+  Equal.trans(S.Value,a,b,c,start(base,n,ptr,xs,x,m),traversal(n,ls,ptr,xs,Nil{},x,m,fit,room))
 
-def pick(+fuel: Nat, +ptr: Nat, +xs: List<&2,Nat>, +x: Nat, +m: Nat,
-         done: {H.section(k(),ops(),ptr,xs,x,m,fuel,fuel) == S.Good{S.Buffer{xs,D.encode(10n,x)}} : S.Value}) ->
-  {W.run_in(code(),H.arguments(ptr,xs,x),m,fuel,space()) ==
+def pick(+base: W.Locals, +fuel: Nat, +ptr: Nat, +xs: List<&2,Nat>, +x: Nat, +m: Nat,
+         done: {H.section_in(base,k(),ops(),ptr,xs,x,m,fuel,fuel) == S.Good{S.Buffer{xs,D.encode(10n,x)}} : S.Value}) ->
+  {W.run_in(code(),H.arguments_in(base,ptr,xs,x),m,fuel,space()) ==
    S.Good{S.Buffer{xs,D.encode(10n,x)}} : S.Value}:
-  +slow = H.section(k(),ops(),ptr,xs,x,m,fuel,fuel)
+  +slow = H.section_in(base,k(),ops(),ptr,xs,x,m,fuel,fuel)
   +expected : S.Value = S.Good{S.Buffer{xs,D.encode(10n,x)}}
-  Equal.trans(S.Value,W.run_in(code(),H.arguments(ptr,xs,x),m,fuel,space()),
-    H.entry(k(),ops(),ptr,xs,x,m,fuel,fuel),expected,
-    emitted(fuel,ptr,xs,x,m),H.fast(xs,x,slow,done))
+  Equal.trans(S.Value,W.run_in(code(),H.arguments_in(base,ptr,xs,x),m,fuel,space()),
+    H.entry_in(base,k(),ops(),ptr,xs,x,m,fuel,fuel),expected,
+    emitted(base,fuel,ptr,xs,x,m),H.fast(xs,x,slow,done))
 
-def correct(+xs: List<&2,Nat>, +x: Nat, +ptr: Nat, +m: Nat) ->
-  {W.run_in(code(),H.arguments(ptr,xs,B.low(64n,x)),m,10n,space()) ==
+def correct_in(+base: W.Locals, +xs: List<&2,Nat>, +x: Nat, +ptr: Nat, +m: Nat) ->
+  {W.run_in(code(),H.arguments_in(base,ptr,xs,B.low(64n,x)),m,10n,space()) ==
    S.Good{S.Buffer{xs,D.encode(10n,B.low(64n,x))}} : S.Value}:
   +v = B.low(64n,x)
-  done = complete(10n,ptr,xs,v,m,D.word(x),H.capacity())
-  pick(10n,ptr,xs,v,m,done)
+  done = complete(base,10n,ptr,xs,v,m,D.word(x),H.capacity())
+  pick(base,10n,ptr,xs,v,m,done)
+
+def correct(+xs: List<&2,Nat>, +x: Nat, +ptr: Nat, +m: Nat) ->
+  {W.run_in(code(),H.arguments_in(W.BaseLocals{},ptr,xs,B.low(64n,x)),m,10n,space()) ==
+   S.Good{S.Buffer{xs,D.encode(10n,B.low(64n,x))}} : S.Value}:
+  correct_in(W.BaseLocals{},xs,x,ptr,m)
