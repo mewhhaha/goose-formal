@@ -374,7 +374,7 @@ class Target:
             locals_ = f"W.SetAt{{{index}n, W.Dest{{dest, 0n}}, {locals_}}}"
         binder = "".join(f"  for {param.lstrip('+')}\n" for param in params)
         vals = ", ".join(names)
-        wasm = f"W.run(code(), inputs({vals}), m)"
+        wasm = capture.machine("", vals)
         goose = f"G.eval(C.tree(), C.inputs({args}), S.Modulo{{m}})"
         body = "  {==}"
         booleans = [f"p{i}" for i, t in enumerate(parameters) if t == 1]
@@ -422,7 +422,7 @@ class Target:
         arguments = ", ".join(names + ["m"])
         implementation = "" if manual else f"def execution({arguments}):\n{body}\n"
         prefix = "Target." if manual else ""
-        invocation = f"W.run({prefix}code(), {prefix}inputs({vals}), m)"
+        invocation = capture.machine(prefix, vals)
         transfer = (f"preservation({args}, m, answer, ok)" if manual and capture.traversal
                     else f"R.{lemma}(C.tree(), C.inputs({args}), m, answer, ok)")
         finish = f"""def {prefix}compiled({arguments}, answer, ok):

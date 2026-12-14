@@ -971,6 +971,25 @@ conversion requires the candidate to agree with the loop actually
 executed. The final packed length comes from that counter. The cursor
 store uses the full field width.
 
+## Table walks
+
+For a cursor following table links, the capture identifies the exact
+record slot and field used by the assignment. The kernel checks that
+`W.walk` receives the corresponding row list. The source and machine
+each allow one visit per row plus one for the final guard.
+`G.prepare` unfolds the source walk into conditionals and bindings.
+`W.rounds` consumes a visit on each jump to the loop header. Running
+out of visits faults. The [path theorem](../src/Links.bend) rules out
+exhaustion for the admitted scope tables.
+
+The [ancestor proof](../examples/tables/ancestors/BACKEND.bend) follows
+the actual branches, including the early return before the parent load.
+It checks the table descriptor at offset 68, the row stride of 120 bytes
+and the parent field at offset zero. On re-entry the machine caches the
+first nine locals. [Backedge](../src/Backedge.bend) proves that each
+lookup still returns the same value. [Iteration](../src/Iteration.bend)
+connects the loop exits to the enclosing blocks and return instructions.
+
 ## Assumptions and limits
 
 - Both initial verification and standalone replay read the saved module's

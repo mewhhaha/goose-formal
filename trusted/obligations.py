@@ -99,7 +99,7 @@ law calls:
         if target[0].metadata.get("result_abi") == "indirect":
             names.append("dest")
             context += "  for +dest: Nat\n"
-        machine = f"W.run(Target.code(), Target.inputs({', '.join(names)}), m)"
+        machine = capture.machine("Target.", ", ".join(names))
         transport = "Target.compiled"
     else:
         machine = f"G.eval(C.tree(), C.inputs({args}), S.Modulo{{m}})"

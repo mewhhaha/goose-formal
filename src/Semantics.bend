@@ -455,6 +455,41 @@ def find_field(record: Atom, +ordinal: Nat) -> Value:
     case _:
       Fault{}
 
+# A walk can visit each row once and still test a final sentinel.
+# Exhaustion is a fault, never an implicit successful return.
+def visits(table: Value) -> Nat:
+  match table:
+    case Good{Table{xs}}:
+      1n+rows(xs)
+    case _:
+      0n
+
+def link(narrow: Bool, n: Nat) -> Nat:
+  match narrow:
+    case True{}:
+      B.extend(31n,32n,n)
+    case False{}:
+      n
+
+def prior(+parent: Nat, index: Nat) -> Bool:
+  Bool.or(Cmp.is_lt(Z.compare(parent,0n)),Nat.is_lt(parent,index))
+
+# Each link is a negative sentinel or an index in the strict
+# prefix of the table. The index passed here is the row number.
+def descending(xs: List<&2,List<&2,Nat>>, +index: Nat, +key: Nat, +narrow: Bool) -> Bool:
+  match xs:
+    case Nil{}:
+      True{}
+    case row <> more:
+      Bool.and(prior(link(narrow,cell(row,key)),index),descending(more,1n+index,key,narrow))
+
+def earlier(table: Value, key: Nat, narrow: Bool) -> Value:
+  match table:
+    case Good{Table{xs}}:
+      bit(descending(xs,0n,key,narrow))
+    case _:
+      Fault{}
+
 def member(record: Value, ordinal: Nat) -> Value:
   match record:
     case Good{r}:

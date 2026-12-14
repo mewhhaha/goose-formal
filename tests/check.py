@@ -593,6 +593,15 @@ def changed_compiler_loop(work, folder, name):
         modified = original.replace(literal, literal.replace("8n]}", "9n]}"))
         modified = modified.replace(encoded, encoded.replace("120n", "121n"))
         location = "enter"
+    elif name == "lin_scope_is_inside":
+        # Exit after loading just one parent instead of testing it.
+        edge = "W.Set{6n},\n    W.Step{W.Br{0n}"
+        encoded = "41n, 3n, 0n, 33n, 6n, 12n, 0n"
+        if original.count(edge) != 1 or original.count(encoded) != 1:
+            raise AssertionError("unexpected parent walk backedge")
+        modified = original.replace(edge, edge.replace("Br{0n}", "Br{1n}"))
+        modified = modified.replace(encoded, encoded[:-2] + "1n")
+        location = "stop"
     elif name == "same_bytes":
         # Skip every other byte while retaining the two load checks.
         encoded = "66n, 1n, 124n"
@@ -623,6 +632,24 @@ def changed_compiler_loop(work, folder, name):
     if not check.returncode or f"Location: {location}" not in tail:
         raise AssertionError(f"unexpected loop proof result: {tail}")
     print(f"A re-encoded change to the {name} loop was rejected")
+
+
+def unchecked_links(work, folder):
+    case = work / "cyclic_scope"
+    shutil.copytree(folder, case)
+    # Checking only the starting row admits parent cycles. Ensure the
+    # proof cannot be reused without the ordering premise.
+    req = case / "Requires.bend"
+    original = req.read_text()
+    condition = "G.Earlier{0n, 7n, 0n, False{}}"
+    if original.count(condition) != 1:
+        raise AssertionError("missing parent order check")
+    req.write_text(original.replace(condition, "G.Boolean{True{}}"))
+    check = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case,
+                           capture_output=True, text=True)
+    if not check.returncode or "Safety.total" not in check.stdout + check.stderr:
+        raise AssertionError(f"unexpected cyclic scope verdict: {check}")
+    print("A weakened scope contract admitting parent cycles was rejected")
 
 
 def changed_signature(work, folder):
@@ -693,8 +720,9 @@ def compiler_examples(work):
     folders = batch(SELFHOST / "main.goose", ROOT / "examples/compiler.json")
     for name, folder in folders.items():
         run("node", ROOT / "tests/wasm.mjs", folder)
-    for name in ("wb_u", "wb_s", "wb_s_width", "same_bytes", "bytes_hash"):
+    for name in ("wb_u", "wb_s", "wb_s_width", "same_bytes", "bytes_hash", "lin_scope_is_inside"):
         changed_compiler_loop(work, folders[name], name)
+    unchecked_links(work, folders["lin_scope_is_inside"])
     changed_accumulator_type(work, folders["bytes_hash"])
     oversized_decimal(work, folders["node_extra_bucket"])
     changed_signature(work, folders["wb_signature"])

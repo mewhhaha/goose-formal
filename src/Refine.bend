@@ -475,6 +475,10 @@ def execute_simulation(e, env, m):
         +a => +b => G.execute(rest,G.Bind{state,b,G.Bind{out,a,env}},S.Exact{}),
         +a => +b => G.execute(rest,G.Bind{state,b,G.Bind{out,a,env}},S.Modulo{m}),
         +a => +b => execute_simulation(rest,G.Bind{state,b,G.Bind{out,a,env}},m))
+    case G.Earlier{record, field, key, narrow}:
+      refl(S.earlier(S.member(G.lookup(env,record),field),key,narrow))
+    case G.Walk{record, field, slot, test, stop, found, step, finish}:
+      Unit{}
     case G.Each{src, item, index, acc, body, finish}:
       Unit{}
     case G.Loop{limit, out, state, body}:

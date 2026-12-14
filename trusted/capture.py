@@ -103,6 +103,19 @@ def projected_records(function):
     return [record, *record.get("others", [])] if record else []
 
 
+def walk_parameter(function):
+    """The projected table that supplies the row count for a terminal walk."""
+    if "walk" not in function:
+        return None
+    index = 0
+    for record, slot in zip(projected_records(function), function["slots"]):
+        for field in record["observed"]:
+            if [slot, field["ordinal"]] == function["walk"] and "table" in field:
+                return index
+            index += 1
+    raise ValueError("IR capture: walk bound is not a projected table")
+
+
 def borrows(function):
     leading = function.get("reference") or function.get("writer")
     return [leading] if leading else projected_records(function)
@@ -115,6 +128,11 @@ class Capture:
     definitions: list
     evidence: dict
     checked_rows: dict | None = None
+
+    def machine(self, prefix, vals):
+        args = f"{prefix}code(), {prefix}inputs({vals}), m"
+        bound = walk_parameter(self.evidence["functions"][0])
+        return f"W.walk({args}, p{bound})" if bound is not None else f"W.run({args})"
 
     def rows_json(self):
         require(self.checked_rows is not None, "missing checked rows")
@@ -956,14 +974,16 @@ class Projection:
                 "expected assignment to a local name")
         binding = self.bindings[sym]
         decl = row(self.nodes, binding["node"])
+        rhs = row(self.nodes, n["right"])
+        widen = n["integer"] == 36 and lhs["type_id"] == 5 and rhs["type_id"] == 4
         require(decl["kind"] == 10 and decl["flags"] & 1 and lhs["type_id"] in TYPES
-                and lhs["type_id"] == decl["type_id"] == row(self.nodes, n["right"])["type_id"],
-                "expected an unconverted mutable local assignment")
+                and lhs["type_id"] == decl["type_id"] and (widen or lhs["type_id"] == rhs["type_id"]),
+                "expected a compatible mutable local assignment")
         value = self.term(n["right"], scope)
         slot = binding["slot"]
         if token["text"] == "=":
             require(n["integer"] == 36, "expected ordinary assignment")
-            return slot, value
+            return slot, f"G.Widen32{{{value}}}" if widen else value
         op = {("^=", 33): "BitXor", ("*=", 28): "Multiply", ("|=", 32): "BitOr"}.get(
             (token["text"], n["integer"]))
         ty = lhs["type_id"]
@@ -1055,6 +1075,8 @@ class Projection:
                     return self.traverse(fn, second, statements[-1], results, scope, n)
                 if second and second["kind"] == 10 and second["flags"] & 1:
                     return self.counting_loop(fn, n, second, next(pending, None), statements[-1], results, scope)
+                if second and second["kind"] == 28 and self.functions[fn["id"]].get("projected"):
+                    return self.walk(fn, n, second, statements[-1], results, scope)
                 prefixes.append(self.scan(fn, n, second, scope))
             elif n["kind"] == 10:
                 if n["type_id"] not in TYPES and row(self.types, n["type_id"])["kind"] in (7, 8):
@@ -1087,6 +1109,56 @@ class Projection:
             else:
                 raise ValueError(f"IR capture: unsupported statement {n['id']}")
         return self.returned(fn, statements[-1], results, scope)
+
+    def walk(self, fn, decl, loop, last, results, scope):
+        """One mutable cursor, an optional early return and a table link."""
+        entry = self.functions[fn["id"]]
+        get = lambda i: row(self.nodes, i)
+        block = get(loop["right"])
+        self.record(block)
+        require(entry["index"] == 0 and len(results) == 1 and loop["next"] == last["id"]
+                and self.record(loop)["text"] == "while" and loop["type_id"] == 0
+                and loop["third"] == loop["coerced_type"] == loop["captures"] == -1
+                and block["kind"] == 11 and get(loop["left"])["type_id"] == 1
+                and decl["type_id"] == get(decl["right"])["type_id"] == 5,
+                "expected a terminal table walk with an i64 cursor")
+        seed = self.term(decl["right"], scope)
+        slot = self.bind(fn, decl, 10, scope, mutable=True)
+        test = self.term(loop["left"], scope)
+        body = list(chain(self.nodes, block["first"]))
+        require(len(body) in (1, 2), "expected table link with optional early return")
+        stop, found = "G.Boolean{False{}}", "G.Abort{}"
+        if len(body) == 2:
+            guard = body[0]
+            self.record(guard)
+            branch = get(guard["right"])
+            self.record(branch)
+            require(guard["kind"] == 27 and guard["type_id"] == 0 and guard["third"] == -1
+                    and get(guard["left"])["type_id"] == 1 and branch["kind"] == 11,
+                    "expected early return from table walk")
+            stop = self.term(guard["left"], scope)
+            found = "G.Block{" + self.returned(fn, get(branch["first"]), results, scope) + "}"
+        change = body[-1]
+        updated, step = self.local_assign(change, scope)
+        rhs = get(change["right"])
+        require(updated == slot and change["integer"] == 36 and rhs["kind"] == 21,
+                "expected the next cursor from a table column")
+        index = get(rhs["left"])
+        key = get(index["right"])
+        require(index["kind"] == 22 and key["kind"] == 17 and key["symbol"] == decl["symbol"],
+                "expected a link indexed by the cursor")
+        _, table = self.row_index(index, scope)
+        # Bind the budget to the same input projection that was used
+        # by the actual load. No control flow is inferred from its name.
+        sources = [(s, f["ordinal"]) for r, s in zip(projected_records(entry), entry["slots"])
+                   for f in r["observed"] if f.get("table") is table]
+        require(len(sources) == 1, "expected a unique table for the cursor link")
+        root, field = sources[0]
+        finish = self.returned(fn, last, results, scope)
+        entry["traversal"] = True
+        entry["walk"] = [root, field]
+        return (f"G.Let{{{slot}n, {seed}, G.Walk{{{root}n, {field}n, {slot}n, "
+                f"{test}, {stop}, {found}, {step}, {finish}}}}}")
 
     def traverse(self, fn, loop, last, results, scope, accumulator=None):
         source = row(self.nodes, loop["left"])

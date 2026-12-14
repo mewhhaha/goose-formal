@@ -160,6 +160,27 @@ also shows how to follow a signed 32-bit link through three tables.
 The kernel audit reconstructs the table and column ordinals and checks
 the entire condition against the term in the proof.
 
+### Descending links
+
+The [scope lookup](../examples/tables/ancestors/lin.json) uses
+
+```json
+["&&", ["earlier", ["field", "c", "scopes"], "parent"],
+       ["||", ["negative", "inner_scope"],
+              ["<", "inner_scope", ["len", ["field", "c", "scopes"]]]]]
+```
+
+`earlier` checks **every row** of the projected table. At row `i` the
+named signed i32 or i64 column must be negative or less than `i`.
+An i32 link is sign extended. Row zero can only have a negative parent.
+Each nonnegative step strictly decreases the row number, so no path can
+cycle. Together with the starting condition this gives a finite path of
+valid row indices, including an empty path for a negative start.
+
+An acyclic table with a forward link can fail this condition, even if a
+particular lookup would stop immediately. The proof does not establish
+how the compiler builds these tables.
+
 ## Specify the return value
 
 The automatic prover can check an exact Boolean or integer result using
@@ -309,6 +330,7 @@ a parameter or a JSON array with the operation first.
 | `["mask", width, a, b]` | Bitwise AND of the two words truncated to 8, 16, 32 or 64 bits |
 | `["<=", a, b]` and `<`, `>`, `>=`, `==`, `!=` | Compare natural magnitudes. Equality and inequality also accept two Booleans. |
 | `["negative", x]`, `["positive", x]` | Strict signed comparison of an i32 or i64 with zero |
+| `["earlier", table, column]` | Every signed link is negative or points to a strictly earlier row |
 | `["signed<", x, y]` and `signed<=`, `signed>`, `signed>=` | Signed comparisons of two i32 or two i64 expressions. One operand may be a small literal. |
 | `["field", "p", "name"]` | Observed scalar or table member of a record parameter |
 | `["cell", table, index, "column"]` | Read an observed column of a table field at an i32 or i64 index. An i32 index is sign-extended. |

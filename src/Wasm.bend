@@ -1951,6 +1951,10 @@ def prefix(n: Nat, +ls: Locals) -> Locals:
 
 def resume_locals(body: Code, ls: Locals) -> Locals:
   match body:
+    case Step{Get{i},Step{Const64{0n},Step{LtS64{},ops}}}:
+      prefix(9n,ls)
+    case Step{Get{i},Step{Const64{0n},Step{GeS64{},ops}}}:
+      prefix(9n,ls)
     case Step{Get{i},Step{Get{j},Step{Ge64{},ops}}}:
       prefix(9n,ls)
     case other:
@@ -2033,6 +2037,11 @@ def run_segments(+code: Code, +ls: Locals, m: Nat, limit: Nat, inner: Nat) -> S.
 def run_with(code: Code, locals: Locals, m: Nat, limit: Nat) -> S.Value:
   +code = code
   run_in(code,locals,m,limit,allowance(code))
+
+# Follow the quoted instructions, with room for one visit per row
+# and a final condition check. Every taken backedge consumes budget.
+def walk(code: Code, locals: Locals, m: Nat, table: List<&2,List<&2,Nat>>) -> S.Value:
+  run_with(code,locals,m,1n+S.rows(table))
 
 def run(code: Code, locals: Locals, m: Nat) -> S.Value:
   run_with(code,locals,m,10n)

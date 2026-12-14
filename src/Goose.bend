@@ -23,6 +23,8 @@ type Expr is Data:
   Length{slice: Expr}
   Index{slice: Expr, at: Expr}
   Column{table: Expr, address: Expr}
+  Earlier{record: Nat, field: Nat, key: Nat, narrow: Bool}
+  Walk{record: Nat, field: Nat, slot: Nat, test: Expr, stop: Expr, found: Expr, step: Expr, finish: Expr}
   Endpoint{left: Expr, right: Expr}
   Limit{view: Expr, sum: Expr}
   Slice{slice: Expr, bounds: Expr}
@@ -99,11 +101,23 @@ def iteration(input: S.Value, +src: Nat, item: Nat, +index: Nat, acc: Nat,
     case _:
       Abort{}
 
+# A while loop carries one local. Evaluate the test at the top,
+# take a possible early return, then bind the next value exactly once.
+def walk(fuel: Nat, +slot: Nat, +test: Expr, +stop: Expr, +found: Expr, +step: Expr, +finish: Expr) -> Expr:
+  match fuel:
+    case 0n:
+      Abort{}
+    case 1n+n:
+      If{test,If{stop,found,Let{slot,step,walk(n,slot,test,stop,found,step,finish)}},finish}
+
 # Expand bounded loops wherever a callee occurs. A loop inside an
 # argument, condition or conversion has the same budget as a root loop.
 # Exhaustion reaches Abort and must be excluded by the totality proof.
 def prepare(+env: Env, e: Expr) -> Expr:
   match e:
+    case Walk{record, field, slot, test, stop, found, step, finish}:
+      fuel = S.visits(S.member(lookup(env,record),field))
+      walk(fuel,slot,prepare(env,test),prepare(env,stop),prepare(env,found),prepare(env,step),prepare(env,finish))
     case Loop{limit, out, state, body}:
       copies(limit,out,state,prepare(env,body),Abort{})
     case Each{+src, item, index, acc, body, finish}:
@@ -204,6 +218,10 @@ def replaces(sym: Nat, rhs: Expr) -> Bool:
 
 def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
   match e:
+    case Earlier{record, field, key, narrow}:
+      S.earlier(S.member(lookup(env,record),field),key,narrow)
+    case Walk{record, field, slot, test, stop, found, step, finish}:
+      S.Fault{}
     case Step{out, state, body, rest}:
       S.resume(execute(body,env,policy),
         +a => +b => execute(rest,Bind{state,b,Bind{out,a,env}},policy))

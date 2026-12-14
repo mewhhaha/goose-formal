@@ -57,6 +57,14 @@ def condition(expr, args):
         require(key in args, f"unknown or unobserved field {expr[1]}.{expr[2]}")
         kind, slot, ordinal = args[key]
         return kind, ("G.Member", slot, ordinal)
+    if op == "earlier":
+        require(len(expr) == 3 and type(expr[2]) is str, "earlier expects a table and link column")
+        domain, table = condition(expr[1], args)
+        require(domain == "table" and table[0] == "G.Member", "earlier expects an observed table")
+        target = (*expr[1][1:], expr[2])
+        require(target in args and args[target][0] in ("i32", "i64"), "earlier expects a signed link column")
+        kind, ordinal = args[target]
+        return "bit", ("G.Earlier", *table[1:], ordinal, ("True" if kind == "i32" else "False",))
     if op == "cell":
         require(len(expr) == 4 and type(expr[3]) is str, "cell expects a table, index and column")
         tab, field = condition(expr[1], args)
@@ -153,6 +161,8 @@ def describe(expr):
         return f"mask{operands[0]}({operands[1]}, {operands[2]})"
     if op == "field":
         return ".".join(operands)
+    if op == "earlier":
+        return f"earlier({operands[0]}.{operands[1]})"
     if op == "cell":
         return f"{operands[0]}[{operands[1]}].{operands[2]}"
     if op == "if":

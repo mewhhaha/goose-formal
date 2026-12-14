@@ -489,17 +489,36 @@ arithmetic](src/Hash.bend).
 See [the hash argument](docs/wasm.md#hash-arithmetic) for the literal
 encoding and the loop invariant.
 
+### Follow parent links
+
+```sh
+./gooxedo verify ../goose-to-wasm/selfhost/main.goose lin_scope_is_inside \
+  examples/tables/ancestors --module ../goose-to-wasm/selfhost/checker.goose \
+  --contracts examples/tables/ancestors/lin.json --wasm -O1
+```
+
+The [ancestor theorem](examples/tables/ancestors/LAWS.bend) covers both
+`lin_scope_is_inside` and `coro_scope_is_inside`. The answer is true
+exactly when the requested scope appears on the complete parent path.
+The starting scope counts. Negative IDs never match.
+
+The starting ID must be negative or in bounds. Every parent must be
+negative or point to an earlier row. [The termination proof](src/Links.bend)
+constructs the path and proves its length is at most the number of rows.
+Establishing [that ordering](docs/contracts.md#descending-links) at
+each caller is a separate obligation.
+
 ## Verify parts of the compiler
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [176 functions](examples/compiler.json)
-in that build. They include 169 compiler routines and seven
+as one optimized Wasm library and proves [178 functions](examples/compiler.json)
+in that build. They include 171 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,627 implemented top-level functions in the checked selfhost sources
+2,625 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
 - `opt_add_safe` and `opt_sub_safe` return true exactly when the signed
@@ -1230,7 +1249,9 @@ Local assignments introduce fresh values. The previous value is
 available on the right-hand side and survives a skipped update.
 The supported forms include `=`, unsigned `^=`, `|=` and `*=`, and a
 single update guarded by an `if`. A binding after a returning guard
-runs only on fall-through.
+runs only on fall-through. A terminal `while` loop can advance an
+i64 cursor through a table column, with an optional early return.
+An i32 link widens to i64 by sign extension.
 Unsupported operations stop extraction. Wasm results can be boolean, `i64`, `u8`, `u16`, `u32`, `u64`, a number paired with a boolean
 or `(const u8[:], bool)`. Two-field cursor returns, alone or with a
 boolean, void field updates and byte writers are also covered in the

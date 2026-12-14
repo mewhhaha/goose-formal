@@ -1,0 +1,5 @@
+[
+  {"function": "lin_scope_is_inside", "requires":
+    ["&&", ["earlier", ["field", "c", "scopes"], "parent"],
+           ["||", ["negative", "inner_scope"], ["<", "inner_scope", ["len", ["field", "c", "scopes"]]]]]}
+]

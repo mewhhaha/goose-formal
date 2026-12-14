@@ -1206,6 +1206,33 @@ if (name === "at" && signature.projected) {
     bytes.writeInt32LE(bad, cells + 4);
     assert.throws(() => call(l, 0n), /unreachable|unexpected import call/);
   }
+} else if (name === "lin_scope_is_inside" || name === "coro_scope_is_inside") {
+  const memory = instance.exports.memory.buffer;
+  const bytes = Buffer.from(memory);
+  const c = 131;
+  for (const n of [0, 1, 7, 37, 257]) {
+    const first = bytes.length - 120 * n;
+    assert(first >= c + 2568);
+    for (const branch of [false, true]) {
+      const parents = Array.from({length: n}, (_, i) =>
+        i === 0 || (branch && i % 23 === 0) ? (branch ? ids[0] : -1n) : BigInt(branch ? (i - 1) >> 1 : i - 1));
+      tableHeader(bytes, c + 68, first, n);
+      bytes.fill(0x5b, first);
+      parents.forEach((v, i) => bytes.writeBigInt64LE(v, first + i * 120));
+      const before = Buffer.from(bytes);
+      const starts = [ids[0], -1n, ...parents.map((_, i) => BigInt(i))];
+      for (const inner of starts) {
+        const ancestors = new Set();
+        for (let i = inner; i >= 0n; i = parents[Number(i)]) ancestors.add(i);
+        for (const outer of [...starts, BigInt(n), ids.at(-1)]) {
+          assert.equal(call(c, inner, outer), Number(ancestors.has(outer)));
+        }
+      }
+      assert.equal(instance.exports.memory.buffer, memory);
+      assert.equal(instance.exports.a.value, 0);
+      assert(bytes.equals(before));
+    }
+  }
 } else if (name === "life_alt_depth") {
   const memory = instance.exports.memory.buffer;
   const bytes = Buffer.from(memory);

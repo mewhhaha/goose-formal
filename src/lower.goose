@@ -966,6 +966,77 @@ fn latest(bs: const Binding[:], sym: i64) -> i64 {
     return -1;
 }
 
+// A terminal while loop can follow an index stored in one table
+// column. Preserve the top test and the optional early return before
+// loading the next row. The length is a proof budget, not a result.
+fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    let test = ir.nodes[decl.next];
+    if c.cell >= 0 || ir.nodes[c.function.left].next >= 0 || decl.ty != I64 || decl.right < 0 ||
+       (decl.flags & F_MULTI) != 0 || decl.symbol < 0 || ir.nodes[decl.right].ty != decl.ty ||
+       test.kind != N_WHILE || test.left < 0 || ir.nodes[test.left].ty != BOOL ||
+       test.right < 0 || test.third >= 0 || test.next < 0 || ir.nodes[test.right].kind != N_BLOCK ||
+       ir.nodes[test.right].first < 0 { reject(ir, decl, "expected a terminal table walk"); }
+    let first = ir.nodes[ir.nodes[test.right].first];
+    let guarded = first.kind == N_IF;
+    if guarded && (first.right < 0 || first.left < 0 || ir.nodes[first.left].ty != BOOL ||
+        first.next < 0 || first.third >= 0 || ir.nodes[first.right].kind != N_BLOCK) {
+        reject(ir, first, "expected a test and an early return");
+    }
+    let change = if guarded { ir.nodes[first.next] } else { first };
+    if change.kind != N_ASSIGN || change.integer != 36 || change.next >= 0 ||
+       change.left < 0 || !counter(ir.nodes[change.left], decl.symbol) || change.right < 0 {
+        reject(ir, change, "expected a cursor assignment");
+    }
+    let link = ir.nodes[change.right];
+    if link.kind != N_MEMBER || link.left < 0 { reject(ir, link, "expected a table link"); }
+    let row = ir.nodes[link.left];
+    check_row(ir, row);
+    if !counter(ir.nodes[row.right], decl.symbol) { reject(ir, row, "expected cursor index"); }
+    let record, field = table_member(c, ir.nodes[row.left], work);
+    var bindings: Binding[>..] = [];
+    bindings.append(c.bindings);
+    let pos = bindings.len;
+    bindings.push(Binding { decl.symbol, decl.ty });
+    let active = Context { ir, bindings, c.function, -1 };
+
+    out.append("S.bind(");
+    expr(c, decl.right, work, out);
+    out.append(str(", +v", pos, " => walk(S.visits(S.member(v", record, ", ", field, "n))"));
+    for i in bindings.len { out.append(str(", v", i)); }
+    flag_args(work.shared, true, false, out);
+    for i in close + 2 { out.push(')'); }
+    var entry: u8[>..] = [];
+    entry.append(out[start..]);
+    out.resize(start, 0);
+    out.append("def walk(fuel: Nat");
+    loop_signature(work.shared, bindings.len, out, true);
+    out.append("  match fuel:\n    case 0n:\n      S.Fault{}\n    case 1n+n:\n      S.choose(");
+    expr(active, test.left, work, out);
+    out.append(", ");
+    if guarded {
+        out.append("S.choose(");
+        expr(active, first.left, work, out);
+        out.append(", ");
+        emit_result(active, ir.nodes[first.right].first, work, out);
+        out.append(", ");
+    }
+    out.append("S.bind(");
+    let next = local_assignment(active, change, -1, work, out);
+    if next.symbol != decl.symbol { reject(ir, change, "unexpected loop update"); }
+    out.append(", +next => walk(n");
+    for i in pos { out.append(str(", v", i)); }
+    out.append(", next");
+    flag_args(work.shared, true, false, out);
+    out.append("))");
+    if guarded { out.push(')'); }
+    out.append(", ");
+    emit_result(active, test.next, work, out);
+    out.append(")\n\n");
+    out.append(entry);
+    out.append("\n\n");
+}
+
 // Two local integers survive the back edge. The first is a small
 // counter, the second is reassigned by a constant right shift.
 fn counted(ir: IR, n: Node) -> bool {
@@ -1143,8 +1214,9 @@ fn local_assignment(c: Context, n: Node, condition: i64, work: Work&, out: u8[>.
     if n.kind != N_ASSIGN || n.left < 0 || n.right < 0 || n.ty != 0 { reject(ir, n, "expected assignment"); }
     let lhs = ir.nodes[n.left];
     let prev = latest(c.bindings, lhs.symbol);
+    let widen = n.integer == 36 && lhs.ty == I64 && ir.nodes[n.right].ty == I32;
     if lhs.kind != N_NAME || lhs.symbol < 0 || lhs.coerced >= 0 || prev < 0 ||
-       c.bindings[prev].ty != lhs.ty || ir.nodes[n.right].ty != lhs.ty { reject(ir, n, "expected local update"); }
+       c.bindings[prev].ty != lhs.ty || (!widen && ir.nodes[n.right].ty != lhs.ty) { reject(ir, n, "expected local update"); }
     let decl = ir.symbols[lhs.symbol].declaration;
     if decl < 0 || ir.nodes[decl].kind != N_VARIABLE || (ir.nodes[decl].flags & F_VAR) == 0 {
         reject(ir, n, "expected mutable local");
@@ -1153,7 +1225,9 @@ fn local_assignment(c: Context, n: Node, condition: i64, work: Work&, out: u8[>.
         out.append("S.choose("); expr(c, condition, work, out); out.append(", ");
     }
     if n.integer == 36 {
+        if widen { out.append("S.widen32("); }
         expr(c, n.right, work, out);
+        if widen { out.push(')'); }
     } else {
         if lhs.ty < U8 || lhs.ty > U64 || (n.integer != 33 && n.integer != 28 && n.integer != 32) {
             reject(ir, n, "unsupported compound assignment");
@@ -1542,6 +1616,9 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
             return;
         } else if counted(ir, n) {
             emit_counted(c, index, n, start, close, work, out);
+            return;
+        } else if n.kind == N_VARIABLE && n.next >= 0 && f.first >= 0 && projected(ir, ir.nodes[f.first].ty) {
+            emit_walk(c, n, start, close, work, out);
             return;
         } else if n.kind == N_VARIABLE && n.next >= 0 {
             emit_scan(c, n, ir.nodes[n.next], work, out);

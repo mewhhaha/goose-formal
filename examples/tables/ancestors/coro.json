@@ -1,0 +1,5 @@
+[
+  {"function": "coro_scope_is_inside", "requires":
+    ["&&", ["earlier", ["field", "c", "scopes"], "parent"],
+           ["||", ["negative", "inner"], ["<", "inner", ["len", ["field", "c", "scopes"]]]]]}
+]
