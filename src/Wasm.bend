@@ -25,6 +25,15 @@ type Instr is Data:
   ReadLimit{}
   ReadAliases{}
   RestoreAliases{}
+  ReadBuckets{}
+  ReadPageEnd{}
+  ReadPageStart{}
+  ReadMark{}
+  ResetBuckets{}
+  ResetPageEnd{}
+  ResetPageStart{}
+  RestoreMark{}
+  ReturnOne{}
   Load32{offset: Nat}
   Store32{offset: Nat}
   StoreByte{}
@@ -194,6 +203,11 @@ type Slot is Data:
   Dest{address: Nat, offset: Nat}
   Frame{offset: Nat}
   Ceiling{}
+  # An upper bound of zero suffices even with no information about
+  # the lower bound. An opaque comparison can only be masked away.
+  PageEnd{}
+  PageStart{}
+  OpaqueBit{}
   PageCount{}
   Capacity{}
   Saved{}
@@ -202,6 +216,9 @@ type Slot is Data:
 
 type Locals is Data:
   BaseLocals{}
+  # The page resolver has no spans and its saved mark is zero.
+  # The layout check binds this profile to globals 6 and 8.
+  EmptyPages{}
   # Immutable module inputs below the ordinary local bindings. The
   # three address digits are in little-endian base 128.
   FlagAt{low: Nat, mid: Nat, high: Nat, bit: Bool, prev: Locals}
@@ -277,10 +294,13 @@ type Flow is Data:
   Jump{depth: Nat, locals: Locals, state: State}
   Fork{condition: Bool, yes: Flow, no: Flow}
   Trap{}
+  Exited{value: Slot, state: State}
 
 def get(locals: Locals, +index: Nat) -> Slot:
   match locals:
     case BaseLocals{}:
+      Unknown{}
+    case EmptyPages{}:
       Unknown{}
     case FlagAt{a, b, c, bit, prev}:
       Unknown{}
@@ -297,6 +317,8 @@ def shared(ls: Locals) -> Locals:
 def read_flag(ls: Locals, +a: Nat, +b: Nat, +c: Nat) -> Slot:
   match ls:
     case BaseLocals{}:
+      Unknown{}
+    case EmptyPages{}:
       Unknown{}
     case SetAt{i, v, prev}:
       read_flag(prev, a, b, c)
@@ -805,6 +827,18 @@ def union(+a: Nat, b: Nat) -> Nat:
 def scratch() -> Nat:
   48n
 
+def pages(ls: Locals) -> Bool:
+  match ls:
+    case EmptyPages{}:
+      True{}
+    case FlagAt{a,b,c,x,prev}:
+      pages(prev)
+    case _:
+      False{}
+
+def page_input(+ls: Locals, x: Slot, s: Stack, state: State) -> Flow:
+  Fork{pages(shared(ls)), Run{ls, Push{x, s}, state}, Trap{}}
+
 def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget: Nat) -> Flow:
   match i stack:
     case Get{n} s:
@@ -824,6 +858,34 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     # value would invalidate the premise of all subsequent reads.
     case RestoreAliases{} Push{Flag{False{}}, s}:
       Run{ls, s, state}
+    case ReadMark{} s:
+      page_input(ls, Flag{False{}}, s, state)
+    case RestoreMark{} Push{Flag{False{}}, s}:
+      Fork{pages(shared(ls)), Run{ls,s,state}, Trap{}}
+    case ReadPageStart{} s:
+      page_input(ls, PageStart{}, s, state)
+    case ReadPageEnd{} s:
+      page_input(ls, PageEnd{}, s, state)
+    case Lt32{} Push{PageStart{}, Push{x, s}}:
+      Run{ls, Push{OpaqueBit{}, s}, state}
+    case Ge32{} Push{PageEnd{}, Push{x, s}}:
+      Run{ls, Push{Flag{True{}}, s}, state}
+    case Or32{} Push{Flag{True{}}, Push{OpaqueBit{}, s}}:
+      Run{ls, Push{Flag{True{}}, s}, state}
+    case Ne32{} Push{Flag{False{}}, Push{Flag{False{}}, s}}:
+      Run{ls, Push{Flag{False{}}, s}, state}
+    # The page table lookup and resets are outside this profile.
+    # A successful run must skip them on every executed path.
+    case ReadBuckets{} _:
+      Trap{}
+    case ResetBuckets{} _:
+      Trap{}
+    case ResetPageStart{} _:
+      Trap{}
+    case ResetPageEnd{} _:
+      Trap{}
+    case ReturnOne{} Push{x, EmptyStack{}}:
+      Fork{pages(shared(ls)), Exited{x,state}, Trap{}}
     case LoadS16{} Push{address, s}:
       push(load16(address,state), ls, s, state)
     case Load32{offset} Push{address, s}:
@@ -1304,6 +1366,8 @@ def resume(result: Flow, +caller: Locals) -> Flow:
   match result:
     case Run{frame, stack, state}:
       Run{caller, stack, state}
+    case Exited{x, state}:
+      Run{caller, Push{x, EmptyStack{}}, state}
     case Fork{b, yes, no}:
       Fork{b, resume(yes, caller), resume(no, caller)}
     case _:
@@ -1681,6 +1745,8 @@ def machine(~handle: Code -> Locals -> State -> Flow -> Nat -> Nat -> Flow,
       Fork{b, machine(~handle, c, l, m, limit, budget), machine(~handle, c, r, m, limit, budget)}
     case _ Jump{d, ls, state}:
       Jump{d, ls, state}
+    case _ Exited{x, state}:
+      Exited{x, state}
     case Step{i, tail} Run{ls, s, state}:
       machine(~handle, tail, step_with(i, s, ls, state, m, budget), m, limit, budget)
     case Block{body, tail} Run{ls, saved, state}:

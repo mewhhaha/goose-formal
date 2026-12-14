@@ -126,7 +126,9 @@ const exported = wasm.exports.includes(name);
 const body = exported ? original : expose(original, wasm.function_index);
 const sizeHelper = ["wb_u_width", "wb_s_width", "wb_local_len"].includes(name);
 const globals = sizeHelper ? expose(body, 1, 3, "p") : wasm.scratch_bytes ? expose(body, 0, 3, "s") : body;
-const module = new WebAssembly.Module(wasm.spare_bytes || wasm.spare_lengths || wasm.empty_channels ? expose(globals, 11, 3, "a") : globals);
+const profiled = wasm.empty_pages ? expose(expose(globals, 6, 3, "u"), 8, 3, "a")
+  : wasm.spare_bytes || wasm.spare_lengths || wasm.empty_channels ? expose(globals, 11, 3, "a") : globals;
+const module = new WebAssembly.Module(profiled);
 const imports = {};
 for (const dependency of WebAssembly.Module.imports(module)) {
   (imports[dependency.module] ??= {})[dependency.name] = () => {
@@ -206,7 +208,27 @@ const memarg = {
   wa_load: [[0x28, 2], [0x29, 3]], wa_store: [[0x36, 2], [0x37, 3]],
   ws_load: [[0x29, 3], [0xfd, 0, 3]], ws_store: [[0x37, 3], [0xfd, 11, 3]],
 };
-if (name in widths || name === "wB_control_offset") {
+if (name === "lookup" && wasm.empty_pages) {
+  const {memory, a, u} = instance.exports;
+  const bytes = Buffer.from(memory.buffer);
+  const links = [ids[0], -1, 2, 0, 1, 3, 1n << 32n];
+  const items = [-1n, (1n << 32n) + 7n, 7n];
+  const p = 4099;
+  for (const [offset, base, values] of [[0, 5033, links], [24, bytes.length - 24, items]]) {
+    tableHeader(bytes, p + offset, base, values.length);
+    values.forEach((value, i) => bytes.writeBigInt64LE(BigInt(value), base + i * 8));
+  }
+  const before = Buffer.from(bytes);
+  for (let i = 0; i < 5; i++) {
+    assert.equal(call(p, BigInt(i)), Number(items[links[i]] === 7n));
+    assert.equal(a.value, 0);
+    assert.equal(u.value, 0);
+  }
+  assert(bytes.equals(before));
+  for (const i of [-1, 5, 6, 7, 1n << 32n]) {
+    assert.throws(() => call(p, BigInt(i)), /unreachable|unexpected import call/);
+  }
+} else if (name in widths || name === "wB_control_offset") {
   const {name: flag, address} = signature.globals[0];
   assert.equal(flag, name === "cache_watch_active" ? "watch_active" : "cg_wide");
   const actual = Buffer.from(instance.exports.memory.buffer);

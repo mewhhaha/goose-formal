@@ -1,0 +1,12 @@
+[
+  {
+    "function": "lookup",
+    "requires": ["&&",
+      ["<", "id", ["len", ["field", "t", "links"]]],
+      ["||",
+        ["negative", ["cell", ["field", "t", "links"], "id", "target"]],
+        ["<",
+          ["cell", ["field", "t", "links"], "id", "target"],
+          ["len", ["field", "t", "items"]]]]]
+  }
+]

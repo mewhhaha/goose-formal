@@ -84,6 +84,24 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       36n <> 0n <> tail
     case W.ReadLimit{}:
       35n <> 10n <> tail
+    case W.ReadBuckets{}:
+      35n <> 5n <> tail
+    case W.ReadPageEnd{}:
+      35n <> 6n <> tail
+    case W.ReadPageStart{}:
+      35n <> 7n <> tail
+    case W.ReadMark{}:
+      35n <> 8n <> tail
+    case W.ResetBuckets{}:
+      36n <> 5n <> tail
+    case W.ResetPageEnd{}:
+      36n <> 6n <> tail
+    case W.ResetPageStart{}:
+      36n <> 7n <> tail
+    case W.RestoreMark{}:
+      36n <> 8n <> tail
+    case W.ReturnOne{}:
+      15n <> tail
     case W.ReadAliases{}:
       35n <> 11n <> tail
     case W.RestoreAliases{}:

@@ -9,7 +9,7 @@ from itertools import product
 from pathlib import Path
 
 from .capture import chain, projected_records
-from .layout import checked_signature, expect, helper_signature
+from .layout import PAGE_PREFIX, checked_signature, expect, helper_signature
 from .obligations import offset_cases
 
 
@@ -60,7 +60,7 @@ def locate(ir, function, source, stats, module):
 
 
 PLAIN = {
-    0x00: "Unreachable", 0x87: "ShrS64",
+    0x00: "Unreachable", 0x0f: "ReturnOne", 0x87: "ShrS64",
     0x1a: "Drop", 0x7c: "Add64", 0x7e: "Mul64",
     0xbe: "From32", 0xbf: "From64", 0xbc: "To32", 0xbd: "To64",
     0x6b: "Sub32", 0x76: "Shr32", 0x74: "Shl32", 0xc1: "Extend16",
@@ -96,6 +96,10 @@ def instruction(r, op, images=None):
     if op in (0x23, 0x24):
         tag = {(0x23, 1): "ReadSP", (0x24, 1): "WriteSP", (0x23, 0): "ReadFrame",
                (0x24, 0): "WriteFrame", (0x23, 10): "ReadLimit", (0x23, 11): "ReadAliases",
+               (0x23, 5): "ReadBuckets", (0x24, 5): "ResetBuckets",
+               (0x23, 6): "ReadPageEnd", (0x24, 6): "ResetPageEnd",
+               (0x23, 7): "ReadPageStart", (0x24, 7): "ResetPageStart",
+               (0x23, 8): "ReadMark", (0x24, 8): "RestoreMark",
                (0x24, 11): "RestoreAliases"}.get((op, r.byte()))
         expect(tag, "unsupported global")
         return tag + "{}"
@@ -267,7 +271,7 @@ class Target:
         names = [f"p{i}" for i in range(len(parameters))]
         params = [f"{name}: {capture.param_type(ty)}" for name, ty in zip(names, parameters)]
         args = ", ".join(names)
-        locals_ = "W.BaseLocals{}"
+        locals_ = "W.EmptyPages{}" if self.metadata.get("empty_pages") else "W.BaseLocals{}"
         ordinary = len(parameters) - len(capture.globals)
         for i, flag in enumerate(capture.globals, ordinary):
             a = flag["address"]
@@ -546,8 +550,8 @@ def decode(ir, captured, source, stats, module):
                     # pointer before a load. Bind the actual code and
                     # signature even though there is no Goose AST.
                     runtime, sig, fields = module.body(j)
-                    head = runtime.data[runtime.i:runtime.i+6]
-                    if head != b"\x02\x40\x03\x40\x23\x0b":
+                    head = runtime.data[runtime.i:runtime.i + len(PAGE_PREFIX)]
+                    if not head.startswith((b"\x02\x40\x03\x40\x23\x0b", PAGE_PREFIX)):
                         expect(captured.writer or captured.tables, f"unresolved call to function {j}")
                         return None
                     located[j] = runtime, {**fields, **helper_signature(sig)}
@@ -578,8 +582,15 @@ def decode(ir, captured, source, stats, module):
             meta["static_data"] = module.image(*next(iter(images.ranges)))
         expect(spare <= 255, "writer exceeds supported reservation")
         meta["spare_bytes"] = spare
-    resolver = any(located[i][1].get("runtime") for i in bodies)
+    pages = any(located[i][1]["name"] == "$resolve_pages" for i in bodies)
+    resolver = any(located[i][1].get("runtime") and located[i][1]["name"] != "$resolve_pages"
+                   for i in bodies)
+    if pages:
+        module.check_pages()
+        meta["empty_pages"] = True
     for i, body in bodies.items():
+        if "W.ReturnOne{}" in body.code:
+            expect(located[i][1]["name"] == "$resolve_pages", "return outside single-result helper")
         if "W.RestoreAliases{}" in body.code:
             expect((captured.tables or captured.writer) and resolver, "unexpected forwarding list restore")
         if "W.ReadAliases{}" in body.code and not captured.writer:

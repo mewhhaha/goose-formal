@@ -1130,6 +1130,56 @@ fn lookup(t: const Tables&, id: i64) -> bool {
     verify(path, "lookup", "--contracts", conditions, "--auto", failure="could not prove the remaining branch")
     print("Linked queries passed. A changed answer and a bound on the wrong table index were rejected")
 
+    # Dynamic arrays here use a page-indexed resolver with one argument.
+    # The compiler library uses a different, two-argument channel resolver.
+    fixture = ROOT / "examples/linked"
+    plan = json.loads((fixture / "plan.json").read_text())[0]
+    for level in ("-O0", "-O2"):
+        folder = verify(fixture / "lookup.goose", "lookup", "--contracts", fixture / plan["contracts"],
+                        "--returns", json.dumps(plan["returns"]), "--wasm", level)
+        run("node", ROOT / "tests/wasm.mjs", folder)
+        run(CLI, "replay", folder / "receipt.json", "--kernel-only")
+    page_resolver(work, folder)
+
+
+def page_resolver(work, folder):
+    case = Path(shutil.copytree(folder, work / "wrong-page-return"))
+    receipt = case / "receipt.json"
+    data = json.loads(receipt.read_text())
+    if not data["wasm"].pop("empty_pages"):
+        raise AssertionError("missing empty range assumption")
+    receipt.write_text(json.dumps(data))
+    bad = subprocess.run([CLI, "replay", receipt, "--kernel-only"], capture_output=True, text=True)
+    if bad.returncode == 0 or ("page" not in bad.stderr and "inputs" not in bad.stderr):
+        raise AssertionError(f"unexpected page resolver receipt check: {bad}")
+    # Change only global 6, the exclusive upper endpoint. Restore all
+    # claims and update the binary hash to exercise the initializer check.
+    data["wasm"]["empty_pages"] = True
+    image = case / "Module.wasm"
+    contents = image.read_bytes()
+    tail = bytes.fromhex("7f 01 41 00 0b 7f 01 41 7f 0b 7f 01 41 00 0b")
+    if contents.count(tail) != 1:
+        raise AssertionError("unexpected page global layout")
+    image.write_bytes(contents.replace(tail, tail[:3] + bytes([1]) + tail[4:]))
+    data["artifacts_sha256"]["Module.wasm"] = hashlib.sha256(image.read_bytes()).hexdigest()
+    receipt.write_text(json.dumps(data))
+    bad = subprocess.run([CLI, "replay", receipt, "--kernel-only"], capture_output=True, text=True)
+    if bad.returncode == 0 or "page resolver global 6" not in bad.stderr:
+        raise AssertionError(f"changed page range: {bad}")
+    # Re-encode the helper to return local 1 instead of the address.
+    path = case / "Target.bend"
+    text = path.read_text()
+    get = "W.Get{0n},\n    W.Step{W.ReturnOne{}"
+    encoded = "32n, 0n, 15n, 11n"
+    if get not in text or encoded not in text:
+        raise AssertionError("unexpected page resolver fixture")
+    path.write_text(text.replace(get, get.replace("0n", "1n"), 1)
+                    .replace(encoded, "32n, 1n, 15n, 11n", 1))
+    bad = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case, capture_output=True, text=True)
+    if bad.returncode == 0 or "execution" not in bad.stdout + bad.stderr:
+        raise AssertionError(f"changed page resolver result: {bad}")
+    print("The page resolver passed. A missing range assumption and a re-encoded wrong address failed")
+
 
 def automatic_conditions(work):
     # Both the empty table and a first index just past the end are

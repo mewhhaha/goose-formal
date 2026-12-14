@@ -475,6 +475,9 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         if receipt["wasm"].get("result_abi") == "indirect":
             receipt["assumptions"].append(
                 "The extra output address denotes a writable 16-byte cursor disjoint from all inputs.")
+        if receipt["wasm"].get("empty_pages"):
+            receipt["assumptions"].append(
+                "The page resolver has an empty range and no pending moves (globals 6 and 8 are zero).")
         if receipt["wasm"].get("empty_channels"):
             receipt["assumptions"].append(
                 "The runtime address resolver has no active forwarding channels (global 11 is zero).")

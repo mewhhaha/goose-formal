@@ -66,6 +66,19 @@ two interpreters. It can prove different reads unreachable on different
 branches. See [linked table queries](docs/contracts.md#linked-table-queries)
 for the scope of the search and a runnable example.
 
+To check a [standalone query](examples/linked/lookup.goose) with two
+dynamic arrays, run
+
+```sh
+./gooxedo batch examples/linked/lookup.goose examples/linked/plan.json --complete --wasm -O2
+```
+
+The [precondition](examples/linked/conditions.json) requires a valid
+first index. The second index may be negative, in which case the
+function returns false without accessing the second array. The proof
+covers the [runtime address resolver](docs/wasm.md#byte-loads-and-calls)
+included in this module.
+
 Run `make automatic` to check [the automatic cases](examples/automatic.json)
 through optimized Wasm. They are a subset of [the compiler checks](examples/compiler.json).
 The automatic run proves totality and compilation agreement. Five cases

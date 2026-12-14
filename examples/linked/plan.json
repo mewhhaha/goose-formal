@@ -1,0 +1,12 @@
+[
+  {
+    "function": "lookup",
+    "contracts": "conditions.json",
+    "returns": ["if",
+      ["negative", ["cell", ["field", "t", "links"], "id", "target"]],
+      false,
+      ["==",
+        ["cell", ["field", "t", "items"], ["cell", ["field", "t", "links"], "id", "target"], "code"],
+        7]]
+  }
+]

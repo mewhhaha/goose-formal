@@ -300,6 +300,24 @@ helper calls. The encoder checks both global instructions and signed
 line number immediates through 16383, including the extra zero group
 needed to represent positive values above 8191.
 
+Smaller programs can use a separate, single-argument resolver for a
+page-indexed forwarding table. In [this example](../examples/linked)
+the interpreter executes the helper's actual unsigned range test.
+Global 6, the exclusive upper endpoint, is zero on entry. Every
+unsigned address is at least zero, so the disjunction holds regardless
+of the lower endpoint in global 7. The helper returns its argument
+before reading the buckets. An early return skips the rest of the
+helper body and returns the value to the caller's stack. The saved
+forwarding mark in global 8 must also be zero. Table updates and a
+nonzero restore fault in this profile.
+
+The decoder includes the helper's complete body in the linkage and
+encoding proofs. Replay checks its signature and the constant zero
+initializers of globals 6 and 8. The receipt's `empty_pages` assumption
+also selects the initial Wasm locals in the kernel statement. The
+initializer check covers instantiation. The caller must establish the
+two zero values at the time of each call.
+
 Direct calls support indices below 16384. Both seven-bit groups of
 each index appear in the linkage theorem. The [auditor](../trusted/kernel.py)
 reconstructs those groups from the function index independently. The

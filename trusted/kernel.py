@@ -392,7 +392,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             or signature.get("product") != root.get("product")):
         raise ValueError("captured declaration differs from proof signature")
     env = constructor("Goose_3a_EmptyEnv")
-    frame = constructor("Wasm_3a_BaseLocals")
+    frame = constructor("Wasm_3a_EmptyPages" if target and target.get("empty_pages") else "Wasm_3a_BaseLocals")
     previous = -1
     for i, flag in enumerate(flags, ordinary):
         address = flag["address"]

@@ -58,6 +58,26 @@ class Layout:
     code: bytes
     bodies: list
     data: bytes = b""
+    globals: bytes = b""
+
+    def check_pages(self):
+        # Imports are functions only. Count globals from zero in the
+        # definition section. Validate the runtime's initial image, too.
+        r = Reader(self.globals)
+        expect(r.u32() >= 9, "missing page resolver globals")
+        for i in range(9):
+            expect(r.take(3) == bytes([0x7f, 1, 0x41]), "expected mutable i32 runtime globals")
+            # An i32.const can use five signed LEB groups, even for
+            # negative values. Only the exact zero case matters here.
+            zero = True
+            for _ in range(5):
+                group = r.byte()
+                zero &= (group & 127) == 0
+                if group < 128:
+                    break
+            expect(group < 128 and r.byte() == 11, "invalid runtime global initializer")
+            if i in (6, 8):
+                expect(zero, f"page resolver global {i} must start at zero")
 
     def image(self, address, width):
         """Read an initialized range after all active segments, in order."""
@@ -147,7 +167,8 @@ def layout(module):
         expect(code.i <= len(code.data), "incomplete code body")
     code.done()
     return Layout(count, [signatures[i] for i in indices], exported, code.data, bodies,
-                  sections[11].data if 11 in sections else b"")
+                  sections[11].data if 11 in sections else b"",
+                  sections[6].data if 6 in sections else b"")
 
 
 def checked_signature(function, actual):
@@ -179,7 +200,14 @@ def describe(function):
             "parameters": [parameter_name(function, i) for i in function["params"]]}
 
 
+# First two unsigned comparisons of the single-argument resolver.
+# This locates a candidate. The complete body is encoded and executed.
+PAGE_PREFIX = bytes.fromhex("20 00 23 07 49 20 00 23 06 4f 72 04 40")
+
+
 def helper_signature(actual):
+    if actual == (b"\x7f", b"\x7f"):
+        return {"name": "$resolve_pages", "runtime": True, "parameters": ["i32"], "results": ["i32"]}
     if actual == (b"\x7f\x7f", b"\x7f"):
         return {"name": "$resolve", "runtime": True, "parameters": ["i32", "i32"], "results": ["i32"]}
     expect(actual == (b"\x7f\x7f", b""), "unexpected forwarding helper signature")
@@ -193,13 +221,18 @@ def audit_layout(module, target, functions):
         image = target["static_data"]
         expect(functions[0].get("writer") and image == parsed.image(image["address"], len(image["bytes"])),
                "saved literal differs from the module data section")
+    pages = False
     for position, entry in enumerate([target, *target.get("callees", [])]):
-        _, actual, fields = parsed.body(entry["function_index"])
+        reader, actual, fields = parsed.body(entry["function_index"])
         for key, value in fields.items():
             expect(entry[key] == value, f"saved function boundary or ABI mismatch at {key}")
         if position and entry.get("runtime"):
-            expect(functions[0].get("writer") or target.get("empty_channels"),
-                   "missing runtime forwarding assumption")
+            if entry["name"] == "$resolve_pages":
+                expect(reader.data[reader.i:].startswith(PAGE_PREFIX), "unexpected page resolver prefix")
+                pages = True
+            else:
+                expect(functions[0].get("writer") or target.get("empty_channels"),
+                       "missing runtime forwarding assumption")
             expect(all(entry[key] == value for key, value in helper_signature(actual).items()),
                    "invalid runtime helper binding")
             continue
@@ -214,3 +247,6 @@ def audit_layout(module, target, functions):
     cursor = {"bytes": 16, "slice_offset": 0, "position_offset": 8}
     expect(target.get("record") == (cursor if functions[0].get("reference") else None),
            "saved record does not match the cursor ABI")
+    expect(target.get("empty_pages", False) is pages, "page resolver assumption mismatch")
+    if pages:
+        parsed.check_pages()
