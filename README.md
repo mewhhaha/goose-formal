@@ -36,6 +36,12 @@ agreement with the emitted Wasm. BendTT checks the proof. The final line
 gives the receipt path. The [calendar walkthrough](examples/calendar)
 also covers module replay, a false claim and an unsupported program.
 
+To inspect or edit the proofs first, run
+`./gooxedo goals "$d/calendar.goose" weekday "$d/weekday.bend" --wasm`.
+It prints a new directory of unchecked candidates. Pass that directory to
+`verify` in place of the law file. The [contract guide](docs/contracts.md)
+covers preconditions, effects, loop invariants and termination.
+
 ## Get a proof without a script
 
 With the [tools below](#prove-a-standard-library-function) installed, try

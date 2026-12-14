@@ -1223,6 +1223,29 @@ def module_flags(work):
     print("Both flag layouts matched the exported setter. A re-encoded swapped load was rejected")
 
 
+def draft_checks(work):
+    project = work / "draft"
+    shutil.copytree(ROOT / "examples/guard", project)
+    source = project / "guard.goose"
+    laws = project / "LAWS.bend"
+    options = ["--contracts", project / "contracts.json", "--wasm"]
+    result = subprocess.run([CLI, "goals", source, "guarded", laws, *options],
+                            check=True, capture_output=True, text=True)
+    draft = Path(result.stdout.strip())
+    if (draft / "receipt.json").exists() or (draft / "LAWS.bend").read_bytes() != laws.read_bytes():
+        raise AssertionError("draft issued a verdict or changed the law")
+    if "Safety.calls" not in result.stderr or f"{source}:3:" not in result.stderr:
+        raise AssertionError("missing call obligation or location")
+    verified = verify(source, "guarded", draft, *options)
+    run(CLI, "replay", verified / "receipt.json", "--kernel-only")
+    # Editing the draft's model cannot change what verify checks. A law
+    # that describes the edited model must fail against the Goose source.
+    (draft / "Model.bend").write_text("invalid model")
+    (draft / "LAWS.bend").write_text(laws.read_text().replace("Some{flag}", "Some{False{}}"))
+    verify(source, "guarded", draft, *options, failure="L.identity")
+    print("Draft promoted to a checked proof. Edited false law rejected")
+
+
 def law_files(work):
     # A standalone project with no handwritten proof files, outside the checkout.
     project = work / "calendar"
@@ -2497,6 +2520,7 @@ with tempfile.TemporaryDirectory() as directory:
     replay_checks(work, selection, select / "select.goose")
     module_flags(work)
     law_files(work)
+    draft_checks(work)
     checkpoints(work)
     automatic_checks(work)
     automatic_table(work)

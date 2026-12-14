@@ -329,7 +329,8 @@ def elaborate(folder, bend, kernel, proof, generate, proofs, law_source):
         raise ValueError(f"no complete BendTT verdict\n{verdict}")
 
 
-def check(folder, model, captured, target, receipt, proofs, conditions=None, version=FORMAT, progress=None):
+def prepare(folder, model, captured, target, receipt, proofs, conditions, version, *, draft=False):
+    """Build the same obligations and proof candidates for inspection and checking."""
     bend, tool = identify("bend", "version", "bend 2.0.41")
     (folder / "Model.bend").write_bytes(model)
     modules = captured.modules()
@@ -399,7 +400,18 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
     if captured.arithmetic:
         modules["Verify.bend"] = "import ./SignedMath.bend as SignedMath\n" + modules["Verify.bend"]
     if split:
-        proof, backend = proof_paths.propose(bend, run, ROOT / "src", modules, captured, contracts, expected, supplied_laws)
+        try:
+            proof, backend = proof_paths.propose(bend, run, ROOT / "src", modules, captured,
+                                                 contracts, expected, supplied_laws)
+        except proof_paths.Unsupported as error:
+            if not draft:
+                raise
+            print(f"{declaration(captured, receipt)}: {error}. Supply a manual proof in PROOF.bend.", file=sys.stderr)
+            proof = proof_search.script(captured, contracts, post, supplied_laws)
+            backend = None if target is None else (
+                "import Base\nimport ./Target.bend as Target\n\n"
+                "# Supply def Target.execution for the goal in Target.bend.\n")
+
         if backend is not None:
             modules["BACKEND.bend"] = backend
     elif not generate:
@@ -426,6 +438,13 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         for name in USER_PROOFS:
             shutil.copyfile(proof_file(proofs, name, receipt["function"]), folder / name)
     copy_helpers(folder)
+    return bend, tool, contracts, law_source
+
+
+def check(folder, model, captured, target, receipt, proofs, conditions=None, version=FORMAT, progress=None):
+    bend, tool, contracts, law_source = prepare(folder, model, captured, target, receipt, proofs, conditions, version)
+    generate = proofs is None or law_source is not None
+    post = receipt.get("returns")
     # A fresh Bend installation builds one shared kernel on first use.
     with KERNEL_INIT:
         try:
@@ -596,6 +615,31 @@ def report_scope(record):
             print(f"Checked calls to {rule['function']} against " + describe(rule["requires"]))
 
 
+def declaration(captured, receipt):
+    # Locate the selected declaration, including imported modules and overloads.
+    evidence = captured.evidence
+    root = next(n for n in evidence["nodes"] if n["id"] == evidence["root"])
+    token = next(t for t in evidence["tokens"] if t["id"] == root["token"])
+    source = receipt.get("module", receipt["source"])
+    return f"{source}:{token['line']}:{token['column']}: {receipt['function']}"
+
+
+def goals(request, extraction):
+    model, captured, target, receipt = extraction
+    where = declaration(captured, receipt)
+    BUILD.mkdir(exist_ok=True)
+    folder = Path(tempfile.mkdtemp(prefix="goals-", dir=BUILD))
+    try:
+        _, _, contracts, _ = prepare(folder, model, captured, target, receipt,
+                                      request.proofs, request.contracts, FORMAT, draft=True)
+    except ValueError as error:
+        raise ValueError(f"{where}: {error}") from error
+    print(f"{where}: unchecked proof candidates", file=sys.stderr)
+    for hint in proof_search.hints(captured, contracts, target):
+        print(hint, file=sys.stderr)
+    print(folder)
+
+
 def verify(model, captured, target, receipt, proofs, conditions=None, archive=None, progress=None):
     # A failed run cannot inherit a prior proof or receipt.
     if archive:
@@ -608,13 +652,7 @@ def verify(model, captured, target, receipt, proofs, conditions=None, archive=No
         record = check(folder, model, captured, target, receipt, proofs.resolve() if proofs else None, conditions,
                        progress=progress)
     except ValueError as error:
-        # Locate the selected declaration, including imported modules and overloads.
-        evidence = captured.evidence
-        root = next(n for n in evidence["nodes"] if n["id"] == evidence["root"])
-        token = next(t for t in evidence["tokens"] if t["id"] == root["token"])
-        source = receipt.get("module", receipt["source"])
-        where = f"{source}:{token['line']}:{token['column']}"
-        raise ValueError(f"{where}: {receipt['function']}: {error}") from error
+        raise ValueError(f"{declaration(captured, receipt)}: {error}") from error
     path = folder / "receipt.json"
     path.write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n")
     return path, record
@@ -766,6 +804,7 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     library_help = "check the source as a library (implied by --wasm)"
     for name, help_text in [("model", "print the generated Bend model"),
+                            ("goals", "draft editable Bend laws and proof candidates without a verdict"),
                             ("verify", "check the supplied laws and write a receipt"),
                             ("batch", "check multiple functions from one compilation")]:
         cmd = sub.add_parser(name, help=help_text)
@@ -788,6 +827,9 @@ def main():
         if name == "verify":
             cmd.add_argument("proofs", nargs="?", type=Path, help="Bend law file or directory containing laws and proofs")
             cmd.add_argument("--auto", action="store_true", help="prove totality without a proof directory")
+        elif name == "goals":
+            cmd.add_argument("proofs", nargs="?", type=Path, help="existing Bend law file to preserve")
+        if name in ("goals", "verify"):
             cmd.add_argument("--returns", metavar="EXPR", help="prove the expected result given as a JSON expression")
             cmd.add_argument("--contracts", type=Path, help="explicit entry and callee preconditions")
         if name != "model":
@@ -833,7 +875,10 @@ def main():
                 archive = Path(tempfile.mkdtemp(prefix="module-", dir=BUILD))
                 print(f"Module directory {archive}", file=sys.stderr, flush=True)
         else:
-            if (args.auto or args.returns is not None) == (args.proofs is not None):
+            if args.command == "goals":
+                if args.proofs and (args.returns is not None or not args.proofs.is_file()):
+                    parser.error("goals accepts a Bend law file or --returns")
+            elif (args.auto or args.returns is not None) == (args.proofs is not None):
                 parser.error("choose a law file, proof directory, --auto or --returns")
             post = None
             if args.returns is not None:
@@ -842,6 +887,10 @@ def main():
                     parser.error("--returns requires a JSON expression")
             requests = [Request(args.function, args.params, args.module, args.proofs, args.contracts, post)]
         extractions = extract_many(source, requests, level, archive, tree, complete, args.library)
+
+        if args.command == "goals":
+            goals(requests[0], extractions[0])
+            return
 
         def verify_one(job):
             request, extraction = job

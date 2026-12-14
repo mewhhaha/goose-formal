@@ -509,3 +509,23 @@ import ./Target.bend as Target
 def Target.execution({binders}):
 {body}
 """
+
+
+def hints(capture, contracts, target):
+    """Explain the goals for this projection. No hint changes a premise."""
+    yield "Edit LAWS.bend and PROOF.bend. Safety.total must show a successful Model.run for every admitted input."
+    if contracts and contracts.entry:
+        yield "Safety.satisfiable needs a concrete witness for the entry condition. Keep --contracts when verifying."
+    if contracts and contracts.calls:
+        yield "Safety.calls checks each executed call. Split on the caller's guards. Keep --contracts when verifying."
+    flags = [f"p{i}" for i, t in enumerate(capture.parameters) if t == 1]
+    if flags:
+        yield f"Split on {', '.join(flags)} to expose the Boolean branches."
+    if capture.memory:
+        yield "For indexed reads, establish the index bounds before reducing the access."
+    if capture.writer or (capture.projected and not capture.results):
+        yield "Specify the updated state and which bytes or fields stay unchanged in the result law."
+    if any(n["kind"] in (28, 29, 30) for n in capture.evidence["nodes"]):
+        yield "For the loop, prove the invariant initially and after a step. Bound the number of steps to rule out exhaustion."
+    if target:
+        yield "Target.execution must connect the emitted instructions to the model. Keep the same --wasm and -O options."

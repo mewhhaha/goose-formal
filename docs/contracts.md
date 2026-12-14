@@ -4,6 +4,99 @@ A precondition describes the inputs a caller must supply. With no
 preconditions Gooxedo requires a successful result on every input.
 Opt in with `--contracts FILE` or the `contracts` field of a batch request.
 
+## Contract interface for receipt format 8
+
+Start with a Goose source file and an optional Bend law file. To get
+editable proofs and inspect the obligations before checking them, run
+
+```sh
+src=examples/calendar/calendar.goose
+draft=$(./gooxedo goals "$src" working_day --wasm \
+    --returns '["&&","is_weekday",["!","is_holiday"]]')
+cat "$draft/LAWS.bend" "$draft/Safety.bend"
+./gooxedo verify "$src" working_day "$draft" --wasm
+```
+
+With no expression, `goals` drafts a success law for the projected
+signature. You can instead give an existing Bend file as the third
+argument. For example, try `weekday examples/calendar/weekday.bend`.
+Gooxedo preserves those laws and attempts their proofs by reduction and
+case analysis. Hints go to standard error. Standard output contains the
+new directory. There is no verdict or receipt until `verify` succeeds.
+
+Keep the same function selector, `--module`, `--params`, `--library`,
+`--contracts`, `--wasm` and optimization options when verifying.
+Copy the following user files to your project to keep edits. The other
+files show the context Gooxedo generates again on each verification.
+
+| Input | Meaning |
+|---|---|
+| `--contracts FILE` | [JSON list of conditions](#writing-a-condition) for the entry and named callees. Use the same file with both commands. There is no implicit assumption from a previous proof. |
+| `LAWS.bend` | Named postconditions, including effects and termination properties. Each law must mention `Model.run` directly. Write one `for` binder per line for automatic proof search. |
+| `PROOF.bend` | Implement each imported law with a Bend `def`. Supply the [safety proofs](#proof-obligations) here when reduction is insufficient. |
+| `CALLS.bend` | Optional separate implementation of `Safety.calls`. |
+| `BACKEND.bend` | Optional implementation of `Target.execution` for the selected Wasm build. |
+
+The file names and roles above are the user interface. The generated
+proof text and internal helper names may change. Verifying a directory
+treats its laws as custom Bend statements. For automatic reconstruction
+of an exact JSON result on replay, pass `--returns` directly to
+`verify` instead. For automatic proofs of custom laws, pass just the
+law file. Neither workflow requires keeping the draft.
+
+### Effects and unchanged state
+
+Describe both the new value and what stays unchanged. For example,
+the [byte writer](../examples/emission/byte/LAWS.bend) imports `Bits` as
+`B`, `Semantics` as `S` and the generated model as `Model`. It specifies
+
+```python
+law emit:
+  for +xs: List<&2,Nat>
+  for +x: Nat
+  {Model.run(xs,x) == S.Good{S.Buffer{xs,[B.low(8n,x)]}} : S.Value}
+```
+
+This fixes the old prefix and exactly one appended byte. It assumes
+the exclusive live buffer and successful allocation described by the
+receipt. It does not specify arbitrary heap regions or allocation failure.
+Likewise, express a cursor update through its resulting record, as in
+[advance](../examples/advance/LAWS.bend).
+
+### Loop invariants and termination
+
+Use a Bend predicate in the law file for the relation between the initial
+state, intermediate states and result. In the proof file, prove it at
+entry and after each step, then derive the postcondition at exit.
+For a bounded model, include a decreasing measure or a bound on steps
+and prove the available budget suffices. Success at one arbitrary test
+budget cannot establish termination on all inputs.
+
+The [probe law](../examples/tables/probe/LAWS.bend) gives a complete
+example. Its `FirstSlot` predicate packages a path with `d` misses,
+the returned index, a strict bound on `d` and a proof about **every**
+budget. [The proof](../examples/tables/probe/PROOF.bend) connects that
+predicate to the projected loop, including wraparound. It supplies the
+entry witness and totality proof separately. See the [run instructions](../examples/tables/probe).
+Only recognized loop forms can be projected. General loop annotations,
+arbitrary recursion and unrestricted heap effects remain unsupported.
+
+### Diagnosing a failed proof
+
+Read the selected Goose file, line, column and function name first.
+This locates the declaration, including an imported overload. For a law
+file the diagnostic also identifies the original law and, when available,
+the case Bend failed to prove. In the [calendar example](../examples/calendar)
+an incorrect upper bound fails for Saturday. A failed proof search alone
+does not establish that the law is false.
+
+* For `Safety.satisfiable`, provide an admitted input or correct the condition.
+* For `Safety.calls`, check the callee arguments along each executed branch.
+* For `Safety.total`, inspect possible faults, bounds and loop exhaustion.
+* For `Target.execution`, inspect the emitted instructions and memory assumptions.
+* If branch search reaches its limit, `goals` keeps the obligations for
+  manual proof. If projection itself fails there may be no model to inspect.
+
 ## A cursor that moves after a successful read
 
 ```sh
