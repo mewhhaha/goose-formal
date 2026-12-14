@@ -870,10 +870,12 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{OpaqueBit{}, s}, state}
     case Ge32{} Push{PageEnd{}, Push{x, s}}:
       Run{ls, Push{Flag{True{}}, s}, state}
-    case Or32{} Push{Flag{True{}}, Push{OpaqueBit{}, s}}:
-      Run{ls, Push{Flag{True{}}, s}, state}
-    case Ne32{} Push{Flag{False{}}, Push{Flag{False{}}, s}}:
-      Run{ls, Push{Flag{False{}}, s}, state}
+    # Inspect the operand tags before the Boolean. A comparison on
+    # symbolic input can still be ORed with another known flag.
+    case Or32{} Push{Flag{b}, Push{OpaqueBit{}, s}}:
+      Fork{b, Run{ls, Push{Flag{True{}}, s}, state}, Trap{}}
+    case Ne32{} Push{Flag{+b}, Push{Flag{a}, s}}:
+      Run{ls, Push{Flag{Bool.pick(Bool,a,Bool.not(b),b)}, s}, state}
     # The page table lookup and resets are outside this profile.
     # A successful run must skip them on every executed path.
     case ReadBuckets{} _:
