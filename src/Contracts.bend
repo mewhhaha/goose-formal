@@ -32,6 +32,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Search{record,field,key,narrow,column,small,wanted,enforce(start,rules)}
     case G.Chain{record, field, key, narrow, gate, start}:
       G.Chain{record,field,key,narrow,gate,enforce(start,rules)}
+    case G.OpenTable{record, field, target, other}:
+      G.OpenTable{record,field,target,other}
     case G.Earlier{record, field, key, narrow}:
       G.Earlier{record,field,key,narrow}
     case G.Walk{record, field, slot, test, stop, found, step, finish}:
@@ -141,6 +143,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Not{enforce(x, rules)}
     case G.Call{+id, frame}:
       G.Call{id, guard(rules, id, enforce(frame, rules))}
+    case G.Compute32{op, x, y}:
+      G.Compute32{op, enforce(x, rules), enforce(y, rules)}
     case G.Compute{op, check, x, y}:
       G.Compute{op, check, enforce(x, rules), enforce(y, rules)}
     case G.Binary{op, x, y}:

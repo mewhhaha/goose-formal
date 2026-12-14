@@ -203,20 +203,20 @@ def operands(+k: Nat, +op: S.Math, check: Bool, m: Nat, x: Maybe<&2,S.Operand>, 
     case None{} _:
       Unit{}
 
-def calculate(op: S.Math, check: Bool, m: Nat, a: S.Value, b: S.Value, x: S.Value, y: S.Value,
+def calculate(+k: Nat, op: S.Math, check: Bool, m: Nat, a: S.Value, b: S.Value, x: S.Value, y: S.Value,
               p: Refines(a,b), q: Refines(x,y)) ->
-  Refines(S.calculate(op,check,S.Exact{},a,x), S.calculate(op,check,S.Modulo{m},b,y)):
+  Refines(S.calculate_at(k,op,check,S.Exact{},a,x), S.calculate_at(k,op,check,S.Modulo{m},b,y)):
   match a x:
     case S.Fault{} _:
       Unit{}
     case S.Good{u} S.Fault{}:
       Unit{}
     case S.Good{u} S.Good{v}:
-      %p : Refines(S.calculate(op,check,S.Exact{},S.Good{u},S.Good{v}),
-                   S.calculate(op,check,S.Modulo{m},_,y))
-      %q : Refines(S.calculate(op,check,S.Exact{},S.Good{u},S.Good{v}),
-                   S.calculate(op,check,S.Modulo{m},S.Good{u},_))
-      operands(63n,op,check,m,S.literal(u),S.pattern(v))
+      %p : Refines(S.calculate_at(k,op,check,S.Exact{},S.Good{u},S.Good{v}),
+                   S.calculate_at(k,op,check,S.Modulo{m},_,y))
+      %q : Refines(S.calculate_at(k,op,check,S.Exact{},S.Good{u},S.Good{v}),
+                   S.calculate_at(k,op,check,S.Modulo{m},S.Good{u},_))
+      operands(k,op,check,m,S.literal(u),S.pattern(v))
 
 def debit(m: Nat, negative: Bool, a: Nat, b: Nat) ->
   Refines(S.debit(S.Exact{}, negative, a, b), S.debit(S.Modulo{m}, negative, a, b)):
@@ -514,6 +514,8 @@ def execute_simulation(e, env, m):
     case G.Chain{record, field, key, narrow, gate, start}:
       chain(G.execute(start,env,S.Exact{}),G.execute(start,env,S.Modulo{m}),
             S.member(G.lookup(env,record),field),key,narrow,gate,execute_simulation(start,env,m))
+    case G.OpenTable{record, field, target, other}:
+      refl(S.open_table(S.member(G.lookup(env,record),field),S.member(G.lookup(env,target),other)))
     case G.Earlier{record, field, key, narrow}:
       refl(S.earlier(S.member(G.lookup(env,record),field),key,narrow))
     case G.Walk{record, field, slot, test, stop, found, step, finish}:
@@ -648,8 +650,13 @@ def execute_simulation(e, env, m):
       execute_simulation(x, env, m)
     case G.Not{x}:
       unary(~S.invert, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
+    case G.Compute32{op, x, y}:
+      calculate(31n, op, False{}, m,
+                G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
+                G.execute(y, env, S.Exact{}), G.execute(y, env, S.Modulo{m}),
+                execute_simulation(x, env, m), execute_simulation(y, env, m))
     case G.Compute{op, check, x, y}:
-      calculate(op, check, m,
+      calculate(63n, op, check, m,
                 G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
                 G.execute(y, env, S.Exact{}), G.execute(y, env, S.Modulo{m}),
                 execute_simulation(x, env, m), execute_simulation(y, env, m))

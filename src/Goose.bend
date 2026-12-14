@@ -23,6 +23,7 @@ type Expr is Data:
   Length{slice: Expr}
   Index{slice: Expr, at: Expr}
   Column{table: Expr, address: Expr}
+  OpenTable{record: Nat, field: Nat, target: Nat, other: Nat}
   Earlier{record: Nat, field: Nat, key: Nat, narrow: Bool}
   Search{record: Nat, field: Nat, key: Nat, narrow: Bool, column: Nat, small: Bool, wanted: Nat, start: Expr}
   Chain{record: Nat, field: Nat, key: Nat, narrow: Bool, gate: S.Gate, start: Expr}
@@ -64,6 +65,7 @@ type Expr is Data:
   CastU64{operand: Expr}
   WrapU64{operand: Expr}
   Not{operand: Expr}
+  Compute32{op: S.Math, left: Expr, right: Expr}
   Compute{op: S.Math, check: Bool, left: Expr, right: Expr}
   Binary{op: S.Op, left: Expr, right: Expr}
   If{condition: Expr, yes: Expr, no: Expr}
@@ -129,6 +131,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
         key,narrow,column,small)
     case Chain{record, field, key, narrow, gate, start}:
       S.check_path(execute(start,env,policy),S.member(lookup(env,record),field),key,narrow,gate)
+    case OpenTable{record, field, target, other}:
+      S.open_table(S.member(lookup(env,record),field),S.member(lookup(env,target),other))
     case Earlier{record, field, key, narrow}:
       S.earlier(S.member(lookup(env,record),field),key,narrow)
     case Walk{record, field, slot, test, stop, found, step, finish}:
@@ -240,6 +244,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       execute(x, env, policy)
     case Not{x}:
       S.invert(execute(x, env, policy))
+    case Compute32{op, x, y}:
+      S.calculate_at(31n, op, False{}, policy, execute(x, env, policy), execute(y, env, policy))
     case Compute{op, check, x, y}:
       S.calculate(op, check, policy, execute(x, env, policy), execute(y, env, policy))
     case Binary{op, x, y}:
@@ -341,6 +347,8 @@ def needs_expansion(e: Expr, +fixed: Bool) -> Bool:
       needs_expansion(operand,fixed)
     case Not{operand}:
       needs_expansion(operand,fixed)
+    case Compute32{op, left, right}:
+      Bool.or(needs_expansion(left,fixed),needs_expansion(right,fixed))
     case Compute{op, check, left, right}:
       Bool.or(needs_expansion(left,fixed),needs_expansion(right,fixed))
     case Binary{op, left, right}:
@@ -446,6 +454,8 @@ def expand(e: Expr, +env: Env) -> Expr:
       WrapU64{expand(operand,env)}
     case Not{operand}:
       Not{expand(operand,env)}
+    case Compute32{op, left, right}:
+      Compute32{op, expand(left,env), expand(right,env)}
     case Compute{op, check, left, right}:
       Compute{op, check, expand(left,env), expand(right,env)}
     case Binary{op, left, right}:

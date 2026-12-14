@@ -474,6 +474,40 @@ def link(narrow: Bool, n: Nat) -> Nat:
 def prior(+parent: Nat, index: Nat) -> Bool:
   Bool.or(Cmp.is_lt(Z.compare(parent,0n)),Nat.is_lt(parent,index))
 
+# The first column holds one-based signed i32 indices. Zero is the
+# vacant marker. There must be a vacant slot within one revolution.
+def power_of_two(depth: Nat, +n: Nat) -> Bool:
+  match depth:
+    case 0n:
+      False{}
+    case 1n+d:
+      Bool.or(Nat.is_eq(n,1n),Bool.and(Bool.not(B.odd(n)),power_of_two(d,B.half(n))))
+
+def vacancy(xs: List<&2,List<&2,Nat>>) -> Bool:
+  match xs:
+    case Nil{}:
+      False{}
+    case row <> more:
+      Bool.or(Nat.is_eq(cell(row,0n),0n),vacancy(more))
+
+def references(xs: List<&2,List<&2,Nat>>, +count: Nat) -> Bool:
+  match xs:
+    case Nil{}:
+      True{}
+    case row <> more:
+      +entry = cell(row,0n)
+      Bool.and(Bool.not(Z.high(31n,entry)),Bool.and(Nat.is_le(entry,count),references(more,count)))
+
+def ready(+xs: List<&2,List<&2,Nat>>, count: Nat) -> Bool:
+  Bool.and(power_of_two(63n,rows(xs)),Bool.and(vacancy(xs),references(xs,count)))
+
+def open_table(slots: Value, target: Value) -> Value:
+  match slots target:
+    case Good{Table{xs}} Good{Table{ys}}:
+      bit(ready(xs,rows(ys)))
+    case _ _:
+      Fault{}
+
 # Each link is a negative sentinel or an index in the strict
 # prefix of the table. The index passed here is the row number.
 def descending(xs: List<&2,List<&2,Nat>>, +index: Nat, +key: Nat, +narrow: Bool) -> Bool:
@@ -777,12 +811,15 @@ def literal(v: Atom) -> Maybe<&2,Operand>:
     case _:
       None{}
 
-def calculate(op: Math, check: Bool, policy: Policy, x: Value, y: Value) -> Value:
+def calculate_at(k: Nat, op: Math, check: Bool, policy: Policy, x: Value, y: Value) -> Value:
   match x y:
     case Good{a} Good{b}:
-      operands(63n,op,check,policy,literal(a),pattern(b))
+      operands(k,op,check,policy,literal(a),pattern(b))
     case _ _:
       Fault{}
+
+def calculate(op: Math, check: Bool, policy: Policy, x: Value, y: Value) -> Value:
+  calculate_at(63n,op,check,policy,x,y)
 
 # The exact counter fragment admits 0 <= b <= a < 2^63. No subtraction
 # in this range can underflow or overflow signed i64. After lowering,

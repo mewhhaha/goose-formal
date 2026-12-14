@@ -90,6 +90,14 @@ def condition(expr, args):
         require(key in args, f"unknown or unobserved field {expr[1]}.{expr[2]}")
         kind, slot, ordinal = args[key]
         return kind, ("G.Member", slot, ordinal)
+    if op == "linear-table":
+        require(len(expr) == 3, "linear-table expects a slot table and a target table")
+        tables = [condition(e, args) for e in expr[1:]]
+        require(all(kind == "table" and table[0] == "G.Member" for kind, table in tables),
+                "linear-table expects two observed tables")
+        require(args.get((*expr[1][1:], "value")) == ("i32", 0),
+                "linear-table expects an observed i32 slot column")
+        return "bit", ("G.OpenTable", *tables[0][1][1:], *tables[1][1][1:])
     if op in ("earlier", "acyclic"):
         require(len(expr) == (3 if op == "earlier" else 5), f"wrong operand count for {op}")
         domain, table = condition(expr[1], args)
@@ -211,6 +219,8 @@ def describe(expr):
         return f"acyclic({operands[0]}.{operands[1]}, {operands[2]}, {operands[3]})"
     if op == "bit-set":
         return f"bit_set({operands[0]}, {operands[1]})"
+    if op == "linear-table":
+        return f"linear_table({operands[0]}, {operands[1]})"
     if op == "earlier":
         return f"earlier({operands[0]}.{operands[1]})"
     if op == "cell":

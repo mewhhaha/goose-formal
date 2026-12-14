@@ -576,6 +576,14 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         out.append("S.apply(~S.capped, v0, ");
         emit_sum(c, n, work, out); out.push(')');
     } else if n.kind == N_BINARY && (n.integer == 21 || n.integer == 22) &&
+              n.ty == I32 && n.aux == I32 && n.symbol < 0 &&
+              ir.nodes[n.left].ty == I32 && ir.nodes[n.right].ty == I32 {
+        out.append("S.calculate_at(31n, ");
+        out.append(if n.integer == 21 { "S.Plus{}" } else { "S.Minus{}" });
+        out.append(", False{}, S.Exact{}, ");
+        expr(c, n.left, work, out); out.append(", ");
+        expr(c, n.right, work, out); out.push(')');
+    } else if n.kind == N_BINARY && (n.integer == 21 || n.integer == 22) &&
               n.ty == I64 && n.aux == I64 && n.symbol < 0 &&
               (ir.nodes[n.left].ty == I64 || ir.nodes[n.left].ty == I32) &&
               (ir.nodes[n.right].ty == I64 || ir.nodes[n.right].ty == I32) {
@@ -1007,21 +1015,31 @@ fn latest(bs: const Binding[:], sym: i64) -> i64 {
     return -1;
 }
 
-// A terminal while loop can follow an index stored in one table
-// column. Preserve the top test and the optional early return before
-// loading the next row. The length is a proof budget, not a result.
+// A terminal while follows a table link. A terminal loop may instead
+// load an integer at the cursor and use that local in its exit test.
+// In either form the table length is only an unrolling budget.
 fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u8[>..]&) {
     let ir = c.ir;
     let test = ir.nodes[decl.next];
+    let probe = test.kind == N_LOOP;
     if c.cell >= 0 || ir.nodes[c.function.left].next >= 0 || decl.ty != I64 || decl.right < 0 ||
        (decl.flags & F_MULTI) != 0 || decl.symbol < 0 || ir.nodes[decl.right].ty != decl.ty ||
-       test.kind != N_WHILE || test.left < 0 || ir.nodes[test.left].ty != BOOL ||
-       test.right < 0 || test.third >= 0 || test.next < 0 || ir.nodes[test.right].kind != N_BLOCK ||
+       test.right < 0 || test.third >= 0 || ir.nodes[test.right].kind != N_BLOCK ||
        ir.nodes[test.right].first < 0 { reject(ir, decl, "expected a terminal table walk"); }
-    let first = ir.nodes[ir.nodes[test.right].first];
+    let item = ir.nodes[ir.nodes[test.right].first];
+    if probe {
+        if test.left >= 0 || test.next >= 0 || item.kind != N_VARIABLE ||
+           (item.flags & (F_VAR | F_MULTI)) != 0 || item.symbol < 0 || item.right < 0 ||
+           item.next < 0 || !scalar_element(item.ty) || item.ty != ir.nodes[item.right].ty {
+            reject(ir, test, "expected a terminal probe with an integer load");
+        }
+    } else if test.kind != N_WHILE || test.left < 0 || ir.nodes[test.left].ty != BOOL || test.next < 0 {
+        reject(ir, test, "expected a terminal while and final return");
+    }
+    let first = if probe { ir.nodes[item.next] } else { item };
     let guarded = first.kind == N_IF;
-    if guarded && (first.right < 0 || first.left < 0 || ir.nodes[first.left].ty != BOOL ||
-        first.next < 0 || first.third >= 0 || ir.nodes[first.right].kind != N_BLOCK) {
+    if (probe && !guarded) || (guarded && (first.right < 0 || first.left < 0 || ir.nodes[first.left].ty != BOOL ||
+        first.next < 0 || first.third >= 0 || ir.nodes[first.right].kind != N_BLOCK)) {
         reject(ir, first, "expected a test and an early return");
     }
     let change = if guarded { ir.nodes[first.next] } else { first };
@@ -1030,10 +1048,12 @@ fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u
         reject(ir, change, "expected a cursor assignment");
     }
     let link = ir.nodes[change.right];
-    if link.kind != N_MEMBER || link.left < 0 { reject(ir, link, "expected a table link"); }
-    let row = ir.nodes[link.left];
-    check_row(ir, row);
-    if !counter(ir.nodes[row.right], decl.symbol) { reject(ir, row, "expected cursor index"); }
+    if !probe && (link.kind != N_MEMBER || link.left < 0) { reject(ir, link, "expected a table link"); }
+    let row = if probe { ir.nodes[item.right] } else { ir.nodes[link.left] };
+    if !probe { check_row(ir, row); }
+    if row.kind != N_INDEX || row.right < 0 || row.left < 0 || !counter(ir.nodes[row.right], decl.symbol) {
+        reject(ir, row, "expected cursor index");
+    }
     let record, field = table_member(c, ir.nodes[row.left], work);
     var bindings: Binding[>..] = [];
     bindings.append(c.bindings);
@@ -1053,11 +1073,20 @@ fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u
     out.append("def walk(fuel: Nat");
     loop_signature(work.shared, bindings.len, out, true);
     out.append("  match fuel:\n    case 0n:\n      S.Fault{}\n    case 1n+n:\n      S.choose(");
-    expr(active, test.left, work, out);
+    if probe { out.append("S.bit(True{})"); } else { expr(active, test.left, work, out); }
     out.append(", ");
     if guarded {
         out.append("S.choose(");
-        expr(active, first.left, work, out);
+        if probe {
+            var inner: Binding[>..] = [];
+            inner.append(bindings);
+            inner.push(Binding { item.symbol, item.ty });
+            out.append("S.bind(");
+            expr(active, item.right, work, out);
+            out.append(str(", +v", bindings.len, " => "));
+            expr(Context { ir, inner, c.function, -1 }, first.left, work, out);
+            out.push(')');
+        } else { expr(active, first.left, work, out); }
         out.append(", ");
         emit_result(active, ir.nodes[first.right].first, work, out);
         out.append(", ");
@@ -1072,7 +1101,7 @@ fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u
     out.append("))");
     if guarded { out.push(')'); }
     out.append(", ");
-    emit_result(active, test.next, work, out);
+    if probe { out.append("S.Fault{}"); } else { emit_result(active, test.next, work, out); }
     out.append(")\n\n");
     out.append(entry);
     out.append("\n\n");
@@ -1637,7 +1666,8 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
             out.append(str("), +v", cell, " => "));
             bindings.push(Binding { -1, ir.nodes[f.first].ty });
         } else if n.kind == N_VARIABLE && ((n.flags & F_VAR) == 0 ||
-                  (n.next >= 0 && ir.nodes[n.next].kind != N_FOR && ir.nodes[n.next].kind != N_WHILE && !counted(ir, n))) {
+                  (n.next >= 0 && ir.nodes[n.next].kind != N_FOR && ir.nodes[n.next].kind != N_WHILE &&
+                   ir.nodes[n.next].kind != N_LOOP && !counted(ir, n))) {
             if (n.flags & F_MULTI) != 0 || n.symbol < 0 || n.right < 0 || n.ty != ir.nodes[n.right].ty {
                 reject(ir, n, "expected a single local without conversion");
             }

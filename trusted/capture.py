@@ -885,7 +885,10 @@ class Projection:
         elif writer:
             tree = self.writer_body(fn, statements, scope, slots[0], writer)
         else:
-            require(statements and statements[-1]["kind"] == 33, "missing final return")
+            require(statements and (statements[-1]["kind"] == 33 or
+                    (statements[-1]["kind"] == 30 and projected and len(statements) >= 2
+                     and statements[-2]["kind"] == 10 and statements[-2]["flags"] & 1)),
+                    "missing final return")
             tree = self.statements(fn, statements, results, scope, prefixes)
         for prefix in reversed(prefixes):
             tree = f"{prefix}\n    {tree}}}"
@@ -1097,7 +1100,7 @@ class Projection:
         # A plain local can also precede another local. Only consume
         # both here if they really introduce a two-variable while loop.
         second = row(self.nodes, decl["next"])
-        return second["kind"] in (28, 29) or (
+        return second["kind"] in (28, 29, 30) or (
             second["kind"] == 10 and second["flags"] & 1 and second["next"] != -1
             and row(self.nodes, second["next"])["kind"] == 28)
 
@@ -1109,6 +1112,8 @@ class Projection:
                 prefixes.extend(self.unpack(fn, n, scope))
             elif n["kind"] == 10 and n["flags"] & 1 and self.loop_seed(n):
                 second = next(pending, None)
+                if second is None and statements[-1]["kind"] == 30:
+                    return self.probe(fn, n, statements[-1], results, scope)
                 if second and second["kind"] == 29:
                     self.record(second)
                     ty = n["type_id"]
@@ -1156,6 +1161,57 @@ class Projection:
                 raise ValueError(f"IR capture: unsupported statement {n['id']}")
         return self.returned(fn, statements[-1], results, scope)
 
+    @staticmethod
+    def walk_table(entry, table):
+        # The actual load determines the input that supplies the budget.
+        sources = [(s, f["ordinal"]) for r, s in zip(projected_records(entry), entry["slots"])
+                   for f in r["observed"] if f.get("table") is table]
+        require(len(sources) == 1, "expected a unique table for the cursor link")
+        entry["traversal"] = True
+        entry["walk"] = list(sources[0])
+        return sources[0]
+
+    def probe(self, fn, decl, loop, results, scope):
+        """One load scoped to an exit test, followed by one cursor update."""
+        entry = self.functions[fn["id"]]
+        get = lambda i: row(self.nodes, i)
+        block = get(loop["right"])
+        self.record(block)
+        require(entry["index"] == 0 and len(results) == 1 and self.record(loop)["text"] == "loop"
+                and loop["next"] == loop["left"] == loop["third"] == loop["coerced_type"] == loop["captures"] == -1
+                and loop["type_id"] == 0 and block["kind"] == 11
+                and decl["type_id"] == get(decl["right"])["type_id"] == 5,
+                "expected a terminal probe with an i64 cursor")
+        seed = self.term(decl["right"], scope)
+        slot = self.bind(fn, decl, 10, scope, mutable=True)
+        actions = list(chain(self.nodes, block["first"]))
+        require(len(actions) == 3, "expected load, test and cursor update")
+        item, guard, change = actions
+        index = get(item["right"])
+        _, table = self.row_index(index, scope, scalar=True)
+        key = get(index["right"])
+        require(key["kind"] == 17 and key["symbol"] == decl["symbol"]
+                and item["type_id"] == index["type_id"] and not item["flags"] & (1 << 23),
+                "expected an integer indexed by the cursor")
+        value = self.term(index["id"], scope)
+        inner = scope.copy()
+        local = self.bind(fn, item, 10, inner)
+        self.record(guard)
+        branch = get(guard["right"])
+        self.record(branch)
+        require(guard["kind"] == 27 and guard["type_id"] == 0 and guard["third"] == -1
+                and get(guard["left"])["type_id"] == 1 and branch["kind"] == 11,
+                "expected an early return from the probe")
+        stop = f"G.Let{{{local}n, {value}, {self.term(guard['left'], inner)}}}"
+        # The load is evaluated once. Its binding cannot escape into
+        # either the return expression or the assignment.
+        found = "G.Block{" + self.returned(fn, get(branch["first"]), results, scope) + "}"
+        updated, step = self.local_assign(change, scope)
+        require(updated == slot and change["integer"] == 36, "expected a cursor assignment")
+        root, field = self.walk_table(entry, table)
+        return (f"G.Let{{{slot}n, {seed}, G.Walk{{{root}n, {field}n, {slot}n, "
+                f"G.Boolean{{True{{}}}}, {stop}, {found}, {step}, G.Abort{{}}}}}}")
+
     def walk(self, fn, decl, loop, last, results, scope):
         """One mutable cursor, an optional early return and a table link."""
         entry = self.functions[fn["id"]]
@@ -1194,15 +1250,8 @@ class Projection:
         require(index["kind"] == 22 and key["kind"] == 17 and key["symbol"] == decl["symbol"],
                 "expected a link indexed by the cursor")
         _, table = self.row_index(index, scope)
-        # Bind the budget to the same input projection that was used
-        # by the actual load. No control flow is inferred from its name.
-        sources = [(s, f["ordinal"]) for r, s in zip(projected_records(entry), entry["slots"])
-                   for f in r["observed"] if f.get("table") is table]
-        require(len(sources) == 1, "expected a unique table for the cursor link")
-        root, field = sources[0]
+        root, field = self.walk_table(entry, table)
         finish = self.returned(fn, last, results, scope)
-        entry["traversal"] = True
-        entry["walk"] = [root, field]
         return (f"G.Let{{{slot}n, {seed}, G.Walk{{{root}n, {field}n, {slot}n, "
                 f"{test}, {stop}, {found}, {step}, {finish}}}}}")
 
@@ -1679,6 +1728,12 @@ class Projection:
             return f"G.Integer{{{n['integer']}n}}"
         if k == 18 and t["text"] == "!" and ty == 1:
             return "G.Not{" + term(n["left"]) + "}"
+        if k == 19 and t["text"] in ("+", "-") and ty == 4:
+            require(n["aux"] == 4 and sym == -1 and n["integer"] == t["kind"]
+                    and all(row(nodes, n[side])["type_id"] == 4 for side in ("left", "right")),
+                    "expected built-in i32 addition or subtraction")
+            op = "Plus" if t["text"] == "+" else "Minus"
+            return f"G.Compute32{{S.{op}{{}}, {term(n['left'])}, {term(n['right'])}}}"
         if k == 19 and t["text"] in ("+", "-") and ty == 5:
             require(n["aux"] == 5 and sym == -1 and n["integer"] == t["kind"],
                     "expected built-in i64 addition or subtraction")

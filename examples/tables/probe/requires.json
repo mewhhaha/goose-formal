@@ -1,0 +1,4 @@
+[
+  {"function": "node_extra_slot", "requires":
+    ["linear-table", ["field", "p", "node_extra_slots"], ["field", "p", "node_extras"]]}
+]
