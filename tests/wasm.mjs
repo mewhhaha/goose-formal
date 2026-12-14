@@ -180,6 +180,28 @@ if (name === "select") {
       assert.equal(instance.exports.memory.buffer, memory);
     }
   }
+} else if (name === "opt_index_safe") {
+  const memory = instance.exports.memory.buffer;
+  const bytes = Buffer.from(memory);
+  const p = 131, o = 541, symbols = 1297, facts = 2211;
+  bytes.writeUInt32LE(1033, p + 48);
+  bytes.writeUInt32LE(facts, o);
+  const flags = [0n, 2n, 128n, 130n, 1n, -(1n << 63n), -1n];
+  for (const [ns, nf] of [[0, 0], [1, 0], [0, 1], [5, 7], [7, 5], [7, 7]]) {
+    tableHeader(bytes, 1033, symbols, ns);
+    bytes.writeUInt32LE(nf, o + 4);
+    for (const mask of [0, 1, 4, 5, 0x80000000, 0xffffffff]) {
+      for (let i = 0; i < ns; i++) bytes.writeBigInt64LE(flags[i], symbols + 112 * i + 40);
+      for (let i = 0; i < nf; i++) bytes.writeUInt32LE(mask, facts + 16 * i);
+      const before = Buffer.from(bytes);
+      for (const i of [ids[0], -1n, ...Array.from({length: 8}, (_, k) => BigInt(k)), 1n << 32n, ids.at(-1)]) {
+        const expected = i >= 0n && i < ns && i < nf && (flags[i] & 130n) === 0n && (mask & 4) === 0;
+        assert.equal(call(p, o, i), Number(expected));
+      }
+      assert.equal(instance.exports.memory.buffer, memory);
+      assert(before.equals(bytes));
+    }
+  }
 } else if (name === "cg_result_type" || name === "cc_pool_mode") {
   const memory = instance.exports.memory.buffer;
   const bytes = Buffer.from(memory);

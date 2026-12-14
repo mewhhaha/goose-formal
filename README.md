@@ -382,13 +382,13 @@ check at `-O0` and the cached pointer and length at `-O2`. See the
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [88 functions](examples/compiler.json)
-in that build. They include 81 compiler routines and seven
+as one optimized Wasm library and proves [89 functions](examples/compiler.json)
+in that build. They include 82 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,715 implemented top-level functions in the checked selfhost sources
+2,714 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
 - [`wb_u`](examples/emission/uleb) and [`wb_s`](examples/emission/sleb)
@@ -484,6 +484,10 @@ as unproved. This count depends on the checkout.
   aggregates. The Wasm generator omits them and excludes IDs below 13.
   The [proof](src/TypeQuery.bend) connects the helper's result to the
   safety of subsequent reads even if the helper was inlined.
+- [`opt_index_safe`](examples/optimizer/index) requires a nonnegative
+  symbol number present in both the symbol table and the optimizer's
+  bounds facts. It excludes globals, captured variables and variables
+  whose address is taken. Both input lengths are arbitrary and can differ.
 - [The optimizer](examples/tables/contains) returns true for a missing
   type ID. On a valid row it returns true exactly for kinds 5 through 9.
   The proof shows the field read happens only after the guard. Whether
