@@ -870,6 +870,7 @@ def main():
     cmd.add_argument("--wasm", action="store_true", help="check the Wasm signature for each non-generic declaration")
     cmd.add_argument("-O", type=int, choices=(0, 1, 2), help="optimization level for --source (default 2)")
     cmd.add_argument("--prove-abi", action="store_true", help="prove Wasm slot agreement in Bend (implies --wasm)")
+    cmd.add_argument("--prove-growth", action="store_true", help="prove reserved constant-fill loop models in Bend (implies --wasm)")
     cmd.add_argument("--prove-layouts", action="store_true", help="prove record bounds and field separation in Bend")
     cmd = sub.add_parser("survey", help="find source projection gaps without running proofs")
     cmd.add_argument("source", type=Path)
@@ -890,12 +891,12 @@ def main():
     args = parser.parse_args()
     if args.command == "frontend":
         from trusted import abi, frontend
-        args.wasm = args.wasm or args.prove_abi
+        args.wasm = args.wasm or args.prove_abi or args.prove_growth
         layouts = [] if args.prove_layouts else None
         if args.receipt:
             if args.tree or args.O is not None:
                 parser.error("--receipt uses the original coverage scope and optimization")
-            result = frontend.saved(args.receipt.resolve(), layouts, args.wasm)
+            result = frontend.saved(args.receipt.resolve(), layouts, args.wasm, args.prove_growth)
         else:
             goosew, _ = compiler()
             source = args.source.resolve()
@@ -906,7 +907,22 @@ def main():
                     binary = Path(directory) / "Module.wasm"
                     run(goosew, *options, source, "-o", binary)
                     wasm = binary.read_bytes()
-            result = frontend.check(raw, args.tree.resolve() if args.tree else None, layouts=layouts, wasm=wasm)
+            result = frontend.check(raw, args.tree.resolve() if args.tree else None, layouts=layouts, wasm=wasm, growth=args.prove_growth)
+        if args.prove_growth:
+            from trusted import resize
+            loops = result["wasm"]["growth"]
+            libraries = ("Signed.bend", "Bits.bend", "Semantics.bend", "Resize.bend")
+            folder, proof = frontend_proof("growth", resize.proofs(loops), libraries, result)
+            resize.audit_proof(loops, proof)
+            result["checks"]["growth_proofs"] = len(loops)
+            result["growth_proof_sha256"] = digest(proof.read_bytes())
+            result["growth"] = str(folder / "growth.json")
+            (folder / "growth.json").write_text(json.dumps(result, indent=2) + "\n")
+            if args.receipt:
+                wasm = (args.receipt.resolve().parent / "Module.wasm").read_bytes()
+                if digest(wasm) != result["wasm_sha256"]:
+                    raise ValueError("Wasm module changed during growth proof")
+            (folder / "Module.wasm").write_bytes(wasm)
         if args.prove_abi:
             groups = abi.group(result["wasm"]["functions"])
             folder, proof = frontend_proof("abi", abi.proofs(groups), ("Abi.bend",), result)
@@ -946,7 +962,12 @@ def main():
             if args.prove_layouts:
                 print(f"Bend proved field bounds, separation and byte preservation for {len(layouts)} records.")
                 print(result["layouts"])
-            print("These structural checks do not prove execution or replay body proofs.")
+            if args.prove_growth:
+                print(f"Bend proved {counts['growth_proofs']} constant-fill models under the reserved pool contract.")
+                print(result["growth"])
+                print("The source and Wasm projections are trusted. These models are separate from body replay.")
+            else:
+                print("These structural checks do not prove execution or replay body proofs.")
         return
     if args.command == "predicate":
         from trusted import predicate

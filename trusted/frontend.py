@@ -431,7 +431,7 @@ class Interfaces:
         self.uses()
 
 
-def check(raw, tree, archive=None, layouts=None, wasm=None):
+def check(raw, tree, archive=None, layouts=None, wasm=None, growth=False):
     """Check current source bytes. Never count an interface as a body proof."""
     ir = json.loads(raw)
     paths = [Path(p) for p in ir["sources"]]
@@ -473,12 +473,12 @@ def check(raw, tree, archive=None, layouts=None, wasm=None):
     report = {"source": str(paths[0]), "ir_sha256": digest(raw), "sources_sha256": hashes}
     if wasm is not None:
         report["wasm_sha256"] = digest(wasm)
-        report["wasm"] = wasm_interfaces(audit, wasm, archive)
+        report["wasm"] = wasm_interfaces(audit, wasm, archive, growth)
     report["checks"] = dict(audit.counts)
     return report
 
 
-def saved(path, layouts=None, check_wasm=False):
+def saved(path, layouts=None, check_wasm=False, growth=False):
     archive = json.loads(path.read_bytes())
     require(archive["format"] in (modulecheck.TREE_FORMAT, modulecheck.FORMAT), "expected a module receipt")
     raw = (path.parent / "Checked.json").read_bytes()
@@ -489,7 +489,7 @@ def saved(path, layouts=None, check_wasm=False):
         require(archive["wasm"], "receipt has no Wasm module")
         wasm = (path.parent / "Module.wasm").read_bytes()
         require(digest(wasm) == archive["wasm_sha256"], "changed Wasm module")
-    return check(raw, tree, archive, layouts, wasm)
+    return check(raw, tree, archive, layouts, wasm, growth)
 
 
 def layout_proofs(layouts):
@@ -549,7 +549,7 @@ def wasm_slot(ty):
     raise ValueError(f"unsupported Wasm signature type {ty['id']}")
 
 
-def wasm_interfaces(audit, wasm, archive):
+def wasm_interfaces(audit, wasm, archive, growth=False):
     from .layout import layout
 
     validation = subprocess.run(
@@ -610,5 +610,9 @@ def wasm_interfaces(audit, wasm, archive):
         for entry in archive["functions"]:
             require(functions[entry["root"]]["index"] == entry["function_index"],
                     f"receipt index mismatch for {entry['function']}")
-    return {"imports": binary.imported, "outside_scope": len(ordinary) - len(functions),
+    details = {}
+    if growth:
+        from .resize import collect
+        details["growth"] = collect(audit, binary, functions)
+    return {**details, "imports": binary.imported, "outside_scope": len(ordinary) - len(functions),
             "additional_bodies": len(binary.bodies) - len(ordinary), "functions": functions}

@@ -1468,10 +1468,10 @@ and replay counts by module, record type, first failure and call dependency.
 ```sh
 src=../goose-to-wasm/selfhost
 make interfaces SELFHOST="$src"
-./gooxedo frontend --source "$src/main.goose" --tree "$src" --prove-abi --prove-layouts
+./gooxedo frontend --source "$src/main.goose" --tree "$src" --prove-abi --prove-layouts --prove-growth
 ./gooxedo survey "$src/main.goose" --tree "$src" -O2
 ./gooxedo batch "$src/main.goose" examples/compiler.json --coverage "$src" --wasm -O2
-./gooxedo frontend --receipt build/module-.../module.json --prove-abi --prove-layouts --json
+./gooxedo frontend --receipt build/module-.../module.json --prove-abi --prove-layouts --prove-growth --json
 ./gooxedo replay build/module-.../module.json
 ```
 
@@ -1527,6 +1527,47 @@ and records input and proof hashes. The same directory contains
 recheck the association with the source and IR. The source and type
 readers, Bend elaborator and kernel remain trusted. The layout theorem
 is independent of the function execution proofs.
+
+### Constant-fill loops
+
+`--prove-growth` checks the selfhost lowering of
+`while arr.len < n { arr.push(value); }`. On this tree it covers 21
+functions (7 scalar and 14 record initializers) at both optimization
+levels. The [projector](trusted/resize.py) checks the source tokens,
+checked loop and parameter bindings, field defaults and explicit values.
+It independently reads the Wasm body, checks the guard, allocation,
+publication and back edge, and evaluates the initializer stores and
+copies. It recognizes the selfhost helper and frame conventions.
+Small standalone programs can use a different lowering and be rejected.
+
+The [Bend theorem](src/Resize.bend) compares a signed, guarded loop
+with filling the nonnegative shortfall. Its observations include the
+length, pool cursor, appended bytes and remaining slots. Exhaustion is
+a separate outcome in the model. Each generated statement quotes both
+payloads. `growth.json` links the source root, Wasm index, frame size,
+static bytes and proof hashes. To check a printed report against Node,
+run `python3 tests/resize.py build/growth-.../growth.json`. This runs
+the original instructions with extra exports, checks sentinel memory
+outside the scratch frame and rejects four type-correct mutations.
+
+The connection to the executable depends on the Python projection and
+the following preconditions.
+
+- The header has no extension, global 11 has no aliases and the exclusive
+  array ends at the pool cursor. The cursor is between the pool floor
+  and the pool descriptor. The pool has room for every required append.
+- The header, pool descriptor, payload storage and scratch frame are
+  disjoint. They fit in existing memory, the frame is within global 10,
+  and byte addresses, page counts in bytes and lengths fit in u32.
+  Any recorded static initializer bytes retain their initial values
+  and are outside the writes.
+- The pinned address and mirror helpers take their empty-list exits.
+  The checked templates exclude page growth, relocation and diagnostic
+  paths from the execution claim. A model exhaustion does not specify
+  the concrete allocator's failure behavior.
+
+These are separate model proofs. They add no entries to the compiler
+body replay count.
 
 `survey` runs the source projection for each implemented top-level
 function in the entry module. `--tree DIR` expands the scope to all
