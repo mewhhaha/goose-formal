@@ -38,7 +38,7 @@ def expression(node, param, constants):
     return f"P.Compare{{P.{sign}{relations[text]}{{}}, {literal}}}"
 
 
-def proof(folder):
+def proof(folder, wasm=False, backend=False):
     # The receipt audit has already reproduced Capture.bend. Use the
     # declaration locations to find the source, then build the predicate
     # from parser output without walking the checked expression nodes.
@@ -63,7 +63,7 @@ def proof(folder):
     source = expression(statements[0][2][0], params[0] if params else None, constants)
     arg = "x" if params else ""
     binder = "  for +x: Nat\n" if params else ""
-    return f"""import Base
+    check = f"""import Base
 import ./Predicate.bend as P
 import ./Semantics.bend as S
 import ./Goose.bend as G
@@ -84,12 +84,42 @@ law agrees:
 def agrees({arg}):
   P.correct(source(),{arg or '0n'})
 """
+    if not wasm:
+        return check
+    args = "x, " if params else ""
+    duplicate = "  +x = x\n" if params else ""
+    implementation = "import ./BACKEND.bend as Backend\n" if backend else ""
+    return implementation + """import ./Wasm.bend as W
+import ./Refine.bend as R
+import ./Target.bend as Target
+""" + check + f"""
+law emitted:
+{binder}  for +m: Nat
+  {{W.run(Target.code(),Target.inputs({arg}),m) == S.bit(P.meaning(source(),{arg or '0n'})) : S.Value}}
+
+def emitted({args}m):
+{duplicate}  +m = m
+  Equal.trans(S.Value,W.run(Target.code(),Target.inputs({arg}),m),
+    G.eval(C.tree(),C.inputs({arg}),S.Modulo{{m}}),S.bit(P.meaning(source(),{arg or '0n'})),
+    Target.execution({args}m),R.returned(C.tree(),C.inputs({arg}),m,
+      S.Bit{{P.meaning(source(),{arg or '0n'})}},agrees({arg})))
+"""
 
 
-def assemble(src, archive, destination):
-    """Use the current interpreter and the audited capture, never the user's proof scripts."""
-    check = proof(archive)
+def assemble(src, archive, destination, artifacts=None):
+    """For Wasm, recheck the archived execution proof with the new theorem."""
+    check = proof(archive, bool(artifacts), artifacts and "BACKEND.bend" in artifacts)
     for source in src.glob("*.bend"):
         shutil.copyfile(source, destination / source.name)
-    shutil.copyfile(archive / "Capture.bend", destination / "Capture.bend")
+    if artifacts:
+        for name in ("capture.json", "Module.wasm", "contracts.json"):
+            if name in artifacts:
+                shutil.copyfile(archive / name, destination / name)
+        for source in archive.glob("*.bend"):
+            if source.name in artifacts:
+                shutil.copyfile(source, destination / source.name)
+        verify = destination / "Verify.bend"
+        verify.write_text("import ./Check.bend as SourceCheck\n" + verify.read_text())
+    else:
+        shutil.copyfile(archive / "Capture.bend", destination / "Capture.bend")
     (destination / "Check.bend").write_text(check)

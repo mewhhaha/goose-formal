@@ -43,6 +43,15 @@ not determine its operators, grouping or numeric values.
    input environment. The exact IR evaluator must return the Boolean
    value given by the source expression for every input pattern.
 
+With `--wasm`, a third law, `emitted`, relates the same source
+expression directly to the result of `W.run` on the quoted code.
+Gooxedo rechecks the archived Bend implementation of `Target.execution`
+together with the predicate proof and audits the combined BendTT
+export against the original Wasm body, inputs and interpreter
+fingerprints. [Refine.returned](../src/Refine.bend) carries the exact
+result through modular evaluation. The [pass obligations](passes.md)
+describe the limits of this result.
+
 The additional laws are checked in a temporary directory on each run.
 The original receipt describes the original verification only. The
 parser, construction of the source expression, declaration selection,

@@ -864,6 +864,7 @@ def main():
                      help="reject receipts older than the current format, including module members")
     cmd = sub.add_parser("predicate", help="prove source-to-IR agreement for an archived Boolean predicate")
     cmd.add_argument("receipt", type=Path)
+    cmd.add_argument("--wasm", action="store_true", help="compose the predicate proof with Wasm execution")
     args = parser.parse_args()
     if args.command == "predicate":
         from trusted import predicate
@@ -873,9 +874,21 @@ def main():
         bend, _ = identify("bend", "version", "bend 2.0.41")
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
-            predicate.assemble(ROOT / "src", path.parent, folder)
-            compare(VERDICT, run(bend, "Check.bend", "--verdict", cwd=folder).decode().strip(), "predicate proof")
-        print(f"Source predicate agrees with captured IR for {record['function']}")
+            if args.wasm and "wasm" not in record:
+                raise ValueError("predicate --wasm requires a Wasm receipt")
+            predicate.assemble(ROOT / "src", path.parent, folder,
+                               record["artifacts_sha256"] if args.wasm else None)
+            if args.wasm:
+                proof = folder / "Proof.bendtt"
+                elaborate(folder, bend, kernel_path(), proof, False, None, None)
+                audit(folder, record["wasm"], record["signature"], record["function"],
+                      record.get("contracts"), record.get("returns"), pin=True)
+                if not re.search(r"^Check_3a_emitted : ", proof.read_text(), re.M):
+                    raise ValueError("missing source-to-Wasm theorem")
+            else:
+                compare(VERDICT, run(bend, "Check.bend", "--verdict", cwd=folder).decode().strip(), "predicate proof")
+        target = "captured IR and modeled Wasm" if args.wasm else "captured IR"
+        print(f"Source predicate agrees with {target} for {record['function']}")
         return
     if args.command == "replay":
         replay(args.receipt.resolve(), args.kernel_only, args.require_current, args.check_calls)

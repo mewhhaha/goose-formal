@@ -951,7 +951,8 @@ def growth(work):
 
 def source_predicates(work, folders):
     for name in ("lex_digit", "parse_assignment", "check_integer", "gp_native_available"):
-        run(CLI, "predicate", folders[name] / "receipt.json")
+        options = [] if name == "lex_digit" else ["--wasm"]
+        run(CLI, "predicate", folders[name] / "receipt.json", *options)
     sys.path.insert(0, str(ROOT))
     from trusted import predicate
     sys.path.pop(0)

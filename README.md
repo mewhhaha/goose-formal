@@ -47,13 +47,15 @@ covers preconditions, effects, loop invariants and termination.
 For the calendar example above, pass the printed receipt path to
 
 ```sh
-./gooxedo predicate build/proof-.../receipt.json
+./gooxedo predicate build/proof-.../receipt.json --wasm
 ```
 
 This rechecks the archived receipt and uses [a Bend theorem](src/Predicate.bend)
 to relate the independently parsed return expression to the captured IR.
 It checks both the exact expression tree and its Boolean result for every
-input. For example, replacing `day <= 5` with `day < 6` in the capture
+input. With `--wasm`, Bend also proves that the modeled execution of
+the emitted body returns that Boolean. Omit the option for a source-only
+receipt. For example, replacing `day <= 5` with `day < 6` in the capture
 preserves the answer but fails the tree check.
 
 The [predicate grammar](docs/predicates.md) covers comparisons on one
