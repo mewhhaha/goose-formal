@@ -525,6 +525,16 @@ spans only for the tokens whose text is needed. The `necessary` law
 and totality proof show that this condition characterizes exactly
 when the source model returns a boolean.
 
+The `extended` law proves that appending any bytes to the source text
+preserves every previously defined comparison with the token table
+unchanged. It covers the index and key shortcuts, even when the unused
+spans are invalid. The [proof](src/Names.bend) shows that each byte
+read by the slow path lies in the old prefix. In both Wasm builds
+the [test](tests/wasm.mjs) moves the text, appends 257 bytes, overwrites
+the old storage and checks all 520 previously defined pairs again.
+The law assumes prefix preservation. It does not prove that the allocator
+copies the bytes or updates all references.
+
 The `spelling` law gives byte equality when both texts can be read and
 [the interner's keys](src/Names.bend) agree exactly when spellings agree.
 The `interned` law derives that invariant from an

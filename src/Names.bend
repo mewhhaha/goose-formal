@@ -411,3 +411,160 @@ def agree(+eq: Bool, +fast: Bool, +x: Bool, +y: Bool, +ids: Bool, +word: Bool,
       match right:
     case False{} False{} True{} True{}:
       {==}
+
+# Appending to the backing text can make previously invalid offsets
+# readable. Only transport observations that were already defined.
+def old_byte(+xs: List<&2,Nat>, extra: List<&2,Nat>, +j: Nat,
+             inside: {Nat.is_lt(j,S.count(xs)) == True{} : Bool}) ->
+  {V.nth(S.concat(xs,extra),j) == V.nth(xs,j) : Nat}:
+  match xs j:
+    case Nil{} 0n:
+      Empty.absurd({V.nth(extra,0n) == 0n : Nat},%Equal.sym(Bool,False{},True{},inside) : A.Truth(_) Unit{})
+    case Nil{} 1n+i:
+      Empty.absurd({V.nth(extra,1n+i) == 0n : Nat},%Equal.sym(Bool,False{},True{},inside) : A.Truth(_) Unit{})
+    case h <> t 0n:
+      {==}
+    case h <> t 1n+i:
+      old_byte(t,extra,i,inside)
+
+def extend_range(a: V.Range, extra: List<&2,Nat>) -> V.Range:
+  match a:
+    case V.Part{lo,n,xs}:
+      V.Part{lo,n,S.concat(xs,extra)}
+
+def earlier(+a: V.Range, +extra: List<&2,Nat>, +j: Nat, valid: {Nat.is_lt(V.address(a,j),S.count(V.data(a))) == True{} : Bool}) ->
+  {V.byte(extend_range(a,extra),j) == V.byte(a,j) : Nat}:
+  match a:
+    case V.Part{lo,n,xs}:
+      old_byte(xs,extra,Nat.add(lo,j),valid)
+
+def step(+k: Nat, +i: Nat, +a: V.Range, +extra: List<&2,Nat>, facts: V.Read(k,i,a),
+         tail: V.Live(k,1n+i,a) -> {V.bytes(k,1n+i,extend_range(a,extra)) == V.bytes(k,1n+i,a) : List<&2,Nat>}) ->
+  {V.bytes(1n+k,i,extend_range(a,extra)) == V.bytes(1n+k,i,a) : List<&2,Nat>}:
+  (test,bound,value,rest) = facts
+  +b = extend_range(a,extra)
+  %earlier(a,extra,i,bound) :
+    {V.byte(b,i) <> V.bytes(k,1n+i,b) == _ <> V.bytes(k,1n+i,a) : List<&2,Nat>}
+  %tail(rest) : {V.byte(b,i) <> V.bytes(k,1n+i,b) == V.byte(b,i) <> _ : List<&2,Nat>}
+  {==}
+
+def unchanged(+n: Nat, +i: Nat, +a: V.Range, +extra: List<&2,Nat>, valid: V.Live(n,i,a)) ->
+  {V.bytes(n,i,extend_range(a,extra)) == V.bytes(n,i,a) : List<&2,Nat>}:
+  match n:
+    case 0n:
+      {==}
+    case 1n+k:
+      step(k,i,a,extra,V.read(k,i,a,valid),unchanged(k,1n+i,a,extra))
+
+def spelling_stable(+data: List<&2,Nat>, +extra: List<&2,Nat>, +t: Ref, ok: A.Truth(valid(S.count(data),t))) ->
+  {V.content(part(S.concat(data,extra),t)) == V.content(part(data,t)) : List<&2,Nat>}:
+  match t:
+    case At{True{},p,i,r}:
+      {==}
+    case At{False{},True{},i,r}:
+      {==}
+    case At{False{},False{},False{},r}:
+      match ok:
+    case At{False{},False{},True{},r}:
+      +a = X.part(data,r)
+      unchanged(V.size(a),0n,a,extra,({==},X.valid(data,r,ok)))
+
+def upper(n: Nat, xs: List<&2,Nat>, extra: List<&2,Nat>, ok: A.Truth(Nat.is_le(n,S.count(xs)))) ->
+  A.Truth(Nat.is_le(n,S.count(S.concat(xs,extra)))):
+  match n xs:
+    case 0n Nil{}:
+      match extra:
+        case Nil{}:
+          Unit{}
+        case h <> t:
+          Unit{}
+    case 0n h <> tail:
+      Unit{}
+    case 1n+i Nil{}:
+      match ok:
+    case 1n+i h <> tail:
+      upper(i,tail,extra,ok)
+
+def permitted(lo: Bool, +hi: Nat, +xs: List<&2,Nat>, +extra: List<&2,Nat>,
+              ok: A.Truth(Bool.and(lo,Nat.is_le(hi,S.count(xs))))) ->
+  A.Truth(Bool.and(lo,Nat.is_le(hi,S.count(S.concat(xs,extra))))):
+  match lo:
+    case False{}:
+      match ok:
+    case True{}:
+      upper(hi,xs,extra,ok)
+
+def still_valid(+data: List<&2,Nat>, +extra: List<&2,Nat>, +t: Ref, ok: A.Truth(valid(S.count(data),t))) ->
+  A.Truth(valid(S.count(S.concat(data,extra)),t)):
+  match t:
+    case At{True{},p,i,r}:
+      Unit{}
+    case At{False{},True{},i,r}:
+      Unit{}
+    case At{False{},False{},False{},r}:
+      match ok:
+    case At{False{},False{},True{},r}:
+      permitted(Nat.is_le(T.start(r),T.stop(r)),T.stop(r),data,extra,ok)
+
+def same_bytes(+data: List<&2,Nat>, +extra: List<&2,Nat>, +a: Ref, +b: Ref,
+               left: A.Truth(valid(S.count(data),a)), right: A.Truth(valid(S.count(data),b))) ->
+  {bytes(S.concat(data,extra),a,b) == bytes(data,a,b) : Bool}:
+  +new = S.concat(data,extra)
+  %spelling_stable(data,extra,a,left) :
+    {bytes(new,a,b) == Q.equal(_,V.content(part(data,b))) : Bool}
+  %spelling_stable(data,extra,b,right) :
+    {bytes(new,a,b) == Q.equal(V.content(part(new,a)),_) : Bool}
+  {==}
+
+def readable(x: Bool, y: Bool, +old: Bool, +new: Bool, left: A.Truth(x), right: A.Truth(y),
+             agree: {new == old : Bool}) ->
+  {S.within(Bool.and(x,y),S.bit(new)) == S.bit(old) : S.Value}:
+  match x y:
+    case False{} _:
+      match left:
+    case True{} False{}:
+      match right:
+    case True{} True{}:
+      %agree : {S.bit(new) == S.bit(_) : S.Value}
+      {==}
+
+def compared(+eq: Bool, +fast: Bool, +ids: Bool, +x: Bool, +y: Bool, +u: Bool, +v: Bool, +old: Bool, +new: Bool,
+             left: A.Truth(x) -> A.Truth(u), right: A.Truth(y) -> A.Truth(v),
+             words: A.Truth(x) -> A.Truth(y) -> {new == old : Bool},
+             done: R.HasAnswer(S.predicate(S.within(Bool.or(eq,Bool.or(fast,Bool.and(x,y))),
+               S.bit(Bool.pick(Bool,eq,True{},Bool.pick(Bool,fast,ids,old))))))) ->
+  {S.within(Bool.or(eq,Bool.or(fast,Bool.and(u,v))),S.bit(Bool.pick(Bool,eq,True{},Bool.pick(Bool,fast,ids,new)))) ==
+   S.within(Bool.or(eq,Bool.or(fast,Bool.and(x,y))),S.bit(Bool.pick(Bool,eq,True{},Bool.pick(Bool,fast,ids,old)))) : S.Value}:
+  match eq fast x y:
+    case True{} _ _ _:
+      {==}
+    case False{} True{} _ _:
+      {==}
+    case False{} False{} False{} _:
+      match done:
+    case False{} False{} True{} False{}:
+      match done:
+    case False{} False{} True{} True{}:
+      readable(u,v,old,new,left(Unit{}),right(Unit{}),words(Unit{})(Unit{}))
+
+law extended:
+  for +data: List<&2,Nat>
+  for +extra: List<&2,Nat>
+  for +rows: List<&2,List<&2,Nat>>
+  for +i: Nat
+  for +j: Nat
+  for done: R.HasAnswer(S.predicate(same(data,rows,i,j)))
+  {same(S.concat(data,extra),rows,i,j) == same(data,rows,i,j) : S.Value}
+
+def extended(data,extra,rows,i,j,done):
+  +data = data
+  +extra = extra
+  +rows = rows
+  +i = i
+  +j = j
+  +a = load(rows,i)
+  +b = load(rows,j)
+  +new = S.concat(data,extra)
+  compared(Nat.is_eq(i,j),shortcut(a,b),Nat.is_eq(key(a),key(b)),
+    valid(S.count(data),a),valid(S.count(data),b),valid(S.count(new),a),valid(S.count(new),b),
+    bytes(data,a,b),bytes(new,a,b),still_valid(data,extra,a),still_valid(data,extra,b),same_bytes(data,extra,a,b),done)

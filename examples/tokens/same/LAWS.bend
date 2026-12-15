@@ -107,3 +107,14 @@ law inserted:
   for right: A.Truth(T.valid(data,I.update(rows,i,h,k),j))
   {Model.run(data,I.update(rows,i,h,k),i,j) ==
    Some{V.same(X.selected(data,I.update(rows,i,h,k),i),X.selected(data,I.update(rows,i,h,k),j))} : Maybe<&2,Bool>}
+
+# Appending source files cannot change an already defined comparison.
+# This includes the fast paths that never need to access either spelling.
+law extended:
+  for +data: List<&2,Nat>
+  for +extra: List<&2,Nat>
+  for +rows: List<&2,List<&2,Nat>>
+  for +i: Nat
+  for +j: Nat
+  for done: R.HasAnswer(Model.run(data,rows,i,j))
+  {Model.run(S.concat(data,extra),rows,i,j) == Model.run(data,rows,i,j) : Maybe<&2,Bool>}

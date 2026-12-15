@@ -2307,6 +2307,27 @@ if (name === "at" && signature.projected) {
     });
     text[n + at] ^= 0x80;
   }
+  // Keep the token table fixed. Relocate the text, append arbitrary
+  // bytes and overwrite the old storage to expose a stale address.
+  const defined = [];
+  readOnly(() => {
+    for (const a of ids) for (const b of ids) {
+      const x = tokens[a], y = tokens[b];
+      if (a === b || (key(x) && key(y)) || (valid(x) && valid(y))) {
+        defined.push([a, b, call(p, a, b)]);
+      }
+    }
+  });
+  const moved = 4111, extra = 257;
+  assert(moved + length + extra <= rows);
+  text.copy(bytes, moved);
+  bytes.fill(0x9d, moved + length, moved + length + extra);
+  tableHeader(bytes, 1173, moved, length + extra);
+  text.fill(0);
+  readOnly(() => {
+    for (const [a, b, result] of defined) assert.equal(call(p, a, b), result);
+  });
+  console.log("same_name", defined.length, "defined comparisons preserved after text growth");
   tableHeader(bytes, 1213, bytes.length, 0);
   readOnly(() => assert.equal(call(p, 0n, 1n), 1));
   console.log("same_name", ids.length ** 2 + 7, "name comparisons");

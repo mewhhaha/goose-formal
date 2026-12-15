@@ -189,3 +189,18 @@ def L.inserted(data,rows,i,j,h,k,plan,t,apart,valid,issued,prior,left,right):
       I.linked(plan,table,data,next,i,h,k,I.insert_token(data,rows,plan,t,i,h,k,valid,issued)),
       I.retained_link(plan,table,data,next,S.row_at(rows,j),j,
         I.previous_token(data,rows,plan,t,i,h,k,j,N.key(N.load(rows,j)),apart,prior))))
+
+def L.extended(data,extra,rows,i,j,done):
+  +data = data
+  +extra = extra
+  +rows = rows
+  +i = i
+  +j = j
+  +new = S.concat(data,extra)
+  %Equal.sym(Maybe<&2,Bool>,Model.run(new,rows,i,j),S.predicate(N.same(new,rows,i,j)),
+    L.comparison(new,rows,i,j)) : {_ == Model.run(data,rows,i,j) : Maybe<&2,Bool>}
+  %Equal.sym(S.Value,N.same(new,rows,i,j),N.same(data,rows,i,j),
+    N.extended(data,extra,rows,i,j,%L.comparison(data,rows,i,j) : R.HasAnswer(_) done)) :
+    {S.predicate(_) == Model.run(data,rows,i,j) : Maybe<&2,Bool>}
+  Equal.sym(Maybe<&2,Bool>,Model.run(data,rows,i,j),S.predicate(N.same(data,rows,i,j)),
+    L.comparison(data,rows,i,j))
