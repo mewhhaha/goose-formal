@@ -1,4 +1,5 @@
 import Base
+import ./Sequence.bend as Q
 import ./Bits.bend as B
 import ./Bounds.bend as A
 import ./BucketIndex.bend as D
@@ -198,3 +199,76 @@ def growth(n,t,k,c,capacity,larger,names):
     A.Truth(H.ready(ids,plan(k),c)) & EmptySlot(size,H.rebuild(ids,plan(k),c)),
     C.twice(S.count(ids),size,V.under(S.count(ids),n,size,collected(n,t),larger)),x => y =>
       (relocate(ids,k,c,capacity,A.weaken(S.count(ids),size,x),names),empty(ids,size,plan(k),c,y)))
+
+# The pending identifier either reuses a spelling already encountered
+# or claims the first empty slot. Full has no valid one-based ID.
+def assigned(r: I.Search, i: Nat) -> Nat:
+  match r:
+    case I.Hit{rep}: 1n+rep
+    case I.Hole{at}: 1n+i
+    case I.Full{}: 0n
+
+def Success(+r: I.Search, +i: Nat) -> Type:
+  I.Issued(r,i,assigned(r,i))
+
+def hit(+same: Bool, +rep: Nat, +r: I.Search, +i: Nat, rest: Success(r,i)) ->
+  Success(I.prefer(same,rep,r),i):
+  match same:
+    case True{}:
+      %Equal.sym(Bool,Nat.is_eq(1n+rep,1n+rep),True{},Q.reflexive(1n+rep)) : A.Truth(_) Unit{}
+    case False{}: rest
+
+def inspect_key(+old: Nat, +at: Nat, +c: I.Corpus, +w: List<&2,Nat>, +i: Nat,
+                +seek: I.Search, +find: I.Search, ok: A.Truth(H.room(H.vacant(old,at,seek))),
+                later: A.Truth(H.room(seek)) -> Success(find,i)) ->
+  Success(I.inspect(old,at,c,w,find),i):
+  match old:
+    case 0n:
+      %Equal.sym(Bool,Nat.is_eq(1n+i,1n+i),True{},Q.reflexive(1n+i)) : A.Truth(_) Unit{}
+    case 1n+ +rep:
+      hit(Q.equal(w,I.word(c,rep)),rep,find,i,later(ok))
+
+def issue(+path: List<&2,Nat>, +t: I.Table, +c: I.Corpus, +w: List<&2,Nat>, +i: Nat,
+          ok: A.Truth(H.room(H.seek(path,t)))) -> Success(I.find(path,t,c,w),i):
+  match path:
+    case Nil{}:
+      match ok:
+    case +at <> +rest:
+      +t = t
+      +c = c
+      +w = w
+      +i = i
+      inspect_key(I.entry(t,at),at,c,w,i,H.seek(rest,t),I.find(rest,t,c,w),ok,
+        p => issue(rest,t,c,w,i,p))
+
+def result(+ids: List<&2,Nat>, +k: Nat, +c: I.Corpus, +i: Nat) -> I.Search:
+  I.lookup(plan(k),H.rebuild(ids,plan(k),c),c,I.word(c,i))
+
+def both(+ids: List<&2,Nat>, +k: Nat, +c: I.Corpus, +i: Nat, capacity: Z.Below(k,63n),
+         moved: A.Truth(H.ready(ids,plan(k),c)) & EmptySlot(Z.weight(k),H.rebuild(ids,plan(k),c))) ->
+  A.Truth(H.ready(ids,plan(k),c)) & Success(result(ids,k,c,i),i):
+  (ready,hole) = moved
+  +t = H.rebuild(ids,plan(k),c)
+  +w = I.word(c,i)
+  (ready,issue(I.path(plan(k),w),t,c,w,i,place(k,t,c,i,capacity,hole)))
+
+law pending:
+  for +n: Nat
+  for +t: I.Table
+  for +k: Nat
+  for +c: I.Corpus
+  for +i: Nat
+  for capacity: Z.Below(k,63n)
+  for larger: Z.Below(n,Z.weight(k))
+  for names: A.Truth(separate(H.moves(n,t),c))
+  A.Truth(H.ready(H.moves(n,t),plan(k),c)) & Success(result(H.moves(n,t),k,c,i),i)
+
+def pending(n,t,k,c,i,capacity,larger,names):
+  +n = n
+  +t = t
+  +k = k
+  +c = c
+  +i = i
+  +ids = H.moves(n,t)
+  L.twice(Z.Below(k,63n),A.Truth(H.ready(ids,plan(k),c)) & Success(result(ids,k,c,i),i),
+    C.twice(k,63n,capacity),a => b => both(ids,k,c,i,a,growth(n,t,k,c,b,larger,names)))

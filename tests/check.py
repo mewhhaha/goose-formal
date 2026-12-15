@@ -949,6 +949,27 @@ def growth(work):
     print("Both Wasm builds of gp_grow_u8 preserved old bytes, zeroed new bytes and left a separate array intact")
 
 
+def relocation_failures(work, folder):
+    case = work / "wrong_relocation"
+    case.mkdir()
+    for path in folder.glob("*.bend"):
+        shutil.copyfile(path, case / path.name)
+    source = case / "Relocation.bend"
+    original = source.read_text()
+    for before, after, obligation in (
+        ("I.Masked{Z.weight(k),Z.mask(k)}", "I.Masked{Z.mask(k),Z.mask(k)}", "place"),
+        ("case I.Hit{rep}: 1n+rep", "case I.Hit{rep}: 1n+i", "hit"),
+    ):
+        if original.count(before) != 1:
+            raise AssertionError(f"unexpected relocation proof for {obligation}")
+        source.write_text(original.replace(before, after))
+        result = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case,
+                                capture_output=True, text=True)
+        if not result.returncode or f"Location: {obligation}" not in result.stdout + result.stderr:
+            raise AssertionError(f"unexpected relocation verdict: {result}")
+    print("Bend rejected a shortened probe circuit and a new ID for a duplicate spelling")
+
+
 def source_predicates(work, folders):
     for name in ("lex_digit", "parse_assignment", "check_integer", "gp_native_available"):
         options = [] if name == "lex_digit" else ["--wasm"]
@@ -982,6 +1003,7 @@ def compiler_examples(work):
                  "life_mask_has", "ws_restore_prog_scalars"):
         changed_compiler_code(work, folders[name], name)
     source_predicates(work, folders)
+    relocation_failures(work, folders["same_name"])
     changed_token_start(work, folders["token_text"])
     unchecked_links(work, folders["lin_scope_is_inside"])
     unchecked_probe(work, folders["node_extra_slot"])

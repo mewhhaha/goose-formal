@@ -156,3 +156,38 @@ law grown:
   for second: I.Index(plan,t,I.Source{data,rows},I.word(I.Source{data,rows},j),N.key(N.load(rows,j)))
   {Model.run(S.concat(data,extra),rows,i,j) ==
    Some{V.same(X.selected(S.concat(data,extra),rows,i),X.selected(S.concat(data,extra),rows,j))} : Maybe<&2,Bool>}
+
+# Unlike inserted, this law computes the pending key. A repeated spelling
+# keeps the representative's ID, and a fresh spelling takes i + 1.
+def written(+data: List<&2,Nat>, +rows: List<&2,List<&2,Nat>>, +i: Nat, h: Nat,
+            ids: List<&2,Nat>, k: Nat) -> List<&2,List<&2,Nat>>:
+  r = U.result(ids,k,I.Source{data,rows},i)
+  I.update(rows,i,h,U.assigned(r,i))
+
+def publish(+data: List<&2,Nat>, +rows: List<&2,List<&2,Nat>>, +i: Nat, h: Nat,
+            +log: List<&2,Nat>, steps: Nat, +mask: Nat, k: Nat) -> List<&2,List<&2,Nat>>:
+  +c : I.Corpus = I.Source{data,rows}
+  t = I.replay(log,I.Masked{steps,mask},c)
+  written(data,rows,i,h,H.moves(1n+mask,t),k)
+
+law published:
+  for +data: List<&2,Nat>
+  for +rows: List<&2,List<&2,Nat>>
+  for +i: Nat
+  for +j: Nat
+  for +h: Nat
+  for +log: List<&2,Nat>
+  for +steps: Nat
+  for +mask: Nat
+  for +k: Nat
+  for apart: A.Truth(Bool.not(Nat.is_eq(i,j)))
+  for valid: I.Writable(S.row_at(rows,i))
+  for prior: I.Recorded(log,I.Masked{steps,mask},data,rows,j)
+  for capacity: Z.Below(k,63n)
+  for larger: Z.Below(1n+mask,Z.weight(k))
+  for names: A.Truth(U.separate(H.moves(1n+mask,I.replay(log,I.Masked{steps,mask},I.Source{data,rows})),I.Source{data,rows}))
+  for left: A.Truth(T.valid(data,publish(data,rows,i,h,log,steps,mask,k),i))
+  for right: A.Truth(T.valid(data,publish(data,rows,i,h,log,steps,mask,k),j))
+  {Model.run(data,publish(data,rows,i,h,log,steps,mask,k),i,j) ==
+   Some{V.same(X.selected(data,publish(data,rows,i,h,log,steps,mask,k),i),
+               X.selected(data,publish(data,rows,i,h,log,steps,mask,k),j))} : Maybe<&2,Bool>}

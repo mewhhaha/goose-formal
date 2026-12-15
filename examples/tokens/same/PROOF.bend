@@ -1,4 +1,5 @@
 import Base
+import ./Token.bend as T
 import ./Bounds.bend as A
 import ./Signed.bend as Z
 import ./Capture.bend as C
@@ -251,3 +252,39 @@ def L.grown(data,extra,rows,i,j,plan,t,checked,first,second):
           x => y => I.canonical(plan,t,c,N.key(a),N.key(b),I.word(c,i),I.word(c,j),
             I.extend_text(data,extra,rows,plan,t,i,N.key(a),x,first),
             I.extend_text(data,extra,rows,plan,t,j,N.key(b),y,second))))))
+
+def committed(+data: List<&2,Nat>, +rows: List<&2,List<&2,Nat>>, +i: Nat, +j: Nat, +h: Nat,
+              +ids: List<&2,Nat>, +k: Nat, apart: A.Truth(Bool.not(Nat.is_eq(i,j))),
+              valid: I.Writable(S.row_at(rows,i)), prior: H.reference(ids,data,rows,j),
+              done: A.Truth(H.ready(ids,U.plan(k),I.Source{data,rows})) &
+                    U.Success(U.result(ids,k,I.Source{data,rows},i),i),
+              left: A.Truth(T.valid(data,L.written(data,rows,i,h,ids,k),i)),
+              right: A.Truth(T.valid(data,L.written(data,rows,i,h,ids,k),j))) ->
+  {Model.run(data,L.written(data,rows,i,h,ids,k),i,j) ==
+   Some{V.same(X.selected(data,L.written(data,rows,i,h,ids,k),i),
+               X.selected(data,L.written(data,rows,i,h,ids,k),j))} : Maybe<&2,Bool>}:
+  (ready,issued) = done
+  +c : I.Corpus = I.Source{data,rows}
+  +plan = U.plan(k)
+  key = U.assigned(U.result(ids,k,c,i),i)
+  L.inserted(data,rows,i,j,h,key,plan,H.rebuild(ids,plan,c),apart,valid,issued,
+    H.located(ids,plan,c,I.word(c,j),N.key(N.load(rows,j)),ready,prior),left,right)
+
+def L.published(data,rows,i,j,h,log,steps,mask,k,apart,valid,prior,capacity,larger,names,left,right):
+  +data = data
+  +rows = rows
+  +i = i
+  +j = j
+  +log = log
+  +steps = steps
+  +mask = mask
+  +k = k
+  +plan : I.Plan = I.Masked{steps,mask}
+  +n : Nat = 1n+mask
+  +c : I.Corpus = I.Source{data,rows}
+  +t = I.replay(log,plan,c)
+  +key = N.key(N.load(rows,j))
+  committed(data,rows,i,j,h,H.moves(n,t),k,apart,valid,
+    H.gathered(I.path(plan,I.word(c,j)),H.buckets(n),t,c,I.word(c,j),key,
+      H.masked_path(steps,mask,I.word(c,j)),I.indexed(log,plan,c,j,key,prior)),
+    U.pending(n,t,k,c,i,capacity,larger,names),left,right)

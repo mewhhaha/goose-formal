@@ -611,6 +611,12 @@ at most one position along a path with no repeats.
 [Relocation.bend](src/Relocation.bend) counts the old entries and proves
 that masked probing reaches a free slot within one circuit. Even with
 every old bucket occupied, at least one slot is free after relocation.
+The `published` law follows the next insertion through both duplicate
+and new spellings. It computes the one-based ID, updates both metadata
+fields and proves that `same_name` compares the new token and an earlier
+one by spelling. It requires a writable new row, valid spans, a prior
+issuance for the earlier token and distinct spellings among the moved
+representatives. The proof derives successful issuance for the new token.
 This proof concerns the table model. Allocation success, real writes
 and the compiler's construction of the new table remain open.
 
