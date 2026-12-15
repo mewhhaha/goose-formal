@@ -316,3 +316,71 @@ def scratch_bound(budget,top,width,entry,xs,ys,i,j,cap):
       {==}
     case 1n+b 1n+t:
       scratch_bound(b,t,width,entry,xs,ys,i,j,cap)
+
+# A store to an initialized byte must preserve the allocation, including
+# the bytes after the payload and all bytes before its base address.
+def indexed_run(xs: List<&2,Nat>, i: Nat, b: Nat) -> W.Flow:
+  stack : W.Stack = W.Push{W.Small{b}, W.Push{W.OutputCell{i}, W.EmptyStack{}}}
+  state : W.State = W.Writing{W.Saved{},xs,Nil{},0n,0n,0n,W.Area{0n,W.BaseLocals{},W.Unknown{}}}
+  W.step(W.StoreByte{},stack,W.BaseLocals{},state,0n)
+
+law same_size:
+  for +xs: List<&2,Nat>
+  for +i: Nat
+  for +b: Nat
+  {S.count(S.replace_byte(xs,i,b)) == S.count(xs) : Nat}
+
+def same_size(xs,i,b):
+  match xs i:
+    case Nil{} _:
+      {==}
+    case h <> tail 0n:
+      {==}
+    case h <> tail 1n+j:
+      %same_size(tail,j,b) : {1n+S.count(S.replace_byte(tail,j,b)) == 1n+_ : Nat}
+      {==}
+
+def inside(+xs: List<&2,Nat>, +i: Nat, +b: Nat, +rest: List<&2,Nat>,
+           valid: B.Truth(Nat.is_lt(i,S.count(xs)))) ->
+  {put(i,b,M.append(xs,rest)) == Some{M.append(S.replace_byte(xs,i,b),rest)} :
+   Maybe<&2,List<&2,Nat>>}:
+  match xs i:
+    case Nil{} 0n:
+      match valid:
+    case Nil{} 1n+j:
+      match valid:
+    case h <> tail 0n:
+      {==}
+    case h <> tail 1n+j:
+      %inside(tail,j,b,rest,valid) :
+        {keep(h,put(j,b,M.append(tail,rest))) == keep(h,_) : Maybe<&2,List<&2,Nat>>}
+      {==}
+
+def split(+b: Bool, ok: {b == True{} : Bool}) -> {True{} == b : Bool} & B.Truth(b):
+  %Equal.sym(Bool,b,True{},ok) : {True{} == _ : Bool} & B.Truth(_)
+  ({==},Unit{})
+
+law indexed_store:
+  for +before: List<&2,Nat>
+  for +xs: List<&2,Nat>
+  for +rest: List<&2,Nat>
+  for +i: Nat
+  for +b: Nat
+  for ok: {Nat.is_lt(i,S.count(xs)) == True{} : Bool}
+  {put(Nat.add(S.count(before),i),b,M.append(before,M.append(xs,rest))) ==
+   memory(indexed_run(xs,i,b),before,rest) : Maybe<&2,List<&2,Nat>>}
+
+def indexed_result(+before: List<&2,Nat>, +xs: List<&2,Nat>, +rest: List<&2,Nat>, +i: Nat, +b: Nat,
+                   evidence: {True{} == Nat.is_lt(i,S.count(xs)) : Bool} & B.Truth(Nat.is_lt(i,S.count(xs)))) ->
+  {put(Nat.add(S.count(before),i),b,M.append(before,M.append(xs,rest))) ==
+   memory(indexed_run(xs,i,b),before,rest) : Maybe<&2,List<&2,Nat>>}:
+  (test, valid) = evidence
+  +end = M.append(S.replace_byte(xs,i,b),rest)
+  %test :
+    {put(Nat.add(S.count(before),i),b,M.append(before,M.append(xs,rest))) ==
+     Bool.pick(Maybe<&2,List<&2,Nat>>,_,Some{M.append(before,end)},None{}) :
+     Maybe<&2,List<&2,Nat>>}
+  offset(before,i,b,M.append(xs,rest),end,inside(xs,i,b,rest,valid))
+
+def indexed_store(before,xs,rest,i,b,ok):
+  indexed_result(before,xs,rest,i,b,split(Nat.is_lt(i,S.count(xs)),ok))

@@ -38,6 +38,7 @@ type Expr is Data:
   EmptyView{}
   Append{buffer: Expr, bytes: Expr}
   Push{buffer: Expr, byte: Expr}
+  StoreByte{buffer: Expr, change: Expr}
   Unsigned{operand: Expr}
   Narrow{width: Nat, operand: Expr}
   CheckedNarrow{width: Nat, operand: Expr}
@@ -196,6 +197,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.apply(~S.splice, execute(x, env, policy), execute(y, env, policy))
     case Push{x, y}:
       S.apply(~S.push, execute(x, env, policy), execute(y, env, policy))
+    case StoreByte{x, y}:
+      S.apply(~S.store_byte, execute(x, env, policy), execute(y, env, policy))
     case Unsigned{x}:
       S.unsigned(execute(x, env, policy))
     case CheckedNarrow{w, x}:
@@ -299,6 +302,8 @@ def needs_expansion(e: Expr, +fixed: Bool) -> Bool:
       Bool.or(needs_expansion(buffer,fixed),needs_expansion(bytes,fixed))
     case Push{buffer, byte}:
       Bool.or(needs_expansion(buffer,fixed),needs_expansion(byte,fixed))
+    case StoreByte{buffer, change}:
+      Bool.or(needs_expansion(buffer,fixed),needs_expansion(change,fixed))
     case Unsigned{operand}:
       needs_expansion(operand,fixed)
     case Narrow{width, operand}:
@@ -406,6 +411,8 @@ def expand(e: Expr, +env: Env) -> Expr:
       Append{expand(buffer,env), expand(bytes,env)}
     case Push{buffer, byte}:
       Push{expand(buffer,env), expand(byte,env)}
+    case StoreByte{buffer, change}:
+      StoreByte{expand(buffer,env), expand(change,env)}
     case Unsigned{operand}:
       Unsigned{expand(operand,env)}
     case Narrow{width, operand}:

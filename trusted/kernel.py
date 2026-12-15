@@ -813,6 +813,14 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False):
                                         ("Store_3a_put", "Store_3a_memory", "Store_3a_run")):
                 raise ValueError("missing absolute_store theorem in BendTT")
             checks["absolute_store"] = statement[1]
+            if "\nWasm_3a_replace__byte :" in kernel:
+                for name, tokens in (("indexed_store", ("Store_3a_put", "Store_3a_memory", "Store_3a_indexed__run")),
+                                     ("same_size", ("Semantics_3a_count", "Semantics_3a_replace__byte"))):
+                    label = "Store_3a_" + name.replace("_", "__")
+                    statement = re.search(rf"^{label} : (.+) =$", kernel, re.M)
+                    if not statement or not all(token in statement[1] for token in tokens):
+                        raise ValueError(f"missing {name} theorem in BendTT")
+                    checks[name] = statement[1]
             if "\nWasm_3a_Workspace :" in kernel:
                 statement = re.search(r"^Store_3a_absolute__copy : (.+) =$", kernel, re.M)
                 if not statement or not all(token in statement[1] for token in

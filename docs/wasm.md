@@ -658,6 +658,32 @@ unspecified. Runtime checks prefill the output with nonzero bytes,
 read the actual global before and after each call, and compare all
 linear memory outside the reserved area.
 
+## Updating an existing byte
+
+[`life_mark_set`](../examples/lifetimes/mark) takes an exclusive
+`u8[>..]&` and an i64 index. The [law](../examples/lifetimes/mark/LAWS.bend)
+allows a store only for a positive index strictly below the length.
+It writes one even if the old byte was nonzero. The unoptimized body
+also checks the unsigned bound. The [execution proof](../examples/lifetimes/mark/BACKEND.bend)
+handles that extra branch and its elimination at `-O2`.
+
+The live, unaliased 24-byte header contains the data pointer and inline
+u32 length at offsets 0 and 4, with a zero length tag at 20. The
+initialized bytes must fit in linear memory without address wrap and
+be disjoint from the header. Each element represents a byte. These
+are Wasm entry assumptions. No allocation or free space is required.
+
+The machine exposes the packed header only when the writer has zero
+reserved growth. It retains the full index across `i32.wrap_i64` until
+the store checks it against the u32 length. Thus a large index cannot
+silently alias a smaller one. In [Store.bend](../src/Store.bend),
+`indexed_store` relates this step to a single byte replacement at
+`base + index` in flat memory for arbitrary surrounding bytes.
+`same_size` proves that the length stays fixed. The runtime tests compare
+the complete memory after each call, including at the last byte of
+memory. The proof does not cover changing the allocation or storing
+through a live alias.
+
 ## Appending bytes
 
 The [binary writers](../examples/write.json) mutate an ordinary

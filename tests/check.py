@@ -506,6 +506,24 @@ def changed_column_width(work, folder):
     print("A re-encoded eight-byte load at a four-byte column was rejected")
 
 
+def changed_mark_limit(work, folder):
+    case = work / "mark_past_end"
+    shutil.copytree(folder, case)
+    code = case / "Target.bend"
+    original = code.read_text()
+    # Admit index == length in both the decoded guard and its actual Wasm byte.
+    encoded = "66n, 32n, 136n, 83n, 5n"
+    if original.count("W.LtS64{}") != 1 or original.count(encoded) != 1:
+        raise AssertionError("unexpected mark upper bound")
+    code.write_text(original.replace("W.LtS64{}", "W.LeS64{}")
+                    .replace(encoded, encoded.replace("83n", "87n")))
+    check = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case,
+                           capture_output=True, text=True)
+    if not check.returncode or "Target.execution" not in check.stdout + check.stderr:
+        raise AssertionError(f"unexpected mark bound verdict: {check}")
+    print("A re-encoded one-past-end mark guard was rejected")
+
+
 def changed_epoch(work, folder):
     case = work / "double_epoch"
     shutil.copytree(folder, case)
@@ -892,6 +910,7 @@ def compiler_examples(work):
     changed_call_mask(work, folders["opt_receiver_stable"])
     impossible_call_bound(work, folders["cg_emit_type"])
     changed_restore(work, folders["cg_relative_type"])
+    changed_mark_limit(work, folders["life_mark_set"])
     changed_epoch(work, folders["life_reset_validation"])
     changed_threshold(work, folders["cg_static_prefix"])
     changed_cursor_guard(work, folders["parse_at_fatal_eof"])

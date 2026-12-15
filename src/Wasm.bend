@@ -174,6 +174,10 @@ type Slot is Data:
   # Distinguish the existing byte prefix from the append frontier.
   # Length and address increments are relative to the incoming values.
   Output{header: Nat, prefix: List<&2, Nat>, spare: Nat, image: Slot}
+  OutputView{length: Nat}
+  OutputBase{}
+  OutputIndex{index: Nat}
+  OutputCell{index: Nat}
   # Three positive signed LEB groups identify initialized module data.
   Image{lo: Nat, mid: Nat, hi: Nat, bytes: List<&2, Nat>}
   Static{lo: Nat, mid: Nat, hi: Nat}
@@ -598,6 +602,10 @@ def snapshot(fields: Slot) -> S.Value:
 
 def load64(stack: Stack, ls: Locals, state: State) -> Flow:
   match stack state:
+    # A growing writer may execute in a segment with a virtual empty
+    # prefix. Only expose the packed length in the no-growth profile.
+    case Push{Output{h, xs, 0n, image}, s} Writing{sp, +prefix, Nil{}, 0n, 0n, 0n, area}:
+      Run{ls,Push{OutputView{S.count(prefix)},s},Writing{sp,prefix,Nil{},0n,0n,0n,area}}
     case Push{Ref{location, ptr, data, old}, s} Returning{Borrowed{sp, +xs, pos}, out, scratch, top}:
       Run{ls, Push{Packed{ptr, S.count(xs), xs}, s}, Returning{Borrowed{sp, xs, pos}, out, scratch, top}}
     case Push{Position{}, s} Returning{Borrowed{sp, xs, +pos}, out, scratch, top}:
@@ -751,7 +759,17 @@ def store32(offset: Nat, stack: Stack, ls: Locals, state: State) -> Flow:
     case _ _ _:
       Trap{}
 
-# The only writable payload address is the next fresh byte. Storing
+# The address belongs to the exclusive output. Keep the untruncated
+# index until the store proves it is below the packed u32 length.
+def replace_byte(+i: Nat, b: Nat, ls: Locals, s: Stack, state: State) -> Flow:
+  match state:
+    case Writing{sp, +xs, Nil{}, 0n, 0n, spare, area}:
+      Fork{Nat.is_lt(i,S.count(xs)),
+        Run{ls,s,Writing{sp,S.replace_byte(xs,i,b),Nil{},0n,0n,spare,area}},Trap{}}
+    case _:
+      Trap{}
+
+# The only writable append address is the next fresh byte. Storing
 # through a stale cursor, or one past the reservation, is a fault.
 def store_byte(+at: Nat, b: Nat, ls: Locals, s: Stack, state: State) -> Flow:
   match state:
@@ -975,6 +993,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       push(load32(offset, address, state), ls, s, state)
     case Store32{offset} s:
       store32(offset, s, ls, state)
+    case StoreByte{} Push{Small{byte}, Push{OutputCell{i}, s}}:
+      replace_byte(i,byte,ls,s,state)
+    case StoreByte{} Push{Flag{b}, Push{OutputCell{i}, s}}:
+      replace_byte(i,Bool.pick(Nat,b,1n,0n),ls,s,state)
     case StoreByte{} Push{Small{byte}, Push{Frontier{at, n}, s}}:
       store_byte(at, byte, ls, s, state)
     case StoreByte{} Push{Flag{b}, Push{Frontier{at, n}, s}}:
@@ -1115,6 +1137,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       push(limit_order(b,k,False{}),ls,s,state)
     case LtS64{} Push{Long{b}, Push{Wide{a}, s}}:
       Run{ls, Push{Flag{Cmp.is_lt(Z.compare(a,b))}, s}, state}
+    case GtS64{} Push{Long{b}, Push{Wide{a}, s}}:
+      Run{ls, Push{Flag{Cmp.is_gt(Z.compare(a,b))}, s}, state}
     case LeS64{} Push{Long{b}, Push{Wide{a}, s}}:
       Run{ls, Push{Flag{Cmp.is_le(Z.compare(a,b))}, s}, state}
     case GeS64{} Push{Long{b}, Push{Wide{a}, s}}:
@@ -1176,6 +1200,14 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Wide{B.high(32n, x)}, s}, state}
     case Wrap64{} Push{Octet{x}, s}:
       Run{ls, Push{Small{x}, s}, state}
+    case Shr64{} Push{Long{32n}, Push{OutputView{len}, s}}:
+      Run{ls, Push{Long{len},s}, state}
+    case Wrap64{} Push{OutputView{len}, s}:
+      Run{ls, Push{OutputBase{},s}, state}
+    case Wrap64{} Push{Wide{x}, Push{OutputBase{}, s}}:
+      Run{ls, Push{OutputIndex{x}, Push{OutputBase{},s}}, state}
+    case Add32{} Push{OutputIndex{x}, Push{OutputBase{}, s}}:
+      Run{ls, Push{OutputCell{x},s}, state}
     case Wrap64{} Push{Wide{x}, s}:
       Run{ls, Push{Full32{B.low(32n, x)}, s}, state}
     # A caller may pass an i64 constant where a separately compiled

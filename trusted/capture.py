@@ -1066,8 +1066,33 @@ class Projection:
         desc = {"name": f"u8[{len(items)}]"}
         return self.bind(fn, n, 10, scope, desc), value
 
+    def buffer_slot(self, deref, scope):
+        self.record(deref)
+        require(len(self.active) == 1 and not self.functions[next(iter(self.functions))].get("writer", {}).get("loop_bound"),
+                "buffer indexing requires a non-looping root writer")
+        require(deref["kind"] == 18 and deref["integer"] == 23
+                and deref["symbol"] == deref["coerced_type"] == deref["captures"] == -1,
+                "expected a buffer dereference")
+        slot, ref = self.ref_name(row(self.nodes, deref["left"]), scope)
+        require(ref["name"] == "u8[>..]&" and deref["type_id"] == ref["element"],
+                "expected the exclusive byte buffer")
+        return slot
+
     def write_action(self, n, scope):
-        self.record(n)
+        token = self.record(n)
+        if n["kind"] == 36:
+            target = row(self.nodes, n["left"])
+            self.record(target)
+            require(n["integer"] == token["kind"] == 36 and token["text"] == "="
+                    and n["type_id"] == 0 and n["coerced_type"] == n["captures"] == n["symbol"] == -1
+                    and target["kind"] == 22 and target["type_id"] == 6
+                    and target["coerced_type"] == target["captures"] == target["symbol"] == -1
+                    and row(self.nodes, target["right"])["type_id"] == 5
+                    and row(self.nodes, n["right"])["type_id"] == 6, "expected indexed byte store")
+            slot = self.buffer_slot(row(self.nodes, target["left"]), scope)
+            at = self.term(target["right"], scope)
+            value = self.term(n["right"], scope)
+            return f"G.StoreByte{{G.Name{{{slot}n}}, G.Pair{{{at}, {value}}}}}"
         require(n["kind"] == 20 and n["coerced_type"] == n["captures"] == -1,
                 "expected a byte write or void writer call")
         sym = row(self.symbols, n["symbol"])
@@ -1513,6 +1538,10 @@ class Projection:
                     and row(self.tokens, symbol["name_token"])["text"] == "len"
                     and len(args) == 1, "unsupported builtin call")
             arg = args[0]
+            writer = self.functions[next(iter(self.functions))].get("writer")
+            if writer and arg["kind"] == 18 and arg["type_id"] == writer["element"]:
+                slot = self.buffer_slot(arg, scope)
+                return f"G.Length{{G.Name{{{slot}n}}}}"
             is_bytes = byte_view(row(self.types, arg["type_id"]))
             data = self.term(arg["id"], scope) if is_bytes else self.table(arg, scope)[0]
             return "G.Length{" + data + "}"

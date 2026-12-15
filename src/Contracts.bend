@@ -99,6 +99,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Append{enforce(x, rules), enforce(y, rules)}
     case G.Push{x, y}:
       G.Push{enforce(x, rules), enforce(y, rules)}
+    case G.StoreByte{x, y}:
+      G.StoreByte{enforce(x, rules), enforce(y, rules)}
     case G.Shr{x, y}:
       G.Shr{enforce(x, rules), enforce(y, rules)}
     case G.Unsigned{x}:

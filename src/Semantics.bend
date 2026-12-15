@@ -224,8 +224,28 @@ def span(value: Value) -> Nat:
     case _:
       0n
 
+# A checked indexed write replaces an initialized byte without growing
+# the array. Only the original allocation is available in this profile.
+def replace_byte(xs: List<&2,Nat>, i: Nat, b: Nat) -> List<&2,Nat>:
+  match xs i:
+    case Nil{} _:
+      Nil{}
+    case h <> tail 0n:
+      b <> tail
+    case h <> tail 1n+j:
+      h <> replace_byte(tail,j,b)
+
+def store_byte(out: Atom, change: Atom) -> Value:
+  match out change:
+    case Buffer{+xs, Nil{}} Pair{Word{+i}, Word{b}}:
+      within(Nat.is_lt(i,count(xs)),buffer(replace_byte(xs,i,b)))
+    case _ _:
+      Fault{}
+
 def length(value: Value) -> Value:
   match value:
+    case Good{Buffer{xs, Nil{}}}:
+      word(count(xs))
     case Good{View{offset, size, buffer}}:
       word(size)
     case Good{Table{data}}:

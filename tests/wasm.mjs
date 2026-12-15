@@ -1892,6 +1892,28 @@ if (name === "at" && signature.projected) {
     assert.equal(instance.exports.memory.buffer, memory);
     assert.deepEqual(bytes, before);
   }
+} else if (name === "life_mark_set") {
+  const memory = instance.exports.memory.buffer;
+  const bytes = Buffer.from(memory);
+  const expected = Buffer.from(bytes);
+  const header = 131;
+  for (const count of [0, 1, 2, 19, 257]) {
+    for (const data of [501, memory.byteLength - count]) {
+      bytes.fill(0xa5, header, header + 24);
+      tableHeader(bytes, header, data, count);
+      bytes.copy(expected, header, header, header + 24);
+      for (let j = 0; j < count; j++) bytes[data + j] = 2 + (j % 254);
+      bytes.copy(expected, data, data, data + count);
+      const n = BigInt(count);
+      for (const i of [-(1n << 63n), -1n, 0n, n, n + 1n, (1n << 32n) + 1n,
+                       (1n << 63n) - 1n, 1n, n - 1n, 1n, n / 2n]) {
+        if (i > 0n && i < n) expected[data + Number(i)] = 1;
+        assert.equal(call(header, i), undefined);
+        assert.equal(instance.exports.memory.buffer, memory);
+        assert.ok(bytes.equals(expected), `memory differs after marking ${i} in array of length ${n}`);
+      }
+    }
+  }
 } else if (name === "life_reset_validation") {
   // Independent packed LifeFrame layout, including both embedded LifeValues.
   const memory = instance.exports.memory.buffer;

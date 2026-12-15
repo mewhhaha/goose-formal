@@ -776,7 +776,11 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                 reject(ir, n, "unsupported builtin call");
             }
             let input = ir.nodes[n.first].ty;
-            if input >= 0 && byte_slice(ir.types[input]) {
+            if writer(ir, c.function) && ir.nodes[n.first].kind == N_UNARY &&
+               input == ir.types[ir.nodes[c.function.first].ty].element {
+                check_buffer(c, ir.nodes[n.first]);
+                out.append(str("S.length(v", c.cell, ")"));
+            } else if input >= 0 && byte_slice(ir.types[input]) {
                 out.append("S.length("); expr(c, n.first, work, out); out.push(')');
             } else {
                 let slot, pos = table_member(c, ir.nodes[n.first], work);
@@ -1227,8 +1231,31 @@ fn writer_edge(shared: const i64[:], index: i64, bindings: const Binding[:], wid
     out.push(')');
 }
 
+fn check_buffer(c: Context, base: Node) {
+    let ref = c.ir.nodes[c.function.first];
+    if base.kind != N_UNARY || base.integer != 23 || base.left < 0 || base.coerced >= 0 ||
+       base.ty != c.ir.types[ref.ty].element { reject(c.ir, base, "expected a byte buffer"); }
+    let name = c.ir.nodes[base.left];
+    if name.kind != N_NAME || name.symbol != ref.symbol || name.ty != ref.ty || name.coerced >= 0 {
+        reject(c.ir, name, "expected the leading byte buffer");
+    }
+}
+
 fn writer_action(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     let n = c.ir.nodes[id];
+    if n.kind == N_ASSIGN && n.ty == 0 && n.integer == 36 && n.left >= 0 && n.right >= 0 {
+        let target = c.ir.nodes[n.left];
+        if target.kind != N_INDEX || target.ty != U8 || target.coerced >= 0 ||
+           target.left < 0 || target.right < 0 || c.ir.nodes[target.right].ty != I64 ||
+           c.ir.nodes[n.right].ty != U8 { reject(c.ir, target, "expected indexed byte store"); }
+        check_buffer(c, c.ir.nodes[target.left]);
+        out.append(str("S.apply(~S.store_byte, v", c.cell, ", S.apply(~S.pair, "));
+        expr(c, target.right, work, out);
+        out.append(", ");
+        expr(c, n.right, work, out);
+        out.append("))");
+        return;
+    }
     if n.kind != N_CALL || n.symbol < 0 ||
        ((c.ir.symbols[n.symbol].flags & S_BUILTIN) == 0 && n.ty != 0) {
         reject(c.ir, n, "expected a byte write or void writer call");
@@ -1275,8 +1302,10 @@ recursive fn writer_choice(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     var count = 0;
     while op >= 0 {
         let call = c.ir.nodes[op];
-        if call.kind != N_CALL || call.symbol < 0 { reject(c.ir, call, "expected a writer action"); }
-        let builtin = (c.ir.symbols[call.symbol].flags & S_BUILTIN) != 0;
+        if call.kind != N_ASSIGN && (call.kind != N_CALL || call.symbol < 0) {
+            reject(c.ir, call, "expected a writer action");
+        }
+        let builtin = call.kind == N_ASSIGN || (c.ir.symbols[call.symbol].flags & S_BUILTIN) != 0;
         out.append(if builtin { "S.bind(" } else { "S.chain(" });
         writer_action(Context { c.ir, c.bindings, c.function, cell }, op, work, out);
         cell = c.bindings.len + count;
