@@ -191,22 +191,25 @@ def Safety.satisfiable():
 """
 
 
-def agreement(capture, names, binders, repeat, row, entry, calls, spec):
+def agreement(capture, names, binders, repeat, row, entry, goal, spec, reuse=False):
     # For Boolean arguments and small integer tests prove the equality
     # after case splitting. For a table, reuse the proof of coverage at
     # every access. The caller must supply the actual entry proof.
-    if calls:
+    summary = "K.enforce(C.tree(),Requires.summaries())"
+    if goal == "CallAgreement":
         law, name = "Safety.calls", "check_calls"
         left, right = "K.enforce(C.tree(),Requires.rules())", "C.tree()"
+    elif goal == "SummaryAgreement":
+        law, name = "Safety.summaries", "check_summaries"
+        left, right = summary, "C.tree()"
     else:
         law, name = "L.returns", "check_return"
-        left, right = "C.tree()", "L.expected()"
+        left, right = summary if reuse else "C.tree()", "L.expected()"
     guard = "Requires.entry()" if entry else "G.Boolean{True{}}"
     evidence = "allowed" if entry else "{==}"
     args = ", ".join(names)
     expressions = (guard, left, right)
     if row:
-        goal = "CallAgreement" if calls else "ReturnAgreement"
         claim = "U.Agree(" + ",\n    ".join(
             f"H.visit({expr},C.inputs(rows,idFLAGS),inside,lo,hi)" for expr in expressions) + ")"
         prefix, check = row_cases(goal, name, claim, "{==}", names[2:])
@@ -216,7 +219,12 @@ def agreement(capture, names, binders, repeat, row, entry, calls, spec):
         body = return_proof(capture, names, spec)
         prefix = f"\ndef {name}({params}) ->\n  U.Agree({values}):\n{body}\n"
         check = f"{name}({args})"
-    method = "same_bit" if capture.predicate and not calls else "equal"
+    if reuse:
+        middle = (guard, "C.tree()", summary, right)
+        values = ",".join(f"G.eval({expr},env,S.Exact{{}})" for expr in middle)
+        check = f"U.through({values},check_summaries({args}),{check})"
+        expressions = (guard, "C.tree()", right)
+    method = "same_bit" if capture.predicate and law == "L.returns" else "equal"
     terms = ",\n    ".join(f"G.eval({expr},env,S.Exact{{}})" for expr in expressions)
     return prefix + f"""
 def {law}({binders}):
@@ -355,13 +363,20 @@ import ./LAWS.bend as L
     if entry:
         text += witness(capture, names, contracts.scope["entry"]["requires"])
     requirements = [contracts.scope["entry"]["requires"]] if entry else []
+    reuse = bool(calls and contracts.summaries)
+    duplicates = repeat or "".join(f"  +{n} = {n}\n" for n in names)
     if calls:
         rules = [item["requires"] for item in contracts.scope["calls"]]
-        duplicates = repeat or "".join(f"  +{n} = {n}\n" for n in names)
-        text += agreement(capture, names, binders, duplicates, row, entry, True, ["guards", *requirements, *rules])
+        text += agreement(capture, names, binders, duplicates, row, entry, "CallAgreement",
+                          ["guards", *requirements, *rules])
+        if reuse:
+            rules += [r["returns"] for r in contracts.scope["calls"] if "returns" in r]
+            text += agreement(capture, names, binders, duplicates, row, entry, "SummaryAgreement",
+                              ["summaries", *requirements, *rules])
     if expected is not None:
-        if entry or row:
-            text += agreement(capture, names, binders, repeat, row, entry, False, ["spec", expected, *requirements])
+        if entry or row or reuse:
+            text += agreement(capture, names, binders, duplicates, row, entry, "ReturnAgreement",
+                              ["spec", expected, *requirements], reuse)
         else:
             text += f"\ndef L.returns({binders}):\n{return_proof(capture, names, expected)}\n"
     return text

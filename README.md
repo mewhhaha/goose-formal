@@ -1325,6 +1325,9 @@ Use [`--check-calls`](examples/gate) on both batch and replay to require
 a complete module and match each conditional callee's entry requirement
 against the caller's checked rules, including nested calls. The example
 proves an unconditional public result through two conditional helpers.
+Each caller can supply a [return expression](docs/contracts.md#proof-obligations)
+for a scalar call. Bend checks substitution after argument binding.
+The module checker matches each expression to the callee's verified result.
 
 ```sh
 make binary

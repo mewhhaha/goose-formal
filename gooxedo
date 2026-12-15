@@ -613,6 +613,8 @@ def report_scope(record):
             print("Conditional on " + describe(scope["entry"]["requires"]))
         for rule in scope["calls"]:
             print(f"Checked calls to {rule['function']} against " + describe(rule["requires"]))
+            if "returns" in rule:
+                print(f"Proved substitution for {rule['function']} returning " + describe(rule["returns"]))
 
 
 def declaration(captured, receipt):

@@ -7,6 +7,18 @@ import ./Semantics.bend as S
 type Rules is Data:
   NoChecks{}
   CheckCall{function: Nat, condition: G.Expr, rest: Rules}
+  Summarize{function: Nat, condition: G.Expr, result: G.Expr, rest: Rules}
+
+# Keep the original argument expressions, evaluation order and slot IDs.
+# Replace only the callee block after every argument has been bound.
+def substitute(frame: G.Expr, pre: G.Expr, result: G.Expr) -> G.Expr:
+  match frame:
+    case G.Let{slot, arg, rest}:
+      G.Let{slot, arg, substitute(rest,pre,result)}
+    case G.Block{body}:
+      G.If{pre, G.Return{result}, G.Abort{}}
+    case _:
+      G.Abort{}
 
 def insert(frame: G.Expr, pre: G.Expr) -> G.Expr:
   match frame:
@@ -21,6 +33,8 @@ def guard(rules: Rules, +id: Nat, +frame: G.Expr) -> G.Expr:
   match rules:
     case NoChecks{}:
       frame
+    case Summarize{target, pre, result, rest}:
+      Bool.pick(G.Expr, Nat.is_eq(id, target), substitute(frame,pre,result), guard(rest,id,frame))
     case CheckCall{target, pre, rest}:
       Bool.pick(G.Expr, Nat.is_eq(id, target), insert(frame, pre), guard(rest, id, frame))
 

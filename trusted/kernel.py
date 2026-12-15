@@ -665,10 +665,13 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None):
         for i, ty in reversed(list(enumerate(formals))):
             possible = f"(Exists -{ty} -λ-x{i} => {possible})"
         expected["Safety_3a_satisfiable"] = possible
-    if contracts and contracts.calls:
-        tree = "(Contracts_3a_enforce Capture_3a_tree +Requires_3a_rules)"
+    agreements = [("calls", "rules")] if contracts and contracts.calls else []
+    if contracts and contracts.summaries:
+        agreements.append(("summaries", "summaries"))
+    for law, rules in agreements:
+        tree = f"(Contracts_3a_enforce Capture_3a_tree +Requires_3a_{rules})"
         guarded = f"(Goose_3a_eval {tree} +{env} +(.Semantics_3a_Exact, ()))"
-        expected["Safety_3a_calls"] = domain(formals) + f"{{{guarded} == {evaluate()} : Semantics_3a_Value}}"
+        expected[f"Safety_3a_{law}"] = domain(formals) + f"{{{guarded} == {evaluate()} : Semantics_3a_Value}}"
     inputs = formals + ["Nat"]
     runner = evaluate(count)
     if wasm is not None:

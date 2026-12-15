@@ -532,6 +532,22 @@ does not establish that it includes all the inputs you intended.
   nested calls and follows the original short-circuit control flow.
   Supply this proof in `CALLS.bend` or `PROOF.bend` if reduction alone
   cannot establish it.
+- A scalar callee rule can also specify `"returns"` in the same expression
+  language as a batch plan. For example, the caller of `relay` uses
+  `{"function":"relay","requires":"enabled","returns":"enabled"}`.
+  The rule refers to the callee's formal parameters. The substituted
+  tree keeps argument evaluation and binding, checks the guard, then
+  evaluates the return expression in place of the body.
+  `Safety.summaries` proves that this tree gives the original result.
+  The original `Safety.calls` proof still traverses nested bodies.
+  With an automatic caller postcondition, Gooxedo proves the result on
+  the substituted tree and transports it back using this agreement.
+  A handwritten caller can supply `Safety.summaries` in its proof files.
+- Use `--check-calls` on batch and replay for independent callee proofs.
+  A standalone proof establishes substitution only in the caller's
+  context. The module check also requires the same return expression
+  in the callee's own verified plan entry. It checks declaration IDs
+  across the shared IR, including overloads. See [gate](../examples/gate).
 - The unmodified IR tree still determines translation, preservation
   and Wasm execution. Contracts add no runtime instructions. Calls from
   outside the selected program require their own checks. Gooxedo does

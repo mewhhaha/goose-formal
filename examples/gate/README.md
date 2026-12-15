@@ -1,4 +1,4 @@
-# Matching preconditions across a module
+# Matching preconditions and results across a module
 
 The exported `gate` returns the conjunction of two flags. It calls
 `relay` only if both flags are true. Both `relay` and the private
@@ -46,8 +46,19 @@ a weaker rule and a contradictory rule.
 * Entries report their conditions even for internal functions. A caller
   outside the checked trees still has to meet them. The export label
   comes from the Goose declaration flag, independent of Wasm symbol names.
-* Each caller proof evaluates the captured call bodies, including argument
-  binding and modeled effects. This check compares conditions. It does
-  not replace a callee body with its return or effect theorem. Indirect
-  calls, general recursion and arbitrary shared memory remain outside
-  this example. See [the contract guide](../../docs/contracts.md).
+* Two direct calls also carry a return expression. In
+  [relay.json](relay.json) the expression for `accept` is `"value"`.
+  In [gate.json](gate.json) the expression for `relay` is `"enabled"`.
+  The checker matches each expression against the callee's independent
+  `returns` theorem. Replacing `"enabled"` with `true` happens to give
+  the same answer when the call executes. It still fails the module
+  check because the verified expressions differ.
+
+The generated `check_return` proof uses a tree where the two helpers
+are replaced at their respective direct call sites. `Safety.summaries`
+establishes agreement with the original program. Binding the arguments,
+checking the entry condition and proving that agreement still require
+the original capture. The optimization levels exercise both linked and
+inlined code where the compiler emits them.
+
+See [the contract guide](../../docs/contracts.md#proof-obligations).

@@ -76,10 +76,13 @@ law total:
         for n, t in reversed(list(zip(names, capture.parameters))):
             witness = f"(&{n}:{capture.param_type(t)} -> {witness})"
         modules["Safety.bend"] += f"\nlaw satisfiable:\n  {witness}\n"
-    if calls:
+    agreements = [("calls", "rules")] if calls else []
+    if contracts and contracts.summaries:
+        agreements.append(("summaries", "summaries"))
+    for law, rules in agreements:
         modules["Safety.bend"] += f"""
-law calls:
-{context}{premise}  {{G.eval(K.enforce(C.tree(), Requires.rules()), C.inputs({args}), S.Exact{{}}) ==
+law {law}:
+{context}{premise}  {{G.eval(K.enforce(C.tree(), Requires.{rules}()), C.inputs({args}), S.Exact{{}}) ==
     G.eval(C.tree(), C.inputs({args}), S.Exact{{}}) : S.Value}}
 """
     imports = "import ./Safety.bend as Safety\n"

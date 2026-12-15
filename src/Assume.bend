@@ -33,3 +33,13 @@ def same_bit(+guard: S.Value, +x: S.Value, +y: S.Value,
   {S.predicate(x) == S.predicate(y) : Maybe<&2,Bool>}:
   %equal(guard,x,y,allowed,proof) : {S.predicate(x) == S.predicate(_) : Maybe<&2,Bool>}
   {==}
+
+# A caller can establish its result on the tree with substituted calls.
+# The separate proof of substitution transports it to the original tree.
+def through(+guard: S.Value, +actual: S.Value, +summary: S.Value, +expected: S.Value,
+            substitution: Agree(guard,summary,actual),
+            result: Agree(guard,summary,expected)) -> Agree(guard,actual,expected):
+  +a = S.choose(guard,actual,S.Fault{})
+  +b = S.choose(guard,summary,S.Fault{})
+  Equal.trans(S.Value,a,b,S.choose(guard,expected,S.Fault{}),
+              Equal.sym(S.Value,b,a,substitution),result)

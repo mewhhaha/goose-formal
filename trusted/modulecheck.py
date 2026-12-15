@@ -188,6 +188,7 @@ def call_obligations(folder, archive):
     if archive.get("unproved"):
         raise ValueError("call checks require complete coverage")
     entries = {}
+    returns = {}
     callers = {}
     exported = set()
     for item in archive["functions"]:
@@ -204,7 +205,12 @@ def call_obligations(folder, archive):
         if next(n for n in capture["nodes"] if n["id"] == root)["flags"] & 4:
             exported.add(root)
         rules = {}
+        summaries = {}
         entries[root] = None
+        if "returns" in receipt:
+            if "returns" not in receipt["checks"]:
+                raise ValueError("missing LAWS.returns proof")
+            returns[root] = json.dumps(receipt["returns"], sort_keys=True)
         if "contracts" in receipt:
             # Resolve names and overloads in the caller's own binding context.
             # Use canonical JSON to distinguish Boolean and integer literals.
@@ -216,14 +222,19 @@ def call_obligations(folder, archive):
                 entries[root] = json.dumps(entry["requires"], sort_keys=True)
             for rule in conditions.scope["calls"]:
                 rules[rule["index"]] = json.dumps(rule["requires"], sort_keys=True)
+                if "returns" in rule:
+                    summaries[rule["index"]] = json.dumps(rule["returns"], sort_keys=True)
+            if summaries and "summaries" not in receipt["checks"]:
+                raise ValueError("missing Safety.summaries proof")
             if rules and "calls" not in receipt["checks"]:
                 raise ValueError("missing Safety.calls proof")
-        callers[root] = (item["function"], capture["functions"][1:], rules)
+        callers[root] = (item["function"], capture["functions"][1:], rules, summaries)
 
     checked = 0
     errors = []
     remaining = []
-    for root, (caller, functions, rules) in callers.items():
+    reused = 0
+    for root, (caller, functions, rules, summaries) in callers.items():
         if entries[root] is not None:
             role = "export" if root in exported else "internal"
             remaining.append(f"{role} {caller} (root {root}) requires {entries[root]}")
@@ -239,7 +250,15 @@ def call_obligations(folder, archive):
                     errors.append(f"{label} has a different call condition")
                 else:
                     checked += 1
+            if fn["index"] in summaries:
+                if key not in returns:
+                    errors.append(f"{label} has no proved return summary")
+                elif summaries[fn["index"]] != returns[key]:
+                    errors.append(f"{label} has a different return summary")
+                else:
+                    reused += 1
     if errors:
         raise ValueError("unresolved call obligations\n" + "\n".join(errors))
     return [f"Matched {checked} conditional caller-callee pairs including nested calls.",
+            f"Matched {reused} scalar return summaries against independent member proofs.",
             "Entry requirements for calls from outside the checked trees", *(remaining or ["None"])]

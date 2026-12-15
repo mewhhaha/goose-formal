@@ -239,12 +239,15 @@ class Contracts:
     entry: tuple | None
     calls: tuple | None
     scope: dict
+    summaries: tuple | None = None
 
     def definitions(self):
         if self.entry is not None:
             yield "entry", "G.Expr", "Goose_3a_Expr", self.entry
         if self.calls is not None:
             yield "rules", "K.Rules", "Contracts_3a_Rules", self.calls
+        if self.summaries is not None:
+            yield "summaries", "K.Rules", "Contracts_3a_Rules", self.summaries
 
     def program(self):
         imports = ("import Base\nimport ./Goose.bend as G\nimport ./Semantics.bend as S\n"
@@ -294,9 +297,9 @@ def argument_types(fn, params, capture):
     return args
 
 
-def return_value(expr, capture):
+def return_value(expr, capture, index=0):
     """Build the expected result independently of the function body."""
-    root = capture["functions"][0]
+    root = capture["functions"][index]
     slots = {p["slot"]: p for p in capture["symbols"].values()}
     params = [slots[i] for i in root["slots"]]
     require(not root.get("reference") and len(root["results"]) == 1,
@@ -321,9 +324,10 @@ def parse_contracts(raw, capture):
     slots = {s["slot"]: s for s in capture["symbols"].values()}
     selected = {}
     conditions = {}
+    results = {}
     for rule in requests:
         require(isinstance(rule, dict) and {"function", "requires"} <= rule.keys()
-                and not rule.keys() - {"function", "params", "requires"}
+                and not rule.keys() - {"function", "params", "requires", "returns"}
                 and isinstance(rule["function"], str) and isinstance(rule.get("params", ""), str),
                 "expected function, optional params and requires")
         matches = []
@@ -343,12 +347,23 @@ def parse_contracts(raw, capture):
         args = argument_types(fn, params, capture)
         kind, term = condition(rule["requires"], args)
         require(kind == "bit", "precondition must return bool")
+        if "returns" in rule:
+            require(index != 0, "use the plan or --returns for the entry result")
+            require(not fn.get("reference") and not projected_records(fn)
+                    and all(t in (1, 3, 4, 5, 6, 7, 8, 9) for t in fn["params"]),
+                    "call summaries require scalar parameters without reference effects")
+            results[index] = return_value(rule["returns"], capture, index)
         selected[index] = rule
         conditions[index] = term
     entry = conditions.pop(0, None)
     calls = None
+    summaries = None
     for index in reversed(sorted(conditions)):
+        if results:
+            tail = summaries or ("K.NoChecks",)
+            summaries = (("K.Summarize", index, conditions[index], results[index], tail)
+                         if index in results else ("K.CheckCall", index, conditions[index], tail))
         calls = ("K.CheckCall", index, conditions[index], calls or ("K.NoChecks",))
     scope = {"entry": selected.get(0),
              "calls": [{"index": k, **selected[k]} for k in sorted(conditions)]}
-    return Contracts(entry, calls, scope)
+    return Contracts(entry, calls, scope, summaries)

@@ -1,0 +1,4 @@
+[
+  {"function":"accept","requires":"value"},
+  {"function":"relay","requires":"enabled","returns":"enabled"}
+]

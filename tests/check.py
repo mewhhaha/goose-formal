@@ -2070,16 +2070,27 @@ def gate_checks(work):
     run("node", ROOT / "tests/wasm.mjs", module.parent / f"function-{gate['root']}")
     replay = run(CLI, "replay", module, "--check-calls", "--kernel-only").decode()
     for results in (report, replay):
-        if "Matched 3 conditional" not in results or "internal relay" not in results:
+        if ("Matched 3 conditional" not in results or "internal relay" not in results
+                or "Matched 2 scalar return summaries" not in results):
             raise AssertionError(results)
+
+    # A true constant agrees on reachable inputs, but is not the return
+    # expression independently proved by relay. The module must reject it.
+    standalone = project / "gate.json"
+    rules = json.loads(standalone.read_bytes())
+    rules[1]["returns"] = True
+    standalone.write_text(json.dumps(rules))
+    failure = subprocess.run([*command, "--check-calls"], text=True, capture_output=True)
+    if not failure.returncode or "different return summary" not in failure.stderr:
+        raise AssertionError(failure)
+    # A false constant disagrees on the live branch even in isolation.
+    rules[1]["returns"] = False
+    standalone.write_text(json.dumps(rules))
+    verify(source, "gate", "--auto", "--library", "--contracts", standalone, failure="check_summaries")
 
     # All individual proofs still succeed with an absent or weaker rule.
     # Prove this with a normal complete batch, then require composition.
-    requests = json.loads(plan.read_bytes())
-    requests[-1]["contracts"] = "gate.json"
-    plan.write_text(json.dumps(requests))
     rules = json.loads((project / "relay.json").read_bytes())
-    standalone = project / "gate.json"
     standalone.write_text(json.dumps(rules[1:]))
     archive = Path(run(*command, "--complete").decode().splitlines()[-1])
     failure = subprocess.run([CLI, "replay", archive, "--kernel-only", "--check-calls"],

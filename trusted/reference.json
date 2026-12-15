@@ -679,6 +679,13 @@
       "files": {
         "Contracts.bend": "73c9868d6470155b9c9e7d1288415fe963554ba15cfc7dc8efd7e8d061255d59"
       }
+    },
+    {
+      "declarations": 26,
+      "kernel_sha256": "2aa2feb41281d1be2e72196a9084cd833dfad8f47a24b546183345353243b130",
+      "files": {
+        "Contracts.bend": "ed84583513bb94ea3ea4d7dd633797b601196b72b9cc6d44784f9a9fd7dd6cd2"
+      }
     }
   ],
   "store": [
