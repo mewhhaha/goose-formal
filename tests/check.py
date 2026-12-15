@@ -971,7 +971,8 @@ def compiler_reads(work):
 
 def growth(work):
     report = json.loads(run(CLI, "frontend", "--source", SELFHOST / "main.goose",
-                            "--tree", SELFHOST, "--prove-growth", "-O2", "--json"))
+                            "--tree", SELFHOST, "--prove-growth", "--prove-control", "-O2", "--json"))
+    subprocess.run([sys.executable, ROOT / "tests/control.py", report["control"]], check=True)
     subprocess.run([sys.executable, ROOT / "tests/resize.py", report["growth"]], check=True)
     compiler_driver(work, "growth", ["model.goose", "parallel.goose"],
                     [[0, 0], [0, 1], [9, 9], [7, -1], [257, 3], [7, 8193], [8193, 65537], [65537, 131091]])
@@ -2404,7 +2405,7 @@ fn copy(s: const State&, i: i64) -> Leaf { return s.rows[i]; }
             field[i] = 6 if i == 2 else field[i] + 1
             reads.write_text(json.dumps(record))
             failed = subprocess.run([CLI, "replay", reads], capture_output=True, text=True)
-            if not failed.returncode or "read receipt differs in paths" not in failed.stderr:
+            if not failed.returncode or "projection receipt differs in paths" not in failed.stderr:
                 raise AssertionError(failed)
     finally:
         reads.write_bytes(original)

@@ -78,6 +78,26 @@ return conventions and Wasm64 are outside this profile. Each build
 also has 44 imports, 175 ordinary bodies outside the selected tree
 and 28 additional bodies outside this signature comparison.
 
+### Statement control flow
+
+The optimized compiler's [control projection](../README.md#statement-control-flow)
+covered 98,085 statement sites across 2,803 declarations. The graph
+contains 20,433 statement conditionals, 1,966 while loops, 1,864 for
+loops, 103 unconditional loops, 802 breaks, 967 continues and 7,978
+explicit returns. The 19,764 linked standalone call sites induce 76
+recursive components covering 212 functions. Sixteen components include
+multiple procedures. This is a partial call graph, with 6,548 opaque
+call statements and all calls inside expressions excluded.
+
+Lowering the 920-site driver routine as a single equality exhausted
+the kernel's reduction budget. Splitting at statement entries gave
+40,817 fragments and 1,611 distinct kernel proofs, including all
+implicit exit sites. Reassembly and replay passed on the complete tree.
+The parser, checker and code generator examples also passed as whole
+graphs without cuts. The tests reject a redirected break, merged
+continuations, a stale slot and a recursive run short by one step.
+The new graph counts are independent of the full body plan.
+
 ### Typed read projections
 
 `make interfaces` includes `--prove-reads` at -O2. The [read proof](../src/Access.bend)

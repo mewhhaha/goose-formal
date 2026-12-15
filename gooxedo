@@ -782,21 +782,21 @@ def replay_module(path, archive, kernel_only, current, check_calls):
     print("BendTT module replay passed without recompilation." if kernel_only else "Full module replay passed.")
 
 
-def replay_reads(path, saved):
-    from trusted import access, frontend
+def replay_projection(path, saved, label, model):
+    from trusted import frontend
     goosew, _ = compiler()
     level = saved["optimization"]
     _, _, raw = checked_ir(goosew, Path(saved["source"]).resolve(), level)
     inputs = {}
     tree = Path(saved["tree"]).resolve() if saved["tree"] else None
-    report = frontend.check(raw, tree, reads=inputs)
+    report = frontend.check(raw, tree, projections={label: (model, inputs)})
     proof = path.parent / "Proof.bendtt"
-    access.compare(saved, access.receipt(inputs, report, level, proof))
-    access.audit(inputs["shapes"], proof)
+    frontend.compare_projection(saved, frontend.projection_receipt(model.FORMAT, inputs, report, level, proof))
+    model.audit(inputs["shapes"], proof)
     kernel_check(path.parent)
-    folder, generated = frontend_proof("reads", access.proofs(inputs["shapes"]), access.LIBRARIES, report)
-    compare(saved["proof_sha256"], digest(generated.read_bytes()), "regenerated read proof")
-    print(f"Replayed {len(inputs['shapes'])} read proofs across {len(inputs['paths'])} typed paths.")
+    _, generated = frontend_proof(label, model.proofs(inputs["shapes"]), model.LIBRARIES, report)
+    compare(saved["proof_sha256"], digest(generated.read_bytes()), "regenerated projection proof")
+    print(f"Replayed {len(inputs['shapes'])} proofs for {label}.")
 
 
 def replay(path, kernel_only, current, check_calls=False):
@@ -805,11 +805,12 @@ def replay(path, kernel_only, current, check_calls=False):
         return replay_module(path, archive, kernel_only, current, check_calls)
     if check_calls:
         raise ValueError("--check-calls requires a module receipt")
-    from trusted import access
-    if archive["format"] == access.FORMAT:
-        if kernel_only:
-            raise ValueError("read replay requires the original source and compiler to validate typed paths")
-        return replay_reads(path, archive)
+    from trusted import access, control
+    for label, model in (("reads", access), ("control", control)):
+        if archive["format"] == model.FORMAT:
+            if kernel_only:
+                raise ValueError(f"{label} replay requires the original source and compiler")
+            return replay_projection(path, archive, label, model)
     receipt = audit_archive(path, kernel_only, current)
     if kernel_only:
         report_reference([receipt])
@@ -892,6 +893,7 @@ def main():
     cmd.add_argument("--wasm", action="store_true", help="check the Wasm signature for each non-generic declaration")
     cmd.add_argument("-O", type=int, choices=(0, 1, 2), help="optimization level for --source (default 2)")
     cmd.add_argument("--prove-abi", action="store_true", help="prove Wasm slot agreement in Bend (implies --wasm)")
+    cmd.add_argument("--prove-control", action="store_true", help="prove statement control transfers in Bend")
     cmd.add_argument("--prove-reads", action="store_true", help="prove parameter-rooted scalar byte reads in Bend")
     cmd.add_argument("--prove-growth", action="store_true", help="prove reserved constant-fill loop models in Bend (implies --wasm)")
     cmd.add_argument("--prove-layouts", action="store_true", help="prove record bounds and field separation in Bend")
@@ -913,16 +915,20 @@ def main():
     cmd.add_argument("--wasm", action="store_true", help="compose the predicate proof with Wasm execution")
     args = parser.parse_args()
     if args.command == "frontend":
-        from trusted import abi, frontend
+        from trusted import abi, access, control, frontend
         args.wasm = args.wasm or args.prove_abi or args.prove_growth
         layouts = [] if args.prove_layouts else None
-        reads = {} if args.prove_reads else None
+        projections = {}
+        if args.prove_reads:
+            projections["reads"] = (access, {})
+        if args.prove_control:
+            projections["control"] = (control, {})
         level = args.O if args.O is not None else 2
         if args.receipt:
             if args.tree or args.O is not None:
                 parser.error("--receipt uses the original coverage scope and optimization")
-            result = frontend.saved(args.receipt.resolve(), layouts, args.wasm, args.prove_growth, reads)
-            if args.prove_reads:
+            result = frontend.saved(args.receipt.resolve(), layouts, args.wasm, args.prove_growth, projections)
+            if projections:
                 level = json.loads(args.receipt.read_bytes())["optimization"]
         else:
             goosew, _ = compiler()
@@ -935,15 +941,15 @@ def main():
                     run(goosew, *options, source, "-o", binary)
                     wasm = binary.read_bytes()
             result = frontend.check(raw, args.tree.resolve() if args.tree else None, layouts=layouts,
-                                    wasm=wasm, growth=args.prove_growth, reads=reads)
-        if args.prove_reads:
-            from trusted import access
-            folder, proof = frontend_proof("reads", access.proofs(reads["shapes"]), access.LIBRARIES, result)
-            access.audit(reads["shapes"], proof)
-            receipt = access.receipt(reads, result, level, proof)
-            (folder / "reads.json").write_text(json.dumps(receipt) + "\n")
-            result["reads"] = str(folder / "reads.json")
-            result["reads_proof_sha256"] = receipt["proof_sha256"]
+                                    wasm=wasm, growth=args.prove_growth, projections=projections)
+        for label, (model, inputs) in projections.items():
+            folder, proof = frontend_proof(label, model.proofs(inputs["shapes"]), model.LIBRARIES, result)
+            model.audit(inputs["shapes"], proof)
+            receipt = frontend.projection_receipt(model.FORMAT, inputs, result, level, proof)
+            destination = folder / f"{label}.json"
+            destination.write_text(json.dumps(receipt) + "\n")
+            result[label] = str(destination)
+            result[label + "_proof_sha256"] = receipt["proof_sha256"]
         if args.prove_growth:
             from trusted import resize
             loops = result["wasm"]["growth"]
@@ -999,6 +1005,10 @@ def main():
             if args.prove_layouts:
                 print(f"Bend proved field bounds, separation and byte preservation for {len(layouts)} records.")
                 print(result["layouts"])
+            if args.prove_control:
+                print(f"Bend proved {counts['control_proofs']} control fragments covering "
+                      f"{counts['control_sites']} statement sites in {counts['functions']} functions.")
+                print(result["control"])
             if args.prove_reads:
                 print(f"Bend proved {counts['read_proofs']} byte-read models covering {counts['read_paths']} "
                       f"typed paths and {counts['read_places']} scalar locations.")

@@ -431,7 +431,7 @@ class Interfaces:
         self.uses()
 
 
-def check(raw, tree, archive=None, layouts=None, wasm=None, growth=False, reads=None):
+def check(raw, tree, archive=None, layouts=None, wasm=None, growth=False, projections=None):
     """Check current source bytes. Never count an interface as a body proof."""
     ir = json.loads(raw)
     paths = [Path(p) for p in ir["sources"]]
@@ -461,9 +461,8 @@ def check(raw, tree, archive=None, layouts=None, wasm=None, growth=False, reads=
                     (entry["function"], entry["line"], entry.get("module", archive["source"])),
                     "module declaration mismatch")
     audit.check()
-    if reads is not None:
-        from .access import collect
-        reads.update(collect(audit), tree=str(tree) if tree else None)
+    for module, inputs in (projections or {}).values():
+        inputs.update(module.collect(audit), tree=str(tree) if tree else None)
     if layouts is not None:
         for name, decl in audit.records.items():
             root = decl["id"]
@@ -481,7 +480,7 @@ def check(raw, tree, archive=None, layouts=None, wasm=None, growth=False, reads=
     return report
 
 
-def saved(path, layouts=None, check_wasm=False, growth=False, reads=None):
+def saved(path, layouts=None, check_wasm=False, growth=False, projections=None):
     archive = json.loads(path.read_bytes())
     require(archive["format"] in (modulecheck.TREE_FORMAT, modulecheck.FORMAT), "expected a module receipt")
     raw = (path.parent / "Checked.json").read_bytes()
@@ -492,7 +491,7 @@ def saved(path, layouts=None, check_wasm=False, growth=False, reads=None):
         require(archive["wasm"], "receipt has no Wasm module")
         wasm = (path.parent / "Module.wasm").read_bytes()
         require(digest(wasm) == archive["wasm_sha256"], "changed Wasm module")
-    return check(raw, tree, archive, layouts, wasm, growth, reads)
+    return check(raw, tree, archive, layouts, wasm, growth, projections)
 
 
 def layout_proofs(layouts):
@@ -619,3 +618,18 @@ def wasm_interfaces(audit, wasm, archive, growth=False):
         details["growth"] = collect(audit, binary, functions)
     return {**details, "imports": binary.imported, "outside_scope": len(ordinary) - len(functions),
             "additional_bodies": len(binary.bodies) - len(ordinary), "functions": functions}
+
+
+def projection_receipt(format_id, inputs, report, level, proof):
+    return {"format": format_id, "optimization": level, "source": report["source"],
+            "sources_sha256": report["sources_sha256"], "ir_sha256": report["ir_sha256"],
+            "proof_sha256": digest(proof.read_bytes()), **inputs}
+
+
+def compare_projection(saved, current):
+    # JSON serialization also normalizes the integer record and field keys.
+    # Compare encodings to distinguish booleans from integers.
+    require(saved.keys() == current.keys(), "wrong projection receipt keys")
+    for key, value in current.items():
+        require(json.dumps(saved[key], sort_keys=True) == json.dumps(json.loads(json.dumps(value)), sort_keys=True),
+                f"projection receipt differs in {key}")

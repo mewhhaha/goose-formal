@@ -1,11 +1,10 @@
 """Project typed parameter-rooted places, independently of whole-body coverage."""
 
 from collections import Counter
-import json
 
 from .capture import TYPES, chain, row
 from .frontend import require
-from .kernel import contract_nat, digest
+from .kernel import contract_nat
 
 FORMAT = "gooxedo-reads-1"
 LIBRARIES = ("Signed.bend", "Bits.bend", "Semantics.bend", "Access.bend")
@@ -240,18 +239,3 @@ def audit(shapes, proof):
         require(start is not None and start + 1 < len(lines) and lines[start+1] == kernel_term(place),
                 f"wrong offset, stride or width in path{i}")
         require(f"read{i} : (Access_3a_Correct +path{i}) =" in positions, f"missing read{i} theorem")
-
-
-def receipt(inputs, report, level, proof):
-    return {"format": FORMAT, "optimization": level, "source": report["source"],
-            "sources_sha256": report["sources_sha256"], "ir_sha256": report["ir_sha256"],
-            "proof_sha256": digest(proof.read_bytes()), **inputs}
-
-
-def compare(saved, current):
-    # JSON serialization also normalizes the integer record and field keys.
-    # Compare encodings to distinguish booleans from integers.
-    require(saved.keys() == current.keys(), "wrong read receipt keys")
-    for key, value in current.items():
-        require(json.dumps(saved[key], sort_keys=True) == json.dumps(json.loads(json.dumps(value)), sort_keys=True),
-                f"read receipt differs in {key}")

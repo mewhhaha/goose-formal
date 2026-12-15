@@ -1528,6 +1528,46 @@ recheck the association with the source and IR. The source and type
 readers, Bend elaborator and kernel remain trusted. The layout theorem
 is independent of the function execution proofs.
 
+### Statement control flow
+
+```sh
+./gooxedo frontend --source "$src/main.goose" --tree "$src" --prove-control -O2
+./gooxedo replay build/control-.../control.json
+python3 tests/control.py build/control-.../control.json
+```
+
+The [control projector](trusted/control.py) takes statement trees from
+the checked IR, checks loop and transfer keywords against the source,
+and resolves successors backwards. Each `for` has an iterator setup and
+a test that requests the next value. A `continue` skips the setup.
+Both arms of an `if` share a continuation. A loop shadows the enclosing
+break and continue destinations. A return exits even from a nested block.
+Standalone calls to functions in scope use a per-procedure import table.
+
+[Bend](src/Control.bend) independently lowers the source tree forwards
+and proves equality with the quoted edges. A whole procedure can exceed
+the kernel's reduction budget. The driver cuts only at statement entries,
+records the join and enclosing loop destinations, and shares proofs under
+one-to-one renaming of labels and callees. It reassembles every source
+tree, scope and edge, checking that each site occurs exactly once. Replay
+rebuilds the same graphs from the original sources and checked IR and
+audits the entire kernel input. Projection and assembly remain trusted.
+
+[Flow.bend](src/Flow.bend) supplies a common evaluator for branches,
+multiple locals and recursive calls. The invariant rule applies to any
+finite run, including a live state when fuel expires. A separate totality
+rule needs a rank that decreases on the whole configuration, an invariant
+and a proof that zero implies completion. This permits arguments to rise
+provided the overall rank falls. Missing instructions produce an invalid
+state. The [examples](tests/control.bend) check real compiler routes with
+explicit abstract effects and a mutually recursive pair.
+
+The graph abstracts expression evaluation, including embedded calls and
+conditional expressions. External, builtin and unresolved calls remain
+opaque actions. The control proof does not establish termination for every
+compiler routine. Full expression and Wasm replay still uses the
+specialized value interpreters for the functions they support.
+
 ### Nested field and array reads
 
 ```sh
