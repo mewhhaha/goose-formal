@@ -2366,9 +2366,10 @@ export fn check(s: const State&, i: i64) -> bool { return good(s, i); }
     def named(kind, name):
         return next(n for n in nodes if n["kind"] == kind and ir["tokens"][n["token"]]["text"] == name)
 
-    def rejected(target, key, wrong, message):
-        original = target[key]
-        target[key] = wrong
+    def rejected(message, *changes):
+        originals = [(target, key, target[key]) for target, key, _ in changes]
+        for target, key, wrong in changes:
+            target[key] = wrong
         try:
             frontend.check(json.dumps(ir).encode(), None)
         except ValueError as error:
@@ -2377,13 +2378,23 @@ export fn check(s: const State&, i: i64) -> bool { return good(s, i); }
         else:
             raise AssertionError(f"accepted {message}")
         finally:
-            target[key] = original
+            for target, key, original in originals:
+                target[key] = original
 
-    rejected(named(6, "code"), "integer", 4, "field offset mismatch")
-    rejected(ir["types"][named(4, "s")["type_id"]], "flags", 0, "wrong type constructor")
-    rejected(named(3, "good"), "next", named(3, "check")["id"], "unmatched declaration")
-    rejected(ir["symbols"][named(4, "s")["symbol"]], "owner", named(3, "evil")["id"], "symbol mismatch")
-    print("Source inventory rejected a missing function, wrong offset, changed borrow and wrong parameter owner")
+    rejected("field offset mismatch", (named(6, "code"), "integer", 4))
+    rejected("wrong type constructor", (ir["types"][named(4, "s")["type_id"]], "flags", 0))
+    rejected("unmatched declaration", (named(3, "good"), "next", named(3, "check")["id"]))
+    rejected("symbol mismatch", (ir["symbols"][named(4, "s")["symbol"]], "owner", named(3, "evil")["id"]))
+    rejected("field does not belong", (named(21, "ok"), "symbol", named(6, "code")["id"]))
+    rejected("wrong indexing types", (named(22, "["), "type_id", 5))
+    rejected("incorrect parameter use", (named(17, "s"), "symbol", nodes[named(3, "evil")["first"]]["symbol"]))
+    # Keep both symbol links consistent and preserve the entire signature.
+    # Only the independently read spelling distinguishes the two targets.
+    call = named(20, "good")
+    other = named(3, "evil")["symbol"]
+    rejected("wrong named call destination", (call, "symbol", other), (nodes[call["left"]], "symbol", other))
+    rejected("call argument count", (nodes[call["first"]], "next", -1))
+    print("Frontend rejected incorrect declarations, layouts, references, indexing and call bindings")
 
 
 def tree_checks(work):

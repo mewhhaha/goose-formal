@@ -48,6 +48,8 @@ class Interfaces:
         self.functions = modulecheck.declarations(ir, tree)
         self.records = {}
         self.members = {}
+        self.bodies = {}
+        self.parameters = {}
         self.declarations = {}
         for module in self.nodes:
             if module["kind"] != 0:
@@ -200,6 +202,8 @@ class Interfaces:
             parser.accept(",")
         if record:
             self.members[decl["id"]] = names
+        else:
+            self.parameters[decl["id"]] = {v["id"] for v in names.values()}
         self.counts["fields" if record else "parameters"] += len(names)
         return offset
 
@@ -260,8 +264,147 @@ class Interfaces:
             group = row(self.types, ty["element"])
             require(group["kind"] == 13 and group["count"] == len(results) and group["first"] == decl["left"]
                     and group["size"] == sum(t["size"] for t in results), "wrong tuple result")
+        depth = 1
+        for end in range(parser.i, len(parser.tokens)):
+            text = parser.tokens[end][1]
+            depth += (text == "{") - (text == "}")
+            if not depth:
+                self.bodies[decl["id"]] = (self.index, parser.i - 1, end)
+                break
+        require(depth == 0, "missing function body end")
         self.counts["results"] += len(results)
         self.counts["functions"] += 1
+
+    def parameter(self, n, symbol, pos):
+        owner = symbol["owner"]
+        index, start, end = self.bodies[owner]
+        param = row(self.nodes, symbol["node"])
+        name = row(self.tokens, param["token"])["text"]
+        require(self.index == index and start < pos < end and param["kind"] == 4 and
+                self.sources[index].tokens[pos][1] == name and param["symbol"] == symbol["id"]
+                and param["id"] in self.parameters[owner], "incorrect parameter use")
+        if n["type_id"] != param["type_id"]:
+            # The checker narrows an optional reference on a non-null path.
+            # Establish the shape of the narrowing, not the path condition.
+            ref = row(self.types, param["type_id"])
+            narrow = row(self.types, n["type_id"])
+            require(ref["kind"] == narrow["kind"] == 7 and ref["flags"] & 2 and
+                    ref["flags"] == narrow["flags"] + 2 and ref["element"] == narrow["element"]
+                    and ref["size"] == narrow["size"] == self.pointer, "incorrect parameter type")
+            self.counts["optional_narrowings"] += 1
+        self.counts["parameter_uses"] += 1
+
+    def access(self, n, tokens, pos):
+        receiver = row(self.nodes, n["left"])
+        if receiver["type_id"] == -1:
+            require(n["type_id"] == n["symbol"] == -1 and not n["flags"] & 256,
+                    "missing receiver type")
+            self.counts["untyped_accesses"] += 1
+            return
+        ty = row(self.types, receiver["type_id"])
+        if ty["kind"] == 7:
+            ty = row(self.types, ty["element"])
+        if n["kind"] == 22:
+            index = row(self.nodes, n["right"])
+            require(tokens[pos][1] == "[" and ty["kind"] in (5, 6)
+                    and row(self.types, index["type_id"])["kind"] == 3
+                    and n["type_id"] == ty["element"], "wrong indexing types")
+            self.counts["indices"] += 1
+            return
+        require(pos and tokens[pos - 1][1] == ".", "expected member access")
+        if ty["kind"] in (5, 6):
+            require(n["type_id"] == n["symbol"] == -1 and tokens[pos + 1][1] == "(",
+                    "expected an array method")
+            self.counts["array_methods"] += 1
+            return
+        require(ty["kind"] == 8, "expected record receiver")
+        field = self.members[ty["declaration"]].get(tokens[pos][1])
+        require(field and n["symbol"] == field["id"] and n["type_id"] == field["type_id"],
+                "field does not belong to receiver or has wrong type")
+        self.counts["field_uses"] += 1
+
+    def argument(self, param, value):
+        src = row(self.types, value["type_id"])
+        dst = row(self.types, param["type_id"])
+        require(value["coerced_type"] == -1, "unsupported explicit argument coercion")
+        if src["id"] == dst["id"]:
+            return "exact"
+        if dst["kind"] == 6 and src["kind"] in (5, 6) and src["element"] == dst["element"] and (
+                src["flags"] | dst["flags"]) == dst["flags"]:
+            return "slice"
+        if src["kind"] == dst["kind"] == 7 and src["element"] == dst["element"] and (
+                src["flags"] | dst["flags"]) == dst["flags"]:
+            return "reference"
+        if src["kind"] == dst["kind"] == 3 and src["count"] < dst["count"] and dst["flags"] == 0:
+            return "widened_integer"
+        if src["id"] == 5 and dst["id"] == 11:
+            return "integer_to_float"
+        if src["id"] == 5 and dst["id"] == 4 and value["kind"] == 18 and value["integer"] == 22:
+            literal = row(self.nodes, value["left"])
+            require(literal["kind"] == 12 and 0 <= literal["integer"] <= 1 << 31, "invalid negative argument")
+            return "negative_literal"
+        raise ValueError(f"unsupported argument types {src['id']} to {dst['id']}")
+
+    def call(self, n, tokens, pos):
+        name = tokens[pos][1]
+        callee = row(self.nodes, n["left"])
+        if n["symbol"] == -1:
+            require(callee["symbol"] == n["type_id"] == -1 and not n["flags"] & 256, "unresolved checked call")
+            self.counts["untyped_calls"] += 1
+            return
+        symbol = row(self.symbols, n["symbol"])
+        require(callee["symbol"] == symbol["id"] and not n["flags"] & (1 << 33), "wrong call link or dispatch")
+        if symbol["flags"] & 64:
+            require(row(self.tokens, symbol["name_token"])["text"] == name and name not in self.names,
+                    "wrong builtin binding")
+            self.counts["builtin_names"] += 1
+            return
+        decl = row(self.nodes, symbol["node"])
+        root = decl["id"] if decl["id"] in self.functions else decl["origin"]
+        if root not in self.functions:
+            require(name not in self.names, "local call redirected outside tree")
+            self.counts["external_calls"] += 1
+            return
+        require(callee["kind"] == 17 and n["token"] == callee["token"] and tokens[pos + 1][1] in ("(", "<")
+                and decl["kind"] == 3 and decl["token"] == self.nodes[root]["token"]
+                and self.functions[root][0] == name, "wrong named call destination")
+        self.symbol(decl, -1, 1)
+        signature = row(self.types, decl["type_id"])
+        require(signature["kind"] == 10 and signature["declaration"] == decl["id"]
+                and signature["first"] == decl["first"] and n["type_id"] == signature["element"],
+                "call signature mismatch")
+        params = list(chain(self.nodes, decl["first"]))
+        args = list(chain(self.nodes, n["first"]))
+        require(len(params) == len(args), "call argument count mismatch")
+        for param, arg in zip(params, args):
+            self.counts["arguments_" + self.argument(param, arg)] += 1
+        self.counts["direct_calls" if root == decl["id"] else "specialized_calls"] += 1
+
+    def uses(self):
+        # Checked rows include template copies. Count IR occurrences,
+        # not unique source locations or executions.
+        self.names = {name for name, _, _ in self.functions.values()}
+        for n in self.nodes:
+            if n["kind"] not in (17, 20, 21, 22):
+                continue
+            self.index = row(self.tokens, n["token"])["source"]
+            if self.index not in self.scope:
+                continue
+            try:
+                if n["kind"] == 17:
+                    if n["symbol"] != -1:
+                        symbol = row(self.symbols, n["symbol"])
+                        if symbol["flags"] == 4 and symbol["owner"] in self.functions:
+                            self.parameter(n, symbol, self.position(n, self.index))
+                    continue
+                pos = self.position(n, self.index)
+                tokens = self.sources[self.index].tokens
+                if n["kind"] == 20:
+                    self.call(n, tokens, pos)
+                else:
+                    self.access(n, tokens, pos)
+            except ValueError as exc:
+                raise ValueError(f"{self.paths[self.index]} node {n['id']}: {exc}") from exc
 
     def check(self):
         for index, source in self.sources.items():
@@ -284,6 +427,7 @@ class Interfaces:
                 except ValueError as exc:
                     raise ValueError(f"{self.paths[index]} {name[1]}: {exc}") from exc
         require(not self.declarations, "checked declarations missing from source")
+        self.uses()
         return dict(self.counts)
 
 

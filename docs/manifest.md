@@ -18,6 +18,37 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## Source and checked IR
+
+`./gooxedo frontend --source "$src/main.goose" --tree "$src" --json`
+checked all 2,803 selfhost signatures across 27 loaded files. The saved
+module from the 213-function replay gave an identical report, including
+input hashes. This is a separate measurement from body verification.
+
+| What the checker compared | Count |
+|---|---:|
+| Parameters and results | 10,090 and 1,603 |
+| Selfhost records, including 15 root records | 340 |
+| Fields, including seven in two imported records | 3,491 |
+| Uses bound to a parameter of the enclosing function | 92,735 |
+| Record member references checked against their receiver and field type | 75,185 |
+| Array and slice indices with integer index and matching element type | 20,587 |
+| Named calls to ordinary declarations and specializations | 33,255 and 574 |
+| Arguments compared with the selected signatures | 92,961 |
+
+These are IR occurrences, so copies of a source expression can count
+more than once. The check starts from the nodes present in the dump.
+It does not establish that the compiler preserved every body expression.
+It checks the shape of admitted conversions, including 11 optional
+reference narrowings. Proving the path conditions, bounds, argument
+values and correctness of overload selection remains separate work.
+Six result types acquired a read-only qualifier.
+
+The checker reports 10,867 builtin names, 441 external calls and 113
+untyped calls separately. It also distinguishes 6,140 array methods
+and 941 untyped accesses from typed field references and indices.
+No execution claim follows from these counts.
+
 ## Full replay at 8214b8e
 
 The [compiler plan](../examples/compiler.json) passed full replay for

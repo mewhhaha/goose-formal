@@ -889,6 +889,11 @@ def main():
             print(f"Checked {counts['functions']} function signatures across {counts['files']} source files.")
             print(f"Checked {counts.get('records', 0)} records and {counts.get('dependency_records', 0)} "
                   f"imported records with {counts.get('fields', 0)} fields in total.")
+            print(f"Checked {counts.get('parameter_uses', 0)} parameter uses, {counts.get('field_uses', 0)} "
+                  f"field uses and {counts.get('indices', 0)} array or slice indices.")
+            print(f"Checked {counts.get('direct_calls', 0)} direct and {counts.get('specialized_calls', 0)} "
+                  f"specialized call signatures. Excluded {counts.get('external_calls', 0)} external, "
+                  f"{counts.get('builtin_names', 0)} builtin and {counts.get('untyped_calls', 0)} untyped calls.")
             print("These structural checks do not prove execution or replay body proofs.")
         return
     if args.command == "predicate":
