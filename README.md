@@ -42,6 +42,24 @@ It prints a new directory of unchecked candidates. Pass that directory to
 `verify` in place of the law file. The [contract guide](docs/contracts.md)
 covers preconditions, effects, loop invariants and termination.
 
+## Check the source of a Boolean predicate
+
+For the calendar example above, pass the printed receipt path to
+
+```sh
+./gooxedo predicate build/proof-.../receipt.json
+```
+
+This rechecks the archived receipt and uses [a Bend theorem](src/Predicate.bend)
+to relate the independently parsed return expression to the captured IR.
+It checks both the exact expression tree and its Boolean result for every
+input. For example, replacing `day <= 5` with `day < 6` in the capture
+preserves the answer but fails the tree check.
+
+The [predicate grammar](docs/predicates.md) covers comparisons on one
+`u8` or `i64` parameter, Boolean literals, `&&` and `||`. The command runs
+a separate check and leaves the original receipt unchanged.
+
 ## Get a proof without a script
 
 With the [tools below](#prove-a-standard-library-function) installed, try
@@ -1635,7 +1653,9 @@ of the same type, even after updating the file hashes. Changing the
 hash accumulator from `u32` to `u64` leaves those offsets intact too.
 The explicit annotation must agree with the checked local type.
 
-This is a Python consistency check. It still relies on the compiler for
+The optional [predicate proof](docs/predicates.md) relates parsed
+comparisons to the captured expression in Bend. The Python syntax
+check still relies on the compiler for
 function selection, type checking, overload resolution, implicit
 conversions, layout and the meaning of language features outside this
 grammar. It checks the captured declarations within their files. It

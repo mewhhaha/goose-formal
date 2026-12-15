@@ -949,6 +949,29 @@ def growth(work):
     print("Both Wasm builds of gp_grow_u8 preserved old bytes, zeroed new bytes and left a separate array intact")
 
 
+def source_predicates(work, folders):
+    for name in ("lex_digit", "parse_assignment", "check_integer", "gp_native_available"):
+        run(CLI, "predicate", folders[name] / "receipt.json")
+    sys.path.insert(0, str(ROOT))
+    from trusted import predicate
+    sys.path.pop(0)
+    case = work / "different_comparison"
+    case.mkdir()
+    predicate.assemble(ROOT / "src", folders["lex_digit"], case)
+    # x < 58 and x <= 57 agree on every byte. The independent source
+    # translation must still reject the wrong comparison and literal.
+    target = case / "Capture.bend"
+    original = target.read_text()
+    before = "S.Le{}, G.Name{0n}, G.Integer{57n}"
+    if original.count(before) != 1:
+        raise AssertionError("unexpected digit classifier")
+    target.write_text(original.replace(before, "S.Lt{}, G.Name{0n}, G.Integer{58n}"))
+    result = subprocess.run(["bend", "Check.bend", "--verdict"], cwd=case, text=True, capture_output=True)
+    if not result.returncode or "Location: quotation" not in result.stdout + result.stderr:
+        raise AssertionError(f"unexpected source correspondence verdict: {result}")
+    print("Bend rejected an equivalent but differently translated digit comparison")
+
+
 def compiler_examples(work):
     folders = batch(SELFHOST / "main.goose", ROOT / "examples/compiler.json")
     for name, folder in folders.items():
@@ -957,6 +980,7 @@ def compiler_examples(work):
                  "operation_value_type", "node_extra_slot", "cc_memo_get2", "cg_memo_bits",
                  "life_mask_has", "ws_restore_prog_scalars"):
         changed_compiler_code(work, folders[name], name)
+    source_predicates(work, folders)
     changed_token_start(work, folders["token_text"])
     unchecked_links(work, folders["lin_scope_is_inside"])
     unchecked_probe(work, folders["node_extra_slot"])

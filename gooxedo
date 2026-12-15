@@ -862,7 +862,21 @@ def main():
     cmd.add_argument("--check-calls", action="store_true", help="match conditional calls across all module proofs")
     cmd.add_argument("--require-current", action="store_true",
                      help="reject receipts older than the current format, including module members")
+    cmd = sub.add_parser("predicate", help="prove source-to-IR agreement for an archived Boolean predicate")
+    cmd.add_argument("receipt", type=Path)
     args = parser.parse_args()
+    if args.command == "predicate":
+        from trusted import predicate
+        path = args.receipt.resolve()
+        record = audit_archive(path, kernel_only=True, current=True)
+        report_reference([record])
+        bend, _ = identify("bend", "version", "bend 2.0.41")
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            predicate.assemble(ROOT / "src", path.parent, folder)
+            compare(VERDICT, run(bend, "Check.bend", "--verdict", cwd=folder).decode().strip(), "predicate proof")
+        print(f"Source predicate agrees with captured IR for {record['function']}")
+        return
     if args.command == "replay":
         replay(args.receipt.resolve(), args.kernel_only, args.require_current, args.check_calls)
         return
