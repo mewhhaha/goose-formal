@@ -1676,6 +1676,30 @@ the original sources. It recompiles the checked IR, reconstructs the
 layout and every path, audits the kernel terms, runs BendTT on the saved
 proof and checks that regeneration gives the same proof hash.
 
+### Scalar stores through parameters
+
+```sh
+./gooxedo frontend --source "$src/main.goose" --tree "$src" --prove-writes -O2
+./gooxedo replay build/writes-.../writes.json
+```
+
+The [assignment checker](trusted/updates.py) matches the target to a
+parameter, follows the typed path, checks the final storage is writable
+and records the operator and right-hand node when present. A const
+record can contain a separate mutable reference. The receipt retains
+the access modes at each boundary.
+
+Given a valid represented location and an equal-width nonempty
+replacement, the [store theorem](src/Update.bend) computes its absolute
+address and proves the precise result of the [flat memory update](src/Store.bend).
+Every byte outside that interval is unchanged. An alias of the same
+interval observes the new bytes. As with reads, addresses are mathematical
+and the memory must represent each selected row, header and reference.
+This theorem concerns the instant of the store. It does not justify
+ownership, index evaluation, right-hand effects, compound arithmetic,
+address stability across allocation or the generated Wasm instructions.
+See the [measured assignment coverage](docs/manifest.md#scalar-assignment-targets).
+
 ### Constant-fill loops
 
 `--prove-growth` checks the selfhost lowering of

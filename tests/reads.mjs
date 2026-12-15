@@ -9,7 +9,8 @@ const report = JSON.parse(readFileSync(process.argv[2]));
 const { paths, shapes } = JSON.parse(readFileSync(report.reads));
 let code = readFileSync(process.argv[3]);
 assert.equal(createHash("sha256").update(code).digest("hex"), report.wasm_sha256);
-const aliases = {read_batch:"b", read_state:"s", read_kind:"k", read_hash:"h", read_pair:"p"};
+const aliases = {read_batch:"b", read_state:"s", read_kind:"k", read_hash:"h", read_pair:"p",
+  write_batch:"B",write_state:"S",write_hash:"H",copy_kind:"K",add_kind:"A"};
 const actual = {};
 for (const fn of Object.values(report.wasm.functions)) {
   code = expose(code, fn.index, 0, aliases[fn.name]);
@@ -65,3 +66,47 @@ for (let i=0; i<16; i++) {
 }
 assert.deepEqual(mem.subarray(base),prior);
 console.log("Passed " + calls + " Wasm calls on Program, Checker and CgModule.");
+
+// Compare the entire page after every call, including unaligned fields,
+// both self-copy and disjoint rows, and read/modify/write at one address.
+const writes = JSON.parse(readFileSync(report.writes));
+const targets = {};
+for (const fn of Object.values(report.wasm.functions)) {
+  targets[fn.name] = writes.paths.filter(x => x.uses.some(([owner]) => owner === fn.root))
+    .map(x => writes.shapes[x.proof]);
+}
+assert.deepEqual(targets.write_batch, [batch]);
+assert.deepEqual(targets.write_hash, actual.read_hash);
+assert.deepEqual(targets.write_state, actual.read_state);
+assert.deepEqual(targets.copy_kind, [kind]);
+assert.deepEqual(targets.add_kind, [kind]);
+let stores = 0;
+const check = () => {
+  assert.deepEqual(mem.subarray(base),prior);
+  stores++;
+};
+const field = i => nodes - base + 64*i + 16;
+for (let i=0; i<16; i++) {
+  api.S(checker,BigInt(i),127-i);
+  prior.writeInt8(127-i,variables-base+131*i+94);
+  check();
+  if (i<8) {
+    api.B(cg,BigInt(i),~signed(i));
+    prior.writeInt32LE(~signed(i),cg-base+30+4*i);
+    check();
+  }
+  for (let j=0; j<4; j++) {
+    api.H(checker,BigInt(i),BigInt(j),~signed(4*i+j));
+    prior.writeInt32LE(~signed(4*i+j),scopes-base+120*i+78+4*j);
+    check();
+  }
+  for (const j of [i,15-i]) {
+    api.K(prog,BigInt(i),BigInt(j));
+    prior.writeInt32LE(prior.readInt32LE(field(j)),field(i));
+    check();
+  }
+  api.A(prog,BigInt(i));
+  prior.writeInt32LE(prior.readInt32LE(field(i))+1,field(i));
+  check();
+}
+console.log("Checked complete memory page after " + stores + " Wasm writes.");

@@ -157,6 +157,30 @@ Receipt replay rejected a substituted field identity, an equal-width type
 change and a shifted offset. The independent kernel audit rejected a
 changed stride. See the [representation assumptions](../README.md#nested-field-and-array-reads).
 
+### Scalar assignment targets
+
+At `-O2`, `--prove-writes` projects 5,156 of 15,591 assignments
+through typed paths rooted at parameters. These include 4,316 simple
+assignments and 840 compound updates or increments. The 1,466 typed
+paths share 1,257 [store proofs](../src/Update.bend). Of 849 enclosing
+functions, 844 are outside the 213 fully replayed bodies. The other
+10,435 assignments include locals, aggregates and computed receivers.
+These totals exclude mutation inside builtins and callees.
+
+All seven scalar writes in `intern_ident` are represented. The two
+bucket writes use a four-byte stride. The count occupies eight bytes
+at offset 240 in the program frame. The two hash stores and two ID
+stores use offsets 0 and 16 in a 32-byte token. Resizing the table
+and proving the computed values are separate obligations.
+
+[Runtime probes](../tests/reads.mjs) checked the whole 64 KiB test
+page after each of 136 stores per optimization level. Cases included
+unaligned fields, nested indexing, self-copy, disjoint rows, and an
+increment. Bend rejected a one-byte field displacement, an off-by-one
+index, reuse of the old address across a dereference and a purported
+postcondition that retained the old payload. The [store contract](../README.md#scalar-stores-through-parameters)
+states the representation and ownership assumptions.
+
 ### Reserved growth
 
 `make interfaces` also proves [constant-fill models](../src/Resize.bend)

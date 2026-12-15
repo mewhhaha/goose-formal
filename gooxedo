@@ -805,8 +805,8 @@ def replay(path, kernel_only, current, check_calls=False):
         return replay_module(path, archive, kernel_only, current, check_calls)
     if check_calls:
         raise ValueError("--check-calls requires a module receipt")
-    from trusted import access, bindings, control, conversion
-    for label, model in (("reads", access), ("control", control), ("bindings", bindings), ("casts", conversion)):
+    from trusted import access, bindings, control, conversion, updates
+    for label, model in (("reads", access), ("writes", updates), ("control", control), ("bindings", bindings), ("casts", conversion)):
         if archive["format"] == model.FORMAT:
             if kernel_only:
                 raise ValueError(f"{label} replay requires the original source and compiler")
@@ -899,6 +899,7 @@ def main():
     cmd.add_argument("--prove-casts", action="store_true", help="prove finite integer conversion models in Bend")
     cmd.add_argument("--prove-bindings", action="store_true", help="prove lexical variable selection in Bend")
     cmd.add_argument("--prove-control", action="store_true", help="prove statement control transfers in Bend")
+    cmd.add_argument("--prove-writes", action="store_true", help="prove scalar store frame conditions in Bend")
     cmd.add_argument("--prove-reads", action="store_true", help="prove parameter-rooted scalar byte reads in Bend")
     cmd.add_argument("--prove-growth", action="store_true", help="prove reserved constant-fill loop models in Bend (implies --wasm)")
     cmd.add_argument("--prove-layouts", action="store_true", help="prove record bounds and field separation in Bend")
@@ -940,7 +941,7 @@ def main():
         print(path)
         return
     if args.command == "frontend":
-        from trusted import abi, access, bindings, control, conversion, frontend
+        from trusted import abi, access, bindings, control, conversion, frontend, updates
         args.wasm = args.wasm or args.prove_abi or args.prove_growth
         layouts = [] if args.prove_layouts else None
         projections = {}
@@ -948,6 +949,8 @@ def main():
             projections["casts"] = (conversion, {})
         if args.prove_bindings:
             projections["bindings"] = (bindings, {})
+        if args.prove_writes:
+            projections["writes"] = (updates, {})
         if args.prove_reads:
             projections["reads"] = (access, {})
         if args.prove_control:
@@ -1046,6 +1049,10 @@ def main():
                 print(f"Bend proved {counts['control_proofs']} control fragments covering "
                       f"{counts['control_sites']} statement sites in {counts['functions']} functions.")
                 print(result["control"])
+            if args.prove_writes:
+                print(f"Bend proved {counts['write_proofs']} byte-store models for {counts['simple_writes']} "
+                      f"simple and {counts['compound_writes']} compound assignment targets.")
+                print(result["writes"])
             if args.prove_reads:
                 print(f"Bend proved {counts['read_proofs']} byte-read models covering {counts['read_paths']} "
                       f"typed paths and {counts['read_places']} scalar locations.")

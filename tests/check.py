@@ -962,7 +962,7 @@ def compiler_reads(work):
     source = scope / "reads.goose"
     shutil.copyfile(ROOT / "tests" / source.name, source)
     for level in ("-O0", "-O2"):
-        report = run(CLI, "frontend", "--source", source, "--wasm", "--prove-reads", level, "--json")
+        report = run(CLI, "frontend", "--source", source, "--wasm", "--prove-reads", "--prove-writes", level, "--json")
         (scope / "report.json").write_bytes(report)
         binary = scope / "Module.wasm"
         run(GOOSEW, "--library", level, source, "-o", binary)
