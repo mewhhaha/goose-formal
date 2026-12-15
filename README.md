@@ -774,6 +774,13 @@ The [coverage receipt](#measure-coverage-across-modules) lists the other
 2,590 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
+With a trusted selfhost checkout, run
+`./gooxedo optimizer build/module-.../module.json` on that receipt
+to [inspect the actual optimizer changes](docs/passes.md#checking-actual-optimizer-changes).
+It builds and runs a temporary instrumented compiler. The local checks
+cover 22,139 expression rewrites per build and the argument order of
+14,180 inlined calls at `-O2`. Full pass preservation remains open.
+
 - [Lifetime mask membership](examples/lifetimes/mask) covers indices 0
   through 63. Ordinary masks use only the first 62 bits. The all-ones
   sentinel matches every index in the domain.

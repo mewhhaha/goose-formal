@@ -1,0 +1,122 @@
+"""Rebuild a trusted selfhost checkout with observation points around optimize_program."""
+from hashlib import sha256
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+from . import folds
+from .capture import require
+from .kernel import nat, vector
+
+
+# driver_ir prints an integer approximation derived from a float's source
+# token. Capture the actual bits separately, including computed constants.
+FLOATS = """
+fn gooxedo_bits(p: Program&) {
+    var out: u8[>..] = [];
+    out.push('[');
+    for n, i in p.nodes {
+        if n.kind == N_FLOAT {
+            if out.len > 1 { out.push(','); }
+            out.push('['); out.format(i); out.push(','); out.format(n.integer); out.push(']');
+        }
+    }
+    out.append("]\\n"); write_stdout(out);
+}
+"""
+
+
+def digest(path):
+    with path.open("rb") as file:
+        return sha256(file.read()).hexdigest()
+
+
+def build(tree, work, compiler, cc):
+    sources = work / "sources"
+    sources.mkdir()
+    for path in tree.glob("*.goose"):
+        shutil.copyfile(path, sources / path.name)
+    shutil.copytree(tree.parent / "native", work / "native")
+    driver = sources / "driver.goose"
+    text = driver.read_text()
+    early = "if o.dump_ir {\n                    driver_ir(p);"
+    call = "optimize_program(p); let optimized = clock_ns();"
+    require(text.count(early) == text.count(call) == 1, "unexpected driver shape")
+    snapshot = "driver_ir(p); gooxedo_bits(p);"
+    text = text.replace(early, early.replace("if o.dump_ir", "if o.dump_ir && o.check"))
+    text = text.replace(call, f"{snapshot} optimize_program(p); {snapshot} let optimized = clock_ns();")
+    driver.write_text(text + FLOATS)
+    subprocess.run([compiler, "--no-daemon", "sources/main.goose", "--target", "native",
+                    "-O2", "-o", "observed.c"], cwd=work, check=True, stdout=subprocess.DEVNULL)
+    subprocess.run([cc, "-std=gnu11", "-O0", "observed.c", "-lm", "-ldl", "-pthread", "-o", "observed"],
+                   cwd=work, check=True)
+    return work / "observed"
+
+
+def snapshots(work, compiler, observed, source, level, archive):
+    args = ["--no-daemon", "--stdlib", compiler.parent / "stdlib", "--library", f"-O{level}", source]
+    reference = work / "reference.wasm"
+    binary = work / "observed.wasm"
+    with (work / "reference.json").open("wb") as file:
+        subprocess.run([compiler, *args, "--check", "--dump-ir"], check=True, stdout=file)
+    subprocess.run([compiler, *args, "-o", reference], check=True, stdout=subprocess.DEVNULL)
+    with (work / "trace").open("wb") as file:
+        subprocess.run([observed, *args, "--dump-ir", "-o", binary], check=True, stdout=file)
+    require(binary.read_bytes() == reference.read_bytes(), "instrumentation changed Wasm")
+    with (work / "trace").open("rb") as file:
+        raw = file.readline()
+        require(raw == (work / "reference.json").read_bytes(), "instrumentation changed checked IR")
+        ir_hash = sha256(raw).hexdigest()
+        if level == 2:
+            require(ir_hash == archive["ir_sha256"] and digest(binary) == archive["wasm_sha256"],
+                    "instrumentation differs from module receipt")
+        before = json.loads(raw)
+        del raw
+        initial_bits = json.loads(file.readline())
+        raw = file.readline()
+        output_hash = sha256(raw).hexdigest()
+        after = json.loads(raw)
+        del raw
+        final_bits = json.loads(file.readline())
+        require(not file.read(1), "unexpected trace output")
+    result = folds.check(before, after, initial_bits, final_bits)
+    return dict(level=level, checked_sha256=ir_hash, optimized_sha256=output_hash,
+                wasm_sha256=digest(binary), **result)
+
+
+def measure(module, compiler, cc, directory):
+    archive = json.loads(module.read_bytes())
+    require(digest(compiler) == archive["goosew"]["sha256"], "wrong compiler")
+    tree, source = Path(archive["tree"]), Path(archive["source"])
+    require(source == tree / "main.goose" and archive["optimization"] == 2, "wrong selfhost receipt")
+    require(digest(module.parent / "Module.wasm") == archive["wasm_sha256"] and
+            digest(module.parent / "Checked.json") == archive["ir_sha256"], "stale module evidence")
+    for path, expected in archive["sources_sha256"].items():
+        require(digest(Path(path)) == expected, f"source changed: {path}")
+    with tempfile.TemporaryDirectory(dir=directory) as folder:
+        work = Path(folder)
+        observer = build(tree, work, compiler, cc)
+        runs = [snapshots(work, compiler, observer, source, level, archive) for level in (0, 2)]
+        return dict(driver_sha256=digest(work / "sources/driver.goose"),
+                    module_sha256=digest(module), optimizer_sha256=digest(tree / "optimizer.goose"), runs=runs)
+
+
+def proofs(arities):
+    lines = ["import Base", "import ./Arguments.bend as A", ""]
+    for count in arities:
+        order = "[" + ",".join(f"{i}n" for i in range(count)) + "]"
+        lines.extend([f"def prefix{count}(~eval: Nat -> Nat -> A.Effect, +s: Nat, +stack: List<&2,Nat>) ->",
+                      f"  A.Agreement(~eval,{order},{order},s,stack):",
+                      f"  A.inline(~eval,{order},s,stack)", ""])
+    return "\n".join(lines)
+
+
+def audit(arities, proof):
+    entries = {line for line in proof.read_text().splitlines() if line.startswith("prefix")}
+    for count in arities:
+        order = vector(nat(i) for i in range(count))
+        expected = (f"prefix{count}.qv : ∀+x0 : Nat -> ∀+x1 : (List -.Q2 -Nat) -> "
+                    f"(Arguments_3a_Agreement.qv +{order} +{order} +x0 +x1) =")
+        require(expected in entries, f"wrong kernel argument order at arity {count}")

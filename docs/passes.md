@@ -19,6 +19,80 @@ are checked under the [Wasm assumptions](wasm.md). This bypasses the
 intermediate compiler transformations. It leaves open whether every
 run of each pass preserves behavior.
 
+## Checking actual optimizer changes
+
+Run `make compiler`, then use its module receipt in the following command.
+Use a trusted local selfhost checkout. This builds and runs a native
+compiler from its sources and adjacent `native` headers. The command
+needs Clang, a few GiB of RAM and roughly 1 GiB of scratch space.
+
+```sh
+./gooxedo optimizer build/module-.../module.json
+python3 tests/optimizer.py build/optimizer-.../optimizer.json
+```
+
+The [observer](../trusted/optimizer.py) copies the sources to a temporary
+directory. It changes the driver to dump the IR on both sides of
+`optimize_program` and continue to Wasm emission. The usual dump reports
+an integer approximation of floating literals. The observer separately
+captures their actual 64-bit payloads, including computed constants.
+
+For each optimization level the input dump and final library must match
+the unmodified compiler byte for byte. At `-O2` both must also match the
+module receipt. The report records hashes of the observed driver,
+optimizer, both IR dumps, Wasm, module receipt and argument proof.
+Re-run the command to reproduce the measurements. The large snapshots
+are temporary. Matching endpoints checks for an observable instrumentation
+difference on these builds. It does not establish that the middle of
+every run is identical.
+
+### Measured local rewrites
+
+The [checker](../trusted/folds.py) recomputes closed expressions from the
+original tree. It follows immutable scalar initializers and checks fixed
+array lengths, finite integer operations, ordinary and wrapping casts,
+Boolean equality, and exact finite floating operations. It checks the
+actual payload bits for floating replacements, including the sign of
+zero. Identity casts and a false left operand of `||` must select the
+correct expression. The checks assume typed inputs, initialized immutable
+values and the pinned node and operator encoding.
+
+| Change to an existing node | -O0 | -O2 |
+|---|---:|---:|
+| Immutable variable replaced with a constant | 13,542 | 13,542 |
+| Unary expression folded | 7,637 | 7,637 |
+| Binary expression folded | 686 | 686 |
+| Constant cast folded | 183 | 183 |
+| Identity cast removed | 77 | 77 |
+| Exact floating expression folded | 10 | 10 |
+| Fixed array length folded | 3 | 3 |
+| Disjunction simplified | 1 | 1 |
+| **Local expression checks** | **22,139** | **22,139** |
+
+The optimized run additionally replaces 14,180 calls with blocks. For
+each such call, the checker verifies the callee and result identity and
+matches the original argument list against the block's initial bindings.
+It requires fresh temporary symbols with the expected caller, parameter
+origin, type, initializer and order. The 31,557 arguments include 18,123
+previously linked to a following argument. Detaching them accounts for
+every changed sibling link. The [Bend theorem](../src/Arguments.bend)
+relates direct argument evaluation to installation on a private stack.
+It preserves the ordered arguments and final state, or the state at the
+first failure. Each argument can depend on the state left by earlier
+ones. The theorem assumes the same terminating argument effects and
+that those effects cannot inspect private temporaries. The checker
+normalizes the matching identities to positions and checks the kernel
+statement for every observed arity from zero through ten.
+
+These are checks of local expressions and argument prefixes. The
+contents of the inlined bodies, bounds justifications for 3,676 flags,
+two untyped rows and the semantics of new nodes remain outside the
+result. The optimized compiler appended 566,976 nodes and 64,718
+symbols. The unoptimized compiler appended five nodes. Neither run
+changed the original symbol rows or type and token tables. No local
+check here implies whole-pass preservation or adds a function to the
+body replay count.
+
 ## Relation required at each pass
 
 Fix the entry point, input values, platform, import implementations and

@@ -884,6 +884,9 @@ def main():
         if name != "model":
             cmd.add_argument("--wasm", action="store_true", help="prove the direct Wasm32 library body")
             cmd.add_argument("-O", type=int, choices=(0, 1, 2), help="Wasm optimization level (default 2)")
+    cmd = sub.add_parser("optimizer", help="observe and check rewrites in a trusted selfhost checkout")
+    cmd.add_argument("module", type=Path, help="trusted -O2 selfhost coverage receipt")
+    cmd.add_argument("--cc", default="clang", help="build the instrumented native compiler")
     cmd = sub.add_parser("frontend", help="check source interfaces and record layouts across a checked tree")
     target = cmd.add_mutually_exclusive_group(required=True)
     target.add_argument("--source", type=Path, help="check a fresh Wasm32 library build")
@@ -916,6 +919,24 @@ def main():
     cmd.add_argument("receipt", type=Path)
     cmd.add_argument("--wasm", action="store_true", help="compose the predicate proof with Wasm execution")
     args = parser.parse_args()
+    if args.command == "optimizer":
+        from trusted import optimizer
+        goosew, _ = compiler()
+        result = optimizer.measure(args.module.resolve(), Path(goosew).resolve(), args.cc, BUILD)
+        arities = sorted({n for run in result["runs"] for n in run["inline"]["arities"]})
+        if not arities:
+            raise ValueError("no inline witnesses")
+        folder, proof = frontend_proof("optimizer", optimizer.proofs(arities), ("Arguments.bend",), result)
+        optimizer.audit(arities, proof)
+        result["proof_sha256"] = digest(proof.read_bytes())
+        path = folder / "optimizer.json"
+        path.write_text(json.dumps(result, indent=2) + "\n")
+        for stage in result["runs"]:
+            print(f"-O{stage['level']} checked {sum(stage['checked'].values())} expression rewrites "
+                  f"and {stage['inline']['arguments']} inlined arguments.")
+        print("These local checks leave the transformed bodies and bounds flags unproved.")
+        print(path)
+        return
     if args.command == "frontend":
         from trusted import abi, access, bindings, control, conversion, frontend
         args.wasm = args.wasm or args.prove_abi or args.prove_growth
