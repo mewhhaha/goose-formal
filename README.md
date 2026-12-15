@@ -1700,6 +1700,43 @@ ownership, index evaluation, right-hand effects, compound arithmetic,
 address stability across allocation or the generated Wasm instructions.
 See the [measured assignment coverage](docs/manifest.md#scalar-assignment-targets).
 
+### A table store in emitted Wasm
+
+```sh
+./gooxedo frontend --source "$src/main.goose" --tree "$src" --prove-stamp --prove-growth -O2
+./gooxedo replay build/stamp-.../stamp.json
+python3 tests/stamp.py build/growth-.../growth.json
+```
+
+`--prove-stamp` matches the entire body of `life_leaf_stamp`. The
+[checker](trusted/stamp.py) derives four paths from the source and IR.
+It extracts a second set from the actual Wasm function, checking the
+local declarations, guards, scales, field offsets, arithmetic instructions,
+helper identities on the admitted path and final store. The [Bend
+statements](src/Stamp.bend) quote both sets of paths. They relate the
+frame index, activation and epoch reads to their source selections.
+The eight-byte table write at the machine address preserves every byte
+before and after the source selection, for **any** eight-byte result.
+The arithmetic value itself has runtime tests only. Replay recompiles
+both the IR and the Wasm and compares the receipt and kernel proof.
+
+This is conditional on the Python translation. The two headers are
+contiguous and have no extension. Global 11 is zero, so the pinned
+resolution helper returns its input. Both indices are nonnegative and
+in range. Addresses, offsets and stride products fit in Wasm32 and all
+accesses lie in live memory. The normalized model uses the low and high
+halves of each little-endian header load as pointer and length. It
+assumes the ordinary source layout, valid borrows and no intervening
+mutation. It does not model the excluded error paths. This proof is
+separate from whole-body replay.
+
+At each optimization level the [runtime test](tests/stamp.mjs) compares
+all 65,536 test bytes after 135 calls, including a disjoint destination,
+full and partial overlap with the activation, and overlap with the epoch
+or frame index. These alias cases test raw Wasm behavior only. The
+[mutation checks](tests/stamp.py) change the index scale, store offset,
+activation offset and multiply instruction while retaining Wasm validity.
+
 ### Constant-fill loops
 
 `--prove-growth` checks the selfhost lowering of

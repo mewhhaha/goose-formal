@@ -48,8 +48,8 @@ compiler:
 	GOOSEW="$(GOOSEW)" ./gooxedo batch "$(SELFHOST)/main.goose" examples/compiler.json --coverage "$(SELFHOST)" --wasm -O2
 
 interfaces:
-	GOOSEW="$(GOOSEW)" ./gooxedo frontend --source "$(SELFHOST)/main.goose" --tree "$(SELFHOST)" --prove-abi --prove-growth -O0
-	GOOSEW="$(GOOSEW)" ./gooxedo frontend --source "$(SELFHOST)/main.goose" --tree "$(SELFHOST)" --prove-abi --prove-growth -O2 --prove-layouts --prove-reads --prove-writes --prove-control --prove-bindings --prove-casts
+	GOOSEW="$(GOOSEW)" ./gooxedo frontend --source "$(SELFHOST)/main.goose" --tree "$(SELFHOST)" --prove-abi --prove-growth --prove-stamp -O0
+	GOOSEW="$(GOOSEW)" ./gooxedo frontend --source "$(SELFHOST)/main.goose" --tree "$(SELFHOST)" --prove-abi --prove-growth --prove-stamp -O2 --prove-layouts --prove-reads --prove-writes --prove-control --prove-bindings --prove-casts
 
 automatic:
 	GOOSEW="$(GOOSEW)" ./gooxedo batch "$(SELFHOST)/main.goose" examples/automatic.json --wasm -O2

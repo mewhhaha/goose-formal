@@ -465,8 +465,6 @@ def check(raw, tree, archive=None, layouts=None, wasm=None, growth=False, projec
                     (entry["function"], entry["line"], entry.get("module", archive["source"])),
                     "module declaration mismatch")
     audit.check()
-    for module, inputs in (projections or {}).values():
-        inputs.update(module.collect(audit), tree=str(tree) if tree else None)
     if layouts is not None:
         for name, decl in audit.records.items():
             root = decl["id"]
@@ -480,6 +478,13 @@ def check(raw, tree, archive=None, layouts=None, wasm=None, growth=False, projec
     if wasm is not None:
         report["wasm_sha256"] = digest(wasm)
         report["wasm"] = wasm_interfaces(audit, wasm, archive, growth)
+    for module, inputs in (projections or {}).values():
+        if getattr(module, "WASM", False):
+            require(wasm is not None, "Wasm projection needs library bytes")
+            result = module.collect(audit, wasm, report)
+        else:
+            result = module.collect(audit)
+        inputs.update(result, tree=str(tree) if tree else None)
     report["checks"] = dict(audit.counts)
     return report
 
