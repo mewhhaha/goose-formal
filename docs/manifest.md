@@ -18,6 +18,65 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## Full replay at 8214b8e
+
+The [compiler plan](../examples/compiler.json) passed full replay for
+213 of 2,803 implemented top-level declarations. The runtime checks
+also passed on all 213 Wasm bodies. These include 205 compiler routines
+and eight Wasm platform fallbacks. There are 132 functions without
+source entry requirements and 81 with them. Memory assumptions still
+apply. The [pass map](passes.md) explains the remaining compiler
+preservation obligations.
+
+| Gooxedo revision | Projected | Source proofs | Wasm proofs | Full replays | Missing |
+|---|---:|---:|---:|---:|---:|
+| b0de783 | 202 | 202 | 202 | 202 | 2,601 |
+| d5e4f1d | 203 | 203 | 203 | 203 | 2,600 |
+| 0bc5563 | 204 | 204 | 204 | 204 | 2,599 |
+| 57f76b5 | 209 | 207 | 207 | 207 | 2,596 |
+| 7a0b6b4 | 211 | 211 | 211 | 211 | 2,592 |
+| 8214b8e | 213 | 213 | 213 | 213 | 2,590 |
+
+The captured direct calls include 116 unconditional pairs, seven
+conditional pairs with matching rules and three pairs reaching a
+specialization outside the plan. A failure in a callee blocked 395
+declarations. The [source predicate proofs](predicates.md) and stronger
+[resize and publication laws](../examples/tokens/same/LAWS.bend)
+were checked separately after this replay.
+
+### Returning branches
+
+Among 179 declarations with the diagnostic `expected final local return`,
+a probe accepting nested returning blocks reached two successful
+projections. Both now have proofs. [ci_prefix](../examples/tables/image_prefix)
+handles the inner return for a limited array. [gp_effective_jobs](../examples/platform/jobs)
+checks the serial fallback. In the probe, 66 branches fell through,
+39 encountered another unsupported statement and 16 reached recursion.
+The final manifest contains 74 fall-through failures across the entire
+compiler, including callers outside that sample.
+
+### Writable records
+
+The largest group of first failures was `expected one writable record`.
+Of 450 declarations, 246 had two writable leading references, 190 had
+three, four had four and ten had none. This includes `lex_separator`,
+`parse_error`, `check_flow_delta` and `cg_finish_body`.
+
+A diagnostic experiment tried each possible writable destination in
+turn. **Zero of the 450 passed projection.** With the first destination,
+317 reached an unsupported void action and 63 reached a table access
+during an update. This experiment did not change the verifier. Allowing
+more destinations alone would leave the update language as a blocker.
+
+The next incremental experiment is to track local bindings and reads
+of table rows across a scalar write to a disjoint field. That can reuse
+the existing record proofs but still excludes writes through rows.
+The larger change is to represent each borrowed object's identity,
+live ranges and current contents throughout branches and calls.
+It requires new source and Wasm semantics and frame proofs. It could
+also cover the interner and multiple writable records. Neither has a
+measured coverage gain yet.
+
 ## Full replay at 57f76b5
 
 The three [memo readers](../examples/memo) from the experiment below
@@ -39,13 +98,6 @@ IR as the 202-function plan. All 204 members passed full replay and
 independent runtime checks. They comprise 197 compiler functions and
 seven Wasm platform fallbacks. Of these, 129 have no source entry
 condition and 75 have one. Wasm layout assumptions still apply.
-
-| Gooxedo revision | Projected | Source proofs | Wasm proofs | Full replays | Missing |
-|---|---:|---:|---:|---:|---:|
-| b0de783 | 202 | 202 | 202 | 202 | 2,601 |
-| d5e4f1d | 203 | 203 | 203 | 203 | 2,600 |
-| 0bc5563 | 204 | 204 | 204 | 204 | 2,599 |
-| 57f76b5 | 209 | 207 | 207 | 207 | 2,596 |
 
 Only three first diagnostics changed across the 2,803 declarations.
 Gooxedo now proves the signed field increment in
