@@ -60,6 +60,14 @@ Both modules had the same indices and signatures for all 2,846 entries.
 Instruction bytes matched for 542. The remaining 2,304 require separate
 behavioral evidence for each build.
 
+Bend checked **680 distinct ABI comparisons** covering all 2,846
+signatures in each build. Grouping by both Goose and Wasm type lists
+allows declarations to share evidence only when both sides agree.
+A test removed the destination pointer of a record-returning function.
+Bend rejected the changed slot list. A second test paired source taking
+an i64 with a valid module taking an i32. The signature check rejected
+the pairing.
+
 The check derives indices in the pinned compiler's collection order
 from checked, reachable, non-generic, non-extern function nodes. It
 does not consult `Stats.json`. It also compares the indices in a saved

@@ -9,7 +9,7 @@ import json
 import subprocess
 from pathlib import Path
 
-from . import modulecheck, syntax
+from . import abi, modulecheck, syntax
 from .capture import TYPES, chain, row
 from .kernel import contract_nat, digest
 
@@ -581,8 +581,10 @@ def wasm_interfaces(audit, wasm, archive):
         signature = row(audit.types, symbol["type_id"])
         require(signature["kind"] == 10 and signature["declaration"] == i and
                 signature["first"] == decl["first"], f"wrong signature owner for {name}")
-        params = bytes(wasm_slot(row(audit.types, p["type_id"])) for p in chain(audit.nodes, decl["first"]))
-        results = [row(audit.types, p["type_id"]) for p in chain(audit.nodes, decl["left"])]
+        arguments = list(chain(audit.nodes, decl["first"]))
+        returned = list(chain(audit.nodes, decl["left"]))
+        params = bytes(wasm_slot(row(audit.types, p["type_id"])) for p in arguments)
+        results = [row(audit.types, p["type_id"]) for p in returned]
         hidden = sum(t["kind"] in (5, 8) for t in results)
         params += bytes([0x7f]) * hidden
         returns = bytes(map(wasm_slot, results))
@@ -594,7 +596,9 @@ def wasm_interfaces(audit, wasm, archive):
         counts["wasm_signatures" if i == root else "wasm_specializations"] += 1
         counts["return_pointers"] += hidden
         functions[i] = {"name": name, "index": index, "root": root,
-                        "parameters": params.hex(), "results": returns.hex(),
+                        "source_parameters": [abi.source_type(audit.types, p) for p in arguments],
+                        "source_results": [abi.source_type(audit.types, p) for p in returned],
+                        "parameters": actual[0].hex(), "results": actual[1].hex(),
                         "instruction_sha256": digest(reader.data[reader.i:])}
     require(len(ordinary) <= len(binary.bodies), "missing Wasm functions")
     for root, (name, _, _) in audit.functions.items():

@@ -2355,13 +2355,27 @@ def frontend_checks(work):
 struct State { rows: Leaf[:], flags: i64 }
 fn good(s: const State&, i: i64) -> bool { return s.rows[i].ok; }
 fn evil(s: const State&, i: i64) -> bool { return !s.rows[i].ok; }
-export fn check(s: const State&, i: i64) -> bool { return good(s, i); }
+fn check(s: const State&, i: i64) -> bool { return good(s, i); }
+fn copy(s: const State&, i: i64) -> Leaf { return s.rows[i]; }
 """)
     raw = run(GOOSEW, "--library", "-O2", "--check", "--dump-ir", source)
-    report = json.loads(run(CLI, "frontend", "--source", source, "--prove-layouts", "--json"))
-    if (report["checks"]["functions"] != 3 or report["checks"]["fields"] != 4
+    report = json.loads(run(CLI, "frontend", "--source", source, "--prove-layouts", "--prove-abi", "-O0", "--json"))
+    if (report["checks"]["functions"] != 4 or report["checks"]["fields"] != 4
             or report["checks"]["layout_proofs"] != 2):
         raise AssertionError(report)
+    abi = Path(report["abi"])
+    instances = json.loads(abi.read_bytes())["instances"]
+    roots = [r for group in instances.values() for r in group]
+    if sorted(map(str, roots)) != sorted(report["wasm"]["functions"]) or len(instances) != 2:
+        raise AssertionError("incomplete or duplicated ABI proof mapping")
+    # The record-returning function needs one more argument than the
+    # three Boolean functions. Remove just that hidden output pointer.
+    code = (abi.parent / "Verify.bend").read_text()
+    wrong = code.replace("[A.WI32{},A.WI64{},A.WI32{}]", "[A.WI32{},A.WI64{}]")
+    (abi.parent / "Missing.bend").write_text(wrong)
+    result = subprocess.run(["bend", "Missing.bend", "--verdict"], cwd=abi.parent, capture_output=True, text=True)
+    if not result.returncode or "Location: signature" not in result.stdout + result.stderr:
+        raise AssertionError(result)
     folder = Path(report["layouts"]).parent
     layouts = json.loads((folder / "layouts.json").read_bytes())["records"]
     leaf = next(r for r in layouts if r["name"] == "Leaf")

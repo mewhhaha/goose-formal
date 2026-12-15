@@ -812,6 +812,18 @@ def replay(path, kernel_only, current, check_calls=False):
     print(f"Full replay passed for {receipt['function']} ({', '.join(receipt['claims'])})")
 
 
+def frontend_proof(label, source, libraries, report):
+    bend, report["bend"] = identify("bend", "version", "bend 2.0.41")
+    BUILD.mkdir(exist_ok=True)
+    folder = Path(tempfile.mkdtemp(prefix=label + "-", dir=BUILD))
+    for name in libraries:
+        shutil.copyfile(ROOT / "src" / name, folder / name)
+    (folder / "Verify.bend").write_text(source)
+    proof = folder / "Proof.bendtt"
+    elaborate(folder, bend, kernel_path(), proof, False, None, None)
+    return folder, proof
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -857,6 +869,7 @@ def main():
     cmd.add_argument("--json", action="store_true", help="include input hashes and counts")
     cmd.add_argument("--wasm", action="store_true", help="check the Wasm signature for each non-generic declaration")
     cmd.add_argument("-O", type=int, choices=(0, 1, 2), help="optimization level for --source (default 2)")
+    cmd.add_argument("--prove-abi", action="store_true", help="prove Wasm slot agreement in Bend (implies --wasm)")
     cmd.add_argument("--prove-layouts", action="store_true", help="prove record bounds and field separation in Bend")
     cmd = sub.add_parser("survey", help="find source projection gaps without running proofs")
     cmd.add_argument("source", type=Path)
@@ -876,7 +889,8 @@ def main():
     cmd.add_argument("--wasm", action="store_true", help="compose the predicate proof with Wasm execution")
     args = parser.parse_args()
     if args.command == "frontend":
-        from trusted import frontend
+        from trusted import abi, frontend
+        args.wasm = args.wasm or args.prove_abi
         layouts = [] if args.prove_layouts else None
         if args.receipt:
             if args.tree or args.O is not None:
@@ -893,16 +907,18 @@ def main():
                     run(goosew, *options, source, "-o", binary)
                     wasm = binary.read_bytes()
             result = frontend.check(raw, args.tree.resolve() if args.tree else None, layouts=layouts, wasm=wasm)
+        if args.prove_abi:
+            groups = abi.group(result["wasm"]["functions"])
+            folder, proof = frontend_proof("abi", abi.proofs(groups), ("Abi.bend",), result)
+            abi.audit(groups, proof)
+            result["checks"]["abi_proofs"] = len(groups)
+            result["abi_proof_sha256"] = digest(proof.read_bytes())
+            instances = {f"signature{i}": roots for i, roots in enumerate(groups.values())}
+            (folder / "abi.json").write_text(json.dumps({**result, "instances": instances}, indent=2) + "\n")
+            result["abi"] = str(folder / "abi.json")
         if args.prove_layouts:
-            source = frontend.layout_proofs(layouts)
-            bend, result["bend"] = identify("bend", "version", "bend 2.0.41")
-            BUILD.mkdir(exist_ok=True)
-            folder = Path(tempfile.mkdtemp(prefix="layouts-", dir=BUILD))
-            for name in ("Signed.bend", "Bits.bend", "Semantics.bend", "Layout.bend", "FieldFrame.bend"):
-                shutil.copyfile(ROOT / "src" / name, folder / name)
-            (folder / "Verify.bend").write_text(source)
-            proof = folder / "Proof.bendtt"
-            elaborate(folder, bend, kernel_path(), proof, False, None, None)
+            libraries = ("Signed.bend", "Bits.bend", "Semantics.bend", "Layout.bend", "FieldFrame.bend")
+            folder, proof = frontend_proof("layouts", frontend.layout_proofs(layouts), libraries, result)
             frontend.audit_layout_proofs(layouts, proof)
             result["checks"]["layout_proofs"] = len(layouts)
             result["checks"]["field_frame_proofs"] = len(layouts)
@@ -924,6 +940,9 @@ def main():
             if args.wasm:
                 print(f"Matched {counts.get('wasm_signatures', 0)} Wasm signatures and "
                       f"{counts.get('wasm_specializations', 0)} specializations.")
+            if args.prove_abi:
+                print(f"Bend proved {counts['abi_proofs']} distinct signature comparisons.")
+                print(result["abi"])
             if args.prove_layouts:
                 print(f"Bend proved field bounds, separation and byte preservation for {len(layouts)} records.")
                 print(result["layouts"])

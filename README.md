@@ -1468,10 +1468,10 @@ and replay counts by module, record type, first failure and call dependency.
 ```sh
 src=../goose-to-wasm/selfhost
 make interfaces SELFHOST="$src"
-./gooxedo frontend --source "$src/main.goose" --tree "$src" --wasm --prove-layouts
+./gooxedo frontend --source "$src/main.goose" --tree "$src" --prove-abi --prove-layouts
 ./gooxedo survey "$src/main.goose" --tree "$src" -O2
 ./gooxedo batch "$src/main.goose" examples/compiler.json --coverage "$src" --wasm -O2
-./gooxedo frontend --receipt build/module-.../module.json --wasm --prove-layouts --json
+./gooxedo frontend --receipt build/module-.../module.json --prove-abi --prove-layouts --json
 ./gooxedo replay build/module-.../module.json
 ```
 
@@ -1501,6 +1501,15 @@ gives results and limits for private functions and specializations.
 Use `-O0`, `-O1` or `-O2` with `--source`. A saved module selects its
 original build. The JSON report includes each selected instruction
 span's hash so you can compare builds.
+
+`--prove-abi` includes `--wasm` and asks [Bend](src/Abi.bend) to
+derive the ordered parameter and result slots from each distinct
+Goose signature shape. It proves equality with the actual slot lists
+read from Wasm, including any extra destination pointers. The audit
+checks both sides of each exported BendTT statement. `abi.json` maps
+each proof to the IR nodes that share it. The comparison erases record
+names and borrow qualifiers. A type-correct call can still pass a
+wrong value or pointer.
 
 With `--prove-layouts`, Bend also proves [bounds and field separation](src/Layout.bend)
 for each record. For any field ordinal and any later ordinal, the first
