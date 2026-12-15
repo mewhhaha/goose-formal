@@ -1328,6 +1328,8 @@ proves an unconditional public result through two conditional helpers.
 Each caller can supply a [return expression](docs/contracts.md#proof-obligations)
 for a scalar call. Bend checks substitution after argument binding.
 The module checker matches each expression to the callee's verified result.
+For [cursor updates](examples/advance/conditions.json), the expression
+also describes the position and bytes after the call.
 
 ```sh
 make binary

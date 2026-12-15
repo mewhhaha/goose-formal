@@ -2,6 +2,7 @@
   {
     "function": "advance",
     "params": "Reader&,bool,i64",
+    "returns": ["cursor-result", "ok", "r", "ok", "size"],
     "requires": ["||", ["!", "ok"],
       ["<=", ["+", "size", ["position", "r"]], ["len", ["data", "r"]]]]
   }

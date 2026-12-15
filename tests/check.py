@@ -2014,6 +2014,44 @@ def certificate_checks(work, verified):
     print("Detached proof checked without project inputs. Evidence and certificate edits rejected")
 
 
+def cursor_summaries(work):
+    # A complete module built from the unmodified declarations for the
+    # single-byte path in binary.goose. Keep both overloads in scope.
+    lib = LIBRARY.read_text()
+    source = work / "cursor.goose"
+    parts = ["namespace cursor;\nimport std;", next(line for line in lib.splitlines()
+                                                 if line.startswith("struct Reader "))]
+    for signature in ("range_ok(", "read_u8(data:", "advance(", "read_u8(r:"):
+        start = lib.index("fn " + signature)
+        parts.append(lib[start:lib.index("\n}", start) + 2])
+    source.write_text("\n".join(parts) + "\n")
+    examples = ROOT / "examples"
+    plan = work / "cursor.json"
+    members = []
+    for item in json.loads((examples / "read.json").read_bytes()):
+        if item["function"] in ("read_u8", "range_ok", "advance"):
+            for key in ("proofs", "contracts"):
+                if key in item:
+                    item[key] = str(examples / item[key])
+            members.append(item)
+    plan.write_text(json.dumps(members))
+    report = run(CLI, "batch", source, plan, "--wasm", "-O2", "--check-calls").decode()
+    module = Path(report.splitlines()[-1])
+    replay = run(CLI, "replay", module, "--kernel-only", "--check-calls").decode()
+    for results in (report, replay):
+        if "Matched 1 cursor effect" not in results:
+            raise AssertionError(results)
+
+    # Keeping the return flag but discarding a successful increment
+    # must fail even before comparing the two members.
+    wrong = work / "discarded_increment.json"
+    rules = json.loads((examples / "advance/conditions.json").read_bytes())
+    rules[0]["returns"][-1] = 0
+    wrong.write_text(json.dumps(rules))
+    verify(source, "advance", examples / "advance", "--library", "--contracts", wrong, failure="Safety.effect")
+    print("Cursor substitution matched both overloads. A discarded increment failed")
+
+
 def contract_checks(work, advance, cursor):
     root = json.loads((advance / "receipt.json").read_text())
     caller = json.loads((cursor / "receipt.json").read_text())
@@ -2703,6 +2741,7 @@ with tempfile.TemporaryDirectory() as directory:
     compare(work, folder, reader, cursor, readers["advance"], readers["skip"], children,
             {"read_bytes": (borrow, consume), "read_name": (field, name_cursor)})
     contract_checks(work, readers["advance"], cursor)
+    cursor_summaries(work)
     changed_bindings(work, folder)
     changed_wasm(work, folder)
     changed_call(work, reader)

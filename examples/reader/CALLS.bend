@@ -38,3 +38,7 @@ def Safety.calls(xs, pos):
     S.Good{S.Pair{S.Word{Laws.byte(xs, pos)}, S.Bit{Laws.fits(xs, pos)}}}, User.read(xs, pos)) :
     {guarded(xs, pos, _) == User.consume(S.cursor(xs, pos), _) : S.Value}
   same(xs, pos, Laws.byte(xs, pos), Laws.fits(xs, pos), {==})
+
+# Substitution leaves the returned flag and final cursor unchanged.
+def Safety.summaries(xs, pos):
+  Safety.calls(xs, pos)

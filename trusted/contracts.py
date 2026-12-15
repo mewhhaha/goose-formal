@@ -211,6 +211,8 @@ def describe(expr):
     operands = [describe(e) for e in expr[1:]]
     if op in ("add-safe", "sub-safe", "i64.add", "i64.sub"):
         return f"{op}({operands[0]}, {operands[1]})"
+    if op == "cursor-result":
+        return f"({operands[0]}, advance({operands[1]}, {operands[2]}, {operands[3]}))"
     if op == "mask":
         return f"mask{operands[0]}({operands[1]}, {operands[2]})"
     if op == "field":
@@ -240,12 +242,15 @@ class Contracts:
     calls: tuple | None
     scope: dict
     summaries: tuple | None = None
+    effect: tuple | None = None
 
     def definitions(self):
         if self.entry is not None:
             yield "entry", "G.Expr", "Goose_3a_Expr", self.entry
         if self.calls is not None:
             yield "rules", "K.Rules", "Contracts_3a_Rules", self.calls
+        if self.effect is not None:
+            yield "effect", "G.Expr", "Goose_3a_Expr", self.effect
         if self.summaries is not None:
             yield "summaries", "K.Rules", "Contracts_3a_Rules", self.summaries
 
@@ -314,6 +319,26 @@ def return_value(expr, capture, index=0):
     return term
 
 
+def cursor_result(expr, fn, params, args):
+    """Specify both the returned flag and the updated cursor in one value."""
+    require(isinstance(expr, list) and len(expr) == 5 and expr[0] == "cursor-result"
+            and fn["results"] == [1] and fn["params"][0] == fn["reference"]["id"]
+            and all(t in (1, 5) for t in fn["params"][1:]),
+            "a cursor call must specify its flag and conditional position update")
+    _, flag, record, guard, amount = expr
+    require(record == params[0]["name"] and type(flag) is str
+            and any(p["name"] == flag and p["type"] == "bool" for p in params[1:]),
+            "cursor-result expects a Boolean parameter and the borrowed cursor")
+    test, ok = condition(guard, args)
+    kind, size = condition(amount, args)
+    require(test == "bit" and (kind == "i64" or type(amount) is int and amount >= 0),
+            "expected a Boolean guard and i64 cursor increment")
+    slot = params[0]["slot"]
+    cell = ("G.Name", slot)
+    updated = ("G.If", ok, ("G.Advance", cell, size), cell)
+    return ("G.Let", slot, updated, ("G.Pair", condition(flag, args)[1], cell))
+
+
 def read_contracts(path, capture):
     return parse_contracts(path.read_bytes(), capture)
 
@@ -347,7 +372,9 @@ def parse_contracts(raw, capture):
         args = argument_types(fn, params, capture)
         kind, term = condition(rule["requires"], args)
         require(kind == "bit", "precondition must return bool")
-        if "returns" in rule:
+        if "returns" in rule and fn.get("reference"):
+            results[index] = cursor_result(rule["returns"], fn, params, args)
+        elif "returns" in rule:
             require(index != 0, "use the plan or --returns for the entry result")
             require(not fn.get("reference") and not projected_records(fn)
                     and all(t in (1, 3, 4, 5, 6, 7, 8, 9) for t in fn["params"]),
@@ -356,6 +383,7 @@ def parse_contracts(raw, capture):
         selected[index] = rule
         conditions[index] = term
     entry = conditions.pop(0, None)
+    effect = results.pop(0, None)
     calls = None
     summaries = None
     for index in reversed(sorted(conditions)):
@@ -366,4 +394,4 @@ def parse_contracts(raw, capture):
         calls = ("K.CheckCall", index, conditions[index], calls or ("K.NoChecks",))
     scope = {"entry": selected.get(0),
              "calls": [{"index": k, **selected[k]} for k in sorted(conditions)]}
-    return Contracts(entry, calls, scope, summaries)
+    return Contracts(entry, calls, scope, summaries, effect)

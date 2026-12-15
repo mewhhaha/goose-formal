@@ -47,3 +47,7 @@ def Safety.total(xs, pos, ok, size, valid):
 
 def Safety.satisfiable():
   (1n <> Nil{}, (0n, (True{}, (1n, {==}))))
+
+# The Boolean result and the entire cursor are part of the summary.
+def Safety.effect(xs, pos, ok, size, valid):
+  {==}

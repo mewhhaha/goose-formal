@@ -76,6 +76,12 @@ law total:
         for n, t in reversed(list(zip(names, capture.parameters))):
             witness = f"(&{n}:{capture.param_type(t)} -> {witness})"
         modules["Safety.bend"] += f"\nlaw satisfiable:\n  {witness}\n"
+    if contracts and contracts.effect:
+        modules["Safety.bend"] += f"""
+law effect:
+{context}{premise}  {{G.eval(C.tree(), C.inputs({args}), S.Exact{{}}) ==
+    G.eval(Requires.effect(), C.inputs({args}), S.Exact{{}}) : S.Value}}
+"""
     agreements = [("calls", "rules")] if calls else []
     if contracts and contracts.summaries:
         agreements.append(("summaries", "summaries"))

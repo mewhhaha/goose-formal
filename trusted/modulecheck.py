@@ -220,6 +220,10 @@ def call_obligations(folder, archive):
             entry = conditions.scope["entry"]
             if entry:
                 entries[root] = json.dumps(entry["requires"], sort_keys=True)
+                if "returns" in entry:
+                    if "effect" not in receipt["checks"]:
+                        raise ValueError("missing Safety.effect proof")
+                    returns[root] = json.dumps(entry["returns"], sort_keys=True)
             for rule in conditions.scope["calls"]:
                 rules[rule["index"]] = json.dumps(rule["requires"], sort_keys=True)
                 if "returns" in rule:
@@ -233,7 +237,7 @@ def call_obligations(folder, archive):
     checked = 0
     errors = []
     remaining = []
-    reused = 0
+    reused = effects = 0
     for root, (caller, functions, rules, summaries) in callers.items():
         if entries[root] is not None:
             role = "export" if root in exported else "internal"
@@ -256,9 +260,13 @@ def call_obligations(folder, archive):
                 elif summaries[fn["index"]] != returns[key]:
                     errors.append(f"{label} has a different return summary")
                 else:
-                    reused += 1
+                    if fn.get("reference"):
+                        effects += 1
+                    else:
+                        reused += 1
     if errors:
         raise ValueError("unresolved call obligations\n" + "\n".join(errors))
     return [f"Matched {checked} conditional caller-callee pairs including nested calls.",
             f"Matched {reused} scalar return summaries against independent member proofs.",
+            f"Matched {effects} cursor effect summaries against independent member proofs.",
             "Entry requirements for calls from outside the checked trees", *(remaining or ["None"])]

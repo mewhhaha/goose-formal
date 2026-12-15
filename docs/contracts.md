@@ -548,6 +548,19 @@ does not establish that it includes all the inputs you intended.
   context. The module check also requires the same return expression
   in the callee's own verified plan entry. It checks declaration IDs
   across the shared IR, including overloads. See [gate](../examples/gate).
+- A [cursor rule](../examples/advance/conditions.json) can give both
+  the Boolean result and the final record. The expression
+  `["cursor-result","ok","r","ok","size"]` returns the parameter `ok`
+  and advances `r` by `size` only when `ok` holds. Its four operands
+  are a Boolean result parameter, the borrowed cursor, the update
+  condition, and the increment. An update outside the slice fails.
+  The original view and all its bytes remain in the returned state.
+  On the callee, `Safety.effect` proves the expression under the
+  entry condition. On the caller, `Safety.summaries` checks the same
+  expression with the caller's argument bindings. Both definitions
+  and theorem statements are checked again during replay.
+  This form covers one cursor and scalar arguments. Shared writable
+  arrays, multiple cursors, and indirect targets remain outside it.
 - The unmodified IR tree still determines translation, preservation
   and Wasm execution. Contracts add no runtime instructions. Calls from
   outside the selected program require their own checks. Gooxedo does

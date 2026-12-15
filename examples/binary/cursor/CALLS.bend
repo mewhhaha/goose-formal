@@ -39,3 +39,7 @@ def Safety.calls(xs, pos):
     S.Good{S.Pair{Field.payload(xs, pos), S.Bit{Field.fits(xs, pos)}}}, Field.read(xs, pos)) :
     {guarded(xs, pos, _) == User.consume(S.cursor(xs, pos), _) : S.Value}
   same(xs, pos, Field.payload(xs, pos), Field.fits(xs, pos), {==})
+
+# Substitution leaves the returned flag and final cursor unchanged.
+def Safety.summaries(xs, pos):
+  Safety.calls(xs, pos)

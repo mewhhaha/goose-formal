@@ -665,6 +665,9 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None):
         for i, ty in reversed(list(enumerate(formals))):
             possible = f"(Exists -{ty} -λ-x{i} => {possible})"
         expected["Safety_3a_satisfiable"] = possible
+    if contracts and contracts.effect:
+        effect = f"(Goose_3a_eval Requires_3a_effect +{env} +(.Semantics_3a_Exact, ()))"
+        expected["Safety_3a_effect"] = domain(formals) + f"{{{evaluate()} == {effect} : Semantics_3a_Value}}"
     agreements = [("calls", "rules")] if contracts and contracts.calls else []
     if contracts and contracts.summaries:
         agreements.append(("summaries", "summaries"))

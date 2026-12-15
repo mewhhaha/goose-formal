@@ -611,6 +611,8 @@ def report_scope(record):
         scope = record["contracts"]
         if scope["entry"] is not None:
             print("Conditional on " + describe(scope["entry"]["requires"]))
+            if "returns" in scope["entry"]:
+                print("Verified cursor result " + describe(scope["entry"]["returns"]))
         for rule in scope["calls"]:
             print(f"Checked calls to {rule['function']} against " + describe(rule["requires"]))
             if "returns" in rule:
