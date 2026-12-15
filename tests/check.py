@@ -971,12 +971,13 @@ def compiler_reads(work):
 
 def growth(work):
     for level in ("-O0", "-O2"):
-        control = ["--prove-control"] if level == "-O2" else []
+        extra = ["--prove-control", "--prove-casts"] if level == "-O2" else []
         report = json.loads(run(CLI, "frontend", "--source", SELFHOST / "main.goose",
-                                "--tree", SELFHOST, "--prove-growth", *control, level, "--json"))
+                                "--tree", SELFHOST, "--prove-growth", *extra, level, "--json"))
         subprocess.run(["node", ROOT / "tests/interner.mjs", report["growth"]], check=True)
         subprocess.run([sys.executable, ROOT / "tests/resize.py", report["growth"]], check=True)
-        if control:
+        if extra:
+            subprocess.run(["node", ROOT / "tests/casts.mjs", GOOSEW, work, report["casts"]], check=True)
             subprocess.run([sys.executable, ROOT / "tests/control.py", report["control"]], check=True)
     compiler_driver(work, "growth", ["model.goose", "parallel.goose"],
                     [[0, 0], [0, 1], [9, 9], [7, -1], [257, 3], [7, 8193], [8193, 65537], [65537, 131091]])
@@ -2380,6 +2381,56 @@ def module_checks(work):
     print("Module coverage, full replay, standalone replay and omitted or substituted members checked")
 
 
+def cast_checks(work):
+    sys.path.insert(0, str(ROOT))
+    from trusted import conversion, frontend
+    sys.path.pop(0)
+    source = work / "convert.goose"
+    source.write_text("""fn widen(a: i32) -> i64 { return a as i64; }
+fn narrow(a: i64) -> u8 { return a as! u8; }
+fn pass(a: i32) -> u8 { return narrow(a); }
+""")
+    raw = run(GOOSEW, "--library", "-O2", "--check", "--dump-ir", source)
+    report = json.loads(run(CLI, "frontend", "--source", source, "--prove-casts", "-O2", "--json"))
+    receipt = Path(report["casts"])
+    saved = json.loads(receipt.read_bytes())
+    assert len(saved["sites"]) == 2 and len(saved["arguments"]) == 1
+    assert {tuple(key) for key in saved["shapes"]} == {(4, 5, False), (5, 6, True)}
+    ir = json.loads(raw)
+    cast = next(n for n in ir["nodes"] if n["kind"] == 45 and n["type_id"] == 6)
+    cast["flags"] ^= 512
+    try:
+        frontend.check(json.dumps(ir).encode(), None, projections={"casts": (conversion, {})})
+    except ValueError as exc:
+        if "wrong cast type or policy" not in str(exc):
+            raise
+    else:
+        raise AssertionError("wrapping cast treated as checked")
+
+    # A u32 source requires a different extension from an i32 source.
+    wrong = saved["shapes"]
+    wrong[wrong.index([4, 5, False])][0] = 8
+    try:
+        conversion.audit(wrong, receipt.parent / "Proof.bendtt")
+    except ValueError as exc:
+        if "wrong kernel conversion" not in str(exc):
+            raise
+    else:
+        raise AssertionError("wrong widening certificate accepted")
+    model = receipt.parent / "Conversion.bend"
+    original = model.read_text()
+    try:
+        model.write_text(original.replace("Sign{top,k}: B.extend(top,k,bits)",
+                                          "Sign{top,k}: B.fill(False{},1n+top,k,bits)"))
+        result = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=receipt.parent,
+                                capture_output=True, text=True)
+        if not result.returncode or "Location: extend" not in result.stdout + result.stderr:
+            raise AssertionError(result)
+    finally:
+        model.write_text(original)
+    print("Bend rejected zero extension of a signed word and the audit rejected a wrong cast policy")
+
+
 def binding_checks(work):
     sys.path.insert(0, str(ROOT))
     from trusted import bindings, frontend
@@ -3108,6 +3159,7 @@ with tempfile.TemporaryDirectory() as directory:
     gate_checks(work)
     frontend_checks(work)
     binding_checks(work)
+    cast_checks(work)
     tree_checks(work)
     readers = batch(LIBRARY, ROOT / "examples/read.json")
     folder = readers["range_ok"]

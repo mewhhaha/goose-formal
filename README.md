@@ -1541,6 +1541,33 @@ recheck the association with the source and IR. The source and type
 readers, Bend elaborator and kernel remain trusted. The layout theorem
 is independent of the function execution proofs.
 
+### Integer conversions
+
+```sh
+./gooxedo frontend --source "$src/main.goose" --tree "$src" --prove-casts -O2
+./gooxedo replay build/casts-.../casts.json
+```
+
+The [conversion checker](trusted/conversion.py) accounts for each
+source `as` token, checks destination spelling and wrapping policy
+against the IR, and includes implicit integer conversions at direct
+calls. It reports floating conversions and untyped copies separately.
+
+The [Bend model](src/Conversion.bend) represents inputs as nonnegative
+`x` or negative `-1-x`. For every representable input, keeping the
+low bits, sign-extending or zero-extending produces the target pattern.
+The theorem compares a representability test with a guard using the
+discarded bits. An ordinary `as` outside the target range gives
+`None` in the checked model. An `as!` wraps. Widths have a common
+symbolic padding parameter. Setting it to zero gives the literal
+source and destination widths recorded in the receipt.
+
+This proves conversion rules for the projected types. It assumes
+the operand's type and value. It leaves the operand evaluation and
+emitted instructions at each site to the execution proof. Debug
+builds check ordinary cast failures in the runtime probes. There
+is no release-mode guarantee for out-of-range ordinary casts.
+
 ### Lexical variable lookup
 
 ```sh

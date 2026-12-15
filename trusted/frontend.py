@@ -51,6 +51,7 @@ class Interfaces:
         self.members = {}
         self.bodies = {}
         self.parameters = {}
+        self.integer_arguments = []
         self.declarations = {}
         for module in self.nodes:
             if module["kind"] != 0:
@@ -378,7 +379,10 @@ class Interfaces:
         args = list(chain(self.nodes, n["first"]))
         require(len(params) == len(args), "call argument count mismatch")
         for param, arg in zip(params, args):
-            self.counts["arguments_" + self.argument(param, arg)] += 1
+            kind = self.argument(param, arg)
+            self.counts["arguments_" + kind] += 1
+            if kind in ("widened_integer", "negative_literal"):
+                self.integer_arguments.append((n["id"], param["id"], arg["id"]))
         self.counts["direct_calls" if root == decl["id"] else "specialized_calls"] += 1
 
     def uses(self):

@@ -78,6 +78,23 @@ return conventions and Wasm64 are outside this profile. Each build
 also has 44 imports, 175 ordinary bodies outside the selected tree
 and 28 additional bodies outside this signature comparison.
 
+### Integer conversions
+
+All 5,762 source cast positions in the optimized compiler have a checked
+row. The [integer model](../README.md#integer-conversions) covers 5,729
+positions in 829 functions. With specialized copies there are 5,081
+ordinary and 656 wrapping integer operations. The checker excludes 33
+floating conversions and 82 untyped duplicate rows. Direct calls add
+5,776 integer widenings and 11 negative literal conversions.
+
+The 42 distinct width, sign and policy proofs passed full projection
+replay. [Generated Goose probes](../tests/casts.mjs) exercised each
+pattern at both optimization levels. Per level, both release and debug
+passed 243 result checks against BigInt arithmetic. Debug also passed
+66 expected aborts. A signed widening implemented by zero extension
+failed proof checking. The comparisons use separate functions compiled
+for these tests. They do not execute all cast sites in the compiler.
+
 ### Lexical variable lookup
 
 The optimized compiler's [binding projection](../README.md#lexical-variable-lookup)
