@@ -938,9 +938,10 @@ for (const args of JSON.parse(process.argv[2])) {
 
 
 def interner(work):
-    # Force growth in a small table and exercise the default allocation.
-    compiler_driver(work, "interner", ["model.goose"], [[0], [4]])
-    print("Both Wasm builds retained identifier IDs through wraparound, hash collisions and three resizes")
+    # Default allocation, immediate growth, growth on a duplicate and
+    # a large enough initial table to keep every insertion in place.
+    compiler_driver(work, "interner", ["model.goose"], [[n] for n in (0, 1, 2, 4, 8, 16, 32)])
+    print("Both Wasm builds retained identifier IDs and occupancy across seven initial capacities")
 
 
 def growth(work):
@@ -954,20 +955,22 @@ def relocation_failures(work, folder):
     case.mkdir()
     for path in folder.glob("*.bend"):
         shutil.copyfile(path, case / path.name)
-    source = case / "Relocation.bend"
-    original = source.read_text()
-    for before, after, obligation in (
-        ("I.Masked{Z.weight(k),Z.mask(k)}", "I.Masked{Z.mask(k),Z.mask(k)}", "place"),
-        ("case I.Hit{rep}: 1n+rep", "case I.Hit{rep}: 1n+i", "hit"),
+    for module, before, after, obligation in (
+        ("Relocation", "I.Masked{Z.weight(k),Z.mask(k)}", "I.Masked{Z.mask(k),Z.mask(k)}", "place"),
+        ("Relocation", "case I.Hit{rep}: 1n+rep", "case I.Hit{rep}: 1n+i", "hit"),
+        ("Capacity", "Nat.is_lt(n,Z.twice(1n+count))", "Nat.is_lt(n,Z.twice(count))", "space"),
     ):
+        source = case / (module + ".bend")
+        original = source.read_text()
         if original.count(before) != 1:
             raise AssertionError(f"unexpected relocation proof for {obligation}")
         source.write_text(original.replace(before, after))
-        result = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case,
+        result = subprocess.run(["bend", source.name, "--verdict"], cwd=case,
                                 capture_output=True, text=True)
+        source.write_text(original)
         if not result.returncode or f"Location: {obligation}" not in result.stdout + result.stderr:
             raise AssertionError(f"unexpected relocation verdict: {result}")
-    print("Bend rejected a shortened probe circuit and a new ID for a duplicate spelling")
+    print("Bend rejected a shortened probe circuit, a fresh ID for a duplicate and an omitted pending count")
 
 
 def source_predicates(work, folders):

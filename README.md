@@ -617,13 +617,24 @@ fields and proves that `same_name` compares the new token and an earlier
 one by spelling. It requires a writable new row, valid spans, a prior
 issuance for the earlier token and distinct spellings among the moved
 representatives. The proof derives successful issuance for the new token.
-This proof concerns the table model. Allocation success, real writes
-and the compiler's construction of the new table remain open.
+
+The [capacity proof](src/Capacity.bend) starts an empty table with
+16,384 slots. For an existing table the `interned_at_capacity` law
+tests whether twice the pending count exceeds the current capacity.
+It proves that the original table or its doubled replacement has a
+vacancy and retains the earlier key. It computes the new token's FNV
+hash and ID before comparing the two tokens. The old capacity must be
+a power of two with exponent below 62. The model uses actual occupancy
+for `ident_count` and assumes distinct representative spellings,
+a valid earlier lookup, separate token rows and valid spans.
+Allocation, machine size limits, the stored count and the producer's
+concrete memory updates remain proof obligations.
 
 The [runtime test](tests/interner.goose) exercises the actual `intern_ident`
-and `same_name` functions with the default allocation and a four-slot
-table. It checks wraparound, distinct names with the same full hash,
-duplicate names and three successive resizes in both Wasm builds.
+and `same_name` functions with the default allocation and initial
+capacities 1, 2, 4, 8, 16 and 32. It counts occupied slots after every
+request, checks wraparound and distinct names with the same full hash,
+and triggers a resize on a duplicate in both Wasm builds.
 After inserting both colliding names, it appends 65,537 bytes to
 the text and checks the old spellings, representatives and duplicate
 lookups again.

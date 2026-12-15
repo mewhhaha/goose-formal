@@ -11,6 +11,7 @@ import ./Names.bend as N
 import ./Intern.bend as I
 import ./Rehash.bend as H
 import ./Relocation.bend as U
+import ./Capacity.bend as D
 import ./Refine.bend as R
 import ./Safety.bend as Safety
 import ./Semantics.bend as S
@@ -288,3 +289,32 @@ def L.published(data,rows,i,j,h,log,steps,mask,k,apart,valid,prior,capacity,larg
     H.gathered(I.path(plan,I.word(c,j)),H.buckets(n),t,c,I.word(c,j),key,
       H.masked_path(steps,mask,I.word(c,j)),I.indexed(log,plan,c,j,key,prior)),
     U.pending(n,t,k,c,i,capacity,larger,names),left,right)
+
+def admit(+data: List<&2,Nat>, +rows: List<&2,List<&2,Nat>>, +i: Nat, +j: Nat,
+          +k: Nat, +t: I.Table, apart: A.Truth(Bool.not(Nat.is_eq(i,j))),
+          valid: I.Writable(S.row_at(rows,i)),
+          done: D.Ready(D.resize(Z.weight(k),D.used(k,t)),k,t,I.Source{data,rows},i,j,N.key(N.load(rows,j))),
+          left: A.Truth(T.valid(data,L.scheduled(data,rows,i,k,t),i)),
+          right: A.Truth(T.valid(data,L.scheduled(data,rows,i,k,t),j))) ->
+  {Model.run(data,L.scheduled(data,rows,i,k,t),i,j) ==
+   Some{V.same(X.selected(data,L.scheduled(data,rows,i,k,t),i),
+               X.selected(data,L.scheduled(data,rows,i,k,t),j))} : Maybe<&2,Bool>}:
+  (issued,prior) = done
+  +c : I.Corpus = I.Source{data,rows}
+  +grow = D.resize(Z.weight(k),D.used(k,t))
+  +p = D.plan(grow,k)
+  +out = D.table(grow,k,t,c)
+  +w = I.word(c,i)
+  key = U.assigned(I.lookup(p,out,c,w),i)
+  L.inserted(data,rows,i,j,I.digest(w),key,p,out,apart,valid,issued,prior,left,right)
+
+def L.interned_at_capacity(data,rows,i,j,k,t,apart,valid,prior,capacity,names,left,right):
+  +data = data
+  +rows = rows
+  +i = i
+  +j = j
+  +k = k
+  +t = t
+  admit(data,rows,i,j,k,t,apart,valid,
+    D.branch(D.resize(Z.weight(k),D.used(k,t)),k,t,I.Source{data,rows},i,j,N.key(N.load(rows,j)),
+      {==},capacity,names,prior),left,right)

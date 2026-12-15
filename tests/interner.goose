@@ -33,6 +33,13 @@ fn exercise(p: Program&, initial: i64) -> i64 {
         if id != i { return 100 + i; }
         if first[name] == 0 { first[name] = i + 1; count += 1; }
         if p.ident_table.len != capacity || p.ident_count != count { return 200 + i; }
+        // The modeled threshold uses occupied slots. Counting every
+        // nonzero entry also catches stale copies after relocation.
+        var occupied: i64 = 0;
+        for entry in p.ident_table {
+            if entry != 0 { occupied += 1; }
+        }
+        if occupied != p.ident_count { return 1000 + i; }
         if name >= 10 && p.tokens[i].integer != 397100206 { return 300 + i; }
         if name < 10 && (p.tokens[i].integer & 63) != 63 { return 400 + i; }
         if i == 1 && initial == 4 {
