@@ -118,3 +118,19 @@ law extended:
   for +j: Nat
   for done: R.HasAnswer(Model.run(data,rows,i,j))
   {Model.run(S.concat(data,extra),rows,i,j) == Model.run(data,rows,i,j) : Maybe<&2,Bool>}
+
+# Carry both previously issued IDs through text growth. The span check
+# ranges over the OLD rows and text, including collision candidates.
+law grown:
+  for +data: List<&2,Nat>
+  for +extra: List<&2,Nat>
+  for +rows: List<&2,List<&2,Nat>>
+  for +i: Nat
+  for +j: Nat
+  for +plan: I.Plan
+  for +t: I.Table
+  for checked: A.Truth(I.spans(S.count(data),rows))
+  for first: I.Index(plan,t,I.Source{data,rows},I.word(I.Source{data,rows},i),N.key(N.load(rows,i)))
+  for second: I.Index(plan,t,I.Source{data,rows},I.word(I.Source{data,rows},j),N.key(N.load(rows,j)))
+  {Model.run(S.concat(data,extra),rows,i,j) ==
+   Some{V.same(X.selected(S.concat(data,extra),rows,i),X.selected(S.concat(data,extra),rows,j))} : Maybe<&2,Bool>}

@@ -587,8 +587,17 @@ The [runtime test](tests/interner.goose) exercises the actual `intern_ident`
 and `same_name` functions with the default allocation and a four-slot
 table. It checks wraparound, distinct names with the same full hash,
 duplicate names and three successive resizes in both Wasm builds.
-The model keeps the backing text fixed and uses natural numbers for
-IDs. Connecting the actual producer's array writes to these updates,
+After inserting both colliding names, it appends 65,537 bytes to
+the text and checks the old spellings, representatives and duplicate
+lookups again.
+
+The [`extend_text` proof](src/Intern.bend) checks every token's range
+against the **old** text. It shows that the spelling at every occupied
+slot stays the same across an append, so the complete probe chain still
+reaches the original representative. The `grown` law uses two such
+lookups to prove that `same_name` returns byte equality on the larger
+text. It assumes a fixed token table, unchanged prefix and probe plan.
+The model uses natural numbers for IDs. Connecting the actual producer's array writes to these updates,
 proving the ID fits a positive i32, proving space for every move and
 covering allocation failure remain [open](https://github.com/mewhhaha/gooxedo/issues/5).
 

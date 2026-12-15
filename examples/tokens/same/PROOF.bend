@@ -11,6 +11,7 @@ import ./Refine.bend as R
 import ./Safety.bend as Safety
 import ./Semantics.bend as S
 import ./TokenWindow.bend as X
+import ./Window.bend as V
 
 def shallow(+data: List<&2,Nat>, +rows: List<&2,List<&2,Nat>>, +i: Nat, +j: Nat) ->
   {Model.run(data,rows,i,j) == S.predicate(N.plain(Nat.is_eq(i,j),data,N.load(rows,i),N.load(rows,j))) : Maybe<&2,Bool>}:
@@ -204,3 +205,31 @@ def L.extended(data,extra,rows,i,j,done):
     {S.predicate(_) == Model.run(data,rows,i,j) : Maybe<&2,Bool>}
   Equal.sym(Maybe<&2,Bool>,Model.run(data,rows,i,j),S.predicate(N.same(data,rows,i,j)),
     L.comparison(data,rows,i,j))
+
+def L.grown(data,extra,rows,i,j,plan,t,checked,first,second):
+  +data = data
+  +extra = extra
+  +rows = rows
+  +i = i
+  +j = j
+  +plan = plan
+  +t = t
+  +new = S.concat(data,extra)
+  +a = N.load(rows,i)
+  +b = N.load(rows,j)
+  +n = S.count(new)
+  +c : I.Corpus = I.Source{new,rows}
+  +valid = I.spans(S.count(data),rows)
+  %Equal.sym(Maybe<&2,Bool>,Model.run(new,rows,i,j),S.predicate(N.same(new,rows,i,j)),
+    L.comparison(new,rows,i,j)) : {_ == Some{N.bytes(new,a,b)} : Maybe<&2,Bool>}
+  V.again(valid,{S.predicate(N.same(new,rows,i,j)) == Some{N.bytes(new,a,b)} : Maybe<&2,Bool>},checked,
+    spans => links =>
+    V.again(valid,{S.predicate(N.same(new,rows,i,j)) == Some{N.bytes(new,a,b)} : Maybe<&2,Bool>},spans,
+      left => right =>
+      N.agree(Nat.is_eq(i,j),N.shortcut(a,b),N.valid(n,a),N.valid(n,b),Nat.is_eq(N.key(a),N.key(b)),
+        N.bytes(new,a,b),N.still_valid(data,extra,a,I.readable(data,rows,i,left)),
+        N.still_valid(data,extra,b,I.readable(data,rows,j,right)),p => N.reflexive(new,rows,i,j,p),
+        fast => V.again(valid,{Nat.is_eq(N.key(a),N.key(b)) == N.bytes(new,a,b) : Bool},links,
+          x => y => I.canonical(plan,t,c,N.key(a),N.key(b),I.word(c,i),I.word(c,j),
+            I.extend_text(data,extra,rows,plan,t,i,N.key(a),x,first),
+            I.extend_text(data,extra,rows,plan,t,j,N.key(b),y,second))))))

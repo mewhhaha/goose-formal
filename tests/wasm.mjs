@@ -2326,6 +2326,9 @@ if (name === "at" && signature.projected) {
   text.fill(0);
   readOnly(() => {
     for (const [a, b, result] of defined) assert.equal(call(p, a, b), result);
+    // Token 19 previously extended one byte past the text. That call
+    // trapped in the original matrix and now returns a defined false.
+    assert.equal(call(p, 19n, 3n), 0);
   });
   console.log("same_name", defined.length, "defined comparisons preserved after text growth");
   tableHeader(bytes, 1213, bytes.length, 0);

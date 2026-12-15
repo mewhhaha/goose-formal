@@ -38,6 +38,9 @@ fn exercise(p: Program&, initial: i64) -> i64 {
         if i == 1 && initial == 4 {
             if p.ident_table[3] != 1 || p.ident_table[0] != 2 { return 500 + i; }
         }
+        // Grow the text independently of the table after both full-hash
+        // colliders are present. Subsequent duplicate probes cross this gap.
+        if i == 4 { p.text.resize(p.text.len + 65537, 173); }
         // Check every old key and spelling again after each insertion.
         for j in 0..(i + 1) {
             if p.tokens[j].text_start as i64 != first[order[j]] { return 600 + i; }

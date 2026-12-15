@@ -9,9 +9,10 @@ import ./Residue.bend as R
 import ./Semantics.bend as S
 import ./Signed.bend as Z
 import ./Sequence.bend as Q
+import ./Token.bend as T
 import ./Window.bend as V
 
-# Token spellings are immutable during interning. The two fields
+# Token spellings must remain stable during interning. The two fields
 # updated by the producer (integer and text_start) do not select bytes.
 type Corpus is Data:
   Source{data: List<&2,Nat>, rows: List<&2,List<&2,Nat>>}
@@ -685,7 +686,7 @@ def spelling_frame(data,rows,i,h,k,j):
   unchanged(rows,i,j,h,k,data,S.rows(rows),j)
 
 # A probe compares only spellings. Transfer a successful lookup across
-# a metadata update, including the saved representative's spelling.
+# a metadata update or text extension, including the representative.
 def Frame(+old: Corpus, +new: Corpus) -> Type:
   @+j:Nat -> {word(new,j) == word(old,j) : List<&2,Nat>}
 
@@ -699,25 +700,92 @@ def inspect_frame(+v: Nat, +slot: Nat, +old: Corpus, +new: Corpus, +w: List<&2,N
       %frame(rep) : {prefer(Q.equal(w,word(new,rep)),rep,r) == prefer(Q.equal(w,_),rep,r) : Search}
       {==}
 
+# Offsets belong to the old allocation. Check every row once, including
+# possible representatives that do not appear in the insertion log.
+def spans(+size: Nat, rows: List<&2,List<&2,Nat>>) -> Bool:
+  match rows:
+    case Nil{}:
+      True{}
+    case r <> rest:
+      Bool.and(T.fits(r,size),spans(size,rest))
+
+def head_span(x: Bool, y: Bool, ok: A.Truth(Bool.and(x,y))) -> A.Truth(x):
+  match x:
+    case True{}:
+      Unit{}
+    case False{}:
+      match ok:
+
+def tail_span(x: Bool, y: Bool, ok: A.Truth(Bool.and(x,y))) -> A.Truth(y):
+  match x:
+    case True{}:
+      ok
+    case False{}:
+      match ok:
+
+def row_span(+size: Nat, +rows: List<&2,List<&2,Nat>>, +j: Nat, checked: A.Truth(spans(size,rows)),
+             inside: A.Truth(Nat.is_lt(j,S.rows(rows)))) -> A.Truth(T.fits(S.row_at(rows,j),size)):
+  match rows j:
+    case Nil{} 0n:
+      match inside:
+    case Nil{} 1n+i:
+      match inside:
+    case r <> tail 0n:
+      head_span(T.fits(r,size),spans(size,tail),checked)
+    case r <> tail 1n+i:
+      row_span(size,tail,i,tail_span(T.fits(r,size),spans(size,tail),checked),inside)
+
+def valid_at(missing: Bool, +inside: Bool, +fits: Bool,
+             present: A.Truth(Bool.not(missing)) -> {inside == True{} : Bool},
+             read: A.Truth(inside) -> A.Truth(fits)) ->
+  A.Truth(Bool.or(missing,Bool.and(inside,fits))):
+  match missing inside:
+    case True{} _:
+      Unit{}
+    case False{} True{}:
+      read(Unit{})
+    case False{} False{}:
+      %Equal.sym(Bool,False{},True{},present(Unit{})) : A.Truth(_) Unit{}
+
+def readable(+data: List<&2,Nat>, +rows: List<&2,List<&2,Nat>>, +j: Nat, ok: A.Truth(spans(S.count(data),rows))) ->
+  A.Truth(N.valid(S.count(data),N.load(rows,j))):
+  valid_at(N.missing(N.load(rows,j)),Nat.is_lt(j,S.rows(rows)),T.fits(S.row_at(rows,j),S.count(data)),
+    N.ready(rows,j),row_span(S.count(data),rows,j,ok))
+
 type Change is Data:
   Stamp{data: List<&2,Nat>, rows: List<&2,List<&2,Nat>>, i: Nat, h: Nat, k: Nat}
+  Extend{data: List<&2,Nat>, rows: List<&2,List<&2,Nat>>, extra: List<&2,Nat>}
+
+def allowed(change: Change) -> Bool:
+  match change:
+    case Stamp{data,rows,i,h,k}:
+      True{}
+    case Extend{data,rows,extra}:
+      spans(S.count(data),rows)
 
 def before(change: Change) -> Corpus:
   match change:
     case Stamp{data,rows,i,h,k}:
+      Source{data,rows}
+    case Extend{data,rows,extra}:
       Source{data,rows}
 
 def after(change: Change) -> Corpus:
   match change:
     case Stamp{data,rows,i,h,k}:
       Source{data,update(rows,i,h,k)}
+    case Extend{data,rows,extra}:
+      Source{S.concat(data,extra),rows}
 
-def frame(+change: Change) -> Frame(before(change),after(change)):
+def frame(+change: Change, ok: A.Truth(allowed(change))) -> Frame(before(change),after(change)):
   match change:
     case Stamp{+data,+rows,+i,+h,+k}:
       +j => spelling_frame(data,rows,i,h,k,j)
+    case Extend{+data,+rows,+extra}:
+      +j => N.spelling_stable(data,extra,N.load(rows,j),readable(data,rows,j,ok))
 
-def find_frame(+slots: List<&2,Nat>, +t: Table, +change: Change, +w: List<&2,Nat>) ->
+def find_frame(+slots: List<&2,Nat>, +t: Table, +change: Change, +w: List<&2,Nat>,
+               ok: A.Truth(allowed(change))) ->
   {find(slots,t,after(change),w) == find(slots,t,before(change),w) : Search}:
   match slots:
     case Nil{}:
@@ -725,9 +793,11 @@ def find_frame(+slots: List<&2,Nat>, +t: Table, +change: Change, +w: List<&2,Nat
     case +slot <> +rest:
       +old = before(change)
       +new = after(change)
-      %Equal.sym(Search,find(rest,t,new,w),find(rest,t,old,w),find_frame(rest,t,change,w)) :
-        {inspect(entry(t,slot),slot,new,w,_) == find(slot <> rest,t,old,w) : Search}
-      inspect_frame(entry(t,slot),slot,old,new,w,find(rest,t,old,w),frame(change))
+      V.again(allowed(change),{find(slot <> rest,t,new,w) == find(slot <> rest,t,old,w) : Search},ok,
+        tail => head =>
+        %Equal.sym(Search,find(rest,t,new,w),find(rest,t,old,w),find_frame(rest,t,change,w,tail)) :
+          {inspect(entry(t,slot),slot,new,w,_) == find(slot <> rest,t,old,w) : Search}
+        inspect_frame(entry(t,slot),slot,old,new,w,find(rest,t,old,w),frame(change,head)))
 
 def still_found(+r: Search, +old: Corpus, +new: Corpus, +w: List<&2,Nat>, +k: Nat,
                 frame: Frame(old,new), ok: Located(r,old,w,k)) ->
@@ -742,17 +812,36 @@ def still_found(+r: Search, +old: Corpus, +new: Corpus, +w: List<&2,Nat>, +k: Na
     case Full{}:
       match ok:
 
-def transfer(+plan: Plan, +t: Table, +change: Change, +j: Nat, +k: Nat,
+def transfer(+plan: Plan, +t: Table, +change: Change, +j: Nat, +k: Nat, valid: A.Truth(allowed(change)),
              ok: Index(plan,t,before(change),word(before(change),j),k)) ->
   Index(plan,t,after(change),word(after(change),j),k):
   +old = before(change)
   +new = after(change)
   +w = word(old,j)
   +slots = path(plan,w)
-  %Equal.sym(List<&2,Nat>,word(new,j),w,frame(change)(j)) : Index(plan,t,new,_,k)
-  %Equal.sym(Search,find(slots,t,new,w),find(slots,t,old,w),find_frame(slots,t,change,w)) :
-    Located(_,new,w,k)
-  still_found(find(slots,t,old,w),old,new,w,k,frame(change),ok)
+  V.again(allowed(change),Index(plan,t,new,word(new,j),k),valid,
+    token => rest =>
+    %Equal.sym(List<&2,Nat>,word(new,j),w,frame(change,token)(j)) : Index(plan,t,new,_,k)
+    V.again(allowed(change),Index(plan,t,new,w,k),rest,
+      path_ok => rep =>
+      %Equal.sym(Search,find(slots,t,new,w),find(slots,t,old,w),find_frame(slots,t,change,w,path_ok)) :
+        Located(_,new,w,k)
+      still_found(find(slots,t,old,w),old,new,w,k,frame(change,rep),ok)))
+
+law extend_text:
+  for +data: List<&2,Nat>
+  for +extra: List<&2,Nat>
+  for +rows: List<&2,List<&2,Nat>>
+  for +plan: Plan
+  for +t: Table
+  for +j: Nat
+  for +k: Nat
+  for checked: A.Truth(spans(S.count(data),rows))
+  for found: Index(plan,t,Source{data,rows},word(Source{data,rows},j),k)
+  Index(plan,t,Source{S.concat(data,extra),rows},word(Source{S.concat(data,extra),rows},j),k)
+
+def extend_text(data,extra,rows,plan,t,j,k,checked,found):
+  transfer(plan,t,Extend{data,rows,extra},j,k,checked,found)
 
 # For an insertion into a hole or a duplicate hit, the write stores
 # the issued ID and a subsequent lookup still returns exactly that ID.
@@ -780,7 +869,7 @@ def insert_token(data,rows,plan,t,i,h,k,valid,issued_id):
   +k = k
   +c : Corpus = Source{data,rows}
   (stored(rows,i,h,k,valid),
-    transfer(plan,add(plan,t,c,i),Stamp{data,rows,i,h,k},i,k,
+    transfer(plan,add(plan,t,c,i),Stamp{data,rows,i,h,k},i,k,Unit{},
       insert(path(plan,word(c,i)),t,c,i,k,issued_id)))
 
 def untouched(+rows: List<&2,List<&2,Nat>>, i: Nat, +j: Nat, h: Nat, k: Nat,
@@ -829,7 +918,7 @@ def previous_token(data,rows,plan,t,i,h,k,j,id,apart,past):
   +c : Corpus = Source{data,rows}
   +w = word(c,j)
   (untouched(rows,i,j,h,k,apart),
-    transfer(plan,add(plan,t,c,i),Stamp{data,rows,i,h,k},j,id,
+    transfer(plan,add(plan,t,c,i),Stamp{data,rows,i,h,k},j,id,Unit{},
       preserve(path(plan,w),t,lookup(plan,t,c,word(c,i)),i,c,w,id,past)))
 
 def linked(+plan: Plan, +t: Table, +data: List<&2,Nat>, +rows: List<&2,List<&2,Nat>>, +i: Nat,
