@@ -106,16 +106,41 @@ include one working block per event and 26 detached provenance records.
 It recognizes the shape of those records without proving their meaning.
 
 For 9,007 events every allocated row after the working block remained
-identical through the final snapshot. Subsequent rewrites in the other
-5,288 events are a separate obligation. The structural check factors
-out 2,893 bounds flag differences with the final callee. It leaves the
-justification for bounds flags open, including 3,676 flags added to
-original rows. Other gaps include two untyped changes, 211 allocations
-outside the observed copies at `-O2` and five at `-O0`, fields omitted
-from the dump, and the semantics of the transformed frames. Neither
-run changed the original symbol rows or type and token tables. These
-checks do not imply whole-pass preservation or add to the body replay
-count.
+identical through the final snapshot.
+
+### Later changes to copied rows
+
+For the other 5,288 events the [local checker](../trusted/folds.py)
+uses the saved copy as its input expression and the final rows for
+its dependencies. For example, a conjunction may select its right
+operand only if the optimized left operand is the literal true.
+A false left operand can justify a false result without inspecting
+the right operand. The checker recomputes 16,844 scalar constants
+and matches 1,007 conditional replacements and 16 conjunctions to
+the selected arm. It accounts for 191 sibling links detached by
+nested calls and 45 links that skip only empty statements.
+
+These are local implications. They assume the already simplified
+operands are valid in context. Two optional references propagate a
+literal null. Three more uses with a narrowed reference type copy the
+same null representation. The checker does **not** show that those
+uses are unreachable or safe. It also checks the arithmetic identity
+of two untyped negations without assigning a source meaning to them.
+
+Every appended row is classified. Outside the copy events the checker
+found 205 unused tail-loop candidates and six bindings at `-O2`, and
+five bindings at `-O0`. It checks that no ordinary child, sibling,
+origin, capture, branch target or symbol declaration points at them.
+Fields absent from the dump, including symbol provenance, are outside
+this check.
+
+Bounds evidence is still missing. The copy relation factors out 2,893
+flag differences with the final callee. The two comparisons against
+the final IR report 3,676 flags added to original rows and 2,938 added
+to copied rows. The three counts overlap. Neither run changed the
+original symbol rows or type and token tables. These checks do not
+prove the semantics of transformed frames, imply whole-pass preservation
+or add to the body replay count.
 
 ## Relation required at each pass
 

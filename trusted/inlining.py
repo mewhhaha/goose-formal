@@ -95,6 +95,7 @@ def check(before, after, bits, copies, owners, sites):
     source = before["nodes"].copy()
     seen = set(range(len(before["symbols"])))
     calls = set()
+    detached = set()
     stats = Counter()
     for block, span in copies:
         site = block["id"]
@@ -124,6 +125,8 @@ def check(before, after, bits, copies, owners, sites):
         params = list(chain(nodes, fn["first"]))
         args = list(chain(source, call["first"]))
         require(len(params) == len(args) and len(span) >= len(params) + 2, "wrong copied arity")
+        if site >= len(before["nodes"]):
+            detached.update(arg["id"] for arg in args[:-1])
         names = {}
         cursor = block["first"]
         for param, arg, temp in zip(params, args, span[1:]):
@@ -149,4 +152,4 @@ def check(before, after, bits, copies, owners, sites):
             stats["unchanged_spans"] += 1
     require({i for i in calls if i < len(before["nodes"])} == set(sites), "missing original copy")
     require(len(seen) == len(symbols), "unaccounted new symbols")
-    return dict(stats)
+    return dict(stats), source, detached, calls

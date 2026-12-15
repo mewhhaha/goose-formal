@@ -1,8 +1,9 @@
 """Translation checks for local rewrites of checked IR expressions.
 
-The checker evaluates only the pre-pass tree. It assumes well-typed input,
+The original-expression checker uses the pre-pass tree and assumes typed input,
 initialized immutable bindings, and the pinned integer representation.
-It does not certify context, reachability, new nodes or remaining rewrites.
+For copies it checks local rewrites given the final child expressions.
+It does not certify context, reachability or bounds annotations.
 """
 from collections import Counter
 from fractions import Fraction
@@ -57,13 +58,20 @@ class Evaluator:
         require(n["coerced_type"] == -1, "unexpected coercion")
         if k == 12:
             return literal(n)
+        if k == 15:
+            require(ty == 1 and op in (0, 1), "invalid Boolean")
+            return op
         if k == 17:
             s = row(self.symbols, n["symbol"])
             d = row(self.nodes, s["node"])
             require(s["flags"] in (0, 2) and d["kind"] == 10 and d["flags"] == 256 and
                     d["symbol"] == n["symbol"] and d["type_id"] == ty == s["type_id"] and
                     d["first"] == -1, "expected immutable scalar")
-            return integer(ty, self.evaluate(d["right"]))
+            value = self.evaluate(d["right"])
+            if ty == 1:
+                require(row(self.nodes, d["right"])["type_id"] == 1, "wrong Boolean initializer")
+                return value
+            return integer(ty, value)
         if k == 20:
             # len of a direct fixed array name, with no index evaluation.
             callee = row(self.symbols, n["symbol"])
@@ -79,22 +87,30 @@ class Evaluator:
         if k == 45:
             require(row(self.nodes, n["right"])["type_id"] == ty, "cast result changed")
             return integer(ty, x, bool(n["flags"] & 512))
+        if k == 18 and op == 47:
+            require(ty == left["type_id"] == 1, "invalid negation")
+            return int(not x)
         if k == 18:
             require(left["type_id"] == ty and op in (22, 48), "unsupported unary operand")
             return integer(ty, -x if op == 22 else ~x, op == 48)
         require(k == 19, f"unsupported constant expression kind {k}")
         right = row(self.nodes, n["right"])
+        if op == 52:
+            require(ty == left["type_id"] == right["type_id"] == 1, "invalid conjunction")
+            return x and self.evaluate(n["right"])
         y = self.evaluate(n["right"])
-        if op == 37:
-            require(ty == 1 and left["type_id"] == right["type_id"], "invalid equality")
-            return int(x == y)
-        require(ty == left["type_id"] and (op == 43 or ty == right["type_id"]), "wrong arithmetic type")
+        pair = left["type_id"], right["type_id"]
+        if op in (37, 38, 39, 41, 42):
+            require(ty == 1 and (pair[0] == pair[1] or pair == (4, 5)), "invalid comparison")
+            return int({37: x == y, 38: x != y, 39: x < y, 41: x <= y, 42: x >= y}[op])
+        require(ty == left["type_id"] and (op in (43, 44) or ty == right["type_id"] or pair == (5, 6)),
+                "wrong arithmetic type")
         if op == 24:
             require(y != 0, "division by zero")
             return integer(ty, (abs(x) // abs(y)) * (-1 if (x < 0) != (y < 0) else 1))
-        if op == 43:
+        if op in (43, 44):
             require(0 <= y < TYPES[ty][3], "shift count outside width")
-            return integer(ty, x << y, True)
+            return integer(ty, x << y if op == 43 else x >> y, True)
         if op == 49:
             return integer(ty, x & y)
         if op == 50:
@@ -267,7 +283,12 @@ def check(before, after, initial_bits, final_bits, copies):
                 outside["bounds_flags"] += 1
             require(dict(n, next=p["next"], flags=p["flags"]) == p, f"unrecognized change at {i}")
         elif n["type_id"] == -1:
-            outside["untyped"] += 1
+            child = row(ev.nodes, n["left"])
+            require(n["kind"] == 18 and n["integer"] == 22 and child["kind"] == 12
+                    and child["type_id"] == -1 and 0 <= child["integer"] < (1 << 63)
+                    and p == dict(n, kind=12, left=-1, flags=256, integer=-child["integer"]),
+                    "unexpected untyped rewrite")
+            outside["untyped_negations"] += 1
         elif (n["kind"], p["kind"]) == (20, 11):
             inlined.append(i)
             outside["call_to_block"] += 1
@@ -277,7 +298,132 @@ def check(before, after, initial_bits, final_bits, copies):
             except ValueError as exc:
                 raise ValueError(f"rewrite at node {i}: {exc}") from exc
     owners = callers(ev.nodes) if inlined else {}
+    copies, source, detached, calls = inlining.check(before, after, final, copies, owners, inlined)
+    later = simplify(after, source, len(ev.nodes), final, detached, calls)
     return dict(changed=changed, checked=dict(checked), outside=dict(outside),
                 inline=bindings(ev, after, inlined, owners),
-                copies=inlining.check(before, after, final, copies, owners, inlined),
+                copies=copies, simplifications=later,
+                unlinked=unlinked(after, source, len(ev.nodes)),
                 new_nodes=len(nodes) - len(ev.nodes), new_symbols=len(after["symbols"]) - len(ev.symbols))
+
+
+class Local(Evaluator):
+    """One rewrite at a time, conditional on its optimized dependencies."""
+
+    def evaluate(self, i):
+        n = row(self.nodes, i)
+        require(n["kind"] in (12, 15), f"nonliteral dependency at {i}")
+        return self.expression(n)
+
+
+def bypass(nodes, start, end):
+    seen = set()
+    while start != end:
+        n = row(nodes, start)
+        require(n["kind"] == 47 and start not in seen, "skipped nonempty statement")
+        seen.add(start)
+        start = n["next"]
+
+
+def simplify(after, source, first, bits, detached, calls):
+    ev = Local(after)
+    nodes = ev.nodes
+    result = Counter()
+    for i in range(first, len(source)):
+        old = source[i]
+        if old is None:
+            continue
+        new = inlining.snapshot(nodes, bits, i)
+        if i in detached:
+            require(old["next"] != -1 and new["next"] == -1, "nested argument still linked")
+            result["detached"] += 1
+        elif old["next"] != new["next"]:
+            bypass(nodes, old["next"], new["next"])
+            result["empty_links"] += 1
+        old = dict(old, next=new["next"])
+        if old == new or i in calls:
+            continue
+        k, out = old["kind"], new["kind"]
+        if k in (19, 22, 23) and new == dict(old, flags=old["flags"] | 16384):
+            result["unchecked_bounds"] += 1
+            continue
+        require(all(old[key] == new[key] for key in ("token", "type_id", "coerced_type")),
+                f"changed copied expression identity at {i}")
+        if out in (12, 15):
+            require(k in (17, 18, 19, 45) and (old["flags"] ^ new["flags"]) & ~512 == 0
+                    and all(new[key] == -1 for key in ("left", "right", "third", "first",
+                                                       "origin", "symbol", "captures", "aux")),
+                    f"invalid literal replacement at {i}")
+            require(ev.expression(old) == ev.expression(new), f"incorrect copied constant at {i}")
+            result["constants"] += 1
+        elif k == 27:
+            condition = row(nodes, old["left"])
+            require(condition["kind"] == 15 and old["type_id"] == 0, "nonconstant branch")
+            selected = old["right"] if ev.evaluate(old["left"]) else old["third"]
+            if selected == -1:
+                require(new == dict(old, kind=47, left=-1, right=-1, flags=256), "wrong empty branch")
+            else:
+                arm = row(nodes, selected)
+                require(arm["kind"] in (11, 27) and arm["type_id"] in (-1, 0), "invalid arm")
+                copy_of(old, dict(arm, type_id=0), new)
+            result["branches"] += 1
+        elif k == 19 and old["integer"] == 52:
+            require(old["type_id"] == row(nodes, old["left"])["type_id"] == 1
+                    and ev.evaluate(old["left"]) == 1, "conjunction has non-true left operand")
+            copy_of(old, row(nodes, old["right"]), new)
+            result["conjunctions"] += 1
+        elif k == 11 and new == dict(old, first=new["first"]):
+            bypass(nodes, old["first"], new["first"])
+            result["empty_links"] += 1
+        elif k == 17 and out == 16:
+            # A use may have been narrowed from an optional reference.
+            # Check representation only. No path or non-nullness claim.
+            symbol = row(ev.symbols, old["symbol"])
+            decl = row(nodes, symbol["node"])
+            init = row(nodes, decl["right"])
+            src = row(ev.types, init["type_id"])
+            dst = row(ev.types, old["type_id"])
+            require(symbol["flags"] == 0 and decl["kind"] == 10 and decl["flags"] == 256
+                    and decl["symbol"] == symbol["id"] and init["kind"] == 16 and init["integer"] == 0
+                    and symbol["type_id"] == decl["type_id"] == init["type_id"]
+                    and src["kind"] == dst["kind"] == 7 and src["flags"] & 2
+                    and src["element"] == dst["element"] and src["size"] == dst["size"] == 4,
+                    "invalid null propagation")
+            copy_of(old, dict(init, type_id=old["type_id"]), new)
+            result["narrowed_nulls" if not dst["flags"] & 2 else "optional_nulls"] += 1
+        else:
+            raise ValueError(f"unrecognized copy change at {i}")
+    return dict(result)
+
+
+def unlinked(after, source, first):
+    """Classify allocations outside copies, using only links visible in the dump."""
+    nodes = after["nodes"]
+    extra = {i for i in range(first, len(nodes)) if i >= len(source) or source[i] is None}
+    if not extra:
+        return {}
+    functions = set()
+    for n in nodes:
+        if n["kind"] in (3, 43):
+            functions.add((n["token"], n["scope"], n["right"]))
+        for key in ("first", "next", "left", "right", "third", "origin", "captures"):
+            require(n[key] not in extra, f"unexpected link to extra node {n[key]}")
+        if n["kind"] in (34, 35):
+            require(n["symbol"] not in extra, "branch to extra node")
+    require(all(s["node"] not in extra for s in after["symbols"]), "declaration at extra node")
+    result = Counter()
+    for i in extra:
+        n = row(nodes, i)
+        require(all(n[k] == -1 for k in ("first", "next", "left", "third", "origin",
+                                         "captures", "coerced_type", "aux")) and n["integer"] == 0,
+                "unexpected extra node contents")
+        if n["kind"] == 30:
+            require((n["token"], n["scope"], n["right"]) in functions and n["flags"] == 256
+                    and n["type_id"] == 0 and n["symbol"] == -1, "unexpected tail loop")
+            result["unused_loops"] += 1
+        else:
+            require(n["kind"] == 48 and n["flags"] == 0 and n["type_id"] == -1
+                    and n["right"] == n["scope"] == n["token"] == -1, "unexpected extra binding")
+            row(after["symbols"], n["symbol"])
+            result["bindings"] += 1
+    return dict(result)
