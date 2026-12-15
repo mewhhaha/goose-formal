@@ -2346,6 +2346,46 @@ def module_checks(work):
     print("Module coverage, full replay, standalone replay and omitted or substituted members checked")
 
 
+def frontend_checks(work):
+    sys.path.insert(0, str(ROOT))
+    from trusted import frontend
+    sys.path.pop(0)
+    source = work / "interfaces.goose"
+    source.write_text("""struct Leaf { ok: bool, code: i32 }
+struct State { rows: Leaf[:], flags: i64 }
+fn good(s: const State&, i: i64) -> bool { return s.rows[i].ok; }
+fn evil(s: const State&, i: i64) -> bool { return !s.rows[i].ok; }
+export fn check(s: const State&, i: i64) -> bool { return good(s, i); }
+""")
+    raw = run(GOOSEW, "--library", "-O2", "--check", "--dump-ir", source)
+    report = json.loads(run(CLI, "frontend", "--source", source, "--json"))
+    if report["checks"]["functions"] != 3 or report["checks"]["fields"] != 4:
+        raise AssertionError(report)
+    ir = json.loads(raw)
+    nodes = ir["nodes"]
+    def named(kind, name):
+        return next(n for n in nodes if n["kind"] == kind and ir["tokens"][n["token"]]["text"] == name)
+
+    def rejected(target, key, wrong, message):
+        original = target[key]
+        target[key] = wrong
+        try:
+            frontend.check(json.dumps(ir).encode(), None)
+        except ValueError as error:
+            if message not in str(error):
+                raise
+        else:
+            raise AssertionError(f"accepted {message}")
+        finally:
+            target[key] = original
+
+    rejected(named(6, "code"), "integer", 4, "field offset mismatch")
+    rejected(ir["types"][named(4, "s")["type_id"]], "flags", 0, "wrong type constructor")
+    rejected(named(3, "good"), "next", named(3, "check")["id"], "unmatched declaration")
+    rejected(ir["symbols"][named(4, "s")["symbol"]], "owner", named(3, "evil")["id"], "symbol mismatch")
+    print("Source inventory rejected a missing function, wrong offset, changed borrow and wrong parameter owner")
+
+
 def tree_checks(work):
     scope = work / "tree"
     scope.mkdir()
@@ -2373,6 +2413,10 @@ fn triple(x: bool) -> bool, bool, bool { return x, x, x; }
             [s["module"] for s in record["functions"]] != [str(module)] or
             [s["function"] for s in record["unproved"]] != ["pending", "triple"]):
         raise AssertionError("incorrect coverage of an imported function")
+    live = run(CLI, "frontend", "--source", source, "--tree", scope, "--json")
+    archived = run(CLI, "frontend", "--receipt", path, "--json")
+    if json.loads(live) != json.loads(archived) or json.loads(live)["checks"]["functions"] != 3:
+        raise AssertionError("frontend checks excluded unproved declarations")
     run(CLI, "replay", path)
     scope.rename(work / "hidden-tree")
     run(CLI, "replay", path, "--kernel-only")
@@ -2870,6 +2914,7 @@ with tempfile.TemporaryDirectory() as directory:
     automatic_conditions(work)
     module_checks(work)
     gate_checks(work)
+    frontend_checks(work)
     tree_checks(work)
     readers = batch(LIBRARY, ROOT / "examples/read.json")
     folder = readers["range_ok"]

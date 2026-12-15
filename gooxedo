@@ -849,6 +849,12 @@ def main():
         if name != "model":
             cmd.add_argument("--wasm", action="store_true", help="prove the direct Wasm32 library body")
             cmd.add_argument("-O", type=int, choices=(0, 1, 2), help="Wasm optimization level (default 2)")
+    cmd = sub.add_parser("frontend", help="check source interfaces and record layouts across a checked tree")
+    target = cmd.add_mutually_exclusive_group(required=True)
+    target.add_argument("--source", type=Path, help="check a fresh Wasm32 library build")
+    target.add_argument("--receipt", type=Path, help="check a saved module against the original source files")
+    cmd.add_argument("--tree", type=Path, help="with --source, include all loaded files under this directory")
+    cmd.add_argument("--json", action="store_true", help="include input hashes and counts")
     cmd = sub.add_parser("survey", help="find source projection gaps without running proofs")
     cmd.add_argument("source", type=Path)
     cmd.add_argument("--library", action="store_true", help="check the source as a library (implied by -O)")
@@ -866,6 +872,25 @@ def main():
     cmd.add_argument("receipt", type=Path)
     cmd.add_argument("--wasm", action="store_true", help="compose the predicate proof with Wasm execution")
     args = parser.parse_args()
+    if args.command == "frontend":
+        from trusted import frontend
+        if args.receipt:
+            if args.tree:
+                parser.error("--receipt uses the original coverage scope")
+            result = frontend.saved(args.receipt.resolve())
+        else:
+            goosew, _ = compiler()
+            _, _, raw = checked_ir(goosew, args.source.resolve(), 2)
+            result = frontend.check(raw, args.tree.resolve() if args.tree else None)
+        if args.json:
+            print(json.dumps(result, indent=2))
+        else:
+            counts = result["checks"]
+            print(f"Checked {counts['functions']} function signatures across {counts['files']} source files.")
+            print(f"Checked {counts.get('records', 0)} records and {counts.get('dependency_records', 0)} "
+                  f"imported records with {counts.get('fields', 0)} fields in total.")
+            print("These structural checks do not prove execution or replay body proofs.")
+        return
     if args.command == "predicate":
         from trusted import predicate
         path = args.receipt.resolve()

@@ -1467,10 +1467,30 @@ and replay counts by module, record type, first failure and call dependency.
 
 ```sh
 src=../goose-to-wasm/selfhost
+./gooxedo frontend --source "$src/main.goose" --tree "$src"
 ./gooxedo survey "$src/main.goose" --tree "$src" -O2
 ./gooxedo batch "$src/main.goose" examples/compiler.json --coverage "$src" --wasm -O2
+./gooxedo frontend --receipt build/module-.../module.json --json
 ./gooxedo replay build/module-.../module.json
 ```
+
+`frontend` checks declarations independently of whether Gooxedo can
+interpret a body. It scans the loaded source files in scope, matches
+top-level functions and records at their byte positions, and checks
+parameter owners, types, result lists, default syntax and field offsets.
+The [checker](trusted/frontend.py) covers the Wasm32 selfhost declaration
+grammar, including generic type parameters, nested arrays, optional
+references, packed records and pointer slots in root records. It rejects
+unsupported declarations and ambiguous record names. The checked IR can
+give a mutable slice result a read-only type. The report counts those
+changes separately and assumes the lifetime analysis justified them.
+
+The source mode requests checked IR with `--library -O2`. Receipt mode
+uses the saved `Checked.json` and verifies the hashes of the original
+files it reads, including imported record definitions. Both modes depend
+on the compiler's loaded-file inventory. An omitted import, the meaning
+of a default expression and the behavior of a function require further
+evidence. These Python checks leave the Bend proof counts unchanged.
 
 `survey` runs the source projection for each implemented top-level
 function in the entry module. `--tree DIR` expands the scope to all
