@@ -855,6 +855,7 @@ def main():
     target.add_argument("--receipt", type=Path, help="check a saved module against the original source files")
     cmd.add_argument("--tree", type=Path, help="with --source, include all loaded files under this directory")
     cmd.add_argument("--json", action="store_true", help="include input hashes and counts")
+    cmd.add_argument("--prove-layouts", action="store_true", help="prove record bounds and field separation in Bend")
     cmd = sub.add_parser("survey", help="find source projection gaps without running proofs")
     cmd.add_argument("source", type=Path)
     cmd.add_argument("--library", action="store_true", help="check the source as a library (implied by -O)")
@@ -874,14 +875,30 @@ def main():
     args = parser.parse_args()
     if args.command == "frontend":
         from trusted import frontend
+        layouts = [] if args.prove_layouts else None
         if args.receipt:
             if args.tree:
                 parser.error("--receipt uses the original coverage scope")
-            result = frontend.saved(args.receipt.resolve())
+            result = frontend.saved(args.receipt.resolve(), layouts)
         else:
             goosew, _ = compiler()
             _, _, raw = checked_ir(goosew, args.source.resolve(), 2)
-            result = frontend.check(raw, args.tree.resolve() if args.tree else None)
+            result = frontend.check(raw, args.tree.resolve() if args.tree else None, layouts=layouts)
+        if args.prove_layouts:
+            source = frontend.layout_proofs(layouts)
+            bend, result["bend"] = identify("bend", "version", "bend 2.0.41")
+            BUILD.mkdir(exist_ok=True)
+            folder = Path(tempfile.mkdtemp(prefix="layouts-", dir=BUILD))
+            for name in ("Signed.bend", "Layout.bend"):
+                shutil.copyfile(ROOT / "src" / name, folder / name)
+            (folder / "Verify.bend").write_text(source)
+            proof = folder / "Proof.bendtt"
+            elaborate(folder, bend, kernel_path(), proof, False, None, None)
+            frontend.audit_layout_proofs(layouts, proof)
+            result["checks"]["layout_proofs"] = len(layouts)
+            result["proof_sha256"] = digest(proof.read_bytes())
+            (folder / "layouts.json").write_text(json.dumps({**result, "records": layouts}, indent=2) + "\n")
+            result["layouts"] = str(folder / "layouts.json")
         if args.json:
             print(json.dumps(result, indent=2))
         else:
@@ -894,6 +911,9 @@ def main():
             print(f"Checked {counts.get('direct_calls', 0)} direct and {counts.get('specialized_calls', 0)} "
                   f"specialized call signatures. Excluded {counts.get('external_calls', 0)} external, "
                   f"{counts.get('builtin_names', 0)} builtin and {counts.get('untyped_calls', 0)} untyped calls.")
+            if args.prove_layouts:
+                print(f"Bend proved field bounds and separation for {len(layouts)} records.")
+                print(result["layouts"])
             print("These structural checks do not prove execution or replay body proofs.")
         return
     if args.command == "predicate":

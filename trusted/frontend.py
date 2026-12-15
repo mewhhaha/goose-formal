@@ -10,7 +10,7 @@ from pathlib import Path
 
 from . import modulecheck, syntax
 from .capture import TYPES, chain, row
-from .kernel import digest
+from .kernel import contract_nat, digest
 
 
 def require(ok, message):
@@ -431,7 +431,7 @@ class Interfaces:
         return dict(self.counts)
 
 
-def check(raw, tree, archive=None):
+def check(raw, tree, archive=None, layouts=None):
     """Check current source bytes. Never count an interface as a body proof."""
     ir = json.loads(raw)
     paths = [Path(p) for p in ir["sources"]]
@@ -460,14 +460,63 @@ def check(raw, tree, archive=None):
             require((name, line, str(paths[index])) ==
                     (entry["function"], entry["line"], entry.get("module", archive["source"])),
                     "module declaration mismatch")
-    return {"source": str(paths[0]), "ir_sha256": digest(raw), "sources_sha256": hashes,
-            "checks": audit.check()}
+    counts = audit.check()
+    if layouts is not None:
+        for name, decl in audit.records.items():
+            root = decl["id"]
+            fields = []
+            for label, field in audit.members[root].items():
+                width = audit.pointer if decl["flags"] & (1 << 43) else audit.types[field["type_id"]]["size"]
+                fields.append({"name": label, "offset": field["integer"], "width": width})
+            layouts.append({"name": name, "root": root, "size": audit.types[decl["type_id"]]["size"],
+                            "fields": fields})
+    return {"source": str(paths[0]), "ir_sha256": digest(raw), "sources_sha256": hashes, "checks": counts}
 
 
-def saved(path):
+def saved(path, layouts=None):
     archive = json.loads(path.read_bytes())
     require(archive["format"] in (modulecheck.TREE_FORMAT, modulecheck.FORMAT), "expected a module receipt")
     raw = (path.parent / "Checked.json").read_bytes()
     require(digest(raw) == archive["ir_sha256"], "changed checked IR")
     tree = Path(archive["tree"]) if archive["format"] == modulecheck.TREE_FORMAT else None
-    return check(raw, tree, archive)
+    return check(raw, tree, archive, layouts)
+
+
+def layout_proofs(layouts):
+    """Quote only natural numbers. Keep source names out of generated code."""
+    require(layouts, "no record declarations to prove")
+    lines = ["import Base", "import ./Layout.bend as L", ""]
+    for layout in layouts:
+        root, size = layout["root"], layout["size"]
+        fields = layout["fields"]
+        require(type(root) is int and root >= 0 and type(size) is int and 0 <= size <= 8191,
+                "layout outside the kernel numeral range")
+        body = ""
+        for field in fields:
+            at, width = field["offset"], field["width"]
+            require(type(at) is int and type(width) is int and 0 <= at and 0 < width <= size,
+                    "invalid field interval")
+            body += f"L.Field{{{at}n,{width}n,"
+        body += f"L.End{{{size}n}}" + "}" * len(fields)
+        lines.extend([f"def r{root}() -> L.Record:", "  " + body, "",
+                      f"def layout{root}() -> L.Safe(r{root}()):", f"  L.certify(r{root}(),{{==}})", ""])
+    return "\n".join(lines)
+
+
+def audit_layout_proofs(layouts, proof):
+    # Reconstruct the literal kernel tuples from the checked offsets.
+    # Do not rely on the generated Bend text or a count of theorems.
+    lines = proof.read_text().splitlines()
+    positions = {line: i for i, line in enumerate(lines) if line.startswith(("r", "layout"))}
+    for layout in layouts:
+        root = layout["root"]
+        fields = layout["fields"]
+        prefix = "".join("(.Layout_3a_Field, (" + contract_nat(f["offset"]) + ", (" +
+                         contract_nat(f["width"]) + ", (" for f in fields)
+        expected = "  " + prefix + "(.Layout_3a_End, (" + contract_nat(layout["size"]) + ", ()))"
+        expected += ", ()))))" * len(fields)
+        start = positions.get(f"r{root} : Layout_3a_Record =")
+        require(start is not None and start + 1 < len(lines) and lines[start + 1] == expected,
+                f"kernel record differs for {layout['name']}")
+        require(f"layout{root} : (Layout_3a_Safe +r{root}) =" in positions,
+                f"missing bounds and separation proof for {layout['name']}")

@@ -1467,10 +1467,10 @@ and replay counts by module, record type, first failure and call dependency.
 
 ```sh
 src=../goose-to-wasm/selfhost
-./gooxedo frontend --source "$src/main.goose" --tree "$src"
+./gooxedo frontend --source "$src/main.goose" --tree "$src" --prove-layouts
 ./gooxedo survey "$src/main.goose" --tree "$src" -O2
 ./gooxedo batch "$src/main.goose" examples/compiler.json --coverage "$src" --wasm -O2
-./gooxedo frontend --receipt build/module-.../module.json --json
+./gooxedo frontend --receipt build/module-.../module.json --prove-layouts --json
 ./gooxedo replay build/module-.../module.json
 ```
 
@@ -1491,6 +1491,20 @@ files it reads, including imported record definitions. Both modes depend
 on the compiler's loaded-file inventory. An omitted import, the meaning
 of a default expression and the behavior of a function require further
 evidence. These Python checks leave the Bend proof counts unchanged.
+
+With `--prove-layouts`, Bend also proves [bounds and field separation](src/Layout.bend)
+for each record. For any field ordinal and any later ordinal, the first
+field's end is at most the record size and at most the later field's
+start. A root field occupies a pointer slot. The proof covers that slot.
+The pointed-to allocation needs a separate proof. The checker compares the literal
+offsets, widths and size in the BendTT input with the checked IR.
+
+The printed `layouts.json` maps record names to the generated proofs
+and records input and proof hashes. The same directory contains
+`Verify.bend` and `Proof.bendtt`. Run the frontend command again to
+recheck the association with the source and IR. The source and type
+readers, Bend elaborator and kernel remain trusted. The layout theorem
+is independent of the function execution proofs.
 
 `survey` runs the source projection for each implemented top-level
 function in the entry module. `--tree DIR` expands the scope to all

@@ -2358,9 +2358,31 @@ fn evil(s: const State&, i: i64) -> bool { return !s.rows[i].ok; }
 export fn check(s: const State&, i: i64) -> bool { return good(s, i); }
 """)
     raw = run(GOOSEW, "--library", "-O2", "--check", "--dump-ir", source)
-    report = json.loads(run(CLI, "frontend", "--source", source, "--json"))
-    if report["checks"]["functions"] != 3 or report["checks"]["fields"] != 4:
+    report = json.loads(run(CLI, "frontend", "--source", source, "--prove-layouts", "--json"))
+    if (report["checks"]["functions"] != 3 or report["checks"]["fields"] != 4
+            or report["checks"]["layout_proofs"] != 2):
         raise AssertionError(report)
+    folder = Path(report["layouts"]).parent
+    layouts = json.loads((folder / "layouts.json").read_bytes())["records"]
+    leaf = next(r for r in layouts if r["name"] == "Leaf")
+    # Make the second field overlap the Boolean. Ask Bend directly,
+    # independently of the Python checker that also checks offsets.
+    leaf["fields"][1]["offset"] = 0
+    (folder / "Overlap.bend").write_text(frontend.layout_proofs(layouts))
+    result = subprocess.run(["bend", "Overlap.bend", "--verdict"], cwd=folder, capture_output=True, text=True)
+    if not result.returncode or f"Location: layout{leaf['root']}" not in result.stdout + result.stderr:
+        raise AssertionError(result)
+    # Swapping the widths gives a valid packing of the same size, but
+    # its proof cannot be substituted for the actual field sequence.
+    leaf["fields"][0]["width"] = 4
+    leaf["fields"][1].update(offset=4, width=1)
+    try:
+        frontend.audit_layout_proofs(layouts, folder / "Proof.bendtt")
+    except ValueError as error:
+        if "kernel record differs" not in str(error):
+            raise
+    else:
+        raise AssertionError("wrong layout instance accepted")
     ir = json.loads(raw)
     nodes = ir["nodes"]
     def named(kind, name):
