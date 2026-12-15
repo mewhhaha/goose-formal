@@ -820,11 +820,12 @@ class Projection:
                 projected = self.record_reference(ty["id"])
         leading = ref or writer or projected
         references = [leading] if leading else []
-        if projected and results:
+        if projected:
             for param in params[1:]:
                 ty = row(self.types, param["type_id"])
                 if ty["kind"] != 7:
                     break
+                require(results or ty["flags"] == 4, "only the first record may be writable")
                 references.append(self.record_reference(ty["id"]))
             if len(references) > 1:
                 projected = {**projected, "others": references[1:]}

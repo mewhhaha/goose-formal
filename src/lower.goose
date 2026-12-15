@@ -163,7 +163,7 @@ fn record_local(c: Context, arg: Node) -> i64 {
             let param = ir.nodes[id];
             if !projected(ir, param.ty) { break; }
             if arg.symbol == param.symbol && arg.ty == param.ty {
-                return if c.cell < 0 { slot } else { c.cell };
+                return if slot == 0 && c.cell >= 0 { c.cell } else { slot };
             }
             id = param.next;
             slot += 1;
@@ -1586,7 +1586,8 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         let p = ir.nodes[id];
         if p.kind != N_PARAM || p.symbol < 0 { reject(ir, p, "unsupported parameter"); }
         if bindings.len > 0 && (cursor_type(ir, p.ty) || buffer_type(ir, p.ty) ||
-           (projected(ir, p.ty) && (cell >= 0 || !projected(ir, bindings[bindings.len - 1].ty)))) {
+           (projected(ir, p.ty) && (!projected(ir, bindings[bindings.len - 1].ty) ||
+            (cell >= 0 && (!edits(ir, f) || ir.types[p.ty].flags != 4))))) {
             reject(ir, p, "expected leading read-only record references");
         }
         if bindings.len > 0 { out.append(", "); }

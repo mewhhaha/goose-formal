@@ -520,7 +520,11 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 f"p{i} is a live read-only table of rows in declaration order. "
                 f"Each observed scalar has its declared bit width. Missing trailing values denote zero. "
                 f"Observed columns are {columns or 'none'}.")
-        if not captured.results:
+        if not captured.results and len(captured.records) > 1:
+            receipt["assumptions"].append(
+                "The first record is writable and disjoint from every read-only input. "
+                "The result is the final projection of the first record.")
+        elif not captured.results:
             receipt["assumptions"].append(
                 "The referenced record is exclusive and disjoint from all other inputs. "
                 "The result is the final projection of every read or written field.")

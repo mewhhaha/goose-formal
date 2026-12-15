@@ -702,17 +702,27 @@ statement about the emitted instructions.
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [204 functions](examples/compiler.json)
-in that build. They include 197 compiler routines and seven
+as one optimized Wasm library and proves [208 functions](examples/compiler.json)
+in that build. They include 201 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 See [bootstrap and platform assumptions](docs/platform.md) for the
 two-generation comparison, 44 Wasm imports and 52 platform declarations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,599 implemented top-level functions in the checked selfhost sources
+2,595 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
+- [`ws_restore_prog_scalars`](examples/records/restore) copies twelve
+  saved values from the read-only WatchSession into Program. The proof
+  handles the different field orders and offsets of the two records.
+  The writable Program must be disjoint from the session. Tests compare
+  the whole Wasm memory after each call, including the original session.
+- The [memo readers](examples/memo) read a pair of bits only on a
+  matching type tag. Each requires a valid row and an in-range shift.
+  The C backend helper also requires an index that fits a signed
+  32-bit word. [The narrowing proofs](src/Narrowing.bend) cover both
+  sign extension and the Wasm shift-count mask.
 - [`life_mark_set`](examples/lifetimes/mark) changes only the byte at
   the requested set index to one. Zero is reserved. Negative and
   out-of-range indices leave the entire array unchanged. Both Wasm

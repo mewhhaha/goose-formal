@@ -5,6 +5,7 @@
   {"function": "source_path_spelling", "module": "sources.goose", "proofs": "paths/spelling"},
   {"function": "pop_instantiation", "module": "model.goose", "proofs": "records/pop"},
   {"function": "life_mark_set", "module": "checker_lifetimes.goose", "proofs": "lifetimes/mark"},
+  {"function": "ws_restore_prog_scalars", "module": "watch_session.goose", "proofs": "records/restore"},
   {"function": "life_reset_validation", "module": "checker_lifetimes.goose", "proofs": "records/reset", "contracts": "records/reset/conditions.json"},
   {"function": "type_is_linear", "module": "model.goose", "proofs": "tables/flags"},
   {"function": "cg_nonlocal_target", "module": "codegen.goose", "proofs": "tables/refs", "contracts": "tables/refs/cg_nonlocal_target.json"},

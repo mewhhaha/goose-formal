@@ -719,6 +719,14 @@ def changed_compiler_code(work, folder, name):
         modified = original.replace("W.Const64{2n}", "W.Const64{3n}")
         modified = modified.replace(encoded, "66n, 3n, 32n, 2n, 126n, 135n")
         location = "Target.execution"
+    elif name == "ws_restore_prog_scalars":
+        # Load the source declaration index instead of the program entry.
+        encoded = "65n, 40n, 106n, 65n, 8n"
+        if original.count("W.Small32{40n}") != 1 or original.count(encoded) != 1:
+            raise AssertionError("unexpected saved entry offset")
+        modified = original.replace("W.Small32{40n}", "W.Small32{48n}")
+        modified = modified.replace(encoded, "65n, 48n, 106n, 65n, 8n")
+        location = "Target.execution"
     elif name == "cc_memo_get2":
         encoded = "118n, 65n, 3n, 113n"
         if original.count("W.Shr32{}") != 1 or original.count(encoded) != 1:
@@ -932,7 +940,8 @@ def compiler_examples(work):
     for name, folder in folders.items():
         run("node", ROOT / "tests/wasm.mjs", folder)
     for name in ("wb_u", "wb_s", "wb_s_width", "same_bytes", "same_name", "token_is", "bytes_hash", "lin_scope_is_inside",
-                 "operation_value_type", "node_extra_slot", "cc_memo_get2", "cg_memo_bits"):
+                 "operation_value_type", "node_extra_slot", "cc_memo_get2", "cg_memo_bits",
+                 "ws_restore_prog_scalars"):
         changed_compiler_code(work, folders[name], name)
     changed_token_start(work, folders["token_text"])
     unchecked_links(work, folders["lin_scope_is_inside"])

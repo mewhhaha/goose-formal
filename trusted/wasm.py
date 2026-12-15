@@ -331,11 +331,11 @@ class Target:
                 else:
                     tag = {1: "Flag", 4: "Full32", 8: "Full32", 6: "Small", 5: "Long", 9: "Long"}[field["type"]]
                     slot = f"W.{tag}{{p{i}}}"
-                if capture.results:
+                if index or capture.results:
                     cells = f"W.Cell{{{field['offset']}n, {slot}, {cells}}}"
                 else:
                     cells = f"W.Entry{{{field['offset']}n, {field['ordinal']}n, {slot}, {cells}}}"
-            shape = "Record" if capture.results else "Mutable"
+            shape = "Record" if index or capture.results else "Mutable"
             base = capture.record_pointers[index]
             locals_ = f"W.SetAt{{{index}n, W.{shape}{{{base}, 0n, {cells}}}, {locals_}}}"
             first += len(layout["observed"])
