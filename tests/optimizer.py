@@ -21,6 +21,14 @@ for run in report["runs"]:
     assert sum(n * v for n, v in counts.items()) == inline["arguments"]
     assert sum(max(n-1, 0) * v for n, v in counts.items()) == inline["detached"]
     arities.update(counts)
+    copies = run["copies"]
+    assert copies.get("original", 0) == inline["calls"]
+    if copies:
+        assert copies["parameters"] + copies["locals"] == run["new_symbols"]
+        assert copies["allocations"] == (copies["original"] + copies["nested"] + copies["parameters"]
+                                          + copies["body_nodes"] + copies["detached_provenance"])
+        assert 0 < copies["unchanged_spans"] <= copies["original"] + copies["nested"]
+        assert copies["returns"] > 0 and copies["branches"] > 0
 optimizer.audit(arities, proof)
 kernel_check(path.parent)
 

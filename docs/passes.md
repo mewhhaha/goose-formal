@@ -24,7 +24,7 @@ run of each pass preserves behavior.
 Run `make compiler`, then use its module receipt in the following command.
 Use a trusted local selfhost checkout. This builds and runs a native
 compiler from its sources and adjacent `native` headers. The command
-needs Clang, a few GiB of RAM and roughly 1 GiB of scratch space.
+needs Clang, a few GiB of RAM and roughly 2 GiB of scratch space.
 
 ```sh
 ./gooxedo optimizer build/module-.../module.json
@@ -40,7 +40,7 @@ captures their actual 64-bit payloads, including computed constants.
 For each optimization level the input dump and final library must match
 the unmodified compiler byte for byte. At `-O2` both must also match the
 module receipt. The report records hashes of the observed driver,
-optimizer, both IR dumps, Wasm, module receipt and argument proof.
+optimizer, copy events, both IR dumps, Wasm, module receipt and argument proof.
 Re-run the command to reproduce the measurements. The large snapshots
 are temporary. Matching endpoints checks for an observable instrumentation
 difference on these builds. It does not establish that the middle of
@@ -84,14 +84,38 @@ that those effects cannot inspect private temporaries. The checker
 normalizes the matching identities to positions and checks the kernel
 statement for every observed arity from zero through ten.
 
-These are checks of local expressions and argument prefixes. The
-contents of the inlined bodies, bounds justifications for 3,676 flags,
-two untyped rows and the semantics of new nodes remain outside the
-result. The optimized compiler appended 566,976 nodes and 64,718
-symbols. The unoptimized compiler appended five nodes. Neither run
-changed the original symbol rows or type and token tables. No local
-check here implies whole-pass preservation or adds a function to the
-body replay count.
+### Copies before caller-specific optimization
+
+The observer records the block and its new nodes immediately after
+`opt_replace`, before `opt_node` simplifies them. The
+[copy checker](../trusted/inlining.py) uses the final optimized callee
+as its reference. It walks the two trees in lockstep, checks every
+child and sibling and builds separate maps for labels and symbols.
+A return becomes a break targeting the new block. A loop jump must
+still target its corresponding loop. The checker collects declarations
+before checking uses, including multiple names introduced together.
+It checks raw float bits and requires each new symbol to be fresh,
+owned by the caller and attached to its own declaration.
+
+At `-O2` the 14,180 original calls and 115 more calls found inside
+earlier copies produced 14,295 events. They account for 31,862 parameter
+temporaries and 32,856 locals, all 64,718 new symbols. The checker
+matched 520,582 body nodes including 14,345 converted returns and
+6,471 existing jumps. The 566,765 allocations in these events also
+include one working block per event and 26 detached provenance records.
+It recognizes the shape of those records without proving their meaning.
+
+For 9,007 events every allocated row after the working block remained
+identical through the final snapshot. Subsequent rewrites in the other
+5,288 events are a separate obligation. The structural check factors
+out 2,893 bounds flag differences with the final callee. It leaves the
+justification for bounds flags open, including 3,676 flags added to
+original rows. Other gaps include two untyped changes, 211 allocations
+outside the observed copies at `-O2` and five at `-O0`, fields omitted
+from the dump, and the semantics of the transformed frames. Neither
+run changed the original symbol rows or type and token tables. These
+checks do not imply whole-pass preservation or add to the body replay
+count.
 
 ## Relation required at each pass
 

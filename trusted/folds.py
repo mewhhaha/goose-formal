@@ -9,6 +9,7 @@ from fractions import Fraction
 import math
 import struct
 
+from . import inlining
 from .capture import TYPES, chain, require, row
 
 
@@ -196,9 +197,8 @@ def callers(nodes):
     return result
 
 
-def bindings(ev, after, sites):
+def bindings(ev, after, sites, owners):
     """Check each inlined argument prefix independently of the block body."""
-    owners = callers(ev.nodes) if sites else {}
     output = after["nodes"]
     arities = Counter()
     seen = set()
@@ -240,7 +240,7 @@ def bindings(ev, after, sites):
     return dict(calls=len(sites), arguments=len(arguments), detached=len(detached), arities=dict(arities))
 
 
-def check(before, after, initial_bits, final_bits):
+def check(before, after, initial_bits, final_bits, copies):
     for name in ("pointer_bytes", "sources", "types", "tokens"):
         require(before[name] == after[name], f"optimizer changed {name}")
     require(before["symbols"] == after["symbols"][:len(before["symbols"])], "changed existing symbol")
@@ -276,6 +276,8 @@ def check(before, after, initial_bits, final_bits):
                 checked[rewrite(ev, n, p, initial, final)] += 1
             except ValueError as exc:
                 raise ValueError(f"rewrite at node {i}: {exc}") from exc
+    owners = callers(ev.nodes) if inlined else {}
     return dict(changed=changed, checked=dict(checked), outside=dict(outside),
-                inline=bindings(ev, after, inlined),
+                inline=bindings(ev, after, inlined, owners),
+                copies=inlining.check(before, after, final, copies, owners, inlined),
                 new_nodes=len(nodes) - len(ev.nodes), new_symbols=len(after["symbols"]) - len(ev.symbols))

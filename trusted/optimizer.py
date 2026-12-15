@@ -28,6 +28,40 @@ fn gooxedo_bits(p: Program&) {
 """
 
 
+# Snapshot the newly allocated span before opt_node simplifies a copy
+# in its caller's context. Include the replacement at the old call ID.
+FIELDS = dict(id="i", kind="n.kind", token="n.token", type_id="n.type_id", symbol="n.symbol",
+              coerced_type="node_coerced_type(p,i)", left="n.left", right="n.right",
+              third="n.third", first="n.first", next="n.next",
+              aux="if n.kind == N_FLOAT { -1 } else { node_layout_aux(p,i,n.aux) }",
+              integer="n.integer", flags="n.flags & ~F_HAS_EXTRA", origin="node_origin(p,i)",
+              scope="n.scope", captures="node_captures(p,i)")
+
+
+def observe_copies(path):
+    text = path.read_text()
+    call = "\n    opt_replace(p, o, node, inline_body);"
+    require(text.count(call) == 1, "unexpected inliner shape")
+    values = " out.push(','); ".join(f"out.format({v});" for v in FIELDS.values())
+    code = """
+fn gooxedo_copy(p: Program&, site: i64, start: i64) {
+    var out: u8[>..] = [];
+    out.push('[');
+    for pos in start-1..p.nodes.len {
+        let i = if pos < start { site } else { pos };
+        let n = p.nodes[i];
+        if pos >= start { out.push(','); }
+        out.push('[');
+        FIELDS
+        out.push(']');
+    }
+    out.append("]\\n"); write_stdout(out);
+}
+"""
+    path.write_text("import os;\n" + text.replace(call, call + " gooxedo_copy(p, node, inline_body);")
+                    + code.replace("FIELDS", values))
+
+
 def digest(path):
     with path.open("rb") as file:
         return sha256(file.read()).hexdigest()
@@ -48,11 +82,19 @@ def build(tree, work, compiler, cc):
     text = text.replace(early, early.replace("if o.dump_ir", "if o.dump_ir && o.check"))
     text = text.replace(call, f"{snapshot} optimize_program(p); {snapshot} let optimized = clock_ns();")
     driver.write_text(text + FLOATS)
+    observe_copies(sources / "optimizer.goose")
     subprocess.run([compiler, "--no-daemon", "sources/main.goose", "--target", "native",
                     "-O2", "-o", "observed.c"], cwd=work, check=True, stdout=subprocess.DEVNULL)
     subprocess.run([cc, "-std=gnu11", "-O0", "observed.c", "-lm", "-ldl", "-pthread", "-o", "observed"],
                    cwd=work, check=True)
     return work / "observed"
+
+
+def events(file, end):
+    while file.tell() < end:
+        rows = json.loads(file.readline())
+        block, *span = [dict(zip(FIELDS, values, strict=True)) for values in rows]
+        yield block, span
 
 
 def snapshots(work, compiler, observed, source, level, archive):
@@ -75,15 +117,21 @@ def snapshots(work, compiler, observed, source, level, archive):
         before = json.loads(raw)
         del raw
         initial_bits = json.loads(file.readline())
+        start = file.tell()
+        trace_hash = sha256()
+        while file.peek(1)[:1] == b"[":
+            trace_hash.update(file.readline())
+        end = file.tell()
         raw = file.readline()
         output_hash = sha256(raw).hexdigest()
         after = json.loads(raw)
         del raw
         final_bits = json.loads(file.readline())
         require(not file.read(1), "unexpected trace output")
-    result = folds.check(before, after, initial_bits, final_bits)
+        file.seek(start)
+        result = folds.check(before, after, initial_bits, final_bits, events(file, end))
     return dict(level=level, checked_sha256=ir_hash, optimized_sha256=output_hash,
-                wasm_sha256=digest(binary), **result)
+                copies_sha256=trace_hash.hexdigest(), wasm_sha256=digest(binary), **result)
 
 
 def measure(module, compiler, cc, directory):
@@ -100,6 +148,7 @@ def measure(module, compiler, cc, directory):
         observer = build(tree, work, compiler, cc)
         runs = [snapshots(work, compiler, observer, source, level, archive) for level in (0, 2)]
         return dict(driver_sha256=digest(work / "sources/driver.goose"),
+                    observer_sha256=digest(work / "sources/optimizer.goose"),
                     module_sha256=digest(module), optimizer_sha256=digest(tree / "optimizer.goose"), runs=runs)
 
 

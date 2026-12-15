@@ -932,8 +932,10 @@ def main():
         path = folder / "optimizer.json"
         path.write_text(json.dumps(result, indent=2) + "\n")
         for stage in result["runs"]:
+            copies = stage["copies"]
             print(f"-O{stage['level']} checked {sum(stage['checked'].values())} expression rewrites "
-                  f"and {stage['inline']['arguments']} inlined arguments.")
+                  f"and matched {copies.get('body_nodes', 0)} copied nodes "
+                  f"at {copies.get('original', 0) + copies.get('nested', 0)} inline sites.")
         print("These local checks leave the transformed bodies and bounds flags unproved.")
         print(path)
         return
