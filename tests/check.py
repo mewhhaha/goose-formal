@@ -167,6 +167,12 @@ def shared_records(work):
 
 def record_updates(work):
     example = ROOT / "examples/records/snapshot"
+    # The state model tracks only one writable record. Two outputs
+    # would silently lose one update if the extractor chose either.
+    pair = work / "two_outputs.goose"
+    pair.write_text("struct Cell { value: i64 }\n"
+                    "fn both(a: Cell&, b: Cell&) { a.value = 1; b.value = 2; }\n")
+    verify(pair, "both", example, failure="expected one writable record")
     slow, fast = [verify(example / "record.goose", "set_depth", example, "--wasm", level)
                   for level in ("-O0", "-O2")]
     for folder in (slow, fast):

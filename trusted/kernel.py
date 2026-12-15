@@ -403,7 +403,7 @@ def audit_inputs(kernel, signature, capture, function, target):
     if projected:
         records = [projected, *projected.get("others", [])]
         if (ref or writer or not memory or params[:len(records)] != [r["id"] for r in records]
-                or not root["results"] and any(not r["name"].startswith("const ") for r in records[1:])
+                or not root["results"] and sum(not r["name"].startswith("const ") for r in records) != 1
                 or any("others" in r for r in records[1:])):
             raise ValueError("invalid projected record argument")
         for layout in records:
@@ -453,6 +453,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             addresses[i] = next_table
             next_table += 1 + int(table["mode"] == "dynamic")
     for position, (first, observed) in enumerate(groups):
+        mutable = not root["results"] and not records[position]["name"].startswith("const ")
         value = "Semantics_3a_blank"
         cells = constructor("Wasm_3a_Unknown")
         for i, field in reversed(list(enumerate(observed, first))):
@@ -493,12 +494,12 @@ def audit_inputs(kernel, signature, capture, function, target):
             else:
                 kind = {1: "Flag", 4: "Full32", 8: "Full32", 6: "Small", 5: "Long", 9: "Long"}[field["type"]]
                 slot = constructor("Wasm_3a_" + kind, f"x{i}")
-            if position or root["results"]:
+            if not mutable:
                 cells = constructor("Wasm_3a_Cell", offset, slot, cells)
             else:
                 cells = constructor("Wasm_3a_Entry", offset, ordinal, slot, cells)
         env = constructor("Goose_3a_Bind", nat(position), value, env)
-        shape = "Record" if position or root["results"] else "Mutable"
+        shape = "Mutable" if mutable else "Record"
         address = constructor("Wasm_3a_" + shape, f"x{record + position}", nat(0), cells)
         frame = constructor("Wasm_3a_SetAt", nat(position), address, frame)
     for i, t in enumerate(params):

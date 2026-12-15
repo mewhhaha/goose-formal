@@ -457,7 +457,11 @@ instruction stream, including when a helper call disappears.
 ## Scalar field updates
 
 A void function taking an exclusive record may update projected fields.
-All pointers derived from this borrow refer to one evolving map. Each
+Exactly one record in the leading group of references is writable.
+Its position follows the parameter list. For example, the watch session
+is the second parameter in both [save](../examples/records/save)
+and [restore](../examples/records/restore), and writable only in save.
+All pointers derived from the writable borrow refer to one evolving map. Each
 entry carries its byte offset, declaration ordinal and typed value.
 Callees share the map, so a pointer saved before a call sees subsequent
 writes. An unrecognized address, incompatible type or partial store

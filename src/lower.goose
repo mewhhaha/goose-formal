@@ -74,10 +74,26 @@ fn writer(ir: IR, f: Node) -> bool {
 
 // A void function can also expose the final scalar fields of a single
 // exclusive record. Cursors have a separate, fixed state representation.
+fn edit_slot(ir: IR, f: Node) -> i64 {
+    if f.left >= 0 { return -1; }
+    var id = f.first;
+    var slot: i64 = 0;
+    var result: i64 = -1;
+    while id >= 0 {
+        let p = ir.nodes[id];
+        if !projected(ir, p.ty) { break; }
+        if ir.types[p.ty].flags == 0 {
+            if result >= 0 { reject(ir, p, "expected one writable record"); }
+            result = slot;
+        }
+        id = p.next;
+        slot += 1;
+    }
+    return result;
+}
+
 fn edits(ir: IR, f: Node) -> bool {
-    if f.first < 0 || f.left >= 0 { return false; }
-    let ty = ir.nodes[f.first].ty;
-    return projected(ir, ty) && ir.types[ty].flags == 0;
+    return edit_slot(ir, f) >= 0;
 }
 
 fn check_function(ir: IR, f: Node) {
@@ -163,7 +179,7 @@ fn record_local(c: Context, arg: Node) -> i64 {
             let param = ir.nodes[id];
             if !projected(ir, param.ty) { break; }
             if arg.symbol == param.symbol && arg.ty == param.ty {
-                return if slot == 0 && c.cell >= 0 { c.cell } else { slot };
+                return if c.cell >= 0 && slot == edit_slot(ir, c.function) { c.cell } else { slot };
             }
             id = param.next;
             slot += 1;
@@ -869,7 +885,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                    !(formal.flags == 4 && formal.array_kind == 5 && byte_slice(formal) &&
                      byte_slice(ir.types[ir.nodes[arg_id].ty])) { reject(ir, n, "argument conversion"); }
                 if arg_id != n.first { out.append(", "); }
-                if mutates && arg_id == n.first {
+                if mutates && !edits(ir, f) && arg_id == n.first {
                     if ir.nodes[arg_id].kind != N_NAME || ir.nodes[arg_id].symbol != ir.nodes[c.function.first].symbol {
                         reject(ir, n, "expected reborrow of the exclusive reference");
                     }
@@ -1578,7 +1594,8 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         return;
     }
     var bindings: Binding[>..] = [];
-    var cell = if stateful(ir, f) { 0 } else { -1 };
+    let output_slot = edit_slot(ir, f);
+    var cell = if output_slot >= 0 { output_slot } else if stateful(ir, f) { 0 } else { -1 };
     if cell >= 0 { work.memory = true; }
     out.append(str("def fn", index, "("));
     var id = f.first;
@@ -1587,7 +1604,7 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         if p.kind != N_PARAM || p.symbol < 0 { reject(ir, p, "unsupported parameter"); }
         if bindings.len > 0 && (cursor_type(ir, p.ty) || buffer_type(ir, p.ty) ||
            (projected(ir, p.ty) && (!projected(ir, bindings[bindings.len - 1].ty) ||
-            (cell >= 0 && (!edits(ir, f) || ir.types[p.ty].flags != 4))))) {
+            (cell >= 0 && output_slot < 0)))) {
             reject(ir, p, "expected leading read-only record references");
         }
         if bindings.len > 0 { out.append(", "); }
@@ -1614,7 +1631,7 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
             edit(Context { ir, bindings, f, cell }, change, work, out);
             out.push(10);
             cell = bindings.len;
-            bindings.push(Binding { -1, ir.nodes[f.first].ty });
+            bindings.push(Binding { -1, bindings[output_slot].ty });
             id = action.next;
         }
         out.append("  ");

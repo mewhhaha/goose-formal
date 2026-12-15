@@ -273,6 +273,12 @@ def prepare(ls: Locals, base: State) -> State:
   match ls:
     case SetAt{i, Dest{addr, 0n}, rest}:
       Returning{base, BaseLocals{}, BaseLocals{}, 0n}
+    # Exactly one writable record can occur among the read-only
+    # arguments. Its Wasm parameter index follows declaration order.
+    case SetAt{i, Mutable{ptr, 0n, fields}, rest}:
+      Editing{Saved{}, fields}
+    case SetAt{i, Record{ptr, at, fields}, rest}:
+      prepare(rest,base)
     case _:
       base
 

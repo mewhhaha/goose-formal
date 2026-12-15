@@ -521,9 +521,10 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 f"Each observed scalar has its declared bit width. Missing trailing values denote zero. "
                 f"Observed columns are {columns or 'none'}.")
         if not captured.results and len(captured.records) > 1:
+            writable, = [i for i, r in enumerate(captured.records, 1) if not r["name"].startswith("const ")]
             receipt["assumptions"].append(
-                "The first record is writable and disjoint from every read-only input. "
-                "The result is the final projection of the first record.")
+                f"Record parameter {writable} is writable and disjoint from every read-only input. "
+                "The result is the final projection of that record.")
         elif not captured.results:
             receipt["assumptions"].append(
                 "The referenced record is exclusive and disjoint from all other inputs. "

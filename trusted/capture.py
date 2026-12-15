@@ -798,11 +798,12 @@ class Projection:
         if not results:
             require(params, "expected an exclusive reference for a void function")
             ty = row(self.types, params[0]["type_id"])
-            require(ty["kind"] == 7 and ty["flags"] == 0, "expected a leading exclusive reference")
+            require(ty["kind"] == 7, "expected a leading reference")
             buf = row(self.types, ty["element"])
             if buf["kind"] == 8:
                 projected = self.record_reference(ty["id"])
             else:
+                require(ty["flags"] == 0, "expected a leading exclusive reference")
                 require(buf["kind"] == 5 and buf["array_kind"] == 3 and buf["element"] == 6
                         and buf["flags"] == buf["storage"] == 0 and buf["count"] == -1,
                         "expected an ordinary dynamic byte buffer")
@@ -825,7 +826,6 @@ class Projection:
                 ty = row(self.types, param["type_id"])
                 if ty["kind"] != 7:
                     break
-                require(results or ty["flags"] == 4, "only the first record may be writable")
                 references.append(self.record_reference(ty["id"]))
             if len(references) > 1:
                 projected = {**projected, "others": references[1:]}
@@ -876,6 +876,9 @@ class Projection:
         prefixes = []
         if projected and not results:
             require(statements, "empty record body")
+            writable = [i for i, r in enumerate(references) if row(self.types, r["id"])["flags"] == 0]
+            require(len(writable) == 1, "expected one writable record")
+            output = slots[writable[0]]
             for n in statements:
                 if n["kind"] == 33:
                     self.record(n)
@@ -883,9 +886,9 @@ class Projection:
                     require(n["next"] == -1 and n["symbol"] == fn["symbol"] and len(actions) == 1,
                             "expected a final record action")
                     n = actions[0]
-                tree = self.edit_action(n, scope, slots[0])
+                tree = self.edit_action(n, scope, output)
                 if n["next"] != -1:
-                    prefixes.append(f"G.Let{{{slots[0]}n, {tree},")
+                    prefixes.append(f"G.Let{{{output}n, {tree},")
         elif writer:
             tree = self.writer_body(fn, statements, scope, slots[0], writer)
         else:

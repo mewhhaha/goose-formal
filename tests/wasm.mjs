@@ -1936,28 +1936,32 @@ if (name === "at" && signature.projected) {
       }
     }
   }
-} else if (name === "ws_restore_prog_scalars") {
+} else if (name === "ws_restore_prog_scalars" || name === "ws_save_prog_scalars") {
   const memory = instance.exports.memory.buffer;
   const bytes = Buffer.from(memory);
-  // Destination offsets in packed Program, source offsets in aligned WatchSession.
+  const save = name === "ws_save_prog_scalars";
+  // Packed Program offset, aligned WatchSession offset and optional byte width.
   const fields = [[104,40], [112,48], [211,56,1], [212,57,1], [240,64], [88,80], [36,88],
                   [256,96,1], [257,104], [265,112], [273,120], [281,128]];
+  if (save) fields.push([76, 72]); // type_indexed is saved only
+  const copies = save ? fields.map(([a, b, width]) => [b, a, width]) : fields;
   for (const [p, ws] of [[131, bytes.length - 1792], [bytes.length - 374, 2048], [4099, 4480]]) {
+    const [target, source] = save ? [ws, p] : [p, ws];
     for (let flags = 0; flags < 8; flags++) {
       bytes.fill(0xa5, p, p + 374);
       bytes.fill(0x5a, ws, ws + 1792);
       let bit = 0;
-      fields.forEach(([dest, src, width], i) => {
+      copies.forEach(([dest, src, width], i) => {
         if (width === 1) {
           const value = (flags >>> bit++) & 1;
-          bytes[ws + src] = value;
-          bytes[p + dest] = 1 - value;
+          bytes[source + src] = value;
+          bytes[target + dest] = 1 - value;
         } else {
-          bytes.writeBigInt64LE(ids[(i + flags) % ids.length] ^ (BigInt(i) << 54n), ws + src);
+          bytes.writeBigInt64LE(ids[(i + flags) % ids.length] ^ (BigInt(i) << 54n), source + src);
         }
       });
       const expected = Buffer.from(bytes);
-      for (const [dest, src, width = 8] of fields) bytes.copy(expected, p + dest, ws + src, ws + src + width);
+      for (const [dest, src, width = 8] of copies) bytes.copy(expected, target + dest, source + src, source + src + width);
       assert.equal(call(p, ws), undefined);
       assert.equal(instance.exports.memory.buffer, memory);
       assert(bytes.equals(expected));
