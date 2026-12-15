@@ -711,6 +711,12 @@ def changed_compiler_code(work, folder, name):
             raise AssertionError("unexpected reference tag")
         modified = original.replace(tag, "W.Const64{8n}").replace(encoded, "66n, 8n, 81n")
         location = "stop"
+    elif name == "cc_memo_get2":
+        encoded = "118n, 65n, 3n, 113n"
+        if original.count("W.Shr32{}") != 1 or original.count(encoded) != 1:
+            raise AssertionError("unexpected flag shift")
+        modified = original.replace("W.Shr32{}", "W.Shl32{}").replace(encoded, "116n, 65n, 3n, 113n")
+        location = "Target.execution"
     elif name == "same_name":
         # Admit a zero key on the left. The other token can then
         # bypass spelling comparison even though the first lacks a key.
@@ -918,7 +924,7 @@ def compiler_examples(work):
     for name, folder in folders.items():
         run("node", ROOT / "tests/wasm.mjs", folder)
     for name in ("wb_u", "wb_s", "wb_s_width", "same_bytes", "same_name", "token_is", "bytes_hash", "lin_scope_is_inside",
-                 "operation_value_type", "node_extra_slot"):
+                 "operation_value_type", "node_extra_slot", "cc_memo_get2"):
         changed_compiler_code(work, folders[name], name)
     changed_token_start(work, folders["token_text"])
     unchecked_links(work, folders["lin_scope_is_inside"])

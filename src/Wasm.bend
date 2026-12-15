@@ -380,6 +380,8 @@ def greater(a: Nat, b: Nat) -> Bool:
 
 def compare(instr: Instr, +a: Nat, +b: Nat, modulus: Nat) -> Slot:
   match instr:
+    case ShrS64{}:
+      Long{S.signed_shift(a,B.low(6n,b))}
     case And64{}:
       Long{B.masked(64n,a,b)}
     case Eq64{}:
@@ -938,6 +940,18 @@ def pages(ls: Locals) -> Bool:
 def page_input(+ls: Locals, x: Slot, s: Stack, state: State) -> Flow:
   Fork{pages(shared(ls)), Run{ls, Push{x, s}, state}, Trap{}}
 
+def multiply64(a: Nat, b: Nat, s: Stack, ls: Locals, state: State) -> Flow:
+  match a:
+    case 2n:
+      +b = b
+      Run{ls, Push{Long{S.sum(64n,b,b)}, s}, state}
+    case x:
+      match b:
+        case 1n:
+          Run{ls, Push{Long{x}, s}, state}
+        case _:
+          Trap{}
+
 def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget: Nat) -> Flow:
   match i stack:
     case Get{n} s:
@@ -973,6 +987,9 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     # symbolic input can still be ORed with another known flag.
     case Or32{} Push{Flag{b}, Push{OpaqueBit{}, s}}:
       Fork{b, Run{ls, Push{Flag{True{}}, s}, state}, Trap{}}
+    # Offset retains the original index until its 32-bit use.
+    case Ne32{} Push{Offset{b}, Push{Full32{a}, s}}:
+      Run{ls, Push{Flag{Nat.is_ne(a,B.low(32n,b))}, s}, state}
     case Ne32{} Push{Flag{+b}, Push{Flag{a}, s}}:
       Run{ls, Push{Flag{Bool.pick(Bool,a,Bool.not(b),b)}, s}, state}
     # The page table lookup and resets are outside this profile.
@@ -1062,8 +1079,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Fork{Nat.is_lt(n,64n),Run{ls, Push{Long{B.high(n,x)}, s}, state},Trap{}}
     case Mul64{} Push{Pattern{bits}, Push{Long{x}, s}}:
       Run{ls, Push{Long{S.by_literal(64n,x,bits)}, s}, state}
-    case Mul64{} Push{Long{1n}, Push{Long{n}, s}}:
-      Run{ls, Push{Long{n}, s}, state}
+    case Mul64{} Push{Long{b}, Push{Long{a}, s}}:
+      multiply64(a,b,s,ls,state)
     case Extend32{} Push{Used{n, spare}, s}:
       Run{ls, Push{Used64{n, spare}, s}, state}
     case Add64{} Push{Long{by}, Push{Used64{n, +spare}, s}}:
@@ -1180,6 +1197,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Small{B.low(8n, x)}, s}, state}
     case And32{} Push{LowMask{}, Push{Full32{x}, s}}:
       Run{ls, Push{Half{B.low(16n, x)}, s}, state}
+    case Shr32{} Push{Full32{b}, Push{Full32{a}, s}}:
+      Run{ls, Push{Full32{B.high(B.low(5n,b),a)}, s}, state}
     case Shr32{} Push{Offset{8n}, Push{Half{x}, s}}:
       Run{ls, Push{Half{B.high(8n, x)}, s}, state}
     case Shr32{} Push{Offset{8n}, Push{Full32{x}, s}}:
@@ -1188,12 +1207,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Full32{B.high(16n, x)}, s}, state}
     case Shr32{} Push{Offset{24n}, Push{Full32{x}, s}}:
       Run{ls, Push{Full32{B.high(24n, x)}, s}, state}
-    case ShrS64{} Push{Long{14n}, Push{Wide{x}, s}}:
-      Run{ls, Push{Wide{S.signed_shift(x,14n)}, s}, state}
+    case ShrS64{} Push{Long{n}, Push{Wide{x}, s}}:
+      Run{ls, Push{Wide{S.signed_shift(x,B.low(6n,n))}, s}, state}
     case Shr64{} Push{Long{14n}, Push{Wide{x}, s}}:
       Run{ls, Push{Wide{B.high(14n,x)}, s}, state}
-    case ShrS64{} Push{Long{7n}, Push{Wide{x}, s}}:
-      Run{ls, Push{Wide{S.signed_shift(x,7n)}, s}, state}
     case Shr64{} Push{Long{7n}, Push{Wide{x}, s}}:
       Run{ls, Push{Wide{B.high(7n,x)}, s}, state}
     case Shr64{} Push{Long{32n}, Push{Wide{x}, s}}:

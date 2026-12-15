@@ -577,6 +577,11 @@ def execute_simulation(e, env, m):
       unary(~S.wrap_i16, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
     case G.Widen16{x}:
       unary(~S.widen16, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
+    case G.Cast32{x}:
+      +v = G.execute(x,env,S.Exact{})
+      +w = G.execute(x,env,S.Modulo{m})
+      filtered(S.fits32(v), S.apply(~S.narrow,S.word(32n),v), S.apply(~S.narrow,S.word(32n),w),
+        strict(~S.narrow,S.word(32n),S.word(32n),v,w,{==},execute_simulation(x,env,m)))
     case G.Widen32{x}:
       unary(~S.widen32, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
     case G.Reinterpret{w, x}:

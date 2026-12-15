@@ -105,6 +105,7 @@
   {"function": "cg_wasm_type", "module": "codegen.goose", "proofs": "codegen/type"},
   {"function": "cg_size", "module": "codegen.goose", "proofs": "codegen/size"},
   {"function": "cg_slot_size", "module": "codegen.goose", "proofs": "codegen/slot-size"},
+  {"function": "cc_memo_get2", "module": "codegen_c_storage.goose", "proofs": "memo/cc", "contracts": "memo/cc/conditions.json"},
   {"function": "cg_type_kind", "module": "codegen.goose", "proofs": "tables/kind"},
   {"function": "cc_kind", "module": "codegen_c_storage.goose", "proofs": "tables/kind"},
   {"function": "life_covers", "module": "checker_lifetimes.goose", "proofs": "lifetimes/covers"},

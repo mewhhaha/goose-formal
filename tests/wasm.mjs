@@ -181,7 +181,8 @@ function programTables(nodes, types, symbols, destinations) {
                             ["left", 36, 32], ["right", 40, 32], ["third", 44, 32], ["type", 48, 32], ["symbol", 52, 32]]);
   rows(20, 1093, 180, types, [["kind", 0], ["element", 8], ["count", 16], ["declaration", 24],
                                ["flags", 40], ["size", 56], ["array", 72], ["storage", 80],
-                               ["length", 88], ["pool", 104], ["indexType", 112]]);
+                               ["length", 88], ["pool", 104], ["indexType", 112], ["memo", 152],
+                               ["memoId", 160, 32], ["memoFlags", 164, 32]]);
   rows(48, 1133, 112, symbols, [["type", 8], ["node", 16], ["flags", 40], ["owner", 56], ["index", 72]]);
   if (destinations) rows(53, 1173, 67, destinations, [["type", 0], ["elements", 24, 8]], c);
   const readOnly = run => {
@@ -1863,6 +1864,27 @@ if (name === "at" && signature.projected) {
   if (requiredRows.includes(name)) {
     assert.throws(() => call(record, BigInt(rows.length)), /unreachable|unexpected import call/);
   }
+} else if (["cc_memo_get2", "cg_memo_bits", "cg_memo_get"].includes(name)) {
+  const types = [0n, 1n, 2n, 3n, 0xace4n, 0xffffn, 0x80000000n, -1n].map((flags, i) => ({
+    memoId: i, memoFlags: Number(BigInt.asIntN(32, flags)),
+    memo: (BigInt(i + 1) << 16n) | (flags & 65535n)
+  }));
+  types.push({memoId: -1, memoFlags: -1, memo: -1n}, {memoId: 0, memoFlags: -1, memo: 0x1ffffn});
+  const {p, readOnly} = programTables([], types, []);
+  readOnly(() => {
+    types.forEach(({memo, memoId, memoFlags}, i) => {
+      const id = BigInt(i);
+      for (let j = 0; j < 32; ++j) {
+        if (name === "cc_memo_get2") {
+          assert.equal(call(p, id, j), memoId === i ? (memoFlags >>> j) & 3 : 0);
+        } else {
+          const n = BigInt(j);
+          const bits = (memo >> 16n) === id + 1n ? (memo >> (2n * n)) & 3n : 0n;
+          assert.equal(call(p, id, n), name === "cg_memo_bits" ? bits : (bits & 1n) ? bits >> 1n : -1n);
+        }
+      }
+    });
+  });
 } else if (["cg_type_kind", "cc_kind", "opt_may_contain_array"].includes(name)) {
   const memory = instance.exports.memory.buffer;
   const bytes = Buffer.from(memory);

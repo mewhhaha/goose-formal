@@ -600,12 +600,29 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         out.push(')');
     } else if n.kind == N_BINARY && n.integer == 44 && n.ty >= I64 && n.ty <= U64 && n.aux == n.ty {
         let amount = ir.nodes[n.right];
-        if ir.nodes[n.left].ty != n.ty || amount.kind != N_INTEGER || amount.ty != I64 ||
-           amount.integer < 0 || amount.integer >= (if n.ty == I64 { 64 } else { 8 << (n.ty - U8) }) {
-            reject(ir, n, "expected an in-range constant right shift");
+        let constant = amount.kind == N_INTEGER;
+        if ir.nodes[n.left].ty != n.ty || n.symbol >= 0 ||
+           (constant && (amount.ty != I64 || amount.integer < 0 ||
+             amount.integer >= (if n.ty == I64 { 64 } else { 8 << (n.ty - U8) }))) ||
+           (!constant && (amount.ty != n.ty || (n.ty != I64 && n.ty != U32))) {
+            reject(ir, n, "expected an in-range constant or matching i64 or u32 right shift");
         }
         out.append(if n.ty == I64 { "S.apply(~S.shr_signed, " } else { "S.apply(~S.shr, " });
         expr(c, n.left, work, out); out.append(", ");
+        if !constant {
+            let bits = if n.ty == I64 { 6 } else { 5 };
+            out.append(str("S.apply(~S.narrow, S.word(", bits, "n), S.checked_signed(S.Exact{}, ", bits, "n, "));
+        }
+        expr(c, n.right, work, out);
+        if !constant { out.append("))"); }
+        out.push(')');
+    } else if n.kind == N_BINARY && n.integer == 23 && n.ty == I64 && n.aux == I64 && n.symbol < 0 &&
+              ir.nodes[n.left].kind == N_INTEGER && ir.nodes[n.left].ty == I64 && ir.nodes[n.left].integer == 2 &&
+              ir.nodes[n.left].coerced < 0 && ir.nodes[n.right].kind == N_NAME && ir.nodes[n.right].ty == I64 {
+        // Doubling a local has exactly the overflow condition of adding it to itself.
+        work.arithmetic = true;
+        out.append("S.calculate(S.Plus{}, False{}, S.Exact{}, ");
+        expr(c, n.right, work, out); out.append(", ");
         expr(c, n.right, work, out); out.push(')');
     } else if n.kind == N_BINARY && (n.integer == 51 || n.integer == 23) &&
               n.ty >= U8 && n.ty <= U64 && n.aux == n.ty && n.symbol < 0 &&
@@ -657,6 +674,9 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         expr(c, n.right, work, out);
         if ir.nodes[n.right].ty == I16 || widen_right { out.push(')'); }
         out.push(')');
+    } else if n.kind == N_CAST && (n.flags & F_WRAPPING_CAST) == 0 &&
+              n.ty == I32 && ir.nodes[n.left].ty == I64 {
+        out.append("S.cast32(S.Exact{}, "); expr(c, n.left, work, out); out.push(')');
     } else if n.kind == N_CAST && (n.flags & F_WRAPPING_CAST) == 0 &&
               n.ty == I64 && ir.nodes[n.left].ty == I32 {
         out.append("S.widen32("); expr(c, n.left, work, out); out.push(')');

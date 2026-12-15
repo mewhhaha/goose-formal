@@ -388,6 +388,22 @@ def checked_signed(policy: Policy, k: Nat, +v: Value) -> Value:
     case Modulo{m}:
       v
 
+# Signed narrowing preserves either a nonnegative magnitude or a
+# negative word whose low 32 bits sign-extend back to the input.
+def fits32(v: Value) -> Bool:
+  match v:
+    case Good{Word{+x}}:
+      Bool.or(Bool.not(Z.high(31n,x)),Nat.is_eq(B.extend(31n,32n,B.low(32n,x)),x))
+    case _:
+      False{}
+
+def cast32(policy: Policy, +v: Value) -> Value:
+  match policy:
+    case Exact{}:
+      within(fits32(v),apply(~narrow,word(32n),v))
+    case Modulo{m}:
+      apply(~narrow,word(32n),v)
+
 type Op is Data:
   BitXor{width: Nat}
   Multiply{width: Nat}

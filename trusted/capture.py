@@ -1785,6 +1785,15 @@ class Projection:
             values = [term(n[side]) for side in ("left", "right")]
             a, b = [f"G.Widen32{{{v}}}" if t == 4 else v for t, v in zip(types, values)]
             return f"G.Compute{{S.{op}{{}}, False{{}}, {a}, {b}}}"
+        if k == 19 and t["text"] == "*" and ty == 5:
+            factor, value = row(nodes, n["left"]), row(nodes, n["right"])
+            require(n["aux"] == 5 and sym == -1 and n["integer"] == t["kind"] == 23
+                    and factor["kind"] == 12 and factor["integer"] == 2 and factor["type_id"] == 5
+                    and value["kind"] == 17 and value["type_id"] == 5, "expected twice an i64 name")
+            require(term(n["left"]) == "G.Integer{2n}", "expected an unconverted factor of two")
+            self.arithmetic = True
+            arg = term(n["right"])
+            return f"G.Compute{{S.Plus{{}}, False{{}}, {arg}, {arg}}}"
         if k == 19 and t["text"] in ("^", "*") and ty in (6, 7, 8, 9):
             op, kind = ("BitXor", 51) if t["text"] == "^" else ("Multiply", 23)
             require(sym == -1 and t["kind"] == n["integer"] == kind
@@ -1799,11 +1808,17 @@ class Projection:
         if k == 19 and t["text"] == ">>":
             amount = row(nodes, n["right"])
             require(ty in (5, 6, 7, 8, 9) and ty == n["aux"] == row(nodes, n["left"])["type_id"]
-                    and sym == -1 and n["integer"] == t["kind"] and amount["kind"] == 12
-                    and amount["type_id"] == 5 and 0 <= amount["integer"] < TYPES[ty][3],
-                    "expected an in-range constant right shift")
+                    and sym == -1 and n["integer"] == t["kind"] == 44, "expected built-in right shift")
             tag = "SignedShr" if ty == 5 else "Shr"
-            return f"G.{tag}{{{term(n['left'])}, {term(n['right'])}}}"
+            left, count = term(n["left"]), term(n["right"])
+            if amount["kind"] == 12:
+                require(amount["type_id"] == 5 and 0 <= amount["integer"] < TYPES[ty][3],
+                        "expected an in-range constant right shift")
+            else:
+                require(ty in (5, 8) and amount["type_id"] == ty, "expected matching i64 or u32 shift count")
+                bits = 6 if ty == 5 else 5
+                count = f"G.Narrow{{{bits}n, G.CheckedSigned{{{bits}n, {count}}}}}"
+            return f"G.{tag}{{{left}, {count}}}"
         if k == 19 and t["text"] == "&":
             require(sym == -1 and t["kind"] == n["integer"] == 49 and ty in (5, 6, 8, 9)
                     and ty == n["aux"] == row(nodes, n["left"])["type_id"] == row(nodes, n["right"])["type_id"],
@@ -1839,6 +1854,8 @@ class Projection:
             return f"G.If{{{term(n['left'])}, {term(n['right'])}, {term(n['third'])}}}"
         if k == 11 and row(nodes, n["first"])["next"] == -1:
             return "G.Block{" + term(n["first"]) + "}"
+        if k == 45 and ty == 4 and row(nodes, n["left"])["type_id"] == 5 and not n["flags"] & 512:
+            return f"G.Cast32{{{term(n['left'])}}}"
         if k == 45 and ty in (5, 7, 8, 9) and not n["flags"] & 512:
             src = row(nodes, n["left"])["type_id"]
             if ty == 5 and src == 4:

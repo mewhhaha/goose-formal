@@ -117,7 +117,7 @@ def instruction(r, op, images=None, byte_result=False):
         return "Copy{}"
     if op == 0x41:
         n = r.byte()
-        # Both views encode exactly the same i32.const. Byte-valued
+        # Both views encode exactly the same i32.const. Unsigned byte and u32
         # expressions use the integer view for 0 and 1 as well.
         if n in (0, 1) and not byte_result:
             return "True32{}" if n else "False32{}"
@@ -596,7 +596,7 @@ def decode(ir, captured, source, stats, module):
                 calls.extend(bodies[j].calls)
                 return arity
 
-            code = sequence(reader, call, images=images, byte_result=i == main and captured.results == [6])
+            code = sequence(reader, call, images=images, byte_result=i == main and captured.results in ([6], [8]))
             reader.done()
             bodies[i] = Body(instructions, code, calls)
             active.remove(i)

@@ -131,6 +131,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.WrapI16{enforce(x, rules)}
     case G.Widen16{x}:
       G.Widen16{enforce(x, rules)}
+    case G.Cast32{x}:
+      G.Cast32{enforce(x,rules)}
     case G.Widen32{x}:
       G.Widen32{enforce(x, rules)}
     case G.CheckedSigned{k, x}:
