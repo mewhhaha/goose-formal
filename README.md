@@ -702,17 +702,23 @@ statement about the emitted instructions.
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [209 functions](examples/compiler.json)
-in that build. They include 202 compiler routines and seven
+as one optimized Wasm library and proves [211 functions](examples/compiler.json)
+in that build. They include 204 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 See [bootstrap and platform assumptions](docs/platform.md) for the
 two-generation comparison, 44 Wasm imports and 52 platform declarations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,594 implemented top-level functions in the checked selfhost sources
+2,592 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
+- [Lifetime mask membership](examples/lifetimes/mask) covers indices 0
+  through 63. Ordinary masks use only the first 62 bits. The all-ones
+  sentinel matches every index in the domain.
+- [The signed cache writer](examples/emission/i32) accepts the entire
+  signed i32 range, including negative values. It appends four
+  little-endian bytes and proves readback of their bit pattern.
 - [Saving](examples/records/save) copies thirteen scalar fields from
   Program into WatchSession. [Restoring](examples/records/restore)
   copies twelve back. Only save copies `type_indexed`. The two records

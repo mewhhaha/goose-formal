@@ -18,6 +18,20 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## Full replay at 57f76b5
+
+The three [memo readers](../examples/memo) from the experiment below
+passed full replay together with the previous 204 functions. Of the 207
+members, 129 have no source entry requirement and 78 have one. Seven
+conditional pairs matched, 113 pairs reached unconditional members and
+three reached a specialization outside the plan. There were 372
+declarations blocked in a callee.
+
+The source projection accepted two more functions, `life_mask_has` and
+`cache_put_i32`. Neither had a proof in that build. The checked cast,
+variable shift and doubling rules therefore moved five declarations
+through projection, including two outside the 61 in the experiment.
+
 ## Full replay at 0bc5563
 
 The pinned compiler and library flags below produced the same checked
@@ -31,6 +45,7 @@ condition and 75 have one. Wasm layout assumptions still apply.
 | b0de783 | 202 | 202 | 202 | 202 | 2,601 |
 | d5e4f1d | 203 | 203 | 203 | 203 | 2,600 |
 | 0bc5563 | 204 | 204 | 204 | 204 | 2,599 |
+| 57f76b5 | 209 | 207 | 207 | 207 | 2,596 |
 
 Only three first diagnostics changed across the 2,803 declarations.
 Gooxedo now proves the signed field increment in
@@ -63,10 +78,10 @@ source syntax checking. No placeholder reached the verifier.
 
 The three candidates were `cc_memo_get2`, `cg_memo_bits` and
 `cg_memo_get`. The last trial exposed 33 unsupported statements and
-19 reference mismatches. The experiment was discarded. Implementing
-the cast, shift and multiplication rules in the source and Wasm
-interpreters could admit up to three of these 61 immediately. Proving
-their bounds is additional work. Further coverage in this group needs
+19 reference mismatches. The placeholders were discarded.
+The [implemented rules](../src/Narrowing.bend) cover a checked i32
+cast, shifts by a word with checked range, and doubling by an i64
+constant of two. Further coverage in this group needs
 branch and reference handling across calls.
 
 ## Baseline at 65dad4e

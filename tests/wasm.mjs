@@ -1967,6 +1967,14 @@ if (name === "at" && signature.projected) {
       assert(bytes.equals(expected));
     }
   }
+} else if (name === "life_mask_has") {
+  const masks = new Set([0n, -1n, -2n, 0x5555555555555555n]);
+  for (let bit = 0n; bit < 64n; bit++) masks.add(1n << bit);
+  for (const mask of masks) for (let index = 0n; index < 64n; index++) {
+    const expected = mask === -1n || (index < 62n && (mask & (1n << index)) !== 0n);
+    assert.equal(call(mask, index), Number(expected));
+  }
+  console.log(name, masks.size * 64, "mask comparisons");
 } else if (name === "life_reset_validation") {
   // Independent packed LifeFrame layout, including both embedded LifeValues.
   const memory = instance.exports.memory.buffer;
@@ -2962,9 +2970,10 @@ if (name === "at" && signature.projected) {
     }
   }
   console.log(name, checks, "memory comparisons");
-} else if (name.startsWith("write_") || name === "wb_byte" || /^cache_put_u(8|32|64)$/.test(name)) {
+} else if (name.startsWith("write_") || name === "wb_byte" || name === "cache_put_i32" || /^cache_put_u(8|32|64)$/.test(name)) {
   const byteMask = name === "wb_byte" || name === "cache_put_u8";
   const [, kind, bits, order] = byteMask ? [name, "i", "8", "le"] :
+    name === "cache_put_i32" ? [name, "i", "32", "le"] :
     name.startsWith("cache_put_u") ? [name, "u", name.slice(-2), "le"] :
     /^write_([iuf])(8|16|32|64)(le|be)?$/.exec(name);
   const inputBits = byteMask ? 64 : Number(bits);
@@ -3007,7 +3016,7 @@ if (name === "at" && signature.projected) {
         view[set](base + len, width === 8 ? raw : Number(BigInt.asUintN(Number(bits), raw)), order === "le");
         for (let i = base + len; i < base + len + width; i++) actual[i] = expected[i] ^ 255;
         const value = kind === "i" ? BigInt.asIntN(inputBits, raw) : raw;
-        assert.equal(write(header, inputBits === 64 ? value : Number(value)), undefined);
+        assert.equal(write(header, inputBits === 64 || name === "cache_put_i32" ? value : Number(value)), undefined);
         assert.equal(instance.exports.memory.buffer, memory);
         assert.equal(instance.exports.a.value, 0);
         assert(actual.equals(expected), `${name} payload ${raw} at length ${len}`);

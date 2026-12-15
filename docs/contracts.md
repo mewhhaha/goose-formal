@@ -154,6 +154,13 @@ totality. `sub-safe` and `i64.sub` have the corresponding meaning for
 subtraction. Use signed i64 operands or integer literals. For i32
 parameters use `["widen", x]` first.
 
+The [signed cache writer](../examples/emission/i32) requires
+`["fits-i32", "v"]`. The contract compares the original i64 with
+the sign extension of its low 32 bits. The [cast proof](../src/Narrowing.bend)
+relates this independent test to the checked conversion, so negative
+values down to −2³¹ are included. The writer appends four little-endian
+bytes, and the reader recovers the 32-bit pattern.
+
 Conditions can be path dependent. In [cg_align](../examples/codegen/align.json),
 an alignment of one bypasses all arithmetic. On the other path,
 `value + alignment` must fit before the contract uses that sum in the
@@ -490,6 +497,7 @@ a parameter or a JSON array with the operation first.
 | `4294967295` and other `2^k - 1` up to `k = 63` | Exact width limits. Write the integer in decimal. The model represents large limits symbolically. |
 | `["!", a]`, `["&&", a, b]`, `["||", a, b]` | Boolean operations with short-circuit evaluation |
 | `["if", test, yes, no]` | Evaluate the selected arm. Both arms must be Boolean or both must be words. |
+| `["fits-i32", x]` | An i64 is unchanged by truncation to 32 bits followed by sign extension |
 | `["widen", x]` | Sign-extend an i16 to i32 or an i32 to i64 |
 | `["+", a, b]` | Addition of natural magnitudes without truncation |
 | `["add-safe", x, y]`, `["sub-safe", x, y]` | Whether the mathematical signed result is representable in i64 |

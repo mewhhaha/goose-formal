@@ -1,0 +1,1 @@
+[{"function":"cache_put_i32","requires":["fits-i32","v"]}]

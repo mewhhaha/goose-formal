@@ -148,6 +148,10 @@ def condition(expr, args):
     if op in ("==", "!=") and kinds == ["bit", "bit"]:
         yes, no = terms[1], ("G.Not", terms[1])
         return "bit", ("G.If", terms[0], yes, no) if op == "==" else ("G.If", terms[0], no, yes)
+    if op == "fits-i32" and kinds == ["i64"]:
+        # State the range test independently of the checked cast.
+        low = ("G.Narrow", 32, *terms)
+        return "bit", ("G.Binary", ("S.Eq",), ("G.Widen32", low), *terms)
     if op == "widen" and kinds == ["i16"]:
         return "i32", ("G.Widen16", *terms)
     if op == "widen" and kinds == ["i32"]:

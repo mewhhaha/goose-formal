@@ -725,6 +725,14 @@ def changed_compiler_code(work, folder, name):
         modified = original.replace("W.Const64{2n}", "W.Const64{3n}")
         modified = modified.replace(encoded, "66n, 3n, 32n, 2n, 126n, 135n")
         location = "Target.execution"
+    elif name == "life_mask_has":
+        # The reserved index 62 must match only the all-ones sentinel.
+        encoded = "66n, 62n, 83n"
+        if original.count("W.Const64{62n}") != 1 or original.count(encoded) != 1:
+            raise AssertionError("unexpected lifetime mask cutoff")
+        modified = original.replace("W.Const64{62n}", "W.Const64{63n}")
+        modified = modified.replace(encoded, "66n, 63n, 83n")
+        location = "Target.execution"
     elif name == "ws_restore_prog_scalars":
         # Load the source declaration index instead of the program entry.
         encoded = "65n, 40n, 106n, 65n, 8n"
@@ -947,7 +955,7 @@ def compiler_examples(work):
         run("node", ROOT / "tests/wasm.mjs", folder)
     for name in ("wb_u", "wb_s", "wb_s_width", "same_bytes", "same_name", "token_is", "bytes_hash", "lin_scope_is_inside",
                  "operation_value_type", "node_extra_slot", "cc_memo_get2", "cg_memo_bits",
-                 "ws_restore_prog_scalars"):
+                 "life_mask_has", "ws_restore_prog_scalars"):
         changed_compiler_code(work, folders[name], name)
     changed_token_start(work, folders["token_text"])
     unchecked_links(work, folders["lin_scope_is_inside"])

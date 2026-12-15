@@ -1143,6 +1143,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Flag{Nat.is_ne(a,b)}, s}, state}
     case Ge64{} Push{Long{b}, Push{Wide{a}, s}}:
       Run{ls, Push{Flag{Nat.is_ge(a,b)}, s}, state}
+    case Eq64{} Push{Limit{True{}, bits}, Push{Long{a}, s}}:
+      Run{ls, Push{Flag{S.negative_equal(bits,a)}, s}, state}
     case Eq64{} Push{Limit{True{}, bits}, Push{Wide{a}, s}}:
       Run{ls, Push{Flag{S.negative_equal(bits,a)}, s}, state}
     case LtS64{} Push{Limit{True{}, bits}, Push{Wide{a}, s}}:
