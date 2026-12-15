@@ -2296,6 +2296,22 @@ def module_checks(work):
     first, second = record["functions"]
     source.rename(work / "hidden.goose")
     run(CLI, "replay", manifest, "--kernel-only", "--require-current")
+    # A standalone proof still encodes exactly the same bytes if we
+    # redirect it to its twin and update every saved boundary. Visibility
+    # must come from the archived source and the actual export section.
+    for own, twin in ((first, second), (second, first)):
+        folder = manifest.parent / f"function-{own['root']}"
+        moved = json.loads((folder / "receipt.json").read_bytes())
+        other = manifest.parent / f"function-{twin['root']}" / "receipt.json"
+        target = json.loads(other.read_bytes())["wasm"]
+        for key in ("function_index", "exports", "body_offset", "instruction_offset", "end_offset"):
+            moved["wasm"][key] = target[key]
+        swapped = folder / "swapped.json"
+        swapped.write_text(json.dumps(moved))
+        result = subprocess.run([CLI, "replay", swapped, "--kernel-only"], capture_output=True, text=True)
+        if not result.returncode or "Wasm entry exports differ from source" not in result.stderr:
+            raise AssertionError(f"wrong Wasm body visibility: {result}")
+        swapped.unlink()
     # An unobserved part of a symbol can leave the projection unchanged.
     # A module also binds these rows to the common checked artifact.
     rows = manifest.parent / f"function-{first['root']}" / "CheckedRows.json"

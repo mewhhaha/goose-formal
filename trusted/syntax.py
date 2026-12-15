@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 
 from .capture import TYPES, parameter_name
+from .layout import describe
 
 
 # Longest punctuation first. Comments and strings in other declarations
@@ -435,9 +436,24 @@ class Checked:
         require(start >= 0, "missing declaration keyword")
         return Parser(self.sources[self.module], start)
 
-    def check_function(self, f):
+    def check_function(self, f, wasm=False):
         decl = self.nodes[f["root"]]
-        parsed = self.parser(decl).function()
+        parser = self.parser(decl)
+        # parse_function permits modifiers between export and fn. Walk
+        # back from this exact declaration, past comments already lexed.
+        i = parser.i
+        while i and parser.tokens[i - 1][1] in ("trusted", "checkfree", "simd", "inline", "recursive", "coro"):
+            i -= 1
+        alias = parser.tokens[i - 1][1] if i and parser.tokens[i - 1][1].startswith('"') else None
+        if alias:
+            i -= 1
+        exported = bool(i and parser.tokens[i - 1][1] == "export")
+        require(exported == bool(decl["flags"] & 4), "export flag differs from source")
+        parsed = parser.function()
+        name = parsed[0][1]
+        require(name == f["function"], "function name differs from source")
+        if wasm and exported and alias:
+            require(alias == f'"{name}"', "unsupported Wasm export alias")
         params = tuple((self.at(p), parameter_name(f, p["type_id"]))
                        for p in self.children(decl["first"]))
         results = tuple("u8[:]" if f.get("slice_result") == k else TYPES[k][0] if k in TYPES
@@ -445,6 +461,7 @@ class Checked:
         self.bindings = {self.at(v)[1]: v["symbol"] for v in self.children(decl["first"])}
         expected = self.at(decl), params, results, self.shape(decl["right"])
         require(parsed == expected, f"{f['function']} differs from checked syntax")
+        return [name] if exported else []
 
     def check_intrinsic(self, root, link):
         decl = self.nodes[root]
@@ -465,11 +482,22 @@ class Checked:
         require(parsed == self.shape(decl["id"]), f"{c['name']} differs from checked syntax")
 
 
-def check_syntax(evidence, rows, data):
+def check_syntax(evidence, rows, data, target=None):
     sources = {i: source_file(raw) for i, raw in data.items()}
     checked = Checked(evidence, rows, sources)
-    for f in evidence["functions"]:
-        checked.check_function(f)
+    functions = evidence["functions"]
+    exports = [checked.check_function(f, target is not None) for f in functions]
+    if target is not None:
+        # audit_layout independently reads each export list from Module.wasm.
+        # Inlining can remove callees. Only compare bodies still present.
+        require(exports[0] == target["exports"], "Wasm entry exports differ from source")
+        for entry in target.get("callees", []):
+            if entry.get("runtime"):
+                continue
+            signature = {key: entry[key] for key in ("name", "parameters", "results")}
+            matches = [names for f, names in zip(functions[1:], exports[1:]) if describe(f) == signature]
+            require(matches and all(names == entry["exports"] for names in matches),
+                    "Wasm callee exports differ from source or are ambiguous")
     for c in (*evidence.get("constants", {}).values(), *evidence.get("globals", [])):
         checked.check_constant(c)
     for root, link in evidence.get("intrinsics", {}).items():
@@ -512,4 +540,4 @@ def replay_sources(folder, receipt):
     root = evidence["functions"][0]["source"]
     require(root in data and paths[root] == receipt.get("module", receipt["source"]),
             "wrong source for entry point")
-    check_syntax(evidence, rows, data)
+    check_syntax(evidence, rows, data, receipt.get("wasm"))
