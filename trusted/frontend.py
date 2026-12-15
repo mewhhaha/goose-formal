@@ -485,7 +485,7 @@ def saved(path, layouts=None):
 def layout_proofs(layouts):
     """Quote only natural numbers. Keep source names out of generated code."""
     require(layouts, "no record declarations to prove")
-    lines = ["import Base", "import ./Layout.bend as L", ""]
+    lines = ["import Base", "import ./Layout.bend as L", "import ./FieldFrame.bend as F", ""]
     for layout in layouts:
         root, size = layout["root"], layout["size"]
         fields = layout["fields"]
@@ -499,7 +499,8 @@ def layout_proofs(layouts):
             body += f"L.Field{{{at}n,{width}n,"
         body += f"L.End{{{size}n}}" + "}" * len(fields)
         lines.extend([f"def r{root}() -> L.Record:", "  " + body, "",
-                      f"def layout{root}() -> L.Safe(r{root}()):", f"  L.certify(r{root}(),{{==}})", ""])
+                      f"def layout{root}() -> L.Safe(r{root}()):", f"  L.certify(r{root}(),{{==}})", "",
+                      f"def frame{root}() -> F.Protected(r{root}()):", f"  F.preserve(r{root}(),layout{root}())", ""])
     return "\n".join(lines)
 
 
@@ -507,7 +508,7 @@ def audit_layout_proofs(layouts, proof):
     # Reconstruct the literal kernel tuples from the checked offsets.
     # Do not rely on the generated Bend text or a count of theorems.
     lines = proof.read_text().splitlines()
-    positions = {line: i for i, line in enumerate(lines) if line.startswith(("r", "layout"))}
+    positions = {line: i for i, line in enumerate(lines) if line.startswith(("r", "layout", "frame"))}
     for layout in layouts:
         root = layout["root"]
         fields = layout["fields"]
@@ -520,3 +521,5 @@ def audit_layout_proofs(layouts, proof):
                 f"kernel record differs for {layout['name']}")
         require(f"layout{root} : (Layout_3a_Safe +r{root}) =" in positions,
                 f"missing bounds and separation proof for {layout['name']}")
+        require(f"frame{root} : (FieldFrame_3a_Protected +r{root}) =" in positions,
+                f"missing byte preservation proof for {layout['name']}")

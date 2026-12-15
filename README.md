@@ -1495,9 +1495,12 @@ evidence. These Python checks leave the Bend proof counts unchanged.
 With `--prove-layouts`, Bend also proves [bounds and field separation](src/Layout.bend)
 for each record. For any field ordinal and any later ordinal, the first
 field's end is at most the record size and at most the later field's
-start. A root field occupies a pointer slot. The proof covers that slot.
-The pointed-to allocation needs a separate proof. The checker compares the literal
-offsets, widths and size in the BendTT input with the checked IR.
+start. The [preservation theorem](src/FieldFrame.bend) proves that a
+single byte replacement in either field leaves a read from the other
+unchanged, at any base address in the linear list model. A root field
+occupies a pointer slot. The pointed-to allocation needs a separate
+proof. The checker compares the literal offsets, widths and size in
+the BendTT input with the checked IR.
 
 The printed `layouts.json` maps record names to the generated proofs
 and records input and proof hashes. The same directory contains

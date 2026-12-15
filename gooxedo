@@ -889,13 +889,14 @@ def main():
             bend, result["bend"] = identify("bend", "version", "bend 2.0.41")
             BUILD.mkdir(exist_ok=True)
             folder = Path(tempfile.mkdtemp(prefix="layouts-", dir=BUILD))
-            for name in ("Signed.bend", "Layout.bend"):
+            for name in ("Signed.bend", "Bits.bend", "Semantics.bend", "Layout.bend", "FieldFrame.bend"):
                 shutil.copyfile(ROOT / "src" / name, folder / name)
             (folder / "Verify.bend").write_text(source)
             proof = folder / "Proof.bendtt"
             elaborate(folder, bend, kernel_path(), proof, False, None, None)
             frontend.audit_layout_proofs(layouts, proof)
             result["checks"]["layout_proofs"] = len(layouts)
+            result["checks"]["field_frame_proofs"] = len(layouts)
             result["proof_sha256"] = digest(proof.read_bytes())
             (folder / "layouts.json").write_text(json.dumps({**result, "records": layouts}, indent=2) + "\n")
             result["layouts"] = str(folder / "layouts.json")
@@ -912,7 +913,7 @@ def main():
                   f"specialized call signatures. Excluded {counts.get('external_calls', 0)} external, "
                   f"{counts.get('builtin_names', 0)} builtin and {counts.get('untyped_calls', 0)} untyped calls.")
             if args.prove_layouts:
-                print(f"Bend proved field bounds and separation for {len(layouts)} records.")
+                print(f"Bend proved field bounds, separation and byte preservation for {len(layouts)} records.")
                 print(result["layouts"])
             print("These structural checks do not prove execution or replay body proofs.")
         return
