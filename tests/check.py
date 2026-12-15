@@ -2095,6 +2095,37 @@ def contract_checks(work, advance, cursor):
     print("Precondition replay passed, altered assumptions, invalid calls and vacuity rejected")
 
 
+def direct_call_checks(work, module, gate):
+    # A dispatch flag overrides a perfectly plausible symbol link. A
+    # non-function symbol cannot identify a statically called declaration.
+    rows = module.parent / f"function-{gate['root']}" / "CheckedRows.json"
+    call = next(n for n in json.loads(rows.read_bytes())["nodes"] if n["kind"] == 20)
+    for mode in ("dispatch", "nonfunction"):
+        case = work / mode
+        shutil.copytree(rows.parent, case)
+        for path in (module.parent / "Checked.json", case / rows.name):
+            ir = json.loads(path.read_bytes())
+            if mode == "dispatch":
+                next(n for n in ir["nodes"] if n["id"] == call["id"])["flags"] |= 1 << 33
+            else:
+                next(s for s in ir["symbols"] if s["id"] == call["symbol"])["flags"] &= ~1
+            data = json.dumps(ir, separators=(",", ":")).encode()
+            if path.name == "Checked.json":
+                check = subprocess.run([ROOT / "build/extract", "gate", str(gate["root"])],
+                                       input=data, capture_output=True)
+                if not check.returncode or b"direct call" not in check.stderr:
+                    raise AssertionError(check)
+            else:
+                path.write_bytes(data)
+                member = case / "receipt.json"
+                record = json.loads(member.read_bytes())
+                record["artifacts_sha256"][rows.name] = hashlib.sha256(data).hexdigest()
+                member.write_text(json.dumps(record))
+                result = subprocess.run([CLI, "replay", member, "--kernel-only"], capture_output=True)
+                if not result.returncode or b"IR capture:" not in result.stderr or b"direct" not in result.stderr:
+                    raise AssertionError(result)
+
+
 def gate_checks(work):
     project = work / "gate"
     shutil.copytree(ROOT / "examples/gate", project)
@@ -2111,6 +2142,8 @@ def gate_checks(work):
         if ("Matched 3 conditional" not in results or "internal relay" not in results
                 or "Matched 2 scalar return summaries" not in results):
             raise AssertionError(results)
+
+    direct_call_checks(work, module, gate)
 
     # A true constant agrees on reachable inputs, but is not the return
     # expression independently proved by relay. The module must reject it.

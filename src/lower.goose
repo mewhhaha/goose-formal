@@ -764,7 +764,10 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             expr(c, n.third, work, out);
         }
         out.append("))");
-    } else if n.kind == N_CALL && n.symbol >= 0 {
+    } else if n.kind == N_CALL {
+        if n.symbol < 0 || (n.flags & F_DISPATCH) != 0 {
+            reject(ir, n, "unresolved or dispatched call is outside the direct call profile");
+        }
         let s = ir.symbols[n.symbol];
         if (s.flags & S_BUILTIN) != 0 {
             if allow_effect && writer(ir, c.function) && s.declaration == -1 && s.name >= 0 &&
@@ -807,7 +810,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                 out.append(str("S.length(S.member(v", slot, ", ", pos, "n))"));
             }
         } else {
-            if s.declaration < 0 || n.left < 0 || ir.nodes[n.left].kind != N_NAME ||
+            if (s.flags & S_FUNCTION) == 0 || s.declaration < 0 || n.left < 0 || ir.nodes[n.left].kind != N_NAME ||
                 ir.nodes[n.left].symbol != n.symbol { reject(ir, n, "expected a direct call"); }
             let f = ir.nodes[s.declaration];
             if (f.flags & 8) != 0 {

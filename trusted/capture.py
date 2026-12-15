@@ -350,6 +350,9 @@ class Projection:
         self.arithmetic = False
 
     def record(self, n):
+        if n["kind"] == 20:
+            require(n["symbol"] >= 0 and not n["flags"] & (1 << 33),
+                    "unresolved or dispatched call is outside the direct call profile")
         self.projection[n["id"]] = n
         return row(self.tokens, n["token"])
 
@@ -1547,7 +1550,8 @@ class Projection:
             return "G.Length{" + data + "}"
         ref = row(self.nodes, n["left"])
         self.record(ref)
-        require(ref["kind"] == 17 and ref["symbol"] == symbol["id"], "expected direct callee")
+        require(symbol["flags"] & 1 and ref["kind"] == 17 and ref["symbol"] == symbol["id"],
+                "expected direct function symbol")
         fn = row(self.nodes, symbol["node"])
         require(fn["symbol"] == symbol["id"], "wrong call target")
         if fn["flags"] & 8:
