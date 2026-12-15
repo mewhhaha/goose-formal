@@ -975,8 +975,9 @@ def growth(work):
         report = json.loads(run(CLI, "frontend", "--source", SELFHOST / "main.goose",
                                 "--tree", SELFHOST, "--prove-growth", *control, level, "--json"))
         subprocess.run(["node", ROOT / "tests/interner.mjs", report["growth"]], check=True)
-    subprocess.run([sys.executable, ROOT / "tests/control.py", report["control"]], check=True)
-    subprocess.run([sys.executable, ROOT / "tests/resize.py", report["growth"]], check=True)
+        subprocess.run([sys.executable, ROOT / "tests/resize.py", report["growth"]], check=True)
+        if control:
+            subprocess.run([sys.executable, ROOT / "tests/control.py", report["control"]], check=True)
     compiler_driver(work, "growth", ["model.goose", "parallel.goose"],
                     [[0, 0], [0, 1], [9, 9], [7, -1], [257, 3], [7, 8193], [8193, 65537], [65537, 131091]])
     print("Both Wasm builds of gp_grow_u8 preserved old bytes, zeroed new bytes and left a separate array intact")

@@ -59,6 +59,7 @@ class Layout:
     bodies: list
     data: bytes = b""
     globals: bytes = b""
+    function_imports: tuple = ()
 
     def check_pages(self):
         # Imports are functions only. Count globals from zero in the
@@ -140,11 +141,13 @@ def layout(module):
     types.done()
     imports = sections[2]
     count = imports.u32()
+    function_imports = []
     for _ in range(count):
-        imports.vector()
-        imports.vector()
+        module_name, field = imports.vector(), imports.vector()
         expect(imports.byte() == 0, "only function imports are supported")
-        imports.u32()
+        index = imports.u32()
+        expect(index < len(signatures), "missing import signature")
+        function_imports.append((module_name, field, signatures[index]))
     imports.done()
     funcs = sections[3]
     indices = [funcs.u32() for _ in range(funcs.u32())]
@@ -168,7 +171,7 @@ def layout(module):
     code.done()
     return Layout(count, [signatures[i] for i in indices], exported, code.data, bodies,
                   sections[11].data if 11 in sections else b"",
-                  sections[6].data if 6 in sections else b"")
+                  sections[6].data if 6 in sections else b"", tuple(function_imports))
 
 
 def checked_signature(function, actual):

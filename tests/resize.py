@@ -22,6 +22,10 @@ def change(name, old, new, reject):
     body = binary[start:stop]
     assert len(old) == len(new) and body.count(old) == 1
     modified = binary[:start] + body.replace(old, new) + binary[stop:]
+    validate(loop, modified, reject)
+
+
+def validate(loop, modified, reject):
     # Each counterexample must still typecheck as a Wasm program.
     subprocess.run(["node", "-e", "new WebAssembly.Module(require('fs').readFileSync(0))"],
                    input=modified, check=True)
@@ -51,4 +55,8 @@ change("gp_grow_u8", b"\x53\x45\x0d\x01", b"\x54\x45\x0d\x01", "LtS64")
 change("gp_grow_u8", b"\x53\x45\x0d\x01", b"\x53\x45\x0d\x00", "BrIf:1")
 change("gp_grow_u8", b"\x41\x01\x6a\x21", b"\x41\x00\x6a\x21", "I32:1")
 change("gp_grow_tokens", b"\x41\x01\x21\x06\x20\x05\x41\x04", b"\x41\x02\x21\x06\x20\x05\x41\x04", None)
-print("Rejected four type-correct mutations of the emitted loops.")
+# Keep the function type and change only the host binding.
+abort = b"\x05goose\x05abort"
+assert binary.count(abort) == 1
+validate(loops[0], binary.replace(abort, b"\x05goose\x05other"), "wrong pool failure import")
+print("Rejected four type-correct loop mutations and a redirected abort import.")

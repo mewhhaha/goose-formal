@@ -58,7 +58,7 @@ def advance(+n: Nat, +m: Nat) -> {pred(gap(n,m)) == gap(1n+n,m) : Nat}:
 
 type Outcome is Data:
   Published{length: Nat, cursor: Nat, bytes: List<&2,Nat>, remaining: Nat}
-  Exhausted{}
+  Exhausted{length: Nat, cursor: Nat, bytes: List<&2,Nat>}
 
 # Source specification. Append exactly the shortfall, with a byte cursor
 # measured from any initial address and capacity measured in whole slots.
@@ -67,14 +67,14 @@ def fill(k: Nat, +p: List<&2,Nat>, n: Nat, c: Nat, xs: List<&2,Nat>, spare: Nat)
     case 0n: Published{n,c,xs,spare}
     case 1n+j:
       match spare:
-        case 0n: Exhausted{}
+        case 0n: Exhausted{n,c,xs}
         case 1n+r: fill(j,p,1n+n,Nat.add(c,S.count(p)),S.concat(xs,p),r)
 
 # Normalized Wasm loop. Evaluate the exit branch before testing pool space.
 def branch(spare: Nat, stop: Bool, +p: List<&2,Nat>, +n: Nat, +t: Z.Signed, c: Nat, xs: List<&2,Nat>) -> Outcome:
   match spare stop:
     case 0n True{}: Published{n,c,xs,0n}
-    case 0n False{}: Exhausted{}
+    case 0n False{}: Exhausted{n,c,xs}
     case 1n+r True{}: Published{n,c,xs,1n+r}
     case 1n+r False{}:
       branch(r,Bool.not(less(1n+n,t)),p,1n+n,t,Nat.add(c,S.count(p)),S.concat(xs,p))
@@ -206,7 +206,7 @@ def postcondition(p):
 def image(result: Outcome, before: List<&2,Nat>, rest: List<&2,Nat>) -> Maybe<&2,List<&2,Nat>>:
   match result:
     case Published{n,c,data,r}: Some{M.append(before,M.append(data,rest))}
-    case Exhausted{}: None{}
+    case Exhausted{n,c,data}: Some{M.append(before,M.append(data,rest))}
 
 def Frame(+source: List<&2,Nat>, +machine: List<&2,Nat>) -> Type:
   @+n:Nat -> @+t:Z.Signed -> @+xs:List<&2,Nat> -> @+r:Nat ->
@@ -233,20 +233,38 @@ def memory(p):
     T.block_offset(before,S.count(xs),data,input,M.append(S.concat(xs,data),rest),
       T.block_at(xs,data,old,rest,width))
 
+# On exhaustion, the earlier pushes are visible. No store from the
+# rejected push has occurred at the point where the abort helper runs.
+def stopped(+r: Nat, p: List<&2,Nat>, n: Nat, c: Nat, xs: List<&2,Nat>) -> Outcome:
+  +tail = copies(r,p)
+  Exhausted{Nat.add(r,n),Nat.add(c,S.count(tail)),S.concat(xs,tail)}
+
 def short(+k: Nat, +r: Nat, +p: List<&2,Nat>, +n: Nat, +c: Nat, +xs: List<&2,Nat>,
-          small: Z.Below(r,k)) -> {Exhausted{} == fill(k,p,n,c,xs,r) : Outcome}:
+          small: Z.Below(r,k)) -> {stopped(r,p,n,c,xs) == fill(k,p,n,c,xs,r) : Outcome}:
   match k r:
-    case 0n 0n:
-      match small:
-    case 0n 1n+s:
-      match small:
-    case 1n+j 0n: {==}
-    case 1n+j 1n+s:
-      short(j,s,p,1n+n,Nat.add(c,S.count(p)),S.concat(xs,p),small)
+    case 0n 0n: match small:
+    case 0n 1n+s: match small:
+    case 1n+j 0n:
+      %blank(xs) : {Exhausted{n,Nat.add(c,0n),_} == Exhausted{n,c,xs} : Outcome}
+      %Equal.sym(Nat,Nat.add(c,0n),c,A.right_zero(c)) :
+        {Exhausted{n,_,xs} == Exhausted{n,c,xs} : Outcome}
+      {==}
+    case 1n+ +j 1n+ +s:
+      +tail = copies(s,p)
+      +next = Nat.add(c,S.count(p))
+      +data = S.concat(xs,p)
+      +out = fill(j,p,1n+n,next,data,s)
+      %append_twice(xs,p,tail) :
+        {Exhausted{1n+Nat.add(s,n),Nat.add(c,S.count(S.concat(p,tail))),_} == out : Outcome}
+      %cursor(c,p,tail) :
+        {Exhausted{1n+Nat.add(s,n),_,S.concat(data,tail)} == out : Outcome}
+      %A.right_succ(s,n) :
+        {Exhausted{_,Nat.add(next,S.count(tail)),S.concat(data,tail)} == out : Outcome}
+      short(j,s,p,1n+n,next,data,small)
 
 def Limited(+p: List<&2,Nat>) -> Type:
   @+n:Nat -> @+t:Z.Signed -> @+c:Nat -> @+xs:List<&2,Nat> -> @+r:Nat ->
-  Z.Below(r,gap(n,target(t))) -> {Exhausted{} == run(p,n,t,c,xs,r) : Outcome}
+  Z.Below(r,gap(n,target(t))) -> {stopped(r,p,n,c,xs) == run(p,n,t,c,xs,r) : Outcome}
 
 law insufficient:
   for +p: List<&2,Nat>
@@ -255,11 +273,127 @@ law insufficient:
 def insufficient(p):
   +p = p
   +n => +t => +c => +xs => +r => small =>
-    %resize(p)(n,t,c,xs,r) : {Exhausted{} == _ : Outcome}
+    %resize(p)(n,t,c,xs,r) : {stopped(r,p,n,c,xs) == _ : Outcome}
     short(gap(n,target(t)),r,p,n,c,xs,small)
 
+def PartialFrame(+source: List<&2,Nat>, +machine: List<&2,Nat>) -> Type:
+  @+n:Nat -> @+t:Z.Signed -> @+xs:List<&2,Nat> -> @+r:Nat ->
+  @+before:List<&2,Nat> -> @+old:List<&2,Nat> -> @+rest:List<&2,Nat> ->
+  Z.Below(r,gap(n,target(t))) ->
+  {True{} == Nat.is_eq(S.count(copies(r,source)),S.count(old)) : Bool} ->
+  {T.put_block(Nat.add(S.count(before),S.count(xs)),copies(r,source),
+               M.append(before,M.append(xs,M.append(old,rest)))) ==
+   image(run(machine,n,t,Nat.add(S.count(before),S.count(xs)),xs,r),before,rest) : Maybe<&2,List<&2,Nat>>}
+
+law partial_memory:
+  for +p: List<&2,Nat>
+  PartialFrame(p,p)
+
+def partial_memory(p):
+  +p = p
+  +n => +t => +xs => +r => +before => +old => +rest => small => width =>
+    +data = copies(r,p)
+    +c = Nat.add(S.count(before),S.count(xs))
+    +input = M.append(xs,M.append(old,rest))
+    %insufficient(p)(n,t,c,xs,r,small) :
+      {T.put_block(c,data,M.append(before,input)) == image(_,before,rest) : Maybe<&2,List<&2,Nat>>}
+    T.block_offset(before,S.count(xs),data,input,M.append(S.concat(xs,data),rest),
+      T.block_at(xs,data,old,rest,width))
+
+# Interpret the allocator's unsigned width > (pool - cursor) test
+# in bytes. Zero or more complete elements can precede a short tail.
+def available(slots: Nat, +width: Nat, tail: Nat) -> Nat:
+  match slots:
+    case 0n: tail
+    case 1n+j: Nat.add(width,available(j,width,tail))
+
+def measured(out: Outcome, width: Nat, tail: Nat) -> Outcome:
+  match out:
+    case Published{n,c,xs,r}: Published{n,c,xs,available(r,width,tail)}
+    case Exhausted{n,c,xs}: Exhausted{n,c,xs}
+
+def choose(blocked: Bool, n: Nat, c: Nat, xs: List<&2,Nat>, later: Outcome) -> Outcome:
+  match blocked:
+    case True{}: Exhausted{n,c,xs}
+    case False{}: later
+
+def pushes(k: Nat, +p: List<&2,Nat>, +n: Nat, +c: Nat, +xs: List<&2,Nat>, +bytes: Nat) -> Outcome:
+  match k:
+    case 0n: Published{n,c,xs,bytes}
+    case 1n+j:
+      +width = S.count(p)
+      choose(Nat.is_lt(bytes,width),n,c,xs,
+        pushes(j,p,1n+n,Nat.add(c,width),S.concat(xs,p),gap(width,bytes)))
+
+def small_tail(+tail: Nat, +width: Nat, small: Z.Below(tail,width)) ->
+  {True{} == Nat.is_lt(tail,width) : Bool}:
+  match tail width:
+    case _ 0n: match small:
+    case 0n 1n+j: {==}
+    case 1n+i 1n+j: small_tail(i,j,small)
+
+def fits(+width: Nat, +rest: Nat) ->
+  {False{} == Nat.is_lt(Nat.add(width,rest),width) : Bool}:
+  match width:
+    case 0n:
+      match rest:
+        case 0n: {==}
+        case 1n+j: {==}
+    case 1n+i: fits(i,rest)
+
+def remaining(+width: Nat, +rest: Nat) ->
+  {rest == gap(width,Nat.add(width,rest)) : Nat}:
+  match width:
+    case 0n:
+      match rest:
+        case 0n: {==}
+        case 1n+j: {==}
+    case 1n+i: remaining(i,rest)
+
+def bytes_agree(+k: Nat, +r: Nat, +p: List<&2,Nat>, +n: Nat, +c: Nat, +xs: List<&2,Nat>, +tail: Nat,
+                small: Z.Below(tail,S.count(p))) ->
+  {measured(fill(k,p,n,c,xs,r),S.count(p),tail) ==
+   pushes(k,p,n,c,xs,available(r,S.count(p),tail)) : Outcome}:
+  match k r:
+    case 0n 0n: {==}
+    case 0n 1n+s: {==}
+    case 1n+ +j 0n:
+      +w = S.count(p)
+      %small_tail(tail,w,small) :
+        {Exhausted{n,c,xs} == choose(_,n,c,xs,
+          pushes(j,p,1n+n,Nat.add(c,w),S.concat(xs,p),gap(w,tail))) : Outcome}
+      {==}
+    case 1n+ +j 1n+ +s:
+      +w = S.count(p)
+      +rest = available(s,w,tail)
+      +next = Nat.add(c,w)
+      +data = S.concat(xs,p)
+      +out = measured(fill(j,p,1n+n,next,data,s),w,tail)
+      %fits(w,rest) : {out == choose(_,n,c,xs,pushes(j,p,1n+n,next,data,gap(w,Nat.add(w,rest)))) : Outcome}
+      %remaining(w,rest) : {out == pushes(j,p,1n+n,next,data,_) : Outcome}
+      bytes_agree(j,s,p,1n+n,next,data,tail,small)
+
+def Bytes(+p: List<&2,Nat>) -> Type:
+  @+n:Nat -> @+t:Z.Signed -> @+c:Nat -> @+xs:List<&2,Nat> -> @+r:Nat -> @+tail:Nat ->
+  Z.Below(tail,S.count(p)) ->
+  {measured(run(p,n,t,c,xs,r),S.count(p),tail) ==
+   pushes(gap(n,target(t)),p,n,c,xs,available(r,S.count(p),tail)) : Outcome}
+
+law allocation:
+  for +p: List<&2,Nat>
+  Bytes(p)
+
+def allocation(p):
+  +p = p
+  +n => +t => +c => +xs => +r => +tail => small =>
+    +k = gap(n,target(t))
+    +w = S.count(p)
+    %resize(p)(n,t,c,xs,r) :
+      {measured(_,w,tail) == pushes(k,p,n,c,xs,available(r,w,tail)) : Outcome}
+    bytes_agree(k,r,p,n,c,xs,tail,small)
+
 def Contract(+source: List<&2,Nat>, +machine: List<&2,Nat>) -> Type:
-  Agreement(source,machine) & (Reserved(source,machine) & (Frame(source,machine) & Limited(machine)))
+  Agreement(source,machine) & (Reserved(source,machine) & (Frame(source,machine) & (Limited(machine) & (Bytes(machine) & PartialFrame(source,machine)))))
 
 law certify:
   for +p: List<&2,Nat>
@@ -267,4 +401,4 @@ law certify:
 
 def certify(p):
   +p = p
-  (resize(p),(postcondition(p),(memory(p),insufficient(p))))
+  (resize(p),(postcondition(p),(memory(p),(insufficient(p),(allocation(p),partial_memory(p))))))

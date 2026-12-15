@@ -89,6 +89,23 @@ class Machine:
                 expect(arg == "*" or value == (int(arg) if arg else None),
                        f"growth instruction {self.i-1} expected {word}, got {op}:{value}")
 
+    def exhaustion(self):
+        # The first observable effect on this branch is the host abort.
+        line = self.next("I32")
+        helper = self.next("Call")
+        reader, signature, _ = self.binary.body(helper)
+        expect(signature == (b"\x7f", b""), "wrong pool failure signature")
+        ops = list(decode(reader))
+        expect(len(ops) == 6 and ops[0][0] == "I32" and ops[1:3] == [("I32", 21), ("Get", 0)]
+               and ops[3][0] == "Call" and ops[4:] == [("Unreachable", None), ("End", None)],
+               "wrong pool failure helper")
+        host = ops[3][1]
+        expect(host < self.binary.imported and self.binary.function_imports[host] ==
+               (b"goose", b"abort", (b"\x7f" * 3, b"")), "wrong pool failure import")
+        message = self.binary.image(ops[0][1], 21)
+        expect(bytes(message["bytes"]) == b"data region exhausted", "wrong pool failure diagnostic")
+        self.info["exhaustion"] = {"helper": helper, "import": host, "line": line, "message": message}
+
     def pages(self, end):
         # The reserved-space condition excludes page growth. Check all
         # branch bodies, ignoring only diagnostic locations and dead calls.
@@ -183,8 +200,9 @@ class Machine:
             Else Get:{h} I32:* Call:* I64:32 Shr64 Wrap64 End I32:1 Add32 Set:{length}
             I64:{width} Set:{size} Get:{h} Load32:8 Tee:{pool} Load32:0 Tee:{cursor}
             Get:{pool} Load32:8 Lt32 Get:{cursor} Get:{pool} Gt32 Or32
-            Get:{size} Get:{pool} Get:{cursor} Sub32 Extend32 Gt64 Or32 If:64
-            I32:* Call:* Unreachable End Get:{cursor} Get:{size} Wrap64 Add32 Tee:{end}""")
+            Get:{size} Get:{pool} Get:{cursor} Sub32 Extend32 Gt64 Or32 If:64""")
+        self.exhaustion()
+        self.match(f"Unreachable End Get:{cursor} Get:{size} Wrap64 Add32 Tee:{end}")
         self.pages(end)
         self.match(f"Get:{cursor} I32:{width} Resolve Get:{value}")
         if record:

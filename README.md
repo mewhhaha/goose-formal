@@ -1631,28 +1631,38 @@ space the final payload is exactly the old bytes followed by one copy
 of the initializer per missing element. The cursor advances by the
 size of that suffix. The memory proof compares the whole payload
 region with a single block replacement, preserving arbitrary bytes
-on both sides. Insufficient capacity yields exhaustion in the model.
+on both sides. The allocator proof compares the unsigned byte budget
+with one element width on each push. It allows a short tail. If the
+request exceeds capacity, the length, cursor and bytes at exhaustion
+include every completed push. The failed push leaves the payload
+unchanged. A second frame proof covers this partial prefix.
 Each generated statement quotes both payloads. `growth.json` links the source root, Wasm index, frame size,
 static bytes and proof hashes. To check a printed report against Node,
 run `python3 tests/resize.py build/growth-.../growth.json`. This runs
 the original instructions with extra exports, checks sentinel memory
-outside the scratch frame and rejects four type-correct mutations.
+outside the scratch frame, exercises successful and exhausted pools,
+and rejects four type-correct loop mutations and a redirected abort import.
 
 The connection to the executable depends on the Python projection and
 the following preconditions.
 
 - The header has no extension, global 11 has no aliases and the exclusive
   array ends at the pool cursor. The cursor is between the pool floor
-  and the pool descriptor. The pool has room for every required append.
+  and the pool descriptor. The byte budget is the distance from that
+  cursor to the descriptor. Only the success guarantee requires room
+  for every append.
 - The header, pool descriptor, payload storage and scratch frame are
   disjoint. They fit in existing memory, the frame is within global 10,
   and byte addresses, page counts in bytes and lengths fit in u32.
   Any recorded static initializer bytes retain their initial values
   and are outside the writes.
 - The pinned address and mirror helpers take their empty-list exits.
-  The checked templates exclude page growth, relocation and diagnostic
-  paths from the execution claim. A model exhaustion does not specify
-  the concrete allocator's failure behavior.
+  The checker validates the pool failure helper, the initialized
+  diagnostic bytes and the signature and name of the `goose.abort`
+  import. On exhaustion the observation stops on entry to that import,
+  with the scratch frame still active. The host must stop execution.
+  Page growth, relocation, malformed headers, other diagnostic paths,
+  host cleanup and reuse of a failed instance are outside the claim.
 
 These are separate model proofs. They add no entries to the compiler
 body replay count.

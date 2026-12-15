@@ -69,3 +69,54 @@ for (const [i, loop] of loops.entries()) {
   }
 }
 console.log("Passed " + checks + " reserved growth calls across " + loops.length + " Wasm bodies.");
+
+// Observe the state at goose.abort, before any host recovery or cleanup.
+// Discard each failed instance. Its stack frame can still be active.
+let failed = 0;
+for (const [i, loop] of loops.entries()) {
+  const payload = Buffer.from(loop.source, "hex");
+  const width = payload.length;
+  for (const slots of [0, 3]) {
+    for (const tail of new Set([0, width - 1])) {
+      const stop = new Error("region exhausted");
+      let args;
+      const host = { ...imports, goose: { ...imports.goose, abort(...values) {
+        args = values;
+        throw stop;
+      } } };
+      const instance = new WebAssembly.Instance(module, host).exports;
+      const start = instance.memory.grow(1) * 65536;
+      const memory = Buffer.from(instance.memory.buffer);
+      const frame = start + 60000;
+      instance.s.value = frame;
+      instance.l.value = frame + 4096;
+      const header = start + 3;
+      const base = start + 257;
+      const cursor = base + 2 * width;
+      const end = cursor + slots * width;
+      const pool = end + tail;
+      memory.fill(0xa5, start);
+      memory.fill(0, header, header + 24);
+      memory.writeUInt32LE(base, header);
+      memory.writeUInt32LE(2, header + 4);
+      memory.writeUInt32LE(pool, header + 8);
+      memory.writeUInt32LE(cursor, pool);
+      memory.writeUInt32LE(base, pool + 8);
+      const expected = Buffer.from(memory.subarray(start));
+      for (let j = cursor; j < end; j += width) expected.set(payload, j - start);
+      expected.writeUInt32LE(end, pool - start);
+      expected.writeUInt32LE(2 + slots, header + 4 - start);
+
+      const grow = instance[String.fromCharCode(65 + i)];
+      assert.throws(() => grow(header, BigInt(3 + slots)), err => err === stop);
+      assert.deepEqual(args, [loop.exhaustion.message.address, 21, loop.exhaustion.line]);
+      assert.equal(memory.toString("utf8", args[0], args[0] + args[1]), "data region exhausted");
+      assert.equal(instance.memory.buffer, memory.buffer);
+      assert.equal(instance.s.value, frame + loop.frame);
+      expected.set(memory.subarray(frame, frame + loop.frame), frame - start);
+      assert.ok(memory.subarray(start).equals(expected), loop.name + " allocation failure");
+      failed++;
+    }
+  }
+}
+console.log("Passed " + failed + " pool exhaustion checks across " + loops.length + " Wasm bodies.");
