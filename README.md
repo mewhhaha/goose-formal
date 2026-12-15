@@ -597,9 +597,16 @@ slot stays the same across an append, so the complete probe chain still
 reaches the original representative. The `grown` law uses two such
 lookups to prove that `same_name` returns byte equality on the larger
 text. It assumes a fixed token table, unchanged prefix and probe plan.
-The model uses natural numbers for IDs. Connecting the actual producer's array writes to these updates,
-proving the ID fits a positive i32, proving space for every move and
-covering allocation failure remain [open](https://github.com/mewhhaha/gooxedo/issues/5).
+
+The [`issued_i32` law](src/Intern.bend) proves that a successful
+one-based ID is positive as an i32, survives storage in 32 bits and
+widens back to the same value. It requires the selected representative
+to have a token row with the metadata fields and the packed array
+of 32-byte tokens to occupy less than 2³² bytes. A new slot uses the
+incoming row. A duplicate uses the old representative. Proving the
+producer maintains these layout and reference conditions, validating
+its array writes and showing space for every move or handling allocation
+failure remain [open](https://github.com/mewhhaha/gooxedo/issues/5).
 
 The comparison and safety proofs apply even to tables with inconsistent
 keys. The [machine proof](docs/wasm.md#comparing-names)

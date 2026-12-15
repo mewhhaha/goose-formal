@@ -1,4 +1,6 @@
 import Base
+import ./Complement.bend as C
+import ./SignedOrder.bend as O
 import ./Bits.bend as B
 import ./Bounds.bend as A
 import ./Hash.bend as H
@@ -939,3 +941,110 @@ def retained_link(+plan: Plan, +t: Table, +data: List<&2,Nat>, +rows: List<&2,Li
   %Equal.sym(List<&2,Nat>,S.row_at(rows,j),old,eq) :
     Index(plan,t,Source{data,rows},word(Source{data,rows},j),S.cell(_,3n))
   found
+
+# A vacant slot receives the new one-based token number. A hit keeps
+# the existing representative. No key is issued for a full table.
+def representative(result: Search, i: Nat) -> Nat:
+  match result:
+    case Hit{rep}:
+      rep
+    case _:
+      i
+
+def identity(+result: Search, +i: Nat, +key: Nat, ok: Issued(result,i,key)) ->
+  {key == 1n+representative(result,i) : Nat}:
+  match result:
+    case Full{}:
+      match ok:
+    case Hole{slot}:
+      Q.identical(key,1n+i,ok)
+    case Hit{rep}:
+      Q.identical(key,1n+rep,ok)
+
+# Bound the row count from the size of the packed Wasm32 token array.
+# Discard four factors of two, leaving two bytes per one-based ID.
+def discard(pad: Nat, +n: Nat, +limit: Nat, fits: Z.Below(Nat.add(pad,n),limit)) ->
+  Z.Below(n,limit):
+  match pad:
+    case 0n:
+      fits
+    case 1n+ +p:
+      discard(p,n,limit,B.lower(Nat.add(p,n),limit,fits))
+
+def reduce_stride(k: Nat, +n: Nat, +limit: Nat, fits: Z.Below(B.shift(k,n),limit)) ->
+  Z.Below(n,limit):
+  match k:
+    case 0n:
+      fits
+    case 1n+ +j:
+      +x = B.shift(j,n)
+      reduce_stride(j,n,limit,discard(x,x,limit,%Equal.sym(Nat,Nat.add(x,x),Z.twice(x),O.double(x)) : Z.Below(_,limit) fits))
+
+def row_limit(+n: Nat, +k: Nat, fits: Z.Below(Z.twice(n),Z.weight(1n+k))) ->
+  Z.Below(n,Z.weight(k)):
+  %B.halve(n) : Z.Below(_,Z.weight(k))
+  B.halves(Z.twice(n),Z.weight(k),fits)
+
+def packed_limit(+n: Nat, +k: Nat, fits: Z.Below(B.shift(5n,n),Z.weight(1n+k))) ->
+  Z.Below(n,Z.weight(k)):
+  row_limit(n,k,reduce_stride(4n,Z.twice(n),Z.weight(1n+k),fits))
+
+def least(n: Nat, limit: Nat, fits: Z.Below(n,limit)) -> Z.Below(0n,limit):
+  match limit:
+    case 0n:
+      B.impossible(n,fits)
+    case 1n+k:
+      Unit{}
+
+def live_key(rows: List<&2,List<&2,Nat>>, +i: Nat, limit: Nat,
+             valid: Writable(S.row_at(rows,i)), fits: Z.Below(S.rows(rows),limit)) ->
+  Z.Below(1n+i,limit):
+  match rows i limit:
+    case Nil{} _ _:
+      match valid:
+    case r <> rest _ 0n:
+      match fits:
+    case r <> rest 0n 1n+k:
+      least(S.rows(rest),k,fits)
+    case r <> rest 1n+j 1n+k:
+      live_key(rest,j,k,valid,fits)
+
+def ExactKey(+k: Nat, +extra: Nat, +id: Nat) -> Type:
+  {B.low(1n+k,id) == id : Nat} &
+  {Z.order(Z.high(k,id),False{},id,0n) == GT{} : Cmp} &
+  {B.extend(k,extra,id) == id : Nat}
+
+def exact_key(+k: Nat, +extra: Nat, +i: Nat,
+              bounds: Z.Below(1n+i,Z.weight(k)) & Z.Below(1n+i,Z.weight(k))) ->
+  ExactKey(k,extra,1n+i):
+  (width,sign) = bounds
+  +x : Nat = 1n+i
+  %Equal.sym(Bool,Z.high(k,x),Nat.is_ge(x,Z.weight(k)),Z.sign_threshold(k,x)) :
+    {B.low(1n+k,x) == x : Nat} & {Z.order(_,False{},x,0n) == GT{} : Cmp} &
+    {B.fill(_,1n+k,extra,x) == x : Nat}
+  %Equal.sym(Cmp,Nat.cmp(x,Z.weight(k)),LT{},O.less(x,Z.weight(k),sign)) :
+    {B.low(1n+k,x) == x : Nat} & {Z.order(Cmp.is_ge(_),False{},x,0n) == GT{} : Cmp} &
+    {B.fill(Cmp.is_ge(_),1n+k,extra,x) == x : Nat}
+  (B.recover(1n+k,x,C.grow(k,x,width)),{==},{==})
+
+law issued_i32:
+  for +rows: List<&2,List<&2,Nat>>
+  for +result: Search
+  for +i: Nat
+  for +id: Nat
+  for issued_id: Issued(result,i,id)
+  for valid: Writable(S.row_at(rows,representative(result,i)))
+  for fits: Z.Below(B.shift(5n,S.rows(rows)),Z.weight(32n))
+  {B.low(32n,id) == id : Nat} &
+  {Z.compare32(id,0n) == GT{} : Cmp} &
+  {B.extend(31n,32n,id) == id : Nat}
+
+def issued_i32(rows,result,i,id,issued_id,valid,fits):
+  +rows = rows
+  +result = result
+  +i = i
+  +id = id
+  +j = representative(result,i)
+  %Equal.sym(Nat,id,1n+j,identity(result,i,id,issued_id)) : ExactKey(31n,32n,_)
+  exact_key(31n,32n,j,C.twice(1n+j,Z.weight(31n),
+    live_key(rows,j,Z.weight(31n),valid,packed_limit(S.rows(rows),31n,fits))))
