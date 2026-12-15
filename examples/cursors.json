@@ -1,15 +1,15 @@
 [
   {"function": "read_i8", "params": "Reader&", "proofs": "binary/cursor", "contracts": "advance/conditions.json"},
-  {"function": "read_u16le", "params": "Reader&", "proofs": "binary/cursor", "contracts": "advance/conditions.json"},
-  {"function": "read_i16le", "params": "Reader&", "proofs": "binary/cursor", "contracts": "advance/conditions.json"},
-  {"function": "read_u16be", "params": "Reader&", "proofs": "binary/cursor", "contracts": "advance/conditions.json"},
-  {"function": "read_i16be", "params": "Reader&", "proofs": "binary/cursor", "contracts": "advance/conditions.json"},
-  {"function": "read_u32le", "params": "Reader&", "proofs": "binary/cursor", "contracts": "advance/conditions.json"},
-  {"function": "read_i32le", "params": "Reader&", "proofs": "binary/cursor", "contracts": "advance/conditions.json"},
-  {"function": "read_u32be", "params": "Reader&", "proofs": "binary/cursor", "contracts": "advance/conditions.json"},
-  {"function": "read_i32be", "params": "Reader&", "proofs": "binary/cursor", "contracts": "advance/conditions.json"},
-  {"function": "read_u64le", "params": "Reader&", "proofs": "binary/cursor", "contracts": "advance/conditions.json"},
-  {"function": "read_i64le", "params": "Reader&", "proofs": "binary/cursor", "contracts": "advance/conditions.json"},
-  {"function": "read_u64be", "params": "Reader&", "proofs": "binary/cursor", "contracts": "advance/conditions.json"},
-  {"function": "read_i64be", "params": "Reader&", "proofs": "binary/cursor", "contracts": "advance/conditions.json"}
+  {"function": "read_u16le", "params": "Reader&", "proofs": "binary/cursor", "contracts": "binary/cursor/u16le.json"},
+  {"function": "read_i16le", "params": "Reader&", "proofs": "binary/cursor", "contracts": "binary/cursor/u16le.json"},
+  {"function": "read_u16be", "params": "Reader&", "proofs": "binary/cursor", "contracts": "binary/cursor/u16be.json"},
+  {"function": "read_i16be", "params": "Reader&", "proofs": "binary/cursor", "contracts": "binary/cursor/u16be.json"},
+  {"function": "read_u32le", "params": "Reader&", "proofs": "binary/cursor", "contracts": "binary/cursor/u32le.json"},
+  {"function": "read_i32le", "params": "Reader&", "proofs": "binary/cursor", "contracts": "binary/cursor/u32le.json"},
+  {"function": "read_u32be", "params": "Reader&", "proofs": "binary/cursor", "contracts": "binary/cursor/u32be.json"},
+  {"function": "read_i32be", "params": "Reader&", "proofs": "binary/cursor", "contracts": "binary/cursor/u32be.json"},
+  {"function": "read_u64le", "params": "Reader&", "proofs": "binary/cursor", "contracts": "binary/cursor/u64le.json"},
+  {"function": "read_i64le", "params": "Reader&", "proofs": "binary/cursor", "contracts": "binary/cursor/u64le.json"},
+  {"function": "read_u64be", "params": "Reader&", "proofs": "binary/cursor", "contracts": "binary/cursor/u64be.json"},
+  {"function": "read_i64be", "params": "Reader&", "proofs": "binary/cursor", "contracts": "binary/cursor/u64be.json"}
 ]

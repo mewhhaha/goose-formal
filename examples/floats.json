@@ -1,10 +1,10 @@
 [
   {"function": "read_f32le", "params": "const u8[:],i64", "proofs": "binary/offset", "contracts": "binary/helpers/u32le.json"},
-  {"function": "read_f32le", "params": "Reader&", "proofs": "binary/cursor", "contracts": "advance/conditions.json"},
+  {"function": "read_f32le", "params": "Reader&", "proofs": "binary/cursor", "contracts": "binary/cursor/u32le.json"},
   {"function": "read_f32be", "params": "const u8[:],i64", "proofs": "binary/offset", "contracts": "binary/helpers/u32be.json"},
-  {"function": "read_f32be", "params": "Reader&", "proofs": "binary/cursor", "contracts": "advance/conditions.json"},
+  {"function": "read_f32be", "params": "Reader&", "proofs": "binary/cursor", "contracts": "binary/cursor/u32be.json"},
   {"function": "read_f64le", "params": "const u8[:],i64", "proofs": "binary/offset", "contracts": "binary/helpers/u64le.json"},
-  {"function": "read_f64le", "params": "Reader&", "proofs": "binary/cursor", "contracts": "advance/conditions.json"},
+  {"function": "read_f64le", "params": "Reader&", "proofs": "binary/cursor", "contracts": "binary/cursor/u64le.json"},
   {"function": "read_f64be", "params": "const u8[:],i64", "proofs": "binary/offset", "contracts": "binary/helpers/u64be.json"},
-  {"function": "read_f64be", "params": "Reader&", "proofs": "binary/cursor", "contracts": "advance/conditions.json"}
+  {"function": "read_f64be", "params": "Reader&", "proofs": "binary/cursor", "contracts": "binary/cursor/u64be.json"}
 ]

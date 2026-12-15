@@ -21,7 +21,7 @@ arithmetic:
 	GOOSEW="$(GOOSEW)" ./gooxedo batch examples/arithmetic/arithmetic.goose examples/arithmetic/plan.json --complete --wasm -O2
 
 binary:
-	GOOSEW="$(GOOSEW)" ./gooxedo batch "$(BINARY)" $(BINARY_PLANS) --complete --wasm -O2
+	GOOSEW="$(GOOSEW)" ./gooxedo batch "$(BINARY)" $(BINARY_PLANS) --check-calls --wasm -O2
 
 read:
 	GOOSEW="$(GOOSEW)" ./gooxedo batch "$(BINARY)" examples/read.json --wasm -O2

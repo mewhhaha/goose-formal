@@ -1344,12 +1344,15 @@ also describes the position and bytes after the call.
 ```sh
 make binary
 # Use the module.json path printed on the last line.
-./gooxedo replay build/module-.../module.json --kernel-only
-./gooxedo replay build/module-.../module.json
+./gooxedo replay build/module-.../module.json --kernel-only --check-calls
+./gooxedo replay build/module-.../module.json --check-calls
 ```
 
 The [Make target](Makefile) combines the reading, endian, cursor,
-floating-point and writing plans with `batch --complete --wasm -O2`.
+floating-point and writing plans with `batch --check-calls --wasm -O2`.
+On the pinned library, this matches 92 conditional caller-callee pairs
+and 18 cursor effects across 69 functions. Seven private helpers have
+entry requirements if invoked independently. See the [call checks](docs/contracts.md#conditional-calls).
 The [inventory check](trusted/modulecheck.py) walks the entry module's
 checked declarations and requires one proof per implemented top-level
 function. It rejects missing functions, duplicates and extra roots.

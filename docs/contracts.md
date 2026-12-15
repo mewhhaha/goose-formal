@@ -597,6 +597,21 @@ d=examples/guard
 ./gooxedo verify "$d/guard.goose" guarded --contracts "$d/contracts.json" --returns '"flag"' --wasm
 ```
 
+Use `--check-calls` on batch and replay to check the whole module.
+For example, the [reader plans](../examples/cursors.json) supply the
+bounds required by each integer helper and the [effect of advance](../examples/advance/conditions.json).
+The [caller proofs](../examples/binary/cursor/CALLS.bend) check those
+requirements under the guards on the path to each call. The module
+checker matches each supplied summary with a member proof after
+identifying the exact overload. It reports entry requirements for
+direct calls from outside the checked code.
+
+Summary substitution checks the result after binding the actual arguments.
+The original callee bodies remain in the capture and are checked too.
+This covers direct calls with known targets. Dispatch and unresolved
+targets are rejected. The pinned compiler specializes function arguments
+at compile time.
+
 ## Receipt review
 
 A receipt with contracts includes the matched entry and callee conditions.

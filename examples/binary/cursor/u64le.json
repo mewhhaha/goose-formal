@@ -1,0 +1,12 @@
+[
+  {
+    "function": "advance",
+    "params": "Reader&,bool,i64",
+    "returns": ["cursor-result", "ok", "r", "ok", "size"],
+    "requires": ["||", ["!", "ok"],
+      ["<=", ["+", "size", ["position", "r"]], ["len", ["data", "r"]]]]
+  },
+  {"function": "u16le", "params": "const u8[:],i64", "requires": ["<=", ["+", 2, "at"], ["len", "data"]]},
+  {"function": "u32le", "params": "const u8[:],i64", "requires": ["<=", ["+", 4, "at"], ["len", "data"]]},
+  {"function": "u64le", "params": "const u8[:],i64", "requires": ["<=", ["+", 8, "at"], ["len", "data"]]}
+]
