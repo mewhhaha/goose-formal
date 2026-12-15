@@ -78,6 +78,29 @@ return conventions and Wasm64 are outside this profile. Each build
 also has 44 imports, 175 ordinary bodies outside the selected tree
 and 28 additional bodies outside this signature comparison.
 
+### Reserved growth
+
+`make interfaces` also proves [constant-fill models](../src/Resize.bend)
+for all 21 `gp_grow_*` functions in each library. These functions are
+outside the 213-member plan. The seven scalar bodies append zero in
+one, four or eight bytes. The other fourteen construct packed records
+of 8 to 122 bytes, including nested defaults and fixed arrays.
+The [trusted checker](../trusted/resize.py) recognizes both the bulk copy
+and the optimized load/store pair for the eight-byte scan patch.
+
+The [runtime comparison](../tests/resize.mjs) passed 336 calls per build.
+It checks all bytes of a fresh page outside the allowed scratch frame,
+with exact and excess room, unaligned addresses, negative requests,
+already-long arrays and up to 257 pushes. The expected bytes come from
+the source projection. Four valid Wasm mutations per build failed the
+projection or statement audit. Bend separately rejected guaranteeing
+success with one fewer slot than required.
+
+These results depend on the [reserved pool contract](../README.md#constant-fill-loops).
+The proofs relate a normalized loop to its postcondition. They leave the
+instruction projection, helper behavior and the allocator outside Bend.
+They are tracked separately from full replay.
+
 ## Full replay at 8214b8e
 
 The [compiler plan](../examples/compiler.json) passed full replay for

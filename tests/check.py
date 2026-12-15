@@ -914,6 +914,16 @@ def growth_laws(work):
         raise AssertionError(f"unexpected stale cursor verdict: {check}")
     print("Reserved growth passed for arbitrary lengths and a stale cursor failed")
 
+    # The model must distinguish enough room from one missing slot.
+    path = project / "Resize.bend"
+    run("bend", path.name, "--verdict", cwd=project)
+    path.write_text(path.read_text().replace("Nat.add(gap(n,target(t)),r)) : Outcome}",
+                                             "Nat.add(pred(gap(n,target(t))),r)) : Outcome}"))
+    check = subprocess.run(["bend", path.name, "--verdict"], cwd=project, text=True, capture_output=True)
+    if not check.returncode or "postcondition" not in check.stdout + check.stderr:
+        raise AssertionError(f"unexpected capacity verdict: {check}")
+    print("Bend rejected a growth guarantee with one missing slot")
+
 
 def compiler_driver(work, name, modules, cases):
     project = work / name
@@ -945,6 +955,9 @@ def interner(work):
 
 
 def growth(work):
+    report = json.loads(run(CLI, "frontend", "--source", SELFHOST / "main.goose",
+                            "--tree", SELFHOST, "--prove-growth", "-O2", "--json"))
+    subprocess.run([sys.executable, ROOT / "tests/resize.py", report["growth"]], check=True)
     compiler_driver(work, "growth", ["model.goose", "parallel.goose"],
                     [[0, 0], [0, 1], [9, 9], [7, -1], [257, 3], [7, 8193], [8193, 65537], [65537, 131091]])
     print("Both Wasm builds of gp_grow_u8 preserved old bytes, zeroed new bytes and left a separate array intact")

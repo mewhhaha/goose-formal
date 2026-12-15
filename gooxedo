@@ -911,7 +911,8 @@ def main():
         if args.prove_growth:
             from trusted import resize
             loops = result["wasm"]["growth"]
-            libraries = ("Signed.bend", "Bits.bend", "Semantics.bend", "Resize.bend")
+            libraries = ("Signed.bend", "Bits.bend", "Semantics.bend", "Goose.bend", "Refine.bend",
+                         "Bounds.bend", "Wasm.bend", "Memory.bend", "Store.bend", "Resize.bend")
             folder, proof = frontend_proof("growth", resize.proofs(loops), libraries, result)
             resize.audit_proof(loops, proof)
             result["checks"]["growth_proofs"] = len(loops)

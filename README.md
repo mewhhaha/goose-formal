@@ -1542,9 +1542,13 @@ Small standalone programs can use a different lowering and be rejected.
 
 The [Bend theorem](src/Resize.bend) compares a signed, guarded loop
 with filling the nonnegative shortfall. Its observations include the
-length, pool cursor, appended bytes and remaining slots. Exhaustion is
-a separate outcome in the model. Each generated statement quotes both
-payloads. `growth.json` links the source root, Wasm index, frame size,
+length, pool cursor, appended bytes and remaining slots. With enough
+space the final payload is exactly the old bytes followed by one copy
+of the initializer per missing element. The cursor advances by the
+size of that suffix. The memory proof compares the whole payload
+region with a single block replacement, preserving arbitrary bytes
+on both sides. Insufficient capacity yields exhaustion in the model.
+Each generated statement quotes both payloads. `growth.json` links the source root, Wasm index, frame size,
 static bytes and proof hashes. To check a printed report against Node,
 run `python3 tests/resize.py build/growth-.../growth.json`. This runs
 the original instructions with extra exports, checks sentinel memory

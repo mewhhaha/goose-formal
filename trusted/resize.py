@@ -1,7 +1,7 @@
 """Recognize constant-fill loops under the reserved, contiguous pool contract.
 
 The source and Wasm projections here are trusted. They produce separate byte
-vectors for the kernel-checked Resize.Agreement instance.
+vectors for the kernel-checked Resize.Contract instance.
 """
 from . import syntax
 from .capture import chain, row
@@ -405,7 +405,7 @@ def proofs(loops):
     for loop in loops:
         src, dst = ["[" + ",".join(f"{n}n" for n in bytes.fromhex(loop[k])) + "]"
                     for k in ("source", "target")]
-        lines.extend([f"def grow{loop['root']}() -> R.Agreement({src},{dst}):", f"  R.resize({src})", ""])
+        lines.extend([f"def grow{loop['root']}() -> R.Contract({src},{dst}):", f"  R.certify({src})", ""])
     return "\n".join(lines)
 
 
@@ -413,5 +413,5 @@ def audit_proof(loops, proof):
     statements = {s for s in proof.read_text().splitlines() if s.startswith("grow")}
     for loop in loops:
         src, dst = [vector(nat(b) for b in bytes.fromhex(loop[k])) for k in ("source", "target")]
-        expected = f"grow{loop['root']} : (Resize_3a_Agreement +{src} +{dst}) ="
+        expected = f"grow{loop['root']} : (Resize_3a_Contract +{src} +{dst}) ="
         expect(expected in statements, f"wrong growth statement for {loop['name']}")
