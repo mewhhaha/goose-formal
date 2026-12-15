@@ -860,28 +860,57 @@ def changed_scratch(work, folder):
     print("Omitting a linked writer's scratch allowance was rejected")
 
 
-def interner(work):
-    # Use the actual producer and consumer, with a small initial capacity
-    # to force growth and a separate run exercising the default allocation.
-    project = work / "interner"
+def growth_laws(work):
+    project = work / "growth-laws"
     project.mkdir()
-    shutil.copyfile(SELFHOST / "model.goose", project / "model.goose")
-    driver = project / "interner.goose"
-    shutil.copyfile(ROOT / "tests/interner.goose", driver)
+    for path in (ROOT / "src").glob("*.bend"):
+        shutil.copyfile(path, project / path.name)
+    run("bend", "Growth.bend", "--verdict", cwd=project)
+    path = project / "Growth.bend"
+    original = path.read_text()
+    stale = original.replace("W.Frontier{1n+cursor,cap}", "W.Frontier{cursor,cap}")
+    if stale == original:
+        raise AssertionError("missing grow cursor publication")
+    path.write_text(stale)
+    check = subprocess.run(["bend", "Growth.bend", "--verdict"], cwd=project,
+                           text=True, capture_output=True)
+    if not check.returncode or "one_more" not in check.stdout + check.stderr:
+        raise AssertionError(f"unexpected stale cursor verdict: {check}")
+    print("Reserved growth passed for arbitrary lengths and a stale cursor failed")
+
+
+def compiler_driver(work, name, modules, cases):
+    project = work / name
+    project.mkdir()
+    for module in modules:
+        shutil.copyfile(SELFHOST / module, project / module)
+    driver = project / f"{name}.goose"
+    shutil.copyfile(ROOT / "tests" / driver.name, driver)
     for level in ("-O0", "-O2"):
-        wasm = project / f"interner{level}.wasm"
+        wasm = project / f"{name}{level}.wasm"
         run(GOOSEW, driver, "--library", level, "-o", wasm)
         run("node", "-e", """const mod = new WebAssembly.Module(require("fs").readFileSync(process.argv[1]));
 const imports = {};
 for (const {module, name} of WebAssembly.Module.imports(mod)) {
   (imports[module] ??= {})[name] = () => { throw Error(name); };
 }
-for (const size of [0n, 4n]) {
+for (const args of JSON.parse(process.argv[2])) {
   const instance = new WebAssembly.Instance(mod, imports);
-  const code = instance.exports.check(size);
-  if (code !== 0n) throw Error("interner check " + code + " at initial size " + size);
-}""", wasm, timeout=30)
+  const code = instance.exports.check(...args.map(BigInt));
+  if (code !== 0n) throw Error(process.argv[1] + " check " + code + " for " + args);
+}""", wasm, json.dumps(cases), timeout=30)
+
+
+def interner(work):
+    # Force growth in a small table and exercise the default allocation.
+    compiler_driver(work, "interner", ["model.goose"], [[0], [4]])
     print("Both Wasm builds retained identifier IDs through wraparound, hash collisions and three resizes")
+
+
+def growth(work):
+    compiler_driver(work, "growth", ["model.goose", "parallel.goose"],
+                    [[0, 0], [0, 1], [9, 9], [7, -1], [257, 3], [7, 8193], [8193, 65537], [65537, 131091]])
+    print("Both Wasm builds of gp_grow_u8 preserved old bytes, zeroed new bytes and left a separate array intact")
 
 
 def compiler_examples(work):
@@ -2667,7 +2696,9 @@ with tempfile.TemporaryDirectory() as directory:
     record_calls(work)
     shared_records(work)
     record_updates(work)
+    growth_laws(work)
     if SELFHOST.is_dir():
+        growth(work)
         interner(work)
         compiler_examples(work)
     else:

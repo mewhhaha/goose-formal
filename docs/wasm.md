@@ -720,6 +720,34 @@ including header and arena metadata. Each destination byte is initialized
 with the complement of the expected result to expose missing stores.
 For floats the test uses a Wasm adapter to pass the exact payload bits.
 
+### Growing a byte buffer in reserved space
+
+The Goose fallback `gp_grow_u8` pushes zero until the length reaches
+the requested size. [Growth.bend](../src/Growth.bend) proves the
+following for a given shortfall of `n` bytes in an exclusive arena.
+
+* Each iteration executes the machine's byte store, cursor store and
+  length store in that order. With room for at least `n` bytes,
+  `reserved` proves by induction that both counters advance with the
+  payload and any spare capacity beyond the request remains available.
+* `agreement` equates the observed result with `n` Goose pushes.
+  `memory` gives the entire payload image with arbitrary surrounding
+  bytes and exactly the requested interval zeroed. The header and
+  cursor are modeled separately from that image.
+* `one_past` proves that one additional push faults after exhausting
+  the reservation. A test deliberately leaves the cursor stale and
+  requires Bend to reject the first step.
+
+[The Wasm test](../tests/growth.goose) calls the original function at
+`-O0` and `-O2`. It checks a separate live array, the old bytes, the
+new zeroes and repeated equal or smaller requests through 131,091 bytes.
+The induction assumes the iteration count and the operands of the
+three stores. It does not derive them from the emitted control flow,
+prove relocation or model an allocator failure. The compiler plan
+therefore still lists `gp_grow_u8` as unproved. The
+[native provider contract](platform.md#platform-declarations) does
+not promise zeroed bytes.
+
 ### Variable-length integers
 
 The [`wb_u` proof](../examples/emission/uleb/BACKEND.bend) extracts the
