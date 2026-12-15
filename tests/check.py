@@ -2416,7 +2416,22 @@ export fn check(s: const State&, i: i64) -> bool { return good(s, i); }
     other = named(3, "evil")["symbol"]
     rejected("wrong named call destination", (call, "symbol", other), (nodes[call["left"]], "symbol", other))
     rejected("call argument count", (nodes[call["first"]], "next", -1))
-    print("Frontend rejected incorrect declarations, layouts, references, indexing and call bindings")
+    # Both modules validate in an engine. The different i32 and i64
+    # arguments only disagree once we compare them to the source IR.
+    scalar = work / "scalar.goose"
+    binary = work / "scalar.wasm"
+    scalar.write_text("export fn identity(x: i32) -> i32 { return x; }\n")
+    run(GOOSEW, "--library", "-O2", scalar, "-o", binary)
+    scalar.write_text("export fn identity(x: i64) -> i64 { return x; }\n")
+    raw = run(GOOSEW, "--library", "-O2", "--check", "--dump-ir", scalar)
+    try:
+        frontend.check(raw, None, wasm=binary.read_bytes())
+    except ValueError as error:
+        if "Wasm signature mismatch" not in str(error):
+            raise
+    else:
+        raise AssertionError("different Wasm parameter and result widths accepted")
+    print("Frontend rejected incorrect declarations, layouts, references, indexing, calls and Wasm widths")
 
 
 def tree_checks(work):
@@ -2446,8 +2461,8 @@ fn triple(x: bool) -> bool, bool, bool { return x, x, x; }
             [s["module"] for s in record["functions"]] != [str(module)] or
             [s["function"] for s in record["unproved"]] != ["pending", "triple"]):
         raise AssertionError("incorrect coverage of an imported function")
-    live = run(CLI, "frontend", "--source", source, "--tree", scope, "--json")
-    archived = run(CLI, "frontend", "--receipt", path, "--json")
+    live = run(CLI, "frontend", "--source", source, "--tree", scope, "--wasm", "--json")
+    archived = run(CLI, "frontend", "--receipt", path, "--wasm", "--json")
     if json.loads(live) != json.loads(archived) or json.loads(live)["checks"]["functions"] != 3:
         raise AssertionError("frontend checks excluded unproved declarations")
     run(CLI, "replay", path)

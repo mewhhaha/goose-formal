@@ -1467,10 +1467,11 @@ and replay counts by module, record type, first failure and call dependency.
 
 ```sh
 src=../goose-to-wasm/selfhost
-./gooxedo frontend --source "$src/main.goose" --tree "$src" --prove-layouts
+make interfaces SELFHOST="$src"
+./gooxedo frontend --source "$src/main.goose" --tree "$src" --wasm --prove-layouts
 ./gooxedo survey "$src/main.goose" --tree "$src" -O2
 ./gooxedo batch "$src/main.goose" examples/compiler.json --coverage "$src" --wasm -O2
-./gooxedo frontend --receipt build/module-.../module.json --prove-layouts --json
+./gooxedo frontend --receipt build/module-.../module.json --wasm --prove-layouts --json
 ./gooxedo replay build/module-.../module.json
 ```
 
@@ -1491,6 +1492,15 @@ files it reads, including imported record definitions. Both modes depend
 on the compiler's loaded-file inventory. An omitted import, the meaning
 of a default expression and the behavior of a function require further
 evidence. These Python checks leave the Bend proof counts unchanged.
+
+`make interfaces` checks both optimization levels and proves the
+layouts once. With `--wasm`, Node validates the library. Gooxedo derives
+function indices from the checked IR and compares parameter and result
+slots with the module's type section. The [coverage report](docs/manifest.md)
+gives results and limits for private functions and specializations.
+Use `-O0`, `-O1` or `-O2` with `--source`. A saved module selects its
+original build. The JSON report includes each selected instruction
+span's hash so you can compare builds.
 
 With `--prove-layouts`, Bend also proves [bounds and field separation](src/Layout.bend)
 for each record. For any field ordinal and any later ordinal, the first

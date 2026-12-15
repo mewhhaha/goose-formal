@@ -6,6 +6,7 @@ layout, including declarations for which no execution proof is available.
 
 from collections import Counter
 import json
+import subprocess
 from pathlib import Path
 
 from . import modulecheck, syntax
@@ -428,10 +429,9 @@ class Interfaces:
                     raise ValueError(f"{self.paths[index]} {name[1]}: {exc}") from exc
         require(not self.declarations, "checked declarations missing from source")
         self.uses()
-        return dict(self.counts)
 
 
-def check(raw, tree, archive=None, layouts=None):
+def check(raw, tree, archive=None, layouts=None, wasm=None):
     """Check current source bytes. Never count an interface as a body proof."""
     ir = json.loads(raw)
     paths = [Path(p) for p in ir["sources"]]
@@ -460,7 +460,7 @@ def check(raw, tree, archive=None, layouts=None):
             require((name, line, str(paths[index])) ==
                     (entry["function"], entry["line"], entry.get("module", archive["source"])),
                     "module declaration mismatch")
-    counts = audit.check()
+    audit.check()
     if layouts is not None:
         for name, decl in audit.records.items():
             root = decl["id"]
@@ -470,16 +470,26 @@ def check(raw, tree, archive=None, layouts=None):
                 fields.append({"name": label, "offset": field["integer"], "width": width})
             layouts.append({"name": name, "root": root, "size": audit.types[decl["type_id"]]["size"],
                             "fields": fields})
-    return {"source": str(paths[0]), "ir_sha256": digest(raw), "sources_sha256": hashes, "checks": counts}
+    report = {"source": str(paths[0]), "ir_sha256": digest(raw), "sources_sha256": hashes}
+    if wasm is not None:
+        report["wasm_sha256"] = digest(wasm)
+        report["wasm"] = wasm_interfaces(audit, wasm, archive)
+    report["checks"] = dict(audit.counts)
+    return report
 
 
-def saved(path, layouts=None):
+def saved(path, layouts=None, check_wasm=False):
     archive = json.loads(path.read_bytes())
     require(archive["format"] in (modulecheck.TREE_FORMAT, modulecheck.FORMAT), "expected a module receipt")
     raw = (path.parent / "Checked.json").read_bytes()
     require(digest(raw) == archive["ir_sha256"], "changed checked IR")
     tree = Path(archive["tree"]) if archive["format"] == modulecheck.TREE_FORMAT else None
-    return check(raw, tree, archive, layouts)
+    wasm = None
+    if check_wasm:
+        require(archive["wasm"], "receipt has no Wasm module")
+        wasm = (path.parent / "Module.wasm").read_bytes()
+        require(digest(wasm) == archive["wasm_sha256"], "changed Wasm module")
+    return check(raw, tree, archive, layouts, wasm)
 
 
 def layout_proofs(layouts):
@@ -523,3 +533,78 @@ def audit_layout_proofs(layouts, proof):
                 f"missing bounds and separation proof for {layout['name']}")
         require(f"frame{root} : (FieldFrame_3a_Protected +r{root}) =" in positions,
                 f"missing byte preservation proof for {layout['name']}")
+
+
+def wasm_slot(ty):
+    """Wasm32 library profile without captures or split aggregate returns."""
+    kind = ty["kind"]
+    if kind in (2, 5, 7, 8):
+        return 0x7f
+    if kind == 6:
+        return 0x7e
+    if kind == 3 and ty["count"] in (8, 16, 32, 64):
+        return 0x7e if ty["count"] == 64 else 0x7f
+    if kind == 4 and ty["count"] in (32, 64):
+        return 0x7d if ty["count"] == 32 else 0x7c
+    raise ValueError(f"unsupported Wasm signature type {ty['id']}")
+
+
+def wasm_interfaces(audit, wasm, archive):
+    from .layout import layout
+
+    validation = subprocess.run(
+        ["node", "-e", "if (!WebAssembly.validate(require('node:fs').readFileSync(0))) process.exit(1)"],
+        input=wasm)
+    require(validation.returncode == 0, "invalid Wasm module")
+    binary = layout(wasm)
+    counts = audit.counts
+    # Reconstruct the ordinary function order before selecting our scope.
+    # Imported functions precede this list. Runtime helpers follow it.
+    # Do not use Stats.json to identify the declarations or their rank.
+    functions = {}
+    ordinary = {}
+    checked, reachable, external, generic = 256, 8192, 8, 128
+    required = checked | reachable
+    for i, decl in enumerate(audit.nodes):
+        if decl["kind"] not in (3, 43) or decl["flags"] & (required | external | generic) != required:
+            continue
+        symbol = row(audit.symbols, decl["symbol"])
+        require(decl["id"] == symbol["node"] == i and symbol["flags"] & 1, "wrong function symbol")
+        index = binary.imported + len(ordinary)
+        ordinary[i] = index
+        root = i if i in audit.functions else decl["origin"]
+        if root not in audit.functions:
+            continue
+        name = audit.functions[root][0]
+        require(decl["token"] == audit.nodes[root]["token"] and decl["captures"] == -1,
+                f"unsupported origin or captures for {name}")
+        signature = row(audit.types, symbol["type_id"])
+        require(signature["kind"] == 10 and signature["declaration"] == i and
+                signature["first"] == decl["first"], f"wrong signature owner for {name}")
+        params = bytes(wasm_slot(row(audit.types, p["type_id"])) for p in chain(audit.nodes, decl["first"]))
+        results = [row(audit.types, p["type_id"]) for p in chain(audit.nodes, decl["left"])]
+        hidden = sum(t["kind"] in (5, 8) for t in results)
+        params += bytes([0x7f]) * hidden
+        returns = bytes(map(wasm_slot, results))
+        reader, actual, info = binary.body(index)
+        require(actual == (params, returns), f"Wasm signature mismatch for {name} at index {index}")
+        require(info["exports"] == ([name] if decl["flags"] & 4 else []),
+                f"Wasm exports differ for {name}")
+        require(reader.i < len(reader.data) and reader.data[-1] == 11, f"invalid body end for {name}")
+        counts["wasm_signatures" if i == root else "wasm_specializations"] += 1
+        counts["return_pointers"] += hidden
+        functions[i] = {"name": name, "index": index, "root": root,
+                        "parameters": params.hex(), "results": returns.hex(),
+                        "instruction_sha256": digest(reader.data[reader.i:])}
+    require(len(ordinary) <= len(binary.bodies), "missing Wasm functions")
+    for root, (name, _, _) in audit.functions.items():
+        if audit.nodes[root]["flags"] & generic:
+            counts["generic_templates"] += 1
+        else:
+            require(root in functions, f"no Wasm body for {name}")
+    if archive:
+        for entry in archive["functions"]:
+            require(functions[entry["root"]]["index"] == entry["function_index"],
+                    f"receipt index mismatch for {entry['function']}")
+    return {"imports": binary.imported, "outside_scope": len(ordinary) - len(functions),
+            "additional_bodies": len(binary.bodies) - len(ordinary), "functions": functions}

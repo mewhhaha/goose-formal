@@ -10,7 +10,7 @@ build/extract: src/main.goose src/ir.goose src/lower.goose Makefile
 	"$(GOOSEW)" src/main.goose --target c -o build/extract.c
 	$(CC) -std=gnu11 -O2 build/extract.c -lm -ldl -pthread -o $@
 
-.PHONY: range wasm compiler contracts automatic transforms read words cursors floats helpers write binary arithmetic
+.PHONY: range wasm compiler interfaces contracts automatic transforms read words cursors floats helpers write binary arithmetic
 range:
 	GOOSEW="$(GOOSEW)" ./gooxedo verify "$(BINARY)" range_ok examples/range
 
@@ -46,6 +46,10 @@ wasm:
 
 compiler:
 	GOOSEW="$(GOOSEW)" ./gooxedo batch "$(SELFHOST)/main.goose" examples/compiler.json --coverage "$(SELFHOST)" --wasm -O2
+
+interfaces:
+	GOOSEW="$(GOOSEW)" ./gooxedo frontend --source "$(SELFHOST)/main.goose" --tree "$(SELFHOST)" --wasm -O0
+	GOOSEW="$(GOOSEW)" ./gooxedo frontend --source "$(SELFHOST)/main.goose" --tree "$(SELFHOST)" --wasm -O2 --prove-layouts
 
 automatic:
 	GOOSEW="$(GOOSEW)" ./gooxedo batch "$(SELFHOST)/main.goose" examples/automatic.json --wasm -O2

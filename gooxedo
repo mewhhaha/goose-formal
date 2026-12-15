@@ -855,6 +855,8 @@ def main():
     target.add_argument("--receipt", type=Path, help="check a saved module against the original source files")
     cmd.add_argument("--tree", type=Path, help="with --source, include all loaded files under this directory")
     cmd.add_argument("--json", action="store_true", help="include input hashes and counts")
+    cmd.add_argument("--wasm", action="store_true", help="check the Wasm signature for each non-generic declaration")
+    cmd.add_argument("-O", type=int, choices=(0, 1, 2), help="optimization level for --source (default 2)")
     cmd.add_argument("--prove-layouts", action="store_true", help="prove record bounds and field separation in Bend")
     cmd = sub.add_parser("survey", help="find source projection gaps without running proofs")
     cmd.add_argument("source", type=Path)
@@ -877,13 +879,20 @@ def main():
         from trusted import frontend
         layouts = [] if args.prove_layouts else None
         if args.receipt:
-            if args.tree:
-                parser.error("--receipt uses the original coverage scope")
-            result = frontend.saved(args.receipt.resolve(), layouts)
+            if args.tree or args.O is not None:
+                parser.error("--receipt uses the original coverage scope and optimization")
+            result = frontend.saved(args.receipt.resolve(), layouts, args.wasm)
         else:
             goosew, _ = compiler()
-            _, _, raw = checked_ir(goosew, args.source.resolve(), 2)
-            result = frontend.check(raw, args.tree.resolve() if args.tree else None, layouts=layouts)
+            source = args.source.resolve()
+            options, _, raw = checked_ir(goosew, source, args.O if args.O is not None else 2)
+            wasm = None
+            if args.wasm:
+                with tempfile.TemporaryDirectory() as directory:
+                    binary = Path(directory) / "Module.wasm"
+                    run(goosew, *options, source, "-o", binary)
+                    wasm = binary.read_bytes()
+            result = frontend.check(raw, args.tree.resolve() if args.tree else None, layouts=layouts, wasm=wasm)
         if args.prove_layouts:
             source = frontend.layout_proofs(layouts)
             bend, result["bend"] = identify("bend", "version", "bend 2.0.41")
@@ -912,6 +921,9 @@ def main():
             print(f"Checked {counts.get('direct_calls', 0)} direct and {counts.get('specialized_calls', 0)} "
                   f"specialized call signatures. Excluded {counts.get('external_calls', 0)} external, "
                   f"{counts.get('builtin_names', 0)} builtin and {counts.get('untyped_calls', 0)} untyped calls.")
+            if args.wasm:
+                print(f"Matched {counts.get('wasm_signatures', 0)} Wasm signatures and "
+                      f"{counts.get('wasm_specializations', 0)} specializations.")
             if args.prove_layouts:
                 print(f"Bend proved field bounds, separation and byte preservation for {len(layouts)} records.")
                 print(result["layouts"])

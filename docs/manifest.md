@@ -49,6 +49,27 @@ untyped calls separately. It also distinguishes 6,140 array methods
 and 941 untyped accesses from typed field references and indices.
 No execution claim follows from these counts.
 
+### Wasm32 signatures
+
+The `--wasm` pass matched **2,799 ordinary declarations and 47
+specializations** at both `-O0` and `-O2`. Four generic templates have
+no standalone body. The initial comparison using only source arguments
+missed 61 signatures. All required a trailing destination pointer for a
+record result. The revised check includes that pointer in both builds.
+Both modules had the same indices and signatures for all 2,846 entries.
+Instruction bytes matched for 542. The remaining 2,304 require separate
+behavioral evidence for each build.
+
+The check derives indices in the pinned compiler's collection order
+from checked, reachable, non-generic, non-extern function nodes. It
+does not consult `Stats.json`. It also compares the indices in a saved
+module receipt when supplied. This relies on the IR flags, order and
+the Wasm section reader. A private body with a matching signature
+could still implement the wrong behavior. Captures, alternate aggregate
+return conventions and Wasm64 are outside this profile. Each build
+also has 44 imports, 175 ordinary bodies outside the selected tree
+and 28 additional bodies outside this signature comparison.
+
 ## Full replay at 8214b8e
 
 The [compiler plan](../examples/compiler.json) passed full replay for
