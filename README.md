@@ -601,7 +601,18 @@ from the tail preserves the compiler's order. The `masked` proof bounds
 the first hash and every subsequent probe, including wraparound. The
 `gathered` proof shows that a successful lookup must therefore have its
 representative in the collected list. Neither token has to be the
-representative itself. The model still requires `ready` for the new table.
+representative itself.
+
+The [`enlarged` law](examples/tokens/same/LAWS.bend) derives `ready`
+when the new capacity is a strictly larger power of two, its exponent
+is below 63, and the moved representatives have distinct spellings.
+[Vacancy.bend](src/Vacancy.bend) proves that a single write can occupy
+at most one position along a path with no repeats.
+[Relocation.bend](src/Relocation.bend) counts the old entries and proves
+that masked probing reaches a free slot within one circuit. Even with
+every old bucket occupied, at least one slot is free after relocation.
+This proof concerns the table model. Allocation success, real writes
+and the compiler's construction of the new table remain open.
 
 The [runtime test](tests/interner.goose) exercises the actual `intern_ident`
 and `same_name` functions with the default allocation and a four-slot

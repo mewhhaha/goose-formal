@@ -1,4 +1,6 @@
 import Base
+import ./Bounds.bend as A
+import ./Signed.bend as Z
 import ./Capture.bend as C
 import ./Each.bend as E
 import ./Goose.bend as G
@@ -7,6 +9,7 @@ import ./Model.bend as Model
 import ./Names.bend as N
 import ./Intern.bend as I
 import ./Rehash.bend as H
+import ./Relocation.bend as U
 import ./Refine.bend as R
 import ./Safety.bend as Safety
 import ./Semantics.bend as S
@@ -166,6 +169,21 @@ def L.resized(data,rows,i,j,log,steps,mask,plan,a,b,ok,left,right):
     H.gathered(I.path(prior,I.word(c,j)),H.buckets(n),t,c,I.word(c,j),kb,
       H.masked_path(steps,mask,I.word(c,j)),I.indexed(log,prior,c,j,kb,b)),
     left,right)
+
+def L.enlarged(data,rows,i,j,log,steps,mask,k,a,b,capacity,larger,ok,left,right):
+  +data = data
+  +rows = rows
+  +log = log
+  +steps = steps
+  +mask = mask
+  +k = k
+  +c : I.Corpus = I.Source{data,rows}
+  +t = I.replay(log,I.Masked{steps,mask},c)
+  +n : Nat = 1n+mask
+  +ids = H.moves(n,t)
+  L.resized(data,rows,i,j,log,steps,mask,U.plan(k),a,b,
+    Pair.fst(A.Truth(H.ready(ids,U.plan(k),c)),U.EmptySlot(Z.weight(k),H.rebuild(ids,U.plan(k),c)),
+      U.growth(n,t,k,c,capacity,larger,ok)),left,right)
 
 def L.inserted(data,rows,i,j,h,k,plan,t,apart,valid,issued,prior,left,right):
   +data = data

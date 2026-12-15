@@ -11,7 +11,9 @@ import ./Model.bend as Model
 import ./Names.bend as N
 import ./Intern.bend as I
 import ./Rehash.bend as H
+import ./Relocation.bend as U
 import ./Semantics.bend as S
+import ./Signed.bend as Z
 
 law comparison:
   for +data: List<&2,Nat>
@@ -83,6 +85,26 @@ law resized:
   for a: I.Recorded(log,I.Masked{steps,mask},data,rows,i)
   for b: I.Recorded(log,I.Masked{steps,mask},data,rows,j)
   for ok: A.Truth(H.ready(H.moves(1n+mask,I.replay(log,I.Masked{steps,mask},I.Source{data,rows})),plan,I.Source{data,rows}))
+  for left: A.Truth(T.valid(data,rows,i))
+  for right: A.Truth(T.valid(data,rows,j))
+  {Model.run(data,rows,i,j) == Some{V.same(X.selected(data,rows,i),X.selected(data,rows,j))} : Maybe<&2,Bool>}
+
+# For a larger power-of-two table the relocation succeeds by capacity.
+# Neither a successful probe nor the new table contents are premises.
+law enlarged:
+  for +data: List<&2,Nat>
+  for +rows: List<&2,List<&2,Nat>>
+  for +i: Nat
+  for +j: Nat
+  for +log: List<&2,Nat>
+  for +steps: Nat
+  for +mask: Nat
+  for +k: Nat
+  for a: I.Recorded(log,I.Masked{steps,mask},data,rows,i)
+  for b: I.Recorded(log,I.Masked{steps,mask},data,rows,j)
+  for capacity: Z.Below(k,63n)
+  for larger: Z.Below(1n+mask,Z.weight(k))
+  for ok: A.Truth(U.separate(H.moves(1n+mask,I.replay(log,I.Masked{steps,mask},I.Source{data,rows})),I.Source{data,rows}))
   for left: A.Truth(T.valid(data,rows,i))
   for right: A.Truth(T.valid(data,rows,j))
   {Model.run(data,rows,i,j) == Some{V.same(X.selected(data,rows,i),X.selected(data,rows,j))} : Maybe<&2,Bool>}
