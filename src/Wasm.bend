@@ -46,6 +46,7 @@ type Instr is Data:
   StorePair{}
   Static32{lo: Nat, mid: Nat, hi: Nat}
   Mul64{}
+  Double64{}
   StoreNext64{}
   Mul32{}
   LoadField{wide: Bool, offset: Immediate}
@@ -940,18 +941,6 @@ def pages(ls: Locals) -> Bool:
 def page_input(+ls: Locals, x: Slot, s: Stack, state: State) -> Flow:
   Fork{pages(shared(ls)), Run{ls, Push{x, s}, state}, Trap{}}
 
-def multiply64(a: Nat, b: Nat, s: Stack, ls: Locals, state: State) -> Flow:
-  match a:
-    case 2n:
-      +b = b
-      Run{ls, Push{Long{S.sum(64n,b,b)}, s}, state}
-    case x:
-      match b:
-        case 1n:
-          Run{ls, Push{Long{x}, s}, state}
-        case _:
-          Trap{}
-
 def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget: Nat) -> Flow:
   match i stack:
     case Get{n} s:
@@ -1079,8 +1068,12 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Fork{Nat.is_lt(n,64n),Run{ls, Push{Long{B.high(n,x)}, s}, state},Trap{}}
     case Mul64{} Push{Pattern{bits}, Push{Long{x}, s}}:
       Run{ls, Push{Long{S.by_literal(64n,x,bits)}, s}, state}
-    case Mul64{} Push{Long{b}, Push{Long{a}, s}}:
-      multiply64(a,b,s,ls,state)
+    # Both views encode i64.mul. Inspect only the constant operand,
+    # leaving a symbolic value on the other side untouched.
+    case Double64{} Push{Long{+x}, Push{Long{2n}, s}}:
+      Run{ls, Push{Long{S.sum(64n,x,x)}, s}, state}
+    case Mul64{} Push{Long{1n}, Push{Long{n}, s}}:
+      Run{ls, Push{Long{n}, s}, state}
     case Extend32{} Push{Used{n, spare}, s}:
       Run{ls, Push{Used64{n, spare}, s}, state}
     case Add64{} Push{Long{by}, Push{Used64{n, +spare}, s}}:

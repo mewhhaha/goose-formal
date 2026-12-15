@@ -262,7 +262,12 @@ def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=Fals
         else:
             if local_depth is not None and op in (0x0c, 0x0d):
                 expect(r.i < len(r.data) and r.data[r.i] < local_depth, "branch exits value conditional")
-            ops.append("W.Step{W." + instruction(r, op, images, byte_result))
+            # Both annotations encode i64.mul. The interpreter independently
+            # checks the left operand is 2 before admitting a doubling.
+            double = (op == 0x7e and len(ops) >= 2 and ops[-2] == "W.Step{W.Const64{2n}"
+                      and ops[-1].startswith("W.Step{W.Get{"))
+            view = "Double64{}" if double else instruction(r, op, images, byte_result)
+            ops.append("W.Step{W." + view)
     return "".join(op + ",\n    " for op in ops) + "W.End{}" + "}" * len(ops)
 
 
