@@ -1,4 +1,5 @@
 import Base
+import ./ByteScan.bend as X
 import ./Goose.bend as G
 import ./Semantics.bend as S
 import ./Sequence.bend as Q
@@ -26,13 +27,7 @@ def step(+left: S.Value, +right: S.Value, +i: Nat, +rest: S.Value,
       Q.branch(S.binary(S.Ne{},S.Exact{},S.Good{x},right),False{},S.Word{0n},i,rest,f,ih)
 
 def scan(n: Nat, +a: S.Value, +b: S.Value, +i: Nat) -> S.Value:
-  match n:
-    case 0n:
-      S.bit(True{})
-    case 1n+k:
-      S.bind(S.apply(~S.index,a,S.word(i)),+x =>
-        S.choose(S.binary(S.Ne{},S.Exact{},x,S.apply(~S.index,b,S.word(i))),
-          S.bit(False{}),scan(k,a,b,1n+i)))
+  X.scan(n,a,b,i)
 
 def execute(~slot: Nat, p: S.Policy, n: Nat, i: Nat, env: G.Env) -> S.Value:
   G.execute(copies(~slot,n),G.Bind{3n+slot,S.word(i),env},p)
@@ -84,10 +79,10 @@ def frame(~slot: Nat, a: S.Value, b: S.Value, env: G.Env) -> G.Env:
   G.Bind{1n+slot,b,G.Bind{slot,a,env}}
 
 def condition(+a: S.Value, +b: S.Value, rest: S.Value) -> S.Value:
-  S.seq(a,S.seq(b,S.choose(S.binary(S.Ne{},S.Exact{},S.length(a),S.length(b)),S.bit(False{}),rest)))
+  X.condition(a,b,rest)
 
 def plain(+a: S.Value, +b: S.Value) -> S.Value:
-  condition(a,b,scan(S.span(a),a,b,0n))
+  X.plain(a,b)
 
 def deep(~slot: Nat, +p: S.Policy, +a: S.Value, +b: S.Value, env: G.Env) -> S.Value:
   expr = G.iteration(a,slot,2n+slot,3n+slot,2n+slot,compare(~slot),G.Return{G.Boolean{True{}}})
@@ -117,16 +112,8 @@ def enter(~slot: Nat, +p: S.Policy, +lo: Nat, +n: Nat, +data: List<&2,Nat>, +b: 
     {condition(a,b,loop) == condition(a,b,_) : S.Value}
   {==}
 
-# Only the first value controls the unfolding budget. A fault before
-# entry stays strict and no proof of the second argument is needed.
 def Input(v: S.Value) -> Type:
-  match v:
-    case S.Good{S.View{at,n,data}}:
-      Unit
-    case S.Fault{}:
-      Unit
-    case _:
-      Empty
+  X.Input(v)
 
 def call(~slot: Nat,
          ~once: @+p:S.Policy -> @+k:Nat -> @+i:Nat -> @+env:G.Env -> One(~slot,p,k,i,env),

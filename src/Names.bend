@@ -1,6 +1,6 @@
 import Base
 import ./Bounds.bend as A
-import ./Each.bend as E
+import ./ByteScan.bend as E
 import ./Refine.bend as R
 import ./Semantics.bend as S
 import ./Sequence.bend as Q
