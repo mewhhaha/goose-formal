@@ -711,6 +711,14 @@ def changed_compiler_code(work, folder, name):
             raise AssertionError("unexpected reference tag")
         modified = original.replace(tag, "W.Const64{8n}").replace(encoded, "66n, 8n, 81n")
         location = "stop"
+    elif name == "cg_memo_bits":
+        # Reading a different predicate must break semantic agreement.
+        encoded = "66n, 2n, 32n, 2n, 126n, 135n"
+        if original.count("W.Const64{2n}") != 1 or original.count(encoded) != 1:
+            raise AssertionError("unexpected predicate multiplier")
+        modified = original.replace("W.Const64{2n}", "W.Const64{3n}")
+        modified = modified.replace(encoded, "66n, 3n, 32n, 2n, 126n, 135n")
+        location = "Target.execution"
     elif name == "cc_memo_get2":
         encoded = "118n, 65n, 3n, 113n"
         if original.count("W.Shr32{}") != 1 or original.count(encoded) != 1:
@@ -924,7 +932,7 @@ def compiler_examples(work):
     for name, folder in folders.items():
         run("node", ROOT / "tests/wasm.mjs", folder)
     for name in ("wb_u", "wb_s", "wb_s_width", "same_bytes", "same_name", "token_is", "bytes_hash", "lin_scope_is_inside",
-                 "operation_value_type", "node_extra_slot", "cc_memo_get2"):
+                 "operation_value_type", "node_extra_slot", "cc_memo_get2", "cg_memo_bits"):
         changed_compiler_code(work, folders[name], name)
     changed_token_start(work, folders["token_text"])
     unchecked_links(work, folders["lin_scope_is_inside"])

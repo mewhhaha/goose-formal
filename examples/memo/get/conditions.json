@@ -1,0 +1,10 @@
+[
+  {"function":"cg_memo_bits","requires":
+    ["&&",["<","id",["len",["field","p","types"]]],
+      ["&&",["add-safe","id",1],
+        ["&&",["add-safe","predicate","predicate"],["<",["i64.add","predicate","predicate"],64]]]]},
+  {"function":"cg_memo_get","requires":
+    ["&&",["<","id",["len",["field","p","types"]]],
+      ["&&",["add-safe","id",1],
+        ["&&",["add-safe","predicate","predicate"],["<",["i64.add","predicate","predicate"],64]]]]}
+]
