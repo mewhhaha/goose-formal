@@ -954,6 +954,21 @@ def interner(work):
     print("Both Wasm builds retained identifier IDs and occupancy across seven initial capacities")
 
 
+def compiler_reads(work):
+    scope = work / "reads"
+    scope.mkdir()
+    for path in SELFHOST.glob("*.goose"):
+        shutil.copyfile(path, scope / path.name)
+    source = scope / "reads.goose"
+    shutil.copyfile(ROOT / "tests" / source.name, source)
+    for level in ("-O0", "-O2"):
+        report = run(CLI, "frontend", "--source", source, "--wasm", "--prove-reads", level, "--json")
+        (scope / "report.json").write_bytes(report)
+        binary = scope / "Module.wasm"
+        run(GOOSEW, "--library", level, source, "-o", binary)
+        subprocess.run(["node", ROOT / "tests/reads.mjs", scope / "report.json", binary], check=True)
+
+
 def growth(work):
     report = json.loads(run(CLI, "frontend", "--source", SELFHOST / "main.goose",
                             "--tree", SELFHOST, "--prove-growth", "-O2", "--json"))
@@ -2372,10 +2387,37 @@ fn check(s: const State&, i: i64) -> bool { return good(s, i); }
 fn copy(s: const State&, i: i64) -> Leaf { return s.rows[i]; }
 """)
     raw = run(GOOSEW, "--library", "-O2", "--check", "--dump-ir", source)
-    report = json.loads(run(CLI, "frontend", "--source", source, "--prove-layouts", "--prove-abi", "-O0", "--json"))
+    report = json.loads(run(CLI, "frontend", "--source", source, "--prove-layouts", "--prove-abi", "--prove-reads", "-O0", "--json"))
     if (report["checks"]["functions"] != 4 or report["checks"]["fields"] != 4
             or report["checks"]["layout_proofs"] != 2):
         raise AssertionError(report)
+    reads = Path(report["reads"])
+    run(CLI, "replay", reads)
+    # A same-width type substitution, a different field identity and a
+    # shifted member remain plausible to a byte-only proof.
+    original = reads.read_bytes()
+    try:
+        for i in [2, 3, 4]:
+            record = json.loads(original)
+            field = record["paths"][0]["steps"][-2]
+            assert field[0] == "Member"
+            field[i] = 6 if i == 2 else field[i] + 1
+            reads.write_text(json.dumps(record))
+            failed = subprocess.run([CLI, "replay", reads], capture_output=True, text=True)
+            if not failed.returncode or "read receipt differs in paths" not in failed.stderr:
+                raise AssertionError(failed)
+    finally:
+        reads.write_bytes(original)
+    from trusted import access
+    shapes = json.loads(original)["shapes"]
+    shapes[0][1][1] += 1
+    try:
+        access.audit(shapes, reads.parent / "Proof.bendtt")
+    except ValueError as exc:
+        if "wrong offset, stride or width" not in str(exc):
+            raise
+    else:
+        raise AssertionError("incorrect kernel array stride accepted")
     abi = Path(report["abi"])
     instances = json.loads(abi.read_bytes())["instances"]
     roots = [r for group in instances.values() for r in group]
@@ -3025,6 +3067,7 @@ with tempfile.TemporaryDirectory() as directory:
     record_updates(work)
     growth_laws(work)
     if SELFHOST.is_dir():
+        compiler_reads(work)
         growth(work)
         interner(work)
         compiler_examples(work)

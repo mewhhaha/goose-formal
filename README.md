@@ -1528,6 +1528,37 @@ recheck the association with the source and IR. The source and type
 readers, Bend elaborator and kernel remain trusted. The layout theorem
 is independent of the function execution proofs.
 
+### Nested field and array reads
+
+```sh
+./gooxedo frontend --source "$src/main.goose" --tree "$src" --prove-reads -O2
+./gooxedo replay build/reads-.../reads.json
+```
+
+`--prove-reads` projects scalar locations reachable from parameters by
+member access, dereference and indexing. It supports multiple parameter
+borrows, packed records, aligned root frames, slices, inline arrays and
+contiguous dynamic arrays. A borrowed input starts at the pointee.
+A nested reference requires a four-byte pointer load. The [projector](trusted/access.py)
+keeps the checked slot and the Wasm32 frame offset separately for root
+fields. A location can be the destination of a write. The claim is about
+reading it in a given state.
+
+[Access.bend](src/Access.bend) proves that a flat memory walk returns
+the selected bytes, before any scalar extension or conversion. The
+representation condition describes the preceding field bytes, equal-width
+rows before each index, the pointer targets and the bytes at the leaf.
+It requires valid headers, no dynamic extension and in-range indices.
+It assumes a live, correctly represented object and mathematical address
+arithmetic. Index evaluation, alias safety for writes and the lowering
+of a complete function are outside this theorem.
+
+`reads.json` maps each use to the enclosing function, parameter, checked
+node sequence, types, field declarations and a shared proof. Replay needs
+the original sources. It recompiles the checked IR, reconstructs the
+layout and every path, audits the kernel terms, runs BendTT on the saved
+proof and checks that regeneration gives the same proof hash.
+
 ### Constant-fill loops
 
 `--prove-growth` checks the selfhost lowering of

@@ -431,7 +431,7 @@ class Interfaces:
         self.uses()
 
 
-def check(raw, tree, archive=None, layouts=None, wasm=None, growth=False):
+def check(raw, tree, archive=None, layouts=None, wasm=None, growth=False, reads=None):
     """Check current source bytes. Never count an interface as a body proof."""
     ir = json.loads(raw)
     paths = [Path(p) for p in ir["sources"]]
@@ -461,6 +461,9 @@ def check(raw, tree, archive=None, layouts=None, wasm=None, growth=False):
                     (entry["function"], entry["line"], entry.get("module", archive["source"])),
                     "module declaration mismatch")
     audit.check()
+    if reads is not None:
+        from .access import collect
+        reads.update(collect(audit), tree=str(tree) if tree else None)
     if layouts is not None:
         for name, decl in audit.records.items():
             root = decl["id"]
@@ -478,7 +481,7 @@ def check(raw, tree, archive=None, layouts=None, wasm=None, growth=False):
     return report
 
 
-def saved(path, layouts=None, check_wasm=False, growth=False):
+def saved(path, layouts=None, check_wasm=False, growth=False, reads=None):
     archive = json.loads(path.read_bytes())
     require(archive["format"] in (modulecheck.TREE_FORMAT, modulecheck.FORMAT), "expected a module receipt")
     raw = (path.parent / "Checked.json").read_bytes()
@@ -489,7 +492,7 @@ def saved(path, layouts=None, check_wasm=False, growth=False):
         require(archive["wasm"], "receipt has no Wasm module")
         wasm = (path.parent / "Module.wasm").read_bytes()
         require(digest(wasm) == archive["wasm_sha256"], "changed Wasm module")
-    return check(raw, tree, archive, layouts, wasm, growth)
+    return check(raw, tree, archive, layouts, wasm, growth, reads)
 
 
 def layout_proofs(layouts):

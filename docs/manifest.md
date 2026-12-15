@@ -78,6 +78,33 @@ return conventions and Wasm64 are outside this profile. Each build
 also has 44 imports, 175 ordinary bodies outside the selected tree
 and 28 additional bodies outside this signature comparison.
 
+### Typed read projections
+
+`make interfaces` includes `--prove-reads` at -O2. The [read proof](../src/Access.bend)
+applies to 25,025 parameter-rooted scalar locations across 2,097
+declarations. Of these declarations, 1,997 fall outside the 213-member
+body plan. The other 23,307 scalar member or index nodes have no directly
+projected parameter path in scope. This measure includes locations used
+for writes and omits locals and computed receivers.
+
+| Family along path | Locations | Typed paths | Distinct byte-read proofs | Enclosing declarations |
+|---|---:|---:|---:|---:|
+| Program | 10,101 | 330 | 192 | 1,317 |
+| Checker | 1,860 | 220 | 202 | 227 |
+| CgModule | 915 | 195 | 127 | 167 |
+| All families | 25,025 | 2,707 | 1,810 | 2,097 |
+
+Rows can overlap. These are new expression projections and model proofs.
+The full-function projection and replay counts each increased by zero.
+Examples include `p.nodes[i].kind` in `diagnose_at`, `c.variables[i].lin_state`
+in `check_narrow_condition` and `m.batch.ext_line_toks[i]` in `cg_line`.
+The [Goose probes](../tests/reads.goose) import the compiler's declarations.
+[Runtime checks](../tests/reads.mjs) passed 352 calls at each optimization
+level, including a double index and a comparison across two borrows.
+Receipt replay rejected a substituted field identity, an equal-width type
+change and a shifted offset. The independent kernel audit rejected a
+changed stride. See the [representation assumptions](../README.md#nested-field-and-array-reads).
+
 ### Reserved growth
 
 `make interfaces` also proves [constant-fill models](../src/Resize.bend)
