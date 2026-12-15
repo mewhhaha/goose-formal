@@ -98,8 +98,8 @@ cannot identify which native implementation ran.
   the requested operation. An unavailable provider must return its
   designated fallback status.
 
-Seven [fallback proofs](../examples/platform) cover availability, default
-jobs, AOT failure, three watch queries and the daemon client. **Zero
+Eight [fallback proofs](../examples/platform) cover availability, default
+jobs, [effective jobs](../examples/platform/jobs), AOT failure, three watch queries and the daemon client. **Zero
 native provider implementations have a formal proof here.**
 
 ## Native observations and remaining assumptions

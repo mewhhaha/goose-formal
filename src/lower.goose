@@ -1708,7 +1708,18 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     }
     out.append("  ");
     for i in bindings.len { out.append(str("S.seq(v", i, ", ")); }
-    var close = bindings.len;
+    emit_statements(ir, index, id, bindings, cell, start, false, work, out);
+    out.append("\n\n");
+}
+
+// Each returning branch inherits its surrounding locals. Its new
+// bindings and assignments cannot reach the outer fall-through path.
+recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>..]&, initial: i64,
+                             start: i64, nested: bool, work: Work&, out: u8[>..]&) {
+    let f = ir.nodes[index];
+    var id = first;
+    var cell = initial;
+    var close = if nested { 0 } else { bindings.len };
     // Keep every initializer on its own fall-through path. Hoisting
     // p.types[id] above an early return would fault on a rejected id.
     while id >= 0 {
@@ -1718,15 +1729,16 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
             if n.third >= 0 || n.ty != 0 || ir.nodes[n.left].ty != BOOL ||
                 ir.nodes[n.right].kind != N_BLOCK { reject(ir, n, "expected a returning guard"); }
             let action = ir.nodes[n.right].first;
-            if action >= 0 && ir.nodes[action].kind == N_ASSIGN {
-                if ir.nodes[action].next >= 0 { reject(ir, n, "expected a single guarded update"); }
+            if action >= 0 && ir.nodes[action].kind == N_ASSIGN && ir.nodes[action].next < 0 {
                 out.append("S.bind(");
                 let next = local_assignment(c, ir.nodes[action], n.left, work, out);
                 out.append(str(", +v", bindings.len, " => "));
                 bindings.push(next);
             } else {
                 out.append("S.choose("); expr(c, n.left, work, out); out.append(", ");
-                emit_result(c, action, work, out);
+                let saved = bindings.len;
+                emit_statements(ir, index, action, bindings, cell, start, true, work, out);
+                while bindings.len > saved { bindings.pop(); }
                 out.append(",\n    ");
             }
         } else if n.kind == N_ASSIGN && n.left >= 0 && ir.nodes[n.left].kind == N_NAME {
@@ -1754,6 +1766,10 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
             expr(c, n.right, work, out);
             out.append(str(", +v", bindings.len, " => "));
             bindings.push(Binding { n.symbol, n.ty });
+        } else if nested {
+            // Terminal loop emitters rewrite the enclosing function.
+            // A nested block must instead end in a local return.
+            break;
         } else if n.kind == N_VARIABLE && n.next >= 0 && ir.nodes[n.next].kind == N_FOR {
             if n.symbol < 0 || (n.flags & F_MULTI) != 0 || n.right < 0 || n.ty < U8 ||
                n.ty > U64 || ir.nodes[n.right].ty != n.ty {
@@ -1785,7 +1801,6 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     }
     emit_result(Context { ir, bindings, f, cell }, id, work, out);
     for i in close { out.push(')'); }
-    out.append("\n\n");
 }
 
 // Proofs can refer to the direct callees in order of first use. These

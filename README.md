@@ -702,15 +702,15 @@ statement about the emitted instructions.
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [211 functions](examples/compiler.json)
-in that build. They include 204 compiler routines and seven
+as one optimized Wasm library and proves [213 functions](examples/compiler.json)
+in that build. They include 205 compiler routines and eight
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 See [bootstrap and platform assumptions](docs/platform.md) for the
 two-generation comparison, 44 Wasm imports and 52 platform declarations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,592 implemented top-level functions in the checked selfhost sources
+2,590 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
 - [Lifetime mask membership](examples/lifetimes/mask) covers indices 0
@@ -1012,6 +1012,10 @@ as unproved. This count depends on the checkout.
   Wasm also recognizes variable arrays and runtime-limited arrays,
   and excludes primitive IDs. These proofs establish the two predicates
   under the table model. They do not prove the allocator correct.
+- [C image prefixes](examples/tables/image_prefix) depend on the
+  slice or array kind, the element count and the length width. The
+  inner branch for a limited array with known count returns the
+  positive width or one byte. The record index must be valid.
 - [Static length prefixes](examples/tables/prefix) take 1, 2, 4 or 8
   bytes according to the signed count. An owner or a kind other than
   `A_LIMITED` uses zero bytes. The first field read requires a
@@ -1598,7 +1602,9 @@ pair destructuring, bounded byte scans and guards that return early.
 Local assignments introduce fresh values. The previous value is
 available on the right-hand side and survives a skipped update.
 The supported forms include `=`, unsigned `^=`, `|=` and `*=`, and a
-single update guarded by an `if`. A binding after a returning guard
+single update guarded by an `if`. A returning branch can introduce
+locals, reassign them and contain more returning branches. Each branch
+keeps its own bindings. A binding after a returning guard
 runs only on fall-through. A terminal `while` loop can advance an
 i64 cursor through a table column, with an optional early return.
 An i32 link widens to i64 by sign extension. A terminal `loop` may load

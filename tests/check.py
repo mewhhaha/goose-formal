@@ -1310,6 +1310,26 @@ def run(+condition: Bool, +yes: Bool, +no: Bool) -> Maybe<&2, Bool>:
     print("A mistranslated model satisfying its user law failed the IR proof")
 
 
+def returning_branches(work):
+    source = work / "branch.goose"
+    source.write_text("""fn branch(outer: bool, inner: bool) -> i64 {
+    var value: i64 = 1;
+    if outer {
+        value = 2;
+        if inner { value = 3; return value; }
+        return value;
+    }
+    return value;
+}
+""")
+    # The second update belongs only to the nested return. A stale
+    # local on that path or a leaked update on either exit changes the law.
+    spec = ["if", "outer", ["if", "inner", 3, 2], 1]
+    verify(source, "branch", "--returns", json.dumps(spec), "--wasm", "-O2")
+    spec[2][2] = 2
+    verify(source, "branch", "--returns", json.dumps(spec), failure="L.returns")
+
+
 def module_flags(work):
     # The caller reads the later flag first. The helper must still see
     # the earlier flag under both direct calls and inlining.
@@ -2770,6 +2790,7 @@ with tempfile.TemporaryDirectory() as directory:
     selection = verify(select / "select.goose", "select", select, "--wasm", "-O0")
     run("node", ROOT / "tests/wasm.mjs", selection)
     replay_checks(work, selection, select / "select.goose")
+    returning_branches(work)
     module_flags(work)
     law_files(work)
     draft_checks(work)

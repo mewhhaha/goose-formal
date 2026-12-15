@@ -1141,13 +1141,14 @@ class Projection:
             second["kind"] == 10 and second["flags"] & 1 and second["next"] != -1
             and row(self.nodes, second["next"])["kind"] == 28)
 
-    def statements(self, fn, statements, results, scope, prefixes):
+    def statements(self, fn, statements, results, scope, prefixes, *, nested=False):
         pending = iter(statements[:-1])
         for n in pending:
             self.record(n)
             if n["kind"] == 10 and n["flags"] & (1 << 23):
                 prefixes.extend(self.unpack(fn, n, scope))
             elif n["kind"] == 10 and n["flags"] & 1 and self.loop_seed(n):
+                require(not nested, "loop in returning guard")
                 second = next(pending, None)
                 if second is None and statements[-1]["kind"] == 30:
                     return self.probe(fn, n, statements[-1], results, scope)
@@ -1181,14 +1182,19 @@ class Projection:
                 self.record(branch)
                 require(branch["kind"] == 11, "expected guard block")
                 action = row(self.nodes, branch["first"])
-                if action["kind"] == 36:
-                    require(action["next"] == -1, "expected a single guarded update")
+                if action["kind"] == 36 and action["next"] == -1:
                     slot, previous, updated = self.update(action, scope)
                     prefixes.append(f"G.Let{{{slot}n, G.If{{{cond}, {updated}, {previous}}},")
                 else:
-                    early = self.returned(fn, action, results, scope)
+                    items = list(chain(self.nodes, branch["first"]))
+                    require(items[-1]["kind"] == 33, "branch falls through")
+                    inside = []
+                    early = self.statements(fn, items, results, set(scope), inside, nested=True)
+                    for step in reversed(inside):
+                        early = f"{step}\n    {early}}}"
                     prefixes.append(f"G.If{{{cond}, G.Block{{{early}}},")
             elif n["kind"] == 29:
+                require(not nested, "loop in returning guard")
                 require(n["next"] == statements[-1]["id"], "expected a final slice traversal")
                 return self.traverse(fn, n, statements[-1], results, scope)
             elif n["kind"] == 36:

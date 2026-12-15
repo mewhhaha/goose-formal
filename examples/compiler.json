@@ -1158,6 +1158,7 @@
   {"function": "cg_unforwarded_type", "module": "codegen.goose", "proofs": "tables/unforwarded"},
   {"function": "cc_owner", "module": "codegen_c.goose", "proofs": "tables/owner"},
   {"function": "cg_owner", "module": "codegen.goose", "proofs": "tables/owner"},
+  {"function": "ci_prefix", "module": "codegen_c_images.goose", "proofs": "tables/image_prefix", "contracts": "tables/image_prefix/conditions.json"},
   {"function": "cg_static_prefix", "module": "codegen.goose", "proofs": "tables/prefix", "contracts": "tables/prefix/conditions.json"},
   {"function": "cc_array_kind", "module": "codegen_c_storage.goose", "proofs": "tables/array-kind", "contracts": "tables/array-kind/conditions.json"},
   {"function": "cg_same_destination", "module": "codegen.goose", "proofs": "tables/destination", "contracts": "tables/destination/conditions.json"},
@@ -1187,6 +1188,7 @@
   {"function": "gp_watch_probe_events", "module": "watch.goose", "proofs": "platform/probe"},
   {"function": "gp_watch_output_matches", "module": "watch.goose", "proofs": "platform/output"},
   {"function": "gp_native_available", "module": "parallel.goose", "proofs": "platform/unavailable"},
+  {"function": "gp_effective_jobs", "module": "parallel.goose", "proofs": "platform/jobs"},
   {"function": "gp_default_jobs", "module": "parallel.goose", "proofs": "platform/serial"},
   {"function": "gp_watch_daemon_check", "module": "watch.goose", "proofs": "platform/unavailable"}
 ]

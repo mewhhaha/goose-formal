@@ -718,7 +718,7 @@ if (name === "at" && signature.projected) {
   }
   assert(bytes.subarray(0, dest).equals(before.subarray(0, dest)));
   assert(bytes.subarray(dest + 64).equals(before.subarray(dest + 64)));
-} else if (name === "cc_physical_cell_width" || name === "ci_index_global") {
+} else if (["cc_physical_cell_width", "ci_index_global", "ci_prefix"].includes(name)) {
   const symbols = [{flags: 2n}, {flags: 1n}, {flags: -3n}, {flags: -1n}];
   const types = [];
   if (name === "cc_physical_cell_width") {
@@ -726,6 +726,12 @@ if (name === "at" && signature.projected) {
       for (const storage of [0, 32, -1]) {
         const k = BigInt(types.length);
         types.push({kind, array, element, storage, length: (1n << 48n) + k, size: -97n - k});
+      }
+    }
+  } else if (name === "ci_prefix") {
+    for (const kind of [5, 6, 7]) for (const array of [-1, 0, 1, 2, 3, 4, 5]) {
+      for (const count of [-1, 0, 10]) for (const length of [-1n, 0n, 1n, 4n, 1n << 44n]) {
+        types.push({kind, array, count, length});
       }
     }
   } else {
@@ -745,6 +751,11 @@ if (name === "at" && signature.projected) {
     if (name === "cc_physical_cell_width") {
       const byLength = t.kind === 7 || (t.kind === 5 && t.array === 1 && t.element === 6);
       expected = byLength ? t.length : t.kind === 3 && t.storage ? 0n : t.size;
+    } else if (name === "ci_prefix") {
+      if (t.kind === 6 || [3, 4].includes(t.array)) expected = 8n;
+      else if (t.array === 1) expected = t.length;
+      else if (t.array === 2 && t.count >= 0) expected = t.length > 0n ? t.length : 1n;
+      else expected = 0n;
     } else {
       expected = Number(t.indexType >= 0 && !!((symbols[t.pool]?.flags ?? 0n) & 2n));
     }
@@ -2515,6 +2526,9 @@ if (name === "at" && signature.projected) {
   const cases = {
     gp_native_available: () => assert.equal(call(), 0),
     gp_default_jobs: () => assert.equal(call(), 1n),
+    gp_effective_jobs: n => {
+      for (const request of [n, -n, n + 32n, ids[0], ids.at(-1)]) assert.equal(call(request), 1n);
+    },
     gp_watch_daemon_check: () => assert.equal(call(), 0),
     gp_watch_output_matches: n => assert.equal(call(view(n)), 0),
     gp_watch_probe_events: n => {
