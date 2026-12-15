@@ -1892,6 +1892,27 @@ if (name === "at" && signature.projected) {
     assert.equal(instance.exports.memory.buffer, memory);
     assert.deepEqual(bytes, before);
   }
+} else if (name === "life_reset_validation") {
+  // Independent packed LifeFrame layout, including both embedded LifeValues.
+  const memory = instance.exports.memory.buffer;
+  const bytes = Buffer.from(memory);
+  const expected = Buffer.from(bytes);
+  const size = 704;
+  for (const base of [131, memory.byteLength - size]) {
+    for (const epoch of [-(1n << 63n), -1n, 0n, 1n, (1n << 53n) + 1n, (1n << 63n) - 2n]) {
+      for (let i = 0; i < size; i++) bytes[base + i] = (i * 13 + 19) & 255;
+      for (const offset of [196, 659, 660, 661]) bytes[base + offset] = 1;
+      bytes.writeBigInt64LE(epoch, base + 213);
+      bytes.copy(expected, base, base, base + size);
+      for (const offset of [196, 659, 660, 661]) expected[base + offset] = 0;
+      for (const offset of [180, 188, 221, 229, 237, 245]) expected.writeBigInt64LE(-1n, base + offset);
+      expected.writeBigInt64LE(epoch + 1n, base + 213);
+      assert.equal(call(base), undefined);
+      assert.equal(instance.exports.memory.buffer, memory);
+      assert.deepEqual(bytes.subarray(base, base + size), expected.subarray(base, base + size));
+    }
+    assert.deepEqual(bytes, expected);
+  }
 } else if (name === "pop_instantiation" || name === "set_depth") {
   const memory = instance.exports.memory.buffer;
   const bytes = Buffer.from(memory);

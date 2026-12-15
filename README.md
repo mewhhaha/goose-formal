@@ -676,17 +676,21 @@ statement about the emitted instructions.
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [202 functions](examples/compiler.json)
-in that build. They include 195 compiler routines and seven
+as one optimized Wasm library and proves [203 functions](examples/compiler.json)
+in that build. They include 196 compiler routines and seven
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 See [bootstrap and platform assumptions](docs/platform.md) for the
 two-generation comparison, 44 Wasm imports and 52 platform declarations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,601 implemented top-level functions in the checked selfhost sources
+2,600 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
+- [`life_reset_validation`](examples/records/reset) clears four validation
+  flags and six saved indices and increments the epoch. The epoch must
+  have room for a signed i64 increment. The proof checks all eleven
+  updates and tests cover both optimization levels.
 - [`node_extra_slot`](examples/tables/probe) returns the first matching
   or vacant slot starting at the hashed position, even across wraparound.
   The proof requires a power-of-two capacity below the sign bit, a

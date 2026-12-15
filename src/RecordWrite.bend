@@ -12,6 +12,7 @@ type Change is Data:
   Flags{old: Bool, new: Bool}
   Bytes{old: Nat, new: Nat}
   Words{old: Nat, new: Nat}
+  Reset{old: Nat}
 
 def before(change: Change) -> W.Slot:
   match change:
@@ -19,6 +20,8 @@ def before(change: Change) -> W.Slot:
       W.Flag{b}
     case Bytes{x, y}:
       W.Small{x}
+    case Reset{x}:
+      W.Long{x}
     case Words{x, y}:
       W.Long{x}
 
@@ -28,11 +31,15 @@ def after(change: Change) -> W.Slot:
       W.Flag{c}
     case Bytes{x, y}:
       W.Small{y}
+    case Reset{x}:
+      W.Limit{True{}, 0n}
     case Words{x, y}:
       W.Long{y}
 
 def wide(change: Change) -> Bool:
   match change:
+    case Reset{x}:
+      True{}
     case Words{x, y}:
       True{}
     case _:
@@ -40,6 +47,8 @@ def wide(change: Change) -> Bool:
 
 def encode(slot: W.Slot) -> List<&2, Nat>:
   match slot:
+    case W.Limit{True{}, 0n}:
+      [255n,255n,255n,255n,255n,255n,255n,255n]
     case W.Long{x}:
       D.digits(D.Eight{}, x)
     case W.Small{x}:
@@ -78,6 +87,8 @@ def at_field(+c: Change, tail: List<&2, Nat>) ->
     case Bytes{x, y}:
       {==}
     case Words{x, y}:
+      {==}
+    case Reset{x}:
       {==}
 
 def offset(start: List<&2, Nat>, i: Nat, data: List<&2, Nat>, old: List<&2, Nat>, new: List<&2, Nat>,
@@ -132,6 +143,8 @@ def hit(+at: Nat, key: Nat, +c: Change, tail: W.Slot) ->
       {==}
     case Words{x, y}:
       {==}
+    case Reset{x}:
+      {==}
 
 def select(+flag: Bool, x: W.Slot, y: W.Slot, eq: {flag == False{} : Bool}) ->
   {Bool.pick(W.Slot, flag, x, y) == y : W.Slot}:
@@ -181,6 +194,8 @@ def store(+c: Change, +base: Nat, +at: Nat, original: W.Slot, +ls: W.Locals, +s:
     case Bytes{x, y}:
       {==}
     case Words{x, y}:
+      {==}
+    case Reset{x}:
       {==}
 
 def linear(+prefix: List<&2, Nat>, +pad: List<&2, Nat>, v: W.Slot,

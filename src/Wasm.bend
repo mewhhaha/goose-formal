@@ -534,6 +534,9 @@ def replace_field(old: Slot, new: Slot, wide: Bool, at: Nat, ordinal: Nat, rest:
   match old new wide:
     case Long{x} Long{n} True{}:
       Entry{at, ordinal, Long{n}, rest}
+    # Preserve i64.const -1 in compact form when resetting a word.
+    case Long{x} Limit{True{}, 0n} True{}:
+      Entry{at, ordinal, Limit{True{}, 0n}, rest}
     case Small{x} Small{n} False{}:
       Entry{at, ordinal, Small{n}, rest}
     case Flag{x} Flag{b} False{}:
@@ -573,6 +576,8 @@ def write_current(at: Nat, value: Slot, wide: Bool, ls: Locals, stack: Stack, st
 
 def scalar(v: Slot) -> S.Value:
   match v:
+    case Limit{True{}, 0n}:
+      S.boundary(True{}, 0n)
     case Long{n}:
       S.word(n)
     case Small{n}:

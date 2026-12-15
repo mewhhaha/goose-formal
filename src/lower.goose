@@ -994,6 +994,12 @@ recursive fn edit(c: Context, id: i64, work: Work&, out: u8[>..]&) {
         out.append("S.update(");
         if n.integer == 36 && n.right >= 0 && ir.nodes[n.right].ty == target.ty {
             expr(c, n.right, work, out);
+        } else if n.integer == 26 && n.symbol < 0 && target.ty == I64 &&
+                  n.right >= 0 && ir.nodes[n.right].ty == I64 {
+            work.arithmetic = true;
+            out.append(str("S.calculate(S.Plus{}, False{}, S.Exact{}, S.member(v", c.cell, ", ", key, "n), "));
+            expr(c, n.right, work, out);
+            out.push(')');
         } else if (target.ty == I64 || target.ty == U64) &&
                   ((n.integer == 27 && n.right >= 0 && ir.nodes[n.right].ty == target.ty) ||
                    (n.integer == 35 && n.right < 0)) {

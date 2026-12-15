@@ -926,7 +926,12 @@ class Projection:
         else:
             require(row(self.nodes, n["right"])["type_id"] == ty, "assignment conversion")
             value = self.term(n["right"], scope)
-        if op != "=":
+        if op == "+=":
+            require(ty == 5 and n["symbol"] == -1 and n["integer"] == 26,
+                    "expected built-in i64 field addition")
+            self.arithmetic = True
+            value = f"G.Compute{{S.Plus{{}}, False{{}}, G.Member{{{slot}n, {key}n}}, {value}}}"
+        elif op != "=":
             require(ty in (5, 9) and op in ("-=", "--"), "unsupported record assignment")
             tag = "SignedSub" if ty == 5 else "Sub"
             value = f"G.Binary{{S.{tag}{{}}, G.Member{{{slot}n, {key}n}}, {value}}}"

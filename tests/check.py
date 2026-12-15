@@ -506,6 +506,26 @@ def changed_column_width(work, folder):
     print("A re-encoded eight-byte load at a four-byte column was rejected")
 
 
+def changed_epoch(work, folder):
+    case = work / "double_epoch"
+    shutil.copytree(folder, case)
+    code = case / "Target.bend"
+    original = code.read_text()
+    # Advancing by two leaves all sentinel stores and flags unchanged.
+    # Change the encoded immediate as well, so only execution can catch it.
+    add = "W.Const64{1n},\n    W.Step{W.Add64{}"
+    encoded = "66n, 1n, 124n"
+    if original.count(add) != 1 or original.count(encoded) != 1:
+        raise AssertionError("unexpected epoch increment")
+    code.write_text(original.replace(add, add.replace("1n", "2n"))
+                    .replace(encoded, "66n, 2n, 124n"))
+    check = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case,
+                           capture_output=True, text=True)
+    if not check.returncode or "Target.execution" not in check.stdout + check.stderr:
+        raise AssertionError(f"unexpected epoch increment verdict: {check}")
+    print("A re-encoded double increment of the validation epoch was rejected")
+
+
 def changed_extension(work, folder, local=3, occurrences=2):
     case = work / f"zero_extend_{local}"
     shutil.copytree(folder, case)
@@ -872,6 +892,7 @@ def compiler_examples(work):
     changed_call_mask(work, folders["opt_receiver_stable"])
     impossible_call_bound(work, folders["cg_emit_type"])
     changed_restore(work, folders["cg_relative_type"])
+    changed_epoch(work, folders["life_reset_validation"])
     changed_threshold(work, folders["cg_static_prefix"])
     changed_cursor_guard(work, folders["parse_at_fatal_eof"])
     changed_column_width(work, folders["opt_sym_immutable"])

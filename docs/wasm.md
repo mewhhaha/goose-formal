@@ -475,6 +475,17 @@ arithmetic may use an explicit `i32.add` or the memory instruction's
 static offset. The [snapshot example](../examples/records/snapshot)
 exercises both encodings and checks the caller after a helper returns.
 
+The [validation reset](../examples/records/reset) uses i64 field
+addition and stores the sentinel `-1` in six words. A signed `+=`
+uses the same checked source arithmetic as `+`. The entry condition
+rules out overflow of the epoch. The target uses modular addition.
+For a word store, `Limit{True{}, 0n}` represents the exact constant
+`-1`. The `Reset` case of `linear_store` writes eight bytes of `0xff`
+in place of a word. The final snapshot retains the compact constant.
+Subsequent loads or overwrites of this compact slot remain unsupported.
+The tests compare every byte of the 704-byte frame at an unaligned base
+and at the end of memory.
+
 ## Root owners
 
 A Goose `root struct` owns separately stored components. Its checked

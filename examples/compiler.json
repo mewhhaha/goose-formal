@@ -4,6 +4,7 @@
   {"function": "source_absolute", "module": "sources.goose", "proofs": "paths/absolute"},
   {"function": "source_path_spelling", "module": "sources.goose", "proofs": "paths/spelling"},
   {"function": "pop_instantiation", "module": "model.goose", "proofs": "records/pop"},
+  {"function": "life_reset_validation", "module": "checker_lifetimes.goose", "proofs": "records/reset", "contracts": "records/reset/conditions.json"},
   {"function": "type_is_linear", "module": "model.goose", "proofs": "tables/flags"},
   {"function": "cg_nonlocal_target", "module": "codegen.goose", "proofs": "tables/refs", "contracts": "tables/refs/cg_nonlocal_target.json"},
   {"function": "parse_at_fatal_eof", "module": "parser.goose", "proofs": "parser/fatal", "contracts": "parser/fatal/conditions.json"},
