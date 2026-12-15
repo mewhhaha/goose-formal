@@ -2380,6 +2380,75 @@ def module_checks(work):
     print("Module coverage, full replay, standalone replay and omitted or substituted members checked")
 
 
+def binding_checks(work):
+    sys.path.insert(0, str(ROOT))
+    from trusted import bindings, frontend
+    sys.path.pop(0)
+    source = work / "shadow.goose"
+    source.write_text("""let n: i64 = 7;
+
+fn sum(xs: const i64[:], flag: bool) -> i64 {
+    var total: i64 = n;
+    if flag {
+        let n = n + 3;
+        total += n;
+    } else {
+        let n = 5;
+        total += n;
+    }
+    for i in (if flag { 1 } else { 0 })..xs.len {
+        let n = xs[i];
+        total += n;
+    }
+    return total;
+}
+""")
+    raw = run(GOOSEW, "--library", "-O2", "--check", "--dump-ir", source)
+    report = json.loads(run(CLI, "frontend", "--source", source, "--prove-bindings", "-O2", "--json"))
+    receipt = Path(report["bindings"])
+    run(CLI, "replay", receipt)
+    record = json.loads(receipt.read_bytes())
+    ir = json.loads(raw)
+    nodes = ir["nodes"]
+    # Independent expectations by source line. The RHS of the first
+    # shadowing initializer still refers to the global.
+    def token(i):
+        return ir["tokens"][nodes[i]["token"]]
+
+    names = {token(use)["line"]: (use, decl, shape) for use, _, decl, shape in record["uses"]
+             if token(use)["text"] == "n"}
+    assert {line: token(decl)["line"] for line, (_, decl, _) in names.items()} == {
+        4: 1, 6: 1, 7: 6, 10: 9, 14: 13}
+    for line, substitute in [(6, 7), (7, 4), (7, 10), (14, 7)]:
+        ir = json.loads(raw)
+        ir["nodes"][names[line][0]]["symbol"] = nodes[names[substitute][1]]["symbol"]
+        try:
+            frontend.check(json.dumps(ir).encode(), None, projections={"bindings": (bindings, {})})
+        except ValueError as exc:
+            if "wrong lexical binding" not in str(exc):
+                raise
+        else:
+            raise AssertionError("incorrect variable binding accepted")
+
+    # Redirect a valid local lookup to the visible but shadowed global.
+    shapes = record["shapes"]
+    i = names[7][2]
+    shapes[i][2] = len(shapes[i][1]) - 1
+    try:
+        bindings.audit(shapes, receipt.parent / "Proof.bendtt")
+    except ValueError as exc:
+        if "wrong kernel binding" not in str(exc):
+            raise
+    else:
+        raise AssertionError("incorrect binding accepted by statement audit")
+    (receipt.parent / "Shadow.bend").write_text(bindings.proofs(shapes))
+    result = subprocess.run(["bend", "Shadow.bend", "--verdict"], cwd=receipt.parent,
+                            capture_output=True, text=True)
+    if not result.returncode or f"Location: binding{i}" not in result.stdout + result.stderr:
+        raise AssertionError(result)
+    print("Lexical lookup replayed and rejected use before declaration, shadowing and sibling substitutions")
+
+
 def frontend_checks(work):
     sys.path.insert(0, str(ROOT))
     from trusted import frontend
@@ -3038,6 +3107,7 @@ with tempfile.TemporaryDirectory() as directory:
     module_checks(work)
     gate_checks(work)
     frontend_checks(work)
+    binding_checks(work)
     tree_checks(work)
     readers = batch(LIBRARY, ROOT / "examples/read.json")
     folder = readers["range_ok"]

@@ -805,8 +805,8 @@ def replay(path, kernel_only, current, check_calls=False):
         return replay_module(path, archive, kernel_only, current, check_calls)
     if check_calls:
         raise ValueError("--check-calls requires a module receipt")
-    from trusted import access, control
-    for label, model in (("reads", access), ("control", control)):
+    from trusted import access, bindings, control
+    for label, model in (("reads", access), ("control", control), ("bindings", bindings)):
         if archive["format"] == model.FORMAT:
             if kernel_only:
                 raise ValueError(f"{label} replay requires the original source and compiler")
@@ -893,6 +893,7 @@ def main():
     cmd.add_argument("--wasm", action="store_true", help="check the Wasm signature for each non-generic declaration")
     cmd.add_argument("-O", type=int, choices=(0, 1, 2), help="optimization level for --source (default 2)")
     cmd.add_argument("--prove-abi", action="store_true", help="prove Wasm slot agreement in Bend (implies --wasm)")
+    cmd.add_argument("--prove-bindings", action="store_true", help="prove lexical variable selection in Bend")
     cmd.add_argument("--prove-control", action="store_true", help="prove statement control transfers in Bend")
     cmd.add_argument("--prove-reads", action="store_true", help="prove parameter-rooted scalar byte reads in Bend")
     cmd.add_argument("--prove-growth", action="store_true", help="prove reserved constant-fill loop models in Bend (implies --wasm)")
@@ -915,10 +916,12 @@ def main():
     cmd.add_argument("--wasm", action="store_true", help="compose the predicate proof with Wasm execution")
     args = parser.parse_args()
     if args.command == "frontend":
-        from trusted import abi, access, control, frontend
+        from trusted import abi, access, bindings, control, frontend
         args.wasm = args.wasm or args.prove_abi or args.prove_growth
         layouts = [] if args.prove_layouts else None
         projections = {}
+        if args.prove_bindings:
+            projections["bindings"] = (bindings, {})
         if args.prove_reads:
             projections["reads"] = (access, {})
         if args.prove_control:
@@ -1005,6 +1008,10 @@ def main():
             if args.prove_layouts:
                 print(f"Bend proved field bounds, separation and byte preservation for {len(layouts)} records.")
                 print(result["layouts"])
+            if args.prove_bindings:
+                print(f"Bend proved {counts['binding_proofs']} lexical selections covering "
+                      f"{counts['binding_uses']} variable references in {counts['binding_functions']} functions.")
+                print(result["bindings"])
             if args.prove_control:
                 print(f"Bend proved {counts['control_proofs']} control fragments covering "
                       f"{counts['control_sites']} statement sites in {counts['functions']} functions.")

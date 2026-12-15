@@ -78,6 +78,21 @@ return conventions and Wasm64 are outside this profile. Each build
 also has 44 imports, 175 ordinary bodies outside the selected tree
 and 28 additional bodies outside this signature comparison.
 
+### Lexical variable lookup
+
+The optimized compiler's [binding projection](../README.md#lexical-variable-lookup)
+covered 205,600 references in 2,781 source functions. These include
+93,083 parameter, 90,865 local, 4,718 iterator and 16,934 global uses.
+The counts include specialized copies and 49 global references copied
+from field defaults. Twelve generated result temporaries are excluded.
+
+The checker found 16,945 uses with multiple same-named candidates.
+At 102 uses more than one declaration was visible. The 208 distinct
+interval proofs passed replay. Assigning a use to a future binding,
+a shadowed global or a sibling block failed checking. Bend also rejected
+direct selection of the shadowed global. These checks cover lookup
+independently of the 213 full function proofs.
+
 ### Statement control flow
 
 The optimized compiler's [control projection](../README.md#statement-control-flow)

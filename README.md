@@ -1541,6 +1541,35 @@ recheck the association with the source and IR. The source and type
 readers, Bend elaborator and kernel remain trusted. The layout theorem
 is independent of the function execution proofs.
 
+### Lexical variable lookup
+
+```sh
+./gooxedo frontend --source "$src/main.goose" --tree "$src" --prove-bindings -O2
+./gooxedo replay build/bindings-.../bindings.json
+```
+
+The [binding checker](trusted/bindings.py) scans declarations and scope
+boundaries in the source. It follows checked function trees to recover
+their owners, including specialized copies. A local becomes visible
+after its initializer. A loop variable is visible only in its body.
+For each resolved variable use the checker collects declarations of that
+name in lexical priority order, then requires the first visible one to
+match the checked declaration, owner, symbol and type. Global names must
+be unique across the selected files.
+
+[Bend](src/Binding.bend) proves that a direct read of the selected slot
+agrees with a lexical search for arbitrary values of the candidates.
+The certificate uses the order of the declaration boundaries and use
+position. Repeated patterns share a proof. Replay checks the mapping
+from use nodes to owners, declarations and kernel statements.
+
+This checks the variable occurrences present in the IR. Source scanning,
+tree membership, ordering of candidates and compression of positions
+are trusted. Calls, generated temporaries, uninstantiated templates,
+initialization order of globals and pointer lifetimes are outside the
+lookup proof. An optional reference narrowing is checked for type shape
+only. See the [coverage measurements](docs/manifest.md#lexical-variable-lookup).
+
 ### Statement control flow
 
 ```sh
