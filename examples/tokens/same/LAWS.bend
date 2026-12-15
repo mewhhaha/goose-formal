@@ -13,6 +13,7 @@ import ./Intern.bend as I
 import ./Rehash.bend as H
 import ./Relocation.bend as U
 import ./Capacity.bend as D
+import ./Occupancy.bend as O
 import ./Semantics.bend as S
 import ./Signed.bend as Z
 
@@ -193,15 +194,18 @@ law published:
    Some{V.same(X.selected(data,publish(data,rows,i,h,log,steps,mask,k),i),
                X.selected(data,publish(data,rows,i,h,log,steps,mask,k),j))} : Maybe<&2,Bool>}
 
-# Use the actual occupied count as ident_count. Compute both the FNV
+# Read the stored ident_count. Compute both the FNV
 # field and the representative ID on the selected table.
 def scheduled(+data: List<&2,Nat>, +rows: List<&2,List<&2,Nat>>, +i: Nat,
-              +k: Nat, +t: I.Table) -> List<&2,List<&2,Nat>>:
+              +k: Nat, +t: I.Table, +n: Nat) -> List<&2,List<&2,Nat>>:
   +c : I.Corpus = I.Source{data,rows}
-  +grow = D.resize(Z.weight(k),D.used(k,t))
+  +grow = D.resize(Z.weight(k),n)
   +w = I.word(c,i)
   search = I.lookup(D.plan(grow,k),D.table(grow,k,t,c),c,w)
   I.update(rows,i,I.digest(w),U.assigned(search,i))
+
+def Accurate(+grow: Bool, +k: Nat, +t: I.Table, +c: I.Corpus, +i: Nat, n: Nat) -> Type:
+  {O.next(grow,k,t,c,i,n) == D.used(O.level(grow,k),I.add(D.plan(grow,k),D.table(grow,k,t,c),c,i)) : Nat}
 
 law interned_at_capacity:
   for +data: List<&2,Nat>
@@ -210,13 +214,16 @@ law interned_at_capacity:
   for +j: Nat
   for +k: Nat
   for +t: I.Table
+  for +n: Nat
+  for stored: {n == D.used(k,t) : Nat}
   for apart: A.Truth(Bool.not(Nat.is_eq(i,j)))
   for valid: I.Writable(S.row_at(rows,i))
   for prior: I.Index(U.plan(k),t,I.Source{data,rows},I.word(I.Source{data,rows},j),N.key(N.load(rows,j)))
   for capacity: Z.Below(k,62n)
   for names: A.Truth(U.separate(H.moves(Z.weight(k),t),I.Source{data,rows}))
-  for left: A.Truth(T.valid(data,scheduled(data,rows,i,k,t),i))
-  for right: A.Truth(T.valid(data,scheduled(data,rows,i,k,t),j))
-  {Model.run(data,scheduled(data,rows,i,k,t),i,j) ==
-   Some{V.same(X.selected(data,scheduled(data,rows,i,k,t),i),
-               X.selected(data,scheduled(data,rows,i,k,t),j))} : Maybe<&2,Bool>}
+  for left: A.Truth(T.valid(data,scheduled(data,rows,i,k,t,n),i))
+  for right: A.Truth(T.valid(data,scheduled(data,rows,i,k,t,n),j))
+  {Model.run(data,scheduled(data,rows,i,k,t,n),i,j) ==
+   Some{V.same(X.selected(data,scheduled(data,rows,i,k,t,n),i),
+               X.selected(data,scheduled(data,rows,i,k,t,n),j))} : Maybe<&2,Bool>} &
+  Accurate(D.resize(Z.weight(k),n),k,t,I.Source{data,rows},i,n)

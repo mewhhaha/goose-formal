@@ -1,4 +1,6 @@
 import Base
+import ./Complement.bend as J
+import ./Links.bend as K
 import ./Token.bend as T
 import ./Bounds.bend as A
 import ./Signed.bend as Z
@@ -12,6 +14,7 @@ import ./Intern.bend as I
 import ./Rehash.bend as H
 import ./Relocation.bend as U
 import ./Capacity.bend as D
+import ./Occupancy.bend as O
 import ./Refine.bend as R
 import ./Safety.bend as Safety
 import ./Semantics.bend as S
@@ -291,30 +294,45 @@ def L.published(data,rows,i,j,h,log,steps,mask,k,apart,valid,prior,capacity,larg
     U.pending(n,t,k,c,i,capacity,larger,names),left,right)
 
 def admit(+data: List<&2,Nat>, +rows: List<&2,List<&2,Nat>>, +i: Nat, +j: Nat,
-          +k: Nat, +t: I.Table, apart: A.Truth(Bool.not(Nat.is_eq(i,j))),
+          +k: Nat, +t: I.Table, +n: Nat, apart: A.Truth(Bool.not(Nat.is_eq(i,j))),
           valid: I.Writable(S.row_at(rows,i)),
-          done: D.Ready(D.resize(Z.weight(k),D.used(k,t)),k,t,I.Source{data,rows},i,j,N.key(N.load(rows,j))),
-          left: A.Truth(T.valid(data,L.scheduled(data,rows,i,k,t),i)),
-          right: A.Truth(T.valid(data,L.scheduled(data,rows,i,k,t),j))) ->
-  {Model.run(data,L.scheduled(data,rows,i,k,t),i,j) ==
-   Some{V.same(X.selected(data,L.scheduled(data,rows,i,k,t),i),
-               X.selected(data,L.scheduled(data,rows,i,k,t),j))} : Maybe<&2,Bool>}:
+          done: D.Ready(D.resize(Z.weight(k),n),k,t,I.Source{data,rows},i,j,N.key(N.load(rows,j))),
+          left: A.Truth(T.valid(data,L.scheduled(data,rows,i,k,t,n),i)),
+          right: A.Truth(T.valid(data,L.scheduled(data,rows,i,k,t,n),j))) ->
+  {Model.run(data,L.scheduled(data,rows,i,k,t,n),i,j) ==
+   Some{V.same(X.selected(data,L.scheduled(data,rows,i,k,t,n),i),
+               X.selected(data,L.scheduled(data,rows,i,k,t,n),j))} : Maybe<&2,Bool>}:
   (issued,prior) = done
   +c : I.Corpus = I.Source{data,rows}
-  +grow = D.resize(Z.weight(k),D.used(k,t))
+  +grow = D.resize(Z.weight(k),n)
   +p = D.plan(grow,k)
   +out = D.table(grow,k,t,c)
   +w = I.word(c,i)
   key = U.assigned(I.lookup(p,out,c,w),i)
   L.inserted(data,rows,i,j,I.digest(w),key,p,out,apart,valid,issued,prior,left,right)
 
-def L.interned_at_capacity(data,rows,i,j,k,t,apart,valid,prior,capacity,names,left,right):
+def Counted(+data: List<&2,Nat>, +rows: List<&2,List<&2,Nat>>, +i: Nat, +j: Nat,
+           +k: Nat, +t: I.Table, +n: Nat) -> Type:
+  {Model.run(data,L.scheduled(data,rows,i,k,t,n),i,j) ==
+   Some{V.same(X.selected(data,L.scheduled(data,rows,i,k,t,n),i),
+               X.selected(data,L.scheduled(data,rows,i,k,t,n),j))} : Maybe<&2,Bool>} &
+  L.Accurate(D.resize(Z.weight(k),n),k,t,I.Source{data,rows},i,n)
+
+def L.interned_at_capacity(data,rows,i,j,k,t,n,stored,apart,valid,prior,capacity,names,left,right):
   +data = data
   +rows = rows
   +i = i
   +j = j
   +k = k
   +t = t
-  admit(data,rows,i,j,k,t,apart,valid,
-    D.branch(D.resize(Z.weight(k),D.used(k,t)),k,t,I.Source{data,rows},i,j,N.key(N.load(rows,j)),
-      {==},capacity,names,prior),left,right)
+  +n = n
+  +stored = stored
+  +c : I.Corpus = I.Source{data,rows}
+  +grow = D.resize(Z.weight(k),n)
+  +distinct = U.separate(H.moves(Z.weight(k),t),c)
+  K.twice(Z.Below(k,62n),Counted(data,rows,i,j,k,t,n),J.twice(k,62n,capacity),a => b =>
+    K.twice(A.Truth(distinct),Counted(data,rows,i,j,k,t,n),K.duplicate(distinct,names),x => y =>
+      (admit(data,rows,i,j,k,t,n,apart,valid,
+        D.branch(grow,k,t,c,i,j,N.key(N.load(rows,j)),
+          %stored : {D.resize(Z.weight(k),_) == grow : Bool} {==},a,x,prior),left,right),
+       O.counter(grow,k,t,c,i,n,stored,b,y))))

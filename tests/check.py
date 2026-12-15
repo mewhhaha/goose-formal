@@ -970,8 +970,11 @@ def compiler_reads(work):
 
 
 def growth(work):
-    report = json.loads(run(CLI, "frontend", "--source", SELFHOST / "main.goose",
-                            "--tree", SELFHOST, "--prove-growth", "--prove-control", "-O2", "--json"))
+    for level in ("-O0", "-O2"):
+        control = ["--prove-control"] if level == "-O2" else []
+        report = json.loads(run(CLI, "frontend", "--source", SELFHOST / "main.goose",
+                                "--tree", SELFHOST, "--prove-growth", *control, level, "--json"))
+        subprocess.run(["node", ROOT / "tests/interner.mjs", report["growth"]], check=True)
     subprocess.run([sys.executable, ROOT / "tests/control.py", report["control"]], check=True)
     subprocess.run([sys.executable, ROOT / "tests/resize.py", report["growth"]], check=True)
     compiler_driver(work, "growth", ["model.goose", "parallel.goose"],
@@ -988,6 +991,7 @@ def relocation_failures(work, folder):
         ("Relocation", "I.Masked{Z.weight(k),Z.mask(k)}", "I.Masked{Z.mask(k),Z.mask(k)}", "place"),
         ("Relocation", "case I.Hit{rep}: 1n+rep", "case I.Hit{rep}: 1n+i", "hit"),
         ("Capacity", "Nat.is_lt(n,Z.twice(1n+count))", "Nat.is_lt(n,Z.twice(count))", "space"),
+        ("Occupancy", "case I.Hit{rep}: count", "case I.Hit{rep}: 1n+count", "exact"),
     ):
         source = case / (module + ".bend")
         original = source.read_text()
@@ -999,7 +1003,7 @@ def relocation_failures(work, folder):
         source.write_text(original)
         if not result.returncode or f"Location: {obligation}" not in result.stdout + result.stderr:
             raise AssertionError(f"unexpected relocation verdict: {result}")
-    print("Bend rejected a shortened probe circuit, a fresh ID for a duplicate and an omitted pending count")
+    print("Bend rejected a shortened probe circuit, a fresh ID for a duplicate, a missing pending increment and double counting")
 
 
 def source_predicates(work, folders):

@@ -624,11 +624,24 @@ tests whether twice the pending count exceeds the current capacity.
 It proves that the original table or its doubled replacement has a
 vacancy and retains the earlier key. It computes the new token's FNV
 hash and ID before comparing the two tokens. The old capacity must be
-a power of two with exponent below 62. The model uses actual occupancy
-for `ident_count` and assumes distinct representative spellings,
-a valid earlier lookup, separate token rows and valid spans.
-Allocation, machine size limits, the stored count and the producer's
-concrete memory updates remain proof obligations.
+a power of two with exponent below 62. The [count proof](src/Occupancy.bend)
+starts a blank table at one occupied slot after the first insertion.
+Given an accurate stored `ident_count`, the same law shows the next
+stored count equals occupancy. Collecting and relocating representatives
+preserves the count. Only a vacancy increments it, even on a collision
+or a resize triggered by a duplicate. This assumes distinct representative
+spellings, a valid earlier lookup, separate token rows and valid spans.
+Machine size limits and the producer's concrete writes and allocation
+outcomes remain proof obligations.
+
+[Direct Wasm tests](tests/interner.mjs) exercise two independent pool
+limits with a duplicate and a distinct spelling with the same hash.
+On the pinned builds, failing to save the old representative calls
+`abort` with the original table intact. Failing to resize after
+`clear()` calls `abort` with length zero, the cursor rewound and
+the old count still present. The host stops execution at the call.
+This second failure invalidates the count invariant. Discard that
+state. These tests make no rollback guarantee.
 
 The [runtime test](tests/interner.goose) exercises the actual `intern_ident`
 and `same_name` functions with the default allocation and initial
