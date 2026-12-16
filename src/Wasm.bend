@@ -1084,19 +1084,26 @@ def copy_to_frontier(dst: Slot, pos: Nat, flow: Flow) -> Flow:
     case Frontier{at,spare}: Fork{Nat.is_eq(at,pos),flow,Trap{}}
     case _: Trap{}
 
+# Check the buffer only after identifying a staged table row. Byte
+# writers can have a symbolic prefix and must reach write_bytes.
+def table_copy(prefix: List<&2, Nat>, suffix: List<&2, Nat>, flow: Flow) -> Flow:
+  match prefix suffix:
+    case Nil{} Nil{}: flow
+    case _ _: Trap{}
+
 def transfer(src: Slot, +state: State, n: Nat, dst: Slot, ls: Locals, s: Stack) -> Flow:
   match src state n:
     case Record{ptr, 0n, RowData{stride, data}} Copying{sp, top, old} width:
       copy_row(dst, width, stride, data, ls, s, sp, top)
     case Frame{at} Returning{base, out, bytes, top} 16n:
       copy_record(at, dst, ls, s, Returning{base, out, bytes, top})
-    case Frame{+at} Writing{sp,Nil{},Nil{},+n,+pos,+cap,Area{+top,mem,Building{+stride,+limit,layout,Unknown{},xs,cells,False{},added}}} +width:
+    case Frame{+at} Writing{sp,prefix,suffix,+n,+pos,+cap,Area{+top,mem,Building{+stride,+limit,layout,Unknown{},xs,cells,False{},added}}} +width:
       area : Workspace = Area{top,mem,Building{stride,limit,layout,Unknown{},xs,cells,True{},added}}
       flow : Flow = Run{ls,s,Writing{sp,Nil{},Nil{},n,pos,cap,area}}
       aligned = Bool.and(Nat.is_lt(n,limit),Nat.is_eq(pos,Nat.mul(n,stride)))
       source = Bool.and(Nat.is_eq(at,row_slot(top,stride,limit,pos)),Nat.is_le(Nat.add(at,width),top))
       fits = Bool.and(Nat.is_le(Nat.add(pos,width),cap),source)
-      Fork{Bool.and(aligned,Bool.and(Nat.is_eq(width,stride),fits)),copy_to_frontier(dst,pos,flow),Trap{}}
+      Fork{Bool.and(aligned,Bool.and(Nat.is_eq(width,stride),fits)),table_copy(prefix,suffix,copy_to_frontier(dst,pos,flow)),Trap{}}
     case ptr +st k:
       write_bytes(block_load(k, ptr, st), dst, ls, s, st)
 

@@ -107,8 +107,15 @@ and writes to the original prefix are outside this profile.
 The [interpreter](../src/Wasm.bend) checks each packed scratch row in
 column order. It requires a full copy at the next free address, a cursor
 advance of one stride and a length increase of one before publishing
-that row. It then resets the scratch layout for the next append. A
-single scalar row can use a direct i64 store. Initializing a record at
+that row. It then resets the scratch layout for the next append.
+If the frame holds exactly the entire batch, each row starts at its
+ordinal times the stride. Otherwise the interpreter expects the row at
+offset zero. It checks every store and the copy source against that
+slot, keeps the frame size fixed during construction and checks that
+the whole copy fits. The [inlined parser](../examples/row_push/state_field)
+uses offsets 0, 64 and 128. It stores the node kinds as i32 constants.
+
+A single scalar row can use a direct i64 store. Initializing a record at
 the cursor through several direct stores remains unsupported. A result
 requires the restored scratch frame and the correct final cursor.
 Insufficient capacity faults. The [runtime tests](../tests/row_push.mjs)
@@ -148,8 +155,8 @@ and checkpoints may save work but never substitute for kernel acceptance.
 * Format 8 adds interpreter fingerprints. Detached certificates version 1 require format 8.
 
 The [reference inventory](../trusted/reference.json) retains earlier
-reviewed profiles. As of the multi-row proofs it has 33 source, 46 Wasm,
-18 contract and 42 store profiles. Review changes using
+reviewed profiles. As of the inlined parser proof it has 33 source, 48 Wasm,
+18 contract and 44 store profiles. Review changes using
 `python3 -m trusted.reference` before adding an entry. Preserve earlier
 entries for historical replay. To select a specific historical semantics,
 check the actual profile hashes as well as the format number.
