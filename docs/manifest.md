@@ -83,6 +83,9 @@ diagnostics. IDs refer to checked IR SHA-256
 
 ### Priorities for increasing replay coverage
 
+The following estimates refer to M0. For the order after M1, see the
+[current coverage plan](coverage-plan.md) and its reproducible queue.
+
 1. **Prove append and return the old index** (medium effort estimate).
    `new_node` and `parse_node` save the length, push a constructed node
    and return the saved length. They have 72 and 36 unverified direct

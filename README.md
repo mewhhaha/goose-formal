@@ -1573,6 +1573,8 @@ The [compiler manifest](docs/manifest.md) groups source projection, proof
 and replay counts by module, record type, first failure and call dependency.
 The [implementation plan](docs/implementation-plan.md) lists the compiler
 functions, regression tests and replay thresholds for each milestone.
+The [coverage plan](docs/coverage-plan.md) groups the next proofs and
+shows how to rank the remaining functions from a full replay.
 
 ```sh
 src=../goose-to-wasm/selfhost

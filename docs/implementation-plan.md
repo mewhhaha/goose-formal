@@ -11,6 +11,10 @@ The [baseline](manifest.md#unverified-functions-by-category) is **215 of
 failure. Of these, 395 first fail in another function. They are already
 included in the 2,588. Keep this snapshot fixed throughout the plan.
 
+The [current coverage plan](coverage-plan.md) starts at 229 replays.
+It groups work by reusable proof rules and ranks remaining functions
+from each new full report. The first target is 239 replays through M3.
+
 ## Milestones and acceptance criteria
 
 These are proposed minimums for the pinned inventory. Each milestone
@@ -250,8 +254,9 @@ Two groups remain.
   indices, empty input, index zero, the last element and one past the
   end. Exercise negative i32 values and i64 values above 32 bits. Reject
   zero extension of a signed load, a wrong stride and an omitted guard.
-  Recheck all 68 typed-slice cases, beginning with the 22 with no
-  unverified named direct callees.
+  Recheck all 68 typed-slice cases. The number with no unverified
+  named direct callee in the inventory grew from 22 at M0 to 24
+  at the 229-body replay.
 - **M3.** Permit a mutable reference to be borrowed read-only for a
   compatible call. Carry literal bytes and length through Wasm data
   references. Check the default argument of `parse_ahead` against its

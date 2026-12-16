@@ -1,0 +1,86 @@
+"""List remaining compiler proofs and their dependencies for planning only."""
+import argparse
+from collections import Counter
+import csv
+import json
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from tools.milestones import read_report
+from trusted.kernel import digest
+from trusted.layout import checked_indices, layout
+from trusted.wasm import sequence
+
+
+def instructions(binary, index):
+    if index is None:
+        return None, "no ordinary body"
+    reader, _, _ = binary.body(index)
+    size = len(reader.data) - reader.i
+    try:
+        # Only scan the instruction stream. Skip callee resolution and skip
+        # static image annotations, which require an actual source capture.
+        sequence(reader, lambda _: None)
+        reader.done()
+    except (ValueError, RecursionError) as error:
+        return size, str(error)
+    return size, ""
+
+
+def queue(report, module):
+    ir_hash, _, verified = read_report(report)
+    archive = json.loads(module.read_bytes())
+    if (archive["ir_sha256"] != ir_hash or archive["optimization"] != 2 or
+            {f["function"] for f in archive["functions"]} != verified):
+        raise ValueError("expected the matching -O2 module for this full report")
+
+    def read(name, key):
+        data = (module.parent / name).read_bytes()
+        if digest(data) != archive[key]:
+            raise ValueError(f"{name} digest mismatch")
+        return data
+
+    binary = layout(read("Module.wasm", "wasm_sha256"))
+    indices = checked_indices(json.loads(read("Checked.json", "ir_sha256")), binary,
+                              json.loads(read("Stats.json", "stats_sha256")))
+    rows = {r["root"]: r for r in json.loads(report.read_bytes())["functions"]}
+    missing = {i for i, r in rows.items() if not r["replayed"]}
+    needs = {i: missing.intersection(rows[i]["callees"]) for i in missing}
+    sole = Counter(next(iter(ds)) for ds in needs.values() if len(ds) == 1)
+    blocked = Counter(rows[i]["blocker"] for i in missing if rows[i]["blocker"] != i)
+    for i in missing:
+        row = rows[i]
+        size, error = instructions(binary, indices.get(i))
+        outside = set(row["callees"]) - rows.keys()
+        other = set(row["other_calls"]) - {"builtin"}
+        yield dict(root=i, function=row["function"], file=Path(row["module"]).name, line=row["line"],
+                   missing_callees=len(needs[i]),
+                   needs=" ".join(sorted(rows[d]["function"] for d in needs[i])),
+                   outside_or_unresolved=bool(outside or other),
+                   instruction_bytes=size, scan_error=error,
+                   missing_callers=len(missing.intersection(row["callers"])),
+                   sole_missing_for=sole[i], first_blocker_for=blocked[i],
+                   failure=row["failure"], blocker=row["blocker"])
+
+
+def priority(row):
+    # Prefer small bodies with fewer dependencies, then callers that could
+    # become eligible. The plan groups related functions across these bands.
+    size = row["instruction_bytes"]
+    return (row["missing_callees"], row["outside_or_unresolved"], bool(row["scan_error"]),
+            size is None or size > 256, -row["sole_missing_for"], -row["first_blocker_for"],
+            size or 0, row["root"])
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("report", type=Path)
+    parser.add_argument("module", type=Path)
+    args = parser.parse_args()
+    pending = sorted(queue(args.report, args.module), key=priority)
+    if pending:
+        writer = csv.DictWriter(sys.stdout, fieldnames=pending[0], lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(pending)
