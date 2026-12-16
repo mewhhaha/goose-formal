@@ -1,0 +1,9 @@
+[
+  {"function":"parse_coro_state_field","requires":
+    ["&&",["fits-i32","frame_tok"],
+    ["&&",["fits-i32","coro_tok"],
+    ["&&",["fits-i32","field_tok"],
+    ["&&",["fits-i32",["len",["field","p","nodes"]]],
+          ["fits-i32",["+",1,["len",["field","p","nodes"]]]]]]]]},
+  {"function":"parse_node","requires":["&&",["fits-i32","kind"],["fits-i32","token"]]}
+]

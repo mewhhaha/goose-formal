@@ -5,8 +5,10 @@ import { expose } from "./expose.mjs";
 
 // Arguments and non-default cells after new_node returns. Exercise both
 // sides of the Boolean guard and signed widths at the ABI boundary.
-const rowCounts = {operation_member: 2, check_expansion_fixed: 2, operation_index: 3};
+const rowCounts = {operation_member: 2, check_expansion_fixed: 2, operation_index: 3, parse_coro_state_field: 3};
 const updates = {
+  // The parser ignores base_tok, even outside the signed i32 range.
+  parse_coro_state_field: token => [17n, [1n << 48n, token, -2147483648n, 51n]],
   check_expansion_fixed: token => [45n, [-3n, -2147483648n, token]],
   operation_index: token => [22n, [token, -7n]],
   operation_member: token => [21n, [50n, token]],
@@ -76,7 +78,11 @@ function exercise(module, name, stride, used, room, growStack = false) {
   // operation_index and last for check_expansion_fixed.
   function appended(n) {
     const flag = 1n << 34n;
-    if (name === "operation_index") {
+    if (name === "parse_coro_state_field") {
+      node(cursor, kind, token, token, [[60, 1]]);
+      if (n >= 2) node(cursor + stride, 21n, args[2], 0n, [[36, used]]);
+      if (n === 3) node(cursor + 2 * stride, 21n, args[3], 0n, [[36, used + 1]]);
+    } else if (name === "operation_index") {
       const links = [];
       if (n >= 2) links.push([36, used + 1]);
       if (n === 3) links.push([40, used + 2]);
@@ -99,7 +105,8 @@ function exercise(module, name, stride, used, room, growStack = false) {
     assert.throws(call, error => error === stop);
     assert.equal(reason, "data region exhausted");
   } else {
-    assert.equal(call(), params + BigInt(used), "saved index");
+    const result = name === "parse_coro_state_field" ? used + 2 : used;
+    assert.equal(call(), params + BigInt(result), "saved index");
     assert.equal(api.s.value, frame);
   }
   const published = Math.min(count, Math.floor(room / stride));
@@ -122,7 +129,10 @@ function exercise(module, name, stride, used, room, growStack = false) {
   }
   const after = Buffer.from(api.memory.buffer, start, 65536);
   if (growStack) assert.ok(api.memory.buffer.byteLength > start + 65536);
-  else expected.set(after.subarray(frame - start, frame - start + (local ? 0 : set ? 40 : stride)), frame - start);
+  else {
+    const scratch = name === "parse_coro_state_field" ? required : local ? 0 : set ? 40 : stride;
+    expected.set(after.subarray(frame - start, frame - start + scratch), frame - start);
+  }
   assert.ok(after.equals(expected), "table or surrounding memory differs");
 }
 

@@ -217,25 +217,32 @@ def instruction(r, op, images=None, byte_result=False):
     raise ValueError(f"Wasm capture: unsupported opcode 0x{op:02x} at byte {r.base+r.i-1}")
 
 
-def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=False):
+def quote_sequence(ops):
+    return "".join(op + ",\n    " for op in ops) + "W.End{}" + "}" * len(ops)
+
+
+def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=False, cuts=None):
     # In a value conditional, branches may target nested void blocks
     # without crossing the value-producing label.
     inner = None if local_depth is None else local_depth + 1
     ops = []
+    starts = []
     while (op := r.byte()) != stop:
+        if cuts is not None:
+            starts.append(r.i - 1)
         if op in (2, 3):
             expect(r.byte() == 0x40, "expected empty block type")
             label = "Block" if op == 2 else "Loop"
-            ops.append("W." + label + "{" + sequence(r, call, local_depth=inner, images=images, byte_result=byte_result))
+            ops.append("W." + label + "{" + sequence(r, call, 11, inner, images, byte_result, cuts))
         elif op == 4:
             kind = r.byte()
             if kind == 0x40:
-                ops.append("W.IfVoid{" + sequence(r, call, local_depth=inner, images=images, byte_result=byte_result))
+                ops.append("W.IfVoid{" + sequence(r, call, 11, inner, images, byte_result, cuts))
             else:
                 expect(kind in (0x7f, 0x7e), "expected integer conditional")
                 tag = "If32" if kind == 0x7f else "If64"
-                yes = sequence(r, call, 5, 0, images, byte_result)
-                no = sequence(r, call, 11, 0, images, byte_result)
+                yes = sequence(r, call, 5, 0, images, byte_result, cuts)
+                no = sequence(r, call, 11, 0, images, byte_result, cuts)
                 ops.append("W." + tag + "{" + yes + ", " + no)
         elif op == 0x10:
             index = r.u32()
@@ -262,7 +269,66 @@ def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=Fals
                       and ops[-1].startswith("W.Step{W.Get{"))
             view = "Double64{}" if double else instruction(r, op, images, byte_result)
             ops.append("W.Step{W." + view)
-    return "".join(op + ",\n    " for op in ops) + "W.End{}" + "}" * len(ops)
+    if cuts is not None and starts:
+        # A suffix of any block is itself a complete W.Code. The block
+        # delimiter belongs to the enclosing encoder's continuation.
+        cuts.append((starts, r.i - 1, ops))
+    return quote_sequence(ops)
+
+
+def byte_list(data):
+    return "[" + ", ".join(f"{n}n" for n in data) + "]"
+
+
+@dataclass
+class EncodingSplit:
+    start: int
+    end: int
+    fragment: str
+
+    @classmethod
+    def choose(cls, cuts, offset, size):
+        # Balance the two reductions by encoded length, even when the
+        # largest block is nested inside a short prologue and epilogue.
+        choices = ((start, end, ops, i) for starts, end, ops in cuts for i, start in enumerate(starts))
+        start, end, ops, i = min(choices, key=lambda x: abs(2 * (x[1] - x[0]) - size))
+        return cls(start - offset, end - offset, quote_sequence(ops[i:]))
+
+    def proof(self, code, data, label):
+        # Keep the fragment opaque to the prefix proof. The final law
+        # still relates the entire executable tree to the raw byte span.
+        expect(code.count(self.fragment) == 1, "ambiguous Wasm encoding split")
+        first = code.replace(self.fragment, "last")
+        prefix = "".join(f"{n}n <> " for n in data[:self.start])
+        after = byte_list(data[self.end:])
+        rest = byte_list(data[self.start:])
+        helpers = f"""def {label}_first(last: W.Code) -> W.Code:
+  {first}
+
+def {label}_second() -> W.Code:
+  {self.fragment}
+
+def {label}_prefix(tail: List<&2,Nat>) -> List<&2,Nat>:
+  {prefix}tail
+
+def {label}_suffix_ok() -> {{E.emit({label}_second(),{after}) == {rest} : List<&2,Nat>}}:
+  {{==}}
+
+def {label}_prefix_ok(+last: W.Code) ->
+  {{E.bytes({label}_first(last)) == {label}_prefix(E.emit(last,{after})) : List<&2,Nat>}}:
+  {{==}}
+
+def {label}_together(+whole: W.Code, +last: W.Code, same: {{{label}_first(last) == whole : W.Code}},
+                     ok: {{E.emit(last,{after}) == {rest} : List<&2,Nat>}}) ->
+  {{E.bytes(whole) == {byte_list(data)} : List<&2,Nat>}}:
+  %same : {{E.bytes(_) == {byte_list(data)} : List<&2,Nat>}}
+  %ok : {{E.bytes({label}_first(last)) == {label}_prefix(_) : List<&2,Nat>}}
+  {label}_prefix_ok(last)
+
+"""
+        tree = f"{label}_first({label}_second())"
+        proof = f"{label}_together({label}(),{label}_second(),{{==}},{label}_suffix_ok())"
+        return helpers, tree, proof
 
 
 @dataclass
@@ -270,19 +336,33 @@ class Body:
     instructions: bytes
     code: str
     calls: list
+    split: EncodingSplit | None = None
+
+    @classmethod
+    def read(cls, reader, call, calls, images=None, byte_result=False):
+        offset = reader.i
+        instructions = reader.data[offset:]
+        # Large inlined bodies can exhaust BendTT's per-definition fuel.
+        cuts = [] if len(instructions) > 2048 else None
+        code = sequence(reader, call, images=images, byte_result=byte_result, cuts=cuts)
+        reader.done()
+        split = EncodingSplit.choose(cuts, offset, len(instructions)) if cuts else None
+        return cls(instructions, code, calls, split)
 
     def declaration(self, index):
         suffix = str(index) if index is not None else ""
         label = "callee" + suffix if suffix else "code"
-        data = ", ".join(f"{n}n" for n in self.instructions)
-        return f"""def {label}() -> W.Code:
-  {self.code}
+        helpers, tree, proof = "", self.code, "{==}"
+        if self.split:
+            helpers, tree, proof = self.split.proof(self.code, self.instructions, label)
+        return f"""{helpers}def {label}() -> W.Code:
+  {tree}
 
 law encoding{suffix}:
-  {{E.bytes({label}()) == [{data}] : List<&2, Nat>}}
+  {{E.bytes({label}()) == {byte_list(self.instructions)} : List<&2, Nat>}}
 
 def encoding{suffix}():
-  {{==}}"""
+  {proof}"""
 
 
 @dataclass
@@ -580,7 +660,6 @@ def decode(ir, captured, source, indices, module):
         if i not in bodies:
             active.add(i)
             reader, _ = located[i]
-            instructions = reader.data[reader.i:]
             calls = []
 
             def call(j):
@@ -599,9 +678,7 @@ def decode(ir, captured, source, indices, module):
                 calls.extend(bodies[j].calls)
                 return arity
 
-            code = sequence(reader, call, images=images, byte_result=i == main and captured.results in ([6], [8]))
-            reader.done()
-            bodies[i] = Body(instructions, code, calls)
+            bodies[i] = Body.read(reader, call, calls, images, i == main and captured.results in ([6], [8]))
             active.remove(i)
         meta = located[i][1]
         return len(meta["parameters"]) + int(meta.get("result_abi") == "indirect")

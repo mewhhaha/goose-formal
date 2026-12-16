@@ -715,6 +715,13 @@ def frame(state: State) -> Slot:
     case _:
       Unknown{}
 
+# The frame size determines the scratch slot for the current row.
+# Keep it fixed from the first column store through the copy.
+def can_resize(image: Slot) -> Bool:
+  match image:
+    case Building{stride,limit,layout,cols,xs,h <> t,done,added}: False{}
+    case _: True{}
+
 def resize(+offset: Nat, budget: Nat, ls: Locals, s: Stack, state: State) -> Flow:
   match state:
     case Plain{sp}:
@@ -722,9 +729,9 @@ def resize(+offset: Nat, budget: Nat, ls: Locals, s: Stack, state: State) -> Flo
       Fork{Nat.is_le(offset, budget), Run{ls, s, next}, Trap{}}
     case Copying{sp, top, fields}:
       Fork{Nat.is_eq(offset, 0n), Run{ls, s, Plain{sp}}, Trap{}}
-    case Writing{sp, prefix, suffix, length, cursor, spare, Area{old, bytes, image}}:
+    case Writing{sp, prefix, suffix, length, cursor, spare, Area{old, bytes, +image}}:
       next : State = Writing{sp, prefix, suffix, length, cursor, spare, Area{offset, bytes, image}}
-      Fork{Nat.is_le(offset, budget), Run{ls, s, next}, Trap{}}
+      Fork{Bool.and(can_resize(image),Nat.is_le(offset, budget)), Run{ls, s, next}, Trap{}}
     case Returning{base, out, scratch, old}:
       Fork{Nat.is_le(offset, budget), Run{ls, s, Returning{base, out, scratch, offset}}, Trap{}}
     case _:
@@ -761,6 +768,11 @@ def column_size(width: Width) -> Nat:
     case Halfword{}: 2n
     case _: 1n
 
+# Inlined constructors can reserve the whole batch in one frame,
+# with one slot per row. Separate calls reuse the slot at offset zero.
+def row_slot(top: Nat, stride: Nat, limit: Nat, pos: Nat) -> Nat:
+  Bool.pick(Nat,Nat.is_eq(top,Nat.mul(limit,stride)),pos,0n)
+
 # Store a whole column in the private frame. Match both the physical
 # offset and the store width. The schema covers every byte in the row.
 def stage(at: Nat, n: Nat, value: S.Cell, ls: Locals, stack: Stack, state: State) -> Flow:
@@ -768,7 +780,8 @@ def stage(at: Nat, n: Nat, value: S.Cell, ls: Locals, stack: Stack, state: State
     case Writing{sp,Nil{},Nil{},+used,+pos,cap,Area{+top,mem,Building{+stride,+limit,layout,Column{offset,i,width,rest},xs,cells,False{},added}}}:
       +at = at
       +n = n
-      good = Bool.and(Nat.is_eq(at,offset),Bool.and(Nat.is_eq(n,column_size(width)),Nat.is_le(Nat.add(at,n),top)))
+      expected = Nat.add(row_slot(top,stride,limit,pos),offset)
+      good = Bool.and(Nat.is_eq(at,expected),Bool.and(Nat.is_eq(n,column_size(width)),Nat.is_le(Nat.add(at,n),top)))
       area : Workspace = Area{top,mem,Building{stride,limit,layout,rest,xs,value <> cells,False{},added}}
       ready = Bool.and(Nat.is_lt(used,limit),Nat.is_eq(pos,Nat.mul(used,stride)))
       Fork{Bool.and(ready,good),Run{ls,stack,Writing{sp,Nil{},Nil{},used,pos,cap,area}},Trap{}}
@@ -940,6 +953,9 @@ def store32(offset: Nat, stack: Stack, ls: Locals, state: State) -> Flow:
       write_cell(index,Nat.add(at,off),cols,4n,S.Scalar{Bool.pick(Nat,b,1n,0n)},ls,s,st)
     case off Push{Offset{x},Push{Frame{at},s}} st:
       stage(Nat.add(at,off),4n,S.Scalar{B.low(32n,x)},ls,s,st)
+    # Inlining can fold a narrowed constructor argument into i32.const.
+    case off Push{Small{x},Push{Frame{at},s}} st:
+      stage(Nat.add(at,off),4n,S.Scalar{B.low(32n,x)},ls,s,st)
     case off Push{Flag{False{}},Push{Frame{at},s}} st:
       stage(Nat.add(at,off),4n,S.Scalar{0n},ls,s,st)
     case off Push{AllOnes32{},Push{Frame{at},s}} st:
@@ -1074,11 +1090,12 @@ def transfer(src: Slot, +state: State, n: Nat, dst: Slot, ls: Locals, s: Stack) 
       copy_row(dst, width, stride, data, ls, s, sp, top)
     case Frame{at} Returning{base, out, bytes, top} 16n:
       copy_record(at, dst, ls, s, Returning{base, out, bytes, top})
-    case Frame{0n} Writing{sp,Nil{},Nil{},+n,+pos,+cap,Area{+top,mem,Building{+stride,+limit,layout,Unknown{},xs,cells,False{},added}}} +width:
+    case Frame{+at} Writing{sp,Nil{},Nil{},+n,+pos,+cap,Area{+top,mem,Building{+stride,+limit,layout,Unknown{},xs,cells,False{},added}}} +width:
       area : Workspace = Area{top,mem,Building{stride,limit,layout,Unknown{},xs,cells,True{},added}}
       flow : Flow = Run{ls,s,Writing{sp,Nil{},Nil{},n,pos,cap,area}}
       aligned = Bool.and(Nat.is_lt(n,limit),Nat.is_eq(pos,Nat.mul(n,stride)))
-      fits = Bool.and(Nat.is_le(Nat.add(pos,width),cap),Nat.is_le(width,top))
+      source = Bool.and(Nat.is_eq(at,row_slot(top,stride,limit,pos)),Nat.is_le(Nat.add(at,width),top))
+      fits = Bool.and(Nat.is_le(Nat.add(pos,width),cap),source)
       Fork{Bool.and(aligned,Bool.and(Nat.is_eq(width,stride),fits)),copy_to_frontier(dst,pos,flow),Trap{}}
     case ptr +st k:
       write_bytes(block_load(k, ptr, st), dst, ls, s, st)
