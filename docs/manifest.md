@@ -18,12 +18,31 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## Records passed by value
+
+Full replay at `1a17744` checked **244 of 2,803** implemented functions
+(8.70%). **2,559 remain unverified**. Source projection accepts 253
+functions, leaving nine projected bodies without proofs. Of the 244
+proofs, 141 have no source entry condition and 103 have one.
+
+The [two new proofs](../examples/row_push/arguments) check the returned
+index and the entire updated table. `parse_append_node` copies all 14
+fields of a Node and `add_type` copies all 28 fields of a Type. Both
+require a [valid, disjoint argument and reserved row](trust.md#saved-indices-and-table-updates).
+See [the focused checks and caller results](coverage-plan.md#turn-two-examples-into-a-family).
+
+All 242 earlier proofs retained identical laws, models, checked IR rows,
+captured expressions and Wasm targets. All 103 contract files also
+matched. The two new bodies add no captured calls. The inventory still
+has 122 unconditional pairs, 36 matching conditional pairs and 15 pairs
+outside the plan involving two `same_bytes` specializations.
+
 ## Static byte views
 
 Full replay with the proof plan at `b1db6e9` checked **242 of 2,803**
-implemented functions (8.63%). **2,561 remain unverified**. Of the 242
-proofs, 139 have no source entry condition and 103 have one. Source
-projection accepts 251 functions. Nine still need proofs.
+implemented functions (8.63%). At that point 2,561 remained unverified.
+Of the 242 proofs, 139 had no source entry condition and 103 had one.
+Source projection accepted 251 functions. Nine still needed proofs.
 
 The three [exact text laws](../examples/static_views) cover
 `check_const_what`, `check_const_kind_name` and `cg_host_name`. They
@@ -465,6 +484,7 @@ preservation obligations.
 | 4128b06 | 251 | 238 | 238 | 238 | 2,565 |
 | 0073025 | 251 | 239 | 239 | 239 | 2,564 |
 | b1db6e9 | 251 | 242 | 242 | 242 | 2,561 |
+| 1a17744 | 253 | 244 | 244 | 244 | 2,559 |
 
 At the 215-body checkpoint the captured direct calls included 116 unconditional pairs, seven
 conditional pairs with matching rules and three pairs reaching a

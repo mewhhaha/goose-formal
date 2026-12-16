@@ -12,10 +12,10 @@ failure. Of these, 395 first fail in another function. They are already
 included in the 2,588. Keep this snapshot fixed throughout the plan.
 
 The [current coverage plan](coverage-plan.md) started at 229 replays.
-All gates through M3 passed at 239 and again at 242. The first failing
-gate is M4. Its four required functions still lack proofs. The current
-total exceeds the M4 minimum because three exact text proofs and other
-functions outside the named pilots also passed.
+[Full replay at 244](manifest.md#records-passed-by-value) retained the
+previous 242 proofs and passed all gates through M3. M4 has one of four
+required proofs. `add_type` passed. `cg_record`, `check_list_push` and
+`parse_link` still need proofs.
 
 ## Milestones and acceptance criteria
 
@@ -275,12 +275,15 @@ categories account for 960 first failures. An [earlier experiment](manifest.md#w
 tried each writable destination and passed **0 of 450** cases. With the
 first destination, 317 next failed on void actions and 63 on table reads.
 
-- **M4.** First support local bindings and reading a table row across a
-  disjoint scalar write. Extend [record updates](../trusted/updates.py)
+- **M4.** [The by-value rule](coverage-plan.md#turn-two-examples-into-a-family)
+  covers `add_type` as a standalone function. Next support local bindings
+  and reading a table row across a disjoint scalar write. Extend
+  [record updates](../trusted/updates.py)
   and [Bend updates](../src/Update.bend) to track object identity, live
   borrows and changed fields through calls and branch joins. Include
-  records by value. Check event recording both enabled and disabled,
-  empty and non-empty lists, and the negative-node early return.
+  calls that construct a record argument. Check event recording both
+  enabled and disabled, empty and non-empty lists, and the negative-node
+  early return.
   Prove unrelated objects unchanged. Reject unproved aliasing, a write
   through a read-only borrow and an update to the wrong row.
 - **M5.** Extend [table proofs](../src/Tables.bend) with a loop invariant,

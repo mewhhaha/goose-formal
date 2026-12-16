@@ -9,7 +9,7 @@ to the start of that build, including work on shared rules and earlier
 checks. Builds overlapped implementation. This single batch does not
 establish a steady proof rate.
 
-**The latest full replay reached 242** with three additional proofs
+**Full replay reached 242** with three additional proofs
 outside the original 40. [Static byte views](manifest.md#static-byte-views)
 let five more functions decode. Three now prove the exact bytes they
 return. The other two, `cc_physical_load_name` and
@@ -19,12 +19,18 @@ took 107 seconds before a 758-second full replay. The 13 new proofs
 took about 92 minutes elapsed from the plan commit through replay,
 including overlapping experiments and tests.
 
-**Next**, the two by-value record pushes share a copy operation and
-already have runtime checks. They could add two proofs with moderate
-effort. A general rule for conditional writes across calls costs more
-because it must track aliasing, order and untouched fields. It could
-also address the 17 callers blocked on memo updates. Neither estimate
-counts as coverage.
+The [two record-copy proofs](#turn-two-examples-into-a-family) bring
+the total to **244**. That completes 12 of the original 40 targets.
+Four more callers have no missing in-tree direct callees, but
+each still fails source projection.
+
+**Next**, trial the array growth rule on two scalar arrays before
+generalizing to seven. This needs a loop invariant and a capacity
+bound. If it works, 11 record arrays could share the iteration proof
+with extra work to handle defaults. A larger change to track conditional
+writes through calls could also address 17 callers blocked on memo
+updates. It requires separate proofs of aliasing, order and unchanged
+fields. These estimates count potential targets only.
 
 The [milestones](implementation-plan.md#milestones-and-acceptance-criteria)
 define what counts. This plan orders the work across milestones. It keeps
@@ -110,22 +116,34 @@ python3 tests/keywords.py "$receipt"
 
 ### Turn two examples into a family
 
-- **Record arguments.** `parse_append_node` and `add_type` both save
-  the length, push an argument and return the saved index. Both fail
-  during type capture. Their optimized bodies each contain 309 instruction
-  bytes and differ at 22 positions. Use the existing [append laws](../src/RowPush.bend)
-  with a checked layout and an arbitrary input row. Prove the two bodies
-  independently. Recheck the four callers whose only missing callee is
-  `add_type`.
+- **Record arguments.** Both [Bend proofs](../examples/row_push/arguments)
+  passed. `parse_append_node` appends a 64-byte Node and `add_type` appends
+  a 180-byte Type. Each optimized body has 309 instruction bytes. The two
+  bodies differ at 22 positions. Both copy directly from a by-value
+  argument. The proofs reuse [the append law](../src/RowPush.bend) and
+  check the old index, preserved prefix and every field of the new row.
 
-  Run `python3 tests/record_arguments.py "$report" "$receipt"` for the
-  [runtime pilot](../tests/record_arguments.py). Both functions return
-  the old index and copy from a separate input pointer straight into
-  the reserved row. The original constructor proofs copy from a
-  temporary frame. The pilot checks the entire page for 64-byte Node
-  and 180-byte Type records. All 16 cases passed, including one byte
-  short of capacity. Changing the source, copy length or cursor stride
-  failed for each layout. Both functions still need formal proofs.
+  Reproduce just this pair with the sibling compiler checkout.
+
+  ```sh
+  tree=../goose-to-wasm/selfhost
+  receipt=$(./gooxedo batch "$tree/main.goose" examples/row_push/arguments.json \
+    --coverage "$tree" --wasm -O2 | tail -n 1)
+  python3 tests/record_arguments.py "$receipt"
+  ```
+
+  The [checks](../tests/record_arguments.py) include 16 runtime cases,
+  every insufficient byte count and changes to the record binding,
+  packed layout and reservation. For each function, Bend rejected a
+  wrong source, short copy, shifted destination, wrong cursor stride
+  and wrong return value.
+
+  Four callers now have no missing direct callee in the inventory.
+  None passed source projection. `check_builtin_symbol` passes a
+  constructed Type to `add_type`, which the new rule supports only as
+  a root. `initialize_types` discards the returned index. The counting
+  loop rule cannot model the traversal in `check_tuple`. Capture of
+  `life_standalone_type` stops at the local array literal `[type_id]`.
 - **Array growth.** All 21 `gp_grow_*` functions use a length guard and
   repeated push. Start with `gp_grow_opt_i32` and `gp_grow_cc_names`,
   then `gp_grow_u8`, `gp_grow_opt_u8`, `gp_grow_check_scope_column`,
@@ -159,23 +177,23 @@ python3 tools/coverage_queue.py "$report" "$receipt" > build/verification-queue.
 
 Here `report` is the JSON file produced by `tools/manifest.py --replay full`
 and `receipt` is the path to `module.json`. The [queue](../tools/coverage_queue.py)
-is a planning aid. These nested counts compare the two full reports.
+is a planning aid. These nested counts compare three full reports.
 
-| Filter applied in sequence | At 229 | At 242 |
-|---|---:|---:|
-| Unverified | 2,574 | 2,561 |
-| No unverified direct callee in the compiler inventory | 636 | 633 |
-| Also no outside, unresolved or dispatch call in the manifest | 564 | 561 |
-| Also has an ordinary Wasm body | 563 | 560 |
-| Also passes a preliminary instruction scan | 372 | 369 |
-| Also has at most 256 instruction bytes | 72 | 67 |
+| Filter applied in sequence | At 229 | At 242 | At 244 |
+|---|---:|---:|---:|
+| Unverified | 2,574 | 2,561 | 2,559 |
+| No unverified direct callee in the compiler inventory | 636 | 633 | 635 |
+| Also no outside, unresolved or dispatch call in the manifest | 564 | 561 | 563 |
+| Also has an ordinary Wasm body | 563 | 560 | 562 |
+| Also passes a preliminary instruction scan | 372 | 369 | 369 |
+| Also has at most 256 instruction bytes | 72 | 67 | 67 |
 
 The 256-byte cutoff is a triage choice. The scan reads instructions
 without resolving calls or annotating static images. Builtins, bounds,
 termination, linking and proof obligations remain. A scan failure can
 also disappear with full source context. The emitted bodies above
-are a different set from the original 563 M8 candidates, of which 551
-still lack proofs at 242.
+are a different set from the original 563 M8 candidates, of which 549
+still lack proofs at 244.
 
 For each unproved body with a successful source projection, the queue
 also runs the Wasm decoder with its actual captured calls, ABI and module
@@ -183,8 +201,8 @@ data. The `backend` column records `decoded`, `blocked` (see
 `backend_error`) or `untried` for a failed source projection. Run the
 queue with the same checkout as the report. At 236 replays, 14 of the
 15 unproved projections passed the instruction scan, but only nine
-decoded. Five needed support for returning static views. At 242, eight
-of nine unproved projections decode. The remaining failure,
+decoded. Five needed support for returning static views. At both 242 and 244,
+eight of nine unproved projections decode. The remaining failure,
 `life_paged_get`, also failed the preliminary scan.
 
 The CSV orders roots by missing dependencies, external calls, successful
