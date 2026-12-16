@@ -188,6 +188,8 @@ def proofs(arities, counts=(), bounds=(), divisions=()):
     if counts or bounds:
         lines.extend(["import ./Guards.bend as G", "",
                       "def whole(+n: Nat, +s: Nat) -> G.Whole(n,s):", "  G.whole(n,s)", "",
+                      "def join_guard(+t: Bool, +a: Bool, +b: Bool, +yes: G.Exit, +no: G.Exit) ->",
+                      "  G.Join(t,a,b,yes,no):", "  G.join(a,b,t,yes,no)", "",
                       "def range_guard(+negative: Bool, +order: Cmp, +s: Nat) -> G.Range(negative,order,s):",
                       "  G.range(negative,order,s)", "",
                       "def conjunct_guard(+negative: Bool, +order: Cmp, +s: Nat) -> G.Conjunction(negative,order,s):",
@@ -234,6 +236,9 @@ def audit(arities, proof, counts=(), bounds=(), divisions=()):
     if counts or bounds:
         require("whole : ∀+x0 : Nat -> ∀+x1 : Nat -> (Guards_3a_Whole +x0 +x1) =" in statements,
                 "wrong kernel whole slice statement")
+        require(("join__guard : ∀+x0 : Bool -> ∀+x1 : Bool -> ∀+x2 : Bool -> ∀+x3 : Guards_3a_Exit -> "
+                 "∀+x4 : Guards_3a_Exit -> (Guards_3a_Join +x0 +x1 +x2 +x3 +x4) =") in statements,
+                "wrong kernel branch join")
         require(("range__guard : ∀+x0 : Bool -> ∀+x1 : Cmp -> ∀+x2 : Nat -> "
                  "(Guards_3a_Range +x0 +x1 +x2) =") in statements, "wrong kernel range guard")
         require(("conjunct__guard : ∀+x0 : Bool -> ∀+x1 : Cmp -> ∀+x2 : Nat -> "

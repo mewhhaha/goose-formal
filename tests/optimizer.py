@@ -11,10 +11,29 @@ from trusted import guards, optimizer
 from trusted.kernel import digest, kernel_check
 
 
-def guard_probes(source):
+def checked(source):
     local = Path(__file__).resolve().parents[2] / "goose-to-wasm/build/bin/goosew"
     compiler = os.environ.get("GOOSEW", local if local.is_file() else "goosew")
-    ir = json.loads(subprocess.check_output([compiler, "--library", "-O2", "--check", "--dump-ir", source]))
+    return json.loads(subprocess.check_output([compiler, "--library", "-O2", "--check", "--dump-ir", source]))
+
+
+def join_probes(source):
+    ir = checked(source)
+    slots = [n for n in ir["nodes"] if n["kind"] == 22]
+    assert len(slots) == 17
+    # Ask to omit each second check, the two checks after signed guards,
+    # and both the conditional store guard and its successor.
+    for n in slots[1:10:2] + slots[10:12] + slots[13:15] + slots[16:]:
+        n["flags"] |= guards.PROVEN
+    report = guards.collect(ir)
+    assert report["repeats"] == [(slots[b]["id"], slots[a]["id"]) for a, b in [(0,1), (12,13), (15,16)]]
+    assert [i for i, _ in report["ranges"]] == [slots[10]["id"]]
+    assert not report["framed"]
+    assert report["remaining"] == {22: 6}
+
+
+def guard_probes(source):
+    ir = checked(source)
     accesses = [n for n in ir["nodes"] if n["kind"] == 22]
     slices = [n for n in ir["nodes"] if n["kind"] == 23]
     assert len(accesses) == 26 and len(slices) == 2
@@ -65,6 +84,7 @@ def guard_probes(source):
     assert not guards.collect(ir)["repeats"]
 
 
+join_probes(Path(__file__).resolve().with_name("joins.goose"))
 guard_probes(Path(__file__).resolve().with_name("guards.goose"))
 path = Path(sys.argv[1])
 report = json.loads(path.read_bytes())
@@ -124,6 +144,7 @@ with tempfile.TemporaryDirectory() as work:
     code = (path.parent / "Guards.bend").read_text()
     for old, new, name in [
         ("then(guard(ok,s),t => through(~step,writes,t))", "through(~step,writes,s)", "reuse"),
+        ("merged(Bool.and(a,b)", "merged(Bool.or(a,b)", "join"),
         ("Nat.add(maximum,1n+extra)", "Nat.add(maximum,extra)", "fixed"),
         ("Bool.or(negative,Cmp.is_ge(order))", "Bool.or(negative,Cmp.is_gt(order))", "range"),
         ("after(Cmp.is_ge(order),check,s)", "after(Cmp.is_gt(order),check,s)", "conjunct"),

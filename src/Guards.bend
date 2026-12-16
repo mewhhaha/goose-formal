@@ -136,3 +136,29 @@ def fixed(+maximum: Nat, +extra: Nat, +i: Nat, +s: Nat) -> Fixed(maximum,extra,i
     case 0n 1n+_: {==}
     case 1n+_ 0n: {==}
     case 1n+m 1n+j: fixed(m,extra,j,s)
+
+# The selected edge can have arbitrary prior effects, even a trap.
+# The two predicates describe validity at the end of each arm.
+def reached(taken: Bool, yes: Exit, no: Exit) -> Exit:
+  match taken:
+    case True{}: yes
+    case False{}: no
+
+def checked(taken: Bool, a: Bool, b: Bool, yes: Exit, no: Exit) -> Exit:
+  reached(taken,then(yes,s => guard(a,s)),then(no,s => guard(b,s)))
+
+def merged(skip: Bool, +taken: Bool, +a: Bool, +b: Bool, +yes: Exit, +no: Exit) -> Exit:
+  match skip:
+    case True{}: reached(taken,yes,no)
+    case False{}: checked(taken,a,b,yes,no)
+
+def Join(+taken: Bool, +a: Bool, +b: Bool, +yes: Exit, +no: Exit) -> Type:
+  {checked(taken,a,b,yes,no) == merged(Bool.and(a,b),taken,a,b,yes,no) : Exit}
+
+def join(+a: Bool, +b: Bool, +taken: Bool, +yes: Exit, +no: Exit) ->
+  Join(taken,a,b,yes,no):
+  match a b taken:
+    case False{} _ _: {==}
+    case True{} False{} _: {==}
+    case True{} True{} True{}: retained(yes)
+    case True{} True{} False{}: retained(no)

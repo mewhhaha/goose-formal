@@ -188,14 +188,14 @@ indices within fixed arrays. The 6,645 flags at `-O2` split into nine groups.
 | Pattern | Sites | Evidence |
 | --- | ---: | --- |
 | Whole slice | 650 | Both endpoints omitted, no relative bounds |
-| Repeated index | 1,072 | Earlier unmarked check with the same receiver and index |
-| Repeated across writes | 463 | Conditional on preserving the guard across the listed stores |
-| Signed range | 948 | The previous statement exits for a negative or too-large index |
+| Repeated index | 1,356 | Earlier unmarked check with the same receiver and index |
+| Repeated across writes | 491 | Conditional on preserving the guard across the listed stores |
+| Signed range | 998 | An earlier guard exits for a negative or too-large index |
 | Paired slices | 495 | A length mismatch exits before a loop over the first slice indexes the second |
 | Fixed arrays | 42 | 31 literal indices and 11 byte indices into 256-element arrays |
 | Signed arithmetic | 23 | 11 quotients derived from lengths and 12 operations under sign guards |
 | Short-circuit conjunction | 154 | Signed lower and upper comparisons before the right operand |
-| Unmatched | 2,798 | 2,762 indices and 36 slices |
+| Unmatched | 2,436 | 2,400 indices and 36 slices |
 
 For `i >= 0 && i < a.len && a[i] != 0`, short-circuit evaluation
 reaches the read only after both comparisons succeed. The checker
@@ -236,14 +236,28 @@ length. Evaluation of the index and its effects still takes place.
 
 For repeated indices the checker walks expression and statement trees in
 evaluation order. It compares resolved symbols, types, dereferences
-and members. A branch inherits facts at entry. No branch or loop facts
-survive a join, and no facts cross a call or unknown operation. For
-stores, only the key of the assigned element can survive, in the
-conditional group. The report lists each intervening assignment.
-A new index binding cannot reuse a check on the old binding.
+and members. Each arm inherits the incoming facts. At an `if` join or
+the end of a short-circuit expression, the same earlier check and the
+same ordered stores must reach both paths. A bypass edge cannot inherit
+a check that only ran on the other arm. The Bend join law allows each
+arm to have its own outcome, including a trap. The projection assumes
+the syntactic facts imply the corresponding predicate on each edge.
 
-For the signed range check the immediate successor must access the
-same array at the same index, with no intervening effects. The paired
+A builtin length read on a simple place keeps the facts. Other calls,
+unknown operations and loop boundaries discard them. After a store,
+only an earlier access to the assigned element can survive, conditional
+on the listed assignments preserving its guard. A new index binding
+cannot reuse a check on the old binding. A signed range guard stays
+available for the same array and index until invalidated.
+
+On the same optimized IR, intersecting facts at short-circuit joins
+added 281 matches. Statement joins added 21, the length rule added
+10 and carrying signed range facts added 50. A fresh instrumented run
+confirmed the increase from 3,847 to 4,209 of 6,645 flags. The
+[branch cases](../tests/joins.goose) include an index reassignment,
+a call and a store that only occur on one arm.
+
+The paired
 case requires two slice names with the same integer element type.
 The loop compares each element to the other slice at its own iteration
 index and exits on a mismatch. Neither slice can be reassigned on a
@@ -266,7 +280,7 @@ of arbitrary intervening effects. The 23 observed store counts span
 zero through 22. The proof assumes a well-typed IR, ordinary sequential
 evaluation, a real check at the first access, stable reads and no hidden
 mutation. In particular, it does not discharge alias or header separation
-for the 463 cases across writes. The traversal and projection into these
+for the 491 cases across writes. The traversal and projection into these
 models remain trusted. No body replay or whole-pass claim follows.
 
 ## Relation required at each pass

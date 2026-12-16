@@ -69,8 +69,8 @@ def collect(ir):
                 return key
         return None
 
-    # Facts here depend on fallthrough past one exit, and are consumed
-    # only by the very next statement of this particular block.
+    # Fallthrough facts use the same place keys and invalidation as
+    # repeated checks. Paired iteration still requires an adjacent loop.
     ranges = {}
     paired = {}
     conjunctions = {}
@@ -140,7 +140,7 @@ def collect(ir):
         return jump["next"] == -1 and (jump["kind"] == 33 or
                 jump["kind"] == 34 and jump["symbol"] == block["id"] and block["flags"] & (1 << 25))
 
-    def fallthrough(block, test):
+    def fallthrough(block, test, live):
         if (test["kind"] != 27 or test["third"] != -1 or test["next"] < 0
                 or not exits(test["right"], block)):
             return
@@ -148,29 +148,19 @@ def collect(ir):
         after = row(nodes, test["next"])
         if binary(cond, 53):  # i < 0 || i >= receiver.len
             low, high = row(nodes, cond["left"]), row(nodes, cond["right"])
-            if not (binary(low, 39) and binary(high, 42)):
+            if not (binary(low, 39) and binary(high, 42) and low["aux"] == high["aux"] == 5):
                 return
             index, zero = row(nodes, low["left"]), row(nodes, low["right"])
             if (index["kind"] != 17 or index["type_id"] != 5 or index["symbol"] < 0 or
-                    zero["kind"] != 12 or zero["integer"] != 0 or zero["type_id"] != 5):
+                    zero["kind"] != 12 or zero["integer"] != 0 or zero["type_id"] != 5 or
+                    index["coerced_type"] != -1 or zero["coerced_type"] != -1):
                 return
             bound = length(high["right"])
             key = path(index["id"])
             if not bound or key != path(high["left"]):
                 return
-            # Only peel the immediate value and member projections. In
-            # particular, do not cross a call, assignment or branch.
-            slot = {33: "first", 34: "left", 10: "right"}.get(after["kind"])
-            if not slot or after[slot] < 0:
-                return
-            expr = row(nodes, after[slot])
-            seen = set()
-            while expr["kind"] == 21:
-                require(expr["id"] not in seen, "cyclic fallthrough projection")
-                seen.add(expr["id"])
-                expr = row(nodes, expr["left"])
-            if expr["id"] in marked and key_for(expr) == (bound, key):
-                ranges[expr["id"]] = test["id"]
+            # Prefer a real check when one already dominates this point.
+            live.setdefault((bound, key), (test["id"], ()))
         elif binary(cond, 38) and after["kind"] == 29:  # a.len != b.len
             a, b = length(cond["left"]), length(cond["right"])
             if not a or not b or len(a) != 1 or len(b) != 1 or a[0][0] != 17 or b[0][0] != 17:
@@ -212,6 +202,13 @@ def collect(ir):
     stores = {}
     visited = set()
 
+    def intersect(live, other):
+        # A check in just one arm cannot justify elision at the join.
+        # Compare origins and the ordered list of stores, not just places.
+        for key in list(live):
+            if other.get(key) != live[key]:
+                del live[key]
+
     def visit(i, live):
         if i == -1:
             return
@@ -224,7 +221,7 @@ def collect(ir):
         if k == 11:
             for stmt in chain(nodes, n["first"]):
                 visit(stmt["id"], live)
-                fallthrough(n, stmt)
+                fallthrough(n, stmt, live)
             if n["flags"] & (1 << 25):
                 live.clear()
             return
@@ -244,6 +241,9 @@ def collect(ir):
             if k == 19 and n["integer"] == 52:
                 conjunction(n)
             visit(n["left"], live)
+            short = k == 19 and n["integer"] in (52, 53)
+            if short:
+                bypass = live.copy()
             visit(n["right"], live)
             key = key_for(n)
             if key:
@@ -251,7 +251,10 @@ def collect(ir):
                     live[key] = (i, ())
                 elif key in live:
                     prior, writes = live[key]
-                    if writes:
+                    if row(nodes, prior)["kind"] == 27:
+                        if not writes:
+                            ranges[i] = prior
+                    elif writes:
                         stores[i] = (prior, writes)
                     else:
                         hits[i] = prior
@@ -264,25 +267,34 @@ def collect(ir):
                 key = key_for(dst)
                 prior = live.get(key)
                 live.clear()
-                if prior:
+                if prior and row(nodes, prior[0])["kind"] == 22:
                     live[key] = (prior[0], (*prior[1], i))
-            elif k == 19 and n["integer"] in (52, 53):
+            elif k == 19 and n["symbol"] != -1:
                 live.clear()
+            elif short:
+                intersect(live, bypass)
             return
         if k == 27:
             visit(n["left"], live)
-            visit(n["right"], live.copy())
-            visit(n["third"], live.copy())
+            other = live.copy()
+            visit(n["right"], live)
+            visit(n["third"], other)
+            intersect(live, other)
+            return
         elif k in (28, 29, 30):
             # No loop-carried or preheader facts.
             visit(n["left"], {})
             visit(n["right"], {})
+        elif k == 20 and length(i):
+            # The resolved len builtin on a simple place is read-only.
+            visit(n["first"], live)
+            return
         elif k in (33, 34, 20):
             # Inlining turns returns into breaks and moves the result
             # list to left. A nested inline body can be the result.
             for item in chain(nodes, n["left" if k == 34 else "first"]):
                 visit(item["id"], live)
-        # Calls, stores, joins, abrupt control and unknown operations
+        # Other calls, abrupt control and unknown operations
         # terminate the region in which an earlier guard can be reused.
         live.clear()
 
