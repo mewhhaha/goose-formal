@@ -18,12 +18,44 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## Packed record growth
+
+Full replay of the `2376655` batch at `668a728` checked **265 of 2,803**
+implemented functions (9.45%). **2,538 remain unverified**. Source projection accepted 274
+functions, leaving nine without proofs. Of the 265 proofs, 162 have no
+source entry condition and 103 have one. All 251 earlier proofs retained
+identical laws, entry conditions, models, targets, captures and checked
+rows. The checked IR and optimized Wasm were byte-identical to the
+previous build. Each new proof is unconditional at source entry. The
+captured call counts also stayed the same, with 122 unconditional pairs,
+36 matching conditional pairs and 15 outside the plan. The specialization
+audit rejected both changed `same_bytes` comparisons.
+
+All 14 [record helpers](../examples/grow_record.json) passed at `-O0` and
+`-O2`. Together with the [seven scalar helpers](#scalar-array-growth), this
+covers all [21 constant-fill loops](#reserved-growth). The [execution
+proof](../examples/grow_record/BACKEND.bend) checks the source row against
+a fresh scratch frame on each push and uses the same [induction](../src/Shortfall.bend)
+as the scalar proof. Rows range from 8 to 122 bytes. The [storage and
+frame assumptions](trust.md#growing-a-record-array) apply even to helpers
+without source entry conditions.
+
+The [runtime comparison](../tests/wasm.mjs) passed 27 cases per helper
+at each level, **756 calls** in total. These include negative and
+already-satisfied requests, exact and extra capacity and 8,192 pushes.
+At `-O2`, the [mutation checks](../tests/grow32.py) rejected 68 changes
+to the source projection and 14 altered reservation strides. Bend
+rejected all 112 type-correct changes to the loop bodies after the
+changed instructions were quoted again. The [capacity proof](../tests/grow_record.bend)
+excluded successful execution with a positive shortage of whole rows
+for each optimized helper.
+
 ## Scalar array growth
 
 Full replay at `abee991` checked **251 of 2,803** implemented functions
-(8.95%). **2,552 remain unverified**. Source projection accepts 260
-functions, leaving nine without proofs. Of the 251 proofs, 148 have no
-source entry condition and 103 have one. All 246 earlier proofs retained
+(8.95%). At this checkpoint 2,552 remained unverified. Source projection
+accepted 260 functions, leaving nine without proofs. Of the 251 proofs,
+148 had no source entry condition and 103 had one. All 246 earlier proofs retained
 identical laws, contracts and checked rows. Only the two i32 growth
 helpers changed their generated models, captures and targets. They use
 the new scalar expression name and declare a four-byte stride. The
@@ -470,14 +502,16 @@ The source and machine payloads are independently projected.
 | Records with all-zero bytes | `gp_grow_parse_idents`, `gp_grow_parse_imports`, `gp_grow_cc_results`, `gp_grow_cg_scan_patches`, `gp_grow_cg_reqs`, `gp_grow_cg_fixups` |
 | Records with nonzero bytes | `gp_grow_tokens`, `gp_grow_nodes`, `gp_grow_opt_fact_deltas`, `gp_grow_opt_body_results`, `gp_grow_cg_scan_results`, `gp_grow_cg_body_results`, `gp_grow_cg_calls`, `gp_grow_cc_edges` |
 
-Bend reconstructed 6,537 of 8,767 instruction bytes in each build,
-including the signed guard, pool checks, frame setup, stores, cursor
-and length updates, back edge and frame restoration. All seven scalar
-bodies are covered in full by this encoding check. The remaining 2,230
-bytes construct packed records of 8 to 122 bytes. The [Python
-projector](../trusted/resize.py) evaluates these instructions, including
-nested defaults and fixed arrays. For the eight-byte scan patch, Bend
-checks a bulk copy at `-O0` and an unaligned load/store pair at `-O2`.
+Bend reconstructed all 8,767 instruction bytes in each build. The loop
+encoding covers 6,537 bytes, including the signed guard, pool checks,
+frame setup, stores, cursor and length updates, back edge and frame
+restoration. The [initializer proof](../src/GrowCode.bend) covers the other
+2,230 bytes. It links the resolver at each call, checks the encoded
+instructions and resolver body, and runs the constructor from an empty
+scratch frame. The resulting bytes must match the source, including
+nested defaults and fixed arrays. The [Python projector](../trusted/resize.py)
+also checks these bytes. For the eight-byte scan patch, Bend checks a bulk
+copy at `-O0` and an unaligned load/store pair at `-O2`.
 
 Reproduce the checks using a compiler coverage receipt. Use
 `--source ../goose-to-wasm/selfhost/main.goose --tree ../goose-to-wasm/selfhost -O0`
@@ -502,12 +536,12 @@ success with one fewer slot than required.
 These results depend on the [reserved pool contract](../README.md#constant-fill-loops).
 The [mutation tests](../tests/resize.py) also bypass the Python matcher
 and quote type-correct altered bytes directly. Bend rejected a nonzero
-fill, unsigned guard, short copy, stale cursor, short frame and early
-loop exit in each build. The step from these encoded instructions to
-the normalized loop semantics still relies on Python, the helper
-contracts and the concrete pool assumptions. All seven scalar helpers now
-also have [separate execution proofs](#scalar-array-growth). The 14 record
-helpers remain outside full compiler coverage.
+fill, unsigned guard, short copy, stale cursor, short frame, early loop
+exit, wrong field value, field gap and short literal copy in each build.
+The normalized exhaustion model still relies on Python, the helper
+contracts and the concrete pool assumptions. The [seven scalar](#scalar-array-growth)
+and [14 record](#packed-record-growth) helpers have separate execution
+proofs for successful calls.
 The 14 record prologues also have [page reservation proofs](../src/Pages.bend).
 Each level passed 84 additional transition checks including denied growth,
 pointer wrap and stack overflow. See the [stack assumptions](../README.md#constant-fill-loops).
@@ -576,6 +610,7 @@ preservation obligations.
 | 1a17744 | 253 | 244 | 244 | 244 | 2,559 |
 | 4d44124 | 255 | 246 | 246 | 246 | 2,557 |
 | abee991 | 260 | 251 | 251 | 251 | 2,552 |
+| 668a728 | 274 | 265 | 265 | 265 | 2,538 |
 
 At the 215-body checkpoint the captured direct calls included 116 unconditional pairs, seven
 conditional pairs with matching rules and three pairs reaching a

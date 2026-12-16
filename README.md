@@ -811,23 +811,23 @@ statement about the emitted instructions.
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [251 functions](examples/compiler.json)
-in that build. They include 238 compiler routines and eight
+as one optimized Wasm library and proves [265 functions](examples/compiler.json)
+in that build. They include 257 compiler routines and eight
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 See [bootstrap and platform assumptions](docs/platform.md) for the
 two-generation comparison, 44 Wasm imports and 52 platform declarations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,552 implemented top-level functions in the checked selfhost sources
-as unproved. This count depends on the checkout. Of the 251 proofs,
-148 hold without source entry preconditions and 103 require them.
+2,538 implemented top-level functions in the checked selfhost sources
+as unproved. This count depends on the checkout. Of the 265 proofs,
+162 hold without source entry preconditions and 103 require them.
 
-[All seven scalar growth helpers](docs/manifest.md#scalar-array-growth)
-share one [execution proof](examples/grow32). They preserve the original
-prefix and append one zero per missing element for a signed i64 request.
-The interpreter checks the store width and byte cursor separately from
-the element count. See the [storage assumptions](docs/trust.md#growing-a-scalar-array).
+All 21 array growth helpers preserve the original prefix. For a signed
+i64 request above the old length, the [seven scalar helpers](docs/manifest.md#scalar-array-growth)
+append zeros and the [14 record helpers](docs/manifest.md#packed-record-growth)
+append fully initialized records. The interpreter checks the byte cursor
+and element count separately. See the [storage assumptions](docs/trust.md#growing-a-scalar-array).
 
 The [record-copy proofs](examples/row_push/arguments) cover
 `parse_append_node` and `add_type`. Both return the old table length,
@@ -2258,16 +2258,17 @@ Small standalone programs can use a different lowering and be rejected.
 
 The [row proof](src/ArrayGrow.bend) relates repeated single-row pushes
 to the packed bytes at success and exhaustion. The [encoding proof](src/GrowCode.bend)
-reconstructs the loop instructions in Bend. It covers every instruction
-in the seven scalar bodies. For the fourteen record bodies it covers
-everything except construction of the record in scratch memory. The
-Python projector still evaluates those initializers. See the [function
-list and scope](docs/manifest.md#reserved-growth).
+reconstructs all 8,767 instruction bytes across the 21 bodies. For the 14
+record helpers, Bend also executes the initializer in a fresh frame and
+compares its bytes with the source record. See the [function list and
+scope](docs/manifest.md#reserved-growth).
 
-For all seven scalar arrays, [the execution proof](examples/grow32/BACKEND.bend)
-also checks the effect of running those instructions. It derives the
-result for any number of iterations from the behavior of one pass.
-The 14 record helpers still need that step.
+The [scalar](examples/grow32/BACKEND.bend) and
+[record](examples/grow_record/BACKEND.bend) execution proofs check one
+pass of each actual loop and use induction to cover any number of passes
+with enough reserved space. They also check the final exit. The record
+proof covers construction, copying, cursor and length updates, and
+frame restoration. See the [storage assumptions](docs/trust.md#growing-a-record-array).
 
 The [Bend theorem](src/Resize.bend) compares a signed, guarded loop
 with filling the nonnegative shortfall. Its observations include the
@@ -2285,8 +2286,9 @@ Each generated statement quotes both payloads. `growth.json` links the source ro
 static bytes and proof hashes. To check a printed report against Node,
 run `python3 tests/resize.py build/growth-.../growth.json`. This runs
 the original instructions with extra exports, checks sentinel memory
-outside the scratch frame, exercises successful and exhausted pools,
-and rejects four type-correct loop mutations and a redirected abort import.
+outside the scratch frame and exercises successful and exhausted pools.
+It also checks that Bend rejects six loop mutations and three initializer
+mutations independently of the Python matcher.
 
 The connection to the executable depends on the Python projection and
 the following preconditions.

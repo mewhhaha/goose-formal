@@ -143,6 +143,36 @@ The [short-capacity proof](../tests/grow32.bend) rules out success in
 the interpreter with too few slots. The state at host abort belongs to
 the separate [reserved growth model](manifest.md#reserved-growth).
 
+### Growing a record array
+
+The [record growth profile](../examples/grow_record) shares the scalar
+loop guard and [induction on the missing count](../src/Shortfall.bend).
+One logical row is a vector of packed bytes. The [source projection](../trusted/capture.py)
+checks the array element type, field order, offsets, explicit values and
+defaults against the source and checked IR. The source law gives an
+independent expected row for each function.
+
+The [execution proof](../examples/grow_record/BACKEND.bend) checks the
+frame prologue and the restore of global 0 from its saved local. Each pass
+starts with no known scratch bytes. The [interpreter](../src/Wasm.bend)
+requires the stores and literal copies to construct a contiguous row
+within the frame. It checks the complete copy to the old cursor, the
+cursor advance by one record and the length increment by one. Both the
+back edge and exit must preserve the arguments and saved frame base.
+The result pairs the unchanged prefix with the appended rows.
+
+The [scalar storage assumptions](#growing-a-scalar-array) apply with the
+packed row size as stride. The 24-byte array header must be live with
+no extension, global 11 must be zero and the scratch region starting at
+global 0 must be disjoint from the array, pool metadata and static data.
+Reserve at least the larger of 48 bytes and the actual frame size,
+within current memory and the stack limit in global 10. The memory size
+must be below 65,536 pages. The two fixed arrays used by
+`gp_grow_cg_body_results` must still hold the bytes from the active data
+segments. The [capacity proof](../tests/grow_record.bend) excludes a
+successful result with too few slots. Page growth, pool exhaustion and
+host abort are addressed separately in [reserved growth](manifest.md#reserved-growth).
+
 ### Saved indices and table updates
 
 The [M1 rule](implementation-plan.md#m1--first-delivery) covers a push

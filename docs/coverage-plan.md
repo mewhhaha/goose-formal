@@ -24,14 +24,17 @@ the total to **244**. That completes 12 of the original 40 targets.
 Four more callers have no missing in-tree direct callees, but
 each still fails source projection.
 
-**Array growth** has [row and encoding proofs for all 21 helpers](manifest.md#reserved-growth).
-[All seven scalar helpers](manifest.md#scalar-array-growth) passed full
-replay, bringing the total to **251** and completing 19 of the original
-40 targets. The next step for growth is to verify the scratch frame and
-initializer instructions for two representative record helpers. A
-reusable proof of frame construction could cover all 14 record helpers,
-including three outside the original target list. It requires checking
-each layout, field value and padding byte.
+**All 21 array growth helpers** now have execution proofs. The
+[seven scalar](manifest.md#scalar-array-growth) and [14 record](manifest.md#packed-record-growth)
+proofs share an induction on the number of missing elements. The record
+proof models the scratch frame once for all layouts. It covers three
+additional helpers outside the original target list. The [reserved growth
+model](manifest.md#reserved-growth) also checks the encodings of all 21
+bodies, including every initializer instruction.
+
+**Full replay reached 265**. The first five batches below cover 30 of
+the original 40 targets. Three static view proofs and three extra record
+helpers account for the other six additions since 229. Ten targets remain.
 
 The [milestones](implementation-plan.md#milestones-and-acceptance-criteria)
 define what counts. This plan orders the work across milestones. It keeps
@@ -152,12 +155,13 @@ python3 tests/keywords.py "$receipt"
   that blocked the general scan. The [function list and tests](manifest.md#reserved-growth)
   distinguish these checks from full replay.
 
-  [All seven scalar helpers](manifest.md#scalar-array-growth) now pass
-  execution. To reproduce the batch using the sibling compiler checkout, run
+  To reproduce the execution checks using the sibling compiler checkout,
+  run the following for the record batch. Replace `grow_record.json` with
+  `grow32.json` to check the scalar batch. The same test driver covers both.
 
   ```sh
   tree=../goose-to-wasm/selfhost
-  receipt=$(./gooxedo batch "$tree/main.goose" examples/grow32.json \
+  receipt=$(./gooxedo batch "$tree/main.goose" examples/grow_record.json \
     --coverage "$tree" --wasm -O2 | tail -n 1)
   ./gooxedo replay "$receipt" --require-current
   python3 tests/grow32.py "$receipt"
@@ -170,12 +174,10 @@ python3 tests/keywords.py "$receipt"
   cursor advance for each width. Changes to temporary local indices
   in the i64 lowering required no additional proof cases.
 
-  For the record arrays, prove that the initializer instructions build
-  the expected packed bytes in a fresh frame. Start with `gp_grow_nodes`
-  and `gp_grow_cg_calls` to exercise defaults and explicit fields.
-  A general proof of frame construction costs more than a scalar store
-  rule but could cover the remaining 2,230 instruction bytes across
-  all 14 record functions.
+  The record proof checks each field in a fresh frame. The 14 layouts
+  include default and explicit values, nested records, fixed arrays and
+  an optimized eight-byte copy. The same interpreter now checks all 2,230
+  initializer bytes in `--prove-growth` as well.
 - **Shared state.** Prove `cg_record` first. It is the first blocker
   for 15 other functions, but only five have it as their sole missing
   direct callee. Start with `cg_control`, then pair `cg_get` with
@@ -196,25 +198,36 @@ python3 tools/coverage_queue.py "$report" "$receipt" > build/verification-queue.
 
 Here `report` is the JSON file produced by `tools/manifest.py --replay full`
 and `receipt` is the path to `module.json`. The [queue](../tools/coverage_queue.py)
-is a planning aid. These nested counts compare five full reports.
+is a planning aid. These nested counts compare six full reports.
 
-| Filter applied in sequence | At 229 | At 242 | At 244 | At 246 | At 251 |
-|---|---:|---:|---:|---:|---:|
-| Unverified | 2,574 | 2,561 | 2,559 | 2,557 | 2,552 |
-| No unverified direct callee in the compiler inventory | 636 | 633 | 635 | 633 | 629 |
-| Also no outside, unresolved or dispatch call in the manifest | 564 | 561 | 563 | 561 | 557 |
-| Also has an ordinary Wasm body | 563 | 560 | 562 | 560 | 556 |
-| Also passes a preliminary instruction scan | 372 | 369 | 369 | 367 | 363 |
-| Also has at most 256 instruction bytes | 72 | 67 | 67 | 65 | 62 |
+| Filter applied in sequence | At 229 | At 242 | At 244 | At 246 | At 251 | At 265 |
+|---|---:|---:|---:|---:|---:|---:|
+| Unverified | 2,574 | 2,561 | 2,559 | 2,557 | 2,552 | 2,538 |
+| No unverified direct callee in the compiler inventory | 636 | 633 | 635 | 633 | 629 | 616 |
+| Also no outside, unresolved or dispatch call in the manifest | 564 | 561 | 563 | 561 | 557 | 544 |
+| Also has an ordinary Wasm body | 563 | 560 | 562 | 560 | 556 | 543 |
+| Also passes a preliminary instruction scan | 372 | 369 | 369 | 367 | 363 | 358 |
+| Also has at most 256 instruction bytes | 72 | 67 | 67 | 65 | 62 | 63 |
 
 The 256-byte cutoff is a triage choice. The scan reads instructions
 without resolving calls or annotating static images. Builtins, bounds,
 termination, linking and proof obligations remain. A scan failure can
 also disappear with full source context. The emitted bodies above
-are a different set from the original 563 M8 candidates, of which 542
-still lack proofs at 251. Proving `gp_grow_cg_symbol_ids` removed the
-last missing direct callee for `cg_index_bindings`. Its source projection
-still fails the single writable record check.
+are a different set from the original 563 M8 candidates, of which 528
+still lack proofs at 265. Proving `gp_grow_cg_symbol_ids` removed the
+last missing direct callee for `cg_index_bindings`. The two parser slab
+helpers did the same for `source_spmd_grow_metadata`. Both callers
+still fail the single writable record check.
+
+The next focused experiment is `cg_record` and one caller. A rule for
+the conditional event write could clear the last missing dependency
+for five callers, at the cost of modeling two branches and the order
+of updates. A more general rule would track several writable arrays
+and a shared allocator across calls. That takes more work, but would
+also address the three consecutive growth calls in
+`source_spmd_grow_metadata`. Each callee assumes its own array ends
+at the pool cursor. A caller has to establish that condition anew or
+prove the allocator's relocation path. Neither estimate counts as coverage.
 
 For each unproved body with a successful source projection, the queue
 also runs the Wasm decoder with its actual captured calls, ABI and module
@@ -222,8 +235,8 @@ data. The `backend` column records `decoded`, `blocked` (see
 `backend_error`) or `untried` for a failed source projection. Run the
 queue with the same checkout as the report. At 236 replays, 14 of the
 15 unproved projections passed the instruction scan, but only nine
-decoded. Five needed support for returning static views. At 242, 244, 246
-and 251, eight of nine unproved projections decode. The remaining failure,
+decoded. Five needed support for returning static views. At 242, 244, 246,
+251 and 265, eight of nine unproved projections decode. The remaining failure,
 `life_paged_get`, also failed the preliminary scan.
 
 The CSV orders roots by missing dependencies, external calls, successful
