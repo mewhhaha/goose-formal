@@ -20,19 +20,20 @@ than an old archive proves. IDs are local to the checked IR hash.
 
 ## M1 coverage
 
-Full replay at `3c10715` checked **220 of 2,803 bodies**, leaving
-**2,583**. The first four [M1 proofs](implementation-plan.md#m1--first-delivery)
-covered `new_node`, `parse_node`, `life_new_set` and `cg_local`. The
-[caller check](implementation-plan.md#m1-callers) retained those four
-and all 215 baseline proofs, and added `operation_ident`. Of the 220,
-135 have no source entry condition and 85 have one. Eight conditional
-call pairs now have matching rules.
+Full replay at `0bee6df` checked **225 of 2,803 bodies**, leaving
+**2,578**. Of the 225, 135 have no source entry condition and 90 have
+one. Thirteen conditional call pairs have matching rules.
 
-The source projection accepted 231 functions, up from 219. All 12 new
-projections are among the original 29 callers. Only `operation_ident`
-has a complete replayed receipt. The other 11 remain in the unproved
-count, including six with separate Bend proofs of the returned index
-and table contents. Failures inside a callee fell from 395 to 373.
+The [M1 proofs](implementation-plan.md#m1--first-delivery) cover
+`new_node`, `parse_node`, `life_new_set` and `cg_local`. The
+[caller proofs](implementation-plan.md#m1-callers) add six wrappers
+around `new_node`. All 220 previous replays are retained. The five
+new proofs establish field writes to a newly appended row.
+
+The source projection accepts 231 functions, including 12 of the original
+29 callers. Six of those 12 still lack full proofs. The separate source
+result for `operation_member` remains outside the replay count. Failures
+inside a callee fell from 395 at M0 to 373.
 The [storage assumptions](trust.md#saved-indices-and-table-updates)
 apply separately. The backlog below retains the original M0 categories
 so the milestone checker can detect regressions.
@@ -415,6 +416,7 @@ preservation obligations.
 | f346359 | 215 | 215 | 215 | 215 | 2,588 |
 | e97e40a | 219 | 219 | 219 | 219 | 2,584 |
 | 3c10715 | 231 | 220 | 220 | 220 | 2,583 |
+| 0bee6df | 231 | 225 | 225 | 225 | 2,578 |
 
 At the 215-body checkpoint the captured direct calls included 116 unconditional pairs, seven
 conditional pairs with matching rules and three pairs reaching a

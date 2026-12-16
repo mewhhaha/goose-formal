@@ -93,7 +93,8 @@ private scratch area. The forwarding list must be empty.
 
 The interpreter checks a packed record's scratch writes in column order
 and requires an exact-width copy to the arena cursor. A scalar row uses a
-direct i64 store. The interpreter accepts a result only after the length
+direct i64 store. The compiler can also initialize small records directly
+at the cursor with several stores. That initialization path is unsupported. The interpreter accepts a result only after the length
 increases by one, the cursor advances by one stride and the scratch frame
 is restored. Under insufficient capacity the interpreter reports a fault.
 The runtime tests separately check the abort message. For a frameless
