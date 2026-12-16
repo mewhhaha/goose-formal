@@ -2592,6 +2592,44 @@ fn sum(xs: const i64[:], flag: bool) -> i64 {
     print("Lexical lookup replayed and rejected use before declaration, shadowing and sibling substitutions")
 
 
+def import_checks(work):
+    sys.path.insert(0, str(ROOT))
+    from trusted import frontend, modules
+    sys.path.pop(0)
+    folder = work / "imports"
+    folder.mkdir()
+    source = folder / "entry.goose"
+    source.write_text("import a; import b; /* import ignored; */ fn root() -> i32 { return 1; }")
+    for name in ("a", "b"):
+        (folder / f"{name}.goose").write_text(f"import shared; fn {name}() -> i32 {{ return 2; }}")
+    (folder / "shared.goose").write_text("import std; fn shared() -> i32 { return 3; }")
+    raw = run(GOOSEW, "--library", "-O2", "--check", "--dump-ir", source)
+    report = json.loads(run(CLI, "frontend", "--source", source, "--prove-modules", "--json"))
+    saved = json.loads(Path(report["modules"]).read_bytes())
+    assert saved["order"] == [3, 2, 1, 4, 0] and saved["shapes"] == [[], [0], [1], [1], [2, 3]]
+    run(CLI, "replay", report["modules"])
+
+    def reject(ir, message):
+        try:
+            frontend.check(json.dumps(ir).encode(), None, projections={"modules": (modules, {})})
+        except ValueError as exc:
+            if message not in str(exc):
+                raise
+        else:
+            raise AssertionError(f"accepted {message}")
+
+    ir = json.loads(raw)
+    first, second = [n for n in ir["nodes"] if n["kind"] == 1][:2]
+    first["aux"] = first["integer"] = first["token"] = second["token"]
+    reject(ir, "wrong import row")
+    ir = json.loads(raw)
+    ir["nodes"][0]["first"] = second["id"]
+    reject(ir, "wrong import count")
+    (folder / "std.goose").write_text("fn local() -> i32 { return 4; }")
+    reject(json.loads(raw), "wrong module resolution")
+    print("Shared imports, redirection, omission and local shadowing checked")
+
+
 def frontend_checks(work):
     sys.path.insert(0, str(ROOT))
     from trusted import frontend
@@ -3250,6 +3288,7 @@ with tempfile.TemporaryDirectory() as directory:
     module_checks(work)
     gate_checks(work)
     frontend_checks(work)
+    import_checks(work)
     binding_checks(work)
     cast_checks(work)
     tree_checks(work)

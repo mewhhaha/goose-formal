@@ -482,6 +482,8 @@ def check(raw, tree, archive=None, layouts=None, wasm=None, growth=False, projec
         if getattr(module, "WASM", False):
             require(wasm is not None, "Wasm projection needs library bytes")
             result = module.collect(audit, wasm, report)
+        elif getattr(module, "ALL_SOURCES", False):
+            result = module.collect(audit, archive)
         else:
             result = module.collect(audit)
         inputs.update(result, tree=str(tree) if tree else None)

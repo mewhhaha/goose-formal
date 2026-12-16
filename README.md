@@ -1699,6 +1699,30 @@ positions, including compound assignments. The remaining 52 nodes include
 per build. These are operator proofs, with operand evaluation, implicit
 conversions, storage and instruction selection outside the claim.
 
+### Module resolution
+
+```sh
+./gooxedo frontend --source "$src/main.goose" --tree "$src" --prove-modules -O2
+./gooxedo replay build/modules-.../modules.json
+```
+
+[The module checker](trusted/modules.py) scans plain `import name;`
+declarations from disk, tries the program directory first, then
+`GOOSE_STDLIB` or the compiler's adjacent `stdlib`. It matches the
+resulting file paths, first discovery order, token positions and import
+rows to the IR. It visits shared dependencies once and rejects missing,
+extra, cyclic or redirected imports. Replay checks source hashes for
+the entire graph, including files outside the selected tree.
+
+For the pinned compiler this checked 101 imports in 29 Goose files.
+[The proof](src/Modules.bend) checks every edge goes to an earlier
+rank in a dependency-first order. Looking up the import list in that
+prefix gives the same identities as looking it up in the full order,
+for arbitrary module identities. The traversal and mapping to ranks
+are trusted. Execution of global initializers and name selection within
+a module are separate obligations. The checker excludes C headers,
+packages, namespaces, dotted paths and symlinked modules.
+
 ### Lexical variable lookup
 
 ```sh
