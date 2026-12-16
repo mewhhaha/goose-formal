@@ -896,16 +896,16 @@ def store_length(addr: Slot, next: Nat, n: Nat, ls: Locals, s: Stack, sp: Slot,
 
 def store32(offset: Nat, stack: Stack, ls: Locals, state: State) -> Flow:
   match offset stack state:
-    case 0n Push{Offset{x},Push{NewCell{at,cols},s}} st:
-      write_cell(at,cols,4n,B.low(32n,x),ls,s,st)
-    case 0n Push{Flag{b},Push{NewCell{at,cols},s}} st:
-      write_cell(at,cols,4n,Bool.pick(Nat,b,1n,0n),ls,s,st)
-    case 0n Push{Offset{x},Push{Frame{at},s}} st:
-      stage(at,4n,S.Scalar{B.low(32n,x)},ls,s,st)
-    case 0n Push{Flag{False{}},Push{Frame{at},s}} st:
-      stage(at,4n,S.Scalar{0n},ls,s,st)
-    case 0n Push{AllOnes32{},Push{Frame{at},s}} st:
-      stage(at,4n,S.Ones{32n},ls,s,st)
+    case off Push{Offset{x},Push{NewCell{at,cols},s}} st:
+      write_cell(Nat.add(at,off),cols,4n,B.low(32n,x),ls,s,st)
+    case off Push{Flag{b},Push{NewCell{at,cols},s}} st:
+      write_cell(Nat.add(at,off),cols,4n,Bool.pick(Nat,b,1n,0n),ls,s,st)
+    case off Push{Offset{x},Push{Frame{at},s}} st:
+      stage(Nat.add(at,off),4n,S.Scalar{B.low(32n,x)},ls,s,st)
+    case off Push{Flag{False{}},Push{Frame{at},s}} st:
+      stage(Nat.add(at,off),4n,S.Scalar{0n},ls,s,st)
+    case off Push{AllOnes32{},Push{Frame{at},s}} st:
+      stage(Nat.add(at,off),4n,S.Ones{32n},ls,s,st)
     case 0n Push{Frontier{next, n}, Push{Pool{}, s}} Writing{sp, prefix, suffix, length, cursor, spare, area}:
       Run{ls, s, Writing{sp, prefix, suffix, length, next, spare, area}}
     case 4n Push{Used{next,n},Push{addr,s}} Writing{sp,prefix,suffix,length,cursor,spare,area}:
@@ -1631,6 +1631,14 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       read_current(Nat.add(at, number(off)), wide, ls, s, state)
     case LoadField{wide, off} Push{Record{ptr, at, fields}, s}:
       load_field(field(fields, Nat.add(at, number(off))), wide, ls, s, state)
+    # Fold the memory instruction's immediate into the column address.
+    # An offset of eight has a dedicated instruction in the decoder.
+    case StoreNext64{} Push{Long{x},Push{NewCell{at,cols},s}}:
+      write_cell(Nat.add(at,8n),cols,8n,x,ls,s,state)
+    case StoreField{True{},off} Push{Long{x},Push{NewCell{at,cols},s}}:
+      write_cell(Nat.add(at,number(off)),cols,8n,x,ls,s,state)
+    case StoreField{True{},off} Push{Long{x},Push{Frame{at},s}}:
+      stage(Nat.add(at,number(off)),8n,S.Scalar{x},ls,s,state)
     case StoreField{wide, off} Push{v, Push{Mutable{ptr, at, initial}, s}}:
       write_current(Nat.add(at, number(off)), v, wide, ls, s, state)
     case StoreNext64{} Push{v, Push{Mutable{ptr, at, initial}, s}}:

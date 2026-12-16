@@ -37,11 +37,11 @@ function exercise(module, name, stride, used, room, growStack = false) {
   api.l.value = frame + 4096;
 
   const page = Buffer.from(api.memory.buffer, start, 65536);
-  const local = name === "cg_local", set = name === "life_new_set";
+  const local = name === "cg_local", set = name === "life_new_set", packed = name === "revise_item";
   const header = set ? 160 : 8192, base = 9216, cursor = base + stride * used, pool = cursor + room;
   const params = local ? 7n : 0n;
   // Lifetimes.sets is inline. Program.nodes and CgBody.locals are references.
-  if (!set) page.writeUInt32LE(start + header, local ? 9 : 16);
+  if (!set) page.writeUInt32LE(start + header, local ? 9 : packed ? 8 : 16);
   if (local) page.writeBigInt64LE(params, 115);
   page.writeUInt32LE(start + base, header);
   page.writeUInt32LE(used, header + 4);
@@ -55,7 +55,8 @@ function exercise(module, name, stride, used, room, growStack = false) {
   const tag = used ? -2147483648n : 37n;
   const [kind, args, integer, fields] = updates[name]?.(token, ty, used)
     ?? (name === "operation_ident" ? [17n, [token], 0n, []] : [tag, [tag, token], 0n, []]);
-  const call = () => local ? api.x(start, ty) : set ? api.x(start) : api.x(start, ...args);
+  const inputs = local ? [ty] : set ? [] : packed ? [tag, ty] : args;
+  const call = () => api.x(start, ...inputs);
   if (room < stride) {
     assert.throws(call, error => error === stop);
     assert.equal(reason, "data region exhausted");
@@ -66,6 +67,10 @@ function exercise(module, name, stride, used, room, growStack = false) {
     expected.writeUInt32LE(start + cursor + stride, pool);
     if (local) {
       expected.writeBigInt64LE(ty, cursor);
+    } else if (packed) {
+      expected.fill(0, cursor, cursor + stride);
+      expected.writeBigInt64LE(ty, cursor + 4);
+      expected.writeInt32LE(Number(tag), cursor + 12);
     } else if (set) {
       [-1, 0, -1, 0, -1, -1, -1, -1, -1].forEach((value, i) =>
         expected.writeInt32LE(value, cursor + 4 * i));
@@ -81,13 +86,13 @@ function exercise(module, name, stride, used, room, growStack = false) {
   }
   const after = Buffer.from(api.memory.buffer, start, 65536);
   if (growStack) assert.ok(api.memory.buffer.byteLength > start + 65536);
-  else expected.set(after.subarray(frame - start, frame - start + (local ? 0 : set ? 40 : 64)), frame - start);
+  else expected.set(after.subarray(frame - start, frame - start + (local ? 0 : set ? 40 : stride)), frame - start);
   assert.ok(after.equals(expected), "table or surrounding memory differs");
 }
 
 export function checkRowPush(original, name, wasm) {
   const {function_index: index, instruction_offset: start, end_offset: end} = wasm;
-  const stride = updates[name] ? 64 : {new_node: 64, operation_ident: 64, parse_node: 64, life_new_set: 37, cg_local: 8}[name];
+  const stride = updates[name] ? 64 : {revise_item: 24, new_node: 64, operation_ident: 64, parse_node: 64, life_new_set: 37, cg_local: 8}[name];
   assert.equal(wasm.reserved_row_bytes, stride);
   const module = compile(original, index);
   for (const used of [0, 3]) {

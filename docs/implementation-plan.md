@@ -115,9 +115,8 @@ the stores against the column layout and observes the index, updated
 length, arena cursor and table contents. [The append laws](../src/RowPush.bend)
 establish the saved index, length increase, last row and unchanged prefix.
 
-Run `make m1-test` to check the four helpers, the `operation_ident` wrapper
-and the following cases.
-`make m1-goals` generates drafts with the same entry conditions.
+Run `make m1-test` for the four helpers, six wrappers and packed example.
+`make m1-goals` generates drafts for the helpers and `operation_ident`.
 
 - Replay the independent projection, check arithmetic preservation and
   reject incorrect receivers, returns, field bindings and defaults.
@@ -128,12 +127,26 @@ and the following cases.
 - [Run the real Wasm](../tests/row_push.mjs) on empty and populated tables
   with no space, one byte too little, exactly enough and extra space.
   Force stack memory growth for the three helpers with scratch frames
-  and the wrapper that calls one of them.
+  and all six wrappers.
   Check the exhaustion message and surrounding memory. Table relocation
   is outside this profile.
 - Reject returning the new length, copying over the previous slot and
-  swapping node fields. Independently re-encode three changed bodies and
-  require the execution theorem to fail.
+  swapping node fields. Re-encode changed instructions and require the
+  execution theorem to fail. Seven mutations of the compiler wrappers
+  vary the index, stride, alignment, width, row bounds, destination field
+  and stored value. Two more change the store offsets in the packed example.
+
+The [standalone example](../examples/row_push/packed/items.goose)
+appends a 24-byte row and writes a key and a value. The optimized
+code multiplies the index by 24 and encodes offsets 12 and 4 in the
+stores. The [law](../examples/row_push/packed/LAWS.bend) also covers
+the three untouched fields. This example is outside the compiler count.
+
+```sh
+dir=examples/row_push/packed
+./gooxedo verify "$dir/items.goose" revise_item "$dir" \
+  --contracts "$dir/conditions.json" --wasm -O2
+```
 
 ### M1 callers
 
@@ -146,43 +159,44 @@ to prove translation and preservation of successful arithmetic.
 
 | Original blocker | Callers | Translation and preservation | Full source and Wasm proof |
 |---|---:|---:|---:|
-| `new_node` | 17 | 11 | 1 |
+| `new_node` | 17 | 11 | 6 |
 | `parse_node` | 4 | 1 | 0 |
 | `life_new_set` | 6 | 0 | 0 |
 | `cg_local` | 2 | 0 | 0 |
-| **Total** | **29** | **12** | **1** |
+| **Total** | **29** | **12** | **6** |
 
-The [identifier proof](../examples/row_push/ident) checks the call to
-`new_node` with kind 17 and a token that fits signed i32. It establishes
-the old index and all 14 columns, including defaults. The wrapper and
-callee share one 64-byte scratch reservation. The test checks all 64
-shorter row reservations and rejects a different node kind.
+All six [wrapper proofs](../examples/row_push) check the call to
+`new_node` and establish the saved index, the original prefix and all
+14 columns of the final row. Tokens and values narrowed to i32 must fit
+signed i32. The wrapper and callee share one 64-byte scratch reservation.
+The [field update lemmas](../src/NodeWrites.bend) apply the writes in
+program order, including repeated use of the same saved index.
 
-The [source laws](../tests/row_callers.bend) use the verified
-`new_node` contract to prove the returned index and complete table
-for six more callers. They require the tokens and any values narrowed
-to i32 to fit signed i32.
-
-- `operation_integer` and `operation_bool` set the literal payload,
-  including both branches of the Boolean guard.
-- `operation_type`, `operation_binary` and `coro_ident` update fields
-  on the newly appended row. The proofs check all 14 columns.
-- `operation_member` appends a member and then an identifier. The
-  member's left field receives the second index, and the original
-  index is returned. Both rows and the entire old prefix survive.
+| Wrapper | Fields changed after `new_node` |
+|---|---|
+| [operation_ident](../examples/row_push/ident) | None |
+| [operation_integer](../examples/row_push/integer) | The i64 literal |
+| [operation_bool](../examples/row_push/bool) | Set the literal to one for true, retain zero for false |
+| [operation_type](../examples/row_push/type) | The i32 type ID |
+| [operation_binary](../examples/row_push/binary) | Left and right links, then the operator |
+| [coro_ident](../examples/row_push/coro) | Symbol, auxiliary flag and token payload |
 
 The [runtime tests](../tests/row_callers.mjs) check 28 optimized Wasm
-cases across all 12 callers. They compare the index, length, cursor,
-old and new rows, surrounding memory and restored stack pointer.
-Only the identifier wrapper contributes to the compiler proof count.
+cases across all 12 translated callers. They compare the index, length,
+cursor, old and new rows, surrounding memory and restored stack pointer.
+The separate [source laws](../tests/row_callers.bend) also cover
+`operation_member`, where the first row receives a link to the second
+row. That source result earns no compiled coverage.
 
-Two groups remain for different reasons.
+Two groups remain.
 
-- **11 translated callers** still need compiled execution proofs. The
-  shortest next step is to model a checked store to a newly committed
-  row, starting with the integer and Boolean callers. Both already have
-  source laws. The estimated effort is moderate, and the rule would still
-  leave multiple appends outside the one-row Wasm profile.
+- **Six translated callers** still need compiled execution proofs. Five
+  append two or three rows. The smallest next step is a two-row
+  reservation with a distinct saved index for each row, starting with
+  `operation_member`. This is a moderate extension that could also help
+  `check_expansion_fixed` and `coro_frame_field`, but would still exclude
+  three-row paths. The sixth caller, `operation_leaf_binary`, selects a
+  constructor using branches and a conditional read from a second table.
 - **17 callers** still fail projection. Six reach `life_plain_atom`,
   which constructs a local record and writes several tables. Two call
   `cg_record` and emit bytes. The other nine need combinations of

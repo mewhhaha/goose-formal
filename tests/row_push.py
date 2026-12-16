@@ -13,6 +13,9 @@ from trusted import capture, syntax, wasm
 from trusted.layout import Reader
 
 
+NODE_WRITERS = {"operation_integer", "operation_type", "operation_bool", "operation_binary", "coro_ident"}
+
+
 def laws(work):
     for path in (ROOT / "src").glob("*.bend"):
         shutil.copyfile(path, work / path.name)
@@ -156,19 +159,28 @@ def changed_reservation(work, folder):
 def capacity(work, folder, name, target):
     # Check every possible short reservation on arbitrary input tables.
     # At exactly one stride the machine must equal the certified run.
-    size = {"new_node": 64, "parse_node": 64, "operation_ident": 64, "life_new_set": 37, "cg_local": 8}[name]
+    size = {"life_new_set": 37, "cg_local": 8, "revise_item": 24}.get(name, 64)
     assert target["reserved_row_bytes"] == size
     case = work / name
     case.mkdir()
     for path in folder.glob("*.bend"):
         shutil.copyfile(path, case / path.name)
-    args = ["record", "data0"] if name == "life_new_set" else ["p1", "p2", "record", "data0", "header0"]
-    if name == "operation_ident":
+    if name in NODE_WRITERS or name == "operation_ident":
         assert target["scratch_bytes"] == 64
-        args.remove("p2")
-    params = "p0: List<&2,List<&2,Nat>>, " + ", ".join(f"{p}: Nat" for p in [*args, "m"])
-    inputs = f"T.inputs(p0,{','.join(args)})"
+    types = {"p0": "List<&2,List<&2,Nat>>"}
+    # cg_local also reads the parameter count from its owner.
+    scalars = (["i64"] if name == "cg_local" else []) + target["parameters"][1:]
+    for i, t in enumerate(scalars, 1):
+        types[f"p{i}"] = {"i64": "Nat", "bool": "Bool"}[t]
+    types.update(record="Nat", data0="Nat")
+    if name != "life_new_set":
+        types["header0"] = "Nat"
+    inputs = f"T.inputs({','.join(types)})"
+    params = ", ".join(f"{p}: {t}" for p, t in types.items()) + ", m: Nat"
     source = Path(__file__).with_name("row_capacity.bend").read_text()
+    if (case / "BACKEND.bend").exists():
+        # External execution and compiled proofs complete the imported target.
+        source = "import ./Verify.bend as Verify\n" + source
     source += f"""
 def reserved({params}) ->
   {{run({inputs},m,{size}n) == W.run(T.code(),{inputs},m) : S.Value}}:
@@ -195,7 +207,22 @@ def wrong_body(case, folder, name, target):
         "life_new_set": [("4125fc0a0000", "4124fc0a0000")],     # omit the last byte
         "cg_local": [("200321020c00", "200421020c00")],         # return the payload
     }
-    if name not in edits:
+    # Each mutation of a post-append store must fail independently.
+    mutations = {
+        "revise_item": [("200936020c", "2009360210"),            # i32 store to the next field
+                        ("2005370304", "2005370308")],           # i64 store across two fields
+        "operation_integer": [("2004a7410674", "2001a7410674")],  # arbitrary input as index
+        "operation_bool": [("4106746a", "4105746a")],             # stride 32 instead of 64
+        "operation_type": [("41306a", "41316a"),                  # unaligned
+                           ("41306a", "41006a"),                  # partial i64
+                           ("41306a", "41c0006a")],               # past row end
+        "operation_binary": [("41286a", "41246a")],               # overwrite left with right
+        "coro_ident": [("41012108", "41022108")],                 # wrong auxiliary value
+    }
+    cases = [[edit] for edit in mutations.get(name, [])]
+    if name in edits:
+        cases.append(edits[name])
+    if not cases:
         return
     binary = (folder / "Module.wasm").read_bytes()
     body = binary[target["instruction_offset"]:target["end_offset"]]
@@ -208,25 +235,45 @@ def wrong_body(case, folder, name, target):
         return wasm.Body(data, code, []).declaration(None)
 
     original = quote(body)
-    for before, after in edits[name]:
-        assert body.count(bytes.fromhex(before)) == 1
-        body = body.replace(bytes.fromhex(before), bytes.fromhex(after))
     target_file = case / "Target.bend"
     source = target_file.read_text()
     assert source.count(original) == 1
-    target_file.write_text(source.replace(original, quote(body)))
-    result = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case, text=True, capture_output=True)
-    diagnostics = result.stdout + result.stderr
-    if not result.returncode or "Location: execution" not in diagnostics:
-        raise AssertionError(f"unexpected mutant verdict for {name}: {diagnostics[-500:]}")
-    print(f"Bend rejected the changed {name} instructions at execution.", flush=True)
+    for changes in cases:
+        changed = body
+        for before, after in changes:
+            assert changed.count(bytes.fromhex(before)) == 1
+            changed = changed.replace(bytes.fromhex(before), bytes.fromhex(after))
+        target_file.write_text(source.replace(original, quote(changed)))
+        result = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case, text=True, capture_output=True)
+        diagnostics = result.stdout + result.stderr
+        theorem = "Target.execution" if (case / "BACKEND.bend").exists() else "execution"
+        if not result.returncode or f"Location: {theorem}" not in diagnostics:
+            raise AssertionError(f"unexpected mutant verdict for {name} {changes}: {diagnostics[-500:]}")
+    print(f"Bend rejected {name} instruction mutations at execution ({len(cases)}).", flush=True)
+
+
+def packed_writes(work, compiler):
+    # This smaller owner uses a multiplied 24-byte stride and nonzero
+    # immediates on both stores. The compiler wrappers use a shift and add.
+    example = ROOT / "examples/row_push/packed"
+    output = subprocess.check_output(
+        [ROOT / "gooxedo", "verify", example / "items.goose", "revise_item", example,
+         "--contracts", example / "conditions.json", "--wasm", "-O2"],
+        env={**os.environ, "GOOSEW": compiler}, text=True)
+    receipt = Path(output.splitlines()[-1])
+    proof = json.loads(receipt.read_text())
+    assert {"inserted"} == set(proof["claims"])
+    assert {"total", "compiled", "certified"} <= proof["checks"].keys()
+    subprocess.run(["node", ROOT / "tests/wasm.mjs", receipt.parent], check=True)
+    capacity(work, receipt.parent, proof["function"], proof["wasm"])
+    wrong_body(work / proof["function"], receipt.parent, proof["function"], proof["wasm"])
 
 
 def machine(work, compiler, tree):
     # Use the same laws, entry conditions and optimized bodies as the
     # coverage batch. Include a wrapper with a nested scratch frame.
     plan = ROOT / "examples/compiler.json"
-    names = {"operation_ident", "new_node", "parse_node", "life_new_set", "cg_local"}
+    names = NODE_WRITERS | {"operation_ident", "new_node", "parse_node", "life_new_set", "cg_local"}
     selected = [r for r in json.loads(plan.read_text()) if r["function"] in names]
     assert len(selected) == len(names) and {r["function"] for r in selected} == names
     for request in selected:
@@ -260,4 +307,5 @@ def machine(work, compiler, tree):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as work:
         laws(Path(work))
+        packed_writes(Path(work), sys.argv[1])
         machine(Path(work), sys.argv[1], Path(sys.argv[2]))
