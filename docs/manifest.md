@@ -20,12 +20,19 @@ than an old archive proves. IDs are local to the checked IR hash.
 
 ## M1 coverage
 
-The [M1 append proofs](implementation-plan.md#m1--first-delivery) add
-`new_node`, `parse_node`, `life_new_set` and `cg_local` to the original
-inventory. At `e97e40a`, full replay checked **219 of 2,803 bodies**,
-leaving **2,584**. The milestone check retained all 215 baseline proofs
-and accepted all four new bodies. Of the 219, 135 have no source entry
-condition and 84 have one.
+Full replay at `3c10715` checked **220 of 2,803 bodies**, leaving
+**2,583**. The first four [M1 proofs](implementation-plan.md#m1--first-delivery)
+covered `new_node`, `parse_node`, `life_new_set` and `cg_local`. The
+[caller check](implementation-plan.md#m1-callers) retained those four
+and all 215 baseline proofs, and added `operation_ident`. Of the 220,
+135 have no source entry condition and 85 have one. Eight conditional
+call pairs now have matching rules.
+
+The source projection accepted 231 functions, up from 219. All 12 new
+projections are among the original 29 callers. Only `operation_ident`
+has a complete replayed receipt. The other 11 remain in the unproved
+count, including six with separate Bend proofs of the returned index
+and table contents. Failures inside a callee fell from 395 to 373.
 The [storage assumptions](trust.md#saved-indices-and-table-updates)
 apply separately. The backlog below retains the original M0 categories
 so the milestone checker can detect regressions.
@@ -407,8 +414,9 @@ preservation obligations.
 | 8214b8e | 213 | 213 | 213 | 213 | 2,590 |
 | f346359 | 215 | 215 | 215 | 215 | 2,588 |
 | e97e40a | 219 | 219 | 219 | 219 | 2,584 |
+| 3c10715 | 231 | 220 | 220 | 220 | 2,583 |
 
-The captured direct calls include 116 unconditional pairs, seven
+At the 215-body checkpoint the captured direct calls included 116 unconditional pairs, seven
 conditional pairs with matching rules and three pairs reaching a
 specialization outside the plan. A failure in a callee blocked 395
 declarations. See the [source predicate proofs](predicates.md) and
