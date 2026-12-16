@@ -1143,10 +1143,25 @@ def source_predicates(work, folders):
     print("Bend rejected an equivalent but differently translated digit comparison")
 
 
+def compiler_runtime(name, folder):
+    import integer_slices
+    import keywords
+    import lookahead
+
+    if name in integer_slices.CHANGES:
+        integer_slices.check(folder, integer_slices.CHANGES[name])
+    elif name in lookahead.CHANGES:
+        lookahead.verify(name, folder)
+    elif name in keywords.NAMES:
+        keywords.check(folder)
+    else:
+        run("node", ROOT / "tests/wasm.mjs", folder)
+
+
 def compiler_examples(work):
     folders = batch(SELFHOST / "main.goose", ROOT / "examples/compiler.json")
     for name, folder in folders.items():
-        run("node", ROOT / "tests/wasm.mjs", folder)
+        compiler_runtime(name, folder)
     for name in ("wb_u", "wb_s", "wb_s_width", "same_bytes", "same_name", "token_is", "bytes_hash", "lin_scope_is_inside",
                  "operation_value_type", "node_extra_slot", "cc_memo_get2", "cg_memo_bits",
                  "life_mask_has", "ws_restore_prog_scalars", "cache_rotr32", "cache_rotl64"):

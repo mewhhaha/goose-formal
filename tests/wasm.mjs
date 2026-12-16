@@ -220,19 +220,23 @@ if (name === "parse_ahead" || name === "lex_peek") {
     assert(bytes.equals(before));
   }
   console.log(name, cases, "signed lookahead cases passed");
-} else if (["parse_coro", "parse_from", "parse_linear_qual", "parse_checkfree"].includes(name)) {
+} else if (["parse_coro", "parse_from", "parse_linear_qual", "parse_checkfree", "parse_inline"].includes(name)) {
   const {p, c, bytes} = programTables([], [], []);
   const [keyword, kinds] = {
+    parse_inline: ["inline", [61, 65, 62]],
     parse_coro: ["coro", [61]],
     parse_from: ["from", [1, 15]],
     parse_linear_qual: ["linear", [1, 15, 69, ...Array.from({length: 12}, (_, i) => 89 + i)]],
     parse_checkfree: ["checkfree", [61, 65, 62, 64, 68, 1]],
   }[name];
-  const base = bytes.length - keyword.length, rows = base - 32, look = rows - 64;
+  const inline = name === "parse_inline";
+  const base = bytes.length - keyword.length - 4, rows = base - 64, look = rows - 64;
   bytes.writeUInt32LE(1173, p);
   bytes.writeUInt32LE(1213, p + 12);
-  tableHeader(bytes, 1173, base, keyword.length);
-  tableHeader(bytes, 1213, rows, 1);
+  tableHeader(bytes, 1173, base, keyword.length + 4);
+  tableHeader(bytes, 1213, rows, 2);
+  bytes.writeInt32LE(keyword.length, rows + 40);
+  bytes.writeInt32LE(keyword.length + 4, rows + 44);
   bytes.writeInt32LE(0, rows + 8);
   bytes.writeInt32LE(keyword.length, rows + 12);
   bytes.writeUInt32LE(look, c + 24);
@@ -240,7 +244,9 @@ if (name === "parse_ahead" || name === "lex_peek") {
   bytes.writeBigInt64LE(0n, c + 8);
   bytes[look + 30] = 255;
   let cases = 0;
+  for (const suffix of inline ? ["coro", "cord"] : ["coro"])
   for (const word of [keyword, keyword.slice(0, -1) + "!", "!" + keyword.slice(1)]) {
+    bytes.write(suffix, base + keyword.length);
     bytes.write(word, base);
     for (const kind of [1, 40]) for (const half of [0, 1]) for (const end of [1, 2]) {
       bytes[c + 32] = kind;
@@ -248,7 +254,8 @@ if (name === "parse_ahead" || name === "lex_peek") {
       bytes.writeBigInt64LE(BigInt(end), c + 16);
       for (let next = 0; next < 256; next++) {
         bytes[look + 62] = next;
-        const expected = word === keyword && kind === 1 && !half && end === 2 && kinds.includes(next);
+        const follows = kinds.includes(next) || (inline && next === 1 && suffix === "coro");
+        const expected = word === keyword && kind === 1 && !half && end === 2 && follows;
         assert.equal(call(p, c), Number(expected));
         cases++;
       }

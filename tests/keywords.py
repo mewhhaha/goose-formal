@@ -7,6 +7,10 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from trusted import capture, layout, syntax
+from integer_slices import reject_code
+
+
+NAMES = ("parse_coro", "parse_from", "parse_linear_qual", "parse_checkfree", "parse_inline")
 
 
 def change_byte(module, address):
@@ -47,6 +51,7 @@ def check(directory):
     target = receipt["wasm"]
     module = (directory / "Module.wasm").read_bytes()
     layout.audit_layout(module, target, evidence["functions"])
+    assert len(target["static_views"]) == (2 if name == "parse_inline" else 1)
     for view in target["static_views"]:
         changed = change_byte(module, view["address"] + len(view["bytes"]) - 1)
         try:
@@ -68,11 +73,20 @@ def check(directory):
         assert "wrong omitted argument" in str(exc), exc
     else:
         raise AssertionError("accepted the wrong lookahead default")
-    print(f"{name} rejected a different static byte and expanded argument")
+    print(f"{name} rejected a byte change in each literal and a wrong default")
+    if name == "parse_coro":
+        # The fifth seven-bit payload stores the low three length bits.
+        # Keep the address and the initialized four bytes, request five.
+        view = target["static_views"][0]
+        assert len(view["bytes"]) == 4
+        address = view["address"]
+        prefix = bytes([0x42, 128 | (address & 127), 128 | ((address >> 7) & 127),
+                        128 | (address >> 14), 128]).hex()
+        reject_code(directory, receipt, [(prefix + "c000", prefix + "d000")], "Target.execution")
 
 
 if __name__ == "__main__":
     module = Path(sys.argv[1])
     members = {r["function"]: r["root"] for r in json.loads(module.read_bytes())["functions"]}
-    for name in ("parse_coro", "parse_from", "parse_linear_qual", "parse_checkfree"):
+    for name in NAMES:
         check(module.parent / f"function-{members[name]}")

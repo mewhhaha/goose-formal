@@ -73,6 +73,15 @@ declaration's token and has the same value. Both executable models retain
 the expanded argument. The addition must fit signed i64. When the result
 is below the cursor's end it must also be a valid index in the input.
 
+[`parse_inline`](../examples/lookahead/parse_inline) also compares the
+next identifier with `coro`. To size a nested loop, [Goose](../src/Goose.bend)
+uses the low word of an i64 arithmetic initializer when its operands
+evaluate exactly. This gives the wrapped execution a budget even when
+the sum overflows. Execution still evaluates the initializer under the
+selected arithmetic policy. Exact execution faults on overflow before
+entering the loop. The entry condition rules out that fault and requires
+valid spans for both token positions when present.
+
 The [keyword proofs](../examples/lookahead/keyword) compare a source
 literal with the bytes loaded by the optimized Wasm. Source capture
 accepts up to 48 unescaped printable ASCII bytes. For a packed nonempty

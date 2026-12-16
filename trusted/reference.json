@@ -339,6 +339,16 @@
         "Semantics.bend": "97680a82d4194c7b6c901f00546f8b5312299f20536ae4eb979e99cc1c000841",
         "Goose.bend": "34b124e014291591db408b37d150a645572bcde0f12bd38381d48bd4bdf14e15"
       }
+    },
+    {
+      "declarations": 269,
+      "kernel_sha256": "7211dcea70c74d26807ad566080eedbf915e35a7e1b28355cfb84d85dfbcb931",
+      "files": {
+        "Signed.bend": "4b1d9643dee650025e2bbccee2deee82d706e9dcd22198d7c714f3b9ae0c5c2b",
+        "Bits.bend": "86096b1a22e8d5bdb9669e303f382253be896013937b52c432e06dad1587ff5a",
+        "Semantics.bend": "97680a82d4194c7b6c901f00546f8b5312299f20536ae4eb979e99cc1c000841",
+        "Goose.bend": "2143a575cdebc022924e3a09e0601d7c40cc53a2e47c50a7a46d120c223973ac"
+      }
     }
   ],
   "wasm": [

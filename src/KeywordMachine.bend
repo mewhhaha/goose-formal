@@ -30,7 +30,7 @@ def last(code: W.Code) -> W.Code:
     case W.Loop{inner,next}:
       Edge.found(last(next),inner)
     case W.If32{yes,no,next}:
-      Edge.found(last(next),last(yes))
+      Edge.found(last(next),Edge.found(last(no),last(yes)))
     case W.If64{yes,no,next}:
       last(next)
     case W.IfVoid{yes,next}:
@@ -164,8 +164,14 @@ def frame(+data: List<&2,Nat>, +rows: List<&2,List<&2,Nat>>, +id: Nat, +end: Nat
           +kinds: List<&2,List<&2,Nat>>, +kind: Nat, +half: Bool, +ys: List<&2,Nat>,
           +q: Nat, +record: Nat, +cursor: Nat, +p: Nat, +h: Nat, +token: Nat, +header: Nat,
           +ahead: Nat, base: W.Locals) -> W.Locals:
-  +args = Target.inputs(data,rows,id,end,kinds,kind,half,record,cursor,p,h,token,header,ahead,q)
-  W.SetAt{0n,W.get(args,0n),W.SetAt{1n,W.get(args,1n),W.SetAt{2n,I.packed(q,ys),base}}}
+  +cols : W.Slot = W.Column{8n,1n,W.Dword{},W.Column{12n,2n,W.Dword{},W.Unknown{}}}
+  +table : W.Slot = W.Rows{token,32n,cols,rows}
+  +input : W.Slot = W.Record{record,0n,W.Cell{0n,W.Header{h,I.packed(p,data)},
+    W.Cell{12n,W.Header{header,table},W.Unknown{}}}}
+  +look : W.Slot = W.Rows{ahead,32n,W.Column{30n,7n,W.Byte{},W.Unknown{}},kinds}
+  +state : W.Slot = W.Record{cursor,0n,W.Cell{8n,W.Long{id},W.Cell{16n,W.Long{end},
+    W.Cell{24n,look,W.Cell{32n,W.Small{kind},W.Cell{37n,W.Flag{half},W.Unknown{}}}}}}}
+  W.SetAt{0n,input,W.SetAt{1n,state,W.SetAt{2n,I.packed(q,ys),base}}}
 
 def run(args: W.Locals, m: Nat) -> W.Flow:
   W.exec(Target.callee341(),W.Run{args,W.EmptyStack{},W.Plain{W.Saved{}}},m)
@@ -268,8 +274,17 @@ def resume(code: W.Code, f: W.Flow, m: Nat) -> W.Flow:
     case code:
       W.exec(code,W.leave(f),m)
 
+def ending(code: W.Code) -> W.Code:
+  match code:
+    case W.Step{instr,next}:
+      ending(next)
+    case W.Block{inner,next}:
+      next
+    case _:
+      W.End{}
+
 def post(f: W.Flow, ls: W.Locals, +m: Nat) -> S.Value:
-  done : W.Code = W.Step{W.Get{3n},W.Step{W.WriteSP{},W.Step{W.Get{2n},W.End{}}}}
+  done = ending(Target.code())
   branch = W.exec(tail(Target.code()),W.resume(f,ls),m)
   W.observe(W.exec(done,W.leave(resume(outer(Target.code()),branch,m)),m))
 

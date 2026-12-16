@@ -28,16 +28,22 @@ CHANGES = {
 
 def check(directory, changes, *, location="Target.execution", byte_result=False, empty_views=False):
     receipt = json.loads((directory / "receipt.json").read_bytes())
-    name = receipt["function"]
     assert {"translation", "preservation", "total", "execution", "certified"} <= receipt["checks"].keys()
     capture.replay_rows(directory)
     subprocess.run(["node", ROOT / "tests/wasm.mjs", directory], check=True)
+    reject_code(directory, receipt, changes, location, byte_result, empty_views)
+
+
+def reject_code(directory, receipt, changes, location, byte_result=False, empty_views=False):
+    name = receipt["function"]
     target = receipt["wasm"]
     data = (directory / "Module.wasm").read_bytes()[target["instruction_offset"]:target["end_offset"]]
     arities = dict(target["calls"])
 
     def quote(body):
         images = wasm.Static(set(), set(), True) if empty_views else None
+        if target.get("static_views"):
+            images = wasm.Static(set(), set(), True, set())
         return wasm.Body.read(Reader(body), arities.get, [], images, byte_result).declaration(None)
 
     original = quote(data)
@@ -54,7 +60,7 @@ def check(directory, changes, *, location="Target.execution", byte_result=False,
             out = result.stdout + result.stderr
             if not result.returncode or f"Location: {location}" not in out:
                 raise AssertionError(f"unexpected verdict for {name} {old}: {out[-500:]}")
-    print(f"{name} rejected {len(changes)} mutations at {location}.")
+    print(f"{name} rejected {len(changes)} mutation(s) at {location}.")
 
 
 if __name__ == "__main__":
