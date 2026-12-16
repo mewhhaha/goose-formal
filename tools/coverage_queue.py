@@ -9,9 +9,10 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools.milestones import read_report
+from trusted.capture import capture_root
 from trusted.kernel import digest
 from trusted.layout import checked_indices, layout
-from trusted.wasm import sequence
+from trusted.wasm import decode, sequence
 
 
 def instructions(binary, index):
@@ -29,6 +30,22 @@ def instructions(binary, index):
     return size, ""
 
 
+def backend(row, ir, indices, binary):
+    """Try the same call, image and ABI checks as a proof request.
+
+    Only revisit successful source projections from the full report.
+    A successful decode says nothing about the remaining proof obligations.
+    """
+    if row["failure"] is not None:
+        return "untried", ""
+    try:
+        captured = capture_root(ir, row["root"])
+        decode(ir, captured, Path(row["module"]), indices, binary)
+    except (ValueError, RecursionError) as error:
+        return "blocked", str(error)
+    return "decoded", ""
+
+
 def queue(report, module):
     ir_hash, _, verified = read_report(report)
     archive = json.loads(module.read_bytes())
@@ -43,8 +60,8 @@ def queue(report, module):
         return data
 
     binary = layout(read("Module.wasm", "wasm_sha256"))
-    indices = checked_indices(json.loads(read("Checked.json", "ir_sha256")), binary,
-                              json.loads(read("Stats.json", "stats_sha256")))
+    ir = json.loads(read("Checked.json", "ir_sha256"))
+    indices = checked_indices(ir, binary, json.loads(read("Stats.json", "stats_sha256")))
     rows = {r["root"]: r for r in json.loads(report.read_bytes())["functions"]}
     missing = {i for i, r in rows.items() if not r["replayed"]}
     needs = {i: missing.intersection(rows[i]["callees"]) for i in missing}
@@ -53,6 +70,7 @@ def queue(report, module):
     for i in missing:
         row = rows[i]
         size, error = instructions(binary, indices.get(i))
+        stage, reason = backend(row, ir, indices, binary)
         outside = set(row["callees"]) - rows.keys()
         other = set(row["other_calls"]) - {"builtin"}
         yield dict(root=i, function=row["function"], file=Path(row["module"]).name, line=row["line"],
@@ -60,16 +78,18 @@ def queue(report, module):
                    needs=" ".join(sorted(rows[d]["function"] for d in needs[i])),
                    outside_or_unresolved=bool(outside or other),
                    instruction_bytes=size, scan_error=error,
+                   backend=stage, backend_error=reason,
                    missing_callers=len(missing.intersection(row["callers"])),
                    sole_missing_for=sole[i], first_blocker_for=blocked[i],
                    failure=row["failure"], blocker=row["blocker"])
 
 
 def priority(row):
-    # Prefer small bodies with fewer dependencies, then callers that could
-    # become eligible. The plan groups related functions across these bands.
+    # Within each dependency band, prefer a successful full decode over
+    # an instruction scan, which does not check the ABI or static views.
     size = row["instruction_bytes"]
-    return (row["missing_callees"], row["outside_or_unresolved"], bool(row["scan_error"]),
+    return (row["missing_callees"], row["outside_or_unresolved"], row["backend"] != "decoded",
+            bool(row["backend_error"] or row["scan_error"]),
             size is None or size > 256, -row["sole_missing_for"], -row["first_blocker_for"],
             size or 0, row["root"])
 

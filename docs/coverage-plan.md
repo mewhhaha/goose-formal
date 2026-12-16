@@ -119,8 +119,17 @@ also disappear with full source context. The 563 emitted bodies above
 are a different set from the original 563 M8 candidates, of which 559
 still lack proofs.
 
-The CSV orders roots by missing dependencies, external calls, scan
-results, size band and then potential caller impact. `sole_missing_for`
+For each unproved body with a successful source projection, the queue
+also runs the Wasm decoder with its actual captured calls, ABI and module
+data. The `backend` column records `decoded`, `blocked` (see
+`backend_error`) or `untried` for a failed source projection. Run the
+queue with the same checkout as the report. At 236 replays, 14 of the
+15 unproved projections passed the instruction scan, but only nine
+decoded. Five need support for returning static views. The sixth failure,
+`life_paged_get`, also failed the preliminary scan.
+
+The CSV orders roots by missing dependencies, external calls, successful
+decode, diagnostics, size band and then potential caller impact. `sole_missing_for`
 counts other bodies that would have zero missing in-tree callees after
 one success. `first_blocker_for` counts failures traced to this function,
 including indirect calls. These counts overlap. Inspect the source before
