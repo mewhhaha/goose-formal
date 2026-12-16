@@ -190,6 +190,8 @@ def proofs(arities, counts=(), bounds=(), divisions=()):
                       "def whole(+n: Nat, +s: Nat) -> G.Whole(n,s):", "  G.whole(n,s)", "",
                       "def range_guard(+negative: Bool, +order: Cmp, +s: Nat) -> G.Range(negative,order,s):",
                       "  G.range(negative,order,s)", "",
+                      "def conjunct_guard(+negative: Bool, +order: Cmp, +s: Nat) -> G.Conjunction(negative,order,s):",
+                      "  G.conjunct(negative,order,s)", "",
                       "def paired_guard(+a: Nat, +b: Nat, +i: Nat, +s: Nat) -> G.Paired(a,b,i,s):",
                       "  G.paired(a,b,i,s)", ""])
         for maximum in bounds:
@@ -234,6 +236,8 @@ def audit(arities, proof, counts=(), bounds=(), divisions=()):
                 "wrong kernel whole slice statement")
         require(("range__guard : ∀+x0 : Bool -> ∀+x1 : Cmp -> ∀+x2 : Nat -> "
                  "(Guards_3a_Range +x0 +x1 +x2) =") in statements, "wrong kernel range guard")
+        require(("conjunct__guard : ∀+x0 : Bool -> ∀+x1 : Cmp -> ∀+x2 : Nat -> "
+                 "(Guards_3a_Conjunction +x0 +x1 +x2) =") in statements, "wrong kernel conjunction guard")
         require(("paired__guard : ∀+x0 : Nat -> ∀+x1 : Nat -> ∀+x2 : Nat -> ∀+x3 : Nat -> "
                  "(Guards_3a_Paired +x0 +x1 +x2 +x3) =") in statements, "wrong kernel paired guard")
         for maximum in bounds:

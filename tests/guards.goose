@@ -64,3 +64,21 @@ fn stale_sign(x: i64, y: i64) -> i64 {
     return rest;
 }
 fn signed_quotient(x: i64) -> i64 { return x / 8; }
+fn guarded(a: const i64[:], i: i64) -> bool {
+    return i >= 0 && i < a.len && a[i] != 0;
+}
+fn nested(a: const u8[:], b: const i64[:], i: i32) -> bool {
+    return i >= 0 && i < a.len && b[a[i]] != 0;
+}
+fn wrong_array(a: const i64[:], b: const i64[:], i: i64) -> bool {
+    return i >= 0 && i < a.len && b[i] != 0;
+}
+fn wrong_slot(a: const i64[:], i: i64, j: i64) -> bool {
+    return i >= 0 && i < a.len && a[j] != 0;
+}
+fn inclusive(a: const i64[:], i: i64) -> bool {
+    return i >= 0 && i <= a.len && a[i] != 0;
+}
+fn intervening(a: const i64[:], i: i64) -> bool {
+    return i >= 0 && i < a.len && use_it(i) == a[i];
+}

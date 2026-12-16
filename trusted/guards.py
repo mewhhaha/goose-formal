@@ -73,6 +73,7 @@ def collect(ir):
     # only by the very next statement of this particular block.
     ranges = {}
     paired = {}
+    conjunctions = {}
 
     def length(i):
         n = row(nodes, i)
@@ -90,6 +91,46 @@ def collect(ir):
     def binary(n, op):
         return (n["kind"] == 19 and n["integer"] == op and n["type_id"] == 1
                 and n["symbol"] == n["coerced_type"] == -1)
+
+    def conjunction(n):
+        # (i >= 0 && i < a.len) && ...a[i]...
+        if not binary(n, 52):
+            return
+        cond = row(nodes, n["left"])
+        if not binary(cond, 52):
+            return
+        low, high = row(nodes, cond["left"]), row(nodes, cond["right"])
+        if not (binary(low, 42) and binary(high, 39) and high["aux"] == 5):
+            return
+        index, zero = row(nodes, low["left"]), row(nodes, low["right"])
+        if (index["kind"] != 17 or index["symbol"] < 0 or index["type_id"] not in (4, 5)
+                or low["aux"] != index["type_id"] or zero["type_id"] != index["type_id"]
+                or index["coerced_type"] != -1 or zero["coerced_type"] != -1
+                or zero["kind"] != 12 or zero["integer"] != 0):
+            return
+        bound = length(high["right"])
+        key = path(index["id"])
+        if not bound or key != path(high["left"]):
+            return
+        # Follow only the first operand evaluated. In b[a[i].field],
+        # crossing the outer receiver is safe only for a simple place.
+        expr = row(nodes, n["right"])
+        seen = set()
+        while True:
+            require(expr["id"] not in seen, "cyclic conjunction")
+            seen.add(expr["id"])
+            if expr["kind"] == 22:
+                if key_for(expr) == (bound, key):
+                    if expr["id"] in marked:
+                        conjunctions[expr["id"]] = n["id"]
+                    return
+                if not path(expr["left"]):
+                    return
+                expr = row(nodes, expr["right"])
+            elif expr["kind"] == 21 or expr["kind"] == 19 and expr["symbol"] == -1:
+                expr = row(nodes, expr["left"])
+            else:
+                return
 
     def exits(arm, block):
         body = row(nodes, arm)
@@ -200,6 +241,8 @@ def collect(ir):
             visit(n["left"], live)
             return
         if k in (19, 22, 36):
+            if k == 19 and n["integer"] == 52:
+                conjunction(n)
             visit(n["left"], live)
             visit(n["right"], live)
             key = key_for(n)
@@ -248,12 +291,13 @@ def collect(ir):
             visit(n["right"], {})
     arithmetic = quotient.collect(ir, marked, length, path, visited)
     covered = set(hits) | set(stores) | set(full) | set(arithmetic)
-    for group in (ranges, paired, fixed):
+    for group in (ranges, paired, fixed, conjunctions):
         for i in covered.intersection(group):
             del group[i]
         covered.update(group)
     other = {i: k for i, k in marked.items() if i not in covered}
     return dict(total=len(marked), whole=full, repeats=sorted(hits.items()),
                 arithmetic=sorted(arithmetic.items()),
+                conjunctions=sorted(conjunctions.items()),
                 fixed=sorted(fixed.items()), ranges=sorted(ranges.items()), paired=sorted(paired.items()),
                 framed=sorted(stores.items()), remaining=dict(Counter(other.values())))

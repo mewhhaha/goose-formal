@@ -144,7 +144,7 @@ tables.
 
 [Guard analysis](../trusted/guards.py) inventories the final rows with
 a bounds flag, including inherited flags. At `-O0` all 25 are literal
-indices within fixed arrays. The 6,645 flags at `-O2` split into eight groups.
+indices within fixed arrays. The 6,645 flags at `-O2` split into nine groups.
 
 | Pattern | Sites | Evidence |
 | --- | ---: | --- |
@@ -155,7 +155,20 @@ indices within fixed arrays. The 6,645 flags at `-O2` split into eight groups.
 | Paired slices | 495 | A length mismatch exits before a loop over the first slice indexes the second |
 | Fixed arrays | 42 | 31 literal indices and 11 byte indices into 256-element arrays |
 | Signed arithmetic | 23 | 11 quotients derived from lengths and 12 operations under sign guards |
-| Unmatched | 2,952 | 2,916 indices and 36 slices |
+| Short-circuit conjunction | 154 | Signed lower and upper comparisons before the right operand |
+| Unmatched | 2,798 | 2,762 indices and 36 slices |
+
+For `i >= 0 && i < a.len && a[i] != 0`, short-circuit evaluation
+reaches the read only after both comparisons succeed. The checker
+matches the resolved index and array, following the first operand
+through fields and binary operators. In `b[a[i]]` only the access to
+`a` is justified, provided the receiver `b` is a simple place.
+The [Bend law](../src/Guards.bend) covers a negative index and all
+three orderings against the length. The 121 i64 and 33 i32 cases
+assume stable reads and ordinary signed comparisons, including
+value-preserving widening from i32 to i64 for the length comparison.
+The tests include a changed receiver, a different index, an inclusive
+upper bound, an intervening call and an OR in place of AND.
 
 The [arithmetic check](../trusted/quotient.py) traces nonnegative i64
 dividends to a length, an immutable binding of such a value or a

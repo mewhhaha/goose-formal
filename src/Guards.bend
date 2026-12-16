@@ -89,6 +89,24 @@ def range(+negative: Bool, +order: Cmp, +s: Nat) -> Range(negative,order,s):
     case False{} EQ{}: {==}
     case False{} GT{}: {==}
 
+# The last operand of i >= 0 && i < n && use(a[i]) executes only
+# on the two true edges. Skipping it preserves the incoming state.
+def conjunction(+negative: Bool, +order: Cmp, check: Bool, s: Nat) -> Exit:
+  match negative:
+    case True{}: Stopped{s}
+    case False{}: after(Cmp.is_ge(order),check,s)
+
+def Conjunction(+negative: Bool, +order: Cmp, +s: Nat) -> Type:
+  +ok = Bool.and(Bool.not(negative),Cmp.is_lt(order))
+  {conjunction(negative,order,ok,s) == conjunction(negative,order,True{},s) : Exit}
+
+def conjunct(+negative: Bool, +order: Cmp, +s: Nat) -> Conjunction(negative,order,s):
+  match negative order:
+    case True{} _: {==}
+    case False{} LT{}: {==}
+    case False{} EQ{}: {==}
+    case False{} GT{}: {==}
+
 # The zipped loop enters an iteration only after testing length
 # equality and obtaining a current index from the first slice.
 def Paired(+a: Nat, +b: Nat, +i: Nat, +s: Nat) -> Type:

@@ -978,6 +978,7 @@ def main():
                   f"reuses across stores, {len(guards['ranges'])} range guards, "
                   f"{len(guards['paired'])} paired indices, {len(guards['fixed'])} fixed array indices "
                   f"and {len(guards['arithmetic'])} arithmetic flags. "
+                  f"Matched {len(guards['conjunctions'])} short-circuit guards. "
                   f"Unmatched {sum(guards['remaining'].values())}.")
         print("These local checks assume IR evaluation order and stable guards. Whole-pass preservation remains open.")
         print(path)
