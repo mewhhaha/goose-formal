@@ -1,0 +1,5 @@
+[
+  {"function":"operation_index","requires":["&&",["fits-i32","base"],["&&",["fits-i32","index"],["&&",["fits-i32",["+",1,["len",["field","p","nodes"]]]],["fits-i32",["+",2,["len",["field","p","nodes"]]]]]]]},
+  {"function":"new_node","requires":["&&",["fits-i32","kind"],["fits-i32","token"]]},
+  {"function":"operation_ident","requires":["fits-i32","token"]}
+]

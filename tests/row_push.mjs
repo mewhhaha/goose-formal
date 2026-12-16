@@ -5,8 +5,11 @@ import { expose } from "./expose.mjs";
 
 // Arguments and non-default cells after new_node returns. Exercise both
 // sides of the Boolean guard and signed widths at the ABI boundary.
+const rowCounts = {operation_member: 2, check_expansion_fixed: 2, operation_index: 3};
 const updates = {
-  operation_member: (token, value, used) => [21n, [50n, token], 0n, [[36, used + 1]]],
+  check_expansion_fixed: token => [45n, [-3n, -2147483648n, token]],
+  operation_index: token => [22n, [token, -7n]],
+  operation_member: token => [21n, [50n, token]],
   operation_integer: (token, value) => [12n, [value, token], value, []],
   operation_bool: (token, value, used) => [15n, [Number(!!used), token], BigInt(!!used), []],
   operation_type: token => [38n, [-2147483648n, token], 0n, [[48, -2147483648]]],
@@ -58,30 +61,51 @@ function exercise(module, name, stride, used, room, growStack = false) {
     ?? (name === "operation_ident" ? [17n, [token], 0n, []] : [tag, [tag, token], 0n, []]);
   const inputs = local ? [ty] : set ? [] : packed ? [tag, ty] : args;
   const call = () => api.x(start, ...inputs);
-  const member = name === "operation_member";
-  const required = member ? 2 * stride : stride;
-  function node(at, kind, token, integer = 0n, fields = []) {
+  const count = rowCounts[name] ?? 1;
+  const required = count * stride;
+  function node(at, kind, token, integer = 0n, fields = [], flags = 0n) {
     expected.writeBigInt64LE(integer, at);
-    expected.fill(0, at + 8, at + 16);
+    expected.writeBigInt64LE(flags, at + 8);
     expected.writeInt32LE(Number(kind), at + 16);
     expected.writeInt32LE(Number(token), at + 20);
     expected.fill(255, at + 24, at + 64);
     for (const [offset, cell] of fields) expected.writeInt32LE(cell, at + offset);
   }
+  // An abort leaves the rows already published and only the stores
+  // preceding the failed call. In particular the flag is set first for
+  // operation_index and last for check_expansion_fixed.
+  function appended(n) {
+    const flag = 1n << 34n;
+    if (name === "operation_index") {
+      const links = [];
+      if (n >= 2) links.push([36, used + 1]);
+      if (n === 3) links.push([40, used + 2]);
+      node(cursor, kind, token, 0n, links, flag);
+      if (n >= 2) node(cursor + stride, 17n, args[0]);
+      if (n === 3) node(cursor + 2 * stride, 17n, args[1]);
+    } else if (name === "check_expansion_fixed") {
+      const links = [[36, Number(args[0])]];
+      if (n === 2) links.push([40, used + 1]);
+      node(cursor, kind, token, 0n, links, n === 2 ? flag : 0n);
+      if (n === 2) node(cursor + stride, 38n, token, 0n, [[48, Number(args[1])]]);
+    } else if (name === "operation_member") {
+      node(cursor, kind, token, 0n, n === 2 ? [[36, used + 1]] : []);
+      if (n === 2) node(cursor + stride, 17n, args[0]);
+    } else {
+      node(cursor, kind, token, integer, fields);
+    }
+  }
   if (room < required) {
     assert.throws(call, error => error === stop);
     assert.equal(reason, "data region exhausted");
-    // The failed second push leaves the first member published but unlinked.
-    if (member && room >= stride) {
-      expected.writeUInt32LE(used + 1, header + 4);
-      expected.writeUInt32LE(start + cursor + stride, pool);
-      node(cursor, kind, token);
-    }
   } else {
     assert.equal(call(), params + BigInt(used), "saved index");
     assert.equal(api.s.value, frame);
-    expected.writeUInt32LE(used + (member ? 2 : 1), header + 4);
-    expected.writeUInt32LE(start + cursor + required, pool);
+  }
+  const published = Math.min(count, Math.floor(room / stride));
+  if (published) {
+    expected.writeUInt32LE(used + published, header + 4);
+    expected.writeUInt32LE(start + cursor + published * stride, pool);
     if (local) {
       expected.writeBigInt64LE(ty, cursor);
     } else if (packed) {
@@ -93,8 +117,7 @@ function exercise(module, name, stride, used, room, growStack = false) {
         expected.writeInt32LE(value, cursor + 4 * i));
       expected[cursor + 36] = 0;
     } else {
-      node(cursor, kind, token, integer, fields);
-      if (member) node(cursor + stride, 17n, args[0]);
+      appended(published);
     }
   }
   const after = Buffer.from(api.memory.buffer, start, 65536);
@@ -106,11 +129,12 @@ function exercise(module, name, stride, used, room, growStack = false) {
 export function checkRowPush(original, name, wasm) {
   const {function_index: index, instruction_offset: start, end_offset: end} = wasm;
   const stride = updates[name] ? 64 : {revise_item: 24, new_node: 64, operation_ident: 64, parse_node: 64, life_new_set: 37, cg_local: 8}[name];
-  const count = name === "operation_member" ? 2 : 1;
+  const count = rowCounts[name] ?? 1;
   assert.equal(wasm.reserved_rows ?? 1, count);
   const required = stride * count;
   assert.equal(wasm.reserved_row_bytes, required);
-  const rooms = [...new Set([0, stride - 1, stride, required - 1, required, required * 4])];
+  const rooms = [0, required * 4];
+  for (let n = 1; n <= count; ++n) rooms.push(n * stride - 1, n * stride);
   const module = compile(original, index);
   for (const used of [0, 3]) {
     for (const room of rooms) exercise(module, name, stride, used, room);
