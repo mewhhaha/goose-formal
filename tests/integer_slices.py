@@ -1,0 +1,63 @@
+"""Check M2 compiler receipts, then re-encode valid but incorrect Wasm."""
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from trusted import capture, wasm
+from trusted.layout import Reader
+
+
+CHANGES = {
+    "life_fn_owned_by": [
+        ("280200ac", "280200ad"),  # extend unsigned
+        ("410274", "410374"),      # double the stride
+        ("208853", "208857"),      # allow index == length
+    ],
+    "life_par_dec_root": [
+        ("410374", "410274"),      # halve the stride
+        ("427e20", "427f20"),      # change -2 to -1
+        ("208859", "208855"),      # skip only index > length
+    ],
+}
+
+
+def check(directory, changes):
+    receipt = json.loads((directory / "receipt.json").read_bytes())
+    name = receipt["function"]
+    assert {"translation", "preservation", "total", "execution", "certified"} <= receipt["checks"].keys()
+    capture.replay_rows(directory)
+    subprocess.run(["node", ROOT / "tests/wasm.mjs", directory], check=True)
+    target = receipt["wasm"]
+    data = (directory / "Module.wasm").read_bytes()[target["instruction_offset"]:target["end_offset"]]
+    arities = dict(target["calls"])
+
+    def quote(body):
+        return wasm.Body.read(Reader(body), arities.get, []).declaration(None)
+
+    original = quote(data)
+    source = (directory / "Target.bend").read_text()
+    assert source.count(original) == 1
+    with tempfile.TemporaryDirectory() as work:
+        for path in directory.glob("*.bend"):
+            shutil.copyfile(path, Path(work) / path.name)
+        for old, new in changes:
+            assert data.count(bytes.fromhex(old)) == 1
+            changed = data.replace(bytes.fromhex(old), bytes.fromhex(new))
+            (Path(work) / "Target.bend").write_text(source.replace(original, quote(changed)))
+            result = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=work, text=True, capture_output=True)
+            out = result.stdout + result.stderr
+            if not result.returncode or "Location: Target.execution" not in out:
+                raise AssertionError(f"unexpected verdict for {name} {old}: {out[-500:]}")
+    print(f"{name} rejected {len(changes)} mutations at execution.")
+
+
+if __name__ == "__main__":
+    module = Path(sys.argv[1])
+    members = {r["function"]: r["root"] for r in json.loads(module.read_bytes())["functions"]}
+    for name, changes in CHANGES.items():
+        check(module.parent / f"function-{members[name]}", changes)

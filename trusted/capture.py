@@ -61,7 +61,15 @@ def byte_view(t):
             and t["size"] == 8 and (t["array_kind"], t["flags"]) in ((0, 4), (5, 0), (5, 4)))
 
 
+def integer_slice(t):
+    return (t["kind"] == 6 and t["element"] in (4, 5) and t["flags"] == 4
+            and t["array_kind"] == 5 and t["count"] == -1 and t["size"] == 8
+            and t["storage"] == 0 and t["tail"] == t["length_storage"] == -1)
+
+
 def parameter_name(fn, ty):
+    if ty in dict(fn.get("integer_slices", [])):
+        return "const " + TYPES[dict(fn["integer_slices"])[ty]][0] + "[:]"
     for ref in borrows(fn):
         if ref["id"] == ty:
             return ref["name"]
@@ -84,6 +92,8 @@ def select(ir, name, params=None, module=0):
             if ty in TYPES:
                 return TYPES[ty][0]
             ref = row(ir["types"], ty)
+            if integer_slice(ref):
+                return "const " + TYPES[ref["element"]][0] + "[:]"
             if mutable_bytes(ref):
                 return "u8[:]"
             if ref["kind"] == 7:
@@ -215,7 +225,13 @@ class Capture:
                 names.append(f"header{i}")
         return names
 
+    @property
+    def integer_slices(self):
+        return dict(self.evidence["functions"][0].get("integer_slices", []))
+
     def param_type(self, ty):
+        if ty in self.integer_slices:
+            return "List<&2, List<&2, Nat>>"
         if ty not in TYPES:
             for field in self.fields:
                 if field["type"] == ty and "table" in field:
@@ -248,6 +264,8 @@ class Capture:
                 continue
             slot = i - int(bool(self.reference)) + len(self.records) - first
             tag = {1: "bit", 2: "i8", 3: "i16", 10: "f32", 11: "f64", 12: "view" if self.memory else "extent"}.get(ty, "word")
+            if ty in self.integer_slices:
+                tag = "table"
             if ty in (5, 9) and (self.arithmetic or self.counter_loop
                                   or self.writer and self.writer.get("loop_bound")):
                 tag = "word64"
@@ -638,6 +656,8 @@ class Projection:
         else:
             base = n
             require(row(self.types, n["type_id"])["kind"] in (5, 6), "expected table storage")
+        if base["kind"] == 17 and integer_slice(row(self.types, base["type_id"])):
+            return self.term(base["id"], scope), self.table_layout(base["type_id"])
         return self.member(base, scope, indexed=True)
 
     def row_index(self, index, scope, scalar=False):
@@ -833,6 +853,7 @@ class Projection:
                 projected = {**projected, "others": references[1:]}
         slots = []
         slice_id = frozen_slice_id = None
+        integer_slices = {}
         for i, p in enumerate(params):
             desc = references[i] if i < len(references) else None
             if writer and i and p["type_id"] not in TYPES:
@@ -842,7 +863,12 @@ class Projection:
                     desc = {"name": "u8[:]"}
             elif not leading and p["type_id"] not in TYPES:
                 t = row(self.types, p["type_id"])
-                if mutable_bytes(t):
+                if integer_slice(t):
+                    self.table_layout(t["id"])
+                    self.memory = True
+                    integer_slices[t["id"]] = t["element"]
+                    desc = {"name": "const " + TYPES[t["element"]][0] + "[:]"}
+                elif mutable_bytes(t):
                     require(slice_id in (None, t["id"]), "mixed slice representations")
                     slice_id = t["id"]
                     desc = {"name": "u8[:]"}
@@ -858,6 +884,8 @@ class Projection:
         entry = {"root": key, "function": token["text"], "source": token["source"],
                  "index": len(self.functions), "params": [p["type_id"] for p in params],
                  "slots": slots, "results": results, "reference": ref}
+        if integer_slices:
+            entry["integer_slices"] = [[k, v] for k, v in integer_slices.items()]
         if slice_id is not None:
             entry["slice_id"] = slice_id
         if frozen_slice_id is not None:
@@ -1882,7 +1910,7 @@ class Projection:
         n = row(nodes, i)
         t = self.record(n)
         k, ty, sym = n["kind"], n["type_id"], n["symbol"]
-        if k == 17 and sym in scope and bindings[sym]["type"] == "u8[:]":
+        if k == 17 and sym in scope and bindings[sym]["type"] in ("u8[:]", "const i32[:]", "const i64[:]"):
             require(n["coerced_type"] == n["captures"] == -1
                     and row(nodes, bindings[sym]["node"])["type_id"] == ty, "slice name type changed")
             return f"G.Name{{{bindings[sym]['slot']}n}}"

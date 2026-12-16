@@ -149,6 +149,11 @@ fn scalar_element(ty: i64) -> bool {
     ty == I32 || ty == U32 || ty == I64 || ty == U64
 }
 
+fn integer_slice(t: Ty) -> bool {
+    t.kind == 6 && t.flags == 4 && t.array_kind == 5 && t.storage == 0 &&
+    t.count == -1 && (t.element == I32 || t.element == I64)
+}
+
 fn row_type(ir: IR, ty: i64) -> i64 {
     if ty < 0 { return -1; }
     let outer = ir.types[ty];
@@ -455,8 +460,14 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
            (ir.nodes[n.right].ty != I64 && ir.nodes[n.right].ty != I32) {
             reject(ir, n, "expected an integer table and signed index");
         }
-        let slot, pos = table_member(c, ir.nodes[n.left], work);
-        out.append(str("S.apply(~S.column, S.member(v", slot, ", ", pos, "n), S.apply(~S.pair, "));
+        let base = ir.nodes[n.left];
+        if base.kind == N_NAME && integer_slice(ir.types[base.ty]) {
+            out.append("S.apply(~S.column, "); expr(c, n.left, work, out);
+            out.append(", S.apply(~S.pair, ");
+        } else {
+            let slot, pos = table_member(c, base, work);
+            out.append(str("S.apply(~S.column, S.member(v", slot, ", ", pos, "n), S.apply(~S.pair, "));
+        }
         if ir.nodes[n.right].ty == I32 { out.append("S.widen32("); }
         expr(c, n.right, work, out);
         if ir.nodes[n.right].ty == I32 { out.push(')'); }
@@ -836,7 +847,8 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                input == ir.types[ir.nodes[c.function.first].ty].element {
                 check_buffer(c, ir.nodes[n.first]);
                 out.append(str("S.length(v", c.cell, ")"));
-            } else if input >= 0 && byte_slice(ir.types[input]) {
+            } else if input >= 0 && (byte_slice(ir.types[input]) ||
+                       (ir.nodes[n.first].kind == N_NAME && integer_slice(ir.types[input]))) {
                 out.append("S.length("); expr(c, n.first, work, out); out.push(')');
             } else {
                 let slot, pos = table_member(c, ir.nodes[n.first], work);
@@ -2192,6 +2204,13 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
             out.append("+p0: List<&2, Nat>, +p1: Nat");
             args.append("S.cursor(p0, p1)");
             i = 2;
+            id = ir.nodes[id].next;
+            continue;
+        }
+        if integer_slice(ir.types[ty]) {
+            out.append(str("+p", i, ": List<&2, List<&2, Nat>>"));
+            args.append(str("S.table(p", i, ")"));
+            i += 1;
             id = ir.nodes[id].next;
             continue;
         }

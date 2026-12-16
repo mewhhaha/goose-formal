@@ -190,7 +190,41 @@ const memarg = {
   wa_load: [[0x28, 2], [0x29, 3]], wa_store: [[0x36, 2], [0x37, 3]],
   ws_load: [[0x29, 3], [0xfd, 0, 3]], ws_store: [[0x37, 3], [0xfd, 11, 3]],
 };
-if (wasm.reserved_row_bytes) {
+if (name === "life_fn_owned_by" || name === "life_par_dec_root") {
+  const owner = name === "life_fn_owned_by";
+  const values = owner ? [-2147483648n, -1n, 0n, 2147483647n]
+                       : [1n << 34n, -1n, -(1n << 63n), (1n << 63n) - 1n];
+  const bytes = Buffer.from(instance.exports.memory.buffer);
+  const width = owner ? 4 : 8;
+  let cases = 0;
+  for (const n of [0, 1, values.length]) {
+    const base = bytes.length - n * width;
+    const slice = (BigInt(n) << 32n) | BigInt(base);
+    for (let j = 0; j < n; ++j) {
+      if (owner) bytes.writeInt32LE(Number(values[j]), base + j * width);
+      else bytes.writeBigInt64LE(values[j], base + j * width);
+    }
+    const before = Buffer.from(bytes);
+    if (owner) {
+      for (const index of [-1n, 0n, 1n, 2n, 3n, 4n, (1n << 32n), (1n << 63n) - 1n]) {
+        for (const root of [...values, 4294967295n]) {
+          assert.equal(call(slice, index, root),
+            Number(index >= 0n && index < n && values[Number(index)] === root));
+          ++cases;
+        }
+      }
+    } else {
+      for (const enc of [-2147483648, -6, -5, -4, -3, -2, -1, 0, 42, 2147483647]) {
+        const index = -2 - enc;
+        assert.equal(call(enc, slice), enc >= 0 ? BigInt(enc) :
+          index >= 0 && index < n ? values[index] : 0n);
+        ++cases;
+      }
+    }
+    assert(bytes.equals(before));
+  }
+  console.log(`${name} passed ${cases} runtime cases.`);
+} else if (wasm.reserved_row_bytes) {
   checkRowPush(original, name, wasm);
 } else if (name === "at" && signature.projected) {
   const values = [5n, -8n, ids[0], ids.at(-1), (1n << 32n) + 1n];

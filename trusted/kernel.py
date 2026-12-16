@@ -427,6 +427,20 @@ def audit_inputs(kernel, signature, capture, function, target):
         if ref or writer or projected or not memory or kind in TYPES or kind not in params:
             raise ValueError("invalid input slice")
         params = [12 if t == kind else t for t in params]
+    slices = dict(root.get("integer_slices", []))
+    if signature.get("integer_slices") != root.get("integer_slices"):
+        raise ValueError("integer slice signature mismatch")
+    if slices:
+        types = {t["id"]: t for t in capture["components"]}
+        for kind, element in slices.items():
+            a, e = types[kind], types[element]
+            if (not memory or ref or writer or projected or kind in TYPES or kind not in params
+                    or element not in (4, 5) or a["element"] != element
+                    or tuple(a[k] for k in ("kind", "array_kind", "size", "flags", "count")) != (6, 5, 8, 4, -1)
+                    or tuple(e[k] for k in ("kind", "count", "flags")) != TYPES[element][2:]
+                    or e["size"] != TYPES[element][3] // 8
+                    or any(t["storage"] or t["tail"] != -1 or t["length_storage"] != -1 for t in (a, e))):
+                raise ValueError("invalid integer slice layout")
     ordinary = len(params)
     flags = capture.get("globals", [])
     params = params + [1] * len(flags)
@@ -454,7 +468,7 @@ def audit_inputs(kernel, signature, capture, function, target):
     formals = []
     machine = []
     next_pointer = len(params)
-    record = next_pointer + params.count(12)
+    record = next_pointer + sum(t == 12 or t in slices for t in params)
     addresses = {}
     next_table = record + len(groups)
     for i, field in enumerate(fields):
@@ -524,6 +538,8 @@ def audit_inputs(kernel, signature, capture, function, target):
     for i, t in enumerate(params):
         if i in addresses:
             ty = "(List -.Q2 -Nat)" if fields[i]["table"]["row"] == 6 else ROWS
+        elif t in slices:
+            ty = ROWS
         elif t in TYPES:
             ty = "(List -.Q2 -Nat)" if memory and t == 12 else TYPES[t][1]
         else:
@@ -538,7 +554,13 @@ def audit_inputs(kernel, signature, capture, function, target):
             continue
         if (ref and i == 1) or i < len(fields):
             continue
-        if t == 12:
+        if t in slices:
+            value = f"(Semantics_3a_table {name})"
+            width = constructor("Wasm_3a_Dword" if slices[t] == 4 else "Wasm_3a_Word")
+            columns = constructor("Wasm_3a_Column", nat(0), nat(0), width, constructor("Wasm_3a_Unknown"))
+            slot = constructor("Wasm_3a_Rows", f"x{next_pointer}", nat(TYPES[slices[t]][3] // 8), columns, name)
+            next_pointer += 1
+        elif t == 12:
             pointer = f"x{next_pointer}"
             next_pointer += 1
             if ref and i == 0:
@@ -629,8 +651,9 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None):
     records = [first, *first.get("others", [])] if first else []
     fields = [f for r in records for f in r["observed"]]
     tables = {i: f["table"] for i, f in enumerate(fields) if "table" in f}
+    slices = dict(signature.get("integer_slices", []))
     formals = ["(List -.Q2 -Nat)" if i in tables and tables[i]["row"] == 6 else
-               ROWS if i in tables else "Bool" if t == 1
+               ROWS if i in tables or t in slices else "Bool" if t == 1
                else "(List -.Q2 -Nat)" if memory and t == 12 else "Nat"
                for i, t in enumerate(params)]
     count = len(params)
@@ -700,7 +723,7 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None):
     if wasm is not None:
         actuals = [f"+x{i}" if (memory and t == 12) or (i in tables and tables[i]["row"] == 6)
                    else f"x{i}" for i, t in enumerate(params)]
-        pointers = (params.count(12) + sum(1 + int(t["mode"] == "dynamic") for t in tables.values())
+        pointers = (sum(t == 12 or t in slices for t in params) + sum(1 + int(t["mode"] == "dynamic") for t in tables.values())
                     + int(bool(signature.get("reference"))) + len(records)
                     + int(wasm.get("result_abi") == "indirect"))
         actuals += [f"x{count+i}" for i in range(pointers)]

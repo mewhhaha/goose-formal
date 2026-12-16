@@ -421,7 +421,13 @@ class Target:
         for i, t in enumerate(parameters[:ordinary]):
             if (capture.reference and i == 1) or i < first:
                 continue
-            if t == 12:
+            if t in capture.integer_slices:
+                names.append(f"ptr{i}")
+                params.append(f"ptr{i}: Nat")
+                stride, width = (4, "Dword") if capture.integer_slices[t] == 4 else (8, "Word")
+                columns = f"W.Column{{0n, 0n, W.{width}{{}}, W.Unknown{{}}}}"
+                slot = f"W.Rows{{ptr{i}, {stride}n, {columns}, p{i}}}"
+            elif t == 12:
                 names.append(f"ptr{i}")
                 params.append(f"ptr{i}: Nat")
                 if capture.memory:

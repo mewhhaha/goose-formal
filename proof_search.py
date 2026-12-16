@@ -461,7 +461,7 @@ def table_paths(capture, root, direct):
 
 def backend(capture, target=None):
     """Propose a control-flow proof using the captured decision tree."""
-    if capture.reference or capture.writer or 12 in capture.parameters or not capture.results:
+    if capture.reference or capture.writer or 12 in capture.parameters or capture.integer_slices or not capture.results:
         return None
     root = capture.definitions[-1].split("G.Block{", 1)[1]
     imports = ""
