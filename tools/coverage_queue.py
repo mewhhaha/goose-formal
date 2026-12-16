@@ -46,7 +46,7 @@ def backend(row, ir, indices, binary):
     return "decoded", ""
 
 
-def queue(report, module):
+def load_build(report, module):
     ir_hash, _, verified = read_report(report)
     archive = json.loads(module.read_bytes())
     if (archive["ir_sha256"] != ir_hash or archive["optimization"] != 2 or
@@ -62,6 +62,11 @@ def queue(report, module):
     binary = layout(read("Module.wasm", "wasm_sha256"))
     ir = json.loads(read("Checked.json", "ir_sha256"))
     indices = checked_indices(ir, binary, json.loads(read("Stats.json", "stats_sha256")))
+    return archive, ir, binary, indices
+
+
+def queue(report, module):
+    _, ir, binary, indices = load_build(report, module)
     rows = {r["root"]: r for r in json.loads(report.read_bytes())["functions"]}
     missing = {i for i, r in rows.items() if not r["replayed"]}
     needs = {i: missing.intersection(rows[i]["callees"]) for i in missing}

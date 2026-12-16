@@ -343,7 +343,8 @@ def payloads(n):
 class Projection:
     """Capture each reachable function once. Slots are unique across frames."""
 
-    def __init__(self, ir):
+    def __init__(self, ir, *, specialization=False):
+        self.specialization = specialization
         self.pointer_bytes = ir.get("pointer_bytes")
         self.nodes = ir["nodes"]
         self.tokens = ir["tokens"]
@@ -880,7 +881,8 @@ class Projection:
                     slice_id = t["id"]
                     desc = {"name": "u8[:]"}
                     self.memory = True
-                elif self.functions and byte_view(t) and t["array_kind"] == 5 and t["flags"] == 4:
+                elif ((self.functions or self.specialization and fn["origin"] >= 0)
+                      and byte_view(t) and t["array_kind"] == 5 and t["flags"] == 4):
                     # An inferred read-only specialization of u8[:]. The
                     # raw declaration is checked again by syntax.py.
                     require(frozen_slice_id in (None, t["id"]), "mixed read-only slice representations")
@@ -2264,9 +2266,9 @@ def capture(ir, name, params=None, module=0):
     return capture_root(ir, select(ir, name, params, module)["id"])
 
 
-def capture_root(ir, root):
+def capture_root(ir, root, *, specialization=False):
     tables = {name: ReadTable(ir[name]) for name in TABLES}
-    project = Projection(dict(tables, pointer_bytes=ir.get("pointer_bytes")))
+    project = Projection(dict(tables, pointer_bytes=ir.get("pointer_bytes")), specialization=specialization)
     fn = project.function(row(project.nodes, root))
     name = fn["function"]
     flags = project.global_layout() if project.globals else []
@@ -2288,8 +2290,9 @@ def capture_root(ir, root):
         parameters = fields + fn["params"][len(records):]
     if writer := fn.get("writer"):
         parameters = [12, *(12 if t == writer.get("slice_id") else t for t in fn["params"][1:])]
-    if "slice_id" in fn:
-        parameters = [12 if t == fn["slice_id"] else t for t in parameters]
+    for key in ("slice_id", "frozen_slice_id"):
+        if key in fn:
+            parameters = [12 if t == fn[key] else t for t in parameters]
     if flags:
         evidence["globals"] = flags
         parameters = [*parameters, *([1] * len(flags))]
