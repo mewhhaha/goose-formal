@@ -108,22 +108,26 @@ bind the length and contents to the selected literal. The observation
 excludes pointer identity and permission to mutate a returned slice.
 The same assumption about earlier writes to module data applies.
 
-### Growing an i32 array
+### Growing a scalar array
 
-The [i32 growth profile](../examples/grow32) recognizes a complete
+The [scalar growth profile](../examples/grow32) recognizes a complete
 `while arr.len < target { arr.push(0); }` body. The source projection
 checks the exclusive reference, both parameter bindings, the signed
 comparison, the two builtins and the literal. It gives the loop a
 closed meaning in [Semantics](../src/Semantics.bend). Each entry in
-the input and output lists represents one i32 bit pattern. A request
-with bit 63 set leaves the array unchanged.
+the input and output lists represents one element. The kernel checks
+that the array type, reservation stride and execution statement agree.
+The supported element types are u8, i32 and i64, with strides of one,
+four and eight bytes respectively. A request with bit 63 set leaves
+the array unchanged.
 
 The [execution proof](../examples/grow32/BACKEND.bend) runs the quoted
 loop body through the [instruction interpreter](../src/Wasm.bend).
 One pass reads the true length for the guard. On the push path the
 length increment and cursor movement are measured from their values
-at the start of that pass. Publishing a row requires a four-byte store,
-a cursor advance of four bytes and a length increment of one, in order.
+at the start of that pass. Publishing an element requires the matching
+store (`i32.store8`, `i32.store` or `i64.store`) at the old cursor, a cursor
+advance by the stride and a length increment of one, in that order.
 The next pass sees the new length. The two parameters must survive
 each back edge. Temporary locals start unknown on every pass, so a read
 before assignment fails. The induction requires an actual exit branch
@@ -132,8 +136,9 @@ on the final guard.
 This assumes an exclusive fixed-base array with an inline length, no
 forwarding list, and a cursor at the first free row above or at the pool
 floor. The header, payload and allocator metadata must be disjoint.
-Addresses and lengths must fit u32 and the array must have four writable
-bytes per missing element before the pool descriptor in existing memory.
+Addresses and lengths must fit u32. Existing memory before the pool
+descriptor must have at least `stride * max(0, signed(request) - length)`
+writable bytes starting at the cursor.
 The [short-capacity proof](../tests/grow32.bend) rules out success in
 the interpreter with too few slots. The state at host abort belongs to
 the separate [reserved growth model](manifest.md#reserved-growth).

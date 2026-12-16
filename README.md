@@ -811,7 +811,7 @@ statement about the emitted instructions.
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [246 functions](examples/compiler.json)
+as one optimized Wasm library and proves [251 functions](examples/compiler.json)
 in that build. They include 238 compiler routines and eight
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
@@ -819,15 +819,15 @@ linked into this library. Native providers have separate implementations.
 See [bootstrap and platform assumptions](docs/platform.md) for the
 two-generation comparison, 44 Wasm imports and 52 platform declarations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,557 implemented top-level functions in the checked selfhost sources
-as unproved. This count depends on the checkout. Of the 246 proofs,
-143 hold without source entry preconditions and 103 require them.
+2,552 implemented top-level functions in the checked selfhost sources
+as unproved. This count depends on the checkout. Of the 251 proofs,
+148 hold without source entry preconditions and 103 require them.
 
-[The two i32 growth proofs](examples/grow32) cover `gp_grow_opt_i32`
-and `gp_grow_cc_names`. The interpreter executes the decoded loop body
-and checks its exit and back edge. Both helpers preserve the input
-prefix and append zero until the length reaches the signed request.
-See the [storage assumptions](docs/trust.md#growing-an-i32-array).
+[All seven scalar growth helpers](docs/manifest.md#scalar-array-growth)
+share one [execution proof](examples/grow32). They preserve the original
+prefix and append one zero per missing element for a signed i64 request.
+The interpreter checks the store width and byte cursor separately from
+the element count. See the [storage assumptions](docs/trust.md#growing-a-scalar-array).
 
 The [record-copy proofs](examples/row_push/arguments) cover
 `parse_append_node` and `add_type`. Both return the old table length,
@@ -2264,10 +2264,10 @@ everything except construction of the record in scratch memory. The
 Python projector still evaluates those initializers. See the [function
 list and scope](docs/manifest.md#reserved-growth).
 
-For the two i32 arrays, [the execution proof](examples/grow32/BACKEND.bend)
+For all seven scalar arrays, [the execution proof](examples/grow32/BACKEND.bend)
 also checks the effect of running those instructions. It derives the
 result for any number of iterations from the behavior of one pass.
-The other 19 helpers still need that step.
+The 14 record helpers still need that step.
 
 The [Bend theorem](src/Resize.bend) compares a signed, guarded loop
 with filling the nonnegative shortfall. Its observations include the
