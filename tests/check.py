@@ -995,6 +995,9 @@ def relocation_failures(work, folder):
         ("Relocation", "case I.Hit{rep}: 1n+rep", "case I.Hit{rep}: 1n+i", "hit"),
         ("Capacity", "Nat.is_lt(n,Z.twice(1n+count))", "Nat.is_lt(n,Z.twice(count))", "space"),
         ("Occupancy", "case I.Hit{rep}: count", "case I.Hit{rep}: 1n+count", "exact"),
+        ("Buckets", "PutSlot{mem,at,1n+i}", "PutSlot{mem,at,i}", "apply"),
+        ("Buckets", "H.push(get(mem,i),collect(i,mem))", "H.push(get(mem,1n+i),collect(i,mem))", "scan_step"),
+        ("Buckets", "Nat.is_eq(h,saved(c,rep))", "Nat.is_eq(h,1n+saved(c,rep))", "passes"),
     ):
         source = case / (module + ".bend")
         original = source.read_text()
@@ -1006,7 +1009,7 @@ def relocation_failures(work, folder):
         source.write_text(original)
         if not result.returncode or f"Location: {obligation}" not in result.stdout + result.stderr:
             raise AssertionError(f"unexpected relocation verdict: {result}")
-    print("Bend rejected a shortened probe circuit, a fresh ID for a duplicate, a missing pending increment and double counting")
+    print("Bend rejected changes to the probe circuit, numbering, occupancy, bucket scan, stored ID and hash comparison")
 
 
 def source_predicates(work, folders):

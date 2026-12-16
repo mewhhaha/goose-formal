@@ -1,4 +1,5 @@
 import Base
+import ./Buckets.bend as Buckets
 import ./Bounds.bend as A
 import ./Capture.bend as C
 import ./Goose.bend as G
@@ -227,3 +228,29 @@ law interned_at_capacity:
    Some{V.same(X.selected(data,scheduled(data,rows,i,k,t,n),i),
                X.selected(data,scheduled(data,rows,i,k,t,n),j))} : Maybe<&2,Bool>} &
   Accurate(D.resize(Z.weight(k),n),k,t,I.Source{data,rows},i,n)
+
+def produced(+k: Nat, +m: Buckets.Memory, +data: List<&2,Nat>, +rows: List<&2,List<&2,Nat>>, +i: Nat, n: Nat) ->
+  List<&2,List<&2,Nat>>:
+  Buckets.written_rows(data,rows,i,Buckets.pending(Buckets.growth(k,n),k,m,data,rows,i))
+
+law producer:
+  for +k: Nat
+  for +m: Buckets.Memory
+  for +t: I.Table
+  for +data: List<&2,Nat>
+  for +rows: List<&2,List<&2,Nat>>
+  for +i: Nat
+  for +j: Nat
+  for +n: Nat
+  for image: Buckets.Represents(H.buckets(Z.weight(k)),m,t,I.Source{data,rows})
+  for stored: {n == D.used(k,t) : Nat}
+  for valid: I.Writable(S.row_at(rows,i))
+  for apart: A.Truth(Bool.not(Nat.is_eq(i,j)))
+  for prior: I.Index(U.plan(k),t,I.Source{data,rows},I.word(I.Source{data,rows},j),N.key(N.load(rows,j)))
+  for capacity: Z.Below(k,62n)
+  for names: A.Truth(U.separate(H.moves(Z.weight(k),t),I.Source{data,rows}))
+  for left: A.Truth(T.valid(data,produced(k,m,data,rows,i,n),i))
+  for right: A.Truth(T.valid(data,produced(k,m,data,rows,i,n),j))
+  {Model.run(data,produced(k,m,data,rows,i,n),i,j) ==
+   Some{V.same(X.selected(data,produced(k,m,data,rows,i,n),i),
+               X.selected(data,produced(k,m,data,rows,i,n),j))} : Maybe<&2,Bool>}

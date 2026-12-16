@@ -53,7 +53,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "Narrowing.bend", "Intervals
                      "PathBranch.bend", "PathMachine.bend", "Token.bend", "TokenMachine.bend",
                      "ByteScan.bend", "Each.bend", "Window.bend", "TokenWindow.bend", "WindowMachine.bend", "TokenCompare.bend",
                      "CompareMachine.bend", "Names.bend", "NameMachine.bend", "Intern.bend",
-                     "Rehash.bend", "Vacancy.bend", "Relocation.bend", "Capacity.bend", "Occupancy.bend")
+                     "Rehash.bend", "Vacancy.bend", "Relocation.bend", "Capacity.bend", "Occupancy.bend", "Buckets.bend")
 SUPPORT_FILES = ("Memory.bend", "Records.bend", "RecordWrite.bend", "Tables.bend", "Store.bend",
                  "Bounds.bend", "Slices.bend", "Packing.bend", "Scan.bend", "Loop.bend")
 USER_PROOFS = ("LAWS.bend", "PROOF.bend")

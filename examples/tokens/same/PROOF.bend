@@ -1,4 +1,5 @@
 import Base
+import ./Buckets.bend as Buckets
 import ./Complement.bend as J
 import ./Links.bend as K
 import ./Token.bend as T
@@ -336,3 +337,29 @@ def L.interned_at_capacity(data,rows,i,j,k,t,n,stored,apart,valid,prior,capacity
         D.branch(grow,k,t,c,i,j,N.key(N.load(rows,j)),
           %stored : {D.resize(Z.weight(k),_) == grow : Bool} {==},a,x,prior),left,right),
        O.counter(grow,k,t,c,i,n,stored,b,y))))
+
+def use_producer(+k: Nat, +m: Buckets.Memory, +t: I.Table, +data: List<&2,Nat>, +rows: List<&2,List<&2,Nat>>,
+                 +i: Nat, +j: Nat, +n: Nat, done: Buckets.Contract(k,m,t,data,rows,i,j,n)) ->
+  Buckets.EqualKeys(data,L.produced(k,m,data,rows,i,n),i,j):
+  (published,(issued,(count,(written,(retained,equal))))) = done
+  equal
+
+def L.producer(k,m,t,data,rows,i,j,n,image,stored,valid,apart,prior,capacity,names,left,right):
+  +k = k
+  +m = m
+  +t = t
+  +data = data
+  +rows = rows
+  +i = i
+  +j = j
+  +n = n
+  +out = L.produced(k,m,data,rows,i,n)
+  +a = N.load(out,i)
+  +b = N.load(out,j)
+  +size = S.count(data)
+  %Equal.sym(Maybe<&2,Bool>,Model.run(data,out,i,j),S.predicate(N.same(data,out,i,j)),
+    L.comparison(data,out,i,j)) : {_ == Some{N.bytes(data,a,b)} : Maybe<&2,Bool>}
+  N.agree(Nat.is_eq(i,j),N.shortcut(a,b),N.valid(size,a),N.valid(size,b),Nat.is_eq(N.key(a),N.key(b)),
+    N.bytes(data,a,b),left,right,p => N.reflexive(data,out,i,j,p),
+    fast => use_producer(k,m,t,data,rows,i,j,n,
+      Buckets.intern(k,m,t,data,rows,i,j,n,image,stored,valid,apart,prior,capacity,names)))

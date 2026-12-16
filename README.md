@@ -631,8 +631,24 @@ stored count equals occupancy. Collecting and relocating representatives
 preserves the count. Only a vacancy increments it, even on a collision
 or a resize triggered by a duplicate. This assumes distinct representative
 spellings, a valid earlier lookup, separate token rows and valid spans.
-Machine size limits and the producer's concrete writes and allocation
-outcomes remain proof obligations.
+
+The `producer` law accepts a [bucket array](src/Buckets.bend) whose
+last write to each slot wins. Every in-range slot must represent its
+abstract entry. Each occupied slot references a token whose stored
+hash equals the FNV digest of its spelling. The producer starts from
+these actual slot values, scans the array in index order when growing,
+rehashes with saved hashes, and checks the hash, length and bytes on
+lookup. Its write operation can overwrite an occupied slot. The proof
+shows that every insertion is into a vacancy, and that unchanged and
+new buckets keep their correct cached hashes after the token update.
+The stored count, unchanged earlier token row, and exact equivalence
+between equal IDs and equal spellings follow together. The consumer
+law runs `same_name` on those updated rows.
+
+This proof models successful array operations on an existing table
+and a correct incoming hash. It assumes valid, distinct backing arrays
+and adequate machine ranges. The storage theorem abstracts from Wasm
+addresses and allocation behavior.
 
 [Direct Wasm tests](tests/interner.mjs) exercise two independent pool
 limits with a duplicate and a distinct spelling with the same hash.
