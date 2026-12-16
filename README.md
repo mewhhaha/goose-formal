@@ -811,25 +811,27 @@ statement about the emitted instructions.
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [228 functions](examples/compiler.json)
-in that build. They include 220 compiler routines and eight
+as one optimized Wasm library and proves [229 functions](examples/compiler.json)
+in that build. They include 221 compiler routines and eight
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 See [bootstrap and platform assumptions](docs/platform.md) for the
 two-generation comparison, 44 Wasm imports and 52 platform declarations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,575 implemented top-level functions in the checked selfhost sources
+2,574 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
-Nine [node constructors](docs/implementation-plan.md#m1-callers) have
+Ten [node constructors](docs/implementation-plan.md#m1-callers) have
 source and optimized Wasm proofs for the saved index and the entire
 updated table. Six append a single row. [`operation_member`](examples/row_push/member)
 and [`check_expansion_fixed`](examples/row_push/expansion) each append two
 rows. [`operation_index`](examples/row_push/index) appends an index node
 and two identifiers, links the first row to both identifiers and returns
-the first row's index. The proofs require signed i32 bounds on narrowed
-values and enough contiguous table space for all appended rows.
+the first row's index. [`parse_coro_state_field`](examples/row_push/state_field)
+appends a name and two members. Each member links to its predecessor.
+The parser returns the last index. The proofs require signed i32 bounds
+on narrowed values and enough contiguous table space for all appended rows.
 Run `make m1-callers` to check the original 29 callers. The
 [standalone example](examples/row_push/packed) shows the same rule on
 a smaller Goose table.
