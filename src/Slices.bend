@@ -13,11 +13,12 @@ def answer(data: List<&2, Nat>, at: Nat, size: Nat, +ok: Bool) -> S.Atom:
 def expected(+data: List<&2, Nat>, +at: Nat, +size: Nat) -> S.Atom:
   answer(data, at, size, fits(S.count(data), at, size))
 
-# This is the expression used by range_ok. Conversion checks its
-# definition against the particular callee when the proof is applied.
+# range_ok compares the offset before subtracting it as a u64.
+# If at > len, short-circuiting discards the wrapped difference.
 def guard(+len: Nat, +at: Nat, size: Nat) -> S.Value:
   S.binary(S.And{}, S.Exact{}, S.bit(Nat.is_le(at, len)),
-    S.binary(S.Le{}, S.Exact{}, S.word(size), S.subtract(S.Exact{}, len, at)))
+    S.binary(S.Le{}, S.Exact{}, S.word(size),
+      S.binary(S.WrapSub{64n}, S.Exact{}, S.word(len), S.word(at))))
 
 def range(len: Nat, at: Nat, size: Nat) ->
   {guard(len, at, size) == S.bit(fits(len, at, size)) : S.Value}:
