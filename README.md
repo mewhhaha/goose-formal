@@ -645,10 +645,45 @@ The stored count, unchanged earlier token row, and exact equivalence
 between equal IDs and equal spellings follow together. The consumer
 law runs `same_name` on those updated rows.
 
-This proof models successful array operations on an existing table
-and a correct incoming hash. It assumes valid, distinct backing arrays
-and adequate machine ranges. The storage theorem abstracts from Wasm
-addresses and allocation behavior.
+Run the [producer checker](trusted/producer.py) on the pinned source.
+The last line below repeats the source and IR checks, checks the
+archived BendTT proof, and regenerates it from the current libraries.
+
+```sh
+./gooxedo frontend --source ../goose-to-wasm/selfhost/model.goose --prove-interner -O2
+./gooxedo replay build/interner-<id>/interner.json
+```
+
+The checker matches the complete token stream of `intern_ident`, the
+reviewed typed tree (including local bindings, loop targets and builtin
+calls), token column order and the seven scalar stores. Its translation
+to [Producer.run](src/Producer.bend) is trusted. Bend checks the following
+claims about that model.
+
+* `first` and `initialized` cover an empty table, with a separate proof
+  that the initial capacity is 2¹⁴. A successful first insert occupies
+  one slot. Failure to allocate leaves the table empty.
+* `execute` accounts for scratch space one saved slot at a time and
+  checks room for the replacement after clearing. On success it gives
+  the bucket and ID guarantees above. On scratch exhaustion the old
+  table, count and token rows survive. On resize exhaustion the table
+  length is zero and the old count and rows survive.
+* `retained` proves that looking up either token after a successful
+  request retrieves its issued ID, including across relocation.
+
+The storage contract requires valid byte spans in immutable text, a
+fresh writable token row, correct incoming FNV hash, valid one-based
+representatives and the count and lookup invariants above. The token,
+text, scratch and table storage must be disjoint, with stable references
+during the call. All offsets, lengths, IDs, counts and intermediate
+arithmetic must fit their machine types. Space is measured in available
+whole i32 slots, including any capacity the allocator can supply. The
+model assumes array iteration in index order, zero-filled successful
+resize and a host that stops on allocation failure. It observes live
+array contents, lengths, count and token rows. Pool cursor arithmetic,
+address validity and the implementation of the allocator remain
+[separate obligations](https://github.com/mewhhaha/gooxedo/issues/7).
+This projection does not add a whole-body Wasm replay for `intern_ident`.
 
 [Direct Wasm tests](tests/interner.mjs) exercise two independent pool
 limits with a duplicate and a distinct spelling with the same hash.
@@ -680,10 +715,7 @@ one-based ID is positive as an i32, survives storage in 32 bits and
 widens back to the same value. It requires the selected representative
 to have a token row with the metadata fields and the packed array
 of 32-byte tokens to occupy less than 2³² bytes. A new slot uses the
-incoming row. A duplicate uses the old representative. Proving the
-producer maintains these layout and reference conditions, validating
-its array writes and showing space for every move or handling allocation
-failure remain [open](https://github.com/mewhhaha/gooxedo/issues/5).
+incoming row. A duplicate uses the old representative.
 
 The comparison and safety proofs apply even to tables with inconsistent
 keys. The [machine proof](docs/wasm.md#comparing-names)

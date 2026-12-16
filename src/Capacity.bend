@@ -1,4 +1,5 @@
 import Base
+import ./Bits.bend as B
 import ./Bounds.bend as A
 import ./Intern.bend as I
 import ./Rehash.bend as H
@@ -97,10 +98,10 @@ def initial(c,i):
   Pair.snd(Unit,U.Success(U.result([],14n,c,i),i),U.pending(0n,I.Blank{},14n,c,i,Unit{},Unit{},Unit{}))
 
 law first_size:
-  {Z.weight(14n) == 16384n : Nat}
+  {B.shift(14n,1n) == Z.weight(14n) : Nat}
 
 def first_size():
-  {==}
+  B.unit_weight(14n)
 
 # Exact half occupancy after a new insertion still fits. Above half
 # the implementation doubles even for an eventual duplicate.

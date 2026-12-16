@@ -948,6 +948,37 @@ for (const args of JSON.parse(process.argv[2])) {
 
 
 def interner(work):
+    # These are type-correct edits. A receipt for the original producer
+    # must not be issued for either variant.
+    model = (SELFHOST / "model.goose").read_text()
+    source = work / "changed_interner.goose"
+    clear = "p.ident_table.clear();"
+    resize = "p.ident_table.resize(new_size, 0);"
+    for old, new in (("text_start = entry;", "text_start = entry + 1;"),
+                     (clear + "\n        " + resize, resize + "\n        " + clear)):
+        if model.count(old) != 1:
+            raise AssertionError("unexpected interner template")
+        source.write_text(model.replace(old, new))
+        result = subprocess.run([CLI, "frontend", "--source", source, "--prove-interner"],
+                                text=True, capture_output=True)
+        if not result.returncode or "intern_ident differs from the verified source template" not in result.stderr:
+            raise AssertionError(result)
+    case = work / "changed_producer"
+    case.mkdir()
+    for library in (ROOT / "src").glob("*.bend"):
+        shutil.copyfile(library, case / library.name)
+    producer = case / "Producer.bend"
+    original = producer.read_text()
+    for before, after, theorem in (
+        ("ScratchAbort{size,m,n,rows}", "ScratchAbort{0n,B.Cleared{},n,rows}", "dispatch"),
+        ("I.Hit{rep}: Committed{size,m,n,", "I.Hit{rep}: Committed{size,m,1n+n,", "success"),
+    ):
+        producer.write_text(original.replace(before, after, 1))
+        result = subprocess.run(["bend", producer.name, "--verdict"], cwd=case, text=True, capture_output=True)
+        if not result.returncode or f"Location: {theorem}" not in result.stdout + result.stderr:
+            raise AssertionError(result)
+    producer.write_text(original)
+    print("Rejected changed duplicate ID and reversed allocation order")
     # Default allocation, immediate growth, growth on a duplicate and
     # a large enough initial table to keep every insertion in place.
     compiler_driver(work, "interner", ["model.goose"], [[n] for n in (0, 1, 2, 4, 8, 16, 32)])
@@ -971,13 +1002,14 @@ def compiler_reads(work):
 
 def growth(work):
     for level in ("-O0", "-O2"):
-        extra = ["--prove-control", "--prove-casts"] if level == "-O2" else []
+        extra = ["--prove-control", "--prove-casts", "--prove-interner"] if level == "-O2" else []
         report = json.loads(run(CLI, "frontend", "--source", SELFHOST / "main.goose",
                                 "--tree", SELFHOST, "--prove-growth", "--prove-stamp", *extra, level, "--json"))
         subprocess.run(["node", ROOT / "tests/interner.mjs", report["growth"]], check=True)
         subprocess.run([sys.executable, ROOT / "tests/stamp.py", report["growth"]], check=True)
         subprocess.run([sys.executable, ROOT / "tests/resize.py", report["growth"]], check=True)
         if extra:
+            run(CLI, "replay", report["interner"])
             subprocess.run(["node", ROOT / "tests/casts.mjs", GOOSEW, work, report["casts"]], check=True)
             subprocess.run([sys.executable, ROOT / "tests/control.py", report["control"]], check=True)
     compiler_driver(work, "growth", ["model.goose", "parallel.goose"],

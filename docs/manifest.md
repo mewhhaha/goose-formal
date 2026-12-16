@@ -463,5 +463,7 @@ row refers to and when that row ceases to be valid. In `intern_ident`
 the token metadata, table entries and count change, while the text
 providing the identifier bytes must remain stable. The
 [metadata proof](../src/Intern.bend) establishes the spelling property
-for the modeled row update. Projecting the producer and validating
-its stores and allocation behavior are separate obligations.
+for the modeled row update. The [producer projection](../src/Producer.bend)
+now checks the pinned source path under explicit storage and allocation
+contracts, including both abort points. General reference tracking and
+machine execution of the producer remain outside this projection.
