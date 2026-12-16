@@ -790,8 +790,8 @@ def compile_library(goosew, options, source):
 
 
 def projection_models():
-    from trusted import access, append, bindings, control, conversion, division, producer, shift, stamp, summary, updates
-    return {"division": division, "shifts": shift, "casts": conversion, "bindings": bindings,
+    from trusted import access, append, bindings, bitwise, control, conversion, division, producer, shift, stamp, summary, updates
+    return {"bitwise": bitwise, "division": division, "shifts": shift, "casts": conversion, "bindings": bindings,
             "interner": producer, "append": append, "summary": summary, "stamp": stamp,
             "writes": updates, "reads": access, "control": control}
 
@@ -912,6 +912,7 @@ def main():
     cmd.add_argument("--wasm", action="store_true", help="check the Wasm signature for each non-generic declaration")
     cmd.add_argument("-O", type=int, choices=(0, 1, 2), help="optimization level for --source (default 2)")
     cmd.add_argument("--prove-abi", action="store_true", help="prove Wasm slot agreement in Bend (implies --wasm)")
+    cmd.add_argument("--prove-bitwise", action="store_true", help="prove finite bitwise operations at their Wasm carrier widths")
     cmd.add_argument("--prove-shifts", action="store_true", help="prove masked shift counts and finite integer shift models")
     cmd.add_argument("--prove-division", action="store_true", help="prove 64-bit division and remainder models and match direct exported bodies")
     cmd.add_argument("--prove-casts", action="store_true", help="prove finite integer conversion models in Bend")
@@ -1061,6 +1062,10 @@ def main():
             if args.prove_interner:
                 print("Checked intern_ident under the token storage and allocator contracts. Source normalization is trusted.")
                 print(result["interner"])
+            if args.prove_bitwise:
+                print(f"Checked {counts['bitwise_sites']} bitwise operations in {counts['bitwise_proofs']} models. "
+                      f"Excluded {counts['bitwise_other']} mixed or unchecked nodes.")
+                print(result["bitwise"])
             if args.prove_shifts:
                 print(f"Checked {counts['shift_sites']} shifts in {counts['shift_proofs']} models. "
                       f"Excluded {counts['shift_other']} unchecked nodes.")

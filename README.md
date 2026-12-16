@@ -1678,8 +1678,26 @@ The [projector](trusted/shift.py) covers 534 typed shift expressions and
 updates at 532 positions, in 16 operand combinations. It excludes 12
 untyped copies. This proof assumes the input bit patterns. It leaves
 evaluation, assignment and instruction selection to body proofs.
-[Goose probes](tests/shifts.mjs) for the actual type combinations passed
+[Goose probes](tests/wordops.mjs) for the actual type combinations passed
 1,240 comparisons against BigInt shifts at each optimization level.
+
+### Bitwise operations
+
+```sh
+./gooxedo frontend --source "$src/main.goose" --tree "$src" --prove-bitwise -O2
+./gooxedo replay build/bitwise-.../bitwise.json
+```
+
+[Bitwise.bend](src/Bitwise.bend) relates the truth table at each source
+bit to the low bits of a 32-bit or 64-bit Wasm result. It covers AND,
+OR, XOR and complement by XOR with an all-ones operand. Dropping the
+unused high bits preserves the answer for every pair of input patterns.
+[The checker](trusted/bitwise.py) matched 4,753 typed IR nodes at 4,748
+positions, including compound assignments. The remaining 52 nodes include
+37 unchecked copies and 15 with mixed or nonprimitive operands. The
+21 type and operation combinations passed 1,008 [runtime comparisons](tests/wordops.mjs)
+per build. These are operator proofs, with operand evaluation, implicit
+conversions, storage and instruction selection outside the claim.
 
 ### Lexical variable lookup
 

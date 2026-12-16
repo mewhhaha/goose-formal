@@ -1052,7 +1052,7 @@ def compiler_reads(work):
 
 def growth(work):
     for level in ("-O0", "-O2"):
-        extra = ["--prove-control", "--prove-casts", "--prove-interner", "--prove-shifts"] if level == "-O2" else []
+        extra = ["--prove-control", "--prove-casts", "--prove-interner", "--prove-shifts", "--prove-bitwise"] if level == "-O2" else []
         report = json.loads(run(CLI, "frontend", "--source", SELFHOST / "main.goose",
                                 "--tree", SELFHOST, "--prove-growth", "--prove-stamp", "--prove-summary", "--prove-append", *extra, level, "--json"))
         subprocess.run(["node", ROOT / "tests/interner.mjs", report["growth"]], check=True)
@@ -1064,7 +1064,8 @@ def growth(work):
         subprocess.run([sys.executable, ROOT / "tests/resize.py", report["growth"]], check=True)
         if extra:
             run(CLI, "replay", report["interner"])
-            subprocess.run(["node", ROOT / "tests/shifts.mjs", GOOSEW, work, report["shifts"]], check=True)
+            subprocess.run(["node", ROOT / "tests/wordops.mjs", GOOSEW, work,
+                            report["shifts"], report["bitwise"]], check=True)
             subprocess.run(["node", ROOT / "tests/casts.mjs", GOOSEW, work, report["casts"]], check=True)
             subprocess.run([sys.executable, ROOT / "tests/control.py", report["control"]], check=True)
     compiler_driver(work, "growth", ["model.goose", "parallel.goose"],
