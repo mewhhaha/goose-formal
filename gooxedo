@@ -951,8 +951,12 @@ def main():
         arities = sorted({n for run in result["runs"] for n in run["inline"]["arities"]})
         if not arities:
             raise ValueError("no inline witnesses")
-        folder, proof = frontend_proof("optimizer", optimizer.proofs(arities), ("Arguments.bend",), result)
-        optimizer.audit(arities, proof)
+        counts = optimizer.store_counts(result["runs"])
+        if not counts:
+            raise ValueError("no repeated guard witnesses")
+        folder, proof = frontend_proof("optimizer", optimizer.proofs(arities, counts),
+                                       ("Arguments.bend", "Guards.bend"), result)
+        optimizer.audit(arities, proof, counts)
         result["proof_sha256"] = digest(proof.read_bytes())
         path = folder / "optimizer.json"
         path.write_text(json.dumps(result, indent=2) + "\n")
@@ -961,7 +965,11 @@ def main():
             print(f"-O{stage['level']} checked {sum(stage['checked'].values())} expression rewrites "
                   f"and matched {copies.get('body_nodes', 0)} copied nodes "
                   f"at {copies.get('original', 0) + copies.get('nested', 0)} inline sites.")
-        print("These local checks leave the transformed bodies and bounds flags unproved.")
+            guards = stage["guards"]
+            print(f"Of {guards['total']} bounds flags, matched {len(guards['whole'])} whole slices, "
+                  f"{len(guards['repeats'])} repeated checks and {len(guards['framed'])} conditional "
+                  f"reuses across stores. Unmatched {sum(guards['remaining'].values())}.")
+        print("These local checks assume IR evaluation order and stable guards. Whole-pass preservation remains open.")
         print(path)
         return
     if args.command == "frontend":

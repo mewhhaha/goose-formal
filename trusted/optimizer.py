@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import tempfile
 
-from . import folds
+from . import folds, guards
 from .capture import require
 from .kernel import nat, vector
 
@@ -130,6 +130,7 @@ def snapshots(work, compiler, observed, source, level, archive):
         require(not file.read(1), "unexpected trace output")
         file.seek(start)
         result = folds.check(before, after, initial_bits, final_bits, events(file, end))
+        result["guards"] = guards.collect(after)
     return dict(level=level, checked_sha256=ir_hash, optimized_sha256=output_hash,
                 copies_sha256=trace_hash.hexdigest(), wasm_sha256=digest(binary), **result)
 
@@ -152,8 +153,24 @@ def measure(module, compiler, cc, directory):
                     module_sha256=digest(module), optimizer_sha256=digest(tree / "optimizer.goose"), runs=runs)
 
 
-def proofs(arities):
+def store_counts(runs):
+    counts = set()
+    for item in runs:
+        group = item["guards"]
+        if group["repeats"]:
+            counts.add(0)
+        counts.update(len(writes) for _, (_, writes) in group["framed"])
+    return sorted(counts)
+
+
+def proofs(arities, counts=()):
     lines = ["import Base", "import ./Arguments.bend as A", ""]
+    if counts:
+        lines.extend(["import ./Guards.bend as G", "",
+                      "def whole(+n: Nat, +s: Nat) -> G.Whole(n,s):", "  G.whole(n,s)", ""])
+        for n in counts:
+            lines.extend([f"def reuse{n}(~step: Nat -> Nat -> G.Exit, +ok: Bool, +s: Nat) ->",
+                          f"  G.Reuse(~step,{n}n,ok,s):", f"  G.reuse(~step,{n}n,ok,s)", ""])
     for count in arities:
         order = "[" + ",".join(f"{i}n" for i in range(count)) + "]"
         lines.extend([f"def prefix{count}(~eval: Nat -> Nat -> A.Effect, +s: Nat, +stack: List<&2,Nat>) ->",
@@ -162,10 +179,18 @@ def proofs(arities):
     return "\n".join(lines)
 
 
-def audit(arities, proof):
+def audit(arities, proof, counts=()):
     entries = {line for line in proof.read_text().splitlines() if line.startswith("prefix")}
     for count in arities:
         order = vector(nat(i) for i in range(count))
         expected = (f"prefix{count}.qv : ∀+x0 : Nat -> ∀+x1 : (List -.Q2 -Nat) -> "
                     f"(Arguments_3a_Agreement.qv +{order} +{order} +x0 +x1) =")
         require(expected in entries, f"wrong kernel argument order at arity {count}")
+    if counts:
+        statements = set(proof.read_text().splitlines())
+        require("whole : ∀+x0 : Nat -> ∀+x1 : Nat -> (Guards_3a_Whole +x0 +x1) =" in statements,
+                "wrong kernel whole slice statement")
+        for n in counts:
+            expected = (f"reuse{n}.qv : ∀+x0 : Bool -> ∀+x1 : Nat -> "
+                        f"(Guards_3a_Reuse.qv +{nat(n)} +x0 +x1) =")
+            require(expected in statements, f"wrong kernel intervening store count {n}")

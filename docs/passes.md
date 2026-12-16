@@ -134,13 +134,43 @@ origin, capture, branch target or symbol declaration points at them.
 Fields absent from the dump, including symbol provenance, are outside
 this check.
 
-Bounds evidence is still missing. The copy relation factors out 2,893
-flag differences with the final callee. The two comparisons against
-the final IR report 3,676 flags added to original rows and 2,938 added
-to copied rows. The three counts overlap. Neither run changed the
-original symbol rows or type and token tables. These checks do not
-prove the semantics of transformed frames, imply whole-pass preservation
-or add to the body replay count.
+### Bounds checks
+
+The copy relation factors out 2,893 flag differences with the final
+callee. The two comparisons against the final IR report 3,676 flags
+added to original rows and 2,938 added to copied rows. These counts
+overlap. Neither run changed the original symbol rows or type and token
+tables.
+
+[Guard analysis](../trusted/guards.py) inventories the final rows with
+a bounds flag, including inherited flags. At `-O0` all 25 remain open.
+The 6,645 flags at `-O2` split into four groups.
+
+| Pattern | Sites | Evidence |
+| --- | ---: | --- |
+| Whole slice | 650 | Both endpoints omitted, no relative bounds |
+| Repeated index | 782 | Earlier unmarked check with the same receiver and index |
+| Repeated across writes | 444 | Conditional on preserving the guard across the listed stores |
+| Unmatched | 4,769 | 4,710 indices, 36 slices and 23 arithmetic operations |
+
+The checker walks the optimized expression and statement trees in
+evaluation order. It compares resolved symbols, types, dereferences
+and members. A branch inherits facts at entry. No branch or loop facts
+survive a join, and no facts cross a call or unknown operation. For
+stores, only the key of the assigned element can survive, in the
+conditional group. The report lists each intervening assignment.
+A new index binding cannot reuse a check on the old binding.
+
+[Bend](../src/Guards.bend) proves the whole slice check succeeds for
+every length, including zero. For repeated checks the first failure
+still stops evaluation. If the check succeeds and its truth is stable,
+removing the second check preserves both normal and stopped outcomes
+of arbitrary intervening effects. The 23 observed store counts span
+zero through 22. The proof assumes a well-typed IR, ordinary sequential
+evaluation, a real check at the first access, stable reads and no hidden
+mutation. In particular, it does not discharge alias or header separation
+for the 444 cases across writes. The traversal and projection into these
+models remain trusted. No body replay or whole-pass claim follows.
 
 ## Relation required at each pass
 
