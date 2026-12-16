@@ -545,6 +545,10 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             "Wasm.bend and Encode.bend model the supported Wasm32 instructions and ABI.",
             "Incoming booleans are canonical, slices are packed length-high and words are in range.",
         ])
+        if captured.returns_view and receipt["wasm"].get("static_views"):
+            receipt["assumptions"].append(
+                "The referenced static bytes retain their module initialization values. "
+                "Literal views expose contents and length, excluding pointer identity and write permission.")
         if captured.integer_slices:
             receipt["assumptions"].append(
                 "Each immutable integer slice is in linear memory with base + stride * length <= 2^32. "

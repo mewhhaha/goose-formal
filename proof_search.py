@@ -461,6 +461,10 @@ def table_paths(capture, root, direct):
 
 def backend(capture, target=None):
     """Propose a control-flow proof using the captured decision tree."""
+    if target and target.metadata.get("static_views"):
+        # The path template has no parameters for module data pointers.
+        # Let Target.execution split the scalar inputs instead.
+        return None
     if capture.reference or capture.writer or 12 in capture.parameters or capture.integer_slices or not capture.results:
         return None
     root = capture.definitions[-1].split("G.Block{", 1)[1]

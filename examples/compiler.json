@@ -1,4 +1,7 @@
 [
+  {"function": "check_const_what", "module": "checker.goose", "proofs": "static_views/check_const_what.bend"},
+  {"function": "check_const_kind_name", "module": "checker.goose", "proofs": "static_views/check_const_kind_name.bend"},
+  {"function": "cg_host_name", "module": "codegen.goose", "proofs": "static_views/cg_host_name.bend"},
   {"function": "parse_inline", "module": "parser.goose", "proofs": "lookahead/parse_inline", "contracts": "lookahead/parse_inline/conditions.json"},
   {"function": "parse_linear_qual", "module": "parser.goose", "proofs": "lookahead/keyword", "contracts": "lookahead/keyword/parse_linear_qual.json"},
   {"function": "parse_checkfree", "module": "parser.goose", "proofs": "lookahead/parse_checkfree", "contracts": "lookahead/parse_checkfree/conditions.json"},

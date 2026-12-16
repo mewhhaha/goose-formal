@@ -100,6 +100,14 @@ The keyword wrappers also require valid spans for existing token IDs.
 The independent call checks cover the omitted offset, the word predicate
 and its nested token comparison.
 
+The [static return laws](../examples/static_views) specify the byte
+sequence for every host ID, constant kind and checker flag. A function
+without an input buffer can return a byte view when its instructions
+reference initialized module data. The layout audit and execution proof
+bind the length and contents to the selected literal. The observation
+excludes pointer identity and permission to mutate a returned slice.
+The same assumption about earlier writes to module data applies.
+
 ### Saved indices and table updates
 
 The [M1 rule](implementation-plan.md#m1--first-delivery) covers a push

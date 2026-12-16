@@ -654,10 +654,9 @@ def decode(ir, captured, source, indices, module):
            or (len(captured.results) == 1 and captured.returns_view)
            or captured.results in ([1], [5], [6], [7], [8], [9], [12, 1])
            or captured.results in ([i, 1] for i in range(2, 12)), "unsupported result signature")
-    if captured.returns_view:
-        buffers = captured.parameters.count(12) + sum(t["row"] == 6 for t in captured.tables.values())
-        expect(buffers == 1, "returned view needs exactly one input buffer")
     functions = captured.evidence["functions"]
+    returned_slice = captured.returns_view and len(captured.results) == 1 and not captured.product
+    buffers = captured.parameters.count(12) + sum(t["row"] == 6 for t in captured.tables.values())
     located = {}
     for fn in functions:
         if fn["index"] and fn["root"] not in indices:
@@ -677,7 +676,8 @@ def decode(ir, captured, source, indices, module):
     if empty_views:
         strings = {n["token"] for n in captured.evidence["nodes"] if n["kind"] == 14}
         if any(t["id"] in strings and t["text"] != '""' for t in captured.evidence["tokens"]):
-            expect(captured.results == [1] and not captured.writer, "static views require a predicate")
+            expect((captured.results == [1] or returned_slice) and not captured.writer
+                   and not captured.globals, "static views require a predicate or a byte view")
             images.views = set()
 
     def visit(i):
@@ -711,6 +711,12 @@ def decode(ir, captured, source, indices, module):
     visit(main)
     meta = located[main][1]
     meta["memory"] = captured.memory
+    if captured.returns_view:
+        # Without a backing input, require an actual nonempty module
+        # view in the decoded instructions. The execution proof checks
+        # which view is returned, including its length and contents.
+        expect(buffers == 1 or (buffers == 0 and returned_slice and images and images.views),
+               "returned view needs one input buffer or static literals")
     if images and images.views:
         meta["static_views"] = [module.image(a, n) for a, n in sorted(images.views)]
     for table in captured.tables.values():

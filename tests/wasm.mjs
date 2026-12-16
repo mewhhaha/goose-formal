@@ -190,7 +190,36 @@ const memarg = {
   wa_load: [[0x28, 2], [0x29, 3]], wa_store: [[0x36, 2], [0x37, 3]],
   ws_load: [[0x29, 3], [0xfd, 0, 3]], ws_store: [[0x37, 3], [0xfd, 11, 3]],
 };
-if (name === "parse_ahead" || name === "lex_peek") {
+if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)) {
+  const memory = Buffer.from(instance.exports.memory.buffer);
+  const hosts = [
+    "write", "print_i64", "print_u64", "print_f64", "print_f32", "print_bool",
+    "newline", "abort", "exit", "format_f32", "format_f64", "hardware_threads",
+    "thread_spawn", "thread_wait", "qput", "qget", "qpoll", "qlimit",
+  ];
+  const kinds = new Map([[2n, "a float"], [3n, "a bool"], [4n, "a string"]]);
+  function checkText(arg, expected) {
+    const packed = call(arg);
+    const at = Number(packed & 0xffffffffn);
+    assert.equal(packed >> 32n, BigInt(expected.length));
+    assert.deepEqual(memory.subarray(at, at + expected.length), Buffer.from(expected));
+  }
+  if (name === "check_const_what") {
+    const checker = 2048;
+    for (const flag of [0, 1]) {
+      memory[checker + 1856] = flag;
+      checkText(checker, flag ? "const assert condition" : "const if condition");
+    }
+    console.log(name, "passed both checker flags");
+  } else {
+    const inputs = [-(1n << 63n), -1n, ...Array.from({length: 19}, (_, i) => BigInt(i)),
+      (1n << 32n) + 2n, (1n << 63n) - 1n];
+    for (const arg of inputs) {
+      checkText(arg, name === "cg_host_name" ? (hosts[arg] ?? "exit") : (kinds.get(arg) ?? "an integer"));
+    }
+    console.log(name, inputs.length, "returned byte views passed");
+  }
+} else if (name === "parse_ahead" || name === "lex_peek") {
   const {p, c, bytes} = programTables([], [], []);
   const parse = name === "parse_ahead";
   const values = [127, 255, 17, 128], stride = parse ? 32 : 1;

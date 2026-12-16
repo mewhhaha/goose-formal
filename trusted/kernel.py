@@ -478,8 +478,9 @@ def audit_inputs(kernel, signature, capture, function, target):
             addresses[i] = next_table
             next_table += 1 + int(table["mode"] == "dynamic")
     images = target.get("static_views", []) if target else []
-    if images and (not projected or flags or root["results"] != [1]):
-        raise ValueError("expected a projected predicate without global flags")
+    view_result = root["results"] in ([12], [root.get("slice_result", -1)])
+    if images and (flags or ref or not (view_result or projected and root["results"] == [1])):
+        raise ValueError("expected a predicate or byte view without global flags")
     for pos, image in enumerate(images):
         a = image["address"]
         frame = constructor("Wasm_3a_ImageAt", nat(a & 127), nat(a >> 7 & 127),
@@ -614,7 +615,8 @@ def audit_inputs(kernel, signature, capture, function, target):
         frame = constructor("Wasm_3a_SetAt", index, slot, frame)
     input_definition(kernel, "Capture", formals, "Goose_3a_Env", env)
     if target is not None:
-        machine.extend((f"x{i}", "Nat") for i in range(len(params), next_table + len(images) if projected else record + int(bool(ref))))
+        pointers_end = next_table if projected else record + int(bool(ref))
+        machine.extend((f"x{i}", "Nat") for i in range(len(params), pointers_end + len(images)))
         if target.get("result_abi") == "indirect":
             dest = f"x{len(machine)}"
             machine.append((dest, "Nat"))

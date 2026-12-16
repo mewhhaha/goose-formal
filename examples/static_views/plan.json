@@ -1,0 +1,5 @@
+[
+  {"function": "check_const_what", "module": "checker.goose", "proofs": "check_const_what.bend"},
+  {"function": "check_const_kind_name", "module": "checker.goose", "proofs": "check_const_kind_name.bend"},
+  {"function": "cg_host_name", "module": "codegen.goose", "proofs": "cg_host_name.bend"}
+]

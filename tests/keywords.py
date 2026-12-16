@@ -1,4 +1,4 @@
-"""Check the binding from the call's default and literal to actual module bytes."""
+"""Check literal reads, returned byte views and expanded parser defaults."""
 import json
 from pathlib import Path
 import subprocess
@@ -10,7 +10,8 @@ from trusted import capture, layout, syntax
 from integer_slices import reject_code
 
 
-NAMES = ("parse_coro", "parse_from", "parse_linear_qual", "parse_checkfree", "parse_inline")
+LABELS = {"check_const_what": 2, "check_const_kind_name": 4, "cg_host_name": 18}
+NAMES = ("parse_coro", "parse_from", "parse_linear_qual", "parse_checkfree", "parse_inline", *LABELS)
 
 
 def change_byte(module, address):
@@ -41,6 +42,17 @@ def change_byte(module, address):
     return bytes(changed)
 
 
+def packed_view(address, length):
+    """Encode the positive i64.const for a literal slice."""
+    value = (length << 32) | address
+    data = bytearray([0x42])
+    while value >= 64:
+        data.append(128 | (value & 127))
+        value >>= 7
+    data.append(value)
+    return data.hex()
+
+
 def check(directory):
     receipt = json.loads((directory / "receipt.json").read_bytes())
     name = receipt["function"]
@@ -51,7 +63,7 @@ def check(directory):
     target = receipt["wasm"]
     module = (directory / "Module.wasm").read_bytes()
     layout.audit_layout(module, target, evidence["functions"])
-    assert len(target["static_views"]) == (2 if name == "parse_inline" else 1)
+    assert len(target["static_views"]) == LABELS.get(name, 2 if name == "parse_inline" else 1)
     for view in target["static_views"]:
         changed = change_byte(module, view["address"] + len(view["bytes"]) - 1)
         try:
@@ -59,7 +71,16 @@ def check(directory):
         except ValueError as exc:
             assert "saved byte view differs" in str(exc), exc
         else:
-            raise AssertionError("accepted a different keyword in the module")
+            raise AssertionError("accepted a different literal in the module")
+    if name in LABELS:
+        assert "exact_text" in receipt["claims"]
+        print(f"{name} rejected {LABELS[name]} changed literals")
+        if name == "cg_host_name":
+            # Redirect "write" to an existing, equally long literal.
+            images = {bytes(v["bytes"]): v["address"] for v in target["static_views"]}
+            wrong = (packed_view(images[b"write"], 5), packed_view(images[b"abort"], 5))
+            reject_code(directory, receipt, [wrong], "execution")
+        return
     sources = {int(i): text.encode() for i, text in json.loads((directory / "Sources.json").read_bytes()).items()}
     syntax.check_syntax(evidence, rows, sources, target)
     defaults = [n for n in evidence["nodes"] if n["kind"] == 4 and n["right"] >= 0]
@@ -75,14 +96,12 @@ def check(directory):
         raise AssertionError("accepted the wrong lookahead default")
     print(f"{name} rejected a byte change in each literal and a wrong default")
     if name == "parse_coro":
-        # The fifth seven-bit payload stores the low three length bits.
         # Keep the address and the initialized four bytes, request five.
         view = target["static_views"][0]
         assert len(view["bytes"]) == 4
         address = view["address"]
-        prefix = bytes([0x42, 128 | (address & 127), 128 | ((address >> 7) & 127),
-                        128 | (address >> 14), 128]).hex()
-        reject_code(directory, receipt, [(prefix + "c000", prefix + "d000")], "Target.execution")
+        wrong = (packed_view(address, 4), packed_view(address, 5))
+        reject_code(directory, receipt, [wrong], "Target.execution")
 
 
 if __name__ == "__main__":
