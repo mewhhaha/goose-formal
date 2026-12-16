@@ -6,6 +6,7 @@ import { expose } from "./expose.mjs";
 // Arguments and non-default cells after new_node returns. Exercise both
 // sides of the Boolean guard and signed widths at the ABI boundary.
 const rowCounts = {operation_member: 2, check_expansion_fixed: 2, operation_index: 3, parse_coro_state_field: 3};
+const byValue = {parse_append_node: 64, add_type: 180};
 const updates = {
   // The parser ignores base_tok, even outside the signed i32 range.
   parse_coro_state_field: token => [17n, [1n << 48n, token, -2147483648n, 51n]],
@@ -47,7 +48,7 @@ function exercise(module, name, stride, used, room, growStack = false) {
   const header = set ? 160 : 8192, base = 9216, cursor = base + stride * used, pool = cursor + room;
   const params = local ? 7n : 0n;
   // Lifetimes.sets is inline. Program.nodes and CgBody.locals are references.
-  if (!set) page.writeUInt32LE(start + header, local ? 9 : packed ? 8 : 16);
+  if (!set) page.writeUInt32LE(start + header, local ? 9 : packed ? 8 : name === "add_type" ? 20 : 16);
   if (local) page.writeBigInt64LE(params, 115);
   page.writeUInt32LE(start + base, header);
   page.writeUInt32LE(used, header + 4);
@@ -55,13 +56,23 @@ function exercise(module, name, stride, used, room, growStack = false) {
   page.writeUInt32LE(start + cursor, pool);
   page.writeUInt32LE(start + base, pool + 8);
   for (let i = base; i < pool; ++i) page[i] = (i * 13 + 19) & 255;
+  const source = 4096;
+  if (byValue[name]) {
+    // The second ABI operand points at an independent copy of the value.
+    // Give each byte a distinct pattern so a partial copy is observable.
+    for (let i = 0; i < stride; ++i) page[source + i] = (i * 17 + 3 + used) & 255;
+    if (name === "add_type") {
+      // Canonical bool fields of the packed Type record.
+      for (const offset of [144, 145, 150, 151]) page[source + offset] &= 1;
+    }
+  }
   const expected = Buffer.from(page);
   const token = used ? 2147483647n : 101n;
   const ty = -0x123456789abcdefn;
   const tag = used ? -2147483648n : 37n;
   const [kind, args, integer, fields] = updates[name]?.(token, ty, used)
     ?? (name === "operation_ident" ? [17n, [token], 0n, []] : [tag, [tag, token], 0n, []]);
-  const inputs = local ? [ty] : set ? [] : packed ? [tag, ty] : args;
+  const inputs = byValue[name] ? [start + source] : local ? [ty] : set ? [] : packed ? [tag, ty] : args;
   const call = () => api.x(start, ...inputs);
   const count = rowCounts[name] ?? 1;
   const required = count * stride;
@@ -113,7 +124,9 @@ function exercise(module, name, stride, used, room, growStack = false) {
   if (published) {
     expected.writeUInt32LE(used + published, header + 4);
     expected.writeUInt32LE(start + cursor + published * stride, pool);
-    if (local) {
+    if (byValue[name]) {
+      expected.copyWithin(cursor, source, source + stride);
+    } else if (local) {
       expected.writeBigInt64LE(ty, cursor);
     } else if (packed) {
       expected.fill(0, cursor, cursor + stride);
@@ -130,28 +143,41 @@ function exercise(module, name, stride, used, room, growStack = false) {
   const after = Buffer.from(api.memory.buffer, start, 65536);
   if (growStack) assert.ok(api.memory.buffer.byteLength > start + 65536);
   else {
-    const scratch = name === "parse_coro_state_field" ? required : local ? 0 : set ? 40 : stride;
+    const scratch = byValue[name] ? 0 : name === "parse_coro_state_field" ? required : local ? 0 : set ? 40 : stride;
     expected.set(after.subarray(frame - start, frame - start + scratch), frame - start);
   }
   assert.ok(after.equals(expected), "table or surrounding memory differs");
 }
 
 export function checkRowPush(original, name, wasm) {
-  const {function_index: index, instruction_offset: start, end_offset: end} = wasm;
-  const stride = updates[name] ? 64 : {revise_item: 24, new_node: 64, operation_ident: 64, parse_node: 64, life_new_set: 37, cg_local: 8}[name];
+  const stride = updates[name] ? 64 : {
+    ...byValue, revise_item: 24, new_node: 64, operation_ident: 64, parse_node: 64, life_new_set: 37, cg_local: 8,
+  }[name];
   const count = rowCounts[name] ?? 1;
   assert.equal(wasm.reserved_rows ?? 1, count);
+  assert.equal(wasm.reserved_row_bytes, stride * count);
+  checkBody(original, name, wasm, stride, count);
+}
+
+// Pilot bodies have a checked Wasm location but no proof receipt yet.
+export function checkRecordArgument(original, name, body) {
+  assert.ok(byValue[name]);
+  checkBody(original, name, body, byValue[name], 1);
+}
+
+function checkBody(original, name, wasm, stride, count) {
+  const {function_index: index, instruction_offset: start, end_offset: end} = wasm;
   const required = stride * count;
-  assert.equal(wasm.reserved_row_bytes, required);
   const rooms = [0, required * 4];
   for (let n = 1; n <= count; ++n) rooms.push(n * stride - 1, n * stride);
   const module = compile(original, index);
   for (const used of [0, 3]) {
     for (const room of rooms) exercise(module, name, stride, used, room);
   }
-  if (name !== "cg_local") exercise(module, name, stride, 3, required, true);
-  console.log(name + " passed " + (rooms.length * 2 + Number(name !== "cg_local")) + " runtime cases.");
-  if (stride !== 64 || updates[name]) return;
+  const stack = name !== "cg_local" && !byValue[name];
+  if (stack) exercise(module, name, stride, 3, required, true);
+  console.log(name + " passed " + (rooms.length * 2 + Number(stack)) + " runtime cases.");
+  if (!byValue[name] && (stride !== 64 || updates[name])) return;
 
   // Compile each edited body before checking for the expected failure.
   function reject(changes, reason) {
@@ -167,6 +193,17 @@ export function checkRowPush(original, name, wasm) {
     }
     const mutant = compile(changed, index);
     assert.throws(() => exercise(mutant, name, stride, 3, stride), reason);
+  }
+  if (byValue[name]) {
+    const [size, short] = stride === 64 ? ["c000", "bf00"] : ["b401", "b301"];
+    const wrong = /table or surrounding memory differs/;
+    // Copy from the Program instead of the value, omit the last byte,
+    // or advance the pool cursor by one byte too little.
+    reject([["200141" + size, "200041" + size]], wrong);
+    reject([["41" + size + "fc0a", "41" + short + "fc0a"]], wrong);
+    reject([["42" + size + "2104", "42" + short + "2104"]], wrong);
+    console.log(name + " rejected a wrong source, copy length and cursor stride.");
+    return;
   }
   if (name === "operation_ident") {
     reject([["42112001", "42122001"]], /table or surrounding memory differs/);

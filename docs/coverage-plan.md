@@ -1,11 +1,13 @@
 # Fastest route to more verified compiler functions
 
-Start with **two signed slice readers**, then use the same bounds and
-load rules for **eight lexer and parser functions**. The first target is
-**239 full replays**, up from [229 of 2,803](manifest.md#m1-coverage).
-Measure **new full replays per engineering hour**, including the cost of
-shared rules and regression fixes. Record elapsed build and replay time
-separately. There is no measured proof rate yet.
+The first ten proofs passed full replay. **Two signed slice readers**
+and **eight lexer and parser functions** raised coverage from
+[229 of 2,803](manifest.md#m1-coverage) to **239**. The 239-function
+build took 636 seconds and full replay took another 832 seconds with
+12 workers. The ten proofs took about 62 minutes from the plan commit
+to the start of that build, including work on shared rules and earlier
+checks. Builds overlapped implementation. This single batch does not
+establish a steady proof rate.
 
 The [milestones](implementation-plan.md#milestones-and-acceptance-criteria)
 define what counts. This plan orders the work across milestones. It keeps
@@ -13,7 +15,7 @@ their named requirements, including the original M8 set.
 
 ## Work in this order
 
-These are proposed targets if every named batch succeeds. Each row has
+These are the original targets if every named batch succeeds. Each row has
 distinct functions. Effort is an estimate based on which proof rules
 already exist. Medium means extending a rule across source and Wasm.
 High means a new invariant, memory model or composition rule.
@@ -28,11 +30,39 @@ High means a new invariant, memory model or composition rule.
 | 6 | Conditional code generation events | 6 | 265 | High | Check event and byte order, enabled and disabled recording, local allocation and the returned slot where applicable. |
 | 7 | Finish two projected callers and M4 | 4 | 269 | High | Check read/write separation, invalid index handling, branch selection and untouched fields. |
 
-The full target adds **40 bodies**, or **1.55% of the current gap**.
+The full target adds **40 bodies**, or **1.55% of the gap at 229**.
 It is a checkpoint for deciding which rules scale. No projection, instruction
 scan or newly eligible caller earns proof credit.
 
-### First ten proofs
+### Results from the first ten
+
+- **M2.** Of the 68 original signed-slice failures, 16 advanced past
+  their first diagnostic. Three passed source projection. Two passed
+  full replay. The remaining projected function, `life_paged_get`,
+  stops on a Wasm i32 constant. An arbitrary second array index also
+  needs an entry condition relating the directory and pool.
+- **M3.** All 45 original reference mismatches moved to a new result.
+  Nine passed projection and Wasm decoding, including the six verified
+  functions `parse_word` and its five keyword callers. Another 17 now
+  stop at the same call to `cg_memo_write` in `cg_memo_set`. That
+  write needs a condition on a module flag, a packed field update and
+  preservation of other fields. Address it with the shared-state work.
+- **Regressions.** All 229 prior functions were retained. One new slice
+  reader and all eight lookahead functions have entry conditions. The
+  tests exercised 37,492 runtime cases and rejected 22 mutations,
+  including a reversed borrow, an incorrect literal length and a
+  changed expanded default. [The specialization audit](implementation-plan.md)
+  also checks both generated `same_bytes` bodies.
+
+Run the focused checks against the corresponding full module with
+
+```sh
+python3 tests/integer_slices.py "$receipt"
+python3 tests/lookahead.py "$receipt"
+python3 tests/keywords.py "$receipt"
+```
+
+### Original first ten targets
 
 1. Start with `life_fn_owned_by` and `life_par_dec_root`. They fail on
    types 816 and 621 and have 65 and 87 bytes of optimized instructions.
@@ -68,6 +98,15 @@ scan or newly eligible caller earns proof credit.
   with a checked layout and an arbitrary input row. Prove the two bodies
   independently. Recheck the four callers whose only missing callee is
   `add_type`.
+
+  Run `python3 tests/record_arguments.py "$report" "$receipt"` for the
+  [runtime pilot](../tests/record_arguments.py). Both functions return
+  the old index and copy from a separate input pointer straight into
+  the reserved row. The original constructor proofs copy from a
+  temporary frame. The pilot checks the entire page for 64-byte Node
+  and 180-byte Type records. All 16 cases passed, including one byte
+  short of capacity. Changing the source, copy length or cursor stride
+  failed for each layout. Both functions still need formal proofs.
 - **Array growth.** All 21 `gp_grow_*` functions use a length guard and
   repeated push. Start with `gp_grow_opt_i32` and `gp_grow_cc_names`,
   then `gp_grow_u8`, `gp_grow_opt_u8`, `gp_grow_check_scope_column`,
