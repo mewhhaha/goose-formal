@@ -19,6 +19,45 @@ are checked under the [Wasm assumptions](wasm.md). This bypasses the
 intermediate compiler transformations. It leaves open whether every
 run of each pass preserves behavior.
 
+## Running the compiler in Wasm
+
+Use the [pinned checkout](platform.md) and its trusted Node host.
+The following commands build and replay both example modules at
+two optimization levels on each of two builds of the compiler.
+
+```sh
+set -e
+set --
+for sample in calendar arithmetic; do
+  for level in 0 2; do
+    d=examples/$sample
+    output=$(./gooxedo batch "$d/$sample.goose" "$d/plan.json" --complete --wasm -O"$level")
+    set -- "$@" "$(printf '%s\n' "$output" | tail -n 1)"
+  done
+done
+./gooxedo hosted ../goose-to-wasm "$@" -O0
+./gooxedo hosted ../goose-to-wasm "$@" -O2
+```
+
+The default 256-page compiler built at `-O2` exhausted its data region
+on calendar. The hosted command builds the compiler with a 1,024-page
+maximum and checks its [entry point](wasm.md#selfhost-startup-and-exit).
+It prints an entry receipt. Replaying that receipt reproduces the
+compiler startup check. Rerun `hosted` to compare program outputs.
+
+For each program, the command requires full replay of a current
+module receipt. It runs the unmodified compiler in Node on the same
+source with the same library flags. It compares the digests of the
+checked IR and entire emitted binary with the replayed archive and
+checks the ordered function names, IDs and source locations. Compiler
+timings are excluded. It checks the source hashes again at the end.
+
+All eight combinations matched. This extends each selected proof to
+the identical bytes produced in that run, with its original assumptions
+and preconditions. It does not show that both compilers agree on other
+inputs or that a shared transformation is correct. Native compilation,
+the host, the checkers and the proof assumptions still matter.
+
 ## Checking actual optimizer changes
 
 Run `make compiler`, then use its module receipt in the following command.

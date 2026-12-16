@@ -789,6 +789,66 @@ def compile_library(goosew, options, source):
         return binary.read_bytes()
 
 
+def hosted(root, paths, level):
+    """Rebuild the trusted compiler as Wasm and compare its output with replayed programs."""
+    from trusted import entry, frontend
+    goosew, _ = compiler()
+    tree = root / "selfhost"
+    source = tree / "main.goose"
+    runner = root / "scripts/run_wasm.mjs"
+    if not runner.is_file():
+        raise ValueError(f"missing Node host {runner}")
+    options, _, raw = checked_ir(goosew, source, level)
+    wasm = compile_library(goosew, [*options, "--wasm-max-pages", "1024"], source)
+    inputs = {}
+    report = frontend.check(raw, tree, wasm=wasm, projections={"entry": (entry, inputs)})
+    del raw
+    compare(1024, inputs["max_pages"], "hosted memory limit")
+    folder, proof = frontend_proof("entry", entry.proofs(inputs["shapes"]), entry.LIBRARIES, report)
+    entry.audit(inputs["shapes"], proof)
+    saved = frontend.projection_receipt(entry.FORMAT, inputs, report, level, proof)
+    receipt = folder / "entry.json"
+    receipt.write_text(json.dumps(saved) + "\n")
+    print(receipt, flush=True)
+
+    # Execute only fresh bytes built from the explicitly chosen checkout.
+    # The Node host uses the executable directory to resolve the stdlib.
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        binary = Path(tmp) / "Compiler.wasm"
+        binary.write_bytes(wasm)
+        (binary.parent / "stdlib").symlink_to(Path(goosew).parent / "stdlib", target_is_directory=True)
+        command = ["node", runner, binary, "--"]
+        for path in paths:
+            archive = json.loads(path.read_bytes())
+            if archive["format"] not in (modulecheck.FORMAT, modulecheck.TREE_FORMAT) or not archive["wasm"]:
+                raise ValueError("hosted comparison requires a Wasm module receipt")
+            replay_module(path, archive, False, True, False)
+            compare_program(command, path, archive)
+            print(f"Hosted compiler -O{level} reproduced checked IR, function bindings and Wasm for {path}")
+
+
+def compare_program(command, path, archive):
+    level = archive["optimization"]
+    options = ["--library", f"-O{level}"]
+    source = Path(archive["source"]).resolve()
+    flags = [*options, "--check", "--dump-ir"]
+    compare(flags, archive["flags"], "hosted library flags")
+    raw = run(*command, *flags, source, data=b"")
+    compare(archive["ir_sha256"], digest(raw), "hosted checked IR")
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        binary, stats = Path(tmp) / "Module.wasm", Path(tmp) / "Stats.json"
+        run(*command, *options, source, "--wasm-stats", stats, "-o", binary, data=b"")
+        compare(archive["wasm_sha256"], digest(binary.read_bytes()), "hosted Wasm")
+        original = (path.parent / "Stats.json").read_bytes()
+        compare(archive["stats_sha256"], digest(original), "archived compiler statistics")
+        # Timings are intentionally excluded. Preserve declaration order.
+        expected = json.loads(original)["function_names"]
+        actual = json.loads(stats.read_bytes())["function_names"]
+        compare(json.dumps(expected, sort_keys=True), json.dumps(actual, sort_keys=True), "hosted function bindings")
+    for name, sha in archive["sources_sha256"].items():
+        compare(sha, digest(Path(name).read_bytes()), f"hosted source {name}")
+
+
 def projection_models():
     from trusted import (access, append, bindings, bitwise, control, conversion, cursor, division, entry,
                          lexer, literals, modules, precedence, producer, shift, stamp, summary, updates)
@@ -804,6 +864,10 @@ def replay_projection(path, saved, label, model):
     level = saved["optimization"]
     source = Path(saved["source"]).resolve()
     options, _, raw = checked_ir(goosew, source, level)
+    if label == "entry" and "max_pages" in saved:
+        if type(saved["max_pages"]) is not int or saved["max_pages"] != 1024:
+            raise ValueError("unexpected hosted memory limit")
+        options.extend(["--wasm-max-pages", "1024"])
     wasm = compile_library(goosew, options, source) if getattr(model, "WASM", False) else None
     inputs = {}
     tree = Path(saved["tree"]).resolve() if saved["tree"] else None
@@ -902,6 +966,10 @@ def main():
         if name != "model":
             cmd.add_argument("--wasm", action="store_true", help="prove the direct Wasm32 library body")
             cmd.add_argument("-O", type=int, choices=(0, 1, 2), help="Wasm optimization level (default 2)")
+    cmd = sub.add_parser("hosted", help="replay module proofs and compare outputs of the Wasm-hosted compiler")
+    cmd.add_argument("checkout", type=Path, help="trusted goose-to-wasm checkout including its Node host")
+    cmd.add_argument("modules", nargs="+", type=Path, help="Wasm module receipts")
+    cmd.add_argument("-O", type=int, choices=(0, 2), default=2, help="optimization level for the compiler itself")
     cmd = sub.add_parser("optimizer", help="observe and check rewrites in a trusted selfhost checkout")
     cmd.add_argument("module", type=Path, help="trusted -O2 selfhost coverage receipt")
     cmd.add_argument("--cc", default="clang", help="build the instrumented native compiler")
@@ -951,6 +1019,9 @@ def main():
     cmd.add_argument("receipt", type=Path)
     cmd.add_argument("--wasm", action="store_true", help="compose the predicate proof with Wasm execution")
     args = parser.parse_args()
+    if args.command == "hosted":
+        hosted(args.checkout.resolve(), [p.resolve() for p in args.modules], args.O)
+        return
     if args.command == "optimizer":
         from trusted import optimizer
         goosew, _ = compiler()

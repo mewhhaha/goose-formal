@@ -1532,6 +1532,21 @@ its directory by adding `"./$name/function-ROOT_ID"` to the extraction
 command and use that directory's `receipt.json` with `--kernel-only`.
 Full replay needs the original source paths, proof inputs and toolchain.
 
+## Reproduce a verified program with the compiler running in Wasm
+
+```sh
+./gooxedo batch examples/calendar/calendar.goose examples/calendar/plan.json --complete --wasm -O2
+# Set module to the printed module.json path.
+./gooxedo hosted ../goose-to-wasm "$module" -O2
+```
+
+Use a trusted compiler checkout. This runs its Node host and a fresh
+Wasm build of its compiler. Gooxedo replays the original proofs and
+requires identical checked IR, function bindings and output Wasm.
+The compiler's optimization level is independent of the program's.
+You can pass several module receipts together. See the [scope and
+reproduction instructions](docs/passes.md#running-the-compiler-in-wasm).
+
 ## Measure coverage across modules
 
 The [compiler manifest](docs/manifest.md) groups source projection, proof

@@ -22,7 +22,7 @@ ABORTS = {"Eq32": b"linear memory exhausted", "Ge32": b"data-region count exhaus
 
 def initial(binary):
     limits = binary.page_limits()
-    expect(limits["maximum"] <= 256, "unsupported selfhost memory maximum")
+    expect(limits["maximum"] <= 1024, "unsupported selfhost memory maximum")
     memory = bytearray(limits["initial"] * PAGE)
     for base, data in binary.active_segments():
         expect(base+len(data) <= len(memory), "active segment outside memory")

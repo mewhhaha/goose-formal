@@ -56,7 +56,10 @@ def collect(a, wasm, report):
     [main] = [r for r, f in a.functions.items() if f[0] == "main"]
     [driver] = [r for r, f in a.functions.items() if f[0] == "driver_main"]
     source(a, main, driver)
-    result = machine(layout(wasm), functions[main]["index"], functions[driver]["index"])
+    binary = layout(wasm)
+    result = machine(binary, functions[main]["index"], functions[driver]["index"])
+    if binary.page_limits()["maximum"] != 256:
+        result["max_pages"] = binary.page_limits()["maximum"]
     a.counts.update(startup_instructions=result["startup"]["instructions"],
                     startup_helpers=len(result["startup"]["helpers"]))
     return dict(**result, main_root=main, driver_root=driver, wasm_sha256=report["wasm_sha256"])
