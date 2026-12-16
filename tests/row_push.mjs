@@ -5,7 +5,16 @@ import { expose } from "./expose.mjs";
 
 // Arguments and non-default cells after new_node returns. Exercise both
 // sides of the Boolean guard and signed widths at the ABI boundary.
-const rowCounts = {operation_member: 2, check_expansion_fixed: 2, operation_index: 3, parse_coro_state_field: 3};
+const rowCounts = {operation_member: 2, coro_frame_field: 2, check_expansion_fixed: 2, operation_index: 3, parse_coro_state_field: 3};
+// op, right, type index, type kind, expected integer. An invalid index
+// must be harmless on the short-circuit path, even for an empty table.
+const leaves = [
+  [37n, 4n, 1n, 7n, 19n],
+  [37n, 0n, 1n, 8n, 37n],
+  [37n, -1n, 1n, 7n, 22n],
+  [42n, 2147483647n, -1n, 7n, 42n],
+  [42n, -(1n << 63n), -1n, 7n, 22n],
+];
 const byValue = {parse_append_node: 64, add_type: 180};
 const updates = {
   // The parser ignores base_tok, even outside the signed i32 range.
@@ -17,6 +26,12 @@ const updates = {
   operation_bool: (token, value, used) => [15n, [Number(!!used), token], BigInt(!!used), []],
   operation_type: token => [38n, [-2147483648n, token], 0n, [[48, -2147483648]]],
   operation_binary: (token, value) => [19n, [value, 3n, -5n, token], value, [[36, 3], [40, -5]]],
+  operation_leaf_binary: (token, _value, _used, [op, right, field, _type, integer]) => {
+    const cells = [[36, -2147483648]];
+    if (right >= 0n) cells.push([40, Number(right)]);
+    return [right < 0n ? 18n : 19n, [op, -2147483648n, right, field, token], integer, cells];
+  },
+  coro_frame_field: token => [17n, [1n << 48n, 1n, token]],
   coro_ident: token => [17n, [token, -7n], token, [[52, -7], [60, 1]]],
 };
 
@@ -26,7 +41,7 @@ function compile(code, index) {
   return new WebAssembly.Module(expose(code, 10, 3, "l"));
 }
 
-function exercise(module, name, stride, used, room, growStack = false) {
+function exercise(module, name, stride, used, room, growStack = false, leaf = leaves[0]) {
   const stop = new Error("region exhausted");
   const imports = {};
   for (const {module: namespace, name} of WebAssembly.Module.imports(module)) {
@@ -66,11 +81,20 @@ function exercise(module, name, stride, used, room, growStack = false) {
       for (const offset of [144, 145, 150, 151]) page[source + offset] &= 1;
     }
   }
+  if (name === "coro_frame_field" || name === "operation_leaf_binary") {
+    const symbols = name === "coro_frame_field";
+    const data = 5120;
+    page.writeUInt32LE(start + source, symbols ? 48 : 20);
+    page.writeUInt32LE(start + data, source);
+    page.writeUInt32LE(symbols || leaf[2] >= 0n ? 2 : 0, source + 4);
+    page.fill(0x5a, data, data + 360);
+    page.writeBigInt64LE(symbols ? -2147483648n : leaf[3], data + (symbols ? 112 : 180));
+  }
   const expected = Buffer.from(page);
   const token = used ? 2147483647n : 101n;
   const ty = -0x123456789abcdefn;
   const tag = used ? -2147483648n : 37n;
-  const [kind, args, integer, fields] = updates[name]?.(token, ty, used)
+  const [kind, args, integer, fields] = updates[name]?.(token, ty, used, leaf)
     ?? (name === "operation_ident" ? [17n, [token], 0n, []] : [tag, [tag, token], 0n, []]);
   const inputs = byValue[name] ? [start + source] : local ? [ty] : set ? [] : packed ? [tag, ty] : args;
   const call = () => api.x(start, ...inputs);
@@ -105,6 +129,9 @@ function exercise(module, name, stride, used, room, growStack = false) {
       if (n === 2) links.push([40, used + 1]);
       node(cursor, kind, token, 0n, links, n === 2 ? flag : 0n);
       if (n === 2) node(cursor + stride, 38n, token, 0n, [[48, Number(args[1])]]);
+    } else if (name === "coro_frame_field") {
+      node(cursor, kind, -2147483648n, -2147483648n, [[52, 1], [60, 1]]);
+      if (n === 2) node(cursor + stride, 21n, token, 0n, [[36, used]]);
     } else if (name === "operation_member") {
       node(cursor, kind, token, 0n, n === 2 ? [[36, used + 1]] : []);
       if (n === 2) node(cursor + stride, 17n, args[0]);
@@ -116,7 +143,7 @@ function exercise(module, name, stride, used, room, growStack = false) {
     assert.throws(call, error => error === stop);
     assert.equal(reason, "data region exhausted");
   } else {
-    const result = name === "parse_coro_state_field" ? used + 2 : used;
+    const result = used + (name === "parse_coro_state_field" ? 2 : name === "coro_frame_field" ? 1 : 0);
     assert.equal(call(), params + BigInt(result), "saved index");
     assert.equal(api.s.value, frame);
   }
@@ -171,12 +198,15 @@ function checkBody(original, name, wasm, stride, count) {
   const rooms = [0, required * 4];
   for (let n = 1; n <= count; ++n) rooms.push(n * stride - 1, n * stride);
   const module = compile(original, index);
+  const variants = name === "operation_leaf_binary" ? leaves : [undefined];
   for (const used of [0, 3]) {
-    for (const room of rooms) exercise(module, name, stride, used, room);
+    for (const leaf of variants) {
+      for (const room of rooms) exercise(module, name, stride, used, room, false, leaf);
+    }
   }
   const stack = name !== "cg_local" && !byValue[name];
   if (stack) exercise(module, name, stride, 3, required, true);
-  console.log(name + " passed " + (rooms.length * 2 + Number(stack)) + " runtime cases.");
+  console.log(name + " passed " + (rooms.length * variants.length * 2 + Number(stack)) + " runtime cases.");
   if (!byValue[name] && (stride !== 64 || updates[name])) return;
 
   // Compile each edited body before checking for the expected failure.

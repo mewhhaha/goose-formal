@@ -675,6 +675,37 @@ def writer_space(ir, functions):
     return reservation(functions[0]["root"])
 
 
+def frame_reservation(bodies, main):
+    """Match the first frame access in W.forwarded_frame's code order."""
+    prologue = re.compile(r"W\.Step\{W\.ReadFrame\{\},W\.Step\{W\.Tee\{[0-9]+n\},"
+                          r"W\.Step\{W\.Small32\{([0-9]+)n\},W\.Step\{W\.Add32\{\},")
+    access = re.compile(r"W\.Step\{W\.(?:Read|Write)Frame\{\}|callee([0-9]+)\(\)")
+    visited = set()
+
+    def size(code, offset):
+        frame = prologue.match(code, offset)
+        return max(48, int(frame[1])) if frame else 48
+
+    def first(index):
+        # The decoder has already rejected recursion. A previously visited
+        # body can only have returned without encountering a frame.
+        if index in visited:
+            return None
+        visited.add(index)
+        code = "".join(bodies[index].code.split())
+        if index == main and not code.startswith("W.Block{"):
+            return size(code, 0)
+        for token in access.finditer(code):
+            if token[1] is None:
+                return size(code, token.start())
+            frame = first(int(token[1]))
+            if frame is not None:
+                return frame
+        return None
+
+    return first(main) or 48
+
+
 def decode(ir, captured, source, indices, module):
     expect(captured.writer or captured.product or (captured.projected and not captured.results)
            or (len(captured.results) == 1 and captured.returns_view)
@@ -793,17 +824,7 @@ def decode(ir, captured, source, indices, module):
     if resolver and not captured.writer:
         meta["empty_channels"] = True
     if any("W.ReadFrame{}" in b.code or "W.WriteFrame{}" in b.code for b in bodies.values()):
-        # Mirror W.forwarded_frame for a frameless block whose first
-        # straight-line call lends the callee the whole scratch region.
-        body = bodies[main]
-        if body.calls and body.code.startswith("W.Block{"):
-            prefix = body.code[len("W.Block{"):].partition("W.Call{")[0]
-            if not re.search(r"W\.(?:End|Block|If32|If64|IfVoid|Loop|ReadFrame|WriteFrame)\{", prefix):
-                body = bodies[body.calls[0][0]]
-        prologue = re.match(r"W.Step\{W.ReadFrame\{\},W.Step\{W.Tee\{[0-9]+n\},"
-                            r"W.Step\{W.Small32\{([0-9]+)n\},W.Step\{W.Add32\{\},",
-                            "".join(body.code.split()))
-        meta["scratch_bytes"] = max(48, int(prologue[1])) if prologue else 48
+        meta["scratch_bytes"] = frame_reservation(bodies, main)
     if captured.reference:
         meta["record"] = {"bytes": 16, "slice_offset": 0, "position_offset": 8}
     meta["callees"] = [located[i][1] for i in bodies if i != main]

@@ -174,11 +174,11 @@ to prove translation and preservation of successful arithmetic.
 
 | Original blocker | Callers | Translation and preservation | Full source and Wasm proof |
 |---|---:|---:|---:|
-| `new_node` | 17 | 11 | 9 |
+| `new_node` | 17 | 11 | 11 |
 | `parse_node` | 4 | 1 | 1 |
 | `life_new_set` | 6 | 0 | 0 |
-| `cg_local` | 2 | 0 | 0 |
-| **Total** | **29** | **12** | **10** |
+| `cg_local` | 2 | 2 | 2 |
+| **Total** | **29** | **14** | **14** |
 
 The six single-row [wrapper proofs](../examples/row_push) check the call to
 `new_node` and establish the saved index, the original prefix and all
@@ -225,29 +225,32 @@ later push aborts. For example, when two rows fit in `operation_index`,
 the index already has its flag and left link, and its right link is
 still unset.
 
-The [caller tests](../tests/row_callers.mjs) check 28 optimized Wasm
-cases across all 12 translated callers. They compare the index, length,
+Two [proofs that read a second table](../src/NodeProjection.bend) keep
+that table available through the node writes.
+[`coro_frame_field`](../examples/row_push/frame) reads the name token
+at a valid symbol index, appends the identifier at `n` and returns the
+member at `n + 1` with its left link set to `n`. The two tokens, symbol
+and link must fit signed i32. The unused token is unrestricted.
+[`operation_leaf_binary`](../examples/row_push/leaf) only needs a valid
+type index for equality. Reference equality selects `T_DOTEQ`. A negative
+right operand produces unary minus even if it is outside signed i32.
+The token, left operand and any nonnegative right operand must fit.
+
+[`cg_save` and `cg_tee`](../examples/events/allocate) allocate a local,
+optionally record an event and emit the opcode and slot. The
+[emitter tests](../tests/events.mjs) exercise 84 cases for these two.
+The [node tests](../tests/row_callers.mjs) check 28 optimized Wasm
+cases across the other 12 callers. They compare the index, length,
 cursor, old and new rows, surrounding memory and restored stack pointer.
 Independent Bend checks of [the cast](../tests/row_expansion.bend) and
 [the index](../tests/row_index.bend) also specify the Wasm results directly.
 Only the complete compiler receipts count toward replay coverage.
 
-Two groups remain.
-
-- **Two translated callers** still need full proofs. The smaller
-  follow-up is `coro_frame_field`. Combining a checked symbol-table read
-  with the existing two-row writes could add one replay with moderate
-  effort. It requires a valid symbol index and separation of the two
-  tables. `operation_leaf_binary` also needs a conditional read and a
-  choice of constructor.
-- **17 callers** still fail projection. Six reach `life_plain_atom`,
-  which constructs a local record and writes several tables. Two call
-  `cg_record` and emit bytes. The other nine need combinations of
-  additional borrows, argument conversions, branch joins, loops and void
-  calls. The larger change is to track multiple writable objects through
-  calls and branch joins in M4–M5. This would address shared causes in
-  all three groups, with additional proof obligations for aliasing,
-  update order and capacity.
+**15 callers** still fail projection. Six are lifetime helpers that
+need support for default arguments or local records and multiple tables.
+The other nine need combinations of additional borrows, conversions,
+branch joins, loops and void calls. M4–M5 need to track writable objects
+across calls and branch joins, including aliasing, update order and capacity.
 
 ### M2–M3 — Read paths and parser composition
 

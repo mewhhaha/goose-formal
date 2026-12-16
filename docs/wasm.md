@@ -987,6 +987,11 @@ The `scratch` theorem binds the resulting reservation to the module
 on both creation and replay. It includes uses in untaken branches.
 The reservation for a framed body is at least 48 bytes and grows to
 the allocation size in the entry prologue for larger temporaries.
+For a frameless block wrapper, the decoder and Bend follow nested
+blocks, branches and linked calls in code order up to the first frame
+access. This finds the 64-byte `new_node` prologue even after a table
+lookup or inside a branch. Every executed path must fit the same
+reservation. A larger allocation on a later path would fail the proof.
 
 ### Appending a whole input slice
 

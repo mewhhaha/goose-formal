@@ -1,0 +1,9 @@
+[
+  {"function":"coro_frame_field","requires":
+    ["&&",["<","frame_sym",["len",["field","p","symbols"]]],
+      ["&&",["fits-i32",["cell",["field","p","symbols"],"frame_sym","name_token"]],
+        ["&&",["fits-i32","frame_sym"],
+          ["&&",["fits-i32","field_tok"],["fits-i32",["len",["field","p","nodes"]]]]]]]},
+  {"function":"coro_ident","requires":["&&",["fits-i32","tok"],["fits-i32","sym"]]},
+  {"function":"new_node","requires":["&&",["fits-i32","kind"],["fits-i32","token"]]}
+]

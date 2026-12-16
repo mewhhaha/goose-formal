@@ -1343,20 +1343,26 @@ def frame_size(code: Code) -> Nat:
     case _:
       scratch()
 
-# A frameless wrapper can pass its entire scratch region to the
-# first direct callee. Stop at control flow or a frame access. The
-# machine still checks every allocation against this one shared budget.
-def forwarded_frame(code: Code) -> Nat:
+# Frameless wrappers may resolve another table and branch before a
+# helper allocates its frame. Find the first frame access in code order,
+# including linked bodies. All allocations on every path are still
+# checked against the one shared budget.
+def forwarded_frame(code: Code, after: Nat) -> Nat:
   match code:
-    case Step{ReadFrame{},tail}: scratch()
+    case End{}: after
+    case Step{ReadFrame{},tail}: frame_size(Step{ReadFrame{},tail})
     case Step{WriteFrame{},tail}: scratch()
-    case Step{inst,tail}: forwarded_frame(tail)
-    case Call{index,arity,body,tail}: frame_size(body)
-    case _: scratch()
+    case Step{inst,tail}: forwarded_frame(tail,after)
+    case Block{body,tail}: forwarded_frame(body,forwarded_frame(tail,after))
+    case Loop{body,tail}: forwarded_frame(body,forwarded_frame(tail,after))
+    case Call{i,n,body,tail}: forwarded_frame(body,forwarded_frame(tail,after))
+    case IfVoid{yes,tail}: forwarded_frame(yes,forwarded_frame(tail,after))
+    case If32{yes,no,tail}: forwarded_frame(yes,forwarded_frame(no,forwarded_frame(tail,after)))
+    case If64{yes,no,tail}: forwarded_frame(yes,forwarded_frame(no,forwarded_frame(tail,after)))
 
 def allowance(code: Code) -> Nat:
   match code:
-    case Block{body,tail}: forwarded_frame(body)
+    case Block{body,tail}: forwarded_frame(body,forwarded_frame(tail,scratch()))
     case other: frame_size(other)
 
 def pages(ls: Locals) -> Bool:

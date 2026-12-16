@@ -16,11 +16,12 @@ from trusted.wasm import decode
 
 
 HELPERS = {"new_node", "parse_node", "life_new_set", "cg_local"}
-SUPPORTED = {
+NODE_CALLERS = {
     "parse_coro_state_field", "check_expansion_fixed", "coro_ident", "coro_frame_field",
     "operation_type", "operation_ident", "operation_integer", "operation_bool",
     "operation_member", "operation_index", "operation_binary", "operation_leaf_binary",
 }
+LOCAL_CALLERS = {"cg_save", "cg_tee"}
 
 
 def result_laws(work, ir, root, model):
@@ -81,17 +82,26 @@ def check(compiler, tree, work):
             assert target not in HELPERS, (name, reason)
         else:
             accepted[name] = root
-    assert SUPPORTED <= accepted.keys(), SUPPORTED - accepted.keys()
+    expected = NODE_CALLERS | LOCAL_CALLERS
+    assert expected <= accepted.keys(), expected - accepted.keys()
 
-    # Exercise the actual optimized entry points for the translated set.
-    # These examples do not discharge the remaining Wasm proof obligations.
+    # Exercise the actual optimized entry points against independent oracles.
     wasm, stats = work / "Module.wasm", work / "Stats.json"
     subprocess.run([compiler, "--library", "-O2", tree / "main.goose", "--wasm-stats", stats,
                     "-o", wasm], check=True)
     module = layout(wasm.read_bytes())
     indices = checked_indices(ir, module, json.loads(stats.read_bytes()))
-    functions = {name: indices[accepted[name]] for name in sorted(SUPPORTED)}
+    functions = {name: indices[accepted[name]] for name in sorted(NODE_CALLERS)}
     subprocess.run(["node", Path(__file__).with_suffix(".mjs"), wasm, json.dumps(functions)], check=True)
+    for name in sorted(LOCAL_CALLERS):
+        captured = capture.capture_root(ir, accepted[name])
+        source = Path(ir["sources"][captured.evidence["functions"][0]["source"]])
+        target = decode(ir, captured, source, indices, module)
+        probe = {"function": name, "wasm": {**target.metadata, "optimization": 2}}
+        result = subprocess.check_output(["node", ROOT / "tests/events.mjs", work, "--probe"],
+                                         input=json.dumps(probe).encode())
+        assert json.loads(result) == {"name": name, "optimization": 2, "count": 42}
+        print(f"{name} passed 42 local allocation and emission cases.")
 
     args = [arg for name, root in accepted.items() for arg in (name, str(root))]
     root = capture.select(ir, "new_node", module=modules.index("model.goose"))["id"]
