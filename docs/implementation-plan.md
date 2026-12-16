@@ -94,6 +94,23 @@ fails acceptance. Run `make interfaces` when changing shared frontend checks.
 
 ### M1 — First delivery
 
+**In progress.** Run `make m1-test` to check the
+[successful table update](../src/RowPush.bend) in Bend and exercise
+both optimized [node helpers](../tests/row_push.mjs). The proof covers
+the saved index, length, inserted row and previous rows. Runtime cases
+use a reserved node array, including exact capacity, exhaustion and a
+stack frame that forces Wasm page growth. They do not test relocation
+of the node array. The executable tests and logical laws are independent
+until the two bodies replay.
+
+Run `make m1-goals` to attempt the first integration step. The extractor
+currently stops on the `push` in `model.goose` line 1203. Checking
+`parse_node` separately reaches the same failure on line 91 of
+`parser.goose`. [The lowerer](../src/lower.goose) processes the length
+binding, then passes the call to `emit_result` as a final return.
+Handle this statement in `emit_statements` and preserve both the saved
+result and the changed table through the independent capture below.
+
 1. **Vertical slice, 217 bodies.** In [capture](../trusted/capture.py)
    and [syntax](../trusted/syntax.py), recognize saving a length, pushing a
    constructed element and returning the saved index. Bind the receiver

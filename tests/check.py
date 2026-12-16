@@ -3398,6 +3398,7 @@ with tempfile.TemporaryDirectory() as directory:
     division_laws(work)
     if SELFHOST.is_dir():
         compiler_reads(work)
+        subprocess.run([sys.executable, ROOT / "tests/row_push.py", GOOSEW, SELFHOST], check=True)
         growth(work)
         interner(work)
         compiler_examples(work)

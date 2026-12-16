@@ -60,6 +60,15 @@ contracts:
 transforms:
 	GOOSEW="$(GOOSEW)" ./gooxedo batch "$(SELFHOST)/main.goose" examples/transforms.json --wasm -O2
 
-.PHONY: test
+.PHONY: m1-test m1-goals test
+m1-test:
+	python3 tests/row_push.py "$(GOOSEW)" "$(SELFHOST)"
+
+# Generate proof obligations for the first two M1 bodies. This is a
+# separate integration check while projection support is in progress.
+m1-goals:
+	GOOSEW="$(GOOSEW)" ./gooxedo goals "$(SELFHOST)/main.goose" new_node --module "$(SELFHOST)/model.goose" --wasm -O2
+	GOOSEW="$(GOOSEW)" ./gooxedo goals "$(SELFHOST)/main.goose" parse_node --module "$(SELFHOST)/parser.goose" --wasm -O2
+
 test:
 	GOOSEW="$(GOOSEW)" python3 tests/check.py "$(GOOSEW)" "$(SELFHOST)"
