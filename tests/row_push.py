@@ -89,26 +89,53 @@ def changed_constructor(ir):
         raise AssertionError("missing field default accepted")
 
 
+def replay_without_field(folder):
+    # Older standalone receipts derive the field from the actual push.
+    # A caller must retain the callee's effect in its archived evidence.
+    path = folder / "capture.json"
+    original = path.read_text()
+    evidence = json.loads(original)
+    functions = evidence["functions"]
+    del functions[-1]["append_field"]
+    path.write_text(json.dumps(evidence, indent=2) + "\n")
+    try:
+        capture.replay_rows(folder)
+    except ValueError as exc:
+        if len(functions) == 1 or "capture.json differs" not in str(exc):
+            raise
+    else:
+        assert len(functions) == 1, "replay accepted a missing callee effect"
+    finally:
+        path.write_text(original)
+
+
 def fixture_checks(work, compiler):
     extract = ROOT / "build/extract"
     fixture = subprocess.check_output([compiler, "--library", "-O2", Path(__file__).with_suffix(".goose"),
                                        "--check", "--dump-ir"])
     example = json.loads(fixture)
-    model = subprocess.check_output([extract, "insert"], input=fixture)
-    (work / "Insert.bend").write_bytes(model)
-    root = capture.select(example, "insert")["id"]
-    translation(work, example, root, model)
+    for name, module in (("insert", "Insert"), ("two_rows", "Two"), ("beyond_end", "Beyond")):
+        model = subprocess.check_output([extract, name], input=fixture)
+        (work / f"{module}.bend").write_bytes(model)
+        translation(work, example, capture.select(example, name)["id"], model)
+        replay_without_field(work)
+    rejected(example, "unstable", "table mutation in a scalar expression")
+    rejected(example, "other_owner", "append must reborrow the same table owner")
+    rejected(example, "wrong_write", "write outside appended table")
+    rejected(example, "hidden", "table mutation in a scalar expression")
     rejected(example, "wrong_table", "push must update the mutable table")
     rejected(example, "new_length", "expected return of the saved append index")
     changed_constructor(example)
-    for name, reason in (("wrong_table", "push must update the table whose length was saved"),
+    for name, reason in (("hidden", "table mutation in a scalar expression"),
+                         ("wrong_write", "write outside appended table"),
+                         ("wrong_table", "push must update the table whose length was saved"),
                          ("new_length", "expected return of the saved append index")):
         failure = subprocess.run([extract, name], input=fixture, capture_output=True)
         if not failure.returncode or reason.encode() not in failure.stderr:
             raise AssertionError(f"unexpected extraction result for {name}: {failure}")
     shutil.copyfile(Path(__file__).with_suffix(".bend"), work / "Check.bend")
     subprocess.run(["bend", "Check.bend", "--verdict"], check=True, cwd=work)
-    print("Checked all four M1 models and rejected incorrect receivers, returns, fields and defaults.", flush=True)
+    print("Checked M1 helpers, table propagation, invalid writes and hidden mutations.", flush=True)
 
 
 def changed_reservation(work, folder):
@@ -129,13 +156,16 @@ def changed_reservation(work, folder):
 def capacity(work, folder, name, target):
     # Check every possible short reservation on arbitrary input tables.
     # At exactly one stride the machine must equal the certified run.
-    size = {"new_node": 64, "parse_node": 64, "life_new_set": 37, "cg_local": 8}[name]
+    size = {"new_node": 64, "parse_node": 64, "operation_ident": 64, "life_new_set": 37, "cg_local": 8}[name]
     assert target["reserved_row_bytes"] == size
     case = work / name
     case.mkdir()
     for path in folder.glob("*.bend"):
         shutil.copyfile(path, case / path.name)
     args = ["record", "data0"] if name == "life_new_set" else ["p1", "p2", "record", "data0", "header0"]
+    if name == "operation_ident":
+        assert target["scratch_bytes"] == 64
+        args.remove("p2")
     params = "p0: List<&2,List<&2,Nat>>, " + ", ".join(f"{p}: Nat" for p in [*args, "m"])
     inputs = f"T.inputs(p0,{','.join(args)})"
     source = Path(__file__).with_name("row_capacity.bend").read_text()
@@ -159,6 +189,7 @@ def wrong_body(case, folder, name, target):
     # Requote changed instructions and their encoding together. The
     # execution theorem must fail even when the encoding proof passes.
     edits = {
+        "operation_ident": [("42112001", "42122001")],  # change the forwarded kind
         "new_node": [("41106a21092001a7", "41106a21092002a7"),
                      ("41146a21092002a7", "41146a21092001a7")],  # exchange kind and token
         "life_new_set": [("4125fc0a0000", "4124fc0a0000")],     # omit the last byte
@@ -193,9 +224,9 @@ def wrong_body(case, folder, name, target):
 
 def machine(work, compiler, tree):
     # Use the same laws, entry conditions and optimized bodies as the
-    # coverage batch. Keep the four-function check independently runnable.
+    # coverage batch. Include a wrapper with a nested scratch frame.
     plan = ROOT / "examples/compiler.json"
-    names = {"new_node", "parse_node", "life_new_set", "cg_local"}
+    names = {"operation_ident", "new_node", "parse_node", "life_new_set", "cg_local"}
     selected = [r for r in json.loads(plan.read_text()) if r["function"] in names]
     assert len(selected) == len(names) and {r["function"] for r in selected} == names
     for request in selected:

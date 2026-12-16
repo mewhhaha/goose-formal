@@ -60,12 +60,16 @@ contracts:
 transforms:
 	GOOSEW="$(GOOSEW)" ./gooxedo batch "$(SELFHOST)/main.goose" examples/transforms.json --wasm -O2
 
-.PHONY: m1-test m1-goals test
+.PHONY: m1-test m1-goals m1-callers test
 m1-test:
 	python3 tests/row_push.py "$(GOOSEW)" "$(SELFHOST)"
 
+m1-callers: build/extract
+	python3 tests/row_callers.py "$(GOOSEW)" "$(SELFHOST)"
+
 # Generate proof obligations for each M1 body. Drafts are not proofs.
 m1-goals:
+	GOOSEW="$(GOOSEW)" ./gooxedo goals "$(SELFHOST)/main.goose" operation_ident --contracts examples/row_push/ident/conditions.json --module "$(SELFHOST)/checker_operations.goose" --wasm -O2
 	GOOSEW="$(GOOSEW)" ./gooxedo goals "$(SELFHOST)/main.goose" new_node --contracts examples/row_push/node/new_node.json --module "$(SELFHOST)/model.goose" --wasm -O2
 	GOOSEW="$(GOOSEW)" ./gooxedo goals "$(SELFHOST)/main.goose" parse_node --contracts examples/row_push/node/parse_node.json --module "$(SELFHOST)/parser.goose" --wasm -O2
 	GOOSEW="$(GOOSEW)" ./gooxedo goals "$(SELFHOST)/main.goose" life_new_set --module "$(SELFHOST)/checker_lifetimes.goose" --wasm -O2

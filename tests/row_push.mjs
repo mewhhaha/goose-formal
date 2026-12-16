@@ -40,9 +40,10 @@ function exercise(module, name, stride, used, room, growStack = false) {
   page.writeUInt32LE(start + base, pool + 8);
   for (let i = base; i < pool; ++i) page[i] = (i * 13 + 19) & 255;
   const expected = Buffer.from(page);
-  const kind = used ? -2147483648n : 37n, token = used ? 2147483647n : 101n;
+  const ident = name === "operation_ident";
+  const kind = ident ? 17n : used ? -2147483648n : 37n, token = used ? 2147483647n : 101n;
   const ty = -0x123456789abcdefn;
-  const call = () => local ? api.x(start, ty) : set ? api.x(start) : api.x(start, kind, token);
+  const call = () => local ? api.x(start, ty) : set ? api.x(start) : ident ? api.x(start, token) : api.x(start, kind, token);
   if (room < stride) {
     assert.throws(call, error => error === stop);
     assert.equal(reason, "data region exhausted");
@@ -72,7 +73,7 @@ function exercise(module, name, stride, used, room, growStack = false) {
 
 export function checkRowPush(original, name, wasm) {
   const {function_index: index, instruction_offset: start, end_offset: end} = wasm;
-  const stride = {new_node: 64, parse_node: 64, life_new_set: 37, cg_local: 8}[name];
+  const stride = {new_node: 64, operation_ident: 64, parse_node: 64, life_new_set: 37, cg_local: 8}[name];
   assert.equal(wasm.reserved_row_bytes, stride);
   const module = compile(original, index);
   for (const used of [0, 3]) {
@@ -96,6 +97,11 @@ export function checkRowPush(original, name, wasm) {
     }
     const mutant = compile(changed, index);
     assert.throws(() => exercise(mutant, name, stride, 3, stride), reason);
+  }
+  if (name === "operation_ident") {
+    reject([["42112001", "42122001"]], /table or surrounding memory differs/);
+    console.log(name + " rejected a changed node kind.");
+    return;
   }
   // Return the new i32 length in local 9 instead of the saved i64 in local 4.
   reject([["200421030c00", "2009ad210301"]], /saved index/);

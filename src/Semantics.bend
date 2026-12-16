@@ -231,6 +231,38 @@ def row_cell(value: Atom, rest: Atom) -> Value:
     case Limit{False{},width} PendingRow{xs}: Good{PendingRow{Ones{width} <> xs}}
     case _ _: Fault{}
 
+# Columns are declaration ordinals checked by the projection. A short
+# logical row omits trailing zeros, so fill those before setting a cell.
+def set_cell(xs: List<&2,Nat>, column: Nat, value: Nat) -> List<&2,Nat>:
+  match xs column:
+    case Nil{} 0n: value <> Nil{}
+    case Nil{} 1n+n: 0n <> set_cell(Nil{},n,value)
+    case h <> t 0n: value <> t
+    case h <> t 1n+n: h <> set_cell(t,n,value)
+
+def prepend_row(head: List<&2,Nat>, rest: Value) -> Value:
+  match rest:
+    case Good{Table{xs}}: table(head <> xs)
+    case _: Fault{}
+
+# Revising an absent row faults. The saved index may refer to a row
+# before the most recent append when the RHS calls another constructor.
+def set_row(xs: List<&2,List<&2,Nat>>, index: Nat, column: Nat, value: Nat) -> Value:
+  match xs index:
+    case Nil{} _: Fault{}
+    case h <> t 0n: table(set_cell(h,column,value) <> t)
+    case h <> t 1n+n: prepend_row(h,set_row(t,n,column,value))
+
+def set_word(xs: List<&2,List<&2,Nat>>, index: Nat, column: Nat, value: Value) -> Value:
+  match value:
+    case Good{Word{x}}: set_row(xs,index,column,x)
+    case _: Fault{}
+
+def revise(out: Atom, change: Atom) -> Value:
+  match out change:
+    case Table{xs} Pair{Word{i},Pair{Word{c},v}}: set_word(xs,i,c,decoded(Good{v}))
+    case _ _: Fault{}
+
 def rows(data: List<&2, List<&2, Nat>>) -> Nat:
   match data:
     case Nil{}:

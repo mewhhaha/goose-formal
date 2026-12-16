@@ -1,0 +1,1 @@
+[{"function":"operation_ident","requires":["fits-i32","token"]},{"function":"new_node","requires":["&&",["fits-i32","kind"],["fits-i32","token"]]}]

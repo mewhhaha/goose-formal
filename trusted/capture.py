@@ -341,6 +341,7 @@ class Projection:
         # The extractor projects the union of the fields used for each
         # declaration. A const and an exclusive borrow share the layout.
         self.observed = {}
+        self.scalar_exits = set()
         self.components = {}
         self.projection = {}
         self.functions = {}
@@ -976,13 +977,13 @@ class Projection:
         return result
 
     def push_return(self, fn, statements, scope):
-        """Only root bodies may return the saved index and the updated table."""
+        """Return the saved index and the updated table as a single outcome."""
         saved, call, ret = statements
         entry = self.functions[fn["id"]]
-        require(entry["index"] == 0 and entry["results"] == [5] and entry.get("projected")
+        require(entry["results"] == [5] and entry.get("projected")
                 and row(self.types, entry["params"][0])["flags"] == 0
                 and saved["type_id"] == 5 and not saved["flags"] & (1 | (1 << 23)),
-                "expected a root append with a saved i64 index")
+                "expected an append with a saved i64 index")
         init = row(self.nodes, saved["right"])
         length = init
         if init["kind"] == 19:
@@ -1020,6 +1021,7 @@ class Projection:
                 "push must update the mutable table whose length was saved")
         payload = self.push_item(item, table, scope, entry)
         # Bind every destination column, even when the source never reads it.
+        entry["append_field"] = entry["projected"]["fields"].index(receiver["symbol"])
         table["append"] = True
         if table["row"] == 5:
             table["columns"] = [{"name": "value", "type": 5, "offset": 0, "ordinal": 0}]
@@ -1302,7 +1304,7 @@ class Projection:
                 if n["type_id"] not in TYPES and row(self.types, n["type_id"])["kind"] in (7, 8):
                     slot, value = self.bind_row(fn, n, scope)
                 else:
-                    value = self.term(n["right"], scope)
+                    value = self.term(n["right"], scope, forward=(fn, prefixes))
                     require(row(self.nodes, n["right"])["type_id"] == n["type_id"], "implicit let cast")
                     slot = self.bind(fn, n, 10, scope, mutable=bool(n["flags"] & 1))
                 prefixes.append(f"G.Let{{{slot}n, {value},")
@@ -1314,7 +1316,7 @@ class Projection:
                 require(branch["kind"] == 11, "expected guard block")
                 action = row(self.nodes, branch["first"])
                 if action["kind"] == 36 and action["next"] == -1:
-                    slot, previous, updated = self.update(action, scope)
+                    slot, previous, updated = self.update(action, scope, (fn, None))
                     prefixes.append(f"G.Let{{{slot}n, G.If{{{cond}, {updated}, {previous}}},")
                 else:
                     items = list(chain(self.nodes, branch["first"]))
@@ -1329,7 +1331,7 @@ class Projection:
                 require(n["next"] == statements[-1]["id"], "expected a final slice traversal")
                 return self.traverse(fn, n, statements[-1], results, scope)
             elif n["kind"] == 36:
-                slot, _, updated = self.update(n, scope)
+                slot, _, updated = self.update(n, scope, (fn, prefixes))
                 prefixes.append(f"G.Let{{{slot}n, {updated},")
             else:
                 raise ValueError(f"IR capture: unsupported statement {n['id']}")
@@ -1488,11 +1490,41 @@ class Projection:
             body = f"G.If{{{cond}, G.Block{{{early}}}, {body}}}"
         return f"G.Each{{{src}n, {item}n, {index}n, {carry}n, {body}, {finish}}}"
 
-    def update(self, action, scope):
+    def update(self, action, scope, context=None):
         if row(self.nodes, action["left"])["kind"] == 17:
             slot, new = self.local_assign(action, scope)
             return slot, f"G.Name{{{slot}n}}", new
         token = self.record(action)
+        if context and token["text"] == "=" and "append_field" in self.functions[context[0]["id"]]:
+            fn, prefixes = context
+            entry = self.functions[fn["id"]]
+            field = entry["append_field"]
+            access = row(self.nodes, action["left"])
+            rhs = row(self.nodes, action["right"])
+            require(action["integer"] == token["kind"] == 36
+                    and action["type_id"] == 0 and action["symbol"] == -1
+                    and action["coerced_type"] == action["captures"] == -1
+                    and access["kind"] == 21 and access["type_id"] == rhs["type_id"] in (4, 5)
+                    and access["coerced_type"] == access["captures"] == -1,
+                    "unsupported appended row assignment")
+            index = row(self.nodes, access["left"])
+            tab, table = self.row_index(index, scope)
+            slot = entry["slots"][0]
+            # A propagated mutation has exactly one borrowed record. Check
+            # the observed layout by identity, not by its shape or name.
+            observed = entry["projected"]["observed"]
+            require(index["third"] == -1 and table.get("append") and
+                    any(f["ordinal"] == field and f.get("table") is table for f in observed),
+                    "write outside appended table")
+            column = self.observe_column(access, table)
+            key = self.row_key(index, scope)
+            # Only a stable local index may cross a mutating RHS. In
+            # particular, do not move a length read past a second push.
+            stable = row(self.nodes, index["right"])["kind"] == 17
+            value = self.term(rhs["id"], scope, forward=context if stable and prefixes is not None else None)
+            change = f"G.Pair{{{key}, G.Pair{{G.Integer{{{column}n}}, {value}}}}}"
+            updated = f"G.Update{{{slot}n, {field}n, G.Revise{{{tab}, {change}}}}}"
+            return slot, f"G.Name{{{slot}n}}", updated
         require(token["text"] == "+=" and action["integer"] == token["kind"]
                 and action["type_id"] == 0 and action["symbol"] == -1
                 and row(self.nodes, action["right"])["type_id"] == 5,
@@ -1664,17 +1696,28 @@ class Projection:
             name = f"G.Name{{{slot}n}}"
             pair = f"G.Pair{{{first}, G.First{{{name}}}}}"
             return f"G.Let{{{slot}n, {outcome}, G.Return{{G.Pair{{{pair}, G.Second{{{name}}}}}}}}}"
-        parts = [self.term(v["id"], scope) for v in values]
+        if entry.get("projected") and results == actual == [5] and last["kind"] == 20:
+            result = self.term(last["id"], scope, forward=(fn, None))
+            target = self.functions.get(row(self.symbols, last["symbol"])["node"], {})
+            if "append_field" in target:
+                return f"G.Return{{{result}}}"
+            parts = [result]
+        else:
+            parts = [self.term(v["id"], scope) for v in values]
         result = parts[0] if len(parts) == 1 else f"G.Pair{{{parts[0]}, {parts[1]}}}"
         if widen:
             if actual == [3]:
                 result = f"G.Widen16{{{result}}}"
             result = f"G.Widen32{{{result}}}"
+        if "append_field" in entry:
+            result = f"G.Pair{{{result}, G.Member{{{entry['slots'][0]}n, {entry['append_field']}n}}}}"
+        else:
+            self.scalar_exits.add(fn["id"])
         if entry["reference"]:
             result = f"G.Pair{{{result}, G.Name{{{entry['slots'][0]}n}}}}"
         return "G.Return{" + result + "}"
 
-    def call(self, n, scope, results=None, effect=False):
+    def call(self, n, scope, results=None, effect=False, forward=None):
         symbol = row(self.symbols, n["symbol"])
         args = list(chain(self.nodes, n["first"]))
         if symbol["flags"] & 64:
@@ -1700,6 +1743,17 @@ class Projection:
             return self.intrinsic(n, fn, args, scope)
         target = self.function(fn)
         require(bool(target["reference"] or not target["results"]) == effect, "call effect mismatch")
+        if "append_field" in target:
+            require(forward is not None, "table mutation in a scalar expression")
+            caller, prefixes = forward
+            owner = self.functions[caller["id"]]
+            field = target["append_field"]
+            require(caller["id"] not in self.scalar_exits, "conditional table effect")
+            require(owner.get("projected") and owner["results"] == [5] and args
+                    and args[0]["symbol"] == row(self.nodes, caller["first"])["symbol"]
+                    and len(borrows(owner)) == len(borrows(target)) == 1
+                    and owner.setdefault("append_field", field) == field,
+                    "append must reborrow the same table owner")
         values = []
         borrowed = borrows(target)
         require(len(args) >= len(borrowed), "missing reference argument")
@@ -1738,6 +1792,16 @@ class Projection:
         for slot, value in reversed(list(zip(target["slots"], values))):
             frame = f"G.Let{{{slot}n, {value}, {frame}}}"
         call = f"G.Call{{{target['index']}n, {frame}}}"
+        if "append_field" in target and prefixes is not None:
+            # Evaluate the call once. Rebind the owner before evaluating any
+            # following expression, including a write using the saved index.
+            slot = len(self.bindings)
+            self.bindings[-1-n["id"]] = {"slot": slot, "type": "effect", "owner": caller["id"],
+                                          "name": None, "node": n["id"]}
+            key = owner["slots"][0]
+            prefixes.append(f"G.Let{{{slot}n, {call},")
+            prefixes.append(f"G.Let{{{key}n, G.Update{{{key}n, {field}n, G.Second{{G.Name{{{slot}n}}}}}},")
+            return f"G.First{{G.Name{{{slot}n}}}}"
         return f"G.If{{{check}, {call}, G.Abort{{}}}}" if check else call
 
     def intrinsic(self, n, fn, args, scope):
@@ -1794,7 +1858,7 @@ class Projection:
         first, second = [self.term(i, scope) for i in (operands if low_first else reversed(operands))]
         return f"G.Binary{{S.Join{{{width}n, {low_first}{{}}}}, {first}, {second}}}"
 
-    def term(self, i, scope, *, shift_count=False):
+    def term(self, i, scope, *, shift_count=False, forward=None):
         nodes, bindings = self.nodes, self.bindings
 
         def term(j):
@@ -2016,7 +2080,7 @@ class Projection:
         if k == 11 and row(nodes, n["first"])["next"] == -1:
             return "G.Block{" + term(n["first"]) + "}"
         if k == 45 and ty == 4 and row(nodes, n["left"])["type_id"] == 5 and not n["flags"] & 512:
-            return f"G.Cast32{{{term(n['left'])}}}"
+            return f"G.Cast32{{{self.term(n['left'], scope, forward=forward)}}}"
         if k == 45 and ty in (5, 7, 8, 9) and not n["flags"] & 512:
             src = row(nodes, n["left"])["type_id"]
             if ty == 5 and src == 4:
@@ -2050,7 +2114,7 @@ class Projection:
                     "unsupported cast")
             return ("G.WrapU64{" if wrapping else "G.CastU64{") + term(n["left"]) + "}"
         if k == 20:
-            return self.call(n, scope)
+            return self.call(n, scope, forward=forward)
         if k == 22 and ty in (4, 5, 8, 9):
             tab, table = self.row_index(n, scope, scalar=True)
             require(n["third"] == -1, "unexpected integer index bound")
@@ -2188,5 +2252,16 @@ def replay_rows(folder):
     require(captured.rows_json() == raw, "checked row inventory differs")
     regenerated = captured.modules()
     for name in ("Capture.bend", "capture.json"):
-        require((folder / name).read_text() == regenerated[name],
-                f"{name} differs from checked rows")
+        saved = (folder / name).read_text()
+        if saved != regenerated[name] and name == "capture.json":
+            # M1 receipts for a standalone push predate the redundant
+            # field ordinal. Replay the exact old serialization only for
+            # a single body. Never omit any call or table evidence.
+            functions = captured.evidence["functions"]
+            if len(functions) == 1 and "append_field" in functions[0]:
+                original = dict(functions[0])
+                del original["append_field"]
+                legacy = {**captured.evidence, "functions": [original]}
+                require(saved == json.dumps(legacy, indent=2) + "\n", f"{name} differs from checked rows")
+                continue
+        require(saved == regenerated[name], f"{name} differs from checked rows")

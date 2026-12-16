@@ -6,6 +6,8 @@ import ./CgLocal.bend as Cg
 import ./RowPush.bend as R
 import ./Semantics.bend as S
 import ./Insert.bend as Insert
+import ./Two.bend as Two
+import ./Beyond.bend as Beyond
 
 # Inspect the full payload without reducing every i32 sentinel to unary.
 # R.materialized connects this form to the ordinary table operation.
@@ -47,3 +49,33 @@ def appended_fields(+xs: List<&2,List<&2,Nat>>) ->
   %R.materialized(xs,cells) :
     {Insert.run(xs,1n,2n) == S.Good{S.Pair{S.Word{S.rows(xs)},S.Table{_}}} : S.Value}
   {==}
+
+# A second append on the RHS must not change the LHS index. The earlier
+# row and the second payload survive either value of the guard.
+def changed() ->
+  {Two.run([[7n,8n,9n]],True{}) ==
+    S.Good{S.Pair{S.Word{1n},S.Table{[[7n,8n,9n],[1n,2n,5n],[3n,4n,0n]]}}} : S.Value}:
+  {==}
+
+def unchanged() ->
+  {Two.run(Nil{},False{}) ==
+    S.Good{S.Pair{S.Word{0n},S.Table{[[1n,1n,0n],[3n,4n,0n]]}}} : S.Value}:
+  {==}
+
+def missing() ->
+  {Beyond.run(Nil{}) == S.Fault{} : S.Value}:
+  {==}
+
+# Updating the saved position after another append preserves both the
+# entire old prefix and the later row, for arbitrary lengths and payloads.
+def earlier(+xs: List<&2,List<&2,Nat>>, +first: List<&2,Nat>, +last: List<&2,Nat>,
+            +column: Nat, +value: Nat) ->
+  {S.set_row(R.extend(R.extend(xs,first),last),S.rows(xs),column,value) ==
+   S.table(R.extend(R.extend(xs,S.set_cell(first,column,value)),last)) : S.Value}:
+  match xs:
+    case Nil{}: {==}
+    case +h <> +t:
+      %earlier(t,first,last,column,value) :
+        {S.prepend_row(h,S.set_row(R.extend(R.extend(t,first),last),S.rows(t),column,value)) ==
+         S.prepend_row(h,_) : S.Value}
+      {==}

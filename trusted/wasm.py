@@ -640,9 +640,16 @@ def decode(ir, captured, source, indices, module):
     if resolver and not captured.writer:
         meta["empty_channels"] = True
     if any("W.ReadFrame{}" in b.code or "W.WriteFrame{}" in b.code for b in bodies.values()):
+        # Mirror W.forwarded_frame for a frameless block whose first
+        # straight-line call lends the callee the whole scratch region.
+        body = bodies[main]
+        if body.calls and body.code.startswith("W.Block{"):
+            prefix = body.code[len("W.Block{"):].partition("W.Call{")[0]
+            if not re.search(r"W\.(?:End|Block|If32|If64|IfVoid|Loop|ReadFrame|WriteFrame)\{", prefix):
+                body = bodies[body.calls[0][0]]
         prologue = re.match(r"W.Step\{W.ReadFrame\{\},W.Step\{W.Tee\{[0-9]+n\},"
                             r"W.Step\{W.Small32\{([0-9]+)n\},W.Step\{W.Add32\{\},",
-                            "".join(bodies[main].code.split()))
+                            "".join(body.code.split()))
         meta["scratch_bytes"] = max(48, int(prologue[1])) if prologue else 48
     if captured.reference:
         meta["record"] = {"bytes": 16, "slice_offset": 0, "position_offset": 8}

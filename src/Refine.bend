@@ -650,6 +650,10 @@ def execute_simulation(e, env, m):
       strict(~S.push_row, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
              G.execute(y, env, S.Exact{}), G.execute(y, env, S.Modulo{m}),
              execute_simulation(x, env, m), execute_simulation(y, env, m))
+    case G.Revise{x, y}:
+      strict(~S.revise, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
+             G.execute(y, env, S.Exact{}), G.execute(y, env, S.Modulo{m}),
+             execute_simulation(x, env, m), execute_simulation(y, env, m))
     case G.Push{x, y}:
       strict(~S.push, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
              G.execute(y, env, S.Exact{}), G.execute(y, env, S.Modulo{m}),

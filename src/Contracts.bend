@@ -119,6 +119,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.RowCell{enforce(x, rules), enforce(y, rules)}
     case G.PushRow{x, y}:
       G.PushRow{enforce(x, rules), enforce(y, rules)}
+    case G.Revise{x, y}:
+      G.Revise{enforce(x, rules), enforce(y, rules)}
     case G.Push{x, y}:
       G.Push{enforce(x, rules), enforce(y, rules)}
     case G.StoreByte{x, y}:

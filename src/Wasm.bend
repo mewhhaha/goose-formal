@@ -1041,12 +1041,28 @@ def scratch() -> Nat:
 
 # A by-value temporary can be larger than the writer reservation.
 # Use the actual size from the frame allocation prefix when present.
-def allowance(code: Code) -> Nat:
+def frame_size(code: Code) -> Nat:
   match code:
     case Step{ReadFrame{}, Step{Tee{i}, Step{Small32{+n}, Step{Add32{}, tail}}}}:
       Bool.pick(Nat, Nat.is_gt(n, scratch()), n, scratch())
     case _:
       scratch()
+
+# A frameless wrapper can pass its entire scratch region to the
+# first direct callee. Stop at control flow or a frame access. The
+# machine still checks every allocation against this one shared budget.
+def forwarded_frame(code: Code) -> Nat:
+  match code:
+    case Step{ReadFrame{},tail}: scratch()
+    case Step{WriteFrame{},tail}: scratch()
+    case Step{inst,tail}: forwarded_frame(tail)
+    case Call{index,arity,body,tail}: frame_size(body)
+    case _: scratch()
+
+def allowance(code: Code) -> Nat:
+  match code:
+    case Block{body,tail}: forwarded_frame(body)
+    case other: frame_size(other)
 
 def pages(ls: Locals) -> Bool:
   match ls:
