@@ -12,6 +12,7 @@ from tools.manifest import diagnose
 from trusted.contracts import read_contracts
 from trusted.layout import checked_indices, layout
 from trusted.obligations import require_total
+from trusted.wasm import decode
 
 
 HELPERS = {"new_node", "parse_node", "life_new_set", "cg_local"}
@@ -38,6 +39,24 @@ def result_laws(work, ir, root, model):
         shutil.copyfile(directory / name, work / name)
     shutil.copyfile(Path(__file__).with_suffix(".bend"), work / "Check.bend")
     subprocess.run(["bend", "Check.bend", "--verdict"], check=True, cwd=work)
+
+
+def appended_rows(work, ir, root, indices, module, count, theorem):
+    # A nested call can update the second row, or add a third row to
+    # a chain. Check the optimized bodies with symbolic inputs.
+    captured = capture.capture_root(ir, root)
+    source = Path(ir["sources"][captured.evidence["functions"][0]["source"]])
+    target = decode(ir, captured, source, indices, module)
+    assert target.metadata["reserved_rows"] == count and target.metadata["reserved_row_bytes"] == 64 * count
+    code, _ = target.modules(captured, manual=True)
+    # Keep the byte, linkage and scratch proofs. The standalone theorem
+    # below states the machine result directly, without source agreement.
+    quotation, marker, _ = code.partition("law execution:")
+    assert marker
+    (work / "Target.bend").write_text(quotation)
+    shutil.copyfile(Path(__file__).with_name(theorem), work / "Check.bend")
+    subprocess.run(["bend", "Check.bend", "--verdict"], check=True, cwd=work)
+    print(f"Checked the {count}-row Wasm result for {captured.evidence['function']}.")
 
 
 def check(compiler, tree, work):
@@ -69,7 +88,8 @@ def check(compiler, tree, work):
     wasm, stats = work / "Module.wasm", work / "Stats.json"
     subprocess.run([compiler, "--library", "-O2", tree / "main.goose", "--wasm-stats", stats,
                     "-o", wasm], check=True)
-    indices = checked_indices(ir, layout(wasm.read_bytes()), json.loads(stats.read_bytes()))
+    module = layout(wasm.read_bytes())
+    indices = checked_indices(ir, module, json.loads(stats.read_bytes()))
     functions = {name: indices[accepted[name]] for name in sorted(SUPPORTED)}
     subprocess.run(["node", Path(__file__).with_suffix(".mjs"), wasm, json.dumps(functions)], check=True)
 
@@ -88,6 +108,10 @@ def check(compiler, tree, work):
     for (name, caller), model in zip(accepted.items(), models, strict=True):
         print(f"Checking {name}", flush=True)
         translation(work, ir, caller, model)
+        if name == "operation_index":
+            appended_rows(work, ir, caller, indices, module, 3, "row_index.bend")
+        if name == "check_expansion_fixed":
+            appended_rows(work, ir, caller, indices, module, 2, "row_expansion.bend")
         if name in imports:
             (work / imports[name]).write_bytes(model)
     result_laws(work, ir, root, new_node)
