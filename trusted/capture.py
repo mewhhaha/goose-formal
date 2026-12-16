@@ -891,6 +891,9 @@ class Projection:
                     prefixes.append(f"G.Let{{{output}n, {tree},")
         elif writer:
             tree = self.writer_body(fn, statements, scope, slots[0], writer)
+        elif (projected and [v["kind"] for v in statements] == [10, 20, 33]
+              and row(self.tokens, statements[1]["token"])["text"] == "push"):
+            tree = self.push_return(fn, statements, scope)
         else:
             require(statements and (statements[-1]["kind"] == 33 or
                     (statements[-1]["kind"] == 30 and projected and len(statements) >= 2
@@ -903,6 +906,127 @@ class Projection:
         self.definitions.append(f"def {label}() -> G.Expr:\n  G.Block{{{tree}}}")
         self.active.remove(key)
         return entry
+
+    def push_cell(self, part, field, scope):
+        """Check the expanded initializer against its column and literal default."""
+        ty = field["type_id"]
+        self.check_type(ty)
+        label = self.record(part)
+        require(ty in (4, 5, 6) and row(self.types, ty)["size"] == TYPES[ty][3] // 8
+                and part["kind"] == 48 and part["symbol"] == field["id"]
+                and part["type_id"] == ty and part["flags"] in (0, 1 << 24)
+                and part["captures"] == part["coerced_type"] == -1
+                and label["text"] == self.record(field)["text"], "wrong push initializer field")
+        value = row(self.nodes, part["right"])
+        token = self.record(value)
+        require(value["captures"] == value["coerced_type"] == -1, "implicit initializer conversion")
+        default = bool(part["flags"] & (1 << 24))
+        if default:
+            # Generated entries point back to the declaration, including
+            # when the record lives in a different module from the call.
+            original = row(self.nodes, field["right"])
+            self.record(original)
+            require(part["token"] == field["token"] and value["kind"] == original["kind"]
+                    and value["token"] == original["token"] and value["integer"] == original["integer"],
+                    "push default differs from declaration")
+        if value["kind"] == 12 and value["type_id"] == ty and value["integer"] == 0:
+            require(token["text"] == "0", "expected zero initializer")
+            return "G.Integer{0n}"
+        if value["kind"] == 18 and ty == 4:
+            one = row(self.nodes, value["left"])
+            require(value["type_id"] == 5 and value["integer"] == 22 and token["text"] == "-"
+                    and one["kind"] == 12 and one["type_id"] == 5 and one["integer"] == 1
+                    and one["captures"] == one["coerced_type"] == -1
+                    and self.record(one)["text"] == "1", "expected i32 minus one")
+            if default:
+                literal = row(self.nodes, original["left"])
+                self.record(literal)
+                require(literal["kind"] == 12 and literal["integer"] == 1 and literal["token"] == one["token"],
+                        "push default magnitude differs from declaration")
+            return "G.MaskWord{32n}"
+        require(not default and ty == value["type_id"] == 4 and value["kind"] == 45
+                and token["text"] == "as" and not value["flags"] & 512
+                and row(self.nodes, value["left"])["kind"] == 17
+                and row(self.nodes, value["left"])["type_id"] == 5,
+                "unsupported push initializer")
+        return self.term(value["id"], scope)
+
+    def push_item(self, item, table, scope, entry):
+        require(item["type_id"] == table["row"] and item["captures"] == item["coerced_type"] == -1,
+                "push item type mismatch")
+        if table["row"] == 5:
+            require(item["kind"] == 17, "expected i64 name for scalar push")
+            return "G.RowCell{" + self.term(item["id"], scope) + ", G.EmptyRow{}}"
+        require(table["fields"] and item["kind"] == 26 and self.record(item)["text"] == "{",
+                "expected a record constructor in push")
+        target = row(self.nodes, item["left"])
+        decl = row(self.nodes, row(self.types, table["row"])["declaration"])
+        require(target["kind"] == 38 and target["type_id"] == table["row"]
+                and target["symbol"] == decl["symbol"] and target["symbol"] >= 0
+                and self.record(target)["text"] == self.record(decl)["text"],
+                "push constructor differs from table element")
+        parts = list(chain(self.nodes, item["first"]))
+        require(len(parts) == len(table["fields"]), "incomplete push constructor")
+        entry["row_constructor"] = {"item": item["id"], "declaration": decl["id"]}
+        cells = [self.push_cell(part, row(self.nodes, field), scope)
+                 for part, field in zip(parts, table["fields"], strict=True)]
+        result = "G.EmptyRow{}"
+        for cell in reversed(cells):
+            result = f"G.RowCell{{{cell}, {result}}}"
+        return result
+
+    def push_return(self, fn, statements, scope):
+        """Only root bodies may return the saved index and the updated table."""
+        saved, call, ret = statements
+        entry = self.functions[fn["id"]]
+        require(entry["index"] == 0 and entry["results"] == [5] and entry.get("projected")
+                and row(self.types, entry["params"][0])["flags"] == 0
+                and saved["type_id"] == 5 and not saved["flags"] & (1 | (1 << 23)),
+                "expected a root append with a saved i64 index")
+        init = row(self.nodes, saved["right"])
+        length = init
+        if init["kind"] == 19:
+            require(self.record(init)["text"] == "+" and init["integer"] == 21
+                    and row(self.nodes, init["left"])["kind"] == 21, "expected a record offset")
+            length = row(self.nodes, init["right"])
+        require(init["type_id"] == 5 and length["kind"] == 20 and self.record(length)["text"] == "len"
+                and row(self.symbols, length["symbol"])["flags"] == 65, "expected a saved table length")
+        initial = self.term(init["id"], scope)
+        slot = self.bind(fn, saved, 10, scope)
+        label = row(self.nodes, call["left"])
+        sym = row(self.symbols, call["symbol"])
+        args = list(chain(self.nodes, call["first"]))
+        require(self.record(call)["text"] == self.record(label)["text"] == "push"
+                and label["kind"] == 17 and label["symbol"] == call["symbol"]
+                and sym["flags"] == 65 and sym["node"] == -1
+                and row(self.tokens, sym["name_token"])["text"] == "push"
+                and call["coerced_type"] == call["captures"] == -1 and len(args) == 2,
+                "expected the two-argument push builtin")
+        receiver, item = args
+        tab, table = self.member(receiver, scope, indexed=True)
+        owner = row(self.nodes, row(self.nodes, receiver["left"])["left"])
+        # The length read has already registered the table in the
+        # observed fields of its owner. Match the IR links, not names.
+        source = row(self.nodes, length["first"])
+        if source["kind"] == 18:
+            source = row(self.nodes, source["left"])
+        source_owner = row(self.nodes, row(self.nodes, source["left"])["left"])
+        result = row(self.types, call["type_id"])
+        require(owner["symbol"] == source_owner["symbol"] == row(self.nodes, fn["first"])["symbol"]
+                and receiver["symbol"] == source["symbol"]
+                and table["mode"] in ("inline", "dynamic")
+                and row(self.types, receiver["type_id"])["flags"] == 0
+                and result["kind"] == 7 and result["element"] == table["row"] and result["flags"] == 0,
+                "push must update the mutable table whose length was saved")
+        payload = self.push_item(item, table, scope, entry)
+        self.record(ret)
+        value = row(self.nodes, ret["first"])
+        require(ret["kind"] == 33 and ret["symbol"] == fn["symbol"] and value["next"] == -1
+                and value["kind"] == 17 and value["symbol"] == saved["symbol"]
+                and value["type_id"] == 5, "expected return of the saved append index")
+        index = self.term(value["id"], scope)
+        update = f"G.PushRow{{{tab}, {payload}}}"
+        return f"G.Let{{{slot}n, {initial}, G.Return{{G.Pair{{{index}, {update}}}}}}}"
 
     def edit_action(self, n, scope, slot):
         token = self.record(n)

@@ -94,41 +94,38 @@ fails acceptance. Run `make interfaces` when changing shared frontend checks.
 
 ### M1 — First delivery
 
-**Extractor implemented for the four M1 roots.** The
-[lowerer](../src/lower.goose) pairs the saved result with the changed
-table. It requires the length read and push to use the same receiver
-and field. Calls to these helpers still need a way to propagate their
-writes to the caller.
+**All four roots now reach Wasm proof generation.** The
+[extractor](../src/lower.goose) and independent [IR capture](../trusted/capture.py)
+both model one push to the table whose length was saved. The result pairs
+the saved index (plus the parameter count in `cg_local`) with the updated
+table. [Source checking](../trusted/syntax.py) checks explicit arguments
+at the call site and omitted defaults against the original struct, even
+when it lives in a different file. This rule covers root functions only.
+Calls to these helpers still need to propagate the table change.
 
-Run `make m1-test` to check the [successful table update](../src/RowPush.bend)
-and [extracted models](../tests/row_push.bend). For arbitrary initial
-tables, Bend checks the two node indices with sample kind and token inputs,
-the set index and the local offset and post-state. A small [Goose fixture](../tests/row_push.goose)
-checks field order and default initialization. It also checks rejection
-of a mismatched receiver field and returning the new length.
-The [Wasm tests](../tests/row_push.mjs) exercise both node helpers with
-reserved storage, exhaustion and stack growth. They do not test node
-array relocation.
+Run `make m1-test` to replay the captured rows, compare the four
+[models](../tests/row_push.bend) with the independent interpreter and
+check that successful exact executions agree with wrapping arithmetic.
+[The append laws](../src/RowPush.bend) cover the saved index, length,
+inserted row and unchanged prefix. The tests reject wrong receivers,
+returns, field bindings and defaults. The [Wasm tests](../tests/row_push.mjs)
+exercise both node helpers with reserved storage, exhaustion and stack
+growth. Array relocation remains untested.
 
-`make m1-goals` still stops at the independent [IR capture](../trusted/capture.py).
-The pinned push statements are 22309 in `new_node` and 40371 in
-`parse_node`. The interpreter needs a checked representation of the
-constructor, including omitted defaults, and the table write before
-the two bodies can progress to Wasm proof generation.
+Run `make m1-goals` to generate four unchecked drafts. Automatic
+`Safety.total` still leaves a fault branch for the two node helpers
+(checked narrowing) and `cg_local` (index addition). A source-only
+`--auto --library` proof of `life_new_set` replays, but `--auto --wasm -O2`
+stops at `Target.execution`. None of the four counts toward M1 yet.
 
-1. **Vertical slice, 217 bodies.** In [capture](../trusted/capture.py)
-   and [syntax](../trusted/syntax.py), recognize saving a length, pushing a
-   constructed element and returning the saved index. Bind the receiver
-   once. Model the pre-state, initialized fields, post-state and result
-   in [Goose semantics](../src/Goose.bend). Connect the optimized stores
-   and growth path through [Wasm decoding](../trusted/wasm.py) and
-   [Wasm semantics](../src/Wasm.bend). Add laws and both node functions
-   to [the compiler plan](../examples/compiler.json).
-2. **Generalize, 219 bodies.** Support default record fields for
-   `life_new_set` and a scalar append with the parameter-count offset
-   for `cg_local`. Reuse one append rule across all four functions.
-   The existing [byte append check](../trusted/append.py) has a narrower
-   signature and cannot establish these body proofs.
+1. **Vertical slice, 217 bodies.** Prove the node casts safe on admitted
+   inputs. Connect the optimized stores and growth path to the logical
+   update in [Wasm semantics](../src/Wasm.bend). Add laws and both
+   node functions to [the compiler plan](../examples/compiler.json).
+2. **Generalize, 219 bodies.** Apply the Wasm proof to the default record
+   in `life_new_set` and scalar append in `cg_local`. Prove the index
+   addition safe. The existing [byte append check](../trusted/append.py)
+   has a narrower signature and cannot establish these body proofs.
 3. **Acceptance.** Exercise empty, non-empty with spare capacity, forced
    growth and exhausted storage. On success prove length increases by
    one, the old prefix is unchanged, the last element has the expected

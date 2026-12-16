@@ -1823,7 +1823,7 @@ fn emit_push(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     work.row_push = true;
     out.append("S.apply(~S.pair, ");
     emit_result(c, call.next, work, out);
-    out.append(str(", S.apply(~R.push, S.member(v", slot, ", ", ordinal, "n), "));
+    out.append(str(", S.apply(~S.push_row, S.member(v", slot, ", ", ordinal, "n), "));
     push_item(c, receiver.next, element, work, out);
     out.append("))");
 }

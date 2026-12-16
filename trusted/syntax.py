@@ -309,6 +309,8 @@ class Checked:
                         if n["kind"] == 3}
         self.builtins = {s["id"]: self.tokens[s["name_token"]]["text"] for s in rows["symbols"]
                          if s["flags"] & 64 and s["name_token"] in self.tokens}
+        self.row_constructors = {c["item"]: c["declaration"] for f in evidence["functions"]
+                                 if (c := f.get("row_constructor"))}
         self.bindings = {}
         self.positions = {}
         for i, t in self.tokens.items():
@@ -327,6 +329,35 @@ class Checked:
             seen.add(head)
             yield self.nodes[head]
             head = self.nodes[head]["next"]
+
+    def row_fields(self, index, parts):
+        # A synthesized argument belongs to the struct declaration, which
+        # may be imported. Only explicit arguments occur at the call site.
+        decl = self.nodes[self.row_constructors[index]]
+        caller = self.module
+        try:
+            parser = self.parser(decl)
+            parser.take("struct")
+            require(parser.name() == self.at(decl), "wrong row declaration")
+            parser.take("{")
+            for field, part in zip(self.children(decl["first"]), parts, strict=True):
+                require(parser.name() == self.at(field), "wrong row field order")
+                parser.take(":")
+                require(parser.type_name() == TYPES[field["type_id"]][0], "wrong row field type")
+                default = parser.expression() if parser.accept("=") else None
+                if part["flags"] & (1 << 24):
+                    require(default is not None and default == self.shape(part["right"]),
+                            "row default differs from source")
+                if field["next"] != -1:
+                    parser.take(",")
+            parser.accept(",")
+            parser.take("}")
+        finally:
+            self.module = caller
+        # The checked constructor lists fields by ordinal. Restore source
+        # order for named arguments after checking that each is pure.
+        return tuple(sorted((self.at(v), self.shape(v["right"])) for v in parts
+                            if not v["flags"] & (1 << 24)))
 
     def shape(self, index):
         if index == -1:
@@ -403,7 +434,10 @@ class Checked:
         if k == 24:
             return "array", token, tuple(self.shape(v["id"]) for v in items)
         if k == 26:
-            fields = tuple((self.at(v) if v["token"] != -1 else None, self.shape(v["right"])) for v in items)
+            if index in self.row_constructors:
+                fields = self.row_fields(index, list(items))
+            else:
+                fields = tuple((self.at(v) if v["token"] != -1 else None, self.shape(v["right"])) for v in items)
             return "product", token, self.at(self.nodes[left]), fields
         if k in (27, 28):
             return ("if" if k == 27 else "while"), token, self.shape(left), self.shape(right), self.shape(n["third"])

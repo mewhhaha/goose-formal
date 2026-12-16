@@ -496,6 +496,8 @@ def uninvert(+x: S.Value, +yes: S.Value, +no: S.Value) ->
       {==}
     case S.Good{S.Row{cells}}:
       {==}
+    case S.Good{S.PendingRow{cells}}:
+      {==}
     case S.Good{S.EmptyRecord{}}:
       {==}
     case S.Good{S.Field{key,value,rest}}:

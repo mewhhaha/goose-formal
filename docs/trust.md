@@ -64,6 +64,17 @@ relationships between members. One certificate covers only one member.
 | Archive coverage | [modulecheck.py](../trusted/modulecheck.py) reconstructs the inventory and member identities. | The chosen scope and compiler enumeration are complete for the intended project. Unchecked callers and platform providers need separate evidence. |
 | Acceptance of evidence | [record.py](../trusted/record.py) records BendTT input. Replay or detached checking runs BendTT. | Soundness of BendTT, its Lean build and runtime, Python, the checker in use, SHA-256, local tools and host. Treat full replay as a build with trusted inputs. |
 
+### Saved indices and table updates
+
+The [M1 rule](implementation-plan.md#m1--first-delivery) covers a single
+push in a root function that returns a saved index. The interpreter checks
+scalar initializers before appending. It represents an i32 default of
+`-1` symbolically until insertion. [RowPush.materialized](../src/RowPush.bend)
+proves that this produces the same table as appending the decoded row.
+The source result pairs the index with the new logical table. It assumes
+storage is available. Source totality alone says nothing about allocation,
+relocation, physical stores or the updated table seen by a caller.
+
 ## Versions and provenance
 
 The checkpoint used goose-to-wasm `2ac92981326333b71a1e6b3c911c69171c149cca`,

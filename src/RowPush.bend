@@ -5,33 +5,24 @@ import ./Signed.bend as Z
 # A constructor builds cells in field declaration order. Preserve a
 # failed checked conversion instead of inserting a default value.
 def empty() -> S.Value:
-  S.Good{S.Row{Nil{}}}
+  S.Good{S.PendingRow{Nil{}}}
 
 def cons(value: S.Value, rest: S.Value) -> S.Value:
-  match value rest:
-    case S.Good{S.Word{x}} S.Good{S.Row{xs}}: S.Good{S.Row{x <> xs}}
-    case _ _: S.Fault{}
+  S.apply(~S.row_cell,value,rest)
 
 def minus_one32() -> S.Value:
-  S.word(Z.mask(32n))
+  S.boundary(False{},32n)
 
 # Logical table effect of one successful push. Allocation, physical row
 # layout and representability of the index are separate obligations.
 def extend(xs: List<&2,List<&2,Nat>>, row: List<&2,Nat>) -> List<&2,List<&2,Nat>>:
-  match xs:
-    case Nil{}: row <> Nil{}
-    case head <> tail: head <> extend(tail,row)
-
-def push(table: S.Atom, item: S.Atom) -> S.Value:
-  match table item:
-    case S.Table{xs} S.Row{row}: S.table(extend(xs,row))
-    case _ _: S.Fault{}
+  S.extend_rows(xs,row)
 
 # Evaluate the receiver once. Return the saved index and the updated
 # table, following the result / post-state convention for mutable calls.
 def run(+table: S.Value, item: S.Value) -> S.Value:
   saved = S.length(table)
-  updated = S.apply(~push,table,item)
+  updated = S.apply(~S.push_row,table,item)
   S.apply(~S.pair,saved,updated)
 
 law saved_index:
@@ -86,3 +77,12 @@ def prefix(xs,i,valid,row):
     case Nil{} 1n+n: match valid:
     case h <> t 0n: {==}
     case h <> t 1n+j: prefix(t,j,valid,row)
+
+def materialized(+xs: List<&2,List<&2,Nat>>, +cells: List<&2,S.Cell>) ->
+  {S.extend_cells(xs,cells) == extend(xs,S.materialize(cells)) : List<&2,List<&2,Nat>>}:
+  match xs:
+    case Nil{}: {==}
+    case +head <> +tail:
+      %materialized(tail,cells) :
+        {head <> S.extend_cells(tail,cells) == head <> _ : List<&2,List<&2,Nat>>}
+      {==}

@@ -37,6 +37,10 @@ type Expr is Data:
   EmptyBytes{}
   EmptyView{}
   Append{buffer: Expr, bytes: Expr}
+  EmptyRow{}
+  MaskWord{width: Nat}
+  RowCell{value: Expr, rest: Expr}
+  PushRow{table: Expr, row: Expr}
   Push{buffer: Expr, byte: Expr}
   StoreByte{buffer: Expr, change: Expr}
   Unsigned{operand: Expr}
@@ -196,6 +200,14 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.buffer(Nil{})
     case Append{x, y}:
       S.apply(~S.splice, execute(x, env, policy), execute(y, env, policy))
+    case EmptyRow{}:
+      S.Good{S.PendingRow{Nil{}}}
+    case MaskWord{width}:
+      S.boundary(False{},width)
+    case RowCell{x, y}:
+      S.apply(~S.row_cell, execute(x, env, policy), execute(y, env, policy))
+    case PushRow{x, y}:
+      S.apply(~S.push_row, execute(x, env, policy), execute(y, env, policy))
     case Push{x, y}:
       S.apply(~S.push, execute(x, env, policy), execute(y, env, policy))
     case StoreByte{x, y}:
@@ -303,6 +315,10 @@ def needs_expansion(e: Expr, +fixed: Bool) -> Bool:
       Bool.or(needs_expansion(record,fixed),needs_expansion(amount,fixed))
     case Append{buffer, bytes}:
       Bool.or(needs_expansion(buffer,fixed),needs_expansion(bytes,fixed))
+    case RowCell{x, y}:
+      Bool.or(needs_expansion(x,fixed),needs_expansion(y,fixed))
+    case PushRow{x, y}:
+      Bool.or(needs_expansion(x,fixed),needs_expansion(y,fixed))
     case Push{buffer, byte}:
       Bool.or(needs_expansion(buffer,fixed),needs_expansion(byte,fixed))
     case StoreByte{buffer, change}:
@@ -414,6 +430,10 @@ def expand(e: Expr, +env: Env) -> Expr:
       Advance{expand(record,env), expand(amount,env)}
     case Append{buffer, bytes}:
       Append{expand(buffer,env), expand(bytes,env)}
+    case RowCell{x, y}:
+      RowCell{expand(x,env), expand(y,env)}
+    case PushRow{x, y}:
+      PushRow{expand(x,env), expand(y,env)}
     case Push{buffer, byte}:
       Push{expand(buffer,env), expand(byte,env)}
     case StoreByte{buffer, change}:

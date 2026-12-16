@@ -111,6 +111,14 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.EmptyBytes{}
     case G.Append{x, y}:
       G.Append{enforce(x, rules), enforce(y, rules)}
+    case G.EmptyRow{}:
+      G.EmptyRow{}
+    case G.MaskWord{width}:
+      G.MaskWord{width}
+    case G.RowCell{x, y}:
+      G.RowCell{enforce(x, rules), enforce(y, rules)}
+    case G.PushRow{x, y}:
+      G.PushRow{enforce(x, rules), enforce(y, rules)}
     case G.Push{x, y}:
       G.Push{enforce(x, rules), enforce(y, rules)}
     case G.StoreByte{x, y}:

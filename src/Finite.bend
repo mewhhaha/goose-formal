@@ -137,6 +137,8 @@ def word(observed: S.Value, expected: Nat, ok: Passed(compare(observed, expected
       match ok:
     case S.Good{S.Row{cells}}:
       match ok:
+    case S.Good{S.PendingRow{cells}}:
+      match ok:
     case S.Good{S.EmptyRecord{}}:
       match ok:
     case S.Good{S.Field{key, value, rest}}:

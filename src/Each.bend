@@ -150,6 +150,8 @@ def call(~slot: Nat,
       match input:
     case S.Good{S.Row{cells}}:
       match input:
+    case S.Good{S.PendingRow{cells}}:
+      match input:
     case S.Good{S.EmptyRecord{}}:
       match input:
     case S.Good{S.Field{i,x,xs}}:

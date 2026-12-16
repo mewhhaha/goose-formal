@@ -2,6 +2,12 @@ import Base
 import ./Signed.bend as Z
 import ./Bits.bend as B
 
+# Keep all-ones defaults compact during construction. A checked field
+# conversion can still fault before any change to the table.
+type Cell is Data:
+  Scalar{value: Nat}
+  Ones{width: Nat}
+
 # Loaded words are unsigned magnitudes. A borrowed view keeps the original
 # buffer, an offset relative to its start, and a count of accessible bytes.
 type Atom is Data:
@@ -21,6 +27,7 @@ type Atom is Data:
   Table{rows: List<&2, List<&2, Nat>>}
   # A local read-only row holds the scalar fields at the binding site.
   Row{cells: List<&2,Nat>}
+  PendingRow{cells: List<&2,Cell>}
   EmptyRecord{}
   Field{ordinal: Nat, value: Atom, rest: Atom}
 
@@ -191,6 +198,38 @@ def shr_signed(value: Atom, count: Atom) -> Value:
 
 def table(rows: List<&2, List<&2, Nat>>) -> Value:
   Good{Table{rows}}
+
+# Logical effect of appending one initialized row. This describes the
+# successful path only. Physical storage and exhaustion belong to Wasm.
+def extend_rows(xs: List<&2,List<&2,Nat>>, row: List<&2,Nat>) -> List<&2,List<&2,Nat>>:
+  match xs:
+    case Nil{}: row <> Nil{}
+    case head <> tail: head <> extend_rows(tail,row)
+
+def materialize(cells: List<&2,Cell>) -> List<&2,Nat>:
+  match cells:
+    case Nil{}: Nil{}
+    case Scalar{x} <> t: x <> materialize(t)
+    case Ones{width} <> t: Z.mask(width) <> materialize(t)
+
+# Delay normalization of a 32-bit mask until the insertion point.
+# RowPush.materialized proves this equals extending with the decoded row.
+def extend_cells(xs: List<&2,List<&2,Nat>>, cells: List<&2,Cell>) -> List<&2,List<&2,Nat>>:
+  match xs:
+    case Nil{}: materialize(cells) <> Nil{}
+    case head <> tail: head <> extend_cells(tail,cells)
+
+def push_row(out: Atom, item: Atom) -> Value:
+  match out item:
+    case Table{xs} Row{row}: table(extend_rows(xs,row))
+    case Table{xs} PendingRow{cells}: table(extend_cells(xs,cells))
+    case _ _: Fault{}
+
+def row_cell(value: Atom, rest: Atom) -> Value:
+  match value rest:
+    case Word{x} PendingRow{xs}: Good{PendingRow{Scalar{x} <> xs}}
+    case Limit{False{},width} PendingRow{xs}: Good{PendingRow{Ones{width} <> xs}}
+    case _ _: Fault{}
 
 def rows(data: List<&2, List<&2, Nat>>) -> Nat:
   match data:

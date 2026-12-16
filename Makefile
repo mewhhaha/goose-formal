@@ -64,11 +64,12 @@ transforms:
 m1-test:
 	python3 tests/row_push.py "$(GOOSEW)" "$(SELFHOST)"
 
-# Generate proof obligations for the first two M1 bodies. This is a
-# separate integration check while projection support is in progress.
+# Generate proof obligations for each M1 body. Drafts are not proofs.
 m1-goals:
 	GOOSEW="$(GOOSEW)" ./gooxedo goals "$(SELFHOST)/main.goose" new_node --module "$(SELFHOST)/model.goose" --wasm -O2
 	GOOSEW="$(GOOSEW)" ./gooxedo goals "$(SELFHOST)/main.goose" parse_node --module "$(SELFHOST)/parser.goose" --wasm -O2
+	GOOSEW="$(GOOSEW)" ./gooxedo goals "$(SELFHOST)/main.goose" life_new_set --module "$(SELFHOST)/checker_lifetimes.goose" --wasm -O2
+	GOOSEW="$(GOOSEW)" ./gooxedo goals "$(SELFHOST)/main.goose" cg_local --module "$(SELFHOST)/codegen.goose" --wasm -O2
 
 test:
 	GOOSEW="$(GOOSEW)" python3 tests/check.py "$(GOOSEW)" "$(SELFHOST)"

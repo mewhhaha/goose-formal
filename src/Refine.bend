@@ -101,6 +101,8 @@ def choose(
       Unit{}
     case S.Good{S.Row{cells}}:
       Unit{}
+    case S.Good{S.PendingRow{cells}}:
+      Unit{}
     case S.Good{S.EmptyRecord{}}:
       Unit{}
     case S.Good{S.Field{key, value, rest}}:
@@ -315,6 +317,8 @@ def right(
       Unit{}
     case S.Good{S.Row{cells}}:
       Unit{}
+    case S.Good{S.PendingRow{cells}}:
+      Unit{}
     case S.Good{S.EmptyRecord{}}:
       Unit{}
     case S.Good{S.Field{key, value, rest}}:
@@ -378,6 +382,8 @@ def binary(
     case S.Good{S.Table{rows}}:
       Unit{}
     case S.Good{S.Row{cells}}:
+      Unit{}
+    case S.Good{S.PendingRow{cells}}:
       Unit{}
     case S.Good{S.EmptyRecord{}}:
       Unit{}
@@ -484,6 +490,8 @@ def resume_both(part: S.Atom,
     case S.Table{rows}:
       {==}
     case S.Row{cells}:
+      {==}
+    case S.PendingRow{cells}:
       {==}
     case S.EmptyRecord{}:
       {==}
@@ -628,6 +636,18 @@ def execute_simulation(e, env, m):
       {==}
     case G.Append{x, y}:
       strict(~S.splice, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
+             G.execute(y, env, S.Exact{}), G.execute(y, env, S.Modulo{m}),
+             execute_simulation(x, env, m), execute_simulation(y, env, m))
+    case G.EmptyRow{}:
+      {==}
+    case G.MaskWord{width}:
+      {==}
+    case G.RowCell{x, y}:
+      strict(~S.row_cell, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
+             G.execute(y, env, S.Exact{}), G.execute(y, env, S.Modulo{m}),
+             execute_simulation(x, env, m), execute_simulation(y, env, m))
+    case G.PushRow{x, y}:
+      strict(~S.push_row, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
              G.execute(y, env, S.Exact{}), G.execute(y, env, S.Modulo{m}),
              execute_simulation(x, env, m), execute_simulation(y, env, m))
     case G.Push{x, y}:

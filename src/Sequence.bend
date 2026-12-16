@@ -160,6 +160,8 @@ def branch(+test: S.Value, +early: Bool, +carry: S.Atom, +i: Nat, +rest: S.Value
       {==}
     case S.Good{S.Row{x}}:
       {==}
+    case S.Good{S.PendingRow{x}}:
+      {==}
     case S.Good{S.EmptyRecord{}}:
       {==}
     case S.Good{S.Field{x,y,z}}:
