@@ -1642,6 +1642,34 @@ emitted instructions at each site to the execution proof. Debug
 builds check ordinary cast failures in the runtime probes. There
 is no release-mode guarantee for out-of-range ordinary casts.
 
+### Rounding casts to floating point
+
+```sh
+src=../goose-to-wasm/selfhost
+./gooxedo frontend --source "$src/main.goose" --tree "$src" --prove-rounding -O2
+# Set receipt to the printed rounding.json path.
+./gooxedo replay "$receipt"
+python3 tests/rounding.py "$receipt"
+```
+
+[The checker](trusted/rounding.py) uses the source and IR cast inventory
+and direct call arguments. It finds a unique ordered match for conversion
+opcodes within each corresponding Wasm function, recording extra
+conversions separately. It checks full bodies for [simple exported
+probes](tests/rounding.goose). The selfhost sites are embedded inside
+larger expressions. Their opcode matches leave operand flow and control
+flow unproved.
+
+[Bend](src/Rounding.bend) proves that the first discarded bit, remaining
+nonzero bits and parity of the retained significand implement rounding to
+nearest with ties to even. For promotion from binary32 to binary64 it
+checks that shifting the significand by 29 bits preserves its magnitude
+when the exponent is adjusted. These are arithmetic laws on decoded
+finite magnitudes. Decoding, signs, exponent selection, overflow, special
+values and the mapping to Wasm are outside the laws. The runtime tests
+also exercise signed zeros, infinities and NaNs without comparing NaN
+payloads. Float-to-integer conversions are outside this projection.
+
 ### Integer division and remainder
 
 ```sh

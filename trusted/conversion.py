@@ -19,7 +19,7 @@ def numeric(a, index):
     return name
 
 
-def collect(a):
+def inventory(a):
     # A token can have several checked copies, for example after specializing
     # a function. Account for untyped rows and floating conversions separately.
     source = {(i, pos) for i in a.scope for pos, (_, word) in enumerate(a.sources[i].tokens)
@@ -78,8 +78,13 @@ def collect(a):
         counts["negative_literals" if (src, dst) == (5, 4) else "widened"] += 1
         calls.append((call, param, arg, groups.setdefault((src, dst, False), len(groups))))
     counts.update(explicit=len(sites), arguments=len(calls), proofs=len(groups))
-    a.counts.update({"cast_" + k: v for k, v in counts.items()})
     return dict(sites=sites, arguments=calls, excluded=excluded, counts=dict(counts), shapes=list(groups))
+
+
+def collect(a):
+    result = inventory(a)
+    a.counts.update({"cast_" + k: v for k, v in result["counts"].items()})
+    return result
 
 
 def shape(src, dst, wrap):

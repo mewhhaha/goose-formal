@@ -53,6 +53,7 @@ class Interfaces:
         self.bodies = {}
         self.parameters = {}
         self.integer_arguments = []
+        self.float_arguments = []
         self.declarations = {}
         for module in self.nodes:
             if module["kind"] != 0:
@@ -384,6 +385,8 @@ class Interfaces:
             self.counts["arguments_" + kind] += 1
             if kind in ("widened_integer", "negative_literal"):
                 self.integer_arguments.append((n["id"], param["id"], arg["id"]))
+            elif kind == "integer_to_float":
+                self.float_arguments.append((n["id"], param["id"], arg["id"]))
         self.counts["direct_calls" if root == decl["id"] else "specialized_calls"] += 1
 
     def uses(self):

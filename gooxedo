@@ -851,8 +851,9 @@ def compare_program(command, path, archive):
 
 def projection_models():
     from trusted import (access, append, bindings, bitwise, control, conversion, cursor, division, entry,
-                         lexer, literals, modules, precedence, producer, shift, stamp, summary, updates)
-    return {"entry": entry, "literals": literals, "cursor": cursor, "precedence": precedence, "lexer": lexer, "modules": modules,
+                         lexer, literals, modules, precedence, producer, rounding, shift, stamp, summary, updates)
+    return {"rounding": rounding, "entry": entry, "literals": literals, "cursor": cursor,
+            "precedence": precedence, "lexer": lexer, "modules": modules,
             "bitwise": bitwise, "division": division, "shifts": shift, "casts": conversion, "bindings": bindings,
             "interner": producer, "append": append, "summary": summary, "stamp": stamp,
             "writes": updates, "reads": access, "control": control}
@@ -991,6 +992,7 @@ def main():
     cmd.add_argument("--prove-bitwise", action="store_true", help="prove finite bitwise operations at their Wasm carrier widths")
     cmd.add_argument("--prove-shifts", action="store_true", help="prove masked shift counts and finite integer shift models")
     cmd.add_argument("--prove-division", action="store_true", help="prove 64-bit division and remainder models and match direct exported bodies")
+    cmd.add_argument("--prove-rounding", action="store_true", help="check rounding and direct conversion bodies for float casts")
     cmd.add_argument("--prove-casts", action="store_true", help="prove finite integer conversion models in Bend")
     cmd.add_argument("--prove-bindings", action="store_true", help="prove lexical variable selection in Bend")
     cmd.add_argument("--prove-control", action="store_true", help="prove statement control transfers in Bend")
@@ -1144,6 +1146,13 @@ def main():
             if args.prove_layouts:
                 print(f"Bend proved field bounds, separation and byte preservation for {len(layouts)} records.")
                 print(result["layouts"])
+            if args.prove_rounding:
+                print(f"Matched {counts['rounding_sites']} casts to float and {counts['rounding_arguments']} "
+                      f"implicit arguments in {counts['rounding_patterns']} patterns "
+                      f"across {counts['rounding_sequences']} Wasm instruction sequences. "
+                      f"Excluded {counts['rounding_extra']} extra conversions. "
+                      f"Checked {counts['rounding_bodies']} direct bodies.")
+                print(result["rounding"])
             if args.prove_casts:
                 print(f"Bend proved {counts['cast_proofs']} integer conversion models covering "
                       f"{counts['cast_explicit']} casts and {counts['cast_arguments']} implicit arguments.")

@@ -123,6 +123,25 @@ passed 243 result checks against BigInt arithmetic. Debug also passed
 failed proof checking. The comparisons use separate functions compiled
 for these tests. They do not execute all cast sites in the compiler.
 
+### Floating conversions
+
+The [rounding projection](../README.md#rounding-casts-to-floating-point)
+covers the 33 explicit conversions excluded by the integer checker
+and four implicit signed integer arguments. The explicit sites include
+13 integer conversions, nine demotions and eleven promotions. Across
+the ten containing functions both optimization levels matched all 37
+sites by instruction order. The optimized compiler had two extra
+conversions in function 1760, which were left unmatched.
+
+All seven type and policy patterns also occurred as direct exported
+test functions. Each of four builds (release and debug, each at both
+optimization levels) passed 15,115 checks. Probes include integers
+one unit either side of a rounding midpoint, all normal binary32
+exponents, subnormals and overflow. A signed opcode substituted for
+an unsigned conversion, ambiguous matches and two altered rounding
+laws were rejected. These checks do not transfer the probe bodies'
+results to the enclosing compiler functions.
+
 ### Lexical variable lookup
 
 The optimized compiler's [binding projection](../README.md#lexical-variable-lookup)
