@@ -408,7 +408,7 @@ class Target:
             locals_ = f"W.FlagAt{{{a & 127}n, {a >> 7 & 127}n, {a >> 14}n, p{i}, {locals_}}}"
         first = 0
         for index, layout in enumerate(capture.records):
-            writable = (not capture.results and not capture.evidence["functions"][0].get("guarded_push")
+            writable = (not capture.results and not capture.emission and not capture.evidence["functions"][0].get("guarded_push")
                         and not layout["name"].startswith("const "))
             cells = "W.Unknown{}"
             for i, field in reversed(list(enumerate(layout["observed"], first))):
@@ -534,10 +534,11 @@ class Target:
         # Suggest stable aliases for proofs that reason about a repeated
         # writer call. The name only picks a candidate. The call's index,
         # arity, linked instructions and execution are checked separately.
-        if capture.writer:
-            if capture.writer.get("growth"):
-                definitions += f"\n\ndef growth_stride() -> Nat:\n  {capture.writer['growth']}n"
-            if capture.writer.get("record"):
+        if capture.writer or capture.emission:
+            writer = capture.writer or {}
+            if writer.get("growth"):
+                definitions += f"\n\ndef growth_stride() -> Nat:\n  {writer['growth']}n"
+            if writer.get("record"):
                 definitions += f"\n\ndef growth_images() -> W.Slot:\n  {images}"
             loops = {f["function"] for f in capture.evidence["functions"]
                      if f.get("writer", {}).get("loop_bound")}
@@ -744,8 +745,15 @@ def decode(ir, captured, source, indices, module):
                "returned view needs one input buffer or static literals")
     if images and images.views:
         meta["static_views"] = [module.image(a, n) for a, n in sorted(images.views)]
-    for table in captured.tables.values():
+    if emission := captured.emission:
+        spare, lengths = writer_space(ir, functions[emission["writer"]:])
+        expect(not lengths and spare == emission["capacity"], "unsupported byte reservation")
+        meta["spare_bytes"] = spare
+    for i, table in captured.tables.items():
         if table.get("append"):
+            if emission and captured.fields[i]["ordinal"] == emission.get("locals"):
+                meta["reserved_local_bytes"] = table["stride"]
+                continue
             expect("reserved_row_bytes" not in meta, "multiple table writes")
             count = functions[0].get("append_count", 1)
             expect(1 <= count <= 255 and table["stride"] * count < 1 << 32, "invalid row reservation")

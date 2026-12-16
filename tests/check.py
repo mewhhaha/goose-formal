@@ -1150,7 +1150,7 @@ def compiler_runtime(name, folder):
     import keywords
     import lookahead
 
-    if name == "cg_record":
+    if name in events.CASES:
         events.check(folder)
     elif name in grow32.NAMES:
         grow32.check(folder)

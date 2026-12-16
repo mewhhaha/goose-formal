@@ -24,6 +24,17 @@ RECORD = [
     ("stack restore", "200324000b", "200424000b"),
 ]
 
+CONTROL = [
+    ("code points to locals", "41056a410410fd17410410fd1728020021032001",
+     "41096a410410fd17410410fd1728020021032001"),
+    ("lost opcode bit", "42ff0183a7", "42fe0183a7"),
+    ("short event copy", "4109fc0a0000", "4108fc0a0000"),
+    ("stale byte cursor", "20062008360200", "20062007360200"),
+    ("wrong code length", "20032005360204", "20032005360200"),
+]
+
+CASES = {"cg_record": RECORD, "cg_control": CONTROL}
+
 
 def check_source(folder):
     rows = json.loads((folder / "CheckedRows.json").read_bytes())
@@ -89,14 +100,15 @@ def check(folder):
     subprocess.run(["node", ROOT / "tests/events.mjs", folder], check=True)
     if record["function"] == "cg_record":
         check_source(folder)
-        reject(folder, record, RECORD)
+    if record["wasm"]["optimization"] == 2:
+        reject(folder, record, CASES[record["function"]])
 
 
 if __name__ == "__main__":
     path = Path(sys.argv[1])
     receipt = json.loads(path.read_bytes())
     if "functions" in receipt:
-        events = [entry for entry in receipt["functions"] if entry["function"] == "cg_record"]
+        events = [entry for entry in receipt["functions"] if entry["function"] in CASES]
         assert events
         for entry in events:
             check(member(path.parent, entry["root"]).parent)

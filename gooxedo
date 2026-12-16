@@ -40,7 +40,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "Narrowing.bend", "Intervals
                      "PathSearch.bend", "LinkedGuard.bend", "Assume.bend", "Mask.bend", "MaskWrite.bend", "Leb.bend",
                      "Groups.bend", "LebWrite.bend", "LebMachine.bend", "Complement.bend",
                      "Sleb.bend", "SignedGroups.bend", "SignedWrite.bend", "SignedMachine.bend",
-                     "Width.bend", "WidthMachine.bend", "Rows.bend", "RowPush.bend", "NodeWrites.bend", "NodeLinks.bend", "ArraySymbol.bend", "Parts.bend",
+                     "Width.bend", "WidthMachine.bend", "Rows.bend", "RowPush.bend", "Event.bend", "NodeWrites.bend", "NodeLinks.bend", "ArraySymbol.bend", "Parts.bend",
                      "LebCall.bend", "Fields.bend", "FieldCalls.bend", "Octet.bend", "Immediate.bend",
                      "ImmediateMachine.bend", "Memarg.bend", "Arithmetic.bend",
                      "Residue.bend", "SignedOrder.bend", "SignedMath.bend",
@@ -255,6 +255,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
                              if captured.integer_slices else {}),
                           **({"globals": captured.globals} if captured.globals else {}),
                           **({"writer": captured.writer} if captured.writer else {}),
+                          **({"emission": captured.emission} if captured.emission else {}),
                           **({"projected": captured.projected} if captured.projected else {}),
                           **({"product": captured.product} if captured.product else {})},
         }))
@@ -575,7 +576,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 f"{stride} * max(0, signed(request) - length) writable bytes before the control block. "
                 "Length and addresses fit u32. The header, payload and allocator metadata are "
                 "disjoint and within fewer than 65536 pages.")
-        elif captured.writer:
+        elif captured.writer or captured.emission:
             capacity = str(receipt["wasm"]["spare_bytes"])
             if lengths := receipt["wasm"].get("spare_lengths"):
                 capacity += "".join(f" + len(p{i})" for i in lengths)
@@ -586,6 +587,16 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 "Its arena cursor is at the end of the buffer, at or above the arena floor, with "
                 f"{capacity} writable bytes before the control block. "
                 "Header, payload and allocator metadata are disjoint and within fewer than 65536 pages.")
+            if captured.emission:
+                receipt["assumptions"].append(
+                    "Each output array has a separate exclusive arena. Their headers, payloads, "
+                    "control blocks and reservations are mutually disjoint and disjoint from scratch "
+                    "and the enclosing record. The byte buffer length plus its reservation fits u32.")
+                if size := receipt["wasm"].get("reserved_local_bytes"):
+                    receipt["assumptions"].append(
+                        f"The locals arena has a reserved {size}-byte row before its control block. "
+                        "Its cursor is at the array end at or above the floor. The length can increase "
+                        "by one without u32 overflow. The cursor, header length and row are writable.")
         elif captured.memory and (captured.reference or 12 in captured.parameters):
             receipt["assumptions"].append(
                 "The immutable slice occupies valid linear memory at its packed address, "

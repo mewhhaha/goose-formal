@@ -50,6 +50,7 @@
   {"function": "life_new_set", "module": "checker_lifetimes.goose", "proofs": "row_push/set"},
   {"function": "cg_local", "module": "codegen.goose", "proofs": "row_push/local", "contracts": "row_push/local/conditions.json"},
   {"function": "cg_record", "module": "codegen.goose", "proofs": "events/record", "contracts": "events/record/conditions.json"},
+  {"function": "cg_control", "module": "codegen.goose", "proofs": "events/control", "contracts": "events/control/conditions.json"},
   {"function": "lex_hex", "module": "lexer.goose", "proofs": "lexer/hex"},
   {"function": "lex_digit", "module": "lexer.goose", "proofs": "lexer"},
   {"function": "source_absolute", "module": "sources.goose", "proofs": "paths/absolute"},

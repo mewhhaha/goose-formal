@@ -562,6 +562,8 @@ def loaded16(value: Slot) -> Slot:
 
 def loaded32(value: Slot) -> Slot:
   match value:
+    case Output{h, xs, n, image}:
+      Output{h, xs, n, image}
     case Header{ptr, packed}:
       Header{ptr, packed}
     case Full32{v}:
@@ -803,10 +805,18 @@ def column_size(width: Width) -> Nat:
     case Halfword{}: 2n
     case _: 1n
 
-# Inlined constructors can reserve the whole batch in one frame,
-# with one slot per row. Separate calls reuse the slot at offset zero.
-def row_slot(top: Nat, stride: Nat, limit: Nat, pos: Nat) -> Nat:
-  Bool.pick(Nat,Nat.is_eq(top,Nat.mul(limit,stride)),pos,0n)
+# A single inlined constructor can follow other temporaries. Remember
+# where its first column landed. The other stores and the eventual copy
+# must use exactly that base. A batch uses one slot per row or reuses 0.
+def row_slot(mem: Locals, top: Nat, stride: Nat, limit: Nat, pos: Nat) -> Nat:
+  match mem:
+    case SetAt{0n,Frame{at},BaseLocals{}}: at
+    case _: Bool.pick(Nat,Nat.is_eq(top,Nat.mul(limit,stride)),pos,0n)
+
+def row_start(mem: Locals, limit: Nat, offset: Nat, at: Nat) -> Locals:
+  match mem limit offset:
+    case BaseLocals{} 1n 0n: SetAt{0n,Frame{at},BaseLocals{}}
+    case old _ _: old
 
 # Store a whole column in the private frame. Match both the physical
 # offset and the store width. The schema covers every byte in the row.
@@ -815,7 +825,9 @@ def stage(at: Nat, n: Nat, value: S.Cell, ls: Locals, stack: Stack, state: State
     case Writing{sp,Nil{},Nil{},+used,+pos,cap,Area{+top,mem,Building{+stride,+limit,layout,Column{offset,i,width,rest},xs,cells,False{},added}}}:
       +at = at
       +n = n
-      expected = Nat.add(row_slot(top,stride,limit,pos),offset)
+      +offset = offset
+      +mem = row_start(mem,limit,offset,at)
+      expected = Nat.add(row_slot(mem,top,stride,limit,pos),offset)
       good = Bool.and(Nat.is_eq(at,expected),Bool.and(Nat.is_eq(n,column_size(width)),Nat.is_le(Nat.add(at,n),top)))
       area : Workspace = Area{top,mem,Building{stride,limit,layout,rest,xs,value <> cells,False{},added}}
       ready = Bool.and(Nat.is_lt(used,limit),Nat.is_eq(pos,Nat.mul(used,stride)))
@@ -1263,11 +1275,11 @@ def transfer(src: Slot, +state: State, n: Nat, dst: Slot, ls: Locals, s: Stack) 
       copy_row(dst, width, stride, data, ls, s, sp, top)
     case Frame{at} Returning{base, out, bytes, top} 16n:
       copy_record(at, dst, ls, s, Returning{base, out, bytes, top})
-    case Frame{+at} Writing{sp,prefix,suffix,+n,+pos,+cap,Area{+top,mem,Building{+stride,+limit,layout,Unknown{},xs,cells,False{},added}}} +width:
+    case Frame{+at} Writing{sp,prefix,suffix,+n,+pos,+cap,Area{+top,+mem,Building{+stride,+limit,layout,Unknown{},xs,cells,False{},added}}} +width:
       area : Workspace = Area{top,mem,Building{stride,limit,layout,Unknown{},xs,cells,True{},added}}
       flow : Flow = Run{ls,s,Writing{sp,Nil{},Nil{},n,pos,cap,area}}
       aligned = Bool.and(Nat.is_lt(n,limit),Nat.is_eq(pos,Nat.mul(n,stride)))
-      source = Bool.and(Nat.is_eq(at,row_slot(top,stride,limit,pos)),Nat.is_le(Nat.add(at,width),top))
+      source = Bool.and(Nat.is_eq(at,row_slot(mem,top,stride,limit,pos)),Nat.is_le(Nat.add(at,width),top))
       fits = Bool.and(Nat.is_le(Nat.add(pos,width),cap),source)
       Fork{Bool.and(aligned,Bool.and(Nat.is_eq(width,stride),fits)),table_copy(prefix,suffix,copy_to_frontier(dst,pos,flow)),Trap{}}
     case ptr +st k:
@@ -2320,24 +2332,30 @@ def appended(index: Slot, rows: List<&2,List<&2,Nat>>) -> S.Value:
     case Long{idx}: S.Good{S.Pair{S.Word{idx},S.Table{rows}}}
     case _: S.Fault{}
 
+# Select the output representation before looking inside its prefix.
+# An arbitrary byte prefix need not reduce to a list constructor.
+def observe_write(image: Slot, prefix: List<&2,Nat>, suffix: List<&2,Nat>, length: Nat, cursor: Nat, spare: Nat) -> S.Value:
+  match image prefix suffix length cursor:
+    case Building{stride,1n,layout,cols,xs,Nil{},False{},Nil{}} Nil{} Nil{} 0n 0n:
+      S.table(xs)
+    case Building{stride,1n,layout,cols,xs,Nil{},False{},row <> Nil{}} Nil{} Nil{} 1n +pos:
+      ok = Bool.and(Nat.is_eq(pos,spare),Nat.is_eq(pos,stride))
+      S.choose(S.bit(ok),S.table(S.extend_cells(xs,row)),S.Fault{})
+    case Building{_,_,_,_,_,_,_,_} _ _ _ _: S.Fault{}
+    case _ xs +ys n pos:
+      ok = Bool.and(Nat.is_eq(n,S.count(ys)),Nat.is_eq(pos,S.count(ys)))
+      S.choose(S.bit(ok),S.Good{S.Buffer{xs,ys}},S.Fault{})
+
 # Decode an ABI result only when the original global has been restored.
 def observe(f: Flow) -> S.Value:
   match f:
-    # A conditional, void row push can stop without touching the table.
-    # The successful push path must still publish exactly one whole row.
-    case Run{ls,EmptyStack{},Writing{Saved{},Nil{},Nil{},0n,0n,cap,Area{0n,mem,Building{stride,1n,layout,cols,xs,Nil{},False{},Nil{}}}}}:
-      S.table(xs)
-    case Run{ls,EmptyStack{},Writing{Saved{},Nil{},Nil{},1n,+pos,+cap,Area{0n,mem,Building{stride,1n,layout,cols,xs,Nil{},False{},row <> Nil{}}}}}:
-      ok = Bool.and(Nat.is_eq(pos,cap),Nat.is_eq(pos,stride))
-      S.choose(S.bit(ok),S.table(S.extend_cells(xs,row)),S.Fault{})
     case Run{ls,Push{idx,EmptyStack{}},Writing{Saved{},Nil{},Nil{},n,+cursor,cap,Area{0n,mem,Building{stride,+limit,layout,cols,xs,Nil{},False{},added}}}}:
       exact = Bool.and(Nat.is_eq(n,limit),Bool.and(Nat.is_eq(cursor,cap),Nat.is_eq(cursor,Nat.mul(limit,stride))))
       S.choose(S.bit(exact),appended(idx,materialized_rows(added,xs)),S.Fault{})
     case Run{ls, EmptyStack{}, Editing{Saved{}, fields}}:
       snapshot(fields)
-    case Run{ls, EmptyStack{}, Writing{Saved{}, prefix, +suffix, length, cursor, spare, Area{0n, bytes, image}}}:
-      ok = Bool.and(Nat.is_eq(length, S.count(suffix)), Nat.is_eq(cursor, S.count(suffix)))
-      S.choose(S.bit(ok), S.Good{S.Buffer{prefix, suffix}}, S.Fault{})
+    case Run{ls, EmptyStack{}, Writing{Saved{}, prefix, suffix, length, cursor, spare, Area{0n, bytes, image}}}:
+      observe_write(image,prefix,suffix,length,cursor,spare)
     case Run{ls, stack, Returning{Plain{Saved{}}, out, scratch, 0n}}:
       indirect(stack, out)
     case Run{ls, stack, Returning{Borrowed{Saved{}, data, pos}, out, scratch, 0n}}:
@@ -2832,3 +2850,146 @@ def grow_record(code: Code, ls: Locals, +m: Nat) -> S.Value:
       +n = S.rows(xs)
       record_steps(S.shortfall(n,S.requested(t)),record_plan(record_loop(code),m),width,images,xs,n,t,h,m)
     case _: S.Fault{}
+
+# A record emitter borrows distinct dynamic arrays in program order.
+# Interpret each region of the quoted code with just its active arena.
+# The boundaries are empty operand stacks, except for the actual result
+# of the optional local allocator. Never carry a pointer to a previous
+# arena or an initialized scratch byte across a change of ownership.
+type Allocation is Data:
+  NoAllocation{}
+  Allocated{rows: List<&2,List<&2,Nat>>}
+
+def emit_return(flow: Flow, +rows: List<&2,List<&2,Nat>>, +events: S.Value) -> S.Value:
+  match flow:
+    case Run{ls,Push{Wide{i},EmptyStack{}},st}:
+      local : S.Value = S.Good{S.Pair{S.Word{i},S.Table{rows}}}
+      S.apply(~S.pair,local,S.apply(~S.pair,events,observe(Run{ls,EmptyStack{},st})))
+    case Fork{b,y,n}:
+      S.choose(S.bit(b),emit_return(y,rows,events),emit_return(n,rows,events))
+    case _: S.Fault{}
+
+def emit_finish(allocated: Allocation, events: S.Value, flow: Flow) -> S.Value:
+  match allocated:
+    case NoAllocation{}: S.apply(~S.pair,events,observe(flow))
+    case Allocated{rows}: emit_return(flow,rows,events)
+
+def emit_scalar(slot: Slot) -> Slot:
+  match slot:
+    case Long{x}: Wide{x}
+    case Frame{at}: Frame{at}
+    case _: Unknown{}
+
+# Preserve the actual last assignment of every local, including shadows.
+# Only the original receiver can supply the new writable code reference.
+def writer_locals(ls: Locals, +out: Slot) -> Locals:
+  match ls:
+    case SetAt{0n,Record{_,0n,_},BaseLocals{}}: SetAt{0n,out,BaseLocals{}}
+    case SetAt{i,v,old}: SetAt{i,emit_scalar(v),writer_locals(old,out)}
+    case _: BaseLocals{}
+
+def emit_bytes(flow: Flow, +allocated: Allocation, +out: Slot, +tail: Code, +m: Nat) -> S.Value:
+  match flow out:
+    case Run{+ls,EmptyStack{},Writing{Saved{},Nil{},Nil{},n,pos,cap,Area{+top,mem,image}}}
+         Record{r,0n,Cell{off,Output{h,+xs,+room,Unknown{}},Unknown{}}}:
+      table : State = Writing{Saved{},Nil{},Nil{},n,pos,cap,Area{0n,mem,image}}
+      events = observe(Run{BaseLocals{},EmptyStack{},table})
+      output : Slot = Record{r,0n,Cell{off,Output{h,xs,room,Unknown{}},Unknown{}}}
+      next : State = Writing{Saved{},xs,Nil{},0n,0n,room,Area{top,BaseLocals{},Unknown{}}}
+      start : Flow = Run{writer_locals(ls,output),EmptyStack{},next}
+      emit_finish(allocated,events,exec(tail,start,m))
+    case Fork{b,y,n} dest:
+      +dest = dest
+      S.choose(S.bit(b),emit_bytes(y,allocated,dest,tail,m),emit_bytes(n,allocated,dest,tail,m))
+    case _ _: S.Fault{}
+
+# Optimized code wraps the inlined event in a block. Without inlining
+# it is a direct call with three arguments. Both execute in full.
+def emit_event(body: Code, exit: Code, f: Flow, allocated: Allocation, out: Slot, +m: Nat) -> S.Value:
+  match body:
+    case Step{i,next}:
+      emit_event(next,exit,exec(Step{i,End{}},f,m),allocated,out,m)
+    case Block{inner,next}:
+      emit_bytes(exec(Block{inner,End{}},f,m),allocated,out,Block{next,exit},m)
+    case Call{index,3n,fn,next}:
+      emit_bytes(exec(Call{index,3n,fn,End{}},f,m),allocated,out,Block{next,exit},m)
+    case _: S.Fault{}
+
+def frame_locals(ls: Locals, base: Locals) -> Locals:
+  match ls:
+    case BaseLocals{}: base
+    case SetAt{2n+i,v,old}: SetAt{2n+i,v,frame_locals(old,base)}
+    case _: BaseLocals{}
+
+def emit_start(body: Code, exit: Code, frame: Locals, top: Nat, record: Slot, arg: Nat, stack: Stack,
+               allocated: Allocation, out: Slot, m: Nat) -> S.Value:
+  match record:
+    case Record{r,0n,Cell{off,Header{h,Rows{p,9n,Reserved{+layout},+xs}},fields}}:
+      record : Slot = Record{r,0n,Cell{off,Header{h,Rows{p,9n,Reserved{layout},xs}},fields}}
+      image : Slot = Building{9n,1n,layout,layout,xs,Nil{},False{},Nil{}}
+      ls : Locals = SetAt{1n,Long{arg},SetAt{0n,record,BaseLocals{}}}
+      st : State = Writing{Saved{},Nil{},Nil{},0n,0n,9n,Area{top,BaseLocals{},image}}
+      emit_event(body,exit,Run{frame_locals(frame,ls),stack,st},allocated,out,m)
+    case _: S.Fault{}
+
+def emit_local(result: S.Value, tail: Code, exit: Code, frame: Locals, top: Nat, record: Slot,
+               arg: Nat, out: Slot, m: Nat) -> S.Value:
+  match result:
+    case S.Good{S.Pair{S.Word{i},S.Table{rows}}}:
+      emit_start(tail,exit,frame,top,record,arg,Push{Long{i},EmptyStack{}},Allocated{rows},out,m)
+    case _: S.Fault{}
+
+# Give the allocation call only the local table and its scalar inputs.
+# A zero scratch budget prevents it from borrowing the caller's frame.
+def emit_body(rest: Slot, body: Code, exit: Code, frame: Locals, top: Nat, r: Nat, +arg: Nat, prefix: Slot,
+              out: Slot, +m: Nat) -> S.Value:
+  match rest body:
+    case Cell{off,Header{h,Rows{p,8n,Reserved{layout},xs}},fields}
+         Step{Get{0n},Step{Get{1n},Call{idx,2n,fn,tail}}}:
+      header : Slot = Header{h,Rows{p,8n,Reserved{layout},xs}}
+      +r = r
+      local : Slot = Record{r,0n,Cell{off,header,fields}}
+      ls : Locals = SetAt{1n,Long{arg},SetAt{0n,local,BaseLocals{}}}
+      emit_local(run_in(fn,ls,m,10n,0n),tail,exit,frame,top,Record{r,0n,prefix},arg,out,m)
+    case Unknown{} code:
+      emit_start(code,exit,frame,top,Record{r,0n,prefix},arg,EmptyStack{},NoAllocation{},out,m)
+    case Cell{at,Long{x},Unknown{}} code:
+      match prefix:
+        case Cell{a,v,Cell{b,w,Cell{c,u,Unknown{}}}}:
+          fields : Slot = Cell{a,v,Cell{b,w,Cell{c,u,Cell{at,Long{x},Unknown{}}}}}
+          emit_start(code,exit,frame,top,Record{r,0n,fields},arg,EmptyStack{},NoAllocation{},out,m)
+        case _: S.Fault{}
+    case _ _: S.Fault{}
+
+def emit_inputs(body: Code, exit: Code, frame: Locals, top: Nat, ls: Locals, room: Nat, m: Nat) -> S.Value:
+  match ls:
+    case SetAt{1n,Long{arg},SetAt{0n,Record{+r,0n,Cell{a,table,Cell{b,flag,Cell{+c,Header{+h,Packed{p,n,+xs}},rest}}}},BaseLocals{}}}:
+      prefix : Slot = Cell{a,table,Cell{b,flag,Cell{c,Header{h,Packed{p,n,xs}},Unknown{}}}}
+      out : Slot = Record{r,0n,Cell{c,Output{h,xs,room,Unknown{}},Unknown{}}}
+      emit_body(rest,body,exit,frame,top,r,arg,prefix,out,m)
+    case _: S.Fault{}
+
+def emit_ready(f: Flow, +body: Code, +exit: Code, +ls: Locals, +room: Nat, +m: Nat) -> S.Value:
+  match f:
+    case Fork{b,y,n}:
+      S.choose(S.bit(b),emit_ready(y,body,exit,ls,room,m),emit_ready(n,body,exit,ls,room,m))
+    case Run{frame,EmptyStack{},Plain{Saved{}}}:
+      emit_inputs(body,exit,frame,0n,ls,room,m)
+    case Run{frame,EmptyStack{},Copying{Saved{},top,Unknown{}}}:
+      emit_inputs(body,exit,frame,top,ls,room,m)
+    case _: S.Fault{}
+
+# Run the stack reservation before opening any output. An unsupported
+# prologue, unbalanced stack or control transfer across a cut fails.
+def emit_head(code: Code, f: Flow, ls: Locals, room: Nat, +m: Nat) -> S.Value:
+  match code f:
+    case Step{i,tail} start:
+      emit_head(tail,exec(Step{i,End{}},start,m),ls,room,m)
+    case IfVoid{yes,tail} start:
+      emit_head(tail,exec(IfVoid{yes,End{}},start,m),ls,room,m)
+    case Block{body,exit} start:
+      emit_ready(start,body,exit,ls,room,m)
+    case _ _: S.Fault{}
+
+def emit(code: Code, ls: Locals, m: Nat, room: Nat) -> S.Value:
+  emit_head(code,Run{BaseLocals{},EmptyStack{},Plain{Saved{}}},ls,room,m)

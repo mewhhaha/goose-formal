@@ -148,6 +148,8 @@ class Capture:
 
     def machine(self, prefix, vals):
         args = f"{prefix}code(), {prefix}inputs({vals}), m"
+        if self.emission:
+            return f"W.emit({args}, {self.emission['capacity']}n)"
         if self.writer and self.writer.get("record"):
             return f"W.grow_record({args})"
         if self.writer and self.writer.get("growth"):
@@ -182,6 +184,10 @@ class Capture:
     @property
     def writer(self):
         return self.evidence["functions"][0].get("writer")
+
+    @property
+    def emission(self):
+        return self.evidence["functions"][0].get("emission")
 
     @property
     def traversal(self):
@@ -261,7 +267,8 @@ class Capture:
         for index, layout in enumerate(self.records):
             record = "S.blank()"
             for i, field in reversed(list(enumerate(layout["observed"], first))):
-                tag = ("view" if field.get("table", {}).get("row") == 6 else
+                tag = ("buffer" if self.emission and self.emission["code"] == field["ordinal"] else
+                       "view" if field.get("table", {}).get("row") == 6 else
                        "table" if "table" in field else "bit" if field["type"] == 1 else "word")
                 record = f"S.put({field['ordinal']}n, S.{tag}(p{i}), {record})"
             env = f"G.Bind{{{index}n, {record}, {env}}}"
@@ -592,7 +599,10 @@ class Projection:
             present = next((f for f in ref["observed"] if f["ordinal"] == ordinal), None)
             if indexed:
                 root = self.functions[next(iter(self.functions))]
-                require(root["results"] or root.get("guarded_push"), "table access in an update")
+                require(root.get("emission", {}).get("locals") != ordinal,
+                        "read of locals after allocation")
+                require(root["results"] or root.get("guarded_push") or root.get("emission"),
+                        "table access in an update")
                 if not present:
                     info["table"] = self.table_layout(ty)
             else:
@@ -952,7 +962,11 @@ class Projection:
         require(block["kind"] == 11, "expected function body")
         statements = list(chain(self.nodes, block["first"]))
         prefixes = []
-        if projected and not results and self.is_guarded_push(statements):
+        if projected and not entry["index"] and self.is_record_writer(statements):
+            require(len(references) == 1 and row(self.types, projected["id"])["flags"] == 0,
+                    "expected an exclusive leading record")
+            tree = self.record_writer(fn, statements, scope, entry)
+        elif projected and not results and self.is_guarded_push(statements):
             require(len(references) == 1 and row(self.types, projected["id"])["flags"] == 0,
                     "expected an exclusive leading record")
             entry["guarded_push"] = True
@@ -1082,6 +1096,92 @@ class Projection:
         for cell in reversed(cells):
             result = f"G.RowCell{{{cell}, {result}}}"
         return result
+
+    def is_record_writer(self, statements):
+        kinds = [s["kind"] for s in statements]
+        if kinds not in ([20, 20], [27, 20], [10, 20, 20, 33]):
+            return False
+        writer = statements[2 if len(kinds) == 4 else 1]
+        if writer["first"] < 0:
+            return False
+        arg = row(self.nodes, writer["first"])
+        if arg["kind"] != 21:
+            return False
+        ty = row(self.types, arg["type_id"])
+        return ty["kind"] == 7 and row(self.types, ty["element"])["kind"] == 5
+
+    def record_writer(self, fn, statements, scope, entry):
+        """A guarded table append and a byte writer borrow disjoint fields.
+
+        A saved-index producer, if present, must append to a third field.
+        No subsequent call may read its old length or overwrite its result.
+        """
+        allocates = len(statements) == 4
+        before, send = statements[1:3] if allocates else statements
+        require(entry["results"] == ([5] if allocates else []) and
+                send["type_id"] == before["type_id"] == 0, "wrong emission result")
+        record = entry["projected"]
+        effect = entry["emission"] = {"allocates": allocates}
+
+        def direct(node, role):
+            self.record(node)
+            require(node["kind"] == 20 and node["coerced_type"] == node["captures"] == -1,
+                    "expected a direct emission call")
+            args = list(chain(self.nodes, node["first"]))
+            require(args and all(arg["kind"] in (12, 17) for arg in args[1:]),
+                    "expected scalar names or literals in emission call")
+            result = [5] if role == "local" else []
+            call = self.call(node, scope, results=result, effect=not result, emission=role)
+            callee = self.functions[row(self.symbols, node["symbol"])["node"]]
+            require(callee["params"][1:] and all(ty == 5 for ty in callee["params"][1:])
+                    and node["type_id"] == (5 if result else 0), "invalid emission call type")
+            return call, callee
+
+        if allocates:
+            saved, ret = statements[0], statements[-1]
+            require(saved["type_id"] == 5 and not saved["flags"] & (1 | (1 << 23)),
+                    "expected an immutable saved index")
+            allocation, local = direct(row(self.nodes, saved["right"]), "local")
+            effect["locals"] = local["append_field"]
+            slot = self.bind(fn, saved, 10, scope)
+            self.record(ret)
+            returned = row(self.nodes, ret["first"])
+            require(ret["symbol"] == fn["symbol"] and returned["next"] == -1 and returned["kind"] == 17
+                    and returned["symbol"] == saved["symbol"] and returned["type_id"] == 5,
+                    "expected return of the saved index")
+            self.term(returned["id"], scope)
+        guard = None
+        if before["kind"] == 27:
+            self.record(before)
+            body = row(self.nodes, before["right"])
+            self.record(body)
+            require(before["third"] == -1 and body["kind"] == 11 and row(self.nodes, before["left"])["type_id"] == 1,
+                    "expected a guarded event call")
+            guard = self.term(before["left"], scope)
+            before, = chain(self.nodes, body["first"])
+        update, events = direct(before, "events")
+        effect["events"] = events["append_field"]
+        if guard:
+            old = f"G.Member{{{entry['slots'][0]}n, {effect['events']}n}}"
+            update = f"G.If{{{guard}, {update}, {old}}}"
+        output, writer = direct(send, "code")
+        effect["writer"] = writer["index"]
+        require(len(writer["params"]) in (2, 3), "expected a byte or instruction writer")
+        effect["capacity"] = 1 if len(writer["params"]) == 2 else 11
+        expected = {effect[k] for k in ("events", "code", "locals") if k in effect}
+        tables = {field["ordinal"]: field["table"] for field in record["observed"] if field.get("table")}
+        require(len(expected) == 2 + allocates and expected == tables.keys()
+                and all(t["mode"] == "dynamic" for t in tables.values())
+                and tables[effect["code"]]["row"] == 6 and tables[effect["events"]]["stride"] == 9
+                and (not allocates or tables[effect["locals"]]["row"] == 5), "unrelated emission table")
+        pair = f"G.Pair{{{update}, {output}}}"
+        if not allocates:
+            return pair
+        tmp = len(self.bindings)
+        self.bindings[-1-saved["id"]] = {"slot": tmp, "type": "effect", "owner": fn["id"],
+                                         "name": None, "node": saved["id"]}
+        return (f"G.Let{{{tmp}n, {allocation}, G.Let{{{slot}n, G.First{{G.Name{{{tmp}n}}}}, "
+                f"G.Pair{{G.Name{{{tmp}n}}, {pair}}}}}}}")
 
     def is_guarded_push(self, statements):
         if len(statements) != 1 or statements[0]["kind"] != 33 or statements[0]["first"] < 0:
@@ -1998,7 +2098,7 @@ class Projection:
             result = f"G.Pair{{{result}, G.Name{{{entry['slots'][0]}n}}}}"
         return "G.Return{" + result + "}"
 
-    def call(self, n, scope, results=None, effect=False, forward=None):
+    def call(self, n, scope, results=None, effect=False, forward=None, emission=None):
         symbol = row(self.symbols, n["symbol"])
         args = list(chain(self.nodes, n["first"]))
         if symbol["flags"] & 64:
@@ -2023,8 +2123,21 @@ class Projection:
             require(not (results or effect), "external call with multiple results or effects")
             return self.intrinsic(n, fn, args, scope)
         target = self.function(fn)
+        require(not target.get("emission"), "nested record emission")
         require(bool(target["reference"] or not target["results"]) == effect, "call effect mismatch")
-        if "append_field" in target:
+        if emission:
+            root = self.functions[next(iter(self.functions))]
+            require(args and len(borrows(target)) == 1 and root.get("emission"),
+                    "missing emission receiver")
+            if emission == "code":
+                require("writer" in target and not target["writer"].get("growth")
+                        and not target["writer"].get("loop_bound"), "expected a byte writer")
+            else:
+                require(args[0]["symbol"] == row(self.nodes, row(self.nodes, root["root"])["first"])["symbol"]
+                        and "append_field" in target and target.get("append_count", 1) == 1
+                        and bool(target.get("guarded_push")) == (emission == "events"),
+                        "wrong append receiver or effect")
+        elif "append_field" in target:
             require(forward is not None, "table mutation in a scalar expression")
             caller, prefixes = forward
             owner = self.functions[caller["id"]]
@@ -2041,6 +2154,13 @@ class Projection:
         borrowed = borrows(target)
         require(len(args) >= len(borrowed), "missing reference argument")
         for a, expected in zip(args, borrowed):
+            if emission == "code":
+                term, table = self.member(a, scope, indexed=True)
+                require(table["row"] == 6 and a["type_id"] == expected["id"]
+                        and not row(self.types, a["type_id"])["flags"], "expected exclusive byte field")
+                root["emission"]["code"] = root["projected"]["fields"].index(a["symbol"])
+                values.append(term)
+                continue
             slot, actual = self.ref_name(a, scope)
             if actual["id"] != expected["id"]:
                 given, formal = (row(self.types, ref["id"]) for ref in (actual, expected))
@@ -2080,7 +2200,7 @@ class Projection:
         for slot, value in reversed(list(zip(target["slots"], values))):
             frame = f"G.Let{{{slot}n, {value}, {frame}}}"
         call = f"G.Call{{{target['index']}n, {frame}}}"
-        if "append_field" in target and prefixes is not None:
+        if "append_field" in target and not emission and prefixes is not None:
             # Evaluate the call once. Rebind the owner before evaluating any
             # following expression, including a write using the saved index.
             slot = len(self.bindings)

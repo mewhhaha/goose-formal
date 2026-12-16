@@ -467,6 +467,7 @@ def audit_inputs(kernel, signature, capture, function, target):
     if (signature["parameters"] != params or signature["results"] != root["results"]
             or signature.get("globals", []) != flags
             or signature.get("writer") != writer or signature.get("projected") != projected
+            or signature.get("emission") != root.get("emission")
             or signature.get("reference") != ref or signature["memory"] != memory
             or signature.get("product") != root.get("product")):
         raise ValueError("captured declaration differs from proof signature")
@@ -491,6 +492,25 @@ def audit_inputs(kernel, signature, capture, function, target):
     record = next_pointer + sum(t == 12 or t in slices for t in params)
     addresses = {}
     next_table = record + len(groups)
+    emission = root.get("emission")
+    if emission:
+        local = emission.get("locals")
+        observed = {f["ordinal"]: f["table"] for f in fields if "table" in f}
+        expected = {emission["code"], emission["events"]}
+        if local is not None:
+            expected.add(local)
+        if (len(groups) != 1 or len(expected) != 2 + (local is not None)
+                or set(observed) != expected or bool(emission["allocates"]) != (local is not None)
+                or root["results"] != ([] if local is None else [5])
+                or any(t["mode"] != "dynamic" or bool(t.get("append")) != (field != emission["code"])
+                       for field, t in observed.items())
+                or observed[emission["code"]]["row"] != 6 or observed[emission["events"]]["stride"] != 9
+                or (local is not None and observed[local]["row"] != 5)
+                or emission["capacity"] not in (1, 11)
+                or target is not None and (target.get("spare_bytes") != emission["capacity"]
+                                            or target.get("spare_lengths")
+                                            or target.get("reserved_local_bytes") != (8 if local is not None else None))):
+            raise ValueError("invalid disjoint output fields")
     if root.get("guarded_push"):
         destinations = [f for f in fields if f.get("table", {}).get("append")]
         if (root["results"] or len(groups) != 1 or len(destinations) != 1
@@ -500,7 +520,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             raise ValueError("invalid conditional append target")
     for i, field in enumerate(fields):
         if table := field.get("table"):
-            if not root["results"] and not root.get("guarded_push"):
+            if not root["results"] and not root.get("guarded_push") and not emission:
                 raise ValueError("unsupported writable table argument")
             addresses[i] = next_table
             next_table += 1 + int(table["mode"] == "dynamic")
@@ -513,13 +533,14 @@ def audit_inputs(kernel, signature, capture, function, target):
         frame = constructor("Wasm_3a_ImageAt", nat(a & 127), nat(a >> 7 & 127),
                             nat(a >> 14), f"x{next_table + pos}", vector(map(nat, image["bytes"])), frame)
     for position, (first, observed) in enumerate(groups):
-        mutable = (not root["results"] and not root.get("guarded_push")
+        mutable = (not root["results"] and not root.get("guarded_push") and not emission
                    and not records[position]["name"].startswith("const "))
         value = "Semantics_3a_blank"
         cells = constructor("Wasm_3a_Unknown")
         for i, field in reversed(list(enumerate(observed, first))):
             table = field.get("table")
-            tag = ("view" if table and table["row"] == 6 else
+            tag = ("buffer" if emission and emission["code"] == field["ordinal"] else
+                   "view" if table and table["row"] == 6 else
                    "table" if table else "bit" if field["type"] == 1 else "word")
             ordinal = nat(field["ordinal"], 8191)
             offset = nat(field["offset"], 8191)
@@ -545,8 +566,10 @@ def audit_inputs(kernel, signature, capture, function, target):
                                           nat(col["ordinal"], 8191), width, columns)
                 if table.get("append"):
                     count = root.get("append_count", 1)
+                    key = ("reserved_local_bytes" if emission and emission.get("locals") == field["ordinal"]
+                           else "reserved_row_bytes")
                     if (type(count) is not int or count < 1 or target.get("reserved_rows", 1) != count
-                            or target.get("reserved_row_bytes") != table["stride"] * count):
+                            or target.get(key) != table["stride"] * count):
                         raise ValueError("missing row reservation")
                     if count > 1:
                         columns = constructor("Wasm_3a_Batch", nat(count), columns)
@@ -796,7 +819,9 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None):
         inputs = formals + ["Nat"] * (pointers + 1)
         slots = apply("Target_3a_inputs", actuals)
         m = len(actuals)
-        if signature.get("writer", {}).get("record"):
+        if emission := signature.get("emission"):
+            runner = f"(Wasm_3a_emit Target_3a_code {slots} x{m} {nat(emission['capacity'])})"
+        elif signature.get("writer", {}).get("record"):
             runner = f"(Wasm_3a_grow__record Target_3a_code {slots} +x{m})"
         elif signature.get("writer", {}).get("growth"):
             bits = 8 * signature["writer"]["growth"]

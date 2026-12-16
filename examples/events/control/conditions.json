@@ -1,0 +1,1 @@
+[{"function":"cg_control","requires":["&&",["fits-i32",["len",["field","f","code"]]],["<","opcode",256]]}]

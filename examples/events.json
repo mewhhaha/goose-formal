@@ -1,3 +1,4 @@
 [
-  {"function": "cg_record", "module": "codegen.goose", "proofs": "events/record", "contracts": "events/record/conditions.json"}
+  {"function": "cg_record", "module": "codegen.goose", "proofs": "events/record", "contracts": "events/record/conditions.json"},
+  {"function": "cg_control", "module": "codegen.goose", "proofs": "events/control", "contracts": "events/control/conditions.json"}
 ]

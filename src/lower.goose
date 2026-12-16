@@ -7,7 +7,7 @@ struct Binding { symbol: i64, ty: i64 }
 struct Context { ir: IR, bindings: const Binding[:], function: Node, cell: i64 }
 root struct Work {
     ordinal: i64 = 0, row_push: bool = false, memory: bool = false, arithmetic: bool = false,
-    row_argument: i64 = -1,
+    row_argument: i64 = -1, byte_field: i64 = -1,
     pending: i64[>..], fields: i64[>..],
     flags: i64[>..], shared: i64[>..]
 }
@@ -1791,6 +1791,8 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     out.append(") -> S.Value:\n");
     if ir.nodes[f.right].kind != N_BLOCK { reject(ir, f, "expected a function block"); }
     id = ir.nodes[f.right].first;
+    if work.ordinal == 0 && id >= 0 && f.first >= 0 && projected(ir, ir.nodes[f.first].ty) &&
+       emit_record_writer(Context { ir, bindings, f, -1 }, id, work, out) { return; }
     if edits(ir, f) {
         if id < 0 { reject(ir, f, "empty record body"); }
         if emit_guarded_push(Context { ir, bindings, f, -1 }, id, work, out) { return; }
@@ -1893,6 +1895,118 @@ fn push_builtin(ir: IR, n: Node) -> bool {
     let s = ir.symbols[n.symbol];
     return s.flags == (S_FUNCTION | S_BUILTIN) && s.declaration < 0 &&
            s.name >= 0 && ir.tokens[s.name].push_name;
+}
+
+// Recognize the guard by following its callee. A name match cannot
+// establish that the call has one table effect and no other effects.
+fn guarded_field(ir: IR, id: i64) -> i64 {
+    if id < 0 { return -1; }
+    let call = ir.nodes[id];
+    if call.kind != N_CALL || call.symbol < 0 { return -1; }
+    let root = ir.symbols[call.symbol].declaration;
+    if root < 0 || ir.nodes[root].right < 0 { return -1; }
+    let first = ir.nodes[ir.nodes[root].right].first;
+    if first < 0 || ir.nodes[first].kind != N_RETURN || ir.nodes[first].first < 0 { return -1; }
+    let test = ir.nodes[ir.nodes[first].first];
+    if test.kind != N_IF || test.right < 0 { return -1; }
+    let body = ir.nodes[test.right];
+    if body.kind != N_BLOCK || body.first < 0 { return -1; }
+    let push = ir.nodes[body.first];
+    if !push_builtin(ir, push) || push.first < 0 { return -1; }
+    return ir.nodes[push.first].symbol;
+}
+
+// Compose calls on disjoint record fields. The optional saved-index
+// constructor is evaluated once and supplies its result to both writers.
+fn emit_record_writer(c: Context, id: i64, work: Work&, out: u8[>..]&) -> bool {
+    let ir = c.ir;
+    let first = ir.nodes[id];
+    let saved = first.kind == N_VARIABLE;
+    let action = if saved { first.next } else { id };
+    if action < 0 || ir.nodes[action].next < 0 { return false; }
+    let record = ir.nodes[action];
+    let conditional = record.kind == N_IF;
+    if conditional && (record.right < 0 || ir.nodes[record.right].kind != N_BLOCK) { return false; }
+    let call = if conditional { ir.nodes[record.right].first } else { action };
+    let target = guarded_field(ir, call);
+    if target < 0 { return false; }
+    let writer_call = ir.nodes[record.next];
+    if writer_call.kind != N_CALL || writer_call.symbol < 0 || writer_call.first < 0 { return false; }
+    let dest = ir.nodes[writer_call.first];
+    if dest.kind != N_MEMBER || !buffer_type(ir, dest.ty) { return false; }
+    if ir.types[ir.nodes[c.function.first].ty].flags != 0 || record.ty != 0 || writer_call.ty != 0 ||
+       (conditional && (record.third >= 0 || record.left < 0 || ir.nodes[record.left].ty != BOOL ||
+                        ir.nodes[call].next >= 0)) { reject(ir, record, "invalid guarded writer"); }
+    var bindings: Binding[>..] = [];
+    bindings.append(c.bindings);
+    let slot = bindings.len;
+    if saved {
+        if first.right < 0 || first.ty != I64 || (first.flags & (F_VAR | F_MULTI)) != 0 ||
+           append_field(ir, first.right) < 0 || writer_call.next < 0 {
+            reject(ir, first, "expected a saved append index");
+        }
+        let ret = ir.nodes[writer_call.next];
+        if ret.kind != N_RETURN || ret.first < 0 || ret.next >= 0 || ir.nodes[ret.first].next >= 0 ||
+           !counter(ir.nodes[ret.first], first.symbol) { reject(ir, ret, "expected the saved local"); }
+        out.append("  S.bind(");
+        emit_field_call(c, first.right, false, work, out);
+        out.append(str(", +allocation => S.bind(S.first(allocation), +v", slot, " => S.apply(~S.pair, allocation, "));
+        bindings.push(Binding { first.symbol, I64 });
+    } else {
+        if writer_call.next >= 0 || c.function.left >= 0 { reject(ir, writer_call, "expected a final byte writer"); }
+        out.append("  ");
+    }
+    let ctx = Context { ir, bindings, c.function, -1 };
+    out.append("S.apply(~S.pair, ");
+    if conditional { out.append("S.choose("); expr(ctx, record.left, work, out); out.append(", "); }
+    emit_field_call(ctx, call, false, work, out);
+    if conditional {
+        var field = ir.types[ir.types[ir.nodes[c.function.first].ty].element].first;
+        var ordinal = 0;
+        while field >= 0 && field != target { field = ir.nodes[field].next; ordinal++; }
+        if field < 0 { reject(ir, record, "unrelated event table"); }
+        out.append(str(", S.member(v0, ", ordinal, "n))"));
+    }
+    out.append(", ");
+    emit_field_call(ctx, record.next, true, work, out);
+    out.append(if saved { "))))\n\n" } else { ")\n\n" });
+    return true;
+}
+
+fn emit_field_call(c: Context, id: i64, bytes: bool, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    let n = ir.nodes[id];
+    if n.kind != N_CALL || n.left < 0 || n.symbol < 0 || n.first < 0 || n.coerced >= 0 ||
+       ir.nodes[n.left].kind != N_NAME || ir.nodes[n.left].symbol != n.symbol ||
+       ir.symbols[n.symbol].declaration < 0 || (n.flags & F_DISPATCH) != 0 {
+        reject(ir, n, "expected a direct record or byte writer call");
+    }
+    let root = ir.symbols[n.symbol].declaration;
+    let f = ir.nodes[root];
+    if f.first < 0 || ir.nodes[f.first].ty != ir.nodes[n.first].ty ||
+       (n.ty == 0) != (f.left < 0) { reject(ir, n, "wrong call signature"); }
+    work.pending.push(root);
+    out.append(str("fn", root, "("));
+    if bytes {
+        let base, ordinal = member(c, ir.nodes[n.first], work, true);
+        if base != 0 || !buffer_type(ir, ir.nodes[n.first].ty) { reject(ir, n, "expected byte field"); }
+        work.byte_field = ir.nodes[n.first].symbol;
+        out.append(str("S.member(v0, ", ordinal, "n)"));
+    } else {
+        if record_local(c, ir.nodes[n.first]) != 0 { reject(ir, n, "different table owner"); }
+        out.append("v0");
+    }
+    var arg = ir.nodes[n.first].next;
+    var param = ir.nodes[f.first].next;
+    while arg >= 0 && param >= 0 {
+        if ir.nodes[arg].ty != I64 || ir.nodes[param].ty != I64 { reject(ir, n, "expected i64 writer operand"); }
+        out.append(", ");
+        expr(c, arg, work, out);
+        arg = ir.nodes[arg].next;
+        param = ir.nodes[param].next;
+    }
+    if arg >= 0 || param >= 0 { reject(ir, n, "wrong writer arity"); }
+    out.push(')');
 }
 
 // The checker expands omitted fields and orders the explicit initializers
@@ -2320,13 +2434,15 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
     var memory = false;
     var arithmetic = false;
     var row_argument = -1;
+    var byte_field = -1;
+    var imports_rows = false;
+    var order: i64[>..] = [];
     var fields: i64[>..] = [];
     out.append("import Base\nimport ./Semantics.bend as S\n\n");
     while stack.len > 0 {
         let index = stack.pop();
         if index < 0 {
-            let item = defs[-1 - index];
-            out.append(bodies[item.start..item.end]);
+            order.push(-1 - index);
             defs[-1 - index].emitted = true;
             continue;
         }
@@ -2337,8 +2453,8 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
         work.shared.append(shared);
         defs[index].start = bodies.len;
         emit_function(ir, index, work, bodies);
-        if index == root { row_argument = work.row_argument; }
-        if work.row_push { out.append("import ./RowPush.bend as R\n\n"); }
+        if index == root { row_argument = work.row_argument; byte_field = work.byte_field; }
+        if work.row_push { imports_rows = true; }
         defs[index].end = bodies.len;
         if work.memory { memory = true; }
         if work.arithmetic { arithmetic = true; }
@@ -2351,6 +2467,11 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
         }
     }
 
+    if imports_rows { out.append("import ./RowPush.bend as R\n\n"); }
+    for index in order {
+        let item = defs[index];
+        out.append(bodies[item.start..item.end]);
+    }
     out.append(aliases);
     out.append("def run(");
     var args: u8[>..] = [];
@@ -2376,7 +2497,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
                                else if row >= 0 { "List<&2, List<&2, Nat>>" }
                                else { bend_type(field.ty, memory) };
                     out.append(str("+p", i, ": ", kind));
-                    let convert = if row == U8 { "view" } else if row >= 0 { "table" }
+                    let convert = if field_id == byte_field { "buffer" } else if row == U8 { "view" } else if row >= 0 { "table" }
                                   else if field.ty == BOOL { "bit" } else { "word" };
                     args.append(str("S.put(", ordinal, "n, S.", convert, "(p", i, "), "));
                     i += 1;
