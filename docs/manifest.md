@@ -49,6 +49,24 @@ untyped calls separately. It also distinguishes 6,140 array methods
 and 941 untyped accesses from typed field references and indices.
 No execution claim follows from these counts.
 
+### Lexer and parser
+
+All 27 selfhost token streams matched through EOF, including 1,129,745
+rows, with 31 generated rows separately identified. The keyword filter
+has 46 checked entries. The [operator check](../README.md#binary-operator-precedence)
+matched 57,919 binary nodes at 57,342 source positions. It checked
+15,239 left and 13,055 right children against 30 precedence rules.
+4,751 direct edges across different enclosing delimiters were excluded
+from that comparison.
+
+Both levels passed 11,960 keyword comparisons, 921,102 punctuation
+comparisons and 261 precedence lookups. The [Wasm harness](../tests/keywords.mjs)
+runs the initializer with only the final call to the compiler driver
+disabled and checks the resulting table. [Negative cases](../tests/precedence.py)
+include a wrong upper guard, subtraction, branch depth, table byte and
+equal-precedence right child. These checks cover separate parts of
+tokenization and parsing and add no full-body receipts.
+
 ### Wasm32 signatures
 
 The `--wasm` pass matched **2,799 ordinary declarations and 47
@@ -207,6 +225,9 @@ The proofs relate a normalized loop to its postcondition. They leave the
 instruction projection, helper behavior and the concrete pool layout
 outside Bend. The proof includes the byte budget test and the prefix
 of writes visible at exhaustion.
+The 14 record prologues also have [page reservation proofs](../src/Pages.bend).
+Each level passed 84 additional transition checks including denied growth,
+pointer wrap and stack overflow. See the [stack assumptions](../README.md#constant-fill-loops).
 They are tracked separately from full replay.
 
 ## Full replay at 8214b8e

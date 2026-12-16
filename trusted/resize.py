@@ -33,7 +33,7 @@ def decode(r):
     # WebAssembly.validate has already checked typing and LEB ranges.
     indexed = {**INDEXED, 0x10: "Call", 0x23: "Global", 0x24: "WriteGlobal"}
     blocks = {2: "Block", 3: "Loop", 4: "If"}
-    memory = {0x28: "Load32", 0x29: "Load64", 0x36: "Store32", 0x37: "Store64",
+    memory = {0x28: "Load32", 0x29: "Load64", 0x2d: "Load8", 0x36: "Store32", 0x37: "Store64",
               0x3a: "Store8", 0x3b: "Store16"}
     while r.i < len(r.data):
         op = r.byte()
@@ -51,8 +51,13 @@ def decode(r):
             expect(r.byte() == 0, "expected memory zero")
             yield ("Pages" if op == 0x3f else "Grow"), None
         elif op == 0xfc:
-            expect(r.take(3) == b"\x0a\0\0", "expected memory.copy")
-            yield "Copy", None
+            sub = r.byte()
+            if sub == 11:
+                expect(r.byte() == 0, "expected memory.fill on memory zero")
+                yield "Fill", None
+            else:
+                expect(sub == 10 and r.take(2) == b"\0\0", "expected memory.copy")
+                yield "Copy", None
         else:
             name = {5: "Else", 11: "End", 0x50: "Eqz64", 0x7f: "DivS64", 0x80: "DivU64",
                     0x81: "RemS64", 0x82: "RemU64"}.get(op, PLAIN.get(op))

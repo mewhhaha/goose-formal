@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { expose } from "./expose.mjs";
 
-const [reportPath, lexerPath] = process.argv.slice(2);
+const [reportPath, lexerPath, precedencePath] = process.argv.slice(2);
 const report = JSON.parse(readFileSync(reportPath));
 const lexer = JSON.parse(readFileSync(lexerPath));
 assert.equal(report.ir_sha256, lexer.ir_sha256);
@@ -34,6 +34,10 @@ assert.equal(operators.length, 1);
 assert.equal(operators[0].parameters, "7e7f7f7e");
 assert.equal(operators[0].results, "7e");
 code = expose(code, operators[0].index, 0, "O");
+const precedence = JSON.parse(readFileSync(precedencePath));
+assert.equal(precedence.wasm_sha256, report.wasm_sha256);
+assert.equal(precedence.ir_sha256, report.ir_sha256);
+code = expose(code, precedence.body.function_index, 0, "P");
 const module = new WebAssembly.Module(code);
 const imports = {};
 for (const dep of WebAssembly.Module.imports(module)) {
@@ -96,3 +100,16 @@ for (const lead of starters) {
   }
 }
 console.log("Passed " + probes + " longest-match punctuation probes.");
+
+// The active segment is only the source of a copy in _start. Check
+// the actual destination after the entire initialization sequence.
+const [levels, bytes] = precedence.shapes[0];
+assert.deepEqual(levels, bytes);
+assert.deepEqual([...memory.subarray(precedence.body.table, precedence.body.table + 35)], levels);
+for (let tag = 0; tag < 256; tag++) {
+  assert.equal(api.P(BigInt(tag)), BigInt(levels[tag - 19] ?? 0));
+}
+for (const tag of [-(1n << 63n), -1n, 256n, (1n << 32n) + 19n, (1n << 63n) - 1n]) {
+  assert.equal(api.P(tag), 0n);
+}
+console.log("Passed precedence table initialization and 261 signed dispatch checks.");

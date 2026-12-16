@@ -1738,6 +1738,32 @@ exhaustive test for those inputs with a fixed memory layout.
 This stage leaves the lexer implementation,
 parser behavior and compilation of the helpers outside body replay.
 
+### Binary operator precedence
+
+```sh
+./gooxedo frontend --source "$src/main.goose" --tree "$src" --prove-precedence -O2
+./gooxedo replay build/precedence-.../precedence.json
+```
+
+[The checker](trusted/precedence.py) derives precedence from the
+[grammar in Appendix D](https://github.com/aardappel/goose/blob/052dc6ff8d749decc0346ee1bb73dc2772385115/docs/goose_spec.md)
+and matches the 35 source entries for token kinds 19 through 53. It
+recognizes the Wasm body of `parse_precedence`, follows the destination
+of the load to a copy in `_start` and reads the initial bytes of its
+source. [Bend](src/Precedence.bend) proves a guarded table lookup agrees
+with the zero-padded source table for every signed token kind. No read
+outside the table is needed. The projection assumes a clean address
+resolver, normal startup, a stable table and equivalence of the
+instruction sequence to the normalized comparisons and byte lookup.
+
+The checker also relates binary nodes to operator spellings, token
+kinds and source order. Without explicit grouping, the right operand
+must have strictly higher precedence. A left operand can have the same
+precedence. Each observed pair gets a checked rule. This checks local
+relationships in the IR. It leaves completeness of the expression tree,
+intervening parentheses, unary operators and the recursive parsing
+algorithm open. See [measurements](docs/manifest.md#lexer-and-parser).
+
 ### Module resolution
 
 ```sh

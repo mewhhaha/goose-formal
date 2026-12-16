@@ -1054,9 +1054,13 @@ def growth(work):
     for level in ("-O0", "-O2"):
         extra = ["--prove-control", "--prove-casts", "--prove-interner", "--prove-shifts", "--prove-bitwise"] if level == "-O2" else []
         report = json.loads(run(CLI, "frontend", "--source", SELFHOST / "main.goose",
-                                "--tree", SELFHOST, "--prove-growth", "--prove-stamp", "--prove-summary", "--prove-append", "--prove-lexer", *extra, level, "--json"))
+                                "--tree", SELFHOST, "--prove-growth", "--prove-stamp", "--prove-summary", "--prove-append",
+                                "--prove-lexer", "--prove-precedence", *extra, level, "--json"))
         subprocess.run(["node", ROOT / "tests/interner.mjs", report["growth"]], check=True)
-        subprocess.run(["node", ROOT / "tests/keywords.mjs", report["growth"], report["lexer"]], check=True)
+        subprocess.run(["node", ROOT / "tests/keywords.mjs", report["growth"],
+                        report["lexer"], report["precedence"]], check=True)
+        subprocess.run([sys.executable, ROOT / "tests/precedence.py", report["growth"],
+                        report["precedence"]], check=True)
         subprocess.run([sys.executable, ROOT / "tests/stamp.py", report["growth"]], check=True)
         subprocess.run(["node", ROOT / "tests/append.mjs", report["append"],
                         Path(report["growth"]).with_name("Module.wasm")], check=True)
