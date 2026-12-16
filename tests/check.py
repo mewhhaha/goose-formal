@@ -924,6 +924,19 @@ def growth_laws(work):
         raise AssertionError(f"unexpected capacity verdict: {check}")
     print("Bend rejected a growth guarantee with one missing slot")
 
+    path = project / "Buffer.bend"
+    original = path.read_text()
+    for before, after, theorem in (
+        ("Published{1n+v,n,", "Published{v,n,", "retired"),
+        ("allocate(acquire(True{},readers,writer),", "allocate(True{},", "suspended"),
+        ("L.Then{L.Call{0n,L.Write{used}}", "L.Then{L.Call{1n,L.Write{used}}", "moved"),
+    ):
+        path.write_text(original.replace(before, after))
+        result = subprocess.run(["bend", path.name, "--verdict"], cwd=project, text=True, capture_output=True)
+        if not result.returncode or f"Location: {theorem}" not in result.stdout + result.stderr:
+            raise AssertionError(result)
+    print("Bend rejected stale views, conflicting loans and a displaced relocation copy")
+
 
 def compiler_driver(work, name, modules, cases):
     project = work / name
@@ -1004,9 +1017,11 @@ def growth(work):
     for level in ("-O0", "-O2"):
         extra = ["--prove-control", "--prove-casts", "--prove-interner"] if level == "-O2" else []
         report = json.loads(run(CLI, "frontend", "--source", SELFHOST / "main.goose",
-                                "--tree", SELFHOST, "--prove-growth", "--prove-stamp", "--prove-summary", *extra, level, "--json"))
+                                "--tree", SELFHOST, "--prove-growth", "--prove-stamp", "--prove-summary", "--prove-append", *extra, level, "--json"))
         subprocess.run(["node", ROOT / "tests/interner.mjs", report["growth"]], check=True)
         subprocess.run([sys.executable, ROOT / "tests/stamp.py", report["growth"]], check=True)
+        subprocess.run(["node", ROOT / "tests/append.mjs", report["append"],
+                        Path(report["growth"]).with_name("Module.wasm")], check=True)
         subprocess.run([sys.executable, ROOT / "tests/summary.py", report["summary"],
                         Path(report["growth"]).with_name("Module.wasm")], check=True)
         subprocess.run([sys.executable, ROOT / "tests/resize.py", report["growth"]], check=True)

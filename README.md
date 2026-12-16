@@ -1815,6 +1815,66 @@ writes when reading later fields. [Three valid Wasm changes](tests/summary.py)
 to the source field, destination and index were rejected. These checks do
 not establish that every caller satisfies the borrow or range requirements.
 
+### Buffer ownership and append
+
+```sh
+./gooxedo frontend --source "$src/main.goose" --tree "$src" --prove-append -O2
+./gooxedo replay build/append-.../append.json
+```
+
+[Buffer.bend](src/Buffer.bend) models a live allocation by owner identity,
+generation and byte extent. A view names an owner, generation, offset and
+width. A row is the interval starting at its checked index times the
+element stride. A slice is a contiguous range in the same allocation.
+The [selection proof](src/Access.bend) supplies the stride and layout
+conditions when projecting an actual row. The following rules form a
+conservative contract for using the memory proofs.
+
+* Grant either shared readers or a single writer. Treat every alias of
+  the allocation as the same owner. Count readers until their last use.
+  While an exclusive loan is live, suspend the caller's access. Reborrow
+  a contained interval using [Loan.reborrow](src/Loan.bend), sequence
+  further effects there, and restore the caller's access on return.
+  Separately writable owners must have disjoint backing storage. Inside
+  one exclusive call, later reads see earlier writes.
+* A grow request needs exclusive access with no outstanding loans.
+  A saved range descriptor grants no access by itself. After an in-place
+  append it can be checked again against the original owner. The
+  `preserved` law reads the same bytes with any appended suffix.
+* For moving growth, reserve a disjoint fresh block large enough for
+  both old and new bytes. The `moved` proof composes copying the live
+  prefix and appending the input slice. Publish the new block with
+  incremented generation, then release the old allocation. The `retired`
+  proof rejects every old descriptor, even if the allocator reuses its
+  address. Freeing or clearing an arena similarly requires retiring the
+  old generation. Owner IDs and generations must never wrap or be reused
+  together.
+* Model reservation in whole bytes. A conflict blocks the request.
+  Exhaustion aborts before the copy. Success publishes the length,
+  cursor, generation and memory effect. The allocator must grant the
+  promised space and keep the input live through the copy. These rules
+  apply to contiguous byte buffers. The interner clears its table
+  before requesting a replacement, so its failure state differs.
+
+The [append checker](trusted/append.py) recognizes the complete `cc_text`
+body, including the host abort binding, in both Wasm builds. Its direct
+pool contract requires an exclusive output with cursor at the live end,
+valid pool bounds, a readable packed slice, a zero extension flag and
+empty alias list. The header and pool metadata are separate from writes.
+Lengths and addresses fit Wasm32 and all destination pages are present.
+The normalized copy reads a snapshot of the slice. Bend checks its
+source bytes, stride, reservation, publication and payload frame.
+[Runtime checks](tests/append.mjs) compare full pages, including cursor
+and header, after 50 copies and nine allocation failures per build.
+
+The Python decoding and normalization are trusted. Moving allocation
+is a separate general model. The emitted `cc_text` path uses pinned
+storage. Its 2,476 direct checked IR calls are inventoried. Proving that
+all those callers respect the contract, that the compiler implements
+the lifetime rules, and that page growth or a moving allocator implements
+its specification remain separate compiler obligations. Raw overlapping
+Wasm copies test snapshot behavior outside the source permission claim.
+
 ### Constant-fill loops
 
 `--prove-growth` checks the selfhost lowering of
