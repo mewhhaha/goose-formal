@@ -1785,6 +1785,36 @@ or frame index. These alias cases test raw Wasm behavior only. The
 [mutation checks](tests/stamp.py) change the index scale, store offset,
 activation offset and multiply instruction while retaining Wasm validity.
 
+### Four stores through a borrowed row
+
+```sh
+./gooxedo frontend --source "$src/main.goose" --tree "$src" --prove-summary -O2
+./gooxedo replay build/summary-.../summary.json
+```
+
+[Loan.bend](src/Loan.bend) proves a frame rule for passing a subrange to
+a helper. A certificate relates the before and after contents of the
+borrowed bytes. It preserves their width and applies for *any* surrounding
+memory. A caller suspends its access until return and resumes with the
+new contents. The same rules compose further calls and ordered stores,
+including repeated writes to the same location. No borrowed pointer
+escapes a call in this model.
+
+The [summary checker](trusted/summary.py) compares the four reads and
+four writes in `life_summary_seen` with both compiler builds. The [combined
+proof](src/Summary.bend) places the four successive values at relative
+offsets 0, 4, 8 and 12 in the borrowed block. Every other byte is preserved.
+The trusted projection supplies the source selections and the four bytes
+read at each step. The table header must stay live and separate from the
+writes. Under the direct-header assumptions above, the first check at
+`-O2` suffices for the three later uses of the same table and index.
+
+Each build passed [65 whole-page comparisons](tests/summary.mjs) including
+unaligned and overlapping inputs. The raw Wasm oracle observes earlier
+writes when reading later fields. [Three valid Wasm changes](tests/summary.py)
+to the source field, destination and index were rejected. These checks do
+not establish that every caller satisfies the borrow or range requirements.
+
 ### Constant-fill loops
 
 `--prove-growth` checks the selfhost lowering of

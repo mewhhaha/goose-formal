@@ -815,8 +815,9 @@ def replay(path, kernel_only, current, check_calls=False):
         return replay_module(path, archive, kernel_only, current, check_calls)
     if check_calls:
         raise ValueError("--check-calls requires a module receipt")
-    from trusted import access, bindings, control, conversion, producer, stamp, updates
-    for label, model in (("reads", access), ("writes", updates), ("stamp", stamp), ("interner", producer),
+    from trusted import access, bindings, control, conversion, producer, stamp, summary, updates
+    for label, model in (("reads", access), ("writes", updates), ("stamp", stamp), ("summary", summary),
+                         ("interner", producer),
                          ("control", control), ("bindings", bindings), ("casts", conversion)):
         if archive["format"] == model.FORMAT:
             if kernel_only:
@@ -911,6 +912,7 @@ def main():
     cmd.add_argument("--prove-bindings", action="store_true", help="prove lexical variable selection in Bend")
     cmd.add_argument("--prove-control", action="store_true", help="prove statement control transfers in Bend")
     cmd.add_argument("--prove-interner", action="store_true", help="prove the pinned intern_ident source model")
+    cmd.add_argument("--prove-summary", action="store_true", help="check the four life_summary_seen stores and their combined frame")
     cmd.add_argument("--prove-stamp", action="store_true", help="check the life_leaf_stamp Wasm table update")
     cmd.add_argument("--prove-writes", action="store_true", help="prove scalar store frame conditions in Bend")
     cmd.add_argument("--prove-reads", action="store_true", help="prove parameter-rooted scalar byte reads in Bend")
@@ -954,8 +956,8 @@ def main():
         print(path)
         return
     if args.command == "frontend":
-        from trusted import abi, access, bindings, control, conversion, frontend, producer, stamp, updates
-        args.wasm = args.wasm or args.prove_abi or args.prove_growth or args.prove_stamp
+        from trusted import abi, access, bindings, control, conversion, frontend, producer, stamp, summary, updates
+        args.wasm = args.wasm or args.prove_abi or args.prove_growth or args.prove_stamp or args.prove_summary
         layouts = [] if args.prove_layouts else None
         projections = {}
         if args.prove_casts:
@@ -964,6 +966,8 @@ def main():
             projections["bindings"] = (bindings, {})
         if args.prove_interner:
             projections["interner"] = (producer, {})
+        if args.prove_summary:
+            projections["summary"] = (summary, {})
         if args.prove_stamp:
             projections["stamp"] = (stamp, {})
         if args.prove_writes:
@@ -1064,6 +1068,9 @@ def main():
             if args.prove_interner:
                 print("Checked intern_ident under the token storage and allocator contracts. Source normalization is trusted.")
                 print(result["interner"])
+            if args.prove_summary:
+                print("Matched the four life_summary_seen loads and stores and proved their combined frame.")
+                print(result["summary"])
             if args.prove_stamp:
                 print("Matched three loads and the store frame of life_leaf_stamp under the direct-header contract.")
                 print(result["stamp"])

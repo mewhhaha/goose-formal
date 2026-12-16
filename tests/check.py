@@ -1004,9 +1004,11 @@ def growth(work):
     for level in ("-O0", "-O2"):
         extra = ["--prove-control", "--prove-casts", "--prove-interner"] if level == "-O2" else []
         report = json.loads(run(CLI, "frontend", "--source", SELFHOST / "main.goose",
-                                "--tree", SELFHOST, "--prove-growth", "--prove-stamp", *extra, level, "--json"))
+                                "--tree", SELFHOST, "--prove-growth", "--prove-stamp", "--prove-summary", *extra, level, "--json"))
         subprocess.run(["node", ROOT / "tests/interner.mjs", report["growth"]], check=True)
         subprocess.run([sys.executable, ROOT / "tests/stamp.py", report["growth"]], check=True)
+        subprocess.run([sys.executable, ROOT / "tests/summary.py", report["summary"],
+                        Path(report["growth"]).with_name("Module.wasm")], check=True)
         subprocess.run([sys.executable, ROOT / "tests/resize.py", report["growth"]], check=True)
         if extra:
             run(CLI, "replay", report["interner"])

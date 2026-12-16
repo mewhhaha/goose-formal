@@ -60,10 +60,10 @@ def decode(r):
 
 
 class Machine:
-    def __init__(self, binary, index):
+    def __init__(self, binary, index, inputs=b"\x7f\x7e"):
         self.binary = binary
         r, signature, self.info = binary.body(index)
-        expect(signature == (b"\x7f\x7e", b""), "wrong growth signature")
+        expect(signature == (inputs, b""), "wrong growth signature")
         self.info["body_sha256"] = digest(r.data)
         self.code = list(decode(r))
         self.i = 0

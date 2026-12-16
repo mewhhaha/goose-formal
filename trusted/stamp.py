@@ -113,24 +113,31 @@ def collect(a, wasm, report):
                 shapes=list(zip(src, dst)))
 
 
-def proofs(shapes):
-    lines = ["import Base", "import ./Access.bend as A", "import ./Stamp.bend as S", ""]
+def path_proofs(shapes, stores, extra=()):
+    lines = ["import Base", "import ./Access.bend as A", "import ./Stamp.bend as S", *extra, ""]
     for i, (src, dst) in enumerate(shapes):
-        op = "Load" if i else "Store"
+        op = "Store" if i in stores else "Load"
         lines.extend([f"def source{i}() -> A.Place:", "  " + access.quote(src),
                       f"def target{i}() -> A.Place:", "  " + access.quote(dst),
                       f"def check{i}() -> S.{op}(source{i}(),target{i}()):", f"  S.{op.lower()}(source{i}())", ""])
-    return "\n".join(lines)
+    return lines
 
 
-def audit(shapes, proof):
-    lines = proof.read_text().splitlines()
+def proofs(shapes):
+    return "\n".join(path_proofs(shapes, {0}))
+
+
+def audit_paths(shapes, lines, stores, name):
     positions = {line: i for i, line in enumerate(lines) if line.startswith(("source", "target", "check"))}
-    expect(len(shapes) == 4, "incomplete stamp paths")
     for i, pair in enumerate(shapes):
-        op = "Load" if i else "Store"
+        op = "Store" if i in stores else "Load"
         for label, place in zip(("source", "target"), pair, strict=True):
             j = positions.get(f"{label}{i} : Access_3a_Place =")
             expect(j is not None and j+1 < len(lines) and lines[j+1] == access.kernel_term(place),
-                   f"wrong stamp {label} path {i}")
-        expect(f"check{i} : (Stamp_3a_{op} +source{i} +target{i}) =" in positions, "wrong stamp proof")
+                   f"wrong {name} {label} path {i}")
+        expect(f"check{i} : (Stamp_3a_{op} +source{i} +target{i}) =" in positions, f"wrong {name} proof")
+
+
+def audit(shapes, proof):
+    expect(len(shapes) == 4, "incomplete stamp paths")
+    audit_paths(shapes, proof.read_text().splitlines(), {0}, "stamp")
