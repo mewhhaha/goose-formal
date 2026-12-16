@@ -13,7 +13,8 @@ from trusted import capture, syntax, wasm
 from trusted.layout import Reader
 
 
-NODE_WRITERS = {"operation_member", "operation_integer", "operation_type", "operation_bool", "operation_binary", "coro_ident"}
+MULTI_ROW = {"operation_member": 2, "check_expansion_fixed": 2, "operation_index": 3}
+NODE_WRITERS = set(MULTI_ROW) | {"operation_integer", "operation_type", "operation_bool", "operation_binary", "coro_ident"}
 
 
 def laws(work):
@@ -147,9 +148,9 @@ def changed_reservation(work, folder):
     shutil.copytree(folder, case)
     path = case / "receipt.json"
     proof = json.loads(path.read_text())
-    if proof["function"] == "operation_member":
+    if proof["function"] in MULTI_ROW:
         # A self-consistent one-row budget still disagrees with the captured calls.
-        assert proof["wasm"].pop("reserved_rows") == 2
+        assert proof["wasm"].pop("reserved_rows") == MULTI_ROW[proof["function"]]
         proof["wasm"]["reserved_row_bytes"] = 64
     else:
         proof["wasm"]["reserved_row_bytes"] -= 1
@@ -164,7 +165,7 @@ def changed_reservation(work, folder):
 def capacity(work, folder, name, target):
     # Check every possible short reservation on arbitrary input tables.
     # At exactly the required size the machine must equal the certified run.
-    size = {"operation_member": 128, "life_new_set": 37, "cg_local": 8, "revise_item": 24}.get(name, 64)
+    size = {"life_new_set": 37, "cg_local": 8, "revise_item": 24}.get(name, 64) * MULTI_ROW.get(name, 1)
     assert target["reserved_row_bytes"] == size
     case = work / name
     case.mkdir()
@@ -214,6 +215,14 @@ def wrong_body(case, folder, name, target):
     }
     # Each mutation of a post-append store must fail independently.
     mutations = {
+        "check_expansion_fixed": [
+            ("200020022003108708", "200020012003108708"),  # pass value as the nested type ID
+            ("4280808080c000", "42808080808001"),          # wrong synthetic flag
+        ],
+        "operation_index": [
+            ("41286a410410", "41246a410410"),  # overwrite the left link with the right
+            ("200221040240", "200121040240"),  # repeat the base token for the key
+        ],
         "operation_member": [("2004a72108", "2005a72108"),       # link to self
                              ("200521030c00", "200421030c00"),   # return the second index
                              ("42112006", "42122006")],          # change the second row
@@ -300,9 +309,11 @@ def machine(work, compiler, tree):
         name = request["function"]
         assert proof["function"] == name and {"total", "compiled", "certified"} <= proof["checks"].keys()
         assert bool(proof.get("contracts", {}).get("entry")) == ("contracts" in request)
+        if name in MULTI_ROW:
+            assert {"calls", "execution", "satisfiable"} <= proof["checks"].keys()
         folder = receipt.parent
         capture.replay_rows(folder)
-        if name in ("new_node", "operation_member"):
+        if name == "new_node" or name in MULTI_ROW:
             changed_reservation(work, folder)
         module = "".join(word.title() for word in name.split("_"))
         shutil.copyfile(folder / "Model.bend", work / f"{module}.bend")

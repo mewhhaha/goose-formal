@@ -126,6 +126,14 @@ survive another append because the base is fixed. The
 call contracts, both final rows, the original prefix and the returned
 first index. Storage assumptions remain the caller's responsibility.
 
+The [fixed expansion](../examples/row_push/expansion) and
+[index](../examples/row_push/index) proofs check the synthetic flag
+`2^34` along with the links. The [index backend](../examples/row_push/index/BACKEND.bend)
+proves the source result with a symbolic flag exponent to avoid expanding
+that number in unary. At exponent 34, Bend checks that the expression
+tree equals the original capture. The execution theorem compares that
+capture with the decoded Wasm using the concrete flag.
+
 ## Versions and provenance
 
 The checkpoint used goose-to-wasm `2ac92981326333b71a1e6b3c911c69171c149cca`,
