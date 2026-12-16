@@ -18,12 +18,39 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## i32 array growth
+
+Full replay at `4d44124` checked **246 of 2,803** implemented functions
+(8.78%). **2,557 remain unverified**. Source projection accepts 255
+functions, leaving nine without proofs. Of the 246 proofs, 143 have no
+source entry condition and 103 have one. All 244 earlier proofs retained
+identical laws, contracts, models, checked rows, captured expressions
+and Wasm targets. The two new functions also passed a focused full
+replay at `-O0`.
+
+The [shared execution proof](../examples/grow32/BACKEND.bend) covers
+`gp_grow_opt_i32` and `gp_grow_cc_names`. Both 253-byte optimized
+instruction sequences have their own encoding, linkage, translation,
+execution and compiled agreement checks. The `one` lemma executes the
+decoded loop body at any length and signed request. The `all` lemma
+uses the number of missing elements as its decreasing measure and
+requires a final guard check even when that number is zero.
+
+The [tests](../tests/grow32.py) exercised 27 runtime cases per helper
+at each optimization level, including the minimum signed request and
+8,192 pushes in a single call. At `-O2` they also changed the guard,
+parameter and fill value in the captured IR and the stride in each
+receipt. Bend rejected eight type-correct instruction mutations per
+function after the mutated bytes and instruction trees were updated
+together. The [capacity proof](../tests/grow32.bend) checks arbitrary
+shortages under the [execution model](trust.md#growing-an-i32-array).
+
 ## Records passed by value
 
 Full replay at `1a17744` checked **244 of 2,803** implemented functions
-(8.70%). **2,559 remain unverified**. Source projection accepts 253
-functions, leaving nine projected bodies without proofs. Of the 244
-proofs, 141 have no source entry condition and 103 have one.
+(8.70%). At this checkpoint 2,559 remained unverified. Source projection
+accepted 253 functions, leaving nine projected bodies without proofs.
+Of the 244 proofs, 141 had no source entry condition and 103 had one.
 
 The [two new proofs](../examples/row_push/arguments) check the returned
 index and the entire updated table. `parse_append_node` copies all 14
@@ -445,8 +472,9 @@ and quote type-correct altered bytes directly. Bend rejected a nonzero
 fill, unsigned guard, short copy, stale cursor, short frame and early
 loop exit in each build. The step from these encoded instructions to
 the normalized loop semantics still relies on Python, the helper
-contracts and the concrete pool assumptions. None of the 21 functions
-earns full compiler body credit yet.
+contracts and the concrete pool assumptions. The two i32 helpers now
+also have [separate execution proofs](#i32-array-growth). The other 19
+remain outside full compiler coverage.
 The 14 record prologues also have [page reservation proofs](../src/Pages.bend).
 Each level passed 84 additional transition checks including denied growth,
 pointer wrap and stack overflow. See the [stack assumptions](../README.md#constant-fill-loops).
@@ -513,6 +541,7 @@ preservation obligations.
 | 0073025 | 251 | 239 | 239 | 239 | 2,564 |
 | b1db6e9 | 251 | 242 | 242 | 242 | 2,561 |
 | 1a17744 | 253 | 244 | 244 | 244 | 2,559 |
+| 4d44124 | 255 | 246 | 246 | 246 | 2,557 |
 
 At the 215-body checkpoint the captured direct calls included 116 unconditional pairs, seven
 conditional pairs with matching rules and three pairs reaching a

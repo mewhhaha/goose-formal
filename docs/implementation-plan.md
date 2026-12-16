@@ -12,8 +12,8 @@ failure. Of these, 395 first fail in another function. They are already
 included in the 2,588. Keep this snapshot fixed throughout the plan.
 
 The [current coverage plan](coverage-plan.md) started at 229 replays.
-[Full replay at 244](manifest.md#records-passed-by-value) retained the
-previous 242 proofs and passed all gates through M3. M4 has one of four
+[Full replay at 246](manifest.md#i32-array-growth) retained the
+previous 244 proofs and passed all gates through M3. M4 has one of four
 required proofs. `add_type` passed. `cg_record`, `check_list_push` and
 `parse_link` still need proofs.
 

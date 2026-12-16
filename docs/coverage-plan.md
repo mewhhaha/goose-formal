@@ -24,12 +24,15 @@ the total to **244**. That completes 12 of the original 40 targets.
 Four more callers have no missing in-tree direct callees, but
 each still fails source projection.
 
-**Array growth** now has [row and encoding proofs for all 21 helpers](manifest.md#reserved-growth).
-Full replay remains at **244**. The next step is to prove that executing
-the decoded loop produces the modeled transitions, starting with the
-two i32 functions. A larger change to track conditional writes through
-calls could also address 17 callers blocked on memo updates. It requires
-separate proofs of aliasing, order and unchanged fields.
+**Array growth** has [row and encoding proofs for all 21 helpers](manifest.md#reserved-growth).
+Two i32 helpers now have [execution proofs](manifest.md#i32-array-growth),
+bringing the full replay to **246** and completing 14 of the original
+40 targets. Five more scalar helpers remain. Generalizing the store
+width should cost less than verifying the scratch frame and initializer
+instructions for the 14 record helpers. A larger change to track
+conditional writes through calls could also address 17 callers
+blocked on memo updates. It requires separate proofs of aliasing,
+order and unchanged fields.
 
 The [milestones](implementation-plan.md#milestones-and-acceptance-criteria)
 define what counts. This plan orders the work across milestones. It keeps
@@ -150,12 +153,27 @@ python3 tests/keywords.py "$receipt"
   that blocked the general scan. The [function list and tests](manifest.md#reserved-growth)
   distinguish these checks from full replay.
 
-  For the first two full proofs, connect the guard and one iteration
-  of `gp_grow_opt_i32` and `gp_grow_cc_names` to the [Wasm interpreter](../src/Wasm.bend).
-  Reuse the decreasing shortfall, then check whether changing the store
-  width suffices for the other five scalar cases. This requires source
-  capture of a mutable array parameter and the guarded push loop. The
-  seven scalar functions currently fail capture before Wasm execution.
+  [Both i32 helpers](manifest.md#i32-array-growth) now pass execution.
+  They share one backend proof. To reproduce them using the sibling
+  compiler checkout, run
+
+  ```sh
+  tree=../goose-to-wasm/selfhost
+  receipt=$(./gooxedo batch "$tree/main.goose" examples/grow32.json \
+    --coverage "$tree" --wasm -O2 | tail -n 1)
+  ./gooxedo replay "$receipt" --require-current
+  python3 tests/grow32.py "$receipt"
+  ```
+
+  The next trial is `gp_grow_u8` and `gp_grow_opt_proofs`. Generalize
+  one pass to a byte store and an eight-byte store. Check the byte
+  cursor and element count separately. The i64 lowering also moves
+  the value and length to different locals. If both succeed, reuse the
+  proof for `gp_grow_opt_u8`, `gp_grow_check_scope_column` and
+  `gp_grow_cg_symbol_ids`. This is a moderate extension with five
+  potential full replays. In the 246-function report both byte helpers
+  fail the writer body check. The three i64 helpers fail earlier, at
+  the array parameter check.
 
   For the record arrays, prove that the initializer instructions build
   the expected packed bytes in a fresh frame. Start with `gp_grow_nodes`
@@ -183,23 +201,23 @@ python3 tools/coverage_queue.py "$report" "$receipt" > build/verification-queue.
 
 Here `report` is the JSON file produced by `tools/manifest.py --replay full`
 and `receipt` is the path to `module.json`. The [queue](../tools/coverage_queue.py)
-is a planning aid. These nested counts compare three full reports.
+is a planning aid. These nested counts compare four full reports.
 
-| Filter applied in sequence | At 229 | At 242 | At 244 |
-|---|---:|---:|---:|
-| Unverified | 2,574 | 2,561 | 2,559 |
-| No unverified direct callee in the compiler inventory | 636 | 633 | 635 |
-| Also no outside, unresolved or dispatch call in the manifest | 564 | 561 | 563 |
-| Also has an ordinary Wasm body | 563 | 560 | 562 |
-| Also passes a preliminary instruction scan | 372 | 369 | 369 |
-| Also has at most 256 instruction bytes | 72 | 67 | 67 |
+| Filter applied in sequence | At 229 | At 242 | At 244 | At 246 |
+|---|---:|---:|---:|---:|
+| Unverified | 2,574 | 2,561 | 2,559 | 2,557 |
+| No unverified direct callee in the compiler inventory | 636 | 633 | 635 | 633 |
+| Also no outside, unresolved or dispatch call in the manifest | 564 | 561 | 563 | 561 |
+| Also has an ordinary Wasm body | 563 | 560 | 562 | 560 |
+| Also passes a preliminary instruction scan | 372 | 369 | 369 | 367 |
+| Also has at most 256 instruction bytes | 72 | 67 | 67 | 65 |
 
 The 256-byte cutoff is a triage choice. The scan reads instructions
 without resolving calls or annotating static images. Builtins, bounds,
 termination, linking and proof obligations remain. A scan failure can
 also disappear with full source context. The emitted bodies above
-are a different set from the original 563 M8 candidates, of which 549
-still lack proofs at 244.
+are a different set from the original 563 M8 candidates, of which 547
+still lack proofs at 246.
 
 For each unproved body with a successful source projection, the queue
 also runs the Wasm decoder with its actual captured calls, ABI and module
@@ -207,7 +225,7 @@ data. The `backend` column records `decoded`, `blocked` (see
 `backend_error`) or `untried` for a failed source projection. Run the
 queue with the same checkout as the report. At 236 replays, 14 of the
 15 unproved projections passed the instruction scan, but only nine
-decoded. Five needed support for returning static views. At both 242 and 244,
+decoded. Five needed support for returning static views. At 242, 244 and 246,
 eight of nine unproved projections decode. The remaining failure,
 `life_paged_get`, also failed the preliminary scan.
 
