@@ -11,6 +11,39 @@ exported BendTT input byte for byte against the proof that received a
 verdict. It also compares every cold and resumed receipt byte for byte.
 A failed command or missing cache hit stops the measurement.
 
+## Add a batch to an existing compiler replay
+
+When only the proof plan grows, compile just the new requests with
+`--coverage` and [combine the two archives](../tools/combine_coverage.py).
+This saves a second build of previously checked functions. Keep the
+original proof and source files in place. For example, with `base` set
+to the 239-function `module.json` and `previous_report` set to its full
+manifest before the three static view requests were added, run
+
+```sh
+set -eu
+src=$(realpath ../goose-to-wasm/selfhost)
+./gooxedo batch "$src/main.goose" examples/static_views/plan.json \
+  --coverage "$src" --wasm -O2 > build/views.log
+added=$(tail -n1 build/views.log)
+receipt=$(python3 tools/combine_coverage.py "$base" "$added")
+python3 tools/manifest.py "$receipt" --replay full > build/combined.json
+python3 tools/milestones.py build/combined.json --through M3 --previous "$previous_report"
+```
+
+The inputs must have disjoint roots, the same source, IR, Wasm, flags
+and toolchain. The tool copies receipts into a fresh directory, rebuilds
+the inventory and checks each member against a single set of compiler
+statistics. It preserves member hashes. **Only the subsequent full replay
+checks the proofs** and catches stale scripts or changes to shared code.
+If an existing proof changes, rebuild the affected batch before combining.
+
+On the first run, building 239 functions took 636 seconds with 12 workers.
+Adding three functions took 48 seconds with three workers and assembling
+the new inventory took 59 seconds. These timings exclude the full replay.
+The host was also running other proofs, so these are observations from
+one run with different workloads.
+
 ## Reusing work
 
 Use [batch checkpoints](../README.md#resume-an-interrupted-batch) to keep
