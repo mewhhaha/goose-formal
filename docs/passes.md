@@ -144,14 +144,16 @@ tables.
 
 [Guard analysis](../trusted/guards.py) inventories the final rows with
 a bounds flag, including inherited flags. At `-O0` all 25 remain open.
-The 6,645 flags at `-O2` split into four groups.
+The 6,645 flags at `-O2` split into six groups.
 
 | Pattern | Sites | Evidence |
 | --- | ---: | --- |
 | Whole slice | 650 | Both endpoints omitted, no relative bounds |
-| Repeated index | 782 | Earlier unmarked check with the same receiver and index |
-| Repeated across writes | 444 | Conditional on preserving the guard across the listed stores |
-| Unmatched | 4,769 | 4,710 indices, 36 slices and 23 arithmetic operations |
+| Repeated index | 1,072 | Earlier unmarked check with the same receiver and index |
+| Repeated across writes | 463 | Conditional on preserving the guard across the listed stores |
+| Signed range | 948 | The previous statement exits for a negative or too-large index |
+| Paired slices | 495 | A length mismatch exits before a loop over the first slice indexes the second |
+| Unmatched | 3,017 | 2,958 indices, 36 slices and 23 arithmetic operations |
 
 The checker walks the optimized expression and statement trees in
 evaluation order. It compares resolved symbols, types, dereferences
@@ -161,6 +163,22 @@ stores, only the key of the assigned element can survive, in the
 conditional group. The report lists each intervening assignment.
 A new index binding cannot reuse a check on the old binding.
 
+For the signed range check the immediate successor must access the
+same array at the same index, with no intervening effects. The paired
+case requires two slice names with the same integer element type.
+The loop compares each element to the other slice at its own iteration
+index and exits on a mismatch. Neither slice can be reassigned on a
+back edge. Both checks accept a return or an explicit break to the
+enclosing inline block. An inlined return carries its results in
+`left`, so the traversal follows nested blocks there as well.
+
+The range law covers all three orderings for nonnegative indices and
+the early exit for a negative index. The paired law uses induction on
+the lengths and index. It assumes iteration supplies a valid index in
+the first slice. [Tests](../tests/optimizer.py) reject a strict upper
+comparison, a different exit target, the wrong slice length and an
+unrelated iteration index.
+
 [Bend](../src/Guards.bend) proves the whole slice check succeeds for
 every length, including zero. For repeated checks the first failure
 still stops evaluation. If the check succeeds and its truth is stable,
@@ -169,7 +187,7 @@ of arbitrary intervening effects. The 23 observed store counts span
 zero through 22. The proof assumes a well-typed IR, ordinary sequential
 evaluation, a real check at the first access, stable reads and no hidden
 mutation. In particular, it does not discharge alias or header separation
-for the 444 cases across writes. The traversal and projection into these
+for the 463 cases across writes. The traversal and projection into these
 models remain trusted. No body replay or whole-pass claim follows.
 
 ## Relation required at each pass

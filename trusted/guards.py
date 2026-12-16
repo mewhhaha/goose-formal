@@ -46,6 +46,104 @@ def collect(ir):
                 return key
         return None
 
+    # Facts here depend on fallthrough past one exit, and are consumed
+    # only by the very next statement of this particular block.
+    ranges = {}
+    paired = {}
+
+    def length(i):
+        n = row(nodes, i)
+        if n["kind"] != 20 or n["type_id"] != 5 or n["symbol"] < 0 or n["first"] < 0:
+            return None
+        builtin = row(ir["symbols"], n["symbol"])
+        arg = row(nodes, n["first"])
+        if (builtin["flags"] == 65 and builtin["node"] == -1 and
+                row(ir["tokens"], builtin["name_token"])["text"] == "len" and
+                arg["next"] == -1 and arg["type_id"] >= 0 and
+                row(types, arg["type_id"])["kind"] in (5, 6)):
+            return path(arg["id"])
+        return None
+
+    def binary(n, op):
+        return (n["kind"] == 19 and n["integer"] == op and n["type_id"] == 1
+                and n["symbol"] == n["coerced_type"] == -1)
+
+    def exits(arm, block):
+        body = row(nodes, arm)
+        if body["kind"] != 11 or body["first"] < 0:
+            return False
+        jump = row(nodes, body["first"])
+        return jump["next"] == -1 and (jump["kind"] == 33 or
+                jump["kind"] == 34 and jump["symbol"] == block["id"] and block["flags"] & (1 << 25))
+
+    def fallthrough(block, test):
+        if (test["kind"] != 27 or test["third"] != -1 or test["next"] < 0
+                or not exits(test["right"], block)):
+            return
+        cond = row(nodes, test["left"])
+        after = row(nodes, test["next"])
+        if binary(cond, 53):  # i < 0 || i >= receiver.len
+            low, high = row(nodes, cond["left"]), row(nodes, cond["right"])
+            if not (binary(low, 39) and binary(high, 42)):
+                return
+            index, zero = row(nodes, low["left"]), row(nodes, low["right"])
+            if (index["kind"] != 17 or index["type_id"] != 5 or index["symbol"] < 0 or
+                    zero["kind"] != 12 or zero["integer"] != 0 or zero["type_id"] != 5):
+                return
+            bound = length(high["right"])
+            key = path(index["id"])
+            if not bound or key != path(high["left"]):
+                return
+            # Only peel the immediate value and member projections. In
+            # particular, do not cross a call, assignment or branch.
+            slot = {33: "first", 34: "left", 10: "right"}.get(after["kind"])
+            if not slot or after[slot] < 0:
+                return
+            expr = row(nodes, after[slot])
+            seen = set()
+            while expr["kind"] == 21:
+                require(expr["id"] not in seen, "cyclic fallthrough projection")
+                seen.add(expr["id"])
+                expr = row(nodes, expr["left"])
+            if expr["id"] in marked and key_for(expr) == (bound, key):
+                ranges[expr["id"]] = test["id"]
+        elif binary(cond, 38) and after["kind"] == 29:  # a.len != b.len
+            a, b = length(cond["left"]), length(cond["right"])
+            if not a or not b or len(a) != 1 or len(b) != 1 or a[0][0] != 17 or b[0][0] != 17:
+                return
+            # Top-level slice constness may differ. Only compare scalar
+            # elements with a built-in operation and no implicit calls.
+            x, y = row(types, a[0][2]), row(types, b[0][2])
+            if (path(after["left"]) != a or x["kind"] != 6 or y["kind"] != 6
+                    or x["element"] != y["element"] or x["element"] not in range(2, 10)):
+                return
+            bindings = list(chain(nodes, after["first"]))
+            body = row(nodes, after["right"])
+            if len(bindings) != 2 or body["kind"] != 11 or body["first"] < 0:
+                return
+            element, index = bindings
+            if (index["type_id"] != 5 or element["type_id"] != x["element"] or
+                    element["symbol"] == index["symbol"] or
+                    any(d["kind"] != 48 or d["symbol"] < 0 or
+                        row(ir["symbols"], d["symbol"])["node"] != d["id"] for d in bindings)):
+                return
+            # The entire loop body compares the current element to b[i].
+            # A mismatch exits. No backedge can assign either slice.
+            stmt = row(nodes, body["first"])
+            if (stmt["kind"] != 27 or stmt["next"] != -1 or stmt["third"] != -1
+                    or not exits(stmt["right"], block)):
+                return
+            cmp = row(nodes, stmt["left"])
+            if not binary(cmp, 38):
+                return
+            value, expr = row(nodes, cmp["left"]), row(nodes, cmp["right"])
+            key = key_for(expr)
+            if (key and expr["id"] in marked and key[0] == b and value["kind"] == 17 and
+                    value["type_id"] == expr["type_id"] == element["type_id"] and
+                    value["symbol"] == element["symbol"] and len(key[1]) == 1 and
+                    key[1][0][:3] == (17, index["symbol"], 5)):
+                paired[expr["id"]] = (test["id"], after["id"])
+
     hits = {}
     stores = {}
     visited = set()
@@ -62,6 +160,7 @@ def collect(ir):
         if k == 11:
             for stmt in chain(nodes, n["first"]):
                 visit(stmt["id"], live)
+                fallthrough(n, stmt)
             if n["flags"] & (1 << 25):
                 live.clear()
             return
@@ -113,7 +212,9 @@ def collect(ir):
             visit(n["left"], {})
             visit(n["right"], {})
         elif k in (33, 34, 20):
-            for item in chain(nodes, n["first"]):
+            # Inlining turns returns into breaks and moves the result
+            # list to left. A nested inline body can be the result.
+            for item in chain(nodes, n["left" if k == 34 else "first"]):
                 visit(item["id"], live)
         # Calls, stores, joins, abrupt control and unknown operations
         # terminate the region in which an earlier guard can be reused.
@@ -123,6 +224,11 @@ def collect(ir):
         if n["kind"] in (3, 43) and n["right"] != -1:
             visit(n["right"], {})
     covered = set(hits) | set(stores) | set(full)
+    for group in (ranges, paired):
+        for i in covered.intersection(group):
+            del group[i]
+        covered.update(group)
     other = {i: k for i, k in marked.items() if i not in covered}
     return dict(total=len(marked), whole=full, repeats=sorted(hits.items()),
+                ranges=sorted(ranges.items()), paired=sorted(paired.items()),
                 framed=sorted(stores.items()), remaining=dict(Counter(other.values())))

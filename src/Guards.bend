@@ -68,3 +68,38 @@ def whole(+n: Nat, +s: Nat) -> Whole(n,s):
   %zero(n) : {guard(Bool.and(_,Nat.is_le(n,n)),s) == Next{s} : Exit}
   %reflexive(n) : {guard(_,s) == Next{s} : Exit}
   {==}
+
+# A fallthrough executes the index check. An early exit skips it.
+def after(rejected: Bool, ok: Bool, s: Nat) -> Exit:
+  match rejected:
+    case True{}: Stopped{s}
+    case False{}: guard(ok,s)
+
+# A signed negative index takes the first exit. For nonnegative i,
+# compare i to the length. The case EQ must also take the exit.
+def Range(+negative: Bool, +order: Cmp, +s: Nat) -> Type:
+  +reject = Bool.or(negative,Cmp.is_ge(order))
+  +ok = Bool.and(Bool.not(negative),Cmp.is_lt(order))
+  {after(reject,ok,s) == after(reject,True{},s) : Exit}
+
+def range(+negative: Bool, +order: Cmp, +s: Nat) -> Range(negative,order,s):
+  match negative order:
+    case True{} _: {==}
+    case False{} LT{}: {==}
+    case False{} EQ{}: {==}
+    case False{} GT{}: {==}
+
+# The zipped loop enters an iteration only after testing length
+# equality and obtaining a current index from the first slice.
+def Paired(+a: Nat, +b: Nat, +i: Nat, +s: Nat) -> Type:
+  +skip = Bool.not(Bool.and(Nat.is_eq(a,b),Nat.is_lt(i,a)))
+  {after(skip,Nat.is_lt(i,b),s) == after(skip,True{},s) : Exit}
+
+def paired(+a: Nat, +b: Nat, +i: Nat, +s: Nat) -> Paired(a,b,i,s):
+  match a b i:
+    case 0n 0n 0n: {==}
+    case 0n 0n 1n+_: {==}
+    case 0n 1n+_ _: {==}
+    case 1n+_ 0n _: {==}
+    case 1n+x 1n+y 0n: {==}
+    case 1n+x 1n+y 1n+j: paired(x,y,j,s)

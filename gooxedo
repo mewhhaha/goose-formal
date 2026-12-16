@@ -973,7 +973,8 @@ def main():
             guards = stage["guards"]
             print(f"Of {guards['total']} bounds flags, matched {len(guards['whole'])} whole slices, "
                   f"{len(guards['repeats'])} repeated checks and {len(guards['framed'])} conditional "
-                  f"reuses across stores. Unmatched {sum(guards['remaining'].values())}.")
+                  f"reuses across stores, {len(guards['ranges'])} range guards and "
+                  f"{len(guards['paired'])} paired indices. Unmatched {sum(guards['remaining'].values())}.")
         print("These local checks assume IR evaluation order and stable guards. Whole-pass preservation remains open.")
         print(path)
         return

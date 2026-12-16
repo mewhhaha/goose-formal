@@ -17,17 +17,28 @@ def guard_probes(source):
     ir = json.loads(subprocess.check_output([compiler, "--library", "-O2", "--check", "--dump-ir", source]))
     accesses = [n for n in ir["nodes"] if n["kind"] == 22]
     slices = [n for n in ir["nodes"] if n["kind"] == 23]
-    assert len(accesses) == 12 and len(slices) == 2
+    assert len(accesses) == 16 and len(slices) == 2
     # Request every second index and both slices, including unsafe
     # eliminations that the compiler itself has no reason to make.
-    for n in accesses[1::2] + slices:
+    for n in accesses[1:12:2] + accesses[12:] + slices:
         n["flags"] |= guards.PROVEN
     report = guards.collect(ir)
     assert report["repeats"] == [(accesses[1]["id"], accesses[0]["id"])]
     assert report["whole"] == [slices[1]["id"]]
-    store = next(n["id"] for n in ir["nodes"] if n["kind"] == 36 and n["left"] == accesses[-2]["id"])
-    assert report["framed"] == [(accesses[-1]["id"], (accesses[-2]["id"], (store,)))]
-    assert report["remaining"] == {22: 4, 23: 1}
+    store = next(n["id"] for n in ir["nodes"] if n["kind"] == 36 and n["left"] == accesses[10]["id"])
+    assert report["framed"] == [(accesses[11]["id"], (accesses[10]["id"], (store,)))]
+    assert [i for i, _ in report["ranges"]] == [accesses[12]["id"]]
+    assert [i for i, _ in report["paired"]] == [accesses[14]["id"]]
+    assert report["remaining"] == {22: 6, 23: 1}
+    nodes = ir["nodes"]
+    # Redirect the range guard's exit into the arm itself, and compare
+    # lengths of the same slice before indexing a different slice.
+    arm = nodes[nodes[report["ranges"][0][1]]["right"]]
+    nodes[arm["first"]].update(kind=34, symbol=arm["id"])
+    cond = nodes[nodes[report["paired"][0][1][0]]["left"]]
+    nodes[nodes[cond["right"]]["first"]]["symbol"] = nodes[nodes[cond["left"]]["first"]]["symbol"]
+    changed = guards.collect(ir)
+    assert not changed["ranges"] and not changed["paired"]
     accesses[0]["flags"] |= guards.PROVEN
     assert not guards.collect(ir)["repeats"]
 
@@ -54,10 +65,11 @@ for run in report["runs"]:
         assert 0 < copies["unchanged_spans"] <= copies["original"] + copies["nested"]
         assert copies["returns"] > 0 and copies["branches"] > 0
     group = run["guards"]
-    matched = group["whole"] + [i for i, _ in group["repeats"] + group["framed"]]
+    matched = group["whole"] + [i for i, _ in group["repeats"] + group["framed"] + group["ranges"] + group["paired"]]
     assert len(set(matched)) == len(matched)
     assert len(matched) + sum(group["remaining"].values()) == group["total"]
     if run["level"] == 2:
+        assert group["ranges"] and group["paired"]
         assert group["whole"] and group["repeats"] and group["framed"]
 optimizer.audit(arities, proof, optimizer.store_counts(report["runs"]))
 kernel_check(path.parent)
@@ -87,6 +99,8 @@ with tempfile.TemporaryDirectory() as work:
     code = (path.parent / "Guards.bend").read_text()
     for old, new, name in [
         ("then(guard(ok,s),t => through(~step,writes,t))", "through(~step,writes,s)", "reuse"),
+        ("Cmp.is_ge(order)", "Cmp.is_gt(order)", "range"),
+        ("Nat.is_lt(i,b),s)", "Nat.is_lt(1n+i,b),s)", "paired"),
         ("slice(0n,n,n,s)", "slice(0n,1n+n,n,s)", "whole"),
     ]:
         assert code.count(old) == 1

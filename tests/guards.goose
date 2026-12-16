@@ -27,3 +27,21 @@ fn across_write(a: i64[:], i: i64) -> i64 {
     a[i] = 4;
     return a[i];
 }
+fn in_range(a: const i64[:], i: i64) -> i64 {
+    if i < 0 || i >= a.len { return 0; }
+    return a[i];
+}
+fn off_by_one(a: const i64[:], i: i64) -> i64 {
+    if i < 0 || i > a.len { return 0; }
+    return a[i];
+}
+fn compare(a: u8[:], b: const u8[:]) -> bool {
+    if a.len != b.len { return false; }
+    for c, i in a { if c != b[i] { return false; } }
+    return true;
+}
+fn wrong_index(a: u8[:], b: const u8[:], j: i64) -> bool {
+    if a.len != b.len { return false; }
+    for c, i in a { if c != b[j] { return false; } }
+    return true;
+}

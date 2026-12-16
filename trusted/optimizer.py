@@ -167,7 +167,11 @@ def proofs(arities, counts=()):
     lines = ["import Base", "import ./Arguments.bend as A", ""]
     if counts:
         lines.extend(["import ./Guards.bend as G", "",
-                      "def whole(+n: Nat, +s: Nat) -> G.Whole(n,s):", "  G.whole(n,s)", ""])
+                      "def whole(+n: Nat, +s: Nat) -> G.Whole(n,s):", "  G.whole(n,s)", "",
+                      "def range_guard(+negative: Bool, +order: Cmp, +s: Nat) -> G.Range(negative,order,s):",
+                      "  G.range(negative,order,s)", "",
+                      "def paired_guard(+a: Nat, +b: Nat, +i: Nat, +s: Nat) -> G.Paired(a,b,i,s):",
+                      "  G.paired(a,b,i,s)", ""])
         for n in counts:
             lines.extend([f"def reuse{n}(~step: Nat -> Nat -> G.Exit, +ok: Bool, +s: Nat) ->",
                           f"  G.Reuse(~step,{n}n,ok,s):", f"  G.reuse(~step,{n}n,ok,s)", ""])
@@ -190,6 +194,10 @@ def audit(arities, proof, counts=()):
         statements = set(proof.read_text().splitlines())
         require("whole : ∀+x0 : Nat -> ∀+x1 : Nat -> (Guards_3a_Whole +x0 +x1) =" in statements,
                 "wrong kernel whole slice statement")
+        require(("range__guard : ∀+x0 : Bool -> ∀+x1 : Cmp -> ∀+x2 : Nat -> "
+                 "(Guards_3a_Range +x0 +x1 +x2) =") in statements, "wrong kernel range guard")
+        require(("paired__guard : ∀+x0 : Nat -> ∀+x1 : Nat -> ∀+x2 : Nat -> ∀+x3 : Nat -> "
+                 "(Guards_3a_Paired +x0 +x1 +x2 +x3) =") in statements, "wrong kernel paired guard")
         for n in counts:
             expected = (f"reuse{n}.qv : ∀+x0 : Bool -> ∀+x1 : Nat -> "
                         f"(Guards_3a_Reuse.qv +{nat(n)} +x0 +x1) =")
