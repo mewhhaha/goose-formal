@@ -1,4 +1,5 @@
 [
+  {"function": "operation_member", "module": "checker_operations.goose", "proofs": "row_push/member", "contracts": "row_push/member/conditions.json"},
   {"function": "operation_integer", "module": "checker_operations.goose", "proofs": "row_push/integer", "contracts": "row_push/integer/conditions.json"},
   {"function": "operation_bool", "module": "checker_operations.goose", "proofs": "row_push/bool", "contracts": "row_push/bool/conditions.json"},
   {"function": "operation_type", "module": "checker_operations.goose", "proofs": "row_push/type", "contracts": "row_push/type/conditions.json"},

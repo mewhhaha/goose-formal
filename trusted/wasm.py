@@ -315,6 +315,8 @@ class Target:
                         columns = (f"W.Column{{{col['offset']}n, {col['ordinal']}n, "
                                    f"W.{width}{{}}, {columns}}}")
                     if table.get("append"):
+                        if count := self.metadata.get("reserved_rows"):
+                            columns = f"W.Batch{{{count}n, {columns}}}"
                         columns = f"W.Reserved{{{columns}}}"
                     if table["row"] == 6:
                         params[i] = "+" + params[i]
@@ -610,7 +612,11 @@ def decode(ir, captured, source, indices, module):
     for table in captured.tables.values():
         if table.get("append"):
             expect("reserved_row_bytes" not in meta, "multiple table writes")
-            meta["reserved_row_bytes"] = table["stride"]
+            count = functions[0].get("append_count", 1)
+            expect(1 <= count <= 255 and table["stride"] * count < 1 << 32, "invalid row reservation")
+            if count > 1:
+                meta["reserved_rows"] = count
+            meta["reserved_row_bytes"] = table["stride"] * count
     if captured.writer:
         # Count the projected source writes, independent of how many
         # temporary stores the optimizer uses. Wasm checks the limit

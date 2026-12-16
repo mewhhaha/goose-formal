@@ -148,7 +148,9 @@ def condition(expr, args):
     if op in ("==", "!=") and kinds == ["bit", "bit"]:
         yes, no = terms[1], ("G.Not", terms[1])
         return "bit", ("G.If", terms[0], yes, no) if op == "==" else ("G.If", terms[0], no, yes)
-    if op == "fits-i32" and kinds == ["i64"]:
+    if op == "fits-i32" and (kinds == ["i64"] or (kinds == ["word"] and terms[0][0] == "G.Endpoint")):
+        # A future row index can be stated as an untruncated sum of the
+        # input length and the number of preceding appends.
         # State the range test independently of the checked cast.
         low = ("G.Narrow", 32, *terms)
         return "bit", ("G.Binary", ("S.Eq",), ("G.Widen32", low), *terms)

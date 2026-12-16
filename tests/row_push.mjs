@@ -6,6 +6,7 @@ import { expose } from "./expose.mjs";
 // Arguments and non-default cells after new_node returns. Exercise both
 // sides of the Boolean guard and signed widths at the ABI boundary.
 const updates = {
+  operation_member: (token, value, used) => [21n, [50n, token], 0n, [[36, used + 1]]],
   operation_integer: (token, value) => [12n, [value, token], value, []],
   operation_bool: (token, value, used) => [15n, [Number(!!used), token], BigInt(!!used), []],
   operation_type: token => [38n, [-2147483648n, token], 0n, [[48, -2147483648]]],
@@ -57,14 +58,30 @@ function exercise(module, name, stride, used, room, growStack = false) {
     ?? (name === "operation_ident" ? [17n, [token], 0n, []] : [tag, [tag, token], 0n, []]);
   const inputs = local ? [ty] : set ? [] : packed ? [tag, ty] : args;
   const call = () => api.x(start, ...inputs);
-  if (room < stride) {
+  const member = name === "operation_member";
+  const required = member ? 2 * stride : stride;
+  function node(at, kind, token, integer = 0n, fields = []) {
+    expected.writeBigInt64LE(integer, at);
+    expected.fill(0, at + 8, at + 16);
+    expected.writeInt32LE(Number(kind), at + 16);
+    expected.writeInt32LE(Number(token), at + 20);
+    expected.fill(255, at + 24, at + 64);
+    for (const [offset, cell] of fields) expected.writeInt32LE(cell, at + offset);
+  }
+  if (room < required) {
     assert.throws(call, error => error === stop);
     assert.equal(reason, "data region exhausted");
+    // The failed second push leaves the first member published but unlinked.
+    if (member && room >= stride) {
+      expected.writeUInt32LE(used + 1, header + 4);
+      expected.writeUInt32LE(start + cursor + stride, pool);
+      node(cursor, kind, token);
+    }
   } else {
     assert.equal(call(), params + BigInt(used), "saved index");
     assert.equal(api.s.value, frame);
-    expected.writeUInt32LE(used + 1, header + 4);
-    expected.writeUInt32LE(start + cursor + stride, pool);
+    expected.writeUInt32LE(used + (member ? 2 : 1), header + 4);
+    expected.writeUInt32LE(start + cursor + required, pool);
     if (local) {
       expected.writeBigInt64LE(ty, cursor);
     } else if (packed) {
@@ -76,12 +93,8 @@ function exercise(module, name, stride, used, room, growStack = false) {
         expected.writeInt32LE(value, cursor + 4 * i));
       expected[cursor + 36] = 0;
     } else {
-      expected.writeBigInt64LE(integer, cursor);
-      expected.fill(0, cursor + 8, cursor + 16);
-      expected.writeInt32LE(Number(kind), cursor + 16);
-      expected.writeInt32LE(Number(token), cursor + 20);
-      expected.fill(255, cursor + 24, cursor + 64);
-      for (const [at, cell] of fields) expected.writeInt32LE(cell, cursor + at);
+      node(cursor, kind, token, integer, fields);
+      if (member) node(cursor + stride, 17n, args[0]);
     }
   }
   const after = Buffer.from(api.memory.buffer, start, 65536);
@@ -93,13 +106,17 @@ function exercise(module, name, stride, used, room, growStack = false) {
 export function checkRowPush(original, name, wasm) {
   const {function_index: index, instruction_offset: start, end_offset: end} = wasm;
   const stride = updates[name] ? 64 : {revise_item: 24, new_node: 64, operation_ident: 64, parse_node: 64, life_new_set: 37, cg_local: 8}[name];
-  assert.equal(wasm.reserved_row_bytes, stride);
+  const count = name === "operation_member" ? 2 : 1;
+  assert.equal(wasm.reserved_rows ?? 1, count);
+  const required = stride * count;
+  assert.equal(wasm.reserved_row_bytes, required);
+  const rooms = [...new Set([0, stride - 1, stride, required - 1, required, required * 4])];
   const module = compile(original, index);
   for (const used of [0, 3]) {
-    for (const room of [0, stride - 1, stride, stride * 4]) exercise(module, name, stride, used, room);
+    for (const room of rooms) exercise(module, name, stride, used, room);
   }
-  if (name !== "cg_local") exercise(module, name, stride, 3, stride, true);
-  console.log(name + " passed " + (name === "cg_local" ? 8 : 9) + " runtime cases.");
+  if (name !== "cg_local") exercise(module, name, stride, 3, required, true);
+  console.log(name + " passed " + (rooms.length * 2 + Number(name !== "cg_local")) + " runtime cases.");
   if (stride !== 64 || updates[name]) return;
 
   // Compile each edited body before checking for the expected failure.

@@ -23,11 +23,15 @@ def stored(+xs: List<&2,S.Cell>, +c: Nat, +v: Nat) ->
       {==}
     case S.Scalar{x} <> t 0n: {==}
     case S.Ones{w} <> t 0n: {==}
+    case S.PowerCell{w} <> t 0n: {==}
     case S.Scalar{+x} <> +t 1n++n:
       %stored(t,n,v) : {x <> S.set_cell(S.materialize(t),n,v) == x <> _ : List<&2,Nat>}
       {==}
     case S.Ones{+w} <> +t 1n++n:
       %stored(t,n,v) : {Z.mask(w) <> S.set_cell(S.materialize(t),n,v) == Z.mask(w) <> _ : List<&2,Nat>}
+      {==}
+    case S.PowerCell{+w} <> +t 1n++n:
+      %stored(t,n,v) : {Z.weight(w) <> S.set_cell(S.materialize(t),n,v) == Z.weight(w) <> _ : List<&2,Nat>}
       {==}
 
 # Lift a single checked column change to the whole appended table.
@@ -158,13 +162,16 @@ def cast(+x: Nat, ok: {S.bit(Nat.is_eq(B.extend(31n,32n,B.low(32n,x)),x)) == S.b
 def valid(+x: Nat) -> Bool:
   Nat.is_eq(B.extend(31n,32n,B.low(32n,x)),x)
 
-def build(+xs: List<&2,List<&2,Nat>>, k: S.Value, t: S.Value) -> S.Value:
+def payload(k: S.Value, t: S.Value) -> S.Value:
   +none = S.boundary(False{},32n)
   +zero = S.word(0n)
-  row = S.apply(~S.row_cell,zero,S.apply(~S.row_cell,zero,S.apply(~S.row_cell,k,S.apply(~S.row_cell,t,
+  S.apply(~S.row_cell,zero,S.apply(~S.row_cell,zero,S.apply(~S.row_cell,k,S.apply(~S.row_cell,t,
     S.apply(~S.row_cell,none,S.apply(~S.row_cell,none,S.apply(~S.row_cell,none,S.apply(~S.row_cell,none,S.apply(~S.row_cell,none,
     S.apply(~S.row_cell,none,S.apply(~S.row_cell,none,S.apply(~S.row_cell,none,S.apply(~S.row_cell,none,S.apply(~S.row_cell,none,
     S.Good{S.PendingRow{Nil{}}}))))))))))))))
+
+def build(+xs: List<&2,List<&2,Nat>>, k: S.Value, t: S.Value) -> S.Value:
+  row = payload(k,t)
   S.apply(~S.pair,S.word(S.rows(xs)),S.apply(~S.push_row,S.table(xs),row))
 
 def initial(+xs: List<&2,List<&2,Nat>>, +k: Nat, +t: Nat, ok: fits(t)) ->

@@ -2,11 +2,12 @@ import Base
 import ./Signed.bend as Z
 import ./Bits.bend as B
 
-# Keep all-ones defaults compact during construction. A checked field
+# Keep masks and powers of two compact during construction. A checked field
 # conversion can still fault before any change to the table.
 type Cell is Data:
   Scalar{value: Nat}
   Ones{width: Nat}
+  PowerCell{bits: Nat}
 
 # Loaded words are unsigned magnitudes. A borrowed view keeps the original
 # buffer, an offset relative to its start, and a count of accessible bytes.
@@ -211,8 +212,9 @@ def materialize(cells: List<&2,Cell>) -> List<&2,Nat>:
     case Nil{}: Nil{}
     case Scalar{x} <> t: x <> materialize(t)
     case Ones{width} <> t: Z.mask(width) <> materialize(t)
+    case PowerCell{bits} <> t: Z.weight(bits) <> materialize(t)
 
-# Delay normalization of a 32-bit mask until the insertion point.
+# Delay normalization of large constants until the insertion point.
 # RowPush.materialized proves this equals extending with the decoded row.
 def extend_cells(xs: List<&2,List<&2,Nat>>, cells: List<&2,Cell>) -> List<&2,List<&2,Nat>>:
   match xs:

@@ -494,8 +494,12 @@ def audit_inputs(kernel, signature, capture, function, target):
                     columns = constructor("Wasm_3a_Column", nat(col["offset"], 8191),
                                           nat(col["ordinal"], 8191), width, columns)
                 if table.get("append"):
-                    if target.get("reserved_row_bytes") != table["stride"]:
+                    count = root.get("append_count", 1)
+                    if (type(count) is not int or count < 1 or target.get("reserved_rows", 1) != count
+                            or target.get("reserved_row_bytes") != table["stride"] * count):
                         raise ValueError("missing row reservation")
+                    if count > 1:
+                        columns = constructor("Wasm_3a_Batch", nat(count), columns)
                     columns = constructor("Wasm_3a_Reserved", columns)
                 ptr = addresses[i]
                 if table["row"] == 6:

@@ -347,6 +347,7 @@ class Projection:
         self.functions = {}
         self.active = set()
         self.definitions = []
+        self.append_counts = {}
         self.memory = False
         self.arithmetic = False
 
@@ -903,6 +904,10 @@ class Projection:
             tree = self.statements(fn, statements, results, scope, prefixes)
         for prefix in reversed(prefixes):
             tree = f"{prefix}\n    {tree}}}"
+        # Count call sites, including repeated calls to the same constructor.
+        # Keep the original one-row evidence stable for archived receipts.
+        if self.append_counts.get(key, 0) > 1:
+            entry["append_count"] = self.append_counts[key]
         label = "tree" if entry["index"] == 0 else f"body{entry['index']}"
         self.definitions.append(f"def {label}() -> G.Expr:\n  G.Block{{{tree}}}")
         self.active.remove(key)
@@ -1276,6 +1281,7 @@ class Projection:
 
     def statements(self, fn, statements, results, scope, prefixes, *, nested=False):
         pending = iter(statements[:-1])
+        early_appends = 0
         for n in pending:
             self.record(n)
             if n["kind"] == 10 and n["flags"] & (1 << 23):
@@ -1322,7 +1328,11 @@ class Projection:
                     items = list(chain(self.nodes, branch["first"]))
                     require(items[-1]["kind"] == 33, "branch falls through")
                     inside = []
+                    # An early return and the fallthrough path are alternatives.
+                    before = self.append_counts.get(fn["id"], 0)
                     early = self.statements(fn, items, results, set(scope), inside, nested=True)
+                    early_appends = max(early_appends, self.append_counts.get(fn["id"], 0))
+                    self.append_counts[fn["id"]] = before
                     for step in reversed(inside):
                         early = f"{step}\n    {early}}}"
                     prefixes.append(f"G.If{{{cond}, G.Block{{{early}}},")
@@ -1335,7 +1345,10 @@ class Projection:
                 prefixes.append(f"G.Let{{{slot}n, {updated},")
             else:
                 raise ValueError(f"IR capture: unsupported statement {n['id']}")
-        return self.returned(fn, statements[-1], results, scope)
+        result = self.returned(fn, statements[-1], results, scope)
+        if early_appends:
+            self.append_counts[fn["id"]] = max(early_appends, self.append_counts.get(fn["id"], 0))
+        return result
 
     @staticmethod
     def walk_table(entry, table):
@@ -1754,6 +1767,8 @@ class Projection:
                     and len(borrows(owner)) == len(borrows(target)) == 1
                     and owner.setdefault("append_field", field) == field,
                     "append must reborrow the same table owner")
+            root = caller["id"]
+            self.append_counts[root] = self.append_counts.get(root, 0) + target.get("append_count", 1)
         values = []
         borrowed = borrows(target)
         require(len(args) >= len(borrowed), "missing reference argument")
