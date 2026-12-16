@@ -147,7 +147,10 @@ class Parser:
     def parameter(self):
         name = self.name()
         self.take(":")
-        return name, self.type_name()
+        ty = self.type_name()
+        if self.accept("="):
+            return name, ty, self.expression()
+        return name, ty
 
     def signature(self):
         self.take("fn")
@@ -307,6 +310,8 @@ class Checked:
             self.constants[g["name"]] = g["symbol"]
         self.targets = {n["symbol"]: self.tokens[n["token"]]["text"] for n in self.nodes.values()
                         if n["kind"] == 3}
+        self.defaults = {n["symbol"]: [self.nodes.get(p["right"]) for p in self.children(n["first"])]
+                         for n in self.nodes.values() if n["kind"] == 3}
         self.builtins = {s["id"]: self.tokens[s["name_token"]]["text"] for s in rows["symbols"]
                          if s["flags"] & 64 and s["name_token"] in self.tokens}
         self.row_constructors = {c["item"]: c["declaration"] for f in evidence["functions"]
@@ -412,8 +417,18 @@ class Checked:
         if k == 19:
             return "binary", token, self.shape(left), self.shape(right)
         if k == 20:
-            args = tuple(self.shape(v["id"]) for v in items)
             target = self.targets.get(n["symbol"])
+            if target is not None:
+                formal = self.defaults[n["symbol"]]
+                items = list(items)
+                while items and len(items) <= len(formal):
+                    default = formal[len(items) - 1]
+                    if not default or default["token"] != items[-1]["token"]:
+                        break
+                    actual = items.pop()
+                    require(actual["kind"] == default["kind"] == 12 and actual["type_id"] == 5
+                            and actual["integer"] == default["integer"], "wrong omitted argument")
+            args = tuple(self.shape(v["id"]) for v in items)
             if target is None:
                 require(token[1] in ("len", "push", "append") and token[1] == self.builtins.get(n["symbol"]),
                         "unexpected builtin name")
@@ -488,7 +503,8 @@ class Checked:
         require(name == f["function"], "function name differs from source")
         if wasm and exported and alias:
             require(alias == f'"{name}"', "unsupported Wasm export alias")
-        params = tuple((self.at(p), parameter_name(f, p["type_id"]))
+        params = tuple((self.at(p), parameter_name(f, p["type_id"])) +
+                       ((self.shape(p["right"]),) if p["right"] >= 0 else ())
                        for p in self.children(decl["first"]))
         results = tuple("u8[:]" if f.get("slice_result") == k else TYPES[k][0] if k in TYPES
                         else f["product"]["name"] for k in f["results"])

@@ -1,0 +1,1 @@
+[{"function": "lex_peek", "requires": ["&&", ["add-safe", ["field", "l", "at"], "ahead"], ["||", ["signed>=", ["i64.add", ["field", "l", "at"], "ahead"], ["field", "l", "end"]], ["<", ["i64.add", ["field", "l", "at"], "ahead"], ["len", ["field", "p", "text"]]]]]}]

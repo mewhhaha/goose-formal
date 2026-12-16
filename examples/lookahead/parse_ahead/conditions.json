@@ -1,0 +1,1 @@
+[{"function": "parse_ahead", "requires": ["&&", ["add-safe", ["field", "c", "at"], "ahead"], ["||", ["signed>=", ["i64.add", ["field", "c", "at"], "ahead"], ["field", "c", "end"]], ["<", ["i64.add", ["field", "c", "at"], "ahead"], ["len", ["field", "c", "tokens"]]]]]}]

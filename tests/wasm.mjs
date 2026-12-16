@@ -190,7 +190,65 @@ const memarg = {
   wa_load: [[0x28, 2], [0x29, 3]], wa_store: [[0x36, 2], [0x37, 3]],
   ws_load: [[0x29, 3], [0xfd, 0, 3]], ws_store: [[0x37, 3], [0xfd, 11, 3]],
 };
-if (name === "life_fn_owned_by" || name === "life_par_dec_root") {
+if (name === "parse_ahead" || name === "lex_peek") {
+  const {p, c, bytes} = programTables([], [], []);
+  const parse = name === "parse_ahead";
+  const values = [127, 255, 17, 128], stride = parse ? 32 : 1;
+  const base = bytes.length - stride * values.length;
+  bytes.fill(0x5b, base);
+  values.forEach((v, i) => { bytes[base + i * stride + (parse ? 30 : 0)] = v; });
+  if (parse) {
+    bytes.writeUInt32LE(base, c + 24);
+    bytes.writeUInt32LE(values.length, c + 28);
+  } else {
+    bytes.writeUInt32LE(1173, p);
+    tableHeader(bytes, 1173, base, values.length);
+  }
+  let cases = 0;
+  for (const end of [-1, 0, 2, 4]) for (const at of [-1, 0, 1, 3, 4]) {
+    bytes.writeBigInt64LE(BigInt(at), c + 8);
+    bytes.writeBigInt64LE(BigInt(end), c + 16);
+    const before = Buffer.from(bytes);
+    for (const ahead of [-2, -1, 0, 1, 2, 4, 4294967296]) {
+      const i = at + ahead;
+      if (i < end && i < 0) continue;
+      const expected = i >= end ? 0 : values[i];
+      if (parse) assert.equal(call(c, BigInt(ahead)), BigInt(expected));
+      else assert.equal(call(p, c, BigInt(ahead)), expected);
+      cases++;
+    }
+    assert(bytes.equals(before));
+  }
+  console.log(name, cases, "signed lookahead cases passed");
+} else if (name === "parse_word") {
+  const {p, c, bytes} = programTables([], [], []);
+  const base = bytes.length - 6, rows = base - 64;
+  bytes.writeUInt32LE(1173, p);
+  bytes.writeUInt32LE(1213, p + 12);
+  tableHeader(bytes, 1173, base, 6);
+  tableHeader(bytes, 1213, rows, 2);
+  bytes.write(".coro!", base);
+  bytes.writeInt32LE(1, rows + 8);
+  bytes.writeInt32LE(5, rows + 12);
+  bytes.writeInt32LE(6, rows + 40);
+  bytes.writeInt32LE(6, rows + 44);
+  let cases = 0;
+  for (const id of [-1n, 0n, 1n, 2n, 1n << 32n]) for (const kind of [0, 1, 40, 255]) {
+    bytes.writeBigInt64LE(id, c + 8);
+    bytes[c + 32] = kind;
+    for (const half of [0, 1]) {
+      bytes[c + 37] = half;
+      for (const word of ["", "coro", "cor", "cora", "xoro", "coro!"]) {
+        const pos = rows - word.length;
+        bytes.write(word, pos);
+        assert.equal(call(p, c, BigInt(pos) | (BigInt(word.length) << 32n)),
+          Number(!half && kind === 1 && word === (id === 0n ? "coro" : "")));
+        cases++;
+      }
+    }
+  }
+  console.log(name, cases, "identifier and token comparisons passed");
+} else if (name === "life_fn_owned_by" || name === "life_par_dec_root") {
   const owner = name === "life_fn_owned_by";
   const values = owner ? [-2147483648n, -1n, 0n, 2147483647n]
                        : [1n << 34n, -1n, -(1n << 63n), (1n << 63n) - 1n];

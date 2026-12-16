@@ -1,0 +1,4 @@
+[
+  {"function": "parse_word", "requires": ["||", ["||", ["negative", ["field", "c", "at"]], ["signed>=", ["field", "c", "at"], ["len", ["field", "p", "tokens"]]]], ["&&", ["<=", ["widen", ["cell", ["field", "p", "tokens"], ["field", "c", "at"], "start"]], ["widen", ["cell", ["field", "p", "tokens"], ["field", "c", "at"], "end"]]], ["<=", ["widen", ["cell", ["field", "p", "tokens"], ["field", "c", "at"], "end"]], ["len", ["field", "p", "text"]]]]]},
+  {"function": "token_is", "requires": ["||", ["||", ["negative", "token"], ["signed>=", "token", ["len", ["field", "p", "tokens"]]]], ["&&", ["<=", ["widen", ["cell", ["field", "p", "tokens"], "token", "start"]], ["widen", ["cell", ["field", "p", "tokens"], "token", "end"]]], ["<=", ["widen", ["cell", ["field", "p", "tokens"], "token", "end"]], ["len", ["field", "p", "text"]]]]]}
+]

@@ -1,0 +1,5 @@
+[
+  {"function": "parse_ahead", "module": "parser.goose", "auto": true, "contracts": "parse_ahead/conditions.json"},
+  {"function": "lex_peek", "module": "lexer.goose", "proofs": "lex_peek", "contracts": "lex_peek/conditions.json"},
+  {"function": "parse_word", "module": "parser.goose", "proofs": "parse_word", "contracts": "parse_word/conditions.json"}
+]

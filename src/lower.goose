@@ -765,6 +765,12 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         }
         expr(c, n.left, work, out);
     } else if n.kind == N_INDEX && n.ty == U8 && ir.nodes[n.left].ty >= 0 &&
+              !byte_slice(ir.types[ir.nodes[n.left].ty]) && row_type(ir, ir.nodes[n.left].ty) == U8 &&
+              ir.nodes[n.right].ty == I64 {
+        let slot, pos = table_member(c, ir.nodes[n.left], work);
+        out.append(str("S.apply(~S.index, S.member(v", slot, ", ", pos, "n), "));
+        expr(c, n.right, work, out); out.push(')');
+    } else if n.kind == N_INDEX && n.ty == U8 && ir.nodes[n.left].ty >= 0 &&
               byte_slice(ir.types[ir.nodes[n.left].ty]) && ir.nodes[n.right].ty == I64 {
         work.memory = true;
         out.append("S.apply(~S.index, "); expr(c, n.left, work, out); out.append(", ");
@@ -913,7 +919,10 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             var param_id = f.first;
             while arg_id >= 0 && param_id >= 0 {
                 let formal = ir.types[ir.nodes[param_id].ty];
+                let actual = ir.types[ir.nodes[arg_id].ty];
                 if ir.nodes[arg_id].ty != ir.nodes[param_id].ty &&
+                   !(formal.kind == 7 && formal.flags == 4 && actual.kind == 7 && actual.flags == 0 &&
+                     formal.element == actual.element && projected(ir, ir.nodes[param_id].ty)) &&
                    !(formal.flags == 4 && formal.array_kind == 5 && byte_slice(formal) &&
                      byte_slice(ir.types[ir.nodes[arg_id].ty])) { reject(ir, n, "argument conversion"); }
                 if arg_id != n.first { out.append(", "); }

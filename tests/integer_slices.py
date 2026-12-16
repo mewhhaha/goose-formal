@@ -26,7 +26,7 @@ CHANGES = {
 }
 
 
-def check(directory, changes):
+def check(directory, changes, *, location="Target.execution", byte_result=False, empty_views=False):
     receipt = json.loads((directory / "receipt.json").read_bytes())
     name = receipt["function"]
     assert {"translation", "preservation", "total", "execution", "certified"} <= receipt["checks"].keys()
@@ -37,7 +37,8 @@ def check(directory, changes):
     arities = dict(target["calls"])
 
     def quote(body):
-        return wasm.Body.read(Reader(body), arities.get, []).declaration(None)
+        images = wasm.Static(set(), set(), True) if empty_views else None
+        return wasm.Body.read(Reader(body), arities.get, [], images, byte_result).declaration(None)
 
     original = quote(data)
     source = (directory / "Target.bend").read_text()
@@ -51,9 +52,9 @@ def check(directory, changes):
             (Path(work) / "Target.bend").write_text(source.replace(original, quote(changed)))
             result = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=work, text=True, capture_output=True)
             out = result.stdout + result.stderr
-            if not result.returncode or "Location: Target.execution" not in out:
+            if not result.returncode or f"Location: {location}" not in out:
                 raise AssertionError(f"unexpected verdict for {name} {old}: {out[-500:]}")
-    print(f"{name} rejected {len(changes)} mutations at execution.")
+    print(f"{name} rejected {len(changes)} mutations at {location}.")
 
 
 if __name__ == "__main__":

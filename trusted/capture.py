@@ -757,6 +757,13 @@ class Projection:
         t = self.record(n)
         sym = row(self.symbols, n["symbol"])
         ty = n["type_id"]
+        if kind == 4 and n["right"] != -1:
+            default = row(self.nodes, n["right"])
+            tok = self.record(default)
+            require(ty == 5 and default["kind"] == 12 and default["type_id"] in (-1, 5)
+                    and default["coerced_type"] == default["symbol"] == -1
+                    and 0 <= default["integer"] <= 8191 and tok["text"] == str(default["integer"]),
+                    "expected an i64 parameter with an integer literal default")
         if reference is None:
             self.check_type(ty)
         require(n["kind"] == kind and bool(n["flags"] & 1) == mutable and n["coerced_type"] == -1
@@ -1802,13 +1809,18 @@ class Projection:
         require(len(args) >= len(borrowed), "missing reference argument")
         for a, expected in zip(args, borrowed):
             slot, actual = self.ref_name(a, scope)
-            require(actual["id"] == expected["id"], "reference type mismatch")
+            if actual["id"] != expected["id"]:
+                given, formal = (row(self.types, ref["id"]) for ref in (actual, expected))
+                require("observed" in actual and "observed" in expected
+                        and given["element"] == formal["element"] and given["flags"] == 0
+                        and formal["flags"] == 4 and expected["observed"] is actual["observed"],
+                        "reference type mismatch")
             values.append(f"G.Name{{{slot}n}}")
         values.extend(self.term(a["id"], scope) for a in args[len(borrowed):])
         require(len(args) == len(target["params"]) and
                 all(a["type_id"] == ty or
                     (ty == target.get("frozen_slice_id") and byte_view(row(self.types, a["type_id"])))
-                    for a, ty in zip(args, target["params"]))
+                    for a, ty in zip(args[len(borrowed):], target["params"][len(borrowed):]))
                 and ([n["type_id"]] if results is None else results) == target["results"], "call signature mismatch")
         # The bounded loop profile binds a word to its 64-bit machine
         # pattern at every entry, including calls from another writer.
@@ -2166,14 +2178,17 @@ class Projection:
             return f"G.Column{{{tab}, G.Pair{{{self.row_key(n, scope)}, G.Integer{{0n}}}}}}"
         if k == 22 and ty == 6 and t["text"] == "[":
             data_type = row(nodes, n["left"])["type_id"]
-            require(byte_view(row(self.types, data_type))
-                    and row(nodes, n["right"])["type_id"] == 5 and n["third"] == sym == -1,
+            require(row(nodes, n["right"])["type_id"] == 5 and n["third"] == sym == -1,
                     "unsupported indexing")
             self.memory = True
-            data = term(n["left"])
+            if byte_view(row(self.types, data_type)):
+                data = term(n["left"])
+            else:
+                data, layout = self.table(row(nodes, n["left"]), scope)
+                require(layout["row"] == 6, "expected byte storage")
             at = row(nodes, n["right"])
             token = self.record(at)
-            if at["kind"] == 19 and token["text"] == "+":
+            if byte_view(row(self.types, data_type)) and at["kind"] == 19 and token["text"] == "+":
                 require(at["integer"] == token["kind"] and at["aux"] == 5
                         and at["symbol"] == at["coerced_type"] == at["captures"] == -1
                         and row(nodes, at["left"])["type_id"] == row(nodes, at["right"])["type_id"] == 5,
