@@ -16,6 +16,7 @@ from trusted.layout import Reader
 
 MULTI_ROW = {"operation_member": 2, "check_expansion_fixed": 2, "operation_index": 3, "parse_coro_state_field": 3}
 NODE_WRITERS = set(MULTI_ROW) | {"operation_integer", "operation_type", "operation_bool", "operation_binary", "coro_ident"}
+ROW_ARGUMENTS = {"parse_append_node": 64, "add_type": 180}
 
 
 def laws(work):
@@ -143,6 +144,43 @@ def fixture_checks(work, compiler):
     print("Checked M1 helpers, table propagation, invalid writes and hidden mutations.", flush=True)
 
 
+def changed_row_argument(folder):
+    rows = json.loads((folder / "CheckedRows.json").read_bytes())
+    ir = {key: {n["id"]: n for n in rows[key]} for key in capture.TABLES}
+    ir["pointer_bytes"] = rows["pointer_bytes"]
+    root = rows["root"]
+    nodes = ir["nodes"]
+    owner = nodes[nodes[root]["first"]]
+    parameter = nodes[owner["next"]]
+    item, = (n for n in rows["nodes"] if n["kind"] == 17 and n["symbol"] == parameter["symbol"])
+    table = capture.capture_root(ir, root).tables[0]
+    last = nodes[table["fields"][-1]]
+    for node, key, wrong, reason in (
+        (item, "symbol", owner["symbol"], "expected the by-value row parameter"),
+        (last, "integer", last["integer"] - 1, "invalid table column layout"),
+    ):
+        original, node[key] = node[key], wrong
+        try:
+            capture.capture_root(ir, root)
+        except ValueError as exc:
+            assert reason in str(exc), exc
+        else:
+            raise AssertionError(f"capture accepted a changed {key}")
+        node[key] = original
+
+
+def check_row_argument(work, folder, name):
+    proof = json.loads((folder / "receipt.json").read_bytes())
+    assert proof["function"] == name and "append_argument" in proof["claims"]
+    assert {"translation", "preservation", "total", "execution", "compiled", "certified"} <= proof["checks"].keys()
+    capture.replay_rows(folder)
+    changed_row_argument(folder)
+    subprocess.run(["node", ROOT / "tests/wasm.mjs", folder], check=True)
+    changed_reservation(work, folder)
+    capacity(work, folder, name, proof["wasm"])
+    wrong_body(work / name, folder, name, proof["wasm"])
+
+
 def changed_reservation(work, folder):
     # A shorter reservation must not inherit the original proof of success.
     case = work / ("short_" + folder.name)
@@ -166,7 +204,7 @@ def changed_reservation(work, folder):
 def capacity(work, folder, name, target):
     # Check every possible short reservation on arbitrary input tables.
     # At exactly the required size the machine must equal the certified run.
-    size = {"life_new_set": 37, "cg_local": 8, "revise_item": 24}.get(name, 64) * MULTI_ROW.get(name, 1)
+    size = {**ROW_ARGUMENTS, "life_new_set": 37, "cg_local": 8, "revise_item": 24}.get(name, 64) * MULTI_ROW.get(name, 1)
     assert target["reserved_row_bytes"] == size
     case = work / name
     case.mkdir()
@@ -180,7 +218,7 @@ def capacity(work, folder, name, target):
     # cg_local also reads the parameter count from its owner.
     scalars = (["i64"] if name == "cg_local" else []) + target["parameters"][1:]
     for i, t in enumerate(scalars, 1):
-        types[f"p{i}"] = {"i64": "Nat", "bool": "Bool"}[t]
+        types[f"p{i}"] = {"i64": "Nat", "bool": "Bool", "Node": "List<&2,Nat>", "Type": "List<&2,Nat>"}[t]
     types.update(record="Nat", data0="Nat")
     if name != "life_new_set":
         types["header0"] = "Nat"
@@ -246,6 +284,14 @@ def wrong_body(case, folder, name, target):
         "coro_ident": [("41012108", "41022108")],                 # wrong auxiliary value
     }
     cases = [[edit] for edit in mutations.get(name, [])]
+    if name in ROW_ARGUMENTS:
+        width, short = ("c000", "3f") if name == "parse_append_node" else ("b401", "b301")
+        cases.extend([
+            [("200141" + width, "200041" + width)],          # wrong source argument
+            [("41" + width + "fc0a", "41" + short + "fc0a")],  # last byte missing
+            [("42" + width + "2104", "42" + short + "2104")],  # wrong cursor stride
+            [("200321020c00", "200421020c00")],             # stride instead of saved length
+        ])
     if name in edits:
         cases.append(edits[name])
     if not cases:
@@ -268,6 +314,14 @@ def wrong_body(case, folder, name, target):
             raise AssertionError(f"unexpected mutant verdict for {name} {edit}: {diagnostics[-500:]}")
 
     theorem = "Target.execution" if (case / "BACKEND.bend").exists() else "execution"
+    if name in ROW_ARGUMENTS:
+        # Leave the saved length alone and shift only the destination header.
+        header = bytes.fromhex("41106a4104" if name == "parse_append_node" else "41146a4104")
+        assert body.count(header) == 2
+        changed = bytearray(body)
+        changed[body.rindex(header) + 1] += 1
+        reject(wasm.Body.read(Reader(bytes(changed)), arities.get, []), theorem, "wrong header offset")
+        print(f"Bend rejected the wrong {name} destination offset.", flush=True)
     if name == "parse_coro_state_field":
         # Hold the tree fixed and change a byte in each part of the proof,
         # including the continuation after the nested block's end.
@@ -317,7 +371,7 @@ def machine(work, compiler, tree):
     # Use the same laws, entry conditions and optimized bodies as the
     # coverage batch. Include a wrapper with a nested scratch frame.
     plan = ROOT / "examples/compiler.json"
-    names = NODE_WRITERS | {"operation_ident", "new_node", "parse_node", "life_new_set", "cg_local"}
+    names = NODE_WRITERS | set(ROW_ARGUMENTS) | {"operation_ident", "new_node", "parse_node", "life_new_set", "cg_local"}
     selected = [r for r in json.loads(plan.read_text()) if r["function"] in names]
     assert len(selected) == len(names) and {r["function"] for r in selected} == names
     for request in selected:
@@ -339,6 +393,9 @@ def machine(work, compiler, tree):
         if name in MULTI_ROW:
             assert {"calls", "execution", "satisfiable"} <= proof["checks"].keys()
         folder = receipt.parent
+        if name in ROW_ARGUMENTS:
+            check_row_argument(work, folder, name)
+            continue
         capture.replay_rows(folder)
         if name == "new_node" or name in MULTI_ROW:
             changed_reservation(work, folder)

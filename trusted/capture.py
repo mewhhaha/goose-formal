@@ -68,6 +68,8 @@ def integer_slice(t):
 
 
 def parameter_name(fn, ty):
+    if ty == fn.get("row_argument", {}).get("id"):
+        return fn["row_argument"]["name"]
     if ty in dict(fn.get("integer_slices", [])):
         return "const " + TYPES[dict(fn["integer_slices"])[ty]][0] + "[:]"
     for ref in borrows(fn):
@@ -229,7 +231,13 @@ class Capture:
     def integer_slices(self):
         return dict(self.evidence["functions"][0].get("integer_slices", []))
 
+    @property
+    def row_argument(self):
+        return self.evidence["functions"][0].get("row_argument")
+
     def param_type(self, ty):
+        if self.row_argument and ty == self.row_argument["id"]:
+            return "List<&2, Nat>"
         if ty in self.integer_slices:
             return "List<&2, List<&2, Nat>>"
         if ty not in TYPES:
@@ -263,6 +271,10 @@ class Capture:
             if (self.reference and i < 2) or i < first:
                 continue
             slot = i - int(bool(self.reference)) + len(self.records) - first
+            if self.row_argument and ty == self.row_argument["id"]:
+                count = len(self.tables[0]["fields"])
+                env = f"G.Bind{{{slot}n, S.by_value({count}n, p{i}), {env}}}"
+                continue
             tag = {1: "bit", 2: "i8", 3: "i16", 10: "f32", 11: "f64", 12: "view" if self.memory else "extent"}.get(ty, "word")
             if ty in self.integer_slices:
                 tag = "table"
@@ -679,10 +691,14 @@ class Projection:
 
     def observe_column(self, access, table):
         decl = row(self.nodes, access["symbol"])
-        ty = access["type_id"]
+        require(access["type_id"] == decl["type_id"]
+                and self.record(decl)["text"] == self.record(access)["text"], "invalid table column")
+        return self.observe_field(decl, table)
+
+    def observe_field(self, decl, table):
+        ty = decl["type_id"]
         self.check_type(ty)
-        require(decl["id"] in table["fields"] and ty in (1, 3, 4, 5, 6, 8, 9) and decl["type_id"] == ty
-                and self.record(decl)["text"] == self.record(access)["text"]
+        require(decl["id"] in table["fields"] and ty in (1, 3, 4, 5, 6, 8, 9)
                 and self.types[ty]["size"] == (1 if ty == 1 else TYPES[ty][3] // 8), "invalid table column")
         ordinal = table["fields"].index(decl["id"])
         info = {"ordinal": ordinal, "offset": decl["integer"], "type": ty,
@@ -861,9 +877,16 @@ class Projection:
                 projected = {**projected, "others": references[1:]}
         slots = []
         slice_id = frozen_slice_id = None
+        argument = None
         integer_slices = {}
         for i, p in enumerate(params):
             desc = references[i] if i < len(references) else None
+            if (i == 1 and len(params) == 2 and projected and len(references) == 1
+                    and not self.functions and results == [5] and row(self.types, p["type_id"])["kind"] == 8):
+                record = row(self.types, p["type_id"])
+                decl = row(self.nodes, record["declaration"])
+                require(p["right"] == -1, "unexpected default record argument")
+                argument = desc = {"id": record["id"], "name": self.record(decl)["text"]}
             if writer and i and p["type_id"] not in TYPES:
                 t = row(self.types, p["type_id"])
                 if mutable_bytes(t):
@@ -907,6 +930,8 @@ class Projection:
             entry["slice_result"] = slice_result
         if projected:
             entry["projected"] = projected
+        if argument:
+            entry["row_argument"] = argument
         self.functions[key] = entry
         block = row(self.nodes, fn["right"])
         self.record(block)
@@ -934,6 +959,7 @@ class Projection:
               and row(self.tokens, statements[1]["token"])["text"] == "push"):
             tree = self.push_return(fn, statements, scope)
         else:
+            require(not argument, "expected a direct by-value row push")
             require(statements and (statements[-1]["kind"] == 33 or
                     (statements[-1]["kind"] == 30 and projected and len(statements) >= 2
                      and statements[-2]["kind"] == 10 and statements[-2]["flags"] & 1)),
@@ -997,6 +1023,14 @@ class Projection:
     def push_item(self, item, table, scope, entry):
         require(item["type_id"] == table["row"] and item["captures"] == item["coerced_type"] == -1,
                 "push item type mismatch")
+        if argument := entry.get("row_argument"):
+            first = row(self.nodes, row(self.nodes, entry["root"])["first"])
+            param = row(self.nodes, first["next"])
+            require(table["fields"] and table["row"] == argument["id"] and item["kind"] == 17
+                    and item["symbol"] == param["symbol"] and item["symbol"] in scope
+                    and self.record(item)["text"] == self.record(param)["text"],
+                    "expected the by-value row parameter")
+            return f"G.Name{{{entry['slots'][1]}n}}"
         if table["row"] == 5:
             require(item["kind"] == 17, "expected i64 name for scalar push")
             return "G.RowCell{" + self.term(item["id"], scope) + ", G.EmptyRow{}}"
@@ -1067,6 +1101,9 @@ class Projection:
         table["append"] = True
         if table["row"] == 5:
             table["columns"] = [{"name": "value", "type": 5, "offset": 0, "ordinal": 0}]
+        elif "row_argument" in entry:
+            for field in table["fields"]:
+                self.observe_field(row(self.nodes, field), table)
         else:
             for part in chain(self.nodes, item["first"]):
                 self.observe_column(part, table)

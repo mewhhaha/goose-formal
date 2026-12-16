@@ -447,6 +447,8 @@ def compose(+f: W.Flow, +ls: W.Locals, +m: Nat, +out: S.Value,
       match ok:
     case W.Run{_,W.Push{W.RowData{_,_},_},_}:
       match ok:
+    case W.Run{_,W.Push{W.RowArgument{_,_},_},_}:
+      match ok:
     case W.Run{_,W.Push{W.Mutable{_,_,_},_},_}:
       match ok:
     case W.Run{_,W.Push{W.Entry{_,_,_,_},_},_}:
@@ -614,6 +616,8 @@ def compose(+f: W.Flow, +ls: W.Locals, +m: Nat, +out: S.Value,
     case W.Run{_,W.Push{W.Flag{_},W.EmptyStack{}},W.Plain{W.Scaled{_,_}}}:
       match ok:
     case W.Run{_,W.Push{W.Flag{_},W.EmptyStack{}},W.Plain{W.RowData{_,_}}}:
+      match ok:
+    case W.Run{_,W.Push{W.Flag{_},W.EmptyStack{}},W.Plain{W.RowArgument{_,_}}}:
       match ok:
     case W.Run{_,W.Push{W.Flag{_},W.EmptyStack{}},W.Plain{W.Mutable{_,_,_}}}:
       match ok:

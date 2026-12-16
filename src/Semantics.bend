@@ -290,6 +290,16 @@ def cell(row: List<&2, Nat>, ordinal: Nat) -> Nat:
     case h <> t 1n+n:
       cell(t, n)
 
+# A by-value packed record supplies one scalar bit pattern per declared
+# field. As for an existing table row, only declared ordinals are read.
+def argument_fields(n: Nat, +i: Nat, +row: List<&2,Nat>) -> List<&2,Cell>:
+  match n:
+    case 0n: Nil{}
+    case 1n+k: Scalar{cell(row,i)} <> argument_fields(k,1n+i,row)
+
+def by_value(n: Nat, row: List<&2,Nat>) -> Value:
+  Good{PendingRow{argument_fields(n,0n,row)}}
+
 def span(value: Value) -> Nat:
   match value:
     case Good{View{off,n,data}}:

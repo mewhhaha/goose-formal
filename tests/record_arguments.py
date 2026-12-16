@@ -1,21 +1,30 @@
-"""Runtime pilots for by-value pushes before they enter the compiler proof plan."""
+"""Check by-value push receipts, or run the runtime pilot on an older build."""
 
 import json
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from tools.coverage_queue import load_build
+from row_push import ROW_ARGUMENTS, check_row_argument
+
+
+def certified(module):
+    roots = {f["function"]: f["root"] for f in json.loads(module.read_bytes())["functions"]}
+    with tempfile.TemporaryDirectory() as work:
+        for name in ROW_ARGUMENTS:
+            check_row_argument(Path(work), module.parent / f"function-{roots[name]}", name)
 
 
 def check(report, module):
     archive, _, binary, indices = load_build(report, module)
     roots = {f["function"]: f["root"] for f in archive["functions"] + archive["unproved"]}
     cases = {}
-    for name in ("parse_append_node", "add_type"):
+    for name in ROW_ARGUMENTS:
         root = roots[name]
         _, signature, body = binary.body(indices[root])
         assert signature == (b"\x7f\x7f", b"\x7e")
@@ -31,4 +40,7 @@ def check(report, module):
 
 
 if __name__ == "__main__":
-    check(Path(sys.argv[1]), Path(sys.argv[2]))
+    if len(sys.argv) == 2:
+        certified(Path(sys.argv[1]))
+    else:
+        check(Path(sys.argv[1]), Path(sys.argv[2]))

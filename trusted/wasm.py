@@ -431,7 +431,9 @@ class Target:
         for i, t in enumerate(parameters[:ordinary]):
             if (capture.reference and i == 1) or i < first:
                 continue
-            if t in capture.integer_slices:
+            if capture.row_argument and t == capture.row_argument["id"]:
+                slot = f"W.RowArgument{{{capture.tables[0]['stride']}n, p{i}}}"
+            elif t in capture.integer_slices:
                 names.append(f"ptr{i}")
                 params.append(f"ptr{i}: Nat")
                 stride, width = (4, "Dword") if capture.integer_slices[t] == 4 else (8, "Word")

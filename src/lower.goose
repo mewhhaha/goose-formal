@@ -7,6 +7,7 @@ struct Binding { symbol: i64, ty: i64 }
 struct Context { ir: IR, bindings: const Binding[:], function: Node, cell: i64 }
 root struct Work {
     ordinal: i64 = 0, row_push: bool = false, memory: bool = false, arithmetic: bool = false,
+    row_argument: i64 = -1,
     pending: i64[>..], fields: i64[>..],
     flags: i64[>..], shared: i64[>..]
 }
@@ -1785,6 +1786,16 @@ fn push_item(c: Context, item_id: i64, element: i64, work: Work&, out: u8[>..]&)
         out.append(", R.empty())");
         return;
     }
+    if item.kind == N_NAME && ir.types[element].kind == 8 {
+        let param = ir.nodes[c.function.first].next;
+        if param < 0 || ir.nodes[param].next >= 0 || ir.nodes[param].ty != element ||
+           ir.nodes[param].symbol != item.symbol || ir.nodes[param].right >= 0 || work.ordinal != 0 {
+            reject(ir, item, "expected the by-value row parameter");
+        }
+        work.row_argument = param;
+        out.append("v1");
+        return;
+    }
     if item.kind != N_PRODUCT || item.left < 0 || ir.nodes[item.left].ty != element ||
        ir.types[element].kind != 8 || item.first < 0 {
         reject(ir, item, "expected a record initializer");
@@ -2141,6 +2152,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
     var aliases: u8[>..] = [];
     var memory = false;
     var arithmetic = false;
+    var row_argument = -1;
     var fields: i64[>..] = [];
     out.append("import Base\nimport ./Semantics.bend as S\n\n");
     while stack.len > 0 {
@@ -2158,6 +2170,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
         work.shared.append(shared);
         defs[index].start = bodies.len;
         emit_function(ir, index, work, bodies);
+        if index == root { row_argument = work.row_argument; }
         if work.row_push { out.append("import ./RowPush.bend as R\n\n"); }
         defs[index].end = bodies.len;
         if work.memory { memory = true; }
@@ -2210,6 +2223,20 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
             continue;
         }
         if i > 0 { out.append(", "); }
+        if id == row_argument {
+            var field = ir.types[ty].first;
+            var count = 0;
+            while field >= 0 {
+                if ir.nodes[field].kind != N_FIELD { reject(ir, f, "invalid row argument field"); }
+                count++;
+                field = ir.nodes[field].next;
+            }
+            out.append(str("+p", i, ": List<&2, Nat>"));
+            args.append(str("S.by_value(", count, "n, p", i, ")"));
+            i += 1;
+            id = ir.nodes[id].next;
+            continue;
+        }
         if buffer_type(ir, ty) {
             if i != 0 { reject(ir, f, "only one leading reference is supported"); }
             out.append("+p0: List<&2, Nat>");

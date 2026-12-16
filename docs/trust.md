@@ -159,6 +159,22 @@ slot, keeps the frame size fixed during construction and checks that
 the whole copy fits. The [inlined parser](../examples/row_push/state_field)
 uses offsets 0, 64 and 128. It stores the node kinds as i32 constants.
 
+For a [record passed by value](../examples/row_push/arguments), the
+second Wasm argument must point to a complete, live copy of the input
+record, disjoint from the owner, table, arena metadata and reserved
+row. The caller supplies canonical scalar bit patterns in declaration
+order. These are ABI assumptions. The abstract input is a list of
+field values. Only the declared ordinals are observed.
+
+The [source projection](../trusted/capture.py) checks that the push
+uses the second parameter itself and that its record type matches the
+destination. The Wasm interpreter checks the source pointer, destination
+address, column offsets, copy length, capacity, cursor and published
+length for one packed row. The laws spell out all 14 fields of `Node`
+and all 28 fields of `Type`. They cover the returned index, unchanged
+prefix and appended row. They do not prove that a caller allocated a
+valid copy or that arbitrary overlapping copies are safe.
+
 A single scalar row can use a direct i64 store. Initializing a record at
 the cursor through several direct stores remains unsupported. A result
 requires the restored scratch frame and the correct final cursor.

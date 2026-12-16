@@ -1,4 +1,6 @@
 [
+  {"function": "parse_append_node", "module": "parser.goose", "proofs": "row_push/arguments"},
+  {"function": "add_type", "module": "model.goose", "proofs": "row_push/arguments"},
   {"function": "check_const_what", "module": "checker.goose", "proofs": "static_views/check_const_what.bend"},
   {"function": "check_const_kind_name", "module": "checker.goose", "proofs": "static_views/check_const_kind_name.bend"},
   {"function": "cg_host_name", "module": "codegen.goose", "proofs": "static_views/cg_host_name.bend"},

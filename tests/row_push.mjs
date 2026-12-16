@@ -159,7 +159,7 @@ export function checkRowPush(original, name, wasm) {
   checkBody(original, name, wasm, stride, count);
 }
 
-// Pilot bodies have a checked Wasm location but no proof receipt yet.
+// Older coverage reports can exercise the bodies without member receipts.
 export function checkRecordArgument(original, name, body) {
   assert.ok(byValue[name]);
   checkBody(original, name, body, byValue[name], 1);

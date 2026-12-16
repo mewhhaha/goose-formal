@@ -1,0 +1,4 @@
+[
+  {"function": "parse_append_node", "module": "parser.goose", "proofs": "arguments"},
+  {"function": "add_type", "module": "model.goose", "proofs": "arguments"}
+]

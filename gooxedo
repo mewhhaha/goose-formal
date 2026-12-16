@@ -250,6 +250,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
             **({"module": str(path)} if path != source else {}),
             "signature": {"parameters": captured.parameters, "results": captured.results,
                           "memory": captured.memory, "reference": captured.reference,
+                          **({"row_argument": captured.row_argument} if captured.row_argument else {}),
                           **({"integer_slices": captured.evidence["functions"][0]["integer_slices"]}
                              if captured.integer_slices else {}),
                           **({"globals": captured.globals} if captured.globals else {}),
@@ -580,6 +581,13 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             receipt["assumptions"].append(
                 f"p{i} has {descriptor}. Its packed base and length are valid u32s. "
                 f"All {table['stride']}-byte rows fit in memory. Scalar fields are little-endian.")
+        if captured.row_argument:
+            table = captured.tables[0]
+            receipt["assumptions"].append(
+                f"The second Wasm argument points to a live, independent {table['stride']}-byte copy "
+                f"of the {captured.row_argument['name']} value. Its {len(table['fields'])} fields "
+                "are supplied in declaration order as canonical bit patterns. The copy is disjoint "
+                "from the record, array, arena metadata and reserved destination.")
         if count := receipt["wasm"].get("reserved_rows"):
             size = receipt["wasm"]["reserved_row_bytes"]
             receipt["assumptions"].append(

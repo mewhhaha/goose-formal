@@ -225,6 +225,10 @@ def checked_indices(ir, binary, stats):
 
 def checked_signature(function, actual):
     references = {r["id"]: r["name"] for r in borrows(function)}
+    if arg := function.get("row_argument"):
+        expect(function["params"][1:] == [arg["id"]] and function["results"] == [5],
+               "invalid by-value row ABI")
+        references[arg["id"]] = arg["name"]
 
     def abi(types):
         codes = {10: 0x7d, 11: 0x7c}

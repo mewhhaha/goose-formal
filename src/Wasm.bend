@@ -229,6 +229,8 @@ type Slot is Data:
   Scaled{index: Nat, stride: Nat}
   # Only an address of a complete checked row carries this size.
   RowData{stride: Nat, fields: Slot}
+  # Pointer to the complete, disjoint ABI copy of a by-value argument.
+  RowArgument{stride: Nat, values: List<&2,Nat>}
   # All aliases of a writable record share the current field map in
   # State. The initial fields travel in the pointer only for entry.
   Mutable{address: Nat, offset: Nat, initial: Slot}
@@ -1114,8 +1116,28 @@ def table_copy(prefix: List<&2, Nat>, suffix: List<&2, Nat>, flow: Flow) -> Flow
     case Nil{} Nil{}: flow
     case _ _: Trap{}
 
+# Match a complete packed record in declaration order. The pending
+# list is reversed, exactly as for stores into a temporary frame.
+def argument_cells(cols: Slot, +values: List<&2,Nat>, +at: Nat, +i: Nat, bytes: Nat,
+                   cells: List<&2,S.Cell>, ls: Locals, s: Stack, state: State) -> Flow:
+  match cols state:
+    case Column{off,key,w,rest} st:
+      x = S.cell(values,i)
+      next = argument_cells(rest,values,Nat.add(at,column_size(w)),1n+i,bytes,S.Scalar{x} <> cells,ls,s,st)
+      Fork{Bool.and(Nat.is_eq(off,at),Nat.is_eq(key,i)),next,Trap{}}
+    case Unknown{} Writing{sp,Nil{},Nil{},0n,0n,cap,Area{0n,mem,Building{stride,1n,layout,cols,rows,Nil{},False{},Nil{}}}}:
+      area : Workspace = Area{0n,mem,Building{stride,1n,layout,Unknown{},rows,cells,True{},Nil{}}}
+      Fork{Nat.is_eq(at,bytes),Run{ls,s,Writing{sp,Nil{},Nil{},0n,0n,cap,area}},Trap{}}
+    case _ _:
+      Trap{}
+
 def transfer(src: Slot, +state: State, n: Nat, dst: Slot, ls: Locals, s: Stack) -> Flow:
   match src state n:
+    case RowArgument{size,values} Writing{sp,Nil{},Nil{},0n,0n,+cap,Area{0n,mem,Building{+stride,1n,layout,+cols,rows,Nil{},False{},Nil{}}}} +width:
+      area : Workspace = Area{0n,mem,Building{stride,1n,layout,cols,rows,Nil{},False{},Nil{}}}
+      st : State = Writing{sp,Nil{},Nil{},0n,0n,cap,area}
+      ok = Bool.and(Nat.is_eq(width,size),Bool.and(Nat.is_eq(width,stride),Nat.is_le(width,cap)))
+      Fork{ok,copy_to_frontier(dst,0n,argument_cells(cols,values,0n,0n,width,Nil{},ls,s,st)),Trap{}}
     case Record{ptr, 0n, RowData{stride, data}} Copying{sp, top, old} width:
       copy_row(dst, width, stride, data, ls, s, sp, top)
     case Frame{at} Returning{base, out, bytes, top} 16n:
@@ -1322,6 +1344,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       write_bytes(Parcel{zeros(n)}, Frame{at}, ls, s, state)
     case Copy{} Push{Small{n}, Push{src, Push{dst, s}}}:
       transfer(src, state, n, dst, ls, s)
+    case Copy{} Push{Large{n}, Push{RowArgument{size,values}, Push{dst, s}}}:
+      transfer(RowArgument{size,values}, state, n, dst, ls, s)
     case Copy{} Push{Offset{n}, Push{Pointer{ptr, +data}, Push{Frontier{pos, spare}, s}}}:
       copied = write_bytes(Parcel{data}, Frontier{pos, spare}, ls, s, state)
       Fork{Nat.is_eq(n,S.count(data)), copied, Trap{}}

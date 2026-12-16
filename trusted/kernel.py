@@ -422,6 +422,17 @@ def audit_inputs(kernel, signature, capture, function, target):
             groups.append((len(fields), observed))
             fields.extend(observed)
         params = [field["type"] for field in fields] + params[len(records):]
+    argument = root.get("row_argument")
+    if signature.get("row_argument") != argument:
+        raise ValueError("by-value row signature mismatch")
+    if argument:
+        if (len(groups) != 1 or len(fields) != 1 or root["results"] != [5]
+                or params[1:] != [argument["id"]] or argument["id"] in TYPES
+                or not fields[0].get("table", {}).get("append")
+                or fields[0]["table"]["row"] != argument["id"]
+                or len(capture["functions"]) != 1 or capture.get("globals")):
+            raise ValueError("invalid by-value append layout")
+        destination = fields[0]["table"]
     if "slice_id" in root:
         kind = root["slice_id"]
         if ref or writer or projected or not memory or kind in TYPES or kind not in params:
@@ -546,6 +557,8 @@ def audit_inputs(kernel, signature, capture, function, target):
     for i, t in enumerate(params):
         if i in addresses:
             ty = "(List -.Q2 -Nat)" if fields[i]["table"]["row"] == 6 else ROWS
+        elif argument and i == 1:
+            ty = "(List -.Q2 -Nat)"
         elif t in slices:
             ty = ROWS
         elif t in TYPES:
@@ -562,7 +575,11 @@ def audit_inputs(kernel, signature, capture, function, target):
             continue
         if (ref and i == 1) or i < len(fields):
             continue
-        if t in slices:
+        if argument and i == 1:
+            count = nat(len(destination["fields"]), 8191)
+            value = f"(Semantics_3a_by__value {count} {name})"
+            slot = constructor("Wasm_3a_RowArgument", nat(destination["stride"], 8191), name)
+        elif t in slices:
             value = f"(Semantics_3a_table {name})"
             width = constructor("Wasm_3a_Dword" if slices[t] == 4 else "Wasm_3a_Word")
             columns = constructor("Wasm_3a_Column", nat(0), nat(0), width, constructor("Wasm_3a_Unknown"))
@@ -661,7 +678,8 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None):
     fields = [f for r in records for f in r["observed"]]
     tables = {i: f["table"] for i, f in enumerate(fields) if "table" in f}
     slices = dict(signature.get("integer_slices", []))
-    formals = ["(List -.Q2 -Nat)" if i in tables and tables[i]["row"] == 6 else
+    formals = ["(List -.Q2 -Nat)" if i == 1 and signature.get("row_argument") else
+               "(List -.Q2 -Nat)" if i in tables and tables[i]["row"] == 6 else
                ROWS if i in tables or t in slices else "Bool" if t == 1
                else "(List -.Q2 -Nat)" if memory and t == 12 else "Nat"
                for i, t in enumerate(params)]
