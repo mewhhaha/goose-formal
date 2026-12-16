@@ -1054,8 +1054,9 @@ def growth(work):
     for level in ("-O0", "-O2"):
         extra = ["--prove-control", "--prove-casts", "--prove-interner", "--prove-shifts", "--prove-bitwise"] if level == "-O2" else []
         report = json.loads(run(CLI, "frontend", "--source", SELFHOST / "main.goose",
-                                "--tree", SELFHOST, "--prove-growth", "--prove-stamp", "--prove-summary", "--prove-append", *extra, level, "--json"))
+                                "--tree", SELFHOST, "--prove-growth", "--prove-stamp", "--prove-summary", "--prove-append", "--prove-lexer", *extra, level, "--json"))
         subprocess.run(["node", ROOT / "tests/interner.mjs", report["growth"]], check=True)
+        subprocess.run(["node", ROOT / "tests/keywords.mjs", report["growth"], report["lexer"]], check=True)
         subprocess.run([sys.executable, ROOT / "tests/stamp.py", report["growth"]], check=True)
         subprocess.run(["node", ROOT / "tests/append.mjs", report["append"],
                         Path(report["growth"]).with_name("Module.wasm")], check=True)
@@ -2592,6 +2593,37 @@ fn sum(xs: const i64[:], flag: bool) -> i64 {
     print("Lexical lookup replayed and rejected use before declaration, shadowing and sibling substitutions")
 
 
+def lexer_checks(work):
+    sys.path.insert(0, str(ROOT))
+    from trusted import lexer, syntax
+    sys.path.pop(0)
+    source = work / "spellings.goose"
+    data = b"/* if /*..*/ */ fn test() -> f64 { return 1.5e-2; }\n"
+    source.write_bytes(data)
+    rows = json.loads(run(GOOSEW, "--library", "-O2", "--check", "--dump-ir", source))["tokens"]
+    lines = syntax.Source(data).lines
+    assert lexer.stream(data, lines, rows)["kinds"][3] == 1
+
+    def reject(check, error):
+        try:
+            check()
+        except ValueError as exc:
+            if error not in str(exc):
+                raise
+        else:
+            raise AssertionError(f"accepted {error}")
+
+    reject(lambda: lexer.stream(data, lines, rows[1:]), "token mismatch")
+    rows[0]["kind"] = 1
+    reject(lambda: lexer.stream(data, lines, rows), "token mismatch")
+    words = [t for _, t in syntax.tokenize((SELFHOST / "lexer.goose").read_bytes())]
+    words[words.index("3005")] = "3006"
+    reject(lambda: lexer.keyword_source(words), "unexpected keyword lookup")
+    words[words.index("5375331")] = "5375332"
+    reject(lambda: lexer.table(words), "wrong keyword metadata")
+    print("Rejected token omission, wrong kind, changed hash multiplier and shifted keyword metadata")
+
+
 def import_checks(work):
     sys.path.insert(0, str(ROOT))
     from trusted import frontend, modules
@@ -3289,6 +3321,7 @@ with tempfile.TemporaryDirectory() as directory:
     gate_checks(work)
     frontend_checks(work)
     import_checks(work)
+    lexer_checks(work)
     binding_checks(work)
     cast_checks(work)
     tree_checks(work)

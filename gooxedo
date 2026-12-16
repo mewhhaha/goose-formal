@@ -790,8 +790,10 @@ def compile_library(goosew, options, source):
 
 
 def projection_models():
-    from trusted import access, append, bindings, bitwise, control, conversion, division, modules, producer, shift, stamp, summary, updates
-    return {"modules": modules, "bitwise": bitwise, "division": division, "shifts": shift, "casts": conversion, "bindings": bindings,
+    from trusted import (access, append, bindings, bitwise, control, conversion, division,
+                         lexer, modules, producer, shift, stamp, summary, updates)
+    return {"lexer": lexer, "modules": modules, "bitwise": bitwise, "division": division,
+            "shifts": shift, "casts": conversion, "bindings": bindings,
             "interner": producer, "append": append, "summary": summary, "stamp": stamp,
             "writes": updates, "reads": access, "control": control}
 
@@ -912,6 +914,7 @@ def main():
     cmd.add_argument("--wasm", action="store_true", help="check the Wasm signature for each non-generic declaration")
     cmd.add_argument("-O", type=int, choices=(0, 1, 2), help="optimization level for --source (default 2)")
     cmd.add_argument("--prove-abi", action="store_true", help="prove Wasm slot agreement in Bend (implies --wasm)")
+    cmd.add_argument("--prove-lexer", action="store_true", help="compare source token streams and check selfhost keyword filters")
     cmd.add_argument("--prove-modules", action="store_true", help="resolve and prove the order of plain imports")
     cmd.add_argument("--prove-bitwise", action="store_true", help="prove finite bitwise operations at their Wasm carrier widths")
     cmd.add_argument("--prove-shifts", action="store_true", help="prove masked shift counts and finite integer shift models")
@@ -1075,6 +1078,10 @@ def main():
             if args.prove_interner:
                 print("Checked intern_ident under the token storage and allocator contracts. Source normalization is trusted.")
                 print(result["interner"])
+            if args.prove_lexer:
+                print(f"Checked {counts['lexer_tokens']} source tokens and {counts['lexer_keywords']} keyword entries. "
+                      f"Excluded {counts['lexer_generated']} rows after EOF.")
+                print(result["lexer"])
             if args.prove_modules:
                 print(f"Checked {counts['imports']} imports in {counts['modules']} modules.")
                 print(result["modules"])

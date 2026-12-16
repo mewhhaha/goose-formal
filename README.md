@@ -1699,6 +1699,37 @@ positions, including compound assignments. The remaining 52 nodes include
 per build. These are operator proofs, with operand evaluation, implicit
 conversions, storage and instruction selection outside the claim.
 
+### Source token streams and keyword lookup
+
+```sh
+./gooxedo frontend --source "$src/main.goose" --tree "$src" --prove-lexer -O2
+./gooxedo replay build/lexer-.../lexer.json
+```
+
+[The lexer checker](trusted/lexer.py) rescans every selected file from
+bytes and compares spelling, token kind, line, byte column and consecutive
+IDs through the final EOF. The 27 selfhost files had 1,129,745 source
+rows including 378,599 identifiers, 25 floating literals and 27 EOFs.
+The report lists 31 generated rows after EOF separately. It excludes
+lazy standard-library bodies outside the tree. Tokenization here checks
+spans and kinds, leaving literal decoding and diagnostic behavior open.
+
+The checker compares the pinned keyword filter source, recomputes
+FNV-1a and slot selection for all 46 reserved words and checks each
+packed offset, length and parser kind against the independent vocabulary.
+It requires distinct slots and empty unused entries. [Bend](src/Keyword.bend)
+proves that filtering each candidate by hash and length before comparing
+the bytes gives the exact spelling test for every query and every hash
+function, including collisions. The source projection, tables and
+mapping to kernel statements are trusted Python operations.
+
+[The runtime test](tests/keywords.mjs) executes the Wasm global
+initializers with the final driver call replaced by no-ops. It exposes
+both compiled copies of `lex_keyword` and checks all 128 slots for
+each keyword, short prefixes and equal-length mismatches. Each build
+passed 11,960 comparisons. This stage leaves the lexer implementation,
+parser behavior and compilation of the helpers outside body replay.
+
 ### Module resolution
 
 ```sh

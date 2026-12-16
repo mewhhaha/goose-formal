@@ -35,10 +35,10 @@ def require(ok, message):
         raise ValueError(f"source check: {message}")
 
 
-def tokenize(data):
+def tokenize(data, pattern=TOKEN):
     pos = 3 if data.startswith(b"\xef\xbb\xbf") else 0
     while pos < len(data):
-        match = TOKEN.match(data, pos)
+        match = pattern.match(data, pos)
         require(match, f"invalid token at byte {pos}")
         start, pos = match.span()
         raw = match[0]
