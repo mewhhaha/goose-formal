@@ -24,13 +24,12 @@ the total to **244**. That completes 12 of the original 40 targets.
 Four more callers have no missing in-tree direct callees, but
 each still fails source projection.
 
-**Next**, trial the array growth rule on two scalar arrays before
-generalizing to seven. This needs a loop invariant and a capacity
-bound. If it works, 11 record arrays could share the iteration proof
-with extra work to handle defaults. A larger change to track conditional
-writes through calls could also address 17 callers blocked on memo
-updates. It requires separate proofs of aliasing, order and unchanged
-fields. These estimates count potential targets only.
+**Array growth** now has [row and encoding proofs for all 21 helpers](manifest.md#reserved-growth).
+Full replay remains at **244**. The next step is to prove that executing
+the decoded loop produces the modeled transitions, starting with the
+two i32 functions. A larger change to track conditional writes through
+calls could also address 17 callers blocked on memo updates. It requires
+separate proofs of aliasing, order and unchanged fields.
 
 The [milestones](implementation-plan.md#milestones-and-acceptance-criteria)
 define what counts. This plan orders the work across milestones. It keeps
@@ -144,19 +143,26 @@ python3 tests/keywords.py "$receipt"
   a root. `initialize_types` discards the returned index. The counting
   loop rule cannot model the traversal in `check_tuple`. Capture of
   `life_standalone_type` stops at the local array literal `[type_id]`.
-- **Array growth.** All 21 `gp_grow_*` functions use a length guard and
-  repeated push. Start with `gp_grow_opt_i32` and `gp_grow_cc_names`,
-  then `gp_grow_u8`, `gp_grow_opt_u8`, `gp_grow_check_scope_column`,
-  `gp_grow_opt_proofs` and `gp_grow_cg_symbol_ids`. Prove that the
-  original prefix is followed by exactly `max(0, target - old_length)`
-  copies. Use the remaining count as the decreasing measure. State the
-  stable storage and capacity requirements explicitly. Test cases that
-  already exceed the requested length. Pilot records on
-  `gp_grow_nodes` and `gp_grow_cg_calls`, including nonzero defaults.
-  The 11 record targets exclude `gp_grow_tokens` and
-  `gp_grow_cg_scan_patches` (alignment diagnostics) and
-  `gp_grow_cg_body_results` (constant decoding). Revisit those three
-  after measuring reuse.
+- **Array growth.** Both i32 pilots passed the shared proof, as did
+  the two byte arrays, three i64 arrays and all 14 record arrays.
+  The growth checker recognizes the widths and copies used by
+  `gp_grow_tokens`, `gp_grow_cg_scan_patches` and `gp_grow_cg_body_results`
+  that blocked the general scan. The [function list and tests](manifest.md#reserved-growth)
+  distinguish these checks from full replay.
+
+  For the first two full proofs, connect the guard and one iteration
+  of `gp_grow_opt_i32` and `gp_grow_cc_names` to the [Wasm interpreter](../src/Wasm.bend).
+  Reuse the decreasing shortfall, then check whether changing the store
+  width suffices for the other five scalar cases. This requires source
+  capture of a mutable array parameter and the guarded push loop. The
+  seven scalar functions currently fail capture before Wasm execution.
+
+  For the record arrays, prove that the initializer instructions build
+  the expected packed bytes in a fresh frame. Start with `gp_grow_nodes`
+  and `gp_grow_cg_calls` to exercise defaults and explicit fields.
+  A general proof of frame construction costs more than a scalar store
+  rule but could cover the remaining 2,230 instruction bytes across
+  all 14 record functions.
 - **Shared state.** Prove `cg_record` first. It is the first blocker
   for 15 other functions, but only five have it as their sole missing
   direct callee. Start with `cg_control`, then pair `cg_get` with

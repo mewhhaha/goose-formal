@@ -395,13 +395,38 @@ states the representation and ownership assumptions.
 
 ### Reserved growth
 
-`make interfaces` also proves [constant-fill models](../src/Resize.bend)
-for all 21 `gp_grow_*` functions in each library. These functions are
-outside the 213-member plan. The seven scalar bodies append zero in
-one, four or eight bytes. The other fourteen construct packed records
-of 8 to 122 bytes, including nested defaults and fixed arrays.
-The [trusted checker](../trusted/resize.py) recognizes both the bulk copy
-and the optimized load/store pair for the eight-byte scan patch.
+At `d935f4e` the [row proof](../src/ArrayGrow.bend) and [instruction
+encoding proof](../src/GrowCode.bend) passed at both `-O0` and `-O2`
+for all **21** growth helpers. The [existing model](../src/Resize.bend)
+proved the normalized loop. The new row proof connects repeated single
+pushes to that result for both successful and exhausted allocations.
+The source and machine payloads are independently projected.
+
+| Element | Functions |
+|---|---|
+| u8 | `gp_grow_u8`, `gp_grow_opt_u8` |
+| i32 | `gp_grow_opt_i32`, `gp_grow_cc_names` |
+| i64 | `gp_grow_check_scope_column`, `gp_grow_opt_proofs`, `gp_grow_cg_symbol_ids` |
+| Records with all-zero bytes | `gp_grow_parse_idents`, `gp_grow_parse_imports`, `gp_grow_cc_results`, `gp_grow_cg_scan_patches`, `gp_grow_cg_reqs`, `gp_grow_cg_fixups` |
+| Records with nonzero bytes | `gp_grow_tokens`, `gp_grow_nodes`, `gp_grow_opt_fact_deltas`, `gp_grow_opt_body_results`, `gp_grow_cg_scan_results`, `gp_grow_cg_body_results`, `gp_grow_cg_calls`, `gp_grow_cc_edges` |
+
+Bend reconstructed 6,537 of 8,767 instruction bytes in each build,
+including the signed guard, pool checks, frame setup, stores, cursor
+and length updates, back edge and frame restoration. All seven scalar
+bodies are covered in full by this encoding check. The remaining 2,230
+bytes construct packed records of 8 to 122 bytes. The [Python
+projector](../trusted/resize.py) evaluates these instructions, including
+nested defaults and fixed arrays. For the eight-byte scan patch, Bend
+checks a bulk copy at `-O0` and an unaligned load/store pair at `-O2`.
+
+Reproduce the checks using a compiler coverage receipt. Use
+`--source ../goose-to-wasm/selfhost/main.goose --tree ../goose-to-wasm/selfhost -O0`
+in place of `--receipt "$receipt"` for a fresh unoptimized build.
+
+```sh
+growth=$(./gooxedo frontend --receipt "$receipt" --prove-growth | grep '/growth.json$')
+python3 tests/resize.py "$growth"
+```
 
 The [runtime comparison](../tests/resize.mjs) passed 336 successful
 calls and 80 pool exhaustion checks per build.
@@ -415,10 +440,13 @@ failed the projection or statement audit. Bend separately rejected guaranteeing
 success with one fewer slot than required.
 
 These results depend on the [reserved pool contract](../README.md#constant-fill-loops).
-The proofs relate a normalized loop to its postcondition. They leave the
-instruction projection, helper behavior and the concrete pool layout
-outside Bend. The proof includes the byte budget test and the prefix
-of writes visible at exhaustion.
+The [mutation tests](../tests/resize.py) also bypass the Python matcher
+and quote type-correct altered bytes directly. Bend rejected a nonzero
+fill, unsigned guard, short copy, stale cursor, short frame and early
+loop exit in each build. The step from these encoded instructions to
+the normalized loop semantics still relies on Python, the helper
+contracts and the concrete pool assumptions. None of the 21 functions
+earns full compiler body credit yet.
 The 14 record prologues also have [page reservation proofs](../src/Pages.bend).
 Each level passed 84 additional transition checks including denied growth,
 pointer wrap and stack overflow. See the [stack assumptions](../README.md#constant-fill-loops).

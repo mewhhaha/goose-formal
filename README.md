@@ -2250,6 +2250,14 @@ publication and back edge, and evaluates the initializer stores and
 copies. It recognizes the selfhost helper and frame conventions.
 Small standalone programs can use a different lowering and be rejected.
 
+The [row proof](src/ArrayGrow.bend) relates repeated single-row pushes
+to the packed bytes at success and exhaustion. The [encoding proof](src/GrowCode.bend)
+reconstructs the loop instructions in Bend. It covers every instruction
+in the seven scalar bodies. For the fourteen record bodies it covers
+everything except construction of the record in scratch memory. The
+Python projector still evaluates those initializers. See the [function
+list and scope](docs/manifest.md#reserved-growth).
+
 The [Bend theorem](src/Resize.bend) compares a signed, guarded loop
 with filling the nonnegative shortfall. Its observations include the
 length, pool cursor, appended bytes and remaining slots. With enough
