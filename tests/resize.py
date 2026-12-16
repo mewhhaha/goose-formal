@@ -1,8 +1,10 @@
 """Mutation and runtime checks for the selfhost growth report."""
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from trusted import resize
@@ -82,3 +84,33 @@ except ValueError as exc:
 else:
     raise AssertionError("substituted stack frame accepted")
 print("Rejected a wrong page shift, redirected page failure and a substituted frame width.")
+
+
+def reject_encoding(work, name, before, after):
+    # Bypass the Python pattern matcher. Quote the modified module bytes
+    # directly, retaining the original source, helper IDs and region bounds.
+    loop = next(x for x in loops if x["name"] == name)
+    start, end = loop["instruction_offset"], loop["end_offset"]
+    body = binary[start:end]
+    old, new = bytes.fromhex(before), bytes.fromhex(after)
+    assert len(old) == len(new) and body.count(old) == 1
+    changed = binary[:start] + body.replace(old, new) + binary[end:]
+    subprocess.run(["node", "-e", "new WebAssembly.Module(require('fs').readFileSync(0))"],
+                   input=changed, check=True)
+    (work / "Check.bend").write_text(resize.proofs([loop], changed))
+    result = subprocess.run(["bend", "Check.bend", "--verdict"], cwd=work, text=True, capture_output=True)
+    if not result.returncode or f"Location: code{loop['root']}" not in result.stdout + result.stderr:
+        raise AssertionError(f"unexpected encoding verdict for {name}: {(result.stdout + result.stderr)[-400:]}")
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    work = Path(tmp)
+    for lib in path.parent.glob("*.bend"):
+        shutil.copyfile(lib, work / lib.name)
+    reject_encoding(work, "gp_grow_opt_i32", "410021032002", "410121032002")  # nonzero fill
+    reject_encoding(work, "gp_grow_cc_names", "53450d01", "54450d01")       # unsigned guard
+    reject_encoding(work, "gp_grow_nodes", "41c000fc0a", "41bf00fc0a")     # 63 of 64 bytes
+    reject_encoding(work, "gp_grow_cg_scan_patches", "20062008360200", "20062007360200")  # stale cursor
+    reject_encoding(work, "gp_grow_cg_body_results", "4180016a2203", "41ff006a2203")  # short frame
+    reject_encoding(work, "gp_grow_tokens", "1a0c000b0b", "1a0c010b0b")     # early exit
+print("Bend rejected six type-correct instruction mutations independently of the Python matcher.")

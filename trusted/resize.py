@@ -6,7 +6,7 @@ vectors for the kernel-checked Resize.Contract instance.
 from . import syntax
 from .capture import chain, row
 from .kernel import digest, nat, vector
-from .layout import expect
+from .layout import expect, layout
 from .wasm import INDEXED, PLAIN
 
 
@@ -71,7 +71,11 @@ class Machine:
         r, signature, self.info = binary.body(index)
         expect(signature == (inputs, outputs), "wrong growth signature")
         self.info["body_sha256"] = digest(r.data)
-        self.code = list(decode(r))
+        self.code = []
+        self.offsets = [r.base + r.i]
+        for op in decode(r):
+            self.code.append(op)
+            self.offsets.append(r.base + r.i)
         self.i = 0
         self.images = []
 
@@ -203,15 +207,20 @@ class Machine:
             self.match("Unreachable End Get:3")
             self.pages(3, frame=True)
             self.match("Get:3 WriteGlobal:0")
+        start = self.i
         self.match(f"""Block:64 Block:64 Loop:64 Get:0 I32:24 Resolve Tee:{h}
             Load32:20 Eqz32 If:126 Get:{h} Load64:0 Else Get:{h} I32:* Call:* End
             I64:32 Shr64 Get:1 LtS64 Eqz32 BrIf:1 Get:0 I32:24 Resolve Set:{h}""")
+        mode = int(record)
         if record:
+            init = self.i
             payload = self.record(frame, width)
         else:
             word = self.next("I64" if wide else "I32")
             payload = (word % (1 << (8 * width))).to_bytes(width, "little")
             self.match(f"Set:{value}")
+            init = self.i
+        resume = self.i
         self.match(f"""Get:{h} Load32:20 Eqz32 If:127 Get:{h} Load32:4
             Else Get:{h} I32:* Call:* I64:32 Shr64 Wrap64 End I32:1 Add32 Set:{length}
             I64:{width} Set:{size} Get:{h} Load32:8 Tee:{pool} Load32:0 Tee:{cursor}
@@ -224,6 +233,7 @@ class Machine:
         if record:
             self.match(f"I32:{width} Resolve")
             if width == 8 and self.code[self.i:self.i+1] == [("Load64", 0)]:
+                mode = 2
                 self.match("Load64:0 Store64:0")
             else:
                 self.match(f"I32:{width} Copy")
@@ -236,6 +246,21 @@ class Machine:
             self.match("Get:2 WriteGlobal:0")
         self.match("End")
         expect(self.i == len(self.code), "trailing growth instructions")
+        # Quote the original instruction spans, including all control
+        # delimiters. Record construction still uses the evaluator above.
+        resolve, read, _ = [arg for op, arg in self.code[start:init] if op == "Call"]
+        calls = [arg for op, arg in self.code[resume:] if op == "Call"]
+        full, fail = calls[1:3]
+        mirror, write = calls[-2:]
+        meta = [mode]
+        immediates = [self.info["exhaustion"]["line"], resolve, read, full, fail, mirror, write]
+        if record:
+            stack = self.info["stack_failure"]
+            immediates.extend([frame, stack["line"], stack["helper"]])
+        for v in immediates:
+            expect(0 <= v < 16384, "growth immediate exceeds two payload groups")
+            meta.extend([v & 127, v >> 7])
+        self.info["loop"] = dict(meta=meta, init=self.offsets[init], resume=self.offsets[resume])
         self.info.update(frame=frame, images=self.images)
         return payload
 
@@ -434,12 +459,23 @@ def collect(audit, binary, functions):
     return loops
 
 
-def proofs(loops):
-    lines = ["import Base", "import ./Resize.bend as R", "import ./Pages.bend as P", ""]
+def sections(loop, wasm):
+    part = loop["loop"]
+    return (part["meta"], wasm[loop["instruction_offset"]:part["init"]], wasm[part["resume"]:loop["end_offset"]])
+
+
+def proofs(loops, wasm):
+    def literal(xs):
+        return "[" + ",".join(f"{n}n" for n in xs) + "]"
+
+    lines = ["import Base", "import ./Resize.bend as R", "import ./Pages.bend as P",
+             "import ./ArrayGrow.bend as A", "import ./GrowCode.bend as C", ""]
     for loop in loops:
-        src, dst = ["[" + ",".join(f"{n}n" for n in bytes.fromhex(loop[k])) + "]"
-                    for k in ("source", "target")]
+        src, dst = [literal(bytes.fromhex(loop[k])) for k in ("source", "target")]
         lines.extend([f"def grow{loop['root']}() -> R.Contract({src},{dst}):", f"  R.certify({src})", ""])
+        lines.extend([f"def rows{loop['root']}() -> A.Rows({src},{dst}):", f"  A.grow({src})", ""])
+        args = ",".join(literal(s) for s in sections(loop, wasm))
+        lines.extend([f"def code{loop['root']}() -> C.Encoding({src},{args}):", "  {==}", ""])
         if loop["record"]:
             frame = loop["frame"]
             lines.extend([f"def page{loop['root']}() -> P.Contract({frame}n,16n):",
@@ -447,8 +483,11 @@ def proofs(loops):
     return "\n".join(lines)
 
 
-def audit_proof(loops, proof):
-    statements = {s for s in proof.read_text().splitlines() if s.startswith(("grow", "page"))}
+def audit_proof(loops, proof, wasm=None):
+    if wasm is None:
+        wasm = (proof.parent / "Module.wasm").read_bytes()
+    binary = layout(wasm)
+    statements = {s for s in proof.read_text().splitlines() if s.startswith(("grow", "page", "rows", "code"))}
     for loop in loops:
         src, dst = [vector(nat(b) for b in bytes.fromhex(loop[k])) for k in ("source", "target")]
         expected = f"grow{loop['root']} : (Resize_3a_Contract +{src} +{dst}) ="
@@ -457,3 +496,12 @@ def audit_proof(loops, proof):
             frame = nat(loop["frame"], 65535)
             expected = f"page{loop['root']} : (Pages_3a_Contract +{frame} +{nat(16)}) ="
             expect(expected in statements, f"wrong page statement for {loop['name']}")
+        expected = f"rows{loop['root']} : (ArrayGrow_3a_Rows +{src} +{dst}) ="
+        expect(expected in statements, f"wrong growth row statement for {loop['name']}")
+        machine = Machine(binary, loop["function_index"])
+        payload = machine.project(len(bytes.fromhex(loop["source"])), loop["record"])
+        expect(payload.hex() == loop["target"] and all(loop.get(k) == v for k, v in machine.info.items()),
+               f"wrong growth body for {loop['name']}")
+        args = " ".join(vector(nat(b) for b in s) for s in sections(machine.info, wasm))
+        expected = f"code{loop['root']} : (GrowCode_3a_Encoding {src} {args}) ="
+        expect(expected in statements, f"wrong growth encoding for {loop['name']}")
