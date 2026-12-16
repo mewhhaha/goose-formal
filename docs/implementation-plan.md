@@ -94,22 +94,27 @@ fails acceptance. Run `make interfaces` when changing shared frontend checks.
 
 ### M1 — First delivery
 
-**In progress.** Run `make m1-test` to check the
-[successful table update](../src/RowPush.bend) in Bend and exercise
-both optimized [node helpers](../tests/row_push.mjs). The proof covers
-the saved index, length, inserted row and previous rows. Runtime cases
-use a reserved node array, including exact capacity, exhaustion and a
-stack frame that forces Wasm page growth. They do not test relocation
-of the node array. The executable tests and logical laws are independent
-until the two bodies replay.
+**Extractor implemented for the four M1 roots.** The
+[lowerer](../src/lower.goose) pairs the saved result with the changed
+table. It requires the length read and push to use the same receiver
+and field. Calls to these helpers still need a way to propagate their
+writes to the caller.
 
-Run `make m1-goals` to attempt the first integration step. The extractor
-currently stops on the `push` in `model.goose` line 1203. Checking
-`parse_node` separately reaches the same failure on line 91 of
-`parser.goose`. [The lowerer](../src/lower.goose) processes the length
-binding, then passes the call to `emit_result` as a final return.
-Handle this statement in `emit_statements` and preserve both the saved
-result and the changed table through the independent capture below.
+Run `make m1-test` to check the [successful table update](../src/RowPush.bend)
+and [extracted models](../tests/row_push.bend). For arbitrary initial
+tables, Bend checks the two node indices with sample kind and token inputs,
+the set index and the local offset and post-state. A small [Goose fixture](../tests/row_push.goose)
+checks field order and default initialization. It also checks rejection
+of a mismatched receiver field and returning the new length.
+The [Wasm tests](../tests/row_push.mjs) exercise both node helpers with
+reserved storage, exhaustion and stack growth. They do not test node
+array relocation.
+
+`make m1-goals` still stops at the independent [IR capture](../trusted/capture.py).
+The pinned push statements are 22309 in `new_node` and 40371 in
+`parse_node`. The interpreter needs a checked representation of the
+constructor, including omitted defaults, and the table write before
+the two bodies can progress to Wasm proof generation.
 
 1. **Vertical slice, 217 bodies.** In [capture](../trusted/capture.py)
    and [syntax](../trusted/syntax.py), recognize saving a length, pushing a

@@ -6,7 +6,8 @@ import ir;
 struct Binding { symbol: i64, ty: i64 }
 struct Context { ir: IR, bindings: const Binding[:], function: Node, cell: i64 }
 root struct Work {
-    ordinal: i64 = 0, memory: bool = false, arithmetic: bool = false, pending: i64[>..], fields: i64[>..],
+    ordinal: i64 = 0, row_push: bool = false, memory: bool = false, arithmetic: bool = false,
+    pending: i64[>..], fields: i64[>..],
     flags: i64[>..], shared: i64[>..]
 }
 
@@ -1722,6 +1723,111 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     out.append("\n\n");
 }
 
+// Only a root can expose the changed table as its post-state. Until
+// callers can bind that effect, never treat such a call as a pure i64.
+fn push_builtin(ir: IR, n: Node) -> bool {
+    if n.kind != N_CALL || n.symbol < 0 { return false; }
+    let s = ir.symbols[n.symbol];
+    return s.flags == (S_FUNCTION | S_BUILTIN) && s.declaration < 0 &&
+           s.name >= 0 && ir.tokens[s.name].push_name;
+}
+
+// The checker expands omitted fields and orders the explicit initializers
+// by declaration. Accept only pure scalar inputs so ordering is immaterial.
+fn push_item(c: Context, item_id: i64, element: i64, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    let item = ir.nodes[item_id];
+    if item.ty != element || item.coerced >= 0 || item.next >= 0 {
+        reject(ir, item, "expected one unconverted table element");
+    }
+    if element == I64 && item.kind == N_NAME {
+        out.append("R.cons(");
+        expr(c, item_id, work, out);
+        out.append(", R.empty())");
+        return;
+    }
+    if item.kind != N_PRODUCT || item.left < 0 || ir.nodes[item.left].ty != element ||
+       ir.types[element].kind != 8 || item.first < 0 {
+        reject(ir, item, "expected a record initializer");
+    }
+    var field = ir.types[element].first;
+    var at = item.first;
+    var count = 0;
+    while at >= 0 {
+        let part = ir.nodes[at];
+        if field < 0 || part.kind != N_BINDING || part.symbol != field || part.right < 0 ||
+           part.coerced >= 0 || ir.nodes[field].kind != N_FIELD || ir.nodes[field].ty != part.ty {
+            reject(ir, part, "expected one initializer per table column");
+        }
+        let value = ir.nodes[part.right];
+        out.append("R.cons(");
+        if part.ty == I32 && value.kind == N_UNARY && value.integer == 22 && value.ty == I64 &&
+           value.left >= 0 && value.coerced < 0 && ir.nodes[value.left].kind == N_INTEGER &&
+           ir.nodes[value.left].integer == 1 && ir.nodes[value.left].ty == I64 &&
+           ir.nodes[value.left].coerced < 0 {
+            out.append("R.minus_one32()");
+        } else if (part.ty == I64 || part.ty == I32 || part.ty == U8) && value.ty == part.ty &&
+                  ((value.kind == N_INTEGER && value.integer == 0) ||
+                   (value.kind == N_CAST && part.ty == I32 && (value.flags & F_WRAPPING_CAST) == 0 && value.left >= 0 &&
+                    ir.nodes[value.left].kind == N_NAME && ir.nodes[value.left].ty == I64)) {
+            expr(c, part.right, work, out);
+        } else { reject(ir, value, "unsupported table initializer"); }
+        out.append(", ");
+        count++;
+        field = ir.nodes[field].next;
+        at = part.next;
+    }
+    if field >= 0 { reject(ir, item, "incomplete table initializer"); }
+    out.append("R.empty()");
+    for i in count { out.push(')'); }
+}
+
+fn emit_push(c: Context, id: i64, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    let f = c.function;
+    let call = ir.nodes[id];
+    let saved = ir.nodes[ir.nodes[f.right].first];
+    if work.ordinal != 0 || c.cell >= 0 || f.first < 0 || !projected(ir, ir.nodes[f.first].ty) ||
+       ir.types[ir.nodes[f.first].ty].flags != 0 || call.left < 0 || ir.nodes[call.left].kind != N_NAME ||
+       ir.nodes[call.left].symbol != call.symbol ||
+       saved.kind != N_VARIABLE || saved.next != id || saved.ty != I64 || saved.right < 0 ||
+       (saved.flags & (F_VAR | F_MULTI)) != 0 || call.first < 0 || call.next < 0 || call.ty < 0 ||
+       (call.flags & F_DISPATCH) != 0 || call.coerced >= 0 {
+        reject(ir, call, "expected a root append after saving the index");
+    }
+    let ret = ir.nodes[call.next];
+    if ret.kind != N_RETURN || ret.first < 0 || ir.nodes[ret.first].next >= 0 ||
+       !counter(ir.nodes[ret.first], saved.symbol) {
+        reject(ir, ret, "expected return of the saved append index");
+    }
+    let receiver = ir.nodes[call.first];
+    let element = row_type(ir, receiver.ty);
+    let result = ir.types[call.ty];
+    if element < 0 || receiver.next < 0 || receiver.coerced >= 0 ||
+       ir.types[receiver.ty].flags != 0 || result.kind != 7 || result.element != element || result.flags != 0 {
+        reject(ir, receiver, "expected a mutable dynamic table");
+    }
+    let slot, ordinal = member(c, receiver, work, true);
+    let init = ir.nodes[saved.right];
+    let length = if init.kind == N_BINARY && init.integer == 21 && init.left >= 0 &&
+                    ir.nodes[init.left].kind == N_MEMBER && init.right >= 0 { ir.nodes[init.right] } else { init };
+    if length.kind != N_CALL || length.first < 0 || length.symbol < 0 ||
+       ir.symbols[length.symbol].flags != (S_FUNCTION | S_BUILTIN) ||
+       ir.symbols[length.symbol].name < 0 || !ir.tokens[ir.symbols[length.symbol].name].len_name {
+        reject(ir, saved, "expected a saved table length");
+    }
+    let owner, field = table_member(c, ir.nodes[length.first], work);
+    if slot != 0 || owner != slot || field != ordinal {
+        reject(ir, receiver, "push must update the table whose length was saved");
+    }
+    work.row_push = true;
+    out.append("S.apply(~S.pair, ");
+    emit_result(c, call.next, work, out);
+    out.append(str(", S.apply(~R.push, S.member(v", slot, ", ", ordinal, "n), "));
+    push_item(c, receiver.next, element, work, out);
+    out.append("))");
+}
+
 // Each returning branch inherits its surrounding locals. Its new
 // bindings and assignments cannot reach the outer fall-through path.
 recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>..]&, initial: i64,
@@ -1809,7 +1915,12 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
         id = ir.nodes[id].next;
         close += 1;
     }
-    emit_result(Context { ir, bindings, f, cell }, id, work, out);
+    let context = Context { ir, bindings, f, cell };
+    if id >= 0 && push_builtin(ir, ir.nodes[id]) {
+        emit_push(context, id, work, out);
+    } else {
+        emit_result(context, id, work, out);
+    }
     for i in close { out.push(')'); }
 }
 
@@ -1877,6 +1988,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
         work.shared.append(shared);
         defs[index].start = bodies.len;
         emit_function(ir, index, work, bodies);
+        if work.row_push { out.append("import ./RowPush.bend as R\n\n"); }
         defs[index].end = bodies.len;
         if work.memory { memory = true; }
         if work.arithmetic { arithmetic = true; }

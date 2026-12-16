@@ -2,6 +2,19 @@ import Base
 import ./Semantics.bend as S
 import ./Signed.bend as Z
 
+# A constructor builds cells in field declaration order. Preserve a
+# failed checked conversion instead of inserting a default value.
+def empty() -> S.Value:
+  S.Good{S.Row{Nil{}}}
+
+def cons(value: S.Value, rest: S.Value) -> S.Value:
+  match value rest:
+    case S.Good{S.Word{x}} S.Good{S.Row{xs}}: S.Good{S.Row{x <> xs}}
+    case _ _: S.Fault{}
+
+def minus_one32() -> S.Value:
+  S.word(Z.mask(32n))
+
 # Logical table effect of one successful push. Allocation, physical row
 # layout and representability of the index are separate obligations.
 def extend(xs: List<&2,List<&2,Nat>>, row: List<&2,Nat>) -> List<&2,List<&2,Nat>>:
