@@ -790,10 +790,10 @@ def compile_library(goosew, options, source):
 
 
 def projection_models():
-    from trusted import (access, append, bindings, bitwise, control, conversion, division,
+    from trusted import (access, append, bindings, bitwise, control, conversion, cursor, division,
                          lexer, modules, precedence, producer, shift, stamp, summary, updates)
-    return {"precedence": precedence, "lexer": lexer, "modules": modules, "bitwise": bitwise, "division": division,
-            "shifts": shift, "casts": conversion, "bindings": bindings,
+    return {"cursor": cursor, "precedence": precedence, "lexer": lexer, "modules": modules,
+            "bitwise": bitwise, "division": division, "shifts": shift, "casts": conversion, "bindings": bindings,
             "interner": producer, "append": append, "summary": summary, "stamp": stamp,
             "writes": updates, "reads": access, "control": control}
 
@@ -914,6 +914,7 @@ def main():
     cmd.add_argument("--wasm", action="store_true", help="check the Wasm signature for each non-generic declaration")
     cmd.add_argument("-O", type=int, choices=(0, 1, 2), help="optimization level for --source (default 2)")
     cmd.add_argument("--prove-abi", action="store_true", help="prove Wasm slot agreement in Bend (implies --wasm)")
+    cmd.add_argument("--prove-cursor", action="store_true", help="check the parser cursor call chain and its stores")
     cmd.add_argument("--prove-precedence", action="store_true", help="check binary operator grouping and the Wasm precedence lookup")
     cmd.add_argument("--prove-lexer", action="store_true", help="compare source token streams and check selfhost keyword filters")
     cmd.add_argument("--prove-modules", action="store_true", help="resolve and prove the order of plain imports")
@@ -1079,6 +1080,9 @@ def main():
             if args.prove_interner:
                 print("Checked intern_ident under the token storage and allocator contracts. Source normalization is trusted.")
                 print(result["interner"])
+            if args.prove_cursor:
+                print(f"Matched {counts['cursor_bodies']} parser bodies and proved cursor advancement and store frames.")
+                print(result["cursor"])
             if args.prove_precedence:
                 print(f"Checked {counts['precedence_edges']} precedence edges across {counts['binary_nodes']} binary nodes. "
                       f"Excluded {counts['grouped_edges']} edges across delimiters.")

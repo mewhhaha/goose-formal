@@ -1764,6 +1764,52 @@ relationships in the IR. It leaves completeness of the expression tree,
 intervening parentheses, unary operators and the recursive parsing
 algorithm open. See [measurements](docs/manifest.md#lexer-and-parser).
 
+### Parser cursor call chain
+
+```sh
+./gooxedo frontend --source "$src/main.goose" --tree "$src" --prove-cursor -O0
+./gooxedo replay build/cursor-.../cursor.json
+```
+
+[The cursor checker](trusted/cursor.py) compares the four source
+functions, the checked call graph and record offsets with the emitted
+library. At `-O0`, `parse_accept` calls `parse_kind` and conditionally
+calls `parse_next`, which can call `parse_refresh` at two sites.
+At `-O2` the checker matches the inlined computations and the separate
+function bodies, including the cached base and length in the loops.
+It checks both branch depths and the identities of selected callees.
+
+[The advancement proof](src/Cursor.bend) models the unconsumed suffix
+of the token array. A pending half angle compares as `>`. A mismatch
+returns false and leaves the cursor unchanged. Acceptance clears the
+half angle and advances if there is another token. The scan skips
+invalid rows but retains the last row, including a final invalid row.
+An empty suffix yields EOF at the original position.
+
+[The frame theorem](src/CursorFrame.bend) covers clearing byte 37 and
+one or two pairs of stores at offsets 8 and 32. [The call theorem](src/CursorCall.bend)
+relates those updates to the final little-endian index and kind. It
+preserves arbitrary surrounding bytes, including the other fields and
+the rest of linear memory. An intermediate pair may contain arbitrary
+values before the refresh publishes the final pair.
+
+The connection to Wasm assumes the trusted projection, Wasm validation,
+normal private memory, little-endian integer operations, no aliases in
+the resolver list and no concurrent writes. The disjoint 86-byte cursor
+and 32-byte token rows must be valid at their supplied addresses, with
+no wrap. The cursor holds a Boolean half-angle flag, byte kinds and
+`0 <= at <= end <= tokens.len`. The interpreter does not follow a
+failing bounds helper under those assumptions. Decoding the slice,
+representing the input suffix, selecting the publication path and
+matching the instruction sequences to the model remain trusted. This
+is a specialized refinement check, outside the general body count.
+
+[Runtime checks](tests/cursor.mjs) compare a whole page and selected
+globals across 456 calls per build. They include unaligned cursors,
+signed extremes and runs of up to 257 invalid tokens. [Mutations](tests/cursor.py)
+substitute a callee of the same type, a branch depth, an equality test
+and field offsets. Each altered module still validates as Wasm.
+
 ### Module resolution
 
 ```sh
