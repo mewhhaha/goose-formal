@@ -18,6 +18,18 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## M1 coverage
+
+The [M1 append proofs](implementation-plan.md#m1--first-delivery) add
+`new_node`, `parse_node`, `life_new_set` and `cg_local` to the original
+inventory. At `e97e40a`, full replay checked **219 of 2,803 bodies**,
+leaving **2,584**. The milestone check retained all 215 baseline proofs
+and accepted all four new bodies. Of the 219, 135 have no source entry
+condition and 84 have one.
+The [storage assumptions](trust.md#saved-indices-and-table-updates)
+apply separately. The backlog below retains the original M0 categories
+so the milestone checker can detect regressions.
+
 ## Unverified functions by category
 
 [Download the per-function backlog](backlog.csv) for the
@@ -394,6 +406,7 @@ preservation obligations.
 | 7a0b6b4 | 211 | 211 | 211 | 211 | 2,592 |
 | 8214b8e | 213 | 213 | 213 | 213 | 2,590 |
 | f346359 | 215 | 215 | 215 | 215 | 2,588 |
+| e97e40a | 219 | 219 | 219 | 219 | 2,584 |
 
 The captured direct calls include 116 unconditional pairs, seven
 conditional pairs with matching rules and three pairs reaching a

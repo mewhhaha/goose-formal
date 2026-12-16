@@ -811,15 +811,15 @@ statement about the emitted instructions.
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [215 functions](examples/compiler.json)
-in that build. They include 207 compiler routines and eight
+as one optimized Wasm library and proves [219 functions](examples/compiler.json)
+in that build. They include 211 compiler routines and eight
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 See [bootstrap and platform assumptions](docs/platform.md) for the
 two-generation comparison, 44 Wasm imports and 52 platform declarations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,588 implemented top-level functions in the checked selfhost sources
+2,584 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
 With a trusted selfhost checkout, run
@@ -830,6 +830,12 @@ cover 22,139 expression rewrites per build. At `-O2` they also match
 the bodies, renamed locals and jumps in 14,295 inline copies before
 caller-specific rewrites. Full pass preservation remains open.
 
+- [Returning a saved append index](examples/row_push) covers both node
+  constructors, `life_new_set` and `cg_local`. The laws specify the saved
+  result and the entire updated table. Each Wasm body requires one
+  [reserved row](docs/trust.md#saved-indices-and-table-updates). Run
+  `make m1-test` to check the proofs, short reservations, actual memory
+  updates and deliberately changed instructions.
 - [Lifetime mask membership](examples/lifetimes/mask) covers indices 0
   through 63. Ordinary masks use only the first 62 bits. The all-ones
   sentinel matches every index in the domain.
