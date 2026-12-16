@@ -2443,6 +2443,23 @@ def module_checks(work):
     run(CLI, "replay", manifest)
     record = json.loads(manifest.read_text())
     first, second = record["functions"]
+    # Even an internally rehashed compiler report cannot move an
+    # ordinary function by dropping its private predecessor.
+    stats = manifest.with_name("Stats.json")
+    raw_stats = stats.read_bytes()
+    forged = json.loads(raw_stats)
+    entries = forged["function_names"]
+    entries.remove(next(e for e in entries if e["id"] == first["root"]))
+    altered = manifest.with_name("incomplete-stats.json")
+    try:
+        stats.write_text(json.dumps(forged))
+        altered.write_text(json.dumps({**record, "stats_sha256": hashlib.sha256(stats.read_bytes()).hexdigest()}))
+        result = subprocess.run([CLI, "replay", altered, "--kernel-only"], capture_output=True, text=True)
+        if not result.returncode or "missing function in build statistics" not in result.stderr:
+            raise AssertionError(f"unreliable function rank: {result}")
+    finally:
+        stats.write_bytes(raw_stats)
+        altered.unlink(missing_ok=True)
     source.rename(work / "hidden.goose")
     run(CLI, "replay", manifest, "--kernel-only", "--require-current")
     # A standalone proof still encodes exactly the same bytes if we

@@ -12,7 +12,7 @@ from pathlib import Path
 from .capture import capture, chain, row
 from .contracts import parse_contracts
 from .kernel import digest
-from .layout import layout
+from .layout import checked_indices, layout
 from .wasm import decode
 
 
@@ -107,7 +107,7 @@ def inventory(folder, wasm, tree=None, complete=True):
         stats = (folder / "Stats.json").read_bytes()
         result.update(wasm_sha256=digest(data), stats_sha256=digest(stats))
         binary = layout(data)
-        stats = json.loads(stats)
+        bindings = checked_indices(ir, binary, json.loads(stats))
     shared = {}
     local = {"Verify.bend", "Safety.bend", "Capture.bend", "Model.bend", "Target.bend", "Requires.bend",
              "LAWS.bend", "PROOF.bend", "BACKEND.bend", "CALLS.bend"}
@@ -154,7 +154,7 @@ def inventory(folder, wasm, tree=None, complete=True):
             optimization = target["optimization"]
             same(optimization, result.setdefault("optimization", optimization), "optimization level")
             flags = ["--library", f"-O{optimization}"]
-            projected_target = decode(ir, projected, module, stats, binary).metadata
+            projected_target = decode(ir, projected, module, bindings, binary).metadata
             # Older receipts bound each call to a single natural
             # below 256. The kernel audit still checks that original
             # statement. The physical indices and bytes must agree.

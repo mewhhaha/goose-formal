@@ -566,7 +566,7 @@ def wasm_slot(ty):
 
 
 def wasm_interfaces(audit, wasm, archive, growth=False):
-    from .layout import layout
+    from .layout import layout, ordinary_indices
 
     validation = subprocess.run(
         ["node", "-e", "if (!WebAssembly.validate(require('node:fs').readFileSync(0))) process.exit(1)"],
@@ -578,16 +578,10 @@ def wasm_interfaces(audit, wasm, archive, growth=False):
     # Imported functions precede this list. Runtime helpers follow it.
     # Do not use Stats.json to identify the declarations or their rank.
     functions = {}
-    ordinary = {}
-    checked, reachable, external, generic = 256, 8192, 8, 128
-    required = checked | reachable
-    for i, decl in enumerate(audit.nodes):
-        if decl["kind"] not in (3, 43) or decl["flags"] & (required | external | generic) != required:
-            continue
-        symbol = row(audit.symbols, decl["symbol"])
-        require(decl["id"] == symbol["node"] == i and symbol["flags"] & 1, "wrong function symbol")
-        index = binary.imported + len(ordinary)
-        ordinary[i] = index
+    ordinary = ordinary_indices(audit.nodes, audit.symbols, binary)
+    for i, index in ordinary.items():
+        decl = audit.nodes[i]
+        symbol = audit.symbols[decl["symbol"]]
         root = i if i in audit.functions else decl["origin"]
         if root not in audit.functions:
             continue
@@ -616,9 +610,8 @@ def wasm_interfaces(audit, wasm, archive, growth=False):
                         "source_results": [abi.source_type(audit.types, p) for p in returned],
                         "parameters": actual[0].hex(), "results": actual[1].hex(),
                         "instruction_sha256": digest(reader.data[reader.i:])}
-    require(len(ordinary) <= len(binary.bodies), "missing Wasm functions")
     for root, (name, _, _) in audit.functions.items():
-        if audit.nodes[root]["flags"] & generic:
+        if audit.nodes[root]["flags"] & 128:  # generic template
             counts["generic_templates"] += 1
         else:
             require(root in functions, f"no Wasm body for {name}")

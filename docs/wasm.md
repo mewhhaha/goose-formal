@@ -20,6 +20,16 @@ names (if any), signature, local groups and the file offsets of the
 instruction bytes. The end offset is exclusive. A private function such as
 `range_ok` has no public name in the Wasm export table.
 
+For new builds and module replay, [the section reader](../trusted/layout.py)
+counts function imports. Gooxedo assigns the following slots in checked
+node order to reachable, checked functions, excluding externs and generic
+templates. Each function symbol must point back to its declaration.
+The compiler's statistics are checked for missing or duplicate entries
+and for name, file and line disagreements. They no longer determine
+the indices of the selected function or its callees. This still assumes
+the compiler's collection order and IR flags. A standalone member
+receipt lacks the entire checked IR and cannot reconstruct this order.
+
 [Target generation](../trusted/wasm.py) reads the module and writes
 `Target.bend`. The generated file contains the following obligations.
 

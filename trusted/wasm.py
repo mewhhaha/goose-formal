@@ -9,26 +9,20 @@ from itertools import product
 from pathlib import Path
 import re
 
-from .capture import chain, projected_records
+from .capture import chain, projected_records, row
 from .layout import PAGE_PREFIX, checked_signature, expect, helper_signature
 from .obligations import offset_cases
 
 
-def locate(ir, function, source, stats, module):
-    """Match the order of ordinary functions in goosew's cg_collect."""
+def locate(ir, function, source, indices, module):
+    """Select the binding derived from the checked IR and actual import count."""
     root = function["root"]
-    ordinary = {}
-    for entry in stats["function_names"]:
-        index = entry["id"]
-        if index <= root:
-            n = ir["nodes"][index]
-            if n["kind"] in (3, 43) and n["flags"] & (8 | 128 | 256) == 256:
-                ordinary[index] = entry
     name = function["function"]
-    expect(root in ordinary and ordinary[root]["name"] == name
-           and Path(ordinary[root]["source"]).resolve() == source, "function not found in build")
-    rank = len(ordinary) - 1
-    body, signature, meta = module.body(module.imported + rank)
+    decl = row(ir["nodes"], root)
+    token = row(ir["tokens"], decl["token"])
+    expect(root in indices and token["text"] == name and token["source"] == function["source"]
+           and Path(ir["sources"][token["source"]]).resolve() == source, "function not found in build")
+    body, signature, meta = module.body(indices[root])
     reference = function["reference"]
     ref_id = reference["id"] if reference else None
     if reference:
@@ -552,7 +546,7 @@ def writer_space(ir, functions):
     return reservation(functions[0]["root"])
 
 
-def decode(ir, captured, source, stats, module):
+def decode(ir, captured, source, indices, module):
     expect(captured.writer or captured.product or (captured.projected and not captured.results)
            or (len(captured.results) == 1 and captured.returns_view)
            or captured.results in ([1], [5], [6], [7], [8], [9], [12, 1])
@@ -561,13 +555,12 @@ def decode(ir, captured, source, stats, module):
         buffers = captured.parameters.count(12) + sum(t["row"] == 6 for t in captured.tables.values())
         expect(buffers == 1, "returned view needs exactly one input buffer")
     functions = captured.evidence["functions"]
-    reached = {e["id"] for e in stats["function_names"]}
     located = {}
     for fn in functions:
-        if fn["index"] and fn["root"] not in reached:
+        if fn["index"] and fn["root"] not in indices:
             continue
         path = Path(ir["sources"][fn["source"]]).resolve()
-        reader, meta = locate(ir, fn, path if fn["index"] else source, stats, module)
+        reader, meta = locate(ir, fn, path if fn["index"] else source, indices, module)
         index = meta["function_index"]
         expect(index not in located, "two declarations mapped to the same body")
         located[index] = reader, meta

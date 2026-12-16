@@ -6,7 +6,7 @@ Wasm validation and only interprets sections needed for the bindings.
 
 from dataclasses import dataclass
 
-from .capture import TYPES, borrows, parameter_name
+from .capture import TYPES, borrows, parameter_name, row
 
 
 def expect(ok, why):
@@ -182,6 +182,41 @@ def layout(module):
                   sections[11].data if 11 in sections else b"",
                   sections[6].data if 6 in sections else b"", tuple(function_imports),
                   sections[5].data if 5 in sections else b"")
+
+
+def ordinary_indices(nodes, symbols, binary):
+    """Derive the defined function order before consulting compiler statistics."""
+    checked, reachable, external, generic = 256, 8192, 8, 128
+    required = checked | reachable
+    indices = {}
+    for i, decl in enumerate(nodes):
+        if decl["kind"] not in (3, 43) or decl["flags"] & (required | external | generic) != required:
+            continue
+        symbol = row(symbols, decl["symbol"])
+        expect(decl["id"] == symbol["node"] == i and symbol["flags"] & 1, "wrong function symbol")
+        indices[i] = binary.imported + len(indices)
+    expect(len(indices) <= len(binary.bodies), "missing Wasm functions")
+    return indices
+
+
+def checked_indices(ir, binary, stats):
+    indices = ordinary_indices(ir["nodes"], ir["symbols"], binary)
+    seen = set()
+    for entry in stats["function_names"]:
+        root = entry["id"]
+        decl = row(ir["nodes"], root)
+        expect(root not in seen, "duplicate function in build statistics")
+        seen.add(root)
+        if root not in indices:
+            expect(decl["kind"] in (3, 43) and decl["flags"] & (8 | 128),
+                   "unexpected function in build statistics")
+            continue
+        token = row(ir["tokens"], decl["token"])
+        expect((entry["name"], entry["source"], entry["line"]) ==
+               (token["text"], ir["sources"][token["source"]], token["line"]),
+               "function identity differs from checked IR")
+    expect(indices.keys() <= seen, "missing function in build statistics")
+    return indices
 
 
 def checked_signature(function, actual):
