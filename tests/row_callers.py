@@ -9,7 +9,9 @@ import tempfile
 
 from row_push import ROOT, capture, translation
 from tools.manifest import diagnose
+from trusted.contracts import read_contracts
 from trusted.layout import checked_indices, layout
+from trusted.obligations import require_total
 
 
 HELPERS = {"new_node", "parse_node", "life_new_set", "cg_local"}
@@ -18,6 +20,24 @@ SUPPORTED = {
     "operation_type", "operation_ident", "operation_integer", "operation_bool",
     "operation_member", "operation_index", "operation_binary", "operation_leaf_binary",
 }
+
+
+def result_laws(work, ir, root, model):
+    # Reuse the actual new_node law and its checked precondition. The
+    # caller proofs import the same extracted models used for translation.
+    directory = ROOT / "examples/row_push/node"
+    callee = capture.capture_root(ir, root)
+    contracts = read_contracts(directory / "new_node.json", callee.evidence)
+    modules = callee.modules()
+    modules["Requires.bend"] = contracts.program()
+    require_total(modules, callee, None, (directory / "PROOF.bend").read_text(), contracts)
+    (work / "Model.bend").write_bytes(model)
+    for name, content in modules.items():
+        (work / name).write_text(content)
+    for name in ("LAWS.bend", "PROOF.bend"):
+        shutil.copyfile(directory / name, work / name)
+    shutil.copyfile(Path(__file__).with_suffix(".bend"), work / "Check.bend")
+    subprocess.run(["bend", "Check.bend", "--verdict"], check=True, cwd=work)
 
 
 def check(compiler, tree, work):
@@ -54,12 +74,20 @@ def check(compiler, tree, work):
     subprocess.run(["node", Path(__file__).with_suffix(".mjs"), wasm, json.dumps(functions)], check=True)
 
     args = [arg for name, root in accepted.items() for arg in (name, str(root))]
+    root = capture.select(ir, "new_node", module=modules.index("model.goose"))["id"]
+    args.extend(("new_node", str(root)))
     models = subprocess.check_output([ROOT / "build/extract", *args], input=data).split(b"\0")
     for path in (ROOT / "src").glob("*.bend"):
         shutil.copyfile(path, work / path.name)
-    for (name, root), model in zip(accepted.items(), models, strict=True):
+    new_node = models.pop()
+    imports = {"operation_integer": "IntegerNode.bend", "operation_bool": "BooleanNode.bend"}
+    for (name, caller), model in zip(accepted.items(), models, strict=True):
         print(f"Checking {name}", flush=True)
-        translation(work, ir, root, model)
+        translation(work, ir, caller, model)
+        if name in imports:
+            (work / imports[name]).write_bytes(model)
+    result_laws(work, ir, root, new_node)
+    print("Checked the returned index and complete table for operation_integer and operation_bool.")
     print(f"Checked translation and arithmetic preservation for {len(accepted)}/{len(callers)} callers.")
 
 

@@ -811,16 +811,22 @@ statement about the emitted instructions.
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [219 functions](examples/compiler.json)
-in that build. They include 211 compiler routines and eight
+as one optimized Wasm library and proves [220 functions](examples/compiler.json)
+in that build. They include 212 compiler routines and eight
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 See [bootstrap and platform assumptions](docs/platform.md) for the
 two-generation comparison, 44 Wasm imports and 52 platform declarations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,584 implemented top-level functions in the checked selfhost sources
+2,583 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
+
+Run `make m1-callers` to check [table updates through calls](docs/implementation-plan.md#m1-callers).
+The [identifier wrapper](examples/row_push/ident) checks the call to
+`new_node` and proves the saved index and the updated node table in
+optimized Wasm. The test also exercises callers that update fields or
+append more than one node.
 
 With a trusted selfhost checkout, run
 `./gooxedo optimizer build/module-.../module.json` on that receipt

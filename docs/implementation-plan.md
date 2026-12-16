@@ -115,7 +115,8 @@ the stores against the column layout and observes the index, updated
 length, arena cursor and table contents. [The append laws](../src/RowPush.bend)
 establish the saved index, length increase, last row and unchanged prefix.
 
-Run `make m1-test` to check the four proofs and the following cases.
+Run `make m1-test` to check the four helpers, the `operation_ident` wrapper
+and the following cases.
 `make m1-goals` generates drafts with the same entry conditions.
 
 - Replay the independent projection, check arithmetic preservation and
@@ -126,20 +127,60 @@ Run `make m1-test` to check the four proofs and the following cases.
   run at exactly one row.
 - [Run the real Wasm](../tests/row_push.mjs) on empty and populated tables
   with no space, one byte too little, exactly enough and extra space.
-  Force stack memory growth for the three helpers with scratch frames.
+  Force stack memory growth for the three helpers with scratch frames
+  and the wrapper that calls one of them.
   Check the exhaustion message and surrounding memory. Table relocation
   is outside this profile.
 - Reject returning the new length, copying over the previous slot and
   swapping node fields. Independently re-encode three changed bodies and
   require the execution theorem to fail.
 
-The baseline identifies 33 functions whose first failure was inside
-these four helpers. Four root proofs cover both node helpers, the set
-constructor and the local append. The other 29 still need the caller to
-receive the table update and establish the callee's preconditions.
-The remaining groups are 17 at `new_node`, four at `parse_node`, six at
-`life_new_set` and two at `cg_local`. The current rule accepts root
-functions only.
+### M1 callers
+
+The original 33 failures inside the four helpers include the four
+helpers themselves. Run `make m1-callers` to select the other 29 from
+[the original inventory](backlog.csv), report each remaining failure,
+and check every caller that passes projection. The [test](../tests/row_callers.py)
+checks source syntax and replays the archived IR rows before asking Bend
+to prove translation and preservation of successful arithmetic.
+
+| Original blocker | Callers | Translation and preservation | Full source and Wasm proof |
+|---|---:|---:|---:|
+| `new_node` | 17 | 11 | 1 |
+| `parse_node` | 4 | 1 | 0 |
+| `life_new_set` | 6 | 0 | 0 |
+| `cg_local` | 2 | 0 | 0 |
+| **Total** | **29** | **12** | **1** |
+
+The [identifier proof](../examples/row_push/ident) checks the call to
+`new_node` with kind 17 and a token that fits signed i32. It establishes
+the old index and all 14 columns, including defaults. The wrapper and
+callee share one 64-byte scratch reservation. The test checks all 64
+shorter row reservations and rejects a different node kind.
+
+The [source laws](../tests/row_callers.bend) also use the verified
+`new_node` contract to prove the saved index and every output row of
+`operation_integer` and `operation_bool`, including both Boolean branches.
+The [runtime tests](../tests/row_callers.mjs) check 28 optimized Wasm
+cases across all 12 callers. They compare the index, length, cursor,
+old and new rows, surrounding memory and restored stack pointer.
+Only the identifier wrapper contributes to the compiler proof count.
+
+Two groups remain for different reasons.
+
+- **11 translated callers** still need compiled execution proofs. The
+  shortest next step is to model a checked store to a newly committed
+  row, starting with the integer and Boolean callers. Both already have
+  source laws. The estimated effort is moderate, and the rule would still
+  leave multiple appends outside the one-row Wasm profile.
+- **17 callers** still fail projection. Six reach `life_plain_atom`,
+  which constructs a local record and writes several tables. Two call
+  `cg_record` and emit bytes. The other nine need combinations of
+  additional borrows, argument conversions, branch joins, loops and void
+  calls. The larger change is to track multiple writable objects through
+  calls and branch joins in M4–M5. This would address shared causes in
+  all three groups, with additional proof obligations for aliasing,
+  update order and capacity.
 
 ### M2–M3 — Read paths and parser composition
 
