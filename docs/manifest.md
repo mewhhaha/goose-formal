@@ -28,6 +28,9 @@ projection. Each missing function appears once, grouped by the first
 operation the verifier could not handle. These diagnostics describe
 coverage gaps. They do not establish a compiler defect.
 
+See the [implementation plan](implementation-plan.md) for milestones,
+acceptance tests and commands to measure progress against this snapshot.
+
 | First failure | Local | In a callee | Total | Share of missing |
 |---|---:|---:|---:|---:|
 | Writable records and field updates | 582 | 20 | 602 | 23.3% |

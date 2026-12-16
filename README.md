@@ -1551,6 +1551,8 @@ reproduction instructions](docs/passes.md#running-the-compiler-in-wasm).
 
 The [compiler manifest](docs/manifest.md) groups source projection, proof
 and replay counts by module, record type, first failure and call dependency.
+The [implementation plan](docs/implementation-plan.md) lists the compiler
+functions, regression tests and replay thresholds for each milestone.
 
 ```sh
 src=../goose-to-wasm/selfhost
