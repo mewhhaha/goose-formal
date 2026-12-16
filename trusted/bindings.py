@@ -170,7 +170,7 @@ def environment(a, functions, owners):
     return env, globals_, counts
 
 
-def collect(a):
+def inventory(a):
     functions, owners = ownership(a)
     env, globals_, counts = environment(a, functions, owners)
     for candidates in env.values():
@@ -244,8 +244,13 @@ def collect(a):
         counts["shadowed"] += int(len(visible) > 1)
         visited.add(root)
     counts.update(proofs=len(shapes), uses=len(uses), functions=len(visited))
-    a.counts.update({"binding_" + k: v for k, v in counts.items()})
     return dict(uses=uses, counts=dict(counts), shapes=list(shapes))
+
+
+def collect(a):
+    result = inventory(a)
+    a.counts.update({"binding_" + k: v for k, v in result["counts"].items()})
+    return result
 
 
 def proofs(shapes):

@@ -40,8 +40,9 @@ These are IR occurrences, so copies of a source expression can count
 more than once. The check starts from the nodes present in the dump.
 It does not establish that the compiler preserved every body expression.
 It checks the shape of admitted conversions, including 11 optional
-reference narrowings. Proving the path conditions, bounds, argument
-values and correctness of overload selection remains separate work.
+parameter reference narrowings. The separate [non-null path
+check](#non-null-paths) tests the conditions for these uses. Bounds,
+argument values and overload selection remain separate work.
 Six result types acquired a read-only qualifier.
 
 The checker reports 10,867 builtin names, 441 external calls and 113
@@ -157,6 +158,18 @@ a shadowed global or a sibling block failed checking. Bend also rejected
 direct selection of the shadowed global. These checks cover lookup
 independently of the 213 full function proofs.
 
+### Non-null paths
+
+The [optional reference projection](../README.md#non-null-reference-paths)
+checked all 94 narrowed uses in the lexical inventory. There were 11
+uses of four parameters and 83 uses of 24 immutable locals across
+23 functions. The null comparison was required to be false at 29
+uses and the non-null comparison true at 65. All six proofs for
+the observed combinations of polarity and connective depth replayed.
+A swapped arm, three altered guards, an incorrect return destination
+and a reversed null test were rejected. These counts exclude other
+kinds of reference access and do not establish pointer validity.
+
 ### Statement control flow
 
 The optimized compiler's [control projection](../README.md#statement-control-flow)
@@ -258,6 +271,35 @@ The 14 record prologues also have [page reservation proofs](../src/Pages.bend).
 Each level passed 84 additional transition checks including denied growth,
 pointer wrap and stack overflow. See the [stack assumptions](../README.md#constant-fill-loops).
 They are tracked separately from full replay.
+
+## Reproduction from a clean checkout
+
+With the [pinned compiler and its standard library](platform.md) in
+the sibling checkout, run these commands from a fresh Gooxedo clone
+after installing the [toolchain](../README.md#prove-a-standard-library-function).
+
+```sh
+set -e
+export GOOXEDO_JOBS=8
+make compiler > compiler.log
+receipt=$(tail -n 1 compiler.log)
+python3 tools/manifest.py "$receipt" --replay full > report.json
+jq .totals report.json
+```
+
+A clean clone at `a4a1494` produced and replayed all 215 members.
+With the original compiler checkout at the same path, the raw
+`Checked.json`, `Module.wasm`, all 215 member `Proof.bendtt` files
+and the full JSON manifest were byte-identical to the earlier run
+at `f346359`. The Wasm SHA-256 was
+`a988dda4a74e39ffaa13650d9797d09d93a3e5e07f955a4fba3d4cee7f698e74`.
+The manifest includes source paths. Compiler timings and receipt
+directories may vary.
+
+This measures reproduction of the existing Wasm32 compiler plan
+under the [documented assumptions](trust.md). Requiring `--complete`
+still rejects 2,588 missing declarations. The [platform comparison](platform.md)
+and [pass checks](passes.md) have separate commands and limitations.
 
 ## Full replay at f346359
 

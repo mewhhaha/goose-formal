@@ -1952,8 +1952,31 @@ This checks the variable occurrences present in the IR. Source scanning,
 tree membership, ordering of candidates and compression of positions
 are trusted. Calls, generated temporaries, uninstantiated templates,
 initialization order of globals and pointer lifetimes are outside the
-lookup proof. An optional reference narrowing is checked for type shape
-only. See the [coverage measurements](docs/manifest.md#lexical-variable-lookup).
+lookup proof. See the [coverage measurements](docs/manifest.md#lexical-variable-lookup).
+
+### Non-null reference paths
+
+```sh
+./gooxedo frontend --source "$src/main.goose" --tree "$src" --prove-presence -O2
+./gooxedo replay build/presence-.../presence.json
+python3 tests/presence.py
+```
+
+[The path checker](trusted/presence.py) repeats lexical resolution and
+identifies immutable parameters and locals whose optional reference
+type becomes non-optional at a use. It looks for a comparison of the
+same binding with `null` on a required edge of the checked tree.
+It handles a true conjunction, a false disjunction, the right operand
+of a short-circuit expression, alternatives and an early return.
+Facts from inside loops and branches stay local to those paths.
+
+[The proof](src/Presence.bend) models a null pointer as zero. For
+arbitrary pointer values and results of the other conditions, adding
+a null check at a reached use leaves the selected value unchanged.
+A skipped use has no result. The translation trusts the expression
+tree and its evaluation order, short-circuit semantics and stability
+of immutable references. A nonzero address alone says nothing about
+the pointee's bounds, lifetime, contents or aliases.
 
 ### Statement control flow
 
