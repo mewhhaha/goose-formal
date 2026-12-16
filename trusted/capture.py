@@ -27,7 +27,7 @@ TYPES = {
 # Use the operator spelling from the token, independently of the lowering
 # pass's numeric opcode dispatch.
 OPS = {"&&": "And", "||": "Or", "==": "Eq", "!=": "Ne", "<": "Lt",
-       ">": "Gt", "<=": "Le", ">=": "Ge", "-": "Sub"}
+       ">": "Gt", "<=": "Le", ">=": "Ge"}
 
 
 def require(ok, why):
@@ -1819,19 +1819,31 @@ class Projection:
             if n["aux"] == ty == row(nodes, n["left"])["type_id"] == row(nodes, n["right"])["type_id"]:
                 return f"G.Binary{{S.BitOr{{{TYPES[ty][3]}n}}, {term(n['left'])}, {term(n['right'])}}}"
             return self.join(n, scope)
-        if k == 19 and t["text"] == ">>":
+        if k == 19 and t["text"] == "-" and ty in (8, 9):
+            require(sym == -1 and t["kind"] == n["integer"] == 22
+                    and ty == n["aux"] == row(nodes, n["left"])["type_id"] == row(nodes, n["right"])["type_id"],
+                    "expected matching unsigned subtraction operands")
+            return f"G.Binary{{S.WrapSub{{{TYPES[ty][3]}n}}, {term(n['left'])}, {term(n['right'])}}}"
+        if k == 19 and t["text"] in ("<<", ">>"):
             amount = row(nodes, n["right"])
-            require(ty in (5, 6, 7, 8, 9) and ty == n["aux"] == row(nodes, n["left"])["type_id"]
-                    and sym == -1 and n["integer"] == t["kind"] == 44, "expected built-in right shift")
-            tag = "SignedShr" if ty == 5 else "Shr"
+            shl = t["text"] == "<<"
+            require(ty in ((8, 9) if shl else (5, 6, 7, 8, 9))
+                    and ty == n["aux"] == row(nodes, n["left"])["type_id"]
+                    and sym == -1 and n["integer"] == t["kind"] == (43 if shl else 44),
+                    "expected built-in word shift")
+            width = TYPES[ty][3]
             left, count = term(n["left"]), term(n["right"])
             if amount["kind"] == 12:
-                require(amount["type_id"] == 5 and 0 <= amount["integer"] < TYPES[ty][3],
-                        "expected an in-range constant right shift")
+                require(amount["type_id"] == 5 and 0 <= amount["integer"] < width,
+                        "expected an in-range constant shift")
             else:
-                require(ty in (5, 8) and amount["type_id"] == ty, "expected matching i64 or u32 shift count")
-                bits = 6 if ty == 5 else 5
-                count = f"G.Narrow{{{bits}n, G.CheckedSigned{{{bits}n, {count}}}}}"
+                require(ty in (5, 8, 9) and amount["type_id"] == ty, "expected matching word shift count")
+                if ty == 5:
+                    count = f"G.CheckedSigned{{6n, {count}}}"
+                count = f"G.Narrow{{{width.bit_length() - 1}n, {count}}}"
+            if shl:
+                return f"G.Binary{{S.ShiftLeft{{{width}n}}, {left}, {count}}}"
+            tag = "SignedShr" if ty == 5 else "Shr"
             return f"G.{tag}{{{left}, {count}}}"
         if k == 19 and t["text"] == "&":
             require(sym == -1 and t["kind"] == n["integer"] == 49 and ty in (5, 6, 8, 9)
@@ -1844,12 +1856,12 @@ class Projection:
             return f"G.Binary{{S.{OPS[t['text']]}{{}}, {term(n['left'])}, {term(n['right'])}}}"
         if k == 19 and t["text"] in OPS:
             op = t["text"]
-            allowed = (1,) if op in ("&&", "||") else (9,) if op == "-" else (4, 5, 6, 8, 9)
+            allowed = (1,) if op in ("&&", "||") else (4, 5, 6, 8, 9)
             left = row(nodes, n["left"])["type_id"]
             right = row(nodes, n["right"])["type_id"]
             promoted = ({left, right}, n["aux"]) in (({3, 4}, 4), ({4, 5}, 5))
             operand = n["aux"] if promoted else left
-            require(sym == -1 and n["integer"] == t["kind"] and ty == (9 if op == "-" else 1)
+            require(sym == -1 and n["integer"] == t["kind"] and ty == 1
                     and operand in allowed and (left == right or promoted),
                     f"unsupported operator types at node {i}")
             prefix = "Signed" if operand in (4, 5) and op in ("<", ">", "<=", ">=") else ""

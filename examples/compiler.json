@@ -100,6 +100,8 @@
   {"function": "wb_import", "module": "wasm.goose", "proofs": "emission/import"},
   {"function": "wb_raw", "module": "wasm.goose", "proofs": "emission/slice"},
   {"function": "cc_text", "module": "codegen_c.goose", "proofs": "emission/slice"},
+  {"function": "cache_rotr32", "module": "cache.goose", "proofs": "cache/rotr32"},
+  {"function": "cache_rotl64", "module": "cache.goose", "proofs": "cache/rotl64"},
   {"function": "cache_put_u8", "module": "cache.goose", "proofs": "emission/byte"},
   {"function": "cache_put_i32", "module": "cache.goose", "proofs": "emission/i32", "contracts": "emission/i32/conditions.json"},
   {"function": "cache_put_u32", "module": "cache.goose", "proofs": "emission/cache"},

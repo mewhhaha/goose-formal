@@ -5,6 +5,8 @@ import ./Complement.bend as C
 import ./Mask.bend as M
 import ./Residue.bend as R
 import ./Signed.bend as Z
+import ./Arithmetic.bend as J
+import ./Semantics.bend as S
 
 # Taking the low k bits computes reduction modulo 2^k. Prove this
 # independently of any host shift or division implementation.
@@ -49,6 +51,52 @@ def low(n,x):
   %R.exact(m,lo,B.low_fits(n,x)) : {Nat.mod(B.join(n,lo,hi),Z.weight(n)) == _ : Nat}
   %A.right_zero(lo) : R.Cong(m,B.join(n,lo,hi),_)
   R.left(m,lo,B.shift(n,hi),0n,periods(n,hi))
+
+# Congruence modulo a machine word survives restricting the comparison
+# to the low bits consumed by a shift instruction.
+def restrict(+bits: Nat, +extra: Nat, +x: Nat, +y: Nat,
+             same: R.Cong(Z.mask(Nat.add(bits,extra)),x,y)) ->
+  R.Cong(Z.mask(bits),x,y):
+  +slot = Nat.add(bits,extra)
+  +width = Z.weight(slot)
+  %Equal.sym(Nat,Nat.mod(x,Z.weight(bits)),B.low(bits,x),low(bits,x)) : {_ == Nat.mod(y,Z.weight(bits)) : Nat}
+  %Equal.sym(Nat,Nat.mod(y,Z.weight(bits)),B.low(bits,y),low(bits,y)) : {B.low(bits,x) == _ : Nat}
+  %M.lower(bits,extra,x) : {_ == B.low(bits,y) : Nat}
+  %M.lower(bits,extra,y) : {B.low(bits,B.low(slot,x)) == _ : Nat}
+  %low(slot,x) :
+    {B.low(bits,_) == B.low(bits,B.low(slot,y)) : Nat}
+  %low(slot,y) :
+    {B.low(bits,Nat.mod(x,width)) == B.low(bits,_) : Nat}
+  %same : {B.low(bits,Nat.mod(x,width)) == B.low(bits,_) : Nat}
+  {==}
+
+# The opposite shift of an unsigned rotation uses width - x in a
+# finite slot. Even after a borrow its low bits encode the additive
+# inverse of x modulo width. In particular both counts can be zero.
+def Opposite(+bits: Nat, +extra: Nat, +x: Nat) -> Type:
+  +width = Z.weight(bits)
+  {B.low(bits,S.difference(Nat.add(bits,extra),width,x)) ==
+   Nat.mod(Nat.sub(width,Nat.mod(x,width)),width) : Nat}
+
+def opposite(+bits: Nat, +extra: Nat, +x: Nat,
+             fits: Z.Below(x,Z.weight(Nat.add(bits,extra)))) ->
+  Opposite(bits,extra,x):
+  +m = Z.mask(bits)
+  +width = Z.weight(bits)
+  +q = Nat.mod(x,width)
+  +d = Nat.sub(width,q)
+  +slot = Nat.add(bits,extra)
+  +wrapped = S.difference(slot,width,x)
+  %low(bits,wrapped) : {_ == Nat.mod(d,width) : Nat}
+  R.cancel(m,x,wrapped,d,
+    R.join(m,Nat.add(x,wrapped),width,Nat.add(x,d),
+      restrict(bits,extra,Nat.add(x,wrapped),width,J.borrowed(slot,width,x,fits)),
+      R.join(m,width,Nat.add(d,q),Nat.add(x,d),
+        R.flip(m,Nat.add(d,q),width,R.lift(m,Nat.add(d,q),width,
+          J.restore(width,q,A.weaken(q,width,R.fits(m,x))))),
+        R.join(m,Nat.add(d,q),Nat.add(q,d),Nat.add(x,d),
+          R.lift(m,Nat.add(d,q),Nat.add(q,d),A.swap(d,q)),
+          R.right(m,d,q,x,R.reduce(m,x))))))
 
 # The count can be a signed two's-complement pattern. Reducing the
 # count to a machine slot before selecting its low bits is harmless.
@@ -138,7 +186,7 @@ def Agreement(+op: Op, +bits: Nat, +extra: Nat) -> Type:
   +width = Z.weight(bits)
   @+raw:Nat ->
     {B.masked(slot,raw,Z.mask(bits)) == Nat.mod(B.low(slot,raw),width) : Nat} &
-    Applied(op,Nat.mod(B.low(slot,raw),width),width)
+    (Applied(op,Nat.mod(B.low(slot,raw),width),width) & Opposite(bits,extra,B.low(slot,raw)))
 
 law certify:
   for +op: Op
@@ -151,4 +199,6 @@ def certify(op,bits,extra):
   +extra = extra
   +raw =>
     +slot = B.low(Nat.add(bits,extra),raw)
-    (count(bits,extra,raw),applied(op,Nat.mod(slot,Z.weight(bits)),Z.weight(bits),R.fits(Z.mask(bits),slot)))
+    (count(bits,extra,raw),
+      (applied(op,Nat.mod(slot,Z.weight(bits)),Z.weight(bits),R.fits(Z.mask(bits),slot)),
+       opposite(bits,extra,slot,B.low_fits(Nat.add(bits,extra),raw))))

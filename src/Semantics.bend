@@ -407,6 +407,9 @@ def cast32(policy: Policy, +v: Value) -> Value:
 type Op is Data:
   BitXor{width: Nat}
   Multiply{width: Nat}
+  WrapSub{width: Nat}
+  # The projected count has already been narrowed to log2(width) bits.
+  ShiftLeft{width: Nat}
   BitAnd{width: Nat}
   BitOr{width: Nat}
   And{}
@@ -901,6 +904,10 @@ def arithmetic(op: Op, policy: Policy, +a: Nat, +b: Nat) -> Value:
       word(B.exclusive(width,a,b))
     case Multiply{width}:
       word(multiply(width,a,b))
+    case WrapSub{width}:
+      word(difference(width,a,b))
+    case ShiftLeft{width}:
+      word(B.low(width,B.shift(b,a)))
     case BitOr{+width}:
       word(B.value(B.union(B.digits(width,a),B.digits(width,b))))
     case BitAnd{width}:

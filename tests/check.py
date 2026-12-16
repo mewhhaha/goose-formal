@@ -741,6 +741,16 @@ def changed_compiler_code(work, folder, name):
         modified = original.replace("W.Small32{40n}", "W.Small32{48n}")
         modified = modified.replace(encoded, "65n, 48n, 106n, 65n, 8n")
         location = "Target.execution"
+    elif name in ("cache_rotr32", "cache_rotl64"):
+        # A wrong complementary shift is still well-typed and re-encodes.
+        narrow = name == "cache_rotr32"
+        literal = "W.Small32{32n}" if narrow else "W.Const64{64n}"
+        encoded = "65n, 32n, 32n" if narrow else "66n, 192n, 0n"
+        if original.count(literal) != 1 or original.count(encoded) != 1:
+            raise AssertionError("unexpected rotation width")
+        modified = original.replace(literal, "W.Small32{33n}" if narrow else "W.Const64{65n}")
+        modified = modified.replace(encoded, "65n, 33n, 32n" if narrow else "66n, 193n, 0n")
+        location = "Target.execution"
     elif name == "cc_memo_get2":
         encoded = "118n, 65n, 3n, 113n"
         if original.count("W.Shr32{}") != 1 or original.count(encoded) != 1:
@@ -1139,7 +1149,7 @@ def compiler_examples(work):
         run("node", ROOT / "tests/wasm.mjs", folder)
     for name in ("wb_u", "wb_s", "wb_s_width", "same_bytes", "same_name", "token_is", "bytes_hash", "lin_scope_is_inside",
                  "operation_value_type", "node_extra_slot", "cc_memo_get2", "cg_memo_bits",
-                 "life_mask_has", "ws_restore_prog_scalars"):
+                 "life_mask_has", "ws_restore_prog_scalars", "cache_rotr32", "cache_rotl64"):
         changed_compiler_code(work, folders[name], name)
     source_predicates(work, folders)
     relocation_failures(work, folders["same_name"])

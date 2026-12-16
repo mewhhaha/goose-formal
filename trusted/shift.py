@@ -5,7 +5,7 @@ from .frontend import require
 from .kernel import nat
 
 FORMAT = "gooxedo-shifts-1"
-LIBRARIES = conversion.LIBRARIES[:-1] + ("Residue.bend", "Shift.bend")
+LIBRARIES = conversion.LIBRARIES[:-1] + ("Residue.bend", "Arithmetic.bend", "Shift.bend")
 OPS = {(19, 43): "<<", (19, 44): ">>", (36, 45): "<<=", (36, 46): ">>="}
 
 

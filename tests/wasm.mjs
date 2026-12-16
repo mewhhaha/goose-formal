@@ -1851,9 +1851,11 @@ if (name === "at" && signature.projected) {
   readOnly(() => {
     types.forEach(({memo, memoId, memoFlags}, i) => {
       const id = BigInt(i);
-      for (let j = 0; j < 32; ++j) {
+      const counts = Array.from({length: 32}, (_, i) => i);
+      if (name === "cc_memo_get2") counts.push(32, 33, 63, 64, 0x80000000, 0xffffffff);
+      for (const j of counts) {
         if (name === "cc_memo_get2") {
-          assert.equal(call(p, id, j), memoId === i ? (memoFlags >>> j) & 3 : 0);
+          assert.equal(call(p, id, j), memoId === i ? (memoFlags >>> (j % 32)) & 3 : 0);
         } else {
           const n = BigInt(j);
           const bits = (memo >> 16n) === id + 1n ? (memo >> (2n * n)) & 3n : 0n;
@@ -2160,6 +2162,25 @@ if (name === "at" && signature.projected) {
     const before = Buffer.from(bytes.subarray(p));
     assert.equal(call(p), mask);
     assert.deepEqual(bytes.subarray(p), before);
+  }
+} else if (name === "cache_rotr32" || name === "cache_rotl64") {
+  // Rotate a fixed-length string. This avoids reproducing the compiler's
+  // subtraction, shift masks and OR in the runtime oracle.
+  const right = name === "cache_rotr32";
+  const width = right ? 32 : 64;
+  const words = [0n, -1n, 0x829e5174f0a3bc6dn, 0xaaaaaaaaaaaaaaaan];
+  for (let bit = 0; bit < width; ++bit) words.push(1n << BigInt(bit));
+  const counts = Array.from({length: 2 * width + 1}, (_, i) => BigInt(i));
+  counts.push(1n << BigInt(width - 1), (1n << BigInt(width)) - 1n);
+  for (const word of words) {
+    const bits = BigInt.asUintN(width, word).toString(2).padStart(width, "0");
+    for (const count of counts) {
+      const offset = Number(count % BigInt(width));
+      const cut = right ? width - offset : offset;
+      const expected = BigInt("0b" + bits.slice(cut) + bits.slice(0, cut));
+      const actual = right ? BigInt(call(Number(BigInt.asUintN(32, word)), Number(count))) : call(word, count);
+      assert.equal(BigInt.asUintN(width, actual), expected);
+    }
   }
 } else if (["life_hash_step", "life_hash_finish", "life_summary_key", "life_mix"].includes(name)) {
   const samples = [...ids];

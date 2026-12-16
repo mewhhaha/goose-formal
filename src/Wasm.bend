@@ -166,7 +166,9 @@ type Slot is Data:
   EmptySlice{low: Nat, mid: Nat, high: Nat}
   Region{base: Nat, offset: Nat, length: Nat, data: List<&2, Nat>}
   Low{base: Nat, offset: Nat, data: List<&2, Nat>}
-  High{length: Nat}
+  # Delay a left shift until its consumer distinguishes a packed
+  # slice length from an integer. Retain the original shift count.
+  Shifted64{value: Nat, count: Nat}
   Pointer{address: Nat, data: List<&2, Nat>}
   Offset{value: Nat}
   Address{base: Nat, offset: Nat, data: List<&2, Nat>}
@@ -947,6 +949,28 @@ def pages(ls: Locals) -> Bool:
 def page_input(+ls: Locals, x: Slot, s: Stack, state: State) -> Flow:
   Fork{pages(shared(ls)), Run{ls, Push{x, s}, state}, Trap{}}
 
+# Inspect the operand before the count. Integer counts may be symbolic.
+# Packed lengths use the high 32 bits and require that exact shift.
+def shl64(value: Slot, count: Nat) -> Slot:
+  match value count:
+    case Long{x} n: Shifted64{x,n}
+    case Extended{x} 32n: Raised{32n,x}
+    case _ _: Unknown{}
+
+def shr64(value: Slot, count: Nat) -> Slot:
+  match value count:
+    case Long{x} n: Long{B.high(B.low(6n,n),x)}
+    case Wide{x} 14n: Wide{B.high(14n,x)}
+    case Wide{x} 7n: Wide{B.high(7n,x)}
+    case Wide{x} 32n: Wide{B.high(32n,x)}
+    case FrameView{_,n} 32n: Long{n}
+    case OutputView{n} 32n: Long{n}
+    case Rows{_,_,_,rows} 32n: Long{S.rows(rows)}
+    case EmptySlice{_,_,_} 32n: Long{0n}
+    case Packed{_,n,_} 32n: Long{n}
+    case Region{_,_,n,_} 32n: Length{n}
+    case _ _: Unknown{}
+
 def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget: Nat) -> Flow:
   match i stack:
     case Get{n} s:
@@ -1052,14 +1076,19 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Available64{n, spare}, s}, state}
     case Gt64{} Push{Available64{n, spare}, Push{Long{by}, s}}:
       Fork{Nat.is_le(Nat.add(n, by), spare), Run{ls, Push{Flag{False{}}, s}, state}, Trap{}}
+    case Shl64{} Push{Long{n}, Push{x, s}}:
+      push(shl64(x,n),ls,s,state)
+    case Shr64{} Push{Long{n}, Push{x, s}}:
+      push(shr64(x,n),ls,s,state)
     # The scratch slice is packed into i64 as a 32-bit pointer and
     # a 32-bit byte count. Preserve both until the final memory.copy.
     case Extend32{} Push{Frame{at}, s}:
       Run{ls, Push{SliceBase{at}, s}, state}
-    case Or64{} Push{High{+n}, Push{SliceBase{at}, s}}:
+    case Or64{} Push{Long{b}, Push{Shifted64{x,n}, s}}:
+      a = B.low(64n,B.shift(B.low(6n,n),x))
+      Run{ls, Push{Long{B.value(B.union(B.digits(64n,a),B.digits(64n,b)))}, s}, state}
+    case Or64{} Push{Shifted64{+n,32n}, Push{SliceBase{at}, s}}:
       Fork{Nat.is_le(n,scratch()), Run{ls, Push{FrameView{at,n}, s}, state}, Trap{}}
-    case Shr64{} Push{Long{32n}, Push{FrameView{at, n}, s}}:
-      Run{ls, Push{Long{n}, s}, state}
     case Wrap64{} Push{FrameView{at, n}, s}:
       Run{ls, Push{Frame{at}, s}, state}
     case Extend32{} Push{Offset{n}, s}:
@@ -1070,8 +1099,6 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Long{B.xor_negative(a,k)}, s}, state}
     case Xor64{} Push{Long{b}, Push{Long{a}, s}}:
       Run{ls, Push{Long{B.exclusive(64n,a,b)}, s}, state}
-    case Shr64{} Push{Long{+n}, Push{Long{x}, s}}:
-      Fork{Nat.is_lt(n,64n),Run{ls, Push{Long{B.high(n,x)}, s}, state},Trap{}}
     case Mul64{} Push{Pattern{bits}, Push{Long{x}, s}}:
       Run{ls, Push{Long{S.by_literal(64n,x,bits)}, s}, state}
     # Both views encode i64.mul. Inspect only the constant operand,
@@ -1198,6 +1225,12 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Small{B.low(8n, x)}, s}, state}
     case And32{} Push{LowMask{}, Push{Full32{x}, s}}:
       Run{ls, Push{Half{B.low(16n, x)}, s}, state}
+    case Sub32{} Push{Full32{b}, Push{Small{a}, s}}:
+      Run{ls, Push{Full32{S.difference(32n,a,b)}, s}, state}
+    case Shl32{} Push{Full32{n}, Push{Full32{x}, s}}:
+      Run{ls, Push{Full32{B.low(32n,B.shift(B.low(5n,n),x))}, s}, state}
+    case Or32{} Push{Full32{b}, Push{Full32{a}, s}}:
+      Run{ls, Push{Full32{B.value(B.union(B.digits(32n,a),B.digits(32n,b)))}, s}, state}
     case Shr32{} Push{Full32{b}, Push{Full32{a}, s}}:
       Run{ls, Push{Full32{B.high(B.low(5n,b),a)}, s}, state}
     case Shr32{} Push{Offset{8n}, Push{Half{x}, s}}:
@@ -1210,16 +1243,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Full32{B.high(24n, x)}, s}, state}
     case ShrS64{} Push{Long{n}, Push{Wide{x}, s}}:
       Run{ls, Push{Wide{S.signed_shift(x,B.low(6n,n))}, s}, state}
-    case Shr64{} Push{Long{14n}, Push{Wide{x}, s}}:
-      Run{ls, Push{Wide{B.high(14n,x)}, s}, state}
-    case Shr64{} Push{Long{7n}, Push{Wide{x}, s}}:
-      Run{ls, Push{Wide{B.high(7n,x)}, s}, state}
-    case Shr64{} Push{Long{32n}, Push{Wide{x}, s}}:
-      Run{ls, Push{Wide{B.high(32n, x)}, s}, state}
     case Wrap64{} Push{Octet{x}, s}:
       Run{ls, Push{Small{x}, s}, state}
-    case Shr64{} Push{Long{32n}, Push{OutputView{len}, s}}:
-      Run{ls, Push{Long{len},s}, state}
     case Wrap64{} Push{OutputView{len}, s}:
       Run{ls, Push{OutputBase{},s}, state}
     case Wrap64{} Push{Wide{x}, Push{OutputBase{}, s}}:
@@ -1268,8 +1293,6 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Extended{B.value(bits)}, s}, state}
     case Extend32{} Push{Full32{x}, s}:
       Run{ls, Push{Extended{x}, s}, state}
-    case Shl64{} Push{Long{32n}, Push{Extended{x}, s}}:
-      Run{ls, Push{Raised{32n, x}, s}, state}
     case Or64{} Push{Raised{32n, hi}, Push{Extended{lo}, s}}:
       Run{ls, Push{Long{B.join(32n, lo, hi)}, s}, state}
     case Or64{} Push{Extended{lo}, Push{Raised{32n, hi}, s}}:
@@ -1292,8 +1315,6 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Flag{Bool.not(b)}, s}, state}
     case Load64{} Push{Header{address, packed}, s}:
       push(packed, ls, s, state)
-    case Shr64{} Push{Long{32n}, Push{Rows{ptr, stride, columns, rows}, s}}:
-      Run{ls, Push{Long{S.rows(rows)}, s}, state}
     case Wrap64{} Push{Rows{ptr, stride, columns, rows}, s}:
       Run{ls, Push{RowBase{ptr, stride, columns, rows}, s}, state}
     case Xor32{} Push{Small{y}, Push{Pattern{xs}, s}}:
@@ -1332,12 +1353,6 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       row_address(base, stride, columns, rows, i, n, ls, s, state)
     case Add32{} Push{Offset{i}, Push{RowBase{base, stride, columns, rows}, s}}:
       row_address(base, stride, columns, rows, i, 1n, ls, s, state)
-    case Shr64{} Push{Long{32n}, Push{EmptySlice{low, mid, high}, s}}:
-      Run{ls, Push{Long{0n}, s}, state}
-    case Shr64{} Push{Long{32n}, Push{Packed{addr, len, data}, s}}:
-      Run{ls, Push{Long{len}, s}, state}
-    case Shr64{} Push{Long{32n}, Push{Region{base, offset, len, data}, s}}:
-      Run{ls, Push{Length{len}, s}, state}
     # Length is a packed u32. Index starts at zero and cannot advance
     # past the chosen length. Signed and unsigned i64 comparisons agree.
     case Eq64{} Push{Length{n}, Push{Length{k}, s}}:
@@ -1394,9 +1409,7 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Low{ptr, 0n, data}, s}, state}
     case Extend32{} Push{Address{ptr, at, data}, s}:
       Run{ls, Push{Low{ptr, at, data}, s}, state}
-    case Shl64{} Push{Long{32n}, Push{Long{n}, s}}:
-      Run{ls, Push{High{n}, s}, state}
-    case Or64{} Push{High{+n}, Push{Low{ptr, +at, +data}, s}}:
+    case Or64{} Push{Shifted64{+n,32n}, Push{Low{ptr, +at, +data}, s}}:
       Fork{Nat.is_le(Nat.add(at, n), S.count(data)),
         Run{ls, Push{Region{ptr, at, n, data}, s}, state}, Trap{}}
     case Drop{} Push{x, s}:

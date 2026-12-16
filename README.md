@@ -811,15 +811,15 @@ statement about the emitted instructions.
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [213 functions](examples/compiler.json)
-in that build. They include 205 compiler routines and eight
+as one optimized Wasm library and proves [215 functions](examples/compiler.json)
+in that build. They include 207 compiler routines and eight
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 See [bootstrap and platform assumptions](docs/platform.md) for the
 two-generation comparison, 44 Wasm imports and 52 platform declarations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,590 implemented top-level functions in the checked selfhost sources
+2,588 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
 With a trusted selfhost checkout, run
@@ -843,10 +843,13 @@ caller-specific rewrites. Full pass preservation remains open.
   Tests compare the whole Wasm memory after each call, including the
   read-only source and bytes outside the copied fields.
 - The [memo readers](examples/memo) read a pair of bits only on a
-  matching type tag. Each requires a valid row and an in-range shift.
-  The C backend helper also requires an index that fits a signed
-  32-bit word. [The narrowing proofs](src/Narrowing.bend) cover both
-  sign extension and the Wasm shift-count mask.
+  matching type tag. Each requires a valid row. The two signed readers
+  require an in-range shift. The C backend helper accepts any u32
+  shift count and requires an index that fits a signed 32-bit word.
+  [The narrowing proofs](src/Narrowing.bend) cover sign extension.
+- The [cache rotation proofs](examples/cache) cover both complete
+  function bodies, including counts equal to or above the word width.
+  See [the shift and subtraction rules](docs/wasm.md#unsigned-rotations).
 - [`life_mark_set`](examples/lifetimes/mark) changes only the byte at
   the requested set index to one. Zero is reserved. Negative and
   out-of-range indices leave the entire array unchanged. Both Wasm
@@ -1672,7 +1675,9 @@ negative counts represented in two's complement. The effective count
 leaves at least one bit. A left shift keeps the low surviving bits and
 fills with zeros. An unsigned right shift drops low bits. The signed
 right shift replicates the sign and agrees with shifting the magnitude
-in the `-1-x` representation.
+in the `-1-x` representation. The complementary count proof also covers
+unsigned subtraction underflow. Reducing the wrapped difference to
+its low count bits gives the additive inverse modulo the word width.
 
 The [projector](trusted/shift.py) covers 534 typed shift expressions and
 updates at 532 positions, in 16 operand combinations. It excludes 12
@@ -2334,11 +2339,11 @@ on these constants faults and cannot meet the totality requirement.
 The source fragment supports immutable lets, checked module constants
 with integer literal initializers, reads of Boolean module variables,
 unsigned and signed i64 comparisons, checked i64 addition and subtraction,
-u64 subtraction, same-width wrapping casts between signed and unsigned,
+wrapping u32 and u64 subtraction, same-width wrapping casts between signed and unsigned,
 unsigned narrowing, checked casts from i64 or a wider unsigned word to
 u8, u16 or u32, checked u64 to i64 conversion, unsigned multiplication,
-bitwise AND, OR and XOR, constant logical right shifts,
-byte pushes,
+bitwise AND, OR and XOR, masked shifts on u32 and u64 words,
+constant logical right shifts, byte pushes,
 joining disjoint unsigned halves, bounded offset sums, slice length and
 indexing, bounded subslices, boolean logic, conditional expressions, direct acyclic calls,
 pair destructuring, bounded byte scans and guards that return early.

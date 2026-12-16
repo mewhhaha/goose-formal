@@ -140,6 +140,10 @@ def logic(
       Unit{}
     case S.Multiply{width} _:
       Unit{}
+    case S.WrapSub{width} _:
+      Unit{}
+    case S.ShiftLeft{width} _:
+      Unit{}
     case S.BitOr{width} _:
       Unit{}
     case S.BitAnd{width} _:
@@ -233,6 +237,10 @@ def arithmetic(
     case S.BitXor{width}:
       {==}
     case S.Multiply{width}:
+      {==}
+    case S.WrapSub{width}:
+      {==}
+    case S.ShiftLeft{width}:
       {==}
     case S.BitOr{width}:
       {==}

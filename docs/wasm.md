@@ -176,6 +176,33 @@ only when the last retained group has its sign bit set. The proofs
 compare the multiplier bit lists with eight independent bytes and
 check the resulting instruction bytes against the original module.
 
+## Unsigned rotations
+
+The [32-bit right rotation](../examples/cache/rotr32) and
+[64-bit left rotation](../examples/cache/rotl64) take word inputs and
+need no additional source preconditions. For width `w`, the effective
+counts are `n mod w` and `(w - (n mod w)) mod w`. At multiples of
+`w` both are zero. The result combines two copies of the input with
+bitwise OR, so the original word survives.
+
+The captured Goose expressions use unsigned subtraction modulo 2^w.
+[Arithmetic.subtract](../src/Arithmetic.bend) accounts for a borrow.
+[Shift.opposite](../src/Shift.bend) proves that restricting the wrapped
+difference to the low five or six bits produces the complementary count
+for every representable argument. This general theorem is part of
+`--prove-shifts`. The two body receipts check the shift, subtraction
+and OR expressions directly against the instruction streams. The
+interpreter delays a 64-bit left shift until its consumer distinguishes
+a word operation from construction of a packed slice. A packed slice
+still requires the exact count 32.
+
+[Runtime checks](../tests/wasm.mjs) rotate strings of binary digits
+independently of the modeled operations. Each optimization level passed
+2,412 right rotations and 8,908 left rotations, including every single
+set bit, two complete count periods and the largest unsigned count.
+Changing either subtraction constant by one and updating the encoded
+bytes caused the corresponding execution proof to fail.
+
 ## Signed addition and subtraction
 
 [Goose §6.2](https://github.com/aardappel/goose/blob/052dc6ff8d749decc0346ee1bb73dc2772385115/docs/goose_spec.md#62-integer-semantics)

@@ -353,7 +353,10 @@ fn binary_op(ir: IR, n: Node) -> const u8[:] {
         if n.integer == 38 { return "S.Ne{}"; }
     }
     if (a == U64 || a == U32 || a == U8 || a == I64 || a == I32) && b == a && n.aux == a {
-        if n.integer == 22 && a == U64 && n.ty == U64 { return "S.Sub{}"; }
+        if n.integer == 22 && n.ty == a {
+            if a == U32 { return "S.WrapSub{32n}"; }
+            if a == U64 { return "S.WrapSub{64n}"; }
+        }
         if n.ty == BOOL {
             if n.integer == 37 { return "S.Eq{}"; }
             if n.integer == 38 { return "S.Ne{}"; }
@@ -614,23 +617,27 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         expr(c, n.right, work, out);
         if ir.nodes[n.right].ty == I32 { out.push(')'); }
         out.push(')');
-    } else if n.kind == N_BINARY && n.integer == 44 && n.ty >= I64 && n.ty <= U64 && n.aux == n.ty {
+    } else if n.kind == N_BINARY && (n.integer == 43 || n.integer == 44) &&
+              n.ty >= I64 && n.ty <= U64 && n.aux == n.ty {
         let amount = ir.nodes[n.right];
         let constant = amount.kind == N_INTEGER;
-        if ir.nodes[n.left].ty != n.ty || n.symbol >= 0 ||
-           (constant && (amount.ty != I64 || amount.integer < 0 ||
-             amount.integer >= (if n.ty == I64 { 64 } else { 8 << (n.ty - U8) }))) ||
-           (!constant && (amount.ty != n.ty || (n.ty != I64 && n.ty != U32))) {
-            reject(ir, n, "expected an in-range constant or matching i64 or u32 right shift");
+        let left = n.integer == 43;
+        let width = if n.ty == I64 { 64 } else { 8 << (n.ty - U8) };
+        if ir.nodes[n.left].ty != n.ty || n.symbol >= 0 || (left && n.ty < U32) ||
+           (constant && (amount.ty != I64 || amount.integer < 0 || amount.integer >= width)) ||
+           (!constant && (amount.ty != n.ty || (n.ty != I64 && n.ty < U32))) {
+            reject(ir, n, "expected an in-range literal or matching word shift");
         }
-        out.append(if n.ty == I64 { "S.apply(~S.shr_signed, " } else { "S.apply(~S.shr, " });
+        if left { out.append(str("S.binary(S.ShiftLeft{", width, "n}, S.Exact{}, ")); }
+        else { out.append(if n.ty == I64 { "S.apply(~S.shr_signed, " } else { "S.apply(~S.shr, " }); }
         expr(c, n.left, work, out); out.append(", ");
         if !constant {
-            let bits = if n.ty == I64 { 6 } else { 5 };
-            out.append(str("S.apply(~S.narrow, S.word(", bits, "n), S.checked_signed(S.Exact{}, ", bits, "n, "));
+            let bits = if width == 64 { 6 } else { 5 };
+            out.append(str("S.apply(~S.narrow, S.word(", bits, "n), "));
+            if n.ty == I64 { out.append("S.checked_signed(S.Exact{}, 6n, "); }
         }
         expr(c, n.right, work, out);
-        if !constant { out.append("))"); }
+        if !constant { out.append(if n.ty == I64 { "))" } else { ")" }); }
         out.push(')');
     } else if n.kind == N_BINARY && n.integer == 23 && n.ty == I64 && n.aux == I64 && n.symbol < 0 &&
               ir.nodes[n.left].kind == N_INTEGER && ir.nodes[n.left].ty == I64 && ir.nodes[n.left].integer == 2 &&
