@@ -2621,7 +2621,9 @@ def lexer_checks(work):
     reject(lambda: lexer.keyword_source(words), "unexpected keyword lookup")
     words[words.index("5375331")] = "5375332"
     reject(lambda: lexer.table(words), "wrong keyword metadata")
-    print("Rejected token omission, wrong kind, changed hash multiplier and shifted keyword metadata")
+    words[words.index("175", words.index("LEX_PUNCT"))] = "47"
+    reject(lambda: lexer.byte_tables(words), "wrong punctuation class")
+    print("Rejected missing and mistyped tokens and changed hash, keyword and punctuation tables")
 
 
 def import_checks(work):

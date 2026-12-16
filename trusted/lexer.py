@@ -105,22 +105,53 @@ def keyword_source(words):
                 "unexpected keyword lookup source")
 
 
+def literal(words, name, prefix):
+    decl = [i for i in range(len(words)-1) if words[i] == "let" and words[i+1] == name]
+    require(len(decl) == 1, f"missing or duplicate lexer table {name}")
+    start = decl[0] + 2
+    require(words[start:start+len(prefix)] == prefix, f"wrong type for {name}")
+    return start + len(prefix)
+
+
+def array(words, name, ty="u32", size=128):
+    pos = literal(words, name, [":", ty, "[", str(size), "]", "=", "["])
+    result = []
+    for i in range(size):
+        if i:
+            require(words[pos] == ",", f"missing separator in {name}")
+            pos += 1
+        require(words[pos].isdecimal(), f"expected integer in {name}")
+        result.append(int(words[pos]))
+        pos += 1
+    pos += words[pos] == ","
+    require(words[pos:pos+2] == ["]", ";"], f"wrong table size for {name}")
+    return result
+
+
+def byte_tables(words):
+    # Reconstruct the four arrays from the token vocabulary, including
+    # the bit that routes a byte to the multi-character recognizer.
+    ident = array(words, "LEX_IDENT", "u8", 256)
+    single = array(words, "LEX_PUNCT", "u8")
+    equals = array(words, "LEX_OP_EQUAL", "u8")
+    repeat = array(words, "LEX_OP_REPEAT", "u8")
+    starters = {op[0] for op in OPS if len(op) > 1}
+    for b in range(256):
+        c = chr(b)
+        expected = 1 if "0" <= c <= "9" else 2 if c == "_" or c.isascii() and c.isalpha() else 0
+        require(ident[b] == expected, f"wrong identifier class for byte {b}")
+        if b < 128:
+            require(single[b] == OPS.get(c, 0) + (128 if c in starters else 0)
+                    and equals[b] == OPS.get(c + "=", 0)
+                    and repeat[b] == (0 if c == "=" else OPS.get(c + c, 0)),
+                    f"wrong punctuation class for byte {b}")
+
+
 def table(words):
-    def literal(name, pattern):
-        decl = [i for i in range(len(words)-1) if words[i] == "let" and words[i+1] == name]
-        require(len(decl) == 1, f"missing or duplicate keyword table {name}")
-        start = decl[0]
-        body = "".join(words[start+2:words.index(";", start)])
-        match = re.fullmatch(pattern, body)
-        require(match, f"expected literal {name}")
-        return match[1]
-
-    def array(name):
-        text = literal(name, r":u32\[128\]=\[((?:[0-9]+,){127}[0-9]+,?)\]")
-        return list(map(int, text.rstrip(",").split(",")))
-
-    hashes, meta = array("LEX_KW_HASH"), array("LEX_KW_META")
-    text = literal("LEX_KW_TEXT", r':constu8\[:\]="([a-z0-9_]+)"')
+    hashes, meta = array(words, "LEX_KW_HASH"), array(words, "LEX_KW_META")
+    at = literal(words, "LEX_KW_TEXT", [":", "const", "u8", "[", ":", "]", "="])
+    require(re.fullmatch('"[a-z0-9_]+"', words[at]) and words[at+1] == ";", "wrong keyword text")
+    text = words[at][1:-1]
     slots = {}
     for key, tag in KEYS.items():
         h = hash_word(key)
@@ -152,6 +183,9 @@ def collect(a, files):
                 require(slots is None, "multiple keyword tables")
                 words = [word for _, word in source.tokens]
                 keyword_source(words)
+                byte_tables(words)
+                cursor = a.members[a.records["LexCursor"]["id"]]["at"]
+                require(cursor["integer"] == 8 and cursor["type_id"] == 5, "unexpected lexer cursor layout")
                 slots = table(words)
         except ValueError as exc:
             raise ValueError(f"{a.paths[idx]}: {exc}") from exc

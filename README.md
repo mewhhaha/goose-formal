@@ -1727,7 +1727,15 @@ mapping to kernel statements are trusted Python operations.
 initializers with the final driver call replaced by no-ops. It exposes
 both compiled copies of `lex_keyword` and checks all 128 slots for
 each keyword, short prefixes and equal-length mismatches. Each build
-passed 11,960 comparisons. This stage leaves the lexer implementation,
+passed 11,960 comparisons. The checker also reconstructs all 640 entries
+of the identifier, punctuation, equal-suffix and repeated-byte tables.
+The compiled `lex_operator` passed 921,102 longest-match tests per
+build. For the 14 starting bytes that trigger the helper, the test
+covers every zero-, one- and two-byte suffix and compares both the
+returned token kind and the final cursor position. This result is an
+exhaustive test for those inputs with a fixed memory layout.
+
+This stage leaves the lexer implementation,
 parser behavior and compilation of the helpers outside body replay.
 
 ### Module resolution

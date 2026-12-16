@@ -29,6 +29,11 @@ for (const [i, fn] of funcs.entries()) {
   assert.equal(fn.results, "7e");
   code = expose(code, fn.index, 0, String.fromCharCode(65 + i));
 }
+const operators = functions.filter(f => f.name === "lex_operator");
+assert.equal(operators.length, 1);
+assert.equal(operators[0].parameters, "7e7f7f7e");
+assert.equal(operators[0].results, "7e");
+code = expose(code, operators[0].index, 0, "O");
 const module = new WebAssembly.Module(code);
 const imports = {};
 for (const dep of WebAssembly.Module.imports(module)) {
@@ -58,3 +63,36 @@ for (const i of funcs.keys()) {
   }
 }
 console.log("Passed " + checks + " keyword probes across " + funcs.length + " Wasm functions.");
+
+const vocabulary = `
+  ( ) [ ] { } , ; : ? :: . .. .= .== .!= + - * / % += -= *= /= %= &= |= ^= ++ -- =
+  == != < > <= >= << >> <<= >>= ! ~ & | ^ && || -> =>
+`.trim().split(/\s+/);
+const tags = Object.fromEntries(vocabulary.map((op, i) => [op, i + 5]));
+
+// Only 14 punctuation starters need lookahead. Check every possible
+// suffix of zero, one or two bytes, including embedded NULs and EOF.
+const cursor = base + 1024;
+const spellings = Object.entries(tags);
+const starters = new Set(spellings.filter(([op]) => op.length > 1).map(([op]) => op[0]));
+let probes = 0;
+for (const lead of starters) {
+  const byte = lead.charCodeAt(0);
+  const single = BigInt(tags[lead]);
+  memory[base] = byte;
+  for (const width of [1, 2, 3]) {
+    const input = BigInt(base) | (BigInt(width) << 32n);
+    for (let suffix = 0; suffix < 256 ** (width - 1); suffix++) {
+      memory.writeUInt16LE(suffix, base + 1);
+      const text = memory.toString("latin1", base, base + width);
+      let length = width;
+      while (!Object.hasOwn(tags, text.slice(0, length))) length--;
+      memory.writeBigInt64LE(1n, cursor + 8);
+      const tag = api.O(input, cursor, byte, single);
+      assert.equal(tag, BigInt(tags[text.slice(0, length)]));
+      assert.equal(memory.readBigInt64LE(cursor + 8), BigInt(length));
+      probes++;
+    }
+  }
+}
+console.log("Passed " + probes + " longest-match punctuation probes.");
