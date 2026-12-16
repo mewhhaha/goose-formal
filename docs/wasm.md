@@ -12,6 +12,49 @@ The optional `-O` takes 0, 1 or 2 and defaults to 2. A new compilation
 requires a new proof. If the function uses an unsupported instruction
 or the proof cannot close, the command fails without a receipt.
 
+## Selfhost startup and exit
+
+```sh
+src=../goose-to-wasm/selfhost
+./gooxedo frontend --source "$src/main.goose" --tree "$src" --prove-entry -O2
+# Set receipt to the printed entry.json path.
+./gooxedo replay "$receipt"
+../goose-to-wasm/build/bin/goosew --library -O2 "$src/main.goose" -o build/entry.wasm
+node tests/entry.mjs "$receipt" build/entry.wasm
+python3 tests/entry.py "$receipt" build/entry.wasm
+```
+
+[The startup checker](../trusted/startup.py) requires a validated
+module with no implicit start function. It applies the active data
+segments in order and reads the initial mutable globals. It decodes
+the exported `_start` through the call to `main`, also checking the
+frame restoration instructions that follow. It checks all 2,047
+earlier call sites including untaken branches. The four abort helpers
+must use the expected diagnostics and host import. The two address
+helpers have pinned bodies and signatures. Their shortcuts assume
+the alias list stays empty, checked via global 11.
+
+On the pinned compiler at both `-O0` and `-O2`, the initializer has
+49,165 instructions. The successful path grows memory from 16 to
+77 pages, performs 18 copies and 263 fills, and reserves a 648-byte
+frame. Node instantiates each build with test driver bodies, leaving
+startup and main unchanged. It compares all 12 globals and the SHA-256
+of the full memory image before startup and at driver entry. The two
+builds have different static data layouts.
+
+[The entry projection](../trusted/entry.py) checks the source tokens,
+call bindings and ABI of `exit(driver_main())`. [Bend](../src/Entry.bend)
+checks the exact wrapper bytes against a template and proves separately
+that reducing a returned word modulo a power of two preserves its low
+bits. Use width 32 at the host exit call. A trap or divergence in the
+driver prevents that call. A returning exit host reaches `unreachable`.
+
+The concrete initializer, template interpretation, source projection,
+validation and host behavior are trusted. Successful memory growth is
+assumed. This result excludes the behavior of `driver_main` and the
+correctness of the initialized contents relative to Goose declarations.
+It adds no complete body to the compiler plan.
+
 ## From bytes to behavior
 
 The output directory includes `Module.wasm`, the complete library from

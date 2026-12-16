@@ -61,6 +61,7 @@ class Layout:
     globals: bytes = b""
     function_imports: tuple = ()
     memories: bytes = b""
+    has_start: bool = False
 
     def page_limits(self):
         r = Reader(self.memories)
@@ -89,11 +90,7 @@ class Layout:
             if i in (6, 8):
                 expect(zero, f"page resolver global {i} must start at zero")
 
-    def image(self, address, width):
-        """Read an initialized range after all active segments, in order."""
-        expect(type(width) is int and 0 < width <= 48 and type(address) is int
-               and 0 <= address < 1 << 20, "invalid static byte range")
-        initialized = [None] * width
+    def active_segments(self):
         r = Reader(self.data)
         for _ in range(r.u32()):
             mode = r.u32()
@@ -105,12 +102,19 @@ class Layout:
             base = r.u32()
             expect(not r.data[r.i - 1] & 64 and base < 1 << 31 and r.byte() == 11,
                    "unsupported data offset")
-            contents = r.vector()
+            yield base, r.vector()
+        r.done()
+
+    def image(self, address, width):
+        """Read an initialized range after all active segments, in order."""
+        expect(type(width) is int and 0 < width <= 48 and type(address) is int
+               and 0 <= address < 1 << 20, "invalid static byte range")
+        initialized = [None] * width
+        for base, contents in self.active_segments():
             start = max(base, address)
             end = min(base + len(contents), address + width)
             if start < end:
                 initialized[start-address:end-address] = contents[start-base:end-base]
-        r.done()
         expect(None not in initialized, "static bytes absent from active segments")
         return {"address": address, "bytes": initialized}
 
@@ -181,7 +185,7 @@ def layout(module):
     return Layout(count, [signatures[i] for i in indices], exported, code.data, bodies,
                   sections[11].data if 11 in sections else b"",
                   sections[6].data if 6 in sections else b"", tuple(function_imports),
-                  sections[5].data if 5 in sections else b"")
+                  sections[5].data if 5 in sections else b"", 8 in sections)
 
 
 def ordinary_indices(nodes, symbols, binary):

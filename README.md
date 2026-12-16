@@ -1743,6 +1743,14 @@ exhaustive test for those inputs with a fixed memory layout.
 This stage leaves the lexer implementation,
 parser behavior and compilation of the helpers outside body replay.
 
+### Selfhost startup and exit
+
+Run `make interfaces` to check the pinned compiler at both optimization
+levels. [The entry checker](docs/wasm.md#selfhost-startup-and-exit)
+computes the memory and globals at the call to `main`. Bend checks the
+wrapper bytes and proves the status conversion for any driver result.
+The driver itself remains a separate obligation.
+
 ### Integer literals in the lexer
 
 ```sh
