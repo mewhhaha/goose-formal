@@ -143,8 +143,8 @@ overlap. Neither run changed the original symbol rows or type and token
 tables.
 
 [Guard analysis](../trusted/guards.py) inventories the final rows with
-a bounds flag, including inherited flags. At `-O0` all 25 remain open.
-The 6,645 flags at `-O2` split into six groups.
+a bounds flag, including inherited flags. At `-O0` all 25 are literal
+indices within fixed arrays. The 6,645 flags at `-O2` split into seven groups.
 
 | Pattern | Sites | Evidence |
 | --- | ---: | --- |
@@ -153,7 +153,16 @@ The 6,645 flags at `-O2` split into six groups.
 | Repeated across writes | 463 | Conditional on preserving the guard across the listed stores |
 | Signed range | 948 | The previous statement exits for a negative or too-large index |
 | Paired slices | 495 | A length mismatch exits before a loop over the first slice indexes the second |
-| Unmatched | 3,017 | 2,958 indices, 36 slices and 23 arithmetic operations |
+| Fixed arrays | 42 | 31 literal indices and 11 byte indices into 256-element arrays |
+| Unmatched | 2,975 | 2,916 indices, 36 slices and 23 arithmetic operations |
+
+For a fixed array the report gives the largest possible index and the
+number of spare elements beyond it. The checker accepts nonnegative
+i64 literals up to 255 and u8 indices, with no relative indexing or
+implicit conversion. The proof covers all values up to the stated
+maximum. In particular a byte index requires at least 256 elements.
+This assumes a well-typed byte value and a valid array of the given
+length. Evaluation of the index and its effects still takes place.
 
 The checker walks the optimized expression and statement trees in
 evaluation order. It compares resolved symbols, types, dereferences

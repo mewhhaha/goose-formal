@@ -11,6 +11,7 @@ def collect(ir):
     nodes, types = ir["nodes"], ir["types"]
     marked = {n["id"]: n["kind"] for n in nodes if n["flags"] & PROVEN}
     full = []
+    fixed = {}
     for i, kind in marked.items():
         n = row(nodes, i)
         if kind == 23 and n["right"] == n["third"] == -1 and not n["flags"] & RELATIVE:
@@ -18,6 +19,27 @@ def collect(ir):
             ty = row(types, operand["type_id"])
             if ty["kind"] in (5, 6):
                 full.append(i)
+        if kind == 22 and not n["flags"] & RELATIVE:
+            operand, index = row(nodes, n["left"]), row(nodes, n["right"])
+            if operand["type_id"] < 0:
+                continue
+            ty = row(types, operand["type_id"])
+            if (ty["kind"] != 5 or ty["array_kind"] != 0 or ty["storage"] != 0 or
+                    ty["element"] != n["type_id"] or n["type_id"] < 0 or
+                    index["coerced_type"] != -1 or operand["coerced_type"] != -1):
+                continue
+            # The maximum is encoded in the proof. Array length itself
+            # may be arbitrarily large, with a nonnegative slack witness.
+            if index["kind"] == 12 and index["type_id"] == 5:
+                maximum = index["integer"]
+                reason = "literal"
+            elif index["type_id"] == 6:
+                maximum = 255
+                reason = "u8"
+            else:
+                continue
+            if 0 <= maximum <= 255 and maximum < ty["count"]:
+                fixed[i] = (reason, maximum, ty["count"] - maximum - 1)
 
     def path(i):
         # Structural comparison uses symbol identity, including field
@@ -224,11 +246,11 @@ def collect(ir):
         if n["kind"] in (3, 43) and n["right"] != -1:
             visit(n["right"], {})
     covered = set(hits) | set(stores) | set(full)
-    for group in (ranges, paired):
+    for group in (ranges, paired, fixed):
         for i in covered.intersection(group):
             del group[i]
         covered.update(group)
     other = {i: k for i, k in marked.items() if i not in covered}
     return dict(total=len(marked), whole=full, repeats=sorted(hits.items()),
-                ranges=sorted(ranges.items()), paired=sorted(paired.items()),
+                fixed=sorted(fixed.items()), ranges=sorted(ranges.items()), paired=sorted(paired.items()),
                 framed=sorted(stores.items()), remaining=dict(Counter(other.values())))

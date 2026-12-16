@@ -163,15 +163,28 @@ def store_counts(runs):
     return sorted(counts)
 
 
-def proofs(arities, counts=()):
+def fixed_bounds(runs):
+    bounds = set()
+    for item in runs:
+        for _, (reason, maximum, extra) in item["guards"]["fixed"]:
+            require(reason in ("literal", "u8") and (reason != "u8" or maximum == 255)
+                    and type(extra) is int and extra >= 0, "invalid fixed index witness")
+            bounds.add(maximum)
+    return sorted(bounds)
+
+
+def proofs(arities, counts=(), bounds=()):
     lines = ["import Base", "import ./Arguments.bend as A", ""]
-    if counts:
+    if counts or bounds:
         lines.extend(["import ./Guards.bend as G", "",
                       "def whole(+n: Nat, +s: Nat) -> G.Whole(n,s):", "  G.whole(n,s)", "",
                       "def range_guard(+negative: Bool, +order: Cmp, +s: Nat) -> G.Range(negative,order,s):",
                       "  G.range(negative,order,s)", "",
                       "def paired_guard(+a: Nat, +b: Nat, +i: Nat, +s: Nat) -> G.Paired(a,b,i,s):",
                       "  G.paired(a,b,i,s)", ""])
+        for maximum in bounds:
+            lines.extend([f"def fixed{maximum}(+extra: Nat, +i: Nat, +s: Nat) -> G.Fixed({maximum}n,extra,i,s):",
+                          f"  G.fixed({maximum}n,extra,i,s)", ""])
         for n in counts:
             lines.extend([f"def reuse{n}(~step: Nat -> Nat -> G.Exit, +ok: Bool, +s: Nat) ->",
                           f"  G.Reuse(~step,{n}n,ok,s):", f"  G.reuse(~step,{n}n,ok,s)", ""])
@@ -183,14 +196,14 @@ def proofs(arities, counts=()):
     return "\n".join(lines)
 
 
-def audit(arities, proof, counts=()):
+def audit(arities, proof, counts=(), bounds=()):
     entries = {line for line in proof.read_text().splitlines() if line.startswith("prefix")}
     for count in arities:
         order = vector(nat(i) for i in range(count))
         expected = (f"prefix{count}.qv : ∀+x0 : Nat -> ∀+x1 : (List -.Q2 -Nat) -> "
                     f"(Arguments_3a_Agreement.qv +{order} +{order} +x0 +x1) =")
         require(expected in entries, f"wrong kernel argument order at arity {count}")
-    if counts:
+    if counts or bounds:
         statements = set(proof.read_text().splitlines())
         require("whole : ∀+x0 : Nat -> ∀+x1 : Nat -> (Guards_3a_Whole +x0 +x1) =" in statements,
                 "wrong kernel whole slice statement")
@@ -198,6 +211,10 @@ def audit(arities, proof, counts=()):
                  "(Guards_3a_Range +x0 +x1 +x2) =") in statements, "wrong kernel range guard")
         require(("paired__guard : ∀+x0 : Nat -> ∀+x1 : Nat -> ∀+x2 : Nat -> ∀+x3 : Nat -> "
                  "(Guards_3a_Paired +x0 +x1 +x2 +x3) =") in statements, "wrong kernel paired guard")
+        for maximum in bounds:
+            expected = (f"fixed{maximum} : ∀+x0 : Nat -> ∀+x1 : Nat -> ∀+x2 : Nat -> "
+                        f"(Guards_3a_Fixed +{nat(maximum)} +x0 +x1 +x2) =")
+            require(expected in statements, f"wrong kernel fixed index bound {maximum}")
         for n in counts:
             expected = (f"reuse{n}.qv : ∀+x0 : Bool -> ∀+x1 : Nat -> "
                         f"(Guards_3a_Reuse.qv +{nat(n)} +x0 +x1) =")

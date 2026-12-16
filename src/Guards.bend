@@ -103,3 +103,18 @@ def paired(+a: Nat, +b: Nat, +i: Nat, +s: Nat) -> Paired(a,b,i,s):
     case 1n+_ 0n _: {==}
     case 1n+x 1n+y 0n: {==}
     case 1n+x 1n+y 1n+j: paired(x,y,j,s)
+
+# A fixed array has one slot for the largest possible index plus
+# an arbitrary number of trailing elements. Cover every index from
+# zero through that maximum, even for an effectful index expression.
+def Fixed(+maximum: Nat, +extra: Nat, +i: Nat, +s: Nat) -> Type:
+  +skip = Bool.not(Nat.is_le(i,maximum))
+  +size = Nat.add(maximum,1n+extra)
+  {after(skip,Nat.is_lt(i,size),s) == after(skip,True{},s) : Exit}
+
+def fixed(+maximum: Nat, +extra: Nat, +i: Nat, +s: Nat) -> Fixed(maximum,extra,i,s):
+  match maximum i:
+    case 0n 0n: {==}
+    case 0n 1n+_: {==}
+    case 1n+_ 0n: {==}
+    case 1n+m 1n+j: fixed(m,extra,j,s)

@@ -45,3 +45,6 @@ fn wrong_index(a: u8[:], b: const u8[:], j: i64) -> bool {
     for c, i in a { if c != b[j] { return false; } }
     return true;
 }
+fn last_slot(a: const i64[4]&) -> i64 { return a[3]; }
+fn byte_slot(a: const i64[256]&, i: u8) -> i64 { return a[i]; }
+fn short_table(a: const i64[255]&, i: u8) -> i64 { return a[i]; }
