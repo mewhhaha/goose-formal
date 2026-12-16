@@ -74,5 +74,5 @@ def check(directory):
 if __name__ == "__main__":
     module = Path(sys.argv[1])
     members = {r["function"]: r["root"] for r in json.loads(module.read_bytes())["functions"]}
-    for name in ("parse_coro", "parse_from"):
+    for name in ("parse_coro", "parse_from", "parse_linear_qual", "parse_checkfree"):
         check(module.parent / f"function-{members[name]}")

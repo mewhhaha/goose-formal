@@ -220,11 +220,13 @@ if (name === "parse_ahead" || name === "lex_peek") {
     assert(bytes.equals(before));
   }
   console.log(name, cases, "signed lookahead cases passed");
-} else if (["parse_coro", "parse_from"].includes(name)) {
+} else if (["parse_coro", "parse_from", "parse_linear_qual", "parse_checkfree"].includes(name)) {
   const {p, c, bytes} = programTables([], [], []);
   const [keyword, kinds] = {
     parse_coro: ["coro", [61]],
     parse_from: ["from", [1, 15]],
+    parse_linear_qual: ["linear", [1, 15, 69, ...Array.from({length: 12}, (_, i) => 89 + i)]],
+    parse_checkfree: ["checkfree", [61, 65, 62, 64, 68, 1]],
   }[name];
   const base = bytes.length - keyword.length, rows = base - 32, look = rows - 64;
   bytes.writeUInt32LE(1173, p);

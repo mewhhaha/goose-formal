@@ -1,4 +1,6 @@
 [
+  {"function": "parse_linear_qual", "module": "parser.goose", "proofs": "lookahead/keyword", "contracts": "lookahead/keyword/parse_linear_qual.json"},
+  {"function": "parse_checkfree", "module": "parser.goose", "proofs": "lookahead/parse_checkfree", "contracts": "lookahead/parse_checkfree/conditions.json"},
   {"function": "parse_coro", "module": "parser.goose", "proofs": "lookahead/keyword", "contracts": "lookahead/keyword/parse_coro.json"},
   {"function": "parse_from", "module": "parser.goose", "proofs": "lookahead/keyword", "contracts": "lookahead/keyword/parse_from.json"},
   {"function": "parse_word", "module": "parser.goose", "proofs": "lookahead/parse_word", "contracts": "lookahead/parse_word/conditions.json"},
