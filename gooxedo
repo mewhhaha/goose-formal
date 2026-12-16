@@ -789,6 +789,13 @@ def compile_library(goosew, options, source):
         return binary.read_bytes()
 
 
+def projection_models():
+    from trusted import access, append, bindings, control, conversion, division, producer, shift, stamp, summary, updates
+    return {"division": division, "shifts": shift, "casts": conversion, "bindings": bindings,
+            "interner": producer, "append": append, "summary": summary, "stamp": stamp,
+            "writes": updates, "reads": access, "control": control}
+
+
 def replay_projection(path, saved, label, model):
     from trusted import frontend
     goosew, _ = compiler()
@@ -815,10 +822,7 @@ def replay(path, kernel_only, current, check_calls=False):
         return replay_module(path, archive, kernel_only, current, check_calls)
     if check_calls:
         raise ValueError("--check-calls requires a module receipt")
-    from trusted import access, append, bindings, control, conversion, division, producer, stamp, summary, updates
-    for label, model in (("reads", access), ("writes", updates), ("stamp", stamp), ("summary", summary), ("append", append),
-                         ("interner", producer),
-                         ("control", control), ("bindings", bindings), ("division", division), ("casts", conversion)):
+    for label, model in projection_models().items():
         if archive["format"] == model.FORMAT:
             if kernel_only:
                 raise ValueError(f"{label} replay requires the original source and compiler")
@@ -908,6 +912,7 @@ def main():
     cmd.add_argument("--wasm", action="store_true", help="check the Wasm signature for each non-generic declaration")
     cmd.add_argument("-O", type=int, choices=(0, 1, 2), help="optimization level for --source (default 2)")
     cmd.add_argument("--prove-abi", action="store_true", help="prove Wasm slot agreement in Bend (implies --wasm)")
+    cmd.add_argument("--prove-shifts", action="store_true", help="prove masked shift counts and finite integer shift models")
     cmd.add_argument("--prove-division", action="store_true", help="prove 64-bit division and remainder models and match direct exported bodies")
     cmd.add_argument("--prove-casts", action="store_true", help="prove finite integer conversion models in Bend")
     cmd.add_argument("--prove-bindings", action="store_true", help="prove lexical variable selection in Bend")
@@ -958,30 +963,11 @@ def main():
         print(path)
         return
     if args.command == "frontend":
-        from trusted import abi, access, append, bindings, control, conversion, division, frontend, producer, stamp, summary, updates
+        from trusted import abi, frontend
         args.wasm = args.wasm or args.prove_abi or args.prove_growth
         layouts = [] if args.prove_layouts else None
-        projections = {}
-        if args.prove_division:
-            projections["division"] = (division, {})
-        if args.prove_casts:
-            projections["casts"] = (conversion, {})
-        if args.prove_bindings:
-            projections["bindings"] = (bindings, {})
-        if args.prove_interner:
-            projections["interner"] = (producer, {})
-        if args.prove_append:
-            projections["append"] = (append, {})
-        if args.prove_summary:
-            projections["summary"] = (summary, {})
-        if args.prove_stamp:
-            projections["stamp"] = (stamp, {})
-        if args.prove_writes:
-            projections["writes"] = (updates, {})
-        if args.prove_reads:
-            projections["reads"] = (access, {})
-        if args.prove_control:
-            projections["control"] = (control, {})
+        projections = {label: (model, {}) for label, model in projection_models().items()
+                       if getattr(args, "prove_" + label)}
         args.wasm |= any(getattr(model, "WASM", False) for model, _ in projections.values())
         level = args.O if args.O is not None else 2
         if args.receipt:
@@ -1075,6 +1061,10 @@ def main():
             if args.prove_interner:
                 print("Checked intern_ident under the token storage and allocator contracts. Source normalization is trusted.")
                 print(result["interner"])
+            if args.prove_shifts:
+                print(f"Checked {counts['shift_sites']} shifts in {counts['shift_proofs']} models. "
+                      f"Excluded {counts['shift_other']} unchecked nodes.")
+                print(result["shifts"])
             if args.prove_division:
                 print(f"Checked {counts['division_sites']} division or remainder nodes and "
                       f"{counts['division_bodies']} direct Wasm bodies. Excluded {counts['division_other']} nodes.")

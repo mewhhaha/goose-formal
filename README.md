@@ -1659,6 +1659,28 @@ replay at both optimization levels. Each build passed 1,087 results and
 signedness at each opcode caused rejection. The decoder, translation,
 engine and host behavior remain trusted.
 
+### Shift counts and finite words
+
+```sh
+./gooxedo frontend --source "$src/main.goose" --tree "$src" --prove-shifts -O2
+./gooxedo replay build/shifts-.../shifts.json
+```
+
+[Shift.bend](src/Shift.bend) proves that masking the shift count gives
+the same result as reduction modulo the operand width, including for
+negative counts represented in two's complement. The effective count
+leaves at least one bit. A left shift keeps the low surviving bits and
+fills with zeros. An unsigned right shift drops low bits. The signed
+right shift replicates the sign and agrees with shifting the magnitude
+in the `-1-x` representation.
+
+The [projector](trusted/shift.py) covers 534 typed shift expressions and
+updates at 532 positions, in 16 operand combinations. It excludes 12
+untyped copies. This proof assumes the input bit patterns. It leaves
+evaluation, assignment and instruction selection to body proofs.
+[Goose probes](tests/shifts.mjs) for the actual type combinations passed
+1,240 comparisons against BigInt shifts at each optimization level.
+
 ### Lexical variable lookup
 
 ```sh
