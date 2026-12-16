@@ -210,6 +210,15 @@ type Slot is Data:
   Rows{base: Nat, stride: Nat, columns: Slot, rows: List<&2, List<&2, Nat>>}
   # The exclusive arena cursor points to a fresh, reserved row.
   Reserved{columns: Slot}
+  # Only the single reserved table can produce these address components.
+  # Keep the pre-append length distinct from unrelated integer operands.
+  SavedLength{value: Nat}
+  Published{stride: Nat, columns: Slot}
+  PublishedLength{}
+  PublishedBase{stride: Nat, columns: Slot}
+  SavedOffset{}
+  SavedScale{stride: Nat}
+  NewCell{offset: Nat, columns: Slot}
   # Pending scratch stores are checked against the next packed column.
   # Only a complete copy (or a direct scalar store) commits the row.
   Building{columns: Slot, rows: List<&2,List<&2,Nat>>, cells: List<&2,S.Cell>, committed: Bool}
@@ -475,9 +484,14 @@ def field(cells: Slot, +offset: Nat) -> Slot:
 # The Rows tag carries the entry length. After a header write it can
 # no longer stand for a fresh packed load from that address.
 def packed_load(value: Slot, ls: Locals, stack: Stack, state: State) -> Flow:
-  match state:
-    case Writing{sp,buf,ys,1n+n,pos,cap,area}: Trap{}
-    case st: push(value,ls,stack,st)
+  match value state:
+    case Rows{base,+stride,Reserved{columns},old} Writing{sp,Nil{},Nil{},1n,+pos,+cap,Area{top,mem,Building{Unknown{},xs,cells,True{}}}}:
+      area : Workspace = Area{top,mem,Building{Unknown{},xs,cells,True{}}}
+      st : State = Writing{sp,Nil{},Nil{},1n,pos,cap,area}
+      Fork{Bool.and(Nat.is_eq(pos,stride),Nat.is_eq(cap,stride)),
+        Run{ls,Push{Published{stride,columns},stack},st},Trap{}}
+    case _ Writing{sp,buf,ys,1n+n,pos,cap,area}: Trap{}
+    case x st: push(x,ls,stack,st)
 
 def load_field(value: Slot, wide: Bool, ls: Locals, stack: Stack, state: State) -> Flow:
   match value wide:
@@ -748,8 +762,43 @@ def stage(at: Nat, n: Nat, value: S.Cell, ls: Locals, stack: Stack, state: State
     case _:
       Trap{}
 
+def ordered(cells: List<&2,S.Cell>, tail: List<&2,S.Cell>) -> List<&2,S.Cell>:
+  match cells:
+    case Nil{}: tail
+    case h <> t: ordered(t,h <> tail)
+
+# The scratch stores are in reverse declaration order. Walk the physical
+# schema and the initialized cells together, retaining every other cell.
+# Reject partial, misaligned and out-of-row writes.
+def patch(columns: Slot, cells: List<&2,S.Cell>, +before: List<&2,S.Cell>,
+          +at: Nat, +size: Nat, +value: Nat) -> Maybe<&2,List<&2,S.Cell>>:
+  match columns cells:
+    case Column{+off,key,width,more} old <> +tail:
+      Bool.pick(Maybe<&2,List<&2,S.Cell>>,Nat.is_eq(at,off),
+        Bool.pick(Maybe<&2,List<&2,S.Cell>>,Nat.is_eq(size,column_size(width)),
+          Some{ordered(tail,S.Scalar{value} <> before)},None{}),
+        patch(more,tail,old <> before,at,size,value))
+    case _ _: None{}
+
+def patched(cells: Maybe<&2,List<&2,S.Cell>>, xs: List<&2,List<&2,Nat>>, sp: Slot,
+            +stride: Nat, top: Nat, mem: Locals, ls: Locals, s: Stack) -> Flow:
+  match cells:
+    case Some{items}:
+      area : Workspace = Area{top,mem,Building{Unknown{},xs,items,True{}}}
+      Run{ls,s,Writing{sp,Nil{},Nil{},1n,stride,stride,area}}
+    case None{}: Trap{}
+
+def write_cell(at: Nat, layout: Slot, size: Nat, value: Nat, ls: Locals, s: Stack, state: State) -> Flow:
+  match state:
+    case Writing{sp,Nil{},Nil{},1n,cursor,+stride,Area{top,mem,Building{Unknown{},xs,cells,True{}}}}:
+      updated = patch(layout,ordered(cells,Nil{}),Nil{},at,size,value)
+      Fork{Nat.is_eq(cursor,stride),patched(updated,xs,sp,stride,top,mem,ls,s),Trap{}}
+    case _: Trap{}
+
 def store64(stack: Stack, ls: Locals, state: State) -> Flow:
   match stack state:
+    case Push{Long{x},Push{NewCell{at,cols},s}} st:
+      write_cell(at,cols,8n,x,ls,s,st)
     case Push{Long{x},Push{Frame{at},s}} Writing{sp,buf,ys,n,pos,cap,area}:
       stage(at,8n,S.Scalar{x},ls,s,Writing{sp,buf,ys,n,pos,cap,area})
     case Push{Long{x},Push{Frontier{0n,8n},s}} Writing{sp,Nil{},Nil{},0n,0n,8n,Area{0n,mem,Building{Column{0n,0n,Word{},Unknown{}},xs,Nil{},False{}}}}:
@@ -847,6 +896,10 @@ def store_length(addr: Slot, next: Nat, n: Nat, ls: Locals, s: Stack, sp: Slot,
 
 def store32(offset: Nat, stack: Stack, ls: Locals, state: State) -> Flow:
   match offset stack state:
+    case 0n Push{Offset{x},Push{NewCell{at,cols},s}} st:
+      write_cell(at,cols,4n,B.low(32n,x),ls,s,st)
+    case 0n Push{Flag{b},Push{NewCell{at,cols},s}} st:
+      write_cell(at,cols,4n,Bool.pick(Nat,b,1n,0n),ls,s,st)
     case 0n Push{Offset{x},Push{Frame{at},s}} st:
       stage(at,4n,S.Scalar{B.low(32n,x)},ls,s,st)
     case 0n Push{Flag{False{}},Push{Frame{at},s}} st:
@@ -1092,6 +1145,8 @@ def shr64(value: Slot, count: Nat) -> Slot:
     case Wide{x} 32n: Wide{B.high(32n,x)}
     case FrameView{_,n} 32n: Long{n}
     case OutputView{n} 32n: Long{n}
+    case Rows{_,_,Reserved{cols},rows} 32n: SavedLength{S.rows(rows)}
+    case Published{stride,cols} 32n: PublishedLength{}
     case Rows{_,_,_,rows} 32n: Long{S.rows(rows)}
     case EmptySlice{_,_,_} 32n: Long{0n}
     case Packed{_,n,_} 32n: Long{n}
@@ -1442,6 +1497,23 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Flag{Bool.not(b)}, s}, state}
     case Load64{} Push{Header{address, packed}, s}:
       packed_load(packed, ls, s, state)
+    # The published length is the saved u32 length plus one. Only
+    # scaling that same saved index by the verified stride can address
+    # the appended row. No general integer or old prefix is writable.
+    case Ge64{} Push{PublishedLength{},Push{SavedLength{n},s}}:
+      Run{ls,Push{Flag{False{}},s},state}
+    case Wrap64{} Push{Published{stride,cols},s}:
+      Run{ls,Push{PublishedBase{stride,cols},s},state}
+    case Wrap64{} Push{SavedLength{n},s}:
+      Run{ls,Push{SavedOffset{},s},state}
+    case Shl32{} Push{Small{+n},Push{SavedOffset{},s}}:
+      Fork{Nat.is_lt(n,32n),Run{ls,Push{SavedScale{Z.weight(n)},s},state},Trap{}}
+    case Mul32{} Push{Small{n},Push{SavedOffset{},s}}:
+      Run{ls,Push{SavedScale{n},s},state}
+    case Add32{} Push{SavedScale{n},Push{PublishedBase{stride,cols},s}}:
+      Fork{Nat.is_eq(n,stride),Run{ls,Push{NewCell{0n,cols},s},state},Trap{}}
+    case Add32{} Push{Small{at},Push{NewCell{0n,cols},s}}:
+      Run{ls,Push{NewCell{at,cols},s},state}
     case Wrap64{} Push{Rows{ptr, stride, columns, rows}, s}:
       Run{ls, Push{RowBase{ptr, stride, columns, rows}, s}, state}
     case Xor32{} Push{Small{y}, Push{Pattern{xs}, s}}:
@@ -1599,6 +1671,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Long{S.bound_result(S.Minus{},64n,negative,bits,b)}, s}, state}
     case Add64{} Push{Long{b}, Push{Wide{a}, s}}:
       Run{ls, Push{Wide{S.sum(64n,a,b)}, s}, state}
+    case Add64{} Push{SavedLength{by}, Push{Long{pos}, s}}:
+      add64(pos, by, get(ls, 0n), ls, s, state)
     case Add64{} Push{Long{by}, Push{Long{pos}, s}}:
       add64(pos, by, get(ls, 0n), ls, s, state)
     case Add64{} Push{Long{by}, Push{Index{i, limit}, s}}:
@@ -1987,16 +2061,17 @@ def indirect(stack: Stack, +out: Locals) -> S.Value:
     case _:
       S.Fault{}
 
-def ordered(cells: List<&2,S.Cell>, tail: List<&2,S.Cell>) -> List<&2,S.Cell>:
-  match cells:
-    case Nil{}: tail
-    case h <> t: ordered(t,h <> tail)
+def appended(index: Slot, +xs: List<&2,List<&2,Nat>>, cells: List<&2,S.Cell>) -> S.Value:
+  match index:
+    case SavedLength{idx}: S.Good{S.Pair{S.Word{idx},S.Table{S.extend_cells(xs,ordered(cells,Nil{}))}}}
+    case Long{idx}: S.Good{S.Pair{S.Word{idx},S.Table{S.extend_cells(xs,ordered(cells,Nil{}))}}}
+    case _: S.Fault{}
 
 # Decode an ABI result only when the original global has been restored.
 def observe(f: Flow) -> S.Value:
   match f:
-    case Run{ls,Push{Long{idx},EmptyStack{}},Writing{Saved{},Nil{},Nil{},1n,cursor,stride,Area{0n,mem,Building{Unknown{},xs,cells,True{}}}}}:
-      result : S.Value = S.Good{S.Pair{S.Word{idx},S.Table{S.extend_cells(xs,ordered(cells,Nil{}))}}}
+    case Run{ls,Push{idx,EmptyStack{}},Writing{Saved{},Nil{},Nil{},1n,cursor,stride,Area{0n,mem,Building{Unknown{},xs,cells,True{}}}}}:
+      result = appended(idx,xs,cells)
       S.choose(S.bit(Nat.is_eq(cursor,stride)),result,S.Fault{})
     case Run{ls, EmptyStack{}, Editing{Saved{}, fields}}:
       snapshot(fields)

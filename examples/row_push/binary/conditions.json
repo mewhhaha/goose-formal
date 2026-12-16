@@ -1,0 +1,1 @@
+[{"function":"operation_binary","requires":["&&",["fits-i32","token"],["&&",["fits-i32","left"],["fits-i32","right"]]]},{"function":"new_node","requires":["&&",["fits-i32","kind"],["fits-i32","token"]]}]

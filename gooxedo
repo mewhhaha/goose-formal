@@ -40,7 +40,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "Narrowing.bend", "Intervals
                      "PathSearch.bend", "LinkedGuard.bend", "Assume.bend", "Mask.bend", "MaskWrite.bend", "Leb.bend",
                      "Groups.bend", "LebWrite.bend", "LebMachine.bend", "Complement.bend",
                      "Sleb.bend", "SignedGroups.bend", "SignedWrite.bend", "SignedMachine.bend",
-                     "Width.bend", "WidthMachine.bend", "Rows.bend", "RowPush.bend", "ArraySymbol.bend", "Parts.bend",
+                     "Width.bend", "WidthMachine.bend", "Rows.bend", "RowPush.bend", "NodeWrites.bend", "ArraySymbol.bend", "Parts.bend",
                      "LebCall.bend", "Fields.bend", "FieldCalls.bend", "Octet.bend", "Immediate.bend",
                      "ImmediateMachine.bend", "Memarg.bend", "Arithmetic.bend",
                      "Residue.bend", "SignedOrder.bend", "SignedMath.bend",

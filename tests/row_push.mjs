@@ -3,6 +3,16 @@
 import assert from "node:assert/strict";
 import { expose } from "./expose.mjs";
 
+// Arguments and non-default cells after new_node returns. Exercise both
+// sides of the Boolean guard and signed widths at the ABI boundary.
+const updates = {
+  operation_integer: (token, value) => [12n, [value, token], value, []],
+  operation_bool: (token, value, used) => [15n, [Number(!!used), token], BigInt(!!used), []],
+  operation_type: token => [38n, [-2147483648n, token], 0n, [[48, -2147483648]]],
+  operation_binary: (token, value) => [19n, [value, 3n, -5n, token], value, [[36, 3], [40, -5]]],
+  coro_ident: token => [17n, [token, -7n], token, [[52, -7], [60, 1]]],
+};
+
 function compile(code, index) {
   code = expose(code, index);
   code = expose(code, 0, 3, "s");
@@ -40,10 +50,12 @@ function exercise(module, name, stride, used, room, growStack = false) {
   page.writeUInt32LE(start + base, pool + 8);
   for (let i = base; i < pool; ++i) page[i] = (i * 13 + 19) & 255;
   const expected = Buffer.from(page);
-  const ident = name === "operation_ident";
-  const kind = ident ? 17n : used ? -2147483648n : 37n, token = used ? 2147483647n : 101n;
+  const token = used ? 2147483647n : 101n;
   const ty = -0x123456789abcdefn;
-  const call = () => local ? api.x(start, ty) : set ? api.x(start) : ident ? api.x(start, token) : api.x(start, kind, token);
+  const tag = used ? -2147483648n : 37n;
+  const [kind, args, integer, fields] = updates[name]?.(token, ty, used)
+    ?? (name === "operation_ident" ? [17n, [token], 0n, []] : [tag, [tag, token], 0n, []]);
+  const call = () => local ? api.x(start, ty) : set ? api.x(start) : api.x(start, ...args);
   if (room < stride) {
     assert.throws(call, error => error === stop);
     assert.equal(reason, "data region exhausted");
@@ -59,10 +71,12 @@ function exercise(module, name, stride, used, room, growStack = false) {
         expected.writeInt32LE(value, cursor + 4 * i));
       expected[cursor + 36] = 0;
     } else {
-      expected.fill(0, cursor, cursor + 16);
+      expected.writeBigInt64LE(integer, cursor);
+      expected.fill(0, cursor + 8, cursor + 16);
       expected.writeInt32LE(Number(kind), cursor + 16);
       expected.writeInt32LE(Number(token), cursor + 20);
       expected.fill(255, cursor + 24, cursor + 64);
+      for (const [at, cell] of fields) expected.writeInt32LE(cell, cursor + at);
     }
   }
   const after = Buffer.from(api.memory.buffer, start, 65536);
@@ -73,7 +87,7 @@ function exercise(module, name, stride, used, room, growStack = false) {
 
 export function checkRowPush(original, name, wasm) {
   const {function_index: index, instruction_offset: start, end_offset: end} = wasm;
-  const stride = {new_node: 64, operation_ident: 64, parse_node: 64, life_new_set: 37, cg_local: 8}[name];
+  const stride = updates[name] ? 64 : {new_node: 64, operation_ident: 64, parse_node: 64, life_new_set: 37, cg_local: 8}[name];
   assert.equal(wasm.reserved_row_bytes, stride);
   const module = compile(original, index);
   for (const used of [0, 3]) {
@@ -81,7 +95,7 @@ export function checkRowPush(original, name, wasm) {
   }
   if (name !== "cg_local") exercise(module, name, stride, 3, stride, true);
   console.log(name + " passed " + (name === "cg_local" ? 8 : 9) + " runtime cases.");
-  if (stride !== 64) return;
+  if (stride !== 64 || updates[name]) return;
 
   // Compile each edited body before checking for the expected failure.
   function reject(changes, reason) {

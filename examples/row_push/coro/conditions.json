@@ -1,0 +1,1 @@
+[{"function":"coro_ident","requires":["&&",["fits-i32","tok"],["fits-i32","sym"]]},{"function":"new_node","requires":["&&",["fits-i32","kind"],["fits-i32","token"]]}]
