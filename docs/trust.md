@@ -84,39 +84,47 @@ stable name. The second call sees the latest table, and the write uses
 its returned table. [The prefix proof](../tests/row_push.bend) covers
 an arbitrary earlier prefix and a second appended row.
 
-The optimized Wasm proof uses the exclusive, non-segmented array
-profile. The receipt records the required bytes in `reserved_row_bytes`.
-The arena cursor must point to the first free row and the length must be
-able to increase without overflowing u32. The row, header and cursor
-writes must be disjoint from other live fields, existing rows and the
-private scratch area. The forwarding list must be empty.
+The optimized Wasm proof assumes one exclusive, contiguous table.
+The [projection](../trusted/capture.py) counts appends through nested
+calls, counting repeated calls separately and taking the maximum over
+returning branches. The receipt records the total byte requirement in
+`reserved_row_bytes`. For more than one row it also records
+`reserved_rows`. The [decoder](../trusted/wasm.py) limits the reservation
+to 255 rows and requires the byte count to fit in u32.
+The [kernel audit](../trusted/kernel.py) checks both reservation fields
+against the captured count and physical stride and binds the reservation
+to the machine inputs. A successful execution must publish exactly the
+reserved number of rows. Paths that append different numbers of rows
+need separate treatment.
 
-The interpreter checks a packed record's scratch writes in column order
-and requires an exact-width copy to the arena cursor. A scalar row uses a
-direct i64 store. The compiler can also initialize small records directly
-at the cursor with several stores. That initialization path is unsupported. The interpreter accepts a result only after the length
-increases by one, the cursor advances by one stride and the scratch frame
-is restored. Under insufficient capacity the interpreter reports a fault.
-The runtime tests separately check the abort message. For a frameless
-wrapper, the scratch calculation also inspects the first direct call
-on a straight-line path inside the leading block. The machine checks
-all frame operations against the same budget.
+The arena cursor must start at the first free row. The length must be
+able to increase by the full count without u32 overflow. The reserved
+region, header length and cursor must be writable and disjoint from one
+another, existing rows, scratch space and other live fields. The table
+base must stay fixed and the forwarding list must be empty. Relocation
+and writes to the original prefix are outside this profile.
 
-After a complete append the [Wasm interpreter](../src/Wasm.bend)
-distinguishes the saved length from the new length loaded from the
-table header. The saved length is a valid index because the new length
-is exactly one larger. The decoder allows only one table marked for
-append. The interpreter accepts a write address formed from its reloaded
-base, the saved index scaled by the declared stride and an exact column
-offset. The offset may be added explicitly or encoded in the memory
-instruction. The i32 or i64 store must cover the whole column. A later store
-sees all earlier writes to the new row. The [result proofs](../src/NodeWrites.bend)
-check the returned index, unchanged prefix and complete final row.
+The [interpreter](../src/Wasm.bend) checks each packed scratch row in
+column order. It requires a full copy at the next free address, a cursor
+advance of one stride and a length increase of one before publishing
+that row. It then resets the scratch layout for the next append. A
+single scalar row can use a direct i64 store. Initializing a record at
+the cursor through several direct stores remains unsupported. A result
+requires the restored scratch frame and the correct final cursor.
+Insufficient capacity faults. The [runtime tests](../tests/row_push.mjs)
+also check the abort message and any row already published before the
+abort.
 
-The [six wrappers](implementation-plan.md#m1-callers) check the arithmetic
-precondition at the call to `new_node`. Storage assumptions remain the
-responsibility of the caller. Writes to earlier rows, relocation and
-multiple committed rows remain outside this Wasm profile.
+A saved index contains the length at the time of the read and its
+position relative to the original prefix. Bounds checks compare these
+positions. Writes use the reloaded table base, the saved index scaled by
+the declared stride, and the column offset. The offset may be added
+explicitly or encoded in the memory instruction. Each i32 or i64 store
+must cover a complete column of a published row. A saved address can
+survive another append because the base is fixed. The
+[`operation_member` proof](../examples/row_push/member) checks both
+call contracts, both final rows, the original prefix and the returned
+first index. Storage assumptions remain the caller's responsibility.
 
 ## Versions and provenance
 
@@ -132,8 +140,8 @@ and checkpoints may save work but never substitute for kernel acceptance.
 * Format 8 adds interpreter fingerprints. Detached certificates version 1 require format 8.
 
 The [reference inventory](../trusted/reference.json) retains earlier
-reviewed profiles. As of the single-row write proofs it has 32 source, 45 Wasm,
-18 contract and 41 store profiles. Review changes using
+reviewed profiles. As of the multi-row proofs it has 33 source, 46 Wasm,
+18 contract and 42 store profiles. Review changes using
 `python3 -m trusted.reference` before adding an entry. Preserve earlier
 entries for historical replay. To select a specific historical semantics,
 check the actual profile hashes as well as the format number.

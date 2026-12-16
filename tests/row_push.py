@@ -13,7 +13,7 @@ from trusted import capture, syntax, wasm
 from trusted.layout import Reader
 
 
-NODE_WRITERS = {"operation_integer", "operation_type", "operation_bool", "operation_binary", "coro_ident"}
+NODE_WRITERS = {"operation_member", "operation_integer", "operation_type", "operation_bool", "operation_binary", "coro_ident"}
 
 
 def laws(work):
@@ -143,11 +143,16 @@ def fixture_checks(work, compiler):
 
 def changed_reservation(work, folder):
     # A shorter reservation must not inherit the original proof of success.
-    case = work / "short_receipt"
+    case = work / ("short_" + folder.name)
     shutil.copytree(folder, case)
     path = case / "receipt.json"
     proof = json.loads(path.read_text())
-    proof["wasm"]["reserved_row_bytes"] -= 1
+    if proof["function"] == "operation_member":
+        # A self-consistent one-row budget still disagrees with the captured calls.
+        assert proof["wasm"].pop("reserved_rows") == 2
+        proof["wasm"]["reserved_row_bytes"] = 64
+    else:
+        proof["wasm"]["reserved_row_bytes"] -= 1
     path.write_text(json.dumps(proof))
     result = subprocess.run([ROOT / "gooxedo", "replay", path, "--kernel-only"],
                             capture_output=True, text=True)
@@ -158,8 +163,8 @@ def changed_reservation(work, folder):
 
 def capacity(work, folder, name, target):
     # Check every possible short reservation on arbitrary input tables.
-    # At exactly one stride the machine must equal the certified run.
-    size = {"life_new_set": 37, "cg_local": 8, "revise_item": 24}.get(name, 64)
+    # At exactly the required size the machine must equal the certified run.
+    size = {"operation_member": 128, "life_new_set": 37, "cg_local": 8, "revise_item": 24}.get(name, 64)
     assert target["reserved_row_bytes"] == size
     case = work / name
     case.mkdir()
@@ -209,6 +214,9 @@ def wrong_body(case, folder, name, target):
     }
     # Each mutation of a post-append store must fail independently.
     mutations = {
+        "operation_member": [("2004a72108", "2005a72108"),       # link to self
+                             ("200521030c00", "200421030c00"),   # return the second index
+                             ("42112006", "42122006")],          # change the second row
         "revise_item": [("200936020c", "2009360210"),            # i32 store to the next field
                         ("2005370304", "2005370308")],           # i64 store across two fields
         "operation_integer": [("2004a7410674", "2001a7410674")],  # arbitrary input as index
@@ -294,7 +302,7 @@ def machine(work, compiler, tree):
         assert bool(proof.get("contracts", {}).get("entry")) == ("contracts" in request)
         folder = receipt.parent
         capture.replay_rows(folder)
-        if name == "new_node":
+        if name in ("new_node", "operation_member"):
             changed_reservation(work, folder)
         module = "".join(word.title() for word in name.split("_"))
         shutil.copyfile(folder / "Model.bend", work / f"{module}.bend")
