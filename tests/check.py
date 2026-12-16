@@ -896,6 +896,43 @@ def changed_scratch(work, folder):
     print("Omitting a linked writer's scratch allowance was rejected")
 
 
+def division_laws(work):
+    sys.path.insert(0, str(ROOT))
+    from trusted import division
+    from trusted.layout import layout
+    sys.path.pop(0)
+    source = ROOT / "tests/division.goose"
+    binary = work / "division.wasm"
+    for level in ("-O0", "-O2"):
+        report = json.loads(run(CLI, "frontend", "--source", source, "--prove-division", level, "--json"))
+        receipt = Path(report["division"])
+        run(CLI, "replay", receipt)
+        run(GOOSEW, "--library", level, source, "-o", binary)
+        subprocess.run(["node", ROOT / "tests/division.mjs", receipt, binary], check=True)
+        proof = json.loads(receipt.read_bytes())
+        raw = binary.read_bytes()
+        for entry in proof["bodies"].values():
+            info = entry["info"]
+            mod, unsigned = proof["shapes"][entry["proof"]]
+            start, end = info["instruction_offset"], info["end_offset"]
+            body = raw[start:end]
+            # Change signedness without changing the operand stack type.
+            opcode = 0x7f + 2*mod + unsigned
+            old = bytes([0x20, 3, opcode])
+            new = bytes([0x20, 3, opcode + (-1 if unsigned else 1)])
+            assert body.count(old) == 1
+            changed = raw[:start] + body.replace(old, new) + raw[end:]
+            run("node", "-e", "new WebAssembly.Module(require('fs').readFileSync(0))", input=changed)
+            try:
+                division.machine(layout(changed), info["function_index"], mod, unsigned)
+            except ValueError as exc:
+                if "expected Div" in str(exc) or "expected Rem" in str(exc):
+                    continue
+                raise
+            raise AssertionError("incorrect division opcode accepted")
+    print("Both Wasm builds rejected reversed division and remainder signedness")
+
+
 def growth_laws(work):
     project = work / "growth-laws"
     project.mkdir()
@@ -3247,6 +3284,7 @@ with tempfile.TemporaryDirectory() as directory:
     shared_records(work)
     record_updates(work)
     growth_laws(work)
+    division_laws(work)
     if SELFHOST.is_dir():
         compiler_reads(work)
         growth(work)

@@ -1624,6 +1624,41 @@ emitted instructions at each site to the execution proof. Debug
 builds check ordinary cast failures in the runtime probes. There
 is no release-mode guarantee for out-of-range ordinary casts.
 
+### Integer division and remainder
+
+```sh
+./gooxedo frontend --source tests/division.goose --prove-division -O2
+./gooxedo frontend --source "$src/main.goose" --tree "$src" --prove-division -O2
+./gooxedo replay build/division-.../division.json
+```
+
+[Goose integer semantics](https://github.com/aardappel/goose/blob/052dc6ff8d749decc0346ee1bb73dc2772385115/docs/goose_spec.md#62-integer-semantics)
+give `-7 / 3 == -2` and `-7 % 3 == 2`. [Division.bend](src/Division.bend)
+proves that magnitude division reconstructs the dividend from the quotient
+and raw remainder. It separately proves that the corrected remainder
+is less than the divisor magnitude and that a nonzero residue for a
+negative dividend is the complement of the raw magnitude residue.
+The signed Wasm model applies the correction only to negative results.
+Zero divisors abort. With operands decoded as sign and magnitude and
+the signed limit set to 2⁶³, the signed minimum divided by −1 aborts
+and its remainder is zero. The normalization assumes the mathematical
+interpretation of the machine sign tests and modular correction.
+
+[The checker](trusted/division.py) found 147 typed 64-bit operations at
+144 positions in selfhost, including compound assignments. The remaining
+floating division is excluded. It checks operands' types, source operator
+and signedness. The compiler counts are operator models. They exclude
+operand evaluation, compound stores and code generation at those sites.
+
+For direct exported wrappers of the form in [the probes](tests/division.goose)
+the checker also matches the entire Wasm instruction sequence, including
+the operand order, division or remainder opcode, sign correction, trap
+guards, messages and host abort linkage. All four wrappers passed receipt
+replay at both optimization levels. Each build passed 1,087 results and
+69 aborts against the [BigInt oracle](tests/division.mjs). Flipping
+signedness at each opcode caused rejection. The decoder, translation,
+engine and host behavior remain trusted.
+
 ### Lexical variable lookup
 
 ```sh

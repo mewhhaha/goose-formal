@@ -54,16 +54,17 @@ def decode(r):
             expect(r.take(3) == b"\x0a\0\0", "expected memory.copy")
             yield "Copy", None
         else:
-            name = {5: "Else", 11: "End"}.get(op, PLAIN.get(op))
+            name = {5: "Else", 11: "End", 0x50: "Eqz64", 0x7f: "DivS64", 0x80: "DivU64",
+                    0x81: "RemS64", 0x82: "RemU64"}.get(op, PLAIN.get(op))
             expect(name, f"unknown growth opcode {op}")
             yield name, None
 
 
 class Machine:
-    def __init__(self, binary, index, inputs=b"\x7f\x7e"):
+    def __init__(self, binary, index, inputs=b"\x7f\x7e", outputs=b""):
         self.binary = binary
         r, signature, self.info = binary.body(index)
-        expect(signature == (inputs, b""), "wrong growth signature")
+        expect(signature == (inputs, outputs), "wrong growth signature")
         self.info["body_sha256"] = digest(r.data)
         self.code = list(decode(r))
         self.i = 0
@@ -89,22 +90,25 @@ class Machine:
                 expect(arg == "*" or value == (int(arg) if arg else None),
                        f"growth instruction {self.i-1} expected {word}, got {op}:{value}")
 
-    def exhaustion(self):
+    def abort(self, diagnostic):
         # The first observable effect on this branch is the host abort.
         line = self.next("I32")
         helper = self.next("Call")
         reader, signature, _ = self.binary.body(helper)
         expect(signature == (b"\x7f", b""), "wrong pool failure signature")
         ops = list(decode(reader))
-        expect(len(ops) == 6 and ops[0][0] == "I32" and ops[1:3] == [("I32", 21), ("Get", 0)]
+        expect(len(ops) == 6 and ops[0][0] == "I32" and ops[1:3] == [("I32", len(diagnostic)), ("Get", 0)]
                and ops[3][0] == "Call" and ops[4:] == [("Unreachable", None), ("End", None)],
                "wrong pool failure helper")
         host = ops[3][1]
         expect(host < self.binary.imported and self.binary.function_imports[host] ==
                (b"goose", b"abort", (b"\x7f" * 3, b"")), "wrong pool failure import")
-        message = self.binary.image(ops[0][1], 21)
-        expect(bytes(message["bytes"]) == b"data region exhausted", "wrong pool failure diagnostic")
-        self.info["exhaustion"] = {"helper": helper, "import": host, "line": line, "message": message}
+        message = self.binary.image(ops[0][1], len(diagnostic))
+        expect(bytes(message["bytes"]) == diagnostic, "wrong pool failure diagnostic")
+        return {"helper": helper, "import": host, "line": line, "message": message}
+
+    def exhaustion(self):
+        self.info["exhaustion"] = self.abort(b"data region exhausted")
 
     def pages(self, end):
         # The reserved-space condition excludes page growth. Check all
