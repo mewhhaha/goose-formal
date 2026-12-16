@@ -135,3 +135,46 @@ def expected(p: List<&2,Nat>, meta: List<&2,Nat>) -> Sections:
 
 def Encoding(p: List<&2,Nat>, meta: List<&2,Nat>, before: List<&2,Nat>, after: List<&2,Nat>) -> Type:
   {expected(p,meta) == LoopBytes{before,after} : Sections}
+
+# The constructor is straight-line code interspersed with calls to
+# the same two-argument resolver. Link each site before both encoding
+# and execution so the bytes and the observed stores use one tree.
+type Action is Data:
+  Op{instruction: W.Instr}
+  Resolve{}
+
+def link(actions: List<&2,Action>, +index: W.Immediate, +resolver: W.Code) -> W.Code:
+  match actions:
+    case Nil{}: W.End{}
+    case Op{i} <> rest: W.Step{i,link(rest,index,resolver)}
+    case Resolve{} <> rest: W.Call{index,2n,resolver,link(rest,index,resolver)}
+
+# Local 4 supplies the copy source. The initializer may only build a
+# contiguous row in the frame and must leave the stack empty.
+def from_base(address: W.Slot, bytes: List<&2,Nat>, top: Nat, size: Nat) -> W.Slot:
+  match address:
+    case W.Frame{0n}: Bool.pick(W.Slot,Nat.is_eq(top,size),W.Parcel{bytes},W.Unknown{})
+    case _: W.Unknown{}
+
+def staged(f: W.Flow, +top: Nat) -> W.Slot:
+  match f:
+    case W.Fork{b,l,r}: Bool.pick(W.Slot,b,staged(l,top),staged(r,top))
+    case W.Run{ls,W.EmptyStack{},W.Writing{W.Saved{},Nil{},Nil{},0n,0n,_,
+               W.Area{size,W.BaseLocals{},W.Packing{_,bytes}}}}:
+      from_base(W.get(ls,4n),bytes,top,size)
+    case _: W.Unknown{}
+
+type Fragment is Data:
+  Made{instructions: List<&2,Nat>, helper: List<&2,Nat>, payload: W.Slot}
+
+def inspect(+code: W.Code, resolver: W.Code, +top: Nat, width: Nat, images: W.Slot) -> Fragment:
+  ls : W.Locals = W.SetAt{2n,W.Frame{0n},W.BaseLocals{}}
+  area : W.Workspace = W.Area{top,W.BaseLocals{},W.Packing{images,Nil{}}}
+  st : W.State = W.Writing{W.Saved{},Nil{},Nil{},0n,0n,width,area}
+  out = W.limited_in(code,W.Run{ls,W.EmptyStack{},st},0n,10n,top)
+  Made{E.emit(code,Nil{}),E.bytes(resolver),staged(out,top)}
+
+def Initializer(+row: List<&2,Nat>, frame: Nat, index: W.Immediate, +resolver: W.Code,
+                images: W.Slot, actions: List<&2,Action>, raw: List<&2,Nat>, helper: List<&2,Nat>) -> Type:
+  {inspect(link(actions,index,resolver),resolver,frame,S.count(row),images) ==
+   Made{raw,helper,W.Parcel{row}} : Fragment}

@@ -291,6 +291,15 @@ def byte_list(data):
     return "[" + ", ".join(f"{n}n" for n in data) + "]"
 
 
+def packed_images(entries):
+    images = "W.Unknown{}"
+    for item in reversed(entries):
+        a = item["address"]
+        data = byte_list(item["bytes"])
+        images = f"W.Literals{{{a & 127}n, {a >> 7 & 127}n, {a >> 14}n, {data}, {images}}}"
+    return images
+
+
 @dataclass
 class EncodingSplit:
     start: int
@@ -464,11 +473,7 @@ class Target:
                     value = f"S.bits64({value})"
                 slot = f"W.{tag}{{{value}}}"
             if capture.writer and i == 0 and capture.writer.get("record"):
-                images = "W.Unknown{}"
-                for item in reversed(self.metadata.get("growth_images", [])):
-                    a = item["address"]
-                    data = byte_list(item["bytes"])
-                    images = f"W.Literals{{{a & 127}n, {a >> 7 & 127}n, {a >> 14}n, {data}, {images}}}"
+                images = packed_images(self.metadata.get("growth_images", []))
                 slot = f"W.Rows{{ptr0, {capture.writer['growth']}n, {images}, p0}}"
             elif capture.writer and i == 0:
                 image = "W.Unknown{}"

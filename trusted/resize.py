@@ -3,10 +3,10 @@
 The source and Wasm projections here are trusted. They produce separate byte
 vectors for the kernel-checked Resize.Contract instance.
 """
-from . import syntax
+from . import syntax, wasm as quote
 from .capture import chain, row
-from .kernel import digest, nat, vector
-from .layout import expect, layout
+from .kernel import constructor, digest, nat, packed_images, vector
+from .layout import Reader, expect, layout
 from .wasm import INDEXED, PLAIN
 
 
@@ -464,12 +464,29 @@ def sections(loop, wasm):
     return (part["meta"], wasm[loop["instruction_offset"]:part["init"]], wasm[part["resume"]:loop["end_offset"]])
 
 
+def initializer(raw):
+    reader = Reader(raw)
+    images = quote.Static(set(), set())
+    actions = []
+    while reader.i < len(raw):
+        op = reader.byte()
+        if op == 0x10:
+            # Bend links the resolver and checks its index against the raw call.
+            reader.u32()
+            actions.append("C.Resolve{}")
+        else:
+            actions.append("C.Op{W." + quote.instruction(reader, op, images) + "}")
+    return "[" + ",".join(actions) + "]"
+
+
 def proofs(loops, wasm):
     def literal(xs):
         return "[" + ",".join(f"{n}n" for n in xs) + "]"
 
     lines = ["import Base", "import ./Resize.bend as R", "import ./Pages.bend as P",
-             "import ./ArrayGrow.bend as A", "import ./GrowCode.bend as C", ""]
+             "import ./ArrayGrow.bend as A", "import ./GrowCode.bend as C", "import ./Wasm.bend as W", ""]
+    binary = layout(wasm)
+    helpers = {}
     for loop in loops:
         src, dst = [literal(bytes.fromhex(loop[k])) for k in ("source", "target")]
         lines.extend([f"def grow{loop['root']}() -> R.Contract({src},{dst}):", f"  R.certify({src})", ""])
@@ -480,6 +497,19 @@ def proofs(loops, wasm):
             frame = loop["frame"]
             lines.extend([f"def page{loop['root']}() -> P.Contract({frame}n,16n):",
                           f"  P.certify({frame}n,16n,{{==}})", ""])
+            root, part = loop["root"], loop["loop"]
+            raw = wasm[part["init"]:part["resume"]]
+            index = part["meta"][3] + 128 * part["meta"][4]
+            if index not in helpers:
+                reader, _, _ = binary.body(index)
+                helper = quote.Body.read(reader, None, [])
+                helpers[index] = helper.instructions
+                lines.extend([f"def resolver{index}() -> W.Code:", f"  {helper.code}", ""])
+            images = quote.packed_images(loop["images"])
+            lines.extend([f"def fields{root}() -> List<&2,C.Action>:", f"  {initializer(raw)}", "",
+                          f"def init{root}() -> C.Initializer({src},{frame}n,{quote.groups(index)},"
+                          f"resolver{index}(),{images},fields{root}(),{literal(raw)},{literal(helpers[index])}):",
+                          "  {==}", ""])
     return "\n".join(lines)
 
 
@@ -487,7 +517,7 @@ def audit_proof(loops, proof, wasm=None):
     if wasm is None:
         wasm = (proof.parent / "Module.wasm").read_bytes()
     binary = layout(wasm)
-    statements = {s for s in proof.read_text().splitlines() if s.startswith(("grow", "page", "rows", "code"))}
+    statements = {s for s in proof.read_text().splitlines() if s.startswith(("grow", "page", "rows", "code", "init"))}
     for loop in loops:
         src, dst = [vector(nat(b) for b in bytes.fromhex(loop[k])) for k in ("source", "target")]
         expected = f"grow{loop['root']} : (Resize_3a_Contract +{src} +{dst}) ="
@@ -505,3 +535,16 @@ def audit_proof(loops, proof, wasm=None):
         args = " ".join(vector(nat(b) for b in s) for s in sections(machine.info, wasm))
         expected = f"code{loop['root']} : (GrowCode_3a_Encoding {src} {args}) ="
         expect(expected in statements, f"wrong growth encoding for {loop['name']}")
+        if loop["record"]:
+            part = machine.info["loop"]
+            raw = wasm[part["init"]:part["resume"]]
+            low, high = part["meta"][3:5]
+            index = low + 128 * high
+            reader, _, _ = binary.body(index)
+            helper = reader.data[reader.i:]
+            groups = constructor("Wasm_3a_Groups", nat(low), nat(high))
+            images = packed_images(machine.info["images"])
+            root = loop["root"]
+            expected = (f"init{root} : (GrowCode_3a_Initializer +{src} {frame} {groups} +resolver{index} "
+                        f"{images} fields{root} {vector(map(nat, raw))} {vector(map(nat, helper))}) =")
+            expect(expected in statements, f"wrong initializer statement for {loop['name']}")

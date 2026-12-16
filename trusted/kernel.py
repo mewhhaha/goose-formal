@@ -118,6 +118,15 @@ def constructor(label, *fields):
     return f"(.{label}, {value})"
 
 
+def packed_images(entries):
+    literals = constructor("Wasm_3a_Unknown")
+    for image in reversed(entries):
+        a = image["address"]
+        literals = constructor("Wasm_3a_Literals", nat(a & 127), nat(a >> 7 & 127),
+                               nat(a >> 14), vector(map(nat, image["bytes"])), literals)
+    return literals
+
+
 def input_definition(kernel, name, types, result_type, term):
     signature = "".join(f"∀{arg} : {ty} -> " for arg, ty in types)
     binders = "".join(f"λ{arg} => " for arg, _ in types)
@@ -600,11 +609,7 @@ def audit_inputs(kernel, signature, capture, function, target):
                             or any(k in target for k in ("spare_lengths", "spare_bytes", "static_data")))):
                     raise ValueError("invalid packed growth reservation")
                 value = f"(Semantics_3a_table {name})"
-                literals = constructor("Wasm_3a_Unknown")
-                for image in reversed(target.get("growth_images", []) if target else []):
-                    a = image["address"]
-                    literals = constructor("Wasm_3a_Literals", nat(a & 127), nat(a >> 7 & 127),
-                                           nat(a >> 14), vector(map(nat, image["bytes"])), literals)
+                literals = packed_images(target.get("growth_images", []) if target else [])
                 slot = constructor("Wasm_3a_Rows", pointer, nat(stride), literals, name)
             elif writer and i == 0:
                 value = f"(Semantics_3a_buffer {name})"

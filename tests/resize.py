@@ -86,7 +86,7 @@ else:
 print("Rejected a wrong page shift, redirected page failure and a substituted frame width.")
 
 
-def reject_encoding(work, name, before, after):
+def reject_encoding(work, name, before, after, label="code"):
     # Bypass the Python pattern matcher. Quote the modified module bytes
     # directly, retaining the original source, helper IDs and region bounds.
     loop = next(x for x in loops if x["name"] == name)
@@ -99,7 +99,7 @@ def reject_encoding(work, name, before, after):
                    input=changed, check=True)
     (work / "Check.bend").write_text(resize.proofs([loop], changed))
     result = subprocess.run(["bend", "Check.bend", "--verdict"], cwd=work, text=True, capture_output=True)
-    if not result.returncode or f"Location: code{loop['root']}" not in result.stdout + result.stderr:
+    if not result.returncode or f"Location: {label}{loop['root']}" not in result.stdout + result.stderr:
         raise AssertionError(f"unexpected encoding verdict for {name}: {(result.stdout + result.stderr)[-400:]}")
 
 
@@ -113,4 +113,8 @@ with tempfile.TemporaryDirectory() as tmp:
     reject_encoding(work, "gp_grow_cg_scan_patches", "20062008360200", "20062007360200")  # stale cursor
     reject_encoding(work, "gp_grow_cg_body_results", "4180016a2203", "41ff006a2203")  # short frame
     reject_encoding(work, "gp_grow_tokens", "1a0c000b0b", "1a0c010b0b")     # early exit
-print("Bend rejected six type-correct instruction mutations independently of the Python matcher.")
+    reject_encoding(work, "gp_grow_tokens", "4101210620054104", "4100210620054104", "init")  # line zero
+    reject_encoding(work, "gp_grow_nodes", "200441086a2105", "200441096a2105", "init")  # field gap
+    reject_encoding(work, "gp_grow_cg_body_results", "4120fc0a00002004412a", "411ffc0a00002004412a",
+                    "init")  # short literal copy
+print("Bend rejected six loop and three initializer mutations independently of the Python matcher.")
