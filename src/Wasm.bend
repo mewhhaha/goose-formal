@@ -690,8 +690,8 @@ def load64(stack: Stack, ls: Locals, state: State) -> Flow:
     # prefix. Only expose the packed length in the no-growth profile.
     case Push{Output{h, xs, 0n, image}, s} Writing{sp, +prefix, Nil{}, 0n, 0n, 0n, area}:
       Run{ls,Push{OutputView{S.count(prefix)},s},Writing{sp,prefix,Nil{},0n,0n,0n,area}}
-    case Push{Output{h,xs,4n,GrowthHeader{+n}},s} Writing{Saved{},Nil{},Nil{},0n,0n,4n,area}:
-      Run{ls,Push{GrowthHeader{n},s},Writing{Saved{},Nil{},Nil{},0n,0n,4n,area}}
+    case Push{Output{h,xs,_,GrowthHeader{+n}},s} Writing{Saved{},Nil{},Nil{},0n,0n,width,area}:
+      Run{ls,Push{GrowthHeader{n},s},Writing{Saved{},Nil{},Nil{},0n,0n,width,area}}
     case Push{Ref{location, ptr, data, old}, s} Returning{Borrowed{sp, +xs, pos}, out, scratch, top}:
       Run{ls, Push{Packed{ptr, S.count(xs), xs}, s}, Returning{Borrowed{sp, xs, pos}, out, scratch, top}}
     case Push{Position{}, s} Returning{Borrowed{sp, xs, +pos}, out, scratch, top}:
@@ -972,30 +972,29 @@ def store_length(addr: Slot, next: Nat, n: Nat, ls: Locals, s: Stack, sp: Slot,
       commit_length(next,n,other,ls,s,Writing{sp,prefix,suffix,length,cursor,spare,area})
 
 # One iteration uses offsets from its incoming length and cursor.
-# Demand exactly one i32 payload followed by the cursor and length.
-def growth_store(offset: Nat, stack: Stack, ls: Locals, n: Nat, tail: List<&2,Nat>,
-                 used: Nat, cursor: Nat) -> Flow:
-  match offset stack tail used cursor:
-    case 0n Push{Flag{b},Push{Frontier{0n,4n},s}} Nil{} 0n 0n:
+# One iteration must store one full element at the old cursor, publish
+# the byte advance, then increment the element count in the header.
+def growth_store(width: Nat, offset: Nat, stack: Stack, ls: Locals, n: Nat,
+                 tail: List<&2,Nat>, used: Nat, cursor: Nat, cap: Nat) -> Flow:
+  match width offset stack tail used cursor cap:
+    case 1n 0n Push{Flag{b},Push{Frontier{0n,1n},s}} Nil{} 0n 0n 1n:
+      data : List<&2,Nat> = Bool.pick(Nat,b,1n,0n) <> Nil{}
+      Run{ls,s,Writing{Saved{},Nil{},data,0n,0n,1n,Area{0n,BaseLocals{},GrowthHeader{n}}}}
+    case 4n 0n Push{Flag{b},Push{Frontier{0n,4n},s}} Nil{} 0n 0n 4n:
       data : List<&2,Nat> = Bool.pick(Nat,b,1n,0n) <> Nil{}
       Run{ls,s,Writing{Saved{},Nil{},data,0n,0n,4n,Area{0n,BaseLocals{},GrowthHeader{n}}}}
-    case 0n Push{Frontier{4n,4n},Push{Pool{},s}} data 0n 0n:
-      Run{ls,s,Writing{Saved{},Nil{},data,0n,4n,4n,Area{0n,BaseLocals{},GrowthHeader{n}}}}
-    case 4n Push{Used{1n,4n},Push{Output{_,Nil{},4n,GrowthHeader{_}},s}} data 0n 4n:
-      Run{ls,s,Writing{Saved{},Nil{},data,1n,4n,4n,Area{0n,BaseLocals{},GrowthHeader{n}}}}
-    case _ _ _ _ _: Trap{}
-
-def checked_growth_store(sp: Slot, buf: List<&2,Nat>, cap: Nat, top: Nat, mem: Locals,
-                         off: Nat, stk: Stack, ls: Locals, n: Nat, data: List<&2,Nat>,
-                         used: Nat, pos: Nat) -> Flow:
-  match sp buf cap top mem:
-    case Saved{} Nil{} 4n 0n BaseLocals{}: growth_store(off,stk,ls,n,data,used,pos)
-    case _ _ _ _ _: Trap{}
+    case 8n 0n Push{Long{x},Push{Frontier{0n,8n},s}} Nil{} 0n 0n 8n:
+      Run{ls,s,Writing{Saved{},Nil{},[x],0n,0n,8n,Area{0n,BaseLocals{},GrowthHeader{n}}}}
+    case 4n 0n Push{Frontier{+next,_},Push{Pool{},s}} x <> Nil{} 0n 0n +size:
+      out : State = Writing{Saved{},Nil{},[x],0n,next,size,Area{0n,BaseLocals{},GrowthHeader{n}}}
+      Fork{Nat.is_eq(next,size),Run{ls,s,out},Trap{}}
+    case 4n 4n Push{Used{1n,_},Push{Output{_,Nil{},_,GrowthHeader{_}},s}} x <> Nil{} 0n +pos +size:
+      out : State = Writing{Saved{},Nil{},[x],1n,pos,size,Area{0n,BaseLocals{},GrowthHeader{n}}}
+      Fork{Nat.is_eq(pos,size),Run{ls,s,out},Trap{}}
+    case _ _ _ _ _ _ _: Trap{}
 
 def store32(offset: Nat, stack: Stack, ls: Locals, state: State) -> Flow:
   match offset stack state:
-    case off stk Writing{sp,buf,data,used,pos,cap,Area{top,mem,GrowthHeader{n}}}:
-      checked_growth_store(sp,buf,cap,top,mem,off,stk,ls,n,data,used,pos)
     case off Push{SavedOffset{x,i},Push{NewCell{at,cols,index},s}} st:
       write_cell(index,Nat.add(at,off),cols,4n,S.Scalar{B.low(32n,x)},ls,s,st)
     case off Push{Offset{x},Push{NewCell{at,cols,index},s}} st:
@@ -1037,6 +1036,28 @@ def store_byte(+at: Nat, b: Nat, ls: Locals, s: Stack, state: State) -> Flow:
       Fork{ok, Run{ls, s, Writing{sp, prefix, S.append(suffix, b), length, cursor, spare, area}}, Trap{}}
     case _:
       Trap{}
+
+def ordinary_store(width: Nat, offset: Nat, stack: Stack, ls: Locals, state: State) -> Flow:
+  match width stack:
+    case 1n Push{Small{byte},Push{Frontier{at,_},s}}: store_byte(at,byte,ls,s,state)
+    case 1n Push{Flag{b},Push{Frontier{at,_},s}}: store_byte(at,Bool.pick(Nat,b,1n,0n),ls,s,state)
+    case 4n stk: store32(offset,stk,ls,state)
+    case 8n stk: store64(stk,ls,state)
+    case _ _: Trap{}
+
+def checked_growth_store(sp: Slot, buf: List<&2,Nat>, top: Nat, mem: Locals,
+                         width: Nat, off: Nat, stk: Stack, ls: Locals, n: Nat,
+                         data: List<&2,Nat>, used: Nat, pos: Nat, cap: Nat) -> Flow:
+  match sp buf top mem:
+    case Saved{} Nil{} 0n BaseLocals{}: growth_store(width,off,stk,ls,n,data,used,pos,cap)
+    case _ _ _ _: Trap{}
+
+# Inspect the profile marker before matching any symbolic buffer contents.
+def scalar_store(width: Nat, offset: Nat, stack: Stack, ls: Locals, state: State) -> Flow:
+  match state:
+    case Writing{sp,buf,data,used,pos,cap,Area{top,mem,GrowthHeader{n}}}:
+      checked_growth_store(sp,buf,top,mem,width,offset,stack,ls,n,data,used,pos,cap)
+    case st: ordinary_store(width,offset,stack,ls,st)
 
 # Snapshot all source bytes before changing the destination. Scratch
 # addresses must be inside the allocated frame. An uninitialized byte
@@ -1346,15 +1367,15 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     case Load32{offset} Push{address, s}:
       push(load32(offset, address, state), ls, s, state)
     case Store32{offset} s:
-      store32(offset, s, ls, state)
+      scalar_store(4n,offset,s,ls,state)
     case StoreByte{} Push{Small{byte}, Push{OutputCell{i}, s}}:
       replace_byte(i,byte,ls,s,state)
     case StoreByte{} Push{Flag{b}, Push{OutputCell{i}, s}}:
       replace_byte(i,Bool.pick(Nat,b,1n,0n),ls,s,state)
     case StoreByte{} Push{Small{byte}, Push{Frontier{at, n}, s}}:
-      store_byte(at, byte, ls, s, state)
+      scalar_store(1n,0n,Push{Small{byte},Push{Frontier{at,n},s}},ls,state)
     case StoreByte{} Push{Flag{b}, Push{Frontier{at, n}, s}}:
-      store_byte(at, Bool.pick(Nat,b,1n,0n), ls, s, state)
+      scalar_store(1n,0n,Push{Flag{b},Push{Frontier{at,n},s}},ls,state)
     case Static32{lo, mid, hi} s:
       Run{ls, Push{Static{lo, mid, hi}, s}, state}
     case LoadPair{} Push{Frame{at}, s}:
@@ -1815,7 +1836,7 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     case Load64{} s:
       load64(s, ls, state)
     case Store64{} s:
-      store64(s, ls, state)
+      scalar_store(8n,0n,s,ls,state)
     case Add64{} Push{Long{b}, Push{Limit{negative,bits}, s}}:
       Run{ls, Push{Long{S.bound_result(S.Plus{},64n,negative,bits,b)}, s}, state}
     case Sub64{} Push{Long{b}, Push{Limit{negative,bits}, s}}:
@@ -2558,23 +2579,23 @@ type GrowthStep is Data:
 # before its next assignment therefore traps. Reject parameter writes.
 def growth_locals(ls: Locals) -> Bool:
   match ls:
-    case SetAt{1n,Wide{_},SetAt{0n,Output{_,Nil{},4n,GrowthHeader{_}},BaseLocals{}}}: True{}
+    case SetAt{1n,Wide{_},SetAt{0n,Output{_,Nil{},_,GrowthHeader{_}},BaseLocals{}}}: True{}
     case SetAt{2n+i,_,rest}: growth_locals(rest)
     case _: False{}
 
 def growth_result(f: Flow) -> GrowthStep:
   match f:
     case Fork{b,l,r}: Bool.pick(GrowthStep,b,growth_result(l),growth_result(r))
-    case Jump{1n,_,Writing{Saved{},Nil{},Nil{},0n,0n,4n,Area{0n,BaseLocals{},GrowthHeader{_}}}}:
+    case Jump{1n,_,Writing{Saved{},Nil{},Nil{},0n,0n,_,Area{0n,BaseLocals{},GrowthHeader{_}}}}:
       StopGrowth{}
-    case Jump{0n,ls,Writing{Saved{},Nil{},x <> Nil{},1n,4n,4n,Area{0n,BaseLocals{},GrowthHeader{_}}}}:
-      Bool.pick(GrowthStep,growth_locals(ls),Grew{x},BadGrowth{})
+    case Jump{0n,ls,Writing{Saved{},Nil{},x <> Nil{},1n,+pos,+cap,Area{0n,BaseLocals{},GrowthHeader{_}}}}:
+      Bool.pick(GrowthStep,Bool.and(growth_locals(ls),Nat.is_eq(pos,cap)),Grew{x},BadGrowth{})
     case _: BadGrowth{}
 
-def growth_turn(body: Code, +n: Nat, t: Nat, h: Nat, m: Nat) -> GrowthStep:
-  out : Slot = Output{h,Nil{},4n,GrowthHeader{n}}
+def growth_turn(+width: Nat, body: Code, +n: Nat, t: Nat, h: Nat, m: Nat) -> GrowthStep:
+  out : Slot = Output{h,Nil{},width,GrowthHeader{n}}
   ls : Locals = SetAt{1n,Wide{t},SetAt{0n,out,BaseLocals{}}}
-  state : State = Writing{Saved{},Nil{},Nil{},0n,0n,4n,Area{0n,BaseLocals{},GrowthHeader{n}}}
+  state : State = Writing{Saved{},Nil{},Nil{},0n,0n,width,Area{0n,BaseLocals{},GrowthHeader{n}}}
   growth_result(exec(body,Run{ls,EmptyStack{},state},m))
 
 def growth_end(step: GrowthStep, xs: List<&2,Nat>) -> S.Value:
@@ -2591,16 +2612,25 @@ def growth_next(step: GrowthStep, xs: List<&2,Nat>, later: S.Value) -> S.Value:
         case _: S.Fault{}
     case _: S.Fault{}
 
-# Room is in whole i32 slots. Even with no space left, execute the
+# Room is in whole elements. Even with no space left, execute the
 # final guard. An attempted additional push cannot return success.
-def growth_steps(room: Nat, +body: Code, +xs: List<&2,Nat>, +n: Nat, +t: Nat, +h: Nat, +m: Nat) -> S.Value:
+def growth_steps(+width: Nat, room: Nat, +body: Code, +xs: List<&2,Nat>, +n: Nat, +t: Nat, +h: Nat, +m: Nat) -> S.Value:
   match room:
-    case 0n: growth_end(growth_turn(body,n,t,h,m),xs)
-    case 1n+k: growth_next(growth_turn(body,n,t,h,m),xs,growth_steps(k,body,xs,1n+n,t,h,m))
+    case 0n: growth_end(growth_turn(width,body,n,t,h,m),xs)
+    case 1n+k: growth_next(growth_turn(width,body,n,t,h,m),xs,growth_steps(width,k,body,xs,1n+n,t,h,m))
 
-def grow32(code: Code, ls: Locals, m: Nat) -> S.Value:
+def grow_scalar(width: Nat, code: Code, ls: Locals, m: Nat) -> S.Value:
   match code ls:
     case Block{Block{Loop{body,End{}},Step{Br{0n},End{}}},End{}} SetAt{1n,Wide{+t},SetAt{0n,Output{h,+xs,0n,Unknown{}},BaseLocals{}}}:
       +n = S.count(xs)
-      growth_steps(S.shortfall(n,S.requested(t)),body,xs,n,t,h,m)
+      growth_steps(width,S.shortfall(n,S.requested(t)),body,xs,n,t,h,m)
     case _ _: S.Fault{}
+
+def grow8(code: Code, ls: Locals, m: Nat) -> S.Value:
+  grow_scalar(1n,code,ls,m)
+
+def grow32(code: Code, ls: Locals, m: Nat) -> S.Value:
+  grow_scalar(4n,code,ls,m)
+
+def grow64(code: Code, ls: Locals, m: Nat) -> S.Value:
+  grow_scalar(8n,code,ls,m)

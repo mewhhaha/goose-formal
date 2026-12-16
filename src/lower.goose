@@ -75,7 +75,20 @@ fn growth_type(ir: IR, ty: i64) -> bool {
     let r = ir.types[ty];
     if r.kind != 7 || r.flags != 0 || r.element < 0 { return false; }
     let a = ir.types[r.element];
-    return a.kind == 5 && a.array_kind == 3 && a.storage == 0 && a.flags == 0 && a.count == -1 && a.element == I32;
+    return a.kind == 5 && a.array_kind == 3 && a.storage == 0 && a.flags == 0 && a.count == -1 && (a.element == I32 || a.element == I64);
+}
+
+// Byte arrays also support ordinary writers. Only a terminal while
+// expression can be the scalar growth profile checked by emit_growth.
+fn growth_loop(ir: IR, f: Node) -> bool {
+    if f.first < 0 || f.right < 0 { return false; }
+    let ty = ir.nodes[f.first].ty;
+    if growth_type(ir, ty) { return true; }
+    if !buffer_type(ir, ty) { return false; }
+    let first = ir.nodes[f.right].first;
+    if first < 0 { return false; }
+    let ret = ir.nodes[first];
+    return ret.kind == N_RETURN && ret.first >= 0 && ir.nodes[ret.first].kind == N_WHILE;
 }
 
 fn writer(ir: IR, f: Node) -> bool {
@@ -112,7 +125,7 @@ fn check_function(ir: IR, f: Node) {
         reject(ir, f, "expected a checked, non-generic function body");
     }
     if writer(ir, f) {
-        if f.left >= 0 { reject(ir, f, "expected a void byte writer"); }
+        if f.left >= 0 { reject(ir, f, "expected a void array writer"); }
         return;
     }
     if edits(ir, f) { return; }
@@ -1453,7 +1466,7 @@ fn local_assignment(c: Context, n: Node, condition: i64, work: Work&, out: u8[>.
 // keeps a loop node and the interpreter expands only its continuing paths.
 fn growth_node(ir: IR, id: i64, kind: i64) -> Node {
     if id < 0 || ir.nodes[id].kind != kind || ir.nodes[id].coerced >= 0 {
-        fail("unexpected expression in i32 array growth");
+        fail("unexpected expression in scalar array growth");
     }
     return ir.nodes[id];
 }
@@ -1479,10 +1492,10 @@ fn emit_growth(ir: IR, index: i64, out: u8[>..]&) {
     let dest = growth_node(ir, call.first, N_NAME);
     let item = growth_node(ir, dest.next, N_INTEGER);
     if call.next >= 0 || !ir.tokens[call.token].push_name || dest.symbol != array.symbol ||
-       item.ty != I32 || item.integer != 0 || item.next >= 0 {
-        reject(ir, call, "expected single i32 zero push");
+       item.ty != ir.types[ir.types[array.ty].element].element || item.integer != 0 || item.next >= 0 {
+        reject(ir, call, "expected single scalar zero push");
     }
-    out.append(str("def fn", index, "(v0: S.Value, v1: S.Value) -> S.Value:\n  S.grow32(v0,v1)\n\n"));
+    out.append(str("def fn", index, "(v0: S.Value, v1: S.Value) -> S.Value:\n  S.grow_scalar(v0,v1)\n\n"));
 }
 
 fn emit_writer(ir: IR, index: i64, work: Work&, result: u8[>..]&) {
@@ -1685,7 +1698,7 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     check_function(ir, f);
     if writer(ir, f) {
         work.memory = true;
-        if growth_type(ir, ir.nodes[f.first].ty) {
+        if growth_loop(ir, f) {
             if work.ordinal != 0 { reject(ir, f, "nested array growth"); }
             emit_growth(ir, index, out);
         } else { emit_writer(ir, index, work, out); }
@@ -2316,7 +2329,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
         let convert = if ty == BOOL { "bit" } else if ty == I8 { "i8" } else if ty == I16 { "i16" }
             else if ty == F32 { "f32" } else if ty == F64 { "f64" } else if ty == BYTES {
             if memory { "view" } else { "extent" }
-        } else if (ty == I64 || ty == U64) && (has_loop(ir, f) || arithmetic || (f.first >= 0 && growth_type(ir, ir.nodes[f.first].ty))) {
+        } else if (ty == I64 || ty == U64) && (has_loop(ir, f) || arithmetic || growth_loop(ir, f)) {
             "word64"
         } else { "word" };
         args.append(str("S.", convert, "(p", i, ")"));

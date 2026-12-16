@@ -594,11 +594,13 @@ def audit_inputs(kernel, signature, capture, function, target):
             elif writer and i == 0:
                 value = f"(Semantics_3a_buffer {name})"
                 if writer.get("growth"):
-                    if (writer["growth"] != 4 or params != [12, 5] or len(capture["functions"]) != 1
-                            or flags or writer["name"] != "i32[>..]&"
-                            or target is not None and (target.get("growth_stride") != 4 or any(
+                    stride = {"u8[>..]&": 1, "i32[>..]&": 4, "i64[>..]&": 8}.get(writer["name"])
+                    if (stride is None or type(writer["growth"]) is not int or writer["growth"] != stride
+                            or params != [12, 5] or len(capture["functions"]) != 1
+                            or flags
+                            or target is not None and (target.get("growth_stride") != stride or any(
                                 k in target for k in ("spare_lengths", "spare_bytes", "static_data")))):
-                        raise ValueError("invalid i32 growth reservation")
+                        raise ValueError("invalid scalar growth reservation")
                     fixed = 0
                 else:
                     fixed = target["spare_bytes"] if target is not None else 0
@@ -766,7 +768,8 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None):
         slots = apply("Target_3a_inputs", actuals)
         m = len(actuals)
         if signature.get("writer", {}).get("growth"):
-            runner = f"(Wasm_3a_grow32 Target_3a_code {slots} x{m})"
+            bits = 8 * signature["writer"]["growth"]
+            runner = f"(Wasm_3a_grow{bits} Target_3a_code {slots} x{m})"
         elif walk is not None:
             if walk not in tables:
                 raise ValueError("invalid loop bound in Wasm execution statement")

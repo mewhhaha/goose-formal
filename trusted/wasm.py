@@ -517,6 +517,8 @@ class Target:
         # writer call. The name only picks a candidate. The call's index,
         # arity, linked instructions and execution are checked separately.
         if capture.writer:
+            if capture.writer.get("growth"):
+                definitions += f"\n\ndef growth_stride() -> Nat:\n  {capture.writer['growth']}n"
             loops = {f["function"] for f in capture.evidence["functions"]
                      if f.get("writer", {}).get("loop_bound")}
             candidates = [b["function_index"] for b in (self.metadata, *self.metadata["callees"])

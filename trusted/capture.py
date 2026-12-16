@@ -149,7 +149,7 @@ class Capture:
     def machine(self, prefix, vals):
         args = f"{prefix}code(), {prefix}inputs({vals}), m"
         if self.writer and self.writer.get("growth"):
-            return f"W.grow32({args})"
+            return f"W.grow{8 * self.writer['growth']}({args})"
         bound = walk_parameter(self.evidence["functions"][0])
         return f"W.walk({args}, p{bound})" if bound is not None else f"W.run({args})"
 
@@ -850,21 +850,13 @@ class Projection:
             buf = row(self.types, ty["element"])
             if buf["kind"] == 8:
                 projected = self.record_reference(ty["id"])
-            elif buf["kind"] == 5 and buf["element"] == 4 and not self.functions:
-                require(ty["flags"] == 0 and buf["array_kind"] == 3 and buf["flags"] == buf["storage"] == 0
-                        and buf["count"] == -1 and buf["size"] == 24 and len(params) == 2
-                        and params[1]["type_id"] == 5 and all(p["right"] == -1 for p in params),
-                        "expected exclusive i32 array and i64 target")
-                self.check_type(4)
-                writer = {"name": "i32[>..]&", "id": ty["id"], "element": buf["id"], "growth": 4}
-                self.memory = True
             else:
                 require(ty["flags"] == 0, "expected a leading exclusive reference")
-                require(buf["kind"] == 5 and buf["array_kind"] == 3 and buf["element"] == 6
+                require(buf["kind"] == 5 and buf["array_kind"] == 3 and buf["element"] in (4, 5, 6)
                         and buf["flags"] == buf["storage"] == 0 and buf["count"] == -1,
-                        "expected an ordinary dynamic byte buffer")
-                self.check_type(6)
-                writer = {"name": "u8[>..]&", "id": ty["id"], "element": buf["id"]}
+                        "expected an ordinary dynamic scalar buffer")
+                self.check_type(buf["element"])
+                writer = {"name": TYPES[buf["element"]][0] + "[>..]&", "id": ty["id"], "element": buf["id"]}
                 self.memory = True
         elif params and row(self.types, params[0]["type_id"])["kind"] == 7:
             ty = row(self.types, params[0]["type_id"])
@@ -963,7 +955,13 @@ class Projection:
                 tree = self.edit_action(n, scope, output)
                 if n["next"] != -1:
                     prefixes.append(f"G.Let{{{output}n, {tree},")
-        elif writer and writer.get("growth"):
+        elif writer and (buf["element"] != 6 or
+                         (len(statements) == 1 and statements[0]["kind"] == 33 and statements[0]["first"] >= 0
+                          and row(self.nodes, statements[0]["first"])["kind"] == 28)):
+            require(len(self.functions) == 1 and buf["size"] == 24 and len(params) == 2
+                    and params[1]["type_id"] == 5 and all(p["right"] == -1 for p in params),
+                    "expected exclusive scalar array and i64 target")
+            writer["growth"] = TYPES[buf["element"]][3] // 8
             tree = self.growth_loop(fn, statements, params, slots, writer)
         elif writer:
             tree = self.writer_body(fn, statements, scope, slots[0], writer)
@@ -1210,9 +1208,10 @@ class Projection:
         value = node(dest["next"], 12)
         result = row(self.types, push["type_id"])
         require(push["next"] == value["next"] == -1 and result["kind"] == 7
-                and result["element"] == value["type_id"] == 4 and result["flags"] == 0
-                and value["integer"] == 0 and self.record(value)["text"] == "0", "expected one i32 zero push")
-        return f"G.Grow32{{{slots[0]}n,{slots[1]}n}}"
+                and result["flags"] == 0
+                and result["element"] == value["type_id"] == row(self.types, writer["element"])["element"]
+                and value["integer"] == 0 and self.record(value)["text"] == "0", "expected one scalar zero push")
+        return f"G.GrowScalar{{{slots[0]}n,{slots[1]}n}}"
 
     def writer_body(self, fn, statements, scope, out, writer, state=None):
         """Keep loop control and all updates in the captured syntax tree."""
@@ -2418,6 +2417,13 @@ def replay_rows(folder):
     regenerated = captured.modules()
     for name in ("Capture.bend", "capture.json"):
         saved = (folder / name).read_text()
+        if (saved != regenerated[name] and name == "Capture.bend" and captured.writer
+                and captured.writer.get("growth") == 4):
+            # The original i32 profile used this constructor for the
+            # same two slots. Keep every other byte of the projection.
+            legacy = regenerated[name].replace("G.GrowScalar{", "G.Grow32{")
+            require(saved == legacy, f"{name} differs from checked rows")
+            continue
         if saved != regenerated[name] and name == "capture.json":
             # M1 receipts for a standalone push predate the redundant
             # field ordinal. Replay the exact old serialization only for

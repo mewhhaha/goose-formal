@@ -1,4 +1,9 @@
 [
+  {"function": "gp_grow_u8", "module": "parallel.goose", "proofs": "grow32"},
+  {"function": "gp_grow_opt_u8", "module": "optimizer.goose", "proofs": "grow32"},
+  {"function": "gp_grow_opt_proofs", "module": "optimizer.goose", "proofs": "grow32"},
+  {"function": "gp_grow_cg_symbol_ids", "module": "codegen.goose", "proofs": "grow32"},
+  {"function": "gp_grow_check_scope_column", "module": "checker.goose", "proofs": "grow32"},
   {"function": "gp_grow_opt_i32", "module": "optimizer.goose", "proofs": "grow32"},
   {"function": "gp_grow_cc_names", "module": "codegen_c.goose", "proofs": "grow32"},
   {"function": "parse_append_node", "module": "parser.goose", "proofs": "row_push/arguments"},

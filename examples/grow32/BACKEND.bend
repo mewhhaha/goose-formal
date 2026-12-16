@@ -9,7 +9,7 @@ def loop_body(code: W.Code) -> W.Code:
     case _: W.End{}
 
 def one(+n: Nat, +t: Nat, h: Nat, m: Nat) ->
-  {W.growth_turn(loop_body(T.code()),n,t,h,m) ==
+  {W.growth_turn(T.growth_stride(),loop_body(T.code()),n,t,h,m) ==
    Bool.pick(W.GrowthStep,Bool.not(Nat.is_lt(n,S.requested(t))),W.StopGrowth{},W.Grew{0n}) : W.GrowthStep}:
   {==}
 
@@ -48,8 +48,8 @@ def next(+k: Nat, +n: Nat, +t: Nat, same: {k == S.shortfall(n,t) : Nat}) ->
 def visit(+k: Nat, +n: Nat, +t: Nat, +h: Nat, +m: Nat,
           same: {k == S.shortfall(n,S.requested(t)) : Nat}) ->
   {Bool.pick(W.GrowthStep,zero(k),W.StopGrowth{},W.Grew{0n}) ==
-   W.growth_turn(loop_body(T.code()),n,t,h,m) : W.GrowthStep}:
-  +out = W.growth_turn(loop_body(T.code()),n,t,h,m)
+   W.growth_turn(T.growth_stride(),loop_body(T.code()),n,t,h,m) : W.GrowthStep}:
+  +out = W.growth_turn(T.growth_stride(),loop_body(T.code()),n,t,h,m)
   %Equal.sym(Nat,k,S.shortfall(n,S.requested(t)),same) :
     {Bool.pick(W.GrowthStep,zero(_),W.StopGrowth{},W.Grew{0n}) == out : W.GrowthStep}
   %one(n,t,h,m) :
@@ -61,13 +61,13 @@ def visit(+k: Nat, +n: Nat, +t: Nat, +h: Nat, +m: Nat,
 
 def all(+k: Nat, +xs: List<&2,Nat>, +n: Nat, +t: Nat, +h: Nat, +m: Nat,
         +same: {k == S.shortfall(n,S.requested(t)) : Nat}) ->
-  {W.growth_steps(k,loop_body(T.code()),xs,n,t,h,m) == S.Good{S.Buffer{xs,S.zero_rows(k)}} : S.Value}:
+  {W.growth_steps(T.growth_stride(),k,loop_body(T.code()),xs,n,t,h,m) == S.Good{S.Buffer{xs,S.zero_rows(k)}} : S.Value}:
   match k:
     case 0n:
       %visit(0n,n,t,h,m,same) : {W.growth_end(_,xs) == S.buffer(xs) : S.Value}
       {==}
     case 1n+j:
-      +later = W.growth_steps(j,loop_body(T.code()),xs,1n+n,t,h,m)
+      +later = W.growth_steps(T.growth_stride(),j,loop_body(T.code()),xs,1n+n,t,h,m)
       +out : S.Value = S.Good{S.Buffer{xs,0n <> S.zero_rows(j)}}
       %visit(1n+j,n,t,h,m,same) : {W.growth_next(_,xs,later) == out : S.Value}
       %Equal.sym(S.Value,later,S.Good{S.Buffer{xs,S.zero_rows(j)}},

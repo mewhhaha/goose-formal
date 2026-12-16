@@ -357,8 +357,9 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
 } else if (wasm.growth_stride) {
   const {memory, a} = instance.exports;
   assert.equal(a.value, 0);
-  assert.equal(wasm.growth_stride, 4);
-  const start = memory.grow(1) * 65536;
+  const width = wasm.growth_stride;
+  assert.ok([1, 4, 8].includes(width));
+  const start = memory.grow(width === 8 ? 2 : 1) * 65536;
   const bytes = Buffer.from(memory.buffer);
   const header = start + 3;
   const base = start + 257;
@@ -367,8 +368,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
                                 [5, 5n], [0, 1n], [7, 10n], [3, 260n], [1, 8193n]]) {
     for (const spare of [0, 3, 32]) {
       const length = Math.max(used, Number(target));
-      const cursor = base + 4 * used;
-      const end = base + 4 * length;
+      const cursor = base + width * used;
+      const end = base + width * length;
       const pool = end + spare;
       bytes.fill(0xa5, start);
       bytes.fill(0, header, header + 24);
@@ -376,7 +377,7 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
       bytes.writeUInt32LE(pool, header + 8);
       bytes.writeUInt32LE(cursor, pool);
       bytes.writeUInt32LE(base, pool + 8);
-      for (let i = 0; i < used; i++) bytes.writeInt32LE(-2147483648 + i, base + i * 4);
+      for (let i = base; i < cursor; i++) bytes[i] = 37 * i + 1;
       const expected = Buffer.from(bytes.subarray(start));
       expected.fill(0, cursor - start, end - start);
       expected.writeUInt32LE(length, header + 4 - start);
@@ -387,7 +388,7 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
       cases++;
     }
   }
-  console.log(name + " passed " + cases + " i32 growth cases.");
+  console.log(name + " passed " + cases + " growth cases at " + width + " bytes per element.");
 } else if (wasm.reserved_row_bytes) {
   checkRowPush(original, name, wasm);
 } else if (name === "at" && signature.projected) {

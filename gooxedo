@@ -493,8 +493,9 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
     if contracts and contracts.entry:
         receipt["assumptions"].append("Callers must establish the entry precondition in contracts.json.")
     if captured.writer and captured.writer.get("growth"):
+        stride = captured.writer["growth"]
         receipt["assumptions"].append(
-            "The exclusive dynamic i32 array supplies one 32-bit pattern per element. "
+            f"The exclusive {captured.writer['name']} supplies one {8 * stride}-bit pattern per element. "
             "The post-state buffer lists elements, and the request is a signed i64.")
     elif captured.writer:
         receipt["assumptions"].append(
@@ -562,7 +563,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             receipt["assumptions"].append(
                 "The exclusive 24-byte array header has no extension and global 11 is zero. "
                 "The fixed-base pool cursor starts at the array end, at or above the floor, with "
-                "4 * max(0, signed(request) - length) writable bytes before the control block. "
+                f"{stride} * max(0, signed(request) - length) writable bytes before the control block. "
                 "Length and addresses fit u32. The header, payload and allocator metadata are "
                 "disjoint and within fewer than 65536 pages.")
         elif captured.writer:
