@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { checkRowPush } from "./row_push.mjs";
 import { expose } from "./expose.mjs";
 
 // Reinterpret float results inside Wasm. Passing an f32 to JS first
@@ -189,7 +190,9 @@ const memarg = {
   wa_load: [[0x28, 2], [0x29, 3]], wa_store: [[0x36, 2], [0x37, 3]],
   ws_load: [[0x29, 3], [0xfd, 0, 3]], ws_store: [[0x37, 3], [0xfd, 11, 3]],
 };
-if (name === "at" && signature.projected) {
+if (wasm.reserved_row_bytes) {
+  checkRowPush(original, name, wasm);
+} else if (name === "at" && signature.projected) {
   const values = [5n, -8n, ids[0], ids.at(-1), (1n << 32n) + 1n];
   const bytes = Buffer.from(instance.exports.memory.buffer);
   const record = 513;

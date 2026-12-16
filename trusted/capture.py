@@ -1019,6 +1019,13 @@ class Projection:
                 and result["kind"] == 7 and result["element"] == table["row"] and result["flags"] == 0,
                 "push must update the mutable table whose length was saved")
         payload = self.push_item(item, table, scope, entry)
+        # Bind every destination column, even when the source never reads it.
+        table["append"] = True
+        if table["row"] == 5:
+            table["columns"] = [{"name": "value", "type": 5, "offset": 0, "ordinal": 0}]
+        else:
+            for part in chain(self.nodes, item["first"]):
+                self.observe_column(part, table)
         self.record(ret)
         value = row(self.nodes, ret["first"])
         require(ret["kind"] == 33 and ret["symbol"] == fn["symbol"] and value["next"] == -1

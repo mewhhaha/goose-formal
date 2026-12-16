@@ -94,51 +94,52 @@ fails acceptance. Run `make interfaces` when changing shared frontend checks.
 
 ### M1 — First delivery
 
-**All four roots now reach Wasm proof generation.** The
+The [compiler plan](../examples/compiler.json) now checks the four
+[append proofs](../examples/row_push) against optimized Wasm. Each law
+specifies the returned index and the entire updated table. Both the
 [extractor](../src/lower.goose) and independent [IR capture](../trusted/capture.py)
-both model one push to the table whose length was saved. The result pairs
-the saved index (plus the parameter count in `cg_local`) with the updated
-table. [Source checking](../trusted/syntax.py) checks explicit arguments
-at the call site and omitted defaults against the original struct, even
-when it lives in a different file. This rule covers root functions only.
-Calls to these helpers still need to propagate the table change.
+require the push to use the table whose length was saved. [Source checking](../trusted/syntax.py)
+checks explicit arguments at the call site and omitted defaults against
+the original struct, including declarations from another file.
 
-Run `make m1-test` to replay the captured rows, compare the four
-[models](../tests/row_push.bend) with the independent interpreter and
-check that successful exact executions agree with wrapping arithmetic.
-[The append laws](../src/RowPush.bend) cover the saved index, length,
-inserted row and unchanged prefix. The tests reject wrong receivers,
-returns, field bindings and defaults. The [Wasm tests](../tests/row_push.mjs)
-exercise both node helpers with reserved storage, exhaustion and stack
-growth. Array relocation remains untested.
+| Bodies | Source precondition | Result and appended row |
+|---|---|---|
+| `new_node`, `parse_node` | Both arguments fit signed i32 | Old length and a 64-byte node with the two narrowed fields and all defaults |
+| `life_new_set` | None | Old length and a 37-byte packed set with all defaults |
+| `cg_local` | Parameter count plus old length fits signed i64 | That sum and the 8-byte type argument |
 
-Run `make m1-goals` to generate four unchecked drafts. Automatic
-`Safety.total` still leaves a fault branch for the two node helpers
-(checked narrowing) and `cg_local` (index addition). A source-only
-`--auto --library` proof of `life_new_set` replays, but `--auto --wasm -O2`
-stops at `Target.execution`. None of the four counts toward M1 yet.
+Each conditional proof includes a concrete admissible input. All four
+Wasm success proofs assume [one reserved row](trust.md#saved-indices-and-table-updates).
+The [machine](../src/Wasm.bend) runs the quoted instructions, checks
+the stores against the column layout and observes the index, updated
+length, arena cursor and table contents. [The append laws](../src/RowPush.bend)
+establish the saved index, length increase, last row and unchanged prefix.
 
-1. **Vertical slice, 217 bodies.** Prove the node casts safe on admitted
-   inputs. Connect the optimized stores and growth path to the logical
-   update in [Wasm semantics](../src/Wasm.bend). Add laws and both
-   node functions to [the compiler plan](../examples/compiler.json).
-2. **Generalize, 219 bodies.** Apply the Wasm proof to the default record
-   in `life_new_set` and scalar append in `cg_local`. Prove the index
-   addition safe. The existing [byte append check](../trusted/append.py)
-   has a narrower signature and cannot establish these body proofs.
-3. **Acceptance.** Exercise empty, non-empty with spare capacity, forced
-   growth and exhausted storage. On success prove length increases by
-   one, the old prefix is unchanged, the last element has the expected
-   fields and the result is the old length plus the specified offset.
-   Prove the failure behavior or explicitly prove and enforce the
-   capacity requirement at callers. Reject returning the new length,
-   storing in the previous slot and swapping the node fields.
+Run `make m1-test` to check the four proofs and the following cases.
+`make m1-goals` generates drafts with the same entry conditions.
 
-**Why first** — Medium estimated effort. The two node helpers share the
-same body and 21 other functions stop inside them. Recheck those 23
-functions after step 1 and all 33 affected by the four helpers after
-step 2. Record how many replay and the next failure for each survivor.
-Only four new proofs are required at M1.
+- Replay the independent projection, check arithmetic preservation and
+  reject incorrect receivers, returns, field bindings and defaults.
+- Vary the [available bytes](../tests/row_capacity.bend) while keeping
+  every source input symbolic. Check that the modeled execution faults
+  for every reservation shorter than a row and agrees with the certified
+  run at exactly one row.
+- [Run the real Wasm](../tests/row_push.mjs) on empty and populated tables
+  with no space, one byte too little, exactly enough and extra space.
+  Force stack memory growth for the three helpers with scratch frames.
+  Check the exhaustion message and surrounding memory. Table relocation
+  is outside this profile.
+- Reject returning the new length, copying over the previous slot and
+  swapping node fields. Independently re-encode three changed bodies and
+  require the execution theorem to fail.
+
+The baseline identifies 33 functions whose first failure was inside
+these four helpers. Four root proofs cover both node helpers, the set
+constructor and the local append. The other 29 still need the caller to
+receive the table update and establish the callee's preconditions.
+The remaining groups are 17 at `new_node`, four at `parse_node`, six at
+`life_new_set` and two at `cg_local`. The current rule accepts root
+functions only.
 
 ### M2–M3 — Read paths and parser composition
 

@@ -1,5 +1,6 @@
 """M1 checks for extracted models, table update laws and optimized Wasm."""
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -8,8 +9,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from trusted import capture, syntax
-from trusted.layout import checked_indices, layout
+from trusted import capture, syntax, wasm
+from trusted.layout import Reader
 
 
 def laws(work):
@@ -88,17 +89,8 @@ def changed_constructor(ir):
         raise AssertionError("missing field default accepted")
 
 
-def extraction(work, compiler, raw, ir, targets):
-    subprocess.run(["make", "-s", "build/extract", f"GOOSEW={compiler}"], cwd=ROOT, check=True)
+def fixture_checks(work, compiler):
     extract = ROOT / "build/extract"
-    selectors = [arg for name, root in targets.items() for arg in (name, str(root))]
-    models = subprocess.check_output([extract, *selectors], input=raw).split(b"\0")
-    for name, model in zip(targets, models, strict=True):
-        module = "".join(word.title() for word in name.split("_"))
-        (work / f"{module}.bend").write_bytes(model)
-        print(f"Checking {name} against independent capture", flush=True)
-        translation(work, ir, targets[name], model)
-
     fixture = subprocess.check_output([compiler, "--library", "-O2", Path(__file__).with_suffix(".goose"),
                                        "--check", "--dump-ir"])
     example = json.loads(fixture)
@@ -119,30 +111,119 @@ def extraction(work, compiler, raw, ir, targets):
     print("Checked all four M1 models and rejected incorrect receivers, returns, fields and defaults.", flush=True)
 
 
+def changed_reservation(work, folder):
+    # A shorter reservation must not inherit the original proof of success.
+    case = work / "short_receipt"
+    shutil.copytree(folder, case)
+    path = case / "receipt.json"
+    proof = json.loads(path.read_text())
+    proof["wasm"]["reserved_row_bytes"] -= 1
+    path.write_text(json.dumps(proof))
+    result = subprocess.run([ROOT / "gooxedo", "replay", path, "--kernel-only"],
+                            capture_output=True, text=True)
+    if not result.returncode or "missing row reservation" not in result.stderr:
+        raise AssertionError(f"unexpected reservation verdict: {result.stderr[-500:]}")
+    print("Replay rejected a shortened row reservation.", flush=True)
+
+
+def capacity(work, folder, name, target):
+    # Check every possible short reservation on arbitrary input tables.
+    # At exactly one stride the machine must equal the certified run.
+    size = {"new_node": 64, "parse_node": 64, "life_new_set": 37, "cg_local": 8}[name]
+    assert target["reserved_row_bytes"] == size
+    case = work / name
+    case.mkdir()
+    for path in folder.glob("*.bend"):
+        shutil.copyfile(path, case / path.name)
+    args = ["record", "data0"] if name == "life_new_set" else ["p1", "p2", "record", "data0", "header0"]
+    params = "p0: List<&2,List<&2,Nat>>, " + ", ".join(f"{p}: Nat" for p in [*args, "m"])
+    inputs = f"T.inputs(p0,{','.join(args)})"
+    source = Path(__file__).with_name("row_capacity.bend").read_text()
+    source += f"""
+def reserved({params}) ->
+  {{run({inputs},m,{size}n) == W.run(T.code(),{inputs},m) : S.Value}}:
+  {{==}}
+
+def exhausted({params}, +n: Nat, short: Z.Below(n,{size}n)) ->
+  {{run({inputs},m,n) == S.Fault{{}} : S.Value}}:
+  match n:
+"""
+    source += "".join(f"    case {i}n: {{==}}\n" for i in range(size))
+    source += f"    case {size}n: match short:\n    case {size+1}n+rest: match short:\n"
+    (case / "Capacity.bend").write_text(source)
+    subprocess.run(["bend", "Capacity.bend", "--verdict"], check=True, cwd=case)
+    print(f"{name} rejected all {size} insufficient capacities.", flush=True)
+
+
+def wrong_body(case, folder, name, target):
+    # Requote changed instructions and their encoding together. The
+    # execution theorem must fail even when the encoding proof passes.
+    edits = {
+        "new_node": [("41106a21092001a7", "41106a21092002a7"),
+                     ("41146a21092002a7", "41146a21092001a7")],  # exchange kind and token
+        "life_new_set": [("4125fc0a0000", "4124fc0a0000")],     # omit the last byte
+        "cg_local": [("200321020c00", "200421020c00")],         # return the payload
+    }
+    if name not in edits:
+        return
+    binary = (folder / "Module.wasm").read_bytes()
+    body = binary[target["instruction_offset"]:target["end_offset"]]
+    arities = dict(target["calls"])
+
+    def quote(data):
+        reader = Reader(data)
+        code = wasm.sequence(reader, arities.get)
+        reader.done()
+        return wasm.Body(data, code, []).declaration(None)
+
+    original = quote(body)
+    for before, after in edits[name]:
+        assert body.count(bytes.fromhex(before)) == 1
+        body = body.replace(bytes.fromhex(before), bytes.fromhex(after))
+    target_file = case / "Target.bend"
+    source = target_file.read_text()
+    assert source.count(original) == 1
+    target_file.write_text(source.replace(original, quote(body)))
+    result = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case, text=True, capture_output=True)
+    diagnostics = result.stdout + result.stderr
+    if not result.returncode or "Location: execution" not in diagnostics:
+        raise AssertionError(f"unexpected mutant verdict for {name}: {diagnostics[-500:]}")
+    print(f"Bend rejected the changed {name} instructions at execution.", flush=True)
+
+
 def machine(work, compiler, tree):
-    cmd = [compiler, "--library", "-O2", (tree / "main.goose").resolve()]
-    binary, stats = work / "Module.wasm", work / "Stats.json"
-    subprocess.run([*cmd, "--wasm-stats", stats, "-o", binary], check=True)
-    raw = subprocess.check_output([*cmd, "--check", "--dump-ir"])
-    module = layout(binary.read_bytes())
-    info = json.loads(stats.read_bytes())
-    ir = json.loads(raw)
-    indices = checked_indices(ir, module, info)
-    targets = {}
-    roots = {}
-    for name, file in (("new_node", "model.goose"), ("parse_node", "parser.goose"),
-                       ("life_new_set", "checker_lifetimes.goose"), ("cg_local", "codegen.goose")):
-        entry, = [e for e in info["function_names"] if e["name"] == name
-                  and Path(e["source"]) == (tree / file).resolve()]
-        roots[name] = entry["id"]
-        if name not in ("new_node", "parse_node"):
-            continue
-        index = indices[entry["id"]]
-        _, signature, body = module.body(index)
-        assert signature == (b"\x7f\x7e\x7e", b"\x7e")
-        targets[name] = dict(index=index, start=body["instruction_offset"], end=body["end_offset"])
-    extraction(work, compiler, raw, ir, roots)
-    subprocess.run(["node", Path(__file__).with_suffix(".mjs"), binary, json.dumps(targets)], check=True)
+    # Use the same laws, entry conditions and optimized bodies as the
+    # coverage batch. Keep the four-function check independently runnable.
+    plan = ROOT / "examples/compiler.json"
+    names = {"new_node", "parse_node", "life_new_set", "cg_local"}
+    selected = [r for r in json.loads(plan.read_text()) if r["function"] in names]
+    assert len(selected) == len(names) and {r["function"] for r in selected} == names
+    for request in selected:
+        for key in ("proofs", "contracts"):
+            if key in request:
+                request[key] = str(plan.parent / request[key])
+    subset = work / "m1.json"
+    subset.write_text(json.dumps(selected))
+    output = subprocess.check_output(
+        [ROOT / "gooxedo", "batch", tree / "main.goose", subset, "--wasm", "-O2"],
+        env={**os.environ, "GOOSEW": compiler}, text=True)
+    print(output, end="", flush=True)
+    receipts = [Path(line) for line in output.splitlines() if line.endswith("/receipt.json")]
+    for request, receipt in zip(selected, receipts, strict=True):
+        proof = json.loads(receipt.read_text())
+        name = request["function"]
+        assert proof["function"] == name and {"total", "compiled", "certified"} <= proof["checks"].keys()
+        assert bool(proof.get("contracts", {}).get("entry")) == ("contracts" in request)
+        folder = receipt.parent
+        capture.replay_rows(folder)
+        if name == "new_node":
+            changed_reservation(work, folder)
+        module = "".join(word.title() for word in name.split("_"))
+        shutil.copyfile(folder / "Model.bend", work / f"{module}.bend")
+        subprocess.run(["node", ROOT / "tests/wasm.mjs", folder], check=True)
+        capacity(work, folder, name, proof["wasm"])
+        wrong_body(work / name, folder, name, proof["wasm"])
+    fixture_checks(work, compiler)
 
 
 if __name__ == "__main__":

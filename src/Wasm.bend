@@ -156,6 +156,7 @@ type Slot is Data:
   Extended{bits: Nat}
   Raised{width: Nat, bits: Nat}
   LowMask{}
+  AllOnes32{}
   Long{word: Nat}
   Limit{negative: Bool, bits: Nat}
   Power{bits: Nat}
@@ -207,6 +208,11 @@ type Slot is Data:
   Inline{slice: Slot}
   Header{address: Nat, slice: Slot}
   Rows{base: Nat, stride: Nat, columns: Slot, rows: List<&2, List<&2, Nat>>}
+  # The exclusive arena cursor points to a fresh, reserved row.
+  Reserved{columns: Slot}
+  # Pending scratch stores are checked against the next packed column.
+  # Only a complete copy (or a direct scalar store) commits the row.
+  Building{columns: Slot, rows: List<&2,List<&2,Nat>>, cells: List<&2,S.Cell>, committed: Bool}
   Column{offset: Nat, ordinal: Nat, width: Width, rest: Slot}
   RowBase{base: Nat, stride: Nat, columns: Slot, rows: List<&2, List<&2, Nat>>}
   Scaled{index: Nat, stride: Nat}
@@ -258,8 +264,16 @@ type State is Data:
   Borrowed{global: Slot, data: List<&2, Nat>, position: Nat}
   Returning{base: State, output: Locals, scratch: Locals, top: Nat}
 
+def row_writer(stride: Nat, columns: Slot, rows: List<&2,List<&2,Nat>>) -> State:
+  area : Workspace = Area{0n,BaseLocals{},Building{columns,rows,Nil{},False{}}}
+  Writing{Saved{},Nil{},Nil{},0n,0n,stride,area}
+
 def initial(arg: Slot) -> State:
   match arg:
+    case Record{addr,0n,Cell{off,Header{h,Rows{p,stride,Reserved{columns},rows}},rest}}:
+      row_writer(stride,columns,rows)
+    case Record{addr,0n,Cell{off,Inline{Rows{p,stride,Reserved{columns},rows}},rest}}:
+      row_writer(stride,columns,rows)
     case Mutable{addr, 0n, fields}:
       Editing{Saved{}, fields}
     case Output{addr, prefix, spare, image}:
@@ -458,10 +472,17 @@ def field(cells: Slot, +offset: Nat) -> Slot:
     case _:
       Unknown{}
 
+# The Rows tag carries the entry length. After a header write it can
+# no longer stand for a fresh packed load from that address.
+def packed_load(value: Slot, ls: Locals, stack: Stack, state: State) -> Flow:
+  match state:
+    case Writing{sp,buf,ys,1n+n,pos,cap,area}: Trap{}
+    case st: push(value,ls,stack,st)
+
 def load_field(value: Slot, wide: Bool, ls: Locals, stack: Stack, state: State) -> Flow:
   match value wide:
     case Inline{rows} True{}:
-      push(rows, ls, stack, state)
+      packed_load(rows, ls, stack, state)
     case Rows{addr, stride, columns, rows} True{}:
       Run{ls, Push{Rows{addr, stride, columns, rows}, stack}, state}
     case Flag{x} False{}:
@@ -707,8 +728,33 @@ def copy_record(+src: Nat, dst: Slot, ls: Locals, s: Stack, state: State) -> Flo
     case _:
       Trap{}
 
+def column_size(width: Width) -> Nat:
+  match width:
+    case Word{}: 8n
+    case Dword{}: 4n
+    case Halfword{}: 2n
+    case _: 1n
+
+# Store a whole column in the private frame. Match both the physical
+# offset and the store width. The schema covers every byte in the row.
+def stage(at: Nat, n: Nat, value: S.Cell, ls: Locals, stack: Stack, state: State) -> Flow:
+  match state:
+    case Writing{sp,Nil{},Nil{},0n,0n,stride,Area{+top,mem,Building{Column{offset,i,width,rest},xs,cells,False{}}}}:
+      +at = at
+      +n = n
+      good = Bool.and(Nat.is_eq(at,offset),Bool.and(Nat.is_eq(n,column_size(width)),Nat.is_le(Nat.add(at,n),top)))
+      area : Workspace = Area{top,mem,Building{rest,xs,value <> cells,False{}}}
+      Fork{good,Run{ls,stack,Writing{sp,Nil{},Nil{},0n,0n,stride,area}},Trap{}}
+    case _:
+      Trap{}
+
 def store64(stack: Stack, ls: Locals, state: State) -> Flow:
   match stack state:
+    case Push{Long{x},Push{Frame{at},s}} Writing{sp,buf,ys,n,pos,cap,area}:
+      stage(at,8n,S.Scalar{x},ls,s,Writing{sp,buf,ys,n,pos,cap,area})
+    case Push{Long{x},Push{Frontier{0n,8n},s}} Writing{sp,Nil{},Nil{},0n,0n,8n,Area{0n,mem,Building{Column{0n,0n,Word{},Unknown{}},xs,Nil{},False{}}}}:
+      area : Workspace = Area{0n,mem,Building{Unknown{},xs,[S.Scalar{x}],True{}}}
+      Run{ls,s,Writing{sp,Nil{},Nil{},0n,0n,8n,area}}
     case Push{v, Push{Dest{addr, 0n}, s}} Returning{base, out, scratch, top}:
       Run{ls, s, Returning{base, SetAt{0n, v, out}, scratch, top}}
     case Push{v, Push{Dest{addr, 8n}, s}} Returning{base, out, scratch, top}:
@@ -734,20 +780,42 @@ def tag_or_field(at: Slot, normal: Slot) -> Slot:
 # Ordinary u8[>..] header. At entry the arena cursor is at the end of
 # this buffer. A zero length tag selects the inline length at offset 4.
 # The forwarding list (global 11) is empty for this exclusive profile.
+def reserved_header(slot: Slot) -> Bool:
+  match slot:
+    case Header{h,Rows{ptr,stride,Reserved{layout},xs}}: True{}
+    case Record{addr,at,Cell{offset,Inline{Rows{ptr,stride,Reserved{layout},xs}},rest}}: Nat.is_eq(at,offset)
+    case _: False{}
+
+def header_word(offset: Nat, length: Nat, normal: Slot) -> Slot:
+  match offset:
+    case 4n: Used{length,1n}
+    case 8n: Pool{}
+    case _: loaded32(normal)
+
+def inline_word(+i: Nat, addr: Slot, +normal: Slot, state: State) -> Slot:
+  match state:
+    case Writing{sp,buf,ys,n,pos,cap,area}:
+      Bool.pick(Slot,reserved_header(addr),header_word(i,n,normal),loaded32(normal))
+    case _: loaded32(normal)
+
 def load32(offset: Nat, address: Slot, state: State) -> Slot:
   match offset address state:
     case n Frame{at} Copying{sp, top, fields}:
       loaded32(field(fields, Nat.add(n, at)))
     case 20n Header{ptr, packed} _:
       Flag{False{}}
+    case 4n Header{h,Rows{p,stride,Reserved{layout},xs}} Writing{sp,buf,ys,n,pos,cap,area}:
+      Used{n,1n}
+    case 8n Header{h,Rows{p,stride,Reserved{layout},xs}} Writing{sp,buf,ys,n,pos,cap,area}:
+      Pool{}
     case 0n Record{ptr, at, fields} _:
       loaded32(field(fields,at))
     case 0n Mutable{ptr, at, initial} Editing{sp, fields}:
       loaded32(field(fields,at))
     case 20n Record{ptr, +at, +fields} _:
       tag_or_field(field(fields, at), field(fields, Nat.add(at, 20n)))
-    case i Record{ptr, at, fields} _:
-      loaded32(field(fields, Nat.add(at, i)))
+    case +i Record{ptr,+at,+fields} st:
+      inline_word(i,Record{ptr,at,fields},field(fields,Nat.add(at,i)),st)
     case 20n Output{h, xs, n, image} Writing{sp, prefix, suffix, length, cursor, spare, area}:
       Flag{False{}}
     case 4n Output{h, xs, n, image} Writing{sp, prefix, suffix, length, cursor, spare, area}:
@@ -761,12 +829,34 @@ def load32(offset: Nat, address: Slot, state: State) -> Slot:
     case _ _ _:
       Unknown{}
 
+def commit_length(next: Nat, n: Nat, addr: Slot, ls: Locals, s: Stack, state: State) -> Flow:
+  match next n state:
+    case 1n 1n Writing{sp,Nil{},Nil{},0n,cursor,cap,Area{top,mem,Building{Unknown{},xs,cells,True{}}}}:
+      area : Workspace = Area{top,mem,Building{Unknown{},xs,cells,True{}}}
+      Fork{reserved_header(addr),Run{ls,s,Writing{sp,Nil{},Nil{},1n,cursor,cap,area}},Trap{}}
+    case _ _ _: Trap{}
+
+def store_length(addr: Slot, next: Nat, n: Nat, ls: Locals, s: Stack, sp: Slot,
+                 prefix: List<&2,Nat>, suffix: List<&2,Nat>, length: Nat, cursor: Nat,
+                 spare: Nat, area: Workspace) -> Flow:
+  match addr:
+    case Output{h, xs, k, image}:
+      Run{ls,s,Writing{sp,prefix,suffix,next,cursor,spare,area}}
+    case other:
+      commit_length(next,n,other,ls,s,Writing{sp,prefix,suffix,length,cursor,spare,area})
+
 def store32(offset: Nat, stack: Stack, ls: Locals, state: State) -> Flow:
   match offset stack state:
+    case 0n Push{Offset{x},Push{Frame{at},s}} st:
+      stage(at,4n,S.Scalar{B.low(32n,x)},ls,s,st)
+    case 0n Push{Flag{False{}},Push{Frame{at},s}} st:
+      stage(at,4n,S.Scalar{0n},ls,s,st)
+    case 0n Push{AllOnes32{},Push{Frame{at},s}} st:
+      stage(at,4n,S.Ones{32n},ls,s,st)
     case 0n Push{Frontier{next, n}, Push{Pool{}, s}} Writing{sp, prefix, suffix, length, cursor, spare, area}:
       Run{ls, s, Writing{sp, prefix, suffix, length, next, spare, area}}
-    case 4n Push{Used{next, n}, Push{Output{h, xs, k, image}, s}} Writing{sp, prefix, suffix, length, cursor, spare, area}:
-      Run{ls, s, Writing{sp, prefix, suffix, next, cursor, spare, area}}
+    case 4n Push{Used{next,n},Push{addr,s}} Writing{sp,prefix,suffix,length,cursor,spare,area}:
+      store_length(addr,next,n,ls,s,sp,prefix,suffix,length,cursor,spare,area)
     case _ _ _:
       Trap{}
 
@@ -832,12 +922,24 @@ def zeros(n: Nat) -> List<&2,Nat>:
     case 1n+k:
       0n <> zeros(k)
 
-def write_bytes(data: Slot, dst: Slot, ls: Locals, s: Stack, state: State) -> Flow:
-  match data dst state:
-    case Parcel{+xs} Frame{+at} Writing{sp, prefix, suffix, len, cursor, spare, Area{+top, bytes, image}}:
+def write_frame(state: State, data: List<&2,Nat>, at: Nat, ls: Locals, s: Stack) -> Flow:
+  match state data:
+    case Writing{sp,buf,ys,n,pos,cap,Area{top,mem,Building{cols,xs,cells,done}}} b <> Nil{}:
+      area : Workspace = Area{top,mem,Building{cols,xs,cells,done}}
+      stage(at,1n,S.Scalar{b},ls,s,Writing{sp,buf,ys,n,pos,cap,area})
+    case Writing{sp,buf,ys,n,pos,cap,Area{top,mem,Building{cols,xs,cells,done}}} _:
+      Trap{}
+    case Writing{sp, prefix, suffix, len, cursor, spare, Area{+top, bytes, image}} +xs:
+      +at = at
       ok = Nat.is_le(Nat.add(at, S.count(xs)), top)
       area : Workspace = Area{top, put_bytes(xs, at, bytes), image}
       Fork{ok, Run{ls, s, Writing{sp, prefix, suffix, len, cursor, spare, area}}, Trap{}}
+    case _ _: Trap{}
+
+def write_bytes(data: Slot, dst: Slot, ls: Locals, s: Stack, state: State) -> Flow:
+  match data dst state:
+    case Parcel{xs} Frame{at} st:
+      write_frame(st,xs,at,ls,s)
     case Parcel{+xs} Frontier{+at, n} Writing{sp, prefix, +suffix, len, cursor, +spare, area}:
       ok = Bool.and(Nat.is_eq(at, S.count(suffix)), Nat.is_le(Nat.add(at, S.count(xs)), spare))
       next : State = Writing{sp, prefix, S.concat(suffix, xs), len, cursor, spare, area}
@@ -870,12 +972,21 @@ def copied(at: Nat, wide: Bool, ls: Locals, s: Stack, state: State) -> Flow:
     case _:
       Trap{}
 
+def copy_to_frontier(dst: Slot, flow: Flow) -> Flow:
+  match dst:
+    case Frontier{0n,spare}: flow
+    case _: Trap{}
+
 def transfer(src: Slot, +state: State, n: Nat, dst: Slot, ls: Locals, s: Stack) -> Flow:
   match src state n:
     case Record{ptr, 0n, RowData{stride, data}} Copying{sp, top, old} width:
       copy_row(dst, width, stride, data, ls, s, sp, top)
     case Frame{at} Returning{base, out, bytes, top} 16n:
       copy_record(at, dst, ls, s, Returning{base, out, bytes, top})
+    case Frame{0n} Writing{sp,Nil{},Nil{},0n,0n,+stride,Area{+top,mem,Building{Unknown{},xs,cells,False{}}}} +width:
+      area : Workspace = Area{top,mem,Building{Unknown{},xs,cells,True{}}}
+      flow : Flow = Run{ls,s,Writing{sp,Nil{},Nil{},0n,0n,stride,area}}
+      Fork{Bool.and(Nat.is_eq(width,stride),Nat.is_le(width,top)),copy_to_frontier(dst,flow),Trap{}}
     case ptr +st k:
       write_bytes(block_load(k, ptr, st), dst, ls, s, st)
 
@@ -1314,7 +1425,7 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     case Eqz32{} Push{Flag{b}, s}:
       Run{ls, Push{Flag{Bool.not(b)}, s}, state}
     case Load64{} Push{Header{address, packed}, s}:
-      push(packed, ls, s, state)
+      packed_load(packed, ls, s, state)
     case Wrap64{} Push{Rows{ptr, stride, columns, rows}, s}:
       Run{ls, Push{RowBase{ptr, stride, columns, rows}, s}, state}
     case Xor32{} Push{Small{y}, Push{Pattern{xs}, s}}:
@@ -1401,6 +1512,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Pointer{ptr, data}, s}, state}
     case Wrap64{} Push{Region{base, offset, size, data}, s}:
       Run{ls, Push{Address{base, offset, data}, s}, state}
+    case Wrap64{} Push{Limit{True{},0n},s}:
+      Run{ls,Push{AllOnes32{},s},state}
     case Wrap64{} Push{Long{n}, s}:
       Run{ls, Push{Offset{n}, s}, state}
     case Wrap64{} Push{Index{i, limit}, s}:
@@ -1858,9 +1971,17 @@ def indirect(stack: Stack, +out: Locals) -> S.Value:
     case _:
       S.Fault{}
 
+def ordered(cells: List<&2,S.Cell>, tail: List<&2,S.Cell>) -> List<&2,S.Cell>:
+  match cells:
+    case Nil{}: tail
+    case h <> t: ordered(t,h <> tail)
+
 # Decode an ABI result only when the original global has been restored.
 def observe(f: Flow) -> S.Value:
   match f:
+    case Run{ls,Push{Long{idx},EmptyStack{}},Writing{Saved{},Nil{},Nil{},1n,cursor,stride,Area{0n,mem,Building{Unknown{},xs,cells,True{}}}}}:
+      result : S.Value = S.Good{S.Pair{S.Word{idx},S.Table{S.extend_cells(xs,ordered(cells,Nil{}))}}}
+      S.choose(S.bit(Nat.is_eq(cursor,stride)),result,S.Fault{})
     case Run{ls, EmptyStack{}, Editing{Saved{}, fields}}:
       snapshot(fields)
     case Run{ls, EmptyStack{}, Writing{Saved{}, prefix, +suffix, length, cursor, spare, Area{0n, bytes, image}}}:

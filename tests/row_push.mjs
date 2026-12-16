@@ -1,11 +1,7 @@
-// Exercise the real optimized functions with an ordinary reserved node
-// array. Only the private scratch frame may change outside the model.
+// Check the complete memory effect of each optimized M1 body, including
+// the arena cursor, packed payload and preserved table prefix.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { expose } from "./expose.mjs";
-
-const original = readFileSync(process.argv[2]);
-const targets = JSON.parse(process.argv[3]);
 
 function compile(code, index) {
   code = expose(code, index);
@@ -13,7 +9,7 @@ function compile(code, index) {
   return new WebAssembly.Module(expose(code, 10, 3, "l"));
 }
 
-function exercise(module, used, room, growStack = false) {
+function exercise(module, name, stride, used, room, growStack = false) {
   const stop = new Error("region exhausted");
   const imports = {};
   for (const {module: namespace, name} of WebAssembly.Module.imports(module)) {
@@ -31,9 +27,12 @@ function exercise(module, used, room, growStack = false) {
   api.l.value = frame + 4096;
 
   const page = Buffer.from(api.memory.buffer, start, 65536);
-  const header = 512, base = 1024, cursor = base + 64 * used, pool = cursor + room;
-  // Program.nodes is a reference in the fifth pointer-sized field.
-  page.writeUInt32LE(start + header, 16);
+  const local = name === "cg_local", set = name === "life_new_set";
+  const header = set ? 160 : 8192, base = 9216, cursor = base + stride * used, pool = cursor + room;
+  const params = local ? 7n : 0n;
+  // Lifetimes.sets is inline. Program.nodes and CgBody.locals are references.
+  if (!set) page.writeUInt32LE(start + header, local ? 9 : 16);
+  if (local) page.writeBigInt64LE(params, 115);
   page.writeUInt32LE(start + base, header);
   page.writeUInt32LE(used, header + 4);
   page.writeUInt32LE(start + pool, header + 8);
@@ -41,35 +40,47 @@ function exercise(module, used, room, growStack = false) {
   page.writeUInt32LE(start + base, pool + 8);
   for (let i = base; i < pool; ++i) page[i] = (i * 13 + 19) & 255;
   const expected = Buffer.from(page);
-  const kind = 37n, token = 101n;
-  const call = () => api.x(start, kind, token);
-  if (room < 64) {
+  const kind = used ? -2147483648n : 37n, token = used ? 2147483647n : 101n;
+  const ty = -0x123456789abcdefn;
+  const call = () => local ? api.x(start, ty) : set ? api.x(start) : api.x(start, kind, token);
+  if (room < stride) {
     assert.throws(call, error => error === stop);
     assert.equal(reason, "data region exhausted");
   } else {
-    assert.equal(call(), BigInt(used), "saved index");
+    assert.equal(call(), params + BigInt(used), "saved index");
     assert.equal(api.s.value, frame);
     expected.writeUInt32LE(used + 1, header + 4);
-    expected.writeUInt32LE(start + cursor + 64, pool);
-    // Node.integer and flags default to zero. Ten trailing i32 fields
-    // default to -1. Check the entire row, including those defaults.
-    expected.fill(0, cursor, cursor + 16);
-    expected.writeInt32LE(Number(kind), cursor + 16);
-    expected.writeInt32LE(Number(token), cursor + 20);
-    expected.fill(255, cursor + 24, cursor + 64);
+    expected.writeUInt32LE(start + cursor + stride, pool);
+    if (local) {
+      expected.writeBigInt64LE(ty, cursor);
+    } else if (set) {
+      [-1, 0, -1, 0, -1, -1, -1, -1, -1].forEach((value, i) =>
+        expected.writeInt32LE(value, cursor + 4 * i));
+      expected[cursor + 36] = 0;
+    } else {
+      expected.fill(0, cursor, cursor + 16);
+      expected.writeInt32LE(Number(kind), cursor + 16);
+      expected.writeInt32LE(Number(token), cursor + 20);
+      expected.fill(255, cursor + 24, cursor + 64);
+    }
   }
   const after = Buffer.from(api.memory.buffer, start, 65536);
   if (growStack) assert.ok(api.memory.buffer.byteLength > start + 65536);
-  else expected.set(after.subarray(frame - start, frame - start + 64), frame - start);
-  assert.ok(after.equals(expected), "node array or surrounding memory differs");
+  else expected.set(after.subarray(frame - start, frame - start + (local ? 0 : set ? 40 : 64)), frame - start);
+  assert.ok(after.equals(expected), "table or surrounding memory differs");
 }
 
-for (const [name, {index, start, end}] of Object.entries(targets)) {
+export function checkRowPush(original, name, wasm) {
+  const {function_index: index, instruction_offset: start, end_offset: end} = wasm;
+  const stride = {new_node: 64, parse_node: 64, life_new_set: 37, cg_local: 8}[name];
+  assert.equal(wasm.reserved_row_bytes, stride);
   const module = compile(original, index);
   for (const used of [0, 3]) {
-    for (const room of [0, 63, 64, 256]) exercise(module, used, room);
+    for (const room of [0, stride - 1, stride, stride * 4]) exercise(module, name, stride, used, room);
   }
-  exercise(module, 3, 64, true);
+  if (name !== "cg_local") exercise(module, name, stride, 3, stride, true);
+  console.log(name + " passed " + (name === "cg_local" ? 8 : 9) + " runtime cases.");
+  if (stride !== 64) return;
 
   // Compile each edited body before checking for the expected failure.
   function reject(changes, reason) {
@@ -84,14 +95,14 @@ for (const [name, {index, start, end}] of Object.entries(targets)) {
       body.set(replacement, pos);
     }
     const mutant = compile(changed, index);
-    assert.throws(() => exercise(mutant, 3, 64), reason);
+    assert.throws(() => exercise(mutant, name, stride, 3, stride), reason);
   }
   // Return the new i32 length in local 9 instead of the saved i64 in local 4.
   reject([["200421030c00", "2009ad210301"]], /saved index/);
   // Use cursor - 64 as the copy destination, overwriting the previous row.
-  reject([["200b41c00010fd17", "200b41c0006b0101"]], /node array or surrounding memory differs/);
+  reject([["200b41c00010fd17", "200b41c0006b0101"]], /table or surrounding memory differs/);
   // Exchange kind and token in the record initializer.
   reject([["41106a21092001a7", "41106a21092002a7"],
-          ["41146a21092002a7", "41146a21092001a7"]], /node array or surrounding memory differs/);
-  console.log(name + " passed 9 runtime cases and rejected 3 incorrect Wasm bodies.");
+          ["41146a21092002a7", "41146a21092001a7"]], /table or surrounding memory differs/);
+  console.log(name + " rejected 3 incorrect Wasm bodies.");
 }

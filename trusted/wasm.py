@@ -314,6 +314,8 @@ class Target:
                                  6: "Byte", 8: "Dword", 9: "Word"}[col["type"]]
                         columns = (f"W.Column{{{col['offset']}n, {col['ordinal']}n, "
                                    f"W.{width}{{}}, {columns}}}")
+                    if table.get("append"):
+                        columns = f"W.Reserved{{{columns}}}"
                     if table["row"] == 6:
                         params[i] = "+" + params[i]
                         slot = f"W.Packed{{data{i}, S.count(p{i}), p{i}}}"
@@ -605,6 +607,10 @@ def decode(ir, captured, source, indices, module):
     visit(main)
     meta = located[main][1]
     meta["memory"] = captured.memory
+    for table in captured.tables.values():
+        if table.get("append"):
+            expect("reserved_row_bytes" not in meta, "multiple table writes")
+            meta["reserved_row_bytes"] = table["stride"]
     if captured.writer:
         # Count the projected source writes, independent of how many
         # temporary stores the optimizer uses. Wasm checks the limit

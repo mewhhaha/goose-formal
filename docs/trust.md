@@ -71,9 +71,25 @@ push in a root function that returns a saved index. The interpreter checks
 scalar initializers before appending. It represents an i32 default of
 `-1` symbolically until insertion. [RowPush.materialized](../src/RowPush.bend)
 proves that this produces the same table as appending the decoded row.
-The source result pairs the index with the new logical table. It assumes
-storage is available. Source totality alone says nothing about allocation,
-relocation, physical stores or the updated table seen by a caller.
+The source result pairs the index with the new logical table. Source
+totality assumes storage is available.
+
+The optimized Wasm proof uses the exclusive, non-segmented array
+profile. The receipt records the required bytes in `reserved_row_bytes`.
+The arena cursor must point to the first free row and the length must be
+able to increase without overflowing u32. The row, header and cursor
+writes must be disjoint from other live fields, existing rows and the
+private scratch area. The forwarding list must be empty.
+
+The interpreter checks a packed record's scratch writes in column order
+and requires an exact-width copy to the arena cursor. A scalar row uses a
+direct i64 store. The interpreter accepts a result only after the length
+increases by one, the cursor advances by one stride and the scratch frame
+is restored. Under insufficient capacity the interpreter reports a fault.
+The runtime tests separately check the abort message. These are body
+proofs. Callers still need to establish the arithmetic and storage
+conditions and propagate the updated table. Reallocation and relocation
+remain outside this model.
 
 ## Versions and provenance
 

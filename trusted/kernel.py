@@ -249,6 +249,9 @@ def table_layout(field, nodes, tokens, types):
         mode, array = "slice", outer
     else:
         raise ValueError("invalid table reference")
+    append = any(n["kind"] == 20 and tokens[n["token"]] == "push"
+                 and nodes[n["first"]]["kind"] == 21 and nodes[n["first"]]["symbol"] == field
+                 for n in nodes.values())
     record = types[array["element"]]
     if record["id"] == 6:
         if (mode == "slice" or tuple(record[k] for k in ("kind", "count", "flags", "size")) != (3, 8, 1, 1)
@@ -278,6 +281,11 @@ def table_layout(field, nodes, tokens, types):
                     or ref["type_id"] != array["id"] or nodes[index["right"]]["type_id"] not in (4, 5)):
                 raise ValueError("inconsistent integer table element")
             columns = [{"ordinal": 0, "offset": 0, "type": ty, "name": "value"}]
+        if append:
+            if ty != 5:
+                raise ValueError("unsupported scalar row write")
+            return {"mode": mode, "row": ty, "stride": stride, "fields": [], "append": True,
+                    "columns": [{"ordinal": 0, "offset": 0, "type": ty, "name": "value"}]}
         return {"mode": mode, "row": ty, "stride": stride, "fields": [], "columns": columns}
     decl = nodes[record["declaration"]]
     if (record["kind"] != 8 or record["flags"] or decl["kind"] != 5
@@ -308,18 +316,21 @@ def table_layout(field, nodes, tokens, types):
         item = types[ty]
         if (i in fields or col["kind"] != 6 or col["integer"] != offset or item["size"] <= 0):
             raise ValueError("invalid column offset")
-        if i in used:
+        if append or i in used:
             if (ty not in (1, 3, 4, 5, 6, 8, 9) or item["size"] != (1 if ty == 1 else TYPES[ty][3] // 8)
                     or tuple(item[k] for k in ("kind", "count", "flags")) != TYPES[ty][2:]):
                 raise ValueError("unsupported column type")
-            used.remove(i)
+            used.discard(i)
             columns.append({"ordinal": len(fields), "offset": offset, "name": tokens[col["token"]], "type": ty})
         fields.append(i)
         offset += item["size"]
         i = col["next"]
     if used or not 0 < offset == record["size"] <= 8191:
         raise ValueError("inconsistent table stride or columns")
-    return {"mode": mode, "row": record["id"], "stride": offset, "fields": fields, "columns": columns}
+    layout = {"mode": mode, "row": record["id"], "stride": offset, "fields": fields, "columns": columns}
+    if append:
+        layout["append"] = True
+    return layout
 
 
 def projected_fields(capture, record):
@@ -482,6 +493,10 @@ def audit_inputs(kernel, signature, capture, function, target):
                         width = constructor("False" if col["type"] == 6 else "True")
                     columns = constructor("Wasm_3a_Column", nat(col["offset"], 8191),
                                           nat(col["ordinal"], 8191), width, columns)
+                if table.get("append"):
+                    if target.get("reserved_row_bytes") != table["stride"]:
+                        raise ValueError("missing row reservation")
+                    columns = constructor("Wasm_3a_Reserved", columns)
                 ptr = addresses[i]
                 if table["row"] == 6:
                     slot = constructor("Wasm_3a_Packed", f"x{ptr}", f"(Semantics_3a_count x{i})", f"x{i}")

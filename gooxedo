@@ -516,8 +516,9 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                     f"p{i} is a live byte buffer in element order. Its contents stay constant during the call.")
                 continue
             columns = ", ".join(f"{c['name']} at ordinal {c['ordinal']}" for c in table["columns"])
+            access = "writable exclusive" if table.get("append") else "read-only"
             receipt["assumptions"].append(
-                f"p{i} is a live read-only table of rows in declaration order. "
+                f"p{i} is a live {access} table of rows in declaration order. "
                 f"Each observed scalar has its declared bit width. Missing trailing values denote zero. "
                 f"Observed columns are {columns or 'none'}.")
         if not captured.results and len(captured.records) > 1:
@@ -569,6 +570,13 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             receipt["assumptions"].append(
                 f"p{i} has {descriptor}. Its packed base and length are valid u32s. "
                 f"All {table['stride']}-byte rows fit in memory. Scalar fields are little-endian.")
+        if size := receipt["wasm"].get("reserved_row_bytes"):
+            receipt["assumptions"].append(
+                f"The exclusive table has one reserved {size}-byte row. Its length can increase by one "
+                "without u32 overflow. The arena cursor starts at the end of the last row, at or above "
+                "the arena floor. The next row fits below the arena control block and within current "
+                "memory of fewer than 65536 pages. The new row, cursor and header length are writable "
+                "and disjoint from each other, existing rows, scratch and other live fields.")
         if receipt["wasm"].get("result_abi") == "indirect":
             receipt["assumptions"].append(
                 "The extra output address denotes a writable 16-byte cursor disjoint from all inputs.")
