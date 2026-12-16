@@ -51,6 +51,7 @@ type Expr is Data:
   Shr{operand: Expr, count: Expr}
   SignedShr{operand: Expr, count: Expr}
   Loop{limit: Nat, out: Nat, state: Nat, body: Expr}
+  Grow32{array: Nat, target: Nat}
   # Iterate over a slice parameter. A fall-through step supplies the
   # next accumulator and index. Other results leave the function.
   Each{source: Nat, item: Nat, index: Nat, acc: Nat, body: Expr, finish: Expr}
@@ -150,6 +151,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
     case Step{out, state, body, rest}:
       S.resume(execute(body,env,policy),
         +a => +b => execute(rest,Bind{state,b,Bind{out,a,env}},policy))
+    case Grow32{array, target}:
+      S.grow32(lookup(env,array),lookup(env,target))
     case Loop{limit, out, state, body}:
       S.Fault{}
     case Each{src, item, index, acc, body, finish}:

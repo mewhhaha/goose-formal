@@ -55,6 +55,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
         enforce(step,rules),enforce(finish,rules)}
     case G.Each{src, item, ix, acc, body, finish}:
       G.Each{src,item,ix,acc,enforce(body,rules),enforce(finish,rules)}
+    case G.Grow32{array,target}:
+      G.Grow32{array,target}
     case G.Loop{limit, out, state, body}:
       G.Loop{limit,out,state,enforce(body,rules)}
     case G.Step{out, state, body, rest}:

@@ -180,6 +180,7 @@ type Slot is Data:
   # Length and address increments are relative to the incoming values.
   Output{header: Nat, prefix: List<&2, Nat>, spare: Nat, image: Slot}
   OutputView{length: Nat}
+  GrowthHeader{length: Nat}
   OutputBase{}
   OutputIndex{index: Nat}
   OutputCell{index: Nat}
@@ -689,6 +690,8 @@ def load64(stack: Stack, ls: Locals, state: State) -> Flow:
     # prefix. Only expose the packed length in the no-growth profile.
     case Push{Output{h, xs, 0n, image}, s} Writing{sp, +prefix, Nil{}, 0n, 0n, 0n, area}:
       Run{ls,Push{OutputView{S.count(prefix)},s},Writing{sp,prefix,Nil{},0n,0n,0n,area}}
+    case Push{Output{h,xs,4n,GrowthHeader{+n}},s} Writing{Saved{},Nil{},Nil{},0n,0n,4n,area}:
+      Run{ls,Push{GrowthHeader{n},s},Writing{Saved{},Nil{},Nil{},0n,0n,4n,area}}
     case Push{Ref{location, ptr, data, old}, s} Returning{Borrowed{sp, +xs, pos}, out, scratch, top}:
       Run{ls, Push{Packed{ptr, S.count(xs), xs}, s}, Returning{Borrowed{sp, xs, pos}, out, scratch, top}}
     case Push{Position{}, s} Returning{Borrowed{sp, xs, +pos}, out, scratch, top}:
@@ -968,8 +971,31 @@ def store_length(addr: Slot, next: Nat, n: Nat, ls: Locals, s: Stack, sp: Slot,
     case other:
       commit_length(next,n,other,ls,s,Writing{sp,prefix,suffix,length,cursor,spare,area})
 
+# One iteration uses offsets from its incoming length and cursor.
+# Demand exactly one i32 payload followed by the cursor and length.
+def growth_store(offset: Nat, stack: Stack, ls: Locals, n: Nat, tail: List<&2,Nat>,
+                 used: Nat, cursor: Nat) -> Flow:
+  match offset stack tail used cursor:
+    case 0n Push{Flag{b},Push{Frontier{0n,4n},s}} Nil{} 0n 0n:
+      data : List<&2,Nat> = Bool.pick(Nat,b,1n,0n) <> Nil{}
+      Run{ls,s,Writing{Saved{},Nil{},data,0n,0n,4n,Area{0n,BaseLocals{},GrowthHeader{n}}}}
+    case 0n Push{Frontier{4n,4n},Push{Pool{},s}} data 0n 0n:
+      Run{ls,s,Writing{Saved{},Nil{},data,0n,4n,4n,Area{0n,BaseLocals{},GrowthHeader{n}}}}
+    case 4n Push{Used{1n,4n},Push{Output{_,Nil{},4n,GrowthHeader{_}},s}} data 0n 4n:
+      Run{ls,s,Writing{Saved{},Nil{},data,1n,4n,4n,Area{0n,BaseLocals{},GrowthHeader{n}}}}
+    case _ _ _ _ _: Trap{}
+
+def checked_growth_store(sp: Slot, buf: List<&2,Nat>, cap: Nat, top: Nat, mem: Locals,
+                         off: Nat, stk: Stack, ls: Locals, n: Nat, data: List<&2,Nat>,
+                         used: Nat, pos: Nat) -> Flow:
+  match sp buf cap top mem:
+    case Saved{} Nil{} 4n 0n BaseLocals{}: growth_store(off,stk,ls,n,data,used,pos)
+    case _ _ _ _ _: Trap{}
+
 def store32(offset: Nat, stack: Stack, ls: Locals, state: State) -> Flow:
   match offset stack state:
+    case off stk Writing{sp,buf,data,used,pos,cap,Area{top,mem,GrowthHeader{n}}}:
+      checked_growth_store(sp,buf,cap,top,mem,off,stk,ls,n,data,used,pos)
     case off Push{SavedOffset{x,i},Push{NewCell{at,cols,index},s}} st:
       write_cell(index,Nat.add(at,off),cols,4n,S.Scalar{B.low(32n,x)},ls,s,st)
     case off Push{Offset{x},Push{NewCell{at,cols,index},s}} st:
@@ -1254,6 +1280,7 @@ def shr64(value: Slot, count: Nat) -> Slot:
     case Wide{x} 32n: Wide{B.high(32n,x)}
     case FrameView{_,n} 32n: Long{n}
     case OutputView{n} 32n: Long{n}
+    case GrowthHeader{n} 32n: Length{n}
     case Rows{_,_,Reserved{cols},rows} 32n: SavedLength{S.rows(rows),0n}
     case Published{stride,cols,count,value} 32n: SavedLength{value,count}
     case Rows{_,_,_,rows} 32n: Long{S.rows(rows)}
@@ -1473,6 +1500,9 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       push(limit_order(b,k,True{}),ls,s,state)
     case GeS64{} Push{Long{b}, Push{Limit{True{},k}, s}}:
       push(limit_order(b,k,False{}),ls,s,state)
+    # A zero-extended u32 length is nonnegative in signed i64.
+    case LtS64{} Push{Wide{t}, Push{Length{n}, s}}:
+      Run{ls,Push{Flag{Nat.is_lt(n,S.requested(t))},s},state}
     case LtS64{} Push{Long{b}, Push{Wide{a}, s}}:
       Run{ls, Push{Flag{Cmp.is_lt(Z.compare(a,b))}, s}, state}
     case GtS64{} Push{Long{b}, Push{Wide{a}, s}}:
@@ -2514,3 +2544,63 @@ def walk(code: Code, locals: Locals, m: Nat, table: List<&2,List<&2,Nat>>) -> S.
 
 def run(code: Code, locals: Locals, m: Nat) -> S.Value:
   run_with(code,locals,m,10n)
+
+# Constant-fill loops use the ordinary instruction evaluator, including
+# both linked resolver helpers. The enclosing blocks are discharged
+# below. A back edge must publish one complete element and an exit must
+# leave the state untouched.
+type GrowthStep is Data:
+  StopGrowth{}
+  Grew{item: Nat}
+  BadGrowth{}
+
+# On a back edge only the two parameters survive. A read of a temporary
+# before its next assignment therefore traps. Reject parameter writes.
+def growth_locals(ls: Locals) -> Bool:
+  match ls:
+    case SetAt{1n,Wide{_},SetAt{0n,Output{_,Nil{},4n,GrowthHeader{_}},BaseLocals{}}}: True{}
+    case SetAt{2n+i,_,rest}: growth_locals(rest)
+    case _: False{}
+
+def growth_result(f: Flow) -> GrowthStep:
+  match f:
+    case Fork{b,l,r}: Bool.pick(GrowthStep,b,growth_result(l),growth_result(r))
+    case Jump{1n,_,Writing{Saved{},Nil{},Nil{},0n,0n,4n,Area{0n,BaseLocals{},GrowthHeader{_}}}}:
+      StopGrowth{}
+    case Jump{0n,ls,Writing{Saved{},Nil{},x <> Nil{},1n,4n,4n,Area{0n,BaseLocals{},GrowthHeader{_}}}}:
+      Bool.pick(GrowthStep,growth_locals(ls),Grew{x},BadGrowth{})
+    case _: BadGrowth{}
+
+def growth_turn(body: Code, +n: Nat, t: Nat, h: Nat, m: Nat) -> GrowthStep:
+  out : Slot = Output{h,Nil{},4n,GrowthHeader{n}}
+  ls : Locals = SetAt{1n,Wide{t},SetAt{0n,out,BaseLocals{}}}
+  state : State = Writing{Saved{},Nil{},Nil{},0n,0n,4n,Area{0n,BaseLocals{},GrowthHeader{n}}}
+  growth_result(exec(body,Run{ls,EmptyStack{},state},m))
+
+def growth_end(step: GrowthStep, xs: List<&2,Nat>) -> S.Value:
+  match step:
+    case StopGrowth{}: S.buffer(xs)
+    case _: S.Fault{}
+
+def growth_next(step: GrowthStep, xs: List<&2,Nat>, later: S.Value) -> S.Value:
+  match step:
+    case StopGrowth{}: S.buffer(xs)
+    case Grew{x}:
+      match later:
+        case S.Good{S.Buffer{prefix,tail}}: S.Good{S.Buffer{prefix,x <> tail}}
+        case _: S.Fault{}
+    case _: S.Fault{}
+
+# Room is in whole i32 slots. Even with no space left, execute the
+# final guard. An attempted additional push cannot return success.
+def growth_steps(room: Nat, +body: Code, +xs: List<&2,Nat>, +n: Nat, +t: Nat, +h: Nat, +m: Nat) -> S.Value:
+  match room:
+    case 0n: growth_end(growth_turn(body,n,t,h,m),xs)
+    case 1n+k: growth_next(growth_turn(body,n,t,h,m),xs,growth_steps(k,body,xs,1n+n,t,h,m))
+
+def grow32(code: Code, ls: Locals, m: Nat) -> S.Value:
+  match code ls:
+    case Block{Block{Loop{body,End{}},Step{Br{0n},End{}}},End{}} SetAt{1n,Wide{+t},SetAt{0n,Output{h,+xs,0n,Unknown{}},BaseLocals{}}}:
+      +n = S.count(xs)
+      growth_steps(S.shortfall(n,S.requested(t)),body,xs,n,t,h,m)
+    case _ _: S.Fault{}

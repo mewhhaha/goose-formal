@@ -124,6 +124,28 @@ def put(ordinal: Nat, value: Value, record: Value) -> Value:
 def buffer(data: List<&2, Nat>) -> Value:
   Good{Buffer{data, Nil{}}}
 
+# The growth profile observes Buffer entries in i32 elements. A negative
+# signed request leaves the original prefix untouched.
+def requested(+t: Nat) -> Nat:
+  Bool.pick(Nat,Z.high(63n,t),0n,t)
+
+def shortfall(n: Nat, target: Nat) -> Nat:
+  match n target:
+    case _ 0n: 0n
+    case 0n 1n+t: 1n+t
+    case 1n+m 1n+t: shortfall(m,t)
+
+def zero_rows(n: Nat) -> List<&2,Nat>:
+  match n:
+    case 0n: Nil{}
+    case 1n+k: 0n <> zero_rows(k)
+
+def grow32(array: Value, target: Value) -> Value:
+  match array target:
+    case Good{Buffer{+xs,Nil{}}} Good{Word{t}}:
+      Good{Buffer{xs,zero_rows(shortfall(count(xs),requested(t)))}}
+    case _ _: Fault{}
+
 def append(xs: List<&2, Nat>, x: Nat) -> List<&2, Nat>:
   match xs:
     case Nil{}:

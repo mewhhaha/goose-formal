@@ -492,7 +492,11 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         receipt["assumptions"].append(f"The source intrinsic {link['text']} preserves all payload bits.")
     if contracts and contracts.entry:
         receipt["assumptions"].append("Callers must establish the entry precondition in contracts.json.")
-    if captured.writer:
+    if captured.writer and captured.writer.get("growth"):
+        receipt["assumptions"].append(
+            "The exclusive dynamic i32 array supplies one 32-bit pattern per element. "
+            "The post-state buffer lists elements, and the request is a signed i64.")
+    elif captured.writer:
         receipt["assumptions"].append(
             "The dynamic byte buffer is live and exclusive, its elements are bytes, "
             "and successful allocation of the appended bytes is possible.")
@@ -554,7 +558,14 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             receipt["assumptions"].append(
                 "Each immutable integer slice is in linear memory with base + stride * length <= 2^32. "
                 "Each row holds one in-range bit pattern in column zero, with stride 4 for i32 or 8 for i64.")
-        if captured.writer:
+        if captured.writer and captured.writer.get("growth"):
+            receipt["assumptions"].append(
+                "The exclusive 24-byte array header has no extension and global 11 is zero. "
+                "The fixed-base pool cursor starts at the array end, at or above the floor, with "
+                "4 * max(0, signed(request) - length) writable bytes before the control block. "
+                "Length and addresses fit u32. The header, payload and allocator metadata are "
+                "disjoint and within fewer than 65536 pages.")
+        elif captured.writer:
             capacity = str(receipt["wasm"]["spare_bytes"])
             if lengths := receipt["wasm"].get("spare_lengths"):
                 capacity += "".join(f" + len(p{i})" for i in lengths)

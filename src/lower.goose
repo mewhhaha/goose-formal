@@ -70,8 +70,16 @@ fn buffer_type(ir: IR, ty: i64) -> bool {
     return a.kind == 5 && a.array_kind == 3 && a.storage == 0 && a.flags == 0 && a.element == U8;
 }
 
+fn growth_type(ir: IR, ty: i64) -> bool {
+    if ty < 0 { return false; }
+    let r = ir.types[ty];
+    if r.kind != 7 || r.flags != 0 || r.element < 0 { return false; }
+    let a = ir.types[r.element];
+    return a.kind == 5 && a.array_kind == 3 && a.storage == 0 && a.flags == 0 && a.count == -1 && a.element == I32;
+}
+
 fn writer(ir: IR, f: Node) -> bool {
-    return f.first >= 0 && buffer_type(ir, ir.nodes[f.first].ty);
+    return f.first >= 0 && (buffer_type(ir, ir.nodes[f.first].ty) || growth_type(ir, ir.nodes[f.first].ty));
 }
 
 // A void function can also expose the final scalar fields of a single
@@ -1443,6 +1451,40 @@ fn local_assignment(c: Context, n: Node, condition: i64, work: Work&, out: u8[>.
 
 // Generate a recursive function on the budget. The independent capture
 // keeps a loop node and the interpreter expands only its continuing paths.
+fn growth_node(ir: IR, id: i64, kind: i64) -> Node {
+    if id < 0 || ir.nodes[id].kind != kind || ir.nodes[id].coerced >= 0 {
+        fail("unexpected expression in i32 array growth");
+    }
+    return ir.nodes[id];
+}
+
+fn emit_growth(ir: IR, index: i64, out: u8[>..]&) {
+    let f = ir.nodes[index];
+    let array = growth_node(ir, f.first, N_PARAM);
+    let target = growth_node(ir, array.next, N_PARAM);
+    let ret = growth_node(ir, ir.nodes[f.right].first, N_RETURN);
+    let loop_node = growth_node(ir, ret.first, N_WHILE);
+    let test = growth_node(ir, loop_node.left, N_BINARY);
+    let length = growth_node(ir, test.left, N_CALL);
+    let deref = growth_node(ir, length.first, N_UNARY);
+    let source = growth_node(ir, deref.left, N_NAME);
+    let bound = growth_node(ir, test.right, N_NAME);
+    if target.ty != I64 || target.next >= 0 || ret.next >= 0 || loop_node.next >= 0 ||
+       loop_node.third >= 0 || test.integer != 39 || !ir.tokens[length.token].len_name ||
+       deref.integer != 23 || deref.next >= 0 || source.symbol != array.symbol || bound.symbol != target.symbol {
+        reject(ir, test, "expected array length below signed target");
+    }
+    let body = growth_node(ir, loop_node.right, N_BLOCK);
+    let call = growth_node(ir, body.first, N_CALL);
+    let dest = growth_node(ir, call.first, N_NAME);
+    let item = growth_node(ir, dest.next, N_INTEGER);
+    if call.next >= 0 || !ir.tokens[call.token].push_name || dest.symbol != array.symbol ||
+       item.ty != I32 || item.integer != 0 || item.next >= 0 {
+        reject(ir, call, "expected single i32 zero push");
+    }
+    out.append(str("def fn", index, "(v0: S.Value, v1: S.Value) -> S.Value:\n  S.grow32(v0,v1)\n\n"));
+}
+
 fn emit_writer(ir: IR, index: i64, work: Work&, result: u8[>..]&) {
     let f = ir.nodes[index];
     var bindings: Binding[>..] = [];
@@ -1643,7 +1685,10 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     check_function(ir, f);
     if writer(ir, f) {
         work.memory = true;
-        emit_writer(ir, index, work, out);
+        if growth_type(ir, ir.nodes[f.first].ty) {
+            if work.ordinal != 0 { reject(ir, f, "nested array growth"); }
+            emit_growth(ir, index, out);
+        } else { emit_writer(ir, index, work, out); }
         return;
     }
     var bindings: Binding[>..] = [];
@@ -2237,7 +2282,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
             id = ir.nodes[id].next;
             continue;
         }
-        if buffer_type(ir, ty) {
+        if buffer_type(ir, ty) || growth_type(ir, ty) {
             if i != 0 { reject(ir, f, "only one leading reference is supported"); }
             out.append("+p0: List<&2, Nat>");
             args.append("S.buffer(p0)");
@@ -2271,7 +2316,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
         let convert = if ty == BOOL { "bit" } else if ty == I8 { "i8" } else if ty == I16 { "i16" }
             else if ty == F32 { "f32" } else if ty == F64 { "f64" } else if ty == BYTES {
             if memory { "view" } else { "extent" }
-        } else if (ty == I64 || ty == U64) && (has_loop(ir, f) || arithmetic) {
+        } else if (ty == I64 || ty == U64) && (has_loop(ir, f) || arithmetic || (f.first >= 0 && growth_type(ir, ir.nodes[f.first].ty))) {
             "word64"
         } else { "word" };
         args.append(str("S.", convert, "(p", i, ")"));

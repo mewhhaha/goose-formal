@@ -538,6 +538,8 @@ def execute_simulation(e, env, m):
       Unit{}
     case G.Each{src, item, index, acc, body, finish}:
       Unit{}
+    case G.Grow32{array,target}:
+      refl(S.grow32(G.lookup(env,array),G.lookup(env,target)))
     case G.Loop{limit, out, state, body}:
       Unit{}
     case G.SignedShr{x, y}:

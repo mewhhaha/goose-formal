@@ -454,7 +454,8 @@ class Target:
                     tag = "Wide"
                 value = f"p{i}"
                 if ((capture.arithmetic and t in (5, 9)) or
-                        tag == "Wide" and (capture.counter_loop or capture.writer.get("loop_bound"))):
+                        tag == "Wide" and (capture.counter_loop or capture.writer.get("loop_bound")
+                                           or capture.writer.get("growth"))):
                     value = f"S.bits64({value})"
                 slot = f"W.{tag}{{{value}}}"
             if capture.writer and i == 0:
@@ -463,7 +464,7 @@ class Target:
                     a = data["address"]
                     values = ", ".join(f"{b}n" for b in data["bytes"])
                     image = f"W.Image{{{a & 127}n, {(a >> 7) & 127}n, {a >> 14}n, [{values}]}}"
-                fixed = self.metadata["spare_bytes"]
+                fixed = 0 if capture.writer.get("growth") else self.metadata["spare_bytes"]
                 amount = f"{fixed}n" if fixed else ""
                 for pos in self.metadata.get("spare_lengths", []):
                     count = f"S.count(p{pos})"
@@ -729,7 +730,9 @@ def decode(ir, captured, source, indices, module):
             if count > 1:
                 meta["reserved_rows"] = count
             meta["reserved_row_bytes"] = table["stride"] * count
-    if captured.writer:
+    if captured.writer and captured.writer.get("growth"):
+        meta["growth_stride"] = captured.writer["growth"]
+    elif captured.writer:
         # Count the projected source writes, independent of how many
         # temporary stores the optimizer uses. Wasm checks the limit
         # on each actual payload write and both final header values.

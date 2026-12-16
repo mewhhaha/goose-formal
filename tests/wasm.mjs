@@ -94,7 +94,8 @@ const body = exported ? original : expose(original, wasm.function_index);
 const sizeHelper = ["wb_u_width", "wb_s_width", "wb_local_len"].includes(name);
 const globals = sizeHelper ? expose(body, 1, 3, "p") : wasm.scratch_bytes ? expose(body, 0, 3, "s") : body;
 const profiled = wasm.empty_pages ? expose(expose(globals, 6, 3, "u"), 8, 3, "a")
-  : wasm.spare_bytes || wasm.spare_lengths || wasm.empty_channels ? expose(globals, 11, 3, "a") : globals;
+  : wasm.spare_bytes || wasm.spare_lengths || wasm.empty_channels || wasm.growth_stride
+    ? expose(globals, 11, 3, "a") : globals;
 const module = new WebAssembly.Module(profiled);
 const imports = {};
 for (const dependency of WebAssembly.Module.imports(module)) {
@@ -353,6 +354,40 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     assert(bytes.equals(before));
   }
   console.log(`${name} passed ${cases} runtime cases.`);
+} else if (wasm.growth_stride) {
+  const {memory, a} = instance.exports;
+  assert.equal(a.value, 0);
+  assert.equal(wasm.growth_stride, 4);
+  const start = memory.grow(1) * 65536;
+  const bytes = Buffer.from(memory.buffer);
+  const header = start + 3;
+  const base = start + 257;
+  let cases = 0;
+  for (const [used, target] of [[0, 0n], [3, -(1n << 63n)], [4, -1n], [2, 1n],
+                                [5, 5n], [0, 1n], [7, 10n], [3, 260n], [1, 8193n]]) {
+    for (const spare of [0, 3, 32]) {
+      const length = Math.max(used, Number(target));
+      const cursor = base + 4 * used;
+      const end = base + 4 * length;
+      const pool = end + spare;
+      bytes.fill(0xa5, start);
+      bytes.fill(0, header, header + 24);
+      tableHeader(bytes, header, base, used);
+      bytes.writeUInt32LE(pool, header + 8);
+      bytes.writeUInt32LE(cursor, pool);
+      bytes.writeUInt32LE(base, pool + 8);
+      for (let i = 0; i < used; i++) bytes.writeInt32LE(-2147483648 + i, base + i * 4);
+      const expected = Buffer.from(bytes.subarray(start));
+      expected.fill(0, cursor - start, end - start);
+      expected.writeUInt32LE(length, header + 4 - start);
+      expected.writeUInt32LE(end, pool - start);
+      assert.equal(call(header, target), undefined);
+      assert.equal(memory.buffer, bytes.buffer);
+      assert.ok(bytes.subarray(start).equals(expected), name + " target " + target);
+      cases++;
+    }
+  }
+  console.log(name + " passed " + cases + " i32 growth cases.");
 } else if (wasm.reserved_row_bytes) {
   checkRowPush(original, name, wasm);
 } else if (name === "at" && signature.projected) {

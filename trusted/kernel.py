@@ -593,7 +593,15 @@ def audit_inputs(kernel, signature, capture, function, target):
                 slot = constructor("Wasm_3a_Ref", f"x{record}", pointer, name, "x1")
             elif writer and i == 0:
                 value = f"(Semantics_3a_buffer {name})"
-                fixed = target["spare_bytes"] if target is not None else 0
+                if writer.get("growth"):
+                    if (writer["growth"] != 4 or params != [12, 5] or len(capture["functions"]) != 1
+                            or flags or writer["name"] != "i32[>..]&"
+                            or target is not None and (target.get("growth_stride") != 4 or any(
+                                k in target for k in ("spare_lengths", "spare_bytes", "static_data")))):
+                        raise ValueError("invalid i32 growth reservation")
+                    fixed = 0
+                else:
+                    fixed = target["spare_bytes"] if target is not None else 0
                 capacity = nat(fixed)
                 for j, pos in enumerate(target.get("spare_lengths", []) if target else []):
                     if type(pos) is not int or not 0 < pos < len(params) or params[pos] != 12:
@@ -623,7 +631,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             if (writer or root.get("counter_loop")) and t in (5, 9):
                 kind = "Wide"
             if t in (5, 9) and (capture.get("signed_arithmetic") or root.get("counter_loop")
-                                or writer and writer.get("loop_bound")):
+                                or writer and (writer.get("loop_bound") or writer.get("growth"))):
                 value = f"(Semantics_3a_word64 {name})"
                 name = f"(Semantics_3a_bits64 {name})"
             slot = constructor("Wasm_3a_" + kind, name)
@@ -757,7 +765,9 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None):
         inputs = formals + ["Nat"] * (pointers + 1)
         slots = apply("Target_3a_inputs", actuals)
         m = len(actuals)
-        if walk is not None:
+        if signature.get("writer", {}).get("growth"):
+            runner = f"(Wasm_3a_grow32 Target_3a_code {slots} x{m})"
+        elif walk is not None:
             if walk not in tables:
                 raise ValueError("invalid loop bound in Wasm execution statement")
             runner = f"(Wasm_3a_walk Target_3a_code {slots} x{m} x{walk})"

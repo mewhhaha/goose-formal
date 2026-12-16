@@ -1144,11 +1144,14 @@ def source_predicates(work, folders):
 
 
 def compiler_runtime(name, folder):
+    import grow32
     import integer_slices
     import keywords
     import lookahead
 
-    if name in integer_slices.CHANGES:
+    if name in grow32.NAMES:
+        grow32.check(folder)
+    elif name in integer_slices.CHANGES:
         integer_slices.check(folder, integer_slices.CHANGES[name])
     elif name in lookahead.CHANGES:
         lookahead.verify(name, folder)

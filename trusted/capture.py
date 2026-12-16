@@ -148,6 +148,8 @@ class Capture:
 
     def machine(self, prefix, vals):
         args = f"{prefix}code(), {prefix}inputs({vals}), m"
+        if self.writer and self.writer.get("growth"):
+            return f"W.grow32({args})"
         bound = walk_parameter(self.evidence["functions"][0])
         return f"W.walk({args}, p{bound})" if bound is not None else f"W.run({args})"
 
@@ -279,7 +281,7 @@ class Capture:
             if ty in self.integer_slices:
                 tag = "table"
             if ty in (5, 9) and (self.arithmetic or self.counter_loop
-                                  or self.writer and self.writer.get("loop_bound")):
+                                  or self.writer and (self.writer.get("loop_bound") or self.writer.get("growth"))):
                 tag = "word64"
             if i == 0 and self.writer:
                 tag = "buffer"
@@ -848,6 +850,14 @@ class Projection:
             buf = row(self.types, ty["element"])
             if buf["kind"] == 8:
                 projected = self.record_reference(ty["id"])
+            elif buf["kind"] == 5 and buf["element"] == 4 and not self.functions:
+                require(ty["flags"] == 0 and buf["array_kind"] == 3 and buf["flags"] == buf["storage"] == 0
+                        and buf["count"] == -1 and buf["size"] == 24 and len(params) == 2
+                        and params[1]["type_id"] == 5 and all(p["right"] == -1 for p in params),
+                        "expected exclusive i32 array and i64 target")
+                self.check_type(4)
+                writer = {"name": "i32[>..]&", "id": ty["id"], "element": buf["id"], "growth": 4}
+                self.memory = True
             else:
                 require(ty["flags"] == 0, "expected a leading exclusive reference")
                 require(buf["kind"] == 5 and buf["array_kind"] == 3 and buf["element"] == 6
@@ -953,6 +963,8 @@ class Projection:
                 tree = self.edit_action(n, scope, output)
                 if n["next"] != -1:
                     prefixes.append(f"G.Let{{{output}n, {tree},")
+        elif writer and writer.get("growth"):
+            tree = self.growth_loop(fn, statements, params, slots, writer)
         elif writer:
             tree = self.writer_body(fn, statements, scope, slots[0], writer)
         elif (projected and [v["kind"] for v in statements] == [10, 20, 33]
@@ -1155,6 +1167,52 @@ class Projection:
             tag = "SignedSub" if ty == 5 else "Sub"
             value = f"G.Binary{{S.{tag}{{}}, G.Member{{{slot}n, {key}n}}, {value}}}"
         return f"G.Update{{{slot}n, {key}n, {value}}}"
+
+    def growth_loop(self, fn, statements, params, slots, writer):
+        """Recognize the complete signed length guard and single zero push."""
+        def node(index, kind):
+            n = row(self.nodes, index)
+            self.record(n)
+            require(n["kind"] == kind and n["captures"] == n["coerced_type"] == -1,
+                    "unexpected growth expression")
+            return n
+
+        def builtin(call, name):
+            label = node(call["left"], 17)
+            sym = row(self.symbols, call["symbol"])
+            require(label["symbol"] == call["symbol"] and sym["flags"] == 65 and sym["node"] == -1
+                    and label["token"] == call["token"] and self.record(call)["text"] == name
+                    and row(self.tokens, sym["name_token"])["text"] == name, "wrong growth builtin")
+
+        def parameter(n, p):
+            require(n["symbol"] == p["symbol"] and n["type_id"] == p["type_id"],
+                    "wrong growth parameter")
+
+        require(len(statements) == 1, "expected only a growth loop")
+        ret = node(statements[0]["id"], 33)
+        loop = node(ret["first"], 28)
+        test = node(loop["left"], 19)
+        require(ret["flags"] & 2048 and ret["symbol"] == fn["symbol"]
+                and loop["next"] == loop["third"] == -1 and test["type_id"] == 1
+                and test["integer"] == 39 and self.record(test)["text"] == "<", "wrong growth guard")
+        length = node(test["left"], 20)
+        builtin(length, "len")
+        arg = node(length["first"], 18)
+        require(length["type_id"] == 5 and arg["next"] == -1 and arg["integer"] == 23
+                and arg["type_id"] == writer["element"], "wrong growth length")
+        parameter(node(arg["left"], 17), params[0])
+        parameter(node(test["right"], 17), params[1])
+        block = node(loop["right"], 11)
+        push = node(block["first"], 20)
+        builtin(push, "push")
+        dest = node(push["first"], 17)
+        parameter(dest, params[0])
+        value = node(dest["next"], 12)
+        result = row(self.types, push["type_id"])
+        require(push["next"] == value["next"] == -1 and result["kind"] == 7
+                and result["element"] == value["type_id"] == 4 and result["flags"] == 0
+                and value["integer"] == 0 and self.record(value)["text"] == "0", "expected one i32 zero push")
+        return f"G.Grow32{{{slots[0]}n,{slots[1]}n}}"
 
     def writer_body(self, fn, statements, scope, out, writer, state=None):
         """Keep loop control and all updates in the captured syntax tree."""
