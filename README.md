@@ -811,22 +811,24 @@ statement about the emitted instructions.
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [225 functions](examples/compiler.json)
-in that build. They include 217 compiler routines and eight
+as one optimized Wasm library and proves [226 functions](examples/compiler.json)
+in that build. They include 218 compiler routines and eight
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 See [bootstrap and platform assumptions](docs/platform.md) for the
 two-generation comparison, 44 Wasm imports and 52 platform declarations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,578 implemented top-level functions in the checked selfhost sources
+2,577 implemented top-level functions in the checked selfhost sources
 as unproved. This count depends on the checkout.
 
-Six [node constructors](docs/implementation-plan.md#m1-callers) have
+Seven [node constructors](docs/implementation-plan.md#m1-callers) have
 source and optimized Wasm proofs for the saved index and the entire
-updated table. Five write fields after appending the row. For example,
-[`operation_binary`](examples/row_push/binary) sets both links and the
-operator while preserving earlier rows and every untouched field.
+updated table. [`operation_member`](examples/row_push/member) appends
+a member and an identifier, writes the identifier's index into the
+member's left field and returns the member's index. Its proof assumes
+128 contiguous bytes of free table space and signed i32 bounds on
+both tokens and the stored index. Six constructors append a single row.
 Run `make m1-callers` to check the original 29 callers. The
 [standalone example](examples/row_push/packed) shows the same rule on
 a smaller Goose table.
