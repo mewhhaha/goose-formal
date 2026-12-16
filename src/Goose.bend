@@ -36,6 +36,7 @@ type Expr is Data:
   Advance{record: Expr, amount: Expr}
   EmptyBytes{}
   EmptyView{}
+  Literal{bytes: List<&2,Nat>}
   Append{buffer: Expr, bytes: Expr}
   EmptyRow{}
   MaskWord{width: Nat}
@@ -197,6 +198,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.apply(~S.subview, execute(x, env, policy), execute(y, env, policy))
     case While{bound, data, op, byte}:
       S.scan(op, byte, execute(bound, env, policy), execute(data, env, policy))
+    case Literal{xs}:
+      S.view(xs)
     case EmptyView{}:
       S.view(Nil{})
     case EmptyBytes{}:

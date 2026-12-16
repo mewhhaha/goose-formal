@@ -270,6 +270,10 @@ def helper_signature(actual):
 def audit_layout(module, target, functions):
     """Recompute all named extents and ABI shapes from the saved module."""
     parsed = layout(module)
+    for image in target.get("static_views", []):
+        expect(functions[0]["results"] == [1] and not functions[0].get("writer")
+               and image == parsed.image(image["address"], len(image["bytes"])),
+               "saved byte view differs from the module data section")
     if "static_data" in target:
         image = target["static_data"]
         expect(functions[0].get("writer") and image == parsed.image(image["address"], len(image["bytes"])),

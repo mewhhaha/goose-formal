@@ -630,6 +630,8 @@ def execute_simulation(e, env, m):
       scan(op, byte, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
            G.execute(y, env, S.Exact{}), G.execute(y, env, S.Modulo{m}),
            execute_simulation(x, env, m), execute_simulation(y, env, m))
+    case G.Literal{xs}:
+      {==}
     case G.EmptyView{}:
       {==}
     case G.EmptyBytes{}:

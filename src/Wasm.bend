@@ -75,6 +75,7 @@ type Instr is Data:
   Extended64{value: Immediate}
   Magnitude64{groups: List<&2,Nat>}
   EmptyView{low: Nat, mid: Nat, high: Nat}
+  StaticView{low: Nat, mid: Nat, high: Nat, width: Nat}
   Boundary64{negative: Bool, bits: Nat}
   Power64{bits: Nat}
   Wrap64{}
@@ -253,6 +254,9 @@ type Locals is Data:
   EmptyPages{}
   # Immutable module inputs below the ordinary local bindings. The
   # three address digits are in little-endian base 128.
+  # The execution theorem quantifies over each view's base address.
+  # Instantiate ptr with the address encoded by the three groups.
+  ImageAt{low: Nat, mid: Nat, high: Nat, ptr: Nat, bytes: List<&2,Nat>, prev: Locals}
   FlagAt{low: Nat, mid: Nat, high: Nat, bit: Bool, prev: Locals}
   SetAt{index: Nat, value: Slot, prev: Locals}
 
@@ -358,6 +362,8 @@ def get(locals: Locals, +index: Nat) -> Slot:
       Unknown{}
     case EmptyPages{}:
       Unknown{}
+    case ImageAt{a, b, c, ptr, xs, prev}:
+      Unknown{}
     case FlagAt{a, b, c, bit, prev}:
       Unknown{}
     case SetAt{i, v, prev}:
@@ -378,9 +384,26 @@ def read_flag(ls: Locals, +a: Nat, +b: Nat, +c: Nat) -> Slot:
       Unknown{}
     case SetAt{i, v, prev}:
       read_flag(prev, a, b, c)
+    case ImageAt{x, y, z, ptr, xs, prev}:
+      read_flag(prev,a,b,c)
     case FlagAt{x, y, z, bit, prev}:
       same = Bool.and(Nat.is_eq(a,x), Bool.and(Nat.is_eq(b,y), Nat.is_eq(c,z)))
       Bool.pick(Slot, same, Flag{bit}, read_flag(prev, a, b, c))
+
+# Match the entire initialized interval. The body supplies the packed
+# address and length. Only the module's active segments supply the bytes.
+def read_view(ls: Locals, +a: Nat, +b: Nat, +c: Nat, +n: Nat) -> Slot:
+  match ls:
+    case SetAt{i, v, prev}:
+      read_view(prev,a,b,c,n)
+    case FlagAt{x, y, z, bit, prev}:
+      read_view(prev,a,b,c,n)
+    case ImageAt{x, y, z, ptr, +xs, prev}:
+      same = Bool.and(Nat.is_eq(a,x),Bool.and(Nat.is_eq(b,y),Nat.is_eq(c,z)))
+      hit = Bool.and(same,Nat.is_eq(n,S.count(xs)))
+      Bool.pick(Slot,hit,Packed{ptr,n,xs},read_view(prev,a,b,c,n))
+    case _:
+      Unknown{}
 
 def compare32(instr: Instr, a: Nat, b: Nat) -> Slot:
   match instr:
@@ -1646,6 +1669,9 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     case EmptyView{+low, +mid, +high} s:
       ok = Bool.and(Nat.is_lt(low,128n),Bool.and(Nat.is_lt(mid,128n),Nat.is_lt(high,64n)))
       Fork{ok,Run{ls,Push{EmptySlice{low,mid,high},s},state},Trap{}}
+    case StaticView{low, mid, high, width} s:
+      +ls = ls
+      Run{ls, Push{read_view(ls,low,mid,high,width),s},state}
     case Magnitude64{groups} s:
       Run{ls, Push{Pattern{B.expand(groups,64n)}, s}, state}
     case Extended64{value} s:

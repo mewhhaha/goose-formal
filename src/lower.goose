@@ -418,10 +418,20 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
     let ir = c.ir;
     let n = ir.nodes[id];
     if n.coerced >= 0 { reject(ir, n, "implicit conversion"); }
-    if n.kind == N_STRING && n.token >= 0 && ir.tokens[n.token].empty_string &&
+    if n.kind == N_STRING && n.token >= 0 && ir.tokens[n.token].literal_len >= 0 &&
        ir.types[n.ty].kind == 6 && ir.types[n.ty].element == U8 {
         work.memory = true;
-        out.append("S.view(Nil{})");
+        let t = ir.tokens[n.token];
+        if t.literal_len == 0 {
+            out.append("S.view(Nil{})");
+        } else {
+            out.append("S.view([");
+            for i in t.literal_len {
+                if i != 0 { out.append(", "); }
+                out.append(str(t.literal[i] as i64, "n"));
+            }
+            out.append("])");
+        }
     } else if n.kind == N_ARRAY && fixed_bytes(ir.types[n.ty]) && writer(ir, c.function) {
         let count = ir.types[n.ty].count;
         var item = n.first;

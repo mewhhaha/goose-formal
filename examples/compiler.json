@@ -1,4 +1,6 @@
 [
+  {"function": "parse_coro", "module": "parser.goose", "proofs": "lookahead/keyword", "contracts": "lookahead/keyword/parse_coro.json"},
+  {"function": "parse_from", "module": "parser.goose", "proofs": "lookahead/keyword", "contracts": "lookahead/keyword/parse_from.json"},
   {"function": "parse_word", "module": "parser.goose", "proofs": "lookahead/parse_word", "contracts": "lookahead/parse_word/conditions.json"},
   {"function": "parse_ahead", "module": "parser.goose", "auto": true, "contracts": "lookahead/parse_ahead/conditions.json"},
   {"function": "lex_peek", "module": "lexer.goose", "proofs": "lookahead/lex_peek", "contracts": "lookahead/lex_peek/conditions.json"},

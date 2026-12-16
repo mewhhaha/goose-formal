@@ -250,7 +250,7 @@ class Parser:
         elif self.text == "[":
             value = ("array", self.take(), self.series(self.expression, "]"))
             self.take("]")
-        elif self.text == '""':
+        elif self.text.startswith('"'):
             value = ("string", self.take())
         elif self.text in ("true", "false"):
             value = ("bool", self.take())

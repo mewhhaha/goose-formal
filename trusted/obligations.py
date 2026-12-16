@@ -105,6 +105,9 @@ law {law}:
         for pointer in capture.record_pointers + capture.table_pointers:
             names.append(pointer)
             context += f"  for +{pointer}: Nat\n"
+        for i, _ in enumerate(target[0].metadata.get("static_views", [])):
+            names.append(f"image{i}")
+            context += f"  for +image{i}: Nat\n"
         if target[0].metadata.get("result_abi") == "indirect":
             names.append("dest")
             context += "  for +dest: Nat\n"

@@ -80,6 +80,7 @@ class Static:
     flags: set
     ranges: set
     empty_views: bool = False
+    views: set | None = None
 
 
 def instruction(r, op, images=None, byte_result=False):
@@ -182,6 +183,11 @@ def instruction(r, op, images=None, byte_result=False):
             return f"Extended64{{{groups(n)}}}"
         if images and images.empty_views and 8192 <= n < 1 << 20:
             return f"EmptyView{{{n & 127}n, {n >> 7 & 127}n, {n >> 14}n}}"
+        if images and images.views is not None and 1 <= n >> 32 <= 48:
+            address, width = n & 0xFFFFFFFF, n >> 32
+            if address < 1 << 20:
+                images.views.add((address, width))
+                return f"StaticView{{{address & 127}n, {address >> 7 & 127}n, {address >> 14}n, {width}n}}"
         if n > 0 and n & (n - 1) == 0:
             return f"Power64{{{n.bit_length() - 1}n}}"
         power = -n if n < 0 else n + 1
@@ -377,6 +383,10 @@ class Target:
         params = [f"{name}: {capture.param_type(ty)}" for name, ty in zip(names, parameters)]
         args = ", ".join(names)
         locals_ = "W.EmptyPages{}" if self.metadata.get("empty_pages") else "W.BaseLocals{}"
+        for i, entry in enumerate(self.metadata.get("static_views", [])):
+            a = entry["address"]
+            data = byte_list(entry["bytes"])
+            locals_ = f"W.ImageAt{{{a & 127}n, {a >> 7 & 127}n, {a >> 14}n, image{i}, {data}, {locals_}}}"
         ordinary = len(parameters) - len(capture.globals)
         for i, flag in enumerate(capture.globals, ordinary):
             a = flag["address"]
@@ -464,6 +474,9 @@ class Target:
         for pointer in capture.record_pointers + capture.table_pointers:
             names.append(pointer)
             params.append(f"{pointer}: Nat")
+        for i, _ in enumerate(self.metadata.get("static_views", [])):
+            names.append(f"image{i}")
+            params.append(f"image{i}: Nat")
         if self.metadata.get("result_abi") == "indirect":
             index = len(capture.evidence["functions"][0]["params"])
             names.append("dest")
@@ -661,6 +674,12 @@ def decode(ir, captured, source, indices, module):
     images = (Static({g["address"] for g in captured.globals}, set(), empty_views)
               if captured.writer or captured.globals or empty_views else None)
 
+    if empty_views:
+        strings = {n["token"] for n in captured.evidence["nodes"] if n["kind"] == 14}
+        if any(t["id"] in strings and t["text"] != '""' for t in captured.evidence["tokens"]):
+            expect(captured.results == [1] and not captured.writer, "static views require a predicate")
+            images.views = set()
+
     def visit(i):
         expect(i in located and i not in active, f"unresolved or recursive call to function {i}")
         if i not in bodies:
@@ -692,6 +711,8 @@ def decode(ir, captured, source, indices, module):
     visit(main)
     meta = located[main][1]
     meta["memory"] = captured.memory
+    if images and images.views:
+        meta["static_views"] = [module.image(a, n) for a, n in sorted(images.views)]
     for table in captured.tables.values():
         if table.get("append"):
             expect("reserved_row_bytes" not in meta, "multiple table writes")

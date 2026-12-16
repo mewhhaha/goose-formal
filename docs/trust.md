@@ -64,6 +64,33 @@ relationships between members. One certificate covers only one member.
 | Archive coverage | [modulecheck.py](../trusted/modulecheck.py) reconstructs the inventory and member identities. | The chosen scope and compiler enumeration are complete for the intended project. Unchecked callers and platform providers need separate evidence. |
 | Acceptance of evidence | [record.py](../trusted/record.py) records BendTT input. Replay or detached checking runs BendTT. | Soundness of BendTT, its Lean build and runtime, Python, the checker in use, SHA-256, local tools and host. Treat full replay as a build with trusted inputs. |
 
+### Parser lookahead and keyword bytes
+
+The [independent parser](../trusted/syntax.py) checks each literal i64
+default against the parameter declaration. It removes an argument from
+the source comparison only when the checked argument points to the
+declaration's token and has the same value. Both executable models retain
+the expanded argument. The addition must fit signed i64. When the result
+is below the cursor's end it must also be a valid index in the input.
+
+The [keyword proofs](../examples/lookahead/keyword) compare a source
+literal with the bytes loaded by the optimized Wasm. Source capture
+accepts up to 48 unescaped printable ASCII bytes. For a packed nonempty
+view, the [encoder](../src/Encode.bend) reconstructs the i64 immediate
+from its address and length. The [layout audit](../trusted/layout.py)
+reads that interval from active data segments in initialization order.
+The kernel audit binds those bytes, address digits and a universally
+quantified pointer to the machine inputs. This includes the actual
+address as one instance and avoids expanding a large unary numeral.
+A view can use only a binding with exactly the same address and length.
+
+As with input tables, the bytes must still be present when the function
+runs. In particular these proofs assume that no earlier write changed the
+literal. They do not establish that invariant for the whole compiler.
+The keyword wrappers also require valid spans for existing token IDs.
+The independent call checks cover the omitted offset, the word predicate
+and its nested token comparison.
+
 ### Saved indices and table updates
 
 The [M1 rule](implementation-plan.md#m1--first-delivery) covers a push

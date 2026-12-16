@@ -220,6 +220,39 @@ if (name === "parse_ahead" || name === "lex_peek") {
     assert(bytes.equals(before));
   }
   console.log(name, cases, "signed lookahead cases passed");
+} else if (["parse_coro", "parse_from"].includes(name)) {
+  const {p, c, bytes} = programTables([], [], []);
+  const [keyword, kinds] = {
+    parse_coro: ["coro", [61]],
+    parse_from: ["from", [1, 15]],
+  }[name];
+  const base = bytes.length - keyword.length, rows = base - 32, look = rows - 64;
+  bytes.writeUInt32LE(1173, p);
+  bytes.writeUInt32LE(1213, p + 12);
+  tableHeader(bytes, 1173, base, keyword.length);
+  tableHeader(bytes, 1213, rows, 1);
+  bytes.writeInt32LE(0, rows + 8);
+  bytes.writeInt32LE(keyword.length, rows + 12);
+  bytes.writeUInt32LE(look, c + 24);
+  bytes.writeUInt32LE(2, c + 28);
+  bytes.writeBigInt64LE(0n, c + 8);
+  bytes[look + 30] = 255;
+  let cases = 0;
+  for (const word of [keyword, keyword.slice(0, -1) + "!", "!" + keyword.slice(1)]) {
+    bytes.write(word, base);
+    for (const kind of [1, 40]) for (const half of [0, 1]) for (const end of [1, 2]) {
+      bytes[c + 32] = kind;
+      bytes[c + 37] = half;
+      bytes.writeBigInt64LE(BigInt(end), c + 16);
+      for (let next = 0; next < 256; next++) {
+        bytes[look + 62] = next;
+        const expected = word === keyword && kind === 1 && !half && end === 2 && kinds.includes(next);
+        assert.equal(call(p, c), Number(expected));
+        cases++;
+      }
+    }
+  }
+  console.log(name, cases, "keyword and next-token cases passed");
 } else if (name === "parse_word") {
   const {p, c, bytes} = programTables([], [], []);
   const base = bytes.length - 6, rows = base - 64;

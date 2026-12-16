@@ -1927,11 +1927,20 @@ class Projection:
                     and row(nodes, bindings[sym]["node"])["type_id"] == ty, "slice name type changed")
             return f"G.Name{{{bindings[sym]['slot']}n}}"
         if k == 14:
-            require(t["text"] == '""' and byte_view(row(self.types, ty)) and n["integer"] == 0
+            spelling = t["text"]
+            contents = spelling[1:-1]
+            require(2 <= len(spelling) <= 50 and spelling[0] == spelling[-1] == '"'
+                    and all(32 <= ord(ch) <= 126 and ord(ch) not in (34, 92) for ch in contents)
+                    and byte_view(row(self.types, ty)) and n["integer"] == 0
                     and all(n[key] == -1 for key in ("first", "left", "right", "third", "symbol",
-                                                    "coerced_type", "captures")), "invalid empty byte literal")
+                                                    "coerced_type", "captures")), "invalid byte literal")
             self.memory = True
-            return "G.EmptyView{}"
+            if not contents:
+                return "G.EmptyView{}"
+            values = "Nil{}"
+            for ch in reversed(contents):
+                values = f"Con{{{ord(ch)}n, {values}}}"
+            return f"G.Literal{{{values}}}"
         require(n["coerced_type"] == -1 and n["captures"] == -1
                 and (ty in TYPES or (k in (20, 26) and ty in self.products)
                      or (k == 23 and mutable_bytes(row(self.types, ty)) and byte_view(row(self.types, ty)))),

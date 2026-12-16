@@ -477,6 +477,13 @@ def audit_inputs(kernel, signature, capture, function, target):
                 raise ValueError("unsupported writable table argument")
             addresses[i] = next_table
             next_table += 1 + int(table["mode"] == "dynamic")
+    images = target.get("static_views", []) if target else []
+    if images and (not projected or flags or root["results"] != [1]):
+        raise ValueError("expected a projected predicate without global flags")
+    for pos, image in enumerate(images):
+        a = image["address"]
+        frame = constructor("Wasm_3a_ImageAt", nat(a & 127), nat(a >> 7 & 127),
+                            nat(a >> 14), f"x{next_table + pos}", vector(map(nat, image["bytes"])), frame)
     for position, (first, observed) in enumerate(groups):
         mutable = not root["results"] and not records[position]["name"].startswith("const ")
         value = "Semantics_3a_blank"
@@ -607,7 +614,7 @@ def audit_inputs(kernel, signature, capture, function, target):
         frame = constructor("Wasm_3a_SetAt", index, slot, frame)
     input_definition(kernel, "Capture", formals, "Goose_3a_Env", env)
     if target is not None:
-        machine.extend((f"x{i}", "Nat") for i in range(len(params), next_table if projected else record + int(bool(ref))))
+        machine.extend((f"x{i}", "Nat") for i in range(len(params), next_table + len(images) if projected else record + int(bool(ref))))
         if target.get("result_abi") == "indirect":
             dest = f"x{len(machine)}"
             machine.append((dest, "Nat"))
@@ -725,7 +732,7 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None):
                    else f"x{i}" for i, t in enumerate(params)]
         pointers = (sum(t == 12 or t in slices for t in params) + sum(1 + int(t["mode"] == "dynamic") for t in tables.values())
                     + int(bool(signature.get("reference"))) + len(records)
-                    + int(wasm.get("result_abi") == "indirect"))
+                    + len(wasm.get("static_views", [])) + int(wasm.get("result_abi") == "indirect"))
         actuals += [f"x{count+i}" for i in range(pointers)]
         inputs = formals + ["Nat"] * (pointers + 1)
         slots = apply("Target_3a_inputs", actuals)

@@ -1,4 +1,5 @@
 import Base
+import ./Bits.bend as B
 import ./Wasm.bend as W
 
 # Encode a function index from its low and high seven-bit groups.
@@ -235,6 +236,13 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       65n <> 255n <> 1n <> tail
     case W.EmptyView{low, mid, high}:
       66n <> literal64([low,mid,high],tail)
+    # A packed i64 slice stores its length at bit 32, four bits into
+    # the fifth seven-bit payload. literal64 handles the final sign bit.
+    case W.StaticView{low, mid, high, +width}:
+      lo = Nat.mul(16n,B.low(3n,width))
+      +hi = B.half(B.half(B.half(width)))
+      groups = Bool.pick(List<&2,Nat>,Nat.is_eq(hi,0n),Nil{},[hi])
+      66n <> literal64(low <> mid <> high <> 0n <> lo <> groups,tail)
     case W.Magnitude64{groups}:
       66n <> literal64(groups,tail)
     case W.Extended64{value}:
