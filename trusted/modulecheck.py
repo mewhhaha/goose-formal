@@ -18,6 +18,7 @@ from .wasm import decode
 
 FORMAT = "gooxedo-module-1"
 TREE_FORMAT = "gooxedo-coverage-1"
+HOSTED_FLAGS = ["--wasm-max-pages", "1024"]
 
 
 def declarations(ir, tree=None):
@@ -154,6 +155,10 @@ def inventory(folder, wasm, tree=None, complete=True):
             optimization = target["optimization"]
             same(optimization, result.setdefault("optimization", optimization), "optimization level")
             flags = ["--library", f"-O{optimization}"]
+            if "--wasm-max-pages" in receipt["flags"]:
+                flags += HOSTED_FLAGS
+                same(receipt["flags"], [*flags, "--check", "--dump-ir"], "hosted input flags")
+                same(binary.page_limits()["maximum"], 1024, "hosted memory limit")
             projected_target = decode(ir, projected, module, bindings, binary).metadata
             # Older receipts bound each call to a single natural
             # below 256. The kernel audit still checks that original
@@ -187,11 +192,20 @@ def call_obligations(folder, archive):
     """
     if archive.get("unproved"):
         raise ValueError("call checks require complete coverage")
+    return group_obligations(folder, archive["functions"])
+
+
+def group_obligations(folder, functions):
+    """Require a member proof for every captured descendant of this group.
+
+    The caller selects members from the reconstructed module inventory.
+    No claim is made about outside callers or their entry conditions.
+    """
     entries = {}
     returns = {}
     callers = {}
     exported = set()
-    for item in archive["functions"]:
+    for item in functions:
         root = item["root"]
         path = member(folder, root)
         raw = path.read_bytes()

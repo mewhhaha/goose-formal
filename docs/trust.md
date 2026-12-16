@@ -173,6 +173,51 @@ segments. The [capacity proof](../tests/grow_record.bend) excludes a
 successful result with too few slots. Page growth, pool exhaustion and
 host abort are addressed separately in [reserved growth](manifest.md#reserved-growth).
 
+### Compiler event recording
+
+The [event proofs](../examples/events.json) use a live, exclusive
+`CgBody&`. A recorded event has a four-byte starting offset, a four-byte
+operand and a one-byte opcode. The offset is the length of the code
+**before** emission. The laws preserve the original event, local and
+byte prefixes wherever those arrays are part of the result.
+
+| Body | Change under its entry conditions |
+|---|---|
+| `cg_record` | Append one event when recording is enabled. |
+| `cg_control` | Record operand zero when enabled and write the opcode once. |
+| `cg_get`, `cg_set` | Record only if enabled and the signed slot is at least the parameter count. Emit `0x20` or `0x21` and the unsigned LEB128 representation of the slot bits in either case. |
+| `cg_save`, `cg_tee` | Append the type, return the parameter count plus the old local count, record that index when enabled, and emit `0x21` or `0x22` followed by its unsigned LEB128 encoding. |
+
+The code length and recorded operand must fit signed i32. A supplied
+opcode must fit a byte. Allocation also requires a safe signed addition.
+The [access](../examples/events/access/CALLS.bend),
+[control](../examples/events/control/CALLS.bend) and
+[allocation](../examples/events/allocate/CALLS.bend) proofs insert the
+callee checks after argument evaluation. They show that no additional
+fault occurs under the caller's entry condition. A byte writer can encode
+a negative slot's bit pattern. These laws do not establish that the slot
+names a valid local in the surrounding Wasm function.
+
+The Wasm proofs assume separate exclusive arenas for the writable arrays,
+each with its cursor at the live end. Reserve one nine-byte event row,
+one eight-byte local when allocating and the byte capacity in the receipt
+for an instruction. Counts and byte addresses must fit u32. The owner,
+headers, arrays, reserved space, allocator metadata and scratch region
+must be disjoint. The byte writer assumes no forwarding list. The runtime
+checks use those layouts with exact and excess capacity. Actual compilation
+also exercises the checkout's allocator on the selected examples. The
+proofs leave shared-pool relocation, exhaustion and establishing these
+invariants in other compiler callers open.
+
+The [compiler command](../README.md#verify-parts-of-the-compiler) uses a
+1,024-page maximum for the compiler module. The inventory binds that flag
+to the compiled memory limit. The wrapper and emitter checks use the
+same module. Runtime probes temporarily expose private helpers to the
+host. Compilation uses the original bytes. The local compiler, checkout,
+Node host and proof toolchain must be trusted. The summary records the
+paths and digests for a run. Replaying a module receipt alone does not
+repeat the runtime tests or compare the two compilers.
+
 ### Saved indices and table updates
 
 The [M1 rule](implementation-plan.md#m1--first-delivery) covers a push

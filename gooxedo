@@ -130,9 +130,9 @@ def read_plan(plan, source):
     return requests
 
 
-def extract(source, function, optimization=None, params=None, module=None, returns=None, library=False):
+def extract(source, function, optimization=None, params=None, module=None, returns=None, library=False, hosted_build=False):
     request = Request(function, params, Path(module) if module else None, returns=returns)
-    return extract_many(source, [request], optimization, library=library)[0]
+    return extract_many(source, [request], optimization, library=library, hosted_build=hosted_build)[0]
 
 
 def compiler():
@@ -140,12 +140,14 @@ def compiler():
     return identify(executable, "--version", "goose-to-wasm v2026.6-2 (Goose v2026.6)")
 
 
-def checked_ir(goosew, source, optimization, library=False):
+def checked_ir(goosew, source, optimization, library=False, hosted_build=False):
     options = []
     if optimization is not None:
         if optimization not in (0, 1, 2):
             raise ValueError("unknown optimization level")
         options = ["--library", f"-O{optimization}"]
+        if hosted_build:
+            options += modulecheck.HOSTED_FLAGS
     # A library check can reach extra definitions even when the proof
     # targets the source alone. Only --wasm requests a compiled artifact.
     check_options = ["--library"] if library and not options else options
@@ -186,12 +188,12 @@ def survey(source, tree, level, machine, library=False):
             print(f"{count:6}  {reason}")
 
 
-def extract_many(source, requests, optimization, archive=None, tree=None, complete=True, library=False):
+def extract_many(source, requests, optimization, archive=None, tree=None, complete=True, library=False, hosted_build=False):
     goosew, tool = compiler()
     run("make", "-s", "build/extract", f"GOOSEW={goosew}", cwd=ROOT)
     targets = [(r.module or source).resolve() for r in requests]
     initial = {str(p): digest(p.read_bytes()) for p in {source, *targets}}
-    options, flags, ir = checked_ir(goosew, source, optimization, library)
+    options, flags, ir = checked_ir(goosew, source, optimization, library, hosted_build)
     tables = json.loads(ir)
     paths = [Path(p).resolve() for p in tables["sources"]]
     selectors = []
@@ -843,7 +845,8 @@ def replay_module(path, archive, kernel_only, current, check_calls):
     if not kernel_only:
         requests = [original_request(receipt) for receipt in records]
         extracted = extract_many(Path(archive["source"]), requests, archive.get("optimization"),
-                                 library="--library" in archive["flags"])
+                                 library="--library" in archive["flags"],
+                                 hosted_build="--wasm-max-pages" in archive["flags"])
         jobs = zip(records, requests, extracted, strict=True)
         for _ in independent(lambda job: reproduce(*job), jobs):
             pass
@@ -861,17 +864,8 @@ def compile_library(goosew, options, source):
         return binary.read_bytes()
 
 
-def hosted(root, paths, level):
-    """Rebuild the trusted compiler as Wasm and compare its output with replayed programs."""
+def check_entry(raw, wasm, tree, level):
     from trusted import entry, frontend
-    goosew, _ = compiler()
-    tree = root / "selfhost"
-    source = tree / "main.goose"
-    runner = root / "scripts/run_wasm.mjs"
-    if not runner.is_file():
-        raise ValueError(f"missing Node host {runner}")
-    options, _, raw = checked_ir(goosew, source, level)
-    wasm = compile_library(goosew, [*options, "--wasm-max-pages", "1024"], source)
     inputs = {}
     report = frontend.check(raw, tree, wasm=wasm, projections={"entry": (entry, inputs)})
     del raw
@@ -882,6 +876,21 @@ def hosted(root, paths, level):
     receipt = folder / "entry.json"
     receipt.write_text(json.dumps(saved) + "\n")
     print(receipt, flush=True)
+    return receipt
+
+
+def hosted(root, paths, level):
+    """Rebuild the trusted compiler as Wasm and compare its output with replayed programs."""
+    goosew, _ = compiler()
+    tree = root / "selfhost"
+    source = tree / "main.goose"
+    runner = root / "scripts/run_wasm.mjs"
+    if not runner.is_file():
+        raise ValueError(f"missing Node host {runner}")
+    options, _, raw = checked_ir(goosew, source, level)
+    wasm = compile_library(goosew, [*options, *modulecheck.HOSTED_FLAGS], source)
+    check_entry(raw, wasm, tree, level)
+    del raw
 
     # Execute only fresh bytes built from the explicitly chosen checkout.
     # The Node host uses the executable directory to resolve the stdlib.
@@ -921,6 +930,111 @@ def compare_program(command, path, archive):
         compare(sha, digest(Path(name).read_bytes()), f"hosted source {name}")
 
 
+def verify_batch(requests, extractions, archive, progress, wasm, tree, complete, check_calls):
+    def verify_one(job):
+        request, extraction = job
+        return verify(*extraction, request.proofs, request.contracts, archive, progress)
+
+    for result in independent(verify_one, zip(requests, extractions, strict=True)):
+        report(*result)
+    if archive:
+        index = modulecheck.inventory(archive, wasm, tree, complete)
+        if check_calls:
+            print(*modulecheck.call_obligations(archive, index), sep="\n")
+        path = archive / "module.json"
+        path.write_text(json.dumps(index, indent=2, ensure_ascii=False) + "\n")
+        modulecheck.summarize(index)
+        print(path, flush=True)
+        return path, index
+
+
+EVENTS = {"cg_record", "cg_control", "cg_get", "cg_set", "cg_save", "cg_tee"}
+EMITTERS = EVENTS | {"cg_local", "wb_byte", "wb_op", "wb_u", "wb_pair", "wb_triplet"}
+
+
+def compiler_samples(folder, extracted, level):
+    """Run cheap concrete checks first so a regression reports the offending inputs."""
+    samples = {}
+    for _, _, target, member in extracted:
+        name = member["function"]
+        if name not in EVENTS:
+            continue
+        probe = {"function": name, "wasm": target[0].metadata}
+        result = json.loads(run("node", ROOT / "tests/events.mjs", folder, "--probe",
+                                data=json.dumps(probe).encode()))
+        compare((name, level), (result["name"], result["optimization"]), "runtime case")
+        if type(result["count"]) is not int or result["count"] < 1:
+            raise ValueError(f"missing runtime cases for {name}")
+        samples[name] = result["count"]
+        print(f"{name} passed {samples[name]} runtime cases", flush=True)
+    compare(sorted(EVENTS), sorted(samples), "compiler runtime coverage")
+    return samples
+
+
+def compiler_check(root, programs, level, resume, all_planned):
+    """Verify selected selfhost bodies, then execute that exact build as a compiler."""
+    runner = root / "scripts/run_wasm.mjs"
+    tree = root / "selfhost"
+    source = tree / "main.goose"
+    if not runner.is_file() or not source.is_file():
+        raise ValueError(f"expected a goose-to-wasm checkout at {root}")
+    if all_planned and level != 2:
+        raise ValueError("the full compiler proof plan targets -O2")
+    os.environ.setdefault("GOOSEW", str(root / "build/bin/goosew"))
+    os.environ.setdefault("GOOXEDO_JOBS", "4")
+    goosew, tool = compiler()
+    BUILD.mkdir(exist_ok=True)
+    progress = checkpoints.Checkpoints(BUILD, resume)
+    plan = read_plan(ROOT / "examples/compiler.json", source)
+    emitters = [r for r in plan if r.function in EMITTERS]
+    compare(sorted(EMITTERS), sorted(r.function for r in emitters), "compiler proof plan")
+    requests = plan if all_planned else emitters
+    demo = ROOT / "examples/arithmetic"
+    libraries = []
+    for src, contracts in [(demo / "arithmetic.goose", demo / "plan.json"), *programs]:
+        src = src.resolve(strict=True)
+        libraries.append((src, read_plan(contracts.resolve(), src)))
+    folder = Path(tempfile.mkdtemp(prefix="compiler-", dir=BUILD))
+    print(f"Checking {len(requests)} compiler functions at -O{level} with {goosew}", flush=True)
+    print(f"Compiler directory {folder}", file=sys.stderr, flush=True)
+    extracted = extract_many(source, requests, level, folder, tree, False, hosted_build=True)
+    samples = compiler_samples(folder, extracted, level)
+    path, index = verify_batch(requests, extracted, folder, progress, True, tree, False, False)
+    del extracted
+    group = [fn for fn in index["functions"] if fn["function"] in EMITTERS]
+    compare(sorted(EMITTERS), sorted(fn["function"] for fn in group), "compiler emission group")
+    print(f"Checking calls within {len(group)} compiler functions", flush=True)
+    print(*modulecheck.group_obligations(folder, group), sep="\n")
+    wasm = (folder / "Module.wasm").read_bytes()
+    compare(index["wasm_sha256"], digest(wasm), "compiler under test")
+    entry = check_entry((folder / "Checked.json").read_bytes(), wasm, tree, level)
+
+    # The fresh compiler's executable directory determines its stdlib.
+    # Each program gets an independent, complete proof and no unchecked
+    # module or host program from an archived receipt is executed here.
+    (folder / "stdlib").symlink_to(goosew.parent / "stdlib", target_is_directory=True)
+    command = ["node", runner, folder / "Module.wasm", "--"]
+    results = []
+    for src, jobs in libraries:
+        print(f"Checking compiler output for {src}", flush=True)
+        program = Path(tempfile.mkdtemp(prefix="module-", dir=BUILD))
+        extracted = extract_many(src, jobs, level, program)
+        module, original = verify_batch(jobs, extracted, program, progress, True, None, True, True)
+        compare_program(command, module, original)
+        results.append({"source": str(src), "module": str(module), "functions": len(jobs),
+                        "ir_sha256": original["ir_sha256"], "wasm_sha256": original["wasm_sha256"]})
+        print("Hosted compiler reproduced the checked IR, function bindings and Wasm.", flush=True)
+    summary = {"format": "gooxedo-compiler-check-1", "compiler": str(path), "entry": str(entry),
+               "goosew": tool, "optimization": level, "wasm_sha256": index["wasm_sha256"],
+               "functions": [f["function"] for f in index["functions"]], "unproved": len(index["unproved"]),
+               "call_group": sorted(EMITTERS), "runtime_cases": samples, "programs": results}
+    out = folder / "compiler-check.json"
+    out.write_text(json.dumps(summary, indent=2) + "\n")
+    print(f"Checked {len(requests)} compiler bodies, {sum(samples.values())} runtime cases "
+          f"and {len(results)} compiled program(s). {len(index['unproved'])} compiler bodies remain outside this run.")
+    print(out)
+
+
 def projection_models():
     from trusted import (access, append, bindings, bitwise, control, conversion, cursor, division,
                          entry, lexer, literals, modules, precedence, presence, producer, rounding,
@@ -941,7 +1055,7 @@ def replay_projection(path, saved, label, model):
     if label == "entry" and "max_pages" in saved:
         if type(saved["max_pages"]) is not int or saved["max_pages"] != 1024:
             raise ValueError("unexpected hosted memory limit")
-        options.extend(["--wasm-max-pages", "1024"])
+        options.extend(modulecheck.HOSTED_FLAGS)
     wasm = compile_library(goosew, options, source) if getattr(model, "WASM", False) else None
     inputs = {}
     tree = Path(saved["tree"]).resolve() if saved["tree"] else None
@@ -984,7 +1098,8 @@ def replay(path, kernel_only, current, check_calls=False):
     request = original_request(receipt)
     extraction = extract(Path(receipt["source"]).resolve(), request.function,
                          receipt.get("wasm", {}).get("optimization"), request.params, request.module, request.returns,
-                         library="--library" in receipt["flags"])
+                         library="--library" in receipt["flags"],
+                         hosted_build="--wasm-max-pages" in receipt["flags"])
     reproduce(receipt, request, extraction)
     report_reference([receipt])
     report_scope(receipt)
@@ -1040,6 +1155,15 @@ def main():
         if name != "model":
             cmd.add_argument("--wasm", action="store_true", help="prove the direct Wasm32 library body")
             cmd.add_argument("-O", type=int, choices=(0, 1, 2), help="Wasm optimization level (default 2)")
+    cmd = sub.add_parser("compiler", help="prove selfhost emitters and check programs compiled by that Wasm build")
+    cmd.add_argument("checkout", type=Path, nargs="?", default=ROOT.parent / "goose-to-wasm",
+                     help="trusted goose-to-wasm checkout with its Node host and built goosew")
+    cmd.add_argument("-O", type=int, choices=(0, 2), default=2)
+    cmd.add_argument("--all-planned", action="store_true",
+                     help="prove every body in examples/compiler.json at -O2 and check calls within the emitter group")
+    cmd.add_argument("--program", type=Path, nargs=2, action="append", default=[], metavar=("SOURCE", "PLAN"),
+                     help="also prove a complete library and compare the hosted compiler output (repeatable)")
+    cmd.add_argument("--resume", metavar="SHA256", help="reuse a trusted local checkpoint and rerun the kernel")
     cmd = sub.add_parser("hosted", help="replay module proofs and compare outputs of the Wasm-hosted compiler")
     cmd.add_argument("checkout", type=Path, help="trusted goose-to-wasm checkout including its Node host")
     cmd.add_argument("modules", nargs="+", type=Path, help="Wasm module receipts")
@@ -1095,6 +1219,9 @@ def main():
     cmd.add_argument("receipt", type=Path)
     cmd.add_argument("--wasm", action="store_true", help="compose the predicate proof with Wasm execution")
     args = parser.parse_args()
+    if args.command == "compiler":
+        compiler_check(args.checkout.resolve(), args.program, args.O, args.resume, args.all_planned)
+        return
     if args.command == "hosted":
         hosted(args.checkout.resolve(), [p.resolve() for p in args.modules], args.O)
         return
@@ -1378,20 +1505,8 @@ def main():
             goals(requests[0], extractions[0])
             return
 
-        def verify_one(job):
-            request, extraction = job
-            return verify(*extraction, request.proofs, request.contracts, archive, progress)
-
-        for result in independent(verify_one, zip(requests, extractions, strict=True)):
-            report(*result)
-        if archive:
-            index = modulecheck.inventory(archive, args.wasm, tree, complete)
-            if args.check_calls:
-                print(*modulecheck.call_obligations(archive, index), sep="\n")
-            path = archive / "module.json"
-            path.write_text(json.dumps(index, indent=2, ensure_ascii=False) + "\n")
-            modulecheck.summarize(index)
-            print(path, flush=True)
+        verify_batch(requests, extractions, archive, progress, args.wasm, tree, complete,
+                     args.command == "batch" and args.check_calls)
 
 
 if __name__ == "__main__":

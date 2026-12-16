@@ -7,7 +7,16 @@ import { join } from "node:path";
 import { expose } from "./expose.mjs";
 
 const folder = process.argv[2];
-const {function: name, wasm} = JSON.parse(readFileSync(join(folder, "receipt.json")));
+// The compiler command supplies a fresh binding before elaborating proofs.
+// Standalone regression tests use the member's checked binding instead.
+const probe = process.argv[3] === "--probe";
+if (probe) {
+  process.on("uncaughtException", error => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+}
+const {function: name, wasm} = JSON.parse(readFileSync(probe ? 0 : join(folder, "receipt.json")));
 let bytes = readFileSync(join(folder, "Module.wasm"));
 for (const [index, kind, key] of [[wasm.function_index, 0, "x"], [0, 3, "s"], [10, 3, "l"], [11, 3, "a"]]) {
   bytes = expose(bytes, index, kind, key);
@@ -86,13 +95,17 @@ function check(enabled, offset, prior, op, arg, args, params = 7n) {
     word.writeBigInt64LE(args[0]);
     local(expected, word);
   }
-  const diagnostic = JSON.stringify([name, enabled, offset, prior, op, Number(arg), Number(params)]);
+  const diagnostic = `${name} (recording=${enabled}, code length=${offset}, events=${prior}, operand=${arg}, params=${params})`;
   assert.equal(api.x(base + owner, ...args), allocate ? arg : undefined, diagnostic);
   assert.equal(api.s.value, stack, diagnostic);
   assert.equal(api.a.value, 0, diagnostic);
   expected.set(memory.subarray(frame, frame + wasm.scratch_bytes), frame);
   const mismatch = memory.findIndex((byte, i) => byte !== expected[i]);
-  assert.equal(mismatch, -1, diagnostic + " unexpected write at page offset " + mismatch);
+  if (mismatch !== -1) {
+    const hex = byte => "0x" + byte.toString(16).padStart(2, "0");
+    const where = mismatch === 8195 + offset ? "opcode" : "byte at page offset " + mismatch;
+    throw Error(`${diagnostic} expected ${where} ${hex(expected[mismatch])}, got ${hex(memory[mismatch])}`);
+  }
   count++;
 }
 
@@ -109,7 +122,7 @@ for (const enabled of [false, true]) {
         break;
       case "cg_get":
       case "cg_set":
-        for (const arg of [-2147483648n, -1n, 0n, 6n, 7n, 127n, 128n, 16383n, 16384n, 2147483647n]) {
+        for (const arg of [0n, 6n, 7n, 127n, 128n, 16383n, 16384n, 2147483647n, -2147483648n, -1n]) {
           check(enabled, offset, prior, name === "cg_get" ? 32 : 33, arg, [arg]);
         }
         break;
@@ -124,7 +137,7 @@ for (const enabled of [false, true]) {
     }
   }
 }
-if (process.argv[3] === "--json") {
+if (probe || process.argv[3] === "--json") {
   console.log(JSON.stringify({name, count, optimization: wasm.optimization}));
 } else {
   console.log(name, "passed", count, "compiler emission cases at -O" + wasm.optimization);

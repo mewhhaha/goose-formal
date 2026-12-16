@@ -10,6 +10,9 @@ By default every input is admitted.
 With `--wasm` it also proves that the selected compiled Wasm32 body preserves
 the answer for the supported instruction subset.
 
+To check your local **goose-to-wasm compiler** and run the checked build
+on a program, start with [the compiler check](#verify-parts-of-the-compiler).
+
 ## Write a law in Bend
 
 With the [tools below](#prove-a-standard-library-function) installed, give
@@ -808,6 +811,56 @@ See [the machine proof](docs/wasm.md#table-walks) for the corresponding
 statement about the emitted instructions.
 
 ## Verify parts of the compiler
+
+From a trusted checkout with the [tools above](#prove-a-standard-library-function)
+and Node.js, run the following. The default checkout is `../goose-to-wasm`.
+The command uses its `build/bin/goosew` unless you set `GOOSEW`. It also
+executes the checkout's `scripts/run_wasm.mjs`.
+
+```sh
+./gooxedo compiler
+./gooxedo compiler ../goose-to-wasm -O0
+./gooxedo compiler ../goose-to-wasm --program examples/gate/gate.goose examples/gate/plan.json
+```
+
+The default run builds `selfhost/main.goose` as a Wasm32 library at
+`-O2`. It runs concrete checks first, then proves 12 functions in that
+build. The [six event emitters](examples/events.json) cover control
+bytes, local access, allocation, and event recording. The other six
+are `cg_local`, `wb_byte`, `wb_op`, `wb_pair`, `wb_triplet` and `wb_u`.
+Gooxedo matches the entry requirements of `cg_local` and `cg_record`
+against seven checked caller–callee pairs. Calls into the group from
+elsewhere in the compiler still need their own proofs.
+
+Gooxedo checks the [startup wrapper](docs/wasm.md#selfhost-startup-and-exit)
+and uses that same Wasm library as a compiler. It proves the complete
+[arithmetic example](examples/arithmetic/plan.json) with the native
+compiler, then requires the Wasm compiler to reproduce its checked IR,
+function bindings and Wasm bytes. Repeat `--program SOURCE PLAN` to check
+your own libraries. Each [plan](#check-several-functions-together) must
+cover every implemented top-level function in the entry module and pass
+the [call checks](#check-a-whole-module).
+
+Use `--all-planned` for every proof in [the compiler plan](examples/compiler.json)
+at `-O2`. The internal call check still covers the 12 emitters. Set
+`GOOXEDO_JOBS` to adjust the default of four parallel checks. After an
+interruption add `--resume SHA256` with the last printed checkpoint from
+your own run. The kernel rechecks reused proofs.
+
+The last line on success names `compiler-check.json`. This report links
+the compiler, entry and program receipts. Use `./gooxedo replay PATH
+--require-current` on those receipts, or rerun the command to repeat the
+runtime checks and cross-compiler comparisons. The proofs apply to the
+named bodies under the [storage assumptions](docs/trust.md#compiler-event-recording).
+The byte comparisons apply to the supplied programs. Neither establishes
+correctness of the entire compiler.
+
+For a regression test, pass that report path to `python3 tests/compiler.py`.
+It removes a nested writer from the call check and builds a temporary copy
+of the compiler that emits `local.set` instead of `local.get`. Both changes
+must be rejected.
+
+### Measure the compiler plan separately
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
