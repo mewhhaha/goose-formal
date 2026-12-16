@@ -115,7 +115,7 @@ the stores against the column layout and observes the index, updated
 length, arena cursor and table contents. [The append laws](../src/RowPush.bend)
 establish the saved index, length increase, last row and unchanged prefix.
 
-Run `make m1-test` for the four helpers, nine wrappers and packed example.
+Run `make m1-test` for the four helpers, ten wrappers and packed example.
 `make m1-goals` generates drafts for the helpers and `operation_ident`.
 
 - Replay the independent projection, check arithmetic preservation and
@@ -127,7 +127,7 @@ Run `make m1-test` for the four helpers, nine wrappers and packed example.
 - [Run the real Wasm](../tests/row_push.mjs) on empty and populated tables
   with no space, one byte too little, exactly enough and extra space.
   Force stack memory growth for the three helpers with scratch frames
-  and all nine wrappers.
+  and all ten wrappers.
   Check the exhaustion message and surrounding memory. Table relocation
   is outside this profile.
 - Reject returning the new length, copying over the previous slot and
@@ -137,8 +137,13 @@ Run `make m1-test` for the four helpers, nine wrappers and packed example.
   and stored value. Three more make `operation_member` link to itself,
   return the second index or change the identifier kind. Four more
   change the nested type argument, synthetic flag, right link or key
-  token in the other multi-row wrappers. Two change the store offsets
-  in the packed example.
+  token in the other `new_node` wrappers. The parser tests shift a scratch
+  row, copy the wrong slot, change the name kind, link the last node
+  to itself and return the middle index. Two mutations change the store
+  offsets in the packed example.
+- Keep the parser instructions fixed and change a byte before, inside
+  and after the [encoding split](wasm.md). Each change must fail the
+  corresponding encoding proof.
 
 The [standalone example](../examples/row_push/packed/items.goose)
 appends a 24-byte row and writes a key and a value. The optimized
@@ -164,10 +169,10 @@ to prove translation and preservation of successful arithmetic.
 | Original blocker | Callers | Translation and preservation | Full source and Wasm proof |
 |---|---:|---:|---:|
 | `new_node` | 17 | 11 | 9 |
-| `parse_node` | 4 | 1 | 0 |
+| `parse_node` | 4 | 1 | 1 |
 | `life_new_set` | 6 | 0 | 0 |
 | `cg_local` | 2 | 0 | 0 |
-| **Total** | **29** | **12** | **9** |
+| **Total** | **29** | **12** | **10** |
 
 The six single-row [wrapper proofs](../examples/row_push) check the call to
 `new_node` and establish the saved index, the original prefix and all
@@ -185,11 +190,11 @@ program order, including repeated use of the same saved index.
 | [operation_binary](../examples/row_push/binary) | Left and right links, then the operator |
 | [coro_ident](../examples/row_push/coro) | Symbol, auxiliary flag and token payload |
 
-Three wrappers append multiple rows. Each returns the original length
-`n` and preserves the original rows. The [link proofs](../src/NodeLinks.bend)
-track the length at each call and show which fields change when a saved
-index refers to a row before the latest append. Each proof checks all
-columns of every appended row and the conditions at nested calls.
+Four wrappers append multiple rows. For an original length `n`, the
+three `new_node` wrappers return `n`. The parser returns `n + 2`. The
+[link proofs](../src/NodeLinks.bend) track the length at each call.
+Each proof preserves the original rows and checks every column of the
+appended rows and the conditions at nested calls.
 
 | Wrapper | Appended rows and links | Inputs and indices that must fit signed i32 | Table space |
 |---|---|---|---:|
@@ -197,8 +202,18 @@ columns of every appended row and the conditions at nested calls.
 | [check_expansion_fixed](../examples/row_push/expansion) | Synthetic cast with left link `value` and right link to the type node at `n + 1` | `token`, `type_id`, `value` and `n + 1` | 128 bytes |
 | [operation_index](../examples/row_push/index) | Synthetic index with left and right links to the base and key identifiers at `n + 1` and `n + 2` | Both tokens, `n + 1` and `n + 2` | 192 bytes |
 
-The calls reuse a 64-byte scratch frame. The [capacity checks](../tests/row_push.py)
-cover every byte count below the required reservation. The [runtime
+The three wrappers above reuse one 64-byte scratch frame.
+[`parse_coro_state_field`](../examples/row_push/state_field) inlines
+three `parse_node` calls. It uses a 192-byte scratch frame and needs 192
+contiguous bytes of free table space. The name at `n` stores `frame_tok`
+as both token and integer and sets `aux` to one. The members at `n + 1`
+and `n + 2` store `coro_tok` and `field_tok` and link to their respective
+predecessors. Those three tokens and the stored indices `n` and `n + 1`
+must fit signed i32. The unused `base_tok` and the i64 result need no
+such condition.
+
+The [capacity checks](../tests/row_push.py) cover every byte count below
+the required reservation. The [runtime
 tests](../tests/row_push.mjs) also check the memory left behind if a
 later push aborts. For example, when two rows fit in `operation_index`,
 the index already has its flag and left link, and its right link is
@@ -213,13 +228,12 @@ Only the complete compiler receipts count toward replay coverage.
 
 Two groups remain.
 
-- **Three translated callers** still need full proofs. The closest
-  follow-up is `parse_coro_state_field`. It appends three nodes to one
-  table and returns the last index. Reusing the length and field lemmas
-  could add one replay with moderate effort, subject to checking the
-  inlined parser body. `coro_frame_field` also reads the symbol table.
-  `operation_leaf_binary` conditionally reads a second table and selects
-  a constructor.
+- **Two translated callers** still need full proofs. The smaller
+  follow-up is `coro_frame_field`. Combining a checked symbol-table read
+  with the existing two-row writes could add one replay with moderate
+  effort. It requires a valid symbol index and separation of the two
+  tables. `operation_leaf_binary` also needs a conditional read and a
+  choice of constructor.
 - **17 callers** still fail projection. Six reach `life_plain_atom`,
   which constructs a local record and writes several tables. Two call
   `cg_record` and emit bytes. The other nine need combinations of

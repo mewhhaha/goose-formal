@@ -1,6 +1,7 @@
 """M1 checks for extracted models, table update laws and optimized Wasm."""
 import json
 import os
+from dataclasses import replace
 from pathlib import Path
 import shutil
 import subprocess
@@ -13,7 +14,7 @@ from trusted import capture, syntax, wasm
 from trusted.layout import Reader
 
 
-MULTI_ROW = {"operation_member": 2, "check_expansion_fixed": 2, "operation_index": 3}
+MULTI_ROW = {"operation_member": 2, "check_expansion_fixed": 2, "operation_index": 3, "parse_coro_state_field": 3}
 NODE_WRITERS = set(MULTI_ROW) | {"operation_integer", "operation_type", "operation_bool", "operation_binary", "coro_ident"}
 
 
@@ -171,7 +172,9 @@ def capacity(work, folder, name, target):
     case.mkdir()
     for path in folder.glob("*.bend"):
         shutil.copyfile(path, case / path.name)
-    if name in NODE_WRITERS or name == "operation_ident":
+    if name == "parse_coro_state_field":
+        assert target["scratch_bytes"] == 192
+    elif name in NODE_WRITERS or name == "operation_ident":
         assert target["scratch_bytes"] == 64
     types = {"p0": "List<&2,List<&2,Nat>>"}
     # cg_local also reads the parameter count from its owner.
@@ -215,6 +218,12 @@ def wrong_body(case, folder, name, target):
     }
     # Each mutation of a post-append store must fail independently.
     mutations = {
+        "parse_coro_state_field": [
+            ("200c41c0006a220f", "200c41c1006a220f"),  # shift the second scratch row
+            ("41112111", "41122111"),                  # change the folded name kind
+            ("2007a7210e", "2006a7210e"),              # link the final member to itself
+            ("200621050c00", "200721050c00"),          # return the middle index
+        ],
         "check_expansion_fixed": [
             ("200020022003108708", "200020012003108708"),  # pass value as the nested type ID
             ("4280808080c000", "42808080808001"),          # wrong synthetic flag
@@ -245,27 +254,45 @@ def wrong_body(case, folder, name, target):
     body = binary[target["instruction_offset"]:target["end_offset"]]
     arities = dict(target["calls"])
 
-    def quote(data):
-        reader = Reader(data)
-        code = wasm.sequence(reader, arities.get)
-        reader.done()
-        return wasm.Body(data, code, []).declaration(None)
-
-    original = quote(body)
+    quoted = wasm.Body.read(Reader(body), arities.get, [])
+    original = quoted.declaration(None)
     target_file = case / "Target.bend"
     source = target_file.read_text()
     assert source.count(original) == 1
+
+    def reject(candidate, theorem, edit):
+        target_file.write_text(source.replace(original, candidate.declaration(None)))
+        result = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case, text=True, capture_output=True)
+        diagnostics = result.stdout + result.stderr
+        if not result.returncode or f"Location: {theorem}" not in diagnostics:
+            raise AssertionError(f"unexpected mutant verdict for {name} {edit}: {diagnostics[-500:]}")
+
+    theorem = "Target.execution" if (case / "BACKEND.bend").exists() else "execution"
+    if name == "parse_coro_state_field":
+        # Hold the tree fixed and change a byte in each part of the proof,
+        # including the continuation after the nested block's end.
+        split = quoted.split
+        assert split and 0 < split.start < split.end < len(body) - 1
+        for offset, law in ((0, "code_prefix_ok"), (split.start, "code_suffix_ok"), (split.end + 1, "code_prefix_ok")):
+            changed = bytearray(body)
+            changed[offset] ^= 1
+            reject(replace(quoted, instructions=bytes(changed)), law, offset)
+        print("Bend rejected byte mismatches before, inside and after the encoding split.", flush=True)
+
+        # Keep the third row's stores intact but copy from slot zero.
+        copy = bytes.fromhex("200f41c00010fd1741c000fc0a")
+        assert body.count(copy) == 3
+        pos = body.rindex(copy)
+        changed = body[:pos] + bytes.fromhex("200c") + body[pos + 2:]
+        reject(wasm.Body.read(Reader(changed), arities.get, []), theorem, "wrong scratch copy")
+        print("Bend rejected the wrong scratch copy at execution.", flush=True)
+
     for changes in cases:
         changed = body
         for before, after in changes:
             assert changed.count(bytes.fromhex(before)) == 1
             changed = changed.replace(bytes.fromhex(before), bytes.fromhex(after))
-        target_file.write_text(source.replace(original, quote(changed)))
-        result = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case, text=True, capture_output=True)
-        diagnostics = result.stdout + result.stderr
-        theorem = "Target.execution" if (case / "BACKEND.bend").exists() else "execution"
-        if not result.returncode or f"Location: {theorem}" not in diagnostics:
-            raise AssertionError(f"unexpected mutant verdict for {name} {changes}: {diagnostics[-500:]}")
+        reject(wasm.Body.read(Reader(changed), arities.get, []), theorem, changes)
     print(f"Bend rejected {name} instruction mutations at execution ({len(cases)}).", flush=True)
 
 

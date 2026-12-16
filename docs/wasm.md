@@ -82,6 +82,13 @@ receipt lacks the entire checked IR and cannot reconstruct this order.
    [the receipt auditor](../trusted/kernel.py) reconstructs the literal
    byte list in the kernel statement directly from `Module.wasm`.
    Direct callees each get their own encoding theorem.
+   For bodies over 2,048 bytes, the generator splits the proof to stay
+   within BendTT's evaluation budget. It selects a block suffix near
+   half the body's encoded length. One lemma proves the surrounding
+   code's encoding for an arbitrary suffix. Another proves the chosen
+   suffix's bytes, including the continuation after its block. Joining
+   the lemmas yields the same whole-body theorem. The 2,487-byte
+   [coroutine parser](../examples/row_push/state_field) uses this path.
 2. `linkage` connects every direct call's index and arity to the exact
    body the interpreter executes. The auditor reconstructs this list from
    the receipt and checks each callee's bytes against the module.
