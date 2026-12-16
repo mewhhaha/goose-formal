@@ -51,6 +51,16 @@ No execution claim follows from these counts.
 
 ### Lexer and parser
 
+The [integer check](../README.md#integer-literals-in-the-lexer)
+matched 36,281 decimal, 3,700 hexadecimal and 614 byte spellings to
+49,152 integer nodes in the 27 selfhost files, including 2,365 untyped
+nodes. The four arithmetic proofs replayed at each optimization level.
+The runtime test passed all 40,595 spellings and 27 boundary cases,
+including six overflow diagnostics, in each Wasm build. It exposes
+`lex_tokens` and runs the global initializers with the final driver
+call replaced by no-ops. It supplies disjoint preallocated storage.
+These checks do not increase the count of verified function bodies.
+
 All 27 selfhost token streams matched through EOF, including 1,129,745
 rows, with 31 generated rows separately identified. The keyword filter
 has 46 checked entries. The [operator check](../README.md#binary-operator-precedence)

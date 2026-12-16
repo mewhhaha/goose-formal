@@ -42,6 +42,7 @@ class Interfaces:
         self.paths = ir["sources"]
         self.pointer = ir["pointer_bytes"]
         require(self.pointer == 4, "expected Wasm32 layout")
+        self.files = files
         self.scope = set(files)
         self.sources = {i: syntax.source_file(data) for i, data in (files | dependencies).items()}
         self.counts = Counter(files=len(files))

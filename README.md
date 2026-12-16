@@ -1743,6 +1743,42 @@ exhaustive test for those inputs with a fixed memory layout.
 This stage leaves the lexer implementation,
 parser behavior and compilation of the helpers outside body replay.
 
+### Integer literals in the lexer
+
+```sh
+src=../goose-to-wasm/selfhost
+./gooxedo frontend --source "$src/main.goose" --tree "$src" --prove-literals -O2
+./gooxedo replay build/literals-.../literals.json
+```
+
+[The checker](trusted/literals.py) scans original source bytes and
+checks the integer payload, high-bit marker and representable range
+at every integer node linked to a decimal, hexadecimal or byte literal.
+It checks each copy and requires at least one node per token. Untyped
+rows have no range check against a destination type. Synthesized
+integers with an operator token are counted separately.
+
+[Bend](src/Literal.bend) proves that the pre-multiplication overflow
+test is equivalent to checking the mathematical result. It also proves
+by induction that repeated modular multiplication and addition on
+decoded digits gives the mathematical value when every prefix fits.
+The receipt specializes both laws to bases 10 and 16. The checker
+matches the short decimal update and the general update in the
+`lex_tokens` Wasm body. It trusts digit decoding, local assignment,
+the control flow between these instruction sequences and the mapping
+of the source and instructions to the arithmetic laws. The proofs
+leave floating point, escape processing and whole-lexer behavior open.
+
+To check the real token stream, pass the receipt and its matching
+library build to both tests. Use `-O0` on both commands for the
+unoptimized build.
+
+```sh
+goosew --library -O2 "$src/main.goose" -o build/lexer.wasm
+python3 tests/literals.py "$receipt" build/lexer.wasm
+node tests/literals.mjs "$receipt" build/lexer.wasm
+```
+
 ### Binary operator precedence
 
 ```sh
