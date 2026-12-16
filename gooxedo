@@ -539,6 +539,10 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             receipt["assumptions"].append(
                 f"Record parameter {writable} is writable and disjoint from every read-only input. "
                 "The result is the final projection of that record.")
+        elif captured.evidence["functions"][0].get("guarded_push"):
+            receipt["assumptions"].append(
+                "The exclusive record stores disjoint array references. Only its append destination "
+                "can change. The result is that table after evaluating the guard.")
         elif not captured.results:
             receipt["assumptions"].append(
                 "The referenced record is exclusive and disjoint from all other inputs. "

@@ -408,7 +408,8 @@ class Target:
             locals_ = f"W.FlagAt{{{a & 127}n, {a >> 7 & 127}n, {a >> 14}n, p{i}, {locals_}}}"
         first = 0
         for index, layout in enumerate(capture.records):
-            writable = not capture.results and not layout["name"].startswith("const ")
+            writable = (not capture.results and not capture.evidence["functions"][0].get("guarded_push")
+                        and not layout["name"].startswith("const "))
             cells = "W.Unknown{}"
             for i, field in reversed(list(enumerate(layout["observed"], first))):
                 if table := field.get("table"):

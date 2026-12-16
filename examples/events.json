@@ -1,0 +1,3 @@
+[
+  {"function": "cg_record", "module": "codegen.goose", "proofs": "events/record", "contracts": "events/record/conditions.json"}
+]

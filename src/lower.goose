@@ -1793,6 +1793,7 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     id = ir.nodes[f.right].first;
     if edits(ir, f) {
         if id < 0 { reject(ir, f, "empty record body"); }
+        if emit_guarded_push(Context { ir, bindings, f, -1 }, id, work, out) { return; }
         while id >= 0 {
             let action = ir.nodes[id];
             // The checker wraps a final void expression in a return.
@@ -1938,10 +1939,18 @@ fn push_item(c: Context, item_id: i64, element: i64, work: Work&, out: u8[>..]&)
            ir.nodes[value.left].integer == 1 && ir.nodes[value.left].ty == I64 &&
            ir.nodes[value.left].coerced < 0 {
             out.append("R.minus_one32()");
+        } else if part.ty == U8 && value.ty == U8 && value.kind == N_CAST &&
+                  (value.flags & F_WRAPPING_CAST) == 0 && value.left >= 0 &&
+                  ir.nodes[value.left].kind == N_NAME && ir.nodes[value.left].ty == I64 {
+            out.append("S.apply(~S.narrow, S.word(8n), S.checked_signed(S.Exact{}, 8n, ");
+            expr(c, value.left, work, out);
+            out.append("))");
         } else if (part.ty == I64 || part.ty == I32 || part.ty == U8) && value.ty == part.ty &&
                   ((value.kind == N_INTEGER && value.integer == 0) ||
-                   (value.kind == N_CAST && part.ty == I32 && (value.flags & F_WRAPPING_CAST) == 0 && value.left >= 0 &&
-                    ir.nodes[value.left].kind == N_NAME && ir.nodes[value.left].ty == I64)) {
+                   (value.kind == N_CAST && part.ty == I32 &&
+                    (value.flags & F_WRAPPING_CAST) == 0 && value.left >= 0 &&
+                    (ir.nodes[value.left].kind == N_NAME || ir.nodes[value.left].kind == N_CALL) &&
+                    ir.nodes[value.left].ty == I64)) {
             expr(c, part.right, work, out);
         } else { reject(ir, value, "unsupported table initializer"); }
         out.append(", ");
@@ -1952,6 +1961,42 @@ fn push_item(c: Context, item_id: i64, element: i64, work: Work&, out: u8[>..]&)
     if field >= 0 { reject(ir, item, "incomplete table initializer"); }
     out.append("R.empty()");
     for i in count { out.push(')'); }
+}
+
+// A terminal conditional push discards the reference returned by push.
+// The observable result is the receiver table on both paths.
+fn emit_guarded_push(c: Context, id: i64, work: Work&, out: u8[>..]&) -> bool {
+    let ir = c.ir;
+    let ret = ir.nodes[id];
+    if ret.kind != N_RETURN || ret.next >= 0 || ret.first < 0 || ret.symbol != c.function.symbol { return false; }
+    let branch = ir.nodes[ret.first];
+    if branch.kind != N_IF || branch.next >= 0 || branch.left < 0 || branch.right < 0 ||
+       branch.ty != 0 || branch.third >= 0 || ir.nodes[branch.left].ty != BOOL { return false; }
+    let arm = ir.nodes[branch.right];
+    if arm.kind != N_BLOCK || arm.first < 0 { return false; }
+    let call = ir.nodes[arm.first];
+    if !push_builtin(ir, call) { return false; }
+    if call.next >= 0 || call.left < 0 || ir.nodes[call.left].kind != N_NAME ||
+       ir.nodes[call.left].symbol != call.symbol || call.first < 0 || call.ty < 0 ||
+       call.coerced >= 0 || (call.flags & F_DISPATCH) != 0 { reject(ir, call, "expected a single push"); }
+    let receiver = ir.nodes[call.first];
+    let element = row_type(ir, receiver.ty);
+    let result = ir.types[call.ty];
+    if element < 0 || receiver.next < 0 || receiver.coerced >= 0 || ir.types[receiver.ty].flags != 0 ||
+       result.kind != 7 || result.element != element || result.flags != 0 {
+        reject(ir, receiver, "expected a mutable dynamic table");
+    }
+    let slot, ordinal = member(c, receiver, work, true);
+    if slot != 0 || ir.types[ir.nodes[c.function.first].ty].flags != 0 {
+        reject(ir, receiver, "expected an exclusive leading record");
+    }
+    work.row_push = true;
+    out.append("  S.choose(");
+    expr(c, branch.left, work, out);
+    out.append(str(", S.apply(~S.push_row, S.member(v0, ", ordinal, "n), "));
+    push_item(c, receiver.next, element, work, out);
+    out.append(str("), S.member(v0, ", ordinal, "n))\n\n"));
+    return true;
 }
 
 fn emit_push(c: Context, id: i64, work: Work&, out: u8[>..]&) {

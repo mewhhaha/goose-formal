@@ -591,7 +591,8 @@ class Projection:
             info = {"ordinal": ordinal, "type": ty, "name": token["text"], "offset": offset}
             present = next((f for f in ref["observed"] if f["ordinal"] == ordinal), None)
             if indexed:
-                require(self.functions[next(iter(self.functions))]["results"], "table access in an update")
+                root = self.functions[next(iter(self.functions))]
+                require(root["results"] or root.get("guarded_push"), "table access in an update")
                 if not present:
                     info["table"] = self.table_layout(ty)
             else:
@@ -951,7 +952,12 @@ class Projection:
         require(block["kind"] == 11, "expected function body")
         statements = list(chain(self.nodes, block["first"]))
         prefixes = []
-        if projected and not results:
+        if projected and not results and self.is_guarded_push(statements):
+            require(len(references) == 1 and row(self.types, projected["id"])["flags"] == 0,
+                    "expected an exclusive leading record")
+            entry["guarded_push"] = True
+            tree = self.guarded_push(fn, statements[0], scope, entry)
+        elif projected and not results:
             require(statements, "empty record body")
             writable = [i for i, r in enumerate(references) if row(self.types, r["id"])["flags"] == 0]
             require(len(writable) == 1, "expected one writable record")
@@ -1034,11 +1040,15 @@ class Projection:
                 require(literal["kind"] == 12 and literal["integer"] == 1 and literal["token"] == one["token"],
                         "push default magnitude differs from declaration")
             return "G.MaskWord{32n}"
-        require(not default and ty == value["type_id"] == 4 and value["kind"] == 45
-                and token["text"] == "as" and not value["flags"] & 512
-                and row(self.nodes, value["left"])["kind"] == 17
-                and row(self.nodes, value["left"])["type_id"] == 5,
+        require(not default and ty == value["type_id"] and ty in (4, 6) and value["kind"] == 45
+                and token["text"] == "as" and not value["flags"] & 512, "unsupported push initializer")
+        operand = row(self.nodes, value["left"])
+        require(operand["type_id"] == 5 and (operand["kind"] == 17 or
+                (operand["kind"] == 20 and row(self.symbols, operand["symbol"])["flags"] == 65)),
                 "unsupported push initializer")
+        if ty == 6:
+            require(operand["kind"] == 17, "expected a byte cast of an i64 parameter")
+            return "G.Narrow{8n, G.CheckedSigned{8n, " + self.term(operand["id"], scope) + "}}"
         return self.term(value["id"], scope)
 
     def push_item(self, item, table, scope, entry):
@@ -1072,6 +1082,49 @@ class Projection:
         for cell in reversed(cells):
             result = f"G.RowCell{{{cell}, {result}}}"
         return result
+
+    def is_guarded_push(self, statements):
+        if len(statements) != 1 or statements[0]["kind"] != 33 or statements[0]["first"] < 0:
+            return False
+        test = row(self.nodes, statements[0]["first"])
+        if test["kind"] != 27 or test["right"] < 0:
+            return False
+        arm = row(self.nodes, test["right"])
+        if arm["kind"] != 11 or arm["first"] < 0:
+            return False
+        call = row(self.nodes, arm["first"])
+        return call["kind"] == 20 and row(self.tokens, call["token"])["text"] == "push"
+
+    def guarded_push(self, fn, ret, scope, entry):
+        test = row(self.nodes, ret["first"])
+        arm = row(self.nodes, test["right"])
+        call = row(self.nodes, arm["first"])
+        for node in (ret, test, arm, call):
+            self.record(node)
+            require(node["coerced_type"] == node["captures"] == node["next"] == -1,
+                    "expected one conditional append")
+        require(ret["symbol"] == fn["symbol"] and test["type_id"] == 0 and test["third"] == -1
+                and row(self.nodes, test["left"])["type_id"] == 1, "wrong conditional append guard")
+        guard = self.term(test["left"], scope)
+        label = row(self.nodes, call["left"])
+        sym = row(self.symbols, call["symbol"])
+        args = list(chain(self.nodes, call["first"]))
+        require(self.record(label)["text"] == "push" and label["kind"] == 17
+                and label["symbol"] == sym["id"] and sym["flags"] == 65 and sym["node"] == -1
+                and row(self.tokens, sym["name_token"])["text"] == "push" and len(args) == 2,
+                "expected the two-argument push builtin")
+        receiver, item = args
+        tab, table = self.member(receiver, scope, indexed=True)
+        result = row(self.types, call["type_id"])
+        require(table["mode"] == "dynamic" and table["fields"] and row(self.types, receiver["type_id"])["flags"] == 0
+                and result["kind"] == 7 and result["element"] == table["row"] and result["flags"] == 0,
+                "expected a mutable dynamic record array")
+        payload = self.push_item(item, table, scope, entry)
+        entry["append_field"] = entry["projected"]["fields"].index(receiver["symbol"])
+        table["append"] = True
+        for part in chain(self.nodes, item["first"]):
+            self.observe_column(part, table)
+        return f"G.If{{{guard}, G.PushRow{{{tab}, {payload}}}, {tab}}}"
 
     def push_return(self, fn, statements, scope):
         """Return the saved index and the updated table as a single outcome."""

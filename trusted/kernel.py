@@ -491,9 +491,16 @@ def audit_inputs(kernel, signature, capture, function, target):
     record = next_pointer + sum(t == 12 or t in slices for t in params)
     addresses = {}
     next_table = record + len(groups)
+    if root.get("guarded_push"):
+        destinations = [f for f in fields if f.get("table", {}).get("append")]
+        if (root["results"] or len(groups) != 1 or len(destinations) != 1
+                or destinations[0]["ordinal"] != root.get("append_field")
+                or destinations[0]["table"]["mode"] != "dynamic"
+                or root.get("append_count", 1) != 1):
+            raise ValueError("invalid conditional append target")
     for i, field in enumerate(fields):
         if table := field.get("table"):
-            if not root["results"]:
+            if not root["results"] and not root.get("guarded_push"):
                 raise ValueError("unsupported writable table argument")
             addresses[i] = next_table
             next_table += 1 + int(table["mode"] == "dynamic")
@@ -506,7 +513,8 @@ def audit_inputs(kernel, signature, capture, function, target):
         frame = constructor("Wasm_3a_ImageAt", nat(a & 127), nat(a >> 7 & 127),
                             nat(a >> 14), f"x{next_table + pos}", vector(map(nat, image["bytes"])), frame)
     for position, (first, observed) in enumerate(groups):
-        mutable = not root["results"] and not records[position]["name"].startswith("const ")
+        mutable = (not root["results"] and not root.get("guarded_push")
+                   and not records[position]["name"].startswith("const "))
         value = "Semantics_3a_blank"
         cells = constructor("Wasm_3a_Unknown")
         for i, field in reversed(list(enumerate(observed, first))):

@@ -2323,6 +2323,13 @@ def appended(index: Slot, rows: List<&2,List<&2,Nat>>) -> S.Value:
 # Decode an ABI result only when the original global has been restored.
 def observe(f: Flow) -> S.Value:
   match f:
+    # A conditional, void row push can stop without touching the table.
+    # The successful push path must still publish exactly one whole row.
+    case Run{ls,EmptyStack{},Writing{Saved{},Nil{},Nil{},0n,0n,cap,Area{0n,mem,Building{stride,1n,layout,cols,xs,Nil{},False{},Nil{}}}}}:
+      S.table(xs)
+    case Run{ls,EmptyStack{},Writing{Saved{},Nil{},Nil{},1n,+pos,+cap,Area{0n,mem,Building{stride,1n,layout,cols,xs,Nil{},False{},row <> Nil{}}}}}:
+      ok = Bool.and(Nat.is_eq(pos,cap),Nat.is_eq(pos,stride))
+      S.choose(S.bit(ok),S.table(S.extend_cells(xs,row)),S.Fault{})
     case Run{ls,Push{idx,EmptyStack{}},Writing{Saved{},Nil{},Nil{},n,+cursor,cap,Area{0n,mem,Building{stride,+limit,layout,cols,xs,Nil{},False{},added}}}}:
       exact = Bool.and(Nat.is_eq(n,limit),Bool.and(Nat.is_eq(cursor,cap),Nat.is_eq(cursor,Nat.mul(limit,stride))))
       S.choose(S.bit(exact),appended(idx,materialized_rows(added,xs)),S.Fault{})
