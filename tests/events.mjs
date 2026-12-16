@@ -67,7 +67,7 @@ function check(enabled, offset, prior, op, arg, args, params = 7n) {
   memory.writeBigInt64LE(params, owner + 115);
   const extra = prior ? 23 : 0;
   const event = array(0, 1024, 4097, prior, 9, 9 + extra);
-  const emit = array(5, 1072, 8195, offset, 1, 11 + extra);
+  const emit = array(5, 1072, 8195, offset, 1, (wasm.spare_bytes ?? 0) + extra);
   const local = array(9, 1120, 16389, localCount, 8, 8 + extra);
   const expected = Buffer.from(memory);
   if (enabled && (!indexed || arg >= params)) {
@@ -109,14 +109,14 @@ for (const enabled of [false, true]) {
         break;
       case "cg_get":
       case "cg_set":
-        for (const arg of [0n, 6n, 7n, 127n, 128n, 16383n, 16384n, 2147483647n]) {
+        for (const arg of [-2147483648n, -1n, 0n, 6n, 7n, 127n, 128n, 16383n, 16384n, 2147483647n]) {
           check(enabled, offset, prior, name === "cg_get" ? 32 : 33, arg, [arg]);
         }
         break;
       case "cg_save":
       case "cg_tee":
-        for (const slot of [0n, 127n, 128n, 16383n, 16384n, 2147483647n]) {
-          const params = slot > 4n ? slot - 4n : 0n;
+        for (const slot of [-1n, 0n, 127n, 128n, 16383n, 16384n, 2147483647n]) {
+          const params = slot > 4n ? slot - 4n : slot;
           check(enabled, offset, prior, name === "cg_save" ? 33 : 34, slot, [prior ? 126n : 127n], params);
         }
         break;
@@ -124,4 +124,8 @@ for (const enabled of [false, true]) {
     }
   }
 }
-console.log(name, "passed", count, "compiler emission cases at -O" + wasm.optimization);
+if (process.argv[3] === "--json") {
+  console.log(JSON.stringify({name, count, optimization: wasm.optimization}));
+} else {
+  console.log(name, "passed", count, "compiler emission cases at -O" + wasm.optimization);
+}

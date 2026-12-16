@@ -33,7 +33,27 @@ CONTROL = [
     ("wrong code length", "20032005360204", "20032005360200"),
 ]
 
-CASES = {"cg_record": RECORD, "cg_control": CONTROL}
+def access(opcode, other):
+    return [
+        ("parameter boundary", "29030059450d00", "29030055450d00"),
+        ("event opcode", f"41{opcode}21092005", f"41{other}21092005"),
+        ("two-byte threshold", "428080015a0d00", "428180015a0d00"),
+        ("slow path opcode", f"41{opcode}2104200328", f"41{other}2104200328"),
+    ]
+
+
+def allocate(opcode, other):
+    return [
+        ("event operand is type", "2004a7210e", "2001a7210e"),
+        ("slow path opcode", f"41{opcode}2109200828", f"41{other}2109200828"),
+        ("return input type", "200321020c000b2007", "200121020c000b2007"),
+        ("different event copy base", "200a410910fd174109fc0a", "2007410910fd174109fc0a"),
+    ]
+
+
+CASES = {"cg_record": RECORD, "cg_control": CONTROL,
+         "cg_get": access("20", "21"), "cg_set": access("21", "20"),
+         "cg_save": allocate("21", "22"), "cg_tee": allocate("22", "21")}
 
 
 def check_source(folder):
@@ -42,11 +62,24 @@ def check_source(folder):
     ir["pointer_bytes"] = rows["pointer_bytes"]
     root = json.loads((folder / "capture.json").read_bytes())["root"]
     nodes = ir["nodes"]
-    parts = [n for n in nodes.values() if n["kind"] == 48]
-    start, operand, opcode = sorted(parts, key=lambda n: nodes[n["symbol"]]["integer"])
-    branch, = [n for n in nodes.values() if n["kind"] == 27]
-    changes = [(branch, "third", branch["right"]), (opcode, "symbol", operand["symbol"]),
-               (nodes[operand["symbol"]], "integer", 0), (nodes[start["right"]], "flags", 512)]
+    original = capture.capture_root(ir, root)
+    if original.emission:
+        body = list(capture.chain(capture.ReadTable(nodes), nodes[nodes[root]["right"]]["first"]))
+        saved = original.emission["allocates"]
+        event, code = body[1:3] if saved else body
+        receiver = nodes[code["first"]]
+        changes = [(receiver, "symbol", original.projected["fields"][original.emission["events"]]),
+                   (code, "captures", 0), (code, "next", code["first"])]
+        if saved:
+            changes.append((nodes[body[-1]["first"]], "symbol", nodes[nodes[nodes[root]["first"]]["next"]]["symbol"]))
+        elif event["kind"] == 27:
+            changes.append((event, "third", event["right"]))
+    else:
+        parts = [n for n in nodes.values() if n["kind"] == 48]
+        start, operand, opcode = sorted(parts, key=lambda n: nodes[n["symbol"]]["integer"])
+        branch, = [n for n in nodes.values() if n["kind"] == 27]
+        changes = [(branch, "third", branch["right"]), (opcode, "symbol", operand["symbol"]),
+                   (nodes[operand["symbol"]], "integer", 0), (nodes[start["right"]], "flags", 512)]
     for node, key, wrong in changes:
         prior = node[key]
         assert prior != wrong
@@ -87,7 +120,8 @@ def reject(folder, record, cases):
             path.write_text(source.replace(original, quote(altered)))
             run = subprocess.run(["bend", "Verify.bend", "--verdict"], capture_output=True, cwd=case, text=True)
             diagnostic = run.stdout + run.stderr
-            if run.returncode == 0 or "Location: Target.execution\n" not in diagnostic:
+            goal = "Target.execution" if record["function"] in ("cg_record", "cg_control") else "program"
+            if run.returncode == 0 or f"Location: {goal}\n" not in diagnostic:
                 raise AssertionError(f"unexpected {label} verdict: {diagnostic[-470:]}")
     print(record["function"], "rejected", len(cases), "type-correct changes during Bend execution")
 
@@ -98,8 +132,7 @@ def check(folder):
             "compiled", "certified"} <= record["checks"].keys()
     capture.replay_rows(folder)
     subprocess.run(["node", ROOT / "tests/events.mjs", folder], check=True)
-    if record["function"] == "cg_record":
-        check_source(folder)
+    check_source(folder)
     if record["wasm"]["optimization"] == 2:
         reject(folder, record, CASES[record["function"]])
 

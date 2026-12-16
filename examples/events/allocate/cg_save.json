@@ -1,0 +1,4 @@
+[{"function":"cg_save","requires":["&&",
+  ["add-safe",["field","f","params"],["len",["field","f","locals"]]],
+  ["&&",["fits-i32",["len",["field","f","code"]]],
+        ["fits-i32",["i64.add",["field","f","params"],["len",["field","f","locals"]]]]]]}]

@@ -2888,7 +2888,7 @@ def writer_locals(ls: Locals, +out: Slot) -> Locals:
     case SetAt{i,v,old}: SetAt{i,emit_scalar(v),writer_locals(old,out)}
     case _: BaseLocals{}
 
-def emit_bytes(flow: Flow, +allocated: Allocation, +out: Slot, +tail: Code, +m: Nat) -> S.Value:
+def emit_bytes(flow: Flow, +allocated: Allocation, +out: Slot, +tail: Code, +m: Nat, +fuel: Nat) -> S.Value:
   match flow out:
     case Run{+ls,EmptyStack{},Writing{Saved{},Nil{},Nil{},n,pos,cap,Area{+top,mem,image}}}
          Record{r,0n,Cell{off,Output{h,+xs,+room,Unknown{}},Unknown{}}}:
@@ -2897,22 +2897,22 @@ def emit_bytes(flow: Flow, +allocated: Allocation, +out: Slot, +tail: Code, +m: 
       output : Slot = Record{r,0n,Cell{off,Output{h,xs,room,Unknown{}},Unknown{}}}
       next : State = Writing{Saved{},xs,Nil{},0n,0n,room,Area{top,BaseLocals{},Unknown{}}}
       start : Flow = Run{writer_locals(ls,output),EmptyStack{},next}
-      emit_finish(allocated,events,exec(tail,start,m))
+      emit_finish(allocated,events,limited(tail,start,m,fuel))
     case Fork{b,y,n} dest:
       +dest = dest
-      S.choose(S.bit(b),emit_bytes(y,allocated,dest,tail,m),emit_bytes(n,allocated,dest,tail,m))
+      S.choose(S.bit(b),emit_bytes(y,allocated,dest,tail,m,fuel),emit_bytes(n,allocated,dest,tail,m,fuel))
     case _ _: S.Fault{}
 
 # Optimized code wraps the inlined event in a block. Without inlining
 # it is a direct call with three arguments. Both execute in full.
-def emit_event(body: Code, exit: Code, f: Flow, allocated: Allocation, out: Slot, +m: Nat) -> S.Value:
+def emit_event(body: Code, exit: Code, f: Flow, allocated: Allocation, out: Slot, +m: Nat, +fuel: Nat) -> S.Value:
   match body:
     case Step{i,next}:
-      emit_event(next,exit,exec(Step{i,End{}},f,m),allocated,out,m)
+      emit_event(next,exit,exec(Step{i,End{}},f,m),allocated,out,m,fuel)
     case Block{inner,next}:
-      emit_bytes(exec(Block{inner,End{}},f,m),allocated,out,Block{next,exit},m)
+      emit_bytes(exec(Block{inner,End{}},f,m),allocated,out,Block{next,exit},m,fuel)
     case Call{index,3n,fn,next}:
-      emit_bytes(exec(Call{index,3n,fn,End{}},f,m),allocated,out,Block{next,exit},m)
+      emit_bytes(exec(Call{index,3n,fn,End{}},f,m),allocated,out,Block{next,exit},m,fuel)
     case _: S.Fault{}
 
 def frame_locals(ls: Locals, base: Locals) -> Locals:
@@ -2922,27 +2922,27 @@ def frame_locals(ls: Locals, base: Locals) -> Locals:
     case _: BaseLocals{}
 
 def emit_start(body: Code, exit: Code, frame: Locals, top: Nat, record: Slot, arg: Nat, stack: Stack,
-               allocated: Allocation, out: Slot, m: Nat) -> S.Value:
+               allocated: Allocation, out: Slot, m: Nat, +fuel: Nat) -> S.Value:
   match record:
     case Record{r,0n,Cell{off,Header{h,Rows{p,9n,Reserved{+layout},+xs}},fields}}:
       record : Slot = Record{r,0n,Cell{off,Header{h,Rows{p,9n,Reserved{layout},xs}},fields}}
       image : Slot = Building{9n,1n,layout,layout,xs,Nil{},False{},Nil{}}
       ls : Locals = SetAt{1n,Long{arg},SetAt{0n,record,BaseLocals{}}}
       st : State = Writing{Saved{},Nil{},Nil{},0n,0n,9n,Area{top,BaseLocals{},image}}
-      emit_event(body,exit,Run{frame_locals(frame,ls),stack,st},allocated,out,m)
+      emit_event(body,exit,Run{frame_locals(frame,ls),stack,st},allocated,out,m,fuel)
     case _: S.Fault{}
 
 def emit_local(result: S.Value, tail: Code, exit: Code, frame: Locals, top: Nat, record: Slot,
-               arg: Nat, out: Slot, m: Nat) -> S.Value:
+               arg: Nat, out: Slot, m: Nat, +fuel: Nat) -> S.Value:
   match result:
     case S.Good{S.Pair{S.Word{i},S.Table{rows}}}:
-      emit_start(tail,exit,frame,top,record,arg,Push{Long{i},EmptyStack{}},Allocated{rows},out,m)
+      emit_start(tail,exit,frame,top,record,arg,Push{Long{i},EmptyStack{}},Allocated{rows},out,m,fuel)
     case _: S.Fault{}
 
 # Give the allocation call only the local table and its scalar inputs.
 # A zero scratch budget prevents it from borrowing the caller's frame.
 def emit_body(rest: Slot, body: Code, exit: Code, frame: Locals, top: Nat, r: Nat, +arg: Nat, prefix: Slot,
-              out: Slot, +m: Nat) -> S.Value:
+              out: Slot, +m: Nat, +fuel: Nat) -> S.Value:
   match rest body:
     case Cell{off,Header{h,Rows{p,8n,Reserved{layout},xs}},fields}
          Step{Get{0n},Step{Get{1n},Call{idx,2n,fn,tail}}}:
@@ -2950,46 +2950,51 @@ def emit_body(rest: Slot, body: Code, exit: Code, frame: Locals, top: Nat, r: Na
       +r = r
       local : Slot = Record{r,0n,Cell{off,header,fields}}
       ls : Locals = SetAt{1n,Long{arg},SetAt{0n,local,BaseLocals{}}}
-      emit_local(run_in(fn,ls,m,10n,0n),tail,exit,frame,top,Record{r,0n,prefix},arg,out,m)
+      emit_local(run_in(fn,ls,m,10n,0n),tail,exit,frame,top,Record{r,0n,prefix},arg,out,m,fuel)
     case Unknown{} code:
-      emit_start(code,exit,frame,top,Record{r,0n,prefix},arg,EmptyStack{},NoAllocation{},out,m)
+      emit_start(code,exit,frame,top,Record{r,0n,prefix},arg,EmptyStack{},NoAllocation{},out,m,fuel)
     case Cell{at,Long{x},Unknown{}} code:
       match prefix:
         case Cell{a,v,Cell{b,w,Cell{c,u,Unknown{}}}}:
           fields : Slot = Cell{a,v,Cell{b,w,Cell{c,u,Cell{at,Long{x},Unknown{}}}}}
-          emit_start(code,exit,frame,top,Record{r,0n,fields},arg,EmptyStack{},NoAllocation{},out,m)
+          emit_start(code,exit,frame,top,Record{r,0n,fields},arg,EmptyStack{},NoAllocation{},out,m,fuel)
         case _: S.Fault{}
     case _ _: S.Fault{}
 
-def emit_inputs(body: Code, exit: Code, frame: Locals, top: Nat, ls: Locals, room: Nat, m: Nat) -> S.Value:
+def emit_inputs(body: Code, exit: Code, frame: Locals, top: Nat, ls: Locals, room: Nat, m: Nat, +fuel: Nat) -> S.Value:
   match ls:
     case SetAt{1n,Long{arg},SetAt{0n,Record{+r,0n,Cell{a,table,Cell{b,flag,Cell{+c,Header{+h,Packed{p,n,+xs}},rest}}}},BaseLocals{}}}:
       prefix : Slot = Cell{a,table,Cell{b,flag,Cell{c,Header{h,Packed{p,n,xs}},Unknown{}}}}
       out : Slot = Record{r,0n,Cell{c,Output{h,xs,room,Unknown{}},Unknown{}}}
-      emit_body(rest,body,exit,frame,top,r,arg,prefix,out,m)
+      emit_body(rest,body,exit,frame,top,r,arg,prefix,out,m,fuel)
     case _: S.Fault{}
 
-def emit_ready(f: Flow, +body: Code, +exit: Code, +ls: Locals, +room: Nat, +m: Nat) -> S.Value:
+def emit_ready(f: Flow, +body: Code, +exit: Code, +ls: Locals, +room: Nat, +m: Nat, +fuel: Nat) -> S.Value:
   match f:
     case Fork{b,y,n}:
-      S.choose(S.bit(b),emit_ready(y,body,exit,ls,room,m),emit_ready(n,body,exit,ls,room,m))
+      S.choose(S.bit(b),emit_ready(y,body,exit,ls,room,m,fuel),emit_ready(n,body,exit,ls,room,m,fuel))
     case Run{frame,EmptyStack{},Plain{Saved{}}}:
-      emit_inputs(body,exit,frame,0n,ls,room,m)
+      emit_inputs(body,exit,frame,0n,ls,room,m,fuel)
     case Run{frame,EmptyStack{},Copying{Saved{},top,Unknown{}}}:
-      emit_inputs(body,exit,frame,top,ls,room,m)
+      emit_inputs(body,exit,frame,top,ls,room,m,fuel)
     case _: S.Fault{}
 
 # Run the stack reservation before opening any output. An unsupported
 # prologue, unbalanced stack or control transfer across a cut fails.
-def emit_head(code: Code, f: Flow, ls: Locals, room: Nat, +m: Nat) -> S.Value:
+def emit_head(code: Code, f: Flow, ls: Locals, room: Nat, +m: Nat, +fuel: Nat) -> S.Value:
   match code f:
     case Step{i,tail} start:
-      emit_head(tail,exec(Step{i,End{}},start,m),ls,room,m)
+      emit_head(tail,exec(Step{i,End{}},start,m),ls,room,m,fuel)
     case IfVoid{yes,tail} start:
-      emit_head(tail,exec(IfVoid{yes,End{}},start,m),ls,room,m)
+      emit_head(tail,exec(IfVoid{yes,End{}},start,m),ls,room,m,fuel)
     case Block{body,exit} start:
-      emit_ready(start,body,exit,ls,room,m)
+      emit_ready(start,body,exit,ls,room,m,fuel)
     case _ _: S.Fault{}
 
+# Expose loop fuel for a symbolic byte-writer proof. The public entry
+# always uses ten visits, enough for a full unsigned i64 operand.
+def emit_with(code: Code, ls: Locals, m: Nat, room: Nat, fuel: Nat) -> S.Value:
+  emit_head(code,Run{BaseLocals{},EmptyStack{},Plain{Saved{}}},ls,room,m,fuel)
+
 def emit(code: Code, ls: Locals, m: Nat, room: Nat) -> S.Value:
-  emit_head(code,Run{BaseLocals{},EmptyStack{},Plain{Saved{}}},ls,room,m)
+  emit_with(code,ls,m,room,10n)

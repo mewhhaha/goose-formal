@@ -2105,11 +2105,17 @@ fn emit_guarded_push(c: Context, id: i64, work: Work&, out: u8[>..]&) -> bool {
         reject(ir, receiver, "expected an exclusive leading record");
     }
     work.row_push = true;
-    out.append("  S.choose(");
+    // Arguments are evaluated before we inspect the guard. In particular
+    // a saved index may still carry a failed checked addition.
+    out.append("  ");
+    for i in c.bindings.len { out.append(str("S.seq(v", i, ", ")); }
+    out.append("S.choose(");
     expr(c, branch.left, work, out);
     out.append(str(", S.apply(~S.push_row, S.member(v0, ", ordinal, "n), "));
     push_item(c, receiver.next, element, work, out);
-    out.append(str("), S.member(v0, ", ordinal, "n))\n\n"));
+    out.append(str("), S.member(v0, ", ordinal, "n))"));
+    for i in c.bindings.len { out.push(')'); }
+    out.append("\n\n");
     return true;
 }
 
