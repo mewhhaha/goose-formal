@@ -11,9 +11,11 @@ The [baseline](manifest.md#unverified-functions-by-category) is **215 of
 failure. Of these, 395 first fail in another function. They are already
 included in the 2,588. Keep this snapshot fixed throughout the plan.
 
-The [current coverage plan](coverage-plan.md) starts at 229 replays.
-It groups work by reusable proof rules and ranks remaining functions
-from each new full report. The first target is 239 replays through M3.
+The [current coverage plan](coverage-plan.md) started at 229 replays.
+All gates through M3 passed at 239 and again at 242. The first failing
+gate is M4. Its four required functions still lack proofs. The current
+total exceeds the M4 minimum because three exact text proofs and other
+functions outside the named pilots also passed.
 
 ## Milestones and acceptance criteria
 

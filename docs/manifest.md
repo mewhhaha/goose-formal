@@ -18,6 +18,20 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## Static byte views
+
+Full replay with the proof plan at `b1db6e9` checked **242 of 2,803**
+implemented functions (8.63%). **2,561 remain unverified**. Of the 242
+proofs, 139 have no source entry condition and 103 have one. Source
+projection accepts 251 functions. Nine still need proofs.
+
+The three [exact text laws](../examples/static_views) cover
+`check_const_what`, `check_const_kind_name` and `cg_host_name`. They
+check the sequence of returned bytes for every input, including unknown
+integer IDs. See the [limits on returned views](trust.md#parser-lookahead-and-keyword-bytes).
+The new functions introduce no calls. All 229 members from M1 retain
+their law files, contracts, models, captured expressions and Wasm targets.
+
 ## M2 and M3 coverage
 
 The [first ten proofs](coverage-plan.md#results-from-the-first-ten)
@@ -450,6 +464,7 @@ preservation obligations.
 | 4efa40c | 251 | 236 | 236 | 236 | 2,567 |
 | 4128b06 | 251 | 238 | 238 | 238 | 2,565 |
 | 0073025 | 251 | 239 | 239 | 239 | 2,564 |
+| b1db6e9 | 251 | 242 | 242 | 242 | 2,561 |
 
 At the 215-body checkpoint the captured direct calls included 116 unconditional pairs, seven
 conditional pairs with matching rules and three pairs reaching a

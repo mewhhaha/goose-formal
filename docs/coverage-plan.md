@@ -9,6 +9,23 @@ to the start of that build, including work on shared rules and earlier
 checks. Builds overlapped implementation. This single batch does not
 establish a steady proof rate.
 
+**The latest full replay reached 242** with three additional proofs
+outside the original 40. [Static byte views](manifest.md#static-byte-views)
+let five more functions decode. Three now prove the exact bytes they
+return. The other two, `cc_physical_load_name` and
+`cc_parallel_range_name`, still failed the Wasm execution proof in
+focused trials. [Adding the three functions](performance.md#add-a-batch-to-an-existing-compiler-replay)
+took 107 seconds before a 758-second full replay. The 13 new proofs
+took about 92 minutes elapsed from the plan commit through replay,
+including overlapping experiments and tests.
+
+**Next**, the two by-value record pushes share a copy operation and
+already have runtime checks. They could add two proofs with moderate
+effort. A general rule for conditional writes across calls costs more
+because it must track aliasing, order and untouched fields. It could
+also address the 17 callers blocked on memo updates. Neither estimate
+counts as coverage.
+
 The [milestones](implementation-plan.md#milestones-and-acceptance-criteria)
 define what counts. This plan orders the work across milestones. It keeps
 their named requirements, including the original M8 set.
@@ -54,7 +71,9 @@ scan or newly eligible caller earns proof credit.
   changed expanded default. [The specialization audit](implementation-plan.md)
   also checks both generated `same_bytes` bodies.
 
-Run the focused checks against the corresponding full module with
+The three static view functions added 48 runtime cases, 24 mutations of
+initialized data and one redirected pointer. Run the focused checks
+against the current full module with
 
 ```sh
 python3 tests/integer_slices.py "$receipt"
@@ -140,23 +159,23 @@ python3 tools/coverage_queue.py "$report" "$receipt" > build/verification-queue.
 
 Here `report` is the JSON file produced by `tools/manifest.py --replay full`
 and `receipt` is the path to `module.json`. The [queue](../tools/coverage_queue.py)
-is a planning aid. These nested counts were measured on the 229-body replay.
+is a planning aid. These nested counts compare the two full reports.
 
-| Filter applied in sequence | Remaining candidates |
-|---|---:|
-| Unverified | 2,574 |
-| No unverified direct callee in the compiler inventory | 636 |
-| Also no outside, unresolved or dispatch call in the manifest | 564 |
-| Also has an ordinary Wasm body | 563 |
-| Also passes a preliminary instruction scan | 372 |
-| Also has at most 256 instruction bytes | 72 |
+| Filter applied in sequence | At 229 | At 242 |
+|---|---:|---:|
+| Unverified | 2,574 | 2,561 |
+| No unverified direct callee in the compiler inventory | 636 | 633 |
+| Also no outside, unresolved or dispatch call in the manifest | 564 | 561 |
+| Also has an ordinary Wasm body | 563 | 560 |
+| Also passes a preliminary instruction scan | 372 | 369 |
+| Also has at most 256 instruction bytes | 72 | 67 |
 
 The 256-byte cutoff is a triage choice. The scan reads instructions
 without resolving calls or annotating static images. Builtins, bounds,
 termination, linking and proof obligations remain. A scan failure can
-also disappear with full source context. The 563 emitted bodies above
-are a different set from the original 563 M8 candidates, of which 559
-still lack proofs.
+also disappear with full source context. The emitted bodies above
+are a different set from the original 563 M8 candidates, of which 551
+still lack proofs at 242.
 
 For each unproved body with a successful source projection, the queue
 also runs the Wasm decoder with its actual captured calls, ABI and module
@@ -164,7 +183,8 @@ data. The `backend` column records `decoded`, `blocked` (see
 `backend_error`) or `untried` for a failed source projection. Run the
 queue with the same checkout as the report. At 236 replays, 14 of the
 15 unproved projections passed the instruction scan, but only nine
-decoded. Five need support for returning static views. The sixth failure,
+decoded. Five needed support for returning static views. At 242, eight
+of nine unproved projections decode. The remaining failure,
 `life_paged_get`, also failed the preliminary scan.
 
 The CSV orders roots by missing dependencies, external calls, successful
@@ -187,7 +207,7 @@ and a separate counter update.
   At each batch boundary run the [acceptance commands](implementation-plan.md#run-the-acceptance-checks)
   with the last full report as `--previous`. Advance `--through` only
   when all named gates pass. Reject any lost proof or weakened law.
-  Track the three outstanding captured call pairs separately under M10.
+  Track captured calls outside the top-level plan separately under M10.
 - **Longer term**, use a common description of reads, writes and untouched
   objects across calls, branches and loops. Generate proof obligations
   from that description and keep IR capture independent. Trial it on
