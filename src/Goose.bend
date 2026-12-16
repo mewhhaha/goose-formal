@@ -52,6 +52,7 @@ type Expr is Data:
   SignedShr{operand: Expr, count: Expr}
   Loop{limit: Nat, out: Nat, state: Nat, body: Expr}
   GrowScalar{array: Nat, target: Nat}
+  GrowRecord{array: Nat, target: Nat, bytes: List<&2,Nat>}
   # Iterate over a slice parameter. A fall-through step supplies the
   # next accumulator and index. Other results leave the function.
   Each{source: Nat, item: Nat, index: Nat, acc: Nat, body: Expr, finish: Expr}
@@ -151,6 +152,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
     case Step{out, state, body, rest}:
       S.resume(execute(body,env,policy),
         +a => +b => execute(rest,Bind{state,b,Bind{out,a,env}},policy))
+    case GrowRecord{array, target, bytes}:
+      S.grow_record(lookup(env,array),lookup(env,target),bytes)
     case GrowScalar{array, target}:
       S.grow_scalar(lookup(env,array),lookup(env,target))
     case Loop{limit, out, state, body}:

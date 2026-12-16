@@ -75,7 +75,8 @@ fn growth_type(ir: IR, ty: i64) -> bool {
     let r = ir.types[ty];
     if r.kind != 7 || r.flags != 0 || r.element < 0 { return false; }
     let a = ir.types[r.element];
-    return a.kind == 5 && a.array_kind == 3 && a.storage == 0 && a.flags == 0 && a.count == -1 && (a.element == I32 || a.element == I64);
+    return a.kind == 5 && a.array_kind == 3 && a.storage == 0 && a.flags == 0 && a.count == -1 &&
+           (a.element == I32 || a.element == I64 || (a.element >= 0 && ir.types[a.element].kind == 8));
 }
 
 // Byte arrays also support ordinary writers. Only a terminal while
@@ -1466,9 +1467,58 @@ fn local_assignment(c: Context, n: Node, condition: i64, work: Work&, out: u8[>.
 // keeps a loop node and the interpreter expands only its continuing paths.
 fn growth_node(ir: IR, id: i64, kind: i64) -> Node {
     if id < 0 || ir.nodes[id].kind != kind || ir.nodes[id].coerced >= 0 {
-        fail("unexpected expression in scalar array growth");
+        fail("unexpected expression in array growth");
     }
     return ir.nodes[id];
+}
+
+// Materialize a packed constructor in declaration order. The independent
+// capture checks copied defaults against their source declarations.
+recursive fn growth_bytes(ir: IR, id: i64, ty: i64, data: u8[>..]&) {
+    let v = ir.nodes[id];
+    let t = ir.types[ty];
+    let start = data.len;
+    if t.size <= 0 || t.size > 127 || v.coerced >= 0 { reject(ir, v, "unsupported growth field"); }
+    if v.kind == N_PRODUCT && t.kind == 8 && v.ty == ty {
+        var next = t.first;
+        var binding = v.first;
+        while binding >= 0 {
+            let item = growth_node(ir, binding, N_BINDING);
+            let field = growth_node(ir, next, N_FIELD);
+            if item.symbol != next || field.ty != item.ty || item.right < 0 ||
+               field.integer != data.len - start {
+                reject(ir, item, "expected packed field order");
+            }
+            growth_bytes(ir, item.right, field.ty, data);
+            next = field.next;
+            binding = item.next;
+        }
+        if next >= 0 { reject(ir, v, "missing growth field"); }
+    } else if v.kind == N_ARRAY && v.ty == ty && t.kind == 5 && t.array_kind == 0 {
+        var next = v.first;
+        for i in t.count {
+            if next < 0 { reject(ir, v, "missing array element"); }
+            growth_bytes(ir, next, t.element, data);
+            next = ir.nodes[next].next;
+        }
+        if next >= 0 { reject(ir, v, "extra array element"); }
+    } else if v.kind == N_NAME && ty == U8 && v.ty == ty && v.symbol >= 0 {
+        let decl = growth_node(ir, ir.symbols[v.symbol].declaration, N_VARIABLE);
+        if decl.symbol != v.symbol || decl.right < 0 || ir.nodes[decl.right].kind != N_INTEGER {
+            reject(ir, v, "expected literal byte constant");
+        }
+        growth_bytes(ir, decl.right, ty, data);
+    } else if v.kind == N_UNARY && v.integer == 22 && (ty == I32 || ty == I64) && v.ty == I64 &&
+              v.left >= 0 && ir.nodes[v.left].kind == N_INTEGER && ir.nodes[v.left].integer == 1 {
+        for i in t.size { data.push(255); }
+    } else if v.ty == ty && ((v.kind == N_BOOL && ty == BOOL) ||
+              (v.kind == N_INTEGER && ty >= I8 && ty <= U64)) && v.integer >= 0 && v.integer <= 1 {
+        data.push(v.integer as u8);
+        for i in t.size - 1 { data.push(0); }
+    } else {
+        reject(ir, v, "unexpected constant growth field");
+    }
+    if data.len - start != t.size { reject(ir, v, "wrong packed field size"); }
 }
 
 fn emit_growth(ir: IR, index: i64, out: u8[>..]&) {
@@ -1490,12 +1540,26 @@ fn emit_growth(ir: IR, index: i64, out: u8[>..]&) {
     let body = growth_node(ir, loop_node.right, N_BLOCK);
     let call = growth_node(ir, body.first, N_CALL);
     let dest = growth_node(ir, call.first, N_NAME);
-    let item = growth_node(ir, dest.next, N_INTEGER);
+    let elem = ir.types[ir.types[array.ty].element].element;
     if call.next >= 0 || !ir.tokens[call.token].push_name || dest.symbol != array.symbol ||
-       item.ty != ir.types[ir.types[array.ty].element].element || item.integer != 0 || item.next >= 0 {
-        reject(ir, call, "expected single scalar zero push");
+       dest.next < 0 || ir.nodes[dest.next].ty != elem || ir.nodes[dest.next].next >= 0 {
+        reject(ir, call, "expected one typed push");
     }
-    out.append(str("def fn", index, "(v0: S.Value, v1: S.Value) -> S.Value:\n  S.grow_scalar(v0,v1)\n\n"));
+    out.append(str("def fn", index, "(v0: S.Value, v1: S.Value) -> S.Value:\n  "));
+    if ir.types[elem].kind == 8 {
+        var data: u8[>..] = [];
+        growth_bytes(ir, dest.next, elem, &data);
+        out.append("S.grow_record(v0,v1,[");
+        for byte, i in data {
+            if i != 0 { out.append(","); }
+            out.append(str(byte as i64, "n"));
+        }
+        out.append("])\n\n");
+    } else {
+        let item = growth_node(ir, dest.next, N_INTEGER);
+        if item.integer != 0 { reject(ir, item, "expected scalar zero"); }
+        out.append("S.grow_scalar(v0,v1)\n\n");
+    }
 }
 
 fn emit_writer(ir: IR, index: i64, work: Work&, result: u8[>..]&) {
@@ -2297,8 +2361,14 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
         }
         if buffer_type(ir, ty) || growth_type(ir, ty) {
             if i != 0 { reject(ir, f, "only one leading reference is supported"); }
-            out.append("+p0: List<&2, Nat>");
-            args.append("S.buffer(p0)");
+            let elem = ir.types[ir.types[ty].element].element;
+            if ir.types[elem].kind == 8 {
+                out.append("+p0: List<&2, List<&2, Nat>>");
+                args.append("S.table(p0)");
+            } else {
+                out.append("+p0: List<&2, Nat>");
+                args.append("S.buffer(p0)");
+            }
             i = 1;
             id = ir.nodes[id].next;
             continue;

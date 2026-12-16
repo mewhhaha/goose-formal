@@ -44,6 +44,9 @@ type Instr is Data:
   Fill{}
   LoadPair{}
   StorePair{}
+  StoreHalf{}
+  LoadBytes64{}
+  StoreBytes64{}
   Static32{lo: Nat, mid: Nat, hi: Nat}
   Mul64{}
   Double64{}
@@ -181,6 +184,10 @@ type Slot is Data:
   Output{header: Nat, prefix: List<&2, Nat>, spare: Nat, image: Slot}
   OutputView{length: Nat}
   GrowthHeader{length: Nat}
+  # For a packed constructor, retain only the initialized prefix of
+  # scratch. Literals are bound to active segments by the layout audit.
+  Packing{images: Slot, bytes: List<&2,Nat>}
+  Literals{lo: Nat, mid: Nat, hi: Nat, data: List<&2,Nat>, rest: Slot}
   OutputBase{}
   OutputIndex{index: Nat}
   OutputCell{index: Nat}
@@ -1052,13 +1059,6 @@ def checked_growth_store(sp: Slot, buf: List<&2,Nat>, top: Nat, mem: Locals,
     case Saved{} Nil{} 0n BaseLocals{}: growth_store(width,off,stk,ls,n,data,used,pos,cap)
     case _ _ _ _: Trap{}
 
-# Inspect the profile marker before matching any symbolic buffer contents.
-def scalar_store(width: Nat, offset: Nat, stack: Stack, ls: Locals, state: State) -> Flow:
-  match state:
-    case Writing{sp,buf,data,used,pos,cap,Area{top,mem,GrowthHeader{n}}}:
-      checked_growth_store(sp,buf,top,mem,width,offset,stack,ls,n,data,used,pos,cap)
-    case st: ordinary_store(width,offset,stack,ls,st)
-
 # Snapshot all source bytes before changing the destination. Scratch
 # addresses must be inside the allocated frame. An uninitialized byte
 # invalidates the entire read, even when the ranges overlap.
@@ -1076,8 +1076,21 @@ def fetch(size: Nat, +at: Nat, +mem: Locals) -> Slot:
     case 1n+n:
       cons_byte(get(mem, at), fetch(n, 1n+at, mem))
 
+def literal_bytes(+a: Nat, +b: Nat, +c: Nat, +size: Nat, images: Slot) -> Slot:
+  match images:
+    case Literals{x,y,z,+data,rest}:
+      same = Bool.and(Nat.is_eq(a,x),Bool.and(Nat.is_eq(b,y),Nat.is_eq(c,z)))
+      hit = Bool.and(same,Nat.is_eq(size,S.count(data)))
+      Bool.pick(Slot,hit,Parcel{data},literal_bytes(a,b,c,size,rest))
+    case _: Unknown{}
+
 def snapshot_bytes(+size: Nat, src: Slot, area: Workspace) -> Slot:
   match src area:
+    case Static{a,b,c} Area{_,_,Packing{images,_}}:
+      literal_bytes(a,b,c,size,images)
+    case Frame{0n} Area{top,_,Packing{_,+data}}:
+      ok = Bool.and(Nat.is_eq(size,S.count(data)),Nat.is_le(size,top))
+      Bool.pick(Slot,ok,Parcel{data},Unknown{})
     case Frame{+at} Area{top, bytes, image}:
       Bool.pick(Slot, Nat.is_le(Nat.add(at, size), top), fetch(size, at, bytes), Unknown{})
     case Static{a, b, c} Area{top, bytes, Image{x, y, z, +payload}}:
@@ -1101,8 +1114,27 @@ def zeros(n: Nat) -> List<&2,Nat>:
     case 1n+k:
       0n <> zeros(k)
 
+# A packed initializer writes in increasing address order. Reject
+# gaps, overlapping writes and writes outside the allocated frame.
+def pack_bytes(at: Nat, +xs: List<&2,Nat>, ls: Locals, s: Stack, +top: Nat, images: Slot,
+               +old: List<&2,Nat>, +cap: Nat) -> Flow:
+  +size = S.count(old)
+  +end = Nat.add(size,S.count(xs))
+  ok = Bool.and(Nat.is_eq(at,size),Bool.and(Nat.is_le(end,top),Nat.is_le(end,cap)))
+  area : Workspace = Area{top,BaseLocals{},Packing{images,S.concat(old,xs)}}
+  Fork{ok,Run{ls,s,Writing{Saved{},Nil{},Nil{},0n,0n,cap,area}},Trap{}}
+
+def pack_frame(sp: Slot, buf: List<&2,Nat>, ys: List<&2,Nat>, n: Nat, pos: Nat, mem: Locals,
+               at: Nat, xs: List<&2,Nat>, ls: Locals, s: Stack, top: Nat, images: Slot,
+               old: List<&2,Nat>, cap: Nat) -> Flow:
+  match sp buf ys n pos mem:
+    case Saved{} Nil{} Nil{} 0n 0n BaseLocals{}: pack_bytes(at,xs,ls,s,top,images,old,cap)
+    case _ _ _ _ _ _: Trap{}
+
 def write_frame(state: State, data: List<&2,Nat>, at: Nat, ls: Locals, s: Stack) -> Flow:
   match state data:
+    case Writing{sp,buf,ys,n,pos,cap,Area{top,mem,Packing{images,old}}} xs:
+      pack_frame(sp,buf,ys,n,pos,mem,at,xs,ls,s,top,images,old,cap)
     case Writing{sp,buf,ys,n,pos,cap,Area{top,mem,Building{stride,limit,layout,cols,xs,cells,done,added}}} b <> Nil{}:
       area : Workspace = Area{top,mem,Building{stride,limit,layout,cols,xs,cells,done,added}}
       stage(at,1n,S.Scalar{b},ls,s,Writing{sp,buf,ys,n,pos,cap,area})
@@ -1125,6 +1157,48 @@ def write_bytes(data: Slot, dst: Slot, ls: Locals, s: Stack, state: State) -> Fl
       Fork{ok, Run{ls, s, next}, Trap{}}
     case _ _ _:
       Trap{}
+
+# The cursor and length are published only after the complete payload.
+def packed_cursor(+next: Nat, ls: Locals, s: Stack, state: State) -> Flow:
+  match state:
+    case Writing{Saved{},Nil{},+xs,0n,0n,+cap,area}:
+      ok = Bool.and(Nat.is_eq(S.count(xs),cap),Nat.is_eq(next,cap))
+      Fork{ok,Run{ls,s,Writing{Saved{},Nil{},xs,0n,next,cap,area}},Trap{}}
+    case _: Trap{}
+
+def packed_length(ls: Locals, s: Stack, state: State) -> Flow:
+  match state:
+    case Writing{Saved{},Nil{},xs,0n,+pos,+cap,area}:
+      Fork{Nat.is_eq(pos,cap),Run{ls,s,Writing{Saved{},Nil{},xs,1n,pos,cap,area}},Trap{}}
+    case _: Trap{}
+
+# Keep the operand width of each constant store. A wrapped -1 fills
+# four bytes, whereas an i64 -1 fills eight.
+def packed_store(width: Nat, offset: Nat, stack: Stack, ls: Locals, +state: State) -> Flow:
+  match width offset stack:
+    case 4n 0n Push{Flag{b},Push{Frame{at},s}}:
+      write_frame(state,[Bool.pick(Nat,b,1n,0n),0n,0n,0n],at,ls,s)
+    case 4n 0n Push{AllOnes32{},Push{Frame{at},s}}:
+      write_frame(state,[255n,255n,255n,255n],at,ls,s)
+    case 8n 0n Push{Long{0n},Push{Frame{at},s}}:
+      write_frame(state,zeros(8n),at,ls,s)
+    case 8n 0n Push{Limit{True{},0n},Push{Frame{at},s}}:
+      write_frame(state,[255n,255n,255n,255n,255n,255n,255n,255n],at,ls,s)
+    case 4n 0n Push{Frontier{next,_},Push{Pool{},s}}:
+      packed_cursor(next,ls,s,state)
+    case 4n 4n Push{Used{1n,_},Push{Output{_,Nil{},_,GrowthHeader{_}},s}}:
+      packed_length(ls,s,state)
+    case _ _ _: Trap{}
+
+# Inspect the profile marker before matching any symbolic buffer contents.
+def scalar_store(width: Nat, offset: Nat, stack: Stack, ls: Locals, state: State) -> Flow:
+  match state:
+    case Writing{sp,buf,data,used,pos,cap,Area{top,mem,GrowthHeader{n}}}:
+      checked_growth_store(sp,buf,top,mem,width,offset,stack,ls,n,data,used,pos,cap)
+    case Writing{sp,buf,xs,n,pos,cap,Area{top,mem,Packing{images,data}}}:
+      area : Workspace = Area{top,mem,Packing{images,data}}
+      packed_store(width,offset,stack,ls,Writing{sp,buf,xs,n,pos,cap,area})
+    case st: ordinary_store(width,offset,stack,ls,st)
 
 def block_load(n: Nat, src: Slot, state: State) -> Slot:
   match state:
@@ -1380,6 +1454,13 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Static{lo, mid, hi}, s}, state}
     case LoadPair{} Push{Frame{at}, s}:
       push(block_load(2n, Frame{at}, state), ls, s, state)
+    case StoreHalf{} Push{Flag{b},Push{Frame{at},s}}:
+      write_bytes(Parcel{[Bool.pick(Nat,b,1n,0n),0n]},Frame{at},ls,s,state)
+    case LoadBytes64{} Push{Frame{at},s}:
+      push(block_load(8n,Frame{at},state),ls,s,state)
+    case StoreBytes64{} Push{Parcel{+xs},Push{Frontier{at,n},s}}:
+      copied = write_bytes(Parcel{xs},Frontier{at,n},ls,s,state)
+      Fork{Nat.is_eq(S.count(xs),8n),copied,Trap{}}
     case StorePair{} Push{Flag{False{}}, Push{Frame{at}, s}}:
       write_bytes(Parcel{[0n,0n]}, Frame{at}, ls, s, state)
     case StorePair{} Push{Parcel{a <> b <> Nil{}}, Push{Frame{at}, s}}:
@@ -2634,3 +2715,113 @@ def grow32(code: Code, ls: Locals, m: Nat) -> S.Value:
 
 def grow64(code: Code, ls: Locals, m: Nat) -> S.Value:
   grow_scalar(8n,code,ls,m)
+
+# Split only at the two enclosing blocks. Retain the complete prologue
+# for execution, and require the exact restore of global 0 from local 2.
+type RecordLoop is Data:
+  Framed{entry: Code, body: Code}
+  NoLoop{}
+
+def prepend_step(i: Instr, loop: RecordLoop) -> RecordLoop:
+  match loop:
+    case Framed{head,body}: Framed{Step{i,head},body}
+    case _: NoLoop{}
+
+def prepend_check(check: Code, loop: RecordLoop) -> RecordLoop:
+  match loop:
+    case Framed{head,body}: Framed{IfVoid{check,head},body}
+    case _: NoLoop{}
+
+def record_loop(code: Code) -> RecordLoop:
+  match code:
+    case Step{i,tail}: prepend_step(i,record_loop(tail))
+    case IfVoid{check,tail}: prepend_check(check,record_loop(tail))
+    case Block{Block{Loop{body,End{}},Step{Br{0n},End{}}},Step{Get{2n},Step{WriteFrame{},End{}}}}:
+      Framed{End{},body}
+    case _: NoLoop{}
+
+type RecordPlan is Data:
+  FrameReady{top: Nat, body: Code}
+  NoFrame{}
+
+def entered(f: Flow, +body: Code) -> RecordPlan:
+  match f:
+    case Fork{b,l,r}: Bool.pick(RecordPlan,b,entered(l,body),entered(r,body))
+    case Run{SetAt{3n,Frame{_},SetAt{2n,Frame{0n},BaseLocals{}}},EmptyStack{},
+             Writing{Saved{},Nil{},Nil{},0n,0n,0n,Area{top,BaseLocals{},Packing{Unknown{},Nil{}}}}}:
+      FrameReady{top,body}
+    case _: NoFrame{}
+
+def record_plan(loop: RecordLoop, m: Nat) -> RecordPlan:
+  match loop:
+    case Framed{+head,body}:
+      area : Workspace = Area{0n,BaseLocals{},Packing{Unknown{},Nil{}}}
+      st : State = Writing{Saved{},Nil{},Nil{},0n,0n,0n,area}
+      start : Flow = Run{BaseLocals{},EmptyStack{},st}
+      entered(limited_in(head,start,m,10n,frame_size(head)),body)
+    case _: NoFrame{}
+
+# Locals 0 and 1 still hold the arguments. Local 2 must still be the
+# saved frame base on *both* edges, making the final restore exact.
+def record_locals(ls: Locals) -> Bool:
+  match ls:
+    case SetAt{2n,Frame{0n},SetAt{1n,Wide{_},SetAt{0n,Output{_,Nil{},_,GrowthHeader{_}},BaseLocals{}}}}:
+      True{}
+    case SetAt{3n+i,_,rest}: record_locals(rest)
+    case _: False{}
+
+type RecordStep is Data:
+  StopRecord{}
+  Appended{data: List<&2,Nat>}
+  BadRecord{}
+
+def record_result(f: Flow, +top: Nat) -> RecordStep:
+  match f:
+    case Fork{b,l,r}: Bool.pick(RecordStep,b,record_result(l,top),record_result(r,top))
+    case Jump{1n,ls,Writing{Saved{},Nil{},Nil{},0n,0n,_,Area{size,BaseLocals{},Packing{_,Nil{}}}}}:
+      ok = Bool.and(record_locals(ls),Nat.is_eq(top,size))
+      Bool.pick(RecordStep,ok,StopRecord{},BadRecord{})
+    case Jump{0n,ls,Writing{Saved{},Nil{},+xs,1n,pos,+cap,Area{size,BaseLocals{},Packing{_,_}}}}:
+      done = Bool.and(Nat.is_eq(pos,cap),Nat.is_eq(S.count(xs),cap))
+      ok = Bool.and(record_locals(ls),Bool.and(Nat.is_eq(top,size),done))
+      Bool.pick(RecordStep,ok,Appended{xs},BadRecord{})
+    case _: BadRecord{}
+
+# No scratch bytes or temporary values are assumed on a fresh visit.
+# The step can succeed only by constructing and publishing one full row.
+def record_turn(plan: RecordPlan, +width: Nat, images: Slot, n: Nat, t: Nat, h: Nat, m: Nat) -> RecordStep:
+  match plan:
+    case FrameReady{+top,body}:
+      out : Slot = Output{h,Nil{},width,GrowthHeader{n}}
+      ls : Locals = SetAt{2n,Frame{0n},SetAt{1n,Wide{t},SetAt{0n,out,BaseLocals{}}}}
+      area : Workspace = Area{top,BaseLocals{},Packing{images,Nil{}}}
+      state : State = Writing{Saved{},Nil{},Nil{},0n,0n,width,area}
+      record_result(limited_in(body,Run{ls,EmptyStack{},state},m,10n,top),top)
+    case _: BadRecord{}
+
+def record_end(step: RecordStep, xs: List<&2,List<&2,Nat>>) -> S.Value:
+  match step:
+    case StopRecord{}: S.Good{S.Pair{S.Table{xs},S.Table{Nil{}}}}
+    case _: S.Fault{}
+
+def record_next(step: RecordStep, xs: List<&2,List<&2,Nat>>, later: S.Value) -> S.Value:
+  match step:
+    case StopRecord{}: S.Good{S.Pair{S.Table{xs},S.Table{Nil{}}}}
+    case Appended{row}:
+      match later:
+        case S.Good{S.Pair{S.Table{before},S.Table{tail}}}: S.Good{S.Pair{S.Table{before},S.Table{row <> tail}}}
+        case _: S.Fault{}
+    case _: S.Fault{}
+
+def record_steps(room: Nat, +plan: RecordPlan, +width: Nat, +images: Slot,
+                 +xs: List<&2,List<&2,Nat>>, +n: Nat, +t: Nat, +h: Nat, +m: Nat) -> S.Value:
+  match room:
+    case 0n: record_end(record_turn(plan,width,images,n,t,h,m),xs)
+    case 1n+k: record_next(record_turn(plan,width,images,n,t,h,m),xs,record_steps(k,plan,width,images,xs,1n+n,t,h,m))
+
+def grow_record(code: Code, ls: Locals, +m: Nat) -> S.Value:
+  match ls:
+    case SetAt{1n,Wide{+t},SetAt{0n,Rows{h,width,images,+xs},BaseLocals{}}}:
+      +n = S.rows(xs)
+      record_steps(S.shortfall(n,S.requested(t)),record_plan(record_loop(code),m),width,images,xs,n,t,h,m)
+    case _: S.Fault{}

@@ -559,7 +559,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             ty = "(List -.Q2 -Nat)" if fields[i]["table"]["row"] == 6 else ROWS
         elif argument and i == 1:
             ty = "(List -.Q2 -Nat)"
-        elif t in slices:
+        elif t in slices or i == 0 and writer and writer.get("record"):
             ty = ROWS
         elif t in TYPES:
             ty = "(List -.Q2 -Nat)" if memory and t == 12 else TYPES[t][1]
@@ -591,6 +591,21 @@ def audit_inputs(kernel, signature, capture, function, target):
             if ref and i == 0:
                 value = "(Semantics_3a_cursor +x0 x1)"
                 slot = constructor("Wasm_3a_Ref", f"x{record}", pointer, name, "x1")
+            elif writer and i == 0 and writer.get("record"):
+                stride = writer["growth"]
+                if (type(stride) is not int or not 1 <= stride <= 127 or params != [12, 5]
+                        or len(capture["functions"]) != 1 or flags or not root.get("packed_constructors")
+                        or target is not None and (target.get("growth_stride") != stride
+                            or target.get("scratch_bytes", 0) < stride
+                            or any(k in target for k in ("spare_lengths", "spare_bytes", "static_data")))):
+                    raise ValueError("invalid packed growth reservation")
+                value = f"(Semantics_3a_table {name})"
+                literals = constructor("Wasm_3a_Unknown")
+                for image in reversed(target.get("growth_images", []) if target else []):
+                    a = image["address"]
+                    literals = constructor("Wasm_3a_Literals", nat(a & 127), nat(a >> 7 & 127),
+                                           nat(a >> 14), vector(map(nat, image["bytes"])), literals)
+                slot = constructor("Wasm_3a_Rows", pointer, nat(stride), literals, name)
             elif writer and i == 0:
                 value = f"(Semantics_3a_buffer {name})"
                 if writer.get("growth"):
@@ -690,7 +705,8 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None):
     slices = dict(signature.get("integer_slices", []))
     formals = ["(List -.Q2 -Nat)" if i == 1 and signature.get("row_argument") else
                "(List -.Q2 -Nat)" if i in tables and tables[i]["row"] == 6 else
-               ROWS if i in tables or t in slices else "Bool" if t == 1
+               ROWS if i in tables or t in slices or i == 0 and signature.get("writer", {}).get("record")
+               else "Bool" if t == 1
                else "(List -.Q2 -Nat)" if memory and t == 12 else "Nat"
                for i, t in enumerate(params)]
     count = len(params)
@@ -767,7 +783,9 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None):
         inputs = formals + ["Nat"] * (pointers + 1)
         slots = apply("Target_3a_inputs", actuals)
         m = len(actuals)
-        if signature.get("writer", {}).get("growth"):
+        if signature.get("writer", {}).get("record"):
+            runner = f"(Wasm_3a_grow__record Target_3a_code {slots} +x{m})"
+        elif signature.get("writer", {}).get("growth"):
             bits = 8 * signature["writer"]["growth"]
             runner = f"(Wasm_3a_grow{bits} Target_3a_code {slots} x{m})"
         elif walk is not None:

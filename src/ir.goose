@@ -64,7 +64,7 @@ struct Token {
     from_bits: i64 = -1, to_bits: i64 = -1,
 }
 struct Symbol { flags: i64 = 0, declaration: i64 = -1, name: i64 = -1 }
-struct Ty { count: i64 = -1, declaration: i64 = -1, array_kind: i64 = -1, storage: i64 = -1, kind: i64 = -1, element: i64 = -1, first: i64 = -1, flags: i64 = 0 }
+struct Ty { size: i64 = -1, count: i64 = -1, declaration: i64 = -1, array_kind: i64 = -1, storage: i64 = -1, kind: i64 = -1, element: i64 = -1, first: i64 = -1, flags: i64 = 0 }
 struct IR { nodes: const Node[:], tokens: const Token[:], symbols: const Symbol[:], types: const Ty[:] }
 
 fn fail(message: const u8[:]) {
@@ -154,6 +154,7 @@ fn read_type(r: json::Reader&) -> Ty {
     json::each_member(r) { k =>
         if k == "kind" { t.kind = json::read_int(r); }
         else if k == "declaration" { t.declaration = json::read_int(r); }
+        else if k == "size" { t.size = json::read_int(r); }
         else if k == "count" { t.count = json::read_int(r); }
         else if k == "array_kind" { t.array_kind = json::read_int(r); }
         else if k == "storage" { t.storage = json::read_int(r); }

@@ -45,7 +45,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "Narrowing.bend", "Intervals
                      "ImmediateMachine.bend", "Memarg.bend", "Arithmetic.bend",
                      "Residue.bend", "SignedOrder.bend", "SignedMath.bend",
                      "Threshold.bend", "Edges.bend", "Overflow.bend", "Positive.bend", "Sequence.bend",
-                     "Backedge.bend", "Iteration.bend", "Identifier.bend", "Hash.bend", "Bucket.bend", "Mix.bend",
+                     "Backedge.bend", "Shortfall.bend", "Iteration.bend", "Identifier.bend", "Hash.bend", "Bucket.bend", "Mix.bend",
                      "Ring.bend", "ProbeTable.bend", "ProbeStep.bend", "ProbeSource.bend",
                      "Probing.bend", "ProbeExact.bend", "ProbeResult.bend",
                      "TypeHash.bend", "BucketIndex.bend", "Links.bend", "Chains.bend",
@@ -494,9 +494,14 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         receipt["assumptions"].append("Callers must establish the entry precondition in contracts.json.")
     if captured.writer and captured.writer.get("growth"):
         stride = captured.writer["growth"]
-        receipt["assumptions"].append(
-            f"The exclusive {captured.writer['name']} supplies one {8 * stride}-bit pattern per element. "
-            "The post-state buffer lists elements, and the request is a signed i64.")
+        if captured.writer.get("record"):
+            receipt["assumptions"].append(
+                f"The exclusive {captured.writer['name']} supplies one {stride}-byte packed row per element. "
+                "The result pairs the original rows with the appended rows. The request is a signed i64.")
+        else:
+            receipt["assumptions"].append(
+                f"The exclusive {captured.writer['name']} supplies one {8 * stride}-bit pattern per element. "
+                "The post-state buffer lists elements, and the request is a signed i64.")
     elif captured.writer:
         receipt["assumptions"].append(
             "The dynamic byte buffer is live and exclusive, its elements are bytes, "
@@ -625,6 +630,10 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         if receipt["wasm"].get("empty_channels"):
             receipt["assumptions"].append(
                 "The runtime address resolver has no active forwarding channels (global 11 is zero).")
+        for data in receipt["wasm"].get("growth_images", []):
+            receipt["assumptions"].append(
+                f"The {len(data['bytes'])} bytes at address {data['address']} still contain "
+                "the module's initialized data and are disjoint from all writable memory regions.")
         if data := receipt["wasm"].get("static_data"):
             receipt["assumptions"].append(
                 f"The {len(data['bytes'])} bytes at address {data['address']} still contain "

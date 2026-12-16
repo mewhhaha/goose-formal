@@ -294,6 +294,19 @@ def rows(data: List<&2, List<&2, Nat>>) -> Nat:
     case h <> t:
       1n+rows(t)
 
+# A packed record array is a list of byte vectors. Keep the old rows
+# separate from the suffix so the result exposes prefix preservation.
+def repeated_rows(n: Nat, +row: List<&2,Nat>) -> List<&2,List<&2,Nat>>:
+  match n:
+    case 0n: Nil{}
+    case 1n+k: row <> repeated_rows(k,row)
+
+def grow_record(array: Value, target: Value, row: List<&2,Nat>) -> Value:
+  match array target:
+    case Good{Table{+xs}} Good{Word{t}}:
+      Good{Pair{Table{xs},Table{repeated_rows(shortfall(rows(xs),requested(t)),row)}}}
+    case _ _: Fault{}
+
 def row_at(data: List<&2, List<&2, Nat>>, index: Nat) -> List<&2, Nat>:
   match data index:
     case Nil{} _:

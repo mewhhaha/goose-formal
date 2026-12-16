@@ -279,6 +279,10 @@ def audit_layout(module, target, functions):
         expect(fn["results"] in ([1], [12], [fn.get("slice_result", -1)]) and not fn.get("writer")
                and image == parsed.image(image["address"], len(image["bytes"])),
                "saved byte view differs from the module data section")
+    for image in target.get("growth_images", []):
+        expect(functions[0].get("writer", {}).get("record") and
+               image == parsed.image(image["address"], len(image["bytes"])),
+               "saved growth literal differs from the module data section")
     if "static_data" in target:
         image = target["static_data"]
         expect(functions[0].get("writer") and image == parsed.image(image["address"], len(image["bytes"])),

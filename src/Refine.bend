@@ -538,6 +538,8 @@ def execute_simulation(e, env, m):
       Unit{}
     case G.Each{src, item, index, acc, body, finish}:
       Unit{}
+    case G.GrowRecord{array,target,bytes}:
+      refl(S.grow_record(G.lookup(env,array),G.lookup(env,target),bytes))
     case G.GrowScalar{array,target}:
       refl(S.grow_scalar(G.lookup(env,array),G.lookup(env,target)))
     case G.Loop{limit, out, state, body}:

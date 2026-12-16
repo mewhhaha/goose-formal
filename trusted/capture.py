@@ -148,6 +148,8 @@ class Capture:
 
     def machine(self, prefix, vals):
         args = f"{prefix}code(), {prefix}inputs({vals}), m"
+        if self.writer and self.writer.get("record"):
+            return f"W.grow_record({args})"
         if self.writer and self.writer.get("growth"):
             return f"W.grow{8 * self.writer['growth']}({args})"
         bound = walk_parameter(self.evidence["functions"][0])
@@ -240,7 +242,7 @@ class Capture:
     def param_type(self, ty):
         if self.row_argument and ty == self.row_argument["id"]:
             return "List<&2, Nat>"
-        if ty in self.integer_slices:
+        if ty in self.integer_slices or ty == 12 and self.writer and self.writer.get("record"):
             return "List<&2, List<&2, Nat>>"
         if ty not in TYPES:
             for field in self.fields:
@@ -284,7 +286,7 @@ class Capture:
                                   or self.writer and (self.writer.get("loop_bound") or self.writer.get("growth"))):
                 tag = "word64"
             if i == 0 and self.writer:
-                tag = "buffer"
+                tag = "table" if self.writer.get("record") else "buffer"
             env = f"G.Bind{{{slot}n, S.{tag}(p{i}), {env}}}"
 
         imports = """import Base
@@ -852,11 +854,20 @@ class Projection:
                 projected = self.record_reference(ty["id"])
             else:
                 require(ty["flags"] == 0, "expected a leading exclusive reference")
-                require(buf["kind"] == 5 and buf["array_kind"] == 3 and buf["element"] in (4, 5, 6)
+                require(buf["kind"] == 5 and buf["array_kind"] == 3
                         and buf["flags"] == buf["storage"] == 0 and buf["count"] == -1,
-                        "expected an ordinary dynamic scalar buffer")
-                self.check_type(buf["element"])
-                writer = {"name": TYPES[buf["element"]][0] + "[>..]&", "id": ty["id"], "element": buf["id"]}
+                        "expected an ordinary dynamic buffer")
+                elem = row(self.types, buf["element"])
+                writer = {"id": ty["id"], "element": buf["id"]}
+                if elem["kind"] == 8:
+                    decl = row(self.nodes, elem["declaration"])
+                    writer["record"] = elem["id"]
+                    name = self.record(decl)["text"]
+                else:
+                    require(elem["id"] in (4, 5, 6), "unsupported dynamic array element")
+                    self.check_type(elem["id"])
+                    name = TYPES[elem["id"]][0]
+                writer = {"name": name + "[>..]&", **writer}
                 self.memory = True
         elif params and row(self.types, params[0]["type_id"])["kind"] == 7:
             ty = row(self.types, params[0]["type_id"])
@@ -960,8 +971,8 @@ class Projection:
                           and row(self.nodes, statements[0]["first"])["kind"] == 28)):
             require(len(self.functions) == 1 and buf["size"] == 24 and len(params) == 2
                     and params[1]["type_id"] == 5 and all(p["right"] == -1 for p in params),
-                    "expected exclusive scalar array and i64 target")
-            writer["growth"] = TYPES[buf["element"]][3] // 8
+                    "expected exclusive array and i64 target")
+            writer["growth"] = elem["size"] if "record" in writer else TYPES[elem["id"]][3] // 8
             tree = self.growth_loop(fn, statements, params, slots, writer)
         elif writer:
             tree = self.writer_body(fn, statements, scope, slots[0], writer)
@@ -1166,8 +1177,68 @@ class Projection:
             value = f"G.Binary{{S.{tag}{{}}, G.Member{{{slot}n, {key}n}}, {value}}}"
         return f"G.Update{{{slot}n, {key}n, {value}}}"
 
+    def packed_value(self, value, ty, constructors, active):
+        """Check field bindings, sizes and literal types before packing a growth row."""
+        t = row(self.types, ty)
+        token = self.record(value)
+        kind = value["kind"]
+        require(0 < t["size"] <= 127 and ty not in active and value["coerced_type"] == value["captures"] == -1
+                and (value["type_id"] == ty or (kind == 18 and ty == 4 and value["type_id"] == 5)),
+                "wrong packed initializer type")
+        if kind == 26:
+            decl = row(self.nodes, t["declaration"])
+            label = row(self.nodes, value["left"])
+            require(t["kind"] == 8 and t["flags"] == 0 and decl["kind"] == 5 and decl["type_id"] == ty
+                    and t["first"] == decl["first"] and not decl["flags"] & (1 << 43)
+                    and label["kind"] == 38 and label["type_id"] == ty
+                    and self.record(decl)["text"] == self.record(label)["text"], "wrong packed constructor")
+            constructors.append({"item": value["id"], "declaration": decl["id"]})
+            data = bytearray()
+            fields = chain(self.nodes, t["first"])
+            for field, part in zip(fields, chain(self.nodes, value["first"]), strict=True):
+                self.record(field)
+                self.record(part)
+                require(field["kind"] == 6 and field["integer"] == len(data) and part["kind"] == 48
+                        and part["symbol"] == field["id"] and part["type_id"] == field["type_id"]
+                        and part["flags"] in (0, 1 << 24) and part["coerced_type"] == -1,
+                        "wrong packed field order or offset")
+                child = row(self.nodes, part["right"])
+                if part["flags"]:
+                    default = row(self.nodes, field["right"])
+                    require(default["kind"] == child["kind"] and default["token"] == child["token"],
+                            "wrong packed field default")
+                data.extend(self.packed_value(child, part["type_id"], constructors, active | {ty}))
+        elif kind == 24:
+            items = list(chain(self.nodes, value["first"]))
+            require(t["kind"] == 5 and t["storage"] == t["flags"] == t["array_kind"] == 0
+                    and len(items) == t["count"] and t["element"] in TYPES, "wrong packed fixed array")
+            data = b"".join(self.packed_value(v, t["element"], constructors, active | {ty}) for v in items)
+        else:
+            self.check_type(ty)
+            require(1 <= ty <= 9 and t["size"] == max(1, TYPES[ty][3] // 8), "wrong packed scalar width")
+            if kind == 18:
+                one = row(self.nodes, value["left"])
+                require(ty in (4, 5) and token["text"] == "-" and value["integer"] == 22
+                        and one["kind"] == 12 and one["integer"] == 1 and self.record(one)["text"] == "1",
+                        "expected packed minus one")
+                data = bytes([255]) * t["size"]
+            else:
+                if kind == 17:
+                    require(ty == 6, "expected byte constant")
+                    self.term(value["id"], set())
+                    value = row(self.nodes, self.constants[value["symbol"]]["literal"])
+                    token = self.record(value)
+                x = value["integer"]
+                require(x in (0, 1) and ((ty == 1 and value["kind"] == 15
+                        and token["text"] == ("true" if x else "false")) or
+                        (ty != 1 and value["kind"] == 12 and token["text"] == str(x))),
+                        "expected packed zero or one")
+                data = x.to_bytes(t["size"], "little")
+        require(len(data) == t["size"], "wrong packed initializer size")
+        return data
+
     def growth_loop(self, fn, statements, params, slots, writer):
-        """Recognize the complete signed length guard and single zero push."""
+        """Recognize the complete signed length guard and one constant push."""
         def node(index, kind):
             n = row(self.nodes, index)
             self.record(n)
@@ -1205,6 +1276,19 @@ class Projection:
         builtin(push, "push")
         dest = node(push["first"], 17)
         parameter(dest, params[0])
+        if "record" in writer:
+            value = node(dest["next"], 26)
+            result = row(self.types, push["type_id"])
+            require(push["next"] == value["next"] == -1 and result["kind"] == 7
+                    and result["flags"] == 0 and result["element"] == value["type_id"] == writer["record"],
+                    "expected one record push")
+            constructors = []
+            payload = self.packed_value(value, writer["record"], constructors, set())
+            self.functions[fn["id"]]["packed_constructors"] = constructors
+            data = "Nil{}"
+            for byte in reversed(payload):
+                data = f"Con{{{byte}n, {data}}}"
+            return f"G.GrowRecord{{{slots[0]}n,{slots[1]}n,{data}}}"
         value = node(dest["next"], 12)
         result = row(self.types, push["type_id"])
         require(push["next"] == value["next"] == -1 and result["kind"] == 7

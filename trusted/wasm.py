@@ -200,7 +200,10 @@ def instruction(r, op, images=None, byte_result=False):
         expect(power & (power - 1) == 0, "unsupported i64.const")
         return f"Boundary64{{{n < 0}{{}}, {power.bit_length() - 1}n}}"
     if op in (0x2f, 0x3b):
-        expect((r.u32(), r.u32()) == (0, 0), "expected unaligned halfword access")
+        hint = r.u32(), r.u32()
+        if op == 0x3b and hint == (1, 0):
+            return "StoreHalf{}"
+        expect(hint == (0, 0), "expected unaligned halfword access")
         return "LoadPair{}" if op == 0x2f else "StorePair{}"
     if op == 0x2e:
         expect((r.u32(), r.u32()) == (1, 0), "unsupported signed i16 load")
@@ -213,6 +216,8 @@ def instruction(r, op, images=None, byte_result=False):
     if op in (0x29, 0x37, 0x2d, 0x3a):
         align, offset = r.u32(), r.u32()
         wide = op in (0x29, 0x37)
+        if wide and (align, offset) == (0, 0):
+            return "LoadBytes64{}" if op == 0x29 else "StoreBytes64{}"
         expect(align == (3 if wide else 0), "expected natural alignment hint")
         if not offset:
             return {0x29: "Load64{}", 0x37: "Store64{}", 0x2d: "Load8{}", 0x3a: "StoreByte{}"}[op]
@@ -458,7 +463,14 @@ class Target:
                                            or capture.writer.get("growth"))):
                     value = f"S.bits64({value})"
                 slot = f"W.{tag}{{{value}}}"
-            if capture.writer and i == 0:
+            if capture.writer and i == 0 and capture.writer.get("record"):
+                images = "W.Unknown{}"
+                for item in reversed(self.metadata.get("growth_images", [])):
+                    a = item["address"]
+                    data = byte_list(item["bytes"])
+                    images = f"W.Literals{{{a & 127}n, {a >> 7 & 127}n, {a >> 14}n, {data}, {images}}}"
+                slot = f"W.Rows{{ptr0, {capture.writer['growth']}n, {images}, p0}}"
+            elif capture.writer and i == 0:
                 image = "W.Unknown{}"
                 if data := self.metadata.get("static_data"):
                     a = data["address"]
@@ -519,6 +531,8 @@ class Target:
         if capture.writer:
             if capture.writer.get("growth"):
                 definitions += f"\n\ndef growth_stride() -> Nat:\n  {capture.writer['growth']}n"
+            if capture.writer.get("record"):
+                definitions += f"\n\ndef growth_images() -> W.Slot:\n  {images}"
             loops = {f["function"] for f in capture.evidence["functions"]
                      if f.get("writer", {}).get("loop_bound")}
             candidates = [b["function_index"] for b in (self.metadata, *self.metadata["callees"])
@@ -734,6 +748,8 @@ def decode(ir, captured, source, indices, module):
             meta["reserved_row_bytes"] = table["stride"] * count
     if captured.writer and captured.writer.get("growth"):
         meta["growth_stride"] = captured.writer["growth"]
+        if captured.writer.get("record") and images.ranges:
+            meta["growth_images"] = [module.image(a, n) for a, n in sorted(images.ranges)]
     elif captured.writer:
         # Count the projected source writes, independent of how many
         # temporary stores the optimizer uses. Wasm checks the limit

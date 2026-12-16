@@ -316,6 +316,10 @@ class Checked:
                          if s["flags"] & 64 and s["name_token"] in self.tokens}
         self.row_constructors = {c["item"]: c["declaration"] for f in evidence["functions"]
                                  if (c := f.get("row_constructor"))}
+        self.types = {t["id"]: t for t in rows["types"]}
+        for f in evidence["functions"]:
+            for c in f.get("packed_constructors", []):
+                self.row_constructors[c["item"]] = c["declaration"]
         self.bindings = {}
         self.positions = {}
         for i, t in self.tokens.items():
@@ -335,6 +339,15 @@ class Checked:
             yield self.nodes[head]
             head = self.nodes[head]["next"]
 
+    def field_type(self, ty):
+        if ty in TYPES:
+            return TYPES[ty][0]
+        t = self.types[ty]
+        if t["kind"] == 8:
+            return self.tokens[self.nodes[t["declaration"]]["token"]]["text"]
+        require(t["kind"] == 5 and t["array_kind"] == 0, "expected fixed array field")
+        return f"{TYPES[t['element']][0]}[{t['count']}]"
+
     def row_fields(self, index, parts):
         # A synthesized argument belongs to the struct declaration, which
         # may be imported. Only explicit arguments occur at the call site.
@@ -348,7 +361,7 @@ class Checked:
             for field, part in zip(self.children(decl["first"]), parts, strict=True):
                 require(parser.name() == self.at(field), "wrong row field order")
                 parser.take(":")
-                require(parser.type_name() == TYPES[field["type_id"]][0], "wrong row field type")
+                require(parser.type_name() == self.field_type(field["type_id"]), "wrong row field type")
                 default = parser.expression() if parser.accept("=") else None
                 if part["flags"] & (1 << 24):
                     require(default is not None and default == self.shape(part["right"]),

@@ -96,7 +96,8 @@ const globals = sizeHelper ? expose(body, 1, 3, "p") : wasm.scratch_bytes ? expo
 const profiled = wasm.empty_pages ? expose(expose(globals, 6, 3, "u"), 8, 3, "a")
   : wasm.spare_bytes || wasm.spare_lengths || wasm.empty_channels || wasm.growth_stride
     ? expose(globals, 11, 3, "a") : globals;
-const module = new WebAssembly.Module(profiled);
+const module = new WebAssembly.Module(wasm.growth_stride && wasm.scratch_bytes
+  ? expose(profiled, 10, 3, "l") : profiled);
 const imports = {};
 for (const dependency of WebAssembly.Module.imports(module)) {
   (imports[dependency.module] ??= {})[dependency.name] = () => {
@@ -358,8 +359,40 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   const {memory, a} = instance.exports;
   assert.equal(a.value, 0);
   const width = wasm.growth_stride;
-  assert.ok([1, 4, 8].includes(width));
-  const start = memory.grow(width === 8 ? 2 : 1) * 65536;
+  // Independent expected bytes from the Goose field declarations.
+  // Entries give the packed width followed by nonzero runs [start,end,value].
+  const layouts = {
+    gp_grow_tokens: [32, [24, 25, 1]],
+    gp_grow_nodes: [64, [20, 64, 255]],
+    gp_grow_parse_idents: [20],
+    gp_grow_parse_imports: [21],
+    gp_grow_opt_fact_deltas: [16, [0, 8, 255]],
+    gp_grow_opt_body_results: [17, [16, 17, 1]],
+    gp_grow_cg_scan_results: [76, [19, 27, 255], [67, 68, 1]],
+    gp_grow_cg_scan_patches: [8],
+    gp_grow_cg_body_results: [122, [10, 42, 255], [46, 62, 255]],
+    gp_grow_cg_calls: [40, [24, 40, 255]],
+    gp_grow_cg_reqs: [17],
+    gp_grow_cg_fixups: [18],
+    gp_grow_cc_results: [33],
+    gp_grow_cc_edges: [40, [24, 40, 255]],
+  };
+  const record = layouts[name];
+  assert.equal(Boolean(signature.writer.record), Boolean(record));
+  const row = Buffer.alloc(width);
+  if (record) {
+    assert.equal(width, record[0]);
+    for (const [lo, hi, value] of record.slice(1)) row.fill(value, lo, hi);
+  } else {
+    assert.ok([1, 4, 8].includes(width));
+  }
+  const start = memory.grow(Math.ceil((width * 8193 + 1024) / 65536)) * 65536;
+  const frame = start + 512 + width * 8193;
+  const {s, l: limit} = instance.exports;
+  if (record) {
+    s.value = frame;
+    limit.value = frame + wasm.scratch_bytes;
+  }
   const bytes = Buffer.from(memory.buffer);
   const header = start + 3;
   const base = start + 257;
@@ -379,16 +412,18 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
       bytes.writeUInt32LE(base, pool + 8);
       for (let i = base; i < cursor; i++) bytes[i] = 37 * i + 1;
       const expected = Buffer.from(bytes.subarray(start));
-      expected.fill(0, cursor - start, end - start);
+      for (let at = cursor; at < end; at += width) expected.set(row, at - start);
+      if (record && end > cursor) expected.set(row, frame - start);
       expected.writeUInt32LE(length, header + 4 - start);
       expected.writeUInt32LE(end, pool - start);
       assert.equal(call(header, target), undefined);
+      if (record) assert.equal(s.value, frame);
       assert.equal(memory.buffer, bytes.buffer);
       assert.ok(bytes.subarray(start).equals(expected), name + " target " + target);
       cases++;
     }
   }
-  console.log(name + " passed " + cases + " growth cases at " + width + " bytes per element.");
+  console.log(name + " passed " + cases + " growth cases with " + width + "-byte elements.");
 } else if (wasm.reserved_row_bytes) {
   checkRowPush(original, name, wasm);
 } else if (name === "at" && signature.projected) {
