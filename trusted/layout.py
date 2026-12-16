@@ -60,6 +60,15 @@ class Layout:
     data: bytes = b""
     globals: bytes = b""
     function_imports: tuple = ()
+    memories: bytes = b""
+
+    def page_limits(self):
+        r = Reader(self.memories)
+        expect(r.u32() == 1 and r.u32() == 1, "expected one bounded, private Wasm32 memory")
+        initial, maximum = r.u32(), r.u32()
+        r.done()
+        expect(initial <= maximum < 65536, "memory size must fit an i32 byte count")
+        return {"initial": initial, "maximum": maximum}
 
     def check_pages(self):
         # Imports are functions only. Count globals from zero in the
@@ -171,7 +180,8 @@ def layout(module):
     code.done()
     return Layout(count, [signatures[i] for i in indices], exported, code.data, bodies,
                   sections[11].data if 11 in sections else b"",
-                  sections[6].data if 6 in sections else b"", tuple(function_imports))
+                  sections[6].data if 6 in sections else b"", tuple(function_imports),
+                  sections[5].data if 5 in sections else b"")
 
 
 def checked_signature(function, actual):

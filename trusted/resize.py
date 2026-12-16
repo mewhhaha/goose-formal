@@ -110,12 +110,17 @@ class Machine:
     def exhaustion(self):
         self.info["exhaustion"] = self.abort(b"data region exhausted")
 
-    def pages(self, end):
-        # The reserved-space condition excludes page growth. Check all
-        # branch bodies, ignoring only diagnostic locations and dead calls.
+    def pages(self, end, frame=False):
+        # Pool writes still require reserved storage. For stack frames
+        # the page transition is a separate checked obligation.
         self.match(f"""Pages I32:16 Shl32 Gt32 If:64
             Get:{end} I32:16 Shr32 Get:{end} I32:65535 And32 Eqz32 Eqz32 Add32
-            Pages Sub32 Grow I32:-1 Eq32 If:64 I32:* Call:* Unreachable End End""")
+            Pages Sub32 Grow I32:-1 Eq32 If:64""")
+        if frame:
+            self.info["page_failure"] = self.abort(b"linear memory exhausted")
+        else:
+            self.match("I32:* Call:*")
+        self.match("Unreachable End End")
 
     def record(self, frame, width):
         # Evaluate the straight-line initializer with symbolic frame-relative
@@ -186,10 +191,12 @@ class Machine:
         if record:
             self.match("Global:0 Tee:2")
             frame = self.next("I32")
-            expect(width <= frame <= 65536, "bad record frame")
-            self.match("""Add32 Tee:3 Get:2 Lt32 Get:3 Global:10 Gt32 Or32 If:64
-                I32:* Call:* Unreachable End Get:3""")
-            self.pages(3)
+            expect(width <= frame < 65536, "bad record frame")
+            self.match("Add32 Tee:3 Get:2 Lt32 Get:3 Global:10 Gt32 Or32 If:64")
+            self.info["limits"] = self.binary.page_limits()
+            self.info["stack_failure"] = self.abort(b"activation stack exhausted")
+            self.match("Unreachable End Get:3")
+            self.pages(3, frame=True)
             self.match("Get:3 WriteGlobal:0")
         self.match(f"""Block:64 Block:64 Loop:64 Get:0 I32:24 Resolve Tee:{h}
             Load32:20 Eqz32 If:126 Get:{h} Load64:0 Else Get:{h} I32:* Call:* End
@@ -423,17 +430,25 @@ def collect(audit, binary, functions):
 
 
 def proofs(loops):
-    lines = ["import Base", "import ./Resize.bend as R", ""]
+    lines = ["import Base", "import ./Resize.bend as R", "import ./Pages.bend as P", ""]
     for loop in loops:
         src, dst = ["[" + ",".join(f"{n}n" for n in bytes.fromhex(loop[k])) + "]"
                     for k in ("source", "target")]
         lines.extend([f"def grow{loop['root']}() -> R.Contract({src},{dst}):", f"  R.certify({src})", ""])
+        if loop["record"]:
+            frame = loop["frame"]
+            lines.extend([f"def page{loop['root']}() -> P.Contract({frame}n,16n):",
+                          f"  P.certify({frame}n,16n,{{==}})", ""])
     return "\n".join(lines)
 
 
 def audit_proof(loops, proof):
-    statements = {s for s in proof.read_text().splitlines() if s.startswith("grow")}
+    statements = {s for s in proof.read_text().splitlines() if s.startswith(("grow", "page"))}
     for loop in loops:
         src, dst = [vector(nat(b) for b in bytes.fromhex(loop[k])) for k in ("source", "target")]
         expected = f"grow{loop['root']} : (Resize_3a_Contract +{src} +{dst}) ="
         expect(expected in statements, f"wrong growth statement for {loop['name']}")
+        if loop["record"]:
+            frame = nat(loop["frame"], 65535)
+            expected = f"page{loop['root']} : (Pages_3a_Contract +{frame} +{nat(16)}) ="
+            expect(expected in statements, f"wrong page statement for {loop['name']}")

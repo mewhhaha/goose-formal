@@ -60,3 +60,25 @@ abort = b"\x05goose\x05abort"
 assert binary.count(abort) == 1
 validate(loops[0], binary.replace(abort, b"\x05goose\x05other"), "wrong pool failure import")
 print("Rejected four type-correct loop mutations and a redirected abort import.")
+
+# These affect only the activation prologue. Change the rounding shift,
+# then point the page failure at the well-typed stack failure helper.
+change("gp_grow_tokens", b"\x20\x03\x41\x10\x76", b"\x20\x03\x41\x0f\x76", "I32:16")
+
+
+def leb(i):
+    return bytes([i]) if i < 128 else bytes([128 | (i & 127)]) + leb(i >> 7)
+
+
+token = next(x for x in loops if x["name"] == "gp_grow_tokens")
+resume = b"\x00\x0b\x0b\x20\x03\x24\x00"
+change(token["name"], b"\x10" + leb(token["page_failure"]["helper"]) + resume,
+       b"\x10" + leb(token["stack_failure"]["helper"]) + resume, "wrong pool failure helper")
+try:
+    resize.audit_proof([{**token, "frame": token["frame"] + 1}], proof)
+except ValueError as exc:
+    if "wrong page statement" not in str(exc):
+        raise
+else:
+    raise AssertionError("substituted stack frame accepted")
+print("Rejected a wrong page shift, redirected page failure and a substituted frame width.")

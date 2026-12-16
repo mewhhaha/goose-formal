@@ -2023,8 +2023,35 @@ the following preconditions.
   diagnostic bytes and the signature and name of the `goose.abort`
   import. On exhaustion the observation stops on entry to that import,
   with the scratch frame still active. The host must stop execution.
-  Page growth, relocation, malformed headers, other diagnostic paths,
-  host cleanup and reuse of a failed instance are outside the claim.
+  Pool page growth, relocation, malformed headers, host cleanup and
+  reuse of a failed instance are outside the claim.
+
+The 14 record functions have an additional [stack reservation proof](src/Pages.bend).
+It starts after the unsigned addition and stack-limit guards, with the
+incoming stack pointer at or below the old memory end. The checker
+requires a single private memory with a maximum below 65,536 pages.
+Each frame is smaller than one page. If it crosses the edge, the end
+address is the old page count shifted left by 16 plus the spill.
+Bend proves that the emitted shift, mask, round-up and subtraction
+request exactly one page. An exact fit requests none.
+
+The model follows the two outcomes of
+[WebAssembly memory.grow](https://webassembly.github.io/spec/core/exec/instructions.html#exec-memory-grow).
+Success appends a zero page to the existing bytes. Denial leaves them
+unchanged and routes to the linear memory failure before publishing a
+new stack pointer. The checker matches both this helper and the distinct
+stack-limit failure to the imported abort and static diagnostic.
+The arithmetic relating the stack pointer to the spill, the instruction
+projection, engine behavior and host termination remain assumptions.
+This entry proof is separate from the loop under its reserved pool
+contract. It does not change how the general interpreter handles growth.
+
+Each build passed 84 [page transition checks](tests/resize.mjs) on the
+14 original functions with a zero-iteration request. Cases include
+exact fit, crossing by one byte or a whole frame, engine denial at the
+declared maximum, stack limit and pointer wrap. The test compares the
+entire old memory, the new page when present and the stack pointer.
+Changing the shift, failure helper or quoted frame width was rejected.
 
 These are separate model proofs. They add no entries to the compiler
 body replay count.

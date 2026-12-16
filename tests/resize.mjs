@@ -120,3 +120,46 @@ for (const [i, loop] of loops.entries()) {
   }
 }
 console.log("Passed " + failed + " pool exhaustion checks across " + loops.length + " Wasm bodies.");
+
+// Even a zero-iteration call must reserve its activation frame before
+// checking the loop condition. Use an empty header on a fresh page.
+// Inspect the entire byte image, including any newly allocated page.
+let transitions = 0;
+for (const [i, loop] of loops.entries()) {
+  if (!loop.record) continue;
+  const { initial, maximum } = loop.limits;
+  for (const mode of ["exact", "one", "all", "denied", "limit", "wrap"]) {
+    const stop = new Error(mode);
+    let args;
+    const host = { ...imports, goose: { ...imports.goose, abort(...values) {
+      args = values;
+      throw stop;
+    } } };
+    const instance = new WebAssembly.Instance(module, host).exports;
+    const memory = instance.memory;
+    assert.equal(memory.buffer.byteLength, initial * 65536);
+    const header = memory.grow(mode === "denied" ? maximum - initial : 1) * 65536;
+    const old = memory.buffer.byteLength;
+    const top = mode === "wrap" ? 0xffffffff : mode === "exact" ? old - loop.frame
+              : mode === "one" ? old - loop.frame + 1 : old;
+    instance.s.value = top;
+    instance.l.value = mode === "limit" ? top + loop.frame - 1 : 0xffffffff;
+    const before = Buffer.from(new Uint8Array(memory.buffer));
+    const invoke = () => instance[String.fromCharCode(65 + i)](header, 0n);
+    const failure = mode === "denied" ? loop.page_failure :
+                    mode === "limit" || mode === "wrap" ? loop.stack_failure : null;
+    if (failure) {
+      assert.throws(invoke, err => err === stop);
+      assert.deepEqual(args, [failure.message.address, failure.message.bytes.length, failure.line]);
+    } else {
+      assert.equal(invoke(), undefined);
+    }
+    assert.equal(instance.s.value >>> 0, top);
+    const change = mode === "one" || mode === "all" ? 65536 : 0;
+    assert.equal(memory.buffer.byteLength, old + change);
+    assert.ok(before.equals(Buffer.from(memory.buffer, 0, old)), loop.name + " " + mode);
+    if (change) assert.ok(Buffer.from(memory.buffer, old).equals(Buffer.alloc(change)));
+    transitions++;
+  }
+}
+console.log("Passed " + transitions + " stack and page transitions, including denied growth.");
