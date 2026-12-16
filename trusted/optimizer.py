@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import tempfile
 
-from . import folds, guards
+from . import folds, guards, shift
 from .capture import require
 from .kernel import nat, vector
 
@@ -173,8 +173,18 @@ def fixed_bounds(runs):
     return sorted(bounds)
 
 
-def proofs(arities, counts=(), bounds=()):
+LIBRARIES = ("Arguments.bend", "Guards.bend", *shift.LIBRARIES, "Division.bend", "Quotient.bend")
+
+
+def divisors(runs):
+    return sorted({(op, divisor) for item in runs
+                   for _, (op, divisor, _, _) in item["guards"]["arithmetic"]})
+
+
+def proofs(arities, counts=(), bounds=(), divisions=()):
     lines = ["import Base", "import ./Arguments.bend as A", ""]
+    if divisions:
+        lines.extend(["import ./Quotient.bend as Q", ""])
     if counts or bounds:
         lines.extend(["import ./Guards.bend as G", "",
                       "def whole(+n: Nat, +s: Nat) -> G.Whole(n,s):", "  G.whole(n,s)", "",
@@ -188,6 +198,11 @@ def proofs(arities, counts=(), bounds=()):
         for n in counts:
             lines.extend([f"def reuse{n}(~step: Nat -> Nat -> G.Exit, +ok: Bool, +s: Nat) ->",
                           f"  G.Reuse(~step,{n}n,ok,s):", f"  G.reuse(~step,{n}n,ok,s)", ""])
+    for op, d in divisions:
+        law = "Power" if op == "shift" else "Direct"
+        arg = f"{d.bit_length()-1}n" if op == "shift" else f"{op == 'mod'}{{}},{d-1}n"
+        lines.extend([f"def {op}{d}(+limit: Nat, +x: Nat) -> Q.{law}({arg},limit,x):",
+                      f"  Q.{law.lower()}({arg},limit,x)", ""])
     for count in arities:
         order = "[" + ",".join(f"{i}n" for i in range(count)) + "]"
         lines.extend([f"def prefix{count}(~eval: Nat -> Nat -> A.Effect, +s: Nat, +stack: List<&2,Nat>) ->",
@@ -196,15 +211,25 @@ def proofs(arities, counts=(), bounds=()):
     return "\n".join(lines)
 
 
-def audit(arities, proof, counts=(), bounds=()):
+def audit(arities, proof, counts=(), bounds=(), divisions=()):
     entries = {line for line in proof.read_text().splitlines() if line.startswith("prefix")}
     for count in arities:
         order = vector(nat(i) for i in range(count))
         expected = (f"prefix{count}.qv : ∀+x0 : Nat -> ∀+x1 : (List -.Q2 -Nat) -> "
                     f"(Arguments_3a_Agreement.qv +{order} +{order} +x0 +x1) =")
         require(expected in entries, f"wrong kernel argument order at arity {count}")
+    statements = set(proof.read_text().splitlines())
+    for op, d in divisions:
+        require(type(d) is int and 2 <= d <= 255, "invalid constant divisor")
+        if op == "shift":
+            require(d & (d - 1) == 0, "non-power shift divisor")
+            term = f"Power +{nat(d.bit_length()-1)}"
+        else:
+            require(op in ("div", "mod") and d & (d - 1), "unexpected division lowering")
+            term = f"Direct +(.{op == 'mod'}, ()) +{nat(d-1)}"
+        expected = f"{op}{d} : ∀+x0 : Nat -> ∀+x1 : Nat -> (Quotient_3a_{term} +x0 +x1) ="
+        require(expected in statements, f"wrong kernel {op} divisor {d}")
     if counts or bounds:
-        statements = set(proof.read_text().splitlines())
         require("whole : ∀+x0 : Nat -> ∀+x1 : Nat -> (Guards_3a_Whole +x0 +x1) =" in statements,
                 "wrong kernel whole slice statement")
         require(("range__guard : ∀+x0 : Bool -> ∀+x1 : Cmp -> ∀+x2 : Nat -> "

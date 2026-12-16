@@ -958,11 +958,12 @@ def main():
             raise ValueError("no inline witnesses")
         counts = optimizer.store_counts(result["runs"])
         bounds = optimizer.fixed_bounds(result["runs"])
+        divisions = optimizer.divisors(result["runs"])
         if not counts:
             raise ValueError("no repeated guard witnesses")
-        folder, proof = frontend_proof("optimizer", optimizer.proofs(arities, counts, bounds),
-                                       ("Arguments.bend", "Guards.bend"), result)
-        optimizer.audit(arities, proof, counts, bounds)
+        folder, proof = frontend_proof("optimizer", optimizer.proofs(arities, counts, bounds, divisions),
+                                       optimizer.LIBRARIES, result)
+        optimizer.audit(arities, proof, counts, bounds, divisions)
         result["proof_sha256"] = digest(proof.read_bytes())
         path = folder / "optimizer.json"
         path.write_text(json.dumps(result, indent=2) + "\n")
@@ -974,8 +975,9 @@ def main():
             guards = stage["guards"]
             print(f"Of {guards['total']} bounds flags, matched {len(guards['whole'])} whole slices, "
                   f"{len(guards['repeats'])} repeated checks and {len(guards['framed'])} conditional "
-                  f"reuses across stores, {len(guards['ranges'])} range guards and "
-                  f"{len(guards['paired'])} paired indices and {len(guards['fixed'])} fixed array indices. "
+                  f"reuses across stores, {len(guards['ranges'])} range guards, "
+                  f"{len(guards['paired'])} paired indices, {len(guards['fixed'])} fixed array indices "
+                  f"and {len(guards['arithmetic'])} arithmetic flags. "
                   f"Unmatched {sum(guards['remaining'].values())}.")
         print("These local checks assume IR evaluation order and stable guards. Whole-pass preservation remains open.")
         print(path)

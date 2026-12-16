@@ -144,7 +144,7 @@ tables.
 
 [Guard analysis](../trusted/guards.py) inventories the final rows with
 a bounds flag, including inherited flags. At `-O0` all 25 are literal
-indices within fixed arrays. The 6,645 flags at `-O2` split into seven groups.
+indices within fixed arrays. The 6,645 flags at `-O2` split into eight groups.
 
 | Pattern | Sites | Evidence |
 | --- | ---: | --- |
@@ -154,7 +154,25 @@ indices within fixed arrays. The 6,645 flags at `-O2` split into seven groups.
 | Signed range | 948 | The previous statement exits for a negative or too-large index |
 | Paired slices | 495 | A length mismatch exits before a loop over the first slice indexes the second |
 | Fixed arrays | 42 | 31 literal indices and 11 byte indices into 256-element arrays |
-| Unmatched | 2,975 | 2,916 indices, 36 slices and 23 arithmetic operations |
+| Signed arithmetic | 23 | 11 quotients derived from lengths and 12 operations under sign guards |
+| Unmatched | 2,952 | 2,916 indices and 36 slices |
+
+The [arithmetic check](../trusted/quotient.py) traces nonnegative i64
+dividends to a length, an immutable binding of such a value or a
+quotient of one. Six divisions by 2, four by 8 and one by 64 use
+this rule. Six divisions and six remainders by 10 use a comparison
+with a nonnegative literal on the current branch or loop iteration.
+Reassigning the dividend ends the fact. Only immutable scalar parameters
+can keep it across calls. Preceding actions are recorded and assumed
+to preserve the sign, including through aliases.
+
+[Quotient.bend](../src/Quotient.bend) proves signed division and
+remainder agree with unsigned operations for a nonnegative dividend
+and positive divisor. For powers of two it uses the quotient and
+remainder identity to prove that a logical right shift computes the
+quotient. The kernel statements are checked against the observed
+operations and divisors. These are local IR checks. They assume valid
+lengths and do not match these sites to emitted instructions.
 
 For a fixed array the report gives the largest possible index and the
 number of spare elements beyond it. The checker accepts nonnegative
@@ -164,7 +182,7 @@ maximum. In particular a byte index requires at least 256 elements.
 This assumes a well-typed byte value and a valid array of the given
 length. Evaluation of the index and its effects still takes place.
 
-The checker walks the optimized expression and statement trees in
+For repeated indices the checker walks expression and statement trees in
 evaluation order. It compares resolved symbols, types, dereferences
 and members. A branch inherits facts at entry. No branch or loop facts
 survive a join, and no facts cross a call or unknown operation. For

@@ -1,6 +1,7 @@
 """Conservative local witnesses for eliminated checks in optimized IR."""
 from collections import Counter
 
+from . import quotient
 from .capture import chain, row, require
 
 PROVEN = 16384
@@ -245,12 +246,14 @@ def collect(ir):
     for n in nodes:
         if n["kind"] in (3, 43) and n["right"] != -1:
             visit(n["right"], {})
-    covered = set(hits) | set(stores) | set(full)
+    arithmetic = quotient.collect(ir, marked, length, path, visited)
+    covered = set(hits) | set(stores) | set(full) | set(arithmetic)
     for group in (ranges, paired, fixed):
         for i in covered.intersection(group):
             del group[i]
         covered.update(group)
     other = {i: k for i, k in marked.items() if i not in covered}
     return dict(total=len(marked), whole=full, repeats=sorted(hits.items()),
+                arithmetic=sorted(arithmetic.items()),
                 fixed=sorted(fixed.items()), ranges=sorted(ranges.items()), paired=sorted(paired.items()),
                 framed=sorted(stores.items()), remaining=dict(Counter(other.values())))

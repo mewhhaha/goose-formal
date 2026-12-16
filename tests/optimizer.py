@@ -43,6 +43,20 @@ def guard_probes(source):
     nodes[nodes[cond["right"]]["first"]]["symbol"] = nodes[nodes[cond["left"]]["first"]]["symbol"]
     changed = guards.collect(ir)
     assert not changed["ranges"] and not changed["paired"] and not changed["fixed"]
+    divisions = [n for n in nodes if n["kind"] == 19 and n["integer"] in (24, 25)]
+    assert len(divisions) == 6
+    for n in divisions:
+        n["flags"] |= guards.PROVEN
+    facts = dict(guards.collect(ir)["arithmetic"])
+    # The last pair has a reassignment and an unconstrained signed dividend.
+    assert sorted(facts) == [n["id"] for n in divisions[:4]]
+    assert [fact[:3] for fact in facts.values()] == [
+        ("shift", 8, "length"), ("shift", 2, "length"),
+        ("mod", 10, "guard"), ("div", 10, "guard")]
+    nodes[divisions[0]["right"]]["integer"] = 0
+    condition = facts[divisions[2]["id"]][3][1]
+    nodes[condition]["integer"] = 39  # rest < 0
+    assert not guards.collect(ir)["arithmetic"]
     accesses[0]["flags"] |= guards.PROVEN
     assert not guards.collect(ir)["repeats"]
 
@@ -69,15 +83,16 @@ for run in report["runs"]:
         assert 0 < copies["unchanged_spans"] <= copies["original"] + copies["nested"]
         assert copies["returns"] > 0 and copies["branches"] > 0
     group = run["guards"]
-    matched = group["whole"] + [i for kind in ("repeats", "framed", "ranges", "paired", "fixed")
+    matched = group["whole"] + [i for kind in ("repeats", "framed", "ranges", "paired", "fixed", "arithmetic")
                                 for i, _ in group[kind]]
     assert len(set(matched)) == len(matched)
     assert len(matched) + sum(group["remaining"].values()) == group["total"]
     if run["level"] == 2:
-        assert group["ranges"] and group["paired"]
+        assert group["ranges"] and group["paired"] and group["arithmetic"]
         assert group["whole"] and group["repeats"] and group["framed"]
     assert group["fixed"]
-optimizer.audit(arities, proof, optimizer.store_counts(report["runs"]), optimizer.fixed_bounds(report["runs"]))
+optimizer.audit(arities, proof, optimizer.store_counts(report["runs"]),
+                optimizer.fixed_bounds(report["runs"]), optimizer.divisors(report["runs"]))
 kernel_check(path.parent)
 
 assert 2 in arities
@@ -116,3 +131,19 @@ with tempfile.TemporaryDirectory() as work:
         if not result.returncode or f"Location: {name}" not in result.stdout + result.stderr:
             raise AssertionError(result)
 print("Rejected guard removal after reassignments, calls, branch joins and index changes, and invalid slice bounds.")
+with tempfile.TemporaryDirectory() as work:
+    folder = Path(work)
+    for unit in path.parent.glob("*.bend"):
+        (folder / unit.name).write_bytes(unit.read_bytes())
+    code = (folder / "Quotient.bend").read_text()
+    for old, new, name in [
+        ("D.Nonnegative{B.high(k,x)} ==\n   D.source", "D.Nonnegative{B.high(1n+k,x)} ==\n   D.source", "power"),
+        ("D.machine(mod,True{},limit,False{},False{},x,1n+m)",
+         "D.machine(mod,True{},limit,False{},False{},x,2n+m)", "direct"),
+    ]:
+        assert code.count(old) == 1
+        (folder / "Quotient.bend").write_text(code.replace(old, new))
+        result = subprocess.run(["bend", "Quotient.bend", "--verdict"], cwd=folder, capture_output=True, text=True)
+        if not result.returncode or f"Location: {name}" not in result.stdout + result.stderr:
+            raise AssertionError(result)
+print("Rejected a stale sign guard, a zero divisor and incorrect quotient and shift laws.")

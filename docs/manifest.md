@@ -230,12 +230,12 @@ Each level passed 84 additional transition checks including denied growth,
 pointer wrap and stack overflow. See the [stack assumptions](../README.md#constant-fill-loops).
 They are tracked separately from full replay.
 
-## Full replay at 8214b8e
+## Full replay at f346359
 
 The [compiler plan](../examples/compiler.json) passed full replay for
-213 of 2,803 implemented top-level declarations. The runtime checks
-also passed on all 213 Wasm bodies. These include 205 compiler routines
-and eight Wasm platform fallbacks. There are 132 functions without
+215 of 2,803 implemented top-level declarations. The runtime checks
+also passed on all 215 Wasm bodies. These include 207 compiler routines
+and eight Wasm platform fallbacks. There are 134 functions without
 source entry requirements and 81 with them. Memory assumptions still
 apply. The [pass map](passes.md) explains the remaining compiler
 preservation obligations.
@@ -248,13 +248,20 @@ preservation obligations.
 | 57f76b5 | 209 | 207 | 207 | 207 | 2,596 |
 | 7a0b6b4 | 211 | 211 | 211 | 211 | 2,592 |
 | 8214b8e | 213 | 213 | 213 | 213 | 2,590 |
+| f346359 | 215 | 215 | 215 | 215 | 2,588 |
 
 The captured direct calls include 116 unconditional pairs, seven
 conditional pairs with matching rules and three pairs reaching a
 specialization outside the plan. A failure in a callee blocked 395
-declarations. The [source predicate proofs](predicates.md) and stronger
-[resize and publication laws](../examples/tokens/same/LAWS.bend)
-were checked separately after this replay.
+declarations. See the [source predicate proofs](predicates.md) and
+[resize and publication laws](../examples/tokens/same/LAWS.bend).
+
+Wrapped unsigned subtraction and masked variable shifts admitted the
+two [cache rotations](wasm.md#unsigned-rotations). Independent runtime
+checks passed for 2,412 right and 8,908 left rotations at each of
+`-O0` and `-O2`. Changing the complementary shift width in either
+encoded body caused replay to fail. The completeness gate rejected
+the plan with 2,588 declarations still missing.
 
 ### Returning branches
 
