@@ -18,6 +18,77 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## Unverified functions by category
+
+[Download the per-function backlog](backlog.csv) for the
+[clean replay](#reproduction-from-a-clean-checkout) of compiler revision
+[`2ac9298`](https://github.com/mewhhaha/goose-to-wasm/tree/2ac92981326333b71a1e6b3c911c69171c149cca).
+Of 2,803 declarations, 215 replayed and 2,588 stopped during source
+projection. Each missing function appears once, grouped by the first
+operation the verifier could not handle. These diagnostics describe
+coverage gaps. They do not establish a compiler defect.
+
+| First failure | Local | In a callee | Total | Share of missing |
+|---|---:|---:|---:|---:|
+| Writable records and field updates | 582 | 20 | 602 | 23.3% |
+| Unsupported types | 398 | 13 | 411 | 15.9% |
+| Statements and void actions | 269 | 118 | 387 | 15.0% |
+| Other record and reference constraints | 320 | 38 | 358 | 13.8% |
+| Loops, tables and indexing | 232 | 72 | 304 | 11.7% |
+| Expressions, conversions and arithmetic | 140 | 67 | 207 | 8.0% |
+| Calls, recursion, branches and returns | 156 | 49 | 205 | 7.9% |
+| Buffers, byte literals and writers | 94 | 18 | 112 | 4.3% |
+| Source syntax | 2 | 0 | 2 | 0.1% |
+| **Total** | **2,193** | **395** | **2,588** | **100%** |
+
+The three largest files are `codegen.goose` (575), `checker_lifetimes.goose`
+(568) and `checker.goose` (502). Together they account for 63.6% of the gap.
+
+In the CSV, `root_id` identifies the function being verified.
+`blocker_id` and `first_blocker` identify where projection stopped, possibly
+several calls deeper. Sort by `other_functions_blocked_here` to find
+shared failures. The two direct call counts use distinct named edges
+from the manifest. Filtering for zero `unverified_direct_callees` yields
+563 candidates, which can still require builtins and new proof rules.
+`detail` gives the type, statement token or action kind for three broad
+diagnostics. IDs refer to checked IR SHA-256
+`41579d02ed974abde17a8efe17ef100798a313d655e15e0449c7d651a7562c3e`.
+
+### Priorities for increasing replay coverage
+
+1. **Prove append and return the old index** (medium effort estimate).
+   `new_node` and `parse_node` save the length, push a constructed node
+   and return the saved length. They have 72 and 36 unverified direct
+   callers respectively. Only 17 and 4 other functions currently stop
+   inside them. Retest those 21 plus the two helpers first. Extend the
+   same rule to `life_new_set` and the offset index in `cg_local` to
+   reach 33 of the 38 first failures at `push`. Prove initialization,
+   preservation of earlier elements, growth behavior and the returned
+   index in both source and Wasm. This narrow rule excludes conditional
+   appends such as `cg_record`, where 15 other functions stop.
+2. **Support typed read-only slices** (medium effort estimate).
+   The 411 type failures comprise 194 references, 148 slices and 69
+   records passed by value. Start with `const i32[:]` and `const i64[:]`,
+   each responsible for 34 failures. Of these 68, 22 have no unverified
+   named direct callee. Prove load width, signedness, stride and bounds.
+   Functions using unsupported loops may still fail after that change.
+3. **Track each borrowed object across calls and updates** (high effort
+   estimate). The two record and reference categories cover 960 first
+   failures. Start with the [450 writable-record cases](#writable-records).
+   Trying each possible destination got zero through projection.
+   With the first destination, 317 next hit a void action and 63 a table
+   access. Include local bindings and table reads in the first experiment.
+   Across the whole backlog, 133 of 199 failures expecting a void action
+   are local bindings. Extending this to multiple simultaneous writes
+   requires proving which objects can alias and which remain unchanged
+   across branches and calls.
+
+`cc_size_class` is the largest individual blocker by this measure
+(25 other functions). Its recursion, field traversal and memo table
+writes make it a useful integration case once those capabilities exist.
+All target counts above are sets to retest. Only a new full replay
+can establish a coverage gain.
+
 ## Source and checked IR
 
 `./gooxedo frontend --source "$src/main.goose" --tree "$src" --json`
