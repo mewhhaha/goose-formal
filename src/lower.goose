@@ -331,7 +331,7 @@ fn bend_type(ty: i64, memory: bool) -> const u8[:] {
     return "";
 }
 
-fn binary_op(ir: IR, n: Node) -> const u8[:] {
+fn binary_op(ir: IR, n: Node, shift_count: bool = false) -> const u8[:] {
     let left = ir.nodes[n.left].ty;
     let right = ir.nodes[n.right].ty;
     let promote = (n.aux == I32 && ((left == I16 && right == I32) || (left == I32 && right == I16))) ||
@@ -355,7 +355,9 @@ fn binary_op(ir: IR, n: Node) -> const u8[:] {
     if (a == U64 || a == U32 || a == U8 || a == I64 || a == I32) && b == a && n.aux == a {
         if n.integer == 22 && n.ty == a {
             if a == U32 { return "S.WrapSub{32n}"; }
-            if a == U64 { return "S.WrapSub{64n}"; }
+            // Only a masked shift count can discard a borrow here.
+            // Ordinary u64 subtraction must be defined under Exact.
+            if a == U64 { return if shift_count { "S.WrapSub{64n}" } else { "S.Sub{}" }; }
         }
         if n.ty == BOOL {
             if n.integer == 37 { return "S.Eq{}"; }
@@ -399,7 +401,8 @@ fn fixed_bytes(t: Ty) -> bool {
     t.kind == 5 && t.array_kind == 0 && t.element == U8 && t.storage == 0 && t.flags == 0 && t.count > 0
 }
 
-recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect: bool = false) {
+recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect: bool = false,
+                  shift_count: bool = false) {
     let ir = c.ir;
     let n = ir.nodes[id];
     if n.coerced >= 0 { reject(ir, n, "implicit conversion"); }
@@ -636,7 +639,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             out.append(str("S.apply(~S.narrow, S.word(", bits, "n), "));
             if n.ty == I64 { out.append("S.checked_signed(S.Exact{}, 6n, "); }
         }
-        expr(c, n.right, work, out);
+        expr(c, n.right, work, out, false, n.ty == U64);
         if !constant { out.append(if n.ty == I64 { "))" } else { ")" }); }
         out.push(')');
     } else if n.kind == N_BINARY && n.integer == 23 && n.ty == I64 && n.aux == I64 && n.symbol < 0 &&
@@ -684,7 +687,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         expr(c, if low_first { cast.left } else { low }, work, out);
         out.push(')');
     } else if n.kind == N_BINARY {
-        out.append("S.binary("); out.append(binary_op(ir, n)); out.append(", S.Exact{}, ");
+        out.append("S.binary("); out.append(binary_op(ir, n, shift_count)); out.append(", S.Exact{}, ");
         let widen_left = n.aux == I64 && ir.nodes[n.left].ty == I32;
         if ir.nodes[n.left].ty == I16 { out.append("S.widen16("); }
         if widen_left { out.append("S.widen32("); }

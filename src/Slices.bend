@@ -13,12 +13,11 @@ def answer(data: List<&2, Nat>, at: Nat, size: Nat, +ok: Bool) -> S.Atom:
 def expected(+data: List<&2, Nat>, +at: Nat, +size: Nat) -> S.Atom:
   answer(data, at, size, fits(S.count(data), at, size))
 
-# range_ok compares the offset before subtracting it as a u64.
-# If at > len, short-circuiting discards the wrapped difference.
+# range_ok checks the offset before subtracting. Exact makes a borrow
+# a fault, so the proof also checks that the guard prevents underflow.
 def guard(+len: Nat, +at: Nat, size: Nat) -> S.Value:
   S.binary(S.And{}, S.Exact{}, S.bit(Nat.is_le(at, len)),
-    S.binary(S.Le{}, S.Exact{}, S.word(size),
-      S.binary(S.WrapSub{64n}, S.Exact{}, S.word(len), S.word(at))))
+    S.binary(S.Le{}, S.Exact{}, S.word(size), S.subtract(S.Exact{}, len, at)))
 
 def range(len: Nat, at: Nat, size: Nat) ->
   {guard(len, at, size) == S.bit(fits(len, at, size)) : S.Value}:

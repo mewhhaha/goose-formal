@@ -1663,7 +1663,7 @@ class Projection:
         first, second = [self.term(i, scope) for i in (operands if low_first else reversed(operands))]
         return f"G.Binary{{S.Join{{{width}n, {low_first}{{}}}}, {first}, {second}}}"
 
-    def term(self, i, scope):
+    def term(self, i, scope, *, shift_count=False):
         nodes, bindings = self.nodes, self.bindings
 
         def term(j):
@@ -1823,7 +1823,10 @@ class Projection:
             require(sym == -1 and t["kind"] == n["integer"] == 22
                     and ty == n["aux"] == row(nodes, n["left"])["type_id"] == row(nodes, n["right"])["type_id"],
                     "expected matching unsigned subtraction operands")
-            return f"G.Binary{{S.WrapSub{{{TYPES[ty][3]}n}}, {term(n['left'])}, {term(n['right'])}}}"
+            # A count is reduced modulo the word width immediately below.
+            # Keep the no-borrow obligation for ordinary u64 differences.
+            op = "S.Sub{}" if ty == 9 and not shift_count else f"S.WrapSub{{{TYPES[ty][3]}n}}"
+            return f"G.Binary{{{op}, {term(n['left'])}, {term(n['right'])}}}"
         if k == 19 and t["text"] in ("<<", ">>"):
             amount = row(nodes, n["right"])
             shl = t["text"] == "<<"
@@ -1832,7 +1835,8 @@ class Projection:
                     and sym == -1 and n["integer"] == t["kind"] == (43 if shl else 44),
                     "expected built-in word shift")
             width = TYPES[ty][3]
-            left, count = term(n["left"]), term(n["right"])
+            left = term(n["left"])
+            count = self.term(n["right"], scope, shift_count=ty == 9)
             if amount["kind"] == 12:
                 require(amount["type_id"] == 5 and 0 <= amount["integer"] < width,
                         "expected an in-range constant shift")

@@ -2420,9 +2420,16 @@ fixes the wrapping width at 64 bits for both u64 subtraction and Wasm
 `i64.sub`. [Arithmetic.subtract](src/Arithmetic.bend) proves for any
 width and in-range operands that adding the subtrahend back to the result
 recovers the original pattern plus exactly one modulus if the operation
-borrowed. `subtract_fits` proves that the result fits the same width. The exact
-policy reports `None` or `S.Fault{}` when an evaluated u64 subtraction
-underflows. The totality requirement excludes such wrapping on every admitted input.
+borrowed. `subtract_fits` proves that the result fits the same width.
+
+The exact policy requires ordinary u64 differences to avoid underflow.
+For example, the [slice guard](src/Slices.bend) must check the offset
+before subtracting it from the length. An evaluated underflow fails
+totality. A u64 difference used directly as the count of a u64 shift
+uses wrapping arithmetic, since the shift takes only its low six bits.
+This exception applies to the count expression itself. Subtractions
+inside its operands still have their ordinary obligations. The u32
+word model uses wrapping subtraction throughout.
 
 The source proof trusts the remaining compiler frontend decisions, the
 independent syntax check, the projection, the interpretation of Goose
