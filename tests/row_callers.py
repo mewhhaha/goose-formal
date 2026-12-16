@@ -80,14 +80,18 @@ def check(compiler, tree, work):
     for path in (ROOT / "src").glob("*.bend"):
         shutil.copyfile(path, work / path.name)
     new_node = models.pop()
-    imports = {"operation_integer": "IntegerNode.bend", "operation_bool": "BooleanNode.bend"}
+    imports = {
+        "operation_integer": "IntegerNode.bend", "operation_bool": "BooleanNode.bend",
+        "operation_type": "TypeNode.bend", "operation_binary": "BinaryNode.bend",
+        "coro_ident": "Coro.bend", "operation_member": "Member.bend",
+    }
     for (name, caller), model in zip(accepted.items(), models, strict=True):
         print(f"Checking {name}", flush=True)
         translation(work, ir, caller, model)
         if name in imports:
             (work / imports[name]).write_bytes(model)
     result_laws(work, ir, root, new_node)
-    print("Checked the returned index and complete table for operation_integer and operation_bool.")
+    print(f"Checked the returned index and complete table for {len(imports)} caller models.")
     print(f"Checked translation and arithmetic preservation for {len(accepted)}/{len(callers)} callers.")
 
 

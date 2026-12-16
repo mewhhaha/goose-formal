@@ -158,9 +158,19 @@ the old index and all 14 columns, including defaults. The wrapper and
 callee share one 64-byte scratch reservation. The test checks all 64
 shorter row reservations and rejects a different node kind.
 
-The [source laws](../tests/row_callers.bend) also use the verified
-`new_node` contract to prove the saved index and every output row of
-`operation_integer` and `operation_bool`, including both Boolean branches.
+The [source laws](../tests/row_callers.bend) use the verified
+`new_node` contract to prove the returned index and complete table
+for six more callers. They require the tokens and any values narrowed
+to i32 to fit signed i32.
+
+- `operation_integer` and `operation_bool` set the literal payload,
+  including both branches of the Boolean guard.
+- `operation_type`, `operation_binary` and `coro_ident` update fields
+  on the newly appended row. The proofs check all 14 columns.
+- `operation_member` appends a member and then an identifier. The
+  member's left field receives the second index, and the original
+  index is returned. Both rows and the entire old prefix survive.
+
 The [runtime tests](../tests/row_callers.mjs) check 28 optimized Wasm
 cases across all 12 callers. They compare the index, length, cursor,
 old and new rows, surrounding memory and restored stack pointer.
