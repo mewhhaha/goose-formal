@@ -1641,6 +1641,12 @@ although work directories on standard error may appear in any order.
 On failure, jobs already running can finish and leave individual receipts.
 The module receipt requires the entire batch to pass.
 
+Bend failures identify the function and its checked IR root, including
+during replay. For large Wasm bodies the CLI requests a 7 MiB JavaScript
+stack in Bend's Bun runtime unless you set `BUN_JSC_maxPerThreadStackUsage`
+(bytes). The operating system's stack limit still applies. The final
+encoding theorem and kernel audit compare the full instruction bytes.
+
 ### Resume an interrupted batch
 
 Add `--checkpoint` to print a SHA-256 pin on standard error after

@@ -365,8 +365,8 @@ def {label}_prefix_ok(+last: W.Code) ->
 
 def {label}_together(+whole: W.Code, +last: W.Code, same: {{{label}_first(last) == whole : W.Code}},
                      ok: {{E.emit(last,{after}) == {rest} : List<&2,Nat>}}) ->
-  {{E.bytes(whole) == {byte_list(data)} : List<&2,Nat>}}:
-  %same : {{E.bytes(_) == {byte_list(data)} : List<&2,Nat>}}
+  {{E.bytes(whole) == {label}_prefix({rest}) : List<&2,Nat>}}:
+  %same : {{E.bytes(_) == {label}_prefix({rest}) : List<&2,Nat>}}
   %ok : {{E.bytes({label}_first(last)) == {label}_prefix(_) : List<&2,Nat>}}
   {label}_prefix_ok(last)
 

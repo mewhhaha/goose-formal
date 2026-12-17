@@ -320,19 +320,25 @@ def copy_helpers(folder):
                 pending.append(folder / name)
 
 
-def elaborate(folder, bend, kernel, proof, generate, proofs, law_source):
+def elaborate(folder, bend, kernel, proof, generate, proofs, law_source, member):
     # Keep Bend scope and kernel checks. Archive
     # this very elaboration instead of separately exporting a second one.
     env = dict(os.environ, BENDTT=str(ROOT / "trusted/record.py"),
                GOOXEDO_KERNEL=str(kernel), GOOXEDO_PROOF=str(proof))
+    # Bend 2.0.41 elaborates the complete instruction literal in its
+    # Bun runtime, even when we prove its encoding in smaller parts.
+    # Leave explicit limits and the kernel's own settings untouched.
+    env.setdefault("BUN_JSC_maxPerThreadStackUsage", str(7 * 1024 * 1024))
     # Keep temporary elaboration files on the same filesystem as the
     # proof when the caller has not chosen a different scratch directory.
     env.setdefault("TMPDIR", str(folder.resolve()))
     result = subprocess.run([bend, "Verify.bend", "--verdict"], cwd=folder, env=env, capture_output=True)
     # Keep each worker's Bend diagnostic together in parallel batches.
-    sys.stderr.buffer.write(result.stderr + (result.stdout if result.returncode else b""))
+    label = f"{member['function']} (root {member['root']})"
+    prefix = f"Bend failed for {label}\n".encode() if result.returncode else b""
+    sys.stderr.buffer.write(prefix + result.stderr + (result.stdout if result.returncode else b""))
     if result.returncode:
-        message = f"bend failed (exit {result.returncode})"
+        message = f"bend failed (exit {result.returncode}) for {label}"
         if law_source is not None:
             hint = proof_search.law_diagnostic(proofs, law_source, result.stderr.decode(errors="replace"))
             message += (f"\n{hint}\nInspect the generated proofs in {folder} "
@@ -342,7 +348,7 @@ def elaborate(folder, bend, kernel, proof, generate, proofs, law_source):
         raise ValueError(message)
     verdict = result.stdout.decode().strip()
     if verdict != VERDICT or not proof.is_file():
-        raise ValueError(f"no complete BendTT verdict\n{verdict}")
+        raise ValueError(f"no complete BendTT verdict for {label}\n{verdict}")
 
 
 def prepare(folder, model, captured, target, receipt, proofs, conditions, version, *, draft=False):
@@ -476,7 +482,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         kernel_check(folder)
         print(f"Rechecked checkpoint proof for {receipt['function']}", file=sys.stderr, flush=True)
     else:
-        elaborate(folder, bend, kernel, proof, generate, proofs, law_source)
+        elaborate(folder, bend, kernel, proof, generate, proofs, law_source, captured.evidence)
     bendtt = {"sha256": digest(kernel.read_bytes())}
     if version >= 6:
         replay_rows(folder)

@@ -1708,7 +1708,11 @@ def checkpoints(work):
     original = project / "weekday.bend"
     correct = original.read_text()
     original.write_text(correct.replace("6n", "7n"))
-    changed = batch_run("--resume", complete, error="day = 6n")
+    changed = batch_run("--resume", complete, error="day = 6n", jobs="2")
+    module = json.loads(Path(resumed.stdout.splitlines()[-1]).read_bytes())
+    root = next(f["root"] for f in module["functions"] if f["function"] == "weekday")
+    if f"Bend failed for weekday (root {root})" not in changed.stderr:
+        raise AssertionError(f"missing parallel failure location: {changed}")
     if "Rechecked checkpoint proof for weekday" in changed.stderr:
         raise AssertionError("an edited law reused an old proof")
     original.write_text(correct)
