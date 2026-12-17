@@ -1,0 +1,1 @@
+[{"function":"check_index_value","requires":["||",["negative","node"],["&&",["<","node",["len",["field","p","nodes"]]],["||",["negative",["cell",["field","p","nodes"],"node","type_id"]],["<",["widen",["cell",["field","p","nodes"],"node","type_id"]],["len",["field","p","types"]]]]]]}]

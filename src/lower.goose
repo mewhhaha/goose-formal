@@ -2811,7 +2811,7 @@ fn write_column(ir: IR, f: Node, bindings: Binding[>..]&, n: Node, condition: i6
 // Each returning branch inherits its surrounding locals. Its new
 // bindings and assignments cannot reach the outer fall-through path.
 recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>..]&, initial: i64,
-                             start: i64, nested: bool, work: Work&, out: u8[>..]&) {
+                             start: i64, nested: bool, work: Work&, out: u8[>..]&, fallback: i64 = -1) {
     let f = ir.nodes[index];
     var id = first;
     var cell = initial;
@@ -2855,7 +2855,17 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
             } else {
                 out.append("S.choose("); expr(c, n.left, work, out); out.append(", ");
                 let saved = bindings.len;
-                emit_statements(ir, index, action, bindings, cell, start, true, work, out);
+                var last = action;
+                while last >= 0 && ir.nodes[last].next >= 0 { last = ir.nodes[last].next; }
+                var resume = -1;
+                if last >= 0 && ir.nodes[last].kind == N_IF {
+                    // A nested guard can fall off its block. Inherit only
+                    // the immediate return, never skip intervening work.
+                    resume = if n.next >= 0 { n.next } else { fallback };
+                    if resume < 0 || field >= 0 || ir.nodes[resume].kind != N_RETURN ||
+                       ir.nodes[resume].next >= 0 { reject(ir, n, "expected a return after the nested guard"); }
+                }
+                emit_statements(ir, index, action, bindings, cell, start, true, work, out, resume);
                 while bindings.len > saved { bindings.pop(); }
                 out.append(",\n    ");
             }
@@ -2916,6 +2926,10 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
         } else { break; }
         id = ir.nodes[id].next;
         close += 1;
+    }
+    if id < 0 && fallback >= 0 {
+        if field >= 0 { reject(ir, f, "append before a shared return"); }
+        id = fallback;
     }
     let context = Context { ir, bindings, f, cell };
     if id >= 0 && push_builtin(ir, ir.nodes[id]) {

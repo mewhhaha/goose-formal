@@ -1,0 +1,1 @@
+[{"function":"opt_branch_cold","requires":["||",["negative","node"],["&&",["<","node",["len",["field","p","nodes"]]],["||",["!=",["widen",["cell",["field","p","nodes"],"node","kind"]],11],["||",["negative",["cell",["field","p","nodes"],"node","last"]],["<",["widen",["cell",["field","p","nodes"],"node","last"]],["len",["field","p","nodes"]]]]]]]}]

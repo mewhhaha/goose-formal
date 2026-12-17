@@ -13,6 +13,18 @@ from trusted.layout import Reader
 
 
 CHANGES = {
+    "check_index_value": [
+        ("20014200530d00", "20014200530d01"),  # skip the fallback exit
+        ("420351054100", "420451054100"),      # choose a float
+        ("41f0006a", "41e8006a"),              # pool instead of index_type
+        ("200221030c00", "200121030c00"),      # return node instead of fallback
+    ],
+    "opt_branch_cold": [
+        ("420b520d00", "420a520d00"),          # wrong block kind
+        ("4100480d00", "41004c0d00"),          # skip last child zero
+        ("280200ac22072006", "280200ad22072006"),
+        ("4223520d010b410121020c02", "4224520d010b410121020c02"),  # nested continue
+    ],
     "opt_array_element": [
         ("420751", "420551"),                      # unwrap arrays as references
         ("420551", "420751"),                      # accept references instead of arrays

@@ -2111,11 +2111,23 @@ class Projection:
                     prefixes.append(f"G.Let{{{slot}n, G.If{{{cond}, {updated}, {previous}}},")
                 else:
                     items = list(chain(self.nodes, branch["first"]))
+                    shared = items[-1]["kind"] == 27 and (
+                        n["next"] == statements[-1]["id"] or n["next"] == -1)
+                    if shared:
+                        # A nested guard can fall off its block. Reuse the
+                        # enclosing return on exactly that path. The same
+                        # return is checked outside the branch as well, so
+                        # it cannot depend on the arm's fresh bindings.
+                        require(statements[-1]["kind"] == 33 and not self.append_counts.get(fn["id"]),
+                                "expected a final return after a nested guard")
+                        items.append(statements[-1])
                     require(items[-1]["kind"] == 33, "branch falls through")
                     inside = []
                     # An early return and the fallthrough path are alternatives.
                     before = self.append_counts.get(fn["id"], 0)
                     early = self.statements(fn, items, results, set(scope), inside, nested=True)
+                    if shared:
+                        require(not self.append_counts.get(fn["id"]), "append before a shared return")
                     early_appends = max(early_appends, self.append_counts.get(fn["id"], 0))
                     self.append_counts[fn["id"]] = before
                     for step in reversed(inside):

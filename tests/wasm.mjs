@@ -146,7 +146,7 @@ function programTables(nodes, types, symbols, destinations) {
       }
     });
   }
-  rows(16, 1053, 64, nodes, [["integer", 0], ["flags", 8], ["kind", 16, 32], ["first", 24, 32],
+  rows(16, 1053, 64, nodes, [["integer", 0], ["flags", 8], ["kind", 16, 32], ["first", 24, 32], ["last", 28, 32],
                             ["left", 36, 32], ["right", 40, 32], ["third", 44, 32], ["type", 48, 32], ["symbol", 52, 32]]);
   rows(20, 1093, 180, types, [["kind", 0], ["element", 8], ["count", 16], ["declaration", 24],
                                ["flags", 40], ["size", 56], ["array", 72], ["storage", 80],
@@ -800,6 +800,56 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
       assert.equal(instance.exports.memory.buffer, memory);
     }
   }
+} else if (name === "check_index_value") {
+  const types = [
+    {kind: 3, indexType: 0}, {kind: 3, indexType: -1}, {kind: 4, indexType: 1},
+    {kind: 3, indexType: (1n << 54n) + 1n}, {kind: 3, indexType: -(1n << 63n)},
+  ];
+  const nodes = [-1, -2147483648, 0, 1, 2, 3, 4, types.length].map(type => ({type}));
+  const {p, readOnly} = programTables(nodes, types, []);
+  let count = 0, faults = 0;
+  readOnly(() => {
+    for (const i of [-(1n << 63n), -1n, ...nodes.keys(), nodes.length]) {
+      const t = nodes[i]?.type;
+      for (const fallback of [-1n, 123n, 1n << 47n, -(1n << 63n)]) {
+        const invoke = () => call(p, BigInt(i), fallback);
+        if (i >= nodes.length || t >= types.length) {
+          assert.throws(invoke, /unreachable|unexpected import call/);
+          faults++;
+        } else {
+          const integer = types[t]?.kind === 3 && types[t].indexType >= 0;
+          assert.equal(invoke(), integer ? BigInt(t) : fallback);
+          count++;
+        }
+      }
+    }
+  });
+  console.log(name, "passed", count, "type checks and", faults, "faults");
+} else if (name === "opt_branch_cold") {
+  const diverges = 1n << 36n;
+  const nodes = [];
+  for (const flags of [0n, 1n << 35n, diverges, 1n << 37n, -1n]) {
+    for (const kind of [0, 32, 33, 34, 35, 36, -1]) nodes.push({kind, flags, last: 9999});
+  }
+  const end = nodes.length;
+  for (const last of [-2147483648, -1, ...nodes.keys()]) nodes.push({kind: 11, flags: 0n, last});
+  nodes.push({kind: 11, flags: 0n, last: end + 4}); // do not recurse into the final block
+  nodes.push({kind: 11, flags: diverges, last: 9999}); // the first test short-circuits the invalid read
+  nodes.push({kind: 11, flags: 0n, last: 9999});
+  const {p, readOnly} = programTables(nodes, [], []);
+  const terminal = n => !!(n.flags & diverges) || [33, 34, 35].includes(n.kind);
+  readOnly(() => {
+    assert.equal(call(p, -1n), 0);
+    for (const [i, node] of nodes.entries()) {
+      if (i === nodes.length - 1) break;
+      const expected = terminal(node) || (node.kind === 11 && node.last >= 0 && terminal(nodes[node.last]));
+      assert.equal(call(p, BigInt(i)), Number(expected));
+    }
+    for (const i of [nodes.length - 1, nodes.length]) {
+      assert.throws(() => call(p, BigInt(i)), /unreachable|unexpected import call/);
+    }
+  });
+  console.log(name, "passed", nodes.length, "branch tests and two reached faults");
 } else if (name === "opt_array_element" || name === "cc_physical_load_name") {
   const rows = [
     {kind: 5, element: (1n << 54n) + 1n, length: 0},
