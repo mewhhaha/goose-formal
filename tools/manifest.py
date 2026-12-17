@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT))
 
 from trusted import modulecheck, syntax
 from trusted.capture import Projection, capture_root, chain
+from trusted.contracts import unique_keys
 from trusted.kernel import digest
 
 
@@ -118,9 +119,41 @@ def counts(rows):
                 replayed=sum(r["replayed"] for r in rows))
 
 
-def report(path, replay):
-    archive = json.loads(path.read_bytes())
-    folder = path.parent
+def load_archive(path, replay, checkout):
+    # Replay the outer report, then count just the linked compiler module.
+    # Its program receipts have distinct declaration inventories.
+    original = path.read_bytes()
+    archive = json.loads(original, object_pairs_hook=unique_keys)
+    receipts = {path: original}
+    calls = None
+    if archive["format"] == modulecheck.COMPILER_REPORT:
+        if replay != "full":
+            raise ValueError("use --replay full for a compiler report or pass its module.json directly")
+        calls = archive["calls"]
+        module = Path(archive["compiler"])
+        receipts[module] = module.read_bytes()
+        archive = json.loads(receipts[module], object_pairs_hook=unique_keys)
+    else:
+        if checkout is not None:
+            raise ValueError("--checkout applies only to compiler reports")
+        module = path
+    if archive["format"] not in (modulecheck.TREE_FORMAT, modulecheck.FORMAT):
+        raise ValueError("expected a module receipt")
+    if replay:
+        command = [ROOT / "gooxedo", "replay", path, "--require-current"]
+        if replay == "kernel":
+            command.append("--kernel-only")
+        if checkout is not None:
+            command.extend(["--checkout", checkout])
+        subprocess.run(command, check=True, stdout=sys.stderr)
+        if any(p.read_bytes() != data for p, data in receipts.items()):
+            raise ValueError("receipt changed during replay")
+    return module.parent, archive, calls
+
+
+def report(path, replay, checkout=None):
+    folder, archive, calls = load_archive(path, replay, checkout)
+    origins = {s["root"]: s["origin"] for s in calls["specializations"]} if calls else {}
     raw = (folder / "Checked.json").read_bytes()
     if digest(raw) != archive["ir_sha256"]:
         raise ValueError("checked IR digest mismatch")
@@ -138,12 +171,6 @@ def report(path, replay):
     roots = list(members) + [item["root"] for item in archive.get("unproved", [])]
     if set(roots) != declared.keys() or len(roots) != len(declared) or len(members) != len(archive["functions"]):
         raise ValueError("inconsistent declaration inventory")
-    if replay:
-        command = [ROOT / "gooxedo", "replay", path, "--require-current"]
-        if replay == "kernel":
-            command.append("--kernel-only")
-        subprocess.run(command, check=True, stdout=sys.stderr)
-
     callers = defaultdict(set)
     pairs = Counter()
     modules, families, blockers = defaultdict(list), defaultdict(list), defaultdict(list)
@@ -177,7 +204,9 @@ def report(path, replay):
             row["captured_calls"] = []
             for fn in json.loads(captured)["functions"][1:]:
                 dep = members.get(fn["root"])
-                if dep is None:
+                if fn["root"] in origins:
+                    status = "specialization"
+                elif dep is None:
                     status = "outside plan"
                 elif dep["requires"] is None:
                     status = "unconditional"
@@ -188,7 +217,10 @@ def report(path, replay):
                     status = "matches"
                 else:
                     status = "different rule"
-                row["captured_calls"].append(dict(root=fn["root"], function=fn["function"], status=status))
+                call = dict(root=fn["root"], function=fn["function"], status=status)
+                if status == "specialization":
+                    call["origin"] = origins[fn["root"]]
+                row["captured_calls"].append(call)
                 pairs[status] += 1
             row.update(source_proof=True, wasm_proof="compiled" in receipt["checks"],
                        entry=receipt.get("contracts", {}).get("entry"), replayed=bool(replay))
@@ -196,6 +228,12 @@ def report(path, replay):
         for record in row["records"]:
             families[record].append(row)
         rows.append(row)
+    if calls is not None:
+        direct = calls["unconditional"] - calls["specialized_pairs"]
+        expected = Counter({"matches": calls["conditional"], "unconditional": direct,
+                            "specialization": calls["specialized_pairs"]})
+        if pairs != expected or sum(pairs.values()) != calls["pairs"]:
+            raise ValueError("inconsistent compiler call totals")
     for row in rows:
         row["callers"] = sorted(callers[row["root"]])
     external = {}
@@ -212,7 +250,15 @@ def report(path, replay):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("module", type=Path)
+    parser.add_argument("module", type=Path, help="module.json or compiler-check.json (full replay)")
     parser.add_argument("--replay", choices=("kernel", "full"), help="require successful replay before reporting")
+    parser.add_argument("--checkout", type=Path, help="trusted goose-to-wasm checkout for a compiler report")
     args = parser.parse_args()
-    print(json.dumps(report(args.module.resolve(), args.replay), indent=2))
+    try:
+        result = report(args.module.resolve(), args.replay, args.checkout)
+    except subprocess.CalledProcessError as error:
+        # gooxedo has already printed the failed check on stderr.
+        raise SystemExit(error.returncode)
+    except (OSError, KeyError, ValueError, TypeError) as error:
+        raise SystemExit(f"manifest: {error}")
+    print(json.dumps(result, indent=2))

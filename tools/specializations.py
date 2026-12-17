@@ -23,13 +23,17 @@ def inspect_calls(report, module, archive, ir, binary, indices):
         for fn in captured["functions"][1:]:
             if fn["root"] not in members:
                 callers[fn["root"]].add(root)
-    reported = {(r["root"], call["root"]) for r in json.loads(report.read_bytes())["functions"]
-                for call in r.get("captured_calls", []) if call["status"] == "outside plan"}
+    reported = {(r["root"], call["root"]): call for r in json.loads(report.read_bytes())["functions"]
+                for call in r.get("captured_calls", []) if call["status"] in ("outside plan", "specialization")}
     modulecheck.same({(caller, root) for root, uses in callers.items() for caller in uses},
-                     reported, "outside-plan calls")
+                     set(reported), "outside-plan calls")
     results = []
     for root, uses in sorted(callers.items()):
         origin = compare_variant(ir, binary, indices, archive, members, module.parent, root)
+        for caller in uses:
+            call = reported[caller, root]
+            if call["status"] == "specialization":
+                modulecheck.same(origin, call["origin"], "reported specialization origin")
         results.append(dict(root=root, origin=origin, function=members[origin]["function"],
                             wasm_index=indices[root], callers=sorted(uses)))
     return results

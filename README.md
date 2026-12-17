@@ -873,10 +873,22 @@ additional programs.
 ./gooxedo replay path/to/compiler-check.json --checkout ../goose-to-wasm
 ```
 
+For [coverage by function and module](docs/manifest.md), the following
+command runs the same full replay and writes a JSON report. Program
+proofs and generated specializations add no compiler bodies to the count.
+
+```sh
+python3 tools/manifest.py path/to/compiler-check.json --replay full \
+  --checkout ../goose-to-wasm > manifest.json
+jq '.totals, .captured_calls' manifest.json
+```
+
 Keep the original receipts, sources and proof files in place. Replay
 uses your local checkout (default `../goose-to-wasm`) to rebuild the
 compiler and repeat the probes and output comparisons. It requires
-current member receipts. For offline proof checking, use
+current member receipts and the same compiler proof plan. After adding
+plan entries, run `compiler` again to produce a new report. For offline
+proof checking, use
 `./gooxedo replay path/to/module.json --kernel-only --require-current`
 on the linked compiler or program receipts.
 

@@ -979,7 +979,6 @@ def verify_batch(requests, extractions, archive, progress, wasm, tree, complete,
         return path, index
 
 
-COMPILER_REPORT = "gooxedo-compiler-check-1"
 EVENTS = {"cg_record", "cg_control", "cg_get", "cg_set", "cg_save", "cg_tee"}
 EMITTERS = EVENTS | {"cg_local", "wb_byte", "wb_op", "wb_u", "wb_pair", "wb_triplet"}
 DEMO = ROOT / "examples/arithmetic"
@@ -1035,7 +1034,7 @@ def compiler_calls(folder, index):
 
 
 def compiler_summary(path, index, entry, interfaces, calls, samples, rebuilt, results):
-    return {"format": COMPILER_REPORT, "compiler": str(path), "entry": str(entry),
+    return {"format": modulecheck.COMPILER_REPORT, "compiler": str(path), "entry": str(entry),
             "goosew": index["goosew"], "optimization": index["optimization"], "wasm_sha256": index["wasm_sha256"],
             "functions": [f["function"] for f in index["functions"]], "unproved": len(index["unproved"]),
             "call_group": sorted(EMITTERS), "runtime_cases": samples, "programs": results,
@@ -1204,7 +1203,7 @@ def replay_projection(path, saved, label, model):
 
 def replay(path, kernel_only, current, check_calls=False, checkout=None):
     archive = json.loads(path.read_text(), object_pairs_hook=unique_keys)
-    if archive["format"] == COMPILER_REPORT:
+    if archive["format"] == modulecheck.COMPILER_REPORT:
         if kernel_only:
             raise ValueError("compiler reports require compilation and execution. "
                              "Use --kernel-only on the linked module.json receipts for proof-only replay.")

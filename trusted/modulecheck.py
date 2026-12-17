@@ -18,6 +18,7 @@ from .wasm import decode
 
 FORMAT = "gooxedo-module-1"
 TREE_FORMAT = "gooxedo-coverage-1"
+COMPILER_REPORT = "gooxedo-compiler-check-1"
 LEGACY_HOSTED_PAGES = 1024
 SELFHOST_PAGES = 32768
 REGIONS = Path(__file__).resolve().parents[1] / "examples/selfhost.regions"

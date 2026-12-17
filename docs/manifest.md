@@ -1,17 +1,27 @@
 # Compiler coverage by declaration
 
-Run [the manifest tool](../tools/manifest.py) with the `module.json`
-from a [compiler batch](../README.md#measure-coverage-across-modules).
-Keep the original sources available. To count only replays performed
-by this command use either `--replay kernel` or `--replay full`.
+Pass the `compiler-check.json` printed by
+[`gooxedo compiler`](../README.md#verify-parts-of-the-compiler) to the
+[manifest tool](../tools/manifest.py). Keep the original sources available.
+This checks the entire report, including any self-build and program
+comparisons, and counts only declarations in the compiler tree.
 
 ```sh
-python3 tools/manifest.py "$receipt" --replay kernel > manifest.json
+python3 tools/manifest.py "$report" --replay full --checkout ../goose-to-wasm > manifest.json
 jq '.totals, .modules, .records, .first_failure, .captured_calls' manifest.json
 jq '.functions[] | select(.entry != null) | {function, exported, callers, entry}' manifest.json
 jq '.functions[] | select(.records | index("CgModule")) | {function, line, failure, blocker}' manifest.json
 ```
 
+The `captured_calls` counts distinguish direct unconditional calls,
+matching entry conditions and calls to verified specializations. Each
+`specialization` records the `origin` of the proof it uses. These calls
+add no top-level declarations.
+
+For just the [compiler batch](../README.md#measure-coverage-across-modules),
+pass its `module.json` and omit `--checkout`. Use `--replay full` or
+`--replay kernel`. Module replay alone leaves generated declarations
+marked `outside plan` because it skips the compiler's specialization check.
 Without a replay option the proof columns count reports in member
 receipts and the replay count is zero. Use replay before trusting the
 evidence. The report checks source and IR hashes and runs the current

@@ -86,6 +86,12 @@ def altered_reports(report, checkout):
                                     text=True, capture_output=True)
             assert failed.returncode and expected in failed.stderr, failed.stderr[-400:]
             assert "Replaying " not in failed.stdout
+        # A valid linked module cannot earn compiler replay credit if the
+        # outer report overstates its coverage.
+        summary.write_text(json.dumps(report | {"unproved": 0}))
+        failed = subprocess.run([sys.executable, ROOT / "tools/manifest.py", summary,
+                                 "--replay", "full", "--checkout", checkout], text=True, capture_output=True)
+        assert failed.returncode and "compiler exclusions" in failed.stderr and not failed.stdout, failed
     print(f"Rejected {len(cases)} altered compiler reports.")
 
 
