@@ -119,3 +119,59 @@ export function initializer(name, call, programTables) {
   }
   console.log(name, "passed", found, "selected values,", missing, "sentinels and", faults, "faults");
 }
+
+export function declDiverges(call, programTables) {
+  const bit = 1n << 36n;
+  const excluded = new Set([3, 43, 12, 13, 14, 15, 16, 17]);
+  const diverges = row => (row.flags & bit) !== 0n && !excluded.has(row.kind);
+  let hits = 0, misses = 0, faults = 0;
+  function check(nodes, starts) {
+    const {p, readOnly} = programTables(nodes, [], []);
+    function lookup(index) {
+      if (index < 0n) return 0;
+      const decl = nodes[index];
+      if (!decl) return;
+      if (diverges(decl)) return 1;
+      let j = decl.right;
+      for (let n = 0; j >= 0; n++) {
+        assert(n <= nodes.length, "cyclic value list");
+        if (!nodes[j]) return;
+        if (diverges(nodes[j])) return 1;
+        j = nodes[j].next;
+      }
+      return 0;
+    }
+    readOnly(() => {
+      for (const index of starts) {
+        const wanted = lookup(index);
+        if (wanted === undefined) {
+          assert.throws(() => call(p, index), /unexpected import call abort/);
+          faults++;
+        } else {
+          assert.equal(call(p, index), wanted);
+          if (wanted) hits++;
+          else misses++;
+        }
+      }
+    });
+  }
+  const ordinary = {kind: 18, flags: 0n, right: -1, next: -1};
+  check([], [-1n, 0n, 1n << 32n]);
+  for (const flags of [0n, bit, bit >> 1n, bit << 1n, ~bit, -1n]) {
+    const nodes = [];
+    for (const kind of [min, -1, ...Array.from({length: 50}, (_, i) => i), max]) {
+      const probe = {...ordinary, kind, flags};
+      nodes.push({...probe, right: max});
+      nodes.push({...ordinary, right: nodes.length + 1}, {...probe, next: max});
+      nodes.push({...ordinary, right: nodes.length + 1}, probe);
+    }
+    check(nodes, [-(1n << 63n), -1n, ...nodes.map((_, i) => BigInt(i)), BigInt(nodes.length), 1n << 32n]);
+  }
+  for (const kind of [18, ...excluded]) {
+    const nodes = Array.from({length: 512}, (_, i) => ({...ordinary, next: i - 1}));
+    nodes[0] = {...ordinary, flags: bit, kind, next: min};
+    nodes.push({...ordinary, right: 511}, {...ordinary, right: min}, {...ordinary, right: max});
+    check(nodes, [512n, 513n, 514n]);
+  }
+  console.log("cg_decl_diverges passed", hits, "hits,", misses, "misses and", faults, "faults");
+}

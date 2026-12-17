@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { checkRowPush } from "./row_push.mjs";
-import { initializer, lifetimeWalk } from "./narrow_walks.mjs";
+import { declDiverges, initializer, lifetimeWalk } from "./narrow_walks.mjs";
 import { arrayDisjoint, codegenQuery } from "./codegen_queries.mjs";
 import { byteRecord } from "./byte_record.mjs";
 import { linearLookup } from "./linear_lookup.mjs";
@@ -940,6 +940,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     }
   });
   console.log(name, "passed", count, "field and symbol selections and", faults, "faults");
+} else if (name === "cg_decl_diverges") {
+  declDiverges(call, programTables);
 } else if (name === "check_init_binding" || name === "cg_record_initializer") {
   initializer(name, call, programTables);
 } else if (["life_has_bytes", "life_set_has_nonstatic", "life_has_class_root"].includes(name)) {

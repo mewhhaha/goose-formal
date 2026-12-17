@@ -70,10 +70,43 @@ def linked_rows(folder, record):
     ], "next")
 
 
+def divergence(folder, record):
+    ir, root, _ = checked_rows(folder)
+    calls = [node for node in ir["nodes"].values() if node["kind"] == 20
+             and ir["tokens"][node["token"]]["text"] == "cg_diverges"]
+    assert len(calls) == 2
+    changes = []
+    for call in calls:
+        receiver = ir["nodes"][call["first"]]
+        index = ir["nodes"][receiver["next"]]
+        changes.extend([(call, "type_id", 5), (receiver, "type_id", 5),
+                        (index, "type_id", 1), (index, "symbol", -1)])
+    reject_ir(ir, root, changes)
+    for result, slot, goal in [("03", "07", "load"), ("04", "06", "next")]:
+        mask = "42808080808002834200520d00410021" + result
+        kind = "20" + slot + "ac422b52054100"
+        reject_wasm(folder, record, [
+            ("different flag", mask, mask.replace("0283", "0183")),
+            ("different excluded kind", kind, kind.replace("2b52", "2c52")),
+        ], goal)
+    reject_wasm(folder, record, [
+        ("start at left child", "41286a410410fd17", "41246a410410fd17"),
+        ("wrong initial return", "2003450d00410121020c01", "2003450d00410021020c01"),
+    ], "load")
+    reject_wasm(folder, record, [
+        ("wrong successor", "41206a410410fd17", "411c6a410410fd17"),
+        ("stop at first miss", "21030c000b0b41", "21030c010b0b41"),
+        ("wrong loop return", "2004450d00410121020c03", "2004450d00410021020c03"),
+    ], "next")
+
+
 def check(folder):
     record = json.loads((folder / "receipt.json").read_bytes())
     subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
     cursor(folder)
+    if record["function"] == "cg_decl_diverges":
+        divergence(folder, record)
+        return
     if record["function"] == "life_has_class_root":
         linked_rows(folder, record)
         return

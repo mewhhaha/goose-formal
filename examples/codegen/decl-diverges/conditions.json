@@ -1,0 +1,9 @@
+[
+  {"function": "cg_decl_diverges", "requires":
+    ["||", ["negative", "node"],
+      ["&&", ["<", "node", ["len", ["field", "p", "nodes"]]],
+        ["acyclic", ["field", "p", "nodes"], "next",
+          ["cell", ["field", "p", "nodes"], "node", "right"], true]]]},
+  {"function": "cg_diverges", "requires":
+    ["||", ["negative", "node"], ["<", "node", ["len", ["field", "p", "nodes"]]]]}
+]
