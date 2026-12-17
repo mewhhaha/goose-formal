@@ -161,12 +161,13 @@ def instruction(r, op, images=None, byte_result=False):
             return f"Static32{{{n & 127}n, {second & 127}n, {third}n}}"
         if (n, second, third) == (255, 255, 3):
             return "Mask16{}"
-        # Retain all three LEB groups. The following literal length is
-        # only a hint for choosing which initialized bytes to quote.
-        expect(images is not None and 0 < third < 64 and r.data[r.i:r.i+1] == b"\x41"
-               and r.i + 2 <= len(r.data), "unsupported i32.const")
-        images.ranges.add((address, r.data[r.i+1]))
-        return f"Static32{{{n & 127}n, {second & 127}n, {third}n}}"
+        # A scalar in this range requires no data segment. Only the
+        # static view is allowed to supply an address to a memory copy.
+        expect(0 < third < 64, "unsupported i32.const")
+        if images is not None and r.data[r.i:r.i+1] == b"\x41" and r.i + 2 <= len(r.data):
+            images.ranges.add((address, r.data[r.i+1]))
+            return f"Static32{{{n & 127}n, {second & 127}n, {third}n}}"
+        return f"Literal32{{[{n & 127}n, {second & 127}n, {third}n]}}"
     if op == 0x42:
         n = 0
         for shift in range(0, 64, 7):
