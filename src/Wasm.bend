@@ -1680,6 +1680,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Wide{S.multiply(64n,x,factor)}, s}, state}
     case Mul64{} Push{Pattern{bits}, Push{Long{x}, s}}:
       Run{ls, Push{Long{S.by_literal(64n,x,bits)}, s}, state}
+    case Mul64{} Push{Pattern{bits}, Push{Limit{True{},k}, s}}:
+      Run{ls, Push{Long{S.by_literal(64n,B.boundary(True{},k),bits)}, s}, state}
     # Both views encode i64.mul. Inspect only the constant operand,
     # leaving a symbolic value on the other side untouched.
     case Double64{} Push{Long{+x}, Push{Long{2n}, s}}:
@@ -2554,6 +2556,9 @@ def result(stack: Stack) -> S.Value:
       S.Good{S.View{0n, size, data}}
     case Push{Region{base, at, size, data}, EmptyStack{}}:
       S.Good{S.View{at, size, data}}
+    # The second declared result is at the top of the operand stack.
+    case Push{Long{b}, Push{Long{a}, EmptyStack{}}}:
+      S.Good{S.Pair{S.Word{a},S.Word{b}}}
     case Push{Long{i}, Push{view, EmptyStack{}}}:
       product(view, Long{i})
     case Push{Limit{negative, bits}, EmptyStack{}}:

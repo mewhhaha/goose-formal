@@ -800,6 +800,32 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
       assert.equal(instance.exports.memory.buffer, memory);
     }
   }
+} else if (name === "wchk_op_bucket_key") {
+  const mask = (1n << 64n) - 1n;
+  const absent = {kind: -1n, declaration: -1n};
+  const types = [
+    {kind: 0n, declaration: 0n}, {kind: 1n, declaration: -1n},
+    {kind: 7n, declaration: 321n}, {kind: -37n, declaration: 1n << 57n},
+    {kind: -(1n << 63n), declaration: (1n << 63n) - 1n},
+  ];
+  const indices = [-(1n << 63n), -1n, 0n, 1n, 2n, 3n, 4n, 5n, 1n << 32n, mask >> 1n];
+  let cases = 0;
+  for (const table of [[], types.slice(0, 1), types]) {
+    const {p, readOnly} = programTables([], table, []);
+    readOnly(() => {
+      for (const op of indices) for (const i of indices) for (const j of indices) {
+        const l = table[i] ?? absent, r = table[j] ?? absent;
+        const k0 = ((op * 11400714819323198485n ^ l.kind * 2654435761n ^
+                     l.declaration * 14029467366897019727n) * 1099511628211n) & mask;
+        const k1 = ((r.kind * 2246822519n ^ r.declaration * 3266489917n ^
+                     k0 >> 29n) * 11400714819323198485n) & mask;
+        const words = call(p, op, i, j);
+        assert.deepEqual(words.map(x => x & mask), [k0, k1]);
+        ++cases;
+      }
+    });
+  }
+  console.log(`${name} passed ${cases} pairs of bucket keys with unchanged memory.`);
 } else if (name === "wchk_type_is_unlaid") {
   const nodes = [];
   for (const flags of [0n, 128n, 256n, 512n, -1n, -(1n << 63n)]) {

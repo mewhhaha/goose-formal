@@ -1250,9 +1250,11 @@ def effective(policy: Policy, op: Op) -> Policy:
       Exact{}
 
 # A helper can return a compact -2^k sentinel. Its signed bit is
-# set exactly for k < 64. Larger exponents wrap to zero at this width.
+# set exactly for k < 64. A cast to u64 retains that bit pattern.
 def against_zero(b: Value, op: Op, k: Nat) -> Value:
   match b op:
+    case Good{Flags{xs}} Multiply{64n}:
+      word(by_literal(64n,B.boundary(True{},k),xs))
     case Good{Word{0n}} SignedLt{}:
       bit(Nat.is_lt(k,64n))
     case Good{Word{0n}} SignedGe{}:

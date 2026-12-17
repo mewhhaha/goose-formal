@@ -4,8 +4,17 @@ from pathlib import Path
 import subprocess
 
 from changes import checked_rows, reject_ir, reject_wasm
+from trusted.layout import checked_signature
 
 CASES = {
+    "wchk_op_bucket_key": [
+        ("return words in reverse order", "200420050b", "200520040b"),
+        ("change first kind multiplier", "42b1f3ddf1097e", "42b2f3ddf1097e"),
+        ("use a different high part", "2006421d8885", "2006421c8885"),
+        ("read count for left declaration", "41186a410810fd17410810fd172903002107",
+         "41106a410810fd17410810fd172903002107"),
+        ("use left kind for right kind", "200842f794afaf08", "200642f794afaf08"),
+    ],
     "shift_i64": [
         ("right shift", "200186", "200187"),
         ("use value as count", "2000200186", "2000200086"),
@@ -52,9 +61,33 @@ CASES = {
 def check(folder):
     record = json.loads((folder / "receipt.json").read_bytes())
     name = record["function"]
-    ir, root, _ = checked_rows(folder)
+    ir, root, captured = checked_rows(folder)
     nodes = ir["nodes"]
-    if name in ("shift_i64", "join_flags"):
+    if name == "wchk_op_bucket_key":
+        assert record["signature"]["results"] == [9, 9] and record.get("contracts") is None
+        signature = captured.evidence["functions"][0]
+        params = b"\x7f\x7e\x7e\x7e"
+        checked_signature(signature, (params, b"\x7e\x7e"))
+        for result in (b"\x7e", b"\x7f\x7e", b"\x7e\x7f"):
+            try:
+                checked_signature(signature, (params, result))
+            except ValueError as error:
+                assert "differs from Goose ABI" in str(error)
+            else:
+                raise AssertionError("accepted wrong result types for the operator key")
+        first = nodes[nodes[root]["left"]]
+        second = nodes[first["next"]]
+        sig = ir["types"][nodes[root]["type_id"]]
+        pair = ir["types"][sig["element"]]
+        ret, = [n for n in nodes.values() if n["kind"] == 33]
+        left = nodes[ret["first"]]
+        right = nodes[left["next"]]
+        reject_ir(ir, root, [
+            (first, "type_id", 5), (second, "type_id", 5), (first, "next", -1),
+            (pair, "count", 1), (pair, "first", second["id"]),
+            (left, "next", -1), (right, "type_id", 5),
+        ])
+    elif name in ("shift_i64", "join_flags"):
         expr, = [n for n in nodes.values() if n["kind"] == 19]
         left, right = nodes[expr["left"]], nodes[expr["right"]]
         reject_ir(ir, root, [
@@ -103,5 +136,5 @@ def check(folder):
         reject_wasm(folder, record, CASES[name][:2], "dispatch")
         reject_wasm(folder, record, CASES[name][2:], "computed")
     else:
-        goal = "body" if name in ("cg_memo_write", "cg_memo_set") else "Target.execution"
+        goal = "body" if name in ("cg_memo_write", "cg_memo_set", "wchk_op_bucket_key") else "Target.execution"
         reject_wasm(folder, record, CASES[name], goal)
