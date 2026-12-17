@@ -56,6 +56,11 @@ def mutable_bytes(t):
             and t["storage"] == t["flags"] == 0 and t["count"] == -1)
 
 
+def byte_literal(text):
+    return (2 <= len(text) <= 50 and text[0] == text[-1] == '"'
+            and all(32 <= ord(ch) <= 126 and ord(ch) not in (34, 92) for ch in text[1:-1]))
+
+
 def byte_view(t):
     return (t["kind"] == 6 and t["element"] == 6 and t["count"] == -1 and t["storage"] == 0
             and t["size"] == 8 and (t["array_kind"], t["flags"]) in ((0, 4), (5, 0), (5, 4)))
@@ -836,17 +841,45 @@ class Projection:
             return self.column_value(access["type_id"], f"G.Column{{{self.live_rows[sym]}, {index}}}")
         return self.column_value(access["type_id"], f"G.Member{{{binding['slot']}n, {ordinal}n}}")
 
+    def parameter_default(self, ty, index):
+        """Check the declaration before the compiler copies a typed argument."""
+        def part(i):
+            n = row(self.nodes, i)
+            token = self.record(n)
+            require(n["type_id"] in (-1, ty) and all(n[key] == -1 for key in
+                    ("symbol", "coerced_type", "captures", "next", "right", "third", "first", "aux")),
+                    "invalid default parameter expression")
+            return n, token
+
+        value, token = part(index)
+        kind, x, text = value["kind"], value["integer"], token["text"]
+        if kind == 18:
+            magnitude, digits = part(value["left"])
+            n = magnitude["integer"]
+            require(ty == 5 and text == "-" and x == token["kind"] == 22
+                    and magnitude["kind"] == 12 and magnitude["left"] == -1
+                    and digits["kind"] == 2 and digits["text"] == str(n)
+                    and 0 < n < 1 << 63 and n & (n - 1) == 0,
+                    "expected an i64 negative power of two as a default")
+            return
+        require(value["left"] == -1, "unexpected operand on parameter default")
+        if kind == 15:
+            require(ty == 1 and (text, x, token["kind"]) in (("true", 1, 85), ("false", 0, 86)),
+                    "wrong Boolean default")
+        elif kind == 14:
+            require(ty == 12 and token["kind"] == 4 and x == 0 and byte_literal(text),
+                    "wrong byte-view default")
+        else:
+            require(2 <= ty <= 9 and kind == 12 and token["kind"] == 2 and text == str(x)
+                    and 0 <= x <= 8191 and x < 1 << (TYPES[ty][3] - int(ty <= 5)),
+                    "expected a supported literal default")
+
     def bind(self, fn, n, kind, scope, reference=None, mutable=False):
         t = self.record(n)
         sym = row(self.symbols, n["symbol"])
         ty = n["type_id"]
         if kind == 4 and n["right"] != -1:
-            default = row(self.nodes, n["right"])
-            tok = self.record(default)
-            require(ty == 5 and default["kind"] == 12 and default["type_id"] in (-1, 5)
-                    and default["coerced_type"] == default["symbol"] == -1
-                    and 0 <= default["integer"] <= 8191 and tok["text"] == str(default["integer"]),
-                    "expected an i64 parameter with an integer literal default")
+            self.parameter_default(ty, n["right"])
         if reference is None:
             self.check_type(ty)
         require(n["kind"] == kind and bool(n["flags"] & 1) == mutable and n["coerced_type"] == -1
@@ -3005,8 +3038,7 @@ class Projection:
         if k == 14:
             spelling = t["text"]
             contents = spelling[1:-1]
-            require(2 <= len(spelling) <= 50 and spelling[0] == spelling[-1] == '"'
-                    and all(32 <= ord(ch) <= 126 and ord(ch) not in (34, 92) for ch in contents)
+            require(byte_literal(spelling)
                     and byte_view(row(self.types, ty)) and n["integer"] == 0
                     and all(n[key] == -1 for key in ("first", "left", "right", "third", "symbol",
                                                     "coerced_type", "captures")), "invalid byte literal")

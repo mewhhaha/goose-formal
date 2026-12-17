@@ -1,0 +1,11 @@
+[
+  {"function":"fallback", "returns":["if","enabled","missing","value"]},
+  {"function":"absent", "returns":-1},
+  {"function":"override", "returns":"alternate"},
+  {"function":"width", "returns":["==",["len","data"],["len","sample"]]},
+  {"function":"key_width", "returns":["==",["len","data"],3]},
+  {"function":"small", "returns":["&&","enabled",["||","bypass",["==","bound",3]]]},
+  {"function":"ordinary", "returns":"enabled"},
+  {"function":"bounded", "returns":["&&",["signed<",2,"value"],["signed<","value",300]]},
+  {"function":"after", "returns":["signed<=",300,"value"]}
+]

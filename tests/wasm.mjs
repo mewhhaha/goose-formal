@@ -2501,6 +2501,33 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   if (requiredRows.includes(name)) {
     assert.throws(() => call(record, BigInt(rows.length)), /unreachable|unexpected import call/);
   }
+} else if (["fallback", "absent", "override"].includes(name)) {
+  const values = [-(1n << 63n), -1n, 0n, 1n, (1n << 63n) - 1n];
+  for (const x of values) {
+    if (name === "absent") assert.equal(call(x), -1n);
+    else for (const y of values) {
+      if (name === "fallback") {
+        assert.equal(call(x, y, 0), x);
+        assert.equal(call(x, y, 1), y);
+      } else assert.equal(call(x, y), y);
+    }
+  }
+} else if (["width", "key_width"].includes(name)) {
+  const view = n => (BigInt(n) << 32n) | 1024n;
+  for (let n = 0; n <= 8; ++n) {
+    if (name === "key_width") assert.equal(call(view(n)), +(n === 3));
+    else for (let m = 0; m <= 8; ++m) assert.equal(call(view(n), view(m)), +(n === m));
+  }
+} else if (name === "ordinary") {
+  for (const enabled of [0, 1]) assert.equal(call(enabled), enabled);
+} else if (["small", "bounded", "after"].includes(name)) {
+  for (const i of [-2147483648, -1, 0, 1, 2, 3, 4, 299, 300, 301, 2147483647]) {
+    if (name === "bounded") assert.equal(call(i), +(i > 2 && i < 300));
+    else if (name === "after") assert.equal(call(i), +(i >= 300));
+    else for (const enabled of [0, 1]) for (const bypass of [0, 1]) {
+      assert.equal(call(enabled, i, bypass), +(enabled && (bypass || i === 3)));
+    }
+  }
 } else if (name === "visit_nodes" || name === "visit_from") {
   const {memory} = instance.exports;
   const bytes = Buffer.from(memory.buffer);

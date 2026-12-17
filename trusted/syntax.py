@@ -315,7 +315,8 @@ class Checked:
             self.constants[g["name"]] = g["symbol"]
         self.targets = {n["symbol"]: self.tokens[n["token"]]["text"] for n in self.nodes.values()
                         if n["kind"] == 3}
-        self.defaults = {n["symbol"]: [self.nodes.get(p["right"]) for p in self.children(n["first"])]
+        self.defaults = {n["symbol"]: [(self.nodes.get(p["right"]), p["type_id"])
+                                       for p in self.children(n["first"])]
                          for n in self.nodes.values() if n["kind"] == 3}
         self.builtins = {s["id"]: self.tokens[s["name_token"]]["text"] for s in rows["symbols"]
                          if s["flags"] & 64 and s["name_token"] in self.tokens}
@@ -382,6 +383,25 @@ class Checked:
         return tuple(sorted((self.at(v), self.shape(v["right"])) for v in parts
                             if not v["flags"] & (1 << 24)))
 
+    def copied_default(self, expected, actual, ty):
+        # The checked argument points to the exact declaration tokens,
+        # even across modules. Only its type and sibling link may differ
+        # among the value and structural fields checked here.
+        def same(a, b):
+            return (a and b and b["type_id"] == ty and a["type_id"] in (-1, ty)
+                    and all(b[k] == a[k] for k in ("kind", "token", "integer"))
+                    and all(a[k] == b[k] == -1 for k in
+                            ("right", "third", "first", "symbol", "coerced_type", "captures", "aux")))
+
+        if not same(expected, actual):
+            return False
+        if expected["kind"] == 18:
+            lhs = self.nodes.get(expected["left"])
+            rhs = self.nodes.get(actual["left"])
+            return (ty == 5 and expected["integer"] == 22 and same(lhs, rhs)
+                    and lhs["kind"] == 12 and lhs["left"] == rhs["left"] == lhs["next"] == rhs["next"] == -1)
+        return expected["kind"] in (12, 14, 15) and expected["left"] == actual["left"] == -1
+
     def shape(self, index):
         if index == -1:
             return None
@@ -440,12 +460,11 @@ class Checked:
                 formal = self.defaults[n["symbol"]]
                 items = list(items)
                 while items and len(items) <= len(formal):
-                    default = formal[len(items) - 1]
+                    default, ty = formal[len(items) - 1]
                     if not default or default["token"] != items[-1]["token"]:
                         break
                     actual = items.pop()
-                    require(actual["kind"] == default["kind"] == 12 and actual["type_id"] == 5
-                            and actual["integer"] == default["integer"], "wrong omitted argument")
+                    require(self.copied_default(default, actual, ty), "wrong omitted argument")
             args = tuple(self.shape(v["id"]) for v in items)
             if target is None:
                 require(token[1] in ("len", "push", "append") and token[1] == self.builtins.get(n["symbol"]),

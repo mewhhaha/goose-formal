@@ -64,14 +64,24 @@ relationships between members. One certificate covers only one member.
 | Archive coverage | [modulecheck.py](../trusted/modulecheck.py) reconstructs the inventory and member identities. | The chosen scope and compiler enumeration are complete for the intended project. Unchecked callers and platform providers need separate evidence. |
 | Acceptance of evidence | [record.py](../trusted/record.py) records BendTT input. Replay or detached checking runs BendTT. | Soundness of BendTT, its Lean build and runtime, Python, the checker in use, SHA-256, local tools and host. Treat full replay as a build with trusted inputs. |
 
+### Default arguments
+
+The [independent parser](../trusted/syntax.py) matches a trailing omitted
+argument to the corresponding parameter. It checks the original declaration
+token, value, type and expression shape, including the operand of unary
+minus. The [body projector](../trusted/capture.py) accepts Booleans, small
+nonnegative decimal integers that fit the parameter, negative powers of
+two in i64 and unescaped printable ASCII byte views up to 48 bytes.
+Both executable models retain the expanded arguments. A supported
+declaration alone does not ensure the body can execute in both models.
+The [examples](../examples/defaults) cover mixed supplied and omitted
+arguments, a byte length and signed comparisons in both operand orders.
+
 ### Parser lookahead and keyword bytes
 
-The [independent parser](../trusted/syntax.py) checks each literal i64
-default against the parameter declaration. It removes an argument from
-the source comparison only when the checked argument points to the
-declaration's token and has the same value. Both executable models retain
-the expanded argument. The addition must fit signed i64. When the result
-is below the cursor's end it must also be a valid index in the input.
+The lookahead offset is an i64 parameter with a literal default.
+The addition must fit signed i64. When the result is below the cursor's
+end it must also be a valid index in the input.
 
 [`parse_inline`](../examples/lookahead/parse_inline) also compares the
 next identifier with `coro`. To size a nested loop, [Goose](../src/Goose.bend)

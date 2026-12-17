@@ -2180,6 +2180,16 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       push(compare32(op, Bool.pick(Nat, a, 1n, 0n), b), ls, s, state)
     case op Push{Flag{b}, Push{Full32{a}, s}}:
       push(compare32(op, a, Bool.pick(Nat, b, 1n, 0n)), ls, s, state)
+    case op Push{Full32{b}, Push{Flag{a}, s}}:
+      push(compare32(op, Bool.pick(Nat, a, 1n, 0n), b), ls, s, state)
+    case op Push{Small{b}, Push{Full32{a}, s}}:
+      push(compare32(op, a, b), ls, s, state)
+    case op Push{Full32{b}, Push{Small{a}, s}}:
+      push(compare32(op, a, b), ls, s, state)
+    case op Push{Large{b}, Push{Full32{a}, s}}:
+      push(compare32(op, a, b), ls, s, state)
+    case op Push{Full32{b}, Push{Large{a}, s}}:
+      push(compare32(op, a, b), ls, s, state)
     case op Push{Signed16{b}, Push{Full32{a}, s}}:
       push(compare32(op, a, B.extend(15n,16n,b)), ls, s, state)
     case op Push{Full32{b}, Push{Signed16{a}, s}}:
