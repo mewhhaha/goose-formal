@@ -85,6 +85,12 @@ class Static:
     views: set | None = None
 
 
+def short_negative(*groups):
+    """Keep the original group count and make the last sign bit explicit."""
+    low = ", ".join(f"{p & 127}n" for p in groups[:-1])
+    return f"Negative32{{[{low}], {groups[-1] - 64}n}}"
+
+
 def instruction(r, op, images=None, byte_result=False):
     if op in PLAIN:
         return PLAIN[op] + "{}"
@@ -124,7 +130,8 @@ def instruction(r, op, images=None, byte_result=False):
             return f"Small32{{{n & 127}n}}"
         if n == 127:
             return "MinusOne{}"
-        expect(n >= 128, "unsupported i32.const")
+        if n < 128:
+            return short_negative(n)
         second = r.byte()
         if second == 1:
             return "Mask32{}" if n == 255 else f"Small32{{{n}n}}"
@@ -140,8 +147,12 @@ def instruction(r, op, images=None, byte_result=False):
         if second >= 192 and r.data[r.i:r.i+1] == b"\0":
             r.byte()
             return f"Large32{{{groups((n & 127) + ((second & 127) << 7))}}}"
+        if 64 <= second < 128:
+            return short_negative(n, second)
         expect(second >= 128, "unsupported i32.const")
         third = r.byte()
+        if 64 <= third < 128:
+            return short_negative(n, second, third)
         if third >= 128:
             parts = [n & 127, second & 127, third & 127]
             fourth = r.byte()
@@ -152,7 +163,8 @@ def instruction(r, op, images=None, byte_result=False):
                 if top:
                     parts.append(top & 15)
             else:
-                expect(fourth < 64, "unsupported short negative i32.const")
+                if fourth >= 64:
+                    return short_negative(n, second, third, fourth)
                 if fourth == 0:
                     parts.pop()
             return "Literal32{[" + ", ".join(f"{p}n" for p in parts) + "]}"

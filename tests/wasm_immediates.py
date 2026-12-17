@@ -24,7 +24,8 @@ def check(work):
         shutil.copy(ROOT / "src" / f"{name}.bend", folder)
     checks = ["import Base", "import ./Encode.bend as E", "import ./Semantics.bend as S",
               "import ./Wasm.bend as W"]
-    values = (8191, 8192, 16383, 16384, 20481, 23118, 32768, 65535, 65536, 1048575, 1048576)
+    values = (8191, 8192, 16383, 16384, 20481, 23118, 32768, 65535, 65536, 1048575, 1048576,
+              -1, -2, -4, -64, -65, -8192, -8193, -1048576, -1048577, -134217728, -134217729, -(1 << 31))
     for i, n in enumerate(values):
         raw = b"\x41" + sleb(n) + b"\x0b"
         reader = Reader(raw)
@@ -32,7 +33,7 @@ def check(work):
         reader.done()
         checks.append(f"def code{i}() -> W.Code:\n  {tree}")
         checks.append(f"def bytes{i}() -> {{E.bytes(code{i}()) == {byte_list(raw)} : List<&2,Nat>}}:\n  {{==}}")
-        if "W.Literal32" in tree:
+        if "W.Literal32" in tree or "W.Negative32" in tree:
             bits = ", ".join("True{}" if (n >> k) & 1 else "False{}" for k in range(32))
             checks.append(f"def bits{i}() -> {{W.run(code{i}(),W.BaseLocals{{}},0n) == "
                           f"S.Good{{S.Flags{{[{bits}]}}}} : S.Value}}:\n  {{==}}")

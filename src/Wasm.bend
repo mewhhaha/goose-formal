@@ -63,6 +63,7 @@ type Instr is Data:
   True32{}
   Small32{value: Nat}
   Literal32{groups: List<&2,Nat>}
+  Negative32{low: List<&2,Nat>, top: Nat}
   Xor32{}
   Large32{value: Immediate}
   Mask32{}
@@ -1436,6 +1437,13 @@ def edit_store(change: Slot, sp: Slot, xs: List<&2,List<&2,Nat>>, ls: Locals, s:
     case Changed{i,k,x}: Run{ls,s,Revising{sp,S.replaced(xs,i,k,x)}}
     case _: Trap{}
 
+# A terminating negative SLEB group has six data bits and its sign.
+# Replicate that sign through bit 31 before interpreting the pattern.
+def negative32(low: List<&2,Nat>, top: Nat) -> List<&2,Nat>:
+  match low:
+    case Nil{}: [64n+top,127n,127n,127n,15n]
+    case x <> rest: x <> negative32(rest,top)
+
 def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget: Nat) -> Flow:
   match i stack:
     case Get{n} s:
@@ -1637,6 +1645,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Flag{True{}}, s}, state}
     case Literal32{groups} s:
       Run{ls, Push{Pattern{B.expand(groups,32n)}, s}, state}
+    case Negative32{low,top} s:
+      Run{ls, Push{Pattern{B.expand(negative32(low,top),32n)}, s}, state}
     case Large32{n} s:
       Run{ls, Push{Large{number(n)}, s}, state}
     case Small32{n} s:
