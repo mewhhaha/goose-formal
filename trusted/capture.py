@@ -2553,6 +2553,17 @@ class Projection:
             return f"G.Compute{{S.{op}{{}}, False{{}}, {a}, {b}}}"
         if k == 19 and t["text"] == "*" and ty == 5:
             factor, value = row(nodes, n["left"]), row(nodes, n["right"])
+            if factor["kind"] == 17 and value["kind"] == 12:
+                stride = value["integer"]
+                require(n["aux"] == 5 and sym == -1 and n["integer"] == t["kind"] == 23
+                        and factor["type_id"] == value["type_id"] == 5 and stride in (4, 8)
+                        and factor["coerced_type"] == value["coerced_type"] == -1
+                        and row(self.tokens, value["token"])["text"] == str(stride)
+                        and term(n["right"]) == f"G.Integer{{{stride}n}}", "expected an i64 word stride")
+                self.arithmetic = True
+                bits = 64 - stride.bit_length()
+                index = f"G.CheckedSigned{{{bits}n, {term(n['left'])}}}"
+                return f"G.Binary{{S.Multiply{{64n}}, {index}, G.Integer{{{stride}n}}}}"
             require(n["aux"] == 5 and sym == -1 and n["integer"] == t["kind"] == 23
                     and factor["kind"] == 12 and factor["integer"] == 2 and factor["type_id"] == 5
                     and value["kind"] == 17 and value["type_id"] == 5, "expected twice an i64 name")

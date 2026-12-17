@@ -995,6 +995,21 @@ LEB128 encoding of the offset after that prefix.
 | `ws_load` | `29 03` | `fd 00 03` |
 | `ws_store` | `37 03` | `fd 0b 03` |
 
+The [control word writers](../examples/emission/control) `wc_load` and
+`wc_store` use the same prefixes as `wa_load` and `wa_store`. They
+multiply the word index by the address width. For narrow targets the
+unsigned index must be below 2³⁰, so the four-byte offset fits a u32.
+For wide targets it must be below 2⁶⁰, so multiplication by eight fits
+a nonnegative i64. Both bounds exclude negative bit patterns.
+
+The two source readers independently restrict this multiplication
+to a plain i64 name and a stride of four or eight. Checked evaluation
+requires room below the sign bit. The Wasm machine uses the actual
+operand of `i64.mul` and computes the low 64 bits. Both paths use the
+same [encoding proof](../src/MemargMachine.bend) as the unscaled
+offset writers. The [runtime tests](../tests/wasm.mjs) cover the
+largest admitted indices and both sides of each LEB128 length change.
+
 The entry reservation is conservative. Address instructions need room
 for 12 bytes. Slice instructions reserve 31 bytes because the call
 analysis budgets ten bytes for each unsigned field, even when its

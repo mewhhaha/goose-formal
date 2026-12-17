@@ -1545,6 +1545,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Long{B.xor_negative(a,k)}, s}, state}
     case Xor64{} Push{Long{b}, Push{Long{a}, s}}:
       Run{ls, Push{Long{B.exclusive(64n,a,b)}, s}, state}
+    case Mul64{} Push{Long{factor}, Push{Wide{x}, s}}:
+      Run{ls, Push{Wide{S.multiply(64n,x,factor)}, s}, state}
     case Mul64{} Push{Pattern{bits}, Push{Long{x}, s}}:
       Run{ls, Push{Long{S.by_literal(64n,x,bits)}, s}, state}
     # Both views encode i64.mul. Inspect only the constant operand,

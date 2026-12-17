@@ -44,7 +44,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "Narrowing.bend", "Intervals
                      "EventAllocation.bend", "EventReturn.bend", "NodeWrites.bend", "NodeLinks.bend",
                      "NodeProjection.bend", "ListLinks.bend", "ArraySymbol.bend", "Parts.bend",
                      "LebCall.bend", "Fields.bend", "FieldCalls.bend", "Octet.bend", "Immediate.bend",
-                     "ImmediateMachine.bend", "Memarg.bend", "Arithmetic.bend",
+                     "ImmediateMachine.bend", "Memarg.bend", "MemargMachine.bend", "Arithmetic.bend",
                      "Residue.bend", "SignedOrder.bend", "SignedMath.bend",
                      "Threshold.bend", "Edges.bend", "Overflow.bend", "Positive.bend", "Sequence.bend",
                      "Backedge.bend", "Shortfall.bend", "Iteration.bend", "Identifier.bend", "Hash.bend", "Bucket.bend", "Mix.bend",

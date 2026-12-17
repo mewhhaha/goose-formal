@@ -1114,6 +1114,10 @@ caller-specific rewrites. Full pass preservation remains open.
 - The [address and slice load and store writers](examples/emission/memarg)
   choose the opcode, alignment and optional SIMD prefix for each target,
   then append the shortest unsigned encoding of the offset.
+- The [control word writers](examples/emission/control) `wc_load` and
+  `wc_store` take a word index. They multiply it by four or eight
+  before encoding the byte offset. Their [range proof](docs/wasm.md#writing-instructions-with-immediates)
+  rules out negative indices and overflow.
 - [Names](examples/emission/name), [sections](examples/emission/section),
   [signatures](examples/emission/signature), [imports](examples/emission/import)
   and [exports](examples/emission/export) append the specified fields

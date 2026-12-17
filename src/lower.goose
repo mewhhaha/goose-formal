@@ -715,6 +715,16 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         if !constant { out.append(if n.ty == I64 { "))" } else { ")" }); }
         out.push(')');
     } else if n.kind == N_BINARY && n.integer == 23 && n.ty == I64 && n.aux == I64 && n.symbol < 0 &&
+              ir.nodes[n.left].kind == N_NAME && ir.nodes[n.left].ty == I64 && ir.nodes[n.left].coerced < 0 &&
+              ir.nodes[n.right].kind == N_INTEGER && ir.nodes[n.right].ty == I64 && ir.nodes[n.right].coerced < 0 &&
+              (ir.nodes[n.right].integer == 4 || ir.nodes[n.right].integer == 8) {
+        // A nonnegative word index must leave room for the stride below the sign bit.
+        work.arithmetic = true;
+        let bits = if ir.nodes[n.right].integer == 4 { 61 } else { 60 };
+        out.append(str("S.binary(S.Multiply{64n}, S.Exact{}, S.checked_signed(S.Exact{}, ", bits, "n, "));
+        expr(c, n.left, work, out); out.append("), ");
+        expr(c, n.right, work, out); out.push(')');
+    } else if n.kind == N_BINARY && n.integer == 23 && n.ty == I64 && n.aux == I64 && n.symbol < 0 &&
               ir.nodes[n.left].kind == N_INTEGER && ir.nodes[n.left].ty == I64 && ir.nodes[n.left].integer == 2 &&
               ir.nodes[n.left].coerced < 0 && ir.nodes[n.right].kind == N_NAME && ir.nodes[n.right].ty == I64 {
         // Doubling a local has exactly the overflow condition of adding it to itself.

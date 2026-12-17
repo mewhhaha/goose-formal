@@ -40,9 +40,10 @@ def reject_wasm(folder, record, cases, goal="Target.execution"):
     start, end = target["instruction_offset"], target["end_offset"]
     body = data[start:end]
     arities = dict(target["calls"])
+    flags = {g["address"] for g in record["signature"].get("globals", [])}
 
     def quote(raw):
-        return wasm.Body.read(Reader(raw), arities.get, [], wasm.Static(set(), set())).declaration(None)
+        return wasm.Body.read(Reader(raw), arities.get, [], wasm.Static(flags, set())).declaration(None)
 
     with tempfile.TemporaryDirectory() as work:
         case = Path(work) / "proof"

@@ -190,6 +190,7 @@ const wordOps = {
 };
 const memarg = {
   wa_load: [[0x28, 2], [0x29, 3]], wa_store: [[0x36, 2], [0x37, 3]],
+  wc_load: [[0x28, 2], [0x29, 3]], wc_store: [[0x36, 2], [0x37, 3]],
   ws_load: [[0x29, 3], [0xfd, 0, 3]], ws_store: [[0x37, 3], [0xfd, 11, 3]],
 };
 if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)) {
@@ -3129,11 +3130,25 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   const literal = {wb_copy: [0xfc, 10, 0, 0], wb_fill: [0xfc, 11, 0]}[name];
   const integer = name === "wb_u" || name === "wb_s";
   const immediate = {wb_op: 11, wb_mem: 12}[name];
-  const reserve = {ws_ptr: 12, wa_truth: 2, wa_load: 12, wa_store: 12, ws_load: 31, ws_store: 31};
+  const reserve = {ws_ptr: 12, wa_truth: 2, wa_load: 12, wa_store: 12, wc_load: 12, wc_store: 12,
+                   ws_load: 31, ws_store: 31};
   const width = literal?.length ?? immediate ?? reserve[name] ??
     (name in wordOps ? 1 : integer ? 10 : name === "wb_pair" ? 2 : 3);
   const vectors = [];
-  if (name in memarg) {
+  if (name === "wc_load" || name === "wc_store") {
+    assert.equal(signature.globals[0].name, "cg_wide");
+    for (const wide of [0, 1]) {
+      const stride = wide ? 8n : 4n;
+      const limit = wide ? 1n << 60n : 1n << 30n;
+      const indices = [0n, 1n, 5n, limit - 1n];
+      for (let offset = 128n; offset < limit * stride; offset *= 128n) {
+        indices.push(offset / stride - 1n, offset / stride);
+      }
+      for (const word of indices) {
+        vectors.push([[word], [...memarg[name][wide], ...lebBytes(word * stride)], wide]);
+      }
+    }
+  } else if (name in memarg) {
     assert.equal(signature.globals[0].name, "cg_wide");
     for (const [args, encoded] of lebVectors(false)) {
       for (const bit of [0, 1]) vectors.push([args, [...memarg[name][bit], ...encoded], bit]);

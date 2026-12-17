@@ -1144,6 +1144,7 @@ def source_predicates(work, folders):
 
 
 def compiler_runtime(name, folder):
+    import control_words
     import events
     import grow32
     import integer_slices
@@ -1151,7 +1152,9 @@ def compiler_runtime(name, folder):
     import list_links
     import lookahead
 
-    if name in events.CASES:
+    if name in control_words.OPCODES:
+        control_words.check(folder)
+    elif name in events.CASES:
         events.check(folder)
     elif name in list_links.CASES:
         list_links.check(folder)
