@@ -28,6 +28,26 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## Parser and guarded table lookups
+
+At `c467524`, Gooxedo replayed **299 of 2,803** functions (10.67%) on
+`goose-to-wasm` commit `2ac9298`. **2,504 remain unverified**. All 295
+prior proofs passed. Of the 299, 167 have no source entry condition and
+132 have one. Of 234 captured call pairs, 152 are unconditional, 58
+have matching entry conditions and 24 refer to specialized bodies.
+
+| Proofs since 292 | Behavior checked |
+|---|---|
+| `source_blessed`, `parse_at_const_assert`, `parse_trusted` | Check token text, lookahead and short-circuiting through inlined Wasm comparisons and linked helpers. |
+| `check_index_value`, `opt_branch_cold` | Follow the shared fallback after a conditional return. |
+| `opt_print_arg_pure`, `wchk_type_is_unlaid` | Check signed lower and upper bounds. Require valid declaration indices only on the paths that read them. |
+
+The full run passed M0 through M6, 264 runtime cases and five compiled
+programs. The hosted compiler reproduced the checked IR, function
+bindings and Wasm. Of 300 source projections, the remaining one is
+[`wchk_op_bucket_key`](https://github.com/mewhhaha/goose-formal/issues/64).
+The Wasm signature check stops at its pair of u64 results.
+
 ## Token lookups and byte dispatch
 
 At `865ed6e`, a full replay on `goose-to-wasm` commit `2ac9298` covered
@@ -855,6 +875,8 @@ preservation obligations.
 | adb697d | 289 | 281 | 281 | 281 | 2,522 |
 | cfc6bf7 | 294 | 284 | 284 | 284 | 2,519 |
 | 865ed6e | 296 | 292 | 292 | 292 | 2,511 |
+| c1695b9 | 296 | 295 | 295 | 295 | 2,508 |
+| c467524 | 300 | 299 | 299 | 299 | 2,504 |
 
 At the 215-body checkpoint the captured direct calls included 116 unconditional pairs, seven
 conditional pairs with matching rules and three pairs reaching a

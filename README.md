@@ -956,17 +956,17 @@ declaration in scope.
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library. At `865ed6e`, the [plan](examples/compiler.json)
-proved 292 functions, including 284 compiler routines and eight
+as one optimized Wasm library. At `c467524`, the [plan](examples/compiler.json)
+proved 299 functions, including 291 compiler routines and eight
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 See [bootstrap and platform assumptions](docs/platform.md) for the
 two-generation comparison, 44 Wasm imports and 52 platform declarations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,511 implemented top-level functions in that build as unproved.
-This count depends on the checkout. Of the 292 proofs, 166 hold without
-source entry preconditions and 126 require them. The [compiler results](docs/manifest.md#token-lookups-and-byte-dispatch)
+2,504 implemented top-level functions in that build as unproved.
+This count depends on the checkout. Of the 299 proofs, 167 hold without
+source entry preconditions and 132 require them. The [compiler results](docs/manifest.md#parser-and-guarded-table-lookups)
 include linked node traversal, table writes, three address and control-word
 writers, a saturating flag packer, type layout cache updates, paged index
 lookups, literal byte comparisons and a self-build.

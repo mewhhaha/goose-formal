@@ -12,8 +12,8 @@ failure. Of these, 395 first fail in another function. They are already
 included in the 2,588. Keep this snapshot fixed throughout the plan.
 
 The [current coverage plan](coverage-plan.md) started at 229 replays.
-[Full replay at 292](manifest.md#token-lookups-and-byte-dispatch)
-retained the previous 284 proofs and passed all gates through M6.
+[Full replay at 299](manifest.md#parser-and-guarded-table-lookups)
+retained the previous 295 proofs and passed all gates through M6.
 The next named targets are the two recursive layouts in M7. Their
 [cache writes](trust.md#editing-a-column-without-appending) have
 separate proofs. Correct hits still need a relation between cached
