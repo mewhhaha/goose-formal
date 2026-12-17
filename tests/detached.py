@@ -47,6 +47,11 @@ def exercise(source):
     rows = project(ir)
     assert len(rows) == 3 and len({r["block"] for r in rows}) == 1
     complement, = [r for r in rows if r["mode"] == "folded"]
+    reference, = [n for n in nodes if n["kind"] == 40]
+    ty = ir["types"][reference["type_id"]]
+    reject(ir, reference, "flags", 0, "wrong type constructor")
+    reject(ir, ty, "flags", 0, "wrong type constructor")
+    reject(ir, ty, "element", 5, "wrong type constructor")
     shift_row, = [r for r in rows if nodes[r["copy"]]["integer"] == 44]
     loop = nodes[shift_row["loop"]]
     copy = nodes[shift_row["copy"]]
@@ -61,6 +66,7 @@ def exercise(source):
 
 with tempfile.TemporaryDirectory() as folder:
     source = Path(folder) / "loop.goose"
-    source.write_text(SOURCE)
-    exercise(source)
-print("Checked detached operators, one folded complement and seven corruptions.")
+    for spelling in ("i32&?", "i32?"):
+        source.write_text(SOURCE.replace("i32&?", spelling))
+        exercise(source)
+print("Checked both optional references, detached operators and 20 corruptions.")

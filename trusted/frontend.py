@@ -118,8 +118,10 @@ class Interfaces:
             outer = row(self.types, layer["type_id"])
             flags = 4 if const and layer is node else 0
             if layer["kind"] == 40:
-                self.at(layer, parser.take("&"))
-                if parser.accept("?"):
+                marker = parser.take()
+                self.at(layer, marker)
+                require(marker[1] in ("&", "?"), "expected reference type")
+                if marker[1] == "?" or parser.accept("?"):
                     flags |= 2
                 kind, form, count, size = 7, 0, 0, self.pointer
             else:
