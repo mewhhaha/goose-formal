@@ -37,6 +37,40 @@ export function codegenQuery(name, call, programTables) {
       }
       for (const i of [min, -1n, BigInt(nodes.length), 1n << 32n]) expect(() => call(p, i));
     });
+  } else if (name === "cg_terminal") {
+    const marker = 1n << 36n;
+    const inert = new Set([3, 43, 12, 13, 15, 16, 14, 17]);
+    const nodes = [];
+    for (const kind of [...inert, 7, 37, 10, 36]) {
+      for (const flags of [marker, 0n]) nodes.push({kind, flags, left: -1, right: -1});
+    }
+    const ids = [-2147483648, -1, ...nodes.keys(), 2147483647];
+    for (const kind of [37, 10, 36, 33, 34, 35, 3, 7]) {
+      for (const flags of [marker, 0n]) {
+        for (const [i, left] of ids.entries()) nodes.push({kind, flags, left, right: ids.at(-i - 1)});
+      }
+    }
+    const {p, readOnly} = programTables(nodes, [], []);
+    function diverges(id) {
+      if (id < 0) return 0;
+      const n = nodes[id];
+      if (!n) return;
+      return +(!!(n.flags & marker) && !inert.has(n.kind));
+    }
+    function terminal(id) {
+      if (id < 0) return 0;
+      const n = nodes[id];
+      if (!n) return;
+      if (diverges(id) || [33, 34, 35].includes(n.kind)) return 1;
+      if (n.kind === 37) return diverges(n.left);
+      if (n.kind === 10 || n.kind === 36) return diverges(n.right);
+      return 0;
+    }
+    readOnly(() => {
+      for (const i of [min, -1n, ...nodes.keys(), nodes.length, 1n << 32n]) {
+        expect(() => call(p, BigInt(i)), terminal(i));
+      }
+    });
   } else if (name === "cg_fresh_aggregate_expr") {
     const types = [{kind: 10, element: 17}, {kind: 9, element: 17}, {kind: 10, element: -1}];
     const nodes = [-1, 0, 1, 2, types.length].map((type, i) => ({type, kind: 7, flags: i === 1 ? 8n : 0n}));

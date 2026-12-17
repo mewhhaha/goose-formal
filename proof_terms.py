@@ -274,12 +274,37 @@ class Book:
     def wrap_call(self, fn, args):
         return Term(self.apply.get(fn, fn), tuple(self.quote(a) for a in args))
 
+    def local_slot(self, locals_, index):
+        """Walk closed local numbers without forcing values in skipped slots."""
+        key = self.quote(index)
+        if key.name != "#":
+            return None
+        # SetAt is the only constructor that supplies a value to Wasm.get.
+        # Leave open or different constructors to ordinary reduction.
+        for _ in range(256):
+            row = self.force(locals_)
+            if type(row) is not Pair or self.force(row.first) != ".Wasm_3a_SetAt":
+                return None
+            slot = self.data(row.rest)
+            number = self.quote(slot.first)
+            if number.name != "#":
+                return None
+            value = self.data(slot.rest)
+            if key == number:
+                return self.force(value.first)
+            locals_ = self.data(value.rest).first
+        return None
+
     def invoke(self, fn, args):
         self.fuel -= 1
         if self.fuel < 0:
             raise Unsupported("reduction limit")
         if fn not in self.raw:
             raise Unsupported(f"unknown function {fn}")
+        if fn == "Wasm_3a_get":
+            slot = self.local_slot(*args)
+            if slot is not None:
+                return slot
         # Constant row strides often compile to shifts. Only normalize
         # small exponents, never an arbitrary machine word in unary.
         if fn == "Signed_3a_weight":

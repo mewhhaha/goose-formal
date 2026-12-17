@@ -1,0 +1,26 @@
+[
+  {"function": "cg_terminal", "requires":
+    ["||",
+      ["negative", "node"],
+      ["&&",
+        ["<", "node", ["len", ["field", "p", "nodes"]]],
+        ["if",
+          ["==", ["widen", ["cell", ["field", "p", "nodes"], "node", "kind"]], 37],
+          ["||",
+            ["negative", ["widen", ["cell", ["field", "p", "nodes"], "node", "left"]]],
+            ["<",
+              ["widen", ["cell", ["field", "p", "nodes"], "node", "left"]],
+              ["len", ["field", "p", "nodes"]]]],
+          ["if",
+            ["||",
+              ["==", ["widen", ["cell", ["field", "p", "nodes"], "node", "kind"]], 10],
+              ["==", ["widen", ["cell", ["field", "p", "nodes"], "node", "kind"]], 36]],
+            ["||",
+              ["negative", ["widen", ["cell", ["field", "p", "nodes"], "node", "right"]]],
+              ["<",
+                ["widen", ["cell", ["field", "p", "nodes"], "node", "right"]],
+                ["len", ["field", "p", "nodes"]]]],
+            true]]]]},
+  {"function": "cg_diverges", "requires":
+    ["||", ["negative", "node"], ["<", "node", ["len", ["field", "p", "nodes"]]]]}
+]

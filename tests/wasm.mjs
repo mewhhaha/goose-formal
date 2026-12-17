@@ -902,7 +902,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     }
   });
   console.log(`${name} passed ${count} type and element cases.`);
-} else if (["cg_borrowed_sequence", "cg_fresh_aggregate_expr", "cg_temp_node_pins", "cg_call_sroa_return"].includes(name)) {
+} else if (["cg_borrowed_sequence", "cg_fresh_aggregate_expr", "cg_temp_node_pins",
+            "cg_call_sroa_return", "cg_terminal"].includes(name)) {
   codegenQuery(name, call, programTables);
 } else if (name === "opt_key_unsigned_raw") {
   const types = [];

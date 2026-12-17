@@ -8,6 +8,12 @@ from trusted.contracts import return_value
 from trusted.layout import checked_signature
 
 CASES = {
+    "cg_terminal": [
+        ("return falls through", "ac4221510b", "ac4224510b"),
+        ("read the right child on an expression", "41246a410410fd", "41286a410410fd"),
+        ("read the left child on an assignment", "41286a410410fd", "41246a410410fd"),
+        ("zero extend the left child", "ac210a230b2108", "ad210a230b2108"),
+    ],
     "cg_borrowed_sequence": [
         ("drop a name", "ac4211510b", "ac4212510b"),
         ("accept the adjacent field tag", "ac4206510541", "ac4207510541"),
@@ -109,17 +115,19 @@ def check(folder):
     ir, root, captured = checked_rows(folder)
     nodes = ir["nodes"]
     if name in ("cc_function_result", "opt_key_unsigned_raw", "life_value_roots", "cg_borrowed_sequence",
-                "cg_fresh_aggregate_expr", "cg_call_sroa_return", "cg_temp_node_pins"):
+                "cg_fresh_aggregate_expr", "cg_call_sroa_return", "cg_temp_node_pins", "cg_terminal"):
         target = nodes[captured.evidence["functions"][1]["root"]]
-        call, = [n for n in nodes.values() if n["kind"] == 20 and n["symbol"] == target["symbol"]
+        calls = [n for n in nodes.values() if n["kind"] == 20 and n["symbol"] == target["symbol"]
                  and nodes[nodes[n["first"]]["next"]]["type_id"] == 4]
-        arg = nodes[nodes[call["first"]]["next"]]
+        assert len(calls) == (2 if name == "cg_terminal" else 1)
         param = nodes[nodes[target["first"]]["next"]]
-        assert arg["type_id"] == 4 and param["type_id"] == 5
-        reject_ir(ir, root, [
-            (arg, "type_id", 8), (arg, "type_id", 5), (arg, "coerced_type", 9),
-            (param, "type_id", 3), (param, "type_id", 9), (call, "type_id", 4),
-        ])
+        assert param["type_id"] == 5
+        mutations = [(param, "type_id", 3), (param, "type_id", 9)]
+        for call in calls:
+            arg = nodes[nodes[call["first"]]["next"]]
+            mutations.extend([(arg, "type_id", 8), (arg, "type_id", 5), (arg, "coerced_type", 9),
+                              (call, "type_id", 4)])
+        reject_ir(ir, root, mutations)
         if name == "cg_temp_node_pins":
             pins = ["field", "m", "fn_pin_ret"]
             for source, index in ((["field", "p", "nodes"], 0), (pins, True), (pins, pins)):

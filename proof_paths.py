@@ -256,7 +256,7 @@ class Search:
             return self.memo[data]
         if len(data) == 2 and data[0] == data[1]:
             return "{==}"
-        if data in self.active or len(self.active) > 25 or len(self.memo) > 160:
+        if data in self.active or len(self.active) > 32 or len(self.memo) > 160:
             raise Unsupported("branch budget exhausted")
         self.active.add(data)
         for t in data:
@@ -337,7 +337,10 @@ def eligible(capture, contracts):
     if not proof_search.indexed(capture):
         return True
     root = capture.definitions[-1].split("G.Block{", 1)[1]
-    return contracts and contracts.entry and root.startswith("G.Let{")
+    # A single argument does not imply a single row. The same helper
+    # may be called on the parent and signed child identifiers.
+    linked = contracts and contracts.calls and re.search(r"G.Let\{\d+n, G.Widen32\{G.Member\{", root)
+    return contracts and contracts.entry and (root.startswith("G.Let{") or bool(linked))
 
 
 def inspect(bend, run, source, modules, expected):
