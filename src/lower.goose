@@ -2321,6 +2321,20 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         if id < 0 { reject(ir, f, "empty record body"); }
         if emit_guarded_push(Context { ir, bindings, f, -1 }, id, work, out) { return; }
         if cell == 0 && computed_store(ir, f, id, bindings, work, out) { return; }
+        if bindings.len > 1 && projected(ir, bindings[1].ty) {
+            while id >= 0 && ir.nodes[id].kind == N_VARIABLE {
+                let local = ir.nodes[id];
+                if local.next < 0 || local.right < 0 || local.symbol < 0 || local.ty != ir.nodes[local.right].ty ||
+                   (local.flags & F_MULTI) != 0 || local.ty < BOOL || local.ty > U64 {
+                    reject(ir, local, "expected a scalar binding before a record update");
+                }
+                out.append(str("  +v", bindings.len, " : S.Value = "));
+                expr(Context { ir, bindings, f, cell }, local.right, work, out);
+                out.push(10);
+                bindings.push(Binding { local.symbol, local.ty });
+                id = local.next;
+            }
+        }
         // A reborrow before a column assignment can invalidate the
         // row. Bind the returned record once, as in a nested branch.
         var item = id;

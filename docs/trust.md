@@ -389,6 +389,15 @@ before the call. It supports ordinary records and requires unshared
 memory. It cannot establish ownership, prevent later writes or check
 the source entry condition.
 
+The [optimizer path proof](../examples/records/pool_path) reads two
+columns of `Program.symbols` and updates `OptBoundState`. The entry
+condition requires a valid symbol index. A negative component owner
+selects the original symbol and a field value of −1. Otherwise the
+new path contains the owner and its component. Both branches clear
+`path_imm`. The proof includes all checked stores and the out-of-range
+failure in the two models. The runtime tests compare the entire memory
+image, including the source table and the other fields of the state.
+
 ### Editing a column without appending
 
 The [layout cache example](../examples/memo/prepare) checks a mutable

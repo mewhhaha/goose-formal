@@ -2501,6 +2501,41 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   if (requiredRows.includes(name)) {
     assert.throws(() => call(record, BigInt(rows.length)), /unreachable|unexpected import call/);
   }
+} else if (name === "opt_pool_path") {
+  const values = [-(1n << 63n), -9n, -1n, 0n, 1n, 2n, (1n << 53n) + 1n, (1n << 63n) - 1n];
+  const symbols = values.flatMap(owner => values.map(component => ({owner, component})));
+  const {p, c, bytes} = programTables([], [], symbols);
+  const base = bytes.readUInt32LE(1133);
+  for (const [i, {owner, component}] of symbols.entries()) {
+    bytes.writeBigInt64LE(owner, base + i * 112 + 96);
+    bytes.writeBigInt64LE(component, base + i * 112 + 104);
+  }
+  bytes.fill(0x5d, c - 1, c + 273);
+  const checked = dst => checkRecordOutput({signature, wasm}, instance.exports.memory, [p, dst], dst,
+    {addresses: [{symbols: base}]});
+  assert.throws(() => checked(p + 8), /overlaps/);
+  assert.throws(() => checked(1133), /overlaps/);
+  assert.throws(() => checked(base + 93), /overlaps/);
+  const expected = Buffer.from(bytes);
+  for (const [i, {owner, component}] of symbols.entries()) {
+    for (const flag of [0, 1]) {
+      bytes.writeBigInt64LE(values[(i + 1) % values.length], c + 229);
+      bytes.writeBigInt64LE(values[(i + 2) % values.length], c + 237);
+      bytes[c + 245] = flag;
+      expected.writeBigInt64LE(owner < 0n ? BigInt(i) : owner, c + 229);
+      expected.writeBigInt64LE(owner < 0n ? -1n : component, c + 237);
+      expected[c + 245] = 0;
+      checked(c);
+      assert.equal(call(p, c, BigInt(i)), undefined);
+      assert(bytes.equals(expected), "wrong path or unexpected memory change");
+    }
+  }
+  for (const id of [-1n, BigInt(symbols.length), 1n << 32n, -(1n << 63n)]) {
+    checked(c);
+    assert.throws(() => call(p, c, id), /unreachable|unexpected import call/);
+    assert(bytes.equals(expected), "out-of-range symbol changed memory");
+  }
+  console.log(name, "passed 128 path updates, four traps and three overlap rejections");
 } else if (["transfer", "reverse", "forward", "copy_current"].includes(name)) {
   const {memory} = instance.exports;
   const bytes = Buffer.from(memory.buffer);

@@ -659,7 +659,12 @@ def audit_inputs(kernel, signature, capture, function, target):
     for i, field in enumerate(fields):
         if table := field.get("table"):
             if not root["results"] and not root.get("guarded_push") and not emission and not link and revision is None:
-                raise ValueError("unsupported writable table argument")
+                # The sole output is a scalar record. An observed table
+                # may only occur on a different, read-only record.
+                output = receiver if receiver is not None else writable[0]
+                first, members = groups[output]
+                if first <= i < first + len(members) or table.get("append") or table.get("revise"):
+                    raise ValueError("unsupported writable table argument")
             addresses[i] = next_table
             next_table += 1 + int(table["mode"] == "dynamic")
     images = target.get("static_views", []) if target else []

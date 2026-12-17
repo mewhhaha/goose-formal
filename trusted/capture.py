@@ -436,6 +436,7 @@ class Projection:
         # declaration. A const and an exclusive borrow share the layout.
         self.observed = {}
         self.editable = set()
+        self.read_tables = set()
         self.edits = {}
         self.revising = set()
         self.scalar_exits = set()
@@ -660,7 +661,7 @@ class Projection:
                 require(root.get("emission", {}).get("locals") != ordinal,
                         "read of locals after allocation")
                 require(root["results"] or root.get("guarded_push") or root.get("emission") or root.get("link")
-                        or slot in self.editable,
+                        or slot in self.editable or slot in self.read_tables,
                         "table access in an update")
                 if not present:
                     info["table"] = self.table_layout(ty)
@@ -1156,6 +1157,8 @@ class Projection:
             output = slots[record_output(entry)]
             if len(references) == 1:
                 self.editable.add(output)
+            else:
+                self.read_tables.update(slot for slot in slots[:len(references)] if slot != output)
             for n in self.edit_prefix(fn, statements, scope, output, prefixes):
                 if n["kind"] == 33:
                     self.record(n)
@@ -1166,7 +1169,7 @@ class Projection:
                 tree = self.edit_action(n, scope, output)
                 if n["next"] != -1:
                     prefixes.append(f"G.Let{{{output}n, {tree},")
-            observed = projected["observed"]
+            observed = references[record_output(entry)]["observed"]
             if any("table" in f for f in observed):
                 edited = self.edits.get(output, set())
                 require(len(references) == 1 and len(edited) == 1 and None not in edited,
@@ -1716,8 +1719,21 @@ class Projection:
         Keep the entire suffix under each early return. A frozen table
         need not admit the index used by the first initializer.
         """
+        if slot not in self.editable:
+            # Bind a scalar snapshot of another record before any store.
+            # All actions below still target the selected output.
+            for i, n in enumerate(statements):
+                if n["kind"] != 10:
+                    return statements[i:]
+                require(n["type_id"] in TYPES and not n["flags"] & (1 << 23)
+                        and row(self.nodes, n["right"])["type_id"] == n["type_id"],
+                        "expected an unconverted scalar binding before the store")
+                value = self.term(n["right"], scope)
+                local = self.bind(fn, n, 10, scope, mutable=bool(n["flags"] & 1))
+                prefixes.append(f"G.Let{{{local}n, {value},")
+            raise ValueError("IR capture: missing record update")
         last = statements[-1]
-        if (slot not in self.editable or last["kind"] != 36
+        if (last["kind"] != 36
                 or (field := row(self.nodes, last["left"]))["kind"] != 21
                 or row(self.nodes, field["left"])["kind"] != 22
                 or not any(n["kind"] == 10 or
