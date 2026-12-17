@@ -20,8 +20,10 @@ def locate(ir, function, source, indices, module):
     name = function["function"]
     decl = row(ir["nodes"], root)
     token = row(ir["tokens"], decl["token"])
+    # Bind the original spelling, including imports through links. Offline
+    # replay must be independent of the current filesystem.
     expect(root in indices and token["text"] == name and token["source"] == function["source"]
-           and Path(ir["sources"][token["source"]]).resolve() == source, "function not found in build")
+           and Path(ir["sources"][token["source"]]) == source, "function not found in build")
     body, signature, meta = module.body(indices[root])
     reference = function["reference"]
     ref_id = reference["id"] if reference else None
@@ -721,7 +723,7 @@ def decode(ir, captured, source, indices, module):
     for fn in functions:
         if fn["index"] and fn["root"] not in indices:
             continue
-        path = Path(ir["sources"][fn["source"]]).resolve()
+        path = Path(ir["sources"][fn["source"]])
         reader, meta = locate(ir, fn, path if fn["index"] else source, indices, module)
         index = meta["function_index"]
         expect(index not in located, "two declarations mapped to the same body")

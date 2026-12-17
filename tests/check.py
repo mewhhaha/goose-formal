@@ -2869,7 +2869,9 @@ def tree_checks(work):
     scope.mkdir()
     example = ROOT / "examples/select"
     module = scope / "helper.goose"
-    shutil.copyfile(example / "select.goose", module)
+    # Keep the lexical import in the checked tree even when the file is
+    # shared with another checkout. The target still supplies its bytes.
+    module.symlink_to(example / "select.goose")
     source = scope / "entry.goose"
     source.write_text("""import helper;
 fn pending(x: bool) -> bool { !x }
@@ -2887,7 +2889,7 @@ fn triple(x: bool) -> bool, bool, bool { return x, x, x; }
         raise AssertionError(f"incomplete tree accepted: {failed}")
     path = Path(run(*command).decode().splitlines()[-1])
     record = json.loads(path.read_text())
-    if (record["ir_sha256"] != survey["ir_sha256"] or
+    if (record["ir_sha256"] != survey["ir_sha256"] or str(module) not in record["sources_sha256"] or
             [s["module"] for s in record["functions"]] != [str(module)] or
             [s["function"] for s in record["unproved"]] != ["pending", "triple"]):
         raise AssertionError("incorrect coverage of an imported function")

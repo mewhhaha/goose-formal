@@ -192,7 +192,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
     goosew, tool = compiler()
     run("make", "-s", "build/extract", f"GOOSEW={goosew}", cwd=ROOT)
     targets = [(r.module or source).resolve() for r in requests]
-    initial = {str(p): digest(p.read_bytes()) for p in {source, *targets}}
+    initial = {p: digest(p.read_bytes()) for p in {source.resolve(), *targets}}
     options, flags, ir = checked_ir(goosew, source, optimization, library, hosted_pages)
     tables = json.loads(ir)
     paths = [Path(p).resolve() for p in tables["sources"]]
@@ -219,9 +219,12 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
         raise ValueError(f"{where}: {requests[0].function}: {error}") from error
     if len(models) != len(requests) or not all(models):
         raise ValueError("extractor did not return one model per function")
-    inputs = {str(p): digest(p.read_bytes()) for p in paths}
-    if paths[0] != source or any(inputs.get(p) != value for p, value in initial.items()):
+    # Resolve links for selection and content checks, but retain the compiler's
+    # ordered filenames in receipts. A shared import may be a symlink.
+    by_path = {p: digest(p.read_bytes()) for p in paths}
+    if paths[0] != source.resolve() or any(by_path.get(p) != value for p, value in initial.items()):
         raise ValueError("input changed during extraction")
+    inputs = {name: by_path[p] for name, p in zip(tables["sources"], paths)}
     checked = [capture(tables, r.function, r.params, index) for r, index in zip(requests, indices)]
     if options:
         with tempfile.TemporaryDirectory(dir=BUILD) as directory:
@@ -241,16 +244,16 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
         "ir_sha256": digest(ir), "extractor_sha256": digest(EXTRACT.read_bytes()),
     }
     results = []
-    for request, path, model, captured in zip(requests, targets, models, checked):
+    for request, index, model, captured in zip(requests, indices, models, checked):
         target = None
         if options:
-            quoted = decode(tables, captured, path, bindings, module)
+            quoted = decode(tables, captured, Path(tables["sources"][index]), bindings, module)
             quoted.metadata.update(optimization=optimization, flags=options)
             target = quoted, wasm
         results.append((model, captured, target, {
             **shared, "function": request.function, "params": request.params,
             **({"returns": request.returns} if request.returns is not None else {}),
-            **({"module": str(path)} if path != source else {}),
+            **({"module": tables["sources"][index]} if index else {}),
             "signature": {"parameters": captured.parameters, "results": captured.results,
                           "memory": captured.memory, "reference": captured.reference,
                           **({"row_argument": captured.row_argument} if captured.row_argument else {}),
@@ -928,7 +931,8 @@ def hosted(root, paths, level):
 def hosted_command(runner, binary, goosew):
     # Source paths appear verbatim in checked IR. Use the native compiler's
     # stdlib path so even an import of std can be compared byte for byte.
-    return ["node", runner, binary, "--", "--stdlib", Path(goosew).parent / "stdlib"]
+    # The runner compares import.meta.url to its command-line path at startup.
+    return ["node", runner.resolve(strict=True), binary, "--", "--stdlib", Path(goosew).parent / "stdlib"]
 
 
 def compare_program(command, path, archive):
