@@ -18,5 +18,15 @@
     "function": "read_else",
     "proofs": "read_else",
     "contracts": "read_else/conditions.json"
+  },
+  {
+    "function": "visit_nodes",
+    "proofs": "visit_nodes",
+    "contracts": "visit_nodes/conditions.json"
+  },
+  {
+    "function": "visit_from",
+    "proofs": "visit_from",
+    "contracts": "visit_from/conditions.json"
   }
 ]

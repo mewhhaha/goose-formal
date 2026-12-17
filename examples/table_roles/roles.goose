@@ -22,3 +22,18 @@ fn read_else(p: Program&, id: i64, skip: bool) -> i64 {
     if skip { return id; }
     return read_if(p, id, true);
 }
+
+// Scan nodes, then update the original type on a hit. Nodes and
+// types can be different lengths. Only a hit needs the type row.
+fn visit_nodes(p: Program&, id: i64) -> i64 {
+    var cur = id;
+    while cur >= 0 {
+        if p.nodes[cur].key == 1 { return read_node(p, id); }
+        cur = p.nodes[cur].width;
+    }
+    return 0;
+}
+
+fn visit_from(p: Program&, id: i64) -> i64 {
+    return visit_nodes(p, id);
+}

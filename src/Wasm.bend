@@ -2884,6 +2884,10 @@ def resume_locals(body: Code, ls: Locals) -> Locals:
       prefix(9n,ls)
     case Step{Get{i},Step{Large32{size},Call{index,2n,resolver,tail}}}:
       prefix(8n,ls)
+    # After inlining a walk, the owner used by the first load can be
+    # outside the low locals. Backedge.prefix_preserves covers any size.
+    case Step{Get{i},Step{Const64{0n},Step{LtS64{},Step{BrIf{1n},Block{Step{Get{+j},body},tail}}}}}:
+      prefix(Bool.pick(Nat,Nat.is_lt(j,9n),9n,1n+j),ls)
     case Step{Get{i},Step{Const64{0n},Step{LtS64{},ops}}}:
       prefix(9n,ls)
     case Step{Get{i},Step{Const64{0n},Step{GeS64{},ops}}}:
@@ -3010,11 +3014,17 @@ def revision_result(f: Flow, +key: Nat, +record: S.Value) -> S.Value:
       S.choose(S.bit(b),revision_result(yes,key,record),revision_result(no,key,record))
     case _: S.Fault{}
 
+# A cursor can follow a read-only table while updating another table.
+# Only the former supplies the bound. Only the latter is replaceable.
+def walk_framed(code: Code, ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>, key: Nat, record: S.Value,
+                links: List<&2,List<&2,Nat>>) -> S.Value:
+  +ops = code
+  start : Flow = Run{ls,EmptyStack{},Revising{Saved{},table,0n,Unknown{}}}
+  revision_result(limited_in(ops,start,m,1n+S.rows(links),allowance(ops)),key,record)
+
 def run_framed(code: Code, ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>, key: Nat, record: S.Value) -> S.Value:
   +xs = table
-  +ops = code
-  start : Flow = Run{ls,EmptyStack{},Revising{Saved{},xs,0n,Unknown{}}}
-  revision_result(limited_in(ops,start,m,1n+S.rows(xs),allowance(ops)),key,record)
+  walk_framed(code,ls,m,xs,key,record,xs)
 
 def run_revised(code: Code, ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>, key: Nat) -> S.Value:
   +table = table

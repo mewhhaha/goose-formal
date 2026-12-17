@@ -1210,9 +1210,13 @@ fn emit_result(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     let second = ir.nodes[ret.first].next;
     if (expected.next >= 0) != (second >= 0) { reject(ir, ret, "result count differs"); }
     if expected.ty == BYTES { work.memory = true; }
+    let tail = work.revising && revised_return(c, id);
     let effect = effect_call(ir, if second < 0 { ret.first } else { second }) ||
                  (second < 0 && append_field(ir, ret.first) >= 0) ||
-                 (work.revising && revised_return(c, id));
+                 tail;
+    // Both exits of a terminal walk go through this path. A tail call
+    // already returns the pair. Every other exit keeps the live receiver.
+    if work.revising && !tail { out.append("S.apply(~S.pair, "); }
     if c.cell >= 0 && !effect { out.append("S.apply(~S.pair, "); }
     if second >= 0 {
         if ir.nodes[second].ty != ir.nodes[expected.next].ty || ir.nodes[second].next >= 0 {
@@ -1232,6 +1236,9 @@ fn emit_result(c: Context, id: i64, work: Work&, out: u8[>..]&) {
         out.append(", "); expr(c, second, work, out, effect); out.push(')');
     }
     if c.cell >= 0 && !effect { out.append(str(", v", c.cell, ")")); }
+    if work.revising && !tail {
+        out.append(str(", v", latest(c.bindings, ir.nodes[c.function.first].symbol), ")"));
+    }
 }
 
 fn counter(n: Node, symbol: i64) -> bool {
@@ -1453,14 +1460,17 @@ fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u
 
     out.append("S.bind(");
     expr(c, decl.right, work, out);
-    out.append(str(", +v", pos, " => walk(S.visits(S.member(v", record, ", ", field, "n))"));
+    var helper: u8[>..] = [];
+    helper.append("walk");
+    if work.ordinal != 0 { helper.append(str(work.ordinal)); }
+    out.append(str(", +v", pos, " => ", helper, "(S.visits(S.member(v", record, ", ", field, "n))"));
     for i in bindings.len { out.append(str(", v", i)); }
     flag_args(work.shared, true, false, out);
     for i in close + 2 { out.push(')'); }
     var entry: u8[>..] = [];
     entry.append(out[start..]);
     out.resize(start, 0);
-    out.append("def walk(fuel: Nat");
+    out.append(str("def ", helper, "(fuel: Nat"));
     loop_signature(work.shared, bindings.len, out, true);
     out.append("  match fuel:\n    case 0n:\n      S.Fault{}\n    case 1n+n:\n      S.choose(");
     if probe { out.append("S.bit(True{})"); } else { expr(active, test.left, work, out); }
@@ -1517,7 +1527,7 @@ fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u
         let next = local_assignment(active, change, -1, work, out);
         if next.symbol != decl.symbol { reject(ir, change, "unexpected loop update"); }
     }
-    out.append(", +next => walk(n");
+    out.append(str(", +next => ", helper, "(n"));
     for i in pos { out.append(str(", v", i)); }
     out.append(", next");
     flag_args(work.shared, true, false, out);
@@ -3130,10 +3140,7 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
     let context = Context { ir, bindings, f, cell };
     if work.revising {
         if field >= 0 || cell >= 0 { reject(ir, f, "mixed table effects"); }
-        let tail = revised_return(context, id);
-        if !tail { out.append("S.apply(~S.pair, "); }
         emit_result(context, id, work, out);
-        if !tail { out.append(str(", v", latest(bindings, ir.nodes[f.first].symbol), ")")); }
     } else if id >= 0 && push_builtin(ir, ir.nodes[id]) {
         emit_push(context, id, work, out);
     } else if field >= 0 && id >= 0 && append_field(ir, ir.nodes[id].first) < 0 {

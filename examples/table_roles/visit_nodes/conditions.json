@@ -1,0 +1,5 @@
+[
+  {"function":"visit_nodes","requires":["||",["negative","id"],["&&",["&&",["<","id",["len",["field","p","nodes"]]],["<","id",["len",["field","p","types"]]]],["acyclic",["field","p","nodes"],"width","id",["!=","key",1]]]]},
+  {"function":"read_node","requires":["&&",["<","id",["len",["field","p","nodes"]]],["<","id",["len",["field","p","types"]]]]},
+  {"function":"copy_width","requires":["&&",["<","id",["len",["field","p","nodes"]]],["<","id",["len",["field","p","types"]]]]}
+]

@@ -400,9 +400,25 @@ library and all its call conditions with
 Each setter must reborrow the same exclusive first argument. A call
 used as an initializer produces one pair. Its receiver replaces the
 old binding before any later access. Early returns keep the receiver
-current at that point. A scalar-only `returns` contract cannot stand
-in for this state change. The supported shapes are a direct setter
-and a caller binding the result of a function with a direct setter.
+current at that point. A direct return of the call forwards both
+values. A scalar-only `returns` contract cannot stand in for this
+state change.
+
+The [table examples](../examples/table_roles) also cover a loop in a
+callee. For `visit_from`, the cursor follows `nodes` and a hit revises
+`types`. Each call maps the cursor's record parameter back to the
+actual argument. The checker rejects conflicting bounds. The kernel
+checks the loop bound and the writable table separately in the Wasm
+theorem. The [loop proof](../src/VisitMachine.bend) covers a taken
+back edge, the branch to the hit, the negative sentinel, and exhaustion.
+The [source proof](../src/VisitSource.bend) shows why the acyclic entry
+condition suffices and why a nonmatching self-link exhausts every
+finite budget. A cycle can run forever in the raw Wasm.
+
+```sh
+./gooxedo batch examples/table_roles/roles.goose \
+  examples/table_roles/plan.json --wasm -O2 --complete --check-calls
+```
 
 The [row laws](../src/Revision.bend) distinguish borrowing a row from
 copying it. Both check the index at the binding site. A borrow retains

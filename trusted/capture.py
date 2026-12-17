@@ -161,11 +161,14 @@ class Capture:
 
     def machine(self, prefix, vals):
         args = f"{prefix}code(), {prefix}inputs({vals}), m"
+        bound = walk_parameter(self.evidence["functions"][0])
         if self.revision is not None:
             if len(self.fields) > 1:
                 i, = [i for i, f in enumerate(self.fields) if f["ordinal"] == self.revision]
                 entry = self.record_input(self.projected, 0)
                 if self.results:
+                    if bound is not None:
+                        return f"W.walk_framed({args}, p{i}, {self.revision}n, {entry}, p{bound})"
                     return f"W.run_framed({args}, p{i}, {self.revision}n, {entry})"
                 return f"S.update(W.run_edits({args}, p{i}), {entry}, {self.revision}n)"
             if self.results:
@@ -181,7 +184,6 @@ class Capture:
             return f"W.grow_record({args})"
         if self.writer and self.writer.get("growth"):
             return f"W.grow{8 * self.writer['growth']}({args})"
-        bound = walk_parameter(self.evidence["functions"][0])
         return f"W.walk({args}, p{bound})" if bound is not None else f"W.run({args})"
 
     def rows_json(self):
@@ -2301,8 +2303,9 @@ class Projection:
         sources = [(s, f["ordinal"]) for r, s in zip(projected_records(entry), entry["slots"])
                    for f in r["observed"] if f.get("table") is table]
         require(len(sources) == 1, "expected a unique table for the cursor link")
+        require(entry.setdefault("walk", list(sources[0])) == list(sources[0]),
+                "conflicting table walk bounds")
         entry["traversal"] = True
-        entry["walk"] = list(sources[0])
         return sources[0]
 
     def probe(self, fn, decl, loop, results, scope):
@@ -2397,7 +2400,7 @@ class Projection:
         get = lambda i: row(self.nodes, i)
         block = get(loop["right"])
         self.record(block)
-        require(entry["index"] == 0 and len(results) == 1 and loop["next"] == last["id"]
+        require(len(results) == 1 and loop["next"] == last["id"]
                 and self.record(loop)["text"] == "while" and loop["type_id"] == 0
                 and loop["third"] == loop["coerced_type"] == loop["captures"] == -1
                 and block["kind"] == 11 and get(loop["left"])["type_id"] == 1
@@ -2795,7 +2798,7 @@ class Projection:
         values = []
         borrowed = borrows(target)
         require(len(args) >= len(borrowed), "missing reference argument")
-        for a, expected in zip(args, borrowed):
+        for pos, (a, expected) in enumerate(zip(args, borrowed)):
             if emission == "code":
                 term, table = self.member(a, scope, indexed=True)
                 require(table["row"] == 6 and a["type_id"] == expected["id"]
@@ -2810,6 +2813,13 @@ class Projection:
                         and given["element"] == formal["element"] and given["flags"] == 0
                         and formal["flags"] == 4 and expected["observed"] is actual["observed"],
                         "reference type mismatch")
+            # Move the bound across the checked reborrow. The caller can
+            # bind this parameter at a different slot from the callee.
+            if "walk" in target and target["walk"][0] == target["slots"][pos]:
+                owner = self.functions[self.bindings[a["symbol"]]["owner"]]
+                bound = [slot, target["walk"][1]]
+                require(owner.setdefault("walk", bound) == bound, "conflicting table walk bounds")
+                owner["traversal"] = True
             values.append(f"G.Name{{{slot}n}}")
         for pos, a in enumerate(args[len(borrowed):], len(borrowed)):
             if a["kind"] == 23 and integer_slice(row(self.types, a["type_id"])):

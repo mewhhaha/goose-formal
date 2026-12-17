@@ -2433,6 +2433,47 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   if (requiredRows.includes(name)) {
     assert.throws(() => call(record, BigInt(rows.length)), /unreachable|unexpected import call/);
   }
+} else if (name === "visit_nodes" || name === "visit_from") {
+  const {memory} = instance.exports;
+  const bytes = Buffer.from(memory.buffer);
+  const p = 131, n = 301, t = 341;
+  const types = bytes.length - 4 * 16;
+  const nodes = types - 16 * 16;
+  bytes.writeUInt32LE(n, p);
+  bytes.writeUInt32LE(t, p + 4);
+  let hits = 0, misses = 0, faults = 0;
+  for (const left of [0, 1, 3, 11]) for (const right of [0, 1, 4]) {
+    tableHeader(bytes, n, nodes, left);
+    tableHeader(bytes, t, types, right);
+    checkReceiver({signature, wasm}, memory, p, {addresses: {nodes, types}});
+    for (const id of [-1, 0, 1, 2, left, 2 ** 32]) {
+      for (let found = -1; found < left; found++) {
+        for (let j = 0; j < left; ++j) {
+          bytes.writeBigInt64LE(j === found ? 1n : (1n << 48n) + BigInt(j), nodes + 16 * j);
+          const next = j === left - 1 ? -(1n << 63n) : BigInt(j + 1);
+          bytes.writeBigInt64LE(next, nodes + 16 * j + 8);
+        }
+        bytes.fill(0x9b, types);
+        const expected = Buffer.from(bytes);
+        const invoke = () => call(p, BigInt(id));
+        const hit = id >= 0 && found >= id;
+        if (id >= left || (hit && id >= right)) {
+          assert.throws(invoke, /unreachable|unexpected import call/);
+          ++faults;
+        } else if (hit) {
+          const at = nodes + 16 * id;
+          expected.writeBigInt64LE(bytes.readBigInt64LE(at), types + 16 * id + 8);
+          assert.equal(invoke(), expected.readBigInt64LE(at + 8));
+          ++hits;
+        } else {
+          assert.equal(invoke(), 0n);
+          ++misses;
+        }
+        assert(bytes.equals(expected), `${name} corrupted a row or header`);
+      }
+    }
+  }
+  console.log(name, "passed", hits, "hits,", misses, "misses and", faults, "faults");
 } else if (["copy_width", "read_node", "read_if", "read_else"].includes(name)) {
   const {memory} = instance.exports;
   const bytes = Buffer.from(memory.buffer);

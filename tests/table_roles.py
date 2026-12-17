@@ -10,6 +10,18 @@ from trusted import kernel
 
 ROOT = Path(__file__).resolve().parents[1]
 CHANGES = {
+    "visit_nodes": [
+        ("lose the back edge", "21040c000b0b42", "21040c010b0b42"),
+        ("follow the key instead", "41086a29030021040c00", "41006a29030021040c00"),
+        ("skip the hit", "4201520d00", "4201510d00"),
+        ("store the ID instead", "2006370300", "2001370300"),
+    ],
+    "visit_from": [
+        ("skip the walk", "4200530d01", "4200590d01"),
+        ("lose the back edge", "21060c000b0b42", "21060c010b0b42"),
+        ("change the stop tag", "4201520d00", "4202520d00"),
+        ("store the ID instead", "2008370300", "2001370300"),
+    ],
     "copy_width": [
         ("write through read-only header", "41046a280200", "41006a280200"),
         ("overwrite key instead", "41086a2102", "41006a2102"),
@@ -39,12 +51,16 @@ def reject_bindings(folder, record):
     proof = (folder / "Proof.bendtt").read_text()
     with tempfile.TemporaryDirectory() as work:
         case = Path(shutil.copytree(folder, Path(work) / "changed"))
-        for label, old, new, error in [
+        cases = [
             ("Target_3a_inputs", "Wasm_3a_Header, (x7", "Wasm_3a_Header, (x5", "Target.inputs"),
             ("Target_3a_inputs", "Wasm_3a_ReadOnly", "Wasm_3a_Reserved", "Target.inputs"),
             ("Target_3a_execution", "x8 x1 (", "x8 x0 (", "Target_3a_execution"),
             ("Target_3a_execution", "(Semantics_3a_table x0)", "(Semantics_3a_table x1)", "Target_3a_execution"),
-        ]:
+        ]
+        if record["function"].startswith("visit_"):
+            cases.append(("Target_3a_execution", "Semantics_3a_blank)) x0)",
+                          "Semantics_3a_blank)) x1)", "Target_3a_execution"))
+        for label, old, new, error in cases:
             start = proof.index("\n" + label + " :")
             at = proof.index(old, start)
             assert at < proof.index("\n", proof.index("\n", start + 1) + 1)
@@ -55,7 +71,7 @@ def reject_bindings(folder, record):
                 assert error in str(exc), exc
             else:
                 raise AssertionError(f"accepted altered frame in {label}")
-    print("Rejected aliased headers, an invalid role, the wrong working table and a lost input field")
+    print("Rejected", len(cases), "changes to header, role or execution bindings")
 
 
 def check(folder):
@@ -66,7 +82,7 @@ def check(folder):
     assert [f["table"].get("revise", False) for f in captured.fields] == [False, True]
     assert any("pairwise disjoint" in part for part in record["assumptions"])
     nodes = ir["nodes"]
-    store, = [n for n in nodes.values() if n["kind"] == 36]
+    store, = [n for n in nodes.values() if n["kind"] == 36 and nodes[n["left"]]["kind"] == 21]
     member = nodes[store["left"]]
     index = nodes[member["left"]]
     header = nodes[nodes[index["left"]]["left"]]
@@ -76,7 +92,18 @@ def check(folder):
         (index, "type_id", header["type_id"]),
         (ir["types"][header["type_id"]], "flags", 4),
     ])
-    if name == "read_node":
+    if name.startswith("visit_"):
+        walk = [f for f in captured.evidence["functions"] if "walk" in f]
+        assert len(walk) == (2 if name == "visit_from" else 1)
+        assert all(f["walk"] == [f["slots"][0], 0] for f in walk)
+        update, = [n for n in nodes.values() if n["kind"] == 36 and n is not store]
+        cursor = nodes[update["left"]]
+        link = nodes[update["right"]]
+        reject_ir(ir, root, [
+            (cursor, "type_id", 4), (update, "integer", 37), (link, "type_id", 1),
+            (nodes[link["left"]], "right", cursor["next"]),
+        ])
+    if name in ("read_node", "visit_nodes", "visit_from"):
         reject_bindings(folder, record)
     if name in ("read_if", "read_else"):
         tail, = [nodes[n["first"]] for n in nodes.values() if n["kind"] == 33
@@ -87,7 +114,12 @@ def check(folder):
             (receiver, "symbol", nodes[receiver["next"]]["symbol"]),
         ])
     subprocess.run(["node", ROOT / "tests/wasm.mjs", folder], check=True)
-    reject_wasm(folder, record, CHANGES[name])
+    cases = CHANGES[name]
+    if name == "visit_from":
+        # Changing the initial signed test also changes the loop entry.
+        reject_wasm(folder, record, cases[:1], "enter")
+        cases = cases[1:]
+    reject_wasm(folder, record, cases, "simulate" if name.startswith("visit_") else "Target.execution")
 
 
 def verify():

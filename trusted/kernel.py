@@ -498,7 +498,8 @@ def audit_inputs(kernel, signature, capture, function, target):
     link = root.get("link")
     revision = root.get("revision")
     if revision is not None and (type(revision) is not int or not projected or root["results"] not in ([], [1], [5])
-                                 or link or any(k in root for k in ("guarded_push", "emission", "walk", "row_argument"))):
+                                 or link or ("walk" in root and not root["results"])
+                                 or any(k in root for k in ("guarded_push", "emission", "row_argument"))):
         raise ValueError("invalid existing-row update profile")
     if link is not None and (not projected or link not in ("cells", "list", "chain") or root["results"]
                              or len(capture["functions"]) != 1 or capture.get("globals")
@@ -962,6 +963,8 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None):
         elif signature.get("revision") is not None:
             key = nat(signature['revision'], 8191)
             observed = signature["projected"]["observed"]
+            if walk is not None and (walk not in tables or not signature["results"]):
+                raise ValueError("invalid loop bound in receiver update")
             if len(observed) > 1:
                 # Bind the original receiver independently of Target.inputs.
                 # The writable table need not be the first observed field.
@@ -972,7 +975,9 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None):
                            else "bit" if f["type"] == 1 else "word")
                     arg = f"+x{i}" if tag == "view" else f"x{i}"
                     entry = f"(Semantics_3a_put {nat(f['ordinal'], 8191)} (Semantics_3a_{tag} {arg}) {entry})"
-                if signature["results"]:
+                if walk is not None:
+                    runner = f"(Wasm_3a_walk__framed Target_3a_code {slots} x{m} x{index} {key} {entry} x{walk})"
+                elif signature["results"]:
                     runner = f"(Wasm_3a_run__framed Target_3a_code {slots} x{m} x{index} {key} {entry})"
                 else:
                     updated = f"(Wasm_3a_run__edits Target_3a_code {slots} x{m} x{index})"
