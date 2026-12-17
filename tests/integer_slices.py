@@ -13,6 +13,14 @@ from trusted.layout import Reader
 
 
 CHANGES = {
+    "wchk_type_is_unlaid": [
+        ("4209520d01", "4208520d01"),                  # miss top-level enums
+        ("4209510b047f", "4203510b047f"),              # interpret an int as a named element
+        ("4200590d00410121020c01", "4200550d00410121020c01"),  # pending when size == 0
+        ("420751047f", "420351047f"),                  # follow an integer
+        ("422088530541000b450d00", "422088570541000b450d00"),  # element == length
+        ("4100480541000b450d00", "41004c0541000b450d00"),  # treat third == 0 as absent
+    ],
     "opt_print_arg_pure": [
         ("4207510541000b450d00", "4205510541000b450d00"),  # unwrap an array
         ("4202520d010b4101", "4209520d010b4101"),          # accept an enum

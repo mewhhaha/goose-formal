@@ -800,6 +800,49 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
       assert.equal(instance.exports.memory.buffer, memory);
     }
   }
+} else if (name === "wchk_type_is_unlaid") {
+  const nodes = [];
+  for (const flags of [0n, 128n, 256n, 512n, -1n, -(1n << 63n)]) {
+    for (const third of [-2147483648, -1, 0, 2147483647]) nodes.push({flags, third});
+  }
+  const min = -(1n << 63n), max = (1n << 63n) - 1n;
+  const types = [];
+  for (const kind of [8, 9]) {
+    for (const declaration of [min, -1, ...nodes.keys(), nodes.length, max]) {
+      types.push({kind, declaration, element: max});
+    }
+  }
+  for (const size of [min, -1, 0, max]) types.push({kind: 5, size, element: max});
+  types.push({kind: 7, element: 0}, {kind: 6, element: 0}, {kind: 3, declaration: max});
+  const base = types.length, boundary = [];
+  for (const [kind, size] of [[5, -1], [5, 0], [5, max], [6, 0], [7, 0], [3, 0]]) {
+    for (const element of [min, -1, ...Array(base).keys(), max]) types.push({kind, size, element});
+    boundary.push({kind, size});
+  }
+  types.push(...boundary);
+  for (const t of boundary) t.element = types.length;
+  const {p, readOnly} = programTables(nodes, types, []);
+  let count = 0, faults = 0;
+  readOnly(() => {
+    for (const i of [min, -1, ...types.keys(), types.length, max]) {
+      const top = types[i];
+      const follow = [5, 6, 7].includes(top?.kind) && !(top.kind === 5 && top.size < 0);
+      const t = follow ? types[top.element] : top;
+      const declared = [8, 9].includes(t?.kind) && t.declaration >= 0;
+      const invoke = () => call(p, BigInt(i));
+      if (declared && !nodes[t.declaration]) {
+        assert.throws(invoke, /unreachable|unexpected import call/);
+        faults++;
+      } else {
+        const node = declared && nodes[t.declaration];
+        const pending = t?.kind === 5 && t.size < 0;
+        const open = declared && (node.flags & 256n) === 0n && node.third < 0;
+        assert.equal(invoke(), Number(pending || open), `type ${i}`);
+        count++;
+      }
+    }
+  });
+  console.log(`${name} passed ${count} type cases and ${faults} bounds faults.`);
 } else if (name === "opt_print_arg_pure") {
   const extreme = [-(1n << 63n), -1n, (1n << 63n) - 1n];
   const tags = [...extreme, ...Array.from({length: 13}, (_, i) => BigInt(i))];
