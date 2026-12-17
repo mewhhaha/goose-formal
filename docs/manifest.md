@@ -28,6 +28,24 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## Cache round and input updates
+
+At `9702d1c`, Gooxedo replayed **335 of 2,803** functions (11.95%)
+on `goose-to-wasm` commit `2ac9298` at `-O2`. Of these, 173 have
+no source entry condition and 162 have one. **2,468 remain unverified**.
+All 335 accepted projections in this run had replayed proofs.
+The original M8 set has 481 outstanding declarations.
+
+The [round](../examples/cache/round) law computes every word of the
+updated state. The [word](../examples/cache/word) and
+[byte](../examples/cache/byte) proofs check its inlined arithmetic and
+the receiver updates around it. The byte proof requires input below 256
+and checks the addition of 256 before the round.
+
+All 286 captured call pairs passed (178 unconditional, 82 matching
+preconditions and 26 specialization calls). The 264 runtime cases,
+five compiled programs, compiler self-build and gates M0 through M6 passed.
+
 ## Signed walks and prescan patch writes
 
 At `a4e7d17`, Gooxedo replayed **332 of 2,803** functions (11.84%)
