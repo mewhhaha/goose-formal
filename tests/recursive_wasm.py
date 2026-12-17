@@ -33,7 +33,7 @@ def check(path, body, ir, binary, indices, module):
     (path / "Target.bend").write_text(declarations)
     shutil.copyfile(ROOT / "tests/reentry.bend", path / "Reentry.bend")
     (path / "Checked.bend").write_text("import Base\nimport ./Target.bend as T\nimport ./Reentry.bend as R\n"
-                                      "import ./SizeConnect.bend as P\n")
+                                      "import ./SizeLoop.bend as P\n")
     # Concrete interpreter regressions. Evaluating a whole nested call
     # by reduction exceeds kernel fuel. These are execution tests only.
     # The schedule and relinking theorems below do go to the kernel.
@@ -83,22 +83,30 @@ def check(path, body, ir, binary, indices, module):
         ("20014200590d00", "20014200550d00", "execute"),  # reject zero like a negative ID
         ("2005a7210d", "2003a7210d", "execute"),            # tag written from the class
         ("200321020c000b2002", "200421020c000b2002", "complete"),  # return the key
+        ("41c00010fd1741186a", "41c00010fd1741206a", "address"),  # read next as first
+        ("20034200570d00", "20034200530d00", "check"),  # query roots for zero
     ]
-    for old, new, goal in mistakes:
+    root, = [c for c in meta["callees"] if c["name"] == "root_struct_type"]
+    helper = [
+        ("ac4205510541000b", "ac4206510541000b", "execute"),  # another declaration kind
+        ("428080808080800283", "428080808080800183", "execute"),  # adjacent flag
+    ]
+    for selected, (old, new, goal) in ([(meta, case) for case in mistakes] + [(root, case) for case in helper]):
+        begin, stop = selected["instruction_offset"], selected["end_offset"]
         before, after = bytes.fromhex(old), bytes.fromhex(new)
-        assert len(before) == len(after) and raw[start:end].count(before) == 1
-        changed = raw[:start] + raw[start:end].replace(before, after) + raw[end:]
+        assert len(before) == len(after) and raw[begin:stop].count(before) == 1
+        changed = raw[:begin] + raw[begin:stop].replace(before, after) + raw[stop:]
         subprocess.run(["node", "-e", "new WebAssembly.Module(require('fs').readFileSync(0))"],
                        input=changed, check=True)
         other_target = wasm.decode(ir, body, source, indices, layout(changed))
         quote, _ = other_target.modules(body, manual=True)
         (path / "Target.bend").write_text(quote.partition("law execution:")[0])
-        trial = subprocess.run(["bend", "SizeConnect.bend", "--check-only"], cwd=path, text=True,
+        trial = subprocess.run(["bend", "SizeLoop.bend", "--check-only"], cwd=path, text=True,
                                capture_output=True, timeout=180)
         text = trial.stdout + trial.stderr
         assert trial.returncode and f"Location: {goal}\n" in text, text[-700:]
     (path / "Target.bend").write_text(declarations)
-    print(f"Rejected {len(mistakes)} re-quoted changes to the optimized query and writeback")
+    print(f"Rejected {len(mistakes) + len(helper)} re-quoted changes to the optimized query and writeback")
     wrong = [[i, 1 if i == idx else n] for i, n in meta["calls"]]
     reject("recursive function binding", kernel.audit_links, book, raw, {**meta, "calls": wrong})
     reject("recursive function binding", kernel.audit_links, book, raw, {**meta, "function_index": other})

@@ -65,6 +65,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "CodeSplit.bend", "SizeCode.bend",
                      "CodeJoin.bend", "SizeLive.bend", "SizeReturn.bend", "SizeStores.bend", "SizePublish.bend",
                      "SizeConnect.bend", "SizeDispatch.bend", "SizeLoad.bend", "SizeProbe.bend",
+                     "SizePredicate.bend", "SizeExit.bend", "SizeLoop.bend", "SizeCursor.bend",
                      "ArrayCalls.bend", "ArrayCompare.bend", "ArrayFrame.bend", "ArrayGuard.bend",
                      "ArrayResult.bend", "CallPath.bend",
                      "ArrayDecision.bend", "ArrayChoice.bend", "ArrayRange.bend", "ArraySource.bend",
