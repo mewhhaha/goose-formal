@@ -137,7 +137,7 @@ def push(v: S.Atom, ls: W.Locals, saved: W.Stack) -> W.Flow:
     case _: W.Trap{}
 
 def restore(v: W.Slot, sp: W.Slot, ls: W.Locals, saved: W.Stack) -> W.Flow:
-  W.Run{ls,W.Push{v,saved},W.Plain{sp}}
+  P.path(W.restore(saved,W.Run{ls,W.returned(W.Push{v,W.EmptyStack{}}),W.Plain{sp}}))
 
 def Matches(value: S.Value, ls: W.Locals, s: W.Stack, f: W.Flow) -> Type:
   match value:
@@ -146,29 +146,25 @@ def Matches(value: S.Value, ls: W.Locals, s: W.Stack, f: W.Flow) -> Type:
 
 def answer(+x: Cell, +sp: Cell, +ls: W.Locals, +s: W.Stack) ->
   Matches(result(x,sp),ls,s,restore(slot(x),slot(sp),ls,s)):
-  match x sp:
-    case Integer{_} Pointer{}: {==}
-    case Boolean{_} Pointer{}: {==}
-    case Integer{_} Integer{_}: Unit{}
-    case Integer{_} Boolean{_}: Unit{}
-    case Integer{_} Other{_}: Unit{}
-    case Boolean{_} Integer{_}: Unit{}
-    case Boolean{_} Boolean{_}: Unit{}
-    case Boolean{_} Other{_}: Unit{}
-    case Pointer{} _: Unit{}
-    case Other{_} _: Unit{}
+  match x sp s:
+    case Integer{_} Pointer{} W.EmptyStack{}: {==}
+    case Integer{_} Pointer{} W.Push{_,_}: {==}
+    case Boolean{_} Pointer{} W.EmptyStack{}: {==}
+    case Boolean{_} Pointer{} W.Push{_,_}: {==}
+    case Integer{_} Integer{_} _: Unit{}
+    case Integer{_} Boolean{_} _: Unit{}
+    case Integer{_} Other{_} _: Unit{}
+    case Boolean{_} Integer{_} _: Unit{}
+    case Boolean{_} Boolean{_} _: Unit{}
+    case Boolean{_} Other{_} _: Unit{}
+    case Pointer{} _ _: Unit{}
+    case Other{_} _ _: Unit{}
 
 def plain(+x: W.Slot, +sp: W.Slot, +ls: W.Locals, +s: W.Stack) ->
   Matches(result(cell(x),cell(sp)),ls,s,restore(x,sp,ls,s)):
   %inverse(x) : Matches(result(cell(x),cell(sp)),ls,s,restore(_,sp,ls,s))
   %inverse(sp) : Matches(result(cell(x),cell(sp)),ls,s,restore(slot(cell(x)),_,ls,s))
   answer(cell(x),cell(sp),ls,s)
-
-def leaf(+x: W.Slot, +sp: W.Slot, +ls: W.Locals, +s: W.Stack) ->
-  Matches(result(cell(x),cell(sp)),ls,s,P.path(W.restore(s,restore(x,sp,ls,W.EmptyStack{})))):
-  match s:
-    case W.EmptyStack{}: plain(x,sp,ls,W.EmptyStack{})
-    case W.Push{a,b}: plain(x,sp,ls,W.Push{a,b})
 
 def split(+b: Bool, +x: W.Flow, +y: W.Flow, +ls: W.Locals, +s: W.Stack,
           ih: Matches(S.choose(S.bit(b),project(x),project(y)),ls,s,
@@ -185,7 +181,7 @@ def resume(+f: W.Flow, +ls: W.Locals, +s: W.Stack) ->
   match f:
     case W.Fork{True{},+x,+y}: split(True{},x,y,ls,s,resume(x,ls,s))
     case W.Fork{False{},+x,+y}: split(False{},x,y,ls,s,resume(y,ls,s))
-    case W.Run{_,W.Push{v,W.EmptyStack{}},W.Plain{sp}}: leaf(v,sp,ls,s)
+    case W.Run{_,W.Push{v,W.EmptyStack{}},W.Plain{sp}}: plain(v,sp,ls,s)
     case W.Run{_,W.EmptyStack{},_}: Unit{}
     case W.Run{_,W.Push{_,W.Push{_,_}},_}: Unit{}
     case W.Run{_,_,W.Revising{_,_,_,_}}: Unit{}
