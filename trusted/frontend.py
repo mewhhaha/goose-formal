@@ -9,7 +9,7 @@ import json
 import subprocess
 from pathlib import Path
 
-from . import abi, modulecheck, syntax
+from . import abi, detached, modulecheck, syntax
 from .capture import TYPES, chain, row
 from .kernel import contract_nat, digest
 
@@ -493,6 +493,8 @@ def check(raw, tree, archive=None, layouts=None, wasm=None, growth=False, projec
         else:
             result = module.collect(audit)
         inputs.update(result, tree=str(tree) if tree else None)
+    if projections and ("bitwise" in projections or "shifts" in projections):
+        report["detached"] = detached.check(audit, projections)
     report["checks"] = dict(audit.counts)
     return report
 

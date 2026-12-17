@@ -1968,8 +1968,17 @@ the destination. The source checker recomputes ten constant expressions.
 Two updates through u32 references use the u32 OR proof. The 27 models
 passed 1,272 [runtime comparisons](tests/wordops.mjs) per build. These
 are operator proofs. General operand evaluation, reference storage and
-instruction selection remain outside the claim. The 37 untyped rows
-contribute no operator proofs.
+instruction selection remain outside the claim.
+
+The [copy check](trusted/detached.py) accounts for 37 untyped bitwise
+rows and 12 untyped shifts at 41 source positions. These are isolated
+trees from the checker's speculative loop copies. Each of the 24 blocks
+has a corresponding checked loop reachable from a function body. The
+checker rejects references into the copy and compares both operand
+locations on 48 operators. For the other, it checks that the original
+`~3` became the synthetic i32 literal `-4`. Run both flags with
+`--json` for the node pairs in `detached`. Replay repeats the check
+for the requested projection. Copies contribute no operator proofs.
 
 ### Source token streams and keyword lookup
 

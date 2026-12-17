@@ -1596,6 +1596,11 @@ def main():
                 print(f"Checked {counts['shift_sites']} shifts in {counts['shift_proofs']} models. "
                       f"Excluded {counts['shift_other']} unchecked nodes.")
                 print(result["shifts"])
+            if counts.get("detached_operators"):
+                print(f"Matched {counts['detached_operators']} untyped operators at "
+                      f"{counts['detached_positions']} source positions in "
+                      f"{counts['detached_blocks']} detached loop copies. "
+                      f"{counts['detached_folded']} folded to literals.")
             if args.prove_division:
                 print(f"Checked {counts['division_sites']} division or remainder nodes and "
                       f"{counts['division_bodies']} direct Wasm bodies. Excluded {counts['division_other']} nodes.")

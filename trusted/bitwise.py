@@ -159,6 +159,7 @@ def audit(shapes, proof):
 class Legacy:
     """Replay the original equal-width projection without adding new claims."""
     FORMAT = "gooxedo-bitwise-1"
+    OPS = OPS
     LIBRARIES = ORIGINAL
     proofs = staticmethod(proofs)
     audit = staticmethod(audit)
