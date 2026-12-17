@@ -161,9 +161,11 @@ def registers(+r: Registers, +x: Args, +i: Nat, +ls: W.Locals, arg: W.Slot) -> W
       W.SetAt{5n,W.get(ls,5n),W.SetAt{4n,W.get(ls,4n),W.SetAt{3n,W.get(ls,3n),
       W.SetAt{2n,pointer(x),W.SetAt{1n,W.get(ls,1n),W.SetAt{0n,arg,ls}}}}}}}}}}}}
     case Parse{}:
+      W.SetAt{15n,W.get(ls,15n),W.SetAt{14n,W.get(ls,14n),W.SetAt{13n,W.get(ls,13n),
+      W.SetAt{12n,W.get(ls,12n),W.SetAt{11n,W.get(ls,11n),W.SetAt{10n,W.get(ls,10n),W.SetAt{9n,W.get(ls,9n),
       W.SetAt{8n,W.get(ls,8n),W.SetAt{7n,W.get(ls,7n),W.SetAt{6n,W.get(ls,6n),
       W.SetAt{5n,W.Long{S.count(first(x))},W.SetAt{4n,W.Long{i},W.SetAt{3n,key(x),
-      W.SetAt{2n,W.get(ls,2n),W.SetAt{1n,W.get(ls,1n),W.SetAt{0n,arg,ls}}}}}}}}}
+      W.SetAt{2n,W.get(ls,2n),W.SetAt{1n,W.get(ls,1n),W.SetAt{0n,arg,ls}}}}}}}}}}}}}}}}
     case Spmd{}:
       W.SetAt{8n,W.get(ls,8n),W.SetAt{7n,W.get(ls,7n),W.SetAt{6n,pointer(x),
       W.SetAt{5n,W.Long{S.count(first(x))},W.SetAt{4n,W.Long{i},W.SetAt{3n,key(x),
@@ -204,8 +206,7 @@ def one(+r: Registers, +x: Args, +i: Nat, +ls: W.Locals, rest: W.Flow) -> W.Flow
   pass(Nat.is_ge(i,n),Nat.is_lt(i,n),Nat.is_lt(i,S.count(ys)),Nat.is_eq(W.byte(xs,i),W.byte(ys,i)),
     Nat.is_le(Nat.add(i,1n),n),passed(r,ready(r,x,i,ls)),wrong(r,x,i,ls),rest)
 
-# The parser dispatch uses a pointer outside the prefix refreshed at a
-# backedge. Keep its explicit lookup as a loop invariant.
+# Preserve the high pointer register of the parser dispatch at every backedge.
 def Held(r: Registers, x: Args, ls: W.Locals) -> Type:
   match r:
     case Parse{}: {W.get(ls,15n) == pointer(x) : W.Slot}

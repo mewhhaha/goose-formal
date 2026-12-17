@@ -2878,6 +2878,12 @@ def prefix(n: Nat, +ls: Locals) -> Locals:
       +i = i
       SetAt{i,get(ls,i),prefix(i,ls)}
 
+# Include both the limit and the first load's base in the locals
+# normalized across a counted byte loop. All other slots are inherited.
+def counted_prefix(+j: Nat, +base: Nat) -> Nat:
+  +high = Bool.pick(Nat,Nat.is_lt(j,base),base,j)
+  Bool.pick(Nat,Nat.is_lt(high,9n),9n,1n+high)
+
 def resume_locals(body: Code, ls: Locals) -> Locals:
   match body:
     case Step{Get{i},Step{False32{},Step{LtS32{},ops}}}:
@@ -2894,6 +2900,9 @@ def resume_locals(body: Code, ls: Locals) -> Locals:
       prefix(9n,ls)
     case Step{Get{i},Step{Const64{0n},Step{GtS64{},ops}}}:
       prefix(9n,ls)
+    case Step{Get{i},Step{Get{+j},Step{Ge64{},Step{BrIf{1n},
+         Step{Get{+base},Step{Get{k},Step{Wrap64{},ops}}}}}}}:
+      prefix(counted_prefix(j,base),ls)
     case Step{Get{i},Step{Get{+j},Step{Ge64{},ops}}}:
       prefix(Bool.pick(Nat,Nat.is_lt(j,9n),9n,1n+j),ls)
     case other:

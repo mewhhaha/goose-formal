@@ -14,25 +14,25 @@ import ./Wasm.bend as W
 import ./WindowMachine.bend as M
 
 def get(r: L.Site, tail: W.Code) -> W.Code:
-  W.Step{W.Get{L.out(r)},tail}
+  W.Step{W.Get{L.out(L.Flat{r})},tail}
 
 def stored(+r: L.Site, tail: W.Code) -> W.Code:
-  D.ops([W.Set{L.right(r)},W.ReadAliases{},W.Set{L.outer(r)}],W.Block{D.body(r),get(r,tail)})
+  D.ops([W.Set{L.right(L.Flat{r})},W.ReadAliases{},W.Set{L.outer(L.Flat{r})}],W.Block{D.body(L.Flat{r}),get(r,tail)})
 
 def key(+r: L.Site, z: F.Address, tail: W.Code) -> W.Code:
-  W.Step{W.Set{L.left(r)},W.Step{F.literal(z),stored(r,tail)}}
+  W.Step{W.Set{L.left(L.Flat{r})},W.Step{F.literal(z),stored(r,tail)}}
 
 def load(+r: L.Site, after: W.Code) -> W.Code:
-  D.ops([W.Get{0n},W.Set{L.program(r)},W.Get{1n}],after)
+  D.ops([W.Get{0n},W.Set{L.program(L.Flat{r})},W.Get{1n}],after)
 
 def direct(+r: L.Site, z: F.Address, tail: W.Code) -> W.Code:
   load(r,key(r,z,tail))
 
 def first(+r: L.Site, after: W.Code, ls: W.Locals, m: Nat, v: W.Slot) -> W.Flow:
-  W.exec(D.ops([W.Set{L.program(r)},W.Get{1n}],after),W.push(v,ls,W.EmptyStack{},W.Plain{W.Saved{}}),m)
+  W.exec(D.ops([W.Set{L.program(L.Flat{r})},W.Get{1n}],after),W.push(v,ls,W.EmptyStack{},W.Plain{W.Saved{}}),m)
 
 def assigned(r: L.Site, x: C.Input, c: M.Context, ls: W.Locals) -> W.Locals:
-  W.SetAt{L.program(r),C.program(x,c),ls}
+  W.SetAt{L.program(L.Flat{r}),C.program(x,c),ls}
 
 def second(r: L.Site, x: C.Input, +c: M.Context, after: W.Code, ls: W.Locals, v: W.Slot) -> W.Flow:
   W.exec(after,W.push(v,assigned(r,x,c,ls),W.EmptyStack{},W.Plain{W.Saved{}}),M.policy(c))
@@ -60,7 +60,7 @@ def start(+r: L.Site, +x: C.Input, +c: M.Context, +after: W.Code, +ls: W.Locals,
   parameters(r,x,c,after,ls)
 
 def image(+r: L.Site, +x: C.Input, +c: M.Context, +tail: W.Code, +ls: W.Locals, v: W.Slot) -> W.Flow:
-  regs : W.Locals = W.SetAt{L.left(r),W.Long{C.id(x)},assigned(r,x,c,ls)}
+  regs : W.Locals = W.SetAt{L.left(L.Flat{r}),W.Long{C.id(x)},assigned(r,x,c,ls)}
   W.exec(stored(r,tail),W.Run{regs,W.Push{v,W.EmptyStack{}},W.Plain{W.Saved{}}},M.policy(c))
 
 def literal(+r: L.Site, +x: C.Input, +c: M.Context, +z: F.Address, +tail: W.Code, +ls: W.Locals) ->
@@ -71,7 +71,7 @@ def literal(+r: L.Site, +x: C.Input, +c: M.Context, +z: F.Address, +tail: W.Code
 def view(+r: L.Site, +x: C.Input, +c: M.Context, +ys: List<&2,Nat>, +z: F.Address, +tail: W.Code, +ls: W.Locals,
          ok: {F.read(z,ls) == I.packed(M.right(c),ys) : W.Slot}) ->
   {second(r,x,c,key(r,z,tail),ls,W.Long{C.id(x)}) ==
-   W.exec(get(r,tail),C.evaluate(r,x,c,ys,ls),M.policy(c)) : W.Flow}:
+   W.exec(get(r,tail),C.evaluate(L.Flat{r},x,c,ys,ls),M.policy(c)) : W.Flow}:
   %ok : {second(r,x,c,key(r,z,tail),ls,W.Long{C.id(x)}) == image(r,x,c,tail,ls,_) : W.Flow}
   literal(r,x,c,z,tail,ls)
 
@@ -104,8 +104,8 @@ def Suffix(+sp: Nat, +base: W.Locals, +value: S.Value, +tail: W.Code, +m: Nat, +
     case S.Fault{}: {P.path(f) == W.Trap{} : W.Flow}
     case _: Empty
 
-def preserved(+r: L.Site, +base: W.Locals, +b: Bool, +ls: W.Locals, ok: C.Held(L.sp(r),base,ls)) ->
-  C.Held(L.sp(r),base,C.cell(r,b,ls)):
+def preserved(+r: L.Site, +base: W.Locals, +b: Bool, +ls: W.Locals, ok: C.Held(L.sp(L.Flat{r}),base,ls)) ->
+  C.Held(L.sp(L.Flat{r}),base,C.cell(L.Flat{r},b,ls)):
   match r:
     case L.Source{}: ok
     case L.SourceNext{}: ok
@@ -119,7 +119,7 @@ def preserved(+r: L.Site, +base: W.Locals, +b: Bool, +ls: W.Locals, ok: C.Held(L
     case L.ParserLast{}: ok
 
 def pushed(+r: L.Site, +b: Bool, +ls: W.Locals, +tail: W.Code, +m: Nat) ->
-  {W.exec(get(r,tail),L.run(C.cell(r,b,ls)),m) == W.exec(tail,F.flag(b,C.cell(r,b,ls)),m) : W.Flow}:
+  {W.exec(get(r,tail),L.run(C.cell(L.Flat{r},b,ls)),m) == W.exec(tail,F.flag(b,C.cell(L.Flat{r},b,ls)),m) : W.Flow}:
   match r:
     case L.Source{}: {==}
     case L.SourceNext{}: {==}
@@ -133,12 +133,12 @@ def pushed(+r: L.Site, +b: Bool, +ls: W.Locals, +tail: W.Code, +m: Nat) ->
     case L.ParserLast{}: {==}
 
 def resume(+r: L.Site, +c: M.Context, +ok: Bool, +b: Bool, +tail: W.Code, +f: W.Flow,
-           result: C.Returned(r,c,S.within(ok,S.bit(b)),P.path(f))) ->
-  Suffix(L.sp(r),M.saved(c),S.within(ok,S.bit(b)),tail,M.policy(c),W.exec(get(r,tail),f,M.policy(c))):
+           result: C.Returned(L.Flat{r},c,S.within(ok,S.bit(b)),P.path(f))) ->
+  Suffix(L.sp(L.Flat{r}),M.saved(c),S.within(ok,S.bit(b)),tail,M.policy(c),W.exec(get(r,tail),f,M.policy(c))):
   match ok:
     case True{}:
       (+ls,done,frame) = result
-      +out = C.cell(r,b,ls)
+      +out = C.cell(L.Flat{r},b,ls)
       +m = M.policy(c)
       (out,
         %pushed(r,b,ls,tail,m) :
@@ -158,9 +158,9 @@ def input(+r: L.Site, +x: C.Input, +c: M.Context, +y: Nat, +ys: List<&2,Nat>, +z
           +tail: W.Code, +ls: W.Locals, program: {W.get(M.saved(c),0n) == C.program(x,c) : W.Slot},
           id: {W.get(M.saved(c),1n) == W.Long{C.id(x)} : W.Slot},
           image: {F.read(z,W.shared(M.saved(c))) == I.packed(M.right(c),y <> ys) : W.Slot},
-          ok: C.Held(L.sp(r),M.saved(c),ls) & C.Held(L.sp(r),M.saved(c),ls) &
-              C.Held(L.sp(r),M.saved(c),ls) & C.Held(L.sp(r),M.saved(c),ls)) ->
-  Suffix(L.sp(r),M.saved(c),X.same(C.data(x),C.rows(x),C.id(x),y <> ys),tail,M.policy(c),
+          ok: C.Held(L.sp(L.Flat{r}),M.saved(c),ls) & C.Held(L.sp(L.Flat{r}),M.saved(c),ls) &
+              C.Held(L.sp(L.Flat{r}),M.saved(c),ls) & C.Held(L.sp(L.Flat{r}),M.saved(c),ls)) ->
+  Suffix(L.sp(L.Flat{r}),M.saved(c),X.same(C.data(x),C.rows(x),C.id(x),y <> ys),tail,M.policy(c),
          W.exec(direct(r,z,tail),L.run(ls),M.policy(c))):
   (a,b,d,e) = ok
   +key_bytes : List<&2,Nat> = y <> ys
@@ -168,9 +168,9 @@ def input(+r: L.Site, +x: C.Input, +c: M.Context, +y: Nat, +ys: List<&2,Nat>, +z
   +value = X.same(C.data(x),C.rows(x),C.id(x),key_bytes)
   +base = M.saved(c)
   +m = M.policy(c)
-  +sp = L.sp(r)
+  +sp = L.sp(L.Flat{r})
   +code = key(r,z,tail)
-  +f = C.evaluate(r,x,c,key_bytes,ls)
+  +f = C.evaluate(L.Flat{r},x,c,key_bytes,ls)
   %Equal.sym(W.Flow,W.exec(direct(r,z,tail),L.run(ls),m),second(r,x,c,code,ls,v),
       start(r,x,c,code,ls,v,parameter(sp,base,ls,0n,C.program(x,c),a,program),parameter(sp,base,ls,1n,v,b,id))) :
     Suffix(sp,base,value,tail,m,_)
@@ -178,7 +178,7 @@ def input(+r: L.Site, +x: C.Input, +c: M.Context, +y: Nat, +ys: List<&2,Nat>, +z
       view(r,x,c,key_bytes,z,tail,ls,F.bind(z,ls,W.shared(base),I.packed(M.right(c),key_bytes),
         globals(sp,base,ls,d),image))) :
     Suffix(sp,base,value,tail,m,_)
-  resume(r,c,valid(x),hit(x,key_bytes),tail,f,C.execute(r,x,c,y,ys,ls,e))
+  resume(r,c,valid(x),hit(x,key_bytes),tail,f,C.execute(L.Flat{r},x,c,y,ys,ls,e))
 
 # Keep a large continuation suspended while instantiating the projections
 # of the call context. Only the leading token check runs in this lemma.
@@ -187,10 +187,10 @@ def apply(+r: L.Site, +x: C.Input, +p: Nat, +q: Nat, +m: Nat, +base: W.Locals,
           program: {W.get(base,0n) == C.program(x,M.State{p,q,m,base}) : W.Slot},
           id: {W.get(base,1n) == W.Long{C.id(x)} : W.Slot},
           bytes: {F.read(z,W.shared(base)) == I.packed(q,y <> ys) : W.Slot},
-          ok: C.Held(L.sp(r),base,ls)) ->
-  Suffix(L.sp(r),base,S.within(valid(x),S.bit(hit(x,y <> ys))),tail,m,
+          ok: C.Held(L.sp(L.Flat{r}),base,ls)) ->
+  Suffix(L.sp(L.Flat{r}),base,S.within(valid(x),S.bit(hit(x,y <> ys))),tail,m,
          W.exec(direct(r,z,tail),L.run(ls),m)):
-  input(r,x,M.State{p,q,m,base},y,ys,z,tail,ls,program,id,bytes,more(L.sp(r),base,ls,ok))
+  input(r,x,M.State{p,q,m,base},y,ys,z,tail,ls,program,id,bytes,more(L.sp(L.Flat{r}),base,ls,ok))
 
 # Short circuit on the path actually reached. A bad span is fatal
 # before the next comparison, including for the final alternative.

@@ -107,18 +107,18 @@ def branch(+r: L.Site, +x: C.Input, +c: M.Context, +u: Cursor, +y: Nat, +ys: Lis
            cursor: {W.get(M.saved(c),1n) == slot(u) : W.Slot},
            id: {C.id(x) == H.offset(pos(u),1n) : Nat},
            image: {F.read(z,W.shared(M.saved(c))) == I.packed(M.right(c),y <> ys) : W.Slot},
-           ok: C.Held(L.sp(r),M.saved(c),ls) & C.Held(L.sp(r),M.saved(c),ls) &
-               C.Held(L.sp(r),M.saved(c),ls) & C.Held(L.sp(r),M.saved(c),ls)) ->
-  B.Suffix(L.sp(r),M.saved(c),S.within(B.valid(x),S.bit(B.hit(x,y <> ys))),tail,M.policy(c),
+           ok: C.Held(L.sp(L.Flat{r}),M.saved(c),ls) & C.Held(L.sp(L.Flat{r}),M.saved(c),ls) &
+               C.Held(L.sp(L.Flat{r}),M.saved(c),ls) & C.Held(L.sp(L.Flat{r}),M.saved(c),ls)) ->
+  B.Suffix(L.sp(L.Flat{r}),M.saved(c),S.within(B.valid(x),S.bit(B.hit(x,y <> ys))),tail,M.policy(c),
          W.exec(code(r,z,tail),L.run(ls),M.policy(c))):
   (a,b,d,e) = ok
   +key : List<&2,Nat> = y <> ys
   +value = S.within(B.valid(x),S.bit(B.hit(x,key)))
   +base = M.saved(c)
   +m = M.policy(c)
-  +sp = L.sp(r)
+  +sp = L.sp(L.Flat{r})
   +after = B.key(r,z,tail)
-  +f = C.evaluate(r,x,c,key,ls)
+  +f = C.evaluate(L.Flat{r},x,c,key,ls)
   +v = B.second(r,x,c,after,ls,W.Long{C.id(x)})
   through(sp,base,B.valid(x),B.hit(x,key),tail,m,W.exec(code(r,z,tail),L.run(ls),m),v,
     entered(r,x,c,u,after,ls,
@@ -128,14 +128,14 @@ def branch(+r: L.Site, +x: C.Input, +c: M.Context, +u: Cursor, +y: Nat, +ys: Lis
       B.view(r,x,c,key,z,tail,ls,F.bind(z,ls,W.shared(base),I.packed(M.right(c),key),
         B.globals(sp,base,ls,d),image))) :
       B.Suffix(sp,base,value,tail,m,_)
-    B.resume(r,c,B.valid(x),B.hit(x,key),tail,f,C.execute(r,x,c,y,ys,ls,e)))
+    B.resume(r,c,B.valid(x),B.hit(x,key),tail,f,C.execute(L.Flat{r},x,c,y,ys,ls,e)))
 
 def apply(+r: L.Site, +x: C.Input, +u: Cursor, +p: Nat, +q: Nat, +m: Nat, +base: W.Locals,
           +y: Nat, +ys: List<&2,Nat>, +z: F.Address, +tail: W.Code, +ls: W.Locals,
           program: {W.get(base,0n) == C.program(x,M.State{p,q,m,base}) : W.Slot},
           cursor: {W.get(base,1n) == slot(u) : W.Slot}, id: {C.id(x) == H.offset(pos(u),1n) : Nat},
           bytes: {F.read(z,W.shared(base)) == I.packed(q,y <> ys) : W.Slot},
-          ok: C.Held(L.sp(r),base,ls)) ->
-  B.Suffix(L.sp(r),base,S.within(B.valid(x),S.bit(B.hit(x,y <> ys))),tail,m,
+          ok: C.Held(L.sp(L.Flat{r}),base,ls)) ->
+  B.Suffix(L.sp(L.Flat{r}),base,S.within(B.valid(x),S.bit(B.hit(x,y <> ys))),tail,m,
            W.exec(code(r,z,tail),L.run(ls),m)):
-  branch(r,x,M.State{p,q,m,base},u,y,ys,z,tail,ls,program,cursor,id,bytes,B.more(L.sp(r),base,ls,ok))
+  branch(r,x,M.State{p,q,m,base},u,y,ys,z,tail,ls,program,cursor,id,bytes,B.more(L.sp(L.Flat{r}),base,ls,ok))

@@ -60,3 +60,20 @@ def prefix_preserves(n,ls,i):
       %Equal.sym(W.Slot,W.get(W.prefix(j,ls),i),W.get(ls,i),prefix_preserves(j,ls,i)) :
         {Bool.pick(W.Slot,Nat.is_eq(i,j),W.get(ls,j),_) == W.get(ls,i) : W.Slot}
       selected(ls,i,j,Nat.is_eq(i,j),{==})
+
+# The counted-byte normalization is observationally the identity, even
+# for a read above both the pointer and the limit.
+law counted_preserves:
+  for counter: Nat
+  for +bound: Nat
+  for +base: Nat
+  for index: Nat
+  for ops: W.Code
+  for +ls: W.Locals
+  for +i: Nat
+  {W.get(W.resume_locals(W.Step{W.Get{counter},W.Step{W.Get{bound},W.Step{W.Ge64{},
+   W.Step{W.BrIf{1n},W.Step{W.Get{base},W.Step{W.Get{index},W.Step{W.Wrap64{},ops}}}}}}},ls),i) ==
+   W.get(ls,i) : W.Slot}
+
+def counted_preserves(counter,bound,base,index,ops,ls,i):
+  prefix_preserves(W.counted_prefix(bound,base),ls,i)
