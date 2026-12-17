@@ -1170,6 +1170,9 @@ def compiler_runtime(name, folder):
         packing.check(folder, json.loads((folder / "receipt.json").read_bytes()))
     elif name in memo_updates.CASES:
         memo_updates.check(folder)
+    elif name == "cg_byte_record":
+        import byte_record
+        byte_record.check(folder)
     elif name == "opt_pool_path":
         import record_transfer
         record_transfer.pool_path(folder)

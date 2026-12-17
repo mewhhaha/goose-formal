@@ -51,13 +51,15 @@ def reject_bindings(folder, record):
     proof = (folder / "Proof.bendtt").read_text()
     with tempfile.TemporaryDirectory() as work:
         case = Path(shutil.copytree(folder, Path(work) / "changed"))
+        # Globals add explicit proof arguments before the physical addresses.
+        n = len(record["signature"].get("globals", []))
         cases = [
-            ("Target_3a_inputs", "Wasm_3a_Header, (x7", "Wasm_3a_Header, (x5", "Target.inputs"),
+            ("Target_3a_inputs", f"Wasm_3a_Header, (x{7+n}", f"Wasm_3a_Header, (x{5+n}", "Target.inputs"),
             ("Target_3a_inputs", "Wasm_3a_ReadOnly", "Wasm_3a_Reserved", "Target.inputs"),
-            ("Target_3a_execution", "x8 x1 (", "x8 x0 (", "Target_3a_execution"),
+            ("Target_3a_execution", f"x{8+n} x1 (", f"x{8+n} x0 (", "Target_3a_execution"),
             ("Target_3a_execution", "(Semantics_3a_table x0)", "(Semantics_3a_table x1)", "Target_3a_execution"),
         ]
-        if record["function"].startswith("visit_"):
+        if record["function"].startswith("visit_") or record["function"] == "cg_byte_record":
             cases.append(("Target_3a_execution", "Semantics_3a_blank)) x0)",
                           "Semantics_3a_blank)) x1)", "Target_3a_execution"))
         for label, old, new, error in cases:

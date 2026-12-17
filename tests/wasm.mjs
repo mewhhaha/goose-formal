@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 import { checkRowPush } from "./row_push.mjs";
 import { codegenQuery } from "./codegen_queries.mjs";
+import { byteRecord } from "./byte_record.mjs";
 import { linearLookup } from "./linear_lookup.mjs";
 import { lifetimeRoot } from "./lifetime_roots.mjs";
 import { expose } from "./expose.mjs";
@@ -151,8 +152,9 @@ function programTables(nodes, types, symbols, destinations) {
     });
   }
   rows(16, 1053, 64, nodes, [["integer", 0], ["flags", 8], ["kind", 16, 32], ["first", 24, 32], ["last", 28, 32],
-                            ["left", 36, 32], ["right", 40, 32], ["third", 44, 32], ["type", 48, 32], ["symbol", 52, 32]]);
-  rows(20, 1093, 180, types, [["kind", 0], ["element", 8], ["count", 16], ["declaration", 24],
+                            ["next", 32, 32], ["left", 36, 32], ["right", 40, 32], ["third", 44, 32],
+                            ["type", 48, 32], ["symbol", 52, 32]]);
+  rows(20, 1093, 180, types, [["kind", 0], ["element", 8], ["count", 16], ["declaration", 24], ["first", 32],
                                ["flags", 40], ["size", 56], ["array", 72], ["storage", 80],
                                ["length", 88], ["pool", 104], ["indexType", 112], ["memo", 152],
                                ["memoId", 160, 32], ["memoFlags", 164, 32]]);
@@ -2868,6 +2870,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     }
   }
   assert.throws(() => call(p, 3n, 0, 1), /unreachable|unexpected import call/);
+} else if (name === "cg_byte_record") {
+  byteRecord(call, instance.exports.memory, programTables, signature, wasm);
 } else if (["cg_memo_write", "cg_memo_set"].includes(name)) {
   const setter = name === "cg_memo_set";
   const terms = setter ? [0, 1] : [0n, 1n, 2n, 3n, 4n, -1n, -(1n << 63n)];

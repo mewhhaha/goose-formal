@@ -28,6 +28,39 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## A cached predicate in the Wasm backend
+
+[`cg_byte_record`](../examples/memo/byte_record) tests whether the
+compiler can represent a struct as a byte image. The proof follows the
+optimized Wasm through the private calls to `root_struct_type`,
+`cg_encoded_scalar` and `cg_memo_set`. It covers the returned flag, the
+node table and the revised type table, including the frozen-cache path.
+
+* `classifies` proves the decision for any request below 13 in signed
+  order. For larger IDs the [entry condition](../examples/memo/byte_record/conditions.json)
+  requires an in-range type, a safe tag increment, a negative or valid
+  declaration and an acyclic chain from the first field. The chain can
+  be empty. Only non-padding fields qualify.
+* `cached` proves a matching, present slot returns the stored bit with
+  both tables unchanged, even if a field traversal would fail. To use
+  that bit as the answer to a fresh scan, the caller must establish that
+  it still describes the current type. The implementation uses the
+  type ID as a key and does not hash the field contents.
+
+The [tests](../tests/byte_record.mjs) exercise the real Wasm on chains
+of up to 512 fields. A deliberately stale answer, a cyclic chain behind
+a hit and a skipped invalid declaration exercise the cache boundary.
+Run the whole nine-function group from the repository root with the
+compiler in the adjacent `goose-to-wasm` checkout.
+
+```sh
+./gooxedo batch ../goose-to-wasm/selfhost/main.goose examples/compiler.json \
+  --coverage ../goose-to-wasm/selfhost --wasm -O2 --check-group \
+  --only cg_byte_record --only cg_encoded_scalar --only cg_relative_type \
+  --only cg_type_kind --only cg_memo_set --only cg_memo_write \
+  --only cg_memo_get --only cg_memo_bits --only root_struct_type
+```
+
 ## Expansion queries and pool paths
 
 At `45474da`, Gooxedo replayed **316 of 2,803** functions (11.27%) at
@@ -52,10 +85,9 @@ five workers and replay took 651. Replay checked 264 runtime cases,
 five compiled programs and the compiler self-build. M0 through M6,
 the compiler mutation checks and specialization checks passed.
 
-Of 321 source projections, five decode but still need proofs. These
-are `cg_byte_record`, `lin_var_named`, `lin_is_storage_place`,
-`operation_field_operand` and `operation_array_operand`. They remain
-in the [queue](coverage-plan.md). The [guarded floating division](passes.md#floating-division-in-the-optimizer)
+At that revision five of the 321 source projections decoded and still needed proofs. These
+were `cg_byte_record`, `lin_var_named`, `lin_is_storage_place`,
+`operation_field_operand` and `operation_array_operand`. The [guarded floating division](passes.md#floating-division-in-the-optimizer)
 and the checks on default arguments are separate from body counts.
 
 ## Signed lookups and conditional decisions

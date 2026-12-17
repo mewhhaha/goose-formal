@@ -207,6 +207,7 @@
   {"function": "cg_memo_set", "module": "codegen.goose", "proofs": "memo/set64", "contracts": "memo/set64/conditions.json"},
   {"function": "cg_memo_bits", "module": "codegen.goose", "proofs": "memo/bits", "contracts": "memo/bits/conditions.json"},
   {"function": "cg_memo_get", "module": "codegen.goose", "proofs": "memo/get", "contracts": "memo/get/conditions.json"},
+  {"function": "cg_byte_record", "module": "codegen.goose", "proofs": "memo/byte_record", "contracts": "memo/byte_record/conditions.json"},
   {"function": "cg_type_kind", "module": "codegen.goose", "proofs": "tables/kind"},
   {"function": "cc_kind", "module": "codegen_c_storage.goose", "proofs": "tables/kind"},
   {"function": "life_value_roots", "module": "checker_lifetimes.goose",
