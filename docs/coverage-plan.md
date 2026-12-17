@@ -42,7 +42,9 @@ replay to **280** and passed M5. They account for two of the original M8
 candidates, leaving 520. The [flag packer](manifest.md#saturating-flag-fields-and-the-minimum-specialization)
 raised replay to **281** and passed M6. It falls outside the original
 M8 set. The [layout cache updates](manifest.md#type-layout-cache-writes)
-raised replay to **284**, leaving 519 original M8 candidates. The next
+raised replay to **284**, leaving 519 original M8 candidates. Eight
+[lookup and dispatch proofs](manifest.md#token-lookups-and-byte-dispatch)
+raised replay to **292**, leaving 515 original M8 candidates. The next
 named proofs cover recursive layouts and cache hits.
 
 The [milestones](implementation-plan.md#milestones-and-acceptance-criteria)
@@ -206,14 +208,14 @@ Here `report` is the JSON file produced by `tools/manifest.py --replay full`
 and `receipt` is the path to `module.json`. The [queue](../tools/coverage_queue.py)
 is a planning aid. These nested counts compare ten full reports.
 
-| Filter applied in sequence | At 229 | At 242 | At 244 | At 246 | At 251 | At 265 | At 273 | At 275 | At 278 | At 280 | At 281 | At 284 |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:| ---: | ---: |
-| Unverified | 2,574 | 2,561 | 2,559 | 2,557 | 2,552 | 2,538 | 2,530 | 2,528 | 2,525 | 2,523 | 2,522 | 2,519 |
-| No unverified direct callee in the compiler inventory | 636 | 633 | 635 | 633 | 629 | 616 | 622 | 622 | 620 | 622 | 621 | 620 |
-| Also no outside, unresolved or dispatch call in the manifest | 564 | 561 | 563 | 561 | 557 | 544 | 550 | 550 | 548 | 550 | 550 | 549 |
-| Also has an ordinary Wasm body | 563 | 560 | 562 | 560 | 556 | 543 | 549 | 549 | 547 | 549 | 549 | 548 |
-| Also passes a preliminary instruction scan | 372 | 369 | 369 | 367 | 363 | 358 | 361 | 361 | 361 | 363 | 470 | 469 |
-| Also has at most 256 instruction bytes | 72 | 67 | 67 | 65 | 62 | 63 | 63 | 62 | 62 | 63 | 71 | 71 |
+| Filter applied in sequence | At 229 | At 242 | At 244 | At 246 | At 251 | At 265 | At 273 | At 275 | At 278 | At 280 | At 281 | At 284 | At 292 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:| ---: | ---: | ---: |
+| Unverified | 2,574 | 2,561 | 2,559 | 2,557 | 2,552 | 2,538 | 2,530 | 2,528 | 2,525 | 2,523 | 2,522 | 2,519 | 2,511 |
+| No unverified direct callee in the compiler inventory | 636 | 633 | 635 | 633 | 629 | 616 | 622 | 622 | 620 | 622 | 621 | 620 | 614 |
+| Also no outside, unresolved or dispatch call in the manifest | 564 | 561 | 563 | 561 | 557 | 544 | 550 | 550 | 548 | 550 | 550 | 549 | 545 |
+| Also has an ordinary Wasm body | 563 | 560 | 562 | 560 | 556 | 543 | 549 | 549 | 547 | 549 | 549 | 548 | 544 |
+| Also passes a preliminary instruction scan | 372 | 369 | 369 | 367 | 363 | 358 | 361 | 361 | 361 | 363 | 470 | 469 | 465 |
+| Also has at most 256 instruction bytes | 72 | 67 | 67 | 65 | 62 | 63 | 63 | 62 | 62 | 63 | 71 | 71 | 70 |
 
 The 256-byte cutoff is a triage choice. The scan reads instructions
 without resolving calls or annotating static images. Builtins, bounds,

@@ -956,19 +956,20 @@ declaration in scope.
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library. At `cfc6bf7`, the [plan](examples/compiler.json)
-proved 284 functions, including 276 compiler routines and eight
+as one optimized Wasm library. At `865ed6e`, the [plan](examples/compiler.json)
+proved 292 functions, including 284 compiler routines and eight
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 See [bootstrap and platform assumptions](docs/platform.md) for the
 two-generation comparison, 44 Wasm imports and 52 platform declarations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,519 implemented top-level functions in that build as unproved.
-This count depends on the checkout. Of the 284 proofs, 163 hold without
-source entry preconditions and 121 require them. The [compiler results](docs/manifest.md#type-layout-cache-writes)
+2,511 implemented top-level functions in that build as unproved.
+This count depends on the checkout. Of the 292 proofs, 166 hold without
+source entry preconditions and 126 require them. The [compiler results](docs/manifest.md#token-lookups-and-byte-dispatch)
 include linked node traversal, table writes, three address and control-word
-writers, a saturating flag packer, type layout cache updates and a self-build.
+writers, a saturating flag packer, type layout cache updates, paged index
+lookups, literal byte comparisons and a self-build.
 
 All 21 array growth helpers preserve the original prefix. For a signed
 i64 request above the old length, the [seven scalar helpers](docs/manifest.md#scalar-array-growth)

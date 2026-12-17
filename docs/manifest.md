@@ -28,6 +28,27 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## Token lookups and byte dispatch
+
+At `865ed6e`, a full replay on `goose-to-wasm` commit `2ac9298` covered
+**292 of 2,803** compiler functions (10.42%). **2,511 remain unverified**.
+All 284 previous proofs passed. Projection accepted 296 declarations.
+Of the 292 proofs, 166 have no source entry condition and 126 have one.
+The 220 captured call pairs include 150 unconditional pairs, 52 with
+matching entry conditions and 18 specializations.
+
+| New proof | Behavior checked |
+|---|---|
+| `check_reference_kind` | Follow the linked nodes and classify the reference. |
+| `cc_physical_load_name`, `opt_array_element` | Choose exact load-name bytes and resolve a guarded array lookup. |
+| `life_paged_get`, `life_par_sr_get`, `life_par_ss_get` | Resolve a signed index against page and pool slices. Check which record fields each wrapper forwards. |
+| `source_shader_stage`, `cc_parallel_range_name` | Check all three stage literals, nine dispatch names, returned views and defaults. |
+
+The compiler run checked 264 runtime cases and five compiled programs.
+The hosted self-build reproduced the checked IR, bindings and Wasm.
+M0 through M6 passed. The [layout equations](implementation-plan.md#checking-the-layout-equations-on-a-compiler-build)
+are checked separately and add no compiler body credit.
+
 ## Type layout cache writes
 
 At `cfc6bf7`, Gooxedo replayed **284 of 2,803** functions (10.13%) on
@@ -833,6 +854,7 @@ preservation obligations.
 | 28852e7 | 288 | 280 | 280 | 280 | 2,523 |
 | adb697d | 289 | 281 | 281 | 281 | 2,522 |
 | cfc6bf7 | 294 | 284 | 284 | 284 | 2,519 |
+| 865ed6e | 296 | 292 | 292 | 292 | 2,511 |
 
 At the 215-body checkpoint the captured direct calls included 116 unconditional pairs, seven
 conditional pairs with matching rules and three pairs reaching a
