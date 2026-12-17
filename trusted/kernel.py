@@ -244,7 +244,7 @@ def indexed_base(member, nodes, bindings, types, writable=False):
     return index
 
 
-def table_layout(field, nodes, tokens, types, writable=False):
+def table_layout(field, nodes, tokens, types, writable=False, revision=False):
     """Derive stride, offsets and column ordinals from archived declarations."""
     outer = types[nodes[field]["type_id"]]
     if writable and (outer["kind"] != 7 or outer["flags"]):
@@ -341,6 +341,25 @@ def table_layout(field, nodes, tokens, types, writable=False):
     layout = {"mode": mode, "row": record["id"], "stride": offset, "fields": fields, "columns": columns}
     if append:
         layout["append"] = True
+    if revision:
+        # A revised table is the only observed field. Reconstruct the
+        # store path independently of the selected output projection.
+        if append or outer["flags"] or mode not in ("dynamic", "inline"):
+            raise ValueError("expected an exclusive fixed-length table")
+        stores = [n for n in nodes.values() if n["kind"] == 36]
+        if not stores:
+            raise ValueError("missing existing-row assignment")
+        for action in stores:
+            member = nodes[action["left"]]
+            index = nodes[member["left"]]
+            base = nodes[index["left"]]
+            header = nodes[base["left"]] if base["kind"] == 18 else base
+            if (action["integer"] != 36 or action["symbol"] != -1 or tokens[action["token"]] != "="
+                    or member["kind"] != 21 or member["symbol"] not in fields
+                    or member["type_id"] != nodes[action["right"]]["type_id"] or member["type_id"] not in (4, 8)
+                    or index["kind"] != 22 or header["kind"] != 21 or header["symbol"] != field):
+                raise ValueError("invalid existing-row assignment")
+        layout["revise"] = True
     return layout
 
 
@@ -378,7 +397,8 @@ def projected_fields(capture, record):
             info = {"ordinal": i, "offset": offset, "type": ty, "name": tokens[node["token"]]}
             if ty not in TYPES:
                 writable = capture["functions"][0].get("link") == "chain"
-                info["table"] = table_layout(field, nodes, tokens, components, writable)
+                revision = capture["functions"][0].get("revision") == i
+                info["table"] = table_layout(field, nodes, tokens, components, writable, revision)
                 if size != components[ty]["size"]:
                     raise ValueError("inconsistent table field size")
             elif size != {1: 1, 4: 4, 6: 1, 8: 4, 5: 8, 9: 8}.get(ty):
@@ -412,6 +432,10 @@ def audit_inputs(kernel, signature, capture, function, target):
     writer = root.get("writer")
     projected = root.get("projected")
     link = root.get("link")
+    revision = root.get("revision")
+    if revision is not None and (type(revision) is not int or not projected or root["results"]
+                                 or link or any(k in root for k in ("guarded_push", "emission", "walk", "row_argument"))):
+        raise ValueError("invalid existing-row update profile")
     if link is not None and (not projected or link not in ("cells", "list", "chain") or root["results"]
                              or len(capture["functions"]) != 1 or capture.get("globals")
                              or any(k in root for k in ("guarded_push", "emission", "walk", "row_argument"))):
@@ -439,6 +463,11 @@ def audit_inputs(kernel, signature, capture, function, target):
             groups.append((len(fields), observed))
             fields.extend(observed)
         params = [field["type"] for field in fields] + params[len(records):]
+        if revision is not None:
+            if (len(records) != 1 or len(fields) != 1 or fields[0]["ordinal"] != revision
+                    or not fields[0].get("table", {}).get("revise")
+                    or any(t not in TYPES or t == 12 for t in params[1:])):
+                raise ValueError("invalid existing-row layout")
         if link:
             table = fields[0].get("table", {}) if fields else {}
             if (len(groups[0][1]) != 1 or not table or root["params"][-1] != 5
@@ -501,6 +530,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             or signature.get("writer") != writer or signature.get("projected") != projected
             or signature.get("emission") != root.get("emission")
             or signature.get("link") != link
+            or signature.get("revision") != revision
             or signature.get("reference") != ref or signature["memory"] != memory
             or signature.get("product") != root.get("product")):
         raise ValueError("captured declaration differs from proof signature")
@@ -553,7 +583,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             raise ValueError("invalid conditional append target")
     for i, field in enumerate(fields):
         if table := field.get("table"):
-            if not root["results"] and not root.get("guarded_push") and not emission and not link:
+            if not root["results"] and not root.get("guarded_push") and not emission and not link and revision is None:
                 raise ValueError("unsupported writable table argument")
             addresses[i] = next_table
             next_table += 1 + int(table["mode"] == "dynamic")
@@ -567,7 +597,7 @@ def audit_inputs(kernel, signature, capture, function, target):
                             nat(a >> 14), f"x{next_table + pos}", vector(map(nat, image["bytes"])), frame)
     for position, (first, observed) in enumerate(groups):
         mutable = (not root["results"] and not root.get("guarded_push") and not emission
-                   and not (link and position == 0)
+                   and not (link and position == 0) and revision is None
                    and not records[position]["name"].startswith("const "))
         value = "Semantics_3a_blank"
         cells = constructor("Wasm_3a_Unknown")
@@ -858,6 +888,9 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None):
         m = len(actuals)
         if emission := signature.get("emission"):
             runner = f"(Wasm_3a_emit Target_3a_code {slots} x{m} {nat(emission['capacity'])})"
+        elif signature.get("revision") is not None:
+            updated = f"(Wasm_3a_run__edits Target_3a_code {slots} x{m} x0)"
+            runner = f"(Semantics_3a_put {nat(signature['revision'], 8191)} {updated} Semantics_3a_blank)"
         elif signature.get("link") == "chain":
             runner = f"(Wasm_3a_run__edits Target_3a_code {slots} x{m} x0)"
         elif signature.get("link"):

@@ -266,7 +266,7 @@ fn member(c: Context, n: Node, work: Work&, table: bool = false) -> i64, i64 {
         let field = ir.nodes[id];
         if field.kind != N_FIELD { reject(ir, field, "expected field declaration"); }
         if n.symbol == id {
-            let supported = if table { row_type(ir, n.ty) >= 0 && c.cell < 0 }
+            let supported = if table { row_type(ir, n.ty) >= 0 && (c.cell < 0 || edits(ir, c.function)) }
                             else { n.ty == BOOL || n.ty == U8 || n.ty == I64 || n.ty == U64 ||
                                    ((n.ty == I32 || n.ty == U32) && c.cell < 0) };
             if n.ty != field.ty || !supported {
@@ -1122,6 +1122,37 @@ fn emit_scan(c: Context, decl: Node, scan: Node, work: Work&, out: u8[>..]&) {
     out.append(str("), +v", c.bindings.len, " => "));
 }
 
+fn column_assignment(ir: IR, n: Node) -> bool {
+    if n.kind != N_ASSIGN || n.left < 0 { return false; }
+    let target = ir.nodes[n.left];
+    return target.kind == N_MEMBER && target.left >= 0 && ir.nodes[target.left].kind == N_INDEX;
+}
+
+// The record and table stay at the same address. An update to an
+// existing row must see all the earlier writes in this branch.
+fn edit_column(c: Context, n: Node, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    let field = ir.nodes[n.left];
+    let row = ir.nodes[field.left];
+    check_row(ir, row);
+    if n.symbol >= 0 || n.integer != 36 || n.right < 0 || ir.nodes[n.right].ty != field.ty ||
+       (field.ty != I32 && field.ty != U32) || field.coerced >= 0 || row.third >= 0 {
+        reject(ir, n, "expected a 32-bit column assignment");
+    }
+    let base = ir.nodes[row.left];
+    let slot, key = table_member(c, base, work);
+    let header = if base.kind == N_UNARY { ir.nodes[base.left] } else { base };
+    if slot != c.cell || ir.types[header.ty].flags != 0 { reject(ir, base, "write outside exclusive table"); }
+    let col = column_key(ir, row, field);
+    out.append(str("S.update(S.apply(~S.revise, S.member(v", slot, ", ", key, "n), S.apply(~S.pair, "));
+    if ir.nodes[row.right].ty == I32 { out.append("S.widen32("); }
+    expr(c, row.right, work, out);
+    if ir.nodes[row.right].ty == I32 { out.push(')'); }
+    out.append(str(", S.apply(~S.pair, S.word(", col, "n), "));
+    expr(c, n.right, work, out);
+    out.append(str("))), v", slot, ", ", key, "n)"));
+}
+
 // Each action consumes one version and returns its successor. Guarded
 // branches that skip a write return the incoming version unchanged.
 recursive fn edit(c: Context, id: i64, work: Work&, out: u8[>..]&) {
@@ -1137,10 +1168,27 @@ recursive fn edit(c: Context, id: i64, work: Work&, out: u8[>..]&) {
         if n.third < 0 { out.append(str("v", c.cell)); }
         else { edit(c, n.third, work, out); }
         out.push(')');
-    } else if n.kind == N_BLOCK && n.first >= 0 && ir.nodes[n.first].next < 0 {
-        edit(c, n.first, work, out);
+    } else if n.kind == N_BLOCK && n.first >= 0 {
+        var item = n.first;
+        var close = 0;
+        while item >= 0 {
+            let action = ir.nodes[item];
+            if action.next >= 0 {
+                let refresh = column_assignment(ir, action) || effect_call(ir, item);
+                out.append(if refresh { "S.chain(" } else { "S.bind(" });
+            }
+            edit(c, item, work, out);
+            if action.next >= 0 {
+                out.append(str(", +v", c.cell, " => "));
+                close++;
+            }
+            item = action.next;
+        }
+        for i in close { out.push(')'); }
     } else if n.kind == N_CALL && effect_call(ir, id) {
         expr(c, id, work, out, true);
+    } else if column_assignment(ir, n) {
+        edit_column(c, n, work, out);
     } else if n.kind == N_ASSIGN && n.left >= 0 && ir.nodes[n.left].kind == N_MEMBER {
         let target = ir.nodes[n.left];
         let slot, key = member(c, target, work);

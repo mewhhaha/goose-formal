@@ -1439,6 +1439,18 @@ def edit_store(change: Slot, sp: Slot, xs: List<&2,List<&2,Nat>>, ls: Locals, s:
     case Changed{i,k,x}: Run{ls,s,Revising{sp,S.replaced(xs,i,k,x)}}
     case _: Trap{}
 
+# i32.const 0/1, i32.wrap_i64 and arithmetic can produce distinct
+# stack representations for the same four bytes. Pointers, row handles
+# and other widths cannot be stored as scalar fields here.
+def edit32(value: Slot, cols: Slot, at: Nat, i: Nat) -> Slot:
+  match value:
+    case Offset{x}: select_column(cols,at,4n,B.low(32n,x),i)
+    case Flag{b}: select_column(cols,at,4n,Bool.pick(Nat,b,1n,0n),i)
+    case Small{x}: select_column(cols,at,4n,B.low(32n,x),i)
+    case Full32{x}: select_column(cols,at,4n,B.low(32n,x),i)
+    case Pattern{bits}: select_column(cols,at,4n,B.value(B.truncate(32n,bits)),i)
+    case _: Unknown{}
+
 # A terminating negative SLEB group has six data bits and its sign.
 # Replicate that sign through bit 31 before interpreting the pattern.
 def negative32(low: List<&2,Nat>, top: Nat) -> List<&2,Nat>:
@@ -1528,10 +1540,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       push(load32(offset, address, state), ls, s, state)
     case Add32{} Push{Small{at},Push{Existing{i,cols,0n},s}}:
       Run{ls,Push{Existing{i,cols,at},s},state}
-    case Store32{off} Push{Offset{x},Push{Existing{i,cols,at},s}}:
+    case Store32{off} Push{v,Push{Existing{i,cols,at},s}}:
       match state:
         case Revising{sp,xs}:
-          edit_store(select_column(cols,Nat.add(at,off),4n,B.low(32n,x),i),sp,xs,ls,s)
+          edit_store(edit32(v,cols,Nat.add(at,off),i),sp,xs,ls,s)
         case _: Trap{}
     case Store32{offset} s:
       scalar_store(4n,offset,s,ls,state)

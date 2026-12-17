@@ -344,6 +344,26 @@ that number in unary. At exponent 34, Bend checks that the expression
 tree equals the original capture. The execution theorem compares that
 capture with the decoded Wasm using the concrete flag.
 
+### Editing a column without appending
+
+The [layout cache example](../examples/memo/prepare) checks a mutable
+record whose only observed field is one exclusive table. The output
+is that record with the complete revised table, including neighboring
+rows and unmodified columns. The length stays constant. The extractor
+threads each branch's changed record into later reads and writes. The
+independent capture checks the projection, index and field types. The
+kernel audit reconstructs the assignments and packed column offsets.
+The Wasm interpreter checks the stride and index before forming a row
+address. It resolves that address against the latest table on every
+load. A four-byte write must start at a declared four-byte column.
+The exclusive receiver, header, payload and scratch must be disjoint.
+
+`cc_memo_prepare` requires an in-range index below 2³¹. A matching
+tag preserves the entire table. A stale tag installs the index and
+clears the flags, including any validity bits. The [law](../examples/memo/prepare/LAWS.bend)
+does not assume that entries with matching tags are correct. That
+requires a separate invariant about cache producers and their callers.
+
 ### Updating an existing list tail
 
 The [list examples](../examples/links) pair the entire final table with

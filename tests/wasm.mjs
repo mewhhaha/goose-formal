@@ -2079,6 +2079,27 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   if (requiredRows.includes(name)) {
     assert.throws(() => call(record, BigInt(rows.length)), /unreachable|unexpected import call/);
   }
+} else if (name === "cc_memo_prepare") {
+  const {p, bytes} = programTables([], [{}, {}, {}], []);
+  const first = bytes.readUInt32LE(bytes.readUInt32LE(p + 20));
+  const expected = Buffer.from(bytes);
+  for (let i = 0; i < 3; ++i) {
+    const tag = first + i * 180 + 160;
+    for (const id of [-1, i, (i + 1) % 3, -2147483648, 2147483647]) {
+      for (const flags of [0, 0x15555555, 0x80000000, 0xffffffff]) {
+        bytes.writeInt32LE(id, tag);
+        bytes.writeUInt32LE(flags, tag + 4);
+        expected.writeInt32LE(i, tag);
+        expected.writeUInt32LE(id === i ? flags : 0, tag + 4);
+        for (let repeat = 0; repeat < 2; ++repeat) {
+          assert.equal(call(p, BigInt(i)), undefined);
+          assert(bytes.equals(expected));
+          assert.equal(instance.exports.a.value, 0);
+        }
+      }
+    }
+  }
+  assert.throws(() => call(p, 3n), /unreachable|unexpected import call/);
 } else if (["cc_memo_get2", "cg_memo_bits", "cg_memo_get"].includes(name)) {
   const types = [0n, 1n, 2n, 3n, 0xace4n, 0xffffn, 0x80000000n, -1n].map((flags, i) => ({
     memoId: i, memoFlags: Number(BigInt.asIntN(32, flags)),

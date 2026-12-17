@@ -177,6 +177,7 @@
   {"function": "cg_wasm_type", "module": "codegen.goose", "proofs": "codegen/type"},
   {"function": "cg_size", "module": "codegen.goose", "proofs": "codegen/size"},
   {"function": "cg_slot_size", "module": "codegen.goose", "proofs": "codegen/slot-size"},
+  {"function": "cc_memo_prepare", "module": "codegen_c_storage.goose", "proofs": "memo/prepare", "contracts": "memo/prepare/conditions.json"},
   {"function": "cc_memo_get2", "module": "codegen_c_storage.goose", "proofs": "memo/cc", "contracts": "memo/cc/conditions.json"},
   {"function": "cg_memo_bits", "module": "codegen.goose", "proofs": "memo/bits", "contracts": "memo/bits/conditions.json"},
   {"function": "cg_memo_get", "module": "codegen.goose", "proofs": "memo/get", "contracts": "memo/get/conditions.json"},

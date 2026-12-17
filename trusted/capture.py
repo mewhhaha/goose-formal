@@ -152,6 +152,8 @@ class Capture:
 
     def machine(self, prefix, vals):
         args = f"{prefix}code(), {prefix}inputs({vals}), m"
+        if self.revision is not None:
+            return f"S.put({self.revision}n, W.run_edits({args}, p0), S.blank())"
         if self.link == "chain":
             return f"W.run_edits({args}, p0)"
         if self.link:
@@ -224,6 +226,10 @@ class Capture:
     @property
     def link(self):
         return self.evidence["functions"][0].get("link")
+
+    @property
+    def revision(self):
+        return self.evidence["functions"][0].get("revision")
 
     @property
     def record_pointers(self):
@@ -395,6 +401,7 @@ class Projection:
         # The extractor projects the union of the fields used for each
         # declaration. A const and an exclusive borrow share the layout.
         self.observed = {}
+        self.editable = set()
         self.scalar_exits = set()
         self.components = {}
         self.projection = {}
@@ -613,7 +620,8 @@ class Projection:
                 root = self.functions[next(iter(self.functions))]
                 require(root.get("emission", {}).get("locals") != ordinal,
                         "read of locals after allocation")
-                require(root["results"] or root.get("guarded_push") or root.get("emission") or root.get("link"),
+                require(root["results"] or root.get("guarded_push") or root.get("emission") or root.get("link")
+                        or slot in self.editable,
                         "table access in an update")
                 if not present:
                     info["table"] = self.table_layout(ty)
@@ -1066,6 +1074,8 @@ class Projection:
             writable = [i for i, r in enumerate(references) if row(self.types, r["id"])["flags"] == 0]
             require(len(writable) == 1, "expected one writable record")
             output = slots[writable[0]]
+            if len(references) == 1:
+                self.editable.add(output)
             for n in statements:
                 if n["kind"] == 33:
                     self.record(n)
@@ -1076,6 +1086,11 @@ class Projection:
                 tree = self.edit_action(n, scope, output)
                 if n["next"] != -1:
                     prefixes.append(f"G.Let{{{output}n, {tree},")
+            observed = projected["observed"]
+            if any("table" in f for f in observed):
+                require(len(observed) == len(references) == 1 and observed[0]["table"].get("revise")
+                        and not observed[0]["table"].get("append"), "expected one exclusive fixed-length table")
+                entry["revision"] = observed[0]["ordinal"]
         elif writer and (buf["element"] != 6 or
                          (len(statements) == 1 and statements[0]["kind"] == 33 and statements[0]["first"] >= 0
                           and row(self.nodes, statements[0]["first"])["kind"] == 28)):
@@ -1607,8 +1622,12 @@ class Projection:
                 "expected a void action")
         if n["kind"] == 11:
             actions = list(chain(self.nodes, n["first"]))
-            require(len(actions) == 1, "expected one action in a record branch")
-            return self.edit_action(actions[0], scope, slot)
+            require(actions, "empty record branch")
+            parts = [self.edit_action(a, scope, slot) for a in actions]
+            body = parts.pop()
+            for value in reversed(parts):
+                body = f"G.Let{{{slot}n, {value}, {body}}}"
+            return body
         if n["kind"] == 27:
             require(row(self.nodes, n["left"])["type_id"] == 1, "expected a boolean guard")
             guard = self.term(n["left"], scope)
@@ -1620,6 +1639,8 @@ class Projection:
             return self.call(n, scope, results=[], effect=True)
         require(n["kind"] == 36 and n["integer"] == token["kind"], "expected a record update")
         field = row(self.nodes, n["left"])
+        if field["kind"] == 21 and row(self.nodes, field["left"])["kind"] == 22:
+            return self.edit_column(n, token, field, scope, slot)
         base, key, projected = self.member(field, scope)
         require(base == slot and projected, "expected an exclusive record member")
         ty = field["type_id"]
@@ -1640,6 +1661,31 @@ class Projection:
             tag = "SignedSub" if ty == 5 else "Sub"
             value = f"G.Binary{{S.{tag}{{}}, G.Member{{{slot}n, {key}n}}, {value}}}"
         return f"G.Update{{{slot}n, {key}n, {value}}}"
+
+    def edit_column(self, action, token, field, scope, slot):
+        """A store through the unique mutable borrow changes one existing row."""
+        index = row(self.nodes, field["left"])
+        value = row(self.nodes, action["right"])
+        require(slot in self.editable and action["symbol"] == -1 and action["integer"] == 36
+                and token["text"] == "=" and field["coerced_type"] == field["captures"] == -1
+                and field["type_id"] == value["type_id"] in (4, 8)
+                and index["third"] == -1, "expected a 32-bit column assignment")
+        base, table = self.row_index(index, scope)
+        owner = row(self.nodes, index["left"])
+        if owner["kind"] == 18:
+            owner = row(self.nodes, owner["left"])
+        access = row(self.nodes, owner["left"])
+        receiver, ref = self.ref_name(row(self.nodes, access["left"]), scope)
+        key = ref["fields"].index(owner["symbol"])
+        require(receiver == slot and base == f"G.Member{{{slot}n, {key}n}}"
+                and table["mode"] in ("inline", "dynamic")
+                and row(self.types, owner["type_id"])["flags"] == 0, "write outside exclusive table")
+        table["revise"] = True
+        column = self.observe_column(field, table)
+        i = self.row_key(index, scope)
+        rhs = self.term(value["id"], scope)
+        change = f"G.Pair{{{i}, G.Pair{{G.Integer{{{column}n}}, {rhs}}}}}"
+        return f"G.Update{{{slot}n, {key}n, G.Revise{{{base}, {change}}}}}"
 
     def packed_value(self, value, ty, constructors, active):
         """Check field bindings, sizes and literal types before packing a growth row."""

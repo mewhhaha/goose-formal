@@ -434,7 +434,7 @@ class Target:
         first = 0
         for index, layout in enumerate(capture.records):
             writable = (not capture.results and not capture.emission and not capture.evidence["functions"][0].get("guarded_push")
-                        and not (capture.link and index == 0)
+                        and not (capture.link and index == 0) and capture.revision is None
                         and not layout["name"].startswith("const "))
             cells = "W.Unknown{}"
             for i, field in reversed(list(enumerate(layout["observed"], first))):
