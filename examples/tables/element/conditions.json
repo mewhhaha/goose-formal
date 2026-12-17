@@ -1,0 +1,8 @@
+[
+  {"function":"opt_array_element", "requires":
+    ["||", ["negative","storage"],
+      ["&&", ["<","storage",["len",["field","p","types"]]],
+        ["||", ["!=",["cell",["field","p","types"],"storage","kind"],7],
+          ["||", ["negative",["cell",["field","p","types"],"storage","element"]],
+            ["<",["cell",["field","p","types"],"storage","element"],["len",["field","p","types"]]]]]]]}
+]

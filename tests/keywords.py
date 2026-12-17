@@ -10,7 +10,8 @@ from trusted import capture, layout, syntax
 from integer_slices import reject_code
 
 
-LABELS = {"check_const_what": 2, "check_const_kind_name": 4, "cg_host_name": 18}
+LABELS = {"check_const_what": 2, "check_const_kind_name": 4, "cg_host_name": 18,
+          "cc_physical_load_name": 2}
 NAMES = ("parse_coro", "parse_from", "parse_linear_qual", "parse_checkfree", "parse_inline", *LABELS)
 
 
@@ -75,6 +76,13 @@ def check(directory):
     if name in LABELS:
         assert "exact_text" in receipt["claims"]
         print(f"{name} rejected {LABELS[name]} changed literals")
+        if name == "cc_physical_load_name":
+            images = {bytes(v["bytes"]): v["address"] for v in target["static_views"]}
+            reject_code(directory, receipt, [
+                ("420751", "420551"),  # wrong storage kind
+                ("420051", "420052"),  # nonzero length storage
+                (packed_view(images[b"g_packed_load_"], 14), packed_view(images[b"g_load_"], 7)),
+            ], "Target.execution")
         if name == "cg_host_name":
             # Redirect "write" to an existing, equally long literal.
             images = {bytes(v["bytes"]): v["address"] for v in target["static_views"]}

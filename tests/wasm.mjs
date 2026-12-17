@@ -657,6 +657,47 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
       assert.equal(instance.exports.memory.buffer, memory);
     }
   }
+} else if (name === "opt_array_element" || name === "cc_physical_load_name") {
+  const rows = [
+    {kind: 5, element: (1n << 54n) + 1n, length: 0},
+    {kind: 7, element: 0, length: 0},
+    {kind: 7, element: 1, length: 1}, // two references must not reach the array
+    {kind: 7, element: -1, length: -1},
+    {kind: 7, element: 5, length: 0},
+    {kind: 3, element: 999, length: 0},
+    {kind: 5, element: -9, length: -1},
+    {kind: 7, element: 1n << 32n, length: 1n << 32n},
+    {kind: 7, element: ids[0], length: ids[0]},
+    {kind: (1n << 32n) + 7n, element: 0, length: 0},
+  ];
+  let valid = 0, invalid = 0;
+  for (let n = 0; n <= rows.length; n++) {
+    const types = rows.slice(0, n);
+    const {p, readOnly, bytes} = programTables([], types, []);
+    readOnly(() => {
+      for (const i of [ids[0], -1n, ...rows.map((_, j) => BigInt(j)), BigInt(n), 1n << 32n, ids.at(-1)]) {
+        const row = types[i];
+        if (name === "cc_physical_load_name") {
+          const expected = row?.kind === 7 && row.length === 0 ? "g_packed_load_" : "g_load_";
+          const view = call(p, i);
+          const base = Number(view & 0xffffffffn);
+          assert.equal(view >> 32n, BigInt(expected.length));
+          assert.deepEqual(bytes.subarray(base, base + expected.length), Buffer.from(expected));
+        } else {
+          const ty = row?.kind === 7 ? row.element : i;
+          if (i >= n || ty >= n) {
+            assert.throws(() => call(p, i), /unreachable|unexpected import call/);
+            invalid++;
+            continue;
+          }
+          const expected = types[ty]?.kind === 5 ? BigInt(types[ty].element) : -1n;
+          assert.equal(call(p, i), expected);
+        }
+        valid++;
+      }
+    });
+  }
+  console.log(name, valid, "lookups and", invalid, "invalid accesses passed");
 } else if (name === "opt_local_array_sym" || name === "opt_receiver_stable") {
   const memory = instance.exports.memory.buffer;
   const bytes = Buffer.from(memory);

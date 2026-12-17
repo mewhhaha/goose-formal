@@ -13,6 +13,13 @@ from trusted.layout import Reader
 
 
 CHANGES = {
+    "opt_array_element": [
+        ("420751", "420551"),                      # unwrap arrays as references
+        ("420551", "420751"),                      # accept references instead of arrays
+        ("41086a410810fd17410810fd172903002102",
+         "41106a410810fd17410810fd172903002102"),  # return count instead of element
+        ("427f2102", "427e2102"),                  # wrong fallback
+    ],
     "life_fn_owned_by": [
         ("280200ac", "280200ad"),  # extend unsigned
         ("410274", "410374"),      # double the stride
