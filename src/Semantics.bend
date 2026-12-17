@@ -671,6 +671,56 @@ def link(narrow: Bool, n: Nat) -> Nat:
     case False{}:
       n
 
+# Column ordinals for a pair of projected tables. Only the two
+# container tags have a declaration with a signed i32 field chain.
+type Layout is Data:
+  Columns{kind: Nat, record: Nat, variant: Nat, decl: Nat, first: Nat,
+          next: Nat, child: Nat, flags: Nat, padding: Nat}
+
+def field_head(+xs: List<&2,List<&2,Nat>>, +k: Nat,a: Nat,b: Nat,+d: Nat,first: Nat) -> Value:
+  +open = Bool.and(Bool.or(Nat.is_eq(k,a),Nat.is_eq(k,b)),Cmp.is_ge(Z.compare(d,0n)))
+  Bool.pick(Value,open,
+    Bool.pick(Value,Nat.is_lt(d,rows(xs)),word(link(True{},cell(row_at(xs,d),first))),Fault{}),
+    boundary(True{},0n))
+
+def layout_head(shape: Layout,xs: List<&2,List<&2,Nat>>, +t: List<&2,Nat>) -> Value:
+  match shape:
+    case Columns{k,a,b,d,first,_,_,_,_}: field_head(xs,cell(t,k),a,b,cell(t,d),first)
+
+def layout_key(+i: Nat,n: Nat,valid: Bool) -> Bool:
+  Bool.or(Cmp.is_lt(Z.compare(i,0n)),
+    Bool.and(Bool.and(Nat.is_lt(i,n),Bool.not(Z.high(31n,i))),valid))
+
+def layout_links(shape: Layout,+xs: List<&2,List<&2,Nat>>,+i: Nat,
+                 child: @+v: Value -> Bool,rest: @+v: Value -> Bool) -> Bool:
+  match shape:
+    case Columns{_,_,_,_,_,next,key,flags,pad}:
+      +row = row_at(xs,i)
+      +active = Nat.is_eq(B.single(pad,cell(row,flags)),0n)
+      +sub = Bool.pick(Bool,active,child(word(link(True{},cell(row,key)))),True{})
+      +tail = rest(word(link(True{},cell(row,next))))
+      Bool.pick(Bool,Cmp.is_ge(Z.compare(i,0n)),
+        Bool.and(Nat.is_lt(i,rows(xs)),Bool.and(sub,tail)),True{})
+
+# Walk all reachable non-padding children even on a memo hit. A shared
+# child gets a fresh path budget. Repeating a link or type on the same
+# path eventually consumes the schedule and fails the check.
+def layout(plan: Schedule,+shape: Layout,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,
+           start: Value) -> Bool:
+  match plan start:
+    case Query{fields} Good{Word{+i}}:
+      layout_key(i,rows(ys),layout(fields,shape,xs,ys,layout_head(shape,xs,row_at(ys,i))))
+    case Visit{sub,rest} Good{Word{+i}}:
+      layout_links(shape,xs,i,+k => layout(sub,shape,xs,ys,k),+j => layout(rest,shape,xs,ys,j))
+    case Visit{_,_} Good{Limit{True{},0n}}: True{}
+    case _ _: False{}
+
+def ranked_layout(shape: Layout,nodes: Value,types: Value,start: Value) -> Value:
+  match nodes types:
+    case Good{Table{+xs}} Good{Table{+ys}}:
+      bit(layout(schedule(1n+rows(ys),1n+rows(xs)),shape,xs,ys,start))
+    case _ _: Fault{}
+
 def prior(+parent: Nat, index: Nat) -> Bool:
   Bool.or(Cmp.is_lt(Z.compare(parent,0n)),Nat.is_lt(parent,index))
 

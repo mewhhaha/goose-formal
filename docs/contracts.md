@@ -435,6 +435,34 @@ The `cutoff` law records both this implication and equality of all
 results, including faults, above the bound. Together these establish
 that no terminating path is lost by the choice of budget.
 
+### Ranked layouts
+
+The [size class contract](../examples/memo/size_class/conditions.json)
+checks two kinds of links. A type has a list of fields, and each
+non-padding field can lead to another type.
+
+```json
+["ranked-layout", ["field", "p", "types"], ["field", "p", "nodes"], "id",
+  ["containers", "kind", 8, 9, "declaration"], ["links", "first", "next", "type_id"],
+  ["bit-set", "flags", 19]]
+```
+
+The key is an i64 parameter. A negative key is an immediate end.
+Every other key must fit a nonnegative signed i32 and index a type.
+For either container tag (8 or 9), a nonnegative declaration must
+index a node. Its signed i32 `first` field starts the chain. Each
+nonnegative field must index a node. The check follows `next` even
+when the padding bit suppresses a visit to `type_id`.
+
+The check permits a shared child and rejects cycles on either path.
+Every child gets a fresh field budget. The maximum depth and visits
+per field list are the respective row counts plus a final sentinel.
+This conservative domain checks both container kinds even if a fixed
+enum or a cache hit would return early. It makes no claim about the
+freshness of a cached result. The [invariant](../src/SizeGraph.bend)
+proves that a write to the size cache or a successful traversal
+preserves this condition for every key.
+
 ## Specify the return value
 
 The automatic prover can check an exact Boolean or integer result using
@@ -661,6 +689,7 @@ a parameter or a JSON array with the operation first.
 | `["earlier", table, column]` | Every signed link is negative or points to a strictly earlier row |
 | `["acyclic", table, column, start, test]` | [The selected path](#paths-in-either-direction) stays in bounds and never repeats |
 | `["follow", table, column, start, test]` | Signed i64 endpoint for a [row test](#paths-in-either-direction). A missing row or a continuing cycle faults. |
+| `["ranked-layout", types, nodes, key, containers, links, padding]` | Bounded [recursive field and type paths](#ranked-layouts), independent of memo contents. |
 | `["signed<", x, y]` and `signed<=`, `signed>`, `signed>=` | Signed comparisons of two i32 or two i64 expressions. One operand may be a small literal. |
 | `["field", "p", "name"]` | Observed scalar or table member of a record parameter |
 | `["cell", table, index, "column"]` | Read an observed column (`value` for integer elements, including a `const i32[:]` parameter) at an i32 or i64 index. An i32 index is sign-extended. |

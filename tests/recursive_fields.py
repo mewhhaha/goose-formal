@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 
 from changes import reject_ir
+import ranked_layout
 import recursive_wasm
 from trusted import capture, kernel, syntax
 
@@ -93,6 +94,7 @@ def check(ir, root, checked, binary, indices):
 
         verify(code)
         audit(path, body, code)
+        ranked_layout.check(path, body)
         recursive_wasm.check(path, body, ir, binary, indices, checked.parent / "Module.wasm")
         # Keep each program well-typed. The opposite projection stays fixed.
         changes = [

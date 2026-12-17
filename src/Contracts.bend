@@ -54,6 +54,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.OpenTable{record,field,target,other}
     case G.Earlier{record, field, key, narrow}:
       G.Earlier{record,field,key,narrow}
+    case G.RankedLayout{record, types, nodes, key, shape}:
+      G.RankedLayout{record,types,nodes,key,shape}
     case G.Walk{record, field, slot, test, stop, found, step, finish}:
       G.Walk{record,field,slot,enforce(test,rules),enforce(stop,rules),enforce(found,rules),
         enforce(step,rules),enforce(finish,rules)}
