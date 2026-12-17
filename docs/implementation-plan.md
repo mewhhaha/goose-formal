@@ -12,10 +12,12 @@ failure. Of these, 395 first fail in another function. They are already
 included in the 2,588. Keep this snapshot fixed throughout the plan.
 
 The [current coverage plan](coverage-plan.md) started at 229 replays.
-[Full replay at 280](manifest.md#node-traversal-and-mutation)
-retained the previous 278 proofs and passed all gates through M5. Three M6
-writers now pass. The flag packer `cg_ws_pack_hflags` still needs its
-proof of saturated counters and independent bit fields.
+[Full replay at 281](manifest.md#saturating-flag-fields-and-the-minimum-specialization)
+retained the previous 280 proofs and passed all gates through M6.
+The next named targets are the two recursive layouts in M7. Their
+[cache writes](trust.md#editing-a-column-without-appending) have
+separate proofs. Correct hits still need a relation between cached
+values and the current type graph.
 
 ## Milestones and acceptance criteria
 

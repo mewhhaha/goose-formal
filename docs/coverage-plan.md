@@ -39,7 +39,9 @@ the total gain to 49 bodies since 229. All gates through M4 passed.
 
 [Both node walks](manifest.md#node-traversal-and-mutation) raised full
 replay to **280** and passed M5. They account for two of the original M8
-candidates, leaving 520. The next named target is `cg_ws_pack_hflags`.
+candidates, leaving 520. The [flag packer](manifest.md#saturating-flag-fields-and-the-minimum-specialization)
+raised replay to **281** and passed M6. It falls outside the original
+M8 set. The next named proofs cover recursive layouts and cache hits.
 
 The [milestones](implementation-plan.md#milestones-and-acceptance-criteria)
 define what counts. This plan orders the work across milestones. It keeps
@@ -202,21 +204,23 @@ Here `report` is the JSON file produced by `tools/manifest.py --replay full`
 and `receipt` is the path to `module.json`. The [queue](../tools/coverage_queue.py)
 is a planning aid. These nested counts compare ten full reports.
 
-| Filter applied in sequence | At 229 | At 242 | At 244 | At 246 | At 251 | At 265 | At 273 | At 275 | At 278 | At 280 |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Unverified | 2,574 | 2,561 | 2,559 | 2,557 | 2,552 | 2,538 | 2,530 | 2,528 | 2,525 | 2,523 |
-| No unverified direct callee in the compiler inventory | 636 | 633 | 635 | 633 | 629 | 616 | 622 | 622 | 620 | 622 |
-| Also no outside, unresolved or dispatch call in the manifest | 564 | 561 | 563 | 561 | 557 | 544 | 550 | 550 | 548 | 550 |
-| Also has an ordinary Wasm body | 563 | 560 | 562 | 560 | 556 | 543 | 549 | 549 | 547 | 549 |
-| Also passes a preliminary instruction scan | 372 | 369 | 369 | 367 | 363 | 358 | 361 | 361 | 361 | 363 |
-| Also has at most 256 instruction bytes | 72 | 67 | 67 | 65 | 62 | 63 | 63 | 62 | 62 | 63 |
+| Filter applied in sequence | At 229 | At 242 | At 244 | At 246 | At 251 | At 265 | At 273 | At 275 | At 278 | At 280 | At 281 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:| ---: |
+| Unverified | 2,574 | 2,561 | 2,559 | 2,557 | 2,552 | 2,538 | 2,530 | 2,528 | 2,525 | 2,523 | 2,522 |
+| No unverified direct callee in the compiler inventory | 636 | 633 | 635 | 633 | 629 | 616 | 622 | 622 | 620 | 622 | 621 |
+| Also no outside, unresolved or dispatch call in the manifest | 564 | 561 | 563 | 561 | 557 | 544 | 550 | 550 | 548 | 550 | 550 |
+| Also has an ordinary Wasm body | 563 | 560 | 562 | 560 | 556 | 543 | 549 | 549 | 547 | 549 | 549 |
+| Also passes a preliminary instruction scan | 372 | 369 | 369 | 367 | 363 | 358 | 361 | 361 | 361 | 363 | 470 |
+| Also has at most 256 instruction bytes | 72 | 67 | 67 | 65 | 62 | 63 | 63 | 62 | 62 | 63 | 71 |
 
 The 256-byte cutoff is a triage choice. The scan reads instructions
 without resolving calls or annotating static images. Builtins, bounds,
 termination, linking and proof obligations remain. A scan failure can
 also disappear with full source context. The emitted bodies above
 are a different set from the original 563 M8 candidates, of which 520
-still lack proofs at 280. Proving `gp_grow_cg_symbol_ids` removed the
+still lack proofs at 281. The instruction scan rose by 107 because
+the decoder handles more instruction forms. These rows still need
+source capture and proofs. Proving `gp_grow_cg_symbol_ids` removed the
 last missing direct callee for `cg_index_bindings`. The two parser slab
 helpers did the same for `source_spmd_grow_metadata`. Both callers
 still fail the single writable record check.
@@ -282,4 +286,4 @@ and a separate counter update.
   proofs. It could address shared causes across the 450 writable-record
   failures. [Choosing a destination alone](manifest.md#writable-records)
   advanced zero of 450. Expand only if the trial increases full replays
-  per hour, then resume M6–M10 with the refreshed queue.
+  per hour, then resume M7–M10 with the refreshed queue.

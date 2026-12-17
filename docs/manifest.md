@@ -28,6 +28,39 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## Saturating flag fields and the minimum specialization
+
+At `adb697d`, full replay checked **281 of 2,803** functions (10.02%)
+on `goose-to-wasm` commit `2ac9298`. **2,522 remain unverified**. The
+projection accepted 289. All previous proofs survived and all four
+[M6 requirements](implementation-plan.md#milestones-and-acceptance-criteria)
+passed. Of these 281 proofs, 163 have no source entry condition and 118
+have one. The 211 captured call pairs include 148 unconditional pairs,
+47 with matching preconditions and 16 specializations.
+
+The [flag law](../examples/packing/hflags/LAWS.bend) requires nonnegative
+signed i64 counts of raw appends, owner indexes and owner mutations.
+It proves that each pair of bits at offsets 4, 6 and 8 encodes zero,
+one or at least two. The other ten low bits carry independent flags
+and the two format bits. Bits 16 through 31 are zero. The execution
+proof compares the actual optimized body to the wrapping semantics.
+
+The generic `min<i64>` instance also has a [separate proof](../trusted/min_i64.bend).
+It compares signed arguments for all values of the hidden i32 argument.
+The replay checks the template, instance and 36 instruction bytes at
+function 2930. This instance adds a call pair without changing the
+declaration count. A reversed comparison, a different template and a
+missing proof failed the specialization checks.
+
+The compiler check took 400 seconds and full replay took 792 seconds
+with eight workers alongside other jobs. Both checked 264 runtime
+cases, the hosted self-build and five program builds. The compiler IR
+and Wasm hashes were unchanged. The focused flag test compared 128,000
+executions and checked unchanged memory and stack state. Moving a field
+by one bit or raising the saturation threshold to three failed the
+source law. Five type-correct edits of the emitted instructions also
+failed the execution proof.
+
 ## Node traversal and mutation
 
 At `28852e7`, Gooxedo replayed **280 of 2,803** functions (9.99%) on
@@ -775,6 +808,7 @@ preservation obligations.
 | fe4c143 | 282 | 275 | 275 | 275 | 2,528 |
 | 142bc3c | 285 | 278 | 278 | 278 | 2,525 |
 | 28852e7 | 288 | 280 | 280 | 280 | 2,523 |
+| adb697d | 289 | 281 | 281 | 281 | 2,522 |
 
 At the 215-body checkpoint the captured direct calls included 116 unconditional pairs, seven
 conditional pairs with matching rules and three pairs reaching a
