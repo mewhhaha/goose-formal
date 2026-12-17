@@ -3345,9 +3345,13 @@ class Projection:
             return f"G.Binary{{S.{OPS[t['text']]}{{}}, {term(n['left'])}, {term(n['right'])}}}"
         if k == 19 and t["text"] in OPS:
             op = t["text"]
-            allowed = (1,) if op in ("&&", "||") else (4, 5, 6, 8, 9)
             left = row(nodes, n["left"])["type_id"]
             right = row(nodes, n["right"])["type_id"]
+            bits = op in ("==", "!=") and left == right == 1
+            if bits:
+                require(n["aux"] == -1 and t["kind"] == (37 if op == "==" else 38),
+                        "expected Boolean comparison")
+            allowed = (1,) if bits or op in ("&&", "||") else (4, 5, 6, 8, 9)
             promoted = ({left, right}, n["aux"]) in (({3, 4}, 4), ({4, 5}, 5))
             operand = n["aux"] if promoted else left
             require(sym == -1 and n["integer"] == t["kind"] and ty == 1

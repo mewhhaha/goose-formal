@@ -846,12 +846,23 @@ def update(value: Value, record: Value, ordinal: Nat) -> Value:
     case _ _:
       Fault{}
 
+# Equality evaluates the right operand even when the left bit is false.
+def compare_bits(same: Bool, +a: Bool, b: Value) -> Value:
+  match b:
+    case Good{Bit{+v}}:
+      bit(Bool.pick(Bool,same,Bool.pick(Bool,a,v,Bool.not(v)),Bool.pick(Bool,a,Bool.not(v),v)))
+    case _: Fault{}
+
 def logic(op: Op, a: Bool, b: Value) -> Value:
   match op:
     case And{}:
       choose(Good{Bit{a}}, b, Good{Bit{False{}}})
     case Or{}:
       choose(Good{Bit{a}}, Good{Bit{True{}}}, b)
+    case Eq{}:
+      compare_bits(True{},a,b)
+    case Ne{}:
+      compare_bits(False{},a,b)
     case _:
       Fault{}
 

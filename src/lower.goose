@@ -571,6 +571,8 @@ fn binary_op(ir: IR, n: Node, shift_count: bool = false) -> const u8[:] {
     let a = if promote { n.aux } else { left };
     let b = if promote { n.aux } else { right };
     if a == BOOL && b == BOOL && n.ty == BOOL {
+        if n.aux == -1 && n.integer == 37 { return "S.Eq{}"; }
+        if n.aux == -1 && n.integer == 38 { return "S.Ne{}"; }
         if n.integer == 52 { return "S.And{}"; }
         if n.integer == 53 { return "S.Or{}"; }
     }

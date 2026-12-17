@@ -15,6 +15,13 @@ CLASS_LINKS = [
 ]
 
 CASES = {
+    "same_flag": [("check inequality", "200546", "200547")],
+    "different_flag": [("check equality", "200547", "200546")],
+    "life_alt_same": [
+        ("invert exact", "41186a410110fd17410110fd172d000046", "41186a410110fd17410110fd172d000047"),
+        ("read the previous flag", "411a6a410110fd17410110fd172d000046", "41196a410110fd17410110fd172d000046"),
+        ("compare next instead of component", "41146a410410fd17410410fd1728020046", "41106a410410fd17410410fd1728020046"),
+    ],
     "life_kill_matches_root": [
         *CLASS_LINKS,
         ("drop frame zero", "41004e0d00200641", "41004a0d00200641"),
@@ -179,6 +186,24 @@ def check(folder):
             (pair, "count", 1), (pair, "first", second["id"]),
             (left, "next", -1), (right, "type_id", 5),
         ])
+    elif name in ("life_alt_same", "same_flag", "different_flag"):
+        bits = [n for n in nodes.values() if n["kind"] == 19 and n["integer"] in (37, 38)
+                and nodes[n["left"]]["type_id"] == 1]
+        assert len(bits) == (3 if name == "life_alt_same" else 1)
+        changes = []
+        for test in bits:
+            changes.extend([(test, "aux", 1), (test, "integer", 75 - test["integer"]),
+                            (nodes[test["left"]], "type_id", 4), (nodes[test["right"]], "type_id", 5),
+                            (test, "type_id", 5)])
+        reject_ir(ir, root, changes)
+        if name != "life_alt_same":
+            for expr in (["==", "a", 1], ["!=", 0, "b"], ["<", "a", "b"]):
+                try:
+                    return_value(expr, captured.evidence)
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError(f"accepted invalid flag comparison {expr}")
     elif name in ("shift_i64", "join_flags"):
         expr, = [n for n in nodes.values() if n["kind"] == 19]
         left, right = nodes[expr["left"]], nodes[expr["right"]]
@@ -226,7 +251,9 @@ def check(folder):
             (cast, "type_id", 8),
         ])
     subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
-    if name == "check_constant_wrap":
+    if name in ("same_flag", "different_flag"):
+        reject_wasm(folder, record, CASES[name], "execution")
+    elif name == "check_constant_wrap":
         reject_wasm(folder, record, CASES[name][:2], "dispatch")
         reject_wasm(folder, record, CASES[name][2:], "computed")
     else:

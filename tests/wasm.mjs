@@ -3241,6 +3241,44 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     assert.equal(call(p), mask);
     assert.deepEqual(bytes.subarray(p), before);
   }
+} else if (name === "same_flag" || name === "different_flag") {
+  for (const a of [0, 1]) for (const b of [0, 1]) {
+    assert.equal(call(a, b), Number((a === b) === (name === "same_flag")));
+  }
+  console.log(name, "passed its four-entry truth table");
+} else if (name === "life_alt_same") {
+  const {p, c, bytes, readOnly} = programTables([], [], []);
+  const fields = [0, 4, 8, 12, 20];
+  const values = [0, -1, 0x7fffffff, -2147483648, 17];
+  for (const base of [p, c]) {
+    fields.forEach((offset, i) => bytes.writeInt32LE(values[i], base + offset));
+    bytes.fill(0, base + 24, base + 27);
+  }
+  // LifeAlt.next participates in list storage but not the equality.
+  bytes.writeInt32LE(32, p + 16);
+  bytes.writeInt32LE(-1, c + 16);
+  let cases = 0;
+  readOnly(() => {
+    for (let a = 0; a < 8; ++a) for (let b = 0; b < 8; ++b) {
+      for (let bit = 0; bit < 3; ++bit) {
+        bytes[p + 24 + bit] = (a >> bit) & 1;
+        bytes[c + 24 + bit] = (b >> bit) & 1;
+      }
+      assert.equal(call(p, c), Number(a === b));
+      assert.equal(call(c, p), Number(a === b));
+      assert.equal(call(p, p), 1);
+      cases += 3;
+      for (const offset of fields) {
+        bytes[c + offset + 3] ^= 128;
+        assert.equal(call(p, c), 0);
+        ++cases;
+        bytes[c + offset + 3] ^= 128;
+      }
+    }
+    bytes.fill(0, p + 24, p + 27);
+    bytes.fill(0, c + 24, c + 27);
+  });
+  console.log(name, "passed", cases, "alias, flag and record comparisons");
 } else if (name === "join_flags") {
   for (let a = 0; a < 256; ++a) for (let b = 0; b < 256; ++b) {
     assert.equal(call(a, b), a | b);

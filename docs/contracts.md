@@ -436,6 +436,11 @@ module variable. A parameter with the same spelling takes precedence. Results ca
 `i32`, `i64`, `u8`, `u16`, `u32` or `u64`. Integer results denote bit
 patterns. For tuples, cursor state or other result types, write Bend laws.
 
+Boolean operands support `==` and `!=`. Both sides must be Boolean.
+The [two flag comparisons](../examples/word_ops/words.goose) use the
+same result expressions as their source. A comparison evaluates both
+sides. An expression such as `false && test` can skip the second one.
+
 The verifier generates two laws. `defined` rules out a fault. `returns`
 equates the model with the expected expression evaluated in the original
 parameter environment. Both quantify over the same inputs and any

@@ -173,6 +173,14 @@ def choose(
     case S.Good{S.Pair{x, y}}:
       Unit{}
 
+def compare_bits(+eq: Bool, +x: Bool, a: S.Value, b: S.Value, p: Refines(a,b)) ->
+  Refines(S.compare_bits(eq,x,a),S.compare_bits(eq,x,b)):
+  match a:
+    case S.Fault{}: Unit{}
+    case S.Good{v}:
+      %p : Refines(S.compare_bits(eq,x,S.Good{v}),S.compare_bits(eq,x,_))
+      refl(S.compare_bits(eq,x,S.Good{v}))
+
 def logic(
   op: S.Op, x: Bool, a: S.Value, b: S.Value, p: Refines(a, b)
 ) -> Refines(S.logic(op, x, a), S.logic(op, x, b)):
@@ -185,10 +193,10 @@ def logic(
       {==}
     case S.Or{} False{}:
       p
-    case S.Eq{} _:
-      Unit{}
-    case S.Ne{} _:
-      Unit{}
+    case S.Eq{} flag:
+      compare_bits(True{},flag,a,b,p)
+    case S.Ne{} flag:
+      compare_bits(False{},flag,a,b,p)
     case S.Lt{} _:
       Unit{}
     case S.Gt{} _:

@@ -1585,6 +1585,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Flag{Nat.is_eq(a,B.low(32n,b))}, s}, state}
     case Ne32{} Push{Offset{b}, Push{Full32{a}, s}}:
       Run{ls, Push{Flag{Nat.is_ne(a,B.low(32n,b))}, s}, state}
+    case Eq32{} Push{Flag{+b}, Push{Flag{a}, s}}:
+      Run{ls, Push{Flag{Bool.pick(Bool,a,b,Bool.not(b))}, s}, state}
     case Ne32{} Push{Flag{+b}, Push{Flag{a}, s}}:
       Run{ls, Push{Flag{Bool.pick(Bool,a,Bool.not(b),b)}, s}, state}
     # The page table lookup and resets are outside this profile.
@@ -1937,14 +1939,13 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Flag{Nat.is_eq(x, 0n)}, s}, state}
     case Eqz32{} Push{Pattern{bits}, s}:
       Run{ls, Push{Flag{B.matches(B.truncate(32n,bits),0n)}, s}, state}
-    case Eq32{} Push{Flag{False{}}, Push{Pattern{bits}, s}}:
-      Run{ls, Push{Flag{B.matches(B.truncate(32n,bits),0n)}, s}, state}
-    case Ne32{} Push{Flag{False{}}, Push{Pattern{bits}, s}}:
-      Run{ls, Push{Flag{Bool.not(B.matches(B.truncate(32n,bits),0n))}, s}, state}
-    case Ne32{} Push{Flag{False{}}, Push{Small{x}, s}}:
-      Run{ls, Push{Flag{Nat.is_ne(x, 0n)}, s}, state}
-    case Eq32{} Push{Flag{False{}}, Push{Small{x}, s}}:
-      Run{ls, Push{Flag{Nat.is_eq(x, 0n)}, s}, state}
+    # Match the lower slot before inspecting the flag. This keeps
+    # comparisons of two symbolic flags reducible. The ordinary
+    # Small comparison below already handles both 0 and 1.
+    case Eq32{} Push{Flag{b}, Push{Pattern{bits}, s}}:
+      push(Bool.pick(Slot,b,Unknown{},Flag{B.matches(B.truncate(32n,bits),0n)}),ls,s,state)
+    case Ne32{} Push{Flag{b}, Push{Pattern{bits}, s}}:
+      push(Bool.pick(Slot,b,Unknown{},Flag{Bool.not(B.matches(B.truncate(32n,bits),0n))}),ls,s,state)
     case Eqz32{} Push{Flag{b}, s}:
       Run{ls, Push{Flag{Bool.not(b)}, s}, state}
     case Load64{} Push{Header{address, packed}, s}:
