@@ -3420,6 +3420,7 @@ with tempfile.TemporaryDirectory() as directory:
     work = Path(directory)
     import wasm_immediates
     import wasm_control
+    import layout_flags
     wasm_immediates.check(work)
     wasm_control.check(work)
     select = work / "select"
@@ -3437,6 +3438,7 @@ with tempfile.TemporaryDirectory() as directory:
     automatic_table(work)
     dependent_queries(work)
     compact_masks(work)
+    layout_flags.verify()
     signed_math(work)
     signed_index(work)
     automatic_conditions(work)

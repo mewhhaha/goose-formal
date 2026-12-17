@@ -713,6 +713,7 @@ class Projection:
         tab, table = self.table(row(self.nodes, index["left"]), scope)
         require((table["row"] in (4, 5, 8, 9)) == scalar, "wrong table element shape")
         require(table["row"] != 6 and index["kind"] == 22 and op["text"] == "["
+                and index["integer"] == 0 and index["first"] == index["third"] == index["aux"] == -1
                 and index["type_id"] == table["row"]
                 and index["coerced_type"] == index["captures"] == index["symbol"] == -1
                 and row(self.nodes, index["right"])["type_id"] in (4, 5), "invalid table index")
@@ -1666,9 +1667,10 @@ class Projection:
         """A store through the unique mutable borrow changes one existing row."""
         index = row(self.nodes, field["left"])
         value = row(self.nodes, action["right"])
-        require(slot in self.editable and action["symbol"] == -1 and action["integer"] == 36
-                and token["text"] == "=" and field["coerced_type"] == field["captures"] == -1
-                and field["type_id"] == value["type_id"] in (4, 8)
+        mark = action["integer"] == 32 and token["text"] == "|=" and field["type_id"] == 8
+        plain = action["integer"] == 36 and token["text"] == "=" and field["type_id"] == value["type_id"] in (4, 8)
+        require(slot in self.editable and action["symbol"] == -1 and (plain or mark)
+                and field["coerced_type"] == field["captures"] == -1
                 and index["third"] == -1, "expected a 32-bit column assignment")
         base, table = self.row_index(index, scope)
         owner = row(self.nodes, index["left"])
@@ -1683,7 +1685,12 @@ class Projection:
         table["revise"] = True
         column = self.observe_column(field, table)
         i = self.row_key(index, scope)
-        rhs = self.term(value["id"], scope)
+        if mark:
+            require(row(self.nodes, index["right"])["kind"] == 17, "expected an immutable index expression")
+            old = self.term(field["id"], scope)
+            rhs = f"G.Binary{{S.BitOr{{32n}}, {old}, {self.flag_mask(value)}}}"
+        else:
+            rhs = self.term(value["id"], scope)
         change = f"G.Pair{{{i}, G.Pair{{G.Integer{{{column}n}}, {rhs}}}}}"
         return f"G.Update{{{slot}n, {key}n, G.Revise{{{base}, {change}}}}}"
 
@@ -2699,6 +2706,24 @@ class Projection:
         first, second = [self.term(i, scope) for i in (operands if low_first else reversed(operands))]
         return f"G.Binary{{S.Join{{{width}n, {low_first}{{}}}}, {first}, {second}}}"
 
+    def flag_mask(self, n):
+        """Check the exact signed literal expression before its implicit u32 conversion."""
+        shift = self.record(n)
+        require(n["kind"] == 19 and n["type_id"] == n["aux"] == 5
+                and shift["text"] == "<<" and shift["kind"] == n["integer"] == 43,
+                "expected a built-in i64 flag shift")
+        one, bit = (row(self.nodes, n[side]) for side in ("left", "right"))
+        for item in (one, bit):
+            token = self.record(item)
+            require(item["kind"] == 12 and item["type_id"] == 5 and token["kind"] == 2
+                    and all(item[k] == -1 for k in ("left", "right", "aux")),
+                    "expected an i64 literal in the flag shift")
+        require(all(item[k] == -1 for item in (n, one, bit)
+                    for k in ("symbol", "coerced_type", "first", "third", "next", "captures"))
+                and one["integer"] == 1 and 0 <= bit["integer"] < 32,
+                "expected a shifted one representable as u32")
+        return f"G.Power{{{bit['integer']}n}}"
+
     def integer_view(self, n, scope, param):
         ty = n["type_id"]
         require(self.record(n)["text"] == "[" and n["integer"] == 0 and n["aux"] == -1
@@ -2901,6 +2926,12 @@ class Projection:
                     and ty == n["aux"] == row(nodes, n["left"])["type_id"] == row(nodes, n["right"])["type_id"],
                     "expected equal-width unsigned operands")
             return f"G.Binary{{S.{op}{{{TYPES[ty][3]}n}}, {term(n['left'])}, {term(n['right'])}}}"
+        if (k == 19 and ty == 8 and t["text"] in ("&", "|")
+                and row(nodes, n["right"])["type_id"] == 5):
+            op, code = ("BitAnd", 49) if t["text"] == "&" else ("BitOr", 50)
+            require(sym == -1 and n["aux"] == row(nodes, n["left"])["type_id"] == ty
+                    and n["integer"] == t["kind"] == code, "expected a u32 flag operation")
+            return f"G.Binary{{S.{op}{{32n}}, {term(n['left'])}, {self.flag_mask(row(nodes, n['right']))}}}"
         if k == 19 and t["text"] == "|" and ty in (5, 6, 7, 8, 9):
             require(sym == -1 and n["integer"] == t["kind"], "expected built-in bitwise OR")
             if n["aux"] == ty == row(nodes, n["left"])["type_id"] == row(nodes, n["right"])["type_id"]:

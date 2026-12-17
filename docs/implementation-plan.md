@@ -341,6 +341,18 @@ root owners and relative tails. Both functions returned a deliberately
 stale value when given a matching tag. The checker rejected each hit.
 These are finite comparisons. The two M7 execution theorems remain open.
 
+The same check links the two cache flag operations to the compiler build.
+It requires the exact checked literal shifts, the unsigned column at byte
+164 and the optimized load, mask, compare and OR instructions at bits
+20 and 21. The [four small bodies](../examples/layout_flags/flags.goose)
+isolate these operations for complete source and Wasm proofs. In Bend,
+[FlagField](../src/FlagField.bend) proves that a read tests just the
+selected bit when the tag matches. A write preserves both surrounding
+bit ranges and every other table cell. The reads require a valid row
+whose ID fits a signed 32-bit tag. Writes require a valid row.
+Run `python3 tests/layout_flags.py`
+to check the examples and their negative tests.
+
 The same command also checks [the cached evaluation theorem](../src/LayoutDag.bend)
 in Bend. Every query must have a rank below its caller and a fresh
 result equal to the one assigned to that key. The theorem quantifies

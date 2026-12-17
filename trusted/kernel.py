@@ -280,6 +280,23 @@ def integer_view_read(view, element, nodes, tokens, types):
     return False
 
 
+def flag_store(action, member, index, nodes, tokens):
+    """Reconstruct a single-bit read/modify/write on a u32 column."""
+    if (action["integer"] != 32 or tokens[action["token"]] != "|=" or member["type_id"] != 8
+            or nodes[index["right"]]["kind"] != 17):
+        return False
+    shift = nodes[action["right"]]
+    if (shift["kind"] != 19 or shift["type_id"] != 5 or shift["aux"] != 5
+            or shift["integer"] != 43 or tokens[shift["token"]] != "<<"):
+        return False
+    one, bit = nodes[shift["left"]], nodes[shift["right"]]
+    return (one["integer"] == 1 and 0 <= bit["integer"] < 32
+            and all(n["kind"] == 12 and n["type_id"] == 5 and n["aux"] == n["left"] == n["right"] == -1
+                    for n in (one, bit))
+            and all(n[key] == -1 for n in (shift, one, bit)
+                    for key in ("first", "next", "third", "symbol", "captures", "coerced_type")))
+
+
 def table_layout(field, nodes, tokens, types, writable=False, revision=False):
     """Derive stride, offsets and column ordinals from archived declarations."""
     outer = types[nodes[field]["type_id"]]
@@ -396,9 +413,10 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False):
             index = nodes[member["left"]]
             base = nodes[index["left"]]
             header = nodes[base["left"]] if base["kind"] == 18 else base
-            if (action["integer"] != 36 or action["symbol"] != -1 or tokens[action["token"]] != "="
-                    or member["kind"] != 21 or member["symbol"] not in fields
-                    or member["type_id"] != nodes[action["right"]]["type_id"] or member["type_id"] not in (4, 8)
+            plain = (action["integer"] == 36 and tokens[action["token"]] == "="
+                     and member["type_id"] == nodes[action["right"]]["type_id"] in (4, 8))
+            if (action["symbol"] != -1 or member["kind"] != 21 or member["symbol"] not in fields
+                    or not (plain or flag_store(action, member, index, nodes, tokens))
                     or index["kind"] != 22 or header["kind"] != 21 or header["symbol"] != field):
                 raise ValueError("invalid existing-row assignment")
         layout["revise"] = True

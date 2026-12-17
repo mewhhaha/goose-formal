@@ -1095,6 +1095,10 @@ def arithmetic(op: Op, policy: Policy, +a: Nat, +b: Nat) -> Value:
 # comparison forms separate in the syntax and only combine them here.
 def threshold(op: Op, inclusive: Bool, bits: Nat, x: Nat) -> Value:
   match op inclusive:
+    case BitAnd{32n} False{}:
+      Good{Flags{B.intersect(B.digits(32n,x),B.truncate(32n,B.unit64(bits)))}}
+    case BitOr{32n} False{}:
+      Good{Flags{B.union(B.digits(32n,x),B.truncate(32n,B.unit64(bits)))}}
     case BitOr{64n} False{}:
       Good{Flags{B.union(B.digits(64n,x),B.unit64(bits))}}
     case BitAnd{64n} False{}:
@@ -1212,6 +1216,10 @@ def seeded(width: Nat, bits: List<&2,Bool>, x: Nat) -> Nat:
 # masks to unary naturals can exhaust the kernel before the next OR.
 def combine(b: Value, op: Op, xs: List<&2,Bool>) -> Value:
   match b op:
+    case Good{Word{n}} Eq{}:
+      bit(B.matches(xs,n))
+    case Good{Word{n}} Ne{}:
+      bit(Bool.not(B.matches(xs,n)))
     case Good{Word{n}} BitOr{32n}:
       Good{Flags{B.union(B.truncate(32n,xs),B.digits(32n,n))}}
     case Good{Flags{ys}} BitOr{32n}:

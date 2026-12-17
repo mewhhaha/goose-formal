@@ -2166,6 +2166,34 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   if (requiredRows.includes(name)) {
     assert.throws(() => call(record, BigInt(rows.length)), /unreachable|unexpected import call/);
   }
+} else if (["region_valid", "frame_valid", "remember_region", "remember_frame"].includes(name)) {
+  const mask = 1 << (name.includes("region") ? 20 : 21);
+  const reader = name.endsWith("_valid");
+  const bytes = Buffer.from(instance.exports.memory.buffer);
+  const p = 131, header = 2033, rows = bytes.length - 48;
+  bytes.writeUInt32LE(header, p);
+  tableHeader(bytes, header, rows, 3);
+  bytes.fill(0xa6, rows);
+  const expected = Buffer.from(bytes);
+  for (let i = 0; i < 3; i++) {
+    const tag = rows + 16 * i;
+    for (const id of [-2147483648, -1, i, (i + 1) % 3, 2147483647]) {
+      for (const flags of [0, 1, 0x100000, 0x200000, 0x300000, 0x80000000,
+                           0xaaaaaaaa, 0x55555555, ~mask >>> 0, 0xffffffff]) {
+        bytes.writeInt32LE(id, tag);
+        bytes.writeUInt32LE(flags, tag + 4);
+        expected.writeInt32LE(id, tag);
+        expected.writeUInt32LE(reader ? flags : (flags | mask) >>> 0, tag + 4);
+        for (let repeat = 0; repeat < 2; ++repeat) {
+          const value = reader ? Number(id === i && (flags & mask) !== 0) : undefined;
+          assert.equal(call(p, BigInt(i)), value);
+          assert(bytes.equals(expected));
+          assert.equal(instance.exports.a.value, 0);
+        }
+      }
+    }
+  }
+  assert.throws(() => call(p, 3n), /unreachable|unexpected import call/);
 } else if (name === "cc_memo_prepare") {
   const {p, bytes} = programTables([], [{}, {}, {}], []);
   const first = bytes.readUInt32LE(bytes.readUInt32LE(p + 20));

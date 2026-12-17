@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT))
 from tools import layout_witness as L
 from tools import layout_equations as E
 from tools.coverage_queue import load_build
+from trusted import capture, wasm
 
 
 def reject(reason, func, *args):
@@ -196,14 +197,44 @@ def stale() -> {D.sound(D.Saved{1n,13n,D.EmptyCache{}},answers0()) == True{} : B
           "A repeated rank, changed child answer and stale hit were rejected")
 
 
+def flag_operations(ir, binary, root, index, bit):
+    """Require the checked masks and compiled operations exercised by the flag proofs."""
+    projection = capture.Projection(ir)
+    rows = ir["nodes"]
+    statements = list(capture.chain(rows, rows[rows[root]["right"]]["first"]))
+    guard = rows[statements[1]["left"]]
+    comparison = rows[guard["right"]]
+    read = rows[comparison["left"]]
+    write = statements[-2]
+    assert (guard["integer"], comparison["integer"], rows[comparison["right"]]["integer"]) == (52, 38, 0)
+    assert (read["kind"], read["integer"], write["kind"], write["integer"]) == (19, 49, 36, 32)
+    for op in (read, write):
+        field = rows[op["left"]]
+        assert projection.record(field)["text"] == "cc_memo_flags"
+        assert field["type_id"] == 8 and rows[field["symbol"]]["integer"] == 164
+        assert projection.flag_mask(rows[op["right"]]) == f"G.Power{{{bit}n}}"
+    # Inspect decoded operations so a byte pattern inside an immediate cannot match.
+    reader = binary.body(index)[0]
+    code = wasm.sequence(reader, lambda _: None)
+    reader.done()
+    mask = ["Load32{0n}", f"Power64{{{bit}n}}", "Wrap64{}"]
+    for suffix in (["And32{}", "False32{}", "Ne32{}"], ["Or32{}"]):
+        fragment = ",\n    ".join("W.Step{W." + op for op in mask + suffix)
+        assert code.count(fragment) == 1
+
+
 def check(report, module):
-    _, ir, _, indices = load_build(report, module)
+    _, ir, wasm_module, indices = load_build(report, module)
     bindings = {}
+    masks = {"cc_region_width": 20, "cc_frame_size": 21}
     for i, index in indices.items():
         name = ir["tokens"][ir["nodes"][i]["token"]]["text"]
+        if name in masks:
+            flag_operations(ir, wasm_module, i, index, masks.pop(name))
         if name in ("cc_size_class", "cc_frame_size"):
             assert name not in bindings
             bindings[name] = index
+    assert not masks
     binary = module.parent / "Module.wasm"
     compiler = execute(binary, bindings, ir["types"], ir["nodes"])
     types, nodes, known, shared = examples()

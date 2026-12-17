@@ -1518,6 +1518,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     case Or32{} Push{Flag{b}, Push{OpaqueBit{}, s}}:
       Fork{b, Run{ls, Push{Flag{True{}}, s}, state}, Trap{}}
     # Offset retains the original index until its 32-bit use.
+    case Eq32{} Push{Offset{b}, Push{Full32{a}, s}}:
+      Run{ls, Push{Flag{Nat.is_eq(a,B.low(32n,b))}, s}, state}
     case Ne32{} Push{Offset{b}, Push{Full32{a}, s}}:
       Run{ls, Push{Flag{Nat.is_ne(a,B.low(32n,b))}, s}, state}
     case Ne32{} Push{Flag{+b}, Push{Flag{a}, s}}:
@@ -1789,6 +1791,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Wide{S.signed_shift(x,B.low(6n,n))}, s}, state}
     case Wrap64{} Push{Octet{x}, s}:
       Run{ls, Push{Small{x}, s}, state}
+    case Wrap64{} Push{Power{bits}, s}:
+      Run{ls, Push{Pattern{B.truncate(32n,B.unit64(bits))}, s}, state}
     case Wrap64{} Push{OutputView{len}, s}:
       Run{ls, Push{OutputBase{},s}, state}
     case Wrap64{} Push{Wide{x}, Push{OutputBase{}, s}}:
@@ -1853,6 +1857,12 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Long{B.extend(31n, 32n, x)}, s}, state}
     case Eqz32{} Push{Full32{x}, s}:
       Run{ls, Push{Flag{Nat.is_eq(x, 0n)}, s}, state}
+    case Eqz32{} Push{Pattern{bits}, s}:
+      Run{ls, Push{Flag{B.matches(B.truncate(32n,bits),0n)}, s}, state}
+    case Eq32{} Push{Flag{False{}}, Push{Pattern{bits}, s}}:
+      Run{ls, Push{Flag{B.matches(B.truncate(32n,bits),0n)}, s}, state}
+    case Ne32{} Push{Flag{False{}}, Push{Pattern{bits}, s}}:
+      Run{ls, Push{Flag{Bool.not(B.matches(B.truncate(32n,bits),0n))}, s}, state}
     case Ne32{} Push{Flag{False{}}, Push{Small{x}, s}}:
       Run{ls, Push{Flag{Nat.is_ne(x, 0n)}, s}, state}
     case Eq32{} Push{Flag{False{}}, Push{Small{x}, s}}:

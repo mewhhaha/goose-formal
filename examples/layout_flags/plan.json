@@ -1,0 +1,6 @@
+[
+  {"function":"region_valid", "proofs":"region_valid", "contracts":"region_valid/conditions.json"},
+  {"function":"frame_valid", "proofs":"frame_valid", "contracts":"frame_valid/conditions.json"},
+  {"function":"remember_region", "proofs":"remember_region", "contracts":"remember_region/conditions.json"},
+  {"function":"remember_frame", "proofs":"remember_frame", "contracts":"remember_frame/conditions.json"}
+]

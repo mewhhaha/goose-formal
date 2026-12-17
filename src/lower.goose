@@ -299,6 +299,7 @@ fn table_member(c: Context, base: Node, work: Work&) -> i64, i64 {
 
 fn check_row(ir: IR, row: Node) {
     if row.kind != N_INDEX || row.left < 0 || row.right < 0 || row.ty < 0 || row.coerced >= 0 ||
+       row.integer != 0 || row.symbol >= 0 || row.first >= 0 || row.third >= 0 || row.aux >= 0 ||
        (ir.nodes[row.right].ty != I64 && ir.nodes[row.right].ty != I32) ||
        ir.nodes[row.left].ty < 0 || ir.types[ir.nodes[row.left].ty].element != row.ty ||
        ir.types[row.ty].kind != 8 {
@@ -390,6 +391,27 @@ fn bend_type(ty: i64, memory: bool) -> const u8[:] {
     if (ty >= I8 && ty <= F64) || ty == BYTES { return "Nat"; }
     fail("unsupported type, expected bool, integer, float bits or const u8[:]");
     return "";
+}
+
+// A contextual u32 mask can retain the type i64 on the literal shift.
+// Both the shift and its implicit conversion must be exact.
+fn flag_literal(n: Node) -> bool {
+    return n.kind == N_INTEGER && n.ty == I64 && n.coerced < 0 && n.symbol < 0 &&
+           n.first < 0 && n.left < 0 && n.right < 0 && n.third < 0 && n.next < 0 && n.aux < 0;
+}
+
+fn flag_bit(ir: IR, n: Node) -> i64 {
+    if n.kind != N_BINARY || n.integer != 43 || n.ty != I64 || n.aux != I64 ||
+       n.symbol >= 0 || n.coerced >= 0 || n.first >= 0 || n.third >= 0 || n.next >= 0 ||
+       n.left < 0 || n.right < 0 {
+        reject(ir, n, "expected a constant flag shift");
+    }
+    let one = ir.nodes[n.left];
+    let bit = ir.nodes[n.right];
+    if !flag_literal(one) || !flag_literal(bit) || one.integer != 1 || bit.integer < 0 || bit.integer >= 32 {
+        reject(ir, n, "expected a shifted one representable as u32");
+    }
+    return bit.integer;
 }
 
 fn binary_op(ir: IR, n: Node, shift_count: bool = false) -> const u8[:] {
@@ -749,6 +771,13 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         out.append(str("S.binary(S.", op, "{", 8 << (n.ty - U8), "n}, S.Exact{}, "));
         expr(c, n.left, work, out); out.append(", ");
         expr(c, n.right, work, out); out.push(')');
+    } else if n.kind == N_BINARY && (n.integer == 49 || n.integer == 50) && n.symbol < 0 &&
+              n.ty == U32 && n.aux == U32 && ir.nodes[n.left].ty == U32 && ir.nodes[n.right].ty == I64 {
+        let bit = flag_bit(ir, ir.nodes[n.right]);
+        out.append(if n.integer == 49 { "S.binary(S.BitAnd{32n}, S.Exact{}, " }
+                   else { "S.binary(S.BitOr{32n}, S.Exact{}, " });
+        expr(c, n.left, work, out);
+        out.append(str(", S.power(", bit, "n))"));
     } else if n.kind == N_BINARY && n.integer == 50 && n.ty >= I64 && n.ty <= U64 && n.aux == n.ty &&
               ir.nodes[n.left].ty == n.ty && ir.nodes[n.right].ty == n.ty {
         let width = if n.ty == I64 { 64 } else { 8 << (n.ty - U8) };
@@ -1153,7 +1182,8 @@ fn edit_column(c: Context, n: Node, work: Work&, out: u8[>..]&) {
     let field = ir.nodes[n.left];
     let row = ir.nodes[field.left];
     check_row(ir, row);
-    if n.symbol >= 0 || n.integer != 36 || n.right < 0 || ir.nodes[n.right].ty != field.ty ||
+    let mark = n.integer == 32 && field.ty == U32 && ir.nodes[row.right].kind == N_NAME;
+    if n.symbol >= 0 || n.right < 0 || (!mark && (n.integer != 36 || ir.nodes[n.right].ty != field.ty)) ||
        (field.ty != I32 && field.ty != U32) || field.coerced >= 0 || row.third >= 0 {
         reject(ir, n, "expected a 32-bit column assignment");
     }
@@ -1167,7 +1197,14 @@ fn edit_column(c: Context, n: Node, work: Work&, out: u8[>..]&) {
     expr(c, row.right, work, out);
     if ir.nodes[row.right].ty == I32 { out.push(')'); }
     out.append(str(", S.apply(~S.pair, S.word(", col, "n), "));
-    expr(c, n.right, work, out);
+    if mark {
+        let bit = flag_bit(ir, ir.nodes[n.right]);
+        out.append("S.binary(S.BitOr{32n}, S.Exact{}, ");
+        expr(c, n.left, work, out);
+        out.append(str(", S.power(", bit, "n))"));
+    } else {
+        expr(c, n.right, work, out);
+    }
     out.append(str("))), v", slot, ", ", key, "n)"));
 }
 
