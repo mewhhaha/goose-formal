@@ -15,7 +15,7 @@ from integer_slices import reject_code
 
 LABELS = {"check_const_what": 2, "check_const_kind_name": 4, "cg_host_name": 18,
           "cc_physical_load_name": 2, "cc_parallel_range_name": 18}
-CHAINS = {"source_shader_stage": 3, "source_blessed": 4}
+CHAINS = {"source_shader_stage": 3, "source_blessed": 4, "parse_at_const_assert": 1}
 NAMES = ("parse_coro", "parse_from", "parse_linear_qual", "parse_checkfree", "parse_inline", *LABELS, *CHAINS)
 
 
@@ -112,6 +112,17 @@ def check(directory):
             assert "saved byte view differs" in str(exc), exc
         else:
             raise AssertionError("accepted a different literal in the module")
+    if name == "parse_at_const_assert":
+        assert "matches" in receipt["claims"]
+        reject_code(directory, receipt, [
+            ("42c50052", "42c60052"),  # CONST
+            ("460d0041002105", "470d0041002105"),  # token byte
+            ("42027c220c", "42017c220c"),  # second lookahead
+            ("422452", "422552"),  # assignment
+            ("420d52", "420e52"),  # colon
+        ], "body")
+        print(f"{name} rejected a changed assert literal")
+        return
     if name == "source_blessed":
         assert "names" in receipt["claims"]
         images = {bytes(v["bytes"]): v["address"] for v in target["static_views"]}

@@ -125,6 +125,7 @@
   {"function": "same_bytes", "module": "model.goose", "proofs": "iterate/same"},
   {"function": "source_shader_stage", "module": "sources.goose", "proofs": "static_views/stage"},
   {"function": "source_blessed", "module": "sources.goose", "proofs": "static_views/blessed", "contracts": "static_views/blessed/conditions.json"},
+  {"function": "parse_at_const_assert", "module": "parser.goose", "proofs": "static_views/const_assert", "contracts": "static_views/const_assert/conditions.json"},
   {"function": "cc_parallel_range_name", "module": "codegen_c.goose", "proofs": "static_views/range_name"},
   {"function": "validation_c_identifier", "module": "checker_validation.goose", "proofs": "iterate/identifier"},
   {"function": "bytes_hash", "module": "model.goose", "proofs": "iterate/hash"},

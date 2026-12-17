@@ -56,6 +56,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "PathBranch.bend", "PathMachine.bend", "Token.bend", "TokenMachine.bend",
                      "ByteMatch.bend", "SelectedFlow.bend", "StaticCompare.bend", "StaticViews.bend",
                      "TokenLoop.bend", "TokenSite.bend", "TokenCall.bend", "TokenBranch.bend",
+                     "ParserBounds.bend", "ParserLiteral.bend", "ParserMachine.bend", "LookMachine.bend",
                      "ByteScan.bend", "Each.bend", "Window.bend", "TokenWindow.bend", "WindowMachine.bend", "TokenCompare.bend", "KeywordMachine.bend",
                      "CompareMachine.bend", "Names.bend", "NameMachine.bend", "Intern.bend",
                      "Rehash.bend", "Vacancy.bend", "Relocation.bend", "Capacity.bend", "Occupancy.bend", "Buckets.bend")

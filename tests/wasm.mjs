@@ -252,6 +252,62 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     assert(bytes.equals(before));
   }
   console.log(name, cases, "signed lookahead cases passed");
+} else if (name === "parse_at_const_assert") {
+  const {p, c, bytes, readOnly} = programTables([], [], []);
+  // Separate stores, nonzero cursor, and different garbage in each row.
+  const text = bytes.length - 128, rows = text - 4 * 32, kinds = rows - 4 * 32;
+  bytes.writeUInt32LE(1173, p);
+  bytes.writeUInt32LE(1213, p + 12);
+  tableHeader(bytes, 1173, text, 128);
+  tableHeader(bytes, 1213, rows, 4);
+  bytes.fill(0x5b, rows, text);
+  bytes.fill(0xb5, kinds, rows);
+  bytes.writeUInt32LE(kinds, c + 24);
+  bytes.writeUInt32LE(4, c + 28);
+  bytes.writeBigInt64LE(1n, c + 8);
+  const token = (i, start, word) => {
+    bytes.writeInt32LE(start, rows + 32 * i + 8);
+    bytes.writeInt32LE(start + word.length, rows + 32 * i + 12);
+    bytes.write(word, text + start, "latin1");
+  };
+  const variations = word => [word, "", word + "!", ...Array.from(word, (_, i) =>
+    word.slice(0, i) + String.fromCharCode(word.charCodeAt(i) ^ 0x80) + word.slice(i + 1))];
+  let calls = 0;
+  function check(kind, half, end, next, last, expected) {
+    bytes[c + 32] = kind;
+    bytes[c + 37] = half;
+    bytes.writeBigInt64LE(BigInt(end), c + 16);
+    bytes[kinds + 94] = next;
+    bytes[kinds + 126] = last;
+    assert.equal(call(p, c), Number(expected));
+    assert.equal(instance.exports.a.value, 0);
+    calls++;
+  }
+  token(1, 7, "const");
+  for (const word of variations("assert")) {
+    token(2, 19, word);
+    for (const kind of [1, 69]) for (const half of [0, 1]) for (const end of [2, 3, 4]) {
+      const match = kind === 69 && half === 0 && end > 2 && word === "assert";
+      for (let k = 0; k < 256; ++k) {
+        check(kind, half, end, k, 0, match && k === 1);
+        check(kind, half, end, 1, k, match && (end === 3 || (k !== 13 && k !== 36)));
+      }
+    }
+  }
+  // An invalid span is irrelevant when the current or next kind fails.
+  token(2, 19, "assert");
+  bytes.writeInt32LE(129, rows + 76);
+  check(1, 0, 4, 1, 0, false);
+  check(69, 0, 4, 0, 0, false);
+  bytes[kinds + 94] = 1;
+  readOnly(() => assert.throws(() => call(p, c), /unreachable|unexpected import call/));
+  token(2, 19, "assert");
+  // A logical end must win before an out-of-bounds kind load.
+  bytes.writeUInt32LE(3, c + 28);
+  check(69, 0, 3, 1, 36, true);
+  bytes.writeBigInt64LE(4n, c + 16);
+  readOnly(() => assert.throws(() => call(p, c), /unreachable|unexpected import call/));
+  console.log(name, "passed", calls, "lookahead calls and two reached faults");
 } else if (["parse_coro", "parse_from", "parse_linear_qual", "parse_checkfree", "parse_inline"].includes(name)) {
   const {p, c, bytes} = programTables([], [], []);
   const [keyword, kinds] = {
