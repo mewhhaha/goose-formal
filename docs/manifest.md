@@ -28,6 +28,29 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## Type layout cache writes
+
+At `cfc6bf7`, Gooxedo replayed **284 of 2,803** functions (10.13%) on
+`goose-to-wasm` commit `2ac9298`. **2,519 remain unverified**. Source
+projection accepted 294. All prior proofs survived. Of the 284, 163
+require no source entry condition and 121 require one. The 214 captured
+call pairs include 148 unconditional pairs, 50 with matching entry
+conditions and 16 specializations.
+
+The new proofs cover `cc_memo_prepare`, `cc_memo_set2` and
+`cc_memo_set_bool`. They specify the [complete revised table](trust.md#editing-a-column-without-appending).
+The numeric and Boolean setters passed 9,324 and 2,664 focused writes,
+respectively. Nine altered IR projections and eight type-correct edits of
+the optimized setters failed. Recompiling with a one-bit mask or reversed
+Boolean encoding failed the source law in each case.
+
+The build took 459 seconds and full replay took 509 seconds with six
+workers alongside other jobs. Both checked 264 runtime cases, five
+compiled programs and a hosted self-build. M0 through M6 passed.
+[Separate layout checks](implementation-plan.md#checking-the-layout-equations-on-a-compiler-build)
+cover the ranked equations and exercise the two M7 routines on the
+compiler's type graph. Neither recursive routine counts toward the 284.
+
 ## Saturating flag fields and the minimum specialization
 
 At `adb697d`, full replay checked **281 of 2,803** functions (10.02%)
@@ -809,6 +832,7 @@ preservation obligations.
 | 142bc3c | 285 | 278 | 278 | 278 | 2,525 |
 | 28852e7 | 288 | 280 | 280 | 280 | 2,523 |
 | adb697d | 289 | 281 | 281 | 281 | 2,522 |
+| cfc6bf7 | 294 | 284 | 284 | 284 | 2,519 |
 
 At the 215-body checkpoint the captured direct calls included 116 unconditional pairs, seven
 conditional pairs with matching rules and three pairs reaching a
