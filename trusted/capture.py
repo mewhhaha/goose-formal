@@ -1619,8 +1619,8 @@ class Projection:
                         and row(self.nodes, n["left"])["type_id"] == 1, "expected a guarded writer action")
                 test = self.term(n["left"], scope)
                 actions = list(chain(self.nodes, block["first"]))
-                if len(actions) == 1 and actions[0]["kind"] == 36:
-                    slot, update = self.local_assign(actions[0], scope)
+                if len(actions) == 1 and actions[0]["kind"] in (27, 36):
+                    slot, update = self.writer_update(actions[0], scope)
                     value = f"G.If{{{test}, {update}, G.Name{{{slot}n}}}}"
                 else:
                     require(len(actions) in (1, 2), "expected an early writer return")
@@ -1641,6 +1641,25 @@ class Projection:
         for prefix in reversed(prefixes):
             tree = f"{prefix}\n    {tree}}}"
         return tree
+
+    def writer_update(self, n, scope):
+        """Join branches only when all assignments change the same live local."""
+        self.record(n)
+        require(n["next"] == n["coerced_type"] == -1 and n["type_id"] == 0,
+                "expected a single unconverted local update")
+        if n["kind"] == 36:
+            return self.local_assign(n, scope)
+        if n["kind"] == 11:
+            return self.writer_update(row(self.nodes, n["first"]), scope)
+        require(n["kind"] == 27 and row(self.nodes, n["left"])["type_id"] == 1
+                and row(self.nodes, n["right"])["kind"] == 11, "expected a local update branch")
+        test = self.term(n["left"], scope)
+        slot, yes = self.writer_update(row(self.nodes, n["right"]), scope)
+        no = f"G.Name{{{slot}n}}"
+        if n["third"] >= 0:
+            other, no = self.writer_update(row(self.nodes, n["third"]), scope)
+            require(slot == other, "conditional branches change different locals")
+        return slot, f"G.If{{{test}, {yes}, {no}}}"
 
     def writer_choice(self, n, scope, out):
         self.record(n)

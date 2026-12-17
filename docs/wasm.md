@@ -972,6 +972,20 @@ step, which instantiates both bounds at ten. The wrapping equality also
 covers payloads outside the entry condition. The output needs 21 free
 bytes, regardless of the size of the subsequent payload.
 
+### Choosing address instructions
+
+The [address opcode proof](../examples/emission/op) follows a mutable
+local through a nested conditional. The source readers require one
+assignment per branch to the same live local. A skipped branch keeps
+the previous value. The proof uses the upper bound in each range to
+show that the selected addition cannot overflow a signed i64.
+
+On a narrow target `wa_op` emits the low byte unchanged. On a wide
+target the inclusive ranges 0x45–0x4f and 0x67–0x78 map to 0x50–0x5a
+and 0x79–0x8a respectively. Comparisons use the entire signed input
+before the final mask. The Wasm proof checks the inverted branches,
+local assignments and byte store, including the preserved prefix.
+
 ### Writing instructions with immediates
 
 The [opcode](../examples/emission/instruction) and [memory](../examples/emission/memory)

@@ -3123,19 +3123,30 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     }
   }
   console.log(name, checks, "memory comparisons");
-} else if (name in wordOps || name in memarg || ["wb_u", "wb_s", "wb_op", "wb_mem", "wb_pair", "wb_triplet", "wb_copy", "wb_fill"].includes(name)) {
+} else if (name in wordOps || name in memarg || ["wa_op", "wb_u", "wb_s", "wb_op", "wb_mem", "wb_pair", "wb_triplet", "wb_copy", "wb_fill"].includes(name)) {
   const memory = instance.exports.memory.buffer;
   const actual = Buffer.from(memory);
   const expected = Buffer.from(actual);
   const literal = {wb_copy: [0xfc, 10, 0, 0], wb_fill: [0xfc, 11, 0]}[name];
   const integer = name === "wb_u" || name === "wb_s";
   const immediate = {wb_op: 11, wb_mem: 12}[name];
-  const reserve = {ws_ptr: 12, wa_truth: 2, wa_load: 12, wa_store: 12, wc_load: 12, wc_store: 12,
+  const reserve = {ws_ptr: 12, wa_op: 1, wa_truth: 2, wa_load: 12, wa_store: 12, wc_load: 12, wc_store: 12,
                    ws_load: 31, ws_store: 31};
   const width = literal?.length ?? immediate ?? reserve[name] ??
     (name in wordOps ? 1 : integer ? 10 : name === "wb_pair" ? 2 : 3);
   const vectors = [];
-  if (name === "wc_load" || name === "wc_store") {
+  if (name === "wa_op") {
+    assert.equal(signature.globals[0].name, "cg_wide");
+    const mapped = new Map();
+    for (let i = 0; i < 11; i++) mapped.set(BigInt(0x45 + i), 0x50 + i);
+    for (let i = 0; i < 18; i++) mapped.set(BigInt(0x67 + i), 0x79 + i);
+    const values = Array.from({length: 256}, (_, i) => BigInt(i));
+    values.push(-1n, -(1n << 63n), (1n << 63n) - 1n, 0x145n, -0x99n);
+    for (const op of values) {
+      const byte = Number(BigInt.asUintN(8, op));
+      vectors.push([[op], [byte], 0], [[op], [mapped.get(op) ?? byte], 1]);
+    }
+  } else if (name === "wc_load" || name === "wc_store") {
     assert.equal(signature.globals[0].name, "cg_wide");
     for (const wide of [0, 1]) {
       const stride = wide ? 8n : 4n;

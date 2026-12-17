@@ -103,6 +103,7 @@
   {"function": "wa_truth", "module": "codegen.goose", "proofs": "emission/address"},
   {"function": "ws_ptr", "module": "codegen.goose", "proofs": "emission/address"},
   {"function": "wa_load", "module": "codegen.goose", "proofs": "emission/memarg"},
+  {"function": "wa_op", "module": "codegen.goose", "proofs": "emission/op"},
   {"function": "wa_store", "module": "codegen.goose", "proofs": "emission/memarg"},
   {"function": "wc_load", "module": "codegen.goose", "proofs": "emission/control", "contracts": "emission/control/wc_load.json"},
   {"function": "wc_store", "module": "codegen.goose", "proofs": "emission/control", "contracts": "emission/control/wc_store.json"},

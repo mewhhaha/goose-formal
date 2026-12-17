@@ -1114,6 +1114,10 @@ caller-specific rewrites. Full pass preservation remains open.
 - The [address and slice load and store writers](examples/emission/memarg)
   choose the opcode, alignment and optional SIMD prefix for each target,
   then append the shortest unsigned encoding of the offset.
+- [`wa_op`](examples/emission/op) maps the 11 i32 comparison opcodes and
+  18 i32 integer operations to their i64 equivalents on a wide target.
+  All other inputs retain their low byte. The proof covers every i64
+  bit pattern.
 - The [control word writers](examples/emission/control) `wc_load` and
   `wc_store` take a word index. They multiply it by four or eight
   before encoding the byte offset. Their [range proof](docs/wasm.md#writing-instructions-with-immediates)

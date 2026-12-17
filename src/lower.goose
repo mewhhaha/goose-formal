@@ -1593,6 +1593,28 @@ fn emit_growth(ir: IR, index: i64, out: u8[>..]&) {
     }
 }
 
+// A chain of conditional assignments can replace a single local.
+// The unselected path always reads the original binding.
+recursive fn writer_update(c: Context, id: i64, work: Work&, out: u8[>..]&) -> Binding {
+    let ir = c.ir;
+    let n = ir.nodes[id];
+    if n.next >= 0 || n.ty != 0 || n.coerced >= 0 { reject(ir, n, "expected one local update"); }
+    if n.kind == N_ASSIGN { return local_assignment(c, n, -1, work, out); }
+    if n.kind == N_BLOCK && n.first >= 0 { return writer_update(c, n.first, work, out); }
+    if n.kind != N_IF || n.left < 0 || ir.nodes[n.left].ty != BOOL ||
+       n.right < 0 || ir.nodes[n.right].kind != N_BLOCK { reject(ir, n, "expected a local update branch"); }
+    out.append("S.choose("); expr(c, n.left, work, out); out.append(", ");
+    let yes = writer_update(c, n.right, work, out);
+    out.append(", ");
+    if n.third < 0 { out.append(str("v", latest(c.bindings, yes.symbol))); }
+    else {
+        let no = writer_update(c, n.third, work, out);
+        if no.symbol != yes.symbol { reject(ir, n, "conditional branches change different locals"); }
+    }
+    out.push(')');
+    return yes;
+}
+
 fn emit_writer(ir: IR, index: i64, work: Work&, result: u8[>..]&) {
     let f = ir.nodes[index];
     var bindings: Binding[>..] = [];
@@ -1653,6 +1675,18 @@ fn emit_writer(ir: IR, index: i64, work: Work&, result: u8[>..]&) {
             }
             op = ir.nodes[action.right].first;
             condition = action.left;
+            if ir.nodes[op].kind == N_IF {
+                let context = Context { ir, bindings, f, cell };
+                out.append("S.bind(S.choose(");
+                expr(context, condition, work, out);
+                out.append(", ");
+                let item = writer_update(context, op, work, out);
+                out.append(str(", v", latest(bindings, item.symbol), "), +v", bindings.len, " => "));
+                bindings.push(item);
+                closes++;
+                id = action.next;
+                continue;
+            }
             if ir.nodes[op].kind != N_ASSIGN {
                 out.append("S.choose(");
                 expr(Context { ir, bindings, f, cell }, condition, work, out);
