@@ -1154,6 +1154,7 @@ def compiler_runtime(name, folder):
     import memo_updates
     import node_walks
     import packing
+    import paged
 
     if name in control_words.NAMES:
         control_words.check(folder)
@@ -1163,6 +1164,8 @@ def compiler_runtime(name, folder):
         memo_updates.check(folder)
     elif name in ("check_place_root", "check_reference_kind", "append_child"):
         node_walks.check(folder)
+    elif name == "life_paged_get":
+        paged.check(folder)
     elif name in events.CASES:
         events.check(folder)
     elif name in list_links.CASES:

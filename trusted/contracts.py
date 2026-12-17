@@ -140,11 +140,15 @@ def condition(expr, args):
     if op == "cell":
         require(len(expr) == 4 and type(expr[3]) is str, "cell expects a table, index and column")
         tab, field = condition(expr[1], args)
-        require(tab == "table" and isinstance(expr[1], list) and expr[1][0] == "field",
-                "cell expects an observed table field")
-        column = (*expr[1][1:], expr[3])
-        require(column in args, f"unknown or unobserved column {expr[3]!r}")
-        domain, ordinal = args[column]
+        if tab == "i32-slice" and field[0] == "G.Name":
+            require(expr[3] == "value", "expected the value column of an i32 slice")
+            domain, ordinal = "i32", 0
+        else:
+            require(tab == "table" and isinstance(expr[1], list) and expr[1][0] == "field",
+                    "cell expects an observed table field or i32 slice")
+            column = (*expr[1][1:], expr[3])
+            require(column in args, f"unknown or unobserved column {expr[3]!r}")
+            domain, ordinal = args[column]
         kind, key = condition(expr[2], args)
         require(kind in ("i32", "i64"), "cell expects a signed row index")
         if kind == "i32":
@@ -176,6 +180,15 @@ def condition(expr, args):
         return "i32", ("G.Widen16", *terms)
     if op == "widen" and kinds == ["i32"]:
         return "i64", ("G.Widen32", *terms)
+    if op == "i64.shr":
+        require(kinds == ["i64", "word"] and type(expr[2]) is int and 0 <= expr[2] < 64,
+                "i64.shr expects a signed i64 and a constant count from 0 to 63")
+        return "i64", ("G.SignedShr", *terms)
+    if op == "i64.and":
+        require(len(kinds) == 2 and all(kind == "i64" or type(arg) is int
+                                       for kind, arg in zip(kinds, expr[1:])),
+                "i64.and expects two signed i64 operands")
+        return "i64", ("G.Binary", ("S.BitAnd", 64), *terms)
     if op in ("add-safe", "sub-safe", "i64.add", "i64.sub"):
         require(len(kinds) == 2 and all(kind == "i64" or type(arg) is int
                                        for kind, arg in zip(kinds, expr[1:])),
@@ -203,7 +216,7 @@ def condition(expr, args):
         return "word", ("G.Endpoint", *terms)
     if op == "!" and kinds == ["bit"]:
         return "bit", ("G.Not", *terms)
-    if op == "len" and kinds in (["bytes"], ["table"]):
+    if op == "len" and kinds in (["bytes"], ["table"], ["i32-slice"]):
         return "i64", ("G.Length", *terms)
     if op == "data" and kinds == ["cursor"]:
         return "bytes", ("G.First", *terms)
@@ -233,7 +246,7 @@ def describe(expr):
         return json.dumps(expr)
     op = expr[0]
     operands = [describe(e) for e in expr[1:]]
-    if op in ("add-safe", "sub-safe", "i64.add", "i64.sub"):
+    if op in ("add-safe", "sub-safe", "i64.add", "i64.sub", "i64.shr", "i64.and"):
         return f"{op}({operands[0]}, {operands[1]})"
     if op == "cursor-result":
         return f"({operands[0]}, advance({operands[1]}, {operands[2]}, {operands[3]}))"
@@ -306,6 +319,7 @@ def argument_types(fn, params, capture):
     for position, param in enumerate(params):
         ty = param["type"]
         kind = {"bool": "bit", "const u8[:]": "bytes", "u8[:]": "bytes", "i64": "i64",
+                "const i32[:]": "i32-slice",
                 "i16": "i16", "i32": "i32", "u8": "word", "u16": "word", "u32": "word", "u64": "word"}.get(ty)
         if fn.get("reference") and ty == fn["reference"]["name"]:
             kind = "cursor"

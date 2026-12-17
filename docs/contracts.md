@@ -509,6 +509,8 @@ a parameter or a JSON array with the operation first.
 | `["+", a, b]` | Addition of natural magnitudes without truncation |
 | `["add-safe", x, y]`, `["sub-safe", x, y]` | Whether the mathematical signed result is representable in i64 |
 | `["i64.add", x, y]`, `["i64.sub", x, y]` | Signed sum or difference, checked for overflow under the exact policy |
+| `["i64.shr", x, n]` | Arithmetic right shift of an i64 by a constant from 0 to 63 |
+| `["i64.and", x, y]` | Bitwise AND with an i64 result, usable in signed arithmetic |
 | `["mask", width, a, b]` | Bitwise AND of the two words truncated to 8, 16, 32 or 64 bits |
 | `["<=", a, b]` and `<`, `>`, `>=`, `==`, `!=` | Compare natural magnitudes. Equality and inequality also accept two Booleans. |
 | `["negative", x]`, `["positive", x]` | Strict signed comparison of an i32 or i64 with zero |
@@ -517,8 +519,8 @@ a parameter or a JSON array with the operation first.
 | `["acyclic", table, column, start, test]` | [The selected path](#paths-in-either-direction) stays in bounds and never repeats |
 | `["signed<", x, y]` and `signed<=`, `signed>`, `signed>=` | Signed comparisons of two i32 or two i64 expressions. One operand may be a small literal. |
 | `["field", "p", "name"]` | Observed scalar or table member of a record parameter |
-| `["cell", table, index, "column"]` | Read an observed column (`value` for integer elements) at an i32 or i64 index. An i32 index is sign-extended. |
-| `["len", xs]` | Length of a byte slice or table, usable as i64 in signed comparisons |
+| `["cell", table, index, "column"]` | Read an observed column (`value` for integer elements, including a `const i32[:]` parameter) at an i32 or i64 index. An i32 index is sign-extended. |
+| `["len", xs]` | Length of a byte slice, a `const i32[:]` slice or a table, usable as i64 in signed comparisons |
 | `["data", r]`, `["position", r]` | Slice and position of a cursor reference |
 
 Ordinary comparisons use the natural magnitudes of integer bit patterns.

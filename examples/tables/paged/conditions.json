@@ -1,0 +1,9 @@
+[
+  {"function": "life_paged_get", "requires":
+    ["||", ["negative", "k"],
+      ["||", ["signed>=", ["i64.shr", "k", 10], ["len", "dir"]],
+        ["&&", ["<", ["i64.shr", "k", 10], ["len", "dir"]],
+          ["||", ["negative", ["widen", ["cell", "dir", ["i64.shr", "k", 10], "value"]]],
+            ["<", ["i64.add", ["widen", ["cell", "dir", ["i64.shr", "k", 10], "value"]],
+                  ["i64.and", "k", 1023]], ["len", "pool"]]]]]]}
+]

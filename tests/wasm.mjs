@@ -322,6 +322,42 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     }
   }
   console.log(name, cases, "identifier and token comparisons passed");
+} else if (name === "life_paged_get") {
+  const bytes = Buffer.from(instance.exports.memory.buffer);
+  const pool = Array.from({length: 2050}, (_, i) => i % 2 ? -i * 3 : i * 7);
+  pool[0] = -2147483648;
+  pool[1023] = 2147483647;
+  const dir = [0, -1, 1024, 2, -2147483648, 2147483647, 2049];
+  const keys = [ids[0], -1n, 1n << 32n, ids.at(-1)];
+  for (let page = 0n; page <= dir.length; page++) {
+    for (const slot of [0n, 1n, 511n, 512n, 1022n, 1023n]) keys.push(page * 1024n + slot);
+  }
+  let valid = 0, invalid = 0;
+  for (const nd of [0, 1, dir.length]) {
+    for (const np of [0, 1, 1023, 1024, 2048, pool.length]) {
+      const base = bytes.length - 4 * np;
+      const start = base - 4 * nd - 9;
+      dir.slice(0, nd).forEach((v, i) => bytes.writeInt32LE(v, start + 4 * i));
+      pool.slice(0, np).forEach((v, i) => bytes.writeInt32LE(v, base + 4 * i));
+      const d = BigInt(start) | (BigInt(nd) << 32n);
+      const p = BigInt(base) | (BigInt(np) << 32n);
+      const before = Buffer.from(bytes);
+      for (const k of keys) {
+        const page = k / 1024n;
+        const off = k < 0n || page >= nd ? -1 : dir[page];
+        const index = off + Number(k % 1024n);
+        if (off >= 0 && index >= np) {
+          assert.throws(() => call(d, p, k), /unreachable|unexpected import call/);
+          invalid++;
+        } else {
+          assert.equal(call(d, p, k), off < 0 ? -1n : BigInt(pool[index]));
+          valid++;
+        }
+      }
+      assert(bytes.equals(before));
+    }
+  }
+  console.log(name, valid, "paged reads and", invalid, "invalid accesses passed");
 } else if (name === "life_fn_owned_by" || name === "life_par_dec_root") {
   const owner = name === "life_fn_owned_by";
   const values = owner ? [-2147483648n, -1n, 0n, 2147483647n]
