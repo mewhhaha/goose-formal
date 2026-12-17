@@ -331,8 +331,10 @@ def prepare(ls: Locals, base: State) -> State:
     # arguments. Its Wasm parameter index follows declaration order.
     case SetAt{i, Mutable{ptr, 0n, fields}, rest}:
       Editing{Saved{}, fields}
-    # Later scalar parameters are pushed above earlier record parameters.
-    # A read-only slot of any type must leave the output selection intact.
+    # Bindings are pushed in parameter order. Below parameter zero
+    # a nested call may retain its caller's environment.
+    case SetAt{0n, value, rest}:
+      base
     case SetAt{i, value, rest}:
       prepare(rest,base)
     case _:
