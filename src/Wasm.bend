@@ -1430,6 +1430,13 @@ def shl64(value: Slot, count: Nat) -> Slot:
 def shifted_value(x: Nat, n: Nat) -> Nat:
   B.low(64n,B.shift(B.low(6n,n),x))
 
+# A pointer may only be packed with a length shifted into the upper half.
+# Defer this check until the other operand is known to be a pointer.
+def packed_shift(k: Nat, valid: Flow) -> Flow:
+  match k:
+    case 32n: valid
+    case _: Trap{}
+
 def shr64(value: Slot, count: Nat) -> Slot:
   match value count:
     case Long{x} n: Long{B.high(B.low(6n,n),x)}
@@ -1656,8 +1663,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     # a 32-bit byte count. Preserve both until the final memory.copy.
     case Extend32{} Push{Frame{at}, s}:
       Run{ls, Push{SliceBase{at}, s}, state}
-    case Or64{} Push{Shifted64{+n,32n}, Push{SliceBase{at}, s}}:
-      Fork{Nat.is_le(n,scratch()), Run{ls, Push{FrameView{at,n}, s}, state}, Trap{}}
+    case Or64{} Push{Shifted64{+n,k}, Push{SliceBase{at}, s}}:
+      packed_shift(k,Fork{Nat.is_le(n,scratch()), Run{ls, Push{FrameView{at,n}, s}, state}, Trap{}})
     case Wrap64{} Push{FrameView{at, n}, s}:
       Run{ls, Push{Frame{at}, s}, state}
     case Extend32{} Push{Offset{n}, s}:
@@ -2030,9 +2037,9 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Low{ptr, 0n, data}, s}, state}
     case Extend32{} Push{Address{ptr, at, data}, s}:
       Run{ls, Push{Low{ptr, at, data}, s}, state}
-    case Or64{} Push{Shifted64{+n,32n}, Push{Low{ptr, +at, +data}, s}}:
-      Fork{Nat.is_le(Nat.add(at, n), S.count(data)),
-        Run{ls, Push{Region{ptr, at, n, data}, s}, state}, Trap{}}
+    case Or64{} Push{Shifted64{+n,k}, Push{Low{ptr, +at, +data}, s}}:
+      packed_shift(k,Fork{Nat.is_le(Nat.add(at, n), S.count(data)),
+        Run{ls, Push{Region{ptr, at, n, data}, s}, state}, Trap{}})
     case Drop{} Push{x, s}:
       Run{ls, s, state}
     case Add32{} Push{Small{8n}, Push{Dest{addr, 0n}, s}}:

@@ -1091,7 +1091,7 @@ class Projection:
             output = slots[writable[0]]
             if len(references) == 1:
                 self.editable.add(output)
-            for n in statements:
+            for n in self.edit_prefix(fn, statements, scope, output, prefixes):
                 if n["kind"] == 33:
                     self.record(n)
                     actions = list(chain(self.nodes, n["first"]))
@@ -1642,6 +1642,46 @@ class Projection:
             old = pair(tab, pair(first, last))
             return f"G.If{{{early}, G.Return{{{old}}}, {branch}}}"
         return f"G.Let{{3n, {length}, G.Let{{4n, G.PushRow{{{tab}, {payload}}}, {branch}}}}}"
+
+    def edit_prefix(self, fn, statements, scope, slot, prefixes):
+        """A setter may skip its only store or compute it in local bindings.
+
+        Keep the entire suffix under each early return. A frozen table
+        need not admit the index used by the first initializer.
+        """
+        last = statements[-1]
+        if (slot not in self.editable or last["kind"] != 36
+                or (field := row(self.nodes, last["left"]))["kind"] != 21
+                or row(self.nodes, field["left"])["kind"] != 22
+                or not any(n["kind"] == 10 or
+                           (n["kind"] == 27 and row(self.nodes, n["right"])["type_id"] == -1)
+                           for n in statements[:-1])):
+            return statements
+        for n in statements[:-1]:
+            self.record(n)
+            if n["kind"] == 10:
+                require(n["type_id"] in TYPES and not n["flags"] & (1 << 23)
+                        and row(self.nodes, n["right"])["type_id"] == n["type_id"],
+                        "expected an unconverted scalar binding before the store")
+                value = self.term(n["right"], scope)
+                local = self.bind(fn, n, 10, scope, mutable=bool(n["flags"] & 1))
+            elif n["kind"] == 27 and (block := row(self.nodes, n["right"]))["type_id"] == -1:
+                require(n["type_id"] == 0 and n["third"] == n["coerced_type"] == n["captures"] == -1
+                        and row(self.nodes, n["left"])["type_id"] == 1
+                        and block["kind"] == 11 and block["next"] == -1, "expected a void return guard")
+                self.record(block)
+                ret = row(self.nodes, block["first"])
+                require(self.record(ret)["text"] == "return" and ret["kind"] == 33
+                        and ret["symbol"] == fn["symbol"] and ret["type_id"] == 0
+                        and all(ret[k] == -1 for k in ("next", "first", "left", "right", "third", "aux",
+                                                       "captures", "coerced_type")), "expected a bare return")
+                prefixes.append(f"G.If{{{self.term(n['left'], scope)}, G.Name{{{slot}n}},")
+                continue
+            else:
+                require(n["kind"] == 27, "expected a local update before the store")
+                local, value = self.local_choice(n, scope, fn, linked=True)
+            prefixes.append(f"G.Let{{{local}n, {value},")
+        return [last]
 
     def edit_action(self, n, scope, slot):
         token = self.record(n)

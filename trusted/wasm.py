@@ -602,6 +602,13 @@ def limits():
   %Equal.sym(S.Value, {invocation}, {goose}, {prefix}execution({arguments})) : {{{hole} == {success} : {result}}}
   {transfer}
 """
+        # An existing-row proof can execute on arbitrary words first, then
+        # specialize to the actual ABI. The audited inputs below still perform
+        # every conversion. A helper mismatch fails the final execution proof.
+        words = ""
+        if manual and capture.revision is not None and "S.bits64(" in locals_:
+            raw = re.sub(r"S\.bits64\((p\d+)\)", r"\1", locals_)
+            words = f"\ndef word_inputs({', '.join(params)}) -> W.Locals:\n  {raw}\n"
         program = f"""import Base
 import ./Semantics.bend as S
 import ./Goose.bend as G
@@ -615,7 +622,7 @@ import ./Encode.bend as E
 
 def inputs({", ".join(params)}) -> W.Locals:
   {locals_}
-
+{words}
 law linkage:
   {{E.calls(code()) == [{links}] : List<&2, E.Binding>}}
 

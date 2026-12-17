@@ -2558,6 +2558,47 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     }
   }
   assert.throws(() => call(p, 3n, 0, 1), /unreachable|unexpected import call/);
+} else if (["cg_memo_write", "cg_memo_set"].includes(name)) {
+  const setter = name === "cg_memo_set";
+  const terms = setter ? [0, 1] : [0n, 1n, 2n, 3n, 4n, -1n, -(1n << 63n)];
+  const types = [0x1a5a5n, 0x2ffffn, 0x3n, 0x5acden, -1n, 0x60000n].map(memo => ({memo}));
+  const {p, bytes, readOnly} = programTables([], types, []);
+  const rows = bytes.readUInt32LE(bytes.readUInt32LE(p + 20));
+  const [freeze] = signature.globals;
+  assert.equal(freeze.name, "cg_type_memos_frozen");
+  let cases = 0;
+  for (const frozen of [0, 1]) {
+    bytes[freeze.address] = frozen;
+    readOnly(() => {
+      for (let i = 0; i < types.length; i++) {
+        const {memo} = types[i];
+        const at = rows + 180 * i + 152;
+        const id = BigInt(i);
+        const tag = (id + 1n) * 65536n;
+        const base = memo >= tag && memo < tag + 65536n ? memo : tag;
+        for (let n = 0n; n < 32n; ++n) for (const v of terms) {
+          const value = setter ? (v ? 3n : 1n) : v;
+          const weight = 4n ** n;
+          const keep = base - ((base / weight) % 4n) * weight;
+          const expected = frozen ? memo : BigInt.asIntN(64, keep | value * weight);
+          assert.equal(call(p, id, n, v), setter ? v : undefined);
+          assert.equal(bytes.readBigInt64LE(at), expected);
+          bytes.writeBigInt64LE(memo, at);
+          ++cases;
+        }
+      }
+      if (frozen) {
+        // A load through either bad receiver would trap before the final store.
+        for (const bad of [bytes.length - 1, bytes.length]) for (const id of [-1n, 0n, 6n, 1n << 32n]) {
+          for (const v of terms) {
+            assert.equal(call(bad, id, -1n, v), setter ? v : undefined);
+            ++cases;
+          }
+        }
+      }
+    });
+  }
+  console.log(`${name} passed ${cases} cases with frozen, stale and matching keys.`);
 } else if (["cc_memo_get2", "cg_memo_bits", "cg_memo_get"].includes(name)) {
   const types = [0n, 1n, 2n, 3n, 0xace4n, 0xffffn, 0x80000000n, -1n].map((flags, i) => ({
     memoId: i, memoFlags: Number(BigInt.asIntN(32, flags)),

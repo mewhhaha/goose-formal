@@ -1,0 +1,12 @@
+[
+  {"function":"cg_memo_set","requires":
+    ["||","cg_type_memos_frozen",
+      ["&&",["<","id",["len",["field","p","types"]]],
+        ["&&",["add-safe","id",1],
+          ["&&",["add-safe","predicate","predicate"],["<",["i64.add","predicate","predicate"],64]]]]]},
+  {"function":"cg_memo_write","requires":
+    ["||","cg_type_memos_frozen",
+      ["&&",["<","id",["len",["field","p","types"]]],
+        ["&&",["add-safe","id",1],
+          ["&&",["add-safe","predicate","predicate"],["<",["i64.add","predicate","predicate"],64]]]]]}
+]

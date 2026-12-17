@@ -1139,3 +1139,29 @@ for 64-bit OR. The theorem `word_or_bits` shows equality with pointwise
 Boolean union at every width. Delaying expansion until the left word is
 known lets the checker compare a shared expression before enumerating its
 bits. The rotation proof uses the theorem to keep its original specification.
+
+## Packed type memos
+
+The `cg_memo_write` and `cg_memo_set` proofs cover an early void return,
+local assignments, and an update to an existing type row. The library's
+freeze flag is an explicit input. If set, it protects even an invalid row
+index. Otherwise the index must select an existing type, the increment and
+doubling must fit signed arithmetic, and the doubled predicate must be in
+the range 0 through 63. The setter returns its original boolean.
+
+The key is the signed upper 48 bits of the old word compared with the
+incremented row index. A mismatch initializes a clean word with that key.
+The raw writer permits any payload, which can affect more than two bits.
+For a boolean the payload is 1 or 3. The setter's `isolated` law describes
+the exact post-state as a low slice, two payload bits and a high slice.
+With a matching key the untouched bits come from the old word. With a
+stale key they come from the clean word. The eight slots in the low 16
+bits leave the key intact. The proof does not assume that writing a
+higher slot preserves the key.
+
+`Target.word_inputs` lets the proofs execute the optimized instructions
+on arbitrary machine words. The final execution theorem still uses the
+audited `Target.inputs` with the original 64-bit ABI conversions. This
+keeps rejected instruction edits small enough to diagnose. The executable
+test compares both the result and memory for all 32 shift positions,
+including payloads wider than the slot.

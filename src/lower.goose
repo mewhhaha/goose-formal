@@ -2075,6 +2075,62 @@ fn emit_each(c: Context, n: Node, carry: i64, start: i64, close: i64, work: Work
     out.append("\n\n");
 }
 
+// A guard may return the unchanged receiver before the first read.
+// Evaluate the scalar locals and the single store only on fall-through.
+fn computed_store(ir: IR, f: Node, first: i64, bs: Binding[>..]&, work: Work&, out: u8[>..]&) -> bool {
+    var id = first;
+    var compute = false;
+    while ir.nodes[id].next >= 0 {
+        let n = ir.nodes[id];
+        if n.kind == N_VARIABLE || (n.kind == N_IF && n.right >= 0 && ir.nodes[n.right].ty < 0) {
+            compute = true;
+        }
+        id = n.next;
+    }
+    if !compute || !column_assignment(ir, ir.nodes[id]) { return false; }
+    out.append("  ");
+    var close = bs.len;
+    for i in bs.len { out.append(str("S.seq(v", i, ", ")); }
+    id = first;
+    while ir.nodes[id].next >= 0 {
+        let n = ir.nodes[id];
+        let c = Context { ir, bs, f, 0 };
+        if n.kind == N_IF && n.right >= 0 && ir.nodes[n.right].ty < 0 {
+            let branch = ir.nodes[n.right];
+            if n.left < 0 || ir.nodes[n.left].ty != BOOL || n.third >= 0 || n.ty != 0 ||
+               n.coerced >= 0 || branch.kind != N_BLOCK || branch.first < 0 || branch.next >= 0 {
+                reject(ir, n, "expected a void return guard");
+            }
+            let ret = ir.nodes[branch.first];
+            if ret.kind != N_RETURN || ret.symbol != f.symbol || ret.ty != 0 || ret.coerced >= 0 ||
+               ret.first >= 0 || ret.next >= 0 || ret.left >= 0 || ret.right >= 0 || ret.third >= 0 {
+                reject(ir, ret, "expected a bare return");
+            }
+            out.append("S.choose(");
+            expr(c, n.left, work, out);
+            out.append(", v0, ");
+        } else {
+            out.append("S.bind(");
+            var next = Binding { -1, -1 };
+            if n.kind == N_VARIABLE && n.right >= 0 && n.symbol >= 0 && n.ty == ir.nodes[n.right].ty &&
+               (n.flags & F_MULTI) == 0 && n.ty >= BOOL && n.ty <= U64 {
+                expr(c, n.right, work, out);
+                next = Binding { n.symbol, n.ty };
+            } else if n.kind == N_IF {
+                next = local_choice(ir, f, 0, bs, id, work, out, true, true);
+            } else { reject(ir, n, "expected a scalar initializer or local update before the store"); }
+            out.append(str(", +v", bs.len, " => "));
+            bs.push(next);
+        }
+        close += 1;
+        id = n.next;
+    }
+    edit(Context { ir, bs, f, 0 }, id, work, out);
+    for i in close { out.push(')'); }
+    out.append("\n\n");
+    return true;
+}
+
 fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     let start = out.len;
     let f = ir.nodes[index];
@@ -2123,6 +2179,7 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     if edits(ir, f) {
         if id < 0 { reject(ir, f, "empty record body"); }
         if emit_guarded_push(Context { ir, bindings, f, -1 }, id, work, out) { return; }
+        if cell == 0 && computed_store(ir, f, id, bindings, work, out) { return; }
         // A reborrow before a column assignment can invalidate the
         // row. Bind the returned record once, as in a nested branch.
         var item = id;
