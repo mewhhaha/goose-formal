@@ -167,9 +167,11 @@ def final_cast(+x: Nat, stop: {B.high(7n,x) == 0n : Nat}) ->
   cast(B.low(7n,x),low8(x))
 
 def continuation(+x: Nat) ->
-  {S.checked_narrow(S.Word{8n},S.Word{combine(64n,B.masked(64n,x,127n),128n)}) ==
+  {S.checked_narrow(S.Word{8n},S.Word{B.word_or(64n,B.masked(64n,x,127n),128n)}) ==
    S.word(128n+B.low(7n,x)) : S.Value}:
   +full = combine(64n,B.masked(64n,x,127n),128n)
+  %Equal.sym(Nat,B.word_or(64n,B.masked(64n,x,127n),128n),full,B.word_or_bits(64n,B.masked(64n,x,127n),128n)) :
+    {S.checked_narrow(S.Word{8n},S.Word{_}) == S.word(128n+B.low(7n,x)) : S.Value}
   %Equal.sym(Nat,full,128n+B.low(7n,x),set(x)) :
     {S.checked_narrow(S.Word{8n},S.Word{_}) == S.word(128n+B.low(7n,x)) : S.Value}
   cast(128n+B.low(7n,x),high8(x))

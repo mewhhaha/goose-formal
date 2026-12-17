@@ -160,7 +160,7 @@ def array(+out: S.Value, +a: S.Value, +b: S.Value) -> S.Value:
     +arg => S.bind(S.apply(~S.splice,out,arg),+end => end)))))
 
 def marked(+x: Nat) -> S.Value:
-  S.checked_narrow(S.Word{8n},S.Word{F.combine(64n,B.masked(64n,x,127n),128n)})
+  S.checked_narrow(S.Word{8n},S.Word{B.word_or(64n,B.masked(64n,x,127n),128n)})
 
 def other(x: Nat) -> S.Value:
   S.checked_narrow(S.Word{8n},S.Word{S.signed_shift(x,7n)})
