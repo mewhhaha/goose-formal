@@ -691,6 +691,7 @@ type Gate is Data:
   NotEqual{key: Nat, narrow: Bool, value: Nat}
   AboveZero{}
   Both{left: Gate, right: Gate}
+  Either{left: Gate, right: Gate}
 
 def follows(g: Gate, +i: Nat, +row: List<&2,Nat>) -> Bool:
   match g:
@@ -708,6 +709,8 @@ def follows(g: Gate, +i: Nat, +row: List<&2,Nat>) -> Bool:
       Cmp.is_gt(Z.compare(i,0n))
     case Both{a,b}:
       Bool.and(follows(a,i,row),follows(b,i,row))
+    case Either{a,b}:
+      Bool.or(follows(a,i,row),follows(b,i,row))
 
 # When a positive-index test comes first, zero is a sentinel too.
 # It takes no row to decide this guard, including for an empty table.

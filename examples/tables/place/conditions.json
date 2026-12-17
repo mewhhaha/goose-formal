@@ -1,0 +1,6 @@
+[
+  {"function":"check_place_root", "requires":
+    ["acyclic", ["field","p","nodes"], "left", "node",
+      ["&&", ["!=","kind",17],
+        ["||", ["||", ["||", ["==","kind",21], ["==","kind",22]], ["==","kind",23]], ["==","kind",18]]]]}
+]

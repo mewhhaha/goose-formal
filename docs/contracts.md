@@ -316,8 +316,8 @@ condition. Unreachable rows impose no restrictions. The start and link
 can be signed i32 or i64. Narrow values are sign extended.
 
 Row tests can compare a signed column to a tag from 0 to 8191 with
-`==`, select a zero-based bit from an i64 column with `bit-set`, or
-combine tests with `&&`. They also support `["nonnegative", column]`,
+`==` or `!=`, select a zero-based bit from an i64 column with `bit-set`,
+or combine tests with `&&` and `||`. They also support `["nonnegative", column]`,
 `["!=", column, "$index"]` and `["positive", "$index"]` for the
 current row number. Tests may use only columns the program observes.
 A leading `["positive", "$index"]` makes zero an additional sentinel.
@@ -325,6 +325,13 @@ For [lifetime cycle heads](../examples/tables/cycle/conditions.json)
 that test comes before every field access. A frame whose link is
 negative or refers to itself is the endpoint. A longer reachable
 cycle is rejected.
+
+The [place lookup](../examples/tables/place/conditions.json) follows
+`left` only for member, index, slice and unary nodes. A name returns
+the signed symbol immediately. Other terminal nodes and negative
+starts give −2. The [laws](../examples/tables/place/LAWS.bend) identify
+the endpoint, show that every successful walk satisfies the condition,
+and relate every finite visit budget to the standard one.
 
 A search can also compare a signed column to an i64 parameter.
 For [exit lookup](../examples/tables/exit/conditions.json) the first

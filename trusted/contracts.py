@@ -34,15 +34,15 @@ def row_test(test, args, table):
     """Build a predicate on a single projected row and its index."""
     require(isinstance(test, list) and test and type(test[0]) is str, "expected a row test")
     op, *parts = test
-    if op == "&&" and len(parts) == 2:
-        return "S.Both", *(row_test(p, args, table) for p in parts)
+    if op in ("&&", "||") and len(parts) == 2:
+        return "S.Both" if op == "&&" else "S.Either", *(row_test(p, args, table) for p in parts)
     if op == "positive" and parts == ["$index"]:
         return ("S.AboveZero",)
     if op == "!=" and len(parts) == 2 and parts[1] == "$index":
         return "S.Different", *link_column(args, table, parts[0])
     if op == "nonnegative" and len(parts) == 1:
         return "S.Nonnegative", *link_column(args, table, parts[0])
-    if op in ("==", "bit-set") and len(parts) == 2:
+    if op in ("==", "!=", "bit-set") and len(parts) == 2:
         ordinal, narrow = link_column(args, table, parts[0])
         value = parts[1]
         if op == "bit-set":
@@ -50,7 +50,7 @@ def row_test(test, args, table):
                     "bit-set expects an i64 column and bit position 0 through 63")
             return "S.BitSet", ordinal, value
         require(type(value) is int and 0 <= value <= 8191, "expected a row tag from 0 through 8191")
-        return "S.TagIs", ordinal, narrow, value
+        return "S.TagIs" if op == "==" else "S.NotEqual", ordinal, narrow, value
     raise ValueError(f"contract: invalid row test {test!r}")
 
 

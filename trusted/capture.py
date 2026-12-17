@@ -1920,6 +1920,51 @@ class Projection:
         return (f"G.Let{{{slot}n, {seed}, G.Walk{{{root}n, {field}n, {slot}n, "
                 f"G.Boolean{{True{{}}}}, {stop}, {found}, {step}, G.Abort{{}}}}}}")
 
+    def row_walk(self, fn, decl, body, results, scope, slot):
+        """One checked row borrow, an early return and a guarded cursor update."""
+        get = lambda i: row(self.nodes, i)
+        item, guard, branch = body
+        inner = scope.copy()
+        local, source = self.bind_row(fn, item, inner)
+        table, borrowed = self.local_rows[item["symbol"]]
+        index = get(get(item["right"])["left"]) if borrowed else get(item["right"])
+        key = get(index["right"])
+        require(key["kind"] == 17 and key["symbol"] == decl["symbol"], "expected row at the cursor")
+        for g in (guard, branch):
+            self.record(g)
+            require(g["kind"] == 27 and g["type_id"] == 0 and g["coerced_type"] == g["captures"] == -1
+                    and get(g["left"])["type_id"] == 1, "expected a row guard")
+        require(guard["third"] == -1 and branch["third"] >= 0, "expected one early exit and a link or return")
+
+        def action(i):
+            block = get(i)
+            self.record(block)
+            require(block["kind"] == 11 and block["first"] >= 0 and get(block["first"])["next"] == -1,
+                    "expected one action in a row branch")
+            return get(block["first"])
+
+        hit = self.term(guard["left"], inner)
+        found = self.returned(fn, action(guard["right"]), results, inner)
+        follow = self.term(branch["left"], inner)
+        update = action(branch["right"])
+        updated, step = self.local_assign(update, inner)
+        member = get(update["right"])
+        base = get(member["left"])
+        ref = get(base["left"]) if borrowed else base
+        require(updated == slot and update["integer"] == 36 and member["kind"] == 21
+                and ref["kind"] == 17 and ref["symbol"] == item["symbol"],
+                "expected the next cursor from the borrowed row")
+        other = self.returned(fn, action(branch["third"]), results, inner)
+
+        # Walk evaluates the stop test before the result or the next link.
+        # Each read of the immutable row uses the same checked index.
+        def read(term):
+            return f"G.Let{{{local}n, {source}, {term}}}"
+
+        stop = read(f"G.If{{{hit}, G.Boolean{{True{{}}}}, G.Not{{{follow}}}}}")
+        answer = read(f"G.If{{{hit}, G.Block{{{found}}}, G.Block{{{other}}}}}")
+        return table, stop, answer, read(step)
+
     def walk(self, fn, decl, loop, last, results, scope):
         """One mutable cursor, an optional early return and a table link."""
         entry = self.functions[fn["id"]]
@@ -1936,6 +1981,12 @@ class Projection:
         slot = self.bind(fn, decl, 10, scope, mutable=True)
         test = self.term(loop["left"], scope)
         body = list(chain(self.nodes, block["first"]))
+        if len(body) == 3 and body[0]["kind"] == 10:
+            table, stop, found, step = self.row_walk(fn, decl, body, results, scope, slot)
+            root, field = self.walk_table(entry, table)
+            finish = self.returned(fn, last, results, scope)
+            return (f"G.Let{{{slot}n, {seed}, G.Walk{{{root}n, {field}n, {slot}n, "
+                    f"{test}, {stop}, {found}, {step}, {finish}}}}}")
         require(len(body) in (1, 2), "expected table link with optional early return")
         stop, found = "G.Boolean{False{}}", "G.Abort{}"
         if len(body) == 2:

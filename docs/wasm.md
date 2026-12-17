@@ -1301,6 +1301,14 @@ each allow one visit per row plus one for the final guard.
 out of visits faults. The [path theorem](../src/Links.bend) rules out
 exhaustion for the admitted scope tables.
 
+The [place lookup proof](../examples/tables/place/BACKEND.bend) tracks
+a row borrowed inside the loop. The load checks the current ID against
+the length before computing the address with a 64-byte stride. The
+branches read the tag at offset 16, follow the signed link at 36 or
+return the signed symbol at 52. The negative and non-place exits both
+produce −2. The proof covers all instruction paths, including the
+short-circuited comparisons and the jump to the common epilogue.
+
 The [linear probe proof](../examples/tables/probe/BACKEND.bend) follows
 an i64 cursor that wraps by masking. It loads a signed i32 entry from
 the slots array. Zero bypasses the second bounds check and read. Other

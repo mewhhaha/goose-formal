@@ -2446,6 +2446,33 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
       }
     }
   }
+} else if (name === "check_place_root") {
+  const links = [18, 21, 22, 23];
+  for (const n of [0, 1, 2, 9, 257]) {
+    const order = Array.from({length: n}, (_, i) => (i * 73) % n);
+    for (const end of [17, 16, 19, 20, 24, -1, null]) {
+      const nodes = [], expected = [];
+      let result = -2n;
+      for (let k = n - 1; k >= 0; --k) {
+        const i = order[k];
+        const terminal = end !== null && (k === n - 1 || (n > 9 && k % 29 === 27));
+        const kind = terminal ? end : links[k % links.length];
+        const symbol = [-2147483648, -1, 0, 127, 2147483647][i % 5];
+        // A terminal link may be cyclic or dangling. It must not be used.
+        const left = terminal ? (i % 2 ? i : n + 4) : (order[k + 1] ?? -2147483648);
+        nodes[i] = {kind, symbol, left};
+        if (terminal) result = kind === 17 ? BigInt(symbol) : -2n;
+        expected[i] = result;
+      }
+      const {p, readOnly} = programTables(nodes, [], []);
+      readOnly(() => {
+        for (const [i, value] of expected.entries()) assert.equal(call(p, BigInt(i)), value);
+        for (const i of [ids[0], -1n]) assert.equal(call(p, i), -2n);
+      });
+    }
+  }
+  const {p} = programTables([{kind: 22, left: 1}], [], []);
+  assert.throws(() => call(p, 0n), /unreachable|unexpected import call/);
 } else if (["cg_hoist_unwrap", "opt_unwrap_deref", "lin_unwrap_synth"].includes(name)) {
   const synth = name === "lin_unwrap_synth";
   const flag = 1n << 34n;

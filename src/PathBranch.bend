@@ -72,6 +72,8 @@ def positive(+gate: S.Gate, +row: List<&2,Nat>, +order: Cmp, +i: Nat, +v: S.Valu
       combined(order,S.follows(a,i,row),S.follows(b,i,row),i,v)
     case S.TagIs{k,s,v0}:
       checked(order,S.follows(S.TagIs{k,s,v0},i,row),i,v)
+    case S.Either{a,b}:
+      checked(order,S.follows(S.Either{a,b},i,row),i,v)
     case S.BitSet{k,b}:
       checked(order,S.follows(S.BitSet{k,b},i,row),i,v)
     case S.Nonnegative{k,s}:

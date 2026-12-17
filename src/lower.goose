@@ -1194,20 +1194,33 @@ fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u
     } else if test.kind != N_WHILE || test.left < 0 || ir.nodes[test.left].ty != BOOL || test.next < 0 {
         reject(ir, test, "expected a terminal while and final return");
     }
-    let first = if probe { ir.nodes[item.next] } else { item };
+    let borrow = !probe && item.kind == N_VARIABLE;
+    if borrow && (item.next < 0 || item.symbol < 0 || item.right < 0 || (item.flags & (F_VAR | F_MULTI)) != 0 ||
+                  item.ty != ir.nodes[item.right].ty || row_value(ir, ir.nodes[item.right]) < 0) {
+        reject(ir, item, "expected a const row borrow at the cursor");
+    }
+    let first = if probe || borrow { ir.nodes[item.next] } else { item };
     let guarded = first.kind == N_IF;
-    if (probe && !guarded) || (guarded && (first.right < 0 || first.left < 0 || ir.nodes[first.left].ty != BOOL ||
+    if ((probe || borrow) && !guarded) || (guarded && (first.right < 0 || first.left < 0 || ir.nodes[first.left].ty != BOOL ||
         first.next < 0 || first.third >= 0 || ir.nodes[first.right].kind != N_BLOCK)) {
         reject(ir, first, "expected a test and an early return");
     }
-    let change = if guarded { ir.nodes[first.next] } else { first };
+    let choice = if guarded { ir.nodes[first.next] } else { first };
+    if borrow && (choice.kind != N_IF || choice.next >= 0 || choice.left < 0 || ir.nodes[choice.left].ty != BOOL ||
+                  choice.right < 0 || choice.third < 0 || ir.nodes[choice.right].kind != N_BLOCK ||
+                  ir.nodes[choice.third].kind != N_BLOCK || ir.nodes[choice.right].first < 0) {
+        reject(ir, choice, "expected a conditional link or return");
+    }
+    let change = if borrow { ir.nodes[ir.nodes[choice.right].first] } else { choice };
     if change.kind != N_ASSIGN || change.integer != 36 || change.next >= 0 ||
        change.left < 0 || !counter(ir.nodes[change.left], decl.symbol) || change.right < 0 {
         reject(ir, change, "expected a cursor assignment");
     }
     let link = ir.nodes[change.right];
     if !probe && (link.kind != N_MEMBER || link.left < 0) { reject(ir, link, "expected a table link"); }
-    let row = if probe { ir.nodes[item.right] } else { ir.nodes[link.left] };
+    let row = if probe { ir.nodes[item.right] } else if borrow {
+        ir.nodes[ir.nodes[item.right].left]
+    } else { ir.nodes[link.left] };
     if !probe { check_row(ir, row); }
     if row.kind != N_INDEX || row.right < 0 || row.left < 0 || !counter(ir.nodes[row.right], decl.symbol) {
         reject(ir, row, "expected cursor index");
@@ -1233,25 +1246,58 @@ fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u
     out.append("  match fuel:\n    case 0n:\n      S.Fault{}\n    case 1n+n:\n      S.choose(");
     if probe { out.append("S.bit(True{})"); } else { expr(active, test.left, work, out); }
     out.append(", ");
-    if guarded {
+    if borrow {
+        // Factor the two exits into one stop test and one result. These
+        // repeated reads are of the same const row at the original cursor.
+        var inner: Binding[>..] = [];
+        inner.append(bindings);
+        inner.push(Binding { item.symbol, item.ty });
+        let nested = Context { ir, inner, c.function, -1 };
+        if local_row(nested, link) != bindings.len { reject(ir, link, "expected link in the current row"); }
+        var bind_row: u8[>..] = [];
+        bind_row.append("S.bind(");
+        expr(active, item.right, work, bind_row);
+        bind_row.append(str(", +v", bindings.len, " => "));
         out.append("S.choose(");
-        if probe {
-            var inner: Binding[>..] = [];
-            inner.append(bindings);
-            inner.push(Binding { item.symbol, item.ty });
-            out.append("S.bind(");
-            expr(active, item.right, work, out);
-            out.append(str(", +v", bindings.len, " => "));
-            expr(Context { ir, inner, c.function, -1 }, first.left, work, out);
-            out.push(')');
-        } else { expr(active, first.left, work, out); }
+        out.append(bind_row);
+        out.append("S.choose(");
+        expr(nested, first.left, work, out);
+        out.append(", S.bit(True{}), S.invert(");
+        expr(nested, choice.left, work, out);
+        out.append("))), ");
+        out.append(bind_row);
+        out.append("S.choose(");
+        expr(nested, first.left, work, out);
         out.append(", ");
-        emit_result(active, ir.nodes[first.right].first, work, out);
+        emit_result(nested, ir.nodes[first.right].first, work, out);
         out.append(", ");
+        emit_result(nested, ir.nodes[choice.third].first, work, out);
+        out.append(")), S.bind(");
+        out.append(bind_row);
+        let next = local_assignment(nested, change, -1, work, out);
+        if next.symbol != decl.symbol { reject(ir, change, "unexpected loop update"); }
+        out.push(')');
+    } else {
+        if guarded {
+            out.append("S.choose(");
+            if probe {
+                var inner: Binding[>..] = [];
+                inner.append(bindings);
+                inner.push(Binding { item.symbol, item.ty });
+                out.append("S.bind(");
+                expr(active, item.right, work, out);
+                out.append(str(", +v", bindings.len, " => "));
+                expr(Context { ir, inner, c.function, -1 }, first.left, work, out);
+                out.push(')');
+            } else { expr(active, first.left, work, out); }
+            out.append(", ");
+            emit_result(active, ir.nodes[first.right].first, work, out);
+            out.append(", ");
+        }
+        out.append("S.bind(");
+        let next = local_assignment(active, change, -1, work, out);
+        if next.symbol != decl.symbol { reject(ir, change, "unexpected loop update"); }
     }
-    out.append("S.bind(");
-    let next = local_assignment(active, change, -1, work, out);
-    if next.symbol != decl.symbol { reject(ir, change, "unexpected loop update"); }
     out.append(", +next => walk(n");
     for i in pos { out.append(str(", v", i)); }
     out.append(", next");

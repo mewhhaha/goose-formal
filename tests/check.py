@@ -1151,9 +1151,12 @@ def compiler_runtime(name, folder):
     import keywords
     import list_links
     import lookahead
+    import node_walks
 
     if name in control_words.NAMES:
         control_words.check(folder)
+    elif name == "check_place_root":
+        node_walks.check(folder)
     elif name in events.CASES:
         events.check(folder)
     elif name in list_links.CASES:

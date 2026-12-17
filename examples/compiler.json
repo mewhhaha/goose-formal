@@ -128,6 +128,7 @@
   {"function": "lin_scope_is_inside", "module": "checker.goose", "proofs": "tables/ancestors", "contracts": "tables/ancestors/lin.json"},
   {"function": "coro_scope_is_inside", "module": "checker.goose", "proofs": "tables/ancestors", "contracts": "tables/ancestors/coro.json"},
   {"function": "operation_value_type", "module": "checker_operations.goose", "proofs": "tables/resolve", "contracts": "tables/resolve/conditions.json"},
+  {"function": "check_place_root", "module": "checker.goose", "proofs": "tables/place", "contracts": "tables/place/conditions.json"},
   {"function": "cg_hoist_unwrap", "module": "codegen.goose", "proofs": "tables/unwrap", "contracts": "tables/unwrap/cg_hoist_unwrap.json"},
   {"function": "opt_unwrap_deref", "module": "optimizer.goose", "proofs": "tables/unwrap", "contracts": "tables/unwrap/opt_unwrap_deref.json"},
   {"function": "lin_unwrap_synth", "module": "checker.goose", "proofs": "tables/unwrap", "contracts": "tables/unwrap/lin_unwrap_synth.json"},
