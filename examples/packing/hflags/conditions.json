@@ -1,0 +1,6 @@
+[
+  {"function":"cg_ws_pack_hflags", "requires":
+    ["&&", ["!", ["negative", ["field","h","raw_appends"]]],
+      ["&&", ["!", ["negative", ["field","h","owner_indexes"]]],
+        ["!", ["negative", ["field","h","owner_mutations"]]]]]}
+]
