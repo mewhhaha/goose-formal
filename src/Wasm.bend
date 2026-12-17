@@ -619,12 +619,20 @@ def project(columns: Slot, +row: List<&2, Nat>) -> Slot:
 def signed_index(top: Nat, extra: Nat, x: Nat) -> Nat:
   B.extend(top, extra, x)
 
+def match_address(state: State, base: Nat, +stride: Nat, columns: Slot, rows: List<&2,List<&2,Nat>>,
+                  +index: Nat) -> Slot:
+  match state:
+    case Revising{sp,xs}: Existing{index,columns,0n}
+    case _:
+      at = Nat.add(base,Nat.mul(index,stride))
+      Record{at,0n,RowData{stride,project(columns,S.row_at(rows,index))}}
+
 def row_address(base: Nat, +stride: Nat, columns: Slot, +rows: List<&2, List<&2, Nat>>,
                 +index: Nat, factor: Nat, ls: Locals, s: Stack, state: State) -> Flow:
-  at = Nat.add(base, Nat.mul(index, stride))
-  cells : Slot = RowData{stride, project(columns, S.row_at(rows, index))}
+  +state = state
+  addr : Slot = match_address(state,base,stride,columns,rows,index)
   Fork{Nat.is_eq(stride, factor),
-       Fork{Nat.is_lt(index, S.rows(rows)), Run{ls, Push{Record{at, 0n, cells}, s}, state}, Trap{}},
+       Fork{Nat.is_lt(index, S.rows(rows)), Run{ls, Push{addr, s}, state}, Trap{}},
        Trap{}}
 
 def read_current(at: Nat, wide: Bool, ls: Locals, stack: Stack, state: State) -> Flow:
@@ -951,6 +959,8 @@ def inline_word(+i: Nat, addr: Slot, +normal: Slot, state: State) -> Slot:
 
 def load32(offset: Nat, address: Slot, state: State) -> Slot:
   match offset address state:
+    case n Existing{i,cols,at} Revising{sp,xs}:
+      loaded32(field(project(cols,S.row_at(xs,i)),Nat.add(at,n)))
     case n Frame{at} Copying{sp, top, fields}:
       loaded32(field(fields, Nat.add(n, at)))
     case 20n Header{ptr, packed} _:
@@ -1411,6 +1421,21 @@ def shr64(value: Slot, count: Nat) -> Slot:
     case Region{_,_,n,_} 32n: Length{n}
     case _ _: Unknown{}
 
+def select_column(columns: Slot, +at: Nat, +width: Nat, +value: Nat, +index: Nat) -> Slot:
+  match columns:
+    case Column{off,key,kind,more}:
+      Bool.pick(Slot,Nat.is_eq(off,at),
+        Bool.pick(Slot,Nat.is_eq(column_size(kind),width),Changed{index,key,value},Unknown{}),
+        select_column(more,at,width,value,index))
+    case _: Unknown{}
+
+# Existing addresses name an index, not a snapshot of a row. A pointer
+# retained in a local therefore sees later stores to the same table.
+def edit_store(change: Slot, sp: Slot, xs: List<&2,List<&2,Nat>>, ls: Locals, s: Stack) -> Flow:
+  match change:
+    case Changed{i,k,x}: Run{ls,s,Revising{sp,S.replaced(xs,i,k,x)}}
+    case _: Trap{}
+
 def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget: Nat) -> Flow:
   match i stack:
     case Get{n} s:
@@ -1467,6 +1492,13 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       push(load16(address,state), ls, s, state)
     case Load32{offset} Push{address, s}:
       push(load32(offset, address, state), ls, s, state)
+    case Add32{} Push{Small{at},Push{Existing{i,cols,0n},s}}:
+      Run{ls,Push{Existing{i,cols,at},s},state}
+    case Store32{off} Push{Offset{x},Push{Existing{i,cols,at},s}}:
+      match state:
+        case Revising{sp,xs}:
+          edit_store(select_column(cols,Nat.add(at,off),4n,B.low(32n,x),i),sp,xs,ls,s)
+        case _: Trap{}
     case Store32{offset} s:
       scalar_store(4n,offset,s,ls,state)
     case StoreByte{} Push{Small{byte}, Push{OutputCell{i}, s}}:
@@ -2049,14 +2081,6 @@ def set_word(at: Nat, v: Slot, ls: Locals, s: Stack, st: State, fields: Slot,
              xs: List<&2,List<&2,Nat>>, edit: Slot) -> Flow:
   store_ref(ls,s,st,xs,edit,overwrite(fields,at,word_store(v),True{}))
 
-def select_column(columns: Slot, +at: Nat, +width: Nat, +value: Nat, +index: Nat) -> Slot:
-  match columns:
-    case Column{off,key,kind,more}:
-      Bool.pick(Slot,Nat.is_eq(off,at),
-        Bool.pick(Slot,Nat.is_eq(column_size(kind),width),Changed{index,key,value},Unknown{}),
-        select_column(more,at,width,value,index))
-    case _: Unknown{}
-
 def store_patch(ls: Locals, s: Stack, st: State, fields: Slot, xs: List<&2,List<&2,Nat>>, prev: Slot, edit: Slot) -> Flow:
   match prev edit:
     case Unknown{} Changed{row,key,x}: Run{ls,s,Linking{st,fields,xs,Changed{row,key,x}}}
@@ -2131,33 +2155,8 @@ def link_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: N
     case Linking{st,fields,rows,edit}: link_step(i,s,ls,st,fields,rows,edit,m,budget)
     case _: Trap{}
 
-# Existing addresses name an index, not a snapshot of a row. A pointer
-# retained in a local therefore sees later stores to the same table.
-def edit_store(change: Slot, sp: Slot, xs: List<&2,List<&2,Nat>>, ls: Locals, s: Stack) -> Flow:
-  match change:
-    case Changed{i,k,x}: Run{ls,s,Revising{sp,S.replaced(xs,i,k,x)}}
-    case _: Trap{}
-
-def edit_step(inst: Instr, stack: Stack, ls: Locals, sp: Slot, +xs: List<&2,List<&2,Nat>>,
-              m: Nat, budget: Nat) -> Flow:
-  match inst stack:
-    case Add32{} Push{Scaled{i,n},Push{RowBase{base,stride,cols,rows},s}}:
-      existing(stride,n,i,cols,S.rows(rows),ls,s,Revising{sp,xs})
-    case Add32{} Push{_,Push{RowBase{_,_,_,_},_}}: Trap{}
-    case Add32{} Push{Small{at},Push{Existing{i,cols,0n},s}}:
-      Run{ls,Push{Existing{i,cols,at},s},Revising{sp,xs}}
-    case Load32{off} Push{Existing{i,cols,at},s}:
-      cell = field(project(cols,S.row_at(xs,i)),Nat.add(at,off))
-      push(loaded32(cell),ls,s,Revising{sp,xs})
-    case Store32{off} Push{Offset{x},Push{Existing{i,cols,at},s}}:
-      edit_store(select_column(cols,Nat.add(at,off),4n,B.low(32n,x),i),sp,xs,ls,s)
-    case i s:
-      step_with(i,s,ls,Revising{sp,xs},m,budget)
-
 def advance_step(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
-  match state:
-    case Revising{sp,xs}: edit_step(i,s,ls,sp,xs,m,budget)
-    case other: step_with(i,s,ls,other,m,budget)
+  step_with(i,s,ls,state,m,budget)
 
 def step(i: Instr, stack: Stack, ls: Locals, state: State, m: Nat) -> Flow:
   step_with(i,stack,ls,state,m,scratch())
