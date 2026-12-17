@@ -33,7 +33,8 @@ EXTRACT = BUILD / "extract"
 LOCAL_COMPILER = ROOT.parent / "goose-to-wasm/build/bin/goosew"
 SEMANTICS = ("Semantics.bend", "Goose.bend", "Refine.bend")
 PROOF_LIBRARY = ("Finite.bend", "Signed.bend", "Comparison.bend", "Bits.bend")
-EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "Narrowing.bend", "Intervals.bend", "Compiler.bend", "Endian.bend",
+EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert.bend", "MemoMachine.bend",
+                     "TwoBits.bend", "Narrowing.bend", "Intervals.bend", "Compiler.bend", "Endian.bend",
                      "Field.bend", "Write.bend", "Paths.bend", "Query.bend", "TypeQuery.bend", "TypeRow.bend",
                      "TypeSize.bend", "SizeMachine.bend", "QueryBranch.bend",
                      "Owner.bend", "Scalar.bend", "Lifetime.bend", "Lookup.bend", "Auto.bend", "Guard.bend",

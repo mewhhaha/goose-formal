@@ -1747,6 +1747,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Long{B.single(bits,v)}, s}, state}
     case And32{} Push{Small{mask}, Push{Full32{x}, s}}:
       Run{ls, Push{Full32{B.masked(32n,x,mask)}, s}, state}
+    case And32{} Push{Pattern{xs}, Push{Full32{x}, s}}:
+      Run{ls,Push{Pattern{B.intersect(B.digits(32n,x),B.truncate(32n,xs))},s},state}
     case And32{} Push{Flag{True{}}, Push{Small{x}, s}}:
       Run{ls, Push{Small{B.masked(8n,x,1n)}, s}, state}
     case And32{} Push{Small{mask}, Push{Small{x}, s}}:
@@ -1765,6 +1767,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Full32{S.difference(32n,a,b)}, s}, state}
     case Shl32{} Push{Full32{n}, Push{Full32{x}, s}}:
       Run{ls, Push{Full32{B.low(32n,B.shift(B.low(5n,n),x))}, s}, state}
+    case Shl32{} Push{Full32{n}, Push{Small{x}, s}}:
+      Run{ls,Push{Full32{B.low(32n,B.shift(B.low(5n,n),x))},s},state}
+    case Shl32{} Push{Full32{n}, Push{Flag{b}, s}}:
+      Run{ls,Push{Full32{B.low(32n,B.shift(B.low(5n,n),Bool.pick(Nat,b,1n,0n)))},s},state}
     # Offset retains the original i64 magnitude for indexed accesses.
     # Here both wrapped operands feed a numeric instruction directly.
     case Shl32{} Push{Offset{n}, Push{Offset{x}, s}}:
@@ -1879,6 +1885,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Full32{B.exclusive(32n,x,y)}, s}, state}
     case Xor32{} Push{Full32{y}, Push{Full32{x}, s}}:
       Run{ls, Push{Full32{B.exclusive(32n,x,y)}, s}, state}
+    case Xor32{} Push{AllOnes32{}, Push{Full32{x}, s}}:
+      Run{ls,Push{Pattern{B.xor(B.digits(32n,x),B.expand([127n,127n,127n,127n,15n],32n))},s},state}
     case Mul32{} Push{Pattern{ys}, Push{Full32{x}, s}}:
       Run{ls, Push{Pattern{B.digits(32n,S.by_literal(32n,x,ys))}, s}, state}
     case Mul32{} Push{Full32{y}, Push{Full32{x}, s}}:

@@ -1154,6 +1154,10 @@ def negative(op: Op, bits: Nat, x: Nat) -> Value:
 
 def with_flags(op: Op, a: Nat, xs: List<&2,Bool>) -> Value:
   match op:
+    case BitXor{32n}:
+      Good{Flags{B.xor(B.digits(32n,a),B.truncate(32n,xs))}}
+    case BitAnd{32n}:
+      Good{Flags{B.intersect(B.digits(32n,a),B.truncate(32n,xs))}}
     case BitOr{32n}:
       Good{Flags{B.union(B.digits(32n,a),B.truncate(32n,xs))}}
     case Multiply{32n}:

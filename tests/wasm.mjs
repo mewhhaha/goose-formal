@@ -2100,6 +2100,45 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     }
   }
   assert.throws(() => call(p, 3n), /unreachable|unexpected import call/);
+} else if (name === "cc_memo_set2" || name === "cc_memo_set_bool") {
+  const {p, bytes} = programTables([], [{}, {}, {}], []);
+  const first = bytes.readUInt32LE(bytes.readUInt32LE(p + 20));
+  const expected = Buffer.from(bytes);
+  const bool = name === "cc_memo_set_bool";
+  const counts = [...Array(32).keys(), 32, 63, 64, 0x80000000, 0xffffffff];
+  const values = bool ? [0, 1] : [0, 1, 2, 3, 5, 0x80000000, 0xffffffff];
+  for (let i = 0; i < 3; ++i) {
+    const tag = first + i * 180 + 160;
+    for (const id of [-1, i, (i + 1) % 3]) {
+      for (const flags of [0, 0xaaaaaaaa, 0x55555555, 0xffffffff]) {
+        for (const shift of counts) {
+          for (const val of values) {
+            bytes.writeInt32LE(id, tag);
+            bytes.writeUInt32LE(flags, tag + 4);
+            const code = bool ? val + 1 : val;
+            const k = shift % 32;
+            const old = id === i ? flags : 0;
+            // Write the two positions independently, then account for
+            // higher bits when the caller supplied more than two bits.
+            let result = old;
+            for (let j = k; j < 32; ++j) {
+              if (j < k + 2) result &= ~(1 << j);
+              if ((code >>> (j - k)) & 1) result |= 1 << j;
+            }
+            assert.equal(call(p, BigInt(i), shift, val), undefined);
+            assert.equal(bytes.readInt32LE(tag), i);
+            assert.equal(bytes.readUInt32LE(tag + 4), result >>> 0);
+            expected.writeInt32LE(i, tag);
+            expected.writeUInt32LE(result >>> 0, tag + 4);
+          }
+          assert.equal(instance.exports.memory.buffer, bytes.buffer);
+          assert.equal(instance.exports.a.value, 0);
+          assert(bytes.equals(expected));
+        }
+      }
+    }
+  }
+  assert.throws(() => call(p, 3n, 0, 1), /unreachable|unexpected import call/);
 } else if (["cc_memo_get2", "cg_memo_bits", "cg_memo_get"].includes(name)) {
   const types = [0n, 1n, 2n, 3n, 0xace4n, 0xffffn, 0x80000000n, -1n].map((flags, i) => ({
     memoId: i, memoFlags: Number(BigInt.asIntN(32, flags)),

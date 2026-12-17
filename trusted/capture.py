@@ -2885,6 +2885,11 @@ class Projection:
             # Keep the no-borrow obligation for ordinary u64 differences.
             op = "S.Sub{}" if ty == 9 and not shift_count else f"S.WrapSub{{{TYPES[ty][3]}n}}"
             return f"G.Binary{{{op}, {term(n['left'])}, {term(n['right'])}}}"
+        if k == 18 and t["text"] == "~":
+            require(t["kind"] == n["integer"] == 48 and sym == -1 and ty == 8
+                    and row(nodes, n["left"])["type_id"] == ty and n["right"] == n["third"] == -1,
+                    "expected bitwise complement of u32")
+            return f"G.Binary{{S.BitXor{{32n}}, {term(n['left'])}, G.Literal32{{{payloads((1 << 32) - 1)}}}}}"
         if k == 19 and t["text"] in ("<<", ">>"):
             amount = row(nodes, n["right"])
             shl = t["text"] == "<<"
@@ -2938,9 +2943,13 @@ class Projection:
             elif right == 4 and operand == 5:
                 y = f"G.Widen32{{{y}}}"
             return f"G.Binary{{S.{prefix}{OPS[op]}{suffix}{{}}, {x}, {y}}}"
-        if k == 27 and ty == 1:
+        if k == 27 and ty in (1, 4, 5, 6, 7, 8, 9):
+            require(row(nodes, n["left"])["type_id"] == 1 and
+                    row(nodes, n["right"])["type_id"] == row(nodes, n["third"])["type_id"] == ty,
+                    "expected same-type conditional branches")
             return f"G.If{{{term(n['left'])}, {term(n['right'])}, {term(n['third'])}}}"
         if k == 11 and row(nodes, n["first"])["next"] == -1:
+            require(row(nodes, n["first"])["type_id"] == ty, "unexpected block conversion")
             return "G.Block{" + term(n["first"]) + "}"
         if k == 45 and ty == 4 and row(nodes, n["left"])["type_id"] == 5 and not n["flags"] & 512:
             return f"G.Cast32{{{self.term(n['left'], scope, forward=forward)}}}"

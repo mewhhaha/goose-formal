@@ -1,0 +1,6 @@
+[
+  {"function":"cc_memo_set2", "requires":
+    ["&&",["<","id",["len",["field","p","types"]]],["<","id",2147483648]]},
+  {"function":"cc_memo_prepare", "requires":
+    ["&&",["<","id",["len",["field","p","types"]]],["<","id",2147483648]]}
+]

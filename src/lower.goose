@@ -665,6 +665,11 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         }
     } else if n.kind == N_INTEGER && n.ty >= I32 && n.ty <= U64 && n.integer >= 0 {
         out.append(str("S.word(", n.integer, "n)"));
+    } else if n.kind == N_UNARY && n.integer == 48 && n.ty == U32 && n.symbol < 0 &&
+              n.left >= 0 && ir.nodes[n.left].ty == U32 {
+        out.append("S.binary(S.BitXor{32n}, S.Exact{}, ");
+        expr(c, n.left, work, out);
+        out.append(", S.literal32([127n,127n,127n,127n,15n]))");
     } else if n.kind == N_UNARY && n.integer == 47 && n.ty == BOOL && ir.nodes[n.left].ty == BOOL {
         out.append("S.invert("); expr(c, n.left, work, out); out.push(')');
     } else if n.kind == N_BINARY && n.integer == 21 && n.ty == I64 && n.aux == I64 &&
@@ -1021,7 +1026,9 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             out.push(')');
             if guarded >= 0 { out.append(", S.Fault{})"); }
         }
-    } else if n.kind == N_IF && n.ty == BOOL && n.third >= 0 {
+    } else if n.kind == N_IF && (n.ty == BOOL || (n.ty >= I32 && n.ty <= U64)) &&
+              n.left >= 0 && n.right >= 0 && n.third >= 0 && ir.nodes[n.left].ty == BOOL &&
+              ir.nodes[n.right].ty == n.ty && ir.nodes[n.third].ty == n.ty {
         out.append("S.choose("); expr(c, n.left, work, out);
         out.append(", "); expr(c, n.right, work, out);
         out.append(", "); expr(c, n.third, work, out); out.push(')');
@@ -1970,6 +1977,20 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     if edits(ir, f) {
         if id < 0 { reject(ir, f, "empty record body"); }
         if emit_guarded_push(Context { ir, bindings, f, -1 }, id, work, out) { return; }
+        // A reborrow before a column assignment can invalidate the
+        // row. Bind the returned record once, as in a nested branch.
+        var item = id;
+        while item >= 0 {
+            if column_assignment(ir, ir.nodes[item]) {
+                out.append("  ");
+                for i in bindings.len { out.append(str("S.seq(v", i, ", ")); }
+                edit(Context { ir, bindings, f, cell }, f.right, work, out);
+                for i in bindings.len { out.push(')'); }
+                out.append("\n\n");
+                return;
+            }
+            item = ir.nodes[item].next;
+        }
         while id >= 0 {
             let action = ir.nodes[id];
             // The checker wraps a final void expression in a return.

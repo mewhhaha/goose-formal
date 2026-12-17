@@ -364,6 +364,17 @@ clears the flags, including any validity bits. The [law](../examples/memo/prepar
 does not assume that entries with matching tags are correct. That
 requires a separate invariant about cache producers and their callers.
 
+[`cc_memo_set2`](../examples/memo/set) checks that same condition before
+the mutable call. The write reads flags from the **returned** table,
+including on a miss. The [bit proof](../src/TwoBits.bend) gives the
+exact result for any u32 value and shift, with the shift reduced modulo
+32. For values 0 through 3 and reduced shifts up to 30, the bits on
+either side of the slot are preserved from the prepared row. At 31 only
+one bit fits. Larger values can set higher bits because the compiler
+shifts the whole input. [`cc_memo_set_bool`](../examples/memo/boolean)
+uses 2 for true and 1 for false. Neither setter guarantees that a caller
+chose the right slot for a particular predicate.
+
 ### Updating an existing list tail
 
 The [list examples](../examples/links) pair the entire final table with

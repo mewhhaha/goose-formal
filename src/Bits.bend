@@ -502,6 +502,13 @@ def masked(n: Nat, +x: Nat, y: Nat) -> Nat:
       +m = m
       push(Bool.and(odd(1n+m),odd(x)),masked(k,half(x),half(1n+m)))
 
+def xor(xs: List<&2,Bool>, ys: List<&2,Bool>) -> List<&2,Bool>:
+  match xs ys:
+    case a <> left b <> right:
+      Bool.xor(a,b) <> xor(left,right)
+    case _ _:
+      Nil{}
+
 def intersect(xs: List<&2,Bool>, ys: List<&2,Bool>) -> List<&2,Bool>:
   match xs ys:
     case a <> left b <> right:

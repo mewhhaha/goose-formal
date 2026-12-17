@@ -243,7 +243,7 @@ class Parser:
         return left
 
     def unary(self, restricted):
-        if self.text in ("-", "!"):
+        if self.text in ("-", "!", "~"):
             token = self.take()
             value = self.unary(restricted)
             if token[1] == "-" and value[0] == "integer" and value[2] == 1 << 63:
