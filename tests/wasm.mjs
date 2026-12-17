@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 import { checkRowPush } from "./row_push.mjs";
 import { expose } from "./expose.mjs";
+import { checkReceiver } from "../tools/receiver.mjs";
 
 // Reinterpret float results inside Wasm. Passing an f32 to JS first
 // could quiet a signaling NaN or change its payload. The tiny adapter
@@ -2413,6 +2414,60 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   if (requiredRows.includes(name)) {
     assert.throws(() => call(record, BigInt(rows.length)), /unreachable|unexpected import call/);
   }
+} else if (["copy_width", "read_node"].includes(name)) {
+  const {memory} = instance.exports;
+  const bytes = Buffer.from(memory.buffer);
+  const p = 131, n = 301, t = 341;
+  const types = bytes.length - 4 * 16;
+  const nodes = types - 4 * 16;
+  const addresses = {nodes, types};
+  bytes.writeUInt32LE(n, p);
+  bytes.writeUInt32LE(t, p + 4);
+  tableHeader(bytes, n, nodes, 4);
+  tableHeader(bytes, t, types, 4);
+  const validate = options => checkReceiver({signature, wasm}, memory, p, options);
+  for (const [at, wrong, why] of [
+    [p + 4, n, /header overlaps/], [p + 4, p, /overlaps receiver/],
+    [t, nodes, /payload overlaps/], [n, types - 1, /payload overlaps/],
+    [t, n, /overlaps nodes header/], [t + 4, 0x10000000, /outside memory/],
+    [n + 20, 1, /nonempty pool/],
+  ]) {
+    const saved = bytes.readUInt32LE(at);
+    bytes.writeUInt32LE(wrong, at);
+    assert.throws(() => validate(), why);
+    bytes.writeUInt32LE(saved, at);
+  }
+  bytes.writeUInt32LE(types, n);
+  bytes.writeUInt32LE(nodes, t);
+  assert.throws(() => validate({addresses}), /wrong payload/);
+  let total = 0, faults = 0;
+  for (const left of [0, 1, 4]) for (const right of [0, 2, 4]) {
+    tableHeader(bytes, n, nodes, left);
+    tableHeader(bytes, t, types, right);
+    for (const id of [-1n, 0n, 1n, 2n, 3n, 4n, 1n << 32n, (1n << 63n) - 1n]) {
+      for (let j = 0; j < 4; ++j) {
+        bytes.writeBigInt64LE(-(1n << 63n) + BigInt(j), nodes + 16 * j);
+        bytes.writeBigInt64LE((1n << 57n) + BigInt(j), nodes + 16 * j + 8);
+        bytes.writeBigInt64LE(-101n - BigInt(j), types + 16 * j);
+        bytes.writeBigInt64LE(-205n - BigInt(j), types + 16 * j + 8);
+      }
+      const expected = Buffer.from(bytes);
+      const layout = validate({addresses});
+      assert.deepEqual(layout.map(x => [x.writable, x.rows]), [[false, left], [true, right]]);
+      if (id < 0n || id >= BigInt(Math.min(left, right))) {
+        assert.throws(() => call(p, id), /unreachable|unexpected import call/);
+        ++faults;
+      } else {
+        const offset = Number(id) * 16;
+        expected.writeBigInt64LE(bytes.readBigInt64LE(nodes + offset), types + offset + 8);
+        const old = bytes.readBigInt64LE(nodes + offset + 8);
+        assert.equal(call(p, id), name === "copy_width" ? undefined : old);
+        ++total;
+      }
+      assert(bytes.equals(expected), `${name} corrupted a table, field or header`);
+    }
+  }
+  console.log(name, "passed", total, "returns,", faults, "faults and 8 layout rejections");
 } else if (["save_width", "read_back", "read_live", "read_copy", "cached_width", "repeated"].includes(name)) {
   // Probe the same table with a borrowed row and a copied row. Values
   // on the two sides of the write deliberately include different high words.
@@ -2431,6 +2486,11 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   let total = 0, faults = 0;
   for (const n of [0, 1, 4]) {
     tableHeader(bytes, header, data, n);
+    if (wasm.scratch_bytes) {
+      const validate = stack => checkReceiver({signature, wasm}, instance.exports.memory, p, {stack});
+      validate(sp);
+      assert.throws(() => validate(header), /overlaps scratch/);
+    }
     for (const old of first) {
       for (let j = 0; j < 4; j++) {
         bytes.writeBigInt64LE(first[(j + 1) % first.length], data + 16 * j);
@@ -2595,6 +2655,12 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   let cases = 0;
   for (const frozen of [0, 1]) {
     bytes[freeze.address] = frozen;
+    const validate = () => checkReceiver({signature, wasm}, instance.exports.memory, p);
+    const [layout] = validate();
+    assert.deepEqual([layout.writable, layout.data, layout.rows], [true, rows, types.length]);
+    bytes.writeUInt32LE(freeze.address, layout.header);
+    assert.throws(validate, /overlaps cg_type_memos_frozen/);
+    bytes.writeUInt32LE(rows, layout.header);
     readOnly(() => {
       for (let i = 0; i < types.length; i++) {
         const {memo} = types[i];

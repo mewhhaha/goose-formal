@@ -401,8 +401,8 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False):
     if append:
         layout["append"] = True
     if revision:
-        # A revised table is the only observed field. Reconstruct the
-        # store path independently of the selected output projection.
+        # Reconstruct every store path. Reads of other fields are allowed,
+        # but all nonlocal assignments must name this particular table.
         if append or outer["flags"] or mode not in ("dynamic", "inline"):
             raise ValueError("expected an exclusive fixed-length table")
         # A local accumulator can precede the call. Exclude only a
@@ -528,9 +528,10 @@ def audit_inputs(kernel, signature, capture, function, target):
             fields.extend(observed)
         params = [field["type"] for field in fields] + params[len(records):]
         if revision is not None:
-            if (len(records) != 1 or len(fields) != 1 or fields[0]["ordinal"] != revision
-                    or not fields[0].get("table", {}).get("revise")
-                    or any(t not in TYPES or t == 12 for t in params[1:])):
+            writes = [f["ordinal"] for f in fields if f.get("table", {}).get("revise")]
+            if (len(records) != 1 or records[0]["name"].startswith("const ") or writes != [revision]
+                    or any(f.get("table", {}).get("append") for f in fields)
+                    or any(t not in TYPES or t == 12 for t in params[len(fields):])):
                 raise ValueError("invalid existing-row layout")
         if link:
             table = fields[0].get("table", {}) if fields else {}
@@ -706,6 +707,8 @@ def audit_inputs(kernel, signature, capture, function, target):
                     if count > 1:
                         columns = constructor("Wasm_3a_Batch", nat(count), columns)
                     columns = constructor("Wasm_3a_Reserved", columns)
+                elif revision is not None and field["ordinal"] != revision:
+                    columns = constructor("Wasm_3a_ReadOnly", columns)
                 ptr = addresses[i]
                 if table["row"] == 6:
                     slot = constructor("Wasm_3a_Packed", f"x{ptr}", f"(Semantics_3a_count x{i})", f"x{i}")
@@ -958,7 +961,23 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None):
             runner = f"(Wasm_3a_emit Target_3a_code {slots} x{m} {nat(emission['capacity'])})"
         elif signature.get("revision") is not None:
             key = nat(signature['revision'], 8191)
-            if signature["results"]:
+            observed = signature["projected"]["observed"]
+            if len(observed) > 1:
+                # Bind the original receiver independently of Target.inputs.
+                # The writable table need not be the first observed field.
+                index, = [i for i, f in enumerate(observed) if f["ordinal"] == signature["revision"]]
+                entry = "Semantics_3a_blank"
+                for i, f in reversed(list(enumerate(observed))):
+                    tag = ("view" if f.get("table", {}).get("row") == 6 else "table" if "table" in f
+                           else "bit" if f["type"] == 1 else "word")
+                    arg = f"+x{i}" if tag == "view" else f"x{i}"
+                    entry = f"(Semantics_3a_put {nat(f['ordinal'], 8191)} (Semantics_3a_{tag} {arg}) {entry})"
+                if signature["results"]:
+                    runner = f"(Wasm_3a_run__framed Target_3a_code {slots} x{m} x{index} {key} {entry})"
+                else:
+                    updated = f"(Wasm_3a_run__edits Target_3a_code {slots} x{m} x{index})"
+                    runner = f"(Semantics_3a_update {updated} {entry} {key})"
+            elif signature["results"]:
                 runner = f"(Wasm_3a_run__revised Target_3a_code {slots} x{m} x0 {key})"
             else:
                 updated = f"(Wasm_3a_run__edits Target_3a_code {slots} x{m} x0)"

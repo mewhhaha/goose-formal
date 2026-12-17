@@ -35,7 +35,7 @@ SEMANTICS = ("Semantics.bend", "Goose.bend", "Refine.bend")
 PROOF_LIBRARY = ("Finite.bend", "Signed.bend", "Comparison.bend", "Bits.bend")
 EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert.bend", "MemoMachine.bend",
                      "TwoBits.bend", "Revision.bend", "WidthCache.bend", "PackedMemo.bend", "MemoField.bend", "ConstantWrap.bend",
-                     "OperatorKey.bend", "OperatorMachine.bend",
+                     "OperatorKey.bend", "OperatorMachine.bend", "TableRoles.bend",
                      "Narrowing.bend", "Intervals.bend", "Compiler.bend", "Endian.bend",
                      "Field.bend", "Write.bend", "Paths.bend", "Query.bend", "SignedAccess.bend", "TypeQuery.bend", "TypeRow.bend",
                      "TypeSize.bend", "SizeMachine.bend", "QueryBranch.bend", "Paged.bend", "FlagField.bend",
@@ -559,9 +559,14 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         if captured.revision is not None:
             output = ("The result pairs the scalar answer with the receiver projected onto the entire updated table. "
                       if captured.results else "The result is the receiver projected onto the entire updated table. ")
+            separation = "The exclusive receiver, table header, payload and scratch are disjoint. "
+            if len(captured.fields) > 1:
+                separation = ("The receiver, dynamic headers, live payloads and scratch are pairwise disjoint. "
+                              f"Only field {captured.revision} is writable. All other observed fields are preserved. ")
+                output = ("The result pairs the answer with the complete projected receiver. "
+                          if captured.results else "The result is the complete projected receiver. ")
             receipt["assumptions"].append(
-                "The exclusive receiver, table header, payload and scratch are disjoint. " + output +
-                "Its length is unchanged. Earlier stores are visible to later loads.")
+                separation + output + "The table length is unchanged. Earlier stores are visible to later loads.")
         elif captured.link == "chain":
             receipt["assumptions"].append(
                 "The exclusive receiver, table header, payload and scratch are disjoint. "

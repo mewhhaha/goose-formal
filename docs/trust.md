@@ -359,6 +359,35 @@ load. Four- and eight-byte writes must start at declared columns
 of exactly that width.
 The exclusive receiver, header, payload and scratch must be disjoint.
 
+The [two-table example](../examples/table_roles/roles.goose) reads
+`nodes` and edits `types`. Both have the same row type. The kernel
+checks the store path, both header bindings and the table used for the
+postcondition. A pointer to a read-only row cannot authorize a store.
+The output preserves every observed field, including the unmodified
+table. Each dynamic header and each live payload must occupy a separate
+region. An inline header belongs to the receiver itself.
+
+After replay, a JavaScript caller can check the observed memory ranges
+immediately before a call. Pass the parsed function receipt, the actual
+WebAssembly memory and the receiver address. Supplying expected payload
+addresses from the caller also catches interchanged, disjoint arrays.
+
+```js
+import { checkReceiver } from "./tools/receiver.mjs";
+
+const tables = checkReceiver(receipt, instance.exports.memory, p, {
+  addresses: {nodes: nodesBase, types: typesBase},
+});
+```
+
+For code with scratch storage, include the incoming `stack` address
+and, when the receipt uses global 10, its value as `limit`.
+[The helper](../tools/receiver.mjs) checks the occupied row ranges,
+observed headers, pool markers, Boolean flag bytes and scratch. It
+assumes a replayed receipt for this instance, stable unshared memory,
+live allocations and no intervening writes. The caller still establishes
+ownership, sufficient capacity and the function's entry conditions.
+
 The [layout update examples](../examples/layout_updates/layout.goose)
 also return an i64 alongside the updated receiver. Check the complete
 library and all its call conditions with

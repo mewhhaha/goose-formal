@@ -454,6 +454,8 @@ class Target:
                         if count := self.metadata.get("reserved_rows"):
                             columns = f"W.Batch{{{count}n, {columns}}}"
                         columns = f"W.Reserved{{{columns}}}"
+                    elif capture.revision is not None and field["ordinal"] != capture.revision:
+                        columns = f"W.ReadOnly{{{columns}}}"
                     if table["row"] == 6:
                         params[i] = "+" + params[i]
                         slot = f"W.Packed{{data{i}, S.count(p{i}), p{i}}}"

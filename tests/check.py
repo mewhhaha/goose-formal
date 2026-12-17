@@ -3437,6 +3437,7 @@ with tempfile.TemporaryDirectory() as directory:
     import layout_flags
     import layout_choices
     import layout_updates
+    import table_roles
     wasm_immediates.check(work)
     wasm_control.check(work)
     select = work / "select"
@@ -3457,6 +3458,7 @@ with tempfile.TemporaryDirectory() as directory:
     layout_flags.verify()
     layout_choices.verify()
     layout_updates.verify()
+    table_roles.verify()
     word_operators()
     signed_math(work)
     signed_index(work)

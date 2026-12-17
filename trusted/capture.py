@@ -150,9 +150,24 @@ class Capture:
     evidence: dict
     checked_rows: dict | None = None
 
+    def record_input(self, layout, first):
+        record = "S.blank()"
+        for i, field in reversed(list(enumerate(layout["observed"], first))):
+            tag = ("buffer" if self.emission and self.emission["code"] == field["ordinal"] else
+                   "view" if field.get("table", {}).get("row") == 6 else
+                   "table" if "table" in field else "bit" if field["type"] == 1 else "word")
+            record = f"S.put({field['ordinal']}n, S.{tag}(p{i}), {record})"
+        return record
+
     def machine(self, prefix, vals):
         args = f"{prefix}code(), {prefix}inputs({vals}), m"
         if self.revision is not None:
+            if len(self.fields) > 1:
+                i, = [i for i, f in enumerate(self.fields) if f["ordinal"] == self.revision]
+                entry = self.record_input(self.projected, 0)
+                if self.results:
+                    return f"W.run_framed({args}, p{i}, {self.revision}n, {entry})"
+                return f"S.update(W.run_edits({args}, p{i}), {entry}, {self.revision}n)"
             if self.results:
                 return f"W.run_revised({args}, p0, {self.revision}n)"
             return f"S.put({self.revision}n, W.run_edits({args}, p0), S.blank())"
@@ -285,12 +300,7 @@ class Capture:
             env = f"G.Bind{{0n, S.cursor(p0, p1), {env}}}"
         first = 0
         for index, layout in enumerate(self.records):
-            record = "S.blank()"
-            for i, field in reversed(list(enumerate(layout["observed"], first))):
-                tag = ("buffer" if self.emission and self.emission["code"] == field["ordinal"] else
-                       "view" if field.get("table", {}).get("row") == 6 else
-                       "table" if "table" in field else "bit" if field["type"] == 1 else "word")
-                record = f"S.put({field['ordinal']}n, S.{tag}(p{i}), {record})"
+            record = self.record_input(layout, first)
             env = f"G.Bind{{{index}n, {record}, {env}}}"
             first += len(layout["observed"])
         ordinary = len(self.parameters) - len(self.globals)
@@ -405,6 +415,7 @@ class Projection:
         # declaration. A const and an exclusive borrow share the layout.
         self.observed = {}
         self.editable = set()
+        self.edits = {}
         self.revising = set()
         self.scalar_exits = set()
         self.components = {}
@@ -1106,9 +1117,10 @@ class Projection:
                     prefixes.append(f"G.Let{{{output}n, {tree},")
             observed = projected["observed"]
             if any("table" in f for f in observed):
-                require(len(observed) == len(references) == 1 and observed[0]["table"].get("revise")
-                        and not observed[0]["table"].get("append"), "expected one exclusive fixed-length table")
-                entry["revision"] = observed[0]["ordinal"]
+                edited = self.edits.get(output, set())
+                require(len(references) == 1 and len(edited) == 1 and None not in edited,
+                        "expected one exclusive fixed-length table")
+                entry["revision"], = edited
         elif writer and (buf["element"] != 6 or
                          (len(statements) == 1 and statements[0]["kind"] == 33 and statements[0]["first"] >= 0
                           and row(self.nodes, statements[0]["first"])["kind"] == 28)):
@@ -1135,12 +1147,13 @@ class Projection:
                 # original receiver through the same ABI as a cache miss.
                 self.revising.add(key)
             tree = self.statements(fn, statements, results, scope, prefixes)
-            if key in self.revising:
-                observed = projected["observed"]
-                require(len(observed) == 1 and observed[0]["ordinal"] == entry.get("revision")
-                        and observed[0].get("table", {}).get("revise")
-                        and not observed[0]["table"].get("append") and "append_field" not in entry,
-                        "expected one revised receiver table")
+        if key in self.revising or "revision" in entry:
+            # Observations are shared across reborrows. Only an assignment
+            # or a checked call determines which field the function writes.
+            changed = [f["ordinal"] for f in projected["observed"] if f.get("table", {}).get("revise")]
+            require(changed == [entry.get("revision")] and "append_field" not in entry
+                    and not any(f.get("table", {}).get("append") for f in projected["observed"]),
+                    "expected one revised receiver table")
         for prefix in reversed(prefixes):
             tree = f"{prefix}\n    {tree}}}"
         # Count call sites, including repeated calls to the same constructor.
@@ -1706,13 +1719,20 @@ class Projection:
                   if n["third"] != -1 else f"G.Name{{{slot}n}}")
             return f"G.If{{{guard}, {yes}, {no}}}"
         if n["kind"] == 20:
-            return self.call(n, scope, results=[], effect=True)
+            call = self.call(n, scope, results=[], effect=True)
+            callee = self.functions[row(self.symbols, n["symbol"])["node"]]
+            if "revision" in callee:
+                actual, _ = self.ref_name(row(self.nodes, n["first"]), scope)
+                require(actual == slot, "update must reborrow the same receiver")
+            self.edits.setdefault(slot, set()).add(callee.get("revision"))
+            return call
         require(n["kind"] == 36 and n["integer"] == token["kind"], "expected a record update")
         field = row(self.nodes, n["left"])
         if field["kind"] == 21 and row(self.nodes, field["left"])["kind"] == 22:
             return self.edit_column(n, token, field, scope, slot)
         base, key, projected = self.member(field, scope)
         require(base == slot and projected, "expected an exclusive record member")
+        self.edits.setdefault(slot, set()).add(None)
         ty = field["type_id"]
         op = token["text"]
         if op == "--":
@@ -1751,6 +1771,7 @@ class Projection:
         require(receiver == slot and base == f"G.Member{{{slot}n, {key}n}}"
                 and table["mode"] in ("inline", "dynamic")
                 and row(self.types, owner["type_id"])["flags"] == 0, "write outside exclusive table")
+        self.edits.setdefault(slot, set()).add(key)
         table["revise"] = True
         column = self.observe_column(field, table)
         i = self.row_key(index, scope)

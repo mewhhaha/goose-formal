@@ -222,6 +222,7 @@ type Slot is Data:
   Rows{base: Nat, stride: Nat, columns: Slot, rows: List<&2, List<&2, Nat>>}
   # The exclusive arena cursor points to a fresh, reserved row.
   Reserved{columns: Slot}
+  ReadOnly{columns: Slot}
   # Batch is present for multiple appends to the same exclusive table.
   Batch{count: Nat, columns: Slot}
   # A snapshot carries both the absolute index returned to Goose and the
@@ -626,13 +627,20 @@ def project(columns: Slot, +row: List<&2, Nat>) -> Slot:
 def signed_index(top: Nat, extra: Nat, x: Nat) -> Nat:
   B.extend(top, extra, x)
 
-def match_address(state: State, base: Nat, +stride: Nat, columns: Slot, rows: List<&2,List<&2,Nat>>,
-                  +index: Nat) -> Slot:
+def row_pointer(base: Nat, +stride: Nat, columns: Slot, rows: List<&2,List<&2,Nat>>, +index: Nat) -> Slot:
+  at = Nat.add(base,Nat.mul(index,stride))
+  Record{at,0n,RowData{stride,project(columns,S.row_at(rows,index))}}
+
+def match_address(state: State, base: Nat, stride: Nat, columns: Slot, rows: List<&2,List<&2,Nat>>,
+                  index: Nat) -> Slot:
   match state:
-    case Revising{sp,xs,top,snapshot}: Existing{index,RowData{stride,columns},0n}
-    case _:
-      at = Nat.add(base,Nat.mul(index,stride))
-      Record{at,0n,RowData{stride,project(columns,S.row_at(rows,index))}}
+    case Revising{sp,xs,top,snapshot}:
+      # Only the writable table may yield an Existing pointer. The
+      # others read their own input rows even at the same numeric index.
+      match columns:
+        case ReadOnly{cols}: row_pointer(base,stride,cols,rows,index)
+        case cols: Existing{index,RowData{stride,cols},0n}
+    case _: row_pointer(base,stride,columns,rows,index)
 
 def row_address(base: Nat, +stride: Nat, columns: Slot, +rows: List<&2, List<&2, Nat>>,
                 +index: Nat, factor: Nat, ls: Locals, s: Stack, state: State) -> Flow:
@@ -2983,7 +2991,7 @@ def walk(code: Code, locals: Locals, m: Nat, table: List<&2,List<&2,Nat>>) -> S.
   run_with(code,locals,m,1n+S.rows(table))
 
 # The audited signature supplies exactly one exclusive, fixed-length
-# table. All row addresses and loads are resolved against that table.
+# table. Other tables are read-only and disjoint from this payload.
 def run_edits(code: Code, ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>) -> S.Value:
   +xs = table
   +ops = code
@@ -2992,21 +3000,26 @@ def run_edits(code: Code, ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>) -> S
 
 # A scalar-returning caller must expose both its answer and the final
 # projected receiver. Use the rows from this exit, including on an early hit.
-def revision_result(f: Flow, +key: Nat) -> S.Value:
+def revision_result(f: Flow, +key: Nat, +record: S.Value) -> S.Value:
   match f:
     case Run{ls,Push{Long{x},EmptyStack{}},Revising{Saved{},rows,0n,Unknown{}}}:
-      S.apply(~S.pair,S.word(x),S.put(key,S.table(rows),S.blank()))
+      S.apply(~S.pair,S.word(x),S.update(S.table(rows),record,key))
     case Run{ls,Push{Flag{x},EmptyStack{}},Revising{Saved{},rows,0n,Unknown{}}}:
-      S.apply(~S.pair,S.bit(x),S.put(key,S.table(rows),S.blank()))
+      S.apply(~S.pair,S.bit(x),S.update(S.table(rows),record,key))
     case Fork{b,yes,no}:
-      S.choose(S.bit(b),revision_result(yes,key),revision_result(no,key))
+      S.choose(S.bit(b),revision_result(yes,key,record),revision_result(no,key,record))
     case _: S.Fault{}
 
-def run_revised(code: Code, ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>, key: Nat) -> S.Value:
+def run_framed(code: Code, ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>, key: Nat, record: S.Value) -> S.Value:
   +xs = table
   +ops = code
   start : Flow = Run{ls,EmptyStack{},Revising{Saved{},xs,0n,Unknown{}}}
-  revision_result(limited_in(ops,start,m,1n+S.rows(xs),allowance(ops)),key)
+  revision_result(limited_in(ops,start,m,1n+S.rows(xs),allowance(ops)),key,record)
+
+def run_revised(code: Code, ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>, key: Nat) -> S.Value:
+  +table = table
+  +key = key
+  run_framed(code,ls,m,table,key,S.put(key,S.table(table),S.blank()))
 
 def run(code: Code, locals: Locals, m: Nat) -> S.Value:
   run_with(code,locals,m,10n)

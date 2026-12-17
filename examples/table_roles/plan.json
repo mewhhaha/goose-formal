@@ -1,0 +1,12 @@
+[
+  {
+    "function": "copy_width",
+    "proofs": "copy_width",
+    "contracts": "copy_width/conditions.json"
+  },
+  {
+    "function": "read_node",
+    "proofs": "read_node",
+    "contracts": "read_node/conditions.json"
+  }
+]
