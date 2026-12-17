@@ -1750,22 +1750,57 @@ fn emit_growth(ir: IR, index: i64, out: u8[>..]&) {
     }
 }
 
-// A chain of conditional assignments can replace a single local.
-// The unselected path always reads the original binding.
-recursive fn writer_update(c: Context, id: i64, work: Work&, out: u8[>..]&) -> Binding {
-    let ir = c.ir;
+// Join a conditional by returning its live scalar. Every arm starts with
+// the same bindings. Locals declared in a block cannot escape that block.
+recursive fn local_choice(ir: IR, f: Node, cell: i64, bs: Binding[>..]&, id: i64,
+                          work: Work&, out: u8[>..]&, block_locals: bool = false, linked: bool = false) -> Binding {
     let n = ir.nodes[id];
-    if n.next >= 0 || n.ty != 0 || n.coerced >= 0 { reject(ir, n, "expected one local update"); }
-    if n.kind == N_ASSIGN { return local_assignment(c, n, -1, work, out); }
-    if n.kind == N_BLOCK && n.first >= 0 { return writer_update(c, n.first, work, out); }
+    if (!linked && n.next >= 0) || n.ty != 0 || n.coerced >= 0 { reject(ir, n, "expected one local update"); }
+    if n.kind == N_ASSIGN { return local_assignment(Context { ir, bs, f, cell }, n, -1, work, out); }
+    if n.kind == N_BLOCK && n.first >= 0 {
+        if ir.nodes[n.first].next < 0 { return local_choice(ir, f, cell, bs, n.first, work, out, block_locals); }
+        if !block_locals { reject(ir, n, "expected one local writer update"); }
+        let saved = bs.len;
+        var item = n.first; var result = Binding { -1, -1 };
+        while item >= 0 {
+            let action = ir.nodes[item];
+            out.append("S.bind(");
+            var next = Binding { -1, -1 };
+            if action.kind == N_VARIABLE {
+                if action.symbol < 0 || action.right < 0 || (action.flags & F_MULTI) != 0 ||
+                   action.ty != ir.nodes[action.right].ty { reject(ir, action, "expected one branch binding"); }
+                expr(Context { ir, bs, f, cell }, action.right, work, out);
+                next = Binding { action.symbol, action.ty };
+            } else {
+                if action.kind != N_IF && action.kind != N_ASSIGN { reject(ir, action, "unsupported branch statement"); }
+                next = local_choice(ir, f, cell, bs, item, work, out, true, true);
+                if latest(bs[..saved], next.symbol) >= 0 {
+                    if result.symbol >= 0 && result.symbol != next.symbol {
+                        reject(ir, action, "expected one outer branch result");
+                    }
+                    result = next;
+                }
+            }
+            out.append(str(", +v", bs.len, " => "));
+            bs.push(next);
+            item = action.next;
+        }
+        if result.symbol < 0 { reject(ir, n, "missing local branch result"); }
+        out.append(str("v", latest(bs, result.symbol)));
+        while bs.len > saved { bs.pop(); out.push(')'); }
+        return result;
+    }
     if n.kind != N_IF || n.left < 0 || ir.nodes[n.left].ty != BOOL ||
        n.right < 0 || ir.nodes[n.right].kind != N_BLOCK { reject(ir, n, "expected a local update branch"); }
-    out.append("S.choose("); expr(c, n.left, work, out); out.append(", ");
-    let yes = writer_update(c, n.right, work, out);
+    out.append("S.choose("); expr(Context { ir, bs, f, cell }, n.left, work, out); out.append(", ");
+    let yes = local_choice(ir, f, cell, bs, n.right, work, out, block_locals);
     out.append(", ");
-    if n.third < 0 { out.append(str("v", latest(c.bindings, yes.symbol))); }
+    if n.third < 0 { out.append(str("v", latest(bs, yes.symbol))); }
     else {
-        let no = writer_update(c, n.third, work, out);
+        if ir.nodes[n.third].kind != N_IF && ir.nodes[n.third].kind != N_BLOCK {
+            reject(ir, n, "expected an else block or conditional");
+        }
+        let no = local_choice(ir, f, cell, bs, n.third, work, out, block_locals);
         if no.symbol != yes.symbol { reject(ir, n, "conditional branches change different locals"); }
     }
     out.push(')');
@@ -1837,7 +1872,7 @@ fn emit_writer(ir: IR, index: i64, work: Work&, result: u8[>..]&) {
                 out.append("S.bind(S.choose(");
                 expr(context, condition, work, out);
                 out.append(", ");
-                let item = writer_update(context, op, work, out);
+                let item = local_choice(ir, f, cell, bindings, op, work, out);
                 out.append(str(", v", latest(bindings, item.symbol), "), +v", bindings.len, " => "));
                 bindings.push(item);
                 closes++;
@@ -2799,6 +2834,11 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
             close += 2;
         } else if field >= 0 && n.kind == N_ASSIGN && n.left >= 0 && ir.nodes[n.left].kind == N_MEMBER {
             close += write_column(ir, f, bindings, n, -1, field, work, out);
+        } else if n.kind == N_IF && n.third >= 0 {
+            out.append("S.bind(");
+            let next = local_choice(ir, f, cell, bindings, id, work, out, true, true);
+            out.append(str(", +v", bindings.len, " => "));
+            bindings.push(next);
         } else if n.kind == N_IF {
             if n.third >= 0 || n.ty != 0 || ir.nodes[n.left].ty != BOOL ||
                 ir.nodes[n.right].kind != N_BLOCK { reject(ir, n, "expected a returning guard"); }

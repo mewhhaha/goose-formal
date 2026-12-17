@@ -2263,6 +2263,22 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   if (requiredRows.includes(name)) {
     assert.throws(() => call(record, BigInt(rows.length)), /unreachable|unexpected import call/);
   }
+} else if (name === "frame_width") {
+  let cases = 0;
+  for (const hit of [0, 1]) for (const image of [0, 1]) for (const run of [0, 1]) {
+    for (const cached of ids) {
+      const plain = ~cached;
+      assert.equal(call(hit, cached, image, run, plain), hit ? cached : image ? 24n : run ? 32n : plain);
+      cases++;
+    }
+  }
+  console.log(name, "passed", cases, "cache and join cases");
+} else if (name === "has_region") {
+  for (let mask = 0; mask < 32; ++mask) {
+    const args = Array.from({length: 5}, (_, i) => (mask >> i) & 1);
+    assert.equal(call(...args), Number((mask & 1) !== 0 || mask === 2));
+  }
+  console.log(name, "passed all 32 classifications");
 } else if (name === "high_valid") {
   const bytes = Buffer.from(instance.exports.memory.buffer);
   const expected = Buffer.from(bytes);

@@ -1852,7 +1852,7 @@ class Projection:
                 test = self.term(n["left"], scope)
                 actions = list(chain(self.nodes, block["first"]))
                 if len(actions) == 1 and actions[0]["kind"] in (27, 36):
-                    slot, update = self.writer_update(actions[0], scope)
+                    slot, update = self.local_choice(actions[0], scope)
                     value = f"G.If{{{test}, {update}, G.Name{{{slot}n}}}}"
                 else:
                     require(len(actions) in (1, 2), "expected an early writer return")
@@ -1874,22 +1874,53 @@ class Projection:
             tree = f"{prefix}\n    {tree}}}"
         return tree
 
-    def writer_update(self, n, scope):
-        """Join branches only when all assignments change the same live local."""
+    def local_choice(self, n, scope, fn=None, *, linked=False):
+        """One outer scalar flows out of a conditional, including its unchanged arms."""
         self.record(n)
-        require(n["next"] == n["coerced_type"] == -1 and n["type_id"] == 0,
-                "expected a single unconverted local update")
+        require((linked or n["next"] == -1) and n["coerced_type"] == n["captures"] == -1
+                and n["type_id"] == 0, "expected a single unconverted local update")
         if n["kind"] == 36:
             return self.local_assign(n, scope)
         if n["kind"] == 11:
-            return self.writer_update(row(self.nodes, n["first"]), scope)
+            actions = list(chain(self.nodes, n["first"]))
+            if len(actions) == 1:
+                return self.local_choice(actions[0], scope, fn)
+            require(fn is not None, "expected one local writer update")
+            inner = scope.copy()
+            outer = {self.bindings[s]["slot"] for s in scope}
+            result = None
+            prefixes = []
+            for item in actions:
+                if item["kind"] == 10:
+                    require(not item["flags"] & (1 << 23) and
+                            row(self.nodes, item["right"])["type_id"] == item["type_id"],
+                            "expected one branch binding without conversion")
+                    if item["type_id"] not in TYPES:
+                        slot, value = self.bind_row(fn, item, inner)
+                    else:
+                        value = self.term(item["right"], inner)
+                        slot = self.bind(fn, item, 10, inner, mutable=bool(item["flags"] & 1))
+                else:
+                    require(item["kind"] in (27, 36), f"unsupported branch statement {item['id']}")
+                    slot, value = self.local_choice(item, inner, fn, linked=True)
+                    if slot in outer:
+                        require(result in (None, slot), "expected one outer branch result")
+                        result = slot
+                prefixes.append(f"G.Let{{{slot}n, {value},")
+            require(result is not None, "missing local branch result")
+            tree = f"G.Name{{{result}n}}"
+            for prefix in reversed(prefixes):
+                tree = f"{prefix}\n    {tree}}}"
+            return result, f"G.Block{{{tree}}}"
         require(n["kind"] == 27 and row(self.nodes, n["left"])["type_id"] == 1
                 and row(self.nodes, n["right"])["kind"] == 11, "expected a local update branch")
         test = self.term(n["left"], scope)
-        slot, yes = self.writer_update(row(self.nodes, n["right"]), scope)
+        slot, yes = self.local_choice(row(self.nodes, n["right"]), scope, fn)
         no = f"G.Name{{{slot}n}}"
         if n["third"] >= 0:
-            other, no = self.writer_update(row(self.nodes, n["third"]), scope)
+            alternative = row(self.nodes, n["third"])
+            require(alternative["kind"] in (11, 27), "expected an else block or conditional")
+            other, no = self.local_choice(alternative, scope, fn)
             require(slot == other, "conditional branches change different locals")
         return slot, f"G.If{{{test}, {yes}, {no}}}"
 
@@ -2064,6 +2095,9 @@ class Projection:
                     value = self.term(n["right"], scope, forward=(fn, prefixes))
                     require(row(self.nodes, n["right"])["type_id"] == n["type_id"], "implicit let cast")
                     slot = self.bind(fn, n, 10, scope, mutable=bool(n["flags"] & 1))
+                prefixes.append(f"G.Let{{{slot}n, {value},")
+            elif n["kind"] == 27 and n["third"] >= 0:
+                slot, value = self.local_choice(n, scope, fn, linked=True)
                 prefixes.append(f"G.Let{{{slot}n, {value},")
             elif n["kind"] == 27 and n["third"] == -1 and n["type_id"] == 0:
                 require(row(self.nodes, n["left"])["type_id"] == 1, "non-boolean guard")
