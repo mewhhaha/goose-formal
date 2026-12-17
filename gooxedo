@@ -320,7 +320,7 @@ def copy_helpers(folder):
                 pending.append(folder / name)
 
 
-def elaborate(folder, bend, kernel, proof, generate, proofs, law_source, member):
+def elaborate(folder, bend, kernel, proof, generate, proofs, law_source, label):
     # Keep Bend scope and kernel checks. Archive
     # this very elaboration instead of separately exporting a second one.
     env = dict(os.environ, BENDTT=str(ROOT / "trusted/record.py"),
@@ -334,7 +334,6 @@ def elaborate(folder, bend, kernel, proof, generate, proofs, law_source, member)
     env.setdefault("TMPDIR", str(folder.resolve()))
     result = subprocess.run([bend, "Verify.bend", "--verdict"], cwd=folder, env=env, capture_output=True)
     # Keep each worker's Bend diagnostic together in parallel batches.
-    label = f"{member['function']} (root {member['root']})"
     prefix = f"Bend failed for {label}\n".encode() if result.returncode else b""
     sys.stderr.buffer.write(prefix + result.stderr + (result.stdout if result.returncode else b""))
     if result.returncode:
@@ -482,7 +481,9 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         kernel_check(folder)
         print(f"Rechecked checkpoint proof for {receipt['function']}", file=sys.stderr, flush=True)
     else:
-        elaborate(folder, bend, kernel, proof, generate, proofs, law_source, captured.evidence)
+        member = captured.evidence
+        elaborate(folder, bend, kernel, proof, generate, proofs, law_source,
+                  f"{member['function']} (root {member['root']})")
     bendtt = {"sha256": digest(kernel.read_bytes())}
     if version >= 6:
         replay_rows(folder)
@@ -1273,7 +1274,7 @@ def frontend_proof(label, source, libraries, report):
         shutil.copyfile(ROOT / "src" / name, folder / name)
     (folder / "Verify.bend").write_text(source)
     proof = folder / "Proof.bendtt"
-    elaborate(folder, bend, kernel_path(), proof, False, None, None)
+    elaborate(folder, bend, kernel_path(), proof, False, None, None, f"{label} projection")
     return folder, proof
 
 
@@ -1624,7 +1625,8 @@ def main():
                                record["artifacts_sha256"] if args.wasm else None)
             if args.wasm:
                 proof = folder / "Proof.bendtt"
-                elaborate(folder, bend, kernel_path(), proof, False, None, None)
+                elaborate(folder, bend, kernel_path(), proof, False, None, None,
+                          f"predicate for {record['function']}")
                 audit(folder, record["wasm"], record["signature"], record["function"],
                       record.get("contracts"), record.get("returns"), pin=True)
                 if not re.search(r"^Check_3a_emitted : ", proof.read_text(), re.M):
