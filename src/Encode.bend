@@ -367,6 +367,8 @@ def emit(code: W.Code, after: List<&2, Nat>) -> List<&2, Nat>:
       16n <> target(i, emit(next, after))
     case W.IfVoid{yes, next}:
       4n <> 64n <> emit(yes, 11n <> emit(next, after))
+    case W.IfElse{yes, no, next}:
+      4n <> 64n <> emit(yes, 5n <> emit(no, 11n <> emit(next, after)))
     case W.If64{yes, no, next}:
       4n <> 126n <> emit(yes, 5n <> emit(no, 11n <> emit(next, after)))
     case W.If32{yes, no, next}:
@@ -391,6 +393,8 @@ def links(code: W.Code, after: List<&2, Binding>) -> List<&2, Binding>:
     case W.Loop{body, next}:
       links(body, links(next, after))
     case W.If64{yes, no, next}:
+      links(yes, links(no, links(next, after)))
+    case W.IfElse{yes, no, next}:
       links(yes, links(no, links(next, after)))
     case W.If32{yes, no, next}:
       links(yes, links(no, links(next, after)))
@@ -422,6 +426,8 @@ def framed(code: W.Code) -> Bool:
       Bool.or(framed(body),framed(tail))
     case W.IfVoid{yes,tail}:
       Bool.or(framed(yes),framed(tail))
+    case W.IfElse{yes,no,tail}:
+      Bool.or(framed(yes),Bool.or(framed(no),framed(tail)))
     case W.If32{yes,no,tail}:
       Bool.or(framed(yes),Bool.or(framed(no),framed(tail)))
     case W.If64{yes,no,tail}:

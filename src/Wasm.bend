@@ -134,6 +134,7 @@ type Code is Data:
   If32{yes: Code, no: Code, next: Code}
   If64{yes: Code, no: Code, next: Code}
   IfVoid{yes: Code, next: Code}
+  IfElse{yes: Code, no: Code, next: Code}
   Call{index: Immediate, arity: Nat, body: Code, next: Code}
 
 # Tagged subsets of the machine integers. Flag holds a canonical i32
@@ -1377,6 +1378,7 @@ def forwarded_frame(code: Code, after: Nat) -> Nat:
     case Loop{body,tail}: forwarded_frame(body,forwarded_frame(tail,after))
     case Call{i,n,body,tail}: forwarded_frame(body,forwarded_frame(tail,after))
     case IfVoid{yes,tail}: forwarded_frame(yes,forwarded_frame(tail,after))
+    case IfElse{yes,no,tail}: forwarded_frame(yes,forwarded_frame(no,forwarded_frame(tail,after)))
     case If32{yes,no,tail}: forwarded_frame(yes,forwarded_frame(no,forwarded_frame(tail,after)))
     case If64{yes,no,tail}: forwarded_frame(yes,forwarded_frame(no,forwarded_frame(tail,after)))
 
@@ -2546,6 +2548,8 @@ def looping(code: Code) -> Bool:
       Bool.or(looping(inner),looping(tail))
     case IfVoid{yes,tail}:
       Bool.or(looping(yes),looping(tail))
+    case IfElse{yes,no,tail}:
+      Bool.or(looping(yes),Bool.or(looping(no),looping(tail)))
     case If32{yes,no,tail}:
       Bool.or(looping(yes),Bool.or(looping(no),looping(tail)))
     case If64{yes,no,tail}:
@@ -2683,6 +2687,13 @@ def drive(~advance: Instr -> Stack -> Locals -> State -> Nat -> Nat -> Flow,
     case IfVoid{yes, tail} Run{ls, Push{Flag{b}, saved}, state}:
       +state : Flow = Run{ls, EmptyStack{}, state}
       drive(~advance,~handle, tail, restore(saved, leave(Fork{b, drive(~advance,~handle, yes, state, m, limit, inner, budget), state})), m, limit, inner, budget)
+    case IfElse{yes, no, tail} Run{ls, Push{Flag{b}, saved}, state}:
+      # Each arm has an empty input/output stack and one label.
+      # Restore the enclosing operands only on normal completion.
+      +start : Flow = Run{ls, EmptyStack{}, state}
+      paths : Flow = Fork{b,drive(~advance,~handle,yes,start,m,limit,inner,budget),
+                            drive(~advance,~handle,no,start,m,limit,inner,budget)}
+      drive(~advance,~handle,tail,restore(saved,leave(paths)),m,limit,inner,budget)
     case If64{yes, no, tail} Run{ls, Push{Flag{b}, s}, state}:
       +state : Flow = Run{ls, s, state}
       paths : Flow = Fork{b, drive(~advance,~handle, yes, state, m, limit, inner, budget), drive(~advance,~handle, no, state, m, limit, inner, budget)}

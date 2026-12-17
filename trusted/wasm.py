@@ -253,7 +253,8 @@ def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=Fals
     inner = None if local_depth is None else local_depth + 1
     ops = []
     starts = []
-    while (op := r.byte()) != stop:
+    stops = stop if isinstance(stop, tuple) else (stop,)
+    while (op := r.byte()) not in stops:
         if cuts is not None:
             starts.append(r.i - 1)
         if op in (2, 3):
@@ -263,7 +264,12 @@ def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=Fals
         elif op == 4:
             kind = r.byte()
             if kind == 0x40:
-                ops.append("W.IfVoid{" + sequence(r, call, 11, inner, images, byte_result, cuts))
+                yes = sequence(r, call, (5, 11), inner, images, byte_result, cuts)
+                if r.data[r.i - 1] == 5:
+                    no = sequence(r, call, 11, inner, images, byte_result, cuts)
+                    ops.append("W.IfElse{" + yes + ", " + no)
+                else:
+                    ops.append("W.IfVoid{" + yes)
             else:
                 expect(kind in (0x7f, 0x7e), "expected integer conditional")
                 tag = "If32" if kind == 0x7f else "If64"

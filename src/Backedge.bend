@@ -36,6 +36,8 @@ def body(code: W.Code) -> W.Code:
       found(body(inner),body(tail))
     case W.Loop{inner,tail}:
       inner
+    case W.IfElse{yes,no,tail}:
+      body(tail)
     case W.If32{yes,no,tail}:
       body(tail)
     case W.If64{yes,no,tail}:

@@ -173,6 +173,8 @@ def count_checks(code: W.Code, +calls: Bool) -> Nat:
       Nat.add(count_checks(body,calls),count_checks(rest,calls))
     case W.Loop{body, rest}:
       Nat.add(count_checks(body,calls),count_checks(rest,calls))
+    case W.IfElse{yes, no, rest}:
+      Nat.add(count_checks(yes,calls),Nat.add(count_checks(no,calls),count_checks(rest,calls)))
     case W.If32{yes, no, rest}:
       Nat.add(count_checks(yes,calls),Nat.add(count_checks(no,calls),count_checks(rest,calls)))
     case W.If64{yes, no, rest}:

@@ -190,6 +190,8 @@ def checked(code: W.Code) -> Bool:
       Bool.or(checked(body), checked(rest))
     case W.IfVoid{body, rest}:
       Bool.or(checked(body), checked(rest))
+    case W.IfElse{yes, no, rest}:
+      Bool.or(checked(yes), Bool.or(checked(no), checked(rest)))
     case W.If32{yes, no, rest}:
       Bool.or(checked(yes), Bool.or(checked(no), checked(rest)))
     case W.If64{yes, no, rest}:

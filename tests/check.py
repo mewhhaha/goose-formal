@@ -3380,7 +3380,9 @@ def changed_store(work, folder):
 with tempfile.TemporaryDirectory() as directory:
     work = Path(directory)
     import wasm_immediates
+    import wasm_control
     wasm_immediates.check(work)
+    wasm_control.check(work)
     select = work / "select"
     shutil.copytree(ROOT / "examples/select", select)
     mistranslation(work, verify(select / "select.goose", "select", select))

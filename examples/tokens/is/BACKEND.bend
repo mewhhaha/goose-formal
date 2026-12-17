@@ -32,6 +32,8 @@ def last(code: W.Code) -> W.Code:
       Edge.found(last(next),last(inner))
     case W.Loop{inner,next}:
       Edge.found(last(next),inner)
+    case W.IfElse{yes,no,next}:
+      last(next)
     case W.If32{yes,no,next}:
       last(next)
     case W.If64{yes,no,next}:
