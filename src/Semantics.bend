@@ -708,6 +708,7 @@ def earlier(table: Value, key: Nat, narrow: Bool) -> Value:
 # A row selector uses only the observed columns of the current row.
 # An inactive edge imposes no requirement on its destination.
 type Gate is Data:
+  Always{}
   TagIs{key: Nat, narrow: Bool, tag: Nat}
   BitSet{key: Nat, index: Nat}
   Nonnegative{key: Nat, narrow: Bool}
@@ -720,6 +721,8 @@ type Gate is Data:
 
 def follows(g: Gate, +i: Nat, +row: List<&2,Nat>) -> Bool:
   match g:
+    case Always{}:
+      True{}
     case TagIs{key,narrow,tag}:
       Nat.is_eq(link(narrow,cell(row,key)),tag)
     case BitSet{key,index}:

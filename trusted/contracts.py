@@ -32,6 +32,8 @@ def link_column(args, table, column):
 
 def row_test(test, args, table):
     """Build a predicate on a single projected row and its index."""
+    if test is True:
+        return ("S.Always",)
     require(isinstance(test, list) and test and type(test[0]) is str, "expected a row test")
     op, *parts = test
     if op in ("&&", "||") and len(parts) == 2:

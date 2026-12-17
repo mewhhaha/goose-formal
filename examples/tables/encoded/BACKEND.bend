@@ -5,7 +5,7 @@ import ./Scalar.bend as U
 import ./Query.bend as Q
 import ./TypeQuery.bend as K
 import ./Tables.bend as T
-import ./PROOF.bend as P
+import ./EncodedScalar.bend as P
 import ./Target.bend as Target
 
 def continuation(order: Cmp, len: Nat) -> Q.Rest:

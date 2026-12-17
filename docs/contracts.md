@@ -342,6 +342,13 @@ A reachable cycle of references or a link to a missing row fails the
 condition. Unreachable rows impose no restrictions. The start and link
 can be signed i32 or i64. Narrow values are sign extended.
 
+Use the JSON literal `true` for a loop that follows every nonnegative
+cursor. For example, `["acyclic", ["field", "p", "nodes"], "next", "first", true]`
+accepts an empty table with `first = -1`. Every visited row must lead
+eventually to a negative sentinel. The selector `"while-link-nonnegative"`
+models a different loop that reads the first row before testing its
+signed i32 successor. It requires a valid starting row.
+
 Use `follow` with the same table, link, starting ID and row test to
 refer to the signed i64 endpoint in a condition or result. For example,
 the checker strips a chain of synthetic unary nodes before reading a

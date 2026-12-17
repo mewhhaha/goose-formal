@@ -827,6 +827,8 @@ def unchecked_probe(work, folder):
 def unchecked_links(work, folder):
     case = work / "cyclic_scope"
     shutil.copytree(folder, case)
+    shutil.copyfile(ROOT / "tests/sentinel.bend", case / "sentinel.bend")
+    run("bend", "sentinel.bend", "--verdict", cwd=case)
     # Checking only the starting row admits parent cycles. Ensure the
     # proof cannot be reused without the ordering premise.
     req = case / "Requires.bend"

@@ -38,6 +38,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "OperatorKey.bend", "OperatorMachine.bend", "TableRoles.bend",
                      "WalkAgreement.bend", "Visit.bend", "VisitSource.bend", "VisitCalls.bend",
                      "VisitMachine.bend", "LinearDecision.bend", "LinearSource.bend", "PathUse.bend", "WalkFrame.bend",
+                     "EncodedScalar.bend", "Sentinel.bend",
                      "LinearSafety.bend", "LinearMachine.bend",
                      "Narrowing.bend", "Intervals.bend", "Compiler.bend", "Endian.bend",
                      "Field.bend", "Write.bend", "Paths.bend", "Query.bend", "SignedAccess.bend", "TypeQuery.bend", "TypeRow.bend",

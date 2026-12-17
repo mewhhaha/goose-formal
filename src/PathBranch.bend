@@ -68,6 +68,8 @@ def positive(+gate: S.Gate, +row: List<&2,Nat>, +order: Cmp, +i: Nat, +v: S.Valu
   {guard(gate,row,order,i,v) ==
    C.select(False{},Cmp.is_lt(order),S.follows(gate,i,row),i,v) : S.Value}:
   match gate:
+    case S.Always{}:
+      checked(order,True{},i,v)
     case S.Both{a,b}:
       combined(order,S.follows(a,i,row),S.follows(b,i,row),i,v)
     case S.TagIs{k,s,v0}:
