@@ -14,7 +14,7 @@ from integer_slices import reject_code
 
 
 LABELS = {"check_const_what": 2, "check_const_kind_name": 4, "cg_host_name": 18,
-          "cc_physical_load_name": 2}
+          "cc_physical_load_name": 2, "cc_parallel_range_name": 18}
 CHAINS = {"source_shader_stage": 3}
 NAMES = ("parse_coro", "parse_from", "parse_linear_qual", "parse_checkfree", "parse_inline", *LABELS, *CHAINS)
 
@@ -125,7 +125,19 @@ def check(directory):
     if name in LABELS:
         assert "exact_text" in receipt["claims"]
         print(f"{name} rejected {LABELS[name]} changed literals")
-        if name == "cc_physical_load_name":
+        if name == "cc_parallel_range_name":
+            images = {bytes(v["bytes"]): v["address"] for v in target["static_views"]}
+
+            def literal(key):
+                return packed_view(images[key], len(key))
+
+            reject_code(directory, receipt, [
+                (literal(b"gp_parse_dispatch"), literal(b"gp_check_dispatch")),
+                (literal(b"gp_wasm_range"), literal(b"gp_life_range")),
+                ("460d0041002106", "470d0041002106"),
+                ("200e450d00", "200e450d01"),
+            ], "checked")
+        elif name == "cc_physical_load_name":
             images = {bytes(v["bytes"]): v["address"] for v in target["static_views"]}
             reject_code(directory, receipt, [
                 ("420751", "420551"),  # wrong storage kind
