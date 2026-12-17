@@ -135,20 +135,24 @@ def input_definition(kernel, name, types, result_type, term):
         raise ValueError(f"unexpected {name}.inputs argument binding in BendTT")
 
 
-def capture_term(source, limit):
+def capture_term(source, limit, required=None):
     """Quote one closed Capture.bend constructor expression in BendTT syntax.
 
     Reads only the grammar produced by the independent IR projection.
     Calls can reference a captured body, never arbitrary Bend definitions.
     """
-    stream = re.finditer(r"\s+|[0-9]+n|body[1-9][0-9]*\(\)|(?:[GS]\.[A-Z][A-Za-z0-9]*|True|False|Con|Nil)\{|.", source)
+    remaining = dict(required or {})
+    helpers = "".join(re.escape(token) + "|" for token in remaining)
+    stream = re.finditer(helpers + r"\s+|[0-9]+n|body[1-9][0-9]*\(\)|(?:[GS]\.[A-Z][A-Za-z0-9]*|True|False|Con|Nil)\{|.", source)
     tokens = (m[0] for m in stream if not m[0].isspace())
 
     def value(token):
+        if token in remaining:
+            return remaining.pop(token)
         if token.endswith("n") and token[:-1].isdigit():
             # Each successor in the saved kernel file takes at least one byte.
             return nat(int(token[:-1]), limit)
-        if token.endswith("()"):
+        if token.startswith("body") and token.endswith("()"):
             return "Capture_3a_" + token[:-2]
         if len(token) < 2 or not token.endswith("{"):
             raise ValueError("invalid captured constructor")
@@ -166,6 +170,8 @@ def capture_term(source, limit):
     result = value(next(tokens, ""))
     if next(tokens, None) is not None:
         raise ValueError("trailing captured expression")
+    if remaining:
+        raise ValueError("missing field traversal binding")
     return result
 
 
@@ -174,20 +180,36 @@ def audit_tree(kernel, source, functions):
     if [fn["index"] for fn in functions] != list(range(len(functions))):
         raise ValueError("invalid captured function order")
     expected = {"tree", *(f"body{i}" for i in range(1, len(functions)))}
+    helpers, regions = {}, set()
+    for i, fn in enumerate(functions):
+        if "fold" not in fn:
+            continue
+        # A region takes exactly one expression. Permit the application
+        # only in its owning function and only to that function's fold.
+        region, fold = f"region{i}", f"fold{i}"
+        regions.add(region)
+        expected.update((region, fold, f"step{i}", f"gate{i}"))
+        helpers[region] = {"fields": "x0"}
+        helpers[fold] = {f"{h}{i}()": f"Capture_3a_{h}{i}" for h in ("gate", "step")}
+        helpers[f"body{i}" if i else "tree"] = {
+            f"{region}({fold}())": f"(Capture_3a_{region} Capture_3a_{fold})"}
     program, sep, _ = source.partition("\n\ndef inputs(")
     header, *definitions = program.split("\n\n")
     if not sep or header != "import Base\nimport ./Semantics.bend as S\nimport ./Goose.bend as G":
         raise ValueError("unexpected capture module")
     compiled = dict(re.findall(r"^Capture_3a_(\w+) : Goose_3a_Expr =\n  (.+)$", kernel, re.M))
-    if compiled.keys() != expected:
+    opened = dict(re.findall(r"^Capture_3a_(\w+) : ∀x0 : Goose_3a_Expr -> Goose_3a_Expr =\n  λx0 => (.+)$",
+                             kernel, re.M))
+    if compiled.keys() != expected - regions or opened.keys() != regions:
         raise ValueError("unexpected captured functions in BendTT")
+    compiled.update(opened)
     for definition in definitions:
-        match = re.fullmatch(r"def (\w+)\(\) -> G\.Expr:\n  (.+)", definition, re.S)
-        if not match or match[1] not in expected:
+        match = re.fullmatch(r"def (\w+)\((fields: G\.Expr)?\) -> G\.Expr:\n  (.+)", definition, re.S)
+        if not match or match[1] not in expected or bool(match[2]) != (match[1] in regions):
             raise ValueError("unexpected captured function definition")
-        name, body = match.groups()
+        name, _, body = match.groups()
         expected.remove(name)
-        if compiled[name] != capture_term(body, len(compiled[name])):
+        if compiled[name] != capture_term(body, len(compiled[name]), helpers.get(name)):
             raise ValueError(f"captured {name} differs from BendTT")
     if expected:
         raise ValueError("missing captured function definition")

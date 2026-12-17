@@ -1,11 +1,12 @@
 """Check both source projections of the compiler's recursive size-class query."""
+import json
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 
 from changes import reject_ir
-from trusted import capture, syntax
+from trusted import capture, kernel, syntax
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -33,6 +34,33 @@ def challenge_ir(ir, root, entry):
         (advance, "right", guard["left"]),
         (assign, "left", advance["left"]),
     ])
+
+
+def audit(path, body, code):
+    subprocess.run(["bend", "QueryAgreement.bend", "-o", "Proof.bendtt"], cwd=path,
+                   check=True, capture_output=True, timeout=60)
+    book = (path / "Proof.bendtt").read_text()
+    evidence = json.loads(json.dumps(body.evidence))
+    functions = evidence["functions"]
+    signature = {**functions[0], "parameters": body.parameters, "memory": body.memory}
+    kernel.audit_inputs(book, signature, evidence, evidence["function"], None)
+    kernel.audit_tree(book, code, functions)
+    changes = [
+        ("region0(fold0())", "region0(gate0())"),
+        ("gate0(), step0()", "step0(), gate0()"),
+        ("G.Share{fields}", "G.Share{G.Abort{}}"),
+        ("G.Recur{}", "G.Abort{}"),
+        ("def step0()", "def step1()"),
+        ("def inputs(", "def extra() -> G.Expr:\n  G.Abort{}\n\ndef inputs("),
+    ]
+    for before, after in changes:
+        assert code.count(before) == 1, before
+        try:
+            kernel.audit_tree(book, code.replace(before, after), functions)
+        except ValueError:
+            continue
+        raise AssertionError(f"accepted altered tree at {before}")
+    print(f"Audited the recursive input bindings and rejected {len(changes)} stale or changed definitions")
 
 
 def check(ir, root, checked):
@@ -63,6 +91,7 @@ def check(ir, root, checked):
                 assert run.returncode == 0 and run.stdout.strip() == "ALL PROOFS CHECK", output[-600:]
 
         verify(code)
+        audit(path, body, code)
         # Keep each program well-typed. The opposite projection stays fixed.
         changes = [
             ("G.Recur{}", "G.Abort{}"),
