@@ -122,6 +122,59 @@ fn link_mode(ir: IR, f: Node) -> i64 {
     return 0;
 }
 
+// A mutable parameter may be used for reads only. Follow its symbol
+// through direct reborrows, including a change in argument position.
+// This selects the result slot. edit still checks every assignment.
+fn writes_parameter(ir: IR, f: Node, symbol: i64) -> bool {
+    var todo: ReceiverPath[>..] = [];
+    var seen: ReceiverPath[>..] = [];
+    todo.push(ReceiverPath { f.right, symbol });
+    while todo.len > 0 {
+        let path = todo[todo.len - 1];
+        todo.pop();
+        if path.statement < 0 { continue; }
+        var found = false;
+        for old in seen {
+            if old.statement == path.statement && old.receiver == path.receiver { found = true; break; }
+        }
+        if found { continue; }
+        seen.push(path);
+        let n = ir.nodes[path.statement];
+        if n.next >= 0 { todo.push(ReceiverPath { n.next, path.receiver }); }
+        if n.kind == N_BLOCK || n.kind == N_RETURN {
+            todo.push(ReceiverPath { n.first, path.receiver });
+        } else if n.kind == N_IF || n.kind == N_WHILE {
+            todo.push(ReceiverPath { n.right, path.receiver });
+            if n.kind == N_IF { todo.push(ReceiverPath { n.third, path.receiver }); }
+        } else if n.kind == N_ASSIGN {
+            var base = n.left;
+            while base >= 0 {
+                let b = ir.nodes[base];
+                if b.kind == N_NAME && b.symbol == path.receiver { return true; }
+                if b.kind != N_MEMBER && b.kind != N_INDEX && !(b.kind == N_UNARY && b.integer == 23) { break; }
+                base = b.left;
+            }
+        } else if n.kind == N_CALL && n.symbol >= 0 {
+            let at = ir.symbols[n.symbol].declaration;
+            if at < 0 { continue; }
+            let callee = ir.nodes[at];
+            if callee.kind != N_FUNCTION || callee.right < 0 || callee.left >= 0 { continue; }
+            var arg = n.first;
+            var param = callee.first;
+            while arg >= 0 && param >= 0 {
+                let a = ir.nodes[arg];
+                let p = ir.nodes[param];
+                if a.kind == N_NAME && a.symbol == path.receiver && projected(ir, p.ty) {
+                    todo.push(ReceiverPath { callee.right, p.symbol });
+                }
+                arg = a.next;
+                param = p.next;
+            }
+        }
+    }
+    return false;
+}
+
 // A void function can also expose the final scalar fields of a single
 // exclusive record. Cursors have a separate, fixed state representation.
 fn edit_slot(ir: IR, f: Node) -> i64 {
@@ -134,7 +187,23 @@ fn edit_slot(ir: IR, f: Node) -> i64 {
         let p = ir.nodes[id];
         if !projected(ir, p.ty) { break; }
         if ir.types[p.ty].flags == 0 {
-            if result >= 0 { reject(ir, p, "expected one writable record"); }
+            if result >= 0 {
+                var candidate = f.first;
+                var position = 0;
+                var output = -1;
+                while candidate >= 0 {
+                    let r = ir.nodes[candidate];
+                    if !projected(ir, r.ty) { break; }
+                    if ir.types[r.ty].flags == 0 && writes_parameter(ir, f, r.symbol) {
+                        if output >= 0 { reject(ir, r, "expected one writable record"); }
+                        output = position;
+                    }
+                    candidate = r.next;
+                    position++;
+                }
+                if output < 0 { reject(ir, p, "expected one writable record"); }
+                return output;
+            }
             result = slot;
         }
         id = p.next;
@@ -1359,6 +1428,19 @@ recursive fn edit(c: Context, id: i64, work: Work&, out: u8[>..]&) {
         }
         for i in close { out.push(')'); }
     } else if n.kind == N_CALL && effect_call(ir, id) {
+        let callee = ir.nodes[ir.symbols[n.symbol].declaration];
+        let output = edit_slot(ir, callee);
+        if output < 0 { reject(ir, n, "expected a record update call"); }
+        var arg = n.first;
+        var position = 0;
+        while arg >= 0 && projected(ir, ir.nodes[arg].ty) {
+            if (record_local(c, ir.nodes[arg]) == c.cell) != (position == output) {
+                reject(ir, n, "update must reborrow only the selected receiver");
+            }
+            arg = ir.nodes[arg].next;
+            position++;
+        }
+        if position <= output { reject(ir, n, "missing reborrowed argument"); }
         expr(c, id, work, out, true);
     } else if column_assignment(ir, n) {
         edit_column(c, n, work, out);

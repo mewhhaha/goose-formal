@@ -3463,6 +3463,7 @@ with tempfile.TemporaryDirectory() as directory:
     import layout_choices
     import layout_updates
     import table_roles
+    import record_transfer
     import defaults
     wasm_immediates.check(work)
     wasm_control.check(work)
@@ -3485,6 +3486,7 @@ with tempfile.TemporaryDirectory() as directory:
     layout_choices.verify()
     layout_updates.verify()
     table_roles.verify()
+    record_transfer.verify(work, GOOSEW)
     defaults.verify()
     word_operators()
     signed_math(work)

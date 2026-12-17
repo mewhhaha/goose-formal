@@ -127,6 +127,16 @@ def projected_records(function):
     return [record, *record.get("others", [])] if record else []
 
 
+def record_output(function):
+    candidates = [i for i, record in enumerate(projected_records(function))
+                  if not record["name"].startswith("const ")]
+    if len(candidates) == 1:
+        return candidates[0]
+    selected = function.get("receiver")
+    require(type(selected) is int and selected in candidates, "expected one writable record")
+    return selected
+
+
 def walk_parameter(function):
     """The projected table that supplies the row count for a terminal walk."""
     if "walk" not in function:
@@ -246,6 +256,10 @@ class Capture:
     @property
     def records(self):
         return projected_records(self.evidence["functions"][0])
+
+    @property
+    def receiver(self):
+        return self.evidence["functions"][0].get("receiver")
 
     @property
     def link(self):
@@ -1136,8 +1150,10 @@ class Projection:
         elif projected and not results:
             require(statements, "empty record body")
             writable = [i for i, r in enumerate(references) if row(self.types, r["id"])["flags"] == 0]
-            require(len(writable) == 1, "expected one writable record")
-            output = slots[writable[0]]
+            require(writable, "expected one writable record")
+            if len(writable) > 1:
+                entry["receiver"] = self.edit_owner(statements, writable, slots)
+            output = slots[record_output(entry)]
             if len(references) == 1:
                 self.editable.add(output)
             for n in self.edit_prefix(fn, statements, scope, output, prefixes):
@@ -1734,6 +1750,48 @@ class Projection:
             prefixes.append(f"G.Let{{{local}n, {value},")
         return [last]
 
+    def edit_owner(self, statements, candidates, slots):
+        """Suggest one output. Each subsequent update still has to prove it uses that slot."""
+        todo = list(statements)
+        seen = set()
+        owners = set()
+        while todo:
+            n = todo.pop()
+            if n["id"] in seen:
+                continue
+            seen.add(n["id"])
+            if n["kind"] in (11, 33):
+                todo.extend(chain(self.nodes, n["first"]))
+            elif n["kind"] in (27, 28):
+                todo.extend(row(self.nodes, n[k]) for k in ("right", "third") if n[k] >= 0)
+            elif n["kind"] == 36:
+                base = row(self.nodes, n["left"])
+                path = set()
+                while base["kind"] in (21, 22) or base["kind"] == 18 and base["integer"] == 23:
+                    require(base["id"] not in path, "cyclic edit operand")
+                    path.add(base["id"])
+                    base = row(self.nodes, base["left"])
+                if base["kind"] == 17 and base["symbol"] in self.bindings:
+                    owners.add(self.bindings[base["symbol"]]["slot"])
+            elif n["kind"] == 20 and n["symbol"] >= 0:
+                decl = row(self.symbols, n["symbol"])["node"]
+                if decl < 0:
+                    continue
+                target = row(self.nodes, decl)
+                if target["kind"] != 3 or target["left"] >= 0:
+                    continue
+                callee = self.function(target)
+                if callee.get("projected"):
+                    args = list(chain(self.nodes, n["first"]))
+                    owner = record_output(callee)
+                    require(owner < len(args), "missing reborrowed argument")
+                    arg = args[owner]
+                    if arg["kind"] == 17 and arg["symbol"] in self.bindings:
+                        owners.add(self.bindings[arg["symbol"]]["slot"])
+        chosen = [i for i in candidates if slots[i] in owners]
+        require(len(chosen) == 1, "expected one writable record")
+        return chosen[0]
+
     def edit_action(self, n, scope, slot):
         token = self.record(n)
         require(n["type_id"] == 0 and n["coerced_type"] == n["captures"] == -1,
@@ -1756,9 +1814,15 @@ class Projection:
         if n["kind"] == 20:
             call = self.call(n, scope, results=[], effect=True)
             callee = self.functions[row(self.symbols, n["symbol"])["node"]]
-            if "revision" in callee:
-                actual, _ = self.ref_name(row(self.nodes, n["first"]), scope)
-                require(actual == slot, "update must reborrow the same receiver")
+            require(callee.get("projected") and not callee.get("guarded_push")
+                    and not callee.get("link"), "expected a record update call")
+            args = list(chain(self.nodes, n["first"]))
+            owner = record_output(callee)
+            actual, _ = self.ref_name(args[owner], scope)
+            require(actual == slot, "update must reborrow the same receiver")
+            for i, arg in enumerate(args[:len(projected_records(callee))]):
+                require(i == owner or self.ref_name(arg, scope)[0] != actual,
+                        "update aliases another argument")
             self.edits.setdefault(slot, set()).add(callee.get("revision"))
             return call
         require(n["kind"] == 36 and n["integer"] == token["kind"], "expected a record update")

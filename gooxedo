@@ -273,6 +273,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
                           **({"emission": captured.emission} if captured.emission else {}),
                           **({"link": captured.link} if captured.link else {}),
                           **({"revision": captured.revision} if captured.revision is not None else {}),
+                          **({"receiver": captured.receiver} if captured.receiver is not None else {}),
                           **({"projected": captured.projected} if captured.projected else {}),
                           **({"product": captured.product} if captured.product else {})},
         }))
@@ -582,9 +583,13 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 "are pairwise disjoint. The table header is disjoint from the payload and endpoints. "
                 "The result pairs the complete table with the final endpoint values in declaration order.")
         elif not captured.results and len(captured.records) > 1:
-            writable, = [i for i, r in enumerate(captured.records, 1) if not r["name"].startswith("const ")]
+            if captured.receiver is None:
+                writable, = [i for i, r in enumerate(captured.records, 1) if not r["name"].startswith("const ")]
+            else:
+                writable = captured.receiver + 1
             receipt["assumptions"].append(
-                f"Record parameter {writable} is writable and disjoint from every read-only input. "
+                f"Record parameter {writable} is writable and disjoint from every other input, "
+                "including the headers and contents of any observed tables. "
                 "The result is the final projection of that record.")
         elif captured.evidence["functions"][0].get("guarded_push"):
             receipt["assumptions"].append(

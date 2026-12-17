@@ -1,14 +1,11 @@
-// Check the storage ranges of an already replayed revision receipt.
+// Check the storage ranges of an already replayed record receipt.
 // Run immediately before the call with no intervening host writes.
 // This validates the observed Wasm32 layout, not ownership or value contracts.
 function check(ok, message) {
   if (!ok) throw new RangeError(message);
 }
 
-export function checkReceiver({signature, wasm}, memory, receiver, {addresses, stack, limit} = {}) {
-  const {revision, projected} = signature;
-  check(Number.isInteger(revision) && revision >= 0 && projected && !projected.others &&
-        !projected.frame_offsets, "expected a single existing-row receiver");
+function storage(signature, wasm, memory, {stack, limit}) {
   const buffer = memory.buffer;
   check(buffer instanceof ArrayBuffer && buffer.byteLength < 2 ** 32, "expected unshared Wasm32 memory");
   const view = new DataView(buffer);
@@ -24,7 +21,6 @@ export function checkReceiver({signature, wasm}, memory, receiver, {addresses, s
     ranges.push({start, end, label});
   }
 
-  region("receiver", receiver, projected.bytes);
   const scratch = wasm.scratch_bytes ?? 0;
   if (scratch) {
     region("scratch", stack, scratch);
@@ -38,6 +34,10 @@ export function checkReceiver({signature, wasm}, memory, receiver, {addresses, s
     region(name, address, 1);
     check(view.getUint8(address) < 2, `invalid boolean at ${name}`);
   }
+  return {view, region};
+}
+
+function checkTables(projected, receiver, revision, view, region, addresses) {
   const tables = [];
   for (const {name, ordinal, offset, table} of projected.observed) {
     if (!table) continue;
@@ -65,6 +65,39 @@ export function checkReceiver({signature, wasm}, memory, receiver, {addresses, s
     region(`${name} payload`, data, rows * table.stride);
     tables.push({name, writable, header, data, rows, stride: table.stride});
   }
+  return tables;
+}
+
+export function checkReceiver({signature, wasm}, memory, receiver, options = {}) {
+  const {revision, projected} = signature;
+  check(Number.isInteger(revision) && revision >= 0 && projected && !projected.others &&
+        !projected.frame_offsets, "expected a single existing-row receiver");
+  const {view, region} = storage(signature, wasm, memory, options);
+  region("receiver", receiver, projected.bytes);
+  const tables = checkTables(projected, receiver, revision, view, region, options.addresses);
   check(tables.filter(t => t.writable).length === 1, "expected exactly one writable table");
+  return tables;
+}
+
+// The receipt selects a single result even if the source signature
+// permits multiple mutable parameters. Supply the actual ABI pointers
+// in order and the destination address expected by the caller.
+export function checkRecordOutput({signature, wasm}, memory, pointers, destination, options = {}) {
+  const {receiver, projected} = signature;
+  check(Number.isInteger(receiver) && projected?.others?.length > 0 && !signature.results.length,
+    "expected a selected record output");
+  const records = [projected, ...projected.others];
+  check(Array.isArray(pointers) && pointers.length === records.length &&
+    receiver >= 0 && receiver < records.length && pointers[receiver] === destination,
+    "wrong destination record");
+  const {view, region} = storage(signature, wasm, memory, options);
+  const tables = [];
+  for (const [i, layout] of records.entries()) {
+    check(!layout.frame_offsets, "unsupported record frame");
+    region(`record ${i}`, pointers[i], layout.bytes);
+    const inputs = checkTables(layout, pointers[i], undefined, view, region, options.addresses?.[i]);
+    check(!inputs.length || i !== receiver, "unsupported table in destination");
+    tables.push(...inputs);
+  }
   return tables;
 }

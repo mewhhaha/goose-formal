@@ -495,6 +495,11 @@ def audit_inputs(kernel, signature, capture, function, target):
     ref = root.get("reference")
     writer = root.get("writer")
     projected = root.get("projected")
+    receiver = root.get("receiver")
+    if "receiver" in root and (type(receiver) is not int or not projected or root["results"]
+                               or root.get("link") or root.get("emission") or root.get("guarded_push")
+                               or root.get("revision") is not None):
+        raise ValueError("invalid output record selection")
     link = root.get("link")
     revision = root.get("revision")
     if revision is not None and (type(revision) is not int or not projected or root["results"] not in ([], [1], [5])
@@ -519,8 +524,11 @@ def audit_inputs(kernel, signature, capture, function, target):
         params = [12, *(12 if t == writer.get("slice_id") else t for t in params[1:])]
     if projected:
         records = [projected, *projected.get("others", [])]
+        writable = [i for i, layout in enumerate(records) if not layout["name"].startswith("const ")]
+        if receiver is not None and (len(writable) < 2 or receiver not in writable):
+            raise ValueError("invalid output record index")
         if (ref or writer or not memory or params[:len(records)] != [r["id"] for r in records]
-                or not root["results"] and sum(not r["name"].startswith("const ") for r in records) != (2 if link == "list" else 1)
+                or not root["results"] and receiver is None and len(writable) != (2 if link == "list" else 1)
                 or any("others" in r for r in records[1:])):
             raise ValueError("invalid projected record argument")
         for layout in records:
@@ -597,6 +605,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             or signature.get("emission") != root.get("emission")
             or signature.get("link") != link
             or signature.get("revision") != revision
+            or signature.get("receiver") != receiver or type(signature.get("receiver")) is not type(receiver)
             or signature.get("reference") != ref or signature["memory"] != memory
             or signature.get("product") != root.get("product")):
         raise ValueError("captured declaration differs from proof signature")
@@ -674,6 +683,7 @@ def audit_inputs(kernel, signature, capture, function, target):
     for position, (first, observed) in enumerate(groups):
         mutable = (not root["results"] and not root.get("guarded_push") and not emission
                    and not (link and position == 0) and revision is None
+                   and receiver in (None, position)
                    and not records[position]["name"].startswith("const "))
         value = "Semantics_3a_blank"
         cells = constructor("Wasm_3a_Unknown")

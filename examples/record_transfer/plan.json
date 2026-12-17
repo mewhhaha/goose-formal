@@ -1,0 +1,6 @@
+[
+  {"function":"transfer","proofs":"transfer"},
+  {"function":"reverse","proofs":"reverse"},
+  {"function":"copy_current","proofs":"copy_current"},
+  {"function":"forward","proofs":"forward"}
+]

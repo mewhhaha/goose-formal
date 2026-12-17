@@ -8,7 +8,7 @@ import { checkRowPush } from "./row_push.mjs";
 import { codegenQuery } from "./codegen_queries.mjs";
 import { lifetimeRoot } from "./lifetime_roots.mjs";
 import { expose } from "./expose.mjs";
-import { checkReceiver } from "../tools/receiver.mjs";
+import { checkReceiver, checkRecordOutput } from "../tools/receiver.mjs";
 
 // Reinterpret float results inside Wasm. Passing an f32 to JS first
 // could quiet a signaling NaN or change its payload. The tiny adapter
@@ -2501,6 +2501,31 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   if (requiredRows.includes(name)) {
     assert.throws(() => call(record, BigInt(rows.length)), /unreachable|unexpected import call/);
   }
+} else if (["transfer", "reverse", "forward", "copy_current"].includes(name)) {
+  const {memory} = instance.exports;
+  const bytes = Buffer.from(memory.buffer);
+  const x = 119, y = bytes.length - 17;
+  const args = name === "reverse" ? [y, x] : [x, y];
+  const check = (args, dst) => checkRecordOutput({signature, wasm}, memory, args, dst);
+  assert.throws(() => check(args, x), /destination/);
+  assert.throws(() => check([101, 105], args[0] === y ? 101 : 105), /overlaps/);
+  assert.throws(() => check(args.map(p => p === y ? y + 1 : p), y + 1), /outside memory/);
+  const values = [-(1n << 63n), -1n, 0n, 1n, (1n << 63n) - 1n];
+  const expected = Buffer.from(bytes);
+  for (const value of values) for (const prior of values) {
+    bytes.fill(0x5a, x - 1, x + 19);
+    bytes.fill(0xba, y - 1);
+    bytes.writeBigInt64LE(value, x + (name === "copy_current" ? 9 : 1));
+    bytes.writeBigInt64LE(prior, y + 9);
+    bytes.copy(expected, x - 1, x - 1, x + 19);
+    bytes.copy(expected, y - 1, y - 1);
+    if (name !== "copy_current") expected.writeBigInt64LE(name === "forward" ? value : prior, y);
+    expected.writeBigInt64LE(value, y + 9);
+    check(args, y);
+    assert.equal(call(...args), undefined);
+    assert(bytes.equals(expected), "wrong record output or unexpected write");
+  }
+  console.log(name, "passed 25 calls and rejected three invalid pointer configurations");
 } else if (["fallback", "absent", "override"].includes(name)) {
   const values = [-(1n << 63n), -1n, 0n, 1n, (1n << 63n) - 1n];
   for (const x of values) {

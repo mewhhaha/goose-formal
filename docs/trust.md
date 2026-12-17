@@ -368,6 +368,27 @@ that number in unary. At exponent 34, Bend checks that the expression
 tree equals the original capture. The execution theorem compares that
 capture with the decoded Wasm using the concrete flag.
 
+### Updating one of several records
+
+The [record transfer examples](../examples/record_transfer) have more
+than one mutable parameter. Gooxedo follows direct writes and reborrows
+through nested calls to select one result. It checks every write against
+that selection, also when a caller changes argument order. The receiver
+index in the signature is zero-based. Only that Wasm parameter gets a
+mutable record. The kernel checks the input bindings against the
+captured projection. The result law describes the destination's observed
+fields. A second output or a call reusing the destination as another
+argument is outside this model.
+
+The external caller must supply live, correctly typed records with
+disjoint storage. After replay, `checkRecordOutput` in
+[receiver.mjs](../tools/receiver.mjs) takes the receipt, Wasm memory,
+the record addresses in ABI order and the destination address chosen by
+the caller. It checks the destination, bounds and overlap immediately
+before the call. It supports ordinary records and requires unshared
+memory. It cannot establish ownership, prevent later writes or check
+the source entry condition.
+
 ### Editing a column without appending
 
 The [layout cache example](../examples/memo/prepare) checks a mutable
