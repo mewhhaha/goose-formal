@@ -1714,58 +1714,71 @@ class Projection:
             return f"G.If{{{early}, G.Return{{{old}}}, {branch}}}"
         return f"G.Let{{3n, {length}, G.Let{{4n, G.PushRow{{{tab}, {payload}}}, {branch}}}}}"
 
-    def edit_prefix(self, fn, statements, scope, slot, prefixes):
-        """A setter may skip its only store or compute it in local bindings.
+    def local_edit(self, n):
+        """A branch can merge a local or a receiver. Its first write selects the rule."""
+        seen = set()
+        while n["kind"] in (27, 11):
+            require(n["id"] not in seen, "cyclic edit block")
+            seen.add(n["id"])
+            if n["kind"] == 27:
+                n = row(self.nodes, n["right"])
+            else:
+                actions = chain(self.nodes, n["first"])
+                n = next((a for a in actions if a["kind"] != 10), None)
+                if n is None:
+                    return False
+        return n["kind"] == 36 and row(self.nodes, n["left"])["kind"] == 17
 
-        Keep the entire suffix under each early return. A frozen table
-        need not admit the index used by the first initializer.
-        """
-        if slot not in self.editable:
-            # Bind a scalar snapshot of another record before any store.
-            # All actions below still target the selected output.
-            for i, n in enumerate(statements):
-                if n["kind"] != 10:
-                    return statements[i:]
-                require(n["type_id"] in TYPES and not n["flags"] & (1 << 23)
-                        and row(self.nodes, n["right"])["type_id"] == n["type_id"],
-                        "expected an unconverted scalar binding before the store")
-                value = self.term(n["right"], scope)
-                local = self.bind(fn, n, 10, scope, mutable=bool(n["flags"] & 1))
-                prefixes.append(f"G.Let{{{local}n, {value},")
-            raise ValueError("IR capture: missing record update")
-        last = statements[-1]
-        if (last["kind"] != 36
-                or (field := row(self.nodes, last["left"]))["kind"] != 21
-                or row(self.nodes, field["left"])["kind"] != 22
-                or not any(n["kind"] == 10 or
-                           (n["kind"] == 27 and row(self.nodes, n["right"])["type_id"] == -1)
-                           for n in statements[:-1])):
-            return statements
+    def edit_exit(self, fn, block, scope, slot):
+        """Observe the receiver at a bare return, after any preceding edits."""
+        self.record(block)
+        require(block["kind"] == 11 and block["type_id"] == -1
+                and block["coerced_type"] == block["captures"] == block["next"] == -1,
+                "expected a terminal record block")
+        actions = list(chain(self.nodes, block["first"]))
+        require(actions, "empty record exit")
+        ret = actions.pop()
+        require(self.record(ret)["text"] == "return" and ret["kind"] == 33
+                and ret["symbol"] == fn["symbol"] and ret["type_id"] == 0
+                and all(ret[k] == -1 for k in ("next", "first", "left", "right", "third", "aux",
+                                               "captures", "coerced_type")), "expected a bare return")
+        if not actions:
+            return f"G.Name{{{slot}n}}"
+        return self.edit_block(actions, scope, slot)
+
+    def edit_prefix(self, fn, statements, scope, slot, prefixes):
+        """Place the remaining actions on the fall-through path of each guard."""
         for n in statements[:-1]:
-            self.record(n)
             if n["kind"] == 10:
+                if slot in self.editable:
+                    self.record(n)
                 require(n["type_id"] in TYPES and not n["flags"] & (1 << 23)
                         and row(self.nodes, n["right"])["type_id"] == n["type_id"],
                         "expected an unconverted scalar binding before the store")
                 value = self.term(n["right"], scope)
                 local = self.bind(fn, n, 10, scope, mutable=bool(n["flags"] & 1))
             elif n["kind"] == 27 and (block := row(self.nodes, n["right"]))["type_id"] == -1:
-                require(n["type_id"] == 0 and n["third"] == n["coerced_type"] == n["captures"] == -1
-                        and row(self.nodes, n["left"])["type_id"] == 1
-                        and block["kind"] == 11 and block["next"] == -1, "expected a void return guard")
-                self.record(block)
-                ret = row(self.nodes, block["first"])
-                require(self.record(ret)["text"] == "return" and ret["kind"] == 33
-                        and ret["symbol"] == fn["symbol"] and ret["type_id"] == 0
-                        and all(ret[k] == -1 for k in ("next", "first", "left", "right", "third", "aux",
-                                                       "captures", "coerced_type")), "expected a bare return")
-                prefixes.append(f"G.If{{{self.term(n['left'], scope)}, G.Name{{{slot}n}},")
+                require(self.record(n)["text"] == "if" and n["type_id"] == 0
+                        and n["third"] == n["coerced_type"] == n["captures"] == -1
+                        and row(self.nodes, n["left"])["type_id"] == 1, "expected a void return guard")
+                done = self.edit_exit(fn, block, scope, slot)
+                guard = self.term(n["left"], scope)
+                prefixes.append(f"G.If{{{guard}, {done},")
                 continue
-            else:
-                require(n["kind"] == 27, "expected a local update before the store")
+            elif n["kind"] in (27, 36) and self.local_edit(n):
                 local, value = self.local_choice(n, scope, fn, linked=True)
+            else:
+                local, value = slot, self.edit_action(n, scope, slot)
             prefixes.append(f"G.Let{{{local}n, {value},")
-        return [last]
+        return statements[-1:]
+
+    def edit_block(self, actions, scope, slot):
+        require(actions, "empty record branch")
+        parts = [self.edit_action(a, scope, slot) for a in actions]
+        body = parts.pop()
+        for value in reversed(parts):
+            body = f"G.Let{{{slot}n, {value}, {body}}}"
+        return body
 
     def edit_owner(self, statements, candidates, slots):
         """Suggest one output. Each subsequent update still has to prove it uses that slot."""
@@ -1815,12 +1828,7 @@ class Projection:
                 "expected a void action")
         if n["kind"] == 11:
             actions = list(chain(self.nodes, n["first"]))
-            require(actions, "empty record branch")
-            parts = [self.edit_action(a, scope, slot) for a in actions]
-            body = parts.pop()
-            for value in reversed(parts):
-                body = f"G.Let{{{slot}n, {value}, {body}}}"
-            return body
+            return self.edit_block(actions, scope, slot)
         if n["kind"] == 27:
             require(row(self.nodes, n["left"])["type_id"] == 1, "expected a boolean guard")
             guard = self.term(n["left"], scope)

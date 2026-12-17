@@ -2550,6 +2550,34 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     assert(bytes.equals(expected), "out-of-range symbol changed memory");
   }
   console.log(name, "passed 128 path updates, four traps and three overlap rejections");
+} else if (name === "remember") {
+  const {memory} = instance.exports;
+  const bytes = Buffer.from(memory.buffer);
+  const src = 161, dst = 193, data = 277;
+  const values = [-(1n << 63n), -1n, 0n, 1n, (1n << 63n) - 1n];
+  bytes.writeUInt32LE(data, src);
+  for (const [k, x] of values.entries()) bytes.writeBigInt64LE(x, data + 8 * k);
+  for (const n of [0, values.length]) {
+    bytes.writeUInt32LE(n, src + 4);
+    checkRecordOutput({signature, wasm}, memory, [src, dst], dst);
+    for (const skip of [0, 1]) for (const prior of values) {
+      for (const i of [0n, 1n, 2n, 3n, 4n, -1n, BigInt(n), 1n << 32n]) {
+        if (!skip && (i < 0n || i >= n)) continue;
+        bytes.fill(0x5a, dst - 1, dst + 18);
+        bytes.writeBigInt64LE(99n, dst);
+        bytes.writeBigInt64LE(prior, dst + 9);
+        const expected = Buffer.from(bytes);
+        expected.writeBigInt64LE(skip ? prior : values[Number(i)], dst);
+        expected.writeBigInt64LE(skip ? 99n : prior, dst + 9);
+        call(src, dst, i, skip);
+        assert.deepEqual(bytes, expected);
+      }
+    }
+    for (const i of [-1n, BigInt(n), 1n << 32n]) {
+      assert.throws(() => call(src, dst, i, 0), /unreachable|unexpected import call/);
+    }
+  }
+  console.log(name, "passed 105 record edits and six invalid reads");
 } else if (["transfer", "reverse", "forward", "copy_current"].includes(name)) {
   const {memory} = instance.exports;
   const bytes = Buffer.from(memory.buffer);

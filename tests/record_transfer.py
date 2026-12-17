@@ -79,7 +79,38 @@ def pool_path(directory):
     ])
 
 
+def guarded():
+    source = ROOT / "examples/guarded_edits"
+    cli = ROOT / "gooxedo"
+    output = subprocess.check_output(
+        [cli, "batch", source / "edits.goose", source / "plan.json", "--wasm", "-O2",
+         "--complete", "--check-calls"], text=True)
+    module = Path(output.splitlines()[-1])
+    subprocess.run([cli, "replay", module, "--require-current", "--check-calls"], check=True)
+    row, = json.loads(module.read_bytes())["functions"]
+    folder = module.parent / f"function-{row['root']}"
+    receipt = json.loads((folder / "receipt.json").read_bytes())
+    ir, root, body = checked_rows(folder)
+    assert body.receiver == 1
+    nodes = ir["nodes"]
+    ret, = [n for n in nodes.values() if n["kind"] == 33]
+    guard, = [n for n in nodes.values() if n["kind"] == 27]
+    changes = [(ret, "symbol", -1), (ret, "first", guard["left"]), (ret, "kind", 10),
+               (ret, "coerced_type", 5), (guard, "third", guard["right"]),
+               (nodes[guard["right"]], "type_id", 0)]
+    changes.extend((n, "type_id", 4) for n in nodes.values() if n["kind"] == 10)
+    reject_ir(ir, root, changes)
+    subprocess.run(["node", ROOT / "tests/wasm.mjs", folder], check=True)
+    reject_wasm(folder, receipt, [
+        ("read the new current value", "20012903092106", "20012903002106"),
+        ("continue after the return", "3703000c01", "3703000c00"),
+        ("ignore the guard", "2004450d00", "4100450d00"),
+        ("lose the prior value", "20042006370309", "20042007370309"),
+    ])
+
+
 def verify(work, compiler):
+    guarded()
     source = ROOT / "examples/record_transfer"
     cli = ROOT / "gooxedo"
     output = subprocess.check_output(
