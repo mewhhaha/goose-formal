@@ -25,15 +25,16 @@ def check(path, body, ir, binary, indices, module):
     meta = target.metadata
     idx = meta["function_index"]
     assert meta["recursive"] and meta["calls"].count([idx, 2]) == 1
-    # The byte and binding theorems are independent of execution. Leave
-    # execution and compiled as obligations until the body proof is ready.
+    # Check the real generated Target.execution here. The successful-input
+    # domain and Target.compiled belong to the full batch proof.
     quoted, _ = target.modules(body, manual=True)
-    declarations, label, _ = quoted.partition("law execution:")
-    assert label and "law backedge:" in declarations
+    through_execution, end_law, _ = quoted.partition("law compiled:")
+    declarations, label, _ = through_execution.partition("law execution:")
+    assert end_law and label and "law backedge:" in declarations
     (path / "Target.bend").write_text(declarations)
     shutil.copyfile(ROOT / "tests/reentry.bend", path / "Reentry.bend")
     (path / "Checked.bend").write_text("import Base\nimport ./Target.bend as T\nimport ./Reentry.bend as R\n"
-                                      "import ./SizeLoop.bend as P\n")
+                                      "import ./BACKEND.bend as P\n")
     # Concrete interpreter regressions. Evaluating a whole nested call
     # by reduction exceeds kernel fuel. These are execution tests only.
     # The schedule and relinking theorems below do go to the kernel.
@@ -42,6 +43,8 @@ def check(path, body, ir, binary, indices, module):
                            capture_output=True, timeout=180)
     assert trial.returncode == 0, (trial.stdout + trial.stderr)[-700:]
     print("Exercised seven optimized paths including a nested cache hit and a child write")
+    (path / "Target.bend").write_text(through_execution)
+    shutil.copyfile(ROOT / "examples/memo/size_class/BACKEND.bend", path / "BACKEND.bend")
     for args in (["--verdict"], ["-o", "Machine.bendtt"]):
         run = subprocess.run(["bend", "Checked.bend", *args], cwd=path, text=True, capture_output=True, timeout=180)
         assert run.returncode == 0, (run.stdout + run.stderr)[-700:]
@@ -78,6 +81,12 @@ def check(path, body, ir, binary, indices, module):
     # Re-quote the changed module, including its encoding and call links.
     # A stale receipt is not enough to distinguish a semantic failure.
     mistakes = [
+        ("41306a", "41206a", "invoke"),  # read next as the child type
+        ("41c00010fd1741206a", "41c00010fd1741306a", "guard"),  # read the type as next
+        ("20052003570d0020052103", "20052003590d0020052103", "execute"),  # reverse the maximum
+        ("4280802083420052", "4280801083420052", "guard"),  # wrong padding flag
+        ("2000200841c00010fd1741306a", "2008200841c00010fd1741306a", "guard"),  # pass a row as Program
+        ("20044200530d01", "20044200570d01", "dropped"),  # skip index zero
         ("4100764103712108", "4100764101712108", "execute"),  # read just one memo bit
         ("2903004203520d00", "2903004204520d00", "evaluate"),  # wrong scalar kind
         ("20014200590d00", "20014200550d00", "execute"),  # reject zero like a negative ID
@@ -100,12 +109,14 @@ def check(path, body, ir, binary, indices, module):
                        input=changed, check=True)
         other_target = wasm.decode(ir, body, source, indices, layout(changed))
         quote, _ = other_target.modules(body, manual=True)
+        # Check the step lemmas directly so we can identify each broken
+        # instruction without instantiating the whole induction again.
         (path / "Target.bend").write_text(quote.partition("law execution:")[0])
-        trial = subprocess.run(["bend", "SizeLoop.bend", "--check-only"], cwd=path, text=True,
+        trial = subprocess.run(["bend", "SizeTurn.bend", "--check-only"], cwd=path, text=True,
                                capture_output=True, timeout=180)
         text = trial.stdout + trial.stderr
         assert trial.returncode and f"Location: {goal}\n" in text, text[-700:]
-    (path / "Target.bend").write_text(declarations)
+    (path / "Target.bend").write_text(through_execution)
     print(f"Rejected {len(mistakes) + len(helper)} re-quoted changes to the optimized query and writeback")
     wrong = [[i, 1 if i == idx else n] for i, n in meta["calls"]]
     reject("recursive function binding", kernel.audit_links, book, raw, {**meta, "calls": wrong})

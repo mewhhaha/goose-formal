@@ -379,14 +379,19 @@ the second visit, a shared write, parent locals, empty input and
 exhaustion. Seven more [optimized execution cases](../tests/size_paths.bend)
 run with `--check-only` because full reduction exhausts the kernel fuel.
 
-The [BendTT proof](../src/SizeConnect.bend) splits the optimized
-body at the field walk. Given the walk and root override, it proves
-the early exits, cache reads, scalar and array decisions, fixed enum
-case, cache writes and return. The [composition theorem](../src/CodeJoin.bend)
-rejoins instruction prefixes to their original continuations. The
-checker also decodes changed Wasm and requires the semantic proofs to
-reject it. The field premise and successful-input domain must still
-be discharged before this body contributes to replay coverage.
+The [BendTT execution theorem](../src/SizeWasm.bend) relates the actual
+optimized body to the modular source for arbitrary input tables, keys,
+header addresses and modulus. It includes faults. The [field walk](../src/SizeTurn.bend)
+has separate induction hypotheses for the child query and the remaining
+fields. The child restores the parent's locals and passes its updated
+cache to the next visit. The [query proof](../src/SizeConnect.bend)
+covers early exits, cache reads, scalar and array decisions, fixed
+enums, the root override, cache writes and return. The
+[composition theorem](../src/CodeJoin.bend) rejoins instruction
+prefixes to their original continuations. The checker re-quotes 15
+changes to these instructions and the linked helper, then checks that
+the corresponding step proofs fail. The successful-input domain is
+still required before this body contributes to replay coverage.
 
 The [witness checker](../tools/layout_witness.py) walks each field
 chain in the checked IR and gives each type a rank. The rank is zero
