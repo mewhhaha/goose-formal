@@ -52,7 +52,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "Ring.bend", "ProbeTable.bend", "ProbeStep.bend", "ProbeSource.bend",
                      "Probing.bend", "ProbeExact.bend", "ProbeResult.bend",
                      "TypeHash.bend", "BucketIndex.bend", "Links.bend", "Chains.bend",
-                     "PathComplete.bend", "PathBound.bend", "PathLoop.bend", "PathSource.bend",
+                     "PathComplete.bend", "PathBound.bend", "PathLoop.bend", "NodeWalk.bend", "NodeMachine.bend", "PathSource.bend",
                      "PathBranch.bend", "PathMachine.bend", "Token.bend", "TokenMachine.bend",
                      "ByteScan.bend", "Each.bend", "Window.bend", "TokenWindow.bend", "WindowMachine.bend", "TokenCompare.bend", "KeywordMachine.bend",
                      "CompareMachine.bend", "Names.bend", "NameMachine.bend", "Intern.bend",

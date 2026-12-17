@@ -2506,13 +2506,16 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
       }
     }
   }
-} else if (name === "check_place_root") {
-  const links = [18, 21, 22, 23];
+} else if (name === "check_place_root" || name === "check_reference_kind") {
+  const reference = name === "check_reference_kind";
+  const links = reference ? [18, 21, 45] : [18, 21, 22, 23];
+  const terminals = reference ? [22, 23, 17, 19, 20, -1, null] : [17, 16, 19, 20, 24, -1, null];
+  const absent = reference ? 0n : -2n;
   for (const n of [0, 1, 2, 9, 257]) {
     const order = Array.from({length: n}, (_, i) => (i * 73) % n);
-    for (const end of [17, 16, 19, 20, 24, -1, null]) {
+    for (const end of terminals) {
       const nodes = [], expected = [];
-      let result = -2n;
+      let result = absent;
       for (let k = n - 1; k >= 0; --k) {
         const i = order[k];
         const terminal = end !== null && (k === n - 1 || (n > 9 && k % 29 === 27));
@@ -2521,17 +2524,17 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
         // A terminal link may be cyclic or dangling. It must not be used.
         const left = terminal ? (i % 2 ? i : n + 4) : (order[k + 1] ?? -2147483648);
         nodes[i] = {kind, symbol, left};
-        if (terminal) result = kind === 17 ? BigInt(symbol) : -2n;
+        if (terminal) result = reference ? BigInt(kind === 22 || kind === 23) : kind === 17 ? BigInt(symbol) : -2n;
         expected[i] = result;
       }
       const {p, readOnly} = programTables(nodes, [], []);
       readOnly(() => {
         for (const [i, value] of expected.entries()) assert.equal(call(p, BigInt(i)), value);
-        for (const i of [ids[0], -1n]) assert.equal(call(p, i), -2n);
+        for (const i of [ids[0], -1n]) assert.equal(call(p, i), absent);
       });
     }
   }
-  const {p} = programTables([{kind: 22, left: 1}], [], []);
+  const {p} = programTables([{kind: 21, left: 1}], [], []);
   assert.throws(() => call(p, 0n), /unreachable|unexpected import call/);
 } else if (["cg_hoist_unwrap", "opt_unwrap_deref", "lin_unwrap_synth"].includes(name)) {
   const synth = name === "lin_unwrap_synth";

@@ -28,7 +28,7 @@ import ./Semantics.bend as S
 def ok(xs: List<&2,List<&2,Nat>>, i: Nat) -> S.Value:
   G.eval(R.entry(),T.inputs(xs,i),S.Exact{})
 
-def cycle() -> {ok([[0n,0n,18n,0n,0n,0n,0n,1n],[0n,0n,23n]],0n) == S.bit(False{}) : S.Value}: {==}
+def cycle() -> {ok([[0n,0n,18n,0n,0n,0n,0n,1n],[0n,0n,21n]],0n) == S.bit(False{}) : S.Value}: {==}
 def dangling() -> {ok([[0n,0n,21n,0n,0n,0n,0n,1n]],0n) == S.bit(False{}) : S.Value}: {==}
 def unused() -> {ok([[0n,0n,17n,0n,0n,0n,0n,9n]],0n) == S.bit(True{}) : S.Value}: {==}
 def name() -> {ok([[0n,0n,17n]],0n) == S.bit(True{}) : S.Value}: {==}
@@ -111,6 +111,17 @@ def check(folder):
     reject_wasm(folder, record, [
         ("skip the zero node", "20034200530d01", "20034200570d01"),
     ], goal="enter")
+    if record["function"] == "check_reference_kind":
+        # Exhaustion discards the next cursor. Check its address on a
+        # taken back edge with enough fuel to visit the successor.
+        reject_wasm(folder, record, [
+            ("read next instead of left", "41246a4104", "41206a4104"),
+        ], goal="step")
+        return reject_wasm(folder, record, [
+            ("wrong index tag", "4216510d00", "4217510d00"),
+            ("skip cast", "422d520d01", "422c520d01"),
+            ("wrong reference class", "420121020c03", "420021020c03"),
+        ], goal="stop")
     reject_wasm(folder, record, [
         ("wrong name test", "4211520d00", "4212520d00"),
         ("read left instead of symbol", "41346a4104", "41246a4104"),
@@ -123,7 +134,8 @@ if __name__ == "__main__":
     path = Path(sys.argv[1])
     record = json.loads(path.read_bytes())
     if "functions" in record:
-        matches = [f for f in record["functions"] if f["function"] in ("check_place_root", "append_child")]
+        matches = [f for f in record["functions"] if f["function"] in
+                   ("check_place_root", "check_reference_kind", "append_child")]
         assert matches
         for fn in matches:
             check(member(path.parent, fn["root"]).parent)

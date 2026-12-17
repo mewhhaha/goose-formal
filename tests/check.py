@@ -1161,7 +1161,7 @@ def compiler_runtime(name, folder):
         packing.check(folder, json.loads((folder / "receipt.json").read_bytes()))
     elif name in memo_updates.CASES:
         memo_updates.check(folder)
-    elif name in ("check_place_root", "append_child"):
+    elif name in ("check_place_root", "check_reference_kind", "append_child"):
         node_walks.check(folder)
     elif name in events.CASES:
         events.check(folder)
