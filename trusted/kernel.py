@@ -649,7 +649,11 @@ def audit_inputs(kernel, signature, capture, function, target):
             next_table += 1 + int(table["mode"] == "dynamic")
     images = target.get("static_views", []) if target else []
     view_result = root["results"] in ([12], [root.get("slice_result", -1)])
-    if images and (flags or ref or not (view_result or projected and root["results"] == [1])):
+    # A predicate may get its text through projected fields or directly
+    # from one packed byte slice. In the latter case the data pointer
+    # precedes all image pointers and there are no record addresses.
+    predicate = root["results"] == [1] and (projected or params == [12] and memory)
+    if images and (flags or ref or writer or not (view_result or predicate)):
         raise ValueError("expected a predicate or byte view without global flags")
     for pos, image in enumerate(images):
         a = image["address"]

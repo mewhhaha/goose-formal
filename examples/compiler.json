@@ -123,6 +123,7 @@
   {"function": "same_name", "module": "model.goose", "proofs": "tokens/same", "contracts": "tokens/same/conditions.json"},
   {"function": "token_is", "module": "model.goose", "proofs": "tokens/is", "contracts": "tokens/is/conditions.json"},
   {"function": "same_bytes", "module": "model.goose", "proofs": "iterate/same"},
+  {"function": "source_shader_stage", "module": "sources.goose", "proofs": "static_views/stage"},
   {"function": "validation_c_identifier", "module": "checker_validation.goose", "proofs": "iterate/identifier"},
   {"function": "bytes_hash", "module": "model.goose", "proofs": "iterate/hash"},
   {"function": "type_hash", "module": "model.goose", "proofs": "buckets/type"},

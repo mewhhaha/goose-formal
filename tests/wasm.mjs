@@ -2921,6 +2921,52 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     if (name === "token_is") compare(0n, end, 0, Buffer.alloc(0));
     else assert.equal(call(p, 0n) >> 32n, 0n);
   });
+} else if (name === "source_shader_stage" || name === "cc_parallel_range_name") {
+  const {memory, a} = instance.exports;
+  const bytes = Buffer.from(memory.buffer);
+  const stages = name === "source_shader_stage";
+  const names = stages ? ["vert", "frag", "comp"] :
+    ["parse", "parse_spmd", "wasm", "opt_collect", "opt_body", "check", "life", "life_val", "cgen"];
+  const dispatch = new Map(names.map(str => stages ? [str, 1] : ["gp_" + str + "_dispatch", "gp_" + str + "_range"]));
+  const before = Buffer.from(bytes);
+  let count = 0;
+  function check(input, ptr = bytes.length - input.length) {
+    const text = input.toString("latin1");
+    const expected = dispatch.get(text) ?? (stages ? 0 : "");
+    input.copy(bytes, ptr);
+    const packed = BigInt(ptr) | (BigInt(input.length) << 32n);
+    const actual = call(packed);
+    if (stages) {
+      assert.equal(actual, expected);
+    } else {
+      const base = Number(actual & 0xffffffffn), width = Number(actual >> 32n);
+      assert.equal(width, expected.length);
+      assert(base + width <= bytes.length);
+      assert.equal(bytes.toString("latin1", base, base + width), expected);
+    }
+    assert.equal(a.value, 0);
+    assert.equal(memory.buffer, bytes.buffer);
+    assert(bytes.subarray(ptr, ptr + input.length).equals(input));
+    before.copy(bytes, ptr, ptr, ptr + input.length);
+    count++;
+  }
+  for (const word of dispatch.keys()) {
+    const input = Buffer.from(word);
+    check(input);
+    // Include a read alias with the very literal being compared.
+    const image = wasm.static_views.find(v => Buffer.from(v.bytes).equals(input));
+    check(input, image.address);
+    for (let j = 0; j < input.length; j++) {
+      check(input.subarray(0, j));
+      input[j] ^= 0x80;
+      check(input);
+      input[j] ^= 0x80;
+    }
+    check(Buffer.concat([input, Buffer.of(0)]));
+  }
+  check(Buffer.alloc(4097, 0xff));
+  assert(bytes.equals(before));
+  console.log(name, "passed", count, "runtime calls");
 } else if (name === "same_bytes") {
   const {memory, a} = instance.exports;
   const bytes = Buffer.from(memory.buffer);

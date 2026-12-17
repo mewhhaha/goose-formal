@@ -1,8 +1,11 @@
 """Check literal reads, returned byte views and expanded parser defaults."""
+import hashlib
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -12,7 +15,8 @@ from integer_slices import reject_code
 
 LABELS = {"check_const_what": 2, "check_const_kind_name": 4, "cg_host_name": 18,
           "cc_physical_load_name": 2}
-NAMES = ("parse_coro", "parse_from", "parse_linear_qual", "parse_checkfree", "parse_inline", *LABELS)
+CHAINS = {"source_shader_stage": 3}
+NAMES = ("parse_coro", "parse_from", "parse_linear_qual", "parse_checkfree", "parse_inline", *LABELS, *CHAINS)
 
 
 def change_byte(module, address):
@@ -54,6 +58,41 @@ def packed_view(address, length):
     return data.hex()
 
 
+def changed_inputs(directory, changed):
+    with tempfile.TemporaryDirectory() as work:
+        case = Path(shutil.copytree(directory, Path(work) / "stage"))
+        path = case / "receipt.json"
+        receipt = json.loads(path.read_bytes())
+
+        def replay(files, error):
+            for name in files:
+                receipt["artifacts_sha256"][name] = hashlib.sha256((case / name).read_bytes()).hexdigest()
+            path.write_text(json.dumps(receipt))
+            result = subprocess.run([ROOT / "gooxedo", "replay", path, "--kernel-only"],
+                                    text=True, capture_output=True)
+            assert result.returncode and error in result.stderr, result.stderr[-350:]
+
+        image = case / "Module.wasm"
+        original = image.read_bytes()
+        image.write_bytes(changed)
+        replay(["Module.wasm"], "saved byte view differs")
+        image.write_bytes(original)
+        # Both views have length four. Changing just their symbolic
+        # addresses preserves the Boolean result but breaks ABI binding.
+        source = case / "Target.bend"
+        text = source.read_text()
+        assert text.count(", image0, [") == text.count(", image1, [") == 1
+        source.write_text(text.replace(", image0, [", ", temp, [").replace(", image1, [", ", image0, [")
+                          .replace(", temp, [", ", image1, ["))
+        backend = case / "BACKEND.bend"
+        backend.write_text(backend.read_text().replace("L.vert(),ptr,a}", "L.vert(),ptr,b}")
+                           .replace("L.frag(),ptr,b}", "L.frag(),ptr,a}"))
+        subprocess.run(["bend", "Verify.bend", "-o", "Proof.bendtt"], cwd=case, check=True,
+                       stdout=subprocess.DEVNULL)
+        replay(["Module.wasm", "Proof.bendtt", "Target.bend", "BACKEND.bend"],
+               "unexpected Target.inputs argument binding")
+
+
 def check(directory):
     receipt = json.loads((directory / "receipt.json").read_bytes())
     name = receipt["function"]
@@ -64,7 +103,7 @@ def check(directory):
     target = receipt["wasm"]
     module = (directory / "Module.wasm").read_bytes()
     layout.audit_layout(module, target, evidence["functions"])
-    assert len(target["static_views"]) == LABELS.get(name, 2 if name == "parse_inline" else 1)
+    assert len(target["static_views"]) == (LABELS | CHAINS).get(name, 2 if name == "parse_inline" else 1)
     for view in target["static_views"]:
         changed = change_byte(module, view["address"] + len(view["bytes"]) - 1)
         try:
@@ -73,6 +112,16 @@ def check(directory):
             assert "saved byte view differs" in str(exc), exc
         else:
             raise AssertionError("accepted a different literal in the module")
+    if name == "source_shader_stage":
+        assert "stages" in receipt["claims"]
+        images = {bytes(v["bytes"]): v["address"] for v in target["static_views"]}
+        reject_code(directory, receipt, [
+            (packed_view(images[b"vert"], 4), packed_view(images[b"frag"], 4)),
+            ("88510d0041002102", "88520d0041002102"),
+            ("460d0041002102", "470d0041002102"),
+        ], "checked")
+        changed_inputs(directory, changed)
+        return
     if name in LABELS:
         assert "exact_text" in receipt["claims"]
         print(f"{name} rejected {LABELS[name]} changed literals")
