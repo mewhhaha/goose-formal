@@ -356,6 +356,20 @@ out of either budget gives a fault. Agreement includes those faults
 and does not establish that the graph is well formed, that the cache
 is valid or that the optimized code computes this result.
 
+The [recursive Wasm check](../tests/recursive_wasm.py) binds the
+original instruction bytes and call signatures. A single reference
+to the current function is allowed inside a loop with one terminal
+`br 0`. The encoder checks the location and the auditor checks the
+function index and arity. The interpreter substitutes a smaller copy
+of the same function at that call. Each invocation gets its own loop
+budget. The loop retains an enclosing label for outward branches and
+requires an empty stack on every backedge. Further recursion or visits
+at zero budget trap. Ordinary linked helper bodies remain unchanged.
+The [execution cases](../tests/reentry.bend) cover a child called on
+the second visit, a shared write, parent locals, empty input and
+exhaustion. The optimized compiler body still needs its own execution
+theorem before it contributes to replay coverage.
+
 The [witness checker](../tools/layout_witness.py) walks each field
 chain in the checked IR and gives each type a rank. The rank is zero
 for leaves and one more than the maximum child rank otherwise. Each

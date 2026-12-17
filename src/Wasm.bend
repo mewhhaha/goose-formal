@@ -2624,6 +2624,8 @@ def once(f: Flow) -> Flow:
 
 def loop_result(body: Code, ls: Locals, state: State, first: Flow) -> Flow:
   match body:
+    case End{}:
+      once(first)
     case Step{Get{c}, Step{Get{bound}, tail}}:
       repeat(Step{Get{c}, Step{Get{bound}, tail}}, ls, state)
     case Step{ReadAliases{}, tail}:
@@ -3122,6 +3124,101 @@ def revision_result(f: Flow, +key: Nat, +record: S.Value) -> S.Value:
     case Fork{b,yes,no}:
       S.choose(S.bit(b),revision_result(yes,key,record),revision_result(no,key,record))
     case _: S.Fault{}
+
+# A recursive table query uses the ordinary machine, including the
+# full caller frame and every linked helper. Instantiate just the direct
+# self call at smaller depth. Empty approximants always trap.
+def exhausted() -> Code:
+  Step{Unreachable{},End{}}
+
+def same_index(i: Immediate, j: Immediate) -> Bool:
+  match i j:
+    case Groups{a,b} Groups{c,d}:
+      Bool.and(Nat.is_eq(a,c),Nat.is_eq(b,d))
+
+# Admit a single backedge, an unconditional br 0 at the very end.
+# Check every nested branch relative to its own label depth. A call
+# starts a new label space, so its body is outside this check.
+def single_edge(c: Code, +depth: Nat) -> Bool:
+  match c:
+    case End{}:
+      Bool.not(Nat.is_eq(depth,0n))
+    case Step{Br{0n},End{}}:
+      True{}
+    case Step{Br{d},tail}:
+      Bool.and(Bool.not(Nat.is_eq(depth,d)),single_edge(tail,depth))
+    case Step{BrIf{d},tail}:
+      Bool.and(Bool.not(Nat.is_eq(depth,d)),single_edge(tail,depth))
+    case Step{op,tail}:
+      single_edge(tail,depth)
+    case Block{body,tail}:
+      Bool.and(single_edge(body,1n+depth),single_edge(tail,depth))
+    case Loop{body,tail}:
+      False{}
+    case Call{i,n,body,tail}:
+      single_edge(tail,depth)
+    case IfVoid{yes,tail}:
+      Bool.and(single_edge(yes,1n+depth),single_edge(tail,depth))
+    case IfElse{yes,no,tail}:
+      Bool.and(single_edge(yes,1n+depth),Bool.and(single_edge(no,1n+depth),single_edge(tail,depth)))
+    case If32{yes,no,tail}:
+      Bool.and(single_edge(yes,1n+depth),Bool.and(single_edge(no,1n+depth),single_edge(tail,depth)))
+    case If64{yes,no,tail}:
+      Bool.and(single_edge(yes,1n+depth),Bool.and(single_edge(no,1n+depth),single_edge(tail,depth)))
+
+# The label remains a block around all copies. Every outward branch
+# therefore crosses exactly the original number of labels. The empty
+# loop requires an empty operand stack on the replaced backedge.
+def rewind(c: Code, next: Code) -> Code:
+  match c:
+    case Step{Br{0n},End{}}: Loop{End{},next}
+    case Step{op,tail}: Step{op,rewind(tail,next)}
+    case Block{body,tail}: Block{body,rewind(tail,next)}
+    case Call{i,n,body,tail}: Call{i,n,body,rewind(tail,next)}
+    case IfVoid{yes,tail}: IfVoid{yes,rewind(tail,next)}
+    case IfElse{yes,no,tail}: IfElse{yes,no,rewind(tail,next)}
+    case If32{yes,no,tail}: If32{yes,no,rewind(tail,next)}
+    case If64{yes,no,tail}: If64{yes,no,rewind(tail,next)}
+    case other: exhausted()
+
+def unroll(n: Nat, +body: Code) -> Code:
+  match n:
+    case 0n: exhausted()
+    case 1n+n: rewind(body,unroll(n,body))
+
+def relink(c: Code, +target: Immediate, +child: Code, +visits: Nat) -> Code:
+  match c:
+    case End{}: End{}
+    case Step{op,tail}:
+      Step{op,relink(tail,target,child,visits)}
+    case Block{body,tail}:
+      Block{relink(body,target,child,visits),relink(tail,target,child,visits)}
+    case Loop{+body,tail}:
+      Block{Bool.pick(Code,single_edge(body,0n),
+        unroll(visits,relink(body,target,child,visits)),exhausted()),relink(tail,target,child,visits)}
+    case Call{+i,+n,body,tail}:
+      Call{i,n,Bool.pick(Code,same_index(i,target),
+        Bool.pick(Code,Nat.is_eq(n,2n),child,exhausted()),body),relink(tail,target,child,visits)}
+    case IfVoid{yes,tail}:
+      IfVoid{relink(yes,target,child,visits),relink(tail,target,child,visits)}
+    case IfElse{yes,no,tail}:
+      IfElse{relink(yes,target,child,visits),relink(no,target,child,visits),relink(tail,target,child,visits)}
+    case If32{yes,no,tail}:
+      If32{relink(yes,target,child,visits),relink(no,target,child,visits),relink(tail,target,child,visits)}
+    case If64{yes,no,tail}:
+      If64{relink(yes,target,child,visits),relink(no,target,child,visits),relink(tail,target,child,visits)}
+
+def descend(depth: Nat, +visits: Nat, +target: Immediate, +body: Code) -> Code:
+  match depth:
+    case 0n: exhausted()
+    case 1n+n: relink(body,target,descend(n,visits,target,body),visits)
+
+def recursive(code: Code, ls: Locals, m: Nat, target: Immediate, table: List<&2,List<&2,Nat>>,
+              key: Nat, record: S.Value, links: List<&2,List<&2,Nat>>) -> S.Value:
+  +rows = table
+  start : Flow = Run{ls,EmptyStack{},Revising{Saved{},rows,0n,Unknown{}}}
+  linked = descend(1n+S.rows(rows),1n+S.rows(links),target,code)
+  revision_result(exec(linked,start,m),key,record)
 
 # A cursor can follow a read-only table while updating another table.
 # Only the former supplies the bound. Only the latter is replaceable.

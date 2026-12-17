@@ -263,7 +263,7 @@ def check(report, module):
         if name in masks:
             flag_operations(ir, wasm_module, i, index, masks.pop(name))
         if name == "cc_size_class":
-            recursive_fields.check(ir, i, module.parent / "Checked.json")
+            recursive_fields.check(ir, i, module.parent / "Checked.json", wasm_module, indices)
         if name == "cg_byte_record":
             captured = capture.capture_root(ir, i)
             flag, = captured.globals

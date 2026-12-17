@@ -183,6 +183,9 @@ class Capture:
                 entry = self.record_input(self.projected, 0)
                 if self.results:
                     if bound is not None:
+                        if self.evidence["functions"][0].get("fold"):
+                            return (f"W.recursive({args}, {prefix}recursion(), "
+                                    f"p{i}, {self.revision}n, {entry}, p{bound})")
                         return f"W.walk_framed({args}, p{i}, {self.revision}n, {entry}, p{bound})"
                     return f"W.run_framed({args}, p{i}, {self.revision}n, {entry})"
                 return f"S.update(W.run_edits({args}, p{i}), {entry}, {self.revision}n)"

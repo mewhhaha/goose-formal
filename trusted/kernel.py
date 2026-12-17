@@ -90,9 +90,30 @@ def audit_links(kernel, module, target):
         callees[i] = entry
     links = []
     used = set()
+    main = target["function_index"]
+    recursive = target.get("recursive", False)
+    if recursive:
+        if (recursive is not True or target.get("index_encoding") != "uleb2"
+                or type(main) is not int or not 0 <= main < 16384
+                or len(target["parameters"]) != 2 or target["results"] != ["i64"]
+                or target.get("result_abi") or "scratch_bytes" in target
+                or target["calls"].count([main, 2]) != 1):
+            raise ValueError("invalid recursive function binding")
+        # This leaf stands only for the current function. Its real bytes
+        # are checked by audit_encoding on the root. W.recursive gets
+        # exactly the same two digits, even when the child is never reached.
+        index = constructor("Wasm_3a_Groups", nat(main & 127), nat(main >> 7))
+        theorem = ("Target_3a_backedge : {(Encode_3a_self__call Target_3a_code +Target_3a_recursion "
+                   "+(.False, ())) == (.True, ()) : Bool} =")
+        if theorem not in kernel.splitlines():
+            raise ValueError("missing direct field-loop self call")
+        if (f"\nTarget_3a_recursion : Wasm_3a_Immediate =\n  {index}\n" not in kernel or
+                f"\nTarget_3a_callee{main} : Wasm_3a_Code =\n  (.Wasm_3a_End, ())\n" not in kernel):
+            raise ValueError("Wasm back-reference differs from the original function")
     for i, arity in target["calls"]:
-        if (i not in callees or len(callees[i]["parameters"]) +
-                int(callees[i].get("result_abi") == "indirect") != arity):
+        bound = target if recursive and i == main else callees.get(i)
+        if (bound is None or type(arity) is not int or len(bound["parameters"]) +
+                int(bound.get("result_abi") == "indirect") != arity):
             raise ValueError("missing Wasm callee or wrong arity")
         # Older archives bound a single natural below 256. New ones
         # bind both digits directly, independently of the decoder.
@@ -103,7 +124,8 @@ def audit_links(kernel, module, target):
         else:
             index = nat(i)
         links.append(constructor("Encode_3a_Link", index, nat(arity), f"Target_3a_callee{i}"))
-        used.add(i)
+        if i != main:
+            used.add(i)
     line = ("Target_3a_linkage : {(Encode_3a_calls Target_3a_code) == "
             + vector(links) + " : (List -.Q2 -Encode_3a_Binding)} =")
     if used != set(callees) or line not in kernel.splitlines():
@@ -558,6 +580,14 @@ def audit_inputs(kernel, signature, capture, function, target):
         raise ValueError("invalid output record selection")
     link = root.get("link")
     revision = root.get("revision")
+    if target is not None:
+        fold = root.get("fold")
+        if ("recursive" in target) != (fold is not None):
+            raise ValueError("recursive binding does not match the source traversal")
+        if fold is not None and (target["recursive"] is not True or not projected or revision is None
+                or root.get("walk") != [0, fold["links"]] or revision == fold["links"]
+                or root["params"] != [projected["id"], 5] or root["results"] != [5]):
+            raise ValueError("wrong recursive receiver, key or traversal")
     slice_edit = False
     if revision is not None and (type(revision) is not int or not projected or root["results"] not in ([], [1], [5])
                                  or link or ("walk" in root and not root["results"])
@@ -1060,7 +1090,12 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None):
                            else "bit" if f["type"] == 1 else "word")
                     arg = f"+x{i}" if tag == "view" else f"x{i}"
                     entry = f"(Semantics_3a_put {nat(f['ordinal'], 8191)} (Semantics_3a_{tag} {arg}) {entry})"
-                if walk is not None:
+                if wasm.get("recursive"):
+                    if walk is None or walk == index:
+                        raise ValueError("missing independent field traversal bound")
+                    runner = (f"(Wasm_3a_recursive Target_3a_code {slots} x{m} Target_3a_recursion "
+                              f"x{index} {key} {entry} x{walk})")
+                elif walk is not None:
                     runner = f"(Wasm_3a_walk__framed Target_3a_code {slots} x{m} x{index} {key} {entry} x{walk})"
                 elif signature["results"]:
                     runner = f"(Wasm_3a_run__framed Target_3a_code {slots} x{m} x{index} {key} {entry})"

@@ -574,6 +574,12 @@ class Target:
                               for pattern in product(("True{}", "False{}"), repeat=len(booleans)))
         main = self.metadata["function_index"]
         definitions = "\n\n".join(b.declaration(None if i == main else i) for i, b in self.bodies.items())
+        if self.metadata.get("recursive"):
+            # Bind the back-reference with a leaf, so the linkage theorem
+            # describes the finite instruction tree in the original binary.
+            # W.descend substitutes the child body only at this index.
+            definitions = (f"def recursion() -> W.Immediate:\n  {groups(main)}\n\n"
+                           f"def callee{main}() -> W.Code:\n  W.End{{}}\n\n" + definitions)
         # Suggest stable aliases for proofs that reason about a repeated
         # writer call. The name only picks a candidate. The call's index,
         # arity, linked instructions and execution are checked separately.
@@ -591,6 +597,13 @@ class Target:
                 label = "code" if index == main else f"callee{index}"
                 definitions += f"\n\ndef writer{k}() -> W.Code:\n  {label}()"
         links = ", ".join(f"E.Link{{{groups(i)}, {arity}n, callee{i}()}}" for i, arity in self.metadata["calls"])
+        recursion = """law backedge:
+  {E.self_call(code(),recursion(),False{}) == True{} : Bool}
+
+def backedge():
+  {==}
+
+""" if self.metadata.get("recursive") else ""
         result = "Maybe<&2, Bool>" if capture.predicate else "S.Value"
         payload = "Bool" if capture.predicate else "S.Atom"
         success = "Some{answer}" if capture.predicate else "S.Good{answer}"
@@ -652,7 +665,7 @@ law scratch:
 def scratch():
   {{==}}
 
-{limits}law execution:
+{limits}{recursion}law execution:
 {binder}  for m: Nat
   {{{wasm} == {goose} : S.Value}}
 
@@ -748,8 +761,7 @@ def frame_reservation(bodies, main):
         return max(48, int(frame[1])) if frame else 48
 
     def first(index):
-        # The decoder has already rejected recursion. A previously visited
-        # body can only have returned without encountering a frame.
+        # A previously visited body cannot contribute a new frame.
         if index in visited:
             return None
         visited.add(index)
@@ -777,6 +789,13 @@ def decode(ir, captured, source, indices, module):
     buffers = captured.parameters.count(12) + sum(t["row"] == 6 for t in captured.tables.values())
     reader, meta = locate(ir, functions[0], source, indices, module)
     main = meta["function_index"]
+    recursive = functions[0].get("fold")
+    if recursive:
+        fn = functions[0]
+        expect(fn["params"] == [fn["projected"]["id"], 5] and fn["results"] == [5]
+               and fn["slots"] == [0, 1] and fn.get("walk") == [0, recursive["links"]]
+               and fn.get("revision") is not None and fn["revision"] != recursive["links"]
+               and "result_abi" not in meta, "invalid recursive field ABI")
     located = {main: (reader, meta)}
     # Inlining can leave an unused out-of-line specialization with a
     # different ABI. Resolve its signature only on an actual call edge.
@@ -815,6 +834,9 @@ def decode(ir, captured, source, indices, module):
             calls = []
 
             def call(j):
+                if recursive and i == j == main:
+                    calls.append([j, 2])
+                    return 2
                 if j not in located and j in candidates:
                     fn = candidates[j]
                     located[j] = locate(ir, fn, Path(ir["sources"][fn["source"]]), indices, module)
@@ -905,6 +927,10 @@ def decode(ir, captured, source, indices, module):
         meta["record"] = {"bytes": 16, "slice_offset": 0, "position_offset": 8}
     meta["callees"] = [located[i][1] for i in bodies if i != main]
     meta["calls"] = bodies[main].calls
+    if recursive:
+        expect(meta["calls"].count([main, 2]) == 1 and "scratch_bytes" not in meta,
+               "expected one direct recursive call without scratch allocation")
+        meta["recursive"] = True
     if meta["calls"]:
         meta["index_encoding"] = "uleb2"
     return Target(meta, bodies)

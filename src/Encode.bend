@@ -407,6 +407,29 @@ def links(code: W.Code, after: List<&2, Binding>) -> List<&2, Binding>:
     case W.Call{i, arity, +body, next}:
       Link{i, arity, body} <> links(body, links(next, after))
 
+# Linkage counts all bindings, including transitive ones. Require the
+# unique reference to the current function to occur in its own field
+# loop. Never descend into the bodies of its callees for this test.
+def self_call(c: W.Code, +idx: W.Immediate, +inside: Bool) -> Bool:
+  match c:
+    case W.End{}: False{}
+    case W.Step{op,tail}: self_call(tail,idx,inside)
+    case W.Block{body,tail}:
+      Bool.or(self_call(body,idx,inside),self_call(tail,idx,inside))
+    case W.Loop{+body,tail}:
+      Bool.or(self_call(body,idx,W.single_edge(body,0n)),self_call(tail,idx,inside))
+    case W.Call{i,2n,W.End{},tail}:
+      Bool.or(Bool.and(inside,W.same_index(i,idx)),self_call(tail,idx,inside))
+    case W.Call{i,n,body,tail}: self_call(tail,idx,inside)
+    case W.IfVoid{yes,tail}:
+      Bool.or(self_call(yes,idx,inside),self_call(tail,idx,inside))
+    case W.IfElse{yes,no,tail}:
+      Bool.or(self_call(yes,idx,inside),Bool.or(self_call(no,idx,inside),self_call(tail,idx,inside)))
+    case W.If32{yes,no,tail}:
+      Bool.or(self_call(yes,idx,inside),Bool.or(self_call(no,idx,inside),self_call(tail,idx,inside)))
+    case W.If64{yes,no,tail}:
+      Bool.or(self_call(yes,idx,inside),Bool.or(self_call(no,idx,inside),self_call(tail,idx,inside)))
+
 def calls(code: W.Code) -> List<&2, Binding>:
   links(code, [])
 

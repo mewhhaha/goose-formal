@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 
 from changes import reject_ir
+import recursive_wasm
 from trusted import capture, kernel, syntax
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -63,7 +64,7 @@ def audit(path, body, code):
     print(f"Audited the recursive input bindings and rejected {len(changes)} stale or changed definitions")
 
 
-def check(ir, root, checked):
+def check(ir, root, checked, binary, indices):
     body = capture.capture_root(ir, root)
     entry = body.evidence["functions"][0]
     assert entry["function"] == "cc_size_class" and "fold" in entry
@@ -92,6 +93,7 @@ def check(ir, root, checked):
 
         verify(code)
         audit(path, body, code)
+        recursive_wasm.check(path, body, ir, binary, indices, checked.parent / "Module.wasm")
         # Keep each program well-typed. The opposite projection stays fixed.
         changes = [
             ("G.Recur{}", "G.Abort{}"),
