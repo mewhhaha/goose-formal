@@ -1,4 +1,5 @@
 """Exercise the actual ranked-layout precondition with projected compiler columns."""
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -7,6 +8,36 @@ from closed_terms import ClosedBook
 from trusted import contracts, kernel
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def challenge_guards(path, source, body, program):
+    def reject(changed, module):
+        (path / "Requires.bend").write_text(changed)
+        trial = subprocess.run(["bend", "SizeChecked.bend", "--check-only"], cwd=path, text=True,
+                               capture_output=True, timeout=60)
+        output = trial.stdout + trial.stderr
+        assert trial.returncode and f"{module}.bend" in output and "Location: split\n" in output, output[-600:]
+
+    try:
+        # Keep each guard well-typed. Change the actual captured rule
+        # and re-render, rather than editing the compiled assertion.
+        for rule in ("cc_memo_get2", "cc_memo_set2", "cc_memo_prepare", "root_struct_type"):
+            cases = json.loads(source)
+            target, = (r["requires"] for r in cases if r["function"] == rule)
+            if rule == "root_struct_type":
+                target[2][2][1][1][1][2] = 9
+                module = "SizeCheckRoot"
+            else:
+                target[2][2] = 1 << 30
+                module = "SizeCheckRead" if rule == "cc_memo_get2" else "SizeCheckWrite"
+            changed = contracts.parse_contracts(json.dumps(cases).encode(), body.evidence).program()
+            reject(changed, module)
+        # Rebinding the nested preparation guard to an absent function
+        # disables the check while leaving the source program untouched.
+        reject(program.replace("K.CheckCall{4n,", "K.CheckCall{5n,"), "SizeCheckWrite")
+    finally:
+        (path / "Requires.bend").write_text(program)
+    print("Rejected four altered helper contracts and a skipped nested call check")
 
 
 def check(path, body):
@@ -45,3 +76,4 @@ def check(path, body):
             expected = "S.Good{S.Bit{" + expected + "}}"
         assert observed == expected, (name, observed, expected)
     print("BendTT checked the graph invariant and four examples. Exercised 12 entry cases and rejected two changes.")
+    challenge_guards(path, source, body, spec.program())

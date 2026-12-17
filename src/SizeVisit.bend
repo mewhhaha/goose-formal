@@ -47,13 +47,13 @@ def maximum(+xs: List<&2,List<&2,Nat>>, +reply: D.Reply, +a: D.Class) ->
         case D.Class2{} D.Class1{}: {==}
         case D.Class2{} D.Class2{}: {==}
 
-def tail(+s: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,
+def tail(+region: G.Expr,+s: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,
          +env: G.Env,+row: List<&2,Nat>,change: S.Value) -> S.Value:
-  push(S.apply(~S.pair,change,S.word(D.wide(row,6n))),P.code(s),env,p)
+  push(S.apply(~S.pair,change,S.word(D.wide(row,6n))),P.emit(region,s),env,p)
 
-def forward(+s: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,
-            +env: G.Env,+row: List<&2,Nat>,+change: D.Reply,ih: P.Fields(s,p,xs)) ->
-  {tail(s,p,xs,env,row,D.value(xs,change)) ==
+def forward(+region: G.Expr,+s: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,
+            +env: G.Env,+row: List<&2,Nat>,+change: D.Reply,ih: P.Walk(P.emit(region,s),s,p,xs)) ->
+  {tail(region,s,p,xs,env,row,D.value(xs,change)) ==
     D.value(xs,D.onward(change,row,+ys => +j => +a => D.run(s,p,xs,ys,j,a))) : S.Value}:
   match change:
     case D.Failed{}: {==}
@@ -64,7 +64,7 @@ def forward(+s: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,
       ih(ys,D.At{k},c,next,{==},{==},{==})
 
 # Isolate the checked row lookup before resolving the three field reads.
-def work(+sub: S.Schedule,+rest: S.Schedule,+p: S.Policy,+env: G.Env,+xs: List<&2,List<&2,Nat>>,
+def work(+region: G.Expr,+sub: S.Schedule,+rest: S.Schedule,+p: S.Policy,+env: G.Env,+xs: List<&2,List<&2,Nat>>,
          +ys: List<&2,List<&2,Nat>>, +a: D.Class,+row: S.Value) -> S.Value:
   +r = P.input(xs,ys)
   +tab = S.table(xs)
@@ -72,18 +72,18 @@ def work(+sub: S.Schedule,+rest: S.Schedule,+p: S.Policy,+env: G.Env,+xs: List<&
   +flags = S.apply(~S.column,tab,S.apply(~S.pair,row,S.word(1n)))
   +j = S.widen32(S.apply(~S.column,tab,S.apply(~S.pair,row,S.word(6n))))
   +active = S.binary(S.Eq{},S.Exact{},S.binary(S.BitAnd{64n},S.Exact{},flags,S.power(19n)),S.word(0n))
-  child = S.seq(k,G.execute(P.code(sub),G.Bind{1n,k,G.Bind{0n,r,G.Bind{9n,row,env}}},p))
+  child = S.seq(k,G.execute(P.emit(region,sub),G.Bind{1n,k,G.Bind{0n,r,G.Bind{9n,row,env}}},p))
   change = S.choose(active,combined(child,a),D.value(xs,D.Sized{a,ys}))
-  push(S.seq(row,S.apply(~S.pair,change,j)),P.code(rest),env,p)
+  push(S.seq(row,S.apply(~S.pair,change,j)),P.emit(region,rest),env,p)
 
-def aligned(+sub: S.Schedule,+rest: S.Schedule,+p: S.Policy,+env: G.Env,+xs: List<&2,List<&2,Nat>>,
+def aligned(+region: G.Expr,+sub: S.Schedule,+rest: S.Schedule,+p: S.Policy,+env: G.Env,+xs: List<&2,List<&2,Nat>>,
             +ys: List<&2,List<&2,Nat>>, +a: D.Class,+i: Nat) ->
-  {turn(P.code(sub),P.code(rest),p,env,P.input(xs,ys),S.word(i),S.word(D.size(a))) ==
-    S.choose(S.bit(D.nonnegative(i)),work(sub,rest,p,env,xs,ys,a,
+  {turn(P.emit(region,sub),P.emit(region,rest),p,env,P.input(xs,ys),S.word(i),S.word(D.size(a))) ==
+    S.choose(S.bit(D.nonnegative(i)),work(region,sub,rest,p,env,xs,ys,a,
       M.read0(P.input(xs,ys),S.word(i),S.word(D.size(a)))),D.value(xs,D.Sized{a,ys})) : S.Value}:
   {==}
 
-def loaded(+sub: S.Schedule,+rest: S.Schedule,+p: S.Policy,+env: G.Env,+xs: List<&2,List<&2,Nat>>,
+def loaded(+region: G.Expr,+sub: S.Schedule,+rest: S.Schedule,+p: S.Policy,+env: G.Env,+xs: List<&2,List<&2,Nat>>,
            +ys: List<&2,List<&2,Nat>>, +a: D.Class,+i: Nat,+ok: Bool) -> S.Value:
   +row = S.row_at(xs,i)
   +r = P.input(xs,ys)
@@ -91,26 +91,26 @@ def loaded(+sub: S.Schedule,+rest: S.Schedule,+p: S.Policy,+env: G.Env,+xs: List
   +flags = S.within(ok,S.word(S.cell(row,1n)))
   +j = S.widen32(S.within(ok,S.word(S.cell(row,6n))))
   +active = S.binary(S.Eq{},S.Exact{},S.binary(S.BitAnd{64n},S.Exact{},flags,S.power(19n)),S.word(0n))
-  child = S.seq(k,G.execute(P.code(sub),G.Bind{1n,k,G.Bind{0n,r,G.Bind{9n,S.word(i),env}}},p))
+  child = S.seq(k,G.execute(P.emit(region,sub),G.Bind{1n,k,G.Bind{0n,r,G.Bind{9n,S.word(i),env}}},p))
   change = S.choose(active,combined(child,a),D.value(xs,D.Sized{a,ys}))
-  push(S.apply(~S.pair,change,j),P.code(rest),env,p)
+  push(S.apply(~S.pair,change,j),P.emit(region,rest),env,p)
 
-def load(+sub: S.Schedule,+rest: S.Schedule,+p: S.Policy,+env: G.Env,+xs: List<&2,List<&2,Nat>>,
+def load(+region: G.Expr,+sub: S.Schedule,+rest: S.Schedule,+p: S.Policy,+env: G.Env,+xs: List<&2,List<&2,Nat>>,
          +ys: List<&2,List<&2,Nat>>, +a: D.Class,+i: Nat,+ok: Bool,
          +inside: {Nat.is_lt(i,S.rows(xs)) == ok : Bool}) ->
-  {work(sub,rest,p,env,xs,ys,a,M.read0(P.input(xs,ys),S.word(i),S.word(D.size(a)))) ==
-    S.within(ok,loaded(sub,rest,p,env,xs,ys,a,i,ok)) : S.Value}:
+  {work(region,sub,rest,p,env,xs,ys,a,M.read0(P.input(xs,ys),S.word(i),S.word(D.size(a)))) ==
+    S.within(ok,loaded(region,sub,rest,p,env,xs,ys,a,i,ok)) : S.Value}:
   match ok:
     case True{}:
       %Equal.sym(Bool,Nat.is_lt(i,S.rows(xs)),True{},inside) :
-        {work(sub,rest,p,env,xs,ys,a,
+        {work(region,sub,rest,p,env,xs,ys,a,
           S.second(S.apply(~S.pair,S.within(_,S.Good{S.Row{S.row_at(xs,i)}}),S.word(i)))) ==
-          loaded(sub,rest,p,env,xs,ys,a,i,True{}) : S.Value}
-      %inside : {work(sub,rest,p,env,xs,ys,a,S.word(i)) == loaded(sub,rest,p,env,xs,ys,a,i,_) : S.Value}
+          loaded(region,sub,rest,p,env,xs,ys,a,i,True{}) : S.Value}
+      %inside : {work(region,sub,rest,p,env,xs,ys,a,S.word(i)) == loaded(region,sub,rest,p,env,xs,ys,a,i,_) : S.Value}
       {==}
     case False{}:
       %Equal.sym(Bool,Nat.is_lt(i,S.rows(xs)),False{},inside) :
-        {work(sub,rest,p,env,xs,ys,a,
+        {work(region,sub,rest,p,env,xs,ys,a,
           S.second(S.apply(~S.pair,S.within(_,S.Good{S.Row{S.row_at(xs,i)}}),S.word(i)))) == S.Fault{} : S.Value}
       {==}
 
@@ -121,10 +121,10 @@ def select(+xs: List<&2,List<&2,Nat>>,+active: Bool,+yes: D.Reply,+no: D.Reply) 
     case True{}: {==}
     case False{}: {==}
 
-def actual(+sub: S.Schedule,+rest: S.Schedule,+p: S.Policy,+env: G.Env,+xs: List<&2,List<&2,Nat>>,
+def actual(+region: G.Expr,+sub: S.Schedule,+rest: S.Schedule,+p: S.Policy,+env: G.Env,+xs: List<&2,List<&2,Nat>>,
            +ys: List<&2,List<&2,Nat>>, +a: D.Class,+i: Nat) -> S.Value:
   row = S.row_at(xs,i)
-  G.execute(P.code(sub),P.environment(xs,ys,D.wide(row,10n),G.Bind{9n,S.word(i),env}),p)
+  G.execute(P.emit(region,sub),P.environment(xs,ys,D.wide(row,10n),G.Bind{9n,S.word(i),env}),p)
 
 def advance(+sub: S.Schedule,+rest: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,
             +ys: List<&2,List<&2,Nat>>, +a: D.Class,+row: List<&2,Nat>) -> D.Reply:
@@ -132,9 +132,9 @@ def advance(+sub: S.Schedule,+rest: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2
   +change = Bool.pick(D.Reply,D.active(row),D.join(a,child),D.Sized{a,ys})
   D.onward(change,row,+out => +j => +c => D.run(rest,p,xs,out,j,c))
 
-def applied(+sub: S.Schedule,+rest: S.Schedule,+p: S.Policy,+env: G.Env,+xs: List<&2,List<&2,Nat>>,
-            +ys: List<&2,List<&2,Nat>>, +a: D.Class,+i: Nat,ih: P.Query(sub,p,xs),more: P.Fields(rest,p,xs)) ->
-  {loaded(sub,rest,p,env,xs,ys,a,i,True{}) ==
+def applied(+region: G.Expr,+sub: S.Schedule,+rest: S.Schedule,+p: S.Policy,+env: G.Env,+xs: List<&2,List<&2,Nat>>,
+            +ys: List<&2,List<&2,Nat>>, +a: D.Class,+i: Nat,ih: P.Call(region,sub,p,xs),more: P.Walk(P.emit(region,rest),rest,p,xs)) ->
+  {loaded(region,sub,rest,p,env,xs,ys,a,i,True{}) ==
     D.value(xs,advance(sub,rest,p,xs,ys,a,S.row_at(xs,i))) : S.Value}:
   +row = S.row_at(xs,i)
   +k = D.wide(row,10n)
@@ -142,16 +142,16 @@ def applied(+sub: S.Schedule,+rest: S.Schedule,+p: S.Policy,+env: G.Env,+xs: Lis
   +test = D.active(row)
   +old : D.Reply = D.Sized{a,ys}
   +want = D.value(xs,advance(sub,rest,p,xs,ys,a,row))
-  %Equal.sym(S.Value,actual(sub,rest,p,env,xs,ys,a,i),D.value(xs,child),
+  %Equal.sym(S.Value,actual(region,sub,rest,p,env,xs,ys,a,i),D.value(xs,child),
     ih(ys,k,G.Bind{9n,S.word(i),env})) :
-    {tail(rest,p,xs,env,row,S.choose(S.bit(test),combined(_,a),D.value(xs,old))) == want : S.Value}
+    {tail(region,rest,p,xs,env,row,S.choose(S.bit(test),combined(_,a),D.value(xs,old))) == want : S.Value}
   %Equal.sym(S.Value,combined(D.value(xs,child),a),D.value(xs,D.join(a,child)),maximum(xs,child,a)) :
-    {tail(rest,p,xs,env,row,S.choose(S.bit(test),_,D.value(xs,old))) == want : S.Value}
+    {tail(region,rest,p,xs,env,row,S.choose(S.bit(test),_,D.value(xs,old))) == want : S.Value}
   +change = Bool.pick(D.Reply,test,D.join(a,child),old)
   %Equal.sym(S.Value,S.choose(S.bit(test),D.value(xs,D.join(a,child)),D.value(xs,old)),
     D.value(xs,change),select(xs,test,D.join(a,child),old)) :
-    {tail(rest,p,xs,env,row,_) == want : S.Value}
-  forward(rest,p,xs,env,row,change,more)
+    {tail(region,rest,p,xs,env,row,_) == want : S.Value}
+  forward(region,rest,p,xs,env,row,change,more)
 
 def checked(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>, +a: D.Class,
             +open: Bool,+inside: Bool,+reply: D.Reply,+actual: S.Value,
@@ -163,19 +163,19 @@ def checked(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>, +a: D.Class,
     case True{} False{}: {==}
     case False{} _: {==}
 
-def inside(+sub: S.Schedule,+rest: S.Schedule,+p: S.Policy,+env: G.Env,+xs: List<&2,List<&2,Nat>>,
+def inside(+region: G.Expr,+sub: S.Schedule,+rest: S.Schedule,+p: S.Policy,+env: G.Env,+xs: List<&2,List<&2,Nat>>,
            +ys: List<&2,List<&2,Nat>>, +a: D.Class,+i: Nat,+ok: Bool,
-           ih: P.Query(sub,p,xs),more: P.Fields(rest,p,xs)) ->
-  {S.within(ok,loaded(sub,rest,p,env,xs,ys,a,i,ok)) ==
+           ih: P.Call(region,sub,p,xs),more: P.Walk(P.emit(region,rest),rest,p,xs)) ->
+  {S.within(ok,loaded(region,sub,rest,p,env,xs,ys,a,i,ok)) ==
     S.within(ok,D.value(xs,advance(sub,rest,p,xs,ys,a,S.row_at(xs,i)))) : S.Value}:
   match ok:
-    case True{}: applied(sub,rest,p,env,xs,ys,a,i,ih,more)
+    case True{}: applied(region,sub,rest,p,env,xs,ys,a,i,ih,more)
     case False{}: {==}
 
-def run(+sub: S.Schedule,+rest: S.Schedule,+p: S.Policy,+env: G.Env,+xs: List<&2,List<&2,Nat>>,
+def run(+region: G.Expr,+sub: S.Schedule,+rest: S.Schedule,+p: S.Policy,+env: G.Env,+xs: List<&2,List<&2,Nat>>,
         +ys: List<&2,List<&2,Nat>>, +at: D.Cursor,+a: D.Class,
-        ih: P.Query(sub,p,xs),more: P.Fields(rest,p,xs)) ->
-  {turn(P.code(sub),P.code(rest),p,env,P.input(xs,ys),D.index(at),S.word(D.size(a))) ==
+        ih: P.Call(region,sub,p,xs),more: P.Walk(P.emit(region,rest),rest,p,xs)) ->
+  {turn(P.emit(region,sub),P.emit(region,rest),p,env,P.input(xs,ys),D.index(at),S.word(D.size(a))) ==
     D.value(xs,D.run(S.Visit{sub,rest},p,xs,ys,at,a)) : S.Value}:
   match at:
     case D.NoFields{}: {==}
@@ -188,22 +188,22 @@ def run(+sub: S.Schedule,+rest: S.Schedule,+p: S.Policy,+env: G.Env,+xs: List<&2
       +orig = P.input(xs,ys)
       +first = M.read0(orig,S.word(i),k)
       +old = D.value(xs,D.Sized{a,ys})
-      +code = turn(P.code(sub),P.code(rest),p,env,orig,S.word(i),k)
-      +x = work(sub,rest,p,env,xs,ys,a,first)
-      +y = loaded(sub,rest,p,env,xs,ys,a,i,ok)
-      %Equal.sym(S.Value,code,S.choose(S.bit(open),x,old),aligned(sub,rest,p,env,xs,ys,a,i)) :
+      +code = turn(P.emit(region,sub),P.emit(region,rest),p,env,orig,S.word(i),k)
+      +x = work(region,sub,rest,p,env,xs,ys,a,first)
+      +y = loaded(region,sub,rest,p,env,xs,ys,a,i,ok)
+      %Equal.sym(S.Value,code,S.choose(S.bit(open),x,old),aligned(region,sub,rest,p,env,xs,ys,a,i)) :
         {_ == v : S.Value}
-      %Equal.sym(S.Value,x,S.within(ok,y),load(sub,rest,p,env,xs,ys,a,i,ok,{==})) :
+      %Equal.sym(S.Value,x,S.within(ok,y),load(region,sub,rest,p,env,xs,ys,a,i,ok,{==})) :
         {S.choose(S.bit(open),_,old) == v : S.Value}
       checked(xs,ys,a,open,ok,advance(sub,rest,p,xs,ys,a,S.row_at(xs,i)),y,
-        inside(sub,rest,p,env,xs,ys,a,i,ok,ih,more))
+        inside(region,sub,rest,p,env,xs,ys,a,i,ok,ih,more))
 
-def simulate(+sub: S.Schedule,+rest: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,
-             ih: P.Query(sub,p,xs),more: P.Fields(rest,p,xs)) ->
-  P.Fields(S.Visit{sub,rest},p,xs):
+def simulate(+region: G.Expr,+sub: S.Schedule,+rest: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,
+             ih: P.Call(region,sub,p,xs),more: P.Walk(P.emit(region,rest),rest,p,xs)) ->
+  P.Walk(P.emit(region,S.Visit{sub,rest}),S.Visit{sub,rest},p,xs):
   +ys => +at => +a => +env => r => i => v =>
-    +q = P.code(sub)
-    +next = P.code(rest)
+    +q = P.emit(region,sub)
+    +next = P.emit(region,rest)
     +want = D.value(xs,D.run(S.Visit{sub,rest},p,xs,ys,at,a))
     +x = G.lookup(env,0n)
     +j = G.lookup(env,8n)
@@ -214,4 +214,4 @@ def simulate(+sub: S.Schedule,+rest: S.Schedule,+p: S.Policy,+xs: List<&2,List<&
     %Equal.sym(S.Value,j,D.index(at),i) : {turn(q,next,p,env,P.input(xs,ys),_,k) == want : S.Value}
     %Equal.sym(S.Value,k,S.word(D.size(a)),v) :
       {turn(q,next,p,env,P.input(xs,ys),D.index(at),_) == want : S.Value}
-    run(sub,rest,p,env,xs,ys,at,a,ih,more)
+    run(region,sub,rest,p,env,xs,ys,at,a,ih,more)

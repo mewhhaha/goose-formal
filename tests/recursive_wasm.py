@@ -91,6 +91,7 @@ def check(path, body, ir, binary, indices, module):
         ("2903004203520d00", "2903004204520d00", "evaluate"),  # wrong scalar kind
         ("20014200590d00", "20014200550d00", "execute"),  # reject zero like a negative ID
         ("2005a7210d", "2003a7210d", "execute"),            # tag written from the class
+        ("20083602000b20032102", "20081a21080b20032102", "execute"),  # drop class bits, keep address in dead local
         ("200321020c000b2002", "200421020c000b2002", "complete"),  # return the key
         ("41c00010fd1741186a", "41c00010fd1741206a", "address"),  # read next as first
         ("20034200570d00", "20034200530d00", "check"),  # query roots for zero

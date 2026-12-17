@@ -24,11 +24,11 @@ def declaration(+xs: List<&2,List<&2,Nat>>, +row: S.Value) -> S.Value:
 def check(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat,inside: Bool) -> S.Value:
   S.bind(S.within(inside,S.Good{S.Row{S.row_at(ys,i)}}),+row => declaration(xs,row))
 
-def call(p: S.Policy,r: S.Value,i: Nat) -> S.Value:
-  G.execute(Q.body2(),G.Bind{14n,S.word(i),G.Bind{13n,r,G.EmptyEnv{}}},p)
+def invoke(helper: G.Expr,p: S.Policy,r: S.Value,i: Nat) -> S.Value:
+  G.execute(helper,G.Bind{14n,S.word(i),G.Bind{13n,r,G.EmptyEnv{}}},p)
 
 def expand(+p: S.Policy,+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat) ->
-  {call(p,P.input(xs,ys),i) ==
+  {invoke(Q.body2(),p,P.input(xs,ys),i) ==
     S.choose(S.bit(Cmp.is_lt(Z.compare(i,0n))),S.bit(False{}),check(xs,ys,i,Nat.is_lt(i,S.rows(ys)))) : S.Value}:
   match p:
     case S.Exact{}: {==}
@@ -85,9 +85,9 @@ def lift(+value: S.Value,+r: S.Value,root: S.Value) -> S.Value:
   yes = test(S.binary(S.SignedGt{},S.Exact{},value,S.word(0n)),root)
   S.bind(S.choose(yes,S.word(2n),value),+v => S.apply(~S.pair,v,r))
 
-def promote(+p: S.Policy,+i: Nat,value: S.Value) -> S.Value:
+def promote(helper: G.Expr,+p: S.Policy,+i: Nat,value: S.Value) -> S.Value:
   S.chain(value,+pair =>
-    S.bind(S.second(pair),+r => S.bind(S.first(pair),+a => lift(a,r,S.seq(r,call(p,r,i))))))
+    S.bind(S.second(pair),+r => S.bind(S.first(pair),+a => lift(a,r,S.seq(r,invoke(helper,p,r,i))))))
 
 def positive(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +a: D.Class,
              +root: S.Value) -> S.Value:
@@ -124,7 +124,7 @@ def level(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat,+a: D.
 
 def promote_class(+p: S.Policy,+xs: List<&2,List<&2,Nat>>, +i: Nat,+reply: D.Reply,
                   sign: {Cmp.is_lt(Z.compare(i,0n)) == False{} : Bool}) ->
-  {promote(p,i,D.value(xs,reply)) == D.value(xs,D.override(xs,i,reply)) : S.Value}:
+  {promote(Q.body2(),p,i,D.value(xs,reply)) == D.value(xs,D.override(xs,i,reply)) : S.Value}:
   match reply:
     case D.Failed{}: {==}
     case D.Sized{+a,+ys}:
@@ -133,7 +133,7 @@ def promote_class(+p: S.Policy,+xs: List<&2,List<&2,Nat>>, +i: Nat,+reply: D.Rep
       +v = D.value(xs,D.override(xs,i,D.Sized{a,ys}))
       +neg = Cmp.is_lt(Z.compare(i,0n))
       +n = S.word(D.size(a))
-      %Equal.sym(S.Value,call(p,r,i),
+      %Equal.sym(S.Value,invoke(Q.body2(),p,r,i),
         S.choose(S.bit(neg),S.bit(False{}),check(xs,ys,i,inside)),expand(p,xs,ys,i)) :
         {lift(n,r,_) == v : S.Value}
       %Equal.sym(Bool,neg,False{},sign) :
@@ -141,3 +141,9 @@ def promote_class(+p: S.Policy,+xs: List<&2,List<&2,Nat>>, +i: Nat,+reply: D.Rep
       %Equal.sym(S.Value,check(xs,ys,i,inside),result(xs,S.row_at(ys,i),inside),lookup(xs,ys,i,inside)) :
         {lift(n,r,_) == v : S.Value}
       level(xs,ys,i,a)
+
+# Both the unguarded root check and the check with the helper's
+# precondition have this effect on a completed field walk.
+def Rule(+helper: G.Expr,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+i: Nat) -> Type:
+  @+reply: D.Reply -> @sign: {Cmp.is_lt(Z.compare(i,0n)) == False{} : Bool} ->
+  {promote(helper,p,i,D.value(xs,reply)) == D.value(xs,D.override(xs,i,reply)) : S.Value}

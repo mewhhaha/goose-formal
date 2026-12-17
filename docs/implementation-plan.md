@@ -352,9 +352,7 @@ assumption by induction for arbitrary input rows, cache contents and
 keys. The observations include the returned class and the revised
 record. A query starts with one more level than the number of types.
 Each query gets one more loop test than the number of nodes. Running
-out of either budget gives a fault. Agreement includes those faults
-and does not establish that the graph is well formed, that the cache
-is valid or that the optimized code computes this result.
+out of either budget gives a fault. Agreement includes those faults.
 
 The [source theorem](../src/SizeSource.bend) also relates both
 projections to an independent [classification rule](../src/SizeClass.bend).
@@ -388,10 +386,25 @@ cache to the next visit. The [query proof](../src/SizeConnect.bend)
 covers early exits, cache reads, scalar and array decisions, fixed
 enums, the root override, cache writes and return. The
 [composition theorem](../src/CodeJoin.bend) rejoins instruction
-prefixes to their original continuations. The checker re-quotes 15
+prefixes to their original continuations. The checker re-quotes 16
 changes to these instructions and the linked helper, then checks that
-the corresponding step proofs fail. The successful-input domain is
-still required before this body contributes to replay coverage.
+the corresponding step proofs fail. These include dropping the final
+class store and reversing the comparison with a child.
+
+The [entry contract](contracts.md#ranked-layouts) checks reachable
+types, declarations and fields independently of the cache. On that
+domain, [totality](../src/SizeSafety.bend) gives a class in 0 through
+2 and an updated type table. The [call proof](../src/SizeChecked.bend)
+inserts the conditions for `cc_memo_get2`, `cc_memo_set2`,
+`cc_memo_prepare` and `root_struct_type` at each actual argument
+binding. The result agrees with the unguarded source even for
+failing inputs. [The laws](../examples/memo/size_class/LAWS.bend)
+also specify the stale-hit behavior independently of this domain.
+
+The [contract tests](../tests/ranked_layout.py) compare four small
+cases with kernel reductions. A diagnostic evaluator exercises twelve
+closed expressions in the exported book using compact natural numbers
+for signed sentinels. It runs only in tests and cannot issue a receipt.
 
 The [witness checker](../tools/layout_witness.py) walks each field
 chain in the checked IR and gives each type a rank. The rank is zero

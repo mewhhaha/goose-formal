@@ -75,27 +75,31 @@ def outside(+s: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2,Nat>>, +ys: List<&2
     case S.Query{fields}: {==}
     case S.Visit{sub,again}: {==}
 
-def use(+s: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,
-        +i: Nat,+e: G.Env,+j: D.Cursor,+a: D.Class,ih: P.Fields(s,p,xs),
+def use(+helper: G.Expr,+fields: G.Expr,+s: S.Schedule,+p: S.Policy,
+        +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,
+        +i: Nat,+e: G.Env,+j: D.Cursor,+a: D.Class,ih: P.Walk(fields,s,p,xs),
+        rule: R.Rule(helper,p,xs,i),
         r: {G.lookup(e,0n) == P.input(xs,ys) : S.Value},
         sign: {Cmp.is_lt(Z.compare(i,0n)) == False{} : Bool}) ->
-  {R.promote(p,i,G.execute(P.code(s),A.env(D.index(j),S.word(D.size(a)),e),p)) ==
+  {R.promote(helper,p,i,G.execute(fields,A.env(D.index(j),S.word(D.size(a)),e),p)) ==
     D.value(xs,path(s,p,xs,ys,i,D.Fields{j,a})) : S.Value}:
   +env = A.env(D.index(j),S.word(D.size(a)),e)
   +reply = D.run(s,p,xs,ys,j,a)
-  %Equal.sym(S.Value,G.execute(P.code(s),env,p),D.value(xs,reply),ih(ys,j,a,env,r,{==},{==})) :
-    {R.promote(p,i,_) == D.value(xs,D.override(xs,i,reply)) : S.Value}
-  R.promote_class(p,xs,i,reply,sign)
+  %Equal.sym(S.Value,G.execute(fields,env,p),D.value(xs,reply),ih(ys,j,a,env,r,{==},{==})) :
+    {R.promote(helper,p,i,_) == D.value(xs,D.override(xs,i,reply)) : S.Value}
+  rule(reply,sign)
 
-def start(+s: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,
-          +i: Nat,+e: G.Env,+j: D.Cursor,+a: D.Class,ih: P.Fields(s,p,xs),
+def start(+helper: G.Expr,+fields: G.Expr,+s: S.Schedule,+p: S.Policy,
+          +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,
+          +i: Nat,+e: G.Env,+j: D.Cursor,+a: D.Class,ih: P.Walk(fields,s,p,xs),
+          rule: R.Rule(helper,p,xs,i),
           r: {G.lookup(e,0n) == P.input(xs,ys) : S.Value},
           sign: {Cmp.is_lt(Z.compare(i,0n)) == False{} : Bool}) ->
-  {A.walk(P.code(s),p,i,e,S.word(D.size(a)),D.index(j)) ==
+  {A.walk(helper,fields,p,i,e,S.word(D.size(a)),D.index(j)) ==
    D.value(xs,path(s,p,xs,ys,i,D.Fields{j,a})) : S.Value}:
   match j:
-    case D.NoFields{}: use(s,p,xs,ys,i,e,D.NoFields{},a,ih,r,sign)
-    case D.At{+k}: use(s,p,xs,ys,i,e,D.At{k},a,ih,r,sign)
+    case D.NoFields{}: use(helper,fields,s,p,xs,ys,i,e,D.NoFields{},a,ih,rule,r,sign)
+    case D.At{+k}: use(helper,fields,s,p,xs,ys,i,e,D.At{k},a,ih,rule,r,sign)
     case D.Outside{}: outside(s,p,xs,ys,i,a)
 
 def owner(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,+value: S.Value,+a: D.Class,
@@ -121,11 +125,13 @@ def branch(+s: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2,Nat>>, +ys: List<&2,
         {S.choose(_,yes,no) == D.value(xs,path(s,p,xs,ys,i,r)) : S.Value}
       miss
 
-def fallback(+s: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,
-             +i: Nat,+e: G.Env,+kind: Nat,+d: Nat,ih: P.Fields(s,p,xs),
+def fallback(+helper: G.Expr,+fields: G.Expr,+s: S.Schedule,+p: S.Policy,
+             +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,
+             +i: Nat,+e: G.Env,+kind: Nat,+d: Nat,ih: P.Walk(fields,s,p,xs),
+             rule: R.Rule(helper,p,xs,i),
              r: {G.lookup(e,0n) == P.input(xs,ys) : S.Value},
              sign: {Cmp.is_lt(Z.compare(i,0n)) == False{} : Bool}) ->
-  {A.walk(P.code(s),p,i,e,S.choose(S.bit(Nat.is_eq(kind,9n)),S.word(1n),S.word(0n)),
+  {A.walk(helper,fields,p,i,e,S.choose(S.bit(Nat.is_eq(kind,9n)),S.word(1n),S.word(0n)),
     A.cursor(xs,S.word(kind),S.word(d))) ==
    D.value(xs,path(s,p,xs,ys,i,D.Fields{D.first(xs,kind,d),
      Bool.pick(D.Class,Nat.is_eq(kind,9n),D.Class1{},D.Class0{})})) : S.Value}:
@@ -134,25 +140,28 @@ def fallback(+s: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2,Nat>>, +ys: List<&
   +j = D.first(xs,kind,d)
   +goal = D.value(xs,path(s,p,xs,ys,i,D.Fields{j,a}))
   %Equal.sym(S.Value,S.choose(S.bit(enum),S.word(1n),S.word(0n)),S.word(D.size(a)),one(enum)) :
-    {A.walk(P.code(s),p,i,e,_,A.cursor(xs,S.word(kind),S.word(d))) == goal : S.Value}
+    {A.walk(helper,fields,p,i,e,_,A.cursor(xs,S.word(kind),S.word(d))) == goal : S.Value}
   %Equal.sym(S.Value,A.cursor(xs,S.word(kind),S.word(d)),D.index(j),cursor(xs,kind,d)) :
-    {A.walk(P.code(s),p,i,e,S.word(D.size(a)),_) == goal : S.Value}
-  start(s,p,xs,ys,i,e,j,a,ih,r,sign)
+    {A.walk(helper,fields,p,i,e,S.word(D.size(a)),_) == goal : S.Value}
+  start(helper,fields,s,p,xs,ys,i,e,j,a,ih,rule,r,sign)
 
-def read(+s: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,
+def read(+helper: G.Expr,+fields: G.Expr,+s: S.Schedule,+p: S.Policy,
+         +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,
          +i: Nat,+e: G.Env,+row: List<&2,Nat>, +ok: Bool) -> S.Value:
   +kind = S.within(ok,S.word(S.cell(row,0n)))
   +seed = S.choose(A.equal(kind,9n),S.word(1n),S.word(0n))
   first = A.cursor(xs,kind,S.within(ok,S.word(S.cell(row,3n))))
   A.select(P.input(xs,ys),kind,S.within(ok,S.word(S.cell(row,10n))),S.within(ok,S.word(S.cell(row,11n))),
     S.within(ok,S.word(S.cell(row,9n))),S.within(ok,S.word(S.cell(row,2n))),
-    S.within(ok,S.word(S.cell(row,5n))),A.walk(P.code(s),p,i,e,seed,first))
+    S.within(ok,S.word(S.cell(row,5n))),A.walk(helper,fields,p,i,e,seed,first))
 
-def tree(+s: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,
-         +i: Nat,+e: G.Env,+row: List<&2,Nat>,ih: P.Fields(s,p,xs),
+def tree(+helper: G.Expr,+fields: G.Expr,+s: S.Schedule,+p: S.Policy,
+         +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,
+         +i: Nat,+e: G.Env,+row: List<&2,Nat>,ih: P.Walk(fields,s,p,xs),
+         rule: R.Rule(helper,p,xs,i),
          r: {G.lookup(e,0n) == P.input(xs,ys) : S.Value},
          sign: {Cmp.is_lt(Z.compare(i,0n)) == False{} : Bool}) ->
-  {read(s,p,xs,ys,i,e,row,True{}) == D.value(xs,path(s,p,xs,ys,i,D.choose(xs,row))) : S.Value}:
+  {read(helper,fields,s,p,xs,ys,i,e,row,True{}) == D.value(xs,path(s,p,xs,ys,i,D.choose(xs,row))) : S.Value}:
   +k = S.cell(row,0n)
   +d = S.cell(row,3n)
   +m = S.cell(row,9n)
@@ -176,7 +185,7 @@ def tree(+s: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2,Nat>>, +ys: List<&2,Li
   +v = Bool.pick(D.Class,t2,D.Class1{},D.Class0{})
   +w = D.array(m,count)
   +f : D.Decision = D.Fields{D.first(xs,k,d),Bool.pick(D.Class,enum,D.Class1{},D.Class0{})}
-  +l = A.walk(P.code(s),p,i,e,S.choose(S.bit(enum),unitword,zero),A.cursor(xs,S.word(k),S.word(d)))
+  +l = A.walk(helper,fields,p,i,e,S.choose(S.bit(enum),unitword,zero),A.cursor(xs,S.word(k),S.word(d)))
   +h = S.apply(~S.pair,zero,rec)
   +p3 = S.choose(guard,h,l)
   +d3 = Bool.pick(D.Decision,small,D.Direct{D.Class0{}},f)
@@ -188,16 +197,18 @@ def tree(+s: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2,Nat>>, +ys: List<&2,Li
     branch(s,p,xs,ys,i,S.bit(b),b,S.apply(~S.pair,y,rec),p2,D.Direct{v},d2,{==},owner(xs,ys,y,v,one(t2)),
       branch(s,p,xs,ys,i,S.bit(c),c,S.apply(~S.pair,z,rec),p3,D.Direct{w},d3,{==},owner(xs,ys,z,w,array(m,count)),
         branch(s,p,xs,ys,i,guard,small,h,l,D.Direct{D.Class0{}},f,R.predicate(enum,fixed),{==},
-          fallback(s,p,xs,ys,i,e,k,d,ih,r,sign)))))
+          fallback(helper,fields,s,p,xs,ys,i,e,k,d,ih,rule,r,sign)))))
 
-def classify(+s: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,
-             +i: Nat,+e: G.Env,ih: P.Fields(s,p,xs),
+def classify(+helper: G.Expr,+fields: G.Expr,+s: S.Schedule,+p: S.Policy,
+             +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,
+             +i: Nat,+e: G.Env,ih: P.Walk(fields,s,p,xs),
+             rule: R.Rule(helper,p,xs,i),
              r: {G.lookup(e,0n) == P.input(xs,ys) : S.Value},
              sign: {Cmp.is_lt(Z.compare(i,0n)) == False{} : Bool},
              inside: {Nat.is_lt(i,S.rows(ys)) == True{} : Bool}) ->
-  {A.compute(P.code(s),p,xs,ys,i,e,S.word(i)) ==
+  {A.compute(helper,fields,p,xs,ys,i,e,S.word(i)) ==
     D.value(xs,path(s,p,xs,ys,i,D.choose(xs,S.row_at(ys,i)))) : S.Value}:
   +row = S.row_at(ys,i)
   %Equal.sym(Bool,Nat.is_lt(i,S.rows(ys)),True{},inside) :
-    {read(s,p,xs,ys,i,e,row,_) == D.value(xs,path(s,p,xs,ys,i,D.choose(xs,row))) : S.Value}
-  tree(s,p,xs,ys,i,e,row,ih,r,sign)
+    {read(helper,fields,s,p,xs,ys,i,e,row,_) == D.value(xs,path(s,p,xs,ys,i,D.choose(xs,row))) : S.Value}
+  tree(helper,fields,s,p,xs,ys,i,e,row,ih,rule,r,sign)

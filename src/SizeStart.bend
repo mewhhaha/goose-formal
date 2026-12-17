@@ -38,8 +38,8 @@ def cursor(xs: List<&2,List<&2,Nat>>, +kind: S.Value, +decl: S.Value) -> S.Value
 def env(j: S.Value,a: S.Value,e: G.Env) -> G.Env:
   G.Bind{8n,j,G.Bind{7n,a,G.Bind{8n,S.boundary(True{},0n),e}}}
 
-def walk(fields: G.Expr,+p: S.Policy,+i: Nat,e: G.Env,seed: S.Value,start: S.Value) -> S.Value:
-  S.bind(seed,+a => S.bind(start,+j => R.promote(p,i,G.execute(fields,env(j,a,e),p))))
+def walk(helper: G.Expr,fields: G.Expr,+p: S.Policy,+i: Nat,e: G.Env,seed: S.Value,start: S.Value) -> S.Value:
+  S.bind(seed,+a => S.bind(start,+j => R.promote(helper,p,i,G.execute(fields,env(j,a,e),p))))
 
 def select(+r: S.Value,+kind: S.Value,storage: S.Value,length: S.Value,
            mode: S.Value,count: S.Value,flags: S.Value,rest: S.Value) -> S.Value:
@@ -54,13 +54,13 @@ def select(+r: S.Value,+kind: S.Value,storage: S.Value,length: S.Value,
 def field(ys: List<&2,List<&2,Nat>>,at: S.Value,k: Nat) -> S.Value:
   S.apply(~S.column,S.table(ys),S.apply(~S.pair,at,S.word(k)))
 
-def compute(fields: G.Expr,p: S.Policy,+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,i: Nat,
+def compute(helper: G.Expr,fields: G.Expr,p: S.Policy,+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,i: Nat,
             e: G.Env,+at: S.Value) -> S.Value:
   +kind = field(ys,at,0n)
   start = cursor(xs,kind,field(ys,at,3n))
   seed = S.choose(equal(kind,9n),S.word(1n),S.word(0n))
   select(P.input(xs,ys),kind,field(ys,at,10n),field(ys,at,11n),field(ys,at,9n),field(ys,at,2n),
-    field(ys,at,5n),walk(fields,p,i,e,seed,start))
+    field(ys,at,5n),walk(helper,fields,p,i,e,seed,start))
 
 def fetch(ys: List<&2,List<&2,Nat>>,+i: Nat,ok: Bool) -> S.Value:
   S.second(S.apply(~S.pair,S.within(ok,S.Good{S.Row{S.row_at(ys,i)}}),S.word(i)))
@@ -76,7 +76,7 @@ def begin(fields: G.Expr,+p: S.Policy,+xs: List<&2,List<&2,Nat>>, +ys: List<&2,L
   +r = P.input(xs,ys)
   S.choose(S.bit(neg),S.apply(~S.pair,S.word(0n),r),
     S.bind(lookup,+v => S.choose(unequal(v,0n),hit(r,v),
-      S.bind(fetch(ys,i,ok),+at => H.save(p,i,compute(fields,p,xs,ys,i,base(e,v,at),at))))))
+      S.bind(fetch(ys,i,ok),+at => H.save(p,i,compute(Q.body2(),fields,p,xs,ys,i,base(e,v,at),at))))))
 
 def split(+fields: G.Expr,+p: S.Policy,+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,+i: Nat,+e: G.Env) ->
   {G.execute(G.Block{Q.region0(fields)},P.environment(xs,ys,i,e),p) ==
