@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from tools import layout_witness as L
+from tools import layout_equations as E
 from tools.coverage_queue import load_build
 
 
@@ -157,6 +158,44 @@ def challenge(types, nodes, witness, shared):
     print("Rejected changed ranks, layouts, cached entries, field chains and cycles")
 
 
+def prove(compiler, fixture, shared):
+    def equations(witness):
+        return (E.equation(witness, i, frame) for i in range(len(witness)) for frame in (False, True))
+
+    # Share a theorem only for structurally identical equations, including
+    # the dense key numbers, both tables and the answer of every subquery.
+    cases = dict.fromkeys(equations(compiler))
+    count = len(cases)
+    cases.update(dict.fromkeys(equations(fixture)))
+    with tempfile.TemporaryDirectory() as work:
+        path = Path(work)
+        for name in ("LayoutDag", "Sequence", "Bounds", "Refine", "Semantics", "Goose", "Bits", "Signed"):
+            (path / f"{name}.bend").symlink_to(ROOT / f"src/{name}.bend")
+
+        def verify(text, failure=None):
+            (path / "Verify.bend").write_text(text)
+            run = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=path, text=True,
+                                 capture_output=True, timeout=180)
+            if failure is None:
+                assert run.returncode == 0 and run.stdout.strip() == "ALL PROOFS CHECK", (run.stdout + run.stderr)[-600:]
+            else:
+                assert run.returncode and f"Location: {failure}\n" in run.stdout + run.stderr, (run.stdout + run.stderr)[-600:]
+
+        verify(E.source(cases))
+        shared_frame = E.source([E.equation(fixture, shared, True)])
+        # These edits keep the definition order and the actual computation.
+        # A non-decreasing recursive edge and a wrong child answer must each
+        # fail the certificate, even if an initial cache would hide that call.
+        verify(shared_frame.replace("[2n,1n,0n]", "[2n,2n,0n]"), "check0")
+        verify(shared_frame.replace("[24n,12n,4n]", "[24n,13n,4n]"), "check0")
+        verify(shared_frame + """
+def stale() -> {D.sound(D.Saved{1n,13n,D.EmptyCache{}},answers0()) == True{} : Bool}:
+  {==}
+""", "stale")
+    print(f"Bend checked {count} compiler equations and {len(cases)-count} additional equations. "
+          "A repeated rank, changed child answer and stale hit were rejected")
+
+
 def check(report, module):
     _, ir, _, indices = load_build(report, module)
     bindings = {}
@@ -166,13 +205,14 @@ def check(report, module):
             assert name not in bindings
             bindings[name] = index
     binary = module.parent / "Module.wasm"
-    execute(binary, bindings, ir["types"], ir["nodes"])
+    compiler = execute(binary, bindings, ir["types"], ir["nodes"])
     types, nodes, known, shared = examples()
     witness = execute(binary, bindings, types, nodes, isolated=True)
     for i, answer in known.items():
         a = witness[i].answer
         assert (a.size_class, a.frame) == answer, i
     challenge(types, nodes, witness, shared)
+    prove(compiler, witness, shared)
 
 
 if __name__ == "__main__":

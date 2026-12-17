@@ -341,6 +341,24 @@ root owners and relative tails. Both functions returned a deliberately
 stale value when given a matching tag. The checker rejected each hit.
 These are finite comparisons. The two M7 execution theorems remain open.
 
+The same command also checks [the cached evaluation theorem](../src/LayoutDag.bend)
+in Bend. Every query must have a rank below its caller and a fresh
+result equal to the one assigned to that key. The theorem quantifies
+over every cache with correct live entries. Evaluation completes,
+agrees with fresh computation and keeps the cache correct. An arbitrary
+key absent from the query tree has the same lookup afterward. A second
+visit can reuse a write from a previous sibling.
+
+The [equation generator](../tools/layout_equations.py) uses the graph
+and selected branches from Python. It renumbers the reachable keys
+within each query, preserving duplicate references. On the compiler,
+10,258 queries reduce to 458 distinct equations, including ranks and
+answers. The extra examples add 18. Bend rejects a non-decreasing edge,
+a changed child answer and a stale cache hit. The theorem assumes the
+selected equations. Relating the compiler's field reads, branch choices,
+signed arithmetic and updates to those equations still requires checking
+the source and Wasm executions.
+
 ## M8–M10 — Scale and close the inventory
 
 For M8, filter the CSV by `unverified_direct_callees == 0`. These
