@@ -3554,6 +3554,33 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     const high = (1n << (unsigned && bits < 64n ? bits : bits - 1n)) - 1n;
     assert.equal(call(id), name === "check_min" ? low : high, name + "(" + id + ")");
   }
+} else if (name === "check_constant_wrap") {
+  // BigInt.asIntN/asUintN implement the width conversion independently of
+  // the compiler's sequence of masks, shifts and sign tests.
+  const values = new Set([0n, 1n, -1n, 0x55aa55aa55aa55aan]);
+  for (const width of [8n, 16n, 32n, 64n]) for (const size of [width - 1n, width]) {
+    const boundary = 1n << size;
+    for (const delta of [-1n, 0n, 1n]) {
+      values.add(boundary + delta);
+      values.add(-boundary + delta);
+    }
+  }
+  let seed = 0x74939c4aeff2635bn;
+  for (let n = 0; n < 256; n++) {
+    seed = BigInt.asIntN(64, seed * 6364136223846793005n + 1442695040888963407n);
+    values.add(seed);
+  }
+  const widths = new Map([[2n, 8], [3n, 16], [4n, 32], [6n, 8], [7n, 16], [8n, 32]]);
+  const types = [...Array.from({length: 17}, (_, i) => BigInt(i)), -1n, 0x100000002n,
+                 -(1n << 63n), (1n << 63n) - 1n, (1n << 64n) + 2n];
+  for (const id of types) for (const x of values) {
+    const ty = BigInt.asIntN(64, id);
+    const bits = widths.get(ty);
+    const expected = !bits ? BigInt.asIntN(64, x)
+      : ty < 6n ? BigInt.asIntN(bits, x) : BigInt.asUintN(bits, x);
+    assert.equal(call(x, id), expected);
+  }
+  console.log(`${name} passed ${values.size * types.length} signed, unsigned and fallback conversions.`);
 } else if (name === "check_integer_bits") {
   for (const id of ids) {
     const width = 2n <= id && id <= 9n ? 8n << ((id - 2n) % 4n) : 64n;

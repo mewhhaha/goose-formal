@@ -1165,3 +1165,19 @@ audited `Target.inputs` with the original 64-bit ABI conversions. This
 keeps rejected instruction edits small enough to diagnose. The executable
 test compares both the result and memory for all 32 shift positions,
 including payloads wider than the slot.
+
+## Constant wrapping
+
+`check_constant_wrap` takes a 64-bit value and a type ID. The unconditional
+law uses the primitive type table to choose a signed or unsigned width.
+For widths of 8, 16 and 32 bits it keeps the low bits and fills all higher
+bits with the selected sign bit or zero. Both 64-bit types and every other
+ID return the input word. The proof covers signed subtraction and both
+variable shift counts, including the sign test at width minus one.
+
+The optimized Wasm inlines both type queries. The proof splits the body
+immediately before forming the low-bit mask. It checks reconstruction of
+the original instructions, proves the width selection for an arbitrary
+continuation, then executes the captured continuation on a symbolic width.
+The final theorem binds both arguments through the generated ABI. This
+keeps the all-ones operand and large powers of two compact.

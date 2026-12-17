@@ -1259,6 +1259,7 @@
   {"function": "check_numeric", "module": "checker.goose", "proofs": "checker/numeric"},
   {"function": "check_min", "module": "checker.goose", "proofs": "checker/min"},
   {"function": "check_max", "module": "checker.goose", "proofs": "checker/max"},
+  {"function": "check_constant_wrap", "module": "checker.goose", "proofs": "checker/wrap"},
   {"function": "check_integer_bits", "module": "checker.goose", "proofs": "checker/width"},
   {"function": "check_array_member_builtin", "module": "checker.goose", "proofs": "checker/array_member"},
   {"function": "life_same_list", "module": "checker_lifetimes.goose", "proofs": "lifetimes/equal"},

@@ -2848,6 +2848,7 @@ class Projection:
     def join(self, n, scope):
         """Check the precise widening, shift and disjoint OR on two limbs."""
         ty = n["type_id"]
+        require(ty in (7, 8, 9), "expected equal-width operands for i64 or u8 OR")
         width = TYPES[ty][3] // 2
         self.check_type(ty)
         half = {7: 6, 8: 7, 9: 8}[ty]

@@ -19,6 +19,14 @@ CASES = {
         ("true", "42032108", "42022108"),
         ("return flag", "200521040c00", "410021040c00"),
     ],
+    "check_constant_wrap": [
+        ("width", "421021030c01", "420f21030c01"),
+        ("fallback", "42c000530d00", "42c000570d00"),
+        ("unsigned type", "2006420651047f", "2006420551047f"),
+        ("sign bit", "42017d8683420051", "42027d8683420051"),
+        ("negative", "86834200510d00", "86834200520d00"),
+        ("complement", "2004427f8584", "2004427e8584"),
+    ],
     "life_assume_meta": [
         ("frame shift", "420686", "420586"),
         ("flag mask", "42042107", "42082107"),
@@ -43,6 +51,15 @@ def check(folder):
             (mask, "type_id", 9), (count, "type_id", 9), (count, "coerced_type", 4),
             (ret, "symbol", -1), (ret, "left", mask["id"]),
         ])
+    elif name == "check_constant_wrap":
+        neg, = [n for n in nodes.values() if n["kind"] == 18 and n["integer"] == 48]
+        shifts = [n for n in nodes.values() if n["kind"] == 19 and n["integer"] == 43]
+        assert len(shifts) == 2
+        reject_ir(ir, root, [
+            (neg, "type_id", 9), (neg, "integer", 44), (neg, "symbol", nodes[root]["symbol"]),
+            (nodes[neg["left"]], "type_id", 9), (shifts[0], "third", neg["id"]),
+            (nodes[shifts[1]["right"]], "type_id", 9),
+        ])
     elif name == "life_assume_meta":
         shifts = [n for n in nodes.values() if n["kind"] == 19 and n["integer"] == 43]
         assert len(shifts) == 2
@@ -55,5 +72,9 @@ def check(folder):
             (cast, "type_id", 8),
         ])
     subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
-    goal = "body" if name in ("cg_memo_write", "cg_memo_set") else "Target.execution"
-    reject_wasm(folder, record, CASES[name], goal)
+    if name == "check_constant_wrap":
+        reject_wasm(folder, record, CASES[name][:2], "dispatch")
+        reject_wasm(folder, record, CASES[name][2:], "computed")
+    else:
+        goal = "body" if name in ("cg_memo_write", "cg_memo_set") else "Target.execution"
+        reject_wasm(folder, record, CASES[name], goal)
