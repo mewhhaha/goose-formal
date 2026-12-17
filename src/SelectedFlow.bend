@@ -7,8 +7,7 @@ import ./Wasm.bend as W
 # trap. This operation is proved transparent to observation below.
 def path(f: W.Flow) -> W.Flow:
   match f:
-    case W.Fork{True{},yes,no}: path(yes)
-    case W.Fork{False{},yes,no}: path(no)
+    case W.Fork{b,yes,no}: Bool.pick(W.Flow,b,path(yes),path(no))
     case other: other
 
 def split(+code: W.Code, +b: Bool, +yes: W.Flow, +no: W.Flow, +m: Nat) ->

@@ -2921,6 +2921,51 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     if (name === "token_is") compare(0n, end, 0, Buffer.alloc(0));
     else assert.equal(call(p, 0n) >> 32n, 0n);
   });
+} else if (name === "source_blessed") {
+  const {p, bytes, readOnly} = programTables([], [], []);
+  const words = new Set(["physics", "gfx", "audio", "ui"]);
+  const cases = [Buffer.alloc(0), Buffer.alloc(513, 255)];
+  for (const word of words) {
+    const input = Buffer.from(word);
+    cases.push(input, Buffer.concat([input, Buffer.of(0)]));
+    for (let j = 0; j < input.length; j++) {
+      const wrong = Buffer.from(input);
+      wrong[j] ^= 0x80;
+      cases.push(input.subarray(0, j), wrong);
+    }
+  }
+  const total = cases.reduce((n, value) => n + value.length + 1, 0);
+  const base = bytes.length - total;
+  let next = 0;
+  const tokens = cases.map(value => {
+    const start = ++next;
+    value.copy(bytes, base + start);
+    next += value.length;
+    return [start, next];
+  });
+  tokens.push([-1, 0], [1, 0], [0, total + 1], [-2147483648, -2147483648]);
+  const rows = base - tokens.length * 32 - 7;
+  bytes.writeUInt32LE(1173, p);
+  bytes.writeUInt32LE(1213, p + 12);
+  tableHeader(bytes, 1173, base, total);
+  tableHeader(bytes, 1213, rows, tokens.length);
+  bytes.fill(0x5b, rows, base);
+  tokens.forEach(([start, stop], i) => {
+    bytes.writeInt32LE(start, rows + 32 * i + 8);
+    bytes.writeInt32LE(stop, rows + 32 * i + 12);
+  });
+  assert(wasm.empty_channels);
+  const outside = [-(1n << 63n), -1n, BigInt(tokens.length), (1n << 63n) - 1n];
+  readOnly(() => {
+    cases.forEach((value, i) => assert.equal(call(p, BigInt(i)), Number(words.has(value.toString("latin1")))));
+    for (const id of outside) assert.equal(call(p, id), 0);
+    for (let i = cases.length; i < tokens.length; ++i) {
+      assert.throws(() => call(p, BigInt(i)), /unreachable|unexpected import call/);
+    }
+  });
+  tableHeader(bytes, 1213, bytes.length, 0);
+  readOnly(() => assert.equal(call(p, 0n), 0));
+  console.log(name, "passed", cases.length + outside.length + 1, "calls and", tokens.length - cases.length, "invalid spans");
 } else if (name === "source_shader_stage" || name === "cc_parallel_range_name") {
   const {memory, a} = instance.exports;
   const bytes = Buffer.from(memory.buffer);
