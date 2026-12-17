@@ -28,6 +28,27 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## Signed walks and prescan patch writes
+
+At `a4e7d17`, Gooxedo replayed **332 of 2,803** functions (11.84%)
+on `goose-to-wasm` commit `2ac9298` at `-O2`. Of these, 171 have
+no source entry condition and 161 have one. **2,471 remain unverified**.
+All 332 declarations accepted by the projector had replayed proofs.
+The original M8 set has 482 outstanding declarations.
+
+* `life_has_class_root` follows a signed chain and checks each referenced
+  root in a second table. `cg_decl_diverges` checks two inlined tests
+  while traversing the declaration's result list.
+* `cg_scan_patch` and `cg_scan_print_root` check a store through a
+  borrowed slice and changes to the enclosing record. The laws distinguish
+  writes, exhaustion, and the nonworker path. Active writes
+  require a valid slice index and a safe increment. Separate runtime
+  checks exercised invalid indices.
+
+All 280 captured call pairs passed (172 unconditional, 82 matching
+preconditions and 26 specialization calls). The 264 runtime cases,
+five compiled programs, compiler self-build and gates M0 through M6 passed.
+
 ## Signed cursors and array queries
 
 At `2e2cc91` the full compiler replay checked **328 of 2,803**

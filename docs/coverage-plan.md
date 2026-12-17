@@ -57,6 +57,8 @@ raised replay to **316**, leaving 494 original M8 candidates.
 raised replay to **321**, leaving 492 original M8 candidates.
 [Signed cursors and array queries](manifest.md#signed-cursors-and-array-queries)
 raised replay to **328**, leaving 485 original M8 candidates.
+[Signed walks and prescan patch writes](manifest.md#signed-walks-and-prescan-patch-writes)
+raised replay to **332**, leaving 482 original M8 candidates.
 The next named proofs cover recursive layouts and cache hits.
 
 The [milestones](implementation-plan.md#milestones-and-acceptance-criteria)
