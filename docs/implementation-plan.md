@@ -311,6 +311,36 @@ first destination, 317 next failed on void actions and 63 on table reads.
   functions blocked in `cc_size_class` and 15 in `cc_frame_size`.
   These helpers depend on the update, traversal and arithmetic rules.
 
+### Checking the layout equations on a compiler build
+
+Run this with a full replay manifest and its matching optimized
+`module.json`. Both files must come from the pinned compiler inventory.
+
+```sh
+python3 tests/layouts.py "$report" "$receipt"
+```
+
+The [witness checker](../tools/layout_witness.py) walks each field
+chain in the checked IR and gives each type a rank. The rank is zero
+for leaves and one more than the maximum child rank otherwise. Each
+occurrence contributes to the layout, even when two fields have the
+same type. The check rejects cycles, missing links, out-of-range child
+indices and arithmetic outside the admitted widths. It follows arrays
+to their elements, so some recursive data structures may fall outside
+this domain. It checks matching cache entries against the equations
+for the current graph. A matching tag alone allows stale values.
+
+The [execution check](../tests/layouts.mjs) exposes both private
+functions without changing their instructions. It preserves node IDs
+and packs the fields they use at their original byte offsets. It checks
+returned values, cache slots, stack restoration and surrounding memory.
+On `2ac9298`, 30,774 calls matched across 5,129 type rows with 4,252
+field links and maximum rank four. Another 176 calls on 22 constructed
+types covered padding, enums, variable-width images, shared fields,
+root owners and relative tails. Both functions returned a deliberately
+stale value when given a matching tag. The checker rejected each hit.
+These are finite comparisons. The two M7 execution theorems remain open.
+
 ## M8–M10 — Scale and close the inventory
 
 For M8, filter the CSV by `unverified_direct_callees == 0`. These
