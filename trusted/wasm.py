@@ -444,7 +444,7 @@ class Target:
         first = 0
         for index, layout in enumerate(capture.records):
             writable = (not capture.results and not capture.emission and not capture.evidence["functions"][0].get("guarded_push")
-                        and not (capture.link and index == 0) and capture.revision is None
+                        and not (capture.link and index == 0) and (capture.revision is None or capture.slice_edit)
                         and capture.receiver in (None, index)
                         and not layout["name"].startswith("const "))
             cells = "W.Unknown{}"
@@ -460,6 +460,8 @@ class Target:
                         if count := self.metadata.get("reserved_rows"):
                             columns = f"W.Batch{{{count}n, {columns}}}"
                         columns = f"W.Reserved{{{columns}}}"
+                    elif capture.slice_edit:
+                        columns = f"W.SliceAt{{{field['offset']}n, {columns}}}"
                     elif capture.revision is not None and field["ordinal"] != capture.revision:
                         columns = f"W.ReadOnly{{{columns}}}"
                     if table["row"] == 6:

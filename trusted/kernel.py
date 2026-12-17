@@ -297,7 +297,18 @@ def flag_store(action, member, index, nodes, tokens):
                     for key in ("first", "next", "third", "symbol", "captures", "coerced_type")))
 
 
-def table_layout(field, nodes, tokens, types, writable=False, revision=False):
+def receiver_member(member, nodes, record, owners):
+    """Trace a direct field of the exclusive record, including a reborrow."""
+    if member["kind"] != 21 or member["symbol"] not in record["fields"]:
+        return False
+    access = nodes[member["left"]]
+    name = nodes[access["left"]]
+    return (access["kind"] == 18 and access["integer"] == 23 and access["type_id"] == record["element"]
+            and name["kind"] == 17 and name["symbol"] in owners and name["type_id"] == record["id"]
+            and member["type_id"] == nodes[member["symbol"]]["type_id"])
+
+
+def table_layout(field, nodes, tokens, types, writable=False, revision=False, record_owner=None, owners=()):
     """Derive stride, offsets and column ordinals from archived declarations."""
     outer = types[nodes[field]["type_id"]]
     if writable and (outer["kind"] != 7 or outer["flags"]):
@@ -309,8 +320,11 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False):
         mode = "dynamic"
     elif (outer["kind"], outer["array_kind"], outer["size"], outer["flags"], outer["count"]) == (5, 3, 24, 0, -1):
         mode, array = "inline", outer
-    elif (outer["kind"], outer["size"], outer["flags"], outer["array_kind"]) == (6, 8, 4, 5):
-        mode, array = "slice", outer
+    elif ((outer["kind"], outer["size"], outer["array_kind"], outer["count"]) == (6, 8, 5, -1)
+          and outer["flags"] in (0, 4)):
+        mode, array = ("slice" if outer["flags"] else "mutable"), outer
+        if mode == "mutable" and types[outer["element"]]["kind"] != 8:
+            raise ValueError("invalid mutable row type")
     else:
         raise ValueError("invalid table reference")
     append = any(n["kind"] == 20 and tokens[n["token"]] == "push"
@@ -401,20 +415,26 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False):
     if append:
         layout["append"] = True
     if revision:
-        # Reconstruct every store path. Reads of other fields are allowed,
-        # but all nonlocal assignments must name this particular table.
-        if append or outer["flags"] or mode not in ("dynamic", "inline"):
+        # The regular revision runner returns the table alone. A mutable
+        # slice runs in the record frame and may also update scalar fields.
+        if append or outer["flags"] or mode not in ("dynamic", "inline", "mutable"):
             raise ValueError("expected an exclusive fixed-length table")
         # A local accumulator can precede the call. Exclude only a
         # checked local name, never a field or indexed assignment.
         locals_ = {n["symbol"] for n in nodes.values() if n["kind"] == 10 and n["flags"] & 1}
         stores = [n for n in nodes.values() if n["kind"] == 36
                   and not (nodes[n["left"]]["kind"] == 17 and nodes[n["left"]]["symbol"] in locals_)]
-        if not stores:
-            raise ValueError("missing existing-row assignment")
+        changed = False
         for action in stores:
             member = nodes[action["left"]]
             index = nodes[member["left"]]
+            if mode == "mutable" and index["kind"] == 18:
+                if (not record_owner or not receiver_member(member, nodes, record_owner, owners)
+                        or action["symbol"] != -1 or action["integer"] != 36 or tokens[action["token"]] != "="
+                        or member["type_id"] not in (1, 5, 6, 9)
+                        or member["type_id"] != nodes[action["right"]]["type_id"]):
+                    raise ValueError("invalid record assignment beside a slice")
+                continue
             base = nodes[index["left"]]
             header = nodes[base["left"]] if base["kind"] == 18 else base
             plain = (action["integer"] == 36 and tokens[action["token"]] == "="
@@ -423,6 +443,11 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False):
                     or not (plain or flag_store(action, member, index, nodes, tokens))
                     or index["kind"] != 22 or header["kind"] != 21 or header["symbol"] != field):
                 raise ValueError("invalid existing-row assignment")
+            if mode == "mutable" and (not record_owner or not receiver_member(header, nodes, record_owner, owners)):
+                raise ValueError("invalid slice receiver")
+            changed = True
+        if not changed:
+            raise ValueError("missing existing-row assignment")
         layout["revise"] = True
     return layout
 
@@ -462,7 +487,16 @@ def projected_fields(capture, record):
             if ty not in TYPES:
                 writable = capture["functions"][0].get("link") == "chain"
                 revision = capture["functions"][0].get("revision") == i
-                info["table"] = table_layout(field, nodes, tokens, components, writable, revision)
+                owners = set()
+                if revision and components[ty]["kind"] == 6:
+                    for fn in capture["functions"]:
+                        if fn.get("revision") != i or fn.get("projected", {}).get("id") != record["id"]:
+                            continue
+                        param = nodes[nodes[fn["root"]]["first"]]
+                        if param["kind"] != 4 or param["type_id"] != record["id"]:
+                            raise ValueError("invalid slice parameter")
+                        owners.add(param["symbol"])
+                info["table"] = table_layout(field, nodes, tokens, components, writable, revision, record, owners)
                 if size != components[ty]["size"]:
                     raise ValueError("inconsistent table field size")
             elif size != {1: 1, 4: 4, 6: 1, 8: 4, 5: 8, 9: 8}.get(ty):
@@ -502,6 +536,7 @@ def audit_inputs(kernel, signature, capture, function, target):
         raise ValueError("invalid output record selection")
     link = root.get("link")
     revision = root.get("revision")
+    slice_edit = False
     if revision is not None and (type(revision) is not int or not projected or root["results"] not in ([], [1], [5])
                                  or link or ("walk" in root and not root["results"])
                                  or any(k in root for k in ("guarded_push", "emission", "row_argument"))):
@@ -538,6 +573,9 @@ def audit_inputs(kernel, signature, capture, function, target):
         params = [field["type"] for field in fields] + params[len(records):]
         if revision is not None:
             writes = [f["ordinal"] for f in fields if f.get("table", {}).get("revise")]
+            slice_edit = any(f.get("table", {}).get("mode") == "mutable" for f in fields)
+            if slice_edit and (root["results"] or sum("table" in f for f in fields) != 1):
+                raise ValueError("invalid mutable slice profile")
             if (len(records) != 1 or records[0]["name"].startswith("const ") or writes != [revision]
                     or any(f.get("table", {}).get("append") for f in fields)
                     or any(t not in TYPES or t == 12 for t in params[len(fields):])):
@@ -687,7 +725,7 @@ def audit_inputs(kernel, signature, capture, function, target):
                             nat(a >> 14), f"x{next_table + pos}", vector(map(nat, image["bytes"])), frame)
     for position, (first, observed) in enumerate(groups):
         mutable = (not root["results"] and not root.get("guarded_push") and not emission
-                   and not (link and position == 0) and revision is None
+                   and not (link and position == 0) and (revision is None or slice_edit)
                    and receiver in (None, position)
                    and not records[position]["name"].startswith("const "))
         value = "Semantics_3a_blank"
@@ -729,6 +767,8 @@ def audit_inputs(kernel, signature, capture, function, target):
                     if count > 1:
                         columns = constructor("Wasm_3a_Batch", nat(count), columns)
                     columns = constructor("Wasm_3a_Reserved", columns)
+                elif slice_edit:
+                    columns = constructor("Wasm_3a_SliceAt", nat(field["offset"], 8191), columns)
                 elif revision is not None and field["ordinal"] != revision:
                     columns = constructor("Wasm_3a_ReadOnly", columns)
                 ptr = addresses[i]
@@ -986,7 +1026,9 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None):
             observed = signature["projected"]["observed"]
             if walk is not None and (walk not in tables or not signature["results"]):
                 raise ValueError("invalid loop bound in receiver update")
-            if len(observed) > 1:
+            if any(f.get("table", {}).get("mode") == "mutable" for f in observed):
+                runner = f"(Wasm_3a_run Target_3a_code {slots} x{m})"
+            elif len(observed) > 1:
                 # Bind the original receiver independently of Target.inputs.
                 # The writable table need not be the first observed field.
                 index, = [i for i, f in enumerate(observed) if f["ordinal"] == signature["revision"]]

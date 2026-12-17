@@ -417,6 +417,11 @@ captured projection. The result law describes the destination's observed
 fields. A second output or a call reusing the destination as another
 argument is outside this model.
 
+In the [early return example](../examples/guarded_edits/edits.goose),
+a local holds the old value of a destination field. The first store
+changes the destination while the local keeps that old value. A taken
+return commits the writes on that path and skips the later table read.
+
 The external caller must supply live, correctly typed records with
 disjoint storage. After replay, `checkRecordOutput` in
 [receiver.mjs](../tools/receiver.mjs) takes the receipt, Wasm memory,
@@ -449,6 +454,24 @@ address. It resolves that address against the latest table on every
 load. Four- and eight-byte writes must start at declared columns
 of exactly that width.
 The exclusive receiver, header, payload and scratch must be disjoint.
+
+The [prescan writer](../examples/codegen/scan-patch) revises a packed
+slice and scalar fields of one receiver. The kernel checks the slice
+offset, the writable parameter and the base of each scalar assignment.
+A pointer into this slice carries the byte offset of the descriptor.
+The interpreter uses that offset to find the current payload after
+earlier stores. A write to the descriptor itself fails. The output
+covers the entire projected record, including the revised rows.
+The descriptor lives inside the receiver. Its payload must occupy
+a disjoint range, which `checkReceiver` checks before the call.
+
+The entry condition allows a full patch buffer even if no live row
+exists at the current count. That path sets the overflow flag and
+returns. Otherwise the count must select a live row and admit a signed
+increment. [The inlined caller](../examples/codegen/scan-print) needs
+this condition only in a worker with a nonnegative node. The proof
+covers all tag bits and shows the emitted bit pattern. Unpacking that
+pattern as a lossless pair would need separate tag and index bounds.
 
 The [two-table example](../examples/table_roles/roles.goose) reads
 `nodes` and edits `types`. Both have the same row type. The kernel

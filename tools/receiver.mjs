@@ -44,7 +44,7 @@ function checkTables(projected, receiver, revision, view, region, addresses) {
     const writable = ordinal === revision;
     check(!table.append && writable === (table.revise === true) &&
           (!writable || table.mode !== "slice"), `inconsistent write role for ${name}`);
-    const width = {dynamic: 4, inline: 24, slice: 8}[table.mode];
+    const width = {dynamic: 4, inline: 24, slice: 8, mutable: 8}[table.mode];
     check(Number.isInteger(width) && Number.isInteger(offset) && offset >= 0 &&
           offset + width <= projected.bytes, `invalid table field ${name}`);
     let header = receiver + offset;
@@ -52,7 +52,7 @@ function checkTables(projected, receiver, revision, view, region, addresses) {
       header = view.getUint32(header, true);
       region(`${name} header`, header, 24);
     }
-    if (table.mode !== "slice") {
+    if (table.mode === "inline" || table.mode === "dynamic") {
       check(view.getUint32(header + 20, true) === 0, `nonempty pool for ${name}`);
     }
     const data = view.getUint32(header, true);

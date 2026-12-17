@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { checkRowPush } from "./row_push.mjs";
 import { declDiverges, initializer, lifetimeWalk } from "./narrow_walks.mjs";
 import { arrayDisjoint, codegenQuery } from "./codegen_queries.mjs";
+import { scanPatch } from "./scan_patch.mjs";
 import { byteRecord } from "./byte_record.mjs";
 import { linearLookup } from "./linear_lookup.mjs";
 import { lifetimeRoot, rootClass } from "./lifetime_roots.mjs";
@@ -2909,6 +2910,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     }
   }
   assert.throws(() => call(p, 3n, 0, 1), /unreachable|unexpected import call/);
+} else if (name === "cg_scan_patch" || name === "cg_scan_print_root") {
+  scanPatch(name, call, instance.exports.memory, signature, wasm);
 } else if (name === "cg_byte_record") {
   byteRecord(call, instance.exports.memory, programTables, signature, wasm);
 } else if (["cg_memo_write", "cg_memo_set"].includes(name)) {

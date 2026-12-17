@@ -1,0 +1,16 @@
+[
+  {"function":"cg_scan_print_root","requires":
+    ["||",
+      ["!", ["&&", ["field","ps","worker"], ["signed>=","node",0]]],
+      ["||",
+        ["==", ["field","ps","patch_len"], ["field","ps","effect_cap"]],
+        ["&&",
+          ["<", ["field","ps","patch_len"], ["len",["field","ps","patches"]]],
+          ["add-safe", ["field","ps","patch_len"], 1]]]]},
+  {"function":"cg_scan_patch","requires":
+    ["||",
+      ["==", ["field","ps","patch_len"], ["field","ps","effect_cap"]],
+      ["&&",
+        ["<", ["field","ps","patch_len"], ["len",["field","ps","patches"]]],
+        ["add-safe", ["field","ps","patch_len"], 1]]]}
+]

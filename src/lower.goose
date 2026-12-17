@@ -282,7 +282,9 @@ fn row_type(ir: IR, ty: i64) -> i64 {
         if a.kind == 5 && a.array_kind == 3 && a.storage == 0 && a.flags == 0 { element = a.element; }
     } else if outer.kind == 5 && outer.array_kind == 3 && outer.storage == 0 && outer.flags == 0 {
         element = outer.element;
-    } else if outer.kind == 6 && outer.flags == 4 && outer.array_kind == 5 {
+    } else if outer.kind == 6 && (outer.flags == 4 || outer.flags == 0) && outer.array_kind == 5 &&
+              outer.storage == 0 && outer.count == -1 && outer.element >= 0 {
+        if outer.flags == 0 && ir.types[outer.element].kind != 8 { return -1; }
         element = outer.element;
     }
     if element < 0 { return -1; }

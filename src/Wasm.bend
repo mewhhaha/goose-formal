@@ -224,6 +224,7 @@ type Slot is Data:
   # The exclusive arena cursor points to a fresh, reserved row.
   Reserved{columns: Slot}
   ReadOnly{columns: Slot}
+  SliceAt{offset: Nat, columns: Slot}
   # Batch is present for multiple appends to the same exclusive table.
   Batch{count: Nat, columns: Slot}
   # A snapshot carries both the absolute index returned to Goose and the
@@ -654,6 +655,10 @@ def match_address(state: State, base: Nat, stride: Nat, columns: Slot, rows: Lis
       match columns:
         case ReadOnly{cols}: row_pointer(base,stride,cols,rows,index)
         case cols: Existing{index,RowData{stride,cols},0n}
+    case Editing{sp,fields}:
+      match columns:
+        case SliceAt{key,cols}: Existing{index,RowData{stride,SliceAt{key,cols}},0n}
+        case cols: row_pointer(base,stride,cols,rows,index)
     case _: row_pointer(base,stride,columns,rows,index)
 
 def row_address(base: Nat, +stride: Nat, columns: Slot, +rows: List<&2, List<&2, Nat>>,
@@ -719,6 +724,8 @@ def write_current(at: Nat, value: Slot, wide: Bool, ls: Locals, stack: Stack, st
 
 def scalar(v: Slot) -> S.Value:
   match v:
+    case Rows{ptr,stride,SliceAt{offset,cols},xs}:
+      S.table(xs)
     case Limit{True{}, 0n}:
       S.boundary(True{}, 0n)
     case Long{n}:
@@ -993,10 +1000,26 @@ def inline_word(+i: Nat, addr: Slot, +normal: Slot, state: State) -> Slot:
       Bool.pick(Slot,reserved_header(addr),header_word(i,n,normal),loaded32(normal))
     case _: loaded32(normal)
 
+# Only an address obtained by row_address from a mutable packed slice
+# carries SliceAt. Read the current rows even if the pointer was computed
+# before a previous store. A slice descriptor cannot itself be replaced.
+def current_cell(descriptor: Slot, i: Nat, at: Nat) -> Slot:
+  match descriptor:
+    case Rows{ptr,stride,SliceAt{offset,cols},xs}:
+      field(project(cols,S.row_at(xs,i)),at)
+    case _: Unknown{}
+
+def slice_cell(fields: Slot, columns: Slot, i: Nat, at: Nat) -> Slot:
+  match columns:
+    case SliceAt{key,cols}: current_cell(field(fields,key),i,at)
+    case _: Unknown{}
+
 def load32(offset: Nat, address: Slot, state: State) -> Slot:
   match offset address state:
     case n Frame{at} Revising{sp,xs,top,data}:
       loaded32(field(data,Nat.add(n,at)))
+    case n Existing{i,RowData{stride,cols},at} Editing{sp,fields}:
+      loaded32(slice_cell(fields,cols,i,Nat.add(at,n)))
     case n Existing{i,RowData{stride,cols},at} Revising{sp,xs,top,data}:
       loaded32(field(project(cols,S.row_at(xs,i)),Nat.add(at,n)))
     case n Frame{at} Copying{sp, top, fields}:
@@ -1504,6 +1527,34 @@ def edit32(value: Slot, cols: Slot, at: Nat, i: Nat) -> Slot:
     case Pattern{bits}: select_column(cols,at,4n,B.value(B.truncate(32n,bits)),i)
     case _: Unknown{}
 
+def replace_slice(change: Slot, offset: Nat, ordinal: Nat, value: Slot, rest: Slot) -> Slot:
+  match change value:
+    case Changed{i,k,x} Rows{ptr,stride,SliceAt{pos,columns},xs}:
+      Entry{offset,ordinal,Rows{ptr,stride,SliceAt{pos,columns},S.replaced(xs,i,k,x)},rest}
+    case _ _: Unknown{}
+
+def slice_change(v: Slot, width: Nat, at: Nat, i: Nat, layout: Slot) -> Slot:
+  match v width:
+    case Long{x} 8n: select_column(layout,at,8n,x,i)
+    case value 4n: edit32(value,layout,at,i)
+    case _ _: Unknown{}
+
+def changed_slice(+changed: Slot, fields: Slot, +key: Nat) -> Slot:
+  match fields:
+    case Entry{+offset,+ordinal,+value,+rest}:
+      Bool.pick(Slot,Nat.is_eq(key,offset),
+        replace_slice(changed,offset,ordinal,value,rest),
+        keep_field(offset,ordinal,value,changed_slice(changed,rest,key)))
+    case _: Unknown{}
+
+def slice_store(cols: Slot, at: Nat, width: Nat, v: Slot, i: Nat,
+                sp: Slot, fields: Slot, ls: Locals, s: Stack) -> Flow:
+  match cols:
+    case SliceAt{key,layout}:
+      change : Slot = slice_change(v,width,at,i,layout)
+      stored(changed_slice(change,fields,key),sp,ls,s)
+    case _: Trap{}
+
 # A terminating negative SLEB group has six data bits and its sign.
 # Replicate that sign through bit 31 before interpreting the pattern.
 def negative32(low: List<&2,Nat>, top: Nat) -> List<&2,Nat>:
@@ -1611,16 +1662,22 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       match state:
         case Revising{sp,+xs,top,data}:
           load_field(field(project(cols,S.row_at(xs,i)),at),True{},ls,s,Revising{sp,xs,top,data})
+        case Editing{sp,+fields}:
+          load_field(slice_cell(fields,cols,i,at),True{},ls,s,Editing{sp,fields})
         case _: Trap{}
     case Store64{} Push{Long{v},Push{Existing{i,RowData{stride,cols},at},s}}:
       match state:
         case Revising{sp,xs,top,data}:
           edit_store(select_column(cols,at,8n,v,i),sp,xs,top,data,ls,s)
+        case Editing{sp,fields}:
+          slice_store(cols,at,8n,Long{v},i,sp,fields,ls,s)
         case _: Trap{}
     case Store32{off} Push{v,Push{Existing{i,RowData{stride,cols},at},s}}:
       match state:
         case Revising{sp,xs,top,data}:
           edit_store(edit32(v,cols,Nat.add(at,off),i),sp,xs,top,data,ls,s)
+        case Editing{sp,fields}:
+          slice_store(cols,Nat.add(at,off),4n,v,i,sp,fields,ls,s)
         case _: Trap{}
     case Store32{offset} s:
       scalar_store(4n,offset,s,ls,state)

@@ -177,7 +177,7 @@ class Capture:
     def machine(self, prefix, vals):
         args = f"{prefix}code(), {prefix}inputs({vals}), m"
         bound = walk_parameter(self.evidence["functions"][0])
-        if self.revision is not None:
+        if self.revision is not None and not self.slice_edit:
             if len(self.fields) > 1:
                 i, = [i for i, f in enumerate(self.fields) if f["ordinal"] == self.revision]
                 entry = self.record_input(self.projected, 0)
@@ -268,6 +268,12 @@ class Capture:
     @property
     def revision(self):
         return self.evidence["functions"][0].get("revision")
+
+    @property
+    def slice_edit(self):
+        return self.revision is not None and any(
+            f["ordinal"] == self.revision and f.get("table", {}).get("mode") == "mutable"
+            for f in self.fields)
 
     @property
     def record_pointers(self):
@@ -697,14 +703,15 @@ class Projection:
                     and outer["count"] == -1, "expected an embedded dynamic array")
             mode, array = "inline", outer
         else:
-            require(outer["kind"] == 6 and outer["size"] == 8 and outer["flags"] == 4
-                    and outer["array_kind"] == 5, "expected a const record slice")
-            mode = "slice"
+            require(outer["kind"] == 6 and outer["size"] == 8 and outer["flags"] in (0, 4)
+                    and outer["array_kind"] == 5 and outer["count"] == -1, "expected a record slice")
+            mode = "slice" if outer["flags"] else "mutable"
             array = outer
         item = row(self.types, array["element"])
         self.components[item["id"]] = item
         require(all(t["storage"] == 0 and t["tail"] == -1 and t["length_storage"] == -1
                     for t in (outer, array, item)), "expected ordinary table storage")
+        require(mode != "mutable" or item["kind"] == 8, "expected mutable record elements")
         if item["id"] == 6:
             self.check_type(6)
             require(item["size"] == 1 and mode in ("inline", "dynamic"), "invalid byte buffer")
@@ -1173,9 +1180,13 @@ class Projection:
             observed = references[record_output(entry)]["observed"]
             if any("table" in f for f in observed):
                 edited = self.edits.get(output, set())
-                require(len(references) == 1 and len(edited) == 1 and None not in edited,
-                        "expected one exclusive fixed-length table")
-                entry["revision"], = edited
+                tables = [f for f in observed if "table" in f]
+                keys = edited - {None}
+                require(len(references) == 1 and len(keys) == 1, "expected one exclusive fixed-length table")
+                entry["revision"], = keys
+                if None in edited or any(f["table"]["mode"] == "mutable" for f in tables):
+                    require(len(tables) == 1 and tables[0]["table"]["mode"] == "mutable",
+                            "scalar edits require a single writable record slice")
         elif writer and (buf["element"] != 6 or
                          (len(statements) == 1 and statements[0]["kind"] == 33 and statements[0]["first"] >= 0
                           and row(self.nodes, statements[0]["first"])["kind"] == 28)):
@@ -1206,6 +1217,9 @@ class Projection:
             # Observations are shared across reborrows. Only an assignment
             # or a checked call determines which field the function writes.
             changed = [f["ordinal"] for f in projected["observed"] if f.get("table", {}).get("revise")]
+            if any(f.get("table", {}).get("mode") == "mutable" for f in projected["observed"]):
+                require(not results and sum("table" in f for f in projected["observed"]) == 1,
+                        "expected a single mutable record slice and a void result")
             require(changed == [entry.get("revision")] and "append_field" not in entry
                     and not any(f.get("table", {}).get("append") for f in projected["observed"]),
                     "expected one revised receiver table")
@@ -1893,7 +1907,7 @@ class Projection:
         receiver, ref = self.ref_name(row(self.nodes, access["left"]), scope)
         key = ref["fields"].index(owner["symbol"])
         require(receiver == slot and base == f"G.Member{{{slot}n, {key}n}}"
-                and table["mode"] in ("inline", "dynamic")
+                and table["mode"] in ("inline", "dynamic", "mutable")
                 and row(self.types, owner["type_id"])["flags"] == 0, "write outside exclusive table")
         self.edits.setdefault(slot, set()).add(key)
         table["revise"] = True

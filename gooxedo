@@ -52,6 +52,8 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "ClassPath.bend", "ClassSearch.bend", "ClassMachine.bend",
                      "Diverges.bend", "DeclSource.bend", "DeclCalls.bend", "DeclSafety.bend", "DeclMachine.bend",
                      "DeclFrame.bend", "DeclCheck.bend", "DeclLoop.bend",
+                     "ScanPatch.bend",
+                     "ScanMachine.bend",
                      "ArrayCalls.bend", "ArrayCompare.bend", "ArrayFrame.bend", "ArrayGuard.bend",
                      "ArrayResult.bend", "CallPath.bend",
                      "ArrayDecision.bend", "ArrayChoice.bend", "ArrayRange.bend", "ArraySource.bend",
@@ -582,7 +584,11 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             output = ("The result pairs the scalar answer with the receiver projected onto the entire updated table. "
                       if captured.results else "The result is the receiver projected onto the entire updated table. ")
             separation = "The exclusive receiver, table header, payload and scratch are disjoint. "
-            if len(captured.fields) > 1:
+            if captured.slice_edit:
+                separation = ("The exclusive receiver, live slice payload and scratch are disjoint. "
+                              "The packed slice descriptor stays fixed. ")
+                output = "The result includes the updated slice rows and all projected scalar fields. "
+            elif len(captured.fields) > 1:
                 separation = ("The receiver, dynamic headers, live payloads and scratch are pairwise disjoint. "
                               f"Only field {captured.revision} is writable. All other observed fields are preserved. ")
                 output = ("The result pairs the answer with the complete projected receiver. "

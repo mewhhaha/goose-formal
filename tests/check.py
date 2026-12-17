@@ -1177,6 +1177,9 @@ def compiler_runtime(name, folder):
     elif name == "cg_hoist_array_types_disjoint":
         import array_disjoint
         array_disjoint.check(folder)
+    elif name in ("cg_scan_patch", "cg_scan_print_root"):
+        import scan_patch
+        scan_patch.check(folder)
     elif name == "cg_byte_record":
         import byte_record
         byte_record.check(folder)
