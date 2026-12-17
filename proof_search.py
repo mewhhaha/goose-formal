@@ -129,7 +129,9 @@ def samples(capture, requires):
         elif ty == "Nat":
             choices.append([f"{n}n" for n in sorted(values)])
         else:
-            item = "Nil{}" if i in capture.tables else "0n"
+            # A byte-array field is stored in a table slot too, but its
+            # witness has a word at each position.
+            item = "Nil{}" if ty == "List<&2, List<&2, Nat>>" else "0n"
             choices.append(["Nil{}"] + ["[" + ", ".join([item] * n) + "]"
                                         for n in sorted(values) if 0 < n <= 8])
 

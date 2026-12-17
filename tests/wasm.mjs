@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { checkRowPush } from "./row_push.mjs";
+import { codegenQuery } from "./codegen_queries.mjs";
 import { expose } from "./expose.mjs";
 import { checkReceiver } from "../tools/receiver.mjs";
 
@@ -162,7 +163,7 @@ function programTables(nodes, types, symbols, destinations) {
     assert.equal(instance.exports.a.value, 0);
     assert(bytes.equals(before));
   };
-  return {p, c, bytes, readOnly};
+  return {p, c, bytes, rows, readOnly};
 }
 
 const classifiers = {
@@ -901,6 +902,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     }
   });
   console.log(`${name} passed ${count} type and element cases.`);
+} else if (["cg_borrowed_sequence", "cg_fresh_aggregate_expr", "cg_temp_node_pins", "cg_call_sroa_return"].includes(name)) {
+  codegenQuery(name, call, programTables);
 } else if (name === "opt_key_unsigned_raw") {
   const types = [];
   for (const kind of [3, 2, 4, -1, 3n + (1n << 32n)]) {

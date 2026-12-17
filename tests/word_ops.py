@@ -4,9 +4,34 @@ from pathlib import Path
 import subprocess
 
 from changes import checked_rows, reject_ir, reject_wasm
+from trusted.contracts import return_value
 from trusted.layout import checked_signature
 
 CASES = {
+    "cg_borrowed_sequence": [
+        ("drop a name", "ac4211510b", "ac4212510b"),
+        ("accept the adjacent field tag", "ac4206510541", "ac4207510541"),
+        ("pass the type as unsigned", "00ac2109230b", "00ad2109230b"),
+        ("change the unary operation", "004233510b", "004232510b"),
+    ],
+    "cg_fresh_aggregate_expr": [
+        ("accept a different record tag", "ac421a520d00", "ac421b520d00"),
+        ("zero extend the type", "00ac2002510d00", "00ad2002510d00"),
+        ("accept non-function indirect calls", "200a420a51047f", "200a420951047f"),
+        ("select the wrong symbol bit", "00420183420052", "00420283420052"),
+    ],
+    "cg_call_sroa_return": [
+        ("drop the builtin exclusion", "42c10083420151", "42c00083420151"),
+        ("read the node instead of the flags", "41286a410810fd", "41106a410810fd"),
+        ("zero extend the symbol", "00ac2106230b", "00ad2106230b"),
+        ("zero extend the returned slot", "00ac21030c000b", "00ad21030c000b"),
+    ],
+    "cg_temp_node_pins": [
+        ("test the wrong function flag", "00420183420052", "00420283420052"),
+        ("pass the symbol as unsigned", "00ac2109230b", "00ad2109230b"),
+        ("read the adjacent pin", "2d0000410047", "2d0001410047"),
+        ("invert the byte test", "2d0000410047", "2d0000410046"),
+    ],
     "life_value_roots": [
         ("drop the zero type", "41004e047f", "41004a047f"),
         ("unsigned helper argument", "280200ac2103230b", "280200ad2103230b"),
@@ -83,7 +108,8 @@ def check(folder):
     name = record["function"]
     ir, root, captured = checked_rows(folder)
     nodes = ir["nodes"]
-    if name in ("cc_function_result", "opt_key_unsigned_raw", "life_value_roots"):
+    if name in ("cc_function_result", "opt_key_unsigned_raw", "life_value_roots", "cg_borrowed_sequence",
+                "cg_fresh_aggregate_expr", "cg_call_sroa_return", "cg_temp_node_pins"):
         target = nodes[captured.evidence["functions"][1]["root"]]
         call, = [n for n in nodes.values() if n["kind"] == 20 and n["symbol"] == target["symbol"]
                  and nodes[nodes[n["first"]]["next"]]["type_id"] == 4]
@@ -94,6 +120,15 @@ def check(folder):
             (arg, "type_id", 8), (arg, "type_id", 5), (arg, "coerced_type", 9),
             (param, "type_id", 3), (param, "type_id", 9), (call, "type_id", 4),
         ])
+        if name == "cg_temp_node_pins":
+            pins = ["field", "m", "fn_pin_ret"]
+            for source, index in ((["field", "p", "nodes"], 0), (pins, True), (pins, pins)):
+                try:
+                    return_value(["==", ["byte", source, index], 0], captured.evidence)
+                except ValueError as exc:
+                    assert "byte" in str(exc)
+                else:
+                    raise AssertionError("accepted wrong byte lookup domains")
     elif name == "wchk_op_bucket_key":
         assert record["signature"]["results"] == [9, 9] and record.get("contracts") is None
         signature = captured.evidence["functions"][0]

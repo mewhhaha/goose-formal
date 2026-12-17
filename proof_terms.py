@@ -286,6 +286,16 @@ class Book:
             arg = self.quote(args[0])
             if arg.name == "#" and arg.args[0] < 10:
                 return natural(1 << arg.args[0])
+        # A pair of small flag constants may already be a single mask
+        # in the target. Leave open arguments in the original form.
+        if fn == "Bits_3a_disjoin":
+            expr = self.wrap_call(fn, args)
+            width, left, right = expr.args
+            if width == Term("#", (64,)) and left.name == right.name == "#":
+                mask = left.args[0] | right.args[0]
+                if mask <= 8191:
+                    return natural(mask)
+            return expr
         # Treat constant folding as a candidate conversion. Bend must
         # still reduce each source OR to exactly the emitted payloads.
         if fn == "Bits_3a_union":

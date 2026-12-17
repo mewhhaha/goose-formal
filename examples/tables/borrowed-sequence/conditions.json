@@ -1,0 +1,4 @@
+[
+  {"function": "cg_borrowed_sequence", "requires":
+    ["<", "node", ["len", ["field", "p", "nodes"]]]}
+]

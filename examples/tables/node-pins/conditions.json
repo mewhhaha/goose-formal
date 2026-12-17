@@ -1,0 +1,15 @@
+[
+  {"function": "cg_temp_node_pins", "requires":
+    ["if",
+      ["&&",
+        ["&&", ["signed>=", "node", 0], ["signed<", "node", ["len", ["field", "p", "nodes"]]]],
+        ["&&",
+          ["&&",
+            ["==", ["widen", ["cell", ["field", "p", "nodes"], "node", "kind"]], 20],
+            ["==", ["mask", 64, ["cell", ["field", "p", "nodes"], "node", "flags"], 8589934592], 0]],
+          ["signed>=", ["cell", ["field", "p", "nodes"], "node", "symbol"], 0]]],
+      ["<",
+        ["widen", ["cell", ["field", "p", "nodes"], "node", "symbol"]],
+        ["len", ["field", "p", "symbols"]]],
+      true]}
+]

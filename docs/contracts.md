@@ -277,6 +277,21 @@ also shows how to follow a signed 32-bit link through three tables.
 The kernel audit reconstructs the table and column ordinals and checks
 the entire condition against the term in the proof.
 
+Use `["byte", ["field", "m", "fn_pin_ret"], index]` for a byte-array
+element. The index must be an integer expression. A signed i32 index is
+widened before the read. An invalid index faults whenever the read is
+evaluated. The [byte proof](../src/QueryByte.bend) preserves this test
+while relating the loaded value to the Wasm interpreter's byte lookup.
+In [the pin decision](../examples/tables/node-pins/conditions.json),
+dispatch and missing backend functions bypass this read. Only an
+ordinary function with a valid backend index consults the flag.
+
+`cg_call_sroa_return` checks the combined function and builtin mask
+against the ordinary function flag. Search recognizes a closed i64 OR
+of small constants as a candidate for the folded Wasm mask. Bend still
+checks the equality. The return law requires a positive result slot
+and matching result type before returning the slot.
+
 The [paged lookup](../examples/tables/paged) takes two signed i32
 slices. Its domain law proves both directions of the entry condition.
 Negative keys, missing pages and negative directory entries return

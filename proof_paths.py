@@ -176,7 +176,26 @@ class Search:
         other = wide if pivot == narrow else narrow
         if any(other == t for x in data for t in terms(x)):
             self.used_guards.add("D.zero")
-            return field, narrow, wide
+            return wide, narrow, f"D.zero({field.pretty()})"
+        return None
+
+    def byte_read(self, data):
+        # Expose the size test before splitting a guard that might use
+        # the same index. The load itself never asserts that it succeeds.
+        for expression in data:
+            for term in terms(expression):
+                if term.name not in ("Semantics_3a_fetch", "Wasm_3a_byte"):
+                    continue
+                self.used_guards.add("byte")
+                xs, index = term.args
+                cell = Term("Semantics_3a_cell", (xs, index))
+                args = f"{xs.pretty()}, {index.pretty()}"
+                if term.name == "Wasm_3a_byte":
+                    return term, cell, f"Y.value({args})"
+                size = Term("Semantics_3a_count", (xs,))
+                test = Term("Cmp.is__lt", (Term("Nat.cmp", (index, size)),))
+                good = Term(".Semantics_3a_Good", (Term(".Semantics_3a_Word", (cell,)),))
+                return term, Term("Semantics_3a_within", (test, good)), f"Y.checked({args})"
         return None
 
     def covered(self, data, bindings, args, tests, valid):
@@ -242,25 +261,28 @@ class Search:
         self.active.add(data)
         for t in data:
             self.count(t)
-        pivot, kind, cases = self.pivot(data)
         scope = {a.name[1:] for x in data for a in terms(x) if a.name.startswith("$")}
         args = [k for k in self.params if k in scope]
         binders = ", ".join(f"+{k}: {self.params[k]}" for k in args)
         if binders:
             binders += ", "
-        coverage = self.bounds(data, pivot) if self.prefix != "part" else None
-        aligned = self.linked_zero(data, pivot) if not coverage else None
+        coverage = None
+        aligned = self.byte_read(data)
+        if not aligned:
+            pivot, kind, cases = self.pivot(data)
+            coverage = self.bounds(data, pivot) if self.prefix != "part" else None
+            aligned = self.linked_zero(data, pivot) if not coverage else None
         if coverage:
             value = self.covered(data, binders, args, *coverage)
         elif aligned:
-            field, narrow, wide = aligned
+            before, after, lemma = aligned
             goal = self.statement([self.render(x) for x in data])
-            motive = self.statement([self.render(replace(x, wide, abstract("_"))) for x in data])
-            proof = self.prove(*(replace(x, wide, narrow) for x in data))
+            motive = self.statement([self.render(replace(x, before, abstract("_"))) for x in data])
+            proof = self.prove(*(replace(x, before, after) for x in data))
             name = self.prefix + str(len(self.helpers))
             self.helpers.append(
                 f"def {name}({binders.removesuffix(', ')}) ->\n  {goal}:\n"
-                f"  %D.zero({field.pretty()}) : {motive}\n  {proof}"
+                f"  %{lemma} : {motive}\n  {proof}"
             )
             value = name + "(" + ", ".join(args) + ")"
         else:
@@ -445,6 +467,8 @@ import ./Assume.bend as U
         script[0] += "import ./Guard.bend as H\n"
     if "D.covered" in guards or "D.zero" in guards:
         script[0] += "import ./LinkedGuard.bend as D\n"
+    if "byte" in guards:
+        script[0] += "import ./QueryByte.bend as Y\n"
     backend = None
     if target:
         # Execution is unconditional. Even on excluded rows, both
@@ -462,6 +486,8 @@ import ./Assume.bend as U
         start = IMPORTS + "import ./Wasm.bend as W\nimport ./Target.bend as Target\n"
         if "D.zero" in machine.used_guards:
             start += "import ./LinkedGuard.bend as D\n"
+        if "byte" in machine.used_guards:
+            start += "import ./QueryByte.bend as Y\n"
         backend = (
             "\n\n".join(
                 [

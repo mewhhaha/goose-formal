@@ -220,6 +220,10 @@ def condition(expr, args):
         return "bit", ("G.Not", *terms)
     if op == "len" and kinds in (["bytes"], ["table"], ["i32-slice"]):
         return "i64", ("G.Length", *terms)
+    if op == "byte" and len(kinds) == 2 and kinds[0] == "bytes":
+        require(kinds[1] in ("i32", "i64", "word"), "byte expects an integer index")
+        key = ("G.Widen32", terms[1]) if kinds[1] == "i32" else terms[1]
+        return "word", ("G.Index", terms[0], key)
     if op == "data" and kinds == ["cursor"]:
         return "bytes", ("G.First", *terms)
     if op == "position" and kinds == ["cursor"]:
@@ -269,6 +273,8 @@ def describe(expr):
         return f"earlier({operands[0]}.{operands[1]})"
     if op == "cell":
         return f"{operands[0]}[{operands[1]}].{operands[2]}"
+    if op == "byte":
+        return f"{operands[0]}[{operands[1]}]"
     if op == "if":
         return f"(if {operands[0]} then {operands[1]} else {operands[2]})"
     if len(operands) == 2:
