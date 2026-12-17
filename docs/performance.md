@@ -74,6 +74,15 @@ twelve compiler proofs. Both runs produced the same compiler and program
 results. These timings cover one local edit, including compilation and
 runtime checks. A change to a quoted body still needs fresh elaboration.
 
+For a narrower check, [select individual functions](../README.md#check-a-compiler-edit).
+With two workers and a pin from the 278-body run, a batch for `wa_op`
+and `wb_byte` took 20 seconds including a fresh optimized library build
+and an inventory of all 2,803 declarations. Kernel-only replay also passed.
+This measure excludes the self-build, program comparisons and the other
+276 proofs. In a separate copy of the compiler, narrowing the wide
+opcode range by one kept the `wb_byte` proof eligible for reuse and
+caused the `wa_op` emission proof to fail.
+
 ## Measurements
 
 These are single-run results on a Ryzen 7 7800X3D using Bend 2.0.41

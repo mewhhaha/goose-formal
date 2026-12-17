@@ -28,10 +28,76 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## Address opcodes and control words
+
+The [compiler plan](../examples/compiler.json) at `142bc3c` proved
+**278 of 2,803** functions (9.92%) on `goose-to-wasm` commit `2ac9298`.
+**2,525 remain unverified**. The source projection accepted 285
+functions. Full replay retained all 275 previous proofs and passed the
+[acceptance checks](implementation-plan.md) through M4. Of the 278
+proofs, 163 have no source entry condition and 115 have one. The Wasm
+storage assumptions still apply.
+The [compiler check](../README.md#verify-parts-of-the-compiler) accounted
+for 210 captured caller–callee pairs. Of these, 148 directly use
+unconditional proofs, 47 match entry conditions and 15 use two checked
+specializations of `same_bytes`.
+
+[`wa_op`](wasm.md#choosing-address-instructions) maps every signed opcode
+input to the correct byte in narrow and wide modes.
+[`wc_load` and `wc_store`](wasm.md#writing-instructions-with-immediates)
+prove the opcode, alignment, scaled offset encoding and preserved buffer
+prefix. The word index must be nonnegative and below 2³⁰ in narrow mode
+or 2⁶⁰ in wide mode. The three writers have 133 distinct direct callers
+in the compiler tree. All 133 still need body proofs.
+
+The [writer](../tests/control_words.py), [list](../tests/list_links.py)
+and [event](../tests/events.py) tests checked 5,016 runtime cases in
+this build and rejected 58 changes to checked IR and 52 type-correct
+edits to Wasm instructions. [Compiler regressions](../tests/compiler.py)
+include swapping `local.get` for `local.set` and ending the wide arithmetic
+range at 0x77. The latter fails the Bend emission law because 0x78 should
+map to 0x8a for a wide rotate-right.
+
+The verified compiler bodies, startup check, self-build and program
+comparisons used one optimized Wasm library. Self-compilation reproduced
+the checked IR, 3,161 ordered function bindings and all 12,213,657 bytes
+of Wasm (SHA-256 `573cf093da0db2a57d485d87bf902c9bfafa98899faf4bb4de9a4e4386f767f7`).
+The following run includes the default arithmetic example and four extra
+libraries. The standard library import exercises source-path agreement.
+With eight workers, this run took 447 seconds. Full replay and coverage
+measurement took another 469 seconds. Keep the generated source for
+replay. From the repository root, run
+
+```sh
+mkdir -p build
+work=$(mktemp -d build/programs-XXXXXXXX)
+{ printf 'import std;\n'; cat examples/gate/gate.goose; } > "$work/stdlib.goose"
+GOOXEDO_JOBS=8 ./gooxedo compiler ../goose-to-wasm --all-planned --self-compile \
+  --program examples/gate/gate.goose examples/gate/plan.json \
+  --program examples/linked/lookup.goose examples/linked/plan.json \
+  --program "$work/stdlib.goose" examples/gate/plan.json \
+  --program examples/links/list.goose examples/links/plan.json
+```
+
+Use the final report path for the full replay command at the top of
+this page. Program checks cover all 12 entry-file functions across
+the five libraries. Imported standard library bodies are outside that
+count. Agreement on these programs cannot rule out a compiler bug shared
+by the native and Wasm builds. To repeat the regression tests against
+that build, set `report` to the same `compiler-check.json` path and run
+
+```sh
+module=$(jq -r '.compiler' "$report")
+python3 tests/compiler.py "$report"
+python3 tests/control_words.py "$module"
+python3 tests/list_links.py "$module"
+python3 tests/events.py "$module"
+```
+
 ## Linked list writes
 
 Full replay at `fe4c143` checked **275 of 2,803** functions (9.81%).
-**2,528 remain unverified**. The projection accepted 282 functions.
+At this checkpoint 2,528 remained unverified. The projection accepted 282 functions.
 Of the 275 proved bodies, 162 have no source entry condition and 113 have
 one. All 273 earlier proofs were retained. All gates through M4 passed.
 
@@ -677,6 +743,7 @@ preservation obligations.
 | dc0f4a6 | 280 | 271 | 271 | 271 | 2,532 |
 | c2c4e89 | 280 | 273 | 273 | 273 | 2,530 |
 | fe4c143 | 282 | 275 | 275 | 275 | 2,528 |
+| 142bc3c | 285 | 278 | 278 | 278 | 2,525 |
 
 At the 215-body checkpoint the captured direct calls included 116 unconditional pairs, seven
 conditional pairs with matching rules and three pairs reaching a

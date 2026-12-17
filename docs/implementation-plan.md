@@ -12,9 +12,11 @@ failure. Of these, 395 first fail in another function. They are already
 included in the 2,588. Keep this snapshot fixed throughout the plan.
 
 The [current coverage plan](coverage-plan.md) started at 229 replays.
-[Full replay at 275](manifest.md#linked-list-writes) retained the
-previous 273 proofs and passed all gates through M4. The next gate
-requires `check_place_root` and `append_child`.
+[Full replay at 278](manifest.md#address-opcodes-and-control-words)
+retained the previous 275 proofs and passed all gates through M4. The
+next gate requires `check_place_root` and `append_child`. Three M6
+writers now pass. The flag packer `cg_ws_pack_hflags` still needs its
+proof of saturated counters and independent bit fields.
 
 ## Milestones and acceptance criteria
 

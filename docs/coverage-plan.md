@@ -32,10 +32,10 @@ additional helpers outside the original target list. The [reserved growth
 model](manifest.md#reserved-growth) also checks the encodings of all 21
 bodies, including every initializer instruction.
 
-[Full replay reached 275](manifest.md#linked-list-writes).
-The seven batches cover **all 40 original targets**. Three static
-view proofs and three extra record helpers bring the total gain to
-46 bodies since 229. All gates through M4 passed.
+[Full replay reached 278](manifest.md#address-opcodes-and-control-words).
+The seven batches cover **all 40 original targets**. Three static view
+proofs, three extra record helpers and three instruction writers bring
+the total gain to 49 bodies since 229. All gates through M4 passed.
 
 The [milestones](implementation-plan.md#milestones-and-acceptance-criteria)
 define what counts. This plan orders the work across milestones. It keeps
@@ -196,32 +196,44 @@ python3 tools/coverage_queue.py "$report" "$receipt" > build/verification-queue.
 
 Here `report` is the JSON file produced by `tools/manifest.py --replay full`
 and `receipt` is the path to `module.json`. The [queue](../tools/coverage_queue.py)
-is a planning aid. These nested counts compare eight full reports.
+is a planning aid. These nested counts compare nine full reports.
 
-| Filter applied in sequence | At 229 | At 242 | At 244 | At 246 | At 251 | At 265 | At 273 | At 275 |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| Unverified | 2,574 | 2,561 | 2,559 | 2,557 | 2,552 | 2,538 | 2,530 | 2,528 |
-| No unverified direct callee in the compiler inventory | 636 | 633 | 635 | 633 | 629 | 616 | 622 | 622 |
-| Also no outside, unresolved or dispatch call in the manifest | 564 | 561 | 563 | 561 | 557 | 544 | 550 | 550 |
-| Also has an ordinary Wasm body | 563 | 560 | 562 | 560 | 556 | 543 | 549 | 549 |
-| Also passes a preliminary instruction scan | 372 | 369 | 369 | 367 | 363 | 358 | 361 | 361 |
-| Also has at most 256 instruction bytes | 72 | 67 | 67 | 65 | 62 | 63 | 63 | 62 |
+| Filter applied in sequence | At 229 | At 242 | At 244 | At 246 | At 251 | At 265 | At 273 | At 275 | At 278 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Unverified | 2,574 | 2,561 | 2,559 | 2,557 | 2,552 | 2,538 | 2,530 | 2,528 | 2,525 |
+| No unverified direct callee in the compiler inventory | 636 | 633 | 635 | 633 | 629 | 616 | 622 | 622 | 620 |
+| Also no outside, unresolved or dispatch call in the manifest | 564 | 561 | 563 | 561 | 557 | 544 | 550 | 550 | 548 |
+| Also has an ordinary Wasm body | 563 | 560 | 562 | 560 | 556 | 543 | 549 | 549 | 547 |
+| Also passes a preliminary instruction scan | 372 | 369 | 369 | 367 | 363 | 358 | 361 | 361 | 361 |
+| Also has at most 256 instruction bytes | 72 | 67 | 67 | 65 | 62 | 63 | 63 | 62 | 62 |
 
 The 256-byte cutoff is a triage choice. The scan reads instructions
 without resolving calls or annotating static images. Builtins, bounds,
 termination, linking and proof obligations remain. A scan failure can
 also disappear with full source context. The emitted bodies above
-are a different set from the original 563 M8 candidates, of which 525
-still lack proofs at 275. Proving `gp_grow_cg_symbol_ids` removed the
+are a different set from the original 563 M8 candidates, of which 522
+still lack proofs at 278. Proving `gp_grow_cg_symbol_ids` removed the
 last missing direct callee for `cg_index_bindings`. The two parser slab
 helpers did the same for `source_spmd_grow_metadata`. Both callers
 still fail the single writable record check.
 
 The [list update rule](../src/ListLinks.bend) covered both
 `parse_link` and `check_list_push`. It allows a single existing
-row to change, with separate scalar references. The next low-cost
-experiment is reusing the `wa_load` and `wa_store` proofs for the two
-control-word writers. They add a signed multiply by four or eight.
+row to change, with separate scalar references. Reusing the `wa_load`
+and `wa_store` proofs for the two control-word writers worked after
+adding a signed multiply by four or eight. A nested conditional update
+to a local covered `wa_op`. The three writers have 133 distinct direct
+callers, all of which still need proofs. Only `cg_message_bytes` lost its
+last missing in-tree callee. Its source projection still fails on a type.
+
+The next focused experiment is to reuse the existing table walks for
+`check_place_root`. Its first failure is the expected shape of the
+next link. A successful adaptation would cover one M5 function with
+23 direct callers. The other M5 function, `append_child`, has 39 direct
+callers and needs a write after traversal. It first fails the void
+action check. A read-only walk should cost less to test, but leaves the
+write and termination obligations for the second function.
+
 A more general rule would track several writable arrays
 and a shared allocator across calls. That takes more work, but would
 also address the three consecutive growth calls in
@@ -236,7 +248,7 @@ data. The `backend` column records `decoded`, `blocked` (see
 queue with the same checkout as the report. At 236 replays, 14 of the
 15 unproved projections passed the instruction scan, but only nine
 decoded. Five needed support for returning static views. At 242, 244, 246,
-251 and 265, eight of nine unproved projections decode. At 273 and 275,
+251 and 265, eight of nine unproved projections decode. At 273, 275 and 278,
 six of seven decode. The remaining failure,
 `life_paged_get`, also failed the preliminary scan.
 
