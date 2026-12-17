@@ -1,6 +1,7 @@
 """Cross-check layout witnesses with both private bodies in a replayed compiler."""
 from dataclasses import replace
 import json
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -206,8 +207,11 @@ def prove(compiler, fixture, shared):
 
         def verify(text, failure=None):
             (path / "Verify.bend").write_text(text)
+            # Use the same fallback as gooxedo for deep compiler terms.
+            env = os.environ.copy()
+            env.setdefault("BUN_JSC_maxPerThreadStackUsage", str(7 * 1024 * 1024))
             run = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=path, text=True,
-                                 capture_output=True, timeout=180)
+                                 capture_output=True, timeout=180, env=env)
             if failure is None:
                 assert run.returncode == 0 and run.stdout.strip() == "ALL PROOFS CHECK", (run.stdout + run.stderr)[-600:]
             else:

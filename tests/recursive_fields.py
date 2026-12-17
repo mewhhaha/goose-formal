@@ -73,17 +73,17 @@ def check(ir, root, checked, binary, indices):
     challenge_ir(ir, root, entry)
     with tempfile.TemporaryDirectory() as work:
         path = Path(work)
-        for name in ("QueryAgreement", "FieldAgreement", "Semantics", "Goose", "Bits", "Signed"):
-            shutil.copyfile(ROOT / f"src/{name}.bend", path / f"{name}.bend")
+        for library in (ROOT / "src").glob("*.bend"):
+            shutil.copyfile(library, path / library.name)
         with checked.open("rb") as source, (path / "Model.bend").open("wb") as out:
             subprocess.run([ROOT / "build/extract", entry["function"], str(root)], stdin=source,
                            stdout=out, check=True, timeout=60)
         code = body.modules(manual_translation=True)["Capture.bend"]
 
-        def verify(program, *, reject=False):
+        def verify(program, *, reject=False, goal="SizeSource.bend"):
             (path / "Capture.bend").write_text(program)
             flag = "--check-only" if reject else "--verdict"
-            run = subprocess.run(["bend", "QueryAgreement.bend", flag], cwd=path, text=True,
+            run = subprocess.run(["bend", goal, flag], cwd=path, text=True,
                                  capture_output=True, timeout=180)
             output = run.stdout + run.stderr
             if reject:
@@ -105,5 +105,19 @@ def check(ir, root, checked, binary, indices):
         ]
         for before, after in changes:
             assert code.count(before) == 1, before
-            verify(code.replace(before, after), reject=True)
-    print(f"Bend proved recursive source agreement and rejected {len(changes)} changed projections")
+            verify(code.replace(before, after), reject=True, goal="QueryAgreement.bend")
+        # With both projections intact, a wrong independent rule must
+        # still fail. These change branch results, not the proof script.
+        spec = (path / "SizeClass.bend").read_text()
+        decisions = [
+            ("case Class1{} Class2{}: Class2{}", "case Class1{} Class2{}: Class1{}"),
+            ("Nat.is_eq(kind,2n)", "Nat.is_eq(kind,3n)"),
+            ("case False{} True{} True{}: Some{Class2{}}", "case False{} True{} True{}: Some{Class1{}}"),
+            ("1n+size(c)", "size(c)"),
+        ]
+        for before, after in decisions:
+            assert spec.count(before) == 1, before
+            (path / "SizeClass.bend").write_text(spec.replace(before, after))
+            verify(code, reject=True)
+    print(f"Bend proved size classification and frame preservation. Rejected {len(changes)} changed projections "
+          f"and {len(decisions)} wrong decisions")

@@ -356,6 +356,15 @@ out of either budget gives a fault. Agreement includes those faults
 and does not establish that the graph is well formed, that the cache
 is valid or that the optimized code computes this result.
 
+The [source theorem](../src/SizeSource.bend) also relates both
+projections to an independent [classification rule](../src/SizeClass.bend).
+The result is a fault or one of three classes paired with the updated
+type table. Real hits return the stored two-bit answer, including a
+stale answer if the caller supplied one. Every successful traversal
+preserves the number of types and every cell outside the memo tag and
+flags columns. The checker challenges the maximum, array, lookup and
+write rules separately.
+
 The [recursive Wasm check](../tests/recursive_wasm.py) binds the
 original instruction bytes and call signatures. A single reference
 to the current function is allowed inside a loop with one terminal

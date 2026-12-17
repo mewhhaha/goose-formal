@@ -31,8 +31,6 @@ def check(path, body, ir, binary, indices, module):
     declarations, label, _ = quoted.partition("law execution:")
     assert label and "law backedge:" in declarations
     (path / "Target.bend").write_text(declarations)
-    for name in ("Encode", "Wasm", "Refine", "Memory", "Store", "Bounds"):
-        shutil.copyfile(ROOT / f"src/{name}.bend", path / f"{name}.bend")
     shutil.copyfile(ROOT / "tests/reentry.bend", path / "Reentry.bend")
     (path / "Checked.bend").write_text("import Base\nimport ./Target.bend as T\nimport ./Reentry.bend as R\n")
     for args in (["--verdict"], ["-o", "Machine.bendtt"]):
