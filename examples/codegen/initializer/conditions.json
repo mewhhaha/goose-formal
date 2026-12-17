@@ -1,0 +1,12 @@
+[
+  {"function": "cg_record_initializer", "requires":
+    ["||",
+      ["negative", "node"],
+      ["&&",
+        ["<", "node", ["len", ["field", "p", "nodes"]]],
+        ["acyclic",
+          ["field", "p", "nodes"],
+          "next",
+          ["cell", ["field", "p", "nodes"], "node", "first"],
+          true]]]}
+]

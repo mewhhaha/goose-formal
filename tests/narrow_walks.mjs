@@ -49,3 +49,54 @@ export function lifetimeWalk(name, call, programTables) {
   }
   console.log(name, "passed", hits, "hits,", misses, "misses and", faults, "out-of-bounds cases");
 }
+
+export function initializer(name, call, programTables) {
+  const child = name === "cg_record_initializer";
+  let found = 0, missing = 0, faults = 0;
+  function check(nodes, starts, keys) {
+    const {p, readOnly} = programTables(nodes, [], []);
+    function lookup(record, key) {
+      if (child && record < 0n) return -1n;
+      const head = nodes[record];
+      if (!head) return;
+      let j = head.first;
+      for (let n = 0; j >= 0; n++) {
+        assert(n <= nodes.length, "cyclic initializer input");
+        const row = nodes[j];
+        if (!row) return;
+        if (BigInt(row.symbol) === key) return BigInt(child ? row.right : j);
+        j = row.next;
+      }
+      return -1n;
+    }
+    readOnly(() => {
+      for (const record of starts) for (const key of keys) {
+        const wanted = lookup(record, key);
+        if (wanted === undefined) {
+          assert.throws(() => call(p, record, key), /unexpected import call abort/);
+          faults++;
+        } else {
+          assert.equal(call(p, record, key), wanted);
+          if (wanted === -1n) missing++;
+          else found++;
+        }
+      }
+    });
+  }
+  const starts = [-(1n << 63n), -1n, 0n, 1n, 2n, 1n << 32n];
+  const keys = [-(1n << 63n), BigInt(min), -1n, 0n, 1n, BigInt(max), 0xffffffffn, (1n << 32n) + 1n];
+  check([], starts, keys);
+  for (const first of [min, -1, 0, 1, 2, max]) {
+    for (const symbol of [min, -1, 0, 1, max]) {
+      check([{first, symbol, right: min, next: -1}, {first: 2, symbol, right: max, next: 0},
+             {first: 1, symbol: 1, right: -17, next: max}], starts, keys);
+    }
+  }
+  for (const length of [3, 32, 512]) {
+    const nodes = Array.from({length}, (_, j) => ({
+      first: length - 1, symbol: j === 0 ? min : j % 3, right: -j - 4, next: j - 1,
+    }));
+    check(nodes, [0n, BigInt(length - 1)], keys);
+  }
+  console.log(name, "passed", found, "selected values,", missing, "sentinels and", faults, "faults");
+}

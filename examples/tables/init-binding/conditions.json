@@ -1,0 +1,10 @@
+[
+  {"function": "check_init_binding", "requires":
+    ["&&",
+      ["<", "record", ["len", ["field", "p", "nodes"]]],
+      ["acyclic",
+        ["field", "p", "nodes"],
+        "next",
+        ["cell", ["field", "p", "nodes"], "record", "first"],
+        true]]}
+]

@@ -27,6 +27,23 @@ def check(folder):
     record = json.loads((folder / "receipt.json").read_bytes())
     subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
     cursor(folder)
+    if record["function"] in ("check_init_binding", "cg_record_initializer"):
+        reject_wasm(folder, record, [
+            ("wrong miss", "427f21030c00", "420021030c00"),
+            ("node stride", "2001a74106746a41c0", "2001a74105746a41c0"),
+            ("head column", "41186a410410fd17410410fd172802002107", "411c6a410410fd17410410fd172802002107"),
+        ], "load")
+        if record["function"] == "cg_record_initializer":
+            result = ("right child", "41286a410410fd17410410fd17280200ac2103",
+                      "41246a410410fd17410410fd17280200ac2103")
+        else:
+            result = ("index", "2007ac21030c03", "2006ac21030c03")
+        reject_wasm(folder, record, [
+            ("unsigned symbol", "ac200251450d00", "ad200251450d00"),
+            ("changed key", "ac200251450d00", "ac200151450d00"),
+            result,
+        ], "next")
+        return
     reject_wasm(folder, record, [
         ("seed stride", "41256c6a4125", "41246c6a4125"),
         ("skip cursor zero", "20044100480d01", "200441004c0d01"),
