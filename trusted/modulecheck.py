@@ -18,7 +18,29 @@ from .wasm import decode
 
 FORMAT = "gooxedo-module-1"
 TREE_FORMAT = "gooxedo-coverage-1"
-HOSTED_FLAGS = ["--wasm-max-pages", "1024"]
+LEGACY_HOSTED_PAGES = 1024
+SELFHOST_PAGES = 32768
+REGIONS = Path(__file__).resolve().parents[1] / "examples/selfhost.regions"
+REGIONS_SHA256 = "20b8792dd648f49d96b30ae6c7963f8d4b98f639a04b78ba2bf679950ab3073d"
+
+
+def hosted_flags(pages):
+    """Reconstruct the only supported hosted builds from local inputs."""
+    if pages is None:
+        return []
+    if type(pages) is not int or pages not in (LEGACY_HOSTED_PAGES, SELFHOST_PAGES):
+        raise ValueError("unexpected hosted memory limit")
+    flags = ["--wasm-max-pages", str(pages)]
+    if pages == SELFHOST_PAGES:
+        same(digest(REGIONS.read_bytes()), REGIONS_SHA256, "selfhost region profile")
+        flags.extend(["--wasm-region-profile", str(REGIONS)])
+    return flags
+
+
+def hosted_pages(flags):
+    if "--wasm-region-profile" in flags:
+        return SELFHOST_PAGES
+    return LEGACY_HOSTED_PAGES if "--wasm-max-pages" in flags else None
 
 
 def declarations(ir, tree=None):
@@ -155,10 +177,11 @@ def inventory(folder, wasm, tree=None, complete=True):
             optimization = target["optimization"]
             same(optimization, result.setdefault("optimization", optimization), "optimization level")
             flags = ["--library", f"-O{optimization}"]
-            if "--wasm-max-pages" in receipt["flags"]:
-                flags += HOSTED_FLAGS
+            pages = hosted_pages(receipt["flags"])
+            if pages is not None:
+                flags += hosted_flags(pages)
                 same(receipt["flags"], [*flags, "--check", "--dump-ir"], "hosted input flags")
-                same(binary.page_limits()["maximum"], 1024, "hosted memory limit")
+                same(binary.page_limits()["maximum"], pages, "hosted memory limit")
             projected_target = decode(ir, projected, module, bindings, binary).metadata
             # Older receipts bound each call to a single natural
             # below 256. The kernel audit still checks that original
@@ -201,6 +224,44 @@ def group_obligations(folder, functions):
     The caller selects members from the reconstructed module inventory.
     No claim is made about outside callers or their entry conditions.
     """
+    summary, remaining = _match_calls(folder, functions)
+    return [f"Matched {summary['conditional']} conditional caller-callee pairs including nested calls.",
+            f"Matched {summary['returns']} scalar return summaries against independent member proofs.",
+            f"Matched {summary['effects']} cursor effect summaries against independent member proofs.",
+            "Entry requirements for calls from outside the checked trees", *(remaining or ["None"])]
+
+
+def compiler_obligations(folder, archive):
+    """Check all captured calls in a reconstructed, possibly partial compiler inventory.
+
+    Only the compiler plan can link generated declarations to unconditional
+    member proofs. Complete module checks still require every member.
+    """
+    summary, _ = _match_calls(folder, archive["functions"], archive)
+    return summary
+
+
+def _specializations(folder, archive, members, missing):
+    from .specializations import compare_variant
+
+    def read(name, key):
+        data = (folder / name).read_bytes()
+        same(digest(data), archive[key], name)
+        return data
+
+    ir = json.loads(read("Checked.json", "ir_sha256"))
+    binary = layout(read("Module.wasm", "wasm_sha256"))
+    bindings = checked_indices(ir, binary, json.loads(read("Stats.json", "stats_sha256")))
+    origins = {}
+    for root in sorted(missing):
+        try:
+            origins[root] = compare_variant(ir, binary, bindings, archive, members, folder, root)
+        except ValueError as exc:
+            raise ValueError(f"root {root} has no member proof or matching specialization: {exc}") from exc
+    return origins
+
+
+def _match_calls(folder, functions, compiler=None):
     entries = {}
     returns = {}
     callers = {}
@@ -248,7 +309,12 @@ def group_obligations(folder, functions):
                 raise ValueError("missing Safety.calls proof")
         callers[root] = (item["function"], capture["functions"][1:], rules, summaries)
 
-    checked = 0
+    origins = {}
+    if compiler is not None:
+        missing = {fn["root"] for _, callees, _, _ in callers.values() for fn in callees} - entries.keys()
+        if missing:
+            origins = _specializations(folder, compiler, {f["root"]: f for f in functions}, missing)
+    checked = unconditional = specialized = 0
     errors = []
     remaining = []
     reused = effects = 0
@@ -259,6 +325,10 @@ def group_obligations(folder, functions):
         for fn in functions:
             key = fn["root"]
             label = f"{caller} (root {root}) -> {fn['function']} (root {key})"
+            if key in origins:
+                # The origin has no entry condition or return summary.
+                specialized += 1
+                key = origins[key]
             if key not in entries:
                 errors.append(f"{label} has no member proof")
             elif entries[key] is not None:
@@ -268,6 +338,8 @@ def group_obligations(folder, functions):
                     errors.append(f"{label} has a different call condition")
                 else:
                     checked += 1
+            else:
+                unconditional += 1
             if fn["index"] in summaries:
                 if key not in returns:
                     errors.append(f"{label} has no proved return summary")
@@ -280,7 +352,6 @@ def group_obligations(folder, functions):
                         reused += 1
     if errors:
         raise ValueError("unresolved call obligations\n" + "\n".join(errors))
-    return [f"Matched {checked} conditional caller-callee pairs including nested calls.",
-            f"Matched {reused} scalar return summaries against independent member proofs.",
-            f"Matched {effects} cursor effect summaries against independent member proofs.",
-            "Entry requirements for calls from outside the checked trees", *(remaining or ["None"])]
+    return {"pairs": checked + unconditional, "conditional": checked, "unconditional": unconditional,
+            "returns": reused, "effects": effects, "specialized_pairs": specialized,
+            "specializations": [{"root": root, "origin": origin} for root, origin in origins.items()]}, remaining

@@ -12,6 +12,8 @@ the answer for the supported instruction subset.
 
 To check your local **goose-to-wasm compiler** and run the checked build
 on a program, start with [the compiler check](#verify-parts-of-the-compiler).
+Use `./gooxedo compiler --all-planned --self-compile` to run the full
+proof plan and require the compiler to reproduce its own Wasm binary.
 
 ## Write a law in Bend
 
@@ -820,6 +822,7 @@ executes the checkout's `scripts/run_wasm.mjs`.
 ```sh
 ./gooxedo compiler
 ./gooxedo compiler ../goose-to-wasm -O0
+./gooxedo compiler ../goose-to-wasm --all-planned --self-compile
 ./gooxedo compiler ../goose-to-wasm --program examples/gate/gate.goose examples/gate/plan.json
 ```
 
@@ -841,14 +844,30 @@ your own libraries. Each [plan](#check-several-functions-together) must
 cover every implemented top-level function in the entry module and pass
 the [call checks](#check-a-whole-module).
 
-Use `--all-planned` for every proof in [the compiler plan](examples/compiler.json)
-at `-O2`. The internal call check still covers the 12 emitters. Set
-`GOOXEDO_JOBS` to adjust the default of four parallel checks. After an
-interruption add `--resume SHA256` with the last printed checkpoint from
-your own run. The kernel rechecks reused proofs.
+Use `--all-planned` to verify every body in [the compiler plan](examples/compiler.json)
+at `-O2`. Gooxedo checks all captured calls in the plan. For the two
+generated variants of `same_bytes`, it additionally checks the declaration,
+signature, Wasm bytes and complete Bend input and target terms against
+the unconditional original. A missing proof or a different condition
+fails the run. The linked module receipt lists the entry conditions
+that callers outside the plan must still establish.
+
+Add `--self-compile` to either run to check [a Wasm self-build](docs/platform.md#wasm-self-build).
+The exact module whose bodies were checked must compile
+`selfhost/main.goose` again and reproduce the native build's checked IR,
+ordered function bindings and Wasm bytes. All runs use a pinned allocation
+profile. The native compiler and the Wasm compiler read the same
+standard library. A bug shared by both builds can still pass this
+reproducibility check.
+
+Set `GOOXEDO_JOBS` to adjust the default of four parallel checks. After
+an interruption add `--resume SHA256` with the last printed checkpoint
+from your own run. The kernel rechecks reused proofs.
 
 The last line on success names `compiler-check.json`. This report links
-the compiler, entry and program receipts. Use `./gooxedo replay PATH
+the compiler, entry and program receipts. Its `interfaces` field counts
+declaration, call and ABI checks across the tree. The `functions` field
+lists the compiler bodies with proofs. Use `./gooxedo replay PATH
 --require-current` on those receipts, or rerun the command to repeat the
 runtime checks and cross-compiler comparisons. The proofs apply to the
 named bodies under the [storage assumptions](docs/trust.md#compiler-event-recording).
@@ -864,17 +883,17 @@ must be rejected.
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [265 functions](examples/compiler.json)
-in that build. They include 257 compiler routines and eight
+as one optimized Wasm library and proves [273 functions](examples/compiler.json)
+in that build. They include 265 compiler routines and eight
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 See [bootstrap and platform assumptions](docs/platform.md) for the
 two-generation comparison, 44 Wasm imports and 52 platform declarations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,538 implemented top-level functions in the checked selfhost sources
-as unproved. This count depends on the checkout. Of the 265 proofs,
-162 hold without source entry preconditions and 103 require them.
+2,530 implemented top-level functions in the checked selfhost sources
+as unproved. This count depends on the checkout. Of the 273 proofs,
+162 hold without source entry preconditions and 111 require them.
 
 All 21 array growth helpers preserve the original prefix. For a signed
 i64 request above the old length, the [seven scalar helpers](docs/manifest.md#scalar-array-growth)

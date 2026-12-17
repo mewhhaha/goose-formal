@@ -27,6 +27,13 @@ def check_group(report, module, archive):
                    for line in str(error).splitlines()), error
     else:
         raise AssertionError("an unproved nested writer passed the group check")
+    calls = modulecheck.compiler_obligations(module.parent, archive)
+    assert calls == report["calls"]
+    if len(archive["functions"]) > len(group):
+        assert calls["conditional"] >= 47 and calls["pairs"] >= 201
+        assert len(calls["specializations"]) == 2 and calls["specialized_pairs"] == 15
+    else:
+        assert calls["conditional"] == 7 and calls["pairs"] == 28
 
 
 def wrong_opcode(checkout, level):
@@ -64,9 +71,23 @@ def check(path):
     archive = json.loads(module.read_bytes())
     checkout = Path(archive["tree"]).parent
     assert report["wasm_sha256"] == archive["wasm_sha256"] == digest((module.parent / "Module.wasm").read_bytes())
-    assert report["wasm_sha256"] == json.loads(Path(report["entry"]).read_bytes())["wasm_sha256"]
+    entry = json.loads(Path(report["entry"]).read_bytes())
+    assert report["wasm_sha256"] == entry["wasm_sha256"]
+    assert archive["ir_sha256"] == entry["ir_sha256"]
     assert sum(report["runtime_cases"].values()) == 264
     check_group(report, module, archive)
+    assert entry["max_pages"] == modulecheck.SELFHOST_PAGES
+    if report["self_compile"] is not None:
+        # Compare actual WebAssembly memory and globals with the initializer
+        # simulation under the large, nonuniform self-build memory layout.
+        stats = json.loads((module.parent / "Stats.json").read_bytes())
+        assert report["self_compile"] == {
+            "ir_sha256": archive["ir_sha256"], "wasm_sha256": archive["wasm_sha256"],
+            "regions_sha256": digest(modulecheck.REGIONS.read_bytes()),
+            "function_bindings": len(stats["function_names"]),
+        }
+        subprocess.run(["node", ROOT / "tests/entry.mjs", report["entry"], module.parent / "Module.wasm"],
+                       check=True)
     wrong_opcode(checkout, report["optimization"])
     print("Rejected a missing nested writer and a compiler emitting local.set for local.get.")
 

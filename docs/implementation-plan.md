@@ -12,10 +12,10 @@ failure. Of these, 395 first fail in another function. They are already
 included in the 2,588. Keep this snapshot fixed throughout the plan.
 
 The [current coverage plan](coverage-plan.md) started at 229 replays.
-[Full replay at 265](manifest.md#packed-record-growth) retained the
-previous 251 proofs and passed all gates through M3. M4 has one of four
-required proofs. `add_type` passed. `cg_record`, `check_list_push` and
-`parse_link` still need proofs.
+[Full replay at 273](manifest.md#compiler-events-and-node-links) retained
+the previous 271 proofs and passed all gates through M3. M4 has two of
+four required proofs. `add_type` and `cg_record` passed. `check_list_push`
+and `parse_link` still need proofs.
 
 ## Milestones and acceptance criteria
 
@@ -279,8 +279,9 @@ tried each writable destination and passed **0 of 450** cases. With the
 first destination, 317 next failed on void actions and 63 on table reads.
 
 - **M4.** [The by-value rule](coverage-plan.md#turn-two-examples-into-a-family)
-  covers `add_type` as a standalone function. Next support local bindings
-  and reading a table row across a disjoint scalar write. Extend
+  covers `add_type`. The [event rule](../examples/events) covers `cg_record`
+  and five callers. Next support changes to an existing row across
+  disjoint scalar writes. Extend
   [record updates](../trusted/updates.py)
   and [Bend updates](../src/Update.bend) to track object identity, live
   borrows and changed fields through calls and branch joins. Include

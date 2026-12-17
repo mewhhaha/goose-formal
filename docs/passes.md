@@ -40,8 +40,9 @@ done
 ```
 
 The default 256-page compiler built at `-O2` exhausted its data region
-on calendar. The hosted command builds the compiler with a 1,024-page
-maximum and checks its [entry point](wasm.md#selfhost-startup-and-exit).
+on calendar. A 1,024-page maximum worked for small programs but failed
+to load the standard library. The hosted command now uses the
+[self-build profile](platform.md#wasm-self-build) and checks its [entry point](wasm.md#selfhost-startup-and-exit).
 It prints an entry receipt. Replaying that receipt reproduces the
 compiler startup check. Rerun `hosted` to compare program outputs.
 

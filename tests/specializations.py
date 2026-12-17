@@ -7,7 +7,8 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools.coverage_queue import load_build
-from tools.specializations import compare_variant, inspect_calls
+from tools.specializations import inspect_calls
+from trusted.specializations import compare_variant
 from trusted.layout import layout
 
 

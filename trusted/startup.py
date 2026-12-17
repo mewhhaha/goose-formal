@@ -1,5 +1,6 @@
 """Execute the validated, loop-free selfhost initializer up to its call to main."""
 from collections import Counter
+import mmap
 import operator
 
 from . import resize
@@ -22,8 +23,12 @@ ABORTS = {"Eq32": b"linear memory exhausted", "Ge32": b"data-region count exhaus
 
 def initial(binary):
     limits = binary.page_limits()
-    expect(limits["maximum"] <= 1024, "unsupported selfhost memory maximum")
-    memory = bytearray(limits["initial"] * PAGE)
+    maximum = limits["maximum"]
+    expect(0 < limits["initial"] <= maximum <= 32768, "unsupported selfhost memory maximum")
+    # A self-build reserves up to 2 GiB. Keep a zero-filled anonymous
+    # mapping and expose only pages made accessible by memory.grow.
+    backing = mmap.mmap(-1, maximum * PAGE, access=mmap.ACCESS_COPY)
+    memory = memoryview(backing)[:limits["initial"] * PAGE]
     for base, data in binary.active_segments():
         expect(base+len(data) <= len(memory), "active segment outside memory")
         memory[base:base+len(data)] = data
@@ -35,7 +40,7 @@ def initial(binary):
         expect(reader.byte() == 11, "missing global end")
     reader.done()
     expect(len(globals_) == 12 and not globals_[11], "expected empty alias list")
-    return memory, globals_, limits["maximum"]
+    return memory, globals_, maximum
 
 
 def bindings(m, main):
@@ -139,7 +144,7 @@ def simulate(binary, main):
         elif op == "Grow":
             pages, amount = len(memory)//PAGE, stack.pop()
             expect(pages+amount <= maximum, "startup growth exceeds limit")
-            memory.extend(bytes(amount*PAGE))
+            memory = memoryview(memory.obj)[:(pages+amount)*PAGE]
             stack.append(pages)
             effects[op] += 1
         elif op == "Load32":
@@ -153,7 +158,7 @@ def simulate(binary, main):
         elif op in ("Copy", "Fill"):
             size, src, dst = stack.pop(), stack.pop(), stack.pop()
             target = span(dst,size)
-            memory[target] = memory[span(src,size)] if op == "Copy" else bytes([src & 255])*size
+            memory[target] = bytes(memory[span(src,size)]) if op == "Copy" else bytes([src & 255])*size
             effects[op] += 1
         elif op == "Call":
             # With global 11 clear, Resolve returns its first argument

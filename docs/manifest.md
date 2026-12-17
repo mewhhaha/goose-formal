@@ -18,6 +18,38 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## Compiler events and node links
+
+Full replay at `c2c4e89` checked **273 of 2,803** functions (9.74%).
+**2,530 remain unverified**. The projection accepted 280 functions. Of
+the 273 proved bodies, 162 have no source entry condition and 111 have
+one. The replay retained all 271 earlier proofs and passed M0–M3.
+
+The [six event proofs](../examples/events) cover `cg_record`,
+`cg_control`, `cg_get`, `cg_set`, `cg_save` and `cg_tee`. They check
+the enabled and disabled paths, including the offset recorded before
+emission, opcode and operand. The last two also prove the allocated
+slot, the new local type and the returned index. The [runtime
+checks](../tests/events.mjs) exercise 264 cases per optimization level.
+The [mutation tests](../tests/events.py) change captured IR and re-encode
+edited Wasm instructions to check the execution theorems.
+
+The two later [M1 caller proofs](implementation-plan.md#m1-callers)
+use a read-only table while appending nodes. `coro_frame_field` gets
+the identifier token from a symbol and links a member to that identifier.
+`operation_leaf_binary` conditionally reads a type, substitutes the
+reference equality operator, and chooses unary or binary construction.
+The [runtime oracle](../tests/row_push.mjs) checks 54 cases across the
+two callers. The scratch check now follows frameless wrappers through
+branches and linked calls. Both use a shared 64-byte frame reservation.
+
+The manifest reports 139 unconditional pairs, 47 matched requirements
+and 15 calls outside the top-level plan. The
+[compiler command](../README.md#verify-parts-of-the-compiler) also checks
+the two generated `same_bytes` variants used by those 15 calls. That
+accounts for all 201 captured pairs. It does not cover callers outside
+the plan. Both edited length comparisons failed the specialization check.
+
 ## Packed record growth
 
 Full replay of the `2376655` batch at `668a728` checked **265 of 2,803**
@@ -611,6 +643,8 @@ preservation obligations.
 | 4d44124 | 255 | 246 | 246 | 246 | 2,557 |
 | abee991 | 260 | 251 | 251 | 251 | 2,552 |
 | 668a728 | 274 | 265 | 265 | 265 | 2,538 |
+| dc0f4a6 | 280 | 271 | 271 | 271 | 2,532 |
+| c2c4e89 | 280 | 273 | 273 | 273 | 2,530 |
 
 At the 215-body checkpoint the captured direct calls included 116 unconditional pairs, seven
 conditional pairs with matching rules and three pairs reaching a

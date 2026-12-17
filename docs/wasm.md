@@ -37,7 +37,12 @@ the alias list stays empty, checked via global 11.
 On the pinned compiler at both `-O0` and `-O2`, the initializer has
 49,165 instructions. The successful path grows memory from 16 to
 77 pages, performs 18 copies and 263 fills, and reserves a 648-byte
-frame. Node instantiates each build with test driver bodies, leaving
+frame with the default 256-page maximum. The
+[self-build profile](platform.md#wasm-self-build) reaches 4,521 pages
+at driver entry. The checker uses a zero-initialized memory mapping and
+exposes additional pages only after a successful grow.
+
+Node instantiates each build with test driver bodies, leaving
 startup and main unchanged. It compares all 12 globals and the SHA-256
 of the full memory image before startup and at driver entry. The two
 builds have different static data layouts.

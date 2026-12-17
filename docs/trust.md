@@ -210,13 +210,24 @@ proofs leave shared-pool relocation, exhaustion and establishing these
 invariants in other compiler callers open.
 
 The [compiler command](../README.md#verify-parts-of-the-compiler) uses a
-1,024-page maximum for the compiler module. The inventory binds that flag
-to the compiled memory limit. The wrapper and emitter checks use the
+32,768-page maximum for the [hosted compiler](platform.md#wasm-self-build)
+and a region profile whose digest is pinned in
+[the inventory checker](../trusted/modulecheck.py).
+Replay reconstructs the supported options from local constants. The
+inventory checks the compiled memory limit. The startup and body checks use the
 same module. Runtime probes temporarily expose private helpers to the
 host. Compilation uses the original bytes. The local compiler, checkout,
 Node host and proof toolchain must be trusted. The summary records the
 paths and digests for a run. Replaying a module receipt alone does not
 repeat the runtime tests or compare the two compilers.
+
+For generated callees without a separate top-level declaration, the
+[specialization check](../trusted/specializations.py) only accepts leaf
+predicates over byte views with an unconditional proved origin. It checks
+the declaration token, ABI, local declarations, instruction bytes, source
+syntax, checked input tree and Wasm execution target. The check adds no
+body credit. Unchecked callers still need to establish each callee's
+preconditions and storage assumptions.
 
 ### Saved indices and table updates
 

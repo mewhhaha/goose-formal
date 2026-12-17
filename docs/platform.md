@@ -1,5 +1,46 @@
 # Bootstrap and platform boundary
 
+## Wasm self-build
+
+```sh
+./gooxedo compiler ../goose-to-wasm --all-planned --self-compile
+```
+
+The local `goosew` builds an optimized Wasm32 library from the selfhost
+tree. Gooxedo checks the selected bodies, links the captured calls and
+checks the startup path in that library. The checkout's Node host then
+runs the same library to check and compile the same sources. Gooxedo
+compares the checked IR bytes, the ordered `function_names` entries
+including source paths, and the complete Wasm bytes. The two invocations
+share the native standard-library directory. Timings are excluded.
+The `self_compile` field of `compiler-check.json` records this comparison.
+The smaller 12-function proof plan also supports this check at `-O0` and
+`-O2` by omitting `--all-planned`.
+
+The compiler reserves space for 949 array regions on the pinned checkout.
+Even an equal split of 65,535 pages exhausted a region during self-compilation.
+The [self-build profile](../examples/selfhost.regions) supplies weights to
+`--wasm-region-profile` under a 32,768-page (2 GiB) maximum. The values come
+from peak region usage during compilation and IR output on a memory64
+instrumented build. They use the larger observation per region, rounded
+up to whole MiB for regions using at least 256 KiB. Region 463 reached
+the measurement limit during the IR dump, so it has a 300 MiB weight
+for the 263 MiB output. The weights influence allocation and carry no
+proof of sufficient capacity. A change to the compiler's region order
+may require a new measurement.
+
+The self-build demonstrates that this particular compiler reproduces
+itself. The body proofs apply only to the named functions, their entry
+conditions and the [assumed storage model](trust.md).
+
+On the pinned checkout below, both optimization levels reproduced the
+checked IR, all 3,161 ordered function bindings and the complete library.
+The SHA-256 digests of the self-built Wasm modules were
+`33b0ba935feef8dc806ef0f9a9b600d9bc29b78864ee463739740786c0e6cb58`
+at `-O0` and
+`573cf093da0db2a57d485d87bf902c9bfafa98899faf4bb4de9a4e4386f767f7`
+at `-O2`. The unprofiled comparison below uses different build options.
+
 ## Reproduce the comparison
 
 Use a trusted checkout of goose-to-wasm at
