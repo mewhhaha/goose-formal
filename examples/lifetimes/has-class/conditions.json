@@ -1,0 +1,7 @@
+[
+  {"function": "life_has_class_root", "requires":
+    ["&&",
+      ["<", "set", ["len", ["field", "l", "sets"]]],
+      ["linked-rows", ["field", "l", "alts"], "next",
+        ["cell", ["field", "l", "sets"], "set", "first"], "root", ["field", "l", "roots"]]]}
+]

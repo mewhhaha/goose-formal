@@ -30,6 +30,17 @@ def unary(~op: S.Value -> S.Value, a: S.Value, b: S.Value, p: Refines(a, b),
       %p : Refines(op(S.Good{x}), op(_))
       refl(op(S.Good{x}))
 
+def linked(a: S.Value, b: S.Value, +table: S.Value, +key: Nat, +narrow: Bool,
+           +column: Nat, +small: Bool, +target: S.Value, p: Refines(a,b)) ->
+  Refines(S.check_rows(a,table,key,narrow,column,small,target),
+          S.check_rows(b,table,key,narrow,column,small,target)):
+  match a:
+    case S.Fault{}: Unit{}
+    case S.Good{x}:
+      %p : Refines(S.check_rows(S.Good{x},table,key,narrow,column,small,target),
+                   S.check_rows(_,table,key,narrow,column,small,target))
+      refl(S.check_rows(S.Good{x},table,key,narrow,column,small,target))
+
 def chain(a: S.Value, b: S.Value, +table: S.Value, +key: Nat, +narrow: Bool,
           +gate: S.Gate, p: Refines(a,b)) ->
   Refines(S.check_path(a,table,key,narrow,gate),S.check_path(b,table,key,narrow,gate)):
@@ -598,6 +609,10 @@ def execute_simulation(e, env, m):
     case G.Search{record, field, key, narrow, column, small, wanted, start}:
       search(G.lookup(env,wanted),G.execute(start,env,S.Exact{}),G.execute(start,env,S.Modulo{m}),
              S.member(G.lookup(env,record),field),key,narrow,column,small,execute_simulation(start,env,m))
+    case G.LinkedRows{record, field, key, narrow, column, small, target, other, start}:
+      linked(G.execute(start,env,S.Exact{}),G.execute(start,env,S.Modulo{m}),
+             S.member(G.lookup(env,record),field),key,narrow,column,small,S.member(G.lookup(env,target),other),
+             execute_simulation(start,env,m))
     case G.Chain{record, field, key, narrow, gate, start}:
       chain(G.execute(start,env,S.Exact{}),G.execute(start,env,S.Modulo{m}),
             S.member(G.lookup(env,record),field),key,narrow,gate,execute_simulation(start,env,m))

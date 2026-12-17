@@ -942,7 +942,7 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   console.log(name, "passed", count, "field and symbol selections and", faults, "faults");
 } else if (name === "check_init_binding" || name === "cg_record_initializer") {
   initializer(name, call, programTables);
-} else if (name === "life_has_bytes" || name === "life_set_has_nonstatic") {
+} else if (["life_has_bytes", "life_set_has_nonstatic", "life_has_class_root"].includes(name)) {
   lifetimeWalk(name, call, programTables);
 } else if (name === "life_root_class") {
   rootClass(call, programTables);

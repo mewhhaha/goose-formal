@@ -349,6 +349,24 @@ eventually to a negative sentinel. The selector `"while-link-nonnegative"`
 models a different loop that reads the first row before testing its
 signed i32 successor. It requires a valid starting row.
 
+Use `linked-rows` when following a chain also requires a lookup in a
+second table. For example, [the lifetime checker](../examples/lifetimes/has-class)
+starts at the first alternative in a set. Every visited alternative
+must name an existing root.
+
+```json
+["linked-rows", ["field", "l", "alts"], "next",
+  ["cell", ["field", "l", "sets"], "set", "first"], "root", ["field", "l", "roots"]]
+```
+
+The start, link and second index can independently be signed i32 or
+i64. Each i32 is sign extended before use. The chain must reach a
+negative sentinel within one visit per row and one final check. A
+missing row in either table or a cycle fails the condition. Rows
+outside the chain are unrestricted. If a function can return on an
+early hit, this condition still checks the rest of the chain. Include
+a separate bound for the starting lookup, as in the example.
+
 Use `follow` with the same table, link, starting ID and row test to
 refer to the signed i64 endpoint in a condition or result. For example,
 the checker strips a chain of synthetic unary nodes before reading a

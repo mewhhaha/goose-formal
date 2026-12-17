@@ -115,8 +115,9 @@ def condition(expr, args):
         change = ("G.Pair", index, ("G.Pair", ("G.Integer", column), ("G.Cast32", value)))
         update = ("G.Update", *table[1:], ("G.Revise", table, change))
         return "bit", ("G.Let", table[1], update, check)
-    if op in ("earlier", "acyclic", "follow"):
-        require(len(expr) == (3 if op == "earlier" else 5), f"wrong operand count for {op}")
+    if op in ("earlier", "acyclic", "follow", "linked-rows"):
+        arity = {"earlier": 3, "linked-rows": 6}.get(op, 5)
+        require(len(expr) == arity, f"wrong operand count for {op}")
         domain, table = condition(expr[1], args)
         require(domain == "table" and table[0] == "G.Member", f"{op} expects an observed table")
         column = link_column(args, expr[1], expr[2])
@@ -126,6 +127,12 @@ def condition(expr, args):
         require(kind in ("i32", "i64"), f"{op} expects a signed start index")
         if kind == "i32":
             start = ("G.Widen32", start)
+        if op == "linked-rows":
+            index = link_column(args, expr[1], expr[4])
+            target_kind, target = condition(expr[5], args)
+            require(target_kind == "table" and target[0] == "G.Member",
+                    "linked-rows expects an observed target table")
+            return "bit", ("G.LinkedRows", *table[1:], *column, *index, *target[1:], start)
         test = expr[4]
         if op == "follow":
             gate = row_test(test, args, expr[1])
@@ -265,6 +272,9 @@ def describe(expr):
         return f"mask{operands[0]}({operands[1]}, {operands[2]})"
     if op == "field":
         return ".".join(operands)
+    if op == "linked-rows":
+        tab, link, start, key, target = operands
+        return f"linked_rows({tab}.{link}, {start}, {tab}.{key}, {target})"
     if op in ("acyclic", "follow"):
         return f"{op}({operands[0]}.{operands[1]}, {operands[2]}, {operands[3]})"
     if op == "after-i32-store":

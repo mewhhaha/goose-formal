@@ -44,6 +44,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
   match e:
     case G.Search{record, field, key, narrow, column, small, wanted, start}:
       G.Search{record,field,key,narrow,column,small,wanted,enforce(start,rules)}
+    case G.LinkedRows{record, field, key, narrow, column, small, target, other, start}:
+      G.LinkedRows{record,field,key,narrow,column,small,target,other,enforce(start,rules)}
     case G.Chain{record, field, key, narrow, gate, start}:
       G.Chain{record,field,key,narrow,gate,enforce(start,rules)}
     case G.Follow{record, field, key, narrow, gate, start}:

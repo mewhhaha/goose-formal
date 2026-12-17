@@ -26,6 +26,7 @@ type Expr is Data:
   OpenTable{record: Nat, field: Nat, target: Nat, other: Nat}
   Earlier{record: Nat, field: Nat, key: Nat, narrow: Bool}
   Search{record: Nat, field: Nat, key: Nat, narrow: Bool, column: Nat, small: Bool, wanted: Nat, start: Expr}
+  LinkedRows{record: Nat, field: Nat, key: Nat, narrow: Bool, column: Nat, small: Bool, target: Nat, other: Nat, start: Expr}
   Chain{record: Nat, field: Nat, key: Nat, narrow: Bool, gate: S.Gate, start: Expr}
   Follow{record: Nat, field: Nat, key: Nat, narrow: Bool, gate: S.Gate, start: Expr}
   Walk{record: Nat, field: Nat, slot: Nat, test: Expr, stop: Expr, found: Expr, step: Expr, finish: Expr}
@@ -142,6 +143,9 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
     case Search{record, field, key, narrow, column, small, wanted, start}:
       S.search(execute(start,env,policy),lookup(env,wanted),S.member(lookup(env,record),field),
         key,narrow,column,small)
+    case LinkedRows{record, field, key, narrow, column, small, target, other, start}:
+      S.check_rows(execute(start,env,policy),S.member(lookup(env,record),field),
+        key,narrow,column,small,S.member(lookup(env,target),other))
     case Chain{record, field, key, narrow, gate, start}:
       S.check_path(execute(start,env,policy),S.member(lookup(env,record),field),key,narrow,gate)
     case Follow{record, field, key, narrow, gate, start}:
@@ -304,6 +308,8 @@ def needs_expansion(e: Expr, +fixed: Bool) -> Bool:
   match e:
     case Search{record, field, key, narrow, column, small, wanted, start}:
       needs_expansion(start,fixed)
+    case LinkedRows{record, field, key, narrow, column, small, target, other, start}:
+      needs_expansion(start,fixed)
     case Chain{record, field, key, narrow, gate, start}:
       needs_expansion(start,fixed)
     case Follow{record, field, key, narrow, gate, start}:
@@ -432,6 +438,8 @@ def expand(e: Expr, +env: Env) -> Expr:
   match e:
     case Search{record, field, key, narrow, column, small, wanted, start}:
       Search{record,field,key,narrow,column,small,wanted,expand(start,env)}
+    case LinkedRows{record, field, key, narrow, column, small, target, other, start}:
+      LinkedRows{record,field,key,narrow,column,small,target,other,expand(start,env)}
     case Chain{record, field, key, narrow, gate, start}:
       Chain{record,field,key,narrow,gate,expand(start,env)}
     case Follow{record, field, key, narrow, gate, start}:

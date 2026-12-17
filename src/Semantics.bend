@@ -814,6 +814,26 @@ def check_path(start: Value, table: Value, key: Nat, narrow: Bool, gate: Gate) -
     case _ _:
       Fault{}
 
+# Follow a single chain to a negative sentinel. Each visited row
+# must also address an existing row in the second table. The budget
+# includes the terminal test. A cycle cannot reach it in any budget.
+def linked(n: Nat, +xs: List<&2,List<&2,Nat>>, +key: Nat, +narrow: Bool,
+           +column: Nat, +small: Bool, +limit: Nat, +i: Nat) -> Bool:
+  match n:
+    case 0n: False{}
+    case 1n+k:
+      +row = row_at(xs,i)
+      Bool.or(Cmp.is_lt(Z.compare(i,0n)),
+        Bool.and(Nat.is_lt(i,rows(xs)),Bool.and(Nat.is_lt(link(small,cell(row,column)),limit),
+          linked(k,xs,key,narrow,column,small,limit,link(narrow,cell(row,key))))))
+
+def check_rows(start: Value, table: Value, key: Nat, narrow: Bool,
+               column: Nat, small: Bool, target: Value) -> Value:
+  match start table target:
+    case Good{Word{i}} Good{Table{+xs}} Good{Table{ys}}:
+      bit(linked(1n+rows(xs),xs,key,narrow,column,small,rows(ys),i))
+    case _ _ _: Fault{}
+
 def search(start: Value, wanted: Value, table: Value, key: Nat, narrow: Bool,
            column: Nat, small: Bool) -> Value:
   match start wanted:

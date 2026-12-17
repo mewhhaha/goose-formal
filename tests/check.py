@@ -1170,7 +1170,8 @@ def compiler_runtime(name, folder):
         packing.check(folder, json.loads((folder / "receipt.json").read_bytes()))
     elif name in memo_updates.CASES:
         memo_updates.check(folder)
-    elif name in ("life_has_bytes", "life_set_has_nonstatic", "check_init_binding", "cg_record_initializer"):
+    elif name in ("life_has_bytes", "life_set_has_nonstatic", "life_has_class_root",
+                  "check_init_binding", "cg_record_initializer"):
         import narrow_walks
         narrow_walks.check(folder)
     elif name == "cg_hoist_array_types_disjoint":

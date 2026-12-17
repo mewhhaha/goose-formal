@@ -1,7 +1,11 @@
 """Check signed linked cursors in both the checked tree and actual Wasm."""
 import json
 from pathlib import Path
+import shutil
 import subprocess
+import tempfile
+
+from trusted import contracts, kernel
 
 from changes import checked_rows, reject_ir, reject_wasm
 
@@ -23,10 +27,56 @@ def cursor(folder):
     ])
 
 
+def linked_rows(folder, record):
+    _, _, captured = checked_rows(folder)
+    rules = json.loads((folder / "contracts.json").read_bytes())
+    proof = (folder / "Proof.bendtt").read_text()
+    path = rules[0]["requires"][2]
+    assert path[0] == "linked-rows"
+    for index, wrong in [(2, "root"), (3, "set"), (4, "next"), (5, ["field", "l", "sets"])]:
+        previous, path[index] = path[index], wrong
+        req = contracts.parse_contracts(json.dumps(rules).encode(), captured.evidence)
+        path[index] = previous
+        try:
+            req.audit(proof, kernel.contract_nat, kernel.constructor)
+        except ValueError as exc:
+            assert "definition in BendTT" in str(exc)
+        else:
+            raise AssertionError(f"accepted altered linked rows contract {wrong}")
+
+    for index, wrong in [(2, "unobserved"), (3, True), (4, "class_frame"), (5, "set")]:
+        previous, path[index] = path[index], wrong
+        try:
+            contracts.parse_contracts(json.dumps(rules).encode(), captured.evidence)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"accepted ill-typed linked rows contract {wrong}")
+        path[index] = previous
+
+    with tempfile.TemporaryDirectory() as work:
+        case = Path(work) / "proof"
+        shutil.copytree(folder, case)
+        shutil.copyfile(Path(__file__).with_name("linked_rows.bend"), case / "linked_rows.bend")
+        subprocess.run(["bend", "linked_rows.bend", "--verdict"], check=True, cwd=case)
+    print("Rejected 8 changed or ill-typed row contracts")
+    reject_wasm(folder, record, [
+        ("unsigned root", "280200ac22072006", "280200ad22072006"),
+        ("wrong class column", "41346a410410fd17", "41386a410410fd17"),
+        ("skip frame zero", "41004e450d00", "41004a450d00"),
+        ("alternate stride", "2008a7411b6c6a", "2008a7411a6c6a"),
+        ("root stride", "2007a7413f6c6a", "2007a7413e6c6a"),
+        ("wrong early return", "410121020c03", "410021020c03"),
+    ], "next")
+
+
 def check(folder):
     record = json.loads((folder / "receipt.json").read_bytes())
     subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
     cursor(folder)
+    if record["function"] == "life_has_class_root":
+        linked_rows(folder, record)
+        return
     if record["function"] in ("check_init_binding", "cg_record_initializer"):
         reject_wasm(folder, record, [
             ("wrong miss", "427f21030c00", "420021030c00"),

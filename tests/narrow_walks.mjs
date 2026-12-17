@@ -5,8 +5,9 @@ const min = -(2 ** 31), max = 2 ** 31 - 1;
 export function lifetimeWalk(name, call, programTables) {
   let hits = 0, misses = 0, faults = 0;
   const byByte = name === "life_has_bytes";
-  function check(alts, starts) {
+  function check(alts, starts, roots) {
     const {c, rows, readOnly} = programTables([], [], []);
+    if (roots) rows(64, null, 63, roots, [["classFrame", 52, 32]], c);
     rows(160, null, 37, starts.map(first => ({first})), [["first", 0, 32]], c);
     rows(184, null, 27, alts, [["next", 16, 32], ["root", 0, 32], ["byteview", 26, 8]], c);
     function expect(k) {
@@ -16,7 +17,10 @@ export function lifetimeWalk(name, call, programTables) {
         assert(n <= alts.length, "cyclic test input");
         const row = alts[i];
         if (!row) return;
-        if (byByte ? row.byteview : row.root) return 1;
+        if (roots) {
+          if (!roots[row.root]) return;
+          if (roots[row.root].classFrame >= 0) return 1;
+        } else if (byByte ? row.byteview : row.root) return 1;
         i = row.next;
       }
       return 0;
@@ -35,16 +39,31 @@ export function lifetimeWalk(name, call, programTables) {
       }
     });
   }
-  check([], []);
-  const starts = [min, -128, -1, 0, 1, 2, 3, 4, max];
-  check([], starts);
-  for (const root of [min, -1, 0, 1, max]) for (const byteview of [0, 1]) {
-    const hit = next => ({next, root, byteview});
-    check([hit(max), hit(min), {root: 0, byteview: 0, next: 1}, hit(2)], starts);
-    for (const size of [1, 7, 64, 512]) {
-      const alts = Array.from({length: size}, (_, i) => ({next: i - 1, root: 0, byteview: 0}));
-      alts[0] = hit(-1000);
-      check(alts, [min, -1, 0, size - 1, size, max]);
+  if (name === "life_has_class_root") {
+    const visit = (roots, alts, starts) => check(alts, starts, roots);
+    visit([], [], [min, -1, 0, 1, max]);
+    for (const classFrame of [min, -1, 0, 1, max]) {
+      const roots = [{classFrame: -1}, {classFrame}, {classFrame: 0}];
+      for (const root of [min, -1, 0, 1, 2, 3, max]) {
+        // Bad roots and links behind a hit must remain unread.
+        visit(roots, [{root: 1, next: 1}, {root, next: min}, {root: 2, next: max}, {root: 0, next: 0}],
+              [min, -1, 0, 1, 2, 3, 4, max]);
+      }
+      const alts = Array.from({length: 512}, (_, j) => ({root: j ? 0 : 1, next: j - 1}));
+      visit(roots, alts, [min, -1, 0, 7, 127, 511, 512]);
+    }
+  } else {
+    check([], []);
+    const starts = [min, -128, -1, 0, 1, 2, 3, 4, max];
+    check([], starts);
+    for (const root of [min, -1, 0, 1, max]) for (const byteview of [0, 1]) {
+      const hit = next => ({next, root, byteview});
+      check([hit(max), hit(min), {root: 0, byteview: 0, next: 1}, hit(2)], starts);
+      for (const size of [1, 7, 64, 512]) {
+        const alts = Array.from({length: size}, (_, i) => ({next: i - 1, root: 0, byteview: 0}));
+        alts[0] = hit(-1000);
+        check(alts, [min, -1, 0, size - 1, size, max]);
+      }
     }
   }
   console.log(name, "passed", hits, "hits,", misses, "misses and", faults, "out-of-bounds cases");
