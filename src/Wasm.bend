@@ -2039,6 +2039,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls,Push{Pattern{B.xor(B.digits(32n,x),B.expand([127n,127n,127n,127n,15n],32n))},s},state}
     case Mul32{} Push{Pattern{ys}, Push{Full32{x}, s}}:
       Run{ls, Push{Pattern{B.digits(32n,S.by_literal(32n,x,ys))}, s}, state}
+    case Add32{} Push{Full32{y}, Push{Full32{x}, s}}:
+      Run{ls, Push{Full32{S.sum(32n,x,y)}, s}, state}
     case Mul32{} Push{Full32{y}, Push{Full32{x}, s}}:
       Run{ls, Push{Full32{S.multiply(32n,x,y)}, s}, state}
     # The optimizer can cancel i32.wrap_i64(i64.extend_i32_s(x)).

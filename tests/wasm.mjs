@@ -3322,6 +3322,25 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     bytes.fill(0, c + 24, c + 27);
   });
   console.log(name, "passed", cases, "alias, flag and record comparisons");
+} else if (name === "add_byte64") {
+  let cases = 0;
+  for (const x of [0n, 123n, (1n << 63n) - 1n, -256n, -255n, -2n, -1n]) {
+    for (let b = 0; b < 256; ++b) {
+      assert.equal(call(x, b), BigInt.asIntN(64, x + BigInt(b)));
+      ++cases;
+    }
+  }
+  console.log(`${name} passed ${cases} zero-extended byte sums.`);
+} else if (name === "add_u32" || name === "add_u64") {
+  const width = name === "add_u32" ? 32 : 64;
+  const arg = x => width === 32 ? Number(x) : x;
+  const high = 1n << BigInt(width - 1);
+  const values = [0n, 1n, 2n, high - 1n, high, high + 1n, 2n * high - 2n, 2n * high - 1n];
+  for (const x of values) for (const y of values) {
+    const observed = BigInt.asUintN(width, BigInt(call(arg(x), arg(y))));
+    assert.equal(observed, (x + y) % (2n * high));
+  }
+  console.log(`${name} passed ${values.length ** 2} boundary sums.`);
 } else if (name === "join_flags") {
   for (let a = 0; a < 256; ++a) for (let b = 0; b < 256; ++b) {
     assert.equal(call(a, b), a | b);

@@ -3323,11 +3323,16 @@ class Projection:
             return self.join(n, scope)
         if k == 19 and t["text"] in ("+", "-") and ty in (8, 9):
             add = t["text"] == "+"
+            other = row(nodes, n["right"])["type_id"]
+            extend = add and ty == 9 and other == 6
             require(sym == -1 and t["kind"] == n["integer"] == (21 if add else 22)
-                    and ty == n["aux"] == row(nodes, n["left"])["type_id"] == row(nodes, n["right"])["type_id"],
-                    "expected matching unsigned arithmetic operands")
+                    and ty == n["aux"] == row(nodes, n["left"])["type_id"] and (other == ty or extend),
+                    "expected unsigned arithmetic with equal widths or u64 + u8")
             if add:
-                return f"G.Binary{{S.WrapAdd{{{TYPES[ty][3]}n}}, {term(n['left'])}, {term(n['right'])}}}"
+                left, right = term(n["left"]), term(n["right"])
+                if extend:
+                    right = f"G.WidenUnsigned{{8n, 64n, {right}}}"
+                return f"G.Binary{{S.WrapAdd{{{TYPES[ty][3]}n}}, {left}, {right}}}"
             # A count is reduced modulo the word width immediately below.
             # Keep the no-borrow obligation for ordinary u64 differences.
             op = "S.Sub{}" if ty == 9 and not shift_count else f"S.WrapSub{{{TYPES[ty][3]}n}}"

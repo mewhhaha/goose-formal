@@ -998,6 +998,11 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         out.append("S.binary(S.AndNot64{}, S.Exact{}, ");
         expr(c, n.left, work, out); out.append(", ");
         expr(c, mask.left, work, out); out.push(')');
+    } else if n.kind == N_BINARY && n.integer == 21 && n.ty == U64 && n.aux == U64 &&
+              n.symbol < 0 && ir.nodes[n.left].ty == U64 && ir.nodes[n.right].ty == U8 {
+        out.append("S.binary(S.WrapAdd{64n}, S.Exact{}, ");
+        expr(c, n.left, work, out); out.append(", S.widen_unsigned(");
+        expr(c, n.right, work, out); out.append("))");
     } else if n.kind == N_BINARY {
         out.append("S.binary("); out.append(binary_op(ir, n, shift_count)); out.append(", S.Exact{}, ");
         let widen_left = n.aux == I64 && ir.nodes[n.left].ty == I32;

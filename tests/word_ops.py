@@ -96,6 +96,9 @@ CASES = {
          "41106a410810fd17410810fd172903002107"),
         ("use left kind for right kind", "200842f794afaf08", "200642f794afaf08"),
     ],
+    "add_u32": [("subtract", "200020016a", "200020016b")],
+    "add_u64": [("subtract", "200020017c", "200020017d")],
+    "add_byte64": [("drop the low byte bit", "41ff0171", "41fe0171")],
     "shift_i64": [
         ("right shift", "200186", "200187"),
         ("use value as count", "2000200186", "2000200086"),
@@ -212,6 +215,14 @@ def check(folder):
                     pass
                 else:
                     raise AssertionError(f"accepted invalid flag comparison {expr}")
+    elif name in ("add_u32", "add_u64", "add_byte64"):
+        expr, = [n for n in nodes.values() if n["kind"] == 19]
+        left, right = nodes[expr["left"]], nodes[expr["right"]]
+        other = 9 if name == "add_u32" else 8
+        reject_ir(ir, root, [
+            (left, "type_id", other), (right, "type_id", other), (expr, "type_id", other),
+            (expr, "aux", other), (expr, "integer", 22), (expr, "symbol", nodes[root]["symbol"]),
+        ])
     elif name in ("shift_i64", "join_flags"):
         expr, = [n for n in nodes.values() if n["kind"] == 19]
         left, right = nodes[expr["left"]], nodes[expr["right"]]

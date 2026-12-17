@@ -2,6 +2,9 @@
   {"function":"shift_i64", "proofs":"shift_i64", "contracts":"shift_i64/conditions.json"},
   {"function":"flip_u64", "proofs":"flip_u64"},
   {"function":"join_flags", "proofs":"join_flags"},
+  {"function":"add_u32", "proofs":"add_u32"},
+  {"function":"add_u64", "proofs":"add_u64"},
+  {"function":"add_byte64", "proofs":"add_u64"},
   {"function":"same_flag", "returns":["==", "a", "b"]},
   {"function":"different_flag", "returns":["!=", "a", "b"]}
 ]

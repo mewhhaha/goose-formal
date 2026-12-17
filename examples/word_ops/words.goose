@@ -10,6 +10,18 @@ fn join_flags(a: u8, b: u8) -> u8 {
     return a | b;
 }
 
+fn add_u32(a: u32, b: u32) -> u32 {
+    return a + b;
+}
+
+fn add_u64(a: u64, b: u64) -> u64 {
+    return a + b;
+}
+
+fn add_byte64(a: u64, b: u8) -> u64 {
+    return a + b;
+}
+
 fn same_flag(a: bool, b: bool) -> bool {
     return a == b;
 }

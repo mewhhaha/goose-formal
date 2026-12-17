@@ -405,6 +405,23 @@ that number in unary. At exponent 34, Bend checks that the expression
 tree equals the original capture. The execution theorem compares that
 capture with the decoded Wasm using the concrete flag.
 
+### Unsigned sums
+
+The [word examples](../examples/word_ops/plan.json) prove each result
+equals the mathematical sum modulo 2ⁿ for its fixed width. The width
+parameter in the proof keeps the power symbolic. The equality fixing it
+to 32 or 64 is part of the law. The Wasm rule for two 32-bit words applies
+only to `Full32` operands. Frame addresses and table indices keep their
+separate bounds and provenance checks.
+
+The pinned build contains 59 typed `u32` or `u64` binary addition nodes
+in the checked IR, including standard library expansions. Of those,
+53 use operands of the same width. Six add a byte to a `u64` in the
+decimal digit loops in `std.goose` (`parse_flt` and `significant`).
+The byte is zero-extended before addition. The isolated examples cover
+these operand shapes. Verifying their containing functions requires
+separate proofs of the surrounding expressions and loops.
+
 ### Long sequences of field updates
 
 A straight-line sequence of more than five field assignments to one
