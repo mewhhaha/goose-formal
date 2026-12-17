@@ -88,6 +88,7 @@ type Instr is Data:
   Shl64{}
   Or64{}
   Xor64{}
+  AndNot64{}
   Or32{}
   ByteOr{}
   Add32{}
@@ -472,6 +473,8 @@ def compare(instr: Instr, +a: Nat, +b: Nat, modulus: Nat) -> Slot:
       Long{S.signed_shift(a,B.low(6n,b))}
     case And64{}:
       Long{B.masked(64n,a,b)}
+    case AndNot64{}:
+      Long{B.and_not(64n,a,b)}
     case Or64{}:
       Long{B.word_or(64n,a,b)}
     case Xor64{}:

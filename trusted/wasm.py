@@ -280,6 +280,11 @@ def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=Fals
                 yes = sequence(r, call, 5, 0, images, byte_result, cuts)
                 no = sequence(r, call, 11, 0, images, byte_result, cuts)
                 ops.append("W." + tag + "{" + yes + ", " + no)
+        elif op == 0x42 and r.data[r.i:r.i+3] == b"\x7f\x85\x83":
+            # i64.const -1, i64.xor, i64.and. Both inputs are i64 and
+            # Encode checks the original four bytes at this position.
+            r.i += 3
+            ops.append("W.Step{W.AndNot64{}")
         elif byte_result and op == 0x72 and r.data[r.i:r.i+4] == b"\x41\xff\x01\x71":
             # Encode checks the three instructions together. Keep ordinary
             # OR separate in helpers that accumulate a full 32-bit mask.

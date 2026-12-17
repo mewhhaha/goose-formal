@@ -12,8 +12,7 @@ def left(x: Nat, k: Nat) -> Nat:
   B.low(64n,B.shift(k,x))
 
 def combine(old: Nat, +k: Nat, bits: Nat) -> Nat:
-  clear = B.xor_negative(left(3n,k),0n)
-  B.word_or(64n,B.masked(64n,old,clear),left(bits,k))
+  B.word_or(64n,B.and_not(64n,old,left(3n,k)),left(bits,k))
 
 def base(miss: Bool, old: Nat, tag: Nat) -> Nat:
   Bool.pick(Nat,miss,left(tag,16n),old)
@@ -27,7 +26,7 @@ def prior(xs: List<&2,List<&2,Nat>>, i: Nat) -> Nat:
 
 def store(+xs: List<&2,List<&2,Nat>>, i: Nat, +shift: S.Value, old: S.Value, bits: Nat) -> S.Value:
   mask = S.binary(S.ShiftLeft{64n},S.Exact{},S.word(3n),shift)
-  keep = S.binary(S.BitAnd{64n},S.Exact{},old,S.binary(S.BitXor{64n},S.Exact{},mask,S.boundary(True{},0n)))
+  keep = S.binary(S.AndNot64{},S.Exact{},old,mask)
   field = S.binary(S.ShiftLeft{64n},S.Exact{},S.word(bits),shift)
   v = S.binary(S.BitOr{64n},S.Exact{},keep,field)
   S.update(S.apply(~S.revise,S.table(xs),S.apply(~S.pair,S.word(i),S.apply(~S.pair,S.word(23n),v))),

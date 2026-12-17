@@ -223,6 +223,8 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       65n <> negative32(low,top,tail)
     case W.Xor64{}:
       133n <> tail
+    case W.AndNot64{}:
+      66n <> 127n <> 133n <> 131n <> tail
     case W.Xor32{}:
       115n <> tail
     case W.Large32{n}:

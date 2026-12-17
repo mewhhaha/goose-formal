@@ -979,6 +979,17 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         out.append(", ");
         expr(c, if low_first { cast.left } else { low }, work, out);
         out.push(')');
+    } else if n.kind == N_BINARY && n.integer == 49 && (n.ty == I64 || n.ty == U64) &&
+              n.aux == n.ty && ir.nodes[n.left].ty == n.ty && ir.nodes[n.right].ty == n.ty &&
+              ir.nodes[n.right].kind == N_UNARY && ir.nodes[n.right].integer == 48 {
+        let mask = ir.nodes[n.right];
+        if mask.coerced >= 0 || mask.symbol >= 0 || mask.left < 0 || ir.nodes[mask.left].ty != n.ty ||
+           mask.right >= 0 || mask.third >= 0 || mask.first >= 0 || mask.aux >= 0 {
+            reject(ir, mask, "expected a complemented word mask");
+        }
+        out.append("S.binary(S.AndNot64{}, S.Exact{}, ");
+        expr(c, n.left, work, out); out.append(", ");
+        expr(c, mask.left, work, out); out.push(')');
     } else if n.kind == N_BINARY {
         out.append("S.binary("); out.append(binary_op(ir, n, shift_count)); out.append(", S.Exact{}, ");
         let widen_left = n.aux == I64 && ir.nodes[n.left].ty == I32;

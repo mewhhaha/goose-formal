@@ -552,6 +552,7 @@ type Op is Data:
   # The projected count has already been narrowed to log2(width) bits.
   ShiftLeft{width: Nat}
   BitAnd{width: Nat}
+  AndNot64{}
   BitOr{width: Nat}
   And{}
   Or{}
@@ -1083,6 +1084,8 @@ def arithmetic(op: Op, policy: Policy, +a: Nat, +b: Nat) -> Value:
       word(B.disjoin(width,a,b))
     case BitAnd{width}:
       word(B.masked(width,a,b))
+    case AndNot64{}:
+      word(B.and_not(64n,a,b))
     case SignedLt{}:
       bit(Cmp.is_lt(Z.compare(a, b)))
     case SignedGt{}:

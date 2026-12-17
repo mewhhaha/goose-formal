@@ -417,8 +417,9 @@ def payloads(n):
 class Projection:
     """Capture each reachable function once. Slots are unique across frames."""
 
-    def __init__(self, ir, *, specialization=False):
+    def __init__(self, ir, *, specialization=False, separate_masks=False):
         self.specialization = specialization
+        self.separate_masks = separate_masks
         self.pointer_bytes = ir.get("pointer_bytes")
         self.nodes = ir["nodes"]
         self.tokens = ir["tokens"]
@@ -3326,6 +3327,17 @@ class Projection:
             require(sym == -1 and t["kind"] == n["integer"] == 49 and ty in (5, 6, 8, 9)
                     and ty == n["aux"] == row(nodes, n["left"])["type_id"] == row(nodes, n["right"])["type_id"],
                     "expected bitwise AND on equal-width integers")
+            mask = row(nodes, n["right"])
+            if (not self.separate_masks and ty in (5, 9) and mask["kind"] == 18 and
+                    mask["integer"] == 48):
+                left = term(n["left"])
+                token = self.record(mask)
+                require(token["kind"] == 48 and token["text"] == "~"
+                        and row(nodes, mask["left"])["type_id"] == ty
+                        and all(mask[key] == -1 for key in ("symbol", "coerced_type", "first", "aux",
+                                                          "right", "third", "captures")),
+                        "expected a complemented word mask")
+                return f"G.Binary{{S.AndNot64{{}}, {left}, {term(mask['left'])}}}"
             return f"G.Binary{{S.BitAnd{{{TYPES[ty][3]}n}}, {term(n['left'])}, {term(n['right'])}}}"
         if k == 19 and t["text"] in ("==", "!=") and n["aux"] == 5 and {
                 row(nodes, n["left"])["type_id"], row(nodes, n["right"])["type_id"]} == {5, 6}:
@@ -3482,9 +3494,10 @@ def capture(ir, name, params=None, module=0):
     return capture_root(ir, select(ir, name, params, module)["id"])
 
 
-def capture_root(ir, root, *, specialization=False):
+def capture_root(ir, root, *, specialization=False, separate_masks=False):
     tables = {name: ReadTable(ir[name]) for name in TABLES}
-    project = Projection(dict(tables, pointer_bytes=ir.get("pointer_bytes")), specialization=specialization)
+    project = Projection(dict(tables, pointer_bytes=ir.get("pointer_bytes")), specialization=specialization,
+                         separate_masks=separate_masks)
     fn = project.function(row(project.nodes, root))
     name = fn["function"]
     flags = project.global_layout() if project.globals else []
@@ -3536,7 +3549,10 @@ def replay_rows(folder):
             require(type(i) is int and i >= 0 and i not in table, f"invalid {key} row")
             table[i] = item
         ir[key] = table
-    captured = capture_root(ir, checked["root"])
+    # Older proofs quote x & ~y with two operations. Reproduce the
+    # complete old projection, including the complement and its token.
+    separate_masks = "S.AndNot64{}" not in (folder / "Capture.bend").read_text()
+    captured = capture_root(ir, checked["root"], separate_masks=separate_masks)
     require(captured.rows_json() == raw, "checked row inventory differs")
     regenerated = captured.modules()
     for name in ("Capture.bend", "capture.json"):

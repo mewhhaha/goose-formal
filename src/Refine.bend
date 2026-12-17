@@ -209,6 +209,8 @@ def logic(
       Unit{}
     case S.BitAnd{width} _:
       Unit{}
+    case S.AndNot64{} _:
+      Unit{}
     case S.SignedLt{} _:
       Unit{}
     case S.SignedGt{} _:
@@ -306,6 +308,8 @@ def arithmetic(
     case S.BitOr{width}:
       {==}
     case S.BitAnd{width}:
+      {==}
+    case S.AndNot64{}:
       {==}
     case S.SignedLt{}:
       {==}

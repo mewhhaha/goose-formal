@@ -100,6 +100,7 @@ CASES = {
         ("reset key", "42017c421086", "42017c420f86"),
         ("predicate", "420220027e", "420320027e"),
         ("complement", "86427f8583", "86427e8583"),
+        ("clear by OR", "86427f8583", "86427f8584"),
         ("payload", "200320068684", "200320068884"),
     ],
     "cg_memo_set": [
@@ -199,6 +200,8 @@ def check(folder):
         ret, = [n for n in nodes.values() if n["kind"] == 33 and n["first"] == -1]
         reject_ir(ir, root, [
             (neg, "integer", 43), (neg, "type_id", 9), (neg, "third", mask["id"]),
+            (neg, "coerced_type", 9), (neg, "symbol", nodes[root]["symbol"]),
+            (ir["tokens"][neg["token"]], "text", "!"),
             (mask, "type_id", 9), (count, "type_id", 9), (count, "coerced_type", 4),
             (ret, "symbol", -1), (ret, "left", mask["id"]),
         ])

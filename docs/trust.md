@@ -520,6 +520,16 @@ shifts the whole input. [`cc_memo_set_bool`](../examples/memo/boolean)
 uses 2 for true and 1 for false. Neither setter guarantees that a caller
 chose the right slot for a particular predicate.
 
+The [64-bit cache setter](../examples/memo/set64) uses a separate
+encoding. It stores 3 for true and 1 for false. The [mask proof](../src/MemoField.bend)
+shows that clearing a slot with `old & ~mask` agrees with complementing
+all 64 bits and then taking the intersection. The interpreters keep
+that complement as a list of bits, so a call with a constant slot can
+avoid constructing an enormous unary integer. Source capture checks
+the unary operator and both word types. The Wasm decoder requires the
+exact `i64.const -1`, `i64.xor`, `i64.and` sequence, and the encoding
+theorem checks all four bytes. A frozen cache leaves the row unchanged.
+
 ### Updating an existing list tail
 
 The [list examples](../examples/links) pair the entire final table with

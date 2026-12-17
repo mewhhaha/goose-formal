@@ -124,6 +124,24 @@ def shifted(+old: Nat, +x: Nat, +y: Nat) ->
     {B.word_or(64n,B.masked(64n,old,_),y) == B.value(T.mix(64n,old,B.digits(64n,x),B.digits(64n,y))) : Nat}
   assembled(64n,old,x,y)
 
+# The compound operation used by the source and instruction interpreters
+# agrees with a separate 64-bit complement and bitwise AND.
+def without(+n: Nat, +old: Nat, +x: Nat) ->
+  {B.and_not(n,old,x) == B.masked(n,old,B.exclusive(n,x,Z.mask(n))) : Nat}:
+  +m = B.exclusive(n,x,Z.mask(n))
+  %Equal.sym(Nat,B.and_not(n,old,x),B.cleared(n,old,x),B.and_not_bits(n,old,x)) :
+    {_ == B.masked(n,old,m) : Nat}
+  %invert(n,x) :
+    {B.value(B.intersect(B.digits(n,old),_)) == B.masked(n,old,m) : Nat}
+  Equal.sym(Nat,B.masked(n,old,m),B.value(B.intersect(B.digits(n,old),B.digits(n,m))),
+    B.and_digits(n,old,m))
+
+def clear(+old: Nat, +x: Nat) ->
+  {B.and_not(64n,old,x) == B.masked(64n,old,B.xor_negative(x,0n)) : Nat}:
+  %Equal.sym(Nat,B.xor_negative(x,0n),B.exclusive(64n,x,Z.mask(64n)),complement(x)) :
+    {B.and_not(64n,old,x) == B.masked(64n,old,_) : Nat}
+  without(64n,old,x)
+
 # This also describes raw writes with a payload wider than two bits.
 law exact:
   for +old: Nat
@@ -136,6 +154,9 @@ def exact(old,k,bits):
   +k = k
   +bits = bits
   %T.faithful(64n,k,old,bits) : {P.combine(old,k,bits) == B.value(_) : Nat}
+  %Equal.sym(Nat,B.and_not(64n,old,P.left(3n,k)),B.masked(64n,old,B.xor_negative(P.left(3n,k),0n)),
+    clear(old,P.left(3n,k))) :
+    {B.word_or(64n,_,P.left(bits,k)) == B.value(T.raw(64n,k,old,bits)) : Nat}
   shifted(old,P.left(3n,k),P.left(bits,k))
 
 # The prefix and suffix are copied from the original base. The other

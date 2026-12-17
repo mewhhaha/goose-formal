@@ -18,9 +18,7 @@ def patch(n: Nat, k: Nat, +old: Nat, +v: Nat) -> List<&2,Bool>:
     case 1n+m 1n+t: B.odd(old) <> patch(m,t,B.half(old),v)
 
 def ones(n: Nat) -> List<&2,Bool>:
-  match n:
-    case 0n: Nil{}
-    case 1n+m: True{} <> ones(m)
+  B.ones(n)
 
 def mix(+n: Nat, old: Nat, mask: List<&2,Bool>, bits: List<&2,Bool>) -> List<&2,Bool>:
   keep = B.truncate(n,B.xor(mask,ones(n)))

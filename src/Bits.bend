@@ -516,6 +516,28 @@ def intersect(xs: List<&2,Bool>, ys: List<&2,Bool>) -> List<&2,Bool>:
     case _ _:
       Nil{}
 
+def ones(n: Nat) -> List<&2,Bool>:
+  match n:
+    case 0n: Nil{}
+    case 1n+m: True{} <> ones(m)
+
+# Materializing ~3 as a unary Nat before masking the other operand
+# makes even an open expression enormous. Keep the mask in bits.
+def cleared(+n: Nat, old: Nat, mask: Nat) -> Nat:
+  keep = truncate(n,xor(digits(n,mask),ones(n)))
+  value(intersect(digits(n,old),keep))
+
+def and_not(n: Nat, old: Nat, mask: Nat) -> Nat:
+  match old:
+    case 0n: cleared(n,0n,mask)
+    case 1n+t: cleared(n,1n+t,mask)
+
+def and_not_bits(+n: Nat, +old: Nat, +mask: Nat) ->
+  {and_not(n,old,mask) == cleared(n,old,mask) : Nat}:
+  match old:
+    case 0n: {==}
+    case 1n+t: {==}
+
 # Compare a natural with a compact pattern without constructing the
 # natural on the right. Reject any remaining high bits of the input.
 def matches(bits: List<&2,Bool>, +x: Nat) -> Bool:
