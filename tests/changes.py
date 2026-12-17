@@ -41,11 +41,16 @@ def reject_wasm(folder, record, cases, goal="Target.execution"):
     body = data[start:end]
     arities = dict(target["calls"])
     flags = {g["address"] for g in record["signature"].get("globals", [])}
+    # An empty alias list says nothing about string constants. Use the
+    # original source evidence to distinguish packed views from powers of two.
+    nodes = json.loads((folder / "capture.json").read_bytes())["nodes"]
+    views = any(n["kind"] == 14 for n in nodes)
 
     def quote(raw):
         byte_result = record["signature"]["results"] in ([6], [8])
-        images = wasm.Static(flags, set(), bool(target.get("empty_channels")),
-                             set() if target.get("static_views") else None)
+        images = None
+        if views or flags or record["signature"].get("writer"):
+            images = wasm.Static(flags, set(), views, set() if target.get("static_views") else None)
         return wasm.Body.read(Reader(raw), arities.get, [], images, byte_result).declaration(None)
 
     with tempfile.TemporaryDirectory() as work:
