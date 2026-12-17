@@ -28,6 +28,38 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## Signed lookups and conditional decisions
+
+At `4609993`, Gooxedo replayed **314 of 2,803** functions (11.20%) at
+`-O2` on `goose-to-wasm` commit `2ac9298`. **2,489 remain unverified**.
+All 305 previous proofs passed. The nine additions have source entry
+conditions, bringing the totals to 169 without a condition and 145 with
+one. Of 248 captured call pairs, 161 are unconditional, 63 have matching
+conditions and 24 refer to specializations.
+
+The new proofs check how signed table indices, byte loads and guards
+affect the returned result. The plan includes the following groups.
+
+| Area | Functions |
+|---|---|
+| Lifetime analysis | `life_value_roots`, `life_root_is_slot_container`, `life_kill_matches_root` |
+| Optimizer | `opt_key_unsigned_raw` |
+| Code generation | `cg_borrowed_sequence`, `cg_fresh_aggregate_expr`, `cg_call_sroa_return`, `cg_temp_node_pins`, `cg_terminal` |
+
+Focused checks exercised 56,276 returns and 1,907 expected traps in the
+original compiler module. They rejected 74 changed IRs and 39 changed
+Wasm bodies. [Named result expressions](contracts.md#naming-a-repeated-result-expression)
+allow repeated parts of a law to share a definition in the plan. The
+checked receipts contain the expanded expressions.
+
+The clean build took 563 seconds and full replay took another 713 with
+five workers. Replay included 264 runtime cases, five compiled programs
+and a compiler self-build. M0 through M6 passed, as did the report,
+emission and specialization mutation suites. Of 320 projections, six
+await body proofs. Five of those decode in this snapshot. The remaining
+one, `expansion_query`, returns an integer after checking static text.
+The [queue](coverage-plan.md) includes all six among the remaining bodies.
+
 ## Packed values and signed table arguments
 
 At `9245d67`, Gooxedo replayed **305 of 2,803** functions (10.88%) on
