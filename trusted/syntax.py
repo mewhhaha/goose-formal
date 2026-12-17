@@ -152,17 +152,22 @@ class Parser:
             return name, ty, self.expression()
         return name, ty
 
-    def signature(self):
+    def signature(self, type_args=()):
         self.take("fn")
         name = self.name()
+        if type_args:
+            self.take("<")
+            names = self.series(self.name, ">")
+            self.take(">")
+            require([v[1] for v in names] == [n for n, _ in type_args], "different generic parameters")
         self.take("(")
         params = self.series(self.parameter, ")")
         self.take(")")
         results = self.series(self.type_name, "{") if self.accept("->") else ()
         return name, params, results
 
-    def function(self):
-        return (*self.signature(), self.block())
+    def function(self, type_args=()):
+        return (*self.signature(type_args), self.block())
 
     def initializer(self):
         name = None
@@ -511,7 +516,8 @@ class Checked:
             i -= 1
         exported = bool(i and parser.tokens[i - 1][1] == "export")
         require(exported == bool(decl["flags"] & 4), "export flag differs from source")
-        parsed = parser.function()
+        type_args = f.get("type_args", ())
+        parsed = parser.function(type_args)
         name = parsed[0][1]
         require(name == f["function"], "function name differs from source")
         if wasm and exported and alias:
@@ -521,6 +527,17 @@ class Checked:
                        for p in self.children(decl["first"]))
         results = tuple("u8[:]" if f.get("slice_result") == k else TYPES[k][0] if k in TYPES
                         else f["product"]["name"] for k in f["results"])
+        if type_args:
+            # Compare the template spelling as well as the inferred
+            # concrete types. The body is still checked expression by expression.
+            actual = {name: TYPES[k][0] for name, k in type_args}
+            words = tuple(self.at(self.nodes[v["left"]])[1] for v in self.children(decl["first"]))
+            outputs = tuple(self.at(v)[1] for v in self.children(decl["left"]))
+            require(tuple(actual.get(w, w) for w in words) == tuple(v[1] for v in params)
+                    and tuple(actual.get(w, w) for w in outputs) == results,
+                    "generic type arguments differ from the checked signature")
+            params = tuple((v[0], w) for v, w in zip(params, words))
+            results = outputs
         self.bindings = {self.at(v)[1]: v["symbol"] for v in self.children(decl["first"])}
         expected = self.at(decl), params, results, self.shape(decl["right"])
         require(parsed == expected, f"{f['function']} differs from checked syntax")

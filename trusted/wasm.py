@@ -738,16 +738,17 @@ def decode(ir, captured, source, indices, module):
     functions = captured.evidence["functions"]
     returned_slice = captured.returns_view and len(captured.results) == 1 and not captured.product
     buffers = captured.parameters.count(12) + sum(t["row"] == 6 for t in captured.tables.values())
-    located = {}
-    for fn in functions:
-        if fn["index"] and fn["root"] not in indices:
-            continue
-        path = Path(ir["sources"][fn["source"]])
-        reader, meta = locate(ir, fn, path if fn["index"] else source, indices, module)
-        index = meta["function_index"]
-        expect(index not in located, "two declarations mapped to the same body")
-        located[index] = reader, meta
-    main = next(iter(located))
+    reader, meta = locate(ir, functions[0], source, indices, module)
+    main = meta["function_index"]
+    located = {main: (reader, meta)}
+    # Inlining can leave an unused out-of-line specialization with a
+    # different ABI. Resolve its signature only on an actual call edge.
+    candidates = {}
+    for fn in functions[1:]:
+        if fn["root"] in indices:
+            index = indices[fn["root"]]
+            expect(index != main and index not in candidates, "two declarations mapped to the same body")
+            candidates[index] = fn
     bodies = {}
     active = set()
     empty_views = any(n["kind"] == 14 for n in captured.evidence["nodes"])
@@ -769,6 +770,9 @@ def decode(ir, captured, source, indices, module):
             calls = []
 
             def call(j):
+                if j not in located and j in candidates:
+                    fn = candidates[j]
+                    located[j] = locate(ir, fn, Path(ir["sources"][fn["source"]]), indices, module)
                 if (captured.memory or captured.globals) and j not in located:
                     # The runtime can forward a store or resolve a
                     # pointer before a load. Bind the actual code and

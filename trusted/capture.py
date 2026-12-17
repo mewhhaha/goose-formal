@@ -821,6 +821,57 @@ class Projection:
                                     "node": n["id"]}
         return slot
 
+    def scalar_template(self, fn, params, entry):
+        """Recover an inferred scalar instantiation from its checked template."""
+        origin = row(self.nodes, fn["origin"])
+        if not origin["flags"] & 128:
+            return
+        self.record(origin)
+        require(origin["kind"] == 3 and origin["token"] == fn["token"] and origin["origin"] == -1
+                and origin["flags"] & (4 | 8 | 65536) == 0 and origin["third"] >= 0
+                and row(self.nodes, origin["right"])["token"] == row(self.nodes, fn["right"])["token"],
+                "wrong generic declaration")
+        formals = {}
+        for formal in chain(self.nodes, origin["third"]):
+            name = self.record(formal)["text"]
+            symbol = row(self.symbols, formal["symbol"])
+            ty = row(self.types, formal["type_id"])
+            require(formal["kind"] == 42 and name not in formals
+                    and (symbol["owner"], symbol["node"], symbol["type_id"], symbol["flags"]) ==
+                    (origin["id"], formal["id"], formal["type_id"], 16)
+                    and ty["kind"] == 11 and ty["declaration"] == formal["id"], "invalid type parameter")
+            formals[name] = formal
+        inferred = {}
+
+        def annotation(declared, actual, concrete, result=False):
+            word = self.record(declared)["text"]
+            self.record(actual)
+            require(declared["token"] == actual["token"] and declared["kind"] == actual["kind"] == 38
+                    and concrete == actual["type_id"] and concrete in TYPES and concrete != 12,
+                    "invalid specialized scalar annotation")
+            if word in formals:
+                variable = formals[word]
+                require(declared["symbol"] == variable["symbol"] and declared["type_id"] == variable["type_id"]
+                        and (not result or word in inferred) and inferred.setdefault(word, concrete) == concrete,
+                        "inconsistent scalar type argument")
+            else:
+                require(word == TYPES[concrete][0] and declared["type_id"] == concrete,
+                        "specialized concrete type changed")
+
+        form = list(chain(self.nodes, origin["first"]))
+        require(len(form) == len(params), "wrong generic parameter count")
+        for old, new in zip(form, params):
+            self.record(old)
+            require(old["kind"] == 4 and old["right"] == new["right"] == -1 and old["token"] == new["token"],
+                    "wrong specialized parameter")
+            annotation(row(self.nodes, old["left"]), row(self.nodes, new["left"]), new["type_id"])
+        results = list(chain(self.nodes, origin["left"]))
+        require(len(results) == len(entry["results"]), "wrong generic return count")
+        for old, new in zip(results, chain(self.nodes, fn["left"])):
+            annotation(old, new, new["type_id"], True)
+        require(formals.keys() == inferred.keys(), "not all scalar type arguments are inferred")
+        entry["type_args"] = [[key, inferred[key]] for key in formals]
+
     def function(self, fn):
         key = fn["id"]
         require(key not in self.active, "recursive call graph")
@@ -961,6 +1012,9 @@ class Projection:
         entry = {"root": key, "function": token["text"], "source": token["source"],
                  "index": len(self.functions), "params": [p["type_id"] for p in params],
                  "slots": slots, "results": results, "reference": ref}
+        if (fn["origin"] >= 0 and entry["index"] and
+                all(t in TYPES and t != 12 for t in entry["params"] + results)):
+            self.scalar_template(fn, params, entry)
         if integer_slices:
             entry["integer_slices"] = [[k, v] for k, v in integer_slices.items()]
         if slice_id is not None:
