@@ -34,6 +34,6 @@ def Safety.total(d,p,k,ok):
   R.value_result(Model.run(d,p,k),P.admitted(Model.run(d,p,k),
     G.eval(E.entry(),C.inputs(d,p,k),S.Exact{}),L.domain(d,p,k),ok))
 
-# The witness reaches the second slice with offset and slot zero.
+# The witness reaches the second slice with a nonzero offset and slot.
 def Safety.satisfiable():
-  ([[0n]],[[7n]],0n,{==})
+  ([[1n]],[[9n],[8n],[7n]],1n,{==})

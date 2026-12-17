@@ -892,13 +892,14 @@ def test(op: Math, +k: Nat, x: Nat, y: Nat) -> Bool:
     case Minus{}:
       representable(k,Nat.add(x,Z.weight(k)),y)
 
-# The difference of two values in [0,H) belongs to (-H,H).
-# Avoid reducing two copies of H for small unsigned inputs widened to
-# signed words. SignedMath.quick proves equivalence to the rank test.
+# For operands in [0,H), the sum fits exactly when it is below H
+# and the difference always fits. Avoid materializing the sign weight.
+# SignedMath.quick proves equivalence to the signed rank test.
 def nonzero(op: Math, +k: Nat, +x: Nat, +y: Nat) -> Bool:
   match op:
     case Plus{}:
-      test(Plus{},k,rank(k,x),rank(k,y))
+      Bool.pick(Bool,Bool.or(Z.high(k,x),Z.high(k,y)),
+        test(Plus{},k,rank(k,x),rank(k,y)),Bool.not(Z.high(k,Nat.add(x,y))))
     case Minus{}:
       Bool.or(Bool.not(Bool.or(Z.high(k,x),Z.high(k,y))),
               test(Minus{},k,rank(k,x),rank(k,y)))

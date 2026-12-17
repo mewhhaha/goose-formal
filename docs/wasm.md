@@ -289,7 +289,11 @@ natural sums before subtracting and require a rank in [0, 2H).
 makes the machine result satisfy the corresponding integer equation.
 `SignedMath.complete` proves that any candidate rank in range satisfying
 the equation makes the interval test pass. `SignedMath.correct` connects
-that test to two shortcuts. Adding or subtracting zero always fits.
+that test to cheaper checks. Adding or subtracting zero always fits.
+For two nonnegative operands, `SignedMath.small_sum` cancels the shared
+rank offsets and tests whether the natural sum is below H. This lets
+the [paged lookup](../examples/tables/paged) check a concrete nonzero
+offset and slot without constructing the 64-bit sign weight.
 Subtracting two nonnegative operands also fits because their difference
 lies between 1 − H and H − 1. This lets the [hexadecimal decoder
 proof](../examples/lexer/hex) evaluate the digit cases without computing

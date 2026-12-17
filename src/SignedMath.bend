@@ -210,11 +210,41 @@ def shortcut(+k: Nat, +x: Nat, +y: Nat, +sx: Bool, +sy: Bool,
     case True{} _:
       {==}
 
+# For two nonnegative operands the rank sum is 2*h + (x+y).
+# Its lower bound h is automatic. Removing the two common offsets
+# from the strict upper bound leaves x+y < h.
+def small_sum(+k: Nat, +x: Nat, +y: Nat) ->
+  {S.test(S.Plus{},k,Nat.add(Z.weight(k),x),Nat.add(Z.weight(k),y)) ==
+    Bool.not(Z.high(k,Nat.add(x,y))) : Bool}:
+  +h = Z.weight(k)
+  +s = Nat.add(x,y)
+  +t = Nat.add(h,s)
+  %Equal.sym(Nat,Nat.add(Nat.add(h,x),Nat.add(h,y)),Nat.add(h,t),gather(h,x,y)) :
+    {S.representable(k,_,h) == Bool.not(Z.high(k,s)) : Bool}
+  %Equal.sym(Bool,Nat.is_le(h,Nat.add(h,t)),True{},weak(h,t)) :
+    {Bool.and(_,Nat.is_lt(Nat.add(h,t),Nat.add(h,Z.weight(1n+k)))) == Bool.not(Z.high(k,s)) : Bool}
+  %Equal.sym(Cmp,Nat.cmp(Nat.add(h,t),Nat.add(h,Z.weight(1n+k))),Nat.cmp(t,Z.weight(1n+k)),
+    O.translate(h,t,Z.weight(1n+k))) : {Cmp.is_lt(_) == Bool.not(Z.high(k,s)) : Bool}
+  %O.halves(k) : {Nat.is_lt(t,_) == Bool.not(Z.high(k,s)) : Bool}
+  %Equal.sym(Cmp,Nat.cmp(t,Nat.add(h,h)),Nat.cmp(s,h),O.translate(h,s,h)) :
+    {Cmp.is_lt(_) == Bool.not(Z.high(k,s)) : Bool}
+  Equal.sym(Bool,Bool.not(Z.high(k,s)),Nat.is_lt(s,h),Z.within(k,s))
+
+def plus_shortcut(+k: Nat, +x: Nat, +y: Nat, +sx: Bool, +sy: Bool) ->
+  {S.test(S.Plus{},k,S.offset(sx,Z.weight(k),x),S.offset(sy,Z.weight(k),y)) ==
+   Bool.pick(Bool,Bool.or(sx,sy),
+     S.test(S.Plus{},k,S.offset(sx,Z.weight(k),x),S.offset(sy,Z.weight(k),y)),
+     Bool.not(Z.high(k,Nat.add(x,y)))) : Bool}:
+  match sx sy:
+    case False{} False{}: small_sum(k,x,y)
+    case False{} True{}: {==}
+    case True{} _: {==}
+
 def quick(op: S.Math, +k: Nat, +x: Nat, +y: Nat) ->
   {S.test(op,k,S.rank(k,x),S.rank(k,y)) == S.nonzero(op,k,x,y) : Bool}:
   match op:
     case S.Plus{}:
-      {==}
+      plus_shortcut(k,x,y,Z.high(k,x),Z.high(k,y))
     case S.Minus{}:
       shortcut(k,x,y,Z.high(k,x),Z.high(k,y),O.sign(k,x),O.sign(k,y))
 
