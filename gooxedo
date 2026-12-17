@@ -838,7 +838,7 @@ def report_reference(receipts):
         print("Legacy receipt without independent interpreter fingerprints.", file=sys.stderr)
 
 
-def replay_module(path, archive, kernel_only, current, check_calls):
+def replay_module(path, archive, kernel_only, current, check_calls, plan=None):
     # Rebuild the declaration inventory before consulting the supplied
     # list. A missing member must fail even if every listed file checks.
     if archive["format"] == modulecheck.TREE_FORMAT:
@@ -852,6 +852,10 @@ def replay_module(path, archive, kernel_only, current, check_calls):
     records = list(independent(lambda item: audit_archive(item, kernel_only, current), paths))
     if not kernel_only:
         requests = [original_request(receipt) for receipt in records]
+        if plan is not None:
+            # A different law for the same declaration is a different check.
+            by_name = lambda r: (r.function, r.params or "")
+            compare(sorted(plan, key=by_name), sorted(requests, key=by_name), "replayed proof plan")
         extracted = extract_many(Path(archive["source"]), requests, archive.get("optimization"),
                                  library="--library" in archive["flags"],
                                  hosted_pages=modulecheck.hosted_pages(archive["flags"]))
@@ -863,6 +867,8 @@ def replay_module(path, archive, kernel_only, current, check_calls):
     report_reference(records)
     modulecheck.summarize(archive)
     print("BendTT module replay passed without recompilation." if kernel_only else "Full module replay passed.")
+    if plan is not None and not kernel_only:
+        return extracted
 
 
 def compile_library(goosew, options, source):
@@ -872,7 +878,7 @@ def compile_library(goosew, options, source):
         return binary.read_bytes()
 
 
-def check_entry(raw, wasm, tree, level, archive=None):
+def check_entry(raw, wasm, tree, level, archive=None, previous=None):
     from trusted import entry, frontend
     inputs = {}
     report = frontend.check(raw, tree, archive=archive, wasm=wasm, projections={"entry": (entry, inputs)})
@@ -881,6 +887,11 @@ def check_entry(raw, wasm, tree, level, archive=None):
     folder, proof = frontend_proof("entry", entry.proofs(inputs["shapes"]), entry.LIBRARIES, report)
     entry.audit(inputs["shapes"], proof)
     saved = frontend.projection_receipt(entry.FORMAT, inputs, report, level, proof)
+    if previous is not None:
+        frontend.compare_projection(json.loads(previous.read_bytes(), object_pairs_hook=unique_keys), saved)
+        compare(saved["proof_sha256"], digest((previous.parent / "Proof.bendtt").read_bytes()),
+                "archived entry proof")
+        return previous, report["checks"]
     receipt = folder / "entry.json"
     receipt.write_text(json.dumps(saved) + "\n")
     print(receipt, flush=True)
@@ -964,8 +975,10 @@ def verify_batch(requests, extractions, archive, progress, wasm, tree, complete,
         return path, index
 
 
+COMPILER_REPORT = "gooxedo-compiler-check-1"
 EVENTS = {"cg_record", "cg_control", "cg_get", "cg_set", "cg_save", "cg_tee"}
 EMITTERS = EVENTS | {"cg_local", "wb_byte", "wb_op", "wb_u", "wb_pair", "wb_triplet"}
+DEMO = ROOT / "examples/arithmetic"
 
 
 def compiler_samples(folder, extracted, level):
@@ -987,8 +1000,7 @@ def compiler_samples(folder, extracted, level):
     return samples
 
 
-def compiler_check(root, programs, level, resume, all_planned, self_compile):
-    """Verify selected selfhost bodies, then execute that exact build as a compiler."""
+def compiler_inputs(root, level, all_planned):
     runner = root / "scripts/run_wasm.mjs"
     tree = root / "selfhost"
     source = tree / "main.goose"
@@ -1000,14 +1012,38 @@ def compiler_check(root, programs, level, resume, all_planned, self_compile):
     os.environ.setdefault("GOOXEDO_JOBS", "4")
     goosew, tool = compiler()
     BUILD.mkdir(exist_ok=True)
-    progress = checkpoints.Checkpoints(BUILD, resume)
     plan = read_plan(ROOT / "examples/compiler.json", source)
     emitters = [r for r in plan if r.function in EMITTERS]
     compare(sorted(EMITTERS), sorted(r.function for r in emitters), "compiler proof plan")
-    requests = plan if all_planned else emitters
-    demo = ROOT / "examples/arithmetic"
+    return goosew, tool, runner, tree, source, plan if all_planned else emitters
+
+
+def compiler_calls(folder, index):
+    group = [fn for fn in index["functions"] if fn["function"] in EMITTERS]
+    compare(sorted(EMITTERS), sorted(fn["function"] for fn in group), "compiler emission group")
+    print(f"Checking calls within {len(group)} compiler functions", flush=True)
+    print(*modulecheck.group_obligations(folder, group), sep="\n")
+    calls = modulecheck.compiler_obligations(folder, index)
+    print(f"Matched all {calls['pairs']} captured caller-callee pairs across {len(index['functions'])} proofs, "
+          f"including {calls['conditional']} conditional and {calls['specialized_pairs']} specialized pairs.",
+          flush=True)
+    return calls
+
+
+def compiler_summary(path, index, entry, interfaces, calls, samples, rebuilt, results):
+    return {"format": COMPILER_REPORT, "compiler": str(path), "entry": str(entry),
+            "goosew": index["goosew"], "optimization": index["optimization"], "wasm_sha256": index["wasm_sha256"],
+            "functions": [f["function"] for f in index["functions"]], "unproved": len(index["unproved"]),
+            "call_group": sorted(EMITTERS), "runtime_cases": samples, "programs": results,
+            "calls": calls, "interfaces": interfaces, "self_compile": rebuilt}
+
+
+def compiler_check(root, programs, level, resume, all_planned, self_compile):
+    """Verify selected selfhost bodies, then execute that exact build as a compiler."""
+    goosew, _, runner, tree, source, requests = compiler_inputs(root, level, all_planned)
+    progress = checkpoints.Checkpoints(BUILD, resume)
     libraries = []
-    for src, contracts in [(demo / "arithmetic.goose", demo / "plan.json"), *programs]:
+    for src, contracts in [(DEMO / "arithmetic.goose", DEMO / "plan.json"), *programs]:
         src = src.resolve(strict=True)
         libraries.append((src, read_plan(contracts.resolve(), src)))
     folder = Path(tempfile.mkdtemp(prefix="compiler-", dir=BUILD))
@@ -1018,23 +1054,32 @@ def compiler_check(root, programs, level, resume, all_planned, self_compile):
     samples = compiler_samples(folder, extracted, level)
     path, index = verify_batch(requests, extracted, folder, progress, True, tree, False, False)
     del extracted
-    group = [fn for fn in index["functions"] if fn["function"] in EMITTERS]
-    compare(sorted(EMITTERS), sorted(fn["function"] for fn in group), "compiler emission group")
-    print(f"Checking calls within {len(group)} compiler functions", flush=True)
-    print(*modulecheck.group_obligations(folder, group), sep="\n")
-    calls = modulecheck.compiler_obligations(folder, index)
-    print(f"Matched all {calls['pairs']} captured caller-callee pairs across {len(requests)} proofs, "
-          f"including {calls['conditional']} conditional and {calls['specialized_pairs']} specialized pairs.",
-          flush=True)
+    calls = compiler_calls(folder, index)
     wasm = (folder / "Module.wasm").read_bytes()
     compare(index["wasm_sha256"], digest(wasm), "compiler under test")
     entry, interfaces = check_entry((folder / "Checked.json").read_bytes(), wasm, tree, level, index)
     print(f"Checked {interfaces['functions']} declarations, {interfaces['wasm_signatures']} Wasm signatures "
           f"and {interfaces.get('wasm_specializations', 0)} specialized signatures.", flush=True)
 
-    # Only the freshly built compiler is executed. A self-build checks
-    # reproducibility and does not add body proofs to the inventory.
+    def verified_programs():
+        for src, jobs in libraries:
+            print(f"Checking compiler output for {src}", flush=True)
+            program = Path(tempfile.mkdtemp(prefix="module-", dir=BUILD))
+            compiled = extract_many(src, jobs, level, program)
+            yield verify_batch(jobs, compiled, program, progress, True, None, True, True)
+
     command = hosted_command(runner, folder / "Module.wasm", goosew)
+    rebuilt, results = run_compiler(command, path, index, self_compile, verified_programs())
+    summary = compiler_summary(path, index, entry, interfaces, calls, samples, rebuilt, results)
+    out = folder / "compiler-check.json"
+    out.write_text(json.dumps(summary, indent=2) + "\n")
+    print(f"Checked {len(requests)} compiler bodies, {sum(samples.values())} runtime cases "
+          f"and {len(results)} compiled program(s). {len(index['unproved'])} compiler bodies remain outside this run.")
+    print(out)
+
+
+def run_compiler(command, path, index, self_compile, programs):
+    """Compare every hosted output against the module whose proofs just passed."""
     rebuilt = None
     if self_compile:
         print("Rebuilding the compiler with its own Wasm module", flush=True)
@@ -1042,24 +1087,83 @@ def compiler_check(root, programs, level, resume, all_planned, self_compile):
         rebuilt["regions_sha256"] = modulecheck.REGIONS_SHA256
         print("Self-compilation reproduced the checked IR, function bindings and Wasm.", flush=True)
     results = []
-    for src, jobs in libraries:
-        print(f"Checking compiler output for {src}", flush=True)
-        program = Path(tempfile.mkdtemp(prefix="module-", dir=BUILD))
-        extracted = extract_many(src, jobs, level, program)
-        module, original = verify_batch(jobs, extracted, program, progress, True, None, True, True)
+    for module, original in programs:
         result = compare_program(command, module, original)
-        results.append({"source": str(src), "module": str(module), "functions": len(jobs), **result})
+        results.append({"source": original["source"], "module": str(module),
+                        "functions": len(original["functions"]), **result})
         print("Hosted compiler reproduced the checked IR, function bindings and Wasm.", flush=True)
-    summary = {"format": "gooxedo-compiler-check-1", "compiler": str(path), "entry": str(entry),
-               "goosew": tool, "optimization": level, "wasm_sha256": index["wasm_sha256"],
-               "functions": [f["function"] for f in index["functions"]], "unproved": len(index["unproved"]),
-               "call_group": sorted(EMITTERS), "runtime_cases": samples, "programs": results,
-               "calls": calls, "interfaces": interfaces, "self_compile": rebuilt}
-    out = folder / "compiler-check.json"
-    out.write_text(json.dumps(summary, indent=2) + "\n")
-    print(f"Checked {len(requests)} compiler bodies, {sum(samples.values())} runtime cases "
-          f"and {len(results)} compiled program(s). {len(index['unproved'])} compiler bodies remain outside this run.")
-    print(out)
+    return rebuilt, results
+
+
+def replay_compiler(saved, root):
+    """Recheck the linked compiler, entry proof and complete program receipts."""
+    level = saved["optimization"]
+    if type(level) is not int or level not in (0, 2):
+        raise ValueError("invalid compiler report optimization")
+    if (not isinstance(saved["programs"], list) or not saved["programs"]
+            or any(not isinstance(spec, dict) for spec in saved["programs"])):
+        raise ValueError("missing compiler report programs")
+    path = Path(saved["compiler"])
+    entry = Path(saved["entry"])
+    index = json.loads(path.read_bytes(), object_pairs_hook=unique_keys)
+    all_planned = len(index["functions"]) != len(EMITTERS)
+    goosew, tool, runner, tree, source, plan = compiler_inputs(root, level, all_planned)
+    compare((modulecheck.TREE_FORMAT, str(tree), str(source), True, level, tool),
+            (index["format"], index["tree"], index["source"], index["wasm"], index["optimization"], index["goosew"]),
+            "compiler checkout and build")
+    compare(modulecheck.SELFHOST_PAGES, modulecheck.hosted_pages(index["flags"]), "compiler memory profile")
+    compare(sorted(r.function for r in plan), sorted(item["function"] for item in index["functions"]),
+            "compiler plan membership")
+    compare(index["wasm_sha256"], saved["wasm_sha256"], "compiler binary")
+    compare(tool, saved["goosew"], "compiler tool")
+    compare(len(index["unproved"]), saved["unproved"], "compiler exclusions")
+    if saved["self_compile"] is not None:
+        compare((index["ir_sha256"], index["wasm_sha256"], modulecheck.REGIONS_SHA256),
+                (saved["self_compile"]["ir_sha256"], saved["self_compile"]["wasm_sha256"],
+                 saved["self_compile"]["regions_sha256"]), "compiler self-build")
+    compare([f["function"] for f in index["functions"]], saved["functions"], "compiler body list")
+    compare(sorted(EMITTERS), saved["call_group"], "compiler call group")
+    compare(str(DEMO / "arithmetic.goose"), saved["programs"][0]["source"], "first compiler program")
+    programs = []
+    for spec in saved["programs"]:
+        module = Path(spec["module"])
+        original = json.loads(module.read_bytes(), object_pairs_hook=unique_keys)
+        compare((modulecheck.FORMAT, True, level, tool, spec["source"], spec["ir_sha256"], spec["wasm_sha256"]),
+                (original["format"], original["wasm"], original["optimization"], original["goosew"],
+                 original["source"], original["ir_sha256"], original["wasm_sha256"]), "compiler program")
+        compare(len(original["functions"]), spec["functions"], "compiler program coverage")
+        programs.append((module, original))
+
+    def replayed_programs():
+        for i, (module, original) in enumerate(programs):
+            demo = read_plan(DEMO / "plan.json", DEMO / "arithmetic.goose") if i == 0 else None
+            replay_module(module, original, False, True, True, demo)
+            yield module, original
+
+    print(f"Replaying {len(plan)} compiler proofs at -O{level} with {goosew}", flush=True)
+    extracted = replay_module(path, index, False, True, False, plan)
+    calls = compiler_calls(path.parent, index)
+    compare(calls, saved["calls"], "compiler calls")
+    # Never execute bytes from an archive or a runner named by a report.
+    # The fresh extraction passed the same checks as every saved member.
+    wasm = extracted[0][2][1]
+    compare(index["wasm_sha256"], digest(wasm), "rebuilt compiler")
+    raw = (path.parent / "Checked.json").read_bytes()
+    compare(index["ir_sha256"], digest(raw), "compiler checked IR")
+    _, interfaces = check_entry(raw, wasm, tree, level, index, entry)
+    del raw
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        binary = Path(tmp) / "Module.wasm"
+        binary.write_bytes(wasm)
+        samples = compiler_samples(binary.parent, extracted, level)
+        del extracted
+        command = hosted_command(runner, binary, goosew)
+        rebuilt, results = run_compiler(command, path, index, saved["self_compile"] is not None, replayed_programs())
+    actual = compiler_summary(path, index, entry, interfaces, calls, samples, rebuilt, results)
+    compare(actual, saved, "compiler report")
+    if json.dumps(actual, sort_keys=True) != json.dumps(saved, sort_keys=True):
+        raise ValueError("wrong value types in compiler report")
+    print(f"Full compiler replay passed for {len(plan)} bodies and {len(results)} compiled program(s).")
 
 
 def projection_models():
@@ -1094,8 +1198,15 @@ def replay_projection(path, saved, label, model):
     print(f"Replayed {count} {'proof' if count == 1 else 'proofs'} for {label}.")
 
 
-def replay(path, kernel_only, current, check_calls=False):
-    archive = json.loads(path.read_text())
+def replay(path, kernel_only, current, check_calls=False, checkout=None):
+    archive = json.loads(path.read_text(), object_pairs_hook=unique_keys)
+    if archive["format"] == COMPILER_REPORT:
+        if kernel_only:
+            raise ValueError("compiler reports require compilation and execution. "
+                             "Use --kernel-only on the linked module.json receipts for proof-only replay.")
+        return replay_compiler(archive, (checkout or ROOT.parent / "goose-to-wasm").resolve())
+    if checkout:
+        raise ValueError("--checkout applies only to compiler reports")
     if archive["format"] in (modulecheck.FORMAT, modulecheck.TREE_FORMAT):
         return replay_module(path, archive, kernel_only, current, check_calls)
     if check_calls:
@@ -1234,8 +1345,10 @@ def main():
     cmd.add_argument("--tree", type=Path, help="consider checked sources under this directory")
     cmd.add_argument("-O", type=int, choices=(0, 1, 2), help="check the IR with library build flags")
     cmd.add_argument("--json", action="store_true", help="include every declaration and diagnostic")
-    cmd = sub.add_parser("replay", help="check a saved receipt and reproduce the proof")
+    cmd = sub.add_parser("replay", help="reproduce a saved proof, module or compiler run")
     cmd.add_argument("receipt", type=Path)
+    cmd.add_argument("--checkout", type=Path,
+                     help="trusted goose-to-wasm checkout to replay a compiler report (default ../goose-to-wasm)")
     cmd.add_argument("--kernel-only", action="store_true",
                      help="check the saved proof without the original source or compilers")
     cmd.add_argument("--check-calls", action="store_true", help="match conditional calls across all module proofs")
@@ -1488,7 +1601,7 @@ def main():
         print(f"Source predicate agrees with {target} for {record['function']}")
         return
     if args.command == "replay":
-        replay(args.receipt.resolve(), args.kernel_only, args.require_current, args.check_calls)
+        replay(args.receipt.resolve(), args.kernel_only, args.require_current, args.check_calls, args.checkout)
         return
     if args.command == "survey":
         survey(args.source.resolve(), args.tree.resolve() if args.tree else None, args.O, args.json, args.library)

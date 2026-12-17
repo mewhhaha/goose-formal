@@ -217,9 +217,17 @@ Replay reconstructs the supported options from local constants. The
 inventory checks the compiled memory limit. The startup and body checks use the
 same module. Runtime probes temporarily expose private helpers to the
 host. Compilation uses the original bytes. The local compiler, checkout,
-Node host and proof toolchain must be trusted. The summary records the
-paths and digests for a run. Replaying a module receipt alone does not
-repeat the runtime tests or compare the two compilers.
+Node host and proof toolchain must be trusted.
+
+Replaying `compiler-check.json` requires the current plan for the
+selected compiler bodies and the arithmetic example. It checks all
+linked receipts, regenerates the entry proof, runs the probes on freshly
+compiled bytes, and repeats the requested self-build and program
+comparisons. The runner comes from the locally selected checkout. The
+report describes which optional checks to run. Keep a trusted copy or
+digest if you need to establish that no optional program or self-build
+was dropped. Replaying a module receipt alone does not repeat the runtime
+tests or compare the two compilers.
 
 For generated callees without a separate top-level declaration, the
 [specialization check](../trusted/specializations.py) only accepts leaf

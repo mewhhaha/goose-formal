@@ -864,20 +864,32 @@ Set `GOOXEDO_JOBS` to adjust the default of four parallel checks. After
 an interruption add `--resume SHA256` with the last printed checkpoint
 from your own run. The kernel rechecks reused proofs.
 
-The last line on success names `compiler-check.json`. This report links
-the compiler, entry and program receipts. Its `interfaces` field counts
-declaration, call and ABI checks across the tree. The `functions` field
-lists the compiler bodies with proofs. Use `./gooxedo replay PATH
---require-current` on those receipts, or rerun the command to repeat the
-runtime checks and cross-compiler comparisons. The proofs apply to the
+The last line on success names `compiler-check.json`. Pass that path
+to `replay` to recheck the full run, including any self-build and
+additional programs.
+
+```sh
+./gooxedo replay path/to/compiler-check.json --checkout ../goose-to-wasm
+```
+
+Keep the original receipts, sources and proof files in place. Replay
+uses your local checkout (default `../goose-to-wasm`) to rebuild the
+compiler and repeat the probes and output comparisons. It requires
+current member receipts. For offline proof checking, use
+`./gooxedo replay path/to/module.json --kernel-only --require-current`
+on the linked compiler or program receipts.
+
+The report's `interfaces` field counts declaration, call and ABI checks
+across the tree. The `functions` field lists the compiler bodies with
+proofs. The proofs apply to the
 named bodies under the [storage assumptions](docs/trust.md#compiler-event-recording).
 The byte comparisons apply to the supplied programs. Neither establishes
 correctness of the entire compiler.
 
 For a regression test, pass that report path to `python3 tests/compiler.py`.
-It removes a nested writer from the call check and builds a temporary copy
-of the compiler that emits `local.set` instead of `local.get`. Both changes
-must be rejected.
+It alters the report, removes a nested writer from the call check and
+builds a temporary copy of the compiler that emits `local.set` instead of
+`local.get`. Each change must be rejected.
 
 ### Measure the compiler plan separately
 

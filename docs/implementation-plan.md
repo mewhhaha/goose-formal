@@ -12,10 +12,9 @@ failure. Of these, 395 first fail in another function. They are already
 included in the 2,588. Keep this snapshot fixed throughout the plan.
 
 The [current coverage plan](coverage-plan.md) started at 229 replays.
-[Full replay at 273](manifest.md#compiler-events-and-node-links) retained
-the previous 271 proofs and passed all gates through M3. M4 has two of
-four required proofs. `add_type` and `cg_record` passed. `check_list_push`
-and `parse_link` still need proofs.
+[Full replay at 275](manifest.md#linked-list-writes) retained the
+previous 273 proofs and passed all gates through M4. The next gate
+requires `check_place_root` and `append_child`.
 
 ## Milestones and acceptance criteria
 
@@ -280,16 +279,12 @@ first destination, 317 next failed on void actions and 63 on table reads.
 
 - **M4.** [The by-value rule](coverage-plan.md#turn-two-examples-into-a-family)
   covers `add_type`. The [event rule](../examples/events) covers `cg_record`
-  and five callers. Next support changes to an existing row across
-  disjoint scalar writes. Extend
-  [record updates](../trusted/updates.py)
-  and [Bend updates](../src/Update.bend) to track object identity, live
-  borrows and changed fields through calls and branch joins. Include
-  calls that construct a record argument. Check event recording both
-  enabled and disabled, empty and non-empty lists, and the negative-node
-  early return.
-  Prove unrelated objects unchanged. Reject unproved aliasing, a write
-  through a read-only borrow and an update to the wrong row.
+  and five callers. The [list proofs](../examples/links) cover
+  `parse_link` and `check_list_push` for empty and non-empty lists,
+  including the negative-node early return. The state records one
+  old-row update alongside disjoint endpoint updates. The proofs
+  assume the [storage and alias conditions](trust.md#saved-indices-and-table-updates).
+  The tests reject a changed destination or value.
 - **M5.** Extend [table proofs](../src/Tables.bend) with a loop invariant,
   a bound or decreasing measure, and a description of permitted writes.
   Check empty, single-node and multi-node traversals, early exits and

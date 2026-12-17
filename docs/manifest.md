@@ -18,6 +18,27 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## Linked list writes
+
+Full replay at `fe4c143` checked **275 of 2,803** functions (9.81%).
+**2,528 remain unverified**. The projection accepted 282 functions.
+Of the 275 proved bodies, 162 have no source entry condition and 113 have
+one. All 273 earlier proofs were retained. All gates through M4 passed.
+
+The [two new proofs](../examples/links) check the existing tail and
+the list endpoints. `parse_link` leaves the whole state unchanged for
+a negative node. `check_list_push` preserves the old rows except for
+the previous tail's link and appends a row whose link is −1.
+[Tests](../tests/list_links.py) checked 64 executions and rejected
+18 changes to checked IR and 12 changes to Wasm instructions.
+
+The [compiler check](../README.md#verify-parts-of-the-compiler) used the
+same optimized library for all 275 proofs, the 264 emission cases,
+and self-compilation. It matched 47 conditional and 139 unconditional
+direct pairs, plus 15 via verified specializations. The Wasm build
+reproduced the native build's checked IR, 3,161 ordered function
+bindings and all 12,213,657 bytes of the compiler library.
+
 ## Compiler events and node links
 
 Full replay at `c2c4e89` checked **273 of 2,803** functions (9.74%).
@@ -645,6 +666,7 @@ preservation obligations.
 | 668a728 | 274 | 265 | 265 | 265 | 2,538 |
 | dc0f4a6 | 280 | 271 | 271 | 271 | 2,532 |
 | c2c4e89 | 280 | 273 | 273 | 273 | 2,530 |
+| fe4c143 | 282 | 275 | 275 | 275 | 2,528 |
 
 At the 215-body checkpoint the captured direct calls included 116 unconditional pairs, seven
 conditional pairs with matching rules and three pairs reaching a

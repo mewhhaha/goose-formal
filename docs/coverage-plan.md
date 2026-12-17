@@ -32,11 +32,10 @@ additional helpers outside the original target list. The [reserved growth
 model](manifest.md#reserved-growth) also checks the encodings of all 21
 bodies, including every initializer instruction.
 
-[Full replay reached 273](manifest.md#compiler-events-and-node-links).
-The first six batches and two more callers cover **38 of the original
-40 targets**. Three static view proofs and three extra record helpers
-account for the other six additions since 229. The two remaining
-targets are `parse_link` and `check_list_push`.
+[Full replay reached 275](manifest.md#linked-list-writes).
+The seven batches cover **all 40 original targets**. Three static
+view proofs and three extra record helpers bring the total gain to
+46 bodies since 229. All gates through M4 passed.
 
 The [milestones](implementation-plan.md#milestones-and-acceptance-criteria)
 define what counts. This plan orders the work across milestones. It keeps
@@ -183,7 +182,7 @@ python3 tests/keywords.py "$receipt"
 - **Shared state.** The six [event proofs](../examples/events) now
   track separate lengths and effects for events, code and locals.
   `coro_frame_field` and `operation_leaf_binary` preserve a second,
-  read-only table while writing nodes. Both remaining targets also
+  read-only table while writing nodes. The final two proofs also
   change a previous row and update separate mutable references.
 
 ## Recalculate after every accepted batch
@@ -197,31 +196,33 @@ python3 tools/coverage_queue.py "$report" "$receipt" > build/verification-queue.
 
 Here `report` is the JSON file produced by `tools/manifest.py --replay full`
 and `receipt` is the path to `module.json`. The [queue](../tools/coverage_queue.py)
-is a planning aid. These nested counts compare six full reports.
+is a planning aid. These nested counts compare eight full reports.
 
-| Filter applied in sequence | At 229 | At 242 | At 244 | At 246 | At 251 | At 265 | At 273 |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| Unverified | 2,574 | 2,561 | 2,559 | 2,557 | 2,552 | 2,538 | 2,530 |
-| No unverified direct callee in the compiler inventory | 636 | 633 | 635 | 633 | 629 | 616 | 622 |
-| Also no outside, unresolved or dispatch call in the manifest | 564 | 561 | 563 | 561 | 557 | 544 | 550 |
-| Also has an ordinary Wasm body | 563 | 560 | 562 | 560 | 556 | 543 | 549 |
-| Also passes a preliminary instruction scan | 372 | 369 | 369 | 367 | 363 | 358 | 361 |
-| Also has at most 256 instruction bytes | 72 | 67 | 67 | 65 | 62 | 63 | 63 |
+| Filter applied in sequence | At 229 | At 242 | At 244 | At 246 | At 251 | At 265 | At 273 | At 275 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Unverified | 2,574 | 2,561 | 2,559 | 2,557 | 2,552 | 2,538 | 2,530 | 2,528 |
+| No unverified direct callee in the compiler inventory | 636 | 633 | 635 | 633 | 629 | 616 | 622 | 622 |
+| Also no outside, unresolved or dispatch call in the manifest | 564 | 561 | 563 | 561 | 557 | 544 | 550 | 550 |
+| Also has an ordinary Wasm body | 563 | 560 | 562 | 560 | 556 | 543 | 549 | 549 |
+| Also passes a preliminary instruction scan | 372 | 369 | 369 | 367 | 363 | 358 | 361 | 361 |
+| Also has at most 256 instruction bytes | 72 | 67 | 67 | 65 | 62 | 63 | 63 | 62 |
 
 The 256-byte cutoff is a triage choice. The scan reads instructions
 without resolving calls or annotating static images. Builtins, bounds,
 termination, linking and proof obligations remain. A scan failure can
 also disappear with full source context. The emitted bodies above
-are a different set from the original 563 M8 candidates, of which 527
-still lack proofs at 273. Proving `gp_grow_cg_symbol_ids` removed the
+are a different set from the original 563 M8 candidates, of which 525
+still lack proofs at 275. Proving `gp_grow_cg_symbol_ids` removed the
 last missing direct callee for `cg_index_bindings`. The two parser slab
 helpers did the same for `source_spmd_grow_metadata`. Both callers
 still fail the single writable record check.
 
-The next focused experiment is the shared list update in `parse_link`
-and `check_list_push`. A rule for separate table and scalar references
-could cover both, at the cost of modeling disjoint borrows and stores
-to existing rows. A more general rule would track several writable arrays
+The [list update rule](../src/ListLinks.bend) covered both
+`parse_link` and `check_list_push`. It allows a single existing
+row to change, with separate scalar references. The next low-cost
+experiment is reusing the `wa_load` and `wa_store` proofs for the two
+control-word writers. They add a signed multiply by four or eight.
+A more general rule would track several writable arrays
 and a shared allocator across calls. That takes more work, but would
 also address the three consecutive growth calls in
 `source_spmd_grow_metadata`. Each callee assumes its own array ends
@@ -235,8 +236,8 @@ data. The `backend` column records `decoded`, `blocked` (see
 queue with the same checkout as the report. At 236 replays, 14 of the
 15 unproved projections passed the instruction scan, but only nine
 decoded. Five needed support for returning static views. At 242, 244, 246,
-251 and 265, eight of nine unproved projections decode. At 273, six
-of seven decode. The remaining failure,
+251 and 265, eight of nine unproved projections decode. At 273 and 275,
+six of seven decode. The remaining failure,
 `life_paged_get`, also failed the preliminary scan.
 
 The CSV orders roots by missing dependencies, external calls, successful

@@ -65,6 +65,30 @@ def wrong_opcode(checkout, level):
         assert "Proof directory " not in output
 
 
+def altered_reports(report, checkout):
+    """Reject changed claims before starting the expensive compiler replay."""
+    programs = report["programs"]
+    cases = [
+        ({"functions": report["functions"][1:]}, "compiler body list"),
+        ({"wasm_sha256": "0" * 64}, "compiler binary"),
+        ({"unproved": 0}, "compiler exclusions"),
+        ({"programs": []}, "missing compiler report programs"),
+        ({"programs": [dict(programs[0], ir_sha256="0" * 64)]}, "compiler program"),
+    ]
+    if report["self_compile"] is not None:
+        cases.append(({"self_compile": dict(report["self_compile"], regions_sha256="0" * 64)},
+                      "compiler self-build"))
+    with tempfile.TemporaryDirectory(dir=ROOT / "build") as directory:
+        summary = Path(directory) / "compiler-check.json"
+        for change, expected in cases:
+            summary.write_text(json.dumps(report | change))
+            failed = subprocess.run([ROOT / "gooxedo", "replay", summary, "--checkout", checkout],
+                                    text=True, capture_output=True)
+            assert failed.returncode and expected in failed.stderr, failed.stderr[-400:]
+            assert "Replaying " not in failed.stdout
+    print(f"Rejected {len(cases)} altered compiler reports.")
+
+
 def check(path):
     report = json.loads(path.read_bytes())
     module = Path(report["compiler"])
@@ -76,6 +100,7 @@ def check(path):
     assert archive["ir_sha256"] == entry["ir_sha256"]
     assert sum(report["runtime_cases"].values()) == 264
     check_group(report, module, archive)
+    altered_reports(report, checkout)
     assert entry["max_pages"] == modulecheck.SELFHOST_PAGES
     if report["self_compile"] is not None:
         # Compare actual WebAssembly memory and globals with the initializer
