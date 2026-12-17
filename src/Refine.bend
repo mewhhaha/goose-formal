@@ -637,6 +637,12 @@ def execute_simulation(e, env, m):
       refl(S.grow_scalar(G.lookup(env,array),G.lookup(env,target)))
     case G.Loop{limit, out, state, body}:
       Unit{}
+    case G.Ranked{record,keys,links,body}:
+      Unit{}
+    case G.Recur{}:
+      Unit{}
+    case G.Fold{owner,cursor,acc,tmp,gate,step}:
+      Unit{}
     case G.SignedShr{x, y}:
       strict(~S.shr_signed, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
              G.execute(y, env, S.Exact{}), G.execute(y, env, S.Modulo{m}),
@@ -817,6 +823,8 @@ def execute_simulation(e, env, m):
     case G.Return{x}:
       execute_simulation(x, env, m)
     case G.Block{x}:
+      execute_simulation(x, env, m)
+    case G.Share{x}:
       execute_simulation(x, env, m)
 
 law simulation:

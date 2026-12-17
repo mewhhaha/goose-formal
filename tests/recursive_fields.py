@@ -1,0 +1,78 @@
+"""Check both source projections of the compiler's recursive size-class query."""
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+from changes import reject_ir
+from trusted import capture, syntax
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def challenge_ir(ir, root, entry):
+    rows = ir["nodes"]
+    loop = rows[entry["fold"]["loop"]]
+    child = rows[entry["fold"]["target"]]
+    receiver = rows[child["first"]]
+    row = rows[rows[loop["right"]]["first"]]
+    guard = rows[row["next"]]
+    advance = rows[guard["next"]]
+    change = rows[rows[rows[guard["right"]]["first"]]["next"]]
+    assign = rows[rows[change["right"]]["first"]]
+    reject_ir(ir, root, [
+        (loop, "captures", root),
+        (rows[loop["left"]], "type_id", 5),
+        (row, "next", advance["id"]),
+        (guard, "third", guard["right"]),
+        (child, "symbol", receiver["symbol"]),
+        (rows[child["left"]], "symbol", receiver["symbol"]),
+        (receiver, "symbol", row["symbol"]),
+        (child, "type_id", 4),
+        (advance, "left", assign["left"]),
+        (advance, "right", guard["left"]),
+        (assign, "left", advance["left"]),
+    ])
+
+
+def check(ir, root, checked):
+    body = capture.capture_root(ir, root)
+    entry = body.evidence["functions"][0]
+    assert entry["function"] == "cc_size_class" and "fold" in entry
+    syntax.check_syntax(body.evidence, body.checked_rows,
+                        {i: Path(name).read_bytes() for i, name in enumerate(ir["sources"])})
+    challenge_ir(ir, root, entry)
+    with tempfile.TemporaryDirectory() as work:
+        path = Path(work)
+        for name in ("QueryAgreement", "FieldAgreement", "Semantics", "Goose", "Bits", "Signed"):
+            shutil.copyfile(ROOT / f"src/{name}.bend", path / f"{name}.bend")
+        with checked.open("rb") as source, (path / "Model.bend").open("wb") as out:
+            subprocess.run([ROOT / "build/extract", entry["function"], str(root)], stdin=source,
+                           stdout=out, check=True, timeout=60)
+        code = body.modules(manual_translation=True)["Capture.bend"]
+
+        def verify(program, *, reject=False):
+            (path / "Capture.bend").write_text(program)
+            flag = "--check-only" if reject else "--verdict"
+            run = subprocess.run(["bend", "QueryAgreement.bend", flag], cwd=path, text=True,
+                                 capture_output=True, timeout=180)
+            output = run.stdout + run.stderr
+            if reject:
+                assert run.returncode and "- expected : " in output and "Location: " in output, output[-600:]
+            else:
+                assert run.returncode == 0 and run.stdout.strip() == "ALL PROOFS CHECK", output[-600:]
+
+        verify(code)
+        # Keep each program well-typed. The opposite projection stays fixed.
+        changes = [
+            ("G.Recur{}", "G.Abort{}"),
+            ("G.Integer{6n}", "G.Integer{4n}"),
+            ("G.NamedPower{9n, 19n}", "G.NamedPower{9n, 18n}"),
+            ("G.Second{G.Name{11n}}", "G.Name{0n}"),
+            ("S.SignedGt{}, G.Name{10n}", "S.SignedLt{}, G.Name{10n}"),
+            ("G.Second{G.Name{16n}}", "G.Name{0n}"),
+        ]
+        for before, after in changes:
+            assert code.count(before) == 1, before
+            verify(code.replace(before, after), reject=True)
+    print(f"Bend proved recursive source agreement and rejected {len(changes)} changed projections")

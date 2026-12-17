@@ -15,6 +15,7 @@ from tools import layout_witness as L
 from tools import layout_equations as E
 from tools.coverage_queue import load_build
 from trusted import capture, wasm
+import recursive_fields
 
 
 def reject(reason, func, *args):
@@ -261,6 +262,8 @@ def check(report, module):
         name = ir["tokens"][ir["nodes"][i]["token"]]["text"]
         if name in masks:
             flag_operations(ir, wasm_module, i, index, masks.pop(name))
+        if name == "cc_size_class":
+            recursive_fields.check(ir, i, module.parent / "Checked.json")
         if name == "cg_byte_record":
             captured = capture.capture_root(ir, i)
             flag, = captured.globals

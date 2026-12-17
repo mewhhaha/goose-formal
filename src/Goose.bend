@@ -53,6 +53,9 @@ type Expr is Data:
   Shr{operand: Expr, count: Expr}
   SignedShr{operand: Expr, count: Expr}
   Loop{limit: Nat, out: Nat, state: Nat, body: Expr}
+  Ranked{record: Nat, keys: Nat, links: Nat, body: Expr}
+  Recur{}
+  Fold{owner: Nat, cursor: Nat, acc: Nat, tmp: Nat, gate: Expr, step: Expr}
   GrowScalar{array: Nat, target: Nat}
   GrowRecord{array: Nat, target: Nat, bytes: List<&2,Nat>}
   # Iterate over a slice parameter. A fall-through step supplies the
@@ -84,6 +87,7 @@ type Expr is Data:
   Let{symbol: Nat, initial: Expr, rest: Expr}
   Return{result: Expr}
   Block{body: Expr}
+  Share{value: Expr}
 
 type Env is Data:
   EmptyEnv{}
@@ -127,10 +131,57 @@ def walk(fuel: Nat, +slot: Nat, +test: Expr, +stop: Expr, +found: Expr, +step: E
     case 1n+n:
       If{test,If{stop,found,Let{slot,step,walk(n,slot,test,stop,found,step,finish)}},finish}
 
+# A continuing step returns ((accumulator, receiver), next). Bind the
+# step once, replace all three inputs, and retest the signed cursor.
+# Use one final test after the last possible row. Exhaustion is a fault.
+def fold(fuel: Nat, +owner: Nat, +cursor: Nat, +acc: Nat, +tmp: Nat,
+         +gate: Expr, +step: Expr) -> Expr:
+  match fuel:
+    case 0n:
+      Abort{}
+    case 1n+n:
+      If{gate,Let{tmp,step,
+        Let{cursor,Second{Name{tmp}},
+        Let{acc,First{First{Name{tmp}}},
+        Let{owner,Second{First{Name{tmp}}},fold(n,owner,cursor,acc,tmp,gate,step)}}}},
+        Pair{Name{acc},Name{owner}}}
+
+# A recursive query occurs only in a guarded binding. Keep the actual
+# frame and arguments, replacing the back-reference by the preceding
+# approximation of this same body. An unexpanded marker cannot execute.
+def plug(e: Expr, +links: Nat, +child: Expr) -> Expr:
+  match e:
+    case Recur{}:
+      child
+    case Fold{owner,cursor,acc,tmp,gate,step}:
+      fold(links,owner,cursor,acc,tmp,gate,plug(step,links,child))
+    case Let{slot,x,y}:
+      Let{slot,plug(x,links,child),plug(y,links,child)}
+    case If{test,yes,no}:
+      If{test,plug(yes,links,child),plug(no,links,child)}
+    case Pair{x,y}:
+      Pair{plug(x,links,child),plug(y,links,child)}
+    case Block{body}:
+      Block{plug(body,links,child)}
+    case Share{value}:
+      Share{plug(value,links,child)}
+    case Call{index,frame}:
+      Call{index,plug(frame,links,child)}
+    case other:
+      other
+
+def descend(depth: Nat, +links: Nat, +body: Expr) -> Expr:
+  match depth:
+    case 0n:
+      Abort{}
+    case 1n+n:
+      Block{plug(body,links,descend(n,links,body))}
+
 # A direct call can rebind its first argument. This only chooses
 # which of two equivalent strict bindings to use (see Refine.strict_let).
 def replaces(sym: Nat, rhs: Expr) -> Bool:
   match rhs:
+    case Share{value}: True{}
     case Update{i,c,Revise{x,y}}: True{}
     case Update{i,c,Second{x}}: True{}
     case Call{id, Let{slot, Name{prior}, body}}:
@@ -164,6 +215,12 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
     case GrowScalar{array, target}:
       S.grow_scalar(lookup(env,array),lookup(env,target))
     case Loop{limit, out, state, body}:
+      S.Fault{}
+    case Ranked{record,keys,links,body}:
+      S.Fault{}
+    case Recur{}:
+      S.Fault{}
+    case Fold{owner,cursor,acc,tmp,gate,step}:
       S.Fault{}
     case Each{src, item, index, acc, body, finish}:
       S.Fault{}
@@ -298,6 +355,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       execute(x, env, policy)
     case Block{x}:
       execute(x, env, policy)
+    case Share{x}:
+      execute(x, env, policy)
 
 # Walk and Each read a bound from the environment. Loop has a fixed
 # budget but its body can still contain a dynamic traversal. Pass True
@@ -318,6 +377,8 @@ def needs_expansion(e: Expr, +fixed: Bool) -> Bool:
       True{}
     case Loop{limit, out, state, body}:
       Bool.or(fixed,needs_expansion(body,fixed))
+    case Ranked{record,keys,links,body}:
+      True{}
     case Each{src, item, index, acc, body, finish}:
       True{}
     case Update{symbol, ordinal, value}:
@@ -414,6 +475,8 @@ def needs_expansion(e: Expr, +fixed: Bool) -> Bool:
       needs_expansion(result,fixed)
     case Block{body}:
       needs_expansion(body,fixed)
+    case Share{x}:
+      needs_expansion(x,fixed)
     case other:
       False{}
 
@@ -449,6 +512,9 @@ def expand(e: Expr, +env: Env) -> Expr:
       walk(fuel,slot,expand(test,env),expand(stop,env),expand(found,env),expand(step,env),expand(finish,env))
     case Loop{limit, out, state, body}:
       copies(limit,out,state,expand(body,env),Abort{})
+    case Ranked{record,keys,links,body}:
+      +owner = lookup(env,record)
+      descend(S.visits(S.member(owner,keys)),S.visits(S.member(owner,links)),body)
     case Each{+src, item, index, acc, body, finish}:
       iteration(lookup(env,src),src,item,index,acc,expand(body,env),expand(finish,env))
     case Update{symbol, ordinal, value}:
@@ -553,6 +619,8 @@ def expand(e: Expr, +env: Env) -> Expr:
       Return{expand(result,env)}
     case Block{body}:
       Block{expand(body,env)}
+    case Share{x}:
+      Share{expand(x,env)}
     case other:
       other
 

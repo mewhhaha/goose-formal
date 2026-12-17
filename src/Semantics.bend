@@ -639,6 +639,24 @@ def find_field(record: Atom, +ordinal: Nat) -> Value:
 
 # A walk can visit each row once and still test a final sentinel.
 # Exhaustion is a fault, never an implicit successful return.
+# Give each recursive child a fresh traversal of the same bounded
+# link table. Both re-entry and the backedge consume a strict subtree.
+type Schedule is Data:
+  Exhausted{}
+  NoChild{}
+  Query{fields: Schedule}
+  Visit{child: Schedule, rest: Schedule}
+
+def passes(n: Nat, +child: Schedule) -> Schedule:
+  match n:
+    case 0n: Exhausted{}
+    case 1n+i: Visit{child,passes(i,child)}
+
+def schedule(depth: Nat, +links: Nat) -> Schedule:
+  match depth:
+    case 0n: NoChild{}
+    case 1n+i: Query{passes(links,schedule(i,links))}
+
 def visits(table: Value) -> Nat:
   match table:
     case Good{Table{xs}}:

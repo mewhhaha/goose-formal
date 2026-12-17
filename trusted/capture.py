@@ -1230,6 +1230,14 @@ class Projection:
         if self.append_counts.get(key, 0) > 1:
             entry["append_count"] = self.append_counts[key]
         label = "tree" if entry["index"] == 0 else f"body{entry['index']}"
+        if "fold" in entry:
+            require(entry["fold"]["links"] != entry["revision"], "recursive fold cannot mutate its links")
+            index = entry["index"]
+            require(tree.count(f"fold{index}()") == 1, "expected exactly one field traversal")
+            region = tree.replace(f"fold{index}()", "fields")
+            self.definitions.append(f"def region{index}(fields: G.Expr) -> G.Expr:\n  {region}")
+            tree = (f"G.Ranked{{{entry['slots'][0]}n, {entry['revision']}n, "
+                    f"{entry['fold']['links']}n, region{index}(fold{index}())}}")
         self.definitions.append(f"def {label}() -> G.Expr:\n  G.Block{{{tree}}}")
         self.active.remove(key)
         return entry
@@ -2106,8 +2114,111 @@ class Projection:
             tree = f"{prefix}\n    {tree}}}"
         return tree
 
-    def local_choice(self, n, scope, fn=None, *, linked=False):
+    def choice_loop(self, branch):
+        """Detect a loop inside the block of an if/else update."""
+        pending = [branch]
+        seen = set()
+        while pending:
+            n = pending.pop()
+            if n["id"] in seen:
+                continue
+            seen.add(n["id"])
+            if n["kind"] == 28:
+                return True
+            if n["kind"] == 11:
+                pending.extend(chain(self.nodes, n["first"]))
+            if n["kind"] == 27:
+                pending.extend(row(self.nodes, n[k]) for k in ("right", "third") if n[k] >= 0)
+        return False
+
+    def save_result(self, fn, n, slot, value, prefixes):
+        """Evaluate one stateful expression and save both of its projections."""
+        receiver = self.functions[fn["id"]]["slots"][0]
+        temp = len(self.bindings)
+        require(-1 - n["id"] not in self.bindings, "shared stateful expression")
+        self.bindings[-1 - n["id"]] = {"slot": temp, "type": "effect", "owner": fn["id"],
+                                         "name": None, "node": n["id"]}
+        prefixes.extend([f"G.Let{{{temp}n, {value},",
+                         f"G.Let{{{receiver}n, G.Second{{G.Name{{{temp}n}}}},",
+                         f"G.Let{{{slot}n, G.First{{G.Name{{{temp}n}}}},"])
+
+    def field_fold(self, fn, loop, scope):
+        """One link, optional stateful child query, one carried local."""
+        entry = self.functions[fn["id"]]
+        owner = entry["slots"][0]
+        get = lambda part: row(self.nodes, part)
+        require(fn["id"] in self.revising and fn["flags"] & 16 and entry["results"] == [5]
+                and entry["params"] == [entry["projected"]["id"], 5]
+                and "fold" not in entry, "expected one recursive receiver and signed key")
+        require(self.record(loop)["text"] == "while" and loop["type_id"] == 0
+                and loop["third"] == loop["coerced_type"] == loop["captures"] == -1,
+                "expected an unconverted field loop")
+        gate, block = get(loop["left"]), get(loop["right"])
+        test = self.term(gate["id"], scope)
+        self.record(block)
+        require(block["kind"] == 11 and gate["type_id"] == 1, "expected a boolean loop test")
+        items = list(chain(self.nodes, block["first"]))
+        require([i["kind"] for i in items] == [10, 27, 36], "expected a row, query guard and cursor step")
+        decl, guard, advance = items
+        inner = scope.copy()
+        local, init = self.bind_row(fn, decl, inner)
+        table, borrow = self.local_rows[decl["symbol"]]
+        require(borrow and decl["symbol"] in self.live_rows, "expected a live row borrow")
+        table_slot, links = self.walk_table(entry, table)
+        require(table_slot == owner and not table.get("revise"), "expected immutable links on the receiver")
+        self.record(guard)
+        require(guard["third"] == guard["captures"] == guard["coerced_type"] == -1
+                and guard["type_id"] == 0 and get(guard["left"])["type_id"] == 1,
+                "expected a guarded child query")
+        take = self.term(guard["left"], inner)
+        body = get(guard["right"])
+        self.record(body)
+        work = list(chain(self.nodes, body["first"]))
+        require(body["kind"] == 11 and [i["kind"] for i in work] == [10, 27],
+                "expected a recursive binding and a local update")
+        child, change = work
+        invocation = get(child["right"])
+        self.record(invocation)
+        require(child["type_id"] == invocation["type_id"] == 5 and not child["flags"] & ((1 << 23) | 1)
+                and invocation["symbol"] == fn["symbol"]
+                and invocation["kind"] == 20 and invocation["coerced_type"] == invocation["captures"] == -1,
+                "expected an unchanged child result")
+        call = self.call(invocation, inner, recursive=fn)
+        nested = inner.copy()
+        bound = self.bind(fn, child, 10, nested)
+        accumulator, update = self.local_choice(change, nested, fn)
+        cursor, nxt = self.local_assign(advance, inner)
+        outer = {self.bindings[s]["slot"] for s in scope if self.bindings[s]["type"] == "i64"}
+        require(cursor != accumulator and {cursor, accumulator} <= outer,
+                "expected separate signed cursor and accumulator")
+        # Save the recursive pair before shadowing either input. Evaluation
+        # of the rest of the caller never inherits the child's local slots.
+        child_bindings = []
+        self.save_result(fn, invocation, bound, call, child_bindings)
+        selected = f"G.Pair{{{update}, G.Name{{{owner}n}}}}"
+        for prefix in reversed(child_bindings):
+            selected = f"{prefix}\n    {selected}}}"
+        keep = f"G.Pair{{G.Name{{{accumulator}n}}, G.Name{{{owner}n}}}}"
+        body = (f"G.Let{{{local}n, {init}, G.Pair{{G.If{{{take}, {selected}, {keep}}}, {nxt}}}}}")
+        # The row local is no longer live after 'body', so its slot can
+        # hold the triple used to start the next iteration.
+        entry["fold"] = {"loop": loop["id"], "target": invocation["id"], "links": links,
+                         "cursor": cursor, "accumulator": accumulator}
+        index = entry["index"]
+        self.definitions.extend([f"def gate{index}() -> G.Expr:\n  {test}",
+                                 f"def step{index}() -> G.Expr:\n  {body}"])
+        self.definitions.append(f"def fold{index}() -> G.Expr:\n  "
+                                f"G.Fold{{{owner}n, {cursor}n, {accumulator}n, {local}n, "
+                                f"gate{index}(), step{index}()}}")
+        return accumulator, f"fold{index}()"
+
+    def local_choice(self, n, scope, fn=None, *, linked=False, carry=False):
         """One outer scalar flows out of a conditional, including its unchanged arms."""
+        if carry:
+            receiver = self.functions[fn["id"]]["slots"][0]
+            if not self.choice_loop(n):
+                slot, value = self.local_choice(n, scope, fn, linked=linked)
+                return slot, f"G.Pair{{{value}, G.Name{{{receiver}n}}}}"
         self.record(n)
         require((linked or n["next"] == -1) and n["coerced_type"] == n["captures"] == -1
                 and n["type_id"] == 0, "expected a single unconverted local update")
@@ -2116,13 +2227,19 @@ class Projection:
         if n["kind"] == 11:
             actions = list(chain(self.nodes, n["first"]))
             if len(actions) == 1:
-                return self.local_choice(actions[0], scope, fn)
+                return self.local_choice(actions[0], scope, fn, carry=carry)
             require(fn is not None, "expected one local writer update")
             inner = scope.copy()
             outer = {self.bindings[s]["slot"] for s in scope}
             result = None
             prefixes = []
             for item in actions:
+                if item["kind"] == 28 and carry:
+                    slot, value = self.field_fold(fn, item, inner)
+                    require(slot in outer and result in (None, slot), "expected the carried branch result")
+                    result = slot
+                    self.save_result(fn, item, slot, f"G.Share{{{value}}}", prefixes)
+                    continue
                 if item["kind"] == 10:
                     require(not item["flags"] & (1 << 23) and
                             row(self.nodes, item["right"])["type_id"] == item["type_id"],
@@ -2141,18 +2258,22 @@ class Projection:
                 prefixes.append(f"G.Let{{{slot}n, {value},")
             require(result is not None, "missing local branch result")
             tree = f"G.Name{{{result}n}}"
+            if carry:
+                tree = f"G.Pair{{{tree}, G.Name{{{receiver}n}}}}"
             for prefix in reversed(prefixes):
                 tree = f"{prefix}\n    {tree}}}"
             return result, f"G.Block{{{tree}}}"
         require(n["kind"] == 27 and row(self.nodes, n["left"])["type_id"] == 1
                 and row(self.nodes, n["right"])["kind"] == 11, "expected a local update branch")
         test = self.term(n["left"], scope)
-        slot, yes = self.local_choice(row(self.nodes, n["right"]), scope, fn)
+        slot, yes = self.local_choice(row(self.nodes, n["right"]), scope, fn, carry=carry)
         no = f"G.Name{{{slot}n}}"
+        if carry:
+            no = f"G.Pair{{{no}, G.Name{{{receiver}n}}}}"
         if n["third"] >= 0:
             alternative = row(self.nodes, n["third"])
             require(alternative["kind"] in (11, 27), "expected an else block or conditional")
-            other, no = self.local_choice(alternative, scope, fn)
+            other, no = self.local_choice(alternative, scope, fn, carry=carry)
             require(slot == other, "conditional branches change different locals")
         return slot, f"G.If{{{test}, {yes}, {no}}}"
 
@@ -2387,8 +2508,12 @@ class Projection:
                     slot = self.bind(fn, n, 10, scope, mutable=bool(n["flags"] & 1))
                 prefixes.append(f"G.Let{{{slot}n, {value},")
             elif n["kind"] == 27 and n["third"] >= 0:
-                slot, value = self.local_choice(n, scope, fn, linked=True)
-                prefixes.append(f"G.Let{{{slot}n, {value},")
+                carry = fn["id"] in self.revising and fn["flags"] & 16 and self.choice_loop(n)
+                slot, value = self.local_choice(n, scope, fn, linked=True, carry=carry)
+                if carry:
+                    self.save_result(fn, n, slot, f"G.Share{{{value}}}", prefixes)
+                else:
+                    prefixes.append(f"G.Let{{{slot}n, {value},")
             elif n["kind"] == 27 and n["third"] == -1 and n["type_id"] == 0:
                 require(row(self.nodes, n["left"])["type_id"] == 1, "non-boolean guard")
                 cond = self.term(n["left"], scope)
@@ -2881,7 +3006,7 @@ class Projection:
             result = f"G.Pair{{{result}, G.Name{{{entry['slots'][0]}n}}}}"
         return "G.Return{" + result + "}"
 
-    def call(self, n, scope, results=None, effect=False, forward=None, emission=None, tail=False):
+    def call(self, n, scope, results=None, effect=False, forward=None, emission=None, tail=False, recursive=None):
         symbol = row(self.symbols, n["symbol"])
         args = list(chain(self.nodes, n["first"]))
         if symbol["flags"] & 64:
@@ -2905,10 +3030,16 @@ class Projection:
         if fn["flags"] & 8:
             require(not (results or effect), "external call with multiple results or effects")
             return self.intrinsic(n, fn, args, scope)
-        target = self.function(fn)
+        if recursive is not None:
+            require(fn["id"] == recursive["id"] and fn["id"] in self.active and len(args) == 2
+                    and args[0]["kind"] == 17 and args[0]["symbol"] == row(self.nodes, fn["first"])["symbol"],
+                    "expected direct recursion on the original receiver")
+            target = self.functions[fn["id"]]
+        else:
+            target = self.function(fn)
         require(not target.get("emission"), "nested record emission")
         require(bool(target["reference"] or not target["results"]) == effect, "call effect mismatch")
-        revision = target.get("revision")
+        revision = target.get("revision") if recursive is None else None
         if revision is not None and (target["results"] or forward is not None):
             require(forward is not None and (forward[1] is not None or tail), "receiver update outside a binding")
             caller, prefixes = forward
@@ -3009,7 +3140,7 @@ class Projection:
                     values[1] = (f"G.Endpoint{{{self.term(at['left'], scope)}, "
                                  f"{self.term(at['right'], scope)}}}")
                     check = f"G.Binary{{S.Le{{}}, {values[1]}, G.Length{{{values[0]}}}}}"
-        frame = f"body{target['index']}()"
+        frame = f"body{target['index']}()" if recursive is None else "G.Recur{}"
         for slot, value in reversed(list(zip(target["slots"], values))):
             frame = f"G.Let{{{slot}n, {value}, {frame}}}"
         call = f"G.Call{{{target['index']}n, {frame}}}"

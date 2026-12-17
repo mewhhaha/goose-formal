@@ -65,6 +65,12 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.GrowScalar{array,target}
     case G.Loop{limit, out, state, body}:
       G.Loop{limit,out,state,enforce(body,rules)}
+    case G.Ranked{record,keys,links,body}:
+      G.Ranked{record,keys,links,enforce(body,rules)}
+    case G.Recur{}:
+      G.Recur{}
+    case G.Fold{owner,cursor,acc,tmp,gate,step}:
+      G.Fold{owner,cursor,acc,tmp,enforce(gate,rules),enforce(step,rules)}
     case G.Step{out, state, body, rest}:
       G.Step{out,state,enforce(body,rules),enforce(rest,rules)}
     case G.SignedShr{x,y}:
@@ -193,5 +199,7 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Let{i, enforce(x, rules), enforce(body, rules)}
     case G.Block{x}:
       G.Block{enforce(x, rules)}
+    case G.Share{x}:
+      G.Share{enforce(x, rules)}
     case G.Return{x}:
       G.Return{enforce(x, rules)}

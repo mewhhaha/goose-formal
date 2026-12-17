@@ -337,8 +337,24 @@ Run this with a full replay manifest and its matching optimized
 `module.json`. Both files must come from the pinned compiler inventory.
 
 ```sh
+make build/extract
 python3 tests/layouts.py "$report" "$receipt"
 ```
+
+The [source check](../tests/recursive_fields.py) extracts
+`cc_size_class` from that build twice. The Goose extractor recurses
+over a schedule. The independent Python capture builds a scoped
+expression with a recursive call and a field loop. The
+[field proof](../src/FieldAgreement.bend) relates one iteration to
+two continuations, the child query and the remaining fields.
+The [query proof](../src/QueryAgreement.bend) discharges the child
+assumption by induction for arbitrary input rows, cache contents and
+keys. The observations include the returned class and the revised
+record. A query starts with one more level than the number of types.
+Each query gets one more loop test than the number of nodes. Running
+out of either budget gives a fault. Agreement includes those faults
+and does not establish that the graph is well formed, that the cache
+is valid or that the optimized code computes this result.
 
 The [witness checker](../tools/layout_witness.py) walks each field
 chain in the checked IR and gives each type a rank. The rank is zero
