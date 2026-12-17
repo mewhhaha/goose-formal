@@ -105,6 +105,7 @@
   {"function": "ws_ptr", "module": "codegen.goose", "proofs": "emission/address"},
   {"function": "wa_load", "module": "codegen.goose", "proofs": "emission/memarg"},
   {"function": "wa_op", "module": "codegen.goose", "proofs": "emission/op"},
+  {"function": "cg_ws_pack_hflags", "module": "codegen.goose", "proofs": "packing/hflags", "contracts": "packing/hflags/conditions.json"},
   {"function": "wa_store", "module": "codegen.goose", "proofs": "emission/memarg"},
   {"function": "wc_load", "module": "codegen.goose", "proofs": "emission/control", "contracts": "emission/control/wc_load.json"},
   {"function": "wc_store", "module": "codegen.goose", "proofs": "emission/control", "contracts": "emission/control/wc_store.json"},

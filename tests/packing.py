@@ -1,8 +1,9 @@
-"""Exercise inferred scalar parameters in the inlined helper of the compiler flag packer."""
+"""Exercise the compiler's flag packer and its inlined generic minimum."""
 import json
 from pathlib import Path
+import subprocess
 
-from changes import checked_rows, reject_ir
+from changes import checked_rows, reject_ir, reject_wasm
 from trusted import capture, syntax, wasm
 from trusted.layout import layout
 
@@ -62,3 +63,12 @@ def check(folder, record):
     ir, root, source = checked_rows(folder)
     data = {int(i): text.encode() for i, text in json.loads((folder / "Sources.json").read_bytes()).items()}
     specialization(ir, root, source, paths, layout((folder / "Module.wasm").read_bytes()), record["wasm"], data)
+    subprocess.run(["node", Path(__file__).with_suffix(".mjs"), folder], check=True)
+    if record["wasm"]["optimization"] == 2:
+        reject_wasm(folder, record, [
+            ("wrong format bit", "420183420051", "420283420051"),
+            ("signed minimum reversed", "20164202590d00", "20164202530d00"),
+            ("raw counter shifted", "20104204a774", "20104205a774"),
+            ("headers guard uses region", "200a450d00200f", "2009450d00200f"),
+            ("last write clobbers saved stack", "4180800272210f", "41808002722108"),
+        ], goal="same")

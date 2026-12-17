@@ -43,7 +43,8 @@ def reject_wasm(folder, record, cases, goal="Target.execution"):
     flags = {g["address"] for g in record["signature"].get("globals", [])}
 
     def quote(raw):
-        return wasm.Body.read(Reader(raw), arities.get, [], wasm.Static(flags, set())).declaration(None)
+        byte_result = record["signature"]["results"] in ([6], [8])
+        return wasm.Body.read(Reader(raw), arities.get, [], wasm.Static(flags, set()), byte_result).declaration(None)
 
     with tempfile.TemporaryDirectory() as work:
         case = Path(work) / "proof"

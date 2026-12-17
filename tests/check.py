@@ -1152,9 +1152,12 @@ def compiler_runtime(name, folder):
     import list_links
     import lookahead
     import node_walks
+    import packing
 
     if name in control_words.NAMES:
         control_words.check(folder)
+    elif name == "cg_ws_pack_hflags":
+        packing.check(folder, json.loads((folder / "receipt.json").read_bytes()))
     elif name in ("check_place_root", "append_child"):
         node_walks.check(folder)
     elif name in events.CASES:
