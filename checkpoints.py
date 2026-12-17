@@ -15,10 +15,12 @@ def serialized(data):
     return json.dumps(data, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
 
 
-def fingerprint(folder, receipt, bend, kernel, version):
-    """Include actual generated files, transitive helpers and the checked compilation."""
+def fingerprints(folder, receipt, bend, kernel, version, legacy=False):
+    """Key the Bend elaboration by its complete, closed set of input files."""
     files = {}
     for item in folder.iterdir():
+        if not legacy and item.suffix != ".bend":
+            continue
         content = item.read_bytes()
         files[item.name] = digest(content)
         if item.suffix != ".bend":
@@ -30,12 +32,21 @@ def fingerprint(folder, receipt, bend, kernel, version):
             if re.match(r"import\b", text) and text != "import Base":
                 local = re.fullmatch(r"import\s+\./(\w+\.bend)\s+as\s+\w+", text)
                 if not local or not (folder / local[1]).is_file():
-                    return None
+                    return ()
     base = Path(os.environ.get("BEND_DIR", Path.home() / ".bend/bend2")) / "base.bend"
     if not base.is_file():
-        return None
-    return digest(serialized([version, receipt, files, bend, digest(kernel.read_bytes()),
-                              digest(base.read_bytes())]))
+        return ()
+    tools = [bend, digest(kernel.read_bytes()), digest(base.read_bytes())]
+    # Changed source paths, IR or unrelated Wasm bytes can give exactly the
+    # same book. The caller still regenerates the quotes, checks the kernel
+    # and audits all bindings against the current compilation.
+    inputs = {k: v for k, v in files.items() if k.endswith(".bend")}
+    key = "bend:" + digest(serialized([version, inputs, *tools]))
+    if legacy:
+        # A previous pin can only be used under its original, stricter key.
+        prior = digest(serialized([version, receipt, files, *tools]))
+        return key, prior
+    return (key,)
 
 
 class Checkpoints:
@@ -53,13 +64,14 @@ class Checkpoints:
             if digest(data) != pin:
                 raise ValueError("checkpoint index mismatch")
             self.entries = json.loads(data)
+        self.pinned = self.entries.copy()
+        self.legacy = any(":" not in key for key in self.pinned)
         self.directory.mkdir(parents=True, exist_ok=True)
 
-    def restore(self, key, proof):
+    def restore(self, keys, proof):
         # A previous book is only a candidate. The caller must rerun the
         # kernel and the statement audits in the new proof directory.
-        with self.lock:
-            entry = self.entries.get(key)
+        entry = next((self.pinned[k] for k in keys if k in self.pinned), None)
         if entry is None:
             return False
         relative, expected = entry

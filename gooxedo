@@ -463,8 +463,8 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             run(bend, "Signed.bend", "--verdict", cwd=folder)
             kernel = kernel_path()
     proof = (folder / "Proof.bendtt").resolve()
-    key = checkpoints.fingerprint(folder, receipt, tool, kernel, version) if progress else None
-    if progress and progress.restore(key, proof):
+    keys = checkpoints.fingerprints(folder, receipt, tool, kernel, version, progress.legacy) if progress else ()
+    if progress and progress.restore(keys, proof):
         kernel_check(folder)
         print(f"Rechecked checkpoint proof for {receipt['function']}", file=sys.stderr, flush=True)
     else:
@@ -677,8 +677,8 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 "Its packed slice and i64 position are at byte offsets 0 and 8.")
         receipt["excluded"] = ["callers", "functions outside the proof", "compiler correctness in general",
                                "runtime and host", "native code"]
-    if progress:
-        progress.publish(key, proof, receipt["artifacts_sha256"]["Proof.bendtt"])
+    if progress and keys:
+        progress.publish(keys[0], proof, receipt["artifacts_sha256"]["Proof.bendtt"])
     return receipt
 
 

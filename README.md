@@ -861,8 +861,9 @@ standard library. A bug shared by both builds can still pass this
 reproducibility check.
 
 Set `GOOXEDO_JOBS` to adjust the default of four parallel checks. After
-an interruption add `--resume SHA256` with the last printed checkpoint
-from your own run. The kernel rechecks reused proofs.
+an interruption or a compiler edit, add `--resume SHA256` with the last
+printed checkpoint from your own run. Gooxedo rebuilds the compiler,
+regenerates each obligation and rechecks every reused proof in the kernel.
 
 The last line on success names `compiler-check.json`. Pass that path
 to `replay` to recheck the full run, including any self-build and
@@ -1597,10 +1598,11 @@ between the original Bend files and the kernel input. A pin supplied
 by someone else would let them choose that association. Use full replay
 to validate received proofs against your checkout.
 
-Resume rebuilds the Goose input and the requested Wasm, generates fresh
-obligations and checks every dependency against the pinned index.
-For a match, Gooxedo copies the elaborated proof into a fresh directory
-and runs BendTT and the receipt audits again. A missing file or changed
+Resume rebuilds the Goose input and the requested Wasm and generates fresh
+obligations. If the Bend files and tools match the pinned index byte for
+byte, Gooxedo copies the elaborated proof into a fresh directory and runs
+BendTT and the receipt audits again. This can save time after editing an
+unrelated function in the same module. A missing proof or a changed Bend
 input triggers normal elaboration. A corrupt index or proof fails the run.
 Only imports of Base and local files in the proof directory qualify.
 If you lost the pin, start again with `--checkpoint`. See the

@@ -55,13 +55,24 @@ It is a record of what Bend produced on an earlier run.
 
 Resume always repeats source processing, Wasm compilation, generation of
 the obligations, receipt audits and kernel checking. A hit saves the
-elaboration of the final `Verify.bend` file. The key includes the format,
-source and IR digests, selector, signature, optimization and toolchain,
-the Bend base library, BendTT, all generated files, laws, proof scripts,
-contracts and transitive local imports. Changes to equivalent but
-differently written laws also invalidate the key. An unrecognized import
-disables reuse. The next pin includes both resumed and newly proved
-functions, even if a later function fails. Full replay ignores the index.
+elaboration of the final `Verify.bend` file. The key covers the format,
+Bend, its base library, BendTT and every Bend file in the proof directory.
+These include generated source and Wasm terms, laws, proof scripts, contracts
+and transitive local imports. Any edit to these files invalidates the key.
+An unrecognized import disables reuse. Older pins also require the original
+compilation and receipt to match. The next pin includes both resumed and
+newly proved functions, even if a later function fails. Full replay ignores
+the index.
+
+In a paired test I added a comment outside the checked functions in
+`selfhost/codegen.goose`. This changed the checked IR while leaving the
+Wasm and all twelve sets of Bend files byte-identical. With six workers,
+`gooxedo compiler --resume` went from 64 seconds with the old key to 52
+seconds with the new key (19% less elapsed time). The old key matched
+only the two arithmetic example proofs. The new key also matched all
+twelve compiler proofs. Both runs produced the same compiler and program
+results. These timings cover one local edit, including compilation and
+runtime checks. A change to a quoted body still needs fresh elaboration.
 
 ## Measurements
 

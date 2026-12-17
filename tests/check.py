@@ -1698,6 +1698,15 @@ def checkpoints(work):
     if "Rechecked checkpoint proof for weekday" in changed.stderr:
         raise AssertionError("an edited law reused an old proof")
     original.write_text(correct)
+    # A compiler edit changes the IR and Wasm for the whole module. Only
+    # the proof whose generated Bend inputs are unchanged may be reused.
+    source = project / "calendar.goose"
+    text = source.read_text()
+    source.write_text(text.replace("!is_holiday", "is_holiday"))
+    edited = batch_run("--resume", complete, error="could not prove law holiday")
+    if edited.stderr.count("Rechecked checkpoint proof") != 1 or "proof for weekday" not in edited.stderr:
+        raise AssertionError(edited)
+    source.write_text(text)
     # Corrupt only the interrupted copy. The fresh module stays independent.
     member = Path(failed.stdout.splitlines()[-1]).parent / "Proof.bendtt"
     member.write_bytes(b"corrupt")
