@@ -51,9 +51,15 @@ def compare_variant(ir, binary, indices, archive, members, folder, root):
     if (len(functions) != 1 or variant.results != [1] or "frozen_slice_id" not in functions[0]
             or not variant.parameters or set(variant.parameters) != {12}):
         raise ValueError("expected a leaf predicate over byte views")
-    source = syntax.collect(variant.checked_rows, ir["sources"])
-    for i, contents in source.items():
-        modulecheck.same(digest(contents), archive["sources_sha256"][ir["sources"][i]], "source")
+    # The frozen predicate must use sources already present in the
+    # origin proof. In particular, offline replay never opens an IR path.
+    saved = checked_json(path.parent / "Sources.json", receipt["artifacts_sha256"]["Sources.json"])
+    source = {}
+    for i in syntax.indices(variant.checked_rows):
+        if not 0 <= i < len(ir["sources"]) or str(i) not in saved:
+            raise ValueError("unarchived specialization source")
+        source[i] = saved[str(i)].encode()
+        modulecheck.same(digest(source[i]), archive["sources_sha256"][ir["sources"][i]], "source")
     target = wasm.decode(ir, variant, Path(ir["sources"][functions[0]["source"]]), indices, binary)
     syntax.check_syntax(variant.evidence, variant.checked_rows, source, target.metadata)
 

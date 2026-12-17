@@ -217,7 +217,8 @@ def call_obligations(folder, archive, *, group=False):
     missing = len(archive.get("unproved", []))
     if missing and not group:
         raise ValueError("call checks require complete coverage")
-    result = group_obligations(folder, archive["functions"])
+    transfer = archive if group and archive["wasm"] else None
+    result = group_obligations(folder, archive["functions"], transfer=transfer)
     if group:
         count = len(archive["functions"])
         result.insert(0, f"Call checks covered {count} of {count + missing} declarations in scope "
@@ -225,14 +226,16 @@ def call_obligations(folder, archive, *, group=False):
     return result
 
 
-def group_obligations(folder, functions):
+def group_obligations(folder, functions, *, transfer=None):
     """Require a member proof for every captured descendant of this group.
 
     The caller selects members from the reconstructed module inventory.
     No claim is made about outside callers or their entry conditions.
     """
-    summary, remaining = _match_calls(folder, functions)
+    summary, remaining = _match_calls(folder, functions, transfer, transfer_only=True)
+    specialized = summary["specialized_pairs"]
     return [f"Matched {summary['conditional']} conditional caller-callee pairs including nested calls.",
+            *([f"Matched {specialized} generated calls to identical unconditional byte predicates."] if specialized else []),
             f"Matched {summary['returns']} scalar return summaries against independent member proofs.",
             f"Matched {summary['effects']} cursor effect summaries against independent member proofs.",
             "Entry requirements for calls from outside the checked trees", *(remaining or ["None"])]
@@ -241,16 +244,15 @@ def group_obligations(folder, functions):
 def compiler_obligations(folder, archive, *, build=False):
     """Check all captured calls in a reconstructed, possibly partial compiler inventory.
 
-    Only the compiler plan can link generated declarations to unconditional
-    member proofs or prove their specialization separately. Complete module
-    checks still require every member.
+    Only the compiler plan can prove a generic instance separately.
+    Complete module checks still require every member.
     """
     summary, _ = _match_calls(folder, archive["functions"], archive, build=build)
     return summary
 
 
-def _specializations(folder, archive, members, missing, *, build):
-    from .specializations import check_variant
+def _specializations(folder, archive, members, missing, *, build, transfer_only):
+    from .specializations import check_variant, compare_variant
 
     def read(name, key):
         data = (folder / name).read_bytes()
@@ -263,13 +265,21 @@ def _specializations(folder, archive, members, missing, *, build):
     proved = {}
     for root in sorted(missing):
         try:
-            proved[root] = check_variant(ir, binary, bindings, archive, members, folder, root, build=build)
+            if transfer_only:
+                # Partial groups may only reuse a proof in this archive.
+                # Leave unrelated missing declarations to the ordinary
+                # call-site diagnostic, including unproved generic leaves.
+                if ir["nodes"][root]["origin"] in members:
+                    origin = compare_variant(ir, binary, bindings, archive, members, folder, root)
+                    proved[root] = {"root": root, "origin": origin}
+            else:
+                proved[root] = check_variant(ir, binary, bindings, archive, members, folder, root, build=build)
         except ValueError as exc:
             raise ValueError(f"root {root} has no member proof or matching specialization: {exc}") from exc
     return proved
 
 
-def _match_calls(folder, functions, compiler=None, *, build=False):
+def _match_calls(folder, functions, compiler=None, *, build=False, transfer_only=False):
     entries = {}
     returns = {}
     callers = {}
@@ -321,7 +331,8 @@ def _match_calls(folder, functions, compiler=None, *, build=False):
     if compiler is not None:
         missing = {fn["root"] for _, callees, _, _ in callers.values() for fn in callees} - entries.keys()
         if missing:
-            variants = _specializations(folder, compiler, {f["root"]: f for f in functions}, missing, build=build)
+            variants = _specializations(folder, compiler, {f["root"]: f for f in functions}, missing,
+                                        build=build, transfer_only=transfer_only)
             for root, variant in variants.items():
                 if "proof_sha256" in variant:
                     entries[root] = None  # The concrete leaf was proved for all arguments.
