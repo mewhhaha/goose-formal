@@ -32,7 +32,16 @@ def check(path, body, ir, binary, indices, module):
     assert label and "law backedge:" in declarations
     (path / "Target.bend").write_text(declarations)
     shutil.copyfile(ROOT / "tests/reentry.bend", path / "Reentry.bend")
-    (path / "Checked.bend").write_text("import Base\nimport ./Target.bend as T\nimport ./Reentry.bend as R\n")
+    (path / "Checked.bend").write_text("import Base\nimport ./Target.bend as T\nimport ./Reentry.bend as R\n"
+                                      "import ./SizeCode.bend as C\n")
+    # Concrete interpreter regressions. Evaluating a whole nested call
+    # by reduction exceeds kernel fuel. These are execution tests only.
+    # The schedule and relinking theorems below do go to the kernel.
+    shutil.copyfile(ROOT / "tests/size_paths.bend", path / "SizePaths.bend")
+    trial = subprocess.run(["bend", "SizePaths.bend", "--check-only"], cwd=path, text=True,
+                           capture_output=True, timeout=180)
+    assert trial.returncode == 0, (trial.stdout + trial.stderr)[-700:]
+    print("Exercised seven optimized paths including a nested cache hit and a child write")
     for args in (["--verdict"], ["-o", "Machine.bendtt"]):
         run = subprocess.run(["bend", "Checked.bend", *args], cwd=path, text=True, capture_output=True, timeout=180)
         assert run.returncode == 0, (run.stdout + run.stderr)[-700:]

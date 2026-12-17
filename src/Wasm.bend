@@ -1910,6 +1910,14 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     # Here both wrapped operands feed a numeric instruction directly.
     case Shl32{} Push{Offset{n}, Push{Offset{x}, s}}:
       Run{ls, Push{Full32{B.low(32n,B.shift(B.low(5n,n),B.low(32n,x)))}, s}, state}
+    # The optimizer inlines bit-field operations with an immediate
+    # zero. Wrapping a saved i64 still discards its upper half.
+    case Shr32{} Push{Flag{False{}}, Push{Full32{a}, s}}:
+      Run{ls, Push{Full32{a}, s}, state}
+    case Shl32{} Push{Flag{False{}}, Push{Full32{a}, s}}:
+      Run{ls, Push{Full32{a}, s}, state}
+    case Shl32{} Push{Flag{False{}}, Push{Offset{a}, s}}:
+      Run{ls, Push{Full32{B.low(32n,a)}, s}, state}
     case Shr32{} Push{Full32{b}, Push{Full32{a}, s}}:
       Run{ls, Push{Full32{B.high(B.low(5n,b),a)}, s}, state}
     case Shr32{} Push{Offset{8n}, Push{Half{x}, s}}:
@@ -2447,10 +2455,17 @@ def enter(+arity: Nat, stack: Stack, ls: Locals, state: State) -> Flow:
     case _ _:
       Trap{}
 
+# An unsigned i32 extension is an i64 result. Its temporary packed
+# representation is local to the function that extended it.
+def returned(stack: Stack) -> Stack:
+  match stack:
+    case Push{Extended{x}, EmptyStack{}}: Push{Long{x}, EmptyStack{}}
+    case other: other
+
 def resume(result: Flow, +caller: Locals) -> Flow:
   match result:
     case Run{frame, stack, state}:
-      Run{caller, stack, state}
+      Run{caller, returned(stack), state}
     case Exited{x, state}:
       Run{caller, Push{x, EmptyStack{}}, state}
     case Fork{b, yes, no}:
@@ -3115,12 +3130,18 @@ def run_edits(code: Code, ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>) -> S
 
 # A scalar-returning caller must expose both its answer and the final
 # projected receiver. Use the rows from this exit, including on an early hit.
+def revision_value(stack: Stack, state: State, key: Nat, record: S.Value) -> S.Value:
+  match stack state:
+    case Push{Long{x},EmptyStack{}} Revising{Saved{},rows,0n,Unknown{}}:
+      S.apply(~S.pair,S.word(x),S.update(S.table(rows),record,key))
+    case Push{Flag{x},EmptyStack{}} Revising{Saved{},rows,0n,Unknown{}}:
+      S.apply(~S.pair,S.bit(x),S.update(S.table(rows),record,key))
+    case _ _: S.Fault{}
+
 def revision_result(f: Flow, +key: Nat, +record: S.Value) -> S.Value:
   match f:
-    case Run{ls,Push{Long{x},EmptyStack{}},Revising{Saved{},rows,0n,Unknown{}}}:
-      S.apply(~S.pair,S.word(x),S.update(S.table(rows),record,key))
-    case Run{ls,Push{Flag{x},EmptyStack{}},Revising{Saved{},rows,0n,Unknown{}}}:
-      S.apply(~S.pair,S.bit(x),S.update(S.table(rows),record,key))
+    case Run{ls,stack,state}:
+      revision_value(returned(stack),state,key,record)
     case Fork{b,yes,no}:
       S.choose(S.bit(b),revision_result(yes,key,record),revision_result(no,key,record))
     case _: S.Fault{}

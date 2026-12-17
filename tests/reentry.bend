@@ -2,6 +2,17 @@ import Base
 import ./Semantics.bend as S
 import ./Wasm.bend as W
 
+def zero_shift(+x: Nat,+ls: W.Locals,+st: W.State,+m: Nat) ->
+  {W.exec(W.Step{W.False32{},W.Step{W.Shr32{},W.End{}}},
+     W.Run{ls,W.Push{W.Full32{x},W.EmptyStack{}},st},m) ==
+   W.Run{ls,W.Push{W.Full32{x},W.EmptyStack{}},st} : W.Flow}:
+  {==}
+
+def extended(+x: Nat,+caller: W.Locals,ls: W.Locals,+st: W.State) ->
+  {W.resume(W.Run{ls,W.Push{W.Extended{x},W.EmptyStack{}},st},caller) ==
+   W.Run{caller,W.Push{W.Long{x},W.EmptyStack{}},st} : W.Flow}:
+  {==}
+
 # The parent invokes the child on its second visit. Both must reach
 # the third loop test. The child writes through the same address.
 # After return the parent's key is added to the reloaded value.
