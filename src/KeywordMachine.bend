@@ -439,6 +439,12 @@ def compose(+f: W.Flow, +ls: W.Locals, +m: Nat, +out: S.Value,
       match ok:
     case W.Run{_,W.Push{W.Building{_,_,_,_,_,_,_,_},_},_}:
       match ok:
+    case W.Run{_,W.Push{W.RefWord{_,_,_},_},_}:
+      match ok:
+    case W.Run{_,W.Push{W.Existing{_,_,_},_},_}:
+      match ok:
+    case W.Run{_,W.Push{W.Changed{_,_,_},_},_}:
+      match ok:
     case W.Run{_,W.Push{W.Column{_,_,_,_},_},_}:
       match ok:
     case W.Run{_,W.Push{W.RowBase{_,_,_,_},_},_}:
@@ -482,6 +488,8 @@ def compose(+f: W.Flow, +ls: W.Locals, +m: Nat, +out: S.Value,
     case W.Run{_,W.Push{W.Unknown{},_},_}:
       match ok:
     case W.Run{_,W.Push{W.Flag{_},W.EmptyStack{}},W.Copying{_,_,_}}:
+      match ok:
+    case W.Run{_,W.Push{W.Flag{_},W.EmptyStack{}},W.Linking{_,_,_,_}}:
       match ok:
     case W.Run{_,W.Push{W.Flag{_},W.EmptyStack{}},W.Editing{_,_}}:
       match ok:
@@ -614,6 +622,12 @@ def compose(+f: W.Flow, +ls: W.Locals, +m: Nat, +out: S.Value,
     case W.Run{_,W.Push{W.Flag{_},W.EmptyStack{}},W.Plain{W.NewCell{_,_,_}}}:
       match ok:
     case W.Run{_,W.Push{W.Flag{_},W.EmptyStack{}},W.Plain{W.Building{_,_,_,_,_,_,_,_}}}:
+      match ok:
+    case W.Run{_,W.Push{W.Flag{_},W.EmptyStack{}},W.Plain{W.RefWord{_,_,_}}}:
+      match ok:
+    case W.Run{_,W.Push{W.Flag{_},W.EmptyStack{}},W.Plain{W.Existing{_,_,_}}}:
+      match ok:
+    case W.Run{_,W.Push{W.Flag{_},W.EmptyStack{}},W.Plain{W.Changed{_,_,_}}}:
       match ok:
     case W.Run{_,W.Push{W.Flag{_},W.EmptyStack{}},W.Plain{W.Column{_,_,_,_}}}:
       match ok:

@@ -1,0 +1,5 @@
+[
+  {"function":"parse_link","proofs":"parser","contracts":"parser/conditions.json"},
+  {"function":"check_list_push","proofs":"checker","contracts":"checker/conditions.json"},
+  {"function":"grow_indices","proofs":"../grow32"}
+]

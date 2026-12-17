@@ -728,6 +728,32 @@ The record model assumes the specified layout and interpretation of
 memory with the expected post-state, including unaligned records and
 records at the end of memory.
 
+## Linking a row and changing the endpoints
+
+[`W.run_links`](../src/Wasm.bend) executes the quoted control flow with
+separate storage for one table and the list endpoints. It resolves
+endpoint loads against the latest stores, checks the scaled index and
+requires a full-width store at an observed column. It accepts a single
+row edit and rejects another edit, an unknown column, a mismatched
+stride or an unsupported access. The append path must publish one
+complete row, advance the cursor and restore the stack. A live loop
+backedge is outside this rule.
+
+The [source and backend laws](../examples/links) also run on a small
+Goose library. Its node stride is 32 bytes and its link offset is 24.
+The compiler's node stride is 64 bytes and its link offset is 32.
+Both use ordinal six. Run the following to rebuild the example and
+test a changed field store against the original laws.
+
+```sh
+python3 tests/list_links.py
+```
+
+Pass the compiler's `module.json` path to the same test to exercise
+both compiler bodies. It checks the complete memory page outside
+scratch and requires the proof to reject changed IR and re-encoded
+Wasm bodies.
+
 ## Returning a record
 
 [`reader`](../examples/reader_init) either returns two i64 values or

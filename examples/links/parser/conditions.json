@@ -1,0 +1,6 @@
+[
+  {"function":"parse_link","requires":
+    ["||",["negative","node"],
+      ["||",["negative","first"],
+        ["&&",["<","last",["len",["field","p","nodes"]]],["fits-i32","node"]]]]}
+]

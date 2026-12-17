@@ -232,6 +232,9 @@ type Slot is Data:
   # The immutable prefix and the published suffix are separate. Pending
   # cells are reversed until the length store publishes one complete row.
   Building{stride: Nat, limit: Nat, layout: Slot, columns: Slot, rows: List<&2,List<&2,Nat>>, cells: List<&2,S.Cell>, copied: Bool, added: List<&2,List<&2,S.Cell>>}
+  RefWord{address: Nat, key: Nat, value: Nat}
+  Existing{index: Nat, columns: Slot, offset: Nat}
+  Changed{index: Nat, ordinal: Nat, value: Nat}
   Column{offset: Nat, ordinal: Nat, width: Width, rest: Slot}
   RowBase{base: Nat, stride: Nat, columns: Slot, rows: List<&2, List<&2, Nat>>}
   Scaled{index: Nat, stride: Nat}
@@ -281,6 +284,7 @@ type Workspace is Data:
   Area{top: Nat, bytes: Locals, image: Slot}
 
 type State is Data:
+  Linking{base: State, fields: Slot, rows: List<&2,List<&2,Nat>>, edit: Slot}
   Plain{global: Slot}
   Copying{global: Slot, top: Nat, fields: Slot}
   Editing{global: Slot, fields: Slot}
@@ -329,6 +333,7 @@ def prepare(ls: Locals, base: State) -> State:
 
 def read_sp(state: State) -> Slot:
   match state:
+    case Linking{base,fields,rows,edit}: read_sp(base)
     case Returning{base, out, scratch, top}:
       read_sp(base)
     case Writing{sp, prefix, suffix, length, cursor, spare, area}:
@@ -344,6 +349,7 @@ def read_sp(state: State) -> Slot:
 
 def write_sp(state: State, value: Slot) -> State:
   match state:
+    case Linking{base,fields,rows,edit}: Linking{write_sp(base,value),fields,rows,edit}
     case Returning{base, out, scratch, top}:
       Returning{write_sp(base, value), out, scratch, top}
     case Writing{sp, prefix, suffix, length, cursor, spare, area}:
@@ -2012,6 +2018,117 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     case _ _:
       Trap{}
 
+# An update through a table pointer and updates through disjoint
+# references have separate storage. Preserve both across every call,
+# branch and block, including scratch allocation in the table writer.
+def retain(flow: Flow, +fields: Slot, +xs: List<&2,List<&2,Nat>>, +edit: Slot) -> Flow:
+  match flow:
+    case Run{ls,s,st}: Run{ls,s,Linking{st,fields,xs,edit}}
+    case Jump{d,ls,st}: Jump{d,ls,Linking{st,fields,xs,edit}}
+    case Exited{x,st}: Exited{x,Linking{st,fields,xs,edit}}
+    case Fork{b,l,r}: Fork{b,retain(l,fields,xs,edit),retain(r,fields,xs,edit)}
+    case Trap{}: Trap{}
+
+def word_store(value: Slot) -> Slot:
+  match value:
+    case Long{x}: Long{x}
+    case SavedLength{n,i}: Long{n}
+    case _: Unknown{}
+
+def store_ref(ls: Locals, s: Stack, st: State, xs: List<&2,List<&2,Nat>>, edit: Slot, next: Slot) -> Flow:
+  match next:
+    case Unknown{}: Trap{}
+    case items: Run{ls,s,Linking{st,items,xs,edit}}
+
+def set_word(at: Nat, v: Slot, ls: Locals, s: Stack, st: State, fields: Slot,
+             xs: List<&2,List<&2,Nat>>, edit: Slot) -> Flow:
+  store_ref(ls,s,st,xs,edit,overwrite(fields,at,word_store(v),True{}))
+
+def select_column(columns: Slot, +at: Nat, +width: Nat, +value: Nat, +index: Nat) -> Slot:
+  match columns:
+    case Column{off,key,kind,more}:
+      Bool.pick(Slot,Nat.is_eq(off,at),
+        Bool.pick(Slot,Nat.is_eq(column_size(kind),width),Changed{index,key,value},Unknown{}),
+        select_column(more,at,width,value,index))
+    case _: Unknown{}
+
+def store_patch(ls: Locals, s: Stack, st: State, fields: Slot, xs: List<&2,List<&2,Nat>>, prev: Slot, edit: Slot) -> Flow:
+  match prev edit:
+    case Unknown{} Changed{row,key,x}: Run{ls,s,Linking{st,fields,xs,Changed{row,key,x}}}
+    case _ _: Trap{}
+
+def revise_cell(columns: Slot, at: Nat, width: Nat, value: Nat, i: Nat, ls: Locals, s: Stack,
+                st: State, fields: Slot, xs: List<&2,List<&2,Nat>>, prev: Slot) -> Flow:
+  store_patch(ls,s,st,fields,xs,prev,select_column(columns,at,width,value,i))
+
+# Check the stride and the actual index separately, just as on reads.
+# The saved row base names only the table in argument zero.
+def existing(+stride: Nat, factor: Nat, +i: Nat, columns: Slot, length: Nat, ls: Locals, s: Stack, st: State) -> Flow:
+  Fork{Nat.is_eq(stride,factor),
+    Fork{Nat.is_lt(i,length),Run{ls,Push{Existing{i,columns,0n},s},st},Trap{}},Trap{}}
+
+def link_published(+st: State, stride: Nat, n: Nat, i: Nat, cols: Slot, ls: Locals, s: Stack,
+              fields: Slot, +xs: List<&2,List<&2,Nat>>, edit: Slot) -> Flow:
+  match st:
+    case Writing{_,_,_,1n,_,_,_}:
+      existing(stride,n,i,cols,1n+S.rows(xs),ls,s,Linking{st,fields,xs,edit})
+    case _: Trap{}
+
+def link_step(+inst: Instr, +stack: Stack, +ls: Locals, +st: State, +fields: Slot,
+              +xs: List<&2,List<&2,Nat>>, +edit: Slot, m: Nat, budget: Nat) -> Flow:
+  match inst stack:
+    case Load64{} Push{RefWord{ptr,at,x},s}:
+      push(field(fields,at),ls,s,Linking{st,fields,xs,edit})
+    case Store64{} Push{v,Push{RefWord{ptr,at,x},s}}:
+      set_word(at,v,ls,s,st,fields,xs,edit)
+    case Load64{} Push{Mutable{ptr,at,old},s}:
+      push(field(fields,at),ls,s,Linking{st,fields,xs,edit})
+    case Store64{} Push{v,Push{Mutable{ptr,at,old},s}}:
+      set_word(at,v,ls,s,st,fields,xs,edit)
+    case Store64{} Push{Limit{True{},0n},Push{Frame{at},s}}:
+      retain(stage(at,8n,S.Ones{64n},ls,s,st),fields,xs,edit)
+    case Ge64{} Push{SavedLength{n,j},Push{Long{i},s}}:
+      Run{ls,Push{Flag{Nat.is_ge(i,n)},s},Linking{st,fields,xs,edit}}
+    case Add32{} Push{Scaled{i,n},Push{RowBase{base,stride,cols,rows},s}}:
+      existing(stride,n,i,cols,S.rows(rows),ls,s,Linking{st,fields,xs,edit})
+    case Add32{} Push{Scaled{i,n},Push{PublishedBase{stride,cols},s}}:
+      link_published(st,stride,n,i,cols,ls,s,fields,xs,edit)
+    case Add32{} Push{_,Push{PublishedBase{_,_},_}}: Trap{}
+    case Add32{} Push{_,Push{RowBase{_,_,_,_},_}}: Trap{}
+    case Add32{} Push{Small{at},Push{Existing{i,cols,0n},s}}:
+      Run{ls,Push{Existing{i,cols,at},s},Linking{st,fields,xs,edit}}
+    case Store32{off} Push{Offset{x},Push{Existing{i,cols,at},s}}:
+      revise_cell(cols,Nat.add(at,off),4n,B.low(32n,x),i,ls,s,st,fields,xs,edit)
+    case Store64{} Push{SavedLength{x,j},Push{Existing{i,cols,at},s}}:
+      revise_cell(cols,at,8n,x,i,ls,s,st,fields,xs,edit)
+    case i s:
+      retain(step_with(i,s,ls,st,m,budget),fields,xs,edit)
+
+def revised(xs: List<&2,List<&2,Nat>>, change: Slot) -> S.Value:
+  match change:
+    case Unknown{}: S.table(xs)
+    case Changed{i,c,x}: S.set_row(xs,i,c,x)
+    case _: S.Fault{}
+
+def link_result(state: State, fields: Slot, xs: List<&2,List<&2,Nat>>, change: Slot) -> S.Value:
+  match state fields:
+    case Plain{Saved{}} Entry{0n,0n,Long{first},Entry{8n,1n,Long{last},Unknown{}}}:
+      S.apply(~S.pair,revised(xs,change),S.apply(~S.pair,S.word(first),S.word(last)))
+    case Writing{Saved{},Nil{},Nil{},1n,+pos,+cap,Area{0n,mem,Building{width,1n,layout,cols,rows,Nil{},False{},row <> Nil{}}}}
+         Entry{0n,0n,Long{first},Entry{8n,1n,Long{last},Entry{16n,2n,Long{count},Unknown{}}}}:
+      result = S.apply(~S.pair,S.word(first),S.apply(~S.pair,S.word(last),S.word(count)))
+      S.within(Bool.and(Nat.is_eq(pos,cap),Nat.is_eq(cap,width)),
+        S.apply(~S.pair,revised(S.extend_cells(rows,row),change),result))
+    case _ _: S.Fault{}
+
+def link_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
+  match state:
+    case Linking{st,fields,rows,edit}: link_step(i,s,ls,st,fields,rows,edit,m,budget)
+    case _: Trap{}
+
+def advance_step(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
+  step_with(i,s,ls,state,m,budget)
+
 def step(i: Instr, stack: Stack, ls: Locals, state: State, m: Nat) -> Flow:
   step_with(i,stack,ls,state,m,scratch())
 
@@ -2355,6 +2472,7 @@ def observe_write(image: Slot, prefix: List<&2,Nat>, suffix: List<&2,Nat>, lengt
 # Decode an ABI result only when the original global has been restored.
 def observe(f: Flow) -> S.Value:
   match f:
+    case Run{ls,EmptyStack{},Linking{st,fields,rows,edit}}: link_result(st,fields,rows,edit)
     case Run{ls,Push{idx,EmptyStack{}},Writing{Saved{},Nil{},Nil{},n,+cursor,cap,Area{0n,mem,Building{stride,+limit,layout,cols,xs,Nil{},False{},added}}}}:
       exact = Bool.and(Nat.is_eq(n,limit),Bool.and(Nat.is_eq(cursor,cap),Nat.is_eq(cursor,Nat.mul(limit,stride))))
       S.choose(S.bit(exact),appended(idx,materialized_rows(added,xs)),S.Fault{})
@@ -2498,42 +2616,47 @@ def call_limit(action: Invocation, caller: Nat, segment: Nat) -> Nat:
     case Ordinary{entry}:
       caller
 
-def machine(~handle: Code -> Locals -> State -> Flow -> Nat -> Nat -> Flow,
+def drive(~advance: Instr -> Stack -> Locals -> State -> Nat -> Nat -> Flow,
+          ~handle: Code -> Locals -> State -> Flow -> Nat -> Nat -> Flow,
             +code: Code, f: Flow, +m: Nat, +limit: Nat, +inner: Nat, +budget: Nat) -> Flow:
   match code f:
     case End{} x:
       x
     case c Fork{b, l, r}:
-      Fork{b, machine(~handle, c, l, m, limit, inner, budget), machine(~handle, c, r, m, limit, inner, budget)}
+      Fork{b, drive(~advance,~handle, c, l, m, limit, inner, budget), drive(~advance,~handle, c, r, m, limit, inner, budget)}
     case _ Jump{d, ls, state}:
       Jump{d, ls, state}
     case _ Exited{x, state}:
       Exited{x, state}
     case Step{i, tail} Run{ls, s, state}:
-      machine(~handle, tail, step_with(i, s, ls, state, m, budget), m, limit, inner, budget)
+      drive(~advance,~handle, tail, advance(i, s, ls, state, m, budget), m, limit, inner, budget)
     case Block{body, tail} Run{ls, saved, state}:
-      machine(~handle, tail, restore(saved, leave(machine(~handle, body, Run{ls, EmptyStack{}, state}, m, limit, inner, budget))), m, limit, inner, budget)
+      drive(~advance,~handle, tail, restore(saved, leave(drive(~advance,~handle, body, Run{ls, EmptyStack{}, state}, m, limit, inner, budget))), m, limit, inner, budget)
     case Loop{+body, tail} Run{+ls, EmptyStack{}, +state}:
-      first = machine(~handle, body, Run{ls, EmptyStack{}, state}, m, limit, inner, budget)
-      machine(~handle, tail, handle(body, ls, state, first, m, limit), m, limit, inner, budget)
+      first = drive(~advance,~handle, body, Run{ls, EmptyStack{}, state}, m, limit, inner, budget)
+      drive(~advance,~handle, tail, handle(body, ls, state, first, m, limit), m, limit, inner, budget)
     case Call{index, +arity, +body, tail} Run{+ls, +stack, state}:
       +context = invoke(body, arity, stack, state, shared(ls))
-      called = machine(~handle, body, call_entry(context,inner), m,
+      called = drive(~advance,~handle, body, call_entry(context,inner), m,
                        call_limit(context,limit,inner), inner, unallocated(context,budget))
-      machine(~handle, tail, restore(pending(arity, stack), return_to(context, called, ls)), m, limit, inner, budget)
+      drive(~advance,~handle, tail, restore(pending(arity, stack), return_to(context, called, ls)), m, limit, inner, budget)
     case IfVoid{yes, tail} Run{ls, Push{Flag{b}, saved}, state}:
       +state : Flow = Run{ls, EmptyStack{}, state}
-      machine(~handle, tail, restore(saved, leave(Fork{b, machine(~handle, yes, state, m, limit, inner, budget), state})), m, limit, inner, budget)
+      drive(~advance,~handle, tail, restore(saved, leave(Fork{b, drive(~advance,~handle, yes, state, m, limit, inner, budget), state})), m, limit, inner, budget)
     case If64{yes, no, tail} Run{ls, Push{Flag{b}, s}, state}:
       +state : Flow = Run{ls, s, state}
-      paths : Flow = Fork{b, machine(~handle, yes, state, m, limit, inner, budget), machine(~handle, no, state, m, limit, inner, budget)}
-      machine(~handle, tail, leave(paths), m, limit, inner, budget)
+      paths : Flow = Fork{b, drive(~advance,~handle, yes, state, m, limit, inner, budget), drive(~advance,~handle, no, state, m, limit, inner, budget)}
+      drive(~advance,~handle, tail, leave(paths), m, limit, inner, budget)
     case If32{yes, no, tail} Run{ls, Push{Flag{b}, s}, state}:
       +state : Flow = Run{ls, s, state}
-      paths : Flow = Fork{b, machine(~handle, yes, state, m, limit, inner, budget), machine(~handle, no, state, m, limit, inner, budget)}
-      machine(~handle, tail, leave(paths), m, limit, inner, budget)
+      paths : Flow = Fork{b, drive(~advance,~handle, yes, state, m, limit, inner, budget), drive(~advance,~handle, no, state, m, limit, inner, budget)}
+      drive(~advance,~handle, tail, leave(paths), m, limit, inner, budget)
     case _ _:
       Trap{}
+
+def machine(~handle: Code -> Locals -> State -> Flow -> Nat -> Nat -> Flow,
+            +code: Code, f: Flow, +m: Nat, +limit: Nat, +inner: Nat, +budget: Nat) -> Flow:
+  drive(~advance_step,~handle,code,f,m,limit,inner,budget)
 
 def nested(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
   loop_result(body,ls,state,first)
@@ -2677,6 +2800,22 @@ def walk(code: Code, locals: Locals, m: Nat, table: List<&2,List<&2,Nat>>) -> S.
 
 def run(code: Code, locals: Locals, m: Nat) -> S.Value:
   run_with(code,locals,m,10n)
+
+# Only the empty alias chain is allowed. Reject any live backedge.
+def link_loop(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
+  once(first)
+def link_start(+ls: Locals, st: State, receiver: Slot, first: Slot, last: Slot) -> Flow:
+  match receiver first last:
+    case Record{r,0n,Cell{off,Header{h,Rows{d,stride,cols,xs}},Unknown{}}} RefWord{a,0n,x} RefWord{b,8n,y}:
+      refs : Slot = Entry{0n,0n,Long{x},Entry{8n,1n,Long{y},Unknown{}}}
+      Run{ls,EmptyStack{},Linking{st,refs,xs,Unknown{}}}
+    case Record{r,0n,Cell{off,Inline{Rows{d,stride,Reserved{cols},xs}},Unknown{}}} Mutable{a,0n,fields} Long{value}:
+      Run{ls,EmptyStack{},Linking{st,fields,xs,Unknown{}}}
+    case _ _ _: Trap{}
+
+def run_links(+code: Code, +ls: Locals, m: Nat) -> S.Value:
+  start = link_start(ls,initial(get(ls,0n)),get(ls,0n),get(ls,1n),get(ls,2n))
+  observe(drive(~link_advance,~link_loop,code,start,m,10n,10n,allowance(code)))
 
 # Constant-fill loops use the ordinary instruction evaluator, including
 # both linked resolver helpers. The enclosing blocks are discharged

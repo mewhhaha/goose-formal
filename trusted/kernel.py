@@ -408,6 +408,11 @@ def audit_inputs(kernel, signature, capture, function, target):
     ref = root.get("reference")
     writer = root.get("writer")
     projected = root.get("projected")
+    link = root.get("link")
+    if link is not None and (not projected or link not in ("cells", "list") or root["results"]
+                             or len(capture["functions"]) != 1 or capture.get("globals")
+                             or any(k in root for k in ("guarded_push", "emission", "walk", "row_argument"))):
+        raise ValueError("invalid list update profile")
     fields = []
     groups = []
     memory = capture["uses_memory"]
@@ -423,7 +428,7 @@ def audit_inputs(kernel, signature, capture, function, target):
     if projected:
         records = [projected, *projected.get("others", [])]
         if (ref or writer or not memory or params[:len(records)] != [r["id"] for r in records]
-                or not root["results"] and sum(not r["name"].startswith("const ") for r in records) != 1
+                or not root["results"] and sum(not r["name"].startswith("const ") for r in records) != (2 if link == "list" else 1)
                 or any("others" in r for r in records[1:])):
             raise ValueError("invalid projected record argument")
         for layout in records:
@@ -431,6 +436,26 @@ def audit_inputs(kernel, signature, capture, function, target):
             groups.append((len(fields), observed))
             fields.extend(observed)
         params = [field["type"] for field in fields] + params[len(records):]
+        if link:
+            table = fields[0].get("table", {}) if fields else {}
+            if (len(groups[0][1]) != 1 or not table or root["params"][-1] != 5
+                    or any(r["name"].startswith("const ") for r in records)):
+                raise ValueError("invalid list link receiver")
+            columns = [(c["offset"], c["type"]) for c in table["columns"]]
+            if link == "cells":
+                words = {v["id"]: v for v in capture["components"]}.get(root["params"][1], {})
+                if (len(records) != 1 or root["params"][1:3] != [words.get("id")] * 2 or len(params) != 4
+                        or tuple(words.get(k) for k in ("kind", "element", "size", "flags", "storage")) != (7, 5, 4, 0, 0)
+                        or table["mode"] != "dynamic" or table.get("append")
+                        or len(columns) != 1 or columns[0][1] != 4):
+                    raise ValueError("invalid pair of writable i64 references")
+                params = [params[0], 5, 5, 5]
+            elif (len(records) != 2 or len(root["params"]) != 3 or table["mode"] != "inline"
+                  or not table.get("append") or columns != [(0, 5), (8, 5)] or table["stride"] != 16
+                  or [(f["ordinal"], f["offset"], f["type"]) for f in fields[1:]]
+                  != [(0, 0, 5), (1, 8, 5), (2, 16, 5)]
+                  or target is not None and (target.get("reserved_row_bytes") != 16 or target.get("reserved_rows"))):
+                raise ValueError("invalid list append layout")
     argument = root.get("row_argument")
     if signature.get("row_argument") != argument:
         raise ValueError("by-value row signature mismatch")
@@ -468,6 +493,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             or signature.get("globals", []) != flags
             or signature.get("writer") != writer or signature.get("projected") != projected
             or signature.get("emission") != root.get("emission")
+            or signature.get("link") != link
             or signature.get("reference") != ref or signature["memory"] != memory
             or signature.get("product") != root.get("product")):
         raise ValueError("captured declaration differs from proof signature")
@@ -491,7 +517,7 @@ def audit_inputs(kernel, signature, capture, function, target):
     next_pointer = len(params)
     record = next_pointer + sum(t == 12 or t in slices for t in params)
     addresses = {}
-    next_table = record + len(groups)
+    next_table = record + len(groups) + (2 if link == "cells" else 0)
     emission = root.get("emission")
     if emission:
         local = emission.get("locals")
@@ -520,7 +546,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             raise ValueError("invalid conditional append target")
     for i, field in enumerate(fields):
         if table := field.get("table"):
-            if not root["results"] and not root.get("guarded_push") and not emission:
+            if not root["results"] and not root.get("guarded_push") and not emission and not link:
                 raise ValueError("unsupported writable table argument")
             addresses[i] = next_table
             next_table += 1 + int(table["mode"] == "dynamic")
@@ -534,6 +560,7 @@ def audit_inputs(kernel, signature, capture, function, target):
                             nat(a >> 14), f"x{next_table + pos}", vector(map(nat, image["bytes"])), frame)
     for position, (first, observed) in enumerate(groups):
         mutable = (not root["results"] and not root.get("guarded_push") and not emission
+                   and not (link and position == 0)
                    and not records[position]["name"].startswith("const "))
         value = "Semantics_3a_blank"
         cells = constructor("Wasm_3a_Unknown")
@@ -688,6 +715,8 @@ def audit_inputs(kernel, signature, capture, function, target):
                 value = f"(Semantics_3a_word64 {name})"
                 name = f"(Semantics_3a_bits64 {name})"
             slot = constructor("Wasm_3a_" + kind, name)
+        if link == "cells" and i in (1, 2):
+            slot = constructor("Wasm_3a_RefWord", f"x{record+i}", nat(8 * (i - 1)), name)
         index = nat(i - int(bool(ref) and i > 1) + len(groups) - len(fields))
         env = constructor("Goose_3a_Bind", index, value, env)
         frame = constructor("Wasm_3a_SetAt", index, slot, frame)
@@ -814,6 +843,7 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None):
                    else f"x{i}" for i, t in enumerate(params)]
         pointers = (sum(t == 12 or t in slices for t in params) + sum(1 + int(t["mode"] == "dynamic") for t in tables.values())
                     + int(bool(signature.get("reference"))) + len(records)
+                    + (2 if signature.get("link") == "cells" else 0)
                     + len(wasm.get("static_views", [])) + int(wasm.get("result_abi") == "indirect"))
         actuals += [f"x{count+i}" for i in range(pointers)]
         inputs = formals + ["Nat"] * (pointers + 1)
@@ -821,6 +851,8 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None):
         m = len(actuals)
         if emission := signature.get("emission"):
             runner = f"(Wasm_3a_emit Target_3a_code {slots} x{m} {nat(emission['capacity'])})"
+        elif signature.get("link"):
+            runner = f"(Wasm_3a_run__links +Target_3a_code +{slots} x{m})"
         elif signature.get("writer", {}).get("record"):
             runner = f"(Wasm_3a_grow__record Target_3a_code {slots} +x{m})"
         elif signature.get("writer", {}).get("growth"):

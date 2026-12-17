@@ -42,7 +42,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "Narrowing.bend", "Intervals
                      "Sleb.bend", "SignedGroups.bend", "SignedWrite.bend", "SignedMachine.bend",
                      "Width.bend", "WidthMachine.bend", "Rows.bend", "RowPush.bend", "Event.bend", "EventInstruction.bend", "EventMachine.bend",
                      "EventAllocation.bend", "EventReturn.bend", "NodeWrites.bend", "NodeLinks.bend",
-                     "NodeProjection.bend", "ArraySymbol.bend", "Parts.bend",
+                     "NodeProjection.bend", "ListLinks.bend", "ArraySymbol.bend", "Parts.bend",
                      "LebCall.bend", "Fields.bend", "FieldCalls.bend", "Octet.bend", "Immediate.bend",
                      "ImmediateMachine.bend", "Memarg.bend", "Arithmetic.bend",
                      "Residue.bend", "SignedOrder.bend", "SignedMath.bend",
@@ -259,6 +259,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
                           **({"globals": captured.globals} if captured.globals else {}),
                           **({"writer": captured.writer} if captured.writer else {}),
                           **({"emission": captured.emission} if captured.emission else {}),
+                          **({"link": captured.link} if captured.link else {}),
                           **({"projected": captured.projected} if captured.projected else {}),
                           **({"product": captured.product} if captured.product else {})},
         }))
@@ -533,12 +534,19 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                     f"p{i} is a live byte buffer in element order. Its contents stay constant during the call.")
                 continue
             columns = ", ".join(f"{c['name']} at ordinal {c['ordinal']}" for c in table["columns"])
-            access = "writable exclusive" if table.get("append") else "read-only"
+            access = "writable exclusive" if table.get("append") or captured.link else "read-only"
             receipt["assumptions"].append(
                 f"p{i} is a live {access} table of rows in declaration order. "
                 f"Each observed scalar has its declared bit width. Missing trailing values denote zero. "
                 f"Observed columns are {columns or 'none'}.")
-        if not captured.results and len(captured.records) > 1:
+        if captured.link:
+            endpoints = ("The two i64 references are separate writable eight-byte cells containing p1 and p2."
+                         if captured.link == "cells" else "The second argument is an exclusive writable list record.")
+            receipt["assumptions"].append(
+                f"{endpoints} Endpoint storage, receiver, table data, allocator metadata and scratch "
+                "are pairwise disjoint. The table header is disjoint from the payload and endpoints. "
+                "The result pairs the complete table with the final endpoint values in declaration order.")
+        elif not captured.results and len(captured.records) > 1:
             writable, = [i for i, r in enumerate(captured.records, 1) if not r["name"].startswith("const ")]
             receipt["assumptions"].append(
                 f"Record parameter {writable} is writable and disjoint from every read-only input. "

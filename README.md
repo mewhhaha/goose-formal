@@ -883,23 +883,37 @@ must be rejected.
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the
 path to its `selfhost` directory. Gooxedo builds `selfhost/main.goose`
-as one optimized Wasm library and proves [273 functions](examples/compiler.json)
-in that build. They include 265 compiler routines and eight
+as one optimized Wasm library and proves [275 functions](examples/compiler.json)
+in that build. They include 267 compiler routines and eight
 [platform fallbacks](examples/platform). The latter report a single job,
 lack of native services or failure. They cover only the fallback bodies
 linked into this library. Native providers have separate implementations.
 See [bootstrap and platform assumptions](docs/platform.md) for the
 two-generation comparison, 44 Wasm imports and 52 platform declarations.
 The [coverage receipt](#measure-coverage-across-modules) lists the other
-2,530 implemented top-level functions in the checked selfhost sources
-as unproved. This count depends on the checkout. Of the 273 proofs,
-162 hold without source entry preconditions and 111 require them.
+2,528 implemented top-level functions in the checked selfhost sources
+as unproved. This count depends on the checkout. Of the 275 proofs,
+162 hold without source entry preconditions and 113 require them.
 
 All 21 array growth helpers preserve the original prefix. For a signed
 i64 request above the old length, the [seven scalar helpers](docs/manifest.md#scalar-array-growth)
 append zeros and the [14 record helpers](docs/manifest.md#packed-record-growth)
 append fully initialized records. The interpreter checks the byte cursor
 and element count separately. See the [storage assumptions](docs/trust.md#growing-a-scalar-array).
+
+The [list proofs](examples/links) check the table, previous tail and
+endpoints together. `parse_link` handles a missing node or first
+insertion. `check_list_push` appends a row, links the old tail and
+increments the count. The same proofs apply to a small library with
+different record sizes and offsets. Check all three library functions
+with the compiler under test using
+
+```sh
+./gooxedo compiler --program examples/links/list.goose examples/links/plan.json
+```
+
+See the [entry conditions](docs/trust.md#updating-an-existing-list-tail)
+and [runtime checks](docs/wasm.md#linking-a-row-and-changing-the-endpoints).
 
 The [record-copy proofs](examples/row_push/arguments) cover
 `parse_append_node` and `add_type`. Both return the old table length,

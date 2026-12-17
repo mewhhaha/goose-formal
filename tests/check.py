@@ -1148,10 +1148,13 @@ def compiler_runtime(name, folder):
     import grow32
     import integer_slices
     import keywords
+    import list_links
     import lookahead
 
     if name in events.CASES:
         events.check(folder)
+    elif name in list_links.CASES:
+        list_links.check(folder)
     elif name in grow32.NAMES:
         grow32.check(folder)
     elif name in integer_slices.CHANGES:
@@ -3408,6 +3411,8 @@ with tempfile.TemporaryDirectory() as directory:
     float_readers(work)
     writers(work)
     checked_casts(work)
+    import list_links
+    list_links.fixture(work)
     bounded_writers(work)
     composed_writers(work)
     bounded_counters(work)

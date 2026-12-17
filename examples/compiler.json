@@ -43,6 +43,8 @@
   {"function": "operation_bool", "module": "checker_operations.goose", "proofs": "row_push/bool", "contracts": "row_push/bool/conditions.json"},
   {"function": "operation_type", "module": "checker_operations.goose", "proofs": "row_push/type", "contracts": "row_push/type/conditions.json"},
   {"function": "coro_ident", "module": "checker.goose", "proofs": "row_push/coro", "contracts": "row_push/coro/conditions.json"},
+  {"function": "parse_link", "module": "parser.goose", "proofs": "links/parser", "contracts": "links/parser/conditions.json"},
+  {"function": "check_list_push", "module": "checker.goose", "proofs": "links/checker", "contracts": "links/checker/conditions.json"},
   {"function": "coro_frame_field", "module": "checker.goose", "proofs": "row_push/frame", "contracts": "row_push/frame/conditions.json"},
   {"function": "operation_binary", "module": "checker_operations.goose", "proofs": "row_push/binary", "contracts": "row_push/binary/conditions.json"},
   {"function": "operation_leaf_binary", "module": "checker_operations.goose", "proofs": "row_push/leaf", "contracts": "row_push/leaf/conditions.json"},

@@ -409,6 +409,7 @@ class Target:
         first = 0
         for index, layout in enumerate(capture.records):
             writable = (not capture.results and not capture.emission and not capture.evidence["functions"][0].get("guarded_push")
+                        and not (capture.link and index == 0)
                         and not layout["name"].startswith("const "))
             cells = "W.Unknown{}"
             for i, field in reversed(list(enumerate(layout["observed"], first))):
@@ -490,6 +491,8 @@ class Target:
                 slot = f"W.Output{{ptr0, p0, {amount or '0n'}, {image}}}"
             if capture.reference and i == 0:
                 slot = "W.Ref{record, ptr0, p0, p1}"
+            if capture.link == "cells" and i in (1, 2):
+                slot = f"W.RefWord{{record{i}, {8 * (i - 1)}n, p{i}}}"
             index = i - int(bool(capture.reference) and i > 0) + len(capture.records) - first
             locals_ = f"W.SetAt{{{index}n, {slot}, {locals_}}}"
         for pointer in capture.record_pointers + capture.table_pointers:

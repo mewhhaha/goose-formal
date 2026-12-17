@@ -322,6 +322,29 @@ that number in unary. At exponent 34, Bend checks that the expression
 tree equals the original capture. The execution theorem compares that
 capture with the decoded Wasm using the concrete flag.
 
+### Updating an existing list tail
+
+The [list examples](../examples/links) pair the entire final table with
+the final endpoint values. The primitive i64 references in `parse_link`
+are separate, writable eight-byte cells. The checker uses three fields
+of a second writable record. Their storage must be live, disjoint from
+the receiver and its table, and separate from scratch and allocator
+metadata. The receiver's borrowed header in the parser is independent.
+The checker embeds the header and needs one reserved 16-byte row under
+the [append assumptions](#saved-indices-and-table-updates). Both use
+ordinary headers and an empty forwarding chain.
+
+The [parser law](../examples/links/parser/LAWS.bend) admits any negative
+node and preserves all three inputs on that path. If the first index
+is negative, both endpoints become the new node. Only the remaining
+path requires a valid old tail and a node representable as signed i32.
+The [checker law](../examples/links/checker/LAWS.bend) requires safe
+signed addition of one to the count. A nonnegative tail has to name an
+old row. The [row lemma](../src/ListLinks.bend) proves that the write
+leaves the appended value and its final -1 intact. The proof does not
+assume or establish reachability from the head, acyclicity, or agreement
+between the old count and the chain length.
+
 ## Versions and provenance
 
 The checkpoint used goose-to-wasm `2ac92981326333b71a1e6b3c911c69171c149cca`,
