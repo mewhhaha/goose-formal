@@ -28,6 +28,31 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## Five linked traversal proofs
+
+At `c3d3600` Gooxedo replayed **321 of 2,803** functions (11.45%) at
+`-O2` on `goose-to-wasm` commit `2ac9298`. **2,482 remain unverified**.
+There were 169 proofs without an entry condition and 152 with one.
+Every source projection at this revision replayed. A new projection
+must still be checked against its own source and instruction bytes.
+
+* [`lin_var_named`](../examples/tables/var_named) and
+  [`lin_is_storage_place`](../examples/tables/storage_place) follow guarded
+  links in the node table. The result law uses the endpoint of the
+  walk, with a bound derived from the table length.
+* [`operation_field_operand`](../examples/row_push/field_operand) and
+  [`operation_array_operand`](../examples/row_push/array_operand)
+  delegate to verified node constructors. The proof checks how many
+  rows were actually published and preserves existing rows.
+* [`cg_byte_record`](#a-cached-predicate-in-the-wasm-backend) verifies
+  a loop that may terminate on the first unsuitable field. Its
+  memoization contract covers the effect of writing the decision.
+
+The 271 captured call pairs include 166 unconditional callees,
+79 matching conditions and 26 specializations. The 264 runtime cases,
+five program comparisons, self-build, M0–M6 gates and both mutation
+suites passed.
+
 ## A cached predicate in the Wasm backend
 
 [`cg_byte_record`](../examples/memo/byte_record) tests whether the
