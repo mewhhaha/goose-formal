@@ -3360,7 +3360,7 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   }
   assert(admitted > 0 && outside > 0);
   console.log(`${name} passed ${admitted} checked casts and ${outside} Wasm-only truncations.`);
-} else if (name === "cache_sip_round") {
+} else if (["cache_sip_round", "cache_sp_i64", "cache_sp_u8"].includes(name)) {
   cacheRound(name, call, instance.exports.memory, signature);
 } else if (name === "cache_rotr32" || name === "cache_rotl64") {
   // Rotate a fixed-length string. This avoids reproducing the compiler's

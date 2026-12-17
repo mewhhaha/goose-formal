@@ -427,6 +427,14 @@ the intermediate locals and field values at a boundary in the actual
 optimized instructions. Reconnecting the pieces checks that no instruction
 or store was skipped. This establishes compilation of those updates.
 
+The [word input](../examples/cache/word/LAWS.bend) reinterprets an
+`i64` payload, updates two lanes around the inlined round and increments
+the fifth field modulo 2⁶⁴. The [byte input](../examples/cache/byte/LAWS.bend)
+requires `v < 256` for its natural-number argument. It proves the signed
+addition of 256 fits and feeds the same word operation. The three
+field-update proofs concern the behavior of these compiler routines.
+They make no claim about the strength of the hash.
+
 ### Updating one of several records
 
 The [record transfer examples](../examples/record_transfer) have more

@@ -190,6 +190,8 @@
   {"function": "cache_rotr32", "module": "cache.goose", "proofs": "cache/rotr32"},
   {"function": "cache_rotl64", "module": "cache.goose", "proofs": "cache/rotl64"},
   {"function": "cache_sip_round", "module": "cache.goose", "proofs": "cache/round"},
+  {"function": "cache_sp_i64", "module": "cache.goose", "proofs": "cache/word"},
+  {"function": "cache_sp_u8", "module": "cache.goose", "proofs": "cache/byte", "contracts": "cache/byte/conditions.json"},
   {"function": "cache_put_u8", "module": "cache.goose", "proofs": "emission/byte"},
   {"function": "cache_put_i32", "module": "cache.goose", "proofs": "emission/i32", "contracts": "emission/i32/conditions.json"},
   {"function": "cache_put_u32", "module": "cache.goose", "proofs": "emission/cache"},

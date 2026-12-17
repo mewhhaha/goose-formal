@@ -24,17 +24,25 @@ export function cacheRound(name, call, memory, signature) {
   const body = Buffer.from(memory.buffer, 0, 512);
   const address = 123;
   assert.equal(signature.projected.bytes, 40);
-  assert.deepEqual(signature.projected.observed.map(f => f.offset), [0, 8, 16, 24]);
+  const direct = name === "cache_sip_round";
+  const byte = name === "cache_sp_u8";
+  const values = direct ? [null] : byte ? Array.from({length: 256}, (_, n) => n) : words;
+  assert.deepEqual(signature.projected.observed.map(f => f.offset), direct ? [0, 8, 16, 24] : [0, 8, 16, 24, 32]);
   let cases = 0;
   for (const [i, a] of words.entries()) for (const [j, b] of words.entries()) {
     const c = words[(i + 2 * j) % words.length];
     const d = words[(2 * i + j) % words.length];
-    for (const count of words) {
+    for (const count of words) for (const value of values) {
       body.fill(0xa5);
       [a, b, c, d, count].forEach((v, k) => body.writeBigUInt64LE(v, address + 8 * k));
       const expected = Buffer.from(body);
-      round(a, b, c, d).forEach((v, k) => expected.writeBigUInt64LE(v, address + 8 * k));
-      assert.equal(call(address), undefined);
+      const input = direct ? 0n : byte ? BigInt(256 + value) : value;
+      const fields = round(a, b, c, d ^ input);
+      fields[0] ^= input;
+      if (!direct) fields.push(BigInt.asUintN(64, count + 1n));
+      fields.forEach((v, k) => expected.writeBigUInt64LE(v, address + 8 * k));
+      const args = direct ? [] : [byte ? value : BigInt.asIntN(64, value)];
+      assert.equal(call(address, ...args), undefined);
       assert.deepEqual(body, expected);
       ++cases;
     }

@@ -1177,7 +1177,7 @@ def compiler_runtime(name, folder):
     elif name == "cg_hoist_array_types_disjoint":
         import array_disjoint
         array_disjoint.check(folder)
-    elif name == "cache_sip_round":
+    elif name in ("cache_sip_round", "cache_sp_i64", "cache_sp_u8"):
         import cache_round
         cache_round.check(folder)
     elif name in ("cg_scan_patch", "cg_scan_print_root"):
