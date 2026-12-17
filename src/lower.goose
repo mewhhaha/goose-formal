@@ -7,7 +7,7 @@ struct Binding { symbol: i64, ty: i64 }
 struct Context { ir: IR, bindings: const Binding[:], function: Node, cell: i64 }
 root struct Work {
     ordinal: i64 = 0, row_push: bool = false, memory: bool = false, arithmetic: bool = false,
-    revising: bool = false,
+    revising: bool = false, stages: i64 = 0,
     row_argument: i64 = -1, byte_field: i64 = -1,
     pending: i64[>..], fields: i64[>..],
     flags: i64[>..], shared: i64[>..]
@@ -589,6 +589,10 @@ fn binary_op(ir: IR, n: Node, shift_count: bool = false) -> const u8[:] {
         if n.integer == 38 { return "S.Ne{}"; }
     }
     if (a == U64 || a == U32 || a == U8 || a == I64 || a == I32) && b == a && n.aux == a {
+        if n.integer == 21 && n.ty == a && n.symbol < 0 {
+            if a == U32 { return "S.WrapAdd{32n}"; }
+            if a == U64 { return "S.WrapAdd{64n}"; }
+        }
         if n.integer == 22 && n.ty == a {
             if a == U32 { return "S.WrapSub{32n}"; }
             // Only a masked shift count can discard a borrow here.
@@ -1466,6 +1470,12 @@ recursive fn edit(c: Context, id: i64, work: Work&, out: u8[>..]&) {
         out.append("S.update(");
         if n.integer == 36 && n.right >= 0 && ir.nodes[n.right].ty == target.ty {
             expr(c, n.right, work, out);
+        } else if target.ty == U64 && n.symbol < 0 && (n.integer == 26 || n.integer == 33) &&
+                  n.right >= 0 && ir.nodes[n.right].ty == U64 {
+            let op = if n.integer == 26 { "WrapAdd" } else { "BitXor" };
+            out.append(str("S.binary(S.", op, "{64n}, S.Exact{}, S.member(v", c.cell, ", ", key, "n), "));
+            expr(c, n.right, work, out);
+            out.push(')');
         } else if n.integer == 26 && n.symbol < 0 && target.ty == I64 &&
                   n.right >= 0 && ir.nodes[n.right].ty == I64 {
             work.arithmetic = true;
@@ -2352,6 +2362,59 @@ fn computed_edits(ir: IR, f: Node, first: i64, bs: Binding[>..]&, cell: i64,
     return true;
 }
 
+// Bind the output of a long series of dependent scalar updates at
+// explicit boundaries. A proof can check each stage independently.
+// No arguments or local variables besides the receiver cross a boundary.
+fn edit_stages(ir: IR, f: Node, index: i64, first: i64, bs: Binding[>..]&, start: i64,
+               work: Work&, out: u8[>..]&) -> bool {
+    if bs.len != 1 || work.shared.len != 0 { return false; }
+    var id = first;
+    var total = 0;
+    var computed = false;
+    while id >= 0 {
+        let n = ir.nodes[id];
+        if n.kind != N_ASSIGN || n.left < 0 || n.right < 0 || ir.nodes[n.left].kind != N_MEMBER ||
+           column_assignment(ir, n) { return false; }
+        let kind = ir.nodes[n.right].kind;
+        if kind == N_BINARY || kind == N_CALL { computed = true; }
+        total++;
+        id = n.next;
+    }
+    let width = 5;
+    if total <= width || !computed { return false; }
+    let c = Context { ir, bs, f, 0 };
+    out.resize(start, 0);
+    id = first;
+    var part = 0;
+    while id >= 0 {
+        out.append(str("def stage", work.stages, "_", part, "(+v0: S.Value) -> S.Value:\n  "));
+        var close = 0;
+        for i in width {
+            let last = i == width - 1 || ir.nodes[id].next < 0;
+            if !last { out.append("S.chain("); }
+            edit(c, id, work, out);
+            id = ir.nodes[id].next;
+            if last { break; }
+            out.append(", +v0 =>\n    ");
+            close++;
+        }
+        for i in close { out.push(')'); }
+        out.append("\n\n");
+        part++;
+    }
+    out.append(str("def staged", work.stages, "(+v0: S.Value) -> S.Value:\n  S.seq(v0, "));
+    for i in part {
+        if i < part - 1 { out.append("S.chain("); }
+        out.append(str("stage", work.stages, "_", i, "(v0)"));
+        if i < part - 1 { out.append(", +v0 => "); }
+    }
+    for i in part { out.push(')'); }
+    out.append(str("\n\ndef fn", index, "(+v0: S.Value) -> S.Value:\n  staged", work.stages, "(v0)"));
+    work.stages++;
+    out.append("\n\n");
+    return true;
+}
+
 fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     let start = out.len;
     let f = ir.nodes[index];
@@ -2400,6 +2463,7 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     if edits(ir, f) {
         if id < 0 { reject(ir, f, "empty record body"); }
         if emit_guarded_push(Context { ir, bindings, f, -1 }, id, work, out) { return; }
+        if cell == 0 && edit_stages(ir, f, index, id, bindings, start, work, out) { return; }
         if computed_edits(ir, f, id, bindings, cell, work, out) { return; }
         if bindings.len > 1 && projected(ir, bindings[1].ty) {
             while id >= 0 && ir.nodes[id].kind == N_VARIABLE {
@@ -3374,6 +3438,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
     for i in ir.nodes.len { defs.push(Definition { .. }); }
     var stack: i64[>..] = [root];
     var ordinal = 0;
+    var stages = 0;
     var bodies: u8[>..] = [];
     var aliases: u8[>..] = [];
     var memory = false;
@@ -3393,11 +3458,12 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
         }
         if defs[index].emitted { continue; }
         if defs[index].start >= 0 { reject(ir, ir.nodes[index], "recursive call graph"); }
-        var work = Work { ordinal: ordinal, pending: [], fields: [], flags: [], shared: [], .. };
+        var work = Work { ordinal: ordinal, stages: stages, pending: [], fields: [], flags: [], shared: [], .. };
         ordinal++;
         work.shared.append(shared);
         defs[index].start = bodies.len;
         emit_function(ir, index, work, bodies);
+        stages = work.stages;
         if index == root { row_argument = work.row_argument; byte_field = work.byte_field; }
         if work.row_push { imports_rows = true; }
         defs[index].end = bodies.len;

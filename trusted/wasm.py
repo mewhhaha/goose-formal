@@ -611,7 +611,9 @@ def limits():
         implementation = "" if manual else f"def execution({arguments}):\n{body}\n"
         prefix = "Target." if manual else ""
         invocation = capture.machine(prefix, vals)
-        transfer = (f"preservation({args}, m, answer, ok)" if manual and capture.traversal
+        # A separate backend closes this goal in Verify, where preservation
+        # already transports Model.run through the source translation proof.
+        transfer = (f"preservation({args}, m, answer, ok)" if manual
                     else f"R.{lemma}(C.tree(), C.inputs({args}), m, answer, ok)")
         finish = f"""def {prefix}compiled({arguments}, answer, ok):
   %Equal.sym(S.Value, {invocation}, {goose}, {prefix}execution({arguments})) : {{{hole} == {success} : {result}}}

@@ -405,6 +405,28 @@ that number in unary. At exponent 34, Bend checks that the expression
 tree equals the original capture. The execution theorem compares that
 capture with the decoded Wasm using the concrete flag.
 
+### Long sequences of field updates
+
+A straight-line sequence of more than five field assignments to one
+receiver can be split when a right-hand side includes a call or a
+binary operation. The extractor emits `stage0_0`, `stage0_1`, and so on.
+Each stage consumes the preceding stage's record. A fault stops the
+sequence. The entry point and the law still refer to the full function.
+
+For a large reduction, supply a `def translation` in `PROOF.bend` with
+the same arguments and equality as the generated `law translation`.
+Gooxedo uses it to transport the result to the independently captured
+IR, then applies the usual preservation proof. This also works for
+functions without loops. The kernel checks the original law in either case.
+
+For example, [the round](../examples/cache/round/PROOF.bend) proves
+the record after five updates, then the final value of all four words.
+Unsigned 64-bit addition wraps modulo 2⁶⁴, including for `+=`.
+The [machine proof](../examples/cache/round/BACKEND.bend) reconstructs
+the intermediate locals and field values at a boundary in the actual
+optimized instructions. Reconnecting the pieces checks that no instruction
+or store was skipped. This establishes compilation of those updates.
+
 ### Updating one of several records
 
 The [record transfer examples](../examples/record_transfer) have more

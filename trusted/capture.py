@@ -318,7 +318,7 @@ class Capture:
                     return "List<&2, Nat>" if field["table"]["row"] == 6 else "List<&2, List<&2, Nat>>"
         return "List<&2, Nat>" if ty == 12 and self.memory else TYPES[ty][1]
 
-    def modules(self):
+    def modules(self, *, manual_translation=False):
         names = [f"p{i}" for i in range(len(self.parameters))]
         params = [f"{name}: {self.param_type(ty)}" for name, ty in zip(names, self.parameters)]
         args = ", ".join(names)
@@ -376,7 +376,7 @@ def inputs({", ".join(params)}) -> G.Env:
         verified = f"R.{lemma}(C.tree(), C.inputs({args}), modulus, answer, ok)"
         translate = "{==}"
         bridge = ""
-        if self.traversal:
+        if self.traversal or manual_translation:
             translate = f"User.translation({args})"
             inputs = ", ".join("+" + p for p in params)
             bridge = f"""def translated({inputs}, +modulus: Nat, +answer: {payload},
@@ -1879,7 +1879,11 @@ class Projection:
         else:
             require(row(self.nodes, n["right"])["type_id"] == ty, "assignment conversion")
             value = self.term(n["right"], scope)
-        if op == "+=":
+        if ty == 9 and op in ("+=", "^="):
+            tag, code = ("WrapAdd", 26) if op == "+=" else ("BitXor", 33)
+            require(n["symbol"] == -1 and n["integer"] == code, "expected built-in u64 field update")
+            value = f"G.Binary{{S.{tag}{{64n}}, G.Member{{{slot}n, {key}n}}, {value}}}"
+        elif op == "+=":
             require(ty == 5 and n["symbol"] == -1 and n["integer"] == 26,
                     "expected built-in i64 field addition")
             self.arithmetic = True
@@ -3317,10 +3321,13 @@ class Projection:
             if n["aux"] == ty == row(nodes, n["left"])["type_id"] == row(nodes, n["right"])["type_id"]:
                 return f"G.Binary{{S.BitOr{{{TYPES[ty][3]}n}}, {term(n['left'])}, {term(n['right'])}}}"
             return self.join(n, scope)
-        if k == 19 and t["text"] == "-" and ty in (8, 9):
-            require(sym == -1 and t["kind"] == n["integer"] == 22
+        if k == 19 and t["text"] in ("+", "-") and ty in (8, 9):
+            add = t["text"] == "+"
+            require(sym == -1 and t["kind"] == n["integer"] == (21 if add else 22)
                     and ty == n["aux"] == row(nodes, n["left"])["type_id"] == row(nodes, n["right"])["type_id"],
-                    "expected matching unsigned subtraction operands")
+                    "expected matching unsigned arithmetic operands")
+            if add:
+                return f"G.Binary{{S.WrapAdd{{{TYPES[ty][3]}n}}, {term(n['left'])}, {term(n['right'])}}}"
             # A count is reduced modulo the word width immediately below.
             # Keep the no-borrow obligation for ordinary u64 differences.
             op = "S.Sub{}" if ty == 9 and not shift_count else f"S.WrapSub{{{TYPES[ty][3]}n}}"

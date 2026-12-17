@@ -8,6 +8,7 @@ import { checkRowPush } from "./row_push.mjs";
 import { declDiverges, initializer, lifetimeWalk } from "./narrow_walks.mjs";
 import { arrayDisjoint, codegenQuery } from "./codegen_queries.mjs";
 import { scanPatch } from "./scan_patch.mjs";
+import { cacheRound } from "./cache_round.mjs";
 import { byteRecord } from "./byte_record.mjs";
 import { linearLookup } from "./linear_lookup.mjs";
 import { lifetimeRoot, rootClass } from "./lifetime_roots.mjs";
@@ -3359,6 +3360,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   }
   assert(admitted > 0 && outside > 0);
   console.log(`${name} passed ${admitted} checked casts and ${outside} Wasm-only truncations.`);
+} else if (name === "cache_sip_round") {
+  cacheRound(name, call, instance.exports.memory, signature);
 } else if (name === "cache_rotr32" || name === "cache_rotl64") {
   // Rotate a fixed-length string. This avoids reproducing the compiler's
   // subtraction, shift masks and OR in the runtime oracle.
