@@ -28,6 +28,36 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## Node traversal and mutation
+
+At `28852e7`, Gooxedo replayed **280 of 2,803** functions (9.99%) on
+`goose-to-wasm` commit `2ac9298`. **2,523 remain unverified**. Source
+projection accepted 288. All earlier proofs were retained. Of the 280,
+163 require no source entry condition and 117 require one. The 210
+captured direct call pairs retain the same breakdown as at 278. The
+[Wasm storage assumptions](trust.md) apply throughout.
+
+- [`check_place_root`](../examples/tables/place) follows the left
+  operand of members, indexing, slicing and unary expressions. It
+  returns the symbol of a name or −2 at any other terminal. The
+  condition requires a valid, terminating path only along the links read.
+- [`append_child`](../examples/links/child) leaves the table unchanged
+  for a negative child. Otherwise it writes the first link or updates
+  the previous tail, follows the child's chain and publishes the new
+  last index. The law specifies the entire table. Its condition checks
+  the path **after** the initial store, because writing the link can
+  introduce a cycle. The proof covers aliases that satisfy this condition.
+
+The [M5 checks](implementation-plan.md#milestones-and-acceptance-criteria)
+passed with the same checked IR and optimized compiler bytes as at 278.
+The build took 511 seconds and full replay took 887 seconds with eight
+workers while other jobs were running. The check included 264 runtime
+cases, five compiled programs and a hosted self-build matching checked
+IR, bindings and Wasm. The focused append test compared 633 memory states
+and rejected twelve modified IR projections and six type-correct edits
+of the emitted instructions. Replacing the parent's last link with its
+first link in the compiler source failed the agreement proof.
+
 ## Address opcodes and control words
 
 The [compiler plan](../examples/compiler.json) at `142bc3c` proved
@@ -744,6 +774,7 @@ preservation obligations.
 | c2c4e89 | 280 | 273 | 273 | 273 | 2,530 |
 | fe4c143 | 282 | 275 | 275 | 275 | 2,528 |
 | 142bc3c | 285 | 278 | 278 | 278 | 2,525 |
+| 28852e7 | 288 | 280 | 280 | 280 | 2,523 |
 
 At the 215-body checkpoint the captured direct calls included 116 unconditional pairs, seven
 conditional pairs with matching rules and three pairs reaching a
