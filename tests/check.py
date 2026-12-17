@@ -1185,6 +1185,13 @@ def compiler_runtime(name, folder):
         run("node", ROOT / "tests/wasm.mjs", folder)
 
 
+def word_operators():
+    import word_ops
+    directory = ROOT / "examples/word_ops"
+    for folder in batch(directory / "words.goose", directory / "plan.json").values():
+        word_ops.check(folder)
+
+
 def compiler_examples(work):
     folders = batch(SELFHOST / "main.goose", ROOT / "examples/compiler.json")
     for name, folder in folders.items():
@@ -3450,6 +3457,7 @@ with tempfile.TemporaryDirectory() as directory:
     layout_flags.verify()
     layout_choices.verify()
     layout_updates.verify()
+    word_operators()
     signed_math(work)
     signed_index(work)
     automatic_conditions(work)

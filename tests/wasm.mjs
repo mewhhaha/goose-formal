@@ -2921,6 +2921,28 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     assert.equal(call(p), mask);
     assert.deepEqual(bytes.subarray(p), before);
   }
+} else if (name === "join_flags") {
+  for (let a = 0; a < 256; ++a) for (let b = 0; b < 256; ++b) {
+    assert.equal(call(a, b), a | b);
+  }
+  console.log(`${name} passed all 65,536 ordered byte pairs.`);
+} else if (name === "shift_i64" || name === "flip_u64") {
+  let admitted = 0, outside = 0;
+  for (const x of [0n, 1n, -1n, -2n, 0x7fffffffffffffffn, -0x8000000000000000n,
+                   0x5555555555555555n, -0x5555555555555556n]) {
+    if (name === "flip_u64") {
+      assert.equal(call(x), BigInt.asIntN(64, -1n - x));
+      ++admitted;
+    } else {
+      for (const n of [-0x8000000000000000n, -1n, 0n, 1n, 7n, 31n, 32n, 63n, 64n, 65n]) {
+        const factor = 2n ** BigInt.asUintN(6, n);
+        assert.equal(call(x, n), BigInt.asIntN(64, x * factor));
+        if (n >= 0n && n < 64n) ++admitted;
+        else ++outside;
+      }
+    }
+  }
+  console.log(`${name} passed ${admitted} checked inputs and ${outside} Wasm-only counts.`);
 } else if (name === "life_assume_meta") {
   // Evaluate the layout in infinite two's complement, then take machine widths.
   const scopes = [-1n, -(1n << 25n), 0n, 1n, (1n << 25n) - 1n, 1n << 25n,

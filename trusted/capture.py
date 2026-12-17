@@ -417,6 +417,9 @@ class Projection:
         self.arithmetic = False
 
     def record(self, n):
+        if n["kind"] == 19:
+            require(n["left"] >= 0 and n["right"] >= 0 and n["third"] == n["first"] == n["symbol"] == -1,
+                    "expected two operands for a built-in binary expression")
         if n["kind"] == 20:
             require(n["symbol"] >= 0 and not n["flags"] & (1 << 33),
                     "unresolved or dispatched call is outside the direct call profile")

@@ -280,6 +280,11 @@ def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=Fals
                 yes = sequence(r, call, 5, 0, images, byte_result, cuts)
                 no = sequence(r, call, 11, 0, images, byte_result, cuts)
                 ops.append("W." + tag + "{" + yes + ", " + no)
+        elif byte_result and op == 0x72 and r.data[r.i:r.i+4] == b"\x41\xff\x01\x71":
+            # Encode checks the three instructions together. Keep ordinary
+            # OR separate in helpers that accumulate a full 32-bit mask.
+            r.i += 4
+            ops.append("W.Step{W.ByteOr{}")
         elif op == 0x10:
             index = r.u32()
             expect(index < 16384, "unsupported function index")

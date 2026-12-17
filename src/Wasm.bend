@@ -89,6 +89,7 @@ type Instr is Data:
   Or64{}
   Xor64{}
   Or32{}
+  ByteOr{}
   Add32{}
   Load8{}
   LoadS16{}
@@ -1894,6 +1895,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Long{B.join(32n, lo, hi)}, s}, state}
     case Or64{} Push{Extended{lo}, Push{Raised{32n, hi}, s}}:
       Run{ls, Push{Long{B.join(32n, lo, hi)}, s}, state}
+    # i32.or followed by i32.const 255 and i32.and. Bits above the
+    # low octet cannot affect the masked result of a bitwise operation.
+    case ByteOr{} Push{Small{b}, Push{Small{a}, s}}:
+      Run{ls, Push{Small{B.value(B.union(B.digits(8n,a),B.digits(8n,b)))}, s}, state}
     case Or32{} Push{Small{b}, Push{Small{a}, s}}:
       Run{ls, Push{Small{B.value(B.union(B.digits(32n,a),B.digits(32n,b)))}, s}, state}
     case Or32{} Push{Flag{b}, Push{Flag{a}, s}}:

@@ -526,6 +526,9 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
     let ir = c.ir;
     let n = ir.nodes[id];
     if n.coerced >= 0 { reject(ir, n, "implicit conversion"); }
+    if n.kind == N_BINARY && (n.left < 0 || n.right < 0 || n.third != -1 || n.first != -1 || n.symbol != -1) {
+        reject(ir, n, "expected two operands for a built-in binary expression");
+    }
     if n.kind == N_STRING && n.token >= 0 && ir.tokens[n.token].literal_len >= 0 &&
        ir.types[n.ty].kind == 6 && ir.types[n.ty].element == U8 {
         work.memory = true;

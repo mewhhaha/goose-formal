@@ -278,6 +278,8 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       132n <> tail
     case W.Or32{}:
       114n <> tail
+    case W.ByteOr{}:
+      114n <> 65n <> 255n <> 1n <> 113n <> tail
     case W.Add32{}:
       106n <> tail
     case W.Extend8{}:

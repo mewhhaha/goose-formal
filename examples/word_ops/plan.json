@@ -1,0 +1,5 @@
+[
+  {"function":"shift_i64", "proofs":"shift_i64", "contracts":"shift_i64/conditions.json"},
+  {"function":"flip_u64", "proofs":"flip_u64"},
+  {"function":"join_flags", "proofs":"join_flags"}
+]

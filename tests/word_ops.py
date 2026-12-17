@@ -6,6 +6,19 @@ import subprocess
 from changes import checked_rows, reject_ir, reject_wasm
 
 CASES = {
+    "shift_i64": [
+        ("right shift", "200186", "200187"),
+        ("use value as count", "2000200186", "2000200086"),
+    ],
+    "flip_u64": [
+        ("clear high bit of complement mask", "427f85", "427e85"),
+        ("OR instead of XOR", "427f85", "427f84"),
+    ],
+    "join_flags": [
+        ("AND instead of OR", "7241ff0171", "7141ff0171"),
+        ("clear lowest bit", "7241ff0171", "7241fe0171"),
+        ("duplicate input", "2004200572", "2004200472"),
+    ],
     "cg_memo_write": [
         ("freeze", "2d0000450d00", "2d0000450d01"),
         ("stale key", "42017c510d00", "42017c520d00"),
@@ -41,7 +54,21 @@ def check(folder):
     name = record["function"]
     ir, root, _ = checked_rows(folder)
     nodes = ir["nodes"]
-    if name in ("cg_memo_write", "cg_memo_set"):
+    if name in ("shift_i64", "join_flags"):
+        expr, = [n for n in nodes.values() if n["kind"] == 19]
+        left, right = nodes[expr["left"]], nodes[expr["right"]]
+        reject_ir(ir, root, [
+            (right, "type_id", 9), (left, "type_id", 9), (expr, "type_id", 9),
+            (expr, "aux", 9), (expr, "third", left["id"]), (expr, "first", right["id"]),
+            (expr, "symbol", nodes[root]["symbol"]), (expr, "right", -1),
+        ])
+    elif name == "flip_u64":
+        neg, = [n for n in nodes.values() if n["kind"] == 18]
+        reject_ir(ir, root, [
+            (neg, "type_id", 5), (neg, "integer", 43),
+            (nodes[neg["left"]], "type_id", 5), (neg, "right", neg["left"]),
+        ])
+    elif name in ("cg_memo_write", "cg_memo_set"):
         neg, = [n for n in nodes.values() if n["kind"] == 18 and n["integer"] == 48]
         mask = nodes[neg["left"]]
         count = nodes[mask["right"]]
