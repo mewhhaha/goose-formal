@@ -15,7 +15,7 @@ from integer_slices import reject_code
 
 LABELS = {"check_const_what": 2, "check_const_kind_name": 4, "cg_host_name": 18,
           "cc_physical_load_name": 2, "cc_parallel_range_name": 18}
-CHAINS = {"source_shader_stage": 3, "source_blessed": 4, "parse_at_const_assert": 1}
+CHAINS = {"source_shader_stage": 3, "source_blessed": 4, "parse_at_const_assert": 1, "parse_trusted": 5}
 NAMES = ("parse_coro", "parse_from", "parse_linear_qual", "parse_checkfree", "parse_inline", *LABELS, *CHAINS)
 
 
@@ -58,7 +58,7 @@ def packed_view(address, length):
     return data.hex()
 
 
-def changed_inputs(directory, changed):
+def changed_inputs(directory, changed, *, call=False):
     with tempfile.TemporaryDirectory() as work:
         case = Path(shutil.copytree(directory, Path(work) / "stage"))
         path = case / "receipt.json"
@@ -75,6 +75,9 @@ def changed_inputs(directory, changed):
         image = case / "Module.wasm"
         original = image.read_bytes()
         image.write_bytes(changed)
+        if call:
+            replay(["Module.wasm"], "Wasm instructions differ from the BendTT encoding theorem")
+            return
         replay(["Module.wasm"], "saved byte view differs")
         image.write_bytes(original)
         # Both views have length four. Changing just their symbolic
@@ -112,6 +115,25 @@ def check(directory):
             assert "saved byte view differs" in str(exc), exc
         else:
             raise AssertionError("accepted a different literal in the module")
+    if name == "parse_trusted":
+        assert "matches" in receipt["claims"]
+        images = {bytes(v["bytes"]): v["address"] for v in target["static_views"]}
+        # Redirect the parse_word call to lex_peek. Both have the same Wasm
+        # type, so validation alone cannot detect this change.
+        binary = layout.layout(module)
+        assert binary.body(341)[1] == binary.body(274)[1]
+        at = module.index(bytes.fromhex("10d502"), target["instruction_offset"], target["end_offset"])
+        changed_inputs(directory, module[:at] + bytes.fromhex("109202") + module[at+3:], call=True)
+        reject_code(directory, receipt, [
+            (packed_view(images[b"trusted"], 7) + "10d502", packed_view(images[b"inline"], 6) + "10d502"),
+            ("2017423d51", "2017423c51"),  # FN
+            ("2017423f520d01", "2017423f510d01"),  # last immediate branch
+            ("2017420151047f", "2017420051047f"),  # identifier
+            (packed_view(images[b"deprecated"], 10), packed_view(images[b"inline"], 6)),
+            ("460d0041002111", "470d0041002111"),  # last byte comparison
+        ], "body")
+        print(f"{name} rejected a changed call target and {CHAINS[name]} changed literals")
+        return
     if name == "parse_at_const_assert":
         assert "matches" in receipt["claims"]
         reject_code(directory, receipt, [

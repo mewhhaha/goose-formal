@@ -1,4 +1,5 @@
 import Base
+import ./SelectedFlow.bend as P
 import ./Signed.bend as Z
 import ./LAWS.bend as L
 import ./Backedge.bend as Edge
@@ -285,26 +286,69 @@ def ending(code: W.Code) -> W.Code:
     case _:
       W.End{}
 
-def post(f: W.Flow, ls: W.Locals, +m: Nat) -> S.Value:
-  done = ending(Target.code())
-  branch = W.exec(tail(Target.code()),W.resume(f,ls),m)
-  W.observe(W.exec(done,W.leave(resume(outer(Target.code()),branch,m)),m))
+def at(+cmd: W.Code, f: W.Flow, ls: W.Locals, +m: Nat) -> S.Value:
+  done = ending(cmd)
+  branch = W.exec(tail(cmd),W.resume(f,ls),m)
+  W.observe(W.exec(done,W.leave(resume(outer(cmd),branch,m)),m))
+
+def post(f: W.Flow, ls: W.Locals, m: Nat) -> S.Value:
+  at(Target.code(),f,ls,m)
 
 def flag(b: Bool) -> W.Flow:
   W.Run{W.BaseLocals{},W.Push{W.Flag{b},W.EmptyStack{}},W.Plain{W.Saved{}}}
 
-def compose(+f: W.Flow, +ls: W.Locals, +m: Nat, +out: S.Value,
-            yes: {post(flag(True{}),ls,m) == L.follows(out) : S.Value},
-            no: {post(flag(False{}),ls,m) == S.bit(False{}) : S.Value},
-            ok: Known(classify(f))) ->
-  {post(f,ls,m) == L.test(classify(f),out) : S.Value}:
+# An outer continuation can run after either side of the call.
+# Distribute a fork through it without expanding the suffix.
+def later(+c: W.Code, +b: Bool, +x: W.Flow, +y: W.Flow, +m: Nat) ->
+  {resume(c,W.Fork{b,x,y},m) == W.Fork{b,resume(c,x,m),resume(c,y,m)} : W.Flow}:
+  match c:
+    case W.End{}: {==}
+    case W.Step{op,tail}: {==}
+    case W.Loop{body,tail}: {==}
+    case W.Block{body,tail}: {==}
+    case W.If32{a,b,c}: {==}
+    case W.If64{a,b,c}: {==}
+    case W.IfVoid{a,b}: {==}
+    case W.IfElse{a,b,c}: {==}
+    case W.Call{i,n,f,t}: {==}
+
+def fork(+cmd: W.Code, +b: Bool, +x: W.Flow, +y: W.Flow, +ls: W.Locals, +m: Nat) ->
+  {at(cmd,W.Fork{b,x,y},ls,m) == S.choose(S.bit(b),at(cmd,x,ls,m),at(cmd,y,ls,m)) : S.Value}:
+  +i = tail(cmd)
+  +o = outer(cmd)
+  +e = ending(cmd)
+  +v = W.resume(x,ls)
+  +w = W.resume(y,ls)
+  +a = W.exec(i,v,m)
+  +d = W.exec(i,w,m)
+  +l = W.leave(resume(o,a,m))
+  +r = W.leave(resume(o,d,m))
+  +answer = S.choose(S.bit(b),at(cmd,x,ls,m),at(cmd,y,ls,m))
+  %Equal.sym(W.Flow,W.exec(i,W.Fork{b,v,w},m),W.Fork{b,a,d},P.split(i,b,v,w,m)) :
+    {W.observe(W.exec(e,W.leave(resume(o,_,m)),m)) == answer : S.Value}
+  %Equal.sym(W.Flow,resume(o,W.Fork{b,a,d},m),W.Fork{b,resume(o,a,m),resume(o,d,m)},later(o,b,a,d,m)) :
+    {W.observe(W.exec(e,W.leave(_),m)) == answer : S.Value}
+  %Equal.sym(W.Flow,W.exec(e,W.Fork{b,l,r},m),W.Fork{b,W.exec(e,l,m),W.exec(e,r,m)},P.split(e,b,l,r,m)) :
+    {W.observe(_) == answer : S.Value}
+  {==}
+
+def apply(+cmd: W.Code, +f: W.Flow, +ls: W.Locals, +m: Nat, +out: S.Value,
+          trap: {at(cmd,W.Trap{},ls,m) == S.Fault{} : S.Value},
+          yes: {at(cmd,flag(True{}),ls,m) == L.follows(out) : S.Value},
+          no: {at(cmd,flag(False{}),ls,m) == S.bit(False{}) : S.Value},
+          ok: Known(classify(f))) ->
+  {at(cmd,f,ls,m) == L.test(classify(f),out) : S.Value}:
   match f:
-    case W.Fork{True{},x,y}:
-      compose(x,ls,m,out,yes,no,ok)
-    case W.Fork{False{},x,y}:
-      compose(y,ls,m,out,yes,no,ok)
+    case W.Fork{True{},+x,+y}:
+      %Equal.sym(S.Value,at(cmd,W.Fork{True{},x,y},ls,m),at(cmd,x,ls,m),fork(cmd,True{},x,y,ls,m)) :
+        {_ == L.test(classify(x),out) : S.Value}
+      apply(cmd,x,ls,m,out,trap,yes,no,ok)
+    case W.Fork{False{},+x,+y}:
+      %Equal.sym(S.Value,at(cmd,W.Fork{False{},x,y},ls,m),at(cmd,y,ls,m),fork(cmd,False{},x,y,ls,m)) :
+        {_ == L.test(classify(y),out) : S.Value}
+      apply(cmd,y,ls,m,out,trap,yes,no,ok)
     case W.Trap{}:
-      {==}
+      trap
     case W.Run{locals,W.Push{W.Flag{True{}},W.EmptyStack{}},W.Plain{W.Saved{}}}:
       yes
     case W.Run{locals,W.Push{W.Flag{False{}},W.EmptyStack{}},W.Plain{W.Saved{}}}:
@@ -673,3 +717,10 @@ def compose(+f: W.Flow, +ls: W.Locals, +m: Nat, +out: S.Value,
       match ok:
     case W.Run{_,W.Push{W.Flag{_},W.EmptyStack{}},W.Plain{W.Unknown{}}}:
       match ok:
+
+def compose(+f: W.Flow, +ls: W.Locals, +m: Nat, +out: S.Value,
+            yes: {post(flag(True{}),ls,m) == L.follows(out) : S.Value},
+            no: {post(flag(False{}),ls,m) == S.bit(False{}) : S.Value},
+            ok: Known(classify(f))) ->
+  {post(f,ls,m) == L.test(classify(f),out) : S.Value}:
+  apply(Target.code(),f,ls,m,out,{==},yes,no,ok)

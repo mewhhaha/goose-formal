@@ -252,7 +252,7 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     assert(bytes.equals(before));
   }
   console.log(name, cases, "signed lookahead cases passed");
-} else if (name === "parse_at_const_assert") {
+} else if (name === "parse_at_const_assert" || name === "parse_trusted") {
   const {p, c, bytes, readOnly} = programTables([], [], []);
   // Separate stores, nonzero cursor, and different garbage in each row.
   const text = bytes.length - 128, rows = text - 4 * 32, kinds = rows - 4 * 32;
@@ -283,31 +283,72 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     assert.equal(instance.exports.a.value, 0);
     calls++;
   }
-  token(1, 7, "const");
-  for (const word of variations("assert")) {
-    token(2, 19, word);
-    for (const kind of [1, 69]) for (const half of [0, 1]) for (const end of [2, 3, 4]) {
-      const match = kind === 69 && half === 0 && end > 2 && word === "assert";
+  if (name === "parse_trusted") {
+    const direct = new Set([61, 62, 63, 64, 65, 68]);
+    const accepted = ["inline", "checkfree", "trusted", "deprecated", "coro"];
+    token(1, 7, "trusted");
+    for (const word of new Set(accepted.flatMap(variations))) {
+      token(2, 19, word);
       for (let k = 0; k < 256; ++k) {
-        check(kind, half, end, k, 0, match && k === 1);
-        check(kind, half, end, 1, k, match && (end === 3 || (k !== 13 && k !== 36)));
+        check(1, 0, 3, k, 1, direct.has(k) || (k === 1 && accepted.includes(word)));
       }
     }
+    token(2, 19, "trusted");
+    for (const head of variations("trusted")) {
+      token(1, 7, head);
+      for (const kind of [0, 1, 40]) for (const half of [0, 1]) for (const end of [2, 3]) {
+        for (const next of [1, ...direct]) {
+          check(kind, half, end, next, 0, head === "trusted" && kind === 1 && !half && end > 2);
+        }
+      }
+    }
+    // A bad second span is reached only on the identifier branch.
+    token(1, 7, "trusted");
+    bytes.writeInt32LE(129, rows + 76);
+    check(1, 0, 3, 63, 0, true);
+    check(1, 0, 3, 5, 0, false);
+    bytes[kinds + 94] = 1;
+    readOnly(() => assert.throws(() => call(p, c), /unreachable|unexpected import call/));
+    token(2, 19, "inline");
+    bytes.writeUInt32LE(2, c + 28);
+    check(1, 0, 2, 1, 0, false);
+    check(1, 1, 3, 1, 0, false);
+    bytes[c + 37] = 0;
+    readOnly(() => assert.throws(() => call(p, c), /unreachable|unexpected import call/));
+    // With no matching current token, the subsequent lookup is skipped.
+    bytes.writeInt32LE(129, rows + 44);
+    check(0, 0, 3, 1, 0, false);
+    bytes[c + 32] = 1;
+    bytes.writeBigInt64LE(2n, c + 16);
+    readOnly(() => assert.throws(() => call(p, c), /unreachable|unexpected import call/));
+    console.log(name, "passed", calls, "lookahead calls and three reached faults");
+  } else {
+    token(1, 7, "const");
+    for (const word of variations("assert")) {
+      token(2, 19, word);
+      for (const kind of [1, 69]) for (const half of [0, 1]) for (const end of [2, 3, 4]) {
+        const match = kind === 69 && half === 0 && end > 2 && word === "assert";
+        for (let k = 0; k < 256; ++k) {
+          check(kind, half, end, k, 0, match && k === 1);
+          check(kind, half, end, 1, k, match && (end === 3 || (k !== 13 && k !== 36)));
+        }
+      }
+    }
+    // An invalid span is irrelevant when the current or next kind fails.
+    token(2, 19, "assert");
+    bytes.writeInt32LE(129, rows + 76);
+    check(1, 0, 4, 1, 0, false);
+    check(69, 0, 4, 0, 0, false);
+    bytes[kinds + 94] = 1;
+    readOnly(() => assert.throws(() => call(p, c), /unreachable|unexpected import call/));
+    token(2, 19, "assert");
+    // A logical end must win before an out-of-bounds kind load.
+    bytes.writeUInt32LE(3, c + 28);
+    check(69, 0, 3, 1, 36, true);
+    bytes.writeBigInt64LE(4n, c + 16);
+    readOnly(() => assert.throws(() => call(p, c), /unreachable|unexpected import call/));
+    console.log(name, "passed", calls, "lookahead calls and two reached faults");
   }
-  // An invalid span is irrelevant when the current or next kind fails.
-  token(2, 19, "assert");
-  bytes.writeInt32LE(129, rows + 76);
-  check(1, 0, 4, 1, 0, false);
-  check(69, 0, 4, 0, 0, false);
-  bytes[kinds + 94] = 1;
-  readOnly(() => assert.throws(() => call(p, c), /unreachable|unexpected import call/));
-  token(2, 19, "assert");
-  // A logical end must win before an out-of-bounds kind load.
-  bytes.writeUInt32LE(3, c + 28);
-  check(69, 0, 3, 1, 36, true);
-  bytes.writeBigInt64LE(4n, c + 16);
-  readOnly(() => assert.throws(() => call(p, c), /unreachable|unexpected import call/));
-  console.log(name, "passed", calls, "lookahead calls and two reached faults");
 } else if (["parse_coro", "parse_from", "parse_linear_qual", "parse_checkfree", "parse_inline"].includes(name)) {
   const {p, c, bytes} = programTables([], [], []);
   const [keyword, kinds] = {
