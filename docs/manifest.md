@@ -28,6 +28,29 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## Packed values and signed table arguments
+
+At `9245d67`, Gooxedo replayed **305 of 2,803** functions (10.88%) on
+`goose-to-wasm` commit `2ac9298`. **2,498 remain unverified**. All 299
+previous proofs passed. The run covered 169 bodies without source entry
+conditions and 136 with them. Of 238 captured pairs, 155 are unconditional,
+59 have matching conditions and 24 refer to specializations.
+
+| Proofs since 299 | Behavior checked |
+|---|---|
+| `life_assume_meta` | Pack the lifetime flags and identifier into a signed i32 result. |
+| `cg_memo_write`, `cg_memo_set` | Check the frozen path, tag selection and packed row update, including the returned flag. |
+| `check_constant_wrap` | Apply the correct signed or unsigned narrowing for integer type IDs and preserve the other values. |
+| `wchk_op_bucket_key` | Check both u64 results of the operator key, including their order. |
+| `cc_function_result` | Widen a signed node field before the type lookup and return the element only for a function type. |
+
+Full replay passed 264 runtime cases, five compiled programs, a compiler
+self-build and M0 through M6. The compiler report, emission and specialization
+mutation suites passed. Source projection reached 320 declarations.
+Of the 15 projected bodies outside replay, 14 decode successfully and
+[`expansion_query`](https://github.com/mewhhaha/goose-formal/issues/82)
+needs a static read that returns a scalar.
+
 ## Parser and guarded table lookups
 
 At `c467524`, Gooxedo replayed **299 of 2,803** functions (10.67%) on
@@ -877,6 +900,7 @@ preservation obligations.
 | 865ed6e | 296 | 292 | 292 | 292 | 2,511 |
 | c1695b9 | 296 | 295 | 295 | 295 | 2,508 |
 | c467524 | 300 | 299 | 299 | 299 | 2,504 |
+| 9245d67 | 320 | 305 | 305 | 305 | 2,498 |
 
 At the 215-body checkpoint the captured direct calls included 116 unconditional pairs, seven
 conditional pairs with matching rules and three pairs reaching a
