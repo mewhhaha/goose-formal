@@ -928,6 +928,25 @@ The coverage receipt keeps the other bodies unproved. The usual
 Use `compiler --all-planned --self-compile` to check the full plan,
 startup and the compiler's own output.
 
+To check a subsystem and its calls together, select every helper the
+subsystem uses. For example, both lifetime mapping wrappers forward
+embedded arrays to the [paged lookup](examples/tables/paged).
+
+```sh
+tree=../goose-to-wasm/selfhost
+./gooxedo batch "$tree/main.goose" examples/compiler.json --wasm -O2 \
+  --only life_par_sr_get --only life_par_ss_get --only life_paged_get --check-group
+# Use the module.json path printed on the last line.
+./gooxedo replay build/module-.../module.json --check-group --require-current
+```
+
+`--check-group` checks each captured callee against its own proof,
+including the conditions on both calls. Omitting `life_paged_get` fails.
+The report lists assumptions on incoming calls and counts uncovered
+declarations under the source file's directory. Use `--coverage DIR` to
+choose a different scope. The whole-module check still requires every
+declaration in scope.
+
 ### Measure the compiler plan separately
 
 Run `make compiler` with the sibling checkout, or set `SELFHOST` to the

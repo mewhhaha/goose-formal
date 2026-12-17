@@ -207,16 +207,22 @@ def summarize(archive):
     print(f"{count - conditional} without and {conditional} with entry preconditions")
 
 
-def call_obligations(folder, archive):
+def call_obligations(folder, archive, *, group=False):
     """Match the audited, transitive call rules to independently checked entries.
 
     The common Checked.json binds the declaration IDs across all members.
     Require all conditional descendants because Safety.calls instruments the
     whole tree, including nested calls. Never infer implications between rules.
     """
-    if archive.get("unproved"):
+    missing = len(archive.get("unproved", []))
+    if missing and not group:
         raise ValueError("call checks require complete coverage")
-    return group_obligations(folder, archive["functions"])
+    result = group_obligations(folder, archive["functions"])
+    if group:
+        count = len(archive["functions"])
+        result.insert(0, f"Call checks covered {count} of {count + missing} declarations in scope "
+                         f"({missing} unproved).")
+    return result
 
 
 def group_obligations(folder, functions):

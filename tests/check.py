@@ -2415,12 +2415,36 @@ def direct_call_checks(work, module, gate):
                     raise AssertionError(result)
 
 
+def group_checks(command):
+    # relay -> accept is closed, though the exported caller is outside it.
+    selected = [*command, "--only", "relay", "--only", "accept"]
+    report = run(*selected, "--check-group").decode()
+    module = Path(report.splitlines()[-1])
+    replay = run(CLI, "replay", module, "--kernel-only", "--check-group").decode()
+    for output in (report, replay):
+        assert "2 of 3 declarations in scope (1 unproved)" in output, output
+        assert "Matched 1 conditional" in output and "internal relay" in output, output
+    members = json.loads(module.read_bytes())["functions"]
+    relay = module.parent / f"function-{next(f['root'] for f in members if f['function'] == 'relay')}"
+    for args, why in [
+        ([*command, "--only", "relay", "--check-group"], "has no member proof"),
+        ([*selected, "--check-calls"], "incomplete proof plan"),
+        ([CLI, "replay", module, "--kernel-only", "--check-calls"], "require complete coverage"),
+        ([CLI, "replay", module, "--check-group", "--check-calls"], "not allowed with"),
+        ([CLI, "replay", relay / "receipt.json", "--check-group"], "requires a module receipt"),
+    ]:
+        failure = subprocess.run(args, text=True, capture_output=True)
+        if not failure.returncode or why not in failure.stderr:
+            raise AssertionError(failure)
+
+
 def gate_checks(work):
     project = work / "gate"
     shutil.copytree(ROOT / "examples/gate", project)
     source = project / "gate.goose"
     plan = project / "plan.json"
     command = [CLI, "batch", source, plan, "--wasm", "-O2"]
+    group_checks(command)
     report = run(*command, "--check-calls").decode()
     module = Path(report.splitlines()[-1])
     receipt = json.loads(module.read_bytes())
@@ -2453,10 +2477,10 @@ def gate_checks(work):
     rules = json.loads((project / "relay.json").read_bytes())
     standalone.write_text(json.dumps(rules[1:]))
     archive = Path(run(*command, "--complete").decode().splitlines()[-1])
-    failure = subprocess.run([CLI, "replay", archive, "--kernel-only", "--check-calls"],
-                             text=True, capture_output=True)
-    if not failure.returncode or "has no call condition" not in failure.stderr or "-> accept" not in failure.stderr:
-        raise AssertionError(failure)
+    for mode in ("--check-calls", "--check-group"):
+        failure = subprocess.run([CLI, "replay", archive, "--kernel-only", mode], text=True, capture_output=True)
+        if not failure.returncode or "has no call condition" not in failure.stderr or "-> accept" not in failure.stderr:
+            raise AssertionError(failure)
     rules[0]["requires"] = True
     standalone.write_text(json.dumps(rules))
     failure = subprocess.run([*command, "--check-calls"], text=True, capture_output=True)

@@ -852,7 +852,7 @@ def report_reference(receipts):
         print("Legacy receipt without independent interpreter fingerprints.", file=sys.stderr)
 
 
-def replay_module(path, archive, kernel_only, current, check_calls, plan=None):
+def replay_module(path, archive, kernel_only, current, check_calls, plan=None, *, check_group=False):
     # Rebuild the declaration inventory before consulting the supplied
     # list. A missing member must fail even if every listed file checks.
     if archive["format"] == modulecheck.TREE_FORMAT:
@@ -876,8 +876,8 @@ def replay_module(path, archive, kernel_only, current, check_calls, plan=None):
         jobs = zip(records, requests, extracted, strict=True)
         for _ in independent(lambda job: reproduce(*job), jobs):
             pass
-    if check_calls:
-        print(*modulecheck.call_obligations(path.parent, rebuilt), sep="\n")
+    if check_calls or check_group:
+        print(*modulecheck.call_obligations(path.parent, rebuilt, group=check_group), sep="\n")
     report_reference(records)
     modulecheck.summarize(archive)
     print("BendTT module replay passed without recompilation." if kernel_only else "Full module replay passed.")
@@ -972,7 +972,7 @@ def compare_program(command, path, archive):
             "function_bindings": len(expected)}
 
 
-def verify_batch(requests, extractions, archive, progress, wasm, tree, complete, check_calls):
+def verify_batch(requests, extractions, archive, progress, wasm, tree, complete, check_calls, *, check_group=False):
     def verify_one(job):
         request, extraction = job
         return verify(*extraction, request.proofs, request.contracts, archive, progress)
@@ -981,8 +981,8 @@ def verify_batch(requests, extractions, archive, progress, wasm, tree, complete,
         report(*result)
     if archive:
         index = modulecheck.inventory(archive, wasm, tree, complete)
-        if check_calls:
-            print(*modulecheck.call_obligations(archive, index), sep="\n")
+        if check_calls or check_group:
+            print(*modulecheck.call_obligations(archive, index, group=check_group), sep="\n")
         path = archive / "module.json"
         path.write_text(json.dumps(index, indent=2, ensure_ascii=False) + "\n")
         modulecheck.summarize(index)
@@ -1212,8 +1212,11 @@ def replay_projection(path, saved, label, model):
     print(f"Replayed {count} {'proof' if count == 1 else 'proofs'} for {label}.")
 
 
-def replay(path, kernel_only, current, check_calls=False, checkout=None):
+def replay(path, kernel_only, current, check_calls=False, checkout=None, *, check_group=False):
     archive = json.loads(path.read_text(), object_pairs_hook=unique_keys)
+    if (check_calls or check_group) and archive["format"] not in (modulecheck.FORMAT, modulecheck.TREE_FORMAT):
+        flag = "--check-group" if check_group else "--check-calls"
+        raise ValueError(f"{flag} requires a module receipt")
     if archive["format"] == modulecheck.COMPILER_REPORT:
         if kernel_only:
             raise ValueError("compiler reports require compilation and execution. "
@@ -1222,9 +1225,7 @@ def replay(path, kernel_only, current, check_calls=False, checkout=None):
     if checkout:
         raise ValueError("--checkout applies only to compiler reports")
     if archive["format"] in (modulecheck.FORMAT, modulecheck.TREE_FORMAT):
-        return replay_module(path, archive, kernel_only, current, check_calls)
-    if check_calls:
-        raise ValueError("--check-calls requires a module receipt")
+        return replay_module(path, archive, kernel_only, current, check_calls, check_group=check_group)
     for label, model in projection_models().items():
         if archive["format"] == model.FORMAT:
             if kernel_only:
@@ -1267,6 +1268,14 @@ def frontend_proof(label, source, libraries, report):
     return folder, proof
 
 
+def call_flags(cmd):
+    checks = cmd.add_mutually_exclusive_group()
+    checks.add_argument("--check-calls", action="store_true",
+                        help="require complete coverage and match calls across the module")
+    checks.add_argument("--check-group", action="store_true",
+                        help="require every captured callee in the selected proofs, allowing unrelated gaps")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1286,7 +1295,7 @@ def main():
             reuse.add_argument("--checkpoint", action="store_true", help="print a resume pin after each checked proof")
             reuse.add_argument("--resume", metavar="SHA256",
                                help="recheck matching proofs from a trusted local checkpoint and continue")
-            cmd.add_argument("--check-calls", action="store_true", help="match conditional calls across all module proofs")
+            call_flags(cmd)
             cmd.add_argument("--complete", action="store_true",
                              help="require every implemented top-level function in scope")
             cmd.add_argument("--coverage", type=Path, metavar="DIR",
@@ -1367,7 +1376,7 @@ def main():
                      help="trusted goose-to-wasm checkout to replay a compiler report (default ../goose-to-wasm)")
     cmd.add_argument("--kernel-only", action="store_true",
                      help="check the saved proof without the original source or compilers")
-    cmd.add_argument("--check-calls", action="store_true", help="match conditional calls across all module proofs")
+    call_flags(cmd)
     cmd.add_argument("--require-current", action="store_true",
                      help="reject receipts older than the current format, including module members")
     cmd = sub.add_parser("predicate", help="prove source-to-IR agreement for an archived Boolean predicate")
@@ -1617,7 +1626,8 @@ def main():
         print(f"Source predicate agrees with {target} for {record['function']}")
         return
     if args.command == "replay":
-        replay(args.receipt.resolve(), args.kernel_only, args.require_current, args.check_calls, args.checkout)
+        replay(args.receipt.resolve(), args.kernel_only, args.require_current, args.check_calls, args.checkout,
+               check_group=args.check_group)
         return
     if args.command == "survey":
         survey(args.source.resolve(), args.tree.resolve() if args.tree else None, args.O, args.json, args.library)
@@ -1644,6 +1654,8 @@ def main():
                 progress = checkpoints.Checkpoints(BUILD, args.resume)
             complete = args.complete or args.check_calls
             tree = args.coverage.resolve() if args.coverage else None
+            if args.check_group and tree is None:
+                tree = source.parent
             if complete or tree:
                 BUILD.mkdir(exist_ok=True)
                 archive = Path(tempfile.mkdtemp(prefix="module-", dir=BUILD))
@@ -1667,7 +1679,8 @@ def main():
             return
 
         verify_batch(requests, extractions, archive, progress, args.wasm, tree, complete,
-                     args.command == "batch" and args.check_calls)
+                     args.command == "batch" and args.check_calls,
+                     check_group=args.command == "batch" and args.check_group)
 
 
 if __name__ == "__main__":
