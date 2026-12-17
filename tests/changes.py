@@ -44,7 +44,9 @@ def reject_wasm(folder, record, cases, goal="Target.execution"):
 
     def quote(raw):
         byte_result = record["signature"]["results"] in ([6], [8])
-        return wasm.Body.read(Reader(raw), arities.get, [], wasm.Static(flags, set()), byte_result).declaration(None)
+        images = wasm.Static(flags, set(), bool(target.get("empty_channels")),
+                             set() if target.get("static_views") else None)
+        return wasm.Body.read(Reader(raw), arities.get, [], images, byte_result).declaration(None)
 
     with tempfile.TemporaryDirectory() as work:
         case = Path(work) / "proof"

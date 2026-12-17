@@ -15,7 +15,7 @@ from integer_slices import reject_code
 
 LABELS = {"check_const_what": 2, "check_const_kind_name": 4, "cg_host_name": 18,
           "cc_physical_load_name": 2, "cc_parallel_range_name": 18}
-CHAINS = {"source_shader_stage": 3, "source_blessed": 4, "parse_at_const_assert": 1, "parse_trusted": 5}
+CHAINS = {"expansion_query": 3, "source_shader_stage": 3, "source_blessed": 4, "parse_at_const_assert": 1, "parse_trusted": 5}
 NAMES = ("parse_coro", "parse_from", "parse_linear_qual", "parse_checkfree", "parse_inline", *LABELS, *CHAINS)
 
 
@@ -80,16 +80,23 @@ def changed_inputs(directory, changed, *, call=False):
             return
         replay(["Module.wasm"], "saved byte view differs")
         image.write_bytes(original)
-        # Both views have length four. Changing just their symbolic
-        # addresses preserves the Boolean result but breaks ABI binding.
+        # Swap the symbolic image pointers consistently in the theorem
+        # and proof. This preserves the result but breaks ABI binding.
         source = case / "Target.bend"
         text = source.read_text()
         assert text.count(", image0, [") == text.count(", image1, [") == 1
         source.write_text(text.replace(", image0, [", ", temp, [").replace(", image1, [", ", image0, [")
                           .replace(", temp, [", ", image1, ["))
         backend = case / "BACKEND.bend"
-        backend.write_text(backend.read_text().replace("L.vert(),ptr,a}", "L.vert(),ptr,b}")
-                           .replace("L.frag(),ptr,b}", "L.frag(),ptr,a}"))
+        proof = backend.read_text()
+        if receipt["function"] == "expansion_query":
+            proof = proof.replace("q0,L.defaults()", "q1,L.defaults()").replace("q1,L.same()", "q0,L.same()")
+            proof = proof.replace("q0,m,anchor},104n", "q1,m,anchor},104n").replace(
+                "q1,m,anchor},115n", "q0,m,anchor},115n")
+        else:
+            proof = proof.replace("L.vert(),ptr,a}", "L.vert(),ptr,b}").replace(
+                "L.frag(),ptr,b}", "L.frag(),ptr,a}")
+        backend.write_text(proof)
         subprocess.run(["bend", "Verify.bend", "-o", "Proof.bendtt"], cwd=case, check=True,
                        stdout=subprocess.DEVNULL)
         replay(["Module.wasm", "Proof.bendtt", "Target.bend", "BACKEND.bend"],
@@ -115,6 +122,41 @@ def check(directory):
             assert "saved byte view differs" in str(exc), exc
         else:
             raise AssertionError("accepted a different literal in the module")
+    if name == "expansion_query":
+        from changes import checked_rows, reject_ir, reject_wasm
+
+        assert "classify" in receipt["claims"]
+        changed_inputs(directory, changed)
+        ir, root, captured = checked_rows(directory)
+        nodes = ir["nodes"]
+        calls = [n for n in nodes.values() if n["kind"] == 20
+                 and n["symbol"] == nodes[captured.evidence["functions"][1]["root"]]["symbol"]]
+        assert len(calls) == 3
+        mutations = []
+        for call in calls:
+            field = nodes[nodes[call["first"]]["next"]]
+            literal = nodes[field["next"]]
+            assert field["type_id"] == 4 and literal["kind"] == 14
+            mutations.extend([(field, "type_id", 5), (field, "type_id", 8),
+                              (literal, "type_id", 5), (literal, "first", field["id"])])
+        reject_ir(ir, root, mutations)
+        images = {bytes(v["bytes"]): v["address"] for v in target["static_views"]}
+        reject_wasm(directory, receipt, [
+            ("different keyword", packed_view(images[b"has_default"], 11), packed_view(images[b"same"], 4)),
+            ("node kind as token", "201441c00010fd1741146a410410fd17410410fd17280200ac210342c1",
+             "201441c00010fd1741106a410410fd17410410fd17280200ac210342c1"),
+            ("stale byte pointer", "200520065a0d0120152005a7", "200520065a0d0120142005a7"),
+            ("last byte equality", "460d0041002111", "470d0041002111"),
+            ("default tag", "420121020c01", "420221020c01"),
+            ("same tag", "420221020c01", "420321020c01"),
+            ("linear tag", "420321020c01", "420021020c01"),
+        ], goal="body")
+        reject_wasm(directory, receipt, [
+            ("wrong name kind", "4211520d00", "4212520d00"),
+            ("wrong auxiliary field", "201441c00010fd17413c6a", "201441c00010fd1741386a"),
+        ], goal="start")
+        print(f"{name} rejected {CHAINS[name]} changed literals")
+        return
     if name == "parse_trusted":
         assert "matches" in receipt["claims"]
         images = {bytes(v["bytes"]): v["address"] for v in target["static_views"]}

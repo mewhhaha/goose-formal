@@ -133,14 +133,14 @@ def known(+f: W.Flow, +g: W.Flow, +m: Nat, ok: {P.path(f) == g : W.Flow}) ->
   +right = W.leave(W.exec(reject(),b,m))
   +flow = W.exec(after(),right,m)
   +mid = P.path(W.leave(W.exec(reject(),P.path(b),m)))
-  +eq = C.follow(reject(),a,m,P.path(b),P.leave(f,g,ok))
+  +eq = C.follow(R.Flat{R.Assert{}},reject(),a,m,P.path(b),P.leave(f,g,ok))
   +out = W.exec(after(),left,m)
   %Equal.sym(S.Value,observe(out,m),observe(P.path(flow),m),
     seen(out,P.path(flow),m,
       %Equal.sym(W.Flow,P.path(flow),P.path(W.exec(after(),P.path(right),m)),P.through(after(),right,m)) :
         {P.path(out) == _ : W.Flow}
       P.exec(after(),left,m,P.path(right),
-        %Equal.sym(W.Flow,P.path(right),mid,C.follow(reject(),b,m,P.path(b),{==})) :
+        %Equal.sym(W.Flow,P.path(right),mid,C.follow(R.Flat{R.Assert{}},reject(),b,m,P.path(b),{==})) :
           {P.path(left) == _ : W.Flow}
         eq))) : {_ == observe(flow,m) : S.Value}
   Equal.sym(S.Value,observe(flow,m),observe(P.path(flow),m),seen(flow,P.path(flow),m,{==}))

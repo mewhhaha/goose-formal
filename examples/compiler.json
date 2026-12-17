@@ -123,6 +123,7 @@
   {"function": "token_text", "module": "model.goose", "proofs": "tokens/text", "contracts": "tokens/text/token_text.json"},
   {"function": "token_text_ro", "module": "model.goose", "proofs": "tokens/text", "contracts": "tokens/text/token_text_ro.json"},
   {"function": "same_name", "module": "model.goose", "proofs": "tokens/same", "contracts": "tokens/same/conditions.json"},
+  {"function": "expansion_query", "module": "expansion_bind.goose", "proofs": "static_views/query", "contracts": "static_views/query/conditions.json"},
   {"function": "token_is", "module": "model.goose", "proofs": "tokens/is", "contracts": "tokens/is/conditions.json"},
   {"function": "same_bytes", "module": "model.goose", "proofs": "iterate/same"},
   {"function": "source_shader_stage", "module": "sources.goose", "proofs": "static_views/stage"},

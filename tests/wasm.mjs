@@ -3522,6 +3522,75 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     if (name === "token_is") compare(0n, end, 0, Buffer.alloc(0));
     else assert.equal(call(p, 0n) >> 32n, 0n);
   });
+} else if (name === "expansion_query") {
+  const tags = new Map([["has_default", 1n], ["same", 2n], ["holds_linear", 3n]]);
+  const inputs = [Buffer.alloc(0), Buffer.alloc(513, 255), Buffer.from("SAME")];
+  for (const word of tags.keys()) {
+    const input = Buffer.from(word);
+    inputs.push(input, Buffer.concat([input, Buffer.of(0)]));
+    for (let j = 0; j < input.length; ++j) {
+      const wrong = Buffer.from(input);
+      wrong[j] ^= 0x80;
+      inputs.push(input.subarray(0, j), wrong);
+    }
+  }
+  // Place every token between nonzero bytes. The start and end are
+  // offsets in Program.text, independent of the token and node indices.
+  const text = [];
+  const tokens = inputs.map(value => {
+    text.push(0xfe);
+    const start = text.length;
+    text.push(...value);
+    return {start, end: text.length};
+  });
+  tokens.push({start: -1, end: 0}, {start: 1, end: 0}, {start: 0, end: text.length + 1},
+              {start: -2147483648, end: -2147483648});
+  const ids = [-2147483648, -1, ...tokens.keys(), tokens.length, 2147483647];
+  const nodes = [];
+  for (const token of ids) {
+    for (const [kind, first, aux] of [[17, 0, -1], [17, 2147483647, -2147483648],
+                                      [18, 0, -1], [17, -1, -1], [17, 1, 0]]) {
+      nodes.push({kind, first, aux, token});
+    }
+  }
+  const {p, bytes, rows} = programTables([], [], []);
+  rows(16, 1053, 64, nodes, [["kind", 16, 32], ["token", 20, 32], ["first", 24, 32], ["aux", 60, 32]]);
+  rows(12, 1213, 32, tokens, [["start", 8, 32], ["end", 12, 32]]);
+  rows(0, 1173, 1, text.map(value => ({value})), [["value", 0, 8]]);
+  const frame = instance.exports.s.value;
+  const start = bytes.readUInt32LE(1053);
+  assert(wasm.empty_channels && wasm.scratch_bytes === 64);
+  assert(frame >= 1300 && frame + 64 <= bytes.readUInt32LE(1173));
+  const before = Buffer.from(bytes);
+  let passed = 0, traps = 0;
+  function expectTrap(id) {
+    assert.throws(() => call(p, id), /unreachable|unexpected import call/);
+    instance.exports.s.value = frame;
+    ++traps;
+  }
+  for (const i of [-1n, -(1n << 63n)]) {
+    assert.equal(call(p, i), 0n);
+    assert.equal(instance.exports.s.value, frame);
+    ++passed;
+  }
+  for (const [i, {kind, first, aux, token}] of nodes.entries()) {
+    const reads = kind === 17 && first >= 0 && aux < 0 && token >= 0 && token < tokens.length;
+    if (reads && token >= inputs.length) {
+      expectTrap(BigInt(i));
+      continue;
+    }
+    const result = reads ? tags.get(inputs[token].toString("latin1")) ?? 0n : 0n;
+    assert.equal(call(p, BigInt(i)), result);
+    assert.equal(instance.exports.s.value, frame);
+    assert.equal(instance.exports.a.value, 0);
+    const at = start + 64 * i;
+    assert(bytes.subarray(frame, frame + 64).equals(before.subarray(at, at + 64)));
+    ++passed;
+  }
+  for (const i of [BigInt(nodes.length), (1n << 63n) - 1n]) expectTrap(i);
+  assert(bytes.subarray(0, frame).equals(before.subarray(0, frame)));
+  assert(bytes.subarray(frame + 64).equals(before.subarray(frame + 64)));
+  console.log(name, "passed", passed, "returns and", traps, "traps");
 } else if (name === "source_blessed") {
   const {p, bytes, readOnly} = programTables([], [], []);
   const words = new Set(["physics", "gfx", "audio", "ui"]);

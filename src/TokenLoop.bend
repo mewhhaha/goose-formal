@@ -39,6 +39,14 @@ def state(r: Allocation) -> W.State:
     case NextTag{rest,row}: W.Copying{W.Saved{},64n,row}
     case LastTag{rest,row}: W.Copying{W.Saved{},64n,row}
 
+def budget(r: Allocation) -> Nat:
+  match r:
+    case Flat{site}: W.scratch()
+    case _: 64n
+
+def exec(r: Allocation, code: W.Code, f: W.Flow, m: Nat) -> W.Flow:
+  W.limited_in(code,f,m,10n,budget(r))
+
 def extra(r: Allocation) -> W.Slot:
   match r:
     case Flat{site}: W.Unknown{}
@@ -322,7 +330,7 @@ def rounds(+r: Allocation, +n: Nat, ls: W.Locals, +m: Nat) -> W.Flow:
 def attempt(+r: Allocation, a: V.Range, +c: M.Context, ys: List<&2,Nat>, i: Nat, ls: W.Locals, n: Nat) -> W.Flow:
   +m = M.policy(c)
   step = rounds(r,n,ready(r,a,c,ys,i,ls),m)
-  W.leave(W.exec(set(r,W.True32{},0n),W.leave(step),m))
+  W.leave(exec(r,set(r,W.True32{},0n),W.leave(step),m))
 
 def changed(+r: Allocation, +a: V.Range, c: M.Context, ys: List<&2,Nat>, +i: Nat, ls: W.Locals) -> W.Locals:
   W.SetAt{left(r),W.Index{i,V.size(a)},W.SetAt{byte(r),W.Small{M.load(a,i)},ready(r,a,c,ys,i,ls)}}

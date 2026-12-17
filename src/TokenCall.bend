@@ -100,7 +100,7 @@ def previous(+r: L.Allocation, +x: Input, +c: M.Context, ls: W.Locals) -> W.Loca
   W.SetAt{row_reg,row(x),W.SetAt{n,pool(x),W.SetAt{row_reg,header(x),ls}}}}}}}}}
 
 def finish(+r: L.Allocation, c: M.Context, f: W.Flow) -> W.Flow:
-  P.path(W.leave(W.exec(D.finish(r,L.result(r),0n),f,M.policy(c))))
+  P.path(W.leave(L.exec(r,D.finish(r,L.result(r),0n),f,M.policy(c))))
 
 def guarded(bad: Bool, fits: Bool, hit: W.Flow) -> W.Flow:
   Bool.pick(W.Flow,bad,W.Trap{},Bool.pick(W.Flow,fits,hit,W.Trap{}))
@@ -122,7 +122,7 @@ def frame(+r: L.Allocation, +x: Input, +c: M.Context, ys: List<&2,Nat>, ls: W.Lo
   previous(r,x,c,checked(r,x,begin(r,x,c,ys,ls)))
 
 def evaluate(+r: L.Allocation, x: Input, +c: M.Context, ys: List<&2,Nat>, ls: W.Locals) -> W.Flow:
-  W.leave(W.exec(D.body(r),L.active(r,begin(r,x,c,ys,ls)),M.policy(c)))
+  W.leave(L.exec(r,D.body(r),L.active(r,begin(r,x,c,ys,ls)),M.policy(c)))
 
 def front(+r: L.Allocation, +x: Input, +c: M.Context, +ys: List<&2,Nat>, +ls: W.Locals) -> W.Flow:
   +a = part(x)
@@ -130,8 +130,8 @@ def front(+r: L.Allocation, +x: Input, +c: M.Context, +ys: List<&2,Nat>, +ls: W.
   +regs = frame(r,x,c,ys,ls)
   ready = L.ready(r,a,c,ys,0n,L.initial(r,a,c,regs))
   body = L.rounds(r,V.size(a),ready,m)
-  machine(r,x,c,ys,ls,L.choice(r,a,ys,regs,W.leave(W.exec(L.set(r,W.True32{},0n),
-    W.leave(W.exec(W.End{},body,m)),m))))
+  machine(r,x,c,ys,ls,L.choice(r,a,ys,regs,W.leave(L.exec(r,L.set(r,W.True32{},0n),
+    W.leave(L.exec(r,W.End{},body,m)),m))))
 
 def enter(+r: L.Allocation, +x: Input, +c: M.Context, +y: Nat, +ys: List<&2,Nat>, +ls: W.Locals) ->
   {P.path(evaluate(r,x,c,y <> ys,ls)) == front(r,x,c,y <> ys,ls) : W.Flow}:
@@ -230,11 +230,11 @@ def alias(+r: L.Allocation, +c: M.Context, +ls: W.Locals, ok: L.Frame(r,c,ls)) -
 
 def restore(+r: L.Allocation, +b: Bool, +ls: W.Locals, m: Nat, flag: W.Slot) -> W.Flow:
   +regs = cell(r,b,W.SetAt{L.result(r),W.Flag{b},ls})
-  W.leave(W.exec(D.line([W.RestoreAliases{},W.Br{0n}]),
+  W.leave(L.exec(r,D.line([W.RestoreAliases{},W.Br{0n}]),
     W.push(flag,regs,W.EmptyStack{},L.state(r)),m))
 
 def stored(+r: L.Allocation, +b: Bool, +ls: W.Locals, +m: Nat) ->
-  {W.leave(W.exec(D.finish(r,L.result(r),0n),L.answer(r,b,ls),m)) ==
+  {W.leave(L.exec(r,D.finish(r,L.result(r),0n),L.answer(r,b,ls),m)) ==
    restore(r,b,ls,m,W.get(ls,L.outer(r))) : W.Flow}:
   match r:
     case L.Flat{L.Source{}}: {==}
@@ -252,19 +252,19 @@ def stored(+r: L.Allocation, +b: Bool, +ls: W.Locals, +m: Nat) ->
     case L.LastTag{rest,row}: {==}
 
 def exit(+r: L.Allocation, +c: M.Context, +b: Bool, +ls: W.Locals, ok: L.Frame(r,c,ls)) ->
-  {W.leave(W.exec(D.finish(r,L.result(r),0n),L.answer(r,b,ls),M.policy(c))) ==
+  {W.leave(L.exec(r,D.finish(r,L.result(r),0n),L.answer(r,b,ls),M.policy(c))) ==
    L.active(r,cell(r,b,W.SetAt{L.result(r),W.Flag{b},ls})) : W.Flow}:
   %alias(r,c,ls,ok) :
-    {W.leave(W.exec(D.finish(r,L.result(r),0n),L.answer(r,b,ls),M.policy(c))) ==
+    {W.leave(L.exec(r,D.finish(r,L.result(r),0n),L.answer(r,b,ls),M.policy(c))) ==
      restore(r,b,ls,M.policy(c),_) : W.Flow}
   stored(r,b,ls,M.policy(c))
 
-def follow(+tail: W.Code, +f: W.Flow, +m: Nat, +g: W.Flow, done: {P.path(f) == g : W.Flow}) ->
-  {P.path(W.leave(W.exec(tail,f,m))) == P.path(W.leave(W.exec(tail,g,m))) : W.Flow}:
-  +out = W.exec(tail,g,m)
+def follow(+r: L.Allocation, +tail: W.Code, +f: W.Flow, +m: Nat, +g: W.Flow, done: {P.path(f) == g : W.Flow}) ->
+  {P.path(W.leave(L.exec(r,tail,f,m))) == P.path(W.leave(L.exec(r,tail,g,m))) : W.Flow}:
+  +out = L.exec(r,tail,g,m)
   %Equal.sym(W.Flow,P.path(W.leave(out)),P.path(W.leave(P.path(out))),P.leaving(out)) :
-    {P.path(W.leave(W.exec(tail,f,m))) == _ : W.Flow}
-  P.leave(W.exec(tail,f,m),P.path(W.exec(tail,g,m)),P.exec(tail,f,m,g,done))
+    {P.path(W.leave(L.exec(r,tail,f,m))) == _ : W.Flow}
+  P.leave(L.exec(r,tail,f,m),P.path(L.exec(r,tail,g,m)),P.exec_in(tail,f,m,g,L.budget(r),done))
 
 def complete(+r: L.Allocation, +c: M.Context, +b: Bool, +f: W.Flow, +ls: W.Locals,
              done: {P.path(f) == L.answer(r,b,ls) : W.Flow},
@@ -277,7 +277,7 @@ def complete(+r: L.Allocation, +c: M.Context, +b: Bool, +f: W.Flow, +ls: W.Local
   (reg,
     %exit(r,c,b,ls,control) :
       {finish(r,c,f) == P.path(_) : W.Flow}
-    follow(tail,f,m,L.answer(r,b,ls),done),
+    follow(r,tail,f,m,L.answer(r,b,ls),done),
     restored(r,c,ls,b,live))
 
 def found(+r: L.Allocation, +c: M.Context, +b: Bool, +f: W.Flow, hit: L.Found(r,c,b,P.path(f))) ->
@@ -383,9 +383,9 @@ def opened(+r: L.Allocation, +x: Input, +c: M.Context, +y: Nat, +ys: List<&2,Nat
   +m = M.policy(c)
   +regs = frame(r,x,c,key,ls)
   +body = L.rounds(r,V.size(a),L.ready(r,a,c,key,0n,L.initial(r,a,c,regs)),m)
-  %I.ended(body,m) :
+  %P.end_in(body,m,L.budget(r)) :
     {P.path(evaluate(r,x,c,key,ls)) == machine(r,x,c,key,ls,L.choice(r,a,key,regs,
-      W.leave(W.exec(L.set(r,W.True32{},0n),W.leave(_),m)))) : W.Flow}
+      W.leave(L.exec(r,L.set(r,W.True32{},0n),W.leave(_),m)))) : W.Flow}
   enter(r,x,c,y,ys,ls)
 
 def execute(+r: L.Allocation, +x: Input, +c: M.Context, +y: Nat, +ys: List<&2,Nat>, +ls: W.Locals,

@@ -659,8 +659,14 @@ def audit_inputs(kernel, signature, capture, function, target):
     # from one packed byte slice. In the latter case the data pointer
     # precedes all image pointers and there are no record addresses.
     predicate = root["results"] == [1] and (projected or params == [12] and memory)
-    if images and (flags or ref or writer or not (view_result or predicate)):
-        raise ValueError("expected a predicate or byte view without global flags")
+    # Integer tags compare against one byte buffer in the projected
+    # input. Image arguments follow every record and table address.
+    tag = (root["results"] == [5] and projected and not link and not emission
+           and not root.get("product")
+           and params.count(12) + sum(f.get("table", {}).get("row") == 6 for f in fields) == 1)
+    if images and (flags or ref or writer or revision is not None
+                   or not (view_result or predicate or tag)):
+        raise ValueError("expected a read-only predicate, i64 tag or byte view without global flags")
     for pos, image in enumerate(images):
         a = image["address"]
         frame = constructor("Wasm_3a_ImageAt", nat(a & 127), nat(a >> 7 & 127),

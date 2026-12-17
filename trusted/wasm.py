@@ -785,8 +785,12 @@ def decode(ir, captured, source, indices, module):
     if empty_views:
         strings = {n["token"] for n in captured.evidence["nodes"] if n["kind"] == 14}
         if any(t["id"] in strings and t["text"] != '""' for t in captured.evidence["tokens"]):
-            expect((captured.results == [1] or returned_slice) and not captured.writer
-                   and not captured.globals, "static views require a predicate or a byte view")
+            tag = (captured.results == [5] and captured.projected and buffers == 1
+                   and not captured.link and not captured.emission and not captured.product)
+            expect((captured.results == [1] or tag or returned_slice)
+                   and not captured.writer and not captured.globals
+                   and not captured.reference and captured.revision is None,
+                   "static views require a read-only predicate, i64 tag or byte view")
             images.views = set()
 
     marks = set()
