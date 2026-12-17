@@ -1257,7 +1257,7 @@ def replay(path, kernel_only, current, check_calls=False, checkout=None, *, chec
     if archive["format"] in (modulecheck.FORMAT, modulecheck.TREE_FORMAT):
         return replay_module(path, archive, kernel_only, current, check_calls, check_group=check_group)
     for label, model in projection_models().items():
-        if label == "bitwise" and archive["format"] == model.Legacy.FORMAT:
+        if label in ("bitwise", "division") and archive["format"] == model.Legacy.FORMAT:
             model = model.Legacy
         if archive["format"] == model.FORMAT:
             if kernel_only:
@@ -1382,7 +1382,7 @@ def main():
     cmd.add_argument("--prove-modules", action="store_true", help="resolve and prove the order of plain imports")
     cmd.add_argument("--prove-bitwise", action="store_true", help="prove finite bitwise operations at their Wasm carrier widths")
     cmd.add_argument("--prove-shifts", action="store_true", help="prove masked shift counts and finite integer shift models")
-    cmd.add_argument("--prove-division", action="store_true", help="prove 64-bit division and remainder models and match direct exported bodies")
+    cmd.add_argument("--prove-division", action="store_true", help="prove integer division models and check the optimizer's floating division")
     cmd.add_argument("--prove-rounding", action="store_true", help="check rounding and direct conversion bodies for float casts")
     cmd.add_argument("--prove-casts", action="store_true", help="prove finite integer conversion models in Bend")
     cmd.add_argument("--prove-presence", action="store_true", help="check non-null paths to narrowed references")
@@ -1613,8 +1613,9 @@ def main():
                       f"{counts['detached_blocks']} detached loop copies. "
                       f"{counts['detached_folded']} folded to literals.")
             if args.prove_division:
-                print(f"Checked {counts['division_sites']} division or remainder nodes and "
-                      f"{counts['division_bodies']} direct Wasm bodies. Excluded {counts['division_other']} nodes.")
+                print(f"Checked {counts['division_sites']} integer division or remainder nodes, "
+                      f"{counts['division_bodies']} direct Wasm bodies and "
+                      f"{counts['division_folds']} guarded floating folds. Excluded {counts['division_other']} nodes.")
                 print(result["division"])
             if args.prove_append:
                 print(f"Checked cc_text under the contiguous pool contract. Found {counts['append_calls']} calls.")

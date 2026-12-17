@@ -33,8 +33,8 @@ def decode(r):
     # WebAssembly.validate has already checked typing and LEB ranges.
     indexed = {**INDEXED, 0x10: "Call", 0x23: "Global", 0x24: "WriteGlobal"}
     blocks = {2: "Block", 3: "Loop", 4: "If"}
-    memory = {0x28: "Load32", 0x29: "Load64", 0x2d: "Load8", 0x36: "Store32", 0x37: "Store64",
-              0x3a: "Store8", 0x3b: "Store16"}
+    memory = {0x28: "Load32", 0x29: "Load64", 0x2b: "LoadF64", 0x2d: "Load8",
+              0x36: "Store32", 0x37: "Store64", 0x39: "StoreF64", 0x3a: "Store8", 0x3b: "Store16"}
     while r.i < len(r.data):
         op = r.byte()
         if op in indexed:
@@ -47,6 +47,8 @@ def decode(r):
         elif op in (0x41, 0x42):
             bits = 32 if op == 0x41 else 64
             yield f"I{bits}", signed(r, bits)
+        elif op == 0x44:
+            yield "F64", int.from_bytes(r.take(8), "little")
         elif op in (0x3f, 0x40):
             expect(r.byte() == 0, "expected memory zero")
             yield ("Pages" if op == 0x3f else "Grow"), None
@@ -60,7 +62,9 @@ def decode(r):
                 yield "Copy", None
         else:
             name = {5: "Else", 11: "End", 0x50: "Eqz64", 0x7f: "DivS64", 0x80: "DivU64",
-                    0x81: "RemS64", 0x82: "RemU64"}.get(op, PLAIN.get(op))
+                    0x81: "RemS64", 0x82: "RemU64", 0x61: "EqF64", 0x62: "NeF64",
+                    0x63: "LtF64", 0x64: "GtF64", 0xa0: "AddF64", 0xa1: "SubF64",
+                    0xa2: "MulF64", 0xa3: "DivF64", 0xb6: "Demote", 0xbb: "Promote"}.get(op, PLAIN.get(op))
             expect(name, f"unknown growth opcode {op}")
             yield name, None
 
@@ -80,7 +84,7 @@ class Machine:
         self.images = []
 
     def next(self, name):
-        expect(self.i < len(self.code), f"missing {name} in growth body")
+        expect(0 <= self.i < len(self.code), f"missing {name} in growth body")
         op, arg = self.code[self.i]
         expect(op == name, f"growth instruction {self.i} expected {name}, got {op}")
         self.i += 1

@@ -1,13 +1,15 @@
-"""Model 64-bit division sites and bind exact two-argument exported wrappers."""
-from . import conversion, resize
+"""Model integer division and the optimizer's guarded floating division."""
+from . import conversion, float_fold, resize
 from .capture import chain, row
 from .frontend import require
 from .layout import layout
 
-FORMAT = "gooxedo-division-1"
+FORMAT = "gooxedo-division-2"
 WASM = True
-LIBRARIES = tuple(name + ".bend" for name in (
+ORIGINAL = tuple(name + ".bend" for name in (
     "Signed", "Bits", "Semantics", "Goose", "Refine", "Bounds", "Residue", "Arithmetic", "Division"))
+LIBRARIES = ORIGINAL + ("Rounding.bend", "FloatFold.bend")
+FOLD = ("float", "fold")
 OPERATORS = {(19, 24): "/", (19, 25): "%", (36, 29): "/=", (36, 30): "%="}
 
 
@@ -32,7 +34,7 @@ def machine(binary, index, mod, unsigned):
     return m.info
 
 
-def collect(a, wasm, report):
+def collect(a, wasm, report, *, extended=True):
     groups, sites, other = {}, {}, []
     positions = set()
     for n in a.nodes:
@@ -56,8 +58,12 @@ def collect(a, wasm, report):
         positions.add((idx, pos))
         key = op[0] == "%", ty == 9
         sites[n["id"]] = (left["id"], right["id"], groups.setdefault(key, len(groups)))
-    require(groups, "no supported division or remainder")
     binary = layout(wasm)
+    fold = float_fold.collect(a, binary, report) if extended else None
+    require(groups or fold, "no supported division or remainder")
+    if fold:
+        other.remove((fold["site"], 11, 11))
+        groups[FOLD] = len(groups)
     bodies = {}
     for root, (name, _, idx) in a.functions.items():
         fn = a.nodes[root]
@@ -84,12 +90,21 @@ def collect(a, wasm, report):
                             name=name, proof=shape)
     a.counts.update(division_sites=len(sites), division_positions=len(positions),
                     division_bodies=len(bodies), division_other=len(other))
-    return dict(shapes=list(groups), sites=sites, other=other, bodies=bodies, wasm_sha256=report["wasm_sha256"])
+    result = dict(shapes=list(groups), sites=sites, other=other, bodies=bodies, wasm_sha256=report["wasm_sha256"])
+    if extended:
+        a.counts["division_folds"] = int(bool(fold))
+    if fold:
+        result["fold"] = fold
+    return result
 
 
 def proofs(shapes):
     lines = ["import Base", "import ./Division.bend as D", ""]
     for i, (mod, unsigned) in enumerate(shapes):
+        if (mod, unsigned) == FOLD:
+            lines.insert(2, "import ./FloatFold.bend as F")
+            lines.extend(["def folded() -> F.Agreement():", "  F.certify()", ""])
+            continue
         args = f"{mod}{{}},{unsigned}{{}}"
         lines.extend([f"def op{i}() -> D.Agreement({args}):", f"  D.certify({args})", ""])
     return "\n".join(lines)
@@ -98,7 +113,26 @@ def proofs(shapes):
 def audit(shapes, proof):
     lines = set(proof.read_text().splitlines())
     for i, (mod, unsigned) in enumerate(shapes):
+        if (mod, unsigned) == FOLD:
+            require("folded : FloatFold_3a_Agreement =" in lines, "wrong floating division theorem")
+            for name in ("gate", "double__round", "convert", "wide"):
+                require(any(line.startswith(f"FloatFold_3a_{name} : ") for line in lines), "missing rounding law")
+            continue
         args = f"+(.{mod}, ()) +(.{unsigned}, ())"
         require(f"op{i} : (Division_3a_Agreement {args}) =" in lines, "wrong signedness or operation")
-    for name in ("bounded", "magnitude"):
-        require(any(line.startswith(f"Division_3a_{name} : ") for line in lines), "missing division law")
+    if any(tuple(pair) != FOLD for pair in shapes):
+        for name in ("bounded", "magnitude"):
+            require(any(line.startswith(f"Division_3a_{name} : ") for line in lines), "missing division law")
+
+
+class Legacy:
+    """Keep replay of integer-only receipts independent of the new projection."""
+    FORMAT = "gooxedo-division-1"
+    WASM = True
+    LIBRARIES = ORIGINAL
+    proofs = staticmethod(proofs)
+    audit = staticmethod(audit)
+
+    @staticmethod
+    def collect(a, wasm, report):
+        return collect(a, wasm, report, extended=False)

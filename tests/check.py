@@ -1066,9 +1066,11 @@ def growth(work):
                  "--prove-shifts", "--prove-bitwise"] if level == "-O2" else []
         report = json.loads(run(CLI, "frontend", "--source", SELFHOST / "main.goose",
                                 "--tree", SELFHOST, "--prove-growth", "--prove-cursor", "--prove-stamp",
-                                "--prove-summary", "--prove-append", "--prove-lexer", "--prove-precedence",
+                                "--prove-summary", "--prove-append", "--prove-lexer", "--prove-precedence", "--prove-division",
                                 *extra, level, "--json"))
         subprocess.run(["node", ROOT / "tests/interner.mjs", report["growth"]], check=True)
+        subprocess.run([sys.executable, ROOT / "tests/float_fold.py", report["division"],
+                        Path(report["growth"]).with_name("Module.wasm"), GOOSEW], check=True)
         subprocess.run(["node", ROOT / "tests/keywords.mjs", report["growth"],
                         report["lexer"], report["precedence"]], check=True)
         subprocess.run([sys.executable, ROOT / "tests/precedence.py", report["growth"],

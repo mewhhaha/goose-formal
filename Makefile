@@ -48,7 +48,7 @@ compiler:
 	GOOSEW="$(GOOSEW)" ./gooxedo batch "$(SELFHOST)/main.goose" examples/compiler.json --coverage "$(SELFHOST)" --wasm -O2
 
 interfaces:
-	GOOSEW="$(GOOSEW)" ./gooxedo frontend --source "$(SELFHOST)/main.goose" --tree "$(SELFHOST)" --prove-abi --prove-growth --prove-entry --prove-literals --prove-rounding --prove-cursor --prove-stamp --prove-summary --prove-append -O0
+	GOOSEW="$(GOOSEW)" ./gooxedo frontend --source "$(SELFHOST)/main.goose" --tree "$(SELFHOST)" --prove-abi --prove-growth --prove-entry --prove-literals --prove-rounding --prove-cursor --prove-stamp --prove-summary --prove-append --prove-division -O0
 	GOOSEW="$(GOOSEW)" ./gooxedo frontend --source "$(SELFHOST)/main.goose" --tree "$(SELFHOST)" --prove-abi --prove-growth --prove-entry --prove-literals --prove-rounding --prove-cursor --prove-stamp --prove-summary --prove-append --prove-interner -O2 --prove-layouts --prove-reads --prove-writes --prove-control --prove-bindings --prove-presence --prove-casts --prove-division --prove-shifts --prove-bitwise --prove-modules --prove-lexer --prove-precedence
 
 automatic:

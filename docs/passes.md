@@ -124,6 +124,56 @@ that those effects cannot inspect private temporaries. The checker
 normalizes the matching identities to positions and checks the kernel
 statement for every observed arity from zero through ten.
 
+### Floating division in the optimizer
+
+Run `make interfaces` to check the division projection at both optimization
+levels. Replay the emitted `division.json` with `./gooxedo replay`. On the
+pinned compiler it covers 147 integer operations and one additional site
+in `opt_fold_binary`. The two categories have different guarantees.
+
+[The floating projection](../trusted/float_fold.py) checks the source
+tokens and typed expression tree for the float branch, including the
+operation tag and the two uses of the same quotient in the NaN test. It
+recognizes the corresponding Wasm instructions from the supplied float
+values through the guarded call, and checks the narrowing in the setter.
+At `-O0` this uses `opt_float_value`. At `-O2` the setter does the
+conversion inline. The division receipt records the roots, function
+indices, instruction offsets and module hash. The projection rejects a
+changed instruction sequence and does not infer a theorem from the
+function name alone.
+
+[The Bend proof](../src/FloatFold.bend) starts with the divisor zero
+test after operand conversion and the resulting binary64 quotient.
+The guard accepts exactly a nonzero divisor and a finite quotient
+whose magnitude is strictly less than the binary64 value of `1.0e308`.
+A rejected fold keeps the division. An accepted binary64 fold preserves
+the quotient, including the sign of zero. For binary32 it proves
+agreement with one nearest-even rounding of the exact result under
+`Margin`. In common integer units, the first rounding error must be
+smaller than the distance to the binary32 midpoint, or preserve an
+exact midpoint. Rank and its successor are adjacent magnitude encodings.
+The endpoint pairs include zero and the least subnormal, and the largest
+finite value and infinity. A finite intermediate result can overflow
+when narrowed.
+
+The intended domain uses two checked float nodes, a primitive result type
+with a matching arithmetic mode (`type_id == aux`, either 10 or 11), and
+stable storage. It assumes correct bit decoding, type classification,
+record addressing, alias resolution and storage. The meanings of IEEE
+division and conversions, the ordered magnitude encoding, the adjacent
+ranks and the midpoint bound are inputs to this proof. Recognition of
+the source and instruction patterns is trusted. Earlier dispatch,
+unrelated setter effects and full execution of the three routines
+remain outside this local result.
+
+The [independent oracle](../tests/float_fold.py) divides exact rationals
+and rounds directly to the target grid. The [runtime test](../tests/float_fold.mjs)
+calls the private optimizer in the actual compiler and compares every
+stored payload to that oracle and an independent Wasm division. Each
+build produced 5,238 matching payloads and preserved 1,638 expressions.
+The cases include both zero signs, subnormal ties, all normal binary32
+exponents, the cutoff and its neighbors, infinity and NaN.
+
 ### Copies before caller-specific optimization
 
 The observer records the block and its new nodes immediately after
