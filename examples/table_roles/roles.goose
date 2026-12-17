@@ -12,3 +12,13 @@ fn read_node(p: Program&, id: i64) -> i64 {
     copy_width(p, id);
     return p.nodes[id].width;
 }
+
+fn read_if(p: Program&, id: i64, active: bool) -> i64 {
+    if active { return read_node(p, id); }
+    return 0;
+}
+
+fn read_else(p: Program&, id: i64, skip: bool) -> i64 {
+    if skip { return id; }
+    return read_if(p, id, true);
+}

@@ -362,40 +362,83 @@ fn stateful(ir: IR, f: Node) -> bool {
     return f.first >= 0 && (cursor_type(ir, ir.nodes[f.first].ty) || writer(ir, f) || edits(ir, f));
 }
 
-// Infer the result shape before emitting any early return. A setter
-// reborrows the first record. A let may call a scalar function which
-// itself makes such an update. All actual arguments are checked by expr.
-recursive fn returns_receiver(ir: IR, f: Node, direct: bool = false) -> bool {
+// Select one return convention for the entire function, including
+// exits before a write. Follow only direct bindings or tail returns
+// reborrowing the first record. expr checks every actual argument.
+struct ReceiverPath { statement: i64, receiver: i64 }
+
+fn candidate_receiver(ir: IR, f: Node) -> bool {
     if f.first < 0 || f.left < 0 || f.right < 0 || ir.nodes[f.left].next >= 0 { return false; }
     let p = ir.nodes[f.first];
     let result = ir.nodes[f.left].ty;
-    if !projected(ir, p.ty) || ir.types[p.ty].flags != 0 ||
-       (result != I64 && result != BOOL) { return false; }
-    var id = ir.nodes[f.right].first;
-    while id >= 0 {
+    return projected(ir, p.ty) && ir.types[p.ty].flags == 0 && (result == I64 || result == BOOL);
+}
+
+fn returns_receiver(ir: IR, f: Node) -> bool {
+    if !candidate_receiver(ir, f) { return false; }
+    var todo: ReceiverPath[>..] = [];
+    var seen: i64[>..] = [];
+    todo.push(ReceiverPath { f.right, ir.nodes[f.first].symbol });
+    while todo.len > 0 {
+        let path = todo[todo.len - 1];
+        todo.pop();
+        let id = path.statement;
+        if id < 0 { continue; }
+        var found = false;
+        for previous in seen { if previous == id { found = true; break; } }
+        if found { continue; }
+        seen.push(id);
         let n = ir.nodes[id];
-        let init = !direct && n.kind == N_VARIABLE && n.right >= 0;
-        let call = if init { ir.nodes[n.right] } else { n };
-        if call.kind == N_CALL && call.symbol >= 0 && call.first >= 0 &&
-           ir.nodes[call.first].kind == N_NAME && ir.nodes[call.first].symbol == p.symbol {
+        if n.next >= 0 { todo.push(ReceiverPath { n.next, path.receiver }); }
+        if n.kind == N_BLOCK {
+            todo.push(ReceiverPath { n.first, path.receiver });
+        } else if n.kind == N_IF || n.kind == N_WHILE {
+            todo.push(ReceiverPath { n.right, path.receiver });
+            if n.kind == N_IF { todo.push(ReceiverPath { n.third, path.receiver }); }
+        } else if n.kind == N_CALL || n.kind == N_VARIABLE || n.kind == N_RETURN {
+            let at = if n.kind == N_RETURN { n.first } else if n.kind == N_VARIABLE { n.right } else { id };
+            if at < 0 { continue; }
+            let call = ir.nodes[at];
+            if call.kind != N_CALL || call.symbol < 0 || call.first < 0 ||
+               (n.kind == N_RETURN && call.next >= 0) || ir.nodes[call.first].kind != N_NAME ||
+               ir.nodes[call.first].symbol != path.receiver { continue; }
             let target = ir.symbols[call.symbol].declaration;
-            if target >= 0 && ir.nodes[target].right >= 0 && ir.nodes[target].first >= 0 {
-                let callee = ir.nodes[target];
-                if init && returns_receiver(ir, callee, true) { return true; }
-                if !init && callee.left < 0 { return true; }
+            if target < 0 { continue; }
+            let callee = ir.nodes[target];
+            if callee.kind != N_FUNCTION || callee.right < 0 || callee.first < 0 { continue; }
+            if n.kind == N_CALL && callee.left < 0 { return true; }
+            if n.kind != N_CALL && candidate_receiver(ir, callee) {
+                todo.push(ReceiverPath { callee.right, ir.nodes[callee.first].symbol });
             }
         }
-        id = n.next;
     }
     return false;
 }
 
-fn revised_init(ir: IR, item: Node) -> bool {
-    if item.kind != N_VARIABLE || item.right < 0 { return false; }
-    let call = ir.nodes[item.right];
+fn revised_call(ir: IR, id: i64) -> bool {
+    if id < 0 { return false; }
+    let call = ir.nodes[id];
     if call.kind != N_CALL || call.symbol < 0 { return false; }
     let target = ir.symbols[call.symbol].declaration;
-    return target >= 0 && returns_receiver(ir, ir.nodes[target], true);
+    return target >= 0 && returns_receiver(ir, ir.nodes[target]);
+}
+
+fn revised_init(ir: IR, item: Node) -> bool {
+    return item.kind == N_VARIABLE && revised_call(ir, item.right);
+}
+
+fn revised_return(c: Context, id: i64) -> bool {
+    let ir = c.ir;
+    if id < 0 || ir.nodes[id].kind != N_RETURN { return false; }
+    let value = ir.nodes[id].first;
+    if !revised_call(ir, value) { return false; }
+    let call = ir.nodes[value];
+    let f = c.function;
+    if call.next >= 0 || call.first < 0 || ir.nodes[call.first].kind != N_NAME ||
+       ir.nodes[call.first].symbol != ir.nodes[f.first].symbol || call.ty != ir.nodes[f.left].ty {
+        reject(ir, call, "expected a tail call on the same receiver and result type");
+    }
+    return true;
 }
 
 fn effect_call(ir: IR, id: i64) -> bool {
@@ -1166,7 +1209,8 @@ fn emit_result(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     if (expected.next >= 0) != (second >= 0) { reject(ir, ret, "result count differs"); }
     if expected.ty == BYTES { work.memory = true; }
     let effect = effect_call(ir, if second < 0 { ret.first } else { second }) ||
-                 (second < 0 && append_field(ir, ret.first) >= 0);
+                 (second < 0 && append_field(ir, ret.first) >= 0) ||
+                 (work.revising && revised_return(c, id));
     if c.cell >= 0 && !effect { out.append("S.apply(~S.pair, "); }
     if second >= 0 {
         if ir.nodes[second].ty != ir.nodes[expected.next].ty || ir.nodes[second].next >= 0 {
@@ -3084,9 +3128,10 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
     let context = Context { ir, bindings, f, cell };
     if work.revising {
         if field >= 0 || cell >= 0 { reject(ir, f, "mixed table effects"); }
-        out.append("S.apply(~S.pair, ");
+        let tail = revised_return(context, id);
+        if !tail { out.append("S.apply(~S.pair, "); }
         emit_result(context, id, work, out);
-        out.append(str(", v", latest(bindings, ir.nodes[f.first].symbol), ")"));
+        if !tail { out.append(str(", v", latest(bindings, ir.nodes[f.first].symbol), ")")); }
     } else if id >= 0 && push_builtin(ir, ir.nodes[id]) {
         emit_push(context, id, work, out);
     } else if field >= 0 && id >= 0 && append_field(ir, ir.nodes[id].first) < 0 {

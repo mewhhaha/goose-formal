@@ -2414,7 +2414,7 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   if (requiredRows.includes(name)) {
     assert.throws(() => call(record, BigInt(rows.length)), /unreachable|unexpected import call/);
   }
-} else if (["copy_width", "read_node"].includes(name)) {
+} else if (["copy_width", "read_node", "read_if", "read_else"].includes(name)) {
   const {memory} = instance.exports;
   const bytes = Buffer.from(memory.buffer);
   const p = 131, n = 301, t = 341;
@@ -2454,14 +2454,22 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
       const expected = Buffer.from(bytes);
       const layout = validate({addresses});
       assert.deepEqual(layout.map(x => [x.writable, x.rows]), [[false, left], [true, right]]);
+      const conditional = name === "read_if" || name === "read_else";
+      if (conditional) {
+        const skip = Number(name === "read_else");
+        assert.equal(call(p, id, skip), skip ? id : 0n);
+        assert(bytes.equals(expected), "skipped call changed memory");
+        ++total;
+      }
+      const invoke = () => conditional ? call(p, id, Number(name === "read_if")) : call(p, id);
       if (id < 0n || id >= BigInt(Math.min(left, right))) {
-        assert.throws(() => call(p, id), /unreachable|unexpected import call/);
+        assert.throws(invoke, /unreachable|unexpected import call/);
         ++faults;
       } else {
         const offset = Number(id) * 16;
         expected.writeBigInt64LE(bytes.readBigInt64LE(nodes + offset), types + offset + 8);
         const old = bytes.readBigInt64LE(nodes + offset + 8);
-        assert.equal(call(p, id), name === "copy_width" ? undefined : old);
+        assert.equal(invoke(), name === "copy_width" ? undefined : old);
         ++total;
       }
       assert(bytes.equals(expected), `${name} corrupted a table, field or header`);

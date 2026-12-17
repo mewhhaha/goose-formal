@@ -20,6 +20,16 @@ CHANGES = {
         ("read the wrong column", "41086a2903002102", "41006a2903002102"),
         ("overwrite the first column", "41086a2106", "41006a2106"),
     ],
+    "read_if": [
+        ("lose the returned update", "41046a280200", "41006a280200"),
+        ("wrong skipped result", "420021030c00", "420121030c00"),
+        ("use id as the returned word", "200421030c01", "200121030c01"),
+    ],
+    "read_else": [
+        ("write through the original array", "41046a280200", "41006a280200"),
+        ("wrong early return", "200121030c01", "420121030c01"),
+        ("return input instead of the nested answer", "200421030c00", "200121030c00"),
+    ],
 }
 
 
@@ -68,6 +78,14 @@ def check(folder):
     ])
     if name == "read_node":
         reject_bindings(folder, record)
+    if name in ("read_if", "read_else"):
+        tail, = [nodes[n["first"]] for n in nodes.values() if n["kind"] == 33
+                 and n["symbol"] == nodes[root]["symbol"] and nodes[n["first"]]["kind"] == 20]
+        receiver = nodes[tail["first"]]
+        reject_ir(ir, root, [
+            (tail, "type_id", 1), (tail, "next", receiver["id"]),
+            (receiver, "symbol", nodes[receiver["next"]]["symbol"]),
+        ])
     subprocess.run(["node", ROOT / "tests/wasm.mjs", folder], check=True)
     reject_wasm(folder, record, CHANGES[name])
 

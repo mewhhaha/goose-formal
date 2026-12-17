@@ -2151,16 +2151,39 @@ class Projection:
             second["kind"] == 10 and second["flags"] & 1 and second["next"] != -1
             and row(self.nodes, second["next"])["kind"] == 28)
 
-    def returns_receiver(self, fn, statements, *, direct=False):
-        """Find a same-owner action or an initializer calling such a function.
+    def returns_receiver(self, fn, statements):
+        """Find a setter reached via a binding or a direct return.
 
         This only selects the return shape. call() must still capture the
         callee, check the exact reborrow and identify the updated table.
         """
         receiver = row(self.nodes, fn["first"])["symbol"]
-        for item in statements:
-            init = item["kind"] == 10 and not direct and item["right"] >= 0
-            call = row(self.nodes, item["right"]) if init else item
+        pending = [(receiver, item) for item in statements]
+        seen = set()
+        while pending:
+            receiver, item = pending.pop()
+            marker = (receiver, item["id"])
+            if marker in seen:
+                continue
+            seen.add(marker)
+            kind = item["kind"]
+            if kind == 11:
+                pending.extend((receiver, child) for child in chain(self.nodes, item["first"]))
+                continue
+            if kind in (27, 28):
+                for side in ("right", "third") if kind == 27 else ("right",):
+                    if item[side] >= 0:
+                        pending.append((receiver, row(self.nodes, item[side])))
+                continue
+            if kind in (10, 33):
+                value = item["right" if kind == 10 else "first"]
+                if value < 0:
+                    continue
+                call = row(self.nodes, value)
+                if kind == 33 and call["next"] != -1:
+                    continue
+            else:
+                call = item
             if call["kind"] != 20 or call["symbol"] < 0 or call["first"] < 0:
                 continue
             arg = row(self.nodes, call["first"])
@@ -2170,12 +2193,14 @@ class Projection:
             callee = row(self.nodes, target)
             if callee["kind"] != 3 or callee["first"] < 0 or callee["right"] < 0:
                 continue
-            if not init and callee["left"] < 0:
+            if kind == 20 and callee["left"] < 0:
                 return True
-            if init and callee["left"] >= 0:
-                block = row(self.nodes, callee["right"])
-                if self.returns_receiver(callee, chain(self.nodes, block["first"]), direct=True):
-                    return True
+            if kind in (10, 33) and callee["left"] >= 0:
+                result = row(self.nodes, callee["left"])
+                parameter = row(self.nodes, callee["first"])
+                if (result["type_id"] in (1, 5) and result["next"] == -1
+                        and row(self.types, parameter["type_id"])["flags"] == 0):
+                    pending.append((parameter["symbol"], row(self.nodes, callee["right"])))
         return False
 
     def statements(self, fn, statements, results, scope, prefixes, *, nested=False):
@@ -2680,10 +2705,11 @@ class Projection:
             name = f"G.Name{{{slot}n}}"
             pair = f"G.Pair{{{first}, G.First{{{name}}}}}"
             return f"G.Let{{{slot}n, {outcome}, G.Return{{G.Pair{{{pair}, G.Second{{{name}}}}}}}}}"
-        if entry.get("projected") and results == actual == [5] and last["kind"] == 20:
-            result = self.term(last["id"], scope, forward=(fn, None))
+        if (entry.get("projected") and results == actual and last["kind"] == 20
+                and (results == [5] or (results == [1] and fn["id"] in self.revising))):
+            result = self.term(last["id"], scope, forward=(fn, None), tail=True)
             target = self.functions.get(row(self.symbols, last["symbol"])["node"], {})
-            if "append_field" in target:
+            if "append_field" in target or "revision" in target:
                 return f"G.Return{{{result}}}"
             parts = [result]
         else:
@@ -2701,7 +2727,7 @@ class Projection:
             result = f"G.Pair{{{result}, G.Name{{{entry['slots'][0]}n}}}}"
         return "G.Return{" + result + "}"
 
-    def call(self, n, scope, results=None, effect=False, forward=None, emission=None):
+    def call(self, n, scope, results=None, effect=False, forward=None, emission=None, tail=False):
         symbol = row(self.symbols, n["symbol"])
         args = list(chain(self.nodes, n["first"]))
         if symbol["flags"] & 64:
@@ -2730,12 +2756,13 @@ class Projection:
         require(bool(target["reference"] or not target["results"]) == effect, "call effect mismatch")
         revision = target.get("revision")
         if revision is not None and (target["results"] or forward is not None):
-            require(forward is not None and forward[1] is not None, "receiver update outside a binding")
+            require(forward is not None and (forward[1] is not None or tail), "receiver update outside a binding")
             caller, prefixes = forward
             owner = self.functions[caller["id"]]
             require(caller["id"] in self.revising and len(borrows(owner)) == len(borrows(target)) == 1
                     and args and args[0]["kind"] == 17
                     and args[0]["symbol"] == row(self.nodes, caller["first"])["symbol"]
+                    and (not tail or target["results"] == owner["results"])
                     and owner.setdefault("revision", revision) == revision,
                     "expected an update to the same receiver")
         elif forward is not None and effect:
@@ -2822,6 +2849,8 @@ class Projection:
             frame = f"G.Let{{{slot}n, {value}, {frame}}}"
         call = f"G.Call{{{target['index']}n, {frame}}}"
         if revision is not None and target["results"]:
+            if tail:
+                return call
             # Save the pair once, then expose its new receiver before any
             # later column access. A fault cannot fall back to the old one.
             slot = len(self.bindings)
@@ -2938,7 +2967,7 @@ class Projection:
                     break
         return value
 
-    def term(self, i, scope, *, shift_count=False, forward=None):
+    def term(self, i, scope, *, shift_count=False, forward=None, tail=False):
         nodes, bindings = self.nodes, self.bindings
 
         def term(j):
@@ -3241,7 +3270,7 @@ class Projection:
                     "unsupported cast")
             return ("G.WrapU64{" if wrapping else "G.CastU64{") + term(n["left"]) + "}"
         if k == 20:
-            return self.call(n, scope, forward=forward)
+            return self.call(n, scope, forward=forward, tail=tail)
         if k == 22 and ty in (4, 5, 8, 9):
             tab, table = self.row_index(n, scope, scalar=True)
             require(n["third"] == -1, "unexpected integer index bound")

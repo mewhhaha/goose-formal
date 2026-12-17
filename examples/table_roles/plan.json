@@ -8,5 +8,15 @@
     "function": "read_node",
     "proofs": "read_node",
     "contracts": "read_node/conditions.json"
+  },
+  {
+    "function": "read_if",
+    "proofs": "read_if",
+    "contracts": "read_if/conditions.json"
+  },
+  {
+    "function": "read_else",
+    "proofs": "read_else",
+    "contracts": "read_else/conditions.json"
   }
 ]

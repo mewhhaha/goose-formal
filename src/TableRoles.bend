@@ -126,3 +126,43 @@ def read_form(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat) -
   %Equal.sym(S.Value,program(xs,ys,i),outcome(a,b,copied(xs,ys,i)),copied_form(xs,ys,i)) :
     {again(i,_) == post(a,b,value(xs,i,1n),copied(xs,ys,i)) : S.Value}
   after(a,b,xs,changed(xs,ys,i),i)
+
+# A skipped call preserves the complete initial receiver. A direct
+# return forwards the callee's pair exactly once.
+def answer(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, i: Nat, take: Bool, fallback: Nat) -> S.Atom:
+  Bool.pick(S.Atom,take,result(xs,ys,i),S.Pair{S.Word{fallback},owner(xs,ys)})
+
+def pre(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat) -> S.Value:
+  valid(Nat.cmp(i,S.rows(xs)),Nat.cmp(i,S.rows(ys)))
+
+def exact(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat,
+          ok: {pre(xs,ys,i) == S.bit(True{}) : S.Value}) ->
+  {again(i,program(xs,ys,i)) == S.Good{result(xs,ys,i)} : S.Value}:
+  +a = Nat.cmp(i,S.rows(xs))
+  +b = Nat.cmp(i,S.rows(ys))
+  %Equal.sym(S.Value,again(i,program(xs,ys,i)),post(a,b,value(xs,i,1n),copied(xs,ys,i)),read_form(xs,ys,i)) :
+    {_ == S.Good{result(xs,ys,i)} : S.Value}
+  read_checked(a,b,value(xs,i,1n),copied(xs,ys,i),T.yes(valid(a,b),ok))
+
+def lowered(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat) ->
+  {Q.load(1n,Nat.cmp(i,S.rows(xs)),Q.load(1n,Nat.cmp(i,S.rows(ys)),
+    Q.load(1n,Nat.cmp(i,S.rows(xs)),S.Good{result(xs,ys,i)}))) == again(i,program(xs,ys,i)) : S.Value}:
+  +a = Nat.cmp(i,S.rows(xs))
+  +b = Nat.cmp(i,S.rows(ys))
+  %Equal.sym(S.Value,again(i,program(xs,ys,i)),post(a,b,value(xs,i,1n),copied(xs,ys,i)),read_form(xs,ys,i)) :
+    {Q.load(1n,a,Q.load(1n,b,Q.load(1n,a,S.Good{result(xs,ys,i)}))) == _ : S.Value}
+  read_machine(a,b,value(xs,i,1n),copied(xs,ys,i))
+
+def entered(nested: Bool, +ok: S.Value, +i: Nat, v: S.Value) -> S.Value:
+  +call = S.choose(ok,again(i,S.choose(ok,v,S.Fault{})),S.Fault{})
+  Bool.pick(S.Value,nested,S.choose(ok,call,S.Fault{}),call)
+
+def required(+nested: Bool, +b: S.Value, +i: Nat, +v: S.Value, ok: {b == S.bit(True{}) : S.Value}) ->
+  {entered(nested,b,i,v) == again(i,v) : S.Value}:
+  match nested:
+    case True{}:
+      %Equal.sym(S.Value,b,S.bit(True{}),ok) : {entered(True{},_,i,v) == again(i,v) : S.Value}
+      {==}
+    case False{}:
+      %Equal.sym(S.Value,b,S.bit(True{}),ok) : {entered(False{},_,i,v) == again(i,v) : S.Value}
+      {==}
