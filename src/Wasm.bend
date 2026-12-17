@@ -1753,6 +1753,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Full32{S.difference(32n,a,b)}, s}, state}
     case Shl32{} Push{Full32{n}, Push{Full32{x}, s}}:
       Run{ls, Push{Full32{B.low(32n,B.shift(B.low(5n,n),x))}, s}, state}
+    # Offset retains the original i64 magnitude for indexed accesses.
+    # Here both wrapped operands feed a numeric instruction directly.
+    case Shl32{} Push{Offset{n}, Push{Offset{x}, s}}:
+      Run{ls, Push{Full32{B.low(32n,B.shift(B.low(5n,n),B.low(32n,x)))}, s}, state}
     case Shr32{} Push{Full32{b}, Push{Full32{a}, s}}:
       Run{ls, Push{Full32{B.high(B.low(5n,b),a)}, s}, state}
     case Shr32{} Push{Offset{8n}, Push{Half{x}, s}}:

@@ -22,7 +22,7 @@ def check(work):
     folder.mkdir()
     for name in ("Encode", "Semantics", "Signed", "Bits", "Wasm"):
         shutil.copy(ROOT / "src" / f"{name}.bend", folder)
-    checks = ["import Base", "import ./Encode.bend as E", "import ./Semantics.bend as S",
+    checks = ["import Base", "import ./Bits.bend as B", "import ./Encode.bend as E", "import ./Semantics.bend as S",
               "import ./Wasm.bend as W"]
     values = (8191, 8192, 16383, 16384, 20481, 23118, 32768, 65535, 65536, 1048575, 1048576,
               -1, -2, -4, -64, -65, -8192, -8193, -1048576, -1048577, -134217728, -134217729, -(1 << 31))
@@ -65,6 +65,40 @@ def check(work):
         checks.append(f"def encode{i}() -> {{E.bytes(mask{i}()) == {byte_list(raw)} : List<&2,Nat>}}:\n  {{==}}")
         checks.append(f"def source{i}() -> {{{term} == {value} : S.Value}}:\n  {{==}}")
         checks.append(f"def wasm{i}() -> {{W.run(mask{i}(),W.BaseLocals{{}},0n) == {value} : S.Value}}:\n  {{==}}")
+    shifts = [(7, 0), (1, 31), (2, 31), (9, 32), (8, 33)]
+    for i, (x, count) in enumerate(shifts):
+        body = b"\x42" + sleb(x) + b"\xa7\x42" + sleb(count) + b"\xa7\x74\x0b"
+        # A () -> i32 function returning the shifted value.
+        wasm = bytes.fromhex("0061736d01000000 0105016000017f 03020100 07050101660000")
+        wasm += bytes([10, len(body) + 3, 1, len(body) + 1, 0]) + body
+        result = int(subprocess.check_output(["node", "-e", """
+const m = new WebAssembly.Instance(new WebAssembly.Module(require('fs').readFileSync(0)))
+console.log(m.exports.f() >>> 0)
+"""], input=wasm))
+        reader = Reader(body)
+        code = sequence(reader, lambda _: None, byte_result=True)
+        reader.done()
+        # Abstract the first constant while proving the shift law. A
+        # direct reduction of 1 << 31 would build 2^31 unary successors.
+        original = f"W.Const64{{{x}n}}"
+        assert original in code
+        symbolic = code.replace(original, "W.Const64{v}", 1)
+        checks.append(f"def shift{i}(v: Nat) -> W.Code:\n  {symbolic}")
+        checks.append(f"def body{i}() -> {{E.bytes(shift{i}({x}n)) == {byte_list(body)} : List<&2,Nat>}}:\n  {{==}}")
+        k = count & 31
+        # The engine's answer has k low zeros. Compare the remaining
+        # magnitude to the exact operand of B.shift proved in amount.
+        assert result % (1 << k) == 0
+        checks.append(f"""def amount{i}(+v: Nat) ->
+  {{W.run(shift{i}(v),W.BaseLocals{{}},0n) == S.word(B.shift({k}n,B.low({32-k}n,B.low(32n,v)))) : S.Value}}:
+  %B.low_shift({k}n,{32-k}n,B.low(32n,v)) :
+    {{S.word(B.low(32n,B.shift({k}n,B.low(32n,v)))) == S.word(_) : S.Value}}
+  {{==}}
+
+def check{i}() -> {{B.low({32-k}n,B.low(32n,{x}n)) == {result >> k}n : Nat}}: {{==}}""")
+    checks.append("""def invalid_shift() ->
+  {W.run(W.Step{W.Get{0n},W.Step{W.Const64{2n},W.Step{W.Wrap64{},W.Step{W.Shl32{},W.End{}}}}},
+    W.BaseLocals{},0n) == S.Fault{} : S.Value}: {==}""")
     # Identical bytes can name a verified static flag, but integer constants
     # cannot authorize a copy from an arbitrary address.
     address = 23118
@@ -79,7 +113,7 @@ def check(work):
         raise AssertionError(f"accepted malformed i32 immediate {raw.hex()}")
     (folder / "Constants.bend").write_text("\n\n".join(checks) + "\n")
     subprocess.run(["bend", "Constants.bend", "--verdict"], check=True, cwd=folder)
-    print("Bend checked", len(values), "i32 sign boundaries and", len(masks), "mask unions")
+    print("Bend checked", len(values), "i32 sign boundaries,", len(masks), "mask unions and", len(shifts), "shifts")
 
 
 if __name__ == "__main__":

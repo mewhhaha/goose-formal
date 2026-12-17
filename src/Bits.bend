@@ -846,3 +846,25 @@ def unit_value(n):
     {_ == Z.weight(n) : Nat}
   %padded(Nat.sub(63n,n)) : {shift(n,1n+Z.twice(_)) == Z.weight(n) : Nat}
   unit_weight(n)
+
+# Moving truncation inside a shift avoids expanding large answers.
+law low_shift:
+  for +k: Nat
+  for +extra: Nat
+  for +x: Nat
+  {low(Nat.add(k,extra),shift(k,x)) == shift(k,low(extra,x)) : Nat}
+
+def low_shift(k,extra,x):
+  match k:
+    case 0n: {==}
+    case 1n++n:
+      +v = shift(n,x)
+      +w = Nat.add(n,extra)
+      +goal = Z.twice(shift(n,low(extra,x)))
+      %low_step(w,Z.twice(v)) : {_ == goal : Nat}
+      %Equal.sym(Bool,odd(Z.twice(v)),False{},even(v)) :
+        {push(_,low(w,half(Z.twice(v)))) == goal : Nat}
+      %Equal.sym(Nat,half(Z.twice(v)),v,halve(v)) :
+        {Z.twice(low(w,_)) == goal : Nat}
+      %low_shift(n,extra,x) : {Z.twice(low(w,v)) == Z.twice(_) : Nat}
+      {==}
