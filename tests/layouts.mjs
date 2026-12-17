@@ -3,18 +3,19 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { checkByteGraph } from "./byte_graph.mjs";
 import { expose } from "./expose.mjs";
 
 const [modulePath, root] = process.argv.slice(2);
-const {sizeIndex, frameIndex, expected, order, children} = JSON.parse(readFileSync(join(root, "plan.json")));
+const {byte, sizeIndex, frameIndex, expected, order, children} = JSON.parse(readFileSync(join(root, "plan.json")));
 const original = readFileSync(modulePath);
 const binary = expose(expose(expose(original, sizeIndex, 0, "x"), frameIndex, 0, "y"), 11, 3, "a");
-const module = new WebAssembly.Module(binary);
+const module = new WebAssembly.Module(expose(binary, byte.index, 0, "z"));
 const imports = {};
 for (const {module: mod, name} of WebAssembly.Module.imports(module)) {
   (imports[mod] ??= {})[name] = () => { throw Error("unexpected import " + name); };
 }
-const {exports: {x: sizeClass, y: frameSize, a: stack, memory}} = new WebAssembly.Instance(module, imports);
+const {exports: {x: sizeClass, y: frameSize, z: byteRecord, a: stack, memory}} = new WebAssembly.Instance(module, imports);
 const types = readFileSync(join(root, "types.bin"));
 const nodes = readFileSync(join(root, "nodes.bin"));
 assert.equal(types.length, 180 * expected.length);
@@ -45,6 +46,7 @@ const unchanged = bytes => {
 const cache = i => [mem.readInt32LE(tag(i)), mem.readUInt32LE(tag(i)+4),
                      String(mem.readBigInt64LE(tag(i)+8)), mem.readInt32LE(tag(i)+16)];
 
+const byteCache = checkByteGraph(byteRecord, p, mem, start, baseline, unchanged, byte);
 assert.equal(sizeClass(p, -1n), 0n);
 assert.equal(frameSize(p, -1n), 0n);
 assert.equal(frameSize(p, BigInt(order.length)), 0n);
@@ -129,4 +131,4 @@ const stale = cache(0);
 const wrong = (expected[0][0] + 1) % 3;
 mem.writeUInt32LE(wrong + 1, tag(0)+4);
 assert.equal(sizeClass(p, 0n), BigInt(wrong));
-process.stdout.write(JSON.stringify({results, stale, staleClass: cache(0)}));
+process.stdout.write(JSON.stringify({results, byteCache, stale, staleClass: cache(0)}));

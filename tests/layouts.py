@@ -10,6 +10,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from tools import byte_records as B
 from tools import layout_witness as L
 from tools import layout_equations as E
 from tools.coverage_queue import load_build
@@ -26,10 +27,10 @@ def reject(reason, func, *args):
         raise AssertionError(f"accepted {reason}")
 
 
-def packed(work, rows, nodes):
+def packed(work, rows, nodes, observed):
     # Keep original Node ids and offsets, including sparse gaps. Poison any
     # bytes the layout functions must not need. Only materialize used nodes.
-    used = set()
+    used = set(observed)
     data = bytearray(b"\x5b" * (180 * len(rows)))
     for i, t in enumerate(rows):
         if t.kind in (L.STRUCT, L.ENUM) and t.declaration >= 0:
@@ -48,22 +49,33 @@ def packed(work, rows, nodes):
 
 
 def execute(binary, bindings, types, nodes, *, isolated=False):
+    decisions, used = B.inspect(types, nodes)
     rows = L.graph(types, nodes)
     witness = L.build(rows)
     cold = [(-1, 0xffffffff, -1, -1)] * len(rows)
     answers = L.verify(types, nodes, witness, cold)
-    plan = dict(sizeIndex=bindings["cc_size_class"], frameIndex=bindings["cc_frame_size"],
+    byte = dict(index=bindings["cg_byte_record"], freeze=bindings["frozen"],
+                decisions=[int(d.answer) if d.active else None for d in decisions])
+    plan = dict(byte=byte, sizeIndex=bindings["cc_size_class"], frameIndex=bindings["cc_frame_size"],
                 expected=[[a.size_class, str(a.frame)] for a in answers],
                 order=sorted(range(len(rows)), key=lambda i: -witness[i].rank))
     if isolated:
         plan["children"] = [list(t.edges()) for t in rows]
     with tempfile.TemporaryDirectory() as folder:
         work = Path(folder)
-        packed(work, rows, nodes)
+        packed(work, rows, nodes, used)
         (work / "plan.json").write_text(json.dumps(plan))
         runner = Path(__file__).with_suffix(".mjs")
         output = subprocess.check_output(["node", runner, binary, work], timeout=120)
     observations = json.loads(output)
+    caches = observations["byteCache"]
+    active = {i for i, d in enumerate(decisions) if d.active}
+    assert not B.verify(decisions, list(map(int, caches["frozen"])))
+    for mode in ("cold", "warm"):
+        assert B.verify(decisions, list(map(int, caches[mode]))) == active
+    reject("stale byte record", B.verify, decisions, list(map(int, caches["stale"])))
+    print(f"{len(active)} struct types, {sum(decisions[i].fields for i in active)} fields, "
+          f"{sum(d.answer for d in decisions)} positive byte records, {len(rows) * 5} matching Wasm calls")
     for result in observations["results"]:
         actual = [(tag, flags, int(frame), region) for tag, flags, frame, region in result]
         L.verify(types, nodes, witness, actual)
@@ -123,6 +135,13 @@ def examples():
     relative = add(L.STRUCT, 28, [link, grow], tail=True)
     nested = add(L.STRUCT, 32, [small, relative], tail=True)
     outer = add(L.STRUCT, 36, [nested, None, small])
+    ref = add(L.REF, 4, element=small, length_storage=0)
+    add(L.STRUCT, 4, [None, small, code])
+    add(L.STRUCT, 4, [ref])
+    add(L.STRUCT, 4, [code], root=True)
+    add(L.STRUCT, 4, [small, None])
+    decisions, _ = B.inspect(types, nodes)
+    assert [d.answer for d in decisions[-4:]] == [True, True, False, False]
     known = {small: (0, 4), code: (1, 0), fixed: (0, 12), image: (1, 24), inline: (0, 12),
              grow: (2, 24), root: (2, 58), pair: (0, 28), enum: (0, 14), variable: (1, 24),
              wide: (0, 34), shared: (0, 24), limited: (1, 24), cell: (1, 24), run: (2, 32),
@@ -145,6 +164,17 @@ def challenge(types, nodes, witness, shared):
     reject("stale relative_tail", L.verify, types, nodes, witness, cache)
     cache[shared] = (shared, 1, -1, -1)
     first = types[shared]["first"]
+    changed = nodes.copy()
+    changed[first] = dict(nodes[first], next=first)
+    reject("cyclic chain", B.inspect, types, changed)
+    changed[first] = dict(nodes[first], next=len(nodes))
+    reject("missing node", B.inspect, types, changed)
+    # A hit must still describe the live fields after a type edit.
+    changed[first] = dict(nodes[first], type_id=1)
+    memo = [0] * len(types)
+    memo[shared] = ((shared + 1) << 16) | 1
+    assert B.verify(B.inspect(types, nodes)[0], memo) == {shared}
+    reject("stale byte record", B.verify, B.inspect(types, changed)[0], memo)
     changed = nodes.copy()
     changed[first] = dict(nodes[first], type_id=0)
     reject("changed type or field chain", L.verify, types, changed, witness, cache)
@@ -231,7 +261,14 @@ def check(report, module):
         name = ir["tokens"][ir["nodes"][i]["token"]]["text"]
         if name in masks:
             flag_operations(ir, wasm_module, i, index, masks.pop(name))
-        if name in ("cc_size_class", "cc_frame_size"):
+        if name == "cg_byte_record":
+            captured = capture.capture_root(ir, i)
+            flag, = captured.globals
+            assert flag["name"] == "cg_type_memos_frozen"
+            source = Path(ir["sources"][ir["tokens"][ir["nodes"][i]["token"]]["source"]])
+            wasm.decode(ir, captured, source, indices, wasm_module)
+            bindings["frozen"] = flag["address"]
+        if name in ("cc_size_class", "cc_frame_size", "cg_byte_record"):
             assert name not in bindings
             bindings[name] = index
     assert not masks

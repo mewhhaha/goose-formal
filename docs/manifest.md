@@ -50,6 +50,8 @@ node table and the revised type table, including the frozen-cache path.
 The [tests](../tests/byte_record.mjs) exercise the real Wasm on chains
 of up to 512 fields. A deliberately stale answer, a cyclic chain behind
 a hit and a skipped invalid declaration exercise the cache boundary.
+The [type graph check](implementation-plan.md#checking-the-layout-equations-on-a-compiler-build)
+compares fresh decisions and live memo slots on every compiler type.
 Run the whole nine-function group from the repository root with the
 compiler in the adjacent `goose-to-wasm` checkout.
 

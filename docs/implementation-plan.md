@@ -350,16 +350,31 @@ to their elements, so some recursive data structures may fall outside
 this domain. It checks matching cache entries against the equations
 for the current graph. A matching tag alone allows stale values.
 
-The [execution check](../tests/layouts.mjs) exposes both private
+The [execution check](../tests/layouts.mjs) exposes the two private layout
 functions without changing their instructions. It preserves node IDs
 and packs the fields they use at their original byte offsets. It checks
 returned values, cache slots, stack restoration and surrounding memory.
 On `2ac9298`, 30,774 calls matched across 5,129 type rows with 4,252
-field links and maximum rank four. Another 176 calls on 22 constructed
+field links and maximum rank four. Another 216 calls on 27 constructed
 types covered padding, enums, variable-width images, shared fields,
 root owners and relative tails. Both functions returned a deliberately
 stale value when given a matching tag. The checker rejected each hit.
 These are finite comparisons. The two M7 execution theorems remain open.
+
+The same command [checks the byte-record cache](../tools/byte_records.py)
+for the Wasm backend. It follows `Type.first` through the entire signed
+field chain, checks the declaration and computes each answer independently
+of the memo. It rejects a present slot with a matching key and the wrong
+result. A different key is a miss. This checks freshness on the supplied
+graph. An edit to the graph requires a new check.
+
+On the same checkout, 25,645 calls to `cg_byte_record` matched over
+the 5,129 type IDs. All 342 structs with 3,491 fields classified false.
+The 27 constructed types supplied another 135 calls and two positive
+cases, one for an encoded integer and one for a relative reference.
+Each pass checks the full memory image. The test deliberately inserts
+a stale answer after the successful passes. Wasm returns it and the
+checker rejects it.
 
 The same check links the two cache flag operations to the compiler build.
 It requires the exact checked literal shifts, the unsigned column at byte
