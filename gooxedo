@@ -1269,6 +1269,8 @@ def main():
         cmd.add_argument("--library", action="store_true", help=library_help)
         if name == "batch":
             cmd.add_argument("plans", nargs="+", type=Path, help="JSON lists of proof requests")
+            cmd.add_argument("--only", action="append", metavar="FUNCTION",
+                             help="select all planned overloads of a function (repeat for more names)")
             reuse = cmd.add_mutually_exclusive_group()
             reuse.add_argument("--checkpoint", action="store_true", help="print a resume pin after each checked proof")
             reuse.add_argument("--resume", metavar="SHA256",
@@ -1621,6 +1623,12 @@ def main():
         complete = False
         if args.command == "batch":
             requests = [r for p in args.plans for r in read_plan(p.resolve(), source)]
+            if args.only:
+                names = set(args.only)
+                missing = names - {r.function for r in requests}
+                if missing:
+                    parser.error("no proof request for " + ", ".join(sorted(missing)))
+                requests = [r for r in requests if r.function in names]
             if args.checkpoint or args.resume is not None:
                 progress = checkpoints.Checkpoints(BUILD, args.resume)
             complete = args.complete or args.check_calls

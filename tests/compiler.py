@@ -36,7 +36,7 @@ def check_group(report, module, archive):
         assert calls["conditional"] == 7 and calls["pairs"] == 28
 
 
-def wrong_opcode(checkout, level):
+def wrong_opcodes(checkout, report):
     # Change both the event and the actual emission. The compiler stays
     # type correct and the two outputs still agree with each other.
     with tempfile.TemporaryDirectory(dir=ROOT / "build") as directory:
@@ -55,7 +55,7 @@ def wrong_opcode(checkout, level):
         code.write_text(text[:start] + text[start:stop].replace("0x20", "0x21") + text[stop:])
         env = os.environ.copy()
         env.setdefault("GOOSEW", str(checkout / "build/bin/goosew"))
-        failed = subprocess.run([ROOT / "gooxedo", "compiler", root, f"-O{level}"],
+        failed = subprocess.run([ROOT / "gooxedo", "compiler", root, f"-O{report['optimization']}"],
                                 text=True, capture_output=True, env=env)
         output = failed.stdout + failed.stderr
         assert failed.returncode and "cg_get (" in output and "expected opcode 0x20, got 0x21" in output, output[-800:]
@@ -63,6 +63,21 @@ def wrong_opcode(checkout, level):
                  if s.startswith("Compiler directory "))
         assert not (work / "compiler-check.json").exists() and not (work / "module.json").exists()
         assert "Proof directory " not in output
+
+        if "wa_op" in report["functions"]:
+            # The address opcode range must include rotate-right. This edit
+            # still compiles, so the Bend emission law has to catch it.
+            assert text.count("op <= 0x78") == 1
+            code.write_text(text.replace("op <= 0x78", "op <= 0x77"))
+            failed = subprocess.run([ROOT / "gooxedo", "batch", src / "main.goose",
+                                     ROOT / "examples/compiler.json", "--only", "wa_op",
+                                     "--wasm", "-O2", "--coverage", src], text=True, capture_output=True, env=env)
+            output = failed.stdout + failed.stderr
+            assert failed.returncode and "Location: L.emit" in output and "wa_op: bend failed" in output, output[-800:]
+            work, = (Path(s.removeprefix("Module directory ")) for s in output.splitlines()
+                     if s.startswith("Module directory "))
+            assert not (work / "module.json").exists() and not list(work.glob("function-*/receipt.json"))
+            print("The emission law rejected an address opcode range missing rotate-right.")
 
 
 def altered_reports(report, checkout):
@@ -119,7 +134,7 @@ def check(path):
         }
         subprocess.run(["node", ROOT / "tests/entry.mjs", report["entry"], module.parent / "Module.wasm"],
                        check=True)
-    wrong_opcode(checkout, report["optimization"])
+    wrong_opcodes(checkout, report)
     print("Rejected a missing nested writer and a compiler emitting local.set for local.get.")
 
 

@@ -902,7 +902,28 @@ correctness of the entire compiler.
 For a regression test, pass that report path to `python3 tests/compiler.py`.
 It alters the report, removes a nested writer from the call check and
 builds a temporary copy of the compiler that emits `local.set` instead of
-`local.get`. Each change must be rejected.
+`local.get`. For a full plan, it also removes rotate-right from the
+wide opcode range and requires the Bend emission law to reject the edit.
+
+### Check a compiler edit
+
+For a quick check while editing code generation, select names from the
+existing plan. This example proves the address opcode mapping and the
+single-byte writer in an optimized library build.
+
+```sh
+tree=../goose-to-wasm/selfhost
+./gooxedo batch "$tree/main.goose" examples/compiler.json \
+  --only wa_op --only wb_byte --coverage "$tree" --wasm -O2
+```
+
+Add `--resume SHA256` with a trusted pin from a previous compiler or
+batch run to recheck matching proofs. Each `--only` includes every
+planned overload with that name. Unknown names fail before compilation.
+The coverage receipt keeps the other bodies unproved. The usual
+`--complete` and `--check-calls` requirements still apply if requested.
+Use `compiler --all-planned --self-compile` to check the full plan,
+startup and the compiler's own output.
 
 ### Measure the compiler plan separately
 

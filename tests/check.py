@@ -1683,6 +1683,8 @@ def checkpoints(work):
     second = project / "holidays.bend"
     good = second.read_text()
     second.write_text(good.replace("Some{False{}}", "Some{True{}}"))
+    batch_run("--only", "weekday", "--only", "not_planned", error="no proof request for not_planned")
+    batch_run("--only", "weekday", error="incomplete proof plan, 1 missing")
     failed = batch_run("--checkpoint", error="could not prove law holiday")
     first, = pins(failed)
     second.write_text(good)
