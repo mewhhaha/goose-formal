@@ -1446,6 +1446,30 @@ def negative32(low: List<&2,Nat>, top: Nat) -> List<&2,Nat>:
     case Nil{}: [64n+top,127n,127n,127n,15n]
     case x <> rest: x <> negative32(rest,top)
 
+# Mixed i32 constants and locals use the same low 32 bits. Keep an OR
+# with a compact literal in bit form even when its top bit is set.
+def or_operand(x: Slot) -> Slot:
+  match x:
+    case Small{n}: Full32{n}
+    case Large{n}: Full32{n}
+    case Mask{}: Full32{255n}
+    case LowMask{}: Pattern{B.expand([127n,127n,3n],32n)}
+    case AllOnes32{}: Pattern{B.expand([127n,127n,127n,127n,15n],32n)}
+    case v: v
+
+def or32(a: Slot, b: Slot) -> Slot:
+  match a b:
+    case Pattern{xs} Pattern{ys}:
+      Pattern{B.union(B.truncate(32n,xs),B.truncate(32n,ys))}
+    case Pattern{xs} Full32{n}:
+      Pattern{B.union(B.truncate(32n,xs),B.digits(32n,n))}
+    case Full32{n} Pattern{ys}:
+      Pattern{B.union(B.digits(32n,n),B.truncate(32n,ys))}
+    case Full32{l} Full32{r}:
+      Full32{B.value(B.union(B.digits(32n,l),B.digits(32n,r)))}
+    case _ _:
+      Unknown{}
+
 def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget: Nat) -> Flow:
   match i stack:
     case Get{n} s:
@@ -1657,6 +1681,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Mask{}, s}, state}
     case Mask16{} s:
       Run{ls, Push{LowMask{}, s}, state}
+    case MinusOne{} s:
+      Run{ls, Push{AllOnes32{}, s}, state}
     case Count64{} s:
       Run{ls, Push{Long{32n}, s}, state}
     case Eq64{} Push{Long{b}, Push{Wide{a}, s}}:
@@ -1727,8 +1753,6 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Full32{S.difference(32n,a,b)}, s}, state}
     case Shl32{} Push{Full32{n}, Push{Full32{x}, s}}:
       Run{ls, Push{Full32{B.low(32n,B.shift(B.low(5n,n),x))}, s}, state}
-    case Or32{} Push{Full32{b}, Push{Full32{a}, s}}:
-      Run{ls, Push{Full32{B.value(B.union(B.digits(32n,a),B.digits(32n,b)))}, s}, state}
     case Shr32{} Push{Full32{b}, Push{Full32{a}, s}}:
       Run{ls, Push{Full32{B.high(B.low(5n,b),a)}, s}, state}
     case Shr32{} Push{Offset{8n}, Push{Half{x}, s}}:
@@ -1799,6 +1823,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Small{B.value(B.union(B.digits(32n,a),B.digits(32n,b)))}, s}, state}
     case Or32{} Push{Flag{b}, Push{Flag{a}, s}}:
       Run{ls, Push{Flag{Bool.or(a, b)}, s}, state}
+    case Or32{} Push{b, Push{a, s}}:
+      push(or32(or_operand(a),or_operand(b)), ls, s, state)
     case ExtendS32{} Push{Signed16{x}, s}:
       Run{ls, Push{Long{B.extend(31n, 32n, B.extend(15n, 16n, x))}, s}, state}
     case ExtendS32{} Push{Full32{x}, s}:

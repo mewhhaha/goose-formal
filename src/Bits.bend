@@ -190,6 +190,15 @@ def expand(groups: List<&2,Nat>, n: Nat) -> List<&2,Bool>:
     case x <> xs k:
       digits(k,x)
 
+def truncate(n: Nat, bits: List<&2,Bool>) -> List<&2,Bool>:
+  match n bits:
+    case 0n _:
+      Nil{}
+    case 1n+k Nil{}:
+      False{} <> zeros(k,Nil{})
+    case 1n+k b <> xs:
+      b <> truncate(k,xs)
+
 def unit64(+n: Nat) -> List<&2,Bool>:
   zeros(n,True{} <> zeros(Nat.sub(63n,n),Nil{}))
 

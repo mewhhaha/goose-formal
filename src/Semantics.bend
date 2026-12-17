@@ -1139,6 +1139,8 @@ def negative(op: Op, bits: Nat, x: Nat) -> Value:
 
 def with_flags(op: Op, a: Nat, xs: List<&2,Bool>) -> Value:
   match op:
+    case BitOr{32n}:
+      Good{Flags{B.union(B.digits(32n,a),B.truncate(32n,xs))}}
     case Multiply{32n}:
       Good{Flags{B.digits(32n,by_literal(32n,a,xs))}}
     case Multiply{64n}:
@@ -1190,6 +1192,10 @@ def seeded(width: Nat, bits: List<&2,Bool>, x: Nat) -> Nat:
 # masks to unary naturals can exhaust the kernel before the next OR.
 def combine(b: Value, op: Op, xs: List<&2,Bool>) -> Value:
   match b op:
+    case Good{Word{n}} BitOr{32n}:
+      Good{Flags{B.union(B.truncate(32n,xs),B.digits(32n,n))}}
+    case Good{Flags{ys}} BitOr{32n}:
+      Good{Flags{B.union(B.truncate(32n,xs),B.truncate(32n,ys))}}
     case Good{Word{n}} BitXor{width}:
       word(seeded(width,xs,n))
     case Good{Word{n}} BitOr{64n}:

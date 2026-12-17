@@ -146,6 +146,10 @@ def instruction(r, op, images=None, byte_result=False):
             return f"Large32{{{groups((n & 127) + (second << 7))}}}"
         if second >= 192 and r.data[r.i:r.i+1] == b"\0":
             r.byte()
+            if byte_result:
+                # The third group pads the sign. Use the same compact
+                # representation as the source for a u32 result.
+                return f"Literal32{{[{n & 127}n, {second & 127}n]}}"
             return f"Large32{{{groups((n & 127) + ((second & 127) << 7))}}}"
         if 64 <= second < 128:
             return short_negative(n, second)
