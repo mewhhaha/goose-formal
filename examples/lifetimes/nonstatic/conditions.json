@@ -1,0 +1,6 @@
+[
+  {"function": "life_set_has_nonstatic", "requires":
+    ["&&",
+      ["<", "set", ["len", ["field", "l", "sets"]]],
+      ["acyclic", ["field", "l", "alts"], "next", ["cell", ["field", "l", "sets"], "set", "first"], true]]}
+]

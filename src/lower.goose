@@ -1323,8 +1323,8 @@ fn emit_result(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     }
 }
 
-fn counter(n: Node, symbol: i64) -> bool {
-    n.kind == N_NAME && n.symbol == symbol && n.ty == I64 && n.coerced < 0
+fn counter(n: Node, symbol: i64, ty: i64 = I64) -> bool {
+    n.kind == N_NAME && n.symbol == symbol && n.ty == ty && n.coerced < 0
 }
 
 // Only the counter can change. Both input slices are local names,
@@ -1501,8 +1501,10 @@ fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u
     let ir = c.ir;
     let test = ir.nodes[decl.next];
     let probe = test.kind == N_LOOP;
-    if c.cell >= 0 || ir.nodes[c.function.left].next >= 0 || decl.ty != I64 || decl.right < 0 ||
-       (decl.flags & F_MULTI) != 0 || decl.symbol < 0 || ir.nodes[decl.right].ty != decl.ty ||
+    let widen = !probe && decl.ty == I64 && decl.left >= 0 && ir.nodes[decl.left].ty == I64 &&
+                decl.right >= 0 && ir.nodes[decl.right].ty == I32;
+    if c.cell >= 0 || ir.nodes[c.function.left].next >= 0 || (decl.ty != I64 && (probe || decl.ty != I32)) ||
+       decl.right < 0 || (decl.flags & F_MULTI) != 0 || decl.symbol < 0 || (!widen && ir.nodes[decl.right].ty != decl.ty) ||
        test.right < 0 || test.third >= 0 || ir.nodes[test.right].kind != N_BLOCK ||
        ir.nodes[test.right].first < 0 { reject(ir, decl, "expected a terminal table walk"); }
     let item = ir.nodes[ir.nodes[test.right].first];
@@ -1534,7 +1536,7 @@ fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u
     }
     let change = if borrow { ir.nodes[ir.nodes[choice.right].first] } else { choice };
     if change.kind != N_ASSIGN || change.integer != 36 || change.next >= 0 ||
-       change.left < 0 || !counter(ir.nodes[change.left], decl.symbol) || change.right < 0 {
+       change.left < 0 || !counter(ir.nodes[change.left], decl.symbol, decl.ty) || change.right < 0 {
         reject(ir, change, "expected a cursor assignment");
     }
     let link = ir.nodes[change.right];
@@ -1543,7 +1545,7 @@ fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u
         ir.nodes[ir.nodes[item.right].left]
     } else { ir.nodes[link.left] };
     if !probe { check_row(ir, row); }
-    if row.kind != N_INDEX || row.right < 0 || row.left < 0 || !counter(ir.nodes[row.right], decl.symbol) {
+    if row.kind != N_INDEX || row.right < 0 || row.left < 0 || !counter(ir.nodes[row.right], decl.symbol, decl.ty) {
         reject(ir, row, "expected cursor index");
     }
     let record, field = table_member(c, ir.nodes[row.left], work);
@@ -1554,7 +1556,9 @@ fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u
     let active = Context { ir, bindings, c.function, -1 };
 
     out.append("S.bind(");
+    if widen { out.append("S.widen32("); }
     expr(c, decl.right, work, out);
+    if widen { out.push(')'); }
     var helper: u8[>..] = [];
     helper.append("walk");
     if work.ordinal != 0 { helper.append(str(work.ordinal)); }

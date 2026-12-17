@@ -1848,6 +1848,10 @@
   {"function": "check_constant_wrap", "module": "checker.goose", "proofs": "checker/wrap"},
   {"function": "check_integer_bits", "module": "checker.goose", "proofs": "checker/width"},
   {"function": "check_array_member_builtin", "module": "checker.goose", "proofs": "checker/array_member"},
+  {"function": "life_has_bytes", "module": "checker_lifetimes.goose", "proofs": "lifetimes/has-bytes",
+   "contracts": "lifetimes/has-bytes/conditions.json"},
+  {"function": "life_set_has_nonstatic", "module": "checker_lifetimes.goose", "proofs": "lifetimes/nonstatic",
+   "contracts": "lifetimes/nonstatic/conditions.json"},
   {"function": "life_root_class", "module": "checker_lifetimes.goose",
    "contracts": "lifetimes/root-class/conditions.json",
    "returns": {

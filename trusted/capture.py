@@ -2518,9 +2518,20 @@ class Projection:
                 and self.record(loop)["text"] == "while" and loop["type_id"] == 0
                 and loop["third"] == loop["coerced_type"] == loop["captures"] == -1
                 and block["kind"] == 11 and get(loop["left"])["type_id"] == 1
-                and decl["type_id"] == get(decl["right"])["type_id"] == 5,
-                "expected a terminal table walk with an i64 cursor")
+                and decl["type_id"] in (4, 5),
+                "expected a terminal table walk with a signed cursor")
+        # A narrow cursor stays narrow at the loop guard. Row subscripts
+        # and a wider return independently sign-extend it when required.
+        seed_type = get(decl["right"])["type_id"]
+        require(seed_type == decl["type_id"] or (seed_type, decl["type_id"]) == (4, 5),
+                "incompatible initial cursor width")
         seed = self.term(decl["right"], scope)
+        if seed_type != decl["type_id"]:
+            label = get(decl["left"])
+            self.record(label)
+            require(label["kind"] == 38 and label["type_id"] == 5,
+                    "widened cursor requires a declared i64 type")
+            seed = f"G.Widen32{{{seed}}}"
         slot = self.bind(fn, decl, 10, scope, mutable=True)
         test = self.term(loop["left"], scope)
         body = list(chain(self.nodes, block["first"]))
