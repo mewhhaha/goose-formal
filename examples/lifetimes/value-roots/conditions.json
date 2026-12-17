@@ -1,0 +1,8 @@
+[
+  {"function": "life_value_roots", "requires":
+    ["||",
+      ["negative", ["field", "value", "type_id"]],
+      ["<", ["widen", ["field", "value", "type_id"]], ["len", ["field", "p", "types"]]]]},
+  {"function": "life_is_ref", "requires":
+    ["||", ["negative", "ty"], ["<", "ty", ["len", ["field", "p", "types"]]]]}
+]

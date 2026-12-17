@@ -158,6 +158,27 @@ class Search:
                 return (inside, pivot, upper), f"{lemma}({index.pretty()}, {size.pretty()})"
         return None
 
+    def linked_zero(self, data, pivot):
+        # A caller checks an i32 before passing it to a callee that
+        # checks the widened i64. Independent splits admit inconsistent
+        # signs, including an impossible out-of-range table access.
+        zero = Term("#", (0,))
+        if pivot.name not in ("Signed_3a_compare", "Signed_3a_compare32") or pivot.args[1] != zero:
+            return None
+        field = pivot.args[0]
+        widths = (Term("#", (31,)), Term("#", (32,)))
+        if pivot.name == "Signed_3a_compare":
+            if field.name != "Bits_3a_extend" or field.args[:2] != widths:
+                return None
+            field = field.args[2]
+        narrow = Term("Signed_3a_compare32", (field, zero))
+        wide = Term("Signed_3a_compare", (Term("Bits_3a_extend", (*widths, field)), zero))
+        other = wide if pivot == narrow else narrow
+        if any(other == t for x in data for t in terms(x)):
+            self.used_guards.add("D.zero")
+            return field, narrow, wide
+        return None
+
     def covered(self, data, bindings, args, tests, valid):
         # Give each case evidence that a passing signed interval test
         # forces a successful unsigned read. Only two branches are empty.
@@ -228,8 +249,20 @@ class Search:
         if binders:
             binders += ", "
         coverage = self.bounds(data, pivot) if self.prefix != "part" else None
+        aligned = self.linked_zero(data, pivot) if not coverage else None
         if coverage:
             value = self.covered(data, binders, args, *coverage)
+        elif aligned:
+            field, narrow, wide = aligned
+            goal = self.statement([self.render(x) for x in data])
+            motive = self.statement([self.render(replace(x, wide, abstract("_"))) for x in data])
+            proof = self.prove(*(replace(x, wide, narrow) for x in data))
+            name = self.prefix + str(len(self.helpers))
+            self.helpers.append(
+                f"def {name}({binders.removesuffix(', ')}) ->\n  {goal}:\n"
+                f"  %D.zero({field.pretty()}) : {motive}\n  {proof}"
+            )
+            value = name + "(" + ", ".join(args) + ")"
         else:
             goal = [self.render(replace(x, pivot, abstract("decision"))) for x in data]
             body = []
@@ -410,7 +443,7 @@ import ./Assume.bend as U
         )
     if guards:
         script[0] += "import ./Guard.bend as H\n"
-    if "D.covered" in guards:
+    if "D.covered" in guards or "D.zero" in guards:
         script[0] += "import ./LinkedGuard.bend as D\n"
     backend = None
     if target:
@@ -427,6 +460,8 @@ import ./Assume.bend as U
         term = machine.obligation("Target.execution", book.quote(compiled), book.quote(source_value))
         duplicate = "".join(f"  +{n} = {n}\n" for n in ps)
         start = IMPORTS + "import ./Wasm.bend as W\nimport ./Target.bend as Target\n"
+        if "D.zero" in machine.used_guards:
+            start += "import ./LinkedGuard.bend as D\n"
         backend = (
             "\n\n".join(
                 [

@@ -462,6 +462,26 @@ both signed comparisons pass and the unsigned bounds check fails.
 The helper applies only when the index in all three tests agrees
 after the specified sign extension.
 
+The same library proves that comparing an i32 with zero gives the
+same order after widening to i64. Search uses this fact only when the
+two comparisons name the same expression. In `life_value_roots` the
+caller checks the i32 and `life_is_ref` checks the i64. A negative ID
+can skip both table reads and select the signed contents. The return
+law also covers reference and slice rows, including a reference with
+nonnegative length storage, which contributes no roots. In
+`opt_key_unsigned_raw`, a negative symbol skips both reads. Otherwise
+a negative field requires a valid symbol, and a nonnegative field
+selects a node only if it is in range.
+
+Run both lookups with their callees against the pinned checkout.
+
+```sh
+src=../goose-to-wasm/selfhost
+./gooxedo batch "$src/main.goose" examples/compiler.json --wasm -O2 \
+  --coverage "$src" --check-group --only life_value_roots --only life_is_ref \
+  --only opt_key_unsigned_raw --only opt_type_unsigned
+```
+
 The proposed helpers have no authority over the laws. BendTT must check
 them against the original terms, and the same independent receipt checks
 apply. Kernel-only replay uses the saved proof and skips search. A limit

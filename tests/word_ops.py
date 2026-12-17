@@ -7,6 +7,19 @@ from changes import checked_rows, reject_ir, reject_wasm
 from trusted.layout import checked_signature
 
 CASES = {
+    "life_value_roots": [
+        ("drop the zero type", "41004e047f", "41004a047f"),
+        ("unsigned helper argument", "280200ac2103230b", "280200ad2103230b"),
+        ("ignore the length sign", "2903004200590541", "29030042005a0541"),
+        ("read contents on a reference", "2001412510fd1741086a", "2001412510fd17410c6a"),
+        ("zero extend the contents", "ac21020c000b", "ad21020c000b"),
+    ],
+    "opt_key_unsigned_raw": [
+        ("reject symbol zero", "20014200590d00", "20014200550d00"),
+        ("use symbol zero for field zero", "20024200590d00", "20024200550d00"),
+        ("include a field past the end", "42208853450d00", "42208857450d00"),
+        ("pass unsigned field type", "00ac10eb0d", "00ad10eb0d"),
+    ],
     "cc_function_result": [
         ("pass an unsigned ID to cc_kind", "2007ac2104", "2007ad2104"),
         ("index elements with an unsigned ID", "2007ac2204", "2007ad2204"),
@@ -70,9 +83,10 @@ def check(folder):
     name = record["function"]
     ir, root, captured = checked_rows(folder)
     nodes = ir["nodes"]
-    if name == "cc_function_result":
+    if name in ("cc_function_result", "opt_key_unsigned_raw", "life_value_roots"):
         target = nodes[captured.evidence["functions"][1]["root"]]
-        call, = [n for n in nodes.values() if n["kind"] == 20 and n["symbol"] == target["symbol"]]
+        call, = [n for n in nodes.values() if n["kind"] == 20 and n["symbol"] == target["symbol"]
+                 and nodes[nodes[n["first"]]["next"]]["type_id"] == 4]
         arg = nodes[nodes[call["first"]]["next"]]
         param = nodes[nodes[target["first"]]["next"]]
         assert arg["type_id"] == 4 and param["type_id"] == 5

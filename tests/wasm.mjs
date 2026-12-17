@@ -901,6 +901,67 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     }
   });
   console.log(`${name} passed ${count} type and element cases.`);
+} else if (name === "opt_key_unsigned_raw") {
+  const types = [];
+  for (const kind of [3, 2, 4, -1, 3n + (1n << 32n)]) {
+    for (const flags of [0n, 1n, 2n, -1n, -(1n << 63n)]) types.push({kind, flags});
+  }
+  const ids = [-1, -2147483648, ...types.keys(), types.length, 2147483647];
+  const nodes = ids.map(type => ({type}));
+  // A symbol and a field at the same index must give different answers.
+  const symbols = [...ids.slice().reverse(), 1n << 32n, -(1n << 63n)].map(type => ({type}));
+  const {p, readOnly} = programTables(nodes, types, symbols);
+  let count = 0, faults = 0;
+  readOnly(() => {
+    const indices = [-(1n << 63n), -1n, ...symbols.keys(), symbols.length, 1n << 32n];
+    for (const symbol of indices) for (const field of indices) {
+      const invoke = () => call(p, BigInt(symbol), BigInt(field));
+      if (symbol >= 0 && field < 0 && symbol >= symbols.length) {
+        assert.throws(invoke, /unreachable|unexpected import call/);
+        faults++;
+        continue;
+      }
+      const row = field < 0 ? symbols[symbol] : nodes[field];
+      const ty = types[row?.type];
+      const expected = symbol >= 0 && ty?.kind === 3 && (ty.flags & 1n) !== 0n;
+      assert.equal(invoke(), +expected);
+      count++;
+    }
+  });
+  console.log(name, "passed", count, "field and symbol selections and", faults, "faults");
+} else if (name === "life_value_roots") {
+  const types = [];
+  for (const kind of [7, 6, 8, 0, 7n + (1n << 32n)]) {
+    for (const length of [-1n, 0n, 1n, -(1n << 63n), 1n << 32n]) types.push({kind, length});
+  }
+  const {p, bytes, readOnly} = programTables([], types, []);
+  const cases = [];
+  for (const id of [-2147483648, -1, ...types.keys(), types.length, 2147483647]) {
+    for (const refs of [-2147483648, -1, 0, 2147483647]) {
+      const contents = ~refs;
+      const at = 4099 + 37 * cases.length;
+      bytes.writeInt32LE(id, at);
+      bytes.writeInt32LE(refs, at + 8);
+      bytes.writeInt32LE(contents, at + 12);
+      cases.push({at, id, refs, contents});
+    }
+  }
+  let count = 0, faults = 0;
+  readOnly(() => {
+    for (const {at, id, refs, contents} of cases) {
+      if (id >= types.length) {
+        assert.throws(() => call(p, at), /unreachable|unexpected import call/);
+        faults++;
+        continue;
+      }
+      const t = types[id];
+      const expected = t?.kind === 7 && t.length >= 0 ? 0
+        : t?.kind === 7 || t?.kind === 6 ? refs : contents;
+      assert.equal(call(p, at), BigInt(expected));
+      count++;
+    }
+  });
+  console.log(name, "passed", count, "signed lifetime selections and", faults, "faults");
 } else if (name === "cc_function_result") {
   const types = [];
   for (const kind of [10, 9, 11, 0, -1, 1n << 32n | 10n]) {

@@ -1,0 +1,6 @@
+[
+  {"function": "opt_key_unsigned_raw", "requires":
+    ["||",
+      ["negative", "ksym"],
+      ["||", ["!", ["negative", "kfield"]], ["<", "ksym", ["len", ["field", "p", "symbols"]]]]]}
+]
