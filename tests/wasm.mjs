@@ -8,7 +8,7 @@ import { checkRowPush } from "./row_push.mjs";
 import { codegenQuery } from "./codegen_queries.mjs";
 import { byteRecord } from "./byte_record.mjs";
 import { linearLookup } from "./linear_lookup.mjs";
-import { lifetimeRoot } from "./lifetime_roots.mjs";
+import { lifetimeRoot, rootClass } from "./lifetime_roots.mjs";
 import { expose } from "./expose.mjs";
 import { checkReceiver, checkRecordOutput } from "../tools/receiver.mjs";
 
@@ -937,6 +937,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     }
   });
   console.log(name, "passed", count, "field and symbol selections and", faults, "faults");
+} else if (name === "life_root_class") {
+  rootClass(call, programTables);
 } else if (name === "life_kill_matches_root" || name === "life_root_is_slot_container") {
   lifetimeRoot(name, call, programTables);
 } else if (name === "life_value_roots") {

@@ -19,8 +19,7 @@ function sameType(types, a, b) {
   }
 }
 
-export function lifetimeRoot(name, call, programTables) {
-  const kill = name === "life_kill_matches_root";
+function lifetimeTypes() {
   const types = [];
   for (const kind of [0, 3, 4, 5, 6, 7, 8, 9, 10]) {
     const first = {kind, declaration: -1, count: 32, flags: 2n, element: 1, array: 3};
@@ -28,6 +27,12 @@ export function lifetimeRoot(name, call, programTables) {
       types.push({...first, ...delta});
     }
   }
+  return types;
+}
+
+export function lifetimeRoot(name, call, programTables) {
+  const kill = name === "life_kill_matches_root";
+  const types = lifetimeTypes();
   const symbols = [0n, 1n, 2n, 3n, -1n, 1n << 33n].map(flags => ({flags}));
   const frames = [{base: 1}, {base: -1}, {base: 1n << 32n}];
   const roots = [], classes = [];
@@ -102,4 +107,69 @@ export function lifetimeRoot(name, call, programTables) {
     }
   });
   console.log(name, "passed", ok, "root and type decisions and", traps, "faults");
+}
+
+// The root-class test reuses the type equality decision. A negative
+// ID only compares equal to itself. An invalid read must still fault.
+export function rootClass(call, programTables) {
+  const types = lifetimeTypes();
+  const symbols = [0n, 128n, 127n, 129n, -1n, 1n << 45n].map(flags => ({flags}));
+  const roots = [];
+  function add(type, symbol = -1, flags = 0, frame = 1) {
+    roots.push({type, symbol, flags, frame});
+  }
+  add(0);
+  for (const type of [-2147483648, -1, ...types.keys(), types.length]) add(type);
+  for (const frame of [0, -1, 1]) for (const flags of [0, 1, 128, 255]) {
+    for (const id of [-2147483648, -1, ...symbols.keys(), symbols.length]) add(3, id, flags, frame);
+  }
+  const {p, c: l, rows, readOnly, bytes} = programTables([], types, symbols);
+  rows(64, null, 63, roots, [["symbol", 0, 32], ["frame", 4, 32], ["type", 12, 32], ["flags", 62, 8]], l);
+  const a = 4099, b = 4143;
+  function alt(at, id, bits) {
+    bytes.writeInt32LE(id, at);
+    for (let i = 0; i < 3; i++) bytes[at + 24 + i] = (bits >> i) & 1;
+  }
+  function decision(i, j) {
+    const x = roots[i], y = roots[j];
+    if (!x || !y) return;
+    if (!i || !j || !x.frame || !y.frame) return i === j;
+    if ((x.flags ^ y.flags) & 1) return false;
+    if (x.type !== y.type) {
+      if (x.type < 0 || y.type < 0) return false;
+      const same = sameType(types, x.type, y.type);
+      if (!same) return same;
+    }
+    for (const id of [x.symbol, y.symbol]) if (id >= 0) {
+      if (!symbols[id]) return;
+      if (symbols[id].flags & 128n) return x.symbol === y.symbol;
+    }
+    return true;
+  }
+  let ok = 0, traps = 0, skipped = 0;
+  function exercise(i, j, x, y) {
+    alt(a, i, x);
+    alt(b, j, y);
+    const expected = x === y ? decision(i, j) : false;
+    if (expected === undefined) {
+      assert.throws(() => call(p, l, a, b), /unreachable|unexpected import call/);
+      ++traps;
+    } else {
+      assert.equal(call(p, l, a, b), Number(expected), `roots ${i} ${j}, flags ${x} ${y}`);
+      if (x !== y) ++skipped;
+      ++ok;
+    }
+  }
+  const ids = [-1, ...roots.keys(), roots.length];
+  const saved = [a, b].map(at => Buffer.from(bytes.subarray(at, at + 27)));
+  readOnly(() => {
+    for (const i of ids) for (const j of ids) exercise(i, j, 7, 7);
+    for (let x = 0; x < 8; ++x) for (let y = 0; y < 8; ++y) {
+      exercise(-1, roots.length, x, y);
+      exercise(1, 1, x, y);
+    }
+    saved[0].copy(bytes, a);
+    saved[1].copy(bytes, b);
+  });
+  console.log("life_root_class passed", ok, "including", skipped, "flag skips and", traps, "faults");
 }

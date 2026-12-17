@@ -7,6 +7,9 @@ from changes import checked_rows, reject_ir, reject_wasm
 from trusted.contracts import return_value
 from trusted.layout import checked_signature
 
+# Two identical S_CAPTURE tests. The bounds check identifies the first.
+CAPTURE_LOAD = "b6c000108418000b2009a7200aa741f0006c6a41f00010fd1741286a410810fd17410810fd17290300"
+
 CLASS_LINKS = [
     ("use the frame as the class root", "413f10fd1741386a", "413f10fd1741346a"),
     ("read a neighboring frame field", "41e6026a410810fd", "41ee026a410810fd"),
@@ -17,6 +20,11 @@ CLASS_LINKS = [
 CASES = {
     "same_flag": [("check inequality", "200546", "200547")],
     "different_flag": [("check equality", "200547", "200546")],
+    "life_root_class": [
+        ("invert slotread", "41196a410110fd17410110fd172d000047", "41196a410110fd17410110fd172d000046"),
+        ("invert temporary test", "41ff0171470d002000", "41ff0171460d002000"),
+        ("different capture bit", CAPTURE_LOAD + "42800183", CAPTURE_LOAD + "42800283"),
+    ],
     "life_alt_same": [
         ("invert exact", "41186a410110fd17410110fd172d000046", "41186a410110fd17410110fd172d000047"),
         ("read the previous flag", "411a6a410110fd17410110fd172d000046", "41196a410110fd17410110fd172d000046"),
@@ -186,17 +194,17 @@ def check(folder):
             (pair, "count", 1), (pair, "first", second["id"]),
             (left, "next", -1), (right, "type_id", 5),
         ])
-    elif name in ("life_alt_same", "same_flag", "different_flag"):
+    elif name in ("life_alt_same", "life_root_class", "same_flag", "different_flag"):
         bits = [n for n in nodes.values() if n["kind"] == 19 and n["integer"] in (37, 38)
                 and nodes[n["left"]]["type_id"] == 1]
-        assert len(bits) == (3 if name == "life_alt_same" else 1)
+        assert len(bits) == (3 if name.startswith("life_") else 1)
         changes = []
         for test in bits:
             changes.extend([(test, "aux", 1), (test, "integer", 75 - test["integer"]),
                             (nodes[test["left"]], "type_id", 4), (nodes[test["right"]], "type_id", 5),
                             (test, "type_id", 5)])
         reject_ir(ir, root, changes)
-        if name != "life_alt_same":
+        if not name.startswith("life_"):
             for expr in (["==", "a", 1], ["!=", 0, "b"], ["<", "a", "b"]):
                 try:
                     return_value(expr, captured.evidence)
@@ -251,7 +259,12 @@ def check(folder):
             (cast, "type_id", 8),
         ])
     subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
-    if name in ("same_flag", "different_flag"):
+    if name == "life_root_class":
+        reject_wasm(folder, record, CASES[name])
+        reject_wasm(folder, record, [
+            ("invert same type ID", "20012002520d00", "20012002510d00"),
+        ], callee="life_same")
+    elif name in ("same_flag", "different_flag"):
         reject_wasm(folder, record, CASES[name], "execution")
     elif name == "check_constant_wrap":
         reject_wasm(folder, record, CASES[name][:2], "dispatch")

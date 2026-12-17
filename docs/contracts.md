@@ -521,6 +521,17 @@ its cases. Repeated goals share a helper. This can handle branches ordered
 differently by the optimizer. The target proof still covers inputs outside
 the contract and checks agreement on faults as well as successful returns.
 
+In [`life_root_class`](../examples/lifetimes/root-class/conditions.json)
+the entry condition bounds both roots and any nonnegative type and
+symbol IDs. This is sufficient even for paths that compare all the
+fields. A flag mismatch skips the root reads entirely. The Wasm proof
+covers these skipped reads even when an ID falls outside the condition.
+
+When a comparison guards several reads, the generator can split on its
+Boolean result before considering addresses. For the result law it can
+also split on a pair of input flags. This lets the kernel check a direct
+comparison against the conditional expression used to state the law.
+
 For [`cg_value_array_receiver`](../examples/tables/links/cg_value_array_receiver.json)
 the destination and node are both read before testing whether the node
 is a call. Further bounds are conditional on the path through the symbol,

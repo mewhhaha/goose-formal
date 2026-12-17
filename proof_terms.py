@@ -106,6 +106,8 @@ class Term:
     def pretty(self):
         if self.name.startswith("$"):
             return self.name[1:]
+        if self.name == "Bool":
+            return "Bool"
         if self.name == "#":
             return str(self.args[0]) + "n"
         ctor = self.name.startswith(".")
@@ -301,6 +303,10 @@ class Book:
             raise Unsupported("reduction limit")
         if fn not in self.raw:
             raise Unsupported(f"unknown function {fn}")
+        # A suspended Bool.pick carries its result type as an erased
+        # argument. Preserve the type name when reifying that choice.
+        if fn == "Bool" and not args:
+            return Term("Bool")
         if fn == "Wasm_3a_get":
             slot = self.local_slot(*args)
             if slot is not None:

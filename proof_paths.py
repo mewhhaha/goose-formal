@@ -93,6 +93,7 @@ class Search:
             "Semantics_3a_choose": "S.Value",
             "Semantics_3a_within": "S.Value",
             "Semantics_3a_binary": "S.Value",
+            "Semantics_3a_binary__with": "S.Value",
             "Semantics_3a_seq": "S.Value",
         }.get(term.name)
         if result is None:
@@ -120,6 +121,15 @@ class Search:
         return self.reduced[t]
 
     def pivot(self, data):
+        # A Boolean comparison can guard many later reads. Splitting on
+        # its result once avoids redoing the same paths for both pairs
+        # that make it true. In postconditions and Wasm the corresponding
+        # test can use the complementary comparison or an if-expression.
+        if self.prefix in ("total", "calls"):
+            for arg in data:
+                for t in terms(arg):
+                    if t.name == "Bool.pick" and t.args[0] == Term("Bool"):
+                        return t, "Bool", ["True", "False"]
         for arg in data:
             for t in terms(arg):
                 if t.name in ("Nat.cmp", "Signed_3a_compare", "Signed_3a_compare32"):
@@ -135,6 +145,40 @@ class Search:
         raise Unsupported(
             "could not prove the remaining branch " + str([x.pretty()[:225] for x in data])
         )
+
+    def compared_flags(self, data):
+        if self.prefix != "post":
+            return None
+        # The contract spells a Boolean equality as an if-expression.
+        # Case-analyse the two actual operands together so either polarity
+        # in the body can be compared to that independent definition.
+        for arg in data:
+            for t in terms(arg):
+                if t.name != "Bool.pick" or t.args[0] != Term("Bool"):
+                    continue
+                _, a, yes, no = t.args
+                b, other = (yes, no) if yes.name.startswith("$") else (no, yes)
+                if (a != b and other == Term("Bool.not", (b,))
+                        and all(x.name.startswith("$") and self.params[x.name[1:]] == "Bool" for x in (a, b))):
+                    return a, b
+        return None
+
+    def flag_cases(self, data, pair, args):
+        # The function arguments already bind the two flags.
+        names = [x.name[1:] for x in pair]
+        remaining = [a for a in args if a not in names]
+        params = ", ".join(f"+{a}: {self.params[a]}" for a in [*remaining, *names])
+        body = []
+        goal = self.statement([self.render(x) for x in data])
+        for a, b in product((".True", ".False"), repeat=2):
+            branch = tuple(self.simplify(replace(replace(x, pair[0], Term(a)), pair[1], Term(b))) for x in data)
+            proof = self.prove(*branch)
+            body.append(f"    case {a[1:]}{{}} {b[1:]}{{}}:\n      {proof}")
+        fn = self.prefix + str(len(self.helpers))
+        self.helpers.append(
+            f"def {fn}({params}) ->\n  {goal}:\n  match {' '.join(names)}:\n" + "\n".join(body)
+        )
+        return f"{fn}({', '.join([*remaining, *names])})"
 
     def bounds(self, data, pivot):
         # The lower comparison can take place before sign extension.
@@ -267,12 +311,15 @@ class Search:
         if binders:
             binders += ", "
         coverage = None
+        flags = self.compared_flags(data)
         aligned = self.byte_read(data)
-        if not aligned:
+        if not flags and not aligned:
             pivot, kind, cases = self.pivot(data)
             coverage = self.bounds(data, pivot) if self.prefix != "part" else None
             aligned = self.linked_zero(data, pivot) if not coverage else None
-        if coverage:
+        if flags:
+            value = self.flag_cases(data, flags, args)
+        elif coverage:
             value = self.covered(data, binders, args, *coverage)
         elif aligned:
             before, after, lemma = aligned
