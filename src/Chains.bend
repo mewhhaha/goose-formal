@@ -34,13 +34,7 @@ def select(sentinel: Bool, inside: Bool, active: Bool, +i: Nat, next: S.Value) -
 
 def follow(n: Nat, +xs: List<&2,List<&2,Nat>>, +key: Nat, +narrow: Bool,
            +gate: S.Gate, +i: Nat) -> S.Value:
-  match n:
-    case 0n:
-      S.Fault{}
-    case 1n+k:
-      select(S.stops(gate,Z.compare(i,0n)),Nat.is_lt(i,S.rows(xs)),
-        S.follows(S.row_gate(gate),i,S.row_at(xs,i)),i,
-        follow(k,xs,key,narrow,gate,L.next(xs,key,narrow,i)))
+  S.follow(n,xs,key,narrow,gate,i)
 
 def Answer(n: Nat, xs: List<&2,List<&2,Nat>>, key: Nat, narrow: Bool, gate: S.Gate,
            visited: List<&2,Nat>, i: Nat, value: S.Value) -> Type:

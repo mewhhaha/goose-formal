@@ -150,6 +150,8 @@
   {"function": "check_reference_kind", "module": "checker.goose", "proofs": "tables/reference", "contracts": "tables/reference/conditions.json"},
   {"function": "cg_hoist_unwrap", "module": "codegen.goose", "proofs": "tables/unwrap", "contracts": "tables/unwrap/cg_hoist_unwrap.json"},
   {"function": "opt_unwrap_deref", "module": "optimizer.goose", "proofs": "tables/unwrap", "contracts": "tables/unwrap/opt_unwrap_deref.json"},
+  {"function": "lin_is_storage_place", "module": "checker.goose", "proofs": "tables/storage_place", "contracts": "tables/storage_place/conditions.json"},
+  {"function": "lin_var_named", "module": "checker.goose", "proofs": "tables/var_named", "contracts": "tables/var_named/conditions.json"},
   {"function": "lin_unwrap_synth", "module": "checker.goose", "proofs": "tables/unwrap", "contracts": "tables/unwrap/lin_unwrap_synth.json"},
   {"function": "life_cycle_head", "module": "checker_lifetimes.goose", "proofs": "tables/cycle", "contracts": "tables/cycle/conditions.json"},
   {"function": "life_find_exit", "module": "checker_lifetimes.goose", "proofs": "tables/exit", "contracts": "tables/exit/conditions.json"},

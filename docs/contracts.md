@@ -342,6 +342,27 @@ A reachable cycle of references or a link to a missing row fails the
 condition. Unreachable rows impose no restrictions. The start and link
 can be signed i32 or i64. Narrow values are sign extended.
 
+Use `follow` with the same table, link, starting ID and row test to
+refer to the signed i64 endpoint in a condition or result. For example,
+the checker strips a chain of synthetic unary nodes before reading a
+variable name.
+
+```json
+["follow", ["field", "p", "nodes"], "left", "node",
+  ["&&", ["==", "kind", 18], ["bit-set", "flags", 34]]]
+```
+
+The query allows one step per row and one final check for a sentinel.
+A missing row or a cycle that keeps taking steps gives a fault. A
+negative endpoint is a valid result of this query. Check for it before
+using the ID in a `cell` expression. The [linearity
+contract](../examples/tables/var_named/conditions.json) also requires
+that a nonnegative lookup result indexes the variable table, only when
+the terminal node is a name and its symbol is in range. The
+[proof](../src/LinearSafety.bend) uses the finite path guaranteed by
+`acyclic` to justify that lookup. A cyclic input can loop in native Wasm
+and falls outside the totality guarantee.
+
 Row tests can compare a signed column to a tag from 0 to 8191 with
 `==` or `!=`, select a zero-based bit from an i64 column with `bit-set`,
 or combine tests with `&&` and `||`. They also support `["nonnegative", column]`,
@@ -598,6 +619,7 @@ a parameter or a JSON array with the operation first.
 | `["linear-table", slots, rows]` | The [slot array](../examples/tables/probe) has a power-of-two length below 2^63, contains a zero, and every entry is a nonnegative i32 no larger than the row count |
 | `["earlier", table, column]` | Every signed link is negative or points to a strictly earlier row |
 | `["acyclic", table, column, start, test]` | [The selected path](#paths-in-either-direction) stays in bounds and never repeats |
+| `["follow", table, column, start, test]` | Signed i64 endpoint for a [row test](#paths-in-either-direction). A missing row or a continuing cycle faults. |
 | `["signed<", x, y]` and `signed<=`, `signed>`, `signed>=` | Signed comparisons of two i32 or two i64 expressions. One operand may be a small literal. |
 | `["field", "p", "name"]` | Observed scalar or table member of a record parameter |
 | `["cell", table, index, "column"]` | Read an observed column (`value` for integer elements, including a `const i32[:]` parameter) at an i32 or i64 index. An i32 index is sign-extended. |

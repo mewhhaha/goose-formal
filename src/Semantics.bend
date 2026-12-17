@@ -784,6 +784,25 @@ def acyclic(n: Nat, +xs: List<&2,List<&2,Nat>>, +key: Nat, +narrow: Bool,
           Bool.or(Bool.not(follows(row_gate(gate),i,row)),
             acyclic(k,xs,key,narrow,gate,i <> ids,link(narrow,cell(row,key)))))))
 
+# Bound a contract query by one visit per row and a final sentinel
+# check. A missing row or an active cycle has no result. The successor
+# column of a terminal row is never required to be a valid index.
+def follow(n: Nat, +xs: List<&2,List<&2,Nat>>, +key: Nat, +narrow: Bool,
+           +gate: Gate, +i: Nat) -> Value:
+  match n:
+    case 0n: Fault{}
+    case 1n+k:
+      +row = row_at(xs,i)
+      Bool.pick(Value,stops(gate,Z.compare(i,0n)),word(i),
+        within(Nat.is_lt(i,rows(xs)),Bool.pick(Value,follows(row_gate(gate),i,row),
+          follow(k,xs,key,narrow,gate,link(narrow,cell(row,key))),word(i))))
+
+def path_end(start: Value, table: Value, key: Nat, narrow: Bool, gate: Gate) -> Value:
+  match start table:
+    case Good{Word{i}} Good{Table{+xs}}:
+      follow(1n+rows(xs),xs,key,narrow,gate,i)
+    case _ _: Fault{}
+
 def check_path(start: Value, table: Value, key: Nat, narrow: Bool, gate: Gate) -> Value:
   match start table:
     case Good{Word{i}} Good{Table{+xs}}:

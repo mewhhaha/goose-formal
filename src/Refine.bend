@@ -40,6 +40,15 @@ def chain(a: S.Value, b: S.Value, +table: S.Value, +key: Nat, +narrow: Bool,
       %p : Refines(S.check_path(S.Good{x},table,key,narrow,gate),S.check_path(_,table,key,narrow,gate))
       refl(S.check_path(S.Good{x},table,key,narrow,gate))
 
+def follow(a: S.Value, b: S.Value, +table: S.Value, +key: Nat, +narrow: Bool,
+           +gate: S.Gate, p: Refines(a,b)) ->
+  Refines(S.path_end(a,table,key,narrow,gate),S.path_end(b,table,key,narrow,gate)):
+  match a:
+    case S.Fault{}: Unit{}
+    case S.Good{x}:
+      %p : Refines(S.path_end(S.Good{x},table,key,narrow,gate),S.path_end(_,table,key,narrow,gate))
+      refl(S.path_end(S.Good{x},table,key,narrow,gate))
+
 def search(+wanted: S.Value, +a: S.Value, +b: S.Value, +table: S.Value, +key: Nat, +narrow: Bool,
            +column: Nat, +small: Bool, p: Refines(a,b)) ->
   Refines(S.search(a,wanted,table,key,narrow,column,small),S.search(b,wanted,table,key,narrow,column,small)):
@@ -580,6 +589,9 @@ def execute_simulation(e, env, m):
     case G.Chain{record, field, key, narrow, gate, start}:
       chain(G.execute(start,env,S.Exact{}),G.execute(start,env,S.Modulo{m}),
             S.member(G.lookup(env,record),field),key,narrow,gate,execute_simulation(start,env,m))
+    case G.Follow{record, field, key, narrow, gate, start}:
+      follow(G.execute(start,env,S.Exact{}),G.execute(start,env,S.Modulo{m}),
+             S.member(G.lookup(env,record),field),key,narrow,gate,execute_simulation(start,env,m))
     case G.OpenTable{record, field, target, other}:
       refl(S.open_table(S.member(G.lookup(env,record),field),S.member(G.lookup(env,target),other)))
     case G.Earlier{record, field, key, narrow}:

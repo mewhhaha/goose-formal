@@ -113,7 +113,7 @@ def condition(expr, args):
         change = ("G.Pair", index, ("G.Pair", ("G.Integer", column), ("G.Cast32", value)))
         update = ("G.Update", *table[1:], ("G.Revise", table, change))
         return "bit", ("G.Let", table[1], update, check)
-    if op in ("earlier", "acyclic"):
+    if op in ("earlier", "acyclic", "follow"):
         require(len(expr) == (3 if op == "earlier" else 5), f"wrong operand count for {op}")
         domain, table = condition(expr[1], args)
         require(domain == "table" and table[0] == "G.Member", f"{op} expects an observed table")
@@ -121,10 +121,13 @@ def condition(expr, args):
         if op == "earlier":
             return "bit", ("G.Earlier", *table[1:], *column)
         kind, start = condition(expr[3], args)
-        require(kind in ("i32", "i64"), "acyclic expects a signed start index")
+        require(kind in ("i32", "i64"), f"{op} expects a signed start index")
         if kind == "i32":
             start = ("G.Widen32", start)
         test = expr[4]
+        if op == "follow":
+            gate = row_test(test, args, expr[1])
+            return "i64", ("G.Follow", *table[1:], *column, gate, start)
         if test == "while-link-nonnegative":
             require(column[1] == ("True",), "expected an i32 successor field")
             return "bit", ("G.Chain", *table[1:], *column, ("S.WhileLink32", column[0]), start)
@@ -260,8 +263,8 @@ def describe(expr):
         return f"mask{operands[0]}({operands[1]}, {operands[2]})"
     if op == "field":
         return ".".join(operands)
-    if op == "acyclic":
-        return f"acyclic({operands[0]}.{operands[1]}, {operands[2]}, {operands[3]})"
+    if op in ("acyclic", "follow"):
+        return f"{op}({operands[0]}.{operands[1]}, {operands[2]}, {operands[3]})"
     if op == "after-i32-store":
         tab, index, field, value, check = operands
         return f"after({tab}[{index}].{field} = i32({value}), {check})"

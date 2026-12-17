@@ -34,10 +34,12 @@ def reject_ir(ir, root, changes):
     print("Rejected", len(changes), "changes to checked IR")
 
 
-def reject_wasm(folder, record, cases, goal="Target.execution"):
+def reject_wasm(folder, record, cases, goal="Target.execution", callee=None):
     target = record["wasm"]
     data = (folder / "Module.wasm").read_bytes()
-    start, end = target["instruction_offset"], target["end_offset"]
+    selected = target if callee is None else next(c for c in target["callees"] if c["name"] == callee)
+    index = selected["function_index"] if callee is not None else None
+    start, end = selected["instruction_offset"], selected["end_offset"]
     body = data[start:end]
     arities = dict(target["calls"])
     flags = {g["address"] for g in record["signature"].get("globals", [])}
@@ -51,7 +53,7 @@ def reject_wasm(folder, record, cases, goal="Target.execution"):
         images = None
         if views or flags or record["signature"].get("writer"):
             images = wasm.Static(flags, set(), views, set() if target.get("static_views") else None)
-        return wasm.Body.read(Reader(raw), arities.get, [], images, byte_result).declaration(None)
+        return wasm.Body.read(Reader(raw), arities.get, [], images, byte_result).declaration(index)
 
     with tempfile.TemporaryDirectory() as work:
         case = Path(work) / "proof"

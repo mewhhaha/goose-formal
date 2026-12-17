@@ -27,6 +27,7 @@ type Expr is Data:
   Earlier{record: Nat, field: Nat, key: Nat, narrow: Bool}
   Search{record: Nat, field: Nat, key: Nat, narrow: Bool, column: Nat, small: Bool, wanted: Nat, start: Expr}
   Chain{record: Nat, field: Nat, key: Nat, narrow: Bool, gate: S.Gate, start: Expr}
+  Follow{record: Nat, field: Nat, key: Nat, narrow: Bool, gate: S.Gate, start: Expr}
   Walk{record: Nat, field: Nat, slot: Nat, test: Expr, stop: Expr, found: Expr, step: Expr, finish: Expr}
   Endpoint{left: Expr, right: Expr}
   Limit{view: Expr, sum: Expr}
@@ -143,6 +144,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
         key,narrow,column,small)
     case Chain{record, field, key, narrow, gate, start}:
       S.check_path(execute(start,env,policy),S.member(lookup(env,record),field),key,narrow,gate)
+    case Follow{record, field, key, narrow, gate, start}:
+      S.path_end(execute(start,env,policy),S.member(lookup(env,record),field),key,narrow,gate)
     case OpenTable{record, field, target, other}:
       S.open_table(S.member(lookup(env,record),field),S.member(lookup(env,target),other))
     case Earlier{record, field, key, narrow}:
@@ -303,6 +306,8 @@ def needs_expansion(e: Expr, +fixed: Bool) -> Bool:
       needs_expansion(start,fixed)
     case Chain{record, field, key, narrow, gate, start}:
       needs_expansion(start,fixed)
+    case Follow{record, field, key, narrow, gate, start}:
+      needs_expansion(start,fixed)
     case Walk{record, field, slot, test, stop, found, step, finish}:
       True{}
     case Loop{limit, out, state, body}:
@@ -429,6 +434,8 @@ def expand(e: Expr, +env: Env) -> Expr:
       Search{record,field,key,narrow,column,small,wanted,expand(start,env)}
     case Chain{record, field, key, narrow, gate, start}:
       Chain{record,field,key,narrow,gate,expand(start,env)}
+    case Follow{record, field, key, narrow, gate, start}:
+      Follow{record,field,key,narrow,gate,expand(start,env)}
     case Walk{record, field, slot, test, stop, found, step, finish}:
       fuel = S.visits(S.member(lookup(env,record),field))
       walk(fuel,slot,expand(test,env),expand(stop,env),expand(found,env),expand(step,env),expand(finish,env))

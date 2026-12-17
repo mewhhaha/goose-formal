@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 import { checkRowPush } from "./row_push.mjs";
 import { codegenQuery } from "./codegen_queries.mjs";
+import { linearLookup } from "./linear_lookup.mjs";
 import { lifetimeRoot } from "./lifetime_roots.mjs";
 import { expose } from "./expose.mjs";
 import { checkReceiver, checkRecordOutput } from "../tools/receiver.mjs";
@@ -3349,6 +3350,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   }
   const {p} = programTables([{kind: 21, left: 1}], [], []);
   assert.throws(() => call(p, 0n), /unreachable|unexpected import call/);
+} else if (["lin_var_named", "lin_is_storage_place"].includes(name)) {
+  linearLookup(assert, name, call, programTables);
 } else if (["cg_hoist_unwrap", "opt_unwrap_deref", "lin_unwrap_synth"].includes(name)) {
   const synth = name === "lin_unwrap_synth";
   const flag = 1n << 34n;
