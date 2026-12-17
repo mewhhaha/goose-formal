@@ -1,0 +1,9 @@
+[
+  {"function":"append_child", "requires":
+    ["if", ["negative","child"], true,
+      ["if", ["negative", ["cell",["field","p","nodes"],"parent","last"]],
+        ["after-i32-store", ["field","p","nodes"], "parent", "first", "child",
+          ["acyclic", ["field","p","nodes"], "next", "child", "while-link-nonnegative"]],
+        ["after-i32-store", ["field","p","nodes"], ["cell",["field","p","nodes"],"parent","last"], "next", "child",
+          ["acyclic", ["field","p","nodes"], "next", "child", "while-link-nonnegative"]]]]}
+]

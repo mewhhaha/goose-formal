@@ -5,10 +5,7 @@ import ./Signed.bend as Z
 
 # Change one field of a prior node, preserving every other row.
 def replace(xs: List<&2,List<&2,Nat>>, i: Nat, col: Nat, v: Nat) -> List<&2,List<&2,Nat>>:
-  match xs i:
-    case Nil{} _: Nil{}
-    case h <> t 0n: S.set_cell(h,col,v) <> t
-    case h <> t 1n+n: h <> replace(t,n,col,v)
+  S.replaced(xs,i,col,v)
 
 def prepend(+b: Bool, +h: List<&2,Nat>, +t: List<&2,List<&2,Nat>>) ->
   {S.prepend_row(h,S.within(b,S.table(t))) == S.within(b,S.table(h <> t)) : S.Value}:

@@ -269,6 +269,14 @@ def prepend_row(head: List<&2,Nat>, rest: Value) -> Value:
     case Good{Table{xs}}: table(head <> xs)
     case _: Fault{}
 
+# A cell write at an address whose bounds have already been checked.
+# ListLinks.edit relates this total operation to a checked assignment.
+def replaced(xs: List<&2,List<&2,Nat>>, i: Nat, k: Nat, v: Nat) -> List<&2,List<&2,Nat>>:
+  match xs i:
+    case Nil{} _: Nil{}
+    case h <> t 0n: set_cell(h,k,v) <> t
+    case h <> t 1n+n: h <> replaced(t,n,k,v)
+
 # Revising an absent row faults. The saved index may refer to a row
 # before the most recent append when the RHS calls another constructor.
 def set_row(xs: List<&2,List<&2,Nat>>, index: Nat, column: Nat, value: Nat) -> Value:
@@ -687,6 +695,7 @@ type Gate is Data:
   TagIs{key: Nat, narrow: Bool, tag: Nat}
   BitSet{key: Nat, index: Nat}
   Nonnegative{key: Nat, narrow: Bool}
+  WhileLink32{key: Nat}
   Different{key: Nat, narrow: Bool}
   NotEqual{key: Nat, narrow: Bool, value: Nat}
   AboveZero{}
@@ -701,6 +710,8 @@ def follows(g: Gate, +i: Nat, +row: List<&2,Nat>) -> Bool:
       Nat.is_ne(B.single(index,cell(row,key)),0n)
     case Nonnegative{key,narrow}:
       Cmp.is_ge(Z.compare(link(narrow,cell(row,key)),0n))
+    case WhileLink32{key}:
+      Cmp.is_ge(Z.compare32(cell(row,key),0n))
     case Different{key,narrow}:
       Nat.is_ne(link(narrow,cell(row,key)),i)
     case NotEqual{key,narrow,value}:
@@ -716,6 +727,10 @@ def follows(g: Gate, +i: Nat, +row: List<&2,Nat>) -> Bool:
 # It takes no row to decide this guard, including for an empty table.
 def stops(g: Gate, sign: Cmp) -> Bool:
   match g:
+    # This loop reads the initial row unconditionally. Only a
+    # negative value in the successor column ends the walk.
+    case WhileLink32{key}:
+      False{}
     case AboveZero{}:
       Cmp.is_le(sign)
     case Both{first,other}:

@@ -1155,7 +1155,7 @@ def compiler_runtime(name, folder):
 
     if name in control_words.NAMES:
         control_words.check(folder)
-    elif name == "check_place_root":
+    elif name in ("check_place_root", "append_child"):
         node_walks.check(folder)
     elif name in events.CASES:
         events.check(folder)

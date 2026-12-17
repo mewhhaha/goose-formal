@@ -152,6 +152,8 @@ class Capture:
 
     def machine(self, prefix, vals):
         args = f"{prefix}code(), {prefix}inputs({vals}), m"
+        if self.link == "chain":
+            return f"W.run_edits({args}, p0)"
         if self.link:
             return f"W.run_links({args})"
         if self.emission:
@@ -981,7 +983,15 @@ class Projection:
         require(block["kind"] == 11, "expected function body")
         statements = list(chain(self.nodes, block["first"]))
         prefixes = []
-        if cells or (projected and not results and not entry["index"] and len(params) == 3
+        if (projected and not results and not entry["index"] and len(references) == 1
+                and entry["params"][1:] == [5, 5]
+                and [v["kind"] for v in statements] == [27, 10, 10, 27, 10, 10, 28, 36]):
+            require(row(self.types, projected["id"])["flags"] == 0
+                    and all(p["right"] == -1 for p in params), "expected an exclusive link table")
+            entry["link"] = "chain"
+            entry["traversal"] = True
+            tree = self.chain_body(fn, statements, scope, entry)
+        elif cells or (projected and not results and not entry["index"] and len(params) == 3
                      and len(references) == 2 and params[-1]["type_id"] == 5
                      and [v["kind"] for v in statements] == [10, 20, 27, 36, 36]):
             require(all(row(self.types, r["id"])["flags"] == 0 for r in references)
@@ -1322,6 +1332,121 @@ class Projection:
             for part in chain(self.nodes, item["first"]):
                 self.observe_column(part, table)
         return slot, initial, tab, payload
+
+    def chain_body(self, fn, statements, scope, entry):
+        """A borrowed row survives two writes and an intervening successor walk."""
+        early, borrow, tail, branch, last, nxt, loop, finish = statements
+        get = lambda i: row(self.nodes, i)
+
+        def action(n, kind):
+            self.record(n)
+            require(n["kind"] == kind and n["coerced_type"] == n["captures"] == -1,
+                    "invalid chain action")
+            return n
+
+        def arm(test, side, kind):
+            block = action(get(test[side]), 11)
+            item = action(get(block["first"]), kind)
+            require(item["next"] == -1, "expected one chain action")
+            return item
+
+        def guard(n, op, slot):
+            action(n, 28 if n is loop else 27)
+            condition = self.term(n["left"], scope)
+            require(n["type_id"] == 0 and
+                    condition == f"G.Binary{{S.{op}{{}}, G.Name{{{slot}n}}, G.Integer{{0n}}}}",
+                    "expected a signed chain comparison")
+            return condition
+
+        def field(n, base):
+            action(n, 21)
+            require(n["type_id"] == 4, "expected an i32 link")
+            owner = get(n["left"])
+            if base is borrow:
+                action(owner, 18)
+                name = action(get(owner["left"]), 17)
+                require(owner["type_id"] == tab["row"] and owner["integer"] == 23 and
+                        name["symbol"] == borrow["symbol"] and name["type_id"] == borrow["type_id"],
+                        "wrong borrowed row")
+            else:
+                other, t = self.row_index(owner, scope)
+                require(t is tab and other == table and self.row_key(owner, scope) == base,
+                        "wrong table or link index")
+            return self.observe_column(n, tab)
+
+        def write(n, base, slot):
+            action(n, 36)
+            require(n["symbol"] == -1 and n["type_id"] == 0 and n["integer"] == 36
+                    and self.record(n)["text"] == "=", "expected chain field assignment")
+            value = self.term(n["right"], scope)
+            cast = action(get(get(n["right"])["right"]), 38)
+            require(value == f"G.Cast32{{G.Name{{{slot}n}}}}" and cast["type_id"] == 4
+                    and self.record(cast)["text"] == "i32", "expected a checked cast of a link")
+            return field(get(n["left"]), base)
+
+        def local(v, ty, slot, ref=None):
+            require(v["type_id"] == ty and not v["flags"] & (1 << 23) and
+                    self.bind(fn, v, 10, scope, ref, slot >= 5) == slot, "wrong link binding")
+
+        skip = guard(early, "SignedLt", 2)
+        ret = arm(early, "right", 33)
+        require(early["third"] == ret["first"] == -1 and ret["symbol"] == fn["symbol"],
+                "expected a bare return on a negative child")
+        addr = action(get(borrow["right"]), 18)
+        index = get(addr["left"])
+        table, tab = self.row_index(index, scope)
+        root = entry["projected"]
+        require(len(root["observed"]) == 1 and root["observed"][0].get("table") is tab
+                and row(self.types, root["observed"][0]["type"])["flags"] == 0
+                and tab["mode"] == "dynamic" and self.row_key(index, scope) == "G.Name{1n}",
+                "expected an exclusive parent table")
+        ref = row(self.types, borrow["type_id"])
+        self.components[ref["id"]] = ref
+        require(addr["integer"] == 49 and addr["type_id"] == ref["id"] and
+                (ref["kind"], ref["element"], ref["flags"], ref["size"]) == (7, tab["row"], 0, 4),
+                "expected an exclusive parent row")
+        require(addr["token"] == index["token"] and addr["symbol"] == -1 and ref["storage"] == 0
+                and ref["tail"] == ref["length_storage"] == -1, "invalid parent row borrow")
+        name = self.record(get(row(self.types, tab["row"])["declaration"]))["text"]
+        local(borrow, ref["id"], 3, {"name": f"{name}&"})
+        old = field(get(tail["right"]), borrow)
+        local(tail, 4, 4)
+        empty = guard(branch, "SignedLt32", 4)
+        first = write(arm(branch, "right", 36), borrow, 2)
+        patch = write(arm(branch, "third", 36), "G.Widen32{G.Name{4n}}", 2)
+        require(self.term(last["right"], scope) == "G.Name{2n}", "wrong first child")
+        local(last, 5, 5)
+        key = field(get(nxt["right"]), "G.Name{5n}")
+        local(nxt, 4, 6)
+        guard(loop, "SignedGe32", 6)
+        block = action(get(loop["right"]), 11)
+        step = action(get(block["first"]), 36)
+        reload = action(get(step["next"]), 36)
+        require(loop["third"] == reload["next"] == -1 and step["integer"] == reload["integer"] == 36
+                and self.local_assign(step, scope) == (5, "G.Widen32{G.Name{6n}}")
+                and self.local_assign(reload, scope)[0] == 6
+                and field(get(reload["right"]), "G.Name{5n}") == key, "wrong cursor or successor reload")
+        end = write(finish, borrow, 5)
+        require(len(self.functions) == 1 and not self.globals, "unexpected call or global in chain update")
+
+        def change(base, pos, column, value):
+            return (f"G.Revise{{{base}, G.Pair{{{pos}, G.Pair{{G.Integer{{{column}n}}, "
+                    f"G.Cast32{{{value}}}}}}}}}")
+
+        # A fresh load immediately precedes every test. No writes occur
+        # between the test and the advance, so both may use this same read.
+        subject = f"G.Column{{{table}, G.Pair{{G.Name{{1n}}, G.Integer{{{old}n}}}}}}"
+        head = change(table, "G.Name{1n}", first, "G.Name{2n}")
+        link = change(table, "G.Widen32{G.Name{4n}}", patch, "G.Name{2n}")
+        updated = f"G.If{{{empty}, {head}, {link}}}"
+        read = f"G.Column{{G.Name{{3n}}, G.Pair{{G.Name{{5n}}, G.Integer{{{key}n}}}}}}"
+        test = f"G.Binary{{S.SignedGe32{{}}, {read}, G.Integer{{0n}}}}"
+        bound = root["observed"][0]["ordinal"]
+        walk = (f"G.Walk{{0n, {bound}n, 5n, {test}, G.Boolean{{False{{}}}}, G.Abort{{}}, "
+                f"G.Widen32{{{read}}}, G.Name{{5n}}}}")
+        result = change("G.Name{3n}", "G.Name{1n}", end, f"G.Let{{5n, G.Name{{2n}}, {walk}}}")
+        return (f"G.If{{{skip}, G.Return{{{table}}}, G.Let{{4n, {subject}, "
+                f"G.Let{{3n, {updated}, G.Return{{{result}}}}}}}}}")
 
     def link_body(self, fn, statements, scope, entry, cells):
         """Thread one table and the disjoint list endpoints through a tail update."""

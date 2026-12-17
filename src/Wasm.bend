@@ -284,6 +284,7 @@ type Workspace is Data:
   Area{top: Nat, bytes: Locals, image: Slot}
 
 type State is Data:
+  Revising{global: Slot, rows: List<&2,List<&2,Nat>>}
   Linking{base: State, fields: Slot, rows: List<&2,List<&2,Nat>>, edit: Slot}
   Plain{global: Slot}
   Copying{global: Slot, top: Nat, fields: Slot}
@@ -333,6 +334,7 @@ def prepare(ls: Locals, base: State) -> State:
 
 def read_sp(state: State) -> Slot:
   match state:
+    case Revising{sp,rows}: sp
     case Linking{base,fields,rows,edit}: read_sp(base)
     case Returning{base, out, scratch, top}:
       read_sp(base)
@@ -349,6 +351,7 @@ def read_sp(state: State) -> Slot:
 
 def write_sp(state: State, value: Slot) -> State:
   match state:
+    case Revising{sp,rows}: Revising{value,rows}
     case Linking{base,fields,rows,edit}: Linking{write_sp(base,value),fields,rows,edit}
     case Returning{base, out, scratch, top}:
       Returning{write_sp(base, value), out, scratch, top}
@@ -2128,8 +2131,33 @@ def link_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: N
     case Linking{st,fields,rows,edit}: link_step(i,s,ls,st,fields,rows,edit,m,budget)
     case _: Trap{}
 
+# Existing addresses name an index, not a snapshot of a row. A pointer
+# retained in a local therefore sees later stores to the same table.
+def edit_store(change: Slot, sp: Slot, xs: List<&2,List<&2,Nat>>, ls: Locals, s: Stack) -> Flow:
+  match change:
+    case Changed{i,k,x}: Run{ls,s,Revising{sp,S.replaced(xs,i,k,x)}}
+    case _: Trap{}
+
+def edit_step(inst: Instr, stack: Stack, ls: Locals, sp: Slot, +xs: List<&2,List<&2,Nat>>,
+              m: Nat, budget: Nat) -> Flow:
+  match inst stack:
+    case Add32{} Push{Scaled{i,n},Push{RowBase{base,stride,cols,rows},s}}:
+      existing(stride,n,i,cols,S.rows(rows),ls,s,Revising{sp,xs})
+    case Add32{} Push{_,Push{RowBase{_,_,_,_},_}}: Trap{}
+    case Add32{} Push{Small{at},Push{Existing{i,cols,0n},s}}:
+      Run{ls,Push{Existing{i,cols,at},s},Revising{sp,xs}}
+    case Load32{off} Push{Existing{i,cols,at},s}:
+      cell = field(project(cols,S.row_at(xs,i)),Nat.add(at,off))
+      push(loaded32(cell),ls,s,Revising{sp,xs})
+    case Store32{off} Push{Offset{x},Push{Existing{i,cols,at},s}}:
+      edit_store(select_column(cols,Nat.add(at,off),4n,B.low(32n,x),i),sp,xs,ls,s)
+    case i s:
+      step_with(i,s,ls,Revising{sp,xs},m,budget)
+
 def advance_step(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
-  step_with(i,s,ls,state,m,budget)
+  match state:
+    case Revising{sp,xs}: edit_step(i,s,ls,sp,xs,m,budget)
+    case other: step_with(i,s,ls,other,m,budget)
 
 def step(i: Instr, stack: Stack, ls: Locals, state: State, m: Nat) -> Flow:
   step_with(i,stack,ls,state,m,scratch())
@@ -2474,6 +2502,7 @@ def observe_write(image: Slot, prefix: List<&2,Nat>, suffix: List<&2,Nat>, lengt
 # Decode an ABI result only when the original global has been restored.
 def observe(f: Flow) -> S.Value:
   match f:
+    case Run{ls,EmptyStack{},Revising{Saved{},rows}}: S.table(rows)
     case Run{ls,EmptyStack{},Linking{st,fields,rows,edit}}: link_result(st,fields,rows,edit)
     case Run{ls,Push{idx,EmptyStack{}},Writing{Saved{},Nil{},Nil{},n,+cursor,cap,Area{0n,mem,Building{stride,+limit,layout,cols,xs,Nil{},False{},added}}}}:
       exact = Bool.and(Nat.is_eq(n,limit),Bool.and(Nat.is_eq(cursor,cap),Nat.is_eq(cursor,Nat.mul(limit,stride))))
@@ -2694,6 +2723,8 @@ def prefix(n: Nat, +ls: Locals) -> Locals:
 
 def resume_locals(body: Code, ls: Locals) -> Locals:
   match body:
+    case Step{Get{i},Step{False32{},Step{LtS32{},ops}}}:
+      prefix(9n,ls)
     case Step{Get{i},Step{Large32{size},Call{index,2n,resolver,tail}}}:
       prefix(8n,ls)
     case Step{Get{i},Step{Const64{0n},Step{LtS64{},ops}}}:
@@ -2765,6 +2796,8 @@ def bounded(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Na
       rounds(limit,Step{Get{i},Step{Large32{size},Call{index,2n,resolver,tail}}},Jump{0n,ls,state},m)
     case Step{Get{i},Step{Const64{mask},rest}}:
       rounds(limit,Step{Get{i},Step{Const64{mask},rest}},Jump{0n,ls,state},m)
+    case Step{Get{i},Step{False32{},Step{LtS32{},rest}}}:
+      rounds(limit,Step{Get{i},Step{False32{},Step{LtS32{},rest}}},Jump{0n,ls,state},m)
     case Block{Step{Get{i},tail},rest}:
       rounds(limit,Block{Step{Get{i},tail},rest},Jump{0n,ls,state},m)
     case other:
@@ -2799,6 +2832,14 @@ def run_with(code: Code, locals: Locals, m: Nat, limit: Nat) -> S.Value:
 # and a final condition check. Every taken backedge consumes budget.
 def walk(code: Code, locals: Locals, m: Nat, table: List<&2,List<&2,Nat>>) -> S.Value:
   run_with(code,locals,m,1n+S.rows(table))
+
+# The audited signature supplies exactly one exclusive, fixed-length
+# table. All row addresses and loads are resolved against that table.
+def run_edits(code: Code, ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>) -> S.Value:
+  +xs = table
+  +ops = code
+  start : Flow = Run{ls,EmptyStack{},Revising{Saved{},xs}}
+  observe(limited_in(ops,start,m,1n+S.rows(xs),allowance(ops)))
 
 def run(code: Code, locals: Locals, m: Nat) -> S.Value:
   run_with(code,locals,m,10n)

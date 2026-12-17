@@ -104,12 +104,17 @@ fn link_mode(ir: IR, f: Node) -> i64 {
     if owner.next < 0 || !projected(ir, owner.ty) || ir.types[owner.ty].flags != 0 { return 0; }
     let other = ir.nodes[owner.next];
     if other.ty < 0 || other.next < 0 { return 0; }
+    let start = ir.nodes[f.right].first;
+    let arg = ir.nodes[other.next];
+    if other.ty == I64 && arg.ty == I64 && arg.next < 0 && start >= 0 &&
+       ir.nodes[start].kind == N_IF && ir.nodes[start].next >= 0 &&
+       ir.nodes[ir.nodes[start].next].kind == N_VARIABLE &&
+       ir.nodes[ir.nodes[start].next].ty >= 0 &&
+       ir.types[ir.nodes[ir.nodes[start].next].ty].kind == 7 { return 3; }
     let ref = ir.types[other.ty];
     if ref.kind != 7 || ref.flags != 0 { return 0; }
-    let arg = ir.nodes[other.next];
     if ref.element == I64 && arg.ty == other.ty && arg.next >= 0 &&
        ir.nodes[arg.next].ty == I64 && ir.nodes[arg.next].next < 0 { return 1; }
-    let start = ir.nodes[f.right].first;
     if projected(ir, other.ty) && arg.ty == I64 && arg.next < 0 && start >= 0 &&
        ir.nodes[start].kind == N_VARIABLE && ir.nodes[start].next >= 0 &&
        push_builtin(ir, ir.nodes[ir.nodes[start].next]) { return 2; }
@@ -1390,6 +1395,9 @@ fn emit_counted(c: Context, index: i64, decl: Node, start: i64, close: i64, work
 }
 
 fn has_loop(ir: IR, f: Node) -> bool {
+    // Two consecutive variables before a while may also be the
+    // cursor and cached successor, not a counted arithmetic loop.
+    if link_mode(ir, f) == 3 { return false; }
     var id = ir.nodes[f.right].first;
     while id >= 0 {
         if ir.nodes[id].kind == N_LOOP || counted(ir, ir.nodes[id]) { return true; }
@@ -1904,7 +1912,9 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     id = ir.nodes[f.right].first;
     if link_mode(ir, f) != 0 {
         if work.ordinal != 0 { reject(ir, f, "nested table link"); }
-        emit_link(Context { ir, bindings, f, -1 }, id, work, out);
+        if link_mode(ir, f) == 3 {
+            emit_chain(Context { ir, bindings, f, -1 }, id, start, work, out);
+        } else { emit_link(Context { ir, bindings, f, -1 }, id, work, out); }
         return;
     }
     if work.ordinal == 0 && id >= 0 && f.first >= 0 && projected(ir, ir.nodes[f.first].ty) &&
@@ -2330,6 +2340,117 @@ fn link_write(ir: IR, stmt: Node, id: i64, narrow: bool = false) -> Node {
     }
     if !counter(value, id) { reject(ir, value, "wrong new tail index"); }
     return ir.nodes[stmt.left];
+}
+
+// A reference to a parent row is stable across field updates because
+// neither arm resizes the table. Check every later use of the reference.
+fn parent_field(ir: IR, access: Node, borrow: Node, row: Node) -> i64 {
+    let owner = link_node(ir, access.left, N_UNARY);
+    let name = link_node(ir, owner.left, N_NAME);
+    if access.kind != N_MEMBER || access.ty != I32 || access.coerced >= 0 ||
+       owner.integer != 23 || owner.ty != row.ty || name.ty != borrow.ty || name.symbol != borrow.symbol {
+        reject(ir, access, "expected a field of the parent row");
+    }
+    return column_key(ir, row, access);
+}
+
+fn chain_field(c: Context, access: Node, table: i64, decl: Node, work: Work&) -> i64 {
+    let ir = c.ir;
+    let row = link_node(ir, access.left, N_INDEX);
+    check_row(ir, row);
+    let slot, key = table_member(c, ir.nodes[row.left], work);
+    let cursor = link_node(ir, row.right, N_NAME);
+    if slot != 0 || key != table || cursor.symbol != decl.symbol || cursor.ty != decl.ty ||
+       access.ty != I32 || access.kind != N_MEMBER || access.coerced >= 0 {
+        reject(ir, access, "expected a link indexed by the cursor");
+    }
+    return column_key(ir, row, access);
+}
+
+fn chain_test(ir: IR, test: Node, op: i64, decl: Node) {
+    let cmp = link_node(ir, test.left, N_BINARY);
+    let zero = link_node(ir, cmp.right, N_INTEGER);
+    let name = link_node(ir, cmp.left, N_NAME);
+    if cmp.integer != op || cmp.ty != BOOL || cmp.aux != I32 || cmp.symbol >= 0 ||
+       zero.integer != 0 || zero.ty != I32 || name.symbol != decl.symbol || name.ty != I32 {
+        reject(ir, cmp, "expected a signed link guard");
+    }
+}
+
+fn emit_chain(c: Context, start: i64, offset: i64, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    let parent = c.bindings[1].symbol;
+    let child = c.bindings[2].symbol;
+    let skip = link_node(ir, start, N_IF);
+    let ret = link_arm(ir, skip.right, N_RETURN);
+    if !counter(link_negative(ir, skip), child) || skip.third >= 0 ||
+       ret.first >= 0 || ret.symbol != c.function.symbol { reject(ir, skip, "expected a negative child exit"); }
+    let borrow = link_node(ir, skip.next, N_VARIABLE);
+    let addr = link_node(ir, borrow.right, N_UNARY);
+    let row = link_node(ir, addr.left, N_INDEX);
+    check_row(ir, row);
+    let slot, table = table_member(c, ir.nodes[row.left], work);
+    if slot != 0 || !counter(ir.nodes[row.right], parent) || addr.integer != 49 ||
+       borrow.symbol < 0 || borrow.ty < 0 || (borrow.flags & (F_VAR | F_MULTI)) != 0 ||
+       addr.ty != borrow.ty || ir.types[borrow.ty].kind != 7 || ir.types[borrow.ty].flags != 0 ||
+       ir.types[borrow.ty].element != row.ty || ir.nodes[row.left].kind != N_UNARY ||
+       ir.types[ir.nodes[ir.nodes[row.left].left].ty].flags != 0 {
+        reject(ir, borrow, "expected a mutable parent row");
+    }
+    let tail = link_node(ir, borrow.next, N_VARIABLE);
+    let old = parent_field(ir, link_node(ir, tail.right, N_MEMBER), borrow, row);
+    if tail.symbol < 0 || tail.ty != I32 || (tail.flags & (F_VAR | F_MULTI)) != 0 {
+        reject(ir, tail, "expected a saved tail link");
+    }
+    let branch = link_node(ir, tail.next, N_IF);
+    chain_test(ir, branch, 39, tail);
+    let head = link_write(ir, link_arm(ir, branch.right, N_ASSIGN), child, true);
+    let patch = link_write(ir, link_arm(ir, branch.third, N_ASSIGN), child, true);
+    let first = parent_field(ir, head, borrow, row);
+    let link = chain_field(c, patch, table, tail, work);
+    let last = link_node(ir, branch.next, N_VARIABLE);
+    let nxt = link_node(ir, last.next, N_VARIABLE);
+    if last.ty != I64 || nxt.ty != I32 || last.symbol < 0 || nxt.symbol < 0 ||
+       (last.flags & (F_VAR | F_MULTI)) != F_VAR || (nxt.flags & (F_VAR | F_MULTI)) != F_VAR ||
+       last.right < 0 || !counter(ir.nodes[last.right], child) { reject(ir, last, "wrong initial child cursor"); }
+    let key = chain_field(c, link_node(ir, nxt.right, N_MEMBER), table, last, work);
+    let scan = link_node(ir, nxt.next, N_WHILE);
+    chain_test(ir, scan, 42, nxt);
+    let body = link_node(ir, scan.right, N_BLOCK);
+    let step = link_node(ir, body.first, N_ASSIGN);
+    let reload = link_node(ir, step.next, N_ASSIGN);
+    let left = link_node(ir, reload.left, N_NAME);
+    let value = link_node(ir, step.right, N_NAME);
+    if scan.third >= 0 || reload.next >= 0 || step.integer != 36 || reload.integer != 36 ||
+       step.symbol >= 0 || reload.symbol >= 0 || !counter(link_node(ir, step.left, N_NAME), last.symbol) ||
+       left.ty != I32 || left.symbol != nxt.symbol || value.ty != I32 || value.symbol != nxt.symbol ||
+       chain_field(c, link_node(ir, reload.right, N_MEMBER), table, last, work) != key {
+        reject(ir, scan, "expected advance followed by a fresh successor read");
+    }
+    let finish = link_node(ir, scan.next, N_ASSIGN);
+    let end = parent_field(ir, link_write(ir, finish, last.symbol, true), borrow, row);
+    if finish.next >= 0 { reject(ir, finish, "trailing actions after chain update"); }
+
+    // Test the successor in the updated table on every visit. The
+    // initial table size bounds the walk because both edits are in place.
+    var entry: u8[>..] = [];
+    entry.append(out[offset..]);
+    out.resize(offset, 0);
+    out.append("def walk(fuel: Nat, +rows: S.Value, +last: S.Value) -> S.Value:\n");
+    out.append("  match fuel:\n    case 0n: S.Fault{}\n    case 1n+n:\n");
+    out.append(str("      +nxt = S.apply(~S.column, rows, S.apply(~S.pair, last, S.word(", key, "n)))\n"));
+    out.append("      S.choose(S.binary(S.SignedGe32{}, S.Exact{}, nxt, S.word(0n)), ");
+    out.append("S.bind(S.widen32(nxt), +next => walk(n, rows, next)), last)\n\n");
+    out.append(entry);
+    out.append(str("  +rows = S.member(v0, ", table, "n)\n"));
+    out.append(str("  old = S.apply(~S.column, rows, S.apply(~S.pair, v1, S.word(", old, "n)))\n"));
+    out.append("  +child = S.cast32(S.Exact{}, v2)\n");
+    out.append("  S.choose(S.binary(S.SignedLt{}, S.Exact{}, v2, S.word(0n)), rows, S.bind(old, +tail =>\n");
+    out.append("    S.bind(S.choose(S.binary(S.SignedLt32{}, S.Exact{}, tail, S.word(0n)),\n");
+    out.append(str("      S.apply(~S.revise, rows, S.apply(~S.pair, v1, S.apply(~S.pair, S.word(", first, "n), child))),\n"));
+    out.append(str("      S.apply(~S.revise, rows, S.apply(~S.pair, S.widen32(tail), S.apply(~S.pair, S.word(", link, "n), child)))),\n"));
+    out.append(str("      +updated => S.apply(~S.revise, updated, S.apply(~S.pair, v1, S.apply(~S.pair, S.word(", end, "n),\n"));
+    out.append("        S.cast32(S.Exact{}, S.bind(v2, +start => walk(S.visits(rows), updated, start)))))))))\n\n");
 }
 
 fn emit_link(c: Context, start: i64, work: Work&, out: u8[>..]&) {

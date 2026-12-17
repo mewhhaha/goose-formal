@@ -216,7 +216,7 @@ def component_alignment(t, nodes):
 ROWS = "(List -.Q2 -(List -.Q2 -Nat))"
 
 
-def indexed_base(member, nodes, bindings, types):
+def indexed_base(member, nodes, bindings, types, writable=False):
     """Trace a field read to its checked index, including local rows."""
     access = nodes[member["left"]]
     if access["kind"] == 22:
@@ -232,8 +232,8 @@ def indexed_base(member, nodes, bindings, types):
             return None
         index = nodes[value["left"]]
         ref = types[value["type_id"]]
-        if (ref["kind"], ref["flags"], ref["size"], ref["element"]) != (7, 4, 4, index["type_id"]):
-            raise ValueError("invalid const row reference")
+        if (ref["kind"], ref["flags"], ref["size"], ref["element"]) != (7, 0 if writable else 4, 4, index["type_id"]):
+            raise ValueError("invalid row reference" if writable else "invalid const row reference")
     else:
         index = value
     if index["kind"] != 22:
@@ -244,9 +244,11 @@ def indexed_base(member, nodes, bindings, types):
     return index
 
 
-def table_layout(field, nodes, tokens, types):
+def table_layout(field, nodes, tokens, types, writable=False):
     """Derive stride, offsets and column ordinals from archived declarations."""
     outer = types[nodes[field]["type_id"]]
+    if writable and (outer["kind"] != 7 or outer["flags"]):
+        raise ValueError("expected an exclusive table reference")
     if (outer["kind"], outer["size"]) == (7, 4) and outer["flags"] in (0, 4):
         array = types[outer["element"]]
         if (array["kind"], array["array_kind"], array["size"], array["flags"], array["count"]) != (5, 3, 24, 0, -1):
@@ -308,7 +310,7 @@ def table_layout(field, nodes, tokens, types):
     for node in nodes.values():
         if node["kind"] != 21:
             continue
-        index = indexed_base(node, nodes, bindings, types)
+        index = indexed_base(node, nodes, bindings, types, writable)
         if index is None:
             continue
         ref = nodes[index["left"]]
@@ -375,7 +377,8 @@ def projected_fields(capture, record):
             ty = node["type_id"]
             info = {"ordinal": i, "offset": offset, "type": ty, "name": tokens[node["token"]]}
             if ty not in TYPES:
-                info["table"] = table_layout(field, nodes, tokens, components)
+                writable = capture["functions"][0].get("link") == "chain"
+                info["table"] = table_layout(field, nodes, tokens, components, writable)
                 if size != components[ty]["size"]:
                     raise ValueError("inconsistent table field size")
             elif size != {1: 1, 4: 4, 6: 1, 8: 4, 5: 8, 9: 8}.get(ty):
@@ -409,7 +412,7 @@ def audit_inputs(kernel, signature, capture, function, target):
     writer = root.get("writer")
     projected = root.get("projected")
     link = root.get("link")
-    if link is not None and (not projected or link not in ("cells", "list") or root["results"]
+    if link is not None and (not projected or link not in ("cells", "list", "chain") or root["results"]
                              or len(capture["functions"]) != 1 or capture.get("globals")
                              or any(k in root for k in ("guarded_push", "emission", "walk", "row_argument"))):
         raise ValueError("invalid list update profile")
@@ -450,6 +453,10 @@ def audit_inputs(kernel, signature, capture, function, target):
                         or len(columns) != 1 or columns[0][1] != 4):
                     raise ValueError("invalid pair of writable i64 references")
                 params = [params[0], 5, 5, 5]
+            elif link == "chain":
+                if (len(records) != 1 or params[1:] != [5, 5] or table["mode"] != "dynamic"
+                        or table.get("append") or not columns or any(t != 4 for _, t in columns)):
+                    raise ValueError("invalid chain update layout")
             elif (len(records) != 2 or len(root["params"]) != 3 or table["mode"] != "inline"
                   or not table.get("append") or columns != [(0, 5), (8, 5)] or table["stride"] != 16
                   or [(f["ordinal"], f["offset"], f["type"]) for f in fields[1:]]
@@ -851,6 +858,8 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None):
         m = len(actuals)
         if emission := signature.get("emission"):
             runner = f"(Wasm_3a_emit Target_3a_code {slots} x{m} {nat(emission['capacity'])})"
+        elif signature.get("link") == "chain":
+            runner = f"(Wasm_3a_run__edits Target_3a_code {slots} x{m} x0)"
         elif signature.get("link"):
             runner = f"(Wasm_3a_run__links +Target_3a_code +{slots} x{m})"
         elif signature.get("writer", {}).get("record"):

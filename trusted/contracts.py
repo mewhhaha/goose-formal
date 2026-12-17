@@ -98,6 +98,21 @@ def condition(expr, args):
         require(args.get((*expr[1][1:], "value")) == ("i32", 0),
                 "linear-table expects an observed i32 slot column")
         return "bit", ("G.OpenTable", *tables[0][1][1:], *tables[1][1][1:])
+    if op == "after-i32-store":
+        require(len(expr) == 6, "after-i32-store expects table, index, column, value and condition")
+        domain, table = condition(expr[1], args)
+        require(domain == "table" and table[0] == "G.Member", "expected an observed table")
+        column, narrow = link_column(args, expr[1], expr[3])
+        index_ty, index = condition(expr[2], args)
+        ty, value = condition(expr[4], args)
+        result, check = condition(expr[5], args)
+        require(narrow == ("True",) and index_ty in ("i32", "i64") and ty == "i64" and result == "bit",
+                "expected an i32 field, signed index, i64 value and Boolean condition")
+        if index_ty == "i32":
+            index = ("G.Widen32", index)
+        change = ("G.Pair", index, ("G.Pair", ("G.Integer", column), ("G.Cast32", value)))
+        update = ("G.Update", *table[1:], ("G.Revise", table, change))
+        return "bit", ("G.Let", table[1], update, check)
     if op in ("earlier", "acyclic"):
         require(len(expr) == (3 if op == "earlier" else 5), f"wrong operand count for {op}")
         domain, table = condition(expr[1], args)
@@ -110,6 +125,9 @@ def condition(expr, args):
         if kind == "i32":
             start = ("G.Widen32", start)
         test = expr[4]
+        if test == "while-link-nonnegative":
+            require(column[1] == ("True",), "expected an i32 successor field")
+            return "bit", ("G.Chain", *table[1:], *column, ("S.WhileLink32", column[0]), start)
         if (isinstance(test, list) and len(test) == 3 and test[0] == "!="
                 and isinstance(test[2], list) and len(test[2]) == 2 and test[2][0] == "param"):
             name = test[2][1]
@@ -225,6 +243,9 @@ def describe(expr):
         return ".".join(operands)
     if op == "acyclic":
         return f"acyclic({operands[0]}.{operands[1]}, {operands[2]}, {operands[3]})"
+    if op == "after-i32-store":
+        tab, index, field, value, check = operands
+        return f"after({tab}[{index}].{field} = i32({value}), {check})"
     if op == "bit-set":
         return f"bit_set({operands[0]}, {operands[1]})"
     if op == "linear-table":
