@@ -156,23 +156,59 @@ The endpoint pairs include zero and the least subnormal, and the largest
 finite value and infinity. A finite intermediate result can overflow
 when narrowed.
 
+[The binary32 proof](../src/FloatQuotient.bend) derives that midpoint
+condition from a weaker, local assumption about the binary64 result.
+It decodes unsigned exponent and fraction fields with a separate sign.
+The significand includes an implicit bit only for normal numbers. The
+effective exponent of a subnormal is one. Let Δ be the spacing at the
+lower of the two target encodings and let the exact magnitude in those
+units be `n/d`. The two operands have the same format, so after
+cancelling powers of two at least one of `n` and `d` is an unscaled
+significand below 2²⁴.
+
+For a fine spacing Δ/(2k), [GridBounds](../src/GridBounds.bend) requires
+`k = 2^(26 + extra)` with a natural `extra`. This is an equality on
+the target and intermediate exponents. The binary64 significand `y`
+must differ from `2nk/d` by strictly less than one unit. Correct rounding
+to nearest gives at most half a unit. The proof uses the weaker bound.
+
+* When `d ≤ k`, the exact scaled numerator `2nk` and the scaled
+  midpoint `(2r+1)dk` are multiples of `k` for the target significand
+  `r`. Unequal multiples differ by at least the allowed error bound.
+  At equality the midpoint is also on the fine grid. Two fine grid
+  points less than one step apart coincide, which preserves ties
+  for both parities.
+* A larger denominator can arise only with an unscaled numerator.
+  Then `4n ≤ d`. [Grid](../src/Grid.bend) proves that even a full
+  fine-grid step cannot move the choice above the first midpoint.
+* At the last target binade a separate lemma applies to any magnitude
+  reaching the next power of two. It selects the upper rank. For
+  overflow outside the fine-grid range, apply this lemma separately
+  to both magnitudes after checking each reaches 2¹²⁸.
+
 The intended domain uses two checked float nodes, a primitive result type
 with a matching arithmetic mode (`type_id == aux`, either 10 or 11), and
-stable storage. It assumes correct bit decoding, type classification,
-record addressing, alias resolution and storage. The meanings of IEEE
-division and conversions, the ordered magnitude encoding, the adjacent
-ranks and the midpoint bound are inputs to this proof. Recognition of
-the source and instruction patterns is trusted. Earlier dispatch,
-unrelated setter effects and full execution of the three routines
-remain outside this local result.
+stable storage. The grid proof concerns finite inputs after operand
+conversion, a nonzero divisor and a finite intermediate. It assumes
+the supplied fields are the actual IEEE encodings, the adjacent target
+pair is correct, the sign is preserved and the binary64 division meets
+the accuracy bound. Normalization of the inputs, the IEEE instruction
+semantics, type classification, addressing, alias resolution and storage
+remain trusted. The guard proof also covers zero divisors, NaNs and
+infinities. The projection trusts the source and instruction recognizers.
+Earlier dispatch, unrelated setter effects and full execution of the
+three routines remain outside this local result.
 
 The [independent oracle](../tests/float_fold.py) divides exact rationals
 and rounds directly to the target grid. The [runtime test](../tests/float_fold.mjs)
 calls the private optimizer in the actual compiler and compares every
 stored payload to that oracle and an independent Wasm division. Each
-build produced 5,238 matching payloads and preserved 1,638 expressions.
+build produced 5,242 matching payloads and preserved 1,638 expressions.
 The cases include both zero signs, subnormal ties, all normal binary32
-exponents, the cutoff and its neighbors, infinity and NaN.
+exponents, the cutoff and its neighbors, infinity and NaN. Of the
+finite binary32 checks, 3,015 used the fine-grid rule and 280 the
+overflow rule. These include 258 exact ties and four signed cases
+one unit to either side of a midpoint after clearing denominators.
 
 ### Copies before caller-specific optimization
 

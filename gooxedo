@@ -1259,6 +1259,8 @@ def replay(path, kernel_only, current, check_calls=False, checkout=None, *, chec
     for label, model in projection_models().items():
         if label in ("bitwise", "division") and archive["format"] == model.Legacy.FORMAT:
             model = model.Legacy
+        elif label == "division" and archive["format"] == model.Guarded.FORMAT:
+            model = model.Guarded
         if archive["format"] == model.FORMAT:
             if kernel_only:
                 raise ValueError(f"{label} replay requires the original source and compiler")

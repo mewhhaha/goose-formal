@@ -4,12 +4,14 @@ from .capture import chain, row
 from .frontend import require
 from .layout import layout
 
-FORMAT = "gooxedo-division-2"
+FORMAT = "gooxedo-division-3"
 WASM = True
 ORIGINAL = tuple(name + ".bend" for name in (
     "Signed", "Bits", "Semantics", "Goose", "Refine", "Bounds", "Residue", "Arithmetic", "Division"))
-LIBRARIES = ORIGINAL + ("Rounding.bend", "FloatFold.bend")
+GUARDED = ORIGINAL + ("Rounding.bend", "FloatFold.bend")
+LIBRARIES = GUARDED + ("Grid.bend", "GridBounds.bend", "FloatQuotient.bend")
 FOLD = ("float", "fold")
+GRID = ("float", "grid")
 OPERATORS = {(19, 24): "/", (19, 25): "%", (36, 29): "/=", (36, 30): "%="}
 
 
@@ -34,7 +36,7 @@ def machine(binary, index, mod, unsigned):
     return m.info
 
 
-def collect(a, wasm, report, *, extended=True):
+def collect(a, wasm, report, *, version=3):
     groups, sites, other = {}, {}, []
     positions = set()
     for n in a.nodes:
@@ -59,11 +61,13 @@ def collect(a, wasm, report, *, extended=True):
         key = op[0] == "%", ty == 9
         sites[n["id"]] = (left["id"], right["id"], groups.setdefault(key, len(groups)))
     binary = layout(wasm)
-    fold = float_fold.collect(a, binary, report) if extended else None
+    fold = float_fold.collect(a, binary, report) if version >= 2 else None
     require(groups or fold, "no supported division or remainder")
     if fold:
         other.remove((fold["site"], 11, 11))
         groups[FOLD] = len(groups)
+        if version >= 3:
+            groups[GRID] = len(groups)
     bodies = {}
     for root, (name, _, idx) in a.functions.items():
         fn = a.nodes[root]
@@ -91,7 +95,7 @@ def collect(a, wasm, report, *, extended=True):
     a.counts.update(division_sites=len(sites), division_positions=len(positions),
                     division_bodies=len(bodies), division_other=len(other))
     result = dict(shapes=list(groups), sites=sites, other=other, bodies=bodies, wasm_sha256=report["wasm_sha256"])
-    if extended:
+    if version >= 2:
         a.counts["division_folds"] = int(bool(fold))
     if fold:
         result["fold"] = fold
@@ -101,6 +105,10 @@ def collect(a, wasm, report, *, extended=True):
 def proofs(shapes):
     lines = ["import Base", "import ./Division.bend as D", ""]
     for i, (mod, unsigned) in enumerate(shapes):
+        if (mod, unsigned) == GRID:
+            lines.insert(2, "import ./FloatQuotient.bend as Q")
+            lines.extend(["def grids() -> Q.Bridge():", "  Q.certify()", ""])
+            continue
         if (mod, unsigned) == FOLD:
             lines.insert(2, "import ./FloatFold.bend as F")
             lines.extend(["def folded() -> F.Agreement():", "  F.certify()", ""])
@@ -113,6 +121,12 @@ def proofs(shapes):
 def audit(shapes, proof):
     lines = set(proof.read_text().splitlines())
     for i, (mod, unsigned) in enumerate(shapes):
+        if (mod, unsigned) == GRID:
+            require("grids : FloatQuotient_3a_Bridge =" in lines, "wrong grid theorem")
+            for name in ("Grid_3a_unique", "Grid_3a_tiny", "GridBounds_3a_divide",
+                         "FloatQuotient_3a_narrow", "FloatQuotient_3a_capped"):
+                require(any(line.startswith(f"{name} : ") for line in lines), "missing grid lemma")
+            continue
         if (mod, unsigned) == FOLD:
             require("folded : FloatFold_3a_Agreement =" in lines, "wrong floating division theorem")
             for name in ("gate", "double__round", "convert", "wide"):
@@ -120,7 +134,7 @@ def audit(shapes, proof):
             continue
         args = f"+(.{mod}, ()) +(.{unsigned}, ())"
         require(f"op{i} : (Division_3a_Agreement {args}) =" in lines, "wrong signedness or operation")
-    if any(tuple(pair) != FOLD for pair in shapes):
+    if any(tuple(pair) not in (FOLD, GRID) for pair in shapes):
         for name in ("bounded", "magnitude"):
             require(any(line.startswith(f"Division_3a_{name} : ") for line in lines), "missing division law")
 
@@ -135,4 +149,14 @@ class Legacy:
 
     @staticmethod
     def collect(a, wasm, report):
-        return collect(a, wasm, report, extended=False)
+        return collect(a, wasm, report, version=1)
+
+
+class Guarded(Legacy):
+    """The first floating projection took the midpoint bounds as inputs."""
+    FORMAT = "gooxedo-division-2"
+    LIBRARIES = GUARDED
+
+    @staticmethod
+    def collect(a, wasm, report):
+        return collect(a, wasm, report, version=2)

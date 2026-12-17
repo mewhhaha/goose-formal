@@ -1,12 +1,15 @@
 """Audit opt_fold_binary in the pinned compiler against an exact quotient and Wasm."""
+from collections import Counter
 from fractions import Fraction
 from hashlib import sha256
 import json
 from pathlib import Path
 from random import Random
+import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -52,7 +55,63 @@ def rounded(x, narrow=False):
     return ((top+unit+1022) << 52) + (q << (52-top))
 
 
-def reference(t, a, b):
+def raw32(m):
+    # m is already a finite promoted single, so this conversion is exact.
+    x = struct.unpack(">I", struct.pack(">f", struct.unpack(">d", m.to_bytes(8, "big"))[0]))[0]
+    e, f = divmod(x, 1 << 23)
+    return max(1, e), f + ((1 << 23) if e else 0)
+
+
+def grid(a, b, exact, wide, direct, stats):
+    # Work in integer units of the actual binary32 spacing. Select
+    # the lower rank using integer division, including the end bins.
+    ea, u = raw32(a)
+    eb, v = raw32(b)
+    e = exact.numerator.bit_length() - exact.denominator.bit_length()
+    e -= exact < Fraction(2)**e
+    et = max(1, min(254, e + 127))
+    rank = min((1 << 24)-1, exact // Fraction(2)**(et-150))
+    n = u << max(0, ea + 150 - eb - et)
+    d = v << max(0, eb + et - ea - 150)
+    assert Fraction(n, d) * Fraction(2)**(et-150) == exact
+    mid = (2*rank+1)*d
+    ey, y = divmod(wide, 1 << 52)
+    y += (1 << 52) if ey else 0
+    extra = et + 898 - max(ey, 1)
+    if extra < 0:
+        assert rank == 2**24-1 and et == 254
+        assert n >= (rank+1)*d and value(wide) >= 2**128
+        assert direct == INF
+        stats["far overflow"] += 1
+        return
+    k = 1 << (26+extra)
+    x, z = 2*n*k, y*d
+    assert 2*abs(x-z) <= d
+    assert d <= k or 4*n <= d
+    if 2*n == mid:
+        assert x == z
+        stats["tie odd" if rank % 2 else "tie even"] += 1
+    else:
+        assert abs(x-z) < abs(x-mid*k)
+        assert (z < mid*k) == (x < mid*k)
+        if abs(2*n-mid) == 1 and d > 2**23:
+            stats["near below" if 2*n < mid else "near above"] += 1
+    assert rounded(value(wide), True) == direct
+    if d > 1 << 26:
+        # Even with just the minimum precision, the small-value bound
+        # would keep the quotient strictly below the first midpoint.
+        assert 4*n <= d and 2*n*(1 << 26)+d <= mid*(1 << 26)
+        stats["large denominator"] += 1
+    if not direct:
+        stats["zero"] += 1
+    elif direct == INF:
+        stats["overflow"] += 1
+    elif direct < bits(2.0**-126):
+        stats["subnormal"] += 1
+    stats["fine grid"] += 1
+
+
+def reference(t, a, b, stats):
     sign = (a ^ b) & SIGN
     a, b = a % SIGN, b % SIGN
     if t == 10:
@@ -62,17 +121,21 @@ def reference(t, a, b):
     if b == INF:
         return str(sign)
     exact = value(a) / value(b)
-    if rounded(exact) >= LIMIT:
+    wide = rounded(exact)
+    if wide >= LIMIT:
         return None
     # Use one rounding of the exact rational, even for the binary32 result.
-    return str(sign | rounded(exact, t == 10))
+    direct = rounded(exact, t == 10)
+    if t == 10:
+        grid(a, b, exact, wide, direct, stats)
+    return str(sign | direct)
 
 
 def bits(x):
     return int.from_bytes(struct.pack(">d", x), "big")
 
 
-def cases():
+def cases(stats):
     rng = Random(773)
     limits = [0, SIGN, 1, (1 << 52)-1, 1 << 52, bits(1), bits(-1), bits(2), bits(3), bits(-3),
               bits(2.0**-150), bits(2.0**-149), bits(3 * 2.0**-149), bits(2.0**-126),
@@ -93,8 +156,13 @@ def cases():
                 pairs.extend((tie + d, bits(3)) for d in (-1, 0, 1))
             for n in range(1, 257, 2):
                 pairs.extend((bits(n*2.0**-149) | sign, bits(2)) for sign in (0, SIGN))
+            # The cleared numerator is one unit to either side of a
+            # midpoint with a denominator near 2**24.
+            for u, v in ((10576926, 16777193), (8388608, 16777215)):
+                for sign in (0, SIGN):
+                    pairs.append((bits(u) | sign, bits(v)))
         for a, b in pairs:
-            yield [t, str(a), str(b), reference(t, a, b)]
+            yield [t, str(a), str(b), reference(t, a, b, stats)]
 
 
 def changed_wasm(raw, site):
@@ -183,6 +251,27 @@ def changed_ir(goosew, receipt):
     print("Rejected changed IR division, operands, guards, rounding and four source edits.")
 
 
+def changed_rules(folder):
+    # Work in a copy so a failed run cannot alter a replayable receipt.
+    with tempfile.TemporaryDirectory() as work:
+        for path in folder.glob("*.bend"):
+            shutil.copyfile(path, Path(work) / path.name)
+        for file, old, new, goal in (
+            ("FloatQuotient", "Nat.mul(y,denominator(", "Nat.mul(1n+y,denominator(", "decision"),
+            ("GridBounds", "case 0n: fraction", "case 0n: Nat.add(Z.weight(width),fraction)", "magnitude"),
+            ("FloatFold", "Bool.not(zero),Bool.and(ordered(q)", "zero,Bool.and(ordered(q)", "gate"),
+        ):
+            src = Path(work) / f"{file}.bend"
+            valid = src.read_text()
+            assert valid.count(old) == 1
+            src.write_text(valid.replace(old, new))
+            check = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=work, text=True, capture_output=True)
+            out = check.stdout + check.stderr
+            assert check.returncode and f"Location: {goal}" in out, out[-600:]
+            src.write_text(valid)
+    print("Bend rejected a changed quotient unit, subnormal significand and zero guard.")
+
+
 if __name__ == "__main__":
     receipt = json.loads(Path(sys.argv[1]).read_bytes())
     binary = Path(sys.argv[2])
@@ -191,8 +280,14 @@ if __name__ == "__main__":
     assert not receipt["other"] and len(receipt["sites"]) == 147
     site = receipt["fold"]
     assert site["inline"] == (receipt["optimization"] == 2)
+    assert ["float", "grid"] in receipt["shapes"]
+    stats = Counter()
     subprocess.run(["node", ROOT / "tests/float_fold.mjs", binary, str(site["index"])],
-                   input=json.dumps(list(cases())).encode(), check=True)
+                   input=json.dumps(list(cases(stats))).encode(), check=True)
+    assert all(stats[k] for k in ("far overflow", "near above", "near below", "tie even", "tie odd",
+                                  "large denominator", "zero", "subnormal", "overflow")), stats
+    print(dict(stats))
     changed_wasm(raw, site)
     if site["inline"]:
+        changed_rules(Path(sys.argv[1]).parent)
         changed_ir(sys.argv[3], receipt)

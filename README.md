@@ -1920,8 +1920,9 @@ those sites.
 The [floating division projection](docs/passes.md#floating-division-in-the-optimizer)
 checks the remaining site at both optimization levels. It binds the
 guard, division and conversions in `opt_fold_binary` and its result
-helpers. The binary32 rounding guarantee requires a midpoint error
-bound. This local result is separate from the compiler body count.
+helpers. The binary32 proof derives midpoint separation from the
+operand fields and the accuracy of the binary64 quotient. This local
+result is separate from the compiler body count.
 
 For direct exported wrappers of the form in [the probes](tests/division.goose)
 the checker also matches the entire Wasm instruction sequence, including
