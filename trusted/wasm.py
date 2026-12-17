@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 
 from .capture import chain, projected_records, row
-from .layout import PAGE_PREFIX, checked_signature, expect, helper_signature
+from .layout import PAGE_PREFIX, checked_signature, expect, helper_signature, saves_page_mark
 from .obligations import offset_cases
 
 
@@ -766,11 +766,15 @@ def decode(ir, captured, source, indices, module):
                    and not captured.globals, "static views require a predicate or a byte view")
             images.views = set()
 
+    marks = set()
+
     def visit(i):
         expect(i in located and i not in active, f"unresolved or recursive call to function {i}")
         if i not in bodies:
             active.add(i)
-            reader, _ = located[i]
+            reader, entry = located[i]
+            if not entry.get("runtime") and saves_page_mark(reader):
+                marks.add(i)
             calls = []
 
             def call(j):
@@ -842,7 +846,7 @@ def decode(ir, captured, source, indices, module):
     pages = any(located[i][1]["name"] == "$resolve_pages" for i in bodies)
     resolver = any(located[i][1].get("runtime") and located[i][1]["name"] != "$resolve_pages"
                    for i in bodies)
-    if pages:
+    if pages or marks:
         module.check_pages()
         meta["empty_pages"] = True
     for i, body in bodies.items():

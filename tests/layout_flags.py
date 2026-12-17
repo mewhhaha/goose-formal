@@ -1,12 +1,47 @@
 """Check the mixed-width mask, row address and tag guard independently."""
+import hashlib
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from changes import checked_rows, reject_ir, reject_wasm
+
+
+def scalar(folder, record):
+    target = record["wasm"]
+    assert target["empty_pages"] and not target["calls"] and "empty_channels" not in target
+    reject_wasm(folder, record, [
+        ("wrong high bit", "428080808008", "428080808004"),
+        ("wrong mark", "23082103", "23052103"),
+        ("inverted cleanup", "2003470440", "2003460440"),
+    ], goal="execution")
+    with tempfile.TemporaryDirectory() as work:
+        case = Path(shutil.copytree(folder, Path(work) / "scalar"))
+        receipt = case / "receipt.json"
+        image = case / "Module.wasm"
+        data = image.read_bytes()
+
+        def replay(error):
+            receipt.write_text(json.dumps(record))
+            result = subprocess.run([ROOT / "gooxedo", "replay", receipt, "--kernel-only"],
+                                    text=True, capture_output=True)
+            assert result.returncode and error in result.stderr, result.stderr[-350:]
+
+        del target["empty_pages"]
+        replay("Target.inputs")
+        target["empty_pages"] = True
+        tail = bytes.fromhex("7f 01 41 00 0b 7f 01 41 7f 0b 7f 01 41 00 0b")
+        assert data.count(tail) == 1
+        for global_id, offset in ((6, 3), (8, 13)):
+            altered = data.replace(tail, tail[:offset] + b"\x01" + tail[offset + 1:])
+            image.write_bytes(altered)
+            record["artifacts_sha256"]["Module.wasm"] = hashlib.sha256(altered).hexdigest()
+            replay(f"page resolver global {global_id}")
 
 
 def check(folder):
@@ -14,9 +49,12 @@ def check(folder):
     name = record["function"]
     reader = name.endswith("_valid")
     region = "region" in name
-    assert {"translation", "preservation", "total", "satisfiable",
+    assert {"translation", "preservation", "total",
             "execution", "compiled", "certified"} <= record["checks"].keys()
     subprocess.run(["node", ROOT / "tests/wasm.mjs", folder], check=True)
+    if name == "high_valid":
+        return scalar(folder, record)
+    assert "satisfiable" in record["checks"]
 
     ir, root, _ = checked_rows(folder)
     nodes = ir["nodes"]

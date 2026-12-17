@@ -2166,6 +2166,16 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   if (requiredRows.includes(name)) {
     assert.throws(() => call(record, BigInt(rows.length)), /unreachable|unexpected import call/);
   }
+} else if (name === "high_valid") {
+  const bytes = Buffer.from(instance.exports.memory.buffer);
+  const expected = Buffer.from(bytes);
+  for (const flags of [0, 1, 0x7fffffff, 0x80000000, 0x80000001, 0xffffffff,
+                        ...Array.from({length: 32}, (_, i) => 2 ** i)]) {
+    assert.equal(call(flags), flags >>> 31);
+    assert.equal(instance.exports.u.value, 0);
+    assert.equal(instance.exports.a.value, 0);
+    assert(bytes.equals(expected));
+  }
 } else if (["region_valid", "frame_valid", "remember_region", "remember_frame"].includes(name)) {
   const mask = 1 << (name.includes("region") ? 20 : 21);
   const reader = name.endsWith("_valid");

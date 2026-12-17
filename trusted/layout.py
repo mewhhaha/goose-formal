@@ -74,6 +74,7 @@ class Layout:
     def check_pages(self):
         # Imports are functions only. Count globals from zero in the
         # definition section. Validate the runtime's initial image, too.
+        expect(not self.has_start, "implicit start could change page resolver globals")
         r = Reader(self.globals)
         expect(r.u32() >= 9, "missing page resolver globals")
         for i in range(9):
@@ -262,6 +263,15 @@ def describe(function):
 PAGE_PREFIX = bytes.fromhex("20 00 23 07 49 20 00 23 06 4f 72 04 40")
 
 
+def saves_page_mark(reader):
+    """A library with paged arrays can save both globals on a scalar entry."""
+    # global.get 1, local.set sp, global.get 8, local.set mark.
+    # Recognize instructions at the body boundary, never within immediates.
+    head = reader.data[reader.i:reader.i + 8]
+    return (len(head) == 8 and head[:3] == b"\x23\x01\x21" and head[3] < 128
+            and head[4:7] == b"\x23\x08\x21" and head[7] < 128 and head[3] != head[7])
+
+
 def helper_signature(actual):
     if actual == (b"\x7f", b"\x7f"):
         return {"name": "$resolve_pages", "runtime": True, "parameters": ["i32"], "results": ["i32"]}
@@ -302,6 +312,7 @@ def audit_layout(module, target, functions):
             expect(all(entry[key] == value for key, value in helper_signature(actual).items()),
                    "invalid runtime helper binding")
             continue
+        pages |= saves_page_mark(reader)
         # An overloaded call may share a name with the root or other
         # callees. Match the parameter types before comparing ABI slots.
         candidates = functions[:1] if position == 0 else functions[1:]

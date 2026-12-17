@@ -11,3 +11,6 @@ fn frame_valid(p: Program&, id: i64) -> bool {
 }
 fn remember_region(p: Program&, id: i64) { p.types[id].cc_memo_flags |= (1 << 20); }
 fn remember_frame(p: Program&, id: i64) { p.types[id].cc_memo_flags |= (1 << 21); }
+
+// Still gets the page cleanup prologue in an array-using library.
+fn high_valid(flags: u32) -> bool { return (flags & (1 << 31)) != 0; }

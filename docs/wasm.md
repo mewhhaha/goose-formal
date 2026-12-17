@@ -648,6 +648,13 @@ also selects the initial Wasm locals in the kernel statement. The
 initializer check covers instantiation. The caller must establish the
 two zero values at the time of each call.
 
+Scalar functions in a library that uses arrays can save both the stack
+pointer and the page mark without calling the resolver. The decoder and
+replay check this prologue at the start of the actual instruction stream.
+It selects the same two zero globals. Neither path permits a start
+function to change the initial values. The [high bit check](../examples/layout_flags/high_valid)
+exercises this path. Its execution proof includes the cleanup branch.
+
 Direct calls support indices below 16384. Both seven-bit groups of
 each index appear in the linkage theorem. The [auditor](../trusted/kernel.py)
 reconstructs those groups from the function index independently. The
