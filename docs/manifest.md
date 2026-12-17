@@ -590,6 +590,18 @@ input hashes. This is a separate measurement from body verification.
 | Array and slice indices with integer index and matching element type | 20,587 |
 | Named calls to ordinary declarations and specializations | 33,255 and 574 |
 | Arguments compared with the selected signatures | 92,961 |
+| Calls to functions with default parameters | 1,999 |
+| Calls where the compiler filled in missing arguments | 1,212 |
+| Inserted arguments and their implicit record fields | 1,452 and 60 |
+
+The [default-argument check](../trusted/arguments.py) counts supplied
+arguments in the source, ignoring delimiters inside expressions. Each
+supplied argument must have its root token in the corresponding span.
+Each inserted argument must match the declared initializer, including
+the type, token, unary operand and any fields added for an empty record
+constructor. The pinned compiler uses 767 Boolean, 656 integer, 21 string,
+six record and two null defaults. The audit checks the copies and positions.
+Proving evaluation of a supplied expression still requires the body check.
 
 These are IR occurrences, so copies of a source expression can count
 more than once. The check starts from the nodes present in the dump.

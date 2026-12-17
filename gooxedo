@@ -1532,6 +1532,11 @@ def main():
             print(f"Checked {counts.get('direct_calls', 0)} direct and {counts.get('specialized_calls', 0)} "
                   f"specialized call signatures. Excluded {counts.get('external_calls', 0)} external, "
                   f"{counts.get('builtin_names', 0)} builtin and {counts.get('untyped_calls', 0)} untyped calls.")
+            if counts.get("defaultable_calls"):
+                print(f"Checked supplied positions in {counts['defaultable_calls']} calls to functions with "
+                      f"defaults, including {counts.get('inserted_arguments', 0)} inserted arguments in "
+                      f"{counts.get('calls_with_defaults', 0)} calls and "
+                      f"{counts.get('default_argument_fields', 0)} inserted record fields.")
             if args.wasm:
                 print(f"Matched {counts.get('wasm_signatures', 0)} Wasm signatures and "
                       f"{counts.get('wasm_specializations', 0)} specializations.")

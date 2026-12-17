@@ -2811,6 +2811,8 @@ def import_checks(work):
 
 
 def frontend_checks(work):
+    import default_calls
+    default_calls.check(work, GOOSEW)
     sys.path.insert(0, str(ROOT))
     from trusted import frontend
     sys.path.pop(0)

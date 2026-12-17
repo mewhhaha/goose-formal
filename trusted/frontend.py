@@ -9,7 +9,7 @@ import json
 import subprocess
 from pathlib import Path
 
-from . import abi, detached, modulecheck, syntax
+from . import abi, arguments, detached, modulecheck, syntax
 from .capture import TYPES, chain, row
 from .kernel import contract_nat, digest
 
@@ -382,6 +382,8 @@ class Interfaces:
         params = list(chain(self.nodes, decl["first"]))
         args = list(chain(self.nodes, n["first"]))
         require(len(params) == len(args), "call argument count mismatch")
+        if any(param["right"] != -1 for param in params):
+            arguments.check(self, tokens, pos, params, args)
         for param, arg in zip(params, args):
             kind = self.argument(param, arg)
             self.counts["arguments_" + kind] += 1
