@@ -5,6 +5,62 @@ from itertools import product
 import re
 
 
+def expand_result(spec):
+    """Inline nonrecursive result expressions before constructing a proof request.
+
+    Names are an authoring convenience. The receipt and the kernel see
+    only the expanded law, with the ordinary short-circuit evaluation.
+    """
+    if not isinstance(spec, dict):
+        return spec
+
+    def require(ok, message):
+        if not ok:
+            raise ValueError(f"return definitions: {message}")
+
+    require(spec.keys() == {"define", "result"} and isinstance(spec["define"], list),
+            "expected define and result")
+    definitions = {}
+    remaining = 100_000
+
+    def name(x):
+        return isinstance(x, str) and re.fullmatch(r"[a-zA-Z_]\w*", x, re.ASCII)
+
+    def visit(expr, params):
+        nonlocal remaining
+        remaining -= 1
+        require(remaining >= 0, "expansion limit exceeded")
+        if type(expr) in (str, bool, int):
+            return expr
+        require(type(expr) is list and expr and isinstance(expr[0], str), "expected an expression")
+        if expr[0] == "arg":
+            require(len(expr) == 2 and name(expr[1]) and expr[1] in params, "unbound argument")
+            return params[expr[1]]
+        if expr[0] == "use":
+            require(len(expr) >= 2 and name(expr[1]) and expr[1] in definitions,
+                    "unknown or recursive definition")
+            names, body = definitions[expr[1]]
+            require(len(names) == len(expr) - 2, f"wrong argument count for {expr[1]}")
+            # Arguments belong to the caller. Only explicit arg nodes
+            # in the saved expression are replaced in the callee.
+            values = [visit(x, params) for x in expr[2:]]
+            return visit(body, dict(zip(names, values)))
+        return [expr[0], *(visit(x, params) for x in expr[1:])]
+
+    for item in spec["define"]:
+        require(isinstance(item, list) and len(item) == 3, "expected name, arguments and body")
+        key, args, body = item
+        require(name(key) and key not in definitions, "invalid or duplicate name")
+        require(isinstance(args, list) and all(map(name, args)) and len(set(args)) == len(args),
+                "invalid or duplicate argument")
+        # No forward references. Compile references to earlier definitions
+        # while leaving these formal arguments as explicit placeholders.
+        definitions[key] = args, visit(body, {arg: ["arg", arg] for arg in args})
+    result = visit(spec["result"], {})
+    # Revisit shared argument subtrees to bound the serialized size too.
+    return visit(result, {})
+
+
 def laws(safety, capture, contracts, expected):
     # Reuse the exact quantified totality goal, including its precondition.
     goal = safety.split("\nlaw satisfiable:")[0].split("\nlaw calls:")[0]

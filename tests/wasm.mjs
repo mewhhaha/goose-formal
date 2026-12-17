@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 import { checkRowPush } from "./row_push.mjs";
 import { codegenQuery } from "./codegen_queries.mjs";
+import { lifetimeRoot } from "./lifetime_roots.mjs";
 import { expose } from "./expose.mjs";
 import { checkReceiver } from "../tools/receiver.mjs";
 
@@ -135,8 +136,8 @@ function programTables(nodes, types, symbols, destinations) {
   function rows(field, header, stride, values, fields, owner = p) {
     start -= stride * values.length;
     assert(start >= c + 2000);
-    bytes.writeUInt32LE(header, owner + field);
-    tableHeader(bytes, header, start, values.length);
+    if (header !== null) bytes.writeUInt32LE(header, owner + field);
+    tableHeader(bytes, header ?? owner + field, start, values.length);
     bytes.fill(0x5b, start, start + stride * values.length);
     values.forEach((value, i) => {
       for (const [key, offset, width] of fields) {
@@ -933,6 +934,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     }
   });
   console.log(name, "passed", count, "field and symbol selections and", faults, "faults");
+} else if (name === "life_kill_matches_root" || name === "life_root_is_slot_container") {
+  lifetimeRoot(name, call, programTables);
 } else if (name === "life_value_roots") {
   const types = [];
   for (const kind of [7, 6, 8, 0, 7n + (1n << 32n)]) {

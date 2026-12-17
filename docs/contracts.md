@@ -427,6 +427,38 @@ universal case for the entire remaining range. A wrong result at even
 one point prevents a verdict. Incomplete proof search can also fail
 on correct functions.
 
+### Naming a repeated result expression
+
+Both `--returns` and the plan's `returns` field accept local definitions.
+For example, the same digit law can be written as
+
+```json
+{
+  "define": [
+    ["between", ["value", "lo", "hi"],
+      ["&&", ["<=", ["arg", "lo"], ["arg", "value"]],
+             ["<", ["arg", "value"], ["arg", "hi"]]]]
+  ],
+  "result": ["use", "between", "c", 48, 58]
+}
+```
+
+Each definition gives a name, its arguments and its expression. Use
+`["arg", "value"]` for the supplied argument. A plain string still
+names a Goose parameter or global. A definition can use any earlier
+definition in the same list. Gooxedo rejects duplicate names, missing
+or extra arguments, unbound names and recursion. Expansion is limited
+to 100,000 expression visits.
+
+The [plan reader](../proof_search.py) substitutes expressions before
+proof generation. An unused branch still skips its reads. The receipt
+records the expanded law, which you can inspect with
+`jq '.returns' receipt.json`. Replay checks this law without loading
+the plan. In the [compiler plan](../examples/compiler.json),
+`life_kill_matches_root` shares its type comparison between three root
+paths. `cg_terminal` applies a single definition of divergence to a
+node and its two children.
+
 ## Linked table queries
 
 A guard can justify a second lookup using a column of the first row.

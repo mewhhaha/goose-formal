@@ -135,7 +135,8 @@ def read_plan(plan, source):
         module = source.parent / item["module"] if "module" in item else None
         contracts = plan.parent / item["contracts"] if "contracts" in item else None
         proofs = plan.parent / item["proofs"] if "proofs" in item else None
-        requests.append(Request(item["function"], item.get("params"), module, proofs, contracts, item.get("returns")))
+        post = proof_search.expand_result(item.get("returns"))
+        requests.append(Request(item["function"], item.get("params"), module, proofs, contracts, post))
     return requests
 
 
@@ -1700,7 +1701,7 @@ def main():
                 parser.error("choose a law file, proof directory, --auto or --returns")
             post = None
             if args.returns is not None:
-                post = json.loads(args.returns)
+                post = proof_search.expand_result(json.loads(args.returns, object_pairs_hook=unique_keys))
                 if post is None:
                     parser.error("--returns requires a JSON expression")
             requests = [Request(args.function, args.params, args.module, args.proofs, args.contracts, post)]

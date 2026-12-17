@@ -7,7 +7,22 @@ from changes import checked_rows, reject_ir, reject_wasm
 from trusted.contracts import return_value
 from trusted.layout import checked_signature
 
+CLASS_LINKS = [
+    ("use the frame as the class root", "413f10fd1741386a", "413f10fd1741346a"),
+    ("read a neighboring frame field", "41e6026a410810fd", "41ee026a410810fd"),
+    ("zero extend the class index", "00ac200141b827", "00ad200141b827"),
+    ("include the class boundary", "29030053450d00", "29030057450d00"),
+]
+
 CASES = {
+    "life_kill_matches_root": [
+        *CLASS_LINKS,
+        ("drop frame zero", "41004e0d00200641", "41004a0d00200641"),
+    ],
+    "life_root_is_slot_container": [
+        *CLASS_LINKS,
+        ("read the function flag as global", "00420283420052", "00420183420052"),
+    ],
     "cg_terminal": [
         ("return falls through", "ac4221510b", "ac4224510b"),
         ("read the right child on an expression", "41246a410410fd", "41286a410410fd"),
@@ -115,11 +130,13 @@ def check(folder):
     ir, root, captured = checked_rows(folder)
     nodes = ir["nodes"]
     if name in ("cc_function_result", "opt_key_unsigned_raw", "life_value_roots", "cg_borrowed_sequence",
-                "cg_fresh_aggregate_expr", "cg_call_sroa_return", "cg_temp_node_pins", "cg_terminal"):
+                "cg_fresh_aggregate_expr", "cg_call_sroa_return", "cg_temp_node_pins", "cg_terminal",
+                "life_root_is_slot_container", "life_kill_matches_root"):
         target = nodes[captured.evidence["functions"][1]["root"]]
         calls = [n for n in nodes.values() if n["kind"] == 20 and n["symbol"] == target["symbol"]
                  and nodes[nodes[n["first"]]["next"]]["type_id"] == 4]
-        assert len(calls) == (2 if name == "cg_terminal" else 1)
+        assert len(calls) == {"cg_terminal": 2, "life_root_is_slot_container": 3,
+                              "life_kill_matches_root": 3}.get(name, 1)
         param = nodes[nodes[target["first"]]["next"]]
         assert param["type_id"] == 5
         mutations = [(param, "type_id", 3), (param, "type_id", 9)]

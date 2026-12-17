@@ -1778,10 +1778,30 @@ fn strict(data: const u8[:], at: i64) -> bool {
     # Altering either end must lose the proof, even for one byte.
     inside = ["&&", [">=", "x", 42], ["<=", "x", 45]]
     spec = ["if", inside, 3, 7]
-    folder = verify(path, "decide", "--returns", json.dumps(spec), "--wasm", "-O2")
+    named = {
+        "define": [
+            ["between", ["value", "lo", "hi"],
+             ["&&", [">=", ["arg", "value"], ["arg", "lo"]], ["<=", ["arg", "value"], ["arg", "hi"]]]],
+            ["inside", ["x"], ["use", "between", ["arg", "x"], 42, 45]],
+        ],
+        "result": ["if", ["use", "inside", "x"], 3, 7],
+    }
+    folder = verify(path, "decide", "--returns", json.dumps(named), "--wasm", "-O2")
     result = folder / "receipt.json"
     run(CLI, "replay", result)
     changed = json.loads(result.read_text())
+    assert changed["returns"] == spec
+    for bad in [
+        {"define": [["f", [], ["use", "f"]]], "result": ["use", "f"]},
+        {"define": [["f", [], 0], ["f", [], 1]], "result": ["use", "f"]},
+        {"define": [["f", ["a", "a"], 0]], "result": ["use", "f", 0, 1]},
+        {**named, "result": ["use", "between", 42, 45]},
+        {**named, "result": ["arg", "value"]},
+        {**named, "result": ["use", "missing"]},
+    ]:
+        verify(path, "decide", "--returns", json.dumps(bad), failure="return definitions")
+    named["define"][1][2][-1] = 44
+    verify(path, "decide", "--returns", json.dumps(named), failure="L.returns")
     changed["returns"][1][2][2] = 44
     result.write_text(json.dumps(changed))
     audit = subprocess.run([CLI, "replay", result, "--kernel-only"], capture_output=True, text=True)
