@@ -31,7 +31,14 @@ def check_group(report, module, archive):
     assert calls == report["calls"]
     if len(archive["functions"]) > len(group):
         assert calls["conditional"] >= 47 and calls["pairs"] >= 201
-        assert len(calls["specializations"]) == 2 and calls["specialized_pairs"] == 15
+        variants = calls["specializations"]
+        assert len([v for v in variants if "proof_sha256" not in v]) == 2
+        if "cg_ws_pack_hflags" in report["functions"]:
+            minimum, = (v for v in variants if v.get("function") == "min")
+            assert minimum["type_args"] == [["T", 5]] and minimum["proof_sha256"]
+            assert calls["specialized_pairs"] >= 16
+        else:
+            assert calls["specialized_pairs"] == 15
     else:
         assert calls["conditional"] == 7 and calls["pairs"] == 28
 

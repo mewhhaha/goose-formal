@@ -1025,12 +1025,12 @@ def compiler_inputs(root, level, all_planned):
     return goosew, tool, runner, tree, source, plan if all_planned else emitters
 
 
-def compiler_calls(folder, index):
+def compiler_calls(folder, index, *, build=False):
     group = [fn for fn in index["functions"] if fn["function"] in EMITTERS]
     compare(sorted(EMITTERS), sorted(fn["function"] for fn in group), "compiler emission group")
     print(f"Checking calls within {len(group)} compiler functions", flush=True)
     print(*modulecheck.group_obligations(folder, group), sep="\n")
-    calls = modulecheck.compiler_obligations(folder, index)
+    calls = modulecheck.compiler_obligations(folder, index, build=build)
     print(f"Matched all {calls['pairs']} captured caller-callee pairs across {len(index['functions'])} proofs, "
           f"including {calls['conditional']} conditional and {calls['specialized_pairs']} specialized pairs.",
           flush=True)
@@ -1061,7 +1061,7 @@ def compiler_check(root, programs, level, resume, all_planned, self_compile):
     samples = compiler_samples(folder, extracted, level)
     path, index = verify_batch(requests, extracted, folder, progress, True, tree, False, False)
     del extracted
-    calls = compiler_calls(folder, index)
+    calls = compiler_calls(folder, index, build=True)
     wasm = (folder / "Module.wasm").read_bytes()
     compare(index["wasm_sha256"], digest(wasm), "compiler under test")
     entry, interfaces = check_entry((folder / "Checked.json").read_bytes(), wasm, tree, level, index)

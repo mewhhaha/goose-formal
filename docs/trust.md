@@ -230,11 +230,25 @@ was dropped. Replaying a module receipt alone does not repeat the runtime
 tests or compare the two compilers.
 
 For generated callees without a separate top-level declaration, the
-[specialization check](../trusted/specializations.py) only accepts leaf
-predicates over byte views with an unconditional proved origin. It checks
+[specialization check](../trusted/specializations.py) can transfer a proof
+of a leaf predicate over byte views from an unconditional origin. It checks
 the declaration token, ABI, local declarations, instruction bytes, source
-syntax, checked input tree and Wasm execution target. The check adds no
-body credit. Unchecked callers still need to establish each callee's
+syntax, checked input tree and Wasm execution target.
+
+The generic `min<T>` template in the standard library has no executable
+origin in the selfhost inventory. The [scalar check](../trusted/scalar.py)
+reconstructs the concrete `min<i64>` as an independent leaf, checks its
+source and [proves both results](../trusted/min_i64.bend) equal to the
+signed minimum for every pair of inputs. The out-of-line body takes
+`(i64, i64, i32) -> i64`. The theorem quantifies over the third argument.
+This rule applies only to the independently bound instance with its
+checked signature and local declarations. Direct calls retain their ABI
+checks. The flag packer separately proves execution of its own inlined
+instructions. Replay regenerates the leaf proof in a fresh directory,
+checks the interpreter fingerprints, encoding and exact statements, and
+compares the proof to the archive.
+
+Neither route adds top-level body credit. Unchecked callers still need to establish each callee's
 preconditions and storage assumptions.
 
 ### Saved indices and table updates

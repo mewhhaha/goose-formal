@@ -848,7 +848,10 @@ Use `--all-planned` to verify every body in [the compiler plan](examples/compile
 at `-O2`. Gooxedo checks all captured calls in the plan. For the two
 generated variants of `same_bytes`, it additionally checks the declaration,
 signature, Wasm bytes and complete Bend input and target terms against
-the unconditional original. A missing proof or a different condition
+the unconditional original. For the generated signed minimum, it
+[checks a separate proof](trusted/min_i64.bend) of the concrete template
+instance and the emitted body. The additional Wasm argument is arbitrary.
+A missing proof or a different condition
 fails the run. The linked module receipt lists the entry conditions
 that callers outside the plan must still establish.
 

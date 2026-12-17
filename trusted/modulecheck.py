@@ -232,18 +232,19 @@ def group_obligations(folder, functions):
             "Entry requirements for calls from outside the checked trees", *(remaining or ["None"])]
 
 
-def compiler_obligations(folder, archive):
+def compiler_obligations(folder, archive, *, build=False):
     """Check all captured calls in a reconstructed, possibly partial compiler inventory.
 
     Only the compiler plan can link generated declarations to unconditional
-    member proofs. Complete module checks still require every member.
+    member proofs or prove their specialization separately. Complete module
+    checks still require every member.
     """
-    summary, _ = _match_calls(folder, archive["functions"], archive)
+    summary, _ = _match_calls(folder, archive["functions"], archive, build=build)
     return summary
 
 
-def _specializations(folder, archive, members, missing):
-    from .specializations import compare_variant
+def _specializations(folder, archive, members, missing, *, build):
+    from .specializations import check_variant
 
     def read(name, key):
         data = (folder / name).read_bytes()
@@ -253,16 +254,16 @@ def _specializations(folder, archive, members, missing):
     ir = json.loads(read("Checked.json", "ir_sha256"))
     binary = layout(read("Module.wasm", "wasm_sha256"))
     bindings = checked_indices(ir, binary, json.loads(read("Stats.json", "stats_sha256")))
-    origins = {}
+    proved = {}
     for root in sorted(missing):
         try:
-            origins[root] = compare_variant(ir, binary, bindings, archive, members, folder, root)
+            proved[root] = check_variant(ir, binary, bindings, archive, members, folder, root, build=build)
         except ValueError as exc:
             raise ValueError(f"root {root} has no member proof or matching specialization: {exc}") from exc
-    return origins
+    return proved
 
 
-def _match_calls(folder, functions, compiler=None):
+def _match_calls(folder, functions, compiler=None, *, build=False):
     entries = {}
     returns = {}
     callers = {}
@@ -310,11 +311,14 @@ def _match_calls(folder, functions, compiler=None):
                 raise ValueError("missing Safety.calls proof")
         callers[root] = (item["function"], capture["functions"][1:], rules, summaries)
 
-    origins = {}
+    variants = {}
     if compiler is not None:
         missing = {fn["root"] for _, callees, _, _ in callers.values() for fn in callees} - entries.keys()
         if missing:
-            origins = _specializations(folder, compiler, {f["root"]: f for f in functions}, missing)
+            variants = _specializations(folder, compiler, {f["root"]: f for f in functions}, missing, build=build)
+            for root, variant in variants.items():
+                if "proof_sha256" in variant:
+                    entries[root] = None  # The concrete leaf was proved for all arguments.
     checked = unconditional = specialized = 0
     errors = []
     remaining = []
@@ -326,10 +330,10 @@ def _match_calls(folder, functions, compiler=None):
         for fn in functions:
             key = fn["root"]
             label = f"{caller} (root {root}) -> {fn['function']} (root {key})"
-            if key in origins:
-                # The origin has no entry condition or return summary.
+            if key in variants:
                 specialized += 1
-                key = origins[key]
+                if "proof_sha256" not in variants[key]:
+                    key = variants[key]["origin"]
             if key not in entries:
                 errors.append(f"{label} has no member proof")
             elif entries[key] is not None:
@@ -355,4 +359,4 @@ def _match_calls(folder, functions, compiler=None):
         raise ValueError("unresolved call obligations\n" + "\n".join(errors))
     return {"pairs": checked + unconditional, "conditional": checked, "unconditional": unconditional,
             "returns": reused, "effects": effects, "specialized_pairs": specialized,
-            "specializations": [{"root": root, "origin": origin} for root, origin in origins.items()]}, remaining
+            "specializations": list(variants.values())}, remaining

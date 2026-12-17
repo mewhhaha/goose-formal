@@ -338,8 +338,11 @@ rows, checks source syntax and compares the entire generated
 `Capture.bend` and `Target.bend` with the original proof inputs. The
 Wasm ABI, local declarations and instruction bytes must also match.
 Reversing the length comparison in either body fails the check.
-These 15 pairs remain visible as `outside plan` in the manifest. The
-check is separate evidence and adds no top-level declarations.
+The [compiler call gate](trust.md) checks these 15 pairs and separately
+proves the concrete signed minimum used in the flag packer. A manifest
+replayed from a compiler report labels these calls `specialization`.
+A bare module inventory labels them `outside plan`. Neither adds
+top-level declarations.
 
 For M10 integrate this check into the complete-module call gate.
 Test a small complete module and reject an altered specialization,

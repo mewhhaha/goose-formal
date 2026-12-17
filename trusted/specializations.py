@@ -1,4 +1,4 @@
-"""Check a specialized byte-slice predicate against its proved origin."""
+"""Validate generated callees by direct proof or by transfer from a proved origin."""
 import json
 from pathlib import Path
 
@@ -19,6 +19,17 @@ def compare_body(binary, original, variant):
     modulecheck.same(actual, signature, "specialization ABI")
     # Reader.data includes the local declarations before the first opcode.
     modulecheck.same(right.data, left.data, "specialization Wasm body")
+
+
+def check_variant(ir, binary, indices, archive, members, folder, root, *, build=False):
+    origin = row(ir["nodes"], root)["origin"]
+    if origin >= 0 and origin not in members and row(ir["nodes"], origin)["flags"] & 128:
+        # A generic template need not have executable code. Bind the
+        # proof to the generated instance instead of trusting the origin.
+        from . import scalar
+        return scalar.check(ir, binary, indices, archive, folder, root, build=build)
+    original = compare_variant(ir, binary, indices, archive, members, folder, root)
+    return {"root": root, "origin": original}
 
 
 def compare_variant(ir, binary, indices, archive, members, folder, root):
