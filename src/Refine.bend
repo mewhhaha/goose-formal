@@ -72,6 +72,56 @@ def filtered(ok: Bool, v: S.Value, target: S.Value, p: Refines(v,target)) ->
     case False{}:
       Unit{}
 
+# Turn the symbolic size check into the bound required by B.recover.
+def if_below(x: Nat, k: Nat, +a: S.Value, +b: S.Value,
+             prove: Z.Below(x,k) -> Refines(a,b)) ->
+  Refines(S.within(Nat.is_lt(x,k),a),b):
+  match x k:
+    case 0n 0n:
+      Unit{}
+    case 1n+i 0n:
+      Unit{}
+    case 0n 1n+j:
+      prove(Unit{})
+    case 1n+i 1n+j:
+      if_below(i,j,a,b,prove)
+
+def recover_word(+w: Nat, +x: Nat, bound: Z.Below(x,Z.weight(w))) ->
+  Refines(S.word(x),S.word(B.low(w,x))):
+  %Equal.sym(Nat,B.low(w,x),x,B.recover(w,x,bound)) : {S.word(x) == S.word(_) : S.Value}
+  {==}
+
+def narrow_word(+w: Nat, a: Maybe<&2,Nat>) ->
+  Refines(S.narrowed(False{},S.Word{w},a),S.narrowed(True{},S.Word{w},a)):
+  match a:
+    case Some{+x}:
+      %Equal.sym(Bool,Bool.not(Z.high(w,x)),Nat.is_lt(x,Z.weight(w)),Z.within(w,x)) :
+        Refines(S.within(_,S.word(x)),S.word(B.low(w,x)))
+      if_below(x,Z.weight(w),S.word(x),S.word(B.low(w,x)),bound => recover_word(w,x,bound))
+    case None{}:
+      Unit{}
+
+law wrapping_cast:
+  for +wrap: Bool
+  for +w: Nat
+  for +m: Nat
+  for +a: S.Value
+  for +b: S.Value
+  for p: Refines(a,b)
+  Refines(S.convert_unsigned(wrap,S.Exact{},w,a),S.convert_unsigned(wrap,S.Modulo{m},w,b))
+
+def wrapping_cast(wrap,w,m,a,b,p):
+  match wrap:
+    case False{}:
+      strict(~S.checked_narrow,S.word(w),S.word(w),a,b,{==},p)
+    case True{}:
+      match a:
+        case S.Fault{}:
+          Unit{}
+        case S.Good{+v}:
+          %p : Refines(S.checked_narrow(S.Word{w},v),S.apply(~S.narrow,S.word(w),_))
+          narrow_word(w,S.scalar(v))
+
 def choose(
   a: S.Value, b: S.Value, y: S.Value, z: S.Value, u: S.Value, v: S.Value,
   p: Refines(a, b), t: Refines(y, z), f: Refines(u, v)
@@ -678,8 +728,8 @@ def execute_simulation(e, env, m):
       +v = G.execute(x,env,S.Exact{})
       filtered(S.unsigned_fits(k,v),v,G.execute(x,env,S.Modulo{m}),execute_simulation(x,env,m))
     case G.CheckedNarrow{+w, x}:
-      strict(~S.checked_narrow, S.word(w), S.word(w), G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
-             {==}, execute_simulation(x, env, m))
+      wrapping_cast(Nat.is_eq(w,32n),w,m,G.execute(x, env, S.Exact{}),G.execute(x, env, S.Modulo{m}),
+                    execute_simulation(x,env,m))
     case G.Narrow{+w, x}:
       strict(~S.narrow, S.word(w), S.word(w), G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
              {==}, execute_simulation(x, env, m))

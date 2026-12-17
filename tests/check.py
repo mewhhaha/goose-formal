@@ -3238,6 +3238,12 @@ def Safety.total(xs,data):
 
 
 def checked_casts(work):
+    case = work / "narrowing"
+    case.mkdir()
+    for module in ("Goose", "Bits", "Semantics", "Bounds", "Signed", "Residue", "Refine"):
+        shutil.copyfile(ROOT / "src" / f"{module}.bend", case / f"{module}.bend")
+    shutil.copyfile(ROOT / "tests/narrowing.bend", case / "narrowing.bend")
+    run("bend", "narrowing.bend", "--verdict", cwd=case)
     # A ninth bit can reach a checked u8 conversion. Prematurely
     # truncating it would make both functions seem total.
     path = work / "casts.goose"

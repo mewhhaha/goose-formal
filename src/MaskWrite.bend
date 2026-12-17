@@ -84,14 +84,23 @@ def little(+xs: List<&2,Nat>, +x: Nat, +p: S.Policy) ->
 # Each half of a 64-bit payload is masked before the checked u32 cast.
 # The large source constant has a compact representation, so the kernel
 # never needs to reduce a chain of 4,294,967,295 successors.
-def chunk(v: S.Value, x: Nat, p: S.Policy) -> S.Value:
-  block(v,S.checked_narrow(S.Word{32n},S.Word{B.low(32n,x)}),p)
+def half_cast(+x: Nat, p: S.Policy) ->
+  {S.convert_unsigned(True{},p,32n,S.word(B.low(32n,x))) == S.word(B.low(32n,x)) : S.Value}:
+  match p:
+    case S.Exact{}:
+      M.cast(32n,B.low(32n,x),L.in_range(B.low(32n,x),Z.weight(32n),B.low_fits(32n,x)))
+    case S.Modulo{m}:
+      %B.recover(32n,B.low(32n,x),B.low_fits(32n,x)) :
+        {S.word(B.low(32n,B.low(32n,x))) == S.word(_) : S.Value}
+      {==}
+
+def chunk(v: S.Value, x: Nat, +p: S.Policy) -> S.Value:
+  block(v,S.convert_unsigned(True{},p,32n,S.word(B.low(32n,x))),p)
 
 def chunk_ok(+xs: List<&2,Nat>, +before: List<&2,Nat>, +x: Nat, +p: S.Policy) ->
   {chunk(output(xs,before),x,p) == output(xs,added(before,B.low(32n,x))) : S.Value}:
   +n = B.low(32n,x)
-  %Equal.sym(S.Value,S.checked_narrow(S.Word{32n},S.Word{n}),S.word(n),
-    M.cast(32n,n,L.in_range(n,Z.weight(32n),B.low_fits(32n,x)))) :
+  %Equal.sym(S.Value,S.convert_unsigned(True{},p,32n,S.word(n)),S.word(n),half_cast(x,p)) :
     {block(output(xs,before),_,p) == output(xs,added(before,n)) : S.Value}
   block_ok(xs,before,n,p)
 

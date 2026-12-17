@@ -228,8 +228,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.apply(~S.store_byte, execute(x, env, policy), execute(y, env, policy))
     case Unsigned{x}:
       S.unsigned(execute(x, env, policy))
-    case CheckedNarrow{w, x}:
-      S.apply(~S.checked_narrow, S.word(w), execute(x, env, policy))
+    case CheckedNarrow{+w, x}:
+      S.convert_unsigned(Nat.is_eq(w,32n),policy,w,execute(x, env, policy))
     case Narrow{w, x}:
       S.apply(~S.narrow, S.word(w), execute(x, env, policy))
     case SignedShr{x, y}:

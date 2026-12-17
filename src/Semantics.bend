@@ -193,12 +193,22 @@ def unsigned(v: Value) -> Value:
     case _:
       Fault{}
 
-def narrow(width: Atom, value: Atom) -> Value:
-  match width value:
-    case Word{n} Word{x}:
-      word(B.low(n, x))
-    case _ _:
+def scalar(value: Atom) -> Maybe<&2,Nat>:
+  match value:
+    case Word{x}: Some{x}
+    case _: None{}
+
+def narrowed(unchecked: Bool, width: Atom, value: Maybe<&2,Nat>) -> Value:
+  match unchecked width value:
+    case True{} Word{n} Some{x}:
+      word(B.low(n,x))
+    case False{} Word{n} Some{+x}:
+      within(Bool.not(Z.high(n,x)),word(x))
+    case _ _ _:
       Fault{}
+
+def narrow(width: Atom, value: Atom) -> Value:
+  narrowed(True{},width,scalar(value))
 
 def shr(value: Atom, count: Atom) -> Value:
   match value count:
@@ -448,11 +458,7 @@ def fetch(data: List<&2, Nat>, i: Nat) -> Value:
 # A checked conversion to an unsigned width requires its input bit
 # pattern to fit. This also excludes negative i64 inputs when narrowing.
 def checked_narrow(width: Atom, value: Atom) -> Value:
-  match width value:
-    case Word{n} Word{+x}:
-      within(Bool.not(Z.high(n,x)),word(x))
-    case _ _:
-      Fault{}
+  narrowed(False{},width,scalar(value))
 
 def column(tab: Atom, address: Atom) -> Value:
   match tab address:
@@ -497,6 +503,15 @@ def subview(view: Atom, bounds: Atom) -> Value:
 type Policy is Data:
   Exact{}
   Modulo{modulus: Nat}
+
+# A checked u32 cast becomes i32.wrap_i64. Subword conversions have
+# their own masks and keep the range check in both evaluations.
+def convert_unsigned(wrap: Bool, p: Policy, w: Nat, v: Value) -> Value:
+  match wrap p:
+    case True{} Modulo{m}:
+      apply(~narrow,word(w),v)
+    case _ _:
+      apply(~checked_narrow,word(w),v)
 
 # A same-width unsigned-to-signed conversion needs a clear sign
 # bit under checked evaluation. Wrapping leaves the pattern alone.
