@@ -277,6 +277,18 @@ also shows how to follow a signed 32-bit link through three tables.
 The kernel audit reconstructs the table and column ordinals and checks
 the entire condition against the term in the proof.
 
+The [paged lookup](../examples/tables/paged) takes two signed i32
+slices. Its domain law proves both directions of the entry condition.
+Negative keys, missing pages and negative directory entries return
+`-1` even with an empty pool. On a hit, the signed directory entry
+plus the low ten bits of the key must index the pool.
+
+The [two callers](../examples/tables/paged_fields) pass whole views of
+embedded arrays, such as `st.sr_dir[..]`. The checked call binds each
+view to its own formal parameter. The audit follows the parameter into
+the callee to identify element reads. A length test alone only observes
+the header.
+
 ### Descending links
 
 The [scope lookup](../examples/tables/ancestors/lin.json) uses

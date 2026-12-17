@@ -1,0 +1,16 @@
+[
+  {"function": "life_par_sr_get", "requires":
+    ["||", ["negative", "sr"],
+      ["||", ["signed>=", ["i64.shr", "sr", 10], ["len", ["field", "st", "sr_dir"]]],
+        ["&&", ["<", ["i64.shr", "sr", 10], ["len", ["field", "st", "sr_dir"]]],
+          ["||", ["negative", ["widen", ["cell", ["field", "st", "sr_dir"], ["i64.shr", "sr", 10], "value"]]],
+            ["<", ["i64.add", ["widen", ["cell", ["field", "st", "sr_dir"], ["i64.shr", "sr", 10], "value"]],
+                  ["i64.and", "sr", 1023]], ["len", ["field", "st", "sr_pool"]]]]]]]},
+  {"function": "life_paged_get", "requires":
+    ["||", ["negative", "k"],
+      ["||", ["signed>=", ["i64.shr", "k", 10], ["len", "dir"]],
+        ["&&", ["<", ["i64.shr", "k", 10], ["len", "dir"]],
+          ["||", ["negative", ["widen", ["cell", "dir", ["i64.shr", "k", 10], "value"]]],
+            ["<", ["i64.add", ["widen", ["cell", "dir", ["i64.shr", "k", 10], "value"]],
+                  ["i64.and", "k", 1023]], ["len", "pool"]]]]]]}
+]

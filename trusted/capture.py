@@ -2596,7 +2596,13 @@ class Projection:
                         and formal["flags"] == 4 and expected["observed"] is actual["observed"],
                         "reference type mismatch")
             values.append(f"G.Name{{{slot}n}}")
-        values.extend(self.term(a["id"], scope) for a in args[len(borrowed):])
+        for pos, a in enumerate(args[len(borrowed):], len(borrowed)):
+            if a["kind"] == 23 and integer_slice(row(self.types, a["type_id"])):
+                params = list(chain(self.nodes, fn["first"]))
+                require(pos < len(params), "unexpected integer slice argument")
+                values.append(self.integer_view(a, scope, params[pos]))
+            else:
+                values.append(self.term(a["id"], scope))
         require(len(args) == len(target["params"]) and
                 all(a["type_id"] == ty or
                     (ty == target.get("frozen_slice_id") and byte_view(row(self.types, a["type_id"])))
@@ -2692,6 +2698,29 @@ class Projection:
         operands = [low["id"], widened["left"]]
         first, second = [self.term(i, scope) for i in (operands if low_first else reversed(operands))]
         return f"G.Binary{{S.Join{{{width}n, {low_first}{{}}}}, {first}, {second}}}"
+
+    def integer_view(self, n, scope, param):
+        ty = n["type_id"]
+        require(self.record(n)["text"] == "[" and n["integer"] == 0 and n["aux"] == -1
+                and all(n[key] == -1 for key in ("first", "right", "third", "symbol",
+                                                 "coerced_type", "captures")),
+                "expected an unbounded const integer slice")
+        base = row(self.nodes, n["left"])
+        require(base["kind"] == 21 and base["captures"] == -1, "expected an integer array field")
+        value, table = self.table(base, scope)
+        view = row(self.types, ty)
+        require(table["mode"] == "inline" and table["row"] == view["element"]
+                and param["kind"] == 4 and param["type_id"] == ty,
+                "integer view does not match the embedded array or parameter")
+        self.components[ty] = view
+        # A callee which only tests .len never observes the contents.
+        for index in self.projection.values():
+            if index["kind"] == 22:
+                src = row(self.nodes, index["left"])
+                if src["kind"] == 17 and src["symbol"] == param["symbol"]:
+                    table["columns"] = [{"name": "value", "type": table["row"], "offset": 0, "ordinal": 0}]
+                    break
+        return value
 
     def term(self, i, scope, *, shift_count=False, forward=None):
         nodes, bindings = self.nodes, self.bindings

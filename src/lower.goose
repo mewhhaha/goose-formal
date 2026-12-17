@@ -856,6 +856,17 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             emit_sum(c, at, work, out);
         } else { expr(c, n.right, work, out); }
         out.push(')');
+    } else if n.kind == N_SLICE && n.ty >= 0 && integer_slice(ir.types[n.ty]) &&
+              n.right < 0 && n.third < 0 && n.left >= 0 {
+        // A whole read-only view of an embedded integer array has the
+        // same rows. Only its argument representation changes.
+        let base = ir.nodes[n.left];
+        if base.kind != N_MEMBER || base.ty < 0 || ir.types[base.ty].kind != 5 ||
+           row_type(ir, base.ty) != ir.types[n.ty].element || n.first >= 0 || n.symbol >= 0 {
+            reject(ir, n, "expected a full embedded integer array view");
+        }
+        let slot, pos = table_member(c, base, work);
+        out.append(str("S.member(v", slot, ", ", pos, "n)"));
     } else if n.kind == N_SLICE && byte_slice(ir.types[n.ty]) && n.third >= 0 {
         let hi = ir.nodes[n.third];
         let base = ir.nodes[n.left];

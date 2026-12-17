@@ -36,6 +36,8 @@
   {"function": "life_fn_owned_by", "module": "checker_lifetimes.goose", "proofs": "integer_slices/owner"},
   {"function": "life_par_dec_root", "module": "checker_lifetimes.goose", "proofs": "integer_slices/root", "contracts": "integer_slices/root/conditions.json"},
   {"function": "life_paged_get", "module": "checker_lifetimes.goose", "proofs": "tables/paged", "contracts": "tables/paged/conditions.json"},
+  {"function": "life_par_sr_get", "module": "checker_lifetimes.goose", "proofs": "tables/paged_fields", "contracts": "tables/paged_fields/sr.json"},
+  {"function": "life_par_ss_get", "module": "checker_lifetimes.goose", "proofs": "tables/paged_fields", "contracts": "tables/paged_fields/ss.json"},
   {"function": "parse_coro_state_field", "module": "parser.goose", "proofs": "row_push/state_field", "contracts": "row_push/state_field/conditions.json"},
   {"function": "check_expansion_fixed", "module": "checker.goose", "proofs": "row_push/expansion", "contracts": "row_push/expansion/conditions.json"},
   {"function": "operation_index", "module": "checker_operations.goose", "proofs": "row_push/index", "contracts": "row_push/index/conditions.json"},

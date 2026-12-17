@@ -322,7 +322,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     }
   }
   console.log(name, cases, "identifier and token comparisons passed");
-} else if (name === "life_paged_get") {
+} else if (["life_paged_get", "life_par_sr_get", "life_par_ss_get"].includes(name)) {
+  const record = 131, field = name === "life_par_sr_get" ? 24 : 96;
   const bytes = Buffer.from(instance.exports.memory.buffer);
   const pool = Array.from({length: 2050}, (_, i) => i % 2 ? -i * 3 : i * 7);
   pool[0] = -2147483648;
@@ -341,16 +342,25 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
       pool.slice(0, np).forEach((v, i) => bytes.writeInt32LE(v, base + 4 * i));
       const d = BigInt(start) | (BigInt(nd) << 32n);
       const p = BigInt(base) | (BigInt(np) << 32n);
+      const direct = name === "life_paged_get";
+      if (!direct) {
+        // The two type-compatible pairs live in different parts of the root frame.
+        bytes.fill(0x5b, record, record + 632);
+        for (const other of [24, 48, 96, 120]) tableHeader(bytes, record + other, base, 0);
+        tableHeader(bytes, record + field, start, nd);
+        tableHeader(bytes, record + field + 24, base, np);
+      }
+      const invoke = k => direct ? call(d, p, k) : call(record, k);
       const before = Buffer.from(bytes);
       for (const k of keys) {
         const page = k / 1024n;
         const off = k < 0n || page >= nd ? -1 : dir[page];
         const index = off + Number(k % 1024n);
         if (off >= 0 && index >= np) {
-          assert.throws(() => call(d, p, k), /unreachable|unexpected import call/);
+          assert.throws(() => invoke(k), /unreachable|unexpected import call/);
           invalid++;
         } else {
-          assert.equal(call(d, p, k), off < 0 ? -1n : BigInt(pool[index]));
+          assert.equal(invoke(k), off < 0 ? -1n : BigInt(pool[index]));
           valid++;
         }
       }

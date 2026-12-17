@@ -244,6 +244,42 @@ def indexed_base(member, nodes, bindings, types, writable=False):
     return index
 
 
+def integer_view_read(view, element, nodes, tokens, types):
+    """Follow a whole embedded array view through its call to a scalar read."""
+    ty = types[view["type_id"]]
+    if (tokens[view["token"]] != "[" or element not in (4, 5) or view["integer"] != 0
+            or any(view[k] != -1 for k in ("first", "right", "third", "symbol", "aux", "coerced_type", "captures"))
+            or (ty["kind"], ty["array_kind"], ty["element"], ty["size"], ty["flags"], ty["count"],
+                ty["storage"], ty["tail"], ty["length_storage"]) != (6, 5, element, 8, 4, -1, 0, -1, -1)):
+        raise ValueError("invalid const integer view")
+    functions = {n["symbol"]: n for n in nodes.values() if n["kind"] == 3}
+    matches = []
+    for call in nodes.values():
+        if call["kind"] != 20 or call["symbol"] not in functions:
+            continue
+        arg, slot = call["first"], functions[call["symbol"]]["first"]
+        seen = set()
+        while arg != -1 and slot != -1:
+            if arg in seen:
+                raise ValueError("cyclic argument list")
+            seen.add(arg)
+            if arg == view["id"]:
+                matches.append(nodes[slot])
+            arg, slot = nodes[arg]["next"], nodes[slot]["next"]
+    if len(matches) != 1 or matches[0]["kind"] != 4 or matches[0]["type_id"] != ty["id"]:
+        raise ValueError("unbound integer slice argument")
+    for read in nodes.values():
+        if read["kind"] != 22:
+            continue
+        src = nodes[read["left"]]
+        if src["kind"] == 17 and src["symbol"] == matches[0]["symbol"]:
+            if (src["type_id"] != ty["id"] or read["type_id"] != element
+                    or nodes[read["right"]]["type_id"] not in (4, 5)):
+                raise ValueError("inconsistent signed slice element")
+            return True
+    return False
+
+
 def table_layout(field, nodes, tokens, types, writable=False, revision=False):
     """Derive stride, offsets and column ordinals from archived declarations."""
     outer = types[nodes[field]["type_id"]]
@@ -282,14 +318,20 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False):
         # element read permits a load at byte offset zero in each row.
         columns = []
         for index in nodes.values():
-            if index["kind"] != 22:
+            if index["kind"] not in (22, 23):
                 continue
             ref = nodes[index["left"]]
             base = nodes[ref["left"]] if ref["kind"] == 18 and ref["integer"] == 23 else ref
             if base["kind"] != 21 or base["symbol"] != field:
                 continue
-            if (index["type_id"] != ty or base["type_id"] != outer["id"]
-                    or ref["type_id"] != array["id"] or nodes[index["right"]]["type_id"] not in (4, 5)):
+            if base["type_id"] != outer["id"] or ref["type_id"] != array["id"]:
+                raise ValueError("inconsistent integer table reference")
+            if index["kind"] == 23:
+                if mode != "inline" or ref["kind"] != 21:
+                    raise ValueError("expected an embedded array view")
+                if not integer_view_read(index, ty, nodes, tokens, types):
+                    continue
+            elif index["type_id"] != ty or nodes[index["right"]]["type_id"] not in (4, 5):
                 raise ValueError("inconsistent integer table element")
             columns = [{"ordinal": 0, "offset": 0, "type": ty, "name": "value"}]
         if append:

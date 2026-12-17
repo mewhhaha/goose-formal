@@ -1164,7 +1164,7 @@ def compiler_runtime(name, folder):
         memo_updates.check(folder)
     elif name in ("check_place_root", "check_reference_kind", "append_child"):
         node_walks.check(folder)
-    elif name == "life_paged_get":
+    elif name in ("life_paged_get", "life_par_sr_get", "life_par_ss_get"):
         paged.check(folder)
     elif name in events.CASES:
         events.check(folder)
