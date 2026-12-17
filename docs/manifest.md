@@ -28,6 +28,36 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## Signed cursors and array queries
+
+At `2e2cc91` the full compiler replay checked **328 of 2,803**
+functions (11.70%) at `-O2` on `goose-to-wasm` commit `2ac9298`.
+**2,475 remain unverified**. The extractor accepted 330 declarations.
+Two projections still lacked replayed body proofs at this revision.
+Of the 328, 171 required no source entry condition and 157 required one.
+
+The seven new proofs since 321 cover two comparisons, an array
+alias query and four loops.
+
+* `life_alt_same` and `life_root_class` compare lifetime alternatives,
+  including Boolean fields. The latter uses a named result expression
+  for the shared decision.
+* [`cg_hoist_array_types_disjoint`](../examples/codegen/array-disjoint)
+  checks the compiler's array type predicate, including its non-inlined
+  calls. Establishing that the predicate justifies a particular code
+  motion still needs a separate aliasing argument.
+* [`life_has_bytes`](../examples/lifetimes/has-bytes) and
+  [`life_set_has_nonstatic`](../examples/lifetimes/nonstatic) follow
+  signed 32-bit cursors. The negative sentinel ends a traversal.
+* [`check_init_binding`](../examples/tables/init-binding) and
+  [`cg_record_initializer`](../examples/codegen/initializer) select
+  the first matching field, returning its row index or right child.
+
+The 278 captured call pairs include 172 unconditional callees,
+80 matched entry conditions and 26 specialization calls. All 264 runtime
+cases, five compiled programs, the self-build and gates M0 through M6 passed.
+The original M8 set has 485 outstanding declarations.
+
 ## Five linked traversal proofs
 
 At `c3d3600` Gooxedo replayed **321 of 2,803** functions (11.45%) at

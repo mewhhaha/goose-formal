@@ -55,6 +55,8 @@ raised replay to **314**, leaving 496 original M8 candidates.
 raised replay to **316**, leaving 494 original M8 candidates.
 [Five linked traversal proofs](manifest.md#five-linked-traversal-proofs)
 raised replay to **321**, leaving 492 original M8 candidates.
+[Signed cursors and array queries](manifest.md#signed-cursors-and-array-queries)
+raised replay to **328**, leaving 485 original M8 candidates.
 The next named proofs cover recursive layouts and cache hits.
 
 The [milestones](implementation-plan.md#milestones-and-acceptance-criteria)
