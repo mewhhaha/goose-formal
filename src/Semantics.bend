@@ -1060,8 +1060,8 @@ def arithmetic(op: Op, policy: Policy, +a: Nat, +b: Nat) -> Value:
       word(difference(width,a,b))
     case ShiftLeft{width}:
       word(B.low(width,B.shift(b,a)))
-    case BitOr{+width}:
-      word(B.value(B.union(B.digits(width,a),B.digits(width,b))))
+    case BitOr{width}:
+      word(B.disjoin(width,a,b))
     case BitAnd{width}:
       word(B.masked(width,a,b))
     case SignedLt{}:

@@ -180,15 +180,17 @@ def condition(expr, args):
         return "i32", ("G.Widen16", *terms)
     if op == "widen" and kinds == ["i32"]:
         return "i64", ("G.Widen32", *terms)
-    if op == "i64.shr":
+    if op in ("i64.shr", "i64.shl"):
         require(kinds == ["i64", "word"] and type(expr[2]) is int and 0 <= expr[2] < 64,
-                "i64.shr expects a signed i64 and a constant count from 0 to 63")
+                f"{op} expects a signed i64 and a constant count from 0 to 63")
+        if op == "i64.shl":
+            return "i64", ("G.Binary", ("S.ShiftLeft", 64), *terms)
         return "i64", ("G.SignedShr", *terms)
-    if op == "i64.and":
+    if op in ("i64.and", "i64.or"):
         require(len(kinds) == 2 and all(kind == "i64" or type(arg) is int
                                        for kind, arg in zip(kinds, expr[1:])),
-                "i64.and expects two signed i64 operands")
-        return "i64", ("G.Binary", ("S.BitAnd", 64), *terms)
+                f"{op} expects two signed i64 operands")
+        return "i64", ("G.Binary", ("S.BitAnd" if op == "i64.and" else "S.BitOr", 64), *terms)
     if op in ("add-safe", "sub-safe", "i64.add", "i64.sub"):
         require(len(kinds) == 2 and all(kind == "i64" or type(arg) is int
                                        for kind, arg in zip(kinds, expr[1:])),

@@ -1155,6 +1155,7 @@ def compiler_runtime(name, folder):
     import node_walks
     import packing
     import paged
+    import word_ops
 
     if name in control_words.NAMES:
         control_words.check(folder)
@@ -1166,6 +1167,8 @@ def compiler_runtime(name, folder):
         node_walks.check(folder)
     elif name in ("life_paged_get", "life_par_sr_get", "life_par_ss_get"):
         paged.check(folder)
+    elif name in word_ops.CASES:
+        word_ops.check(folder)
     elif name in events.CASES:
         events.check(folder)
     elif name in list_links.CASES:

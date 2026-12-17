@@ -521,7 +521,9 @@ a parameter or a JSON array with the operation first.
 | `["+", a, b]` | Addition of natural magnitudes without truncation |
 | `["add-safe", x, y]`, `["sub-safe", x, y]` | Whether the mathematical signed result is representable in i64 |
 | `["i64.add", x, y]`, `["i64.sub", x, y]` | Signed sum or difference, checked for overflow under the exact policy |
+| `["i64.shl", x, n]` | Left shift of an i64 by a constant from 0 to 63, retaining the low 64 bits |
 | `["i64.shr", x, n]` | Arithmetic right shift of an i64 by a constant from 0 to 63 |
+| `["i64.or", x, y]` | Bitwise OR with an i64 result |
 | `["i64.and", x, y]` | Bitwise AND with an i64 result, usable in signed arithmetic |
 | `["mask", width, a, b]` | Bitwise AND of the two words truncated to 8, 16, 32 or 64 bits |
 | `["<=", a, b]` and `<`, `>`, `>=`, `==`, `!=` | Compare natural magnitudes. Equality and inequality also accept two Booleans. |

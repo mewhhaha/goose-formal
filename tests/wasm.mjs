@@ -2880,6 +2880,22 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     assert.equal(call(p), mask);
     assert.deepEqual(bytes.subarray(p), before);
   }
+} else if (name === "life_assume_meta") {
+  // Evaluate the layout in infinite two's complement, then take machine widths.
+  const scopes = [-1n, -(1n << 25n), 0n, 1n, (1n << 25n) - 1n, 1n << 25n,
+                  (1n << 58n) + 1n, -(1n << 63n), (1n << 63n) - 1n];
+  let admitted = 0, outside = 0;
+  for (const frame of scopes) for (const query of [-1n, 0n, 1n, 7n, 8n, 1n << 28n, 1n << 61n]) {
+    for (const flag of [0, 1]) for (const state of [-1n, 0n, 1n, 3n, 4n, 8n, 64n, 1n << 31n]) {
+      const packed = BigInt.asIntN(64, frame * 64n | query * 8n | BigInt(flag * 4) | state);
+      const low = BigInt.asIntN(32, packed);
+      if (packed === low) ++admitted;
+      else ++outside;
+      assert.equal(call(frame, query, flag, state), Number(low));
+    }
+  }
+  assert(admitted > 0 && outside > 0);
+  console.log(`${name} passed ${admitted} checked casts and ${outside} Wasm-only truncations.`);
 } else if (name === "cache_rotr32" || name === "cache_rotl64") {
   // Rotate a fixed-length string. This avoids reproducing the compiler's
   // subtraction, shift masks and OR in the runtime oracle.

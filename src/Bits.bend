@@ -875,3 +875,20 @@ def low_shift(k,extra,x):
         {Z.twice(low(w,_)) == goal : Nat}
       %low_shift(n,extra,x) : {Z.twice(low(w,v)) == Z.twice(_) : Nat}
       {==}
+
+# Delay the 64-bit expansion while the interpreter compares symbolic operands.
+def word_or(+width: Nat, a: Nat, b: Nat) -> Nat:
+  match a:
+    case 0n: value(union(digits(width,0n),digits(width,b)))
+    case 1n+n: value(union(digits(width,1n+n),digits(width,b)))
+
+def word_or_bits(+width: Nat, +a: Nat, +b: Nat) ->
+  {word_or(width,a,b) == value(union(digits(width,a),digits(width,b))) : Nat}:
+  match a:
+    case 0n: {==}
+    case 1n+n: {==}
+
+def disjoin(width: Nat, a: Nat, b: Nat) -> Nat:
+  match width:
+    case 64n: word_or(64n,a,b)
+    case +n: value(union(digits(n,a),digits(n,b)))

@@ -3072,15 +3072,19 @@ class Projection:
             op = "S.Sub{}" if ty == 9 and not shift_count else f"S.WrapSub{{{TYPES[ty][3]}n}}"
             return f"G.Binary{{{op}, {term(n['left'])}, {term(n['right'])}}}"
         if k == 18 and t["text"] == "~":
-            require(t["kind"] == n["integer"] == 48 and sym == -1 and ty == 8
-                    and row(nodes, n["left"])["type_id"] == ty and n["right"] == n["third"] == -1,
-                    "expected bitwise complement of u32")
+            require(t["kind"] == n["integer"] == 48 and sym == -1 and ty in (5, 8, 9)
+                    and row(nodes, n["left"])["type_id"] == ty
+                    and n["first"] == n["aux"] == n["right"] == n["third"] == -1,
+                    "expected bitwise complement of i64, u32 or u64")
+            if ty in (5, 9):
+                return f"G.Binary{{S.BitXor{{64n}}, {term(n['left'])}, G.Boundary{{True{{}}, 0n}}}}"
             return f"G.Binary{{S.BitXor{{32n}}, {term(n['left'])}, G.Literal32{{{payloads((1 << 32) - 1)}}}}}"
         if k == 19 and t["text"] in ("<<", ">>"):
             amount = row(nodes, n["right"])
             shl = t["text"] == "<<"
-            require(ty in ((8, 9) if shl else (5, 6, 7, 8, 9))
+            require(ty in ((5, 8, 9) if shl else (5, 6, 7, 8, 9))
                     and ty == n["aux"] == row(nodes, n["left"])["type_id"]
+                    and n["first"] == n["third"] == -1
                     and sym == -1 and n["integer"] == t["kind"] == (43 if shl else 44),
                     "expected built-in word shift")
             width = TYPES[ty][3]

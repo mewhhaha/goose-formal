@@ -1,0 +1,8 @@
+[
+  {"function":"life_assume_meta","requires":
+    ["fits-i32", ["i64.or",
+      ["if", "flag",
+        ["i64.or", ["i64.or", ["i64.shl", "frame", 6], ["i64.shl", "query", 3]], 4],
+        ["i64.or", ["i64.or", ["i64.shl", "frame", 6], ["i64.shl", "query", 3]], 0]],
+      "state"]]}
+]

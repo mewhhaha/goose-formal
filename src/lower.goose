@@ -740,11 +740,14 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         }
     } else if n.kind == N_INTEGER && n.ty >= I32 && n.ty <= U64 && n.integer >= 0 {
         out.append(str("S.word(", n.integer, "n)"));
-    } else if n.kind == N_UNARY && n.integer == 48 && n.ty == U32 && n.symbol < 0 &&
-              n.left >= 0 && ir.nodes[n.left].ty == U32 {
-        out.append("S.binary(S.BitXor{32n}, S.Exact{}, ");
+    } else if n.kind == N_UNARY && n.integer == 48 && (n.ty == U32 || n.ty == I64 || n.ty == U64) &&
+              n.symbol < 0 && n.left >= 0 && ir.nodes[n.left].ty == n.ty &&
+              n.right < 0 && n.third < 0 && n.first < 0 && n.aux < 0 {
+        out.append(if n.ty == U32 { "S.binary(S.BitXor{32n}, S.Exact{}, " }
+                   else { "S.binary(S.BitXor{64n}, S.Exact{}, " });
         expr(c, n.left, work, out);
-        out.append(", S.literal32([127n,127n,127n,127n,15n]))");
+        out.append(if n.ty == U32 { ", S.literal32([127n,127n,127n,127n,15n]))" }
+                   else { ", S.boundary(True{}, 0n))" });
     } else if n.kind == N_UNARY && n.integer == 47 && n.ty == BOOL && ir.nodes[n.left].ty == BOOL {
         out.append("S.invert("); expr(c, n.left, work, out); out.push(')');
     } else if n.kind == N_BINARY && n.integer == 21 && n.ty == I64 && n.aux == I64 &&
@@ -783,7 +786,8 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         let constant = amount.kind == N_INTEGER;
         let left = n.integer == 43;
         let width = if n.ty == I64 { 64 } else { 8 << (n.ty - U8) };
-        if ir.nodes[n.left].ty != n.ty || n.symbol >= 0 || (left && n.ty < U32) ||
+        if ir.nodes[n.left].ty != n.ty || n.symbol >= 0 || (left && n.ty != I64 && n.ty < U32) ||
+           n.first >= 0 || n.third >= 0 ||
            (constant && (amount.ty != I64 || amount.integer < 0 || amount.integer >= width)) ||
            (!constant && (amount.ty != n.ty || (n.ty != I64 && n.ty < U32))) {
             reject(ir, n, "expected an in-range literal or matching word shift");

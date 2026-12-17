@@ -1123,3 +1123,19 @@ for the modeled row update. The [producer projection](../src/Producer.bend)
 now checks the pinned source path under explicit storage and allocation
 contracts, including both abort points. General reference tracking and
 machine execution of the producer remain outside this projection.
+
+## Lifetime metadata packing
+
+The compiler plan checks `life_assume_meta` on all four source arguments and
+its optimized i32 result. Its law uses the bitwise union of the frame shifted
+six places, the query shifted three places, a flag bit, and the raw state.
+Overlaps and high bits are allowed. The sole source condition says the
+combined 64-bit word must fit a signed 32-bit value. Wasm execution returns
+the low 32 bits for every input, including those outside this condition.
+The runtime oracle reports these two groups separately.
+
+The source semantics, Wasm interpreter and packing law use `Bits.word_or`
+for 64-bit OR. The theorem `word_or_bits` shows equality with pointwise
+Boolean union at every width. Delaying expansion until the left word is
+known lets the checker compare a shared expression before enumerating its
+bits. The rotation proof uses the theorem to keep its original specification.

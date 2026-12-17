@@ -466,6 +466,10 @@ def compare(instr: Instr, +a: Nat, +b: Nat, modulus: Nat) -> Slot:
       Long{S.signed_shift(a,B.low(6n,b))}
     case And64{}:
       Long{B.masked(64n,a,b)}
+    case Or64{}:
+      Long{B.word_or(64n,a,b)}
+    case Xor64{}:
+      Long{B.exclusive(64n,a,b)}
     case Eq64{}:
       Flag{Nat.is_eq(a, b)}
     case Ne64{}:
@@ -1362,15 +1366,8 @@ def increment(amount: Nat, +i: Nat, +limit: Nat, ls: Locals, s: Stack, state: St
     case _:
       Trap{}
 
-# Separate the word operation from its bit expansion. Both cases
-# evaluate the same expression. Waiting for the left operand
-# lets BendTT compare the operands before it visits 64 individual bits.
-def union(+a: Nat, b: Nat) -> Nat:
-  match a:
-    case 0n:
-      B.value(B.union(B.digits(64n,0n),B.digits(64n,b)))
-    case 1n+i:
-      B.value(B.union(B.digits(64n,1n+i),B.digits(64n,b)))
+def union(a: Nat, b: Nat) -> Nat:
+  B.word_or(64n,a,b)
 
 # Initial allowance for the scratch area at global zero.
 def scratch() -> Nat:
@@ -1427,6 +1424,11 @@ def shl64(value: Slot, count: Nat) -> Slot:
     case Long{x} n: Shifted64{x,n}
     case Extended{x} 32n: Raised{32n,x}
     case _ _: Unknown{}
+
+# Retain a possible packed pointer until a numeric consumer needs the
+# actual shifted word. Wasm uses only the low six bits of the count.
+def shifted_value(x: Nat, n: Nat) -> Nat:
+  B.low(64n,B.shift(B.low(6n,n),x))
 
 def shr64(value: Slot, count: Nat) -> Slot:
   match value count:
@@ -1502,6 +1504,16 @@ def or32(a: Slot, b: Slot) -> Slot:
       Full32{B.value(B.union(B.digits(32n,l),B.digits(32n,r)))}
     case _ _:
       Unknown{}
+
+# Only an actual frame address makes this literal an activation limit.
+# Keep ordinary masks symbolic, including those with many LEB groups.
+def literal32(stack: Stack, groups: List<&2,Nat>) -> Slot:
+  match stack:
+    case Push{Frame{at},s}:
+      match groups:
+        case 0n <> 0n <> 0n <> 4n <> Nil{}: Ceiling{}
+        case other: Pattern{B.expand(other,32n)}
+    case _: Pattern{B.expand(groups,32n)}
 
 def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget: Nat) -> Flow:
   match i stack:
@@ -1644,9 +1656,6 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     # a 32-bit byte count. Preserve both until the final memory.copy.
     case Extend32{} Push{Frame{at}, s}:
       Run{ls, Push{SliceBase{at}, s}, state}
-    case Or64{} Push{Long{b}, Push{Shifted64{x,n}, s}}:
-      a = B.low(64n,B.shift(B.low(6n,n),x))
-      Run{ls, Push{Long{B.value(B.union(B.digits(64n,a),B.digits(64n,b)))}, s}, state}
     case Or64{} Push{Shifted64{+n,32n}, Push{SliceBase{at}, s}}:
       Fork{Nat.is_le(n,scratch()), Run{ls, Push{FrameView{at,n}, s}, state}, Trap{}}
     case Wrap64{} Push{FrameView{at, n}, s}:
@@ -1657,8 +1666,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Long{S.seeded(64n,xs,b)}, s}, state}
     case Xor64{} Push{Limit{True{},k}, Push{Long{a}, s}}:
       Run{ls, Push{Long{B.xor_negative(a,k)}, s}, state}
-    case Xor64{} Push{Long{b}, Push{Long{a}, s}}:
-      Run{ls, Push{Long{B.exclusive(64n,a,b)}, s}, state}
+    case Xor64{} Push{Limit{True{},k}, Push{Shifted64{a,n}, s}}:
+      Run{ls, Push{Long{B.xor_negative(shifted_value(a,n),k)}, s}, state}
     case Mul64{} Push{Long{factor}, Push{Wide{x}, s}}:
       Run{ls, Push{Wide{S.multiply(64n,x,factor)}, s}, state}
     case Mul64{} Push{Pattern{bits}, Push{Long{x}, s}}:
@@ -1716,10 +1725,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Flag{True{}}, s}, state}
     # 8 MiB library frame bound. Encode.limits records this exact
     # instruction separately from the mutable limit in global 10.
-    case Literal32{0n <> 0n <> 0n <> 4n <> Nil{}} Push{Frame{at},s}:
-      Run{ls,Push{Ceiling{},Push{Frame{at},s}},state}
-    case Literal32{groups} s:
-      Run{ls, Push{Pattern{B.expand(groups,32n)}, s}, state}
+    case Literal32{groups} +s:
+      Run{ls, Push{literal32(s,groups), s}, state}
     case Negative32{low,top} s:
       Run{ls, Push{Pattern{B.expand(negative32(low,top),32n)}, s}, state}
     case Large32{n} s:
@@ -2159,6 +2166,12 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       push(compare32(op, a, b), ls, s, state)
     case op Push{Long{b}, Push{Long{a}, s}}:
       push(compare(op, a, b, m), ls, s, state)
+    case op Push{Long{b}, Push{Shifted64{a,n}, s}}:
+      push(compare(op, shifted_value(a,n), b, m), ls, s, state)
+    case op Push{Shifted64{b,k}, Push{Long{a}, s}}:
+      push(compare(op, a, shifted_value(b,k), m), ls, s, state)
+    case op Push{Shifted64{b,k}, Push{Shifted64{a,n}, s}}:
+      push(compare(op, shifted_value(a,n), shifted_value(b,k), m), ls, s, state)
     case _ _:
       Trap{}
 
@@ -2539,6 +2552,10 @@ def result(stack: Stack) -> S.Value:
       S.power(bits)
     case Push{Long{x}, EmptyStack{}}:
       S.word(x)
+    case Push{Shifted64{x,n}, EmptyStack{}}:
+      S.word(shifted_value(x,n))
+    case Push{Offset{x}, EmptyStack{}}:
+      S.word(B.low(32n,x))
     case Push{Half{x}, EmptyStack{}}:
       S.word(x)
     case Push{Extended{x}, EmptyStack{}}:

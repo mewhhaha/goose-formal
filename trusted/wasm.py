@@ -746,7 +746,7 @@ def frame_reservation(bodies, main):
 def decode(ir, captured, source, indices, module):
     expect(captured.writer or captured.product or (captured.projected and not captured.results)
            or (len(captured.results) == 1 and captured.returns_view)
-           or captured.results in ([1], [5], [6], [7], [8], [9], [12, 1])
+           or captured.results in ([1], [4], [5], [6], [7], [8], [9], [12, 1])
            or captured.results in ([i, 1] for i in range(2, 12)), "unsupported result signature")
     functions = captured.evidence["functions"]
     returned_slice = captured.returns_view and len(captured.results) == 1 and not captured.product
