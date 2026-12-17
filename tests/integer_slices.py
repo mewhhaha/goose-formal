@@ -13,6 +13,13 @@ from trusted.layout import Reader
 
 
 CHANGES = {
+    "opt_print_arg_pure": [
+        ("4207510541000b450d00", "4205510541000b450d00"),  # unwrap an array
+        ("4202520d010b4101", "4209520d010b4101"),          # accept an enum
+        ("4206510d00", "4206510d01"),                      # skip a slice element
+        ("422088530541000b450d00", "422088570541000b450d00"),  # allow element == length
+        ("20054202510b2102", "20054203510b2102"),           # drop nested booleans
+    ],
     "check_index_value": [
         ("20014200530d00", "20014200530d01"),  # skip the fallback exit
         ("420351054100", "420451054100"),      # choose a float

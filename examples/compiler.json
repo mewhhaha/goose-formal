@@ -86,6 +86,7 @@
   {"function": "opt_local_array_sym", "module": "optimizer.goose", "proofs": "optimizer/array", "contracts": "optimizer/array/conditions.json"},
   {"function": "opt_array_element", "module": "optimizer.goose", "proofs": "tables/element", "contracts": "tables/element/conditions.json"},
   {"function": "opt_branch_cold", "module": "optimizer.goose", "proofs": "tables/cold", "contracts": "tables/cold/conditions.json"},
+  {"function": "opt_print_arg_pure", "module": "optimizer.goose", "proofs": "tables/print_pure"},
   {"function": "opt_receiver_stable", "module": "optimizer.goose", "proofs": "optimizer/receiver", "contracts": "optimizer/receiver/conditions.json"},
   {"function": "opt_may_contain_array", "module": "optimizer.goose", "proofs": "tables/contains"},
   {"function": "cg_binding_result_type", "module": "codegen.goose", "contracts": "codegen/binding.json",

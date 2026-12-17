@@ -800,6 +800,37 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
       assert.equal(instance.exports.memory.buffer, memory);
     }
   }
+} else if (name === "opt_print_arg_pure") {
+  const extreme = [-(1n << 63n), -1n, (1n << 63n) - 1n];
+  const tags = [...extreme, ...Array.from({length: 13}, (_, i) => BigInt(i))];
+  const types = tags.map(kind => ({kind, element: -1n}));
+  // All scalar and non-scalar elements plus invalid indices. Reuse
+  // these rows to distinguish a single unwrap from recursive traversal.
+  for (const kind of [5n, 6n, 7n]) {
+    for (const element of [...extreme, ...tags.keys()]) types.push({kind, element});
+  }
+  const end = types.length, boundary = [];
+  for (const kind of [5n, 6n, 7n]) {
+    for (let element = tags.length; element < end; element++) {
+      types.push({kind, element});
+    }
+    boundary.push({kind});
+  }
+  types.push(...boundary);
+  for (const t of boundary) t.element = types.length;
+  const scalar = row => [2n, 3n, 4n].includes(row?.kind);
+  const {p, readOnly} = programTables([], types, []);
+  let count = 0;
+  readOnly(() => {
+    for (const id of [...extreme, ...types.keys(), types.length]) {
+      const original = types[id];
+      const row = original?.kind === 7n ? types[original.element] : original;
+      const answer = scalar(row) || ([5n, 6n].includes(row?.kind) && scalar(types[row.element]));
+      assert.equal(call(p, BigInt(id)), Number(answer));
+      count++;
+    }
+  });
+  console.log(`${name} passed ${count} type and element cases.`);
 } else if (name === "check_index_value") {
   const types = [
     {kind: 3, indexType: 0}, {kind: 3, indexType: -1}, {kind: 4, indexType: 1},
