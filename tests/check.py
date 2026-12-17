@@ -3426,6 +3426,7 @@ with tempfile.TemporaryDirectory() as directory:
     import wasm_control
     import layout_flags
     import layout_choices
+    import layout_updates
     wasm_immediates.check(work)
     wasm_control.check(work)
     select = work / "select"
@@ -3445,6 +3446,7 @@ with tempfile.TemporaryDirectory() as directory:
     compact_masks(work)
     layout_flags.verify()
     layout_choices.verify()
+    layout_updates.verify()
     signed_math(work)
     signed_index(work)
     automatic_conditions(work)

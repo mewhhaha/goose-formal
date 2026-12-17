@@ -286,7 +286,7 @@ type Workspace is Data:
   Area{top: Nat, bytes: Locals, image: Slot}
 
 type State is Data:
-  Revising{global: Slot, rows: List<&2,List<&2,Nat>>}
+  Revising{global: Slot, rows: List<&2,List<&2,Nat>>, top: Nat, snapshot: Slot}
   Linking{base: State, fields: Slot, rows: List<&2,List<&2,Nat>>, edit: Slot}
   Plain{global: Slot}
   Copying{global: Slot, top: Nat, fields: Slot}
@@ -336,7 +336,7 @@ def prepare(ls: Locals, base: State) -> State:
 
 def read_sp(state: State) -> Slot:
   match state:
-    case Revising{sp,rows}: sp
+    case Revising{sp,rows,top,snapshot}: sp
     case Linking{base,fields,rows,edit}: read_sp(base)
     case Returning{base, out, scratch, top}:
       read_sp(base)
@@ -353,7 +353,7 @@ def read_sp(state: State) -> Slot:
 
 def write_sp(state: State, value: Slot) -> State:
   match state:
-    case Revising{sp,rows}: Revising{value,rows}
+    case Revising{sp,rows,top,snapshot}: Revising{value,rows,top,snapshot}
     case Linking{base,fields,rows,edit}: Linking{write_sp(base,value),fields,rows,edit}
     case Returning{base, out, scratch, top}:
       Returning{write_sp(base, value), out, scratch, top}
@@ -624,7 +624,7 @@ def signed_index(top: Nat, extra: Nat, x: Nat) -> Nat:
 def match_address(state: State, base: Nat, +stride: Nat, columns: Slot, rows: List<&2,List<&2,Nat>>,
                   +index: Nat) -> Slot:
   match state:
-    case Revising{sp,xs}: Existing{index,columns,0n}
+    case Revising{sp,xs,top,snapshot}: Existing{index,RowData{stride,columns},0n}
     case _:
       at = Nat.add(base,Nat.mul(index,stride))
       Record{at,0n,RowData{stride,project(columns,S.row_at(rows,index))}}
@@ -760,6 +760,8 @@ def room(+at: Nat, size: Nat, top: Nat) -> Bool:
 
 def frame(state: State) -> Slot:
   match state:
+    case Revising{sp,xs,top,snapshot}:
+      Frame{top}
     case Plain{sp}:
       Frame{0n}
     case Copying{sp, top, fields}:
@@ -780,6 +782,11 @@ def can_resize(image: Slot) -> Bool:
 
 def resize(+offset: Nat, budget: Nat, ls: Locals, s: Stack, state: State) -> Flow:
   match state:
+    case Revising{sp,xs,top,snapshot}:
+      # One active row frame. Restoring it invalidates every copied field.
+      next : State = Revising{sp,xs,offset,Unknown{}}
+      ok = Bool.and(Nat.is_le(offset,budget),Bool.or(Nat.is_eq(top,0n),Nat.is_eq(offset,0n)))
+      Fork{ok,Run{ls,s,next},Trap{}}
     case Plain{sp}:
       next : State = Copying{sp, offset, Unknown{}}
       Fork{Nat.is_le(offset, budget), Run{ls, s, next}, Trap{}}
@@ -961,7 +968,9 @@ def inline_word(+i: Nat, addr: Slot, +normal: Slot, state: State) -> Slot:
 
 def load32(offset: Nat, address: Slot, state: State) -> Slot:
   match offset address state:
-    case n Existing{i,cols,at} Revising{sp,xs}:
+    case n Frame{at} Revising{sp,xs,top,data}:
+      loaded32(field(data,Nat.add(n,at)))
+    case n Existing{i,RowData{stride,cols},at} Revising{sp,xs,top,data}:
       loaded32(field(project(cols,S.row_at(xs,i)),Nat.add(at,n)))
     case n Frame{at} Copying{sp, top, fields}:
       loaded32(field(fields, Nat.add(n, at)))
@@ -1253,6 +1262,8 @@ def copy_row(dst: Slot, +width: Nat, stride: Nat, data: Slot, ls: Locals, s: Sta
 
 def copied(at: Nat, wide: Bool, ls: Locals, s: Stack, state: State) -> Flow:
   match state:
+    case Revising{sp,xs,top,+data}:
+      load_field(field(data,at),wide,ls,s,Revising{sp,xs,top,data})
     case Copying{sp, top, +data}:
       load_field(field(data, at), wide, ls, s, Copying{sp, top, data})
     case _:
@@ -1292,6 +1303,15 @@ def transfer(src: Slot, +state: State, n: Nat, dst: Slot, ls: Locals, s: Stack) 
       st : State = Writing{sp,Nil{},Nil{},0n,0n,cap,area}
       ok = Bool.and(Nat.is_eq(width,size),Bool.and(Nat.is_eq(width,stride),Nat.is_le(width,cap)))
       Fork{ok,copy_to_frontier(dst,0n,argument_cells(cols,values,0n,0n,width,Nil{},ls,s,st)),Trap{}}
+    case Existing{i,RowData{stride,cols},0n} Revising{sp,+xs,+top,old} +width:
+      # Snapshot all projected columns at the instant of memory.copy.
+      # Only a complete row copied to the base of a reserved frame fits.
+      match dst:
+        case Frame{0n}:
+          ok = Bool.and(Nat.is_eq(width,stride),Nat.is_le(width,top))
+          data = project(cols,S.row_at(xs,i))
+          Fork{ok,Run{ls,s,Revising{sp,xs,top,data}},Trap{}}
+        case _: Trap{}
     case Record{ptr, 0n, RowData{stride, data}} Copying{sp, top, old} width:
       copy_row(dst, width, stride, data, ls, s, sp, top)
     case Frame{at} Returning{base, out, bytes, top} 16n:
@@ -1318,6 +1338,7 @@ def extend_count(+n: Nat, ls: Locals, s: Stack, +state: State) -> Flow:
 
 def load16(address: Slot, state: State) -> Slot:
   match address state:
+    case Frame{at} Revising{sp,xs,top,data}: loaded16(field(data,at))
     case Frame{at} Copying{sp, top, fields}:
       loaded16(field(fields, at))
     case Record{ptr, at, fields} _:
@@ -1434,9 +1455,9 @@ def select_column(columns: Slot, +at: Nat, +width: Nat, +value: Nat, +index: Nat
 
 # Existing addresses name an index, not a snapshot of a row. A pointer
 # retained in a local therefore sees later stores to the same table.
-def edit_store(change: Slot, sp: Slot, xs: List<&2,List<&2,Nat>>, ls: Locals, s: Stack) -> Flow:
+def edit_store(change: Slot, sp: Slot, xs: List<&2,List<&2,Nat>>, top: Nat, data: Slot, ls: Locals, s: Stack) -> Flow:
   match change:
-    case Changed{i,k,x}: Run{ls,s,Revising{sp,S.replaced(xs,i,k,x)}}
+    case Changed{i,k,x}: Run{ls,s,Revising{sp,S.replaced(xs,i,k,x),top,data}}
     case _: Trap{}
 
 # i32.const 0/1, i32.wrap_i64 and arithmetic can produce distinct
@@ -1542,10 +1563,20 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       push(load32(offset, address, state), ls, s, state)
     case Add32{} Push{Small{at},Push{Existing{i,cols,0n},s}}:
       Run{ls,Push{Existing{i,cols,at},s},state}
-    case Store32{off} Push{v,Push{Existing{i,cols,at},s}}:
+    case Load64{} Push{Existing{i,RowData{stride,cols},at},s}:
       match state:
-        case Revising{sp,xs}:
-          edit_store(edit32(v,cols,Nat.add(at,off),i),sp,xs,ls,s)
+        case Revising{sp,+xs,top,data}:
+          load_field(field(project(cols,S.row_at(xs,i)),at),True{},ls,s,Revising{sp,xs,top,data})
+        case _: Trap{}
+    case Store64{} Push{Long{v},Push{Existing{i,RowData{stride,cols},at},s}}:
+      match state:
+        case Revising{sp,xs,top,data}:
+          edit_store(select_column(cols,at,8n,v,i),sp,xs,top,data,ls,s)
+        case _: Trap{}
+    case Store32{off} Push{v,Push{Existing{i,RowData{stride,cols},at},s}}:
+      match state:
+        case Revising{sp,xs,top,data}:
+          edit_store(edit32(v,cols,Nat.add(at,off),i),sp,xs,top,data,ls,s)
         case _: Trap{}
     case Store32{offset} s:
       scalar_store(4n,offset,s,ls,state)
@@ -1683,6 +1714,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Flag{False{}}, s}, state}
     case True32{} s:
       Run{ls, Push{Flag{True{}}, s}, state}
+    # 8 MiB library frame bound. Encode.limits records this exact
+    # instruction separately from the mutable limit in global 10.
+    case Literal32{0n <> 0n <> 0n <> 4n <> Nil{}} Push{Frame{at},s}:
+      Run{ls,Push{Ceiling{},Push{Frame{at},s}},state}
     case Literal32{groups} s:
       Run{ls, Push{Pattern{B.expand(groups,32n)}, s}, state}
     case Negative32{low,top} s:
@@ -2573,7 +2608,7 @@ def observe_write(image: Slot, prefix: List<&2,Nat>, suffix: List<&2,Nat>, lengt
 # Decode an ABI result only when the original global has been restored.
 def observe(f: Flow) -> S.Value:
   match f:
-    case Run{ls,EmptyStack{},Revising{Saved{},rows}}: S.table(rows)
+    case Run{ls,EmptyStack{},Revising{Saved{},rows,0n,Unknown{}}}: S.table(rows)
     case Run{ls,EmptyStack{},Linking{st,fields,rows,edit}}: link_result(st,fields,rows,edit)
     case Run{ls,Push{idx,EmptyStack{}},Writing{Saved{},Nil{},Nil{},n,+cursor,cap,Area{0n,mem,Building{stride,+limit,layout,cols,xs,Nil{},False{},added}}}}:
       exact = Bool.and(Nat.is_eq(n,limit),Bool.and(Nat.is_eq(cursor,cap),Nat.is_eq(cursor,Nat.mul(limit,stride))))
@@ -2918,8 +2953,26 @@ def walk(code: Code, locals: Locals, m: Nat, table: List<&2,List<&2,Nat>>) -> S.
 def run_edits(code: Code, ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>) -> S.Value:
   +xs = table
   +ops = code
-  start : Flow = Run{ls,EmptyStack{},Revising{Saved{},xs}}
+  start : Flow = Run{ls,EmptyStack{},Revising{Saved{},xs,0n,Unknown{}}}
   observe(limited_in(ops,start,m,1n+S.rows(xs),allowance(ops)))
+
+# A scalar-returning caller must expose both its answer and the final
+# projected receiver. Use the rows from this exit, including on an early hit.
+def revision_result(f: Flow, +key: Nat) -> S.Value:
+  match f:
+    case Run{ls,Push{Long{x},EmptyStack{}},Revising{Saved{},rows,0n,Unknown{}}}:
+      S.apply(~S.pair,S.word(x),S.put(key,S.table(rows),S.blank()))
+    case Run{ls,Push{Flag{x},EmptyStack{}},Revising{Saved{},rows,0n,Unknown{}}}:
+      S.apply(~S.pair,S.bit(x),S.put(key,S.table(rows),S.blank()))
+    case Fork{b,yes,no}:
+      S.choose(S.bit(b),revision_result(yes,key),revision_result(no,key))
+    case _: S.Fault{}
+
+def run_revised(code: Code, ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>, key: Nat) -> S.Value:
+  +xs = table
+  +ops = code
+  start : Flow = Run{ls,EmptyStack{},Revising{Saved{},xs,0n,Unknown{}}}
+  revision_result(limited_in(ops,start,m,1n+S.rows(xs),allowance(ops)),key)
 
 def run(code: Code, locals: Locals, m: Nat) -> S.Value:
   run_with(code,locals,m,10n)

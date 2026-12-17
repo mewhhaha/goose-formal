@@ -34,7 +34,7 @@ LOCAL_COMPILER = ROOT.parent / "goose-to-wasm/build/bin/goosew"
 SEMANTICS = ("Semantics.bend", "Goose.bend", "Refine.bend")
 PROOF_LIBRARY = ("Finite.bend", "Signed.bend", "Comparison.bend", "Bits.bend")
 EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert.bend", "MemoMachine.bend",
-                     "TwoBits.bend", "Narrowing.bend", "Intervals.bend", "Compiler.bend", "Endian.bend",
+                     "TwoBits.bend", "Revision.bend", "WidthCache.bend", "Narrowing.bend", "Intervals.bend", "Compiler.bend", "Endian.bend",
                      "Field.bend", "Write.bend", "Paths.bend", "Query.bend", "SignedAccess.bend", "TypeQuery.bend", "TypeRow.bend",
                      "TypeSize.bend", "SizeMachine.bend", "QueryBranch.bend", "Paged.bend", "FlagField.bend",
                      "Owner.bend", "Scalar.bend", "Lifetime.bend", "Lookup.bend", "Auto.bend", "Guard.bend",
@@ -555,9 +555,10 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 f"Each observed scalar has its declared bit width. Missing trailing values denote zero. "
                 f"Observed columns are {columns or 'none'}.")
         if captured.revision is not None:
+            output = ("The result pairs the scalar answer with the receiver projected onto the entire updated table. "
+                      if captured.results else "The result is the receiver projected onto the entire updated table. ")
             receipt["assumptions"].append(
-                "The exclusive receiver, table header, payload and scratch are disjoint. "
-                "The result is the receiver projected onto the entire updated table. "
+                "The exclusive receiver, table header, payload and scratch are disjoint. " + output +
                 "Its length is unchanged. Earlier stores are visible to later loads.")
         elif captured.link == "chain":
             receipt["assumptions"].append(
@@ -689,9 +690,13 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 f"The {len(data['bytes'])} bytes at address {data['address']} still contain "
                 "the module's initialized data and are disjoint from all writable memory regions.")
         if scratch := receipt["wasm"].get("scratch_bytes"):
+            limits = receipt["wasm"].get("frame_limits", 1)
+            ceiling = ("at or below global 10 and " if limits & 1 else "")
+            if limits & 2:
+                ceiling += "at or below 8 MiB and "
             receipt["assumptions"].append(
-                f"Global 0 starts a disjoint {scratch}-byte writable scratch area ending at or below global 10 "
-                "and within the current memory of fewer than 65536 pages. Scratch contents may change.")
+                f"Global 0 starts a disjoint {scratch}-byte writable scratch area ending {ceiling}"
+                "within the current memory of fewer than 65536 pages. Scratch contents may change.")
         if captured.returns_view:
             receipt["assumptions"].append(
                 "The originating slice ends below 2^32, so even its one-past pointer fits in i32.")

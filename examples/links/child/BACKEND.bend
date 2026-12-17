@@ -46,13 +46,13 @@ def ready(xs: List<&2,List<&2,Nat>>, ys: List<&2,List<&2,Nat>>, a: Nat, i: Nat, 
   +rows = packed(xs,d)
   owner : W.Slot = W.Record{p,0n,W.Cell{16n,W.Header{h,rows},W.Unknown{}}}
   W.SetAt{8n,rows,W.SetAt{7n,W.Long{i},W.SetAt{6n,W.get(ls,6n),W.SetAt{5n,W.get(ls,5n),
-    W.SetAt{4n,W.Full32{Laws.cell(ys,i,6n)},W.SetAt{3n,W.Existing{a,cols(),0n},
+    W.SetAt{4n,W.Full32{Laws.cell(ys,i,6n)},W.SetAt{3n,W.Existing{a,W.RowData{64n,cols()},0n},
     W.SetAt{2n,W.get(ls,2n),W.SetAt{1n,W.get(ls,1n),W.SetAt{0n,owner,ls}}}}}}}}}
 
 def run(limit: Nat, +n: Nat, xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,
         a: Nat, i: Nat, p: Nat, d: Nat, h: Nat, +m: Nat, ls: W.Locals) -> S.Value:
   regs = ready(xs,ys,a,i,p,d,h,ls)
-  first = W.scheduled(n,ops(),regs,W.Revising{W.Saved{},ys},m)
+  first = W.scheduled(n,ops(),regs,W.Revising{W.Saved{},ys,0n,W.Unknown{}},m)
   finish(W.rounds(n,ops(),first,m),limit,m)
 
 def stored(ys: List<&2,List<&2,Nat>>, a: Nat, i: Nat) -> S.Value:
@@ -82,11 +82,11 @@ def step(+limit: Nat, +n: Nat, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,
 
 def enter_parent(+xs: List<&2,List<&2,Nat>>, +a: Nat, b: Nat, p: Nat, +d: Nat, +h: Nat) -> W.Locals:
   +rows = packed(xs,d)
-  W.SetAt{4n,W.Full32{Laws.cell(xs,a,5n)},W.SetAt{3n,W.Existing{a,cols(),0n},
+  W.SetAt{4n,W.Full32{Laws.cell(xs,a,5n)},W.SetAt{3n,W.Existing{a,W.RowData{64n,cols()},0n},
     W.SetAt{7n,rows,W.SetAt{3n,W.Header{h,rows},Target.inputs(xs,a,b,p,d,h)}}}}
 
 def first(+xs: List<&2,List<&2,Nat>>, +a: Nat, +b: Nat, p: Nat, d: Nat, h: Nat) -> W.Locals:
-  W.SetAt{6n,W.Offset{b},W.SetAt{5n,W.Existing{a,cols(),24n},enter_parent(xs,a,b,p,d,h)}}
+  W.SetAt{6n,W.Offset{b},W.SetAt{5n,W.Existing{a,W.RowData{64n,cols()},24n},enter_parent(xs,a,b,p,d,h)}}
 
 def tail(xs: List<&2,List<&2,Nat>>, a: Nat) -> Nat:
   S.link(True{},Laws.cell(xs,a,5n))
@@ -94,7 +94,7 @@ def tail(xs: List<&2,List<&2,Nat>>, a: Nat) -> Nat:
 def link(+xs: List<&2,List<&2,Nat>>, +a: Nat, +b: Nat, p: Nat, +d: Nat, +h: Nat) -> W.Locals:
   +t = tail(xs,a)
   +rows = packed(xs,d)
-  W.SetAt{5n,W.Offset{b},W.SetAt{4n,W.Existing{t,cols(),32n},W.SetAt{8n,W.Long{t},
+  W.SetAt{5n,W.Offset{b},W.SetAt{4n,W.Existing{t,W.RowData{64n,cols()},32n},W.SetAt{8n,W.Long{t},
     W.SetAt{7n,rows,W.SetAt{5n,W.Header{h,rows},enter_parent(xs,a,b,p,d,h)}}}}}
 
 def start(xs: List<&2,List<&2,Nat>>, ys: List<&2,List<&2,Nat>>, +b: Nat,
@@ -107,7 +107,7 @@ def branch(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, a: Nat, +b: N
            +d: Nat, +h: Nat, +m: Nat, ls: W.Locals) -> W.Flow:
   +n = S.rows(xs)
   regs = ready(xs,ys,a,b,p,d,h,start(xs,ys,b,d,h,ls))
-  W.rounds(n,ops(),W.scheduled(n,ops(),regs,W.Revising{W.Saved{},ys},m),m)
+  W.rounds(n,ops(),W.scheduled(n,ops(),regs,W.Revising{W.Saved{},ys,0n,W.Unknown{}},m),m)
 
 def load(+n: Nat, b: Nat, m: Nat, f: W.Flow) -> S.Value:
   Q.load(1n,Nat.cmp(b,n),finish(f,1n+n,m))

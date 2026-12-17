@@ -405,7 +405,11 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False):
         # store path independently of the selected output projection.
         if append or outer["flags"] or mode not in ("dynamic", "inline"):
             raise ValueError("expected an exclusive fixed-length table")
-        stores = [n for n in nodes.values() if n["kind"] == 36]
+        # A local accumulator can precede the call. Exclude only a
+        # checked local name, never a field or indexed assignment.
+        locals_ = {n["symbol"] for n in nodes.values() if n["kind"] == 10 and n["flags"] & 1}
+        stores = [n for n in nodes.values() if n["kind"] == 36
+                  and not (nodes[n["left"]]["kind"] == 17 and nodes[n["left"]]["symbol"] in locals_)]
         if not stores:
             raise ValueError("missing existing-row assignment")
         for action in stores:
@@ -414,7 +418,7 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False):
             base = nodes[index["left"]]
             header = nodes[base["left"]] if base["kind"] == 18 else base
             plain = (action["integer"] == 36 and tokens[action["token"]] == "="
-                     and member["type_id"] == nodes[action["right"]]["type_id"] in (4, 8))
+                     and member["type_id"] == nodes[action["right"]]["type_id"] in (4, 5, 8))
             if (action["symbol"] != -1 or member["kind"] != 21 or member["symbol"] not in fields
                     or not (plain or flag_store(action, member, index, nodes, tokens))
                     or index["kind"] != 22 or header["kind"] != 21 or header["symbol"] != field):
@@ -493,7 +497,7 @@ def audit_inputs(kernel, signature, capture, function, target):
     projected = root.get("projected")
     link = root.get("link")
     revision = root.get("revision")
-    if revision is not None and (type(revision) is not int or not projected or root["results"]
+    if revision is not None and (type(revision) is not int or not projected or root["results"] not in ([], [1], [5])
                                  or link or any(k in root for k in ("guarded_push", "emission", "walk", "row_argument"))):
         raise ValueError("invalid existing-row update profile")
     if link is not None and (not projected or link not in ("cells", "list", "chain") or root["results"]
@@ -860,7 +864,7 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None):
     memory = signature["memory"]
     if wasm is not None and wasm["memory"] != memory:
         raise ValueError("inconsistent memory profile")
-    predicate = not signature.get("reference") and signature["results"] == [1]
+    predicate = not signature.get("reference") and signature.get("revision") is None and signature["results"] == [1]
     result = "(Maybe -.Q2 -Bool)" if predicate else "Semantics_3a_Value"
     payload = "Bool" if predicate else "Semantics_3a_Atom"
     constructor = ".Some" if predicate else ".Semantics_3a_Good"
@@ -953,8 +957,12 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None):
         if emission := signature.get("emission"):
             runner = f"(Wasm_3a_emit Target_3a_code {slots} x{m} {nat(emission['capacity'])})"
         elif signature.get("revision") is not None:
-            updated = f"(Wasm_3a_run__edits Target_3a_code {slots} x{m} x0)"
-            runner = f"(Semantics_3a_put {nat(signature['revision'], 8191)} {updated} Semantics_3a_blank)"
+            key = nat(signature['revision'], 8191)
+            if signature["results"]:
+                runner = f"(Wasm_3a_run__revised Target_3a_code {slots} x{m} x0 {key})"
+            else:
+                updated = f"(Wasm_3a_run__edits Target_3a_code {slots} x{m} x0)"
+                runner = f"(Semantics_3a_put {key} {updated} Semantics_3a_blank)"
         elif signature.get("link") == "chain":
             runner = f"(Wasm_3a_run__edits Target_3a_code {slots} x{m} x0)"
         elif signature.get("link"):
@@ -1090,6 +1098,14 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False):
             if f"Target_3a_scratch : {expected} =" not in kernel.splitlines():
                 raise ValueError("scratch reservation differs from the BendTT theorem")
             checks["scratch_bytes"] = size
+            if size and "\nEncode_3a_limits :" in kernel:
+                limits = target.get("frame_limits")
+                if type(limits) is not int or not 0 <= limits <= 3:
+                    raise ValueError("missing frame limits")
+                expected = f"{{(Encode_3a_limits +Target_3a_code) == {nat(limits)} : Nat}}"
+                if f"Target_3a_limits : {expected} =" not in kernel.splitlines():
+                    raise ValueError("frame limits differ from the BendTT theorem")
+                checks["frame_limits"] = limits
         if signature and signature.get("writer"):
             statement = re.search(r"^Store_3a_absolute__store : (.+) =$", kernel, re.M)
             if not statement or not all(token in statement[1] for token in

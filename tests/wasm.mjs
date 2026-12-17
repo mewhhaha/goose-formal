@@ -2387,6 +2387,63 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   if (requiredRows.includes(name)) {
     assert.throws(() => call(record, BigInt(rows.length)), /unreachable|unexpected import call/);
   }
+} else if (["save_width", "read_back", "read_live", "read_copy", "cached_width", "repeated"].includes(name)) {
+  // Probe the same table with a borrowed row and a copied row. Values
+  // on the two sides of the write deliberately include different high words.
+  const bytes = Buffer.from(instance.exports.memory.buffer);
+  const p = 131, header = 301, data = bytes.length - 16 * 4;
+  const sp = instance.exports.s?.value ?? 0;
+  if (wasm.scratch_bytes) {
+    assert.equal(wasm.frame_limits, 2);
+    assert(header + 24 <= sp && sp + wasm.scratch_bytes <= Math.min(data, 8 << 20));
+  }
+  bytes.writeUInt32LE(header, p);
+  const classify = name === "cached_width" || name === "repeated";
+  const first = [-(1n << 63n), -1n, 0n, 1n, 1n << 34n, (1n << 63n) - 1n];
+  const cases = classify ? Array.from({length: name === "repeated" ? 8 : 4},
+    (_, k) => [k >> 2, (k >> 1) & 1, k & 1]) : first.map(v => [0, 0, 0, v]);
+  let total = 0, faults = 0;
+  for (const n of [0, 1, 4]) {
+    tableHeader(bytes, header, data, n);
+    for (const old of first) {
+      for (let j = 0; j < 4; j++) {
+        bytes.writeBigInt64LE(first[(j + 1) % first.length], data + 16 * j);
+        bytes.writeBigInt64LE(-0x3030303030303030n + BigInt(j), data + 16 * j + 8);
+      }
+      const baseline = Buffer.from(bytes);
+      for (const id of [-1n, 0n, 1n, 3n, BigInt(n), 1n << 32n, first.at(-1)]) {
+        const valid = 0n <= id && id < BigInt(n);
+        const offset = valid ? data + 16 * Number(id) : data;
+        for (const [pad, image, run, value] of cases) {
+          const args = name === "repeated" ? [pad, image, run] : classify ? [image, run] : [value];
+          baseline.copy(bytes, data, data);
+          bytes.writeBigInt64LE(old, offset);
+          const expected = Buffer.from(bytes);
+          if (!valid && !pad) {
+            assert.throws(() => call(p, id, ...args), /unreachable|unexpected import call/);
+            faults++;
+          } else {
+            const size = old >= 0n ? old : image ? 24n : run ? 32n : 8n;
+            if (!pad) expected.writeBigInt64LE(classify ? size : value, offset);
+            const want = pad ? 0n : classify ? size :
+              name === "save_width" ? undefined : name === "read_copy" ? old : value;
+            assert.equal(call(p, id, ...args), want);
+            total++;
+          }
+          if (wasm.scratch_bytes) {
+            // A trapped Wasm call unwinds control, not the global stack cursor.
+            if (valid || pad) assert.equal(instance.exports.s.value, sp);
+            else instance.exports.s.value = sp;
+            bytes.copy(expected, sp, sp, sp + wasm.scratch_bytes);
+          }
+          assert.equal(instance.exports.u.value, 0);
+          assert.equal(instance.exports.a.value, 0);
+          assert(bytes.equals(expected), `${name} changed another row, column or header`);
+        }
+      }
+    }
+  }
+  console.log(name, "passed", total, "returns and", faults, "out-of-range cases");
 } else if (name === "frame_width") {
   let cases = 0;
   for (const hit of [0, 1]) for (const image of [0, 1]) for (const run of [0, 1]) {

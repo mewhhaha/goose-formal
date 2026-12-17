@@ -355,8 +355,42 @@ independent capture checks the projection, index and field types. The
 kernel audit reconstructs the assignments and packed column offsets.
 The Wasm interpreter checks the stride and index before forming a row
 address. It resolves that address against the latest table on every
-load. A four-byte write must start at a declared four-byte column.
+load. Four- and eight-byte writes must start at declared columns
+of exactly that width.
 The exclusive receiver, header, payload and scratch must be disjoint.
+
+The [layout update examples](../examples/layout_updates/layout.goose)
+also return an i64 alongside the updated receiver. Check the complete
+library and all its call conditions with
+
+```sh
+./gooxedo batch examples/layout_updates/layout.goose \
+  examples/layout_updates/plan.json --wasm -O2 --complete --check-calls
+```
+
+Each setter must reborrow the same exclusive first argument. A call
+used as an initializer produces one pair. Its receiver replaces the
+old binding before any later access. Early returns keep the receiver
+current at that point. A scalar-only `returns` contract cannot stand
+in for this state change. The supported shapes are a direct setter
+and a caller binding the result of a function with a direct setter.
+
+The [row laws](../src/Revision.bend) distinguish borrowing a row from
+copying it. Both check the index at the binding site. A borrow retains
+the evaluated index and reads from the latest table. A copy retains
+the old fields. Its Wasm proof checks the full stride, the copy into
+an allocated frame and restoration of the frame base. The receipt
+records which bounds the code uses, including linked bodies. Global 0
+must start a disjoint scratch region of the recorded size within the
+current memory, below the applicable limit in global 10 or the literal
+8 MiB library limit, or both when both occur.
+
+The [cache proof](../src/WidthCache.bend) covers a negative sentinel,
+two conditional width assignments, a hit, a miss and a second lookup
+with different flags. A padding guard skips the calls even for an
+out-of-range index. These six functions exercise the verification
+rules separately from the compiler count. Checking recursive layout
+functions still requires a proof of the child walk and cache invariant.
 
 `cc_memo_prepare` requires an in-range index below 2³¹. A matching
 tag preserves the entire table. A stale tag installs the index and

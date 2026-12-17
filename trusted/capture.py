@@ -153,6 +153,8 @@ class Capture:
     def machine(self, prefix, vals):
         args = f"{prefix}code(), {prefix}inputs({vals}), m"
         if self.revision is not None:
+            if self.results:
+                return f"W.run_revised({args}, p0, {self.revision}n)"
             return f"S.put({self.revision}n, W.run_edits({args}, p0), S.blank())"
         if self.link == "chain":
             return f"W.run_edits({args}, p0)"
@@ -217,7 +219,7 @@ class Capture:
 
     @property
     def predicate(self):
-        return not self.reference and self.results == [1]
+        return not self.reference and self.revision is None and self.results == [1]
 
     @property
     def records(self):
@@ -393,6 +395,7 @@ class Projection:
         self.symbols = ir["symbols"]
         self.bindings = {}
         self.local_rows = {}
+        self.live_rows = {}
         self.constants = {}
         self.globals = {}
         self.intrinsics = {}
@@ -402,6 +405,7 @@ class Projection:
         # declaration. A const and an exclusive borrow share the layout.
         self.observed = {}
         self.editable = set()
+        self.revising = set()
         self.scalar_exits = set()
         self.components = {}
         self.projection = {}
@@ -785,6 +789,13 @@ class Projection:
         info = {"name": f"const {name}&" if borrowed else name}
         slot = self.bind(fn, n, 10, scope, info)
         self.local_rows[n["symbol"]] = (table, borrowed)
+        if borrowed and fn["id"] in self.revising:
+            # Check the borrow at its declaration. Retain the evaluated
+            # index, not a row snapshot or an expression to evaluate again.
+            self.live_rows[n["symbol"]] = tab
+            saved = f"G.Name{{{slot}n}}"
+            checked = f"G.Second{{G.Pair{{G.Index{{{tab}, {saved}}}, {saved}}}}}"
+            return slot, f"G.Let{{{slot}n, {key}, {checked}}}"
         return slot, f"G.Index{{{tab}, {key}}}"
 
     def local_column(self, access, base, scope):
@@ -804,6 +815,9 @@ class Projection:
                 and name["type_id"] == row(self.nodes, binding["node"])["type_id"],
                 "inconsistent local row reference")
         ordinal = self.observe_column(access, table)
+        if sym in self.live_rows:
+            index = f"G.Pair{{G.Name{{{binding['slot']}n}}, G.Integer{{{ordinal}n}}}}"
+            return self.column_value(access["type_id"], f"G.Column{{{self.live_rows[sym]}, {index}}}")
         return self.column_value(access["type_id"], f"G.Member{{{binding['slot']}n, {ordinal}n}}")
 
     def bind(self, fn, n, kind, scope, reference=None, mutable=False):
@@ -1111,7 +1125,19 @@ class Projection:
                     (statements[-1]["kind"] == 30 and projected and len(statements) >= 2
                      and statements[-2]["kind"] == 10 and statements[-2]["flags"] & 1)),
                     "missing final return")
+            if (projected and len(references) == 1 and results in ([5], [1])
+                    and row(self.types, projected["id"])["flags"] == 0
+                    and self.returns_receiver(fn, statements)):
+                # Early hits precede the first write, but must return the
+                # original receiver through the same ABI as a cache miss.
+                self.revising.add(key)
             tree = self.statements(fn, statements, results, scope, prefixes)
+            if key in self.revising:
+                observed = projected["observed"]
+                require(len(observed) == 1 and observed[0]["ordinal"] == entry.get("revision")
+                        and observed[0].get("table", {}).get("revise")
+                        and not observed[0]["table"].get("append") and "append_field" not in entry,
+                        "expected one revised receiver table")
         for prefix in reversed(prefixes):
             tree = f"{prefix}\n    {tree}}}"
         # Count call sites, including repeated calls to the same constructor.
@@ -1668,10 +1694,10 @@ class Projection:
         index = row(self.nodes, field["left"])
         value = row(self.nodes, action["right"])
         mark = action["integer"] == 32 and token["text"] == "|=" and field["type_id"] == 8
-        plain = action["integer"] == 36 and token["text"] == "=" and field["type_id"] == value["type_id"] in (4, 8)
+        plain = action["integer"] == 36 and token["text"] == "=" and field["type_id"] == value["type_id"] in (4, 5, 8)
         require(slot in self.editable and action["symbol"] == -1 and (plain or mark)
                 and field["coerced_type"] == field["captures"] == -1
-                and index["third"] == -1, "expected a 32-bit column assignment")
+                and index["third"] == -1, "expected an i32, u32 or i64 column assignment")
         base, table = self.row_index(index, scope)
         owner = row(self.nodes, index["left"])
         if owner["kind"] == 18:
@@ -2061,12 +2087,45 @@ class Projection:
             second["kind"] == 10 and second["flags"] & 1 and second["next"] != -1
             and row(self.nodes, second["next"])["kind"] == 28)
 
+    def returns_receiver(self, fn, statements, *, direct=False):
+        """Find a same-owner action or an initializer calling such a function.
+
+        This only selects the return shape. call() must still capture the
+        callee, check the exact reborrow and identify the updated table.
+        """
+        receiver = row(self.nodes, fn["first"])["symbol"]
+        for item in statements:
+            init = item["kind"] == 10 and not direct and item["right"] >= 0
+            call = row(self.nodes, item["right"]) if init else item
+            if call["kind"] != 20 or call["symbol"] < 0 or call["first"] < 0:
+                continue
+            arg = row(self.nodes, call["first"])
+            target = row(self.symbols, call["symbol"])["node"]
+            if arg["kind"] != 17 or arg["symbol"] != receiver or target < 0:
+                continue
+            callee = row(self.nodes, target)
+            if callee["kind"] != 3 or callee["first"] < 0 or callee["right"] < 0:
+                continue
+            if not init and callee["left"] < 0:
+                return True
+            if init and callee["left"] >= 0:
+                block = row(self.nodes, callee["right"])
+                if self.returns_receiver(callee, chain(self.nodes, block["first"]), direct=True):
+                    return True
+        return False
+
     def statements(self, fn, statements, results, scope, prefixes, *, nested=False):
         pending = iter(statements[:-1])
         early_appends = 0
         for n in pending:
             self.record(n)
-            if n["kind"] == 10 and n["flags"] & (1 << 23):
+            if n["kind"] == 20 and fn["id"] in self.revising:
+                require(not nested and n["type_id"] == 0 and n["coerced_type"] == n["captures"] == -1,
+                        "expected a top-level receiver update")
+                value = self.call(n, scope, results=[], effect=True, forward=(fn, prefixes))
+                slot = self.functions[fn["id"]]["slots"][0]
+                prefixes.append(f"G.Let{{{slot}n, {value},")
+            elif n["kind"] == 10 and n["flags"] & (1 << 23):
                 prefixes.extend(self.unpack(fn, n, scope))
             elif n["kind"] == 10 and n["flags"] & 1 and self.loop_seed(n):
                 require(not nested, "loop in returning guard")
@@ -2574,7 +2633,7 @@ class Projection:
             result = f"G.Pair{{{result}, G.Member{{{entry['slots'][0]}n, {entry['append_field']}n}}}}"
         else:
             self.scalar_exits.add(fn["id"])
-        if entry["reference"]:
+        if entry["reference"] or fn["id"] in self.revising:
             result = f"G.Pair{{{result}, G.Name{{{entry['slots'][0]}n}}}}"
         return "G.Return{" + result + "}"
 
@@ -2605,6 +2664,18 @@ class Projection:
         target = self.function(fn)
         require(not target.get("emission"), "nested record emission")
         require(bool(target["reference"] or not target["results"]) == effect, "call effect mismatch")
+        revision = target.get("revision")
+        if revision is not None and (target["results"] or forward is not None):
+            require(forward is not None and forward[1] is not None, "receiver update outside a binding")
+            caller, prefixes = forward
+            owner = self.functions[caller["id"]]
+            require(caller["id"] in self.revising and len(borrows(owner)) == len(borrows(target)) == 1
+                    and args and args[0]["kind"] == 17
+                    and args[0]["symbol"] == row(self.nodes, caller["first"])["symbol"]
+                    and owner.setdefault("revision", revision) == revision,
+                    "expected an update to the same receiver")
+        elif forward is not None and effect:
+            raise ValueError("IR capture: expected a table update")
         if emission:
             root = self.functions[next(iter(self.functions))]
             require(args and len(borrows(target)) == 1 and root.get("emission"),
@@ -2686,6 +2757,15 @@ class Projection:
         for slot, value in reversed(list(zip(target["slots"], values))):
             frame = f"G.Let{{{slot}n, {value}, {frame}}}"
         call = f"G.Call{{{target['index']}n, {frame}}}"
+        if revision is not None and target["results"]:
+            # Save the pair once, then expose its new receiver before any
+            # later column access. A fault cannot fall back to the old one.
+            slot = len(self.bindings)
+            self.bindings[-1-n["id"]] = {"slot": slot, "type": "effect", "owner": caller["id"],
+                                          "name": None, "node": n["id"]}
+            prefixes.append(f"G.Let{{{slot}n, {call},")
+            prefixes.append(f"G.Let{{{owner['slots'][0]}n, G.Second{{G.Name{{{slot}n}}}},")
+            return f"G.First{{G.Name{{{slot}n}}}}"
         if "append_field" in target and not emission and prefixes is not None:
             # Evaluate the call once. Rebind the owner before evaluating any
             # following expression, including a write using the saved index.

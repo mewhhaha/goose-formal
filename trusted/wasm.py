@@ -581,6 +581,15 @@ class Target:
         success = "Some{answer}" if capture.predicate else "S.Good{answer}"
         lemma = "success" if capture.predicate else "returned"
         observed = f"S.predicate({wasm})" if capture.predicate else wasm
+        limits = ""
+        if "frame_limits" in self.metadata:
+            limits = f"""law limits:
+  {{E.limits(code()) == {self.metadata["frame_limits"]}n : Nat}}
+
+def limits():
+  {{==}}
+
+"""
         hole = "S.predicate(_)" if capture.predicate else "_"
         reusable = binder.replace("for ", "for +")
         arguments = ", ".join(names + ["m"])
@@ -619,7 +628,7 @@ law scratch:
 def scratch():
   {{==}}
 
-law execution:
+{limits}law execution:
 {binder}  for m: Nat
   {{{wasm} == {goose} : S.Value}}
 
@@ -861,6 +870,9 @@ def decode(ir, captured, source, indices, module):
         meta["empty_channels"] = True
     if any("W.ReadFrame{}" in b.code or "W.WriteFrame{}" in b.code for b in bodies.values()):
         meta["scratch_bytes"] = frame_reservation(bodies, main)
+        global_limit = any("W.ReadLimit{}" in b.code for b in bodies.values())
+        fixed_limit = any("W.Literal32{[0n, 0n, 0n, 4n]}" in b.code for b in bodies.values())
+        meta["frame_limits"] = int(global_limit) + 2 * int(fixed_limit)
     if captured.reference:
         meta["record"] = {"bytes": 16, "slice_offset": 0, "position_offset": 8}
     meta["callees"] = [located[i][1] for i in bodies if i != main]

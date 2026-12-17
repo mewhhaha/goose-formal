@@ -408,31 +408,51 @@ def calls(code: W.Code) -> List<&2, Binding>:
 
 # A scratch frame used by an inlined or linked helper is still a
 # requirement on the entry to the root. Count even unreachable uses.
-def framed(code: W.Code) -> Bool:
+type Access is Data:
+  FramePointer{}
+  GlobalLimit{}
+  FixedLimit{}
+
+def uses(code: W.Code, +kind: Access) -> Bool:
   match code:
-    case W.End{}:
-      False{}
+    case W.End{}: False{}
     case W.Step{W.ReadFrame{},tail}:
-      True{}
+      match kind:
+        case FramePointer{}: True{}
+        case other: uses(tail,other)
     case W.Step{W.WriteFrame{},tail}:
-      True{}
+      match kind:
+        case FramePointer{}: True{}
+        case other: uses(tail,other)
+    case W.Step{W.ReadLimit{},tail}:
+      match kind:
+        case GlobalLimit{}: True{}
+        case other: uses(tail,other)
+    case W.Step{W.Literal32{0n <> 0n <> 0n <> 4n <> Nil{}},tail}:
+      match kind:
+        case FixedLimit{}: True{}
+        case other: uses(tail,other)
     case W.Step{i,tail}:
-      framed(tail)
+      uses(tail,kind)
     case W.Block{body,tail}:
-      Bool.or(framed(body),framed(tail))
+      Bool.or(uses(body,kind),uses(tail,kind))
     case W.Loop{body,tail}:
-      Bool.or(framed(body),framed(tail))
+      Bool.or(uses(body,kind),uses(tail,kind))
     case W.Call{i,arity,body,tail}:
-      Bool.or(framed(body),framed(tail))
+      Bool.or(uses(body,kind),uses(tail,kind))
     case W.IfVoid{yes,tail}:
-      Bool.or(framed(yes),framed(tail))
+      Bool.or(uses(yes,kind),uses(tail,kind))
     case W.IfElse{yes,no,tail}:
-      Bool.or(framed(yes),Bool.or(framed(no),framed(tail)))
+      Bool.or(uses(yes,kind),Bool.or(uses(no,kind),uses(tail,kind)))
     case W.If32{yes,no,tail}:
-      Bool.or(framed(yes),Bool.or(framed(no),framed(tail)))
+      Bool.or(uses(yes,kind),Bool.or(uses(no,kind),uses(tail,kind)))
     case W.If64{yes,no,tail}:
-      Bool.or(framed(yes),Bool.or(framed(no),framed(tail)))
+      Bool.or(uses(yes,kind),Bool.or(uses(no,kind),uses(tail,kind)))
+
+# Bit 0 binds global 10, bit 1 the literal 8 MiB upper bound.
+def limits(+code: W.Code) -> Nat:
+  Nat.add(Bool.pick(Nat,uses(code,GlobalLimit{}),1n,0n),Bool.pick(Nat,uses(code,FixedLimit{}),2n,0n))
 
 def scratch(code: W.Code) -> Nat:
   +code = code
-  Bool.pick(Nat,framed(code),W.allowance(code),0n)
+  Bool.pick(Nat,uses(code,FramePointer{}),W.allowance(code),0n)

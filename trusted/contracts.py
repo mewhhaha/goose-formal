@@ -350,8 +350,8 @@ def return_value(expr, capture, index=0):
     root = capture["functions"][index]
     slots = {p["slot"]: p for p in capture["symbols"].values()}
     params = [slots[i] for i in root["slots"]]
-    require(not root.get("reference") and len(root["results"]) == 1,
-            "returns expects one scalar result and no cursor state")
+    require(not root.get("reference") and root.get("revision") is None and len(root["results"]) == 1,
+            "returns expects one scalar result without updated receiver state")
     result = root["results"][0]
     kind, term = condition(expr, argument_types(root, params, capture))
     if result == 1:

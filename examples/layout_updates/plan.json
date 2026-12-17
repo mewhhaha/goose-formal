@@ -1,0 +1,32 @@
+[
+  {
+    "function": "save_width",
+    "proofs": "save_width",
+    "contracts": "save_width/conditions.json"
+  },
+  {
+    "function": "cached_width",
+    "proofs": "cached_width",
+    "contracts": "cached_width/conditions.json"
+  },
+  {
+    "function": "read_back",
+    "proofs": "read_back",
+    "contracts": "read_back/conditions.json"
+  },
+  {
+    "function": "repeated",
+    "proofs": "repeated",
+    "contracts": "repeated/conditions.json"
+  },
+  {
+    "function": "read_live",
+    "proofs": "read_live",
+    "contracts": "read_live/conditions.json"
+  },
+  {
+    "function": "read_copy",
+    "proofs": "read_copy",
+    "contracts": "read_copy/conditions.json"
+  }
+]
