@@ -1961,12 +1961,15 @@ evaluation, assignment and instruction selection to body proofs.
 bit to the low bits of a 32-bit or 64-bit Wasm result. It covers AND,
 OR, XOR and complement by XOR with an all-ones operand. Dropping the
 unused high bits preserves the answer for every pair of input patterns.
-[The checker](trusted/bitwise.py) matched 4,753 typed IR nodes at 4,748
-positions, including compound assignments. The remaining 52 nodes include
-37 unchecked copies and 15 with mixed or nonprimitive operands. The
-21 type and operation combinations passed 1,008 [runtime comparisons](tests/wordops.mjs)
-per build. These are operator proofs, with operand evaluation, implicit
-conversions, storage and instruction selection outside the claim.
+[The checker](trusted/bitwise.py) matched 4,768 typed IR nodes at 4,763
+positions, including compound assignments. The [mixed-width laws](src/MixedBits.bend)
+cover signed i32 extension, zero extension of u8 and masks checked to fit
+the destination. The source checker recomputes ten constant expressions.
+Two updates through u32 references use the u32 OR proof. The 27 models
+passed 1,272 [runtime comparisons](tests/wordops.mjs) per build. These
+are operator proofs. General operand evaluation, reference storage and
+instruction selection remain outside the claim. The 37 untyped rows
+contribute no operator proofs.
 
 ### Source token streams and keyword lookup
 

@@ -1085,6 +1085,8 @@ def growth(work):
             run(CLI, "replay", report["interner"])
             subprocess.run(["node", ROOT / "tests/wordops.mjs", GOOSEW, work,
                             report["shifts"], report["bitwise"]], check=True)
+            subprocess.run([sys.executable, ROOT / "tests/mixed_bits.py", GOOSEW, work / "wordops.goose",
+                            report["bitwise"]], check=True)
             subprocess.run(["node", ROOT / "tests/casts.mjs", GOOSEW, work, report["casts"]], check=True)
             subprocess.run([sys.executable, ROOT / "tests/control.py", report["control"]], check=True)
     compiler_driver(work, "growth", ["model.goose", "parallel.goose"],

@@ -1251,6 +1251,8 @@ def replay(path, kernel_only, current, check_calls=False, checkout=None, *, chec
     if archive["format"] in (modulecheck.FORMAT, modulecheck.TREE_FORMAT):
         return replay_module(path, archive, kernel_only, current, check_calls, check_group=check_group)
     for label, model in projection_models().items():
+        if label == "bitwise" and archive["format"] == model.Legacy.FORMAT:
+            model = model.Legacy
         if archive["format"] == model.FORMAT:
             if kernel_only:
                 raise ValueError(f"{label} replay requires the original source and compiler")

@@ -7,13 +7,30 @@ import { execFileSync } from "node:child_process";
 
 const [compiler, folder, shiftReceipt, bitsReceipt] = process.argv.slice(2);
 const shifts = JSON.parse(readFileSync(shiftReceipt)).shapes;
-const bits = JSON.parse(readFileSync(bitsReceipt)).shapes;
+const receipt = JSON.parse(readFileSync(bitsReceipt));
+const bits = receipt.shapes;
+const shapeOf = new Map(receipt.sites.map(([node,,,shape]) => [node,shape]));
+const masks = new Map();
+for (const [node,,value] of receipt.constants) {
+  const index = shapeOf.get(node);
+  assert.equal(bits[index][2], "constant");
+  if (!masks.has(index)) masks.set(index,new Set());
+  masks.get(index).add(value);
+}
 const types = [null, "bool", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"];
 const source = join(folder,"wordops.goose");
 writeFileSync(source,shifts.map(([ty,c,left],i) =>
   `export fn probe${i}(x: ${types[ty]}, n: ${types[c]}) -> ${types[ty]} { return x ${left ? "<<" : ">>"} n; }\n`
-).join("") + bits.map(([op,ty],i) => {
+).join("") + bits.map(([op,ty,mode],i) => {
   const name = types[ty];
+  if (mode === "signed-left") return `export fn bit${i}(x: i32, y: i64) -> i64 { return x | y; }\n`;
+  if (mode === "byte-right") return `export fn bit${i}(x: i64, y: u8) -> i64 { var z = x; z |= y; return z; }\n`;
+  if (mode === "reference") return `fn update${i}(z: u32&, y: u32) { z |= y; }
+export fn bit${i}(x: u32, y: u32) -> u32 { var z = x; update${i}(z, y); return z; }\n`;
+  if (mode === "constant") return [...masks.get(i)].map(value =>
+    `export fn bit${i}_${value}(x: ${name}) -> ${name} { return x ${op} (${value} << 0); }\n`
+  ).join("");
+  assert.equal(mode, undefined);
   const param = op === "~" ? "" : ", y: " + name;
   const expr = op === "~" ? "~x" : "x " + op + " y";
   return `export fn bit${i}(x: ${name}${param}) -> ${name} { return ${expr}; }\n`;
@@ -45,12 +62,18 @@ for (const level of ["-O0","-O2"]) {
   }
   console.log(level + " passed " + passed + " shifts for " + shifts.length + " typed operators.");
   let checked = 0;
-  for (const [i,[op,ty]] of bits.entries()) {
-    const top = 1n << BigInt(width(ty)-1);
-    const xs = new Set([0n,1n,-1n,top,top-1n,top+1n,0x5555555555555555n,0xaaaaaaaaaaaaaaaan].map(n => fit(ty,n)));
-    for (const x of xs) for (const y of (op === "~" ? [0n] : xs)) {
+  function samples(type) {
+    const top = 1n << BigInt(width(type)-1);
+    return new Set([0n,1n,-1n,top,top-1n,top+1n,0x5555555555555555n,0xaaaaaaaaaaaaaaaan].map(n => fit(type,n)));
+  }
+  for (const [i,[op,ty,mode]] of bits.entries()) {
+    const left = mode === "signed-left" ? 4 : ty;
+    const right = mode === "byte-right" ? 6 : ty;
+    const ys = mode === "constant" ? [...masks.get(i)].map(BigInt) : op === "~" ? [0n] : samples(right);
+    for (const x of samples(left)) for (const y of ys) {
       const expected = fit(ty,op === "~" ? ~x : op === "&" ? x&y : op === "|" ? x|y : x^y);
-      const actual = api["bit"+i](slot(ty,x),slot(ty,y));
+      const actual = mode === "constant" ? api[`bit${i}_${y}`](slot(left,x))
+        : api["bit"+i](slot(left,x),slot(right,y));
       assert.equal(actual,slot(ty,expected),`bit${i}(${x},${y})`);
       checked++;
     }
