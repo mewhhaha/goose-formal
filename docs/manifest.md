@@ -28,6 +28,36 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## Expansion queries and pool paths
+
+At `45474da`, Gooxedo replayed **316 of 2,803** functions (11.27%) at
+`-O2` on `goose-to-wasm` commit `2ac9298`. **2,487 remain unverified**.
+All earlier proofs passed. The two additions have entry conditions.
+Totals are 169 without a condition and 147 with one. Of 251 captured
+call pairs, 161 are unconditional, 64 have matching conditions and 26
+refer to specializations.
+
+* [`expansion_query`](../examples/static_views/query) classifies a
+  copied node with three inlined token comparisons. The proof checks
+  the literal bytes and the integer result. Focused checks covered
+  349 returns and ten traps.
+* [`opt_pool_path`](../examples/records/pool_path) reads the program
+  table and revises a different record. The proof follows the chosen
+  receiver across additional arguments. Focused checks covered
+  128 whole-memory results, four traps and three rejected overlaps.
+
+Both checks rejected changes in the original IR and Wasm, as well as
+recompiled source changes. The compiler build took 672 seconds with
+five workers and replay took 651. Replay checked 264 runtime cases,
+five compiled programs and the compiler self-build. M0 through M6,
+the compiler mutation checks and specialization checks passed.
+
+Of 321 source projections, five decode but still need proofs. These
+are `cg_byte_record`, `lin_var_named`, `lin_is_storage_place`,
+`operation_field_operand` and `operation_array_operand`. They remain
+in the [queue](coverage-plan.md). The [guarded floating division](passes.md#floating-division-in-the-optimizer)
+and the checks on default arguments are separate from body counts.
+
 ## Signed lookups and conditional decisions
 
 At `4609993`, Gooxedo replayed **314 of 2,803** functions (11.20%) at
