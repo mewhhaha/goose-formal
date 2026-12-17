@@ -43,7 +43,7 @@ def run(+remaining: Nat, +ops: W.Code, ls: W.Locals, +m: Nat) -> W.Flow:
   step = W.scheduled(remaining,ops,ls,W.Plain{W.Saved{}},m)
   W.rounds(remaining,ops,step,m)
 
-def ended_with(f: W.Flow, m: Nat, limit: Nat) -> {W.limited(W.End{},f,m,limit) == f : W.Flow}:
+def ended_in(f: W.Flow, m: Nat, limit: Nat, budget: Nat) -> {W.limited_in(W.End{},f,m,limit,budget) == f : W.Flow}:
   match f:
     case W.Run{a,b,c}:
       {==}
@@ -55,6 +55,9 @@ def ended_with(f: W.Flow, m: Nat, limit: Nat) -> {W.limited(W.End{},f,m,limit) =
       {==}
     case W.Trap{}:
       {==}
+
+def ended_with(f: W.Flow, m: Nat, limit: Nat) -> {W.limited(W.End{},f,m,limit) == f : W.Flow}:
+  ended_in(f,m,limit,W.scratch())
 
 def ended(f: W.Flow, m: Nat) -> {W.exec(W.End{},f,m) == f : W.Flow}:
   ended_with(f,m,10n)

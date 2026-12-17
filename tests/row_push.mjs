@@ -1,6 +1,7 @@
 // Check the complete memory effect of each optimized M1 body, including
 // the arena cursor, packed payload and preserved table prefix.
 import assert from "node:assert/strict";
+import { operands } from "./operands.mjs";
 import { expose } from "./expose.mjs";
 
 // Arguments and non-default cells after new_node returns. Exercise both
@@ -177,6 +178,9 @@ function exercise(module, name, stride, used, room, growStack = false, leaf = le
 }
 
 export function checkRowPush(original, name, wasm) {
+  if (name === "operation_array_operand" || name === "operation_field_operand") {
+    return operands(compile(original, wasm.function_index), name, wasm);
+  }
   const stride = updates[name] ? 64 : {
     ...byValue, revise_item: 24, new_node: 64, operation_ident: 64, parse_node: 64, life_new_set: 37, cg_local: 8,
   }[name];

@@ -1173,6 +1173,9 @@ def compiler_runtime(name, folder):
         record_transfer.pool_path(folder)
     elif name in ("check_place_root", "check_reference_kind", "append_child"):
         node_walks.check(folder)
+    elif name in ("operation_field_operand", "operation_array_operand"):
+        import operands
+        operands.check(folder)
     elif name in ("lin_var_named", "lin_is_storage_place"):
         import linear_lookup
         linear_lookup.check(folder)

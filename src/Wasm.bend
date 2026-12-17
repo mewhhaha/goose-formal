@@ -638,6 +638,13 @@ def row_pointer(base: Nat, +stride: Nat, columns: Slot, rows: List<&2,List<&2,Na
 def match_address(state: State, base: Nat, stride: Nat, columns: Slot, rows: List<&2,List<&2,Nat>>,
                   index: Nat) -> Slot:
   match state:
+    case Writing{sp,prefix,suffix,n,pos,cap,area}:
+      # This descriptor still denotes the original, immutable prefix.
+      # A descriptor reloaded after publication uses PublishedBase.
+      match columns:
+        case Reserved{Batch{count,layout}}: row_pointer(base,stride,layout,rows,index)
+        case Reserved{layout}: row_pointer(base,stride,layout,rows,index)
+        case cols: row_pointer(base,stride,cols,rows,index)
     case Revising{sp,xs,top,snapshot}:
       # Only the writable table may yield an Existing pointer. The
       # others read their own input rows even at the same numeric index.
@@ -1943,6 +1950,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     # suffix ordinals is exact under the non-overflowing u32 header ABI.
     case Ge64{} Push{SavedLength{y,j},Push{SavedLength{x,i},s}}:
       Run{ls,Push{Flag{Bool.not(Nat.is_lt(i,j))},s},state}
+    # An external index into the old prefix is an ordinary unsigned
+    # value. It must be checked against the length, not a row ordinal.
+    case Ge64{} Push{SavedLength{length,0n},Push{Long{i},s}}:
+      Run{ls,Push{Flag{Nat.is_ge(i,length)},s},state}
     case Wrap64{} Push{Published{stride,cols,n,value},s}:
       Run{ls,Push{PublishedBase{stride,cols},s},state}
     case Wrap64{} Push{SavedLength{n,i},s}:
@@ -2661,13 +2672,25 @@ def observe_write(image: Slot, prefix: List<&2,Nat>, suffix: List<&2,Nat>, lengt
       ok = Bool.and(Nat.is_eq(n,S.count(ys)),Nat.is_eq(pos,S.count(ys)))
       S.choose(S.bit(ok),S.Good{S.Buffer{xs,ys}},S.Fault{})
 
+# The reservation is the maximum over returning branches. Count the
+# completed rows without evaluating the individual cell payloads.
+def publications(added: List<&2,List<&2,S.Cell>>) -> Nat:
+  match added:
+    case Nil{}: 0n
+    case h <> t: 1n+publications(t)
+
+def complete_batch(+n: Nat, +limit: Nat, +stride: Nat, count: Nat, cursor: Nat, cap: Nat) -> Bool:
+  full = Bool.and(Nat.is_eq(cap,Nat.mul(limit,stride)),Nat.is_eq(cursor,Nat.mul(n,stride)))
+  used = Bool.and(Nat.is_lt(0n,n),Bool.and(Nat.is_le(n,limit),Nat.is_eq(n,count)))
+  Bool.and(full,used)
+
 # Decode an ABI result only when the original global has been restored.
 def observe(f: Flow) -> S.Value:
   match f:
     case Run{ls,EmptyStack{},Revising{Saved{},rows,0n,Unknown{}}}: S.table(rows)
     case Run{ls,EmptyStack{},Linking{st,fields,rows,edit}}: link_result(st,fields,rows,edit)
-    case Run{ls,Push{idx,EmptyStack{}},Writing{Saved{},Nil{},Nil{},n,+cursor,cap,Area{0n,mem,Building{stride,+limit,layout,cols,xs,Nil{},False{},added}}}}:
-      exact = Bool.and(Nat.is_eq(n,limit),Bool.and(Nat.is_eq(cursor,cap),Nat.is_eq(cursor,Nat.mul(limit,stride))))
+    case Run{ls,Push{idx,EmptyStack{}},Writing{Saved{},Nil{},Nil{},n,cursor,cap,Area{0n,mem,Building{stride,limit,layout,cols,xs,Nil{},False{},+added}}}}:
+      exact = complete_batch(n,limit,stride,publications(added),cursor,cap)
       S.choose(S.bit(exact),appended(idx,materialized_rows(added,xs)),S.Fault{})
     case Run{ls, EmptyStack{}, Editing{Saved{}, fields}}:
       snapshot(fields)

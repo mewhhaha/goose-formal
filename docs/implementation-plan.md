@@ -227,6 +227,26 @@ later push aborts. For example, when two rows fit in `operation_index`,
 the index already has its flag and left link, and its right link is
 still unset.
 
+Two operand constructors compose the type walk with these appends.
+They follow type references, require a valid terminal type, and
+return the old node length `n` with the complete updated table.
+The [source and call proofs](../src/OperandSafety.bend) check the
+conditions of the selected constructors. The [Wasm proof](../src/OperandMachine.bend)
+also accounts for a failed lookup or an exhausted visit budget.
+Native termination requires the acyclic path in the entry contract.
+
+| Caller | Type at the endpoint | Appended rows | Maximum reservation |
+|---|---|---|---:|
+| [operation_array_operand](../examples/row_push/array_operand) | Array or slice | Synthetic index, base identifier and index identifier | 192 bytes |
+| [operation_field_operand](../examples/row_push/field_operand) | Struct | Member with the original field token, then the base identifier | 128 bytes |
+
+Other types produce just the base identifier. The entry conditions
+conservatively require the inputs and new links for the larger result
+to fit signed i32 even on the short branch. The field contract requires
+a valid original node. The [execution tests](../tests/operands.mjs) also
+exercise an invalid field on the short branch and check that all unused
+space stays unchanged.
+
 Two [proofs that read a second table](../src/NodeProjection.bend) keep
 that table available through the node writes.
 [`coro_frame_field`](../examples/row_push/frame) reads the name token

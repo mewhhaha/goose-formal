@@ -304,9 +304,13 @@ returning branches. The receipt records the total byte requirement in
 to 255 rows and requires the byte count to fit in u32.
 The [kernel audit](../trusted/kernel.py) checks both reservation fields
 against the captured count and physical stride and binds the reservation
-to the machine inputs. A successful execution must publish exactly the
-reserved number of rows. Paths that append different numbers of rows
-need separate treatment.
+to the machine inputs. A call returning an index and updated table must
+publish at least one complete row. Each branch can publish up to the
+reserved number. The returned row count must match the published
+suffix and the cursor must advance by that count times the stride.
+For example, the array operand constructor reserves three rows, then
+appends either one identifier or an index node and two identifiers.
+Unused capacity stays outside the returned table.
 
 The arena cursor must start at the first free row. The length must be
 able to increase by the full count without u32 overflow. The reserved
@@ -314,6 +318,14 @@ region, header length and cursor must be writable and disjoint from one
 another, existing rows, scratch space and other live fields. The table
 base must stay fixed and the forwarding list must be empty. Relocation
 and writes to the original prefix are outside this profile.
+
+An original descriptor still reads the original rows. For example,
+[`operation_field_operand`](../examples/row_push/field_operand) compares
+the field index against the old length and reads the signed i32 token
+at byte 20 of the 64-byte node. The interpreter checks the address
+stride and projects the original column without granting write access
+to it. After publication, a reloaded descriptor can also address newly
+appended rows by saved index.
 
 The [interpreter](../src/Wasm.bend) checks each packed scratch row in
 column order. It requires a full copy at the next free address, a cursor

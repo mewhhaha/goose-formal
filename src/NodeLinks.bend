@@ -85,21 +85,33 @@ def three(+xs: List<&2,List<&2,Nat>>, +a: List<&2,S.Cell>, +b: List<&2,S.Cell>, 
          S.prepend_row(h,_) : S.Value}
       {==}
 
-def changed(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat, +c: Nat, +v: Nat,
+# Leave every other projected field in place across an edit.
+def frame(extra: S.Atom,xs: List<&2,List<&2,Nat>>) -> S.Value:
+  S.put(4n,S.table(xs),S.Good{extra})
+
+def changed(+extra: S.Atom, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat, +c: Nat, +v: Nat,
             ok: {S.set_row(xs,i,c,v) == S.table(ys) : S.Value}) ->
-  {write(owner(xs),S.word(i),c,S.word(v)) == owner(ys) : S.Value}:
-  %ok : {S.update(S.set_row(xs,i,c,v),owner(xs),4n) == S.update(_,owner(xs),4n) : S.Value}
+  {write(frame(extra,xs),S.word(i),c,S.word(v)) == frame(extra,ys) : S.Value}:
+  %ok : {S.update(S.set_row(xs,i,c,v),frame(extra,xs),4n) == S.update(_,frame(extra,xs),4n) : S.Value}
   {==}
 
 # Resume the source continuation with the complete updated receiver.
+def framed(+extra: S.Atom, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat, +c: Nat,
+           +x: S.Value, +v: Nat, rest: @+p:S.Value -> S.Value, +goal: S.Value,
+           cast_ok: {x == S.word(v) : S.Value},
+           ok: {S.set_row(xs,i,c,v) == S.table(ys) : S.Value},
+           next: {rest(frame(extra,ys)) == goal : S.Value}) ->
+  {S.chain(write(frame(extra,xs),S.word(i),c,x),rest) == goal : S.Value}:
+  %Equal.sym(S.Value,x,S.word(v),cast_ok) :
+    {S.chain(write(frame(extra,xs),S.word(i),c,_),rest) == goal : S.Value}
+  %Equal.sym(S.Value,write(frame(extra,xs),S.word(i),c,S.word(v)),frame(extra,ys),changed(extra,xs,ys,i,c,v,ok)) :
+    {S.chain(_,rest) == goal : S.Value}
+  next
+
 def follow(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat, +c: Nat,
            +x: S.Value, +v: Nat, rest: @+p:S.Value -> S.Value, +goal: S.Value,
            cast_ok: {x == S.word(v) : S.Value},
            ok: {S.set_row(xs,i,c,v) == S.table(ys) : S.Value},
            next: {rest(owner(ys)) == goal : S.Value}) ->
   {S.chain(write(owner(xs),S.word(i),c,x),rest) == goal : S.Value}:
-  %Equal.sym(S.Value,x,S.word(v),cast_ok) :
-    {S.chain(write(owner(xs),S.word(i),c,_),rest) == goal : S.Value}
-  %Equal.sym(S.Value,write(owner(xs),S.word(i),c,S.word(v)),owner(ys),changed(xs,ys,i,c,v,ok)) :
-    {S.chain(_,rest) == goal : S.Value}
-  next
+  framed(S.EmptyRecord{},xs,ys,i,c,x,v,rest,goal,cast_ok,ok,next)

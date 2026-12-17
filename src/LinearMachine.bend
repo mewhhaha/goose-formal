@@ -19,11 +19,8 @@ def caller(f: W.Flow,m: Nat,limit: Nat) -> S.Value:
 def post(i: Nat,ls: W.Locals,m: Nat,limit: Nat) -> S.Value:
   caller(W.Run{ls,W.Push{W.Long{i},W.EmptyStack{}},W.Plain{W.Saved{}}},m,limit)
 
-def finish(f: W.Flow,ls: W.Locals,+m: Nat,+limit: Nat) -> S.Value:
-  no : W.Code = W.Step{W.Get{3n},W.Step{W.Set{2n},W.Step{W.Br{0n},W.End{}}}}
-  done : W.Code = W.Step{W.Get{5n},W.Step{W.WriteSP{},W.Step{W.Get{2n},W.End{}}}}
-  exit = W.limited(done,W.leave(W.limited(no,W.leave(f),m,limit)),m,limit)
-  caller(W.resume(exit,ls),m,limit)
+def finish(f: W.Flow,ls: W.Locals,m: Nat,limit: Nat) -> S.Value:
+  Frame.finish(T.code(),f,ls,m,limit)
 
 def record(xs: List<&2,List<&2,Nat>>,p: Nat,d: Nat,h: Nat) -> W.Slot:
   W.get(T.inputs(xs,Nil{},Nil{},0n,p,0n,d,h,0n,0n),0n)

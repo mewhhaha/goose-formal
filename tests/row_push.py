@@ -22,6 +22,8 @@ ROW_ARGUMENTS = {"parse_append_node": 64, "add_type": 180}
 def laws(work):
     for path in (ROOT / "src").glob("*.bend"):
         shutil.copyfile(path, work / path.name)
+    shutil.copyfile(ROOT / "tests/row_publication.bend", work / "row_publication.bend")
+    subprocess.run(["bend", "row_publication.bend", "--verdict"], check=True, cwd=work)
     source = work / "RowPush.bend"
     cmd = ["bend", source.name, "--verdict"]
     subprocess.run(cmd, check=True, cwd=work)
