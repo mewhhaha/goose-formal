@@ -171,3 +171,76 @@ export function codegenQuery(name, call, programTables) {
   }
   console.log(name, "passed", count, "codegen decisions and", faults, "faults");
 }
+
+// Expected widths are specified with each fixture independently of
+// the size helper. Two array pairs change answer when cg_wide changes.
+export function arrayDisjoint(call, programTables, address) {
+  const max = (1n << 63n) - 1n, high = 1n << 32n;
+  const types = [];
+  function add(kind, overrides = {}, narrow = overrides.size ?? 0n, wide = narrow) {
+    return BigInt(types.push({kind, element: -1n, size: 0n, count: 0n, flags: 0n, array: 0n, storage: 0n,
+                              ...overrides, widths: [narrow, wide]}) - 1);
+  }
+  add(6n); // slice
+  add(3n, {count: 32n, size: 4n});
+  add(3n, {count: 32n, size: 4n, flags: 1n});
+  add(3n, {count: 32n, size: 4n, flags: high});
+  add(3n, {count: 31n, size: 4n});
+  add(3n, {count: 32n, size: 4n, storage: 1n}, 8n);
+  add(3n, {count: 32n, size: 8n});
+  add(3n, {count: min, size: 4n, flags: min});
+  add(3n, {count: max, size: 4n, flags: max});
+  add(3n + high, {size: 4n, flags: 1n});
+  add(3n + high, {size: 4n});
+  add(10n, {size: 1n}, 8n);
+  add(5n, {size: 7n, array: 1n});
+  const owner = add(5n, {size: 7n, array: 1n}, 24n, 48n);
+  const small = add(5n, {size: 24n, array: 2n});
+  const large = add(5n, {size: 48n});
+  add(5n, {count: -1n, array: 2n}, 24n, 48n);
+  add(10n, {size: 8n});
+  add(8n, {}, 1n);
+  add(8n, {size: 1n});
+  add(9n, {}, 1n);
+  add(9n, {}, 1n);
+  add(6n, {size: 2n});
+  add(7n);
+  add(7n, {flags: 1n});
+  const wrappers = types.map((_, element) => add(5n, {element: BigInt(element)}));
+  for (const element of [min, -1n, high, max, BigInt(types.length + 5)]) add(5n, {element});
+  add(5n + high, {element: 1n});
+  let cases = 0, hits = 0;
+  for (const n of [0, 13, types.length - 1, types.length]) {
+    const {p, bytes, readOnly} = programTables([], types.slice(0, n), []);
+    const ids = [min, -1n, ...Array.from({length: n + 1}, (_, i) => BigInt(i)), high, max];
+    const valid = i => i >= 0n && i < n;
+    for (const w of [0, 1]) {
+      bytes[address] = w;
+      function expected(i, j) {
+        if (!valid(i) || !valid(j)) return false;
+        const x = types[i], y = types[j];
+        if (x.kind !== 5n || y.kind !== 5n) {
+          return (x.kind === 5n && y.kind === 6n) || (x.kind === 6n && y.kind === 5n);
+        }
+        if (!valid(x.element) || !valid(y.element) || x.element === y.element) return false;
+        const a = types[x.element], b = types[y.element];
+        if (a.kind !== b.kind || a.widths[w] !== b.widths[w]) return true;
+        if (a.kind === 8n || a.kind === 9n) return true;
+        return a.kind === 3n && (a.count !== b.count || ((a.flags ^ b.flags) & 1n) !== 0n);
+      }
+      readOnly(() => {
+        for (const i of ids) for (const j of ids) {
+          const result = call(p, i, j);
+          assert.equal(result, Number(expected(i, j)), `type pair ${i}, ${j} at length ${n}, wide ${w}`);
+          hits += result;
+          cases++;
+        }
+        if (n === types.length) {
+          assert.equal(call(p, wrappers[owner], wrappers[small]), w);
+          assert.equal(call(p, wrappers[owner], wrappers[large]), 1 - w);
+        }
+      });
+    }
+  }
+  console.log(`cg_hoist_array_types_disjoint passed ${cases} returns, including ${hits} positive decisions`);
+}

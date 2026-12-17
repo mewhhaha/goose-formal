@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { checkRowPush } from "./row_push.mjs";
-import { codegenQuery } from "./codegen_queries.mjs";
+import { arrayDisjoint, codegenQuery } from "./codegen_queries.mjs";
 import { byteRecord } from "./byte_record.mjs";
 import { linearLookup } from "./linear_lookup.mjs";
 import { lifetimeRoot, rootClass } from "./lifetime_roots.mjs";
@@ -909,6 +909,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
 } else if (["cg_borrowed_sequence", "cg_fresh_aggregate_expr", "cg_temp_node_pins",
             "cg_call_sroa_return", "cg_terminal"].includes(name)) {
   codegenQuery(name, call, programTables);
+} else if (name === "cg_hoist_array_types_disjoint") {
+  arrayDisjoint(call, programTables, signature.globals[0].address);
 } else if (name === "opt_key_unsigned_raw") {
   const types = [];
   for (const kind of [3, 2, 4, -1, 3n + (1n << 32n)]) {

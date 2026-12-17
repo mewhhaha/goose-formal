@@ -792,6 +792,7 @@
   {"function": "check_specialization_head", "module": "checker.goose", "proofs": "checker/head"},
   {"function": "check_spec_hash_head", "module": "checker.goose", "proofs": "checker/hash_head",
    "contracts": "checker/hash_head/conditions.json"},
+  {"function": "cg_hoist_array_types_disjoint", "module": "codegen.goose", "proofs": "codegen/array-disjoint"},
   {"function": "cg_unsigned", "module": "codegen.goose", "proofs": "tables/wasm-unsigned"},
   {"function": "opt_type_unsigned", "module": "optimizer.goose", "proofs": "tables/unsigned"},
   {"function": "cg_enum_image", "module": "codegen.goose", "proofs": "tables/queries"},

@@ -1170,6 +1170,9 @@ def compiler_runtime(name, folder):
         packing.check(folder, json.loads((folder / "receipt.json").read_bytes()))
     elif name in memo_updates.CASES:
         memo_updates.check(folder)
+    elif name == "cg_hoist_array_types_disjoint":
+        import array_disjoint
+        array_disjoint.check(folder)
     elif name == "cg_byte_record":
         import byte_record
         byte_record.check(folder)

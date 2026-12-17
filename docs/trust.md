@@ -275,6 +275,31 @@ compares the proof to the archive.
 Neither route adds top-level body credit. Unchecked callers still need to establish each callee's
 preconditions and storage assumptions.
 
+### Reusing a scalar return
+
+[`cg_hoist_array_types_disjoint`](../examples/codegen/array-disjoint)
+compares array element types before the compiler considers moving a
+load. Both signed type IDs and the `cg_wide` flag are symbolic inputs.
+The [decision](../src/ArrayDecision.bend) covers invalid IDs, the
+slice/array distinction and element comparisons by kind, size,
+nominal identity, integer width and signedness.
+
+The two size queries and two unsigned queries use the callee bodies in
+the caller's own instruction tree. [ScalarCall](../src/ScalarCall.bend)
+proves that a successful scalar projection selects a return with one
+`i64` or Boolean and the original stack pointer. A trap, a different
+stack shape or a pending memory edit cannot provide that evidence.
+[CallPath](../src/CallPath.bend) restores pending operands and carries
+the selected result through enclosing blocks. The proof checks that
+rejoining the [instruction sequences](../src/ArrayResult.bend)
+recovers the exact decoded tree. The split positions are specific to
+the checked build. A change to the generated code can require a new
+proof.
+
+This proves the compiler's decision procedure under the existing
+memory and ABI assumptions. A separate [pass obligation](https://github.com/mewhhaha/goose-formal/issues/118)
+concerns which locations a store can change when a load moves.
+
 ### Saved indices and table updates
 
 The [M1 rule](implementation-plan.md#m1--first-delivery) covers a push
