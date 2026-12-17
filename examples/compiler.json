@@ -203,6 +203,7 @@
   {"function": "cg_memo_get", "module": "codegen.goose", "proofs": "memo/get", "contracts": "memo/get/conditions.json"},
   {"function": "cg_type_kind", "module": "codegen.goose", "proofs": "tables/kind"},
   {"function": "cc_kind", "module": "codegen_c_storage.goose", "proofs": "tables/kind"},
+  {"function": "cc_function_result", "module": "codegen_c.goose", "proofs": "tables/function_result", "contracts": "tables/function_result/conditions.json"},
   {"function": "life_covers", "module": "checker_lifetimes.goose", "proofs": "lifetimes/covers"},
   {"function": "life_future_hash_match", "module": "checker_lifetimes.goose", "proofs": "lifetimes/future"},
   {"function": "check_specialization_head", "module": "checker.goose", "proofs": "checker/head"},

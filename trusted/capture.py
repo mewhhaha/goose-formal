@@ -2819,10 +2819,13 @@ class Projection:
             else:
                 values.append(self.term(a["id"], scope))
         require(len(args) == len(target["params"]) and
-                all(a["type_id"] == ty or
+                all(a["type_id"] == ty or (a["type_id"], ty) == (4, 5) or
                     (ty == target.get("frozen_slice_id") and byte_view(row(self.types, a["type_id"])))
                     for a, ty in zip(args[len(borrowed):], target["params"][len(borrowed):]))
                 and ([n["type_id"]] if results is None else results) == target["results"], "call signature mismatch")
+        for i, t in enumerate(target["params"]):
+            if t == 5 and args[i]["type_id"] == 4:
+                values[i] = f"G.Widen32{{{values[i]}}}"
         # The bounded loop profile binds a word to its 64-bit machine
         # pattern at every entry, including calls from another writer.
         if target.get("counter_loop") or target.get("writer", {}).get("loop_bound"):
@@ -2833,7 +2836,8 @@ class Projection:
         # corresponding call. The operands here can only be immutable
         # names and a literal, and all are checked by term() above.
         check = None
-        if target["params"] == [12, 5] and args[0]["kind"] == 17 and args[1]["kind"] == 19:
+        if (target["params"] == [12, 5] and args[0]["kind"] == 17
+                and args[1]["kind"] == 19 and args[1]["type_id"] == 5):
             at = args[1]
             if (row(self.tokens, at["token"])["text"] == "+"
                     and row(self.nodes, at["left"])["kind"] == 17

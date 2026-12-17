@@ -1142,7 +1142,8 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             while arg_id >= 0 && param_id >= 0 {
                 let formal = ir.types[ir.nodes[param_id].ty];
                 let actual = ir.types[ir.nodes[arg_id].ty];
-                if ir.nodes[arg_id].ty != ir.nodes[param_id].ty &&
+                let widen = ir.nodes[arg_id].ty == I32 && ir.nodes[param_id].ty == I64;
+                if ir.nodes[arg_id].ty != ir.nodes[param_id].ty && !widen &&
                    !(formal.kind == 7 && formal.flags == 4 && actual.kind == 7 && actual.flags == 0 &&
                      formal.element == actual.element && projected(ir, ir.nodes[param_id].ty)) &&
                    !(formal.flags == 4 && formal.array_kind == 5 && byte_slice(formal) &&
@@ -1157,14 +1158,15 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                     out.append(str("v", record_local(c, ir.nodes[arg_id])));
                 } else if arg_id == guarded {
                     emit_sum(c, ir.nodes[arg_id], work, out);
-                } else if (ir.nodes[param_id].ty == I64 || ir.nodes[param_id].ty == U64) && has_loop(ir, f) {
-                    // Preserve the same parameter bit pattern as a direct
-                    // invocation of the bounded loop, including slice lengths.
-                    out.append("S.apply(~S.narrow, S.word(64n), ");
-                    expr(c, arg_id, work, out);
-                    out.push(')');
                 } else {
+                    // Convert the signed argument before binding its bit
+                    // pattern at a bounded loop entry.
+                    let bits = (ir.nodes[param_id].ty == I64 || ir.nodes[param_id].ty == U64) && has_loop(ir, f);
+                    if bits { out.append("S.apply(~S.narrow, S.word(64n), "); }
+                    if widen { out.append("S.widen32("); }
                     expr(c, arg_id, work, out);
+                    if widen { out.push(')'); }
+                    if bits { out.push(')'); }
                 }
                 arg_id = ir.nodes[arg_id].next;
                 param_id = ir.nodes[param_id].next;

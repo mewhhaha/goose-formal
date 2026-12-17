@@ -901,6 +901,25 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     }
   });
   console.log(`${name} passed ${count} type and element cases.`);
+} else if (name === "cc_function_result") {
+  const types = [];
+  for (const kind of [10, 9, 11, 0, -1, 1n << 32n | 10n]) {
+    for (const element of [0n, 123n, -1n, -(1n << 63n), (1n << 63n) - 1n]) {
+      types.push({kind, element, count: 93n});
+    }
+  }
+  const nodes = [-1, -2147483648, ...types.keys(), types.length, 2147483647].map(type => ({type}));
+  const {p, readOnly} = programTables(nodes, types, []);
+  readOnly(() => {
+    for (const [i, node] of nodes.entries()) {
+      const t = types[node.type];
+      assert.equal(call(p, BigInt(i)), t?.kind === 10 ? t.element : 0n);
+    }
+    for (const i of [-1n, BigInt(nodes.length), 1n << 32n, -(1n << 63n)]) {
+      assert.throws(() => call(p, i), /unreachable|unexpected import call/);
+    }
+  });
+  console.log(name, "passed", nodes.length, "type lookups and 4 invalid node indices");
 } else if (name === "check_index_value") {
   const types = [
     {kind: 3, indexType: 0}, {kind: 3, indexType: -1}, {kind: 4, indexType: 1},

@@ -7,6 +7,13 @@ from changes import checked_rows, reject_ir, reject_wasm
 from trusted.layout import checked_signature
 
 CASES = {
+    "cc_function_result": [
+        ("pass an unsigned ID to cc_kind", "2007ac2104", "2007ad2104"),
+        ("index elements with an unsigned ID", "2007ac2204", "2007ad2204"),
+        ("accept the adjacent tag", "420a52450d00", "420b52450d00"),
+        ("return count instead of element", "41086a410810fd17410810fd172903002102",
+         "41106a410810fd17410810fd172903002102"),
+    ],
     "wchk_op_bucket_key": [
         ("return words in reverse order", "200420050b", "200520040b"),
         ("change first kind multiplier", "42b1f3ddf1097e", "42b2f3ddf1097e"),
@@ -63,7 +70,17 @@ def check(folder):
     name = record["function"]
     ir, root, captured = checked_rows(folder)
     nodes = ir["nodes"]
-    if name == "wchk_op_bucket_key":
+    if name == "cc_function_result":
+        target = nodes[captured.evidence["functions"][1]["root"]]
+        call, = [n for n in nodes.values() if n["kind"] == 20 and n["symbol"] == target["symbol"]]
+        arg = nodes[nodes[call["first"]]["next"]]
+        param = nodes[nodes[target["first"]]["next"]]
+        assert arg["type_id"] == 4 and param["type_id"] == 5
+        reject_ir(ir, root, [
+            (arg, "type_id", 8), (arg, "type_id", 5), (arg, "coerced_type", 9),
+            (param, "type_id", 3), (param, "type_id", 9), (call, "type_id", 4),
+        ])
+    elif name == "wchk_op_bucket_key":
         assert record["signature"]["results"] == [9, 9] and record.get("contracts") is None
         signature = captured.evidence["functions"][0]
         params = b"\x7f\x7e\x7e\x7e"
