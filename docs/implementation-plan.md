@@ -400,6 +400,19 @@ binding. The result agrees with the unguarded source even for
 failing inputs. [The laws](../examples/memo/size_class/LAWS.bend)
 also specify the stale-hit behavior independently of this domain.
 
+The [image search proof](../src/ImageWasm.bend) covers a second
+recursive pattern. `cc_image_fields` can descend into an array
+element before any loop or search non-padding fields until a child
+returns true. The [linker proof](../src/ImageCode.bend) checks both
+calls against the original body. The [field step](../src/ImageStep.bend)
+distinguishes a skipped child, a fault, an early return and a continued
+scan. [The contract](contracts.md#ranked-image-searches) guarantees
+a Boolean answer. The [source](../src/ImageSource.bend) and execution
+theorems also cover failed reads and exhausted budgets. The
+[tests](../tests/image_fields.py) exercise 18 input graphs and
+re-quote eight changes to the optimized code, including wrong
+child keys and a change to the early exit.
+
 The [contract tests](../tests/ranked_layout.py) compare four small
 cases with kernel reductions. A diagnostic evaluator exercises twelve
 closed expressions in the exported book using compact natural numbers

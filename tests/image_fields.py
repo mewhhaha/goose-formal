@@ -99,6 +99,36 @@ def graph(path, body):
     print("Rejected four independent changes to the image decision")
 
 
+def execution(path, ir, body, raw, source, indices, meta):
+    # Re-quote each valid changed module from scratch. Refute the
+    # specific execution lemma without relying on an old byte binding.
+    changes = [
+        ("2000200441b40110fd1741086a", "2000200441b40110fd1741106a", "ImageArray", "load"),
+        ("420251", "420151", "ImageArray", "load"),  # limited mode
+        ("41306a", "41206a", "ImageCall", "invoke"),  # next as type
+        ("41206a", "41306a", "ImageCall", "guard"),  # type as next
+        ("4280802083420052", "4280801083420052", "ImageCall", "guard"),
+        ("410121020c03", "410121020c02", "ImageCall", "found"),
+        ("410121020c01", "410021020c01", "ImageQuery", "load"),
+        ("2003240120020b", "2002240120020b", "ImageExit", "unlock"),
+    ]
+    start, end = meta["instruction_offset"], meta["end_offset"]
+    for old, new, library, lemma in changes:
+        before, after = bytes.fromhex(old), bytes.fromhex(new)
+        assert raw[start:end].count(before) == 1, old
+        changed = raw[:start] + raw[start:end].replace(before, after) + raw[end:]
+        subprocess.run(["node", "-e", "new WebAssembly.Module(require('fs').readFileSync(0))"],
+                       input=changed, check=True)
+        other = wasm.decode(ir, body, source, indices, layout(changed))
+        quote, _ = other.modules(body, manual=True)
+        (path / "Target.bend").write_text(quote.partition("law execution:")[0])
+        trial = subprocess.run(["bend", library + ".bend", "--check-only"], cwd=path, text=True,
+                               capture_output=True, timeout=120)
+        output = trial.stdout + trial.stderr
+        assert trial.returncode and f"Location: {lemma}\n" in output, (old, output[-600:])
+    print(f"Rejected {len(changes)} freshly quoted changes to the image search")
+
+
 def check(ir, root, checked, binary, indices):
     with tempfile.TemporaryDirectory() as work:
         path = Path(work)
@@ -115,9 +145,10 @@ def check(ir, root, checked, binary, indices):
         quoted, _ = target.modules(body, manual=True)
         declarations, label, _ = quoted.partition("law execution:")
         assert label and "law direct:" in declarations and "law backedge:" in declarations
-        (path / "Target.bend").write_text(declarations)
+        (path / "Target.bend").write_text(quoted.partition("law compiled:")[0])
+        shutil.copyfile(ROOT / "examples/memo/image_fields/BACKEND.bend", path / "BACKEND.bend")
         (path / "Checked.bend").write_text("import Base\nimport ./Target.bend as T\n"
-                                          "import ./ImageSource.bend as A\n")
+                                          "import ./BACKEND.bend as A\n")
         run(path, "Checked.bend", "--verdict")
         run(path, "Checked.bend", "-o", "Proof.bendtt")
         book = (path / "Proof.bendtt").read_text()
@@ -159,6 +190,7 @@ def check(ir, root, checked, binary, indices):
                            input=changed, check=True)
             reject("instructions differ", kernel.audit_encoding, book, changed, meta)
             reject("two direct recursive calls", wasm.decode, ir, body, source, indices, layout(changed))
+        execution(path, ir, body, raw, source, indices, meta)
         print(f"Checked both child keys and {end-start} optimized bytes, rejected both retargeted calls")
         # These callers contain the revised size query and the read-only search.
         (path / "Checked.bend").write_text("import Base\nimport ./Capture.bend as C\n"

@@ -73,6 +73,8 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "QueryEffect.bend", "QueryWrite.bend", "QueryGuards.bend", "QueryUpdate.bend",
                      "ImageAgreement.bend",
                      "ImageRule.bend", "ImageGraph.bend", "ImageSource.bend",
+                     "ImageCode.bend", "ImageFrame.bend", "ImageExit.bend", "ImageScan.bend", "ImageCall.bend",
+                     "ImageStep.bend", "ImageHead.bend", "ImageArray.bend", "ImageQuery.bend", "ImageWasm.bend",
                      "ArrayCalls.bend", "ArrayCompare.bend", "ArrayFrame.bend", "ArrayGuard.bend",
                      "ArrayResult.bend", "CallPath.bend",
                      "ArrayDecision.bend", "ArrayChoice.bend", "ArrayRange.bend", "ArraySource.bend",

@@ -205,6 +205,7 @@
   {"function": "cc_memo_set2", "module": "codegen_c_storage.goose", "proofs": "memo/set", "contracts": "memo/set/conditions.json"},
   {"function": "cc_memo_set_bool", "module": "codegen_c_storage.goose", "proofs": "memo/boolean", "contracts": "memo/boolean/conditions.json"},
   {"function": "cc_memo_get2", "module": "codegen_c_storage.goose", "proofs": "memo/cc", "contracts": "memo/cc/conditions.json"},
+  {"function": "cc_image_fields", "module": "codegen_c_storage.goose", "proofs": "memo/image_fields", "contracts": "memo/image_fields/conditions.json"},
   {"function": "cc_size_class", "module": "codegen_c_storage.goose", "proofs": "memo/size_class", "contracts": "memo/size_class/conditions.json"},
   {"function": "life_assume_meta", "module": "checker_lifetimes.goose", "proofs": "lifetime/assume_meta", "contracts": "lifetime/assume_meta/conditions.json"},
   {"function": "cg_memo_write", "module": "codegen.goose", "proofs": "memo/write64", "contracts": "memo/write64/conditions.json"},

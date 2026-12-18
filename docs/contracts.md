@@ -510,13 +510,13 @@ The [graph proof](../src/ImageGraph.bend) guarantees a Boolean answer
 on this domain. The [decision rule](../src/ImageRule.bend) also covers
 faults and short circuits outside it. For example, an invalid next
 link violates the condition even when the current field returns true.
-Check the source theorem against a local selfhost checkout with
+Check the optimized Wasm body and the source theorem with
 
 ```sh
 src=../goose-to-wasm/selfhost
 proofs=examples/memo/image_fields
 ./gooxedo verify "$src/main.goose" cc_image_fields "$proofs" \
-  --module "$src/codegen_c_storage.goose" --library \
+  --module "$src/codegen_c_storage.goose" --wasm -O2 \
   --contracts "$proofs/conditions.json"
 ```
 
