@@ -208,6 +208,38 @@ export function branchingWalk(name, call, programTables) {
         }
       }
     }
+  } else if (name === "check_function_cutoff") {
+    const fallback = (1n << 45n) + 77n;
+    for (const symbol of narrow) {
+      for (const last of [-(1n << 63n), -1n, 6n, 1n << 32n]) {
+        const nodes = [
+          {symbol: 0, token: 50},
+          {symbol: 1, token: -(2 ** 31)},
+          {symbol, token: -3},
+        ];
+        const symbols = [{owner: 1n}, {owner: 2n}, {owner: last}];
+        // At node 2, rows 0 and 1 could lead back into the chain.
+        // Match them immediately and exercise the cycles in Bend.
+        for (const owner of [...wide, last]) {
+          if (symbol === 0 && owner !== 1n || symbol === 1 && owner !== 2n) continue;
+          for (const start of wide) {
+            const {p, c, bytes, readOnly} = programTables(nodes, [], symbols);
+            bytes.writeBigInt64LE(start, c + 1424);
+            function cutoff(i) {
+              if (i < 0n) return fallback;
+              if (!nodes[i]) return;
+              const {symbol, token} = nodes[i];
+              if (symbol < 0) return fallback;
+              if (!symbols[symbol]) return;
+              const parent = symbols[symbol].owner;
+              return parent === owner ? BigInt(token) : cutoff(parent);
+            }
+            const result = cutoff(start);
+            readOnly(() => expect([p, c, owner, fallback], result, result !== fallback));
+          }
+        }
+      }
+    }
   } else {
     throw Error(name);
   }

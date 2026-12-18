@@ -76,7 +76,7 @@ def back(+xs: List<&2,List<&2,Nat>>, +r: W.Slot, +i: Nat, ls: W.Locals, via: Boo
   +base = P.rows(r)
   +read : W.Locals = W.SetAt{8n,P.address(base,i),W.SetAt{4n,base,W.SetAt{8n,P.header(r),ready(r,i,ls)}}}
   child : W.Locals = W.SetAt{9n,P.address(base,j),W.SetAt{5n,W.Long{j},W.SetAt{4n,base,W.SetAt{9n,P.header(r),read}}}}
-  +types = P.types(r)
+  +types = P.second(r)
   checked : W.Locals = W.SetAt{5n,W.Long{k},W.SetAt{4n,P.data(types),W.SetAt{10n,types,child}}}
   W.SetAt{3n,W.Long{j},Bool.pick(W.Locals,via,checked,read)}
 

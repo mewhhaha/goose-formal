@@ -27,6 +27,7 @@ type Expr is Data:
   Earlier{record: Nat, field: Nat, key: Nat, narrow: Bool}
   RankedLayout{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout}
   RankedImage{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays}
+  SearchVia{record: Nat, field: Nat, key: Nat, narrow: Bool, target: Nat, other: Nat, column: Nat, small: Bool, wanted: Nat, start: Expr}
   Search{record: Nat, field: Nat, key: Nat, narrow: Bool, column: Nat, small: Bool, wanted: Nat, start: Expr}
   LinkedRows{record: Nat, field: Nat, key: Nat, narrow: Bool, column: Nat, small: Bool, target: Nat, other: Nat, start: Expr}
   GuardedRows{record: Nat, field: Nat, key: Nat, narrow: Bool, column: Nat, small: Bool, target: Nat, other: Nat, test: S.CheckChild, start: Expr}
@@ -203,6 +204,9 @@ def replaces(sym: Nat, rhs: Expr) -> Bool:
 
 def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
   match e:
+    case SearchVia{record, field, key, narrow, target, other, column, small, wanted, start}:
+      S.search_via(execute(start,env,policy),lookup(env,wanted),S.member(lookup(env,record),field),
+        key,narrow,S.member(lookup(env,target),other),column,small)
     case Search{record, field, key, narrow, column, small, wanted, start}:
       S.search(execute(start,env,policy),lookup(env,wanted),S.member(lookup(env,record),field),
         key,narrow,column,small)
@@ -386,6 +390,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
 # call frames where an iteration can use a caller's borrowed slice.
 def needs_expansion(e: Expr, +fixed: Bool) -> Bool:
   match e:
+    case SearchVia{record, field, key, narrow, target, other, column, small, wanted, start}:
+      needs_expansion(start,fixed)
     case Search{record, field, key, narrow, column, small, wanted, start}:
       needs_expansion(start,fixed)
     case LinkedRows{record, field, key, narrow, column, small, target, other, start}:
@@ -519,6 +525,8 @@ def extend_scope(symbol: Nat, value: Expr, +env: Env) -> Env:
 # Exhaustion reaches Abort and must be excluded by the totality proof.
 def expand(e: Expr, +env: Env) -> Expr:
   match e:
+    case SearchVia{record, field, key, narrow, target, other, column, small, wanted, start}:
+      SearchVia{record,field,key,narrow,target,other,column,small,wanted,expand(start,env)}
     case Search{record, field, key, narrow, column, small, wanted, start}:
       Search{record,field,key,narrow,column,small,wanted,expand(start,env)}
     case LinkedRows{record, field, key, narrow, column, small, target, other, start}:

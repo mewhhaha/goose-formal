@@ -71,6 +71,17 @@ def follow(a: S.Value, b: S.Value, +table: S.Value, +key: Nat, +narrow: Bool,
       %p : Refines(S.path_end(S.Good{x},table,key,narrow,gate),S.path_end(_,table,key,narrow,gate))
       refl(S.path_end(S.Good{x},table,key,narrow,gate))
 
+def search_via(+wanted: S.Value, +a: S.Value, +b: S.Value, +table: S.Value, +key: Nat, +narrow: Bool,
+               +target: S.Value, +column: Nat, +small: Bool, p: Refines(a,b)) ->
+  Refines(S.search_via(a,wanted,table,key,narrow,target,column,small),
+          S.search_via(b,wanted,table,key,narrow,target,column,small)):
+  match a:
+    case S.Fault{}: Unit{}
+    case S.Good{x}:
+      %p : Refines(S.search_via(S.Good{x},wanted,table,key,narrow,target,column,small),
+                   S.search_via(_,wanted,table,key,narrow,target,column,small))
+      refl(S.search_via(S.Good{x},wanted,table,key,narrow,target,column,small))
+
 def search(+wanted: S.Value, +a: S.Value, +b: S.Value, +table: S.Value, +key: Nat, +narrow: Bool,
            +column: Nat, +small: Bool, p: Refines(a,b)) ->
   Refines(S.search(a,wanted,table,key,narrow,column,small),S.search(b,wanted,table,key,narrow,column,small)):
@@ -621,6 +632,10 @@ def execute_simulation(e, env, m):
         +a => +b => G.execute(rest,G.Bind{state,b,G.Bind{out,a,env}},S.Exact{}),
         +a => +b => G.execute(rest,G.Bind{state,b,G.Bind{out,a,env}},S.Modulo{m}),
         +a => +b => execute_simulation(rest,G.Bind{state,b,G.Bind{out,a,env}},m))
+    case G.SearchVia{record, field, key, narrow, target, other, column, small, wanted, start}:
+      search_via(G.lookup(env,wanted),G.execute(start,env,S.Exact{}),G.execute(start,env,S.Modulo{m}),
+        S.member(G.lookup(env,record),field),key,narrow,S.member(G.lookup(env,target),other),column,small,
+        execute_simulation(start,env,m))
     case G.Search{record, field, key, narrow, column, small, wanted, start}:
       search(G.lookup(env,wanted),G.execute(start,env,S.Exact{}),G.execute(start,env,S.Modulo{m}),
              S.member(G.lookup(env,record),field),key,narrow,column,small,execute_simulation(start,env,m))

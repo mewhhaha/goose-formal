@@ -17,7 +17,7 @@ def address(data: W.Slot, i: Nat) -> W.Slot:
     case W.Rows{base,stride,cols,xs}: W.row_pointer(base,stride,cols,xs,i)
     case _: W.Unknown{}
 
-def types(p: W.Slot) -> W.Slot:
+def second(p: W.Slot) -> W.Slot:
   match p:
     case W.Record{_,_,W.Cell{_,_,W.Cell{_,head,_}}}: head
     case _: W.Unknown{}

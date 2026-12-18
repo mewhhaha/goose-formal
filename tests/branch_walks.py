@@ -5,11 +5,13 @@ import shutil
 import subprocess
 import tempfile
 
+from trusted import contracts, kernel
+
 from closed_terms import ClosedBook
 from changes import checked_rows, reject_ir, reject_wasm
 
 
-NAMES = {"life_storage_path", "opt_unwrap_wide_cast", "life_reached", "life_for_path", "validation_zero_layout", "cg_scalar_only_import", "life_frame_for"}
+NAMES = {"life_storage_path", "check_function_cutoff", "opt_unwrap_wide_cast", "life_reached", "life_for_path", "validation_zero_layout", "cg_scalar_only_import", "life_frame_for"}
 
 
 def check_examples(folder, cases):
@@ -32,6 +34,34 @@ def check_examples(folder, cases):
                 value = book.quote(book.invoke(f"{name}{i}", ())).pretty()
                 assert value == expected, (args, name, value, expected)
     print("Checked", len(cases), "entry and source evaluation pairs")
+
+
+def search_contract(folder):
+    _, _, captured = checked_rows(folder)
+    rules = json.loads((folder / "contracts.json").read_bytes())
+    proof = (folder / "Proof.bendtt").read_text()
+    path = rules[0]["requires"]
+    assert path[0] == "search-via"
+    for index, wrong in [(2, "token"), (3, "token"), (6, ["param", "token"])]:
+        previous, path[index] = path[index], wrong
+        request = contracts.parse_contracts(json.dumps(rules).encode(), captured.evidence)
+        path[index] = previous
+        try:
+            request.audit(proof, kernel.contract_nat, kernel.constructor)
+        except ValueError as exc:
+            assert "in BendTT" in str(exc), exc
+        else:
+            raise AssertionError(f"accepted a changed path {wrong}")
+    for index, wrong in [(2, "owner"), (3, True), (4, "token"), (5, "symbol"), (6, ["param", "c"])]:
+        previous, path[index] = path[index], wrong
+        try:
+            contracts.parse_contracts(json.dumps(rules).encode(), captured.evidence)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"accepted an invalid path {wrong}")
+        path[index] = previous
+    print("Rejected three changed and five ill-typed two-table paths")
 
 
 def check(folder):
@@ -207,4 +237,29 @@ def check(folder):
             ("cast operand", "41246a410410fd17410410fd17280200ac2103",
              "41206a410410fd17410410fd17280200ac2103"),
         ], "next")
+    elif record["function"] == "check_function_cutoff":
+        fallback = "S.Good{S.Word{7n}}"
+        node = "[[0n,0n,0n,5n,0n,0n,0n,0n,0n,0n,0n,"
+        parent = "[[0n,0n,0n,0n,0n,0n,0n,3n]]"
+        check_examples(folder, [
+            ("[],[],Z.mask(64n),0n,7n", True, fallback),
+            ("[],[],0n,0n,7n", False, "S.Fault{}"),
+            (node + "Z.mask(32n)]],[],0n,0n,7n", True, fallback),
+            (node + "0n]],[],0n,0n,7n", False, "S.Fault{}"),
+            (node + "0n]]," + parent + ",0n,3n,7n", True, "S.Good{S.Word{5n}}"),
+            (node + "0n]]," + parent + ",0n,2n,7n", False, "S.Fault{}"),
+            (node + "0n]],[[0n]],0n,2n,7n", False, "S.Fault{}"),
+        ])
+        search_contract(folder)
+        parent_decl = nodes[guard["next"]]
+        changes.append((nodes[parent_decl["right"]], "symbol", -1))
+        reject_wasm(folder, record, [
+            ("function node field", "41900b6a4108", "41980b6a4108"),
+        ], "load")
+        reject_wasm(folder, record, [
+            ("unconditional symbol read", "200b41004e0d00", "200b200b4e0d00"),
+            ("parent mismatch", "20062002520d00", "20062002510d00"),
+            ("wrong token", "41146a410410fd17", "41106a410410fd17"),
+            ("unsigned token", "280200ac21040c03", "280200ad21040c03"),
+        ], "stop")
     reject_ir(ir, root, changes)

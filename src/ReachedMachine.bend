@@ -85,7 +85,7 @@ def stop(+limit: Nat, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +d
   {==}
 
 def probe(+r: W.Slot, reg: Nat, id: Nat, ls: W.Locals) -> W.Locals:
-  +head = P.types(r)
+  +head = P.second(r)
   W.SetAt{6n,W.Long{id},W.SetAt{5n,P.data(head),W.SetAt{reg,head,ls}}}
 
 # The type reads at the destination and the child are independent.

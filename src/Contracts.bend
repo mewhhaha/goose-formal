@@ -46,6 +46,8 @@ def guard(rules: Rules, +id: Nat, +frame: G.Expr) -> G.Expr:
 # argument expressions and callee bodies as well as the root function.
 def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
   match e:
+    case G.SearchVia{record, field, key, narrow, target, other, column, small, wanted, start}:
+      G.SearchVia{record,field,key,narrow,target,other,column,small,wanted,enforce(start,rules)}
     case G.Search{record, field, key, narrow, column, small, wanted, start}:
       G.Search{record,field,key,narrow,column,small,wanted,enforce(start,rules)}
     case G.LinkedRows{record, field, key, narrow, column, small, target, other, start}:

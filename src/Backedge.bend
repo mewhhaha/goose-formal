@@ -91,3 +91,15 @@ law positive_preserves:
 
 def positive_preserves(counter,ops,ls,i):
   prefix_preserves(9n,ls,i)
+
+law read_preserves:
+  for counter: Nat
+  for base: Nat
+  for +ops: W.Code
+  for +ls: W.Locals
+  for +i: Nat
+  {W.get(W.resume_locals(W.Step{W.Get{counter},W.Step{W.Const64{0n},W.Step{W.LtS64{},
+    W.Step{W.BrIf{1n},W.Step{W.Get{base},ops}}}}},ls),i) == W.get(ls,i) : W.Slot}
+
+def read_preserves(counter,base,ops,ls,i):
+  prefix_preserves(W.read_prefix(ops),ls,i)

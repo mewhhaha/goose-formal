@@ -1,0 +1,5 @@
+[
+  {"function": "check_function_cutoff", "requires":
+    ["search-via", ["field", "p", "nodes"], "symbol", ["field", "c", "function_node"],
+      ["field", "p", "symbols"], "owner", ["param", "owner"]]}
+]

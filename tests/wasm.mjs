@@ -157,7 +157,7 @@ function programTables(nodes, types, symbols, destinations) {
       }
     });
   }
-  rows(16, 1053, 64, nodes, [["integer", 0], ["flags", 8], ["kind", 16, 32], ["first", 24, 32], ["last", 28, 32],
+  rows(16, 1053, 64, nodes, [["integer", 0], ["flags", 8], ["kind", 16, 32], ["token", 20, 32], ["first", 24, 32], ["last", 28, 32],
                             ["next", 32, 32], ["left", 36, 32], ["right", 40, 32], ["third", 44, 32],
                             ["type", 48, 32], ["symbol", 52, 32], ["aux", 60, 32]]);
   rows(20, 1093, 180, types, [["kind", 0], ["element", 8], ["count", 16], ["declaration", 24], ["first", 32],
@@ -947,7 +947,7 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   console.log(name, "passed", count, "field and symbol selections and", faults, "faults");
 } else if (name === "cg_decl_diverges") {
   declDiverges(call, programTables);
-} else if (["life_storage_path", "opt_unwrap_wide_cast", "life_reached", "life_for_path", "validation_zero_layout", "cg_scalar_only_import", "life_frame_for"].includes(name)) {
+} else if (["life_storage_path", "check_function_cutoff", "opt_unwrap_wide_cast", "life_reached", "life_for_path", "validation_zero_layout", "cg_scalar_only_import", "life_frame_for"].includes(name)) {
   branchingWalk(name, call, programTables);
 } else if (["cg_record_has_self", "check_namespace_in", "life_slice_slot_params"].includes(name)) {
   guardedWalk(name, call, programTables);

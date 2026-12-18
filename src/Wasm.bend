@@ -3005,6 +3005,17 @@ def counted_prefix(+j: Nat, +base: Nat) -> Nat:
   +high = Bool.pick(Nat,Nat.is_lt(j,base),base,j)
   Bool.pick(Nat,Nat.is_lt(high,9n),9n,1n+high)
 
+# A table read often assigns its first temporary with local.tee.
+# Refresh the preceding locals so the loop invariant can name a high
+# stack pointer and saved alias flag. Calls have separate locals, so
+# follow only the caller's straight-line code up to that first tee.
+def read_prefix(ops: Code) -> Nat:
+  match ops:
+    case Step{Tee{+j},tail}: Bool.pick(Nat,Nat.is_lt(j,9n),9n,j)
+    case Step{_,tail}: read_prefix(tail)
+    case Call{_,_,_,tail}: read_prefix(tail)
+    case _: 9n
+
 def resume_locals(body: Code, ls: Locals) -> Locals:
   match body:
     case Step{Get{i},Step{False32{},Step{LtS32{},ops}}}:
@@ -3015,6 +3026,8 @@ def resume_locals(body: Code, ls: Locals) -> Locals:
     # outside the low locals. Backedge.prefix_preserves covers any size.
     case Step{Get{i},Step{Const64{0n},Step{LtS64{},Step{BrIf{1n},Block{Step{Get{+j},body},tail}}}}}:
       prefix(Bool.pick(Nat,Nat.is_lt(j,9n),9n,1n+j),ls)
+    case Step{Get{i},Step{Const64{0n},Step{LtS64{},Step{BrIf{1n},Step{Get{base},ops}}}}}:
+      prefix(read_prefix(ops),ls)
     case Step{Get{i},Step{Const64{0n},Step{LtS64{},ops}}}:
       prefix(9n,ls)
     case Step{Get{i},Step{Const64{0n},Step{GeS64{},ops}}}:

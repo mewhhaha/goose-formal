@@ -973,6 +973,28 @@ def check_rows(start: Value, table: Value, key: Nat, narrow: Bool,
       bit(linked(1n+rows(xs),xs,key,narrow,column,small,rows(ys),i))
     case _ _ _: Fault{}
 
+# Follow a signed link into a second table, then return to the
+# first via its successor column. A matched successor is a result,
+# never a request to read that row. The terminal test has its own
+# unit of fuel, just as in a ranked walk of the first table.
+def crossing(n: Nat, +xs: List<&2,List<&2,Nat>>, +key: Nat, +narrow: Bool,
+             +ys: List<&2,List<&2,Nat>>, +column: Nat, +small: Bool, +wanted: Nat, +i: Nat) -> Bool:
+  match n:
+    case 0n: False{}
+    case 1n+k:
+      +j = link(narrow,cell(row_at(xs,i),key))
+      +parent = link(small,cell(row_at(ys,j),column))
+      Bool.or(Cmp.is_lt(Z.compare(i,0n)),Bool.and(Nat.is_lt(i,rows(xs)),
+        Bool.or(Cmp.is_lt(Z.compare(j,0n)),Bool.and(Nat.is_lt(j,rows(ys)),
+          Bool.or(Nat.is_eq(parent,wanted),crossing(k,xs,key,narrow,ys,column,small,wanted,parent))))))
+
+def search_via(start: Value, wanted: Value, table: Value, key: Nat, narrow: Bool,
+               target: Value, column: Nat, small: Bool) -> Value:
+  match start wanted table target:
+    case Good{Word{i}} Good{Word{x}} Good{Table{+xs}} Good{Table{ys}}:
+      bit(crossing(1n+rows(xs),xs,key,narrow,ys,column,small,x,i))
+    case _ _ _ _: Fault{}
+
 def search(start: Value, wanted: Value, table: Value, key: Nat, narrow: Bool,
            column: Nat, small: Bool) -> Value:
   match start wanted:

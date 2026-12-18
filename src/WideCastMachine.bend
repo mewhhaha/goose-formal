@@ -81,7 +81,7 @@ def node(+r: W.Slot, ls: W.Locals) -> W.Locals:
   W.SetAt{4n,P.rows(r),W.SetAt{9n,P.header(r),ls}}
 
 def probe(+r: W.Slot, reg: Nat, id: Nat, ls: W.Locals) -> W.Locals:
-  +head = P.types(r)
+  +head = P.second(r)
   W.SetAt{5n,W.Long{id},W.SetAt{4n,P.data(head),W.SetAt{reg,head,ls}}}
 
 def back(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +r: W.Slot, +i: Nat, ls: W.Locals) -> W.Locals:
@@ -92,7 +92,7 @@ def back(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +r: W.Slot, +i:
   +s = D.wide(src)
   +head = P.header(r)
   +base = P.rows(r)
-  +ty = P.types(r)
+  +ty = P.second(r)
   start = node(r,node(r,node(r,ready(r,i,ls))))
   dest : W.Locals = W.SetAt{4n,base,W.SetAt{10n,head,W.SetAt{9n,W.Full32{dst},start}}}
   child : W.Locals = W.SetAt{5n,W.Long{j},W.SetAt{6n,W.Long{i},W.SetAt{5n,base,W.SetAt{10n,head,dest}}}}

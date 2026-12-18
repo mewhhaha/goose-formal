@@ -159,8 +159,8 @@ def condition(expr, args):
         change = ("G.Pair", index, ("G.Pair", ("G.Integer", column), ("G.Cast32", value)))
         update = ("G.Update", *table[1:], ("G.Revise", table, change))
         return "bit", ("G.Let", table[1], update, check)
-    if op in ("earlier", "acyclic", "follow", "linked-rows", "guarded-rows"):
-        arity = {"earlier": 3, "linked-rows": 6, "guarded-rows": 7}.get(op, 5)
+    if op in ("earlier", "acyclic", "follow", "linked-rows", "guarded-rows", "search-via"):
+        arity = {"earlier": 3, "linked-rows": 6, "guarded-rows": 7, "search-via": 7}.get(op, 5)
         require(len(expr) == arity, f"wrong operand count for {op}")
         domain, table = condition(expr[1], args)
         require(domain == "table" and table[0] == "G.Member", f"{op} expects an observed table")
@@ -171,6 +171,16 @@ def condition(expr, args):
         require(kind in ("i32", "i64"), f"{op} expects a signed start index")
         if kind == "i32":
             start = ("G.Widen32", start)
+        if op == "search-via":
+            target_kind, target = condition(expr[4], args)
+            require(target_kind == "table" and target[0] == "G.Member",
+                    "search-via expects an observed target table")
+            successor = link_column(args, expr[4], expr[5])
+            wanted = expr[6]
+            require(isinstance(wanted, list) and len(wanted) == 2 and wanted[0] == "param"
+                    and type(wanted[1]) is str and wanted[1] in args and args[wanted[1]][0] == "i64",
+                    "search-via expects an i64 parameter for the search value")
+            return "bit", ("G.SearchVia", *table[1:], *column, *target[1:], *successor, args[wanted[1]][1], start)
         if op in ("linked-rows", "guarded-rows"):
             index = link_column(args, expr[1], expr[4])
             target_kind, target = condition(expr[5], args)
@@ -317,7 +327,7 @@ def describe(expr):
         return json.dumps(expr)
     op = expr[0]
     operands = [describe(e) for e in expr[1:]]
-    if op in ("ranked-layout", "ranked-image", "containers", "links", "arrays", "guarded-rows", "via"):
+    if op in ("ranked-layout", "ranked-image", "containers", "links", "arrays", "guarded-rows", "search-via", "via"):
         return f"{op}({', '.join(operands)})"
     if op in ("add-safe", "sub-safe", "i64.add", "i64.sub", "i64.shr", "i64.and"):
         return f"{op}({operands[0]}, {operands[1]})"

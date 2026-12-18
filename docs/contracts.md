@@ -423,6 +423,24 @@ read. The [shared proof](../src/GuardedPath.bend) covers both widths,
 bounds failures and the distinction between returning an index and
 testing existence.
 
+Use `search-via` when each iteration reads one row from a table and
+uses its signed link to look up a successor in a second table. For
+example, [the cutoff check](../examples/tables/function-cutoff/LAWS.bend)
+starts at the current function node.
+
+```json
+["search-via", ["field", "p", "nodes"], "symbol", ["field", "c", "function_node"],
+  ["field", "p", "symbols"], "owner", ["param", "owner"]]
+```
+
+A negative node or symbol ends this path. An owner equal to the named
+i64 argument ends the search immediately, even if it is outside the node
+table. Otherwise the owner becomes the next node. Both signed link widths
+come from their respective column declarations. The condition rejects
+a missing row on either read or a path still running after one visit
+per node and a final sentinel test. The loop law specifies the returned
+token separately.
+
 Use `follow` with the same table, link, starting ID and row test to
 refer to the signed i64 endpoint in a condition or result. For example,
 the checker strips a chain of synthetic unary nodes before reading a
