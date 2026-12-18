@@ -630,6 +630,9 @@ def execute_simulation(e, env, m):
     case G.RankedLayout{record, types, nodes, key, shape}:
       +owner = G.lookup(env,record)
       refl(S.ranked_layout(shape,S.member(owner,nodes),S.member(owner,types),G.lookup(env,key)))
+    case G.RankedImage{record, types, nodes, key, shape,arrays}:
+      +owner = G.lookup(env,record)
+      refl(S.ranked_image(shape,arrays,S.member(owner,nodes),S.member(owner,types),G.lookup(env,key)))
     case G.Walk{record, field, slot, test, stop, found, step, finish}:
       Unit{}
     case G.Each{src, item, index, acc, body, finish}:

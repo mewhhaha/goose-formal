@@ -26,6 +26,7 @@ type Expr is Data:
   OpenTable{record: Nat, field: Nat, target: Nat, other: Nat}
   Earlier{record: Nat, field: Nat, key: Nat, narrow: Bool}
   RankedLayout{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout}
+  RankedImage{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays}
   Search{record: Nat, field: Nat, key: Nat, narrow: Bool, column: Nat, small: Bool, wanted: Nat, start: Expr}
   LinkedRows{record: Nat, field: Nat, key: Nat, narrow: Bool, column: Nat, small: Bool, target: Nat, other: Nat, start: Expr}
   Chain{record: Nat, field: Nat, key: Nat, narrow: Bool, gate: S.Gate, start: Expr}
@@ -218,6 +219,9 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
     case RankedLayout{record, types, nodes, key, shape}:
       +owner = lookup(env,record)
       S.ranked_layout(shape,S.member(owner,nodes),S.member(owner,types),lookup(env,key))
+    case RankedImage{record, types, nodes, key, shape,arrays}:
+      +owner = lookup(env,record)
+      S.ranked_image(shape,arrays,S.member(owner,nodes),S.member(owner,types),lookup(env,key))
     case Walk{record, field, slot, test, stop, found, step, finish}:
       S.Fault{}
     case Step{out, state, body, rest}:

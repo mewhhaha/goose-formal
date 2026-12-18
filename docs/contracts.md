@@ -491,6 +491,35 @@ freshness of a cached result. The [invariant](../src/SizeGraph.bend)
 proves that a write to the size cache or a successful traversal
 preserves this condition for every key.
 
+### Ranked image searches
+
+The [image search contract](../examples/memo/image_fields/conditions.json)
+adds a direct edge from an array type to its element. The root must
+index an existing type. A variable array (mode 1) and a limited array
+(mode 2) with a negative count return immediately. All other array
+modes require a valid element. Each recursive query gets a fresh
+field scan and a shorter type path.
+
+```json
+["ranked-image", ["field", "p", "types"], ["field", "p", "nodes"], "id",
+  ["containers", "kind", 8, 9, "declaration"], ["links", "first", "next", "type_id"],
+  ["bit-set", "flags", 19], ["arrays", 5, "array_kind", 1, 2, "count", "element"]]
+```
+
+The [graph proof](../src/ImageGraph.bend) guarantees a Boolean answer
+on this domain. The [decision rule](../src/ImageRule.bend) also covers
+faults and short circuits outside it. For example, an invalid next
+link violates the condition even when the current field returns true.
+Check the source theorem against a local selfhost checkout with
+
+```sh
+src=../goose-to-wasm/selfhost
+proofs=examples/memo/image_fields
+./gooxedo verify "$src/main.goose" cc_image_fields "$proofs" \
+  --module "$src/codegen_c_storage.goose" --library \
+  --contracts "$proofs/conditions.json"
+```
+
 ## Specify the return value
 
 The automatic prover can check an exact Boolean or integer result using

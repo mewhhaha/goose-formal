@@ -58,14 +58,17 @@ def row_test(test, args, table):
 
 def ranked_layout(expr, args):
     """Check the two tables and resolve every ordinal against the captured projection."""
-    require(len(expr) == 7, "ranked-layout expects types, nodes, key, containers, links and padding")
-    _, types, nodes, key, tags, links, pad = expr
+    image = expr[0] == "ranked-image"
+    require(len(expr) == 7 + image,
+            f"{expr[0]} expects types, nodes, key, containers, links and padding" +
+            (", followed by an array rule" if image else ""))
+    _, types, nodes, key, tags, links, pad = expr[:7]
     ty, ts = condition(types, args)
     ny, ns = condition(nodes, args)
     require(ty == ny == "table" and ts[0] == ns[0] == "G.Member" and ts[1] == ns[1] and ts != ns,
-            "ranked-layout expects two distinct projected tables of the same record")
+            f"{expr[0]} expects two distinct projected tables of the same record")
     require(type(key) is str and key in args and args[key][0] == "i64",
-            "ranked-layout expects a signed i64 key parameter")
+            f"{expr[0]} expects a signed i64 key parameter")
     require(isinstance(tags, list) and len(tags) == 5 and tags[0] == "containers"
             and all(type(k) is int and 0 <= k <= 8191 for k in tags[2:4]),
             "expected containers with a kind column, two kind tags and a declaration column")
@@ -83,6 +86,15 @@ def ranked_layout(expr, args):
 
     shape = ("S.Columns", column(types, tags[1], False), *tags[2:4], column(types, tags[4], False),
              *(column(nodes, field, True) for field in links[1:]), flags, bit)
+    if image:
+        rule = expr[7]
+        require(isinstance(rule, list) and len(rule) == 7 and rule[0] == "arrays"
+                and all(type(rule[i]) is int and 0 <= rule[i] <= 8191 for i in (1, 3, 4))
+                and rule[1] not in tags[2:4] and rule[3] != rule[4],
+                "expected arrays with a separate kind tag, mode column, two mode tags, count and element")
+        arrays = ("S.Elements", shape[1], rule[1], column(types, rule[2], False), *rule[3:5],
+                  column(types, rule[5], False), column(types, rule[6], False))
+        return "bit", ("G.RankedImage", *ts[1:], ns[2], args[key][1], shape, arrays)
     return "bit", ("G.RankedLayout", *ts[1:], ns[2], args[key][1], shape)
 
 
@@ -109,7 +121,7 @@ def condition(expr, args):
         return domain, ("G.Name", slot)
     require(isinstance(expr, list) and expr and isinstance(expr[0], str), "expected an expression")
     op = expr[0]
-    if op == "ranked-layout":
+    if op in ("ranked-layout", "ranked-image"):
         return ranked_layout(expr, args)
     if op == "mask":
         require(len(expr) == 4 and type(expr[1]) is int and expr[1] in (8, 16, 32, 64),
@@ -296,7 +308,7 @@ def describe(expr):
         return json.dumps(expr)
     op = expr[0]
     operands = [describe(e) for e in expr[1:]]
-    if op in ("ranked-layout", "containers", "links"):
+    if op in ("ranked-layout", "ranked-image", "containers", "links", "arrays"):
         return f"{op}({', '.join(operands)})"
     if op in ("add-safe", "sub-safe", "i64.add", "i64.sub", "i64.shr", "i64.and"):
         return f"{op}({operands[0]}, {operands[1]})"

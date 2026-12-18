@@ -721,6 +721,39 @@ def ranked_layout(shape: Layout,nodes: Value,types: Value,start: Value) -> Value
       bit(layout(schedule(1n+rows(ys),1n+rows(xs)),shape,xs,ys,start))
     case _ _: Fault{}
 
+# In an image search, a fixed array can lead to another type directly.
+# A variable or open limited array needs no element read. The field
+# graph is conservative even for a query that returns on its first hit.
+type Arrays is Data:
+  Elements{kind: Nat, tag: Nat, mode: Nat, variable: Nat, limited: Nat, count: Nat, element: Nat}
+
+def image_row(arrays: Arrays,+row: List<&2,Nat>,child: @+v: Value -> Bool,fields: Bool) -> Bool:
+  match arrays:
+    case Elements{k,tag,m,a,b,n,key}:
+      +mode = cell(row,m)
+      skip = Bool.or(Nat.is_eq(mode,a),Bool.and(Nat.is_eq(mode,b),Cmp.is_lt(Z.compare(cell(row,n),0n))))
+      Bool.pick(Bool,Nat.is_eq(cell(row,k),tag),
+        Bool.or(skip,child(word(cell(row,key)))),fields)
+
+def image(plan: Schedule,+shape: Layout,+arrays: Arrays,
+          +xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,start: Value) -> Bool:
+  match plan start:
+    case Query{Visit{sub,fields}} Good{Word{+i}}:
+      +row = row_at(ys,i)
+      Bool.and(Nat.is_lt(i,rows(ys)),image_row(arrays,row,
+        +key => image(sub,shape,arrays,xs,ys,key),
+        image(fields,shape,arrays,xs,ys,layout_head(shape,xs,row))))
+    case Visit{sub,rest} Good{Word{+i}}:
+      layout_links(shape,xs,i,+k => image(sub,shape,arrays,xs,ys,k),+j => image(rest,shape,arrays,xs,ys,j))
+    case Visit{_,_} Good{Limit{True{},0n}}: True{}
+    case _ _: False{}
+
+def ranked_image(shape: Layout,arrays: Arrays,nodes: Value,types: Value,start: Value) -> Value:
+  match nodes types:
+    case Good{Table{+xs}} Good{Table{+ys}}:
+      bit(image(schedule(1n+rows(ys),1n+(1n+rows(xs))),shape,arrays,xs,ys,start))
+    case _ _: Fault{}
+
 def prior(+parent: Nat, index: Nat) -> Bool:
   Bool.or(Cmp.is_lt(Z.compare(parent,0n)),Nat.is_lt(parent,index))
 

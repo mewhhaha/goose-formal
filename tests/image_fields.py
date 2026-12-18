@@ -5,8 +5,9 @@ import subprocess
 import tempfile
 
 from changes import reject_ir
+from closed_terms import ClosedBook
 from recursive_wasm import reject
-from trusted import capture, kernel, syntax, wasm
+from trusted import capture, contracts, kernel, syntax, wasm
 from trusted.layout import audit_layout, layout
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -56,12 +57,55 @@ def project(path, ir, root, checked):
     return body, entry, code
 
 
+def graph(path, body):
+    source = (ROOT / "examples/memo/image_fields/conditions.json").read_bytes()
+    spec = contracts.parse_contracts(source, body.evidence)
+    (path / "Requires.bend").write_text(spec.program())
+    shutil.copyfile(ROOT / "tests/image_cases.bend", path / "ImageCases.bend")
+    run(path, "ImageCases.bend", "--verdict")
+    run(path, "ImageCases.bend", "-o", "Cases.bendtt")
+    terms = (path / "Cases.bendtt").read_text()
+    spec.audit(terms, kernel.contract_nat, kernel.constructor)
+    for before, after in ((b'"next", "type_id"', b'"type_id", "next"'), (b'"flags", 19', b'"flags", 18'),
+                          (b'"count", "element"', b'"element", "count"'), (b'1, 2, "count"', b'2, 1, "count"')):
+        assert source.count(before) == 1
+        changed = contracts.parse_contracts(source.replace(before, after), body.evidence)
+        reject("unexpected entry", changed.audit, terms, kernel.contract_nat, kernel.constructor)
+    for before, after, reason in ((b'"type_id"', b'"flags"', "i32 column"),
+                                  (b'"element"', b'"absent"', "column"),
+                                  (b'"arrays", 5', b'"arrays", 8', "kind tag"),
+                                  (b'1, 2, "count"', b'1, 1, "count"', "mode tags")):
+        reject(reason, contracts.parse_contracts, source.replace(before, after), body.evidence)
+    book = ClosedBook(terms)
+    # The graph is sufficient. A successful early exit can still leave
+    # a reachable tail invalid, so compare both observations separately.
+    yes = ("fixed", "variable", "limited", "nested", "enum")
+    no = ("scalar", "concrete", "shared", "skip")
+    bad = ("empty", "negative", "stale", "cycle", "alternating", "missing", "escaped", "repeated")
+    for name in yes + no + bad + ("early",):
+        observed = book.quote(book.invoke(name, ())).pretty()
+        entry = "True{}" if name in yes + no else "False{}"
+        result = "None{}" if name in bad else "Some{False{}}" if name in no else "Some{True{}}"
+        assert observed == "Tuple{S.Good{S.Bit{" + entry + "}}, " + result + "}", (name, observed)
+    print("Checked 18 image graphs and outcomes, rejected eight wrong graph rules")
+    rule = (path / "ImageRule.bend").read_text()
+    for before, after in (("Nat.is_eq(mode,2n)", "Nat.is_eq(mode,3n)"),
+                          ("B.single(19n", "B.single(20n"), ("S.cell(row,11n)", "S.cell(row,10n)"),
+                          ("case Some{True{}}: Some{True{}}", "case Some{True{}}: tail")):
+        assert rule.count(before) == 1
+        (path / "ImageRule.bend").write_text(rule.replace(before, after))
+        run(path, "ImageSource.bend", "--check-only", reject=True)
+    (path / "ImageRule.bend").write_text(rule)
+    print("Rejected four independent changes to the image decision")
+
+
 def check(ir, root, checked, binary, indices):
     with tempfile.TemporaryDirectory() as work:
         path = Path(work)
         for library in (ROOT / "src").glob("*.bend"):
             shutil.copyfile(library, path / library.name)
         body, entry, code = project(path, ir, root, checked)
+        graph(path, body)
         challenge(ir, root, entry["descent"])
         source = Path(ir["sources"][entry["source"]])
         target = wasm.decode(ir, body, source, indices, binary)
@@ -73,7 +117,7 @@ def check(ir, root, checked, binary, indices):
         assert label and "law direct:" in declarations and "law backedge:" in declarations
         (path / "Target.bend").write_text(declarations)
         (path / "Checked.bend").write_text("import Base\nimport ./Target.bend as T\n"
-                                          "import ./ImageAgreement.bend as A\n")
+                                          "import ./ImageSource.bend as A\n")
         run(path, "Checked.bend", "--verdict")
         run(path, "Checked.bend", "-o", "Proof.bendtt")
         book = (path / "Proof.bendtt").read_text()

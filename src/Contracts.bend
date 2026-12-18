@@ -56,6 +56,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Earlier{record,field,key,narrow}
     case G.RankedLayout{record, types, nodes, key, shape}:
       G.RankedLayout{record,types,nodes,key,shape}
+    case G.RankedImage{record, types, nodes, key, shape,arrays}:
+      G.RankedImage{record,types,nodes,key,shape,arrays}
     case G.Walk{record, field, slot, test, stop, found, step, finish}:
       G.Walk{record,field,slot,enforce(test,rules),enforce(stop,rules),enforce(found,rules),
         enforce(step,rules),enforce(finish,rules)}
