@@ -7,8 +7,13 @@ CC = clang
 build/extract: src/main.goose src/ir.goose src/lower.goose Makefile
 	@mkdir -p build
 	@"$(GOOSEW)" --version | grep -q '^goose-to-wasm v2026\.6-2 ' || { echo 'Set GOOSEW to goosew v2026.6-2' >&2; exit 1; }
-	"$(GOOSEW)" src/main.goose --target c -o build/extract.c
-	$(CC) -std=gnu11 -O2 build/extract.c -lm -ldl -pthread -o $@
+	@set -eu; \
+	tmp=$$(mktemp -d build/extract.XXXXXX); \
+	trap 'rm -rf "$$tmp"' EXIT; \
+	"$(GOOSEW)" src/main.goose --target c -o "$$tmp/extract.c"; \
+	$(CC) -std=gnu11 -O2 "$$tmp/extract.c" -lm -ldl -pthread -o "$$tmp/extract"; \
+	mv -f "$$tmp/extract.c" build/extract.c; \
+	mv -f "$$tmp/extract" "$@"
 
 .PHONY: range wasm compiler interfaces contracts automatic transforms read words cursors floats helpers write binary arithmetic
 range:
