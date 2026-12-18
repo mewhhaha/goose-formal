@@ -4505,7 +4505,7 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     rejected++;
   }
   console.log(name, passed, "writes and", rejected, "expected bounds traps");
-} else if (name in wordOps || name in memarg || ["wa_op", "wb_u", "wb_s", "wb_signed_op", "wb_i32", "wb_i64", "wb_op", "wb_mem", "wb_pair", "wb_triplet", "wb_copy", "wb_fill"].includes(name)) {
+} else if (name in wordOps || name in memarg || ["wa_op", "wb_u", "wb_s", "wb_signed_op", "wb_i32", "wb_i64", "wa_const", "wa_add", "wb_op", "wb_mem", "wb_pair", "wb_triplet", "wb_copy", "wb_fill"].includes(name)) {
   const memory = instance.exports.memory.buffer;
   const actual = Buffer.from(memory);
   const expected = Buffer.from(actual);
@@ -4513,7 +4513,10 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   const integer = name === "wb_u" || name === "wb_s";
   const immediate = {wb_op: 11, wb_mem: 12}[name];
   const bits = {wb_i32: 32, wb_i64: 64}[name];
-  const reserve = {wb_i32: 11, wb_i64: 11, wb_signed_op: 11, ws_ptr: 12, ws_count: 12, ws_len: 13, wa_op: 1, wa_truth: 2, wa_load: 12, wa_store: 12, wc_load: 12, wc_store: 12,
+  const address = name === "wa_const" || name === "wa_add";
+  const reserve = {wb_i32: 11, wb_i64: 11, wb_signed_op: 11, wa_const: 11, wa_add: 12,
+                   ws_ptr: 12, ws_count: 12, ws_len: 13, wa_op: 1, wa_truth: 2,
+                   wa_load: 12, wa_store: 12, wc_load: 12, wc_store: 12,
                    ws_load: 31, ws_store: 31};
   const width = literal?.length ?? immediate ?? reserve[name] ??
     (name in wordOps ? 1 : integer ? 10 : name === "wb_pair" ? 2 : 3);
@@ -4550,19 +4553,30 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   } else if (name in wordOps) {
     assert.equal(signature.globals[0].name, "cg_wide");
     for (const bit of [0, 1]) vectors.push([[], wordOps[name][bit], bit]);
-  } else if (bits) {
+  } else if (bits || address) {
     assert.equal(wasm.scratch_bytes, 56);
+    if (address) assert.equal(signature.globals[0].name, "cg_wide");
     const words = new Set(lebVectors(true).map(([[v]]) => v));
     // Include both directions of the i32 sign change and wrap, with
     // high bits that disagree with the sign of the retained value.
     for (const edge of [1n << 31n, 1n << 32n, -(1n << 31n), -(1n << 32n)]) {
       for (const delta of [-65n, -64n, -1n, 0n, 1n, 63n, 64n]) words.add(edge + delta);
     }
-    for (const value of words) {
-      const expected = BigInt.asIntN(bits, value);
-      vectors.push([[value], [bits === 32 ? 0x41 : 0x42, ...lebBytes(expected, true)]]);
+    for (const size of address ? [32, 64] : [bits]) {
+      const lengths = new Set();
+      for (const value of words) {
+        const expected = BigInt.asIntN(size, value);
+        const immediate = lebBytes(expected, true);
+        lengths.add(immediate.length);
+        const bytes = [size === 32 ? 0x41 : 0x42, ...immediate];
+        if (name === "wa_add") {
+          if (value === 0n) bytes.length = 0;
+          else bytes.push(size === 32 ? 0x6a : 0x7c);
+        }
+        vectors.push([[value], bytes, address ? Number(size === 64) : undefined]);
+      }
+      assert.equal(lengths.size, size === 32 ? 5 : 10);
     }
-    assert.equal(new Set(vectors.map(([, p]) => p.length)).size, bits === 32 ? 5 : 10);
   } else if (name === "wb_signed_op") {
     let i = 0;
     for (const [[value], encoded] of lebVectors(true)) {
@@ -4629,7 +4643,7 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
         if (wasm.scratch_bytes) assert.equal(instance.exports.s.value, sp);
         assert.equal(instance.exports.a.value, 0);
         assert.equal(instance.exports.memory.buffer, memory);
-        if (bits && payload.length > 2) {
+        if ((bits || address) && payload.length > (name === "wa_add" ? 3 : 2)) {
           // A nested signed writer cannot reuse the live pair frame.
           assert.deepEqual(actual.subarray(sp, sp + 8), Buffer.alloc(8, 0xa5));
         }
@@ -4639,9 +4653,12 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
         if (name === "ws_count" || name === "ws_len") {
           checkSliceCount(name, bit, actual.subarray(guard, actual.readUInt32LE(pool)));
         }
-        if (bits) {
+        if (bits || address) {
+          const size = bits ?? (bit ? 64 : 32);
           const instruction = actual.subarray(guard, actual.readUInt32LE(pool));
-          assert.equal(runConstant(bits, instruction), BigInt.asIntN(bits, args[0]));
+          const start = name === "wa_add" ? (1n << BigInt(size - 1)) - 3n : 0n;
+          const stack = name === "wa_add" ? [size === 32 ? 0x41 : 0x42, ...lebBytes(start, true)] : [];
+          assert.equal(runConstant(size, [...stack, ...instruction]), BigInt.asIntN(size, start + args[0]));
         }
         checks++;
       }

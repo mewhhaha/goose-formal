@@ -3903,6 +3903,14 @@ def constant_exit(i: Instr,s: Stack,ls: Locals,sp: Slot,top: Nat,result: S.Value
     case Get{2n} EmptyStack{} 8n:
       +ls = ls
       Run{ls,Push{get(ls,2n),EmptyStack{}},FinalAppend{sp,8n,result}}
+    case Get{5n} EmptyStack{} 8n:
+      +ls = ls
+      Run{ls,Push{get(ls,5n),EmptyStack{}},FinalAppend{sp,8n,result}}
+    case Get{6n} EmptyStack{} 8n:
+      +ls = ls
+      Run{ls,Push{get(ls,6n),EmptyStack{}},FinalAppend{sp,8n,result}}
+    case RestoreAliases{} Push{Flag{False{}},EmptyStack{}} 8n:
+      Run{ls,EmptyStack{},FinalAppend{sp,8n,result}}
     case WriteFrame{} Push{Frame{0n},EmptyStack{}} 8n:
       Run{ls,EmptyStack{},FinalAppend{sp,0n,result}}
     case _ _ _: Trap{}
@@ -3922,9 +3930,26 @@ def constant_step(i: Instr,s: Stack,ls: Locals,state: State,m: Nat,budget: Nat) 
     case FinalAppend{sp,top,result}: constant_exit(i,s,ls,sp,top,result)
     case st: constant_check(i,s,ls,st,m,budget)
 
-def constant_result(code: Code,+ls: Locals,m: Nat) -> S.Value:
+def write_constant(code: Code,+ls: Locals,m: Nat) -> S.Value:
   start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
   observe(dispatch(~constant_step,~bounded,~constant_call,code,start,m,10n,10n,8n))
+
+# A frameless guard may skip both calls. Otherwise the first writes
+# at most eleven bytes and the second writes at most one. Each sees
+# the original output pointer and flag globals, and must restore its
+# own stack. Both argument loads and their order are checked here.
+def constant_result(code: Code,ls: Locals,m: Nat) -> S.Value:
+  match code ls:
+    case Block{Block{Step{Get{1n},Step{Const64{0n},Step{Eq64{},Step{BrIf{0n},
+         Step{Get{0n},Step{Get{1n},Call{index,2n,left,Step{Get{0n},Step{Const64{op},
+         Call{index2,2n,right,End{}}}}}}}}}}},Step{Br{0n},End{}}},End{}}
+         SetAt{1n,Wide{+x},SetAt{0n,Output{+ptr,+xs,12n,Unknown{}},+base}}:
+      a : Locals = SetAt{1n,Wide{x},SetAt{0n,Output{ptr,xs,11n,Unknown{}},base}}
+      b : Locals = SetAt{1n,Wide{op},SetAt{0n,Output{ptr,Nil{},1n,Unknown{}},base}}
+      +m = m
+      both = S.apply(~S.splice,write_constant(left,a,m),run_with(right,b,m,10n))
+      S.choose(S.bit(Nat.is_eq(x,0n)),S.buffer(xs),both)
+    case body args: write_constant(body,args,m)
 
 def signed_const(+code: Code,ls: Locals,m: Nat) -> S.Value:
   Bool.pick(S.Value,Nat.is_le(56n,reservation(code)),constant_result(code,ls,m),S.Fault{})

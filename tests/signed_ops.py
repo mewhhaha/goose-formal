@@ -98,9 +98,29 @@ def constant(folder, record, ir, root):
     reject_wasm(folder, record, cases, goal="matched", isolated=True)
 
 
+def address(folder, record):
+    short_frame(folder, record)
+    if record["function"] == "wa_const":
+        cases = [
+            ("ignore wide flag", "2d0000450d00", "2d0000450c00"),
+            ("narrow opcode", "41c100210c", "41c200210c"),
+            ("narrow sign extension", "2006ac10d613", "2006ad10d613"),
+            ("wide opcode", "41c200210c", "41c100210c"),
+        ]
+    else:
+        cases = [
+            ("invert zero test", "20014200510d00", "20014200520d00"),
+            ("subtract instead of add", "42ea0010eb0e", "42eb0010eb0e"),
+            ("drop both operands and return", "42ea0010eb0e", "42ea001a1a0f"),
+        ]
+    reject_wasm(folder, record, cases, goal="matched", isolated=True)
+
+
 def check(folder):
     record = json.loads((folder / "receipt.json").read_bytes())
     subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
+    if record["function"] in ("wa_const", "wa_add"):
+        return address(folder, record)
     ir, root, cap = checked_rows(folder)
     nodes = ir["nodes"]
     if record["function"] in ("wb_i32", "wb_i64"):
