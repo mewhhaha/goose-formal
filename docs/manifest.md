@@ -28,6 +28,30 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## Recursive image search
+
+At `7ae37b4`, the full `-O2` replay verified **337 of 2,803**
+compiler functions (12.02%) at `goose-to-wasm` commit `2ac9298`.
+Of these, 173 have no source entry condition and 164 have one.
+**2,466 remain unverified**. The source projection accepted 339
+functions. The two outstanding projections in this run were
+`cc_image_type` and `cc_variable_enum_image`. The original M8
+set still has 481 outstanding declarations.
+
+The [image laws](../examples/memo/image_fields/LAWS.bend)
+cover the array element and the first matching non-padding field.
+The [execution theorem](../src/ImageWasm.bend) includes failed
+accesses. The [ranked image condition](contracts.md#ranked-image-searches)
+is sufficient to rule them out. The
+[tests](../tests/image_fields.py) exercise invalid keys, shared children,
+early exits and incorrect instructions.
+
+All 290 captured caller–callee pairs passed (178 unconditional,
+86 matching preconditions and 26 specialization calls). The 264
+runtime cases, five compiled programs, compiler self-build and gates
+M0 through M6 passed. The compiler run took 684 seconds. Replay took
+782 seconds. These timings include other tests running on the same host.
+
 ## Recursive size classification
 
 At `4f7d02b`, Gooxedo replayed **336 of 2,803** functions (11.99%)

@@ -63,6 +63,8 @@ raised replay to **332**, leaving 482 original M8 candidates.
 raised replay to **335**, leaving 481 original M8 candidates.
 [Recursive size classification](manifest.md#recursive-size-classification)
 raised replay to **336**, leaving 481 original M8 candidates.
+[Recursive image search](manifest.md#recursive-image-search)
+raised replay to **337**, leaving 481 original M8 candidates.
 M7 still needs the frame-size body and a proof that sound cache hits
 agree with fresh computation.
 
