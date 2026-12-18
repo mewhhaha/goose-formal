@@ -1314,6 +1314,48 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
       assert.equal(call(a, b), Number(low <= result && result <= high));
     }
   }
+} else if (name === "divide" || name === "check_align") {
+  const min = -(1n << 63n), max = ~min, wrap = x => BigInt.asIntN(64, x);
+  const values = new Set(lebVectors(true).map(([[v]]) => v));
+  const divisors = [min, min + 1n, -17n, -3n, -2n, -1n, 0n, 1n, 2n, 3n, 7n, 8n, 16n, 17n, 255n, max];
+  let exact = 0, wrapping = 0, traps = 0;
+  for (const b of divisors) {
+    for (const a of [...values, wrap(max - b), wrap(max - b + 1n), wrap(-b), wrap(b - 1n), b, wrap(b + 1n)]) {
+      if (name === "divide") {
+        if (b === 0n || (a === min && b === -1n)) {
+          assert.throws(() => call(a, b), /unreachable|unexpected import call/);
+          traps++;
+          continue;
+        }
+        const q = call(a, b);
+        assert.equal(q, a / b);
+        assert.equal(q * b + a % b, a);
+        exact++;
+      } else {
+        const value = call(a, b);
+        if (b <= 1n) {
+          assert.equal(value, a);
+          exact++;
+          continue;
+        }
+        const sum = wrap(a + b), end = wrap(sum - 1n);
+        const expected = (end / b) * b;
+        assert.equal(value, wrap(expected));
+        if (sum !== a + b || end !== sum - 1n || expected !== value) {
+          wrapping++;
+          continue;
+        }
+        assert.equal(value % b, 0n);
+        if (a >= 0n) {
+          assert(a <= value && value < a + b);
+          assert.equal(value, a + (b - a % b) % b);
+        }
+        exact++;
+      }
+    }
+  }
+  assert(exact && (name === "divide" ? traps : wrapping));
+  console.log(name, exact, "in range,", wrapping, "wrapping,", traps, "traps");
 } else if (["multiply", "left_stride", "right_stride", "chunk_offset", "four_bytes", "eight_bytes",
             "double_left", "double_right", "unit_stride", "zero_stride"].includes(name)) {
   const factors = {left_stride: 1n << 32n, right_stride: 1n << 32n, chunk_offset: 16n,

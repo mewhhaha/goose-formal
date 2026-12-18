@@ -418,7 +418,9 @@ def boundary_equal(k,v):
       Equal.trans(Bool,S.negative_equal(0n,v),Nat.is_eq(v,Z.mask(64n)),Nat.is_eq(v,B.boundary(True{},0n)),
         minus_one(v),Equal.sym(Bool,Nat.is_eq(v,B.boundary(True{},0n)),Nat.is_eq(v,Z.mask(64n)),pattern(v)))
     case 1n+i:
-      {==}
+      match v:
+        case 0n: {==}
+        case 1n+j: {==}
 
 # Comparing a returned sentinel against zero only needs its top bit.
 # At width n+1 a shift by k pushes that bit out exactly when k >= n+1.

@@ -340,6 +340,28 @@ Four uses in the compiler illustrate how the entry conditions compose.
   falls outside the unsigned 32-bit range. The result establishes the
   equality test and makes no uniqueness claim.
 
+## Signed division
+
+[Divide.bend](../src/Divide.bend) proves that the two trap predicates
+detect zero and the pair (−2^63, −1). It relates successful division
+to the quotient of the magnitudes with the sign restored. In particular,
+a negative fraction between −1 and 0 truncates to 0. Both trap cases
+remain faults under the modulo policy. The Wasm execution proof checks
+the branches leading to each abort and the operands of `i64.div_s`.
+The encoding proof binds each abort to its original target. The trap
+model does not describe the handler's diagnostics or side effects.
+
+The compiler's [check_align contract](../examples/checker/align.json)
+leaves the input unchanged when the signed alignment is at most 1.
+Otherwise, the verified expression is
+`((value + align - 1) / align) * align`. Its conditions check each
+intermediate result, including the addition before subtracting 1.
+For nonnegative inputs and a positive divisor `1 + m`,
+`Divide.alignment` proves that this mathematical expression is a
+multiple of the divisor between `value` and `value + m`, inclusive.
+This works for arbitrary positive alignments. Negative inputs retain
+the compiler's truncation rule.
+
 ## Optimizer overflow checks
 
 The [optimizer contracts](../examples/optimizer/overflow/laws) use the

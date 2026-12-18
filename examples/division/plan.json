@@ -1,0 +1,3 @@
+[
+  {"function": "divide", "contracts": "divide.json", "returns": ["i64.div", "value", "divisor"]}
+]

@@ -1042,6 +1042,13 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         expr(c, n.right, work, out, false, n.ty == U64);
         if !constant { out.append(if n.ty == I64 { "))" } else { ")" }); }
         out.push(')');
+    } else if n.kind == N_BINARY && n.integer == 24 && n.ty == I64 && n.aux == I64 && n.symbol < 0 &&
+              ir.nodes[n.left].ty == I64 && ir.nodes[n.right].ty == I64 &&
+              ir.nodes[n.left].coerced < 0 && ir.nodes[n.right].coerced < 0 {
+        work.arithmetic = true;
+        out.append("S.binary(S.SignedDiv{False{}}, S.Exact{}, ");
+        expr(c, n.left, work, out); out.append(", ");
+        expr(c, n.right, work, out); out.push(')');
     } else if n.kind == N_BINARY && n.integer == 23 && n.ty == I64 && n.aux == I64 && n.symbol < 0 &&
               ir.nodes[n.left].kind == N_NAME && ir.nodes[n.left].ty == I64 && ir.nodes[n.left].coerced < 0 &&
               ir.nodes[n.right].kind == N_INTEGER && ir.nodes[n.right].ty == I64 && ir.nodes[n.right].coerced < 0 &&

@@ -640,6 +640,7 @@ type Op is Data:
   Sub{}
   SignedSub{}
   SignedMul{check: Bool}
+  SignedDiv{check: Bool}
 
 def predicate(x: Value) -> Maybe<&2, Bool>:
   match x:
@@ -1361,6 +1362,46 @@ def product_fits(a: Nat,b: Nat) -> Bool:
           +right = Z.high(63n,1n+y)
           product_bound(Bool.xor(left,right),Nat.mul(absolute(left,1n+x),absolute(right,1n+y)))
 
+# The all-ones value lies immediately before 2^64. Detect it with
+# two adjacent threshold tests so comparison never builds that numeral.
+def negative_equal(k: Nat, +x: Nat) -> Bool:
+  match k:
+    case 0n:
+      Bool.and(Z.high(64n,1n+x),Bool.not(Z.high(64n,x)))
+    case 1n+i:
+      # Delay decoding a compact negative constant until the word
+      # being compared is known. In particular MIN has 63 zero bits.
+      match x:
+        case 0n: Nat.is_eq(0n,B.boundary(True{},1n+i))
+        case 1n+j: Nat.is_eq(1n+j,B.boundary(True{},1n+i))
+
+# Signed division truncates toward zero. Unlike addition, subtraction
+# and multiplication, both traps survive the wrapping policy.
+def div_overflow(x: Nat,y: Nat) -> Bool:
+  Bool.and(negative_equal(63n,x),negative_equal(0n,y))
+
+def div_safe(x: Nat,+y: Nat) -> Bool:
+  Bool.not(Bool.or(Nat.is_eq(y,0n),div_overflow(x,y)))
+
+def signed_bits(width: Nat,negative: Bool,q: Nat) -> Nat:
+  match negative q:
+    case True{} 1n+i: Nat.sub(Z.weight(width),1n+i)
+    case _ n: n
+
+def quotient(x: Nat,y: Nat) -> Nat:
+  match x y:
+    case 0n _: 0n
+    case _ 0n: 0n
+    case 1n++i 1n++j:
+      +left = Z.high(63n,1n+i)
+      +right = Z.high(63n,1n+j)
+      signed_bits(64n,Bool.xor(left,right),Nat.div(absolute(left,1n+i),absolute(right,1n+j)))
+
+def divide(test: Bool,+x: Nat,+y: Nat) -> Value:
+  match test:
+    case True{}: bit(div_safe(x,y))
+    case False{}: checked(div_safe(x,y),quotient(x,y))
+
 def arithmetic(op: Op, policy: Policy, +a: Nat, +b: Nat) -> Value:
   match op:
     case Eq{}:
@@ -1379,6 +1420,8 @@ def arithmetic(op: Op, policy: Policy, +a: Nat, +b: Nat) -> Value:
       word(B.exclusive(width,a,b))
     case Multiply{width}:
       word(multiply(width,a,b))
+    case SignedDiv{check}:
+      divide(check,a,b)
     case SignedMul{check}:
       decide(check,policy,product_fits(a,b),multiply(64n,a,b))
     case WrapAdd{width}:
@@ -1455,15 +1498,6 @@ def threshold(op: Op, inclusive: Bool, bits: Nat, x: Nat) -> Value:
 # SignedGroups.lower_bound proves this evaluation with 64-bit operands.
 def lower_bound(+k: Nat, +x: Nat) -> Bool:
   Bool.or(Bool.not(Z.high(63n,x)),Z.high(Nat.sub(64n,k),1n+B.high(k,x)))
-
-# The all-ones value lies immediately before 2^64. Detect it with
-# two adjacent threshold tests so comparison never builds that numeral.
-def negative_equal(k: Nat, +x: Nat) -> Bool:
-  match k:
-    case 0n:
-      Bool.and(Z.high(64n,1n+x),Bool.not(Z.high(64n,x)))
-    case 1n+i:
-      Nat.is_eq(x,B.boundary(True{},1n+i))
 
 # Compare the actual 64-bit pattern of a compact negative constant.
 # Equality works on bits, while ordered comparisons must inspect signs.

@@ -105,6 +105,8 @@ type Instr is Data:
   And32{}
   And64{}
   Eqz32{}
+  Eqz64{}
+  DivS64{}
   Shr64{}
   ShrS64{}
   Unreachable{}
@@ -1814,6 +1816,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Long{B.xor_negative(a,k)}, s}, state}
     case Xor64{} Push{Limit{True{},k}, Push{Shifted64{a,n}, s}}:
       Run{ls, Push{Long{B.xor_negative(shifted_value(a,n),k)}, s}, state}
+    case Eqz64{} Push{Long{x}, s}:
+      Run{ls,Push{Flag{Nat.is_eq(x,0n)},s},state}
+    case DivS64{} Push{Long{+y}, Push{Long{+x},s}}:
+      Fork{S.div_safe(x,y),Run{ls,Push{Long{S.quotient(x,y)},s},state},Trap{}}
     case Mul64{} Push{Long{factor}, Push{Wide{x}, s}}:
       Run{ls, Push{Wide{S.multiply(64n,x,factor)}, s}, state}
     case Mul64{} Push{Power{bits}, Push{Long{+x}, s}}:
@@ -1957,8 +1963,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Full32{B.masked(32n,x,mask)}, s}, state}
     case And32{} Push{Pattern{xs}, Push{Full32{x}, s}}:
       Run{ls,Push{Pattern{B.intersect(B.digits(32n,x),B.truncate(32n,xs))},s},state}
-    case And32{} Push{Flag{True{}}, Push{Small{x}, s}}:
-      Run{ls, Push{Small{B.masked(8n,x,1n)}, s}, state}
+    case And32{} Push{Flag{b}, Push{Flag{a},s}}:
+      Run{ls,Push{Flag{Bool.and(a,b)},s},state}
+    case And32{} Push{Flag{b}, Push{Small{x}, s}}:
+      Run{ls, Push{Small{B.masked(8n,x,Bool.pick(Nat,b,1n,0n))}, s}, state}
     case And32{} Push{Small{mask}, Push{Small{x}, s}}:
       Run{ls, Push{Small{B.masked(8n,x,mask)}, s}, state}
     case And32{} Push{Mask{}, Push{Signed8{x}, s}}:

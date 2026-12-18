@@ -1188,6 +1188,9 @@ def compiler_runtime(name, folder):
     elif name in ("ws_count", "ws_len"):
         import signed_ops
         signed_ops.slice_size(folder)
+    elif name == "check_align":
+        import division
+        division.check(folder)
     elif name in ("ww", "cg_vector_offset", "life_assume_hash", "life_leaf_offered", "life_leaf_offered_in"):
         import products
         products.check(folder)
@@ -2053,6 +2056,26 @@ def page_resolver(work, folder):
     if bad.returncode == 0 or "execution" not in bad.stdout + bad.stderr:
         raise AssertionError(f"changed page resolver result: {bad}")
     print("The page resolver passed. A missing range assumption and a re-encoded wrong address failed")
+
+
+def signed_division(work):
+    import division
+    fixture = ROOT / "examples/division"
+    source = fixture / "math.goose"
+    folder = batch(source, fixture / "plan.json")["divide"]
+    run(CLI, "replay", folder / "receipt.json", "--require-current")
+    division.check(folder)
+    for condition in (None, ["!=", "divisor", 0]):
+        options = []
+        if condition:
+            partial = work / "nonzero.json"
+            partial.write_text(json.dumps([{"function": "divide", "requires": condition}]))
+            options = ["--contracts", partial]
+        result = subprocess.run([CLI, "verify", source, "divide", *options,
+                                 "--returns", '["i64.div","value","divisor"]'], text=True, capture_output=True)
+        if not result.returncode or "Safety.total: could not prove" not in result.stdout + result.stderr:
+            raise AssertionError(f"unexpected division verdict for {condition}: {result}")
+    print("Bend required both division exclusions")
 
 
 def signed_products(work):
@@ -3610,6 +3633,7 @@ with tempfile.TemporaryDirectory() as directory:
     word_operators()
     signed_math(work)
     signed_products(work)
+    signed_division(work)
     signed_index(work)
     automatic_conditions(work)
     module_checks(work)

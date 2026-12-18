@@ -1,0 +1,1 @@
+[{"function": "divide", "requires": ["div-safe", "value", "divisor"]}]

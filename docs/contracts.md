@@ -156,6 +156,15 @@ subtraction. `mul-safe` tests the exact signed product and `i64.mul` returns
 the product under the same overflow policy. Use signed i64 operands or
 integer literals. For i32 parameters use `["widen", x]` first.
 
+Use `["div-safe", "value", "divisor"]` to exclude a zero divisor and
+−2^63 divided by −1. A nonzero divisor alone is insufficient.
+`["i64.div", "value", "divisor"]` truncates toward zero. See the
+[proof and compiler alignment example](wasm.md#signed-division).
+
+```sh
+./gooxedo batch examples/division/math.goose examples/division/plan.json --wasm -O2
+```
+
 For a complete example, run the [signed product plan](../examples/products/plan.json).
 Its ten functions cover variable factors, 0, 1, 2, 4, 8, 16 and 2^32.
 The doubling and 2^32 cases exercise both operand orders.
@@ -929,6 +938,8 @@ a parameter or a JSON array with the operation first.
 | `["widen", x]` | Sign-extend an i16 to i32 or an i32 to i64 |
 | `["+", a, b]` | Addition of natural magnitudes without truncation |
 | `["add-safe", x, y]`, `["sub-safe", x, y]`, `["mul-safe", x, y]` | Whether the mathematical signed result is representable in i64 |
+| `["div-safe", x, y]` | Whether y is nonzero and the operands avoid −2^63 divided by −1 |
+| `["i64.div", x, y]` | Signed quotient truncated toward zero, checked under both arithmetic policies |
 | `["i64.add", x, y]`, `["i64.sub", x, y]`, `["i64.mul", x, y]` | Signed sum, difference or product, checked for overflow under the exact policy |
 | `["i64.shl", x, n]` | Left shift of an i64 by a constant from 0 to 63, retaining the low 64 bits |
 | `["i64.shr", x, n]` | Arithmetic right shift of an i64 by a constant from 0 to 63 |

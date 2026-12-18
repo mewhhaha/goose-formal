@@ -1,0 +1,8 @@
+[
+  {"function": "check_align", "requires":
+    ["if", ["signed<=", "align", 1], true,
+      ["&&", ["add-safe", "value", "align"],
+        ["&&", ["sub-safe", ["i64.add", "value", "align"], 1],
+          ["&&", ["div-safe", ["i64.sub", ["i64.add", "value", "align"], 1], "align"],
+            ["mul-safe", ["i64.div", ["i64.sub", ["i64.add", "value", "align"], 1], "align"], "align"]]]]]}
+]

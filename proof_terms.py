@@ -346,6 +346,8 @@ class Book:
         if fn in (
             "Semantics_3a_safe",
             "Semantics_3a_product__fits",
+            "Semantics_3a_negative__equal",
+            "Semantics_3a_quotient",
             "Semantics_3a_multiply",
             "Semantics_3a_factor",
             "Semantics_3a_bound__safe",
