@@ -1,0 +1,7 @@
+[
+  {"function": "advance", "contracts": "advance.json", "returns": ["i64.add","start","delta"]},
+  {"function": "rewind", "contracts": "rewind.json", "returns": ["i64.sub","start","delta"]},
+  {"function": "include_flag", "returns": ["i64.or","flags","mask"]},
+  {"function": "optional_advance", "contracts": "optional.json", "returns": ["if","active",["i64.add","start","delta"],"start"]},
+  {"function": "pack_flags", "returns": ["if","c",["if","a",["if","b",7,5],["if","b",6,4]],["if","a",["if","b",3,1],["if","b",2,0]]]}
+]

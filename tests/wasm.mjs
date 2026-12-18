@@ -5138,6 +5138,25 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
       assert(actual.equals(expected));
     }
   }
+} else if (name === "optional_advance") {
+  const { advance, rewind, include_flag, pack_flags } = instance.exports;
+  const max = (1n << 63n) - 1n, min = -1n - max;
+  const words = [min, min + 1n, -5n, -1n, 0n, 1n, 2n, 7n, max - 1n, max];
+  let overflow = 0;
+  for (const x of words) for (const y of words) {
+    const sum = BigInt.asIntN(64, x + y), diff = BigInt.asIntN(64, x - y);
+    overflow += Number(x + y !== sum) + Number(x - y !== diff);
+    assert.equal(advance(x, y), sum);
+    assert.equal(rewind(x, y), diff);
+    assert.equal(include_flag(x, y), x | y);
+    assert.equal(call(x, y, 0), x);
+    assert.equal(call(x, y, 1), sum);
+  }
+  for (let i = 0; i < 8; ++i) {
+    assert.equal(pack_flags(i & 1, (i >> 1) & 1, i >> 2), BigInt(i));
+  }
+  assert(overflow > 0);
+  console.log("508 local updates including", overflow, "wrapping sums or differences");
 } else if (name === "advance") {
   const { bytes, offsets } = JSON.parse(readFileSync(0, "utf8"));
   const cases = offsets.map(BigInt);

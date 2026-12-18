@@ -349,10 +349,21 @@ class Book:
             if bits == Term("#", (0,)) and value.name == "#" and value.args[0] < 256:
                 return wrap("False")
             return Term(fn, (bits, value))
+        # A series of guarded += updates can leave a closed sum on
+        # each branch. Propose only small reductions. Bend rechecks
+        # the safety test and the result against the original terms.
+        if fn in ("Semantics_3a_safe", "Semantics_3a_sum"):
+            expr = self.wrap_call(fn, args)
+            width, left, right = expr.args[-3:]
+            if left.name == right.name == "#" and left.args[0] + right.args[0] < 256:
+                if fn == "Semantics_3a_safe" and width == Term("#", (63,)):
+                    return wrap("True")
+                if fn == "Semantics_3a_sum" and width == Term("#", (64,)):
+                    return natural(left.args[0] + right.args[0])
+            return expr
         # Leave bit arithmetic on open operands in its original form.
         if fn in (
             "Semantics_3a_trailing",
-            "Semantics_3a_safe",
             "Semantics_3a_product__fits",
             "Semantics_3a_quotient",
             "Semantics_3a_endpoint__quotient",
@@ -362,7 +373,6 @@ class Book:
             "Semantics_3a_factor",
             "Semantics_3a_bound__safe",
             "Semantics_3a_bound__result",
-            "Semantics_3a_sum",
             "Semantics_3a_difference",
         ):
             return self.wrap_call(fn, args)

@@ -2513,12 +2513,21 @@ fn local_assignment(c: Context, n: Node, condition: i64, work: Work&, out: u8[>.
         if widen { out.append("S.widen32("); }
         expr(c, n.right, work, out, false, false, lhs.symbol);
         if widen { out.push(')'); }
+    } else if lhs.ty == I64 && (n.integer == 26 || n.integer == 27) {
+        work.arithmetic = true;
+        out.append(if n.integer == 26 { "S.calculate(S.Plus{}, " } else { "S.calculate(S.Minus{}, " });
+        out.append(str("False{}, S.Exact{}, v", prev, ", "));
+        expr(c, n.right, work, out);
+        out.push(')');
     } else {
-        if lhs.ty < U8 || lhs.ty > U64 || (n.integer != 33 && n.integer != 28 && n.integer != 32) {
+        if lhs.ty == I64 && n.integer == 32 {
+            out.append(str("S.binary(S.BitOr{64n}, S.Exact{}, v", prev, ", "));
+        } else if lhs.ty < U8 || lhs.ty > U64 || (n.integer != 33 && n.integer != 28 && n.integer != 32) {
             reject(ir, n, "unsupported compound assignment");
+        } else {
+            let op = if n.integer == 33 { "BitXor" } else if n.integer == 28 { "Multiply" } else { "BitOr" };
+            out.append(str("S.binary(S.", op, "{", 8 << (lhs.ty - U8), "n}, S.Exact{}, v", prev, ", "));
         }
-        let op = if n.integer == 33 { "BitXor" } else if n.integer == 28 { "Multiply" } else { "BitOr" };
-        out.append(str("S.binary(S.", op, "{", 8 << (lhs.ty - U8), "n}, S.Exact{}, v", prev, ", "));
         expr(c, n.right, work, out);
         out.push(')');
     }

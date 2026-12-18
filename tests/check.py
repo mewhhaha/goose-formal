@@ -2061,6 +2061,37 @@ def page_resolver(work, folder):
     print("The page resolver passed. A missing range assumption and a re-encoded wrong address failed")
 
 
+def local_updates(work):
+    from changes import checked_rows, reject_ir, reject_wasm
+    fixture = ROOT / "examples/updates"
+    source = fixture / "math.goose"
+    folders = batch(source, fixture / "plan.json")
+    for folder in folders.values():
+        run(CLI, "replay", folder / "receipt.json", "--require-current")
+    folder = folders["optional_advance"]
+    subprocess.run(["node", ROOT / "tests/wasm.mjs", folder], check=True)
+    ir, root, _ = checked_rows(folder)
+    nodes = ir["nodes"]
+    change, = [n for n in nodes.values() if n["kind"] == 36]
+    local, = [n for n in nodes.values() if n["kind"] == 10]
+    reject_ir(ir, root, [
+        (change, "integer", 27),
+        (local, "flags", local["flags"] & ~1),
+        (nodes[change["left"]], "symbol", nodes[nodes[root]["first"]]["symbol"]),
+        (nodes[change["right"]], "type_id", 9),
+    ])
+    reject_wasm(folder, json.loads((folder / "receipt.json").read_bytes()), [
+        ("subtract", "20 05 7c", "20 05 7d"),
+        ("wrong operand", "20 05 7c", "20 04 7c"),
+        ("stale result", "20 04 21 03", "20 00 21 03"),
+    ], isolated=True)
+    for name in ("advance", "rewind", "optional_advance"):
+        result = subprocess.run([CLI, "verify", source, name, "--auto"], text=True, capture_output=True)
+        if not result.returncode or "Safety.total: could not prove" not in result.stdout + result.stderr:
+            raise AssertionError(f"unexpected unchecked update: {result}")
+    print("Bend required safety of each reachable signed update")
+
+
 def bitmap_scans(work):
     from changes import checked_rows, reject_ir, reject_wasm
     fixture = ROOT / "examples/bitmap"
@@ -3702,6 +3733,7 @@ with tempfile.TemporaryDirectory() as directory:
     signed_division(work)
     unsigned_division(work)
     bitmap_scans(work)
+    local_updates(work)
     signed_index(work)
     automatic_conditions(work)
     module_checks(work)

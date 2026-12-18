@@ -337,6 +337,21 @@ read from memory still rely on the documented ABI bounds. The arithmetic
 library is included in these receipts. The contract still determines
 which specific property of the program was proved.
 
+## Updates to signed locals
+
+```sh
+./gooxedo batch examples/updates/math.goose examples/updates/plan.json --wasm -O2 --check-group
+```
+
+The [local updates](../examples/updates/math.goose) use the latest
+binding on the left of `+=`, `-=` or `|=`. The first two need the
+same signed overflow checks as ordinary addition and subtraction.
+`optional_advance` requires a safe sum only on the active path.
+`pack_flags` reads each preceding update before adding the next
+flag. All eight outcomes follow from the three Booleans alone.
+The [execution tests](../tests/wasm.mjs) also check the machine's
+wrapping behavior on inputs excluded by the source conditions.
+
 ## Signed products
 
 The [product proof](../src/Product.bend) compares the magnitude of the

@@ -497,8 +497,8 @@ the source and Wasm executions.
 
 The [bit operations](wasm.md#masked-shifts-and-trailing-zeros) in
 `life_next_live`, `life_next_holder` and `life_next_local_holder`
-now pass the shift and intrinsic checks. All three next reach the
-signed `word += 1` update ([#261](https://github.com/mewhhaha/goose-formal/issues/261)).
+now pass the shift, intrinsic and [signed local update](wasm.md#updates-to-signed-locals)
+checks. Capture reaches the loop over bitmap groups in each scan.
 The [remaining traversal](https://github.com/mewhhaha/goose-formal/issues/262)
 must relate each set summary bit to a nonempty in-bounds word, preserve
 the first eligible cell across skipped groups and justify both −1

@@ -2893,7 +2893,12 @@ class Projection:
         op = {("^=", 33): "BitXor", ("*=", 28): "Multiply", ("|=", 32): "BitOr"}.get(
             (token["text"], n["integer"]))
         ty = lhs["type_id"]
-        require(op is not None and ty in (6, 7, 8, 9), "unsupported compound assignment")
+        signed = {("+=", 26): "Plus", ("-=", 27): "Minus"}.get((token["text"], n["integer"]))
+        if ty == 5 and signed:
+            self.arithmetic = True
+            return slot, f"G.Compute{{S.{signed}{{}}, False{{}}, G.Name{{{slot}n}}, {value}}}"
+        require(op is not None and (ty in (6, 7, 8, 9) or ty == 5 and op == "BitOr"),
+                "unsupported compound assignment")
         return slot, f"G.Binary{{S.{op}{{{TYPES[ty][3]}n}}, G.Name{{{slot}n}}, {value}}}"
 
     def writer_local(self, fn, n, scope):

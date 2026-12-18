@@ -1,0 +1,1 @@
+[{"function": "optional_advance", "requires": ["if", "active", ["add-safe","start","delta"], true]}]
