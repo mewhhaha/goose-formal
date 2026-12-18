@@ -1918,6 +1918,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Full32{a}, s}, state}
     case Shl32{} Push{Flag{False{}}, Push{Offset{a}, s}}:
       Run{ls, Push{Full32{B.low(32n,a)}, s}, state}
+    # Inlined field access uses a small i32.const count. Like a
+    # dynamic i32 count, it contributes only its low five bits.
+    case Shr32{} Push{Small{n}, Push{Full32{x}, s}}:
+      Run{ls, Push{Full32{B.high(B.low(5n,n),x)}, s}, state}
     case Shr32{} Push{Full32{b}, Push{Full32{a}, s}}:
       Run{ls, Push{Full32{B.high(B.low(5n,b),a)}, s}, state}
     case Shr32{} Push{Offset{8n}, Push{Half{x}, s}}:

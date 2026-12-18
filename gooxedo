@@ -89,6 +89,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "ImageCallFrame.bend", "ImageCallStages.bend", "ImageCallPrefix.bend", "ImageCallCapture.bend",
                      "ImageCallGraph.bend", "ImageCallSearch.bend", "ImageCallWrite.bend", "ImageCallDispatch.bend",
                      "ImageCalls.bend",
+                     "ImageTypeCode.bend", "ImageTypeProbe.bend",
                      "ArrayCalls.bend", "ArrayCompare.bend", "ArrayFrame.bend", "ArrayGuard.bend",
                      "ArrayResult.bend", "CallPath.bend",
                      "ArrayDecision.bend", "ArrayChoice.bend", "ArrayRange.bend", "ArraySource.bend",

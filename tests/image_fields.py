@@ -175,8 +175,11 @@ def nested(path, ir, raw, caller, binary, indices):
     child_guards(path, caller)
     quoted, _ = target.modules(caller, manual=True)
     (path / "Target.bend").write_text(quoted.partition("law execution:")[0])
+    shutil.copyfile(ROOT / "tests/shifted_memo.bend", path / "Shift.bend")
     (path / "Checked.bend").write_text("import Base\nimport ./Target.bend as T\n"
                                         "import ./LayoutChildren.bend as A\n"
+                                        "import ./ImageTypeProbe.bend as B\n"
+                                        "import ./Shift.bend as U\n"
                                         "import ./LayoutSource.bend as S\n"
                                         "import ./ImageTypeSource.bend as I\n"
                                         "import ./ImagePreserve.bend as P\n")
@@ -242,6 +245,10 @@ def nested(path, ir, raw, caller, binary, indices):
     # mutable view at the site, retaining the revised state and reading
     # the correct column for each primitive type.
     original = (path / "Target.bend").read_text()
+    shift = "W.Small32{2n},\n    W.Step{W.Shr32{}"
+    assert original.count(shift) == 1
+    (path / "Target.bend").write_text(original.replace(shift, shift.replace("2n", "4n")))
+    run(path, "ImageTypeProbe.bend", "--check-only", reject=True)
     for before, after in (("image_mutable() -> Bool:\n  True{}", "image_mutable() -> Bool:\n  False{}"),
                           ("W.Column{80n, 10n, W.Word{}", "W.Column{80n, 11n, W.Word{}")):
         assert before in original
@@ -249,7 +256,7 @@ def nested(path, ir, raw, caller, binary, indices):
         run(path, "LayoutChildren.bend", "--check-only", reject=True)
     (path / "Target.bend").write_text(original)
     print(f"Audited {len(functions)} bodies and {len(meta['calls'])} links for {name}, "
-          "rejected 14 changed links, two source bindings, four changed calls and two child execution views")
+          "rejected 14 changed links, two source bindings, four changed calls, a wrong shift and two child execution views")
 
 
 def check(ir, root, checked, binary, indices):
