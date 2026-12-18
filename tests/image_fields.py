@@ -1,4 +1,5 @@
 """Bind both kinds of recursive image search to the original compiler."""
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -129,6 +130,38 @@ def execution(path, ir, body, raw, source, indices, meta):
     print(f"Rejected {len(changes)} freshly quoted changes to the image search")
 
 
+def child_guards(path, caller):
+    # Use the same entry formulas as both standalone callees. They must
+    # hold under their new argument slots on every reached backedge.
+    memo = ROOT / "examples/memo"
+    rules = [item for name in ("size_class", "image_fields")
+             for item in json.loads((memo / name / "conditions.json").read_text())]
+    source = json.dumps(rules).encode()
+
+    def install(raw):
+        spec = contracts.parse_contracts(raw, caller.evidence)
+        (path / "Requires.bend").write_text(spec.program())
+
+    install(source)
+    (path / "Children.bend").write_text("import Base\nimport ./CheckedSize.bend as A\n"
+                                         "import ./CheckedImage.bend as B\n")
+    run(path, "Children.bend", "--verdict")
+    for name, changes, goal in (
+        ("cc_size_class", (b'"bit-set", "flags", 19', b'"bit-set", "flags", 18'), "CheckedSize.bend"),
+        ("cc_image_fields", (b'"count", "element"', b'"element", "count"'), "CheckedImage.bend"),
+    ):
+        before, after = changes
+        index, = [i for i, rule in enumerate(rules) if rule["function"] == name]
+        changed = json.dumps(rules[index]).encode()
+        assert changed.count(before) == 1
+        install(source.replace(changed, changed.replace(before, after)))
+        run(path, goal, "--check-only", reject=True)
+        install(json.dumps(rules[:index] + rules[index + 1:]).encode())
+        run(path, goal, "--check-only", reject=True)
+    install(source)
+    print("Bend checked both recursive guards and rejected four changed or missing contracts")
+
+
 def nested(path, ir, raw, caller, binary, indices):
     name = caller.evidence["function"]
     functions = caller.evidence["functions"]
@@ -139,6 +172,7 @@ def nested(path, ir, raw, caller, binary, indices):
     assert meta["calls"].count([fold, 2]) == 2 and meta["calls"].count([search, 2]) == 3
     bindings = ROOT / "examples/memo" / name.removeprefix("cc_") / "BINDINGS.bend"
     shutil.copyfile(bindings, path / "BINDINGS.bend")
+    child_guards(path, caller)
     quoted, _ = target.modules(caller, manual=True)
     (path / "Target.bend").write_text(quoted.partition("law execution:")[0])
     (path / "Checked.bend").write_text("import Base\nimport ./Target.bend as T\n"
