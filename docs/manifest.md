@@ -28,6 +28,24 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## Signed constants
+
+Full replay at `90733b7` verified **389 of 2,803** compiler functions
+(13.88%) at `goose-to-wasm` commit `2ac9298`. Of these, 197 have no
+source entry condition and 192 have one. **2,414 remain unverified**,
+including 450 original M8 candidates.
+
+The [32-bit](../examples/emission/const32) and [64-bit](../examples/emission/const64)
+constant writers prove the emitted tag and shortest signed LEB128
+immediate. The proof covers the low 32 bits for `i32.const` and the
+whole 64-bit word for `i64.const`. The two slice count writers select
+the correct lane or extract the high word for the active address width.
+
+The run retained all 385 previous proofs and verified 339 calls,
+including 206 unconditional calls, 106 matching entry conditions and
+27 specializations. The 264 runtime cases, five programs and compiler
+self-build passed. Full replay took 1,158 seconds. M0 through M6 passed.
+
 ## Signed writers
 
 The proof sources in `c268748` passed full replay for **385 of 2,803**

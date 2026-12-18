@@ -87,6 +87,8 @@ raised full replay to **379**, leaving 452 original M8 candidates.
 raised full replay to **382**, leaving 452 original M8 candidates.
 [Signed writers](manifest.md#signed-writers)
 raised full replay to **385**, leaving 450 original M8 candidates.
+[Signed constants](manifest.md#signed-constants)
+raised full replay to **389**, leaving 450 original M8 candidates.
 M7 now covers [fresh results on valid size caches](contracts.md#when-a-size-cache-can-be-trusted).
 The frame-size body remains open.
 
