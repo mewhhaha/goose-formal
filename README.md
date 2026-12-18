@@ -45,7 +45,9 @@ To inspect or edit the proofs first, run
 `./gooxedo goals "$d/calendar.goose" weekday "$d/weekday.bend" --wasm`.
 It prints a new directory of unchecked candidates. Pass that directory to
 `verify` in place of the law file. The [contract guide](docs/contracts.md)
-covers preconditions, effects, loop invariants and termination.
+covers preconditions, effects, loop invariants and termination. The
+[slice comparison example](docs/contracts.md#compare-two-slices) shows
+how to draft and replay a loop proof for a Goose program.
 
 ## Check the source of a Boolean predicate
 

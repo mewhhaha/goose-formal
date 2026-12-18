@@ -17,8 +17,9 @@ cat "$draft/LAWS.bend" "$draft/Safety.bend"
 ./gooxedo verify "$src" working_day "$draft" --wasm
 ```
 
-With no expression, `goals` drafts a success law for the projected
-signature. You can instead give an existing Bend file as the third
+With no expression, `goals` normally drafts a success law for the projected
+signature. For [paired slices](#compare-two-slices) it can also draft an
+elementwise comparison law. You can instead give an existing Bend file as the third
 argument. For example, try `weekday examples/calendar/weekday.bend`.
 Gooxedo preserves those laws and attempts their proofs by reduction and
 case analysis. Hints go to standard error. Standard output contains the
@@ -196,6 +197,37 @@ The index expression is evaluated before the bounds check. A function
 that observes only an array length cannot mention its elements in a
 contract. The [capture count contract](../examples/tables/integers/cg_capture_count.json)
 follows an integer lookup into a record array and allows a missing row.
+
+## Compare two slices
+
+For a loop shaped like [these two functions](../examples/iterate/paired.goose),
+`goals` can draft a result law and induction proof from the checked
+operations. The functions can have different names in your project.
+
+```sh
+src=examples/iterate/paired.goose
+draft=$(./gooxedo goals "$src" equal_order --wasm -O2)
+./gooxedo verify "$src" equal_order "$draft" --wasm -O2
+
+rules=examples/iterate/window.json
+draft=$(./gooxedo goals "$src" at_position --contracts "$rules" --wasm -O2)
+receipt=$(./gooxedo verify "$src" at_position "$draft" --contracts "$rules" --wasm -O2 | tail -1)
+./gooxedo replay "$receipt" --require-current
+```
+
+The [i32 result](../examples/iterate/specs-order/LAWS.bend) requires
+equal lengths and a match at every position for signed lengths
+representable on Wasm32. The [byte result](../examples/iterate/match-bytes/LAWS.bend)
+checks a pattern at a given offset. Its [contract](../examples/iterate/window.json)
+requires a nonnegative start and a representable signed end position.
+When that position exceeds the requested window, the answer is false
+even for an empty buffer. Otherwise, the buffer must contain the entire
+pattern range.
+
+The entry condition comes from the supplied file. When adapting this
+example, change the function and parameter names in the JSON file.
+Passing an existing law file or `--returns` keeps your own specification.
+The drafts remain unchecked until `verify` succeeds.
 
 ## Calls that update a cache inside a predicate
 

@@ -1,0 +1,6 @@
+[
+  {"function": "at_position", "requires":
+    ["&&", ["<=", ["+", "start", ["len", "needle"]], 9223372036854775807],
+           ["if", ["signed>", ["i64.add", "start", ["len", "needle"]], "end"],
+                  true, ["<=", ["+", "start", ["len", "needle"]], ["len", "data"]]]]}
+]

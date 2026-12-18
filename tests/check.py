@@ -1687,6 +1687,19 @@ def draft_checks(work):
     verify(source, "guarded", draft, *options, failure="L.identity")
     print("Draft promoted to a checked proof. Edited false law rejected")
 
+    # A renamed slice comparison can use the compiler's induction proof.
+    # Dropping the offset must invalidate it on the new source.
+    paired = ROOT / "examples/iterate"
+    source = work / "paired.goose"
+    shutil.copyfile(paired / source.name, source)
+    options = ["--wasm", "-O2", "--contracts", paired / "window.json"]
+    draft = Path(run(CLI, "goals", source, "at_position", *options).decode().strip())
+    assert (draft / "BACKEND.bend").is_file() and not (draft / "receipt.json").exists()
+    verified = verify(source, "at_position", draft, *options)
+    run(CLI, "replay", verified / "receipt.json", "--require-current")
+    source.write_text(source.read_text().replace("data[start + k]", "data[k]"))
+    verify(source, "at_position", draft, *options, failure="Location: step")
+
 
 def law_files(work):
     # A standalone project with no handwritten proof files, outside the checkout.

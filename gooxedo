@@ -875,10 +875,16 @@ def goals(request, extraction):
     model, captured, target, receipt = extraction
     where = declaration(captured, receipt)
     BUILD.mkdir(exist_ok=True)
+    proofs = request.proofs
+    if proofs is None and request.returns is None:
+        comparison = proof_search.span_comparison(captured, request.contracts is not None)
+        if comparison:
+            proofs = ROOT / "examples" / "iterate" / comparison
+            print(f"Drafting a slice comparison from {proofs}.", file=sys.stderr)
     folder = Path(tempfile.mkdtemp(prefix="goals-", dir=BUILD))
     try:
         _, _, contracts, _ = prepare(folder, model, captured, target, receipt,
-                                      request.proofs, request.contracts, FORMAT, draft=True)
+                                      proofs, request.contracts, FORMAT, draft=True)
     except ValueError as error:
         raise ValueError(f"{where}: {error}") from error
     print(f"{where}: unchecked proof candidates", file=sys.stderr)

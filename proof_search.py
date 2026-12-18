@@ -517,6 +517,39 @@ def table_paths(capture, root, direct):
     return setup + "  " + proof
 
 
+def span_comparison(capture, conditional):
+    """Select an editable comparison example by slots and operations.
+
+    The example is an untrusted proof candidate. Verification still
+    reconstructs the source, entry, loop and complete Wasm execution.
+    """
+    if not capture.predicate or len(capture.definitions) != 1:
+        return None
+    bound = capture.evidence["functions"][0].get("span")
+    if bound is None:
+        return None
+    params = capture.parameters
+    if bound == 3 and conditional and params == [12, 5, 5, 12]:
+        example = "match-bytes"
+        guard = "G.Binary{S.SignedGt{},G.Compute{S.Plus{},False{},G.Name{1n},G.Length{G.Name{3n}}},G.Name{2n}}"
+        left = "G.Index{G.Name{0n},G.Compute{S.Plus{},False{},G.Name{1n},G.Name{4n}}}"
+        right = "G.Index{G.Name{3n},G.Name{4n}}"
+    elif (bound == 0 and not conditional and len(params) == 2
+          and all(capture.integer_slices.get(p) == 4 for p in params)):
+        example = "specs-order"
+        guard = "G.Binary{S.Ne{},G.Length{G.Name{0n}},G.Length{G.Name{1n}}}"
+        left = "G.Column{G.Name{0n},G.Pair{G.Name{2n},G.Integer{0n}}}"
+        right = "G.Column{G.Name{1n},G.Pair{G.Name{2n},G.Integer{0n}}}"
+    else:
+        return None
+    miss = "G.Block{G.Return{G.Boolean{False{}}}}"
+    done = "G.Return{G.Boolean{True{}}}"
+    different = f"G.Binary{{S.Ne{{}},{left},{right}}}"
+    loop = f"G.Span{{{bound}n,{len(params)}n,{different},{miss},{done}}}"
+    tree = f"G.Block{{G.If{{{guard},{miss},{loop}}}}}"
+    return example if "".join(capture.definitions[0].split()).endswith(tree) else None
+
+
 def backend(capture, target=None):
     """Propose a control-flow proof using the captured decision tree."""
     if target and target.metadata.get("static_views"):
