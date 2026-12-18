@@ -1,5 +1,4 @@
 import Base
-import ./SizeDecision.bend as Q
 import ./SizeDispatch.bend as G
 import ./SizeLoad.bend as Y
 import ./SizeProbe.bend as K
@@ -29,7 +28,7 @@ def tail(s: S.Schedule) -> W.Code:
   A.after(11n,Y.main(branch(s)))
 
 def decide(+s: S.Schedule,+m: Nat,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) -> D.Reply:
-  Q.path(s,S.Modulo{m},xs,ys,i,D.choose(xs,S.row_at(ys,i)))
+  D.path(s,S.Modulo{m},xs,ys,i,D.choose(xs,S.row_at(ys,i)))
 
 def Fields(+s: S.Schedule,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+m: Nat) -> Type:
   @+ys: List<&2,List<&2,Nat>> -> @+i: Nat -> @+ls: W.Locals ->
@@ -39,7 +38,7 @@ def Fields(+s: S.Schedule,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+m: Nat) -> Type:
   @inside: {Nat.is_lt(i,S.rows(ys)) == True{} : Bool} ->
   @length: {S.rows(ys) == S.rows(R.initial(a)) : Nat} ->
   {G.fallback(rest(C.code(s)),R.owner(a,xs),i,ls,ys,m) ==
-   L.goal(R.owner(a,xs),i,Q.path(s,S.Modulo{m},xs,ys,i,G.request(xs,S.row_at(ys,i)))) : L.View}
+   L.goal(R.owner(a,xs),i,D.path(s,S.Modulo{m},xs,ys,i,G.request(xs,S.row_at(ys,i)))) : L.View}
 
 def count(+s: S.Schedule,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+m: Nat,+ys: List<&2,List<&2,Nat>>,+i: Nat,
           length: {S.rows(ys) == S.rows(R.initial(a)) : Nat}) ->

@@ -1,4 +1,5 @@
 import Base
+import ./LayoutSchedule.bend as J
 import ./Goose.bend as G
 import ./Semantics.bend as S
 import ./Contracts.bend as K
@@ -43,7 +44,7 @@ def Goal(query: Bool,+s: S.Schedule,+xs: List<&2,List<&2,Nat>>) -> Type:
     case False{}: P.Walk(A.code(s),s,S.Exact{},xs)
 
 def induction(+s: S.Schedule,+query: Bool,+xs: List<&2,List<&2,Nat>>,
-              +valid: {P.valid(s,query) == True{} : Bool}) -> Goal(query,s,xs):
+              +valid: {J.valid(s,query) == True{} : Bool}) -> Goal(query,s,xs):
   match s query:
     case S.NoChild{} True{}:
       +ys => +i => +env => {==}
@@ -52,18 +53,18 @@ def induction(+s: S.Schedule,+query: Bool,+xs: List<&2,List<&2,Nat>>,
     case S.Query{+fields} True{}:
       A.simulate(fields,xs,induction(fields,False{},xs,valid))
     case S.Visit{+sub,+rest} False{}:
-      +a = P.valid(sub,True{})
-      +b = P.valid(rest,False{})
-      L.simulate(A.region(),sub,rest,S.Exact{},xs,induction(sub,True{},xs,U.head(a,b,P.both(a,b,valid))),
-        induction(rest,False{},xs,U.tail(a,b,P.both(a,b,valid))))
+      +a = J.valid(sub,True{})
+      +b = J.valid(rest,False{})
+      L.simulate(A.region(),sub,rest,S.Exact{},xs,induction(sub,True{},xs,J.head(a,b,J.both(a,b,valid))),
+        induction(rest,False{},xs,J.tail(a,b,J.both(a,b,valid))))
     case S.NoChild{} False{}:
-      P.absurd(Goal(False{},S.NoChild{},xs),P.impossible(valid))
+      J.absurd(Goal(False{},S.NoChild{},xs),J.impossible(valid))
     case S.Exhausted{} True{}:
-      P.absurd(Goal(True{},S.Exhausted{},xs),P.impossible(valid))
+      J.absurd(Goal(True{},S.Exhausted{},xs),J.impossible(valid))
     case S.Query{fields} False{}:
-      P.absurd(Goal(False{},S.Query{fields},xs),P.impossible(valid))
+      J.absurd(Goal(False{},S.Query{fields},xs),J.impossible(valid))
     case S.Visit{sub,rest} True{}:
-      P.absurd(Goal(True{},S.Visit{sub,rest},xs),P.impossible(valid))
+      J.absurd(Goal(True{},S.Visit{sub,rest},xs),J.impossible(valid))
 
 def result(depth: Nat,links: Nat,+xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>,i: Nat) -> S.Value:
   D.value(xs,D.run(S.schedule(depth,links),S.Exact{},xs,ys,D.At{S.bits64(i)},D.Class0{}))
@@ -73,7 +74,7 @@ def run(+depth: Nat,+links: Nat,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,
   +s = S.schedule(depth,links)
   %schedule(depth,links) :
     {G.execute(_,C.inputs(xs,ys,i),S.Exact{}) == result(depth,links,xs,ys,i) : S.Value}
-  induction(s,True{},xs,P.schedule(depth,links))(ys,S.bits64(i),G.EmptyEnv{})
+  induction(s,True{},xs,J.schedule(depth,links))(ys,S.bits64(i),G.EmptyEnv{})
 
 def prepared(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
   {G.prepare(K.enforce(C.tree(),T.rules()),C.inputs(xs,ys,i)) ==

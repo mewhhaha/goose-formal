@@ -47,7 +47,7 @@ def miss(+s: S.Schedule,+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,
   {stage(code(s),xs,ys,i,e,False{},True{},B.small(i),S.word(0n)) ==
     V.result(s,S.Exact{},xs,ys,i,False{},True{},True{},None{}) : S.Value}:
   +base = A.base(P.environment(xs,ys,i,e),S.word(0n),S.word(i))
-  +reply = F.path(s,S.Exact{},xs,ys,i,D.choose(xs,S.row_at(ys,i)))
+  +reply = D.path(s,S.Exact{},xs,ys,i,D.choose(xs,S.row_at(ys,i)))
   +computed = A.compute(R.helper(),code(s),S.Exact{},xs,ys,i,base,S.word(i))
   +small = W.small(i,sign,width)
   +out = D.value(xs,D.write(i,reply))

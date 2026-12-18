@@ -1,5 +1,5 @@
 import Base
-import ./SizePlan.bend as Q
+import ./LayoutSchedule.bend as Q
 import ./Wasm.bend as W
 import ./Semantics.bend as S
 import ./SelectedFlow.bend as F

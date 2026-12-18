@@ -649,6 +649,20 @@ def direct{i}():
 
 """
             definitions = entries + definitions
+        # Give reusable proofs a name for each recursive body. This
+        # only selects a candidate. The execution statement below uses
+        # the full original program and every decoded call binding.
+        roles = {}
+        if self.metadata.get("recursive"):
+            roles["image" if capture.predicate else "fold"] = ("code", "recursion")
+        for i in nested:
+            roles.setdefault("image" if counts[i] == 2 else "fold", (f"callee{i}", f"target{i}"))
+        for role, (body, index) in roles.items():
+            definitions += (f"\n\ndef {role}_body() -> W.Code:\n  {body}()"
+                            f"\n\ndef {role}_index() -> W.Immediate:\n  {index}()")
+        if "image" in roles:
+            mutable = "True" if capture.revision is not None else "False"
+            definitions += f"\n\ndef image_mutable() -> Bool:\n  {mutable}{{}}"
         result = "Maybe<&2, Bool>" if capture.predicate else "S.Value"
         payload = "Bool" if capture.predicate else "S.Atom"
         success = "Some{answer}" if capture.predicate else "S.Good{answer}"

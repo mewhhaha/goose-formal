@@ -1,4 +1,5 @@
 import Base
+import ./SizeReturn.bend as Y
 import ./Wasm.bend as W
 import ./ImageRule.bend as D
 import ./ImageCode.bend as C
@@ -8,25 +9,20 @@ import ./SelectedFlow.bend as F
 import ./CodeSplit.bend as A
 import ./Target.bend as T
 
-type ABI is Data:
-  Header{record: Nat,links: Nat,nodes: Nat,data: Nat,types: Nat}
+# A standalone search has plain read-only rows. A nested one must
+# recover the header's original length and load the current rows through
+# Revising. The final execution theorem fixes the actual entry state.
+def table(+a: Y.ABI,+ys: List<&2,List<&2,Nat>>) -> List<&2,List<&2,Nat>>:
+  Bool.pick(List<&2,List<&2,Nat>>,T.image_mutable(),Y.initial(a),ys)
 
-def addr(a: ABI,k: Nat) -> Nat:
-  match a k:
-    case Header{r,_,_,_,_} 0n: r
-    case Header{_,x,_,_,_} 1n: x
-    case Header{_,_,h,_,_} 2n: h
-    case Header{_,_,_,y,_} 3n: y
-    case Header{_,_,_,_,g} _: g
+def owner(+a: Y.ABI,xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>) -> W.Slot:
+  Y.headers(a,xs,table(a,ys))
 
-def owner(+a: ABI,xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>) -> W.Slot:
-  W.get(T.inputs(xs,ys,0n,addr(a,0n),addr(a,1n),addr(a,2n),addr(a,3n),addr(a,4n)),0n)
+def state(ys: List<&2,List<&2,Nat>>) -> W.State:
+  Bool.pick(W.State,T.image_mutable(),Y.state(ys),W.Plain{W.Saved{}})
 
-def state() -> W.State:
-  W.Plain{W.Saved{}}
-
-def start(ls: W.Locals) -> W.Flow:
-  W.Run{ls,W.EmptyStack{},state()}
+def start(+ys: List<&2,List<&2,Nat>>,ls: W.Locals) -> W.Flow:
+  W.Run{ls,W.EmptyStack{},state(ys)}
 
 def params(top: Bool,p: W.Slot,i: Nat,base: W.Locals) -> W.Locals:
   match top:
@@ -45,13 +41,13 @@ def finish(f: W.Flow) -> W.Flow:
     case W.Fork{b,x,y}: Bool.pick(W.Flow,b,finish(x),finish(y))
     case other: project(other)
 
-def answer(ls: W.Locals,r: Maybe<&2,Bool>) -> W.Flow:
+def answer(+ys: List<&2,List<&2,Nat>>,ls: W.Locals,r: Maybe<&2,Bool>) -> W.Flow:
   match r:
     case None{}: W.Trap{}
-    case Some{b}: W.Run{ls,W.Push{W.Flag{b},W.EmptyStack{}},state()}
+    case Some{b}: W.Run{ls,W.Push{W.Flag{b},W.EmptyStack{}},state(ys)}
 
-def end(r: Maybe<&2,Bool>) -> W.Flow:
-  answer(W.BaseLocals{},r)
+def end(+ys: List<&2,List<&2,Nat>>,r: Maybe<&2,Bool>) -> W.Flow:
+  answer(ys,W.BaseLocals{},r)
 
 def selected(+f: W.Flow) ->
   {finish(f) == project(F.path(f)) : W.Flow}:
@@ -80,57 +76,26 @@ def resume(+f: W.Flow,+ls: W.Locals) ->
     case W.Exited{a,b}: {==}
     case W.Trap{}: {==}
 
-def bind(+r: Maybe<&2,Bool>,+ls: W.Locals) ->
-  {W.resume(end(r),ls) == answer(ls,r) : W.Flow}:
+def bind(+ys: List<&2,List<&2,Nat>>,+r: Maybe<&2,Bool>,+ls: W.Locals) ->
+  {W.resume(end(ys,r),ls) == answer(ys,ls,r) : W.Flow}:
   match r:
     case None{}: {==}
     case Some{b}: {==}
 
-def call(+f: W.Flow,+ls: W.Locals,+r: Maybe<&2,Bool>,done: {finish(f) == end(r) : W.Flow}) ->
-  {F.path(W.resume(f,ls)) == answer(ls,r) : W.Flow}:
+def call(+ys: List<&2,List<&2,Nat>>,+f: W.Flow,+ls: W.Locals,+r: Maybe<&2,Bool>,done: {finish(f) == end(ys,r) : W.Flow}) ->
+  {F.path(W.resume(f,ls)) == answer(ys,ls,r) : W.Flow}:
   %Equal.sym(W.Flow,F.path(W.resume(f,ls)),W.resume(finish(f),ls),resume(f,ls)) :
-    {_ == answer(ls,r) : W.Flow}
-  %Equal.sym(W.Flow,finish(f),end(r),done) : {W.resume(_,ls) == answer(ls,r) : W.Flow}
-  bind(r,ls)
+    {_ == answer(ys,ls,r) : W.Flow}
+  %Equal.sym(W.Flow,finish(f),end(ys,r),done) : {W.resume(_,ls) == answer(ys,ls,r) : W.Flow}
+  bind(ys,r,ls)
 
-def live(f: W.Flow) -> W.Locals:
-  match f:
-    case W.Fork{b,x,y}: Bool.pick(W.Locals,b,live(x),live(y))
-    case W.Run{ls,s,st}: ls
-    case _: W.BaseLocals{}
-
-def restore(f: W.Flow,ls: W.Locals) -> W.Flow:
-  match f:
-    case W.Run{_,s,st}: W.Run{ls,s,st}
-    case other: other
-
-def observe(+f: W.Flow) -> {W.observe(f) == W.observe(restore(finish(f),live(f))) : S.Value}:
-  match f:
-    case W.Fork{True{},yes,no}: observe(yes)
-    case W.Fork{False{},yes,no}: observe(no)
-    case W.Run{ls,s,st}: {==}
-    case W.Jump{d,ls,st}: {==}
-    case W.Exited{a,b}: {==}
-    case W.Trap{}: {==}
-
-def result(+ls: W.Locals,+r: Maybe<&2,Bool>) -> {W.observe(restore(end(r),ls)) == D.value(r) : S.Value}:
-  match r:
-    case None{}: {==}
-    case Some{b}: {==}
-
-def publish(+f: W.Flow,+r: Maybe<&2,Bool>,ok: {finish(f) == end(r) : W.Flow}) ->
-  {W.observe(f) == D.value(r) : S.Value}:
-  %Equal.sym(S.Value,W.observe(f),W.observe(restore(finish(f),live(f))),observe(f)) : {_ == D.value(r) : S.Value}
-  %Equal.sym(W.Flow,finish(f),end(r),ok) : {W.observe(restore(_,live(f))) == D.value(r) : S.Value}
-  result(live(f),r)
-
-def Query(+s: S.Schedule,+a: ABI,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+m: Nat) -> Type:
+def Query(+s: S.Schedule,+a: Y.ABI,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+m: Nat) -> Type:
   @+i: Nat -> @+top: Bool -> @+base: W.Locals ->
-  {finish(W.exec(C.code(s),start(params(top,owner(a,xs,ys),i,base)),m)) ==
-   end(D.run(s,xs,ys,R.At{i})) : W.Flow}
+  {finish(W.exec(C.code(s),start(ys,params(top,owner(a,xs,ys),i,base)),m)) ==
+   end(ys,D.run(s,xs,ys,R.At{i})) : W.Flow}
 
 def exit(f: W.Flow,m: Nat) -> W.Flow:
-  W.exec(A.after(3n,T.code()),W.leave(f),m)
+  W.exec(A.after(3n,T.image_body()),W.leave(f),m)
 
 def leave(f: W.Flow,+m: Nat) -> W.Flow:
   exit(W.exec(A.after(39n,C.main()),W.leave(W.leave(f)),m),m)
@@ -138,13 +103,13 @@ def leave(f: W.Flow,+m: Nat) -> W.Flow:
 def done(f: W.Flow,m: Nat) -> W.Flow:
   finish(leave(f,m))
 
-def at(ls: W.Locals,j: R.Cursor) -> W.Flow:
+def at(+ys: List<&2,List<&2,Nat>>,ls: W.Locals,j: R.Cursor) -> W.Flow:
   match j:
-    case R.NoFields{}: start(W.SetAt{6n,W.Limit{True{},0n},ls})
-    case R.At{i}: start(W.SetAt{6n,W.Long{i},ls})
+    case R.NoFields{}: start(ys,W.SetAt{6n,W.Limit{True{},0n},ls})
+    case R.At{i}: start(ys,W.SetAt{6n,W.Long{i},ls})
     case R.Outside{}: W.Trap{}
 
-def Loop(+s: S.Schedule,+a: ABI,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+m: Nat) -> Type:
+def Loop(+s: S.Schedule,+a: Y.ABI,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+m: Nat) -> Type:
   @+ls: W.Locals -> @+j: R.Cursor -> @p: {W.get(ls,0n) == owner(a,xs,ys) : W.Slot} ->
   @saved: {W.get(ls,3n) == W.Saved{} : W.Slot} ->
-  {done(W.exec(C.code(s),at(ls,j),m),m) == end(D.run(s,xs,ys,j)) : W.Flow}
+  {done(W.exec(C.code(s),at(ys,ls,j),m),m) == end(ys,D.run(s,xs,ys,j)) : W.Flow}

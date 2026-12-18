@@ -139,7 +139,8 @@ def nested(path, ir, raw, caller, binary, indices):
     assert meta["calls"].count([fold, 2]) == 2 and meta["calls"].count([search, 2]) == 3
     quoted, _ = target.modules(caller, manual=True)
     (path / "Target.bend").write_text(quoted.partition("law execution:")[0])
-    (path / "Checked.bend").write_text("import Base\nimport ./Target.bend as T\n")
+    (path / "Checked.bend").write_text("import Base\nimport ./Target.bend as T\n"
+                                        "import ./LayoutChildren.bend as A\n")
     run(path, "Checked.bend", "--verdict")
     run(path, "Checked.bend", "-o", "Caller.bendtt")
     compiled = (path / "Caller.bendtt").read_text()
@@ -170,8 +171,18 @@ def nested(path, ir, raw, caller, binary, indices):
             reject("instructions differ", kernel.audit_encoding, compiled, altered, meta)
         else:
             reject("instructions differ", kernel.audit_links, compiled, altered, meta)
+    # The header has the original rows. A nested search must use the
+    # mutable view at the site, retaining the revised state and reading
+    # the correct column for each primitive type.
+    original = (path / "Target.bend").read_text()
+    for before, after in (("image_mutable() -> Bool:\n  True{}", "image_mutable() -> Bool:\n  False{}"),
+                          ("W.Column{80n, 10n, W.Word{}", "W.Column{80n, 11n, W.Word{}")):
+        assert before in original
+        (path / "Target.bend").write_text(original.replace(before, after))
+        run(path, "LayoutChildren.bend", "--check-only", reject=True)
+    (path / "Target.bend").write_text(original)
     print(f"Audited {len(functions)} bodies and {len(meta['calls'])} links for {name}, "
-          "rejected 14 changed bindings")
+          "rejected 14 changed bindings and two incorrect child execution views")
 
 
 def check(ir, root, checked, binary, indices):

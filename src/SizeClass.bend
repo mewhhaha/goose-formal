@@ -181,6 +181,10 @@ def run(schedule: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&
       visit(xs,ys,at,acc,+k => run(sub,p,xs,ys,At{k},Class0{}),
         +out => +j => +a => run(again,p,xs,out,j,a))
 
+def path(+s: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,
+         +i: Nat,kind: Decision) -> Reply:
+  decide(xs,ys,i,kind,+j => +a => run(s,p,xs,ys,j,a))
+
 def result(p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,i: Nat) -> S.Value:
   plan = S.schedule(1n+S.rows(ys),1n+S.rows(xs))
   value(xs,run(plan,p,xs,ys,At{i},Class0{}))

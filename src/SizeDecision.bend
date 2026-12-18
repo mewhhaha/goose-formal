@@ -62,13 +62,9 @@ def cursor(+xs: List<&2,List<&2,Nat>>, +kind: Nat,+d: Nat) ->
     {S.choose(_,first,S.boundary(True{},0n)) == goal : S.Value}
   head(Bool.and(both,c),inside,v)
 
-def path(+s: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,
-         +i: Nat,kind: D.Decision) -> D.Reply:
-  D.decide(xs,ys,i,kind,+j => +a => D.run(s,p,xs,ys,j,a))
-
 def outside(+s: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,
             +i: Nat,+a: D.Class) ->
-  {S.Fault{} == D.value(xs,path(s,p,xs,ys,i,D.Fields{D.Outside{},a})) : S.Value}:
+  {S.Fault{} == D.value(xs,D.path(s,p,xs,ys,i,D.Fields{D.Outside{},a})) : S.Value}:
   match s:
     case S.Exhausted{}: {==}
     case S.NoChild{}: {==}
@@ -82,7 +78,7 @@ def use(+helper: G.Expr,+fields: G.Expr,+s: S.Schedule,+p: S.Policy,
         r: {G.lookup(e,0n) == P.input(xs,ys) : S.Value},
         sign: {Cmp.is_lt(Z.compare(i,0n)) == False{} : Bool}) ->
   {R.promote(helper,p,i,G.execute(fields,A.env(D.index(j),S.word(D.size(a)),e),p)) ==
-    D.value(xs,path(s,p,xs,ys,i,D.Fields{j,a})) : S.Value}:
+    D.value(xs,D.path(s,p,xs,ys,i,D.Fields{j,a})) : S.Value}:
   +env = A.env(D.index(j),S.word(D.size(a)),e)
   +reply = D.run(s,p,xs,ys,j,a)
   %Equal.sym(S.Value,G.execute(fields,env,p),D.value(xs,reply),ih(ys,j,a,env,r,{==},{==})) :
@@ -96,7 +92,7 @@ def start(+helper: G.Expr,+fields: G.Expr,+s: S.Schedule,+p: S.Policy,
           r: {G.lookup(e,0n) == P.input(xs,ys) : S.Value},
           sign: {Cmp.is_lt(Z.compare(i,0n)) == False{} : Bool}) ->
   {A.walk(helper,fields,p,i,e,S.word(D.size(a)),D.index(j)) ==
-   D.value(xs,path(s,p,xs,ys,i,D.Fields{j,a})) : S.Value}:
+   D.value(xs,D.path(s,p,xs,ys,i,D.Fields{j,a})) : S.Value}:
   match j:
     case D.NoFields{}: use(helper,fields,s,p,xs,ys,i,e,D.NoFields{},a,ih,rule,r,sign)
     case D.At{+k}: use(helper,fields,s,p,xs,ys,i,e,D.At{k},a,ih,rule,r,sign)
@@ -112,17 +108,17 @@ def owner(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,+value: S.Value
 def branch(+s: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,
            +i: Nat,+guard: S.Value,+b: Bool,+yes: S.Value,+no: S.Value,+l: D.Decision,+r: D.Decision,
            test: {guard == S.bit(b) : S.Value},
-           hit: {yes == D.value(xs,path(s,p,xs,ys,i,l)) : S.Value},
-           miss: {no == D.value(xs,path(s,p,xs,ys,i,r)) : S.Value}) ->
-  {S.choose(guard,yes,no) == D.value(xs,path(s,p,xs,ys,i,Bool.pick(D.Decision,b,l,r))) : S.Value}:
+           hit: {yes == D.value(xs,D.path(s,p,xs,ys,i,l)) : S.Value},
+           miss: {no == D.value(xs,D.path(s,p,xs,ys,i,r)) : S.Value}) ->
+  {S.choose(guard,yes,no) == D.value(xs,D.path(s,p,xs,ys,i,Bool.pick(D.Decision,b,l,r))) : S.Value}:
   match b:
     case True{}:
       %Equal.sym(S.Value,guard,S.bit(True{}),test) :
-        {S.choose(_,yes,no) == D.value(xs,path(s,p,xs,ys,i,l)) : S.Value}
+        {S.choose(_,yes,no) == D.value(xs,D.path(s,p,xs,ys,i,l)) : S.Value}
       hit
     case False{}:
       %Equal.sym(S.Value,guard,S.bit(False{}),test) :
-        {S.choose(_,yes,no) == D.value(xs,path(s,p,xs,ys,i,r)) : S.Value}
+        {S.choose(_,yes,no) == D.value(xs,D.path(s,p,xs,ys,i,r)) : S.Value}
       miss
 
 def fallback(+helper: G.Expr,+fields: G.Expr,+s: S.Schedule,+p: S.Policy,
@@ -133,12 +129,12 @@ def fallback(+helper: G.Expr,+fields: G.Expr,+s: S.Schedule,+p: S.Policy,
              sign: {Cmp.is_lt(Z.compare(i,0n)) == False{} : Bool}) ->
   {A.walk(helper,fields,p,i,e,S.choose(S.bit(Nat.is_eq(kind,9n)),S.word(1n),S.word(0n)),
     A.cursor(xs,S.word(kind),S.word(d))) ==
-   D.value(xs,path(s,p,xs,ys,i,D.Fields{D.first(xs,kind,d),
+   D.value(xs,D.path(s,p,xs,ys,i,D.Fields{D.first(xs,kind,d),
      Bool.pick(D.Class,Nat.is_eq(kind,9n),D.Class1{},D.Class0{})})) : S.Value}:
   +enum = Nat.is_eq(kind,9n)
   +a = Bool.pick(D.Class,enum,D.Class1{},D.Class0{})
   +j = D.first(xs,kind,d)
-  +goal = D.value(xs,path(s,p,xs,ys,i,D.Fields{j,a}))
+  +goal = D.value(xs,D.path(s,p,xs,ys,i,D.Fields{j,a}))
   %Equal.sym(S.Value,S.choose(S.bit(enum),S.word(1n),S.word(0n)),S.word(D.size(a)),one(enum)) :
     {A.walk(helper,fields,p,i,e,_,A.cursor(xs,S.word(kind),S.word(d))) == goal : S.Value}
   %Equal.sym(S.Value,A.cursor(xs,S.word(kind),S.word(d)),D.index(j),cursor(xs,kind,d)) :
@@ -161,7 +157,7 @@ def tree(+helper: G.Expr,+fields: G.Expr,+s: S.Schedule,+p: S.Policy,
          rule: R.Rule(helper,p,xs,i),
          r: {G.lookup(e,0n) == P.input(xs,ys) : S.Value},
          sign: {Cmp.is_lt(Z.compare(i,0n)) == False{} : Bool}) ->
-  {read(helper,fields,s,p,xs,ys,i,e,row,True{}) == D.value(xs,path(s,p,xs,ys,i,D.choose(xs,row))) : S.Value}:
+  {read(helper,fields,s,p,xs,ys,i,e,row,True{}) == D.value(xs,D.path(s,p,xs,ys,i,D.choose(xs,row))) : S.Value}:
   +k = S.cell(row,0n)
   +d = S.cell(row,3n)
   +m = S.cell(row,9n)
@@ -207,8 +203,8 @@ def classify(+helper: G.Expr,+fields: G.Expr,+s: S.Schedule,+p: S.Policy,
              sign: {Cmp.is_lt(Z.compare(i,0n)) == False{} : Bool},
              inside: {Nat.is_lt(i,S.rows(ys)) == True{} : Bool}) ->
   {A.compute(helper,fields,p,xs,ys,i,e,S.word(i)) ==
-    D.value(xs,path(s,p,xs,ys,i,D.choose(xs,S.row_at(ys,i)))) : S.Value}:
+    D.value(xs,D.path(s,p,xs,ys,i,D.choose(xs,S.row_at(ys,i)))) : S.Value}:
   +row = S.row_at(ys,i)
   %Equal.sym(Bool,Nat.is_lt(i,S.rows(ys)),True{},inside) :
-    {read(helper,fields,s,p,xs,ys,i,e,row,_) == D.value(xs,path(s,p,xs,ys,i,D.choose(xs,row))) : S.Value}
+    {read(helper,fields,s,p,xs,ys,i,e,row,_) == D.value(xs,D.path(s,p,xs,ys,i,D.choose(xs,row))) : S.Value}
   tree(helper,fields,s,p,xs,ys,i,e,row,ih,rule,r,sign)

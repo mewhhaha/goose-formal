@@ -1,5 +1,4 @@
 import Base
-import ./SizeDecision.bend as Q
 import ./Wasm.bend as W
 import ./Semantics.bend as S
 import ./SizeCode.bend as C
@@ -76,14 +75,14 @@ def choose(+a: Bool,+b: Bool,+c: Bool,+sign: Cmp,+p: W.Slot,+i: Nat,+ys: List<&2
 def pick(+three: Bool,+seven: Bool,+five: Bool,+nine: Bool,+fixed: Bool,+mode: Bool,+flag: Bool,
          +p: W.Slot,+i: Nat,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,
          +s: S.Schedule,+m: Nat,+array: D.Class,+other: D.Decision,+v: L.View,
-         ok: {v == L.goal(p,i,Q.path(s,S.Modulo{m},xs,ys,i,other)) : L.View}) ->
+         ok: {v == L.goal(p,i,D.path(s,S.Modulo{m},xs,ys,i,other)) : L.View}) ->
   {Bool.pick(L.View,Bool.not(three),Bool.pick(L.View,Bool.not(seven),
     Bool.pick(L.View,Bool.not(five),
       Bool.pick(L.View,Bool.not(nine),v,Bool.pick(L.View,Bool.not(fixed),v,direct(p,W.Long{i},ys,D.Class0{}))),
       direct(p,W.Long{i},ys,array)),
     Bool.pick(L.View,Bool.not(flag),direct(p,W.Long{i},ys,D.Class0{}),direct(p,W.Long{i},ys,D.Class1{}))),
     Bool.pick(L.View,mode,direct(p,W.Long{i},ys,D.Class0{}),direct(p,W.Long{i},ys,D.Class1{}))) ==
-   L.goal(p,i,Q.path(s,S.Modulo{m},xs,ys,i,Bool.pick(D.Decision,three,
+   L.goal(p,i,D.path(s,S.Modulo{m},xs,ys,i,Bool.pick(D.Decision,three,
      D.Direct{Bool.pick(D.Class,Bool.not(mode),D.Class1{},D.Class0{})},
      Bool.pick(D.Decision,seven,D.Direct{Bool.pick(D.Class,flag,D.Class1{},D.Class0{})},
        Bool.pick(D.Decision,five,D.Direct{array},
@@ -104,8 +103,8 @@ def request(xs: List<&2,List<&2,Nat>>,+row: List<&2,Nat>) -> D.Decision:
 
 def agree(+p: W.Slot,+i: Nat,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,
           +s: S.Schedule,+m: Nat,+row: List<&2,Nat>,+v: L.View,
-          ok: {v == L.goal(p,i,Q.path(s,S.Modulo{m},xs,ys,i,request(xs,row))) : L.View}) ->
-  {raw(row,p,W.Long{i},ys,v) == L.goal(p,i,Q.path(s,S.Modulo{m},xs,ys,i,D.choose(xs,row))) : L.View}:
+          ok: {v == L.goal(p,i,D.path(s,S.Modulo{m},xs,ys,i,request(xs,row))) : L.View}) ->
+  {raw(row,p,W.Long{i},ys,v) == L.goal(p,i,D.path(s,S.Modulo{m},xs,ys,i,D.choose(xs,row))) : L.View}:
   +k = S.cell(row,0n)
   +a = S.cell(row,9n)
   +n = S.cell(row,2n)
@@ -119,7 +118,7 @@ def agree(+p: W.Slot,+i: Nat,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat
   +w = Nat.is_eq(a,1n)
   +d = Nat.is_eq(a,2n)
   +sign = Z.compare(n,0n)
-  +rhs = L.goal(p,i,Q.path(s,S.Modulo{m},xs,ys,i,D.choose(xs,row)))
+  +rhs = L.goal(p,i,D.path(s,S.Modulo{m},xs,ys,i,D.choose(xs,row)))
   %Equal.sym(L.View,mask(u,w,d,sign,z,o,t),direct(p,W.Long{i},ys,D.array(a,n)),choose(u,w,d,sign,p,i,ys)) :
     {Bool.pick(L.View,Nat.is_ne(k,3n),Bool.pick(L.View,Nat.is_ne(k,7n),
       Bool.pick(L.View,Nat.is_ne(k,5n),Bool.pick(L.View,Nat.is_ne(k,9n),v,Bool.pick(L.View,Bool.not(b),v,z)),_),
@@ -131,13 +130,13 @@ def simulate(+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+ls
              +i: Nat,+m: Nat,+rest: W.Code,+s: S.Schedule,
              rec: {W.get(ls,0n) == R.owner(a,xs) : W.Slot},key: {W.get(ls,1n) == W.Long{i} : W.Slot},
              ok: {fallback(rest,R.owner(a,xs),i,ls,ys,m) ==
-                  L.goal(R.owner(a,xs),i,Q.path(s,S.Modulo{m},xs,ys,i,request(xs,S.row_at(ys,i)))) : L.View}) ->
+                  L.goal(R.owner(a,xs),i,D.path(s,S.Modulo{m},xs,ys,i,request(xs,S.row_at(ys,i)))) : L.View}) ->
   {enter(a,xs,ys,ls,i,m,rest) ==
-   L.goal(R.owner(a,xs),i,Q.path(s,S.Modulo{m},xs,ys,i,D.choose(xs,S.row_at(ys,i)))) : L.View}:
+   L.goal(R.owner(a,xs),i,D.path(s,S.Modulo{m},xs,ys,i,D.choose(xs,S.row_at(ys,i)))) : L.View}:
   +p = R.owner(a,xs)
   +v = fallback(rest,p,i,ls,ys,m)
   +row = S.row_at(ys,i)
-  +rhs = L.goal(p,i,Q.path(s,S.Modulo{m},xs,ys,i,D.choose(xs,row)))
+  +rhs = L.goal(p,i,D.path(s,S.Modulo{m},xs,ys,i,D.choose(xs,row)))
   %Equal.sym(L.View,enter(a,xs,ys,ls,i,m,rest),raw(row,W.get(ls,0n),W.get(ls,1n),ys,v),evaluate(a,xs,ys,ls,i,m,rest)) :
     {_ == rhs : L.View}
   %Equal.sym(W.Slot,W.get(ls,0n),p,rec) : {raw(row,_,W.get(ls,1n),ys,v) == rhs : L.View}

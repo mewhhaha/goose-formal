@@ -1,4 +1,5 @@
 import Base
+import ./LayoutSchedule.bend as J
 import ./SizeFrame.bend as T
 import ./SizePlan.bend as P
 import ./SizeClass.bend as D
@@ -10,18 +11,8 @@ import ./Semantics.bend as S
 import ./Capture.bend as C
 import ./Model.bend as M
 
-def head(+a: Bool,+b: Bool,pair: {a == True{} : Bool} & {b == True{} : Bool}) ->
-  {a == True{} : Bool}:
-  (x,y) = pair
-  x
-
-def tail(+a: Bool,+b: Bool,pair: {a == True{} : Bool} & {b == True{} : Bool}) ->
-  {b == True{} : Bool}:
-  (x,y) = pair
-  y
-
 def induction(+s: S.Schedule,+query: Bool,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,
-              +valid: {P.valid(s,query) == True{} : Bool}) -> P.Goal(query,s,p,xs):
+              +valid: {J.valid(s,query) == True{} : Bool}) -> P.Goal(query,s,p,xs):
   match s query:
     case S.NoChild{} True{}:
       +ys => +i => +env => {==}
@@ -30,18 +21,18 @@ def induction(+s: S.Schedule,+query: Bool,+p: S.Policy,+xs: List<&2,List<&2,Nat>
     case S.Query{+fields} True{}:
       A.simulate(fields,p,xs,induction(fields,False{},p,xs,valid))
     case S.Visit{+sub,+rest} False{}:
-      +a = P.valid(sub,True{})
-      +b = P.valid(rest,False{})
-      L.simulate(P.template(),sub,rest,p,xs,induction(sub,True{},p,xs,head(a,b,P.both(a,b,valid))),
-        induction(rest,False{},p,xs,tail(a,b,P.both(a,b,valid))))
+      +a = J.valid(sub,True{})
+      +b = J.valid(rest,False{})
+      L.simulate(P.template(),sub,rest,p,xs,induction(sub,True{},p,xs,J.head(a,b,J.both(a,b,valid))),
+        induction(rest,False{},p,xs,J.tail(a,b,J.both(a,b,valid))))
     case S.NoChild{} False{}:
-      P.absurd(P.Goal(False{},S.NoChild{},p,xs),P.impossible(valid))
+      J.absurd(P.Goal(False{},S.NoChild{},p,xs),J.impossible(valid))
     case S.Exhausted{} True{}:
-      P.absurd(P.Goal(True{},S.Exhausted{},p,xs),P.impossible(valid))
+      J.absurd(P.Goal(True{},S.Exhausted{},p,xs),J.impossible(valid))
     case S.Query{fields} False{}:
-      P.absurd(P.Goal(False{},S.Query{fields},p,xs),P.impossible(valid))
+      J.absurd(P.Goal(False{},S.Query{fields},p,xs),J.impossible(valid))
     case S.Visit{sub,rest} True{}:
-      P.absurd(P.Goal(True{},S.Visit{sub,rest},p,xs),P.impossible(valid))
+      J.absurd(P.Goal(True{},S.Visit{sub,rest},p,xs),J.impossible(valid))
 
 def source(+p: S.Policy,+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat) ->
   {G.eval(C.tree(),C.inputs(xs,ys,i),p) == D.result(p,xs,ys,S.bits64(i)) : S.Value}:
@@ -50,7 +41,7 @@ def source(+p: S.Policy,+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, 
   +s = S.schedule(depth,links)
   %P.source(depth,links) :
     {G.execute(_,C.inputs(xs,ys,i),p) == D.result(p,xs,ys,S.bits64(i)) : S.Value}
-  induction(s,True{},p,xs,P.schedule(depth,links))(ys,S.bits64(i),G.EmptyEnv{})
+  induction(s,True{},p,xs,J.schedule(depth,links))(ys,S.bits64(i),G.EmptyEnv{})
 
 def exact(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat) ->
   {M.run(xs,ys,i) == D.result(S.Exact{},xs,ys,S.bits64(i)) : S.Value}:

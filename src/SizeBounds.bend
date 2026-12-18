@@ -1,6 +1,6 @@
 import Base
+import ./LayoutSchedule.bend as J
 import ./Bits.bend as B
-import ./SizePlan.bend as P
 import ./Semantics.bend as S
 import ./SizeClass.bend as D
 import ./SizeTotal.bend as U
@@ -63,7 +63,7 @@ def guard(+s: S.Schedule,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,
     case True{} False{} _: {==}
     case True{} True{} True{}: {==}
     case True{} True{} False{}:
-      P.absurd({False{} == True{} : Bool},missing(s,xs,ys,ok))
+      J.absurd({False{} == True{} : Bool},missing(s,xs,ys,ok))
 
 def active(+row: List<&2,Nat>) -> Bool:
   Bool.and(Nat.is_eq(S.cell(row,0n),8n),D.nonnegative(S.cell(row,3n)))

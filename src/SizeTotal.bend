@@ -1,7 +1,7 @@
 import Base
+import ./LayoutSchedule.bend as J
 import ./Semantics.bend as S
 import ./SizeClass.bend as D
-import ./SizePlan.bend as P
 import ./SizeGraph.bend as A
 
 def Good(r: D.Reply) -> Type:
@@ -20,7 +20,7 @@ def Total(+s: S.Schedule,+xs: List<&2,List<&2,Nat>>) -> Type:
   @ok: safe(s,xs,ys,at) -> Good(answer(s,xs,ys,at,a))
 
 def impossible(-T: Type,fail: {False{} == True{} : Bool}) -> T:
-  P.absurd(T,P.impossible(fail))
+  J.absurd(T,J.impossible(fail))
 
 def inside(+xs: List<&2,List<&2,Nat>>,+i: Nat,+sub: D.Reply,+out: D.Reply,
            ok: {Nat.is_lt(i,S.rows(xs)) == True{} : Bool}, run: Good(sub)) ->
@@ -100,5 +100,5 @@ def visit(+sub: S.Schedule,+rest: S.Schedule,+xs: List<&2,List<&2,Nat>>,child: T
   Good(answer(S.Visit{sub,rest},xs,ys,at,a)):
   match at:
     case D.NoFields{}: Unit{}
-    case D.Outside{}: P.impossible(ok)
+    case D.Outside{}: J.impossible(ok)
     case D.At{+i}: loop(sub,rest,xs,ys,i,a,D.nonnegative(i),child,tail,ok)

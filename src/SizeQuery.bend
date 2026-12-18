@@ -46,7 +46,7 @@ def cast(+p: S.Policy,+i: Nat) ->
 def result(+s: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,
            +i: Nat,neg: Bool,ok: Bool,fits: Bool,h: Maybe<&2,D.Class>) -> S.Value:
   kind = D.choose(xs,S.row_at(ys,i))
-  choice = D.select(h,ys,i,C.path(s,p,xs,ys,i,kind))
+  choice = D.select(h,ys,i,D.path(s,p,xs,ys,i,kind))
   D.value(xs,Bool.pick(D.Reply,neg,D.Sized{D.Class0{},ys},
     Bool.pick(D.Reply,Bool.and(ok,fits),choice,D.Failed{})))
 
@@ -58,7 +58,7 @@ def miss(+s: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2,Nat>>, +ys: List<&2,Li
   {A.begin(P.code(s),p,xs,ys,i,P.environment(xs,ys,i,e),False{},True{},S.word(0n)) ==
     result(s,p,xs,ys,i,False{},True{},True{},None{}) : S.Value}:
   +base = A.base(P.environment(xs,ys,i,e),S.word(0n),S.word(i))
-  +reply = C.path(s,p,xs,ys,i,D.choose(xs,S.row_at(ys,i)))
+  +reply = D.path(s,p,xs,ys,i,D.choose(xs,S.row_at(ys,i)))
   +computed = A.compute(Q.body2(),P.code(s),p,xs,ys,i,base,S.word(i))
   %Equal.sym(S.Value,computed,D.value(xs,reply),C.classify(Q.body2(),P.code(s),s,p,xs,ys,i,base,ih,
     +r => nonnegative => R.promote_class(p,xs,i,r,nonnegative),{==},sign,inside)) :
