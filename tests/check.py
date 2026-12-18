@@ -1180,6 +1180,9 @@ def compiler_runtime(name, folder):
     elif name == "token_ident_key":
         import ident_key
         ident_key.check(folder)
+    elif name == "check_numeric_value_type":
+        import numeric_types
+        numeric_types.check(folder)
     elif name == "check_root_head":
         import root_head
         root_head.check(folder)

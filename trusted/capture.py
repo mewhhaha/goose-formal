@@ -3148,12 +3148,21 @@ class Projection:
                     and source["token"] == loop["token"] and source["first"] == source["third"] == -1
                     and source["next"] == source["symbol"] == source["coerced_type"] == source["captures"] == -1
                     and get(source["left"])["kind"] in (12, 17)
-                    and get(source["right"])["kind"] in (20, 21) and len(actions) in (1, 2),
+                    and get(source["right"])["kind"] in (19, 20, 21) and len(actions) in (1, 2),
                     "expected an i64 range with an invariant bound")
             seed = self.term(source["left"], scope)
             end = self.term(source["right"], scope)
             slot = self.bind(fn, name, 48, inner)
             bound = get(source["right"])
+            if bound["kind"] == 19:
+                # The base is a pre-loop local, distinct from the cursor.
+                base, count = get(bound["left"]), get(bound["right"])
+                require(base["kind"] == get(source["left"])["kind"] == 17
+                        and base["symbol"] == get(source["left"])["symbol"]
+                        and base["symbol"] != name["symbol"] and bound["integer"] == 21
+                        and count["kind"] == 12 and count["type_id"] == 5
+                        and end == f"G.Compute{{S.Plus{{}}, False{{}}, {seed}, G.Integer{{{count['integer']}n}}}}",
+                        "expected an invariant start plus a fixed width")
             if bound["kind"] == 20:
                 arg = get(bound["first"])
                 entry = self.functions[fn["id"]]

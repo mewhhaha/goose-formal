@@ -2835,9 +2835,17 @@ fn emit_row_search(c: Context, loop_node: Node, cursor: i64, start: i64, close: 
         }
     } else if source.kind != N_RANGE || source.ty != I64 || source.integer != 17 ||
               source.left < 0 || source.right < 0 || ir.nodes[source.left].ty != I64 ||
-              ir.nodes[source.right].ty != I64 || (!direct && ir.nodes[source.right].kind != N_MEMBER) ||
+              ir.nodes[source.right].ty != I64 ||
               (ir.nodes[source.left].kind != N_NAME && ir.nodes[source.left].kind != N_INTEGER) {
-        reject(ir, source, "expected an i64 range with an invariant field bound");
+        reject(ir, source, "expected an i64 range with an invariant bound");
+    } else if !direct && ir.nodes[source.right].kind != N_MEMBER {
+        let start_at = scan_node(ir, source.left, N_NAME);
+        let limit = scan_node(ir, source.right, N_BINARY);
+        let width = scan_node(ir, limit.right, N_INTEGER);
+        if limit.integer != 21 || limit.left < 0 || !counter(ir.nodes[limit.left], start_at.symbol) ||
+           width.ty != I64 || start_at.symbol == name.symbol {
+            reject(ir, limit, "expected an invariant start plus a fixed width");
+        }
     }
     var item = -1;
     if !each && ir.nodes[action].kind == N_VARIABLE {
