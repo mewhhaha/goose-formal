@@ -3730,10 +3730,77 @@ fn emit_field_choice(c: Context, ret: Node, work: Work&, out: u8[>..]&) -> bool 
     return true;
 }
 
+// A guarded exit has either no writes or two calls. The fallthrough
+// has two calls. Bind the first result before the next borrow so the
+// second instruction appends after the previous bytes.
+fn emit_field_pair(c: Context, id: i64, early: bool, ordinal: i64, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    if id < 0 { reject(ir, c.function, "missing field writer"); }
+    var next = id;
+    if ir.nodes[id].kind == N_RETURN {
+        out.append(str("S.member(v0, ", ordinal, "n)"));
+    } else {
+        let a = ir.nodes[id];
+        if a.next < 0 || a.ty != 0 { reject(ir, a, "expected two byte field writers"); }
+        let b = ir.nodes[a.next];
+        if b.ty != 0 { reject(ir, b, "unexpected writer result"); }
+        out.append("S.bind(");
+        emit_field_call(c, id, true, work, out);
+        out.append(", +prefix => ");
+        emit_field_call(c, a.next, true, work, out, true);
+        out.push(')');
+        next = b.next;
+    }
+    if early {
+        if next < 0 || ir.nodes[next].kind != N_RETURN || ir.nodes[next].symbol != c.function.symbol ||
+           ir.nodes[next].first >= 0 || ir.nodes[next].next >= 0 {
+            reject(ir, ir.nodes[id], "expected early return after writing");
+        }
+    } else if next >= 0 { reject(ir, ir.nodes[next], "expected end of field writer"); }
+}
+
+fn emit_guarded_pairs(c: Context, start: i64, work: Work&, out: u8[>..]&) -> bool {
+    let ir = c.ir;
+    var id = start;
+    var count = 0;
+    while id >= 0 && ir.nodes[id].kind == N_IF {
+        id = ir.nodes[id].next;
+        count++;
+    }
+    if count == 0 || id < 0 || ir.nodes[id].kind != N_CALL || ir.nodes[id].next < 0 ||
+       ir.nodes[ir.nodes[id].next].kind != N_CALL || ir.nodes[ir.nodes[id].next].next >= 0 ||
+       ir.nodes[id].first < 0 || c.function.left >= 0 { return false; }
+    let dest = ir.nodes[ir.nodes[id].first];
+    if dest.kind != N_MEMBER || !buffer_type(ir, dest.ty) { return false; }
+    if ir.types[ir.nodes[c.function.first].ty].flags != 0 { reject(ir, dest, "expected exclusive receiver"); }
+    let base, ordinal = member(c, dest, work, true);
+    if base != 0 { reject(ir, dest, "wrong receiver for writer pair"); }
+    work.byte_field = dest.symbol;
+    out.append("  ");
+    var test = start;
+    while test != id {
+        let branch = ir.nodes[test];
+        if branch.ty != 0 || branch.left < 0 || ir.nodes[branch.left].ty != BOOL ||
+           branch.third >= 0 || branch.right < 0 || ir.nodes[branch.right].kind != N_BLOCK {
+            reject(ir, branch, "expected a conditional exit");
+        }
+        out.append("S.choose(");
+        expr(c, branch.left, work, out);
+        out.append(", ");
+        emit_field_pair(c, ir.nodes[branch.right].first, true, ordinal, work, out);
+        out.append(", ");
+        test = branch.next;
+    }
+    emit_field_pair(c, id, false, ordinal, work, out);
+    for i in 0..count { out.push(')'); }
+    out.push(10);
+    return true;
+}
+
 fn emit_record_writer(c: Context, id: i64, work: Work&, out: u8[>..]&) -> bool {
     let ir = c.ir;
     let first = ir.nodes[id];
-    if emit_field_choice(c, first, work, out) { return true; }
+    if emit_field_choice(c, first, work, out) || emit_guarded_pairs(c, id, work, out) { return true; }
     let saved = first.kind == N_VARIABLE;
     let action = if saved { first.next } else { id };
     if action < 0 || ir.nodes[action].next < 0 { return false; }
@@ -3786,7 +3853,7 @@ fn emit_record_writer(c: Context, id: i64, work: Work&, out: u8[>..]&) -> bool {
     return true;
 }
 
-fn emit_field_call(c: Context, id: i64, bytes: bool, work: Work&, out: u8[>..]&) {
+fn emit_field_call(c: Context, id: i64, bytes: bool, work: Work&, out: u8[>..]&, prior: bool = false) {
     let ir = c.ir;
     let n = ir.nodes[id];
     if n.kind != N_CALL || n.left < 0 || n.symbol < 0 || n.first < 0 || n.coerced >= 0 ||
@@ -3798,13 +3865,18 @@ fn emit_field_call(c: Context, id: i64, bytes: bool, work: Work&, out: u8[>..]&)
     let f = ir.nodes[root];
     if f.first < 0 || ir.nodes[f.first].ty != ir.nodes[n.first].ty ||
        (n.ty == 0) != (f.left < 0) { reject(ir, n, "wrong call signature"); }
-    work.pending.push(root);
+    var seen = false;
+    for callee in work.pending { if callee == root { seen = true; } }
+    if !seen { work.pending.push(root); }
     out.append(str("fn", root, "("));
     if bytes {
         let base, ordinal = member(c, ir.nodes[n.first], work, true);
         if base != 0 || !buffer_type(ir, ir.nodes[n.first].ty) { reject(ir, n, "expected byte field"); }
-        work.byte_field = ir.nodes[n.first].symbol;
-        out.append(str("S.member(v0, ", ordinal, "n)"));
+        let symbol = ir.nodes[n.first].symbol;
+        if work.byte_field >= 0 && work.byte_field != symbol { reject(ir, n, "different output field"); }
+        work.byte_field = symbol;
+        if prior { out.append("prefix"); }
+        else { out.append(str("S.member(v0, ", ordinal, "n)")); }
     } else {
         if record_local(c, ir.nodes[n.first]) != 0 { reject(ir, n, "different table owner"); }
         out.append("v0");
@@ -3819,6 +3891,7 @@ fn emit_field_call(c: Context, id: i64, bytes: bool, work: Work&, out: u8[>..]&)
         param = ir.nodes[param].next;
     }
     if arg >= 0 || param >= 0 { reject(ir, n, "wrong writer arity"); }
+    flag_args(work.shared, true, false, out);
     out.push(')');
 }
 

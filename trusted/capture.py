@@ -271,6 +271,8 @@ class Capture:
             return f"W.run_edits({args}, p0)"
         if self.link:
             return f"W.run_links({args})"
+        if self.emission and "pair" in self.emission:
+            return f"W.field_pairs({args})"
         if self.emission and "branches" in self.emission:
             return f"W.field_const({args})"
         if self.emission:
@@ -1639,6 +1641,8 @@ class Projection:
             if any(c["kind"] != 20 or c["next"] >= 0 for c in calls):
                 return False
             writer = calls[0]
+        elif len(kinds) >= 3 and kinds[-2:] == [20, 20] and set(kinds[:-2]) == {27}:
+            writer = statements[-2]
         elif kinds in ([20, 20], [27, 20], [10, 20, 20, 33]):
             writer = statements[2 if len(kinds) == 4 else 1]
         else:
@@ -1661,7 +1665,7 @@ class Projection:
         record = entry["projected"]
         effect = entry["emission"] = {"allocates": allocates}
 
-        def direct(node, role):
+        def direct(node, role, prior=None):
             self.record(node)
             require(node["kind"] == 20 and node["coerced_type"] == node["captures"] == -1,
                     "expected a direct emission call")
@@ -1669,11 +1673,52 @@ class Projection:
             require(args and all(arg["kind"] in (12, 17) for arg in args[1:]),
                     "expected scalar names or literals in emission call")
             result = [5] if role == "local" else []
-            call = self.call(node, scope, results=result, effect=not result, emission=role)
+            call = self.call(node, scope, results=result, effect=not result, emission=role, prior=prior)
             callee = self.functions[row(self.symbols, node["symbol"])["node"]]
             require(callee["params"][1:] and all(ty == 5 for ty in callee["params"][1:])
                     and node["type_id"] == (5 if result else 0), "invalid emission call type")
             return call, callee
+
+        if len(statements) >= 3 and statements[-1]["kind"] == 20:
+            require(not entry["results"] and entry["params"][1:] == [5], "expected an i64 selector")
+            slot = len(self.bindings)
+            self.bindings[-1 - fn["id"]] = {"slot": slot, "type": "effect", "owner": fn["id"],
+                                               "name": None, "node": fn["id"]}
+
+            def pair(actions):
+                left, right = actions
+                a, first = direct(left, "code")
+                b, second = direct(right, "code", prior=slot)
+                sequence = [first["index"], second["index"]]
+                require(len(first["params"]) == len(second["params"]) == 2
+                        and effect.setdefault("pair", sequence) == sequence,
+                        "expected the same two unary field writers")
+                return f"G.Let{{{slot}n, {a}, {b}}}"
+
+            # Resolve the shared destination from the mandatory fallthrough.
+            tree = pair(statements[-2:])
+            for branch in reversed(statements[:-2]):
+                self.record(branch)
+                body = row(self.nodes, branch["right"])
+                self.record(body)
+                require(branch["kind"] == 27 and branch["type_id"] == 0 and branch["third"] == -1
+                        and branch["coerced_type"] == branch["captures"] == -1
+                        and body["kind"] == 11 and row(self.nodes, branch["left"])["type_id"] == 1,
+                        "expected guarded field writes")
+                *actions, ret = chain(self.nodes, body["first"])
+                self.record(ret)
+                require(ret["kind"] == 33 and ret["first"] == -1 and ret["symbol"] == fn["symbol"]
+                        and ret["type_id"] == 0 and len(actions) in (0, 2), "expected early field return")
+                guard = self.term(branch["left"], scope)
+                old = f"G.Member{{{entry['slots'][0]}n, {effect['code']}n}}"
+                result = pair(actions) if actions else old
+                tree = f"G.If{{{guard}, G.Block{{G.Return{{{result}}}}}, {tree}}}"
+            field, = record["observed"]
+            table = field["table"]
+            require(field["ordinal"] == effect["code"] and table["mode"] == "dynamic"
+                    and table["row"] == 6 and not table.get("append"), "unexpected output field")
+            effect["capacity"] = 12
+            return tree
 
         if len(statements) == 1:
             ret, = statements
@@ -3892,7 +3937,7 @@ class Projection:
         return "G.Return{" + result + "}"
 
     def call(self, n, scope, results=None, effect=False, forward=None, emission=None, tail=False, recursive=None,
-             paired=False, output=False):
+             paired=False, output=False, prior=None):
         symbol = row(self.symbols, n["symbol"])
         args = list(chain(self.nodes, n["first"]))
         if symbol["flags"] & 64:
@@ -3989,7 +4034,7 @@ class Projection:
                 ordinal = root["projected"]["fields"].index(a["symbol"])
                 require(root["emission"].setdefault("code", ordinal) == ordinal,
                         "different output fields in writer branches")
-                values.append(term)
+                values.append(term if prior is None else f"G.Name{{{prior}n}}")
                 continue
             slot, actual = self.ref_name(a, scope)
             if actual["id"] != expected["id"]:

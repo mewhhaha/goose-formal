@@ -4505,7 +4505,7 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     rejected++;
   }
   console.log(name, passed, "writes and", rejected, "expected bounds traps");
-} else if (name in wordOps || name in memarg || ["wa_op", "wb_u", "wb_s", "wb_signed_op", "wb_i32", "wb_i64", "wa_const", "wa_add", "cg_const_integer", "wb_op", "wb_mem", "wb_pair", "wb_triplet", "wb_copy", "wb_fill"].includes(name)) {
+} else if (name in wordOps || name in memarg || ["wa_op", "wb_u", "wb_s", "wb_signed_op", "wb_i32", "wb_i64", "wa_const", "wa_add", "cg_const_integer", "cg_scale_index", "wb_op", "wb_mem", "wb_pair", "wb_triplet", "wb_copy", "wb_fill"].includes(name)) {
   const memory = instance.exports.memory.buffer;
   const actual = Buffer.from(memory);
   const expected = Buffer.from(actual);
@@ -4513,9 +4513,12 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   const integer = name === "wb_u" || name === "wb_s";
   const immediate = {wb_op: 11, wb_mem: 12}[name];
   const bits = {wb_i32: 32, wb_i64: 64}[name];
-  const field = name === "cg_const_integer";
+  const scale = name === "cg_scale_index";
+  const field = name === "cg_const_integer" || scale;
+  const binary = name === "wa_add" || scale;
   const address = name === "wa_const" || name === "wa_add" || field;
   const reserve = {wb_i32: 11, wb_i64: 11, wb_signed_op: 11, wa_const: 11, wa_add: 12, cg_const_integer: 11,
+                   cg_scale_index: 12,
                    ws_ptr: 12, ws_count: 12, ws_len: 13, wa_op: 1, wa_truth: 2,
                    wa_load: 12, wa_store: 12, wc_load: 12, wc_store: 12,
                    ws_load: 31, ws_store: 31};
@@ -4559,12 +4562,19 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     if (field) {
       assert.equal(signature.projected.observed[0].offset, 5);
       assert.equal(signature.emission.code, 2);
-    } else if (address) assert.equal(signature.globals[0].name, "cg_wide");
+    }
+    if (address && name !== "cg_const_integer") assert.equal(signature.globals[0].name, "cg_wide");
     const words = new Set(lebVectors(true).map(([[v]]) => v));
     // Include both directions of the i32 sign change and wrap, with
     // high bits that disagree with the sign of the retained value.
     for (const edge of [1n << 31n, 1n << 32n, -(1n << 31n), -(1n << 32n)]) {
       for (const delta of [-65n, -64n, -1n, 0n, 1n, 63n, 64n]) words.add(edge + delta);
+    }
+    const exponents = new Map(Array.from({length: 8}, (_, i) => [2n << BigInt(i), i + 1]));
+    if (scale) {
+      for (const stride of [...exponents.keys(), 512n]) {
+        for (const delta of [-1n, 0n, 1n, 1n << 32n]) words.add(stride + delta);
+      }
     }
     for (const size of address ? [32, 64] : [bits]) {
       const lengths = new Set();
@@ -4576,6 +4586,10 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
         if (name === "wa_add") {
           if (value === 0n) bytes.length = 0;
           else bytes.push(size === 32 ? 0x6a : 0x7c);
+        } else if (scale) {
+          if (value === 1n) bytes.length = 0;
+          else if (exponents.has(value)) bytes.splice(1, immediate.length, exponents.get(value), size === 32 ? 0x74 : 0x86);
+          else bytes.push(size === 32 ? 0x6c : 0x7e);
         }
         vectors.push([[value], bytes, address ? Number(size === 64) : undefined]);
       }
@@ -4640,7 +4654,7 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
         }
       }
       for (const [args, payload, bit] of vectors) {
-        if (bit !== undefined && !field) {
+        if (bit !== undefined && name !== "cg_const_integer") {
           const {address} = signature.globals[0];
           actual[address] = expected[address] = bit;
         }
@@ -4652,15 +4666,15 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
         expected.set(payload, guard);
         actual.set(payload.map(x => x ^ 0xff), guard);
         actual.fill(0xa5, sp, limit);
-        if (field) {
+        if (name === "cg_const_integer") {
           const narrow = [0x7dn, 0x7fn, 0n, -1n, 0x10000007en, 0x17en];
           const type = bit ? 0x7en : narrow[checks % narrow.length];
           assert.equal(call(owner, type, ...args), undefined);
-        } else assert.equal(call(header, ...args), undefined);
+        } else assert.equal(call(field ? owner : header, ...args), undefined);
         if (wasm.scratch_bytes) assert.equal(instance.exports.s.value, sp);
         assert.equal(instance.exports.a.value, 0);
         assert.equal(instance.exports.memory.buffer, memory);
-        if ((bits || address) && payload.length > (name === "wa_add" ? 3 : 2)) {
+        if ((bits || address) && payload.length > (binary ? 3 : 2)) {
           // A nested signed writer cannot reuse the live pair frame.
           assert.deepEqual(actual.subarray(sp, sp + 8), Buffer.alloc(8, 0xa5));
         }
@@ -4673,9 +4687,10 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
         if (bits || address) {
           const size = bits ?? (bit ? 64 : 32);
           const instruction = actual.subarray(guard, actual.readUInt32LE(pool));
-          const start = name === "wa_add" ? (1n << BigInt(size - 1)) - 3n : 0n;
-          const stack = name === "wa_add" ? [size === 32 ? 0x41 : 0x42, ...lebBytes(start, true)] : [];
-          assert.equal(runConstant(size, [...stack, ...instruction]), BigInt.asIntN(size, start + args[0]));
+          const start = binary ? (1n << BigInt(size - 1)) - 3n : 0n;
+          const stack = binary ? [size === 32 ? 0x41 : 0x42, ...lebBytes(start, true)] : [];
+          const result = scale ? start * args[0] : start + args[0];
+          assert.equal(runConstant(size, [...stack, ...instruction]), BigInt.asIntN(size, result));
         }
         checks++;
       }

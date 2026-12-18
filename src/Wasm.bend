@@ -3945,6 +3945,89 @@ def constant_result(code: Code,ls: Locals,m: Nat) -> S.Value:
       S.choose(S.bit(Nat.is_eq(x,0n)),S.buffer(xs),both)
     case body args: write_constant(body,args,m)
 
+# A pair of writes reloads the field pointer twice. Execute each
+# address calculation and its checked helper calls in order. Only
+# the header pointer can be observed before either writer runs.
+type FieldCall is Data:
+  MissingField{}
+  FieldWriter{body: Code,value: Nat,tail: Code}
+
+def field_argument(inst: Instr) -> Bool:
+  match inst:
+    case Get{1n}: True{}
+    case Const64{v}: True{}
+    case Extended64{v}: True{}
+    case Count64{}: True{}
+    case _: False{}
+
+def field_loaded(ok: Bool,f: Flow,body: Code,tail: Code) -> FieldCall:
+  match ok f:
+    case True{} Fork{True{},yes,_}: field_loaded(True{},yes,body,tail)
+    case True{} Fork{False{},_,no}: field_loaded(True{},no,body,tail)
+    case True{} Run{_,Push{Long{v},Push{Header{_,Packed{_,_,_}},EmptyStack{}}},Plain{Saved{}}}:
+      FieldWriter{body,v,tail}
+    case _ _: MissingField{}
+
+def field_operand(code: Code,ls: Locals,m: Nat) -> FieldCall:
+  match code:
+    case Step{Get{0n},Step{Large32{size},Call{index0,2n,resolver0,Step{Small32{off},Step{Add32{},
+         Step{Small32{4n},Call{index1,2n,resolver1,Step{Small32{4n},Call{index2,2n,resolver2,Step{Load32{0n},Step{+operand,Call{index,2n,body,tail}}}}}}}}}}}}:
+      setup : Code = Step{Get{0n},Step{Large32{size},Call{index0,2n,resolver0,Step{Small32{off},Step{Add32{},
+         Step{Small32{4n},Call{index1,2n,resolver1,Step{Small32{4n},Call{index2,2n,resolver2,Step{Load32{0n},Step{operand,End{}}}}}}}}}}}}
+      field_loaded(field_argument(operand),exec(setup,Run{ls,EmptyStack{},Plain{Saved{}}},m),body,tail)
+    case _: MissingField{}
+
+def pair_exit(code: Code,early: Bool) -> Bool:
+  match code early:
+    case End{} False{}: True{}
+    case Step{Br{1n},End{}} True{}: True{}
+    case _ _: False{}
+
+def second_write(call: FieldCall,early: Bool,first: Code,x: Nat,ls: Locals,xs: List<&2,Nat>,+h: Nat,+m: Nat) -> S.Value:
+  match call:
+    case FieldWriter{last,y,exit}:
+      +base = shared(ls)
+      a : Locals = SetAt{1n,Wide{x},SetAt{0n,Output{h,xs,11n,Unknown{}},base}}
+      b : Locals = SetAt{1n,Wide{y},SetAt{0n,Output{h,Nil{},1n,Unknown{}},base}}
+      both = S.apply(~S.splice,write_constant(first,a,m),run_with(last,b,m,10n))
+      Bool.pick(S.Value,pair_exit(exit,early),both,S.Fault{})
+    case MissingField{}: S.Fault{}
+
+def first_write(call: FieldCall,early: Bool,+ls: Locals,xs: List<&2,Nat>,h: Nat,+m: Nat) -> S.Value:
+  match call:
+    case FieldWriter{first,x,tail}:
+      second_write(field_operand(tail,ls,m),early,first,x,ls,xs,h,m)
+    case MissingField{}: S.Fault{}
+
+def field_writes(code: Code,early: Bool,+ls: Locals,xs: List<&2,Nat>,h: Nat,+m: Nat) -> S.Value:
+  first_write(field_operand(code,ls,m),early,ls,xs,h,m)
+
+def field_guard(ok: Bool,f: Flow,x: Nat,rest: S.Value,done: S.Value) -> S.Value:
+  match ok f:
+    case True{} Run{_,Push{Long{v},EmptyStack{}},Plain{Saved{}}}:
+      S.choose(S.bit(Nat.is_ne(x,v)),rest,done)
+    case _ _: S.Fault{}
+
+# A taken br_if skips this whole arm. The fallthrough must leave
+# the outer block after its writes, or leave immediately.
+def field_arms(code: Code,+ls: Locals,+xs: List<&2,Nat>,+h: Nat,+x: Nat,+m: Nat) -> S.Value:
+  match code:
+    case Block{Step{Get{1n},Step{+tag,Step{Ne64{},Step{BrIf{0n},+body}}}},tail}:
+      done = Bool.pick(S.Value,pair_exit(body,True{}),S.buffer(xs),field_writes(body,True{},ls,xs,h,m))
+      field_guard(field_argument(tag),step(tag,EmptyStack{},ls,Plain{Saved{}},m),
+        x,field_arms(tail,ls,xs,h,x,m),done)
+    case other: field_writes(other,False{},ls,xs,h,m)
+
+def field_sequence(code: Code,+ls: Locals,m: Nat) -> S.Value:
+  match code ls:
+    case Block{body,End{}} SetAt{1n,Long{x},SetAt{0n,
+         Record{r,0n,Cell{off,Header{h,Packed{p,n,xs}},Unknown{}}},base}}:
+      field_arms(body,ls,xs,h,x,m)
+    case _ _: S.Fault{}
+
+def field_pairs(+code: Code,ls: Locals,m: Nat) -> S.Value:
+  Bool.pick(S.Value,Nat.is_le(56n,reservation(code)),field_sequence(code,ls,m),S.Fault{})
+
 # Give the writer only the projected byte header. A load through any
 # other field yields Unknown. Its output and the initial writing state
 # share the same header and available capacity.

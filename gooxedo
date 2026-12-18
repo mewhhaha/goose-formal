@@ -145,7 +145,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "Groups.bend", "LebWrite.bend", "LebMachine.bend", "Complement.bend",
                      "CursorGroups.bend", "CursorMachine.bend", "SignedOp.bend", "SignedOpMachine.bend",
                      "SignedConst.bend", "SignedConstMachine.bend",
-                     "SignedAddress.bend", "SignedAddressMachine.bend",
+                     "SignedAddress.bend", "SignedAddressMachine.bend", "Scale.bend",
                      "Sleb.bend", "SignedGroups.bend", "SignedWrite.bend", "SignedMachine.bend",
                      "Width.bend", "WidthMachine.bend", "Rows.bend", "RowPush.bend", "Event.bend", "EventInstruction.bend", "EventMachine.bend",
                      "EventAllocation.bend", "EventReturn.bend", "NodeWrites.bend", "NodeLinks.bend",

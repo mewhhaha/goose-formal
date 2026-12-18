@@ -139,12 +139,37 @@ def field_constant(folder, record, ir, root, cap):
     ], goal="matched", isolated=True)
 
 
+def scale_index(folder, record, ir, root, cap):
+    nodes = capture.ReadTable(ir["nodes"])
+    statements = list(capture.chain(nodes, nodes[nodes[root]["right"]]["first"]))
+    a, b, ret = capture.chain(nodes, nodes[statements[1]["right"]]["first"])
+    _, _, final = capture.chain(nodes, nodes[statements[-3]["right"]]["first"])
+    dest = nodes[b["first"]]
+    assert cap.emission["capacity"] == record["wasm"]["spare_bytes"] == 12
+    reject_ir(ir, root, [
+        (a, "next", ret["id"]),
+        (b, "next", -1),
+        (final, "symbol", a["symbol"]),
+        (dest, "symbol", cap.projected["fields"][0]),
+        (nodes[nodes[dest["left"]]["left"]], "symbol", nodes[nodes[nodes[root]["first"]]["next"]]["symbol"]),
+    ])
+    reject_wasm(folder, record, [
+        ("fall through at one", "4201520d000c01", "4201520d000c00"),
+        ("wrong shift exponent", "00420310ea0e", "00420210ea0e"),
+        ("shift above 256", "2001428002520d00", "2001428102520d00"),
+        ("different second field", "420810ea0e200041e90210fd1741056a", "420810ea0e200041e90210fd1741096a"),
+        ("add instead of multiply", "42ec0010eb0e", "42ea0010eb0e"),
+    ], goal="matched", isolated=True)
+
+
 def check(folder):
     record = json.loads((folder / "receipt.json").read_bytes())
     subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
     if record["function"] in ("wa_const", "wa_add"):
         return address(folder, record)
     ir, root, cap = checked_rows(folder)
+    if record["function"] == "cg_scale_index":
+        return scale_index(folder, record, ir, root, cap)
     if record["function"] == "cg_const_integer":
         return field_constant(folder, record, ir, root, cap)
     nodes = ir["nodes"]

@@ -960,11 +960,16 @@ def decode(ir, captured, source, indices, module):
     if images and images.views:
         meta["static_views"] = [module.image(a, n, output=captured.output) for a, n in sorted(images.views)]
     if emission := captured.emission:
-        targets = emission["branches"] if "branches" in emission else [emission["writer"]]
-        for index in targets:
+        if "pair" in emission:
+            targets = emission["pair"]
+            spaces = [11, 1]
+        else:
+            targets = emission["branches"] if "branches" in emission else [emission["writer"]]
+            spaces = [emission["capacity"]] * len(targets)
+        for index, room in zip(targets, spaces, strict=True):
             spare, lengths = writer_space(ir, functions, index)
-            expect(not lengths and spare == emission["capacity"], "unsupported byte reservation")
-        meta["spare_bytes"] = spare
+            expect(not lengths and spare == room, "unsupported byte reservation")
+        meta["spare_bytes"] = emission["capacity"]
     for i, table in captured.tables.items():
         if table.get("append"):
             if emission and captured.fields[i]["ordinal"] == emission.get("locals"):
