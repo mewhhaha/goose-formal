@@ -159,6 +159,17 @@ def condition(expr, args):
         change = ("G.Pair", index, ("G.Pair", ("G.Integer", column), ("G.Cast32", value)))
         update = ("G.Update", *table[1:], ("G.Revise", table, change))
         return "bit", ("G.Let", table[1], update, check)
+    if op == "valid-views":
+        require(len(expr) == 5, "valid-views expects a table, start and end columns and a byte view")
+        domain, table = condition(expr[1], args)
+        kind, data = condition(expr[4], args)
+        require(domain == "table" and table[0] == "G.Member" and kind == "bytes"
+                and data[0] == "G.Member" and data[1] == table[1],
+                "valid-views expects an observed table and byte field of the same record")
+        lo, left = link_column(args, expr[1], expr[2])
+        hi, right = link_column(args, expr[1], expr[3])
+        require(left == right == ("True",), "valid-views expects two signed i32 columns")
+        return "bit", ("G.ValidViews", *table[1:], lo, hi, data[2])
     if op in ("earlier", "acyclic", "follow", "linked-rows", "guarded-rows", "search-via"):
         arity = {"earlier": 3, "linked-rows": 6, "guarded-rows": 7, "search-via": 7}.get(op, 5)
         require(len(expr) == arity, f"wrong operand count for {op}")
@@ -349,6 +360,9 @@ def describe(expr):
         return f"bit_set({operands[0]}, {operands[1]})"
     if op == "linear-table":
         return f"linear_table({operands[0]}, {operands[1]})"
+    if op == "valid-views":
+        tab, lo, hi, data = operands
+        return f"valid_views({tab}.{lo}, {tab}.{hi}, {data})"
     if op == "earlier":
         return f"earlier({operands[0]}.{operands[1]})"
     if op == "cell":

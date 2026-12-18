@@ -807,6 +807,21 @@ def earlier(table: Value, key: Nat, narrow: Bool) -> Value:
     case _:
       Fault{}
 
+# A signed i32 slice of the projected byte view must be ordered
+# and within the view. Widening matches the actual slice operands.
+def intervals(xs: List<&2,List<&2,Nat>>, +lo: Nat, +hi: Nat, +size: Nat) -> Bool:
+  match xs:
+    case Nil{}: True{}
+    case +row <> more:
+      +start = link(True{},cell(row,lo))
+      +stop = link(True{},cell(row,hi))
+      Bool.and(Bool.and(Nat.is_le(start,stop),Nat.is_le(stop,size)),intervals(more,lo,hi,size))
+
+def valid_views(table: Value, lo: Nat, hi: Nat, data: Value) -> Value:
+  match table data:
+    case Good{Table{xs}} Good{View{_,size,_}}: bit(intervals(xs,lo,hi,size))
+    case _ _: Fault{}
+
 # A row selector uses only the observed columns of the current row.
 # An inactive edge imposes no requirement on its destination.
 type Gate is Data:

@@ -112,6 +112,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "ReachedSource.bend", "ReachedMachine.bend",
                      "WideCastSource.bend", "WideCastMachine.bend",
                      "FunctionCutoffSource.bend", "FunctionCutoffMachine.bend",
+                     "NSName.bend", "TokenRanges.bend", "NSAliasSource.bend",
                      "ArrayCalls.bend", "ArrayCompare.bend", "ArrayFrame.bend", "ArrayGuard.bend",
                      "ArrayResult.bend", "CallPath.bend",
                      "ArrayDecision.bend", "ArrayChoice.bend", "ArrayRange.bend", "ArraySource.bend",

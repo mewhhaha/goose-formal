@@ -25,6 +25,7 @@ type Expr is Data:
   Column{table: Expr, address: Expr}
   OpenTable{record: Nat, field: Nat, target: Nat, other: Nat}
   Earlier{record: Nat, field: Nat, key: Nat, narrow: Bool}
+  ValidViews{record: Nat, field: Nat, lo: Nat, hi: Nat, bytes: Nat}
   RankedLayout{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout}
   RankedImage{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays}
   SearchVia{record: Nat, field: Nat, key: Nat, narrow: Bool, target: Nat, other: Nat, column: Nat, small: Bool, wanted: Nat, start: Expr}
@@ -224,6 +225,9 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.open_table(S.member(lookup(env,record),field),S.member(lookup(env,target),other))
     case Earlier{record, field, key, narrow}:
       S.earlier(S.member(lookup(env,record),field),key,narrow)
+    case ValidViews{record, field, lo, hi, bytes}:
+      +x = lookup(env,record)
+      S.valid_views(S.member(x,field),lo,hi,S.member(x,bytes))
     case RankedLayout{record, types, nodes, key, shape}:
       +owner = lookup(env,record)
       S.ranked_layout(shape,S.member(owner,nodes),S.member(owner,types),lookup(env,key))
@@ -520,6 +524,42 @@ def sizing(value: Expr, env: Env) -> S.Value:
 def extend_scope(symbol: Nat, value: Expr, +env: Env) -> Env:
   Bind{symbol,sizing(value,env),env}
 
+# A call inside a ranked walk can iterate over a byte view obtained
+# from the row just read. After substituting the recursive steps,
+# thread the sizing environment through each copy of the lexical
+# bindings. Keep the actual reads and call frames for execute.
+def rank_scopes(e: Expr, +env: Env) -> Expr:
+  match e:
+    case Each{+src,item,index,acc,body,finish}:
+      iteration(lookup(env,src),src,item,index,acc,rank_scopes(body,env),rank_scopes(finish,env))
+    case Let{+slot,initial,rest}:
+      +value = rank_scopes(initial,env)
+      Let{slot,value,rank_scopes(rest,extend_scope(slot,value,env))}
+    case Return{result}:
+      Return{rank_scopes(result,env)}
+    case Binary{op,x,y}:
+      Binary{op,rank_scopes(x,env),rank_scopes(y,env)}
+    case Not{test}:
+      Not{rank_scopes(test,env)}
+    case If{test,yes,no}:
+      If{rank_scopes(test,env),rank_scopes(yes,env),rank_scopes(no,env)}
+    case Pair{x,y}:
+      Pair{rank_scopes(x,env),rank_scopes(y,env)}
+    case Block{body}:
+      Block{rank_scopes(body,env)}
+    case Share{value}:
+      Share{rank_scopes(value,env)}
+    case Call{index,frame}:
+      Call{index,rank_scopes(frame,env)}
+    case other:
+      other
+
+def ranked(depth: Nat, links: Nat, +body: Expr, env: Env) -> Expr:
+  +tree = descend(depth,links,body)
+  # A single copy with calls to the current rank cut off tells us
+  # whether a dynamic iteration is left after plugging in its links.
+  Bool.pick(Expr,needs_expansion(plug(body,0n,Abort{}),False{}),rank_scopes(tree,env),tree)
+
 # Expand bounded loops wherever a callee occurs. A loop inside an
 # argument, condition or conversion has the same budget as a root loop.
 # Exhaustion reaches Abort and must be excluded by the totality proof.
@@ -544,7 +584,7 @@ def expand(e: Expr, +env: Env) -> Expr:
       copies(limit,out,state,expand(body,env),Abort{})
     case Ranked{record,keys,links,body}:
       +owner = lookup(env,record)
-      descend(S.visits(S.member(owner,keys)),S.visits(S.member(owner,links)),body)
+      ranked(S.visits(S.member(owner,keys)),S.visits(S.member(owner,links)),body,env)
     case Each{+src, item, index, acc, body, finish}:
       iteration(lookup(env,src),src,item,index,acc,expand(body,env),expand(finish,env))
     case Update{symbol, ordinal, value}:
