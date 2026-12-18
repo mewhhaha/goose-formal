@@ -185,6 +185,7 @@ def resume(+f: W.Flow, +ls: W.Locals, +s: W.Stack) ->
     case W.Run{_,W.Push{v,W.EmptyStack{}},W.Plain{sp}}: plain(v,sp,ls,s)
     case W.Run{_,W.EmptyStack{},_}: Unit{}
     case W.Run{_,W.Push{_,W.Push{_,_}},_}: Unit{}
+    case W.Run{_,_,W.FinalAppend{_,_,_}}: Unit{}
     case W.Run{_,_,W.Revising{_,_,_,_}}: Unit{}
     case W.Run{_,_,W.Linking{_,_,_,_}}: Unit{}
     case W.Run{_,_,W.Copying{_,_,_}}: Unit{}
