@@ -14,8 +14,11 @@ fn main() {
     var tokens: Token[>..] = [];
     var symbols: Symbol[>..] = [];
     var types: Ty[>..] = [];
-    read_ir(text, requests, nodes, tokens, symbols, types);
-    let ir = IR { nodes, tokens, symbols, types };
+    // A distinct element type keeps this input arena independent of
+    // the resizable u8 output when emitters rewind their buffers.
+    var literals: u16[>..] = [];
+    read_ir(text, requests, nodes, tokens, symbols, types, literals);
+    let ir = IR { nodes, tokens, symbols, types, literals };
     var out: u8[>..] = [];
     var i = 0;
     while i < requests.len {

@@ -650,6 +650,11 @@ def audit_inputs(kernel, signature, capture, function, target):
     ref = root.get("reference")
     writer = root.get("writer")
     projected = root.get("projected")
+    streams = root.get("output")
+    if "output" in root and (streams is not True or root["results"] or len(capture["functions"]) != 1
+                             or root["params"] not in ([], [5], [12]) or ref or writer or projected
+                             or root.get("product") or capture.get("globals")):
+        raise ValueError("unexpected stream output signature")
     receiver = root.get("receiver")
     if "receiver" in root and (type(receiver) is not int or not projected or root["results"]
                                or root.get("link") or root.get("emission") or root.get("guarded_push")
@@ -784,6 +789,7 @@ def audit_inputs(kernel, signature, capture, function, target):
     if (signature["parameters"] != params or signature["results"] != root["results"]
             or signature.get("globals", []) != flags
             or signature.get("writer") != writer or signature.get("projected") != projected
+            or signature.get("output") is not streams
             or signature.get("emission") != root.get("emission")
             or signature.get("link") != link
             or signature.get("revision") != revision
@@ -861,7 +867,7 @@ def audit_inputs(kernel, signature, capture, function, target):
            and not root.get("product")
            and params.count(12) + sum(f.get("table", {}).get("row") == 6 for f in fields) == 1)
     if images and (flags or ref or writer or revision is not None
-                   or not (view_result or predicate or tag)):
+                   or not (streams or view_result or predicate or tag)):
         raise ValueError("expected a read-only predicate, i64 tag or byte view without global flags")
     for pos, image in enumerate(images):
         a = image["address"]
@@ -1163,7 +1169,10 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
         inputs = formals + ["Nat"] * (pointers + 1)
         slots = apply("Target_3a_inputs", actuals)
         m = len(actuals)
-        if search is not None:
+        if signature.get("output"):
+            out, err = wasm["streams"]
+            runner = f"(Wasm_3a_output Target_3a_code {slots} x{m} {nat(out)} {nat(err)})"
+        elif search is not None:
             if search not in tables or walk not in tables or walk == search or not wasm.get("recursive"):
                 raise ValueError("missing independent search bounds")
             runner = f"(Wasm_3a_search Target_3a_code {slots} x{m} Target_3a_recursion x{search} x{walk})"

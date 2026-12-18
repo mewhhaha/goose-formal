@@ -165,6 +165,8 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       58n <> 0n <> 0n <> tail
     case W.DeadCall{index}:
       16n <> target(index, tail)
+    case W.WriteBytes{index}:
+      16n <> target(index, tail)
     case W.Pages{}:
       63n <> 0n <> tail
     case W.Grow{}:

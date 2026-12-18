@@ -577,10 +577,14 @@ class Checked:
     def check_intrinsic(self, root, link):
         decl = self.nodes[root]
         parser = self.parser(decl)
+        if decl["left"] == -1:
+            require(parser.i > 0 and parser.tokens[parser.i - 1][1] == "extern",
+                    "missing external stream declaration")
         name, params, results = parser.signature()
-        param, ret = self.nodes[decl["first"]], self.nodes[decl["left"]]
+        param = self.nodes[decl["first"]]
+        returns = () if decl["left"] == -1 else (TYPES[self.nodes[decl["left"]]["type_id"]][0],)
         require(name == self.at(decl) and params == ((self.at(param), TYPES[param["type_id"]][0]),)
-                and results == (TYPES[ret["type_id"]][0],), "intrinsic signature mismatch")
+                and results == returns, "intrinsic signature mismatch")
         parser.take("=")
         source = self.sources[self.module]
         require(link["source"] == self.module and source.locate(link) == parser.i, "intrinsic link mismatch")

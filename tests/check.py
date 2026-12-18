@@ -1180,6 +1180,10 @@ def compiler_runtime(name, folder):
     elif name == "token_ident_key":
         import ident_key
         ident_key.check(folder)
+    elif (name in ("driver_error", "gp_barrier", "gp_daemon_serve_finish", "guide_header", "guide_list_topics")
+          or name.startswith("guide_section_")):
+        import output
+        output.check(folder)
     elif name == "check_numeric_value_type":
         import numeric_types
         numeric_types.check(folder)
@@ -1702,6 +1706,19 @@ def draft_checks(work):
     run(CLI, "replay", verified / "receipt.json", "--require-current")
     source.write_text(source.read_text().replace("data[start + k]", "data[k]"))
     verify(source, "at_position", draft, *options, failure="Location: step")
+
+
+def output_law(work):
+    import output
+
+    example = ROOT / "examples/output"
+    source = example / "announce.goose"
+    laws = example / "announce.bend"
+    folder = verify(source, "announce", laws, "--wasm", "-O2")
+    output.check(folder)
+    wrong = work / "wrong-stream.bend"
+    wrong.write_text(laws.read_text().replace("write(False{},message", "write(True{},message"))
+    verify(source, "announce", wrong, "--wasm", "-O2", failure="L.ordered")
 
 
 def law_files(work):
@@ -3542,6 +3559,7 @@ with tempfile.TemporaryDirectory() as directory:
     module_flags(work)
     law_files(work)
     draft_checks(work)
+    output_law(work)
     checkpoints(work)
     automatic_checks(work)
     automatic_table(work)

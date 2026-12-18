@@ -198,6 +198,44 @@ that observes only an array length cannot mention its elements in a
 contract. The [capture count contract](../examples/tables/integers/cg_capture_count.json)
 follows an integer lookup into a record array and allows a missing row.
 
+## Check ordered output
+
+[announce.goose](../examples/output/announce.goose) writes its argument
+to stdout, then two bytes to stderr. Its [law](../examples/output/announce.bend)
+specifies the channel, order, and payload for every message, including
+an empty one.
+
+```sh
+d=examples/output
+./gooxedo verify "$d/announce.goose" announce "$d/announce.bend" --wasm -O2
+```
+
+A successful void body returns a trace. Each element pairs a Boolean
+(`False` for stdout, `True` for stderr) with a byte view. The outer
+pair joins this event to the rest of the trace. `S.bit(True{})`
+terminates it. This distinguishes an empty call, an empty payload and
+two adjacent writes. Use the same `write` function in your own law.
+
+The direct stream profile supports straight-line calls to
+`write_stdout` and `write_stderr` on a byte parameter or UTF-8 literal,
+and empty procedures. It admits zero arguments or one `const u8[:]`
+or `i64` argument. The compiler plan uses the same profile for the
+[driver diagnostic](../examples/output/error/LAWS.bend), the
+[versioned guide header](../examples/output/header/LAWS.bend) and
+the guide sections. The two extractors check the external links.
+The module audit binds the `env` import names and packed i64 signatures.
+Bend checks the actual call indices, each quoted instruction and the
+bytes from initialized static views. The proof assumes those static
+bytes still have their original values, the input is readable, and the
+host writes each requested view in order, returns normally and leaves
+module state unchanged. It covers the requests made by the program.
+Host failures and device delivery are outside the theorem.
+
+The silent laws for [gp_barrier](../examples/output/empty/LAWS.bend)
+and [gp_daemon_serve_finish](../examples/output/finish/LAWS.bend)
+apply to the empty Wasm fallbacks. See the [platform boundary](platform.md)
+for the native implementations.
+
 ## Compare two slices
 
 For a loop shaped like [these two functions](../examples/iterate/paired.goose),

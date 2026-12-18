@@ -63,12 +63,12 @@ struct Node {
 }
 struct Token {
     source: i64 = -1, line: i64 = -1, target: i64 = -1, len_name: bool = false, push_name: bool = false,
-    append_name: bool = false, literal_len: i64 = -1, literal: u8[48] = [0; 48],
+    append_name: bool = false, literal_len: i64 = -1, literal_at: i64 = 0, stream: i64 = -1,
     from_bits: i64 = -1, to_bits: i64 = -1,
 }
 struct Symbol { flags: i64 = 0, declaration: i64 = -1, name: i64 = -1 }
 struct Ty { size: i64 = -1, count: i64 = -1, declaration: i64 = -1, array_kind: i64 = -1, storage: i64 = -1, kind: i64 = -1, element: i64 = -1, first: i64 = -1, flags: i64 = 0 }
-struct IR { nodes: const Node[:], tokens: const Token[:], symbols: const Symbol[:], types: const Ty[:] }
+struct IR { nodes: const Node[:], tokens: const Token[:], symbols: const Symbol[:], types: const Ty[:], literals: const u16[:] }
 
 fn fail(message: const u8[:]) {
     write_stderr("gooxedo: "); write_stderr(message); write_stderr("\n");
@@ -107,7 +107,29 @@ fn target_index(requests: u8[:][:], name: const u8[:]) -> i64 {
     return -1;
 }
 
-fn read_token(r: json::Reader&, requests: u8[:][:]) -> Token {
+// Pool spelling bytes once. Many tokens are not literals. The
+// slices into the JSON reader's scratch space expire after this call.
+fn save_literal(s: const u8[:], literals: u16[>..]&) -> i64 {
+    let start = literals.len;
+    var i = 1;
+    while i < s.len - 1 {
+        var b = s[i];
+        i++;
+        if b == 92 {
+            if i >= s.len - 1 { return -1; }
+            b = s[i];
+            i++;
+            if b == 'n' { b = 10; }
+            else if b == 'r' { b = 13; }
+            else if b == 't' { b = 9; }
+            else if b != 34 && b != 92 { return -1; }
+        } else if b < 32 || b == 34 { return -1; }
+        literals.push(b as u16);
+    }
+    return literals.len - start;
+}
+
+fn read_token(r: json::Reader&, requests: u8[:][:], literals: u16[>..]&) -> Token {
     var t = Token { .. };
     json::each_member(r) { k =>
         if k == "source" { t.source = json::read_int(r); }
@@ -119,18 +141,11 @@ fn read_token(r: json::Reader&, requests: u8[:][:]) -> Token {
             t.len_name = s == "len";
             t.push_name = s == "push";
             t.append_name = s == "append";
-            // Preserve only short, unescaped ASCII strings. Copy out of
-            // the JSON reader's scratch storage before the next token.
-            if s.len >= 2 && s.len <= 50 && s[0] == 34 && s[s.len - 1] == 34 {
-                t.literal_len = s.len - 2;
-                for i in t.literal_len {
-                    let b = s[i + 1];
-                    if b < 32 || b > 126 || b == 34 || b == 92 {
-                        t.literal_len = -1;
-                        break;
-                    }
-                    t.literal[i] = b;
-                }
+            if s.len >= 2 && s[0] == 34 && s[s.len - 1] == 34 {
+                t.literal_at = literals.len;
+                t.literal_len = save_literal(s, literals);
+                if s == "\"gs_os_write_stdout\"" { t.stream = 0; }
+                if s == "\"gs_os_write_stderr\"" { t.stream = 1; }
             }
             if s == "\"gs_f32_from_bits\"" { t.from_bits = F32; }
             if s == "\"gs_f64_from_bits\"" { t.from_bits = F64; }
@@ -170,13 +185,13 @@ fn read_type(r: json::Reader&) -> Ty {
 }
 
 fn read_ir(text: const u8[:], requests: u8[:][:], nodes: Node[>..]&, tokens: Token[>..]&,
-           symbols: Symbol[>..]&, types: Ty[>..]&) {
+           symbols: Symbol[>..]&, types: Ty[>..]&, literals: u16[>..]&) {
     var r = json::reader(text);
     json::each_member(r) { key =>
         if key == "nodes" {
             json::each_element(r) { nodes.push(read_node(r)); };
         } else if key == "tokens" {
-            json::each_element(r) { tokens.push(read_token(r, requests)); };
+            json::each_element(r) { tokens.push(read_token(r, requests, literals)); };
         } else if key == "symbols" {
             json::each_element(r) { symbols.push(read_symbol(r)); };
         } else if key == "types" {

@@ -106,9 +106,9 @@ class Layout:
             yield base, r.vector()
         r.done()
 
-    def image(self, address, width):
+    def image(self, address, width, *, output=False):
         """Read an initialized range after all active segments, in order."""
-        expect(type(width) is int and 0 < width <= 48 and type(address) is int
+        expect(type(width) is int and 0 < width <= (1023 if output else 48) and type(address) is int
                and 0 <= address < 1 << 20, "invalid static byte range")
         initialized = [None] * width
         for base, contents in self.active_segments():
@@ -281,16 +281,37 @@ def helper_signature(actual):
     return {"name": "$forward", "runtime": True, "parameters": ["i32", "i32"], "results": []}
 
 
+def output_imports(parsed):
+    """Use one-based indices. Zero denotes a stream not imported here."""
+    indices = []
+    for field in (b"gs_os_write_stdout", b"gs_os_write_stderr"):
+        found = [i for i, (module, key, _) in enumerate(parsed.function_imports)
+                 if module == b"env" and key == field]
+        expect(len(found) <= 1, "ambiguous output import")
+        if found:
+            i, = found
+            expect(i < 128 and parsed.function_imports[i][2] == (b"\x7e", b""),
+                   "expected a single-group stream import taking one packed byte view")
+        indices.append(1 + found[0] if found else 0)
+    return indices
+
+
 def audit_layout(module, target, functions):
     """Recompute all named extents and ABI shapes from the saved module."""
     parsed = layout(module)
+    output = functions[0].get("output", False)
+    if output:
+        expect(target.get("streams") == output_imports(parsed) and not target.get("calls")
+               and not target.get("callees"), "output import mapping differs from the module")
+    else:
+        expect("streams" not in target, "unexpected output import mapping")
     for image in target.get("static_views", []):
         fn = functions[0]
         tag = (fn["results"] == [5] and fn.get("projected") and not fn.get("emission")
                and not fn.get("link") and not fn.get("product"))
-        expect((tag or fn["results"] in ([1], [12], [fn.get("slice_result", -1)]))
+        expect((output or tag or fn["results"] in ([1], [12], [fn.get("slice_result", -1)]))
                and not fn.get("writer") and not fn.get("reference") and fn.get("revision") is None
-               and image == parsed.image(image["address"], len(image["bytes"])),
+               and image == parsed.image(image["address"], len(image["bytes"]), output=output),
                "saved byte view differs from the module data section")
     for image in target.get("growth_images", []):
         expect(functions[0].get("writer", {}).get("record") and

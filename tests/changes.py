@@ -51,8 +51,9 @@ def reject_wasm(folder, record, cases, goal="Target.execution", callee=None):
     def quote(raw):
         byte_result = record["signature"]["results"] in ([6], [8])
         images = None
-        if views or flags or record["signature"].get("writer"):
-            images = wasm.Static(flags, set(), views, set() if target.get("static_views") else None)
+        if views or flags or record["signature"].get("writer") or "streams" in target:
+            images = wasm.Static(flags, set(), views, set() if target.get("static_views") else None,
+                                 target.get("streams"))
         return wasm.Body.read(Reader(raw), arities.get, [], images, byte_result).declaration(index)
 
     with tempfile.TemporaryDirectory() as work:

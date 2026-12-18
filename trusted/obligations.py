@@ -111,7 +111,7 @@ law {law}:
         if target[0].metadata.get("result_abi") == "indirect":
             names.append("dest")
             context += "  for +dest: Nat\n"
-        machine = capture.machine("Target.", ", ".join(names))
+        machine = capture.machine("Target.", ", ".join(names), target[0].metadata)
         transport = "Target.compiled"
     else:
         machine = f"G.eval(C.tree(), C.inputs({args}), S.Modulo{{m}})"

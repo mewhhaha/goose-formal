@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 
 from .capture import chain, nested_queries, projected_records, row
-from .layout import PAGE_PREFIX, checked_signature, expect, helper_signature, saves_page_mark
+from .layout import PAGE_PREFIX, checked_signature, expect, helper_signature, output_imports, saves_page_mark
 from .obligations import offset_cases
 
 
@@ -83,6 +83,7 @@ class Static:
     ranges: set
     empty_views: bool = False
     views: set | None = None
+    streams: list | None = None
 
 
 def short_negative(*groups):
@@ -202,7 +203,7 @@ def instruction(r, op, images=None, byte_result=False):
             return f"Extended64{{{groups(n)}}}"
         if images and images.empty_views and 8192 <= n < 1 << 20:
             return f"EmptyView{{{n & 127}n, {n >> 7 & 127}n, {n >> 14}n}}"
-        if images and images.views is not None and 1 <= n >> 32 <= 48:
+        if images and images.views is not None and 1 <= n >> 32 <= (1023 if images.streams else 48):
             address, width = n & 0xFFFFFFFF, n >> 32
             if address < 1 << 20:
                 images.views.add((address, width))
@@ -293,7 +294,10 @@ def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=Fals
         elif op == 0x10:
             index = r.u32()
             expect(index < 16384, "unsupported function index")
-            if r.data[r.i:r.i+1] == b"\0":
+            if images and images.streams is not None:
+                expect(index + 1 in images.streams, "unresolved output call")
+                ops.append(f"W.Step{{W.WriteBytes{{{groups(index)}}}")
+            elif r.data[r.i:r.i+1] == b"\0":
                 # Emitted failure handler followed by unreachable. Its
                 # execution is a fault, so success requires skipping it.
                 r.byte()
@@ -548,7 +552,7 @@ class Target:
             locals_ = f"W.SetAt{{{index}n, W.Dest{{dest, 0n}}, {locals_}}}"
         binder = "".join(f"  for {param.lstrip('+')}\n" for param in params)
         vals = ", ".join(names)
-        wasm = capture.machine("", vals)
+        wasm = capture.machine("", vals, self.metadata)
         goose = f"G.eval(C.tree(), C.inputs({args}), S.Modulo{{m}})"
         body = "  {==}"
         booleans = [f"p{i}" for i, t in enumerate(parameters) if t == 1]
@@ -682,7 +686,7 @@ def limits():
         arguments = ", ".join(names + ["m"])
         implementation = "" if manual else f"def execution({arguments}):\n{body}\n"
         prefix = "Target." if manual else ""
-        invocation = capture.machine(prefix, vals)
+        invocation = capture.machine(prefix, vals, self.metadata)
         # A separate backend closes this goal in Verify, where preservation
         # already transports Model.run through the source translation proof.
         transfer = (f"preservation({args}, m, answer, ok)" if manual
@@ -839,7 +843,7 @@ def frame_reservation(bodies, main):
 
 
 def decode(ir, captured, source, indices, module):
-    expect(captured.writer or captured.product or (captured.projected and not captured.results)
+    expect(captured.output or captured.writer or captured.product or (captured.projected and not captured.results)
            or (len(captured.results) == 1 and captured.returns_view)
            or captured.results in ([1], [4], [5], [6], [7], [8], [9], [9, 9], [12, 1])
            or captured.results in ([i, 1] for i in range(2, 12)), "unsupported result signature")
@@ -882,7 +886,10 @@ def decode(ir, captured, source, indices, module):
     images = (Static({g["address"] for g in captured.globals}, set(), empty_views)
               if captured.writer or captured.globals or empty_views else None)
 
-    if empty_views:
+    if captured.output:
+        meta["streams"] = output_imports(module)
+        images = Static(set(), set(), empty_views, set(), meta["streams"])
+    elif empty_views:
         strings = {n["token"] for n in captured.evidence["nodes"] if n["kind"] == 14}
         if any(t["id"] in strings and t["text"] != '""' for t in captured.evidence["tokens"]):
             tag = (captured.results == [5] and captured.projected and buffers == 1
@@ -947,7 +954,7 @@ def decode(ir, captured, source, indices, module):
         expect(buffers == 1 or (buffers == 0 and returned_slice and images and images.views),
                "returned view needs one input buffer or static literals")
     if images and images.views:
-        meta["static_views"] = [module.image(a, n) for a, n in sorted(images.views)]
+        meta["static_views"] = [module.image(a, n, output=captured.output) for a, n in sorted(images.views)]
     if emission := captured.emission:
         spare, lengths = writer_space(ir, functions[emission["writer"]:])
         expect(not lengths and spare == emission["capacity"], "unsupported byte reservation")

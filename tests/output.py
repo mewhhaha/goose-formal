@@ -1,0 +1,66 @@
+"""Cross-check streams, imported services, static data and void return."""
+import copy
+import json
+from pathlib import Path
+import subprocess
+
+from changes import checked_rows, reject_ir, reject_wasm
+from trusted.layout import audit_layout
+
+
+def changed_layout(folder, record, captured):
+    binary = (folder / "Module.wasm").read_bytes()
+    target = record["wasm"]
+    functions = captured.evidence["functions"]
+    audit_layout(binary, target, functions)
+    for change in ("channel", "namespace", "extent", "contents"):
+        other = copy.deepcopy(target)
+        data = binary
+        if change == "channel":
+            other["streams"].reverse()
+        elif change == "namespace":
+            data = binary.replace(b"gs_os_write_stderr", b"xx_os_write_stderr")
+            assert data != binary
+        elif change == "extent":
+            other["static_views"][0]["address"] += 1
+        else:
+            other["static_views"][0]["bytes"][0] ^= 1
+        try:
+            audit_layout(data, other, functions)
+        except ValueError:
+            continue
+        raise AssertionError("accepted wrong stream " + change)
+    print("Rejected 4 changed import and static image bindings")
+
+
+def check(folder):
+    subprocess.run(["node", Path(__file__).with_name("output.mjs"), folder], check=True)
+    record = json.loads((folder / "receipt.json").read_bytes())
+    name = record["function"]
+    if name == "driver_error":
+        ir, root, captured = checked_rows(folder)
+        changed_layout(folder, record, captured)
+        nodes = ir["nodes"]
+        write = nodes[nodes[nodes[root]["right"]]["first"]]
+        external = nodes[ir["symbols"][write["symbol"]]["node"]]
+        link = ir["tokens"][external["integer"]]
+        arg = nodes[nodes[write["next"]]["first"]]
+        reject_ir(ir, root, [
+            (write, "type_id", 5), (nodes[write["left"]], "symbol", arg["symbol"]),
+            (arg, "symbol", write["symbol"]), (external, "flags", external["flags"] & ~8),
+            (nodes[external["first"]], "type_id", 5), (link, "text", '"gs_os_read_stderr"'),
+            (nodes[write["first"]], "coerced_type", 12),
+        ])
+        reject_wasm(folder, record, [
+            ("stream substitution", "10202000", "101f2000"),
+            ("literal length", "818080011020", "818090011020"),
+            ("literal address", "42f4ca81", "42f5ca81"),
+            ("swapped writes", "2000102042fcca8180101020", "42fcca818010102020001020"),
+        ], goal="execution")
+    elif name == "gp_barrier":
+        reject_wasm(folder, record, [
+            ("unrestored stack pointer", "20002401", "41002401"),
+            ("new output", "2301210002400b200024010b", "02404200101f420010200b0b"),
+        ], goal="execution")
+    elif name == "gp_daemon_serve_finish":
+        reject_wasm(folder, record, [("wrong stack global", "20012401", "20012400")], goal="scratch")

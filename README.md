@@ -47,7 +47,9 @@ It prints a new directory of unchecked candidates. Pass that directory to
 `verify` in place of the law file. The [contract guide](docs/contracts.md)
 covers preconditions, effects, loop invariants and termination. The
 [slice comparison example](docs/contracts.md#compare-two-slices) shows
-how to draft and replay a loop proof for a Goose program.
+how to draft and replay a loop proof for a Goose program. The
+[output example](docs/contracts.md#check-ordered-output) proves the
+exact sequence of stdout and stderr writes for every input message.
 
 ## Check the source of a Boolean predicate
 

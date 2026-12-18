@@ -38,6 +38,7 @@ type Instr is Data:
   Store32{offset: Nat}
   StoreByte{}
   DeadCall{index: Immediate}
+  WriteBytes{index: Immediate}
   Pages{}
   Grow{}
   Copy{}
@@ -3456,6 +3457,46 @@ def run_revised(code: Code, ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>, ke
   +table = table
   +key = key
   run_framed(code,ls,m,table,key,S.put(key,S.table(table),S.blank()))
+
+# Straight-line host writes. Only the imported functions bound by the
+# module audit have an effect. Import indices are one-based here so
+# zero can represent an absent stream. A fault has no successful trace.
+def stream(index: Immediate,out: Nat,err: Nat) -> S.Value:
+  match index:
+    case Groups{+i,0n}:
+      S.choose(S.bit(Nat.is_eq(1n+i,out)),S.bit(False{}),
+        S.choose(S.bit(Nat.is_eq(1n+i,err)),S.bit(True{}),S.Fault{}))
+    case _: S.Fault{}
+
+def bytes_of(v: Slot) -> S.Value:
+  match v:
+    case Packed{ptr,n,data}: S.Good{S.View{0n,n,data}}
+    case _: S.Fault{}
+
+def payload(i: Instr,ls: Locals) -> S.Value:
+  match i:
+    case Get{k}: bytes_of(get(ls,k))
+    case StaticView{a,b,c,width}: bytes_of(read_view(ls,a,b,c,width))
+    case EmptyView{a,b,c}:
+      S.within(Bool.and(Nat.is_lt(a,128n),Bool.and(Nat.is_lt(b,128n),Nat.is_lt(c,64n))),S.view(Nil{}))
+    case _: S.Fault{}
+
+# Each argument instruction produces one i64 and the write consumes
+# that i64 with no result. There are no stores or intervening calls.
+def events(code: Code,+ls: Locals,+out: Nat,+err: Nat) -> S.Value:
+  match code:
+    case End{}: S.bit(True{})
+    case Step{arg,Step{WriteBytes{index},tail}}:
+      event = S.apply(~S.pair,stream(index,out,err),payload(arg,ls))
+      S.apply(~S.pair,event,events(tail,ls,out,err))
+    case _: S.Fault{}
+
+def output(code: Code,ls: Locals,m: Nat,out: Nat,err: Nat) -> S.Value:
+  match code:
+    case Block{ops,End{}}: events(ops,ls,out,err)
+    case Step{ReadSP{},Step{Set{+i},Block{ops,Step{Get{j},Step{WriteSP{},End{}}}}}}:
+      S.within(Nat.is_eq(i,j),events(ops,SetAt{i,Saved{},ls},out,err))
+    case _: S.Fault{}
 
 def run(code: Code, locals: Locals, m: Nat) -> S.Value:
   run_with(code,locals,m,10n)

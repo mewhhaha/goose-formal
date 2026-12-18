@@ -56,6 +56,22 @@ def mutable_bytes(t):
             and t["storage"] == t["flags"] == 0 and t["count"] == -1)
 
 
+def output_bytes(text):
+    """The compiler's plain UTF-8 string spelling and supported escapes."""
+    require(len(text) >= 2 and text[0] == text[-1] == '"', "expected a quoted output literal")
+    escapes = {"n": "\n", "r": "\r", "t": "\t", '"': '"', "\\": "\\"}
+    out = []
+    chars = iter(text[1:-1])
+    for c in chars:
+        require(ord(c) >= 32 and c != '"', "invalid output character")
+        if c == "\\":
+            key = next(chars, None)
+            require(key in escapes, "unsupported escape in output literal")
+            c = escapes[key]
+        out.append(c)
+    return "".join(out).encode("utf-8")
+
+
 def byte_literal(text):
     return (2 <= len(text) <= 50 and text[0] == text[-1] == '"'
             and all(32 <= ord(ch) <= 126 and ord(ch) not in (34, 92) for ch in text[1:-1]))
@@ -219,8 +235,11 @@ class Capture:
             record = f"S.put({field['ordinal']}n, S.{tag}(p{i}), {record})"
         return record
 
-    def machine(self, prefix, vals):
+    def machine(self, prefix, vals, target):
         args = f"{prefix}code(), {prefix}inputs({vals}), m"
+        if self.output:
+            out, err = target["streams"]
+            return f"W.output({args}, {out}n, {err}n)"
         bound = walk_parameter(self.evidence["functions"][0])
         keys = search_parameter(self.evidence["functions"][0])
         if keys is not None:
@@ -281,6 +300,10 @@ class Capture:
     @property
     def projected(self):
         return self.evidence["functions"][0].get("projected")
+
+    @property
+    def output(self):
+        return self.evidence["functions"][0].get("output", False)
 
     @property
     def writer(self):
@@ -1025,6 +1048,56 @@ class Projection:
         require(formals.keys() == inferred.keys(), "not all scalar type arguments are inferred")
         entry["type_args"] = [[key, inferred[key]] for key in formals]
 
+    def output_trace(self, statements, scope):
+        """Project one event per external write. Preserve payload and call order."""
+        events = []
+        for n in statements:
+            token = self.record(n)
+            require(n["kind"] == 20 and n["type_id"] == 0
+                    and n["right"] == n["third"] == n["coerced_type"] == n["captures"] == -1,
+                    "expected an output call")
+            symbol = row(self.symbols, n["symbol"])
+            ref = row(self.nodes, n["left"])
+            fn = row(self.nodes, symbol["node"])
+            self.record(ref)
+            name = self.record(fn)
+            require(symbol["flags"] & 1 and symbol["owner"] == -1 and symbol["name_token"] == fn["token"]
+                    and ref["kind"] == 17 and ref["symbol"] == symbol["id"] == fn["symbol"]
+                    and ref["token"] == n["token"] and token["text"] == name["text"]
+                    and all(ref[k] == -1 for k in ("left", "right", "third", "first", "next", "coerced_type")),
+                    "wrong output target")
+            sig = row(self.types, fn["type_id"])
+            param = row(self.nodes, fn["first"])
+            self.record(param)
+            require(fn["kind"] == 3 and fn["flags"] & (8 | 128 | 256 | 65536 | (1 << 54)) == 264
+                    and fn["right"] == fn["third"] == fn["left"] == fn["captures"] == -1
+                    and symbol["type_id"] == sig["id"] and sig["kind"] == 10 and sig["element"] == 0
+                    and sig["declaration"] == fn["id"] and sig["first"] == param["id"]
+                    and param["kind"] == 4 and param["type_id"] == 12 and param["next"] == param["right"] == -1,
+                    "wrong external output signature")
+            link = row(self.tokens, fn["integer"])
+            streams = {'"gs_os_write_stdout"': "False", '"gs_os_write_stderr"': "True"}
+            require(link["kind"] == 4 and link["text"] in streams and link["source"] == name["source"],
+                    "unsupported output service")
+            self.intrinsics[fn["id"]] = link
+            a = row(self.nodes, n["first"])
+            spelling = self.record(a)
+            require(a["kind"] in (14, 17) and a["type_id"] == 12
+                    and all(a[k] == -1 for k in ("left", "right", "third", "first", "next",
+                                               "coerced_type", "captures")), "expected one byte view")
+            self.check_type(12)
+            if a["kind"] == 14:
+                require(a["symbol"] == -1 and a["integer"] == 0 and spelling["kind"] == 4,
+                        "invalid output literal")
+                data = output_bytes(spelling["text"])
+                payload = "G.Literal{" + "".join(f"Con{{{b}n, " for b in data)
+                payload += "Nil{}" + "}" * (len(data) + 1)
+            else:
+                require(a["symbol"] in scope and a["integer"] == a["token"], "expected a byte parameter")
+                payload = self.term(a["id"], scope)
+            events.append(f"G.Pair{{G.Pair{{G.Boolean{{{streams[link['text']]}{{}}}}, {payload}}}, ")
+        return "G.Return{" + "".join(events) + "G.Boolean{True{}}" + "}" * (len(events) + 1)
+
     def function(self, fn):
         key = fn["id"]
         require(key not in self.active, "recursive call graph")
@@ -1072,7 +1145,9 @@ class Projection:
         params = list(chain(self.nodes, fn["first"]))
         scope = set()
         ref = writer = projected = None
-        if not results:
+        output = (not results and not self.functions and [p["type_id"] for p in params] in ([], [5], [12])
+                  and all(p["right"] == -1 for p in params))
+        if not results and not output:
             require(params, "expected an exclusive reference for a void function")
             ty = row(self.types, params[0]["type_id"])
             require(ty["kind"] == 7, "expected a leading reference")
@@ -1190,7 +1265,11 @@ class Projection:
         require(block["kind"] == 11, "expected function body")
         statements = list(chain(self.nodes, block["first"]))
         prefixes = []
-        if (projected and not results and not entry["index"] and len(references) == 1
+        if output:
+            entry["output"] = True
+            self.memory = bool(statements or 12 in entry["params"])
+            tree = self.output_trace(statements, scope)
+        elif (projected and not results and not entry["index"] and len(references) == 1
                 and entry["params"][1:] == [5, 5]
                 and [v["kind"] for v in statements] == [27, 10, 10, 27, 10, 10, 28, 36]):
             require(row(self.types, projected["id"])["flags"] == 0
