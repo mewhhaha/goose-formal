@@ -134,4 +134,4 @@ def check(folder):
         ("continuation bit", "201042ff008342800184", "201042ff008342810184"),
         ("last cursor increment", "42017c210f", "42027c210f"),
         ("copied length", "200fa72004fc0a", "200fa72005fc0a"),
-    ], goal="matched")
+    ], goal="matched", isolated=True)
