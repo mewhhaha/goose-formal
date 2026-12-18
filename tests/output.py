@@ -37,6 +37,19 @@ def check(folder):
     subprocess.run(["node", Path(__file__).with_name("output.mjs"), folder], check=True)
     record = json.loads((folder / "receipt.json").read_bytes())
     name = record["function"]
+    if name == "guide_usage":
+        # The nested stream must reach the callee before diagnosing the
+        # changed write. Use its saved IR rows with their original IDs.
+        from tools.manifest import diagnose
+
+        ir, root, captured = checked_rows(folder)
+        callee = captured.evidence["functions"][1]["root"]
+        nodes = ir["nodes"]
+        write = nodes[nodes[nodes[callee]["right"]]["first"]]
+        write["type_id"] = 5
+        failure, blocker = diagnose(ir, root, {})
+        assert failure == "expected an output call" and blocker == callee, (failure, blocker)
+        print("Manifest traced the rejected output to its nested writer")
     if name == "driver_error":
         ir, root, captured = checked_rows(folder)
         changed_layout(folder, record, captured)

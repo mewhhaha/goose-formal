@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from trusted import modulecheck, syntax
-from trusted.capture import Projection, capture_root, chain
+from trusted.capture import TABLES, Projection, ReadTable, capture_root, chain
 from trusted.contracts import unique_keys
 from trusted.kernel import digest
 
@@ -22,9 +22,9 @@ class Trace(Projection):
 
     blocker = None
 
-    def function(self, fn):
+    def function(self, fn, **options):
         try:
-            return super().function(fn)
+            return super().function(fn, **options)
         except ValueError:
             if self.blocker is None:
                 self.blocker = fn["id"]
@@ -95,7 +95,8 @@ def diagnose(ir, root, sources):
     try:
         cap = capture_root(ir, root)
     except ValueError as exc:
-        trace = Trace(ir)
+        tables = {name: ReadTable(ir[name]) for name in TABLES}
+        trace = Trace(dict(tables, pointer_bytes=ir.get("pointer_bytes")))
         try:
             trace.function(ir["nodes"][root])
         except ValueError as repeated:
