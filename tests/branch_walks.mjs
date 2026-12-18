@@ -119,6 +119,32 @@ export function branchingWalk(name, call, programTables) {
         }
       }
     }
+  } else if (name === "life_for_path") {
+    const synthetic = 1n << 34n;
+    const types = [{kind: 7n}, {kind: 6n}];
+    for (const kind of [17, 18, 21, 22]) {
+      for (const type of narrow) {
+        for (const left of [-1, 2, 4]) {
+          for (const flags of [0n, synthetic, synthetic >> 1n]) {
+            const nodes = [
+              {kind: 18, integer: 23n, flags, left: 1},
+              {kind: 18, integer: 49n, left},
+              {kind, integer: 0n, type, left: -1},
+            ];
+            const {p, readOnly} = programTables(nodes, types, []);
+            const address = left < 0 ? 1n : !nodes[left] ? undefined :
+              (kind !== 21 && kind !== 22) || type < 0 ? 1n :
+              !types[type] ? undefined : type === 0 ? 1n : 2n;
+            readOnly(() => {
+              expect([p, 0n], flags === synthetic ? address : 0n);
+              expect([p, 1n], address, address === 2n);
+              expect([p, -1n], -1n, false);
+              expect([p, 1n << 32n], undefined);
+            });
+          }
+        }
+      }
+    }
   } else {
     throw Error(name);
   }

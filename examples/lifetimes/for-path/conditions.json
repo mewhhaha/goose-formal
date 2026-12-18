@@ -1,0 +1,5 @@
+[
+  {"function": "life_for_path", "requires":
+    ["guarded-rows", ["field", "p", "nodes"], "left", "node",
+      "type_id", ["field", "p", "types"], "direct"]}
+]

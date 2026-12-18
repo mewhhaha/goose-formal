@@ -9,7 +9,7 @@ from closed_terms import ClosedBook
 from changes import checked_rows, reject_ir, reject_wasm
 
 
-NAMES = {"life_storage_path", "validation_zero_layout", "cg_scalar_only_import", "life_frame_for"}
+NAMES = {"life_storage_path", "life_for_path", "validation_zero_layout", "cg_scalar_only_import", "life_frame_for"}
 
 
 def check_examples(folder, cases):
@@ -138,4 +138,24 @@ def check(folder):
         reject_wasm(folder, record, [
             ("field link", "41206a410410fd17", "41246a410410fd17"),
         ], "next")
+    elif record["function"] == "life_for_path":
+        zero = "S.Good{S.Word{0n}}"
+        one = "S.Good{S.Word{1n}}"
+        check_examples(folder, [
+            ("[],[],0n", False, "S.Fault{}"),
+            ("[[23n,Z.weight(34n),18n,0n,0n,0n,0n,1n],[0n,0n,0n,0n,0n,0n,0n,Z.mask(32n)]],[[7n]],0n",
+             True, one),
+            ("[[49n,0n,18n,0n,0n,0n,0n,1n],[0n,0n,21n,0n,0n,0n,0n,Z.mask(32n)]],[[7n]],0n", True, zero),
+            ("[[49n,0n,18n,0n,0n,0n,0n,1n],[0n,0n,22n,0n,0n,0n,0n,Z.mask(32n)]],[[6n]],0n", True, one),
+            ("[[23n,Z.weight(34n),18n]],[[7n]],0n", False, "S.Fault{}"),
+            ("[[49n,0n,18n,0n,0n,0n,0n,1n],[0n,0n,21n]],[],0n", False, "S.Fault{}"),
+            ("[[49n,0n,18n,0n,0n,0n,0n,1n],[0n,0n,17n]],[],0n", False, zero),
+        ])
+        reject_wasm(folder, record, [
+            ("unary kind", "ac4212520d00", "ac4213520d00"),
+            ("synthetic flag", "4280808080c00083", "4280808080800183"),
+            ("child kind", "ac421552047f", "ac421452047f"),
+            ("continue target", "21032007240b0c01", "21032007240b0c02"),
+            ("reference kind", "4207510b450d00", "4206510b450d00"),
+        ], "stop")
     reject_ir(ir, root, changes)
