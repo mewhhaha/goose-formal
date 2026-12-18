@@ -47,6 +47,7 @@ def inverse(+s: W.Slot) -> {slot(cell(s)) == s : W.Slot}:
     case W.Length{_}: {==}
     case W.Index{_,_}: {==}
     case W.Packed{_,_,_}: {==}
+    case W.DirectSlice{_,_,_}: {==}
     case W.EmptySlice{_,_,_}: {==}
     case W.Region{_,_,_,_}: {==}
     case W.Low{_,_,_}: {==}

@@ -139,6 +139,7 @@ def arms(+x: W.Slot,+s: W.Stack,+a: W.Code,+b: W.Code,+t: W.Code,+m: Nat,+ls: W.
     case W.Length{_}: reject(t,m)
     case W.Index{_,_}: reject(t,m)
     case W.Packed{_,_,_}: reject(t,m)
+    case W.DirectSlice{_,_,_}: reject(t,m)
     case W.EmptySlice{_,_,_}: reject(t,m)
     case W.Region{_,_,_,_}: reject(t,m)
     case W.Low{_,_,_}: reject(t,m)
