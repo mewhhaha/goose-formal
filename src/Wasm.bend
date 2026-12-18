@@ -3021,6 +3021,8 @@ def resume_locals(body: Code, ls: Locals) -> Locals:
       prefix(9n,ls)
     case Step{Get{i},Step{Const64{0n},Step{GtS64{},ops}}}:
       prefix(9n,ls)
+    case Step{Get{i},Step{Const64{0n},Step{LeS64{},ops}}}:
+      prefix(9n,ls)
     case Step{Get{i},Step{Get{+j},Step{Ge64{},Step{BrIf{1n},
          Step{Get{+base},Step{Get{k},Step{Wrap64{},ops}}}}}}}:
       prefix(counted_prefix(j,base),ls)

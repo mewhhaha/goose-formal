@@ -1,0 +1,6 @@
+[
+  {"function": "life_frame_for", "requires":
+    ["&&", ["<", "symbol", ["len", ["field", "p", "symbols"]]],
+      ["acyclic", ["field", "l", "frames"], "parent", ["field", "l", "frame"],
+        ["positive", "$index"]]]}
+]

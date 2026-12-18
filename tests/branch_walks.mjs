@@ -37,6 +37,38 @@ export function branchingWalk(name, call, programTables) {
         }
       }
     }
+  } else if (name === "life_frame_for") {
+    const symbols = [
+      {flags: 2n, owner: 9n}, {flags: 1n, owner: -1n}, {flags: 4n, owner: 42n},
+      {flags: 0n, owner: 8n}, {flags: 0n, owner: 9n}, {flags: 0n, owner: 100n},
+    ];
+    for (const parent of [0n, -1n, 4n, 1n << 32n]) {
+      const frames = [{fn: 100n}, {fn: 9n, parent}, {fn: 8n, parent: 1n}, {fn: 42n, parent: 2n}];
+      for (const top of [-1n, 0n, 1n, 3n, 4n]) {
+        for (const island of [-1n, 1n, 2n, 3n]) {
+          const {p, c, bytes, rows, readOnly} = programTables([], [], symbols);
+          rows(256, null, 704, frames, [["fn", 0], ["parent", 8]], c);
+          bytes.writeBigInt64LE(top, c + 2592);
+          bytes.writeBigInt64LE(island, c + 2720);
+          function lookup(symbol) {
+            if (!symbol) return;
+            if ((symbol.flags & 2n) || symbol.owner < 0n) return 0n;
+            for (let i = top; i > 0n; i = frames[i].parent) {
+              if (!frames[i]) return;
+              if (frames[i].fn === symbol.owner) return i;
+              if (i === island) break;
+            }
+            return top;
+          }
+          readOnly(() => {
+            for (const key of [-1n, 0n, 1n, 2n, 3n, 4n, 5n, 6n, 1n << 32n]) {
+              const result = lookup(symbols[key]);
+              expect([p, c, key], result, result !== top);
+            }
+          });
+        }
+      }
+    }
   } else {
     throw Error(name);
   }

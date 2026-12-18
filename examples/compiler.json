@@ -802,6 +802,7 @@
   {"function": "check_namespace_in", "module": "checker.goose", "proofs": "tables/namespace-in", "contracts": "tables/namespace-in/conditions.json"},
   {"function": "cg_record_has_self", "module": "codegen.goose", "proofs": "codegen/has-self", "contracts": "codegen/has-self/conditions.json"},
   {"function": "life_storage_path", "module": "checker_lifetimes.goose", "proofs": "lifetimes/storage-path", "contracts": "lifetimes/storage-path/conditions.json"},
+  {"function": "life_frame_for", "module": "checker_lifetimes.goose", "proofs": "lifetimes/frame-for", "contracts": "lifetimes/frame-for/conditions.json"},
   {"function": "life_slice_slot_params", "module": "checker_lifetimes.goose", "proofs": "lifetimes/slice-params", "contracts": "lifetimes/slice-params/conditions.json"},
   {"function": "cg_record_initializer", "module": "codegen.goose", "proofs": "codegen/initializer",
    "contracts": "codegen/initializer/conditions.json"},

@@ -77,3 +77,17 @@ law counted_preserves:
 
 def counted_preserves(counter,bound,base,index,ops,ls,i):
   prefix_preserves(W.counted_prefix(bound,base),ls,i)
+
+# A loop whose guard tests for a strictly positive signed frame
+# can carry a saved alias flag across the link. All slots, including
+# those beyond the refreshed prefix, retain their prior value.
+law positive_preserves:
+  for counter: Nat
+  for ops: W.Code
+  for +ls: W.Locals
+  for +i: Nat
+  {W.get(W.resume_locals(W.Step{W.Get{counter},W.Step{W.Const64{0n},W.Step{W.LeS64{},ops}}},ls),i) ==
+   W.get(ls,i) : W.Slot}
+
+def positive_preserves(counter,ops,ls,i):
+  prefix_preserves(9n,ls,i)

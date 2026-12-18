@@ -9,7 +9,7 @@ from closed_terms import ClosedBook
 from changes import checked_rows, reject_ir, reject_wasm
 
 
-NAMES = {"life_storage_path"}
+NAMES = {"life_storage_path", "life_frame_for"}
 
 
 def check_examples(folder, cases):
@@ -71,5 +71,24 @@ def check(folder):
         reject_wasm(folder, record, [
             ("unsigned link", "280200ac21050c00", "280200ad21050c00"),
             ("wrong successor", "41246a410410fd17", "41286a410410fd17"),
+        ], "next")
+    elif record["function"] == "life_frame_for":
+        check_examples(folder, [
+            ("[],[],0n,0n,0n", False, "S.Fault{}"),
+            ("[[]],[],1n,0n,0n", False, "S.Fault{}"),
+            ("[[]],[[],[7n,1n]],1n,0n,0n", False, "S.Fault{}"),
+            ("[[]],[[],[0n,0n],[2n,1n]],2n,1n,0n", True, "S.Good{S.Word{1n}}"),
+            ("[[]],[[],[1n,0n],[2n,1n]],2n,1n,0n", True, "S.Good{S.Word{2n}}"),
+        ])
+        reject_wasm(folder, record, [
+            ("global flag", "420283420052", "420183420052"),
+            ("wrong owner", "41386a410810fd17", "41306a410810fd17"),
+        ], "load")
+        reject_wasm(folder, record, [
+            ("island match", "0051450d002008240b", "0052450d002008240b"),
+            ("return initial symbol", "200521030c03", "200221030c03"),
+        ], "stop")
+        reject_wasm(folder, record, [
+            ("wrong parent", "41c00510fd1741086a", "41c00510fd1741006a"),
         ], "next")
     reject_ir(ir, root, changes)

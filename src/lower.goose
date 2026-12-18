@@ -1871,7 +1871,11 @@ fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u
     out.resize(start, 0);
     out.append(str("def ", helper, "(fuel: Nat"));
     loop_signature(work.shared, bindings.len, out, true);
-    out.append("  match fuel:\n    case 0n:\n      S.Fault{}\n    case 1n+n:\n      S.choose(");
+    // Several branches can use the remaining fuel, but a single
+    // execution takes only one of those edges.
+    out.append("  match fuel:\n    case 0n:\n      S.Fault{}\n    case 1n+");
+    if branching { out.push('+'); }
+    out.append("n:\n      S.choose(");
     if probe { out.append("S.bit(True{})"); } else { expr(active, test.left, work, out); }
     out.append(", ");
     if branching {
