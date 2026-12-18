@@ -69,6 +69,8 @@ raised replay to **337**, leaving 481 original M8 candidates.
 raised full replay to **339** and then **342**, leaving 478 original M8 candidates.
 [Branch-local exits and parameter types](manifest.md#branch-local-exits-and-parameter-types)
 raised full replay to **345**, leaving 475 original M8 candidates.
+[Signed table searches](manifest.md#signed-table-searches) raised
+full replay to **350**, leaving 470 original M8 candidates.
 M7 still needs the frame-size body and a proof that sound cache hits
 agree with fresh computation.
 

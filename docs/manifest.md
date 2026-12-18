@@ -28,6 +28,34 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## Signed table searches
+
+At `1c3cc22`, full `-O2` replay verified **350 of 2,803**
+compiler functions (12.49%) at `goose-to-wasm` commit `2ac9298`.
+Of these, 173 have no source entry condition and 177 have one.
+**2,453 remain unverified**. The extractor and independent projection
+agreed on 351 declarations. The one remaining projection at that
+revision was `parse_find_ns_alias`. Of the original M8 candidates,
+470 still lack a proof.
+
+The [lifetime search](../examples/lifetimes/for-path/LAWS.bend)
+and [reachability query](../examples/lifetimes/reached/LAWS.bend)
+follow signed links. The [wide-cast law](../examples/tables/wide-cast/LAWS.bend)
+checks each conversion against the referenced type. The
+[zero-layout law](../examples/tables/zero-layout/LAWS.bend) covers
+zero-length arrays and variants with no storage-bearing fields.
+The [function cutoff](../examples/tables/function-cutoff/LAWS.bend)
+stops on the first matching owner. Its entry condition only requires
+the symbol and node reads that the search reaches. The
+[register proof](../src/Backedge.bend) preserves every local lookup
+when the loop resumes with a saved stack pointer and alias flag.
+
+The full run retained all 345 earlier proofs and all 306 captured calls
+(181 unconditional, 99 matching entry conditions and 26 specialization
+calls). All 264 runtime cases, five compiled programs, the compiler
+self-build and M0 through M6 passed. The compiler run took 661
+seconds and full replay took another 771.
+
 ## Branch-local exits and parameter types
 
 At `a489fd0`, full `-O2` replay verified **345 of 2,803**
