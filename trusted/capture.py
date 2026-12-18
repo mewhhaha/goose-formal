@@ -212,6 +212,8 @@ def search_parameter(function):
 
 
 def borrows(function):
+    if "offset_ref" in function:
+        return [{"id": function["offset_ref"], "name": "i64&"}]
     leading = function.get("reference") or function.get("writer")
     if function.get("link") == "cells":
         return [function["projected"], *({"id": t, "name": "i64&"} for t in function["params"][1:3])]
@@ -237,6 +239,8 @@ class Capture:
 
     def machine(self, prefix, vals, target):
         args = f"{prefix}code(), {prefix}inputs({vals}), m"
+        if self.offset_ref:
+            return f"W.slice_groups({args})"
         if self.output:
             out, err = target["streams"]
             return f"W.output({args}, {out}n, {err}n)"
@@ -302,6 +306,10 @@ class Capture:
         return self.evidence["functions"][0].get("projected")
 
     @property
+    def offset_ref(self):
+        return self.evidence["functions"][0].get("offset_ref")
+
+    @property
     def output(self):
         return self.evidence["functions"][0].get("output", False)
 
@@ -357,7 +365,7 @@ class Capture:
 
     @property
     def record_pointers(self):
-        count = 3 if self.link == "cells" else len(self.records) or int(bool(self.reference))
+        count = 3 if self.link == "cells" else len(self.records) or int(bool(self.reference or self.offset_ref))
         return ["record" if not i else f"record{i}" for i in range(count)]
 
     @property
@@ -1051,6 +1059,80 @@ class Projection:
         require(formals.keys() == inferred.keys(), "not all scalar type arguments are inferred")
         entry["type_args"] = [[key, inferred[key]] for key in formals]
 
+    def slice_groups(self, fn, statements, params, scope):
+        """Recognize the two bounded base-128 loops, including both cursor writes."""
+        require(len(statements) == 4, "expected a slice writer with a final byte")
+        decl, loop, final, advance = statements
+        out, at, word = params
+        ty = decl["type_id"]
+        signed = ty == 5
+        require(ty in (5, 9) and decl["flags"] == 257 and decl["left"] == decl["first"] == -1
+                and all(v["right"] == -1 for v in params), "expected a mutable word and three arguments")
+        self.bind(fn, decl, 10, scope, mutable=True)
+        for t in (1, 5, 6, ty):
+            self.check_type(t)
+
+        def ref(v):
+            return 17, v["type_id"], None, v["symbol"]
+
+        def number(x, t=5):
+            return 12, t, x, -1
+
+        def op(code, kind, a, b=None):
+            return 19 if b else 18, kind, code, -1, a, b
+
+        def cast(t, value):
+            return 45, t, 0, -1, value, (38, t, 0, -1)
+
+        def assignment(code, left, right=None):
+            return 36, 0, code, -1, left, right
+
+        def check(n, expected):
+            kind, t, code, sym, *children = expected
+            token = self.record(n)
+            require(n["kind"] == kind and n["type_id"] == t and n["symbol"] == sym
+                    and n["coerced_type"] == n["captures"] == n["first"] == n["third"] == -1
+                    and n["integer"] == (n["token"] if code is None else code),
+                    "wrong operand, cursor or operation in slice writer")
+            if kind == 12:
+                require(token["kind"] == 2 and token["text"] == str(code), "wrong group literal")
+            elif kind == 45:
+                require(bool(n["flags"] & 512) == (t == 9) and token["text"] == "as",
+                        "wrong group conversion")
+            elif kind == 18 and code == 23:
+                require(n["flags"] & (1 << 34) and n["token"] == row(self.nodes, n["left"])["token"],
+                        "expected implicit offset dereference")
+            elif kind == 36:
+                require(token["text"] == {36: "=", 34: "++", 46: ">>="}[code], "wrong cursor update")
+            for key, child in zip(("left", "right"), children or (None, None), strict=True):
+                if child:
+                    part = row(self.nodes, n[key])
+                    require(part["next"] == -1, "unexpected sibling in byte expression")
+                    check(part, child)
+                else:
+                    require(n[key] == -1, "unexpected byte operand")
+
+        check(row(self.nodes, decl["right"]), ref(word) if signed else cast(9, ref(word)))
+        r = ref(decl)
+        guard = (op(53, 1, op(39, 1, r, op(22, 5, number(64))), op(42, 1, r, number(64)))
+                 if signed else op(42, 1, r, number(128, 9)))
+        block = row(self.nodes, loop["right"])
+        self.record(loop)
+        self.record(block)
+        require(loop["kind"] == 28 and block["kind"] == 11 and loop["type_id"] == block["type_id"] == 0
+                and loop["third"] == loop["first"] == block["next"] == loop["coerced_type"] == -1,
+                "expected a guarded slice writer")
+        check(row(self.nodes, loop["left"]), guard)
+        store, inc, shift = chain(self.nodes, block["first"])
+        place = 22, 6, 0, -1, ref(out), op(23, 5, ref(at))
+        low = op(49, ty, r, number(127, ty))
+        check(store, assignment(36, place, cast(6, op(50, ty, low, number(128, ty)))))
+        check(inc, assignment(34, ref(at)))
+        check(shift, assignment(46, r, number(7)))
+        check(final, assignment(36, place, cast(6, low if signed else r)))
+        check(advance, assignment(34, ref(at)))
+        return f"G.SliceGroups{{{signed}{{}},0n,1n,2n}}"
+
     def output_constant(self, ref, token):
         sym = ref["symbol"]
         symbol = row(self.symbols, sym)
@@ -1189,7 +1271,15 @@ class Projection:
         ref = writer = projected = None
         output = (not results and (not self.functions or stream) and [p["type_id"] for p in params] in ([], [5], [12])
                   and all(p["right"] == -1 for p in params))
-        if not results and not output:
+        offset_ref = None
+        if (not results and not self.functions and len(params) == 3 and params[2]["type_id"] == 5
+                and mutable_bytes(row(self.types, params[0]["type_id"]))):
+            offset_ref = params[1]["type_id"]
+            cell = row(self.types, offset_ref)
+            require(cell["kind"] == 7 and cell["element"] == 5 and cell["size"] == 4
+                    and cell["flags"] == cell["storage"] == 0, "expected exclusive i64 offset")
+            self.components[offset_ref] = cell
+        elif not results and not output:
             require(params, "expected an exclusive reference for a void function")
             ty = row(self.types, params[0]["type_id"])
             require(ty["kind"] == 7, "expected a leading reference")
@@ -1253,7 +1343,9 @@ class Projection:
                 decl = row(self.nodes, record["declaration"])
                 require(p["right"] == -1, "unexpected default record argument")
                 argument = desc = {"id": record["id"], "name": self.record(decl)["text"]}
-            if writer and i and p["type_id"] not in TYPES:
+            if offset_ref and i == 1:
+                desc = {"name": "i64&"}
+            elif writer and i and p["type_id"] not in TYPES:
                 t = row(self.types, p["type_id"])
                 if mutable_bytes(t):
                     require(writer.setdefault("slice_id", t["id"]) == t["id"], "mixed slice representations")
@@ -1307,7 +1399,10 @@ class Projection:
         require(block["kind"] == 11, "expected function body")
         statements = list(chain(self.nodes, block["first"]))
         prefixes = []
-        if output:
+        if offset_ref:
+            entry["offset_ref"] = offset_ref
+            tree = self.slice_groups(fn, statements, params, scope)
+        elif output:
             entry["output"] = True
             self.memory |= bool(statements or 12 in entry["params"])
             tree = self.output_trace(statements, scope)
@@ -4375,6 +4470,8 @@ def capture_root(ir, root, *, specialization=False, separate_masks=False):
     for key in ("slice_id", "frozen_slice_id"):
         if key in fn:
             parameters = [12 if t == fn[key] else t for t in parameters]
+    if "offset_ref" in fn:
+        parameters = [12, 5, 5]
     if flags:
         evidence["globals"] = flags
         parameters = [*parameters, *([1] * len(flags))]

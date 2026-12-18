@@ -143,6 +143,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "Owner.bend", "Scalar.bend", "Lifetime.bend", "Lookup.bend", "Auto.bend", "Guard.bend",
                      "PathSearch.bend", "LinkedGuard.bend", "QueryByte.bend", "Assume.bend", "Mask.bend", "MaskPacking.bend", "MaskMachine.bend", "MaskWrite.bend", "Leb.bend",
                      "Groups.bend", "LebWrite.bend", "LebMachine.bend", "Complement.bend",
+                     "CursorGroups.bend", "CursorMachine.bend",
                      "Sleb.bend", "SignedGroups.bend", "SignedWrite.bend", "SignedMachine.bend",
                      "Width.bend", "WidthMachine.bend", "Rows.bend", "RowPush.bend", "Event.bend", "EventInstruction.bend", "EventMachine.bend",
                      "EventAllocation.bend", "EventReturn.bend", "NodeWrites.bend", "NodeLinks.bend",
@@ -372,6 +373,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
                           **({"globals": captured.globals} if captured.globals else {}),
                           **({"writer": captured.writer} if captured.writer else {}),
                           **({"output": True} if captured.output else {}),
+                          **({"offset_ref": captured.offset_ref} if captured.offset_ref else {}),
                           **({"emission": captured.emission} if captured.emission else {}),
                           **({"link": captured.link} if captured.link else {}),
                           **({"revision": captured.revision} if captured.revision is not None else {}),
@@ -774,6 +776,11 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                         f"The locals arena has a reserved {size}-byte row before its control block. "
                         "Its cursor is at the array end at or above the floor. The length can increase "
                         "by one without u32 overflow. The cursor, header length and row are writable.")
+        elif captured.offset_ref:
+            receipt["assumptions"].append(
+                "The exclusive writable slice and exclusive eight-byte offset cell are disjoint, "
+                "both fit in linear memory, and the cell holds the initial offset in little-endian order. "
+                "The result pairs the complete updated slice with the final offset.")
         elif captured.memory and (captured.reference or 12 in captured.parameters):
             receipt["assumptions"].append(
                 "The immutable slice occupies valid linear memory at its packed address, "

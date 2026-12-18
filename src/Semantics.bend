@@ -371,6 +371,51 @@ def replace_byte(xs: List<&2,Nat>, i: Nat, b: Nat) -> List<&2,Nat>:
     case h <> tail 1n+j:
       h <> replace_byte(tail,j,b)
 
+# A negative word is -1-magnitude. After shifting right by seven
+# the sign is unchanged and the magnitude loses seven low bits.
+def leb_word(n: Nat, +negative: Bool, +x: Nat) -> Nat:
+  match n:
+    case 0n: 0n
+    case 1n+i:
+      +b = B.odd(x)
+      B.push(Bool.pick(Bool,negative,Bool.not(b),b),leb_word(i,negative,B.half(x)))
+
+# In a signed loop -64 <= remaining < 64 is exactly magnitude < 64.
+# For unsigned words the terminal range is 0 through 127.
+def group_byte(lo: Nat, high: Nat, tail: List<&2,Nat>) -> List<&2,Nat>:
+  match high:
+    case 0n: [lo]
+    case 1n+q: (128n+lo) <> tail
+
+def group_tail(room: Nat,+width: Nat,+negative: Bool,+x: Nat) -> List<&2,Nat>:
+  match room:
+    case 0n: Nil{}
+    case 1n+n:
+      group_byte(leb_word(7n,negative,x),B.high(width,x),group_tail(n,width,negative,B.high(7n,x)))
+
+def immediate(signed: Bool,+x: Nat) -> List<&2,Nat>:
+  match signed:
+    case True{}:
+      +negative = B.test(63n,x)
+      group_tail(10n,6n,negative,leb_word(64n,negative,x))
+    case False{}:
+      group_tail(10n,7n,False{},bits64(x))
+
+# Each store replaces exactly one byte at the current cursor and the
+# offset advances once, including after the last group.
+def write_groups(bytes: List<&2,Nat>, xs: List<&2,Nat>, +at: Nat) -> Value:
+  match bytes:
+    case Nil{}:
+      +xs = xs
+      Good{Pair{View{0n,count(xs),xs},Word{at}}}
+    case b <> rest: write_groups(rest,replace_byte(xs,at,b),1n+at)
+
+def slice_groups(signed: Bool, out: Value, offset: Value, value: Value) -> Value:
+  match out offset value:
+    case Good{View{0n,n,xs}} Good{Word{+at}} Good{Word{x}}:
+      within(Nat.is_lt(9n+at,n),write_groups(immediate(signed,x),xs,at))
+    case _ _ _: Fault{}
+
 def store_byte(out: Atom, change: Atom) -> Value:
   match out change:
     case Buffer{+xs, Nil{}} Pair{Word{+i}, Word{b}}:

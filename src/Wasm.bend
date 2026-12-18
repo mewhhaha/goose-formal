@@ -3501,10 +3501,123 @@ def global_view(ls: Locals,+a: Nat,+b: Nat,+c: Nat) -> S.Value:
 
 # With the alias head (global 11) clear the inner br_if exits both
 # loops and the block. The function returns its original address.
-def output_resolver(body: Code) -> Bool:
+def empty_resolver(body: Code) -> Bool:
   match body:
     case Block{Loop{Step{ReadAliases{},Step{Set{2n},Loop{Step{Get{2n},Step{Eqz32{},Step{BrIf{2n},rest}}},End{}}}},End{}},Step{Get{0n},End{}}}: True{}
     case _: False{}
+
+# Specialized execution of a checked slice writer. The offset is
+# reloaded through the same cell each turn. No addresses alias and
+# there are ten consecutive writable bytes from the initial offset.
+# A backedge after the tenth write is a fault.
+def group_next(high: Nat, lo: Nat, xs: List<&2,Nat>, +at: Nat, later: S.Value) -> S.Value:
+  match high:
+    case 0n:
+      +ys = S.replace_byte(xs,at,lo)
+      S.Good{S.Pair{S.View{0n,S.count(ys),ys},S.Word{1n+at}}}
+    case 1n+n: later
+
+def group_machine(room: Nat,+width: Nat,+negative: Bool,+x: Nat,+xs: List<&2,Nat>,+at: Nat) -> S.Value:
+  match room:
+    case 0n: S.Fault{}
+    case 1n+n:
+      +lo = S.leb_word(7n,negative,x)
+      next = S.replace_byte(xs,at,128n+lo)
+      group_next(B.high(width,x),lo,xs,at,group_machine(n,width,negative,B.high(7n,x),next,1n+at))
+
+def group_entry(signed: Bool,+x: Nat,xs: List<&2,Nat>,at: Nat) -> S.Value:
+  match signed:
+    case True{}:
+      +negative = B.test(63n,x)
+      group_machine(10n,6n,negative,S.leb_word(64n,negative,x),xs,at)
+    case False{}:
+      group_machine(10n,7n,False{},S.bits64(x),xs,at)
+
+# Match complete store and backedge sequences. The bounds failure arm
+# cannot be reached with ten bytes of room and the proved loop bound.
+# The same empty-chain resolver path must apply to every memory access.
+def group_shift(signed: Bool,code: Code) -> Bool:
+  match signed code:
+    case True{} Step{Get{3n},Step{Const64{7n},Step{ShrS64{},Step{Set{3n},Step{Br{0n},End{}}}}}}: True{}
+    case False{} Step{Get{3n},Step{Const64{7n},Step{Shr64{},Step{Set{3n},Step{Br{0n},End{}}}}}}: True{}
+    case _ _: False{}
+
+def group_store(+signed: Bool,code: Code) -> Bool:
+  match code:
+    case Step{Get{7n},Step{True32{},Call{index1,2n,resolver1,Step{Get{8n},Step{StoreByte{},
+         Step{Get{1n},Step{Tee{7n},Step{Small32{8n},Call{index2,2n,resolver2,Step{Load64{},
+         Step{Const64{1n},Step{Add64{},Step{Set{5n},Step{Get{7n},Step{Small32{8n},
+         Call{index3,2n,resolver3,Step{Get{5n},Step{Store64{},tail}}}}}}}}}}}}}}}}}}:
+      ptrs = Bool.and(empty_resolver(resolver1),Bool.and(empty_resolver(resolver2),empty_resolver(resolver3)))
+      Bool.and(ptrs,group_shift(signed,tail))
+    case _: False{}
+
+def group_payload(signed: Bool,code: Code) -> Bool:
+  match code:
+    case Step{Get{3n},Step{Const64{127n},Step{And64{},Step{Extended64{Groups{0n,1n}},Step{Or64{},
+         Step{Wrap64{},Step{Mask32{},Step{And32{},Step{Set{8n},tail}}}}}}}}}:
+      group_store(signed,tail)
+    case _: False{}
+
+def group_body(signed: Bool,code: Code) -> Bool:
+  match code:
+    case Step{Get{1n},Step{Small32{8n},Call{index1,2n,resolver1,Step{Load64{},Step{Tee{5n},
+         Step{Get{4n},Step{Ge64{},IfVoid{Step{Small32{line},Step{Abort{abort},End{}}},Step{Get{6n},Step{Get{5n},
+         Step{Wrap64{},Step{Add32{},Step{Set{7n},tail}}}}}}}}}}}}}:
+      Bool.and(empty_resolver(resolver1),group_payload(signed,tail))
+    case _: False{}
+
+def group_last_store(code: Code) -> Bool:
+  match code:
+    case Step{Wrap64{},Step{Mask32{},Step{And32{},Step{Set{7n},Step{Get{6n},
+         Step{True32{},Call{index1,2n,resolver1,Step{Get{7n},Step{StoreByte{},Step{Get{1n},
+         Step{Tee{6n},Step{Small32{8n},Call{index2,2n,resolver2,Step{Load64{},Step{Const64{1n},
+         Step{Add64{},Step{Set{3n},Step{Get{6n},Step{Small32{8n},Call{index3,2n,resolver3,
+         Step{Get{3n},Step{Store64{},End{}}}}}}}}}}}}}}}}}}}}}}}:
+      Bool.and(empty_resolver(resolver1),Bool.and(empty_resolver(resolver2),empty_resolver(resolver3)))
+    case _: False{}
+
+def group_last_byte(signed: Bool,code: Code) -> Bool:
+  match signed code:
+    case True{} Step{Const64{127n},Step{And64{},tail}}: group_last_store(tail)
+    case False{} tail: group_last_store(tail)
+    case _ _: False{}
+
+def group_exit(signed: Bool,code: Code) -> Bool:
+  match code:
+    case Step{Get{0n},Step{Set{4n},Step{Get{1n},Step{Small32{8n},Call{index1,2n,resolver1,
+         Step{Load64{},Step{Tee{5n},Step{Get{4n},Step{Count64{},Step{Shr64{},
+         Step{Ge64{},IfVoid{Step{Small32{line},Step{Abort{abort},End{}}},Step{Get{4n},Step{Wrap64{},Step{Get{5n},
+         Step{Wrap64{},Step{Add32{},Step{Set{6n},Step{Get{3n},tail}}}}}}}}}}}}}}}}}}}:
+      Bool.and(empty_resolver(resolver1),group_last_byte(signed,tail))
+    case _: False{}
+
+def group_branch(ops: Code,last: Code) -> Maybe<&2,Bool>:
+  match ops:
+    case Block{Step{Get{3n},Step{Boundary64{True{},6n},Step{LtS64{},Step{BrIf{0n},Step{Get{3n},
+         Step{Const64{64n},Step{LtS64{},Step{BrIf{2n},End{}}}}}}}}},body}:
+      ok = Bool.and(group_body(True{},body),group_exit(True{},last))
+      Bool.pick(Maybe<&2,Bool>,ok,Some{True{}},None{})
+    case Step{Get{3n},Step{Extended64{Groups{0n,1n}},Step{Lt64{},Step{BrIf{1n},body}}}}:
+      ok = Bool.and(group_body(False{},body),group_exit(False{},last))
+      Bool.pick(Maybe<&2,Bool>,ok,Some{False{}},None{})
+    case _: None{}
+
+def group_mode(code: Code) -> Maybe<&2,Bool>:
+  match code:
+    case Block{Step{Get{2n},Step{Set{3n},Step{Get{0n},Step{Tee{4n},Step{Wrap64{},
+         Step{Set{6n},Step{Get{4n},Step{Count64{},Step{Shr64{},Step{Set{4n},Block{Loop{ops,End{}},last}}}}}}}}}}},End{}}:
+      group_branch(ops,last)
+    case _: None{}
+
+def group_inputs(mode: Maybe<&2,Bool>,out: Slot,pos: Slot,value: Slot) -> S.Value:
+  match mode out pos value:
+    case Some{signed} Packed{ptr,n,xs} RefWord{cell,0n,+at} Long{x}:
+      S.within(Nat.is_lt(9n+at,n),group_entry(signed,x,xs,at))
+    case _ _ _ _: S.Fault{}
+
+def slice_groups(code: Code,+ls: Locals,m: Nat) -> S.Value:
+  group_inputs(group_mode(code),get(ls,0n),get(ls,1n),get(ls,2n))
 
 # Each write consumes one packed view with no result. There are no
 # stores on this path and the only internal call resolves the address.
@@ -3513,7 +3626,7 @@ def events(code: Code,+ls: Locals,+out: Nat,+err: Nat) -> S.Value:
     case End{}: S.bit(True{})
     case Block{inner,End{}}: events(inner,ls,out,err)
     case Step{Static32{a,b,c},Step{Small32{8n},Call{target,2n,body,Step{Load64{},Step{WriteBytes{index},tail}}}}}:
-      data = S.within(output_resolver(body),global_view(ls,a,b,c))
+      data = S.within(empty_resolver(body),global_view(ls,a,b,c))
       event = S.apply(~S.pair,stream(index,out,err),data)
       S.apply(~S.pair,event,events(tail,ls,out,err))
     case Step{arg,Step{WriteBytes{index},tail}}:

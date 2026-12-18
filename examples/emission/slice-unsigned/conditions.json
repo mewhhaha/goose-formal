@@ -1,0 +1,3 @@
+[
+  {"function": "wb_slice_u", "requires": ["<", ["+", 9, "at"], ["len", "out"]]}
+]

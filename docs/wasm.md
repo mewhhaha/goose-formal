@@ -956,6 +956,38 @@ width that can hold the input, including both sides of each length
 transition. Replacing the arithmetic shift on the signed back edge
 with a logical shift and changing its encoded byte fails the proof.
 
+### Writing a signed or unsigned immediate at an offset
+
+[wb_slice_s](../examples/emission/slice-signed) and
+[wb_slice_u](../examples/emission/slice-unsigned) take a mutable slice,
+a separate mutable offset cell and a 64-bit input. Both require
+`9 + at < len(out)`, using mathematical addition. A negative offset
+has a large unsigned bit pattern and fails the check. The cell and
+the slice must be disjoint, writable and in memory. The Wasm resolver
+requires an empty forwarding list.
+
+The result pairs the complete slice with the new offset. The
+[update proof](../src/CursorGroups.bend) shows that the prefix stays
+intact, exactly the encoded bytes replace the old window and the
+suffix is unchanged. Decoding the bytes between the original and new
+offsets recovers all 64 bits. The signed proof includes the minimum
+signed value.
+
+The two extractors check the guarded stores, casts, updates and shifts.
+The specialized [Wasm rules](../src/Wasm.bend) match the bounds checks,
+addresses, resolver bodies and control flow, then execute a store and
+advance for each group. They track negative words as `-1 - magnitude`.
+The [machine proof](../src/CursorMachine.bend) rules out an eleventh
+store and connects the loop to the source result. The guarantee
+covers a ten-byte reservation even when the value fits in fewer bytes.
+A shorter slice may work for a specific word or trap after a partial
+write.
+
+```sh
+./gooxedo batch ../goose-to-wasm/selfhost/main.goose examples/compiler.json \
+  --only wb_slice_s --only wb_slice_u --wasm -O2 --check-group
+```
+
 ### Composite writers
 
 [Names](../examples/emission/name), [sections](../examples/emission/section)

@@ -135,6 +135,8 @@
   {"function": "ws_load", "module": "codegen.goose", "proofs": "emission/memarg"},
   {"function": "ws_store", "module": "codegen.goose", "proofs": "emission/memarg"},
   {"function": "wb_byte", "module": "wasm.goose", "proofs": "emission/byte"},
+  {"function": "wb_slice_s", "module": "wasm.goose", "proofs": "emission/slice-signed", "contracts": "emission/slice-signed/conditions.json"},
+  {"function": "wb_slice_u", "module": "wasm.goose", "proofs": "emission/slice-unsigned", "contracts": "emission/slice-unsigned/conditions.json"},
   {"function": "wb_u", "module": "wasm.goose", "proofs": "emission/uleb"},
   {"function": "wb_s", "module": "wasm.goose", "proofs": "emission/sleb"},
   {"function": "cc_channels_address", "module": "codegen_c.goose", "proofs": "tables/scans/cc-channels-address", "contracts": "tables/scans/cc-channels-address/conditions.json"},

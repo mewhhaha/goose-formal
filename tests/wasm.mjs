@@ -4431,6 +4431,45 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     }
   }
   console.log(name, checks, "memory comparisons");
+} else if (name === "wb_slice_s" || name === "wb_slice_u") {
+  const memory = instance.exports.memory.buffer;
+  const actual = Buffer.from(memory);
+  const expected = Buffer.from(actual);
+  const base = actual.length - 173, cell = base - 21;
+  const vectors = lebVectors(name === "wb_slice_s");
+  const widths = new Map();
+  let passed = 0, rejected = 0;
+  assert.equal(instance.exports.a.value, 0);
+  for (const [[value], encoded] of vectors) {
+    widths.set(encoded.length, value);
+    for (const [at, size] of [[0, 10], [1, 21], [13, 23], [7, 7 + encoded.length]]) {
+      for (let i = cell - 8; i < base + 48; i++) actual[i] = expected[i] = (i * 37 + passed) & 255;
+      actual.writeBigUInt64LE(BigInt(at), cell);
+      expected.writeBigUInt64LE(BigInt(at + encoded.length), cell);
+      expected.set(encoded, base + at);
+      const slice = (BigInt(size) << 32n) | BigInt(base);
+      assert.equal(call(slice, cell, value), undefined);
+      assert.equal(instance.exports.memory.buffer, memory);
+      assert.equal(instance.exports.a.value, 0);
+      assert.deepEqual(actual.subarray(cell - 8, base + 48), expected.subarray(cell - 8, base + 48));
+      passed++;
+    }
+  }
+  assert(actual.equals(expected));
+  // One byte short at each length. Earlier stores can have happened,
+  // but no byte beyond the supplied slice may be touched.
+  for (const [length, value] of widths) {
+    const at = 5, size = at + length - 1;
+    actual.fill(0x5c, base - 4, base + 32);
+    actual.writeBigUInt64LE(BigInt(at), cell);
+    const slice = (BigInt(size) << 32n) | BigInt(base);
+    assert.throws(() => call(slice, cell, value), /unreachable|unexpected import call/);
+    assert.equal(actual.readBigUInt64LE(cell), BigInt(size));
+    assert.deepEqual(actual.subarray(base - 4, base + at), Buffer.alloc(4 + at, 0x5c));
+    assert.deepEqual(actual.subarray(base + size, base + 32), Buffer.alloc(32 - size, 0x5c));
+    rejected++;
+  }
+  console.log(name, passed, "writes and", rejected, "expected bounds traps");
 } else if (name in wordOps || name in memarg || ["wa_op", "wb_u", "wb_s", "wb_op", "wb_mem", "wb_pair", "wb_triplet", "wb_copy", "wb_fill"].includes(name)) {
   const memory = instance.exports.memory.buffer;
   const actual = Buffer.from(memory);

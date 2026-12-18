@@ -77,6 +77,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Each{src,item,ix,acc,enforce(body,rules),enforce(finish,rules)}
     case G.GrowRecord{array,target,bytes}:
       G.GrowRecord{array,target,bytes}
+    case G.SliceGroups{signed,dest,offset,input}:
+      G.SliceGroups{signed,dest,offset,input}
     case G.GrowScalar{array,target}:
       G.GrowScalar{array,target}
     case G.Loop{limit, out, state, body}:

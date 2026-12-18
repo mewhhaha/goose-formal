@@ -779,6 +779,16 @@ def audit_inputs(kernel, signature, capture, function, target):
                 or len(capture["functions"]) != 1 or capture.get("globals")):
             raise ValueError("invalid by-value append layout")
         destination = fields[0]["table"]
+    offset_ref = root.get("offset_ref")
+    if "offset_ref" in root:
+        cell, = [c for c in capture.get("components", []) if c["id"] == offset_ref]
+        if (type(offset_ref) is not int or offset_ref in TYPES or offset_ref == root.get("slice_id")
+                or cell["kind"] != 7 or cell["size"] != 4 or cell["element"] != 5
+                or cell["flags"] or cell["storage"] or params != [root["slice_id"], offset_ref, 5]
+                or root["results"] or len(capture["functions"]) != 1 or capture.get("globals")
+                or streams or capture.get("signed_arithmetic") or root.get("counter_loop")):
+            raise ValueError("invalid cursor offset reference")
+        params = [root["slice_id"], 5, 5]
     if "slice_id" in root:
         kind = root["slice_id"]
         if ref or writer or projected or not memory or kind in TYPES or kind not in params:
@@ -804,7 +814,7 @@ def audit_inputs(kernel, signature, capture, function, target):
     if (signature["parameters"] != params or signature["results"] != root["results"]
             or signature.get("globals", []) != flags
             or signature.get("writer") != writer or signature.get("projected") != projected
-            or signature.get("output") is not streams
+            or signature.get("output") is not streams or signature.get("offset_ref") != offset_ref
             or signature.get("emission") != root.get("emission")
             or signature.get("link") != link
             or signature.get("revision") != revision
@@ -1054,6 +1064,8 @@ def audit_inputs(kernel, signature, capture, function, target):
                 value = f"(Semantics_3a_word64 {name})"
                 name = f"(Semantics_3a_bits64 {name})"
             slot = constructor("Wasm_3a_" + kind, name)
+        if offset_ref and i == 1:
+            slot = constructor("Wasm_3a_RefWord", f"x{record}", nat(0), name)
         if link == "cells" and i in (1, 2):
             slot = constructor("Wasm_3a_RefWord", f"x{record+i}", nat(8 * (i - 1)), name)
         index = nat(i - int(bool(ref) and i > 1) + len(groups) - len(fields))
@@ -1061,7 +1073,7 @@ def audit_inputs(kernel, signature, capture, function, target):
         frame = constructor("Wasm_3a_SetAt", index, slot, frame)
     input_definition(kernel, "Capture", formals, "Goose_3a_Env", env)
     if target is not None:
-        pointers_end = next_table if projected else record + int(bool(ref))
+        pointers_end = next_table if projected else record + int(bool(ref or offset_ref))
         machine.extend((f"x{i}", "Nat") for i in range(len(params), pointers_end + len(images)))
         if target.get("result_abi") == "indirect":
             dest = f"x{len(machine)}"
@@ -1181,14 +1193,16 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
         actuals = [f"+x{i}" if (memory and t == 12) or (i in tables and tables[i]["row"] == 6)
                    else f"x{i}" for i, t in enumerate(params)]
         pointers = (sum(t == 12 or t in slices for t in params) + sum(1 + int(t["mode"] == "dynamic") for t in tables.values())
-                    + int(bool(signature.get("reference"))) + len(records)
+                    + int(bool(signature.get("reference") or signature.get("offset_ref"))) + len(records)
                     + (2 if signature.get("link") == "cells" else 0)
                     + len(wasm.get("static_views", [])) + int(wasm.get("result_abi") == "indirect"))
         actuals += [f"x{count+i}" for i in range(pointers)]
         inputs = formals + ["Nat"] * (pointers + 1)
         slots = apply("Target_3a_inputs", actuals)
         m = len(actuals)
-        if signature.get("output"):
+        if signature.get("offset_ref"):
+            runner = f"(Wasm_3a_slice__groups Target_3a_code +{slots} x{m})"
+        elif signature.get("output"):
             out, err = wasm["streams"]
             runner = f"(Wasm_3a_output Target_3a_code {slots} x{m} {nat(out)} {nat(err)})"
         elif search is not None:

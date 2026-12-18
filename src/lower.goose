@@ -313,7 +313,7 @@ fn check_function(ir: IR, f: Node) {
         if f.left >= 0 { reject(ir, f, "expected a void array writer"); }
         return;
     }
-    if output_body(ir, f) || edits(ir, f) { return; }
+    if output_body(ir, f) || slice_groups(ir, f) || edits(ir, f) { return; }
     if f.left < 0 { reject(ir, f, "expected a result"); }
     let a = ir.nodes[f.left];
     if a.next >= 0 && ir.nodes[a.next].next >= 0 { reject(ir, f, "expected one or two results"); }
@@ -3295,10 +3295,116 @@ fn edit_stages(ir: IR, f: Node, index: i64, first: i64, bs: Binding[>..]&, start
     return true;
 }
 
+// A mutable byte slice followed by a separate i64 offset cell. The
+// third argument supplies the word, never an address or a length.
+fn slice_groups(ir: IR, f: Node) -> bool {
+    if f.first < 0 || f.left >= 0 { return false; }
+    let bytes = ir.nodes[f.first];
+    if bytes.ty < 0 || !byte_slice(ir.types[bytes.ty]) || ir.types[bytes.ty].flags != 0 ||
+       bytes.next < 0 { return false; }
+    let cell = ir.nodes[bytes.next];
+    if cell.ty < 0 || cell.next < 0 { return false; }
+    let ref = ir.types[cell.ty];
+    let word = ir.nodes[cell.next];
+    return ref.kind == 7 && ref.flags == 0 && ref.storage == 0 && ref.element == I64 &&
+           ref.size == 4 && word.ty == I64 && word.next < 0;
+}
+
+fn group_node(ir: IR, id: i64, kind: i64, ty: i64, op: i64 = 0) -> Node {
+    if id < 0 { fail("missing operand in immediate writer"); }
+    let n = ir.nodes[id];
+    if n.kind != kind || n.ty != ty || n.integer != op || n.coerced >= 0 ||
+       n.symbol >= 0 || n.third >= 0 {
+        reject(ir, n, "unexpected immediate writer operation");
+    }
+    return n;
+}
+
+fn group_operand(ir: IR, id: i64, expected: Node) {
+    if id < 0 || !counter(ir.nodes[id], expected.symbol, expected.ty) {
+        reject(ir, expected, "wrong local in immediate writer");
+    }
+}
+
+fn group_store(ir: IR, id: i64, dest: Node, pos: Node, rem: Node, more: bool) -> i64 {
+    let store = group_node(ir, id, N_ASSIGN, 0, 36);
+    let place = group_node(ir, store.left, N_INDEX, U8);
+    group_operand(ir, place.left, dest);
+    let deref = group_node(ir, place.right, N_UNARY, I64, 23);
+    group_operand(ir, deref.left, pos);
+    let cast = group_node(ir, store.right, N_CAST, U8);
+    if (cast.flags & F_WRAPPING_CAST) != 0 { reject(ir, cast, "expected checked byte"); }
+    var payload = cast.left;
+    if more {
+        let marker = group_node(ir, payload, N_BINARY, rem.ty, 50);
+        group_node(ir, marker.right, N_INTEGER, rem.ty, 128);
+        payload = marker.left;
+    }
+    if more || rem.ty == I64 {
+        let mask = group_node(ir, payload, N_BINARY, rem.ty, 49);
+        group_node(ir, mask.right, N_INTEGER, rem.ty, 127);
+        payload = mask.left;
+    }
+    group_operand(ir, payload, rem);
+    let step = group_node(ir, store.next, N_ASSIGN, 0, 34);
+    group_operand(ir, step.left, pos);
+    if step.right >= 0 { reject(ir, step, "expected unit increment"); }
+    return step.next;
+}
+
+fn emit_groups(ir: IR, f: Node, index: i64, out: u8[>..]&) {
+    let dest = ir.nodes[f.first];
+    let pos = ir.nodes[dest.next];
+    let word = ir.nodes[pos.next];
+    let start = ir.nodes[f.right].first;
+    if start < 0 { reject(ir, f, "missing immediate writer"); }
+    let rem = ir.nodes[start];
+    if rem.kind != N_VARIABLE || rem.symbol < 0 || rem.flags != (F_CHECKED | F_VAR) ||
+       rem.coerced >= 0 || rem.right < 0 || (rem.ty != I64 && rem.ty != U64) {
+        reject(ir, rem, "expected mutable i64 or u64 remainder");
+    }
+    let scan = group_node(ir, rem.next, N_WHILE, 0);
+    if rem.ty == I64 {
+        group_operand(ir, rem.right, word);
+        let test = group_node(ir, scan.left, N_BINARY, BOOL, 53);
+        let low = group_node(ir, test.left, N_BINARY, BOOL, 39);
+        let high = group_node(ir, test.right, N_BINARY, BOOL, 42);
+        group_operand(ir, low.left, rem);
+        group_operand(ir, high.left, rem);
+        let minus = group_node(ir, low.right, N_UNARY, I64, 22);
+        group_node(ir, minus.left, N_INTEGER, I64, 64);
+        group_node(ir, high.right, N_INTEGER, I64, 64);
+    } else {
+        let initial = group_node(ir, rem.right, N_CAST, U64);
+        if (initial.flags & F_WRAPPING_CAST) == 0 { reject(ir, initial, "expected all 64 bits"); }
+        group_operand(ir, initial.left, word);
+        let test = group_node(ir, scan.left, N_BINARY, BOOL, 42);
+        group_operand(ir, test.left, rem);
+        group_node(ir, test.right, N_INTEGER, U64, 128);
+    }
+    let body = group_node(ir, scan.right, N_BLOCK, 0);
+    let after = group_store(ir, body.first, dest, pos, rem, true);
+    let shift = group_node(ir, after, N_ASSIGN, 0, 46);
+    group_operand(ir, shift.left, rem);
+    group_node(ir, shift.right, N_INTEGER, I64, 7);
+    if shift.next >= 0 || group_store(ir, scan.next, dest, pos, rem, false) >= 0 {
+        reject(ir, scan, "unexpected effect in immediate writer");
+    }
+    out.append(str("def fn", index, "(v0: S.Value, v1: S.Value, v2: S.Value) -> S.Value:\n  S.slice_groups("));
+    out.append(if rem.ty == I64 { "True{}" } else { "False{}" });
+    out.append(", v0, v1, v2)\n\n");
+}
+
 fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     let start = out.len;
     let f = ir.nodes[index];
     check_function(ir, f);
+    if slice_groups(ir, f) {
+        if work.ordinal != 0 { reject(ir, f, "unexpected nested slice writer"); }
+        work.memory = true;
+        emit_groups(ir, f, index, out);
+        return;
+    }
     if writer(ir, f) {
         work.memory = true;
         if growth_loop(ir, f) {
@@ -4520,7 +4626,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
             id = ir.nodes[id].next;
             continue;
         }
-        let value_type = if link_mode(ir, f) == 1 && ir.types[ty].kind == 7 { I64 } else { ty };
+        let value_type = if (link_mode(ir, f) == 1 || slice_groups(ir, f)) && ir.types[ty].kind == 7 { I64 } else { ty };
         out.append(str("+p", i, ": ", bend_type(value_type, memory)));
         let convert = if ty == BOOL { "bit" } else if ty == I8 { "i8" } else if ty == I16 { "i16" }
             else if ty == F32 { "f32" } else if ty == F64 { "f64" } else if ty == BYTES {

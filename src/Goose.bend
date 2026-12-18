@@ -62,6 +62,7 @@ type Expr is Data:
   Ranked{record: Nat, keys: Nat, links: Nat, body: Expr}
   Recur{}
   Fold{owner: Nat, cursor: Nat, acc: Nat, tmp: Nat, gate: Expr, step: Expr}
+  SliceGroups{signed: Bool, dest: Nat, offset: Nat, input: Nat}
   GrowScalar{array: Nat, target: Nat}
   GrowRecord{array: Nat, target: Nat, bytes: List<&2,Nat>}
   # Iterate over a slice parameter. A fall-through step supplies the
@@ -244,6 +245,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
         +a => +b => execute(rest,Bind{state,b,Bind{out,a,env}},policy))
     case GrowRecord{array, target, bytes}:
       S.grow_record(lookup(env,array),lookup(env,target),bytes)
+    case SliceGroups{signed,dest,offset,input}:
+      S.slice_groups(signed,lookup(env,dest),lookup(env,offset),lookup(env,input))
     case GrowScalar{array, target}:
       S.grow_scalar(lookup(env,array),lookup(env,target))
     case Loop{limit, out, state, body}:

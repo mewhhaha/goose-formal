@@ -538,6 +538,8 @@ class Target:
                 slot = f"W.Output{{ptr0, p0, {amount or '0n'}, {image}}}"
             if capture.reference and i == 0:
                 slot = "W.Ref{record, ptr0, p0, p1}"
+            if capture.offset_ref and i == 1:
+                slot = "W.RefWord{record, 0n, p1}"
             if capture.link == "cells" and i in (1, 2):
                 slot = f"W.RefWord{{record{i}, {8 * (i - 1)}n, p{i}}}"
             index = i - int(bool(capture.reference) and i > 0) + len(capture.records) - first
@@ -846,7 +848,7 @@ def frame_reservation(bodies, main):
 
 
 def decode(ir, captured, source, indices, module):
-    expect(captured.output or captured.writer or captured.product or (captured.projected and not captured.results)
+    expect(captured.output or captured.offset_ref or captured.writer or captured.product or (captured.projected and not captured.results)
            or (len(captured.results) == 1 and captured.returns_view)
            or captured.results in ([1], [4], [5], [6], [7], [8], [9], [9, 9], [12, 1])
            or captured.results in ([i, 1] for i in range(2, 12)), "unsupported result signature")
