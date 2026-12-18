@@ -1684,6 +1684,84 @@ fn emit_walk_exit(c: Context, first: i64, outer: i64, work: Work&, out: u8[>..]&
     return answer;
 }
 
+// A branching walk can leave from several guards. Pass the code for
+// fallthrough to both branches, keeping their names local. Only a
+// terminal cursor update or an explicit continue spends another visit.
+struct WalkTail { loop_id: i64, pos: i64, helper: i64, finish: i64 }
+
+recursive fn emit_walk_actions(ir: IR, f: Node, bs: Binding[>..]&, id: i64, tail: WalkTail,
+                               code: u8[>..]&, after: i64, fuel: i64, work: Work&, out: u8[>..]&) {
+    let c = Context { ir, bs, f, -1 };
+    if id < 0 {
+        if after < 0 { reject(ir, c.function, "walk does not advance"); }
+        out.append(code[after..]);
+        return;
+    }
+    let item = ir.nodes[id];
+    if fuel == 0 { reject(ir, item, "cyclic walk statements"); }
+    if item.kind == N_VARIABLE {
+        if item.right < 0 || item.symbol < 0 || (item.flags & (F_VAR | F_MULTI)) != 0 ||
+           item.ty != ir.nodes[item.right].ty { reject(ir, item, "expected an immutable walk local"); }
+        out.append("S.bind(");
+        expr(c, item.right, work, out);
+        out.append(str(", +v", c.bindings.len, " => "));
+        bs.push(Binding { item.symbol, item.ty });
+        emit_walk_actions(ir, f, bs, item.next, tail, code, after, fuel - 1, work, out);
+        bs.pop();
+        out.push(')');
+    } else if item.kind == N_IF {
+        if item.left < 0 || ir.nodes[item.left].ty != BOOL || item.ty != 0 ||
+           item.right < 0 || ir.nodes[item.right].kind != N_BLOCK {
+            reject(ir, item, "expected a walk branch");
+        }
+        out.append("S.choose(");
+        expr(c, item.left, work, out);
+        let saved = code.len;
+        var rest = after;
+        if item.next >= 0 {
+            let start = out.len;
+            emit_walk_actions(ir, f, bs, item.next, tail, code, after, fuel - 1, work, out);
+            rest = saved;
+            code.append(out[start..]);
+            out.resize(start, 0);
+        }
+        out.append(", ");
+        emit_walk_actions(ir, f, bs, ir.nodes[item.right].first, tail, code, rest, fuel - 1, work, out);
+        out.append(", ");
+        if item.third >= 0 {
+            let other = ir.nodes[item.third];
+            if other.kind != N_BLOCK { reject(ir, other, "expected a walk else block"); }
+            emit_walk_actions(ir, f, bs, other.first, tail, code, rest, fuel - 1, work, out);
+        } else {
+            if rest < 0 { reject(ir, item, "missing walk fallthrough"); }
+            out.append(code[rest..]);
+        }
+        code.resize(saved, 0);
+        out.push(')');
+    } else if item.kind == N_RETURN {
+        emit_result(c, id, work, out);
+    } else if item.kind == N_BREAK {
+        if item.next >= 0 || item.symbol != tail.loop_id { reject(ir, item, "invalid break target"); }
+        out.append(code[tail.helper..tail.finish]);
+    } else {
+        if item.next >= 0 {
+            let jump = ir.nodes[item.next];
+            if jump.kind != N_CONTINUE || jump.symbol != tail.loop_id || jump.next >= 0 {
+                reject(ir, jump, "expected a continue to the current walk");
+            }
+        } else if after >= 0 { reject(ir, item, "expected an explicit continue"); }
+        if item.kind != N_ASSIGN || item.integer != 36 { reject(ir, item, "expected a cursor update"); }
+        out.append("S.bind(");
+        let update = local_assignment(c, item, -1, work, out);
+        if update.symbol != c.bindings[tail.pos].symbol { reject(ir, item, "unexpected cursor update"); }
+        out.append(str(", +next => ", code[..tail.helper], "(n"));
+        for i in tail.pos { out.append(str(", v", i)); }
+        out.append(", next");
+        flag_args(work.shared, true, false, out);
+        out.append("))");
+    }
+}
+
 // A terminal while follows a table link. A terminal loop may instead
 // load an integer at the cursor and use that local in its exit test.
 // In either form the table length is only an unrolling budget.
@@ -1726,25 +1804,46 @@ fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u
     let first = ir.nodes[test_at];
     let guarded = first.kind == N_IF;
     if ((probe || borrow || scoped) && !guarded) || (guarded && (first.right < 0 || first.left < 0 || ir.nodes[first.left].ty != BOOL ||
-        first.next < 0 || first.third >= 0 || ir.nodes[first.right].kind != N_BLOCK)) {
+        first.next < 0 || (!(scoped || borrow) && first.third >= 0) || ir.nodes[first.right].kind != N_BLOCK)) {
         reject(ir, first, "expected a test and an early return");
     }
     let choice = if guarded { ir.nodes[first.next] } else { first };
-    if borrow && (choice.kind != N_IF || choice.next >= 0 || choice.left < 0 || ir.nodes[choice.left].ty != BOOL ||
-                  choice.right < 0 || choice.third < 0 || ir.nodes[choice.right].kind != N_BLOCK ||
-                  ir.nodes[choice.third].kind != N_BLOCK || ir.nodes[choice.right].first < 0) {
-        reject(ir, choice, "expected a conditional link or return");
+    let body = ir.nodes[test.right].first;
+    let child = if guarded { ir.nodes[first.right].first } else { -1 };
+    let copied = scoped && item.right >= 0 && ir.nodes[item.right].kind == N_INDEX &&
+                 item.ty >= 0 && ir.types[item.ty].kind == 8;
+    let branching = (scoped || borrow) && guarded &&
+        ((choice.kind != N_ASSIGN && choice.third < 0) || first.third >= 0 ||
+         (child >= 0 && (ir.nodes[child].kind == N_BREAK ||
+          (ir.nodes[child].kind == N_IF && ir.nodes[child].third >= 0))) ||
+         (choice.kind == N_ASSIGN && (borrow || copied)));
+    var row = Node { .. };
+    var change = Node { .. };
+    var link = Node { .. };
+    if branching {
+        if item.right < 0 || work.revising { reject(ir, item, "expected a read-only cursor load"); }
+        let load = ir.nodes[item.right];
+        if load.kind == N_INDEX { row = load; }
+        else if (load.kind == N_MEMBER || load.kind == N_UNARY) && load.left >= 0 {
+            row = ir.nodes[load.left];
+        } else { reject(ir, item, "expected a row at the cursor"); }
+    } else {
+        if borrow && (choice.kind != N_IF || choice.next >= 0 || choice.left < 0 || ir.nodes[choice.left].ty != BOOL ||
+                      choice.right < 0 || choice.third < 0 || ir.nodes[choice.right].kind != N_BLOCK ||
+                      ir.nodes[choice.third].kind != N_BLOCK || ir.nodes[choice.right].first < 0) {
+            reject(ir, choice, "expected a conditional link or return");
+        }
+        change = if borrow { ir.nodes[ir.nodes[choice.right].first] } else { choice };
+        if change.kind != N_ASSIGN || change.integer != 36 || change.next >= 0 ||
+           change.left < 0 || !counter(ir.nodes[change.left], decl.symbol, decl.ty) || change.right < 0 {
+            reject(ir, change, "expected a cursor assignment");
+        }
+        link = ir.nodes[change.right];
+        if !probe && (link.kind != N_MEMBER || link.left < 0) { reject(ir, link, "expected a table link"); }
+        row = if probe { ir.nodes[item.right] } else if borrow {
+            ir.nodes[ir.nodes[item.right].left]
+        } else { ir.nodes[link.left] };
     }
-    let change = if borrow { ir.nodes[ir.nodes[choice.right].first] } else { choice };
-    if change.kind != N_ASSIGN || change.integer != 36 || change.next >= 0 ||
-       change.left < 0 || !counter(ir.nodes[change.left], decl.symbol, decl.ty) || change.right < 0 {
-        reject(ir, change, "expected a cursor assignment");
-    }
-    let link = ir.nodes[change.right];
-    if !probe && (link.kind != N_MEMBER || link.left < 0) { reject(ir, link, "expected a table link"); }
-    let row = if probe { ir.nodes[item.right] } else if borrow {
-        ir.nodes[ir.nodes[item.right].left]
-    } else { ir.nodes[link.left] };
     if !probe { check_row(ir, row); }
     if row.kind != N_INDEX || row.right < 0 || row.left < 0 || !counter(ir.nodes[row.right], decl.symbol, decl.ty) {
         reject(ir, row, "expected cursor index");
@@ -1775,6 +1874,21 @@ fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u
     out.append("  match fuel:\n    case 0n:\n      S.Fault{}\n    case 1n+n:\n      S.choose(");
     if probe { out.append("S.bit(True{})"); } else { expr(active, test.left, work, out); }
     out.append(", ");
+    if branching {
+        // The helper name and final answer are fixed. Save the fallthrough
+        // text for each pending branch after them, then pop on return.
+        var code: u8[>..] = [];
+        code.append(helper);
+        emit_result(active, test.next, work, code);
+        let tail = WalkTail { decl.next, pos, helper.len, code.len };
+        emit_walk_actions(ir, c.function, bindings, body, tail, code, -1, ir.nodes.len, work, out);
+        out.append(", ");
+        out.append(code[tail.helper..tail.finish]);
+        out.append(")\n\n");
+        out.append(entry);
+        out.append("\n\n");
+        return;
+    }
     if borrow {
         // Factor the two exits into one stop test and one result. These
         // repeated reads are of the same const row at the original cursor.

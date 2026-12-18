@@ -1158,6 +1158,7 @@ def compiler_runtime(name, folder):
     import keywords
     import list_links
     import lookahead
+    import branch_walks
     import memo_updates
     import node_walks
     import packing
@@ -1168,6 +1169,8 @@ def compiler_runtime(name, folder):
         control_words.check(folder)
     elif name == "cg_ws_pack_hflags":
         packing.check(folder, json.loads((folder / "receipt.json").read_bytes()))
+    elif name in branch_walks.NAMES:
+        branch_walks.check(folder)
     elif name in memo_updates.CASES:
         memo_updates.check(folder)
     elif name in ("life_has_bytes", "life_set_has_nonstatic", "life_has_class_root",

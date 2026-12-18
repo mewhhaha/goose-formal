@@ -2917,6 +2917,83 @@ class Projection:
                 return test, "G.Block{" + found + "}"
             wrappers.append((f"G.If{{{test}, ", ", G.Boolean{False{}}}"))
 
+    def branching_walk(self, fn, decl, loop, body, last, results, outer, slot, seed, test):
+        """Use ranked tail calls for a walk with several exits and scoped reads."""
+        get = lambda i: row(self.nodes, i)
+        entry = self.functions[fn["id"]]
+        require(fn["id"] not in self.revising and "descent" not in entry and "fold" not in entry,
+                "expected a read-only walk")
+        # Count the table actually read at the cursor. A later assignment
+        # can get its value through another table or through a scoped name.
+        first = get(body[0]["right"])
+        index = get(first["left"]) if first["kind"] in (18, 21) else first
+        require(index["kind"] == 22 and get(index["right"])["kind"] == 17
+                and get(index["right"])["symbol"] == decl["symbol"], "expected row at the cursor")
+        _, table = self.row_index(index, outer)
+        root, field = self.walk_table(entry, table)
+        finish = self.returned(fn, last, results, outer)
+        seen = set()
+
+        def jump(n):
+            keyword = "break" if n["kind"] == 34 else "continue"
+            require(self.record(n)["text"] == keyword and n["symbol"] == loop["id"]
+                    and n["type_id"] == 0 and n["next"] == n["coerced_type"] == n["captures"] == -1
+                    and n["left"] == n["right"] == n["first"] == n["third"] == -1,
+                    "expected an unlabelled jump to the current loop")
+
+        def branch(i, scope, rest):
+            block = get(i)
+            self.record(block)
+            require(block["kind"] == 11 and block["next"] == -1, "expected a walk branch")
+            return sequence(list(chain(self.nodes, block["first"])), scope.copy(), rest)
+
+        def sequence(items, scope, rest):
+            if not items:
+                require(rest is not None, "walk path does not update the cursor or exit")
+                return rest
+            n, *tail = items
+            require(n["id"] not in seen, "repeated statement in a walk")
+            seen.add(n["id"])
+            if n["kind"] == 10:
+                value = get(n["right"])
+                require(n["type_id"] == value["type_id"] and n["captures"] == -1
+                        and not n["flags"] & (1 | (1 << 23)), "expected one immutable walk binding")
+                if n["type_id"] in TYPES:
+                    init = self.term(n["right"], scope)
+                    local = self.bind(fn, n, 10, scope)
+                else:
+                    local, init = self.bind_row(fn, n, scope)
+                return f"G.Let{{{local}n, {init}, {sequence(tail, scope, rest)}}}"
+            if n["kind"] == 27:
+                self.record(n)
+                require(n["type_id"] == 0 and n["coerced_type"] == n["captures"] == -1
+                        and get(n["left"])["type_id"] == 1, "expected a Boolean walk guard")
+                cond = self.term(n["left"], scope)
+                after = sequence(tail, scope.copy(), rest) if tail else rest
+                yes = branch(n["right"], scope, after)
+                no = branch(n["third"], scope, after) if n["third"] >= 0 else after
+                require(no is not None, "walk path does not advance")
+                return f"G.If{{{cond}, {yes}, {no}}}"
+            if n["kind"] == 33:
+                return self.returned(fn, n, results, scope)
+            if n["kind"] == 34:
+                jump(n)
+                return finish
+            # A change in the middle of a sequence only resumes the loop
+            # if an explicit continue discards the remaining statements.
+            require(n["kind"] == 36 and n["integer"] == 36 and
+                    ((not tail and rest is None) or (len(tail) == 1 and tail[0]["kind"] == 35)),
+                    "expected a terminal link update")
+            if tail:
+                jump(tail[0])
+            updated, step = self.local_assign(n, scope)
+            require(updated == slot, "expected an update of the current cursor")
+            return f"G.Let{{{slot}n, {step}, G.Recur{{}}}}"
+
+        visit = sequence(body, outer.copy(), None)
+        return (f"G.Let{{{slot}n, {seed}, G.Ranked{{{root}n, {field}n, {field}n, "
+                f"G.If{{{test}, {visit}, {finish}}}}}}}")
+
     def walk(self, fn, decl, loop, last, results, scope):
         """One mutable cursor, an optional early return and a table link."""
         entry = self.functions[fn["id"]]
@@ -2944,6 +3021,18 @@ class Projection:
         slot = self.bind(fn, decl, 10, scope, mutable=True)
         test = self.term(loop["left"], scope)
         body = list(chain(self.nodes, block["first"]))
+        # A first cursor load followed by several tests (or an alternate
+        # exit) needs a continuation that stays inside the binding scope.
+        if body and body[0]["kind"] == 10:
+            guard = next((a for a in body if a["kind"] != 10), None)
+            if guard and guard["kind"] == 27 and guard["next"] >= 0:
+                change = get(guard["next"])
+                child = get(get(guard["right"])["first"])
+                if ((change["kind"] != 36 and change["third"] < 0)
+                        or guard["third"] >= 0 or child["kind"] == 34
+                        or (child["kind"] == 27 and child["third"] >= 0)
+                        or (change["kind"] == 36 and body[0]["type_id"] not in TYPES)):
+                    return self.branching_walk(fn, decl, loop, body, last, results, scope, slot, seed, test)
         if len(body) == 3 and body[0]["kind"] == 10 and body[0]["type_id"] not in TYPES:
             table, stop, found, step = self.row_walk(fn, decl, body, results, scope, slot)
             root, field = self.walk_table(entry, table)

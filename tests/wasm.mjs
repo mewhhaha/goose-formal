@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { branchingWalk } from "./branch_walks.mjs";
 import { checkRowPush } from "./row_push.mjs";
 import { declDiverges, guardedWalk, initializer, lifetimeWalk } from "./narrow_walks.mjs";
 import { arrayDisjoint, codegenQuery } from "./codegen_queries.mjs";
@@ -946,6 +947,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   console.log(name, "passed", count, "field and symbol selections and", faults, "faults");
 } else if (name === "cg_decl_diverges") {
   declDiverges(call, programTables);
+} else if (["life_storage_path"].includes(name)) {
+  branchingWalk(name, call, programTables);
 } else if (["cg_record_has_self", "check_namespace_in", "life_slice_slot_params"].includes(name)) {
   guardedWalk(name, call, programTables);
 } else if (name === "check_init_binding" || name === "cg_record_initializer") {

@@ -197,6 +197,10 @@ class Parser:
             if self.text in ("let", "var"):
                 items.append(self.declaration())
                 continue
+            if self.text in ("break", "continue"):
+                items.append(("jump", self.take()))
+                self.take(";")
+                continue
             if self.text == "return":
                 token = self.take()
                 values = self.series(self.expression, ";")
@@ -509,6 +513,9 @@ class Checked:
                 return "return", token, args
             require(len(args) == 1, "invalid implicit return")
             return args[0]
+        if k in (34, 35):
+            require(token[1] == ("break" if k == 34 else "continue"), "wrong loop jump")
+            return "jump", token
         if k == 36:
             return "update", token, self.shape(left), self.shape(right)
         if k == 45:
