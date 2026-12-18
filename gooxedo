@@ -18,7 +18,7 @@ from threading import Lock
 import checkpoints
 import proof_paths
 import proof_search
-from trusted import modulecheck, syntax
+from trusted import bend as elaborator, modulecheck, syntax
 from trusted.capture import capture, capture_root, replay_rows, select
 from trusted.contracts import describe, read_contracts, render, return_value, unique_keys
 from trusted.kernel import VERDICT, audit, digest, kernel_check, kernel_path
@@ -444,14 +444,11 @@ def elaborate(folder, bend, kernel, proof, generate, proofs, law_source, label):
     # this very elaboration instead of separately exporting a second one.
     env = dict(os.environ, BENDTT=str(ROOT / "trusted/record.py"),
                GOOXEDO_KERNEL=str(kernel), GOOXEDO_PROOF=str(proof))
-    # Bend 2.0.41 elaborates the complete instruction literal in its
-    # Bun runtime, even when we prove its encoding in smaller parts.
-    # Leave explicit limits and the kernel's own settings untouched.
-    env.setdefault("BUN_JSC_maxPerThreadStackUsage", str(7 * 1024 * 1024))
+    command = elaborator.command(bend, folder, env)
     # Keep temporary elaboration files on the same filesystem as the
     # proof when the caller has not chosen a different scratch directory.
     env.setdefault("TMPDIR", str(folder.resolve()))
-    result = subprocess.run([bend, "Verify.bend", "--verdict"], cwd=folder, env=env, capture_output=True)
+    result = subprocess.run([*command, "Verify.bend", "--verdict"], cwd=folder, env=env, capture_output=True)
     # Keep each worker's Bend diagnostic together in parallel batches.
     prefix = f"Bend failed for {label}\n".encode() if result.returncode else b""
     sys.stderr.buffer.write(prefix + result.stderr + (result.stdout if result.returncode else b""))

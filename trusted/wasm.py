@@ -249,8 +249,8 @@ def instruction(r, op, images=None, byte_result=False):
     raise ValueError(f"Wasm capture: unsupported opcode 0x{op:02x} at byte {r.base+r.i-1}")
 
 
-def quote_sequence(ops):
-    return "".join(op + ",\n    " for op in ops) + "W.End{}" + "}" * len(ops)
+def quote_sequence(ops, tail="W.End{}"):
+    return "".join(op + ",\n    " for op in ops) + tail + "}" * len(ops)
 
 
 def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=False, cuts=None):
@@ -404,11 +404,106 @@ def {label}_together(+whole: W.Code, +last: W.Code, same: {{{label}_first(last) 
 
 
 @dataclass
+class EncodingChain:
+    # Each part has one open continuation. Keep control expressions
+    # (including their delimiters) wholly inside a part.
+    start: int
+    end: int
+    ops: list
+    edges: list
+
+    @classmethod
+    def choose(cls, cuts, offset, size):
+        # The longest instruction sequence often sits inside a return block.
+        # Minimize the largest reduction, including its enclosing code.
+        def cost(info):
+            starts, end, _ = info
+            biggest = max(b - a for a, b in zip(starts, starts[1:] + [end]))
+            return max(size - (end - starts[0]), biggest)
+
+        starts, end, ops = min(cuts, key=cost)
+        edges = [(0, starts[0] - offset)]
+        for i, limit in enumerate(starts[1:] + [end]):
+            if limit - offset - edges[-1][1] > 1280 and i > edges[-1][0]:
+                edges.append((i, starts[i] - offset))
+        edges.append((len(starts), end - offset))
+        return cls(starts[0] - offset, end - offset, ops, edges)
+
+    def proof(self, code, data, label):
+        fragment = quote_sequence(self.ops)
+        expect(code.count(fragment) == 1, "ambiguous Wasm encoding chain")
+        outer = code.replace(fragment, "last")
+        stop = len(self.edges) - 1
+        defs = [f"""def {label}_rest{stop}() -> W.Code:
+  W.End{{}}
+
+def {label}_wire{stop}() -> List<&2,Nat>:
+  {byte_list(data[self.end:])}
+
+def {label}_done{stop}() ->
+  {{E.emit({label}_rest{stop}(),{label}_wire{stop}()) == {label}_wire{stop}() : List<&2,Nat>}}:
+  {{==}}
+
+"""]
+        for i in reversed(range(stop)):
+            (j, a), (k, b) = self.edges[i:i+2]
+            part = quote_sequence(self.ops[j:k], "last")
+            prefix = "".join(f"{n}n <> " for n in data[a:b])
+            defs.append(f"""def {label}_part{i}(last: W.Code) -> W.Code:
+  {part}
+
+def {label}_bytes{i}(tail: List<&2,Nat>) -> List<&2,Nat>:
+  {prefix}tail
+
+def {label}_rest{i}() -> W.Code:
+  {label}_part{i}({label}_rest{i+1}())
+
+def {label}_wire{i}() -> List<&2,Nat>:
+  {label}_bytes{i}({label}_wire{i+1}())
+
+def {label}_next{i}(+last: W.Code, +tail: List<&2,Nat>,
+                      +whole: W.Code, +bytes: List<&2,Nat>,
+                      code: {{{label}_part{i}(last) == whole : W.Code}},
+                      data: {{{label}_bytes{i}(tail) == bytes : List<&2,Nat>}},
+                      ok: {{E.emit(last,{label}_wire{stop}()) == tail : List<&2,Nat>}}) ->
+  {{E.emit(whole,{label}_wire{stop}()) == bytes : List<&2,Nat>}}:
+  %code : {{E.emit(_,{label}_wire{stop}()) == bytes : List<&2,Nat>}}
+  %data : {{E.emit({label}_part{i}(last),{label}_wire{stop}()) == _ : List<&2,Nat>}}
+  %ok : {{E.emit({label}_part{i}(last),{label}_wire{stop}()) == {label}_bytes{i}(_) : List<&2,Nat>}}
+  {{==}}
+
+def {label}_done{i}() ->
+  {{E.emit({label}_rest{i}(),{label}_wire{stop}()) == {label}_wire{i}() : List<&2,Nat>}}:
+  {label}_next{i}({label}_rest{i+1}(),{label}_wire{i+1}(),{label}_rest{i}(),{label}_wire{i}(),{{==}},{{==}},{label}_done{i+1}())
+
+""")
+        prefix = "".join(f"{n}n <> " for n in data[:self.start])
+        defs.append(f"""def {label}_first(last: W.Code) -> W.Code:
+  {outer}
+
+def {label}_prefix(tail: List<&2,Nat>) -> List<&2,Nat>:
+  {prefix}tail
+
+def {label}_together(+last: W.Code, +tail: List<&2,Nat>,
+                       +whole: W.Code, same: {{{label}_first(last) == whole : W.Code}},
+                       ok: {{E.emit(last,{label}_wire{stop}()) == tail : List<&2,Nat>}}) ->
+  {{E.bytes(whole) == {label}_prefix(tail) : List<&2,Nat>}}:
+  %same : {{E.bytes(_) == {label}_prefix(tail) : List<&2,Nat>}}
+  %ok : {{E.bytes({label}_first(last)) == {label}_prefix(_) : List<&2,Nat>}}
+  {{==}}
+
+""")
+        tree = f"{label}_first({label}_rest0())"
+        proof = f"{label}_together({label}_rest0(),{label}_wire0(),{label}(),{{==}},{label}_done0())"
+        return "".join(defs), tree, proof
+
+
+@dataclass
 class Body:
     instructions: bytes
     code: str
     calls: list
-    split: EncodingSplit | None = None
+    split: EncodingSplit | EncodingChain | None = None
 
     @classmethod
     def read(cls, reader, call, calls, images=None, byte_result=False):
@@ -418,7 +513,8 @@ class Body:
         cuts = [] if len(instructions) > 2048 else None
         code = sequence(reader, call, images=images, byte_result=byte_result, cuts=cuts)
         reader.done()
-        split = EncodingSplit.choose(cuts, offset, len(instructions)) if cuts else None
+        kind = EncodingChain if len(instructions) > 4096 else EncodingSplit
+        split = kind.choose(cuts, offset, len(instructions)) if cuts else None
         return cls(instructions, code, calls, split)
 
     def declaration(self, index):
@@ -1009,7 +1105,9 @@ def decode(ir, captured, source, indices, module):
         if images.ranges:
             expect(len(images.ranges) == 1, "expected one static byte range")
             meta["static_data"] = module.image(*next(iter(images.ranges)))
-        expect(spare <= 255, "writer exceeds supported reservation")
+        # A fixed reservation is a size in W.Output, separate from the
+        # individual bytes. Quote it in the same range as record sizes.
+        expect(spare <= 8191, "writer exceeds supported reservation")
         meta["spare_bytes"] = spare
     pages = any(located[i][1]["name"] == "$resolve_pages" for i in bodies)
     resolver = any(located[i][1].get("runtime") and located[i][1]["name"] != "$resolve_pages"

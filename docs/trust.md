@@ -64,6 +64,28 @@ relationships between members. One certificate covers only one member.
 | Archive coverage | [modulecheck.py](../trusted/modulecheck.py) reconstructs the inventory and member identities. | The chosen scope and compiler enumeration are complete for the intended project. Unchecked callers and platform providers need separate evidence. |
 | Acceptance of evidence | [record.py](../trusted/record.py) records BendTT input. Replay or detached checking runs BendTT. | Soundness of BendTT, its Lean build and runtime, Python, the checker in use, SHA-256, local tools and host. Treat full replay as a build with trusted inputs. |
 
+### Large instruction bodies
+
+For instruction spans over 4,096 bytes the [Wasm decoder](../trusted/wasm.py)
+picks a sequence inside the function and cuts it between complete
+instructions. A conditional and both branches stay together. Each
+Bend lemma proves the bytes of a part for an arbitrary continuation.
+The final lemma joins the parts, including the enclosing control
+delimiters, into the same equality between the executable tree and
+the entire original byte list that smaller functions use.
+
+The [replay check](../trusted/kernel.py) reconstructs that list directly
+from the module. Calls, frame limits and peak scratch space still have
+separate proofs. Fixed byte reservations can reach 8,191 bytes. The
+interpreter checks actual writes against the reserved space.
+A successful encoding alone says nothing about which bytes the
+function will write when it runs.
+
+The [Bend launcher](../trusted/bend.py) gives the parser up to 80 MiB of
+stack in a child process for these long lists. It respects an explicit
+`BUN_JSC_maxPerThreadStackUsage` setting and the system hard limit.
+BendTT uses its usual proof budget.
+
 ### Default arguments
 
 The [independent parser](../trusted/syntax.py) matches a trailing omitted

@@ -1057,7 +1057,7 @@ def audit_inputs(kernel, signature, capture, function, target):
                     fixed = 0
                 else:
                     fixed = target["spare_bytes"] if target is not None else 0
-                capacity = nat(fixed)
+                capacity = contract_nat(fixed)
                 for j, pos in enumerate(target.get("spare_lengths", []) if target else []):
                     if type(pos) is not int or not 0 < pos < len(params) or params[pos] != 12:
                         raise ValueError("invalid input slice in writer reservation")
