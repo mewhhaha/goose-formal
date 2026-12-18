@@ -1,5 +1,6 @@
 """Check M2 compiler receipts, then re-encode valid but incorrect Wasm."""
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -80,6 +81,10 @@ def reject_code(directory, receipt, changes, location, byte_result=False, empty_
             images = wasm.Static(set(), set(), True, set())
         return wasm.Body.read(Reader(body), arities.get, [], images, byte_result).declaration(None)
 
+    # Match the CLI's elaborator stack for deep instruction literals. A
+    # stack error must never count as a rejection at the requested goal.
+    env = os.environ.copy()
+    env.setdefault("BUN_JSC_maxPerThreadStackUsage", str(7 * 1024 * 1024))
     original = quote(data)
     source = (directory / "Target.bend").read_text()
     assert source.count(original) == 1
@@ -90,9 +95,10 @@ def reject_code(directory, receipt, changes, location, byte_result=False, empty_
             assert data.count(bytes.fromhex(old)) == 1
             changed = data.replace(bytes.fromhex(old), bytes.fromhex(new))
             (Path(work) / "Target.bend").write_text(source.replace(original, quote(changed)))
-            result = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=work, text=True, capture_output=True)
+            result = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=work, text=True,
+                                    capture_output=True, env=env)
             out = result.stdout + result.stderr
-            if not result.returncode or f"Location: {location}" not in out:
+            if not result.returncode or f"Location: {location}\n" not in out:
                 raise AssertionError(f"unexpected verdict for {name} {old}: {out[-500:]}")
     print(f"{name} rejected {len(changes)} mutation(s) at {location}.")
 
