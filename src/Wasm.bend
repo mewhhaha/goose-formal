@@ -980,9 +980,6 @@ def store64(stack: Stack, ls: Locals, state: State) -> Flow:
       write_cell(index,at,cols,8n,S.PowerCell{bits},ls,s,st)
     case Push{Long{x},Push{NewCell{at,cols,index},s}} st:
       write_cell(index,at,cols,8n,S.Scalar{x},ls,s,st)
-    case Push{Long{1n},Push{Frame{+at},s}} Writing{sp,buf,ys,n,pos,cap,Area{+top,mem,Unknown{}}}:
-      area : Workspace = Area{top,put_bytes(1n <> zeros(7n),at,mem),Unknown{}}
-      Fork{Nat.is_le(8n+at,top),Run{ls,s,Writing{sp,buf,ys,n,pos,cap,area}},Trap{}}
     case Push{Long{x},Push{Frame{at},s}} Writing{sp,buf,ys,n,pos,cap,area}:
       stage(at,8n,S.Scalar{x},ls,s,Writing{sp,buf,ys,n,pos,cap,area})
     case Push{Long{x},Push{Frontier{0n,8n},s}} Writing{sp,Nil{},Nil{},0n,0n,8n,Area{0n,mem,Building{8n,1n,layout,Column{0n,0n,Word{},Unknown{}},xs,Nil{},False{},Nil{}}}}:
@@ -1436,6 +1433,9 @@ def union(a: Nat, b: Nat) -> Nat:
 def scratch() -> Nat:
   48n
 
+# The ordinary interpreter uses a conservative execution limit based on
+# the first reachable frame. Reusing the prefix here keeps a full scan
+# out of every transition. This limit never exceeds reservation(code).
 # A by-value temporary can be larger than the writer reservation.
 # Use the actual size from the frame allocation prefix when present.
 def frame_size(code: Code) -> Nat:
@@ -1467,6 +1467,42 @@ def allowance(code: Code) -> Nat:
   match code:
     case Block{body,tail}: forwarded_frame(body,forwarded_frame(tail,scratch()))
     case other: frame_size(other)
+
+# Current writer prologues allocate one frame per invocation. Take
+# maxima across branches, loop bodies and sequential calls, then add
+# the callee peak to the caller's live frame. Dynamic addresses and
+# resizes still have to fit in the resulting shared allowance.
+type Frames is Data:
+  Depth{local: Nat, nested: Nat}
+
+def larger(+a: Nat,+b: Nat) -> Nat:
+  Bool.pick(Nat,Nat.is_gt(a,b),a,b)
+
+def join_frames(a: Frames,b: Frames) -> Frames:
+  match a b:
+    case Depth{x,y} Depth{i,j}: Depth{larger(x,i),larger(y,j)}
+
+def peak(frames: Frames) -> Nat:
+  match frames:
+    case Depth{n,child}: Nat.add(n,child)
+
+def stack_frames(code: Code) -> Frames:
+  match code:
+    case End{}: Depth{0n,0n}
+    case Step{ReadFrame{},Step{Tee{i},Step{Small32{n},Step{Add32{},tail}}}}:
+      join_frames(Depth{n,0n},stack_frames(tail))
+    case Step{inst,tail}: stack_frames(tail)
+    case Block{body,tail}: join_frames(stack_frames(body),stack_frames(tail))
+    case Loop{body,tail}: join_frames(stack_frames(body),stack_frames(tail))
+    case Call{i,n,body,tail}:
+      join_frames(Depth{0n,peak(stack_frames(body))},stack_frames(tail))
+    case IfVoid{yes,tail}: join_frames(stack_frames(yes),stack_frames(tail))
+    case IfElse{yes,no,tail}: join_frames(stack_frames(yes),join_frames(stack_frames(no),stack_frames(tail)))
+    case If32{yes,no,tail}: join_frames(stack_frames(yes),join_frames(stack_frames(no),stack_frames(tail)))
+    case If64{yes,no,tail}: join_frames(stack_frames(yes),join_frames(stack_frames(no),stack_frames(tail)))
+
+def reservation(code: Code) -> Nat:
+  larger(scratch(),peak(stack_frames(code)))
 
 def pages(ls: Locals) -> Bool:
   match ls:
@@ -3824,10 +3860,18 @@ def inline_exit(i: Instr,s: Stack,ls: Locals,sp: Slot,top: Nat,result: S.Value) 
       Run{ls,EmptyStack{},FinalAppend{sp,0n,result}}
     case _ _ _: Trap{}
 
+def private_step(state: State,i: Instr,s: Stack,ls: Locals,m: Nat,budget: Nat) -> Flow:
+  match state i s:
+    case FinalAppend{sp,top,result} op stack: inline_exit(op,stack,ls,sp,top,result)
+    # The scratch cursor starts at one, just past the opcode. Inspect
+    # the literal only in this private workspace, never on a table cell.
+    case Writing{sp,buf,ys,n,pos,cap,Area{+top,mem,Unknown{}}} Store64{} Push{Long{1n},Push{Frame{+at},rest}}:
+      area : Workspace = Area{top,put_bytes(1n <> zeros(7n),at,mem),Unknown{}}
+      Fork{Nat.is_le(8n+at,top),Run{ls,rest,Writing{sp,buf,ys,n,pos,cap,area}},Trap{}}
+    case st op stack: advance_step(op,stack,ls,st,m,budget)
+
 def inline_step(i: Instr,s: Stack,ls: Locals,state: State,m: Nat,budget: Nat) -> Flow:
-  match state:
-    case FinalAppend{sp,top,result}: inline_exit(i,s,ls,sp,top,result)
-    case st: advance_step(i,s,ls,st,m,budget)
+  private_step(state,i,s,ls,m,budget)
 
 def signed_op(+code: Code,+ls: Locals,m: Nat) -> S.Value:
   start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}

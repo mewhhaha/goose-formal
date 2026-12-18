@@ -821,33 +821,26 @@ def writer_space(ir, functions):
 
 
 def frame_reservation(bodies, main):
-    """Match the first frame access in W.forwarded_frame's code order."""
+    """Sum simultaneously live frames. Siblings reuse the callee region."""
     prologue = re.compile(r"W\.Step\{W\.ReadFrame\{\},W\.Step\{W\.Tee\{[0-9]+n\},"
                           r"W\.Step\{W\.Small32\{([0-9]+)n\},W\.Step\{W\.Add32\{\},")
-    access = re.compile(r"W\.Step\{W\.(?:Read|Write)Frame\{\}|callee([0-9]+)\(\)")
-    visited = set()
+    sizes = {}
+    active = set()
 
-    def size(code, offset):
-        frame = prologue.match(code, offset)
-        return max(48, int(frame[1])) if frame else 48
-
-    def first(index):
-        # A previously visited body cannot contribute a new frame.
-        if index in visited:
-            return None
-        visited.add(index)
+    def peak(index):
+        if index in sizes:
+            return sizes[index]
+        expect(index not in active, "recursive scratch reservation")
+        active.add(index)
         code = "".join(bodies[index].code.split())
-        if index == main and not code.startswith("W.Block{"):
-            return size(code, 0)
-        for token in access.finditer(code):
-            if token[1] is None:
-                return size(code, token.start())
-            frame = first(int(token[1]))
-            if frame is not None:
-                return frame
-        return None
+        local = max(map(int, prologue.findall(code)), default=0)
+        calls = set(map(int, re.findall(r"callee([0-9]+)\(\)", code)))
+        child = max(map(peak, calls), default=0)
+        active.remove(index)
+        sizes[index] = local + child
+        return sizes[index]
 
-    return first(main) or 48
+    return max(48, peak(main))
 
 
 def decode(ir, captured, source, indices, module):
