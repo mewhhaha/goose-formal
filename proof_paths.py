@@ -309,6 +309,41 @@ class Search:
         self.used_guards.add("product-limit")
         return "Mul.correct(" + ", ".join(t.args[1].pretty() for t in test.args) + ")"
 
+    def decimal(self, data):
+        # The digit bound depends on both comparisons. A branch split on
+        # the add or cast in isolation invents an impossible fault case.
+        # Propose one theorem about the entire guarded expression, including
+        # the zero fallback. Bend still checks the exact expression on both
+        # sides, the machine guard order and the actual byte conversion.
+        if self.prefix not in ("total", "post", "part") or self.predicate:
+            return None
+        source = data[1] if self.prefix == "part" else data[0]
+        if source.name != "Semantics_3a_choose" or source.args[0].name != "Semantics_3a_choose":
+            return None
+        guards = [t.args for t in terms(source.args[0]) if t.name == "Signed_3a_compare"]
+        if len(guards) != 2:
+            return None
+        (x, lo), (y, hi) = guards
+        if x != y or x.name != "Bits_3a_low" or x.args[0] != Term("#", (64,)):
+            return None
+        if lo.name != "#" or hi.name != "#":
+            return None
+        body = set(terms(source.args[1]))
+        q = Term("Semantics_3a_quotient", (x, Term("#", (10,)))) in body
+        r = Term("Semantics_3a_rem__signed", (x, Term("#", (10,)))) in body
+        kind = {(0, 10, False, False): "Single", (10, 100, True, False): "Tens",
+                (10, 100, False, True): "Units", (10, 100, True, True): "Sum"}.get(
+                    (lo.args[0], hi.args[0], q, r))
+        if not kind or (kind != "Sum" and Term("#", (48,)) not in body):
+            return None
+        if kind != "Sum" and not any(t.name in ("Semantics_3a_apply:checked__narrow", "Signed_3a_high")
+                                     for t in body):
+            return None
+        method = {"total": "total", "post": "returns", "part": "execution"}[self.prefix]
+        extra = ", m" if self.prefix == "part" else ""
+        self.used_guards.add("decimal")
+        return f"Digit.{method}(Digit.{kind}{{}}, {x.pretty()}{extra})"
+
     def unsigned_shortcuts(self, compiled, source):
         # The optimizer uses unsigned instructions below a signed
         # lower-bound check. Keep the low branch unchanged. On the high
@@ -354,6 +389,8 @@ class Search:
 
     def obligation(self, goal, *data):
         try:
+            if lemma := self.decimal(data):
+                return lemma
             if goal == "L.returns" and (lemma := self.product_limit(*data)):
                 return lemma
             steps = []
@@ -602,6 +639,8 @@ import ./Assume.bend as U
         )
     if guards:
         script[0] += "import ./Guard.bend as H\n"
+    if "decimal" in guards:
+        script[0] += "import ./DecimalGuard.bend as Digit\n"
     if "product-limit" in guards:
         script[0] += "import ./MulLimit.bend as Mul\n"
     if "shift" in guards:
@@ -627,6 +666,8 @@ import ./Assume.bend as U
         start = IMPORTS + "import ./Wasm.bend as W\nimport ./Target.bend as Target\n"
         if "shift" in machine.used_guards:
             start += "import ./Trailing.bend as Trailing\n"
+        if "decimal" in machine.used_guards:
+            start += "import ./DecimalGuard.bend as Digit\n"
         if "unsigned" in machine.used_guards:
             start += "import ./Unsigned.bend as U\n"
         if "D.zero" in machine.used_guards:

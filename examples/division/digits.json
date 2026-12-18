@@ -1,0 +1,6 @@
+[
+  {"function":"digit_sum","returns":["if",["&&",["signed>=","value",10],["signed<","value",100]],["i64.add",["i64.div","value",10],["i64.rem","value",10]],0]},
+  {"function":"ascii_single","returns":["if",["&&",["signed>=","value",0],["signed<","value",10]],["i64.add",48,"value"],0]},
+  {"function":"ascii_tens","returns":["if",["&&",["signed>=","value",10],["signed<","value",100]],["i64.add",48,["i64.div","value",10]],0]},
+  {"function":"ascii_units","returns":["if",["&&",["signed>=","value",10],["signed<","value",100]],["i64.add",48,["i64.rem","value",10]],0]}
+]

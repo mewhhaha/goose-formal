@@ -126,6 +126,28 @@ def unsigned(folder):
     reject_wasm(folder, record, cases, isolated=True)
 
 
+def digit(folder):
+    record = json.loads((folder / "receipt.json").read_bytes())
+    subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
+    name = record["function"]
+    ir, root, _ = checked_rows(folder)
+    literals = [n for n in ir["nodes"].values() if n["kind"] == 12 and n["type_id"] == 5]
+    assert any(n["integer"] == 10 for n in literals)
+    reject_ir(ir, root, [(n, "integer", n["integer"] + 1) for n in literals])
+    if name == "ascii_single":
+        cases = [("lower bound", "420053", "420153"), ("upper bound", "420a59", "420b59")]
+    else:
+        cases = [("lower bound", "420a53", "420953"), ("upper bound", "42e40059", "42e50059")]
+    if name in ("ascii_tens", "digit_sum"):
+        cases.append(("quotient divisor", "420a80", "420b80"))
+    if name in ("ascii_units", "digit_sum"):
+        cases.append(("remainder divisor", "420a82", "420b82"))
+    if name != "digit_sum":
+        cases += [("ASCII offset", "42302003", "42312003"),
+                  ("fallback byte", "41002101", "41012101")]
+    reject_wasm(folder, record, cases, isolated=True)
+
+
 def product_guard(folder):
     record = json.loads((folder / "receipt.json").read_bytes())
     subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)

@@ -2130,6 +2130,15 @@ def bitmap_scans(work):
     print("Both signed counts admitting an offset above 63 were rejected")
 
 
+def decimal_digits(work):
+    import division
+    fixture = ROOT / "examples/division"
+    folders = batch(fixture / "digits.goose", fixture / "digits.json")
+    for folder in folders.values():
+        run(CLI, "replay", folder / "receipt.json", "--require-current")
+        division.digit(folder)
+
+
 def unsigned_division(work):
     import division
     fixture = ROOT / "examples/division"
@@ -3734,6 +3743,7 @@ with tempfile.TemporaryDirectory() as directory:
     signed_products(work)
     signed_division(work)
     unsigned_division(work)
+    decimal_digits(work)
     bitmap_scans(work)
     local_updates(work)
     signed_index(work)

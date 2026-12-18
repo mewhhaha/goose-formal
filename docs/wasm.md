@@ -439,9 +439,20 @@ protect the operation cannot discharge that obligation.
 
 The [two-digit examples](../examples/division/unsigned.goose) use the
 same 10 through 99 check as the compiler's decimal writer. One compares
-the tens and units in a single body. The result covers the digit
-computations. Writing ASCII bytes and the backwards scratch loop
-require additional proofs.
+the tens and units in a single body. The [byte examples](../examples/division/digits.goose)
+cover adding the digits and converting each digit to an ASCII byte.
+[Decimal.two](../src/Decimal.bend) proves that a number below the
+square of a positive radix has a single-digit quotient and remainder.
+[DecimalGuard.agreement](../src/DecimalGuard.bend) uses the sign and
+upper bound to justify the checked sum, the byte conversion and both
+Wasm truncations. The four functions have no entry preconditions.
+
+```sh
+./gooxedo batch examples/division/digits.goose examples/division/digits.json --complete --wasm -O2
+```
+
+The backwards loop, scratch buffer and signed fallback in `cc_number`
+still require separate proofs.
 
 ## Optimizer overflow checks
 

@@ -1387,6 +1387,20 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   }
   assert(exact && (!variable || traps));
   console.log(name, exact, "unsigned results,", traps, "traps");
+} else if (["ascii_single", "ascii_tens", "ascii_units", "digit_sum"].includes(name)) {
+  const values = new Set(lebVectors(true).map(([[v]]) => v));
+  for (let x = -12n; x <= 112n; x++) values.add(x);
+  for (const v of values) {
+    const digits = v.toString();
+    const pair = /^[1-9][0-9]$/.test(digits);
+    if (name === "digit_sum") {
+      assert.equal(call(v), pair ? BigInt(digits[0]) + BigInt(digits[1]) : 0n);
+    } else {
+      const active = name === "ascii_single" ? /^[0-9]$/.test(digits) : pair;
+      assert.equal(call(v), active ? digits.charCodeAt(name === "ascii_units" ? 1 : 0) : 0);
+    }
+  }
+  console.log(name, values.size, "signed inputs including every one- and two-digit number");
 } else if (["decimal_tens", "decimal_digit", "repeated_digit"].includes(name)) {
   const values = new Set(lebVectors(true).map(([[v]]) => v));
   for (let x = -12n; x <= 112n; x++) values.add(x);
