@@ -28,6 +28,27 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## Optimizer and numeric searches
+
+At `a2492f6`, full `-O2` replay verified **366 of 2,803**
+compiler functions (13.06%) at `goose-to-wasm` commit `2ac9298`.
+Of these, 176 have no source entry condition and 190 have one.
+**2,437 remain unverified**. All 366 projected declarations at
+that revision have source and optimized Wasm proofs. Of the original
+M8 candidates, 454 still lack a proof.
+
+The [backward search](../examples/tables/scans/opt-has-nonneg)
+checks the optimizer's list of nonnegative facts. The
+[numeric type search](../examples/checker/numeric-value-type)
+examines the four candidate rows beginning at a supplied index.
+Runtime checks covered 585 returns and 176 expected traps.
+Bend rejected 15 changed Wasm bodies.
+
+All 364 earlier proofs, 311 captured calls (183 unconditional, 101
+matching entry conditions and 27 specializations), 264 runtime cases,
+five compiled programs, the self-build and M0 through M6 passed.
+The compiler run took 768 seconds and full replay took another 1,096.
+
 ## Paired slice comparisons
 
 At `afa4865`, full `-O2` replay verified **364 of 2,803**
