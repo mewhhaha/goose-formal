@@ -4,14 +4,18 @@ import ./SelectedFlow.bend as F
 
 # Concatenation is structural. It never descends into a block, a
 # callee, or the arms of a conditional.
-# Split a straight-line prefix at a top-level conditional. Conditional
-# code can occur in an enclosed body or an arbitrary continuation.
+# A conditional contributes one item with its original arms, so the
+# tail starts after the operands are restored and its label is left.
 # A caller of compose must still match emit(prefix,tail) to its quote.
 type Item is Data:
   PlainOp{i: W.Instr}
   EnterBlock{b: W.Code}
   EnterLoop{b: W.Code}
   DirectCall{i: W.Immediate,n: Nat,b: W.Code}
+  EnterIf32{a: W.Code,b: W.Code}
+  EnterIf64{a: W.Code,b: W.Code}
+  EnterIfElse{a: W.Code,b: W.Code}
+  EnterIfVoid{a: W.Code}
 
 type Prefix is Data:
   DonePrefix{}
@@ -23,7 +27,11 @@ def prefix(c: W.Code) -> Prefix:
     case W.Block{b,t}: MorePrefix{EnterBlock{b},prefix(t)}
     case W.Loop{b,t}: MorePrefix{EnterLoop{b},prefix(t)}
     case W.Call{i,n,b,t}: MorePrefix{DirectCall{i,n,b},prefix(t)}
-    case _: DonePrefix{}
+    case W.If32{a,b,t}: MorePrefix{EnterIf32{a,b},prefix(t)}
+    case W.If64{a,b,t}: MorePrefix{EnterIf64{a,b},prefix(t)}
+    case W.IfElse{a,b,t}: MorePrefix{EnterIfElse{a,b},prefix(t)}
+    case W.IfVoid{a,t}: MorePrefix{EnterIfVoid{a},prefix(t)}
+    case W.End{}: DonePrefix{}
 
 def first(c: Item,tail: W.Code) -> W.Code:
   match c:
@@ -31,6 +39,10 @@ def first(c: Item,tail: W.Code) -> W.Code:
     case EnterBlock{b}: W.Block{b,tail}
     case EnterLoop{b}: W.Loop{b,tail}
     case DirectCall{i,n,b}: W.Call{i,n,b,tail}
+    case EnterIf32{a,b}: W.If32{a,b,tail}
+    case EnterIf64{a,b}: W.If64{a,b,tail}
+    case EnterIfElse{a,b}: W.IfElse{a,b,tail}
+    case EnterIfVoid{a}: W.IfVoid{a,tail}
 
 def emit(p: Prefix,tail: W.Code) -> W.Code:
   match p:
@@ -81,6 +93,149 @@ def end(+t: W.Code,+f: W.Flow,+m: Nat) ->
     {W.exec(t,f,m) == W.exec(t,_,m) : W.Flow}
   {==}
 
+# A flag is the only admissible condition. Cover all slot variants
+# once for the four conditional forms, including the trap before a tail
+# that could otherwise return normally.
+def Trapped(+t: W.Code,+m: Nat) -> Type:
+  {W.Trap{} == W.exec(t,W.Trap{},m) : W.Flow}
+
+def reject(+t: W.Code,+m: Nat) ->
+  Trapped(t,m) & Trapped(t,m) & Trapped(t,m) & Trapped(t,m):
+  (stop(t,m),stop(t,m),stop(t,m),stop(t,m))
+
+def Joins(+c: Item,+t: W.Code,+f: W.Flow,+m: Nat) -> Type:
+  {W.exec(first(c,t),f,m) == W.exec(t,W.exec(first(c,W.End{}),f,m),m) : W.Flow}
+
+def arms(+x: W.Slot,+s: W.Stack,+a: W.Code,+b: W.Code,+t: W.Code,+m: Nat,+ls: W.Locals,+st: W.State) ->
+  Joins(EnterIf32{a,b},t,W.Run{ls,W.Push{x,s},st},m) &
+  Joins(EnterIf64{a,b},t,W.Run{ls,W.Push{x,s},st},m) &
+  Joins(EnterIfElse{a,b},t,W.Run{ls,W.Push{x,s},st},m) &
+  Joins(EnterIfVoid{a},t,W.Run{ls,W.Push{x,s},st},m):
+  match x:
+    case W.Flag{+bit}:
+      +entry : W.Flow = W.Run{ls,s,st}
+      +empty : W.Flow = W.Run{ls,W.EmptyStack{},st}
+      +values = W.leave(W.Fork{bit,W.exec(a,entry,m),W.exec(b,entry,m)})
+      +taken = W.exec(a,empty,m)
+      (end(t,values,m),end(t,values,m),
+       end(t,W.restore(s,W.leave(W.Fork{bit,taken,W.exec(b,empty,m)})),m),
+       end(t,W.restore(s,W.leave(W.Fork{bit,taken,empty})),m))
+    case W.Small{_}: reject(t,m)
+    case W.Large{_}: reject(t,m)
+    case W.Signed8{_}: reject(t,m)
+    case W.Signed16{_}: reject(t,m)
+    case W.Half{_}: reject(t,m)
+    case W.Full32{_}: reject(t,m)
+    case W.Float32{_}: reject(t,m)
+    case W.Float64{_}: reject(t,m)
+    case W.Extended{_}: reject(t,m)
+    case W.Raised{_,_}: reject(t,m)
+    case W.LowMask{}: reject(t,m)
+    case W.AllOnes32{}: reject(t,m)
+    case W.Long{_}: reject(t,m)
+    case W.Limit{_,_}: reject(t,m)
+    case W.Power{_}: reject(t,m)
+    case W.Pattern{_}: reject(t,m)
+    case W.Length{_}: reject(t,m)
+    case W.Index{_,_}: reject(t,m)
+    case W.Packed{_,_,_}: reject(t,m)
+    case W.EmptySlice{_,_,_}: reject(t,m)
+    case W.Region{_,_,_,_}: reject(t,m)
+    case W.Low{_,_,_}: reject(t,m)
+    case W.Shifted64{_,_}: reject(t,m)
+    case W.Pointer{_,_}: reject(t,m)
+    case W.Offset{_}: reject(t,m)
+    case W.Address{_,_,_}: reject(t,m)
+    case W.Ref{_,_,_,_}: reject(t,m)
+    case W.Position{}: reject(t,m)
+    case W.Output{_,_,_,_}: reject(t,m)
+    case W.OutputView{_}: reject(t,m)
+    case W.GrowthHeader{_}: reject(t,m)
+    case W.Packing{_,_}: reject(t,m)
+    case W.Literals{_,_,_,_,_}: reject(t,m)
+    case W.OutputBase{}: reject(t,m)
+    case W.OutputIndex{_}: reject(t,m)
+    case W.OutputCell{_}: reject(t,m)
+    case W.Image{_,_,_,_}: reject(t,m)
+    case W.Static{_,_,_}: reject(t,m)
+    case W.Parcel{_}: reject(t,m)
+    case W.SliceBase{_}: reject(t,m)
+    case W.FrameView{_,_}: reject(t,m)
+    case W.Used64{_,_}: reject(t,m)
+    case W.Used{_,_}: reject(t,m)
+    case W.Pool{}: reject(t,m)
+    case W.Floor{}: reject(t,m)
+    case W.Frontier{_,_}: reject(t,m)
+    case W.Available{_,_}: reject(t,m)
+    case W.Available64{_,_}: reject(t,m)
+    case W.Wide{_}: reject(t,m)
+    case W.Octet{_}: reject(t,m)
+    case W.Record{_,_,_}: reject(t,m)
+    case W.Cell{_,_,_}: reject(t,m)
+    case W.Inline{_}: reject(t,m)
+    case W.Header{_,_}: reject(t,m)
+    case W.Rows{_,_,_,_}: reject(t,m)
+    case W.Reserved{_}: reject(t,m)
+    case W.ReadOnly{_}: reject(t,m)
+    case W.SliceAt{_,_}: reject(t,m)
+    case W.Batch{_,_}: reject(t,m)
+    case W.SavedLength{_,_}: reject(t,m)
+    case W.Published{_,_,_,_}: reject(t,m)
+    case W.PublishedBase{_,_}: reject(t,m)
+    case W.SavedOffset{_,_}: reject(t,m)
+    case W.SavedScale{_,_}: reject(t,m)
+    case W.NewCell{_,_,_}: reject(t,m)
+    case W.Building{_,_,_,_,_,_,_,_}: reject(t,m)
+    case W.RefWord{_,_,_}: reject(t,m)
+    case W.Existing{_,_,_}: reject(t,m)
+    case W.Changed{_,_,_}: reject(t,m)
+    case W.Column{_,_,_,_}: reject(t,m)
+    case W.RowBase{_,_,_,_}: reject(t,m)
+    case W.Scaled{_,_}: reject(t,m)
+    case W.RowData{_,_}: reject(t,m)
+    case W.RowArgument{_,_}: reject(t,m)
+    case W.Mutable{_,_,_}: reject(t,m)
+    case W.Entry{_,_,_,_}: reject(t,m)
+    case W.Dest{_,_}: reject(t,m)
+    case W.Frame{_}: reject(t,m)
+    case W.Ceiling{}: reject(t,m)
+    case W.PageEnd{}: reject(t,m)
+    case W.PageStart{}: reject(t,m)
+    case W.OpaqueBit{}: reject(t,m)
+    case W.PageCount{}: reject(t,m)
+    case W.Capacity{}: reject(t,m)
+    case W.Saved{}: reject(t,m)
+    case W.Mask{}: reject(t,m)
+    case W.Unknown{}: reject(t,m)
+
+def i32(+a: W.Code,+b: W.Code,+t: W.Code,+f: W.Flow,+m: Nat,
+        proofs: Joins(EnterIf32{a,b},t,f,m) & Joins(EnterIf64{a,b},t,f,m) &
+          Joins(EnterIfElse{a,b},t,f,m) & Joins(EnterIfVoid{a},t,f,m)) ->
+  Joins(EnterIf32{a,b},t,f,m):
+  (ok,_,_,_) = proofs
+  ok
+
+def i64(+a: W.Code,+b: W.Code,+t: W.Code,+f: W.Flow,+m: Nat,
+        proofs: Joins(EnterIf32{a,b},t,f,m) & Joins(EnterIf64{a,b},t,f,m) &
+          Joins(EnterIfElse{a,b},t,f,m) & Joins(EnterIfVoid{a},t,f,m)) ->
+  Joins(EnterIf64{a,b},t,f,m):
+  (_,ok,_,_) = proofs
+  ok
+
+def otherwise(+a: W.Code,+b: W.Code,+t: W.Code,+f: W.Flow,+m: Nat,
+        proofs: Joins(EnterIf32{a,b},t,f,m) & Joins(EnterIf64{a,b},t,f,m) &
+          Joins(EnterIfElse{a,b},t,f,m) & Joins(EnterIfVoid{a},t,f,m)) ->
+  Joins(EnterIfElse{a,b},t,f,m):
+  (_,_,ok,_) = proofs
+  ok
+
+def empty(+a: W.Code,+b: W.Code,+t: W.Code,+f: W.Flow,+m: Nat,
+        proofs: Joins(EnterIf32{a,b},t,f,m) & Joins(EnterIf64{a,b},t,f,m) &
+          Joins(EnterIfElse{a,b},t,f,m) & Joins(EnterIfVoid{a},t,f,m)) ->
+  Joins(EnterIfVoid{a},t,f,m):
+  (_,_,_,ok) = proofs
+  ok
+
 def simple(+c: Item,+t: W.Code,+m: Nat,+ls: W.Locals,+s: W.Stack,+st: W.State) ->
   {W.exec(first(c,t),W.Run{ls,s,st},m) ==
    W.exec(t,W.exec(first(c,W.End{}),W.Run{ls,s,st},m),m) : W.Flow}:
@@ -95,6 +250,18 @@ def simple(+c: Item,+t: W.Code,+m: Nat,+ls: W.Locals,+s: W.Stack,+st: W.State) -
     case EnterLoop{+a} W.EmptyStack{}:
       end(t,W.bounded(a,ls,st,W.exec(a,W.Run{ls,W.EmptyStack{},st},m),m,10n),m)
     case EnterLoop{_} W.Push{_,_}: stop(t,m)
+    case EnterIf32{+a,+b} W.Push{+x,+tail}:
+      i32(a,b,t,W.Run{ls,W.Push{x,tail},st},m,arms(x,tail,a,b,t,m,ls,st))
+    case EnterIf32{_,_} W.EmptyStack{}: stop(t,m)
+    case EnterIf64{+a,+b} W.Push{+x,+tail}:
+      i64(a,b,t,W.Run{ls,W.Push{x,tail},st},m,arms(x,tail,a,b,t,m,ls,st))
+    case EnterIf64{_,_} W.EmptyStack{}: stop(t,m)
+    case EnterIfElse{+a,+b} W.Push{+x,+tail}:
+      otherwise(a,b,t,W.Run{ls,W.Push{x,tail},st},m,arms(x,tail,a,b,t,m,ls,st))
+    case EnterIfElse{_,_} W.EmptyStack{}: stop(t,m)
+    case EnterIfVoid{+a} W.Push{+x,+tail}:
+      empty(a,W.End{},t,W.Run{ls,W.Push{x,tail},st},m,arms(x,tail,a,W.End{},t,m,ls,st))
+    case EnterIfVoid{_} W.EmptyStack{}: stop(t,m)
 
 def split(+b: Bool,+x: W.Flow,+y: W.Flow,+whole: W.Code,+p: W.Code,+t: W.Code,+m: Nat,
           left: {W.exec(whole,x,m) == W.exec(t,W.exec(p,x,m),m) : W.Flow},
