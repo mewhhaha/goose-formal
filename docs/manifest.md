@@ -28,6 +28,28 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## Namespace alias lookup
+
+At `4b3677e`, full `-O2` replay verified **351 of 2,803**
+compiler functions (12.52%) at `goose-to-wasm` commit `2ac9298`.
+Of these, 173 have no source entry condition and 178 have one.
+**2,452 remain unverified**. All 351 projected declarations at that
+revision have source and optimized Wasm proofs. Of the original M8
+candidates, 469 still lack a proof.
+
+The [alias search](../examples/parser/ns-alias/LAWS.bend) compares
+token spellings in a nested loop. The [range condition](../examples/parser/ns-alias/conditions.json)
+covers the text views. The [execution proof](../src/NSAliasMachine.bend)
+keeps the copied alias row and caller locals across the comparison.
+The optimized body passed 29 matches, 340 misses and 111 expected
+faults, including spellings up to 8,193 bytes.
+
+The full run retained all 350 earlier proofs. All 310 captured calls
+(182 unconditional, 101 matching entry conditions and 27 specialization
+calls), 264 runtime cases, five compiled programs, the compiler self-build
+and M0 through M6 passed. The compiler run took 619 seconds and full
+replay took another 765.
+
 ## Signed table searches
 
 At `1c3cc22`, full `-O2` replay verified **350 of 2,803**

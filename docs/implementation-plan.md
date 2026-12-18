@@ -12,11 +12,12 @@ failure. Of these, 395 first fail in another function. They are already
 included in the 2,588. Keep this snapshot fixed throughout the plan.
 
 The [current coverage plan](coverage-plan.md) started at 229 replays.
-[Full replay at 350](manifest.md#signed-table-searches)
-retained the previous 345 proofs and passed all gates through M6.
+[Full replay at 351](manifest.md#namespace-alias-lookup)
+retained the previous 350 proofs and passed all gates through M6.
 M7 includes a conditional proof of the recursive size-class body and
 separate proofs of the [cache writes](trust.md#editing-a-column-without-appending).
-The frame-size body and correct hits on a sound cache remain open.
+The [fresh law](contracts.md#when-a-size-cache-can-be-trusted) covers
+sound caches. The frame-size body remains open.
 
 ## Milestones and acceptance criteria
 

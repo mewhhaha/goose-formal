@@ -71,8 +71,10 @@ raised full replay to **339** and then **342**, leaving 478 original M8 candidat
 raised full replay to **345**, leaving 475 original M8 candidates.
 [Signed table searches](manifest.md#signed-table-searches) raised
 full replay to **350**, leaving 470 original M8 candidates.
-M7 still needs the frame-size body and a proof that sound cache hits
-agree with fresh computation.
+[Namespace alias lookup](manifest.md#namespace-alias-lookup) raised
+full replay to **351**, leaving 469 original M8 candidates.
+M7 now covers [fresh results on valid size caches](contracts.md#when-a-size-cache-can-be-trusted).
+The frame-size body remains open.
 
 The [milestones](implementation-plan.md#milestones-and-acceptance-criteria)
 define what counts. This plan orders the work across milestones. It keeps
