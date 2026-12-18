@@ -154,6 +154,18 @@ totality. `sub-safe` and `i64.sub` have the corresponding meaning for
 subtraction. Use signed i64 operands or integer literals. For i32
 parameters use `["widen", x]` first.
 
+Unary i64 negation uses checked subtraction from zero. The
+[checker root lookup](../examples/checker/root-head/LAWS.bend)
+uses a nonnegative key directly in `root_nodes`. A negative key encodes
+a `root_symbols` index as `-value - 1`. Its
+[entry condition](../examples/checker/root-head/conditions.json)
+checks both subtractions on the negative path. The source negation
+of −2^63 overflows before the final subtraction. On that input the
+optimized Wasm body wraps and returns the missing-head sentinel.
+The `wrapped` law characterizes this path as well. The
+[index proof](../src/RootNumber.bend) establishes the nonnegative
+symbol index `(2^64 - 1) - bits64(value)` for every negative key.
+
 The [signed cache writer](../examples/emission/i32) requires
 `["fits-i32", "v"]`. The contract compares the original i64 with
 the sign extension of its low 32 bits. The [cast proof](../src/Narrowing.bend)

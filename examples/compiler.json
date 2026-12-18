@@ -797,6 +797,8 @@
   {"function": "life_covers", "module": "checker_lifetimes.goose", "proofs": "lifetimes/covers"},
   {"function": "life_future_hash_match", "module": "checker_lifetimes.goose", "proofs": "lifetimes/future"},
   {"function": "check_specialization_head", "module": "checker.goose", "proofs": "checker/head"},
+  {"function": "check_root_head", "module": "checker.goose", "proofs": "checker/root-head",
+   "contracts": "checker/root-head/conditions.json"},
   {"function": "check_spec_hash_head", "module": "checker.goose", "proofs": "checker/hash_head",
    "contracts": "checker/hash_head/conditions.json"},
   {"function": "check_namespace_in", "module": "checker.goose", "proofs": "tables/namespace-in", "contracts": "tables/namespace-in/conditions.json"},

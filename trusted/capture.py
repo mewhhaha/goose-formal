@@ -3724,13 +3724,17 @@ class Projection:
             return "G.Boolean{" + t["text"].title() + "{}}"
         if k == 18 and t["text"] == "-" and ty == 5:
             magnitude = row(nodes, n["left"])
-            self.record(magnitude)
-            x = magnitude["integer"]
-            require(n["integer"] == t["kind"] == 22 and n["symbol"] == -1
-                    and magnitude["kind"] == 12 and magnitude["type_id"] == 5
+            require(n["integer"] == t["kind"] == 22 and sym == -1 and magnitude["type_id"] == 5
                     and magnitude["coerced_type"] == magnitude["captures"] == -1
-                    and 0 < x < 1 << 63 and x & (x - 1) == 0, "expected a negative power of two")
-            return f"G.Boundary{{True{{}}, {x.bit_length() - 1}n}}"
+                    and all(n[key] == -1 for key in ("first", "right", "third", "aux")),
+                    "expected built-in i64 negation")
+            x = magnitude["integer"]
+            if magnitude["kind"] == 12 and 0 < x < 1 << 63 and x & (x - 1) == 0:
+                self.record(magnitude)
+                return f"G.Boundary{{True{{}}, {x.bit_length() - 1}n}}"
+            # Preserve the intermediate overflow check in -x - 1.
+            self.arithmetic = True
+            return f"G.Compute{{S.Minus{{}}, False{{}}, G.Integer{{0n}}, {term(n['left'])}}}"
         if k == 12 and ty == 8 and 8191 < n["integer"] < 1 << 32:
             return f"G.Literal32{{{payloads(n['integer'])}}}"
         if k == 12 and ty in (5, 9):

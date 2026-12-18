@@ -1897,6 +1897,33 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   }
   assert.throws(() => call(m, 5n), /unreachable|unexpected import call/);
   console.log(name, "checked missing, negative and out-of-range capture rows");
+} else if (name === "check_root_head") {
+  const bytes = Buffer.from(instance.exports.memory.buffer);
+  const c = 131;
+  const nodes = [2147483647, -8123, -2147483648, 0];
+  const symbols = [-2147483648, 207, -17];
+  const values = [-(1n << 63n), -(1n << 63n) + 1n, -(1n << 32n) - 1n,
+                  -5n, -4n, -3n, -2n, -1n, 0n, 1n, 2n, 3n, 4n, 1n << 32n, (1n << 63n) - 1n];
+  let calls = 0;
+  for (const n of [0, 1, nodes.length]) {
+    for (const s of [0, 2, symbols.length]) {
+      const row = bytes.length - 4 * (n + s), sym = row + 4 * n;
+      tableHeader(bytes, c + 164, row, n);
+      tableHeader(bytes, c + 188, sym, s);
+      for (let i = 0; i < n; ++i) bytes.writeInt32LE(nodes[i], row + 4 * i);
+      for (let i = 0; i < s; ++i) bytes.writeInt32LE(symbols[i], sym + 4 * i);
+      const before = Buffer.from(bytes);
+      for (const value of values) {
+        const node = value >= 0n, index = node ? value : ~value;
+        const expected = index < (node ? n : s) ? BigInt((node ? nodes : symbols)[Number(index)]) : -1n;
+        assert.equal(call(c, value), expected);
+        ++calls;
+      }
+      assert.deepEqual(bytes, before);
+      assert.equal(instance.exports.a.value, 0);
+    }
+  }
+  console.log(name, "passed", calls, "signed root lookups including the Wasm minimum");
 } else if (name === "check_spec_hash_head") {
   const bytes = Buffer.from(instance.exports.memory.buffer);
   const c = 131;

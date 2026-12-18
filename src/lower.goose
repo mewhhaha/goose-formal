@@ -808,17 +808,23 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         out.append(if n.integer == 0 { "S.bit(False{})" } else { "S.bit(True{})" });
     } else if n.kind == N_UNARY && n.integer == 22 && n.ty == I64 && n.left >= 0 {
         let v = ir.nodes[n.left];
-        if v.kind != N_INTEGER || v.ty != I64 || v.coerced >= 0 || v.integer <= 0 {
-            reject(ir, n, "expected a negative integer literal");
+        if v.ty != I64 || v.coerced >= 0 || n.symbol >= 0 {
+            reject(ir, n, "expected built-in i64 negation");
         }
-        var magnitude = v.integer;
-        var bits = 0;
-        while magnitude > 1 {
-            if (magnitude & 1) != 0 { reject(ir, n, "expected a negative power of two"); }
-            magnitude = magnitude >> 1;
-            bits += 1;
+        if v.kind == N_INTEGER && v.integer > 0 && (v.integer & (v.integer - 1)) == 0 {
+            var magnitude = v.integer;
+            var bits = 0;
+            while magnitude > 1 {
+                magnitude = magnitude >> 1;
+                bits += 1;
+            }
+            out.append(str("S.boundary(True{}, ", bits, "n)"));
+        } else {
+            work.arithmetic = true;
+            out.append("S.calculate(S.Minus{}, False{}, S.Exact{}, S.word(0n), ");
+            expr(c, n.left, work, out);
+            out.push(')');
         }
-        out.append(str("S.boundary(True{}, ", bits, "n)"));
     } else if n.kind == N_INTEGER && n.ty == I64 && n.integer == -9223372036854775808 {
         out.append("S.boundary(True{}, 63n)");
     } else if n.kind == N_INTEGER && n.ty == U64 && n.integer < 0 {

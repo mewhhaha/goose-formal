@@ -1,0 +1,2 @@
+[{"function":"check_root_head","requires":["||",["signed>=","value",0],
+  ["&&",["sub-safe",0,"value"],["sub-safe",["i64.sub",0,"value"],1]]]}]
