@@ -9,7 +9,7 @@ from closed_terms import ClosedBook
 from changes import checked_rows, reject_ir, reject_wasm
 
 
-NAMES = {"life_storage_path", "life_for_path", "validation_zero_layout", "cg_scalar_only_import", "life_frame_for"}
+NAMES = {"life_storage_path", "life_reached", "life_for_path", "validation_zero_layout", "cg_scalar_only_import", "life_frame_for"}
 
 
 def check_examples(folder, cases):
@@ -158,4 +158,28 @@ def check(folder):
             ("continue target", "21032007240b0c01", "21032007240b0c02"),
             ("reference kind", "4207510b450d00", "4206510b450d00"),
         ], "stop")
+    elif record["function"] == "life_reached":
+        miss = "S.Good{S.Limit{True{}, 0n}}"
+        dest = "[[0n,0n,17n,0n,0n,0n,0n,Z.mask(32n)]],[[7n,4n]],0n,"
+        member = "[[0n,0n,21n,0n,0n,0n,0n,1n],[0n,0n,0n,0n,0n,0n,0n,Z.mask(32n)]],"
+        check_examples(folder, [
+            ("[],[],Z.mask(64n),True{}", True, miss),
+            ("[],[],0n,False{}", False, "S.Fault{}"),
+            (dest + "False{}", True, "S.Good{S.Word{4n}}"),
+            (dest + "True{}", True, miss),
+            (member + "[[6n,5n]],0n,True{}", True, "S.Good{S.Word{5n}}"),
+            (member + "[],0n,True{}", False, "S.Fault{}"),
+            ("[[0n,0n,22n]],[[5n]],0n,False{}", False, "S.Fault{}"),
+        ])
+        changes.append((nodes[guard["left"]], "integer", 53))
+        reject_wasm(folder, record, [
+            ("deref operator", "4217520d00", "4216520d00"),
+            ("destination test", "20042001510541000b", "20042001520541000b"),
+            ("slice kind", "4206510b054100", "4205510b054100"),
+            ("empty child result", "427f21030c03", "420021030c03"),
+        ], "stop")
+        reject_wasm(folder, record, [
+            ("wrong child cursor", "41246a410410fd17410410fd17280200ac2104",
+             "41206a410410fd17410410fd17280200ac2104"),
+        ], "next")
     reject_ir(ir, root, changes)

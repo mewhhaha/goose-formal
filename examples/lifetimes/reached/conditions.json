@@ -1,0 +1,5 @@
+[
+  {"function": "life_reached", "requires":
+    ["guarded-rows", ["field", "p", "nodes"], "left", "destination",
+      "type_id", ["field", "p", "types"], "direct"]}
+]

@@ -806,6 +806,7 @@
   {"function": "cg_scalar_only_import", "module": "codegen.goose", "proofs": "codegen/scalar-import", "contracts": "codegen/scalar-import/conditions.json"},
   {"function": "validation_zero_layout", "module": "checker_validation.goose", "proofs": "tables/zero-layout", "contracts": "tables/zero-layout/conditions.json"},
   {"function": "life_for_path", "module": "checker_lifetimes.goose", "proofs": "lifetimes/for-path", "contracts": "lifetimes/for-path/conditions.json"},
+  {"function": "life_reached", "module": "checker_lifetimes.goose", "proofs": "lifetimes/reached", "contracts": "lifetimes/reached/conditions.json"},
   {"function": "life_slice_slot_params", "module": "checker_lifetimes.goose", "proofs": "lifetimes/slice-params", "contracts": "lifetimes/slice-params/conditions.json"},
   {"function": "cg_record_initializer", "module": "codegen.goose", "proofs": "codegen/initializer",
    "contracts": "codegen/initializer/conditions.json"},

@@ -145,6 +145,35 @@ export function branchingWalk(name, call, programTables) {
         }
       }
     }
+  } else if (name === "life_reached") {
+    const types = [{kind: 7n, element: 41n}, {kind: 6n, element: -9n}, {kind: 5n, element: 99n}];
+    for (const kind of [17, 18, 21, 22]) {
+      for (const type of narrow) {
+        for (const base of narrow) {
+          const nodes = [
+            {kind, integer: 23n, left: 1, type},
+            {kind: 22, integer: 0n, left: 2, type: base},
+            {kind: 18, integer: 23n, left: -1, type: -3},
+            {kind: 21, integer: 0n, left: 7, type: -1},
+          ];
+          const {p, readOnly} = programTables(nodes, types, []);
+          readOnly(() => {
+            for (const slot of [0, 1]) {
+              const result = kind === 18 ? BigInt(type) :
+                !slot && type >= types.length ? undefined :
+                !slot && type === 0 ? 41n :
+                kind === 17 ? -1n :
+                base >= types.length ? undefined :
+                base === 0 || base === 1 ? types[base].element : -3n;
+              expect([p, 0n, slot], result, result !== -1n);
+              expect([p, 3n, slot], undefined);
+              expect([p, -1n, slot], -1n, false);
+              expect([p, 1n << 32n, slot], undefined);
+            }
+          });
+        }
+      }
+    }
   } else {
     throw Error(name);
   }

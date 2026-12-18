@@ -109,6 +109,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "ScalarImportSource.bend", "ScalarImportMachine.bend",
                      "ZeroLayoutSource.bend", "ZeroLayoutMachine.bend",
                      "ChildWalk.bend", "ChildFrame.bend", "ForPathSource.bend", "ForPathMachine.bend",
+                     "ReachedSource.bend", "ReachedMachine.bend",
                      "ArrayCalls.bend", "ArrayCompare.bend", "ArrayFrame.bend", "ArrayGuard.bend",
                      "ArrayResult.bend", "CallPath.bend",
                      "ArrayDecision.bend", "ArrayChoice.bend", "ArrayRange.bend", "ArraySource.bend",
