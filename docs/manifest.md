@@ -28,6 +28,26 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## Signed writers
+
+The proof sources in `c268748` passed full replay for **385 of 2,803**
+compiler functions (13.74%) at `goose-to-wasm` commit `2ac9298`. Of these,
+193 have no source entry condition and 192 have one. **2,418 remain
+unverified**, including 450 original M8 candidates.
+
+The [signed](../examples/emission/slice-signed) and
+[unsigned](../examples/emission/slice-unsigned) slice writers require
+ten bytes from the starting offset. The [signed instruction
+writer](../examples/emission/signed-op) proves that the eleven-byte
+private buffer covers the opcode and immediate. The emitted prefix is
+checked through the final copy. The two-group short path can encode a
+small value in more than its minimum number of bytes.
+
+All 382 previous proofs and 315 calls passed, including 186 unconditional
+calls, 102 matching entry conditions and 27 specializations. The run
+checked 264 runtime cases, five programs and the compiler self-build.
+Full replay took 1,182 seconds. M0 through M6 passed.
+
 ## Nested output
 
 Full replay at `eb433d9` verified **382 of 2,803** compiler functions
