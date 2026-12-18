@@ -162,6 +162,32 @@ def child_guards(path, caller):
     print("Bend checked both recursive guards and rejected four changed or missing contracts")
 
 
+def statements(folder):
+    """Tie both budgets and the writable receiver to a real proof, through certification."""
+    record = json.loads((folder / "receipt.json").read_text())
+    source = json.loads((folder / "capture.json").read_text())
+    rules = kernel.read_contracts(folder / "contracts.json", source)
+    proof = (folder / "Proof.bendtt").read_text()
+    bound = capture.walk_parameter(source["functions"][0])
+
+    def audit(book):
+        return kernel.exact_checks(book, record["signature"], record["wasm"], rules, None, bound)
+
+    checks = audit(proof)
+    for name in ("execution", "compiled", "certified"):
+        label = "certified" if name == "certified" else f"Target_3a_{name}"
+        statement = checks[name]
+        for old, new in (("Target_3a_queries +x1 ", "Target_3a_queries x1 "),
+                         ("Target_3a_queries +x1 ", "Target_3a_queries +x0 "),
+                         ("Semantics_3a_blank)) +x0)", "Semantics_3a_blank)) +x1)"),
+                         ("Target_3a_queries ", "other_queries ")):
+            assert statement.count(old) == 1, (name, old)
+            before = f"{label} : {statement} ="
+            after = before.replace(old, new)
+            reject(f"unexpected {label} statement", audit, proof.replace(before, after))
+    print(f"Rejected 12 altered nested statements for {record['function']}")
+
+
 def nested(path, ir, raw, caller, binary, indices):
     name = caller.evidence["function"]
     functions = caller.evidence["functions"]

@@ -1171,8 +1171,10 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                 elif wasm.get("nested"):
                     if walk is None or walk == index:
                         raise ValueError("missing independent nested traversal bound")
+                    # nested_queries consumes each table both as an input
+                    # and as a bound. BendTT records both uses explicitly.
                     runner = (f"(Wasm_3a_nested__queries Target_3a_code {slots} x{m} Target_3a_queries "
-                              f"x{index} {key} {entry} x{walk})")
+                              f"+x{index} {key} {entry} +x{walk})")
                 elif walk is not None:
                     runner = f"(Wasm_3a_walk__framed Target_3a_code {slots} x{m} x{index} {key} {entry} x{walk})"
                 elif signature["results"]:

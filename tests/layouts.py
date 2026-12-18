@@ -262,6 +262,9 @@ def flag_operations(ir, binary, root, index, bit):
 def check(report, module):
     _, ir, wasm_module, indices = load_build(report, module)
     bindings = {}
+    for entry in json.loads(module.read_text())["functions"]:
+        if entry["function"] in {"cc_image_type", "cc_variable_enum_image"}:
+            image_fields.statements(module.parent / f"function-{entry['root']}")
     searches = set()
     masks = {"cc_region_width": 20, "cc_frame_size": 21}
     for i, index in indices.items():

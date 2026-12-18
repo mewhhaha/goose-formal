@@ -78,3 +78,70 @@ export function recursiveLayout(name, call, memory, programTables, signature, wa
   for (const i of [-1, -(1n << 63n), cases.length, 1n << 32n, (1n << 63n) - 1n]) check(i, 0, false);
   console.log(`${name} passed ${queries} calls and ${faults} failed reads`);
 }
+
+// Preserve every byte outside the selected two-bit fields. A cold tag
+// resets the word once, including when a size miss writes it first.
+export function imageCaller(name, call, memory, programTables, signature, wasm) {
+  const wrapper = name === "cc_variable_enum_image";
+  const [size, search] = wasm.nested;
+  assert.equal(wasm.calls.filter(([i]) => i === size).length, 2);
+  assert.equal(wasm.calls.filter(([i]) => i === search).length, 3);
+  const old = 0x513579a0;
+  let queries = 0, faults = 0;
+  function check(i, fresh, hit = 0, sizeHit = 0) {
+    const types = cases.map(([row], k) => ({
+      ...row, memoId: fresh ? k : -1,
+      memoFlags: fresh ? old | (k === i ? (hit << 2) | sizeHit : 0) : -1,
+    }));
+    const {p, bytes} = programTables(nodes, types, []);
+    const address = k => bytes.readUInt32LE(bytes.readUInt32LE(p + k));
+    const addresses = {nodes: address(16), types: address(20)};
+    checkReceiver({signature, wasm}, memory, p, {addresses});
+    const expected = Buffer.from(bytes);
+    const [row, level, image, published = []] = cases[i] ?? [];
+    const run = () => call(p, BigInt(i));
+    const tag = k => addresses.types + k * 180 + 160;
+    const initial = fresh ? old : 0;
+    let answer = 0;
+    if (row && (!wrapper || row.kind === 9)) {
+      if (hit) {
+        answer = Number(hit === 2);
+      } else {
+        const container = row.kind === 8 || row.kind === 9;
+        const sizeCode = sizeHit || (container && level !== null ? level + 1 : 0);
+        const needSize = container && !sizeHit;
+        const needImage = row.kind === 8 && sizeCode === 2;
+        if ((needSize && level === null) || (needImage && image === null)) {
+          assert.throws(run, /unreachable|unexpected import call/);
+          ++faults;
+          return;
+        }
+        if (needSize) {
+          for (const k of published) {
+            expected.writeInt32LE(k, tag(k));
+            expected.writeUInt32LE(initial | (cases[k][1] + 1), tag(k) + 4);
+          }
+        }
+        if (row.kind === 5) answer = Number(row.array === 1 || (row.array === 2 && row.count < 0));
+        if (row.kind === 9) answer = Number(sizeCode === 2);
+        if (needImage) answer = image;
+        expected.writeInt32LE(i, tag(i));
+        expected.writeUInt32LE(initial | sizeCode | ((answer + 1) << 2), tag(i) + 4);
+      }
+    }
+    for (let step = 0; step < 2; ++step) {
+      const label = `${name} key ${i} tag ${fresh} image ${hit} size ${sizeHit}`;
+      assert.equal(run(), answer, label);
+      assert.equal(memory.buffer, bytes.buffer);
+      assert(bytes.equals(expected), `${label} changed unexpected bytes`);
+      ++queries;
+    }
+  }
+  for (let i = 0; i < cases.length; ++i) {
+    check(i, false);
+    for (const code of [0, 1, 2, 3]) check(i, true, code);
+    for (const code of [1, 2, 3]) check(i, true, 0, code);
+  }
+  for (const i of [-1, -(1n << 63n), cases.length, 1n << 32n, (1n << 63n) - 1n]) check(i, false);
+  console.log(`${name} passed ${queries} calls and ${faults} failed reads`);
+}
