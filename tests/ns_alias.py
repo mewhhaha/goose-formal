@@ -1,10 +1,12 @@
 """Cross-check matching, invalid token ranges and nested loop binding."""
 import json
+from pathlib import Path
+import subprocess
 
 from trusted import contracts, kernel
 
 from branch_walks import check_examples
-from changes import checked_rows, reject_ir
+from changes import checked_rows, reject_ir, reject_wasm
 
 
 def ranges(folder, captured):
@@ -89,3 +91,26 @@ def source(folder):
                          (nodes[index["right"]], "symbol", -1),
                          (nodes[step["left"]], "symbol", item["symbol"]),
                          (scope, "symbol", -1)])
+
+
+def check(folder):
+    source(folder)
+    subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
+    record = json.loads((folder / "receipt.json").read_bytes())
+    reject_wasm(folder, record, [
+        ("copy width", "41c000fc0a0000", "41c100fc0a0000"),
+        ("wrong node kind", "ac4202520d00", "ac4203520d00"),
+        ("alias flag", "4220834200510d00", "4221834200510d00"),
+        ("compare next as token", "41146a410410fd17", "41206a410410fd17"),
+    ], "stop")
+    reject_wasm(folder, record, [("scope", "41386a410410fd17", "41146a410410fd17")], "branch0")
+    reject_wasm(folder, record, [("next", "41206a410410fd17", "41146a410410fd17")], "next")
+    reject_wasm(folder, record, [
+        ("admit zero key", "41004c0d002007412010fd17", "4100480d002007412010fd17"),
+    ], "read_both", callee="same_name")
+    reject_wasm(folder, record, [
+        ("byte loop bound", "200c200d5a0d012008", "200c200d560d012008"),
+    ], "short", callee="same_name")
+    reject_wasm(folder, record, [
+        ("nonempty loop bound", "200c200d5a0d012007", "200c200d560d012007"),
+    ], "step", callee="same_name")

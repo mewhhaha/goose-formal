@@ -2918,50 +2918,60 @@ def call_limit(action: Invocation, caller: Nat, segment: Nat) -> Nat:
     case Ordinary{entry}:
       caller
 
-def drive(~advance: Instr -> Stack -> Locals -> State -> Nat -> Nat -> Flow,
+def dispatch(~advance: Instr -> Stack -> Locals -> State -> Nat -> Nat -> Flow,
           ~handle: Code -> Locals -> State -> Flow -> Nat -> Nat -> Flow,
-            +code: Code, f: Flow, +m: Nat, +limit: Nat, +inner: Nat, +budget: Nat) -> Flow:
+          ~after: Code -> Nat -> Stack -> State -> Locals -> Nat -> Flow -> Flow,
+          +code: Code, f: Flow, +m: Nat, +limit: Nat, +inner: Nat, +budget: Nat) -> Flow:
   match code f:
     case End{} x:
       x
     case c Fork{b, l, r}:
-      Fork{b, drive(~advance,~handle, c, l, m, limit, inner, budget), drive(~advance,~handle, c, r, m, limit, inner, budget)}
+      Fork{b, dispatch(~advance,~handle,~after, c, l, m, limit, inner, budget), dispatch(~advance,~handle,~after, c, r, m, limit, inner, budget)}
     case _ Jump{d, ls, state}:
       Jump{d, ls, state}
     case _ Exited{x, state}:
       Exited{x, state}
     case Step{i, tail} Run{ls, s, state}:
-      drive(~advance,~handle, tail, advance(i, s, ls, state, m, budget), m, limit, inner, budget)
+      dispatch(~advance,~handle,~after, tail, advance(i, s, ls, state, m, budget), m, limit, inner, budget)
     case Block{body, tail} Run{ls, saved, state}:
-      drive(~advance,~handle, tail, restore(saved, leave(drive(~advance,~handle, body, Run{ls, EmptyStack{}, state}, m, limit, inner, budget))), m, limit, inner, budget)
+      dispatch(~advance,~handle,~after, tail, restore(saved, leave(dispatch(~advance,~handle,~after, body, Run{ls, EmptyStack{}, state}, m, limit, inner, budget))), m, limit, inner, budget)
     case Loop{+body, tail} Run{+ls, EmptyStack{}, +state}:
-      first = drive(~advance,~handle, body, Run{ls, EmptyStack{}, state}, m, limit, inner, budget)
-      drive(~advance,~handle, tail, handle(body, ls, state, first, m, limit), m, limit, inner, budget)
-    case Call{index, +arity, +body, tail} Run{+ls, +stack, state}:
+      first = dispatch(~advance,~handle,~after, body, Run{ls, EmptyStack{}, state}, m, limit, inner, budget)
+      dispatch(~advance,~handle,~after, tail, handle(body, ls, state, first, m, limit), m, limit, inner, budget)
+    case Call{index, +arity, +body, tail} Run{+ls, +stack, +state}:
       +context = invoke(body, arity, stack, state, shared(ls))
-      called = drive(~advance,~handle, body, call_entry(context,inner), m,
+      called = dispatch(~advance,~handle,~after, body, call_entry(context,inner), m,
                        call_limit(context,limit,inner), inner, unallocated(context,budget))
-      drive(~advance,~handle, tail, restore(pending(arity, stack), return_to(context, called, ls)), m, limit, inner, budget)
+      normal = restore(pending(arity, stack), return_to(context, called, ls))
+      dispatch(~advance,~handle,~after,tail,after(body,arity,stack,state,ls,m,normal),m,limit,inner,budget)
     case IfVoid{yes, tail} Run{ls, Push{Flag{b}, saved}, state}:
       +state : Flow = Run{ls, EmptyStack{}, state}
-      drive(~advance,~handle, tail, restore(saved, leave(Fork{b, drive(~advance,~handle, yes, state, m, limit, inner, budget), state})), m, limit, inner, budget)
+      dispatch(~advance,~handle,~after, tail, restore(saved, leave(Fork{b, dispatch(~advance,~handle,~after, yes, state, m, limit, inner, budget), state})), m, limit, inner, budget)
     case IfElse{yes, no, tail} Run{ls, Push{Flag{b}, saved}, state}:
       # Each arm has an empty input/output stack and one label.
       # Restore the enclosing operands only on normal completion.
       +start : Flow = Run{ls, EmptyStack{}, state}
-      paths : Flow = Fork{b,drive(~advance,~handle,yes,start,m,limit,inner,budget),
-                            drive(~advance,~handle,no,start,m,limit,inner,budget)}
-      drive(~advance,~handle,tail,restore(saved,leave(paths)),m,limit,inner,budget)
+      paths : Flow = Fork{b,dispatch(~advance,~handle,~after,yes,start,m,limit,inner,budget),
+                            dispatch(~advance,~handle,~after,no,start,m,limit,inner,budget)}
+      dispatch(~advance,~handle,~after,tail,restore(saved,leave(paths)),m,limit,inner,budget)
     case If64{yes, no, tail} Run{ls, Push{Flag{b}, s}, state}:
       +state : Flow = Run{ls, s, state}
-      paths : Flow = Fork{b, drive(~advance,~handle, yes, state, m, limit, inner, budget), drive(~advance,~handle, no, state, m, limit, inner, budget)}
-      drive(~advance,~handle, tail, leave(paths), m, limit, inner, budget)
+      paths : Flow = Fork{b, dispatch(~advance,~handle,~after, yes, state, m, limit, inner, budget), dispatch(~advance,~handle,~after, no, state, m, limit, inner, budget)}
+      dispatch(~advance,~handle,~after, tail, leave(paths), m, limit, inner, budget)
     case If32{yes, no, tail} Run{ls, Push{Flag{b}, s}, state}:
       +state : Flow = Run{ls, s, state}
-      paths : Flow = Fork{b, drive(~advance,~handle, yes, state, m, limit, inner, budget), drive(~advance,~handle, no, state, m, limit, inner, budget)}
-      drive(~advance,~handle, tail, leave(paths), m, limit, inner, budget)
+      paths : Flow = Fork{b, dispatch(~advance,~handle,~after, yes, state, m, limit, inner, budget), dispatch(~advance,~handle,~after, no, state, m, limit, inner, budget)}
+      dispatch(~advance,~handle,~after, tail, leave(paths), m, limit, inner, budget)
     case _ _:
       Trap{}
+
+def ordinary_call(body: Code, arity: Nat, stack: Stack, state: State, ls: Locals, m: Nat, normal: Flow) -> Flow:
+  normal
+
+def drive(~advance: Instr -> Stack -> Locals -> State -> Nat -> Nat -> Flow,
+          ~handle: Code -> Locals -> State -> Flow -> Nat -> Nat -> Flow,
+            +code: Code, f: Flow, +m: Nat, +limit: Nat, +inner: Nat, +budget: Nat) -> Flow:
+  dispatch(~advance,~handle,~ordinary_call,code,f,m,limit,inner,budget)
 
 def machine(~handle: Code -> Locals -> State -> Flow -> Nat -> Nat -> Flow,
             +code: Code, f: Flow, +m: Nat, +limit: Nat, +inner: Nat, +budget: Nat) -> Flow:
@@ -3061,20 +3071,23 @@ def scheduled(remaining: Nat, body: Code, ls: Locals, state: State, m: Nat) -> F
 # Re-execute the exact quoted body on each branch to the loop header.
 # Only this edge consumes budget. A deeper branch exits the loop, and
 # the enclosing block consumes its own label separately.
-def rounds(+fuel: Nat, +body: Code, f: Flow, +m: Nat) -> Flow:
+def rounds_by(~turn: Nat -> Code -> Locals -> State -> Nat -> Flow,+fuel: Nat, +body: Code, f: Flow, +m: Nat) -> Flow:
   match fuel f:
     case k Fork{b, yes, no}:
       +k : Nat = k
-      Fork{b,rounds(k,body,yes,m),rounds(k,body,no,m)}
+      Fork{b,rounds_by(~turn,k,body,yes,m),rounds_by(~turn,k,body,no,m)}
     case 0n Jump{0n, ls, state}:
       Trap{}
     case 1n+n Jump{0n, ls, state}:
       +n = n
-      rounds(n,body,scheduled(n,body,resume_locals(body,ls),state,m),m)
+      rounds_by(~turn,n,body,turn(n,body,resume_locals(body,ls),state,m),m)
     case _ Jump{1n+d, ls, state}:
       Jump{d,ls,state}
     case _ other:
       other
+
+def rounds(fuel: Nat, body: Code, f: Flow, m: Nat) -> Flow:
+  rounds_by(~scheduled,fuel,body,f,m)
 
 # An unsigned counter loop may enter once for each element and
 # once more to test for completion. An extra backedge still traps.
@@ -3134,10 +3147,90 @@ def run_with(code: Code, locals: Locals, m: Nat, limit: Nat) -> S.Value:
   +code = code
   run_in(code,locals,m,limit,allowance(code))
 
+# A predicate evaluated below a copied record cannot borrow the
+# enclosing frame. Inspect both arms and direct callees, even if an
+# argument would short circuit one of them. A normal return must also
+# restore the incoming stack pointer (checked by observe).
+def reads_only(code: Code) -> Bool:
+  match code:
+    case End{}: True{}
+    case Step{ReadFrame{},_}: False{}
+    case Step{WriteFrame{},_}: False{}
+    case Step{Store32{_},_}: False{}
+    case Step{StoreField{_,_},_}: False{}
+    case Step{StoreByte{},_}: False{}
+    case Step{StoreHalf{},_}: False{}
+    case Step{Store64{},_}: False{}
+    case Step{StoreBytes64{},_}: False{}
+    case Step{StoreNext64{},_}: False{}
+    case Step{StorePair{},_}: False{}
+    case Step{Copy{},_}: False{}
+    case Step{Fill{},_}: False{}
+    case Step{Grow{},_}: False{}
+    case Step{ResetBuckets{},_}: False{}
+    case Step{ResetPageStart{},_}: False{}
+    case Step{ResetPageEnd{},_}: False{}
+    case Step{RestoreMark{},_}: False{}
+    case Step{_,next}: reads_only(next)
+    case Block{body,next}: Bool.and(reads_only(body),reads_only(next))
+    case Loop{body,next}: Bool.and(reads_only(body),reads_only(next))
+    case IfVoid{body,next}: Bool.and(reads_only(body),reads_only(next))
+    case If32{yes,no,next}: Bool.and(reads_only(yes),Bool.and(reads_only(no),reads_only(next)))
+    case If64{yes,no,next}: Bool.and(reads_only(yes),Bool.and(reads_only(no),reads_only(next)))
+    case IfElse{yes,no,next}: Bool.and(reads_only(yes),Bool.and(reads_only(no),reads_only(next)))
+    case Call{_,_,body,next}: Bool.and(reads_only(body),reads_only(next))
+
+def return_bit(v: S.Value, ls: Locals, state: State) -> Flow:
+  match v:
+    case S.Good{S.Bit{b}}: Run{ls,Push{Flag{b},EmptyStack{}},state}
+    case _: Trap{}
+
+# For a record and two indices, run the complete quoted comparison
+# with its own counted loops. The caller retains its locals and the
+# snapshot. No frame address or pending operand crosses this boundary.
+def predicate_call(body: Code, arity: Nat, stack: Stack, state: State, ls: Locals, m: Nat, normal: Flow) -> Flow:
+  match arity stack state:
+    case 3n Push{Long{j},Push{Long{i},Push{Record{ptr,0n,fields},EmptyStack{}}}} Copying{Saved{},top,row}:
+      +body = body
+      +ls = ls
+      args : Locals = SetAt{2n,Long{j},SetAt{1n,Long{i},SetAt{0n,Record{ptr,0n,fields},shared(ls)}}}
+      Bool.pick(Flow,reads_only(body),
+        return_bit(run_with(body,args,m,10n),ls,Copying{Saved{},top,row}),Trap{})
+    case _ _ _: normal
+
+def copy_iteration(body: Code, ls: Locals, state: State, m: Nat) -> Flow:
+  # Permit offsets within the current frame. No additional space
+  # can be allocated, and each load still needs an initialized field.
+  match state:
+    case Copying{sp,+top,row}:
+      start : Flow = Run{ls,EmptyStack{},Copying{sp,top,row}}
+      dispatch(~advance_step,~nested,~predicate_call,body,start,m,0n,0n,top)
+    case other: iteration(body,ls,other,m)
+
+def copy_step(n: Nat, body: Code, ls: Locals, state: State, m: Nat) -> Flow:
+  match n:
+    case 0n: copy_iteration(body,ls,state,m)
+    case 1n+_: copy_iteration(body,ls,state,m)
+
+def copy_rounds(n: Nat, body: Code, f: Flow, m: Nat) -> Flow:
+  rounds_by(~copy_step,n,body,f,m)
+
+def copy_loop(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
+  match body:
+    case Step{Get{i},Step{False32{},Step{LtS32{},rest}}}:
+      copy_rounds(limit,Step{Get{i},Step{False32{},Step{LtS32{},rest}}},Jump{0n,ls,state},m)
+    case other: bounded(other,ls,state,first,m,limit)
+
+def copy_walk(+code: Code, +ls: Locals, m: Nat, +limit: Nat) -> S.Value:
+  start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
+  observe(machine(~copy_loop,code,start,m,limit,limit,allowance(code)))
+
 # Follow the quoted instructions, with room for one visit per row
 # and a final condition check. Every taken backedge consumes budget.
 def walk(code: Code, locals: Locals, m: Nat, table: List<&2,List<&2,Nat>>) -> S.Value:
-  run_with(code,locals,m,1n+S.rows(table))
+  match code:
+    case Step{ReadFrame{},tail}: copy_walk(Step{ReadFrame{},tail},locals,m,1n+S.rows(table))
+    case other: run_with(other,locals,m,1n+S.rows(table))
 
 # The audited signature supplies exactly one exclusive, fixed-length
 # table. Other tables are read-only and disjoint from this payload.

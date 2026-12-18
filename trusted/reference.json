@@ -1351,6 +1351,14 @@
         "Wasm.bend": "2e315bf3495d474839c03b92086915ed920d47cefa30b784ce37316d2f9e2d80",
         "Encode.bend": "a93de464ec6d0905499dcd25dc2c55ea99b24cc9bd17f18b53893040deadad0a"
       }
+    },
+    {
+      "declarations": 485,
+      "kernel_sha256": "e92c73e59be2a7675a8508595e8fa25cff3cd34f0e91398c0c23ba5197c362a5",
+      "files": {
+        "Wasm.bend": "256b17964f742d76ee9517c02adc1375ff9fafa2af6993acabcbf991ff201f60",
+        "Encode.bend": "a93de464ec6d0905499dcd25dc2c55ea99b24cc9bd17f18b53893040deadad0a"
+      }
     }
   ],
   "contracts": [

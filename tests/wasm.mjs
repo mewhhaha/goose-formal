@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { branchingWalk } from "./branch_walks.mjs";
+import { namespaceAliases } from "./ns_alias.mjs";
 import { checkRowPush } from "./row_push.mjs";
 import { declDiverges, guardedWalk, initializer, lifetimeWalk } from "./narrow_walks.mjs";
 import { arrayDisjoint, codegenQuery } from "./codegen_queries.mjs";
@@ -159,7 +160,7 @@ function programTables(nodes, types, symbols, destinations) {
   }
   rows(16, 1053, 64, nodes, [["integer", 0], ["flags", 8], ["kind", 16, 32], ["token", 20, 32], ["first", 24, 32], ["last", 28, 32],
                             ["next", 32, 32], ["left", 36, 32], ["right", 40, 32], ["third", 44, 32],
-                            ["type", 48, 32], ["symbol", 52, 32], ["aux", 60, 32]]);
+                            ["type", 48, 32], ["symbol", 52, 32], ["scope", 56, 32], ["aux", 60, 32]]);
   rows(20, 1093, 180, types, [["kind", 0], ["element", 8], ["count", 16], ["declaration", 24], ["first", 32],
                                ["flags", 40], ["size", 56], ["array", 72], ["storage", 80],
                                ["length", 88], ["pool", 104], ["indexType", 112], ["memo", 152],
@@ -945,6 +946,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     }
   });
   console.log(name, "passed", count, "field and symbol selections and", faults, "faults");
+} else if (name === "parse_find_ns_alias") {
+  namespaceAliases(call, programTables, instance.exports, wasm);
 } else if (name === "cg_decl_diverges") {
   declDiverges(call, programTables);
 } else if (["life_storage_path", "check_function_cutoff", "opt_unwrap_wide_cast", "life_reached", "life_for_path", "validation_zero_layout", "cg_scalar_only_import", "life_frame_for"].includes(name)) {

@@ -3,7 +3,6 @@ import ./Semantics.bend as S
 import ./Signed.bend as Z
 import ./Cursor32.bend as D
 import ./Model.bend as M
-import ./Safety.bend as Safety
 import ./Bits.bend as Bit
 import ./Names.bend as N
 
@@ -48,7 +47,7 @@ def result(+data: List<&2,Nat>, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2
   start(aliases,Cmp.is_lt(Z.compare(root,0n)),Nat.is_lt(root,S.rows(ys)),
     scan(1n+S.rows(ys),data,xs,ys,token,D.value(ys,root,4n)))
 
-# This agreement includes faults. Safety.total separately requires
+# This agreement includes faults. Totality separately requires
 # ordered ranges within p.text for every token on an enabled search
 # with nonnegative root, even if a particular match skips the bytes.
 law lookup:

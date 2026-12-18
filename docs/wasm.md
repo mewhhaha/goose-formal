@@ -669,6 +669,33 @@ compares the two implementations with their respective compiled code,
 requiring the signed result to come from `i32.extend8_s`. The interpreter
 represents that signed value by the low byte and an explicit signed tag.
 
+### A byte comparison inside a table search
+
+The [namespace alias search](../examples/parser/ns-alias/LAWS.bend)
+returns the scope of the first matching alias or `-1`. Its
+[entry condition](../examples/parser/ns-alias/conditions.json) accepts
+a disabled search or a negative root immediately. Otherwise it requires
+an existing root, an acyclic chain through the first child and next
+links, and valid token spans. `valid-views` checks two signed i32
+columns against a byte field in the same record. Every row must satisfy
+`0 <= start <= end <= length` after widening. A malformed token can therefore exclude a
+search that would never inspect that token.
+
+The outer loop copies one 64-byte node into an allocated frame. The
+[interpreter](../src/Wasm.bend) permits reads of initialized fields
+within the reservation. At a comparison call with a record and two
+indices, it checks that the quoted body and all nested callees cannot
+access the frame or store through memory. It runs that body with its
+own counted byte loops. Returning requires a Boolean and a restored
+stack pointer. Only then can the caller inspect the copied scope or
+advance to the next row. The [comparison proof](../src/NameExecution.bend)
+also checks the standalone `same_name` body.
+
+[Native checks](../tests/ns_alias.mjs) compare the returned scope,
+the last copied row and the bytes outside the frame. The
+[mutation checks](../tests/ns_alias.py) cover the copy width, kind,
+flag, token, scope, next link, interned key and both byte-loop bounds.
+
 ## Integer reads
 
 `make words` checks the compiled integer readers against a
