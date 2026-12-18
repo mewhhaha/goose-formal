@@ -28,6 +28,31 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## Signed roots and identifier keys
+
+At `5564aa4`, full `-O2` replay verified **353 of 2,803**
+compiler functions (12.59%) at `goose-to-wasm` commit `2ac9298`.
+Of these, 173 have no source entry condition and 180 have one.
+**2,450 remain unverified**. All 353 projected declarations at that
+revision have source and optimized Wasm proofs. Of the original M8
+candidates, 467 still lack a proof.
+
+[Root lookup](../examples/checker/root-head/LAWS.bend) decodes signed
+node and symbol IDs. Its entry condition excludes negation of the
+minimum signed i64. [Identifier keys](../examples/tokens/ident-key/LAWS.bend)
+return a negative interned ID or the low 31 bits of a byte hash.
+The [entry condition](../examples/tokens/ident-key/conditions.json)
+requires a valid byte range only when the token text is read.
+The [loop proof](../src/KeyLoop.bend) relates the optimized loads to the
+original text at the selected offset. Runtime checks covered 135 root
+lookups and 260 identifier cases, including 90 expected read faults.
+
+The full run retained all 351 earlier proofs. All 311 captured calls
+(183 unconditional, 101 matching entry conditions and 27 specialization
+calls), 264 runtime cases, five compiled programs, the compiler self-build
+and M0 through M6 passed. The compiler run took 551 seconds and full
+replay took another 697.
+
 ## Namespace alias lookup
 
 At `4b3677e`, full `-O2` replay verified **351 of 2,803**
