@@ -1,0 +1,1 @@
+[{"function": "four_bytes", "requires": ["mul-safe", "a", 4]}]

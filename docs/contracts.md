@@ -157,7 +157,8 @@ the product under the same overflow policy. Use signed i64 operands or
 integer literals. For i32 parameters use `["widen", x]` first.
 
 For a complete example, run the [signed product plan](../examples/products/plan.json).
-It verifies two variable factors and constant strides in either position.
+Its ten functions cover variable factors, 0, 1, 2, 4, 8, 16 and 2^32.
+The doubling and 2^32 cases exercise both operand orders.
 The proof search splits the successful and overflowing paths at the
 product test. Bend checks that the program, the guard and the return
 expression use the same operands.

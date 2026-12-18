@@ -2,5 +2,11 @@
   {"function": "multiply", "contracts": "multiply.json", "returns": ["i64.mul", "a", "b"]},
   {"function": "left_stride", "contracts": "left_stride.json", "returns": ["i64.mul", 4294967296, "a"]},
   {"function": "right_stride", "contracts": "right_stride.json", "returns": ["i64.mul", "a", 4294967296]},
-  {"function": "chunk_offset", "contracts": "chunk_offset.json", "returns": ["i64.mul", "a", 16]}
+  {"function": "chunk_offset", "contracts": "chunk_offset.json", "returns": ["i64.mul", "a", 16]},
+  {"function": "four_bytes", "contracts": "four_bytes.json", "returns": ["i64.mul", "a", 4]},
+  {"function": "eight_bytes", "contracts": "eight_bytes.json", "returns": ["i64.mul", "a", 8]},
+  {"function": "double_left", "contracts": "double_left.json", "returns": ["i64.mul", 2, "a"]},
+  {"function": "double_right", "contracts": "double_right.json", "returns": ["i64.mul", "a", 2]},
+  {"function": "unit_stride", "contracts": "unit_stride.json", "returns": ["i64.mul", "a", 1]},
+  {"function": "zero_stride", "contracts": "zero_stride.json", "returns": ["i64.mul", "a", 0]}
 ]

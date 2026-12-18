@@ -1,4 +1,8 @@
 import Base
+import ./Bits.bend as B
+import ./Hash.bend as H
+import ./Quotient.bend as Q
+import ./Shift.bend as Left
 import ./Semantics.bend as S
 import ./Signed.bend as Z
 import ./Token.bend as T
@@ -16,6 +20,36 @@ def factor(+x: Nat,+bits: Nat) ->
   match x:
     case 0n: ({==},{==})
     case 1n++i: same_factor(1n+i,Z.weight(bits),S.factor(1n+i,bits),{==})
+
+# A left shift is a product by a power of two with the high bits
+# discarded. For Wasm i64.shl the exponent is the low six count bits.
+law shifted:
+  for +n: Nat
+  for +k: Nat
+  for +x: Nat
+  {S.multiply(n,x,Z.weight(k)) == B.low(n,B.shift(k,x)) : Nat}
+
+def shifted(n,k,x):
+  +n = n
+  +k = k
+  +x = x
+  %Equal.sym(Nat,S.multiply(n,x,Z.weight(k)),Nat.mod(Nat.mul(x,Z.weight(k)),Z.weight(n)),H.product(n,x,Z.weight(k))) :
+    {_ == B.low(n,B.shift(k,x)) : Nat}
+  %Q.product(k,x) : {Nat.mod(_,Z.weight(n)) == B.low(n,B.shift(k,x)) : Nat}
+  Left.low(n,B.shift(k,x))
+
+def residue(+x: Nat,+k: Nat,p:
+    {S.product_fits(x,S.factor(x,k)) == S.product_fits(x,Z.weight(k)) : Bool} &
+    {S.multiply(64n,x,S.factor(x,k)) == S.multiply(64n,x,Z.weight(k)) : Nat}) ->
+  {S.multiply(64n,x,S.factor(x,k)) == S.multiply(64n,x,Z.weight(k)) : Nat}:
+  (_,value) = p
+  value
+
+def shifted_factor(+x: Nat,+count: Nat) ->
+  {S.multiply(64n,x,S.factor(x,B.low(6n,count))) == B.low(64n,B.shift(B.low(6n,count),x)) : Nat}:
+  +k = B.low(6n,count)
+  Equal.trans(Nat,S.multiply(64n,x,S.factor(x,k)),S.multiply(64n,x,Z.weight(k)),B.low(64n,B.shift(k,x)),
+    residue(x,k,factor(x,k)),shifted(64n,k,x))
 
 # The exact product is +n or -n. The nonnegative range ends at
 # 2^63 - 1 while the negative range includes -2^63.

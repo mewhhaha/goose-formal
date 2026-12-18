@@ -317,7 +317,10 @@ magnitude can equal 2^63. With equal signs, it must be smaller. The
 machine multiplies the original bit patterns modulo 2^64. A compact
 power-of-two stride can stay symbolic until the other factor is known.
 `Product.factor` proves that the zero shortcut preserves both the overflow
-test and the residue.
+test and the residue. `Product.shifted` proves that multiplication by
+2^k gives the same low bits as a left shift by k. `Product.shifted_factor`
+uses Wasm's low six count bits for i64. The captured stride calculations
+in these examples use actual `i64.mul` instructions.
 
 Four uses in the compiler illustrate how the entry conditions compose.
 

@@ -1,0 +1,1 @@
+[{"function": "unit_stride", "requires": ["mul-safe", "a", 1]}]

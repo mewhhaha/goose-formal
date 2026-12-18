@@ -282,7 +282,13 @@ def condition(expr, args):
                                        for kind, arg in zip(kinds, expr[1:])),
                 f"{op} expects two signed i64 operands")
         check = op == "mul-safe"
-        return ("bit" if check else "i64"), ("G.Binary", ("S.SignedMul", ("True" if check else "False",)), *terms)
+        kind = "bit" if check else "i64"
+        test = ("True" if check else "False",)
+        # Match the checked lowering of 2 * name. Reading a bound
+        # parameter twice has no effects and no additional precondition.
+        if expr[1] == 2 and terms[1][0] == "G.Name":
+            return kind, ("G.Compute", ("S.Plus",), test, terms[1], terms[1])
+        return kind, ("G.Binary", ("S.SignedMul", test), *terms)
     if op in ("add-safe", "sub-safe", "i64.add", "i64.sub"):
         require(len(kinds) == 2 and all(kind == "i64" or type(arg) is int
                                        for kind, arg in zip(kinds, expr[1:])),

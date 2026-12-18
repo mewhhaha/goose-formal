@@ -4373,7 +4373,9 @@ class Projection:
                     and factor["type_id"] == value["type_id"] == 5
                     and factor["coerced_type"] == value["coerced_type"] == -1,
                     "expected an unconverted i64 product")
-            if factor["kind"] == 17 and value["kind"] == 12 and value["integer"] in (4, 8):
+            owner = bindings.get(factor["symbol"], {}).get("owner")
+            if (factor["kind"] == 17 and value["kind"] == 12 and value["integer"] in (4, 8)
+                    and self.functions.get(owner, {}).get("writer")):
                 stride = value["integer"]
                 require(row(self.tokens, value["token"])["text"] == str(stride)
                         and term(n["right"]) == f"G.Integer{{{stride}n}}", "expected an i64 word stride")

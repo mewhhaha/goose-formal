@@ -317,6 +317,10 @@ def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=Fals
             if op == 0x7e and ops and ops[-1].startswith("W.Step{W.Get{"):
                 double = len(ops) >= 2 and ops[-2] == "W.Step{W.Const64{2n}"
                 view = "Double64{}" if double else "Product64{}"
+            elif op == 0x7e and ops and ops[-1] == "W.Step{W.Const64{1n}" and (
+                    len(ops) < 2 or ops[-2] != "W.Step{W.Extend32{}"):
+                # The identity view belongs to zero-extended byte counts.
+                view = "Product64{}"
             else:
                 view = instruction(r, op, images, byte_result)
             ops.append("W.Step{W." + view)

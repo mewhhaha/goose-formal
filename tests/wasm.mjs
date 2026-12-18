@@ -1314,8 +1314,11 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
       assert.equal(call(a, b), Number(low <= result && result <= high));
     }
   }
-} else if (["multiply", "left_stride", "right_stride", "chunk_offset"].includes(name)) {
-  const factors = {left_stride: 1n << 32n, right_stride: 1n << 32n, chunk_offset: 16n};
+} else if (["multiply", "left_stride", "right_stride", "chunk_offset", "four_bytes", "eight_bytes",
+            "double_left", "double_right", "unit_stride", "zero_stride"].includes(name)) {
+  const factors = {left_stride: 1n << 32n, right_stride: 1n << 32n, chunk_offset: 16n,
+                   four_bytes: 4n, eight_bytes: 8n, double_left: 2n, double_right: 2n,
+                   unit_stride: 1n, zero_stride: 0n};
   const values = [ids[0], ids.at(-1), -17n, -2n, -1n, 0n, 1n, 2n, 17n];
   let exact = 0, wrapping = 0;
   for (const factor of name === "multiply" ? values : [factors[name]]) {
@@ -1334,7 +1337,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
       else wrapping++;
     }
   }
-  assert(exact && wrapping);
+  assert(exact);
+  assert.equal(wrapping > 0, name !== "unit_stride" && name !== "zero_stride");
   console.log(name, exact, "in range and", wrapping, "wrapping cases");
 } else if (["add", "subtract", "cg_binding_result_type", "cg_align"].includes(name)) {
   const high = (1n << 63n) - 1n, low = -high - 1n;
