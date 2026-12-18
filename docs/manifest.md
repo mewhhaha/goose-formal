@@ -28,6 +28,35 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## Signed cursors and recursive image callers
+
+At `e904faa`, full `-O2` replay verified **342 of 2,803**
+compiler functions (12.20%) at `goose-to-wasm` commit `2ac9298`.
+Of these, 173 have no source entry condition and 169 have one.
+**2,461 remain unverified**. This replay covers all 342 declarations
+accepted by that revision's source projection. The original M8
+set has 478 outstanding declarations.
+
+The [type query](../examples/memo/image_type/LAWS.bend) and
+[variable enum query](../examples/memo/variable_enum_image/LAWS.bend)
+brought full replay to 339 at `3de4484`. The two proofs use the
+[image search](#recursive-image-search) on fields and array
+elements. The compiler run took 540 seconds and replay took 660.
+
+Three more searches check [namespace declarations](../examples/tables/namespace-in/LAWS.bend),
+[self references](../examples/codegen/has-self/LAWS.bend) and
+[slice parameters](../examples/lifetimes/slice-params/LAWS.bend).
+Their [tests](../tests/narrow_walks.mjs) include signed sentinels,
+early exits that skip invalid reads and out-of-bounds inputs.
+The [mutation tests](../tests/narrow_walks.py) rejected 21 changed
+IR inputs, six changed contracts and ten type-correct changes to Wasm.
+
+Both runs checked all 305 captured caller–callee pairs (180
+unconditional, 99 matching preconditions and 26 specialization calls).
+The 264 runtime cases, five compiled programs, compiler self-build and
+M0 through M6 passed in both. The 342-function compiler run took
+516 seconds and replay took 700.
+
 ## Recursive image search
 
 At `7ae37b4`, the full `-O2` replay verified **337 of 2,803**
