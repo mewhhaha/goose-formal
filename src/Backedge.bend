@@ -114,7 +114,7 @@ law range_preserves:
    W.get(ls,key) : W.Slot}
 
 def range_preserves(i,j,ops,ls,key):
-  prefix_preserves(W.counted_prefix(i,j),ls,key)
+  prefix_preserves(W.counted_prefix(i,1n+j),ls,key)
 
 law header_preserves:
   for i: Nat

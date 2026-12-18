@@ -138,7 +138,16 @@ def record_output(function):
 
 
 def walk_parameter(function):
-    """The projected table that supplies the row count for a terminal walk."""
+    """Find the projected table or direct slice supplying a terminal walk's budget."""
+    if "span" in function:
+        slot = function["span"]
+        require(type(slot) is int and slot in function["slots"] and not projected_records(function)
+                and not function.get("writer") and not function.get("reference") and "walk" not in function,
+                "invalid slice traversal binding")
+        pos = function["slots"].index(slot)
+        ty = function["params"][pos]
+        require(ty == 12 or ty in dict(function.get("integer_slices", [])), "expected a slice traversal bound")
+        return pos
     if "walk" not in function:
         return None
     index = 0
@@ -245,6 +254,8 @@ class Capture:
             return f"W.grow_record({args})"
         if self.writer and self.writer.get("growth"):
             return f"W.grow{8 * self.writer['growth']}({args})"
+        if "span" in self.evidence["functions"][0]:
+            return f"W.span({args}, {bound}n)"
         return f"W.walk({args}, p{bound})" if bound is not None else f"W.run({args})"
 
     def rows_json(self):
@@ -492,6 +503,7 @@ class Projection:
         self.read_tables = set()
         self.edits = {}
         self.revising = set()
+        self.signed_ranges = set()
         self.scalar_exits = set()
         self.components = {}
         self.projection = {}
@@ -2619,6 +2631,11 @@ class Projection:
         return False
 
     def statements(self, fn, statements, results, scope, prefixes, *, nested=False):
+        # In a signed range, computing an end position is not a
+        # byte read. A guard may reject it before any load is due.
+        if not nested and any(n["kind"] == 29 and row(self.nodes, n["left"])["kind"] == 46
+                              for n in statements):
+            self.signed_ranges.add(fn["id"])
         pending = iter(statements[:-1])
         early_appends = 0
         for n in pending:
@@ -3113,11 +3130,26 @@ class Projection:
                     and source["token"] == loop["token"] and source["first"] == source["third"] == -1
                     and source["next"] == source["symbol"] == source["coerced_type"] == source["captures"] == -1
                     and get(source["left"])["kind"] in (12, 17)
-                    and get(source["right"])["kind"] == 21 and len(actions) in (1, 2),
-                    "expected an i64 range with an invariant field bound")
+                    and get(source["right"])["kind"] in (20, 21) and len(actions) in (1, 2),
+                    "expected an i64 range with an invariant bound")
             seed = self.term(source["left"], scope)
             end = self.term(source["right"], scope)
             slot = self.bind(fn, name, 48, inner)
+            bound = get(source["right"])
+            if bound["kind"] == 20:
+                arg = get(bound["first"])
+                entry = self.functions[fn["id"]]
+                require(seed == "G.Integer{0n}" and len(actions) == 1 and arg["kind"] == 17
+                        and arg["symbol"] in scope, "expected a slice length and zero start")
+                src = self.bindings[arg["symbol"]]["slot"]
+                require(end == f"G.Length{{G.Name{{{src}n}}}}" and src in entry["slots"]
+                        and entry.setdefault("span", src) == src, "expected a direct slice parameter")
+                walk_parameter(entry)
+                stop, found = self.scan_exit(fn, actions[0], results, inner)
+                finish = self.returned(fn, last, results, scope)
+                entry["traversal"] = True
+                self.memory = self.arithmetic = True
+                return f"G.Span{{{src}n, {slot}n, {stop}, {found}, {finish}}}"
             test = f"G.Binary{{S.SignedLt{{}}, G.Name{{{slot}n}}, {end}}}"
             if len(actions) == 2:
                 table, wrapper = self.scan_binding(fn, actions[0], inner, name["symbol"])
@@ -3888,7 +3920,7 @@ class Projection:
             owners = {self.bindings[s]["owner"] for s in scope}
             if t["text"] == "+" and types == [5, 5] and len(owners) == 1:
                 fn = self.functions[owners.pop()]
-                if fn["params"][:1] == [12]:
+                if fn["params"][:1] == [12] and fn["root"] not in self.signed_ranges:
                     self.memory = True
                     total = f"G.Endpoint{{{term(n['left'])}, {term(n['right'])}}}"
                     return f"G.Limit{{G.Name{{{fn['slots'][0]}n}}, {total}}}"
@@ -4089,7 +4121,8 @@ class Projection:
                 require(layout["row"] == 6, "expected byte storage")
             at = row(nodes, n["right"])
             token = self.record(at)
-            if byte_view(row(self.types, data_type)) and at["kind"] == 19 and token["text"] == "+":
+            if (byte_view(row(self.types, data_type)) and at["kind"] == 19 and token["text"] == "+"
+                    and not any(self.bindings[s]["owner"] in self.signed_ranges for s in scope)):
                 require(at["integer"] == token["kind"] and at["aux"] == 5
                         and at["symbol"] == at["coerced_type"] == at["captures"] == -1
                         and row(nodes, at["left"])["type_id"] == row(nodes, at["right"])["type_id"] == 5,

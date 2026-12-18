@@ -172,6 +172,9 @@ type Slot is Data:
   Length{word: Nat}
   Index{word: Nat, limit: Nat}
   Packed{address: Nat, length: Nat, data: List<&2, Nat>}
+  # Same packed ABI. Ordinary i64 additions before a signed range
+  # must not be restricted to offsets into the first parameter.
+  DirectSlice{address: Nat, length: Nat, data: List<&2, Nat>}
   EmptySlice{low: Nat, mid: Nat, high: Nat}
   Region{base: Nat, offset: Nat, length: Nat, data: List<&2, Nat>}
   Low{base: Nat, offset: Nat, data: List<&2, Nat>}
@@ -1497,6 +1500,7 @@ def shr64(value: Slot, count: Nat) -> Slot:
     case Rows{_,_,_,rows} 32n: Long{S.rows(rows)}
     case EmptySlice{_,_,_} 32n: Long{0n}
     case Packed{_,n,_} 32n: Long{n}
+    case DirectSlice{_,n,_} 32n: Long{n}
     case Region{_,_,n,_} 32n: Length{n}
     case _ _: Unknown{}
 
@@ -2131,6 +2135,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       ptr = number(Groups{low,number(Groups{mid,high})})
       Run{ls, Push{Pointer{ptr, Nil{}}, s}, state}
     case Wrap64{} Push{Packed{ptr, size, data}, s}:
+      Run{ls, Push{Pointer{ptr, data}, s}, state}
+    case Wrap64{} Push{DirectSlice{ptr, size, data}, s}:
       Run{ls, Push{Pointer{ptr, data}, s}, state}
     case Wrap64{} Push{Region{base, offset, size, data}, s}:
       Run{ls, Push{Address{base, offset, data}, s}, state}
@@ -3035,7 +3041,8 @@ def resume_locals(body: Code, ls: Locals) -> Locals:
     case Step{Get{i},Step{Small32{off},Step{Add32{},ops}}}:
       prefix(12n,ls)
     case Step{Get{+i},Step{Get{+j},Step{GeS64{},ops}}}:
-      prefix(counted_prefix(i,j),ls)
+      # A second slice bound can occupy the local after the limit.
+      prefix(counted_prefix(i,1n+j),ls)
     case Step{Get{i},Step{False32{},Step{LtS32{},ops}}}:
       prefix(9n,ls)
     case Step{Get{i},Step{Large32{size},Call{index,2n,resolver,tail}}}:
@@ -3254,6 +3261,20 @@ def copy_walk(+code: Code, +ls: Locals, m: Nat, +limit: Nat) -> S.Value:
 
 # Follow the quoted instructions, with room for one visit per row
 # and a final condition check. Every taken backedge consumes budget.
+def run_span(code: Code, locals: Locals, m: Nat, source: Slot) -> S.Value:
+  match source:
+    case Packed{ptr,n,data}: run_with(code,locals,m,1n+n)
+    case Rows{ptr,stride,cols,xs}: run_with(code,locals,m,1n+S.rows(xs))
+    case _: S.Fault{}
+
+def direct_slice(first: Slot, ls: Locals) -> Locals:
+  match first:
+    case Packed{ptr,n,data}: SetAt{0n,DirectSlice{ptr,n,data},ls}
+    case _: ls
+
+def span(code: Code, +locals: Locals, m: Nat, source: Nat) -> S.Value:
+  run_span(code,direct_slice(get(locals,0n),locals),m,get(locals,source))
+
 def walk(code: Code, locals: Locals, m: Nat, table: List<&2,List<&2,Nat>>) -> S.Value:
   match code:
     case Step{ReadFrame{},tail}: copy_walk(Step{ReadFrame{},tail},locals,m,1n+S.rows(table))

@@ -668,6 +668,8 @@ def execute_simulation(e, env, m):
       refl(S.ranked_image(shape,arrays,S.member(owner,nodes),S.member(owner,types),G.lookup(env,key)))
     case G.Walk{record, field, slot, test, stop, found, step, finish}:
       Unit{}
+    case G.Span{source,slot,stop,found,finish}:
+      Unit{}
     case G.Each{src, item, index, acc, body, finish}:
       Unit{}
     case G.GrowRecord{array,target,bytes}:

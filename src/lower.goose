@@ -635,6 +635,19 @@ fn binary_op(ir: IR, n: Node, shift_count: bool = false) -> const u8[:] {
     return "";
 }
 
+// A signed range can reject an end position before the first
+// byte read. Use checked i64 arithmetic for its guard and indices.
+fn signed_range(ir: IR, f: Node) -> bool {
+    if f.right < 0 { return false; }
+    var at = ir.nodes[f.right].first;
+    while at >= 0 {
+        let n = ir.nodes[at];
+        if n.kind == N_FOR && n.left >= 0 && ir.nodes[n.left].kind == N_RANGE { return true; }
+        at = n.next;
+    }
+    return false;
+}
+
 recursive fn emit_sum(c: Context, at: Node, work: Work&, out: u8[>..]&) {
     out.append("S.apply(~S.endpoint, ");
     expr(c, at.left, work, out); out.append(", ");
@@ -892,7 +905,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         out.append("S.invert("); expr(c, n.left, work, out); out.push(')');
     } else if n.kind == N_BINARY && n.integer == 21 && n.ty == I64 && n.aux == I64 &&
               ir.nodes[n.left].ty == I64 && ir.nodes[n.right].ty == I64 &&
-              c.function.first >= 0 && ir.nodes[c.function.first].ty == BYTES {
+              c.function.first >= 0 && ir.nodes[c.function.first].ty == BYTES && !signed_range(ir, c.function) {
         // A successful offset addition must fit the leading slice.
         work.memory = true;
         out.append("S.apply(~S.capped, v0, ");
@@ -1094,7 +1107,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         // this view's length. No intermediate word can escape the check.
         let at = ir.nodes[n.right];
         if at.kind == N_BINARY && at.integer == 21 && at.aux == I64 && at.coerced < 0 &&
-           ir.nodes[at.left].ty == I64 && ir.nodes[at.right].ty == I64 {
+           ir.nodes[at.left].ty == I64 && ir.nodes[at.right].ty == I64 && !signed_range(ir, c.function) {
             emit_sum(c, at, work, out);
         } else { expr(c, n.right, work, out); }
         out.push(')');
@@ -2777,6 +2790,7 @@ fn emit_row_search(c: Context, loop_node: Node, cursor: i64, start: i64, close: 
     let source = ir.nodes[loop_node.left];
     let backward = cursor >= 0;
     let each = !backward && source.kind == N_MEMBER;
+    let direct = !backward && source.kind == N_RANGE && source.right >= 0 && ir.nodes[source.right].kind == N_CALL;
     let name = if backward { scan_node(ir, cursor, N_VARIABLE) } else { scan_node(ir, loop_node.first, N_BINDING) };
     if name.symbol < 0 || (!backward && name.next >= 0) || (!each && name.ty != I64) {
         reject(ir, name, "expected one scan binding");
@@ -2801,7 +2815,7 @@ fn emit_row_search(c: Context, loop_node: Node, cursor: i64, start: i64, close: 
         }
     } else if source.kind != N_RANGE || source.ty != I64 || source.integer != 17 ||
               source.left < 0 || source.right < 0 || ir.nodes[source.left].ty != I64 ||
-              ir.nodes[source.right].ty != I64 || ir.nodes[source.right].kind != N_MEMBER ||
+              ir.nodes[source.right].ty != I64 || (!direct && ir.nodes[source.right].kind != N_MEMBER) ||
               (ir.nodes[source.left].kind != N_NAME && ir.nodes[source.left].kind != N_INTEGER) {
         reject(ir, source, "expected an i64 range with an invariant field bound");
     }
@@ -2822,7 +2836,19 @@ fn emit_row_search(c: Context, loop_node: Node, cursor: i64, start: i64, close: 
     }
     var record = -1;
     var field = -1;
-    if each {
+    if direct {
+        let zero = scan_node(ir, source.left, N_INTEGER);
+        let limit = ir.nodes[source.right];
+        let value = scan_node(ir, limit.first, N_NAME);
+        if zero.integer != 0 || item >= 0 || value.ty < 0 || value.symbol < 0 ||
+           ir.symbols[value.symbol].declaration < 0 || ir.nodes[ir.symbols[value.symbol].declaration].kind != N_PARAM ||
+           (value.ty != BYTES && !integer_slice(ir.types[value.ty])) {
+            reject(ir, source, "expected zero to the length of a slice parameter");
+        }
+        // expr checks the builtin and its single argument when emitting the guard.
+        record = latest(c.bindings, value.symbol);
+        if record < 0 { reject(ir, value, "range slice out of scope"); }
+    } else if each {
         record, field = member(c, source, work, true);
     } else {
         if item < 0 {
@@ -2845,7 +2871,9 @@ fn emit_row_search(c: Context, loop_node: Node, cursor: i64, start: i64, close: 
     if backward { expr(c, name.right, work, out); }
     else if each { out.append("S.word(0n)"); }
     else { expr(c, source.left, work, out); }
-    out.append(str(", +v", pos, " => ", helper, "(S.visits(S.member(v", record, ", ", field, "n))"));
+    out.append(str(", +v", pos, " => ", helper, "(S.visits("));
+    if direct { out.append(str("v", record, ")")); }
+    else { out.append(str("S.member(v", record, ", ", field, "n))")); }
     for i in pos + 1 { out.append(str(", v", i)); }
     flag_args(work.shared, true, false, out);
     for i in close + 2 { out.push(')'); }

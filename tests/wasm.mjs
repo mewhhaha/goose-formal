@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 import { branchingWalk } from "./branch_walks.mjs";
 import { rowSearches, rowSearch } from "./row_search.mjs";
+import { spans, compareSlices } from "./span.mjs";
 import { namespaceAliases } from "./ns_alias.mjs";
 import { checkRowPush } from "./row_push.mjs";
 import { declDiverges, guardedWalk, initializer, lifetimeWalk } from "./narrow_walks.mjs";
@@ -105,7 +106,8 @@ const original = readFileSync(join(dir, "Module.wasm"));
 const exported = wasm.exports.includes(name);
 const body = exported ? original : expose(original, wasm.function_index);
 const sizeHelper = ["wb_u_width", "wb_s_width", "wb_local_len"].includes(name);
-const globals = sizeHelper ? expose(body, 1, 3, "p") : wasm.scratch_bytes ? expose(body, 0, 3, "s") : body;
+const globals = sizeHelper || spans.includes(name) ? expose(body, 1, 3, "p")
+  : wasm.scratch_bytes ? expose(body, 0, 3, "s") : body;
 const profiled = wasm.empty_pages ? expose(expose(globals, 6, 3, "u"), 8, 3, "a")
   : wasm.spare_bytes || wasm.spare_lengths || wasm.empty_channels || wasm.growth_stride
     ? expose(globals, 11, 3, "a") : globals;
@@ -1002,6 +1004,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     }
   });
   console.log(name, "passed", count, "field and symbol selections and", faults, "faults");
+} else if (spans.includes(name)) {
+  compareSlices(name, call, instance.exports, wasm);
 } else if (rowSearches.includes(name)) {
   rowSearch(name, call, programTables, instance.exports, wasm);
 } else if (name === "parse_find_ns_alias") {

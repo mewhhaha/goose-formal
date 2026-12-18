@@ -35,6 +35,7 @@ type Expr is Data:
   Chain{record: Nat, field: Nat, key: Nat, narrow: Bool, gate: S.Gate, start: Expr}
   Follow{record: Nat, field: Nat, key: Nat, narrow: Bool, gate: S.Gate, start: Expr}
   Walk{record: Nat, field: Nat, slot: Nat, test: Expr, stop: Expr, found: Expr, step: Expr, finish: Expr}
+  Span{source: Nat, slot: Nat, stop: Expr, found: Expr, finish: Expr}
   Endpoint{left: Expr, right: Expr}
   Limit{view: Expr, sum: Expr}
   Slice{slice: Expr, bounds: Expr}
@@ -236,6 +237,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.ranked_image(shape,arrays,S.member(owner,nodes),S.member(owner,types),lookup(env,key))
     case Walk{record, field, slot, test, stop, found, step, finish}:
       S.Fault{}
+    case Span{source,slot,stop,found,finish}:
+      S.Fault{}
     case Step{out, state, body, rest}:
       S.resume(execute(body,env,policy),
         +a => +b => execute(rest,Bind{state,b,Bind{out,a,env}},policy))
@@ -407,6 +410,8 @@ def needs_expansion(e: Expr, +fixed: Bool) -> Bool:
     case Follow{record, field, key, narrow, gate, start}:
       needs_expansion(start,fixed)
     case Walk{record, field, slot, test, stop, found, step, finish}:
+      True{}
+    case Span{source,slot,stop,found,finish}:
       True{}
     case Loop{limit, out, state, body}:
       Bool.or(fixed,needs_expansion(body,fixed))
@@ -580,6 +585,14 @@ def expand(e: Expr, +env: Env) -> Expr:
     case Walk{record, field, slot, test, stop, found, step, finish}:
       fuel = S.visits(S.member(lookup(env,record),field))
       walk(fuel,slot,expand(test,env),expand(stop,env),expand(found,env),expand(step,env),expand(finish,env))
+    # A signed half-open range over an immutable slice parameter.
+    # The extent bounds the expansion. The signed guard, individual
+    # loads and checked increment are still ordinary expressions.
+    case Span{+source,+slot,stop,found,finish}:
+      fuel = S.visits(lookup(env,source))
+      gate : Expr = Binary{S.SignedLt{},Name{slot},Length{Name{source}}}
+      step : Expr = Compute{S.Plus{},False{},Name{slot},Integer{1n}}
+      Let{slot,Integer{0n},walk(fuel,slot,gate,expand(stop,env),expand(found,env),step,expand(finish,env))}
     case Loop{limit, out, state, body}:
       copies(limit,out,state,expand(body,env),Abort{})
     case Ranked{record,keys,links,body}:

@@ -661,6 +661,8 @@ def visits(table: Value) -> Nat:
   match table:
     case Good{Table{xs}}:
       1n+rows(xs)
+    case Good{View{off,n,data}}:
+      1n+n
     case _:
       0n
 

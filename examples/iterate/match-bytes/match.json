@@ -1,0 +1,6 @@
+[
+  {"function": "cc_match_bytes", "requires":
+    ["&&", ["<=", ["+", "at", ["len", "pat"]], 9223372036854775807],
+           ["if", ["signed>", ["i64.add", "at", ["len", "pat"]], "to"],
+                  true, ["<=", ["+", "at", ["len", "pat"]], ["len", "buf"]]]]}
+]

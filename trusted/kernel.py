@@ -1220,9 +1220,12 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             bits = 8 * signature["writer"]["growth"]
             runner = f"(Wasm_3a_grow{bits} Target_3a_code {slots} x{m})"
         elif walk is not None:
-            if walk not in tables:
+            if walk in tables:
+                runner = f"(Wasm_3a_walk Target_3a_code {slots} x{m} x{walk})"
+            elif (not records and 0 <= walk < count and (params[walk] in slices or memory and params[walk] == 12)):
+                runner = f"(Wasm_3a_span Target_3a_code +{slots} x{m} {nat(walk)})"
+            else:
                 raise ValueError("invalid loop bound in Wasm execution statement")
-            runner = f"(Wasm_3a_walk Target_3a_code {slots} x{m} x{walk})"
         else:
             runner = f"(Wasm_3a_run Target_3a_code {slots} x{m})"
         expected["Target_3a_execution"] = (bind(inputs)
