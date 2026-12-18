@@ -929,6 +929,43 @@ def linked(n: Nat, +xs: List<&2,List<&2,Nat>>, +key: Nat, +narrow: Bool,
         Bool.and(Nat.is_lt(i,rows(xs)),Bool.and(Nat.is_lt(link(small,cell(row,column)),limit),
           linked(k,xs,key,narrow,column,small,limit,link(narrow,cell(row,key))))))
 
+# A negative signed child means the source skips that lookup. A
+# nonnegative child must fit its target table. A row test can require
+# a second signed lookup in the same target table.
+type CheckChild is Data:
+  DirectChild{}
+  ViaChild{gate: Gate, column: Nat, narrow: Bool}
+
+def optional_link(+i: Nat, limit: Nat) -> Bool:
+  Bool.or(Cmp.is_lt(Z.compare(i,0n)),Nat.is_lt(i,limit))
+
+def indirect(test: CheckChild, +xs: List<&2,List<&2,Nat>>, +i: Nat) -> Bool:
+  match test:
+    case DirectChild{}: True{}
+    case ViaChild{gate,column,narrow}:
+      +row = row_at(xs,i)
+      Bool.or(Bool.not(follows(gate,i,row)),optional_link(link(narrow,cell(row,column)),rows(xs)))
+
+def child_valid(test: CheckChild, +xs: List<&2,List<&2,Nat>>, +i: Nat) -> Bool:
+  Bool.or(Cmp.is_lt(Z.compare(i,0n)),Bool.and(Nat.is_lt(i,rows(xs)),indirect(test,xs,i)))
+
+def guarded(n: Nat, +xs: List<&2,List<&2,Nat>>, +key: Nat, +narrow: Bool,
+            +column: Nat, +small: Bool, +ys: List<&2,List<&2,Nat>>, +test: CheckChild, +i: Nat) -> Bool:
+  match n:
+    case 0n: False{}
+    case 1n+k:
+      +row = row_at(xs,i)
+      Bool.or(Cmp.is_lt(Z.compare(i,0n)),
+        Bool.and(Nat.is_lt(i,rows(xs)),Bool.and(child_valid(test,ys,link(small,cell(row,column))),
+          guarded(k,xs,key,narrow,column,small,ys,test,link(narrow,cell(row,key))))))
+
+def check_guarded(start: Value, table: Value, key: Nat, narrow: Bool,
+                  column: Nat, small: Bool, target: Value, test: CheckChild) -> Value:
+  match start table target:
+    case Good{Word{i}} Good{Table{+xs}} Good{Table{ys}}:
+      bit(guarded(1n+rows(xs),xs,key,narrow,column,small,ys,test,i))
+    case _ _ _: Fault{}
+
 def check_rows(start: Value, table: Value, key: Nat, narrow: Bool,
                column: Nat, small: Bool, target: Value) -> Value:
   match start table target:

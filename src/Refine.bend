@@ -41,6 +41,17 @@ def linked(a: S.Value, b: S.Value, +table: S.Value, +key: Nat, +narrow: Bool,
                    S.check_rows(_,table,key,narrow,column,small,target))
       refl(S.check_rows(S.Good{x},table,key,narrow,column,small,target))
 
+def guarded(a: S.Value, b: S.Value, +table: S.Value, +key: Nat, +narrow: Bool,
+           +column: Nat, +small: Bool, +target: S.Value, +test: S.CheckChild, p: Refines(a,b)) ->
+  Refines(S.check_guarded(a,table,key,narrow,column,small,target,test),
+          S.check_guarded(b,table,key,narrow,column,small,target,test)):
+  match a:
+    case S.Fault{}: Unit{}
+    case S.Good{x}:
+      %p : Refines(S.check_guarded(S.Good{x},table,key,narrow,column,small,target,test),
+                   S.check_guarded(_,table,key,narrow,column,small,target,test))
+      refl(S.check_guarded(S.Good{x},table,key,narrow,column,small,target,test))
+
 def chain(a: S.Value, b: S.Value, +table: S.Value, +key: Nat, +narrow: Bool,
           +gate: S.Gate, p: Refines(a,b)) ->
   Refines(S.check_path(a,table,key,narrow,gate),S.check_path(b,table,key,narrow,gate)):
@@ -616,6 +627,10 @@ def execute_simulation(e, env, m):
     case G.LinkedRows{record, field, key, narrow, column, small, target, other, start}:
       linked(G.execute(start,env,S.Exact{}),G.execute(start,env,S.Modulo{m}),
              S.member(G.lookup(env,record),field),key,narrow,column,small,S.member(G.lookup(env,target),other),
+             execute_simulation(start,env,m))
+    case G.GuardedRows{record, field, key, narrow, column, small, target, other, test, start}:
+      guarded(G.execute(start,env,S.Exact{}),G.execute(start,env,S.Modulo{m}),
+             S.member(G.lookup(env,record),field),key,narrow,column,small,S.member(G.lookup(env,target),other),test,
              execute_simulation(start,env,m))
     case G.Chain{record, field, key, narrow, gate, start}:
       chain(G.execute(start,env,S.Exact{}),G.execute(start,env,S.Modulo{m}),

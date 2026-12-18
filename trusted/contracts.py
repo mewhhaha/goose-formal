@@ -159,8 +159,8 @@ def condition(expr, args):
         change = ("G.Pair", index, ("G.Pair", ("G.Integer", column), ("G.Cast32", value)))
         update = ("G.Update", *table[1:], ("G.Revise", table, change))
         return "bit", ("G.Let", table[1], update, check)
-    if op in ("earlier", "acyclic", "follow", "linked-rows"):
-        arity = {"earlier": 3, "linked-rows": 6}.get(op, 5)
+    if op in ("earlier", "acyclic", "follow", "linked-rows", "guarded-rows"):
+        arity = {"earlier": 3, "linked-rows": 6, "guarded-rows": 7}.get(op, 5)
         require(len(expr) == arity, f"wrong operand count for {op}")
         domain, table = condition(expr[1], args)
         require(domain == "table" and table[0] == "G.Member", f"{op} expects an observed table")
@@ -171,11 +171,20 @@ def condition(expr, args):
         require(kind in ("i32", "i64"), f"{op} expects a signed start index")
         if kind == "i32":
             start = ("G.Widen32", start)
-        if op == "linked-rows":
+        if op in ("linked-rows", "guarded-rows"):
             index = link_column(args, expr[1], expr[4])
             target_kind, target = condition(expr[5], args)
             require(target_kind == "table" and target[0] == "G.Member",
-                    "linked-rows expects an observed target table")
+                    f"{op} expects an observed target table")
+            if op == "guarded-rows":
+                rule = expr[6]
+                if rule == "direct":
+                    check = ("S.DirectChild",)
+                else:
+                    require(isinstance(rule, list) and len(rule) == 3 and rule[0] == "via",
+                            "guarded-rows expects direct or a via test and signed column")
+                    check = ("S.ViaChild", row_test(rule[1], args, expr[5]), *link_column(args, expr[5], rule[2]))
+                return "bit", ("G.GuardedRows", *table[1:], *column, *index, *target[1:], check, start)
             return "bit", ("G.LinkedRows", *table[1:], *column, *index, *target[1:], start)
         test = expr[4]
         if op == "follow":
@@ -308,7 +317,7 @@ def describe(expr):
         return json.dumps(expr)
     op = expr[0]
     operands = [describe(e) for e in expr[1:]]
-    if op in ("ranked-layout", "ranked-image", "containers", "links", "arrays"):
+    if op in ("ranked-layout", "ranked-image", "containers", "links", "arrays", "guarded-rows", "via"):
         return f"{op}({', '.join(operands)})"
     if op in ("add-safe", "sub-safe", "i64.add", "i64.sub", "i64.shr", "i64.and"):
         return f"{op}({operands[0]}, {operands[1]})"

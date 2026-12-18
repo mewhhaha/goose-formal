@@ -395,6 +395,34 @@ outside the chain are unrestricted. If a function can return on an
 early hit, this condition still checks the rest of the chain. Include
 a separate bound for the starting lookup, as in the example.
 
+Use `guarded-rows` for walks that check the sign of a child before
+reading its row. A negative child skips the read and traversal continues.
+Every nonnegative child must fit the target table. The `direct` form
+checks just that read, as in [the namespace lookup](../examples/tables/namespace-in).
+
+```json
+["guarded-rows", ["field", "p", "symbols"], "next", "symbol",
+  "node", ["field", "p", "nodes"], "direct"]
+```
+
+The `via` form checks one more signed lookup in the target table when
+its row passes a test. In [the parameter scan](../examples/lifetimes/slice-params)
+only a reference type (kind 7) needs an element lookup. An absent
+element skips that lookup too.
+
+```json
+["guarded-rows", ["field", "p", "nodes"], "next",
+  ["cell", ["field", "p", "nodes"], "function_node", "first"],
+  "type_id", ["field", "p", "types"], ["via", ["==", "kind", 7], "element"]]
+```
+
+Both forms check the whole reachable chain even if the body can return
+early. Each signed width comes from the checked column. In particular,
+a negative i32 link stops the walk, while a negative i32 child skips a
+read. The [shared proof](../src/GuardedPath.bend) covers both widths,
+bounds failures and the distinction between returning an index and
+testing existence.
+
 Use `follow` with the same table, link, starting ID and row test to
 refer to the signed i64 endpoint in a condition or result. For example,
 the checker strips a chain of synthetic unary nodes before reading a

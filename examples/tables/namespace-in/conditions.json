@@ -1,0 +1,5 @@
+[
+  {"function": "check_namespace_in", "requires":
+    ["guarded-rows", ["field", "p", "symbols"], "next", "symbol",
+      "node", ["field", "p", "nodes"], "direct"]}
+]

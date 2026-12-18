@@ -1,0 +1,8 @@
+[
+  {"function": "life_slice_slot_params", "requires":
+    ["&&", ["<", "function_node", ["len", ["field", "p", "nodes"]]],
+      ["||", ["!=", ["i64.and", ["cell", ["field", "p", "nodes"], "function_node", "flags"], 16], 0],
+        ["guarded-rows", ["field", "p", "nodes"], "next",
+          ["cell", ["field", "p", "nodes"], "function_node", "first"],
+          "type_id", ["field", "p", "types"], ["via", ["==", "kind", 7], "element"]]]]}
+]

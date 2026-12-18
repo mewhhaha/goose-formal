@@ -1632,6 +1632,58 @@ fn latest(bs: const Binding[:], sym: i64) -> i64 {
     return -1;
 }
 
+// Bind each read once at the top of its guard, after all enclosing
+// conditions. The answer and the next link use the original cursor scope.
+fn emit_walk_exit(c: Context, first: i64, outer: i64, work: Work&, out: u8[>..]&) -> i64 {
+    let ir = c.ir;
+    var locals: Binding[>..] = [];
+    locals.append(c.bindings);
+    var at = first;
+    var depth = 0;
+    var answer = -1;
+    var closers: u8[>..] = [];
+    while at >= 0 {
+        if depth >= ir.nodes.len { reject(ir, c.function, "cyclic walk exit"); }
+        depth += 1;
+        let item = ir.nodes[at];
+        let inner = Context { ir, locals, c.function, -1 };
+        if item.kind == N_VARIABLE {
+            if item.right < 0 || item.symbol < 0 || item.next < 0 || (item.flags & (F_VAR | F_MULTI)) != 0 ||
+               item.ty != ir.nodes[item.right].ty { reject(ir, item, "expected one immutable exit binding"); }
+            out.append("S.bind(");
+            expr(inner, item.right, work, out);
+            out.append(str(", +v", locals.len, " => "));
+            locals.push(Binding { item.symbol, item.ty });
+            closers.push(0);
+            at = item.next;
+        } else {
+            if item.kind != N_IF || item.left < 0 || ir.nodes[item.left].ty != BOOL ||
+               item.right < 0 || ir.nodes[item.right].kind != N_BLOCK || item.third >= 0 ||
+               (at != outer && item.next >= 0) {
+                reject(ir, item, "expected a walk exit test");
+            }
+            at = ir.nodes[item.right].first;
+            if at >= 0 && ir.nodes[at].kind == N_RETURN {
+                expr(inner, item.left, work, out);
+                answer = at;
+                break;
+            }
+            out.append("S.choose(");
+            expr(inner, item.left, work, out);
+            out.append(", ");
+            closers.push(1);
+        }
+    }
+    if answer < 0 { reject(ir, c.function, "missing walk exit return"); }
+    var end = closers.len;
+    while end > 0 {
+        end -= 1;
+        if closers[end] == 1 { out.append(", S.bit(False{})"); }
+        out.push(')');
+    }
+    return answer;
+}
+
 // A terminal while follows a table link. A terminal loop may instead
 // load an integer at the cursor and use that local in its exit test.
 // In either form the table length is only an unrolling budget.
@@ -1655,14 +1707,25 @@ fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u
     } else if test.kind != N_WHILE || test.left < 0 || ir.nodes[test.left].ty != BOOL || test.next < 0 {
         reject(ir, test, "expected a terminal while and final return");
     }
-    let borrow = !probe && item.kind == N_VARIABLE;
+    let borrow = !probe && item.kind == N_VARIABLE && item.right >= 0 &&
+                 row_value(ir, ir.nodes[item.right]) >= 0;
     if borrow && (item.next < 0 || item.symbol < 0 || item.right < 0 || (item.flags & (F_VAR | F_MULTI)) != 0 ||
                   item.ty != ir.nodes[item.right].ty || row_value(ir, ir.nodes[item.right]) < 0) {
         reject(ir, item, "expected a const row borrow at the cursor");
     }
-    let first = if probe || borrow { ir.nodes[item.next] } else { item };
+    var test_at = if probe || borrow { item.next } else { ir.nodes[test.right].first };
+    let scoped = !probe && !borrow && item.kind == N_VARIABLE;
+    if scoped {
+        var fuel = ir.nodes.len;
+        while test_at >= 0 && ir.nodes[test_at].kind == N_VARIABLE && fuel > 0 {
+            test_at = ir.nodes[test_at].next;
+            fuel -= 1;
+        }
+    }
+    if test_at < 0 { reject(ir, item, "missing walk exit test"); }
+    let first = ir.nodes[test_at];
     let guarded = first.kind == N_IF;
-    if ((probe || borrow) && !guarded) || (guarded && (first.right < 0 || first.left < 0 || ir.nodes[first.left].ty != BOOL ||
+    if ((probe || borrow || scoped) && !guarded) || (guarded && (first.right < 0 || first.left < 0 || ir.nodes[first.left].ty != BOOL ||
         first.next < 0 || first.third >= 0 || ir.nodes[first.right].kind != N_BLOCK)) {
         reject(ir, first, "expected a test and an early return");
     }
@@ -1746,7 +1809,10 @@ fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u
     } else {
         if guarded {
             out.append("S.choose(");
-            if probe {
+            var answer = ir.nodes[first.right].first;
+            if scoped {
+                answer = emit_walk_exit(active, ir.nodes[test.right].first, test_at, work, out);
+            } else if probe {
                 var inner: Binding[>..] = [];
                 inner.append(bindings);
                 inner.push(Binding { item.symbol, item.ty });
@@ -1757,7 +1823,7 @@ fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u
                 out.push(')');
             } else { expr(active, first.left, work, out); }
             out.append(", ");
-            emit_result(active, ir.nodes[first.right].first, work, out);
+            emit_result(active, answer, work, out);
             out.append(", ");
         }
         out.append("S.bind(");

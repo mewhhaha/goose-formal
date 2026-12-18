@@ -1,0 +1,9 @@
+[
+  {"function": "cg_record_has_self", "requires":
+    ["||", ["negative", "node"],
+      ["&&", ["<", "node", ["len", ["field", "p", "nodes"]]],
+        ["||", ["!=", ["widen", ["cell", ["field", "p", "nodes"], "node", "kind"]], 26],
+          ["guarded-rows", ["field", "p", "nodes"], "next",
+            ["cell", ["field", "p", "nodes"], "node", "first"],
+            "right", ["field", "p", "nodes"], "direct"]]]]}
+]

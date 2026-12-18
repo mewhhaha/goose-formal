@@ -2875,6 +2875,48 @@ class Projection:
         answer = read(f"G.If{{{hit}, G.Block{{{found}}}, G.Block{{{other}}}}}")
         return table, stop, answer, read(step)
 
+    def walk_exit(self, fn, actions, results, outer):
+        """One exit path, with immutable locals and short-circuiting nested guards."""
+        scope = outer.copy()
+        get = lambda i: row(self.nodes, i)
+        wrappers = []
+        seen = set()
+        while True:
+            require(actions, "missing walk exit test")
+            *lets, guard = actions
+            for item in lets:
+                require(item["kind"] == 10 and not item["flags"] & (1 | (1 << 23))
+                        and item["captures"] == -1, "expected a single immutable walk binding")
+                init = get(item["right"])
+                ty = item["type_id"]
+                if ty not in TYPES:
+                    local, value = self.bind_row(fn, item, scope)
+                else:
+                    require(ty == init["type_id"] and not self.changes_receiver(fn, init),
+                            "expected a read-only walk initializer without conversion")
+                    value = self.term(item["right"], scope)
+                    local = self.bind(fn, item, 10, scope)
+                wrappers.append((f"G.Let{{{local}n, {value}, ", "}"))
+            self.record(guard)
+            require(guard["kind"] == 27 and guard["type_id"] == 0 and guard["third"] == -1
+                    and guard["coerced_type"] == guard["captures"] == -1
+                    and get(guard["left"])["type_id"] == 1 and guard["id"] not in seen,
+                    "expected an early return from a table walk")
+            seen.add(guard["id"])
+            test = self.term(guard["left"], scope)
+            branch = get(guard["right"])
+            self.record(branch)
+            require(branch["kind"] == 11, "expected a walk exit block")
+            actions = list(chain(self.nodes, branch["first"]))
+            if len(actions) == 1 and actions[0]["kind"] == 33:
+                # The locals belong to the test. The answer and the next
+                # cursor use the original scope. Never re-evaluate a let.
+                found = self.returned(fn, actions[0], results, outer)
+                for prefix, suffix in reversed(wrappers):
+                    test = prefix + test + suffix
+                return test, "G.Block{" + found + "}"
+            wrappers.append((f"G.If{{{test}, ", ", G.Boolean{False{}}}"))
+
     def walk(self, fn, decl, loop, last, results, scope):
         """One mutable cursor, an optional early return and a table link."""
         entry = self.functions[fn["id"]]
@@ -2902,24 +2944,16 @@ class Projection:
         slot = self.bind(fn, decl, 10, scope, mutable=True)
         test = self.term(loop["left"], scope)
         body = list(chain(self.nodes, block["first"]))
-        if len(body) == 3 and body[0]["kind"] == 10:
+        if len(body) == 3 and body[0]["kind"] == 10 and body[0]["type_id"] not in TYPES:
             table, stop, found, step = self.row_walk(fn, decl, body, results, scope, slot)
             root, field = self.walk_table(entry, table)
             finish = self.returned(fn, last, results, scope)
             return (f"G.Let{{{slot}n, {seed}, G.Walk{{{root}n, {field}n, {slot}n, "
                     f"{test}, {stop}, {found}, {step}, {finish}}}}}")
-        require(len(body) in (1, 2), "expected table link with optional early return")
+        require(body, "expected a table link")
         stop, found = "G.Boolean{False{}}", "G.Abort{}"
-        if len(body) == 2:
-            guard = body[0]
-            self.record(guard)
-            branch = get(guard["right"])
-            self.record(branch)
-            require(guard["kind"] == 27 and guard["type_id"] == 0 and guard["third"] == -1
-                    and get(guard["left"])["type_id"] == 1 and branch["kind"] == 11,
-                    "expected early return from table walk")
-            stop = self.term(guard["left"], scope)
-            found = "G.Block{" + self.returned(fn, get(branch["first"]), results, scope) + "}"
+        if len(body) > 1:
+            stop, found = self.walk_exit(fn, body[:-1], results, scope)
         change = body[-1]
         updated, step = self.local_assign(change, scope)
         rhs = get(change["right"])
