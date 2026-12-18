@@ -28,6 +28,27 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## Compiler output
+
+At `3728711`, full `-O2` replay verified **379 of 2,803**
+compiler functions (13.52%) at `goose-to-wasm` commit `2ac9298`.
+Of these, 189 have no source entry condition and 190 have one.
+**2,424 remain unverified**. Each projected declaration at this
+revision has a source proof and an optimized Wasm proof. Of the original
+M8 candidates, 452 still lack a proof.
+
+Eleven functions prove the order, destination and bytes of output
+requests, including [driver errors](../examples/output/error)
+and [guide headings](../examples/output/header). Two more prove the
+absence of effects in Wasm platform procedures. The runtime comparison
+matched 210 requests. Host delivery lies outside the
+[output contract](contracts.md#check-ordered-output).
+
+All 366 earlier proofs, 311 captured calls (183 unconditional, 101
+matching entry conditions and 27 specializations), 264 runtime cases,
+five compiled programs, the self-build and M0 through M6 passed.
+The compiler run took 1,076 seconds and full replay took another 1,555.
+
 ## Optimizer and numeric searches
 
 At `a2492f6`, full `-O2` replay verified **366 of 2,803**

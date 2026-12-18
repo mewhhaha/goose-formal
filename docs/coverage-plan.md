@@ -81,6 +81,8 @@ raised full replay to **361**, leaving 459 original M8 candidates.
 raised full replay to **364**, leaving 456 original M8 candidates.
 [Optimizer and numeric searches](manifest.md#optimizer-and-numeric-searches)
 raised full replay to **366**, leaving 454 original M8 candidates.
+[Compiler output](manifest.md#compiler-output)
+raised full replay to **379**, leaving 452 original M8 candidates.
 M7 now covers [fresh results on valid size caches](contracts.md#when-a-size-cache-can-be-trusted).
 The frame-size body remains open.
 
