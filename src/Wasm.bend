@@ -3112,12 +3112,21 @@ def counted(bound: Slot, counter: Nat, initial: Slot, body: Code, ls: Locals, st
     case _ _:
       Trap{}
 
+# Packed subviews and signed i64 ranges share the same first
+# three instructions. A tagged packed width keeps the NUL scanner's
+# existing iteration semantics. Only a plain word uses the row budget.
+def signed_rounds(bound: Slot, body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
+  match bound:
+    case Long{n}: rounds(limit,body,Jump{0n,ls,state},m)
+    case _: loop_result(body,ls,state,first)
+
 def bounded(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
   match body:
     # A signed range may start away from zero or have a negative
     # bound. Use the actual table budget and execute both comparisons.
-    case Step{Get{i},Step{Get{j},Step{GeS64{},ops}}}:
-      rounds(limit,Step{Get{i},Step{Get{j},Step{GeS64{},ops}}},Jump{0n,ls,state},m)
+    case Step{Get{i},Step{Get{+j},Step{GeS64{},ops}}}:
+      +ls = ls
+      signed_rounds(get(ls,j),Step{Get{i},Step{Get{j},Step{GeS64{},ops}}},ls,state,first,m,limit)
     case Step{Get{+i},Step{Get{+j},Step{Ge64{},ops}}}:
       +ls = ls
       counted(get(ls,j),i,get(ls,i),Step{Get{i},Step{Get{j},Step{Ge64{},ops}}},ls,state,m)
