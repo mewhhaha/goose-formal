@@ -674,6 +674,10 @@ def execute_simulation(e, env, m):
       Unit{}
     case G.GrowRecord{array,target,bytes}:
       refl(S.grow_record(G.lookup(env,array),G.lookup(env,target),bytes))
+    case G.ScratchByte{byte,padding}:
+      refl(S.scratch_byte(G.lookup(env,byte),padding))
+    case G.CursorPrefix{result}:
+      refl(S.cursor_prefix(G.lookup(env,result)))
     case G.SliceGroups{signed,dest,offset,input}:
       refl(S.slice_groups(signed,G.lookup(env,dest),G.lookup(env,offset),G.lookup(env,input)))
     case G.GrowScalar{array,target}:

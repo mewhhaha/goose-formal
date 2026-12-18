@@ -273,6 +273,8 @@ class Capture:
             return f"W.run_links({args})"
         if self.emission:
             return f"W.emit({args}, {self.emission['capacity']}n)"
+        if self.writer and self.writer.get("scratch_blocks"):
+            return f"W.signed_op({args})"
         if self.writer and self.writer.get("record"):
             return f"W.grow_record({args})"
         if self.writer and self.writer.get("growth"):
@@ -1131,7 +1133,8 @@ class Projection:
         check(shift, assignment(46, r, number(7)))
         check(final, assignment(36, place, cast(6, low if signed else r)))
         check(advance, assignment(34, ref(at)))
-        return f"G.SliceGroups{{{signed}{{}},0n,1n,2n}}"
+        slots = ",".join(f"{self.bindings[p['symbol']]['slot']}n" for p in params)
+        return f"G.SliceGroups{{{signed}{{}},{slots}}}"
 
     def output_constant(self, ref, token):
         sym = ref["symbol"]
@@ -1222,7 +1225,7 @@ class Projection:
         trace = self.call(call, scope, results=[], effect=True, output=True)
         return "G.Return{G.Pair{" + trace + ", " + self.term(value["id"], scope) + "}}"
 
-    def function(self, fn, *, stream=False):
+    def function(self, fn, *, stream=False, group_writer=False):
         key = fn["id"]
         require(key not in self.active, "recursive call graph")
         if key in self.functions:
@@ -1272,7 +1275,7 @@ class Projection:
         output = (not results and (not self.functions or stream) and [p["type_id"] for p in params] in ([], [5], [12])
                   and all(p["right"] == -1 for p in params))
         offset_ref = None
-        if (not results and not self.functions and len(params) == 3 and params[2]["type_id"] == 5
+        if (not results and (not self.functions or group_writer) and len(params) == 3 and params[2]["type_id"] == 5
                 and mutable_bytes(row(self.types, params[0]["type_id"]))):
             offset_ref = params[1]["type_id"]
             cell = row(self.types, offset_ref)
@@ -2357,7 +2360,7 @@ class Projection:
                 require(state is None and n["next"] == -1 and n["symbol"] == fn["symbol"]
                         and n["type_id"] == 0 and branch["kind"] == 27 and branch["next"] == -1,
                         "expected return of a terminal writer condition")
-                tree = f"G.Return{{{self.writer_choice(branch, scope, out)}}}"
+                tree = f"G.Return{{{self.writer_choice(fn, branch, scope, out)}}}"
                 break
             if k == 30:
                 self.record(n)
@@ -2657,7 +2660,93 @@ class Projection:
             value = f"{step} {value}}}"
         return slot, value
 
-    def writer_choice(self, n, scope, out):
+    def scratch_prefix(self, fn, block, statements, outer, out):
+        """Pass both fresh locals to an actual checked callee, then consume its final cursor."""
+        require(len(statements) == 5, "expected an initialized scratch array, cursor, call and append")
+        dest, store, at, call, append = statements
+        scope = outer.copy()
+
+        def check(n, kind, ty, code=0):
+            token = self.record(n)
+            require(n["kind"] == kind and n["type_id"] == ty and n["integer"] == code
+                    and n["coerced_type"] == n["captures"] == -1 and (kind == 20 or n["symbol"] == -1)
+                    and (kind == 23 or n["third"] == -1) and (kind in (20, 25) or n["first"] == -1),
+                    "wrong scratch operation")
+            return token["text"]
+
+        def name(n, decl):
+            self.record(n)
+            require(n["kind"] == 17 and n["symbol"] == decl["symbol"] and n["symbol"] in scope
+                    and n["type_id"] == decl["type_id"] and n["integer"] == n["token"]
+                    and n["coerced_type"] == n["captures"] == -1, "wrong scratch operand")
+            return self.bindings[n["symbol"]]["slot"]
+
+        def literal(index, ty, value):
+            n = row(self.nodes, index)
+            check(n, 12, ty, value)
+            require(n["next"] == n["left"] == n["right"] == -1, "unexpected integer operand")
+
+        def operands(n, count):
+            check(n, 20, 0)
+            label = row(self.nodes, n["left"])
+            self.record(label)
+            args = list(chain(self.nodes, n["first"]))
+            require(label["kind"] == 17 and label["symbol"] == n["symbol"] and len(args) == count,
+                    "invalid scratch call")
+            return args
+
+        ty = row(self.types, dest["type_id"])
+        require(ty["kind"] == 5 and ty["array_kind"] == ty["flags"] == ty["storage"] == 0
+                and ty["element"] == 6 and ty["count"] == ty["size"] == 11 and at["type_id"] == 5
+                and dest["flags"] == at["flags"] == 257 and dest["first"] == at["first"] == -1,
+                "expected eleven scratch bytes and a local i64 cursor")
+        init = row(self.nodes, dest["right"])
+        check(init, 25, ty["id"])
+        literal(init["first"], 6, 0)
+        literal(init["right"], 5, 11)
+        self.bind(fn, dest, 10, scope, {"name": "u8[11]"}, mutable=True)
+        require(check(store, 36, 0, 36) == "=", "expected opcode store")
+        place = row(self.nodes, store["left"])
+        check(place, 22, 6)
+        name(row(self.nodes, place["left"]), dest)
+        literal(place["right"], 5, 0)
+        opcode = row(self.nodes, store["right"])
+        require(opcode["type_id"] == 6 and opcode["symbol"] in outer, "expected a byte opcode")
+        byte = name(opcode, row(self.nodes, self.bindings[opcode["symbol"]]["node"]))
+        literal(at["right"], 5, 1)
+        result = self.bind(fn, at, 10, scope, mutable=True)
+
+        array, borrow, value = operands(call, 3)
+        name(array, dest)
+        sym = row(self.symbols, call["symbol"])
+        callee = row(self.nodes, sym["node"])
+        require(not sym["flags"] & 64 and callee["symbol"] == call["symbol"], "wrong slice writer")
+        target = self.function(callee, group_writer=True)
+        require(target.get("offset_ref") == borrow["type_id"] and borrow["flags"] & (1 << 34)
+                and value["type_id"] == 5 and value["symbol"] in outer, "wrong cursor or word")
+        check(borrow, 18, target["offset_ref"], 49)
+        name(row(self.nodes, borrow["left"]), at)
+        word = name(value, row(self.nodes, self.bindings[value["symbol"]]["node"]))
+        base, part = operands(append, 2)
+        builtin = row(self.symbols, append["symbol"])
+        slot, ref = self.ref_name(base, scope)
+        require(slot == out and ref["name"] == "u8[>..]&" and builtin["flags"] & 64
+                and builtin["node"] == -1 and row(self.tokens, builtin["name_token"])["text"] == "append"
+                and part["right"] == -1, "expected append of scratch prefix to this buffer")
+        check(part, 23, target["slice_id"])
+        name(row(self.nodes, part["left"]), dest)
+        name(row(self.nodes, part["third"]), at)
+        self.functions[fn["id"]]["writer"].setdefault("scratch_blocks", []).append(block["id"])
+
+        args = [f"G.ScratchByte{{{byte}n,10n}}", "G.Integer{1n}", f"G.Name{{{word}n}}"]
+        frame = f"body{target['index']}()"
+        for slot, operand in reversed(list(zip(target["slots"], args, strict=True))):
+            frame = f"G.Let{{{slot}n, {operand}, {frame}}}"
+        run = f"G.Call{{{target['index']}n, {frame}}}"
+        copy = f"G.Append{{G.Name{{{out}n}}, G.CursorPrefix{{{result}n}}}}"
+        return f"G.Block{{G.Let{{{result}n, {run}, {copy}}}}}"
+
+    def writer_choice(self, fn, n, scope, out):
         self.record(n)
         require(n["type_id"] == 0 and n["coerced_type"] == n["captures"] == -1,
                 "unexpected writer branch conversion")
@@ -2666,12 +2755,15 @@ class Projection:
             require(first["kind"] == 11 and row(self.nodes, n["left"])["type_id"] == 1,
                     "invalid terminal writer condition")
             test = self.term(n["left"], scope)
-            yes = self.writer_choice(first, scope, out)
-            no = (self.writer_choice(row(self.nodes, n["third"]), scope, out)
+            yes = self.writer_choice(fn, first, scope, out)
+            no = (self.writer_choice(fn, row(self.nodes, n["third"]), scope, out)
                   if n["third"] >= 0 else f"G.Name{{{out}n}}")
             return f"G.If{{{test}, {yes}, {no}}}"
         require(n["kind"] == 11, "expected writer actions in each branch")
-        calls = [self.write_action(s, scope) for s in chain(self.nodes, n["first"])]
+        statements = list(chain(self.nodes, n["first"]))
+        if statements and statements[0]["kind"] == 10:
+            return self.scratch_prefix(fn, n, statements, scope, out)
+        calls = [self.write_action(s, scope) for s in statements]
         tree = f"G.Name{{{out}n}}"
         for call in reversed(calls):
             tree = f"G.Let{{{out}n, {call}, {tree}}}"

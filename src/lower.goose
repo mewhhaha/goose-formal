@@ -2345,6 +2345,64 @@ fn writer_return(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     }
 }
 
+// A fresh fixed array, a local offset borrowed by the slice writer, and a
+// final append. Neither local escapes and the array has just one alias.
+fn scratch_prefix(c: Context, bytes: Node, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    if bytes.ty < 0 || bytes.flags != 257 || bytes.symbol < 0 || bytes.coerced >= 0 ||
+       !fixed_bytes(ir.types[bytes.ty]) || ir.types[bytes.ty].count != 11 {
+        reject(ir, bytes, "expected an eleven-byte scratch array");
+    }
+    let init = group_node(ir, bytes.right, N_ARRAY_REPEAT, bytes.ty);
+    group_node(ir, init.first, N_INTEGER, U8);
+    group_node(ir, init.right, N_INTEGER, I64, 11);
+    let store = group_node(ir, bytes.next, N_ASSIGN, 0, 36);
+    let place = group_node(ir, store.left, N_INDEX, U8);
+    group_operand(ir, place.left, bytes);
+    group_node(ir, place.right, N_INTEGER, I64);
+    if store.right < 0 || ir.nodes[store.right].ty != U8 || store.next < 0 {
+        reject(ir, store, "expected an initial opcode");
+    }
+    let at = ir.nodes[store.next];
+    if at.kind != N_VARIABLE || at.flags != 257 || at.symbol < 0 || at.ty != I64 ||
+       at.coerced >= 0 || at.next < 0 { reject(ir, at, "expected a local cursor"); }
+    group_node(ir, at.right, N_INTEGER, I64, 1);
+    let call = ir.nodes[at.next];
+    if call.kind != N_CALL || call.ty != 0 || call.symbol < 0 || call.coerced >= 0 ||
+       (call.flags & F_DISPATCH) != 0 || call.next < 0 { reject(ir, call, "expected a slice writer"); }
+    let target = ir.symbols[call.symbol].declaration;
+    if target < 0 || !slice_groups(ir, ir.nodes[target]) { reject(ir, call, "wrong slice writer"); }
+    group_operand(ir, call.first, bytes);
+    let params = ir.nodes[ir.nodes[target].first];
+    let borrow = group_node(ir, ir.nodes[call.first].next, N_UNARY, ir.nodes[params.next].ty, 49);
+    group_operand(ir, borrow.left, at);
+    if borrow.next < 0 || ir.nodes[borrow.next].ty != I64 || ir.nodes[borrow.next].next >= 0 {
+        reject(ir, borrow, "expected a single i64 input");
+    }
+    let append = ir.nodes[call.next];
+    if append.kind != N_CALL || append.ty != 0 || append.symbol < 0 || append.coerced >= 0 ||
+       (append.flags & F_DISPATCH) != 0 || append.next >= 0 { reject(ir, append, "expected a final append"); }
+    let builtin = ir.symbols[append.symbol];
+    if (builtin.flags & S_BUILTIN) == 0 || builtin.declaration >= 0 ||
+       builtin.name < 0 || !ir.tokens[builtin.name].append_name { reject(ir, append, "wrong builtin"); }
+    group_operand(ir, append.first, ir.nodes[c.function.first]);
+    let index = ir.nodes[append.first].next;
+    if index < 0 { reject(ir, append, "missing prefix"); }
+    let part = ir.nodes[index];
+    if part.kind != N_SLICE || part.ty < 0 || !byte_slice(ir.types[part.ty]) ||
+       part.coerced >= 0 || part.right >= 0 || part.next >= 0 { reject(ir, part, "expected a prefix"); }
+    group_operand(ir, part.left, bytes);
+    group_operand(ir, part.third, at);
+    var seen = false;
+    for k in work.pending { if k == target { seen = true; } }
+    if !seen { work.pending.push(target); }
+    out.append(str("S.bind(fn", target, "(S.scratch_byte("));
+    expr(c, store.right, work, out);
+    out.append(", 10n), S.word(1n), ");
+    expr(c, borrow.next, work, out);
+    out.append(str("), +after => S.apply(~S.splice, v", c.cell, ", S.cursor_prefix(after)))"));
+}
+
 // A terminal if expression in a void writer is an implicit return.
 // Only the chosen block runs. Pass each call its predecessor's buffer.
 recursive fn writer_choice(c: Context, id: i64, work: Work&, out: u8[>..]&) {
@@ -2366,6 +2424,10 @@ recursive fn writer_choice(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     }
     if n.kind != N_BLOCK || n.ty != 0 { reject(c.ir, n, "expected a writer block"); }
     var op = n.first;
+    if op >= 0 && c.ir.nodes[op].kind == N_VARIABLE {
+        scratch_prefix(c, c.ir.nodes[op], work, out);
+        return;
+    }
     var cell = c.cell;
     var count = 0;
     while op >= 0 {
@@ -3400,7 +3462,6 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     let f = ir.nodes[index];
     check_function(ir, f);
     if slice_groups(ir, f) {
-        if work.ordinal != 0 { reject(ir, f, "unexpected nested slice writer"); }
         work.memory = true;
         emit_groups(ir, f, index, out);
         return;

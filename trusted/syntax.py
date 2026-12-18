@@ -260,7 +260,13 @@ class Parser:
             value = self.expression()
             self.take(")")
         elif self.text == "[":
-            value = ("array", self.take(), self.series(self.expression, "]"))
+            token = self.take()
+            items = self.series(self.expression, "]")
+            if self.accept(";"):
+                require(len(items) == 1, "expected a single repeated value")
+                value = ("repeat", token, items[0], self.expression())
+            else:
+                value = ("array", token, items)
             self.take("]")
         elif self.text.startswith('"'):
             value = ("string", self.take())
@@ -428,6 +434,9 @@ class Checked:
             if value and value[0] == "array":
                 require(len(labels) == 1, "expected a single fixed array binding")
                 labels = ((labels[0], f"u8[{len(value[2])}]"),)
+            elif value and value[0] == "repeat":
+                require(len(labels) == 1 and value[3][0] == "integer", "expected a fixed repeat count")
+                labels = ((labels[0], f"u8[{value[3][2]}]"),)
             elif left != -1 and n["type_id"] in TYPES:
                 require(len(labels) == 1, "expected one typed binding")
                 labels = ((labels[0], TYPES[n["type_id"]][0]),)
@@ -454,6 +463,9 @@ class Checked:
             return "name", token
         if k == 18:
             # The type checker inserts dereferences for borrowed records.
+            if (n["integer"] == 49 and n["flags"] & (1 << 34) and self.nodes[left]["kind"] == 17
+                    and n["token"] == self.nodes[left]["token"]):
+                return self.shape(left)
             if n["integer"] == 49 and token[1] == "[" and self.nodes[left]["kind"] == 22:
                 return self.shape(left)
             if n["integer"] == 23 and token[1] != "*":
@@ -492,6 +504,8 @@ class Checked:
             return "slice", token, self.shape(left), self.shape(right), self.shape(n["third"])
         if k == 24:
             return "array", token, tuple(self.shape(v["id"]) for v in items)
+        if k == 25:
+            return "repeat", token, self.shape(n["first"]), self.shape(right)
         if k == 26:
             if index in self.row_constructors:
                 fields = self.row_fields(index, list(items))

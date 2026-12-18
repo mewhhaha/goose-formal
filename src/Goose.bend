@@ -62,6 +62,8 @@ type Expr is Data:
   Ranked{record: Nat, keys: Nat, links: Nat, body: Expr}
   Recur{}
   Fold{owner: Nat, cursor: Nat, acc: Nat, tmp: Nat, gate: Expr, step: Expr}
+  ScratchByte{byte: Nat, padding: Nat}
+  CursorPrefix{result: Nat}
   SliceGroups{signed: Bool, dest: Nat, offset: Nat, input: Nat}
   GrowScalar{array: Nat, target: Nat}
   GrowRecord{array: Nat, target: Nat, bytes: List<&2,Nat>}
@@ -245,6 +247,10 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
         +a => +b => execute(rest,Bind{state,b,Bind{out,a,env}},policy))
     case GrowRecord{array, target, bytes}:
       S.grow_record(lookup(env,array),lookup(env,target),bytes)
+    case ScratchByte{byte,padding}:
+      S.scratch_byte(lookup(env,byte),padding)
+    case CursorPrefix{result}:
+      S.cursor_prefix(lookup(env,result))
     case SliceGroups{signed,dest,offset,input}:
       S.slice_groups(signed,lookup(env,dest),lookup(env,offset),lookup(env,input))
     case GrowScalar{array, target}:

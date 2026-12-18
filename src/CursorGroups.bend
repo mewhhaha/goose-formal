@@ -211,10 +211,7 @@ def valid(+mode: Bool,+xs: List<&2,Nat>,+at: Nat,+x: Nat,
       R.below(9n+at,S.count(xs),H.holds(b,ok)))))
 
 def take(n: Nat,xs: List<&2,Nat>) -> List<&2,Nat>:
-  match n xs:
-    case 0n _: Nil{}
-    case 1n+i Nil{}: Nil{}
-    case 1n+i b <> rest: b <> take(i,rest)
+  S.take_bytes(n,xs)
 
 def span(at: Nat,end: Nat,xs: List<&2,Nat>) -> List<&2,Nat>:
   match at end xs:

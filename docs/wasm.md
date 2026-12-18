@@ -988,6 +988,31 @@ write.
   --only wb_slice_s --only wb_slice_u --wasm -O2 --check-group
 ```
 
+### Signed opcode and immediate
+
+[`wb_signed_op`](../examples/emission/signed-op) appends its opcode
+and two immediate groups for every signed value from −8,192 through
+8,191. For example, zero after opcode `0x42` produces `42 80 00`.
+Outside that range it fills a local array and appends the opcode
+followed by the canonical signed LEB128 representation.
+
+The [source proof](../src/SignedOp.bend) starts the cursor at one in
+an eleven-byte array. This establishes the ten-byte reservation for
+`wb_slice_s` without an extra source entry condition. The proof
+allows an arbitrary suffix after the written prefix. None of those
+bytes enter the output.
+
+The [execution proof](../src/SignedOpMachine.bend) follows the
+optimized branch instructions and the stack address calculations.
+The interpreter checks the counted initializer, the inlined loop
+and the final append against their instruction sequences. It reads
+the opcode and offset from disjoint regions of the 48-byte frame
+and checks that the copy, pool cursor and output length all use the
+same endpoint. The array needs eleven spare bytes and the usual
+empty alias list. This proof covers the emitted instruction bytes
+and frame restoration. The validity of an arbitrary opcode is up
+to its caller.
+
 ### Composite writers
 
 [Names](../examples/emission/name), [sections](../examples/emission/section)

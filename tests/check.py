@@ -1185,6 +1185,9 @@ def compiler_runtime(name, folder):
           or name.startswith("guide_section_")):
         import output
         output.check(folder)
+    elif name == "wb_signed_op":
+        import signed_ops
+        signed_ops.check(folder)
     elif name in ("wb_slice_s", "wb_slice_u"):
         import cursor_groups
         cursor_groups.check(folder)

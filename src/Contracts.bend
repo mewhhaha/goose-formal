@@ -77,6 +77,10 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Each{src,item,ix,acc,enforce(body,rules),enforce(finish,rules)}
     case G.GrowRecord{array,target,bytes}:
       G.GrowRecord{array,target,bytes}
+    case G.ScratchByte{byte,padding}:
+      G.ScratchByte{byte,padding}
+    case G.CursorPrefix{result}:
+      G.CursorPrefix{result}
     case G.SliceGroups{signed,dest,offset,input}:
       G.SliceGroups{signed,dest,offset,input}
     case G.GrowScalar{array,target}:

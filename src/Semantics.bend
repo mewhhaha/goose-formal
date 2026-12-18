@@ -416,6 +416,25 @@ def slice_groups(signed: Bool, out: Value, offset: Value, value: Value) -> Value
       within(Nat.is_lt(9n+at,n),write_groups(immediate(signed,x),xs,at))
     case _ _ _: Fault{}
 
+# A fixed local initialized by [0; n+1], then assigned at index zero.
+def scratch_byte(byte: Value, padding: Nat) -> Value:
+  match byte:
+    case Good{Word{op}}: view(op <> zero_rows(padding))
+    case _: Fault{}
+
+def take_bytes(n: Nat, bytes: List<&2,Nat>) -> List<&2,Nat>:
+  match n bytes:
+    case 0n _: Nil{}
+    case 1n+i Nil{}: Nil{}
+    case 1n+i b <> rest: b <> take_bytes(i,rest)
+
+# The offset returned by the in-place writer is the exclusive slice end.
+def cursor_prefix(result: Value) -> Value:
+  match result:
+    case Good{Pair{View{0n,size,xs},Word{+end}}}:
+      within(Nat.is_le(end,size),Good{Buffer{Nil{},take_bytes(end,xs)}})
+    case _: Fault{}
+
 def store_byte(out: Atom, change: Atom) -> Value:
   match out change:
     case Buffer{+xs, Nil{}} Pair{Word{+i}, Word{b}}:

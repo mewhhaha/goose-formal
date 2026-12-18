@@ -20,6 +20,7 @@ let N_MEMBER = 21;
 let N_INDEX = 22;
 let N_SLICE = 23;
 let N_ARRAY = 24;
+let N_ARRAY_REPEAT = 25;
 let N_PRODUCT = 26;
 let N_IF = 27;
 let N_WHILE = 28;

@@ -298,6 +298,7 @@ type State is Data:
   Revising{global: Slot, rows: List<&2,List<&2,Nat>>, top: Nat, snapshot: Slot}
   Linking{base: State, fields: Slot, rows: List<&2,List<&2,Nat>>, edit: Slot}
   Plain{global: Slot}
+  FinalAppend{global: Slot, top: Nat, result: S.Value}
   Copying{global: Slot, top: Nat, fields: Slot}
   Editing{global: Slot, fields: Slot}
   Writing{global: Slot, prefix: List<&2, Nat>, suffix: List<&2, Nat>, length: Nat, cursor: Nat, spare: Nat, area: Workspace}
@@ -359,6 +360,7 @@ def read_sp(state: State) -> Slot:
       sp
     case Copying{sp, top, fields}:
       sp
+    case FinalAppend{sp,top,value}: sp
     case Plain{sp}:
       sp
     case Borrowed{sp, data, pos}:
@@ -376,6 +378,7 @@ def write_sp(state: State, value: Slot) -> State:
       Editing{value, fields}
     case Copying{sp, top, fields}:
       Copying{value, top, fields}
+    case FinalAppend{sp,top,result}: FinalAppend{value,top,result}
     case Plain{sp}:
       Plain{value}
     case Borrowed{sp, data, pos}:
@@ -957,12 +960,29 @@ def write_cell(index: Nat, at: Nat, layout: Slot, size: Nat, value: S.Cell, ls: 
       patched(patch_row(added,Nil{},index,layout,at,size,value),state,ls,s)
     case _: Trap{}
 
+def put_bytes(data: List<&2,Nat>, +at: Nat, mem: Locals) -> Locals:
+  match data:
+    case Nil{}:
+      mem
+    case x <> xs:
+      put_bytes(xs, 1n+at, SetAt{at, Small{x}, mem})
+
+def zeros(n: Nat) -> List<&2,Nat>:
+  match n:
+    case 0n:
+      Nil{}
+    case 1n+k:
+      0n <> zeros(k)
+
 def store64(stack: Stack, ls: Locals, state: State) -> Flow:
   match stack state:
     case Push{Power{bits},Push{NewCell{at,cols,index},s}} st:
       write_cell(index,at,cols,8n,S.PowerCell{bits},ls,s,st)
     case Push{Long{x},Push{NewCell{at,cols,index},s}} st:
       write_cell(index,at,cols,8n,S.Scalar{x},ls,s,st)
+    case Push{Long{1n},Push{Frame{+at},s}} Writing{sp,buf,ys,n,pos,cap,Area{+top,mem,Unknown{}}}:
+      area : Workspace = Area{top,put_bytes(1n <> zeros(7n),at,mem),Unknown{}}
+      Fork{Nat.is_le(8n+at,top),Run{ls,s,Writing{sp,buf,ys,n,pos,cap,area}},Trap{}}
     case Push{Long{x},Push{Frame{at},s}} Writing{sp,buf,ys,n,pos,cap,area}:
       stage(at,8n,S.Scalar{x},ls,s,Writing{sp,buf,ys,n,pos,cap,area})
     case Push{Long{x},Push{Frontier{0n,8n},s}} Writing{sp,Nil{},Nil{},0n,0n,8n,Area{0n,mem,Building{8n,1n,layout,Column{0n,0n,Word{},Unknown{}},xs,Nil{},False{},Nil{}}}}:
@@ -1202,20 +1222,6 @@ def snapshot_bytes(+size: Nat, src: Slot, area: Workspace) -> Slot:
       Bool.pick(Slot, valid, Parcel{payload}, Unknown{})
     case _ _:
       Unknown{}
-
-def put_bytes(data: List<&2,Nat>, +at: Nat, mem: Locals) -> Locals:
-  match data:
-    case Nil{}:
-      mem
-    case x <> xs:
-      put_bytes(xs, 1n+at, SetAt{at, Small{x}, mem})
-
-def zeros(n: Nat) -> List<&2,Nat>:
-  match n:
-    case 0n:
-      Nil{}
-    case 1n+k:
-      0n <> zeros(k)
 
 # A packed initializer writes in increasing address order. Reject
 # gaps, overlapping writes and writes outside the allocated frame.
@@ -1737,6 +1743,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     # reservation fits below the control block and within current memory.
     case Lt32{} Push{Floor{}, Push{Frontier{n, spare}, s}}:
       Run{ls, Push{Flag{False{}}, s}, state}
+    case Gt32{} Push{Small{n}, Push{Offset{x}, s}}:
+      Run{ls, Push{Flag{Nat.is_gt(B.low(32n,x),n)}, s}, state}
     case Gt32{} Push{Pool{}, Push{Frontier{n, spare}, s}}:
       Run{ls, Push{Flag{False{}}, s}, state}
     case Gt32{} Push{Capacity{}, Push{Frontier{n, spare}, s}}:
@@ -1786,6 +1794,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     case Add64{} Push{Long{by}, Push{Used64{n, +spare}, s}}:
       +end = Nat.add(n, by)
       Fork{Nat.is_le(end, spare), Run{ls, Push{Used64{end, spare}, s}, state}, Trap{}}
+    case Gt64{} Push{Limit{False{},32n}, Push{Long{x}, s}}:
+      Run{ls, Push{Flag{Z.high(32n,x)}, s}, state}
     case Gt64{} Push{Limit{False{},32n}, Push{Used64{n, spare}, s}}:
       Run{ls, Push{Flag{False{}}, s}, state}
     case Wrap64{} Push{Used64{n, spare}, s}:
@@ -2800,6 +2810,7 @@ def observe(f: Flow) -> S.Value:
       indirect(stack, out)
     case Run{ls, stack, Returning{Borrowed{Saved{}, data, pos}, out, scratch, 0n}}:
       S.apply(~S.pair, indirect(stack, out), S.cursor(data, pos))
+    case Run{ls,EmptyStack{},FinalAppend{Saved{},0n,value}}: value
     case Run{ls, stack, Plain{Saved{}}}:
       result(stack)
     case Run{ls, stack, Borrowed{Saved{}, data, pos}}:
@@ -2934,7 +2945,8 @@ def call_limit(action: Invocation, caller: Nat, segment: Nat) -> Nat:
     case Ordinary{entry}:
       caller
 
-def dispatch(~advance: Instr -> Stack -> Locals -> State -> Nat -> Nat -> Flow,
+def dispatch_by(~block: Code -> Code -> Locals -> Stack -> State -> Flow -> Flow,
+                ~advance: Instr -> Stack -> Locals -> State -> Nat -> Nat -> Flow,
           ~handle: Code -> Locals -> State -> Flow -> Nat -> Nat -> Flow,
           ~after: Code -> Nat -> Stack -> State -> Locals -> Nat -> Flow -> Flow,
           +code: Code, f: Flow, +m: Nat, +limit: Nat, +inner: Nat, +budget: Nat) -> Flow:
@@ -2942,44 +2954,55 @@ def dispatch(~advance: Instr -> Stack -> Locals -> State -> Nat -> Nat -> Flow,
     case End{} x:
       x
     case c Fork{b, l, r}:
-      Fork{b, dispatch(~advance,~handle,~after, c, l, m, limit, inner, budget), dispatch(~advance,~handle,~after, c, r, m, limit, inner, budget)}
+      Fork{b, dispatch_by(~block,~advance,~handle,~after, c, l, m, limit, inner, budget), dispatch_by(~block,~advance,~handle,~after, c, r, m, limit, inner, budget)}
     case _ Jump{d, ls, state}:
       Jump{d, ls, state}
     case _ Exited{x, state}:
       Exited{x, state}
     case Step{i, tail} Run{ls, s, state}:
-      dispatch(~advance,~handle,~after, tail, advance(i, s, ls, state, m, budget), m, limit, inner, budget)
-    case Block{body, tail} Run{ls, saved, state}:
-      dispatch(~advance,~handle,~after, tail, restore(saved, leave(dispatch(~advance,~handle,~after, body, Run{ls, EmptyStack{}, state}, m, limit, inner, budget))), m, limit, inner, budget)
+      dispatch_by(~block,~advance,~handle,~after, tail, advance(i, s, ls, state, m, budget), m, limit, inner, budget)
+    case Block{+body, +tail} Run{+ls, +saved, +state}:
+      inside = dispatch_by(~block,~advance,~handle,~after,body,Run{ls,EmptyStack{},state},m,limit,inner,budget)
+      rest = dispatch_by(~block,~advance,~handle,~after,tail,restore(saved,leave(inside)),m,limit,inner,budget)
+      block(body,tail,ls,saved,state,rest)
     case Loop{+body, tail} Run{+ls, EmptyStack{}, +state}:
-      first = dispatch(~advance,~handle,~after, body, Run{ls, EmptyStack{}, state}, m, limit, inner, budget)
-      dispatch(~advance,~handle,~after, tail, handle(body, ls, state, first, m, limit), m, limit, inner, budget)
+      first = dispatch_by(~block,~advance,~handle,~after, body, Run{ls, EmptyStack{}, state}, m, limit, inner, budget)
+      dispatch_by(~block,~advance,~handle,~after, tail, handle(body, ls, state, first, m, limit), m, limit, inner, budget)
     case Call{index, +arity, +body, tail} Run{+ls, +stack, +state}:
       +context = invoke(body, arity, stack, state, shared(ls))
-      called = dispatch(~advance,~handle,~after, body, call_entry(context,inner), m,
+      called = dispatch_by(~block,~advance,~handle,~after, body, call_entry(context,inner), m,
                        call_limit(context,limit,inner), inner, unallocated(context,budget))
       normal = restore(pending(arity, stack), return_to(context, called, ls))
-      dispatch(~advance,~handle,~after,tail,after(body,arity,stack,state,ls,m,normal),m,limit,inner,budget)
+      dispatch_by(~block,~advance,~handle,~after,tail,after(body,arity,stack,state,ls,m,normal),m,limit,inner,budget)
     case IfVoid{yes, tail} Run{ls, Push{Flag{b}, saved}, state}:
       +state : Flow = Run{ls, EmptyStack{}, state}
-      dispatch(~advance,~handle,~after, tail, restore(saved, leave(Fork{b, dispatch(~advance,~handle,~after, yes, state, m, limit, inner, budget), state})), m, limit, inner, budget)
+      dispatch_by(~block,~advance,~handle,~after, tail, restore(saved, leave(Fork{b, dispatch_by(~block,~advance,~handle,~after, yes, state, m, limit, inner, budget), state})), m, limit, inner, budget)
     case IfElse{yes, no, tail} Run{ls, Push{Flag{b}, saved}, state}:
       # Each arm has an empty input/output stack and one label.
       # Restore the enclosing operands only on normal completion.
       +start : Flow = Run{ls, EmptyStack{}, state}
-      paths : Flow = Fork{b,dispatch(~advance,~handle,~after,yes,start,m,limit,inner,budget),
-                            dispatch(~advance,~handle,~after,no,start,m,limit,inner,budget)}
-      dispatch(~advance,~handle,~after,tail,restore(saved,leave(paths)),m,limit,inner,budget)
+      paths : Flow = Fork{b,dispatch_by(~block,~advance,~handle,~after,yes,start,m,limit,inner,budget),
+                            dispatch_by(~block,~advance,~handle,~after,no,start,m,limit,inner,budget)}
+      dispatch_by(~block,~advance,~handle,~after,tail,restore(saved,leave(paths)),m,limit,inner,budget)
     case If64{yes, no, tail} Run{ls, Push{Flag{b}, s}, state}:
       +state : Flow = Run{ls, s, state}
-      paths : Flow = Fork{b, dispatch(~advance,~handle,~after, yes, state, m, limit, inner, budget), dispatch(~advance,~handle,~after, no, state, m, limit, inner, budget)}
-      dispatch(~advance,~handle,~after, tail, leave(paths), m, limit, inner, budget)
+      paths : Flow = Fork{b, dispatch_by(~block,~advance,~handle,~after, yes, state, m, limit, inner, budget), dispatch_by(~block,~advance,~handle,~after, no, state, m, limit, inner, budget)}
+      dispatch_by(~block,~advance,~handle,~after, tail, leave(paths), m, limit, inner, budget)
     case If32{yes, no, tail} Run{ls, Push{Flag{b}, s}, state}:
       +state : Flow = Run{ls, s, state}
-      paths : Flow = Fork{b, dispatch(~advance,~handle,~after, yes, state, m, limit, inner, budget), dispatch(~advance,~handle,~after, no, state, m, limit, inner, budget)}
-      dispatch(~advance,~handle,~after, tail, leave(paths), m, limit, inner, budget)
+      paths : Flow = Fork{b, dispatch_by(~block,~advance,~handle,~after, yes, state, m, limit, inner, budget), dispatch_by(~block,~advance,~handle,~after, no, state, m, limit, inner, budget)}
+      dispatch_by(~block,~advance,~handle,~after, tail, leave(paths), m, limit, inner, budget)
     case _ _:
       Trap{}
+
+def ordinary_block(body: Code,tail: Code,ls: Locals,saved: Stack,state: State,normal: Flow) -> Flow:
+  normal
+
+def dispatch(~advance: Instr -> Stack -> Locals -> State -> Nat -> Nat -> Flow,
+          ~handle: Code -> Locals -> State -> Flow -> Nat -> Nat -> Flow,
+          ~after: Code -> Nat -> Stack -> State -> Locals -> Nat -> Flow -> Flow,
+          +code: Code, f: Flow, +m: Nat, +limit: Nat, +inner: Nat, +budget: Nat) -> Flow:
+  dispatch_by(~ordinary_block,~advance,~handle,~after,code,f,m,limit,inner,budget)
 
 def ordinary_call(body: Code, arity: Nat, stack: Stack, state: State, ls: Locals, m: Nat, normal: Flow) -> Flow:
   normal
@@ -3135,8 +3158,36 @@ def signed_rounds(bound: Slot, body: Code, ls: Locals, state: State, first: Flow
     case Long{n}: rounds(limit,body,Jump{0n,ls,state},m)
     case _: loop_result(body,ls,state,first)
 
+# With the alias head (global 11) clear the inner br_if exits both
+# loops and the block. The function returns its original address.
+def empty_resolver(body: Code) -> Bool:
+  match body:
+    case Block{Loop{Step{ReadAliases{},Step{Set{2n},Loop{Step{Get{2n},Step{Eqz32{},Step{BrIf{2n},rest}}},End{}}}},End{}},Step{Get{0n},End{}}}: True{}
+    case _: False{}
+
+# This is the emitted counted byte initializer. After n iterations
+# the counter equals n, the last store address is base+n-1, and
+# the value temporary still contains zero. Only the empty alias path
+# through the pointer resolver can reach the stores here.
+def fill_repeat(ls: Locals,ok: Bool,i: Slot,limit: Slot,value: Slot,address: Slot,state: State) -> Flow:
+  match ok i limit value address state:
+    case True{} Flag{False{}} Offset{11n} Flag{False{}} Frame{+base}
+         Writing{sp,buf,ys,n,pos,cap,Area{+top,mem,Unknown{}}}:
+      +last : Nat = 10n+base
+      done : Locals = SetAt{11n,Offset{11n},SetAt{13n,Flag{False{}},SetAt{12n,Frame{last},ls}}}
+      area : Workspace = Area{top,put_bytes(zeros(11n),base,mem),Unknown{}}
+      Fork{Nat.is_lt(last,top),Jump{0n,done,Writing{sp,buf,ys,n,pos,cap,area}},Trap{}}
+    case _ _ _ _ _ _: Trap{}
+
 def bounded(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
   match body:
+    case Step{Get{11n},Step{Get{9n},Step{Ge32{},Step{BrIf{1n},Step{Get{8n},
+         Step{Get{11n},Step{True32{},Step{Mul32{},Step{Add32{},Step{Set{12n},
+         Step{Get{10n},Step{Set{13n},Step{Get{12n},Step{True32{},Call{index1,2n,resolver1,
+         Step{Get{13n},Step{StoreByte{},Step{Get{11n},Step{True32{},Step{Add32{},
+         Step{Set{11n},Step{Br{0n},End{}}}}}}}}}}}}}}}}}}}}}}}:
+      +ls = ls
+      fill_repeat(ls,empty_resolver(resolver1),get(ls,11n),get(ls,9n),get(ls,10n),get(ls,8n),state)
     # A signed range may start away from zero or have a negative
     # bound. Use the actual table budget and execute both comparisons.
     case Step{Get{i},Step{Get{+j},Step{GeS64{},ops}}}:
@@ -3499,13 +3550,6 @@ def global_view(ls: Locals,+a: Nat,+b: Nat,+c: Nat) -> S.Value:
       Bool.pick(S.Value,same,S.view(xs),global_view(prev,a,b,c))
     case _: S.Fault{}
 
-# With the alias head (global 11) clear the inner br_if exits both
-# loops and the block. The function returns its original address.
-def empty_resolver(body: Code) -> Bool:
-  match body:
-    case Block{Loop{Step{ReadAliases{},Step{Set{2n},Loop{Step{Get{2n},Step{Eqz32{},Step{BrIf{2n},rest}}},End{}}}},End{}},Step{Get{0n},End{}}}: True{}
-    case _: False{}
-
 # Specialized execution of a checked slice writer. The offset is
 # reloaded through the same cell each turn. No addresses alias and
 # there are ten consecutive writable bytes from the initial offset.
@@ -3609,6 +3653,185 @@ def group_mode(code: Code) -> Maybe<&2,Bool>:
          Step{Set{6n},Step{Get{4n},Step{Count64{},Step{Shr64{},Step{Set{4n},Block{Loop{ops,End{}},last}}}}}}}}}}},End{}}:
       group_branch(ops,last)
     case _: None{}
+
+# In the inlined loop, the offset reference is local 6 and the word
+# is local 16. Rename the six working registers injectively to reuse
+# the standalone store proof. Calls have their own untouched locals.
+def group_local(i: Nat) -> Nat:
+  match i:
+    case 6n: 1n
+    case 7n: 6n
+    case 8n: 7n
+    case 9n: 8n
+    case 16n: 3n
+    case 17n: 4n
+    case 18n: 5n
+    case _: 99n
+
+def group_locals(code: Code) -> Code:
+  match code:
+    case Step{Get{i},tail}: Step{Get{group_local(i)},group_locals(tail)}
+    case Step{Tee{i},tail}: Step{Tee{group_local(i)},group_locals(tail)}
+    case Step{Set{i},tail}: Step{Set{group_local(i)},group_locals(tail)}
+    case Step{op,tail}: Step{op,group_locals(tail)}
+    case Call{i,n,f,tail}: Call{i,n,f,group_locals(tail)}
+    case IfVoid{yes,tail}: IfVoid{yes,group_locals(tail)}
+    case other: other
+
+def inline_store(code: Code) -> Bool:
+  match code:
+    case Step{Get{7n},Step{True32{},Call{index1,2n,resolver1,Step{Get{8n},Step{StoreByte{},
+         Step{Get{6n},Step{Small32{8n},Call{index2,2n,resolver2,Step{Load64{},Step{Const64{1n},
+         Step{Add64{},Step{Set{15n},Step{Get{6n},Step{Small32{8n},Call{index3,2n,resolver3,
+         Step{Get{15n},Step{Store64{},End{}}}}}}}}}}}}}}}}}}:
+      Bool.and(empty_resolver(resolver1),Bool.and(empty_resolver(resolver2),empty_resolver(resolver3)))
+    case _: False{}
+
+def inline_last(code: Code) -> Bool:
+  match code:
+    case Step{Get{6n},Step{Small32{8n},Call{index1,2n,resolver1,Step{Load64{},Step{Tee{17n},
+         Step{Get{15n},Step{Count64{},Step{Shr64{},Step{Ge64{},IfVoid{Step{Small32{line},Step{Abort{abort},End{}}},
+         Step{Get{15n},Step{Wrap64{},Step{Get{17n},Step{Wrap64{},Step{Add32{},
+         Step{Set{7n},Step{Get{16n},Step{Const64{127n},Step{And64{},Step{Wrap64{},
+         Step{Mask32{},Step{And32{},Step{Set{8n},tail}}}}}}}}}}}}}}}}}}}}}}}:
+      Bool.and(empty_resolver(resolver1),inline_store(tail))
+    case _: False{}
+
+def inline_loop(code: Code) -> Bool:
+  match code:
+    case Block{Step{Get{16n},Step{Boundary64{True{},6n},Step{LtS64{},Step{BrIf{0n},Step{Get{16n},
+         Step{Const64{64n},Step{LtS64{},Step{BrIf{2n},End{}}}}}}}}},body}:
+      group_body(True{},group_locals(body))
+    case _: False{}
+
+def inline_groups(code: Code) -> Bool:
+  match code:
+    case Step{Get{15n},Step{Tee{17n},Step{Wrap64{},Step{Set{7n},Step{Get{17n},
+         Step{Count64{},Step{Shr64{},Step{Set{17n},Block{Loop{ops,End{}},last}}}}}}}}}:
+      Bool.and(inline_loop(ops),inline_last(last))
+    case _: False{}
+
+# An empty alias list makes the mirror return without storing.
+def empty_mirror(code: Code) -> Bool:
+  match code:
+    case Block{Loop{Step{ReadAliases{},Step{Set{2n},Loop{Step{Get{2n},Step{Eqz32{},Step{BrIf{2n},rest}}},End{}}}},End{}},End{}}: True{}
+    case _: False{}
+
+# The output header is unshared, so its branch over the indirect
+# update always succeeds. The cursor and length use the copy size.
+def inline_publish(code: Code) -> Bool:
+  match code:
+    case Step{Get{8n},Step{Get{15n},Step{Wrap64{},Step{Get{4n},Step{Copy{},
+         Step{Get{7n},Step{Get{9n},Step{Store32{0n},Step{Get{6n},Step{Get{5n},
+         Step{Store32{4n},Step{Get{6n},Step{Small32{4n},Call{index1,2n,resolver1,Block{Step{Get{6n},Step{Load32{20n},Step{Eqz32{},Step{BrIf{0n},Step{Get{6n},
+         Step{Get{5n},Step{Small32{loc},Step{DeadCall{target},End{}}}}}}}}},End{}}}}}}}}}}}}}}}}:
+      empty_mirror(resolver1)
+    case _: False{}
+
+def inline_pages(code: Code) -> Bool:
+  match code:
+    case Step{Get{8n},Step{Get{16n},Step{Wrap64{},Step{Add32{},Step{Tee{9n},
+         Step{Pages{},Step{Small32{16n},Step{Shl32{},Step{Gt32{},IfVoid{Step{Get{9n},Step{Small32{16n},Step{Shr32{},Step{Get{9n},Step{Mask16{},
+         Step{And32{},Step{Eqz32{},Step{Eqz32{},Step{Add32{},Step{Pages{},
+         Step{Sub32{},Step{Grow{},Step{MinusOne{},Step{Eq32{},IfVoid{Step{Small32{line},Step{Abort{abort},End{}}},End{}}}}}}}}}}}}}}}},tail}}}}}}}}}}:
+      inline_publish(tail)
+    case _: False{}
+
+def inline_space(code: Code) -> Bool:
+  match code:
+    case Step{Get{16n},Step{Wrap64{},Step{Set{5n},Step{Get{4n},Step{Extend32{},
+         Step{Const64{1n},Step{Mul64{},Step{Set{16n},Step{Get{6n},Step{Load32{8n},
+         Step{Tee{7n},Step{Load32{0n},Step{Tee{8n},Step{Get{7n},Step{Load32{8n},
+         Step{Lt32{},Step{Get{8n},Step{Get{7n},Step{Gt32{},Step{Or32{},
+         Step{Get{16n},Step{Get{7n},Step{Get{8n},Step{Sub32{},Step{Extend32{},
+         Step{Gt64{},Step{Or32{},IfVoid{Step{Small32{line},Step{Abort{abort},End{}}},tail}}}}}}}}}}}}}}}}}}}}}}}}}}}}:
+      inline_pages(tail)
+    case _: False{}
+
+def inline_size(code: Code) -> Bool:
+  match code:
+    case Step{Get{6n},Step{Load32{20n},Step{Eqz32{},If32{Step{Get{6n},Step{Load32{4n},End{}}},Step{Get{6n},Step{Small32{loc},Step{DeadCall{target},Step{Count64{},Step{Shr64{},
+         Step{Wrap64{},End{}}}}}}},
+         Step{Extend32{},Step{Get{4n},Step{Extend32{},Step{Add64{},Step{Tee{16n},
+         Step{Boundary64{False{},32n},Step{Gt64{},IfVoid{Step{Small32{line},Step{Abort{abort},End{}}},tail}}}}}}}}}}}}:
+      inline_space(tail)
+    case _: False{}
+
+# The new view packs the same pointer with the cursor reloaded from
+# the stack. Its length is the high half, used by all three updates.
+def inline_prefix(code: Code) -> Bool:
+  match code:
+    case Step{Get{15n},Step{Wrap64{},Step{Extend32{},Step{Get{16n},Step{Count64{},
+         Step{Shl64{},Step{Or64{},Step{Tee{15n},Step{Count64{},Step{Shr64{},
+         Step{Wrap64{},Step{Set{4n},tail}}}}}}}}}}}}:
+      inline_size(tail)
+    case _: False{}
+
+def inline_append(code: Code) -> Bool:
+  match code:
+    case Step{Get{0n},Step{Small32{24n},Call{index1,2n,resolver1,Step{Set{6n},Step{Get{4n},
+         Step{Small32{11n},Call{index2,2n,resolver2,Step{Extend32{},Step{Const64{11n},Step{Count64{},
+         Step{Shl64{},Step{Or64{},Step{Set{15n},Step{Get{5n},Step{Small32{8n},
+         Call{index3,2n,resolver3,Step{Load64{},Step{Tee{16n},Step{Get{15n},Step{Count64{},
+         Step{Shr64{},Step{Gt64{},IfVoid{Step{Small32{line},Step{Abort{abort},End{}}},tail}}}}}}}}}}}}}}}}}}}}}}}:
+      ok = Bool.and(empty_resolver(resolver1),Bool.and(empty_resolver(resolver2),empty_resolver(resolver3)))
+      Bool.and(ok,inline_prefix(tail))
+    case _: False{}
+
+# At this point the entire append is a terminal operation. The bounds
+# test uses the length of the scratch view, which store8 preserves.
+# The same checked endpoint controls the copy and both publications.
+def append_groups(xs: List<&2,Nat>,after: S.Value) -> S.Value:
+  match after:
+    case S.Good{S.Pair{S.View{0n,size,data},S.Word{+end}}}:
+      S.within(Nat.is_le(end,size),S.Good{S.Buffer{xs,S.take_bytes(end,data)}})
+    case _: S.Fault{}
+
+def inline_bytes(xs: List<&2,Nat>,word: Slot,buf: Slot,offset: Slot) -> Flow:
+  match word buf offset:
+    case Wide{x} Parcel{data} Parcel{1n <> 0n <> 0n <> 0n <> 0n <> 0n <> 0n <> 0n <> Nil{}}:
+      result = append_groups(xs,group_entry(True{},x,data,1n))
+      Run{SetAt{3n,Frame{0n},BaseLocals{}},EmptyStack{},FinalAppend{Saved{},48n,result}}
+    case _ _ _: Trap{}
+
+# Check the actual addresses from the prologue. The eleven bytes at 0
+# and the eight-byte offset at 16 lie in disjoint parts of this frame.
+def inline_slots(saved: Stack,state: State,out: Slot,sp: Slot,base: Slot,at: Slot,
+                 ref: Slot,view: Slot,word: Slot) -> Flow:
+  match saved state out sp base at ref view:
+    case EmptyStack{} Writing{Saved{},xs,Nil{},0n,0n,11n,Area{48n,+mem,Unknown{}}}
+         Output{_,_,11n,Unknown{}} Frame{0n} Frame{0n} Frame{16n} Frame{16n} FrameView{0n,11n}:
+      inline_bytes(xs,word,fetch(11n,0n,mem),fetch(8n,16n,mem))
+    case _ _ _ _ _ _ _ _: Trap{}
+
+def inline_block(body: Code,tail: Code,ls: Locals,saved: Stack,state: State,normal: Flow) -> Flow:
+  +ls = ls
+  +body = body
+  +tail = tail
+  ok = Bool.and(inline_groups(body),inline_append(tail))
+  next = inline_slots(saved,state,get(ls,0n),get(ls,3n),get(ls,4n),get(ls,5n),get(ls,6n),get(ls,15n),get(ls,16n))
+  Bool.pick(Flow,ok,next,normal)
+
+# Do not expose stale locals or scratch after the final copy. Only
+# structural exits and restoration of the saved frame remain legal.
+def inline_exit(i: Instr,s: Stack,ls: Locals,sp: Slot,top: Nat,result: S.Value) -> Flow:
+  match i s top:
+    case Br{d} EmptyStack{} n: Jump{d,ls,FinalAppend{sp,n,result}}
+    case Get{3n} EmptyStack{} 48n:
+      +ls = ls
+      Run{ls,Push{get(ls,3n),EmptyStack{}},FinalAppend{sp,48n,result}}
+    case WriteFrame{} Push{Frame{0n},EmptyStack{}} 48n:
+      Run{ls,EmptyStack{},FinalAppend{sp,0n,result}}
+    case _ _ _: Trap{}
+
+def inline_step(i: Instr,s: Stack,ls: Locals,state: State,m: Nat,budget: Nat) -> Flow:
+  match state:
+    case FinalAppend{sp,top,result}: inline_exit(i,s,ls,sp,top,result)
+    case st: advance_step(i,s,ls,st,m,budget)
+
+def signed_op(+code: Code,+ls: Locals,m: Nat) -> S.Value:
+  start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
+  observe(dispatch_by(~inline_block,~inline_step,~bounded,~ordinary_call,code,start,m,10n,10n,allowance(code)))
 
 def group_inputs(mode: Maybe<&2,Bool>,out: Slot,pos: Slot,value: Slot) -> S.Value:
   match mode out pos value:

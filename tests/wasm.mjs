@@ -4470,14 +4470,14 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     rejected++;
   }
   console.log(name, passed, "writes and", rejected, "expected bounds traps");
-} else if (name in wordOps || name in memarg || ["wa_op", "wb_u", "wb_s", "wb_op", "wb_mem", "wb_pair", "wb_triplet", "wb_copy", "wb_fill"].includes(name)) {
+} else if (name in wordOps || name in memarg || ["wa_op", "wb_u", "wb_s", "wb_signed_op", "wb_op", "wb_mem", "wb_pair", "wb_triplet", "wb_copy", "wb_fill"].includes(name)) {
   const memory = instance.exports.memory.buffer;
   const actual = Buffer.from(memory);
   const expected = Buffer.from(actual);
   const literal = {wb_copy: [0xfc, 10, 0, 0], wb_fill: [0xfc, 11, 0]}[name];
   const integer = name === "wb_u" || name === "wb_s";
   const immediate = {wb_op: 11, wb_mem: 12}[name];
-  const reserve = {ws_ptr: 12, wa_op: 1, wa_truth: 2, wa_load: 12, wa_store: 12, wc_load: 12, wc_store: 12,
+  const reserve = {wb_signed_op: 11, ws_ptr: 12, wa_op: 1, wa_truth: 2, wa_load: 12, wa_store: 12, wc_load: 12, wc_store: 12,
                    ws_load: 31, ws_store: 31};
   const width = literal?.length ?? immediate ?? reserve[name] ??
     (name in wordOps ? 1 : integer ? 10 : name === "wb_pair" ? 2 : 3);
@@ -4514,6 +4514,13 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   } else if (name in wordOps) {
     assert.equal(signature.globals[0].name, "cg_wide");
     for (const bit of [0, 1]) vectors.push([[], wordOps[name][bit], bit]);
+  } else if (name === "wb_signed_op") {
+    let i = 0;
+    for (const [[value], encoded] of lebVectors(true)) {
+      const op = (i++ * 151 + 37) & 255;
+      const groups = encoded.length === 1 ? [encoded[0] | 128, value < 0n ? 127 : 0] : encoded;
+      vectors.push([[op, value], [op, ...groups]]);
+    }
   } else if (integer) {
     vectors.push(...lebVectors(name === "wb_s"));
   } else if (immediate) {

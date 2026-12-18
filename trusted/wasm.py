@@ -751,6 +751,7 @@ law compiled:
 def writer_space(ir, functions):
     """Fixed maximum over early exits, plus every possible slice length."""
     nodes, sizes = ir["nodes"], {}
+    scratch = {b for f in functions for b in f.get("writer", {}).get("scratch_blocks", ())}
     limits = {f["root"]: f.get("writer", {}).get("loop_bound") for f in functions}
 
     def reservation(root):
@@ -786,6 +787,8 @@ def writer_space(ir, functions):
             return max(a, b), xs + ys
 
         def block(body):
+            if body in scratch:
+                return 11, []
             size = early = 0
             lengths = []
             for stmt in chain(nodes, nodes[body]["first"]):
