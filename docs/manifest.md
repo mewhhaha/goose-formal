@@ -152,8 +152,8 @@ with a cache. The [ranked layout condition](contracts.md#ranked-layouts)
 guarantees success. The [execution proof](../src/SizeWasm.bend)
 also covers faults. Writes preserve table length and cells outside
 the two memo columns. A hit can return stale data if its tag matches.
-Fresh computation from a valid cache and the body of `cc_frame_size`
-remain open in [M7](https://github.com/mewhhaha/goose-formal/issues/22).
+The [fresh-result proof](contracts.md#when-a-size-cache-can-be-trusted)
+was added later. The body of `cc_frame_size` remains open in [M7](https://github.com/mewhhaha/goose-formal/issues/22).
 
 All 290 captured caller–callee pairs passed (178 unconditional, 86
 matching preconditions and 26 specialization calls). The 264 runtime

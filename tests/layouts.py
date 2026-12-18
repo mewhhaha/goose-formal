@@ -17,6 +17,7 @@ from tools import layout_equations as E
 from tools.coverage_queue import load_build
 from trusted import capture, wasm
 import recursive_fields
+import recursive_wasm
 import image_fields
 
 
@@ -263,6 +264,8 @@ def check(report, module):
     _, ir, wasm_module, indices = load_build(report, module)
     bindings = {}
     for entry in json.loads(module.read_text())["functions"]:
+        if entry["function"] == "cc_size_class":
+            recursive_wasm.compiled_cache(module.parent / f"function-{entry['root']}")
         if entry["function"] in {"cc_image_type", "cc_variable_enum_image"}:
             image_fields.statements(module.parent / f"function-{entry['root']}")
     searches = set()

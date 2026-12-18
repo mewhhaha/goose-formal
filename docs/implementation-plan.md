@@ -330,6 +330,14 @@ first destination, 317 next failed on void actions and 63 on table reads.
   functions blocked in `cc_size_class` and 15 in `cc_frame_size`.
   These helpers depend on the update, traversal and arithmetic rules.
 
+The [cache agreement proof](contracts.md#when-a-size-cache-can-be-trusted)
+covers the `cc_size_class` part of M7. The graph condition and a
+valid cache suffice for a fresh result, an admissible updated receiver
+and an identical immediate retry. A matching stale entry can affect a
+parent even when all graph edges are valid. The general size theorem
+continues to describe that behavior. Frame size and the remaining
+layout callers still need proofs.
+
 ### Checking the layout equations on a compiler build
 
 Run this with a full replay manifest and its matching optimized

@@ -2,11 +2,25 @@
 from pathlib import Path
 import shutil
 import subprocess
+import tempfile
 
 from trusted import kernel, wasm
 from trusted.layout import audit_layout, layout
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def compiled_cache(folder):
+    """Compose the fresh law with both uses of this receipt's Target.compiled."""
+    with tempfile.TemporaryDirectory() as work:
+        path = Path(work)
+        for file in folder.glob("*.bend"):
+            shutil.copyfile(file, path / file.name)
+        shutil.copyfile(ROOT / "tests/fresh_compiled.bend", path / "FreshCompiled.bend")
+        run = subprocess.run(["bend", "FreshCompiled.bend", "--verdict"], cwd=path, text=True,
+                             capture_output=True, timeout=360)
+        assert not run.returncode and run.stdout.strip() == kernel.VERDICT, (run.stdout + run.stderr)[-700:]
+    print("BendTT verified the fresh result and an unchanged second call on the optimized size body")
 
 
 def reject(expected, f, *args):

@@ -76,6 +76,34 @@ export function recursiveLayout(name, call, memory, programTables, signature, wa
     for (const code of [0, 1, 2, 3]) check(i, code, true);
   }
   for (const i of [-1, -(1n << 63n), cases.length, 1n << 32n, (1n << 63n) - 1n]) check(i, 0, false);
+  if (size) {
+    // Type 10 visits type 9 twice, which in turn reads types 0 and 1.
+    // Seed a live sibling and vary just the second child's tag and code.
+    // A matching stale hit poisons the parent and is outside the fresh law.
+    const high = 0x513579ac;
+    for (const [key, code, stale] of [[1, 2, false], [1, 1, true], [0, 1, false], [1, 0, false]]) {
+      const types = cases.map(([row], k) => ({
+        ...row, memoId: k === 1 ? key : k,
+        memoFlags: high | (k === 0 ? 1 : k === 1 ? code : 0),
+      }));
+      const {p, bytes} = programTables(nodes, types, []);
+      const base = bytes.readUInt32LE(bytes.readUInt32LE(p + 20));
+      const tag = k => base + k * 180 + 160;
+      const expected = Buffer.from(bytes);
+      if (key !== 1 || !code) {
+        expected.writeInt32LE(1, tag(1));
+        expected.writeUInt32LE((key === 1 ? high : 0) | 2, tag(1) + 4);
+      }
+      expected.writeUInt32LE(high | (stale ? 1 : 2), tag(9) + 4);
+      expected.writeUInt32LE(high | (stale ? 1 : 3), tag(10) + 4);
+      for (const [i, level] of [[10, 2], [10, 2], [9, 1], [1, 1]]) {
+        assert.equal(call(p, BigInt(i)), stale ? 0n : BigInt(level));
+        assert.equal(memory.buffer, bytes.buffer);
+        assert(bytes.equals(expected), `mixed cache key ${key} code ${code} failed at type ${i}`);
+        ++queries;
+      }
+    }
+  }
   console.log(`${name} passed ${queries} calls and ${faults} failed reads`);
 }
 

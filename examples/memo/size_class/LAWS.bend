@@ -1,4 +1,6 @@
 import Base
+import ./ClassInvariant.bend as H
+import ./SizeFresh.bend as V
 import ./Goose.bend as G
 import ./Semantics.bend as S
 import ./Model.bend as M
@@ -45,3 +47,19 @@ law preserves:
   for +id: Nat
   for stable: {F.stable(q) == True{} : Bool}
   A.observed(q,F.read(q,ys),M.run(xs,ys,id))
+
+# The extra hypothesis only applies to this law. A hit can bypass
+# children, so validity ranges over the entire incoming type table.
+# After this query the result is fresh, the receiver is ready for
+# another query and an immediate retry returns exactly the same pair.
+law fresh:
+  for +xs: List<&2,List<&2,Nat>>
+  for +ys: List<&2,List<&2,Nat>>
+  for +id: Nat
+  for ok: {G.eval(Q.entry(),C.inputs(xs,ys,id),S.Exact{}) == S.bit(True{}) : S.Value}
+  for valid: H.Valid(xs,ys)
+  (&zs:List<&2,List<&2,Nat>> ->
+    {M.run(xs,ys,id) == S.Good{S.Pair{S.Word{V.value(xs,ys,id)},D.record(xs,zs)}} : S.Value} &
+    H.Valid(xs,zs) &
+    {G.eval(Q.entry(),C.inputs(xs,zs,id),S.Exact{}) == S.bit(True{}) : S.Value} &
+    {M.run(xs,zs,id) == M.run(xs,ys,id) : S.Value})

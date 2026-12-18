@@ -75,5 +75,10 @@ def check(path, body):
         if name != "width":
             expected = "S.Good{S.Bit{" + expected + "}}"
         assert observed == expected, (name, observed, expected)
-    print("BendTT checked the graph invariant and four examples. Exercised 12 entry cases and rejected two changes.")
+    # These use the compiled projection and the actual packed fields.
+    for name in ("consistent", "stale_child", "wrong_key", "cleared", "stale_root"):
+        observed = book.quote(book.invoke(name.replace("_", "__"), ())).pretty()
+        expected = "False{}" if name in ("stale_child", "stale_root") else "True{}"
+        assert observed == expected, (name, observed, expected)
+    print("BendTT checked seven ground equations. Exercised 12 entry and five cache cases and rejected two contract changes.")
     challenge_guards(path, source, body, spec.program())

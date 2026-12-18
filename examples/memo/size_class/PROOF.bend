@@ -1,4 +1,5 @@
 import Base
+import ./ClassAgreement.bend as Agreement
 import ./Goose.bend as G
 import ./Semantics.bend as S
 import ./Model.bend as M
@@ -23,6 +24,9 @@ def L.cached(xs,ys,id,c,sign,valid,hit):
 
 def L.preserves(q,xs,ys,id,stable):
   A.frame(q,xs,ys,id,stable)
+
+def L.fresh(xs,ys,id,ok,valid):
+  Agreement.agreement(xs,ys,id,ok,valid)
 
 def Safety.total(xs,ys,id,ok):
   +xs = xs

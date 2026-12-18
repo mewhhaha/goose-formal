@@ -537,6 +537,33 @@ freshness of a cached result. The [invariant](../src/SizeGraph.bend)
 proves that a write to the size cache or a successful traversal
 preserves this condition for every key.
 
+### When a size cache can be trusted
+
+The [fresh law](../examples/memo/size_class/LAWS.bend) requires both
+the ranked layout above for the requested ID and
+[`ClassInvariant.Valid(xs,ys)`](../src/ClassInvariant.bend) for the
+incoming node and type tables. For every type row, compare column 24
+with the low 32 bits of its index. A different tag or a zero in the low
+two bits of column 25 is a miss. A matching live code must be one plus
+the size class [computed without the cache](../src/SizeFresh.bend).
+This condition includes children hidden behind parent hits. The other
+bits of the memo word can encode unrelated queries.
+
+On this domain the result agrees with recomputation and the returned
+table satisfies the same cache condition. An immediate repeat returns
+the same class and table. [The proof](../src/ClassAgreement.bend)
+uses the table returned by each child, including writes made before
+visiting a shared sibling. [The compiled check](../tests/fresh_compiled.bend)
+applies the receipt's execution theorem to both calls.
+
+A caller can start with the low two bits clear in every row. After
+changing layout data, re-establish validity or invalidate the affected
+entries, including dependent parents. A matching tag alone permits a
+stale answer. The ordinary `cached` law describes that behavior even
+when `fresh` cannot be used. The ranked layout is checked by the entry
+contract. Cache validity is an extra premise of `fresh` that a caller
+must prove.
+
 ### Ranked image searches
 
 The [image search contract](../examples/memo/image_fields/conditions.json)

@@ -1,4 +1,5 @@
 import Base
+import ./ClassInvariant.bend as H
 import ./SizeGraph.bend as A
 import ./Goose.bend as G
 import ./Semantics.bend as S
@@ -66,4 +67,34 @@ def missing() -> {missing_declaration() == S.bit(False{}) : S.Value}:
   {==}
 
 def cycle() -> {field_cycle() == S.bit(False{}) : S.Value}:
+  {==}
+
+# A syntactically valid tag can still carry a stale class. The parent
+# has the right class in every case below, including a stale child
+# hidden by a parent hit. A different tag invalidates that child.
+def memo(key: Nat, code: Nat) -> List<&2,Nat>:
+  [3n,0n,0n,0n,0n,0n,0n,0n,0n,0n,1n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,key,code]
+
+def consistent() -> Bool:
+  H.sound(chain(Z.mask(32n),1n),[hot(),memo(1n,6n)])
+
+def stale_child() -> Bool:
+  H.sound(chain(Z.mask(32n),1n),[hot(),memo(1n,5n)])
+
+def wrong_key() -> Bool:
+  H.sound(chain(Z.mask(32n),1n),[hot(),memo(0n,5n)])
+
+def cleared() -> Bool:
+  H.sound(chain(Z.mask(32n),1n),[hot(),memo(1n,4n)])
+
+def stale_root() -> Bool:
+  H.sound(chain(Z.mask(32n),1n),[hot(),[3n]])
+
+def changed_key() -> {H.sound([],[memo(1n,1n)]) == True{} : Bool}:
+  {==}
+
+def wrong_class() -> {H.sound([],[memo(0n,1n)]) == False{} : Bool}:
+  {==}
+
+def matching_class() -> {H.sound([],[memo(0n,2n)]) == True{} : Bool}:
   {==}
