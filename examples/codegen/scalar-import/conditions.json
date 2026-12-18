@@ -1,0 +1,6 @@
+[
+  {"function": "cg_scalar_only_import", "requires":
+    ["&&", ["<", "function", ["len", ["field", "p", "nodes"]]],
+      ["acyclic", ["field", "p", "nodes"], "next",
+        ["cell", ["field", "p", "nodes"], "function", "first"], true]]}
+]

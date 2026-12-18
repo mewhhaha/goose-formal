@@ -9,7 +9,7 @@ from closed_terms import ClosedBook
 from changes import checked_rows, reject_ir, reject_wasm
 
 
-NAMES = {"life_storage_path", "life_frame_for"}
+NAMES = {"life_storage_path", "cg_scalar_only_import", "life_frame_for"}
 
 
 def check_examples(folder, cases):
@@ -90,5 +90,29 @@ def check(folder):
         ], "stop")
         reject_wasm(folder, record, [
             ("wrong parent", "41c00510fd1741086a", "41c00510fd1741006a"),
+        ], "next")
+    elif record["function"] == "cg_scalar_only_import":
+        check_examples(folder, [
+            ("[],[],0n", False, "S.Fault{}"),
+            ("[[0n,0n,0n,0n,Z.mask(32n)]],[],0n", True, True),
+            ("[[0n,0n,0n,0n,0n,0n,Z.mask(32n)]],[],0n", True, False),
+            ("[[0n,0n,0n,0n,0n,0n,Z.mask(32n)]],[[4n]],0n", True, True),
+            ("[[0n,0n,0n,0n,0n,0n,Z.mask(32n)]],[[7n,1n,0n,0n,0n,0n,0n,0n,0n,0n,0n,Z.mask(64n)],[2n]],0n",
+             True, True),
+            ("[[0n,0n,0n,0n,0n,0n,1n]],[],0n", False, False),
+        ])
+        guard = nodes[guard["next"]]
+        inner = nodes[nodes[guard["right"]]["first"]]
+        bound = nodes[nodes[inner["right"]]["first"]]
+        # No fallthrough may replace the explicit alternate return.
+        changes.extend([(inner, "third", inner["right"]), (bound, "flags", bound["flags"] | 1)])
+        reject_wasm(folder, record, [
+            ("wrong scalar", "2009210b0240200b420351", "2009210b0240200b420551"),
+            ("eager reference read", "200b420751047f", "200b420052047f"),
+            ("nonnegative length", "2903004200530541000b", "2903004200590541000b"),
+            ("wrong element column", "41b40110fd1741086a4108", "41b40110fd1741006a4108"),
+        ], "stop")
+        reject_wasm(folder, record, [
+            ("wrong parameter link", "41206a410410fd17", "41246a410410fd17"),
         ], "next")
     reject_ir(ir, root, changes)

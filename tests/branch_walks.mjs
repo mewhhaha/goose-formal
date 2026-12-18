@@ -69,6 +69,30 @@ export function branchingWalk(name, call, programTables) {
         }
       }
     }
+  } else if (name === "cg_scalar_only_import") {
+    const scalar = k => k === 2n || k === 3n || k === 4n;
+    for (const element of wide) {
+      const types = [
+        {kind: 3n}, {kind: 2n}, {kind: 4n}, {kind: 5n},
+        {kind: 7n, length: -1n, element}, {kind: 7n, length: 0n, element},
+        {kind: 7n, length: 1n, element}, {kind: 7n, length: -(1n << 63n), element},
+      ];
+      for (const id of [-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 2 ** 31 - 1]) {
+        for (const next of [-(2 ** 31), -1, 5]) {
+          const nodes = [{first: 2}, {first: -1}, {type: 0, next: 3}, {type: id, next}, {first: 10}];
+          const {p, readOnly} = programTables(nodes, types, []);
+          const type = types[id];
+          const ok = scalar(type?.kind) ||
+            (type?.kind === 7n && type.length < 0n && scalar(types[type.element]?.kind));
+          readOnly(() => {
+            expect([p, 0n], !ok ? 0 : next < 0 ? 1 : undefined);
+            expect([p, 1n], 1);
+            expect([p, 4n], undefined);
+            expect([p, -1n], undefined);
+          });
+        }
+      }
+    }
   } else {
     throw Error(name);
   }
