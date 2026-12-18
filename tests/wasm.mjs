@@ -1301,6 +1301,30 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     assert(bytes.equals(before));
     assert.equal(instance.exports.a.value, 0);
   }
+} else if (name === "opt_mul_safe") {
+  const high = (1n << 63n) - 1n, low = -high - 1n;
+  const values = new Set(lebVectors(true).map(([[v]]) => v));
+  for (let k = 0n; k <= 63n; k++) {
+    for (const sign of [-1n, 1n]) {
+      for (const offset of [-1n, 0n, 1n]) {
+        values.add(BigInt.asIntN(64, sign * (1n << k) + offset));
+      }
+    }
+  }
+  let accepted = 0, rejected = 0;
+  for (const b of values) {
+    const edges = b ? [low / b, high / b].flatMap(x => [x - 1n, x, x + 1n]) : [];
+    for (const a of [...values, ...edges]) {
+      if (a < low || a > high) continue;
+      const product = a * b;
+      const fits = low <= product && product <= high;
+      assert.equal(call(a, b), Number(fits));
+      if (fits) accepted++;
+      else rejected++;
+    }
+  }
+  assert(accepted && rejected);
+  console.log(name, accepted, "representable products,", rejected, "overflows");
 } else if (name === "opt_add_safe" || name === "opt_sub_safe") {
   const high = (1n << 63n) - 1n, low = -high - 1n;
   const samples = [low, low + 1n, low + 2n, -2n, -1n, 0n, 1n, 2n, high - 2n, high - 1n, high];

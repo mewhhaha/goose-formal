@@ -156,6 +156,15 @@ subtraction. `mul-safe` tests the exact signed product and `i64.mul` returns
 the product under the same overflow policy. Use signed i64 operands or
 integer literals. For i32 parameters use `["widen", x]` first.
 
+The compiler's multiplication guard returns a Boolean. Its contract
+uses `mul-safe` as the **result**, with no entry condition. This checks
+both acceptance and rejection, including the boundary at −2^63.
+With `SELFHOST` set to the compiler's `selfhost` directory, run
+
+```sh
+./gooxedo batch "$SELFHOST/main.goose" examples/compiler.json --only opt_mul_safe --wasm -O2 --check-group
+```
+
 Use `["div-safe", "value", "divisor"]` to exclude a zero divisor and
 −2^63 divided by −1. A nonzero divisor alone is insufficient.
 `["i64.div", "value", "divisor"]` truncates toward zero. See the

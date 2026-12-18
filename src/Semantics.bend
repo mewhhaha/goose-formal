@@ -1548,7 +1548,7 @@ def negative(op: Op, bits: Nat, x: Nat) -> Value:
     case Eq{}:
       bit(negative_equal(bits,x))
     case Ne{}:
-      bit(Nat.is_ne(x,B.boundary(True{},bits)))
+      bit(Bool.not(negative_equal(bits,x)))
     case SignedLt{}:
       bit(Bool.not(lower_bound(bits,x)))
     case SignedGe{}:
@@ -1680,6 +1680,30 @@ def effective(policy: Policy, op: Op) -> Policy:
     case _ _:
       Exact{}
 
+# Endpoints are carried as compact immediates. Do not construct the
+# magnitude of MIN or MAX before the divisor is available.
+def endpoint_magnitude(low: Bool,k: Nat) -> Nat:
+  match low:
+    case True{}: Z.weight(k)
+    case False{}: Z.mask(k)
+
+def endpoint_safe(low: Bool,+y: Nat) -> Bool:
+  Bool.not(Bool.or(Nat.is_eq(y,0n),Bool.and(low,negative_equal(0n,y))))
+
+def endpoint_quotient(+k: Nat,+low: Bool,y: Nat) -> Nat:
+  match y:
+    case 0n: 0n
+    case 1n++i:
+      +neg = Z.high(k,1n+i)
+      d = absolute_at(k,neg,1n+i)
+      signed_bits(1n+k,Bool.xor(low,neg),Nat.div(endpoint_magnitude(low,k),d))
+
+def endpoint_divide(+low: Bool,check: Bool,k: Nat,+y: Nat) -> Value:
+  match check k:
+    case True{} 63n: bit(endpoint_safe(low,y))
+    case False{} 63n: checked(endpoint_safe(low,y),endpoint_quotient(63n,low,y))
+    case _ _: Fault{}
+
 # A helper can return a compact -2^k sentinel. Its signed bit is
 # set exactly for k < 64. A cast to u64 retains that bit pattern.
 def against_zero(b: Value, op: Op, k: Nat) -> Value:
@@ -1692,6 +1716,22 @@ def against_zero(b: Value, op: Op, k: Nat) -> Value:
       bit(Nat.is_ge(k,64n))
     case _ _:
       Fault{}
+
+def boundary_action(op: Op,low: Bool,k: Nat,v: Atom) -> Value:
+  match op:
+    case SignedDiv{check}:
+      match v:
+        case Word{y}: endpoint_divide(low,check,k,y)
+        case _: Fault{}
+    case other:
+      match low:
+        case True{}: against_zero(Good{v},other,k)
+        case False{}: Fault{}
+
+def from_boundary(b: Value,low: Bool,op: Op,k: Nat) -> Value:
+  match b:
+    case Fault{}: Fault{}
+    case Good{v}: boundary_action(op,low,k,v)
 
 def left_product(op: Op,policy: Policy,bits: Nat,b: Maybe<&2,Nat>) -> Value:
   match b:
@@ -1714,8 +1754,8 @@ def binary_with(op: Op, policy: Policy, a: Value, b: Value) -> Value:
       logic(op, x, b)
     case Good{Word{x}}:
       right(op, policy, x, b)
-    case Good{Limit{True{},k}}:
-      against_zero(b,op,k)
+    case Good{Limit{low,k}}:
+      from_boundary(b,low,op,k)
     case Good{Power{n}}:
       +op = op
       from_power(product(op),op,policy,n,b)

@@ -1188,6 +1188,9 @@ def compiler_runtime(name, folder):
     elif name in ("ws_count", "ws_len"):
         import signed_ops
         signed_ops.slice_size(folder)
+    elif name == "opt_mul_safe":
+        import division
+        division.product_guard(folder)
     elif name == "check_align":
         import division
         division.check(folder)

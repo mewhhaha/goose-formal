@@ -291,6 +291,24 @@ class Search:
             return f"(&a:Bool -> {{S.predicate({left}) == Some{{a}} : Maybe<&2,Bool>}})"
         return f"(&a:S.Atom -> {{{left} == S.Good{{a}} : S.Value}})"
 
+    def product_limit(self, actual, desired):
+        # The optimizer's sign split is a complete implementation of
+        # mul-safe. Propose the arithmetic theorem only for that result,
+        # with these exact low-word arguments. Bend checks conversion
+        # against the whole body including the four divisions.
+        if self.prefix != "post" or not any(t.name == "Semantics_3a_endpoint__quotient"
+                                             for t in terms(actual)):
+            return None
+        if desired.name != ".Semantics_3a_Good" or desired.args[0].name != ".Semantics_3a_Bit":
+            return None
+        test = desired.args[0].args[0]
+        if test.name != "Semantics_3a_product__fits":
+            return None
+        if not all(t.name == "Bits_3a_low" and t.args[0] == Term("#", (64,)) for t in test.args):
+            return None
+        self.used_guards.add("product-limit")
+        return "Mul.correct(" + ", ".join(t.args[1].pretty() for t in test.args) + ")"
+
     def unsigned_shortcuts(self, compiled, source):
         # The optimizer uses unsigned instructions below a signed
         # lower-bound check. Keep the low branch unchanged. On the high
@@ -324,6 +342,8 @@ class Search:
 
     def obligation(self, goal, *data):
         try:
+            if goal == "L.returns" and (lemma := self.product_limit(*data)):
+                return lemma
             steps = []
             if goal == "Target.execution":
                 for before, after, lemma in self.unsigned_shortcuts(*data):
@@ -563,6 +583,8 @@ import ./Assume.bend as U
         )
     if guards:
         script[0] += "import ./Guard.bend as H\n"
+    if "product-limit" in guards:
+        script[0] += "import ./MulLimit.bend as Mul\n"
     if "D.covered" in guards or "D.zero" in guards:
         script[0] += "import ./LinkedGuard.bend as D\n"
     if "byte" in guards:

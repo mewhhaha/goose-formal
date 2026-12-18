@@ -1830,6 +1830,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Fork{Nat.is_eq(y,0n),Trap{},Run{ls,Push{Long{S.unsigned_result(True{},x,y)},s},state}}
     case RemS64{} Push{Long{+y}, Push{Long{x},s}}:
       Fork{Nat.is_eq(y,0n),Trap{},Run{ls,Push{Long{S.rem_signed(x,y)},s},state}}
+    case DivS64{} Push{Long{+y}, Push{Limit{+low,63n},s}}:
+      Fork{S.endpoint_safe(low,y),Run{ls,Push{Long{S.endpoint_quotient(63n,low,y)},s},state},Trap{}}
     case DivS64{} Push{Long{+y}, Push{Long{+x},s}}:
       Fork{S.div_safe(x,y),Run{ls,Push{Long{S.quotient(x,y)},s},state},Trap{}}
     case Mul64{} Push{Long{factor}, Push{Wide{x}, s}}:
@@ -1927,6 +1929,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Flag{Nat.is_ne(a,b)}, s}, state}
     case Ge64{} Push{Long{b}, Push{Wide{a}, s}}:
       Run{ls, Push{Flag{Nat.is_ge(a,b)}, s}, state}
+    case Eq64{} Push{Limit{True{},63n}, Push{Limit{low,63n},s}}:
+      Run{ls,Push{Flag{low},s},state}
+    case Ne64{} Push{Limit{True{},bits}, Push{Long{a},s}}:
+      Run{ls,Push{Flag{Bool.not(S.negative_equal(bits,a))},s},state}
     case Eq64{} Push{Limit{True{}, bits}, Push{Long{a}, s}}:
       Run{ls, Push{Flag{S.negative_equal(bits,a)}, s}, state}
     case Eq64{} Push{Limit{True{}, bits}, Push{Wide{a}, s}}:

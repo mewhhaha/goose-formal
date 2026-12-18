@@ -474,14 +474,13 @@ def combine(op: S.Op, bits: List<&2,Bool>, x: S.Value, y: S.Value, q: Refines(x,
       %q : Refines(S.combine(S.Good{v},op,bits), S.combine(_,op,bits))
       refl(S.combine(S.Good{v},op,bits))
 
-def against_zero(op: S.Op, k: Nat, x: S.Value, y: S.Value, q: Refines(x,y)) ->
-  Refines(S.against_zero(x,op,k), S.against_zero(y,op,k)):
+def from_boundary(low: Bool,op: S.Op,k: Nat,x: S.Value,y: S.Value,q: Refines(x,y)) ->
+  Refines(S.from_boundary(x,low,op,k),S.from_boundary(y,low,op,k)):
   match x:
-    case S.Fault{}:
-      Unit{}
+    case S.Fault{}: Unit{}
     case S.Good{v}:
-      %q : Refines(S.against_zero(S.Good{v},op,k), S.against_zero(_,op,k))
-      refl(S.against_zero(S.Good{v},op,k))
+      %q : Refines(S.from_boundary(S.Good{v},low,op,k),S.from_boundary(_,low,op,k))
+      refl(S.from_boundary(S.Good{v},low,op,k))
 
 def left_product(+op: S.Op,+m: Nat,+bits: Nat,+b: Maybe<&2,Nat>) ->
   Refines(S.left_product(op,S.Exact{},bits,b),S.left_product(op,S.effective(S.Modulo{m},op),bits,b)):
@@ -518,11 +517,9 @@ def binary(
       Unit{}
     case S.Good{S.Float{width, bits}}:
       Unit{}
-    case S.Good{S.Limit{True{},bits}}:
-      %p : Refines(S.against_zero(x,op,bits), S.binary(op,S.Modulo{m},_,y))
-      against_zero(op,bits,x,y,q)
-    case S.Good{S.Limit{False{},bits}}:
-      Unit{}
+    case S.Good{S.Limit{low,bits}}:
+      %p : Refines(S.from_boundary(x,low,op,bits), S.binary(op,S.Modulo{m},_,y))
+      from_boundary(low,op,bits,x,y,q)
     case S.Good{S.Power{bits}}:
       +op = op
       %p : Refines(S.from_power(S.product(op),op,S.Exact{},bits,x), S.binary(op,S.Modulo{m},_,y))

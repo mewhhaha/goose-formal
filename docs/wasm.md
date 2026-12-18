@@ -419,6 +419,18 @@ proof](../examples/optimizer/overflow/BACKEND.bend) covers the reversed
 branch tests emitted by both Wasm builds. Changing `<=` to `<` in the
 positive branch of the addition check fails the source proof.
 
+The compiler plan checks `opt_mul_safe(a, b)` against
+`["mul-safe", "a", "b"]` for every pair of i64 inputs.
+[DivideBound.bend](../src/DivideBound.bend) relates the unsigned
+magnitude of a product to a quotient comparison with a nonzero factor.
+[MulLimit.bend](../src/MulLimit.bend) applies that comparison to each
+sign combination. A negative product can have magnitude 2^63. A
+nonnegative product can reach only 2^63 − 1. The proof follows the
+early returns for zero and −1, so it also establishes that the
+optimized guard never evaluates a trapping division. This checks the
+decision to allow a multiplication. Checking the resulting write to
+the syntax tree in `opt_fold_binary` is separate work.
+
 ## Flag tests
 
 The [bitwise proof](../src/Bits.bend) relates the finite AND operation

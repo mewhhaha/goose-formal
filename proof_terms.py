@@ -354,6 +354,7 @@ class Book:
             "Semantics_3a_safe",
             "Semantics_3a_product__fits",
             "Semantics_3a_quotient",
+            "Semantics_3a_endpoint__quotient",
             "Semantics_3a_rem__signed",
             "Semantics_3a_unsigned__result",
             "Semantics_3a_multiply",

@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 
 from changes import checked_rows, reject_ir, reject_wasm
+from trusted import capture, syntax
 
 
 def reject_handler(folder):
@@ -123,3 +124,51 @@ def unsigned(folder):
             opcode = "80" if n["integer"] == 24 else "82"
             cases.append(("divisor", f"420a{opcode}", f"420b{opcode}"))
     reject_wasm(folder, record, cases, isolated=True)
+
+
+def product_guard(folder):
+    record = json.loads((folder / "receipt.json").read_bytes())
+    subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
+    ir, root, _ = checked_rows(folder)
+    nodes = ir["nodes"]
+    divisions = [n for n in nodes.values() if n["kind"] == 19 and n["integer"] == 24]
+    assert len(divisions) == 4
+    reject_ir(ir, root, [(node, "integer", 25) for node in divisions]
+              + [(nodes[node["right"]], "coerced_type", 9) for node in divisions])
+
+    # Zero is a well-typed numerator. The independent parse of the
+    # archived source is what detects replacing either endpoint by zero.
+    sources = {int(i): text.encode() for i, text in json.loads((folder / "Sources.json").read_bytes()).items()}
+
+    def check_source():
+        changed = capture.capture_root(ir, root)
+        syntax.check_syntax(changed.evidence, changed.checked_rows, sources, record["wasm"])
+
+    check_source()
+    for node in divisions:
+        literal = nodes[node["left"]]
+        old, literal["integer"] = literal["integer"], 0
+        try:
+            check_source()
+        except ValueError as exc:
+            if "opt_mul_safe differs from checked syntax" not in str(exc):
+                raise
+        else:
+            raise AssertionError("changed quotient limit matched the original source")
+        literal["integer"] = old
+    print("Rejected four altered limits against the compiler source")
+
+    minimum, maximum = "42" + "80" * 9 + "7f", "42" + "ff" * 9 + "00"
+    reject_wasm(folder, record, [
+        ("zero guard", "20004200510d", "20004200520d"),
+        ("second zero guard", "20014200520d", "20014200510d"),
+        ("first sentinel", "2000427f520d", "2000427f510d"),
+        ("second sentinel", "2001427f520d", "2001427f510d"),
+        ("minimum product", "2001" + minimum + "52", "2001" + minimum + "51"),
+        ("sign split", "20004200570d", "20004200590d"),
+        ("upper limit", "570d002000" + maximum, "570d002000" + minimum),
+        ("positive threshold", "20047f572102", "20047f532102"),
+        ("negative divisor", minimum + "20002104", minimum + "20012104"),
+        ("negative limit", minimum + "20012104", maximum + "20012104"),
+        ("two negative factors", "7f5921020c00", "7f5521020c00"),
+    ], isolated=True)
