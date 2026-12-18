@@ -1815,6 +1815,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Long{B.xor_negative(shifted_value(a,n),k)}, s}, state}
     case Mul64{} Push{Long{factor}, Push{Wide{x}, s}}:
       Run{ls, Push{Wide{S.multiply(64n,x,factor)}, s}, state}
+    case Mul64{} Push{Power{bits}, Push{Long{+x}, s}}:
+      Run{ls, Push{Long{S.multiply(64n,x,S.factor(x,bits))}, s}, state}
+    case Mul64{} Push{Long{x}, Push{Power{bits}, s}}:
+      Run{ls, Push{Long{S.multiply(64n,Z.weight(bits),x)}, s}, state}
     case Mul64{} Push{Pattern{bits}, Push{Long{x}, s}}:
       Run{ls, Push{Long{S.by_literal(64n,x,bits)}, s}, state}
     case Mul64{} Push{Pattern{bits}, Push{Limit{True{},k}, s}}:

@@ -309,6 +309,34 @@ read from memory still rely on the documented ABI bounds. The arithmetic
 library is included in these receipts. The contract still determines
 which specific property of the program was proved.
 
+## Signed products
+
+The [product proof](../src/Product.bend) compares the magnitude of the
+mathematical product with the signed i64 limit. With opposite signs, the
+magnitude can equal 2^63. With equal signs, it must be smaller. The
+machine multiplies the original bit patterns modulo 2^64. A compact
+power-of-two stride can stay symbolic until the other factor is known.
+`Product.factor` proves that the zero shortcut preserves both the overflow
+test and the residue.
+
+Four uses in the compiler illustrate how the entry conditions compose.
+
+- [Word offsets](../examples/emission/word-count) multiply by the result
+  of a call. The inlined Wasm reads the target width flag to select 4 or 8.
+- [Vector offsets](../examples/emission/vector-offset) multiply by 16
+  and test the end of the chunk. Only a partial chunk requires checking
+  the subtraction from the buffer size.
+- [Assumption hashes](../examples/lifetime/assume_hash) build a signed
+  key from twice the query and a flag bit, then mix four unsigned
+  products. A separate law bounds the result below 2^63.
+- [Leaf stamps](../examples/lifetime/leaf-offered-in) compare a table
+  entry with the activation times 2^32 plus the epoch. The
+  [caller](../examples/lifetime/leaf-offered) proves that the current
+  frame and leaf exist and that the actual arguments satisfy both
+  arithmetic guards. This allows overlapping stamp ranges when an epoch
+  falls outside the unsigned 32-bit range. The result establishes the
+  equality test and makes no uniqueness claim.
+
 ## Optimizer overflow checks
 
 The [optimizer contracts](../examples/optimizer/overflow/laws) use the

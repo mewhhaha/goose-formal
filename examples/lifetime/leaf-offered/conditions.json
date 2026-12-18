@@ -1,0 +1,12 @@
+[
+  {"function": "life_leaf_offered", "requires":
+    ["&&", ["<", ["field","l","frame"], ["len",["field","l","frames"]]],
+      ["&&", ["<","leaf",["len",["field","l","leaf_stamps"]]],
+        ["&&", ["mul-safe",["cell",["field","l","frames"],["field","l","frame"],"activation"],4294967296],
+          ["add-safe",["i64.mul",["cell",["field","l","frames"],["field","l","frame"],"activation"],4294967296],
+            ["field","l","recursion_epoch"]]]]]},
+  {"function": "life_leaf_offered_in", "requires":
+    ["&&", ["<","leaf",["len",["field","l","leaf_stamps"]]],
+      ["&&", ["mul-safe","activation",4294967296],
+        ["add-safe",["i64.mul","activation",4294967296],"epoch"]]]}
+]

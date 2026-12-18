@@ -1188,7 +1188,7 @@ def compiler_runtime(name, folder):
     elif name in ("ws_count", "ws_len"):
         import signed_ops
         signed_ops.slice_size(folder)
-    elif name == "ww":
+    elif name in ("ww", "cg_vector_offset", "life_assume_hash", "life_leaf_offered", "life_leaf_offered_in"):
         import products
         products.check(folder)
     elif name in ("wb_signed_op", "wb_i32", "wb_i64", "wa_const", "wa_add", "cg_const_integer", "cg_scale_index"):

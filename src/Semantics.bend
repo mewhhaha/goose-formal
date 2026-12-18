@@ -1351,13 +1351,15 @@ def product_bound(negative: Bool,n: Nat) -> Bool:
   product_limit(63n,negative,n)
 
 def product_fits(a: Nat,b: Nat) -> Bool:
-  match a b:
-    case 0n _: True{}
-    case _ 0n: True{}
-    case 1n++x 1n++y:
-      +left = Z.high(63n,1n+x)
-      +right = Z.high(63n,1n+y)
-      product_bound(Bool.xor(left,right),Nat.mul(absolute(left,1n+x),absolute(right,1n+y)))
+  match a:
+    case 0n: True{}
+    case 1n++x:
+      match b:
+        case 0n: True{}
+        case 1n++y:
+          +left = Z.high(63n,1n+x)
+          +right = Z.high(63n,1n+y)
+          product_bound(Bool.xor(left,right),Nat.mul(absolute(left,1n+x),absolute(right,1n+y)))
 
 def arithmetic(op: Op, policy: Policy, +a: Nat, +b: Nat) -> Value:
   match op:
@@ -1505,6 +1507,27 @@ def with_flags(op: Op, a: Nat, xs: List<&2,Bool>) -> Value:
     case _:
       Fault{}
 
+# Preserve compact constants for masks and comparisons. A checked
+# product needs the actual i64 word for both policies.
+def product(op: Op) -> Bool:
+  match op:
+    case SignedMul{_}: True{}
+    case _: False{}
+
+# Delay the large numeral until the other operand is nonzero.
+# Product.factor proves the zero shortcut for both policies.
+def factor(x: Nat,bits: Nat) -> Nat:
+  match x:
+    case 0n: 0n
+    case 1n+i: Z.weight(bits)
+
+def by_power(mul: Bool,op: Op,policy: Policy,x: Nat,bits: Nat) -> Value:
+  match mul:
+    case True{}:
+      +x = x
+      arithmetic(op,policy,x,factor(x,bits))
+    case False{}: threshold(op,False{},bits,x)
+
 def right(op: Op, policy: Policy, a: Nat, b: Value) -> Value:
   match b:
     case Good{Word{y}}:
@@ -1512,7 +1535,8 @@ def right(op: Op, policy: Policy, a: Nat, b: Value) -> Value:
     case Good{Flags{bits}}:
       with_flags(op,a,bits)
     case Good{Power{bits}}:
-      threshold(op, False{}, bits, a)
+      +op = op
+      by_power(product(op),op,policy,a,bits)
     case Good{Limit{False{}, bits}}:
       threshold(op, True{}, bits, a)
     case Good{Limit{True{}, bits}}:
@@ -1595,6 +1619,11 @@ def against_zero(b: Value, op: Op, k: Nat) -> Value:
     case _ _:
       Fault{}
 
+def from_power(mul: Bool,op: Op,policy: Policy,bits: Nat,b: Value) -> Value:
+  match mul:
+    case True{}: right(op,policy,Z.weight(bits),b)
+    case False{}: combine(b,op,B.unit64(bits))
+
 def binary_with(op: Op, policy: Policy, a: Value, b: Value) -> Value:
   match a:
     case Fault{}:
@@ -1606,7 +1635,8 @@ def binary_with(op: Op, policy: Policy, a: Value, b: Value) -> Value:
     case Good{Limit{True{},k}}:
       against_zero(b,op,k)
     case Good{Power{n}}:
-      combine(b, op, B.unit64(n))
+      +op = op
+      from_power(product(op),op,policy,n,b)
     case Good{Flags{xs}}:
       combine(b, op, xs)
     case _:

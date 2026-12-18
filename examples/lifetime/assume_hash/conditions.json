@@ -1,0 +1,6 @@
+[
+  {"function": "life_assume_hash", "requires":
+    ["&&", ["mul-safe","query",2],
+      ["if", "flag", ["add-safe",["i64.mul","query",2],1],
+                     ["add-safe",["i64.mul","query",2],0]]]}
+]

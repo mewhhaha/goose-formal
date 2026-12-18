@@ -1,0 +1,6 @@
+[
+  {"function": "life_leaf_offered_in", "requires":
+    ["&&", ["<","leaf",["len",["field","l","leaf_stamps"]]],
+      ["&&", ["mul-safe","activation",4294967296],
+        ["add-safe",["i64.mul","activation",4294967296],"epoch"]]]}
+]

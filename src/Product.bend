@@ -1,6 +1,21 @@
 import Base
 import ./Semantics.bend as S
 import ./Signed.bend as Z
+import ./Token.bend as T
+
+def same_factor(+x: Nat,+w: Nat,+v: Nat,p: {v == w : Nat}) ->
+  {S.product_fits(x,v) == S.product_fits(x,w) : Bool} &
+  {S.multiply(64n,x,v) == S.multiply(64n,x,w) : Nat}:
+  %p : {S.product_fits(x,v) == S.product_fits(x,_) : Bool} &
+       {S.multiply(64n,x,v) == S.multiply(64n,x,_) : Nat}
+  ({==},{==})
+
+def factor(+x: Nat,+bits: Nat) ->
+  {S.product_fits(x,S.factor(x,bits)) == S.product_fits(x,Z.weight(bits)) : Bool} &
+  {S.multiply(64n,x,S.factor(x,bits)) == S.multiply(64n,x,Z.weight(bits)) : Nat}:
+  match x:
+    case 0n: ({==},{==})
+    case 1n++i: same_factor(1n+i,Z.weight(bits),S.factor(1n+i,bits),{==})
 
 # The exact product is +n or -n. The nonnegative range ends at
 # 2^63 - 1 while the negative range includes -2^63.
@@ -65,3 +80,27 @@ def fits(+x: Nat,+y: Nat) -> {S.product_fits(x,y) == exact(x,y) : Bool}:
       +left = Z.high(63n,1n+i)
       +right = Z.high(63n,1n+j)
       bound(Bool.xor(left,right),Nat.mul(S.absolute(left,1n+i),S.absolute(right,1n+j)))
+
+# The compiler uses a checked multiply and add to build a hash key
+# or a stamp. Check the second operation only when the first succeeds.
+def input(+fits: Bool,v: Nat,b: Nat) -> S.Value:
+  S.choose(S.bit(fits),S.calculate(S.Plus{},True{},S.Exact{},S.checked(fits,v),S.word(b)),S.bit(False{}))
+
+def term(fits: Bool,v: Nat,b: Nat) -> S.Value:
+  S.calculate(S.Plus{},False{},S.Exact{},S.checked(fits,v),S.word(b))
+
+def admitted(test: Bool,+x: Nat,ok: T.Active(S.bit(test))) ->
+  {S.checked(test,x) == S.word(x) : S.Value}:
+  match test:
+    case True{}: {==}
+    case False{}: match ok:
+
+def combine(+fits: Bool,+v: Nat,+b: Nat,ok: T.Active(input(fits,v,b))) ->
+  {term(fits,v,b) == S.word(S.sum(64n,v,b)) : S.Value}:
+  match fits:
+    case False{}: match ok:
+    case True{}: admitted(S.safe(S.Plus{},63n,v,b),S.sum(64n,v,b),ok)
+
+def affine(+fits: Bool,+v: Nat,+b: Nat,ok: {input(fits,v,b) == S.bit(True{}) : S.Value}) ->
+  {term(fits,v,b) == S.word(S.sum(64n,v,b)) : S.Value}:
+  combine(fits,v,b,T.yes(input(fits,v,b),ok))

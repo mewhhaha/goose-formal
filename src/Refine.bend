@@ -401,6 +401,13 @@ def arithmetic(
     case S.Ge{}:
       {==}
 
+def by_power(mul: Bool,+op: S.Op,+m: Nat,+x: Nat,+bits: Nat) ->
+  Refines(S.by_power(mul,op,S.Exact{},x,bits),
+          S.by_power(mul,op,S.effective(S.Modulo{m},op),x,bits)):
+  match mul:
+    case True{}: arithmetic(op,m,x,S.factor(x,bits))
+    case False{}: refl(S.threshold(op,False{},bits,x))
+
 def right(
   op: S.Op, m: Nat, x: Nat, a: S.Value, b: S.Value, p: Refines(a, b)
 ) -> Refines(S.right(op, S.Exact{}, x, a), S.right(op, S.effective(S.Modulo{m},op), x, b)):
@@ -423,8 +430,9 @@ def right(
       %p : Refines(S.with_flags(op,x,bits), S.right(op, S.effective(S.Modulo{m},op), x, _))
       refl(S.with_flags(op,x,bits))
     case S.Good{S.Power{bits}}:
-      %p : Refines(S.threshold(op, False{}, bits, x), S.right(op, S.effective(S.Modulo{m},op), x, _))
-      refl(S.threshold(op, False{}, bits, x))
+      +op = op
+      %p : Refines(S.by_power(S.product(op),op,S.Exact{},x,bits), S.right(op,S.effective(S.Modulo{m},op),x,_))
+      by_power(S.product(op),op,m,x,bits)
     case S.Good{S.Table{rows}}:
       Unit{}
     case S.Good{S.Row{cells}}:
@@ -463,6 +471,13 @@ def against_zero(op: S.Op, k: Nat, x: S.Value, y: S.Value, q: Refines(x,y)) ->
       %q : Refines(S.against_zero(S.Good{v},op,k), S.against_zero(_,op,k))
       refl(S.against_zero(S.Good{v},op,k))
 
+def from_power(mul: Bool,+op: S.Op,+m: Nat,+bits: Nat,+x: S.Value,+y: S.Value,q: Refines(x,y)) ->
+  Refines(S.from_power(mul,op,S.Exact{},bits,x),
+          S.from_power(mul,op,S.effective(S.Modulo{m},op),bits,y)):
+  match mul:
+    case True{}: right(op,m,Z.weight(bits),x,y,q)
+    case False{}: combine(op,B.unit64(bits),x,y,q)
+
 def binary(
   op: S.Op, m: Nat, a: S.Value, b: S.Value, x: S.Value, y: S.Value,
   p: Refines(a, b), q: Refines(x, y)
@@ -486,8 +501,9 @@ def binary(
     case S.Good{S.Limit{False{},bits}}:
       Unit{}
     case S.Good{S.Power{bits}}:
-      %p : Refines(S.combine(x,op,B.unit64(bits)), S.binary(op,S.Modulo{m},_,y))
-      combine(op,B.unit64(bits),x,y,q)
+      +op = op
+      %p : Refines(S.from_power(S.product(op),op,S.Exact{},bits,x), S.binary(op,S.Modulo{m},_,y))
+      from_power(S.product(op),op,m,bits,x,y,q)
     case S.Good{S.Flags{xs}}:
       %p : Refines(S.combine(x,op,xs), S.binary(op,S.Modulo{m},_,y))
       combine(op,xs,x,y,q)

@@ -1,0 +1,7 @@
+[
+  {"function": "cg_vector_offset", "requires":
+    ["&&", ["mul-safe","chunk",16],
+      ["&&", ["add-safe",["i64.mul","chunk",16],16],
+        ["if", ["signed>",["i64.add",["i64.mul","chunk",16],16],"size"],
+          ["sub-safe","size",16], true]]]}
+]

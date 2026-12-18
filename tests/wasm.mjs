@@ -2089,6 +2089,44 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     bytes.writeBigInt64LE(bad, frames + 704);
     assert.throws(() => call(p, l, 1n), /unreachable|unexpected import call/);
   }
+} else if (name === "life_leaf_offered" || name === "life_leaf_offered_in") {
+  const bytes = Buffer.from(instance.exports.memory.buffer);
+  const current = name === "life_leaf_offered";
+  const l = 131, stamps = bytes.length - 24, frames = stamps - 3 * 704;
+  bytes.fill(0x5b, frames);
+  tableHeader(bytes, l + 256, frames, 3);
+  tableHeader(bytes, l + 1168, stamps, 3);
+  let exact = 0, overflow = 0;
+  const edge = 1n << 31n;
+  const activations = [ids[0], -edge-1n, -edge, -edge+1n, -1n, 0n, 1n, edge-1n, edge, edge+1n, ids.at(-1)];
+  const epochs = [ids[0], -1n, 0n, 1n, 0xffffffffn, 0x100000000n, ids.at(-1)];
+  for (const [j, a] of activations.entries()) for (const [k, e] of epochs.entries()) {
+    const base = a << 32n, stamp = BigInt.asIntN(64, base + e);
+    const frame = j % 3, leaf = (k + 1) % 3;
+    bytes.writeBigInt64LE(a, frames + frame * 704 + 278);
+    bytes.writeBigInt64LE(e, l + 1040);
+    bytes.writeBigInt64LE(BigInt(frame), l + 2592);
+    for (const v of [stamp, stamp ^ 1n, stamp ^ (1n << 32n)]) {
+      bytes.writeBigInt64LE(v, stamps + 8 * leaf);
+      const before = Buffer.from(bytes);
+      const actual = current ? call(l, BigInt(leaf)) : call(l, BigInt(leaf), a, e);
+      assert.equal(actual, Number(v === stamp));
+      if (base === BigInt.asIntN(64, base) && stamp === base + e) exact++;
+      else overflow++;
+      assert(bytes.equals(before));
+    }
+  }
+  assert(exact && overflow);
+  const fault = /unreachable|unexpected import call/;
+  for (const i of [-1n, 3n, 1n << 32n]) {
+    assert.throws(() => current ? call(l, i) : call(l, i, 0n, 0n), fault);
+    if (current) {
+      bytes.writeBigInt64LE(i, l + 2592);
+      assert.throws(() => call(l, 0n), fault);
+      bytes.writeBigInt64LE(1n, l + 2592);
+    }
+  }
+  console.log(name, exact, "in range and", overflow, "wrapping comparisons");
 } else if (name === "life_visible") {
   const bytes = Buffer.from(instance.exports.memory.buffer);
   const l = 131, frames = bytes.length - 704 * 3, cells = frames - 59 * 3, keys = cells - 21 * 4;
@@ -3369,6 +3407,44 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     assert.throws(() => call(p, 0n), /unreachable|unexpected import call/);
   }
   console.log(name, checks, "probes including", wrapped, "wraparounds");
+} else if (name === "cg_vector_offset" || name === "life_assume_hash") {
+  const wrap = x => BigInt.asIntN(64, x);
+  const vectors = new Set(lebVectors(true).map(([[v]]) => v));
+  const stop = 1n << (name === "life_assume_hash" ? 62n : 59n);
+  for (let d = -2n; d <= 2n; d++) {
+    vectors.add(-stop + d);
+    vectors.add(stop + d);
+  }
+  const bytes = Buffer.from(instance.exports.memory.buffer);
+  const before = Buffer.from(bytes);
+  let exact = 0, overflow = 0;
+  for (const x of vectors) {
+    if (name === "life_assume_hash") {
+      const frame = wrap(x * 37n), index = wrap(~x), subject = wrap(x + 493n);
+      for (const flag of [0, 1]) {
+        const key = x * 2n + BigInt(flag);
+        const seed = BigInt.asUintN(64, (frame * 11400714819323198485n) ^
+          (key * 14029467366897019727n) ^ (index * 1609587929392839161n) ^
+          (subject * 9650029242287828579n));
+        const actual = call(frame, x, index, subject, flag);
+        assert.equal(actual, (seed ^ (seed >> 29n)) >> 1n);
+        assert(actual >= 0n);
+        if (key === wrap(key)) exact++;
+        else overflow++;
+      }
+    } else {
+      const start = wrap(16n * x), end = wrap(start + 16n);
+      for (const size of [ids[0], -1n, 0n, 15n, 16n, 17n, wrap(end - 1n), end, wrap(end + 1n), ids.at(-1)]) {
+        const expected = end > size ? size - 16n : start;
+        assert.equal(call(x, size), wrap(expected));
+        if (start === x * 16n && end === start + 16n && expected === wrap(expected)) exact++;
+        else overflow++;
+      }
+    }
+  }
+  assert(exact && overflow);
+  assert(bytes.equals(before));
+  console.log(name, exact, "in range and", overflow, "wrapping cases");
 } else if (name === "ww") {
   const {name: flag, address} = signature.globals[0];
   assert.equal(flag, "cg_wide");
