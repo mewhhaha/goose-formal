@@ -129,6 +129,51 @@ def execution(path, ir, body, raw, source, indices, meta):
     print(f"Rejected {len(changes)} freshly quoted changes to the image search")
 
 
+def nested(path, ir, raw, caller, binary, indices):
+    name = caller.evidence["function"]
+    functions = caller.evidence["functions"]
+    source = Path(ir["sources"][functions[0]["source"]])
+    target = wasm.decode(ir, caller, source, indices, binary)
+    meta = target.metadata
+    fold, search = meta["nested"]
+    assert meta["calls"].count([fold, 2]) == 2 and meta["calls"].count([search, 2]) == 3
+    quoted, _ = target.modules(caller, manual=True)
+    (path / "Target.bend").write_text(quoted.partition("law execution:")[0])
+    (path / "Checked.bend").write_text("import Base\nimport ./Target.bend as T\n")
+    run(path, "Checked.bend", "--verdict")
+    run(path, "Checked.bend", "-o", "Caller.bendtt")
+    compiled = (path / "Caller.bendtt").read_text()
+    abi = {**functions[0], "parameters": caller.parameters, "memory": caller.memory}
+    kernel.audit_inputs(compiled, abi, caller.evidence, name, meta)
+    kernel.audit_tree(compiled, (path / "Capture.bend").read_text(), functions)
+    audit_layout(raw, meta, functions)
+    kernel.audit_encoding(compiled, raw, meta)
+    kernel.audit_links(compiled, raw, meta)
+    for wrong in ([search, fold], [fold], [search, search], []):
+        reject("nested query", kernel.audit_inputs, compiled, abi, caller.evidence, name,
+               {**meta, "nested": wrong})
+    for label in (f"return{fold}", f"target{search}", f"backedge{fold}", f"direct{search}", "queries"):
+        stale = compiled.replace(f"Target_3a_{label} :", "other :")
+        reject("nested", kernel.audit_links, stale, raw, meta)
+    for fn in functions:
+        if "descent" in fn or "fold" in fn:
+            changed = {**fn, "walk": [fn["slots"][0], 5]}
+            other = {**caller.evidence, "functions": [changed if x is fn else x for x in functions]}
+            reject("traversal", kernel.audit_inputs, compiled, abi, other, name, meta)
+    # Check that the ordinary caller and both recursive bodies have
+    # their own byte bindings, independent of the order of the links.
+    for i in [meta["function_index"], fold, search]:
+        binding, = [c for c in [meta, *meta["callees"]] if c["function_index"] == i]
+        pos = binding["instruction_offset"]
+        altered = raw[:pos] + bytes([raw[pos] ^ 1]) + raw[pos+1:]
+        if i == meta["function_index"]:
+            reject("instructions differ", kernel.audit_encoding, compiled, altered, meta)
+        else:
+            reject("instructions differ", kernel.audit_links, compiled, altered, meta)
+    print(f"Audited {len(functions)} bodies and {len(meta['calls'])} links for {name}, "
+          "rejected 14 changed bindings")
+
+
 def check(ir, root, checked, binary, indices):
     with tempfile.TemporaryDirectory() as work:
         path = Path(work)
@@ -193,20 +238,11 @@ def check(ir, root, checked, binary, indices):
         execution(path, ir, body, raw, source, indices, meta)
         print(f"Checked both child keys and {end-start} optimized bytes, rejected both retargeted calls")
         # These callers contain the revised size query and the read-only search.
-        (path / "Checked.bend").write_text("import Base\nimport ./Capture.bend as C\n"
-                                          "import ./Model.bend as M\n")
         remaining = {"cc_image_type", "cc_variable_enum_image"}
         for i in indices:
             name = ir["tokens"][ir["nodes"][i]["token"]]["text"]
             if name in remaining:
                 remaining.remove(name)
-                caller, function, captured = project(path, ir, i, checked)
-                functions = caller.evidence["functions"]
-                assert sum("descent" in f for f in functions) == sum("fold" in f for f in functions) == 1
-                run(path, "Checked.bend", "-o", "Caller.bendtt")
-                compiled = (path / "Caller.bendtt").read_text()
-                kernel.audit_tree(compiled, captured, functions)
-                abi = {**function, "parameters": caller.parameters, "memory": caller.memory}
-                kernel.audit_inputs(compiled, abi, caller.evidence, name, None)
-                print(f"Audited {len(functions)} captured bodies for {name}")
+                caller, _, _ = project(path, ir, i, checked)
+                nested(path, ir, raw, caller, binary, indices)
         assert not remaining

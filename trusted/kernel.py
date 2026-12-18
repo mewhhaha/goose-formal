@@ -9,9 +9,9 @@ import shutil
 import subprocess
 
 from . import reference
-from .capture import TYPES, search_parameter, walk_parameter
+from .capture import TYPES, nested_queries, search_parameter, walk_parameter
 from .contracts import read_contracts, render, return_value
-from .layout import audit_layout
+from .layout import audit_layout, describe
 
 
 VERDICT = "ALL PROOFS CHECK"
@@ -81,6 +81,44 @@ def audit_encoding(kernel, module, target, callee=None):
     return digest(data)
 
 
+def audit_queries(kernel, target, callees):
+    """Bind each recursive leaf and both budgets independently of the quote generator."""
+    nested = target.get("nested", [])
+    if not nested:
+        if "nested" in target:
+            raise ValueError("empty nested query binding")
+        return {}
+    if (target.get("recursive") or target.get("index_encoding") != "uleb2"
+            or "scratch_bytes" in target or target.get("result_abi")
+            or type(nested) is not list or any(type(i) is not int or not 0 <= i < 16384 for i in nested)
+            or len(set(nested)) != len(nested)):
+        raise ValueError("invalid nested query binding")
+    indices = []
+    counts = {}
+    lines = set(kernel.splitlines())
+    for i in nested:
+        callee = callees.get(i)
+        if (not callee or callee.get("runtime") or callee.get("result_abi")
+                or callee["parameters"] != target["parameters"] or len(callee["parameters"]) != 2
+                or callee["parameters"][1] != "i64" or callee["results"] not in (["bool"], ["i64"])):
+            raise ValueError("invalid nested recursive signature")
+        counts[i] = 2 if callee["results"] == ["bool"] else 1
+        index = constructor("Wasm_3a_Groups", nat(i & 127), nat(i >> 7))
+        indices.append(index)
+        if (f"\nTarget_3a_target{i} : Wasm_3a_Immediate =\n  {index}\n" not in kernel or
+                f"\nTarget_3a_return{i} : Wasm_3a_Code =\n  (.Wasm_3a_End, ())\n" not in kernel):
+            raise ValueError("nested back-reference differs from the original function")
+        if (f"Target_3a_backedge{i} : {{(Encode_3a_self__call Target_3a_callee{i} +Target_3a_target{i} "
+                "+(.False, ())) == (.True, ()) : Bool} =") not in lines:
+            raise ValueError("missing nested field-loop self call")
+        if counts[i] == 2 and (f"Target_3a_direct{i} : {{(Encode_3a_direct__child Target_3a_callee{i} "
+                              f"+Target_3a_target{i}) == (.True, ()) : Bool}} =") not in lines:
+            raise ValueError("missing nested direct self call")
+    if (f"\nTarget_3a_queries : (List -.Q2 -Wasm_3a_Immediate) =\n  {vector(indices)}\n" not in kernel):
+        raise ValueError("nested query indices differ from the execution binding")
+    return counts
+
+
 def audit_links(kernel, module, target):
     callees = {}
     for entry in target["callees"]:
@@ -92,6 +130,8 @@ def audit_links(kernel, module, target):
     used = set()
     main = target["function_index"]
     recursive = target.get("recursive", False)
+    nested = audit_queries(kernel, target, callees)
+    remaining = dict.fromkeys(nested, 0)
     if recursive:
         search = target["results"] == ["bool"]
         if (recursive is not True or target.get("index_encoding") != "uleb2"
@@ -128,12 +168,21 @@ def audit_links(kernel, module, target):
             index = constructor("Wasm_3a_Groups", nat(i & 127), nat(i >> 7))
         else:
             index = nat(i)
-        links.append(constructor("Encode_3a_Link", index, nat(arity), f"Target_3a_callee{i}"))
+        label = "callee"
+        if i in nested:
+            # E.calls is a preorder traversal. Only an entry invokes
+            # the full body. Its own back-references are finite leaves.
+            if remaining[i]:
+                remaining[i] -= 1
+                label = "return"
+            else:
+                remaining[i] = nested[i]
+        links.append(constructor("Encode_3a_Link", index, nat(arity), f"Target_3a_{label}{i}"))
         if i != main:
             used.add(i)
     line = ("Target_3a_linkage : {(Encode_3a_calls Target_3a_code) == "
             + vector(links) + " : (List -.Q2 -Encode_3a_Binding)} =")
-    if used != set(callees) or line not in kernel.splitlines():
+    if any(remaining.values()) or used != set(callees) or line not in kernel.splitlines():
         raise ValueError("Wasm call graph differs from the BendTT linkage theorem")
     return {str(i): audit_encoding(kernel, module, entry, i) for i, entry in callees.items()}
 
@@ -586,6 +635,14 @@ def audit_inputs(kernel, signature, capture, function, target):
     link = root.get("link")
     revision = root.get("revision")
     if target is not None:
+        queries = nested_queries(capture["functions"])
+        if queries or "nested" in target:
+            ids = target.get("nested", [])
+            entries = {item["function_index"]: item for item in target["callees"]}
+            if (not queries or len(queries) != len(ids) or len(set(ids)) != len(ids)
+                    or any(i not in entries or any(entries[i][k] != v for k, v in describe(fn).items())
+                           for i, fn in zip(ids, queries))):
+                raise ValueError("nested query differs from captured declaration")
         fold = root.get("fold")
         search = root.get("descent")
         if ("recursive" in target) != (fold is not None or search is not None):
@@ -1110,6 +1167,11 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                     if walk is None or walk == index:
                         raise ValueError("missing independent field traversal bound")
                     runner = (f"(Wasm_3a_recursive Target_3a_code {slots} x{m} Target_3a_recursion "
+                              f"x{index} {key} {entry} x{walk})")
+                elif wasm.get("nested"):
+                    if walk is None or walk == index:
+                        raise ValueError("missing independent nested traversal bound")
+                    runner = (f"(Wasm_3a_nested__queries Target_3a_code {slots} x{m} Target_3a_queries "
                               f"x{index} {key} {entry} x{walk})")
                 elif walk is not None:
                     runner = f"(Wasm_3a_walk__framed Target_3a_code {slots} x{m} x{index} {key} {entry} x{walk})"

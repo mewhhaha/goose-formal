@@ -150,6 +150,35 @@ def walk_parameter(function):
     raise ValueError("IR capture: walk bound is not a projected table")
 
 
+def nested_queries(functions):
+    """The caller and recursive queries must share one fixed pair of tables."""
+    root = functions[0]
+    nested = [f for f in functions[1:] if "fold" in f or "descent" in f]
+    if not nested:
+        return []
+    layout = root.get("projected")
+    require("fold" not in root and "descent" not in root and layout and not layout.get("others")
+            and len(layout["observed"]) == 2 and "revision" in root and root["results"] in ([1], [5])
+            and root["params"] == [layout["id"], 5] and root.get("walk") and root["walk"][0] == 0,
+            "expected one caller with a revised record and recursive queries")
+    keys, links = root["revision"], root["walk"][1]
+    require(keys != links and {keys, links} == {f["ordinal"] for f in layout["observed"] if "table" in f},
+            "expected distinct key and link tables")
+    for f in nested:
+        require(f["params"] == root["params"] and f["projected"]["id"] == layout["id"]
+                and f.get("walk") == [f["slots"][0], links] and ("fold" in f) != ("descent" in f),
+                "nested recursive receiver or traversal mismatch")
+        if "fold" in f:
+            require(f["results"] == [5] and f["fold"]["links"] == links and f.get("revision") == keys,
+                    "nested recursive fold must return the caller's table")
+        else:
+            plan = f["descent"]
+            require(f["results"] == [1] and "revision" not in f and plan["links"] == links
+                    and plan["keys"] == keys and len(set(plan["targets"])) == 2,
+                    "nested recursive search must use the caller's tables")
+    return nested
+
+
 def search_parameter(function):
     """The type table supplies the outer budget of a recursive search."""
     if "descent" not in function:
@@ -196,6 +225,9 @@ class Capture:
                     if bound is not None:
                         if self.evidence["functions"][0].get("fold"):
                             return (f"W.recursive({args}, {prefix}recursion(), "
+                                    f"p{i}, {self.revision}n, {entry}, p{bound})")
+                        if nested_queries(self.evidence["functions"]):
+                            return (f"W.nested_queries({args}, {prefix}queries(), "
                                     f"p{i}, {self.revision}n, {entry}, p{bound})")
                         return f"W.walk_framed({args}, p{i}, {self.revision}n, {entry}, p{bound})"
                     return f"W.run_framed({args}, p{i}, {self.revision}n, {entry})"

@@ -9,7 +9,7 @@ from itertools import product
 from pathlib import Path
 import re
 
-from .capture import chain, projected_records, row
+from .capture import chain, nested_queries, projected_records, row
 from .layout import PAGE_PREFIX, checked_signature, expect, helper_signature, saves_page_mark
 from .obligations import offset_cases
 
@@ -596,7 +596,22 @@ class Target:
             for k, index in enumerate(candidates):
                 label = "code" if index == main else f"callee{index}"
                 definitions += f"\n\ndef writer{k}() -> W.Code:\n  {label}()"
-        links = ", ".join(f"E.Link{{{groups(i)}, {arity}n, callee{i}()}}" for i, arity in self.metadata["calls"])
+        nested = self.metadata.get("nested", [])
+        # In depth-first order an ordinary call is followed by all its
+        # own recursive leaves. Different queries cannot call each other.
+        counts = {i: self.bodies[i].calls.count([i, 2]) for i in nested}
+        remaining = dict.fromkeys(nested, 0)
+        bindings = []
+        for i, arity in self.metadata["calls"]:
+            label = "callee"
+            if i in nested:
+                if remaining[i]:
+                    remaining[i] -= 1
+                    label = "return"
+                else:
+                    remaining[i] = counts[i]
+            bindings.append(f"E.Link{{{groups(i)}, {arity}n, {label}{i}()}}")
+        links = ", ".join(bindings)
         recursion = """law backedge:
   {E.self_call(code(),recursion(),False{}) == True{} : Bool}
 
@@ -612,6 +627,28 @@ def direct():
   {==}
 
 """
+        if nested:
+            indices = ", ".join(groups(i) for i in nested)
+            entries = f"def queries() -> List<&2,W.Immediate>:\n  [{indices}]\n\n"
+            for i in nested:
+                entries += (f"def target{i}() -> W.Immediate:\n  {groups(i)}\n\n"
+                            f"def return{i}() -> W.Code:\n  W.End{{}}\n\n")
+                recursion += f"""law backedge{i}:
+  {{E.self_call(callee{i}(),target{i}(),False{{}}) == True{{}} : Bool}}
+
+def backedge{i}():
+  {{==}}
+
+"""
+                if counts[i] == 2:
+                    recursion += f"""law direct{i}:
+  {{E.direct_child(callee{i}(),target{i}()) == True{{}} : Bool}}
+
+def direct{i}():
+  {{==}}
+
+"""
+            definitions = entries + definitions
         result = "Maybe<&2, Bool>" if capture.predicate else "S.Value"
         payload = "Bool" if capture.predicate else "S.Atom"
         success = "Some{answer}" if capture.predicate else "S.Good{answer}"
@@ -821,6 +858,10 @@ def decode(ir, captured, source, indices, module):
             index = indices[fn["root"]]
             expect(index != main and index not in candidates, "two declarations mapped to the same body")
             candidates[index] = fn
+    nested = {}
+    for fn in nested_queries(functions):
+        expect(fn["root"] in indices, "recursive callee has no Wasm binding")
+        nested[indices[fn["root"]]] = 2 if "descent" in fn else 1
     bodies = {}
     active = set()
     empty_views = any(n["kind"] == 14 for n in captured.evidence["nodes"])
@@ -850,7 +891,7 @@ def decode(ir, captured, source, indices, module):
             calls = []
 
             def call(j):
-                if recursive and i == j == main:
+                if i == j and ((recursive and i == main) or i in nested):
                     calls.append([j, 2])
                     return 2
                 if j not in located and j in candidates:
@@ -872,6 +913,12 @@ def decode(ir, captured, source, indices, module):
                 return arity
 
             bodies[i] = Body.read(reader, call, calls, images, i == main and captured.results in ([6], [8]))
+            if i in nested:
+                # A nested leaf must refer to this body, never to the
+                # outer caller or to a different recursive query.
+                expect(calls.count([i, 2]) == nested[i] and not any(k in nested and k != i for k, _ in calls)
+                       and "result_abi" not in entry, "invalid nested recursive calls")
+                bodies[i].code = bodies[i].code.replace(f"callee{i}()", f"return{i}()")
             active.remove(i)
         meta = located[i][1]
         return len(meta["parameters"]) + int(meta.get("result_abi") == "indirect")
@@ -948,6 +995,10 @@ def decode(ir, captured, source, indices, module):
                "expected two direct recursive calls without scratch allocation" if search else
                "expected one direct recursive call without scratch allocation")
         meta["recursive"] = True
+    if nested:
+        expect(nested.keys() <= bodies.keys() and "scratch_bytes" not in meta and not recursive
+               and not meta.get("result_abi"), "unbound nested recursive query")
+        meta["nested"] = list(nested)
     if meta["calls"]:
         meta["index_encoding"] = "uleb2"
     return Target(meta, bodies)

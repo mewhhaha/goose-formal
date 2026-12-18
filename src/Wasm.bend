@@ -3249,6 +3249,37 @@ def recursive(code: Code, ls: Locals, m: Nat, target: Immediate, table: List<&2,
   linked = descend(1n+S.rows(rows),1n+S.rows(links),target,code)
   revision_result(exec(linked,start,m),key,record)
 
+# Instantiate only the recursive roots named by the checked call graph.
+# A caller can be inlined into another caller. Preserve all surrounding
+# instructions and give each reached child both original table budgets.
+def tracked(ids: List<&2,Immediate>,+i: Immediate) -> Bool:
+  match ids:
+    case Nil{}: False{}
+    case h <> t: Bool.or(same_index(h,i),tracked(t,i))
+
+def embedded(c: Code,+ids: List<&2,Immediate>,+depth: Nat,+visits: Nat) -> Code:
+  match c:
+    case End{}: End{}
+    case Step{op,t}: Step{op,embedded(t,ids,depth,visits)}
+    case Block{b,t}: Block{embedded(b,ids,depth,visits),embedded(t,ids,depth,visits)}
+    case Loop{b,t}: Loop{embedded(b,ids,depth,visits),embedded(t,ids,depth,visits)}
+    case Call{+i,n,+b,t}:
+      Call{i,n,Bool.pick(Code,tracked(ids,i),descend(depth,visits,i,b),embedded(b,ids,depth,visits)),
+        embedded(t,ids,depth,visits)}
+    case IfVoid{b,t}: IfVoid{embedded(b,ids,depth,visits),embedded(t,ids,depth,visits)}
+    case IfElse{x,y,t}:
+      IfElse{embedded(x,ids,depth,visits),embedded(y,ids,depth,visits),embedded(t,ids,depth,visits)}
+    case If32{x,y,t}:
+      If32{embedded(x,ids,depth,visits),embedded(y,ids,depth,visits),embedded(t,ids,depth,visits)}
+    case If64{x,y,t}:
+      If64{embedded(x,ids,depth,visits),embedded(y,ids,depth,visits),embedded(t,ids,depth,visits)}
+
+def nested_queries(code: Code,ls: Locals,m: Nat,ids: List<&2,Immediate>,+ys: List<&2,List<&2,Nat>>,
+                   key: Nat,record: S.Value,+xs: List<&2,List<&2,Nat>>) -> S.Value:
+  start : Flow = Run{ls,EmptyStack{},Revising{Saved{},ys,0n,Unknown{}}}
+  linked = embedded(code,ids,1n+S.rows(ys),1n+S.rows(xs))
+  revision_result(exec(linked,start,m),key,record)
+
 # A cursor can follow a read-only table while updating another table.
 # Only the former supplies the bound. Only the latter is replaceable.
 def walk_framed(code: Code, ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>, key: Nat, record: S.Value,
