@@ -771,6 +771,8 @@ def execute_simulation(e, env, m):
       unary(~S.second, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
     case G.From32{x}:
       unary(~S.from32, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
+    case G.Ctz64{x}:
+      unary(~S.ctz64, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
     case G.From64{x}:
       unary(~S.from64, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
     case G.To32{x}:

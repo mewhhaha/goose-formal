@@ -75,6 +75,7 @@ type Expr is Data:
   First{pair: Expr}
   Second{pair: Expr}
   From32{operand: Expr}
+  Ctz64{operand: Expr}
   From64{operand: Expr}
   To32{operand: Expr}
   To64{operand: Expr}
@@ -351,6 +352,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.second(execute(p, env, policy))
     case From32{x}:
       S.from32(execute(x, env, policy))
+    case Ctz64{x}:
+      S.ctz64(execute(x, env, policy))
     case From64{x}:
       S.from64(execute(x, env, policy))
     case To32{x}:
@@ -477,6 +480,8 @@ def needs_expansion(e: Expr, +fixed: Bool) -> Bool:
     case Second{pair}:
       needs_expansion(pair,fixed)
     case From32{operand}:
+      needs_expansion(operand,fixed)
+    case Ctz64{operand}:
       needs_expansion(operand,fixed)
     case From64{operand}:
       needs_expansion(operand,fixed)
@@ -659,6 +664,8 @@ def expand(e: Expr, +env: Env) -> Expr:
       Second{expand(pair,env)}
     case From32{operand}:
       From32{expand(operand,env)}
+    case Ctz64{operand}:
+      Ctz64{expand(operand,env)}
     case From64{operand}:
       From64{expand(operand,env)}
     case To32{operand}:

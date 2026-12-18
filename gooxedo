@@ -146,6 +146,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "CursorGroups.bend", "CursorMachine.bend", "SignedOp.bend", "SignedOpMachine.bend",
                      "SignedConst.bend", "SignedConstMachine.bend",
                      "SignedAddress.bend", "SignedAddressMachine.bend", "Scale.bend", "Product.bend", "LeafStamp.bend",
+                     "Trailing.bend",
                      "Quotient.bend", "Shift.bend", "Division.bend", "Divide.bend", "Remainder.bend", "Unsigned.bend",
                      "Literal.bend", "Grid.bend", "Rounding.bend", "FloatFold.bend", "DivideBound.bend", "MulLimit.bend",
                      "Sleb.bend", "SignedGroups.bend", "SignedWrite.bend", "SignedMachine.bend",
@@ -539,6 +540,8 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
                 shutil.copyfile(proofs / "BACKEND.bend", folder / "BACKEND.bend")
             imports += "import ./BACKEND.bend as Backend\n"
         modules["Verify.bend"] = imports + modules["Verify.bend"] + "\n" + finish
+    if "G.Ctz64{" in modules["Capture.bend"]:
+        modules["Verify.bend"] = "import ./Trailing.bend as Trailing\n" + modules["Verify.bend"]
     if captured.arithmetic:
         modules["Verify.bend"] = "import ./SignedMath.bend as SignedMath\n" + modules["Verify.bend"]
         if "S.UnsignedDiv{" in modules["Capture.bend"]:

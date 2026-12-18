@@ -351,6 +351,7 @@ class Book:
             return Term(fn, (bits, value))
         # Leave bit arithmetic on open operands in its original form.
         if fn in (
+            "Semantics_3a_trailing",
             "Semantics_3a_safe",
             "Semantics_3a_product__fits",
             "Semantics_3a_quotient",

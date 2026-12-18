@@ -493,6 +493,18 @@ selected equations. Relating the compiler's field reads, branch choices,
 signed arithmetic and updates to those equations still requires checking
 the source and Wasm executions.
 
+### Lifetime bitmaps
+
+The [bit operations](wasm.md#masked-shifts-and-trailing-zeros) in
+`life_next_live`, `life_next_holder` and `life_next_local_holder`
+now pass the shift and intrinsic checks. All three next reach the
+signed `word += 1` update ([#261](https://github.com/mewhhaha/goose-formal/issues/261)).
+The [remaining traversal](https://github.com/mewhhaha/goose-formal/issues/262)
+must relate each set summary bit to a nonempty in-bounds word, preserve
+the first eligible cell across skipped groups and justify both −1
+returns. Check empty tables, partial groups and both sides of cells
+64 and 4096. Count a scan only after its full execution proof replays.
+
 ## M8–M10 — Scale and close the inventory
 
 For M8, filter the CSV by `unverified_direct_callees == 0`. These

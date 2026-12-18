@@ -2061,6 +2061,44 @@ def page_resolver(work, folder):
     print("The page resolver passed. A missing range assumption and a re-encoded wrong address failed")
 
 
+def bitmap_scans(work):
+    from changes import checked_rows, reject_ir, reject_wasm
+    fixture = ROOT / "examples/bitmap"
+    source = fixture / "math.goose"
+    folders = batch(source, fixture / "plan.json")
+    for folder in folders.values():
+        run(CLI, "replay", folder / "receipt.json", "--require-current")
+        subprocess.run(["node", ROOT / "tests/wasm.mjs", folder], check=True)
+
+    folder = folders["first_from"]
+    ir, root, cap = checked_rows(folder)
+    nodes = ir["nodes"]
+    shift, = [n for n in nodes.values() if n["kind"] == 19 and n["integer"] == 43]
+    decl, = cap.evidence["intrinsics"]
+    reject_ir(ir, root, [
+        (shift, "aux", 5),
+        (nodes[shift["left"]], "type_id", 5),
+        (nodes[shift["right"]], "type_id", 4),
+        (nodes[shift["right"]], "coerced_type", 9),
+        (nodes[nodes[decl]["first"]], "type_id", 5),
+        (ir["tokens"][nodes[decl]["integer"]], "text", '"gs_clz"'),
+    ])
+    reject_wasm(folder, json.loads((folder / "receipt.json").read_bytes()), [
+        ("sixth bit", "42 3f 83", "42 1f 83"),
+        ("wrong shift", "83 86 83", "83 88 83"),
+        ("mask inversion", "22 05 42 7f 85", "22 05 42 00 85"),
+        ("empty mask", "42 00 51", "42 00 52"),
+        ("ctz argument", "20 03 7a", "20 01 7a"),
+    ], isolated=True)
+    for count in ("cell", "(cell & 127)"):
+        bad = work / "shift.goose"
+        bad.write_text(f"export fn shift(x: u64, cell: i64) -> u64 {{ return x << {count}; }}\n")
+        result = subprocess.run([CLI, "verify", bad, "shift", "--auto"], text=True, capture_output=True)
+        if not result.returncode or "Safety.total: could not prove" not in result.stdout + result.stderr:
+            raise AssertionError(f"unexpected signed count verdict: {result}")
+    print("Both signed counts admitting an offset above 63 were rejected")
+
+
 def unsigned_division(work):
     import division
     fixture = ROOT / "examples/division"
@@ -3663,6 +3701,7 @@ with tempfile.TemporaryDirectory() as directory:
     signed_products(work)
     signed_division(work)
     unsigned_division(work)
+    bitmap_scans(work)
     signed_index(work)
     automatic_conditions(work)
     module_checks(work)

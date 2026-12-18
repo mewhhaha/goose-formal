@@ -964,6 +964,8 @@ a parameter or a JSON array with the operation first.
 | `["i64.rem", x, y]` | Nonnegative remainder less than the magnitude of the nonzero divisor |
 | `["u64.div", x, y]`, `["u64.rem", x, y]` | Unsigned quotient or remainder for nonzero y |
 | `["i64.add", x, y]`, `["i64.sub", x, y]`, `["i64.mul", x, y]` | Signed sum, difference or product, checked for overflow under the exact policy |
+| `["u64.shl", x, n]`, `["u64.shr", x, n]` | Logical shift of an unsigned word by a constant or signed i64 expression in 0 through 63. A left operand of −1 denotes all ones for `u64.shl` |
+| `["u64.ctz", x]` | Index of the first set bit from the low end, or 64 for zero. See the [bitmap examples](wasm.md#masked-shifts-and-trailing-zeros) |
 | `["i64.shl", x, n]` | Left shift of an i64 by a constant from 0 to 63, retaining the low 64 bits |
 | `["i64.shr", x, n]` | Arithmetic right shift of an i64 by a constant from 0 to 63 |
 | `["i64.or", x, y]` | Bitwise OR with an i64 result |

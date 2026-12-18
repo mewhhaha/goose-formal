@@ -1338,6 +1338,34 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
       assert.equal(call(a, b), Number(low <= result && result <= high));
     }
   }
+} else if (["bit_scan", "offset_mask", "logical_offset", "clear_low", "first_from"].includes(name)) {
+  const high = 1n << 63n, mask = 2n * high - 1n;
+  const words = new Set([0n, 1n, mask, 0x5555555555555555n, 0xaaaaaaaaaaaaaaaan]);
+  const offsets = new Set([-high, -65n, -64n, -1n, 64n, 65n, high - 1n]);
+  for (let bit = 0n; bit < 64n; ++bit) {
+    offsets.add(bit);
+    words.add(1n << bit);
+    words.add(mask ^ (1n << bit));
+  }
+  function first(word, offset) {
+    for (let i = offset; i < 64n; ++i) if ((word >> i) & 1n) return i;
+    return -1n;
+  }
+  for (const word of words) {
+    if (name === "bit_scan") {
+      assert.equal(call(word), word ? first(word, 0n) : 64n);
+      continue;
+    }
+    for (const cell of offsets) {
+      const n = cell & 63n;
+      const expected = name === "first_from" ? first(word, n)
+                     : name === "offset_mask" ? word << n
+                     : name === "logical_offset" ? word >> n
+                     : word - (word % (1n << n));
+      assert.equal(call(word, cell), BigInt.asIntN(64, expected));
+    }
+  }
+  console.log(name, words.size * (name === "bit_scan" ? 1 : offsets.size), "bitmap cases");
 } else if (["ratio", "residue", "tens", "units"].includes(name)) {
   const high = 1n << 63n, max = 2n * high - 1n;
   const values = new Set([0n, 1n, 9n, 10n, 99n, 100n, high - 1n, high, high + 1n, max,

@@ -123,6 +123,8 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       32n <> n <> tail
     case W.Set{n}:
       33n <> n <> tail
+    case W.Ones64{n}:
+      66n <> 0n <> 34n <> n <> 66n <> 127n <> 133n <> tail
     case W.Tee{n}:
       34n <> n <> tail
     case W.ReadSP{}:
@@ -321,6 +323,8 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       129n <> tail
     case W.DivS64{}:
       127n <> tail
+    case W.Ctz64{}:
+      122n <> tail
     case W.Eqz64{}:
       80n <> tail
     case W.Eqz32{}:

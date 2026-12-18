@@ -181,6 +181,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Second{enforce(x, rules)}
     case G.From32{x}:
       G.From32{enforce(x, rules)}
+    case G.Ctz64{x}:
+      G.Ctz64{enforce(x, rules)}
     case G.From64{x}:
       G.From64{enforce(x, rules)}
     case G.To32{x}:

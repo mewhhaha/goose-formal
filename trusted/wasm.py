@@ -59,7 +59,7 @@ def locate(ir, function, source, indices, module):
 PLAIN = {
     0x00: "Unreachable", 0x0f: "ReturnOne", 0x87: "ShrS64",
     0x1b: "Select", 0x80: "DivU64", 0x81: "RemS64", 0x82: "RemU64",
-    0x1a: "Drop", 0x7c: "Add64", 0x7e: "Mul64", 0x7f: "DivS64",
+    0x1a: "Drop", 0x7a: "Ctz64", 0x7c: "Add64", 0x7e: "Mul64", 0x7f: "DivS64",
     0xbe: "From32", 0xbf: "From64", 0xbc: "To32", 0xbd: "To64",
     0x6b: "Sub32", 0x76: "Shr32", 0x74: "Shl32", 0xc1: "Extend16",
     0xac: "ExtendS32", 0xad: "Extend32", 0x86: "Shl64", 0x83: "And64", 0x84: "Or64", 0x85: "Xor64", 0x72: "Or32",
@@ -282,6 +282,13 @@ def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=Fals
                 yes = sequence(r, call, 5, 0, images, byte_result, cuts)
                 no = sequence(r, call, 11, 0, images, byte_result, cuts)
                 ops.append("W." + tag + "{" + yes + ", " + no)
+        elif (op == 0x42 and r.data[r.i:r.i+2] == b"\0\x22" and
+              r.data[r.i+3:r.i+6] == b"\x42\x7f\x85"):
+            # Preserve the temporary index, which is a one-byte local.
+            temp = r.data[r.i+2]
+            expect(temp < 128, "multi-byte local in inverted mask")
+            r.i += 6
+            ops.append(f"W.Step{{W.Ones64{{{temp}n}}")
         elif op == 0x42 and r.data[r.i:r.i+3] == b"\x7f\x85\x83":
             # i64.const -1, i64.xor, i64.and. Both inputs are i64 and
             # Encode checks the original four bytes at this position.

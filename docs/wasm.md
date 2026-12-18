@@ -268,6 +268,34 @@ set bit, two complete count periods and the largest unsigned count.
 Changing either subtraction constant by one and updating the encoded
 bytes caused the corresponding execution proof to fail.
 
+## Masked shifts and trailing zeros
+
+```sh
+./gooxedo batch examples/bitmap/math.goose examples/bitmap/plan.json --wasm -O2 --check-group
+```
+
+The [bitmap examples](../examples/bitmap/math.goose) use the signed
+count `cell & 63` to shift an unsigned word. The exact source checks
+that the count lies in 0 through 63 before executing the shift. Wasm
+uses only the low six bits. [Trailing.bend](../src/Trailing.bend)
+proves the range for every signed cell, including negative values.
+It also proves that complementing zero gives all ones and shifting
+those ones left leaves the high bits set. The optimized sequence
+stores zero in the temporary before pushing the complement.
+
+The `gs_ctz` link must have signature `(u64) -> i64`.
+`Trailing.scan` equates its result to the index of the first true
+bit in a least-significant-first list. An empty search consumes the
+entire list, so `ctz(0)` returns 64. The single-word `first_from`
+example returns −1 on an empty masked word. The compiler scans
+continue to later words in this case.
+
+The [compiler check](../tests/compiler.py) re-encodes all three
+lifetime scan bodies, including their nine `i64.ctz` instructions
+(`0x7a`). Calls in that encoding test are opaque. The five example
+bodies have execution proofs. The complete compiler scans still need
+their [traversal proofs](implementation-plan.md#lifetime-bitmaps).
+
 ## Signed addition and subtraction
 
 [Goose §6.2](https://github.com/aardappel/goose/blob/052dc6ff8d749decc0346ee1bb73dc2772385115/docs/goose_spec.md#62-integer-semantics)

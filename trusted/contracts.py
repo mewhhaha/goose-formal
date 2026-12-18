@@ -266,6 +266,17 @@ def condition(expr, args):
         return "i32", ("G.Widen16", *terms)
     if op == "widen" and kinds == ["i32"]:
         return "i64", ("G.Widen32", *terms)
+    if op == "u64.ctz":
+        require(kinds == ["word"], "u64.ctz expects one unsigned operand")
+        return "i64", ("G.Ctz64", *terms)
+    if op in ("u64.shl", "u64.shr"):
+        require(len(kinds) == 2 and (kinds[0] == "word" or (op == "u64.shl" and expr[1] == -1))
+                and (0 <= expr[2] < 64 if type(expr[2]) is int else kinds[1] == "i64"),
+                f"{op} expects an unsigned word and an i64 count from 0 to 63")
+        count = ("G.Narrow", 6, ("G.CheckedSigned", 6, terms[1])) if kinds[1] == "i64" else terms[1]
+        if op == "u64.shl":
+            return "word", ("G.Binary", ("S.ShiftLeft", 64), terms[0], count)
+        return "word", ("G.Shr", terms[0], count)
     if op in ("i64.shr", "i64.shl"):
         require(kinds == ["i64", "word"] and type(expr[2]) is int and 0 <= expr[2] < 64,
                 f"{op} expects a signed i64 and a constant count from 0 to 63")
@@ -358,7 +369,8 @@ def describe(expr):
         return json.dumps(expr)
     op = expr[0]
     operands = [describe(e) for e in expr[1:]]
-    if op in ("ranked-layout", "ranked-image", "containers", "links", "arrays", "guarded-rows", "search-via", "via"):
+    if op in ("u64.ctz", "u64.shl", "u64.shr", "ranked-layout", "ranked-image", "containers",
+              "links", "arrays", "guarded-rows", "search-via", "via"):
         return f"{op}({', '.join(operands)})"
     if op in ("add-safe", "sub-safe", "mul-safe", "div-safe", "i64.add", "i64.sub", "i64.mul", "i64.div", "i64.rem", "u64.div", "u64.rem", "i64.shr", "i64.and"):
         return f"{op}({operands[0]}, {operands[1]})"

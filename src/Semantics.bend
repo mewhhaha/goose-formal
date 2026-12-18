@@ -1717,8 +1717,23 @@ def against_zero(b: Value, op: Op, k: Nat) -> Value:
     case _ _:
       Fault{}
 
+# A zero inverted in place is the all-ones word. Keep the compact
+# representation until the variable shift selects its suffix.
+def flip_mask(low: Bool,k: Nat,v: Atom) -> Value:
+  match low k v:
+    case True{} 0n Word{0n}: boundary(True{},0n)
+    case True{} 0n Word{1n+x}: word(B.xor_negative(1n+x,0n))
+    case _ _ _: Fault{}
+
+def high_mask(low: Bool,k: Nat,v: Atom) -> Value:
+  match low k v:
+    case True{} 0n Word{n}: word(B.boundary(True{},n))
+    case _ _ _: Fault{}
+
 def boundary_action(op: Op,low: Bool,k: Nat,v: Atom) -> Value:
   match op:
+    case BitXor{64n}: flip_mask(low,k,v)
+    case ShiftLeft{64n}: high_mask(low,k,v)
     case SignedDiv{check}:
       match v:
         case Word{y}: endpoint_divide(low,check,k,y)
@@ -1851,6 +1866,20 @@ def roundtrip32(bits):
 
 def f64(bits: Nat) -> Value:
   Good{Float{64n, bits}}
+
+# Scan the low n bits from least to most significant. A zero word
+# returns the entire width. Trailing.bend relates this to the bit list.
+def trailing(n: Nat, x: Nat) -> Nat:
+  match n x:
+    case 0n _: 0n
+    case 1n+k 0n: 1n+k
+    case 1n+k 1n++y:
+      Bool.pick(Nat,B.odd(1n+y),0n,1n+trailing(k,B.half(1n+y)))
+
+def ctz64(v: Value) -> Value:
+  match v:
+    case Good{Word{x}}: word(trailing(64n,x))
+    case _: Fault{}
 
 def from64(v: Value) -> Value:
   match v:

@@ -340,11 +340,29 @@ class Search:
             rewrites.append((before, after, lemma))
         return rewrites
 
+    def masked_counts(self, data):
+        # The signed range test on (cell & 63) always succeeds. Keep
+        # the count and its use by each shift visible in the proof.
+        for value in data:
+            for t in terms(value):
+                if t.name != "Signed_3a_high" or t.args[0] != Term("#", (6,)):
+                    continue
+                mask = t.args[1]
+                if (mask.name == "Bits_3a_masked" and mask.args[0] == Term("#", (64,))
+                        and mask.args[2] == Term("#", (63,))):
+                    yield t, f"Trailing.count({mask.args[1].pretty()})"
+
     def obligation(self, goal, *data):
         try:
             if goal == "L.returns" and (lemma := self.product_limit(*data)):
                 return lemma
             steps = []
+            while count := next(self.masked_counts(data), None):
+                before, lemma = count
+                self.used_guards.add("shift")
+                motive = self.statement([self.render(replace(t, before, abstract("_"))) for t in data])
+                steps.append(f"%{lemma} : {motive}")
+                data = tuple(self.simplify(replace(t, before, Term(".False"))) for t in data)
             if goal == "Target.execution":
                 for before, after, lemma in self.unsigned_shortcuts(*data):
                     self.used_guards.add("unsigned")
@@ -435,7 +453,8 @@ import ./Capture.bend as C
 def eligible(capture, contracts):
     """Keep the specialized arithmetic lemmas for simple guarded reads."""
     if (
-        not (capture.tables or capture.arithmetic)
+        not (capture.tables or capture.arithmetic
+             or any("G.CheckedSigned{6n," in d or "G.Ctz64{" in d for d in capture.definitions))
         or not capture.results
         or capture.product
         or capture.reference
@@ -585,6 +604,8 @@ import ./Assume.bend as U
         script[0] += "import ./Guard.bend as H\n"
     if "product-limit" in guards:
         script[0] += "import ./MulLimit.bend as Mul\n"
+    if "shift" in guards:
+        script[0] += "import ./Trailing.bend as Trailing\n"
     if "D.covered" in guards or "D.zero" in guards:
         script[0] += "import ./LinkedGuard.bend as D\n"
     if "byte" in guards:
@@ -604,6 +625,8 @@ import ./Assume.bend as U
         term = machine.obligation("Target.execution", book.quote(compiled), book.quote(source_value))
         duplicate = "".join(f"  +{n} = {n}\n" for n in ps)
         start = IMPORTS + "import ./Wasm.bend as W\nimport ./Target.bend as Target\n"
+        if "shift" in machine.used_guards:
+            start += "import ./Trailing.bend as Trailing\n"
         if "unsigned" in machine.used_guards:
             start += "import ./Unsigned.bend as U\n"
         if "D.zero" in machine.used_guards:

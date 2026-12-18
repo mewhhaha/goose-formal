@@ -1,0 +1,7 @@
+[
+  {"function": "clear_low", "returns": ["mask",64,"word",["u64.shl",-1,["i64.and","cell",63]]]},
+  {"function": "bit_scan", "returns": ["u64.ctz","word"]},
+  {"function": "first_from", "returns": ["if",["!=",["mask",64,"word",["u64.shl",-1,["i64.and","cell",63]]],0],["u64.ctz",["mask",64,"word",["u64.shl",-1,["i64.and","cell",63]]]],-1]},
+  {"function": "offset_mask", "returns": ["u64.shl","word",["i64.and","cell",63]]},
+  {"function": "logical_offset", "returns": ["u64.shr","word",["i64.and","cell",63]]}
+]

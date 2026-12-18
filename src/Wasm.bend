@@ -18,6 +18,7 @@ type Instr is Data:
   Get{index: Nat}
   Set{index: Nat}
   Tee{index: Nat}
+  Ones64{index: Nat}
   ReadSP{}
   WriteSP{}
   ReadFrame{}
@@ -105,6 +106,7 @@ type Instr is Data:
   And32{}
   And64{}
   Eqz32{}
+  Ctz64{}
   Eqz64{}
   DivS64{}
   RemS64{}
@@ -1528,6 +1530,7 @@ def page_input(+ls: Locals, x: Slot, s: Stack, state: State) -> Flow:
 def shl64(value: Slot, count: Nat) -> Slot:
   match value count:
     case Long{x} n: Shifted64{x,n}
+    case Limit{True{},0n} n: Long{B.boundary(True{},B.low(6n,n))}
     case Extended{x} 32n: Raised{32n,x}
     case _ _: Unknown{}
 
@@ -1663,6 +1666,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       push(get(ls, n), ls, s, state)
     case Set{n} Push{x, s}:
       Run{SetAt{n, x, ls}, s, state}
+    # i64.const 0, local.tee n, i64.const -1, i64.xor. The tee
+    # stores zero. Only the stack receives the inverted value.
+    case Ones64{n} s:
+      Run{SetAt{n,Long{0n},ls},Push{Limit{True{},0n},s},state}
     case Tee{n} Push{+x, s}:
       Run{SetAt{n, x, ls}, Push{x, s}, state}
     case ReadSP{} s:
@@ -1820,6 +1827,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Long{B.xor_negative(a,k)}, s}, state}
     case Xor64{} Push{Limit{True{},k}, Push{Shifted64{a,n}, s}}:
       Run{ls, Push{Long{B.xor_negative(shifted_value(a,n),k)}, s}, state}
+    case Ctz64{} Push{Long{x}, s}:
+      Run{ls, Push{Long{S.trailing(64n,x)}, s}, state}
     case Eqz64{} Push{Long{x}, s}:
       Run{ls,Push{Flag{Nat.is_eq(x,0n)},s},state}
     case Select{} Push{Flag{b}, Push{no, Push{yes,+s}}}:

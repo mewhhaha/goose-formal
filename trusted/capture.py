@@ -2886,7 +2886,7 @@ class Projection:
             require(token["text"] == "=" and n["integer"] == 36 and not widen,
                     "expected an ordinary query assignment")
             return slot, self.query(query, rhs, scope)
-        value = self.term(n["right"], scope)
+        value = self.term(n["right"], scope, updating=sym if token["text"] == "=" else None)
         if token["text"] == "=":
             require(n["integer"] == 36, "expected ordinary assignment")
             return slot, f"G.Widen32{{{value}}}" if widen else value
@@ -4126,7 +4126,8 @@ class Projection:
                 and len(args) == 1, "unsupported external call")
         link = row(self.tokens, fn["integer"])
         operations = {'"gs_f32_from_bits"': (8, 10, "From32"), '"gs_f64_from_bits"': (9, 11, "From64"),
-                      '"gs_f32_to_bits"': (10, 8, "To32"), '"gs_f64_to_bits"': (11, 9, "To64")}
+                      '"gs_f32_to_bits"': (10, 8, "To32"), '"gs_f64_to_bits"': (11, 9, "To64"),
+                      '"gs_ctz"': (9, 5, "Ctz64")}
         require(link["kind"] == 4 and link["text"] in operations, "unsupported external call")
         source, result, op = operations[link["text"]]
         self.check_type(source)
@@ -4138,7 +4139,7 @@ class Projection:
         require(param["kind"] == 4 and param["next"] == ret["next"] == -1
                 and param["type_id"] == args[0]["type_id"] == source
                 and signature["element"] == ret["type_id"] == n["type_id"] == result,
-                "wrong bit reinterpretation signature")
+                "wrong intrinsic signature")
         self.intrinsics[fn["id"]] = link
         return f"G.{op}{{{self.term(args[0]['id'], scope)}}}"
 
@@ -4211,7 +4212,7 @@ class Projection:
                     break
         return value
 
-    def term(self, i, scope, *, shift_count=False, forward=None, tail=False):
+    def term(self, i, scope, *, shift_count=False, forward=None, tail=False, updating=None):
         nodes, bindings = self.nodes, self.bindings
 
         def term(j):
@@ -4439,6 +4440,9 @@ class Projection:
                     and row(nodes, n["left"])["type_id"] == ty
                     and n["first"] == n["aux"] == n["right"] == n["third"] == -1,
                     "expected bitwise complement of i64, u32 or u64")
+            operand = row(nodes, n["left"])
+            if ty == 9 and operand["kind"] == 17 and operand["symbol"] == updating:
+                return f"G.Binary{{S.BitXor{{64n}}, G.Boundary{{True{{}}, 0n}}, {term(n['left'])}}}"
             if ty in (5, 9):
                 return f"G.Binary{{S.BitXor{{64n}}, {term(n['left'])}, G.Boundary{{True{{}}, 0n}}}}"
             return f"G.Binary{{S.BitXor{{32n}}, {term(n['left'])}, G.Literal32{{{payloads((1 << 32) - 1)}}}}}"
@@ -4452,13 +4456,15 @@ class Projection:
                     "expected built-in word shift")
             width = TYPES[ty][3]
             left = term(n["left"])
-            count = self.term(n["right"], scope, shift_count=ty == 9)
+            count_ty = amount["type_id"]
+            count = self.term(n["right"], scope, shift_count=count_ty == 9)
             if amount["kind"] == 12:
                 require(amount["type_id"] == 5 and 0 <= amount["integer"] < width,
                         "expected an in-range constant shift")
             else:
-                require(ty in (5, 8, 9) and amount["type_id"] == ty, "expected matching word shift count")
-                if ty == 5:
+                require(ty in (5, 8, 9) and (count_ty == ty or (ty, count_ty) == (9, 5)),
+                        "expected matching word shift count or an i64 count on u64")
+                if count_ty == 5:
                     count = f"G.CheckedSigned{{6n, {count}}}"
                 count = f"G.Narrow{{{width.bit_length() - 1}n, {count}}}"
             if shl:

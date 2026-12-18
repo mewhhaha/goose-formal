@@ -752,7 +752,7 @@ fn fixed_bytes(t: Ty) -> bool {
 }
 
 recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect: bool = false,
-                  shift_count: bool = false) {
+                  shift_count: bool = false, updating: i64 = -1) {
     let ir = c.ir;
     let n = ir.nodes[id];
     if n.coerced >= 0 { reject(ir, n, "implicit conversion"); }
@@ -982,6 +982,12 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
     } else if n.kind == N_UNARY && n.integer == 48 && (n.ty == U32 || n.ty == I64 || n.ty == U64) &&
               n.symbol < 0 && n.left >= 0 && ir.nodes[n.left].ty == n.ty &&
               n.right < 0 && n.third < 0 && n.first < 0 && n.aux < 0 {
+        // Keep the all-ones operand compact when inverting a mask in place.
+        if updating >= 0 && n.ty == U64 && ir.nodes[n.left].kind == N_NAME && ir.nodes[n.left].symbol == updating {
+            out.append("S.binary(S.BitXor{64n}, S.Exact{}, S.boundary(True{}, 0n), ");
+            expr(c, n.left, work, out); out.push(')');
+            return;
+        }
         out.append(if n.ty == U32 { "S.binary(S.BitXor{32n}, S.Exact{}, " }
                    else { "S.binary(S.BitXor{64n}, S.Exact{}, " });
         expr(c, n.left, work, out);
@@ -1028,7 +1034,8 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         if ir.nodes[n.left].ty != n.ty || n.symbol >= 0 || (left && n.ty != I64 && n.ty < U32) ||
            n.first >= 0 || n.third >= 0 ||
            (constant && (amount.ty != I64 || amount.integer < 0 || amount.integer >= width)) ||
-           (!constant && (amount.ty != n.ty || (n.ty != I64 && n.ty < U32))) {
+           (!constant && ((amount.ty != n.ty && !(n.ty == U64 && amount.ty == I64)) ||
+                          (n.ty != I64 && n.ty < U32))) {
             reject(ir, n, "expected an in-range literal or matching word shift");
         }
         if left { out.append(str("S.binary(S.ShiftLeft{", width, "n}, S.Exact{}, ")); }
@@ -1037,10 +1044,10 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         if !constant {
             let bits = if width == 64 { 6 } else { 5 };
             out.append(str("S.apply(~S.narrow, S.word(", bits, "n), "));
-            if n.ty == I64 { out.append("S.checked_signed(S.Exact{}, 6n, "); }
+            if amount.ty == I64 { out.append("S.checked_signed(S.Exact{}, 6n, "); }
         }
-        expr(c, n.right, work, out, false, n.ty == U64);
-        if !constant { out.append(if n.ty == I64 { "))" } else { ")" }); }
+        expr(c, n.right, work, out, false, amount.ty == U64);
+        if !constant { out.append(if amount.ty == I64 { "))" } else { ")" }); }
         out.push(')');
     } else if n.kind == N_BINARY && (n.integer == 24 || n.integer == 25) &&
               (n.ty == I64 || n.ty == U64) && n.aux == n.ty && n.symbol < 0 &&
@@ -1322,8 +1329,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                 ir.nodes[n.left].symbol != n.symbol { reject(ir, n, "expected a direct call"); }
             let f = ir.nodes[s.declaration];
             if (f.flags & 8) != 0 {
-                // These four width-preserving intrinsics have direct Wasm
-                // reinterpret instructions. No foreign call is executed.
+                // Reinterpretation and trailing-zero counts lower to direct Wasm instructions.
                 if f.kind != N_FUNCTION || f.integer < 0 || f.right >= 0 || n.first < 0 ||
                    ir.nodes[n.first].next >= 0 || f.left < 0 || f.first < 0 ||
                    ir.nodes[f.left].ty != n.ty || ir.nodes[f.left].next >= 0 ||
@@ -1332,7 +1338,9 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                 }
                 let tok = ir.tokens[f.integer];
                 let arg = ir.nodes[n.first].ty;
-                if tok.from_bits == n.ty && (n.ty == F32 || n.ty == F64) && arg == n.ty - 2 {
+                if tok.ctz && arg == U64 && n.ty == I64 {
+                    out.append("S.ctz64(");
+                } else if tok.from_bits == n.ty && (n.ty == F32 || n.ty == F64) && arg == n.ty - 2 {
                     out.append(if n.ty == F32 { "S.from32(" } else { "S.from64(" });
                 } else if tok.to_bits == arg && (arg == F32 || arg == F64) && n.ty == arg - 2 {
                     out.append(if arg == F32 { "S.to32(" } else { "S.to64(" });
@@ -2503,7 +2511,7 @@ fn local_assignment(c: Context, n: Node, condition: i64, work: Work&, out: u8[>.
     }
     if n.integer == 36 {
         if widen { out.append("S.widen32("); }
-        expr(c, n.right, work, out);
+        expr(c, n.right, work, out, false, false, lhs.symbol);
         if widen { out.push(')'); }
     } else {
         if lhs.ty < U8 || lhs.ty > U64 || (n.integer != 33 && n.integer != 28 && n.integer != 32) {

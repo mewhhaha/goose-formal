@@ -117,6 +117,38 @@ def altered_reports(report, checkout):
     print(f"Rejected {len(cases)} altered compiler reports.")
 
 
+def bitmap_encoding(folder):
+    """Check all three real scan bodies without assuming a loop invariant."""
+    from trusted import layout, wasm
+
+    names = {"life_next_live", "life_next_holder", "life_next_local_holder"}
+    module = layout.layout((folder / "Module.wasm").read_bytes())
+    stats = json.loads((folder / "Stats.json").read_bytes())
+    indices = layout.checked_indices(json.loads((folder / "Checked.json").read_bytes()), module, stats)
+    roots = {f["name"]: indices[f["id"]] for f in stats["function_names"] if f["name"] in names}
+    assert set(roots) == names
+    with tempfile.TemporaryDirectory() as work:
+        dest = Path(work)
+        for name in ("Bits", "Signed", "Semantics", "Wasm", "Encode"):
+            shutil.copyfile(ROOT / "src" / f"{name}.bend", dest / f"{name}.bend")
+        proof = "import Base\nimport ./Wasm.bend as W\nimport ./Encode.bend as E\n\n"
+        for index in roots.values():
+            reader, signature, _ = module.body(index)
+            assert signature == (b"\x7f\x7e", b"\x7e")
+            # Leave call targets opaque. This test checks their bytes only.
+            body = wasm.Body.read(reader, lambda _: None, [])
+            assert body.code.count("W.Ctz64{}") == 3 and body.code.count("W.Ones64{") == 1
+            proof += body.declaration(index) + "\n"
+        path = dest / "Scans.bend"
+        path.write_text(proof)
+        subprocess.run(["bend", path.name, "--verdict"], check=True, cwd=dest)
+        path.write_text(proof.replace("W.Ctz64{}", "W.Eqz64{}", 1))
+        run = subprocess.run(["bend", path.name, "--verdict"], cwd=dest, capture_output=True, text=True)
+        if not run.returncode or "Location: encoding" not in run.stdout + run.stderr:
+            raise AssertionError(f"unexpected scan verdict: {(run.stdout + run.stderr)[-350:]}")
+    print("Bend checked nine i64.ctz sites in three compiler bodies and rejected a different instruction")
+
+
 def check(path):
     report = json.loads(path.read_bytes())
     module = Path(report["compiler"])
@@ -128,6 +160,7 @@ def check(path):
     assert archive["ir_sha256"] == entry["ir_sha256"]
     assert sum(report["runtime_cases"].values()) == 264
     check_group(report, module, archive)
+    bitmap_encoding(module.parent)
     altered_reports(report, checkout)
     assert entry["max_pages"] == modulecheck.SELFHOST_PAGES
     if report["self_compile"] is not None:

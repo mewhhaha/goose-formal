@@ -65,7 +65,7 @@ struct Node {
 struct Token {
     source: i64 = -1, line: i64 = -1, target: i64 = -1, len_name: bool = false, push_name: bool = false,
     append_name: bool = false, literal_len: i64 = -1, literal_at: i64 = 0, stream: i64 = -1,
-    from_bits: i64 = -1, to_bits: i64 = -1,
+    from_bits: i64 = -1, to_bits: i64 = -1, ctz: bool = false,
 }
 struct Symbol { flags: i64 = 0, declaration: i64 = -1, name: i64 = -1 }
 struct Ty { size: i64 = -1, count: i64 = -1, declaration: i64 = -1, array_kind: i64 = -1, storage: i64 = -1, kind: i64 = -1, element: i64 = -1, first: i64 = -1, flags: i64 = 0 }
@@ -148,6 +148,7 @@ fn read_token(r: json::Reader&, requests: u8[:][:], literals: u16[>..]&) -> Toke
                 if s == "\"gs_os_write_stdout\"" { t.stream = 0; }
                 if s == "\"gs_os_write_stderr\"" { t.stream = 1; }
             }
+            if s == "\"gs_ctz\"" { t.ctz = true; }
             if s == "\"gs_f32_from_bits\"" { t.from_bits = F32; }
             if s == "\"gs_f64_from_bits\"" { t.from_bits = F64; }
             if s == "\"gs_f32_to_bits\"" { t.to_bits = F32; }
