@@ -116,12 +116,37 @@ def address(folder, record):
     reject_wasm(folder, record, cases, goal="matched", isolated=True)
 
 
+def field_constant(folder, record, ir, root, cap):
+    nodes = ir["nodes"]
+    test = nodes[nodes[nodes[nodes[root]["right"]]["first"]]["first"]]
+    a, b = [nodes[nodes[nodes[test[k]]["first"]]["first"]] for k in ("right", "third")]
+    value = nodes[a["next"]]
+    assert cap.emission["code"] == 2 and cap.fields[0]["offset"] == 5
+    assert a["symbol"] == b["symbol"]
+    reject_ir(ir, root, [
+        (ir["types"][cap.projected["id"]], "flags", 4),
+        (ir["types"][a["type_id"]], "flags", 4),
+        (b, "symbol", cap.projected["fields"][0]),
+        (nodes[nodes[a["left"]]["left"]], "symbol", value["symbol"]),
+    ])
+    reject_wasm(folder, record, [
+        ("width selector", "200142fe00520d00", "200142fd00520d00"),
+        ("test value instead of type", "200142fe00520d00", "200242fe00520d00"),
+        ("wide destination", "520d00200041e90210fd1741056a", "520d00200041e90210fd1741096a"),
+        ("narrow destination", "0c010b200041e90210fd1741056a", "0c010b200041e90210fd1741046a"),
+        ("wrong wide value", "21062002210e230b", "21062001210e230b"),
+        ("wrong narrow value", "21042002210e230b", "21042001210e230b"),
+    ], goal="matched", isolated=True)
+
+
 def check(folder):
     record = json.loads((folder / "receipt.json").read_bytes())
     subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
     if record["function"] in ("wa_const", "wa_add"):
         return address(folder, record)
     ir, root, cap = checked_rows(folder)
+    if record["function"] == "cg_const_integer":
+        return field_constant(folder, record, ir, root, cap)
     nodes = ir["nodes"]
     if record["function"] in ("wb_i32", "wb_i64"):
         return constant(folder, record, ir, root)

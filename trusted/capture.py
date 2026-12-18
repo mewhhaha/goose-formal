@@ -271,6 +271,8 @@ class Capture:
             return f"W.run_edits({args}, p0)"
         if self.link:
             return f"W.run_links({args})"
+        if self.emission and "branches" in self.emission:
+            return f"W.field_const({args})"
         if self.emission:
             return f"W.emit({args}, {self.emission['capacity']}n)"
         if self.writer and self.writer.get("scratch_call"):
@@ -1626,9 +1628,21 @@ class Projection:
 
     def is_record_writer(self, statements):
         kinds = [s["kind"] for s in statements]
-        if kinds not in ([20, 20], [27, 20], [10, 20, 20, 33]):
+        if kinds == [33] and statements[0]["first"] >= 0:
+            branch = row(self.nodes, statements[0]["first"])
+            if branch["kind"] != 27 or branch["right"] < 0 or branch["third"] < 0:
+                return False
+            arms = [row(self.nodes, branch[k]) for k in ("right", "third")]
+            if any(a["kind"] != 11 or a["first"] < 0 for a in arms):
+                return False
+            calls = [row(self.nodes, a["first"]) for a in arms]
+            if any(c["kind"] != 20 or c["next"] >= 0 for c in calls):
+                return False
+            writer = calls[0]
+        elif kinds in ([20, 20], [27, 20], [10, 20, 20, 33]):
+            writer = statements[2 if len(kinds) == 4 else 1]
+        else:
             return False
-        writer = statements[2 if len(kinds) == 4 else 1]
         if writer["first"] < 0:
             return False
         arg = row(self.nodes, writer["first"])
@@ -1644,9 +1658,6 @@ class Projection:
         No subsequent call may read its old length or overwrite its result.
         """
         allocates = len(statements) == 4
-        before, send = statements[1:3] if allocates else statements
-        require(entry["results"] == ([5] if allocates else []) and
-                send["type_id"] == before["type_id"] == 0, "wrong emission result")
         record = entry["projected"]
         effect = entry["emission"] = {"allocates": allocates}
 
@@ -1664,6 +1675,39 @@ class Projection:
                     and node["type_id"] == (5 if result else 0), "invalid emission call type")
             return call, callee
 
+        if len(statements) == 1:
+            ret, = statements
+            test = row(self.nodes, ret["first"])
+            self.record(ret)
+            self.record(test)
+            require(ret["kind"] == 33 and ret["symbol"] == fn["symbol"] and ret["type_id"] == 0
+                    and test["kind"] == 27 and test["next"] == -1 and test["type_id"] == 0
+                    and test["coerced_type"] == test["captures"] == -1
+                    and row(self.nodes, test["left"])["type_id"] == 1 and not entry["results"],
+                    "expected return of a field writer choice")
+            guard = self.term(test["left"], scope)
+            terms, targets = [], []
+            for side in ("right", "third"):
+                body = row(self.nodes, test[side])
+                self.record(body)
+                require(body["kind"] == 11 and body["type_id"] == 0
+                        and body["coerced_type"] == body["captures"] == -1,
+                        "expected a field writer block")
+                stmt, = chain(self.nodes, body["first"])
+                call, target = direct(stmt, "code")
+                require(len(target["params"]) == 2, "expected a single i64 operand")
+                terms.append(f"G.Block{{{call}}}")
+                targets.append(target["index"])
+            field, = record["observed"]
+            table = field["table"]
+            require(field["ordinal"] == effect["code"] and table["mode"] == "dynamic"
+                    and table["row"] == 6 and not table.get("append"), "unexpected output field")
+            effect.update(branches=targets, capacity=11)
+            return f"G.Return{{G.If{{{guard}, {terms[0]}, {terms[1]}}}}}"
+
+        before, send = statements[1:3] if allocates else statements
+        require(entry["results"] == ([5] if allocates else []) and
+                send["type_id"] == before["type_id"] == 0, "wrong emission result")
         if allocates:
             saved, ret = statements[0], statements[-1]
             require(saved["type_id"] == 5 and not saved["flags"] & (1 | (1 << 23)),
@@ -3942,7 +3986,9 @@ class Projection:
                 term, table = self.member(a, scope, indexed=True)
                 require(table["row"] == 6 and a["type_id"] == expected["id"]
                         and not row(self.types, a["type_id"])["flags"], "expected exclusive byte field")
-                root["emission"]["code"] = root["projected"]["fields"].index(a["symbol"])
+                ordinal = root["projected"]["fields"].index(a["symbol"])
+                require(root["emission"].setdefault("code", ordinal) == ordinal,
+                        "different output fields in writer branches")
                 values.append(term)
                 continue
             slot, actual = self.ref_name(a, scope)

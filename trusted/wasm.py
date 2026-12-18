@@ -748,7 +748,7 @@ law compiled:
         return (program, finish) if manual else (program + finish, "")
 
 
-def writer_space(ir, functions):
+def writer_space(ir, functions, index=0):
     """Fixed maximum over early exits, plus every possible slice length."""
     nodes, sizes = ir["nodes"], {}
     scratch = {b for f in functions for b in f.get("writer", {}).get("scratch_blocks", ())}
@@ -817,7 +817,7 @@ def writer_space(ir, functions):
         sizes[root] = block(nodes[root]["right"])
         return sizes[root]
 
-    return reservation(functions[0]["root"])
+    return reservation(functions[index]["root"])
 
 
 def frame_reservation(bodies, main):
@@ -960,8 +960,10 @@ def decode(ir, captured, source, indices, module):
     if images and images.views:
         meta["static_views"] = [module.image(a, n, output=captured.output) for a, n in sorted(images.views)]
     if emission := captured.emission:
-        spare, lengths = writer_space(ir, functions[emission["writer"]:])
-        expect(not lengths and spare == emission["capacity"], "unsupported byte reservation")
+        targets = emission["branches"] if "branches" in emission else [emission["writer"]]
+        for index in targets:
+            spare, lengths = writer_space(ir, functions, index)
+            expect(not lengths and spare == emission["capacity"], "unsupported byte reservation")
         meta["spare_bytes"] = spare
     for i, table in captured.tables.items():
         if table.get("append"):

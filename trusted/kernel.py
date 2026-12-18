@@ -844,7 +844,25 @@ def audit_inputs(kernel, signature, capture, function, target):
     addresses = {}
     next_table = record + len(groups) + (2 if link == "cells" else 0)
     emission = root.get("emission")
-    if emission:
+    if emission and "branches" in emission:
+        branches = emission["branches"]
+        fns = capture["functions"]
+        if (set(emission) != {"branches", "allocates", "capacity", "code"}
+                or emission["allocates"] is not False or emission["capacity"] != 11
+                or len(groups) != 1 or len(fields) != 1 or root["results"]
+                or root["params"][1:] != [5, 5] or flags
+                or fields[0]["ordinal"] != emission["code"]
+                or fields[0].get("table", {}).get("mode") != "dynamic"
+                or fields[0]["table"]["row"] != 6 or fields[0]["table"].get("append")
+                or not isinstance(branches, list) or len(branches) != 2
+                or any(type(i) is not int or not 0 < i < len(fns) or fns[i]["index"] != i
+                       or not fns[i].get("writer") or fns[i]["results"]
+                       or fns[i]["params"] != [fields[0]["type"], 5] for i in branches)
+                or target is not None and (target.get("spare_bytes") != 11
+                                            or any(k in target for k in ("spare_lengths",
+                                                       "reserved_row_bytes", "reserved_local_bytes")))):
+            raise ValueError("invalid output field choice")
+    elif emission:
         local = emission.get("locals")
         observed = {f["ordinal"]: f["table"] for f in fields if "table" in f}
         expected = {emission["code"], emission["events"]}
@@ -1210,7 +1228,10 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                 raise ValueError("missing independent search bounds")
             runner = f"(Wasm_3a_search Target_3a_code {slots} x{m} Target_3a_recursion x{search} x{walk})"
         elif emission := signature.get("emission"):
-            runner = f"(Wasm_3a_emit Target_3a_code {slots} x{m} {nat(emission['capacity'])})"
+            if "branches" in emission:
+                runner = f"(Wasm_3a_field__const +Target_3a_code {slots} x{m})"
+            else:
+                runner = f"(Wasm_3a_emit Target_3a_code {slots} x{m} {nat(emission['capacity'])})"
         elif signature.get("revision") is not None:
             key = nat(signature['revision'], 8191)
             observed = signature["projected"]["observed"]

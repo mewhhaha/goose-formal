@@ -129,6 +129,7 @@
   {"function": "ws_len", "module": "codegen.goose", "proofs": "emission/slice-size", "contracts": "emission/slice-signed/conditions.json"},
   {"function": "ws_ptr", "module": "codegen.goose", "proofs": "emission/address"},
   {"function": "wa_load", "module": "codegen.goose", "proofs": "emission/memarg"},
+  {"function": "cg_const_integer", "module": "codegen.goose", "proofs": "emission/integer-field", "contracts": "emission/slice-signed/conditions.json"},
   {"function": "wa_const", "module": "codegen.goose", "proofs": "emission/address-const", "contracts": "emission/slice-signed/conditions.json"},
   {"function": "wa_add", "module": "codegen.goose", "proofs": "emission/address-add", "contracts": "emission/slice-signed/conditions.json"},
   {"function": "wa_op", "module": "codegen.goose", "proofs": "emission/op"},

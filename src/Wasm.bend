@@ -3900,15 +3900,9 @@ def constant_call(body: Code,arity: Nat,stack: Stack,state: State,ls: Locals,m: 
 def constant_exit(i: Instr,s: Stack,ls: Locals,sp: Slot,top: Nat,result: S.Value) -> Flow:
   match i s top:
     case Br{d} EmptyStack{} n: Jump{d,ls,FinalAppend{sp,n,result}}
-    case Get{2n} EmptyStack{} 8n:
+    case Get{i} EmptyStack{} 8n:
       +ls = ls
-      Run{ls,Push{get(ls,2n),EmptyStack{}},FinalAppend{sp,8n,result}}
-    case Get{5n} EmptyStack{} 8n:
-      +ls = ls
-      Run{ls,Push{get(ls,5n),EmptyStack{}},FinalAppend{sp,8n,result}}
-    case Get{6n} EmptyStack{} 8n:
-      +ls = ls
-      Run{ls,Push{get(ls,6n),EmptyStack{}},FinalAppend{sp,8n,result}}
+      Run{ls,Push{get(ls,i),EmptyStack{}},FinalAppend{sp,8n,result}}
     case RestoreAliases{} Push{Flag{False{}},EmptyStack{}} 8n:
       Run{ls,EmptyStack{},FinalAppend{sp,8n,result}}
     case WriteFrame{} Push{Frame{0n},EmptyStack{}} 8n:
@@ -3950,6 +3944,23 @@ def constant_result(code: Code,ls: Locals,m: Nat) -> S.Value:
       both = S.apply(~S.splice,write_constant(left,a,m),run_with(right,b,m,10n))
       S.choose(S.bit(Nat.is_eq(x,0n)),S.buffer(xs),both)
     case body args: write_constant(body,args,m)
+
+# Give the writer only the projected byte header. A load through any
+# other field yields Unknown. Its output and the initial writing state
+# share the same header and available capacity.
+def field_result(code: Code,ls: Locals,m: Nat) -> S.Value:
+  match ls:
+    case SetAt{2n,Long{x},SetAt{1n,Long{w},SetAt{0n,
+         Record{r,0n,Cell{off,Header{h,Packed{p,n,xs}},Unknown{}}},BaseLocals{}}}}:
+      +out : Slot = Output{h,xs,11n,Unknown{}}
+      receiver : Slot = Record{r,0n,Cell{off,out,Unknown{}}}
+      args : Locals = SetAt{2n,Wide{x},SetAt{1n,Long{w},SetAt{0n,receiver,BaseLocals{}}}}
+      start : Flow = Run{args,EmptyStack{},initial(out)}
+      observe(dispatch(~constant_step,~bounded,~constant_call,code,start,m,10n,10n,8n))
+    case _: S.Fault{}
+
+def field_const(+code: Code,ls: Locals,m: Nat) -> S.Value:
+  Bool.pick(S.Value,Nat.is_le(56n,reservation(code)),field_result(code,ls,m),S.Fault{})
 
 def signed_const(+code: Code,ls: Locals,m: Nat) -> S.Value:
   Bool.pick(S.Value,Nat.is_le(56n,reservation(code)),constant_result(code,ls,m),S.Fault{})

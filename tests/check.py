@@ -1188,7 +1188,7 @@ def compiler_runtime(name, folder):
     elif name in ("ws_count", "ws_len"):
         import signed_ops
         signed_ops.slice_size(folder)
-    elif name in ("wb_signed_op", "wb_i32", "wb_i64", "wa_const", "wa_add"):
+    elif name in ("wb_signed_op", "wb_i32", "wb_i64", "wa_const", "wa_add", "cg_const_integer"):
         import signed_ops
         signed_ops.check(folder)
     elif name in ("wb_slice_s", "wb_slice_u"):

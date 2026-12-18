@@ -4505,7 +4505,7 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     rejected++;
   }
   console.log(name, passed, "writes and", rejected, "expected bounds traps");
-} else if (name in wordOps || name in memarg || ["wa_op", "wb_u", "wb_s", "wb_signed_op", "wb_i32", "wb_i64", "wa_const", "wa_add", "wb_op", "wb_mem", "wb_pair", "wb_triplet", "wb_copy", "wb_fill"].includes(name)) {
+} else if (name in wordOps || name in memarg || ["wa_op", "wb_u", "wb_s", "wb_signed_op", "wb_i32", "wb_i64", "wa_const", "wa_add", "cg_const_integer", "wb_op", "wb_mem", "wb_pair", "wb_triplet", "wb_copy", "wb_fill"].includes(name)) {
   const memory = instance.exports.memory.buffer;
   const actual = Buffer.from(memory);
   const expected = Buffer.from(actual);
@@ -4513,8 +4513,9 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   const integer = name === "wb_u" || name === "wb_s";
   const immediate = {wb_op: 11, wb_mem: 12}[name];
   const bits = {wb_i32: 32, wb_i64: 64}[name];
-  const address = name === "wa_const" || name === "wa_add";
-  const reserve = {wb_i32: 11, wb_i64: 11, wb_signed_op: 11, wa_const: 11, wa_add: 12,
+  const field = name === "cg_const_integer";
+  const address = name === "wa_const" || name === "wa_add" || field;
+  const reserve = {wb_i32: 11, wb_i64: 11, wb_signed_op: 11, wa_const: 11, wa_add: 12, cg_const_integer: 11,
                    ws_ptr: 12, ws_count: 12, ws_len: 13, wa_op: 1, wa_truth: 2,
                    wa_load: 12, wa_store: 12, wc_load: 12, wc_store: 12,
                    ws_load: 31, ws_store: 31};
@@ -4555,7 +4556,10 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     for (const bit of [0, 1]) vectors.push([[], wordOps[name][bit], bit]);
   } else if (bits || address) {
     assert.equal(wasm.scratch_bytes, 56);
-    if (address) assert.equal(signature.globals[0].name, "cg_wide");
+    if (field) {
+      assert.equal(signature.projected.observed[0].offset, 5);
+      assert.equal(signature.emission.code, 2);
+    } else if (address) assert.equal(signature.globals[0].name, "cg_wide");
     const words = new Set(lebVectors(true).map(([[v]]) => v));
     // Include both directions of the i32 sign change and wrap, with
     // high bits that disagree with the sign of the retained value.
@@ -4626,8 +4630,17 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
         mem.writeUInt32LE(base, pool + 8);
         for (let i = 0; i < len; i++) mem[base + i] = 17 + 53 * i;
       }
+      // The record is deliberately unaligned. Check all 361 bytes,
+      // including canaries around the only pointer the call may read.
+      const owner = header === 257 ? 4099 : 6003;
+      if (field) {
+        for (const mem of [actual, expected]) {
+          mem.fill(0x5c, owner, owner + 361);
+          mem.writeUInt32LE(header, owner + 5);
+        }
+      }
       for (const [args, payload, bit] of vectors) {
-        if (bit !== undefined) {
+        if (bit !== undefined && !field) {
           const {address} = signature.globals[0];
           actual[address] = expected[address] = bit;
         }
@@ -4639,7 +4652,11 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
         expected.set(payload, guard);
         actual.set(payload.map(x => x ^ 0xff), guard);
         actual.fill(0xa5, sp, limit);
-        assert.equal(call(header, ...args), undefined);
+        if (field) {
+          const narrow = [0x7dn, 0x7fn, 0n, -1n, 0x10000007en, 0x17en];
+          const type = bit ? 0x7en : narrow[checks % narrow.length];
+          assert.equal(call(owner, type, ...args), undefined);
+        } else assert.equal(call(header, ...args), undefined);
         if (wasm.scratch_bytes) assert.equal(instance.exports.s.value, sp);
         assert.equal(instance.exports.a.value, 0);
         assert.equal(instance.exports.memory.buffer, memory);

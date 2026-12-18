@@ -3698,9 +3698,42 @@ fn guarded_field(ir: IR, id: i64) -> i64 {
 
 // Compose calls on disjoint record fields. The optional saved-index
 // constructor is evaluated once and supplies its result to both writers.
+// A terminal branch may lend the same exclusive byte field to a
+// different writer on each arm. Other fields never leave the record.
+fn emit_field_choice(c: Context, ret: Node, work: Work&, out: u8[>..]&) -> bool {
+    let ir = c.ir;
+    if ret.kind != N_RETURN || ret.first < 0 || ret.next >= 0 || c.function.left >= 0 {
+        return false;
+    }
+    let test = ir.nodes[ret.first];
+    if test.kind != N_IF || test.right < 0 || test.third < 0 { return false; }
+    let yes = ir.nodes[test.right]; let no = ir.nodes[test.third];
+    if yes.kind != N_BLOCK || no.kind != N_BLOCK || yes.first < 0 || no.first < 0 { return false; }
+    let a = ir.nodes[yes.first]; let b = ir.nodes[no.first];
+    if a.kind != N_CALL || b.kind != N_CALL || a.next >= 0 || b.next >= 0 || a.first < 0 || b.first < 0 {
+        return false;
+    }
+    let first = ir.nodes[a.first]; let second = ir.nodes[b.first];
+    if first.kind != N_MEMBER || !buffer_type(ir, first.ty) { return false; }
+    if ir.types[ir.nodes[c.function.first].ty].flags != 0 || test.next >= 0 || test.ty != 0 ||
+       test.left < 0 || ir.nodes[test.left].ty != BOOL || a.ty != 0 || b.ty != 0 ||
+       second.kind != N_MEMBER || second.symbol != first.symbol || second.ty != first.ty {
+        reject(ir, ret, "expected two writers of the same exclusive byte field");
+    }
+    out.append("  S.choose(");
+    expr(c, test.left, work, out);
+    out.append(", ");
+    emit_field_call(c, yes.first, true, work, out);
+    out.append(", ");
+    emit_field_call(c, no.first, true, work, out);
+    out.append(")\n");
+    return true;
+}
+
 fn emit_record_writer(c: Context, id: i64, work: Work&, out: u8[>..]&) -> bool {
     let ir = c.ir;
     let first = ir.nodes[id];
+    if emit_field_choice(c, first, work, out) { return true; }
     let saved = first.kind == N_VARIABLE;
     let action = if saved { first.next } else { id };
     if action < 0 || ir.nodes[action].next < 0 { return false; }
