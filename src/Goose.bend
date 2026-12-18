@@ -497,16 +497,13 @@ def needs_expansion(e: Expr, +fixed: Bool) -> Bool:
     case other:
       False{}
 
-# Only used to size a later bounded loop. A checked i64 argument
-# can fault before that loop in Exact but supply a wrapped index in
-# Modulo. Use its low word for sizing. execute still evaluates the
-# original initializer and propagates any fault before entering the body.
-def sizing(value: Expr, +env: Env) -> S.Value:
-  match value:
-    case Compute{op,False{},x,y}:
-      S.calculate(op,False{},S.Modulo{0n},execute(x,env,S.Exact{}),execute(y,env,S.Exact{}))
-    case other:
-      execute(other,env,S.Exact{})
+# Only used to size later bounded loops. Checked computations can be
+# nested under a call, conversion or shared receiver. The wrapping
+# evaluation preserves every successful exact value (Refine) and also
+# supplies the correct receiver if a checked operation would stop early.
+# The real binding still executes under the requested policy.
+def sizing(value: Expr, env: Env) -> S.Value:
+  execute(value,env,S.Modulo{0n})
 
 def extend_scope(symbol: Nat, value: Expr, +env: Env) -> Env:
   Bind{symbol,sizing(value,env),env}
