@@ -236,6 +236,16 @@ host writes each requested view in order, returns normally and leaves
 module state unchanged. It covers the requests made by the program.
 Host failures and device delivery are outside the theorem.
 
+For `driver_help`, the middle write loads `GOOSE_TO_WASM_VERSION`.
+The two projections resolve its immutable literal declaration. The
+module checker runs the compiler's straight-line initializer through
+the call site of `main` and reads the descriptor from the global's
+layout address. It cross-checks the pointed-to bytes with active data
+segments. Bend checks the load, the resolver path with an empty alias
+list, and all three writes, including the 2,399-byte final literal.
+The descriptor and bytes must still hold those values at entry.
+This check supports initialized literals up to 4,095 bytes.
+
 The silent laws for [gp_barrier](../examples/output/empty/LAWS.bend)
 and [gp_daemon_serve_finish](../examples/output/finish/LAWS.bend)
 apply to the empty Wasm fallbacks. See the [platform boundary](platform.md)

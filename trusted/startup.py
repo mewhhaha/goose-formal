@@ -76,7 +76,7 @@ def snapshot(memory, globals_):
     return dict(pages=len(memory)//PAGE, globals=globals_.copy(), memory_sha256=digest(memory))
 
 
-def simulate(binary, main):
+def simulate(binary, main, *, views=()):
     expect(not binary.has_start, "unexpected implicit start function")
     [start] = [idx for idx, names in binary.exports.items() if "_start" in names]
     m = resize.Machine(binary, start, b"", b"")
@@ -171,5 +171,17 @@ def simulate(binary, main):
             raise ValueError("startup trapped")
     expect(depth == 1 and not skipped and not stack and locals_[0] == before["globals"][0]
            and g[0] == locals_[0]+648 <= g[10], "invalid frame or stack at main")
-    return dict(body=m.info, helpers=roles, calls=counts, effects=dict(effects),
-                instructions=len(m.code), initial=before, entry=snapshot(memory,g))
+    result = dict(body=m.info, helpers=roles, calls=counts, effects=dict(effects),
+                  instructions=len(m.code), initial=before, entry=snapshot(memory,g))
+    if views:
+        expect(g[11] == 0, "output global has active aliases")
+        result["views"] = []
+        for address in views:
+            expect(0 <= address < 1 << 20, "unsupported address of output global")
+            packed = int.from_bytes(memory[span(address, 8)], "little")
+            pointer, width = packed & MASK, packed >> 32
+            image = binary.image(pointer, width, output=True)
+            data = list(memory[span(pointer, width)])
+            expect(data == image["bytes"], "initialized output differs from module literal")
+            result["views"].append(dict(address=address, pointer=pointer, bytes=data))
+    return result

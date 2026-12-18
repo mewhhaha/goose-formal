@@ -283,7 +283,18 @@ fn emit_output(c: Context, start: i64, work: Work&, out: u8[>..]&) {
         if stream < 0 { reject(ir, n, "unknown output stream"); }
         out.append("S.apply(~S.pair, S.apply(~S.pair, S.bit(");
         out.append(if stream == 0 { "False{}), " } else { "True{}), " });
-        expr(c, n.first, work, out);
+        var payload = n.first;
+        if a.kind == N_NAME && a.symbol >= 0 && ir.symbols[a.symbol].flags == 2 &&
+           ir.symbols[a.symbol].declaration >= 0 {
+            let decl = ir.nodes[ir.symbols[a.symbol].declaration];
+            if decl.kind != N_VARIABLE || decl.symbol != a.symbol || decl.ty != BYTES ||
+               decl.flags != F_CHECKED || decl.right < 0 || decl.coerced >= 0 ||
+               ir.nodes[decl.right].kind != N_STRING || ir.nodes[decl.right].ty != BYTES {
+                reject(ir, a, "expected an immutable byte literal");
+            }
+            payload = decl.right;
+        }
+        expr(c, payload, work, out);
         out.append("),\n    ");
         count++;
         id = n.next;

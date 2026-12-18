@@ -108,7 +108,7 @@ class Layout:
 
     def image(self, address, width, *, output=False):
         """Read an initialized range after all active segments, in order."""
-        expect(type(width) is int and 0 < width <= (1023 if output else 48) and type(address) is int
+        expect(type(width) is int and 0 < width <= (4095 if output else 48) and type(address) is int
                and 0 <= address < 1 << 20, "invalid static byte range")
         initialized = [None] * width
         for base, contents in self.active_segments():
@@ -296,13 +296,31 @@ def output_imports(parsed):
     return indices
 
 
+def initialized_output(parsed, function):
+    """The compiler calls its first defined function after initializing module data."""
+    from .startup import simulate
+    addresses = [item["address"] for item in function["output_globals"]]
+    return simulate(parsed, parsed.imported, views=addresses)["views"]
+
+
 def audit_layout(module, target, functions):
     """Recompute all named extents and ABI shapes from the saved module."""
     parsed = layout(module)
     output = functions[0].get("output", False)
+    if functions[0].get("output_globals"):
+        expect(output and target.get("output_globals") == initialized_output(parsed, functions[0]),
+               "output global differs from initialized module")
+        helpers = target.get("callees", [])
+        expect(len(helpers) == 1 and helpers[0].get("runtime") and helpers[0]["name"] == "$resolve"
+               and target.get("empty_channels") and target.get("calls")
+               and all(call == [helpers[0]["function_index"], 2] for call in target["calls"]),
+               "invalid global output resolver")
+    else:
+        expect("output_globals" not in target, "unexpected output globals")
+        if output:
+            expect(not target.get("calls") and not target.get("callees"), "unexpected output helper")
     if output:
-        expect(target.get("streams") == output_imports(parsed) and not target.get("calls")
-               and not target.get("callees"), "output import mapping differs from the module")
+        expect(target.get("streams") == output_imports(parsed), "output import mapping differs from the module")
     else:
         expect("streams" not in target, "unexpected output import mapping")
     for image in target.get("static_views", []):

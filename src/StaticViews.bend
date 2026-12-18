@@ -24,6 +24,7 @@ def shared(+ls: W.Locals, +a: Nat, +b: Nat, +c: Nat, +n: Nat) ->
     case W.SetAt{idx,x,prev}: shared(prev,a,b,c,n)
     case W.BaseLocals{}: {==}
     case W.EmptyPages{}: {==}
+    case W.GlobalView{u,v,w,xs,prev}: {==}
     case W.ImageAt{u,v,w,p,xs,prev}: {==}
     case W.FlagAt{u,v,w,bit,prev}: {==}
 

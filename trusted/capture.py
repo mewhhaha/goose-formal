@@ -515,6 +515,7 @@ class Projection:
         self.local_rows = {}
         self.live_rows = {}
         self.constants = {}
+        self.output_globals = {}
         self.globals = {}
         self.intrinsics = {}
         self.products = {}
@@ -635,9 +636,11 @@ class Projection:
             return item["size"], self.root_alignment(element)
         return item["size"], self.root_alignment(item)
 
-    def global_layout(self):
+    def global_layout(self, locations=None):
+        if locations is None:
+            locations = self.globals
         address = 1024
-        for i in range(max(self.globals) + 1):
+        for i in range(max(locations) + 1):
             symbol = row(self.symbols, i)
             if not symbol["flags"] & 2 or symbol["type_id"] < 0:
                 continue
@@ -648,10 +651,10 @@ class Projection:
             size, align = self.global_size(row(self.types, symbol["type_id"]))
             address += -address % align
             require(size > 0 and address + size <= 1 << 32, "invalid module allocation")
-            if i in self.globals:
-                self.globals[i]["address"] = address
+            if i in locations:
+                locations[i]["address"] = address
             address += size
-        return [self.globals[i] for i in sorted(self.globals)]
+        return [locations[i] for i in sorted(locations)]
 
     def flag(self, sym, token):
         symbol = row(self.symbols, sym)
@@ -1048,6 +1051,26 @@ class Projection:
         require(formals.keys() == inferred.keys(), "not all scalar type arguments are inferred")
         entry["type_args"] = [[key, inferred[key]] for key in formals]
 
+    def output_constant(self, ref, token):
+        sym = ref["symbol"]
+        symbol = row(self.symbols, sym)
+        decl = row(self.nodes, symbol["node"])
+        name = self.record(decl)
+        require(symbol["owner"] == -1 and symbol["flags"] == 2 and symbol["type_id"] == 12
+                and decl["kind"] == 10 and decl["symbol"] == sym and decl["flags"] == 256
+                and decl["token"] == symbol["name_token"] and name["text"] == token["text"]
+                and ref["integer"] == ref["token"] and decl["type_id"] == 12
+                and decl["coerced_type"] == decl["captures"] == decl["first"] == decl["third"] == -1,
+                "expected an immutable module byte view")
+        value = row(self.nodes, decl["right"])
+        require(value["kind"] == 14 and value["type_id"] == 12 and all(value[k] == -1 for k in
+                ("first", "next", "left", "right", "third", "coerced_type", "captures")),
+                "expected a byte literal initializer")
+        slot = self.constants.setdefault(sym, {"slot": len(self.constants), "name": name["text"],
+                                               "declaration": decl["id"], "literal": value["id"]})
+        self.output_globals[sym] = {"symbol": sym, **slot}
+        return value, self.record(value)
+
     def output_trace(self, statements, scope):
         """Project one event per external write. Preserve payload and call order."""
         events = []
@@ -1091,6 +1114,8 @@ class Projection:
                     and all(a[k] == -1 for k in ("left", "right", "third", "first", "next",
                                                "coerced_type", "captures")), "expected one byte view")
             self.check_type(12)
+            if a["kind"] == 17 and a["symbol"] not in scope:
+                a, spelling = self.output_constant(a, spelling)
             if a["kind"] == 14:
                 require(a["symbol"] == -1 and a["integer"] == 0 and spelling["kind"] == 4,
                         "invalid output literal")
@@ -4324,6 +4349,9 @@ def capture_root(ir, root, *, specialization=False, separate_masks=False):
     fn = project.function(row(project.nodes, root))
     name = fn["function"]
     flags = project.global_layout() if project.globals else []
+    if project.output_globals:
+        require(fn.get("output") and not flags, "unexpected output global")
+        fn["output_globals"] = project.global_layout(project.output_globals)
     nodes = list(project.projection.values())
     evidence = {"function": name, "root": fn["root"], "symbols": project.bindings,
                 "uses_memory": project.memory, "functions": list(project.functions.values()),

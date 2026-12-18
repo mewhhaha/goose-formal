@@ -279,6 +279,7 @@ type Locals is Data:
   # three address digits are in little-endian base 128.
   # The execution theorem quantifies over each view's base address.
   # Instantiate ptr with the address encoded by the three groups.
+  GlobalView{low: Nat, mid: Nat, high: Nat, bytes: List<&2,Nat>, prev: Locals}
   ImageAt{low: Nat, mid: Nat, high: Nat, ptr: Nat, bytes: List<&2,Nat>, prev: Locals}
   FlagAt{low: Nat, mid: Nat, high: Nat, bit: Bool, prev: Locals}
   SetAt{index: Nat, value: Slot, prev: Locals}
@@ -395,6 +396,8 @@ def get(locals: Locals, +index: Nat) -> Slot:
       Unknown{}
     case EmptyPages{}:
       Unknown{}
+    case GlobalView{a, b, c, xs, prev}:
+      Unknown{}
     case ImageAt{a, b, c, ptr, xs, prev}:
       Unknown{}
     case FlagAt{a, b, c, bit, prev}:
@@ -417,6 +420,8 @@ def read_flag(ls: Locals, +a: Nat, +b: Nat, +c: Nat) -> Slot:
       Unknown{}
     case SetAt{i, v, prev}:
       read_flag(prev, a, b, c)
+    case GlobalView{x, y, z, xs, prev}:
+      read_flag(prev,a,b,c)
     case ImageAt{x, y, z, ptr, xs, prev}:
       read_flag(prev,a,b,c)
     case FlagAt{x, y, z, bit, prev}:
@@ -430,6 +435,8 @@ def read_view(ls: Locals, +a: Nat, +b: Nat, +c: Nat, +n: Nat) -> Slot:
     case SetAt{i, v, prev}:
       read_view(prev,a,b,c,n)
     case FlagAt{x, y, z, bit, prev}:
+      read_view(prev,a,b,c,n)
+    case GlobalView{x, y, z, xs, prev}:
       read_view(prev,a,b,c,n)
     case ImageAt{x, y, z, ptr, +xs, prev}:
       same = Bool.and(Nat.is_eq(a,x),Bool.and(Nat.is_eq(b,y),Nat.is_eq(c,z)))
@@ -3481,12 +3488,34 @@ def payload(i: Instr,ls: Locals) -> S.Value:
       S.within(Bool.and(Nat.is_lt(a,128n),Bool.and(Nat.is_lt(b,128n),Nat.is_lt(c,64n))),S.view(Nil{}))
     case _: S.Fault{}
 
-# Each argument instruction produces one i64 and the write consumes
-# that i64 with no result. There are no stores or intervening calls.
+# At entry this slot holds the packed pointer and length left by the
+# checked module initializer. Use a separate lookup from i64.const.
+def global_view(ls: Locals,+a: Nat,+b: Nat,+c: Nat) -> S.Value:
+  match ls:
+    case SetAt{i,v,prev}: global_view(prev,a,b,c)
+    case ImageAt{x,y,z,ptr,xs,prev}: global_view(prev,a,b,c)
+    case GlobalView{x,y,z,xs,prev}:
+      same = Bool.and(Nat.is_eq(a,x),Bool.and(Nat.is_eq(b,y),Nat.is_eq(c,z)))
+      Bool.pick(S.Value,same,S.view(xs),global_view(prev,a,b,c))
+    case _: S.Fault{}
+
+# With the alias head (global 11) clear the inner br_if exits both
+# loops and the block. The function returns its original address.
+def output_resolver(body: Code) -> Bool:
+  match body:
+    case Block{Loop{Step{ReadAliases{},Step{Set{2n},Loop{Step{Get{2n},Step{Eqz32{},Step{BrIf{2n},rest}}},End{}}}},End{}},Step{Get{0n},End{}}}: True{}
+    case _: False{}
+
+# Each write consumes one packed view with no result. There are no
+# stores on this path and the only internal call resolves the address.
 def events(code: Code,+ls: Locals,+out: Nat,+err: Nat) -> S.Value:
   match code:
     case End{}: S.bit(True{})
     case Block{inner,End{}}: events(inner,ls,out,err)
+    case Step{Static32{a,b,c},Step{Small32{8n},Call{target,2n,body,Step{Load64{},Step{WriteBytes{index},tail}}}}}:
+      data = S.within(output_resolver(body),global_view(ls,a,b,c))
+      event = S.apply(~S.pair,stream(index,out,err),data)
+      S.apply(~S.pair,event,events(tail,ls,out,err))
     case Step{arg,Step{WriteBytes{index},tail}}:
       event = S.apply(~S.pair,stream(index,out,err),payload(arg,ls))
       S.apply(~S.pair,event,events(tail,ls,out,err))

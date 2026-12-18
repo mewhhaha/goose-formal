@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 
 from .capture import chain, nested_queries, projected_records, row
-from .layout import PAGE_PREFIX, checked_signature, expect, helper_signature, output_imports, saves_page_mark
+from .layout import PAGE_PREFIX, checked_signature, expect, helper_signature, initialized_output, output_imports, saves_page_mark
 from .obligations import offset_cases
 
 
@@ -203,7 +203,7 @@ def instruction(r, op, images=None, byte_result=False):
             return f"Extended64{{{groups(n)}}}"
         if images and images.empty_views and 8192 <= n < 1 << 20:
             return f"EmptyView{{{n & 127}n, {n >> 7 & 127}n, {n >> 14}n}}"
-        if images and images.views is not None and 1 <= n >> 32 <= (1023 if images.streams else 48):
+        if images and images.views is not None and 1 <= n >> 32 <= (4095 if images.streams else 48):
             address, width = n & 0xFFFFFFFF, n >> 32
             if address < 1 << 20:
                 images.views.add((address, width))
@@ -294,8 +294,7 @@ def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=Fals
         elif op == 0x10:
             index = r.u32()
             expect(index < 16384, "unsupported function index")
-            if images and images.streams is not None:
-                expect(index + 1 in images.streams, "unresolved output call")
+            if images and images.streams and index + 1 in images.streams:
                 ops.append(f"W.Step{{W.WriteBytes{{{groups(index)}}}")
             elif r.data[r.i:r.i+1] == b"\0":
                 # Emitted failure handler followed by unreachable. Its
@@ -436,6 +435,10 @@ class Target:
         params = [f"{name}: {capture.param_type(ty)}" for name, ty in zip(names, parameters)]
         args = ", ".join(names)
         locals_ = "W.EmptyPages{}" if self.metadata.get("empty_pages") else "W.BaseLocals{}"
+        for entry in self.metadata.get("output_globals", []):
+            a = entry["address"]
+            data = byte_list(entry["bytes"])
+            locals_ = f"W.GlobalView{{{a & 127}n, {a >> 7 & 127}n, {a >> 14}n, {data}, {locals_}}}"
         for i, entry in enumerate(self.metadata.get("static_views", [])):
             a = entry["address"]
             data = byte_list(entry["bytes"])
@@ -888,6 +891,8 @@ def decode(ir, captured, source, indices, module):
 
     if captured.output:
         meta["streams"] = output_imports(module)
+        if functions[0].get("output_globals"):
+            meta["output_globals"] = initialized_output(module, functions[0])
         images = Static(set(), set(), empty_views, set(), meta["streams"])
     elif empty_views:
         strings = {n["token"] for n in captured.evidence["nodes"] if n["kind"] == 14}
@@ -933,7 +938,8 @@ def decode(ir, captured, source, indices, module):
                 calls.extend(bodies[j].calls)
                 return arity
 
-            bodies[i] = Body.read(reader, call, calls, images, i == main and captured.results in ([6], [8]))
+            literals = None if captured.output and i != main else images
+            bodies[i] = Body.read(reader, call, calls, literals, i == main and captured.results in ([6], [8]))
             if i in nested:
                 # A nested leaf must refer to this body, never to the
                 # outer caller or to a different recursive query.

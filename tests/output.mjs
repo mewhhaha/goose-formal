@@ -20,7 +20,12 @@ function direct(text) {
   return declaration[1];
 }
 let body = functionText(name), status;
-if (name === "guide_usage") {
+if (name === "driver_help") {
+  const versions = Object.values(sources).flatMap(text =>
+    [...text.matchAll(/^let GOOSE_TO_WASM_VERSION = ("[^"]+");$/gm)]);
+  assert.equal(versions.length, 1);
+  body = body.replace("(GOOSE_TO_WASM_VERSION)", "(" + versions[0][1] + ")");
+} else if (name === "guide_usage") {
   body = body.replace("guide_list_topics();", direct(functionText("guide_list_topics")));
 } else if (name === "gp_editor_tool") {
   const [, message, code] = /^fn gp_editor_tool\(\) -> i64 \{ driver_error\(("[^"]*")\); return (\d+); \}/.exec(body);
@@ -28,7 +33,19 @@ if (name === "guide_usage") {
   body = "fn wrapper() {" + direct(functionText("driver_error")).replace("(message)", "(" + message + ")") + "}";
 }
 const writes = [...direct(body).matchAll(/write_(stdout|stderr)\(("(?:[^"\\]|\\.)*"|\w+)\);/g)];
-const exported = expose(file("Module.wasm"), wasm.function_index);
+const code = file("Module.wasm");
+if (name === "driver_help") {
+  // Execute the compiler initializer, skipping only the final call to
+  // main. Never seed the descriptor or the bytes from the receipt.
+  const main = WebAssembly.Module.imports(new WebAssembly.Module(code))
+    .filter(x => x.kind === "function").length;
+  assert.ok(main < 128);
+  const tail = Buffer.from([0x10, main, 0x0b, 0x20, 0, 0x24, 0, 0x0b]);
+  const call = code.indexOf(tail);
+  assert.ok(call > 0 && code.lastIndexOf(tail) === call);
+  code.fill(0x01, call, call + 2);
+}
+const exported = expose(code, wasm.function_index);
 const module = new WebAssembly.Module(expose(exported, 1, 3, "s"));
 const imports = {}, observed = [];
 for (const {module: namespace, name} of WebAssembly.Module.imports(module)) {
@@ -42,6 +59,7 @@ for (const channel of ["stdout", "stderr"]) {
   };
 }
 const {exports: vm} = new WebAssembly.Instance(module, imports);
+if (name === "driver_help") vm._start();
 const bytes = Buffer.from(vm.memory.buffer);
 const cases = signature.parameters[0] === 12
   ? [Buffer.alloc(0), Buffer.of(0, 0xff, 0x80, 10), Buffer.from("Goose λ\n"),

@@ -734,6 +734,10 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             "Wasm.bend and Encode.bend model the supported Wasm32 instructions and ABI.",
             "Incoming booleans are canonical, slices are packed length-high and words are in range.",
         ])
+        if receipt["wasm"].get("output_globals"):
+            receipt["assumptions"].append(
+                "The referenced global view descriptors and their bytes retain the values "
+                "computed by the checked startup path up to main.")
         if (captured.returns_view or captured.output) and receipt["wasm"].get("static_views"):
             receipt["assumptions"].append(
                 "The referenced static bytes retain their module initialization values. "

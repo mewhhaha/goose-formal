@@ -57,6 +57,49 @@ def check(folder):
             ("literal address", "42f4ca81", "42f5ca81"),
             ("swapped writes", "2000102042fcca8180101020", "42fcca818010102020001020"),
         ], goal="execution")
+    elif name == "driver_help":
+        ir, root, captured = checked_rows(folder)
+        global_, = captured.evidence["functions"][0]["output_globals"]
+        decl = ir["nodes"][global_["declaration"]]
+        value = ir["nodes"][global_["literal"]]
+        symbol = ir["symbols"][global_["symbol"]]
+        reject_ir(ir, root, [
+            (symbol, "flags", 10), (decl, "flags", 257), (value, "coerced_type", 12),
+            (value, "kind", 17), (symbol, "name_token", value["token"]),
+        ])
+        target = record["wasm"]
+        binary = (folder / "Module.wasm").read_bytes()
+        functions = captured.evidence["functions"]
+        audit_layout(binary, target, functions)
+        for change in ("address", "pointer", "version", "initializer", "alias"):
+            other = copy.deepcopy(target)
+            data = binary
+            if change == "version":
+                version = bytes(target["output_globals"][0]["bytes"])
+                assert binary.count(version) == 1
+                data = binary.replace(version, b"w" + version[1:])
+            elif change == "initializer":
+                address = bytes.fromhex("42d7839f809001210620014108")
+                assert binary.count(address) == 1
+                data = binary.replace(address, bytes.fromhex("42d8") + address[2:])
+            elif change == "alias":
+                other["empty_channels"] = False
+            else:
+                other["output_globals"][0][change] += 1
+            try:
+                audit_layout(data, other, functions)
+            except ValueError:
+                continue
+            raise AssertionError("accepted wrong global " + change)
+        print("Rejected 5 changes to output globals and startup")
+        reject_wasm(folder, record, [
+            ("global slot", "41e8c801", "41e0c801"),
+            ("loaded extent", "410810fd17", "410410fd17"),
+            ("packed long length", "80f0ab02101f", "80e0ab02101f"),
+        ], goal="execution")
+        reject_wasm(folder, record, [
+            ("forwarding branch", "2002450d02", "2002450d01"),
+        ], goal="execution", callee="$resolve")
     elif name == "guide_usage":
         reject_wasm(folder, record, [
             ("swapped topic lines", "4290fd87808001101f4298fd8780d006101f",

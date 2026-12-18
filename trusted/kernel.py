@@ -228,6 +228,18 @@ def capture_term(source, limit, required=None):
         if token.endswith("n") and token[:-1].isdigit():
             # Each successor in the saved kernel file takes at least one byte.
             return nat(int(token[:-1]), limit)
+        if token == "G.Literal{":
+            # Byte strings can exceed the Python recursion limit. Parse the
+            # closed byte-list grammar iteratively, including every delimiter.
+            items = []
+            while (head := next(tokens, "")) == "Con{":
+                byte = next(tokens, "")
+                if not byte.endswith("n") or not byte[:-1].isdigit() or next(tokens, "") != ",":
+                    raise ValueError("invalid captured byte")
+                items.append(nat(int(byte[:-1])))
+            if head != "Nil{" or any(next(tokens, "") != "}" for _ in range(len(items) + 2)):
+                raise ValueError("invalid captured byte list")
+            return constructor("Goose_3a_Literal", vector(items))
         if token.startswith("body") and token.endswith("()"):
             return "Capture_3a_" + token[:-2]
         if len(token) < 2 or not token.endswith("{"):
@@ -872,6 +884,10 @@ def audit_inputs(kernel, signature, capture, function, target):
     if images and (flags or ref or writer or revision is not None
                    or not (streams or view_result or predicate or tag)):
         raise ValueError("expected a read-only predicate, i64 tag or byte view without global flags")
+    for image in (target or {}).get("output_globals", []):
+        a = image["address"]
+        frame = constructor("Wasm_3a_GlobalView", nat(a & 127), nat(a >> 7 & 127),
+                            nat(a >> 14), vector(map(nat, image["bytes"])), frame)
     for pos, image in enumerate(images):
         a = image["address"]
         frame = constructor("Wasm_3a_ImageAt", nat(a & 127), nat(a >> 7 & 127),

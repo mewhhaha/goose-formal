@@ -1180,7 +1180,7 @@ def compiler_runtime(name, folder):
     elif name == "token_ident_key":
         import ident_key
         ident_key.check(folder)
-    elif (name in ("driver_error", "gp_barrier", "gp_daemon_serve_finish",
+    elif (name in ("driver_error", "driver_help", "gp_barrier", "gp_daemon_serve_finish",
                  "guide_header", "guide_list_topics", "guide_usage", "gp_editor_tool")
           or name.startswith("guide_section_")):
         import output

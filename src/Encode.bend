@@ -258,7 +258,8 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
     case W.StaticView{low, mid, high, +width}:
       lo = Nat.mul(16n,B.low(3n,width))
       +hi = B.half(B.half(B.half(width)))
-      groups = Bool.pick(List<&2,Nat>,Nat.is_eq(hi,0n),Nil{},[hi])
+      upper = Bool.pick(List<&2,Nat>,Nat.is_lt(hi,128n),[hi],[B.low(7n,hi),B.high(7n,hi)])
+      groups = Bool.pick(List<&2,Nat>,Nat.is_eq(hi,0n),Nil{},upper)
       66n <> literal64(low <> mid <> high <> 0n <> lo <> groups,tail)
     case W.Magnitude64{groups}:
       66n <> literal64(groups,tail)

@@ -14,6 +14,7 @@
   {"function": "guide_section_idioms", "module": "guide.goose", "proofs": "output/text"},
   {"function": "gp_editor_tool", "module": "driver.goose", "proofs": "output/editor"},
   {"function": "guide_usage", "module": "guide.goose", "proofs": "output/usage"},
+  {"function": "driver_help", "module": "driver.goose", "proofs": "output/text"},
   {"function": "gp_grow_tokens", "module": "parallel.goose", "proofs": "grow_record"},
   {"function": "gp_grow_nodes", "module": "parallel.goose", "proofs": "grow_record"},
   {"function": "gp_grow_parse_idents", "module": "sources.goose", "proofs": "grow_record"},
