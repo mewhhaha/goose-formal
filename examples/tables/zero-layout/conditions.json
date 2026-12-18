@@ -1,0 +1,12 @@
+[
+  {"function": "validation_zero_layout", "requires":
+    ["||", ["negative", "type_id"],
+      ["&&", ["<", "type_id", ["len", ["field", "p", "types"]]],
+        ["||", ["!=", ["cell", ["field", "p", "types"], "type_id", "kind"], 8],
+          ["||", ["negative", ["cell", ["field", "p", "types"], "type_id", "declaration"]],
+            ["||", ["negative", ["cell", ["field", "p", "types"], "type_id", "size"]],
+              ["&&",
+                ["<", ["cell", ["field", "p", "types"], "type_id", "declaration"], ["len", ["field", "p", "nodes"]]],
+                ["acyclic", ["field", "p", "nodes"], "next",
+                  ["cell", ["field", "p", "types"], "type_id", "first"], true]]]]]]]}
+]

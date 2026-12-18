@@ -93,6 +93,32 @@ export function branchingWalk(name, call, programTables) {
         }
       }
     }
+  } else if (name === "validation_zero_layout") {
+    const pad = 1n << 19n;
+    for (const flags of [0n, pad, pad << 1n, -1n]) {
+      for (const aux of narrow) {
+        for (const next of [-(2 ** 31), -1, 4]) {
+          const nodes = [{kind: 8}, {kind: 9}, {flags: pad, aux: 0, next: 3}, {flags, aux, next}];
+          const variant = {kind: 8n, declaration: 0n, size: 0n, first: 2n};
+          const types = [
+            variant, {...variant, size: -1n}, {...variant, declaration: -1n},
+            {...variant, declaration: 1n}, {...variant, declaration: 7n},
+            {...variant, first: -(1n << 63n)}, {...variant, first: 1n << 32n},
+            {kind: 5n, array: 0n, count: 0n}, {kind: 5n, array: 2n, count: 0n},
+            {kind: 5n, array: 1n, count: 0n}, {kind: 5n, array: 0n, count: 1n},
+          ];
+          const {p, readOnly} = programTables(nodes, types, []);
+          const empty = !(flags & pad) || aux > 0 ? 0 : next < 0 ? 1 : undefined;
+          readOnly(() => {
+            [empty, 0, 0, 0, undefined, 1, undefined, 1, 1, 0, 0].forEach((value, i) => {
+              expect([p, BigInt(i)], value);
+            });
+            expect([p, -1n], 0);
+            expect([p, 1n << 32n], undefined);
+          });
+        }
+      }
+    }
   } else {
     throw Error(name);
   }

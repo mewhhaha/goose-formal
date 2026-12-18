@@ -9,7 +9,7 @@ from closed_terms import ClosedBook
 from changes import checked_rows, reject_ir, reject_wasm
 
 
-NAMES = {"life_storage_path", "cg_scalar_only_import", "life_frame_for"}
+NAMES = {"life_storage_path", "validation_zero_layout", "cg_scalar_only_import", "life_frame_for"}
 
 
 def check_examples(folder, cases):
@@ -114,5 +114,28 @@ def check(folder):
         ], "stop")
         reject_wasm(folder, record, [
             ("wrong parameter link", "41206a410410fd17", "41246a410410fd17"),
+        ], "next")
+    elif record["function"] == "validation_zero_layout":
+        check_examples(folder, [
+            ("[],[],Z.mask(64n)", True, False),
+            ("[],[],0n", False, "S.Fault{}"),
+            ("[],[[5n,0n,0n,0n,0n,0n,0n,0n,0n,2n]],0n", True, True),
+            ("[],[[8n]],0n", False, "S.Fault{}"),
+            ("[[0n,Z.weight(19n),8n,0n,0n,0n,Z.mask(32n)]],[[8n]],0n", True, True),
+            ("[[0n,Z.weight(19n),8n]],[[8n]],0n", False, "S.Fault{}"),
+            ("[[0n,0n,8n,0n,0n,0n,1n]],[[8n]],0n", False, False),
+        ])
+        changes.append((nodes[guard["left"]], "integer", 52))
+        reject_wasm(folder, record, [
+            ("array kind", "4202520d010b", "4201520d010b"),
+            ("negative declaration", "4200530b047f410105200441", "4200550b047f410105200441"),
+            ("variant tag", "ac4208520b45", "ac4209520b45"),
+        ], "load")
+        reject_wasm(folder, record, [
+            ("padding mask", "4280802083420051", "4280801083420051"),
+            ("zero aux", "41004c0d01", "4100480d01"),
+        ], "stop")
+        reject_wasm(folder, record, [
+            ("field link", "41206a410410fd17", "41246a410410fd17"),
         ], "next")
     reject_ir(ir, root, changes)
