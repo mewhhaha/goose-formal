@@ -219,7 +219,12 @@ two adjacent writes. Use the same `write` function in your own law.
 The direct stream profile supports straight-line calls to
 `write_stdout` and `write_stderr` on a byte parameter or UTF-8 literal,
 and empty procedures. It admits zero arguments or one `const u8[:]`
-or `i64` argument. The compiler plan uses the same profile for the
+or `i64` argument. A call to a second output function can supply the
+remaining events, as in [guide_usage](../examples/output/usage/LAWS.bend).
+If a single diagnostic call precedes a constant i64 return, the result
+pairs the complete trace with that status. The
+[editor fallback](../examples/output/editor/LAWS.bend) proves both
+the argument to `driver_error` and status 2. The compiler plan uses the same profile for the
 [driver diagnostic](../examples/output/error/LAWS.bend), the
 [versioned guide header](../examples/output/header/LAWS.bend) and
 the guide sections. The two extractors check the external links.

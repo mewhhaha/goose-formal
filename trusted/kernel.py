@@ -651,10 +651,13 @@ def audit_inputs(kernel, signature, capture, function, target):
     writer = root.get("writer")
     projected = root.get("projected")
     streams = root.get("output")
-    if "output" in root and (streams is not True or root["results"] or len(capture["functions"]) != 1
-                             or root["params"] not in ([], [5], [12]) or ref or writer or projected
-                             or root.get("product") or capture.get("globals")):
-        raise ValueError("unexpected stream output signature")
+    if "output" in root:
+        for i, member in enumerate(capture["functions"]):
+            if (member.get("output") is not True or member["params"] not in ([], [5], [12])
+                    or member["results"] and (i != 0 or member["params"] or member["results"] != [5])
+                    or any(member.get(k) for k in ("reference", "writer", "projected", "product"))
+                    or capture.get("globals")):
+                raise ValueError("unexpected stream output signature")
     receiver = root.get("receiver")
     if "receiver" in root and (type(receiver) is not int or not projected or root["results"]
                                or root.get("link") or root.get("emission") or root.get("guarded_push")

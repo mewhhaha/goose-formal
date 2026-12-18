@@ -57,6 +57,17 @@ def check(folder):
             ("literal address", "42f4ca81", "42f5ca81"),
             ("swapped writes", "2000102042fcca8180101020", "42fcca818010102020001020"),
         ], goal="execution")
+    elif name == "guide_usage":
+        reject_wasm(folder, record, [
+            ("swapped topic lines", "4290fd87808001101f4298fd8780d006101f",
+                                    "4298fd8780d006101f4290fd87808001101f"),
+        ], goal="execution")
+    elif name == "gp_editor_tool":
+        reject_wasm(folder, record, [
+            ("callee argument", "42f48282808005", "42f58282808005"),
+            ("status", "42022100", "42032100"),
+            ("return temporary", "20000b", "20010b"),
+        ], goal="execution")
     elif name == "gp_barrier":
         reject_wasm(folder, record, [
             ("unrestored stack pointer", "20002401", "41002401"),

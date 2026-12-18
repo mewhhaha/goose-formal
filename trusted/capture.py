@@ -1051,6 +1051,7 @@ class Projection:
     def output_trace(self, statements, scope):
         """Project one event per external write. Preserve payload and call order."""
         events = []
+        tail = "G.Boolean{True{}}"
         for n in statements:
             token = self.record(n)
             require(n["kind"] == 20 and n["type_id"] == 0
@@ -1066,6 +1067,10 @@ class Projection:
                     and ref["token"] == n["token"] and token["text"] == name["text"]
                     and all(ref[k] == -1 for k in ("left", "right", "third", "first", "next", "coerced_type")),
                     "wrong output target")
+            if not fn["flags"] & 8:
+                require(n["next"] == -1, "expected output call in tail position")
+                tail = self.call(n, scope, results=[], effect=True, output=True)
+                break
             sig = row(self.types, fn["type_id"])
             param = row(self.nodes, fn["first"])
             self.record(param)
@@ -1096,9 +1101,21 @@ class Projection:
                 require(a["symbol"] in scope and a["integer"] == a["token"], "expected a byte parameter")
                 payload = self.term(a["id"], scope)
             events.append(f"G.Pair{{G.Pair{{G.Boolean{{{streams[link['text']]}{{}}}}, {payload}}}, ")
-        return "G.Return{" + "".join(events) + "G.Boolean{True{}}" + "}" * (len(events) + 1)
+        return "G.Return{" + "".join(events) + tail + "}" * (len(events) + 1)
 
-    def function(self, fn):
+    def status(self, fn, call, ret, scope):
+        """Keep the complete callee trace next to the returned status code."""
+        self.record(call)
+        self.record(ret)
+        value = row(self.nodes, ret["first"])
+        require(call["type_id"] == 0 and call["right"] == call["third"] == -1
+                and call["coerced_type"] == call["captures"] == -1 and ret["symbol"] == fn["symbol"]
+                and ret["type_id"] == 0 and value["kind"] == 12 and value["type_id"] == 5
+                and value["next"] == -1, "expected a final i64 status")
+        trace = self.call(call, scope, results=[], effect=True, output=True)
+        return "G.Return{G.Pair{" + trace + ", " + self.term(value["id"], scope) + "}}"
+
+    def function(self, fn, *, stream=False):
         key = fn["id"]
         require(key not in self.active, "recursive call graph")
         if key in self.functions:
@@ -1145,7 +1162,7 @@ class Projection:
         params = list(chain(self.nodes, fn["first"]))
         scope = set()
         ref = writer = projected = None
-        output = (not results and not self.functions and [p["type_id"] for p in params] in ([], [5], [12])
+        output = (not results and (not self.functions or stream) and [p["type_id"] for p in params] in ([], [5], [12])
                   and all(p["right"] == -1 for p in params))
         if not results and not output:
             require(params, "expected an exclusive reference for a void function")
@@ -1267,8 +1284,12 @@ class Projection:
         prefixes = []
         if output:
             entry["output"] = True
-            self.memory = bool(statements or 12 in entry["params"])
+            self.memory |= bool(statements or 12 in entry["params"])
             tree = self.output_trace(statements, scope)
+        elif (not entry["index"] and not params and results == [5]
+              and [n["kind"] for n in statements] == [20, 33] and statements[0]["type_id"] == 0):
+            entry["output"] = True
+            tree = self.status(fn, *statements, scope)
         elif (projected and not results and not entry["index"] and len(references) == 1
                 and entry["params"][1:] == [5, 5]
                 and [v["kind"] for v in statements] == [27, 10, 10, 27, 10, 10, 28, 36]):
@@ -3608,7 +3629,7 @@ class Projection:
         return "G.Return{" + result + "}"
 
     def call(self, n, scope, results=None, effect=False, forward=None, emission=None, tail=False, recursive=None,
-             paired=False):
+             paired=False, output=False):
         symbol = row(self.symbols, n["symbol"])
         args = list(chain(self.nodes, n["first"]))
         if symbol["flags"] & 64:
@@ -3650,7 +3671,8 @@ class Projection:
                     "expected direct recursion on the original receiver")
             target = self.functions[fn["id"]]
         else:
-            target = self.function(fn)
+            target = self.function(fn, stream=output)
+        require(bool(target.get("output")) == output, "unobserved or missing output trace")
         require(not target.get("emission"), "nested record emission")
         require(bool(target["reference"] or not target["results"]) == effect, "call effect mismatch")
         revision = target.get("revision") if recursive is None else None

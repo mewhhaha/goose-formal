@@ -9,11 +9,25 @@ const dir = process.argv[2];
 const file = name => readFileSync(join(dir, name));
 const {function: name, wasm, signature} = JSON.parse(file("receipt.json"));
 const sources = JSON.parse(file("Sources.json"));
-const source = Object.values(sources).find(s => s.includes("fn " + name + "("));
-const body = source.slice(source.indexOf("fn " + name + "("));
-const declaration = /^fn \w+\([^)]*\)\s*\{((?:\s*write_std(?:out|err)\((?:"(?:[^"\\]|\\.)*"|\w+)\);)*)\s*\}/.exec(body);
-assert(declaration, name);
-const writes = [...declaration[1].matchAll(/write_(stdout|stderr)\(("(?:[^"\\]|\\.)*"|\w+)\);/g)];
+function functionText(key) {
+  const marker = "fn " + key + "(";
+  const source = Object.values(sources).find(s => s.includes(marker));
+  return source.slice(source.indexOf(marker));
+}
+function direct(text) {
+  const declaration = /^fn \w+\([^)]*\)\s*\{((?:\s*write_std(?:out|err)\((?:"(?:[^"\\]|\\.)*"|\w+)\);)*)\s*\}/.exec(text);
+  assert(declaration, name);
+  return declaration[1];
+}
+let body = functionText(name), status;
+if (name === "guide_usage") {
+  body = body.replace("guide_list_topics();", direct(functionText("guide_list_topics")));
+} else if (name === "gp_editor_tool") {
+  const [, message, code] = /^fn gp_editor_tool\(\) -> i64 \{ driver_error\(("[^"]*")\); return (\d+); \}/.exec(body);
+  status = BigInt(code);
+  body = "fn wrapper() {" + direct(functionText("driver_error")).replace("(message)", "(" + message + ")") + "}";
+}
+const writes = [...direct(body).matchAll(/write_(stdout|stderr)\(("(?:[^"\\]|\\.)*"|\w+)\);/g)];
 const exported = expose(file("Module.wasm"), wasm.function_index);
 const module = new WebAssembly.Module(expose(exported, 1, 3, "s"));
 const imports = {}, observed = [];
@@ -39,7 +53,7 @@ for (const arg of cases) {
   if (Buffer.isBuffer(arg)) arg.copy(bytes, pos);
   const saved = vm.s.value, copy = Buffer.from(bytes);
   observed.length = 0;
-  assert.equal(input === undefined ? vm.x() : vm.x(input), undefined);
+  assert.equal(input === undefined ? vm.x() : vm.x(input), status);
   const expected = writes.map(([, channel, text]) => [channel,
     text.startsWith('"') ? Buffer.from(JSON.parse(text)) : arg]);
   assert.deepEqual(observed, expected);

@@ -227,15 +227,45 @@ fn output_body(ir: IR, f: Node) -> bool {
     return p.next < 0 && p.right < 0 && (p.ty == I64 || p.ty == BYTES);
 }
 
+// An ordinary helper can supply the suffix of a stream, including
+// the whole diagnostic before a status return.
+fn output_call(ir: IR, n: Node) -> bool {
+    if n.kind != N_CALL || n.ty != 0 || n.symbol < 0 { return false; }
+    let decl = ir.symbols[n.symbol].declaration;
+    return decl >= 0 && (ir.nodes[decl].flags & 8) == 0 && output_body(ir, ir.nodes[decl]);
+}
+
+fn output_status(c: Context, id: i64, work: Work&, out: u8[>..]&) -> bool {
+    let ir = c.ir;
+    let f = c.function;
+    if id < 0 || f.first >= 0 || f.left < 0 || ir.nodes[f.left].ty != I64 ||
+       ir.nodes[f.left].next >= 0 || !output_call(ir, ir.nodes[id]) || ir.nodes[id].next < 0 { return false; }
+    let ret = ir.nodes[ir.nodes[id].next];
+    if ret.kind != N_RETURN || ret.first < 0 || ret.next >= 0 ||
+       ir.nodes[ret.first].next >= 0 || ir.nodes[ret.first].ty != I64 ||
+       ir.nodes[ret.first].kind != N_INTEGER { reject(ir, ret, "expected one final status code"); }
+    out.append("  S.apply(~S.pair, ");
+    expr(c, id, work, out, true);
+    out.append(", ");
+    expr(c, ret.first, work, out);
+    out.append(")\n\n");
+    return true;
+}
+
 fn emit_output(c: Context, start: i64, work: Work&, out: u8[>..]&) {
     let ir = c.ir;
-    if work.ordinal != 0 { reject(ir, c.function, "nested output requires trace composition"); }
     work.memory = start >= 0 || (c.function.first >= 0 && ir.nodes[c.function.first].ty == BYTES);
     out.append("  ");
     var id = start;
     var count = 0;
+    var tail = false;
     while id >= 0 {
         let n = ir.nodes[id];
+        if n.next < 0 && output_call(ir, n) {
+            expr(c, id, work, out, true);
+            tail = true;
+            break;
+        }
         if n.kind != N_CALL || n.ty != 0 || n.first < 0 || n.symbol < 0 || n.left < 0 ||
            ir.nodes[n.left].kind != N_NAME || ir.nodes[n.left].symbol != n.symbol ||
            (ir.symbols[n.symbol].flags & S_FUNCTION) == 0 || ir.symbols[n.symbol].declaration < 0 {
@@ -258,7 +288,7 @@ fn emit_output(c: Context, start: i64, work: Work&, out: u8[>..]&) {
         count++;
         id = n.next;
     }
-    out.append("S.bit(True{})");
+    if !tail { out.append("S.bit(True{})"); }
     for i in count { out.push(')'); }
     out.append("\n\n");
 }
@@ -1269,6 +1299,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                 return;
             }
             check_function(ir, f);
+            if output_body(ir, f) && !allow_effect { reject(ir, n, "output in a scalar expression"); }
             let mutates = stateful(ir, f);
             if !allow_effect && append_field(ir, id) >= 0 {
                 reject(ir, n, "table mutation in a scalar expression");
@@ -3290,6 +3321,7 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     let body_start = out.len;
     if ir.nodes[f.right].kind != N_BLOCK { reject(ir, f, "expected a function block"); }
     id = ir.nodes[f.right].first;
+    if output_status(Context { ir, bindings, f, cell }, id, work, out) { return; }
     if output_body(ir, f) {
         emit_output(Context { ir, bindings, f, cell }, id, work, out);
         return;

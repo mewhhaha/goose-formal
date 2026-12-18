@@ -3486,14 +3486,28 @@ def payload(i: Instr,ls: Locals) -> S.Value:
 def events(code: Code,+ls: Locals,+out: Nat,+err: Nat) -> S.Value:
   match code:
     case End{}: S.bit(True{})
+    case Block{inner,End{}}: events(inner,ls,out,err)
     case Step{arg,Step{WriteBytes{index},tail}}:
       event = S.apply(~S.pair,stream(index,out,err),payload(arg,ls))
       S.apply(~S.pair,event,events(tail,ls,out,err))
     case _: S.Fault{}
 
+# Inlining a void helper may first save the argument in a temporary.
+# The return block assigns the status, branches to its own exit and
+# reloads the same result local. Keep both observations.
+def output_status(arg: Slot,k: Nat,inner: Code,status: Code,slot: Nat,ls: Locals,out: Nat,err: Nat) -> S.Value:
+  match arg status:
+    case Packed{ptr,n,data} Step{Const64{v},Step{Set{i},Step{Br{0n},End{}}}}:
+      frame : Locals = SetAt{k,Packed{ptr,n,data},ls}
+      S.within(Nat.is_eq(i,slot),S.apply(~S.pair,events(inner,frame,out,err),S.word(v)))
+    case _ _: S.Fault{}
+
 def output(code: Code,ls: Locals,m: Nat,out: Nat,err: Nat) -> S.Value:
   match code:
     case Block{ops,End{}}: events(ops,ls,out,err)
+    case Block{Step{StaticView{a,b,c,n},Step{Set{k},Block{inner,status}}},Step{Get{slot},End{}}}:
+      +ls = ls
+      output_status(read_view(ls,a,b,c,n),k,inner,status,slot,ls,out,err)
     case Step{ReadSP{},Step{Set{+i},Block{ops,Step{Get{j},Step{WriteSP{},End{}}}}}}:
       S.within(Nat.is_eq(i,j),events(ops,SetAt{i,Saved{},ls},out,err))
     case _: S.Fault{}
