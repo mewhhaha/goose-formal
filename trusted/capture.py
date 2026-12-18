@@ -8,6 +8,8 @@ Bend interpreter resolves the symbols and executes the captured operations.
 from dataclasses import dataclass
 import json
 
+from .numeral import integer
+
 
 # Type IDs in goosew selfhost/model.goose, checked against the type table.
 TYPES = {
@@ -555,6 +557,13 @@ class Projection:
         self.arithmetic = False
 
     def record(self, n):
+        token = row(self.tokens, n["token"])
+        # Validate signed literals before arithmetic dispatch. Otherwise a
+        # stale stride can change a specialized scale into a generic product.
+        # Negative constants folded onto a unary operator have no such token.
+        if n["kind"] == 12 and 2 <= n["type_id"] <= 5 and (token["kind"] == 2 or n["integer"] >= 0):
+            require(token["kind"] == 2 and integer(token["text"]) == n["integer"],
+                    "signed integer differs from its token")
         if n["kind"] == 19:
             require(n["left"] >= 0 and n["right"] >= 0 and n["third"] == n["first"] == n["symbol"] == -1,
                     "expected two operands for a built-in binary expression")
@@ -562,7 +571,7 @@ class Projection:
             require(n["symbol"] >= 0 and not n["flags"] & (1 << 33),
                     "unresolved or dispatched call is outside the direct call profile")
         self.projection[n["id"]] = n
-        return row(self.tokens, n["token"])
+        return token
 
     def check_type(self, ty):
         require(ty in TYPES, f"unsupported type {ty}")
@@ -4427,8 +4436,7 @@ class Projection:
             if (factor["kind"] == 17 and value["kind"] == 12 and value["integer"] in (4, 8)
                     and self.functions.get(owner, {}).get("writer")):
                 stride = value["integer"]
-                require(row(self.tokens, value["token"])["text"] == str(stride)
-                        and term(n["right"]) == f"G.Integer{{{stride}n}}", "expected an i64 word stride")
+                require(term(n["right"]) == f"G.Integer{{{stride}n}}", "expected an i64 word stride")
                 self.arithmetic = True
                 bits = 64 - stride.bit_length()
                 index = f"G.CheckedSigned{{{bits}n, {term(n['left'])}}}"
