@@ -1,0 +1,4 @@
+[
+  {"function":"classify","requires":["<","key",["len",["field","c","rows"]]]},
+  {"function":"put","requires":["<","key",["len",["field","c","rows"]]]}
+]

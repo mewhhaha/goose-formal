@@ -1,0 +1,5 @@
+[
+  {"function":"update_key","requires":["&&",["||",["!","enabled"],["<","key",["len",["field","c","rows"]]]],["<","other",["len",["field","c","rows"]]]]},
+  {"function":"classify","requires":["<","key",["len",["field","c","rows"]]]},
+  {"function":"put","requires":["<","key",["len",["field","c","rows"]]]}
+]

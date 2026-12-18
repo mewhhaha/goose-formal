@@ -435,8 +435,9 @@ fn stateful(ir: IR, f: Node) -> bool {
 }
 
 // Select one return convention for the entire function, including
-// exits before a write. Follow only direct bindings or tail returns
-// reborrowing the first record. expr checks every actual argument.
+// exits before a write. A predicate can reborrow the first record on
+// just one branch. A specified start limits the scan to that subtree.
+// expr still checks each actual argument when emitting the program.
 struct ReceiverPath { statement: i64, receiver: i64 }
 
 fn candidate_receiver(ir: IR, f: Node) -> bool {
@@ -446,11 +447,11 @@ fn candidate_receiver(ir: IR, f: Node) -> bool {
     return projected(ir, p.ty) && ir.types[p.ty].flags == 0 && (result == I64 || result == BOOL);
 }
 
-fn returns_receiver(ir: IR, f: Node) -> bool {
+fn returns_receiver(ir: IR, f: Node, start: i64 = -1) -> bool {
     if !candidate_receiver(ir, f) { return false; }
     var todo: ReceiverPath[>..] = [];
     var seen: i64[>..] = [];
-    todo.push(ReceiverPath { f.right, ir.nodes[f.first].symbol });
+    todo.push(ReceiverPath { if start >= 0 { start } else { f.right }, ir.nodes[f.first].symbol });
     while todo.len > 0 {
         let path = todo[todo.len - 1];
         todo.pop();
@@ -461,25 +462,29 @@ fn returns_receiver(ir: IR, f: Node) -> bool {
         if found { continue; }
         seen.push(id);
         let n = ir.nodes[id];
-        if n.next >= 0 { todo.push(ReceiverPath { n.next, path.receiver }); }
         if n.kind == N_BLOCK {
-            todo.push(ReceiverPath { n.first, path.receiver });
-        } else if n.kind == N_IF || n.kind == N_WHILE {
-            todo.push(ReceiverPath { n.right, path.receiver });
+            var member = n.first;
+            while member >= 0 {
+                todo.push(ReceiverPath { member, path.receiver });
+                member = ir.nodes[member].next;
+            }
+        } else if n.kind == N_IF || n.kind == N_BINARY || n.kind == N_UNARY {
+            todo.push(ReceiverPath { n.left, path.receiver });
+            if n.kind != N_UNARY { todo.push(ReceiverPath { n.right, path.receiver }); }
             if n.kind == N_IF { todo.push(ReceiverPath { n.third, path.receiver }); }
-        } else if n.kind == N_CALL || n.kind == N_VARIABLE || n.kind == N_RETURN {
-            let at = if n.kind == N_RETURN { n.first } else if n.kind == N_VARIABLE { n.right } else { id };
-            if at < 0 { continue; }
-            let call = ir.nodes[at];
-            if call.kind != N_CALL || call.symbol < 0 || call.first < 0 ||
-               (n.kind == N_RETURN && call.next >= 0) || ir.nodes[call.first].kind != N_NAME ||
-               ir.nodes[call.first].symbol != path.receiver { continue; }
-            let target = ir.symbols[call.symbol].declaration;
+        } else if n.kind == N_VARIABLE || n.kind == N_ASSIGN || n.kind == N_WHILE {
+            todo.push(ReceiverPath { n.right, path.receiver });
+        } else if n.kind == N_RETURN && n.first >= 0 && ir.nodes[n.first].next < 0 {
+            todo.push(ReceiverPath { n.first, path.receiver });
+        } else if n.kind == N_CALL {
+            if n.symbol < 0 || n.first < 0 || ir.nodes[n.first].kind != N_NAME ||
+               ir.nodes[n.first].symbol != path.receiver { continue; }
+            let target = ir.symbols[n.symbol].declaration;
             if target < 0 { continue; }
             let callee = ir.nodes[target];
             if callee.kind != N_FUNCTION || callee.right < 0 || callee.first < 0 { continue; }
-            if n.kind == N_CALL && callee.left < 0 { return true; }
-            if n.kind != N_CALL && candidate_receiver(ir, callee) {
+            if callee.left < 0 { return true; }
+            if candidate_receiver(ir, callee) {
                 todo.push(ReceiverPath { callee.right, ir.nodes[callee.first].symbol });
             }
         }
@@ -1283,6 +1288,98 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
     }
 }
 
+// Each query produces (answer, latest receiver). Only the selected branch
+// may run, even when the ignored operand would fault or write another row.
+fn open_answer(bs: Binding[>..]&, owner: Node, out: u8[>..]&) -> i64 {
+    let tmp = bs.len;
+    out.append(str(", +v", tmp, " => S.bind(S.second(v", tmp, "), +v", tmp + 1, " => "));
+    bs.push(Binding { -1, -1 });
+    bs.push(Binding { owner.symbol, owner.ty });
+    return tmp;
+}
+
+fn same_receiver(c: Context, n: Node) -> bool {
+    return n.kind == N_CALL && n.first >= 0 && n.symbol >= 0 && c.ir.nodes[n.first].kind == N_NAME &&
+           c.ir.nodes[n.first].symbol == c.ir.nodes[c.function.first].symbol;
+}
+
+fn emit_query(c: Context, id: i64, work: Work&, out: u8[>..]&) {
+    var bs: Binding[>..] = [];
+    for b in c.bindings { bs.push(b); }
+    query_body(c.ir, c.function, c.cell, bs, id, work, out);
+}
+
+recursive fn query_body(ir: IR, f: Node, cell: i64, bs: Binding[>..]&, id: i64, work: Work&, out: u8[>..]&) {
+    let c = Context { ir, bs, f, cell };
+    let owner = ir.nodes[f.first];
+    let n = ir.nodes[id];
+    let live = latest(c.bindings, owner.symbol);
+    if !returns_receiver(ir, f, id) {
+        out.append("S.apply(~S.pair, "); expr(c, id, work, out); out.append(str(", v", live, ")"));
+        return;
+    }
+    if n.kind == N_CALL && same_receiver(c, n) && (n.ty == BOOL || n.ty == I64) && revised_call(ir, id) {
+        expr(c, id, work, out, true);
+        return;
+    }
+    if n.ty != BOOL || n.coerced >= 0 || n.symbol >= 0 || n.left < 0 ||
+       (n.kind != N_BINARY && n.kind != N_UNARY) ||
+       (n.kind == N_BINARY && (n.right < 0 || n.third >= 0 || n.first >= 0 ||
+        ir.nodes[n.left].ty != ir.nodes[n.right].ty || (ir.nodes[n.left].ty != BOOL && ir.nodes[n.left].ty != I64))) {
+        reject(ir, n, "expected a Boolean receiver query");
+    }
+    let saved = bs.len;
+    let short = n.kind == N_BINARY && (n.integer == 52 || n.integer == 53);
+    let bind_left = !short || returns_receiver(ir, f, n.left);
+    var left = -1;
+    if bind_left {
+        out.append("S.chain(");
+        query_body(ir, f, cell, bs, n.left, work, out);
+        left = open_answer(bs, owner, out);
+    }
+    if short {
+        if ir.nodes[n.left].ty != BOOL { reject(ir, n, "expected Boolean operands"); }
+        out.append("S.choose(");
+        if bind_left { out.append(str("S.first(v", left, ")")); } else { expr(Context { ir, bs, f, cell }, n.left, work, out); }
+        let current = latest(bs, owner.symbol);
+        out.append(", ");
+        if n.integer == 53 { out.append(str("S.apply(~S.pair, S.bit(True{}), v", current, "), ")); }
+        query_body(ir, f, cell, bs, n.right, work, out);
+        if n.integer == 52 { out.append(str(", S.apply(~S.pair, S.bit(False{}), v", current, ")")); }
+        out.push(')');
+    } else if n.kind == N_UNARY {
+        if n.integer != 47 || ir.nodes[n.left].ty != BOOL { reject(ir, n, "expected Boolean negation"); }
+        out.append(str("S.apply(~S.pair, S.invert(S.first(v", left, ")), v", latest(bs, owner.symbol), ")"));
+    } else {
+        if n.integer < 37 || n.integer > 42 { reject(ir, n, "expected query comparison"); }
+        var right = -1;
+        if returns_receiver(ir, f, n.right) {
+            out.append("S.chain(");
+            query_body(ir, f, cell, bs, n.right, work, out);
+            right = open_answer(bs, owner, out);
+        }
+        out.append(str("S.apply(~S.pair, S.binary(", binary_op(ir, n), ", S.Exact{}, S.first(v", left, "), "));
+        if right >= 0 { out.append(str("S.first(v", right, ")")); }
+        else { expr(Context { ir, bs, f, cell }, n.right, work, out); }
+        out.append(str("), v", latest(bs, owner.symbol), ")"));
+    }
+    while bs.len > saved { bs.pop(); out.push(')'); }
+}
+
+fn setter_arm(ir: IR, id: i64) -> bool {
+    if id < 0 || ir.nodes[id].kind != N_BLOCK || ir.nodes[id].first < 0 { return false; }
+    let item = ir.nodes[ir.nodes[id].first];
+    return item.kind == N_CALL && item.next < 0;
+}
+
+fn emit_setter(c: Context, id: i64, work: Work&, out: u8[>..]&) {
+    let n = c.ir.nodes[id];
+    if !same_receiver(c, n) || n.ty != 0 || !effect_call(c.ir, id) {
+        reject(c.ir, n, "expected a setter on the same receiver");
+    }
+    expr(c, id, work, out, true);
+}
+
 fn emit_result(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     let ir = c.ir;
     if id < 0 { reject(ir, c.function, "missing return"); }
@@ -1304,6 +1401,11 @@ fn emit_result(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     let second = ir.nodes[ret.first].next;
     if (expected.next >= 0) != (second >= 0) { reject(ir, ret, "result count differs"); }
     if expected.ty == BYTES { work.memory = true; }
+    if work.revising && ir.nodes[ret.first].kind != N_CALL && returns_receiver(ir, c.function, ret.first) {
+        if second >= 0 || ir.nodes[ret.first].ty != expected.ty { reject(ir, ret, "expected query result"); }
+        emit_query(c, ret.first, work, out);
+        return;
+    }
     let tail = work.revising && revised_return(c, id);
     let effect = effect_call(ir, if second < 0 { ret.first } else { second }) ||
                  (second < 0 && append_field(ir, ret.first) >= 0) ||
@@ -1857,7 +1959,8 @@ recursive fn writer_choice(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     for i in count { out.push(')'); }
 }
 
-fn local_assignment(c: Context, n: Node, condition: i64, work: Work&, out: u8[>..]&) -> Binding {
+fn local_assignment(c: Context, n: Node, condition: i64, work: Work&, out: u8[>..]&,
+                    paired: bool = false, test: i64 = -1) -> Binding {
     let ir = c.ir;
     if n.kind != N_ASSIGN || n.left < 0 || n.right < 0 || n.ty != 0 { reject(ir, n, "expected assignment"); }
     let lhs = ir.nodes[n.left];
@@ -1869,8 +1972,15 @@ fn local_assignment(c: Context, n: Node, condition: i64, work: Work&, out: u8[>.
     if decl < 0 || ir.nodes[decl].kind != N_VARIABLE || (ir.nodes[decl].flags & F_VAR) == 0 {
         reject(ir, n, "expected mutable local");
     }
+    if paired {
+        if n.integer != 36 || widen || condition >= 0 { reject(ir, n, "expected an ordinary query assignment"); }
+        emit_query(c, n.right, work, out);
+        return Binding { lhs.symbol, lhs.ty };
+    }
     if condition >= 0 {
-        out.append("S.choose("); expr(c, condition, work, out); out.append(", ");
+        out.append("S.choose(");
+        if test >= 0 { out.append(str("S.first(v", test, ")")); } else { expr(c, condition, work, out); }
+        out.append(", ");
     }
     if n.integer == 36 {
         if widen { out.append("S.widen32("); }
@@ -2008,11 +2118,8 @@ recursive fn choice_loop(ir: IR, id: i64) -> bool {
 }
 
 fn save_query(bs: Binding[>..]&, owner: Node, out: u8[>..]&) {
-    let tmp = bs.len;
-    out.append(str(", +v", tmp, " => S.bind(S.second(v", tmp, "), +v", tmp + 1,
-                   " => S.bind(S.first(v", tmp, "), +v", tmp + 2, " => "));
-    bs.push(Binding { -1, -1 });
-    bs.push(Binding { owner.symbol, owner.ty });
+    let tmp = open_answer(bs, owner, out);
+    out.append(str("S.bind(S.first(v", tmp, "), +v", tmp + 2, " => "));
 }
 
 fn next_required(ir: IR, item: i64, kind: i64, parent: Node) -> i64 {
@@ -2139,14 +2246,14 @@ recursive fn local_choice(ir: IR, f: Node, cell: i64, bs: Binding[>..]&, id: i64
                           work: Work&, out: u8[>..]&, block_locals: bool = false, linked: bool = false,
                           carry: bool = false) -> Binding {
     let n = ir.nodes[id];
-    if carry && !choice_loop(ir, id) {
+    if carry && !choice_loop(ir, id) && !returns_receiver(ir, f, id) {
         out.append("S.apply(~S.pair, ");
         let value = local_choice(ir, f, cell, bs, id, work, out, block_locals, linked);
         out.append(str(", v", latest(bs, ir.nodes[f.first].symbol), ")"));
         return value;
     }
     if (!linked && n.next >= 0) || n.ty != 0 || n.coerced >= 0 { reject(ir, n, "expected one local update"); }
-    if n.kind == N_ASSIGN { return local_assignment(Context { ir, bs, f, cell }, n, -1, work, out); }
+    if n.kind == N_ASSIGN { return local_assignment(Context { ir, bs, f, cell }, n, -1, work, out, carry); }
     if n.kind == N_BLOCK && n.first >= 0 {
         if ir.nodes[n.first].next < 0 { return local_choice(ir, f, cell, bs, n.first, work, out, block_locals, false, carry); }
         if !block_locals { reject(ir, n, "expected one local writer update"); }
@@ -2195,7 +2302,15 @@ recursive fn local_choice(ir: IR, f: Node, cell: i64, bs: Binding[>..]&, id: i64
     }
     if n.kind != N_IF || n.left < 0 || ir.nodes[n.left].ty != BOOL ||
        n.right < 0 || ir.nodes[n.right].kind != N_BLOCK { reject(ir, n, "expected a local update branch"); }
-    out.append("S.choose("); expr(Context { ir, bs, f, cell }, n.left, work, out); out.append(", ");
+    let saved = bs.len;
+    if carry && returns_receiver(ir, f, n.left) {
+        out.append("S.chain(");
+        emit_query(Context { ir, bs, f, cell }, n.left, work, out);
+        let test = open_answer(bs, ir.nodes[f.first], out);
+        out.append(str("S.choose(S.first(v", test, "), "));
+    } else {
+        out.append("S.choose("); expr(Context { ir, bs, f, cell }, n.left, work, out); out.append(", ");
+    }
     let yes = local_choice(ir, f, cell, bs, n.right, work, out, block_locals, false, carry);
     out.append(", ");
     if n.third < 0 {
@@ -2211,6 +2326,7 @@ recursive fn local_choice(ir: IR, f: Node, cell: i64, bs: Binding[>..]&, id: i64
         if no.symbol != yes.symbol { reject(ir, n, "conditional branches change different locals"); }
     }
     out.push(')');
+    while bs.len > saved { bs.pop(); out.push(')'); }
     return yes;
 }
 
@@ -2695,7 +2811,7 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     while id >= 0 && ir.nodes[id].kind == N_VARIABLE {
         let n = ir.nodes[id];
         if (n.flags & F_VAR) != 0 || append_field(ir, n.right) >= 0 ||
-           (work.revising && revised_init(ir, n)) { break; }
+           (work.revising && returns_receiver(ir, f, n.right)) { break; }
         if n.symbol < 0 || n.right < 0 ||
             ((n.flags & F_MULTI) == 0 && n.ty != ir.nodes[n.right].ty) {
             reject(ir, n, "expected immutable let without conversion");
@@ -3417,14 +3533,33 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
     // Keep every initializer on its own fall-through path. Hoisting
     // p.types[id] above an early return would fault on a rejected id.
     while id >= 0 {
-        let c = Context { ir, bindings, f, cell };
         let n = ir.nodes[id];
-        if work.revising && (n.kind == N_CALL || revised_init(ir, n)) {
+        let setters = work.revising && n.kind == N_IF && setter_arm(ir, n.right) &&
+                      (n.third < 0 || setter_arm(ir, n.third));
+        var test = -1;
+        if work.revising && n.kind == N_IF && (setters || n.third < 0) && returns_receiver(ir, f, n.left) {
+            out.append("S.chain(");
+            emit_query(Context { ir, bindings, f, cell }, n.left, work, out);
+            test = open_answer(bindings, ir.nodes[f.first], out);
+            close += 2;
+        }
+        let c = Context { ir, bindings, f, cell };
+        if setters {
+            if n.ty != 0 || n.coerced >= 0 || ir.nodes[n.left].ty != BOOL { reject(ir, n, "expected setter guard"); }
+            let owner = ir.nodes[f.first];
+            out.append("S.chain(S.choose(");
+            if test >= 0 { out.append(str("S.first(v", test, ")")); } else { expr(c, n.left, work, out); }
+            out.append(", "); emit_setter(c, ir.nodes[n.right].first, work, out); out.append(", ");
+            if n.third >= 0 { emit_setter(c, ir.nodes[n.third].first, work, out); }
+            else { out.append(str("v", latest(bindings, owner.symbol))); }
+            out.append(str("), +v", bindings.len, " => "));
+            bindings.push(Binding { owner.symbol, owner.ty });
+        } else if work.revising && (n.kind == N_CALL || revised_init(ir, n)) {
             let action = n.kind == N_CALL;
             let pos = if action { id } else { n.right };
             let call = ir.nodes[pos];
             let owner = ir.nodes[f.first];
-            if nested || field >= 0 || call.first < 0 || call.symbol < 0 ||
+            if field >= 0 || call.first < 0 || call.symbol < 0 ||
                ir.nodes[call.first].kind != N_NAME || ir.nodes[call.first].symbol != owner.symbol ||
                (action && (call.ty != 0 || !effect_call(ir, pos))) ||
                (!action && (n.symbol < 0 || (n.flags & (F_VAR | F_MULTI)) != 0 || n.ty != call.ty)) {
@@ -3458,7 +3593,7 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
         } else if field >= 0 && n.kind == N_ASSIGN && n.left >= 0 && ir.nodes[n.left].kind == N_MEMBER {
             close += write_column(ir, f, bindings, n, -1, field, work, out);
         } else if n.kind == N_IF && n.third >= 0 {
-            let carry = work.revising && (f.flags & 16) != 0 && choice_loop(ir, id);
+            let carry = work.revising && returns_receiver(ir, f, id);
             if carry { out.append("S.chain("); } else { out.append("S.bind("); }
             let next = local_choice(ir, f, cell, bindings, id, work, out, true, true, carry);
             if carry {
@@ -3475,12 +3610,14 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
                     close += write_column(ir, f, bindings, ir.nodes[action], n.left, field, work, out);
                 } else {
                     out.append("S.bind(");
-                    let next = local_assignment(c, ir.nodes[action], n.left, work, out);
+                    let next = local_assignment(c, ir.nodes[action], n.left, work, out, false, test);
                     out.append(str(", +v", bindings.len, " => "));
                     bindings.push(next);
                 }
             } else {
-                out.append("S.choose("); expr(c, n.left, work, out); out.append(", ");
+                out.append("S.choose(");
+                if test >= 0 { out.append(str("S.first(v", test, ")")); } else { expr(c, n.left, work, out); }
+                out.append(", ");
                 let saved = bindings.len;
                 var last = action;
                 while last >= 0 && ir.nodes[last].next >= 0 { last = ir.nodes[last].next; }
@@ -3497,9 +3634,11 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
                 out.append(",\n    ");
             }
         } else if n.kind == N_ASSIGN && n.left >= 0 && ir.nodes[n.left].kind == N_NAME {
-            out.append("S.bind(");
-            let next = local_assignment(c, n, -1, work, out);
-            out.append(str(", +v", bindings.len, " => "));
+            let carry = work.revising && returns_receiver(ir, f, n.right);
+            out.append(if carry { "S.chain(" } else { "S.bind(" });
+            let next = local_assignment(c, n, -1, work, out, carry);
+            if carry { save_query(bindings, ir.nodes[f.first], out); close += 2; }
+            else { out.append(str(", +v", bindings.len, " => ")); }
             bindings.push(next);
         } else if cell >= 0 && n.kind == N_ASSIGN {
             if n.ty != 0 || n.integer != 26 || n.right < 0 ||
@@ -3517,9 +3656,16 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
             if (n.flags & F_MULTI) != 0 || n.symbol < 0 || n.right < 0 || n.ty != ir.nodes[n.right].ty {
                 reject(ir, n, "expected a single local without conversion");
             }
-            out.append("S.bind(");
-            expr(c, n.right, work, out);
-            out.append(str(", +v", bindings.len, " => "));
+            if work.revising && returns_receiver(ir, f, n.right) {
+                out.append("S.chain(");
+                emit_query(c, n.right, work, out);
+                save_query(bindings, ir.nodes[f.first], out);
+                close += 2;
+            } else {
+                out.append("S.bind(");
+                expr(c, n.right, work, out);
+                out.append(str(", +v", bindings.len, " => "));
+            }
             bindings.push(Binding { n.symbol, n.ty });
         } else if nested {
             // Terminal loop emitters rewrite the enclosing function.

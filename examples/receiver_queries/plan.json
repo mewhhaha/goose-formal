@@ -1,0 +1,7 @@
+[
+  {"function":"select_key", "proofs":"select_key", "contracts":"select_key/conditions.json"},
+  {"function":"update_key", "proofs":"update_key", "contracts":"update_key/conditions.json"},
+  {"function":"remember", "proofs":"remember", "contracts":"remember/conditions.json"},
+  {"function":"classify", "proofs":"classify", "contracts":"classify/conditions.json"},
+  {"function":"put", "proofs":"put", "contracts":"put/conditions.json"}
+]

@@ -3489,6 +3489,7 @@ with tempfile.TemporaryDirectory() as directory:
     import wasm_immediates
     import wasm_control
     import layout_flags
+    import receiver_queries
     import layout_choices
     import layout_updates
     import table_roles
@@ -3512,6 +3513,7 @@ with tempfile.TemporaryDirectory() as directory:
     dependent_queries(work)
     compact_masks(work)
     layout_flags.verify()
+    receiver_queries.verify()
     layout_choices.verify()
     layout_updates.verify()
     table_roles.verify()

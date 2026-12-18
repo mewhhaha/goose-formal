@@ -2134,16 +2134,100 @@ class Projection:
                 pending.extend(row(self.nodes, n[k]) for k in ("right", "third") if n[k] >= 0)
         return False
 
-    def save_result(self, fn, n, slot, value, prefixes):
-        """Evaluate one stateful expression and save both of its projections."""
+    def bind_answer(self, fn, n, value, prefixes):
+        """Split a strict pair. A fault at either projection stops the continuation."""
         receiver = self.functions[fn["id"]]["slots"][0]
         temp = len(self.bindings)
         require(-1 - n["id"] not in self.bindings, "shared stateful expression")
         self.bindings[-1 - n["id"]] = {"slot": temp, "type": "effect", "owner": fn["id"],
                                          "name": None, "node": n["id"]}
         prefixes.extend([f"G.Let{{{temp}n, {value},",
-                         f"G.Let{{{receiver}n, G.Second{{G.Name{{{temp}n}}}},",
-                         f"G.Let{{{slot}n, G.First{{G.Name{{{temp}n}}}},"])
+                         f"G.Let{{{receiver}n, G.Second{{G.Name{{{temp}n}}}},"])
+        return f"G.First{{G.Name{{{temp}n}}}}"
+
+    def save_result(self, fn, n, slot, value, prefixes):
+        first = self.bind_answer(fn, n, value, prefixes)
+        prefixes.append(f"G.Let{{{slot}n, {first},")
+
+    def changes_receiver(self, fn, item):
+        return fn["id"] in self.revising and self.returns_receiver(fn, [item])
+
+    def query(self, fn, n, scope):
+        """An expression returning (answer, receiver), evaluated left to right."""
+        receiver = self.functions[fn["id"]]["slots"][0]
+        name = f"G.Name{{{receiver}n}}"
+        pair = lambda x: f"G.Pair{{{x}, {name}}}"
+        if not self.changes_receiver(fn, n):
+            return pair(self.term(n["id"], scope))
+        t = self.record(n)
+        require(n["coerced_type"] == n["captures"] == -1, "unexpected query conversion")
+        if n["kind"] == 20:
+            return self.call(n, scope, forward=(fn, None), paired=True)
+        require(n["kind"] in (18, 19) and n["type_id"] == 1 and n["integer"] == t["kind"],
+                "expected a Boolean receiver query")
+        prefixes = []
+
+        def operand(item):
+            value = self.query(fn, item, scope)
+            return self.bind_answer(fn, item, f"G.Share{{{value}}}", prefixes)
+
+        left = row(self.nodes, n["left"])
+        op = t["text"]
+        if n["kind"] == 18:
+            require(op == "!" and n["integer"] == 47 and left["type_id"] == 1, "expected Boolean negation")
+            result = pair("G.Not{" + operand(left) + "}")
+        else:
+            right = row(self.nodes, n["right"])
+            require(op in OPS and left["type_id"] == right["type_id"] in (1, 5), "expected predicate operands")
+            if op in ("&&", "||"):
+                require(left["type_id"] == 1 and n["integer"] == (52 if op == "&&" else 53),
+                        "expected Boolean short circuit")
+                test = operand(left) if self.changes_receiver(fn, left) else self.term(left["id"], scope)
+                branch = self.query(fn, right, scope)
+                if op == "&&":
+                    result = f"G.If{{{test}, {branch}, {pair('G.Boolean{False{}}')}}}"
+                else:
+                    result = f"G.If{{{test}, {pair('G.Boolean{True{}}')}, {branch}}}"
+            else:
+                require((op in ("==", "!=") and (left["type_id"] == 5 or n["aux"] == -1))
+                        or (op in ("<", ">", "<=", ">=") and left["type_id"] == 5),
+                        "expected a built-in query comparison")
+                x = operand(left)
+                y = operand(right) if self.changes_receiver(fn, right) else self.term(right["id"], scope)
+                prefix = "" if op in ("==", "!=") else "Signed"
+                result = pair(f"G.Binary{{S.{prefix}{OPS[op]}{{}}, {x}, {y}}}")
+        for step in reversed(prefixes):
+            result = f"{step} {result}}}"
+        return result
+
+    def query_value(self, fn, item, scope, prefixes):
+        value = self.query(fn, item, scope)
+        return self.bind_answer(fn, item, f"G.Share{{{value}}}", prefixes)
+
+    def setter(self, fn, call, scope):
+        self.record(call)
+        require(call["kind"] == 20 and call["type_id"] == 0
+                and call["coerced_type"] == call["captures"] == -1, "expected a receiver update")
+        return self.call(call, scope, results=[], effect=True, forward=(fn, []))
+
+    def setter_choice(self, fn, n):
+        """A conditional update to the same receiver, with no escaping locals."""
+        if fn["id"] not in self.revising or n["kind"] != 27 or n["right"] < 0:
+            return None
+        arms = []
+        for id_ in (n["right"], n["third"]):
+            if id_ == -1:
+                arms.append(None)
+                continue
+            block = row(self.nodes, id_)
+            if block["kind"] != 11 or block["first"] < 0:
+                return None
+            action = row(self.nodes, block["first"])
+            if action["kind"] != 20 or action["next"] >= 0:
+                return None
+            self.record(block)
+            arms.append(action)
+        return arms
 
     def field_fold(self, fn, loop, scope):
         """One link, optional stateful child query, one carried local."""
@@ -2219,14 +2303,14 @@ class Projection:
         """One outer scalar flows out of a conditional, including its unchanged arms."""
         if carry:
             receiver = self.functions[fn["id"]]["slots"][0]
-            if not self.choice_loop(n):
+            if not self.choice_loop(n) and not self.changes_receiver(fn, n):
                 slot, value = self.local_choice(n, scope, fn, linked=linked)
                 return slot, f"G.Pair{{{value}, G.Name{{{receiver}n}}}}"
         self.record(n)
         require((linked or n["next"] == -1) and n["coerced_type"] == n["captures"] == -1
                 and n["type_id"] == 0, "expected a single unconverted local update")
         if n["kind"] == 36:
-            return self.local_assign(n, scope)
+            return self.local_assign(n, scope, query=fn if carry else None)
         if n["kind"] == 11:
             actions = list(chain(self.nodes, n["first"]))
             if len(actions) == 1:
@@ -2268,7 +2352,10 @@ class Projection:
             return result, f"G.Block{{{tree}}}"
         require(n["kind"] == 27 and row(self.nodes, n["left"])["type_id"] == 1
                 and row(self.nodes, n["right"])["kind"] == 11, "expected a local update branch")
-        test = self.term(n["left"], scope)
+        prefixes = []
+        guard = row(self.nodes, n["left"])
+        test = (self.query_value(fn, guard, scope, prefixes) if carry and self.changes_receiver(fn, guard)
+                else self.term(n["left"], scope))
         slot, yes = self.local_choice(row(self.nodes, n["right"]), scope, fn, carry=carry)
         no = f"G.Name{{{slot}n}}"
         if carry:
@@ -2278,7 +2365,10 @@ class Projection:
             require(alternative["kind"] in (11, 27), "expected an else block or conditional")
             other, no = self.local_choice(alternative, scope, fn, carry=carry)
             require(slot == other, "conditional branches change different locals")
-        return slot, f"G.If{{{test}, {yes}, {no}}}"
+        value = f"G.If{{{test}, {yes}, {no}}}"
+        for step in reversed(prefixes):
+            value = f"{step} {value}}}"
+        return slot, value
 
     def writer_choice(self, n, scope, out):
         self.record(n)
@@ -2300,7 +2390,7 @@ class Projection:
             tree = f"G.Let{{{out}n, {call}, {tree}}}"
         return f"G.Block{{{tree}}}"
 
-    def local_assign(self, n, scope):
+    def local_assign(self, n, scope, *, query=None):
         token = self.record(n)
         lhs = row(self.nodes, n["left"])
         self.record(lhs)
@@ -2316,8 +2406,12 @@ class Projection:
         require(decl["kind"] == 10 and decl["flags"] & 1 and lhs["type_id"] in TYPES
                 and lhs["type_id"] == decl["type_id"] and (widen or lhs["type_id"] == rhs["type_id"]),
                 "expected a compatible mutable local assignment")
-        value = self.term(n["right"], scope)
         slot = binding["slot"]
+        if query is not None:
+            require(token["text"] == "=" and n["integer"] == 36 and not widen,
+                    "expected an ordinary query assignment")
+            return slot, self.query(query, rhs, scope)
+        value = self.term(n["right"], scope)
         if token["text"] == "=":
             require(n["integer"] == 36, "expected ordinary assignment")
             return slot, f"G.Widen32{{{value}}}" if widen else value
@@ -2418,7 +2512,7 @@ class Projection:
             and row(self.nodes, second["next"])["kind"] == 28)
 
     def returns_receiver(self, fn, statements):
-        """Find a setter reached via a binding or a direct return.
+        """Find a setter reached through the first formal, including predicates.
 
         This only selects the return shape. call() must still capture the
         callee, check the exact reborrow and identify the updated table.
@@ -2436,20 +2530,21 @@ class Projection:
             if kind == 11:
                 pending.extend((receiver, child) for child in chain(self.nodes, item["first"]))
                 continue
-            if kind in (27, 28):
-                for side in ("right", "third") if kind == 27 else ("right",):
+            if kind in (18, 19, 27, 28):
+                sides = {18: ("left",), 19: ("left", "right"), 27: ("left", "right", "third"),
+                         28: ("right",)}
+                for side in sides[kind]:
                     if item[side] >= 0:
                         pending.append((receiver, row(self.nodes, item[side])))
                 continue
-            if kind in (10, 33):
-                value = item["right" if kind == 10 else "first"]
-                if value < 0:
-                    continue
-                call = row(self.nodes, value)
-                if kind == 33 and call["next"] != -1:
-                    continue
-            else:
-                call = item
+            if kind in (10, 33, 36):
+                value = item["first" if kind == 33 else "right"]
+                if value >= 0:
+                    expr = row(self.nodes, value)
+                    if kind != 33 or expr["next"] == -1:
+                        pending.append((receiver, expr))
+                continue
+            call = item
             if call["kind"] != 20 or call["symbol"] < 0 or call["first"] < 0:
                 continue
             arg = row(self.nodes, call["first"])
@@ -2459,14 +2554,13 @@ class Projection:
             callee = row(self.nodes, target)
             if callee["kind"] != 3 or callee["first"] < 0 or callee["right"] < 0:
                 continue
-            if kind == 20 and callee["left"] < 0:
+            if callee["left"] < 0:
                 return True
-            if kind in (10, 33) and callee["left"] >= 0:
-                result = row(self.nodes, callee["left"])
-                parameter = row(self.nodes, callee["first"])
-                if (result["type_id"] in (1, 5) and result["next"] == -1
-                        and row(self.types, parameter["type_id"])["flags"] == 0):
-                    pending.append((parameter["symbol"], row(self.nodes, callee["right"])))
+            result = row(self.nodes, callee["left"])
+            parameter = row(self.nodes, callee["first"])
+            if (result["type_id"] in (1, 5) and result["next"] == -1
+                    and row(self.types, parameter["type_id"])["flags"] == 0):
+                pending.append((parameter["symbol"], row(self.nodes, callee["right"])))
         return False
 
     def statements(self, fn, statements, results, scope, prefixes, *, nested=False):
@@ -2475,9 +2569,7 @@ class Projection:
         for n in pending:
             self.record(n)
             if n["kind"] == 20 and fn["id"] in self.revising:
-                require(not nested and n["type_id"] == 0 and n["coerced_type"] == n["captures"] == -1,
-                        "expected a top-level receiver update")
-                value = self.call(n, scope, results=[], effect=True, forward=(fn, prefixes))
+                value = self.setter(fn, n, scope)
                 slot = self.functions[fn["id"]]["slots"][0]
                 prefixes.append(f"G.Let{{{slot}n, {value},")
             elif n["kind"] == 10 and n["flags"] & (1 << 23):
@@ -2506,12 +2598,25 @@ class Projection:
                 if n["type_id"] not in TYPES and row(self.types, n["type_id"])["kind"] in (7, 8):
                     slot, value = self.bind_row(fn, n, scope)
                 else:
-                    value = self.term(n["right"], scope, forward=(fn, prefixes))
+                    init = row(self.nodes, n["right"])
+                    if init["kind"] != 20 and self.changes_receiver(fn, init):
+                        value = self.query_value(fn, init, scope, prefixes)
+                    else:
+                        value = self.term(n["right"], scope, forward=(fn, prefixes))
                     require(row(self.nodes, n["right"])["type_id"] == n["type_id"], "implicit let cast")
                     slot = self.bind(fn, n, 10, scope, mutable=bool(n["flags"] & 1))
                 prefixes.append(f"G.Let{{{slot}n, {value},")
+            elif (arms := self.setter_choice(fn, n)) is not None:
+                guard = row(self.nodes, n["left"])
+                require(n["type_id"] == 0 and n["coerced_type"] == n["captures"] == -1
+                        and guard["type_id"] == 1, "expected a Boolean guard on a receiver update")
+                cond = (self.query_value(fn, guard, scope, prefixes) if self.changes_receiver(fn, guard)
+                        else self.term(guard["id"], scope))
+                slot = self.functions[fn["id"]]["slots"][0]
+                yes, no = [self.setter(fn, a, scope) if a else f"G.Name{{{slot}n}}" for a in arms]
+                prefixes.append(f"G.Let{{{slot}n, G.Share{{G.If{{{cond}, {yes}, {no}}}}},")
             elif n["kind"] == 27 and n["third"] >= 0:
-                carry = fn["id"] in self.revising and fn["flags"] & 16 and self.choice_loop(n)
+                carry = self.changes_receiver(fn, n)
                 slot, value = self.local_choice(n, scope, fn, linked=True, carry=carry)
                 if carry:
                     self.save_result(fn, n, slot, f"G.Share{{{value}}}", prefixes)
@@ -2519,7 +2624,9 @@ class Projection:
                     prefixes.append(f"G.Let{{{slot}n, {value},")
             elif n["kind"] == 27 and n["third"] == -1 and n["type_id"] == 0:
                 require(row(self.nodes, n["left"])["type_id"] == 1, "non-boolean guard")
-                cond = self.term(n["left"], scope)
+                guard = row(self.nodes, n["left"])
+                cond = (self.query_value(fn, guard, scope, prefixes) if self.changes_receiver(fn, guard)
+                        else self.term(n["left"], scope))
                 branch = row(self.nodes, n["right"])
                 self.record(branch)
                 require(branch["kind"] == 11, "expected guard block")
@@ -2556,8 +2663,12 @@ class Projection:
                 require(n["next"] == statements[-1]["id"], "expected a final slice traversal")
                 return self.traverse(fn, n, statements[-1], results, scope)
             elif n["kind"] == 36:
-                slot, _, updated = self.update(n, scope, (fn, prefixes))
-                prefixes.append(f"G.Let{{{slot}n, {updated},")
+                if self.changes_receiver(fn, n):
+                    slot, value = self.local_assign(n, scope, query=fn)
+                    self.save_result(fn, n, slot, f"G.Share{{{value}}}", prefixes)
+                else:
+                    slot, _, updated = self.update(n, scope, (fn, prefixes))
+                    prefixes.append(f"G.Let{{{slot}n, {updated},")
             else:
                 raise ValueError(f"IR capture: unsupported statement {n['id']}")
         result = self.returned(fn, statements[-1], results, scope)
@@ -2987,6 +3098,9 @@ class Projection:
             name = f"G.Name{{{slot}n}}"
             pair = f"G.Pair{{{first}, G.First{{{name}}}}}"
             return f"G.Let{{{slot}n, {outcome}, G.Return{{G.Pair{{{pair}, G.Second{{{name}}}}}}}}}"
+        if last["kind"] != 20 and results == actual and self.changes_receiver(fn, last):
+            self.scalar_exits.add(fn["id"])
+            return "G.Return{" + self.query(fn, last, scope) + "}"
         if (entry.get("projected") and results == actual and last["kind"] == 20
                 and (results == [5] or (results == [1] and fn["id"] in self.revising))):
             result = self.term(last["id"], scope, forward=(fn, None), tail=True)
@@ -3009,7 +3123,8 @@ class Projection:
             result = f"G.Pair{{{result}, G.Name{{{entry['slots'][0]}n}}}}"
         return "G.Return{" + result + "}"
 
-    def call(self, n, scope, results=None, effect=False, forward=None, emission=None, tail=False, recursive=None):
+    def call(self, n, scope, results=None, effect=False, forward=None, emission=None, tail=False, recursive=None,
+             paired=False):
         symbol = row(self.symbols, n["symbol"])
         args = list(chain(self.nodes, n["first"]))
         if symbol["flags"] & 64:
@@ -3043,8 +3158,10 @@ class Projection:
         require(not target.get("emission"), "nested record emission")
         require(bool(target["reference"] or not target["results"]) == effect, "call effect mismatch")
         revision = target.get("revision") if recursive is None else None
+        if paired:
+            require(revision is not None and target["results"] in ([1], [5]), "missing query effect")
         if revision is not None and (target["results"] or forward is not None):
-            require(forward is not None and (forward[1] is not None or tail), "receiver update outside a binding")
+            require(forward is not None and (forward[1] is not None or tail or paired), "receiver update outside a binding")
             caller, prefixes = forward
             owner = self.functions[caller["id"]]
             require(caller["id"] in self.revising and len(borrows(owner)) == len(borrows(target)) == 1
@@ -3148,7 +3265,7 @@ class Projection:
             frame = f"G.Let{{{slot}n, {value}, {frame}}}"
         call = f"G.Call{{{target['index']}n, {frame}}}"
         if revision is not None and target["results"]:
-            if tail:
+            if tail or paired:
                 return call
             # Save the pair once, then expose its new receiver before any
             # later column access. A fault cannot fall back to the old one.

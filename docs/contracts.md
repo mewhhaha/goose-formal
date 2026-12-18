@@ -185,6 +185,34 @@ that observes only an array length cannot mention its elements in a
 contract. The [capture count contract](../examples/tables/integers/cg_capture_count.json)
 follows an integer lookup into a record array and allows a missing row.
 
+## Calls that update a cache inside a predicate
+
+A Boolean expression can call a function that changes the caller's
+record. The [example](../examples/receiver_queries/query.goose)
+writes the first key and uses `||` to skip the second call on a hit.
+The [entry condition](../examples/receiver_queries/select_key/conditions.json)
+requires the first key to be in range. The second key may be out of
+range on a hit. On a miss both writes execute. If the keys coincide,
+the later value wins.
+
+```sh
+d=examples/receiver_queries
+./gooxedo batch "$d/query.goose" "$d/plan.json" --wasm -O2 --complete --check-calls
+```
+
+The two projections bind each executed query once. Its answer controls
+the next branch, and its receiver supplies the next read or write.
+This also covers `&&`, negation, comparisons on matching Boolean or
+signed 64-bit results, local results and guarded setters on a single
+receiver. The [update law](../examples/receiver_queries/update_key/LAWS.bend)
+checks a conditional classification followed by a write to another key.
+The proofs include the changed rows and every untouched row. They do
+not establish which entries in an application cache are trustworthy.
+
+On a fault the formal observation is a fault. Separate
+[runtime checks](../tests/receiver_queries.mjs) inspect memory at a
+trap, including when a valid write precedes a failing second lookup.
+
 ## Indices into record tables
 
 The lifetime checker's [life_is_ref](../examples/tables/refs/laws/life_is_ref.bend)
