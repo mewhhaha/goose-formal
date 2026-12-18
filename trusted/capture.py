@@ -2719,6 +2719,8 @@ class Projection:
             elif n["kind"] == 29:
                 require(not nested, "loop in returning guard")
                 require(n["next"] == statements[-1]["id"], "expected a final slice traversal")
+                if row(self.nodes, n["left"])["kind"] in (21, 46):
+                    return self.forward_scan(fn, n, statements[-1], results, scope)
                 return self.traverse(fn, n, statements[-1], results, scope)
             elif n["kind"] == 36:
                 if self.changes_receiver(fn, n):
@@ -3021,6 +3023,8 @@ class Projection:
         slot = self.bind(fn, decl, 10, scope, mutable=True)
         test = self.term(loop["left"], scope)
         body = list(chain(self.nodes, block["first"]))
+        if len(body) == 3 and body[0]["kind"] == 36 and body[0]["integer"] == 27:
+            return self.reverse_scan(fn, decl, body, last, results, scope, slot, seed, test)
         # A first cursor load followed by several tests (or an alternate
         # exit) needs a continuation that stays inside the binding scope.
         if body and body[0]["kind"] == 10:
@@ -3054,6 +3058,123 @@ class Projection:
                 "expected a link indexed by the cursor")
         _, table = self.row_index(index, scope)
         root, field = self.walk_table(entry, table)
+        finish = self.returned(fn, last, results, scope)
+        return (f"G.Let{{{slot}n, {seed}, G.Walk{{{root}n, {field}n, {slot}n, "
+                f"{test}, {stop}, {found}, {step}, {finish}}}}}")
+
+    def scan_exit(self, fn, guard, results, scope):
+        """One pure guard followed by a single terminal return."""
+        get = lambda i: row(self.nodes, i)
+        self.record(guard)
+        require(guard["kind"] == 27 and guard["type_id"] == 0
+                and guard["third"] == guard["next"] == guard["coerced_type"] == guard["captures"] == -1
+                and get(guard["left"])["type_id"] == 1, "expected a terminal search guard")
+        branch = get(guard["right"])
+        self.record(branch)
+        require(branch["kind"] == 11, "expected search return block")
+        stop = self.term(guard["left"], scope)
+        found = self.returned(fn, get(branch["first"]), results, scope)
+        return stop, "G.Block{" + found + "}"
+
+    def scan_binding(self, fn, local, scope, symbol):
+        """The guard and return both see the row loaded at this cursor."""
+        get = lambda i: row(self.nodes, i)
+        require(local["kind"] == 10 and local["first"] == local["third"] == local["captures"] == -1,
+                "expected one immutable scan binding")
+        slot, source = self.bind_row(fn, local, scope)
+        table, borrow = self.local_rows[local["symbol"]]
+        init = get(local["right"])
+        index = get(init["left"]) if borrow else init
+        key = get(index["right"])
+        require(key["kind"] == 17 and key["symbol"] == symbol, "expected row at the scan index")
+        return table, f"G.Let{{{slot}n, {source}, "
+
+    def forward_scan(self, fn, loop, last, results, scope):
+        get = lambda i: row(self.nodes, i)
+        source, block = get(loop["left"]), get(loop["right"])
+        self.record(block)
+        names = list(chain(self.nodes, loop["first"]))
+        actions = list(chain(self.nodes, block["first"]))
+        require(self.record(loop)["text"] == "for" and loop["type_id"] == 0
+                and loop["third"] == loop["coerced_type"] == loop["captures"] == -1
+                and len(results) == len(names) == 1 and block["kind"] == 11 and actions
+                and fn["id"] not in self.revising, "expected a read-only table traversal")
+        name, = names
+        require(name["first"] == name["left"] == name["right"] == name["third"] == name["captures"] == -1,
+                "invalid traversal binding")
+        inner = scope.copy()
+        wrapper = ""
+        if source["kind"] == 46:
+            # The checked range points at 'for'. The syntax pass checks
+            # the intervening '..' and both endpoint expressions.
+            self.record(source)
+            require(name["type_id"] == source["type_id"] == get(source["left"])["type_id"]
+                    == get(source["right"])["type_id"] == 5 and source["integer"] == 17
+                    and source["token"] == loop["token"] and source["first"] == source["third"] == -1
+                    and source["next"] == source["symbol"] == source["coerced_type"] == source["captures"] == -1
+                    and get(source["left"])["kind"] in (12, 17)
+                    and get(source["right"])["kind"] == 21 and len(actions) in (1, 2),
+                    "expected an i64 range with an invariant field bound")
+            seed = self.term(source["left"], scope)
+            end = self.term(source["right"], scope)
+            slot = self.bind(fn, name, 48, inner)
+            test = f"G.Binary{{S.SignedLt{{}}, G.Name{{{slot}n}}, {end}}}"
+            if len(actions) == 2:
+                table, wrapper = self.scan_binding(fn, actions[0], inner, name["symbol"])
+            else:
+                condition = get(actions[0]["left"])
+                access = get(condition["left"])
+                index = get(access["left"])
+                _, table = self.row_index(index, inner)
+                key = get(index["right"])
+                require(condition["kind"] == 19 and access["kind"] == 21 and key["kind"] == 17
+                        and key["symbol"] == name["symbol"], "expected indexed column in search guard")
+        else:
+            tab, table = self.member(source, scope, indexed=True)
+            typ = row(self.types, table["row"])
+            require(len(actions) == 1 and name["type_id"] == typ["id"] and typ["kind"] == 8,
+                    "expected a single record item")
+            label = self.record(get(typ["declaration"]))["text"]
+            slot = len(self.bindings)
+            self.bindings[-1-loop["id"]] = {"slot": slot, "type": "i64", "owner": fn["id"],
+                                             "name": None, "node": loop["id"]}
+            item = self.bind(fn, name, 48, inner, {"name": label})
+            self.local_rows[name["symbol"]] = (table, False)
+            seed = "G.Integer{0n}"
+            test = f"G.Binary{{S.Lt{{}}, G.Name{{{slot}n}}, G.Length{{{tab}}}}}"
+            wrapper = f"G.Let{{{item}n, G.Index{{{tab}, G.Name{{{slot}n}}}}, "
+        stop, found = self.scan_exit(fn, actions[-1], results, inner)
+        if wrapper:
+            # The record is immutable. Both clauses use the same checked
+            # read, and a failed read faults before any branch is taken.
+            stop, found = wrapper + stop + "}", wrapper + found + "}"
+        root, field = self.walk_table(self.functions[fn["id"]], table)
+        finish = self.returned(fn, last, results, scope)
+        step = f"G.Compute{{S.Plus{{}}, False{{}}, G.Name{{{slot}n}}, G.Integer{{1n}}}}"
+        self.memory = self.arithmetic = True
+        return (f"G.Let{{{slot}n, {seed}, G.Walk{{{root}n, {field}n, {slot}n, "
+                f"{test}, {stop}, {found}, {step}, {finish}}}}}")
+
+    def reverse_scan(self, fn, decl, body, last, results, scope, slot, seed, test):
+        change, local, guard = body
+        entry = self.functions[fn["id"]]
+        get = lambda i: row(self.nodes, i)
+        require(decl["type_id"] == 5 and change["integer"] == self.record(change)["kind"] == 27
+                and change["type_id"] == 0 and change["third"] == change["captures"] == change["coerced_type"] == -1
+                and fn["id"] not in self.revising and get(change["left"])["symbol"] == decl["symbol"]
+                and self.term(change["left"], scope) == f"G.Name{{{slot}n}}"
+                and get(change["right"])["type_id"] == 5 and self.term(change["right"], scope) == "G.Integer{1n}"
+                and test == f"G.Binary{{S.SignedGt{{}}, G.Name{{{slot}n}}, G.Integer{{0n}}}}",
+                "expected a positive cursor and one decrement before the read")
+        inner = scope.copy()
+        table, wrapper = self.scan_binding(fn, local, inner, decl["symbol"])
+        root, field = self.walk_table(entry, table)
+        require(seed == f"G.Length{{G.Member{{{root}n, {field}n}}}}", "expected a reverse scan from table length")
+        step = f"G.Compute{{S.Minus{{}}, False{{}}, G.Name{{{slot}n}}, G.Integer{{1n}}}}"
+        self.arithmetic = True
+        before = f"G.Let{{{slot}n, {step}, " + wrapper
+        stop, found = self.scan_exit(fn, guard, results, inner)
+        stop, found = before + stop + "}}", before + found + "}}"
         finish = self.returned(fn, last, results, scope)
         return (f"G.Let{{{slot}n, {seed}, G.Walk{{{root}n, {field}n, {slot}n, "
                 f"{test}, {stop}, {found}, {step}, {finish}}}}}")

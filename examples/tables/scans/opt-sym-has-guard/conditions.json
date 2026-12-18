@@ -1,0 +1,5 @@
+[
+  {"function": "opt_sym_has_guard", "requires":
+    ["&&", ["<=", ["field", "bs", "glen"], 9223372036854775807],
+           ["<=", ["field", "bs", "glen"], ["len", ["field", "bs", "guards"]]]]}
+]

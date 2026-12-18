@@ -1,0 +1,32 @@
+import Base
+import ./Semantics.bend as S
+import ./Goose.bend as G
+import ./Capture.bend as C
+import ./Wasm.bend as W
+import ./Target.bend as T
+import ./RowSearch.bend as Q
+import ./RowBackend.bend as E
+
+import ./RowMemory.bend as Mem
+
+def enter(+xs: List<&2,List<&2,Nat>>, +key: Nat, +ptr: Nat, +data: Nat, +header: Nat, +m: Nat) ->
+  {W.walk(T.code(),T.inputs(xs,key,ptr,data,header),m,xs) ==
+   Q.machine(xs,S.rows(xs),S.bits64(key),0n,S.Modulo{m}) : S.Value}:
+  +params = T.inputs(xs,key,ptr,data,header)
+  +p : Mem.Pointers = Mem.At{ptr,data,header}
+  +x = S.bits64(key)
+  E.proof(xs,S.rows(xs),x,0n,p,params,m,
+    E.checked(xs,S.rows(xs),x,0n,p,params,m,W.walk(T.code(),params,m,xs),{==}))
+
+def execute(+xs: List<&2,List<&2,Nat>>, +key: Nat, +ptr: Nat, +data: Nat, +header: Nat, +m: Nat) ->
+  {W.walk(T.code(),T.inputs(xs,key,ptr,data,header),m,xs) ==
+   G.eval(C.tree(),C.inputs(xs,key),S.Modulo{m}) : S.Value}:
+  +e = C.inputs(xs,key)
+  +p : S.Policy = S.Modulo{m}
+  %Equal.sym(S.Value,Q.captured(xs,S.bits64(key),0n,e,p),Q.machine(xs,S.rows(xs),S.bits64(key),0n,p),
+    Q.source(xs,S.rows(xs),S.bits64(key),0n,e,p,{==},{==})) :
+    {W.walk(T.code(),T.inputs(xs,key,ptr,data,header),m,xs) == _ : S.Value}
+  enter(xs,key,ptr,data,header,m)
+
+def T.execution(xs,key,ptr,data,header,m):
+  execute(xs,key,ptr,data,header,m)

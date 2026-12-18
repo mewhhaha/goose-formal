@@ -20,15 +20,22 @@ def check_examples(folder, cases):
         case = Path(work) / "proof"
         shutil.copytree(folder, case)
         terms = ["import Base", "import ./Semantics.bend as S", "import ./Signed.bend as Z",
-                 "import ./Goose.bend as G", "import ./Capture.bend as C", "import ./Requires.bend as R"]
+                 "import ./Goose.bend as G", "import ./Capture.bend as C"]
+        checks = [("answer", "C.tree()")]
+        if (case / "Requires.bend").exists():
+            terms.append("import ./Requires.bend as R")
+            checks.append(("allow", "R.entry()"))
+        else:
+            assert all(allowed is True for _, allowed, _ in cases)
         for i, (args, _, _) in enumerate(cases):
-            for name, expr in (("allow", "R.entry()"), ("answer", "C.tree()")):
+            for name, expr in checks:
                 terms.append(f"\ndef {name}{i}() -> S.Value:\n  G.eval({expr},C.inputs({args}),S.Exact{{}})")
         (case / "Cases.bend").write_text("\n".join(terms) + "\n")
         subprocess.run(["bend", "Cases.bend", "-o", "Cases.bendtt"], check=True, cwd=case)
         book = ClosedBook((case / "Cases.bendtt").read_text())
         for i, (args, allowed, answer) in enumerate(cases):
-            for name, expected in (("allow", allowed), ("answer", answer)):
+            for name, _ in checks:
+                expected = allowed if name == "allow" else answer
                 if isinstance(expected, bool):
                     expected = f"S.Good{{S.Bit{{{expected}{{}}}}}}"
                 value = book.quote(book.invoke(f"{name}{i}", ())).pretty()

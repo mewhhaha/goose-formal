@@ -224,7 +224,10 @@ class Parser:
             token = self.take()
             names = self.series(self.name, "in")
             self.take("in")
-            return "for", token, names, self.binary(1, restricted=True), self.block()
+            source = self.binary(1, restricted=True)
+            if self.accept(".."):
+                source = "range", token, source, self.binary(1, restricted=True)
+            return "for", token, names, source, self.block()
         if self.text == "loop":
             return "loop", self.take(), self.block()
         if self.text in ("if", "while"):
@@ -497,6 +500,8 @@ class Checked:
             return "product", token, self.at(self.nodes[left]), fields
         if k in (27, 28):
             return ("if" if k == 27 else "while"), token, self.shape(left), self.shape(right), self.shape(n["third"])
+        if k == 46:
+            return "range", token, self.shape(left), self.shape(right)
         if k == 29:
             data = self.shape(left)
             saved = self.bindings.copy()

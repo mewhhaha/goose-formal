@@ -1,0 +1,4 @@
+[
+  {"function": "cc_channels_address", "requires":
+    ["<=", ["len", ["field", "f", "channels"]], 9223372036854775807]}
+]

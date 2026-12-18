@@ -1,0 +1,6 @@
+[
+  {"function": "opt_mapped_symbol", "requires":
+    ["&&", ["<=", "map_start", 9223372036854775807],
+     ["&&", ["<=", ["field", "o", "maps_len"], 9223372036854775807],
+             ["<=", ["field", "o", "maps_len"], ["len", ["field", "o", "maps"]]]]]}
+]

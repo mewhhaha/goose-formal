@@ -478,8 +478,31 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
         raise ValueError("invalid row type")
     used = set()
     bindings = {n["symbol"]: n for n in nodes.values() if n["kind"] == 10 and n["right"] >= 0}
+    # A for-item declaration binds the element itself. Its source is
+    # the loop iterable, so there is no index expression to follow.
+    items = set()
+    for loop in nodes.values():
+        if loop["kind"] != 29 or loop["first"] < 0:
+            continue
+        source = nodes[loop["left"]]
+        if source["kind"] != 21 or source["symbol"] != field:
+            continue
+        item = nodes[loop["first"]]
+        symbol = item["symbol"]
+        if (writable or revision or append or source["type_id"] != outer["id"]
+                or item["kind"] != 48 or item["type_id"] != record["id"]
+                or item["next"] != -1 or item["flags"] or symbol < 0
+                or symbol in bindings or symbol in items):
+            raise ValueError("invalid table iteration binding")
+        items.add(symbol)
     for node in nodes.values():
         if node["kind"] != 21:
+            continue
+        name = nodes[node["left"]]
+        if name["kind"] == 17 and name["symbol"] in items:
+            if name["type_id"] != record["id"]:
+                raise ValueError("inconsistent table iteration item")
+            used.add(node["symbol"])
             continue
         index = indexed_base(node, nodes, bindings, types, writable)
         if index is None:

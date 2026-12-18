@@ -3030,6 +3030,12 @@ def read_prefix(ops: Code) -> Nat:
 
 def resume_locals(body: Code, ls: Locals) -> Locals:
   match body:
+    # A row iterator refreshes its header before comparing two
+    # counters. This prefix also covers the owner and copy address.
+    case Step{Get{i},Step{Small32{off},Step{Add32{},ops}}}:
+      prefix(12n,ls)
+    case Step{Get{+i},Step{Get{+j},Step{GeS64{},ops}}}:
+      prefix(counted_prefix(i,j),ls)
     case Step{Get{i},Step{False32{},Step{LtS32{},ops}}}:
       prefix(9n,ls)
     case Step{Get{i},Step{Large32{size},Call{index,2n,resolver,tail}}}:
@@ -3108,6 +3114,10 @@ def counted(bound: Slot, counter: Nat, initial: Slot, body: Code, ls: Locals, st
 
 def bounded(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
   match body:
+    # A signed range may start away from zero or have a negative
+    # bound. Use the actual table budget and execute both comparisons.
+    case Step{Get{i},Step{Get{j},Step{GeS64{},ops}}}:
+      rounds(limit,Step{Get{i},Step{Get{j},Step{GeS64{},ops}}},Jump{0n,ls,state},m)
     case Step{Get{+i},Step{Get{+j},Step{Ge64{},ops}}}:
       +ls = ls
       counted(get(ls,j),i,get(ls,i),Step{Get{i},Step{Get{j},Step{Ge64{},ops}}},ls,state,m)
@@ -3219,6 +3229,12 @@ def copy_rounds(n: Nat, body: Code, f: Flow, m: Nat) -> Flow:
 
 def copy_loop(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
   match body:
+    # A copied row may be loaded after refreshing the array header,
+    # or after checking and decrementing a reverse cursor.
+    case Step{Get{i},Step{Small32{off},Step{Add32{},ops}}}:
+      copy_rounds(limit,Step{Get{i},Step{Small32{off},Step{Add32{},ops}}},Jump{0n,ls,state},m)
+    case Step{Get{i},Step{Const64{0n},Step{LeS64{},ops}}}:
+      copy_rounds(limit,Step{Get{i},Step{Const64{0n},Step{LeS64{},ops}}},Jump{0n,ls,state},m)
     case Step{Get{i},Step{False32{},Step{LtS32{},rest}}}:
       copy_rounds(limit,Step{Get{i},Step{False32{},Step{LtS32{},rest}}},Jump{0n,ls,state},m)
     case other: bounded(other,ls,state,first,m,limit)

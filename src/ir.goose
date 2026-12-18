@@ -30,6 +30,7 @@ let N_BREAK = 34;
 let N_CONTINUE = 35;
 let N_ASSIGN = 36;
 let N_CAST = 45;
+let N_RANGE = 46;
 let N_BINDING = 48;
 
 let BOOL = 1;

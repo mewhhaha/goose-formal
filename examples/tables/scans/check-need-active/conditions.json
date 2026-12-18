@@ -1,0 +1,5 @@
+[
+  {"function": "check_need_active", "requires":
+    ["&&", ["<=", ["field", "c", "checking_count"], 9223372036854775807],
+           ["<=", ["field", "c", "checking_count"], ["len", ["field", "c", "checking"]]]]}
+]

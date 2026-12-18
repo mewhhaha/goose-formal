@@ -1,0 +1,158 @@
+"""Source and optimized-code mutations of first and last row searches."""
+import json
+from pathlib import Path
+import subprocess
+
+from branch_walks import check_examples
+from changes import checked_rows, reject_ir, reject_wasm
+from trusted import kernel, syntax
+
+
+CHANGES = {
+    "cc_channels_address": {
+        "enter": [("negative key", "20014200590d00", "20014200550d00")],
+        "stop": [("row stride", "a741186c6a", "a741106c6a"),
+                 ("copy size", "4118fc0a", "4110fc0a"),
+                 ("header reload", "200941ea006a", "200941e9006a")],
+        "step": [("advance", "200442017c21", "200442017d21")],
+    },
+    "cc_channels_place": {
+        "stop": [("capability sign", "4200590d00", "4200530d00")],
+    },
+    "cc_run_capability": {
+        "stop": [("row match", "2001520d00", "2001510d00")],
+    },
+    "check_need_active": {
+        "enter": [("active count", "41d80d6a", "41d00d6a")],
+        "stop": [("signed range", "20052006590d01", "200520065a0d01"),
+                 ("checking row", "41386c6a", "41306c6a")],
+    },
+    "opt_sym_has_guard": {
+        "stop": [("borrowed stride", "41236c6a", "41246c6a"),
+                 ("field sign", "290300420059", "290300420053")],
+    },
+    "opt_mapped_symbol": {
+        "enter": [("start at symbol", "20022104", "20012104"),
+                  ("wrong identity", "200121030c00", "200221030c00")],
+        "stop": [("row read", "200620074220885a", "2006200742208859")],
+    },
+    "cg_named_prefix": {
+        "exhausted": [("decrement at zero", "4200570d01", "4200530d01"),
+                      ("backward guard", "4200570d01", "4200590d01"),
+                      ("direction", "42017d2103", "42017c2103"),
+                      ("prefix sign", "4200530d00", "4200590d00")],
+    },
+    "cg_receiving": {
+        "exhausted": [("ordinal", "2002520d00", "2001520d00"),
+                      ("partial copy", "4128fc0a", "4120fc0a"),
+                      ("decrement size", "42017d2104", "42027d2104")],
+    },
+}
+
+
+def mutations(folder, record):
+    for goal, cases in CHANGES[record["function"]].items():
+        reject_wasm(folder, record, cases, goal=goal)
+
+def evidence_checks(folder, record):
+    ir, root, _ = checked_rows(folder)
+    nodes = ir["nodes"]
+    loop, = (n for n in nodes.values() if n["kind"] in (28, 29))
+    source = nodes[loop["left"]]
+    if loop["kind"] == 28:
+        decrement = nodes[nodes[loop["right"]]["first"]]
+        local = nodes[decrement["next"]]
+        index = nodes[local["right"]]
+        reject_ir(ir, root, [
+            (decrement, "integer", 26), (nodes[decrement["right"]], "integer", 2),
+            (nodes[decrement["left"]], "symbol", -1), (source, "integer", 39),
+            (nodes[index["right"]], "symbol", -1), (local, "flags", local["flags"] | 1),
+        ])
+        return
+
+    item = nodes[loop["first"]]
+    data = json.loads((folder / "capture.json").read_bytes())
+    if source["kind"] == 46:
+        index = next(n for n in nodes.values() if n["kind"] == 22)
+        reject_ir(ir, root, [
+            (source, "integer", 18), (source, "left", source["right"]), (source, "right", source["left"]),
+            (nodes[index["right"]], "symbol", -1), (item, "type_id", 4), (item, "right", index["id"]),
+        ])
+        rows = json.loads((folder / "CheckedRows.json").read_bytes())
+        sources = {int(k): v.encode() for k, v in json.loads((folder / "Sources.json").read_bytes()).items()}
+        syntax.check_syntax(data, rows, sources, record["wasm"])
+        token = ir["tokens"][source["token"]]
+        file = token["source"]
+        lines = sources[file].splitlines(keepends=True)
+        pos = token["line"] - 1
+        assert lines[pos].count(b"..") == 1
+        lines[pos] = lines[pos].replace(b"..", b" +")
+        sources[file] = b"".join(lines)
+        try:
+            syntax.check_syntax(data, rows, sources, record["wasm"])
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("accepted a different source range")
+        return
+
+    reject_ir(ir, root, [
+        (source, "symbol", -1), (item, "type_id", 5), (item, "left", source["id"]),
+        (item, "symbol", -1), (loop, "first", -1),
+    ])
+    record_type = data["functions"][0]["projected"]
+    kernel.projected_fields(data, record_type)
+    table = record_type["observed"][0]["table"]
+    binder = next(n for n in data["nodes"] if n["id"] == item["id"])
+    access = next(n for n in data["nodes"] if n["kind"] == 17 and n["symbol"] == item["symbol"])
+    for node, key, wrong in [
+        (binder, "symbol", -1), (binder, "type_id", 5), (access, "type_id", 5),
+        (table, "columns", []), (table["columns"][0], "offset", 1), (table, "stride", 16),
+    ]:
+        old, node[key] = node[key], wrong
+        try:
+            kernel.projected_fields(data, record_type)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"accepted a changed iteration {key}")
+        node[key] = old
+
+
+def examples(folder, name):
+    def word(n):
+        return f"S.Good{{S.Word{{{n}n}}}}"
+
+    miss = "S.Good{S.Limit{True{}, 0n}}"
+    rows = "[[1n,9n,Z.mask(64n),1n,7n],[1n,9n,8n,1n,5n],[1n,6n,3n,1n,Z.mask(64n)]]"
+    cases = {
+        "cc_channels_address": [("[],1n", True, miss), (rows + ",1n", True, word(9)),
+                                (rows + ",Z.mask(64n)", True, miss)],
+        "cc_channels_place": [("[],9n", True, False), (rows + ",9n", True, True),
+                              (rows + ",6n", True, False)],
+        "cc_run_capability": [("[],9n", True, miss), (rows + ",9n", True, word(8)),
+                              (rows + ",6n", True, word(3))],
+        "check_need_active": [("[],0n,9n", True, False), (rows + ",0n,1n", True, False),
+                              (rows + ",1n,1n", True, True), (rows + ",4n,1n", False, True),
+                              (rows + ",4n,2n", False, "S.Fault{}")],
+        "opt_sym_has_guard": [("[[1n,Z.mask(64n)]],1n,1n", True, True),
+                              (rows + ",3n,1n", True, False), ("[],1n,Z.mask(64n)", False, False)],
+        "opt_mapped_symbol": [(rows + ",3n,1n,2n", True, word(6)),
+                              (rows + ",2n,1n,2n", True, word(1)),
+                              (rows + ",2n,1n,3n", True, word(1)),
+                              (rows + ",4n,8n,0n", False, "S.Fault{}"),
+                              (rows + ",1n,8n,Z.mask(64n)", False, "S.Fault{}")],
+        "cg_named_prefix": [("[],1n", True, miss), (rows + ",1n", True, word(5)),
+                            (rows + ",0n", True, miss)],
+        "cg_receiving": [("[],1n,9n", True, miss), (rows + ",1n,9n", True, word(8)),
+                         (rows + ",1n,6n", True, word(3)), (rows + ",1n,0n", True, miss)],
+    }
+    check_examples(folder, cases[name])
+
+
+def check(folder):
+    record = json.loads((folder / "receipt.json").read_bytes())
+    subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
+    evidence_checks(folder, record)
+    examples(folder, record["function"])
+    mutations(folder, record)

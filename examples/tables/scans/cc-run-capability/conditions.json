@@ -1,0 +1,4 @@
+[
+  {"function": "cc_run_capability", "requires":
+    ["<=", ["len", ["field", "f", "channels"]], 9223372036854775807]}
+]

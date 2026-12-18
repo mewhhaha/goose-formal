@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { branchingWalk } from "./branch_walks.mjs";
+import { rowSearches, rowSearch } from "./row_search.mjs";
 import { namespaceAliases } from "./ns_alias.mjs";
 import { checkRowPush } from "./row_push.mjs";
 import { declDiverges, guardedWalk, initializer, lifetimeWalk } from "./narrow_walks.mjs";
@@ -1001,6 +1002,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     }
   });
   console.log(name, "passed", count, "field and symbol selections and", faults, "faults");
+} else if (rowSearches.includes(name)) {
+  rowSearch(name, call, programTables, instance.exports, wasm);
 } else if (name === "parse_find_ns_alias") {
   namespaceAliases(call, programTables, instance.exports, wasm);
 } else if (name === "cg_decl_diverges") {
