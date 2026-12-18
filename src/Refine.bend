@@ -143,6 +143,12 @@ def narrow_word(+w: Nat, a: Maybe<&2,Nat>) ->
     case None{}:
       Unit{}
 
+def narrow_value(+w: Nat,+a: Maybe<&2,Nat>,v: S.Atom) ->
+  Refines(S.narrowed(False{},S.Word{w},a),S.narrow_or(a,S.Word{w},v)):
+  match a:
+    case Some{x}: narrow_word(w,Some{x})
+    case None{}: Unit{}
+
 law wrapping_cast:
   for +wrap: Bool
   for +w: Nat
@@ -162,7 +168,7 @@ def wrapping_cast(wrap,w,m,a,b,p):
           Unit{}
         case S.Good{+v}:
           %p : Refines(S.checked_narrow(S.Word{w},v),S.apply(~S.narrow,S.word(w),_))
-          narrow_word(w,S.scalar(v))
+          narrow_value(w,S.scalar(v),v)
 
 def choose(
   a: S.Value, b: S.Value, y: S.Value, z: S.Value, u: S.Value, v: S.Value,

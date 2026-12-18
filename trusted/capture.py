@@ -4074,7 +4074,10 @@ class Projection:
                 require(pos < len(params), "unexpected integer slice argument")
                 values.append(self.integer_view(a, scope, params[pos]))
             else:
-                values.append(self.term(a["id"], scope))
+                writer = target.get("writer")
+                compact = (a["kind"] == 12 and a["type_id"] == 5 and writer
+                           and not writer.get("loop_bound") and self.wrapped_input(fn, pos))
+                values.append(self.term(a["id"], scope, compact=compact))
         require(len(args) == len(target["params"]) and
                 all(a["type_id"] == ty or (a["type_id"], ty) == (4, 5) or
                     (ty == target.get("frozen_slice_id") and byte_view(row(self.types, a["type_id"])))
@@ -4229,7 +4232,23 @@ class Projection:
                     break
         return value
 
-    def term(self, i, scope, *, shift_count=False, forward=None, tail=False, updating=None):
+    def wrapped_input(self, fn, pos):
+        """Keep a literal in bits when the leading binding wraps and reinterprets it."""
+        head = row(self.nodes, fn["right"])["first"]
+        if head < 0:
+            return False
+        binding = row(self.nodes, head)
+        if binding["kind"] != 10 or binding["right"] < 0:
+            return False
+        value = row(self.nodes, binding["right"])
+        for ty in (4, 8):
+            if value["kind"] != 45 or value["type_id"] != ty or not value["flags"] & 512:
+                return False
+            value = row(self.nodes, value["left"])
+        params = list(chain(self.nodes, fn["first"]))
+        return value["kind"] == 17 and pos < len(params) and value["symbol"] == params[pos]["symbol"]
+
+    def term(self, i, scope, *, shift_count=False, forward=None, tail=False, updating=None, compact=False):
         nodes, bindings = self.nodes, self.bindings
 
         def term(j):
@@ -4352,11 +4371,12 @@ class Projection:
                 return "G.Boundary{True{}, 63n}"
             if ty == 9 and -(1 << 63) <= x < 0:
                 return f"G.Magnitude{{{payloads(x + (1 << 64))}}}"
-            if 8191 < x < (1 << 63) and x & (x + 1) == 0:
+            limit = 63 if compact else 8191
+            if limit < x < (1 << 63) and x & (x + 1) == 0:
                 return f"G.Boundary{{False{{}}, {x.bit_length()}n}}"
-            if 8191 < x < (1 << 63) and x & (x - 1) == 0:
+            if limit < x < (1 << 63) and x & (x - 1) == 0:
                 return f"G.Power{{{x.bit_length() - 1}n}}"
-            if 8191 < x < (1 << 63):
+            if limit < x < (1 << 63):
                 return f"G.Magnitude{{{payloads(x)}}}"
         if k == 12 and ty in (4, 5, 6, 7, 8, 9) and 0 <= n["integer"] < 1 << (TYPES[ty][3] - int(ty in (4, 5))):
             return f"G.Integer{{{n['integer']}n}}"

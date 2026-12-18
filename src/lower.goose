@@ -751,8 +751,23 @@ fn fixed_bytes(t: Ty) -> bool {
     t.kind == 5 && t.array_kind == 0 && t.element == U8 && t.storage == 0 && t.flags == 0 && t.count > 0
 }
 
+// A writer can begin by reinterpreting a wrapped u32 as i32. Keep
+// large literal arguments in bit form through both casts and the
+// signed group tests. The callee still executes the casts itself.
+fn wrapped_input(ir: IR, f: Node, param: Node) -> bool {
+    if param.ty != I64 || f.right < 0 || !writer(ir, f) { return false; }
+    let first = ir.nodes[f.right].first;
+    if first < 0 || ir.nodes[first].kind != N_VARIABLE || ir.nodes[first].right < 0 { return false; }
+    let outer = ir.nodes[ir.nodes[first].right];
+    if outer.kind != N_CAST || outer.ty != I32 || (outer.flags & F_WRAPPING_CAST) == 0 || outer.left < 0 { return false; }
+    let inner = ir.nodes[outer.left];
+    if inner.kind != N_CAST || inner.ty != U32 || (inner.flags & F_WRAPPING_CAST) == 0 || inner.left < 0 { return false; }
+    let arg = ir.nodes[inner.left];
+    return arg.kind == N_NAME && arg.symbol == param.symbol;
+}
+
 recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect: bool = false,
-                  shift_count: bool = false, updating: i64 = -1) {
+                  shift_count: bool = false, updating: i64 = -1, compact: bool = false) {
     let ir = c.ir;
     let n = ir.nodes[id];
     if n.coerced >= 0 { reject(ir, n, "implicit conversion"); }
@@ -950,7 +965,8 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             if rest != 0 { out.append(", "); }
         }
         out.append("])");
-    } else if n.kind == N_INTEGER && (n.ty == I64 || n.ty == U64) && n.integer > 8191 {
+    } else if n.kind == N_INTEGER && (n.ty == I64 || n.ty == U64) &&
+              (n.integer > 8191 || (compact && n.integer >= 64)) {
         var value = n.integer;
         var bits = 0;
         while (value & 1) != 0 {
@@ -1430,7 +1446,9 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                     let bits = (ir.nodes[param_id].ty == I64 || ir.nodes[param_id].ty == U64) && has_loop(ir, f);
                     if bits { out.append("S.apply(~S.narrow, S.word(64n), "); }
                     if widen { out.append("S.widen32("); }
-                    expr(c, arg_id, work, out);
+                    let compact = !bits && !widen && ir.nodes[arg_id].kind == N_INTEGER &&
+                                  wrapped_input(ir, f, ir.nodes[param_id]);
+                    expr(c, arg_id, work, out, false, false, -1, compact);
                     if widen { out.push(')'); }
                     if bits { out.push(')'); }
                 }

@@ -207,8 +207,24 @@ def narrowed(unchecked: Bool, width: Atom, value: Maybe<&2,Nat>) -> Value:
     case _ _ _:
       Fault{}
 
+def truncate32(bits: List<&2,Bool>) -> Value:
+  Good{Flags{B.truncate(32n,bits)}}
+
+def compact_narrow(value: Atom, width: Atom) -> Value:
+  match value width:
+    case Limit{sign,k} Word{32n}: truncate32(B.endpoint(sign,k))
+    case Power{k} Word{32n}: truncate32(B.unit64(k))
+    case Flags{bits} Word{32n}: truncate32(bits)
+    case _ _: Fault{}
+
+def narrow_or(a: Maybe<&2,Nat>,width: Atom,value: Atom) -> Value:
+  match a:
+    case Some{x}: narrowed(True{},width,Some{x})
+    case None{}: compact_narrow(value,width)
+
 def narrow(width: Atom, value: Atom) -> Value:
-  narrowed(True{},width,scalar(value))
+  +value = value
+  narrow_or(scalar(value),width,value)
 
 def shr(value: Atom, count: Atom) -> Value:
   match value count:
@@ -222,10 +238,16 @@ def shr(value: Atom, count: Atom) -> Value:
 def signed_shift(+x: Nat, +n: Nat) -> Nat:
   B.fill(Z.high(63n,x),Nat.sub(64n,n),n,B.high(n,x))
 
+def shifted_flags(+bits: List<&2,Bool>,+n: Nat) -> Value:
+  within(Nat.is_lt(n,64n),Good{Flags{B.pad(64n,B.at(63n,bits),B.skip(n,bits))}})
+
 def shr_signed(value: Atom, count: Atom) -> Value:
   match value count:
     case Word{x} Word{n}:
       word(signed_shift(x,n))
+    case Limit{sign,k} Word{n}: shifted_flags(B.endpoint(sign,k),n)
+    case Power{k} Word{n}: shifted_flags(B.unit64(k),n)
+    case Flags{bits} Word{n}: shifted_flags(bits,n)
     case _ _:
       Fault{}
 
@@ -410,10 +432,22 @@ def write_groups(bytes: List<&2,Nat>, xs: List<&2,Nat>, +at: Nat) -> Value:
       Good{Pair{View{0n,count(xs),xs},Word{at}}}
     case b <> rest: write_groups(rest,replace_byte(xs,at,b),1n+at)
 
+def compact_groups(signed: Bool, xs: List<&2,Nat>, n: Nat, +at: Nat, bits: List<&2,Bool>) -> Value:
+  match signed:
+    case True{}:
+      within(Nat.is_lt(9n+at,n),write_groups(B.signed_groups(bits),xs,at))
+    case False{}: Fault{}
+
 def slice_groups(signed: Bool, out: Value, offset: Value, value: Value) -> Value:
   match out offset value:
     case Good{View{0n,n,xs}} Good{Word{+at}} Good{Word{x}}:
       within(Nat.is_lt(9n+at,n),write_groups(immediate(signed,x),xs,at))
+    case Good{View{0n,n,xs}} Good{Word{at}} Good{Limit{sign,k}}:
+      compact_groups(signed,xs,n,at,B.endpoint(sign,k))
+    case Good{View{0n,n,xs}} Good{Word{at}} Good{Power{k}}:
+      compact_groups(signed,xs,n,at,B.unit64(k))
+    case Good{View{0n,n,xs}} Good{Word{at}} Good{Flags{bits}}:
+      compact_groups(signed,xs,n,at,bits)
     case _ _ _: Fault{}
 
 # A fixed local initialized by [0; n+1], then assigned at index zero.
@@ -507,6 +541,8 @@ def widen32(v: Value) -> Value:
   match v:
     case Good{Word{n}}:
       word(B.extend(31n, 32n, n))
+    case Good{Flags{bits}}:
+      Good{Flags{B.signed32(bits)}}
     case _:
       Fault{}
 
@@ -1637,10 +1673,21 @@ def seeded(width: Nat, bits: List<&2,Bool>, x: Nat) -> Nat:
     case 1n+y:
       pattern_xor(width,bits,1n+y)
 
+def below64(top: Nat, width: Nat, bound: Nat, bits: List<&2,Bool>) -> Value:
+  match bound:
+    case 64n: bit(B.fits_below(top,6n,B.truncate(width,bits)))
+    case _: Fault{}
+
 # Preserve a union of named flags in bit form. Converting intermediate
 # masks to unary naturals can exhaust the kernel before the next OR.
 def combine(b: Value, op: Op, xs: List<&2,Bool>) -> Value:
   match b op:
+    case Good{Limit{True{},k}} SignedGe{}:
+      bit(B.fits_above(k,B.truncate(64n,xs)))
+    case Good{Power{k}} SignedLt{}:
+      bit(B.fits_below(63n,k,B.truncate(64n,xs)))
+    case Good{Word{n}} BitAnd{+width}:
+      word(B.value(B.intersect(B.truncate(width,xs),B.digits(width,n))))
     case Good{Word{n}} Eq{}:
       bit(B.matches(xs,n))
     case Good{Word{n}} Ne{}:
@@ -1661,6 +1708,8 @@ def combine(b: Value, op: Op, xs: List<&2,Bool>) -> Value:
       Good{Flags{B.union(xs,B.unit64(n))}}
     case Good{Flags{ys}} BitOr{64n}:
       Good{Flags{B.union(xs,ys)}}
+    case Good{Word{n}} SignedLt{}: below64(63n,64n,n,xs)
+    case Good{Word{n}} SignedLt32{}: below64(31n,32n,n,xs)
     case _ _:
       Fault{}
 
@@ -1738,6 +1787,16 @@ def boundary_action(op: Op,low: Bool,k: Nat,v: Atom) -> Value:
       match v:
         case Word{y}: endpoint_divide(low,check,k,y)
         case _: Fault{}
+    case SignedGe{}:
+      match v:
+        case Limit{True{},n}: bit(B.fits_above(n,B.endpoint(low,k)))
+        case value: Bool.pick(Value,low,against_zero(Good{value},SignedGe{},k),Fault{})
+    case SignedLt{}:
+      match v:
+        case Power{n}: bit(B.fits_below(63n,n,B.endpoint(low,k)))
+        case Word{64n}: bit(B.fits_below(63n,6n,B.endpoint(low,k)))
+        case value: Bool.pick(Value,low,against_zero(Good{value},SignedLt{},k),Fault{})
+    case BitAnd{width}: combine(Good{v},BitAnd{width},B.endpoint(low,k))
     case other:
       match low:
         case True{}: against_zero(Good{v},other,k)

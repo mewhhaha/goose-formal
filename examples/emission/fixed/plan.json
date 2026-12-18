@@ -1,0 +1,6 @@
+[
+  {"function":"cg_allocator_body","module":"codegen.goose","proofs":"allocator","contracts":"../slice-signed/conditions.json"},
+  {"function":"cg_float_wrap_body","module":"codegen.goose","proofs":"float-wrap","contracts":"../slice-signed/conditions.json"},
+  {"function":"cg_header_publish_body","module":"codegen.goose","proofs":"header-publish","contracts":"../slice-signed/conditions.json"},
+  {"function":"cg_prefix_mapping_body","module":"codegen.goose","proofs":"prefix-mapping"}
+]

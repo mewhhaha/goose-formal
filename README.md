@@ -319,6 +319,34 @@ s=../goose-to-wasm/selfhost
   --module "$s/wasm.goose" --wasm -O2
 ```
 
+### Long sequences of writer calls
+
+The [fixed writer examples](examples/emission/fixed) check the compiler's
+allocator, floating conversion, header publication and prefix mapping
+body writers. Each source law preserves an arbitrary existing prefix
+and specifies the bytes appended by each call. The allocator emits
+72 bytes for 32-bit addresses and 73 for 64-bit addresses. The float
+writer emits 114 bytes. These laws describe the emitted instructions.
+Correctness of the arithmetic when those instructions run is a separate
+obligation.
+
+```sh
+s=../goose-to-wasm/selfhost
+./gooxedo batch "$s/main.goose" examples/emission/fixed/plan.json --coverage "$s"
+```
+
+For this source proof, `PROOF.bend` imports `./WriterTrace.bend`. The
+[generator](proof_writers.py) takes one literal byte list per call from
+`narrow()` and, for writers with a Boolean width flag, `wide()`.
+Use `Nil{}` when a call emits nothing. The current proof handles a
+sequence of direct calls on the leading output buffer with fixed loop
+bounds in the callees. It requires at least one such loop and no
+input-dependent traversal. [Bend checks](src/FixedWriter.bend) each
+intermediate buffer, the whole captured call tree, and the same tree
+with any callee conditions inserted. Full replay regenerates the proof.
+[Compact signed groups](src/CompactGroups.bend) agree with the integer
+encoder for every input bit list.
+
 ### Variable-length integers
 
 The [unsigned LEB128 writer](examples/emission/uleb) treats all 64 bits

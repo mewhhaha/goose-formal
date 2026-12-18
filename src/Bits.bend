@@ -914,3 +914,58 @@ def disjoin(width: Nat, a: Nat, b: Nat) -> Nat:
   match width:
     case 64n: word_or(64n,a,b)
     case +n: value(union(digits(n,a),digits(n,b)))
+
+# Compact signed immediates use the same low-bit-first representation
+# as flags. Materialize only a single payload group at a time.
+def endpoint(negative: Bool,+k: Nat) -> List<&2,Bool>:
+  match negative:
+    case True{}: zeros(k,ones(Nat.sub(64n,k)))
+    case False{}: truncate(64n,ones(k))
+
+def skip(n: Nat,bits: List<&2,Bool>) -> List<&2,Bool>:
+  match n bits:
+    case 0n rest: rest
+    case 1n+n Nil{}: Nil{}
+    case 1n+n b <> rest: skip(n,rest)
+
+def at(k: Nat,bits: List<&2,Bool>) -> Bool:
+  match k bits:
+    case _ Nil{}: False{}
+    case 0n b <> rest: b
+    case 1n+n b <> rest: at(n,rest)
+
+def pad(n: Nat,+sign: Bool,bits: List<&2,Bool>) -> List<&2,Bool>:
+  match n bits:
+    case 0n _: Nil{}
+    case 1n+k Nil{}: sign <> pad(k,sign,Nil{})
+    case 1n+k b <> rest: b <> pad(k,sign,rest)
+
+def uniform(+sign: Bool,bits: List<&2,Bool>) -> Bool:
+  match bits:
+    case Nil{}: True{}
+    case False{} <> rest: Bool.and(Bool.not(sign),uniform(sign,rest))
+    case True{} <> rest: Bool.and(sign,uniform(sign,rest))
+
+# Signed bounds against -2^k and 2^k depend on the bits above
+# the payload. The opposite sign always satisfies the bound.
+def fits_above(k: Nat,+bits: List<&2,Bool>) -> Bool:
+  Bool.or(Bool.not(at(63n,bits)),uniform(True{},skip(k,bits)))
+
+def fits_below(top: Nat,k: Nat,+bits: List<&2,Bool>) -> Bool:
+  Bool.or(at(top,bits),uniform(False{},skip(k,bits)))
+
+def signed32(+bits: List<&2,Bool>) -> List<&2,Bool>:
+  pad(64n,at(31n,bits),truncate(32n,bits))
+
+def payload(+sign: Bool,+bits: List<&2,Bool>) -> Nat:
+  value(pad(7n,sign,bits))
+
+def groups(room: Nat,+sign: Bool,+bits: List<&2,Bool>) -> List<&2,Nat>:
+  match room:
+    case 0n: Nil{}
+    case 1n+n:
+      +b = payload(sign,bits)
+      Bool.pick(List<&2,Nat>,uniform(sign,skip(6n,bits)),[b],(128n+b) <> groups(n,sign,skip(7n,bits)))
+
+def signed_groups(+bits: List<&2,Bool>) -> List<&2,Nat>:
+  groups(10n,at(63n,bits),truncate(64n,bits))

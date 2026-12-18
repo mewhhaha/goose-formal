@@ -3720,6 +3720,8 @@ with tempfile.TemporaryDirectory() as directory:
     automatic_table(work)
     dependent_queries(work)
     compact_masks(work)
+    import fixed_writers
+    fixed_writers.check_constants(work)
     layout_flags.verify()
     receiver_queries.verify()
     layout_choices.verify()
