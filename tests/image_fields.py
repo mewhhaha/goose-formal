@@ -137,10 +137,13 @@ def nested(path, ir, raw, caller, binary, indices):
     meta = target.metadata
     fold, search = meta["nested"]
     assert meta["calls"].count([fold, 2]) == 2 and meta["calls"].count([search, 2]) == 3
+    bindings = ROOT / "examples/memo" / name.removeprefix("cc_") / "BINDINGS.bend"
+    shutil.copyfile(bindings, path / "BINDINGS.bend")
     quoted, _ = target.modules(caller, manual=True)
     (path / "Target.bend").write_text(quoted.partition("law execution:")[0])
     (path / "Checked.bend").write_text("import Base\nimport ./Target.bend as T\n"
-                                        "import ./LayoutChildren.bend as A\n")
+                                        "import ./LayoutChildren.bend as A\n"
+                                        "import ./LayoutSource.bend as S\n")
     run(path, "Checked.bend", "--verdict")
     run(path, "Checked.bend", "-o", "Caller.bendtt")
     compiled = (path / "Caller.bendtt").read_text()
@@ -171,6 +174,15 @@ def nested(path, ir, raw, caller, binary, indices):
             reject("instructions differ", kernel.audit_encoding, compiled, altered, meta)
         else:
             reject("instructions differ", kernel.audit_links, compiled, altered, meta)
+    # Lexical slots differ between the root and a nested call. Bind the
+    # size field to the wrong parameter, then change the padding symbol.
+    original = bindings.read_text()
+    for before, after in (("def size_owner() -> Nat:\n  ", "def size_owner() -> Nat:\n  1n+"),
+                          ("def pad_index() -> Nat:\n  10n", "def pad_index() -> Nat:\n  8n")):
+        assert original.count(before) == 1
+        (path / "BINDINGS.bend").write_text(original.replace(before, after))
+        run(path, "LayoutSource.bend", "--check-only", reject=True)
+    (path / "BINDINGS.bend").write_text(original)
     # The header has the original rows. A nested search must use the
     # mutable view at the site, retaining the revised state and reading
     # the correct column for each primitive type.
@@ -182,7 +194,7 @@ def nested(path, ir, raw, caller, binary, indices):
         run(path, "LayoutChildren.bend", "--check-only", reject=True)
     (path / "Target.bend").write_text(original)
     print(f"Audited {len(functions)} bodies and {len(meta['calls'])} links for {name}, "
-          "rejected 14 changed bindings and two incorrect child execution views")
+          "rejected 14 changed links, two changed source bindings and two incorrect child execution views")
 
 
 def check(ir, root, checked, binary, indices):
@@ -190,6 +202,7 @@ def check(ir, root, checked, binary, indices):
         path = Path(work)
         for library in (ROOT / "src").glob("*.bend"):
             shutil.copyfile(library, path / library.name)
+        shutil.copyfile(ROOT / "examples/memo/image_fields/BINDINGS.bend", path / "BINDINGS.bend")
         body, entry, code = project(path, ir, root, checked)
         graph(path, body)
         challenge(ir, root, entry["descent"])

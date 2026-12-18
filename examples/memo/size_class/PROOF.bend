@@ -6,12 +6,11 @@ import ./Capture.bend as C
 import ./SizeResult.bend as R
 import ./SizeSource.bend as A
 import ./LAWS.bend as L
-import ./QueryAgreement.bend as Q
 import ./Safety.bend as Safety
 
 def translation(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+id: Nat) ->
   {M.run(xs,ys,id) == G.eval(C.tree(),C.inputs(xs,ys,id),S.Exact{}) : S.Value}:
-  Q.translation(xs,ys,id)
+  A.translation(xs,ys,id)
 
 def L.classifies(xs,ys,id):
   A.exact(xs,ys,id)

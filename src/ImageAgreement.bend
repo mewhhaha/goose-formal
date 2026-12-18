@@ -1,8 +1,7 @@
 import Base
+import ./BINDINGS.bend as N
 import ./Goose.bend as G
-import ./Model.bend as M
 import ./Semantics.bend as S
-import ./Capture.bend as C
 
 # The field scan and the direct child arm share the type budget.
 # Keep the ambient environment arbitrary through both inductions.
@@ -13,43 +12,43 @@ def Path() -> Type:
   @+env: G.Env -> S.Value
 
 def lower(+d: Nat, +links: Nat) -> Query():
-  +r => +key => +env => M.search0(S.schedule(d,1n+links),r,key)
+  +r => +key => +env => N.search(S.schedule(d,1n+links),r,key)
 
 def upper(+p: S.Policy,+code: G.Expr) -> Query():
   +r => +key => +env =>
-    S.seq(r,S.seq(key,G.execute(code,G.Bind{1n,key,G.Bind{0n,r,env}},p)))
+    S.seq(r,S.seq(key,G.execute(code,G.Bind{N.image_id(),key,G.Bind{N.image_owner(),r,env}},p)))
 
 def Call(+p: S.Policy,+d: Nat,+links: Nat, +code: G.Expr) -> Data:
   {lower(d,links) == upper(p,code) : Query()}
 
 def read() -> G.Expr:
-  G.Index{G.Member{0n,4n},G.Name{3n}}
+  G.Index{G.Member{N.image_owner(),4n},G.Name{N.image_cursor()}}
 
 def loop(n: Nat, child: G.Expr) -> G.Expr:
-  call : G.Expr = G.Call{0n,G.Let{0n,G.Name{0n},G.Let{1n,G.Widen32{G.Member{4n,10n}},child}}}
-  pad : G.Expr = G.Binary{S.BitAnd{64n},G.Member{4n,1n},G.NamedPower{8n,19n}}
+  call : G.Expr = G.Call{N.image_index(),G.Let{N.image_owner(),G.Name{N.image_owner()},G.Let{N.image_id(),G.Widen32{G.Member{N.image_row(),10n}},child}}}
+  pad : G.Expr = G.Binary{S.BitAnd{64n},G.Member{N.image_row(),1n},G.NamedPower{N.pad_index(),19n}}
   hit : G.Expr = G.Binary{S.And{},G.Binary{S.Eq{},pad,G.Integer{0n}},call}
-  G.walk(n,3n,G.Binary{S.SignedGe{},G.Name{3n},G.Integer{0n}},
-    G.Let{4n,read(),hit},G.Let{4n,read(),G.Block{G.Return{G.Boolean{True{}}}}},
-    G.Let{4n,read(),G.Widen32{G.Member{4n,6n}}},G.Return{G.Boolean{False{}}})
+  G.walk(n,N.image_cursor(),G.Binary{S.SignedGe{},G.Name{N.image_cursor()},G.Integer{0n}},
+    G.Let{N.image_row(),read(),hit},G.Let{N.image_row(),read(),G.Block{G.Return{G.Boolean{True{}}}}},
+    G.Let{N.image_row(),read(),G.Widen32{G.Member{N.image_row(),6n}}},G.Return{G.Boolean{False{}}})
 
 def scan(+n: Nat, +d: Nat, +links: Nat) -> Path():
-  +env => M.search0(S.passes(n,S.schedule(d,1n+links)),G.lookup(env,0n),G.lookup(env,3n))
+  +env => N.search(S.passes(n,S.schedule(d,1n+links)),G.lookup(env,N.image_owner()),G.lookup(env,N.image_cursor()))
 
 def walk(+p: S.Policy,+n: Nat, +code: G.Expr) -> Path():
   +env => G.execute(loop(n,code),env,p)
 
 def turn(child: Query(), next: Path()) -> Path():
   +e =>
-    +r = G.lookup(e,0n)
-    +i = G.lookup(e,3n)
+    +r = G.lookup(e,N.image_owner())
+    +i = G.lookup(e,N.image_cursor())
     +v = S.apply(~S.index,S.member(r,4n),i)
     pad = S.binary(S.BitAnd{64n},S.Exact{},S.member(v,1n),S.power(19n))
     active = S.binary(S.Eq{},S.Exact{},pad,S.word(0n))
-    hit = S.binary(S.And{},S.Exact{},active,child(r,S.widen32(S.member(v,10n)),G.Bind{4n,v,e}))
+    hit = S.binary(S.And{},S.Exact{},active,child(r,S.widen32(S.member(v,10n)),G.Bind{N.image_row(),v,e}))
     +advance = S.seq(v,S.widen32(S.member(v,6n)))
     S.choose(S.binary(S.SignedGe{},S.Exact{},i,S.word(0n)),
-      S.choose(S.seq(v,hit),S.seq(v,S.bit(True{})),S.seq(advance,next(G.Bind{3n,advance,e}))),
+      S.choose(S.seq(v,hit),S.seq(v,S.bit(True{})),S.seq(advance,next(G.Bind{N.image_cursor(),advance,e}))),
       S.bit(False{}))
 
 def one(+n: Nat, +d: Nat, +links: Nat) ->
@@ -79,22 +78,27 @@ def body(tree: G.Expr) -> G.Expr:
     case G.Block{G.Ranked{_,_,_,x}}: x
     case _: G.Abort{}
 
+# Retain the checked owner and both budgets when the body is reused.
+def ranked() ->
+  {N.image() == G.Block{G.Ranked{N.image_owner(),5n,4n,body(N.image())}} : G.Expr}:
+  {==}
+
 def emitted(d: Nat,+links: Nat) -> G.Expr:
-  G.descend(d,links,body(C.tree()))
+  G.descend(d,links,body(N.image()))
 
 def extend(child: Query(), path: Path()) -> Query():
   +r => +key => +env =>
     +row = S.apply(~S.index,S.member(r,5n),key)
-    +e : G.Env = G.Bind{2n,row,G.Bind{1n,key,G.Bind{0n,r,env}}}
-    M.begin0(r,key,+x => +y => child(x,y,e),
-      +i => path(G.Bind{3n,i,G.Bind{3n,S.boundary(True{},0n),e}}))
+    +e : G.Env = G.Bind{N.image_type(),row,G.Bind{N.image_id(),key,G.Bind{N.image_owner(),r,env}}}
+    N.begin(r,key,+x => +y => child(x,y,e),
+      +i => path(G.Bind{N.image_cursor(),i,G.Bind{N.image_cursor(),S.boundary(True{},0n),e}}))
 
 def begin(+d: Nat, +links: Nat) ->
   {lower(1n+d,links) == extend(lower(d,links),scan(links,d,links)) : Query()}:
   {==}
 
 def region(p: S.Policy,+links: Nat,+child: G.Expr) ->
-  {upper(p,G.Block{G.plug(body(C.tree()),links,child)}) == extend(upper(p,child),walk(p,links,child)) : Query()}:
+  {upper(p,G.Block{G.plug(body(N.image()),links,child)}) == extend(upper(p,child),walk(p,links,child)) : Query()}:
   match p:
     case S.Exact{}: {==}
     case S.Modulo{_}: {==}
@@ -114,18 +118,3 @@ def theorem(+p: S.Policy,depth: Nat,+links: Nat) -> Call(p,depth,links,emitted(d
 
 def owner(xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>) -> S.Value:
   S.put(4n,S.table(xs),S.put(5n,S.table(ys),S.blank()))
-
-def agree(+p: S.Policy,+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat) ->
-  {M.search0(S.schedule(1n+S.rows(ys),1n+(1n+S.rows(xs))),owner(xs,ys),S.word(i)) ==
-   G.eval(C.tree(),C.inputs(xs,ys,i),p) : S.Value}:
-  +r = owner(xs,ys)
-  +d = S.visits(S.member(r,5n))
-  +n = S.visits(S.member(r,4n))
-  %theorem(p,d,n) :
-    {lower(d,n,r,S.word(i),G.EmptyEnv{}) == _(r,S.word(i),G.EmptyEnv{}) : S.Value}
-  {==}
-
-def translation(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat) ->
-  {M.run(xs,ys,i) == S.predicate(G.eval(C.tree(),C.inputs(xs,ys,i),S.Exact{})) : Maybe<&2,Bool>}:
-  %agree(S.Exact{},xs,ys,i) : {M.run(xs,ys,i) == S.predicate(_) : Maybe<&2,Bool>}
-  {==}

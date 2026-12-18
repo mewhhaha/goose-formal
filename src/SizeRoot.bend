@@ -1,10 +1,10 @@
 import Base
+import ./BINDINGS.bend as N
 import ./Bits.bend as B
 import ./SizePlan.bend as P
 import ./SizeClass.bend as D
 import ./Semantics.bend as S
 import ./Goose.bend as G
-import ./Capture.bend as Q
 import ./Signed.bend as Z
 
 def test(left: S.Value,right: S.Value) -> S.Value:
@@ -25,10 +25,10 @@ def check(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat,inside
   S.bind(S.within(inside,S.Good{S.Row{S.row_at(ys,i)}}),+row => declaration(xs,row))
 
 def invoke(helper: G.Expr,p: S.Policy,r: S.Value,i: Nat) -> S.Value:
-  G.execute(helper,G.Bind{14n,S.word(i),G.Bind{13n,r,G.EmptyEnv{}}},p)
+  G.execute(helper,G.Bind{N.root_id(),S.word(i),G.Bind{N.root_owner(),r,G.EmptyEnv{}}},p)
 
 def expand(+p: S.Policy,+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat) ->
-  {invoke(Q.body2(),p,P.input(xs,ys),i) ==
+  {invoke(N.root(),p,P.input(xs,ys),i) ==
     S.choose(S.bit(Cmp.is_lt(Z.compare(i,0n))),S.bit(False{}),check(xs,ys,i,Nat.is_lt(i,S.rows(ys)))) : S.Value}:
   match p:
     case S.Exact{}: {==}
@@ -124,7 +124,7 @@ def level(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat,+a: D.
 
 def promote_class(+p: S.Policy,+xs: List<&2,List<&2,Nat>>, +i: Nat,+reply: D.Reply,
                   sign: {Cmp.is_lt(Z.compare(i,0n)) == False{} : Bool}) ->
-  {promote(Q.body2(),p,i,D.value(xs,reply)) == D.value(xs,D.override(xs,i,reply)) : S.Value}:
+  {promote(N.root(),p,i,D.value(xs,reply)) == D.value(xs,D.override(xs,i,reply)) : S.Value}:
   match reply:
     case D.Failed{}: {==}
     case D.Sized{+a,+ys}:
@@ -133,7 +133,7 @@ def promote_class(+p: S.Policy,+xs: List<&2,List<&2,Nat>>, +i: Nat,+reply: D.Rep
       +v = D.value(xs,D.override(xs,i,D.Sized{a,ys}))
       +neg = Cmp.is_lt(Z.compare(i,0n))
       +n = S.word(D.size(a))
-      %Equal.sym(S.Value,invoke(Q.body2(),p,r,i),
+      %Equal.sym(S.Value,invoke(N.root(),p,r,i),
         S.choose(S.bit(neg),S.bit(False{}),check(xs,ys,i,inside)),expand(p,xs,ys,i)) :
         {lift(n,r,_) == v : S.Value}
       %Equal.sym(Bool,neg,False{},sign) :

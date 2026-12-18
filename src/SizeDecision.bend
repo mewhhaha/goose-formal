@@ -1,4 +1,5 @@
 import Base
+import ./BINDINGS.bend as N
 import ./Bits.bend as B
 import ./SizePlan.bend as P
 import ./SizeClass.bend as D
@@ -75,7 +76,7 @@ def use(+helper: G.Expr,+fields: G.Expr,+s: S.Schedule,+p: S.Policy,
         +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,
         +i: Nat,+e: G.Env,+j: D.Cursor,+a: D.Class,ih: P.Walk(fields,s,p,xs),
         rule: R.Rule(helper,p,xs,i),
-        r: {G.lookup(e,0n) == P.input(xs,ys) : S.Value},
+        r: {G.lookup(e,N.size_owner()) == P.input(xs,ys) : S.Value},
         sign: {Cmp.is_lt(Z.compare(i,0n)) == False{} : Bool}) ->
   {R.promote(helper,p,i,G.execute(fields,A.env(D.index(j),S.word(D.size(a)),e),p)) ==
     D.value(xs,D.path(s,p,xs,ys,i,D.Fields{j,a})) : S.Value}:
@@ -89,7 +90,7 @@ def start(+helper: G.Expr,+fields: G.Expr,+s: S.Schedule,+p: S.Policy,
           +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,
           +i: Nat,+e: G.Env,+j: D.Cursor,+a: D.Class,ih: P.Walk(fields,s,p,xs),
           rule: R.Rule(helper,p,xs,i),
-          r: {G.lookup(e,0n) == P.input(xs,ys) : S.Value},
+          r: {G.lookup(e,N.size_owner()) == P.input(xs,ys) : S.Value},
           sign: {Cmp.is_lt(Z.compare(i,0n)) == False{} : Bool}) ->
   {A.walk(helper,fields,p,i,e,S.word(D.size(a)),D.index(j)) ==
    D.value(xs,D.path(s,p,xs,ys,i,D.Fields{j,a})) : S.Value}:
@@ -125,7 +126,7 @@ def fallback(+helper: G.Expr,+fields: G.Expr,+s: S.Schedule,+p: S.Policy,
              +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,
              +i: Nat,+e: G.Env,+kind: Nat,+d: Nat,ih: P.Walk(fields,s,p,xs),
              rule: R.Rule(helper,p,xs,i),
-             r: {G.lookup(e,0n) == P.input(xs,ys) : S.Value},
+             r: {G.lookup(e,N.size_owner()) == P.input(xs,ys) : S.Value},
              sign: {Cmp.is_lt(Z.compare(i,0n)) == False{} : Bool}) ->
   {A.walk(helper,fields,p,i,e,S.choose(S.bit(Nat.is_eq(kind,9n)),S.word(1n),S.word(0n)),
     A.cursor(xs,S.word(kind),S.word(d))) ==
@@ -155,7 +156,7 @@ def tree(+helper: G.Expr,+fields: G.Expr,+s: S.Schedule,+p: S.Policy,
          +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,
          +i: Nat,+e: G.Env,+row: List<&2,Nat>,ih: P.Walk(fields,s,p,xs),
          rule: R.Rule(helper,p,xs,i),
-         r: {G.lookup(e,0n) == P.input(xs,ys) : S.Value},
+         r: {G.lookup(e,N.size_owner()) == P.input(xs,ys) : S.Value},
          sign: {Cmp.is_lt(Z.compare(i,0n)) == False{} : Bool}) ->
   {read(helper,fields,s,p,xs,ys,i,e,row,True{}) == D.value(xs,D.path(s,p,xs,ys,i,D.choose(xs,row))) : S.Value}:
   +k = S.cell(row,0n)
@@ -199,7 +200,7 @@ def classify(+helper: G.Expr,+fields: G.Expr,+s: S.Schedule,+p: S.Policy,
              +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,
              +i: Nat,+e: G.Env,ih: P.Walk(fields,s,p,xs),
              rule: R.Rule(helper,p,xs,i),
-             r: {G.lookup(e,0n) == P.input(xs,ys) : S.Value},
+             r: {G.lookup(e,N.size_owner()) == P.input(xs,ys) : S.Value},
              sign: {Cmp.is_lt(Z.compare(i,0n)) == False{} : Bool},
              inside: {Nat.is_lt(i,S.rows(ys)) == True{} : Bool}) ->
   {A.compute(helper,fields,p,xs,ys,i,e,S.word(i)) ==

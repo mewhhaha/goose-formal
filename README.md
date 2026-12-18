@@ -1588,6 +1588,15 @@ for `laws/FUNCTION.bend`. It copies the selected statement to
 For example, the [cursor batch](examples/cursors.json) uses one proof
 script and a separate statement for each function.
 
+A proof directory can include `BINDINGS.bend` for names that differ
+between call sites. For example, the
+[size query](examples/memo/size_class/BINDINGS.bend) and its
+[caller](examples/memo/image_type/BINDINGS.bend) refer to different
+local slots and helper names. The same [induction](src/SizeMeaning.bend)
+uses each set of definitions. Bend checks the resulting equalities
+against the generated terms. Gooxedo hashes these definitions per
+function and compares the originals and the archived files on replay.
+
 Every successful run must establish `Safety.total`. The verifier tries
 reduction and small boolean case splits automatically. If that fails,
 import `./Safety.bend as Safety` in your `PROOF.bend` and supply a witness.

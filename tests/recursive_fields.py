@@ -92,6 +92,7 @@ def check(ir, root, checked, binary, indices):
             else:
                 assert run.returncode == 0 and run.stdout.strip() == "ALL PROOFS CHECK", output[-600:]
 
+        shutil.copyfile(ROOT / "examples/memo/size_class/BINDINGS.bend", path / "BINDINGS.bend")
         shutil.copyfile(ROOT / "tests/ranked_scope.bend", path / "Scope.bend")
         verify(code, goal="Scope.bend")
         verify(code)

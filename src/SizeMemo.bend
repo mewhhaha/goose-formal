@@ -1,4 +1,5 @@
 import Base
+import ./BINDINGS.bend as N
 import ./Bits.bend as B
 import ./ListLinks.bend as L
 import ./MemoRows.bend as M
@@ -8,7 +9,6 @@ import ./SizeClass.bend as D
 import ./TwoBits.bend as U
 import ./Semantics.bend as S
 import ./Goose.bend as G
-import ./Capture.bend as Q
 
 def store(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat, +k: Nat, +v: Nat,
           ok: {Nat.is_lt(i,S.rows(ys)) == True{} : Bool}) ->
@@ -68,8 +68,8 @@ def encode(+p: S.Policy,c: S.Value) -> S.Value:
   S.convert_unsigned(True{},p,32n,S.calculate(S.Plus{},False{},p,c,S.word(1n)))
 
 def call(+p: S.Policy,+r: S.Value,+i: Nat,+v: S.Value) -> S.Value:
-  S.seq(r,S.seq(v,G.execute(Q.body3(),G.Bind{20n,v,G.Bind{19n,S.word(0n),
-    G.Bind{18n,S.word(i),G.Bind{17n,r,G.EmptyEnv{}}}}},p)))
+  S.seq(r,S.seq(v,G.execute(N.setter(),G.Bind{N.set_value(),v,G.Bind{N.set_shift(),S.word(0n),
+    G.Bind{N.set_id(),S.word(i),G.Bind{N.set_owner(),r,G.EmptyEnv{}}}}},p)))
 
 def save(+p: S.Policy,+i: Nat,result: S.Value) -> S.Value:
   S.chain(result,+pair =>

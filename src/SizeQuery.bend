@@ -1,4 +1,5 @@
 import Base
+import ./BINDINGS.bend as N
 import ./SizeRoot.bend as R
 import ./Bits.bend as B
 import ./MemoRows.bend as M
@@ -9,7 +10,6 @@ import ./SizeDecision.bend as C
 import ./SizeMemo.bend as H
 import ./Semantics.bend as S
 import ./Goose.bend as G
-import ./Capture.bend as Q
 import ./Signed.bend as Z
 
 def encode(hit: Maybe<&2,D.Class>) -> S.Value:
@@ -59,8 +59,8 @@ def miss(+s: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2,Nat>>, +ys: List<&2,Li
     result(s,p,xs,ys,i,False{},True{},True{},None{}) : S.Value}:
   +base = A.base(P.environment(xs,ys,i,e),S.word(0n),S.word(i))
   +reply = D.path(s,p,xs,ys,i,D.choose(xs,S.row_at(ys,i)))
-  +computed = A.compute(Q.body2(),P.code(s),p,xs,ys,i,base,S.word(i))
-  %Equal.sym(S.Value,computed,D.value(xs,reply),C.classify(Q.body2(),P.code(s),s,p,xs,ys,i,base,ih,
+  +computed = A.compute(N.root(),P.code(s),p,xs,ys,i,base,S.word(i))
+  %Equal.sym(S.Value,computed,D.value(xs,reply),C.classify(N.root(),P.code(s),s,p,xs,ys,i,base,ih,
     +r => nonnegative => R.promote_class(p,xs,i,r,nonnegative),{==},sign,inside)) :
     {H.save(p,i,_) == D.value(xs,D.write(i,reply)) : S.Value}
   H.commit(p,xs,i,reply,width)
@@ -93,7 +93,7 @@ def simulate(+s: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,ih: P.Fields
     +raw = S.within(fits,S.word(B.low(32n,i)))
     +hit = D.lookup(ys,i)
     +want = result(s,p,xs,ys,i,neg,ok,fits,hit)
-    %Equal.sym(S.Value,G.execute(G.Block{Q.region0(fields)},env,p),
+    %Equal.sym(S.Value,G.execute(G.Block{N.region(fields)},env,p),
       A.begin(fields,p,xs,ys,i,env,neg,ok,A.read(ys,i,ok,tag)),A.split(fields,p,xs,ys,i,e)) :
       {_ == want : S.Value}
     %Equal.sym(S.Value,tag,raw,cast(p,i)) :

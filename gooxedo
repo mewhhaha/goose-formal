@@ -78,6 +78,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "SizeExecution.bend", "LayoutSchedule.bend",
                      "ImageExecution.bend",
                      "LayoutChildren.bend",
+                     "ImageMeaning.bend", "SizeMeaning.bend", "LayoutSource.bend",
                      "ArrayCalls.bend", "ArrayCompare.bend", "ArrayFrame.bend", "ArrayGuard.bend",
                      "ArrayResult.bend", "CallPath.bend",
                      "ArrayDecision.bend", "ArrayChoice.bend", "ArrayRange.bend", "ArraySource.bend",
@@ -330,6 +331,8 @@ def hashes(folder, target, version, contracts):
     if target is None:
         optional += WASM_FILES
     helpers = [name for name in (*PROOF_LIBRARY, *EXAMPLE_LIBRARIES, *optional) if (folder / name).exists()]
+    if (folder / "BINDINGS.bend").exists():
+        helpers.append("BINDINGS.bend")
     if target and (folder / "BACKEND.bend").exists():
         helpers.append("BACKEND.bend")
     if version >= 4:
@@ -358,7 +361,8 @@ def proof_file(directory, name, function):
 
 def copy_helpers(folder):
     """Include transitive proof dependencies from the library allowlist."""
-    pending = [folder / name for name in (*USER_PROOFS, "BACKEND.bend", "CALLS.bend", "Verify.bend", "Model.bend")
+    pending = [folder / name for name in (*USER_PROOFS, "BINDINGS.bend", "BACKEND.bend", "CALLS.bend",
+                                         "Verify.bend", "Model.bend")
                if (folder / name).is_file()]
     available = {*EXAMPLE_LIBRARIES, *WASM_FILES, *SUPPORT_FILES}
     while pending:
@@ -512,6 +516,10 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
     if not generate:
         for name in USER_PROOFS:
             shutil.copyfile(proof_file(proofs, name, receipt["function"]), folder / name)
+        # Optional site-specific definitions for shared proof libraries.
+        # Treat these like any other part of the proof on replay.
+        if (proofs / "BINDINGS.bend").is_file():
+            shutil.copyfile(proofs / "BINDINGS.bend", folder / "BINDINGS.bend")
     copy_helpers(folder)
     return bend, tool, contracts, law_source
 
@@ -908,7 +916,7 @@ def original_request(receipt):
         # reproduce() regenerates the proof scripts and compares every hash.
         compare(receipt["artifacts_sha256"]["LAWS.bend"], digest(proofs.read_bytes()), "LAWS.bend")
     elif proofs is not None:
-        for name in (*USER_PROOFS, "BACKEND.bend", "CALLS.bend"):
+        for name in (*USER_PROOFS, "BINDINGS.bend", "BACKEND.bend", "CALLS.bend"):
             if name in receipt["artifacts_sha256"]:
                 actual = proof_file(proofs, name, receipt["function"])
                 compare(receipt["artifacts_sha256"][name], digest(actual.read_bytes()), name)

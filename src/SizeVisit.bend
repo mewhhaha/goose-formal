@@ -1,11 +1,10 @@
 import Base
+import ./BINDINGS.bend as N
 import ./FieldAgreement.bend as F
 import ./SizePlan.bend as P
 import ./SizeClass.bend as D
 import ./Goose.bend as G
-import ./Model.bend as M
 import ./Semantics.bend as S
-import ./Bits.bend as B
 
 def push(+state: S.Value,next: G.Expr,env: G.Env,p: S.Policy) -> S.Value:
   S.seq(state,S.seq(S.second(state),S.seq(S.first(S.first(state)),
@@ -13,14 +12,14 @@ def push(+state: S.Value,next: G.Expr,env: G.Env,p: S.Policy) -> S.Value:
 
 def turn(sub: G.Expr,rest: G.Expr,+p: S.Policy,+env: G.Env,
          +r: S.Value,+i: S.Value,+a: S.Value) -> S.Value:
-  +row = M.read0(r,i,a)
-  +key = M.key0(r,i,a,row)
-  child = S.seq(r,S.seq(key,G.execute(sub,G.Bind{1n,key,G.Bind{0n,r,G.Bind{9n,row,env}}},p)))
-  S.choose(M.test0(r,i,a),push(M.adjust0(r,i,a,child),rest,env,p),S.apply(~S.pair,a,r))
+  +row = N.read(r,i,a)
+  +key = N.key(r,i,a,row)
+  child = S.seq(r,S.seq(key,G.execute(sub,G.Bind{N.size_id(),key,G.Bind{N.size_owner(),r,G.Bind{N.size_row(),row,env}}},p)))
+  S.choose(N.test(r,i,a),push(N.adjust(r,i,a,child),rest,env,p),S.apply(~S.pair,a,r))
 
 def split(+sub: G.Expr,+rest: G.Expr,+p: S.Policy,+env: G.Env) ->
   {G.execute(P.visit(sub,rest),env,p) ==
-    turn(sub,rest,p,env,G.lookup(env,0n),G.lookup(env,8n),G.lookup(env,7n)) : S.Value}:
+    turn(sub,rest,p,env,G.lookup(env,N.size_owner()),G.lookup(env,N.size_cursor()),G.lookup(env,N.size_class())) : S.Value}:
   match p:
     case S.Exact{}: {==}
     case S.Modulo{m}: {==}
@@ -72,7 +71,7 @@ def work(+region: G.Expr,+sub: S.Schedule,+rest: S.Schedule,+p: S.Policy,+env: G
   +flags = S.apply(~S.column,tab,S.apply(~S.pair,row,S.word(1n)))
   +j = S.widen32(S.apply(~S.column,tab,S.apply(~S.pair,row,S.word(6n))))
   +active = S.binary(S.Eq{},S.Exact{},S.binary(S.BitAnd{64n},S.Exact{},flags,S.power(19n)),S.word(0n))
-  child = S.seq(k,G.execute(P.emit(region,sub),G.Bind{1n,k,G.Bind{0n,r,G.Bind{9n,row,env}}},p))
+  child = S.seq(k,G.execute(P.emit(region,sub),G.Bind{N.size_id(),k,G.Bind{N.size_owner(),r,G.Bind{N.size_row(),row,env}}},p))
   change = S.choose(active,combined(child,a),D.value(xs,D.Sized{a,ys}))
   push(S.seq(row,S.apply(~S.pair,change,j)),P.emit(region,rest),env,p)
 
@@ -80,7 +79,7 @@ def aligned(+region: G.Expr,+sub: S.Schedule,+rest: S.Schedule,+p: S.Policy,+env
             +ys: List<&2,List<&2,Nat>>, +a: D.Class,+i: Nat) ->
   {turn(P.emit(region,sub),P.emit(region,rest),p,env,P.input(xs,ys),S.word(i),S.word(D.size(a))) ==
     S.choose(S.bit(D.nonnegative(i)),work(region,sub,rest,p,env,xs,ys,a,
-      M.read0(P.input(xs,ys),S.word(i),S.word(D.size(a)))),D.value(xs,D.Sized{a,ys})) : S.Value}:
+      N.read(P.input(xs,ys),S.word(i),S.word(D.size(a)))),D.value(xs,D.Sized{a,ys})) : S.Value}:
   {==}
 
 def loaded(+region: G.Expr,+sub: S.Schedule,+rest: S.Schedule,+p: S.Policy,+env: G.Env,+xs: List<&2,List<&2,Nat>>,
@@ -91,14 +90,14 @@ def loaded(+region: G.Expr,+sub: S.Schedule,+rest: S.Schedule,+p: S.Policy,+env:
   +flags = S.within(ok,S.word(S.cell(row,1n)))
   +j = S.widen32(S.within(ok,S.word(S.cell(row,6n))))
   +active = S.binary(S.Eq{},S.Exact{},S.binary(S.BitAnd{64n},S.Exact{},flags,S.power(19n)),S.word(0n))
-  child = S.seq(k,G.execute(P.emit(region,sub),G.Bind{1n,k,G.Bind{0n,r,G.Bind{9n,S.word(i),env}}},p))
+  child = S.seq(k,G.execute(P.emit(region,sub),G.Bind{N.size_id(),k,G.Bind{N.size_owner(),r,G.Bind{N.size_row(),S.word(i),env}}},p))
   change = S.choose(active,combined(child,a),D.value(xs,D.Sized{a,ys}))
   push(S.apply(~S.pair,change,j),P.emit(region,rest),env,p)
 
 def load(+region: G.Expr,+sub: S.Schedule,+rest: S.Schedule,+p: S.Policy,+env: G.Env,+xs: List<&2,List<&2,Nat>>,
          +ys: List<&2,List<&2,Nat>>, +a: D.Class,+i: Nat,+ok: Bool,
          +inside: {Nat.is_lt(i,S.rows(xs)) == ok : Bool}) ->
-  {work(region,sub,rest,p,env,xs,ys,a,M.read0(P.input(xs,ys),S.word(i),S.word(D.size(a)))) ==
+  {work(region,sub,rest,p,env,xs,ys,a,N.read(P.input(xs,ys),S.word(i),S.word(D.size(a)))) ==
     S.within(ok,loaded(region,sub,rest,p,env,xs,ys,a,i,ok)) : S.Value}:
   match ok:
     case True{}:
@@ -124,7 +123,7 @@ def select(+xs: List<&2,List<&2,Nat>>,+active: Bool,+yes: D.Reply,+no: D.Reply) 
 def actual(+region: G.Expr,+sub: S.Schedule,+rest: S.Schedule,+p: S.Policy,+env: G.Env,+xs: List<&2,List<&2,Nat>>,
            +ys: List<&2,List<&2,Nat>>, +a: D.Class,+i: Nat) -> S.Value:
   row = S.row_at(xs,i)
-  G.execute(P.emit(region,sub),P.environment(xs,ys,D.wide(row,10n),G.Bind{9n,S.word(i),env}),p)
+  G.execute(P.emit(region,sub),P.environment(xs,ys,D.wide(row,10n),G.Bind{N.size_row(),S.word(i),env}),p)
 
 def advance(+sub: S.Schedule,+rest: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,
             +ys: List<&2,List<&2,Nat>>, +a: D.Class,+row: List<&2,Nat>) -> D.Reply:
@@ -143,7 +142,7 @@ def applied(+region: G.Expr,+sub: S.Schedule,+rest: S.Schedule,+p: S.Policy,+env
   +old : D.Reply = D.Sized{a,ys}
   +want = D.value(xs,advance(sub,rest,p,xs,ys,a,row))
   %Equal.sym(S.Value,actual(region,sub,rest,p,env,xs,ys,a,i),D.value(xs,child),
-    ih(ys,k,G.Bind{9n,S.word(i),env})) :
+    ih(ys,k,G.Bind{N.size_row(),S.word(i),env})) :
     {tail(region,rest,p,xs,env,row,S.choose(S.bit(test),combined(_,a),D.value(xs,old))) == want : S.Value}
   %Equal.sym(S.Value,combined(D.value(xs,child),a),D.value(xs,D.join(a,child)),maximum(xs,child,a)) :
     {tail(region,rest,p,xs,env,row,S.choose(S.bit(test),_,D.value(xs,old))) == want : S.Value}
@@ -186,7 +185,7 @@ def run(+region: G.Expr,+sub: S.Schedule,+rest: S.Schedule,+p: S.Policy,+env: G.
       +v = D.value(xs,D.run(S.Visit{sub,rest},p,xs,ys,D.At{i},a))
       +k = S.word(D.size(a))
       +orig = P.input(xs,ys)
-      +first = M.read0(orig,S.word(i),k)
+      +first = N.read(orig,S.word(i),k)
       +old = D.value(xs,D.Sized{a,ys})
       +code = turn(P.emit(region,sub),P.emit(region,rest),p,env,orig,S.word(i),k)
       +x = work(region,sub,rest,p,env,xs,ys,a,first)
@@ -205,9 +204,9 @@ def simulate(+region: G.Expr,+sub: S.Schedule,+rest: S.Schedule,+p: S.Policy,+xs
     +q = P.emit(region,sub)
     +next = P.emit(region,rest)
     +want = D.value(xs,D.run(S.Visit{sub,rest},p,xs,ys,at,a))
-    +x = G.lookup(env,0n)
-    +j = G.lookup(env,8n)
-    +k = G.lookup(env,7n)
+    +x = G.lookup(env,N.size_owner())
+    +j = G.lookup(env,N.size_cursor())
+    +k = G.lookup(env,N.size_class())
     %Equal.sym(S.Value,G.execute(P.visit(q,next),env,p),turn(q,next,p,env,x,j,k),split(q,next,p,env)) :
       {_ == want : S.Value}
     %Equal.sym(S.Value,x,P.input(xs,ys),r) : {turn(q,next,p,env,_,j,k) == want : S.Value}

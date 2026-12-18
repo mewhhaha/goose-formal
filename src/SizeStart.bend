@@ -1,13 +1,11 @@
 import Base
-import ./Bits.bend as B
+import ./BINDINGS.bend as N
 import ./MemoRows.bend as M
 import ./SizePlan.bend as P
-import ./SizeClass.bend as D
 import ./SizeRoot.bend as R
 import ./SizeMemo.bend as H
 import ./Semantics.bend as S
 import ./Goose.bend as G
-import ./Capture.bend as Q
 import ./Signed.bend as Z
 
 def read(+ys: List<&2,List<&2,Nat>>, +i: Nat, +inside: Bool, tag: S.Value) -> S.Value:
@@ -36,7 +34,7 @@ def cursor(xs: List<&2,List<&2,Nat>>, +kind: S.Value, +decl: S.Value) -> S.Value
   S.choose(yes,first,S.boundary(True{},0n))
 
 def env(j: S.Value,a: S.Value,e: G.Env) -> G.Env:
-  G.Bind{8n,j,G.Bind{7n,a,G.Bind{8n,S.boundary(True{},0n),e}}}
+  G.Bind{N.size_cursor(),j,G.Bind{N.size_class(),a,G.Bind{N.size_cursor(),S.boundary(True{},0n),e}}}
 
 def walk(helper: G.Expr,fields: G.Expr,+p: S.Policy,+i: Nat,e: G.Env,seed: S.Value,start: S.Value) -> S.Value:
   S.bind(seed,+a => S.bind(start,+j => R.promote(helper,p,i,G.execute(fields,env(j,a,e),p))))
@@ -69,17 +67,17 @@ def hit(r: S.Value,tag: S.Value) -> S.Value:
   S.apply(~S.pair,S.widen_unsigned(S.binary(S.WrapSub{32n},S.Exact{},tag,S.word(1n))),r)
 
 def base(env: G.Env,tag: S.Value,at: S.Value) -> G.Env:
-  G.Bind{7n,S.word(0n),G.Bind{6n,at,G.Bind{5n,tag,env}}}
+  G.Bind{N.size_class(),S.word(0n),G.Bind{N.size_at(),at,G.Bind{N.size_hit(),tag,env}}}
 
 def begin(fields: G.Expr,+p: S.Policy,+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,+i: Nat,
           e: G.Env,neg: Bool,ok: Bool,lookup: S.Value) -> S.Value:
   +r = P.input(xs,ys)
   S.choose(S.bit(neg),S.apply(~S.pair,S.word(0n),r),
     S.bind(lookup,+v => S.choose(unequal(v,0n),hit(r,v),
-      S.bind(fetch(ys,i,ok),+at => H.save(p,i,compute(Q.body2(),fields,p,xs,ys,i,base(e,v,at),at))))))
+      S.bind(fetch(ys,i,ok),+at => H.save(p,i,compute(N.root(),fields,p,xs,ys,i,base(e,v,at),at))))))
 
 def split(+fields: G.Expr,+p: S.Policy,+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,+i: Nat,+e: G.Env) ->
-  {G.execute(G.Block{Q.region0(fields)},P.environment(xs,ys,i,e),p) ==
+  {G.execute(G.Block{N.region(fields)},P.environment(xs,ys,i,e),p) ==
    begin(fields,p,xs,ys,i,P.environment(xs,ys,i,e),Cmp.is_lt(Z.compare(i,0n)),Nat.is_lt(i,S.rows(ys)),
     read(ys,i,Nat.is_lt(i,S.rows(ys)),S.cast32(p,S.word(i)))) : S.Value}:
   match p:
