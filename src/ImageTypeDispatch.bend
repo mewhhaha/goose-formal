@@ -66,7 +66,8 @@ def hit(+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: N
     case Some{D.Class2{}}: {==}
     case None{}:
       +k = key(ys,i)
-      F.pick(p,xs,ys,i,k,X.classify(xs,ys,i,p),Nat.is_eq(k,5n),open(S.row_at(ys,i)),search,valid,ok)
+      F.pick(v => E.save(p,i,v),xs,ys,i,k,X.classify(xs,ys,i,p),Nat.is_eq(k,5n),open(S.row_at(ys,i)),search,
+        +zs => +out => K.write(p,xs,zs,i,out,valid),ok)
 
 def split(+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,
           +skip: Bool,+inside: Bool,+fits: Bool,search: E.Search(),
