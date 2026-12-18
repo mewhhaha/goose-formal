@@ -28,6 +28,25 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## Address writers
+
+Full replay at `882a208` verified **393 of 2,803** compiler functions
+(14.02%) at `goose-to-wasm` commit `2ac9298`. Of these, 201 have no
+source entry condition and 192 have one. **2,410 remain unverified**,
+including 450 original M8 candidates.
+
+The [address constant](../examples/emission/address-const) chooses a
+signed constant writer by target width. The [offset addition](../examples/emission/address-add)
+also skips a zero offset. The [integer field writer](../examples/emission/integer-field)
+uses the selected output buffer. The [index scaling](../examples/emission/scale)
+proof checks the empty path, the shift choices and the multiplication
+fallback against the emitted Wasm.
+
+The run retained all 389 previous proofs and verified 369 calls,
+including 232 unconditional calls, 110 matching entry conditions and
+27 specializations. The 264 runtime cases, five programs and compiler
+self-build passed. Full replay took 1,353 seconds. M0 through M6 passed.
+
 ## Signed constants
 
 Full replay at `90733b7` verified **389 of 2,803** compiler functions
