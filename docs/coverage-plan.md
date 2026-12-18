@@ -61,7 +61,10 @@ raised replay to **328**, leaving 485 original M8 candidates.
 raised replay to **332**, leaving 482 original M8 candidates.
 [Cache round and input updates](manifest.md#cache-round-and-input-updates)
 raised replay to **335**, leaving 481 original M8 candidates.
-The next named proofs cover recursive layouts and cache hits.
+[Recursive size classification](manifest.md#recursive-size-classification)
+raised replay to **336**, leaving 481 original M8 candidates.
+M7 still needs the frame-size body and a proof that sound cache hits
+agree with fresh computation.
 
 The [milestones](implementation-plan.md#milestones-and-acceptance-criteria)
 define what counts. This plan orders the work across milestones. It keeps

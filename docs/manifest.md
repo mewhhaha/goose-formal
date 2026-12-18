@@ -28,6 +28,31 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## Recursive size classification
+
+At `4f7d02b`, Gooxedo replayed **336 of 2,803** functions (11.99%)
+on `goose-to-wasm` commit `2ac9298` at `-O2`. Of these, 173 have
+no source entry condition and 163 have one. **2,467 remain unverified**.
+All 336 accepted projections had source and optimized Wasm proofs.
+The original M8 set has 481 outstanding declarations.
+
+The [size class laws](../examples/memo/size_class/LAWS.bend)
+relate `cc_size_class` to an independent [three-class decision](../src/SizeClass.bend)
+with a cache. The [ranked layout condition](contracts.md#ranked-layouts)
+guarantees success. The [execution proof](../src/SizeWasm.bend)
+also covers faults. Writes preserve table length and cells outside
+the two memo columns. A hit can return stale data if its tag matches.
+Fresh computation from a valid cache and the body of `cc_frame_size`
+remain open in [M7](https://github.com/mewhhaha/goose-formal/issues/22).
+
+All 290 captured caller–callee pairs passed (178 unconditional, 86
+matching preconditions and 26 specialization calls). The 264 runtime
+cases, five compiled programs, compiler self-build and gates M0 through
+M6 passed. The compiler run took 587 seconds and replay took 729 seconds.
+The [layout tests](implementation-plan.md#checking-the-layout-equations-on-a-compiler-build)
+also exercised 30,774 queries on the compiler tables and 216 on
+constructed types. Observations of frame size earn no additional body proof.
+
 ## Cache round and input updates
 
 At `9702d1c`, Gooxedo replayed **335 of 2,803** functions (11.95%)

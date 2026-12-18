@@ -12,12 +12,11 @@ failure. Of these, 395 first fail in another function. They are already
 included in the 2,588. Keep this snapshot fixed throughout the plan.
 
 The [current coverage plan](coverage-plan.md) started at 229 replays.
-[Full replay at 335](manifest.md#cache-round-and-input-updates)
-retained the previous 332 proofs and passed all gates through M6.
-The next named targets are the two recursive layouts in M7. Their
-[cache writes](trust.md#editing-a-column-without-appending) have
-separate proofs. Correct hits still need a relation between cached
-values and the current type graph.
+[Full replay at 336](manifest.md#recursive-size-classification)
+retained the previous 335 proofs and passed all gates through M6.
+M7 includes a conditional proof of the recursive size-class body and
+separate proofs of the [cache writes](trust.md#editing-a-column-without-appending).
+The frame-size body and correct hits on a sound cache remain open.
 
 ## Milestones and acceptance criteria
 
