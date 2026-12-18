@@ -1185,7 +1185,10 @@ def compiler_runtime(name, folder):
           or name.startswith("guide_section_")):
         import output
         output.check(folder)
-    elif name == "wb_signed_op":
+    elif name in ("ws_count", "ws_len"):
+        import signed_ops
+        signed_ops.slice_size(folder)
+    elif name in ("wb_signed_op", "wb_i32", "wb_i64"):
         import signed_ops
         signed_ops.check(folder)
     elif name in ("wb_slice_s", "wb_slice_u"):

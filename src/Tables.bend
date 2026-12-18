@@ -1,5 +1,6 @@
 import Base
 import ./Bits.bend as B
+import ./Mask.bend as K
 import ./Bounds.bend as A
 import ./Signed.bend as Z
 import ./Semantics.bend as S
@@ -211,51 +212,6 @@ def row_field(xs,i,key):
   +i = i
   inspect(Nat.is_lt(i,S.rows(xs)),S.row_at(xs,i),key)
 
-# A sign extension followed by wrap selects the same low bits. This is
-# why an optimized row scale can consume the original i32 operand.
-def odd_offset(d: Nat, +x: Nat) ->
-  {B.odd(Nat.add(Z.twice(d),x)) == B.odd(x) : Bool}:
-  match d:
-    case 0n:
-      {==}
-    case 1n+n:
-      odd_offset(n,x)
-
-def half_offset(+d: Nat, +x: Nat) ->
-  {B.half(Nat.add(Z.twice(d),x)) == Nat.add(d,B.half(x)) : Nat}:
-  match d:
-    case 0n:
-      {==}
-    case 1n+n:
-      %half_offset(n,x) : {1n+B.half(Nat.add(Z.twice(n),x)) == 1n+_ : Nat}
-      {==}
-
-def low_offset(+width: Nat, +extra: Nat, +x: Nat) ->
-  {B.low(width,Nat.add(B.shift(width,extra),x)) == B.low(width,x) : Nat}:
-  match width:
-    case 0n:
-      {==}
-    case 1n+n:
-      +d = B.shift(n,extra)
-      +y = Nat.add(Z.twice(d),x)
-      %B.low_step(n,y) : {_ == B.low(1n+n,x) : Nat}
-      %B.low_step(n,x) : {B.push(B.odd(y),B.low(n,B.half(y))) == _ : Nat}
-      %odd_offset(d,x) :
-        {B.push(B.odd(y),B.low(n,B.half(y))) == B.push(_,B.low(n,B.half(x))) : Nat}
-      %low_offset(n,extra,B.half(x)) :
-        {B.push(B.odd(y),B.low(n,B.half(y))) == B.push(B.odd(y),_) : Nat}
-      %half_offset(d,x) :
-        {B.push(B.odd(y),B.low(n,B.half(y))) == B.push(B.odd(y),B.low(n,_)) : Nat}
-      {==}
-
-def low_fill(sign: Bool, +width: Nat, +extra: Nat, +x: Nat) ->
-  {B.low(width,B.fill(sign,width,extra,x)) == B.low(width,x) : Nat}:
-  match sign:
-    case True{}:
-      low_offset(width,Z.mask(extra),x)
-    case False{}:
-      {==}
-
 law wrapped_index:
   for +top: Nat
   for +extra: Nat
@@ -268,7 +224,7 @@ def wrapped_index(top,extra,x,fit):
   +x = x
   +extra = extra
   Equal.trans(Nat, B.low(1n+top,B.extend(top,extra,x)), B.low(1n+top,x), x,
-    low_fill(Z.high(top,x),1n+top,extra,x), B.recover(1n+top,x,fit))
+    K.low_fill(Z.high(top,x),1n+top,extra,x), B.recover(1n+top,x,fit))
 
 # Read from the new scratch state after memory.copy. An uninitialized
 # field, a failed transfer or a branch still in flight cannot be read.

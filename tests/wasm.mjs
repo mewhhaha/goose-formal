@@ -79,6 +79,39 @@ function lebBytes(word, signed = false) {
   return bytes;
 }
 
+// Put the instruction bytes emitted by the compiler in an exported
+// () -> i32/i64 body. The engine validates both the opcode and immediate.
+function runConstant(bits, bytes) {
+  const size = bytes.length + 2;  // no locals and a final end
+  const module = new WebAssembly.Module(Uint8Array.from([
+    0, 97, 115, 109, 1, 0, 0, 0,
+    1, 5, 1, 96, 0, 1, bits === 32 ? 0x7f : 0x7e,
+    3, 2, 1, 0,
+    7, 5, 1, 1, 120, 0, 0,
+    10, size + 2, 1, size, 0, ...bytes, 11,
+  ]));
+  return BigInt(new WebAssembly.Instance(module).exports.x());
+}
+
+function checkSliceCount(name, wide, instruction) {
+  const size = wide ? 64 : 32;
+  const resultBits = name === "ws_len" ? size : 64;
+  const mask = (1n << BigInt(size)) - 1n;
+  for (const [pointer, count] of [[0n, 1n], [1n, 0n], [65535n, 65536n], [mask, mask >> 1n], [2n, mask]]) {
+    let push;
+    if (wide) {
+      const lanes = Buffer.alloc(16);
+      lanes.writeBigUInt64LE(pointer, 0);
+      lanes.writeBigUInt64LE(count, 8);
+      push = [0xfd, 0x0c, ...lanes];
+    } else {
+      push = [0x42, ...lebBytes((count << 32n) | pointer, true)];
+    }
+    const value = runConstant(resultBits, [...push, ...instruction]);
+    assert.equal(BigInt.asUintN(resultBits, value), count);
+  }
+}
+
 function lebVectors(signed) {
   const vectors = [];
   const width = 10;
@@ -259,6 +292,8 @@ const wordOps = {
   wa_extend_s: [[0xac], []], wa_wrap: [[0xa7], []], wa_extend: [[0xad], []],
   wa_from_i32: [[], [0xad]], wa_to_i32: [[], [0xa7]], wa_truth: [[], [0x50, 0x45]],
   ws_ptr: [[0xa7], [0xfd, 0x1d, 0x00]],
+  ws_count: [[0x42, 0x20, 0x88], [0xfd, 0x1d, 0x01]],
+  ws_len: [[0x42, 0x20, 0x88, 0xa7], [0xfd, 0x1d, 0x01]],
 };
 const memarg = {
   wa_load: [[0x28, 2], [0x29, 3]], wa_store: [[0x36, 2], [0x37, 3]],
@@ -4470,14 +4505,15 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     rejected++;
   }
   console.log(name, passed, "writes and", rejected, "expected bounds traps");
-} else if (name in wordOps || name in memarg || ["wa_op", "wb_u", "wb_s", "wb_signed_op", "wb_op", "wb_mem", "wb_pair", "wb_triplet", "wb_copy", "wb_fill"].includes(name)) {
+} else if (name in wordOps || name in memarg || ["wa_op", "wb_u", "wb_s", "wb_signed_op", "wb_i32", "wb_i64", "wb_op", "wb_mem", "wb_pair", "wb_triplet", "wb_copy", "wb_fill"].includes(name)) {
   const memory = instance.exports.memory.buffer;
   const actual = Buffer.from(memory);
   const expected = Buffer.from(actual);
   const literal = {wb_copy: [0xfc, 10, 0, 0], wb_fill: [0xfc, 11, 0]}[name];
   const integer = name === "wb_u" || name === "wb_s";
   const immediate = {wb_op: 11, wb_mem: 12}[name];
-  const reserve = {wb_signed_op: 11, ws_ptr: 12, wa_op: 1, wa_truth: 2, wa_load: 12, wa_store: 12, wc_load: 12, wc_store: 12,
+  const bits = {wb_i32: 32, wb_i64: 64}[name];
+  const reserve = {wb_i32: 11, wb_i64: 11, wb_signed_op: 11, ws_ptr: 12, ws_count: 12, ws_len: 13, wa_op: 1, wa_truth: 2, wa_load: 12, wa_store: 12, wc_load: 12, wc_store: 12,
                    ws_load: 31, ws_store: 31};
   const width = literal?.length ?? immediate ?? reserve[name] ??
     (name in wordOps ? 1 : integer ? 10 : name === "wb_pair" ? 2 : 3);
@@ -4514,6 +4550,19 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   } else if (name in wordOps) {
     assert.equal(signature.globals[0].name, "cg_wide");
     for (const bit of [0, 1]) vectors.push([[], wordOps[name][bit], bit]);
+  } else if (bits) {
+    assert.equal(wasm.scratch_bytes, 56);
+    const words = new Set(lebVectors(true).map(([[v]]) => v));
+    // Include both directions of the i32 sign change and wrap, with
+    // high bits that disagree with the sign of the retained value.
+    for (const edge of [1n << 31n, 1n << 32n, -(1n << 31n), -(1n << 32n)]) {
+      for (const delta of [-65n, -64n, -1n, 0n, 1n, 63n, 64n]) words.add(edge + delta);
+    }
+    for (const value of words) {
+      const expected = BigInt.asIntN(bits, value);
+      vectors.push([[value], [bits === 32 ? 0x41 : 0x42, ...lebBytes(expected, true)]]);
+    }
+    assert.equal(new Set(vectors.map(([, p]) => p.length)).size, bits === 32 ? 5 : 10);
   } else if (name === "wb_signed_op") {
     let i = 0;
     for (const [[value], encoded] of lebVectors(true)) {
@@ -4580,9 +4629,20 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
         if (wasm.scratch_bytes) assert.equal(instance.exports.s.value, sp);
         assert.equal(instance.exports.a.value, 0);
         assert.equal(instance.exports.memory.buffer, memory);
+        if (bits && payload.length > 2) {
+          // A nested signed writer cannot reuse the live pair frame.
+          assert.deepEqual(actual.subarray(sp, sp + 8), Buffer.alloc(8, 0xa5));
+        }
         // Only the reserved scratch region may contain arbitrary bytes.
         expected.set(actual.subarray(sp, limit), sp);
         assert(actual.equals(expected), `${name} payload ${payload} at length ${len}`);
+        if (name === "ws_count" || name === "ws_len") {
+          checkSliceCount(name, bit, actual.subarray(guard, actual.readUInt32LE(pool)));
+        }
+        if (bits) {
+          const instruction = actual.subarray(guard, actual.readUInt32LE(pool));
+          assert.equal(runConstant(bits, instruction), BigInt.asIntN(bits, args[0]));
+        }
         checks++;
       }
     }

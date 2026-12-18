@@ -273,6 +273,8 @@ class Capture:
             return f"W.run_links({args})"
         if self.emission:
             return f"W.emit({args}, {self.emission['capacity']}n)"
+        if self.writer and self.writer.get("scratch_call"):
+            return f"W.signed_const({args})"
         if self.writer and self.writer.get("scratch_blocks"):
             return f"W.signed_op({args})"
         if self.writer and self.writer.get("record"):
@@ -1532,6 +1534,11 @@ class Projection:
             tree = (f"G.Ranked{{{entry['slots'][0]}n, {entry['revision']}n, "
                     f"{entry['fold']['links']}n, region{index}(fold{index}())}}")
         self.definitions.append(f"def {label}() -> G.Expr:\n  G.Block{{{tree}}}")
+        # Writers with no value argument can fold constants into direct
+        # byte appends. Keep those on the ordinary execution path.
+        if (writer and len(params) == 2 and len(self.active) == 1 and not writer.get("scratch_blocks")
+                and any(f.get("writer", {}).get("scratch_blocks") for f in self.functions.values())):
+            writer["scratch_call"] = True
         self.active.remove(key)
         return entry
 
@@ -4354,7 +4361,7 @@ class Projection:
             tag = "SignedShr" if ty == 5 else "Shr"
             return f"G.{tag}{{{left}, {count}}}"
         if k == 19 and t["text"] == "&":
-            require(sym == -1 and t["kind"] == n["integer"] == 49 and ty in (5, 6, 8, 9)
+            require(sym == -1 and t["kind"] == n["integer"] == 49 and ty in (4, 5, 6, 8, 9)
                     and ty == n["aux"] == row(nodes, n["left"])["type_id"] == row(nodes, n["right"])["type_id"],
                     "expected bitwise AND on equal-width integers")
             mask = row(nodes, n["right"])
@@ -4377,6 +4384,16 @@ class Projection:
             op = t["text"]
             left = row(nodes, n["left"])["type_id"]
             right = row(nodes, n["right"])["type_id"]
+            if op == ">=" and n["aux"] == left == 4 and right == 5:
+                # The checker leaves a negated i32 literal at type i64.
+                # Compare the sign-extended left operand at that width.
+                neg = row(nodes, n["right"])
+                magnitude = row(nodes, neg["left"])
+                require(sym == -1 and ty == 1 and n["integer"] == t["kind"] == 42
+                        and neg["kind"] == 18 and neg["integer"] == 22
+                        and magnitude["kind"] == 12 and 0 < magnitude["integer"] <= 1 << 31,
+                        "expected an in-range i32 lower bound")
+                return f"G.Binary{{S.SignedGe{{}}, G.Widen32{{{term(n['left'])}}}, {term(n['right'])}}}"
             bits = op in ("==", "!=") and left == right == 1
             if bits:
                 require(n["aux"] == -1 and t["kind"] == (37 if op == "==" else 38),
@@ -4420,9 +4437,10 @@ class Projection:
         if k == 45 and ty in (6, 7, 8):
             src = row(nodes, n["left"])["type_id"]
             if not n["flags"] & 512:
-                require(src == 5 or ty < src <= 9, "checked narrowing requires a wider integer")
+                require(src == 5 or src == 4 and ty < 8 or ty < src <= 9,
+                        "checked narrowing requires a wider integer")
                 return f"G.CheckedNarrow{{{TYPES[ty][3]}n, {term(n['left'])}}}"
-            if ty < src <= 9:
+            if src == 5 or ty < src <= 9:
                 return f"G.Narrow{{{TYPES[ty][3]}n, {term(n['left'])}}}"
             require(src == ty - 4, "expected a same-width signed source")
             tag = "G.Unsigned{" if ty != 8 else "G.Reinterpret{32n, "

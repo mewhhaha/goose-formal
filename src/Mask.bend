@@ -207,3 +207,48 @@ def signed_zero(n,x):
       %B.low_step(k,x) : {Nat.is_eq(_,0n) == either_zero(B.low(2n+k,x),Z.weight(1n+k)) : Bool}
       %B.low_step(1n+k,x) : {Nat.is_eq(B.push(B.odd(x),lo),0n) == either_zero(_,Z.weight(1n+k)) : Bool}
       sign_step(B.odd(x),lo,all,Z.weight(k),signed_zero(k,B.half(x)))
+
+# Sign extension preserves the low bits shared by an i32 row index
+# and by the immediate groups of a signed constant.
+def odd_offset(d: Nat, +x: Nat) ->
+  {B.odd(Nat.add(Z.twice(d),x)) == B.odd(x) : Bool}:
+  match d:
+    case 0n:
+      {==}
+    case 1n+n:
+      odd_offset(n,x)
+
+def half_offset(+d: Nat, +x: Nat) ->
+  {B.half(Nat.add(Z.twice(d),x)) == Nat.add(d,B.half(x)) : Nat}:
+  match d:
+    case 0n:
+      {==}
+    case 1n+n:
+      %half_offset(n,x) : {1n+B.half(Nat.add(Z.twice(n),x)) == 1n+_ : Nat}
+      {==}
+
+def low_offset(+width: Nat, +extra: Nat, +x: Nat) ->
+  {B.low(width,Nat.add(B.shift(width,extra),x)) == B.low(width,x) : Nat}:
+  match width:
+    case 0n:
+      {==}
+    case 1n+n:
+      +d = B.shift(n,extra)
+      +y = Nat.add(Z.twice(d),x)
+      %B.low_step(n,y) : {_ == B.low(1n+n,x) : Nat}
+      %B.low_step(n,x) : {B.push(B.odd(y),B.low(n,B.half(y))) == _ : Nat}
+      %odd_offset(d,x) :
+        {B.push(B.odd(y),B.low(n,B.half(y))) == B.push(_,B.low(n,B.half(x))) : Nat}
+      %low_offset(n,extra,B.half(x)) :
+        {B.push(B.odd(y),B.low(n,B.half(y))) == B.push(B.odd(y),_) : Nat}
+      %half_offset(d,x) :
+        {B.push(B.odd(y),B.low(n,B.half(y))) == B.push(B.odd(y),B.low(n,_)) : Nat}
+      {==}
+
+def low_fill(sign: Bool, +width: Nat, +extra: Nat, +x: Nat) ->
+  {B.low(width,B.fill(sign,width,extra,x)) == B.low(width,x) : Nat}:
+  match sign:
+    case True{}:
+      low_offset(width,Z.mask(extra),x)
+    case False{}:
+      {==}

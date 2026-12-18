@@ -678,7 +678,7 @@ fn binary_op(ir: IR, n: Node, shift_count: bool = false) -> const u8[:] {
     if a == b && n.aux == a && n.ty == a && n.integer == 49 {
         if a == I64 || a == U64 { return "S.BitAnd{64n}"; }
         if a == U8 { return "S.BitAnd{8n}"; }
-        if a == U32 { return "S.BitAnd{32n}"; }
+        if a == U32 || a == I32 { return "S.BitAnd{32n}"; }
     }
     // A byte has the same magnitude after zero-extension to i64.
     if n.aux == I64 && n.ty == BOOL && ((a == U8 && b == I64) || (a == I64 && b == U8)) {
@@ -1119,6 +1119,16 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         out.append("S.binary(S.WrapAdd{64n}, S.Exact{}, ");
         expr(c, n.left, work, out); out.append(", S.widen_unsigned(");
         expr(c, n.right, work, out); out.append("))");
+    } else if n.kind == N_BINARY && n.integer == 42 && n.ty == BOOL && n.symbol < 0 &&
+              n.aux == I32 && ir.nodes[n.left].ty == I32 && ir.nodes[n.right].ty == I64 {
+        // A negated literal in the i32 range keeps its i64 type in checked IR.
+        let neg = ir.nodes[n.right];
+        if neg.kind != N_UNARY || neg.integer != 22 || neg.left < 0 ||
+           ir.nodes[neg.left].kind != N_INTEGER || ir.nodes[neg.left].integer <= 0 ||
+           ir.nodes[neg.left].integer > 2147483648 { reject(ir, neg, "expected an i32 lower bound"); }
+        out.append("S.binary(S.SignedGe{}, S.Exact{}, S.widen32(");
+        expr(c, n.left, work, out); out.append("), ");
+        expr(c, n.right, work, out); out.push(')');
     } else if n.kind == N_BINARY {
         out.append("S.binary("); out.append(binary_op(ir, n, shift_count)); out.append(", S.Exact{}, ");
         let widen_left = n.aux == I64 && ir.nodes[n.left].ty == I32;
@@ -1149,14 +1159,14 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         out.append("S.widen_unsigned("); expr(c, n.left, work, out); out.push(')');
     } else if n.kind == N_CAST && n.ty >= U8 && n.ty <= U32 && (n.flags & F_WRAPPING_CAST) == 0 {
         let from = ir.nodes[n.left].ty;
-        if from != I64 && (from <= n.ty || from > U64) {
+        if from != I64 && !(from == I32 && n.ty < U32) && (from <= n.ty || from > U64) {
             reject(ir, n, "expected a wider integer for checked narrowing");
         }
         out.append(str("S.apply(~S.checked_narrow, S.word(", 8 << (n.ty - U8), "n), "));
         expr(c, n.left, work, out); out.push(')');
     } else if n.kind == N_CAST && n.ty >= U8 && n.ty <= U32 && (n.flags & F_WRAPPING_CAST) != 0 {
         let from = ir.nodes[n.left].ty;
-        if from > n.ty && from <= U64 {
+        if from == I64 || (from > n.ty && from <= U64) {
             out.append(str("S.apply(~S.narrow, S.word(", 8 << (n.ty - U8), "n), "));
             expr(c, n.left, work, out); out.push(')');
         } else if from == n.ty - 4 {

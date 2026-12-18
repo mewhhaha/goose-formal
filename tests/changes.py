@@ -1,11 +1,12 @@
 """Mutate checked inputs and independently re-encode type-correct changes to Wasm bodies."""
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 
-from trusted import capture, wasm
+from trusted import capture, kernel, reference, wasm
 from trusted.layout import Reader
 
 
@@ -34,7 +35,61 @@ def reject_ir(ir, root, changes):
     print("Rejected", len(changes), "changes to checked IR")
 
 
-def reject_wasm(folder, record, cases, goal="Target.execution", callee=None):
+def execution_probe(folder, case, goal):
+    """Check a linked writer's exact execution theorem with a new body.
+
+    Bend's front end can spend minutes printing the normal form of an
+    incorrect symbolic result. Retain the checked theorem and every
+    dependency. Replace only the code and its exact byte encoding, then
+    ask the same kernel that checked the receipt for the failing goal.
+    """
+    proof = reference.declarations((folder / "Proof.bendtt").read_text())
+    target = f"BACKEND_3a_{goal}"
+    encoding = "Target_3a_encoding"
+    code = "Target_3a_code"
+    pending = [target, encoding]
+    seen = set(pending)
+    for name in pending:
+        for dep in reference.TOKEN.findall(proof[name]):
+            if dep in proof and dep not in seen:
+                pending.append(dep)
+                seen.add(dep)
+    assert code in seen
+    terms = {name: text for name, text in proof.items() if name in seen}
+    (case / "Check.bend").write_text(
+        "import Base\nimport ./Target.bend as T\nimport ./Wasm.bend as W\n\n"
+        "def check() -> W.Code:\n  T.code()\n")
+    env = os.environ.copy()
+    env.setdefault("BUN_JSC_maxPerThreadStackUsage", str(7 * 1024 * 1024))
+    checker = kernel.kernel_path()
+
+    def check(source, label=None):
+        # The program and encoding precede linkage. All callee bodies,
+        # inputs and interpreter definitions stay fixed in the proof.
+        prefix, sep, _ = source.partition("law linkage:")
+        assert sep
+        (case / "Target.bend").write_text(prefix)
+        subprocess.run(["bend", "Check.bend", "-o", "Body.bendtt"], cwd=case, env=env,
+                       check=True, stdout=subprocess.DEVNULL)
+        changed = reference.declarations((case / "Body.bendtt").read_text())
+        for name in (code, encoding):
+            assert (changed[name] == proof[name]) == (label is None), (name, label)
+            terms[name] = changed[name]
+        path = case / "Probe.bendtt"
+        path.write_text("\n\n".join(terms.values()) + "\n")
+        verdict = subprocess.run([checker, path], capture_output=True, text=True)
+        if label is None:
+            assert verdict.returncode == 0 and verdict.stdout.strip() == "ALL PROOFS CHECK", verdict
+        elif (verdict.returncode != 1
+              or not verdict.stdout.startswith(f"SOME PROOFS FAIL\nIn {target}:\nexpected: ")
+              or "\nobserved: " not in verdict.stdout):
+            raise AssertionError(f"unexpected {label} verdict: {verdict}")
+
+    check((case / "Target.bend").read_text())
+    return check
+
+
+def reject_wasm(folder, record, cases, goal="Target.execution", callee=None, *, isolated=False):
     target = record["wasm"]
     data = (folder / "Module.wasm").read_bytes()
     selected = target if callee is None else next(c for c in target["callees"] if c["name"] == callee)
@@ -61,6 +116,8 @@ def reject_wasm(folder, record, cases, goal="Target.execution", callee=None):
         shutil.copytree(folder, case)
         path = case / "Target.bend"
         source = path.read_text()
+        assert not isolated or callee is None
+        probe = execution_probe(folder, case, goal) if isolated else None
         original = quote(body)
         assert source.count(original) == 1
         for label, old, new in cases:
@@ -69,7 +126,11 @@ def reject_wasm(folder, record, cases, goal="Target.execution", callee=None):
             altered = body.replace(before, after)
             subprocess.run(["node", "-e", "new WebAssembly.Module(require('fs').readFileSync(0))"],
                            input=data[:start] + altered + data[end:], check=True)
-            path.write_text(source.replace(original, quote(altered)))
+            modified = source.replace(original, quote(altered))
+            if probe is not None:
+                probe(modified, label)
+                continue
+            path.write_text(modified)
             run = subprocess.run(["bend", "Verify.bend", "--verdict"], capture_output=True, cwd=case, text=True)
             diagnostic = run.stdout + run.stderr
             if run.returncode == 0 or f"Location: {goal}\n" not in diagnostic:

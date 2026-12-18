@@ -1,9 +1,101 @@
 """Check source bindings and both Wasm paths of a signed opcode writer."""
 import json
 from pathlib import Path
+import shutil
 import subprocess
+import tempfile
 
 from changes import checked_rows, reject_ir, reject_wasm
+from trusted import capture
+
+
+def slice_size(folder):
+    record = json.loads((folder / "receipt.json").read_bytes())
+    subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
+    if record["function"] == "ws_count":
+        cases = [
+            ("wide lane", "410121042003280214", "410021042003280214"),
+            ("shift amount", "412021082007", "411f21082007"),
+            ("shift opcode", "4188012103", "4187012103"),
+        ]
+    else:
+        target = record["wasm"]
+        code = (folder / "Module.wasm").read_bytes()[target["instruction_offset"]:target["end_offset"]]
+        call, tail = bytes.fromhex("200010fb0e"), bytes.fromhex("2002240b0c000b0b0b")
+        assert code[2:].startswith(call) and code.endswith(tail)
+        swapped = code[:2] + code[2 + len(call):-len(tail)] + call + tail
+        reject_wasm(folder, record, [("wrap before count", code.hex(), swapped.hex())], goal="linkage")
+        cases = [
+            ("wrap opcode", "41a7012103", "41a6012103"),
+            ("skip narrow wrap", "2d00000d00", "2d00000c00"),
+        ]
+    reject_wasm(folder, record, cases, goal="execution")
+
+
+def short_frame(folder, record):
+    with tempfile.TemporaryDirectory() as tmp:
+        case = Path(tmp) / "short"
+        shutil.copytree(folder, case)
+        path = case / "receipt.json"
+        short = json.loads(path.read_bytes())
+        assert record["wasm"]["scratch_bytes"] == short["checks"]["scratch_bytes"] == 56
+        short["wasm"]["scratch_bytes"] = short["checks"]["scratch_bytes"] = 48
+        path.write_text(json.dumps(short))
+        run = subprocess.run([Path(__file__).resolve().parents[1] / "gooxedo",
+                              "replay", path, "--kernel-only"], capture_output=True, text=True)
+        assert run.returncode and "scratch reservation differs" in run.stderr, run
+        print(record["function"], "rejected a 48-byte reservation for two live frames")
+
+
+def constant(folder, record, ir, root):
+    i32 = record["function"] == "wb_i32"
+    nodes = ir["nodes"]
+    first = nodes[nodes[root]["right"]]
+    entry = nodes[first["first"]]
+    result = nodes[entry["next"]] if i32 else entry
+    branch = nodes[result["first"]]
+    bounds = nodes[branch["left"]]
+    negative = nodes[nodes[bounds["left"]]["right"]]
+    fast = nodes[nodes[branch["right"]]["first"]]
+    tag = nodes[nodes[fast["first"]]["next"]]
+    low = nodes[nodes[tag["next"]]["left"]]
+    # The altered constants are legal programs. Their independently
+    # captured terms must change, and the original proof must stop replaying.
+    with tempfile.TemporaryDirectory() as tmp:
+        case = Path(tmp) / "changed"
+        shutil.copytree(folder, case)
+        path = case / "CheckedRows.json"
+        saved = (folder / "Capture.bend").read_text()
+        for node, value in [(nodes[negative["left"]], 65), (tag, 66 if i32 else 65), (nodes[low["right"]], 63)]:
+            old = node["integer"]
+            node["integer"] = value
+            edited = capture.capture_root(ir, root)
+            assert edited.modules()["Capture.bend"] != saved
+            path.write_text(edited.rows_json())
+            node["integer"] = old
+            try:
+                capture.replay_rows(case)
+            except ValueError as exc:
+                assert "differs from checked rows" in str(exc), exc
+            else:
+                raise AssertionError("replayed changed constant")
+    print(record["function"], "rejected changes to the lower bound, opcode and mask")
+    if i32:
+        cast = nodes[entry["right"]]
+        reject_ir(ir, root, [(cast, "flags", cast["flags"] & ~512),
+                             (nodes[negative["left"]], "integer", (1 << 31) + 1)])
+    short_frame(folder, record)
+    cases = [
+        ("short opcode", "41c100210a", "41c200210a"),
+        ("upper branch", "41c0004e0d00", "41c0004a0d00"),
+        ("sign extension", "2004ac10d613", "2004ad10d613"),
+        ("long opcode", "41c1002004ac", "41c2002004ac"),
+    ] if i32 else [
+        ("short opcode", "41c2002109", "41c1002109"),
+        ("lower branch", "4240530d00", "4240570d00"),
+        ("long opcode", "41c200200110", "41c100200110"),
+    ]
+    reject_wasm(folder, record, cases, goal="matched", isolated=True)
 
 
 def check(folder):
@@ -11,6 +103,8 @@ def check(folder):
     subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
     ir, root, cap = checked_rows(folder)
     nodes = ir["nodes"]
+    if record["function"] in ("wb_i32", "wb_i64"):
+        return constant(folder, record, ir, root)
     block, = cap.writer["scratch_blocks"]
     local = nodes[nodes[block]["first"]]
     init = nodes[local["right"]]

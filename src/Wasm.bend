@@ -3877,6 +3877,58 @@ def signed_op(+code: Code,+ls: Locals,m: Nat) -> S.Value:
   start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
   observe(dispatch_by(~inline_block,~inline_step,~bounded,~ordinary_call,code,start,m,10n,10n,allowance(code)))
 
+# A constant writer keeps an eight-byte pair frame live across a call
+# to the signed opcode writer. Only an untouched output and the three
+# scalar/pointer arguments may cross this boundary. The nested execution
+# starts at the caller's top and may use the remaining 48 bytes.
+def called_op(+body: Code,ls: Locals,m: Nat,ptr: Nat,xs: List<&2,Nat>,op: Nat,x: Nat) -> Flow:
+  out : Slot = Output{ptr,xs,11n,Unknown{}}
+  args : Locals = SetAt{2n,Wide{x},SetAt{1n,Small{op},SetAt{0n,out,BaseLocals{}}}}
+  after : State = FinalAppend{Saved{},8n,signed_op(body,args,m)}
+  Fork{Nat.is_le(allowance(body),48n),Run{ls,EmptyStack{},after},Trap{}}
+
+def constant_call(body: Code,arity: Nat,stack: Stack,state: State,ls: Locals,m: Nat,normal: Flow) -> Flow:
+  match arity stack state:
+    case 3n Push{Wide{x},Push{Small{op},Push{Output{ptr,_,11n,Unknown{}},EmptyStack{}}}}
+         Writing{Saved{},xs,Nil{},0n,0n,11n,Area{8n,mem,Unknown{}}}:
+      called_op(body,ls,m,ptr,xs,op,x)
+    case 3n Push{Long{x},Push{Small{op},Push{Output{ptr,_,11n,Unknown{}},EmptyStack{}}}}
+         Writing{Saved{},xs,Nil{},0n,0n,11n,Area{8n,mem,Unknown{}}}:
+      called_op(body,ls,m,ptr,xs,op,x)
+    case _ _ _: normal
+
+def constant_exit(i: Instr,s: Stack,ls: Locals,sp: Slot,top: Nat,result: S.Value) -> Flow:
+  match i s top:
+    case Br{d} EmptyStack{} n: Jump{d,ls,FinalAppend{sp,n,result}}
+    case Get{2n} EmptyStack{} 8n:
+      +ls = ls
+      Run{ls,Push{get(ls,2n),EmptyStack{}},FinalAppend{sp,8n,result}}
+    case WriteFrame{} Push{Frame{0n},EmptyStack{}} 8n:
+      Run{ls,EmptyStack{},FinalAppend{sp,0n,result}}
+    case _ _ _: Trap{}
+
+# The i32 short test wraps -64 from i64. Its sign-extended byte is
+# 0xc0. Comparing the i32 value with this bound preserves signed order.
+def constant_check(i: Instr,s: Stack,ls: Locals,st: State,m: Nat,budget: Nat) -> Flow:
+  match i s:
+    case Wrap64{} Push{Limit{True{},6n},rest}:
+      Run{ls,Push{Signed8{192n},rest},st}
+    case LtS32{} Push{Signed8{192n},Push{Full32{x},rest}}:
+      Run{ls,Push{Flag{Bool.not(S.lower_bound(6n,B.extend(31n,32n,x)))},rest},st}
+    case op stack: advance_step(op,stack,ls,st,m,budget)
+
+def constant_step(i: Instr,s: Stack,ls: Locals,state: State,m: Nat,budget: Nat) -> Flow:
+  match state:
+    case FinalAppend{sp,top,result}: constant_exit(i,s,ls,sp,top,result)
+    case st: constant_check(i,s,ls,st,m,budget)
+
+def constant_result(code: Code,+ls: Locals,m: Nat) -> S.Value:
+  start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
+  observe(dispatch(~constant_step,~bounded,~constant_call,code,start,m,10n,10n,8n))
+
+def signed_const(+code: Code,ls: Locals,m: Nat) -> S.Value:
+  Bool.pick(S.Value,Nat.is_le(56n,reservation(code)),constant_result(code,ls,m),S.Fault{})
+
 def group_inputs(mode: Maybe<&2,Bool>,out: Slot,pos: Slot,value: Slot) -> S.Value:
   match mode out pos value:
     case Some{signed} Packed{ptr,n,xs} RefWord{cell,0n,+at} Long{x}:
