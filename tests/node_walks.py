@@ -108,9 +108,11 @@ def check(folder):
     ])
     paths(folder)
     subprocess.run(["node", ROOT / "tests/wasm.mjs", folder], check=True)
+    # Both signed guards resume with the same locals. The final
+    # iteration distinguishes zero from a negative sentinel.
     reject_wasm(folder, record, [
         ("skip the zero node", "20034200530d01", "20034200570d01"),
-    ], goal="enter")
+    ], goal="stop")
     if record["function"] == "check_reference_kind":
         # Exhaustion discards the next cursor. Check its address on a
         # taken back edge with enough fuel to visit the successor.
