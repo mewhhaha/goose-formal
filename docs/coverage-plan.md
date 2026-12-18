@@ -91,6 +91,8 @@ raised full replay to **385**, leaving 450 original M8 candidates.
 raised full replay to **389**, leaving 450 original M8 candidates.
 [Address writers](manifest.md#address-writers)
 raised full replay to **393**, leaving 450 original M8 candidates.
+[Signed strides and lifetime access](manifest.md#signed-strides-and-lifetime-access)
+raised full replay to **398**, leaving 446 original M8 candidates.
 M7 now covers [fresh results on valid size caches](contracts.md#when-a-size-cache-can-be-trusted).
 The frame-size body remains open.
 

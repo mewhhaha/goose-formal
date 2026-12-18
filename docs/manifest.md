@@ -28,6 +28,26 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## Signed strides and lifetime access
+
+Full replay at `a48db0d` verified **398 of 2,803** functions (14.20%)
+at `goose-to-wasm` commit `2ac9298`. Of these, 201 have no source
+entry condition and 197 have one. **2,405 remain unverified**,
+including 446 original M8 candidates.
+
+The [word count](../examples/emission/word-count) and
+[vector offset](../examples/emission/vector-offset) proofs check signed
+scaling before writing bytes. The [lifetime hash](../examples/lifetime/assume_hash)
+proof checks that the result is nonnegative. The [lookup](../examples/lifetime/leaf-offered-in)
+and [its caller](../examples/lifetime/leaf-offered) check table reads
+and the conditions for the nested call.
+
+The run retained all 393 previous proofs. It matched 371 calls,
+including 233 unconditional calls, 111 matching entry conditions and
+27 specializations. All 264 runtime cases, five compiled programs and
+the compiler self-build passed. Full replay took 1,447 seconds. M0
+through M6 passed.
+
 ## Address writers
 
 Full replay at `882a208` verified **393 of 2,803** compiler functions
