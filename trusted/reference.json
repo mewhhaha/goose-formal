@@ -1523,6 +1523,13 @@
       "files": {
         "Contracts.bend": "b90b51ab232901dc005e9bb47d04990e3dcd3043133f05c581ee3359e83ebc23"
       }
+    },
+    {
+      "declarations": 30,
+      "kernel_sha256": "6b937d2377539d78f50f2a72f8a96f66c3a27d64a1f9ff1e50be15736dc60d12",
+      "files": {
+        "Contracts.bend": "0c9c4ff16b12221a6d8aa7ef823ddbbc6bece2a0d68f2ada049beaaf376d38d6"
+      }
     }
   ],
   "store": [

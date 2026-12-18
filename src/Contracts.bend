@@ -26,6 +26,10 @@ def insert(frame: G.Expr, pre: G.Expr) -> G.Expr:
       G.Let{slot, arg, insert(rest, pre)}
     case G.Block{body}:
       G.If{pre, G.Block{body}, G.Abort{}}
+    # A ranked backedge binds its own arguments. Keep the hole so
+    # Goose.descend plugs the smaller body into the successful arm.
+    case G.Recur{}:
+      G.If{pre, G.Recur{}, G.Abort{}}
     case _:
       G.Abort{}
 

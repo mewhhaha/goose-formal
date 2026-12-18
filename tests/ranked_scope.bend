@@ -1,4 +1,5 @@
 import Base
+import ./Contracts.bend as K
 import ./Goose.bend as G
 import ./Refine.bend as R
 import ./Semantics.bend as S
@@ -38,4 +39,32 @@ def refines(+e: G.Expr,+env: G.Env) ->
 def cast(+i: Nat) ->
   {G.sizing(G.Share{G.Cast32{G.Integer{i}}},G.EmptyEnv{}) ==
    S.cast32(S.Modulo{0n},S.word(i)) : S.Value}:
+  {==}
+
+# An ordinary call and a recursive child have the same function ID.
+# The child argument must be bound before checking it. Returning a
+# nonzero key exits the loop with that argument as the answer.
+def caller(key: Nat,next: Nat) -> G.Expr:
+  G.Call{1n,G.Let{1n,G.Integer{key},G.Block{G.Ranked{0n,5n,4n,
+    G.If{G.Binary{S.Eq{},G.Name{1n},G.Integer{0n}},
+      G.Call{1n,G.Let{1n,G.Integer{next},G.Recur{}}},
+      G.Return{G.Name{1n}}}}}}}
+
+def guarded(key: Nat,next: Nat) -> S.Value:
+  rule : K.Rules = K.CheckCall{1n,G.Binary{S.Lt{},G.Name{1n},G.Integer{2n}},K.NoChecks{}}
+  G.eval(K.enforce(caller(key,next),rule),input(),S.Exact{})
+
+def entered() -> {guarded(0n,1n) == S.word(1n) : S.Value}:
+  {==}
+
+def unchecked() -> {G.eval(caller(0n,2n),input(),S.Exact{}) == S.word(2n) : S.Value}:
+  {==}
+
+def rejected() -> {guarded(0n,2n) == S.Fault{} : S.Value}:
+  {==}
+
+def skipped() -> {guarded(1n,2n) == S.word(1n) : S.Value}:
+  {==}
+
+def malformed() -> {K.insert(G.Integer{1n},G.Boolean{True{}}) == G.Abort{} : G.Expr}:
   {==}
