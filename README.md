@@ -14,6 +14,8 @@ To check your local **goose-to-wasm compiler** and run the checked build
 on a program, start with [the compiler check](#verify-parts-of-the-compiler).
 Use `./gooxedo compiler --all-planned --self-compile` to run the full
 proof plan and require the compiler to reproduce its own Wasm binary.
+See [CONTINUE.MD](CONTINUE.MD) for the latest replay, open checks and
+the next compiler proofs.
 
 ## Write a law in Bend
 

@@ -95,6 +95,8 @@ raised full replay to **393**, leaving 450 original M8 candidates.
 raised full replay to **398**, leaving 446 original M8 candidates.
 [Alignment and multiplication](manifest.md#alignment-and-multiplication)
 raised full replay to **400**, leaving 444 original M8 candidates.
+[Reverse lifetime marks](manifest.md#reverse-lifetime-marks)
+raised full replay to **402**, leaving 442 original M8 candidates.
 M7 now covers [fresh results on valid size caches](contracts.md#when-a-size-cache-can-be-trusted).
 The frame-size body remains open.
 

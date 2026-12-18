@@ -28,6 +28,28 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## Reverse lifetime marks
+
+Full replay at `28e9515` verified **402 of 2,803** functions (14.34%)
+at `goose-to-wasm` commit `2ac9298`. Of these, 202 have no source
+entry condition and 200 have one. **2,401 remain unverified**,
+including 442 original M8 candidates.
+
+[`life_defer_target_mark` and `life_defer_target_hold_mark`](../examples/tables/scans/defer-marks)
+return the corresponding signed mark from the last row matching the
+requested node, or −1 on a miss. Both require a nonnegative signed
+length of `defer_targets`. The [reverse search](../src/LastMark.bend)
+covers the empty table, duplicate keys and a match at index zero.
+The [Wasm proof](../src/MarkMachine.bend) checks the decrement and
+signed column loads.
+
+All 400 previous proofs and 371 captured call pairs passed, including
+233 unconditional calls, 111 matching entry conditions and 27
+specializations. With five workers the compiler build, self-build, five
+programs and 264 runtime cases took 1,675 seconds. Full replay took
+another 1,246 seconds. All gates through M6 and the compiler and
+specialization tests passed.
+
 ## Alignment and multiplication
 
 Full replay at `b2d4f5e` verified **400 of 2,803** functions (14.27%)
