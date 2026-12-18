@@ -28,6 +28,28 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## Ordered row searches
+
+At `5d7dd92`, full `-O2` replay verified **361 of 2,803**
+compiler functions (12.88%) at `goose-to-wasm` commit `2ac9298`.
+Of these, 175 have no source entry condition and 186 have one.
+**2,442 remain unverified**. All 361 projected declarations at
+that revision have source and optimized Wasm proofs. Of the original
+M8 candidates, 459 still lack a proof.
+
+[Eight row searches](../examples/tables/scans) select the first or
+last eligible row, with the original fallback on a miss. The
+[range proof](../src/RowBound.bend) accounts for signed loop bounds,
+and the [machine proof](../src/RowLoop.bend) includes copies through
+24-byte and 40-byte scratch records. The runtime checks covered 2,014
+returns and 826 expected traps. Bend rejected 22 changed Wasm bodies.
+
+The full run retained all 353 earlier proofs. All 311 captured calls
+(183 unconditional, 101 matching entry conditions and 27 specialization
+calls), 264 runtime cases, five compiled programs, the compiler self-build
+and M0 through M6 passed. The compiler run took 692 seconds and full
+replay took another 871.
+
 ## Signed roots and identifier keys
 
 At `5564aa4`, full `-O2` replay verified **353 of 2,803**
