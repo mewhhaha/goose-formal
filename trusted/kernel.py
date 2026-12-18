@@ -9,7 +9,7 @@ import shutil
 import subprocess
 
 from . import reference
-from .capture import TYPES, walk_parameter
+from .capture import TYPES, search_parameter, walk_parameter
 from .contracts import read_contracts, render, return_value
 from .layout import audit_layout
 
@@ -93,11 +93,13 @@ def audit_links(kernel, module, target):
     main = target["function_index"]
     recursive = target.get("recursive", False)
     if recursive:
+        search = target["results"] == ["bool"]
         if (recursive is not True or target.get("index_encoding") != "uleb2"
                 or type(main) is not int or not 0 <= main < 16384
-                or len(target["parameters"]) != 2 or target["results"] != ["i64"]
+                or len(target["parameters"]) != 2 or target["parameters"][1] != "i64"
+                or target["results"] not in (["i64"], ["bool"])
                 or target.get("result_abi") or "scratch_bytes" in target
-                or target["calls"].count([main, 2]) != 1):
+                or target["calls"].count([main, 2]) != (2 if search else 1)):
             raise ValueError("invalid recursive function binding")
         # This leaf stands only for the current function. Its real bytes
         # are checked by audit_encoding on the root. W.recursive gets
@@ -107,6 +109,9 @@ def audit_links(kernel, module, target):
                    "+(.False, ())) == (.True, ()) : Bool} =")
         if theorem not in kernel.splitlines():
             raise ValueError("missing direct field-loop self call")
+        if search and ("Target_3a_direct : {(Encode_3a_direct__child Target_3a_code +Target_3a_recursion) "
+                       "== (.True, ()) : Bool} =") not in kernel.splitlines():
+            raise ValueError("missing direct non-loop self call")
         if (f"\nTarget_3a_recursion : Wasm_3a_Immediate =\n  {index}\n" not in kernel or
                 f"\nTarget_3a_callee{main} : Wasm_3a_Code =\n  (.Wasm_3a_End, ())\n" not in kernel):
             raise ValueError("Wasm back-reference differs from the original function")
@@ -582,11 +587,18 @@ def audit_inputs(kernel, signature, capture, function, target):
     revision = root.get("revision")
     if target is not None:
         fold = root.get("fold")
-        if ("recursive" in target) != (fold is not None):
+        search = root.get("descent")
+        if ("recursive" in target) != (fold is not None or search is not None):
             raise ValueError("recursive binding does not match the source traversal")
+        if search is not None and (target["recursive"] is not True or not projected or revision is not None
+                or root.get("walk") != [0, search["links"]] or search["keys"] == search["links"]
+                or len(set(search["targets"])) != 2 or root["params"] != [projected["id"], 5]
+                or root["slots"] != [0, 1] or root["results"] != [1] or target["results"] != ["bool"]):
+            raise ValueError("wrong recursive search receiver, key or traversal")
         if fold is not None and (target["recursive"] is not True or not projected or revision is None
                 or root.get("walk") != [0, fold["links"]] or revision == fold["links"]
-                or root["params"] != [projected["id"], 5] or root["results"] != [5]):
+                or root["params"] != [projected["id"], 5] or root["results"] != [5]
+                or target["results"] != ["i64"]):
             raise ValueError("wrong recursive receiver, key or traversal")
     slice_edit = False
     if revision is not None and (type(revision) is not int or not projected or root["results"] not in ([], [1], [5])
@@ -971,7 +983,7 @@ def copied_load_statement():
             f"(Records_3a_read x0 (Records_3a_absolute +x1 +x2 x3)) x0 x6 x5 {after}) : Wasm_3a_Flow}}")
 
 
-def exact_checks(kernel, signature, wasm, contracts, post, walk=None):
+def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=None):
     """Match the whole theorem, including quantifiers and all premises.
 
     Reconstruct the expected BendTT terms from the checked signature, without
@@ -1071,7 +1083,11 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None):
         inputs = formals + ["Nat"] * (pointers + 1)
         slots = apply("Target_3a_inputs", actuals)
         m = len(actuals)
-        if emission := signature.get("emission"):
+        if search is not None:
+            if search not in tables or walk not in tables or walk == search or not wasm.get("recursive"):
+                raise ValueError("missing independent search bounds")
+            runner = f"(Wasm_3a_search Target_3a_code {slots} x{m} Target_3a_recursion x{search} x{walk})"
+        elif emission := signature.get("emission"):
             runner = f"(Wasm_3a_emit Target_3a_code {slots} x{m} {nat(emission['capacity'])})"
         elif signature.get("revision") is not None:
             key = nat(signature['revision'], 8191)
@@ -1166,7 +1182,8 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False):
             if f"\nLAWS_3a_expected : Goose_3a_Expr =\n  {term}\n" not in kernel:
                 raise ValueError("unexpected return expression in BendTT")
     checks = (exact_checks(kernel, signature, target, contracts, post,
-                           walk_parameter(capture["functions"][0])) if signature else {})
+                           walk_parameter(capture["functions"][0]),
+                           search_parameter(capture["functions"][0])) if signature else {})
     if pin:
         checks["interpreters"] = reference.audit(folder, kernel, target is not None, scope is not None)
     if "\nMask_3a_signed__zero :" in kernel:

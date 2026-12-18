@@ -17,6 +17,7 @@ from tools import layout_equations as E
 from tools.coverage_queue import load_build
 from trusted import capture, wasm
 import recursive_fields
+import image_fields
 
 
 def reject(reason, func, *args):
@@ -261,11 +262,15 @@ def flag_operations(ir, binary, root, index, bit):
 def check(report, module):
     _, ir, wasm_module, indices = load_build(report, module)
     bindings = {}
+    searches = set()
     masks = {"cc_region_width": 20, "cc_frame_size": 21}
     for i, index in indices.items():
         name = ir["tokens"][ir["nodes"][i]["token"]]["text"]
         if name in masks:
             flag_operations(ir, wasm_module, i, index, masks.pop(name))
+        if name == "cc_image_fields":
+            image_fields.check(ir, i, module.parent / "Checked.json", wasm_module, indices)
+            searches.add(i)
         if name == "cc_size_class":
             recursive_fields.check(ir, i, module.parent / "Checked.json", wasm_module, indices)
         if name == "cg_byte_record":
@@ -278,7 +283,7 @@ def check(report, module):
         if name in ("cc_size_class", "cc_frame_size", "cg_byte_record"):
             assert name not in bindings
             bindings[name] = index
-    assert not masks
+    assert not masks and len(searches) == 1
     binary = module.parent / "Module.wasm"
     compiler = execute(binary, bindings, ir["types"], ir["nodes"])
     types, nodes, known, shared = examples()

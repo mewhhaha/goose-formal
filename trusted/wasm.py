@@ -604,6 +604,14 @@ def backedge():
   {==}
 
 """ if self.metadata.get("recursive") else ""
+        if self.metadata.get("recursive") and capture.predicate:
+            recursion += """law direct:
+  {E.direct_child(code(),recursion()) == True{} : Bool}
+
+def direct():
+  {==}
+
+"""
         result = "Maybe<&2, Bool>" if capture.predicate else "S.Value"
         payload = "Bool" if capture.predicate else "S.Atom"
         success = "Some{answer}" if capture.predicate else "S.Good{answer}"
@@ -789,8 +797,16 @@ def decode(ir, captured, source, indices, module):
     buffers = captured.parameters.count(12) + sum(t["row"] == 6 for t in captured.tables.values())
     reader, meta = locate(ir, functions[0], source, indices, module)
     main = meta["function_index"]
-    recursive = functions[0].get("fold")
-    if recursive:
+    search = functions[0].get("descent")
+    recursive = functions[0].get("fold") or search
+    if search:
+        fn = functions[0]
+        expect("fold" not in fn and fn["params"] == [fn["projected"]["id"], 5] and fn["results"] == [1]
+               and fn["slots"] == [0, 1] and fn.get("walk") == [0, search["links"]]
+               and fn.get("revision") is None and search["keys"] != search["links"]
+               and len(set(search["targets"])) == 2 and "result_abi" not in meta,
+               "invalid recursive search ABI")
+    elif recursive:
         fn = functions[0]
         expect(fn["params"] == [fn["projected"]["id"], 5] and fn["results"] == [5]
                and fn["slots"] == [0, 1] and fn.get("walk") == [0, recursive["links"]]
@@ -928,7 +944,8 @@ def decode(ir, captured, source, indices, module):
     meta["callees"] = [located[i][1] for i in bodies if i != main]
     meta["calls"] = bodies[main].calls
     if recursive:
-        expect(meta["calls"].count([main, 2]) == 1 and "scratch_bytes" not in meta,
+        expect(meta["calls"].count([main, 2]) == (2 if search else 1) and "scratch_bytes" not in meta,
+               "expected two direct recursive calls without scratch allocation" if search else
                "expected one direct recursive call without scratch allocation")
         meta["recursive"] = True
     if meta["calls"]:

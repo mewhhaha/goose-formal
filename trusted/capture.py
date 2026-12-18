@@ -150,6 +150,13 @@ def walk_parameter(function):
     raise ValueError("IR capture: walk bound is not a projected table")
 
 
+def search_parameter(function):
+    """The type table supplies the outer budget of a recursive search."""
+    if "descent" not in function:
+        return None
+    return walk_parameter({**function, "walk": [function["slots"][0], function["descent"]["keys"]]})
+
+
 def borrows(function):
     leading = function.get("reference") or function.get("writer")
     if function.get("link") == "cells":
@@ -177,6 +184,10 @@ class Capture:
     def machine(self, prefix, vals):
         args = f"{prefix}code(), {prefix}inputs({vals}), m"
         bound = walk_parameter(self.evidence["functions"][0])
+        keys = search_parameter(self.evidence["functions"][0])
+        if keys is not None:
+            require(bound is not None and keys != bound, "expected independent type and field budgets")
+            return f"W.search({args}, {prefix}recursion(), p{keys}, p{bound})"
         if self.revision is not None and not self.slice_edit:
             if len(self.fields) > 1:
                 i, = [i for i, f in enumerate(self.fields) if f["ordinal"] == self.revision]
@@ -1215,6 +1226,12 @@ class Projection:
                 # Early hits precede the first write, but must return the
                 # original receiver through the same ABI as a cache miss.
                 self.revising.add(key)
+            if (projected and fn["flags"] & 16 and key not in self.revising
+                    and entry["params"] == [projected["id"], 5] and results == [1]
+                    and len(statements) >= 4 and statements[0]["kind"] == 10
+                    and statements[-2]["kind"] == 28 and statements[-3]["kind"] == 27):
+                entry["descent"] = {"loop": statements[-2]["id"], "targets": [],
+                                    "row": statements[0]["symbol"]}
             tree = self.statements(fn, statements, results, scope, prefixes)
         if key in self.revising or "revision" in entry:
             # Observations are shared across reborrows. Only an assignment
@@ -1233,6 +1250,12 @@ class Projection:
         if self.append_counts.get(key, 0) > 1:
             entry["append_count"] = self.append_counts[key]
         label = "tree" if entry["index"] == 0 else f"body{entry['index']}"
+        if "descent" in entry:
+            plan = entry["descent"]
+            require(len(plan["targets"]) == 2 and "keys" in plan and "links" in plan and "revision" not in entry
+                    and plan["links"] != plan["keys"], "expected two recursive search edges")
+            tree = (f"G.Ranked{{{entry['slots'][0]}n, {plan['keys']}n, "
+                    f"{plan['links']}n, {tree}}}")
         if "fold" in entry:
             require(entry["fold"]["links"] != entry["revision"], "recursive fold cannot mutate its links")
             index = entry["index"]
@@ -2658,6 +2681,9 @@ class Projection:
                     for step in reversed(inside):
                         early = f"{step}\n    {early}}}"
                     prefixes.append(f"G.If{{{cond}, G.Block{{{early}}},")
+            elif n["kind"] == 28 and "descent" in self.functions[fn["id"]]:
+                require(not nested, "recursive field search in returning guard")
+                return self.search_fields(fn, statements, n, results, scope)
             elif n["kind"] == 29:
                 require(not nested, "loop in returning guard")
                 require(n["next"] == statements[-1]["id"], "expected a final slice traversal")
@@ -2728,6 +2754,47 @@ class Projection:
         return (f"G.Let{{{slot}n, {seed}, G.Walk{{{root}n, {field}n, {slot}n, "
                 f"G.Boolean{{True{{}}}}, {stop}, {found}, {step}, G.Abort{{}}}}}}")
 
+    def search_fields(self, fn, statements, loop, results, scope):
+        """A search recurses at a type row or while testing a field row."""
+        get = lambda i: row(self.nodes, i)
+        entry = self.functions[fn["id"]]
+        plan = entry["descent"]
+        local, last = statements[0], statements[-1]
+        owner = entry["slots"][0]
+        require(plan["loop"] == loop["id"] and loop["next"] == last["id"]
+                and self.record(loop)["text"] == "while" and loop["type_id"] == 0
+                and loop["third"] == loop["coerced_type"] == loop["captures"] == -1
+                and get(loop["left"])["type_id"] == 1 and local["symbol"] in self.local_rows,
+                "expected terminal recursive row search")
+        types, borrowed = self.local_rows[local["symbol"]]
+        first = get(get(local["right"])["left"]) if borrowed else get(local["right"])
+        key = get(first["right"])
+        observed = entry["projected"]["observed"]
+        keys = [field["ordinal"] for field in observed if field.get("table") is types]
+        require(len(keys) == 1 and key["kind"] == 17 and key["symbol"] == get(get(fn["first"])["next"])["symbol"],
+                "expected initial row indexed by the recursive key")
+        block = get(loop["right"])
+        self.record(block)
+        body = list(chain(self.nodes, block["first"]))
+        require(block["kind"] == 11 and [item["kind"] for item in body] == [10, 27, 36]
+                and len(plan["targets"]) == 1, "expected one child query before the row search")
+        name = get(body[2]["left"])
+        require(name["kind"] == 17 and name["symbol"] in scope, "missing search cursor")
+        binding = self.bindings[name["symbol"]]
+        decl = get(binding["node"])
+        slot = binding["slot"]
+        require(binding["owner"] == fn["id"] and decl["kind"] == 10
+                and decl["type_id"] in (4, 5), "expected a local signed cursor")
+        test = self.term(loop["left"], scope)
+        plan["row"] = body[0]["symbol"]
+        table, stop, found, step = self.row_walk(fn, decl, body, results, scope, slot)
+        del plan["row"]
+        root, field = self.walk_table(entry, table)
+        require(root == owner and len(plan["targets"]) == 2, "expected one child query at the cursor")
+        plan.update(keys=keys[0], links=field, cursor=slot)
+        finish = self.returned(fn, last, results, scope)
+        return (f"G.Walk{{{root}n, {field}n, {slot}n, {test}, {stop}, {found}, {step}, {finish}}}")
+
     def row_walk(self, fn, decl, body, results, scope, slot):
         """One checked row borrow, an early return and a guarded cursor update."""
         get = lambda i: row(self.nodes, i)
@@ -2738,11 +2805,13 @@ class Projection:
         index = get(get(item["right"])["left"]) if borrowed else get(item["right"])
         key = get(index["right"])
         require(key["kind"] == 17 and key["symbol"] == decl["symbol"], "expected row at the cursor")
-        for g in (guard, branch):
+        direct = branch["kind"] == 36 and "descent" in self.functions[fn["id"]]
+        for g in ((guard,) if direct else (guard, branch)):
             self.record(g)
             require(g["kind"] == 27 and g["type_id"] == 0 and g["coerced_type"] == g["captures"] == -1
                     and get(g["left"])["type_id"] == 1, "expected a row guard")
-        require(guard["third"] == -1 and branch["third"] >= 0, "expected one early exit and a link or return")
+        require(guard["third"] == -1 and (direct or branch["third"] >= 0),
+                "expected one early exit and a link or return")
 
         def action(i):
             block = get(i)
@@ -2753,8 +2822,8 @@ class Projection:
 
         hit = self.term(guard["left"], inner)
         found = self.returned(fn, action(guard["right"]), results, inner)
-        follow = self.term(branch["left"], inner)
-        update = action(branch["right"])
+        follow = None if direct else self.term(branch["left"], inner)
+        update = branch if direct else action(branch["right"])
         updated, step = self.local_assign(update, inner)
         member = get(update["right"])
         base = get(member["left"])
@@ -2762,13 +2831,14 @@ class Projection:
         require(updated == slot and update["integer"] == 36 and member["kind"] == 21
                 and ref["kind"] == 17 and ref["symbol"] == item["symbol"],
                 "expected the next cursor from the borrowed row")
-        other = self.returned(fn, action(branch["third"]), results, inner)
-
         # Walk evaluates the stop test before the result or the next link.
         # Each read of the immutable row uses the same checked index.
         def read(term):
             return f"G.Let{{{local}n, {source}, {term}}}"
 
+        if direct:
+            return table, read(hit), read("G.Block{" + found + "}"), read(step)
+        other = self.returned(fn, action(branch["third"]), results, inner)
         stop = read(f"G.If{{{hit}, G.Boolean{{True{{}}}}, G.Not{{{follow}}}}}")
         answer = read(f"G.If{{{hit}, G.Block{{{found}}}, G.Block{{{other}}}}}")
         return table, stop, answer, read(step)
@@ -3148,6 +3218,18 @@ class Projection:
         if fn["flags"] & 8:
             require(not (results or effect), "external call with multiple results or effects")
             return self.intrinsic(n, fn, args, scope)
+        search = self.functions.get(fn["id"], {}).get("descent")
+        if fn["id"] in self.active and search is not None:
+            require(recursive is None and len(args) == 2 and args[1]["kind"] == 21
+                    and args[1]["type_id"] in (4, 5), "expected a recursive row key")
+            member = row(self.nodes, args[1]["left"])
+            if member["kind"] == 18:
+                member = row(self.nodes, member["left"])
+            require(member["kind"] == 17 and member["symbol"] == search.get("row")
+                    and member["symbol"] in self.local_rows and member["symbol"] in scope and self.bindings[member["symbol"]]["owner"] == fn["id"],
+                    "expected a child key from the current row")
+            recursive = fn
+            search["targets"].append(n["id"])
         if recursive is not None:
             require(fn["id"] == recursive["id"] and fn["id"] in self.active and len(args) == 2
                     and args[0]["kind"] == 17 and args[0]["symbol"] == row(self.nodes, fn["first"])["symbol"],

@@ -9,6 +9,7 @@ root struct Work {
     ordinal: i64 = 0, row_push: bool = false, memory: bool = false, arithmetic: bool = false,
     revising: bool = false, stages: i64 = 0,
     fold: i64 = -1, cursor: i64 = -1, acc: i64 = -1,
+    search: i64 = -1, edges: i64 = 0, child_row: i64 = -1,
     row_argument: i64 = -1, byte_field: i64 = -1,
     pending: i64[>..], fields: i64[>..],
     flags: i64[>..], shared: i64[>..]
@@ -1213,9 +1214,25 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             if (f.left < 0 && n.ty != 0) || (f.left >= 0 && ir.nodes[f.left].next < 0 && ir.nodes[f.left].ty != n.ty) {
                 reject(ir, n, "call result conversion");
             }
-            var seen = false;
-            for k in work.pending { if k == s.declaration { seen = true; } }
-            if !seen { work.pending.push(s.declaration); }
+            let recursive_edge = work.search >= 0 && n.symbol == c.function.symbol;
+            if recursive_edge {
+                if !same_receiver(c, n) || ir.nodes[n.first].next < 0 ||
+                   ir.nodes[ir.nodes[n.first].next].kind != N_MEMBER || work.edges >= 2 {
+                    reject(ir, n, "expected a child query on a row key");
+                }
+                var origin = ir.nodes[ir.nodes[n.first].next].left;
+                if origin >= 0 && ir.nodes[origin].kind == N_UNARY && ir.nodes[origin].integer == 23 {
+                    origin = ir.nodes[origin].left;
+                }
+                if origin < 0 || ir.nodes[origin].kind != N_NAME || ir.nodes[origin].symbol != work.child_row {
+                    reject(ir, n, "expected the child key from the current row");
+                }
+                work.edges++;
+            } else {
+                var seen = false;
+                for k in work.pending { if k == s.declaration { seen = true; } }
+                if !seen { work.pending.push(s.declaration); }
+            }
             // For f(slice, pos + k), guard the call before binding its
             // arguments. This keeps the successful offset available
             // to every load in the callee. Only duplicate a pure sum.
@@ -1235,7 +1252,8 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                     out.append(", S.length(v0)), ");
                 }
             }
-            out.append(str("fn", s.declaration, "("));
+            if recursive_edge { out.append("child("); }
+            else { out.append(str("fn", s.declaration, "(")); }
             var arg_id = n.first;
             var param_id = f.first;
             while arg_id >= 0 && param_id >= 0 {
@@ -1757,6 +1775,100 @@ fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u
     out.append(")\n\n");
     out.append(entry);
     out.append("\n\n");
+}
+
+// A type query may either follow a direct child or scan a field list.
+// Each recursive call decreases the type budget. Each new field list
+// starts with the original node budget and decrements it only on a link.
+fn emit_search(c: Context, loop_node: Node, start: i64, close: i64, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    let f = c.function;
+    let first = ir.nodes[ir.nodes[f.right].first];
+    let row = ir.nodes[row_value(ir, ir.nodes[first.right])];
+    check_row(ir, row);
+    if !counter(ir.nodes[row.right], c.bindings[1].symbol) || work.edges != 1 ||
+       work.shared.len != 0 || loop_node.left < 0 || ir.nodes[loop_node.left].ty != BOOL ||
+       loop_node.third >= 0 || loop_node.ty != 0 || loop_node.coerced >= 0 || loop_node.next < 0 {
+        reject(ir, loop_node, "expected a child query followed by a guarded field search");
+    }
+    let type_owner, types = table_member(c, ir.nodes[row.left], work);
+    let loop_body = ir.nodes[next_required(ir, loop_node.right, N_BLOCK, loop_node)];
+    let item = ir.nodes[next_required(ir, loop_body.first, N_VARIABLE, loop_node)];
+    let condition = ir.nodes[next_required(ir, item.next, N_IF, loop_node)];
+    let change = ir.nodes[next_required(ir, condition.next, N_ASSIGN, loop_node)];
+    let yes = ir.nodes[next_required(ir, condition.right, N_BLOCK, condition)];
+    if item.symbol < 0 || item.right < 0 || item.ty != ir.nodes[item.right].ty ||
+       (item.flags & (F_VAR | F_MULTI)) != 0 || row_value(ir, ir.nodes[item.right]) < 0 ||
+       condition.left < 0 || ir.nodes[condition.left].ty != BOOL || condition.third >= 0 || condition.ty != 0 ||
+       change.next >= 0 || change.integer != 36 || change.left < 0 || change.right < 0 {
+        reject(ir, loop_node, "expected a checked row, an early return and a next link");
+    }
+    let index = ir.nodes[row_value(ir, ir.nodes[item.right])];
+    check_row(ir, index);
+    let owner, field = table_member(c, ir.nodes[index.left], work);
+    let lhs = ir.nodes[change.left];
+    let cursor = latest(c.bindings, lhs.symbol);
+    let link = ir.nodes[change.right];
+    if type_owner != 0 || owner != type_owner || types == field || cursor < 2 ||
+       !counter(ir.nodes[index.right], lhs.symbol, lhs.ty) || (lhs.ty != I32 && lhs.ty != I64) ||
+       link.kind != N_MEMBER || link.left < 0 || ir.nodes[link.left].kind != N_UNARY ||
+       ir.nodes[link.left].left < 0 || ir.nodes[ir.nodes[link.left].left].symbol != item.symbol {
+        reject(ir, change, "expected next link from the borrowed field row");
+    }
+
+    var prefix: u8[>..] = [];
+    prefix.append(out[work.search..]);
+    var heading: u8[>..] = [];
+    heading.append(out[start..work.search]);
+    out.resize(start, 0);
+    var bs: Binding[>..] = [];
+    // The scan's closure captures just the owner and the cursor.
+    bs.push(c.bindings[0]);
+    bs.push(c.bindings[cursor]);
+    let slot = bs.len;
+    bs.push(Binding { item.symbol, item.ty });
+    let active = Context { ir, bs[..slot], f, -1 };
+    let inner = Context { ir, bs, f, -1 };
+    let child = "child: @+r: S.Value -> @+key: S.Value -> S.Value";
+    let k = work.ordinal;
+    out.append(str("def fields", k, "(+v0: S.Value, +v1: S.Value, ", child,
+                   ", more: @+i: S.Value -> S.Value) -> S.Value:\n  S.choose("));
+    expr(active, loop_node.left, work, out);
+    var read: u8[>..] = [];
+    read.append("S.bind(");
+    expr(active, item.right, work, read);
+    read.append(str(", +v", slot, " => "));
+    out.append(",\n        S.choose(");
+    out.append(read);
+    work.child_row = item.symbol;
+    expr(inner, condition.left, work, out);
+    if work.edges != 2 { reject(ir, condition, "expected the second child query at the cursor"); }
+    out.append("),\n          ");
+    out.append(read);
+    emit_result(inner, yes.first, work, out);
+    out.append("),\n          S.bind(");
+    out.append(read);
+    let updated = local_assignment(inner, change, -1, work, out);
+    if updated.symbol != lhs.symbol { reject(ir, change, "wrong field cursor"); }
+    out.append("), more)),\n        ");
+    emit_result(active, loop_node.next, work, out);
+    out.append(str(")\n\ndef begin", k, "(+v0: S.Value, +v1: S.Value, ", child,
+                   ", scan: @+i: S.Value -> S.Value) -> S.Value:\n"));
+    out.append(prefix);
+    out.append(str("scan(v", cursor, ")"));
+    for i in close { out.push(')'); }
+    // The first Visit holds the direct child and the entire field list.
+    // Only a field backedge consumes a visit from the latter.
+    out.append(str("\n\ndef search", k, "(plan: S.Schedule, +v0: S.Value, +v1: S.Value) -> S.Value:\n",
+                   "  match plan:\n    case S.NoChild{}: S.seq(v0,S.seq(v1,S.Fault{}))\n",
+                   "    case S.Query{S.Visit{sub,fields}}:\n      begin", k,
+                   "(v0,v1,+r => +key => search", k, "(sub,r,key),+i => search", k, "(fields,v0,i))\n",
+                   "    case S.Visit{sub,rest}:\n      fields", k,
+                   "(v0,v1,+r => +key => search", k, "(sub,r,key),+i => search", k, "(rest,v0,i))\n",
+                   "    case _: S.Fault{}\n\n"));
+    out.append(heading);
+    out.append(str("  search", k, "(S.schedule(S.visits(S.member(v0, ", types, "n)), 1n+S.visits(S.member(v0, ",
+                   field, "n))), v0,v1)"));
 }
 
 // Two local integers survive the back edge. The first is a small
@@ -2743,6 +2855,24 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     let body_start = out.len;
     if ir.nodes[f.right].kind != N_BLOCK { reject(ir, f, "expected a function block"); }
     id = ir.nodes[f.right].first;
+    if cell < 0 && !work.revising && (f.flags & 16) != 0 && bindings.len == 2 &&
+       bindings[1].ty == I64 && projected(ir, bindings[0].ty) && f.left >= 0 &&
+       ir.nodes[f.left].ty == BOOL && ir.nodes[f.left].next < 0 && id >= 0 &&
+       ir.nodes[id].kind == N_VARIABLE && ir.nodes[id].right >= 0 &&
+       row_value(ir, ir.nodes[ir.nodes[id].right]) >= 0 {
+        var item = id;
+        while item >= 0 {
+            let at = ir.nodes[item];
+            if at.kind == N_IF && at.next >= 0 && ir.nodes[at.next].kind == N_WHILE {
+                let last = ir.nodes[at.next].next;
+                if last >= 0 && ir.nodes[last].kind == N_RETURN && ir.nodes[last].next < 0 {
+                    work.search = body_start;
+                    work.child_row = ir.nodes[id].symbol;
+                }
+            }
+            item = at.next;
+        }
+    }
     if link_mode(ir, f) != 0 {
         if work.ordinal != 0 { reject(ir, f, "nested table link"); }
         if link_mode(ir, f) == 3 {
@@ -3667,6 +3797,9 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
                 out.append(str(", +v", bindings.len, " => "));
             }
             bindings.push(Binding { n.symbol, n.ty });
+        } else if !nested && n.kind == N_WHILE && work.search >= 0 {
+            emit_search(c, n, start, close, work, out);
+            return;
         } else if nested {
             // Terminal loop emitters rewrite the enclosing function.
             // A nested block must instead end in a local return.

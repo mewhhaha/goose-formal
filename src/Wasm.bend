@@ -3234,6 +3234,14 @@ def descend(depth: Nat, +visits: Nat, +target: Immediate, +body: Code) -> Code:
     case 0n: exhausted()
     case 1n+n: relink(body,target,descend(n,visits,target,body),visits)
 
+# Both child sites use the same direct function. Give each invocation
+# a fresh budget for its field walk. This profile has no frame allocation.
+def search(code: Code, ls: Locals, m: Nat, target: Immediate, table: List<&2,List<&2,Nat>>,
+           links: List<&2,List<&2,Nat>>) -> S.Value:
+  +ls = ls
+  start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
+  observe(exec(descend(1n+S.rows(table),1n+S.rows(links),target,code),start,m))
+
 def recursive(code: Code, ls: Locals, m: Nat, target: Immediate, table: List<&2,List<&2,Nat>>,
               key: Nat, record: S.Value, links: List<&2,List<&2,Nat>>) -> S.Value:
   +rows = table

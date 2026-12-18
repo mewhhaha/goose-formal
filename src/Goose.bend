@@ -147,15 +147,24 @@ def fold(fuel: Nat, +owner: Nat, +cursor: Nat, +acc: Nat, +tmp: Nat,
         Let{owner,Second{First{Name{tmp}}},fold(n,owner,cursor,acc,tmp,gate,step)}}}},
         Pair{Name{acc},Name{owner}}}
 
-# A recursive query occurs only in a guarded binding. Keep the actual
-# frame and arguments, replacing the back-reference by the preceding
-# approximation of this same body. An unexpanded marker cannot execute.
+# Keep the actual call frame and arguments. Only recursive edges in the
+# current body use the preceding approximation. A nested Ranked query
+# owns its own edges. An unexpanded marker cannot execute.
 def plug(e: Expr, +links: Nat, +child: Expr) -> Expr:
   match e:
     case Recur{}:
       child
     case Fold{owner,cursor,acc,tmp,gate,step}:
       fold(links,owner,cursor,acc,tmp,gate,plug(step,links,child))
+    case Walk{record,field,cursor,test,stop,found,step,finish}:
+      walk(links,cursor,plug(test,links,child),plug(stop,links,child),
+        plug(found,links,child),plug(step,links,child),plug(finish,links,child))
+    case Return{result}:
+      Return{plug(result,links,child)}
+    case Binary{op,x,y}:
+      Binary{op,plug(x,links,child),plug(y,links,child)}
+    case Not{test}:
+      Not{plug(test,links,child)}
     case Let{slot,x,y}:
       Let{slot,plug(x,links,child),plug(y,links,child)}
     case If{test,yes,no}:
