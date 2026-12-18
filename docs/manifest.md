@@ -28,6 +28,27 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## Paired slice comparisons
+
+At `afa4865`, full `-O2` replay verified **364 of 2,803**
+compiler functions (12.99%) at `goose-to-wasm` commit `2ac9298`.
+Of these, 176 have no source entry condition and 188 have one.
+**2,439 remain unverified**. All 364 projected declarations at
+that revision have source and optimized Wasm proofs. Of the original
+M8 candidates, 456 still lack a proof.
+
+The [ordered comparison](../examples/iterate/specs-order) reads two
+constant slices of signed 32-bit elements. The [byte comparisons](../examples/iterate/match-bytes)
+start at a supplied offset and short-circuit on a mismatch. The same
+laws can be used on [standalone Goose code](../examples/iterate/paired.goose).
+Runtime checks covered 250 returns and 42 expected invalid reads.
+Bend rejected 22 changed Wasm bodies.
+
+All 361 earlier proofs, 311 captured calls (183 unconditional, 101
+matching entry conditions and 27 specializations), 264 runtime cases,
+five compiled programs, the self-build and M0 through M6 passed.
+The compiler run took 845 seconds and full replay took another 869.
+
 ## Ordered row searches
 
 At `5d7dd92`, full `-O2` replay verified **361 of 2,803**
