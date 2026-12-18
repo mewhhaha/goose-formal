@@ -129,6 +129,61 @@ function hashFields(fields) {
 
 const ids = [-(1n << 63n), -1n, ...Array.from({length: 256}, (_, i) => BigInt(i)),
   (1n << 53n) + 1n, (1n << 63n) - 1n];
+function hash32(data) {
+  let hash = 0x811c9dc5n;
+  for (const byte of data) hash = BigInt.asUintN(32, (hash ^ BigInt(byte)) * 0x01000193n);
+  return hash;
+}
+
+function identifierKeys() {
+  const {p, bytes, readOnly} = programTables([], [], []);
+  const base = bytes.length - 16385;
+  const tokens = [];
+  for (const kind of [0, 1, 2, 255]) {
+    for (const id of [-2147483648, -1, 0, 1, 2147483647]) {
+      for (const [lo, hi] of [[0, 0], [1, 4], [127, 256], [0, 16385], [16385, 16385],
+                             [1, 0], [-1, 1], [1, -1], [0, 16386], [0, 2147483647]]) {
+        tokens.push({kind, id, lo, hi});
+      }
+    }
+  }
+  const rows = base - tokens.length * 32 - 6;
+  bytes.writeUInt32LE(1173, p);
+  bytes.writeUInt32LE(1213, p + 12);
+  tableHeader(bytes, 1173, base, bytes.length - base);
+  tableHeader(bytes, 1213, rows, tokens.length);
+  bytes.fill(0x5b, rows, base);
+  for (let i = base; i < bytes.length; i++) bytes[i] = Math.imul(i, 97) ^ (i >>> 4);
+  tokens.forEach(({kind, id, lo, hi}, i) => {
+    bytes.writeInt32LE(lo, rows + 32 * i + 8);
+    bytes.writeInt32LE(hi, rows + 32 * i + 12);
+    bytes.writeInt32LE(id, rows + 32 * i + 16);
+    bytes.writeUInt8(kind, rows + 32 * i + 30);
+  });
+  assert(wasm.empty_channels);
+  let hits = 0, hashes = 0, faults = 0, missing = 0;
+  readOnly(() => {
+    for (const index of ids) {
+      const row = tokens[Number(index)];
+      if (row === undefined) {
+        assert.equal(call(p, index), 0x011c9dc5n);
+        missing++;
+      } else if (row.kind === 1 && row.id > 0) {
+        assert.equal(call(p, index), -BigInt(row.id));
+        hits++;
+      } else if (row.lo < 0 || row.hi < row.lo || base + row.hi > bytes.length) {
+        assert.throws(() => call(p, index), /unreachable|unexpected import call/);
+        faults++;
+      } else {
+        const data = bytes.subarray(base + row.lo, base + row.hi);
+        assert.equal(call(p, index), hash32(data) & 0x7fffffffn);
+        hashes++;
+      }
+    }
+  });
+  console.log(name, hits, "interned,", hashes, "hashes,", missing, "missing,", faults, "read faults");
+}
+
 function tableHeader(bytes, header, data, count) {
   bytes.writeUInt32LE(data, header);
   bytes.writeUInt32LE(count, header + 4);
@@ -3189,6 +3244,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     const value = /^[0-9a-f]$/i.test(ch) ? parseInt(ch, 16) : -1;
     assert.equal(call(c), BigInt(value), "lex_hex(" + c + ")");
   }
+} else if (name === "token_ident_key") {
+  identifierKeys();
 } else if (name === "bytes_hash") {
   const {memory, a} = instance.exports;
   const bytes = Buffer.from(memory.buffer);
@@ -3198,8 +3255,7 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     const start = bytes.length - data.length;
     bytes.set(data, start);
     bytes.copy(before);
-    let hash = 0x811c9dc5n;
-    for (const byte of data) hash = BigInt.asUintN(32, (hash ^ BigInt(byte)) * 0x01000193n);
+    const hash = hash32(data);
     if (expected !== undefined) assert.equal(hash, expected);
     assert.equal(call(BigInt(start) | (BigInt(data.length) << 32n)), hash);
     assert.equal(memory.buffer, bytes.buffer);

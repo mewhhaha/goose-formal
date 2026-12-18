@@ -1171,6 +1171,9 @@ def compiler_runtime(name, folder):
         packing.check(folder, json.loads((folder / "receipt.json").read_bytes()))
     elif name in branch_walks.NAMES:
         branch_walks.check(folder)
+    elif name == "token_ident_key":
+        import ident_key
+        ident_key.check(folder)
     elif name == "check_root_head":
         import root_head
         root_head.check(folder)

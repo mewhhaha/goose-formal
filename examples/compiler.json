@@ -121,6 +121,7 @@
   {"function": "wb_byte", "module": "wasm.goose", "proofs": "emission/byte"},
   {"function": "wb_u", "module": "wasm.goose", "proofs": "emission/uleb"},
   {"function": "wb_s", "module": "wasm.goose", "proofs": "emission/sleb"},
+  {"function": "token_ident_key", "module": "model.goose", "proofs": "tokens/ident-key", "contracts": "tokens/ident-key/conditions.json"},
   {"function": "token_text", "module": "model.goose", "proofs": "tokens/text", "contracts": "tokens/text/token_text.json"},
   {"function": "token_text_ro", "module": "model.goose", "proofs": "tokens/text", "contracts": "tokens/text/token_text_ro.json"},
   {"function": "same_name", "module": "model.goose", "proofs": "tokens/same", "contracts": "tokens/same/conditions.json"},

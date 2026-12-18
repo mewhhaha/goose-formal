@@ -1,0 +1,10 @@
+[
+  {"function": "token_ident_key", "requires":
+    ["||", ["||", ["negative", "token"], ["signed>=", "token", ["len", ["field", "p", "tokens"]]]],
+      ["||", ["&&", ["==", ["cell", ["field", "p", "tokens"], "token", "kind"], 1],
+                    ["positive", ["cell", ["field", "p", "tokens"], "token", "text_start"]]],
+             ["&&", ["<=", ["widen", ["cell", ["field", "p", "tokens"], "token", "start"]],
+                           ["widen", ["cell", ["field", "p", "tokens"], "token", "end"]]],
+                    ["<=", ["widen", ["cell", ["field", "p", "tokens"], "token", "end"]],
+                           ["len", ["field", "p", "text"]]]]]]}
+]

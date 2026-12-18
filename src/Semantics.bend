@@ -1454,6 +1454,10 @@ def combine(b: Value, op: Op, xs: List<&2,Bool>) -> Value:
       bit(B.matches(xs,n))
     case Good{Word{n}} Ne{}:
       bit(Bool.not(B.matches(xs,n)))
+    # A compact i64 literal AND (2^k - 1) keeps its low k bits.
+    # Pad the result back to a full word without expanding the literal.
+    case Good{Limit{False{},k}} BitAnd{64n}:
+      Good{Flags{B.truncate(64n,B.truncate(k,xs))}}
     case Good{Word{n}} BitOr{32n}:
       Good{Flags{B.union(B.truncate(32n,xs),B.digits(32n,n))}}
     case Good{Flags{ys}} BitOr{32n}:

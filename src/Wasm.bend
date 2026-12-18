@@ -1872,6 +1872,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Wide{B.low(32n,x)}, s}, state}
     case And64{} Push{Limit{False{},bits}, Push{Long{v}, s}}:
       Run{ls, Push{Long{B.low(bits,v)}, s}, state}
+    case And64{} Push{Limit{False{},bits}, Push{Extended{v}, s}}:
+      Run{ls, Push{Long{B.low(bits,v)}, s}, state}
     case And64{} Push{Pattern{xs}, Push{Long{v}, s}}:
       Run{ls, Push{Long{B.value(B.intersect(B.digits(64n,v),xs))}, s}, state}
     case Eq64{} Push{Pattern{xs}, Push{Long{v}, s}}:
