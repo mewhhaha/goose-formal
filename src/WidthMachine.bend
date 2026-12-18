@@ -35,8 +35,23 @@ def inputs(x: Nat) -> W.Locals:
 def start(x: Nat, i: Nat, v: Nat) -> W.Locals:
   W.SetAt{3n,W.Wide{v},W.SetAt{2n,W.Long{i},W.SetAt{4n,W.Saved{},inputs(x)}}}
 
-def seed(ls: W.Locals, x: Nat, i: Nat, v: Nat) -> W.Locals:
-  W.SetAt{3n,W.Wide{v},W.SetAt{2n,W.Long{i},W.SetAt{0n,W.Wide{x},ls}}}
+# The local-width loop uses the same positive signed guard as a
+# frame search. Its register view includes the saved stack pointer.
+def seed(k: X.Mode, +ls: W.Locals, x: Nat, i: Nat, v: Nat) -> W.Locals:
+  match k:
+    case X.Local{}:
+      W.SetAt{8n,W.get(ls,8n),W.SetAt{7n,W.get(ls,7n),W.SetAt{6n,W.get(ls,6n),
+        W.SetAt{5n,W.get(ls,5n),W.SetAt{4n,W.get(ls,4n),W.SetAt{3n,W.Wide{v},
+        W.SetAt{2n,W.Long{i},W.SetAt{1n,W.get(ls,1n),W.SetAt{0n,W.Wide{x},ls}}}}}}}}}
+    case _:
+      W.SetAt{3n,W.Wide{v},W.SetAt{2n,W.Long{i},W.SetAt{0n,W.Wide{x},ls}}}
+
+def preserved(k: X.Mode, +ls: W.Locals, x: Nat, i: Nat, v: Nat) ->
+  {W.get(seed(k,ls,x,i,v),4n) == W.get(ls,4n) : W.Slot}:
+  match k:
+    case X.Local{}: {==}
+    case X.Unsigned{}: {==}
+    case X.Signed{s}: {==}
 
 def tail() -> W.Code:
   W.Step{W.WriteSP{},W.Step{W.Get{1n},W.End{}}}
@@ -56,7 +71,7 @@ def attempt(n: Nat, +k: X.Mode, ls: W.Locals, x: Nat, i: Nat, v: Nat, +m: Nat) -
       S.Fault{}
     case 1n+j:
       +j = j
-      first = W.scheduled(j,ops(k),seed(ls,x,i,v),W.Plain{W.Saved{}},m)
+      first = W.scheduled(j,ops(k),seed(k,ls,x,i,v),W.Plain{W.Saved{}},m)
       finish(W.rounds(j,ops(k),first,m),m,10n)
 
 def returned(saved: W.Slot, ls: W.Locals, i: Nat, m: Nat) -> S.Value:
@@ -80,7 +95,7 @@ def safe(i: Nat) -> Bool:
   Bool.not(Z.high(63n,1n+i))
 
 def transition(n: Nat, +k: X.Mode, +ls: W.Locals, +x: Nat, +i: Nat, +v: Nat, +m: Nat) -> S.Value:
-  +initial = seed(ls,x,i,v)
+  +initial = seed(k,ls,x,i,v)
   +w = X.shifted(k,v)
   again = attempt(n,k,next(initial,i,w),x,1n+i,w,m)
   cases(k,v,returned(W.get(ls,4n),initial,i,m),S.choose(S.bit(safe(i)),again,S.Fault{}))
@@ -202,7 +217,7 @@ def traversal(n,k,ls,x,i,v,m,room,saved):
       (pass,rest) = room
       +j = j
       +w = X.shifted(k,v)
-      +initial = seed(ls,x,i,v)
+      +initial = seed(k,ls,x,i,v)
       +updated = next(initial,i,w)
       +answer = attempt(j,k,updated,x,1n+i,w,m)
       +want = X.run(j,k,1n+i,w)
@@ -214,7 +229,8 @@ def traversal(n,k,ls,x,i,v,m,room,saved):
         {b == _ : S.Value}
       advance(k,v,i,initial,W.get(ls,4n),m,answer,want,
         R.duplicate(W.Slot,W.get(ls,4n),W.Saved{},saved),pass,
-        q => traversal(j,k,updated,x,1n+i,w,m,rest,q))
+        q => traversal(j,k,updated,x,1n+i,w,m,rest,
+          Equal.trans(W.Slot,W.get(initial,4n),W.get(ls,4n),W.Saved{},preserved(k,ls,x,i,v),q)))
 
 def complete(+n: Nat, +k: X.Mode, +x: Nat, +i: Nat, +v: Nat, +m: Nat, room: Room(2n+n,i)) ->
   {section(k,x,i,v,m,10n,2n+n) == X.run(2n+n,k,i,v) : S.Value}:
