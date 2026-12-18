@@ -125,6 +125,14 @@ class Search:
         # its result once avoids redoing the same paths for both pairs
         # that make it true. In postconditions and Wasm the corresponding
         # test can use the complementary comparison or an if-expression.
+        # A constant divisor rules out overflow independently of the
+        # dividend. Resolve that guard before comparing the quotient
+        # on one side while the other side still waits on the guard.
+        if "unsigned" in self.used_guards:
+            for t in terms(data[1]):
+                if (t.name == "Bool.and" and t.args[1] == Term(".False")
+                        and t.args[0].name == "Semantics_3a_negative__equal"):
+                    return t.args[0], "Bool", ["True", "False"]
         if self.prefix in ("total", "calls"):
             for arg in data:
                 for t in terms(arg):
@@ -283,9 +291,47 @@ class Search:
             return f"(&a:Bool -> {{S.predicate({left}) == Some{{a}} : Maybe<&2,Bool>}})"
         return f"(&a:S.Atom -> {{{left} == S.Good{{a}} : S.Value}})"
 
+    def unsigned_shortcuts(self, compiled, source):
+        # The optimizer uses unsigned instructions below a signed
+        # lower-bound check. Keep the low branch unchanged. On the high
+        # branch Bend proves the identical quotient or corrected residue.
+        rewrites = []
+        machine = dict.fromkeys(terms(compiled))
+        operations = [t for t in machine if t.name == "Semantics_3a_unsigned__result"]
+        if not operations:
+            return rewrites
+        original = set(terms(source))
+        for before in operations:
+            residue, x, divisor = before.args
+            if divisor.name != "#" or not 1 <= divisor.args[0] <= 255:
+                continue
+            op = "rem__signed" if residue.name == ".True" else "quotient"
+            signed = Term("Semantics_3a_" + op, (x, divisor))
+            if signed not in original:
+                continue
+            bounds = [c for c in machine if c.name == "Signed_3a_compare" and c.args[0] == x
+                      and c.args[1].name == "#" and c.args[1].args[0] <= 255]
+            if not bounds:
+                continue
+            guard = min(bounds, key=lambda c: c.args[1].args[0])
+            if residue.name == ".True":
+                signed = Term("Semantics_3a_adjust", (signed, divisor))
+            after = Term("Bool.pick", (Term("Nat"), Term("Cmp.is__lt", (guard,)), before, signed))
+            lemma = (f"U.guarded({residue.pretty()}, {x.pretty()}, {divisor.args[0] - 1}n, "
+                     f"{guard.args[1].pretty()}, {{==}}, {{==}})")
+            rewrites.append((before, after, lemma))
+        return rewrites
+
     def obligation(self, goal, *data):
         try:
-            return self.prove(*data)
+            steps = []
+            if goal == "Target.execution":
+                for before, after, lemma in self.unsigned_shortcuts(*data):
+                    self.used_guards.add("unsigned")
+                    motive = self.statement([self.render(replace(t, before, abstract("_"))) for t in data])
+                    steps.append(f"%{lemma} : {motive}")
+                    data = tuple(self.simplify(replace(t, before, after)) for t in data)
+            return "\n  ".join([*steps, self.prove(*data)])
         except Unsupported as error:
             raise Unsupported(f"{goal}: {error}") from error
 
@@ -536,6 +582,8 @@ import ./Assume.bend as U
         term = machine.obligation("Target.execution", book.quote(compiled), book.quote(source_value))
         duplicate = "".join(f"  +{n} = {n}\n" for n in ps)
         start = IMPORTS + "import ./Wasm.bend as W\nimport ./Target.bend as Target\n"
+        if "unsigned" in machine.used_guards:
+            start += "import ./Unsigned.bend as U\n"
         if "D.zero" in machine.used_guards:
             start += "import ./LinkedGuard.bend as D\n"
         if "byte" in machine.used_guards:

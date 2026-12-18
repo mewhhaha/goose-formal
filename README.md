@@ -2721,6 +2721,7 @@ multiplication, division and remainder](docs/contracts.md#signed-arithmetic),
 wrapping u32 and u64 subtraction, same-width wrapping casts between signed and unsigned,
 unsigned narrowing, checked casts from i64 or a wider unsigned word to
 u8, u16 or u32, checked u64 to i64 conversion, unsigned multiplication,
+[unsigned u64 division and remainder](docs/wasm.md#unsigned-division-and-guarded-decimal-digits),
 bitwise AND, OR and XOR, masked shifts on u32 and u64 words,
 constant logical right shifts, byte pushes,
 joining disjoint unsigned halves, bounded offset sums, slice length and

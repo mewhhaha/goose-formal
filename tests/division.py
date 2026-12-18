@@ -86,3 +86,40 @@ def modulo(folder):
             ("wrong select", "4200591b", "4200531b"),
         ]
     reject_wasm(folder, record, cases, isolated=True)
+
+
+def unsigned(folder):
+    record = json.loads((folder / "receipt.json").read_bytes())
+    subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
+    name = record["function"]
+    ir, root, _ = checked_rows(folder)
+    nodes = ir["nodes"]
+    operations = [n for n in nodes.values() if n["kind"] == 19 and n["integer"] in (24, 25)]
+    assert len(operations) == (2 if name == "repeated_digit" else 1)
+    for op in operations:
+        wrong = 9 if op["type_id"] == 5 else 5
+        reject_ir(ir, root, [
+            (op, "aux", wrong),
+            (op, "integer", 49 - op["integer"]),
+            (nodes[op["left"]], "coerced_type", wrong),
+            (nodes[op["right"]], "type_id", wrong),
+        ])
+    if name in ("ratio", "residue"):
+        cases = [
+            ("guard on dividend", "2003500440", "2004500440"),
+            ("reversed operands", "20042003", "20032004"),
+        ]
+        for n in operations:
+            cases.append(("unsigned operator", "0380", "0382") if n["integer"] == 24
+                         else ("unsigned operator", "0382", "0380"))
+    else:
+        cases = []
+        if name not in ("tens", "units"):
+            cases += [
+                ("lower guard", "420a530d00", "420a550d00"),
+                ("upper guard", "42e400590d00", "42e500590d00"),
+            ]
+        for n in operations:
+            opcode = "80" if n["integer"] == 24 else "82"
+            cases.append(("divisor", f"420a{opcode}", f"420b{opcode}"))
+    reject_wasm(folder, record, cases, isolated=True)

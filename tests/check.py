@@ -2058,6 +2058,23 @@ def page_resolver(work, folder):
     print("The page resolver passed. A missing range assumption and a re-encoded wrong address failed")
 
 
+def unsigned_division(work):
+    import division
+    fixture = ROOT / "examples/division"
+    source = fixture / "unsigned.goose"
+    folders = batch(source, fixture / "unsigned.json")
+    for folder in folders.values():
+        run(CLI, "replay", folder / "receipt.json", "--require-current")
+        division.unsigned(folder)
+    for name, op in (("ratio", "u64.div"), ("residue", "u64.rem")):
+        missing = subprocess.run([CLI, "verify", source, name,
+                                  "--returns", json.dumps([op, "value", "divisor"])],
+                                 text=True, capture_output=True)
+        if not missing.returncode or "Safety.total: could not prove" not in missing.stdout + missing.stderr:
+            raise AssertionError(f"unexpected unsigned verdict: {missing}")
+    print("Bend required nonzero unsigned divisors")
+
+
 def signed_division(work):
     import division
     fixture = ROOT / "examples/division"
@@ -3642,6 +3659,7 @@ with tempfile.TemporaryDirectory() as directory:
     signed_math(work)
     signed_products(work)
     signed_division(work)
+    unsigned_division(work)
     signed_index(work)
     automatic_conditions(work)
     module_checks(work)

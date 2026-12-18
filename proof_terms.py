@@ -342,13 +342,20 @@ class Book:
                 return wrap("LT" if a.args < b.args else "GT" if a.args > b.args else "EQ")
             if fn != "Nat.cmp":
                 return Term(fn, (a, b))
+        # A small nonnegative literal cannot be the -1 sentinel in
+        # the signed division check. Bend recomputes both thresholds.
+        if fn == "Semantics_3a_negative__equal":
+            bits, value = map(self.quote, args)
+            if bits == Term("#", (0,)) and value.name == "#" and value.args[0] < 256:
+                return wrap("False")
+            return Term(fn, (bits, value))
         # Leave bit arithmetic on open operands in its original form.
         if fn in (
             "Semantics_3a_safe",
             "Semantics_3a_product__fits",
-            "Semantics_3a_negative__equal",
             "Semantics_3a_quotient",
             "Semantics_3a_rem__signed",
+            "Semantics_3a_unsigned__result",
             "Semantics_3a_multiply",
             "Semantics_3a_factor",
             "Semantics_3a_bound__safe",

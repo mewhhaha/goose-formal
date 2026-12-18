@@ -4367,14 +4367,17 @@ class Projection:
             values = [term(n[side]) for side in ("left", "right")]
             a, b = [f"G.Widen32{{{v}}}" if t == 4 else v for t, v in zip(types, values)]
             return f"G.Compute{{S.{op}{{}}, False{{}}, {a}, {b}}}"
-        if k == 19 and t["text"] in ("/", "%") and ty == 5:
+        if k == 19 and t["text"] in ("/", "%") and ty in (5, 9):
             quotient = t["text"] == "/"
             a, b = row(nodes, n["left"]), row(nodes, n["right"])
-            require(n["aux"] == 5 and sym == -1 and n["integer"] == t["kind"] == (24 if quotient else 25)
-                    and a["type_id"] == b["type_id"] == 5 and a["coerced_type"] == b["coerced_type"] == -1,
-                    "expected an unconverted i64 division or remainder")
+            require(n["aux"] == ty and sym == -1 and n["integer"] == t["kind"] == (24 if quotient else 25)
+                    and a["type_id"] == b["type_id"] == ty and a["coerced_type"] == b["coerced_type"] == -1,
+                    "expected an unconverted i64 or u64 division or remainder")
             self.arithmetic = True
-            op = "S.SignedDiv{False{}}" if quotient else "S.SignedRem{}"
+            if ty == 9:
+                op = "S.UnsignedDiv{False{}}" if quotient else "S.UnsignedDiv{True{}}"
+            else:
+                op = "S.SignedDiv{False{}}" if quotient else "S.SignedRem{}"
             return f"G.Binary{{{op}, {term(n['left'])}, {term(n['right'])}}}"
         if k == 19 and t["text"] == "*" and ty == 5:
             factor, value = row(nodes, n["left"]), row(nodes, n["right"])

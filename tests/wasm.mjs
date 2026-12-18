@@ -1314,6 +1314,40 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
       assert.equal(call(a, b), Number(low <= result && result <= high));
     }
   }
+} else if (["ratio", "residue", "tens", "units"].includes(name)) {
+  const high = 1n << 63n, max = 2n * high - 1n;
+  const values = new Set([0n, 1n, 9n, 10n, 99n, 100n, high - 1n, high, high + 1n, max,
+                          ...lebVectors(false).map(([[v]]) => BigInt.asUintN(64, v))]);
+  const variable = name === "ratio" || name === "residue";
+  const mod = name === "residue" || name === "units";
+  let exact = 0, traps = 0;
+  for (const d of variable ? [0n, 1n, 2n, 3n, 10n, 11n, high - 1n, high, high + 1n, max] : [10n]) {
+    for (const v of values) {
+      if (!d) {
+        assert.throws(() => call(v, d), /unreachable|unexpected import call/);
+        traps++;
+        continue;
+      }
+      const result = BigInt.asUintN(64, variable ? call(v, d) : call(v));
+      assert.equal(result, mod ? v % d : v / d);
+      exact++;
+    }
+  }
+  assert(exact && (!variable || traps));
+  console.log(name, exact, "unsigned results,", traps, "traps");
+} else if (["decimal_tens", "decimal_digit", "repeated_digit"].includes(name)) {
+  const values = new Set(lebVectors(true).map(([[v]]) => v));
+  for (let x = -12n; x <= 112n; x++) values.add(x);
+  for (const v of values) {
+    const pair = v >= 10n && v < 100n;
+    if (name === "repeated_digit") {
+      assert.equal(call(v), Number(pair && v % 11n === 0n));
+    } else {
+      const expected = pair ? BigInt(v.toString()[name === "decimal_tens" ? 0 : 1]) : 0n;
+      assert.equal(call(v), expected);
+    }
+  }
+  console.log(name, values.size, "signed inputs including every two-digit number");
 } else if (["remainder", "decimal", "letter"].includes(name)) {
   const moduli = {decimal: 10n, letter: 26n};
   const fixed = moduli[name], min = -(1n << 63n), max = ~min;

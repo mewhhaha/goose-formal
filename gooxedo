@@ -146,7 +146,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "CursorGroups.bend", "CursorMachine.bend", "SignedOp.bend", "SignedOpMachine.bend",
                      "SignedConst.bend", "SignedConstMachine.bend",
                      "SignedAddress.bend", "SignedAddressMachine.bend", "Scale.bend", "Product.bend", "LeafStamp.bend",
-                     "Quotient.bend", "Shift.bend", "Division.bend", "Divide.bend", "Remainder.bend",
+                     "Quotient.bend", "Shift.bend", "Division.bend", "Divide.bend", "Remainder.bend", "Unsigned.bend",
                      "Sleb.bend", "SignedGroups.bend", "SignedWrite.bend", "SignedMachine.bend",
                      "Width.bend", "WidthMachine.bend", "Rows.bend", "RowPush.bend", "Event.bend", "EventInstruction.bend", "EventMachine.bend",
                      "EventAllocation.bend", "EventReturn.bend", "NodeWrites.bend", "NodeLinks.bend",
@@ -540,6 +540,8 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
         modules["Verify.bend"] = imports + modules["Verify.bend"] + "\n" + finish
     if captured.arithmetic:
         modules["Verify.bend"] = "import ./SignedMath.bend as SignedMath\n" + modules["Verify.bend"]
+        if "S.UnsignedDiv{" in modules["Capture.bend"]:
+            modules["Verify.bend"] = "import ./Unsigned.bend as Unsigned\n" + modules["Verify.bend"]
         if "S.SignedRem{" in modules["Capture.bend"]:
             modules["Verify.bend"] = "import ./Remainder.bend as Remainder\n" + modules["Verify.bend"]
         if "S.SignedDiv{" in modules["Capture.bend"]:

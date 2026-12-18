@@ -277,6 +277,10 @@ def condition(expr, args):
                                        for kind, arg in zip(kinds, expr[1:])),
                 f"{op} expects two signed i64 operands")
         return "i64", ("G.Binary", ("S.BitAnd" if op == "i64.and" else "S.BitOr", 64), *terms)
+    if op in ("u64.div", "u64.rem"):
+        require(kinds == ["word", "word"], f"{op} expects two unsigned operands")
+        residue = ("True" if op == "u64.rem" else "False",)
+        return "word", ("G.Binary", ("S.UnsignedDiv", residue), *terms)
     if op in ("mul-safe", "i64.mul", "div-safe", "i64.div", "i64.rem"):
         require(len(kinds) == 2 and all(kind == "i64" or type(arg) is int
                                        for kind, arg in zip(kinds, expr[1:])),
@@ -356,7 +360,7 @@ def describe(expr):
     operands = [describe(e) for e in expr[1:]]
     if op in ("ranked-layout", "ranked-image", "containers", "links", "arrays", "guarded-rows", "search-via", "via"):
         return f"{op}({', '.join(operands)})"
-    if op in ("add-safe", "sub-safe", "mul-safe", "div-safe", "i64.add", "i64.sub", "i64.mul", "i64.div", "i64.rem", "i64.shr", "i64.and"):
+    if op in ("add-safe", "sub-safe", "mul-safe", "div-safe", "i64.add", "i64.sub", "i64.mul", "i64.div", "i64.rem", "u64.div", "u64.rem", "i64.shr", "i64.and"):
         return f"{op}({operands[0]}, {operands[1]})"
     if op == "cursor-result":
         return f"({operands[0]}, advance({operands[1]}, {operands[2]}, {operands[3]}))"

@@ -1,0 +1,1 @@
+[{"function": "residue", "requires": ["!=", "divisor", 0]}]

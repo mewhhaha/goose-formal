@@ -242,6 +242,8 @@ def logic(
       Unit{}
     case S.Multiply{width} _:
       Unit{}
+    case S.UnsignedDiv{_} _:
+      Unit{}
     case S.SignedRem{} _:
       Unit{}
     case S.SignedDiv{_} _:
@@ -350,6 +352,8 @@ def arithmetic(
       {==}
     case S.Multiply{width}:
       {==}
+    case S.UnsignedDiv{residue}:
+      refl(S.unsigned_divide(residue,a,b))
     case S.SignedRem{}:
       refl(S.remainder(a,b))
     case S.SignedDiv{check}:

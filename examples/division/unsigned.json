@@ -1,0 +1,9 @@
+[
+  {"function": "ratio", "contracts": "ratio.json", "returns": ["u64.div", "value", "divisor"]},
+  {"function": "residue", "contracts": "residue.json", "returns": ["u64.rem", "value", "divisor"]},
+  {"function": "tens", "returns": ["u64.div", "value", 10]},
+  {"function": "units", "returns": ["u64.rem", "value", 10]},
+  {"function": "decimal_tens", "returns": ["if", ["&&", ["signed>=", "value", 10], ["signed<", "value", 100]], ["i64.div", "value", 10], 0]},
+  {"function": "decimal_digit", "returns": ["if", ["&&", ["signed>=", "value", 10], ["signed<", "value", 100]], ["i64.rem", "value", 10], 0]},
+  {"function": "repeated_digit", "returns": ["if", ["&&", ["signed>=", "value", 10], ["signed<", "value", 100]], ["==", ["i64.div", "value", 10], ["i64.rem", "value", 10]], false]}
+]

@@ -642,6 +642,7 @@ type Op is Data:
   SignedMul{check: Bool}
   SignedDiv{check: Bool}
   SignedRem{}
+  UnsignedDiv{residue: Bool}
 
 def predicate(x: Value) -> Maybe<&2, Bool>:
   match x:
@@ -1429,6 +1430,14 @@ def adjust(+raw: Nat,y: Nat) -> Nat:
 def remainder(x: Nat,+y: Nat) -> Value:
   checked(Bool.not(Nat.is_eq(y,0n)),adjust(rem_signed(x,y),y))
 
+def unsigned_result(residue: Bool,x: Nat,y: Nat) -> Nat:
+  match residue:
+    case True{}: Nat.mod(x,y)
+    case False{}: Nat.div(x,y)
+
+def unsigned_divide(residue: Bool,x: Nat,+y: Nat) -> Value:
+  checked(Bool.not(Nat.is_eq(y,0n)),unsigned_result(residue,x,y))
+
 def arithmetic(op: Op, policy: Policy, +a: Nat, +b: Nat) -> Value:
   match op:
     case Eq{}:
@@ -1447,6 +1456,8 @@ def arithmetic(op: Op, policy: Policy, +a: Nat, +b: Nat) -> Value:
       word(B.exclusive(width,a,b))
     case Multiply{width}:
       word(multiply(width,a,b))
+    case UnsignedDiv{residue}:
+      unsigned_divide(residue,a,b)
     case SignedRem{}:
       remainder(a,b)
     case SignedDiv{check}:

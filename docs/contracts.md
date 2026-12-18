@@ -169,6 +169,14 @@ check variable operands and the compiler's constant-divisor lowering.
 ./gooxedo batch examples/division/math.goose examples/division/plan.json --wasm -O2
 ```
 
+For unsigned words, use `u64.div` and `u64.rem` with a nonzero divisor.
+The [unsigned examples](../examples/division/unsigned.json) include
+signed operations that become unsigned after a lower-bound test.
+
+```sh
+./gooxedo batch examples/division/unsigned.goose examples/division/unsigned.json --wasm -O2
+```
+
 For a complete example, run the [signed product plan](../examples/products/plan.json).
 Its ten functions cover variable factors, 0, 1, 2, 4, 8, 16 and 2^32.
 The doubling and 2^32 cases exercise both operand orders.
@@ -945,6 +953,7 @@ a parameter or a JSON array with the operation first.
 | `["div-safe", x, y]` | Whether y is nonzero and the operands avoid −2^63 divided by −1 |
 | `["i64.div", x, y]` | Signed quotient truncated toward zero, checked under both arithmetic policies |
 | `["i64.rem", x, y]` | Nonnegative remainder less than the magnitude of the nonzero divisor |
+| `["u64.div", x, y]`, `["u64.rem", x, y]` | Unsigned quotient or remainder for nonzero y |
 | `["i64.add", x, y]`, `["i64.sub", x, y]`, `["i64.mul", x, y]` | Signed sum, difference or product, checked for overflow under the exact policy |
 | `["i64.shl", x, n]` | Left shift of an i64 by a constant from 0 to 63, retaining the low 64 bits |
 | `["i64.shr", x, n]` | Arithmetic right shift of an i64 by a constant from 0 to 63 |

@@ -379,6 +379,27 @@ check the variable-divisor branch and the `select` used for 10 and 26.
 A signed operation that the optimizer lowers to unsigned instructions
 also needs the dividend's sign established on that path.
 
+## Unsigned division and guarded decimal digits
+
+[Unsigned.bend](../src/Unsigned.bend) connects `i64.div_u` and
+`i64.rem_u` to division of natural numbers. The quotient and remainder
+are defined for every nonzero unsigned divisor. A high sign bit has no
+special meaning.
+
+The optimizer can use these instructions for signed operations too.
+The proof generator looks for a comparison of the same dividend against
+a nonnegative lower bound. On the lower branch it retains the unsigned
+operation. On the upper branch `Unsigned.guarded` proves that the signed
+and unsigned results coincide for the positive divisor. The entire
+branch and expression must still agree. A comparison that does not
+protect the operation cannot discharge that obligation.
+
+The [two-digit examples](../examples/division/unsigned.goose) use the
+same 10 through 99 check as the compiler's decimal writer. One compares
+the tens and units in a single body. The result covers the digit
+computations. Writing ASCII bytes and the backwards scratch loop
+require additional proofs.
+
 ## Optimizer overflow checks
 
 The [optimizer contracts](../examples/optimizer/overflow/laws) use the

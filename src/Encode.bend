@@ -313,6 +313,10 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       113n <> tail
     case W.Select{}:
       27n <> tail
+    case W.DivU64{}:
+      128n <> tail
+    case W.RemU64{}:
+      130n <> tail
     case W.RemS64{}:
       129n <> tail
     case W.DivS64{}:
