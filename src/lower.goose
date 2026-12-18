@@ -1970,20 +1970,31 @@ fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u
     var change = Node { .. };
     var link = Node { .. };
     let descending = !probe && !scoped && !borrow && guarded &&
-                     choice.kind == N_ASSIGN && choice.integer == 35;
+                     choice.kind == N_ASSIGN && (choice.integer == 35 || choice.integer == 27);
     if descending {
         let gate = scan_node(ir, test.left, N_BINARY);
         let compare = scan_node(ir, first.left, N_BINARY);
         let zero = scan_node(ir, gate.right, N_INTEGER);
         if decl.ty != I64 || (decl.flags & F_VAR) == 0 || choice.ty != 0 ||
            choice.left < 0 || !counter(ir.nodes[choice.left], decl.symbol) ||
-           choice.right >= 0 || choice.first >= 0 || choice.third >= 0 || choice.next >= 0 ||
+           (choice.integer == 35 && choice.right >= 0) || choice.first >= 0 || choice.third >= 0 || choice.next >= 0 ||
            gate.integer != 42 || gate.left < 0 || !counter(ir.nodes[gate.left], decl.symbol) ||
            zero.ty != I64 || zero.integer != 0 {
             reject(ir, choice, "expected a nonnegative cursor and one decrement after the read");
         }
-        row = scan_node(ir, compare.left, N_INDEX);
-        if !scalar_element(row.ty) { reject(ir, row, "expected a scalar table read"); }
+        if choice.integer == 27 {
+            let amount = scan_node(ir, choice.right, N_INTEGER);
+            if amount.ty != I64 || amount.integer != 1 { reject(ir, amount, "expected a unit decrement"); }
+        }
+        var access = compare.left;
+        if access >= 0 && ir.nodes[access].kind == N_CAST { access = ir.nodes[access].left; }
+        if access >= 0 && ir.nodes[access].kind == N_MEMBER {
+            row = scan_node(ir, ir.nodes[access].left, N_INDEX);
+            check_row(ir, row);
+        } else {
+            row = scan_node(ir, access, N_INDEX);
+            if !scalar_element(row.ty) { reject(ir, row, "expected a scalar table read"); }
+        }
     } else if branching {
         if item.right < 0 || work.revising { reject(ir, item, "expected a read-only cursor load"); }
         let load = ir.nodes[item.right];

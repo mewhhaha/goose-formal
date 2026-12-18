@@ -1,0 +1,3 @@
+[
+  {"function": "life_defer_target_hold_mark", "requires": ["signed>=", ["len", ["field", "l", "defer_targets"]], 0]}
+]

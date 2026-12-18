@@ -3478,21 +3478,33 @@ class Projection:
         if len(body) > 1:
             stop, found = self.walk_exit(fn, body[:-1], results, scope)
         change = body[-1]
-        if change["kind"] == 36 and change["integer"] == 35:
+        if change["kind"] == 36 and change["integer"] in (27, 35):
             # A post-decrement reads the current element before moving
             # to its predecessor. Keep the final 0 -> -1 transition.
             require(len(body) == 2 and body[0]["kind"] == 27 and decl["type_id"] == 5
-                    and self.record(change)["text"] == "--" and self.record(change)["kind"] == 35
-                    and change["type_id"] == 0 and change["first"] == change["right"] == change["third"] == -1
+                    and (self.record(change)["text"], self.record(change)["kind"]) in (("-=", 27), ("--", 35))
+                    and self.record(change)["kind"] == change["integer"]
+                    and change["type_id"] == 0 and change["first"] == change["third"] == -1
                     and change["symbol"] == change["aux"] == change["captures"] == change["coerced_type"] == -1
                     and get(change["left"])["symbol"] == decl["symbol"]
                     and self.term(change["left"], scope) == f"G.Name{{{slot}n}}"
                     and test == f"G.Binary{{S.SignedGe{{}}, G.Name{{{slot}n}}, G.Integer{{0n}}}}",
                     "expected an i64 cursor with a nonnegative test and one decrement")
+            if change["integer"] == 27:
+                amount = get(change["right"])
+                require(amount["type_id"] == 5 and self.term(amount["id"], scope) == "G.Integer{1n}",
+                        "expected subtraction of exactly one")
+            else:
+                require(change["right"] == -1, "unexpected operand on decrement")
             guard = get(body[0]["left"])
             require(guard["kind"] == 19, "expected a comparison on the current element")
             index = get(guard["left"])
-            _, table = self.row_index(index, scope, scalar=True)
+            if index["kind"] == 45:
+                index = get(index["left"])
+            scalar = index["kind"] != 21
+            if not scalar:
+                index = get(index["left"])
+            _, table = self.row_index(index, scope, scalar=scalar)
             step = f"G.Compute{{S.Minus{{}}, False{{}}, G.Name{{{slot}n}}, G.Integer{{1n}}}}"
             self.arithmetic = True
         else:

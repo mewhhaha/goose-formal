@@ -10,6 +10,8 @@ const layouts = {
   opt_sym_has_guard: [0, 35, 52],
   opt_mapped_symbol: [22, 16, 54],
   opt_has_nonneg: [4, 8, 60],
+  life_defer_target_mark: [4168, 12],
+  life_defer_target_hold_mark: [4168, 12],
   cg_named_prefix: [57, 40],
   cg_receiving: [57, 40],
 };
@@ -18,6 +20,30 @@ export const rowSearches = Object.keys(layouts);
 
 export function rowSearch(name, call, programTables, globals, wasm) {
   const [offset, stride, count] = layouts[name];
+  if (name.startsWith("life_defer_target_")) {
+    const min = -(2 ** 31), max = ~min;
+    const column = name === "life_defer_target_mark" ? 1 : 2;
+    const keys = [min, max, -1, 0, 1, 2, 4, 9, 20, 2 ** 32 - 1].map(BigInt);
+    const data = [[4, 11, 12], [1, 31, -8], [-1, min, max], [2, 9, 10],
+      [min, -7, 29], [max, 5, min], [1, -3, 5], [2, max, -13]];
+    const padding = Array.from({length: 257}, () => [9, 17, -19]);
+    let returns = 0;
+    for (const values of [[], data.slice(0, 1), data, [...padding, ...data, ...padding]]) {
+      const {bytes, c, rows} = programTables([], [], []);
+      rows(offset, null, stride, values, [[0, 0, 32], [1, 4, 32], [2, 8, 32]], c);
+      const before = Buffer.from(bytes);
+      for (const key of [...keys, -(1n << 63n), (1n << 63n) - 1n]) {
+        const match = values.findLast(([node]) => BigInt(node) === key);
+        assert.equal(call(c, key), BigInt(match ? match[column] : -1));
+        assert.equal(globals.a.value, 0);
+        returns++;
+      }
+      assert.equal(globals.memory.buffer, bytes.buffer);
+      assert(bytes.equals(before));
+    }
+    console.log(name, returns, "returns on signed i32 tables");
+    return;
+  }
   const reverse = name === "cg_named_prefix" || name === "cg_receiving";
   const mapped = name === "opt_mapped_symbol";
   const scratch = count ? 0 : stride;

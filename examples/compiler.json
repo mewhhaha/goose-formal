@@ -158,6 +158,8 @@
   {"function": "cc_run_capability", "module": "codegen_c.goose", "proofs": "tables/scans/cc-run-capability", "contracts": "tables/scans/cc-run-capability/conditions.json"},
   {"function": "check_need_active", "module": "checker.goose", "proofs": "tables/scans/check-need-active", "contracts": "tables/scans/check-need-active/conditions.json"},
   {"function": "opt_sym_has_guard", "module": "optimizer.goose", "proofs": "tables/scans/opt-sym-has-guard", "contracts": "tables/scans/opt-sym-has-guard/conditions.json"},
+  {"function": "life_defer_target_mark", "module": "checker_lifetimes.goose", "proofs": "tables/scans/defer-marks", "contracts": "tables/scans/defer-marks/mark.json"},
+  {"function": "life_defer_target_hold_mark", "module": "checker_lifetimes.goose", "proofs": "tables/scans/defer-marks", "contracts": "tables/scans/defer-marks/hold.json"},
   {"function": "opt_has_nonneg", "module": "optimizer.goose", "proofs": "tables/scans/opt-has-nonneg", "contracts": "tables/scans/opt-has-nonneg/conditions.json"},
   {"function": "opt_mapped_symbol", "module": "optimizer.goose", "proofs": "tables/scans/opt-mapped-symbol", "contracts": "tables/scans/opt-mapped-symbol/conditions.json"},
   {"function": "cg_named_prefix", "module": "codegen.goose", "proofs": "tables/scans/cg-named-prefix"},

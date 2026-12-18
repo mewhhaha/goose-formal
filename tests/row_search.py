@@ -31,6 +31,20 @@ CHANGES = {
         "stop": [("borrowed stride", "41236c6a", "41246c6a"),
                  ("field sign", "290300420059", "290300420053")],
     },
+    "life_defer_target_mark": {
+        "enter": [("start at length", "42208842017d2103", "42208842007d2103")],
+        "stop": [("signed range", "20034200530d01", "20034200570d01"),
+                 ("node stride", "2003a7410c6c6a", "2003a741086c6a"),
+                 ("node sign", "280200ac200151", "280200ad200151"),
+                 ("return hold mark", "41046a4104", "41086a4104")],
+        "step": [("skip an item", "200342017d2103", "200342027d2103")],
+    },
+    "life_defer_target_hold_mark": {
+        "stop": [("return defer mark", "41086a4104", "41046a4104"),
+                 ("mark sign", "280200ac2102", "280200ad2102"),
+                 ("mark stride", "2005a7410c6c6a", "2005a741086c6a")],
+        "enter": [("miss", "427f2102", "42002102")],
+    },
     "opt_has_nonneg": {
         "enter": [("length offset", "413c6a4108", "41346a4108"),
                   ("initial subtraction", "29030042017d2105", "29030042027d2105")],
@@ -69,6 +83,29 @@ def evidence_checks(folder, record):
     source = nodes[loop["left"]]
     if loop["kind"] == 28:
         first = nodes[nodes[loop["right"]]["first"]]
+        if record["function"].startswith("life_defer_target_"):
+            change = nodes[first["next"]]
+            cast = nodes[nodes[first["left"]]["left"]]
+            index = nodes[nodes[cast["left"]]["left"]]
+            reject_ir(ir, root, [
+                (change, "integer", 26), (nodes[change["right"]], "integer", 2),
+                (nodes[change["left"]], "symbol", -1), (source, "integer", 40),
+                (nodes[index["right"]], "symbol", -1), (nodes[index["left"]], "symbol", -1),
+                (cast, "type_id", 4), (change, "aux", 0),
+            ])
+            proof = (folder / "Proof.bendtt").read_text()
+            data = json.loads((folder / "capture.json").read_bytes())
+            args = record["signature"], data, record["function"], record["wasm"]
+            kernel.audit_inputs(proof, *args)
+            # A different valid base-4096 expression must fail the ABI check.
+            stale = proof.replace(kernel.contract_nat(4168), kernel.contract_nat(4164))
+            try:
+                kernel.audit_inputs(stale, *args)
+            except ValueError as exc:
+                assert "unexpected Target.inputs" in str(exc), exc
+            else:
+                raise AssertionError("accepted wrong offset of defer_targets")
+            return
         if record["function"] == "opt_has_nonneg":
             change = nodes[first["next"]]
             index = nodes[nodes[first["left"]]["left"]]
@@ -155,6 +192,10 @@ def examples(folder, name):
                               (rows + ",4n,2n", False, "S.Fault{}")],
         "opt_sym_has_guard": [("[[1n,Z.mask(64n)]],1n,1n", True, True),
                               (rows + ",3n,1n", True, False), ("[],1n,Z.mask(64n)", False, False)],
+        "life_defer_target_mark": [("[],1n", True, miss), (rows + ",1n", True, word(6)),
+                                   (rows + ",2n", True, miss)],
+        "life_defer_target_hold_mark": [("[],1n", True, miss), (rows + ",1n", True, word(3)),
+                                        (rows + ",2n", True, miss)],
         "opt_has_nonneg": [("[],0n,0n", True, False),
                            ("[],Z.mask(64n),0n", True, False),
                            ("[],Z.weight(63n),0n", False, "S.Fault{}"),
