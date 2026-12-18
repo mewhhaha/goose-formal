@@ -175,3 +175,81 @@ export function declDiverges(call, programTables) {
   }
   console.log("cg_decl_diverges passed", hits, "hits,", misses, "misses and", faults, "faults");
 }
+
+// Negative links terminate a walk. Negative children skip a read, and a
+// successful test skips the next link even when that link would trap.
+export function guardedWalk(name, call, programTables) {
+  const namespace = name === "check_namespace_in";
+  const record = name === "cg_record_has_self";
+  let hits = 0, misses = 0, faults = 0;
+  const wide = [-(1n << 63n), -1n, 0n, 1n, 2n, 3n, 1n << 32n, (1n << 63n) - 1n];
+  function check(nodes, types, symbols, inputs) {
+    const {p, readOnly} = programTables(nodes, types, symbols);
+    const entries = namespace ? symbols : nodes;
+    function search(input) {
+      let i = input;
+      if (!namespace) {
+        if (record && i < 0n) return 0;
+        const row = nodes[i];
+        if (!row) return;
+        if (record ? row.kind !== 26 : (row.flags & 16n) !== 0n) return 0;
+        i = row.first;
+      }
+      for (let n = 0; i >= 0; n++) {
+        assert(n < entries.length || !entries[i], "cycle in test data");
+        const row = entries[i];
+        if (!row) return;
+        const id = namespace ? row.node : record ? row.right : row.type;
+        if (id >= 0) {
+          const child = record || namespace ? nodes[id] : types[id];
+          if (!child) return;
+          if (namespace && child.kind === 2) return BigInt(i);
+          if (record && child.kind === 57) return 1;
+          if (!namespace && !record && child.kind === 7n && child.element >= 0n) {
+            if (!types[child.element]) return;
+            if (types[child.element].kind === 6n) return 1;
+          }
+        }
+        i = row.next;
+      }
+      return namespace ? -1n : 0;
+    }
+    readOnly(() => {
+      for (const i of inputs) {
+        const expected = search(i);
+        if (expected === undefined) {
+          assert.throws(() => call(p, i), /unexpected import call abort/);
+          faults++;
+        } else {
+          assert.equal(call(p, i), expected);
+          if (namespace ? expected >= 0n : expected) hits++;
+          else misses++;
+        }
+      }
+    });
+  }
+  if (namespace) {
+    for (const node of wide) for (const next of wide.filter(x => x < 0n || x > 2n)) {
+      check([{kind: 2}, {kind: 57}, {kind: 3}], [],
+            [{node: -1n, next: 1n}, {node: 1n, next: 2n}, {node, next}], wide);
+    }
+  } else {
+    for (const id of [min, -1, 0, 1, 2, 3, 4, 5, max]) {
+      for (const element of record ? [0n] : wide) {
+        for (const next of [min, -1, max]) {
+          const nodes = [
+            {kind: 26, flags: 1n, first: 1},
+            {kind: 57, flags: 16n, first: max, right: min, type: -1, next: 2},
+            {kind: 2, flags: 16n, first: max, right: 2, type: 0, next: 3},
+            {kind: 26, flags: 0n, first: 3, right: id, type: id, next},
+            {kind: 26, flags: 32n, first: -1},
+          ];
+          check(nodes, [{kind: 1n, element: 10n}, {kind: 7n, element}, {kind: 6n, element: -1n}],
+                [], [...wide, 4n]);
+        }
+      }
+    }
+  }
+  assert(hits && misses && faults);
+  console.log(`${name} passed ${hits} hits, ${misses} misses and ${faults} failed reads`);
+}

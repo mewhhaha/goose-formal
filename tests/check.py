@@ -1171,7 +1171,8 @@ def compiler_runtime(name, folder):
     elif name in memo_updates.CASES:
         memo_updates.check(folder)
     elif name in ("life_has_bytes", "life_set_has_nonstatic", "life_has_class_root",
-                  "check_init_binding", "cg_record_initializer", "cg_decl_diverges"):
+                  "check_init_binding", "cg_record_initializer", "cg_decl_diverges",
+                  "cg_record_has_self", "check_namespace_in", "life_slice_slot_params"):
         import narrow_walks
         narrow_walks.check(folder)
     elif name == "cg_hoist_array_types_disjoint":
