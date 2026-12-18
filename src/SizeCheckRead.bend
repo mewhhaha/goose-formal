@@ -1,4 +1,5 @@
 import Base
+import ./BINDINGS.bend as N
 import ./Goose.bend as G
 import ./Semantics.bend as S
 import ./Contracts.bend as K
@@ -19,7 +20,7 @@ def region() -> G.Expr:
   K.enforce(P.template(),T.rules())
 
 def code(s: S.Schedule) -> G.Expr:
-  P.emit(region(),s)
+  P.expand(N.checks(),region(),s)
 
 def begin(fields: G.Expr,+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,+i: Nat,
           e: G.Env,neg: Bool,ok: Bool,lookup: S.Value) -> S.Value:
@@ -40,20 +41,20 @@ def split(+fields: G.Expr,+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>
   {==}
 
 def miss(+s: S.Schedule,+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,
-         +i: Nat,+e: G.Env,ih: P.Walk(code(s),s,S.Exact{},xs),
+         +i: Nat,+e: G.Env,ih: P.Walk(N.checks(),code(s),s,S.Exact{},xs),
          +sign: {Cmp.is_lt(Z.compare(i,0n)) == False{} : Bool},
          inside: {Nat.is_lt(i,S.rows(ys)) == True{} : Bool},
          width: {D.valid_key(S.Exact{},i) == True{} : Bool}) ->
   {stage(code(s),xs,ys,i,e,False{},True{},B.small(i),S.word(0n)) ==
-    V.result(s,S.Exact{},xs,ys,i,False{},True{},True{},None{}) : S.Value}:
+    V.result(N.checks(),s,S.Exact{},xs,ys,i,False{},True{},True{},None{}) : S.Value}:
   +base = A.base(P.environment(xs,ys,i,e),S.word(0n),S.word(i))
-  +reply = D.path(s,S.Exact{},xs,ys,i,D.choose(xs,S.row_at(ys,i)))
+  +reply = D.route(N.checks(),s,S.Exact{},xs,ys,i,D.choose(xs,S.row_at(ys,i)))
   +computed = A.compute(R.helper(),code(s),S.Exact{},xs,ys,i,base,S.word(i))
   +small = W.small(i,sign,width)
   +out = D.value(xs,D.write(i,reply))
   %Equal.sym(Bool,B.small(i),True{},small) :
     {stage(code(s),xs,ys,i,e,False{},True{},_,S.word(0n)) == out : S.Value}
-  %Equal.sym(S.Value,computed,D.value(xs,reply),F.classify(R.helper(),code(s),s,S.Exact{},xs,ys,i,base,
+  %Equal.sym(S.Value,computed,D.value(xs,reply),F.classify(N.checks(),R.helper(),code(s),s,S.Exact{},xs,ys,i,base,
      ih,+r => positive => R.promote(xs,i,r,positive),{==},sign,inside)) :
     {H.save(i,_) == out : S.Value}
   H.commit(xs,i,reply,small)
@@ -80,12 +81,12 @@ def fail(+fields: G.Expr,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+
 
 def apply(+s: S.Schedule,+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,
           +i: Nat,+e: G.Env,+neg: Bool,+ok: Bool,+fits: Bool,+h: Maybe<&2,D.Class>,
-          ih: P.Walk(code(s),s,S.Exact{},xs),
+          ih: P.Walk(N.checks(),code(s),s,S.Exact{},xs),
           sign: {Cmp.is_lt(Z.compare(i,0n)) == neg : Bool},
           inside: {Nat.is_lt(i,S.rows(ys)) == ok : Bool},
           width: {D.valid_key(S.Exact{},i) == fits : Bool}) ->
   {stage(code(s),xs,ys,i,e,neg,ok,B.small(i),S.within(Bool.and(ok,fits),V.encode(h))) ==
-    V.result(s,S.Exact{},xs,ys,i,neg,ok,fits,h) : S.Value}:
+    V.result(N.checks(),s,S.Exact{},xs,ys,i,neg,ok,fits,h) : S.Value}:
   match neg ok fits h:
     case True{} _ _ _: {==}
     case False{} False{} _ _: {==}
@@ -93,8 +94,8 @@ def apply(+s: S.Schedule,+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,
     case False{} True{} True{} None{}: miss(s,xs,ys,i,e,ih,sign,inside,width)
     case False{} True{} True{} Some{+c}: hit(xs,ys,i,e,code(s),c,W.small(i,sign,width))
 
-def simulate(+s: S.Schedule,+xs: List<&2,List<&2,Nat>>,ih: P.Walk(code(s),s,S.Exact{},xs)) ->
-  P.Call(region(),S.Query{s},S.Exact{},xs):
+def simulate(+s: S.Schedule,+xs: List<&2,List<&2,Nat>>,ih: P.Walk(N.checks(),code(s),s,S.Exact{},xs)) ->
+  P.Call(N.checks(),region(),S.Query{s},S.Exact{},xs):
   +ys => +i => +e =>
     +env = P.environment(xs,ys,i,e)
     +fields = code(s)
@@ -103,7 +104,7 @@ def simulate(+s: S.Schedule,+xs: List<&2,List<&2,Nat>>,ih: P.Walk(code(s),s,S.Ex
     +fits = D.valid_key(S.Exact{},i)
     +tag = S.cast32(S.Exact{},S.word(i))
     +h = D.lookup(ys,i)
-    +want = V.result(s,S.Exact{},xs,ys,i,neg,ok,fits,h)
+    +want = V.result(N.checks(),s,S.Exact{},xs,ys,i,neg,ok,fits,h)
     +small = B.small(i)
     %Equal.sym(S.Value,G.execute(G.Block{G.plug(region(),0n,fields)},env,S.Exact{}),
       stage(fields,xs,ys,i,e,neg,ok,small,A.read(ys,i,ok,tag)),split(fields,xs,ys,i,e)) :

@@ -3,14 +3,14 @@ import ./Goose.bend as G
 import ./Semantics.bend as S
 import ./Contracts.bend as K
 import ./Requires.bend as Q
-import ./Capture.bend as C
+import ./BINDINGS.bend as N
 import ./SizeRoot.bend as R
 import ./SizePlan.bend as P
 import ./SizeClass.bend as D
 import ./Signed.bend as Z
 
 def helper() -> G.Expr:
-  K.guard(Q.rules(),2n,C.body2())
+  K.guard(Q.rules(),N.root_index(),N.root())
 
 def field(+xs: List<&2,List<&2,Nat>>, +kind: S.Value,+d: S.Value) -> S.Value:
   active = R.test(S.binary(S.Eq{},S.Exact{},kind,S.word(8n)),S.binary(S.SignedGe{},S.Exact{},d,S.word(0n)))
@@ -24,7 +24,7 @@ def guard(+xs: List<&2,List<&2,Nat>>, +row: List<&2,Nat>,neg: Bool,+inside: Bool
 def split(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
   {R.invoke(helper(),S.Exact{},P.input(xs,ys),i) ==
     S.choose(guard(xs,S.row_at(ys,i),Cmp.is_lt(Z.compare(i,0n)),Nat.is_lt(i,S.rows(ys))),
-      R.invoke(C.body2(),S.Exact{},P.input(xs,ys),i),S.Fault{}) : S.Value}:
+      R.invoke(N.root(),S.Exact{},P.input(xs,ys),i),S.Fault{}) : S.Value}:
   {==}
 
 def active(+a: Bool,+b: Bool,+valid: Bool,+root: Bool) ->
@@ -48,11 +48,11 @@ def legal(+xs: List<&2,List<&2,Nat>>,+row: List<&2,Nat>,+inside: Bool) ->
 
 def same(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,
          +sign: {Cmp.is_lt(Z.compare(i,0n)) == False{} : Bool}) ->
-  {R.invoke(helper(),S.Exact{},P.input(xs,ys),i) == R.invoke(C.body2(),S.Exact{},P.input(xs,ys),i) : S.Value}:
+  {R.invoke(helper(),S.Exact{},P.input(xs,ys),i) == R.invoke(N.root(),S.Exact{},P.input(xs,ys),i) : S.Value}:
   +row = S.row_at(ys,i)
   +in_range = Nat.is_lt(i,S.rows(ys))
   +neg = Cmp.is_lt(Z.compare(i,0n))
-  +plain = R.invoke(C.body2(),S.Exact{},P.input(xs,ys),i)
+  +plain = R.invoke(N.root(),S.Exact{},P.input(xs,ys),i)
   +checked = R.invoke(helper(),S.Exact{},P.input(xs,ys),i)
   +test = guard(xs,row,neg,in_range)
   +reads = R.check(xs,ys,i,in_range)
@@ -76,7 +76,7 @@ def promote(+xs: List<&2,List<&2,Nat>>,+i: Nat,+r: D.Reply,
       +v = D.value(xs,D.override(xs,i,D.Sized{a,ys}))
       +input = P.input(xs,ys)
       +checked = R.invoke(helper(),S.Exact{},input,i)
-      +plain = R.invoke(C.body2(),S.Exact{},input,i)
+      +plain = R.invoke(N.root(),S.Exact{},input,i)
       %Equal.sym(S.Value,checked,plain,same(xs,ys,i,sign)) :
         {R.lift(S.word(D.size(a)),input,_) == v : S.Value}
       R.promote_class(S.Exact{},xs,i,D.Sized{a,ys},sign)

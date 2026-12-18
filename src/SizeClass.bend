@@ -168,18 +168,36 @@ def visit(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,+start: Cursor,
       Bool.pick(Reply,nonnegative(i),
         Bool.pick(Reply,Nat.is_lt(i,S.rows(xs)),next,Failed{}),Sized{acc,ys})
 
-def run(schedule: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,
+# Instrumented copies guard every backedge with the callee's full
+# entry condition. Keep the smaller traversal budget for its body.
+def permitted(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,i: Nat) -> Bool:
+  S.layout(S.schedule(1n+S.rows(ys),1n+S.rows(xs)),S.Columns{0n,8n,9n,3n,4n,6n,10n,1n,19n},xs,ys,S.word(i))
+
+def check(guard: Bool,xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>,i: Nat,+next: Reply) -> Reply:
+  match guard:
+    case True{}: Bool.pick(Reply,permitted(xs,ys,i),next,Failed{})
+    case False{}: next
+
+def traverse(+guard: Bool,schedule: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,
         at: Cursor,acc: Class) -> Reply:
   match schedule:
     case S.NoChild{}: Failed{}
     case S.Exhausted{}: Failed{}
     case S.Query{fields}:
       match at:
-        case At{i}: query(p,xs,ys,i,+j => +a => run(fields,p,xs,ys,j,a))
+        case At{i}: query(p,xs,ys,i,+j => +a => traverse(guard,fields,p,xs,ys,j,a))
         case _: Failed{}
     case S.Visit{sub,again}:
-      visit(xs,ys,at,acc,+k => run(sub,p,xs,ys,At{k},Class0{}),
-        +out => +j => +a => run(again,p,xs,out,j,a))
+      visit(xs,ys,at,acc,+k => check(guard,xs,ys,k,traverse(guard,sub,p,xs,ys,At{k},Class0{})),
+        +out => +j => +a => traverse(guard,again,p,xs,out,j,a))
+
+def route(+guard: Bool,+s: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,
+          +i: Nat,kind: Decision) -> Reply:
+  decide(xs,ys,i,kind,+j => +a => traverse(guard,s,p,xs,ys,j,a))
+
+def run(schedule: S.Schedule,p: S.Policy,xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>,
+        at: Cursor,acc: Class) -> Reply:
+  traverse(False{},schedule,p,xs,ys,at,acc)
 
 def path(+s: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,
          +i: Nat,kind: Decision) -> Reply:

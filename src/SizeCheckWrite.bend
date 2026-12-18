@@ -3,7 +3,7 @@ import ./Goose.bend as G
 import ./Semantics.bend as S
 import ./Contracts.bend as K
 import ./Requires.bend as Q
-import ./Capture.bend as C
+import ./BINDINGS.bend as N
 import ./SizeMemo.bend as H
 import ./SizePlan.bend as P
 import ./SizeClass.bend as D
@@ -12,11 +12,11 @@ import ./MemoRows.bend as M
 import ./SizeBounds.bend as B
 
 def setter() -> G.Expr:
-  K.guard(Q.rules(),3n,K.enforce(C.body3(),Q.rules()))
+  K.guard(Q.rules(),N.setter_index(),K.enforce(N.setter(),Q.rules()))
 
 def call(+r: S.Value,+i: Nat,+v: S.Value) -> S.Value:
-  S.seq(r,S.seq(v,G.execute(setter(),G.Bind{20n,v,G.Bind{19n,S.word(0n),
-    G.Bind{18n,S.word(i),G.Bind{17n,r,G.EmptyEnv{}}}}},S.Exact{})))
+  S.seq(r,S.seq(v,G.execute(setter(),G.Bind{N.set_value(),v,G.Bind{N.set_shift(),S.word(0n),
+    G.Bind{N.set_id(),S.word(i),G.Bind{N.set_owner(),r,G.EmptyEnv{}}}}},S.Exact{})))
 
 def save(+i: Nat,result: S.Value) -> S.Value:
   S.chain(result,+pair =>

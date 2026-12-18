@@ -144,3 +144,12 @@ def classify() -> G.Expr:
 
 def model(xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>,i: Nat) -> S.Value:
   M.run(xs,ys,i)
+
+def root_index() -> Nat:
+  4n
+
+def setter_index() -> Nat:
+  5n
+
+def checks() -> Bool:
+  True{}

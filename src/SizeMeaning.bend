@@ -17,7 +17,7 @@ def induction(+s: S.Schedule,+query: Bool,+p: S.Policy,+xs: List<&2,List<&2,Nat>
     case S.Visit{+sub,+rest} False{}:
       +a = J.valid(sub,True{})
       +b = J.valid(rest,False{})
-      L.simulate(P.template(),sub,rest,p,xs,induction(sub,True{},p,xs,J.head(a,b,J.both(a,b,valid))),
+      L.simulate(False{},P.template(),sub,rest,p,xs,induction(sub,True{},p,xs,J.head(a,b,J.both(a,b,valid))),
         induction(rest,False{},p,xs,J.tail(a,b,J.both(a,b,valid))))
     case S.NoChild{} False{}:
       J.absurd(P.Goal(False{},S.NoChild{},p,xs),J.impossible(valid))

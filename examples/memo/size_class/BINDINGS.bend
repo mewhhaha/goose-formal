@@ -88,3 +88,12 @@ def start(+v0: S.Value, +v1: S.Value, visit: @+r: S.Value -> @+i: S.Value -> @+a
 
 def cached(+v0: S.Value, +v1: S.Value, +v2: S.Value) -> S.Value:
   M.callee0(v0,v1,v2)
+
+def root_index() -> Nat:
+  2n
+
+def setter_index() -> Nat:
+  3n
+
+def checks() -> Bool:
+  False{}

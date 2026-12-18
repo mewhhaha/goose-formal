@@ -43,10 +43,10 @@ def cast(+p: S.Policy,+i: Nat) ->
     case S.Exact{}: {==}
     case S.Modulo{m}: {==}
 
-def result(+s: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,
+def result(+checks: Bool,+s: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,
            +i: Nat,neg: Bool,ok: Bool,fits: Bool,h: Maybe<&2,D.Class>) -> S.Value:
   kind = D.choose(xs,S.row_at(ys,i))
-  choice = D.select(h,ys,i,D.path(s,p,xs,ys,i,kind))
+  choice = D.select(h,ys,i,D.route(checks,s,p,xs,ys,i,kind))
   D.value(xs,Bool.pick(D.Reply,neg,D.Sized{D.Class0{},ys},
     Bool.pick(D.Reply,Bool.and(ok,fits),choice,D.Failed{})))
 
@@ -56,11 +56,11 @@ def miss(+s: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2,Nat>>, +ys: List<&2,Li
          inside: {Nat.is_lt(i,S.rows(ys)) == True{} : Bool},
          width: {D.valid_key(p,i) == True{} : Bool}) ->
   {A.begin(P.code(s),p,xs,ys,i,P.environment(xs,ys,i,e),False{},True{},S.word(0n)) ==
-    result(s,p,xs,ys,i,False{},True{},True{},None{}) : S.Value}:
+    result(False{},s,p,xs,ys,i,False{},True{},True{},None{}) : S.Value}:
   +base = A.base(P.environment(xs,ys,i,e),S.word(0n),S.word(i))
   +reply = D.path(s,p,xs,ys,i,D.choose(xs,S.row_at(ys,i)))
   +computed = A.compute(N.root(),P.code(s),p,xs,ys,i,base,S.word(i))
-  %Equal.sym(S.Value,computed,D.value(xs,reply),C.classify(N.root(),P.code(s),s,p,xs,ys,i,base,ih,
+  %Equal.sym(S.Value,computed,D.value(xs,reply),C.classify(False{},N.root(),P.code(s),s,p,xs,ys,i,base,ih,
     +r => nonnegative => R.promote_class(p,xs,i,r,nonnegative),{==},sign,inside)) :
     {H.save(p,i,_) == D.value(xs,D.write(i,reply)) : S.Value}
   H.commit(p,xs,i,reply,width)
@@ -71,7 +71,7 @@ def apply(+s: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2,Nat>>, +ys: List<&2,L
           inside: {Nat.is_lt(i,S.rows(ys)) == ok : Bool},
           width: {D.valid_key(p,i) == fits : Bool}) ->
   {A.begin(P.code(s),p,xs,ys,i,P.environment(xs,ys,i,e),neg,ok,S.within(Bool.and(ok,fits),encode(h))) ==
-    result(s,p,xs,ys,i,neg,ok,fits,h) : S.Value}:
+    result(False{},s,p,xs,ys,i,neg,ok,fits,h) : S.Value}:
   match neg ok fits h:
     case True{} _ _ _: {==}
     case False{} False{} _ _: {==}
@@ -92,7 +92,7 @@ def simulate(+s: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,ih: P.Fields
     +tag = S.cast32(p,S.word(i))
     +raw = S.within(fits,S.word(B.low(32n,i)))
     +hit = D.lookup(ys,i)
-    +want = result(s,p,xs,ys,i,neg,ok,fits,hit)
+    +want = result(False{},s,p,xs,ys,i,neg,ok,fits,hit)
     %Equal.sym(S.Value,G.execute(G.Block{N.region(fields)},env,p),
       A.begin(fields,p,xs,ys,i,env,neg,ok,A.read(ys,i,ok,tag)),A.split(fields,p,xs,ys,i,e)) :
       {_ == want : S.Value}
