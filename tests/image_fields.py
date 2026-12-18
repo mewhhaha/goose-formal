@@ -188,6 +188,33 @@ def statements(folder):
     print(f"Rejected 12 altered nested statements for {record['function']}")
 
 
+def enum_guard(path):
+    # The classifier remains correct in isolation in every case below.
+    # Check that the wrapper uses it only on enums and forwards its rows.
+    src = path / "Capture.bend"
+    code = src.read_text()
+    prefix, declaration, root = code.partition("def tree()")
+    call = "G.Call{2n, G.Let{4n, G.Name{0n}, G.Let{5n, G.Name{1n}, body2()}}}"
+    assert declaration and root.count(call) == 1
+    try:
+        for wrong in (call.replace("body2()", "body1()"),
+                      f"G.Pair{{G.First{{{call}}}, G.Name{{0n}}}}"):
+            src.write_text(prefix + declaration + root.replace(call, wrong))
+            run(path, "EnumImageSource.bend", "--check-only", reject=True)
+    finally:
+        src.write_text(code)
+    target = path / "Target.bend"
+    original = target.read_text()
+    prefix, declaration, root = original.partition("def code()")
+    assert declaration and root.count("W.Const64{9n}") == 1
+    try:
+        target.write_text(prefix + declaration + root.replace("W.Const64{9n}", "W.Const64{8n}"))
+        run(path, "EnumImageCode.bend", "--check-only", reject=True)
+    finally:
+        target.write_text(original)
+    print("Rejected a wrong enum callee, a stale receiver and a changed Wasm kind")
+
+
 def nested(path, ir, raw, caller, binary, indices):
     name = caller.evidence["function"]
     functions = caller.evidence["functions"]
@@ -281,6 +308,8 @@ def nested(path, ir, raw, caller, binary, indices):
         (path / "Target.bend").write_text(original.replace(before, after))
         run(path, "LayoutChildren.bend", "--check-only", reject=True)
     (path / "Target.bend").write_text(original)
+    if name == "cc_variable_enum_image":
+        enum_guard(path)
     print(f"Audited {len(functions)} bodies and {len(meta['calls'])} links for {name}, "
           "rejected 14 changed links, two source bindings, four changed calls, a wrong shift and two child execution views")
 

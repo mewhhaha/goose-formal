@@ -9,7 +9,6 @@ import ./ImageGraph.bend as H
 import ./SizeGraph.bend as L
 import ./Token.bend as Token
 import ./Goose.bend as G
-import ./Contracts.bend as Contracts
 import ./Requires.bend as Q
 import ./Capture.bend as C
 import ./Model.bend as M

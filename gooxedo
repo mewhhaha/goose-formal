@@ -96,6 +96,8 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "ImageTypeArray.bend", "ImageTypeDecision.bend",
                      "ImageTypeKind.bend", "ImageTypeConnect.bend", "ImageTypeExecution.bend", "ImageTypeWasm.bend",
                      "EnumImageSource.bend", "EnumImageTotal.bend", "EnumImageCalls.bend",
+                     "EnumImageCode.bend", "EnumImageReturn.bend", "EnumImageExecution.bend", "EnumImageWasm.bend",
+                     "ImageTypeOutput.bend",
                      "ArrayCalls.bend", "ArrayCompare.bend", "ArrayFrame.bend", "ArrayGuard.bend",
                      "ArrayResult.bend", "CallPath.bend",
                      "ArrayDecision.bend", "ArrayChoice.bend", "ArrayRange.bend", "ArraySource.bend",

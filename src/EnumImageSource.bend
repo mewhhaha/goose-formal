@@ -5,10 +5,8 @@ import ./ImageTypeRule.bend as X
 import ./ImageTypeExpr.bend as E
 import ./ImageTypeFrame.bend as F
 import ./ImageTypeSource.bend as Y
-import ./Token.bend as Token
 import ./Goose.bend as G
 import ./BINDINGS.bend as N
-import ./Contracts.bend as Contracts
 import ./Capture.bend as C
 import ./Model.bend as M
 
