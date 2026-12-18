@@ -242,6 +242,8 @@ def logic(
       Unit{}
     case S.Multiply{width} _:
       Unit{}
+    case S.SignedMul{check} _:
+      Unit{}
     case S.WrapAdd{width} _:
       Unit{}
     case S.WrapSub{width} _:
@@ -344,6 +346,8 @@ def arithmetic(
       {==}
     case S.Multiply{width}:
       {==}
+    case S.SignedMul{check}:
+      decide(m,check,S.product_fits(a,b),S.multiply(64n,a,b))
     case S.WrapAdd{width}:
       {==}
     case S.WrapSub{width}:

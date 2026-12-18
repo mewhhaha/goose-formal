@@ -114,6 +114,7 @@
   {"function": "wa", "module": "codegen.goose", "returns": ["if", "cg_wide", 126, 127]},
   {"function": "ws", "module": "codegen.goose", "returns": ["if", "cg_wide", 123, 126]},
   {"function": "wc_bytes", "module": "codegen.goose", "returns": ["if", "cg_wide", 48, 24]},
+  {"function": "ww", "module": "codegen.goose", "proofs": "emission/word-count", "contracts": "emission/word-count/conditions.json"},
   {"function": "wa_bytes", "module": "codegen.goose", "returns": ["if", "cg_wide", 8, 4]},
   {"function": "wn_limit", "module": "codegen.goose", "returns": ["if", "cg_wide", 4611686018427387903, 4294967295]},
   {"function": "wG_limit", "module": "codegen.goose", "returns": ["if", "cg_wide", 9223372036854775807, 4294967295]},

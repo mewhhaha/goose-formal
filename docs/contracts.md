@@ -152,8 +152,22 @@ precondition admits exactly the pairs whose signed sum fits in i64.
 The check includes both endpoints, −2^63 and 2^63 − 1. Removing the
 precondition leaves a reachable overflow, so Gooxedo cannot prove
 totality. `sub-safe` and `i64.sub` have the corresponding meaning for
-subtraction. Use signed i64 operands or integer literals. For i32
-parameters use `["widen", x]` first.
+subtraction. `mul-safe` tests the exact signed product and `i64.mul` returns
+the product under the same overflow policy. Use signed i64 operands or
+integer literals. For i32 parameters use `["widen", x]` first.
+
+The compiler's [word offset](../examples/emission/word-count/LAWS.bend)
+multiplies by the result of `wa_bytes()`. Its condition depends on the
+target width.
+
+```json
+["if", "cg_wide", ["mul-safe", "words", 8], ["mul-safe", "words", 4]]
+```
+
+[The range proof](../src/Product.bend) admits a product of magnitude
+2^63 exactly when its sign is negative. The `outcome` law describes
+the source result even on overflow. The `offset` law proves the returned
+word on admitted inputs.
 
 Unary i64 negation uses checked subtraction from zero. The
 [checker root lookup](../examples/checker/root-head/LAWS.bend)
@@ -903,8 +917,8 @@ a parameter or a JSON array with the operation first.
 | `["fits-i32", x]` | An i64 is unchanged by truncation to 32 bits followed by sign extension |
 | `["widen", x]` | Sign-extend an i16 to i32 or an i32 to i64 |
 | `["+", a, b]` | Addition of natural magnitudes without truncation |
-| `["add-safe", x, y]`, `["sub-safe", x, y]` | Whether the mathematical signed result is representable in i64 |
-| `["i64.add", x, y]`, `["i64.sub", x, y]` | Signed sum or difference, checked for overflow under the exact policy |
+| `["add-safe", x, y]`, `["sub-safe", x, y]`, `["mul-safe", x, y]` | Whether the mathematical signed result is representable in i64 |
+| `["i64.add", x, y]`, `["i64.sub", x, y]`, `["i64.mul", x, y]` | Signed sum, difference or product, checked for overflow under the exact policy |
 | `["i64.shl", x, n]` | Left shift of an i64 by a constant from 0 to 63, retaining the low 64 bits |
 | `["i64.shr", x, n]` | Arithmetic right shift of an i64 by a constant from 0 to 63 |
 | `["i64.or", x, y]` | Bitwise OR with an i64 result |

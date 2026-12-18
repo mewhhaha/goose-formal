@@ -2716,7 +2716,8 @@ on these constants faults and cannot meet the totality requirement.
 
 The source fragment supports immutable lets, checked module constants
 with integer literal initializers, reads of Boolean module variables,
-unsigned and signed i64 comparisons, checked i64 addition and subtraction,
+unsigned and signed i64 comparisons, [checked i64 addition, subtraction and
+multiplication](docs/contracts.md#signed-arithmetic),
 wrapping u32 and u64 subtraction, same-width wrapping casts between signed and unsigned,
 unsigned narrowing, checked casts from i64 or a wider unsigned word to
 u8, u16 or u32, checked u64 to i64 conversion, unsigned multiplication,

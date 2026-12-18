@@ -3369,6 +3369,35 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     assert.throws(() => call(p, 0n), /unreachable|unexpected import call/);
   }
   console.log(name, checks, "probes including", wrapped, "wraparounds");
+} else if (name === "ww") {
+  const {name: flag, address} = signature.globals[0];
+  assert.equal(flag, "cg_wide");
+  const bytes = Buffer.from(instance.exports.memory.buffer);
+  let exact = 0, overflow = 0;
+  for (const wide of [0, 1]) {
+    const stride = wide ? 8n : 4n;
+    const stop = (1n << 63n) / stride;
+    const words = new Set(lebVectors(true).map(([[v]]) => v));
+    for (let d = -2n; d <= 2n; d++) {
+      words.add(-stop + d);
+      words.add(stop + d);
+    }
+    bytes[address] = wide;
+    bytes[address + 1] = bytes[address - 1] = wide ^ 1;
+    const before = Buffer.from(bytes);
+    for (const n of words) {
+      const expected = n * stride;
+      const admitted = -stop <= n && n < stop;
+      assert.equal(admitted, BigInt.asIntN(64, expected) === expected);
+      assert.equal(call(n), BigInt.asIntN(64, expected));
+      if (admitted) exact++;
+      else overflow++;
+    }
+    assert(bytes.equals(before));
+    assert.equal(instance.exports.a.value, 0);
+  }
+  assert(exact && overflow);
+  console.log(name, exact, "in range and", overflow, "wrapping products");
 } else if (["node_extra_bucket", "check_effect_slot", "life_root_hash", "life_frame_hash",
             "life_span_hash", "life_walk_hash", "life_typed_hash"].includes(name)) {
   const scale = (x, k) => BigInt.asUintN(64, x * k);

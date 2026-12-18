@@ -273,7 +273,7 @@ bytes caused the corresponding execution proof to fail.
 [Goose §6.2](https://github.com/aardappel/goose/blob/052dc6ff8d749decc0346ee1bb73dc2772385115/docs/goose_spec.md#62-integer-semantics)
 checks signed overflow in debug builds and wraps in release builds.
 Gooxedo requires each evaluated operation to fit under the exact policy.
-For an ordinary scalar, Wasm `i64.add` and `i64.sub` use the residue
+For an ordinary scalar, Wasm `i64.add`, `i64.sub` and `i64.mul` use the residue
 modulo 2^64. The execution theorem compares wrapping evaluation on both
 sides. The totality proof rules out overflow on the admitted inputs.
 Slice offsets and loop counters retain their stronger bounds.

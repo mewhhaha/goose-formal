@@ -639,6 +639,7 @@ type Op is Data:
   Join{width: Nat, low_first: Bool}
   Sub{}
   SignedSub{}
+  SignedMul{check: Bool}
 
 def predicate(x: Value) -> Maybe<&2, Bool>:
   match x:
@@ -1334,6 +1335,30 @@ def by_literal(width: Nat, a: Nat, bits: List<&2,Bool>) -> Nat:
     case 1n+i:
       multiply(width,1n+i,B.value(bits))
 
+# Inputs are i64 bit patterns. Compare the magnitude of the exact
+# product with 2^63. Only the negative half admits the endpoint.
+def absolute(negative: Bool,x: Nat) -> Nat:
+  match negative:
+    case True{}: Nat.sub(Z.weight(64n),x)
+    case False{}: x
+
+def product_limit(bits: Nat,negative: Bool,n: Nat) -> Bool:
+  match negative:
+    case True{}: Bool.not(Z.high(bits,Nat.sub(n,1n)))
+    case False{}: Bool.not(Z.high(bits,n))
+
+def product_bound(negative: Bool,n: Nat) -> Bool:
+  product_limit(63n,negative,n)
+
+def product_fits(a: Nat,b: Nat) -> Bool:
+  match a b:
+    case 0n _: True{}
+    case _ 0n: True{}
+    case 1n++x 1n++y:
+      +left = Z.high(63n,1n+x)
+      +right = Z.high(63n,1n+y)
+      product_bound(Bool.xor(left,right),Nat.mul(absolute(left,1n+x),absolute(right,1n+y)))
+
 def arithmetic(op: Op, policy: Policy, +a: Nat, +b: Nat) -> Value:
   match op:
     case Eq{}:
@@ -1352,6 +1377,8 @@ def arithmetic(op: Op, policy: Policy, +a: Nat, +b: Nat) -> Value:
       word(B.exclusive(width,a,b))
     case Multiply{width}:
       word(multiply(width,a,b))
+    case SignedMul{check}:
+      decide(check,policy,product_fits(a,b),multiply(64n,a,b))
     case WrapAdd{width}:
       word(sum(width,a,b))
     case WrapSub{width}:
@@ -1539,7 +1566,7 @@ def combine(b: Value, op: Op, xs: List<&2,Bool>) -> Value:
     case _ _:
       Fault{}
 
-# Only subtraction consults the arithmetic policy among binary ops.
+# Only subtraction and signed multiplication need the arithmetic policy.
 # Select it before inspecting either operand, so even a conditional
 # or faulting expression can be passed intact to a bitwise writer.
 def effective(policy: Policy, op: Op) -> Policy:
@@ -1549,6 +1576,8 @@ def effective(policy: Policy, op: Op) -> Policy:
     case Modulo{m} Sub{}:
       Modulo{m}
     case Modulo{m} SignedSub{}:
+      Modulo{m}
+    case Modulo{m} SignedMul{_}:
       Modulo{m}
     case _ _:
       Exact{}

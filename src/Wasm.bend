@@ -1825,6 +1825,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Long{S.sum(64n,x,x)}, s}, state}
     case Mul64{} Push{Long{1n}, Push{Long{n}, s}}:
       Run{ls, Push{Long{n}, s}, state}
+    case Mul64{} Push{Long{y}, Push{Long{x}, s}}:
+      Run{ls, Push{Long{S.multiply(64n,x,y)}, s}, state}
     case Extend32{} Push{Used{n, spare}, s}:
       Run{ls, Push{Used64{n, spare}, s}, state}
     case Add64{} Push{Long{by}, Push{Used64{n, +spare}, s}}:
