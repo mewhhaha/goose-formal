@@ -174,6 +174,40 @@ export function branchingWalk(name, call, programTables) {
         }
       }
     }
+  } else if (name === "opt_unwrap_wide_cast") {
+    const widths = [-(1n << 63n), -1n, 0n, 8n, 32n, 64n, (1n << 63n) - 1n];
+    for (const dst of [0n, 1n, 2n, -1n]) {
+      for (const src of [0n, 1n]) {
+        for (const db of widths) {
+          for (const sb of widths) {
+            const types = [
+              {kind: 3n, flags: dst, count: db},
+              {kind: 3n, flags: src, count: sb},
+              {kind: 7n, flags: src, count: sb},
+            ];
+            const nodes = [
+              {kind: 45, left: 1, type: 0},
+              {kind: 45, left: 2, type: 1},
+              {kind: 17, left: -1, type: 1},
+              {kind: 45, left: 2, type: 2},
+              {kind: 45, left: 2, type: -1},
+              {kind: 45, left: 20, type: -1},
+              {kind: 45, left: 2, type: 3},
+              {kind: 45, left: -1, type: 3},
+            ];
+            const same = (dst & 1n) === src;
+            const unwrap = same ? db >= sb : src === 1n && db > sb;
+            const {p, readOnly} = programTables(nodes, types, []);
+            readOnly(() => {
+              expect([p, 0n], unwrap ? 2n : 0n, unwrap);
+              expect([p, 1n], 2n);
+              for (const i of [3n, 4n, 7n, -1n]) expect([p, i], i, false);
+              for (const i of [5n, 6n, 1n << 32n]) expect([p, i], undefined);
+            });
+          }
+        }
+      }
+    }
   } else {
     throw Error(name);
   }

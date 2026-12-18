@@ -9,7 +9,7 @@ from closed_terms import ClosedBook
 from changes import checked_rows, reject_ir, reject_wasm
 
 
-NAMES = {"life_storage_path", "life_reached", "life_for_path", "validation_zero_layout", "cg_scalar_only_import", "life_frame_for"}
+NAMES = {"life_storage_path", "opt_unwrap_wide_cast", "life_reached", "life_for_path", "validation_zero_layout", "cg_scalar_only_import", "life_frame_for"}
 
 
 def check_examples(folder, cases):
@@ -181,5 +181,30 @@ def check(folder):
         reject_wasm(folder, record, [
             ("wrong child cursor", "41246a410410fd17410410fd17280200ac2104",
              "41206a410410fd17410410fd17280200ac2104"),
+        ], "next")
+    elif record["function"] == "opt_unwrap_wide_cast":
+        zero = "S.Good{S.Word{0n}}"
+        one = "S.Good{S.Word{1n}}"
+        edge = "[[0n,0n,45n,0n,0n,0n,0n,1n],[0n,0n,17n,0n,0n,0n,0n,Z.mask(32n),0n,0n,1n]],"
+        check_examples(folder, [
+            ("[],[],0n", False, "S.Fault{}"),
+            (edge + "[[3n,0n,8n],[3n,0n,8n]],0n", True, one),
+            (edge + "[[3n,0n,8n],[3n,0n,8n,0n,0n,1n]],0n", True, zero),
+            (edge + "[[3n,0n,9n],[3n,0n,8n,0n,0n,1n]],0n", True, one),
+            (edge + "[[3n,0n,9n,0n,0n,1n],[3n,0n,8n]],0n", True, zero),
+            (edge + "[[3n]],0n", False, "S.Fault{}"),
+            ("[[0n,0n,45n]],[[3n]],0n", False, "S.Fault{}"),
+        ])
+        changes.append((nodes[guard["right"]], "symbol", -1))
+        reject_wasm(folder, record, [
+            ("cast kind", "ac422d51054100", "ac422c51054100"),
+            ("source kind", "4203520b450d00", "4204520b450d00"),
+            ("signedness", "200b200c470d00", "200b200c460d00"),
+            ("same width", "20052004590d01", "20052004550d01"),
+            ("strict width", "20052004570d01", "20052004530d01"),
+        ], "stop")
+        reject_wasm(folder, record, [
+            ("cast operand", "41246a410410fd17410410fd17280200ac2103",
+             "41206a410410fd17410410fd17280200ac2103"),
         ], "next")
     reject_ir(ir, root, changes)
