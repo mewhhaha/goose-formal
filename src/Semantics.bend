@@ -1619,9 +1619,17 @@ def against_zero(b: Value, op: Op, k: Nat) -> Value:
     case _ _:
       Fault{}
 
+def left_product(op: Op,policy: Policy,bits: Nat,b: Maybe<&2,Nat>) -> Value:
+  match b:
+    case Some{+x}: arithmetic(op,policy,factor(x,bits),x)
+    case None{}: Fault{}
+
 def from_power(mul: Bool,op: Op,policy: Policy,bits: Nat,b: Value) -> Value:
   match mul:
-    case True{}: right(op,policy,Z.weight(bits),b)
+    case True{}:
+      match b:
+        case Good{v}: left_product(op,policy,bits,pattern(v))
+        case Fault{}: Fault{}
     case False{}: combine(b,op,B.unit64(bits))
 
 def binary_with(op: Op, policy: Policy, a: Value, b: Value) -> Value:

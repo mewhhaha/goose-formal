@@ -1314,6 +1314,28 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
       assert.equal(call(a, b), Number(low <= result && result <= high));
     }
   }
+} else if (["multiply", "left_stride", "right_stride", "chunk_offset"].includes(name)) {
+  const factors = {left_stride: 1n << 32n, right_stride: 1n << 32n, chunk_offset: 16n};
+  const values = [ids[0], ids.at(-1), -17n, -2n, -1n, 0n, 1n, 2n, 17n];
+  let exact = 0, wrapping = 0;
+  for (const factor of name === "multiply" ? values : [factors[name]]) {
+    const operands = new Set(values);
+    if (factor) {
+      const bound = (1n << 63n) / factor;
+      for (let d = -2n; d <= 2n; d++) {
+        operands.add(BigInt.asIntN(64, bound + d));
+        operands.add(BigInt.asIntN(64, -bound + d));
+      }
+    }
+    for (const x of operands) {
+      const actual = name === "multiply" ? call(x, factor) : call(x);
+      assert.equal(actual, BigInt.asIntN(64, x * factor));
+      if (actual === x * factor) exact++;
+      else wrapping++;
+    }
+  }
+  assert(exact && wrapping);
+  console.log(name, exact, "in range and", wrapping, "wrapping cases");
 } else if (["add", "subtract", "cg_binding_result_type", "cg_align"].includes(name)) {
   const high = (1n << 63n) - 1n, low = -high - 1n;
   const inputs = [low, low + 1n, low + 2n, -256n, -2n, -1n, 0n, 1n, 2n, 3n,

@@ -50,6 +50,7 @@ type Instr is Data:
   StoreBytes64{}
   Static32{lo: Nat, mid: Nat, hi: Nat}
   Mul64{}
+  Product64{}
   Double64{}
   StoreNext64{}
   Mul32{}
@@ -1817,8 +1818,14 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Wide{S.multiply(64n,x,factor)}, s}, state}
     case Mul64{} Push{Power{bits}, Push{Long{+x}, s}}:
       Run{ls, Push{Long{S.multiply(64n,x,S.factor(x,bits))}, s}, state}
-    case Mul64{} Push{Long{x}, Push{Power{bits}, s}}:
-      Run{ls, Push{Long{S.multiply(64n,Z.weight(bits),x)}, s}, state}
+    case Mul64{} Push{Long{+x}, Push{Power{bits}, s}}:
+      Run{ls, Push{Long{S.multiply(64n,S.factor(x,bits),x)}, s}, state}
+    # A dynamic right operand may be any i64. Avoid reducing it to
+    # decide whether the literal-one fast path applies.
+    case Product64{} Push{Long{y}, Push{Long{x}, s}}:
+      Run{ls, Push{Long{S.multiply(64n,x,y)}, s}, state}
+    case Product64{} Push{Long{+x}, Push{Power{bits}, s}}:
+      Run{ls, Push{Long{S.multiply(64n,S.factor(x,bits),x)}, s}, state}
     case Mul64{} Push{Pattern{bits}, Push{Long{x}, s}}:
       Run{ls, Push{Long{S.by_literal(64n,x,bits)}, s}, state}
     case Mul64{} Push{Pattern{bits}, Push{Limit{True{},k}, s}}:

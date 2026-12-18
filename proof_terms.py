@@ -345,6 +345,9 @@ class Book:
         # Leave bit arithmetic on open operands in its original form.
         if fn in (
             "Semantics_3a_safe",
+            "Semantics_3a_product__fits",
+            "Semantics_3a_multiply",
+            "Semantics_3a_factor",
             "Semantics_3a_bound__safe",
             "Semantics_3a_bound__result",
             "Semantics_3a_sum",

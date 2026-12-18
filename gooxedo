@@ -539,6 +539,8 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
         modules["Verify.bend"] = imports + modules["Verify.bend"] + "\n" + finish
     if captured.arithmetic:
         modules["Verify.bend"] = "import ./SignedMath.bend as SignedMath\n" + modules["Verify.bend"]
+        if "S.SignedMul{" in modules["Capture.bend"]:
+            modules["Verify.bend"] = "import ./Product.bend as Product\n" + modules["Verify.bend"]
     if split:
         try:
             proof, backend = proof_paths.propose(bend, run, ROOT / "src", modules, captured,

@@ -1,0 +1,6 @@
+[
+  {"function": "multiply", "contracts": "multiply.json", "returns": ["i64.mul", "a", "b"]},
+  {"function": "left_stride", "contracts": "left_stride.json", "returns": ["i64.mul", 4294967296, "a"]},
+  {"function": "right_stride", "contracts": "right_stride.json", "returns": ["i64.mul", "a", 4294967296]},
+  {"function": "chunk_offset", "contracts": "chunk_offset.json", "returns": ["i64.mul", "a", 16]}
+]

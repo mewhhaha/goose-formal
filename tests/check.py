@@ -2055,6 +2055,28 @@ def page_resolver(work, folder):
     print("The page resolver passed. A missing range assumption and a re-encoded wrong address failed")
 
 
+def signed_products(work):
+    fixture = ROOT / "examples/products"
+    source = fixture / "math.goose"
+    folders = batch(source, fixture / "plan.json")
+    for folder in folders.values():
+        run("node", ROOT / "tests/wasm.mjs", folder)
+        run(CLI, "replay", folder / "receipt.json", "--require-current")
+    wrong = work / "wrong-product.json"
+    wrong.write_text(json.dumps([{"function": "multiply", "requires": ["mul-safe", "a", 16]}]))
+    for contract, op, goal in [
+        (None, "i64.mul", "Safety.total"),
+        (wrong, "i64.mul", "Safety.total"),
+        (fixture / "multiply.json", "i64.add", "L.returns"),
+    ]:
+        options = ["--contracts", contract] if contract else []
+        run_case = subprocess.run([CLI, "verify", source, "multiply", *options,
+                                   "--returns", json.dumps([op, "a", "b"])], capture_output=True, text=True)
+        if not run_case.returncode or f"{goal}: could not prove" not in run_case.stdout + run_case.stderr:
+            raise AssertionError(f"unexpected product verdict for {contract} and {op}: {run_case}")
+    print("Signed product proofs rejected missing and incorrect guards and a false result")
+
+
 def signed_math(work):
     fixture = ROOT / "examples/arithmetic"
     source = fixture / "arithmetic.goose"
@@ -3587,6 +3609,7 @@ with tempfile.TemporaryDirectory() as directory:
     defaults.verify()
     word_operators()
     signed_math(work)
+    signed_products(work)
     signed_index(work)
     automatic_conditions(work)
     module_checks(work)

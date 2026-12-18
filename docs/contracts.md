@@ -156,6 +156,16 @@ subtraction. `mul-safe` tests the exact signed product and `i64.mul` returns
 the product under the same overflow policy. Use signed i64 operands or
 integer literals. For i32 parameters use `["widen", x]` first.
 
+For a complete example, run the [signed product plan](../examples/products/plan.json).
+It verifies two variable factors and constant strides in either position.
+The proof search splits the successful and overflowing paths at the
+product test. Bend checks that the program, the guard and the return
+expression use the same operands.
+
+```sh
+./gooxedo batch examples/products/math.goose examples/products/plan.json --wasm -O2
+```
+
 The compiler's [word offset](../examples/emission/word-count/LAWS.bend)
 multiplies by the result of `wa_bytes()`. Its condition depends on the
 target width.

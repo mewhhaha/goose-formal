@@ -1,0 +1,1 @@
+[{"function": "chunk_offset", "requires": ["mul-safe", "a", 16]}]

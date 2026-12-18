@@ -66,6 +66,25 @@ def times_zero(n: Nat) -> {Nat.mul(n,0n) == 0n : Nat}:
     case 0n: {==}
     case 1n+i: times_zero(i)
 
+def same_left(+width: Nat,+x: Nat,+w: Nat,+v: Nat,p: {v == w : Nat}) ->
+  {S.product_fits(v,x) == S.product_fits(w,x) : Bool} &
+  {S.multiply(width,v,x) == S.multiply(width,w,x) : Nat}:
+  %p : {S.product_fits(v,x) == S.product_fits(_,x) : Bool} &
+       {S.multiply(width,v,x) == S.multiply(width,_,x) : Nat}
+  ({==},{==})
+
+def zero_left(+width: Nat,+k: Nat) -> {0n == S.multiply(width,Z.weight(k),0n) : Nat}:
+  %Equal.sym(Nat,Nat.mul(Z.weight(k),0n),0n,times_zero(Z.weight(k))) :
+    {0n == Nat.mod(_,Z.weight(width)) : Nat}
+  {==}
+
+def left_factor(+width: Nat,+x: Nat,+bits: Nat) ->
+  {S.product_fits(S.factor(x,bits),x) == S.product_fits(Z.weight(bits),x) : Bool} &
+  {S.multiply(width,S.factor(x,bits),x) == S.multiply(width,Z.weight(bits),x) : Nat}:
+  match x:
+    case 0n: ({==},zero_left(width,bits))
+    case 1n++i: same_left(width,1n+i,Z.weight(bits),S.factor(1n+i,bits),{==})
+
 def fits(+x: Nat,+y: Nat) -> {S.product_fits(x,y) == exact(x,y) : Bool}:
   match x y:
     case 0n 0n: {==}

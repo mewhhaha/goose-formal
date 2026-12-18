@@ -471,11 +471,22 @@ def against_zero(op: S.Op, k: Nat, x: S.Value, y: S.Value, q: Refines(x,y)) ->
       %q : Refines(S.against_zero(S.Good{v},op,k), S.against_zero(_,op,k))
       refl(S.against_zero(S.Good{v},op,k))
 
+def left_product(+op: S.Op,+m: Nat,+bits: Nat,+b: Maybe<&2,Nat>) ->
+  Refines(S.left_product(op,S.Exact{},bits,b),S.left_product(op,S.effective(S.Modulo{m},op),bits,b)):
+  match b:
+    case Some{+x}: arithmetic(op,m,S.factor(x,bits),x)
+    case None{}: Unit{}
+
 def from_power(mul: Bool,+op: S.Op,+m: Nat,+bits: Nat,+x: S.Value,+y: S.Value,q: Refines(x,y)) ->
   Refines(S.from_power(mul,op,S.Exact{},bits,x),
           S.from_power(mul,op,S.effective(S.Modulo{m},op),bits,y)):
   match mul:
-    case True{}: right(op,m,Z.weight(bits),x,y,q)
+    case True{}:
+      match x:
+        case S.Fault{}: Unit{}
+        case S.Good{v}:
+          %q : Refines(S.left_product(op,S.Exact{},bits,S.pattern(v)),S.from_power(True{},op,S.effective(S.Modulo{m},op),bits,_))
+          left_product(op,m,bits,S.pattern(v))
     case False{}: combine(op,B.unit64(bits),x,y,q)
 
 def binary(

@@ -191,6 +191,8 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       65n <> Nat.add(128n,a) <> Nat.add(128n,b) <> c <> tail
     case W.Double64{}:
       126n <> tail
+    case W.Product64{}:
+      126n <> tail
     case W.Mul64{}:
       126n <> tail
     case W.Mul32{}:

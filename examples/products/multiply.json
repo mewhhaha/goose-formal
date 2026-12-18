@@ -1,0 +1,1 @@
+[{"function": "multiply", "requires": ["mul-safe", "a", "b"]}]

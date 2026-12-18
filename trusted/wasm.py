@@ -312,11 +312,13 @@ def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=Fals
         else:
             if local_depth is not None and op in (0x0c, 0x0d):
                 expect(r.i < len(r.data) and r.data[r.i] < local_depth, "branch exits value conditional")
-            # Both annotations encode i64.mul. The interpreter independently
-            # checks the left operand is 2 before admitting a doubling.
-            double = (op == 0x7e and len(ops) >= 2 and ops[-2] == "W.Step{W.Const64{2n}"
-                      and ops[-1].startswith("W.Step{W.Get{"))
-            view = "Double64{}" if double else instruction(r, op, images, byte_result)
+            # All three views encode i64.mul. Dynamic operands use the
+            # full product. The interpreter checks the 2 in a doubling.
+            if op == 0x7e and ops and ops[-1].startswith("W.Step{W.Get{"):
+                double = len(ops) >= 2 and ops[-2] == "W.Step{W.Const64{2n}"
+                view = "Double64{}" if double else "Product64{}"
+            else:
+                view = instruction(r, op, images, byte_result)
             ops.append("W.Step{W." + view)
     if cuts is not None and starts:
         # A suffix of any block is itself a complete W.Code. The block
