@@ -106,8 +106,8 @@ class Term:
     def pretty(self):
         if self.name.startswith("$"):
             return self.name[1:]
-        if self.name == "Bool":
-            return "Bool"
+        if self.name in ("Bool", "Nat"):
+            return self.name
         if self.name == "#":
             return str(self.args[0]) + "n"
         ctor = self.name.startswith(".")
@@ -305,8 +305,8 @@ class Book:
             raise Unsupported(f"unknown function {fn}")
         # A suspended Bool.pick carries its result type as an erased
         # argument. Preserve the type name when reifying that choice.
-        if fn == "Bool" and not args:
-            return Term("Bool")
+        if fn in ("Bool", "Nat") and not args:
+            return Term(fn)
         if fn == "Wasm_3a_get":
             slot = self.local_slot(*args)
             if slot is not None:
@@ -348,6 +348,7 @@ class Book:
             "Semantics_3a_product__fits",
             "Semantics_3a_negative__equal",
             "Semantics_3a_quotient",
+            "Semantics_3a_rem__signed",
             "Semantics_3a_multiply",
             "Semantics_3a_factor",
             "Semantics_3a_bound__safe",

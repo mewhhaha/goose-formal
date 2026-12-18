@@ -362,6 +362,23 @@ multiple of the divisor between `value` and `value + m`, inclusive.
 This works for arbitrary positive alignments. Negative inputs retain
 the compiler's truncation rule.
 
+## Signed remainder
+
+The [remainder proof](../src/Remainder.bend) connects the actual word
+operations in the interpreter to the Euclidean result in
+[Division.bend](../src/Division.bend). For a nonzero divisor `d`, the
+result `r` satisfies `0 <= r < abs(d)` and `r - value` is a multiple of
+`d`. In particular, −7 % −3 gives 2 and −2^63 % −1 gives 0. Only a
+zero divisor traps.
+
+Wasm's `i64.rem_s` keeps the dividend's sign. For negative residues
+the compiler adds the absolute divisor. Both negating −2^63 and adding
+it to a negative residue use the low 64 bits. The proof accounts for
+the wrap and the special case of a zero residue. The [examples](../examples/division/plan.json)
+check the variable-divisor branch and the `select` used for 10 and 26.
+A signed operation that the optimizer lowers to unsigned instructions
+also needs the dividend's sign established on that path.
+
 ## Optimizer overflow checks
 
 The [optimizer contracts](../examples/optimizer/overflow/laws) use the

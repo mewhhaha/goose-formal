@@ -641,6 +641,7 @@ type Op is Data:
   SignedSub{}
   SignedMul{check: Bool}
   SignedDiv{check: Bool}
+  SignedRem{}
 
 def predicate(x: Value) -> Maybe<&2, Bool>:
   match x:
@@ -1338,10 +1339,13 @@ def by_literal(width: Nat, a: Nat, bits: List<&2,Bool>) -> Nat:
 
 # Inputs are i64 bit patterns. Compare the magnitude of the exact
 # product with 2^63. Only the negative half admits the endpoint.
-def absolute(negative: Bool,x: Nat) -> Nat:
+def absolute_at(k: Nat,negative: Bool,x: Nat) -> Nat:
   match negative:
-    case True{}: Nat.sub(Z.weight(64n),x)
+    case True{}: Nat.sub(Z.weight(1n+k),x)
     case False{}: x
+
+def absolute(negative: Bool,x: Nat) -> Nat:
+  absolute_at(63n,negative,x)
 
 def product_limit(bits: Nat,negative: Bool,n: Nat) -> Bool:
   match negative:
@@ -1402,6 +1406,29 @@ def divide(test: Bool,+x: Nat,+y: Nat) -> Value:
     case True{}: bit(div_safe(x,y))
     case False{}: checked(div_safe(x,y),quotient(x,y))
 
+# rem_s gives the dividend's sign to a nonzero residue. The emitted
+# correction uses a wrapping subtraction even for a MIN divisor.
+def rem_at(+k: Nat,x: Nat,y: Nat) -> Nat:
+  match x y:
+    case 0n _: 0n
+    case _ 0n: 0n
+    case 1n++i 1n++j:
+      +left = Z.high(k,1n+i)
+      right = Z.high(k,1n+j)
+      signed_bits(1n+k,left,Nat.mod(absolute_at(k,left,1n+i),absolute_at(k,right,1n+j)))
+
+def rem_signed(x: Nat,y: Nat) -> Nat:
+  rem_at(63n,x,y)
+
+def abs_divisor(+y: Nat) -> Nat:
+  Bool.pick(Nat,Cmp.is_lt(Z.compare(y,0n)),difference(64n,0n,y),y)
+
+def adjust(+raw: Nat,y: Nat) -> Nat:
+  Bool.pick(Nat,Cmp.is_lt(Z.compare(raw,0n)),sum(64n,raw,abs_divisor(y)),raw)
+
+def remainder(x: Nat,+y: Nat) -> Value:
+  checked(Bool.not(Nat.is_eq(y,0n)),adjust(rem_signed(x,y),y))
+
 def arithmetic(op: Op, policy: Policy, +a: Nat, +b: Nat) -> Value:
   match op:
     case Eq{}:
@@ -1420,6 +1447,8 @@ def arithmetic(op: Op, policy: Policy, +a: Nat, +b: Nat) -> Value:
       word(B.exclusive(width,a,b))
     case Multiply{width}:
       word(multiply(width,a,b))
+    case SignedRem{}:
+      remainder(a,b)
     case SignedDiv{check}:
       divide(check,a,b)
     case SignedMul{check}:

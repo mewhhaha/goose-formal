@@ -2062,9 +2062,17 @@ def signed_division(work):
     import division
     fixture = ROOT / "examples/division"
     source = fixture / "math.goose"
-    folder = batch(source, fixture / "plan.json")["divide"]
-    run(CLI, "replay", folder / "receipt.json", "--require-current")
-    division.check(folder)
+    folders = batch(source, fixture / "plan.json")
+    for name, folder in folders.items():
+        run(CLI, "replay", folder / "receipt.json", "--require-current")
+        if name == "divide":
+            division.check(folder)
+        else:
+            division.modulo(folder)
+    missing = subprocess.run([CLI, "verify", source, "remainder",
+                              "--returns", '["i64.rem","value","divisor"]'], text=True, capture_output=True)
+    if not missing.returncode or "Safety.total: could not prove" not in missing.stdout + missing.stderr:
+        raise AssertionError(f"unexpected remainder verdict: {missing}")
     for condition in (None, ["!=", "divisor", 0]):
         options = []
         if condition:
@@ -2075,7 +2083,7 @@ def signed_division(work):
                                  "--returns", '["i64.div","value","divisor"]'], text=True, capture_output=True)
         if not result.returncode or "Safety.total: could not prove" not in result.stdout + result.stderr:
             raise AssertionError(f"unexpected division verdict for {condition}: {result}")
-    print("Bend required both division exclusions")
+    print("Bend required a nonzero divisor and checked signed overflow for division")
 
 
 def signed_products(work):

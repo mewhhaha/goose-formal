@@ -1,3 +1,6 @@
 [
-  {"function": "divide", "contracts": "divide.json", "returns": ["i64.div", "value", "divisor"]}
+  {"function": "divide", "contracts": "divide.json", "returns": ["i64.div", "value", "divisor"]},
+  {"function": "remainder", "contracts": "remainder.json", "returns": ["i64.rem", "value", "divisor"]},
+  {"function": "decimal", "returns": ["i64.rem", "value", 10]},
+  {"function": "letter", "returns": ["i64.rem", "value", 26]}
 ]

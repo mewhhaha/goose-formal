@@ -107,6 +107,8 @@ type Instr is Data:
   Eqz32{}
   Eqz64{}
   DivS64{}
+  RemS64{}
+  Select{}
   Shr64{}
   ShrS64{}
   Unreachable{}
@@ -1818,6 +1820,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Long{B.xor_negative(shifted_value(a,n),k)}, s}, state}
     case Eqz64{} Push{Long{x}, s}:
       Run{ls,Push{Flag{Nat.is_eq(x,0n)},s},state}
+    case Select{} Push{Flag{b}, Push{no, Push{yes,+s}}}:
+      Fork{b,Run{ls,Push{yes,s},state},Run{ls,Push{no,s},state}}
+    case RemS64{} Push{Long{+y}, Push{Long{x},s}}:
+      Fork{Nat.is_eq(y,0n),Trap{},Run{ls,Push{Long{S.rem_signed(x,y)},s},state}}
     case DivS64{} Push{Long{+y}, Push{Long{+x},s}}:
       Fork{S.div_safe(x,y),Run{ls,Push{Long{S.quotient(x,y)},s},state},Trap{}}
     case Mul64{} Push{Long{factor}, Push{Wide{x}, s}}:

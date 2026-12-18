@@ -161,6 +161,10 @@ Use `["div-safe", "value", "divisor"]` to exclude a zero divisor and
 `["i64.div", "value", "divisor"]` truncates toward zero. See the
 [proof and compiler alignment example](wasm.md#signed-division).
 
+`["i64.rem", "value", "divisor"]` computes the [Euclidean remainder](wasm.md#signed-remainder).
+For this operation, `["!=", "divisor", 0]` suffices. The examples below
+check variable operands and the compiler's constant-divisor lowering.
+
 ```sh
 ./gooxedo batch examples/division/math.goose examples/division/plan.json --wasm -O2
 ```
@@ -940,6 +944,7 @@ a parameter or a JSON array with the operation first.
 | `["add-safe", x, y]`, `["sub-safe", x, y]`, `["mul-safe", x, y]` | Whether the mathematical signed result is representable in i64 |
 | `["div-safe", x, y]` | Whether y is nonzero and the operands avoid −2^63 divided by −1 |
 | `["i64.div", x, y]` | Signed quotient truncated toward zero, checked under both arithmetic policies |
+| `["i64.rem", x, y]` | Nonnegative remainder less than the magnitude of the nonzero divisor |
 | `["i64.add", x, y]`, `["i64.sub", x, y]`, `["i64.mul", x, y]` | Signed sum, difference or product, checked for overflow under the exact policy |
 | `["i64.shl", x, n]` | Left shift of an i64 by a constant from 0 to 63, retaining the low 64 bits |
 | `["i64.shr", x, n]` | Arithmetic right shift of an i64 by a constant from 0 to 63 |

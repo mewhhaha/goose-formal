@@ -1314,6 +1314,29 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
       assert.equal(call(a, b), Number(low <= result && result <= high));
     }
   }
+} else if (["remainder", "decimal", "letter"].includes(name)) {
+  const moduli = {decimal: 10n, letter: 26n};
+  const fixed = moduli[name], min = -(1n << 63n), max = ~min;
+  const divisors = fixed ? [fixed] : [min, min + 1n, -26n, -10n, -3n, -1n, 0n, 1n, 2n, 3n, 10n, 26n, max];
+  const values = new Set([min, max, ...lebVectors(true).map(([[v]]) => v)]);
+  let exact = 0, traps = 0;
+  for (const d of divisors) {
+    const m = d < 0n ? -d : d;
+    for (const x of [...values, d - 1n, d, d + 1n, -d - 1n, -d, -d + 1n]) {
+      const v = BigInt.asIntN(64, x);
+      if (!d) {
+        assert.throws(() => call(v, d), /unreachable|unexpected import call/);
+        traps++;
+        continue;
+      }
+      const r = fixed ? call(v) : call(v, d);
+      assert(0n <= r && r < m);
+      assert.equal((v - r) % d, 0n);
+      exact++;
+    }
+  }
+  assert(exact && (fixed || traps));
+  console.log(name, exact, "Euclidean residues,", traps, "traps");
 } else if (name === "divide" || name === "check_align") {
   const min = -(1n << 63n), max = ~min, wrap = x => BigInt.asIntN(64, x);
   const values = new Set(lebVectors(true).map(([[v]]) => v));

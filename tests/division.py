@@ -54,3 +54,35 @@ def check(folder):
         ])
     reject_wasm(folder, record, cases, isolated=True)
     reject_handler(folder)
+
+
+def modulo(folder):
+    record = json.loads((folder / "receipt.json").read_bytes())
+    subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
+    ir, root, _ = checked_rows(folder)
+    nodes = ir["nodes"]
+    rem, = [n for n in nodes.values() if n["kind"] == 19 and n["integer"] == 25]
+    reject_ir(ir, root, [
+        (rem, "integer", 24),
+        (rem, "aux", 9),
+        (nodes[rem["left"]], "coerced_type", 9),
+        (nodes[rem["right"]], "type_id", 9),
+    ])
+    if record["function"] == "remainder":
+        cases = [
+            ("guard on dividend", "2003500440", "2004500440"),
+            ("reversed operands", "2004200381", "2003200481"),
+            ("division", "2004200381", "200420037f"),
+            ("negative residue", "2204420053", "2204420055"),
+            ("divisor sign", "2003420053", "2003420055"),
+            ("absolute divisor", "420020037d", "420020037c"),
+            ("subtract correction", "20030b7c", "20030b7d"),
+        ]
+    else:
+        d = "0a" if record["function"] == "decimal" else "1a"
+        cases = [
+            ("wrong modulus", f"42{d}81", "420b81"),
+            ("wrong correction", f"42{d}7c", "420b7c"),
+            ("wrong select", "4200591b", "4200531b"),
+        ]
+    reject_wasm(folder, record, cases, isolated=True)
