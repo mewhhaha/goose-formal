@@ -28,6 +28,25 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## Nested output
+
+Full replay at `eb433d9` verified **382 of 2,803** compiler functions
+(13.63%) at `goose-to-wasm` commit `2ac9298`. Of these, 192 have no
+source entry condition and 190 have one. **2,421 remain unverified**,
+including 452 original M8 candidates.
+
+The [usage](../examples/output/usage) and [editor](../examples/output/editor)
+proofs establish output order across calls. The [help text](../examples/output/text)
+proof binds the version to the immutable value set before the compiler
+enters `main`. These proofs cover the requests made to the host. Delivery
+depends on the host.
+
+All 379 previous proofs and 313 call sites passed, including 185
+unconditional calls, 101 matching entry conditions and 27 specializations.
+The run checked 264 runtime cases, five programs and the compiler self-build.
+Full replay with the [manifest fix](https://github.com/mewhhaha/goose-formal/commit/4120b7f)
+took 987 seconds. M0 through M6 passed.
+
 ## Compiler output
 
 At `3728711`, full `-O2` replay verified **379 of 2,803**
