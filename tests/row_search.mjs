@@ -9,6 +9,7 @@ const layouts = {
   check_need_active: [1032, 56, 1752],
   opt_sym_has_guard: [0, 35, 52],
   opt_mapped_symbol: [22, 16, 54],
+  opt_has_nonneg: [4, 8, 60],
   cg_named_prefix: [57, 40],
   cg_receiving: [57, 40],
 };
@@ -34,6 +35,11 @@ export function rowSearch(name, call, programTables, globals, wasm) {
     [11n, 0n, 2n, 11n, -1n],
   ];
   function reference(rows, key, extra, limit) {
+    if (name === "opt_has_nonneg") {
+      // Wasm wraps at signed min. The source contract excludes that case.
+      if (limit === min || limit > rows.length) return [];
+      return [Number(limit > 0n && rows.slice(0, Number(limit)).some(([v]) => v === key))];
+    }
     const start = mapped ? extra : 0n;
     let copied;
     const miss = ["check_need_active", "opt_sym_has_guard", "cc_channels_place"].includes(name)

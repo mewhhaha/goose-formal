@@ -1843,7 +1843,22 @@ fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u
     var row = Node { .. };
     var change = Node { .. };
     var link = Node { .. };
-    if branching {
+    let descending = !probe && !scoped && !borrow && guarded &&
+                     choice.kind == N_ASSIGN && choice.integer == 35;
+    if descending {
+        let gate = scan_node(ir, test.left, N_BINARY);
+        let compare = scan_node(ir, first.left, N_BINARY);
+        let zero = scan_node(ir, gate.right, N_INTEGER);
+        if decl.ty != I64 || (decl.flags & F_VAR) == 0 || choice.ty != 0 ||
+           choice.left < 0 || !counter(ir.nodes[choice.left], decl.symbol) ||
+           choice.right >= 0 || choice.first >= 0 || choice.third >= 0 || choice.next >= 0 ||
+           gate.integer != 42 || gate.left < 0 || !counter(ir.nodes[gate.left], decl.symbol) ||
+           zero.ty != I64 || zero.integer != 0 {
+            reject(ir, choice, "expected a nonnegative cursor and one decrement after the read");
+        }
+        row = scan_node(ir, compare.left, N_INDEX);
+        if !scalar_element(row.ty) { reject(ir, row, "expected a scalar table read"); }
+    } else if branching {
         if item.right < 0 || work.revising { reject(ir, item, "expected a read-only cursor load"); }
         let load = ir.nodes[item.right];
         if load.kind == N_INDEX { row = load; }
@@ -1867,7 +1882,7 @@ fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u
             ir.nodes[ir.nodes[item.right].left]
         } else { ir.nodes[link.left] };
     }
-    if !probe { check_row(ir, row); }
+    if !probe && !descending { check_row(ir, row); }
     if row.kind != N_INDEX || row.right < 0 || row.left < 0 || !counter(ir.nodes[row.right], decl.symbol, decl.ty) {
         reject(ir, row, "expected cursor index");
     }
@@ -1968,8 +1983,13 @@ fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u
             out.append(", ");
         }
         out.append("S.bind(");
-        let next = local_assignment(active, change, -1, work, out);
-        if next.symbol != decl.symbol { reject(ir, change, "unexpected loop update"); }
+        if descending {
+            work.arithmetic = true;
+            out.append(str("S.calculate(S.Minus{}, False{}, S.Exact{}, v", pos, ", S.word(1n))"));
+        } else {
+            let next = local_assignment(active, change, -1, work, out);
+            if next.symbol != decl.symbol { reject(ir, change, "unexpected loop update"); }
+        }
     }
     out.append(str(", +next => ", helper, "(n"));
     for i in pos { out.append(str(", v", i)); }

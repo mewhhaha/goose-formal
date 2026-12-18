@@ -31,6 +31,14 @@ CHANGES = {
         "stop": [("borrowed stride", "41236c6a", "41246c6a"),
                  ("field sign", "290300420059", "290300420053")],
     },
+    "opt_has_nonneg": {
+        "enter": [("length offset", "413c6a4108", "41346a4108"),
+                  ("initial subtraction", "29030042017d2105", "29030042027d2105")],
+        "stop": [("skip cell zero", "20054200530d01", "20054200570d01"),
+                 ("wrong match", "200151450d00", "200152450d00"),
+                 ("word stride", "a74103746a", "a74102746a")],
+        "step": [("double decrement", "200542017d21", "200542027d21")],
+    },
     "opt_mapped_symbol": {
         "enter": [("start at symbol", "20022104", "20012104"),
                   ("wrong identity", "200121030c00", "200221030c00")],
@@ -60,7 +68,17 @@ def evidence_checks(folder, record):
     loop, = (n for n in nodes.values() if n["kind"] in (28, 29))
     source = nodes[loop["left"]]
     if loop["kind"] == 28:
-        decrement = nodes[nodes[loop["right"]]["first"]]
+        first = nodes[nodes[loop["right"]]["first"]]
+        if record["function"] == "opt_has_nonneg":
+            change = nodes[first["next"]]
+            index = nodes[nodes[first["left"]]["left"]]
+            reject_ir(ir, root, [
+                (change, "integer", 34), (change, "right", source["right"]),
+                (nodes[change["left"]], "symbol", -1), (source, "integer", 40),
+                (nodes[index["right"]], "symbol", -1), (change, "aux", 0),
+            ])
+            return
+        decrement = first
         local = nodes[decrement["next"]]
         index = nodes[local["right"]]
         reject_ir(ir, root, [
@@ -137,6 +155,13 @@ def examples(folder, name):
                               (rows + ",4n,2n", False, "S.Fault{}")],
         "opt_sym_has_guard": [("[[1n,Z.mask(64n)]],1n,1n", True, True),
                               (rows + ",3n,1n", True, False), ("[],1n,Z.mask(64n)", False, False)],
+        "opt_has_nonneg": [("[],0n,0n", True, False),
+                           ("[],Z.mask(64n),0n", True, False),
+                           ("[],Z.weight(63n),0n", False, "S.Fault{}"),
+                           ("[[9n],[7n]],1n,7n", True, False),
+                           ("[[9n],[7n]],2n,9n", True, True),
+                           ("[[9n],[7n]],2n,7n", True, True),
+                           ("[[9n],[7n]],3n,9n", False, "S.Fault{}")],
         "opt_mapped_symbol": [(rows + ",3n,1n,2n", True, word(6)),
                               (rows + ",2n,1n,2n", True, word(1)),
                               (rows + ",2n,1n,3n", True, word(1)),

@@ -3065,15 +3065,33 @@ class Projection:
         if len(body) > 1:
             stop, found = self.walk_exit(fn, body[:-1], results, scope)
         change = body[-1]
-        updated, step = self.local_assign(change, scope)
-        rhs = get(change["right"])
-        require(updated == slot and change["integer"] == 36 and rhs["kind"] == 21,
-                "expected the next cursor from a table column")
-        index = get(rhs["left"])
+        if change["kind"] == 36 and change["integer"] == 35:
+            # A post-decrement reads the current element before moving
+            # to its predecessor. Keep the final 0 -> -1 transition.
+            require(len(body) == 2 and body[0]["kind"] == 27 and decl["type_id"] == 5
+                    and self.record(change)["text"] == "--" and self.record(change)["kind"] == 35
+                    and change["type_id"] == 0 and change["first"] == change["right"] == change["third"] == -1
+                    and change["symbol"] == change["aux"] == change["captures"] == change["coerced_type"] == -1
+                    and get(change["left"])["symbol"] == decl["symbol"]
+                    and self.term(change["left"], scope) == f"G.Name{{{slot}n}}"
+                    and test == f"G.Binary{{S.SignedGe{{}}, G.Name{{{slot}n}}, G.Integer{{0n}}}}",
+                    "expected an i64 cursor with a nonnegative test and one decrement")
+            guard = get(body[0]["left"])
+            require(guard["kind"] == 19, "expected a comparison on the current element")
+            index = get(guard["left"])
+            _, table = self.row_index(index, scope, scalar=True)
+            step = f"G.Compute{{S.Minus{{}}, False{{}}, G.Name{{{slot}n}}, G.Integer{{1n}}}}"
+            self.arithmetic = True
+        else:
+            updated, step = self.local_assign(change, scope)
+            rhs = get(change["right"])
+            require(updated == slot and change["integer"] == 36 and rhs["kind"] == 21,
+                    "expected the next cursor from a table column")
+            index = get(rhs["left"])
+            _, table = self.row_index(index, scope)
         key = get(index["right"])
         require(index["kind"] == 22 and key["kind"] == 17 and key["symbol"] == decl["symbol"],
-                "expected a link indexed by the cursor")
-        _, table = self.row_index(index, scope)
+                "expected a load indexed by the cursor")
         root, field = self.walk_table(entry, table)
         finish = self.returned(fn, last, results, scope)
         return (f"G.Let{{{slot}n, {seed}, G.Walk{{{root}n, {field}n, {slot}n, "

@@ -1,0 +1,7 @@
+[
+  {"function": "opt_has_nonneg", "requires":
+    ["&&", ["sub-safe", ["field", "bs", "nlen"], 1],
+           ["if", ["signed<", ["i64.sub", ["field", "bs", "nlen"], 1], 0],
+                  true, ["<", ["i64.sub", ["field", "bs", "nlen"], 1],
+                             ["len", ["field", "bs", "nonneg"]]]]]}
+]
