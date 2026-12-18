@@ -5,7 +5,7 @@ import ./Goose.bend as G
 import ./Model.bend as M
 import ./Semantics.bend as S
 import ./ImageSource.bend as A
-import ./ImageGraph.bend as D
+import ./ImageResult.bend as D
 import ./LAWS.bend as L
 import ./Safety.bend as Safety
 

@@ -12,13 +12,17 @@ import ./SizeSafety.bend as V
 import ./SizeGraph.bend as A
 import ./SizeSource.bend as L
 
+def contract(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
+  {G.eval(Q.entry(),C.inputs(xs,ys,i),S.Exact{}) == S.bit(A.allowed(xs,ys,S.bits64(i))) : S.Value}:
+  {==}
+
 def Allowed(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+id: Nat) -> Data:
   {G.eval(Q.entry(),C.inputs(xs,ys,id),S.Exact{}) == S.bit(True{}) : S.Value}
 
 def checked(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+id: Nat,ok: Allowed(xs,ys,id)) ->
   {A.allowed(xs,ys,S.bits64(id)) == True{} : Bool}:
   +b = A.allowed(xs,ys,S.bits64(id))
-  T.enabled(True{},b,T.yes(S.bit(b),(%A.contract(xs,ys,id) : {_ == S.bit(True{}) : S.Value} ok)))
+  T.enabled(True{},b,T.yes(S.bit(b),(%contract(xs,ys,id) : {_ == S.bit(True{}) : S.Value} ok)))
 
 def Output(+xs: List<&2,List<&2,Nat>>,+v: S.Value) -> Type:
   (&c:D.Class -> (&zs:List<&2,List<&2,Nat>> ->

@@ -4,10 +4,6 @@ import ./SizeClass.bend as R
 import ./Refine.bend as F
 import ./Bounds.bend as B
 import ./Semantics.bend as S
-import ./Goose.bend as G
-import ./Capture.bend as C
-import ./Requires.bend as Q
-import ./Token.bend as T
 
 def shape() -> S.Layout:
   S.Columns{0n,8n,9n,3n,4n,6n,10n,1n,19n}
@@ -20,18 +16,6 @@ def valid(s: S.Schedule,xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>,at: 
 
 def allowed(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,i: Nat) -> Bool:
   valid(A.plan(xs,ys),xs,ys,R.At{i})
-
-def contract(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
-  {G.eval(Q.entry(),C.inputs(xs,ys,i),S.Exact{}) == S.bit(allowed(xs,ys,i)) : S.Value}:
-  {==}
-
-def checked(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,
-            ok: {G.eval(Q.entry(),C.inputs(xs,ys,i),S.Exact{}) == S.bit(True{}) : S.Value}) ->
-  B.Truth(allowed(xs,ys,i)):
-  +b = allowed(xs,ys,i)
-  +valid = T.enabled(True{},b,T.yes(S.bit(b),(%contract(xs,ys,i) : {_ == S.bit(True{}) : S.Value} ok)))
-  %Equal.sym(Bool,b,True{},valid) : B.Truth(_)
-  Unit{}
 
 def cursor(+t: Bool,+b: Bool,+n: Nat) ->
   {Bool.pick(S.Value,t,Bool.pick(S.Value,b,S.word(n),S.Fault{}),S.boundary(True{},0n)) ==
@@ -162,8 +146,3 @@ def total(s: S.Schedule,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,at
     case S.Visit{_,_} R.Outside{}: ok => absurd(Empty,ok)
     case S.NoChild{} _: ok => absurd(Empty,ok)
     case S.Exhausted{} _: ok => absurd(Empty,ok)
-
-def answer(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,
-           ok: {G.eval(Q.entry(),C.inputs(xs,ys,i),S.Exact{}) == S.bit(True{}) : S.Value}) ->
-  (&b:Bool -> {A.result(xs,ys,i) == Some{b} : Maybe<&2,Bool>}):
-  F.bit_result(A.result(xs,ys,i),total(A.plan(xs,ys),xs,ys,R.At{i},checked(xs,ys,i,ok)))

@@ -1,0 +1,7 @@
+[
+  {"function": "cc_image_type", "requires":
+    ["||",["||",["negative","id"],["signed>=","id",["len",["field","p","types"]]]],
+      ["&&",
+        ["ranked-layout",["field","p","types"],["field","p","nodes"],"id",["containers","kind",8,9,"declaration"],["links","first","next","type_id"],["bit-set","flags",19]],
+        ["ranked-image",["field","p","types"],["field","p","nodes"],"id",["containers","kind",8,9,"declaration"],["links","first","next","type_id"],["bit-set","flags",19],["arrays",5,"array_kind",1,2,"count","element"]]]]}
+]

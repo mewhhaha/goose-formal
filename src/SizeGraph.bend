@@ -2,9 +2,6 @@ import Base
 import ./Semantics.bend as S
 import ./SizeFrame.bend as F
 import ./SizeClass.bend as D
-import ./Requires.bend as Q
-import ./Capture.bend as C
-import ./Goose.bend as G
 
 # The ordinals are checked against the projection in Requires.entry.
 def shape() -> S.Layout:
@@ -15,10 +12,6 @@ def valid(s: S.Schedule,xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>,at: 
 
 def allowed(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,i: Nat) -> Bool:
   valid(S.schedule(1n+S.rows(ys),1n+S.rows(xs)),xs,ys,D.At{i})
-
-def contract(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
-  {G.eval(Q.entry(),C.inputs(xs,ys,i),S.Exact{}) == S.bit(allowed(xs,ys,S.bits64(i))) : S.Value}:
-  {==}
 
 # Carry one reusable equality for the whole visit. Each new probe
 # can then use the frame theorem at the required row and column.

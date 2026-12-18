@@ -41,27 +41,27 @@ def branch(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +zs: List<&2,
     case True{}: ok
     case False{}: {==}
 
-def insert(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat,+v: Nat,
+def insert(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat,+k: Nat,+v: Nat,
            +ok: {Nat.is_lt(i,S.rows(ys)) == True{} : Bool}) ->
-  {I.assign(P.input(xs,ys),i,0n,v) == P.input(xs,I.replace(ys,i,0n,v)) : S.Value}:
+  {I.assign(P.input(xs,ys),i,k,v) == P.input(xs,I.replace(ys,i,k,v)) : S.Value}:
   +bits = M.bits(ys,i)
-  +value = B.value(U.raw(32n,0n,bits,v))
-  %U.faithful(32n,0n,bits,v) :
-    {I.assign(P.input(xs,ys),i,0n,v) == P.input(xs,S.replaced(ys,i,25n,B.value(_))) : S.Value}
+  +value = B.value(U.raw(32n,B.low(5n,k),bits,v))
+  %U.faithful(32n,B.low(5n,k),bits,v) :
+    {I.assign(P.input(xs,ys),i,k,v) == P.input(xs,S.replaced(ys,i,25n,B.value(_))) : S.Value}
   %Equal.sym(Bool,Nat.is_lt(i,S.rows(ys)),True{},ok) :
-    {M.write(P.input(xs,ys),i,25n,I.calculate(S.within(_,S.word(bits)),0n,v)) ==
+    {M.write(P.input(xs,ys),i,25n,I.calculate(S.within(_,S.word(bits)),k,v)) ==
      P.input(xs,S.replaced(ys,i,25n,value)) : S.Value}
   store(xs,ys,i,25n,value,ok)
 
-def written(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat,+tag: Nat,+v: Nat,
+def written(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat,+tag: Nat,+k: Nat,+v: Nat,
             +ok: {Nat.is_lt(i,S.rows(ys)) == True{} : Bool}) ->
-  {I.after(prepare(xs,ys,i,S.word(tag),True{}),i,0n,v) ==
-    P.input(xs,I.replace(M.clean(ys,i,tag),i,0n,v)) : S.Value}:
+  {I.after(prepare(xs,ys,i,S.word(tag),True{}),i,k,v) ==
+    P.input(xs,I.replace(M.clean(ys,i,tag),i,k,v)) : S.Value}:
   +zs = M.clean(ys,i,tag)
   %Equal.sym(S.Value,prepare(xs,ys,i,S.word(tag),True{}),P.input(xs,zs),
     branch(xs,ys,M.reset(ys,i,tag),Nat.is_ne(M.tag(ys,i),tag),reset(xs,ys,i,S.word(tag)),clear(xs,ys,i,tag,ok))) :
-    {I.after(_,i,0n,v) == P.input(xs,I.replace(zs,i,0n,v)) : S.Value}
-  insert(xs,zs,i,v,(%Equal.sym(Nat,S.rows(zs),S.rows(ys),I.size(ys,i,tag)) :
+    {I.after(_,i,k,v) == P.input(xs,I.replace(zs,i,k,v)) : S.Value}
+  insert(xs,zs,i,k,v,(%Equal.sym(Nat,S.rows(zs),S.rows(ys),I.size(ys,i,tag)) :
     {Nat.is_lt(i,_) == True{} : Bool} ok))
 
 def encode(+p: S.Policy,c: S.Value) -> S.Value:
@@ -113,7 +113,7 @@ def finish(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat,+c: D
       +tag = B.low(32n,i)
       +zs = D.changed(ys,i,c)
       %Equal.sym(S.Value,I.after(prepare(xs,ys,i,S.word(tag),True{}),i,0n,v),P.input(xs,zs),
-        written(xs,ys,i,tag,v,ok)) :
+        written(xs,ys,i,tag,0n,v,ok)) :
         {S.chain(_,+after => S.apply(~S.pair,S.word(D.size(c)),after)) == D.value(xs,D.Sized{c,zs}) : S.Value}
       {==}
     case False{}: {==}

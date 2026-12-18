@@ -120,3 +120,28 @@ def search(plan: S.Schedule, +v0: S.Value, +v1: S.Value) -> S.Value:
 
 def begin(+v0: S.Value, +v1: S.Value, child: @+r: S.Value -> @+key: S.Value -> S.Value, scan: @+i: S.Value -> S.Value) -> S.Value:
   M.begin4(v0,v1,child,scan)
+
+# Lexical environment at the two calls inside cc_image_type.
+def type_owner() -> Nat:
+  4n
+
+def type_id() -> Nat:
+  5n
+
+def type_hit() -> Nat:
+  9n
+
+def type_kind() -> Nat:
+  10n
+
+def type_answer() -> Nat:
+  11n
+
+def type_pair() -> Nat:
+  33n
+
+def classify() -> G.Expr:
+  C.body2()
+
+def model(xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>,i: Nat) -> S.Value:
+  M.callee1(S.put(4n,S.table(xs),S.put(5n,S.table(ys),S.blank())),S.word64(i))

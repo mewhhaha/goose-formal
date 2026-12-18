@@ -143,7 +143,9 @@ def nested(path, ir, raw, caller, binary, indices):
     (path / "Target.bend").write_text(quoted.partition("law execution:")[0])
     (path / "Checked.bend").write_text("import Base\nimport ./Target.bend as T\n"
                                         "import ./LayoutChildren.bend as A\n"
-                                        "import ./LayoutSource.bend as S\n")
+                                        "import ./LayoutSource.bend as S\n"
+                                        "import ./ImageTypeSource.bend as I\n"
+                                        "import ./ImagePreserve.bend as P\n")
     run(path, "Checked.bend", "--verdict")
     run(path, "Checked.bend", "-o", "Caller.bendtt")
     compiled = (path / "Caller.bendtt").read_text()
@@ -183,6 +185,25 @@ def nested(path, ir, raw, caller, binary, indices):
         (path / "BINDINGS.bend").write_text(original.replace(before, after))
         run(path, "LayoutSource.bend", "--check-only", reject=True)
     (path / "BINDINGS.bend").write_text(original)
+    # Change only a call site. The real callees and their bindings
+    # still pass independently for all four mutations.
+    code = (path / "Capture.bend").read_text()
+    offset = 0 if name == "cc_image_type" else 1
+    owner = 4 * offset
+    key = f"G.Name{{{owner + 1}n}}"
+    mutations = []
+    for slot, helper in ((11, 3), (33, 7)):
+        call = f"G.Let{{{slot + 2 * offset}n, {key}, body{helper + offset}()"
+        mutations.append((call, call.replace(key, "G.Integer{0n}")))
+    mutations.extend([
+        (f"G.Let{{{owner}n, G.Second{{G.Name{{{31 + 2 * offset}n}}}}", f"G.Let{{{owner}n, G.Name{{{owner}n}}"),
+        (f"G.Integer{{2n}}, body{5 + offset}()", f"G.Integer{{2n}}, G.Block{{G.Return{{G.Name{{{24 + 2 * offset}n}}}}}}"),
+    ])
+    for before, after in mutations:
+        assert code.count(before) == 1, before
+        (path / "Capture.bend").write_text(code.replace(before, after))
+        run(path, "ImageTypeFrame.bend", "--check-only", reject=True)
+    (path / "Capture.bend").write_text(code)
     # The header has the original rows. A nested search must use the
     # mutable view at the site, retaining the revised state and reading
     # the correct column for each primitive type.
@@ -194,7 +215,7 @@ def nested(path, ir, raw, caller, binary, indices):
         run(path, "LayoutChildren.bend", "--check-only", reject=True)
     (path / "Target.bend").write_text(original)
     print(f"Audited {len(functions)} bodies and {len(meta['calls'])} links for {name}, "
-          "rejected 14 changed links, two changed source bindings and two incorrect child execution views")
+          "rejected 14 changed links, two source bindings, four changed calls and two child execution views")
 
 
 def check(ir, root, checked, binary, indices):
