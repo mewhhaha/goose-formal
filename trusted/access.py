@@ -4,7 +4,7 @@ from collections import Counter
 
 from .capture import TYPES, chain, row
 from .frontend import require
-from .kernel import contract_nat
+from .kernel import nat
 
 FORMAT = "gooxedo-reads-1"
 LIBRARIES = ("Signed.bend", "Bits.bend", "Semantics.bend", "Access.bend")
@@ -209,10 +209,9 @@ def constructor(name, *args):
 
 
 def kernel_number(n):
-    # Bend 2.0.41 splits larger natural literals into base-4096 digits.
-    if n <= 4096:
-        return contract_nat(n)
-    return f"(Nat.add (Nat.mul {contract_nat(n//4096)} +{contract_nat(4096)}) {contract_nat(n%4096)})"
+    # Access paths admit an additional base-4096 digit below the
+    # 13-bit component used for ordinary contract fields.
+    return nat(n, 8192 * 4096 - 1)
 
 
 def kernel_term(place):

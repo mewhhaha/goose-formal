@@ -53,6 +53,11 @@ def kernel_check(folder):
 def nat(v, maximum=255):
     if type(v) is not int or not 0 <= v <= maximum:
         raise ValueError("outside supported kernel byte or index range")
+    # Bend emits naturals above 4096 as an application, including an
+    # explicit duplicable radix. Compare that exact term at every binding.
+    if v > 4096:
+        high, low = divmod(v, 4096)
+        return f"(Nat.add (Nat.mul {nat(high, maximum)} +{nat(4096, 4096)}) {nat(low, 4096)})"
     return "(.Succ, (" * v + "(.Zero, ())" + ", ()))" * v
 
 
@@ -226,7 +231,7 @@ def capture_term(source, limit, required=None):
         if token in remaining:
             return remaining.pop(token)
         if token.endswith("n") and token[:-1].isdigit():
-            # Each successor in the saved kernel file takes at least one byte.
+            # Bound the literal by the size of the saved expression.
             return nat(int(token[:-1]), limit)
         if token == "G.Literal{":
             # Byte strings can exceed the Python recursion limit. Parse the
