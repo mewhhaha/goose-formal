@@ -28,6 +28,35 @@ evidence. The report checks source and IR hashes and runs the current
 projection again. A new projector may accept more or fewer declarations
 than an old archive proves. IDs are local to the checked IR hash.
 
+## Branch-local exits and parameter types
+
+At `a489fd0`, full `-O2` replay verified **345 of 2,803**
+compiler functions (12.31%) at `goose-to-wasm` commit `2ac9298`.
+Of these, 173 have no source entry condition and 172 have one.
+**2,458 remain unverified**. The source projection accepted 351
+declarations. The six projections without proofs at this revision
+are excluded from the total. The original M8 set has 475 outstanding
+declarations.
+
+The [storage path](../examples/lifetimes/storage-path/LAWS.bend)
+and [frame search](../examples/lifetimes/frame-for/LAWS.bend)
+keep the order of local reads, early returns, loop exits and updates.
+The [scalar import proof](../examples/codegen/scalar-import/LAWS.bend)
+covers the parameter type and the element of an unsized reference.
+The [source agreement proof](../src/VisitAgreement.bend) follows the
+captured statements on both continuations. The [runtime checks](../tests/branch_walks.mjs)
+exercise signed cursors and invalid reads. The [mutation checks](../tests/branch_walks.py)
+reject changed loop destinations, field selections and type tests.
+
+A register change initially broke four width proofs. The
+[width induction](../src/WidthMachine.bend) now preserves the saved
+stack pointer across the refreshed local registers. The full run
+retained every previous proof and checked all 306 captured calls
+(181 unconditional, 99 matching entry conditions and 26 specialization
+calls). All 264 runtime cases, five compiled programs, the compiler
+self-build and M0 through M6 passed. The compiler run took 735
+seconds and full replay took another 694.
+
 ## Signed cursors and recursive image callers
 
 At `e904faa`, full `-O2` replay verified **342 of 2,803**
