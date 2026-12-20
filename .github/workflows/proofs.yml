@@ -4,7 +4,6 @@ on:
   pull_request:
   push:
     branches: [main]
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -134,10 +133,11 @@ jobs:
       - name: Check coverage, specializations and negative compiler fixtures
         if: matrix.suite == 'Compiler'
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           report=$(tail -n 1 build/ci/compiler.log)
           module=$(dirname "$report")/module.json
+          test -n "$BASE"
           git show "$BASE:examples/compiler.json" > build/ci/base-plan.json
           python3 tools/ci-coverage.py "$report" build/ci/manifest.json build/ci/base-plan.json
           python3 tools/milestones.py build/ci/manifest.json --through M6
