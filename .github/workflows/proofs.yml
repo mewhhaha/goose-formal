@@ -1,0 +1,151 @@
+name: Proof gate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: proofs-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    name: ${{ matrix.suite }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [Regression, Compiler]
+    env:
+      REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      GOOSE_REVISION: 2ac92981326333b71a1e6b3c911c69171c149cca
+      GOOSEW: ${{ github.workspace }}/goose-to-wasm/build/bin/goosew
+      SELFHOST: ${{ github.workspace }}/goose-to-wasm/selfhost
+      GOOXEDO_JOBS: '2'
+      PYTHONUNBUFFERED: '1'
+      CC: clang-18
+    defaults:
+      run:
+        shell: bash
+        working-directory: goose-formal
+    steps:
+      - name: Check out the exact revision and its history for the coverage comparison
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.REVISION }}
+          path: goose-formal
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Check out the pinned compiler and its Wasm host
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: mewhhaha/goose-to-wasm
+          ref: ${{ env.GOOSE_REVISION }}
+          path: goose-to-wasm
+          persist-credentials: false
+          sparse-checkout: |
+            bootstrap
+            host/web
+            native
+            scripts
+            selfhost
+            stdlib
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12.14'
+
+      - name: Set up the compiler's Node version
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+
+      - name: Verify revisions and prerequisites
+        run: |
+          echo "Testing $REVISION in run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT"
+          test "$(git rev-parse HEAD)" = "$REVISION"
+          test "$(git -C ../goose-to-wasm rev-parse HEAD)" = "$GOOSE_REVISION"
+          test -s "$SELFHOST/main.goose"
+          test -s ../goose-to-wasm/host/web/threads.js
+          python3 -c 'import sys; sys.exit(0 if __debug__ else "Python assertions are disabled")'
+          python3 --version
+          node --version
+          "$CC" --version
+          df -h .
+
+      - name: Install Bend 2.0.41 and build the pinned BendTT kernel
+        run: bash tools/ci-bend.sh
+
+      - name: Bootstrap Goosew and verify its fixed point
+        working-directory: goose-to-wasm
+        run: |
+          time python3 scripts/bootstrap.py --verify
+          test "$("$GOOSEW" --version)" = 'goose-to-wasm v2026.6-2 (Goose v2026.6)'
+          sha256sum "$GOOSEW" "$BENDTT" "$(command -v bend)"
+
+      - name: Check source interfaces and both Wasm optimization levels
+        if: matrix.suite == 'Regression'
+        run: time make interfaces
+
+      - name: Run the standard suite including selfhost examples
+        if: matrix.suite == 'Regression'
+        run: |
+          test -s "$SELFHOST/main.goose"
+          time make test
+
+      - name: Replay the four source-only writers and check rejections
+        if: matrix.suite == 'Regression'
+        run: |
+          set -o pipefail
+          work=$(mktemp -d build/writers-XXXXXXXX)
+          ./gooxedo batch "$SELFHOST/main.goose" examples/emission/fixed/plan.json \
+            --coverage "$SELFHOST" | tee "$work/fixed.log"
+          fixed=$(tail -n 1 "$work/fixed.log")
+          ./gooxedo replay "$fixed" --require-current
+          python3 tests/fixed_writers.py "$fixed"
+
+      - name: Prove all planned compiler bodies and reproduce the Wasm self-build
+        if: matrix.suite == 'Compiler'
+        run: |
+          set -o pipefail
+          mkdir -p build/ci
+          { printf 'import std;\n'; cat examples/gate/gate.goose; } > build/ci/stdlib.goose
+          time ./gooxedo compiler ../goose-to-wasm --all-planned --self-compile \
+            --program examples/gate/gate.goose examples/gate/plan.json \
+            --program examples/linked/lookup.goose examples/linked/plan.json \
+            --program build/ci/stdlib.goose examples/gate/plan.json \
+            --program examples/links/list.goose examples/links/plan.json | tee build/ci/compiler.log
+
+      - name: Replay the complete compiler report and all five programs
+        if: matrix.suite == 'Compiler'
+        run: |
+          report=$(tail -n 1 build/ci/compiler.log)
+          time python3 tools/manifest.py "$report" --replay full --checkout ../goose-to-wasm > build/ci/manifest.json
+
+      - name: Check coverage, specializations and negative compiler fixtures
+        if: matrix.suite == 'Compiler'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
+        run: |
+          report=$(tail -n 1 build/ci/compiler.log)
+          module=$(dirname "$report")/module.json
+          git show "$BASE:examples/compiler.json" > build/ci/base-plan.json
+          python3 tools/ci-coverage.py "$report" build/ci/manifest.json build/ci/base-plan.json
+          python3 tools/milestones.py build/ci/manifest.json --through M6
+          python3 tools/coverage_queue.py build/ci/manifest.json "$module" > build/ci/queue.csv
+          python3 tests/compiler.py "$report"
+          python3 tests/specializations.py build/ci/manifest.json "$module"
+
+      - name: Report remaining disk space
+        if: always()
+        working-directory: .
+        run: df -h .
