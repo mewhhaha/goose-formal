@@ -703,6 +703,9 @@ def execute_simulation(e, env, m):
       refl(S.open_table(S.member(G.lookup(env,record),field),S.member(G.lookup(env,target),other)))
     case G.Earlier{record, field, key, narrow}:
       refl(S.earlier(S.member(G.lookup(env,record),field),key,narrow))
+    case G.Bitmap{record, data, summary, after}:
+      +x = G.lookup(env,record)
+      refl(S.bitmap(S.member(x,data),S.member(x,summary),G.lookup(env,after)))
     case G.ValidViews{record, field, lo, hi, bytes}:
       +x = G.lookup(env,record)
       refl(S.valid_views(S.member(x,field),lo,hi,S.member(x,bytes)))
