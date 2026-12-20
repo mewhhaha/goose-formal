@@ -47,8 +47,9 @@ function exercise(wasm, index, cases) {
       expected.writeInt32LE(width, at + 176);
     }
   }
-  for (const [name, {key, initial, result, writes}] of Object.entries(cases)) {
+  for (const [name, {key, initial, result, writes, element}] of Object.entries(cases)) {
     baseline.copy(expected);
+    if (element !== undefined) expected.writeBigInt64LE(BigInt(element), start + 180 * Number(key) + 8);
     update(initial);
     expected.copy(mem);
     update(writes);
@@ -89,6 +90,18 @@ for (const [name, body] of Object.entries(bodies)) {
       {name: "AssertionError", message: failure});
   }
   const hex = x => Buffer.from(x, "hex");
+  if (name === "cc_self_run") {
+    // Drop the computed element address and pass the caller's key.
+    reject("active", hex("29030010"), hex("1a200110"), /^wrong result active/);
+    // Read the count instead. Both rows classify false, but different
+    // memo locations make that incorrect selection observable.
+    reject("scalar", hex("41086a4108"), hex("41106a4108"), /^wrong write scalar/);
+    reject("wrong_kind", hex("420552"), hex("420752"), /^wrong result wrong_kind/);
+    reject("shrink", hex("420352"), hex("420452"), /^wrong result shrink/);
+    reject("-1", hex("450d0041002102"), hex("450d0041012102"), /^wrong result -1/);
+    console.log(name, 2 * Object.keys(suite).length, "Wasm calls, full memory and five rejected edits");
+    continue;
+  }
   const [flag, local, saved, depth] = exits[name];
   const stop = value => Buffer.from([0x41, value, 0x41, 0xff, 1, 0x71, 0x21, local,
     0x20, saved, 0x24, 11, 0x0c, depth]);

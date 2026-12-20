@@ -90,11 +90,10 @@ def fallback(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,
   branches(kind,R.after(xs,i,r),R.write(ys,i,Some{False{}}),
     +tag => after(xs,ys,i,r,{==},good,row,tag,safe(tag)),written(ys,i,Some{False{}},row,Unit{}))
 
-def query(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+id: Nat,
-          +out: {X.outside(S.bits64(id),ys) == False{} : Bool},+ok: J.Allowed(xs,ys,id)) ->
-  T.Success(R.run(S.Exact{},xs,ys,S.bits64(id))):
-  +i = S.bits64(id)
-  +layout = J.layout(xs,ys,id,ok,out)
+def query(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,
+          +out: {X.outside(i,ys) == False{} : Bool},+ok: J.Raw(xs,ys,i)) ->
+  T.Success(R.run(S.Exact{},xs,ys,i)):
+  +layout = J.raw_layout(xs,ys,i,ok,out)
   +s = T.fields(xs,ys)
   +valid = T.ready(xs,ys,i,out,layout)
   +row = K.inside(s,xs,ys,i,valid)
@@ -107,7 +106,7 @@ def query(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+id: Nat,
   %Equal.sym(Bool,Nat.is_lt(i,S.rows(ys)),True{},row) :
     T.Success(Bool.pick(X.Reply,Bool.and(_,key),r,X.Failed{}))
   %Equal.sym(Bool,key,True{},width) : T.Success(Bool.pick(X.Reply,_,r,X.Failed{}))
-  T.select(ys,R.lookup(ys,i),miss,fallback(xs,ys,i,row,layout,kind => J.structure(xs,ys,id,ok,out,row,kind)))
+  T.select(ys,R.lookup(ys,i),miss,fallback(xs,ys,i,row,layout,kind => J.structure(xs,ys,i,ok,out,row,kind)))
 
 def skip(+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,
          out: {X.outside(i,ys) == True{} : Bool}) ->
@@ -118,16 +117,19 @@ def skip(+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: 
     {Bool.pick(X.Reply,_,X.Flagged{False{},ys},r) == X.Flagged{False{},ys} : X.Reply}
   {==}
 
-def cases(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+id: Nat,b: Bool,
-          out: {X.outside(S.bits64(id),ys) == b : Bool},ok: J.Allowed(xs,ys,id)) ->
-  T.Success(R.run(S.Exact{},xs,ys,S.bits64(id))):
+def cases(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,b: Bool,
+          out: {X.outside(i,ys) == b : Bool},ok: J.Raw(xs,ys,i)) ->
+  T.Success(R.run(S.Exact{},xs,ys,i)):
   match b:
     case True{}:
-      +i = S.bits64(id)
       %Equal.sym(X.Reply,R.run(S.Exact{},xs,ys,i),X.Flagged{False{},ys},skip(S.Exact{},xs,ys,i,out)) : T.Success(_)
       Unit{}
-    case False{}: query(xs,ys,id,out,ok)
+    case False{}: query(xs,ys,i,out,ok)
+
+def raw_total(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,ok: J.Raw(xs,ys,i)) ->
+  T.Success(R.run(S.Exact{},xs,ys,i)):
+  cases(xs,ys,i,X.outside(i,ys),{==},ok)
 
 def total(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+id: Nat,ok: J.Allowed(xs,ys,id)) ->
   T.Success(R.run(S.Exact{},xs,ys,S.bits64(id))):
-  cases(xs,ys,id,X.outside(S.bits64(id),ys),{==},ok)
+  raw_total(xs,ys,S.bits64(id),ok)

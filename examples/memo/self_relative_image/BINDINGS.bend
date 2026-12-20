@@ -98,39 +98,62 @@ def setter_index() -> Nat:
 def checks() -> Bool:
   True{}
 
-# The walk updates one tuple. The stop predicate reads the same pure
-# move as the two branches that extract its new local values.
-def tmp() -> Nat:
-  36n
+# The guarded body may be the entry or a nested call. Capture assigns
+# its locals in the same order after the caller's bindings.
+def slot(k: Nat) -> Nat:
+  k
 
-def scan_test() -> G.Expr:
-  G.Let{30n, G.First{G.Name{36n}}, G.Binary{S.SignedGe32{}, G.Name{30n}, G.Integer{0n}}}
+def guarded() -> G.Expr:
+  C.tree()
 
-def scan_move() -> G.Expr:
-  G.Let{30n, G.First{G.Name{36n}},
-    G.Let{31n, G.First{G.Second{G.Name{36n}}},
-    G.Let{32n, G.First{G.Second{G.Second{G.Name{36n}}}},
-    G.Let{33n, G.Second{G.Second{G.Second{G.Name{36n}}}},
-    G.Let{34n,
-    G.Let{34n, G.Widen32{G.Name{30n}}, G.Second{G.Pair{G.Index{G.Member{0n, 4n}, G.Name{34n}}, G.Name{34n}}}},
-    G.Let{30n, G.Column{G.Member{0n, 4n}, G.Pair{G.Name{34n}, G.Integer{6n}}}, G.If{G.Binary{S.Ne{}, G.Binary{S.BitAnd{64n}, G.Column{G.Member{0n, 4n}, G.Pair{G.Name{34n}, G.Integer{1n}}}, G.NamedPower{9n, 19n}}, G.Integer{0n}}, G.Pair{G.Boolean{True{}}, G.Pair{G.Name{30n}, G.Pair{G.Name{31n}, G.Pair{G.Name{32n}, G.Name{33n}}}}},
-    G.Let{35n,
-    G.Let{35n, G.Widen32{G.Column{G.Member{0n, 4n}, G.Pair{G.Name{34n}, G.Integer{10n}}}}, G.Second{G.Pair{G.Index{G.Member{0n, 5n}, G.Name{35n}}, G.Name{35n}}}}, G.If{G.Binary{S.And{}, G.Binary{S.And{}, G.Binary{S.And{}, G.Binary{S.And{}, G.Binary{S.Eq{}, G.Column{G.Member{0n, 5n}, G.Pair{G.Name{35n}, G.Integer{0n}}}, G.Constant{2n, 7n}}, G.Binary{S.Eq{}, G.Column{G.Member{0n, 5n}, G.Pair{G.Name{35n}, G.Integer{1n}}}, G.Name{1n}}}, G.Binary{S.SignedGt{}, G.Column{G.Member{0n, 5n}, G.Pair{G.Name{35n}, G.Integer{11n}}}, G.Integer{0n}}}, G.Binary{S.SignedLt{}, G.Column{G.Member{0n, 5n}, G.Pair{G.Name{35n}, G.Integer{13n}}}, G.Integer{0n}}}, G.Binary{S.Eq{}, G.Binary{S.BitAnd{64n}, G.Column{G.Member{0n, 5n}, G.Pair{G.Name{35n}, G.Integer{5n}}}, G.Constant{12n, 2n}}, G.Integer{0n}}},
-    G.Let{31n, G.Boolean{True{}}, G.Pair{G.Boolean{True{}}, G.Pair{G.Name{30n}, G.Pair{G.Name{31n}, G.Pair{G.Name{32n}, G.Name{33n}}}}}}, G.If{G.Binary{S.And{}, G.Binary{S.And{}, G.Binary{S.And{}, G.Binary{S.Eq{}, G.Column{G.Member{0n, 5n}, G.Pair{G.Name{35n}, G.Integer{0n}}}, G.Constant{3n, 5n}}, G.Binary{S.Eq{}, G.Column{G.Member{0n, 5n}, G.Pair{G.Name{35n}, G.Integer{9n}}}, G.Constant{6n, 1n}}}, G.Binary{S.Eq{}, G.Column{G.Member{0n, 5n}, G.Pair{G.Name{35n}, G.Integer{1n}}}, G.Constant{13n, 6n}}}, G.Binary{S.SignedLt32{}, G.Name{30n}, G.Integer{0n}}},
-    G.Let{32n, G.Boolean{True{}}, G.Pair{G.Boolean{True{}}, G.Pair{G.Name{30n}, G.Pair{G.Name{31n}, G.Pair{G.Name{32n}, G.Name{33n}}}}}}, G.If{G.Binary{S.Or{}, G.Binary{S.And{}, G.Binary{S.Ne{}, G.Column{G.Member{0n, 5n}, G.Pair{G.Name{35n}, G.Integer{0n}}}, G.Constant{1n, 3n}}, G.Binary{S.Ne{}, G.Column{G.Member{0n, 5n}, G.Pair{G.Name{35n}, G.Integer{0n}}}, G.Constant{14n, 2n}}}, G.Binary{S.Ne{}, G.Column{G.Member{0n, 5n}, G.Pair{G.Name{35n}, G.Integer{10n}}}, G.Integer{0n}}},
-    G.Let{33n, G.Boolean{False{}}, G.Pair{G.Boolean{False{}}, G.Pair{G.Name{30n}, G.Pair{G.Name{31n}, G.Pair{G.Name{32n}, G.Name{33n}}}}}}, G.Pair{G.Boolean{True{}}, G.Pair{G.Name{30n}, G.Pair{G.Name{31n}, G.Pair{G.Name{32n}, G.Name{33n}}}}}}}}}}}}}}}}
+def get_body() -> G.Expr:
+  C.body1()
 
-def finish() -> G.Expr:
-  G.Let{30n, G.First{G.Name{36n}},
-    G.Let{31n, G.First{G.Second{G.Name{36n}}},
-    G.Let{32n, G.First{G.Second{G.Second{G.Name{36n}}}},
-    G.Let{33n, G.Second{G.Second{G.Second{G.Name{36n}}}}, G.Binary{S.And{}, G.Binary{S.And{}, G.Name{33n}, G.Name{31n}}, G.Name{32n}}}}}}
+def get_index() -> Nat:
+  1n
 
-def stop() -> G.Expr:
-  G.Not{G.First{scan_move()}}
+def size_index() -> Nat:
+  2n
 
-def scan_step() -> G.Expr:
-  G.Second{scan_move()}
+def scan_walk(n: Nat,+p: S.Value,+i: S.Value,+state: S.Value) -> S.Value:
+  M.walk0(n,p,i,state)
 
-def found() -> G.Expr:
-  G.Let{tmp(),scan_step(),finish()}
+def scan_done(+p: S.Value,+i: S.Value,+state: S.Value) -> S.Value:
+  M.done0(p,i,state)
+
+def scan_move(+p: S.Value,+i: S.Value,+field: S.Value,+link: S.Value,+text: S.Value,+ok: S.Value) -> S.Value:
+  M.move0(p,i,field,link,text,ok)
+
+def width(+p: S.Value,+i: S.Value) -> S.Value:
+  M.callee1(p,i)
+
+def model(+p: S.Value,+i: S.Value) -> S.Value:
+  M.fn713000(p,i)
+
+# Constant ordinals are determined independently by each capture.
+def ty_struct() -> Nat:
+  0n
+
+def ty_int() -> Nat:
+  1n
+
+def ty_ref() -> Nat:
+  2n
+
+def ty_array() -> Nat:
+  3n
+
+def a_var() -> Nat:
+  6n
+
+def f_pad() -> Nat:
+  9n
+
+def tf_optional() -> Nat:
+  12n
+
+def type_u8() -> Nat:
+  13n
+
+def ty_bool() -> Nat:
+  14n

@@ -6,8 +6,19 @@ import ./Wasm.bend as W
 import ./Target.bend as T
 import ./CodeSplit.bend as A
 
+# A standalone scan saves the receiver before probing the memo. The
+# array wrapper loads it twice and invokes the scan at its final call.
+# This selects only a candidate. The linkage proofs reconstruct the
+# entire entry, including the callee and the original call index.
+def select(root: W.Code,op: W.Code,site: W.Code) -> W.Code:
+  match op site:
+    case W.Step{W.Set{4n},_} W.End{}: root
+    case W.Step{W.Get{0n},_} W.Call{_,2n,child,W.Step{W.Set{2n},W.Step{W.Br{0n},W.End{}}}}: child
+    case _ _: W.exhausted()
+
 def raw() -> W.Code:
-  T.code()
+  +entry = A.body(T.code())
+  select(T.code(),A.after(2n,entry),A.after(41n,entry))
 
 def main() -> W.Code:
   A.body(raw())

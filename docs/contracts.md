@@ -776,13 +776,30 @@ It charges one visit per node plus the final test. The nested size
 query has its own depth and visit bounds. The [binding checks](../tests/guard_links.py)
 reject mixing these bounds or substituting another function's loop.
 
-To check the predicate, its callees and the image queries that share
+The caller [`cc_self_run`](../examples/memo/self_run/conditions.json)
+short-circuits on a negative key. A nonnegative key must be in bounds
+because the caller reads its own type row. Only a grow array (kind 5,
+mode 3) invokes the scan. The condition
+
+```text
+["with-key", "id", ["cell", ["field", "p", "types"], "id", "element"], predicate]
+```
+
+reads the element with the original key. It evaluates the unchanged
+callee predicate with that element bound to `id`, on the same receiver.
+The [entry witnesses](../tests/RunCases.bend) select a self-link to the
+child and a terminal byte array. They check that the child's word changes
+from 2 to 34 on a miss, that a stale hit at 18 survives, and that the
+parent's different answer does not affect either outcome.
+
+To check both predicates, their callees and the image queries that share
 these helpers, run
 
 ```sh
 src=../goose-to-wasm/selfhost
 ./gooxedo batch "$src/main.goose" examples/compiler.json \
-  --only cc_self_relative_image --only cc_size_class --only root_struct_type \
+  --only cc_self_run --only cc_self_relative_image \
+  --only cc_size_class --only root_struct_type \
   --only cc_memo_get2 --only cc_memo_set2 --only cc_memo_prepare \
   --only cc_image_type --only cc_variable_enum_image \
   --only cc_kind --only cc_image_fields \
@@ -791,34 +808,36 @@ src=../goose-to-wasm/selfhost
 
 Use the printed module directory as `$dir`. The survey runs current
 replay and then counts both projections, decoded bodies and verified
-receipts separately. The Wasm tests compare the returned Boolean and
-memory against independent layout and memo expectations.
+receipts separately. The standard Wasm tests compare the returned
+Boolean and memory against independent layout and memo expectations.
 
 ```sh
 python3 tests/guarded_callers.py "$dir/module.json" --replay
 python3 tests/guarded_layout.py "$dir/module.json"
 python3 tests/guarded_cases.py "$dir/module.json"
+python3 tests/guarded_cases.py "$dir/module.json" cc_self_run
 python3 tests/guard_capture.py "$dir/function-713000"
 python3 tests/guard_links.py "$dir/function-713000"
+python3 tests/guard_links.py "$dir/function-713222"
 python3 tests/guarded_writes.py "$dir/function-713000"
+python3 tests/run_selection.py "$dir/function-713222"
 ```
 
 On the pinned compiler at `2ac9298`, the
 [26 roots from #159](../tests/guarded_callers.py) divide as follows.
-Full replay of the group checked ten optimized bodies and 23 conditional
+The batch checked eleven optimized bodies and 29 conditional
 caller–callee pairs. The table counts only the roots in the sample.
 
-| First historical stop | Roots | Both projections and Wasm decoding | Optimized proof replay |
+| First historical stop | Roots | Both projections and Wasm decoding | Optimized proofs |
 | --- | ---: | ---: | ---: |
-| `cc_self_relative_image` | 15 | 4 | 1 |
+| `cc_self_relative_image` | 15 | 4 | 2 |
 | `cc_flat_relative_image` | 8 | 0 | 0 |
 | `cc_relative_tail_struct` | 2 | 0 | 0 |
 | `cc_variable_prefix_frame` | 1 | 0 | 0 |
 
-The proved root is `cc_self_relative_image`. Its callers `cc_self_run`,
-`cc_run_reference` and `cc_stage_kind` still need caller proofs. In
-particular, `cc_self_run` passes the array's element as the new key.
-The other eleven roots in that group reach separate restrictions on
+The proved roots are `cc_self_relative_image` and `cc_self_run`.
+`cc_run_reference` and `cc_stage_kind` still need caller proofs. The
+other eleven roots in that group reach separate restrictions on
 receiver updates, traversal, recursion or coercion.
 
 The whole-tree Python survey (`./gooxedo survey "$src/main.goose" --tree
@@ -827,17 +846,16 @@ The whole-tree Python survey (`./gooxedo survey "$src/main.goose" --tree
 `cc_empty_global_owner_init`, still stops at recursive query binding
 when preparing Wasm goals.
 
-For the proved root, six re-encoded instruction changes fail at the
-expected BendTT execution goals. These include a changed padding skip,
-a return in place of a break, a stale setter flag and a lost update.
-The standard Wasm harness separately checks 144 calls across all four
-predicates and rejects 16 changed copies.
+Six re-encoded scan changes fail their BendTT execution goals, including
+a changed padding skip, a return in place of a break, a stale setter flag
+and a lost update. The two changed caller bodies select a different mode
+or load the count in place of the element. The standard Wasm harness
+checks 182 calls across five functions and rejects 21 changed copies.
 
 The last three predicates also update the receiver inside the scan.
-The flat case can call `cc_frame_size` itself. The tail case recurses
-before scanning a prefix, and the variable prefix case can recurse
-before advancing the cursor. These cases need proofs that carry the
-returned table through the selected calls, alongside the cursor and flags.
+`cc_flat_relative_image` can reach the recursive frame-size calculation.
+The other two predicates recurse independently. Their full source,
+execution and publication obligations remain open.
 
 ## Specify the return value
 
@@ -1067,6 +1085,7 @@ a parameter or a JSON array with the operation first.
 | `["mask", width, a, b]` | Bitwise AND of the two words truncated to 8, 16, 32 or 64 bits |
 | `["<=", a, b]` and `<`, `>`, `>=`, `==`, `!=` | Compare natural magnitudes. Equality and inequality also accept two Booleans. |
 | `["negative", x]`, `["positive", x]` | Strict signed comparison of an i32 or i64 with zero |
+| `["with-key", key, cell, predicate]` | Read an observed i64 column indexed by the i64 parameter `key`, then [rebind that parameter](#guarded-field-scans) only inside the Boolean predicate |
 | `["linear-table", slots, rows]` | The [slot array](../examples/tables/probe) has a power-of-two length below 2^63, contains a zero, and every entry is a nonnegative i32 no larger than the row count |
 | `["earlier", table, column]` | Every signed link is negative or points to a strictly earlier row |
 | `["acyclic", table, column, start, test]` | [The selected path](#paths-in-either-direction) stays in bounds and never repeats |

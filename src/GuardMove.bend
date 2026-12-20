@@ -1,8 +1,8 @@
 import Base
+import ./BINDINGS.bend as N
 import ./Bits.bend as B
 import ./GuardRule.bend as R
 import ./LinkedGuard.bend as L
-import ./Model.bend as M
 import ./Semantics.bend as S
 import ./Signed.bend as Z
 import ./SizeClass.bend as D
@@ -198,7 +198,7 @@ def access(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+j: Nat
       inspect(ys,i,row,x,y)
 
 def move(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+j: Nat,+x: Bool,+y: Bool) ->
-  {M.move0(S.Good{D.record(xs,ys)},S.word(i),S.word(j),S.bit(x),S.bit(y),S.bit(True{})) ==
+  {N.scan_move(S.Good{D.record(xs,ys)},S.word(i),S.word(j),S.bit(x),S.bit(y),S.bit(True{})) ==
    result(ys,S.row_at(xs,S.link(True{},j)),i,x,y,Nat.is_lt(S.link(True{},j),S.rows(xs))) : S.Value}:
   +k = S.link(True{},j)
   access(xs,ys,i,k,x,y,Nat.is_lt(k,S.rows(xs)),{==})

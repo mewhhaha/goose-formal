@@ -1,12 +1,12 @@
 import Base
 import ./BINDINGS.bend as N
 import ./Goose.bend as G
+import ./GuardProjection.bend as V
 import ./GuardCache.bend as K
 import ./GuardMove.bend as A
 import ./GuardRule.bend as R
 import ./ImageRule.bend as I
 import ./LinkedGuard.bend as L
-import ./Model.bend as M
 import ./Semantics.bend as S
 import ./Signed.bend as Z
 import ./SizeClass.bend as D
@@ -19,35 +19,35 @@ def state(j: Nat,a: Bool,b: Bool,ok: Bool) -> S.Value:
   A.state(j,a,b,ok)
 
 def code(n: Nat) -> G.Expr:
-  G.walk(n,N.tmp(),N.scan_test(),N.stop(),N.found(),N.scan_step(),N.finish())
+  G.walk(n,V.tmp(),V.scan_test(),V.stop(),V.found(),V.scan_step(),V.finish())
 
 def scope(env: G.Env,j: Nat,a: Bool,b: Bool) -> G.Env:
-  G.Bind{N.tmp(),state(j,a,b,True{}),env}
+  G.Bind{V.tmp(),state(j,a,b,True{}),env}
 
 # The IR extractor carries the transition result once. The independent
 # source scan uses its pure test for stop, then reads the corresponding
 # tuple on the selected branch. Both paths enter the same tail state.
 def actual(source: Bool,n: Nat,p: S.Policy,+env: G.Env,j: Nat,a: Bool,b: Bool) -> S.Value:
   match source:
-    case False{}: M.walk0(n,G.lookup(env,0n),G.lookup(env,1n),state(j,a,b,True{}))
+    case False{}: N.scan_walk(n,G.lookup(env,N.slot(0n)),G.lookup(env,N.slot(1n)),state(j,a,b,True{}))
     case True{}: G.execute(code(n),scope(env,j,a,b),p)
 
 def execute(source: Bool,n: Nat,+p: S.Policy,+env: G.Env,+v: S.Value) -> S.Value:
   match source:
     case False{}:
-      +r = G.lookup(env,0n)
-      +i = G.lookup(env,1n)
-      S.bind(v,+next => S.choose(S.first(next),M.walk0(n,r,i,S.second(next)),M.done0(r,i,S.second(next))))
+      +r = G.lookup(env,N.slot(0n))
+      +i = G.lookup(env,N.slot(1n))
+      S.bind(v,+next => S.choose(S.first(next),N.scan_walk(n,r,i,S.second(next)),N.scan_done(r,i,S.second(next))))
     case True{}:
       S.choose(S.invert(S.first(v)),
-        S.bind(S.second(v),+next => G.execute(N.finish(),G.Bind{N.tmp(),next,env},p)),
-        S.bind(S.second(v),+next => G.execute(code(n),G.Bind{N.tmp(),next,env},p)))
+        S.bind(S.second(v),+next => G.execute(V.finish(),G.Bind{V.tmp(),next,env},p)),
+        S.bind(S.second(v),+next => G.execute(code(n),G.Bind{V.tmp(),next,env},p)))
 
 def step(+r: S.Value,+i: S.Value,+j: Nat,+a: Bool,+b: Bool) -> S.Value:
-  M.move0(r,i,S.word(j),S.bit(a),S.bit(b),S.bit(True{}))
+  N.scan_move(r,i,S.word(j),S.bit(a),S.bit(b),S.bit(True{}))
 
 def moved(+env: G.Env,+j: Nat,+a: Bool,+b: Bool,+p: S.Policy) ->
-  {G.execute(N.scan_move(),scope(env,j,a,b),p) == step(G.lookup(env,0n),G.lookup(env,1n),j,a,b) : S.Value}:
+  {G.execute(V.scan_move(),scope(env,j,a,b),p) == step(G.lookup(env,N.slot(0n)),G.lookup(env,N.slot(1n)),j,a,b) : S.Value}:
   match p:
     case S.Exact{}: {==}
     case S.Modulo{m}: {==}
@@ -62,14 +62,14 @@ def result(+source: Bool,+n: Nat,+p: S.Policy,+env: G.Env,+j: Nat,+a: Bool,+b: B
   S.choose(S.bit(test(j)),execute(source,n,p,scope(env,j,a,b),v),done(a,b))
 
 def unroll(+n: Nat,+p: S.Policy,+env: G.Env,+j: Nat,+a: Bool,+b: Bool) ->
-  {actual(True{},1n+n,p,env,j,a,b) == result(True{},n,p,env,j,a,b,G.execute(N.scan_move(),scope(env,j,a,b),p)) : S.Value}:
+  {actual(True{},1n+n,p,env,j,a,b) == result(True{},n,p,env,j,a,b,G.execute(V.scan_move(),scope(env,j,a,b),p)) : S.Value}:
   match p:
     case S.Exact{}: {==}
     case S.Modulo{m}: {==}
 
 def expand(+source: Bool,+n: Nat,+p: S.Policy,+env: G.Env,+j: Nat,+a: Bool,+b: Bool) ->
   {actual(source,1n+n,p,env,j,a,b) ==
-   result(source,n,p,env,j,a,b,step(G.lookup(env,0n),G.lookup(env,1n),j,a,b)) : S.Value}:
+   result(source,n,p,env,j,a,b,step(G.lookup(env,N.slot(0n)),G.lookup(env,N.slot(1n)),j,a,b)) : S.Value}:
   match source:
     case False{}: {==}
     case True{}:
@@ -79,13 +79,13 @@ def expand(+source: Bool,+n: Nat,+p: S.Policy,+env: G.Env,+j: Nat,+a: Bool,+b: B
 
 def open_row(+source: Bool,+n: Nat,+p: S.Policy,+env: G.Env,+xs: List<&2,List<&2,Nat>>,
              +ys: List<&2,List<&2,Nat>>,+i: Nat,+j: Nat,+a: Bool,+b: Bool,
-             owner: {G.lookup(env,0n) == P.input(xs,ys) : S.Value},key: {G.lookup(env,1n) == S.word(i) : S.Value}) ->
+             owner: {G.lookup(env,N.slot(0n)) == P.input(xs,ys) : S.Value},key: {G.lookup(env,N.slot(1n)) == S.word(i) : S.Value}) ->
   {actual(source,1n+n,p,env,j,a,b) == result(source,n,p,env,j,a,b,
     A.result(ys,S.row_at(xs,S.link(True{},j)),i,a,b,Nat.is_lt(S.link(True{},j),S.rows(xs)))) : S.Value}:
   +v = actual(source,1n+n,p,env,j,a,b)
   %A.move(xs,ys,i,j,a,b) : {v == result(source,n,p,env,j,a,b,_) : S.Value}
   %key : {v == result(source,n,p,env,j,a,b,step(P.input(xs,ys),_,j,a,b)) : S.Value}
-  %owner : {v == result(source,n,p,env,j,a,b,step(_,G.lookup(env,1n),j,a,b)) : S.Value}
+  %owner : {v == result(source,n,p,env,j,a,b,step(_,G.lookup(env,N.slot(1n)),j,a,b)) : S.Value}
   expand(source,n,p,env,j,a,b)
 
 def Rest(+source: Bool,+n: Nat,+p: S.Policy,+env: G.Env,+xs: List<&2,List<&2,Nat>>,
@@ -134,8 +134,8 @@ def advance(+source: Bool,+n: Nat,+p: S.Policy,+env: G.Env,+xs: List<&2,List<&2,
   branch(test(j),a,b,v,work,resume(source,n,p,e,xs,ys,i,a,b,next,op,ok,ih))
 
 def induction(+n: Nat,+source: Bool,+p: S.Policy,+env: G.Env,+xs: List<&2,List<&2,Nat>>,
-              +ys: List<&2,List<&2,Nat>>,+i: Nat,+owner: {G.lookup(env,0n) == P.input(xs,ys) : S.Value},
-              +key: {G.lookup(env,1n) == S.word(i) : S.Value}) -> Rest(source,n,p,env,xs,ys,i):
+              +ys: List<&2,List<&2,Nat>>,+i: Nat,+owner: {G.lookup(env,N.slot(0n)) == P.input(xs,ys) : S.Value},
+              +key: {G.lookup(env,N.slot(1n)) == S.word(i) : S.Value}) -> Rest(source,n,p,env,xs,ys,i):
   match n source:
     case 0n False{}: +j => +a => +b => {==}
     case 0n True{}: +j => +a => +b => {==}
@@ -148,12 +148,12 @@ def induction(+n: Nat,+source: Bool,+p: S.Policy,+env: G.Env,+xs: List<&2,List<&
           advance(mode,m,p,env,xs,ys,i,j,a,b,induction(m,mode,p,scope(env,j,a,b),xs,ys,i,owner,key)))
 
 def walk(+n: Nat,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+j: Nat,
-         +a: Bool,+b: Bool,+env: G.Env,owner: {G.lookup(env,0n) == P.input(xs,ys) : S.Value},
-         key: {G.lookup(env,1n) == S.word(i) : S.Value}) ->
+         +a: Bool,+b: Bool,+env: G.Env,owner: {G.lookup(env,N.slot(0n)) == P.input(xs,ys) : S.Value},
+         key: {G.lookup(env,N.slot(1n)) == S.word(i) : S.Value}) ->
   {G.execute(code(n),scope(env,j,a,b),p) == value(R.walk(n,xs,ys,i,S.link(True{},j),a,b)) : S.Value}:
   induction(n,True{},p,env,xs,ys,i,owner,key)(j,a,b)
 
 def model(+n: Nat,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+j: Nat,+a: Bool,+b: Bool) ->
-  {M.walk0(n,P.input(xs,ys),S.word(i),state(j,a,b,True{})) == value(R.walk(n,xs,ys,i,S.link(True{},j),a,b)) : S.Value}:
-  +env : G.Env = G.Bind{1n,S.word(i),G.Bind{0n,P.input(xs,ys),G.EmptyEnv{}}}
+  {N.scan_walk(n,P.input(xs,ys),S.word(i),state(j,a,b,True{})) == value(R.walk(n,xs,ys,i,S.link(True{},j),a,b)) : S.Value}:
+  +env : G.Env = G.Bind{N.slot(1n),S.word(i),G.Bind{N.slot(0n),P.input(xs,ys),G.EmptyEnv{}}}
   induction(n,False{},S.Exact{},env,xs,ys,i,{==},{==})(j,a,b)

@@ -1,17 +1,17 @@
 import Base
+import ./BINDINGS.bend as N
 import ./GuardCaller.bend as C
 import ./GuardRule.bend as R
 import ./SharedSize.bend as B
 import ./GuardStart.bend as L
 import ./GuardWalk.bend as W
 import ./ImageRule.bend as I
-import ./Model.bend as M
 import ./Semantics.bend as S
 import ./SizeClass.bend as D
 import ./SizePlan.bend as P
 
 def seed(xs: List<&2,List<&2,Nat>>,+r: S.Value,+i: Nat,j: S.Value) -> S.Value:
-  S.bind(j,+v => M.walk0(1n+S.rows(xs),r,S.word(i),
+  S.bind(j,+v => N.scan_walk(1n+S.rows(xs),r,S.word(i),
     S.apply(~S.pair,v,S.Good{S.Pair{S.Bit{False{}},S.Pair{S.Bit{False{}},S.Bit{True{}}}}})))
 
 def scan(+xs: List<&2,List<&2,Nat>>,+i: Nat) -> C.Scan():
@@ -40,18 +40,21 @@ def good(+xs: List<&2,List<&2,Nat>>,+i: Nat) -> C.Good(xs,i,scan(xs,i)):
     head(xs,ys,i,live,inside,j)
 
 def query(xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>,i: Nat) -> S.Value:
-  M.callee1(P.input(xs,ys),S.word(i))
+  N.width(P.input(xs,ys),S.word(i))
 
 def body(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) -> S.Value:
   C.run(False{},S.Exact{},xs,ys,i,query(xs,ys,i),scan(xs,i))
 
-def projection(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+id: Nat) ->
-  {M.run(xs,ys,id) == body(xs,ys,S.bits64(id)) : S.Value}:
+def projection(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
+  {N.model(P.input(xs,ys),S.word(i)) == body(xs,ys,i) : S.Value}:
   {==}
 
-def exact(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+id: Nat) ->
-  {M.run(xs,ys,id) == R.result(S.Exact{},xs,ys,S.bits64(id)) : S.Value}:
-  +i = S.bits64(id)
-  Equal.trans(S.Value,M.run(xs,ys,id),body(xs,ys,i),R.result(S.Exact{},xs,ys,i),projection(xs,ys,id),
+def raw(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
+  {N.model(P.input(xs,ys),S.word(i)) == R.result(S.Exact{},xs,ys,i) : S.Value}:
+  Equal.trans(S.Value,N.model(P.input(xs,ys),S.word(i)),body(xs,ys,i),R.result(S.Exact{},xs,ys,i),projection(xs,ys,i),
     C.normal(S.Exact{},xs,ys,i,query(xs,ys,i),scan(xs,i),
       B.classifies(1n+S.rows(ys),1n+S.rows(xs),xs,ys,i),good(xs,i)))
+
+def exact(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+id: Nat) ->
+  {N.model(P.input(xs,ys),S.word64(id)) == R.result(S.Exact{},xs,ys,S.bits64(id)) : S.Value}:
+  raw(xs,ys,S.bits64(id))

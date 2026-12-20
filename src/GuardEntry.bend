@@ -1,11 +1,8 @@
 import Base
-import ./Capture.bend as C
-import ./Goose.bend as G
 import ./Signed.bend as Z
 import ./ImageTypeRule.bend as X
 import ./ImageGraph.bend as H
 import ./SizeClass.bend as D
-import ./Requires.bend as Q
 import ./Semantics.bend as S
 import ./SizeGraph.bend as A
 import ./Token.bend as V
@@ -18,37 +15,6 @@ def combined(+a: Bool,+b: Bool) ->
   match a:
     case False{}: {==}
     case True{}: {==}
-
-def Allowed(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+id: Nat) -> Data:
-  {G.eval(Q.entry(),C.inputs(xs,ys,id),S.Exact{}) == S.bit(True{}) : S.Value}
-
-def rest(e: G.Expr) -> G.Expr:
-  match e:
-    case G.Binary{S.Or{},_,G.Binary{S.And{},_,x}}: x
-    case _: G.Abort{}
-
-def extra(xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>,id: Nat) -> S.Value:
-  G.execute(rest(Q.entry()),C.inputs(xs,ys,id),S.Exact{})
-
-def requirements(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+id: Nat,
-                 ok: Allowed(xs,ys,id),out: {X.outside(S.bits64(id),ys) == False{} : Bool}) ->
-  {S.choose(S.bit(A.allowed(xs,ys,S.bits64(id))),extra(xs,ys,id),S.bit(False{})) == S.bit(True{}) : S.Value}:
-  +i = S.bits64(id)
-  +v = S.choose(S.bit(A.allowed(xs,ys,i)),extra(xs,ys,id),S.bit(False{}))
-  %out : {either(S.bit(_),v) == S.bit(True{}) : S.Value}
-  %combined(Cmp.is_lt(Z.compare(i,0n)),Cmp.is_ge(Z.compare(i,S.rows(ys)))) : {either(_,v) == S.bit(True{}) : S.Value}
-  ok
-
-def first(+a: Bool,+v: S.Value,ok: {S.choose(S.bit(a),v,S.bit(False{})) == S.bit(True{}) : S.Value}) ->
-  {a == True{} : Bool}:
-  match a:
-    case True{}: {==}
-    case False{}: V.enabled(True{},False{},V.yes(S.bit(False{}),ok))
-
-def layout(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+id: Nat,
-           ok: Allowed(xs,ys,id),out: {X.outside(S.bits64(id),ys) == False{} : Bool}) ->
-  {A.allowed(xs,ys,S.bits64(id)) == True{} : Bool}:
-  first(A.allowed(xs,ys,S.bits64(id)),extra(xs,ys,id),requirements(xs,ys,id,ok,out))
 
 def bounds(xs: List<&2,List<&2,Nat>>,+d: Nat) -> Bool:
   Bool.and(D.nonnegative(d),Nat.is_lt(d,S.rows(xs)))
@@ -72,11 +38,45 @@ def accepted(+a: Bool,+b: Bool,+c: Bool) ->
     case True{} False{}: {==}
     case True{} True{}: {==}
 
-def guarded(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+id: Nat,
-            inside: {Nat.is_lt(S.bits64(id),S.rows(ys)) == True{} : Bool},
-            kind: {Nat.is_eq(S.cell(S.row_at(ys,S.bits64(id)),0n),8n) == True{} : Bool}) ->
-  {extra(xs,ys,id) == S.bit(contract(xs,ys,S.bits64(id))) : S.Value}:
-  +i = S.bits64(id)
+# The caller passes a table cell directly. Only a public ABI input
+# receives bits64, so nested calls and their checks use an unmodified i.
+def extra(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) -> S.Value:
+  +r = S.row_at(ys,i)
+  check(Nat.is_lt(i,S.rows(ys)),S.cell(r,0n),S.cell(r,3n),S.rows(xs),H.allowed(xs,ys,i))
+
+def require(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) -> S.Value:
+  +out = either(S.bit(Cmp.is_lt(Z.compare(i,0n))),S.bit(Cmp.is_ge(Z.compare(i,S.rows(ys)))))
+  either(out,both(S.bit(A.allowed(xs,ys,i)),extra(xs,ys,i)))
+
+def Raw(xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>,i: Nat) -> Data:
+  {require(xs,ys,i) == S.bit(True{}) : S.Value}
+
+def Allowed(xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>,id: Nat) -> Data:
+  Raw(xs,ys,S.bits64(id))
+
+def requirements(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,
+                 ok: Raw(xs,ys,i),out: {X.outside(i,ys) == False{} : Bool}) ->
+  {S.choose(S.bit(A.allowed(xs,ys,i)),extra(xs,ys,i),S.bit(False{})) == S.bit(True{}) : S.Value}:
+  +v = S.choose(S.bit(A.allowed(xs,ys,i)),extra(xs,ys,i),S.bit(False{}))
+  %out : {either(S.bit(_),v) == S.bit(True{}) : S.Value}
+  %combined(Cmp.is_lt(Z.compare(i,0n)),Cmp.is_ge(Z.compare(i,S.rows(ys)))) : {either(_,v) == S.bit(True{}) : S.Value}
+  ok
+
+def first(+a: Bool,+v: S.Value,ok: {S.choose(S.bit(a),v,S.bit(False{})) == S.bit(True{}) : S.Value}) ->
+  {a == True{} : Bool}:
+  match a:
+    case True{}: {==}
+    case False{}: V.enabled(True{},False{},V.yes(S.bit(False{}),ok))
+
+def raw_layout(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,
+               ok: Raw(xs,ys,i),out: {X.outside(i,ys) == False{} : Bool}) ->
+  {A.allowed(xs,ys,i) == True{} : Bool}:
+  first(A.allowed(xs,ys,i),extra(xs,ys,i),requirements(xs,ys,i,ok,out))
+
+def guarded(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,
+            inside: {Nat.is_lt(i,S.rows(ys)) == True{} : Bool},
+            kind: {Nat.is_eq(S.cell(S.row_at(ys,i),0n),8n) == True{} : Bool}) ->
+  {extra(xs,ys,i) == S.bit(contract(xs,ys,i)) : S.Value}:
   +row = S.row_at(ys,i)
   +k = S.cell(row,0n)
   +d = S.cell(row,3n)
@@ -89,14 +89,18 @@ def guarded(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+id: Nat,
     {either(S.invert(S.bit(_)),both(both(S.bit(a),S.bit(b)),S.bit(g))) == goal : S.Value}
   accepted(a,b,g)
 
-def structure(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+id: Nat,
-              +ok: Allowed(xs,ys,id),+out: {X.outside(S.bits64(id),ys) == False{} : Bool},
-              inside: {Nat.is_lt(S.bits64(id),S.rows(ys)) == True{} : Bool},
-              kind: {Nat.is_eq(S.cell(S.row_at(ys,S.bits64(id)),0n),8n) == True{} : Bool}) ->
-  {contract(xs,ys,S.bits64(id)) == True{} : Bool}:
-  +i = S.bits64(id)
+def structure(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,
+              +ok: Raw(xs,ys,i),+out: {X.outside(i,ys) == False{} : Bool},
+              inside: {Nat.is_lt(i,S.rows(ys)) == True{} : Bool},
+              kind: {Nat.is_eq(S.cell(S.row_at(ys,i),0n),8n) == True{} : Bool}) ->
+  {contract(xs,ys,i) == True{} : Bool}:
   +v = S.bit(contract(xs,ys,i))
   V.enabled(True{},contract(xs,ys,i),V.yes(v,
-    %guarded(xs,ys,id,inside,kind) : {_ == S.bit(True{}) : S.Value}
-    %layout(xs,ys,id,ok,out) : {S.choose(S.bit(_),extra(xs,ys,id),S.bit(False{})) == S.bit(True{}) : S.Value}
-    requirements(xs,ys,id,ok,out)))
+    %guarded(xs,ys,i,inside,kind) : {_ == S.bit(True{}) : S.Value}
+    %raw_layout(xs,ys,i,ok,out) : {S.choose(S.bit(_),extra(xs,ys,i),S.bit(False{})) == S.bit(True{}) : S.Value}
+    requirements(xs,ys,i,ok,out)))
+
+def layout(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+id: Nat,
+           ok: Allowed(xs,ys,id),out: {X.outside(S.bits64(id),ys) == False{} : Bool}) ->
+  {A.allowed(xs,ys,S.bits64(id)) == True{} : Bool}:
+  raw_layout(xs,ys,S.bits64(id),ok,out)

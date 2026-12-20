@@ -1212,6 +1212,15 @@ def compiler_runtime(name, folder):
     elif name == "parse_find_ns_alias":
         import ns_alias
         ns_alias.check(folder)
+    elif name == "cc_self_run":
+        import guard_links
+        import guarded_layout
+        import guarded_cases
+        import run_selection
+        guard_links.check(folder)
+        guarded_cases.check(folder, name)
+        guarded_layout.check(folder)
+        run_selection.check(folder)
     elif name == "cc_self_relative_image":
         import guard_capture
         import guard_links

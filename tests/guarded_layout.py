@@ -16,6 +16,8 @@ from layouts import packed, reject
 SIZE, IMAGE, SELF, FLAT, RELATIVE, FIXED, PREFIX, REGION, FRAME, TAIL = 0, 2, 4, 6, 10, 12, 14, 20, 21, 24
 NAMES = {SELF: "cc_self_relative_image", FLAT: "cc_flat_relative_image",
          TAIL: "cc_relative_tail_struct", PREFIX: "cc_variable_prefix_frame"}
+RUN = "cc_self_run"
+ENTRIES = (*NAMES.values(), RUN)
 COLD = (-1, 0xffffffff, -1, -1)
 KEEP = 0xa0000000
 
@@ -99,11 +101,17 @@ def fixtures():
                          root=(add(L.STRUCT, [grow, code], root=True), False))
     for tests in cases.values():
         tests.update(empty=(empty, False), scalar=(small, False))
-    return types, nodes, cases
+    # For the wrong-kind case, even the unused array tag and element
+    # would pass both subsequent tests if the first guard disappeared.
+    runs = dict(active=run, stopped=add(L.ARRAY, element=cases[SELF]["stop"][0], array_kind=L.GROW),
+                scalar=grow, wrong_kind=add(L.REF, element=cell, array_kind=L.GROW),
+                shrink=add(L.ARRAY, element=cell, array_kind=L.SHRINK),
+                variable=add(L.ARRAY, element=cell, array_kind=L.VAR), last=add(L.ARRAY, element=cell))
+    return types, nodes, cases, runs
 
 
 def plans(work):
-    types, nodes, cases = fixtures()
+    types, nodes, cases, runs = fixtures()
     rows = L.graph(types, nodes)
     answers = L.verify(types, nodes, L.build(rows), [COLD] * len(rows))
     packed(work, rows, nodes, set())
@@ -226,10 +234,49 @@ def plans(work):
         for key in (-1, -(1 << 63), len(rows), 1 << 32, (1 << 63) - 1):
             suite[str(key)] = sequence(bit, key)
         result[NAMES[bit]] = suite
+
+    def caller(key, flags=None):
+        # A nonnegative caller key needs a row. Only the callee accepts
+        # both signed sides of the table as ordinary false results.
+        if key >= len(rows):
+            raise ValueError("missing caller row")
+        plan = dict(key=str(key), result=0, initial=[], writes=[])
+        if key < 0:
+            return plan
+        t = rows[key]
+        if t.kind == L.ARRAY and t.array_kind == L.GROW:
+            plan = sequence(SELF, t.element, flags)
+            plan["key"] = str(key)
+            # The caller has a valid, unrelated negative self-image hit.
+            # A lookup on this row must never replace the element lookup.
+            decoy = KEEP | (1 << SELF)
+            validate(key, SELF, decoy)
+            plan["initial"].append([key, key, decoy, -1, -1])
+        assert plan["result"] == answers[key].run
+        return plan
+
+    suite = {name: caller(i) for name, i in runs.items()}
+    for name in ("active", "stopped"):
+        key = runs[name]
+        child = rows[key].element
+        suite[name + "_hit"] = caller(key, KEEP | ((1 + answers[child].self_image) << SELF))
+        suite[name + "_partial"] = caller(key, KEEP | (1 + answers[child].size_class))
+    for key in (-1, -(1 << 63), runs["active"] - (1 << 32)):
+        suite[str(key)] = caller(key)
+    for key in (len(rows), (1 << 32) + runs["active"], (1 << 63) - 1):
+        reject("missing caller row", caller, key)
+    # Override just the selected argument for the callee's boundary
+    # cases, including a wide key that truncates to a positive hit.
+    active = runs["active"]
+    for key in (-1, -(1 << 63), len(rows), (1 << 32) + rows[active].element, (1 << 63) - 1):
+        plan = sequence(SELF, key)
+        suite["element_" + str(key)] = dict(plan, key=str(active), element=str(key))
+    result[RUN] = suite
     return result
 
 
 def check(path):
+    path = Path(path)
     folder = path if path.is_dir() else path.parent
     member = folder / "receipt.json"
     manifest = folder / "module.json"
@@ -248,7 +295,7 @@ def check(path):
         # checked IR or statistics file. Never infer nearby function IDs.
         receipt = json.loads(member.read_bytes())
         name = receipt["function"]
-        assert name in NAMES.values() and receipt["verdict"] == VERDICT
+        assert name in ENTRIES and receipt["verdict"] == VERDICT
         assert Path(receipt.get("module", receipt["source"])).name == "codegen_c_storage.goose"
         assert receipt["artifacts_sha256"]["Module.wasm"] == sha
         target = receipt["wasm"]
@@ -272,7 +319,7 @@ def check(path):
         stats = read("Stats.json", "stats_sha256")
         indices = layout.checked_indices(read("Checked.json", "ir_sha256"), binary, stats)
         bodies = {}
-        for name in NAMES.values():
+        for name in ENTRIES:
             entry, = (e for e in stats["function_names"] if e["name"] == name)
             assert Path(entry["source"]).name == "codegen_c_storage.goose"
             bodies[name] = body(indices[entry["id"]])

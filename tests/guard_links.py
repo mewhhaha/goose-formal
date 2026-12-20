@@ -13,7 +13,7 @@ from trusted.layout import audit_layout
 def check(path):
     folder = path if path.is_dir() else path.parent
     record = json.loads((folder / "receipt.json").read_bytes())
-    assert record["function"] == "cc_self_relative_image" and record["verdict"] == kernel.VERDICT
+    assert record["function"] in ("cc_self_relative_image", "cc_self_run") and record["verdict"] == kernel.VERDICT
 
     def artifact(name):
         data = (folder / name).read_bytes()
@@ -21,12 +21,16 @@ def check(path):
         return data
 
     target = record["wasm"]
-    assert target["optimization"] == 2 and target["scan"] == target["function_index"]
+    wrapper = record["function"] == "cc_self_run"
+    assert target["optimization"] == 2 and (target["scan"] != target["function_index"]) == wrapper
+    label = f"callee{target['scan']}" if wrapper else "code"
     module = artifact("Module.wasm")
     source = json.loads(artifact("capture.json"))
     proof = artifact("Proof.bendtt").decode()
     functions = source["functions"]
     root = functions[0]
+    scan, = [f for f in functions if f["function"] == "cc_self_relative_image"]
+    assert (scan is root) == (not wrapper)
     fold, = target["nested"]
     resolver, = [c["function_index"] for c in target["callees"] if c.get("runtime")]
     audit_layout(module, target, functions)
@@ -35,16 +39,22 @@ def check(path):
     # A valid loop in a different body cannot stand for this traversal.
     for index in (resolver, fold):
         reject("saved scan differs", audit_layout, module, {**target, "scan": index}, functions)
-        theorem = "Target_3a_scan__loop : {(Wasm_3a_looping Target_3a_code)"
+        theorem = "Target_3a_scan__loop : {(Wasm_3a_looping Target_3a_" + label + ")"
         assert proof.count(theorem) == 1
-        changed = proof.replace(theorem, theorem.replace("Target_3a_code", f"Target_3a_callee{index}"))
+        changed = proof.replace(theorem, theorem.replace(f"Target_3a_{label}", f"Target_3a_callee{index}"))
         reject("missing guarded scan loop", kernel.audit_links, changed, module, target)
 
     # No implicit shared state between the owner, result and scan locals.
-    plan = root["guarded_scan"]
-    for slot in (*root["slots"], plan["owner"], plan["result"], *plan["slots"]):
-        bad = {**root, "guarded_scan": {**plan, "state": slot}}
-        reject("invalid guarded scan locals", audit_layout, module, target, [bad, *functions[1:]])
+    plan = scan["guarded_scan"]
+    for slot in (*scan["slots"], plan["owner"], plan["result"], *plan["slots"]):
+        bad = {**scan, "guarded_scan": {**plan, "state": slot}}
+        reject("invalid guarded scan locals", audit_layout, module, target,
+               [bad if f is scan else f for f in functions])
+    if wrapper:
+        reject("saved scan differs", audit_layout, module, {**target, "scan": target["function_index"]}, functions)
+        for key, value in (("revision", scan["walk"][1]), ("walk", root["walk"])):
+            reject("guarded scan receiver", audit_layout, module, target,
+                   [{**f, key: value} if f is scan else f for f in functions])
 
     rules = kernel.read_contracts(folder / "contracts.json", source)
     bound = capture.walk_parameter(root)

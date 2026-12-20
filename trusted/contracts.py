@@ -144,6 +144,19 @@ def condition(expr, args):
         require(args.get((*expr[1][1:], "value")) == ("i32", 0),
                 "linear-table expects an observed i32 slot column")
         return "bit", ("G.OpenTable", *tables[0][1][1:], *tables[1][1][1:])
+    if op == "with-key":
+        # Bind only the key of the enclosing predicate. The column
+        # is read in the outer environment and the receiver is unchanged.
+        require(len(expr) == 4 and type(expr[1]) is str and expr[1] in args
+                and args[expr[1]][0] == "i64", "with-key expects an i64 key parameter")
+        _, name, cell, predicate = expr
+        require(type(cell) is list and len(cell) == 4 and cell[0] == "cell" and cell[2] == name,
+                "with-key expects a cell indexed by that key")
+        kind, selected = condition(cell, args)
+        require(kind == "i64", "with-key expects an observed i64 column")
+        kind, test = condition(predicate, args)
+        require(kind == "bit", "with-key expects a Boolean condition")
+        return "bit", ("G.Let", args[name][1], selected, test)
     if op == "after-i32-store":
         require(len(expr) == 6, "after-i32-store expects table, index, column, value and condition")
         domain, table = condition(expr[1], args)
@@ -385,6 +398,9 @@ def describe(expr):
         return f"linked_rows({tab}.{link}, {start}, {tab}.{key}, {target})"
     if op in ("acyclic", "follow"):
         return f"{op}({operands[0]}.{operands[1]}, {operands[2]}, {operands[3]})"
+    if op == "with-key":
+        key, selected, test = operands
+        return f"(let {key} = {selected} in {test})"
     if op == "after-i32-store":
         tab, index, field, value, check = operands
         return f"after({tab}[{index}].{field} = i32({value}), {check})"
