@@ -825,10 +825,10 @@ python3 tests/run_selection.py "$dir/function-713222"
 
 On the pinned compiler at `2ac9298`, the
 [26 roots from #159](../tests/guarded_callers.py) divide as follows.
-The batch checked eleven optimized bodies and 29 conditional
+The batch and current replay checked eleven optimized bodies and 29 conditional
 caller–callee pairs. The table counts only the roots in the sample.
 
-| First historical stop | Roots | Both projections and Wasm decoding | Optimized proofs |
+| First historical stop | Roots | Both projections and Wasm decoding | Optimized proof replay |
 | --- | ---: | ---: | ---: |
 | `cc_self_relative_image` | 15 | 4 | 2 |
 | `cc_flat_relative_image` | 8 | 0 | 0 |
@@ -852,10 +852,62 @@ and a lost update. The two changed caller bodies select a different mode
 or load the count in place of the element. The standard Wasm harness
 checks 182 calls across five functions and rejects 21 changed copies.
 
-The last three predicates also update the receiver inside the scan.
-`cc_flat_relative_image` can reach the recursive frame-size calculation.
-The other two predicates recurse independently. Their full source,
-execution and publication obligations remain open.
+### Conditional execution of the other guarded loops
+
+After replaying the group, use the same module archive for two separate
+checks. Neither issues a compiler receipt.
+
+```sh
+python3 tests/guarded_dependencies.py "$dir/module.json"
+python3 tests/guarded_steps.py "$dir/module.json"
+```
+
+The [dependency check](../tests/guarded_dependencies.py) matches 69
+source call sites across 19 declarations with checked IR, then looks up
+the corresponding Wasm indices. The flat scan reaches `cc_frame_size` on line 188. Frame
+size calls itself and `cc_root_component_size`, which calls frame size
+back on line 356. This pair is the recursive group. There is no path
+back to the flat scan. Frame size also needs `cc_self_run` and
+`cc_relative_tail_struct`. Neither the tail nor the variable-prefix scan
+reaches frame size.
+
+The [step check](../tests/guarded_steps.py) decodes the instructions
+from the same optimized module. BendTT checks the loop bytes and direct
+call bindings for the flat and tail loops, then the full body encoding
+and self-call for the prefix loop. The extra table columns come from
+checked declarations with their original offsets and integer widths.
+In the flat and tail steps the resolver comes from the linked image
+query. Other selected bodies remain code parameters. Their execution
+premises use the current interpreter's `W.iteration`, including its
+restrictions on nested loops and scratch allocation. A future callee
+proof must satisfy those premises for the same receiver and execution
+mode.
+
+* The [flat step](../tests/guarded_steps/FlatScanStep.bend) uses the
+  734-byte loop at instruction-body offset 714. It threads the table
+  through image, fixed storage, region width and frame size calls.
+  The final comparison rereads the element and its size from the last
+  returned table.
+* The [tail step](../tests/guarded_steps/TailScanStep.bend) uses the
+  279-byte loop at offset 1224. The tail guard precedes the node read.
+  Padding skips both calls. Width runs only after a successful fixed
+  storage check, using its returned table. The recursive tail selection
+  and the later relative-field queries still need separate proofs.
+* The [prefix loop](../tests/guarded_steps/PrefixTrace.bend) uses the
+  full 1,543-byte body to bind the self-call and link the nested queries.
+  It proves the size call on the current table and carries its writes
+  into the selected image and recursive calls. Their results remain
+  conditional. Induction on the visit budget tracks the live locals,
+  cursor, result flag and current table through backedges and both exits. A continuing child must preserve the table length.
+
+The [prefix setter check](../tests/guarded_steps/PrefixBoundary.bend)
+records an independent obstacle. Standard Wasm publishes the selected
+pair at bit 14. The current interpreter sees a small constant as the
+shift count, and stops on the emitted shift for either Boolean result.
+The check records that stop on the actual linked setter. Completing the
+proof needs checked instruction support as well as recursive call and
+entry proofs. No interpreter changes or additional admitted cases are
+part of the step checks.
 
 ## Specify the return value
 
