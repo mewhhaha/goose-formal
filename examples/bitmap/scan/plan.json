@@ -1,0 +1,20 @@
+[
+  {
+    "function": "life_next_live",
+    "module": "checker_lifetimes.goose",
+    "proofs": ".",
+    "contracts": "live.json"
+  },
+  {
+    "function": "life_next_holder",
+    "module": "checker_lifetimes.goose",
+    "proofs": ".",
+    "contracts": "holder.json"
+  },
+  {
+    "function": "life_next_local_holder",
+    "module": "checker_lifetimes.goose",
+    "proofs": ".",
+    "contracts": "local_holder.json"
+  }
+]
