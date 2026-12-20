@@ -3055,7 +3055,28 @@ def import_checks(work):
     print("Shared imports, redirection, omission and local shadowing checked")
 
 
+def projection_jobs():
+    source = ROOT / "examples/records/snapshot/record.goose"
+    command = [CLI, "frontend", "--source", source, "--wasm", "--prove-control", "--prove-bindings", "--json"]
+    invalid = subprocess.run(command, env=dict(os.environ, GOOXEDO_JOBS="0"), capture_output=True, text=True)
+    if not invalid.returncode or invalid.stdout or "GOOXEDO_JOBS must be a positive integer" not in invalid.stderr:
+        raise AssertionError(invalid)
+    serial, parallel = [json.loads(run(*command, env=dict(os.environ, GOOXEDO_JOBS=jobs)))
+                        for jobs in ("1", "2")]
+    for label in ("bindings", "control"):
+        before, after = Path(serial[label]), Path(parallel[label])
+        if before == after or before.read_bytes() != after.read_bytes():
+            raise AssertionError(f"parallel {label} receipt mismatch")
+        if (before.parent / "Proof.bendtt").read_bytes() != (after.parent / "Proof.bendtt").read_bytes():
+            raise AssertionError(f"parallel {label} proof mismatch")
+        run(CLI, "replay", after)
+        parallel[label] = serial[label]
+    if list(serial) != list(parallel) or serial != parallel:
+        raise AssertionError("parallel frontend report or key order changed")
+
+
 def frontend_checks(work):
+    projection_jobs()
     import default_calls
     default_calls.check(work, GOOSEW)
     sys.path.insert(0, str(ROOT))

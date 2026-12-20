@@ -1380,6 +1380,28 @@ def projection_models():
             "stamp": stamp, "writes": updates, "reads": access, "control": control}
 
 
+def prove_projections(projections, result, level):
+    """Check isolated Bend books, then publish audited receipts in model order."""
+    from trusted import frontend
+
+    def prove(label):
+        model, inputs = projections[label]
+        # frontend_proof records its Bend identity. Keep that write local to the worker.
+        tools = {}
+        _, proof = frontend_proof(label, model.proofs(inputs["shapes"]), model.LIBRARIES, tools)
+        model.audit(inputs["shapes"], proof)
+        return label, tools["bend"], proof
+
+    for label, bend, proof in independent(prove, projections):
+        model, inputs = projections[label]
+        result["bend"] = bend
+        receipt = frontend.projection_receipt(model.FORMAT, inputs, result, level, proof)
+        destination = proof.parent / f"{label}.json"
+        destination.write_text(json.dumps(receipt) + "\n")
+        result[label] = str(destination)
+        result[label + "_proof_sha256"] = receipt["proof_sha256"]
+
+
 def replay_projection(path, saved, label, model):
     from trusted import frontend
     goosew, _ = compiler()
@@ -1639,14 +1661,8 @@ def main():
                                     wasm=wasm, growth=args.prove_growth, projections=projections)
         if args.prove_modules and not args.receipt and result["source"] != str(source):
             raise ValueError("module root mismatch")
-        for label, (model, inputs) in projections.items():
-            folder, proof = frontend_proof(label, model.proofs(inputs["shapes"]), model.LIBRARIES, result)
-            model.audit(inputs["shapes"], proof)
-            receipt = frontend.projection_receipt(model.FORMAT, inputs, result, level, proof)
-            destination = folder / f"{label}.json"
-            destination.write_text(json.dumps(receipt) + "\n")
-            result[label] = str(destination)
-            result[label + "_proof_sha256"] = receipt["proof_sha256"]
+        if projections:
+            prove_projections(projections, result, level)
         if args.prove_growth:
             from trusted import resize
             loops = result["wasm"]["growth"]

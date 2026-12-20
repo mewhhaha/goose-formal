@@ -1858,7 +1858,13 @@ of a default expression and the behavior of a function require further
 evidence. These Python checks leave the Bend proof counts unchanged.
 
 `make interfaces` checks both optimization levels and proves the
-layouts once. With `--wasm`, Node validates the library. Gooxedo derives
+layouts once. Set `GOOXEDO_JOBS` to run independent frontend projections
+concurrently, for example `GOOXEDO_JOBS=5 make interfaces`. The default
+is one worker. Each worker needs memory for a separate Bend process and
+checks its own proof in BendTT. Gooxedo writes the projection receipts
+in model order before checking growth, ABI and layouts.
+
+With `--wasm`, Node validates the library. Gooxedo derives
 function indices from the checked IR and compares parameter and result
 slots with the module's type section. The [coverage report](docs/manifest.md)
 gives results and limits for private functions and specializations.
