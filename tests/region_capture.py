@@ -8,10 +8,16 @@ from changes import checked_rows, reject_ir
 from trusted import capture, kernel, syntax
 
 
-def challenge(ir, root, entry):
+def challenge(ir, root, body, sources):
+    functions = body.evidence["functions"]
     nodes = ir["nodes"]
-    statements = list(capture.chain(capture.ReadTable(nodes), nodes[nodes[root]["right"]]["first"]))
-    _, _, result, branch, prepare, store, mark, _ = statements
+    entry = functions[0]
+    roots = {f["function"]: f["root"] for f in functions}
+
+    def statements(fn):
+        return list(capture.chain(capture.ReadTable(nodes), nodes[nodes[fn]["right"]]["first"]))
+
+    _, _, result, branch, prepare, store, mark, _ = statements(root)
     image = nodes[branch["left"]]
     cache = nodes[store["left"]]
     cast = nodes[store["right"]]
@@ -47,7 +53,47 @@ def challenge(ir, root, entry):
             (nodes[nodes[advance["right"]]["left"]], "right", cast["left"]),
             (advance, "left", cast["left"]),
         ])
+    # Alter the nested bodies as well as their argument lists at the root.
+    # These rows belong to the callee, so a root-only capture misses them.
+    _, lookup, _, kind, _, _, publish, _ = statements(roots["cc_image_type"])
+    read = nodes[lookup["right"]]
+    yes, no = (nodes[nodes[publish[arm]]["first"]] for arm in ("right", "third"))
+    returned, = statements(roots["cc_memo_prepare"])
+    conditional = nodes[returned["first"]]
+    tag, reset = statements(conditional["id"])
+    changes.extend([
+        (read, "symbol", nodes[kind["right"]]["symbol"]),
+        (nodes[read["first"]], "symbol", lookup["symbol"]),
+        (yes, "symbol", read["symbol"]),
+        (no, "symbol", read["symbol"]),
+        (nodes[tag["left"]], "symbol", nodes[reset["left"]]["symbol"]),
+        (nodes[reset["left"]], "symbol", nodes[tag["left"]]["symbol"]),
+    ])
     reject_ir(ir, root, changes)
+
+    # A different, well-typed literal must be projected, and must then
+    # disagree with the archived source at the callee that contains it.
+    def last_arg(call):
+        return list(capture.chain(capture.ReadTable(nodes), call["first"]))[-1]
+
+    literals = [(last_arg(call), "cc_image_type") for call in (read, yes, no)]
+    literals.append((nodes[reset["right"]], "cc_memo_prepare"))
+    original = body.modules(manual_translation=True)["Capture.bend"]
+    for literal, function in literals:
+        literal["integer"] += 1
+        try:
+            changed = capture.capture_root(ir, root)
+            assert changed.modules(manual_translation=True)["Capture.bend"] != original
+            try:
+                syntax.check_syntax(changed.evidence, changed.checked_rows, sources)
+            except ValueError as exc:
+                if f"{function} differs from checked syntax" not in str(exc):
+                    raise
+            else:
+                raise AssertionError(f"accepted altered literal at {literal['id']}")
+        finally:
+            literal["integer"] -= 1
+    print(f"Rejected {len(literals)} altered nested literals against the original source")
 
 
 def audit(folder, functions):
@@ -88,7 +134,7 @@ def check(path):
     assert {"cc_image_type", "cc_memo_prepare"} <= {f["function"] for f in functions}
     sources = {int(k): v.encode() for k, v in json.loads((folder / "Sources.json").read_bytes()).items()}
     syntax.check_syntax(body.evidence, body.checked_rows, sources)
-    challenge(ir, root, entry)
+    challenge(ir, root, body, sources)
     audit(folder, functions)
 
 

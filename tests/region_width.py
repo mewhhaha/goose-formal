@@ -53,10 +53,14 @@ def cases(work):
     record = add(L.STRUCT, [pair, None, grow, pair])
     choice = add(L.ENUM, [grow, record, pair], length_storage=2)
     parent = add(L.TUPLE, [choice, pair, choice])
+    padded_tuple = add(L.TUPLE, [None])
+    padded_variant = add(L.ENUM, [None], length_storage=1)
     rows = L.graph(types, nodes)
     witness = L.build(rows)
     answers = L.verify(types, nodes, witness, [(-1, 0xffffffff, -1, -1)] * len(rows))
     assert [answers[i].region for i in (pair, record, choice, parent)] == [2, 5, 5, 12]
+
+    assert [answers[i].region for i in (padded_tuple, padded_variant)] == [1, 1]
 
     # Raw Wasm only. The second occurrence of a child sees the cache
     # populated by the first. The final 2^31 miss exceeds the exact source
@@ -168,11 +172,19 @@ def check(path):
 
     raw = read("Module.wasm", "wasm_sha256")
     binary = layout.layout(raw)
-    stats = json.loads(read("Stats.json", "stats_sha256"))
-    indices = layout.checked_indices(json.loads(read("Checked.json", "ir_sha256")), binary, stats)
-    entry, = (e for e in stats["function_names"] if e["name"] == "cc_region_width")
-    assert Path(entry["source"]).name == "codegen_c_storage.goose"
-    _, signature, body = binary.body(indices[entry["id"]])
+    if (folder / "receipt.json").exists():
+        receipt = json.loads((folder / "receipt.json").read_bytes())
+        assert receipt["function"] == "cc_region_width" and receipt["wasm"]["optimization"] == 2
+        assert digest(raw) == receipt["artifacts_sha256"]["Module.wasm"]
+        _, signature, body = binary.body(receipt["wasm"]["function_index"])
+        for key in ("instruction_offset", "end_offset"):
+            assert body[key] == receipt["wasm"][key]
+    else:
+        stats = json.loads(read("Stats.json", "stats_sha256"))
+        indices = layout.checked_indices(json.loads(read("Checked.json", "ir_sha256")), binary, stats)
+        entry, = (e for e in stats["function_names"] if e["name"] == "cc_region_width")
+        assert Path(entry["source"]).name == "codegen_c_storage.goose"
+        _, signature, body = binary.body(indices[entry["id"]])
     assert signature == (b"\x7f\x7e", b"\x7e")
     with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
         plans = cases(Path(tmp))
