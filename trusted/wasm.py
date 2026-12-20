@@ -253,10 +253,19 @@ def quote_sequence(ops, tail="W.End{}"):
     return "".join(op + ",\n    " for op in ops) + tail + "}" * len(ops)
 
 
-def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=False, cuts=None):
+def frame_amount(lo, hi):
+    expect(0 <= lo < 128 and lo % 8 == 0 and 2 <= hi < 64, "unsupported frame allocation")
+    return lo + hi * 128
+
+
+def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=False, cuts=None, *, entry=True):
     # In a value conditional, branches may target nested void blocks
     # without crossing the value-producing label.
     inner = None if local_depth is None else local_depth + 1
+
+    def nested(stop, depth=inner):
+        return sequence(r, call, stop, depth, images, byte_result, cuts, entry=False)
+
     ops = []
     starts = []
     stops = stop if isinstance(stop, tuple) else (stop,)
@@ -266,21 +275,21 @@ def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=Fals
         if op in (2, 3):
             expect(r.byte() == 0x40, "expected empty block type")
             label = "Block" if op == 2 else "Loop"
-            ops.append("W." + label + "{" + sequence(r, call, 11, inner, images, byte_result, cuts))
+            ops.append("W." + label + "{" + nested(11))
         elif op == 4:
             kind = r.byte()
             if kind == 0x40:
-                yes = sequence(r, call, (5, 11), inner, images, byte_result, cuts)
+                yes = nested((5, 11))
                 if r.data[r.i - 1] == 5:
-                    no = sequence(r, call, 11, inner, images, byte_result, cuts)
+                    no = nested(11)
                     ops.append("W.IfElse{" + yes + ", " + no)
                 else:
                     ops.append("W.IfVoid{" + yes)
             else:
                 expect(kind in (0x7f, 0x7e), "expected integer conditional")
                 tag = "If32" if kind == 0x7f else "If64"
-                yes = sequence(r, call, 5, 0, images, byte_result, cuts)
-                no = sequence(r, call, 11, 0, images, byte_result, cuts)
+                yes = nested(5, 0)
+                no = nested(11, 0)
                 ops.append("W." + tag + "{" + yes + ", " + no)
         elif (op == 0x42 and r.data[r.i:r.i+2] == b"\0\x22" and
               r.data[r.i+3:r.i+6] == b"\x42\x7f\x85"):
@@ -330,7 +339,18 @@ def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=Fals
                 # The identity view belongs to zero-extended byte counts.
                 view = "Product64{}"
             else:
+                at = r.i
                 view = instruction(r, op, images, byte_result)
+                # Keep the original read and tee. Quote just the aligned
+                # positive two-byte constant and add as one checked step.
+                if (entry and op == 0x41 and len(ops) == 2 and ops[0] == "W.Step{W.ReadFrame{}"
+                        and ops[1].startswith("W.Step{W.Tee{") and r.data[r.i:r.i+1] == b"\x6a"
+                        and not view.startswith(("Small32{", "False32{", "True32{"))):
+                    raw = r.data[at:r.i]
+                    expect(len(raw) == 2 and view.startswith("Large32{"), "unsupported frame allocation")
+                    size = frame_amount(raw[0] - 128, raw[1])
+                    r.byte()
+                    view = f"FrameAdd{{{groups(size)}}}"
             ops.append("W.Step{W." + view)
     if cuts is not None and starts:
         # A suffix of any block is itself a complete W.Code. The block
@@ -838,7 +858,7 @@ def linkage():
   {{==}}
 
 law scratch:
-  {{E.scratch(code()) == {self.metadata.get("scratch_bytes", 0)}n : Nat}}
+  {{E.scratch(code()) == {scratch_literal(self.metadata.get("scratch_bytes", 0))} : Nat}}
 
 def scratch():
   {{==}}
@@ -930,10 +950,26 @@ def writer_space(ir, functions, index=0):
     return reservation(functions[index]["root"])
 
 
+def scratch_literal(size):
+    # Keep byte-sized theorem statements identical. Larger peaks must
+    # themselves fit the aligned, positive two-group frame representation.
+    expect(type(size) is int and 0 <= size < 8192 and (size < 256 or size % 8 == 0),
+           "unsupported scratch reservation")
+    return f"{size}n" if size < 256 else f"W.number({groups(size)})"
+
+
 def frame_reservation(bodies, main):
     """Sum simultaneously live frames. Siblings reuse the callee region."""
     prologue = re.compile(r"W\.Step\{W\.ReadFrame\{\},W\.Step\{W\.Tee\{[0-9]+n\},"
-                          r"W\.Step\{W\.Small32\{([0-9]+)n\},W\.Step\{W\.Add32\{\},")
+                          r"W\.Step\{W\.(?:Small32\{([0-9]+)n\},W\.Step\{W\.Add32\{\},"
+                          r"|FrameAdd\{W\.Groups\{([0-9]+)n,([0-9]+)n\}\},)")
+
+    def amount(groups):
+        small, low, high = groups
+        if small:
+            return int(small)
+        return frame_amount(int(low), int(high))
+
     sizes = {}
     active = set()
 
@@ -943,7 +979,7 @@ def frame_reservation(bodies, main):
         expect(index not in active, "recursive scratch reservation")
         active.add(index)
         code = "".join(bodies[index].code.split())
-        local = max(map(int, prologue.findall(code)), default=0)
+        local = max(map(amount, prologue.findall(code)), default=0)
         calls = set(map(int, re.findall(r"callee([0-9]+)\(\)", code)))
         child = max(map(peak, calls), default=0)
         active.remove(index)

@@ -1270,7 +1270,9 @@ def word_operators():
 
 
 def compiler_examples(work):
+    import frame_allocation
     folders = batch(SELFHOST / "main.goose", ROOT / "examples/compiler.json")
+    frame_allocation.check(folders["wb_raw"] / "Module.wasm")
     for name, folder in folders.items():
         compiler_runtime(name, folder)
     for name in ("wb_u", "wb_s", "wb_s_width", "same_bytes", "same_name", "token_is", "bytes_hash", "lin_scope_is_inside",
