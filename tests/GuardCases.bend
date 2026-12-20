@@ -3,6 +3,9 @@ import ./Bits.bend as B
 import ./Capture.bend as C
 import ./Complement.bend as P
 import ./Goose.bend as G
+import ./GuardRule.bend as R
+import ./ImageRule.bend as I
+import ./SizeClass.bend as D
 import ./Requires.bend as Q
 import ./Semantics.bend as S
 import ./Signed.bend as Z
@@ -10,11 +13,16 @@ import ./Signed.bend as Z
 def accepted(xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>,b: Bool) -> Data:
   {G.eval(Q.entry(),C.inputs(xs,ys,0n),S.Exact{}) == S.bit(b) : S.Value}
 
-def types() -> List<&2,List<&2,Nat>>:
-  [[8n,0n,0n,0n],[5n,6n,0n,0n,0n,0n,0n,0n,0n,1n],[3n]]
+# The relative reference points back to root type zero. Its length
+# width is positive, its pool is negative and bit one is clear.
+def ref(sentinel: Nat) -> List<&2,Nat>:
+  [7n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,1n,0n,sentinel]
+
+def types(t: List<&2,Nat>) -> List<&2,List<&2,Nat>>:
+  [[8n,0n,0n,0n],[5n,6n,0n,0n,0n,0n,0n,0n,0n,1n],t]
 
 # The root declares two fields. The last is a variable byte array.
-# The first can be a scalar or padding with an out-of-range type.
+# The first can be a scalar, a self-reference or padding with a bad type.
 def root() -> List<&2,Nat>:
   [0n,0n,0n,0n,1n]
 
@@ -22,10 +30,10 @@ def fields(flags: Nat,child: Nat,last: Nat) -> List<&2,List<&2,Nat>>:
   [[0n,flags,0n,0n,0n,0n,2n,0n,0n,0n,child],
    [0n,0n,0n,0n,0n,0n,last,0n,0n,0n,1n]]
 
-def absent() -> accepted([],types(),False{}):
+def absent() -> accepted([],types([3n]),False{}):
   {==}
 
-def cycle() -> accepted(root() <> fields(0n,2n,1n),types(),False{}):
+def cycle() -> accepted(root() <> fields(0n,2n,1n),types([3n]),False{}):
   {==}
 
 def shape() -> S.Layout:
@@ -34,11 +42,11 @@ def shape() -> S.Layout:
 def arrays() -> S.Arrays:
   S.Elements{0n,5n,9n,1n,2n,2n,1n}
 
-def layout(s: S.Schedule,xs: List<&2,List<&2,Nat>>,v: S.Value) -> Bool:
-  S.layout(s,shape(),xs,types(),v)
+def layout(+t: List<&2,Nat>,s: S.Schedule,xs: List<&2,List<&2,Nat>>,v: S.Value) -> Bool:
+  S.layout(s,shape(),xs,types(t),v)
 
-def image(s: S.Schedule,xs: List<&2,List<&2,Nat>>,v: S.Value) -> Bool:
-  S.image(s,shape(),arrays(),xs,types(),v)
+def image(+t: List<&2,Nat>,s: S.Schedule,xs: List<&2,List<&2,Nat>>,v: S.Value) -> Bool:
+  S.image(s,shape(),arrays(),xs,types(t),v)
 
 def active(flags: Nat) -> Bool:
   Nat.is_eq(B.single(19n,flags),0n)
@@ -64,43 +72,43 @@ def first(+flags: Nat,+sub: Bool,+tail: Bool,
     {Bool.and(_,tail) == True{} : Bool}
   stop
 
-def allowed(+row: List<&2,Nat>,+rest: List<&2,List<&2,Nat>>,
-            a: {layout(S.schedule(4n,2n+S.rows(rest)),row <> rest,S.word(0n)) == True{} : Bool},
-            b: {image(S.schedule(4n,3n+S.rows(rest)),row <> rest,S.word(0n)) == True{} : Bool}) ->
-  accepted(row <> rest,types(),True{}):
+def allowed(+t: List<&2,Nat>,+row: List<&2,Nat>,+rest: List<&2,List<&2,Nat>>,
+            a: {layout(t,S.schedule(4n,2n+S.rows(rest)),row <> rest,S.word(0n)) == True{} : Bool},
+            b: {image(t,S.schedule(4n,3n+S.rows(rest)),row <> rest,S.word(0n)) == True{} : Bool}) ->
+  accepted(row <> rest,types(t),True{}):
   +xs : List<&2,List<&2,Nat>> = row <> rest
-  +out = image(S.schedule(4n,3n+S.rows(rest)),xs,S.word(0n))
-  %Equal.sym(Bool,layout(S.schedule(4n,2n+S.rows(rest)),xs,S.word(0n)),True{},a) :
+  +out = image(t,S.schedule(4n,3n+S.rows(rest)),xs,S.word(0n))
+  %Equal.sym(Bool,layout(t,S.schedule(4n,2n+S.rows(rest)),xs,S.word(0n)),True{},a) :
     {S.choose(S.bit(_),S.bit(out),S.bit(False{})) == S.bit(True{}) : S.Value}
   %Equal.sym(Bool,out,True{},b) : {S.bit(_) == S.bit(True{}) : S.Value}
   {==}
 
-def layout_chain(+flags: Nat,+child: Nat,+last: Nat,
+def layout_chain(+t: List<&2,Nat>,+flags: Nat,+child: Nat,+last: Nat,
                  stop: {live(S.link(True{},last)) == False{} : Bool},
-                 valid: {Bool.pick(Bool,active(flags),layout(S.schedule(3n,4n),root() <> fields(flags,child,last),S.word(S.link(True{},child))),True{}) == True{} : Bool}) ->
-  {layout(S.schedule(4n,2n+S.rows(fields(flags,child,last))),root() <> fields(flags,child,last),S.word(0n)) == True{} : Bool}:
+                 valid: {Bool.pick(Bool,active(flags),layout(t,S.schedule(3n,4n),root() <> fields(flags,child,last),S.word(S.link(True{},child))),True{}) == True{} : Bool}) ->
+  {layout(t,S.schedule(4n,2n+S.rows(fields(flags,child,last))),root() <> fields(flags,child,last),S.word(0n)) == True{} : Bool}:
   +xs : List<&2,List<&2,Nat>> = root() <> fields(flags,child,last)
   +s = S.schedule(3n,4n)
   +i = S.link(True{},last)
-  first(flags,layout(s,xs,S.word(S.link(True{},child))),layout(S.passes(2n,s),xs,S.word(i)),valid,
-    finish(xs,i,+v => layout(s,xs,v),+v => layout(S.passes(1n,s),xs,v),stop))
+  first(flags,layout(t,s,xs,S.word(S.link(True{},child))),layout(t,S.passes(2n,s),xs,S.word(i)),valid,
+    finish(xs,i,+v => layout(t,s,xs,v),+v => layout(t,S.passes(1n,s),xs,v),stop))
 
-def image_chain(+flags: Nat,+child: Nat,+last: Nat,
+def image_chain(+t: List<&2,Nat>,+flags: Nat,+child: Nat,+last: Nat,
                 stop: {live(S.link(True{},last)) == False{} : Bool},
-                valid: {Bool.pick(Bool,active(flags),image(S.schedule(3n,5n),root() <> fields(flags,child,last),S.word(S.link(True{},child))),True{}) == True{} : Bool}) ->
-  {image(S.schedule(4n,3n+S.rows(fields(flags,child,last))),root() <> fields(flags,child,last),S.word(0n)) == True{} : Bool}:
+                valid: {Bool.pick(Bool,active(flags),image(t,S.schedule(3n,5n),root() <> fields(flags,child,last),S.word(S.link(True{},child))),True{}) == True{} : Bool}) ->
+  {image(t,S.schedule(4n,3n+S.rows(fields(flags,child,last))),root() <> fields(flags,child,last),S.word(0n)) == True{} : Bool}:
   +xs : List<&2,List<&2,Nat>> = root() <> fields(flags,child,last)
   +s = S.schedule(3n,5n)
   +i = S.link(True{},last)
-  first(flags,image(s,xs,S.word(S.link(True{},child))),image(S.passes(2n,s),xs,S.word(i)),valid,
-    finish(xs,i,+v => image(s,xs,v),+v => image(S.passes(1n,s),xs,v),stop))
+  first(flags,image(t,s,xs,S.word(S.link(True{},child))),image(t,S.passes(2n,s),xs,S.word(i)),valid,
+    finish(xs,i,+v => image(t,s,xs,v),+v => image(t,S.passes(1n,s),xs,v),stop))
 
-def chain(+flags: Nat,+child: Nat,+last: Nat,
+def chain(+t: List<&2,Nat>,+flags: Nat,+child: Nat,+last: Nat,
           +stop: {live(S.link(True{},last)) == False{} : Bool},
-          left: {Bool.pick(Bool,active(flags),layout(S.schedule(3n,4n),root() <> fields(flags,child,last),S.word(S.link(True{},child))),True{}) == True{} : Bool},
-          right: {Bool.pick(Bool,active(flags),image(S.schedule(3n,5n),root() <> fields(flags,child,last),S.word(S.link(True{},child))),True{}) == True{} : Bool}) ->
-  accepted(root() <> fields(flags,child,last),types(),True{}):
-  allowed(root(),fields(flags,child,last),layout_chain(flags,child,last,stop,left),image_chain(flags,child,last,stop,right))
+          left: {Bool.pick(Bool,active(flags),layout(t,S.schedule(3n,4n),root() <> fields(flags,child,last),S.word(S.link(True{},child))),True{}) == True{} : Bool},
+          right: {Bool.pick(Bool,active(flags),image(t,S.schedule(3n,5n),root() <> fields(flags,child,last),S.word(S.link(True{},child))),True{}) == True{} : Bool}) ->
+  accepted(root() <> fields(flags,child,last),types(t),True{}):
+  allowed(t,root(),fields(flags,child,last),layout_chain(t,flags,child,last,stop,left),image_chain(t,flags,child,last,stop,right))
 
 # Use signed -1 as the terminating link. Keep the widths symbolic while
 # proving the sign to avoid normalizing a 64-bit unary natural.
@@ -148,25 +156,25 @@ def skipped(+flags: Nat,+child: Bool,pad: {active(flags) == False{} : Bool}) ->
 
 def padded(+flags: Nat,+last: Nat,+pad: {active(flags) == False{} : Bool},
            stop: {live(S.link(True{},last)) == False{} : Bool}) ->
-  accepted(root() <> fields(flags,9n,last),types(),True{}):
+  accepted(root() <> fields(flags,9n,last),types([3n]),True{}):
   +xs : List<&2,List<&2,Nat>> = root() <> fields(flags,9n,last)
-  chain(flags,9n,last,stop,
-    skipped(flags,layout(S.schedule(3n,4n),xs,S.word(S.link(True{},9n))),pad),
-    skipped(flags,image(S.schedule(3n,5n),xs,S.word(S.link(True{},9n))),pad))
+  chain([3n],flags,9n,last,stop,
+    skipped(flags,layout([3n],S.schedule(3n,4n),xs,S.word(S.link(True{},9n))),pad),
+    skipped(flags,image([3n],S.schedule(3n,5n),xs,S.word(S.link(True{},9n))),pad))
 
 # Clearing bit 19 on the padded case exposes the bad type index.
-def missing(+last: Nat) -> accepted(root() <> fields(0n,9n,last),types(),False{}):
+def missing(+last: Nat) -> accepted(root() <> fields(0n,9n,last),types([3n]),False{}):
   {==}
 
 def Examples() -> Type:
   &last: Nat -> &flags: Nat -> {last == P.word(32n,True{},0n) : Nat} & {flags == B.shift(19n,1n) : Nat} &
-    accepted(root() <> fields(0n,2n,last),types(),True{}) &
-    accepted(root() <> fields(flags,9n,last),types(),True{}) &
-    accepted(root() <> fields(0n,9n,last),types(),False{})
+    accepted(root() <> fields(0n,2n,last),types([3n]),True{}) &
+    accepted(root() <> fields(flags,9n,last),types([3n]),True{}) &
+    accepted(root() <> fields(0n,9n,last),types([3n]),False{})
 
 def cases(+last: Nat,+flags: Nat,end: {last == P.word(32n,True{},0n) : Nat},flag: {flags == B.shift(19n,1n) : Nat},
           +stop: {live(S.link(True{},last)) == False{} : Bool},pad: {active(flags) == False{} : Bool}) -> Examples():
-  (last,flags,end,flag,chain(0n,2n,last,stop,{==},{==}),padded(flags,last,pad,stop),missing(last))
+  (last,flags,end,flag,chain([3n],0n,2n,last,stop,{==},{==}),padded(flags,last,pad,stop),missing(last))
 
 def witnesses() -> Examples():
   +x = P.word(32n,True{},0n)
@@ -195,3 +203,62 @@ def undeclared(+d: Nat,stop: {live(d) == False{} : Bool}) ->
 def negative_declaration() -> accepted([root()],[[8n,0n,0n,P.word(64n,True{},0n)]],False{}):
   +d = P.word(64n,True{},0n)
   undeclared(d,negative(d,P.sign(63n,True{},0n,Unit{})))
+
+# Follow the two actual scan transitions. The reference must set self,
+# then only the byte array with a negative successor can set text.
+def self_ref(+d: Nat,sign: {Z.high(63n,d) == True{} : Bool}) ->
+  {R.reference(ref(d),0n) == True{} : Bool}:
+  %Equal.sym(Bool,Z.high(63n,d),True{},sign) :
+    {Bool.and(Cmp.is_lt(Z.order(_,False{},d,0n)),True{}) == True{} : Bool}
+  {==}
+
+def self_step(+t: List<&2,Nat>,hit: {R.reference(t,0n) == True{} : Bool}) ->
+  {R.choose(t,0n,2n,False{},False{}) == R.Advance{True{},False{}} : R.Action}:
+  +other = Bool.pick(R.Action,R.terminal(t,2n),R.Advance{False{},True{}},
+    Bool.pick(R.Action,R.invalid(t),R.Break{},R.Advance{False{},False{}}))
+  %Equal.sym(Bool,R.reference(t,0n),True{},hit) :
+    {Bool.pick(R.Action,_,R.Advance{True{},False{}},other) == R.Advance{True{},False{}} : R.Action}
+  {==}
+
+def terminal_step(+d: Nat,+j: Nat,stop: {live(j) == False{} : Bool}) ->
+  {R.choose(S.row_at(types(ref(d)),1n),0n,j,True{},False{}) == R.Advance{True{},True{}} : R.Action}:
+  %Z.reverse(Z.compare(j,0n)) :
+    {Bool.pick(R.Action,_,R.Advance{True{},True{}},R.Break{}) == R.Advance{True{},True{}} : R.Action}
+  %Equal.sym(Bool,live(j),False{},stop) :
+    {Bool.pick(R.Action,Bool.not(_),R.Advance{True{},True{}},R.Break{}) == R.Advance{True{},True{}} : R.Action}
+  {==}
+
+def done(+d: Nat,+xs: List<&2,List<&2,Nat>>,+j: Nat,stop: {live(j) == False{} : Bool}) ->
+  {R.walk(2n,xs,types(ref(d)),0n,j,True{},True{}) == Some{True{}} : Maybe<&2,Bool>}:
+  +row = S.row_at(xs,j)
+  +next = R.resume(R.visit(types(ref(d)),row,0n,True{},True{}),D.wide(row,6n),
+    +k => +a => +b => R.walk(1n,xs,types(ref(d)),0n,k,a,b))
+  %Equal.sym(Bool,live(j),False{},stop) :
+    {I.pick(_,I.pick(Nat.is_lt(j,S.rows(xs)),next,None{}),Some{True{}}) == Some{True{}} : Maybe<&2,Bool>}
+  {==}
+
+def scan(+d: Nat,+last: Nat,sign: {Z.high(63n,d) == True{} : Bool},+stop: {live(S.link(True{},last)) == False{} : Bool}) ->
+  {R.scan(root() <> fields(0n,2n,last),types(ref(d)),0n) == Some{True{}} : Maybe<&2,Bool>}:
+  +xs : List<&2,List<&2,Nat>> = root() <> fields(0n,2n,last)
+  +j = S.link(True{},last)
+  +self = R.choose(ref(d),0n,2n,False{},False{})
+  +text = R.choose(S.row_at(types(ref(d)),1n),0n,j,True{},False{})
+  %Equal.sym(R.Action,self,R.Advance{True{},False{}},self_step(ref(d),self_ref(d,sign))) :
+    {R.resume(_,2n,+k => +a => +b => R.walk(3n,xs,types(ref(d)),0n,k,a,b)) == Some{True{}} : Maybe<&2,Bool>}
+  %Equal.sym(R.Action,text,R.Advance{True{},True{}},terminal_step(d,j,stop)) :
+    {R.resume(_,j,+k => +a => +b => R.walk(2n,xs,types(ref(d)),0n,k,a,b)) == Some{True{}} : Maybe<&2,Bool>}
+  done(d,xs,j,stop)
+
+def Positive() -> Type:
+  &last: Nat -> &pool: Nat -> {last == P.word(32n,True{},0n) : Nat} & {pool == P.word(64n,True{},0n) : Nat} &
+    accepted(root() <> fields(0n,2n,last),types(ref(pool)),True{}) &
+    {R.scan(root() <> fields(0n,2n,last),types(ref(pool)),0n) == Some{True{}} : Maybe<&2,Bool>}
+
+def positive(+last: Nat,+d: Nat,end: {last == P.word(32n,True{},0n) : Nat},pool: {d == P.word(64n,True{},0n) : Nat},
+             +stop: {live(S.link(True{},last)) == False{} : Bool},sign: {Z.high(63n,d) == True{} : Bool}) -> Positive():
+  (last,d,end,pool,chain(ref(d),0n,2n,last,stop,{==},{==}),scan(d,last,sign,stop))
+
+def admitted_self_reference() -> Positive():
+  +x = P.word(32n,True{},0n)
+  +d = P.word(64n,True{},0n)
+  positive(x,d,{==},{==},signed(31n,32n,x,{==},{==},{==}),P.sign(63n,True{},0n,Unit{}))
