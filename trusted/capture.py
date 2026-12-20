@@ -261,7 +261,7 @@ class Capture:
                             return (f"W.recursive({args}, {prefix}recursion(), "
                                     f"p{i}, {self.revision}n, {entry}, p{bound})")
                         if nested_queries(self.evidence["functions"]):
-                            if self.evidence["functions"][0].get("guarded_scan"):
+                            if any(f.get("guarded_scan") for f in self.evidence["functions"]):
                                 program = (f"W.embedded({prefix}code(), {prefix}queries(), "
                                            f"1n+S.rows(p{i}), 1n+S.rows(p{bound}))")
                                 return (f"W.walk_framed({program}, {prefix}inputs({vals}), m, "
@@ -3007,7 +3007,7 @@ class Projection:
         get = lambda i: row(self.nodes, i)
         entry = self.functions[fn["id"]]
         items = list(chain(self.nodes, arm["first"]))
-        require(entry["index"] == 0 and "guarded_scan" not in entry
+        require("guarded_scan" not in entry
                 and arm["type_id"] == 0 and arm["next"] == arm["captures"] == arm["coerced_type"] == -1
                 and len(items) >= 4 and items[-2]["kind"] == 28 and items[-1]["kind"] == 36,
                 "expected a guarded field scan ending in a result assignment")
@@ -3025,14 +3025,17 @@ class Projection:
         gate, block = get(loop["left"]), get(loop["right"])
         require(self.record(loop)["text"] == "while" and loop["type_id"] == 0
                 and loop["third"] == loop["captures"] == loop["coerced_type"] == -1
-                and block["kind"] == 11 and block["next"] == -1 and gate["kind"] == 19 and gate["type_id"] == 1
+                and block["kind"] == 11 and block["type_id"] == 0
+                and block["next"] == block["captures"] == block["coerced_type"] == -1
+                and gate["kind"] == 19 and gate["type_id"] == 1
                 and get(gate["left"])["kind"] == 17 and get(gate["left"])["symbol"] == initial[0]["symbol"]
                 and get(gate["right"])["kind"] == 12 and get(gate["right"])["integer"] == 0
                 and gate["integer"] == 42, "expected a nonnegative signed field cursor")
         self.record(block)
         condition = self.term(gate["id"], scope)
         actions = list(chain(self.nodes, block["first"]))
-        require(len(actions) >= 3 and actions[0]["kind"] == 10 and actions[1]["kind"] == 36,
+        require(len(actions) >= 3 and actions[0]["kind"] == 10 and actions[1]["kind"] == 36
+                and actions[0]["captures"] == -1 and not actions[0]["flags"] & (1 << 23),
                 "expected a borrowed row and an early link update")
         local, advance = actions[:2]
         inner = scope.copy()
@@ -3096,7 +3099,9 @@ class Projection:
                     require(child["next"] == -1, "unexpected continuation after else-if")
                     return sequence([child], scope.copy(), after)
                 self.record(child)
-                require(child["kind"] == 11 and child["next"] == -1, "expected a scan block")
+                require(child["kind"] == 11 and child["type_id"] in (-1, 0)
+                        and child["next"] == child["captures"] == child["coerced_type"] == -1,
+                        "expected a scan block")
                 return sequence(list(chain(self.nodes, child["first"])), scope.copy(), after)
 
             yes = branch(n["right"])
@@ -3111,14 +3116,15 @@ class Projection:
 
         # Use a fresh alias to bound the scan by the input link table.
         # The guard is allowed to revise the other table only.
+        require(-1 - loop["id"] not in self.bindings, "reused scan state")
         tmp = len(self.bindings)
-        self.bindings[-1-loop["id"]] = {"slot": tmp, "type": "effect", "owner": fn["id"],
+        self.bindings[-1 - loop["id"]] = {"slot": tmp, "type": "effect", "owner": fn["id"],
                                          "name": None, "node": loop["id"]}
         packed = f"G.Name{{{tmp}n}}"
         part = packed
         bindings = []
         for j, slot in enumerate(slots):
-            bindings.append((slot,part if j == len(slots)-1 else f"G.First{{{part}}}"))
+            bindings.append((slot, part if j == len(slots) - 1 else f"G.First{{{part}}}"))
             part = f"G.Second{{{part}}}"
 
         def bind(items, tree):
@@ -3275,9 +3281,11 @@ class Projection:
                 action = row(self.nodes, branch["first"])
                 if (fn["id"] in self.revising and action["kind"] == 10 and self.choice_loop(branch)
                         and not nested and n["next"] != statements[-1]["id"]):
+                    require(n["captures"] == n["coerced_type"] == -1 and -1 - n["id"] not in self.bindings,
+                            "invalid guard on a field scan")
                     saved = len(self.bindings)
                     owner = self.functions[fn["id"]]["slots"][0]
-                    self.bindings[-1-n["id"]] = {"slot": saved, "type": "effect", "owner": fn["id"],
+                    self.bindings[-1 - n["id"]] = {"slot": saved, "type": "effect", "owner": fn["id"],
                                                  "name": None, "node": n["id"]}
                     slot, updated = self.guarded_scan(fn, branch, scope, saved)
                     prefixes.insert(before_guard, f"G.Let{{{saved}n, G.Name{{{owner}n}},")

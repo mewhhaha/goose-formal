@@ -44,7 +44,8 @@ def execution_probe(folder, case, goal):
     ask the same kernel that checked the receipt for the failing goal.
     """
     proof = reference.declarations((folder / "Proof.bendtt").read_text())
-    target = "Target_3a_execution" if goal == "Target.execution" else f"BACKEND_3a_{goal}"
+    module, _, name = goal.rpartition(".")
+    target = f"{module or 'BACKEND'}_3a_{name.replace('_', '__')}"
     encoding = "Target_3a_encoding"
     code = "Target_3a_code"
     pending = [target, encoding]
@@ -55,6 +56,14 @@ def execution_probe(folder, case, goal):
                 pending.append(dep)
                 seen.add(dep)
     assert code in seen
+    # Long quotes keep code() fixed and split its body across helpers.
+    # Re-encode every piece of the root, retaining the original callees.
+    pieces = {code} | {name for name in seen if name.startswith(code + "__")}
+    executable = [code]
+    for name in executable:
+        for dep in reference.TOKEN.findall(proof[name]):
+            if dep in pieces and dep not in executable:
+                executable.append(dep)
     terms = {name: text for name, text in proof.items() if name in seen}
     (case / "Check.bend").write_text(
         "import Base\nimport ./Target.bend as T\nimport ./Wasm.bend as W\n\n"
@@ -72,8 +81,12 @@ def execution_probe(folder, case, goal):
         subprocess.run(["bend", "Check.bend", "-o", "Body.bendtt"], cwd=case, env=env,
                        check=True, stdout=subprocess.DEVNULL)
         changed = reference.declarations((case / "Body.bendtt").read_text())
-        for name in (code, encoding):
-            assert (changed[name] == proof[name]) == (label is None), (name, label)
+        if label is not None:
+            assert changed[encoding] != proof[encoding], label
+            assert any(changed[name] != proof[name] for name in executable), label
+        for name in pieces | {encoding}:
+            if label is None:
+                assert changed[name] == proof[name], name
             terms[name] = changed[name]
         path = case / "Probe.bendtt"
         path.write_text("\n\n".join(terms.values()) + "\n")
