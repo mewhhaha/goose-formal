@@ -745,6 +745,100 @@ proofs=examples/memo/image_fields
   --contracts "$proofs/conditions.json"
 ```
 
+### Guarded field scans
+
+`cc_self_relative_image` returns false without writing for a negative or
+past-end type ID. For an in-range ID the
+[entry condition](../examples/memo/self_relative_image/conditions.json)
+requires a ranked layout. A struct also requires a nonnegative
+declaration in the node table and a ranked image graph. This conservative
+check covers even the suffix skipped by a break. Padding suppresses the
+child lookup while still requiring a valid next link. The
+[entry witnesses](../tests/GuardCases.bend) include the same out-of-range
+child with padding set and clear. A positive witness also proves that a
+self-reference followed by a terminal byte array passes the entry
+condition and makes the scan return true.
+
+A matching nonzero memo pair at bit 4 is authoritative, including a stale
+answer. On a miss, only a struct with size class 1 starts the scan. The
+[decision rule](../src/GuardRule.bend) uses the table returned by the
+size query. It reads the next link before testing padding, so a variable
+byte array qualifies only at the physical end of the chain. A padded
+field after the array prevents a match. An unsupported active field clears the
+success flag and breaks. Both exits still run the setter on the updated
+table, preserving the size query's writes.
+
+The independent projections carry a signed i32 cursor and three flags
+through the existing bounded walk. Only the guard and the continuation
+may update the receiver. [The loop proof](../src/GuardRounds.bend)
+relates the optimized locals at each backedge to the projected state.
+It charges one visit per node plus the final test. The nested size
+query has its own depth and visit bounds. The [binding checks](../tests/guard_links.py)
+reject mixing these bounds or substituting another function's loop.
+
+To check the predicate, its callees and the image queries that share
+these helpers, run
+
+```sh
+src=../goose-to-wasm/selfhost
+./gooxedo batch "$src/main.goose" examples/compiler.json \
+  --only cc_self_relative_image --only cc_size_class --only root_struct_type \
+  --only cc_memo_get2 --only cc_memo_set2 --only cc_memo_prepare \
+  --only cc_image_type --only cc_variable_enum_image \
+  --only cc_kind --only cc_image_fields \
+  --wasm -O2 --coverage "$src" --check-group
+```
+
+Use the printed module directory as `$dir`. The survey runs current
+replay and then counts both projections, decoded bodies and verified
+receipts separately. The Wasm tests compare the returned Boolean and
+memory against independent layout and memo expectations.
+
+```sh
+python3 tests/guarded_callers.py "$dir/module.json" --replay
+python3 tests/guarded_layout.py "$dir/module.json"
+python3 tests/guarded_cases.py "$dir/module.json"
+python3 tests/guard_capture.py "$dir/function-713000"
+python3 tests/guard_links.py "$dir/function-713000"
+python3 tests/guarded_writes.py "$dir/function-713000"
+```
+
+On the pinned compiler at `2ac9298`, the
+[26 roots from #159](../tests/guarded_callers.py) divide as follows.
+Full replay of the group checked ten optimized bodies and 23 conditional
+caller–callee pairs. The table counts only the roots in the sample.
+
+| First historical stop | Roots | Both projections and Wasm decoding | Optimized proof replay |
+| --- | ---: | ---: | ---: |
+| `cc_self_relative_image` | 15 | 4 | 1 |
+| `cc_flat_relative_image` | 8 | 0 | 0 |
+| `cc_relative_tail_struct` | 2 | 0 | 0 |
+| `cc_variable_prefix_frame` | 1 | 0 | 0 |
+
+The proved root is `cc_self_relative_image`. Its callers `cc_self_run`,
+`cc_run_reference` and `cc_stage_kind` still need caller proofs. In
+particular, `cc_self_run` passes the array's element as the new key.
+The other eleven roots in that group reach separate restrictions on
+receiver updates, traversal, recursion or coercion.
+
+The whole-tree Python survey (`./gooxedo survey "$src/main.goose" --tree
+"$src" -O2`) advanced from 407 projected roots at `d3e942a` to 412 of
+2,803, with no losses. The extra root outside the sample,
+`cc_empty_global_owner_init`, still stops at recursive query binding
+when preparing Wasm goals.
+
+For the proved root, six re-encoded instruction changes fail at the
+expected BendTT execution goals. These include a changed padding skip,
+a return in place of a break, a stale setter flag and a lost update.
+The standard Wasm harness separately checks 144 calls across all four
+predicates and rejects 16 changed copies.
+
+The last three predicates also update the receiver inside the scan.
+The flat case can call `cc_frame_size` itself. The tail case recurses
+before scanning a prefix, and the variable prefix case can recurse
+before advancing the cursor. These cases need proofs that carry the
+returned table through the selected calls, alongside the cursor and flags.
+
 ## Specify the return value
 
 The automatic prover can check an exact Boolean or integer result using
