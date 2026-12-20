@@ -1,4 +1,5 @@
 """Check source bindings and both Wasm paths of a signed opcode writer."""
+from copy import deepcopy
 import json
 from pathlib import Path
 import shutil
@@ -59,24 +60,38 @@ def constant(folder, record, ir, root):
     fast = nodes[nodes[branch["right"]]["first"]]
     tag = nodes[nodes[fast["first"]]["next"]]
     low = nodes[nodes[tag["next"]]["left"]]
-    # The altered constants are legal programs. Their independently
-    # captured terms must change, and the original proof must stop replaying.
     with tempfile.TemporaryDirectory() as tmp:
         case = Path(tmp) / "changed"
         shutil.copytree(folder, case)
+        capture.replay_rows(case)
         path = case / "CheckedRows.json"
         saved = (folder / "Capture.bend").read_text()
         for node, value in [(nodes[negative["left"]], 65), (tag, 66 if i32 else 65), (nodes[low["right"]], 63)]:
-            old = node["integer"]
-            node["integer"] = value
-            edited = capture.capture_root(ir, root)
+            changed = deepcopy(ir)
+            literal = changed["nodes"][node["id"]]
+            token = changed["tokens"][literal["token"]]
+            literal["integer"] = value
+            if node is tag:
+                token["text"] = hex(value)
+            else:
+                # The bound and mask are signed. Capture must reject a
+                # changed value while its token still spells the old one.
+                try:
+                    capture.capture_root(changed, root)
+                except ValueError as exc:
+                    assert str(exc) == "IR capture: signed integer differs from its token", exc
+                else:
+                    raise AssertionError("captured a stale signed literal")
+                token["text"] = str(value).zfill(len(token["text"]))
+
+            # Matching spellings preserve token widths and reach replay.
+            edited = capture.capture_root(changed, root)
             assert edited.modules()["Capture.bend"] != saved
             path.write_text(edited.rows_json())
-            node["integer"] = old
             try:
                 capture.replay_rows(case)
             except ValueError as exc:
-                assert "differs from checked rows" in str(exc), exc
+                assert str(exc) == "IR capture: Capture.bend differs from checked rows", exc
             else:
                 raise AssertionError("replayed changed constant")
     print(record["function"], "rejected changes to the lower bound, opcode and mask")
