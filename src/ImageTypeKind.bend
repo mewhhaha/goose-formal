@@ -28,11 +28,10 @@ def ready(+p: W.Slot,i: Nat,ls: W.Locals,k: Nat) -> W.Locals:
 def run(ls: W.Locals,ys: List<&2,List<&2,Nat>>,m: Nat) -> W.Flow:
   W.exec(body(),R.start(ls,ys),m)
 
-def load(+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: Nat,+ls: W.Locals,+m: Nat,
+def load(+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+ls: W.Locals,+m: Nat,
          rec: {W.get(ls,0n) == R.owner(a,xs) : W.Slot},key: {W.get(ls,1n) == W.Long{i} : W.Slot}) ->
-  {run(ls,R.initial(a),m) == W.exec(A.after(6n,body()),R.start(args(R.owner(a,xs),i,ls),R.initial(a)),m) : W.Flow}:
+  {run(ls,ys,m) == W.exec(A.after(6n,body()),R.start(args(R.owner(a,xs),i,ls),ys),m) : W.Flow}:
   +p = R.owner(a,xs)
-  +ys = R.initial(a)
   +goal = W.exec(A.after(6n,body()),R.start(args(p,i,ls),ys),m)
   %Equal.sym(W.Slot,W.get(ls,0n),p,rec) :
     {Store.get(A.after(1n,body()),ls,ys,_,m) == goal : W.Flow}
@@ -48,9 +47,9 @@ def select(+p: W.Slot,+i: Nat,+ls: W.Locals,+ys: List<&2,List<&2,Nat>>,+neg: Boo
   +high = Bool.pick(W.Flow,Bool.not(large),valid,R.start(set(W.SetAt{5n,h,base},0n),ys))
   Bool.pick(W.Flow,neg,R.start(set(base,0n),ys),high)
 
-def execute(+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: Nat,+ls: W.Locals,+m: Nat) ->
-  {F.path(W.exec(A.after(6n,body()),R.start(args(R.owner(a,xs),i,ls),R.initial(a)),m)) ==
-   select(R.owner(a,xs),i,ls,R.initial(a),Cmp.is_lt(Z.compare(i,0n)),Cmp.is_ge(Z.compare(i,S.rows(R.initial(a)))),
+def execute(+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+ls: W.Locals,+m: Nat) ->
+  {F.path(W.exec(A.after(6n,body()),R.start(args(R.owner(a,xs),i,ls),ys),m)) ==
+   select(R.owner(a,xs),i,ls,ys,Cmp.is_lt(Z.compare(i,0n)),Cmp.is_ge(Z.compare(i,S.rows(R.initial(a)))),
      Nat.is_lt(i,S.rows(R.initial(a)))) : W.Flow}:
   {==}
 
@@ -66,20 +65,19 @@ def valid(+p: W.Slot,+i: Nat,+ls: W.Locals,+ys: List<&2,List<&2,Nat>>,+neg: Bool
         Equal.sym(Bool,True{},False{},out))
     case False{} False{}: {==}
 
-def simulate(+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: Nat,+ls: W.Locals,+m: Nat,
+def simulate(+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+ls: W.Locals,+m: Nat,
              rec: {W.get(ls,0n) == R.owner(a,xs) : W.Slot},key: {W.get(ls,1n) == W.Long{i} : W.Slot},
              out: {X.outside(i,R.initial(a)) == False{} : Bool},
              inside: {Nat.is_lt(i,S.rows(R.initial(a))) == True{} : Bool}) ->
-  {F.path(run(ls,R.initial(a),m)) ==
-   R.start(ready(R.owner(a,xs),i,ls,Decide.kind(R.initial(a),i)),R.initial(a)) : W.Flow}:
+  {F.path(run(ls,ys,m)) ==
+   R.start(ready(R.owner(a,xs),i,ls,Decide.kind(ys,i)),ys) : W.Flow}:
   +p = R.owner(a,xs)
-  +ys = R.initial(a)
   +goal = R.start(ready(p,i,ls,Decide.kind(ys,i)),ys)
   +entry = W.exec(A.after(6n,body()),R.start(args(p,i,ls),ys),m)
   +neg = Cmp.is_lt(Z.compare(i,0n))
-  +large = Cmp.is_ge(Z.compare(i,S.rows(ys)))
-  %Equal.sym(W.Flow,run(ls,ys,m),entry,load(a,xs,i,ls,m,rec,key)) : {F.path(_) == goal : W.Flow}
-  %Equal.sym(W.Flow,F.path(entry),select(p,i,ls,ys,neg,large,Nat.is_lt(i,S.rows(ys))),
-    execute(a,xs,i,ls,m)) : {_ == goal : W.Flow}
-  %Equal.sym(Bool,Nat.is_lt(i,S.rows(ys)),True{},inside) : {select(p,i,ls,ys,neg,large,_) == goal : W.Flow}
+  +large = Cmp.is_ge(Z.compare(i,S.rows(R.initial(a))))
+  %Equal.sym(W.Flow,run(ls,ys,m),entry,load(a,xs,ys,i,ls,m,rec,key)) : {F.path(_) == goal : W.Flow}
+  %Equal.sym(W.Flow,F.path(entry),select(p,i,ls,ys,neg,large,Nat.is_lt(i,S.rows(R.initial(a)))),
+    execute(a,xs,ys,i,ls,m)) : {_ == goal : W.Flow}
+  %Equal.sym(Bool,Nat.is_lt(i,S.rows(R.initial(a))),True{},inside) : {select(p,i,ls,ys,neg,large,_) == goal : W.Flow}
   valid(p,i,ls,ys,neg,large,out)

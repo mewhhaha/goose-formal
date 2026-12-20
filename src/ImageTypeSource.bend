@@ -97,18 +97,24 @@ def source(+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i
       A.search(p,i,A.base(p,xs,ys,i,env),H.width(H.budget(xs,ys,i,env,Q.tree(1n+S.rows(ys),1n+S.rows(xs)))))),X.result(p,xs,ys,i),
     T.source(p,xs,ys,i,env),normal(p,xs,ys,i,env))
 
-def model(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
-  {N.model(xs,ys,i) == X.result(S.Exact{},xs,ys,S.bits64(i)) : S.Value}:
-  +j = S.bits64(i)
+# A nested call receives an already evaluated word. The outer entry
+# alone applies bits64 to the public Nat parameter.
+def raw_model(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+j: Nat,+v: S.Value,
+              body: {v == E.run(S.Exact{},xs,ys,j,E.child(xs,ys,j),E.lower(j)) : S.Value}) ->
+  {v == X.result(S.Exact{},xs,ys,j) : S.Value}:
   +p : S.Policy = S.Exact{}
   +target = X.result(p,xs,ys,j)
-  %Equal.sym(S.Value,N.model(xs,ys,i),E.run(p,xs,ys,j,E.child(xs,ys,j),E.lower(j)),E.model(xs,ys,i)) :
+  %Equal.sym(S.Value,v,E.run(p,xs,ys,j,E.child(xs,ys,j),E.lower(j)),body) :
     {_ == target : S.Value}
   %Equal.sym(S.Value,E.child(xs,ys,j),D.result(p,xs,ys,j),
     L.classifies(1n+S.rows(ys),1n+S.rows(xs),xs,ys,j)) :
     {E.run(p,xs,ys,j,_,E.lower(j)) == target : S.Value}
   U.dispatch(p,xs,ys,j,E.lower(j),a => b => +zs => ok =>
     Y.induction(I.plan(xs,zs),xs,zs,D.At{j}))
+
+def model(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
+  {N.model(xs,ys,i) == X.result(S.Exact{},xs,ys,S.bits64(i)) : S.Value}:
+  raw_model(xs,ys,S.bits64(i),N.model(xs,ys,i),E.model(xs,ys,i))
 
 def translation(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+env: G.Env) ->
   {N.model(xs,ys,i) == G.eval(N.classify(),A.input(xs,ys,S.bits64(i),env),S.Exact{}) : S.Value}:

@@ -10,7 +10,8 @@ from pathlib import Path
 import re
 
 from .capture import chain, nested_queries, projected_records, row
-from .layout import PAGE_PREFIX, checked_signature, expect, helper_signature, initialized_output, output_imports, saves_page_mark
+from .layout import (PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
+                     initialized_output, output_imports, saves_page_mark)
 from .obligations import offset_cases
 
 
@@ -773,7 +774,14 @@ def direct{i}():
         # the full original program and every decoded call binding.
         roles = {}
         if self.metadata.get("recursive"):
-            roles["image" if capture.predicate else "fold"] = ("code", "recursion")
+            root = "region" if nested else "image" if capture.predicate else "fold"
+            roles[root] = ("code", "recursion")
+        if nested:
+            classifiers = [b["function_index"] for b in (self.metadata, *self.metadata["callees"])
+                           if b["name"] == "cc_image_type"]
+            if len(classifiers) == 1:
+                label = "code" if classifiers[0] == main else f"callee{classifiers[0]}"
+                definitions += f"\n\ndef image_type_body() -> W.Code:\n  {label}()"
         for i in nested:
             roles.setdefault("image" if counts[i] == 2 else "fold", (f"callee{i}", f"target{i}"))
         for role, (body, index) in roles.items():
@@ -965,6 +973,7 @@ def decode(ir, captured, source, indices, module):
     main = meta["function_index"]
     search = functions[0].get("descent")
     recursive = functions[0].get("fold") or search
+    aggregate = "branches" in functions[0].get("fold", {})
     if search:
         fn = functions[0]
         expect("fold" not in fn and fn["params"] == [fn["projected"]["id"], 5] and fn["results"] == [1]
@@ -991,6 +1000,10 @@ def decode(ir, captured, source, indices, module):
     for fn in nested_queries(functions):
         expect(fn["root"] in indices, "recursive callee has no Wasm binding")
         nested[indices[fn["root"]]] = 2 if "descent" in fn else 1
+    if aggregate:
+        branches = recursive["branches"]
+        expect(len(branches) == len({b["loop"] for b in branches}) == len({b["target"] for b in branches}) == 3
+               and sorted(nested.values()) == [1, 2], "expected three recursive loops and two nested queries")
     bodies = {}
     active = set()
     empty_views = any(n["kind"] == 14 for n in captured.evidence["nodes"])
@@ -1135,13 +1148,19 @@ def decode(ir, captured, source, indices, module):
     meta["callees"] = [located[i][1] for i in bodies if i != main]
     meta["calls"] = bodies[main].calls
     if recursive:
-        expect(meta["calls"].count([main, 2]) == (2 if search else 1) and "scratch_bytes" not in meta,
+        expected = 3 if aggregate else 2 if search else 1
+        expect(meta["calls"].count([main, 2]) == expected and "scratch_bytes" not in meta,
+               "expected three direct recursive calls without scratch allocation" if aggregate else
                "expected two direct recursive calls without scratch allocation" if search else
                "expected one direct recursive call without scratch allocation")
         meta["recursive"] = True
     if nested:
-        expect(nested.keys() <= bodies.keys() and "scratch_bytes" not in meta and not recursive
+        expect(nested.keys() <= bodies.keys() and "scratch_bytes" not in meta and (not recursive or aggregate)
                and not meta.get("result_abi"), "unbound nested recursive query")
+        if aggregate:
+            expect(all(meta["calls"].count([i, 2]) == count + 1 for i, count in nested.items()),
+                   "expected one entry per nested recursive query")
+            aggregate_loops(bodies[main].instructions, main)
         meta["nested"] = list(nested)
     if meta["calls"]:
         meta["index_encoding"] = "uleb2"

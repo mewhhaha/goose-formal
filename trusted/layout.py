@@ -303,6 +303,60 @@ def initialized_output(parsed, function):
     return simulate(parsed, parsed.imported, views=addresses)["views"]
 
 
+def aggregate_loops(data, index):
+    """Check the three direct sites without relying on the flattened call list.
+
+    This extra restriction applies only to a recursive caller of recursive
+    queries. Walk instruction boundaries in the validated integer body.
+    A loop has one child site and one final backedge, as in W.single_edge.
+    """
+    reader = Reader(data)
+    depth = 0
+    loop = None
+    backedge = False
+    sites = []
+    while True:
+        op = reader.byte()
+        if op in (2, 3, 4):  # block, loop, if
+            kind = reader.byte()
+            expect(kind == 0x40 or op == 4 and kind in (0x7e, 0x7f), "unexpected aggregate block type")
+            depth += 1
+            if op == 3:
+                expect(loop is None, "nested aggregate loop")
+                loop = depth
+                backedge = False
+                sites.append(0)
+        elif op == 11:
+            if not depth:
+                break
+            if loop == depth:
+                expect(backedge, "missing aggregate backedge")
+                loop = None
+            depth -= 1
+        elif op in (12, 13):  # br, br_if
+            label = reader.u32()
+            if loop == depth - label:
+                expect(op == 12 and label == 0 and reader.data[reader.i:reader.i+1] == b"\x0b",
+                       "unexpected aggregate backedge")
+                backedge = True
+        elif op == 16:
+            if reader.u32() == index:
+                expect(loop is not None, "recursive call outside aggregate loop")
+                sites[-1] += 1
+        elif 0x20 <= op <= 0x24:
+            reader.u32()
+        elif 0x28 <= op <= 0x3e:
+            reader.u32()
+            reader.u32()
+        elif op in (0x41, 0x42):
+            while reader.byte() & 128:
+                pass
+        else:
+            expect(op in (0, 5, 0x1a, 0x1b) or 0x45 <= op <= 0xc4, "unsupported aggregate instruction")
+    reader.done()
+    expect(sites == [1, 1, 1], "expected one recursive child in each of three aggregate loops")
+
+
 def audit_layout(module, target, functions):
     """Recompute all named extents and ABI shapes from the saved module."""
     parsed = layout(module)
