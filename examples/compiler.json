@@ -253,6 +253,7 @@
   {"function": "cc_memo_set2", "module": "codegen_c_storage.goose", "proofs": "memo/set", "contracts": "memo/set/conditions.json"},
   {"function": "cc_memo_set_bool", "module": "codegen_c_storage.goose", "proofs": "memo/boolean", "contracts": "memo/boolean/conditions.json"},
   {"function": "cc_memo_get2", "module": "codegen_c_storage.goose", "proofs": "memo/cc", "contracts": "memo/cc/conditions.json"},
+  {"function": "cc_needs_clone", "module": "codegen_c.goose", "proofs": "memo/needs_clone", "contracts": "memo/needs_clone/conditions.json"},
   {"function": "cc_image_type", "module": "codegen_c_storage.goose", "proofs": "memo/image_type", "contracts": "memo/image_type/conditions.json"},
   {"function": "cc_variable_enum_image", "module": "codegen_c_storage.goose", "proofs": "memo/variable_enum_image", "contracts": "memo/variable_enum_image/conditions.json"},
   {"function": "cc_image_fields", "module": "codegen_c_storage.goose", "proofs": "memo/image_fields", "contracts": "memo/image_fields/conditions.json"},

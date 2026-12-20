@@ -5,21 +5,10 @@ import ./CodeSplit.bend as A
 import ./ImageCode.bend as I
 import ./SizeCode.bend as D
 
-# The same classifier is a complete program and a child of the
-# enum test. The proofs below check the chosen code in its context.
-def candidate(c: W.Code) -> W.Code:
-  match c:
-    case W.If32{W.Step{_,W.Step{_,W.Call{_,_,body,_}}},_,_}: body
-    case _: W.End{}
-
-def select(+c: W.Code) -> W.Code:
-  match c:
-    case W.Block{W.Block{a,b},t}: W.Block{W.Block{a,b},t}
-    case W.Block{body,_}: candidate(A.after(10n,body))
-    case _: W.End{}
-
+# The classifier can be the entry point or a child of an enum or layout
+# query. Each caller proves that this body is the one at its call site.
 def raw() -> W.Code:
-  select(T.code())
+  T.image_type_body()
 
 def main() -> W.Code:
   A.body(raw())

@@ -528,8 +528,11 @@ def inspect(bend, run, source, modules, expected):
         if "Target.bend" in modules:
             # Drop encoding laws and unrecovered proof holes. Use only
             # the emitted instruction bodies and the argument layout.
+            # Keep the finite leaves of nested queries and the executable
+            # fragments of split encodings, without any byte proofs.
             code = re.findall(
-                r"^def (?:code|callee\d+|inputs)\(.*\n(?:  .*\n)+",
+                r"^def (?:(?:code|callee\d+)(?:_(?:first|second|part\d+|rest\d+))?|return\d+|inputs)"
+                r"\(.*\n(?:  .*\n)+",
                 modules["Target.bend"],
                 re.MULTILINE,
             )

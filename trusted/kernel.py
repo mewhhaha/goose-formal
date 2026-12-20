@@ -11,7 +11,7 @@ import subprocess
 from . import reference
 from .capture import TYPES, nested_queries, search_parameter, walk_parameter
 from .contracts import read_contracts, render, return_value
-from .layout import audit_layout, describe
+from .layout import aggregate_loops, audit_layout, describe
 
 
 VERDICT = "ALL PROOFS CHECK"
@@ -93,7 +93,7 @@ def audit_queries(kernel, target, callees):
         if "nested" in target:
             raise ValueError("empty nested query binding")
         return {}
-    if (target.get("recursive") or target.get("index_encoding") != "uleb2"
+    if (target.get("index_encoding") != "uleb2"
             or "scratch_bytes" in target or target.get("result_abi")
             or type(nested) is not list or any(type(i) is not int or not 0 <= i < 16384 for i in nested)
             or len(set(nested)) != len(nested)):
@@ -104,7 +104,8 @@ def audit_queries(kernel, target, callees):
     for i in nested:
         callee = callees.get(i)
         if (not callee or callee.get("runtime") or callee.get("result_abi")
-                or callee["parameters"] != target["parameters"] or len(callee["parameters"]) != 2
+                or callee["parameters"] != (target["parameters"][:2] if target.get("recursive") else target["parameters"])
+                or len(callee["parameters"]) != 2
                 or callee["parameters"][1] != "i64" or callee["results"] not in (["bool"], ["i64"])):
             raise ValueError("invalid nested recursive signature")
         counts[i] = 2 if callee["results"] == ["bool"] else 1
@@ -121,6 +122,12 @@ def audit_queries(kernel, target, callees):
             raise ValueError("missing nested direct self call")
     if (f"\nTarget_3a_queries : (List -.Q2 -Wasm_3a_Immediate) =\n  {vector(indices)}\n" not in kernel):
         raise ValueError("nested query indices differ from the execution binding")
+    if target.get("recursive"):
+        # The aggregate makes one call to each nested query. In preorder
+        # this contributes the entry followed by that query's own leaves.
+        if (target["results"] != ["bool"] or sorted(counts.values()) != [1, 2]
+                or any(target["calls"].count([i, 2]) != count + 1 for i, count in counts.items())):
+            raise ValueError("invalid recursive aggregate query binding")
     return counts
 
 
@@ -139,22 +146,29 @@ def audit_links(kernel, module, target):
     remaining = dict.fromkeys(nested, 0)
     if recursive:
         search = target["results"] == ["bool"]
+        arity = 3 if nested else 2
         if (recursive is not True or target.get("index_encoding") != "uleb2"
                 or type(main) is not int or not 0 <= main < 16384
-                or len(target["parameters"]) != 2 or target["parameters"][1] != "i64"
+                or len(target["parameters"]) != arity or target["parameters"][1:] != ["i64"] * (arity - 1)
                 or target["results"] not in (["i64"], ["bool"])
                 or target.get("result_abi") or "scratch_bytes" in target
-                or target["calls"].count([main, 2]) != (2 if search else 1)):
+                or target["calls"].count([main, arity]) != (4 if nested else 2 if search else 1)):
             raise ValueError("invalid recursive function binding")
+        if nested:
+            aggregate_loops(module[target["instruction_offset"]:target["end_offset"]], main)
         # This leaf stands only for the current function. Its real bytes
         # are checked by audit_encoding on the root. W.recursive gets
         # exactly the same two digits, even when the child is never reached.
         index = constructor("Wasm_3a_Groups", nat(main & 127), nat(main >> 7))
         theorem = ("Target_3a_backedge : {(Encode_3a_self__call Target_3a_code +Target_3a_recursion "
                    "+(.False, ())) == (.True, ()) : Bool} =")
+        if nested:
+            theorem = ("Target_3a_backedge : {(Encode_3a_depth__edge Target_3a_code +Target_3a_recursion) "
+                       "== (.True, ()) : Bool} =")
         if theorem not in kernel.splitlines():
             raise ValueError("missing direct field-loop self call")
-        if search and ("Target_3a_direct : {(Encode_3a_direct__child Target_3a_code +Target_3a_recursion) "
+        direct = "depth" if nested else "direct"
+        if search and (f"Target_3a_direct : {{(Encode_3a_{direct}__child Target_3a_code +Target_3a_recursion) "
                        "== (.True, ()) : Bool} =") not in kernel.splitlines():
             raise ValueError("missing direct non-loop self call")
         if (f"\nTarget_3a_recursion : Wasm_3a_Immediate =\n  {index}\n" not in kernel or
@@ -273,32 +287,47 @@ def audit_tree(kernel, source, functions):
     if [fn["index"] for fn in functions] != list(range(len(functions))):
         raise ValueError("invalid captured function order")
     expected = {"tree", *(f"body{i}" for i in range(1, len(functions)))}
-    helpers, regions = {}, set()
+    helpers, regions = {}, {}
     for i, fn in enumerate(functions):
         if "fold" not in fn:
             continue
-        # A region takes exactly one expression. Permit the application
-        # only in its owning function and only to that function's fold.
-        region, fold = f"region{i}", f"fold{i}"
-        regions.add(region)
-        expected.update((region, fold, f"step{i}", f"gate{i}"))
-        helpers[region] = {"fields": "x0"}
-        helpers[fold] = {f"{h}{i}()": f"Capture_3a_{h}{i}" for h in ("gate", "step")}
+        # Permit only the owning function's exact tuple of traversals.
+        # The three branches must use distinct arguments in source order.
+        region = f"region{i}"
+        suffixes, names = [str(i)], ["fields"]
+        if "branches" in fn["fold"]:
+            if i != 0 or len(fn["fold"]["branches"]) != 3:
+                raise ValueError("invalid aggregate field traversals")
+            suffixes, names = ["0a", "0b", "0c"], ["fields", "variants", "items"]
+        expected.add(region)
+        regions[region] = ", ".join(f"{name}: G.Expr" for name in names)
+        helpers[region] = {name: f"x{j}" for j, name in enumerate(names)}
+        for suffix in suffixes:
+            expected.update((f"fold{suffix}", f"step{suffix}", f"gate{suffix}"))
+            helpers[f"fold{suffix}"] = {f"{h}{suffix}()": f"Capture_3a_{h}{suffix}" for h in ("gate", "step")}
+        actual = ", ".join(f"fold{suffix}()" for suffix in suffixes)
+        args = " ".join(f"Capture_3a_fold{suffix}" for suffix in suffixes)
         helpers[f"body{i}" if i else "tree"] = {
-            f"{region}({fold}())": f"(Capture_3a_{region} Capture_3a_{fold})"}
+            f"{region}({actual})": f"(Capture_3a_{region} {args})"}
     program, sep, _ = source.partition("\n\ndef inputs(")
     header, *definitions = program.split("\n\n")
     if not sep or header != "import Base\nimport ./Semantics.bend as S\nimport ./Goose.bend as G":
         raise ValueError("unexpected capture module")
     compiled = dict(re.findall(r"^Capture_3a_(\w+) : Goose_3a_Expr =\n  (.+)$", kernel, re.M))
-    opened = dict(re.findall(r"^Capture_3a_(\w+) : ∀x0 : Goose_3a_Expr -> Goose_3a_Expr =\n  λx0 => (.+)$",
-                             kernel, re.M))
-    if compiled.keys() != expected - regions or opened.keys() != regions:
+    opened = {}
+    for arity in (1, 3):
+        types = "".join(f"∀x{i} : Goose_3a_Expr -> " for i in range(arity))
+        binders = "".join(f"λx{i} => " for i in range(arity))
+        for name, term in re.findall(rf"^Capture_3a_(\w+) : {types}Goose_3a_Expr =\n  {binders}(.+)$", kernel, re.M):
+            if name not in regions or len(helpers[name]) != arity or name in opened:
+                raise ValueError("unexpected captured traversal signature in BendTT")
+            opened[name] = term
+    if compiled.keys() != expected - regions.keys() or opened.keys() != regions.keys():
         raise ValueError("unexpected captured functions in BendTT")
     compiled.update(opened)
     for definition in definitions:
-        match = re.fullmatch(r"def (\w+)\((fields: G\.Expr)?\) -> G\.Expr:\n  (.+)", definition, re.S)
-        if not match or match[1] not in expected or bool(match[2]) != (match[1] in regions):
+        match = re.fullmatch(r"def (\w+)\(([^()]*)\) -> G\.Expr:\n  (.+)", definition, re.S)
+        if not match or match[1] not in expected or match[2] != regions.get(match[1], ""):
             raise ValueError("unexpected captured function definition")
         name, _, body = match.groups()
         expected.remove(name)
@@ -695,6 +724,13 @@ def audit_inputs(kernel, signature, capture, function, target):
         search = root.get("descent")
         if ("recursive" in target) != (fold is not None or search is not None):
             raise ValueError("recursive binding does not match the source traversal")
+        if fold is not None and queries:
+            branches = fold.get("branches", [])
+            if (fold.get("depth") != 2 or type(fold.get("array")) is not int
+                    or len(branches) != 3 or len({b["loop"] for b in branches}) != 3
+                    or len({fold["array"], *(b["target"] for b in branches)}) != 4
+                    or target["calls"].count([target["function_index"], 3]) != 4):
+                raise ValueError("recursive aggregate differs from the source traversal")
         if search is not None and (target["recursive"] is not True or not projected or revision is not None
                 or root.get("walk") != [0, search["links"]] or search["keys"] == search["links"]
                 or len(set(search["targets"])) != 2 or root["params"] != [projected["id"], 5]
@@ -702,8 +738,10 @@ def audit_inputs(kernel, signature, capture, function, target):
             raise ValueError("wrong recursive search receiver, key or traversal")
         if fold is not None and (target["recursive"] is not True or not projected or revision is None
                 or root.get("walk") != [0, fold["links"]] or revision == fold["links"]
-                or root["params"] != [projected["id"], 5] or root["results"] != [5]
-                or target["results"] != ["i64"]):
+                or root["params"] != [projected["id"], 5, *([5] if queries else [])]
+                or root["slots"] != ([0, 1, 2] if queries else [0, 1])
+                or root["results"] != ([1] if queries else [5])
+                or target["results"] != (["bool"] if queries else ["i64"])):
             raise ValueError("wrong recursive receiver, key or traversal")
     slice_edit = False
     if revision is not None and (type(revision) is not int or not projected or root["results"] not in ([], [1], [5])
@@ -1262,8 +1300,18 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                 if wasm.get("recursive"):
                     if walk is None or walk == index:
                         raise ValueError("missing independent field traversal bound")
-                    runner = (f"(Wasm_3a_recursive Target_3a_code {slots} x{m} Target_3a_recursion "
-                              f"x{index} {key} {entry} x{walk})")
+                    code = "Target_3a_code"
+                    if wasm.get("nested"):
+                        # Expand the two query bodies first. Each recursive
+                        # invocation uses the original type and link bounds.
+                        code = (f"(Wasm_3a_embedded {code} +Target_3a_queries "
+                                f"+(.Succ, ((Semantics_3a_rows x{index}), ())) "
+                                f"+(.Succ, ((Semantics_3a_rows x{walk}), ())))")
+                        runner = (f"(Wasm_3a_depth__query {code} {slots} x{m} Target_3a_recursion "
+                                  f"+x{index} {key} {entry} x{walk})")
+                    else:
+                        runner = (f"(Wasm_3a_recursive {code} {slots} x{m} Target_3a_recursion "
+                                  f"x{index} {key} {entry} x{walk})")
                 elif wasm.get("nested"):
                     if walk is None or walk == index:
                         raise ValueError("missing independent nested traversal bound")

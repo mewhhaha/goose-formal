@@ -58,7 +58,14 @@ def row_test(test, args, table):
 
 def ranked_layout(expr, args):
     """Check the two tables and resolve every ordinal against the captured projection."""
-    image = expr[0] == "ranked-image"
+    clone = expr[0] == "ranked-clone"
+    if clone:
+        require(len(expr) == 11, "ranked-clone expects a depth, image rules, tuple and owner modes")
+        depth, items, modes = expr[4], expr[9], expr[10]
+        require(type(depth) is str and depth in args and args[depth][0] == "i64" and depth != expr[3],
+                "expected a distinct signed depth parameter")
+        expr = expr[:4] + expr[5:9]
+    image = clone or expr[0] == "ranked-image"
     require(len(expr) == 7 + image,
             f"{expr[0]} expects types, nodes, key, containers, links and padding" +
             (", followed by an array rule" if image else ""))
@@ -94,6 +101,15 @@ def ranked_layout(expr, args):
                 "expected arrays with a separate kind tag, mode column, two mode tags, count and element")
         arrays = ("S.Elements", shape[1], rule[1], column(types, rule[2], False), *rule[3:5],
                   column(types, rule[5], False), column(types, rule[6], False))
+        if clone:
+            require(isinstance(items, list) and len(items) == 3 and items[0] == "tuple"
+                    and type(items[1]) is int and 0 <= items[1] <= 8191
+                    and items[1] not in (*tags[2:4], rule[1]), "expected a distinct tuple kind and first column")
+            require(isinstance(modes, list) and len(modes) == 3 and modes[0] == "owners"
+                    and all(type(m) is int and 0 <= m <= 8191 for m in modes[1:])
+                    and len(set(modes[1:] + rule[3:5])) == 4, "expected two distinct owner modes")
+            return "bit", ("G.RankedClone", *ts[1:], ns[2], args[key][1], args[depth][1], shape, arrays,
+                           items[1], column(types, items[2], False), *modes[1:])
         return "bit", ("G.RankedImage", *ts[1:], ns[2], args[key][1], shape, arrays)
     return "bit", ("G.RankedLayout", *ts[1:], ns[2], args[key][1], shape)
 
@@ -121,7 +137,7 @@ def condition(expr, args):
         return domain, ("G.Name", slot)
     require(isinstance(expr, list) and expr and isinstance(expr[0], str), "expected an expression")
     op = expr[0]
-    if op in ("ranked-layout", "ranked-image"):
+    if op in ("ranked-layout", "ranked-image", "ranked-clone"):
         return ranked_layout(expr, args)
     if op == "mask":
         require(len(expr) == 4 and type(expr[1]) is int and expr[1] in (8, 16, 32, 64),
@@ -369,7 +385,7 @@ def describe(expr):
         return json.dumps(expr)
     op = expr[0]
     operands = [describe(e) for e in expr[1:]]
-    if op in ("u64.ctz", "u64.shl", "u64.shr", "ranked-layout", "ranked-image", "containers",
+    if op in ("u64.ctz", "u64.shl", "u64.shr", "ranked-layout", "ranked-image", "ranked-clone", "tuple", "owners", "containers",
               "links", "arrays", "guarded-rows", "search-via", "via"):
         return f"{op}({', '.join(operands)})"
     if op in ("add-safe", "sub-safe", "mul-safe", "div-safe", "i64.add", "i64.sub", "i64.mul", "i64.div", "i64.rem", "u64.div", "u64.rem", "i64.shr", "i64.and"):

@@ -430,25 +430,34 @@ def links(code: W.Code, after: List<&2, Binding>) -> List<&2, Binding>:
 
 # Restrict the search to this body. The recursive leaf carries the
 # encoded index and its own arity, never the body of another callee.
-def site(c: W.Code, +idx: W.Immediate, +inside: Bool, +loops: Bool) -> Bool:
+def site_as(c: W.Code, +idx: W.Immediate, +arity: Nat, +inside: Bool, +loops: Bool) -> Bool:
   match c:
     case W.End{}: False{}
-    case W.Step{op,tail}: site(tail,idx,inside,loops)
+    case W.Step{op,tail}: site_as(tail,idx,arity,inside,loops)
     case W.Block{body,tail}:
-      Bool.or(site(body,idx,inside,loops),site(tail,idx,inside,loops))
+      Bool.or(site_as(body,idx,arity,inside,loops),site_as(tail,idx,arity,inside,loops))
     case W.Loop{+body,tail}:
-      Bool.or(site(body,idx,Bool.and(loops,W.single_edge(body,0n)),loops),site(tail,idx,inside,loops))
-    case W.Call{i,2n,W.End{},tail}:
-      Bool.or(Bool.and(inside,W.same_index(i,idx)),site(tail,idx,inside,loops))
-    case W.Call{i,n,body,tail}: site(tail,idx,inside,loops)
+      Bool.or(site_as(body,idx,arity,Bool.and(loops,W.single_edge(body,0n)),loops),site_as(tail,idx,arity,inside,loops))
+    case W.Call{i,n,W.End{},tail}:
+      Bool.or(Bool.and(Bool.and(inside,Nat.is_eq(n,arity)),W.same_index(i,idx)),site_as(tail,idx,arity,inside,loops))
+    case W.Call{i,n,body,tail}: site_as(tail,idx,arity,inside,loops)
     case W.IfVoid{yes,tail}:
-      Bool.or(site(yes,idx,inside,loops),site(tail,idx,inside,loops))
+      Bool.or(site_as(yes,idx,arity,inside,loops),site_as(tail,idx,arity,inside,loops))
     case W.IfElse{yes,no,tail}:
-      Bool.or(site(yes,idx,inside,loops),Bool.or(site(no,idx,inside,loops),site(tail,idx,inside,loops)))
+      Bool.or(site_as(yes,idx,arity,inside,loops),Bool.or(site_as(no,idx,arity,inside,loops),site_as(tail,idx,arity,inside,loops)))
     case W.If32{yes,no,tail}:
-      Bool.or(site(yes,idx,inside,loops),Bool.or(site(no,idx,inside,loops),site(tail,idx,inside,loops)))
+      Bool.or(site_as(yes,idx,arity,inside,loops),Bool.or(site_as(no,idx,arity,inside,loops),site_as(tail,idx,arity,inside,loops)))
     case W.If64{yes,no,tail}:
-      Bool.or(site(yes,idx,inside,loops),Bool.or(site(no,idx,inside,loops),site(tail,idx,inside,loops)))
+      Bool.or(site_as(yes,idx,arity,inside,loops),Bool.or(site_as(no,idx,arity,inside,loops),site_as(tail,idx,arity,inside,loops)))
+
+def site(c: W.Code, +idx: W.Immediate, +inside: Bool, +loops: Bool) -> Bool:
+  site_as(c,idx,2n,inside,loops)
+
+def depth_edge(c: W.Code, +idx: W.Immediate) -> Bool:
+  site_as(c,idx,3n,False{},True{})
+
+def depth_child(c: W.Code, +idx: W.Immediate) -> Bool:
+  site_as(c,idx,3n,True{},False{})
 
 def self_call(c: W.Code, +idx: W.Immediate, +inside: Bool) -> Bool:
   site(c,idx,inside,True{})

@@ -23,7 +23,7 @@ def initial(a: ABI) -> List<&2,List<&2,Nat>>:
     case Header{_,_,_,_,_,xs}: xs
 
 def headers(+a: ABI,xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>) -> W.Slot:
-  W.get(T.inputs(xs,ys,0n,addr(a,0n),addr(a,1n),addr(a,2n),addr(a,3n),addr(a,4n)),0n)
+  W.get(T.headers(xs,ys,0n,addr(a,0n),addr(a,1n),addr(a,2n),addr(a,3n),addr(a,4n)),0n)
 
 def owner(+a: ABI,xs: List<&2,List<&2,Nat>>) -> W.Slot:
   headers(a,xs,initial(a))
