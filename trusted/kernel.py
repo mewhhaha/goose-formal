@@ -1148,7 +1148,7 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
     predicate = not signature.get("reference") and signature.get("revision") is None and signature["results"] == [1]
     result = "(Maybe -.Q2 -Bool)" if predicate else "Semantics_3a_Value"
     payload = "Bool" if predicate else "Semantics_3a_Atom"
-    constructor = ".Some" if predicate else ".Semantics_3a_Good"
+    answer_tag = ".Some" if predicate else ".Semantics_3a_Good"
     first = signature.get("projected")
     records = [first, *first.get("others", [])] if first else []
     fields = [f for r in records for f in r["observed"]]
@@ -1181,7 +1181,7 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
         return f"(Semantics_3a_predicate {term})" if predicate else term
 
     def answers(term, i):
-        return f"{{{term} == ({constructor}, (x{i}, ())) : {result}}}"
+        return f"{{{term} == ({answer_tag}, (x{i}, ())) : {result}}}"
 
     def transfer(inputs, runner, reuse):
         i = len(inputs)
