@@ -1212,6 +1212,17 @@ def compiler_runtime(name, folder):
     elif name == "parse_find_ns_alias":
         import ns_alias
         ns_alias.check(folder)
+    elif name == "cc_self_relative_image":
+        import guard_capture
+        import guard_links
+        import guarded_cases
+        import guarded_layout
+        import guarded_writes
+        guard_capture.check(folder)
+        guard_links.check(folder)
+        guarded_cases.check(folder)
+        guarded_layout.check(folder)
+        guarded_writes.check(folder, fast=True)
     elif name in memo_updates.CASES:
         memo_updates.check(folder)
     elif name in ("life_has_bytes", "life_set_has_nonstatic", "life_has_class_root",
