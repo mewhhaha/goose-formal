@@ -79,15 +79,24 @@ def changed_constructor(ir):
     tag["symbol"], index["symbol"] = index["symbol"], tag["symbol"]
     rejected(ir, "insert", "wrong push initializer field")
     tag["symbol"], index["symbol"] = index["symbol"], tag["symbol"]
+
+    # A stale literal fails before the constructor is compared with the
+    # declaration. Give the changed value a matching token for that check.
     default = nodes[spare["right"]]
+    original = default["integer"], default["token"]
     default["integer"] = 1
+    rejected(ir, "insert", "signed integer differs from its token")
+    default["token"] = next(t["id"] for t in ir["tokens"] if t["text"] == "1")
     rejected(ir, "insert", "push default differs from declaration")
-    default["integer"] = 0
+    default["integer"], default["token"] = original
 
     # A missing '=' leaves every captured name and literal at its old
     # byte position. The declaration parser must still reject the edit.
     sources = syntax.collect(accepted.checked_rows, ir["sources"])
-    sources[0] = sources[0].replace(b"spare: i64 = 0", b"spare: i64   0")
+    syntax.check_syntax(accepted.evidence, accepted.checked_rows, sources)
+    source = ir["tokens"][default["token"]]["source"]
+    assert sources[source].count(b"spare: i64 = 0") == 1
+    sources[source] = sources[source].replace(b"spare: i64 = 0", b"spare: i64   0")
     try:
         syntax.check_syntax(accepted.evidence, accepted.checked_rows, sources)
     except ValueError as exc:
