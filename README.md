@@ -1048,12 +1048,25 @@ the first row's index. [`parse_coro_state_field`](examples/row_push/state_field)
 appends a name and two members. Each member links to its predecessor.
 The parser returns the last index. The proofs require signed i32 bounds
 on narrowed values and enough contiguous table space for all appended rows.
-Run `make m1-callers` to check the original 29 callers. The
-[standalone example](examples/row_push/packed) shows the same rule on
-a smaller Goose table.
+Run `make m1-callers` to check the original 29 callers.
+
+To try the same rule without compiling the selfhost tree, use the
+[packed row example](examples/row_push/packed). `revise_item` appends a row,
+writes its key and value, and returns the old table length. The contract
+requires the key to fit in an `i32`. From the repository root, verify the
+optimized Wasm body, replay the receipt, and run the Node.js checks.
+
+```sh
+example=examples/row_push/packed
+result=$(./gooxedo verify "$example/items.goose" revise_item "$example" \
+  --contracts "$example/conditions.json" --wasm -O2) &&
+receipt=$(printf '%s\n' "$result" | tail -n 1) &&
+./gooxedo replay "$receipt" --require-current &&
+node tests/wasm.mjs "$(dirname "$receipt")"
+```
 
 With a trusted selfhost checkout, run
-`./gooxedo optimizer build/module-.../module.json` on that receipt
+`./gooxedo optimizer build/module-.../module.json` on a compiler module receipt
 to [inspect the actual optimizer changes](docs/passes.md#checking-actual-optimizer-changes).
 It builds and runs a temporary instrumented compiler. The local checks
 cover 22,139 expression rewrites per build. At `-O2` they also match
