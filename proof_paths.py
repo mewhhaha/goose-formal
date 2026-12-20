@@ -620,7 +620,7 @@ import ./Assume.bend as U
         script.extend([*check.definitions, *check.helpers, f"def Safety.calls({binders}):\n{repeat}  {body}"])
     if expected is not None:
         desired = evaluate(book.invoke("expected", ()))
-        post = Search(book, params, "post")
+        post = Search(book, params, "post", predicate=capture.predicate)
         fault = wrap("Semantics_3a_Fault")
         term = post.obligation("L.returns", guarded(actual, fault), guarded(desired, fault))
         if entry:
@@ -655,7 +655,7 @@ import ./Assume.bend as U
         # machines must agree, including agreement on a fault.
         vs = [*names, *capture.record_pointers, *capture.table_pointers]
         ps = [*vs, "m"]
-        machine = Search(book, {**dict.fromkeys(ps, "Nat"), **params}, "part")
+        machine = Search(book, {**dict.fromkeys(ps, "Nat"), **params}, "part", predicate=capture.predicate)
         modulus = abstract("m")
         locals_ = book.invoke("Target_3a_inputs", tuple(map(abstract, vs)))
         code = book.invoke("Target_3a_code", ())
