@@ -8,7 +8,7 @@ struct Context { ir: IR, bindings: const Binding[:], function: Node, cell: i64 }
 root struct Work {
     ordinal: i64 = 0, row_push: bool = false, memory: bool = false, arithmetic: bool = false,
     revising: bool = false, stages: i64 = 0,
-    fold: i64 = -1, cursor: i64 = -1, acc: i64 = -1,
+    guarded_scan: bool = false, fold: i64 = -1, cursor: i64 = -1, acc: i64 = -1,
     search: i64 = -1, edges: i64 = 0, child_row: i64 = -1,
     row_argument: i64 = -1, byte_field: i64 = -1,
     pending: i64[>..], fields: i64[>..],
@@ -2692,6 +2692,184 @@ fn next_required(ir: IR, item: i64, kind: i64, parent: Node) -> i64 {
     return item;
 }
 
+// The first local is the signed cursor. Each remaining loop-carried
+// local is a Boolean. A break clears the resume bit, preserving every
+// assignment before it. Continue and fallthrough retain a live cursor.
+fn field_state(bs: const Binding[:], size: i64, again: bool, out: u8[>..]&) {
+    out.append(if again { "S.apply(~S.pair, S.bit(True{}), " } else { "S.apply(~S.pair, S.bit(False{}), " });
+    for i in 2..size {
+        if i+1 < size { out.append("S.apply(~S.pair, "); }
+        out.append(str("v", latest(bs, bs[i].symbol)));
+        if i+1 < size { out.append(", "); }
+    }
+    for i in 2..size { out.push(')'); }
+}
+
+// Compile a path using SSA versions of the scan locals. A branch with a
+// following statement may exit only through an explicit control transfer.
+// Read-only row borrows stay scoped to their branch, after any skip test.
+recursive fn field_path(ir: IR, f: Node, bs: Binding[>..]&, size: i64, scan: i64, id: i64,
+                        work: Work&, out: u8[>..]&) {
+    if id < 0 { field_state(bs, size, true, out); return; }
+    let n = ir.nodes[id];
+    if n.coerced >= 0 { reject(ir, n, "unexpected scan conversion"); }
+    if n.kind == N_BREAK || n.kind == N_CONTINUE {
+        if n.symbol != scan || n.ty != 0 || n.next >= 0 || n.left >= 0 || n.right >= 0 ||
+           n.first >= 0 || n.third >= 0 { reject(ir, n, "expected a transfer to the current scan"); }
+        field_state(bs, size, n.kind == N_CONTINUE, out);
+        return;
+    }
+    if n.kind == N_IF {
+        let yes = ir.nodes[next_required(ir, n.right, N_BLOCK, n)];
+        if n.ty != 0 || n.left < 0 || ir.nodes[n.left].ty != BOOL || yes.coerced >= 0 ||
+           yes.next >= 0 || yes.first < 0 || (n.third >= 0 && (n.next >= 0 || ir.nodes[n.third].kind != N_IF)) {
+            reject(ir, n, "expected a terminal scan branch");
+        }
+        if n.next >= 0 {
+            let exit = ir.nodes[yes.first];
+            if exit.kind != N_CONTINUE && exit.kind != N_BREAK { reject(ir, n, "expected a scan exit"); }
+        }
+        out.append("S.choose(");
+        expr(Context { ir, bs, f, -1 }, n.left, work, out);
+        out.append(", ");
+        field_path(ir, f, bs, size, scan, yes.first, work, out);
+        out.append(", ");
+        field_path(ir, f, bs, size, scan, if n.third >= 0 { n.third } else { n.next }, work, out);
+        out.push(')');
+        return;
+    }
+    var local = Binding { -1, -1 };
+    out.append("S.bind(");
+    if n.kind == N_VARIABLE && n.right >= 0 && n.symbol >= 0 && latest(bs, n.symbol) < 0 &&
+       (n.flags & (F_VAR | F_MULTI)) == 0 && n.ty == ir.nodes[n.right].ty &&
+       row_value(ir, ir.nodes[n.right]) >= 0 {
+        expr(Context { ir, bs, f, -1 }, n.right, work, out);
+        local = Binding { n.symbol, n.ty };
+    } else if n.kind == N_ASSIGN && n.integer == 36 {
+        local = local_assignment(Context { ir, bs, f, -1 }, n, -1, work, out);
+        if latest(bs[2..size], local.symbol) < 0 { reject(ir, n, "expected an update to a scan local"); }
+    } else { reject(ir, n, "expected a read-only field scan"); }
+    out.append(str(", +v", bs.len, " => "));
+    bs.push(local);
+    field_path(ir, f, bs, size, scan, n.next, work, out);
+    bs.pop();
+    out.push(')');
+}
+
+fn field_scan(c: Context, branch: Node, test: i64, start: i64, work: Work&, out: u8[>..]&) -> Binding {
+    let ir = c.ir;
+    let f = c.function;
+    let owner = ir.nodes[f.first];
+    if owner.next < 0 || ir.nodes[owner.next].ty != I64 || ir.nodes[owner.next].next >= 0 ||
+       branch.ty != 0 || branch.coerced >= 0 || work.shared.len != 0 || work.guarded_scan ||
+       work.fold >= 0 || c.cell >= 0 || latest(c.bindings, ir.nodes[owner.next].symbol) != 1 {
+        reject(ir, branch, "expected one guarded scan in a receiver query");
+    }
+    work.guarded_scan = true;
+    let k = work.ordinal;
+    var bs: Binding[>..] = [c.bindings[0], c.bindings[1]];
+    var item = branch.first;
+    while item >= 0 && ir.nodes[item].kind == N_VARIABLE {
+        let n = ir.nodes[item];
+        if n.symbol < 0 || latest(c.bindings, n.symbol) >= 0 || latest(bs, n.symbol) >= 0 ||
+           n.right < 0 || n.coerced >= 0 || n.ty != ir.nodes[n.right].ty ||
+           (n.flags & (F_VAR | F_MULTI)) != F_VAR ||
+           (bs.len == 2 && n.ty != I32 && n.ty != I64) || (bs.len > 2 && n.ty != BOOL) {
+            reject(ir, n, "expected a signed cursor and Boolean locals");
+        }
+        bs.push(Binding { n.symbol, n.ty });
+        item = n.next;
+    }
+    let scan = ir.nodes[next_required(ir, item, N_WHILE, branch)];
+    let body = ir.nodes[next_required(ir, scan.right, N_BLOCK, scan)];
+    let row = ir.nodes[next_required(ir, body.first, N_VARIABLE, body)];
+    let finish = ir.nodes[next_required(ir, scan.next, N_ASSIGN, branch)];
+    let lhs = ir.nodes[next_required(ir, finish.left, N_NAME, finish)];
+    let result = latest(c.bindings, lhs.symbol);
+    if bs.len < 4 || scan.ty != 0 || scan.coerced >= 0 || scan.third >= 0 || scan.left < 0 ||
+       ir.nodes[scan.left].ty != BOOL || body.ty != 0 || body.coerced >= 0 || row.right < 0 ||
+       row_value(ir, ir.nodes[row.right]) < 0 || finish.next >= 0 || finish.ty != 0 ||
+       finish.integer != 36 || finish.coerced >= 0 || finish.right < 0 || ir.nodes[finish.right].ty != BOOL ||
+       result < 0 || lhs.symbol < 0 || lhs.ty != BOOL || lhs.coerced >= 0 || c.bindings[result].ty != BOOL {
+        reject(ir, branch, "expected a guarded field scan and one Boolean result");
+    }
+    let decl = ir.nodes[next_required(ir, ir.symbols[lhs.symbol].declaration, N_VARIABLE, lhs)];
+    if (decl.flags & F_VAR) == 0 { reject(ir, lhs, "expected a mutable scan result"); }
+    let at = ir.nodes[row_value(ir, ir.nodes[row.right])];
+    check_row(ir, at);
+    let key = ir.nodes[next_required(ir, at.right, N_NAME, row)];
+    let slot, table = table_member(c, ir.nodes[at.left], work);
+    if key.symbol != bs[2].symbol || key.ty != bs[2].ty || slot != latest(c.bindings, owner.symbol) {
+        reject(ir, row, "expected the first row at the scan cursor in the receiver");
+    }
+
+    var prefix: u8[>..] = [];
+    prefix.append(out[start..]);
+    out.resize(start, 0);
+    let size = bs.len;
+    out.append(str("def move", k, "("));
+    for i in size {
+        if i > 0 { out.append(", "); }
+        out.append(str("+v", i, ": S.Value"));
+    }
+    out.append(") -> S.Value:\n  ");
+    field_path(ir, f, bs, size, item, body.first, work, out);
+    let local = Context { ir, bs, f, -1 };
+    for part in 2 {
+        if part == 0 {
+            out.append(str("\n\ndef done", k, "(+v0: S.Value, +v1: S.Value, +state: S.Value) -> S.Value:\n  "));
+        } else {
+            out.append(str("\n\ndef walk", k, "(n: Nat, +v0: S.Value, +v1: S.Value, +state: S.Value) -> S.Value:\n",
+                       "  match n:\n    case 0n: S.Fault{}\n    case 1n+fuel:\n      "));
+        }
+        for i in 2..size {
+            out.append(str("+v", i, " = "));
+            if i+1 < size { out.append("S.first("); }
+            for j in 2..i { out.append("S.second("); }
+            out.append("state");
+            for j in 2..i { out.push(')'); }
+            if i+1 < size { out.push(')'); }
+            out.append(if part == 0 { "\n  " } else { "\n      " });
+        }
+        if part == 0 {
+            expr(local, finish.right, work, out);
+        } else {
+            out.append("S.choose(");
+            expr(local, scan.left, work, out);
+            out.append(str(",\n        S.bind(move", k, "(v0, v1"));
+            for i in 2..size { out.append(str(", v", i)); }
+            out.append(str("), +next => S.choose(S.first(next),\n",
+                "          walk", k, "(fuel, v0, v1, S.second(next)), done", k, "(v0, v1, S.second(next)))),\n",
+                "        done", k, "(v0, v1, state))"));
+        }
+    }
+    out.append("\n\n");
+    out.append(prefix);
+    out.append(str("S.bind(S.choose(S.first(v", test, "), "));
+    var setup: Binding[>..] = [];
+    setup.append(c.bindings);
+    var init = branch.first;
+    for i in 2..size {
+        out.append("S.bind(");
+        expr(Context { ir, setup, f, -1 }, ir.nodes[init].right, work, out);
+        out.append(str(", +v", setup.len, " => "));
+        setup.push(bs[i]);
+        init = ir.nodes[init].next;
+    }
+    out.append(str("walk", k, "(S.visits(S.member(v0, ", table, "n)), v", slot, ", v1, "));
+    for i in 2..size {
+        if i+1 < size { out.append("S.apply(~S.pair, "); }
+        out.append(str("v", latest(setup, bs[i].symbol)));
+        if i+1 < size { out.append(", "); }
+    }
+    for i in 3..size { out.push(')'); }
+    out.append(")");
+    for i in 2..size { out.push(')'); }
+    out.append(str(", v", result, "), +v", c.bindings.len, " => "));
+    return c.bindings[result];
+}
+
+
 fn fold_slots(ir: IR, f: Node, bs: const Binding[:], id: i64, work: Work&, out: u8[>..]&) -> Binding {
     let iteration = ir.nodes[id];
     if work.fold >= 0 || (f.flags & 16) == 0 || iteration.left < 0 || ir.nodes[iteration.left].ty != BOOL ||
@@ -4567,7 +4745,10 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
             if n.third >= 0 || n.ty != 0 || ir.nodes[n.left].ty != BOOL ||
                 ir.nodes[n.right].kind != N_BLOCK { reject(ir, n, "expected a returning guard"); }
             let action = ir.nodes[n.right].first;
-            if action >= 0 && ir.nodes[action].kind == N_ASSIGN && ir.nodes[action].next < 0 {
+            if test >= 0 && !nested && field < 0 && choice_loop(ir, n.right) {
+                let changed = field_scan(c, ir.nodes[n.right], test, start, work, out);
+                bindings.push(changed);
+            } else if action >= 0 && ir.nodes[action].kind == N_ASSIGN && ir.nodes[action].next < 0 {
                 if field >= 0 && ir.nodes[action].left >= 0 && ir.nodes[ir.nodes[action].left].kind == N_MEMBER {
                     close += write_column(ir, f, bindings, ir.nodes[action], n.left, field, work, out);
                 } else {

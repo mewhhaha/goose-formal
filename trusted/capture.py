@@ -261,6 +261,11 @@ class Capture:
                             return (f"W.recursive({args}, {prefix}recursion(), "
                                     f"p{i}, {self.revision}n, {entry}, p{bound})")
                         if nested_queries(self.evidence["functions"]):
+                            if self.evidence["functions"][0].get("guarded_scan"):
+                                program = (f"W.embedded({prefix}code(), {prefix}queries(), "
+                                           f"1n+S.rows(p{i}), 1n+S.rows(p{bound}))")
+                                return (f"W.walk_framed({program}, {prefix}inputs({vals}), m, "
+                                        f"p{i}, {self.revision}n, {entry}, p{bound})")
                             return (f"W.nested_queries({args}, {prefix}queries(), "
                                     f"p{i}, {self.revision}n, {entry}, p{bound})")
                         return f"W.walk_framed({args}, p{i}, {self.revision}n, {entry}, p{bound})"
@@ -2992,6 +2997,148 @@ class Projection:
                 "expected the byte push builtin")
         return f"G.Push{{G.Name{{{slot}n}}, {self.term(args[1]['id'], scope)}}}"
 
+    def guarded_scan(self, fn, arm, outer, saved):
+        """A guarded local reduction with a cursor and Boolean flags.
+
+        Carry the cursor and flags together. A pure step yields (again,
+        state). The walk tests that bit before advancing, so break exits
+        with the updated flags without charging a further loop test.
+        """
+        get = lambda i: row(self.nodes, i)
+        entry = self.functions[fn["id"]]
+        items = list(chain(self.nodes, arm["first"]))
+        require(entry["index"] == 0 and "guarded_scan" not in entry
+                and arm["type_id"] == 0 and arm["next"] == arm["captures"] == arm["coerced_type"] == -1
+                and len(items) >= 4 and items[-2]["kind"] == 28 and items[-1]["kind"] == 36,
+                "expected a guarded field scan ending in a result assignment")
+        initial, loop, final = items[:-2], items[-2], items[-1]
+        scope = outer.copy()
+        starts = []
+        for pos, decl in enumerate(initial):
+            require(decl["kind"] == 10 and decl["type_id"] == get(decl["right"])["type_id"] == (1 if pos else 4)
+                    and decl["captures"] == -1 and not decl["flags"] & (1 << 23),
+                    "expected a signed cursor and Boolean scan flags")
+            value = self.term(decl["right"], scope)
+            starts.append((self.bind(fn, decl, 10, scope, mutable=True), value))
+        slots = [slot for slot, _ in starts]
+        cursor = slots[0]
+        gate, block = get(loop["left"]), get(loop["right"])
+        require(self.record(loop)["text"] == "while" and loop["type_id"] == 0
+                and loop["third"] == loop["captures"] == loop["coerced_type"] == -1
+                and block["kind"] == 11 and block["next"] == -1 and gate["kind"] == 19 and gate["type_id"] == 1
+                and get(gate["left"])["kind"] == 17 and get(gate["left"])["symbol"] == initial[0]["symbol"]
+                and get(gate["right"])["kind"] == 12 and get(gate["right"])["integer"] == 0
+                and gate["integer"] == 42, "expected a nonnegative signed field cursor")
+        self.record(block)
+        condition = self.term(gate["id"], scope)
+        actions = list(chain(self.nodes, block["first"]))
+        require(len(actions) >= 3 and actions[0]["kind"] == 10 and actions[1]["kind"] == 36,
+                "expected a borrowed row and an early link update")
+        local, advance = actions[:2]
+        inner = scope.copy()
+        node, borrow = self.bind_row(fn, local, inner)
+        table, borrowed = self.local_rows[local["symbol"]]
+        owner, field = self.walk_table(entry, table)
+        index = get(get(local["right"])["left"])
+        require(borrowed and not table.get("revise") and owner == entry["slots"][0]
+                and get(index["right"])["kind"] == 17 and get(index["right"])["symbol"] == initial[0]["symbol"],
+                "expected a borrow of the current link row")
+        target, value = self.local_assign(advance, inner)
+        link = get(advance["right"])
+        require(advance["integer"] == 36 and target == cursor and link["kind"] == 21
+                and get(link["left"])["kind"] == 18 and get(get(link["left"])["left"])["symbol"] == local["symbol"],
+                "expected the successor from the borrowed row")
+
+        def state(resume=None):
+            tree = f"G.Name{{{slots[-1]}n}}"
+            for slot in reversed(slots[:-1]):
+                tree = f"G.Pair{{G.Name{{{slot}n}}, {tree}}}"
+            return tree if resume is None else f"G.Pair{{G.Boolean{{{resume}{{}}}}, {tree}}}"
+
+        seen = set()
+        jumps = []
+        def sequence(items, scope, rest):
+            if not items:
+                return rest
+            n, *tail = items
+            require(n["id"] not in seen and n["coerced_type"] == n["captures"] == -1,
+                    "invalid or repeated scan statement")
+            seen.add(n["id"])
+            token = self.record(n)
+            if n["kind"] in (34, 35):
+                keyword = "break" if n["kind"] == 34 else "continue"
+                require(not tail and token["text"] == keyword and n["symbol"] == loop["id"]
+                        and n["type_id"] == 0 and n["left"] == n["right"] == n["first"] == n["third"] == -1,
+                        "expected a jump to the current scan")
+                jumps.append(n["id"])
+                return state("False" if n["kind"] == 34 else "True")
+            if n["kind"] == 10:
+                require(not n["flags"] & (1 | (1 << 23)) and n["type_id"] == get(n["right"])["type_id"],
+                        "expected an immutable scan binding")
+                if n["type_id"] in TYPES:
+                    init = self.term(n["right"], scope)
+                    slot = self.bind(fn, n, 10, scope)
+                else:
+                    slot, init = self.bind_row(fn, n, scope)
+                return f"G.Let{{{slot}n, {init}, {sequence(tail, scope, rest)}}}"
+            if n["kind"] == 36:
+                slot, init = self.local_assign(n, scope)
+                require(slot in slots[1:] and n["integer"] == 36, "expected a scan flag assignment")
+                return f"G.Let{{{slot}n, {init}, {sequence(tail, scope, rest)}}}"
+            require(n["kind"] == 27 and n["type_id"] == 0 and get(n["left"])["type_id"] == 1,
+                    "expected a local scan guard")
+            test = self.term(n["left"], scope)
+            after = sequence(tail, scope.copy(), rest)
+
+            def branch(id_, alternative=False):
+                child = get(id_)
+                if alternative and child["kind"] == 27:
+                    require(child["next"] == -1, "unexpected continuation after else-if")
+                    return sequence([child], scope.copy(), after)
+                self.record(child)
+                require(child["kind"] == 11 and child["next"] == -1, "expected a scan block")
+                return sequence(list(chain(self.nodes, child["first"])), scope.copy(), after)
+
+            yes = branch(n["right"])
+            no = branch(n["third"], True) if n["third"] >= 0 else after
+            return f"G.If{{{test}, {yes}, {no}}}"
+
+        actions = sequence(actions[2:], inner, state("True"))
+        step = f"G.Let{{{node}n, {borrow}, G.Let{{{cursor}n, {value}, {actions}}}}}"
+        result, finish = self.local_assign(final, scope)
+        require(result in {self.bindings[s]["slot"] for s in outer} and get(final["left"])["type_id"] == 1
+                and final["integer"] == 36, "expected a Boolean result assigned after the scan")
+
+        # Use a fresh alias to bound the scan by the input link table.
+        # The guard is allowed to revise the other table only.
+        tmp = len(self.bindings)
+        self.bindings[-1-loop["id"]] = {"slot": tmp, "type": "effect", "owner": fn["id"],
+                                         "name": None, "node": loop["id"]}
+        packed = f"G.Name{{{tmp}n}}"
+        part = packed
+        bindings = []
+        for j, slot in enumerate(slots):
+            bindings.append((slot,part if j == len(slots)-1 else f"G.First{{{part}}}"))
+            part = f"G.Second{{{part}}}"
+
+        def bind(items, tree):
+            for slot, init in reversed(items):
+                tree = f"G.Let{{{slot}n, {init}, {tree}}}"
+            return tree
+
+        test = bind(bindings[:1], condition)
+        move = bind(bindings, step)
+        finish = bind(bindings, finish)
+        # This fragment contains only reads and local flag assignments.
+        # Projecting the same move into stop, exit and next has no effects.
+        stop = f"G.Not{{G.First{{{move}}}}}"
+        step = f"G.Second{{{move}}}"
+        found = bind([(tmp, step)], finish)
+        walk = f"G.Walk{{{saved}n, {field}n, {tmp}n, {test}, {stop}, {found}, {step}, {finish}}}"
+        entry["guarded_scan"] = {"loop": loop["id"], "slots": slots, "owner": saved, "state": tmp,
+                                 "result": result, "jumps": jumps}
+        return result, f"G.Block{{{bind(starts, bind([(tmp, state())], walk))}}}"
+
     def loop_seed(self, decl):
         # A plain local can also precede another local. Only consume
         # both here if they really introduce a two-variable while loop.
@@ -3119,13 +3266,23 @@ class Projection:
             elif n["kind"] == 27 and n["third"] == -1 and n["type_id"] == 0:
                 require(row(self.nodes, n["left"])["type_id"] == 1, "non-boolean guard")
                 guard = row(self.nodes, n["left"])
+                before_guard = len(prefixes)
                 cond = (self.query_value(fn, guard, scope, prefixes) if self.changes_receiver(fn, guard)
                         else self.term(n["left"], scope))
                 branch = row(self.nodes, n["right"])
                 self.record(branch)
                 require(branch["kind"] == 11, "expected guard block")
                 action = row(self.nodes, branch["first"])
-                if action["kind"] == 36 and action["next"] == -1:
+                if (fn["id"] in self.revising and action["kind"] == 10 and self.choice_loop(branch)
+                        and not nested and n["next"] != statements[-1]["id"]):
+                    saved = len(self.bindings)
+                    owner = self.functions[fn["id"]]["slots"][0]
+                    self.bindings[-1-n["id"]] = {"slot": saved, "type": "effect", "owner": fn["id"],
+                                                 "name": None, "node": n["id"]}
+                    slot, updated = self.guarded_scan(fn, branch, scope, saved)
+                    prefixes.insert(before_guard, f"G.Let{{{saved}n, G.Name{{{owner}n}},")
+                    prefixes.append(f"G.Let{{{slot}n, G.If{{{cond}, {updated}, G.Name{{{slot}n}}}},")
+                elif action["kind"] == 36 and action["next"] == -1:
                     slot, previous, updated = self.update(action, scope, (fn, None))
                     prefixes.append(f"G.Let{{{slot}n, G.If{{{cond}, {updated}, {previous}}},")
                 else:
