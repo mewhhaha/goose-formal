@@ -58,10 +58,12 @@ def row_test(test, args, table):
 
 def ranked_layout(expr, args):
     """Check the two tables and resolve every ordinal against the captured projection."""
-    image = expr[0] == "ranked-image"
-    require(len(expr) == 7 + image,
+    region = expr[0] == "ranked-region"
+    image = region or expr[0] == "ranked-image"
+    require(len(expr) == 7 + image + 2 * region,
             f"{expr[0]} expects types, nodes, key, containers, links and padding" +
-            (", followed by an array rule" if image else ""))
+            (", followed by an array rule" if image else "") +
+            (", tuple and width cache" if region else ""))
     _, types, nodes, key, tags, links, pad = expr[:7]
     ty, ts = condition(types, args)
     ny, ns = condition(nodes, args)
@@ -94,6 +96,22 @@ def ranked_layout(expr, args):
                 "expected arrays with a separate kind tag, mode column, two mode tags, count and element")
         arrays = ("S.Elements", shape[1], rule[1], column(types, rule[2], False), *rule[3:5],
                   column(types, rule[5], False), column(types, rule[6], False))
+        if region:
+            product, cache = expr[8:]
+            require(isinstance(product, list) and len(product) == 3 and product[0] == "tuple"
+                    and type(product[1]) is int and 0 <= product[1] <= 8191
+                    and len({*tags[2:4], rule[1], product[1]}) == 4,
+                    "expected tuple with a separate kind tag and a first column")
+            require(isinstance(cache, list) and len(cache) == 5 and cache[0] == "width-cache"
+                    and type(cache[2]) is str and type(cache[3]) is int and 0 <= cache[3] < 32,
+                    "expected width-cache with a tag, u32 flags, bit position and width")
+            flag = (*types[1:], cache[2])
+            require(flag in args and args[flag][0] == "word" and cache[1] != cache[4],
+                    "expected a flags column and distinct tag and width columns")
+            memo = ("S.WidthColumns", column(types, cache[1], True), args[flag][1],
+                    cache[3], column(types, cache[4], True))
+            return "bit", ("G.RankedRegion", *ts[1:], ns[2], args[key][1], shape, arrays,
+                           product[1], column(types, product[2], False), memo)
         return "bit", ("G.RankedImage", *ts[1:], ns[2], args[key][1], shape, arrays)
     return "bit", ("G.RankedLayout", *ts[1:], ns[2], args[key][1], shape)
 
@@ -121,7 +139,7 @@ def condition(expr, args):
         return domain, ("G.Name", slot)
     require(isinstance(expr, list) and expr and isinstance(expr[0], str), "expected an expression")
     op = expr[0]
-    if op in ("ranked-layout", "ranked-image"):
+    if op in ("ranked-layout", "ranked-image", "ranked-region"):
         return ranked_layout(expr, args)
     if op == "mask":
         require(len(expr) == 4 and type(expr[1]) is int and expr[1] in (8, 16, 32, 64),
@@ -370,7 +388,7 @@ def describe(expr):
     op = expr[0]
     operands = [describe(e) for e in expr[1:]]
     if op in ("u64.ctz", "u64.shl", "u64.shr", "ranked-layout", "ranked-image", "containers",
-              "links", "arrays", "guarded-rows", "search-via", "via"):
+              "links", "arrays", "ranked-region", "tuple", "width-cache", "guarded-rows", "search-via", "via"):
         return f"{op}({', '.join(operands)})"
     if op in ("add-safe", "sub-safe", "mul-safe", "div-safe", "i64.add", "i64.sub", "i64.mul", "i64.div", "i64.rem", "u64.div", "u64.rem", "i64.shr", "i64.and"):
         return f"{op}({operands[0]}, {operands[1]})"

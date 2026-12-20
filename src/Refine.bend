@@ -709,6 +709,9 @@ def execute_simulation(e, env, m):
     case G.RankedLayout{record, types, nodes, key, shape}:
       +owner = G.lookup(env,record)
       refl(S.ranked_layout(shape,S.member(owner,nodes),S.member(owner,types),G.lookup(env,key)))
+    case G.RankedRegion{record,types,nodes,key,shape,arrays,tuple,first,memo}:
+      +owner = G.lookup(env,record)
+      refl(S.region_entry(shape,arrays,tuple,first,memo,S.member(owner,nodes),S.member(owner,types),G.lookup(env,key)))
     case G.RankedImage{record, types, nodes, key, shape,arrays}:
       +owner = G.lookup(env,record)
       refl(S.ranked_image(shape,arrays,S.member(owner,nodes),S.member(owner,types),G.lookup(env,key)))
@@ -730,6 +733,10 @@ def execute_simulation(e, env, m):
       refl(S.grow_scalar(G.lookup(env,array),G.lookup(env,target)))
     case G.Loop{limit, out, state, body}:
       Unit{}
+    case G.RankedTree{record,keys,links,body}:
+      Unit{}
+    case G.Expanded{body}:
+      execute_simulation(body,env,m)
     case G.Ranked{record,keys,links,body}:
       Unit{}
     case G.Recur{}:
