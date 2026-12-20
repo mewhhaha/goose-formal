@@ -137,11 +137,33 @@ def execute(+check: Bool,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,Li
        R.result(B.policy(check,p),xs,ys,i) : S.Value}
   induction(check,S.schedule(depth,links),True{},V.Tuples{},p,xs,S.rows(ys),L.schedule(depth,links))(ys,i,G.EmptyEnv{},{==},ok)
 
+# Compare the prepared syntax and the argument frame before evaluation.
+# Direct conversion at S.Value would unfold all three nested programs.
+def project(+actual: G.Expr,+env: G.Env,+p: S.Policy,+body: G.Expr,+scope: G.Env,+q: S.Policy,
+            +xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,
+            syntax: {G.Block{body} == G.prepare(actual,env) : G.Expr},args: {scope == env : G.Env},
+            policy: {q == p : S.Policy},done: {G.execute(body,scope,q) == R.result(q,xs,ys,i) : S.Value}) ->
+  {G.eval(actual,env,p) == R.result(p,xs,ys,i) : S.Value}:
+  %syntax : {G.execute(_,env,p) == R.result(p,xs,ys,i) : S.Value}
+  %args : {G.execute(body,_,p) == R.result(p,xs,ys,i) : S.Value}
+  %policy : {G.execute(body,scope,_) == R.result(_,xs,ys,i) : S.Value}
+  done
+
 def source(+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
   {G.eval(T.tree(),T.inputs(xs,ys,i),p) == R.result(p,xs,ys,S.bits64(i)) : S.Value}:
-  execute(False{},p,xs,ys,S.bits64(i),{==})
+  +d : Nat = 1n+S.rows(ys)
+  +n : Nat = 1n+S.rows(xs)
+  +j = S.bits64(i)
+  project(T.tree(),T.inputs(xs,ys,i),p,tree(False{},d,n,d),
+    W.input(V.receiver(xs,ys),S.word(j),G.EmptyEnv{}),B.policy(False{},p),xs,ys,j,
+    {==},{==},{==},execute(False{},p,xs,ys,j,{==}))
 
 def checked(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,
             ok: W.Need(True{},S.schedule(1n+S.rows(ys),1n+S.rows(xs)),1n,xs,ys,D.At{S.bits64(i)})) ->
   {G.eval(K.enforce(T.tree(),Q.rules()),T.inputs(xs,ys,i),S.Exact{}) == R.result(S.Exact{},xs,ys,S.bits64(i)) : S.Value}:
-  execute(True{},S.Exact{},xs,ys,S.bits64(i),ok)
+  +d : Nat = 1n+S.rows(ys)
+  +n : Nat = 1n+S.rows(xs)
+  +j = S.bits64(i)
+  project(K.enforce(T.tree(),Q.rules()),T.inputs(xs,ys,i),S.Exact{},tree(True{},d,n,d),
+    W.input(V.receiver(xs,ys),S.word(j),G.EmptyEnv{}),B.policy(True{},S.Exact{}),xs,ys,j,
+    {==},{==},{==},execute(True{},S.Exact{},xs,ys,j,ok))
