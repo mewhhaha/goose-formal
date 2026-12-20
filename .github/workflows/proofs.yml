@@ -22,7 +22,8 @@ jobs:
       matrix:
         suite: [Regression, Compiler]
     env:
-      REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+      CHANGE_HEAD: ${{ github.event.pull_request.head.sha || github.event.after }}
       GOOSE_REVISION: 2ac92981326333b71a1e6b3c911c69171c149cca
       GOOSEW: ${{ github.workspace }}/goose-to-wasm/build/bin/goosew
       SELFHOST: ${{ github.workspace }}/goose-to-wasm/selfhost
@@ -34,13 +35,37 @@ jobs:
         shell: bash
         working-directory: goose-formal
     steps:
-      - name: Check out the exact revision and its history for the coverage comparison
+      - name: Check out the proposed merge or pushed main commit and its history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ env.REVISION }}
+          ref: ${{ github.sha }}
           path: goose-formal
           persist-credentials: false
           fetch-depth: 0
+
+      - name: Verify and record the tested tree
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -n "$BASE"
+          test -n "$CHANGE_HEAD"
+          case "$GITHUB_EVENT_NAME" in
+            pull_request)
+              # The synthetic merge must have exactly the event base and head, in order.
+              test "$(git show -s --format=%P HEAD)" = "$BASE $CHANGE_HEAD"
+              ;;
+            push)
+              test "$GITHUB_REF" = refs/heads/main
+              test "$GITHUB_SHA" = "$CHANGE_HEAD"
+              ;;
+            *) exit 1 ;;
+          esac
+          echo "Testing $GITHUB_SHA in run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT"
+          for role in BASE CHANGE_HEAD GITHUB_SHA; do
+            commit=${!role}
+            tree=$(git rev-parse --verify "$commit^{tree}")
+            printf -- '- %s commit `%s` tree `%s`\n' "$role" "$commit" "$tree" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
 
       - name: Check out the pinned compiler and its Wasm host
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -68,10 +93,8 @@ jobs:
           node-version: '24.22.1'
           package-manager-cache: false
 
-      - name: Verify revisions and prerequisites
+      - name: Verify the compiler revision and prerequisites
         run: |
-          echo "Testing $REVISION in run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT"
-          test "$(git rev-parse HEAD)" = "$REVISION"
           test "$(git -C ../goose-to-wasm rev-parse HEAD)" = "$GOOSE_REVISION"
           test -s "$SELFHOST/main.goose"
           test -s ../goose-to-wasm/host/web/threads.js
@@ -132,8 +155,6 @@ jobs:
 
       - name: Check coverage, specializations and negative compiler fixtures
         if: matrix.suite == 'Compiler'
-        env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           report=$(tail -n 1 build/ci/compiler.log)
           module=$(dirname "$report")/module.json
