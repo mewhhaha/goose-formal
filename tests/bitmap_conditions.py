@@ -3,11 +3,9 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import tempfile
 
 
-SCANS = ("life_next_live", "life_next_holder", "life_next_local_holder")
 SECOND_GROUP = [0] * 64 + [1]
 # Pin both arrays independently. A set bit after the last in-bounds word
 # must be rejected even when all the earlier summary bits are correct.
@@ -50,17 +48,3 @@ def {case}() ->
             shutil.copyfile(folder / f"{module}.bend", dest / f"{module}.bend")
         (dest / "Cases.bend").write_text(source)
         subprocess.run(["bend", "Cases.bend", "--verdict"], cwd=dest, check=True)
-
-
-def check(path):
-    module = Path(path)
-    if module.is_dir():
-        module /= "module.json"
-    roots = {f["function"]: f["root"] for f in json.loads(module.read_text())["functions"]}
-    for name in SCANS:
-        check_member(module.parent / f"function-{roots[name]}", name)
-    print(f"BendTT checked {len(CASES)} valid and invalid bitmap inputs for each of the three scans")
-
-
-if __name__ == "__main__":
-    check(sys.argv[1])

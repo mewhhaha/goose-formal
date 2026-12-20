@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from trusted import capture, syntax
+from trusted import capture, contracts, syntax
 
 
 PAIRS = {
@@ -34,6 +34,20 @@ def check_member(folder, name):
     fields = fn["projected"]["observed"]
     assert fn["function"] == name and tuple(f["name"] for f in fields) == PAIRS[name]
     assert fn["walk"] == [0, fields[1]["ordinal"]]
+
+    # A bitmap rule names two distinct scalar u64 arrays and the i64
+    # parameter. A record row can have a "value" column of the same type.
+    raw = (folder / "contracts.json").read_bytes()
+    rule, = json.loads(raw)
+    _, data, summary, after = rule["requires"]
+    assert rule["requires"] == ["bitmap", *(["field", "l", key] for key in PAIRS[name]), "after"]
+    contracts.parse_contracts(raw, saved)
+    for args in ((data, data, after), (data, summary, 0)):
+        bad = json.dumps([{**rule, "requires": ["bitmap", *args]}]).encode()
+        reject(lambda: contracts.parse_contracts(bad, saved), "bitmap expects distinct")
+    fields[0]["table"]["row"] = fn["projected"]["id"]
+    reject(lambda: contracts.parse_contracts(raw, saved), "bitmap expects distinct")
+    fields[0]["table"]["row"] = 9
 
     ir = {key: {row["id"]: row for row in rows[key]} for key in capture.TABLES}
     ir["pointer_bytes"] = rows["pointer_bytes"]
@@ -71,17 +85,3 @@ def check_member(folder, name):
     assert source[offset:offset + 1] == b"1"
     sources[token["source"]] = source[:offset] + b"2" + source[offset + 1:]
     reject(lambda: syntax.check_syntax(saved, rows, sources), "differs from source")
-
-
-def check(path):
-    module = Path(path)
-    if module.is_dir():
-        module /= "module.json"
-    roots = {f["function"]: f["root"] for f in json.loads(module.read_text())["functions"]}
-    for name in PAIRS:
-        check_member(module.parent / f"function-{roots[name]}", name)
-    print("Replayed three bitmap projections and rejected 15 changed IR rows and three source edits")
-
-
-if __name__ == "__main__":
-    check(sys.argv[1])

@@ -292,9 +292,48 @@ continue to later words in this case.
 
 The [compiler check](../tests/compiler.py) re-encodes all three
 lifetime scan bodies, including their nine `i64.ctz` instructions
-(`0x7a`). Calls in that encoding test are opaque. The five example
-bodies have execution proofs. The complete compiler scans still need
-their [traversal proofs](implementation-plan.md#lifetime-bitmaps).
+(`0x7a`). Calls in that encoding test are opaque. The [separate
+execution proof](../examples/bitmap/scan/BACKEND.bend) follows the
+linked address resolver in each optimized body.
+
+## Lifetime bitmap scans
+
+With the [pinned tools](../CONTINUE.MD#start-here), run `make bitmap-test`.
+To repeat the full checks on a saved batch, use
+`python3 tests/bitmap.py --module path/to/module.json`.
+
+| Function | Data words | Nonempty-word summary |
+| --- | --- | --- |
+| `life_next_live` | `live_bits` | `live_words` |
+| `life_next_holder` | `live_holder_bits` | `live_holder_words` |
+| `life_next_local_holder` | `local_holder_bits` | `local_holder_words` |
+
+The [specification](../src/BitmapSpec.bend) searches the data bits in
+ascending order strictly after the cursor. It uses the summary length
+as a recursion budget and derives eligible positions from the data.
+Under the [entry condition](contracts.md#bitmap-scans), each selected
+word is nonempty and in bounds. Its index fits u32, so the returned
+cell is below 2³⁸. The [mask proof](../src/BitmapMask.bend) preserves
+the entire eligible suffix. Each empty suffix advances the group by
+one and consumes one visit. The [loop invariant](../src/BitmapSafety.bend)
+keeps the group plus remaining visits at least the summary length,
+so exhaustion of the table returns −1 before the visit budget can fail.
+
+The [prefix](../src/BitmapPrefix.bend) and [loop](../src/BitmapWasm.bend)
+converge on the same result as the [wrapping source](../src/BitmapModulo.bend)
+even without the bitmap condition. The Wasm proof retains the checked
+inline array headers, both payloads, bounds checks and the empty
+forwarding list assumption (global 11 is zero). A shifted integer fed
+to `i64.add` uses the low 64 bits of the shift before addition.
+
+The [Node test](../tests/bitmap.mjs) exposes the private functions in
+the compiled module. It compares each result with a sorted list of set
+cells at two memory layouts, including transitions 63/64 and 4095/4096,
+partial groups, skipped groups and the maximum valid cursor. Additional
+checks redirect header reads, alter source and IR rows, and supply stale
+summaries. For each [changed load index](../tests/bitmap_loads.py), Node
+validates the changed module and BendTT checks the new encoding before
+rejecting the original execution lemma.
 
 ## Signed addition and subtraction
 
