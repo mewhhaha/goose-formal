@@ -490,8 +490,34 @@ Wasm truncations. The four functions have no entry preconditions.
 ./gooxedo batch examples/division/digits.goose examples/division/digits.json --complete --wasm -O2
 ```
 
-The backwards loop, scratch buffer and signed fallback in `cc_number`
-still require separate proofs.
+### Unsigned decimal scratch loop
+
+For the unsigned `cc_u64` writer, [DecimalCapacity](../tests/DecimalCapacity.bend)
+bounds every u64 by `10^20`. [DecimalLoop](../tests/DecimalLoop.bend) checks
+the one-byte return, including zero, and a backwards loop for positive
+inputs. With `k` places left the remaining magnitude is below `10^k`.
+Reading the suffix left to right from that magnitude recovers the input.
+Each checked store replaces exactly the last byte of the zero prefix.
+At exit the suffix is nonempty and has no leading zero.
+
+[DecimalMachine](../tests/DecimalMachine.bend) checks fragments of the
+optimized body, including both branches of the digit calculation and
+the jump past the scratch path. The frame takes 40 bytes for two arrays
+of 20 bytes each, within the existing 48-byte reference minimum.
+The [test](../tests/decimal_loop.py) reuses the compiler module from
+`cc_word_byte`. To run it separately, pass the `Module.wasm` from an
+optimized compiler receipt.
+
+```sh
+python3 tests/decimal_loop.py path/to/Module.wasm
+```
+
+The complete writer runs in Node. The typed loop is a separate lemma.
+Both source projections stop at the 20-byte initializer. Connecting it,
+the mutable locals, and the suffix append to the full target execution
+still requires a writer rule. This check adds no compiler receipt.
+Signed `cc_number`, including the signed minimum, and the 20 dependent
+callers remain separate obligations.
 
 ## Optimizer overflow checks
 

@@ -1338,6 +1338,12 @@ def compiler_runtime(name, folder):
     else:
         run("node", ROOT / "tests/wasm.mjs", folder)
 
+    # Reuse a checked codegen_c.goose module once per batch. The
+    # separate cc_u64 fragment checks do not add a certified root.
+    if name == "cc_word_byte":
+        import decimal_loop
+        decimal_loop.check(folder / "Module.wasm")
+
 
 def word_operators():
     import word_ops
