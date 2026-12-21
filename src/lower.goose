@@ -1935,6 +1935,85 @@ recursive fn emit_walk_actions(ir: IR, f: Node, bs: Binding[>..]&, id: i64, tail
     }
 }
 
+// Preserve the first (possibly masked) word separately from the reload
+// at the end of each trip. The cursor and current word are both live on
+// the backedge. Neither the reload nor the increment runs on a hit.
+fn emit_word_scan(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    let loop_node = scan_node(ir, decl.next, N_LOOP);
+    let body = scan_node(ir, loop_node.right, N_BLOCK);
+    let hit = scan_node(ir, body.first, N_IF);
+    let advance = scan_node(ir, hit.next, N_ASSIGN);
+    let done = scan_node(ir, advance.next, N_IF);
+    let reload = scan_node(ir, done.next, N_ASSIGN);
+    let group = scan_node(ir, advance.left, N_NAME);
+    let increase = scan_node(ir, advance.right, N_INTEGER);
+    let words = scan_node(ir, reload.left, N_NAME);
+    let row = scan_node(ir, reload.right, N_INDEX);
+    let selected = scan_node(ir, hit.right, N_BLOCK);
+    let found = scan_node(ir, selected.first, N_VARIABLE);
+    let exhausted = scan_node(ir, done.right, N_BLOCK);
+    if c.cell >= 0 || work.ordinal != 0 || work.revising ||
+       ir.nodes[c.function.left].ty != I64 || ir.nodes[c.function.left].next >= 0 ||
+       decl.ty != U64 || decl.symbol < 0 || (decl.flags & (F_VAR | F_MULTI)) != F_VAR ||
+       decl.right < 0 || ir.nodes[decl.right].ty != U64 || loop_node.ty != 0 ||
+       loop_node.left >= 0 || loop_node.first >= 0 || loop_node.third >= 0 || loop_node.next >= 0 ||
+       hit.left < 0 || hit.third >= 0 || hit.ty != 0 || ir.nodes[hit.left].ty != BOOL ||
+       done.left < 0 || done.third >= 0 || done.ty != 0 || ir.nodes[done.left].ty != BOOL ||
+       group.ty != I64 || group.symbol < 0 || advance.integer != 26 || increase.integer != 1 ||
+       reload.next >= 0 || reload.integer != 36 || !counter(words, decl.symbol, U64) ||
+       row.left < 0 || row.right < 0 || !counter(ir.nodes[row.right], group.symbol) ||
+       found.symbol < 0 || found.ty != I64 || found.right < 0 || ir.nodes[found.right].ty != I64 ||
+       (found.flags & (F_VAR | F_MULTI)) != 0 { reject(ir, loop_node, "expected a terminal table word scan"); }
+    let record, field = table_member(c, ir.nodes[row.left], work);
+    let cursor = latest(c.bindings, group.symbol);
+    if record != 0 || cursor < 0 || ir.nodes[c.function.first].next < 0 ||
+       ir.nodes[ir.nodes[c.function.first].next].ty != I64 ||
+       ir.nodes[ir.nodes[c.function.first].next].next >= 0 {
+        reject(ir, group, "expected a single table owner, an i64 input and a local cursor");
+    }
+    // Resolve every operand again in the scope of the three live values.
+    var bs: Binding[>..] = [];
+    bs.push(c.bindings[record]);
+    bs.push(c.bindings[cursor]);
+    bs.push(Binding { decl.symbol, decl.ty });
+    out.append("S.bind(");
+    expr(c, decl.right, work, out);
+    out.append(str(", +word => walk(S.visits(S.member(v0, ", field, "n)), v0, v", cursor, ", word"));
+    flag_args(work.shared, true, false, out);
+    for i in close + 2 { out.push(')'); }
+    var entry: u8[>..] = [];
+    entry.append(out[start..]);
+    out.resize(start, 0);
+    out.append("def walk(fuel: Nat");
+    loop_signature(work.shared, bs.len, out, true);
+    out.append("  match fuel:\n    case 0n: S.Fault{}\n    case 1n+n:\n      S.choose(");
+    let active = Context { ir, bs, c.function, -1 };
+    expr(active, hit.left, work, out);
+    out.append(", S.bind(");
+    expr(active, found.right, work, out);
+    out.append(str(", +v", bs.len, " => "));
+    bs.push(Binding { found.symbol, found.ty });
+    emit_result(Context { ir, bs, c.function, -1 }, found.next, work, out);
+    bs.pop();
+    out.append("), S.bind(");
+    let next = local_assignment(Context { ir, bs, c.function, -1 }, advance, -1, work, out);
+    out.append(str(", +v", bs.len, " => S.choose("));
+    bs.push(next);
+    let updated = Context { ir, bs, c.function, -1 };
+    expr(updated, done.left, work, out);
+    out.append(", ");
+    emit_result(updated, exhausted.first, work, out);
+    out.append(", S.bind(");
+    let change = local_assignment(updated, reload, -1, work, out);
+    if change.symbol != decl.symbol { reject(ir, reload, "wrong word assignment"); }
+    out.append(", +word => walk(n, v0, v3, word");
+    flag_args(work.shared, true, false, out);
+    out.append(")))))\n\n");
+    out.append(entry);
+    out.append("\n\n");
+}
+
 // A terminal while follows a table link. A terminal loop may instead
 // load an integer at the cursor and use that local in its exit test.
 // In either form the table length is only an unrolling budget.
@@ -4890,7 +4969,9 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
         } else if n.kind == N_VARIABLE && n.next >= 0 && f.first >= 0 && projected(ir, ir.nodes[f.first].ty) {
             let loop_node = ir.nodes[n.next];
             let body = if loop_node.kind == N_WHILE && loop_node.right >= 0 { ir.nodes[loop_node.right].first } else { -1 };
-            if body >= 0 && ir.nodes[body].kind == N_ASSIGN && ir.nodes[body].integer == 27 {
+            if loop_node.kind == N_LOOP && n.ty == U64 {
+                emit_word_scan(c, n, start, close, work, out);
+            } else if body >= 0 && ir.nodes[body].kind == N_ASSIGN && ir.nodes[body].integer == 27 {
                 emit_row_search(c, loop_node, id, start, close, work, out);
             } else { emit_walk(c, n, start, close, work, out); }
             return;

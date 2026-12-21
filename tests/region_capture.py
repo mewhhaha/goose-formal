@@ -1,11 +1,12 @@
 """Replay the three field folds and their nested image and preparation calls."""
+from copy import deepcopy
 import json
 from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from changes import checked_rows, reject_ir
-from trusted import capture, kernel, syntax
+from trusted import capture, contracts, kernel, syntax
 
 
 def challenge(ir, root, body, sources):
@@ -33,6 +34,8 @@ def challenge(ir, root, body, sources):
         (nodes[cache["left"]], "right", cast["left"]),
         (nodes[state["left"]], "right", cast["left"]),
         (cache, "symbol", state["symbol"]),
+        (state, "type_id", 6),
+        (state, "type_id", 9),
         (nodes[cast["left"]], "symbol", nodes[nodes[image["first"]]["next"]]["symbol"]),
         (mark, "integer", store["integer"]),
         (nodes[shift["right"]], "integer", 21),
@@ -96,6 +99,25 @@ def challenge(ir, root, body, sources):
     print(f"Rejected {len(literals)} altered nested literals against the original source")
 
 
+def check_flags(folder, evidence):
+    raw = (folder / "contracts.json").read_bytes()
+    contracts.parse_contracts(raw, evidence)
+    for ty in (6, 9):
+        changed = deepcopy(evidence)
+        fields = changed["functions"][0]["projected"]["observed"]
+        flags, = (c for f in fields for c in f["table"]["columns"] if c["name"] == "cc_memo_flags")
+        assert flags["type"] == 8
+        flags["type"] = ty
+        try:
+            contracts.parse_contracts(raw, changed)
+        except ValueError as exc:
+            if "expected a u32 flags column" not in str(exc):
+                raise
+        else:
+            raise AssertionError(f"accepted width-cache flags with type {ty}")
+    print("Rejected u8 and u64 flags in the width-cache contract")
+
+
 def audit(folder, functions):
     book = (folder / "Proof.bendtt").read_text()
     tree = (folder / "Capture.bend").read_text()
@@ -134,6 +156,7 @@ def check(path):
     assert {"cc_image_type", "cc_memo_prepare"} <= {f["function"] for f in functions}
     sources = {int(k): v.encode() for k, v in json.loads((folder / "Sources.json").read_bytes()).items()}
     syntax.check_syntax(body.evidence, body.checked_rows, sources)
+    check_flags(folder, body.evidence)
     challenge(ir, root, body, sources)
     audit(folder, functions)
 

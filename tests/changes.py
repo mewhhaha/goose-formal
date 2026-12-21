@@ -36,7 +36,7 @@ def reject_ir(ir, root, changes):
 
 
 def execution_probe(folder, case, goal):
-    """Check a linked writer's exact execution theorem with a new body.
+    """Check a linked execution theorem or one of its lemmas with a new body.
 
     Bend's front end can spend minutes printing the normal form of an
     incorrect symbolic result. Retain the checked theorem and every
@@ -44,7 +44,7 @@ def execution_probe(folder, case, goal):
     ask the same kernel that checked the receipt for the failing goal.
     """
     proof = reference.declarations((folder / "Proof.bendtt").read_text())
-    target = goal.replace("_", "__").replace(".", "_3a_") if "." in goal else f"BACKEND_3a_{goal}"
+    target = goal.replace("_", "__").replace(".", "_3a_", 1) if "." in goal else f"BACKEND_3a_{goal}"
     encoding = "Target_3a_encoding"
     code = "Target_3a_code"
     pending = [target, encoding]

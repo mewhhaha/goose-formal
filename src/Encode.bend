@@ -233,6 +233,8 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       66n <> 127n <> 133n <> 131n <> tail
     case W.Xor32{}:
       115n <> tail
+    case W.FrameAdd{size}:
+      65n <> positive(size,106n <> tail)
     case W.Large32{n}:
       65n <> positive(n, tail)
     case W.Small32{+n}:

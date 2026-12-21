@@ -568,7 +568,14 @@ class Checked:
             params = tuple((v[0], w) for v, w in zip(params, words))
             results = outputs
         self.bindings = {self.at(v)[1]: v["symbol"] for v in self.children(decl["first"])}
-        expected = self.at(decl), params, results, self.shape(decl["right"])
+        body = self.shape(decl["right"])
+        if "unreachable_return" in f:
+            # A terminal word scan has only returns and a backedge. The
+            # compiler also retains the detached return in its parse rows.
+            kind, brace, items = body
+            require(kind == "block" and items and items[-1][0] == "loop", "expected a terminal loop")
+            body = kind, brace, (*items, self.shape(f["unreachable_return"]))
+        expected = self.at(decl), params, results, body
         require(parsed == expected, f"{f['function']} differs from checked syntax")
         return [name] if exported else []
 

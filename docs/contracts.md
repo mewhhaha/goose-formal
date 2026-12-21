@@ -416,6 +416,27 @@ Its proof checks the helper's condition on precisely that path. The
 branches and allows the compiler to eliminate the second explicit
 index check. The machine still checks each memory access.
 
+## Bitmap scans
+
+The [first live cell](../examples/bitmap/scan/live.json) uses this rule.
+
+```json
+["bitmap", ["field", "l", "live_bits"], ["field", "l", "live_words"], "after"]
+```
+
+Both fields must be distinct observed arrays of scalar u64s on the same
+record. The [entry predicate](../src/Semantics.bend) checks both lengths
+fit u32 and every data word fits u64. For `n` data words there must be
+exactly `ceil(n / 64)` summary words. Bit `b` of summary word `g` is set
+if and only if `64*g + b < n` and the data word there is nonzero. This
+forces all padding bits clear. Two empty arrays are valid.
+
+The signed i64 parameter `after` may be −1 or any value from 0 through
+2⁶³−2, including positions beyond the last cell. The sentinel starts the
+search at zero. The upper bound lets the source add one without overflow.
+A stale summary fails the precondition. The compiler routine itself
+assumes consistency and does not validate it at run time.
+
 ## Following table links
 
 A table cell can supply the index of a later lookup. For instance, the
@@ -1031,6 +1052,7 @@ a parameter or a JSON array with the operation first.
 | `["<=", a, b]` and `<`, `>`, `>=`, `==`, `!=` | Compare natural magnitudes. Equality and inequality also accept two Booleans. |
 | `["negative", x]`, `["positive", x]` | Strict signed comparison of an i32 or i64 with zero |
 | `["linear-table", slots, rows]` | The [slot array](../examples/tables/probe) has a power-of-two length below 2^63, contains a zero, and every entry is a nonnegative i32 no larger than the row count |
+| `["bitmap", data, summary, after]` | [Consistent bitmap arrays and a valid signed cursor](#bitmap-scans) |
 | `["earlier", table, column]` | Every signed link is negative or points to a strictly earlier row |
 | `["acyclic", table, column, start, test]` | [The selected path](#paths-in-either-direction) stays in bounds and never repeats |
 | `["follow", table, column, start, test]` | Signed i64 endpoint for a [row test](#paths-in-either-direction). A missing row or a continuing cycle faults. |
@@ -1142,7 +1164,7 @@ checker matches each supplied summary with a member proof after
 identifying the exact overload. It reports entry requirements for
 direct calls from outside the checked code.
 
-Use [`--check-group`](../README.md#check-a-compiler-edit) on batch and
+Use [`--check-group`](../GUIDE.md#check-a-compiler-edit) on batch and
 replay to check a subset of a large module. Every captured descendant
 needs a member proof in that selection, with the same checks on
 preconditions, return summaries and cursor effects. Calls into the

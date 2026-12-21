@@ -12,10 +12,11 @@ import ./Semantics.bend as S
 import ./Capture.bend as C
 import ./Model.bend as M
 
-# Separate the two conversions at the capture boundary. The interpreter
-# need not normalize the expanded body while checking the recursive call.
+# Check preparation separately so stripping the outer block does not
+# require normalizing a complete query on symbolic input tables.
 def prepared(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
-  {G.prepare(C.tree(),C.inputs(xs,ys,i)) == G.Block{Q.tree(1n+S.rows(ys),1n+S.rows(xs))} : G.Expr}:
+  {G.prepare(C.tree(),C.inputs(xs,ys,i)) ==
+    G.Block{Q.tree(1n+S.rows(ys),1n+S.rows(xs))} : G.Expr}:
   {==}
 
 def input(xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>) -> S.Value:

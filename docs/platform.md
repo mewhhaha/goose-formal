@@ -45,7 +45,7 @@ at `-O2`. The unprofiled comparison below uses different build options.
 
 Use a trusted checkout of goose-to-wasm at
 `2ac92981326333b71a1e6b3c911c69171c149cca` and the compiler coverage
-archive produced by [make compiler](../README.md#measure-coverage-across-modules).
+archive produced by [make compiler](../GUIDE.md#measure-coverage-across-modules).
 Set `receipt` to its `module.json` path. The checker executes the two local
 compilers and builds a Linux probe using Clang, GNU C11, pthreads and
 a linker with `--gc-sections`. Use `--cc` to select the probe compiler.

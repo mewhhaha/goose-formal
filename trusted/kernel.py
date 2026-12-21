@@ -200,6 +200,19 @@ def audit_links(kernel, module, target):
     return {str(i): audit_encoding(kernel, module, entry, i) for i, entry in callees.items()}
 
 
+def audit_scratch(kernel, size):
+    # Bind the exact two digits for a larger aligned peak. Do not change
+    # the range of nat() used by byte and index checks.
+    if type(size) is int and 256 <= size < 8192 and size % 8 == 0:
+        pair = constructor("Wasm_3a_Groups", nat(size % 128), nat(size // 128))
+        value = f"(Wasm_3a_number {pair})"
+    else:
+        value = nat(size)
+    expected = f"{{(Encode_3a_scratch Target_3a_code) == {value} : Nat}}"
+    if f"Target_3a_scratch : {expected} =" not in kernel.splitlines():
+        raise ValueError("scratch reservation differs from the BendTT theorem")
+
+
 def constructor(label, *fields):
     value = "()"
     for field in reversed(fields):
@@ -1458,9 +1471,7 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False):
             checks["encoded_callees_sha256"] = audit_links(kernel, module, target)
         if "\nEncode_3a_scratch :" in kernel:
             size = target.get("scratch_bytes", 0)
-            expected = f"{{(Encode_3a_scratch Target_3a_code) == {nat(size)} : Nat}}"
-            if f"Target_3a_scratch : {expected} =" not in kernel.splitlines():
-                raise ValueError("scratch reservation differs from the BendTT theorem")
+            audit_scratch(kernel, size)
             checks["scratch_bytes"] = size
             if size and "\nEncode_3a_limits :" in kernel:
                 limits = target.get("frame_limits")

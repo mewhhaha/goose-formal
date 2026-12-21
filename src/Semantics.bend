@@ -1961,6 +1961,38 @@ law roundtrip64:
 def roundtrip64(bits):
   {==}
 
+# The summary describes the entire data table. Out-of-range positions in
+# its last group are clear, including when the last real word is empty.
+def bitmap_flags(n: Nat,+xs: List<&2,List<&2,Nat>>,+i: Nat) -> List<&2,Bool>:
+  match n:
+    case 0n: []
+    case 1n+k:
+      Bool.and(Nat.is_lt(i,rows(xs)),Nat.is_ne(cell(row_at(xs,i),0n),0n)) <> bitmap_flags(k,xs,1n+i)
+
+def bitmap_groups(+xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>,+g: Nat) -> Bool:
+  match ys:
+    case Nil{}: Bool.not(Nat.is_lt(B.shift(6n,g),rows(xs)))
+    case y <> rest:
+      Bool.and(Nat.is_lt(B.shift(6n,g),rows(xs)),
+        Bool.and(Nat.is_eq(cell(y,0n),B.value(bitmap_flags(64n,xs,B.shift(6n,g)))),
+          bitmap_groups(xs,rest,1n+g)))
+
+def bitmap_words(xs: List<&2,List<&2,Nat>>) -> Bool:
+  match xs:
+    case Nil{}: True{}
+    case x <> rest:
+      Bool.and(Bool.not(Z.high(64n,cell(x,0n))),bitmap_words(rest))
+
+def bitmap_valid(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+after: Nat) -> Bool:
+  Bool.and(Bool.or(negative_equal(0n,after),Bool.not(Z.high(63n,1n+after))),
+    Bool.and(Bool.not(Z.high(32n,rows(xs))),Bool.and(Bool.not(Z.high(32n,rows(ys))),
+      Bool.and(bitmap_words(xs),bitmap_groups(xs,ys,0n)))))
+
+def bitmap(data: Value, summary: Value, after: Value) -> Value:
+  match data summary after:
+    case Good{Table{xs}} Good{Table{ys}} Good{Word{i}}: bit(bitmap_valid(xs,ys,i))
+    case _ _ _: Fault{}
+
 # Region widths also visit tuples (an i64 head on the type itself).
 # Only struct traversal skips padding. Enum variants and tuple elements
 # all contribute, even when an image search would skip that child.

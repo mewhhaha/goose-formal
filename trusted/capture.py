@@ -3222,6 +3222,8 @@ class Projection:
                 require(not nested, "loop in returning guard")
                 second = next(pending, None)
                 if second is None and statements[-1]["kind"] == 30:
+                    if n["type_id"] == 9:
+                        return self.word_scan(fn, n, statements[-1], results, scope)
                     return self.probe(fn, n, statements[-1], results, scope)
                 if second and second["kind"] == 29:
                     self.record(second)
@@ -3347,6 +3349,82 @@ class Projection:
                 "conflicting table walk bounds")
         entry["traversal"] = True
         return sources[0]
+
+    def word_scan(self, fn, decl, loop, results, scope):
+        """A masked seed followed by a loop over consecutive table words."""
+        entry = self.functions[fn["id"]]
+        get = lambda i: row(self.nodes, i)
+
+        def block(node):
+            body = get(node["right"])
+            self.record(body)
+            require(body["kind"] == 11 and body["type_id"] == (0 if node is loop else -1)
+                    and body["next"] == body["coerced_type"] == body["captures"] == -1,
+                    "expected a word scan block")
+            return list(chain(self.nodes, body["first"]))
+
+        require(entry["index"] == 0 and entry.get("projected")
+                and entry["params"] == [entry["projected"]["id"], 5]
+                and results == [5] and fn["id"] not in self.revising
+                and self.record(loop)["text"] == "loop" and loop["next"] == -1
+                and loop["left"] == loop["first"] == loop["third"] == loop["coerced_type"] == loop["captures"] == -1
+                and loop["type_id"] == 0 and decl["type_id"] == get(decl["right"])["type_id"] == 9
+                and decl["captures"] == -1 and not decl["flags"] & (1 << 23),
+                "expected a terminal word scan")
+        seed = self.term(decl["right"], scope)
+        words = self.bind(fn, decl, 10, scope, mutable=True)
+        actions = block(loop)
+        require([n["kind"] for n in actions] == [27, 36, 27, 36], "expected test, advance, bound and reload")
+        hit, advance, done, reload = actions
+        for test in (hit, done):
+            self.record(test)
+            require(test["type_id"] == 0 and test["third"] == test["coerced_type"] == test["captures"] == -1
+                    and get(test["left"])["type_id"] == 1, "expected an early return in a word scan")
+        require(all(n["first"] == n["third"] == n["aux"] == -1 for n in actions),
+                "unexpected control or assignment operand in a word scan")
+        cursor, step = self.local_assign(advance, scope)
+        target, load = self.local_assign(reload, scope)
+        index = get(reload["right"])
+        tab, table = self.row_index(index, scope, scalar=True)
+        root, field = self.walk_table(entry, table)
+        key = get(index["right"])
+        require(target == words and reload["integer"] == 36 and key["kind"] == 17
+                and key["symbol"] == get(advance["left"])["symbol"]
+                and advance["integer"] == 26 and get(advance["right"])["kind"] == 12
+                and get(advance["right"])["integer"] == 1, "expected a unit cursor step and reload at that cursor")
+        test = self.term(hit["left"], scope)
+        bound = self.term(done["left"], scope)
+        require(test == f"G.Binary{{S.Ne{{}}, G.Name{{{words}n}}, G.Integer{{0n}}}}"
+                and bound == f"G.Binary{{S.SignedGe{{}}, G.Name{{{cursor}n}}, G.Length{{{tab}}}}}",
+                "expected a nonempty word test and a bound on the same table")
+        selected, exhausted = block(hit), block(done)
+        require([n["kind"] for n in selected] == [10, 33] and not selected[0]["flags"] & (1 | (1 << 23))
+                and selected[0]["captures"] == -1
+                and selected[0]["type_id"] == get(selected[0]["right"])["type_id"] == 5 and len(exhausted) == 1,
+                "expected an immutable found index and two returns")
+        inner = scope.copy()
+        value = self.term(selected[0]["right"], inner)
+        local = self.bind(fn, selected[0], 10, inner)
+        answer = self.returned(fn, selected[1], results, inner)
+        finish = self.returned(fn, exhausted[0], results, scope)
+        require(finish == "G.Return{G.Boundary{True{}, 0n}}", "expected -1 on exhaustion")
+        # No break or fallthrough leaves this loop. goosew detaches the
+        # following return before type checking it. Retain its parse rows
+        # for the independent source match, never as a fuel fallback.
+        one, neg, ret = [get(loop["id"] + offset) for offset in (1, 2, 3)]
+        require([n["kind"] for n in (one, neg, ret)] == [12, 18, 33]
+                and [self.record(n)["text"] for n in (one, neg, ret)] == ["1", "-", "return"]
+                and one["integer"] == 1 and neg["integer"] == 22 and neg["left"] == one["id"]
+                and ret["first"] == neg["id"] and one["first"] == one["left"] == neg["first"] == ret["left"] == -1
+                and all(n[k] == -1 for n in (one, neg, ret) for k in
+                        ("type_id", "next", "symbol", "right", "third", "coerced_type", "captures", "aux")),
+                "expected the detached return -1 after a terminal word scan")
+        entry["unreachable_return"] = ret["id"]
+        found = f"G.Block{{G.Let{{{local}n, {value}, {answer}}}}}"
+        again = f"G.Let{{{words}n, {load}, G.Recur{{}}}}"
+        tail = f"G.Let{{{cursor}n, {step}, G.If{{{bound}, G.Block{{{finish}}}, {again}}}}}"
+        visit = f"G.If{{{test}, {found}, {tail}}}"
+        return f"G.Let{{{words}n, {seed}, G.Ranked{{{root}n, {field}n, {field}n, {visit}}}}}"
 
     def probe(self, fn, decl, loop, results, scope):
         """One load scoped to an exit test, followed by one cursor update."""
