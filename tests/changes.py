@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import tempfile
 
-from trusted import capture, kernel, reference, wasm
+from trusted import bend as elaborator, capture, kernel, reference, wasm
 from trusted.layout import Reader
 
 
@@ -36,7 +36,7 @@ def reject_ir(ir, root, changes):
 
 
 def execution_probe(folder, case, goal):
-    """Check a linked writer's exact execution theorem with a new body.
+    """Check a linked execution theorem or one of its lemmas with a new body.
 
     Bend's front end can spend minutes printing the normal form of an
     incorrect symbolic result. Retain the checked theorem and every
@@ -44,7 +44,7 @@ def execution_probe(folder, case, goal):
     ask the same kernel that checked the receipt for the failing goal.
     """
     proof = reference.declarations((folder / "Proof.bendtt").read_text())
-    target = "Target_3a_execution" if goal == "Target.execution" else f"BACKEND_3a_{goal}"
+    target = goal.replace("_", "__").replace(".", "_3a_", 1) if "." in goal else f"BACKEND_3a_{goal}"
     encoding = "Target_3a_encoding"
     code = "Target_3a_code"
     pending = [target, encoding]
@@ -55,12 +55,20 @@ def execution_probe(folder, case, goal):
                 pending.append(dep)
                 seen.add(dep)
     assert code in seen
+    # Long quotes keep code() fixed and split its body across helpers.
+    # Re-encode every piece of the root, retaining the original callees.
+    pieces = {code} | {name for name in seen if name.startswith(code + "__")}
+    executable = [code]
+    for name in executable:
+        for dep in reference.TOKEN.findall(proof[name]):
+            if dep in pieces and dep not in executable:
+                executable.append(dep)
     terms = {name: text for name, text in proof.items() if name in seen}
     (case / "Check.bend").write_text(
         "import Base\nimport ./Target.bend as T\nimport ./Wasm.bend as W\n\n"
         "def check() -> W.Code:\n  T.code()\n")
     env = os.environ.copy()
-    env.setdefault("BUN_JSC_maxPerThreadStackUsage", str(7 * 1024 * 1024))
+    command = elaborator.command("bend", case, env)
     checker = kernel.kernel_path()
 
     def check(source, label=None):
@@ -69,11 +77,15 @@ def execution_probe(folder, case, goal):
         prefix, sep, _ = source.partition("law linkage:")
         assert sep
         (case / "Target.bend").write_text(prefix)
-        subprocess.run(["bend", "Check.bend", "-o", "Body.bendtt"], cwd=case, env=env,
+        subprocess.run([*command, "Check.bend", "-o", "Body.bendtt"], cwd=case, env=env,
                        check=True, stdout=subprocess.DEVNULL)
         changed = reference.declarations((case / "Body.bendtt").read_text())
-        for name in (code, encoding):
-            assert (changed[name] == proof[name]) == (label is None), (name, label)
+        if label is not None:
+            assert changed[encoding] != proof[encoding], label
+            assert any(changed[name] != proof[name] for name in executable), label
+        for name in pieces | {encoding}:
+            if label is None:
+                assert changed[name] == proof[name], name
             terms[name] = changed[name]
         path = case / "Probe.bendtt"
         path.write_text("\n\n".join(terms.values()) + "\n")

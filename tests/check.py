@@ -1182,6 +1182,7 @@ def different_comparison(work, folder):
 
 
 def compiler_runtime(name, folder):
+    import bitmap
     import control_words
     import events
     import grow32
@@ -1198,7 +1199,9 @@ def compiler_runtime(name, folder):
     import paged
     import word_ops
 
-    if name in control_words.NAMES:
+    if name in bitmap.SCANS:
+        bitmap.check_member(folder, name)
+    elif name in control_words.NAMES:
         control_words.check(folder)
     elif name == "cg_ws_pack_hflags":
         packing.check(folder, json.loads((folder / "receipt.json").read_bytes()))
@@ -1243,6 +1246,22 @@ def compiler_runtime(name, folder):
     elif name == "parse_find_ns_alias":
         import ns_alias
         ns_alias.check(folder)
+    elif name == "cc_region_width":
+        import region_capture
+        import region_conditions
+        import region_links
+        import region_width
+        import region_writes
+        for test in (region_capture, region_links, region_conditions, region_width, region_writes):
+            test.check(folder)
+    elif name == "cc_needs_clone":
+        import clone_capture
+        import clone_conditions
+        import clone_layout
+        import clone_links
+        import clone_writes
+        for test in (clone_capture, clone_links, clone_conditions, clone_layout, clone_writes):
+            test.check(folder)
     elif name in memo_updates.CASES:
         memo_updates.check(folder)
     elif name in ("life_has_bytes", "life_set_has_nonstatic", "life_has_class_root",

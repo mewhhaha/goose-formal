@@ -670,6 +670,24 @@ leaves the appended value and its final -1 intact. The proof does not
 assume or establish reachability from the head, acyclicity, or agreement
 between the old count and the chain length.
 
+### Recursive queries with a depth argument
+
+The [clone query](../examples/memo/needs_clone/README.md) binds a
+three-argument self-call in an array arm and one in each of three field
+loops. The independent layout walk counts those four sites and requires
+a final backedge in each loop. The kernel checks the call arities, finite
+back-references, literal bytes and original two-argument nested queries.
+The source and checked-IR projections independently bind the signed depth
+increment, the owner passed to each child and the exit on a true result.
+
+The outer schedule allows 66 calls plus the number of type rows on a
+path. Each call has one more field visit than the immutable node count.
+Nested image and size queries still use their own bounds. The entry
+condition checks the structural rank independently of memo contents.
+Only a caller that establishes it can use the conditional success theorem.
+The optimized execution equality compares the projected final receiver
+as well as the Boolean, including image and size updates on a clone miss.
+
 ## Versions and provenance
 
 The checkpoint used goose-to-wasm `2ac92981326333b71a1e6b3c911c69171c149cca`,
