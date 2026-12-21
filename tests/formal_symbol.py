@@ -64,21 +64,20 @@ def projection(goals, folder):
         else:
             raise AssertionError(f"accepted changed source {new!r}")
     print("Rejected one changed projection and three changed source expressions")
-    for name in ("FormalCount.bend", "FormalSource.bend", "FormalAgreement.bend",
-                 "FormalLimit.bend", "FormalSubtract.bend", "FormalPath.bend",
-                 "FormalEntry.bend", "FormalCases.bend", "FormalLocal.bend", "FormalRepeat.bend"):
+    shutil.copy(ROOT / "examples/lifetimes/decode/BACKEND.bend", folder)
+    for name in ("FormalCases.bend", "FormalLocal.bend", "FormalRepeat.bend"):
         shutil.copy(ROOT / "tests" / name, folder)
     for name in ("Model.bend", "Capture.bend"):
         shutil.copy(goals / name, folder)
     # Exercise the CLI's actual translation, preservation and conditional
-    # compilation statements. The entry theorem below uses a private
-    # predicate. It cannot supply the JSON premise of Safety.total.
+    # compilation statements independently of the JSON condition. The
+    # complete receipt checks Safety.total and certified separately.
     verify = (goals / "Verify.bend").read_text()
     checked = verify[verify.index("law translation:"):verify.index("law certified:")]
     return cap, """import Base
 import ./Wasm.bend as W
 import ./Target.bend as Target
-import ./FormalAgreement.bend as Backend
+import ./BACKEND.bend as Backend
 import ./Semantics.bend as S
 import ./Goose.bend as G
 import ./Refine.bend as R
@@ -153,8 +152,6 @@ def linkage():
         folder.mkdir()
         for source in (ROOT / "src").glob("*.bend"):
             shutil.copy(source, folder)
-        for name in ("FormalSymbol.bend", "SymbolThreshold.bend"):
-            shutil.copy(ROOT / "tests" / name, folder)
         imports = "import Base\nimport ./FormalSymbol.bend as F\n"
         if goals:
             assert raw == (goals / "Module.wasm").read_bytes()

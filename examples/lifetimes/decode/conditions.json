@@ -1,0 +1,10 @@
+[
+  {
+    "function": "life_watch_decode_lsym",
+    "requires": ["if", ["signed>=", "e", 0], true,
+      ["if", ["signed<=", "e", ["i64.sub", 0, 1000000]],
+        ["counted-prefix", ["field", "p", "nodes"], "fn_node", "first", "next",
+          ["i64.sub", ["i64.sub", 0, 1000000], "e"]],
+        ["add-safe", "sbase", ["i64.sub", -1, "e"]]]]
+  }
+]
