@@ -504,18 +504,36 @@ At exit the suffix is nonempty and has no leading zero.
 optimized body, including both branches of the digit calculation and
 the jump past the scratch path. The frame takes 40 bytes for two arrays
 of 20 bytes each, within the existing 48-byte reference minimum.
-The [test](../tests/decimal_loop.py) reuses the compiler module from
-`cc_word_byte`. To run it separately, pass the `Module.wasm` from an
-optimized compiler receipt.
+The [test](../tests/decimal_loop.py) reuses the default `-O2` coverage
+archive from the batch containing `cc_word_byte`. The
+[initializer check](../tests/decimal_initializer.py) matches the source
+declaration and `digits.len` to the checked IR, verifies the type and
+layout of `u8[20]`, and binds both functions to that module's statistics.
+[DecimalInitializer](../tests/DecimalInitializer.bend) checks the writable
+zero prefix, valid indexed writes and the rejected index 20. It checks
+the optimized fill, setup, instruction order, single store and copy
+separately. The store takes a resolved address and the copy takes an
+already initialized temporary.
+
+For a focused run, use the member's `Module.wasm` beside its
+`receipt.json` in the coverage archive. The first command is only
+needed to create a fresh archive.
 
 ```sh
-python3 tests/decimal_loop.py path/to/Module.wasm
+./gooxedo batch "$SELFHOST/main.goose" examples/compiler.json --only cc_word_byte --coverage "$SELFHOST" --wasm -O2
+python3 tests/decimal_loop.py path/to/function-700916/Module.wasm --selfhost "$SELFHOST"
 ```
 
-The complete writer runs in Node. The typed loop is a separate lemma.
-Both source projections stop at the 20-byte initializer. Connecting it,
-the mutable locals, and the suffix append to the full target execution
-still requires a writer rule. This check adds no compiler receipt.
+Passing only a Wasm path runs the original decimal fragments. Add
+`--diagnose-dispatch` to the coverage run to check the current reference
+interpreter limit. Its 11-byte initializer rule leaves this loop on a
+trap path. The standard regression omits that diagnostic.
+
+Node executes the complete writer and observes the initializer at two
+instruction boundaries. The full counted initializer loop still lacks
+an execution proof. Both source projections stop at the initializer.
+Connecting it, the mutable locals and the suffix append to the full
+target execution still requires a writer rule. This check adds no compiler receipt.
 Signed `cc_number`, including the signed minimum, and the 20 dependent
 callers remain separate obligations.
 

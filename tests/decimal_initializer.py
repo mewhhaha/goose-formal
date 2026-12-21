@@ -1,21 +1,9 @@
-"""Local #197 experiment. Run with GOOSEW and SELFHOST from the pinned build.
-
-Run python3 tests/decimal_initializer.py from the repository root.
-The source check stops after digits.len. BendTT checks the fill and
-copy fragments separately and binds the intervening loop shape. The
-reference dispatcher selects Trap on this body. Only Node executes
-that entire loop. This test does not produce a receipt.
-"""
+"""Check the cc_u64 declaration through digits.len against the shared build."""
 import json
-import os
-from pathlib import Path
-import shutil
-import subprocess
-import tempfile
 
-from decimal_loop import ROOT, projection
-from changes import execution_probe
-from trusted import capture, kernel, layout, reference, syntax, wasm
+from trusted import capture, kernel, layout, modulecheck, syntax
+from trusted.contracts import unique_keys
+from trusted.specializations import checked_json
 
 
 def require(condition, label):
@@ -200,75 +188,48 @@ def edits(code):
             "order": (397, inc + store), "copy": (435, b"\x10")}
 
 
-def machine(work, path, repeat):
-    raw = path.read_bytes()
-    body, entry, target = projection(raw)
-    code, start = body.instructions, entry["instruction_offset"]
-    changes = edits(code)
-    script = ROOT / "tests/decimal_initializer.mjs"
-    subprocess.run(["node", script, path, str(start),
-                    json.dumps({name: [i, list(blob)] for name, (i, blob) in changes.items()})], check=True)
-
-    folder = work / "proof"
-    folder.mkdir()
-    for source in (ROOT / "src").glob("*.bend"):
-        shutil.copy(source, folder)
-    for name in ("DecimalCapacity", "DecimalLoop", "DecimalMachine", "DecimalInitializer"):
-        shutil.copy(ROOT / "tests" / (name + ".bend"), folder)
-    (folder / "Repeat.bend").write_text(repeat)
-    (folder / "Target.bend").write_text(target)
-    (folder / "Verify.bend").write_text("import Base\nimport ./DecimalInitializer.bend as I\n")
-    subprocess.run(["bend", "Verify.bend", "-o", "Proof.bendtt"], check=True, cwd=folder)
-    kernel.kernel_check(folder)
-    book = (folder / "Proof.bendtt").read_text()
-    reference.audit(folder, book, target=True, contracts=False)
-    kernel.audit_encoding(book, raw, entry)
-    kernel.audit_links(book, raw, entry)
-    terms = reference.declarations(book)
-    for goal in ("initial", "indexed", "edges", "unsupported", "turn", "bytes", *changes):
-        require("DecimalInitializer_3a_" + goal in terms, f"missing {goal}")
-    print("BendTT checked mutable bytes, all in-bounds indices, both edges, fill, setup, loop shape, single store and copy")
-    print("BendTT confirmed the reference loop dispatcher selects Trap on the 20-byte initializer")
-    case = work / "alternate"
-    shutil.copytree(folder, case)
-    calls = dict(entry["calls"])
-    for name, (i, blob) in changes.items():
-        changed = code[:i] + blob + code[i + len(blob):]
-        reject("Wasm instructions differ from the BendTT encoding theorem", kernel.audit_encoding,
-               book, raw[:start] + changed + raw[start + len(code):], entry)
-        other = wasm.Body.read(layout.Reader(changed), lambda j: None if j in (3071, 3072) else calls[j], [])
-        (case / "Target.bend").write_text(target)
-        probe = execution_probe(folder, case, "DecimalInitializer." + name)
-        probe(target.replace(body.declaration(None), other.declaration(None)), name)
-        print(f"Rejected changed encoding and re-encoded DecimalInitializer.{name}")
-
-
-def main():
-    compiler = os.environ["GOOSEW"]
-    root = Path(os.environ["SELFHOST"]).resolve()
+def binding(path, selfhost, raw, binary, index):
+    """Use the checked cc_word_byte batch, without building a second compiler."""
+    archive = path.parent.parent
+    coverage = json.loads((archive / "module.json").read_bytes(), object_pairs_hook=unique_keys)
+    root = selfhost.resolve()
     entry, src = root / "main.goose", root / "codegen_c.goose"
-    require(subprocess.check_output([compiler, "--version"], text=True).strip() ==
-            "goose-to-wasm v2026.6-2 (Goose v2026.6)", "pinned Goosew")
-    flags = [compiler, "--library", "-O2"]
+    require(coverage["format"] == modulecheck.TREE_FORMAT and coverage["tree"] == str(root) and
+            coverage["source"] == str(entry) and coverage["wasm"] is True, "selfhost coverage")
+    flags = ["--library", "-O2"]
+    require(coverage["flags"] == [*flags, "--check", "--dump-ir"] and coverage["optimization"] == 2 and
+            coverage["goosew"]["version"] == "goose-to-wasm v2026.6-2 (Goose v2026.6)", "default -O2 profile")
+    member, = [item for item in coverage["functions"] if item["function"] == "cc_word_byte"]
+    receipt = modulecheck.member(archive, member["root"])
+    require(receipt.parent == path.parent and path.name == "Module.wasm", "coverage member")
+    record = checked_json(receipt, member["receipt_sha256"])
+    require(record["function"] == member["function"] == record["wasm"]["name"] and
+            record["module"] == member["module"] == str(src) and record["params"] is member["params"] is None and
+            record["verdict"] == kernel.VERDICT and {"total", "certified", "compiled"} <= record["checks"].keys(),
+            "cc_word_byte receipt")
+    for key in ("source", "sources_sha256", "flags", "ir_sha256", "goosew", "extractor_sha256", "bend", "bendtt"):
+        modulecheck.same(record[key], coverage[key], key)
+    require(record["wasm"]["flags"] == flags and record["wasm"]["optimization"] == 2, "member profile")
+    require(kernel.digest(raw) == coverage["wasm_sha256"] == record["artifacts_sha256"]["Module.wasm"] and
+            raw == (archive / "Module.wasm").read_bytes(), "shared Wasm")
+
     data = src.read_bytes()
-    ir = json.loads(subprocess.check_output([*flags, "--check", "--dump-ir", entry]))
+    hashes = record["sources_sha256"]
+    require(kernel.digest(entry.read_bytes()) == hashes[str(entry)] and
+            kernel.digest(data) == hashes[str(src)] == "f8a7a059e8112ed027c222c59e4ddfdbefc5713d0a6849939a03d9f2b9d14946",
+            "stock compiler sources")
+    stats = checked_json(archive / "Stats.json", coverage["stats_sha256"])
+    ir = checked_json(archive / "Checked.json", coverage["ir_sha256"])
+    require(ir["pointer_bytes"] == 4 and ir["sources"] == list(hashes) and ir["sources"][0] == str(entry),
+            "checked source order")
     module = ir["sources"].index(str(src))
-    function = capture.Selector(ir).select("cc_u64", None, module)
-    require(function["id"] == 641242 and ir["pointer_bytes"] == 4, "selected compiler function")
+    selector = capture.Selector(ir)
+    anchor = selector.select("cc_word_byte", None, module)["id"]
+    writer = selector.select("cc_u64", None, module)["id"]
+    indices = layout.checked_indices(ir, binary, stats)
+    require(anchor == member["root"] and indices[anchor] == member["function_index"] ==
+            record["wasm"]["function_index"], "cc_word_byte binding")
+    require(writer == 641242 and indices[writer] == index == 2582, "cc_u64 binding")
     repeat = local(ir, module, data)
     source_controls(ir, module, data)
-    require(kernel.digest(data) == "f8a7a059e8112ed027c222c59e4ddfdbefc5713d0a6849939a03d9f2b9d14946",
-            "stock codegen_c.goose")
-    with tempfile.TemporaryDirectory() as tmp:
-        work = Path(tmp)
-        stats, path = work / "Stats.json", work / "Module.wasm"
-        subprocess.run([*flags, entry, "--wasm-stats", stats, "-o", path], check=True)
-        require(data == src.read_bytes(), "source changed during build")
-        indices = layout.checked_indices(ir, layout.layout(path.read_bytes()), json.loads(stats.read_bytes()))
-        require(indices[function["id"]] == 2582, "cc_u64 binding")
-        del ir
-        machine(work, path, repeat)
-
-
-if __name__ == "__main__":
-    main()
+    return repeat

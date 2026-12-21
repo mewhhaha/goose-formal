@@ -83,6 +83,9 @@ def batch(source, plan, only=None):
             raise ValueError("expected a nonempty ordered subset of the batch")
         for name in only:
             cmd.extend(["--only", name])
+    # Keep the original IR and statistics for the decimal initializer.
+    if plan == COMPILER_PLAN and any(r["function"] == "cc_word_byte" for r in requests):
+        cmd.extend(["--coverage", source.parent])
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode:
         raise AssertionError(result.stdout + result.stderr)
@@ -1342,7 +1345,7 @@ def compiler_runtime(name, folder):
     # separate cc_u64 fragment checks do not add a certified root.
     if name == "cc_word_byte":
         import decimal_loop
-        decimal_loop.check(folder / "Module.wasm")
+        decimal_loop.check(folder / "Module.wasm", selfhost=SELFHOST)
 
 
 def word_operators():
