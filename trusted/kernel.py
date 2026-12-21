@@ -142,7 +142,18 @@ def audit_links(kernel, module, target):
     used = set()
     main = target["function_index"]
     recursive = target.get("recursive", False)
+    if "scan" in target and "recursive" in target:
+        raise ValueError("recursive caller of a guarded scan")
     nested = audit_queries(kernel, target, callees)
+    if "scan" in target:
+        scan = target["scan"]
+        label = "code" if scan == main else f"callee{scan}"
+        # looping ignores callee bodies. A resolver loop alone cannot
+        # justify using the link table as the caller's traversal bound.
+        theorem = f"Target_3a_scan__loop : {{(Wasm_3a_looping Target_3a_{label}) == (.True, ()) : Bool}} ="
+        if (type(scan) is not int or scan in nested or (scan != main and scan not in callees)
+                or 1 not in nested.values() or theorem not in kernel.splitlines()):
+            raise ValueError("missing guarded scan loop or nested fold binding")
     remaining = dict.fromkeys(nested, 0)
     if recursive:
         search = target["results"] == ["bool"]
@@ -1195,7 +1206,7 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
     predicate = not signature.get("reference") and signature.get("revision") is None and signature["results"] == [1]
     result = "(Maybe -.Q2 -Bool)" if predicate else "Semantics_3a_Value"
     payload = "Bool" if predicate else "Semantics_3a_Atom"
-    constructor = ".Some" if predicate else ".Semantics_3a_Good"
+    answer_tag = ".Some" if predicate else ".Semantics_3a_Good"
     first = signature.get("projected")
     records = [first, *first.get("others", [])] if first else []
     fields = [f for r in records for f in r["observed"]]
@@ -1228,7 +1239,7 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
         return f"(Semantics_3a_predicate {term})" if predicate else term
 
     def answers(term, i):
-        return f"{{{term} == ({constructor}, (x{i}, ())) : {result}}}"
+        return f"{{{term} == ({answer_tag}, (x{i}, ())) : {result}}}"
 
     def transfer(inputs, runner, reuse):
         i = len(inputs)
@@ -1334,10 +1345,19 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                 elif wasm.get("nested"):
                     if walk is None or walk == index:
                         raise ValueError("missing independent nested traversal bound")
-                    # nested_queries consumes each table both as an input
-                    # and as a bound. BendTT records both uses explicitly.
-                    runner = (f"(Wasm_3a_nested__queries Target_3a_code {slots} x{m} Target_3a_queries "
-                              f"+x{index} {key} {entry} +x{walk})")
+                    if "scan" in wasm:
+                        # The recursive queries and the caller have
+                        # independent iteration budgets. The former use
+                        # both table lengths, the latter only the links.
+                        depth = constructor("Succ", f"(Semantics_3a_rows x{index})")
+                        visits = constructor("Succ", f"(Semantics_3a_rows x{walk})")
+                        linked = f"(Wasm_3a_embedded Target_3a_code +Target_3a_queries +{depth} +{visits})"
+                        runner = f"(Wasm_3a_walk__framed {linked} {slots} x{m} x{index} {key} {entry} x{walk})"
+                    else:
+                        # nested_queries consumes each table both as an input
+                        # and as a bound. BendTT records both uses explicitly.
+                        runner = (f"(Wasm_3a_nested__queries Target_3a_code {slots} x{m} Target_3a_queries "
+                                  f"+x{index} {key} {entry} +x{walk})")
                 elif walk is not None:
                     runner = f"(Wasm_3a_walk__framed Target_3a_code {slots} x{m} x{index} {key} {entry} x{walk})"
                 elif signature["results"]:

@@ -1262,6 +1262,26 @@ def compiler_runtime(name, folder):
         import clone_writes
         for test in (clone_capture, clone_links, clone_conditions, clone_layout, clone_writes):
             test.check(folder)
+    elif name == "cc_self_run":
+        import guard_links
+        import guarded_layout
+        import guarded_cases
+        import run_selection
+        guard_links.check(folder)
+        guarded_cases.check(folder, name)
+        guarded_layout.check(folder)
+        run_selection.check(folder)
+    elif name == "cc_self_relative_image":
+        import guard_capture
+        import guard_links
+        import guarded_cases
+        import guarded_layout
+        import guarded_writes
+        guard_capture.check(folder)
+        guard_links.check(folder)
+        guarded_cases.check(folder)
+        guarded_layout.check(folder)
+        guarded_writes.check(folder, fast=True)
     elif name in memo_updates.CASES:
         memo_updates.check(folder)
     elif name in ("life_has_bytes", "life_set_has_nonstatic", "life_has_class_root",
