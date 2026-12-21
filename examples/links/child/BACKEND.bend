@@ -205,38 +205,39 @@ def walk(+xs: List<&2,List<&2,Nat>>, +t: Nat, +k: Nat, +a: Nat, +b: Nat, +p: Nat
   checked(n,n,ys,a,b,run(1n+n,n,xs,ys,a,b,p,d,h,m,regs),P.size(xs,t,k,v),
     simulate(1n+n,n,xs,t,k,v,a,b,p,d,h,m,regs))
 
-def stored_at(ys: List<&2,List<&2,Nat>>, a: Nat, v: S.Value, m: Nat,
-              valid: {Nat.is_lt(a,S.rows(ys)) == True{} : Bool}) ->
-  {apply_end(ys,a,v) == P.finish(S.table(ys),a,S.Modulo{m},v) : S.Value}:
-  match v:
-    case S.Good{S.Word{i}}:
-      +ys = ys
-      +a = a
-      +v = B.low(32n,i)
-      Equal.sym(S.Value,S.set_row(ys,a,5n,v),S.table(L.replace(ys,a,5n,v)),
-        L.allowed(ys,a,5n,v,valid))
-    case S.Fault{}: {==}
-    case S.Good{S.Bit{x}}: {==}
-    case S.Good{S.Limit{x,y}}: {==}
-    case S.Good{S.Power{x}}: {==}
-    case S.Good{S.Flags{x}}: {==}
-    case S.Good{S.Int{x,y}}: {==}
-    case S.Good{S.Float{x,y}}: {==}
-    case S.Good{S.View{x,y,z}}: {==}
-    case S.Good{S.Pair{x,y}}: {==}
-    case S.Good{S.Buffer{x,y}}: {==}
-    case S.Good{S.Table{x}}: {==}
-    case S.Good{S.Row{x}}: {==}
-    case S.Good{S.PendingRow{x}}: {==}
-    case S.Good{S.EmptyRecord{}}: {==}
-    case S.Good{S.Field{x,y,z}}: {==}
+# The walk returns a word or faults. Prove the final store for those
+# outcomes without assuming how a cast treats unrelated values.
+def Stored(+ys: List<&2,List<&2,Nat>>, +a: Nat, m: Nat, +v: S.Value) -> Type:
+  {Nat.is_lt(a,S.rows(ys)) == True{} : Bool} ->
+  {apply_end(ys,a,v) == P.finish(S.table(ys),a,S.Modulo{m},v) : S.Value}
+
+def store_step(inside: Bool, active: Bool, +ys: List<&2,List<&2,Nat>>, +a: Nat, +i: Nat,
+               +m: Nat, +rest: S.Value, next: Stored(ys,a,m,rest)) ->
+  Stored(ys,a,m,C.select(False{},inside,active,i,rest)):
+  match inside active:
+    case False{} _: valid => {==}
+    case True{} True{}: next
+    case True{} False{}:
+      valid =>
+        +v = B.low(32n,i)
+        Equal.sym(S.Value,S.set_row(ys,a,5n,v),S.table(L.replace(ys,a,5n,v)),
+          L.allowed(ys,a,5n,v,valid))
+
+def stored_at(n: Nat, +ys: List<&2,List<&2,Nat>>, +a: Nat, +i: Nat, +m: Nat) ->
+  Stored(ys,a,m,P.follow(n,ys,i)):
+  match n:
+    case 0n: valid => {==}
+    case 1n+ +k:
+      +j = P.next(ys,i)
+      store_step(Nat.is_lt(i,S.rows(ys)),Cmp.is_ge(Z.compare32(Laws.cell(ys,i,6n),0n)),
+        ys,a,i,m,P.follow(k,ys,j),stored_at(k,ys,a,j,m))
 
 def complete(+n: Nat, +ys: List<&2,List<&2,Nat>>, +a: Nat, +b: Nat, +m: Nat,
              valid: {Nat.is_lt(a,S.rows(ys)) == True{} : Bool}) ->
   {apply_end(ys,a,P.follow(n,ys,b)) == P.commit(n,S.table(ys),a,b,S.Modulo{m}) : S.Value}:
-  %P.connect(n,ys,b) :
-    {apply_end(ys,a,_) == P.commit(n,S.table(ys),a,b,S.Modulo{m}) : S.Value}
-  stored_at(ys,a,Model.walk(n,S.table(ys),S.word(b)),m,valid)
+  %Equal.sym(S.Value,Model.walk(n,S.table(ys),S.word(b)),P.follow(n,ys,b),P.connect(n,ys,b)) :
+    {apply_end(ys,a,P.follow(n,ys,b)) == P.finish(S.table(ys),a,S.Modulo{m},_) : S.Value}
+  stored_at(n,ys,a,b,m,valid)
 
 def effect(+xs: List<&2,List<&2,Nat>>, +a: Nat, +b: Nat, t: Nat, k: Nat) -> S.Value:
   +ys = L.replace(xs,t,k,B.low(32n,b))
