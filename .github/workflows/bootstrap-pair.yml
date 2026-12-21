@@ -1,0 +1,93 @@
+name: Cold bootstrap comparison
+
+on:
+  push:
+    branches: [astra/clang18-bootstrap-pair]
+
+permissions:
+  contents: read
+
+jobs:
+  pair:
+    if: >-
+      github.repository == 'mewhhaha/goose-formal' &&
+      github.event.created && !github.event.deleted &&
+      github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      BASE: d83357a5c2ef77460369bc433b01064f6b1905bb
+      GOOSE_REVISION: 2ac92981326333b71a1e6b3c911c69171c149cca
+      CC: clang-18
+      PYTHONUNBUFFERED: '1'
+    defaults:
+      run:
+        shell: bash
+        working-directory: goose-formal
+    steps:
+      - name: Check out the isolated experiment
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: goose-formal
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out the existing compiler pin
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: mewhhaha/goose-to-wasm
+          ref: ${{ env.GOOSE_REVISION }}
+          path: goose-to-wasm
+          persist-credentials: false
+          sparse-checkout: |
+            bootstrap
+            host/web
+            native
+            scripts
+            selfhost
+            stdlib
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12.14'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+      - name: Verify experiment, source trees and runner
+        env:
+          EVENT_HEAD: ${{ github.event.after }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/astra/clang18-bootstrap-pair
+          test "$EVENT_HEAD" = "$GITHUB_SHA"
+          test "$GITHUB_WORKFLOW_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = d21a22e12156f839e77ef5c24c954293d05c2614
+          printf '%s\n' .github/workflows/bootstrap-pair.yml tools/bootstrap_pair.py |
+            cmp - <(git diff --name-only "$BASE" HEAD)
+          test "$(git -C ../goose-to-wasm rev-parse HEAD)" = "$GOOSE_REVISION"
+          test "$(git -C ../goose-to-wasm rev-parse HEAD^{tree})" = 9db6f9cbb40fe80d97602a5e4ba3458b4a4007ad
+          grep -Fx "  GOOSE_REVISION: $GOOSE_REVISION" .github/workflows/proofs.yml
+          grep -Fx "  CC: $CC" .github/workflows/proofs.yml
+          git log -1 --format='%H %T'
+          git -C ../goose-to-wasm log -1 --format='%H %T'
+          echo "Run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT"
+          "$CC" --version
+          "$CC" --version | grep -F 'clang version 18.'
+          python3 -c 'import sys; sys.exit(0 if __debug__ else 1)'
+          nproc
+          df -h .
+      - name: Cold serial bootstrap with fixed-point verification
+        id: serial
+        run: python3 -m tools.bootstrap_pair serial
+      - name: Cold three-unit bootstrap with fixed-point verification
+        id: split
+        run: python3 -m tools.bootstrap_pair split
+      - name: Install the pinned Bend and verify BendTT
+        run: bash tools/ci-bend.sh
+      - name: Compare compiler outputs and run fresh smoke proofs and full replay
+        env:
+          SERIAL_DIGEST: ${{ steps.serial.outputs.digest }}
+          SPLIT_DIGEST: ${{ steps.split.outputs.digest }}
+        run: python3 -m tools.bootstrap_pair compare
