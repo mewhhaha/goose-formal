@@ -10,6 +10,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from tools import extractor
 from trusted import capture, syntax, wasm
 from trusted.layout import Reader
 
@@ -118,12 +119,12 @@ def replay_without_field(folder):
 
 
 def fixture_checks(work, compiler):
-    extract = ROOT / "build/extract"
     fixture = subprocess.check_output([compiler, "--library", "-O2", Path(__file__).with_suffix(".goose"),
                                        "--check", "--dump-ir"])
+    extract = extractor.command(len(fixture))
     example = json.loads(fixture)
     for name, module in (("insert", "Insert"), ("two_rows", "Two"), ("beyond_end", "Beyond")):
-        model = subprocess.check_output([extract, name], input=fixture)
+        model = subprocess.check_output([*extract, name], input=fixture)
         (work / f"{module}.bend").write_bytes(model)
         translation(work, example, capture.select(example, name)["id"], model)
         replay_without_field(work)
@@ -138,7 +139,7 @@ def fixture_checks(work, compiler):
                          ("wrong_write", "write outside appended table"),
                          ("wrong_table", "push must update the table whose length was saved"),
                          ("new_length", "expected return of the saved append index")):
-        failure = subprocess.run([extract, name], input=fixture, capture_output=True)
+        failure = subprocess.run([*extract, name], input=fixture, capture_output=True)
         if not failure.returncode or reason.encode() not in failure.stderr:
             raise AssertionError(f"unexpected extraction result for {name}: {failure}")
     shutil.copyfile(Path(__file__).with_suffix(".bend"), work / "Check.bend")

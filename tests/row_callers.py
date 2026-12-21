@@ -8,6 +8,7 @@ import sys
 import tempfile
 
 from row_push import ROOT, capture, translation
+from tools import extractor
 from tools.manifest import diagnose
 from trusted.contracts import read_contracts
 from trusted.layout import checked_indices, layout
@@ -106,7 +107,7 @@ def check(compiler, tree, work):
     args = [arg for name, root in accepted.items() for arg in (name, str(root))]
     root = capture.select(ir, "new_node", module=modules.index("model.goose"))["id"]
     args.extend(("new_node", str(root)))
-    models = subprocess.check_output([ROOT / "build/extract", *args], input=data).split(b"\0")
+    models = subprocess.check_output([*extractor.command(len(data)), *args], input=data).split(b"\0")
     for path in (ROOT / "src").glob("*.bend"):
         shutil.copyfile(path, work / path.name)
     new_node = models.pop()

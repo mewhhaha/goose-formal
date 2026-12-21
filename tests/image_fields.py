@@ -8,6 +8,7 @@ import tempfile
 from changes import reject_ir
 from closed_terms import ClosedBook
 from recursive_wasm import reject
+from tools import extractor
 from trusted import capture, contracts, kernel, syntax, wasm
 from trusted.layout import audit_layout, layout
 
@@ -51,7 +52,7 @@ def project(path, ir, root, checked):
     syntax.check_syntax(body.evidence, body.checked_rows,
                         {i: Path(name).read_bytes() for i, name in enumerate(ir["sources"])})
     with checked.open("rb") as source, (path / "Model.bend").open("wb") as out:
-        subprocess.run([ROOT / "build/extract", entry["function"], str(root)], stdin=source,
+        subprocess.run([*extractor.command(checked.stat().st_size), entry["function"], str(root)], stdin=source,
                        stdout=out, check=True, timeout=60)
     code = body.modules(manual_translation=True)["Capture.bend"]
     (path / "Capture.bend").write_text(code)

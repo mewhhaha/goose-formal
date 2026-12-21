@@ -3,6 +3,23 @@ GOOSEW ?= $(if $(wildcard $(LOCAL_GOOSEW)),$(LOCAL_GOOSEW),goosew)
 BINARY ?= $(dir $(realpath $(shell command -v "$(GOOSEW)")))stdlib/binary.goose
 SELFHOST ?= ../goose-to-wasm/selfhost
 CC = clang
+GOOXEDO_EXTRACTOR ?= clang
+ifeq ($(GOOXEDO_EXTRACTOR),wtime)
+EXTRACT = build/extract-wtime
+else ifeq ($(GOOXEDO_EXTRACTOR),clang)
+EXTRACT = build/extract
+else
+$(error GOOXEDO_EXTRACTOR must be clang or wtime)
+endif
+
+.PHONY: extractor compare-extractors
+extractor: $(EXTRACT)
+
+compare-extractors: build/extract build/extract-wtime
+	GOOSEW="$(GOOSEW)" python3 tests/extractors.py "$(SELFHOST)"
+
+build/extract-wtime: src/main.goose src/ir.goose src/lower.goose Makefile tools/wtime-extractor.sh
+	@bash tools/wtime-extractor.sh
 
 build/extract: src/main.goose src/ir.goose src/lower.goose Makefile
 	@mkdir -p build
@@ -69,7 +86,7 @@ transforms:
 m1-test:
 	python3 tests/row_push.py "$(GOOSEW)" "$(SELFHOST)"
 
-m1-callers: build/extract
+m1-callers: extractor
 	python3 tests/row_callers.py "$(GOOSEW)" "$(SELFHOST)"
 
 # Generate proof obligations for each M1 body. Drafts are not proofs.
