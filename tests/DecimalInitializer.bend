@@ -87,6 +87,14 @@ def order() ->
   {M.part(M.writer(),26n,1n) == W.Block{W.Loop{repeat(),W.End{}},W.End{}} : W.Code}:
   {==}
 
+# Negative control on the actual body and setup. The 11-byte special
+# case misses this loop, and the fallback selects the Trap arm for
+# every budget and first flow. This is a limit of the proof interpreter.
+def unsupported(+m: Nat,+limit: Nat,first: W.Flow) ->
+  {W.bounded(A.block(0n,A.block(26n,M.writer())),ready(),state(filled()),first,m,limit) ==
+   W.Fork{False{},W.Jump{0n,W.SetAt{8n,W.Long{0n},ready()},state(filled())},W.Trap{}} : W.Flow}:
+  {==}
+
 def inside(+j: Nat,+n: Nat,fit: {Nat.add(1n+j,n) == 20n : Nat}) ->
   {Nat.is_le(Nat.add(20n+j,1n),40n) == True{} : Bool}:
   %Equal.sym(Nat,Nat.add(j,1n),1n+Nat.add(j,0n),B.right_succ(j,0n)) :

@@ -2,8 +2,9 @@
 
 Run python3 tests/decimal_initializer.py from the repository root.
 The source check stops after digits.len. BendTT checks the fill and
-copy fragments separately and binds the intervening loop shape. Only
-Node executes that entire loop. This test does not produce a receipt.
+copy fragments separately and binds the intervening loop shape. The
+reference dispatcher selects Trap on this body. Only Node executes
+that entire loop. This test does not produce a receipt.
 """
 import json
 import os
@@ -224,9 +225,10 @@ def machine(work, path, repeat):
     kernel.audit_encoding(book, raw, entry)
     kernel.audit_links(book, raw, entry)
     terms = reference.declarations(book)
-    for goal in ("initial", "indexed", "edges", "turn", "bytes", *changes):
+    for goal in ("initial", "indexed", "edges", "unsupported", "turn", "bytes", *changes):
         require("DecimalInitializer_3a_" + goal in terms, f"missing {goal}")
     print("BendTT checked mutable bytes, all in-bounds indices, both edges, fill, setup, loop shape, single store and copy")
+    print("BendTT confirmed the reference loop dispatcher selects Trap on the 20-byte initializer")
     case = work / "alternate"
     shutil.copytree(folder, case)
     calls = dict(entry["calls"])
