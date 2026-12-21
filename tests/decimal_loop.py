@@ -1,4 +1,5 @@
 """Check the unsigned decimal invariant and instruction fragments, not a writer receipt."""
+import argparse
 import json
 from pathlib import Path
 import shutil
@@ -11,10 +12,10 @@ sys.path.insert(0, str(ROOT))
 from trusted import kernel, reference, wasm
 from trusted.layout import Reader, layout
 from changes import execution_probe
+import decimal_initializer
 
 
-def projection(raw):
-    module = layout(raw)
+def projection(module):
     # Pinned codegen_c.goose, cc_u64, root 641242.
     index = 2582
     reader, sig, entry = module.body(index)
@@ -80,25 +81,43 @@ MUTATIONS = {
 }
 
 
-def check(path):
+def check(path, *, selfhost, diagnose=False):
     raw = path.read_bytes()
-    body, binding, target = projection(raw)
+    binary = layout(raw)
+    body, binding, target = projection(binary)
     start = binding["instruction_offset"]
+    repeat = None
+    if selfhost is not None:
+        repeat = decimal_initializer.binding(path, selfhost, raw, binary, binding["function_index"])
+    else:
+        print("Standalone Wasm fragments only. The initializer requires --selfhost and a coverage member.")
     changes = {}
     for name, (offset, old, new) in MUTATIONS.items():
         assert body.instructions[offset] == old
         changes[name] = (offset, new)
     subprocess.run(["node", ROOT / "tests/decimal_loop.mjs", path, str(binding["function_index"]),
                     str(start), json.dumps(changes)], check=True)
+    probes = [("DecimalMachine", name, offset, bytes([new])) for name, (offset, new) in changes.items()]
+    if repeat is not None:
+        edits = decimal_initializer.edits(body.instructions)
+        subprocess.run(["node", ROOT / "tests/decimal_initializer.mjs", path, str(start),
+                        json.dumps({name: [i, list(blob)] for name, (i, blob) in edits.items()})], check=True)
+        probes.extend(("DecimalInitializer", name, i, blob) for name, (i, blob) in edits.items())
     with tempfile.TemporaryDirectory() as work:
         folder = Path(work) / "proof"
         folder.mkdir()
         for source in (ROOT / "src").glob("*.bend"):
             shutil.copy(source, folder)
-        for name in ("DecimalCapacity", "DecimalLoop", "DecimalMachine"):
+        modules = ["DecimalCapacity", "DecimalLoop", "DecimalMachine"]
+        if repeat is not None:
+            (folder / "Repeat.bend").write_text(repeat)
+            modules.append("DecimalInitializer")
+        if diagnose:
+            modules.append("DecimalDispatch")
+        for name in modules:
             shutil.copy(ROOT / "tests" / (name + ".bend"), folder)
         (folder / "Target.bend").write_text(target)
-        (folder / "Verify.bend").write_text("import Base\nimport ./DecimalMachine.bend as D\n")
+        (folder / "Verify.bend").write_text(f"import Base\nimport ./{modules[-1]}.bend as D\n")
         subprocess.run(["bend", "Verify.bend", "-o", "Proof.bendtt"], check=True, cwd=folder)
         kernel.kernel_check(folder)
         book = (folder / "Proof.bendtt").read_text()
@@ -111,12 +130,19 @@ def check(path):
                 "DecimalLoop_3a_exhausted", "DecimalLoop_3a_short", "DecimalMachine_3a_frame",
                 "DecimalMachine_3a_single", "DecimalMachine_3a_bounds"} <= terms.keys()
         print("cc_u64 checked capacity, positive loop invariant, typed steps and optimized fragments")
+        if repeat is not None:
+            for goal in ("initial", "indexed", "edges", "turn", "bytes", *edits):
+                assert "DecimalInitializer_3a_" + goal in terms, goal
+            print("cc_u64 checked the mutable initializer, index bounds, fill, setup, loop shape, byte store and copy")
+        if diagnose:
+            assert "DecimalDispatch_3a_unsupported" in terms
+            print("Diagnostic only. The reference dispatcher selects Trap on the 20-byte initializer.")
 
         case = Path(work) / "changed"
         shutil.copytree(folder, case)
-        for name, (offset, new) in changes.items():
+        for module, name, offset, replacement in probes:
             data = body.instructions
-            changed = data[:offset] + bytes([new]) + data[offset + 1:]
+            changed = data[:offset] + replacement + data[offset + len(replacement):]
             try:
                 kernel.audit_encoding(book, raw[:start] + changed + raw[start + len(data):], binding)
             except ValueError as error:
@@ -128,10 +154,17 @@ def check(path):
             calls = dict(binding["calls"])
             altered = wasm.Body.read(Reader(changed), lambda i: None if i in (3071, 3072) else calls[i], [])
             (case / "Target.bend").write_text(target)
-            probe = execution_probe(folder, case, "DecimalMachine." + name)
+            probe = execution_probe(folder, case, module + "." + name)
             probe(target.replace(body.declaration(None), altered.declaration(None)), name)
-        print("cc_u64 rejected", len(MUTATIONS), "changed encodings and re-encoded machine fragments")
+        print("cc_u64 rejected", len(probes), "changed encodings and re-encoded machine fragments")
 
 
 if __name__ == "__main__":
-    check(Path(sys.argv[1]))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("wasm", type=Path)
+    parser.add_argument("--selfhost", type=Path, help="check the initializer using the cc_word_byte coverage member")
+    parser.add_argument("--diagnose-dispatch", action="store_true", help="also check the current interpreter limit")
+    args = parser.parse_args()
+    if args.diagnose_dispatch and args.selfhost is None:
+        parser.error("--diagnose-dispatch requires --selfhost")
+    check(args.wasm, selfhost=args.selfhost, diagnose=args.diagnose_dispatch)
