@@ -11,7 +11,7 @@ import re
 
 from .capture import chain, nested_queries, projected_records, row
 from .layout import (PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
-                     initialized_output, output_imports, saves_page_mark)
+                     initialized_output, output_imports, saves_page_mark, scan_binding)
 from .obligations import offset_cases
 
 
@@ -778,6 +778,16 @@ def direct():
         if depth:
             recursion = recursion.replace("E.self_call(code(),recursion(),False{})", "E.depth_edge(code(),recursion())")
             recursion = recursion.replace("E.direct_child(", "E.depth_child(")
+        if "scan" in self.metadata:
+            index = self.metadata["scan"]
+            label = "code" if index == main else f"callee{index}"
+            recursion += f"""law scan_loop:
+  {{W.looping({label}()) == True{{}} : Bool}}
+
+def scan_loop():
+  {{==}}
+
+"""
         if nested:
             indices = ", ".join(groups(i) for i in nested)
             entries = f"def queries() -> List<&2,W.Immediate>:\n  [{indices}]\n\n"
@@ -1227,6 +1237,14 @@ def decode(ir, captured, source, indices, module):
                    "expected one entry per nested recursive query")
             aggregate_loops(bodies[main].instructions, main, require_array=depth)
         meta["nested"] = list(nested)
+        if scan := scan_binding(functions):
+            # Require an actual scan body, with its own loop and the
+            # recursive fold call. The resolver's loops are not its own.
+            index = indices.get(scan["root"])
+            expect(index in bodies and index not in nested and bodies[index].code.count("W.Loop{") == 1
+                   and any(count == 1 and bodies[index].code.count(f"callee{i}()") == 1
+                           for i, count in nested.items()), "unbound guarded scan or recursive fold")
+            meta["scan"] = index
     if meta["calls"]:
         meta["index_encoding"] = "uleb2"
     return Target(meta, bodies)

@@ -362,9 +362,42 @@ def aggregate_loops(data, index, *, require_array):
     expect(sites == [1, 1, 1], "expected one recursive child in each of three aggregate loops")
 
 
+def scan_binding(functions):
+    """A guarded scan and its callers must agree on both table roles."""
+    scans = [fn for fn in functions if "guarded_scan" in fn]
+    if not scans:
+        return None
+    expect(len(scans) == 1, "expected a single guarded scan declaration")
+    root, scan = functions[0], scans[0]
+    # A scan can call a recursive size query, but its enclosing walk
+    # cannot also use the aggregate recursion schedule.
+    expect("fold" not in root and "descent" not in root, "recursive caller of a guarded scan")
+    plan = scan["guarded_scan"]
+    slots = [*scan["slots"], *plan["slots"], plan["state"], plan["owner"], plan["result"]]
+    expect(len(plan["slots"]) >= 2 and len(slots) == len(set(slots))
+           and all(type(i) is int and i >= 0 for i in slots), "invalid guarded scan locals")
+    expect(scan.get("projected") and scan["params"] == root["params"] == [scan["projected"]["id"], 5]
+           and len(scan["slots"]) == 2 and scan["results"] == [1]
+           and root.get("walk") and scan.get("walk") == [scan["slots"][0], root["walk"][1]]
+           and scan.get("revision") is not None and scan["revision"] == root.get("revision")
+           and scan["revision"] != root["walk"][1] and not scan.get("fold") and not scan.get("descent"),
+           "guarded scan receiver, key or traversal differs from caller")
+    return scan
+
+
 def audit_layout(module, target, functions):
     """Recompute all named extents and ABI shapes from the saved module."""
     parsed = layout(module)
+    scan = scan_binding(functions) if target.get("nested") else None
+    if scan:
+        matches = [entry for entry in [target, *target["callees"]]
+                   if entry["function_index"] == target.get("scan")]
+        expect(len(matches) == 1 and not matches[0].get("runtime")
+               and all(matches[0][k] == v for k, v in describe(scan).items())
+               and (matches[0] is target) == (scan is functions[0]),
+               "saved scan differs from captured declaration")
+    else:
+        expect("scan" not in target, "unexpected guarded scan binding")
     output = functions[0].get("output", False)
     if functions[0].get("output_globals"):
         expect(output and target.get("output_globals") == initialized_output(parsed, functions[0]),

@@ -823,6 +823,173 @@ tests re-encode two well-typed substitutions and require BendTT to
 reject the corresponding execution proofs. This group covers the width
 query and its callees. It leaves the frame-size callers open.
 
+### Guarded field scans
+
+`cc_self_relative_image` returns false without writing for a negative or
+past-end type ID. For an in-range ID the
+[entry condition](../examples/memo/self_relative_image/conditions.json)
+requires a ranked layout. A struct also requires a nonnegative
+declaration in the node table and a ranked image graph. This conservative
+check covers even the suffix skipped by a break. Padding suppresses the
+child lookup while still requiring a valid next link. The
+[entry witnesses](../tests/GuardCases.bend) include the same out-of-range
+child with padding set and clear. A positive witness also proves that a
+self-reference followed by a terminal byte array passes the entry
+condition and makes the scan return true.
+
+A matching nonzero memo pair at bit 4 is authoritative, including a stale
+answer. On a miss, only a struct with size class 1 starts the scan. The
+[decision rule](../src/GuardRule.bend) uses the table returned by the
+size query. It reads the next link before testing padding, so a variable
+byte array qualifies only at the physical end of the chain. A padded
+field after the array prevents a match. An unsupported active field clears the
+success flag and breaks. Both exits still run the setter on the updated
+table, preserving the size query's writes.
+
+The independent projections carry a signed i32 cursor and three flags
+through the existing bounded walk. Only the guard and the continuation
+may update the receiver. [The loop proof](../src/GuardRounds.bend)
+relates the optimized locals at each backedge to the projected state.
+It charges one visit per node plus the final test. The nested size
+query has its own depth and visit bounds. The [binding checks](../tests/guard_links.py)
+reject mixing these bounds or substituting another function's loop.
+
+The caller [`cc_self_run`](../examples/memo/self_run/conditions.json)
+short-circuits on a negative key. A nonnegative key must be in bounds
+because the caller reads its own type row. Only a grow array (kind 5,
+mode 3) invokes the scan. The condition
+
+```text
+["with-key", "id", ["cell", ["field", "p", "types"], "id", "element"], predicate]
+```
+
+reads the element with the original key. It evaluates the unchanged
+callee predicate with that element bound to `id`, on the same receiver.
+The [entry witnesses](../tests/RunCases.bend) select a self-link to the
+child and a terminal byte array. They check that the child's word changes
+from 2 to 34 on a miss, that a stale hit at 18 survives, and that the
+parent's different answer does not affect either outcome.
+
+To check both predicates, their callees and the image queries that share
+these helpers, run
+
+```sh
+src=../goose-to-wasm/selfhost
+./gooxedo batch "$src/main.goose" examples/compiler.json \
+  --only cc_self_run --only cc_self_relative_image \
+  --only cc_size_class --only root_struct_type \
+  --only cc_memo_get2 --only cc_memo_set2 --only cc_memo_prepare \
+  --only cc_image_type --only cc_variable_enum_image \
+  --only cc_kind --only cc_image_fields \
+  --wasm -O2 --coverage "$src" --check-group
+```
+
+Use the printed module directory as `$dir`. The survey runs current
+replay and then counts both projections, decoded bodies and verified
+receipts separately. The standard Wasm tests compare the returned
+Boolean and memory against independent layout and memo expectations.
+
+```sh
+python3 tests/guarded_callers.py "$dir/module.json" --replay
+python3 tests/guarded_layout.py "$dir/module.json"
+python3 tests/guarded_cases.py "$dir/module.json"
+python3 tests/guarded_cases.py "$dir/module.json" cc_self_run
+python3 tests/guard_capture.py "$dir/function-713000"
+python3 tests/guard_links.py "$dir/function-713000"
+python3 tests/guard_links.py "$dir/function-713222"
+python3 tests/guarded_writes.py "$dir/function-713000"
+python3 tests/run_selection.py "$dir/function-713222"
+```
+
+On the pinned compiler at `2ac9298`, the
+[26 roots from #159](../tests/guarded_callers.py) divide as follows.
+The batch and current replay checked eleven optimized bodies and 29 conditional
+caller–callee pairs. The table counts only the roots in the sample.
+
+| First historical stop | Roots | Both projections and Wasm decoding | Optimized proof replay |
+| --- | ---: | ---: | ---: |
+| `cc_self_relative_image` | 15 | 4 | 2 |
+| `cc_flat_relative_image` | 8 | 0 | 0 |
+| `cc_relative_tail_struct` | 2 | 0 | 0 |
+| `cc_variable_prefix_frame` | 1 | 0 | 0 |
+
+The proved roots are `cc_self_relative_image` and `cc_self_run`.
+`cc_run_reference` and `cc_stage_kind` still need caller proofs. The
+other eleven roots in that group reach separate restrictions on
+receiver updates, traversal, recursion or coercion.
+
+The whole-tree Python survey (`./gooxedo survey "$src/main.goose" --tree
+"$src" -O2`) advanced from 412 projected roots at `fe83435` to 417 of
+2,803, with no losses. The extra root outside the sample,
+`cc_empty_global_owner_init`, still stops at recursive query binding
+when preparing Wasm goals.
+
+Six re-encoded scan changes fail their BendTT execution goals, including
+a changed padding skip, a return in place of a break, a stale setter flag
+and a lost update. The two changed caller bodies select a different mode
+or load the count in place of the element. The standard Wasm harness
+checks 182 calls across five functions and rejects 21 changed copies.
+Run `guarded_writes.py` as shown above for all six scan mutations.
+The fast compiler regression checks the two changed stores. The
+standalone command also checks the skip, break, pair read and setter flag.
+
+### Conditional execution of the other guarded loops
+
+After replaying the group, use the same module archive for two separate
+checks. Neither issues a compiler receipt.
+
+```sh
+python3 tests/guarded_dependencies.py "$dir/module.json"
+python3 tests/guarded_steps.py "$dir/module.json"
+```
+
+The [dependency check](../tests/guarded_dependencies.py) matches 69
+source call sites across 19 declarations with checked IR, then looks up
+the corresponding Wasm indices. The flat scan reaches `cc_frame_size` on line 188. Frame
+size calls itself and `cc_root_component_size`, which calls frame size
+back on line 356. This pair is the recursive group. There is no path
+back to the flat scan. Frame size also needs `cc_self_run` and
+`cc_relative_tail_struct`. Neither the tail nor the variable-prefix scan
+reaches frame size.
+
+The [step check](../tests/guarded_steps.py) decodes the instructions
+from the same optimized module. BendTT checks the loop bytes and direct
+call bindings for the flat and tail loops, then the full body encoding
+and self-call for the prefix loop. The extra table columns come from
+checked declarations with their original offsets and integer widths.
+In the flat and tail steps the resolver comes from the linked image
+query. Other selected bodies remain code parameters. Their execution
+premises use the current interpreter's `W.iteration`, including its
+restrictions on nested loops and scratch allocation. A future callee
+proof must satisfy those premises for the same receiver and execution
+mode.
+
+* The [flat step](../tests/guarded_steps/FlatScanStep.bend) uses the
+  734-byte loop at instruction-body offset 714. It threads the table
+  through image, fixed storage, region width and frame size calls.
+  The final comparison rereads the element and its size from the last
+  returned table.
+* The [tail step](../tests/guarded_steps/TailScanStep.bend) uses the
+  279-byte loop at offset 1224. The tail guard precedes the node read.
+  Padding skips both calls. Width runs only after a successful fixed
+  storage check, using its returned table. The recursive tail selection
+  and the later relative-field queries still need separate proofs.
+* The [prefix loop](../tests/guarded_steps/PrefixTrace.bend) uses the
+  full 1,543-byte body to bind the self-call and link the nested queries.
+  It proves the size call on the current table and carries its writes
+  into the selected image and recursive calls. Their results remain
+  conditional. Induction on the visit budget tracks the live locals,
+  cursor, result flag and current table through backedges and both exits. A continuing child must preserve the table length.
+
+The [prefix setter check](../tests/guarded_steps/PrefixBoundary.bend)
+records an independent obstacle. Standard Wasm publishes the selected
+pair at bit 14. The current interpreter sees a small constant as the
+shift count, and stops on the emitted shift for either Boolean result.
+The check records that stop on the actual linked setter. Completing the
+proof needs checked instruction support as well as recursive call and
+entry proofs. No interpreter changes or additional admitted cases are
+part of the step checks.
+
 ## Specify the return value
 
 The automatic prover can check an exact Boolean or integer result using
@@ -1051,6 +1218,7 @@ a parameter or a JSON array with the operation first.
 | `["mask", width, a, b]` | Bitwise AND of the two words truncated to 8, 16, 32 or 64 bits |
 | `["<=", a, b]` and `<`, `>`, `>=`, `==`, `!=` | Compare natural magnitudes. Equality and inequality also accept two Booleans. |
 | `["negative", x]`, `["positive", x]` | Strict signed comparison of an i32 or i64 with zero |
+| `["with-key", key, cell, predicate]` | Read an observed i64 column indexed by the i64 parameter `key`, then [rebind that parameter](#guarded-field-scans) only inside the Boolean predicate |
 | `["linear-table", slots, rows]` | The [slot array](../examples/tables/probe) has a power-of-two length below 2^63, contains a zero, and every entry is a nonnegative i32 no larger than the row count |
 | `["bitmap", data, summary, after]` | [Consistent bitmap arrays and a valid signed cursor](#bitmap-scans) |
 | `["earlier", table, column]` | Every signed link is negative or points to a strictly earlier row |
