@@ -38,8 +38,8 @@ The batch replays three existing proofs. Its compiler module also contains
 the decoder. The [regression](../tests/formal_symbol.py) checks all 424
 instruction bytes and 21 links to resolver 3069. The three segmented
 lookups remain trapping instructions. The test uses the ordinary contiguous
-table with no aliases. BendTT checks the [literal](../tests/SymbolThreshold.bend)
-against exact source negation, [both three-instruction slices](../tests/FormalSymbol.bend)
+table with no aliases. BendTT checks the [literal](../src/SymbolThreshold.bend)
+against exact source negation, [both three-instruction slices](../src/FormalSymbol.bend)
 for arbitrary identifier words, and one direct return through the whole body.
 The two modified literals and two modified opcodes must fail both the saved
 encoding check and the corresponding instruction-shape lemma after re-encoding.
@@ -48,7 +48,7 @@ three links, signed boundary values and invalid indices.
 
 ## Counted branch
 
-The [counted guard check](formal-count.md) extends this regression to the
-generated source translation and optimized body. It proves a successful
-result under a private Bend premise for the reached prefix and signed
-addition. A checked JSON entry condition is still needed for a receipt.
+The [counted guard proof](formal-count.md) connects the generated source
+translation and optimized body to the checked JSON contract and the
+whole-function receipt. It also checks the converse for the independently
+specified reached prefix and signed addition.

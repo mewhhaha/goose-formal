@@ -133,6 +133,43 @@ def ranked_layout(expr, args):
     return "bit", ("G.RankedLayout", *ts[1:], ns[2], args[key][1], shape)
 
 
+def counted_prefix(expr, args):
+    """Check exactly count links, including the initial and final row."""
+    require(len(expr) == 6, "counted-prefix expects table, index, first, next and count")
+    _, field, index, first, link, count = expr
+    domain, table = condition(field, args)
+    require(domain == "table" and table[0] == "G.Member", "counted-prefix expects an observed table")
+    kind, key = condition(index, args)
+    require(kind == "i64" and key[0] == "G.Name", "counted-prefix expects an i64 index parameter")
+    start, a = link_column(args, field, first)
+    successor, b = link_column(args, field, link)
+    require(a == b == ("True",), "counted-prefix expects signed i32 links")
+    kind, bound = condition(count, args)
+    require(kind == "i64", "counted-prefix expects a signed i64 count")
+
+    # Both private bindings are local to the predicate. The count is
+    # evaluated once, before binding the mathematical counter and cursor.
+    limit = 1 + max(args[name][1] for name in args if isinstance(name, str))
+    state = limit + 1
+    i, j = ("G.First", ("G.Name", state)), ("G.Second", ("G.Name", state))
+    zero, one = ("G.Integer", 0), ("G.Integer", 1)
+    yes, no = ("G.Boolean", ("True",)), ("G.Boolean", ("False",))
+
+    def inside(x, op="S.Lt"):
+        return ("G.If", ("G.Binary", ("S.SignedGe",), x, zero),
+                ("G.Binary", (op,), x, ("G.Length", table)), no)
+
+    def read(x, column):
+        return ("G.Widen32", ("G.Column", table, ("G.Pair", x, ("G.Integer", column))))
+
+    stop = ("G.Not", ("G.Binary", ("S.Lt",), i, ("G.Name", limit)))
+    step = ("G.Pair", ("G.Endpoint", one, i), read(j, successor))
+    walk = ("G.Walk", *table[1:], state, inside(j), stop, yes, step, no)
+    begin = ("G.Let", state, ("G.Pair", zero, read(key, start)), walk)
+    check = ("G.If", inside(("G.Name", limit), "S.Le"), ("G.If", inside(key), begin, no), no)
+    return "bit", ("G.Let", limit, bound, check)
+
+
 def condition(expr, args):
     if type(expr) is bool:
         return "bit", ("G.Boolean", ("True" if expr else "False",))
@@ -156,6 +193,8 @@ def condition(expr, args):
         return domain, ("G.Name", slot)
     require(isinstance(expr, list) and expr and isinstance(expr[0], str), "expected an expression")
     op = expr[0]
+    if op == "counted-prefix":
+        return counted_prefix(expr, args)
     if op in ("ranked-layout", "ranked-image", "ranked-region", "ranked-clone"):
         return ranked_layout(expr, args)
     if op == "mask":
@@ -429,7 +468,7 @@ def describe(expr):
     operands = [describe(e) for e in expr[1:]]
     if op in ("u64.ctz", "u64.shl", "u64.shr", "ranked-layout", "ranked-image", "containers",
               "bitmap", "links", "arrays", "ranked-region", "tuple", "width-cache", "ranked-clone", "owners",
-              "guarded-rows", "search-via", "via"):
+              "counted-prefix", "guarded-rows", "search-via", "via"):
         return f"{op}({', '.join(operands)})"
     if op in ("add-safe", "sub-safe", "mul-safe", "div-safe", "i64.add", "i64.sub", "i64.mul", "i64.div", "i64.rem", "u64.div", "u64.rem", "i64.shr", "i64.and"):
         return f"{op}({operands[0]}, {operands[1]})"

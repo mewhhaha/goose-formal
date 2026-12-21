@@ -439,6 +439,22 @@ assumes consistency and does not validate it at run time.
 
 ## Following table links
 
+For a fixed number of hops, the [symbol decoder](formal-count.md) uses
+
+```json
+["counted-prefix", ["field", "p", "nodes"], "fn_node", "first", "next",
+  ["i64.sub", ["i64.sub", 0, 1000000], "e"]]
+```
+
+The operands are one observed table, an i64 index parameter, two signed
+i32 columns of the table and an i64 count. The count must lie in
+`[0, len(table)]`. The parameter must index a row. Starting at that row's
+sign-extended `first`, require a valid cursor initially and after each
+of exactly that many sign-extended `next` links. The final cursor needs
+no successor. Repeats are allowed. This Boolean expression expands to
+ordinary guarded reads and a bounded `G.Walk`. The caller supplies no
+loop body, fuel or expected result.
+
 A table cell can supply the index of a later lookup. For instance, the
 [C code generator](../examples/tables/pool-mode) reads a symbol to get
 a node number. Either negative sentinel means no pool. Otherwise a

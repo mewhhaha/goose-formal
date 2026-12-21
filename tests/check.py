@@ -1240,6 +1240,9 @@ def compiler_runtime(name, folder):
     elif name == "check_numeric_value_type":
         import numeric_types
         numeric_types.check(folder)
+    elif name == "life_watch_decode_lsym":
+        import formal_condition
+        formal_condition.check(folder)
     elif name == "check_root_head":
         import formal_symbol
         import root_head

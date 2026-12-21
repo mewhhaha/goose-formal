@@ -1,9 +1,10 @@
 # Counted returning guard in life_watch_decode_lsym
 
-The focused proof for [#212](https://github.com/mewhhaha/goose-formal/issues/212)
+The proof for [#212](https://github.com/mewhhaha/goose-formal/issues/212)
 starts from the reviewed [threshold operations](formal-symbol.md). It checks the
-actual source, checked root 380533 and optimized Wasm function 1558. It leaves
-the plan, interpreter, reference profiles and contract language unchanged.
+actual source, checked root 380533 and optimized Wasm function 1558. The [plan](../examples/compiler.json)
+includes the decoder as a conditional root. The interpreter, reference
+profiles and visit budget are unchanged.
 
 ## Checked obligations
 
@@ -16,20 +17,25 @@ the plan, interpreter, reference profiles and contract language unchanged.
 * `FormalSource.translation` relates the extracted `Model.run` to
   `G.eval(C.tree(), C.inputs(...), S.Exact{})` for every input.
 * `FormalCount.simulate` relates the optimized loop to a trace by induction
-  on remaining visits. `FormalAgreement.linked` relates source execution
+  on remaining visits. `BACKEND.linked` relates source execution
   under modular arithmetic to the same trace. Both preserve faults.
-* [FormalAgreement.bend](../tests/FormalAgreement.bend) discharges the
+* [BACKEND.bend](../examples/lifetimes/decode/BACKEND.bend) discharges the
   generated `Target.execution` for every input. The regression uses the
   CLI's translation and preservation laws to check `Target.compiled`
   conditional on a successful model result.
-* [FormalEntry.bend](../tests/FormalEntry.bend) now supplies that result
+* [FormalEntry.bend](../src/FormalEntry.bend) now supplies that result
   under a private Bend premise. `exact`, `source` and the regression's
   `machine` theorem prove the same word for the emitted model, the
   independent source evaluator and the full optimized reference execution.
   No part of the premise mentions the model, its result or the symbol value.
+* The [decoder proof](../examples/lifetimes/decode/PROOF.bend) supplies
+  the `decode` law, `Safety.total` and `Safety.satisfiable`. The generated
+  `certified` law proves a common successful result for the source model
+  and the optimized reference execution on every admitted input.
 
-The JSON contract interface still needs to express this premise for
-`Safety.total`. The decoder has no whole-function receipt.
+The two direct callers, `life_compute_fingerprint` and
+`life_isl_prepare_and_load`, still need proofs that they meet the entry
+condition. This receipt makes no claim about their inputs.
 
 ## Entry condition and loop invariant
 
@@ -72,7 +78,7 @@ For one row, take `fn_node = first = 0` and `symbol = 7`.
 | 0 | 1 | 7 | 7 |
 | 0 | 2 | 7 | visits exhausted |
 
-[FormalPath.bend](../tests/FormalPath.bend) defines `prefix` by recursion
+[FormalPath.bend](../src/FormalPath.bend) defines `prefix` by recursion
 on the number of remaining links. At zero it requires only the current
 index. The induction in `walk` maintains `i + d = n` with `d` links left
 and at least `d + 1` visits. It checks each signed increment and proves the
@@ -80,8 +86,8 @@ exact symbol on exit. [FormalCases.bend](../tests/FormalCases.bend) checks
 the one-row boundary, an out-of-order two-hop path and rejection of an
 invalid function, first or next index and excess count.
 
-[FormalLimit.bend](../tests/FormalLimit.bend) checks the sign and width of
-the actual threshold. [FormalSubtract.bend](../tests/FormalSubtract.bend)
+[FormalLimit.bend](../src/FormalLimit.bend) checks the sign and width of
+the actual threshold. [FormalSubtract.bend](../src/FormalSubtract.bend)
 proves that subtracting two negative signed words is safe. With ordered
 operands the difference has no borrow and is below the sign weight. This
 suffices for the count and the signed loop tests. The tighter numerical
@@ -94,36 +100,51 @@ The proof includes empty-table witnesses at zero and
 and third rows of the table above. The explicit word equalities keep
 the large signed bit patterns symbolic during elaboration.
 
-## Remaining contract dependency
+## Checking the condition independently
 
-The [contract parser](../trusted/contracts.py) accepts branch-local
-`if`, `add-safe` and the count `["i64.sub", ["i64.sub", 0, 1000000], "e"]`.
-Its path queries stop on a sentinel or a row test. Neither `follow` nor
-`acyclic` takes a hop count. For three rows, start at zero and take two
-hops. Successors `[1, -1, -1]` and `[1, 2, -1]` both form acyclic chains
-ending at −1. Only the second has a valid cursor after two hops.
-Requiring acyclicity would also exclude the one-hop self-link above.
-Nesting a fixed number of `cell` reads would impose a new cutoff.
+The [JSON condition](../examples/lifetimes/decode/conditions.json) uses
+branch-local `if`, `add-safe` and [counted-prefix](contracts.md#following-table-links).
+The [parser](../trusted/contracts.py) checks both link types against the
+observed table. It binds the count once and uses a private pair for the
+mathematical counter and current cursor. The existing `G.Walk` tests the
+cursor before checking whether to stop. Its success value is Boolean.
+No symbol, model result or execution status is part of the test.
 
-A receipt needs a typed, independently audited condition for exactly
-the counted prefix, a proof connecting it to `FormalPath.valid`, and
-the ordinary satisfiability, totality and certification checks. The
-private Bend theorem does not change contract parsing or issue any
-receipt. No visits, interpreter rules or planned roots were added.
+[FormalGuard](../src/FormalGuard.bend) quotes the precise term separately
+and relates its evaluation to a recursive Boolean traversal.
+[FormalPrefix](../src/FormalPrefix.bend) extracts the required indices by
+induction on the remaining hops. [FormalAdmit](../src/FormalAdmit.bend)
+checks all three branches and derives the premise of `FormalEntry.exact`.
+[FormalComplete](../src/FormalComplete.bend) proves the converse under the
+same bounds. The receipt uses it for an empty-table witness at zero.
+[FormalContract](../tests/FormalContract.bend) checks the actual entry
+predicate at zero, −1, −1,000,000 and −1,000,001, including the one-row
+self-link. It also reduces the counted query on a noncontiguous path,
+invalid rows and an over-budget repeat.
 
 ## Reproduce the focused check
 
-Use the [pinned environment](../CONTINUE.MD). The first command generates
-unchecked goals. Pass the printed goal directory to the second command.
+Use the [pinned environment](../CONTINUE.MD). Verify the plan entry and
+replay its receipt, then check condition mutations and independent source,
+IR and optimized-body controls.
 
 ```sh
 set -eu
-goals=$(./gooxedo goals "$SELFHOST/main.goose" life_watch_decode_lsym \
-  --module "$SELFHOST/checker_lifetimes.goose" --wasm -O2 | tail -n 1)
-python3 tests/formal_symbol.py "$goals/Module.wasm" "$goals"
+receipt=$(./gooxedo batch "$SELFHOST/main.goose" examples/compiler.json \
+  --only life_watch_decode_lsym --wasm -O2 | tail -n 1)
+./gooxedo replay --require-current "$receipt"
+./gooxedo replay --require-current --kernel-only "$receipt"
+folder=$(dirname "$receipt")
+python3 tests/formal_condition.py "$folder"
+python3 tests/formal_symbol.py "$folder/Module.wasm" "$folder"
 ```
 
-The `check_root_head` runtime regression runs the same check against the
+The condition regression checks malformed inputs and changes the function
+index, initial column, successor and bound separately. It checks audit
+rejection against the original proof and BendTT rejection after replacing
+the entire condition with the independently rendered alternative.
+
+The `check_root_head` runtime regression also runs the projection checks on the
 batch module and requires a byte match with the freshly compiled decoder
 module. The runner replays the saved rows and checks the source syntax.
 It audits the BendTT tree and both input mappings against the independent

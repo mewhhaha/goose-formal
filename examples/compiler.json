@@ -872,6 +872,7 @@
   {"function": "life_next_live", "module": "checker_lifetimes.goose", "proofs": "bitmap/scan", "contracts": "bitmap/scan/live.json"},
   {"function": "life_next_holder", "module": "checker_lifetimes.goose", "proofs": "bitmap/scan", "contracts": "bitmap/scan/holder.json"},
   {"function": "life_next_local_holder", "module": "checker_lifetimes.goose", "proofs": "bitmap/scan", "contracts": "bitmap/scan/local_holder.json"},
+  {"function": "life_watch_decode_lsym", "module": "checker_lifetimes.goose", "proofs": "lifetimes/decode", "contracts": "lifetimes/decode/conditions.json"},
   {"function": "life_slice_slot_params", "module": "checker_lifetimes.goose", "proofs": "lifetimes/slice-params", "contracts": "lifetimes/slice-params/conditions.json"},
   {"function": "cg_record_initializer", "module": "codegen.goose", "proofs": "codegen/initializer",
    "contracts": "codegen/initializer/conditions.json"},
