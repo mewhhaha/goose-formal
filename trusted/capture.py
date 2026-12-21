@@ -3628,6 +3628,8 @@ class Projection:
             elif n["kind"] == 10 and n["flags"] & (1 << 23):
                 prefixes.extend(self.unpack(fn, n, scope))
             elif n["kind"] == 10 and n["flags"] & 1 and self.loop_seed(n):
+                if nested and len(statements) == 4 and statements[1] is n and statements[2]["kind"] == 29:
+                    return self.counted_link(fn, statements, results, scope)
                 require(not nested, "loop in returning guard")
                 second = next(pending, None)
                 if second is None and statements[-1]["kind"] == 30:
@@ -3776,6 +3778,100 @@ class Projection:
                 "conflicting table walk bounds")
         entry["traversal"] = True
         return sources[0]
+
+    def counted_link(self, fn, statements, results, scope):
+        """A returning guard walks one immutable table for an invariant i64 count."""
+        entry = self.functions[fn["id"]]
+        get = lambda i: row(self.nodes, i)
+        count, decl, loop, last = statements
+        outer = list(chain(self.nodes, get(fn["right"])["first"]))
+        require(fn["id"] == next(iter(self.functions)) and [n["kind"] for n in outer] == [27, 27, 33]
+                and all(n["type_id"] == 0 and n["third"] == n["coerced_type"] == n["captures"] == -1
+                        for n in outer[:2]), "expected a counted second guard between two returns")
+        direct, gate = (get(n["right"]) for n in outer[:2])
+        require(gate["first"] == count["id"] and all(
+            b["kind"] == 11 and b["type_id"] == b["next"] == b["captures"] == b["coerced_type"] == -1
+            and b["left"] == b["right"] == b["third"] == -1 for b in (direct, gate)),
+            "expected ordinary returning guard blocks")
+        require(all(r["kind"] == 33 and r["type_id"] == 0 and r["next"] == r["captures"] == r["coerced_type"] == -1
+                    and r["left"] == r["right"] == r["third"] == -1 for r in (get(direct["first"]), last, outer[2])),
+                "expected ordinary local returns")
+        require(len(projected_records(entry)) == 1 and row(self.types, entry["params"][0])["flags"] == 4
+                and fn["id"] not in self.revising and results == [5]
+                and count["kind"] == 10 and not count["flags"] & (1 | 1 << 23)
+                and count["type_id"] == decl["type_id"] == 5 and count["symbol"] in scope
+                and all(v["left"] == v["first"] == v["third"] == v["captures"] == -1 for v in (count, decl))
+                and loop["next"] == last["id"] and last["kind"] == 33,
+                "expected an immutable count, one signed cursor and a local return")
+        name, source, block = get(loop["first"]), get(loop["left"]), get(loop["right"])
+        self.record(source)
+        require(self.record(loop)["text"] == "for" and loop["type_id"] == 0
+                and self.record(name)["text"] == "_" and name["type_id"] == 5
+                and name["next"] == name["first"] == name["left"] == name["right"] == -1
+                and source["kind"] == 46 and source["integer"] == 17 and source["type_id"] == 5
+                and source["token"] == loop["token"] and source["first"] == source["next"] == -1
+                and self.record(block)["text"] == "{" and block["kind"] == 11 and block["type_id"] == 0
+                and block["next"] == block["left"] == block["right"] == -1
+                and all(v["symbol"] == v["aux"] == -1 for v in (source, loop, block))
+                and all(v["third"] == v["coerced_type"] == v["captures"] == -1 for v in (name, source, loop, block)),
+                "expected a discarded i64 range variable and a single block")
+        start, end = get(source["left"]), get(source["right"])
+        require(start["kind"] == 12 and start["type_id"] == end["type_id"] == 5
+                and self.term(start["id"], scope) == "G.Integer{0n}"
+                and end["kind"] == 17 and end["symbol"] == count["symbol"],
+                "expected a half-open range from zero to the immutable count")
+        bound = self.term(end["id"], scope)
+        seed = self.term(decl["right"], scope)
+        slot = self.bind(fn, decl, 10, scope, mutable=True)
+        self.bind(fn, name, 48, scope.copy())
+        change = get(block["first"])
+        require(change["next"] == change["first"] == change["third"] == -1 and change["integer"] == 36
+                and self.record(change)["text"] == "=", "expected one plain cursor assignment")
+        updated, move = self.local_assign(change, scope)
+        require(updated == slot, "expected assignment to the walked cursor")
+        finish = self.returned(fn, last, results, scope)
+
+        # Validate each actual cast, column and subscript before projecting
+        # the two uses of the cursor through the second component of state.
+        def load(i, initial=False):
+            cast = get(i)
+            access, label = get(cast["left"]), get(cast["right"])
+            index = get(access["left"])
+            key = get(index["right"])
+            require(cast["kind"] == 45 and cast["type_id"] == 5 and not cast["flags"] & 512
+                    and self.record(cast)["text"] == "as" and label["kind"] == 38 and label["type_id"] == 5
+                    and self.record(label)["text"] == "i64"
+                    and access["kind"] == 21 and access["type_id"] == 4 and key["kind"] == 17
+                    and key["type_id"] == 5 and key["symbol"] in scope,
+                    "expected a signed i32 table read widened to i64")
+            key_slot = self.bindings[key["symbol"]]["slot"]
+            require(key_slot in entry["slots"] if initial else key_slot == slot,
+                    "expected a parameter seed and cursor-indexed link and result")
+            tab, table = self.row_index(index, scope)
+            field = self.observe_column(access, table)
+
+            def read(at):
+                return f"G.Widen32{{G.Column{{{tab}, G.Pair{{{at}, G.Integer{{{field}n}}}}}}}}"
+
+            return table, read(f"G.Name{{{key_slot}n}}"), read
+
+        base, start_at, _ = load(decl["right"], initial=True)
+        table, next_at, link = load(change["right"])
+        final, result_at, result = load(last["first"])
+        require(base is table is final and seed == start_at and move == next_at
+                and finish == f"G.Return{{{result_at}}}", "expected three loads from the same immutable table")
+        root, field = self.walk_table(entry, table)
+        tmp = len(self.bindings)
+        require(-1 - loop["id"] not in self.bindings, "duplicate range state")
+        self.bindings[-1 - loop["id"]] = {"slot": tmp, "type": "effect", "owner": fn["id"],
+                                         "name": None, "node": loop["id"]}
+        counter = f"G.First{{G.Name{{{tmp}n}}}}"
+        cursor = f"G.Second{{G.Name{{{tmp}n}}}}"
+        test = f"G.Binary{{S.SignedLt{{}}, {counter}, {bound}}}"
+        step = f"G.Pair{{G.Compute{{S.Plus{{}}, False{{}}, {counter}, G.Integer{{1n}}}}, {link(cursor)}}}"
+        self.arithmetic = True
+        return (f"G.Let{{{tmp}n, G.Pair{{G.Integer{{0n}}, {seed}}}, G.Walk{{{root}n, {field}n, {tmp}n, "
+                f"{test}, G.Boolean{{False{{}}}}, G.Abort{{}}, {step}, G.Return{{{result(cursor)}}}}}}}")
 
     def word_scan(self, fn, decl, loop, results, scope):
         """A masked seed followed by a loop over consecutive table words."""

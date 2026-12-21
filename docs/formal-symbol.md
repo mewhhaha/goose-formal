@@ -46,15 +46,9 @@ encoding check and the corresponding instruction-shape lemma after re-encoding.
 The Node comparison runs the full compiler body, including zero through
 three links, signed boundary values and invalid indices.
 
-## Remaining proof
+## Counted branch
 
-`gooxedo goals` still stops at the cursor declaration on line 18384.
-Independent IR capture reports `loop in returning guard`. The decoder has
-no whole-function receipt. The next rule must bind the signed comparison,
-branch and count stored in local 5 to the source walk. For the formal arm,
-`-1000000 - e` is in `[0, 2^63 - 1000000]` even at the signed minimum.
-Prove this bound, provide sufficient loop fuel and check the function row,
-its first cursor, every reached next cursor and the final symbol. The last
-row's own next field need not be valid. For local identifiers the offset is
-in `[0, 999998]`, with an addition-safety condition on the base. Neither
-arithmetic return requires a valid function index.
+The [counted guard check](formal-count.md) extends this regression to the
+generated source translation and optimized body. The decoder still needs
+a contract for the reached prefix and an arithmetic safety proof before
+it can receive a whole-function receipt.

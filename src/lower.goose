@@ -16,7 +16,7 @@ root struct Work {
     constants: i64[>..], lifting: bool = false,
     scans: BreakScan[>..], depth: i64 = -1, indexed_child: i64 = -1,
     ordinal: i64 = 0, row_push: bool = false, memory: bool = false, arithmetic: bool = false,
-    revising: bool = false, stages: i64 = 0,
+    revising: bool = false, stages: i64 = 0, counted_link: bool = false, guard_literal: i64 = -1,
     guarded_scan: bool = false, fold: i64 = -1, cursor: i64 = -1, acc: i64 = -1,
     indexed: IndexedFold[>..], keys: i64 = -1, links: i64 = -1,
     search: i64 = -1, edges: i64 = 0, child_row: i64 = -1,
@@ -776,6 +776,17 @@ fn wrapped_input(ir: IR, f: Node, param: Node) -> bool {
     return arg.kind == N_NAME && arg.symbol == param.symbol;
 }
 
+fn magnitude_groups(value: i64, out: u8[>..]&) {
+    var rest = value;
+    out.push('[');
+    while rest > 0 {
+        out.append(str(rest & 127, "n"));
+        rest = rest >> 7;
+        if rest != 0 { out.append(", "); }
+    }
+    out.push(']');
+}
+
 recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect: bool = false,
                   shift_count: bool = false, updating: i64 = -1, compact: bool = false) {
     let ir = c.ir;
@@ -994,14 +1005,17 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             }
             out.append(str("S.power(", shift, "n)"));
         } else {
-            var rest = n.integer;
-            out.append("S.magnitude([");
-            while rest > 0 {
-                out.append(str(rest & 127, "n"));
-                rest = rest >> 7;
-                if rest != 0 { out.append(", "); }
+            // A counted returning guard can repeat a large signed
+            // literal in its test and initializer. Pass that exact payload
+            // once so the proof can work over symbolic bit groups.
+            if n.ty == I64 && work.guard_literal == 0 { work.guard_literal = n.integer; }
+            if n.ty == I64 && work.guard_literal == n.integer {
+                out.append("S.magnitude(groups)");
+            } else {
+                out.append("S.magnitude(");
+                magnitude_groups(n.integer, out);
+                out.push(')');
             }
-            out.append("])");
         }
     } else if n.kind == N_INTEGER && n.ty >= I32 && n.ty <= U64 && n.integer >= 0 {
         out.append(str("S.word(", n.integer, "n)"));
@@ -4404,9 +4418,11 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
             id = branch.next;
         }
     }
-    out.append("  ");
-    for i in bindings.len { out.append(str("S.seq(v", i, ", ")); }
-    emit_statements(ir, index, id, bindings, cell, start, false, work, out);
+    if !stage_counted_guard(ir, index, id, bindings, cell, start, work, out) {
+        out.append("  ");
+        for i in bindings.len { out.append(str("S.seq(v", i, ", ")); }
+        emit_statements(ir, index, id, bindings, cell, start, false, work, out);
+    }
     if work.fold >= 0 { emit_ranked(ir, index, start, body_start, work, out); }
     work.lifting = false;
     if work.depth >= 0 {
@@ -5162,6 +5178,171 @@ fn write_column(ir: IR, f: Node, bindings: Binding[>..]&, n: Node, condition: i6
     return if tmp < 0 { 0 } else { 2 };
 }
 
+fn counted_return(ir: IR, id: i64) -> Node {
+    let ret = scan_node(ir, id, N_RETURN);
+    if ret.ty != 0 || ret.next >= 0 || ret.captures >= 0 ||
+       ret.left >= 0 || ret.right >= 0 || ret.third >= 0 {
+        reject(ir, ret, "expected an ordinary local return");
+    }
+    return ret;
+}
+
+// Keep the returning guard as a separate definition. The first branch
+// must skip both the potentially large subtraction and every row lookup.
+// Its strict parameters are evaluated once in the ordinary wrapper.
+fn stage_counted_guard(ir: IR, index: i64, id: i64, bindings: Binding[>..]&, cell: i64, start: i64,
+               work: Work&, out: u8[>..]&) -> bool {
+    let f = ir.nodes[index];
+    if id < 0 || id != ir.nodes[f.right].first || cell >= 0 || work.revising || work.ordinal != 0 ||
+       work.shared.len != 0 || ir.nodes[id].kind != N_IF { return false; }
+    let head = ir.nodes[id];
+    if head.next < 0 || head.third >= 0 || ir.nodes[head.next].kind != N_IF { return false; }
+    let gate = ir.nodes[head.next];
+    if gate.right < 0 || gate.third >= 0 || gate.next < 0 || ir.nodes[gate.next].kind != N_RETURN { return false; }
+    let count = ir.nodes[gate.right].first;
+    if count < 0 || ir.nodes[count].kind != N_VARIABLE { return false; }
+    let cursor = ir.nodes[count].next;
+    if cursor < 0 || ir.nodes[cursor].kind != N_VARIABLE || ir.nodes[cursor].next < 0 ||
+       ir.nodes[ir.nodes[cursor].next].kind != N_FOR { return false; }
+    let direct = scan_node(ir, head.right, N_BLOCK);
+    let arm = scan_node(ir, gate.right, N_BLOCK);
+    if head.ty != 0 || head.left < 0 || ir.nodes[head.left].ty != BOOL || head.coerced >= 0 ||
+       head.captures >= 0 || gate.captures >= 0 || gate.coerced >= 0 || gate.left < 0 ||
+       gate.ty != 0 || ir.nodes[gate.left].ty != BOOL || bindings.len == 0 ||
+       direct.next >= 0 || direct.ty != -1 || direct.captures >= 0 ||
+       direct.left >= 0 || direct.right >= 0 || direct.third >= 0 ||
+       arm.next >= 0 || arm.ty != -1 || arm.captures >= 0 ||
+       arm.left >= 0 || arm.right >= 0 || arm.third >= 0 {
+        reject(ir, head, "expected a returning guard");
+    }
+    counted_return(ir, direct.first);
+    counted_return(ir, gate.next);
+    var signature: u8[>..] = [];
+    signature.append(out[start..]);
+    out.resize(start, 0);
+    var params: u8[>..] = [];
+    var args: u8[>..] = [];
+    for i in bindings.len {
+        params.append(str(", +v", i, ": S.Value"));
+        args.append(str(", v", i));
+    }
+    // Only this definition can bind a literal. Zero means no groups have
+    // been needed yet. Outside this helper the value stays at -1.
+    work.guard_literal = 0;
+    out.append(str("def rest(+groups: List<&2,Nat>", params, ") -> S.Value:\n  "));
+    emit_statements(ir, index, head.next, bindings, cell, start, false, work, out);
+    if !work.counted_link { reject(ir, gate, "expected a single counted link"); }
+    let groups = work.guard_literal;
+    work.guard_literal = -1;
+    out.append(str("\n\ndef guarded(+groups: List<&2,Nat>", params, ", sign: S.Value, direct: S.Value) -> S.Value:\n",
+                   "  match sign:\n    case S.Good{S.Bit{True{}}}: direct\n",
+                   "    case S.Good{S.Bit{False{}}}: rest(groups", args, ")\n    case _: S.Fault{}\n\n"));
+    out.append(signature);
+    out.append("  ");
+    for i in bindings.len { out.append(str("S.seq(v", i, ", ")); }
+    out.append("guarded(");
+    magnitude_groups(groups, out);
+    out.append(str(args, ", "));
+    let context = Context { ir, bindings, f, cell };
+    expr(context, head.left, work, out);
+    out.append(", ");
+    emit_result(context, direct.first, work, out);
+    for i in bindings.len + 1 { out.push(')'); }
+    return true;
+}
+
+// The initial read uses a parameter. Both later reads use the one
+// changing cursor, with an explicit signed widening at each read.
+fn link_column(c: Context, id: i64, cursor: i64, work: Work&) -> i64, i64 {
+    let ir = c.ir;
+    let cast = scan_node(ir, id, N_CAST);
+    let target = scan_node(ir, cast.right, N_TYPE_NAME);
+    let access = scan_node(ir, cast.left, N_MEMBER);
+    let row = scan_node(ir, access.left, N_INDEX);
+    check_row(ir, row);
+    let key = scan_node(ir, row.right, N_NAME);
+    if cast.ty != I64 || target.ty != I64 || (cast.flags & F_WRAPPING_CAST) != 0 ||
+       cast.next >= 0 || cast.first >= 0 || cast.third >= 0 || access.ty != I32 ||
+       key.ty != I64 || key.symbol < 0 {
+        reject(ir, cast, "expected a signed i32 column widened to i64");
+    }
+    if cursor < 0 {
+        let slot = latest(c.bindings, key.symbol);
+        if slot < 0 || c.bindings[slot].ty != I64 || ir.symbols[key.symbol].declaration < 0 ||
+           ir.nodes[ir.symbols[key.symbol].declaration].kind != N_PARAM {
+            reject(ir, key, "expected a signed parameter as the initial index");
+        }
+    } else if key.symbol != cursor { reject(ir, key, "expected the local cursor as the index"); }
+    let owner, table = table_member(c, ir.nodes[row.left], work);
+    if owner != 0 { reject(ir, row, "expected the first record parameter"); }
+    return table, column_key(ir, row, access);
+}
+
+// A returning guard can bind a count, initialize a cursor, follow one
+// link for each discarded index in 0..count and return a final column.
+// Keep both initializers inside that guard and use the usual row budget.
+fn emit_counted_link(c: Context, first: i64, id: i64, start: i64, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    let count = scan_node(ir, first, N_VARIABLE);
+    let decl = scan_node(ir, id, N_VARIABLE);
+    let limit = c.bindings.len - 1;
+    if c.cell >= 0 || work.revising || work.ordinal != 0 || work.counted_link || work.guard_literal < 0 ||
+       c.function.left < 0 || ir.nodes[c.function.left].ty != I64 || ir.nodes[c.function.left].next >= 0 ||
+       limit < 2 || !projected(ir, c.bindings[0].ty) || ir.types[c.bindings[0].ty].flags != 4 ||
+       projected(ir, c.bindings[1].ty) || count.next != id || count.symbol < 0 ||
+       ir.symbols[count.symbol].declaration != first || c.bindings[limit].symbol != count.symbol ||
+       count.ty != I64 || (count.flags & (F_VAR | F_MULTI)) != 0 || count.left >= 0 ||
+       count.first >= 0 || count.third >= 0 || count.captures >= 0 ||
+       decl.symbol < 0 || ir.symbols[decl.symbol].declaration != id || decl.ty != I64 ||
+       (decl.flags & (F_VAR | F_MULTI)) != F_VAR || decl.left >= 0 ||
+       decl.first >= 0 || decl.third >= 0 || decl.captures >= 0 {
+        reject(ir, decl, "expected a fixed count and a mutable cursor in a read-only guard");
+    }
+    let loop_node = scan_node(ir, decl.next, N_FOR);
+    let name = scan_node(ir, loop_node.first, N_BINDING);
+    let source = scan_node(ir, loop_node.left, N_RANGE);
+    let zero = scan_node(ir, source.left, N_INTEGER);
+    let bound = scan_node(ir, source.right, N_NAME);
+    if loop_node.ty != 0 || loop_node.third >= 0 || loop_node.captures >= 0 ||
+       name.token < 0 || !ir.tokens[name.token].discard || name.symbol < 0 ||
+       ir.symbols[name.symbol].declaration != loop_node.first || name.ty != I64 || name.next >= 0 ||
+       name.left >= 0 || name.right >= 0 || name.first >= 0 || name.third >= 0 || name.captures >= 0 ||
+       source.token != loop_node.token || source.ty != I64 || source.integer != 17 ||
+       source.next >= 0 || source.first >= 0 || source.third >= 0 || source.captures >= 0 ||
+       zero.ty != I64 || zero.integer != 0 || !counter(bound, count.symbol) {
+        reject(ir, loop_node, "expected a discarded i64 index over zero to the fixed count");
+    }
+    let body = scan_node(ir, loop_node.right, N_BLOCK);
+    let change = scan_node(ir, body.first, N_ASSIGN);
+    let lhs = scan_node(ir, change.left, N_NAME);
+    let last = counted_return(ir, loop_node.next);
+    if body.ty != 0 || body.next >= 0 || body.third >= 0 || body.captures >= 0 ||
+       change.ty != 0 || change.next >= 0 || change.first >= 0 || change.third >= 0 ||
+       change.integer != 36 || !counter(lhs, decl.symbol) || last.symbol != c.function.symbol {
+        reject(ir, change, "expected one cursor assignment followed by a local return");
+    }
+    let table, initial = link_column(c, decl.right, -1, work);
+    let links, link = link_column(c, change.right, decl.symbol, work);
+    let results, answer = link_column(c, last.first, decl.symbol, work);
+    if table != links || table != results { reject(ir, decl, "expected one immutable table"); }
+    work.counted_link = true;
+    work.arithmetic = true;
+    var entry: u8[>..] = [];
+    entry.append(out[start..]);
+    out.resize(start, 0);
+    out.append("def walk(fuel: Nat, +rows: S.Value, +want: S.Value, +state: S.Value) -> S.Value:\n");
+    out.append("  match fuel:\n    case 0n: S.Fault{}\n    case 1n+n:\n");
+    out.append("      +step : S.Value = S.apply(~S.pair, S.calculate(S.Plus{}, False{}, S.Exact{}, S.first(state), S.word(1n)),\n");
+    out.append(str("        S.widen32(S.apply(~S.column, rows, S.apply(~S.pair, S.second(state), S.word(", link, "n)))))\n"));
+    out.append("      S.choose(S.binary(S.SignedLt{}, S.Exact{}, S.first(state), want),\n");
+    out.append("        S.seq(step, walk(n, rows, want, step)),\n");
+    out.append(str("        S.widen32(S.apply(~S.column, rows, S.apply(~S.pair, S.second(state), S.word(", answer, "n)))))\n\n"));
+    out.append(entry);
+    out.append("S.bind(S.apply(~S.pair, S.word(0n), ");
+    expr(c, decl.right, work, out);
+    out.append(str("), +state => walk(S.visits(S.member(v0, ", table, "n)), S.member(v0, ", table, "n), v", limit, ", state)))"));
+}
+
 // Each returning branch inherits its surrounding locals. Its new
 // bindings and assignments cannot reach the outer fall-through path.
 recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>..]&, initial: i64,
@@ -5170,7 +5351,8 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
     var id = first;
     var cell = initial;
     var field = -1;
-    var close = if nested { 0 } else { bindings.len };
+    // The wrapper around a staged guard already checks every argument.
+    var close = if nested || work.guard_literal >= 0 { 0 } else { bindings.len };
     // Keep every initializer on its own fall-through path. Hoisting
     // p.types[id] above an early return would fault on a rejected id.
     while id >= 0 {
@@ -5322,6 +5504,9 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
             bindings.push(Binding { n.symbol, n.ty });
         } else if !nested && n.kind == N_WHILE && work.search >= 0 {
             emit_search(c, n, start, close, work, out);
+            return;
+        } else if nested && close == 1 && n.kind == N_VARIABLE && n.next >= 0 && ir.nodes[n.next].kind == N_FOR {
+            emit_counted_link(c, first, id, start, work, out);
             return;
         } else if nested {
             // Terminal loop emitters rewrite the enclosing function.
