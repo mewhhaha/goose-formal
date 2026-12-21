@@ -1,7 +1,7 @@
 # Compiler coverage by declaration
 
 Pass the `compiler-check.json` printed by
-[`gooxedo compiler`](../README.md#verify-parts-of-the-compiler) to the
+[`gooxedo compiler`](../GUIDE.md#verify-parts-of-the-compiler) to the
 [manifest tool](../tools/manifest.py). Keep the original sources available.
 This checks the entire report, including any self-build and program
 comparisons, and counts only declarations in the compiler tree.
@@ -18,7 +18,7 @@ matching entry conditions and calls to verified specializations. Each
 `specialization` records the `origin` of the proof it uses. These calls
 add no top-level declarations.
 
-For just the [compiler batch](../README.md#measure-coverage-across-modules),
+For just the [compiler batch](../GUIDE.md#measure-coverage-across-modules),
 pass its `module.json` and omit `--checkout`. Use `--replay full` or
 `--replay kernel`. Module replay alone leaves generated declarations
 marked `outside plan` because it skips the compiler's specialization check.
@@ -783,7 +783,7 @@ functions. Full replay retained all 275 previous proofs and passed the
 [acceptance checks](implementation-plan.md) through M4. Of the 278
 proofs, 163 have no source entry condition and 115 have one. The Wasm
 storage assumptions still apply.
-The [compiler check](../README.md#verify-parts-of-the-compiler) accounted
+The [compiler check](../GUIDE.md#verify-parts-of-the-compiler) accounted
 for 210 captured caller–callee pairs. Of these, 148 directly use
 unconditional proofs, 47 match entry conditions and 15 use two checked
 specializations of `same_bytes`.
@@ -854,7 +854,7 @@ the previous tail's link and appends a row whose link is −1.
 [Tests](../tests/list_links.py) checked 64 executions and rejected
 18 changes to checked IR and 12 changes to Wasm instructions.
 
-The [compiler check](../README.md#verify-parts-of-the-compiler) used the
+The [compiler check](../GUIDE.md#verify-parts-of-the-compiler) used the
 same optimized library for all 275 proofs, the 264 emission cases,
 and self-compilation. It matched 47 conditional and 139 unconditional
 direct pairs, plus 15 via verified specializations. The Wasm build
@@ -888,7 +888,7 @@ branches and linked calls. Both use a shared 64-byte frame reservation.
 
 The manifest reports 139 unconditional pairs, 47 matched requirements
 and 15 calls outside the top-level plan. The
-[compiler command](../README.md#verify-parts-of-the-compiler) also checks
+[compiler command](../GUIDE.md#verify-parts-of-the-compiler) also checks
 the two generated `same_bytes` variants used by those 15 calls. That
 accounts for all 201 captured pairs. It does not cover callers outside
 the plan. Both edited length comparisons failed the specialization check.
@@ -1183,7 +1183,7 @@ No execution claim follows from these counts.
 
 ### Lexer and parser
 
-The [integer check](../README.md#integer-literals-in-the-lexer)
+The [integer check](../GUIDE.md#integer-literals-in-the-lexer)
 matched 36,281 decimal, 3,700 hexadecimal and 614 byte spellings to
 49,152 integer nodes in the 27 selfhost files, including 2,365 untyped
 nodes. The four arithmetic proofs replayed at each optimization level.
@@ -1195,7 +1195,7 @@ These checks do not increase the count of verified function bodies.
 
 All 27 selfhost token streams matched through EOF, including 1,129,745
 rows, with 31 generated rows separately identified. The keyword filter
-has 46 checked entries. The [operator check](../README.md#binary-operator-precedence)
+has 46 checked entries. The [operator check](../GUIDE.md#binary-operator-precedence)
 matched 57,919 binary nodes at 57,342 source positions. It checked
 15,239 left and 13,055 right children against 30 precedence rules.
 4,751 direct edges across different enclosing delimiters were excluded
@@ -1241,7 +1241,7 @@ and 28 additional bodies outside this signature comparison.
 ### Integer conversions
 
 All 5,762 source cast positions in the optimized compiler have a checked
-row. The [integer model](../README.md#integer-conversions) covers 5,729
+row. The [integer model](../GUIDE.md#integer-conversions) covers 5,729
 positions in 829 functions. With specialized copies there are 5,081
 ordinary and 656 wrapping integer operations. The checker excludes 33
 floating conversions and 82 untyped duplicate rows. Direct calls add
@@ -1257,7 +1257,7 @@ for these tests. They do not execute all cast sites in the compiler.
 
 ### Floating conversions
 
-The [rounding projection](../README.md#rounding-casts-to-floating-point)
+The [rounding projection](../GUIDE.md#rounding-casts-to-floating-point)
 covers the 33 explicit conversions excluded by the integer checker
 and four implicit signed integer arguments. The explicit sites include
 13 integer conversions, nine demotions and eleven promotions. Across
@@ -1276,7 +1276,7 @@ results to the enclosing compiler functions.
 
 ### Lexical variable lookup
 
-The optimized compiler's [binding projection](../README.md#lexical-variable-lookup)
+The optimized compiler's [binding projection](../GUIDE.md#lexical-variable-lookup)
 covered 205,600 references in 2,781 source functions. These include
 93,083 parameter, 90,865 local, 4,718 iterator and 16,934 global uses.
 The counts include specialized copies and 49 global references copied
@@ -1291,7 +1291,7 @@ independently of the 213 full function proofs.
 
 ### Non-null paths
 
-The [optional reference projection](../README.md#non-null-reference-paths)
+The [optional reference projection](../GUIDE.md#non-null-reference-paths)
 checked all 94 narrowed uses in the lexical inventory. There were 11
 uses of four parameters and 83 uses of 24 immutable locals across
 23 functions. The null comparison was required to be false at 29
@@ -1303,7 +1303,7 @@ kinds of reference access and do not establish pointer validity.
 
 ### Statement control flow
 
-The optimized compiler's [control projection](../README.md#statement-control-flow)
+The optimized compiler's [control projection](../GUIDE.md#statement-control-flow)
 covered 98,085 statement sites across 2,803 declarations. The graph
 contains 20,433 statement conditionals, 1,966 while loops, 1,864 for
 loops, 103 unconditional loops, 802 breaks, 967 continues and 7,978
@@ -1346,7 +1346,7 @@ The [Goose probes](../tests/reads.goose) import the compiler's declarations.
 level, including a double index and a comparison across two borrows.
 Receipt replay rejected a substituted field identity, an equal-width type
 change and a shifted offset. The independent kernel audit rejected a
-changed stride. See the [representation assumptions](../README.md#nested-field-and-array-reads).
+changed stride. See the [representation assumptions](../GUIDE.md#nested-field-and-array-reads).
 
 ### Scalar assignment targets
 
@@ -1369,7 +1369,7 @@ page after each of 136 stores per optimization level. Cases included
 unaligned fields, nested indexing, self-copy, disjoint rows, and an
 increment. Bend rejected a one-byte field displacement, an off-by-one
 index, reuse of the old address across a dereference and a purported
-postcondition that retained the old payload. The [store contract](../README.md#scalar-stores-through-parameters)
+postcondition that retained the old payload. The [store contract](../GUIDE.md#scalar-stores-through-parameters)
 states the representation and ownership assumptions.
 
 ### Reserved growth
@@ -1420,7 +1420,7 @@ slot. Four valid loop mutations and a redirected host import per build
 failed the projection or statement audit. Bend separately rejected guaranteeing
 success with one fewer slot than required.
 
-These results depend on the [reserved pool contract](../README.md#constant-fill-loops).
+These results depend on the [reserved pool contract](../GUIDE.md#constant-fill-loops).
 The [mutation tests](../tests/resize.py) also bypass the Python matcher
 and quote type-correct altered bytes directly. Bend rejected a nonzero
 fill, unsigned guard, short copy, stale cursor, short frame, early loop
@@ -1431,14 +1431,14 @@ and [14 record](#packed-record-growth) helpers have separate execution
 proofs for successful calls.
 The 14 record prologues also have [page reservation proofs](../src/Pages.bend).
 Each level passed 84 additional transition checks including denied growth,
-pointer wrap and stack overflow. See the [stack assumptions](../README.md#constant-fill-loops).
+pointer wrap and stack overflow. See the [stack assumptions](../GUIDE.md#constant-fill-loops).
 They are tracked separately from full replay.
 
 ## Reproduction from a clean checkout
 
 With the [pinned compiler and its standard library](platform.md) in
 the sibling checkout, run these commands from a fresh Gooxedo clone
-after installing the [toolchain](../README.md#prove-a-standard-library-function).
+after installing the [toolchain](../GUIDE.md#prove-a-standard-library-function).
 
 ```sh
 set -e
