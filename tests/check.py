@@ -907,6 +907,8 @@ def changed_signature(work, folder):
 
 
 def changed_reservation(work, folder):
+    import frame_allocation
+    frame_allocation.check(folder / "Module.wasm")
     case = work / "wrong_capacity"
     shutil.copytree(folder, case)
     path = case / "receipt.json"
