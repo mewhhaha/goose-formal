@@ -20,6 +20,7 @@ class ToolDelivery(unittest.TestCase):
         root, goose = work / "formal", work / "goose"
         self.enterContext(patch.multiple(ci, ROOT=root, GOOSE=goose, BIN=goose / "build/bin"))
         self.enterContext(patch.dict(os.environ, CI_CONTEXT_SHA256="1" * 64, GOOSE_REVISION="2" * 40,
+                                     CI_BOOTSTRAP="serial",
                                      GITHUB_OUTPUT=str(work / "out"), GITHUB_ENV=str(work / "env"),
                                      GITHUB_PATH=str(work / "path")))
         self.stage, self.bundle = work / "producer", work / "bundle"
@@ -68,7 +69,8 @@ class ToolDelivery(unittest.TestCase):
                 ci.restore(self.work, self.bundle, self.std)
             self.assertFalse(any((self.work / p).exists() for p in ("bend", "bendtt", "goose/build", "formal/build", "env", "path")))
 
-        for key, value in (("CI_CONTEXT_SHA256", "3" * 64), ("CI_TOOLS_SHA256", "4" * 64)):
+        for key, value in (("CI_CONTEXT_SHA256", "3" * 64), ("CI_TOOLS_SHA256", "4" * 64),
+                           ("CI_BOOTSTRAP", "split"), ("CI_BOOTSTRAP", "invalid")):
             with patch.dict(os.environ, {key: value}):
                 reject()
         for path in (ci.ROOT / "src/ir.goose", ci.GOOSE / "selfhost/main.goose", self.bundle / "index.json"):
@@ -95,6 +97,20 @@ class ToolDelivery(unittest.TestCase):
         (ci.BIN / "goosew").write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError, "bootstrap"):
             ci.pack(self.stage, self.work / "second", self.std)
+
+    def test_split_binding(self):
+        os.environ["CI_BOOTSTRAP"] = "split"
+        target = self.work / "split"
+        for value in ("", "5" * 64):
+            with patch.dict(os.environ, CI_SPLIT_SHA256=value), self.assertRaisesRegex(ValueError, "bootstrap"):
+                ci.pack(self.stage, target, self.std)
+        os.environ["CI_SPLIT_SHA256"] = ci.digest(b"compiler")
+        ci.pack(self.stage, target, self.std)
+        os.environ["CI_TOOLS_SHA256"] = ci.digest((target / "index.json").read_bytes())
+        self.fresh_checkout()
+        with patch.dict(os.environ, CI_BOOTSTRAP="serial"), self.assertRaisesRegex(ValueError, "inputs"):
+            ci.restore(self.work, target, self.std)
+        ci.restore(self.work, target, self.std)
 
 
 if __name__ == "__main__":

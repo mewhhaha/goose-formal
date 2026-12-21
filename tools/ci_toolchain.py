@@ -45,7 +45,10 @@ def hashes(data):
 def inputs(stdlib):
     # The workflow checks both Git revisions and binds their tree IDs, pins,
     # run and attempt to the independently recomputed context in each job.
-    return dict(context=_sha(os.environ["CI_CONTEXT_SHA256"]),
+    mode = os.environ.get("CI_BOOTSTRAP", "serial")
+    if mode not in ("serial", "split"):
+        raise ValueError("invalid bootstrap mode")
+    return dict(context=_sha(os.environ["CI_CONTEXT_SHA256"]), bootstrap=mode,
                 revision=os.environ["GOOSE_REVISION"],
                 sources=hashes(files(GOOSE / "selfhost", suffix=".goose")),
                 stdlib=hashes(stdlib),
@@ -58,6 +61,7 @@ def pack(temp, target, stdlib):
     tools = {"goosew": read(BIN / "goosew"), "extract": read(ROOT / "build/extract"),
              "bendtt": read(temp / "bendtt")}
     if (report["fixed_point"] is not True or report["compiler_sha256"] != digest(tools["goosew"])
+            or (info["bootstrap"] == "split" and report["compiler_sha256"] != os.environ.get("CI_SPLIT_SHA256"))
             or report["source_sha256"] != info["sources"] or files(BIN / "stdlib") != stdlib
             or report["stdlib_sha256"] != {k: v for k, v in info["stdlib"].items() if k.endswith(".goose")}):
         raise ValueError("bootstrap does not match pinned checkout")

@@ -21,6 +21,7 @@ env:
   GOOXEDO_JOBS: '3'
   PYTHONUNBUFFERED: '1'
   CC: clang-18
+  CI_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
 
 defaults:
   run:
@@ -53,6 +54,7 @@ jobs:
         id: plan
         run: |
           python3 tests/ci_bootstrap.py
+          python3 tests/ci_split.py
           python3 tests/ci_coverage.py
           python3 tests/ci_rows.py
           python3 tests/ci_context.py
@@ -62,7 +64,9 @@ jobs:
           python3 tests/ci_gate.py
           python3 tools/ci_gate.py plan
       - name: Build the pinned kernel and verify the Goosew fixed point concurrently
-        run: bash tools/ci_bootstrap.sh
+        run: |
+          : "${CI_BOOTSTRAP:?}"
+          python3 tools/ci_readiness.py
       - name: Build the extractor and check a real Wasm proof
         run: |
           python3 tools/ci_timing.py extractor make build/extract CC="$CC"

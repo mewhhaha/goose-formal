@@ -60,6 +60,43 @@ Job outputs and artifacts depend on the workflow code in the proposed
 tree. Review changes to that code independently. A run provides no
 certification of unproved declarations or of an unreviewed workflow.
 
+## Split bootstrap qualification
+
+Only a same-repository PR from `astra/qualify-split-readiness` selects
+`CI_BOOTSTRAP=split`. Main, forks and all other branches select `serial`.
+The mode enters both the attempt identity and the tool manifest. Readiness
+runs the pinned Bend build alongside Goosew in either mode. Split adds
+`--jobs 3` to `python3 scripts/bootstrap.py --verify` and requires the
+[development recipe](https://github.com/mewhhaha/goose-to-wasm/blob/2ac92981326333b71a1e6b3c911c69171c149cca/selfhost/bootstrap.py#L244-L274)
+on both native stages. Each links the runtime and three program objects
+in order with Clang 18, `-std=gnu11 -O2 -lm -ldl -pthread`. The split
+build disables PGO. The checked-in profile targets Clang 23, so the paired
+Clang 18 serial control also built without PGO.
+
+Before smoke, check the exact commands, input hashes, Clang identity,
+both C generations and installed compiler against the bootstrap records.
+Require the same native digest again when packing the bundle. Each consumer
+still checks the producer digest and installed tool bytes. A missing unit,
+failed build, changed pin or mismatched evidence fails qualification.
+There is no retry with a different recipe. To return to serial, use the
+ordinary branch path or explicitly select `serial` in a reviewed revision
+and run the entire gate anew. Only a successful split run qualifies split.
+
+The [single-runner pilot](https://github.com/mewhhaha/goose-formal/actions/runs/50759433083/job/156634856366)
+ran serial first and split second, before Bend. Cold build directories
+took 207.669 and 97.396 seconds respectively. CPU rose from 206.127 to
+275.797 seconds and sampled peak summed RSS from 2,068,500 to 2,356,536 KiB.
+Both C fixed points, checked IR, Wasm and bindings in both profiles matched.
+The native binaries differed. Four compiles can contend with Bend on the
+four-core runner. Readiness records combined CPU and wall time, largest
+process RSS and the peak sum of resident pages sampled about every 50 ms.
+Samples can miss short peaks and count shared pages more than once.
+
+Compare both full final jobs, queue, runner time and peak memory against
+the matching main push before considering any default change. A successful
+qualification remains specific to the pinned inputs and runner profile.
+It does not establish equivalence of native binaries or release eligibility.
+
 ## Serial reproduction
 
 Use the pinned sibling checkout, Bend installation, Node and Python from
