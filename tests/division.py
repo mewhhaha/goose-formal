@@ -1,4 +1,5 @@
 """Cross-check checked division and the code around the Wasm traps."""
+from copy import deepcopy
 import json
 from pathlib import Path
 import re
@@ -162,22 +163,33 @@ def product_guard(folder):
     # archived source is what detects replacing either endpoint by zero.
     sources = {int(i): text.encode() for i, text in json.loads((folder / "Sources.json").read_bytes()).items()}
 
-    def check_source():
-        changed = capture.capture_root(ir, root)
-        syntax.check_syntax(changed.evidence, changed.checked_rows, sources, record["wasm"])
+    def check_source(captured):
+        syntax.check_syntax(captured.evidence, captured.checked_rows, sources, record["wasm"])
 
-    check_source()
+    check_source(capture.capture_root(ir, root))
+    zero = next(t["id"] for t in ir["tokens"].values() if t["kind"] == 2 and t["text"] == "0")
     for node in divisions:
-        literal = nodes[node["left"]]
-        old, literal["integer"] = literal["integer"], 0
+        stale = deepcopy(ir)
+        stale["nodes"][node["left"]]["integer"] = 0
         try:
-            check_source()
+            capture.capture_root(stale, root)
+        except ValueError as exc:
+            assert str(exc) == "IR capture: signed integer differs from its token", exc
+        else:
+            raise AssertionError("captured zero with a stale quotient limit token")
+
+        # Use a real zero with its original source coordinates. A folded
+        # minimum points at the minus sign, not a numeric token.
+        changed = deepcopy(ir)
+        changed["nodes"][node["left"]].update(integer=0, token=zero)
+        captured = capture.capture_root(changed, root)
+        try:
+            check_source(captured)
         except ValueError as exc:
             if "opt_mul_safe differs from checked syntax" not in str(exc):
                 raise
         else:
             raise AssertionError("changed quotient limit matched the original source")
-        literal["integer"] = old
     print("Rejected four altered limits against the compiler source")
 
     minimum, maximum = "42" + "80" * 9 + "7f", "42" + "ff" * 9 + "00"
