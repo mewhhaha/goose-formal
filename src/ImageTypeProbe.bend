@@ -16,8 +16,8 @@ import ./Signed.bend as Z
 def body() -> W.Code:
   A.take(11n,C.main(),W.End{})
 
-def run(+a: R.ABI,xs: List<&2,List<&2,Nat>>,i: Nat,top: Bool,ls: W.Locals,m: Nat) -> W.Flow:
-  W.exec(body(),R.start(K.params(top,R.owner(a,xs),i,ls),R.initial(a)),m)
+def run(+a: R.ABI,xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,i: Nat,top: Bool,ls: W.Locals,m: Nat) -> W.Flow:
+  W.exec(body(),R.start(K.params(top,R.owner(a,xs),i,ls),ys),m)
 
 def trial(+p: W.Slot,+i: Nat,+st: W.State,+neg: Bool,+large: Bool,+bound: Cmp,miss: Bool,+low: Bool,+high: Bool) -> K.Read:
   +tag = B.push(low,B.push(high,0n))
@@ -29,11 +29,11 @@ def trial(+p: W.Slot,+i: Nat,+st: W.State,+neg: Bool,+large: Bool,+bound: Cmp,mi
   +done : K.Read = K.FoundSize{W.Flag{False{}},st}
   Bool.pick(K.Read,neg,done,Bool.pick(K.Read,Bool.not(large),out,done))
 
-def execute(+top: Bool,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: Nat,+ls: W.Locals,+m: Nat) ->
-  {K.read(run(a,xs,i,top,ls,m)) ==
-    trial(R.owner(a,xs),i,R.state(R.initial(a)),Cmp.is_lt(Z.compare(i,0n)),Cmp.is_ge(Z.compare(i,S.rows(R.initial(a)))),
-     Nat.cmp(i,S.rows(R.initial(a))),Nat.is_ne(M.tag(R.initial(a),i),B.low(32n,i)),
-     B.odd(B.high(2n,M.bits(R.initial(a),i))),B.odd(B.high(3n,M.bits(R.initial(a),i)))) : K.Read}:
+def execute(+top: Bool,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+ls: W.Locals,+m: Nat) ->
+  {K.read(run(a,xs,ys,i,top,ls,m)) ==
+    trial(R.owner(a,xs),i,R.state(ys),Cmp.is_lt(Z.compare(i,0n)),Cmp.is_ge(Z.compare(i,S.rows(R.initial(a)))),
+     Nat.cmp(i,S.rows(R.initial(a))),Nat.is_ne(M.tag(ys,i),B.low(32n,i)),
+     B.odd(B.high(2n,M.bits(ys,i))),B.odd(B.high(3n,M.bits(ys,i)))) : K.Read}:
   match top:
     case True{}: {==}
     case False{}: {==}
@@ -61,19 +61,18 @@ def agree(+p: W.Slot,+i: Nat,+st: W.State,+neg: Bool,+large: Bool,+bound: Cmp,+m
     case False{} False{} LT{} False{} False{} True{}: {==}
     case False{} False{} LT{} False{} True{} True{}: {==}
 
-def simulate(+top: Bool,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: Nat,+ls: W.Locals,+m: Nat) ->
-  {K.read(run(a,xs,i,top,ls,m)) ==
-    answer(R.owner(a,xs),i,R.state(R.initial(a)),X.outside(i,R.initial(a)),
-      Nat.is_lt(i,S.rows(R.initial(a))),X.lookup(R.initial(a),i)) : K.Read}:
-  +ys = R.initial(a)
+def simulate(+top: Bool,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+ls: W.Locals,+m: Nat) ->
+  {K.read(run(a,xs,ys,i,top,ls,m)) ==
+    answer(R.owner(a,xs),i,R.state(ys),X.outside(i,R.initial(a)),
+      Nat.is_lt(i,S.rows(R.initial(a))),X.lookup(ys,i)) : K.Read}:
   +p = R.owner(a,xs)
   +st = R.state(ys)
   +neg = Cmp.is_lt(Z.compare(i,0n))
-  +large = Cmp.is_ge(Z.compare(i,S.rows(ys)))
-  +bound = Nat.cmp(i,S.rows(ys))
+  +large = Cmp.is_ge(Z.compare(i,S.rows(R.initial(a))))
+  +bound = Nat.cmp(i,S.rows(R.initial(a)))
   +miss = Nat.is_ne(M.tag(ys,i),B.low(32n,i))
   +lo = B.odd(B.high(2n,M.bits(ys,i)))
   +hi = B.odd(B.high(3n,M.bits(ys,i)))
-  +goal = answer(p,i,st,X.outside(i,ys),Nat.is_lt(i,S.rows(ys)),X.lookup(ys,i))
-  Equal.trans(K.Read,K.read(run(a,xs,i,top,ls,m)),trial(p,i,st,neg,large,bound,miss,lo,hi),goal,
-    execute(top,a,xs,i,ls,m),agree(p,i,st,neg,large,bound,miss,lo,hi))
+  +goal = answer(p,i,st,X.outside(i,R.initial(a)),Nat.is_lt(i,S.rows(R.initial(a))),X.lookup(ys,i))
+  Equal.trans(K.Read,K.read(run(a,xs,ys,i,top,ls,m)),trial(p,i,st,neg,large,bound,miss,lo,hi),goal,
+    execute(top,a,xs,ys,i,ls,m),agree(p,i,st,neg,large,bound,miss,lo,hi))

@@ -68,6 +68,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.ValidViews{record,field,lo,hi,bytes}
     case G.RankedLayout{record, types, nodes, key, shape}:
       G.RankedLayout{record,types,nodes,key,shape}
+    case G.RankedRegion{record,types,nodes,key,shape,arrays,tuple,first,memo}:
+      G.RankedRegion{record,types,nodes,key,shape,arrays,tuple,first,memo}
     case G.RankedImage{record, types, nodes, key, shape,arrays}:
       G.RankedImage{record,types,nodes,key,shape,arrays}
     case G.Walk{record, field, slot, test, stop, found, step, finish}:
@@ -89,6 +91,10 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.GrowScalar{array,target}
     case G.Loop{limit, out, state, body}:
       G.Loop{limit,out,state,enforce(body,rules)}
+    case G.RankedTree{record,keys,links,body}:
+      G.RankedTree{record,keys,links,enforce(body,rules)}
+    case G.Expanded{body}:
+      G.Expanded{enforce(body,rules)}
     case G.Ranked{record,keys,links,body}:
       G.Ranked{record,keys,links,enforce(body,rules)}
     case G.Recur{}:

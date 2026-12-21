@@ -28,6 +28,7 @@ type Expr is Data:
   Bitmap{record: Nat, data: Nat, summary: Nat, after: Nat}
   ValidViews{record: Nat, field: Nat, lo: Nat, hi: Nat, bytes: Nat}
   RankedLayout{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout}
+  RankedRegion{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays, tuple: Nat, first: Nat, memo: S.WidthMemo}
   RankedImage{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays}
   SearchVia{record: Nat, field: Nat, key: Nat, narrow: Bool, target: Nat, other: Nat, column: Nat, small: Bool, wanted: Nat, start: Expr}
   Search{record: Nat, field: Nat, key: Nat, narrow: Bool, column: Nat, small: Bool, wanted: Nat, start: Expr}
@@ -60,6 +61,8 @@ type Expr is Data:
   Shr{operand: Expr, count: Expr}
   SignedShr{operand: Expr, count: Expr}
   Loop{limit: Nat, out: Nat, state: Nat, body: Expr}
+  RankedTree{record: Nat, keys: Nat, links: Nat, body: Expr}
+  Expanded{body: Expr}
   Ranked{record: Nat, keys: Nat, links: Nat, body: Expr}
   Recur{}
   Fold{owner: Nat, cursor: Nat, acc: Nat, tmp: Nat, gate: Expr, step: Expr}
@@ -240,6 +243,9 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
     case RankedLayout{record, types, nodes, key, shape}:
       +owner = lookup(env,record)
       S.ranked_layout(shape,S.member(owner,nodes),S.member(owner,types),lookup(env,key))
+    case RankedRegion{record,types,nodes,key,shape,arrays,tuple,first,memo}:
+      +owner = lookup(env,record)
+      S.region_entry(shape,arrays,tuple,first,memo,S.member(owner,nodes),S.member(owner,types),lookup(env,key))
     case RankedImage{record, types, nodes, key, shape,arrays}:
       +owner = lookup(env,record)
       S.ranked_image(shape,arrays,S.member(owner,nodes),S.member(owner,types),lookup(env,key))
@@ -262,6 +268,10 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.grow_scalar(lookup(env,array),lookup(env,target))
     case Loop{limit, out, state, body}:
       S.Fault{}
+    case RankedTree{record,keys,links,body}:
+      S.Fault{}
+    case Expanded{body}:
+      execute(body,env,policy)
     case Ranked{record,keys,links,body}:
       S.Fault{}
     case Recur{}:
@@ -431,6 +441,8 @@ def needs_expansion(e: Expr, +fixed: Bool) -> Bool:
       True{}
     case Loop{limit, out, state, body}:
       Bool.or(fixed,needs_expansion(body,fixed))
+    case RankedTree{record,keys,links,body}:
+      True{}
     case Ranked{record,keys,links,body}:
       True{}
     case Each{src, item, index, acc, body, finish}:
@@ -583,6 +595,33 @@ def ranked(depth: Nat, links: Nat, +body: Expr, env: Env) -> Expr:
   # whether a dynamic iteration is left after plugging in its links.
   Bool.pick(Expr,needs_expansion(plug(body,0n,Abort{}),False{}),rank_scopes(tree,env),tree)
 
+# A ranked caller and its nested queries use the same table extents.
+# Resolve inner recursions once. The outer plug cannot capture their edges.
+def resolve(e: Expr, +depth: Nat, +links: Nat) -> Expr:
+  match e:
+    case Ranked{_,_,_,body}:
+      Expanded{descend(depth,links,body)}
+    case Return{result}:
+      Return{resolve(result,depth,links)}
+    case Binary{op,x,y}:
+      Binary{op,resolve(x,depth,links),resolve(y,depth,links)}
+    case Not{test}:
+      Not{resolve(test,depth,links)}
+    case Let{slot,x,y}:
+      Let{slot,resolve(x,depth,links),resolve(y,depth,links)}
+    case If{test,yes,no}:
+      If{test,resolve(yes,depth,links),resolve(no,depth,links)}
+    case Pair{x,y}:
+      Pair{resolve(x,depth,links),resolve(y,depth,links)}
+    case Block{body}:
+      Block{resolve(body,depth,links)}
+    case Share{value}:
+      Share{resolve(value,depth,links)}
+    case Call{index,frame}:
+      Call{index,resolve(frame,depth,links)}
+    case other:
+      other
+
 # Expand bounded loops wherever a callee occurs. A loop inside an
 # argument, condition or conversion has the same budget as a root loop.
 # Exhaustion reaches Abort and must be excluded by the totality proof.
@@ -613,6 +652,11 @@ def expand(e: Expr, +env: Env) -> Expr:
       Let{slot,Integer{0n},walk(fuel,slot,gate,expand(stop,env),expand(found,env),step,expand(finish,env))}
     case Loop{limit, out, state, body}:
       copies(limit,out,state,expand(body,env),Abort{})
+    case RankedTree{record,keys,links,body}:
+      +owner = lookup(env,record)
+      +depth = S.visits(S.member(owner,keys))
+      +visits = S.visits(S.member(owner,links))
+      descend(depth,visits,resolve(body,depth,visits))
     case Ranked{record,keys,links,body}:
       +owner = lookup(env,record)
       ranked(S.visits(S.member(owner,keys)),S.visits(S.member(owner,links)),body,env)

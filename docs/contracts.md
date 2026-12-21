@@ -766,6 +766,63 @@ proofs=examples/memo/image_fields
   --contracts "$proofs/conditions.json"
 ```
 
+### Ranked region widths
+
+The [width contract](../examples/memo/region_width/conditions.json)
+uses the same layout and image ranks for each in-range query. A negative
+key or a key at or above the type count returns zero with the original
+tables. A tuple starts at its own `first` node. Structs and enums start
+at the declaration's first node. Only a struct skips padding. Each
+recursive width call has a shorter type path and a fresh field budget.
+Following `next` consumes the current field budget even for padding.
+
+The [recursive rule](../src/RegionRule.bend) first checks the memo tag
+and bit 20. A hit reads the signed i32 width, even if it is stale. On a
+miss, an image contributes one. Other arrays contribute zero for modes
+0, 1 and 2, and one otherwise. Structs and tuples sum child widths.
+Enums take their signed maximum starting at zero. Each step uses the
+table returned by the previous step, including changes by the image
+query. The final write prepares the tag, stores the low 32 bits of the
+answer and sets bit 20. The [publication law](../examples/memo/region_width/LAWS.bend)
+proves that signed readback recovers the answer on an admitted miss.
+
+The [bound](../src/RegionGraph.bend) counts each occurrence of a shared
+child. For a sum it adds absolute bounds, and for a maximum it takes the
+largest bound. Each in-range type costs at least one and at least the
+magnitude of its tagged cached width if present. A miss requires a bound
+below 2³¹. This can exclude paths with cancellation or early returns.
+A direct hit can return −2³¹. The graph checks still apply on hits.
+The contract describes existing cache contents. A caller relying on
+agreement with a fresh computation must separately establish validity.
+
+From the repository root with the [pinned tools](../README.md#prove-a-standard-library-function)
+and `SELFHOST` set to the compiler's selfhost directory, run
+
+```sh
+set -eu
+mkdir -p build
+log=$(mktemp build/region-width-XXXXXXXX)
+./gooxedo batch "$SELFHOST/main.goose" examples/compiler.json \
+  --only cc_region_width --only cc_image_type --only cc_memo_get2 \
+  --only cc_kind --only cc_size_class --only root_struct_type \
+  --only cc_memo_set2 --only cc_memo_prepare --only cc_image_fields \
+  --wasm -O2 --check-group --coverage "$SELFHOST" > "$log"
+receipt=$(tail -n 1 "$log")
+./gooxedo replay "$receipt" --require-current --check-group
+for test in region_conditions region_capture region_links region_width region_writes
+do
+  python3 "tests/$test.py" "$receipt"
+done
+```
+
+The entry tests use nonempty structs, tuples and enums. The runtime
+test compares the whole memory of the optimized module after each
+query and also exercises truncation beyond the proof's magnitude bound.
+Those wider cases only describe Wasm execution. The changed-write
+tests re-encode two well-typed substitutions and require BendTT to
+reject the corresponding execution proofs. This group covers the width
+query and its callees. It leaves the frame-size callers open.
+
 ## Specify the return value
 
 The automatic prover can check an exact Boolean or integer result using
@@ -1000,6 +1057,7 @@ a parameter or a JSON array with the operation first.
 | `["acyclic", table, column, start, test]` | [The selected path](#paths-in-either-direction) stays in bounds and never repeats |
 | `["follow", table, column, start, test]` | Signed i64 endpoint for a [row test](#paths-in-either-direction). A missing row or a continuing cycle faults. |
 | `["ranked-layout", types, nodes, key, containers, links, padding]` | Bounded [recursive field and type paths](#ranked-layouts), independent of memo contents. |
+| `["ranked-region", types, nodes, key, containers, links, padding, arrays, tuple, memo]` | [Recursive widths](#ranked-region-widths) with the layout and image ranks and an i32 cache bound. |
 | `["signed<", x, y]` and `signed<=`, `signed>`, `signed>=` | Signed comparisons of two i32 or two i64 expressions. One operand may be a small literal. |
 | `["field", "p", "name"]` | Observed scalar or table member of a record parameter |
 | `["cell", table, index, "column"]` | Read an observed column (`value` for integer elements, including a `const i32[:]` parameter) at an i32 or i64 index. An i32 index is sign-extended. |

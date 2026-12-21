@@ -1992,3 +1992,134 @@ def bitmap(data: Value, summary: Value, after: Value) -> Value:
   match data summary after:
     case Good{Table{xs}} Good{Table{ys}} Good{Word{i}}: bit(bitmap_valid(xs,ys,i))
     case _ _ _: Fault{}
+
+# Region widths also visit tuples (an i64 head on the type itself).
+# Only struct traversal skips padding. Enum variants and tuple elements
+# all contribute, even when an image search would skip that child.
+def region_head(+shape: Layout,tuple: Nat,first: Nat,xs: List<&2,List<&2,Nat>>,+row: List<&2,Nat>) -> Value:
+  match shape:
+    case Columns{k,a,b,d,f,_,_,_,_}:
+      Bool.pick(Value,Nat.is_eq(cell(row,k),tuple),word(cell(row,first)),field_head(xs,cell(row,k),a,b,cell(row,d),f))
+
+def region_record(shape: Layout,row: List<&2,Nat>) -> Bool:
+  match shape:
+    case Columns{k,a,_,_,_,_,_,_,_}: Nat.is_eq(cell(row,k),a)
+
+def region_links(shape: Layout,skip: Bool,+xs: List<&2,List<&2,Nat>>,+i: Nat,
+                 child: @+v: Value -> Bool,rest: @+v: Value -> Bool) -> Bool:
+  match shape:
+    case Columns{_,_,_,_,_,next,key,flags,pad}:
+      +row = row_at(xs,i)
+      +active = Bool.or(Bool.not(skip),Nat.is_eq(B.single(pad,cell(row,flags)),0n))
+      +sub = Bool.pick(Bool,active,child(word(link(True{},cell(row,key)))),True{})
+      +tail = rest(word(link(True{},cell(row,next))))
+      Bool.pick(Bool,Cmp.is_ge(Z.compare(i,0n)),
+        Bool.and(Nat.is_lt(i,rows(xs)),Bool.and(sub,tail)),True{})
+
+# Each in-range query must also meet both ranks of cc_image_type.
+# Its internal calls have full budgets, independent of the remaining
+# width path. A direct out-of-range return reads no type row.
+def region(plan: Schedule,+shape: Layout,+arrays: Arrays,+tuple: Nat,+first: Nat,+skip: Bool,
+           +xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,start: Value) -> Bool:
+  match plan start:
+    case Query{fields} Good{Word{+i}}:
+      +row = row_at(ys,i)
+      +outside = Bool.or(Cmp.is_lt(Z.compare(i,0n)),Cmp.is_ge(Z.compare(i,rows(ys))))
+      +layout_ok = layout(schedule(1n+rows(ys),1n+rows(xs)),shape,xs,ys,word(i))
+      +image_ok = image(schedule(1n+rows(ys),2n+rows(xs)),shape,arrays,xs,ys,word(i))
+      Bool.or(outside,Bool.and(Bool.and(layout_ok,image_ok),
+        region(fields,shape,arrays,tuple,first,region_record(shape,row),xs,ys,region_head(shape,tuple,first,xs,row))))
+    case Visit{sub,rest} Good{Word{+i}}:
+      region_links(shape,skip,xs,i,
+        +k => region(sub,shape,arrays,tuple,first,False{},xs,ys,k),
+        +j => region(rest,shape,arrays,tuple,first,skip,xs,ys,j))
+    case Visit{_,_} Good{Limit{True{},0n}}: True{}
+    case _ _: False{}
+
+def ranked_region(shape: Layout,arrays: Arrays,tuple: Nat,first: Nat,nodes: Value,types: Value,start: Value) -> Value:
+  match nodes types:
+    case Good{Table{+xs}} Good{Table{+ys}}:
+      bit(region(schedule(1n+rows(ys),1n+rows(xs)),shape,arrays,tuple,first,False{},xs,ys,start))
+    case _ _: Fault{}
+
+# A separate magnitude calculation ignores shortcuts through the image
+# and width caches. Count a shared child once per occurrence. A previous
+# hit may be stale, so charge at least its actual signed magnitude too.
+type WidthMemo is Data:
+  WidthColumns{tag: Nat,flags: Nat,bit: Nat,width: Nat}
+
+def region_hit(memo: WidthMemo,+row: List<&2,Nat>,i: Nat) -> Bool:
+  match memo:
+    case WidthColumns{tag,flags,bit,_}:
+      Bool.and(Nat.is_eq(cell(row,tag),B.low(32n,i)),B.test(bit,cell(row,flags)))
+
+def region_raw(memo: WidthMemo,row: List<&2,Nat>) -> Nat:
+  match memo:
+    case WidthColumns{_,_,_,width}: cell(row,width)
+
+def region_abs(+x: Nat) -> Nat:
+  absolute(Z.high(63n,x),x)
+
+def region_charge(+raw: Nat) -> Nat:
+  Bool.pick(Nat,Z.high(32n,raw),raw,region_abs(link(True{},raw)))
+
+def region_cached(+memo: WidthMemo,+row: List<&2,Nat>,i: Nat) -> Nat:
+  Bool.pick(Nat,region_hit(memo,row,i),region_charge(region_raw(memo,row)),0n)
+
+def region_max(+a: Nat,+b: Nat) -> Nat:
+  Bool.pick(Nat,Nat.is_lt(a,b),b,a)
+
+def region_join(largest: Bool,+a: Nat,+b: Nat) -> Nat:
+  Bool.pick(Nat,largest,region_max(a,b),Nat.add(a,b))
+
+def region_enum(shape: Layout,row: List<&2,Nat>) -> Bool:
+  match shape:
+    case Columns{k,_,b,_,_,_,_,_,_}: Nat.is_eq(cell(row,k),b)
+
+def region_cost(shape: Layout,skip: Bool,largest: Bool,+xs: List<&2,List<&2,Nat>>,+i: Nat,
+                child: @+v: Value -> Nat,rest: @+v: Value -> Nat) -> Nat:
+  match shape:
+    case Columns{_,_,_,_,_,next,key,flags,pad}:
+      +row = row_at(xs,i)
+      +active = Bool.or(Bool.not(skip),Nat.is_eq(B.single(pad,cell(row,flags)),0n))
+      +sub = Bool.pick(Nat,active,child(word(link(True{},cell(row,key)))),0n)
+      +tail = rest(word(link(True{},cell(row,next))))
+      Bool.pick(Nat,Cmp.is_ge(Z.compare(i,0n)),region_join(largest,sub,tail),0n)
+
+def region_weight(plan: Schedule,+shape: Layout,+tuple: Nat,+first: Nat,+memo: WidthMemo,+skip: Bool,+largest: Bool,
+                  +xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,start: Value) -> Nat:
+  match plan start:
+    case Query{fields} Good{Word{+i}}:
+      +row = row_at(ys,i)
+      +outside = Bool.or(Cmp.is_lt(Z.compare(i,0n)),Cmp.is_ge(Z.compare(i,rows(ys))))
+      +weight = region_weight(fields,shape,tuple,first,memo,region_record(shape,row),region_enum(shape,row),
+        xs,ys,region_head(shape,tuple,first,xs,row))
+      Bool.pick(Nat,outside,0n,region_max(region_cached(memo,row,i),region_max(1n,weight)))
+    case Visit{sub,rest} Good{Word{+i}}:
+      region_cost(shape,skip,largest,xs,i,
+        +k => region_weight(sub,shape,tuple,first,memo,False{},False{},xs,ys,k),
+        +j => region_weight(rest,shape,tuple,first,memo,skip,largest,xs,ys,j))
+    case _ _: 0n
+
+# The budget is used only together with successful rank checking.
+# Every miss must fit the signed i32 cache even after adding stale
+# children. A direct hit just reads its existing signed i32, including
+# INT32_MIN, with no sum or narrowing.
+def region_budget(shape: Layout,tuple: Nat,first: Nat,+memo: WidthMemo,+xs: List<&2,List<&2,Nat>>,
+                  +ys: List<&2,List<&2,Nat>>,+i: Nat) -> Bool:
+  +row = row_at(ys,i)
+  +hit = Bool.and(region_hit(memo,row,i),Bool.not(Z.high(32n,region_raw(memo,row))))
+  +cost = region_weight(schedule(1n+rows(ys),1n+rows(xs)),shape,tuple,first,memo,False{},False{},xs,ys,word(i))
+  Bool.or(hit,Bool.not(Z.high(31n,cost)))
+
+def region_allowed(+shape: Layout,arrays: Arrays,+tuple: Nat,+first: Nat,memo: WidthMemo,
+                   +xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) -> Bool:
+  Bool.and(region(schedule(1n+rows(ys),1n+rows(xs)),shape,arrays,tuple,first,False{},xs,ys,word(i)),
+    region_budget(shape,tuple,first,memo,xs,ys,i))
+
+def region_entry(shape: Layout,arrays: Arrays,tuple: Nat,first: Nat,memo: WidthMemo,
+                 nodes: Value,types: Value,start: Value) -> Value:
+  match nodes types start:
+    case Good{Table{xs}} Good{Table{ys}} Good{Word{i}}:
+      bit(region_allowed(shape,arrays,tuple,first,memo,xs,ys,i))
+    case _ _ _: Fault{}

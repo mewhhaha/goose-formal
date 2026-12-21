@@ -44,7 +44,7 @@ def execution_probe(folder, case, goal):
     ask the same kernel that checked the receipt for the failing goal.
     """
     proof = reference.declarations((folder / "Proof.bendtt").read_text())
-    target = goal.replace(".", "_3a_", 1) if "." in goal else f"BACKEND_3a_{goal}"
+    target = goal.replace("_", "__").replace(".", "_3a_", 1) if "." in goal else f"BACKEND_3a_{goal}"
     encoding = "Target_3a_encoding"
     code = "Target_3a_code"
     pending = [target, encoding]
@@ -55,6 +55,10 @@ def execution_probe(folder, case, goal):
                 pending.append(dep)
                 seen.add(dep)
     assert code in seen
+    # A split quote keeps code() fixed and changes one of its two bodies.
+    # Replay the associated encoding lemmas against the new bytes as well.
+    bodies = seen.intersection((code, code + "__first", code + "__second"))
+    quoted = {name for name in seen if name.startswith(code + "__")} | {code, encoding}
     terms = {name: text for name, text in proof.items() if name in seen}
     (case / "Check.bend").write_text(
         "import Base\nimport ./Target.bend as T\nimport ./Wasm.bend as W\n\n"
@@ -72,8 +76,9 @@ def execution_probe(folder, case, goal):
         subprocess.run(["bend", "Check.bend", "-o", "Body.bendtt"], cwd=case, env=env,
                        check=True, stdout=subprocess.DEVNULL)
         changed = reference.declarations((case / "Body.bendtt").read_text())
-        for name in (code, encoding):
-            assert (changed[name] == proof[name]) == (label is None), (name, label)
+        assert (changed[encoding] == proof[encoding]) == (label is None), (encoding, label)
+        assert all(changed[name] == proof[name] for name in bodies) == (label is None), (code, label)
+        for name in quoted:
             terms[name] = changed[name]
         path = case / "Probe.bendtt"
         path.write_text("\n\n".join(terms.values()) + "\n")
