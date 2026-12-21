@@ -49,6 +49,6 @@ three links, signed boundary values and invalid indices.
 ## Counted branch
 
 The [counted guard check](formal-count.md) extends this regression to the
-generated source translation and optimized body. The decoder still needs
-a contract for the reached prefix and an arithmetic safety proof before
-it can receive a whole-function receipt.
+generated source translation and optimized body. It proves a successful
+result under a private Bend premise for the reached prefix and signed
+addition. A checked JSON entry condition is still needed for a receipt.
