@@ -12,161 +12,210 @@ concurrency:
   group: proofs-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+  CHANGE_HEAD: ${{ github.event.pull_request.head.sha || github.event.after }}
+  GOOSE_REVISION: 2ac92981326333b71a1e6b3c911c69171c149cca
+  GOOSEW: ${{ github.workspace }}/goose-to-wasm/build/bin/goosew
+  SELFHOST: ${{ github.workspace }}/goose-to-wasm/selfhost
+  GOOXEDO_JOBS: '3'
+  PYTHONUNBUFFERED: '1'
+  CC: clang-18
+
+defaults:
+  run:
+    shell: bash
+    working-directory: goose-formal
+
 jobs:
-  verify:
-    name: ${{ matrix.suite }}
+  readiness:
+    name: Readiness
     runs-on: ubuntu-24.04
-    timeout-minutes: 360
-    strategy:
-      fail-fast: false
-      matrix:
-        suite: [Regression, Compiler]
-    env:
-      BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-      CHANGE_HEAD: ${{ github.event.pull_request.head.sha || github.event.after }}
-      GOOSE_REVISION: 2ac92981326333b71a1e6b3c911c69171c149cca
-      GOOSEW: ${{ github.workspace }}/goose-to-wasm/build/bin/goosew
-      SELFHOST: ${{ github.workspace }}/goose-to-wasm/selfhost
-      GOOXEDO_JOBS: '2'
-      PYTHONUNBUFFERED: '1'
-      CC: clang-18
-    defaults:
-      run:
-        shell: bash
-        working-directory: goose-formal
+    timeout-minutes: 60
+    outputs:
+      context: ${{ steps.setup.outputs.context }}
+      tools: ${{ steps.bundle.outputs.digest }}
+      compiler: ${{ steps.plan.outputs.compiler }}
+      regression: ${{ steps.plan.outputs.regression }}
     steps:
-      - name: Check out the proposed merge or pushed main commit and its history
+      - &checkout
+        name: Check out the proposed merge or pushed main commit and its history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           path: goose-formal
           persist-credentials: false
           fetch-depth: 0
-
-      - name: Verify and record the tested tree
+      - &setup
+        id: setup
+        uses: ./goose-formal/.github/actions/proof-setup
+      - name: Test the partition and rejection paths
+        id: plan
         run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test -n "$BASE"
-          test -n "$CHANGE_HEAD"
-          case "$GITHUB_EVENT_NAME" in
-            pull_request)
-              # The synthetic merge must have exactly the event base and head, in order.
-              test "$(git show -s --format=%P HEAD)" = "$BASE $CHANGE_HEAD"
-              ;;
-            push)
-              test "$GITHUB_REF" = refs/heads/main
-              test "$GITHUB_SHA" = "$CHANGE_HEAD"
-              ;;
-            *) exit 1 ;;
-          esac
-          echo "Testing $GITHUB_SHA in run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT"
-          for role in BASE CHANGE_HEAD GITHUB_SHA; do
-            commit=${!role}
-            tree=$(git rev-parse --verify "$commit^{tree}")
-            printf -- '- %s commit `%s` tree `%s`\n' "$role" "$commit" "$tree" | tee -a "$GITHUB_STEP_SUMMARY"
-          done
-
-      - name: Check out the pinned compiler and its Wasm host
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: mewhhaha/goose-to-wasm
-          ref: ${{ env.GOOSE_REVISION }}
-          path: goose-to-wasm
-          persist-credentials: false
-          sparse-checkout: |
-            bootstrap
-            host/web
-            native
-            scripts
-            selfhost
-            stdlib
-
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.12.14'
-
-      - name: Set up the compiler's Node version
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '24.22.1'
-          package-manager-cache: false
-
-      - name: Verify the compiler revision and prerequisites
-        run: |
-          test "$(git -C ../goose-to-wasm rev-parse HEAD)" = "$GOOSE_REVISION"
-          test -s "$SELFHOST/main.goose"
-          test -s ../goose-to-wasm/host/web/threads.js
-          python3 -c 'import sys; sys.exit(0 if __debug__ else "Python assertions are disabled")'
-          python3 --version
-          node --version
-          "$CC" --version
-          df -h .
-
+          python3 tests/ci_context.py
+          python3 tests/ci_toolchain.py
+          python3 tests/ci_members.py
+          python3 tests/ci_regression_test.py
+          python3 tests/ci_gate.py
+          python3 tools/ci_gate.py plan
       - name: Install Bend 2.0.41 and build the pinned BendTT kernel
-        run: bash tools/ci-bend.sh
-
+        run: python3 tools/ci_timing.py kernel-build bash tools/ci-bend.sh
       - name: Bootstrap Goosew and verify its fixed point
         working-directory: goose-to-wasm
         run: |
-          time python3 scripts/bootstrap.py --verify
+          python3 ../goose-formal/tools/ci_timing.py bootstrap python3 scripts/bootstrap.py --verify
           test "$("$GOOSEW" --version)" = 'goose-to-wasm v2026.6-2 (Goose v2026.6)'
           sha256sum "$GOOSEW" "$BENDTT" "$(command -v bend)"
-
-      - name: Check source interfaces and both Wasm optimization levels
-        if: matrix.suite == 'Regression'
-        run: time make interfaces
-
-      - name: Run the standard suite including selfhost examples
-        if: matrix.suite == 'Regression'
+      - name: Build the extractor and check a real Wasm proof
         run: |
-          test -s "$SELFHOST/main.goose"
-          time make test
-
-      - name: Replay the four source-only writers and check rejections
-        if: matrix.suite == 'Regression'
-        run: |
-          set -o pipefail
-          work=$(mktemp -d build/writers-XXXXXXXX)
-          ./gooxedo batch "$SELFHOST/main.goose" examples/emission/fixed/plan.json \
-            --coverage "$SELFHOST" | tee "$work/fixed.log"
-          fixed=$(tail -n 1 "$work/fixed.log")
-          ./gooxedo replay "$fixed" --require-current
-          python3 tests/fixed_writers.py "$fixed"
-
-      - name: Prove all planned compiler bodies and reproduce the Wasm self-build
-        if: matrix.suite == 'Compiler'
-        run: |
-          set -o pipefail
-          mkdir -p build/ci
-          { printf 'import std;\n'; cat examples/gate/gate.goose; } > build/ci/stdlib.goose
-          time ./gooxedo compiler ../goose-to-wasm --all-planned --self-compile \
-            --program examples/gate/gate.goose examples/gate/plan.json \
-            --program examples/linked/lookup.goose examples/linked/plan.json \
-            --program build/ci/stdlib.goose examples/gate/plan.json \
-            --program examples/links/list.goose examples/links/plan.json | tee build/ci/compiler.log
-
-      - name: Replay the complete compiler report and all five programs
-        if: matrix.suite == 'Compiler'
-        run: |
-          report=$(tail -n 1 build/ci/compiler.log)
-          time python3 tools/manifest.py "$report" --replay full --checkout ../goose-to-wasm > build/ci/manifest.json
-
-      - name: Check coverage, specializations and negative compiler fixtures
-        if: matrix.suite == 'Compiler'
-        run: |
-          report=$(tail -n 1 build/ci/compiler.log)
-          module=$(dirname "$report")/module.json
-          test -n "$BASE"
-          git show "$BASE:examples/compiler.json" > build/ci/base-plan.json
-          python3 tools/ci-coverage.py "$report" build/ci/manifest.json build/ci/base-plan.json
-          python3 tools/milestones.py build/ci/manifest.json --through M6
-          python3 tools/coverage_queue.py build/ci/manifest.json "$module" > build/ci/queue.csv
-          python3 tests/compiler.py "$report"
-          python3 tests/specializations.py build/ci/manifest.json "$module"
-
-      - name: Report remaining disk space
+          python3 tools/ci_timing.py extractor make build/extract CC="$CC"
+          python3 tools/ci_timing.py smoke make wasm
+      - name: Bind this toolchain to the tested trees
+        id: bundle
+        run: python3 tools/ci_toolchain.py pack "$RUNNER_TEMP/tools-bundle"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tools-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/tools-bundle
+          if-no-files-found: error
+          retention-days: 1
+      - &space
+        name: Report remaining disk space
         if: always()
         working-directory: .
         run: df -h .
+
+  # The two independent matrices use at most 20 standard runners together.
+  # GitHub combines unique job output keys independently of completion order.
+  compiler_parts:
+    name: ${{ matrix.shard }}
+    needs: readiness
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        shard: ${{ fromJSON(needs.readiness.outputs.compiler) }}
+    env: &consumer
+      CI_EXPECTED_CONTEXT: ${{ needs.readiness.outputs.context }}
+      CI_TOOLS_SHA256: ${{ needs.readiness.outputs.tools }}
+    outputs:
+      compiler_1: ${{ steps.shard.outputs.compiler_1 }}
+      compiler_2: ${{ steps.shard.outputs.compiler_2 }}
+      compiler_3: ${{ steps.shard.outputs.compiler_3 }}
+      compiler_4: ${{ steps.shard.outputs.compiler_4 }}
+      compiler_5: ${{ steps.shard.outputs.compiler_5 }}
+      compiler_6: ${{ steps.shard.outputs.compiler_6 }}
+      compiler_7: ${{ steps.shard.outputs.compiler_7 }}
+      compiler_8: ${{ steps.shard.outputs.compiler_8 }}
+    steps:
+      - *checkout
+      - *setup
+      - name: Check the assigned compiler work
+        id: shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: python3 tools/ci_timing.py "$SHARD" python3 tools/ci_gate.py run compiler "$SHARD"
+      - &transfer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/outgoing
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 1
+      - *space
+
+  compiler:
+    name: Compiler
+    needs: [readiness, compiler_parts]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env: *consumer
+    steps:
+      - name: Require every producer to have succeeded
+        working-directory: .
+        env:
+          READY: ${{ needs.readiness.result }}
+          PARTS: ${{ needs.compiler_parts.result }}
+        run: |
+          test "$READY" = success
+          test "$PARTS" = success
+      - *checkout
+      - *setup
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ${{ github.run_id }}-${{ github.run_attempt }}-compiler-*
+          path: ${{ runner.temp }}/incoming
+          digest-mismatch: error
+      - name: Verify the assembled module, self-build, five programs, full replay and coverage
+        env:
+          CI_SHARD_OUTPUTS: ${{ toJSON(needs.compiler_parts.outputs) }}
+        run: python3 tools/ci_timing.py compiler-gate python3 tools/ci_gate.py check compiler
+      - *space
+
+  regression_parts:
+    name: ${{ matrix.shard }}
+    needs: readiness
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        shard: ${{ fromJSON(needs.readiness.outputs.regression) }}
+    env: *consumer
+    outputs:
+      regression_core: ${{ steps.shard.outputs.regression_core }}
+      regression_arithmetic: ${{ steps.shard.outputs.regression_arithmetic }}
+      regression_library: ${{ steps.shard.outputs.regression_library }}
+      regression_writers: ${{ steps.shard.outputs.regression_writers }}
+      regression_frontend: ${{ steps.shard.outputs.regression_frontend }}
+      regression_selfhost: ${{ steps.shard.outputs.regression_selfhost }}
+      regression_rows: ${{ steps.shard.outputs.regression_rows }}
+      regression_examples_1: ${{ steps.shard.outputs.regression_examples_1 }}
+      regression_examples_2: ${{ steps.shard.outputs.regression_examples_2 }}
+      regression_examples_3: ${{ steps.shard.outputs.regression_examples_3 }}
+      regression_examples_4: ${{ steps.shard.outputs.regression_examples_4 }}
+      regression_interfaces: ${{ steps.shard.outputs.regression_interfaces }}
+    steps:
+      - *checkout
+      - *setup
+      - name: Check the assigned regression work
+        id: shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: python3 tools/ci_timing.py "$SHARD" python3 tools/ci_gate.py run regression "$SHARD"
+      - *transfer
+      - *space
+
+  regression:
+    name: Regression
+    needs: [readiness, regression_parts]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env: *consumer
+    steps:
+      - name: Require every producer to have succeeded
+        working-directory: .
+        env:
+          READY: ${{ needs.readiness.result }}
+          PARTS: ${{ needs.regression_parts.result }}
+        run: |
+          test "$READY" = success
+          test "$PARTS" = success
+      - *checkout
+      - *setup
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ${{ github.run_id }}-${{ github.run_attempt }}-regression-*
+          path: ${{ runner.temp }}/incoming
+          digest-mismatch: error
+      - name: Verify the full regression suite, default Wasm profile and negative cases
+        env:
+          CI_SHARD_OUTPUTS: ${{ toJSON(needs.regression_parts.outputs) }}
+        run: python3 tools/ci_timing.py regression-gate python3 tools/ci_gate.py check regression
+      - *space

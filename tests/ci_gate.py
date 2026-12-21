@@ -1,0 +1,120 @@
+"""Exercise shard accounting with synthetic records and no proof toolchain."""
+
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools import ci_compiler, ci_gate
+from trusted import modulecheck
+
+
+class Collection(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.directory = Path(temp.name)
+        env = patch.dict(os.environ, clear=True, GITHUB_RUN_ID="17", GITHUB_RUN_ATTEMPT="2",
+                         CI_CONTEXT_SHA256="a" * 64, CI_TOOLS_SHA256="b" * 64)
+        env.start()
+        self.addCleanup(env.stop)
+
+    def fixtures(self, lane):
+        pins = {}
+        for name in ci_gate.assignments(lane):
+            folder = self.directory / ("17-2-" + name)
+            folder.mkdir()
+            if lane == "compiler":
+                (folder / "members").mkdir()
+            record = dict(binding=ci_gate.binding(lane, name), result=name)
+            data = json.dumps(record).encode()
+            (folder / "result.json").write_bytes(data)
+            pins[name.replace("-", "_")] = sha256(data).hexdigest()
+        return pins
+
+    def test_outputs(self):
+        pins = self.fixtures("compiler")
+        parts = ci_gate.collect("compiler", self.directory, dict(reversed(pins.items())))
+        self.assertEqual(set(parts), set(ci_gate.assignments("compiler")))
+        self.assertTrue(all(name == result for name, (result, _) in parts.items()))
+        first, second, *_ = pins
+        for wrong in (dict(list(pins.items())[1:]), dict(pins, extra=pins[first]),
+                      pins | {first: pins[second], second: pins[first]}):
+            with self.assertRaises(ValueError):
+                ci_gate.collect("compiler", self.directory, wrong)
+
+    def test_wrong_attempt_or_input(self):
+        pins = self.fixtures("regression")
+        for change in (dict(GITHUB_RUN_ATTEMPT="3"), dict(GITHUB_RUN_ID="18"),
+                       dict(CI_TOOLS_SHA256="c" * 64), dict(CI_CONTEXT_SHA256="d" * 64)):
+            with patch.dict(os.environ, change), self.assertRaises(ValueError):
+                ci_gate.collect("regression", self.directory, pins)
+
+    def test_missing_or_extra_artifact(self):
+        pins = self.fixtures("compiler")
+        extra = self.directory / "unexpected"
+        extra.mkdir()
+        with self.assertRaises(ValueError):
+            ci_gate.collect("compiler", self.directory, pins)
+        extra.rmdir()
+        (next(self.directory.iterdir()) / "members").rmdir()
+        with self.assertRaises(ValueError):
+            ci_gate.collect("compiler", self.directory, pins)
+
+    def test_changed_assignment_or_omitted_negative(self):
+        pins = self.fixtures("regression")
+        shard = ci_gate.INTERFACES
+        file = self.directory / ("17-2-" + shard) / "result.json"
+        record = json.loads(file.read_bytes())
+        record["result"] = ci_gate.WRITERS[:-1]
+        file.write_text(json.dumps(record))
+        with self.assertRaisesRegex(ValueError, "digest"):
+            ci_gate.collect("regression", self.directory, pins)
+        key = shard.replace("-", "_")
+        pins[key] = sha256(file.read_bytes()).hexdigest()
+        parts = ci_gate.collect("regression", self.directory, pins)
+        with self.assertRaisesRegex(ValueError, "fixed writer"):
+            ci_gate.regression(parts)
+        record["binding"]["assignment"] = record["result"]
+        file.write_text(json.dumps(record))
+        pins[key] = sha256(file.read_bytes()).hexdigest()
+        with self.assertRaisesRegex(ValueError, "provenance"):
+            ci_gate.collect("regression", self.directory, pins)
+
+
+class Compiler(unittest.TestCase):
+    def setUp(self):
+        self.names = ["first", "second"]
+        hashes = dict(first="1" * 64, second="2" * 64)
+        entries = [dict(function=name, root=i, receipt_sha256=hashes[name]) for i, name in enumerate(self.names)]
+        hosted = modulecheck.hosted_flags(modulecheck.SELFHOST_PAGES)
+        flags = ["--library", "-O2", *hosted, "--check", "--dump-ir"]
+        self.result = dict(entries=entries, reproduced=hashes, identity=dict(flags=flags))
+        ci_compiler.validate(self.names, self.result)
+
+    def test_missing_or_duplicate_members(self):
+        first, second = self.result["entries"]
+        for entries in ([first], [first, first], [first, dict(second, root=first["root"])]):
+            with self.assertRaisesRegex(ValueError, "membership"):
+                ci_compiler.validate(self.names, dict(self.result, entries=entries))
+
+    def test_profile(self):
+        for pages in (None, modulecheck.LEGACY_HOSTED_PAGES):
+            flags = ["--library", "-O2", *modulecheck.hosted_flags(pages), "--check", "--dump-ir"]
+            with self.assertRaisesRegex(ValueError, "profile"):
+                ci_compiler.validate(self.names, dict(self.result, identity=dict(flags=flags)))
+
+    def test_replay_evidence(self):
+        hashes = self.result["reproduced"]
+        for wrong in (dict(first=hashes["first"]), dict(hashes, second="3" * 64), dict(hashes, third="4" * 64)):
+            with self.assertRaisesRegex(ValueError, "replay"):
+                ci_compiler.validate(self.names, dict(self.result, reproduced=wrong))
+
+
+if __name__ == "__main__":
+    unittest.main()
