@@ -60,6 +60,42 @@ Job outputs and artifacts depend on the workflow code in the proposed
 tree. Review changes to that code independently. A run provides no
 certification of unproved declarations or of an unreviewed workflow.
 
+## Regression scheduling
+
+The ten jobs consist of four standard groups, five ordinary example groups
+and one interface and writer job. The standard groups divide the ten
+arithmetic cases from `tests/check.py` without dividing any case's batch,
+replays or mutations. The serial suite uses the same functions in its
+original order. Replacing the single arithmetic assignment with ten named
+cases increases the assignment count by nine.
+
+The schedule uses observations from [the frame PR](https://github.com/mewhhaha/goose-formal/actions/runs/50735782854),
+[its main push](https://github.com/mewhhaha/goose-formal/actions/runs/50740391774)
+and [the extraction experiment](https://github.com/mewhhaha/goose-formal/actions/runs/50744670924).
+Arithmetic took 1,082, 1,046 and 788 seconds respectively. We estimated
+case costs from consecutive completion messages. Moving whole cases to
+the four standard groups frees one job for examples within the same cap.
+
+For the initial example weights, start with eight times the existing
+compiler proof weight. Add the median interval in seconds between the
+first and last runtime messages beginning with that function name,
+rounded to seconds per run, and four per follow-up. A missing interval
+contributes zero. This estimates relative cost with three proof workers
+and two runtime workers. Interleaved messages and the difference between
+ordinary and hosted proof costs make these estimates approximate.
+Scores of at least 85, 50 and 25 have weights 8, 5 and 3 respectively.
+All other names, including newly added ones, have weight 1. The scheduler
+assigns heavy items first, breaking ties by plan position and then lowest
+loaded job index. Each job runs its assigned requests in plan order and
+keeps their runtime checks and ordered follow-ups together.
+
+To refine these hints, use the `Regression timing` lines from a successful
+run on the exact plan. They record nanoseconds inside each worker before
+ordered reporting. The zero-based indices refer to `ARITHMETIC_CHECKS`,
+the full `examples/compiler.json` before subset selection, and
+`COMPILER_CASES` for follow-ups. Worker times overlap. Timings do not
+control the running schedule or count as evidence for any check.
+
 ## Serial reproduction
 
 Use the pinned sibling checkout, Bend installation, Node and Python from

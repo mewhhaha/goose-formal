@@ -73,6 +73,27 @@ class ExampleRuntime(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "runtime fixture failed"):
             self.examples(2, runtime, cases=(("first", followup),))
 
+    def test_subset_timing_uses_full_positions_and_keeps_rejections(self):
+        names = [r["function"] for r in json.loads(check.COMPILER_PLAN.read_bytes())]
+        name = names[-1]
+
+        def fail(work, folder):
+            raise AssertionError("unchanged rejection")
+
+        with tempfile.TemporaryDirectory() as directory:
+            data = Path(directory) / "times"
+            cases = ((names[0], fail), (name, fail))
+            with (patch.dict(os.environ, GOOXEDO_TIMING=str(data), GOOXEDO_JOBS="1"),
+                  patch.object(check, "SELFHOST", Path("fixture"), create=True),
+                  patch.object(check, "batch", return_value={name: Path(directory)}),
+                  patch.object(check, "compiler_runtime"), patch.object(check, "COMPILER_CASES", cases),
+                  self.assertRaisesRegex(AssertionError, "unchanged rejection")):
+                check.compiler_examples(Path(directory), [name])
+            labels = [line.split()[0] for line in data.read_text().splitlines()]
+            index = len(names) - 1
+            self.assertCountEqual(labels, [f"example-{index}-runtime", "example-runtime",
+                                           f"example-{index}-followup-1", "example-negatives"])
+
 
 class RegressionPlan(unittest.TestCase):
     def setUp(self):
@@ -88,11 +109,49 @@ class RegressionPlan(unittest.TestCase):
             self.results.append(result)
         self.examples = [result for result in self.results if result["roots"]]
 
+    def test_weighted_groups(self):
+        # Tied heavy roots are deliberately out of alphabetical order. Total
+        # weight is eight in every bin, with ties going to the first bin.
+        weights = {"a": 1, "z": 5, "m": 3, "y": 5, "n": 3, "h": 4, "b": 1, "c": 1, "d": 1}
+        expected = [["z", "n"], ["a", "y", "b", "c"], ["m", "h", "d"]]
+        with patch.object(ci, "example_cost", weights.__getitem__):
+            for _ in range(2):
+                self.assertEqual(ci.example_groups(list(weights), 3), expected)
+
+    def test_new_example_keeps_its_checks(self):
+        requests = json.loads(check.COMPILER_PLAN.read_bytes())
+        requests.append({"function": "new_fixture"})
+        with (patch.object(check, "COMPILER_PLAN") as plan,
+              patch.object(check, "COMPILER_CASES", (*check.COMPILER_CASES, ("new_fixture", check.final_checks)))):
+            plan.read_bytes.return_value = json.dumps(requests).encode()
+            owner, = [group for group in ci.plan().values() if "new_fixture" in group["roots"]]
+        self.assertIn("compiler_runtime:new_fixture", owner["work"])
+        self.assertIn("final_checks:new_fixture", owner["work"])
+
+    def test_serial_checks_partitioned_once(self):
+        serial = (*check.STANDARD_CHECKS, *check.SELFHOST_CHECKS, check.final_checks)
+        groups = [result["work"] for result in self.results if not result["roots"]]
+        self.assertCountEqual([name for group in groups for name in group], [fn.__name__ for fn in serial])
+        arithmetic = check.ARITHMETIC_CHECKS
+        self.assertEqual(arithmetic, (
+            check.word_operators, check.signed_math, check.signed_products, check.signed_division,
+            check.unsigned_division, check.decimal_digits, check.bitmap_scans, check.local_updates,
+            check.signed_index, check.automatic_conditions,
+        ))
+        start = check.STANDARD_CHECKS.index(arithmetic[0])
+        self.assertEqual(check.STANDARD_CHECKS[start:start + len(arithmetic)], arithmetic)
+        names = {fn.__name__ for fn in arithmetic}
+        self.assertGreater(sum(not names.isdisjoint(group) for group in groups), 1)
+
     def test_exact_partition(self):
         names = [r["function"] for r in json.loads(check.COMPILER_PLAN.read_bytes())]
+        self.assertGreaterEqual(len(names), 402)
+        self.assertEqual(len(self.examples), ci.EXAMPLE_SHARDS)
         self.assertCountEqual(names, [name for group in self.examples for name in group["roots"]])
+        self.assertEqual([group["roots"] for group in self.examples], ci.example_groups(names, ci.EXAMPLE_SHARDS))
         for group in self.examples:
             roots = group["roots"]
+            self.assertEqual(roots, [name for name in names if name in roots])
             expected = [f"compiler_runtime:{name}" for name in roots]
             expected += [f"{fn.__name__}:{name}" for name, fn, *_ in check.COMPILER_CASES if name in roots]
             self.assertEqual(group["work"], expected)
@@ -115,6 +174,14 @@ class RegressionPlan(unittest.TestCase):
         self.examples[0]["roots"].reverse()
         with self.assertRaises(ValueError):
             ci.validate(self.results)
+
+    def test_bad_assignments(self):
+        standard = max((row for row in self.results if not row["roots"]), key=lambda row: len(row["work"]))
+        for group, key in ((standard, "work"), (self.examples[0], "work"), (self.examples[0], "roots")):
+            items = group[key]
+            for changed in (items[1:], [*items, items[0]], items[1:] + items[:1]):
+                with self.subTest(shard=group["shard"], key=key, count=len(changed)), self.assertRaises(ValueError):
+                    ci.validate([row | {key: changed} if row is group else row for row in self.results])
 
     def test_split_compilation(self):
         self.examples[-1]["identity"]["wasm_sha256"] = "1" * 64

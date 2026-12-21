@@ -1293,7 +1293,7 @@ def compiler_runtime(name, folder):
         run("node", ROOT / "tests/wasm.mjs", folder)
 
 
-def word_operators():
+def word_operators(work):
     import word_ops
     directory = ROOT / "examples/word_ops"
     for folder in batch(directory / "words.goose", directory / "plan.json").values():
@@ -1348,10 +1348,17 @@ def compiler_examples(work, only=None):
     if jobs < 1:
         raise ValueError("GOOXEDO_JOBS must be a positive integer")
     folders = batch(SELFHOST / "main.goose", COMPILER_PLAN, only)
+    # Use the full plan's zero-based positions, even for a noncontiguous shard.
+    positions = {}
+    if os.environ.get("GOOXEDO_TIMING"):
+        positions = {r["function"]: i for i, r in enumerate(json.loads(COMPILER_PLAN.read_bytes()))}
+
+    def example_phase(name, part):
+        return phase(f"example-{positions[name]}-{part}" if name in positions else None)
 
     def runtime(item):
         name, folder = item
-        with phase("example-runtime"):
+        with phase("example-runtime"), example_phase(name, "runtime"):
             compiler_runtime(name, folder)
         return f"compiler_runtime:{name}"
 
@@ -1364,9 +1371,10 @@ def compiler_examples(work, only=None):
             done = list(pool.map(runtime, folders.items()))
     else:
         done = [runtime(item) for item in folders.items()]
-    for name, check, *args in COMPILER_CASES:
+    for number, (name, check, *args) in enumerate(COMPILER_CASES):
         if only is None or name in only:
-            with phase("source-predicate" if check is source_predicate else "example-negatives"):
+            label = "source-predicate" if check is source_predicate else "example-negatives"
+            with phase(label), example_phase(name, f"followup-{number}"):
                 check(work, folders[name], *args)
             done.append(f"{check.__name__}:{name}")
     print(f"{len(folders)} compiler functions passed runtime checks against independent oracles")
@@ -3803,19 +3811,6 @@ def core_checks(work):
     defaults.verify()
 
 
-def arithmetic_checks(work):
-    word_operators()
-    signed_math(work)
-    signed_products(work)
-    signed_division(work)
-    unsigned_division(work)
-    decimal_digits(work)
-    bitmap_scans(work)
-    local_updates(work)
-    signed_index(work)
-    automatic_conditions(work)
-
-
 def frontend_suite(work):
     module_checks(work)
     gate_checks(work)
@@ -3881,7 +3876,19 @@ def final_checks(work):
     partial_contract(work)
 
 
-STANDARD_CHECKS = (core_checks, arithmetic_checks, frontend_suite, library_checks, writer_checks)
+ARITHMETIC_CHECKS = (
+    word_operators,
+    signed_math,
+    signed_products,
+    signed_division,
+    unsigned_division,
+    decimal_digits,
+    bitmap_scans,
+    local_updates,
+    signed_index,
+    automatic_conditions,
+)
+STANDARD_CHECKS = (core_checks, *ARITHMETIC_CHECKS, frontend_suite, library_checks, writer_checks)
 SELFHOST_CHECKS = (compiler_reads, row_push, growth, interner)
 
 

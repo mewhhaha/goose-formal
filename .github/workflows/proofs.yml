@@ -168,7 +168,6 @@ jobs:
     env: *consumer
     outputs:
       regression_core: ${{ steps.shard.outputs.regression_core }}
-      regression_arithmetic: ${{ steps.shard.outputs.regression_arithmetic }}
       regression_library: ${{ steps.shard.outputs.regression_library }}
       regression_frontend: ${{ steps.shard.outputs.regression_frontend }}
       regression_rows: ${{ steps.shard.outputs.regression_rows }}
@@ -176,6 +175,7 @@ jobs:
       regression_examples_2: ${{ steps.shard.outputs.regression_examples_2 }}
       regression_examples_3: ${{ steps.shard.outputs.regression_examples_3 }}
       regression_examples_4: ${{ steps.shard.outputs.regression_examples_4 }}
+      regression_examples_5: ${{ steps.shard.outputs.regression_examples_5 }}
       regression_interfaces: ${{ steps.shard.outputs.regression_interfaces }}
     steps:
       - *checkout

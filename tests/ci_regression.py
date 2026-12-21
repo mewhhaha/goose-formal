@@ -15,17 +15,64 @@ import check
 from trusted.contracts import unique_keys
 
 
+# Keep each arithmetic case intact, including all of its negative fixtures.
+# See docs/proof-gate.md for measured grouping costs and the ten-job budget.
 GROUPS = {
-    "regression-core": (check.core_checks, check.final_checks),
-    "regression-arithmetic": (check.arithmetic_checks,),
-    "regression-library": (check.library_checks,),
+    "regression-core": (check.core_checks, check.word_operators, check.signed_index, check.final_checks),
+    "regression-library": (check.library_checks, check.unsigned_division, check.decimal_digits),
     "regression-frontend": (check.frontend_suite, check.writer_checks,
-                            check.compiler_reads, check.growth, check.interner),
-    "regression-rows": (check.row_push,),
+                            check.compiler_reads, check.growth, check.interner,
+                            check.signed_math, check.signed_products, check.bitmap_scans),
+    "regression-rows": (check.row_push, check.signed_division, check.local_updates, check.automatic_conditions),
 }
-EXAMPLE_SHARDS = 4
+EXAMPLE_SHARDS = 5
 FLAGS = ["--library", "-O2", "--check", "--dump-ir"]
 INPUTS = ("flags", "ir_sha256", "sources_sha256", "extractor_sha256", "goosew", "bend", "bendtt")
+
+
+# Historical scheduling hints only. Every request, including new names, stays
+# in the plan and owns its runtime oracle and all of its ordered follow-ups.
+WEIGHT_8 = {
+    "cg_const_integer", "wa_const", "wa_add", "wb_i32", "wb_i64", "cg_byte_record",
+    "parse_find_ns_alias",
+}
+WEIGHT_5 = {
+    "opt_mul_safe", "cg_scale_index", "wc_load", "wc_store", "wb_signed_op", "expansion_query",
+    "operation_array_operand", "operation_field_operand", "life_leaf_offered", "cg_memo_write",
+    "opt_key_unsigned_raw", "cg_borrowed_sequence",
+}
+WEIGHT_3 = {
+    "gp_grow_tokens", "gp_grow_nodes", "gp_grow_parse_idents", "gp_grow_parse_imports",
+    "gp_grow_opt_fact_deltas", "gp_grow_opt_body_results", "gp_grow_cg_scan_results",
+    "gp_grow_cg_scan_patches", "gp_grow_cg_body_results", "gp_grow_cg_calls", "gp_grow_cg_reqs",
+    "gp_grow_cg_fixups", "gp_grow_cc_results", "gp_grow_cc_edges", "gp_grow_u8", "gp_grow_opt_u8",
+    "gp_grow_opt_proofs", "gp_grow_cg_symbol_ids", "gp_grow_check_scope_column", "gp_grow_opt_i32",
+    "gp_grow_cc_names", "life_paged_get", "cg_get", "cg_set", "cg_save", "cg_tee", "check_align",
+    "cg_ws_pack_hflags", "wb_u", "cc_match_bytes", "same_name", "parse_trusted", "cache_sp_i64",
+    "cache_sp_u8", "cg_vector_offset", "cg_slot_size", "cc_image_type", "cc_variable_enum_image",
+    "cc_size_class", "life_leaf_offered_in", "life_assume_hash", "cg_terminal",
+    "check_numeric_value_type", "cg_record_initializer", "cg_hoist_array_types_disjoint",
+    "cg_scan_patch", "cg_decl_diverges", "life_root_class",
+}
+
+
+def example_cost(name):
+    if name in WEIGHT_8:
+        return 8
+    if name in WEIGHT_5:
+        return 5
+    return 3 if name in WEIGHT_3 else 1
+
+
+def example_groups(names, count):
+    """Use plan order to break cost ties and to run each assigned batch."""
+    loads = [0] * count
+    owners = {}
+    for name in sorted(names, key=example_cost, reverse=True):
+        owner = min(range(count), key=loads.__getitem__)
+        loads[owner] += example_cost(name)
+        owners[name] = owner
+    return [[name for name in names if owners[name] == i] for i in range(count)]
 
 
 def plan():
@@ -43,9 +90,7 @@ def plan():
         raise ValueError("compiler examples require unique function names without overload selectors")
     if any(name not in names for name, *_ in check.COMPILER_CASES):
         raise ValueError("missing compiler example required by a regression check")
-    # Interleave the plan to spread groups of similar, expensive examples.
-    for i in range(EXAMPLE_SHARDS):
-        roots = names[i::EXAMPLE_SHARDS]
+    for i, roots in enumerate(example_groups(names, EXAMPLE_SHARDS)):
         work = [f"compiler_runtime:{name}" for name in roots]
         work.extend(f"{case.__name__}:{name}" for name, case, *_ in check.COMPILER_CASES if name in roots)
         result[f"regression-examples-{i + 1}"] = {"work": work, "roots": roots}
@@ -128,8 +173,11 @@ def run(shard):
     with tempfile.TemporaryDirectory(prefix=f"{shard}-") as directory:
         work = Path(directory)
         if shard in GROUPS:
+            arithmetic = check.ARITHMETIC_CHECKS
             for fn in GROUPS[shard]:
-                fn(work)
+                label = f"arithmetic-{arithmetic.index(fn)}" if fn in arithmetic else None
+                with check.phase(label):
+                    fn(work)
                 result["work"].append(fn.__name__)
         else:
             folders, done = check.compiler_examples(work, expected["roots"])
