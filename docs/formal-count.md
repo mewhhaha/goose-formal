@@ -21,10 +21,17 @@ the plan, interpreter, reference profiles and contract language unchanged.
 * [FormalAgreement.bend](../tests/FormalAgreement.bend) discharges the
   generated `Target.execution` for every input. The regression uses the
   CLI's translation and preservation laws to check `Target.compiled`
-  conditional on a successful model result. The decoder still lacks
-  `Safety.total` and has no whole-function receipt.
+  conditional on a successful model result.
+* [FormalEntry.bend](../tests/FormalEntry.bend) now supplies that result
+  under a private Bend premise. `exact`, `source` and the regression's
+  `machine` theorem prove the same word for the emitted model, the
+  independent source evaluator and the full optimized reference execution.
+  No part of the premise mentions the model, its result or the symbol value.
 
-## Invariant for the remaining entry condition
+The JSON contract interface still needs to express this premise for
+`Safety.total`. The decoder has no whole-function receipt.
+
+## Entry condition and loop invariant
 
 Take signed i64 inputs and let `N = len(p.nodes)`. A nonnegative identifier
 returns itself. For `-1000000 < e < 0` the offset `-1 - e` lies in
@@ -65,12 +72,44 @@ For one row, take `fn_node = first = 0` and `symbol = 7`.
 | 0 | 1 | 7 | 7 |
 | 0 | 2 | 7 | visits exhausted |
 
-The current link contracts stop on a sentinel or a row test. A counted
-condition must check exactly the reached indices and charge the exit test.
-Requiring acyclicity would exclude the third case. Checking the last row's
-unused successor would exclude the first. The arithmetic ranges above still
-need checked safety lemmas for a totality proof. A separate typed contract
-for the reached prefix and a proof of satisfiability are outstanding.
+[FormalPath.bend](../tests/FormalPath.bend) defines `prefix` by recursion
+on the number of remaining links. At zero it requires only the current
+index. The induction in `walk` maintains `i + d = n` with `d` links left
+and at least `d + 1` visits. It checks each signed increment and proves the
+exact symbol on exit. [FormalCases.bend](../tests/FormalCases.bend) checks
+the one-row boundary, an out-of-order two-hop path and rejection of an
+invalid function, first or next index and excess count.
+
+[FormalLimit.bend](../tests/FormalLimit.bend) checks the sign and width of
+the actual threshold. [FormalSubtract.bend](../tests/FormalSubtract.bend)
+proves that subtracting two negative signed words is safe. With ordered
+operands the difference has no borrow and is below the sign weight. This
+suffices for the count and the signed loop tests. The tighter numerical
+maxima above describe the branches mathematically. The local branch
+requires the existing checked addition predicate.
+
+The proof includes empty-table witnesses at zero and
+[−1](../tests/FormalLocal.bend), and exact witnesses at
+[−1,000,000 and −1,000,001](../tests/FormalRepeat.bend) for the first
+and third rows of the table above. The explicit word equalities keep
+the large signed bit patterns symbolic during elaboration.
+
+## Remaining contract dependency
+
+The [contract parser](../trusted/contracts.py) accepts branch-local
+`if`, `add-safe` and the count `["i64.sub", ["i64.sub", 0, 1000000], "e"]`.
+Its path queries stop on a sentinel or a row test. Neither `follow` nor
+`acyclic` takes a hop count. For three rows, start at zero and take two
+hops. Successors `[1, -1, -1]` and `[1, 2, -1]` both form acyclic chains
+ending at −1. Only the second has a valid cursor after two hops.
+Requiring acyclicity would also exclude the one-hop self-link above.
+Nesting a fixed number of `cell` reads would impose a new cutoff.
+
+A receipt needs a typed, independently audited condition for exactly
+the counted prefix, a proof connecting it to `FormalPath.valid`, and
+the ordinary satisfiability, totality and certification checks. The
+private Bend theorem does not change contract parsing or issue any
+receipt. No visits, interpreter rules or planned roots were added.
 
 ## Reproduce the focused check
 

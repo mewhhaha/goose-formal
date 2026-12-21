@@ -110,4 +110,10 @@ check([[0, 1, 7]], 0n, 0n, threshold, 7n);
 check([[0, -1, 7]], 0n, 0n, threshold - 1n, null);
 check([[0, 0, 7]], 0n, 0n, threshold - 1n, 7n);
 check([[0, 0, 7]], 0n, 0n, threshold - 2n, 7n);
+// Follow 0 -> 2 -> 1. The invalid link at 1 matters only on the next hop.
+const scattered = [[0, 2, 3], [0, 3, 8], [0, 1, 4]];
+check(scattered, 0n, 0n, threshold - 2n, 8n);
+check(scattered, 0n, 0n, threshold - 3n, null);
+// Wasm wraps here. The signed local addition lies outside the entry condition.
+check([], min, max, -2n, min);
 console.log("life_watch_decode_lsym", index, valid, "results and", invalid, "bounds aborts, full memory unchanged");

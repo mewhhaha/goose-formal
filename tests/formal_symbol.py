@@ -64,14 +64,17 @@ def projection(goals, folder):
         else:
             raise AssertionError(f"accepted changed source {new!r}")
     print("Rejected one changed projection and three changed source expressions")
-    for name in ("FormalCount.bend", "FormalSource.bend", "FormalAgreement.bend"):
+    for name in ("FormalCount.bend", "FormalSource.bend", "FormalAgreement.bend",
+                 "FormalLimit.bend", "FormalSubtract.bend", "FormalPath.bend",
+                 "FormalEntry.bend", "FormalCases.bend", "FormalLocal.bend", "FormalRepeat.bend"):
         shutil.copy(ROOT / "tests" / name, folder)
     for name in ("Model.bend", "Capture.bend"):
         shutil.copy(goals / name, folder)
     # Exercise the CLI's actual translation, preservation and conditional
-    # compilation statements. Totality and certification need entry facts
-    # about the reached prefix and form a separate obligation.
+    # compilation statements. The entry theorem below uses a private
+    # predicate. It cannot supply the JSON premise of Safety.total.
     verify = (goals / "Verify.bend").read_text()
+    checked = verify[verify.index("law translation:"):verify.index("law certified:")]
     return cap, """import Base
 import ./Wasm.bend as W
 import ./Target.bend as Target
@@ -82,8 +85,20 @@ import ./Refine.bend as R
 import ./Capture.bend as C
 import ./Model.bend as Model
 import ./FormalSource.bend as User
+import ./Bits.bend as B
+import ./SymbolThreshold.bend as H
+import ./FormalEntry.bend as Entry
+import ./FormalRepeat.bend as Repeat
 
-""" + verify[verify.index("law translation:"):verify.index("law certified:")]
+""" + checked + """
+def machine(+xs: List<&2,List<&2,Nat>>,+s: Nat,+f: Nat,+e: Nat,+record: Nat,+data: Nat,+header: Nat,+m: Nat,
+            ok: Entry.allowed(xs,s,f,e,B.value(B.expand(H.groups(),64n)))) ->
+  {W.walk(Target.code(),Target.inputs(xs,s,f,e,record,data,header),m,xs) ==
+    S.word(Entry.expected(xs,s,f,e,B.value(B.expand(H.groups(),64n)))) : S.Value}:
+  Entry.carry(Model.run(xs,s,f,e),W.walk(Target.code(),Target.inputs(xs,s,f,e,record,data,header),m,xs),
+    Entry.expected(xs,s,f,e,B.value(B.expand(H.groups(),64n))),Entry.exact(xs,s,f,e,ok),
+    answer => passed => Target.compiled(xs,s,f,e,record,data,header,m,answer,passed))
+"""
 
 
 def check(path, goals=None):
@@ -155,12 +170,17 @@ def linkage():
         if goals:
             terms = reference.declarations(book)
             assert {"FormalSource_3a_translation", "translation", "preservation",
-                    "Target_3a_execution", "Target_3a_compiled"} <= terms.keys()
+                    "Target_3a_execution", "Target_3a_compiled", "FormalEntry_3a_exact",
+                    "FormalEntry_3a_source", "machine", "FormalRepeat_3a_repeated",
+                    "FormalRepeat_3a_zero", "FormalLocal_3a_here", "FormalCases_3a_direct",
+                    "FormalCases_3a_several", "FormalCases_3a_reached", "FormalCases_3a_exhausted",
+                    "FormalCases_3a_overflow"} <= terms.keys()
             fn = cap.evidence["functions"][0]
             signature = {**fn, "parameters": cap.parameters, "memory": cap.memory}
             kernel.audit_tree(book, cap.modules()["Capture.bend"], cap.evidence["functions"])
             kernel.audit_inputs(book, signature, cap.evidence, fn["function"], binding)
             print("BendTT checked source translation, preservation, Target.execution and conditional Target.compiled")
+            print("Checked model, source and optimized results under the counted prefix predicate")
         kernel.audit_encoding(book, raw, entry)
         kernel.audit_links(book, raw, binding)
         reject("Wasm call graph differs from the BendTT linkage theorem", kernel.audit_links,
