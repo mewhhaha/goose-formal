@@ -114,6 +114,23 @@ jobs:
           test "$("$GOOSEW" --version)" = 'goose-to-wasm v2026.6-2 (Goose v2026.6)'
           sha256sum "$GOOSEW" "$BENDTT" "$(command -v bend)"
 
+      - name: Reproduce the opt-in extractor on this runner
+        if: github.event_name == 'pull_request' && github.head_ref == 'astra/verify-wtime'
+        run: |
+          export GOOXEDO_EXTRACTOR=wtime
+          time make extractor
+          test ! -e build/extract
+          echo '6fd0f9e965eb83ade1e111b0781790de54582bfca8f333e9fea99653ecd91810  build/extract-wtime.wasm' | sha256sum -c -
+          # Each runner may target a different CPU. Require an identical local rebuild.
+          sha256sum build/extract-wtime build/extract-wtime.wasm | tee build/extractor.sha256
+          time make -B extractor
+          sha256sum -c build/extractor.sha256
+          echo 'GOOXEDO_EXTRACTOR=wtime' >> "$GITHUB_ENV"
+
+      - name: Compare every planned model against Clang
+        if: github.event_name == 'pull_request' && github.head_ref == 'astra/verify-wtime' && matrix.suite == 'Regression'
+        run: time make compare-extractors
+
       - name: Check source interfaces and both Wasm optimization levels
         if: matrix.suite == 'Regression'
         run: time make interfaces
@@ -165,6 +182,28 @@ jobs:
           python3 tools/coverage_queue.py build/ci/manifest.json "$module" > build/ci/queue.csv
           python3 tests/compiler.py "$report"
           python3 tests/specializations.py build/ci/manifest.json "$module"
+
+      - name: Check the module receipt against the native extractor
+        if: github.event_name == 'pull_request' && github.head_ref == 'astra/verify-wtime'
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          test "$GOOXEDO_EXTRACTOR" = wtime
+          sha256sum -c build/extractor.sha256
+          python3 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          build = Path("build")
+          if os.environ["SUITE"] == "Compiler":
+              log = build / "ci/compiler.log"
+          else:
+              log, = build.glob("writers-*/fixed.log")
+          module = Path(log.read_text().splitlines()[-1]).parent / "module.json"
+          expected = hashlib.sha256((build / "extract-wtime").read_bytes()).hexdigest()
+          if json.loads(module.read_bytes())["extractor_sha256"] != expected:
+              raise SystemExit("module receipt used a different extractor")
+          print("Verified the native extractor digest", expected)
+          PY
 
       - name: Report remaining disk space
         if: always()
