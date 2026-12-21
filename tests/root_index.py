@@ -9,7 +9,8 @@ from prefix_frames import HERE, ROOT, manifest, sources
 from branch_walks import check_examples
 from decimal_initializer import reject, require
 from wasm_immediates import sleb
-from trusted import capture, kernel, layout, modulecheck, resize, syntax
+from trusted import capture, kernel, layout, modulecheck, resize, syntax, wasm
+from trusted.contracts import unique_keys
 from trusted.specializations import checked_json
 
 
@@ -124,8 +125,43 @@ def reader_examples(folder, hashes, result):
         check_examples(Path(temp), cases)
 
 
-def check(module, checkout, expected):
+def reader_identity(archive, record):
+    require(record.get("function") == "check_root_head" and record.get("params") is None and
+            record.get("module") == str(Path(archive["tree"]) / "checker.goose"), "reader member")
+    for key in ("source", "sources_sha256", "ir_sha256", "flags", "goosew", "extractor_sha256", "bend", "bendtt"):
+        require(record[key] == archive[key], "reader " + key)
+    require(record["artifacts_sha256"]["Module.wasm"] == archive["wasm_sha256"], "reader Wasm")
+    require(record["wasm"]["function_index"] == 489, "reader index")
+
+
+def reader_receipt(module, archive, receipt, expected):
+    members = [m for m in archive["functions"] if m["root"] == 64866]
+    if receipt is None:
+        require(len(members) == 1, "missing check_root_head, supply --reader-receipt and --expect-reader")
+        receipt = modulecheck.member(module.parent, 64866)
+        expected = members[0]["receipt_sha256"]
+    else:
+        require(not members, "use the archived check_root_head member")
+    content = receipt.read_bytes()
+    modulecheck.same(kernel.digest(content), expected, "reader receipt")
+    record = json.loads(content, object_pairs_hook=unique_keys)
+    reader_identity(archive, record)
+    for name, sha in record["artifacts_sha256"].items():
+        require(Path(name).name == name and name not in ("", ".", ".."), "reader artifact name")
+        modulecheck.same(kernel.digest((receipt.parent / name).read_bytes()), sha, name)
+    print("Verified reader receipt", expected)
+    return receipt, record, content
+
+
+def check(module, checkout, expected, receipt, expected_reader):
     archive, original = manifest(module, expected)
+    receipt, record, content = reader_receipt(module, archive, receipt, expected_reader)
+    # Keep the role and cross-build checks independent of the input digests.
+    reject("reader member", reader_identity, archive, archive)
+    for key in ("goosew", "sources_sha256", "flags", "ir_sha256"):
+        reject("reader " + key, reader_identity, archive, {**record, key: None})
+    reject("reader Wasm", reader_identity, archive, {**record, "artifacts_sha256": {"Module.wasm": "other"}})
+    reject("reader index", reader_identity, archive, {**record, "wasm": {"function_index": 490}})
     files = sources(archive, checkout)
     base = module.parent
     raw = (base / "Module.wasm").read_bytes()
@@ -140,11 +176,17 @@ def check(module, checkout, expected):
     for name, root, index in [("check_root_index", 64921, 490), ("check_root_head", 64866, 489)]:
         assert select.select(name, None, file)["id"] == root and indices[root] == index
     selected_path(ir, file, files[file])
-    reader, = [m for m in archive["functions"] if m["root"] == 64866]
-    receipt = modulecheck.member(base, 64866)
-    record = checked_json(receipt, reader["receipt_sha256"])
-    assert all(record[k] == archive[k] for k in ("sources_sha256", "ir_sha256", "flags", "goosew"))
-    assert (receipt.parent / "Module.wasm").read_bytes() == raw and record["wasm"]["function_index"] == 489
+    # Bind even a separately retained receipt to this archive's full IR and
+    # module. Do not add a member to either inventory or rewrite a receipt.
+    folder = receipt.parent
+    projected = select.capture("check_root_head", None, file)
+    assert projected.evidence["root"] == 64866 and list(record["sources_sha256"]) == ir["sources"]
+    assert (folder / "CheckedRows.json").read_text() == projected.rows_json()
+    assert json.loads((folder / "capture.json").read_bytes()) == json.loads(json.dumps(projected.evidence))
+    assert (folder / "Capture.bend").read_bytes() == projected.modules()["Capture.bend"].encode()
+    assert (folder / "Module.wasm").read_bytes() == raw
+    target = wasm.decode(ir, projected, Path(ir["sources"][file]), indices, binary).metadata
+    assert record["wasm"] == {**target, "optimization": archive["optimization"], "flags": archive["flags"][:2]}
     reader_layout(ir, record["signature"]["projected"])
     subprocess.run([ROOT / "gooxedo", "replay", receipt, "--kernel-only", "--require-current"], check=True)
 
@@ -163,7 +205,7 @@ def check(module, checkout, expected):
         observed = run(changed(raw, writer, i, op, old, new))
         assert observed["nodes"] == expected_nodes
         reject(label, publication, observed)
-    assert module.read_bytes() == original
+    assert module.read_bytes() == original and receipt.read_bytes() == content
     print("Node observed", good["nodes"], "and the publication checks rejected changed fill, length and slot")
 
 
@@ -174,5 +216,9 @@ if __name__ == "__main__":
     p.add_argument("module", type=Path)
     p.add_argument("--checkout", required=True, type=Path)
     p.add_argument("--expect-manifest", required=True)
+    p.add_argument("--reader-receipt", type=Path, help="separate check_root_head receipt.json with its artifacts")
+    p.add_argument("--expect-reader", help="independently recorded SHA-256 of the separate receipt.json")
     args = p.parse_args()
-    check(args.module.resolve(), args.checkout, args.expect_manifest)
+    if (args.reader_receipt is None) != (args.expect_reader is None):
+        p.error("supply --reader-receipt and --expect-reader together")
+    check(args.module.resolve(), args.checkout, args.expect_manifest, args.reader_receipt, args.expect_reader)
