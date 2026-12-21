@@ -1106,7 +1106,7 @@ checker matches each supplied summary with a member proof after
 identifying the exact overload. It reports entry requirements for
 direct calls from outside the checked code.
 
-Use [`--check-group`](../README.md#check-a-compiler-edit) on batch and
+Use [`--check-group`](../GUIDE.md#check-a-compiler-edit) on batch and
 replay to check a subset of a large module. Every captured descendant
 needs a member proof in that selection, with the same checks on
 preconditions, return summaries and cursor effects. Calls into the

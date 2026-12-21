@@ -16,7 +16,7 @@ and [project tracker](https://github.com/mewhhaha/goose-formal/issues/1).
 
 ## Start here
 
-Use the [pinned tools](README.md#prove-a-standard-library-function) with
+Use the [pinned tools](GUIDE.md#prove-a-standard-library-function) with
 Bend 2.0.41, Node, and the built sibling compiler at `2ac9298`.
 Run from the repository root. Keep source and receipt paths stable.
 

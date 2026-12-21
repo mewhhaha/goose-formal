@@ -12,19 +12,38 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-GOOSEW = Path(shutil.which(sys.argv[1])).resolve()
-LIBRARY = GOOSEW.parent / "stdlib/binary.goose"
-SELFHOST = Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT.parent / "goose-to-wasm/selfhost"
 CLI = ROOT / "gooxedo"
+COMPILER_PLAN = ROOT / "examples/compiler.json"
+
+
+def configure(goosew, selfhost):
+    global GOOSEW, LIBRARY, SELFHOST
+    GOOSEW = Path(shutil.which(goosew)).resolve()
+    LIBRARY = GOOSEW.parent / "stdlib/binary.goose"
+    SELFHOST = Path(selfhost)
+    # Independently scheduled checks must also be able to import trusted.
+    sys.path.insert(0, str(ROOT))
+
+
+def phase(name):
+    # Keep local runs independent of the CI tools. Only fixed labels and
+    # elapsed times are recorded, including for expected rejections.
+    if name and os.environ.get("GOOXEDO_TIMING"):
+        from tools.ci_timing import phase as timing
+        return timing(name)
+    from contextlib import nullcontext
+    return nullcontext()
 
 
 def run(*args, **kwargs):
-    return subprocess.check_output(args, **kwargs)
+    with phase("node" if args[0] == "node" else None):
+        return subprocess.check_output(args, **kwargs)
 
 
 def verify(source, name, proofs, *options, failure=None):
     cmd = [CLI, "verify", source, name, proofs, *options]
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    with phase("expected-failure" if failure else None):
+        result = subprocess.run(cmd, capture_output=True, text=True)
     output = result.stdout + result.stderr
     if failure:
         if result.returncode == 0 or failure not in output:
@@ -54,16 +73,24 @@ def checked_folder(receipt, source, name):
     return receipt.parent
 
 
-def batch(source, plan):
-    result = subprocess.run([CLI, "batch", source, plan, "--wasm", "-O2"],
-                            capture_output=True, text=True)
+def batch(source, plan, only=None):
+    cmd = [CLI, "batch", source, plan, "--wasm", "-O2"]
+    requests = json.loads(plan.read_text())
+    if only is not None:
+        # Keep paths relative to the original plan. Select each root in plan order.
+        requests = [r for r in requests if r["function"] in only]
+        if not only or [r["function"] for r in requests] != only:
+            raise ValueError("expected a nonempty ordered subset of the batch")
+        for name in only:
+            cmd.extend(["--only", name])
+    result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode:
         raise AssertionError(result.stdout + result.stderr)
     output = result.stdout
     receipts = [Path(line) for line in output.splitlines() if line.endswith("/receipt.json")]
     folders = {}
     hashes = set()
-    for request, receipt in zip(json.loads(plan.read_text()), receipts, strict=True):
+    for request, receipt in zip(requests, receipts, strict=True):
         folder = checked_folder(receipt, source, request["function"])
         record = json.loads(receipt.read_text())
         module = str((source.parent / request["module"]).resolve()) if "module" in request else None
@@ -880,6 +907,8 @@ def changed_signature(work, folder):
 
 
 def changed_reservation(work, folder):
+    import frame_allocation
+    frame_allocation.check(folder / "Module.wasm")
     case = work / "wrong_capacity"
     shutil.copytree(folder, case)
     path = case / "receipt.json"
@@ -1126,16 +1155,18 @@ def relocation_failures(work, folder):
     print("Bend rejected changes to the probe circuit, numbering, occupancy, bucket scan, stored ID and hash comparison")
 
 
-def source_predicates(work, folders):
-    for name in ("lex_digit", "parse_assignment", "check_integer", "gp_native_available"):
-        options = [] if name == "lex_digit" else ["--wasm"]
-        run(CLI, "predicate", folders[name] / "receipt.json", *options)
+def source_predicate(work, folder, name):
+    options = [] if name == "lex_digit" else ["--wasm"]
+    run(CLI, "predicate", folder / "receipt.json", *options)
+
+
+def different_comparison(work, folder):
     sys.path.insert(0, str(ROOT))
     from trusted import predicate
     sys.path.pop(0)
     case = work / "different_comparison"
     case.mkdir()
-    predicate.assemble(ROOT / "src", folders["lex_digit"], case)
+    predicate.assemble(ROOT / "src", folder, case)
     # x < 58 and x <= 57 agree on every byte. The independent source
     # translation must still reject the wrong comparison and literal.
     target = case / "Capture.bend"
@@ -1272,44 +1303,77 @@ def word_operators():
         word_ops.check(folder)
 
 
-def compiler_examples(work):
-    folders = batch(SELFHOST / "main.goose", ROOT / "examples/compiler.json")
-    for name, folder in folders.items():
-        compiler_runtime(name, folder)
-    for name in ("wb_u", "wb_s", "wb_s_width", "same_bytes", "same_name", "token_is", "bytes_hash", "lin_scope_is_inside",
-                 "operation_value_type", "node_extra_slot", "cc_memo_get2", "cg_memo_bits",
-                 "life_mask_has", "ws_restore_prog_scalars", "cache_rotr32", "cache_rotl64"):
-        changed_compiler_code(work, folders[name], name)
-    source_predicates(work, folders)
-    relocation_failures(work, folders["same_name"])
-    changed_token_start(work, folders["token_text"])
-    unchecked_links(work, folders["lin_scope_is_inside"])
-    unchecked_probe(work, folders["node_extra_slot"])
-    changed_accumulator_type(work, folders["bytes_hash"])
-    oversized_decimal(work, folders["node_extra_bucket"])
-    changed_signature(work, folders["wb_signature"])
-    changed_scratch(work, folders["wb_name"])
-    changed_reservation(work, folders["wb_raw"])
-    changed_bulk_write(work, folders["wb_copy"])
-    changed_resolver(work, folders["source_absolute"])
-    changed_field(work, folders["parse_kind"])
-    changed_table(work, folders["cg_type_kind"])
-    unobserved_element(work, folders["life_index_bucket"])
-    changed_row_copy(work, folders["cc_physical_cell_width"])
-    table_contract(work, folders["life_is_ref"])
-    dependent_contract(work, folders["cg_result_type"])
-    changed_call_mask(work, folders["opt_receiver_stable"])
-    impossible_call_bound(work, folders["cg_emit_type"])
-    changed_restore(work, folders["cg_relative_type"])
-    changed_mark_limit(work, folders["life_mark_set"])
-    changed_epoch(work, folders["life_reset_validation"])
-    changed_threshold(work, folders["cg_static_prefix"])
-    changed_cursor_guard(work, folders["parse_at_fatal_eof"])
-    changed_column_width(work, folders["opt_sym_immutable"])
-    changed_root_frame(work, folders["life_dest_reached"])
-    changed_extension(work, folders["life_alt_type"])
-    changed_extension(work, folders["cg_function"], local=2, occurrences=1)
+# Each extra check consumes one compiler receipt. Keep serial order here and
+# schedule a check only alongside its own freshly checked receipt in CI.
+COMPILER_CASES = (
+    *((name, changed_compiler_code, name) for name in (
+        "wb_u", "wb_s", "wb_s_width", "same_bytes", "same_name", "token_is", "bytes_hash", "lin_scope_is_inside",
+        "operation_value_type", "node_extra_slot", "cc_memo_get2", "cg_memo_bits",
+        "life_mask_has", "ws_restore_prog_scalars", "cache_rotr32", "cache_rotl64")),
+    *((name, source_predicate, name) for name in (
+        "lex_digit", "parse_assignment", "check_integer", "gp_native_available")),
+    ("lex_digit", different_comparison),
+    ("same_name", relocation_failures),
+    ("token_text", changed_token_start),
+    ("lin_scope_is_inside", unchecked_links),
+    ("node_extra_slot", unchecked_probe),
+    ("bytes_hash", changed_accumulator_type),
+    ("node_extra_bucket", oversized_decimal),
+    ("wb_signature", changed_signature),
+    ("wb_name", changed_scratch),
+    ("wb_raw", changed_reservation),
+    ("wb_copy", changed_bulk_write),
+    ("source_absolute", changed_resolver),
+    ("parse_kind", changed_field),
+    ("cg_type_kind", changed_table),
+    ("life_index_bucket", unobserved_element),
+    ("cc_physical_cell_width", changed_row_copy),
+    ("life_is_ref", table_contract),
+    ("cg_result_type", dependent_contract),
+    ("opt_receiver_stable", changed_call_mask),
+    ("cg_emit_type", impossible_call_bound),
+    ("cg_relative_type", changed_restore),
+    ("life_mark_set", changed_mark_limit),
+    ("life_reset_validation", changed_epoch),
+    ("cg_static_prefix", changed_threshold),
+    ("parse_at_fatal_eof", changed_cursor_guard),
+    ("opt_sym_immutable", changed_column_width),
+    ("life_dest_reached", changed_root_frame),
+    ("life_alt_type", changed_extension),
+    ("cg_function", changed_extension, 2, 1),
+)
+
+
+def compiler_examples(work, only=None):
+    # Only CI selects a subset. Keep make test serial even when the proof
+    # batch itself uses multiple workers.
+    jobs = int(os.environ.get("GOOXEDO_JOBS", "1")) if only is not None else 1
+    if jobs < 1:
+        raise ValueError("GOOXEDO_JOBS must be a positive integer")
+    folders = batch(SELFHOST / "main.goose", COMPILER_PLAN, only)
+
+    def runtime(item):
+        name, folder = item
+        with phase("example-runtime"):
+            compiler_runtime(name, folder)
+        return f"compiler_runtime:{name}"
+
+    if jobs > 1:
+        from concurrent.futures import ThreadPoolExecutor
+        # Each oracle has a distinct verified folder and uses private copies
+        # for mutations. Limit concurrent Node/Bend processes on CI runners.
+        # Consume in plan order and join all workers before the shared cases.
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            done = list(pool.map(runtime, folders.items()))
+    else:
+        done = [runtime(item) for item in folders.items()]
+    for name, check, *args in COMPILER_CASES:
+        if only is None or name in only:
+            with phase("source-predicate" if check is source_predicate else "example-negatives"):
+                check(work, folders[name], *args)
+            done.append(f"{check.__name__}:{name}")
     print(f"{len(folders)} compiler functions passed runtime checks against independent oracles")
+    return folders, done
 
 
 def view_answer(name, sample, n, at, size):
@@ -3703,8 +3767,7 @@ def changed_store(work, folder):
     print("A re-encoded store of the wrong cursor position failed execution equivalence")
 
 
-with tempfile.TemporaryDirectory() as directory:
-    work = Path(directory)
+def core_checks(work):
     import wasm_immediates
     import wasm_control
     import layout_flags
@@ -3741,6 +3804,9 @@ with tempfile.TemporaryDirectory() as directory:
     table_roles.verify()
     record_transfer.verify(work, GOOSEW)
     defaults.verify()
+
+
+def arithmetic_checks(work):
     word_operators()
     signed_math(work)
     signed_products(work)
@@ -3751,6 +3817,9 @@ with tempfile.TemporaryDirectory() as directory:
     local_updates(work)
     signed_index(work)
     automatic_conditions(work)
+
+
+def frontend_suite(work):
     module_checks(work)
     gate_checks(work)
     frontend_checks(work)
@@ -3759,6 +3828,9 @@ with tempfile.TemporaryDirectory() as directory:
     binding_checks(work)
     cast_checks(work)
     tree_checks(work)
+
+
+def library_checks(work):
     readers = batch(LIBRARY, ROOT / "examples/read.json")
     folder = readers["range_ok"]
     reader, cursor = readers["read_u8", "const u8[:],i64"], readers["read_u8", "Reader&"]
@@ -3782,6 +3854,9 @@ with tempfile.TemporaryDirectory() as directory:
     signed_reader()
     word_readers(work)
     float_readers(work)
+
+
+def writer_checks(work):
     writers(work)
     checked_casts(work)
     import list_links
@@ -3795,16 +3870,34 @@ with tempfile.TemporaryDirectory() as directory:
     record_updates(work)
     growth_laws(work)
     division_laws(work)
-    if SELFHOST.is_dir():
-        compiler_reads(work)
-        subprocess.run([sys.executable, ROOT / "tests/row_push.py", GOOSEW, SELFHOST], check=True)
-        growth(work)
-        interner(work)
-        compiler_examples(work)
-    else:
-        print("No selfhost checkout, skipping compiler examples")
+
+
+def row_push(work):
+    subprocess.run([sys.executable, ROOT / "tests/row_push.py", GOOSEW, SELFHOST], check=True)
+
+
+def final_checks(work):
     space = verify(LIBRARY.with_name("std.goose"), "is_space", ROOT / "examples/space", "--wasm", "-O2")
     run("node", ROOT / "tests/wasm.mjs", space)
     print("is_space passed all 256 byte inputs in the proven Wasm body")
     rejection_checks(work)
     partial_contract(work)
+
+
+STANDARD_CHECKS = (core_checks, arithmetic_checks, frontend_suite, library_checks, writer_checks)
+SELFHOST_CHECKS = (compiler_reads, row_push, growth, interner)
+
+
+if __name__ == "__main__":
+    configure(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else ROOT.parent / "goose-to-wasm/selfhost")
+    with tempfile.TemporaryDirectory() as directory:
+        work = Path(directory)
+        for check in STANDARD_CHECKS:
+            check(work)
+        if SELFHOST.is_dir():
+            for check in SELFHOST_CHECKS:
+                check(work)
+            compiler_examples(work)
+        else:
+            print("No selfhost checkout, skipping compiler examples")
+        final_checks(work)

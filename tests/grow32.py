@@ -1,4 +1,5 @@
 """Requote changed growth loops so that encoding still agrees with execution's input."""
+from copy import deepcopy
 import json
 from pathlib import Path
 import shutil
@@ -91,6 +92,15 @@ def changed_source(folder):
     rows = json.loads((folder / "CheckedRows.json").read_bytes())
     ir = {key: {n["id"]: n for n in rows[key]} for key in capture.TABLES}
     ir["pointer_bytes"] = rows["pointer_bytes"]
+
+    def rejected(changed, reason):
+        try:
+            capture.capture_root(changed, rows["root"])
+        except ValueError as exc:
+            assert reason in str(exc), exc
+        else:
+            raise AssertionError(f"expected rejection for {reason}")
+
     guard, = [n for n in rows["nodes"] if n["kind"] == 19]
     bound = ir["nodes"][guard["right"]]
     changes = [(guard, "integer", 40, "wrong growth guard"),
@@ -106,17 +116,22 @@ def changed_source(folder):
             changes.append((child, "token", guard["token"], "wrong packed field default"))
     else:
         zero, = [n for n in rows["nodes"] if n["kind"] == 12]
-        changes.extend([(zero, "integer", 1, "expected one scalar zero push"),
-                        (zero, "type_id", 5 if zero["type_id"] != 5 else 6, "expected one scalar zero push")])
+        # Only signed literals have an earlier spelling check. Keep the
+        # original value-only edit for u8 as well as i32 and i64.
+        push = "expected one scalar zero push"
+        stale = "signed integer differs from its token" if zero["type_id"] in (4, 5) else push
+        changes.extend([(zero, "integer", 1, stale),
+                        (zero, "type_id", 5 if zero["type_id"] != 5 else 6, push)])
+
+        # A coherent 1 must reach the scalar-zero requirement for all widths.
+        changed = deepcopy(ir)
+        changed["nodes"][zero["id"]]["integer"] = 1
+        changed["tokens"][zero["token"]]["text"] = "1"
+        rejected(changed, push)
     for node, key, wrong, reason in changes:
-        original, node[key] = node[key], wrong
-        try:
-            capture.capture_root(ir, rows["root"])
-        except ValueError as exc:
-            assert reason in str(exc), exc
-        else:
-            raise AssertionError(f"capture accepted a changed {key}")
-        node[key] = original
+        changed = deepcopy(ir)
+        changed["nodes"][node["id"]][key] = wrong
+        rejected(changed, reason)
 
 
 def check(folder):

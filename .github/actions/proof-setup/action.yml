@@ -1,0 +1,82 @@
+name: Set up the proof gate
+description: Verify the checkout and restore tools built in the same run for proof jobs
+outputs:
+  context:
+    description: SHA-256 of the checked revisions, trees and run identity
+    value: ${{ steps.identity.outputs.context }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check out the pinned compiler and its Wasm host
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: mewhhaha/goose-to-wasm
+        ref: ${{ env.GOOSE_REVISION }}
+        path: goose-to-wasm
+        persist-credentials: false
+        sparse-checkout: |
+          bootstrap
+          host/web
+          native
+          scripts
+          selfhost
+          stdlib
+
+    - name: Set up Python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: '3.12.14'
+
+    - name: Set up the compiler's Node version
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: '24.22.1'
+        package-manager-cache: false
+
+    - name: Verify and record the tested trees and prerequisites
+      id: identity
+      shell: bash
+      working-directory: goose-formal
+      run: |
+        set -euo pipefail
+        if [[ "$GITHUB_JOB" == readiness ]]; then
+          [[ ! -v CI_TOOLS_SHA256 && ! -v CI_EXPECTED_CONTEXT ]]
+        else
+          [[ ${CI_TOOLS_SHA256:-} =~ ^[0-9a-f]{64}$ ]]
+          [[ ${CI_EXPECTED_CONTEXT:-} =~ ^[0-9a-f]{64}$ ]]
+        fi
+        python3 tools/ci_context.py
+        test -s "$SELFHOST/main.goose"
+        test -s ../goose-to-wasm/host/web/threads.js
+        python3 -c 'import sys; sys.exit(0 if __debug__ else "Python assertions are disabled")'
+        python3 --version
+        node --version
+        "$CC" --version
+        df -h .
+
+    - name: Download the verified tools from this attempt
+      if: env.CI_TOOLS_SHA256 != ''
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: tools-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/tools-bundle
+        digest-mismatch: error
+
+    - name: Check tool digests and restore the verified tools
+      if: env.CI_TOOLS_SHA256 != ''
+      shell: bash
+      working-directory: goose-formal
+      run: python3 tools/ci_toolchain.py restore "$RUNNER_TEMP/tools-bundle"
+
+    - name: Verify the restored compiler, Bend and BendTT pins
+      if: env.CI_TOOLS_SHA256 != ''
+      shell: bash
+      working-directory: goose-formal
+      run: |
+        set -euo pipefail
+        test "$(command -v bend)" = "$RUNNER_TEMP/bend/bin/bend"
+        test "$(bend version)" = 'bend 2.0.41'
+        echo "da51d56caf013a84caa49188b1f73027a176e1c5939b3176761c040fbf98e0fe  $BENDTT" | sha256sum -c -
+        test "$("$GOOSEW" --version)" = 'goose-to-wasm v2026.6-2 (Goose v2026.6)'
+        sha256sum "$GOOSEW" "$BENDTT" "$(command -v bend)"

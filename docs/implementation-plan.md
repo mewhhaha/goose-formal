@@ -51,7 +51,7 @@ type cases. Passing the total alone is insufficient.
 ## Run the acceptance checks
 
 Use the [pinned compiler and standard library](platform.md) and
-[local toolchain](../README.md#prove-a-standard-library-function).
+[local toolchain](../GUIDE.md#prove-a-standard-library-function).
 Keep the compiler path fixed between measurements because the checked
 IR includes paths. From the repository root, run the following for M0.
 
