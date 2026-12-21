@@ -68,11 +68,19 @@ def scale(+w: Nat,+n: Nat,+k: Nat,+d: Nat,
     %G.exchange(e,c) : G.Le(Nat.mul(b,c),_)
     G.times(b,e,c,q))
 
+# Keep the chunk widths symbolic when converting the successor to
+# a sum. Otherwise the elaborator can expand 2^13 and 10^4 in unary.
+def advance(+i: Nat,+bits: Nat,+digits: Nat,
+            p: G.Le(Z.weight(Nat.mul(i,bits)),power(Nat.mul(i,digits),10n)),
+            q: G.Le(Z.weight(bits),power(digits,10n))) ->
+  G.Le(Z.weight(Nat.mul(1n+i,bits)),power(Nat.mul(1n+i,digits),10n)):
+  scale(bits,Nat.mul(i,bits),digits,Nat.mul(i,digits),p,q)
+
 def enough(n: Nat) -> G.Le(Z.weight(Nat.mul(n,13n)),power(Nat.mul(n,4n),10n)):
   match n:
     case 0n: Unit{}
     case 1n++i:
-      scale(13n,Nat.mul(i,13n),4n,Nat.mul(i,4n),enough(i),chunk(4n,9n,Unit{}))
+      advance(i,13n,4n,enough(i),chunk(4n,9n,Unit{}))
 
 def bridge(+groups: Nat,+w: Nat,+k: Nat,+x: Nat,fit: Z.Below(x,Z.weight(w)),
            width: {Nat.mul(groups,13n) == 1n+w : Nat},
