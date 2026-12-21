@@ -103,11 +103,34 @@ def parameter_name(fn, ty):
     return TYPES[ty][0]
 
 
+class Selector:
+    """Resolve requests within one freshly parsed, read-only checked IR."""
+
+    def __init__(self, ir):
+        self._ir = ir
+        self._roots = None
+
+    def select(self, name, params=None, module=0):
+        # Only the module enumeration is shared. Keep duplicates in table
+        # order, validate every module token and walk the selected declaration
+        # chain to its end for each lookup, including repeat lookups.
+        nodes, tokens = self._ir["nodes"], self._ir["tokens"]
+        if self._roots is None:
+            self._roots = tuple(n for n in nodes if n["kind"] == 0)
+        roots = [n for n in self._roots if row(tokens, n["token"])["source"] == module]
+        require(len(roots) == 1, "expected exactly one matching module")
+        return _declaration(self._ir, roots[0], name, params, module)
+
+    def capture(self, name, params=None, module=0):
+        return capture_root(self._ir, self.select(name, params, module)["id"])
+
+
 def select(ir, name, params=None, module=0):
+    return Selector(ir).select(name, params, module)
+
+
+def _declaration(ir, root, name, params, module):
     nodes, tokens = ir["nodes"], ir["tokens"]
-    roots = [n for n in nodes if n["kind"] == 0 and row(tokens, n["token"])["source"] == module]
-    require(len(roots) == 1, "expected exactly one matching module")
-    root = roots[0]
     matches = [n for n in chain(nodes, root["first"]) if n["kind"] == 3
                and row(tokens, n["token"])["source"] == module
                and row(tokens, n["token"])["text"] == name]
@@ -5345,7 +5368,7 @@ class ReadTable:
 
 
 def capture(ir, name, params=None, module=0):
-    return capture_root(ir, select(ir, name, params, module)["id"])
+    return Selector(ir).capture(name, params, module)
 
 
 def capture_root(ir, root, *, specialization=False, separate_masks=False):
