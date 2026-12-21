@@ -1,4 +1,8 @@
-"""Check the unsigned decimal invariant and instruction fragments, not a writer receipt."""
+"""Check the unsigned decimal invariant and instruction fragments, not a writer receipt.
+
+Use the cc_word_byte member of an existing default -O2 coverage archive:
+python3 tests/decimal_loop.py path/to/function-700916/Module.wasm --selfhost "$SELFHOST" --counted
+"""
 import argparse
 import json
 from pathlib import Path
@@ -81,7 +85,9 @@ MUTATIONS = {
 }
 
 
-def check(path, *, selfhost, diagnose=False):
+def check(path, *, selfhost, diagnose=False, counted=False):
+    if (counted or diagnose) and selfhost is None:
+        raise ValueError("initializer checks require --selfhost")
     raw = path.read_bytes()
     binary = layout(raw)
     body, binding, target = projection(binary)
@@ -100,9 +106,18 @@ def check(path, *, selfhost, diagnose=False):
     probes = [("DecimalMachine", name, offset, bytes([new])) for name, (offset, new) in changes.items()]
     if repeat is not None:
         edits = decimal_initializer.edits(body.instructions)
-        subprocess.run(["node", ROOT / "tests/decimal_initializer.mjs", path, str(start),
-                        json.dumps({name: [i, list(blob)] for name, (i, blob) in edits.items()})], check=True)
         probes.extend(("DecimalInitializer", name, i, blob) for name, (i, blob) in edits.items())
+        images = edits.copy()
+        if counted:
+            # Change the actual loop count, then the store operand.
+            # Both modules still execute inside the original frame.
+            assert body.instructions[320:322] == b"\x42\x14"
+            assert body.instructions[404:407] == b"\x20\x0a\x3a"
+            images.update(count=(321, b"\x13"), operand=(404, b"\x41\x01"))
+            probes.append(("DecimalInitializer", "setup", *images["count"]))
+            probes.append(("DecimalStores", "store", *images["operand"]))
+        subprocess.run(["node", ROOT / "tests/decimal_initializer.mjs", path, str(start),
+                        json.dumps({name: [i, list(blob)] for name, (i, blob) in images.items()})], check=True)
     with tempfile.TemporaryDirectory() as work:
         folder = Path(work) / "proof"
         folder.mkdir()
@@ -114,10 +129,14 @@ def check(path, *, selfhost, diagnose=False):
             modules.append("DecimalInitializer")
         if diagnose:
             modules.append("DecimalDispatch")
+        imports = f"import Base\nimport ./{modules[-1]}.bend as D\n"
+        if counted:
+            modules.extend(("DecimalCounted", "DecimalStores"))
+            imports += "import ./DecimalCounted.bend as C\nimport ./DecimalStores.bend as S\n"
         for name in modules:
             shutil.copy(ROOT / "tests" / (name + ".bend"), folder)
         (folder / "Target.bend").write_text(target)
-        (folder / "Verify.bend").write_text(f"import Base\nimport ./{modules[-1]}.bend as D\n")
+        (folder / "Verify.bend").write_text(imports)
         subprocess.run(["bend", "Verify.bend", "-o", "Proof.bendtt"], check=True, cwd=folder)
         kernel.kernel_check(folder)
         book = (folder / "Proof.bendtt").read_text()
@@ -134,9 +153,15 @@ def check(path, *, selfhost, diagnose=False):
             for goal in ("initial", "indexed", "edges", "turn", "bytes", *edits):
                 assert "DecimalInitializer_3a_" + goal in terms, goal
             print("cc_u64 checked the mutable initializer, index bounds, fill, setup, loop shape, byte store and copy")
+        if counted:
+            assert {"DecimalCounted_3a_visits", "DecimalCounted_3a_initialize", "DecimalCounted_3a_controls",
+                    "DecimalStores_3a_all", "DecimalStores_3a_outside"} <= terms.keys()
+            print("Checked an isolated writable-buffer expression and 20 linked stores with supplied locals.")
+            print("The optimized loop transition and compiler capture remain unproved.")
         if diagnose:
-            assert "DecimalDispatch_3a_unsupported" in terms
-            print("Diagnostic only. The reference dispatcher selects Trap on the 20-byte initializer.")
+            assert {"DecimalDispatch_3a_unsupported", "DecimalDispatch_3a_compare",
+                    "DecimalDispatch_3a_rounds"} <= terms.keys()
+            print("Diagnostic only. The dispatcher and the first Flag/Offset comparison select Trap.")
 
         case = Path(work) / "changed"
         shutil.copytree(folder, case)
@@ -163,8 +188,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("wasm", type=Path)
     parser.add_argument("--selfhost", type=Path, help="check the initializer using the cc_word_byte coverage member")
+    parser.add_argument("--counted", action="store_true", help="also check the isolated expression and linked stores")
     parser.add_argument("--diagnose-dispatch", action="store_true", help="also check the current interpreter limit")
     args = parser.parse_args()
-    if args.diagnose_dispatch and args.selfhost is None:
-        parser.error("--diagnose-dispatch requires --selfhost")
-    check(args.wasm, selfhost=args.selfhost, diagnose=args.diagnose_dispatch)
+    if (args.diagnose_dispatch or args.counted) and args.selfhost is None:
+        parser.error("--counted and --diagnose-dispatch require --selfhost")
+    check(args.wasm, selfhost=args.selfhost, diagnose=args.diagnose_dispatch, counted=args.counted)

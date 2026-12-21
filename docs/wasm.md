@@ -524,10 +524,43 @@ needed to create a fresh archive.
 python3 tests/decimal_loop.py path/to/function-700916/Module.wasm --selfhost "$SELFHOST"
 ```
 
-Passing only a Wasm path runs the original decimal fragments. Add
-`--diagnose-dispatch` to the coverage run to check the current reference
-interpreter limit. Its 11-byte initializer rule leaves this loop on a
-trap path. The standard regression omits that diagnostic.
+Passing only a Wasm path runs the original decimal fragments. The two
+optional checks below reuse the same coverage member. The standard
+regression runs without either flag.
+
+#### Counted initializer and linked stores
+
+```sh
+python3 tests/decimal_loop.py path/to/function-700916/Module.wasm --selfhost "$SELFHOST" --counted
+```
+
+[DecimalCounted](../tests/DecimalCounted.bend) proves that an isolated
+Goose loop expression clears any writable 20-byte buffer in 20 stores
+and one final guard. Each step consumes one byte of the unvisited
+suffix. Controls cover too few visits, counts of 19 and 21, the invalid
+index 20 and a changed byte. The expression uses test-local bindings.
+Trusted capture of the compiler initializer remains open.
+
+[DecimalStores](../tests/DecimalStores.bend) checks 20 linked resolver
+and store fragments with the address and byte supplied in locals 9 and
+10 at each step. Each store inherits the preceding memory. The final
+memory matches the input to the copy lemma. Computing those locals and
+taking the loop backedge still need an execution proof. The test also
+re-encodes a shorter count and a changed store operand. The preceding
+fill can hide the shorter count in Node's memory images.
+
+#### Optional reference interpreter diagnostic
+
+```sh
+python3 tests/decimal_loop.py path/to/function-700916/Module.wasm --selfhost "$SELFHOST" --diagnose-dispatch
+```
+
+[DecimalDispatch](../tests/DecimalDispatch.bend) records the current
+blocker. The 11-byte dispatcher misses the 20-byte loop. Even direct
+bounded iteration reaches an unsupported `i32.ge_u` comparison between
+local 8 (`Flag(false)`) and local 6 (`Offset(20)`). The resulting trap
+is a limitation of the reference interpreter. Update or remove this
+diagnostic when support lands.
 
 Node executes the complete writer and observes the initializer at two
 instruction boundaries. The full counted initializer loop still lacks

@@ -13,7 +13,8 @@ function observe(bytes, name, stop) {
   const input = Buffer.from(bytes);
   if (stop) {
     const at = start + stop;
-    assert.equal(input.readUInt16BE(at), 0x4214); // i64.const 20
+    // Only the shortened loop changes the first i64.const 20 to 19.
+    assert.equal(input.readUInt16BE(at), stop === 320 && name === "count" ? 0x4213 : 0x4214);
     input.writeUInt16BE(0x0c00, at); // br 0 after the observed prefix
     assert(input.subarray(0, at).equals(bytes.subarray(0, at)));
   }
@@ -39,7 +40,8 @@ function observe(bytes, name, stop) {
   if (stop === 320) {
     expected.fill(0, sp + 20, sp + (name === "fill" ? 39 : 40));
   } else {
-    expected.fill(name === "setup" ? 1 : 0, sp, sp + 40);
+    // A count of 19 leaves the last byte zero from the preceding fill.
+    expected.fill(name === "setup" || name === "operand" ? 1 : 0, sp, sp + 40);
     if (name === "copy") expected.fill(0xa5, sp + 16, sp + 20);
     if (!stop) {
       expected.write("10", sp + 18);
@@ -62,4 +64,5 @@ for (const [name, edit] of Object.entries({original: null, ...edits})) {
   if (edit) bytes.set(edit[1], start + edit[0]);
   for (const stop of [320, 440, 0]) observe(bytes, name, stop);
 }
-console.log("Node matched all 15 memory images after fill, after copy and on complete return");
+console.log("Node matched all", 3 * (1 + Object.keys(edits).length),
+            "memory images after fill, after copy and on complete return");
