@@ -1,6 +1,7 @@
 """M1 checks for extracted models, table update laws and optimized Wasm."""
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 import shutil
@@ -381,6 +382,9 @@ def packed_writes(work, compiler):
 def machine(work, compiler, tree):
     # Use the same laws, entry conditions and optimized bodies as the
     # coverage batch. Include a wrapper with a nested scratch frame.
+    jobs = int(os.environ.get("CI_ROW_JOBS", "1"))
+    if not 1 <= jobs <= 3:
+        raise ValueError("CI_ROW_JOBS must be between 1 and 3")
     plan = ROOT / "examples/compiler.json"
     names = NODE_WRITERS | set(ROW_ARGUMENTS) | {"operation_ident", "new_node", "parse_node", "life_new_set", "cg_local"}
     selected = [r for r in json.loads(plan.read_text()) if r["function"] in names]
@@ -396,7 +400,16 @@ def machine(work, compiler, tree):
         env={**os.environ, "GOOSEW": compiler}, text=True)
     print(output, end="", flush=True)
     receipts = [Path(line) for line in output.splitlines() if line.endswith("/receipt.json")]
-    for request, receipt in zip(selected, receipts, strict=True):
+    check_machine_rows(work, selected, receipts, jobs)
+    fixture_checks(work, compiler)
+
+
+def check_machine_rows(work, selected, receipts, jobs):
+    def model_file(name):
+        return "".join(word.title() for word in name.split("_")) + ".bend"
+
+    def check_one(pair):
+        request, receipt = pair
         proof = json.loads(receipt.read_text())
         name = request["function"]
         assert proof["function"] == name and {"total", "compiled", "certified"} <= proof["checks"].keys()
@@ -406,16 +419,31 @@ def machine(work, compiler, tree):
         folder = receipt.parent
         if name in ROW_ARGUMENTS:
             check_row_argument(work, folder, name)
-            continue
+            return
         capture.replay_rows(folder)
         if name == "new_node" or name in MULTI_ROW:
             changed_reservation(work, folder)
-        module = "".join(word.title() for word in name.split("_"))
-        shutil.copyfile(folder / "Model.bend", work / f"{module}.bend")
+        shutil.copyfile(folder / "Model.bend", work / model_file(name))
         subprocess.run(["node", ROOT / "tests/wasm.mjs", folder], check=True)
         capacity(work, folder, name, proof["wasm"])
         wrong_body(work / name, folder, name, proof["wasm"])
-    fixture_checks(work, compiler)
+
+    pairs = zip(selected, receipts, strict=True)
+    if jobs == 1:
+        for pair in pairs:
+            check_one(pair)
+        return
+
+    # Workers only read the generated receipts. Each owns its capacity
+    # directory, shortened reservation copy and model for the final fixture.
+    names = [request["function"] for request in selected]
+    outputs = [*names, *("short_" + path.parent.name for path in receipts),
+               *(model_file(name) for name in names if name not in ROW_ARGUMENTS)]
+    if len(set(outputs)) != len(outputs):
+        raise ValueError("overlapping row check outputs")
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        # Consume every result before fixture_checks imports the copied models.
+        list(pool.map(check_one, pairs))
 
 
 if __name__ == "__main__":
