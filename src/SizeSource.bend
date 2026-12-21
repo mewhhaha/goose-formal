@@ -18,11 +18,20 @@ def translation(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat)
   +links = S.visits(S.member(r,4n))
   F.use(S.schedule(depth,links),Q.tree(depth,links),Q.theorem(depth,links),r,S.word64(i),G.EmptyEnv{})
 
+# Check preparation separately so stripping the outer block does not
+# require normalizing a complete query on symbolic input tables.
+def prepared(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
+  {G.prepare(C.tree(),C.inputs(xs,ys,i)) ==
+    G.Block{Q.tree(1n+S.rows(ys),1n+S.rows(xs))} : G.Expr}:
+  {==}
+
 def source(+p: S.Policy,+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat) ->
   {G.eval(C.tree(),C.inputs(xs,ys,i),p) == D.result(p,xs,ys,S.bits64(i)) : S.Value}:
   +depth : Nat = 1n+S.rows(ys)
   +links : Nat = 1n+S.rows(xs)
   +s = S.schedule(depth,links)
+  %Equal.sym(G.Expr,G.prepare(C.tree(),C.inputs(xs,ys,i)),G.Block{Q.tree(depth,links)},prepared(xs,ys,i)) :
+    {G.execute(_,C.inputs(xs,ys,i),p) == D.result(p,xs,ys,S.bits64(i)) : S.Value}
   %P.source(depth,links) :
     {G.execute(_,C.inputs(xs,ys,i),p) == D.result(p,xs,ys,S.bits64(i)) : S.Value}
   X.induction(s,True{},p,xs,J.schedule(depth,links))(ys,S.bits64(i),G.EmptyEnv{})
