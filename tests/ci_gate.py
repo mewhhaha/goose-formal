@@ -15,7 +15,79 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools import ci_compiler, ci_gate
-from trusted import modulecheck
+from trusted import capture, modulecheck
+
+
+class Selection(unittest.TestCase):
+    class Nodes(list):
+        scans = 0
+
+        def __iter__(self):
+            self.scans += 1
+            return super().__iter__()
+
+    def setUp(self):
+        # Two modules declare read. The first also declares another function.
+        self.nodes = self.Nodes([
+            dict(id=0, kind=0, token=0, first=1),
+            dict(id=1, kind=3, token=1, first=5, next=2),
+            dict(id=2, kind=3, token=2, first=-1, next=-1),
+            dict(id=3, kind=0, token=3, first=4),
+            dict(id=4, kind=3, token=4, first=-1, next=-1),
+            dict(id=5, kind=4, type_id=5, next=-1),
+        ])
+        names = ["main", "read", "other", "library", "read"]
+        self.tokens = [dict(id=i, source=int(i >= 3), text=name) for i, name in enumerate(names)]
+        self.ir = dict(nodes=self.nodes, tokens=self.tokens)
+        self.select = capture.Selector(self.ir).select
+
+    def test_one_lazy_scan_per_batch(self):
+        self.assertEqual(self.nodes.scans, 0)
+        self.assertIs(self.select("read"), self.nodes[1])
+        self.assertIs(self.select("read", module=1), self.nodes[4])
+        self.assertIs(self.select("other"), self.nodes[2])
+        self.assertEqual(self.nodes.scans, 1)
+
+    def test_isolated_parses_and_fresh_one_off(self):
+        self.assertIs(self.select("read"), self.nodes[1])
+        other = json.loads(json.dumps(self.ir))
+        other["nodes"][0]["first"] = 2
+        with self.assertRaisesRegex(ValueError, "no matching top-level function"):
+            capture.Selector(other).select("read")
+        self.assertIs(self.select("read"), self.nodes[1])
+        self.assertIs(capture.select(self.ir, "read", "i64"), self.nodes[1])
+        self.nodes.append(dict(id=6, kind=0, token=0, first=1))
+        with self.assertRaisesRegex(ValueError, "expected exactly one matching module"):
+            capture.select(self.ir, "read")
+
+    def test_candidate_and_overloads_rechecked(self):
+        self.assertIs(self.select("read"), self.nodes[1])
+        self.tokens[2]["text"] = "read"
+        with self.assertRaisesRegex(ValueError, "ambiguous function"):
+            self.select("read")
+        self.assertIs(self.select("read", " i64 "), self.nodes[1])
+        self.assertIs(self.select("read", ""), self.nodes[2])
+        with self.assertRaisesRegex(ValueError, "no matching top-level function"):
+            self.select("read", "bool")
+        self.tokens[2]["source"] = 1
+        self.assertIs(self.select("read"), self.nodes[1])
+
+    def test_all_module_tokens_rechecked(self):
+        self.select("read")
+        self.tokens[3]["source"] = 0
+        with self.assertRaisesRegex(ValueError, "expected exactly one matching module"):
+            self.select("read")
+        self.tokens[3]["source"] = 1
+        self.nodes[3]["token"] = 99
+        with self.assertRaisesRegex(ValueError, "invalid table link 99"):
+            self.select("read")
+
+    def test_declaration_tail_after_match(self):
+        self.select("read")
+        for link, error in [(1, "cyclic node list"), (99, "invalid table link 99")]:
+            self.nodes[2]["next"] = link
+            with self.subTest(link=link), self.assertRaisesRegex(ValueError, error):
+                self.select("read")
 
 
 class Collection(unittest.TestCase):
