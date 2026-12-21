@@ -37,15 +37,15 @@ def done(+child: W.Code,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: Nat,+ls: W.Loca
         Search.pick(child,ys,ls,m,b,w,Search.reached(child,ys,ls,k,m,v,tag,ok(ys,count))),
         E.result(a,xs,ys,i,ls,out,m,rec,key,count))
 
-def classify(+first: W.Code,+child: W.Code,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: Nat,
+def classify(+first: W.Code,+child: W.Code,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,
              +ls: W.Locals,+m: Nat,+k: Nat,+r: D.Reply,
              rec: {W.get(ls,0n) == R.owner(a,xs) : W.Slot},key: {W.get(ls,1n) == W.Long{i} : W.Slot},
              tag: {W.get(ls,9n) == W.Long{k} : W.Slot},count: H.Held(H.Count{},S.rows(R.initial(a)),r),
-             size: {F.path(W.exec(C.size(first),R.start(ls,R.initial(a)),m)) == Child.grade(ls,r) : W.Flow},
+             size: {F.path(W.exec(C.size(first),R.start(ls,ys),m)) == Child.grade(ls,r) : W.Flow},
              ok: SearchOk(a,xs,i,ls,m,child)) ->
-  E.Pending(a,xs,i,L.look(Search.tested(child,W.exec(C.size(first),R.start(ls,R.initial(a)),m),m)),
+  E.Pending(a,xs,i,L.look(Search.tested(child,W.exec(C.size(first),R.start(ls,ys),m),m)),
     X.after(xs,i,Nat.is_eq(k,9n),r)):
-  +f = W.exec(C.size(first),R.start(ls,R.initial(a)),m)
+  +f = W.exec(C.size(first),R.start(ls,ys),m)
   +g = Child.grade(ls,r)
   E.chosen(a,xs,i,L.look(Search.tested(child,f,m)),X.after(xs,i,Nat.is_eq(k,9n),r),L.look(Search.tested(child,g,m)),
     E.leave(C.test(child),f,g,m,size),done(child,a,xs,i,ls,m,k,r,rec,key,tag,count,ok))

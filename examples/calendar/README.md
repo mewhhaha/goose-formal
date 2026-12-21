@@ -1,7 +1,7 @@
 # Verify a Goose module with Bend laws
 
 Run these commands from the Gooxedo checkout with its
-[prerequisites](../../README.md#prove-a-standard-library-function).
+[prerequisites](../../GUIDE.md#prove-a-standard-library-function).
 The example only needs the Goose source, two law files and the batch plan.
 Copy them to a new directory so you can edit them freely.
 

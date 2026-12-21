@@ -416,6 +416,27 @@ Its proof checks the helper's condition on precisely that path. The
 branches and allows the compiler to eliminate the second explicit
 index check. The machine still checks each memory access.
 
+## Bitmap scans
+
+The [first live cell](../examples/bitmap/scan/live.json) uses this rule.
+
+```json
+["bitmap", ["field", "l", "live_bits"], ["field", "l", "live_words"], "after"]
+```
+
+Both fields must be distinct observed arrays of scalar u64s on the same
+record. The [entry predicate](../src/Semantics.bend) checks both lengths
+fit u32 and every data word fits u64. For `n` data words there must be
+exactly `ceil(n / 64)` summary words. Bit `b` of summary word `g` is set
+if and only if `64*g + b < n` and the data word there is nonzero. This
+forces all padding bits clear. Two empty arrays are valid.
+
+The signed i64 parameter `after` may be −1 or any value from 0 through
+2⁶³−2, including positions beyond the last cell. The sentinel starts the
+search at zero. The upper bound lets the source add one without overflow.
+A stale summary fails the precondition. The compiler routine itself
+assumes consistency and does not validate it at run time.
+
 ## Following table links
 
 A table cell can supply the index of a later lookup. For instance, the
@@ -745,6 +766,63 @@ proofs=examples/memo/image_fields
   --contracts "$proofs/conditions.json"
 ```
 
+### Ranked region widths
+
+The [width contract](../examples/memo/region_width/conditions.json)
+uses the same layout and image ranks for each in-range query. A negative
+key or a key at or above the type count returns zero with the original
+tables. A tuple starts at its own `first` node. Structs and enums start
+at the declaration's first node. Only a struct skips padding. Each
+recursive width call has a shorter type path and a fresh field budget.
+Following `next` consumes the current field budget even for padding.
+
+The [recursive rule](../src/RegionRule.bend) first checks the memo tag
+and bit 20. A hit reads the signed i32 width, even if it is stale. On a
+miss, an image contributes one. Other arrays contribute zero for modes
+0, 1 and 2, and one otherwise. Structs and tuples sum child widths.
+Enums take their signed maximum starting at zero. Each step uses the
+table returned by the previous step, including changes by the image
+query. The final write prepares the tag, stores the low 32 bits of the
+answer and sets bit 20. The [publication law](../examples/memo/region_width/LAWS.bend)
+proves that signed readback recovers the answer on an admitted miss.
+
+The [bound](../src/RegionGraph.bend) counts each occurrence of a shared
+child. For a sum it adds absolute bounds, and for a maximum it takes the
+largest bound. Each in-range type costs at least one and at least the
+magnitude of its tagged cached width if present. A miss requires a bound
+below 2³¹. This can exclude paths with cancellation or early returns.
+A direct hit can return −2³¹. The graph checks still apply on hits.
+The contract describes existing cache contents. A caller relying on
+agreement with a fresh computation must separately establish validity.
+
+From the repository root with the [pinned tools](../README.md#prove-a-standard-library-function)
+and `SELFHOST` set to the compiler's selfhost directory, run
+
+```sh
+set -eu
+mkdir -p build
+log=$(mktemp build/region-width-XXXXXXXX)
+./gooxedo batch "$SELFHOST/main.goose" examples/compiler.json \
+  --only cc_region_width --only cc_image_type --only cc_memo_get2 \
+  --only cc_kind --only cc_size_class --only root_struct_type \
+  --only cc_memo_set2 --only cc_memo_prepare --only cc_image_fields \
+  --wasm -O2 --check-group --coverage "$SELFHOST" > "$log"
+receipt=$(tail -n 1 "$log")
+./gooxedo replay "$receipt" --require-current --check-group
+for test in region_conditions region_capture region_links region_width region_writes
+do
+  python3 "tests/$test.py" "$receipt"
+done
+```
+
+The entry tests use nonempty structs, tuples and enums. The runtime
+test compares the whole memory of the optimized module after each
+query and also exercises truncation beyond the proof's magnitude bound.
+Those wider cases only describe Wasm execution. The changed-write
+tests re-encode two well-typed substitutions and require BendTT to
+reject the corresponding execution proofs. This group covers the width
+query and its callees. It leaves the frame-size callers open.
+
 ### Guarded field scans
 
 `cc_self_relative_image` returns false without writing for a negative or
@@ -841,7 +919,7 @@ other eleven roots in that group reach separate restrictions on
 receiver updates, traversal, recursion or coercion.
 
 The whole-tree Python survey (`./gooxedo survey "$src/main.goose" --tree
-"$src" -O2`) advanced from 407 projected roots at `d3e942a` to 412 of
+"$src" -O2`) advanced from 412 projected roots at `fe83435` to 417 of
 2,803, with no losses. The extra root outside the sample,
 `cc_empty_global_owner_init`, still stops at recursive query binding
 when preparing Wasm goals.
@@ -851,6 +929,9 @@ a changed padding skip, a return in place of a break, a stale setter flag
 and a lost update. The two changed caller bodies select a different mode
 or load the count in place of the element. The standard Wasm harness
 checks 182 calls across five functions and rejects 21 changed copies.
+Run `guarded_writes.py` as shown above for all six scan mutations.
+The fast compiler regression checks the two changed stores. The
+standalone command also checks the skip, break, pair read and setter flag.
 
 ### Conditional execution of the other guarded loops
 
@@ -1139,10 +1220,12 @@ a parameter or a JSON array with the operation first.
 | `["negative", x]`, `["positive", x]` | Strict signed comparison of an i32 or i64 with zero |
 | `["with-key", key, cell, predicate]` | Read an observed i64 column indexed by the i64 parameter `key`, then [rebind that parameter](#guarded-field-scans) only inside the Boolean predicate |
 | `["linear-table", slots, rows]` | The [slot array](../examples/tables/probe) has a power-of-two length below 2^63, contains a zero, and every entry is a nonnegative i32 no larger than the row count |
+| `["bitmap", data, summary, after]` | [Consistent bitmap arrays and a valid signed cursor](#bitmap-scans) |
 | `["earlier", table, column]` | Every signed link is negative or points to a strictly earlier row |
 | `["acyclic", table, column, start, test]` | [The selected path](#paths-in-either-direction) stays in bounds and never repeats |
 | `["follow", table, column, start, test]` | Signed i64 endpoint for a [row test](#paths-in-either-direction). A missing row or a continuing cycle faults. |
 | `["ranked-layout", types, nodes, key, containers, links, padding]` | Bounded [recursive field and type paths](#ranked-layouts), independent of memo contents. |
+| `["ranked-region", types, nodes, key, containers, links, padding, arrays, tuple, memo]` | [Recursive widths](#ranked-region-widths) with the layout and image ranks and an i32 cache bound. |
 | `["signed<", x, y]` and `signed<=`, `signed>`, `signed>=` | Signed comparisons of two i32 or two i64 expressions. One operand may be a small literal. |
 | `["field", "p", "name"]` | Observed scalar or table member of a record parameter |
 | `["cell", table, index, "column"]` | Read an observed column (`value` for integer elements, including a `const i32[:]` parameter) at an i32 or i64 index. An i32 index is sign-extended. |
@@ -1249,7 +1332,7 @@ checker matches each supplied summary with a member proof after
 identifying the exact overload. It reports entry requirements for
 direct calls from outside the checked code.
 
-Use [`--check-group`](../README.md#check-a-compiler-edit) on batch and
+Use [`--check-group`](../GUIDE.md#check-a-compiler-edit) on batch and
 replay to check a subset of a large module. Every captured descendant
 needs a member proof in that selection, with the same checks on
 preconditions, return summaries and cursor effects. Calls into the

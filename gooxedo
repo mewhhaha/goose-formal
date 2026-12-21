@@ -19,6 +19,7 @@ import checkpoints
 import proof_paths
 import proof_search
 import proof_writers
+from tools import ci_timing
 from trusted import bend as elaborator, modulecheck, syntax
 from trusted.capture import capture, capture_root, replay_rows, select
 from trusted.contracts import describe, read_contracts, render, return_value, unique_keys
@@ -99,6 +100,32 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "EnumImageSource.bend", "EnumImageTotal.bend", "EnumImageCalls.bend",
                      "EnumImageCode.bend", "EnumImageReturn.bend", "EnumImageExecution.bend", "EnumImageWasm.bend",
                      "ImageTypeOutput.bend",
+                     "RegionAdvance.bend", "RegionBranch.bend", "RegionCache.bend", "RegionCacheFrame.bend",
+                     "RegionCacheSource.bend", "RegionCalls.bend", "RegionCases.bend", "RegionChild.bend",
+                     "RegionCode.bend", "RegionDispatch.bend", "RegionEnter.bend", "RegionExecution.bend",
+                     "RegionExit.bend", "RegionFetch.bend", "RegionGraph.bend", "RegionGraphBound.bend",
+                     "RegionGraphCompare.bend", "RegionGraphFrame.bend", "RegionGraphMiss.bend",
+                     "RegionGraphOutcome.bend", "RegionGraphPreserve.bend", "RegionGraphQuery.bend",
+                     "RegionGraphRows.bend", "RegionGraphRun.bend", "RegionGraphStep.bend", "RegionGraphStored.bend",
+                     "RegionGraphTotal.bend", "RegionGraphWrite.bend", "RegionGuard.bend", "RegionImageCall.bend",
+                     "RegionImageCalls.bend", "RegionImageFrame.bend", "RegionImageSource.bend",
+                     "RegionInterval.bend", "RegionJoin.bend", "RegionLoop.bend", "RegionMagnitude.bend",
+                     "RegionModel.bend", "RegionPadding.bend", "RegionProbe.bend", "RegionPublish.bend",
+                     "RegionRows.bend", "RegionRule.bend", "RegionSlice.bend", "RegionSource.bend",
+                     "RegionSourceFrame.bend", "RegionStage.bend", "RegionStart.bend", "RegionTurn.bend",
+                     "RegionUpdate.bend", "RegionVisit.bend", "RegionVisitSource.bend", "RegionWasm.bend",
+                     "CloneAdvance.bend", "CloneArray.bend", "CloneArrayOwner.bend", "CloneAttempt.bend",
+                     "CloneBranches.bend", "CloneCalls.bend", "CloneCases.bend", "CloneCode.bend",
+                     "CloneContinue.bend", "CloneDecision.bend", "CloneDepth.bend", "CloneDispatch.bend",
+                     "CloneEnter.bend", "CloneEntry.bend", "CloneExecution.bend", "CloneExit.bend",
+                     "CloneFetch.bend", "CloneFinish.bend", "CloneGraph.bend", "CloneGuard.bend",
+                     "CloneImageCall.bend", "CloneImageCalls.bend", "CloneImageSource.bend", "CloneLoop.bend",
+                     "CloneModel.bend", "CloneModelBranch.bend", "CloneModelVisit.bend", "ClonePlan.bend",
+                     "ClonePreserve.bend", "CloneProbe.bend", "ClonePublish.bend", "CloneRule.bend",
+                     "CloneSafety.bend", "CloneSelect.bend", "CloneSource.bend", "CloneSourceCache.bend",
+                     "CloneSourceChoice.bend", "CloneSourceFrame.bend", "CloneSourceGuard.bend", "CloneSourceQuery.bend",
+                     "CloneSourceVisit.bend", "CloneStable.bend", "CloneStart.bend", "CloneStore.bend",
+                     "CloneTest.bend", "CloneTotal.bend", "CloneWasm.bend",
                      "GuardCache.bend", "GuardCaller.bend", "GuardClassify.bend", "GuardCommit.bend",
                      "GuardDeclare.bend", "GuardEntry.bend", "GuardFinish.bend", "GuardFrame.bend", "GuardGate.bend",
                      "GuardInvoke.bend", "GuardIteration.bend", "GuardKind.bend", "GuardLinks.bend",
@@ -159,6 +186,8 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "CompactGroups.bend", "FixedWriter.bend", "CursorGroups.bend", "CursorMachine.bend", "SignedOp.bend", "SignedOpMachine.bend",
                      "SignedConst.bend", "SignedConstMachine.bend",
                      "SignedAddress.bend", "SignedAddressMachine.bend", "Scale.bend", "Product.bend", "LeafStamp.bend",
+                     "BitmapMask.bend", "BitmapSummary.bend", "BitmapMath.bend", "BitmapSource.bend",
+                     "BitmapSpec.bend", "BitmapSafety.bend", "BitmapWasm.bend", "BitmapPrefix.bend", "BitmapAgreement.bend", "BitmapWrap.bend", "BitmapModulo.bend",
                      "Trailing.bend",
                      "Quotient.bend", "Shift.bend", "Division.bend", "Divide.bend", "Remainder.bend", "Unsigned.bend",
                      "Decimal.bend", "DecimalGuard.bend",
@@ -211,7 +240,8 @@ def independent(fn, items):
 
 
 def run(*args, data=None, cwd=None, env=None):
-    result = subprocess.run(args, input=data, stdout=subprocess.PIPE, cwd=cwd, env=env)
+    with ci_timing.phase("node" if args[0] == "node" else None):
+        result = subprocess.run(args, input=data, stdout=subprocess.PIPE, cwd=cwd, env=env)
     if result.returncode:
         sys.stderr.buffer.write(result.stdout)
         raise ValueError(f"{Path(args[0]).name} failed (exit {result.returncode})")
@@ -318,6 +348,7 @@ def survey(source, tree, level, machine, library=False):
             print(f"{count:6}  {reason}")
 
 
+@ci_timing.phase("extract-compile")
 def extract_many(source, requests, optimization, archive=None, tree=None, complete=True, library=False, hosted_pages=None):
     goosew, tool = compiler()
     run("make", "-s", "build/extract", f"GOOSEW={goosew}", cwd=ROOT)
@@ -462,7 +493,8 @@ def elaborate(folder, bend, kernel, proof, generate, proofs, law_source, label):
     # Keep temporary elaboration files on the same filesystem as the
     # proof when the caller has not chosen a different scratch directory.
     env.setdefault("TMPDIR", str(folder.resolve()))
-    result = subprocess.run([*command, "Verify.bend", "--verdict"], cwd=folder, env=env, capture_output=True)
+    with ci_timing.phase("bend", proof=proof):
+        result = subprocess.run([*command, "Verify.bend", "--verdict"], cwd=folder, env=env, capture_output=True)
     # Keep each worker's Bend diagnostic together in parallel batches.
     prefix = f"Bend failed for {label}\n".encode() if result.returncode else b""
     sys.stderr.buffer.write(prefix + result.stderr + (result.stdout if result.returncode else b""))
@@ -1052,7 +1084,7 @@ def report_reference(receipts):
         print("Legacy receipt without independent interpreter fingerprints.", file=sys.stderr)
 
 
-def replay_module(path, archive, kernel_only, current, check_calls, plan=None, *, check_group=False):
+def rebuild_inventory(path, archive):
     # Rebuild the declaration inventory before consulting the supplied
     # list. A missing member must fail even if every listed file checks.
     if archive["format"] == modulecheck.TREE_FORMAT:
@@ -1062,6 +1094,12 @@ def replay_module(path, archive, kernel_only, current, check_calls, plan=None, *
     else:
         rebuilt = modulecheck.inventory(path.parent, archive["wasm"])
     compare(archive, rebuilt, "module receipt")
+    return rebuilt
+
+
+@ci_timing.phase("replay")
+def replay_module(path, archive, kernel_only, current, check_calls, plan=None, *, check_group=False):
+    rebuilt = rebuild_inventory(path, archive)
     paths = [modulecheck.member(path.parent, fn["root"]) for fn in rebuilt["functions"]]
     records = list(independent(lambda item: audit_archive(item, kernel_only, current), paths))
     if not kernel_only:
@@ -1180,14 +1218,18 @@ def verify_batch(requests, extractions, archive, progress, wasm, tree, complete,
     for result in independent(verify_one, zip(requests, extractions, strict=True)):
         report(*result)
     if archive:
-        index = modulecheck.inventory(archive, wasm, tree, complete)
-        if check_calls or check_group:
-            print(*modulecheck.call_obligations(archive, index, group=check_group), sep="\n")
-        path = archive / "module.json"
-        path.write_text(json.dumps(index, indent=2, ensure_ascii=False) + "\n")
-        modulecheck.summarize(index)
-        print(path, flush=True)
-        return path, index
+        return index_batch(archive, wasm, tree, complete, check_calls, check_group)
+
+
+def index_batch(archive, wasm, tree, complete, check_calls, check_group):
+    index = modulecheck.inventory(archive, wasm, tree, complete)
+    if check_calls or check_group:
+        print(*modulecheck.call_obligations(archive, index, group=check_group), sep="\n")
+    path = archive / "module.json"
+    path.write_text(json.dumps(index, indent=2, ensure_ascii=False) + "\n")
+    modulecheck.summarize(index)
+    print(path, flush=True)
+    return path, index
 
 
 EVENTS = {"cg_record", "cg_control", "cg_get", "cg_set", "cg_save", "cg_tee"}
@@ -1252,14 +1294,19 @@ def compiler_summary(path, index, entry, interfaces, calls, samples, rebuilt, re
             "calls": calls, "interfaces": interfaces, "self_compile": rebuilt}
 
 
-def compiler_check(root, programs, level, resume, all_planned, self_compile):
-    """Verify selected selfhost bodies, then execute that exact build as a compiler."""
-    goosew, _, runner, tree, source, requests = compiler_inputs(root, level, all_planned)
-    progress = checkpoints.Checkpoints(BUILD, resume)
+def compiler_libraries(programs):
     libraries = []
     for src, contracts in [(DEMO / "arithmetic.goose", DEMO / "plan.json"), *programs]:
         src = src.resolve(strict=True)
         libraries.append((src, read_plan(contracts.resolve(), src)))
+    return libraries
+
+
+def compiler_check(root, programs, level, resume, all_planned, self_compile):
+    """Verify selected selfhost bodies, then execute that exact build as a compiler."""
+    goosew, _, runner, tree, source, requests = compiler_inputs(root, level, all_planned)
+    progress = checkpoints.Checkpoints(BUILD, resume)
+    libraries = compiler_libraries(programs)
     folder = Path(tempfile.mkdtemp(prefix="compiler-", dir=BUILD))
     print(f"Checking {len(requests)} compiler functions at -O{level} with {goosew}", flush=True)
     print(f"Compiler directory {folder}", file=sys.stderr, flush=True)
@@ -1268,6 +1315,13 @@ def compiler_check(root, programs, level, resume, all_planned, self_compile):
     samples = compiler_samples(folder, extracted, level)
     path, index = verify_batch(requests, extracted, folder, progress, True, tree, False, False)
     del extracted
+    return finish_compiler(goosew, runner, tree, requests, level, path, index, samples,
+                           libraries, progress, self_compile)
+
+
+def finish_compiler(goosew, runner, tree, requests, level, path, index, samples, libraries, progress, self_compile,
+                    *, parallel=False):
+    folder = path.parent
     calls = compiler_calls(folder, index, build=True)
     wasm = (folder / "Module.wasm").read_bytes()
     compare(index["wasm_sha256"], digest(wasm), "compiler under test")
@@ -1283,34 +1337,46 @@ def compiler_check(root, programs, level, resume, all_planned, self_compile):
             yield verify_batch(jobs, compiled, program, progress, True, None, True, True)
 
     command = hosted_command(runner, folder / "Module.wasm", goosew)
-    rebuilt, results = run_compiler(command, path, index, self_compile, verified_programs())
+    rebuilt, results = run_compiler(command, path, index, self_compile, verified_programs(), parallel=parallel)
     summary = compiler_summary(path, index, entry, interfaces, calls, samples, rebuilt, results)
     out = folder / "compiler-check.json"
     out.write_text(json.dumps(summary, indent=2) + "\n")
     print(f"Checked {len(requests)} compiler bodies, {sum(samples.values())} runtime cases "
           f"and {len(results)} compiled program(s). {len(index['unproved'])} compiler bodies remain outside this run.")
     print(out)
+    return out
 
 
-def run_compiler(command, path, index, self_compile, programs):
+def run_compiler(command, path, index, self_compile, programs, *, parallel=False):
     """Compare every hosted output against the module whose proofs just passed."""
-    rebuilt = None
-    if self_compile:
+    def rebuild():
         print("Rebuilding the compiler with its own Wasm module", flush=True)
-        rebuilt = compare_program(command, path, index)
+        with ci_timing.phase("self-build"):
+            rebuilt = compare_program(command, path, index)
         rebuilt["regions_sha256"] = modulecheck.REGIONS_SHA256
         print("Self-compilation reproduced the checked IR, function bindings and Wasm.", flush=True)
-    results = []
-    for module, original in programs:
-        result = compare_program(command, module, original)
-        results.append({"source": original["source"], "module": str(module),
-                        "functions": len(original["functions"]), **result})
-        print("Hosted compiler reproduced the checked IR, function bindings and Wasm.", flush=True)
-    return rebuilt, results
+        return rebuilt
+
+    def compare_programs():
+        results = []
+        for module, original in programs:
+            result = compare_program(command, module, original)
+            results.append({"source": original["source"], "module": str(module),
+                            "functions": len(original["functions"]), **result})
+            print("Hosted compiler reproduced the checked IR, function bindings and Wasm.", flush=True)
+        return results
+
+    # Each compare_program starts a fresh Node process and uses private files.
+    # The common compiler bytes have passed the entry check and are read-only.
+    if parallel and self_compile:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            self_build = pool.submit(rebuild)
+            results = compare_programs()
+            return self_build.result(), results
+    return (rebuild() if self_compile else None), compare_programs()
 
 
-def replay_compiler(saved, root):
-    """Recheck the linked compiler, entry proof and complete program receipts."""
+def compiler_report_inputs(saved, root):
     level = saved["optimization"]
     if type(level) is not int or level not in (0, 2):
         raise ValueError("invalid compiler report optimization")
@@ -1348,14 +1414,27 @@ def replay_compiler(saved, root):
         compare(len(original["functions"]), spec["functions"], "compiler program coverage")
         programs.append((module, original))
 
+    return path, index, plan, level, goosew, runner, tree, entry, programs
+
+
+def replay_compiler(saved, root):
+    """Recheck the linked compiler, entry proof and complete program receipts."""
+    inputs = compiler_report_inputs(saved, root)
+    path, index, plan, level, goosew, *_ = inputs
+    print(f"Replaying {len(plan)} compiler proofs at -O{level} with {goosew}", flush=True)
+    extracted = replay_module(path, index, False, True, False, plan)
+    finish_compiler_replay(saved, inputs, extracted)
+
+
+def finish_compiler_replay(saved, inputs, extracted, *, parallel=False):
+    path, index, plan, level, goosew, runner, tree, entry, programs = inputs
+
     def replayed_programs():
         for i, (module, original) in enumerate(programs):
             demo = read_plan(DEMO / "plan.json", DEMO / "arithmetic.goose") if i == 0 else None
             replay_module(module, original, False, True, True, demo)
             yield module, original
 
-    print(f"Replaying {len(plan)} compiler proofs at -O{level} with {goosew}", flush=True)
-    extracted = replay_module(path, index, False, True, False, plan)
     calls = compiler_calls(path.parent, index)
     compare(calls, saved["calls"], "compiler calls")
     # Never execute bytes from an archive or a runner named by a report.
@@ -1372,7 +1451,8 @@ def replay_compiler(saved, root):
         samples = compiler_samples(binary.parent, extracted, level)
         del extracted
         command = hosted_command(runner, binary, goosew)
-        rebuilt, results = run_compiler(command, path, index, saved["self_compile"] is not None, replayed_programs())
+        rebuilt, results = run_compiler(command, path, index, saved["self_compile"] is not None,
+                                        replayed_programs(), parallel=parallel)
     actual = compiler_summary(path, index, entry, interfaces, calls, samples, rebuilt, results)
     compare(actual, saved, "compiler report")
     if json.dumps(actual, sort_keys=True) != json.dumps(saved, sort_keys=True):

@@ -36,6 +36,13 @@ def check(path):
     audit_layout(module, target, functions)
     kernel.audit_links(proof, module, target)
 
+    # The size fold belongs to a nested query, never the enclosing walk.
+    nested, = [f["fold"] for f in functions if "fold" in f]
+    reject("recursive caller of a guarded scan", audit_layout, module, target,
+           [{**root, "fold": nested}, *functions[1:]])
+    reject("recursive caller of a guarded scan", kernel.audit_links, proof, module,
+           {**target, "recursive": True})
+
     # A valid loop in a different body cannot stand for this traversal.
     for index in (resolver, fold):
         reject("saved scan differs", audit_layout, module, {**target, "scan": index}, functions)

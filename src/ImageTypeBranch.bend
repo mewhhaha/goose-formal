@@ -56,16 +56,16 @@ def choose(+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: Nat,+eight: Bool,+nine: Bool
     case False{} True{}: first
     case False{} False{}: second
 
-def result(+first: W.Code,+child: W.Code,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: Nat,
+def result(+first: W.Code,+child: W.Code,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,
            +ls: W.Locals,+m: Nat,+k: Nat,+r: D.Reply,
            +rec: {W.get(ls,0n) == R.owner(a,xs) : W.Slot},+key: {W.get(ls,1n) == W.Long{i} : W.Slot},
            +tag: {W.get(ls,9n) == W.Long{k} : W.Slot},count: H.Held(H.Count{},S.rows(R.initial(a)),r),
-           size: {F.path(W.exec(C.size(first),R.start(ls,R.initial(a)),m)) == Child.grade(ls,r) : W.Flow},
-           ok: Guard.SearchOk(a,xs,i,ls,m,child)) ->
-  E.Pending(a,xs,i,run(first,child,ls,R.initial(a),m),
+           size: {F.path(W.exec(C.size(first),R.start(ls,ys),m)) == Child.grade(ls,r) : W.Flow},
+           ok: Guard.SearchOk(a,xs,i,ls,m,child),
+           length: {S.rows(ys) == S.rows(R.initial(a)) : Nat}) ->
+  E.Pending(a,xs,i,run(first,child,ls,ys,m),
     Bool.pick(X.Reply,Bool.or(Nat.is_eq(k,8n),Nat.is_eq(k,9n)),
-      X.after(xs,i,Nat.is_eq(k,9n),r),X.write(R.initial(a),i,Some{False{}}))):
-  +ys = R.initial(a)
+      X.after(xs,i,Nat.is_eq(k,9n),r),X.write(ys,i,Some{False{}}))):
   +en = Nat.is_eq(k,9n)
   +test = Nat.is_eq(k,8n)
   +x = active(first,child,ls,ys,m)
@@ -75,5 +75,5 @@ def result(+first: W.Code,+child: W.Code,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i
   E.chosen(a,xs,i,run(first,child,ls,ys,m),Bool.pick(X.Reply,Bool.or(test,en),u,v),
     Bool.pick(L.View,test,x,Bool.pick(L.View,en,x,y)),select(first,child,ls,ys,k,m,tag),
     choose(a,xs,i,test,en,x,y,u,v,
-      Guard.classify(first,child,a,xs,i,ls,m,k,r,rec,key,tag,count,size,ok),
-      E.result(a,xs,ys,i,ls,Some{False{}},m,rec,key,{==})))
+      Guard.classify(first,child,a,xs,ys,i,ls,m,k,r,rec,key,tag,count,size,ok),
+      E.result(a,xs,ys,i,ls,Some{False{}},m,rec,key,length)))

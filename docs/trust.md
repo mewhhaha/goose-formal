@@ -255,7 +255,7 @@ also exercises the checkout's allocator on the selected examples. The
 proofs leave shared-pool relocation, exhaustion and establishing these
 invariants in other compiler callers open.
 
-The [compiler command](../README.md#verify-parts-of-the-compiler) uses a
+The [compiler command](../GUIDE.md#verify-parts-of-the-compiler) uses a
 32,768-page maximum for the [hosted compiler](platform.md#wasm-self-build)
 and a region profile whose digest is pinned in
 [the inventory checker](../trusted/modulecheck.py).
@@ -669,6 +669,24 @@ old row. The [row lemma](../src/ListLinks.bend) proves that the write
 leaves the appended value and its final -1 intact. The proof does not
 assume or establish reachability from the head, acyclicity, or agreement
 between the old count and the chain length.
+
+### Recursive queries with a depth argument
+
+The [clone query](../examples/memo/needs_clone/README.md) binds a
+three-argument self-call in an array arm and one in each of three field
+loops. The independent layout walk counts those four sites and requires
+a final backedge in each loop. The kernel checks the call arities, finite
+back-references, literal bytes and original two-argument nested queries.
+The source and checked-IR projections independently bind the signed depth
+increment, the owner passed to each child and the exit on a true result.
+
+The outer schedule allows 66 calls plus the number of type rows on a
+path. Each call has one more field visit than the immutable node count.
+Nested image and size queries still use their own bounds. The entry
+condition checks the structural rank independently of memo contents.
+Only a caller that establishes it can use the conditional success theorem.
+The optimized execution equality compares the projected final receiver
+as well as the Boolean, including image and size updates on a clone miss.
 
 ## Versions and provenance
 
