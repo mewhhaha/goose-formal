@@ -5,7 +5,7 @@ import ./CodeSplit.bend as A
 import ./ImageCode.bend as I
 import ./SizeCode.bend as D
 
-# The classifier can be the entry point or a child of an enum or layout
+# The classifier can be the entry point or a child of an enum or width
 # query. Each caller proves that this body is the one at its call site.
 def raw() -> W.Code:
   T.image_type_body()

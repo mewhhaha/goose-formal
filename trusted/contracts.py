@@ -65,10 +65,12 @@ def ranked_layout(expr, args):
         require(type(depth) is str and depth in args and args[depth][0] == "i64" and depth != expr[3],
                 "expected a distinct signed depth parameter")
         expr = expr[:4] + expr[5:9]
-    image = clone or expr[0] == "ranked-image"
-    require(len(expr) == 7 + image,
+    region = expr[0] == "ranked-region"
+    image = clone or region or expr[0] == "ranked-image"
+    require(len(expr) == 7 + image + 2 * region,
             f"{expr[0]} expects types, nodes, key, containers, links and padding" +
-            (", followed by an array rule" if image else ""))
+            (", followed by an array rule" if image else "") +
+            (", tuple and width cache" if region else ""))
     _, types, nodes, key, tags, links, pad = expr[:7]
     ty, ts = condition(types, args)
     ny, ns = condition(nodes, args)
@@ -101,6 +103,23 @@ def ranked_layout(expr, args):
                 "expected arrays with a separate kind tag, mode column, two mode tags, count and element")
         arrays = ("S.Elements", shape[1], rule[1], column(types, rule[2], False), *rule[3:5],
                   column(types, rule[5], False), column(types, rule[6], False))
+        if region:
+            product, cache = expr[8:]
+            require(isinstance(product, list) and len(product) == 3 and product[0] == "tuple"
+                    and type(product[1]) is int and 0 <= product[1] <= 8191
+                    and len({*tags[2:4], rule[1], product[1]}) == 4,
+                    "expected tuple with a separate kind tag and a first column")
+            require(isinstance(cache, list) and len(cache) == 5 and cache[0] == "width-cache"
+                    and type(cache[2]) is str and type(cache[3]) is int and 0 <= cache[3] < 32,
+                    "expected width-cache with a tag, u32 flags, bit position and width")
+            flag = (*types[1:], cache[2])
+            require(flag in args and args[flag][0] == "word"
+                    and args.get((*flag, None)) == 8 and cache[1] != cache[4],
+                    "expected a u32 flags column and distinct tag and width columns")
+            memo = ("S.WidthColumns", column(types, cache[1], True), args[flag][1],
+                    cache[3], column(types, cache[4], True))
+            return "bit", ("G.RankedRegion", *ts[1:], ns[2], args[key][1], shape, arrays,
+                           product[1], column(types, product[2], False), memo)
         if clone:
             require(isinstance(items, list) and len(items) == 3 and items[0] == "tuple"
                     and type(items[1]) is int and 0 <= items[1] <= 8191
@@ -137,7 +156,7 @@ def condition(expr, args):
         return domain, ("G.Name", slot)
     require(isinstance(expr, list) and expr and isinstance(expr[0], str), "expected an expression")
     op = expr[0]
-    if op in ("ranked-layout", "ranked-image", "ranked-clone"):
+    if op in ("ranked-layout", "ranked-image", "ranked-region", "ranked-clone"):
         return ranked_layout(expr, args)
     if op == "mask":
         require(len(expr) == 4 and type(expr[1]) is int and expr[1] in (8, 16, 32, 64),
@@ -152,6 +171,16 @@ def condition(expr, args):
         require(key in args, f"unknown or unobserved field {expr[1]}.{expr[2]}")
         kind, slot, ordinal = args[key]
         return kind, ("G.Member", slot, ordinal)
+    if op == "bitmap":
+        require(len(expr) == 4, "bitmap expects data, summary and after")
+        (dk, data), (sk, summary), (ak, after) = [condition(e, args) for e in expr[1:]]
+        require(dk == sk == "table" and data[0] == summary[0] == "G.Member"
+                and data[1] == summary[1] and data[2] != summary[2]
+                and all(args.get((*e[1:], "value")) == ("word", 0)
+                        and args.get((*e[1:], None)) == 9 for e in expr[1:3])
+                and ak == "i64" and after[0] == "G.Name",
+                "bitmap expects distinct observed word arrays of one record and an i64 parameter")
+        return "bit", ("G.Bitmap", *data[1:], summary[2], after[1])
     if op == "linear-table":
         require(len(expr) == 3, "linear-table expects a slot table and a target table")
         tables = [condition(e, args) for e in expr[1:]]
@@ -385,8 +414,9 @@ def describe(expr):
         return json.dumps(expr)
     op = expr[0]
     operands = [describe(e) for e in expr[1:]]
-    if op in ("u64.ctz", "u64.shl", "u64.shr", "ranked-layout", "ranked-image", "ranked-clone", "tuple", "owners", "containers",
-              "links", "arrays", "guarded-rows", "search-via", "via"):
+    if op in ("u64.ctz", "u64.shl", "u64.shr", "ranked-layout", "ranked-image", "containers",
+              "bitmap", "links", "arrays", "ranked-region", "tuple", "width-cache", "ranked-clone", "owners",
+              "guarded-rows", "search-via", "via"):
         return f"{op}({', '.join(operands)})"
     if op in ("add-safe", "sub-safe", "mul-safe", "div-safe", "i64.add", "i64.sub", "i64.mul", "i64.div", "i64.rem", "u64.div", "u64.rem", "i64.shr", "i64.and"):
         return f"{op}({operands[0]}, {operands[1]})"
@@ -486,10 +516,15 @@ def argument_types(fn, params, capture):
                 domain = ("bytes" if field.get("table", {}).get("row") == 6 else
                           "table" if "table" in field else SCALAR_DOMAINS[field["type"]])
                 args[member] = (domain, param["slot"], field["ordinal"])
+                if "table" in field:
+                    # A record with a word column is not a scalar u64 array.
+                    args[(*member, None)] = field["table"]["row"]
                 for col in field.get("table", {}).get("columns", []):
                     key = (*member, col["name"])
                     require(key not in args, "ambiguous projected column")
                     args[key] = (SCALAR_DOMAINS[col["type"]], col["ordinal"])
+                    # The width cache distinguishes u32 from other unsigned columns.
+                    args[(*key, None)] = col["type"]
     for flag in capture.get("globals", []):
         # A parameter in this declaration can shadow a module name.
         args.setdefault(flag["name"], ("bit", flag["slot"]))

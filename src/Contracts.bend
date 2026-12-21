@@ -62,10 +62,14 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.OpenTable{record,field,target,other}
     case G.Earlier{record, field, key, narrow}:
       G.Earlier{record,field,key,narrow}
+    case G.Bitmap{record, data, summary, after}:
+      G.Bitmap{record,data,summary,after}
     case G.ValidViews{record, field, lo, hi, bytes}:
       G.ValidViews{record,field,lo,hi,bytes}
     case G.RankedLayout{record, types, nodes, key, shape}:
       G.RankedLayout{record,types,nodes,key,shape}
+    case G.RankedRegion{record,types,nodes,key,shape,arrays,tuple,first,memo}:
+      G.RankedRegion{record,types,nodes,key,shape,arrays,tuple,first,memo}
     case G.RankedClone{record,types,nodes,key,depth,shape,arrays,tuple,first,fixed,growing}:
       G.RankedClone{record,types,nodes,key,depth,shape,arrays,tuple,first,fixed,growing}
     case G.RankedImage{record, types, nodes, key, shape,arrays}:
@@ -89,6 +93,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.GrowScalar{array,target}
     case G.Loop{limit, out, state, body}:
       G.Loop{limit,out,state,enforce(body,rules)}
+    case G.RankedTree{record,keys,links,body}:
+      G.RankedTree{record,keys,links,enforce(body,rules)}
     case G.DepthTree{record,keys,links,body}:
       G.DepthTree{record,keys,links,enforce(body,rules)}
     case G.Expanded{body}:

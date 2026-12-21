@@ -125,7 +125,7 @@ def audit_queries(kernel, target, callees):
     if target.get("recursive"):
         # The aggregate makes one call to each nested query. In preorder
         # this contributes the entry followed by that query's own leaves.
-        if (target["results"] != ["bool"] or sorted(counts.values()) != [1, 2]
+        if (target["results"] not in (["i64"], ["bool"]) or sorted(counts.values()) != [1, 2]
                 or any(target["calls"].count([i, 2]) != count + 1 for i, count in counts.items())):
             raise ValueError("invalid recursive aggregate query binding")
     return counts
@@ -146,28 +146,30 @@ def audit_links(kernel, module, target):
     remaining = dict.fromkeys(nested, 0)
     if recursive:
         search = target["results"] == ["bool"]
-        arity = 3 if nested else 2
+        depth = bool(nested) and search
+        arity = 3 if depth else 2
+        expected = 4 if depth else 3 if nested else 2 if search else 1
         if (recursive is not True or target.get("index_encoding") != "uleb2"
                 or type(main) is not int or not 0 <= main < 16384
                 or len(target["parameters"]) != arity or target["parameters"][1:] != ["i64"] * (arity - 1)
                 or target["results"] not in (["i64"], ["bool"])
                 or target.get("result_abi") or "scratch_bytes" in target
-                or target["calls"].count([main, arity]) != (4 if nested else 2 if search else 1)):
+                or target["calls"].count([main, arity]) != expected):
             raise ValueError("invalid recursive function binding")
         if nested:
-            aggregate_loops(module[target["instruction_offset"]:target["end_offset"]], main)
+            aggregate_loops(module[target["instruction_offset"]:target["end_offset"]], main, require_array=depth)
         # This leaf stands only for the current function. Its real bytes
         # are checked by audit_encoding on the root. W.recursive gets
         # exactly the same two digits, even when the child is never reached.
         index = constructor("Wasm_3a_Groups", nat(main & 127), nat(main >> 7))
         theorem = ("Target_3a_backedge : {(Encode_3a_self__call Target_3a_code +Target_3a_recursion "
                    "+(.False, ())) == (.True, ()) : Bool} =")
-        if nested:
+        if depth:
             theorem = ("Target_3a_backedge : {(Encode_3a_depth__edge Target_3a_code +Target_3a_recursion) "
                        "== (.True, ()) : Bool} =")
         if theorem not in kernel.splitlines():
             raise ValueError("missing direct field-loop self call")
-        direct = "depth" if nested else "direct"
+        direct = "depth" if depth else "direct"
         if search and (f"Target_3a_direct : {{(Encode_3a_{direct}__child Target_3a_code +Target_3a_recursion) "
                        "== (.True, ()) : Bool} =") not in kernel.splitlines():
             raise ValueError("missing direct non-loop self call")
@@ -204,6 +206,19 @@ def audit_links(kernel, module, target):
     if any(remaining.values()) or used != set(callees) or line not in kernel.splitlines():
         raise ValueError("Wasm call graph differs from the BendTT linkage theorem")
     return {str(i): audit_encoding(kernel, module, entry, i) for i, entry in callees.items()}
+
+
+def audit_scratch(kernel, size):
+    # Bind the exact two digits for a larger aligned peak. Do not change
+    # the range of nat() used by byte and index checks.
+    if type(size) is int and 256 <= size < 8192 and size % 8 == 0:
+        pair = constructor("Wasm_3a_Groups", nat(size % 128), nat(size // 128))
+        value = f"(Wasm_3a_number {pair})"
+    else:
+        value = nat(size)
+    expected = f"{{(Encode_3a_scratch Target_3a_code) == {value} : Nat}}"
+    if f"Target_3a_scratch : {expected} =" not in kernel.splitlines():
+        raise ValueError("scratch reservation differs from the BendTT theorem")
 
 
 def constructor(label, *fields):
@@ -298,7 +313,8 @@ def audit_tree(kernel, source, functions):
         if "branches" in fn["fold"]:
             if i != 0 or len(fn["fold"]["branches"]) != 3:
                 raise ValueError("invalid aggregate field traversals")
-            suffixes, names = ["0a", "0b", "0c"], ["fields", "variants", "items"]
+            suffixes = ["0a", "0b", "0c"]
+            names = ["fields", "variants", "items"] if "depth" in fn["fold"] else ["fields", "items", "variants"]
         expected.add(region)
         regions[region] = ", ".join(f"{name}: G.Expr" for name in names)
         helpers[region] = {name: f"x{j}" for j, name in enumerate(names)}
@@ -724,12 +740,14 @@ def audit_inputs(kernel, signature, capture, function, target):
         search = root.get("descent")
         if ("recursive" in target) != (fold is not None or search is not None):
             raise ValueError("recursive binding does not match the source traversal")
+        depth = fold is not None and "depth" in fold
         if fold is not None and queries:
             branches = fold.get("branches", [])
-            if (fold.get("depth") != 2 or type(fold.get("array")) is not int
-                    or len(branches) != 3 or len({b["loop"] for b in branches}) != 3
-                    or len({fold["array"], *(b["target"] for b in branches)}) != 4
-                    or target["calls"].count([target["function_index"], 3]) != 4):
+            targets = {b["target"] for b in branches}
+            if (len(branches) != 3 or len({b["loop"] for b in branches}) != 3 or len(targets) != 3
+                    or ("array" in fold) != depth
+                    or depth and (fold["depth"] != 2 or type(fold["array"]) is not int or fold["array"] in targets)
+                    or target["calls"].count([target["function_index"], 3 if depth else 2]) != (4 if depth else 3)):
                 raise ValueError("recursive aggregate differs from the source traversal")
         if search is not None and (target["recursive"] is not True or not projected or revision is not None
                 or root.get("walk") != [0, search["links"]] or search["keys"] == search["links"]
@@ -738,10 +756,10 @@ def audit_inputs(kernel, signature, capture, function, target):
             raise ValueError("wrong recursive search receiver, key or traversal")
         if fold is not None and (target["recursive"] is not True or not projected or revision is None
                 or root.get("walk") != [0, fold["links"]] or revision == fold["links"]
-                or root["params"] != [projected["id"], 5, *([5] if queries else [])]
-                or root["slots"] != ([0, 1, 2] if queries else [0, 1])
-                or root["results"] != ([1] if queries else [5])
-                or target["results"] != (["bool"] if queries else ["i64"])):
+                or root["params"] != [projected["id"], 5, *([5] if depth else [])]
+                or root["slots"] != ([0, 1, 2] if depth else [0, 1])
+                or root["results"] != ([1] if depth else [5])
+                or target["results"] != (["bool"] if depth else ["i64"])):
             raise ValueError("wrong recursive receiver, key or traversal")
     slice_edit = False
     if revision is not None and (type(revision) is not int or not projected or root["results"] not in ([], [1], [5])
@@ -1307,6 +1325,7 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                         code = (f"(Wasm_3a_embedded {code} +Target_3a_queries "
                                 f"+(.Succ, ((Semantics_3a_rows x{index}), ())) "
                                 f"+(.Succ, ((Semantics_3a_rows x{walk}), ())))")
+                    if wasm.get("nested") and wasm["results"] == ["bool"]:
                         runner = (f"(Wasm_3a_depth__query {code} {slots} x{m} Target_3a_recursion "
                                   f"+x{index} {key} {entry} x{walk})")
                     else:
@@ -1470,9 +1489,7 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False):
             checks["encoded_callees_sha256"] = audit_links(kernel, module, target)
         if "\nEncode_3a_scratch :" in kernel:
             size = target.get("scratch_bytes", 0)
-            expected = f"{{(Encode_3a_scratch Target_3a_code) == {nat(size)} : Nat}}"
-            if f"Target_3a_scratch : {expected} =" not in kernel.splitlines():
-                raise ValueError("scratch reservation differs from the BendTT theorem")
+            audit_scratch(kernel, size)
             checks["scratch_bytes"] = size
             if size and "\nEncode_3a_limits :" in kernel:
                 limits = target.get("frame_limits")

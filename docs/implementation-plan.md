@@ -51,7 +51,7 @@ type cases. Passing the total alone is insufficient.
 ## Run the acceptance checks
 
 Use the [pinned compiler and standard library](platform.md) and
-[local toolchain](../README.md#prove-a-standard-library-function).
+[local toolchain](../GUIDE.md#prove-a-standard-library-function).
 Keep the compiler path fixed between measurements because the checked
 IR includes paths. From the repository root, run the following for M0.
 
@@ -495,15 +495,19 @@ the source and Wasm executions.
 
 ### Lifetime bitmaps
 
-The [bit operations](wasm.md#masked-shifts-and-trailing-zeros) in
-`life_next_live`, `life_next_holder` and `life_next_local_holder`
-now pass the shift, intrinsic and [signed local update](wasm.md#updates-to-signed-locals)
-checks. Capture reaches the loop over bitmap groups in each scan.
-The [remaining traversal](https://github.com/mewhhaha/goose-formal/issues/262)
-must relate each set summary bit to a nonempty in-bounds word, preserve
-the first eligible cell across skipped groups and justify both −1
-returns. Check empty tables, partial groups and both sides of cells
-64 and 4096. Count a scan only after its full execution proof replays.
+The [three optimized scans](wasm.md#lifetime-bitmap-scans) share a
+[first-cell law](../examples/bitmap/scan/LAWS.bend) conditional on the
+[directory and cursor](contracts.md#bitmap-scans). The focused check is
+`make bitmap-test`. It selects these three roots in the compiler plan.
+Keep whole-compiler totals tied to a fresh compiler manifest.
+
+The two direct callers still stop at parameter projection. At the
+pinned compiler revision, `life_shrink_array` (line 6566) calls both
+holder scans and `life_candidates` (line 7006) calls the live scan.
+`gooxedo goals` reports “expected leading read-only record references”
+for both. Neither caller has a replayed proof here. Modeling their
+parameters and updates, including how `life_set_live` preserves the
+directory, is separate work.
 
 ## M8–M10 — Scale and close the inventory
 

@@ -46,7 +46,7 @@ one run with different workloads.
 
 ## Reusing work
 
-Use [batch checkpoints](../README.md#resume-an-interrupted-batch) to keep
+Use [batch checkpoints](../GUIDE.md#resume-an-interrupted-batch) to keep
 intermediate work. The digest on standard error names an immutable
 index under `build/checkpoints/`. It records the path and SHA-256 of
 each previously checked kernel input. The index is local and refers to
@@ -74,7 +74,7 @@ twelve compiler proofs. Both runs produced the same compiler and program
 results. These timings cover one local edit, including compilation and
 runtime checks. A change to a quoted body still needs fresh elaboration.
 
-For a narrower check, [select individual functions](../README.md#check-a-compiler-edit).
+For a narrower check, [select individual functions](../GUIDE.md#check-a-compiler-edit).
 With two workers and a pin from the 278-body run, a batch for `wa_op`
 and `wb_byte` took 20 seconds including a fresh optimized library build
 and an inventory of all 2,803 declarations. Kernel-only replay also passed.
@@ -155,7 +155,7 @@ only the entry file, which can import many other sources.
   requires kernel work and has no measured speedup here. The present
   implementation shares the checked IR and Wasm compilation in each
   batch and retains independent checks per function.
-* For disk usage, [compressing the checkpoint](../README.md#store-a-checkpoint)
+* For disk usage, [compressing the checkpoint](../GUIDE.md#store-a-checkpoint)
   reduced a 198-function archive from 3.53 GB to 91.5 MB. Sharing one
   immutable module during verification could save about 2.42 GB before
   compression. It would require a new archive layout and a way to export

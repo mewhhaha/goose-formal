@@ -255,7 +255,7 @@ also exercises the checkout's allocator on the selected examples. The
 proofs leave shared-pool relocation, exhaustion and establishing these
 invariants in other compiler callers open.
 
-The [compiler command](../README.md#verify-parts-of-the-compiler) uses a
+The [compiler command](../GUIDE.md#verify-parts-of-the-compiler) uses a
 32,768-page maximum for the [hosted compiler](platform.md#wasm-self-build)
 and a region profile whose digest is pinned in
 [the inventory checker](../trusted/modulecheck.py).

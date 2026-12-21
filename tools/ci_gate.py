@@ -1,0 +1,129 @@
+"""Bind every assigned check to its same-attempt producer and expected input."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
+import ci_regression
+from tools import ci_compiler, ci_members
+from trusted.contracts import unique_keys
+from trusted.kernel import digest
+
+INTERFACES = "regression-interfaces"
+WRITERS = ["interfaces-O0-O2", "fixed-source", "fixed-replay", "fixed-negatives"]
+
+
+def assignments(lane):
+    if lane == "compiler":
+        return ci_compiler.plan()
+    if lane == "regression":
+        return {**ci_regression.plan(), INTERFACES: WRITERS}
+    raise ValueError("unknown proof lane")
+
+
+def prefix():
+    return f"{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}-"
+
+
+def binding(lane, shard):
+    assignment = assignments(lane)[shard]
+    return dict(context=ci_members._sha(os.environ["CI_CONTEXT_SHA256"]),
+                tools=ci_members._sha(os.environ["CI_TOOLS_SHA256"]),
+                plan=digest((ROOT / "examples/compiler.json").read_bytes()),
+                shard=shard, assignment=assignment)
+
+
+def output(key, value):
+    with open(os.environ["GITHUB_OUTPUT"], "a") as stream:
+        print(f"{key}={value}", file=stream)
+
+
+def run(lane, shard, folder):
+    original = binding(lane, shard)
+    folder.mkdir()
+    if lane == "compiler":
+        result = ci_compiler.prove(original["assignment"], folder / "members")
+    elif shard == INTERFACES:
+        subprocess.run(["python3", "tools/ci_timing.py", "interfaces", "make", "interfaces"], check=True)
+        subprocess.run(["bash", "tools/ci_serial.sh", "writers"], check=True)
+        result = WRITERS
+    else:
+        result = ci_regression.run(shard)
+    if binding(lane, shard) != original:
+        raise ValueError("shard inputs changed")
+    data = json.dumps(dict(binding=original, result=result)).encode()
+    with (folder / "result.json").open("xb") as stream:
+        stream.write(data)
+    # One unique job output per matrix entry, independent of completion order.
+    output(shard.replace("-", "_"), digest(data))
+
+
+def collect(lane, directory, pins):
+    jobs = assignments(lane)
+    expected = {prefix() + name for name in jobs}
+    if (set(os.listdir(directory)) != expected
+            or set(pins) != {name.replace("-", "_") for name in jobs}):
+        raise ValueError("incomplete or unexpected proof jobs")
+    parts = {}
+    for name in jobs:
+        folder = directory / (prefix() + name)
+        inventory = {"result.json", "members"} if lane == "compiler" else {"result.json"}
+        with ci_members._directory(folder) as src:
+            if set(os.listdir(src)) != inventory:
+                raise ValueError("unexpected shard files")
+            pin = ci_members._sha(pins[name.replace("-", "_")])
+            data = ci_members._read(src, "result.json", pin)
+        record = json.loads(data, object_pairs_hook=unique_keys)
+        if set(record) != {"binding", "result"} or record["binding"] != binding(lane, name):
+            raise ValueError("mismatched shard provenance")
+        parts[name] = (record["result"], folder)
+    return parts
+
+
+def regression(parts):
+    if parts.pop(INTERFACES)[0] != WRITERS:
+        raise ValueError("missing interface or fixed writer checks")
+    common = ci_regression.validate([value for value, _ in parts.values()])
+    # Rebuild this profile separately. The hosted compiler uses a different
+    # maximum memory and region profile and cannot supply these receipts.
+    cli = ci_compiler.cli
+    goosew, compiler = cli.compiler()
+    source = ci_compiler.GOOSE / "selfhost/main.goose"
+    options, flags, ir = cli.checked_ir(goosew, source, 2)
+    wasm = cli.compile_library(goosew, options, source)
+    _, bend = cli.identify("bend", "version", "bend 2.0.41")
+    expected = dict(flags=flags, goosew=compiler, bend=bend, bendtt=dict(sha256=digest(cli.kernel_path().read_bytes())),
+                    extractor_sha256=digest(cli.EXTRACT.read_bytes()), ir_sha256=digest(ir), wasm_sha256=digest(wasm),
+                    sources_sha256={name: digest(Path(name).read_bytes()) for name in json.loads(ir)["sources"]})
+    cli.compare(expected, common, "regression compiler inputs")
+    jobs = ci_regression.plan()
+    print(f"Verified {sum(len(group['roots']) for group in jobs.values())} ordinary compiler examples, "
+          f"{sum(len(group['work']) for group in jobs.values())} total test assignments, interfaces and writers.")
+
+
+def main(args):
+    if not __debug__:
+        raise RuntimeError("Python assertions are disabled")
+    if args == ["plan"]:
+        for lane in ("compiler", "regression"):
+            output(lane, json.dumps(list(assignments(lane))))
+        return
+    op, lane, *names = args
+    if op == "run":
+        name, = names
+        run(lane, name, Path(os.environ["RUNNER_TEMP"]) / "outgoing")
+    elif op == "check" and not names:
+        pins = json.loads(os.environ["CI_SHARD_OUTPUTS"], object_pairs_hook=unique_keys)
+        parts = collect(lane, Path(os.environ["RUNNER_TEMP"]) / "incoming", pins)
+        {"regression": regression, "compiler": ci_compiler.check}[lane](parts)
+    else:
+        raise ValueError("unexpected gate operation")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

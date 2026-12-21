@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from recursive_wasm import reject
+from recursive_wasm import aggregate_calls, reject
 from trusted import capture, contracts, kernel
 from trusted.layout import audit_layout
 
@@ -80,11 +80,7 @@ def challenge(target, signature, source, code, proof):
                        ("direct", "non-loop"), (f"return{fold}", "nested"), (f"direct{image}", "nested")):
         changed = proof.replace(f"Target_3a_{label} :", "other :")
         reject(why, kernel.audit_links, changed, code, target)
-    for j, (index, _) in enumerate(target["calls"]):
-        if index == root:
-            calls = target["calls"].copy()
-            calls[j] = [root, 2]
-            reject("recursive function binding", kernel.audit_links, proof, code, {**target, "calls": calls})
+    aggregate_calls(target, code, proof, depth=True)
 
     # Redirect each loop's backedge to the enclosing exit in a type-correct
     # copy. Check both the exact quotation and the independent loop walk.
@@ -100,7 +96,7 @@ def challenge(target, signature, source, code, proof):
                        input=altered, check=True, timeout=30)
         reject("instructions differ", kernel.audit_encoding, proof, altered, target)
         reject("missing aggregate backedge", kernel.audit_links, proof, altered, target)
-    print("Rejected three changed backedges and thirteen altered clone and nested bindings")
+    print("Rejected three changed backedges and nine other altered clone and nested bindings")
 
 
 if __name__ == "__main__":

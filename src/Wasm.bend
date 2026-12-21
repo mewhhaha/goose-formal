@@ -69,6 +69,7 @@ type Instr is Data:
   Negative32{low: List<&2,Nat>, top: Nat}
   Xor32{}
   Large32{value: Immediate}
+  FrameAdd{size: Immediate}
   Mask32{}
   Mask16{}
   Shl32{}
@@ -1442,6 +1443,15 @@ def union(a: Nat, b: Nat) -> Nat:
 def scratch() -> Nat:
   48n
 
+# The aligned, positive two-byte signed LEBs beyond Small32. A zero
+# result denotes an unsupported pair, never a successful allocation.
+def frame_amount(size: Immediate) -> Nat:
+  match size:
+    case Groups{+lo,+hi}:
+      ok = Bool.and(Bool.and(Nat.is_lt(lo,128n),Nat.is_eq(Nat.mod(lo,8n),0n)),
+                    Bool.and(Nat.is_ge(hi,2n),Nat.is_lt(hi,64n)))
+      Bool.pick(Nat,ok,number(Groups{lo,hi}),0n)
+
 # The ordinary interpreter uses a conservative execution limit based on
 # the first reachable frame. Reusing the prefix here keeps a full scan
 # out of every transition. This limit never exceeds reservation(code).
@@ -1449,6 +1459,9 @@ def scratch() -> Nat:
 # Use the actual size from the frame allocation prefix when present.
 def frame_size(code: Code) -> Nat:
   match code:
+    case Step{ReadFrame{}, Step{Tee{i}, Step{FrameAdd{size}, tail}}}:
+      +n = frame_amount(size)
+      Bool.pick(Nat, Nat.is_gt(n, scratch()), n, scratch())
     case Step{ReadFrame{}, Step{Tee{i}, Step{Small32{+n}, Step{Add32{}, tail}}}}:
       Bool.pick(Nat, Nat.is_gt(n, scratch()), n, scratch())
     case _:
@@ -1498,6 +1511,8 @@ def peak(frames: Frames) -> Nat:
 def stack_frames(code: Code) -> Frames:
   match code:
     case End{}: Depth{0n,0n}
+    case Step{ReadFrame{},Step{Tee{i},Step{FrameAdd{size},tail}}}:
+      join_frames(Depth{frame_amount(size),0n},stack_frames(tail))
     case Step{ReadFrame{},Step{Tee{i},Step{Small32{n},Step{Add32{},tail}}}}:
       join_frames(Depth{n,0n},stack_frames(tail))
     case Step{inst,tail}: stack_frames(tail)
@@ -1888,6 +1903,15 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{PageCount{}, s}, state}
     case Shl32{} Push{Small{16n}, Push{PageCount{}, s}}:
       Run{ls, Push{Capacity{}, s}, state}
+    # i32.const size, i32.add at a fresh relative frame base saved
+    # by local.tee. No general addition on Large or nonzero offsets.
+    case FrameAdd{size} Push{Frame{0n},EmptyStack{}}:
+      match ls:
+        case SetAt{+i,Frame{0n},rest}:
+          +end = frame_amount(size)
+          ok = Bool.and(Nat.is_lt(i,128n),Bool.and(Nat.is_gt(end,0n),Nat.is_le(end,budget)))
+          Fork{ok,Run{SetAt{i,Frame{0n},rest},Push{Frame{end},EmptyStack{}},state},Trap{}}
+        case _: Trap{}
     case Add32{} Push{Flag{b}, Push{Frame{at}, s}}:
       +end = Nat.add(at, Bool.pick(Nat,b,1n,0n))
       Fork{Nat.is_le(end, budget), Run{ls, Push{Frame{end}, s}, state}, Trap{}}
@@ -2323,6 +2347,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Wide{S.sum(64n,a,b)}, s}, state}
     case Add64{} Push{SavedLength{by,i}, Push{Long{pos}, s}}:
       add64(pos, by, get(ls, 0n), ls, s, state)
+    # A shifted integer used by i64.add is a numeric operand. Apply
+    # the same masked shift count and addition as for ordinary words.
+    case Add64{} Push{Long{by}, Push{Shifted64{pos,n}, s}}:
+      add64(shifted_value(pos,n), by, get(ls, 0n), ls, s, state)
     case Add64{} Push{Long{by}, Push{Long{pos}, s}}:
       add64(pos, by, get(ls, 0n), ls, s, state)
     case Add64{} Push{Long{by}, Push{Index{i, limit}, s}}:

@@ -182,10 +182,13 @@ def nested_queries(functions):
     root = functions[0]
     nested = [f for f in functions[1:] if "fold" in f or "descent" in f]
     depth = "depth" in root.get("fold", {})
-    if not nested and not depth:
+    aggregate = "branches" in root.get("fold", {})
+    require(depth == ("array" in root.get("fold", {})) and (not depth or aggregate),
+            "expected a direct array site only in a depth query")
+    if not nested and not aggregate:
         return []
     layout = root.get("projected")
-    require(("fold" not in root or depth) and "descent" not in root and layout and not layout.get("others")
+    require(("fold" not in root or aggregate) and "descent" not in root and layout and not layout.get("others")
             and len(layout["observed"]) == 2 and "revision" in root and root["results"] in ([1], [5])
             and root["params"] == [layout["id"], 5] + ([5] if depth else [])
             and root.get("walk") and root["walk"][0] == 0,
@@ -199,12 +202,18 @@ def nested_queries(functions):
                 and len(plan["branches"]) == 3 and len({plan["array"], *(b["target"] for b in plan["branches"])}) == 4
                 and len(nested) == 2 and sum("fold" in f for f in nested) == 1,
                 "expected an array, three field scans and two nested queries")
+    elif aggregate:
+        plan = root["fold"]
+        require(root["results"] == [5] and plan["links"] == links and len(plan["branches"]) == 3
+                and len({b["target"] for b in plan["branches"]}) == 3
+                and len(nested) == 2 and sum("fold" in f for f in nested) == 1,
+                "expected three field folds and two nested queries")
     for f in nested:
         require(f["params"] == [layout["id"], 5] and f["projected"]["id"] == layout["id"]
                 and f.get("walk") == [f["slots"][0], links] and ("fold" in f) != ("descent" in f),
                 "nested recursive receiver or traversal mismatch")
         if "fold" in f:
-            require(f["results"] == [5] and "depth" not in f["fold"]
+            require(f["results"] == [5] and "branches" not in f["fold"] and "depth" not in f["fold"]
                     and f["fold"]["links"] == links and f.get("revision") == keys,
                     "nested recursive fold must return the caller's table")
         else:
@@ -270,8 +279,10 @@ class Capture:
                             if nested_queries(self.evidence["functions"]):
                                 code = (f"W.embedded({prefix}code(), {prefix}queries(), "
                                         f"1n+S.rows(p{i}), 1n+S.rows(p{bound}))")
-                                return (f"W.depth_query({code}, {prefix}inputs({vals}), m, {prefix}recursion(), "
-                                        f"p{i}, {self.revision}n, {entry}, p{bound})")
+                                args = f"{code}, {prefix}inputs({vals}), m"
+                                if "depth" in self.evidence["functions"][0]["fold"]:
+                                    return (f"W.depth_query({args}, {prefix}recursion(), "
+                                            f"p{i}, {self.revision}n, {entry}, p{bound})")
                             return (f"W.recursive({args}, {prefix}recursion(), "
                                     f"p{i}, {self.revision}n, {entry}, p{bound})")
                         if nested_queries(self.evidence["functions"]):
@@ -1561,6 +1572,11 @@ class Projection:
                 nested_queries(list(self.functions.values()))
                 rank = "DepthTree"
                 folds = {"fold0a()": "fields", "fold0b()": "variants", "fold0c()": "items"}
+            elif "branches" in entry["fold"]:
+                rank = "RankedTree"
+                self.aggregate_root(fn, statements, entry)
+                nested_queries(list(self.functions.values()))
+                folds = {"fold0a()": "fields", "fold0b()": "items", "fold0c()": "variants"}
             region = tree
             for call, param in folds.items():
                 require(tree.count(call) == 1, "expected exactly one occurrence of each field traversal")
@@ -2654,7 +2670,8 @@ class Projection:
         get = lambda part: row(self.nodes, part)
         require(fn["id"] in self.revising and fn["flags"] & 16 and entry["results"] == [5]
                 and entry["params"] == [entry["projected"]["id"], 5]
-                and "fold" not in entry, "expected one recursive receiver and signed key")
+                and ("fold" not in entry or "branches" in entry["fold"]),
+                "expected one recursive receiver and signed key")
         require(self.record(loop)["text"] == "while" and loop["type_id"] == 0
                 and loop["third"] == loop["coerced_type"] == loop["captures"] == -1,
                 "expected an unconverted field loop")
@@ -2663,6 +2680,8 @@ class Projection:
         self.record(block)
         require(block["kind"] == 11 and gate["type_id"] == 1, "expected a boolean loop test")
         items = list(chain(self.nodes, block["first"]))
+        if len(items) == 2 or "fold" in entry:
+            return self.aggregate_fold(fn, loop, scope, gate, test, items)
         require([i["kind"] for i in items] == [10, 27, 36], "expected a row, query guard and cursor step")
         decl, guard, advance = items
         inner = scope.copy()
@@ -2717,6 +2736,125 @@ class Projection:
                                 f"gate{index}(), step{index}()}}")
         return accumulator, f"fold{index}()"
 
+    def aggregate_root(self, fn, statements, entry):
+        """The query, preparation and both publications use the same key."""
+        get = lambda i: row(self.nodes, i)
+        require([n["kind"] for n in statements] == [27, 27, 10, 27, 20, 36, 36, 33],
+                "expected two guards, an aggregate query and cache publication")
+        _, _, result, branch, prepare, store, mark, final = statements
+        key = get(get(fn["first"])["next"])["symbol"]
+        for call in (get(branch["left"]), prepare):
+            args = list(chain(self.nodes, call["first"]))
+            require(call["kind"] == 20 and len(args) == 2 and args[1]["kind"] == 17
+                    and args[1]["symbol"] == key, "expected the original recursive query key")
+        for action, op, ty in ((store, 36, 4), (mark, 32, 8)):
+            column = get(action["left"])
+            index = get(get(column["left"])["right"])
+            require(action["integer"] == op and column["type_id"] == ty
+                    and index["kind"] == 17 and index["symbol"] == key,
+                    "expected a cache write at the query key")
+        cast = get(store["right"])
+        answer = get(final["first"])
+        require(cast["kind"] == 45 and get(cast["left"])["kind"] == answer["kind"] == 17
+                and get(cast["left"])["symbol"] == answer["symbol"] == result["symbol"]
+                and self.bindings[result["symbol"]]["slot"] == entry["fold"]["branches"][0]["accumulator"],
+                "expected to cache and return the aggregate accumulator")
+
+    def aggregate_fold(self, fn, loop, scope, gate, test, items):
+        """A guarded sum, an unguarded sum, then a maximum on the same links."""
+        entry = self.functions[fn["id"]]
+        owner = entry["slots"][0]
+        get = lambda i: row(self.nodes, i)
+        plan = entry.setdefault("fold", {"branches": []})
+        branches = plan["branches"]
+        mode = len(branches)
+        require(not entry["index"] and mode < 3 and loop["next"] == -1
+                and [n["kind"] for n in items] == ([27, 36], [36, 36], [10, 27, 36])[mode],
+                "expected three terminal aggregate loops")
+        advance = items[-1]
+        cursor, nxt = self.local_assign(advance, scope)
+        current = get(advance["left"])
+        require(advance["integer"] == 36 and current["type_id"] == (4, 5, 4)[mode]
+                and gate["kind"] == 19 and get(gate["left"])["symbol"] == current["symbol"]
+                and get(self.bindings[current["symbol"]]["node"])["next"] == loop["id"],
+                "expected a signed cursor test and link assignment")
+
+        def link(access):
+            require(access["kind"] == 21 and access["type_id"] == 4, "expected an i32 link column")
+            index = get(access["left"])
+            _, table = self.row_index(index, scope)
+            key = get(index["right"])
+            slot, ordinal = self.walk_table(entry, table)
+            require(slot == owner and not table.get("revise") and plan.setdefault("links", ordinal) == ordinal
+                    and key["kind"] == 17 and key["symbol"] == current["symbol"],
+                    "expected a link indexed by the current cursor")
+
+        link(get(advance["right"]))
+        action = items[0]
+        if mode == 0:
+            self.record(action)
+            cond, branch = get(action["left"]), get(action["right"])
+            self.record(branch)
+            require(action["third"] == action["captures"] == action["coerced_type"] == -1
+                    and action["type_id"] == 0 and cond["type_id"] == 1 and branch["kind"] == 11,
+                    "expected a guarded sum")
+            take = self.term(cond["id"], scope)
+            action = get(branch["first"])
+            require(action["next"] == -1, "expected one guarded addition")
+        call = get(action["right"])
+        self.record(call)
+        require(call["kind"] == 20 and call["symbol"] == fn["symbol"] and call["type_id"] == 5
+                and call["coerced_type"] == call["captures"] == call["next"] == -1,
+                "expected a direct recursive aggregate call")
+        link(get(get(call["first"])["next"]))
+        value = self.call(call, scope, recursive=fn)
+        prefixes = []
+        tmp = len(self.bindings)
+        answer = self.bind_answer(fn, call, value, prefixes)
+        if mode == 2:
+            nested = scope.copy()
+            require(action["type_id"] == 5 and not action["flags"] & (1 << 23),
+                    "expected the signed recursive result")
+            bound = self.bind(fn, action, 10, nested)
+            prefixes.append(f"G.Let{{{bound}n, {answer},")
+            accumulator, update = self.local_choice(items[1], nested, fn, linked=True)
+        else:
+            token = self.record(action)
+            lhs = get(action["left"])
+            self.record(lhs)
+            require(action["kind"] == 36 and action["type_id"] == 0 and token["text"] == "+="
+                    and token["kind"] == action["integer"] == 26
+                    and action["symbol"] == action["coerced_type"] == action["captures"] == -1
+                    and lhs["kind"] == 17 and lhs["symbol"] in scope and lhs["type_id"] == 5
+                    and lhs["coerced_type"] == lhs["captures"] == -1,
+                    "expected a signed recursive addition")
+            accumulator = self.bindings[lhs["symbol"]]["slot"]
+            self.arithmetic = True
+            update = f"G.Compute{{S.Plus{{}}, False{{}}, G.Name{{{accumulator}n}}, {answer}}}"
+        outer = {self.bindings[s]["slot"] for s in scope if self.bindings[s]["type"] == "i64"
+                 and get(self.bindings[s]["node"])["flags"] & 1}
+        require(accumulator in outer and cursor != accumulator
+                and all(b["accumulator"] == accumulator for b in branches),
+                "expected one mutable signed accumulator")
+        # Strictly bind the child's (value, updated receiver) pair. Reload
+        # the link through that receiver, then return the step triple.
+        selected = f"G.Pair{{{update}, G.Name{{{owner}n}}}}"
+        for prefix in reversed(prefixes):
+            selected = f"{prefix}\n    {selected}}}"
+        if mode == 0:
+            keep = f"G.Pair{{G.Name{{{accumulator}n}}, G.Name{{{owner}n}}}}"
+            selected = f"G.If{{{take}, {selected}, {keep}}}"
+        body = (f"G.Let{{{tmp}n, {selected}, G.Let{{{owner}n, G.Second{{G.Name{{{tmp}n}}}}, "
+                f"G.Pair{{G.Name{{{tmp}n}}, {nxt}}}}}}}")
+        branches.append({"loop": loop["id"], "target": call["id"], "cursor": cursor,
+                         "accumulator": accumulator})
+        suffix = "0" + "abc"[mode]
+        self.definitions.extend([f"def gate{suffix}() -> G.Expr:\n  {test}",
+                                 f"def step{suffix}() -> G.Expr:\n  {body}",
+                                 f"def fold{suffix}() -> G.Expr:\n  "
+                                 f"G.Fold{{{owner}n, {cursor}n, {accumulator}n, {tmp}n, "
+                                 f"gate{suffix}(), step{suffix}()}}"])
+        return accumulator, f"fold{suffix}()"
     def depth_choice(self, fn, statements, scope):
         """Project a depth-limited Boolean query with ordered aggregate exits.
 
@@ -2972,10 +3110,16 @@ class Projection:
                         slot = self.bind(fn, item, 10, inner, mutable=bool(item["flags"] & 1))
                 else:
                     require(item["kind"] in (27, 36), f"unsupported branch statement {item['id']}")
-                    slot, value = self.local_choice(item, inner, fn, linked=True)
+                    nested = carry and self.choice_loop(item)
+                    slot, value = self.local_choice(item, inner, fn, linked=True, carry=nested)
                     if slot in outer:
                         require(result in (None, slot), "expected one outer branch result")
                         result = slot
+                    if nested:
+                        require("branches" in self.functions[fn["id"]].get("fold", {}),
+                                "expected a nested aggregate choice")
+                        self.save_result(fn, item, slot, f"G.Share{{{value}}}", prefixes)
+                        continue
                 prefixes.append(f"G.Let{{{slot}n, {value},")
             require(result is not None, "missing local branch result")
             tree = f"G.Name{{{result}n}}"
@@ -3311,6 +3455,8 @@ class Projection:
                 require(not nested, "loop in returning guard")
                 second = next(pending, None)
                 if second is None and statements[-1]["kind"] == 30:
+                    if n["type_id"] == 9:
+                        return self.word_scan(fn, n, statements[-1], results, scope)
                     return self.probe(fn, n, statements[-1], results, scope)
                 if second and second["kind"] == 29:
                     self.record(second)
@@ -3410,6 +3556,18 @@ class Projection:
                 if self.changes_receiver(fn, n):
                     slot, value = self.local_assign(n, scope, query=fn)
                     self.save_result(fn, n, slot, f"G.Share{{{value}}}", prefixes)
+                elif "branches" in self.functions[fn["id"]].get("fold", {}):
+                    entry = self.functions[fn["id"]]
+                    slot = entry["slots"][0]
+                    field = row(self.nodes, n["left"])
+                    require(not nested and fn["id"] in self.revising and field["kind"] == 21
+                            and row(self.nodes, field["left"])["kind"] == 22,
+                            "expected a cache column after the aggregate query")
+                    self.editable.add(slot)
+                    updated = self.edit_action(n, scope, slot)
+                    self.editable.remove(slot)
+                    require(self.edits[slot] == {entry["revision"]}, "write outside the revised table")
+                    prefixes.append(f"G.Let{{{slot}n, {updated},")
                 else:
                     slot, _, updated = self.update(n, scope, (fn, prefixes))
                     prefixes.append(f"G.Let{{{slot}n, {updated},")
@@ -3430,6 +3588,82 @@ class Projection:
                 "conflicting table walk bounds")
         entry["traversal"] = True
         return sources[0]
+
+    def word_scan(self, fn, decl, loop, results, scope):
+        """A masked seed followed by a loop over consecutive table words."""
+        entry = self.functions[fn["id"]]
+        get = lambda i: row(self.nodes, i)
+
+        def block(node):
+            body = get(node["right"])
+            self.record(body)
+            require(body["kind"] == 11 and body["type_id"] == (0 if node is loop else -1)
+                    and body["next"] == body["coerced_type"] == body["captures"] == -1,
+                    "expected a word scan block")
+            return list(chain(self.nodes, body["first"]))
+
+        require(entry["index"] == 0 and entry.get("projected")
+                and entry["params"] == [entry["projected"]["id"], 5]
+                and results == [5] and fn["id"] not in self.revising
+                and self.record(loop)["text"] == "loop" and loop["next"] == -1
+                and loop["left"] == loop["first"] == loop["third"] == loop["coerced_type"] == loop["captures"] == -1
+                and loop["type_id"] == 0 and decl["type_id"] == get(decl["right"])["type_id"] == 9
+                and decl["captures"] == -1 and not decl["flags"] & (1 << 23),
+                "expected a terminal word scan")
+        seed = self.term(decl["right"], scope)
+        words = self.bind(fn, decl, 10, scope, mutable=True)
+        actions = block(loop)
+        require([n["kind"] for n in actions] == [27, 36, 27, 36], "expected test, advance, bound and reload")
+        hit, advance, done, reload = actions
+        for test in (hit, done):
+            self.record(test)
+            require(test["type_id"] == 0 and test["third"] == test["coerced_type"] == test["captures"] == -1
+                    and get(test["left"])["type_id"] == 1, "expected an early return in a word scan")
+        require(all(n["first"] == n["third"] == n["aux"] == -1 for n in actions),
+                "unexpected control or assignment operand in a word scan")
+        cursor, step = self.local_assign(advance, scope)
+        target, load = self.local_assign(reload, scope)
+        index = get(reload["right"])
+        tab, table = self.row_index(index, scope, scalar=True)
+        root, field = self.walk_table(entry, table)
+        key = get(index["right"])
+        require(target == words and reload["integer"] == 36 and key["kind"] == 17
+                and key["symbol"] == get(advance["left"])["symbol"]
+                and advance["integer"] == 26 and get(advance["right"])["kind"] == 12
+                and get(advance["right"])["integer"] == 1, "expected a unit cursor step and reload at that cursor")
+        test = self.term(hit["left"], scope)
+        bound = self.term(done["left"], scope)
+        require(test == f"G.Binary{{S.Ne{{}}, G.Name{{{words}n}}, G.Integer{{0n}}}}"
+                and bound == f"G.Binary{{S.SignedGe{{}}, G.Name{{{cursor}n}}, G.Length{{{tab}}}}}",
+                "expected a nonempty word test and a bound on the same table")
+        selected, exhausted = block(hit), block(done)
+        require([n["kind"] for n in selected] == [10, 33] and not selected[0]["flags"] & (1 | (1 << 23))
+                and selected[0]["captures"] == -1
+                and selected[0]["type_id"] == get(selected[0]["right"])["type_id"] == 5 and len(exhausted) == 1,
+                "expected an immutable found index and two returns")
+        inner = scope.copy()
+        value = self.term(selected[0]["right"], inner)
+        local = self.bind(fn, selected[0], 10, inner)
+        answer = self.returned(fn, selected[1], results, inner)
+        finish = self.returned(fn, exhausted[0], results, scope)
+        require(finish == "G.Return{G.Boundary{True{}, 0n}}", "expected -1 on exhaustion")
+        # No break or fallthrough leaves this loop. goosew detaches the
+        # following return before type checking it. Retain its parse rows
+        # for the independent source match, never as a fuel fallback.
+        one, neg, ret = [get(loop["id"] + offset) for offset in (1, 2, 3)]
+        require([n["kind"] for n in (one, neg, ret)] == [12, 18, 33]
+                and [self.record(n)["text"] for n in (one, neg, ret)] == ["1", "-", "return"]
+                and one["integer"] == 1 and neg["integer"] == 22 and neg["left"] == one["id"]
+                and ret["first"] == neg["id"] and one["first"] == one["left"] == neg["first"] == ret["left"] == -1
+                and all(n[k] == -1 for n in (one, neg, ret) for k in
+                        ("type_id", "next", "symbol", "right", "third", "coerced_type", "captures", "aux")),
+                "expected the detached return -1 after a terminal word scan")
+        entry["unreachable_return"] = ret["id"]
+        found = f"G.Block{{G.Let{{{local}n, {value}, {answer}}}}}"
+        again = f"G.Let{{{words}n, {load}, G.Recur{{}}}}"
+        tail = f"G.Let{{{cursor}n, {step}, G.If{{{bound}, G.Block{{{finish}}}, {again}}}}}"
+        visit = f"G.If{{{test}, {found}, {tail}}}"
+        return f"G.Let{{{words}n, {seed}, G.Ranked{{{root}n, {field}n, {field}n, {visit}}}}}"
 
     def probe(self, fn, decl, loop, results, scope):
         """One load scoped to an exit test, followed by one cursor update."""

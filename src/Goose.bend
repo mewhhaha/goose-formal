@@ -25,8 +25,10 @@ type Expr is Data:
   Column{table: Expr, address: Expr}
   OpenTable{record: Nat, field: Nat, target: Nat, other: Nat}
   Earlier{record: Nat, field: Nat, key: Nat, narrow: Bool}
+  Bitmap{record: Nat, data: Nat, summary: Nat, after: Nat}
   ValidViews{record: Nat, field: Nat, lo: Nat, hi: Nat, bytes: Nat}
   RankedLayout{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout}
+  RankedRegion{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays, tuple: Nat, first: Nat, memo: S.WidthMemo}
   RankedClone{record: Nat, types: Nat, nodes: Nat, key: Nat, depth: Nat, shape: S.Layout, arrays: S.Arrays, tuple: Nat, first: Nat, owner: Nat, growing: Nat}
   RankedImage{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays}
   SearchVia{record: Nat, field: Nat, key: Nat, narrow: Bool, target: Nat, other: Nat, column: Nat, small: Bool, wanted: Nat, start: Expr}
@@ -60,6 +62,7 @@ type Expr is Data:
   Shr{operand: Expr, count: Expr}
   SignedShr{operand: Expr, count: Expr}
   Loop{limit: Nat, out: Nat, state: Nat, body: Expr}
+  RankedTree{record: Nat, keys: Nat, links: Nat, body: Expr}
   DepthTree{record: Nat, keys: Nat, links: Nat, body: Expr}
   Expanded{body: Expr}
   Ranked{record: Nat, keys: Nat, links: Nat, body: Expr}
@@ -251,12 +254,18 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.open_table(S.member(lookup(env,record),field),S.member(lookup(env,target),other))
     case Earlier{record, field, key, narrow}:
       S.earlier(S.member(lookup(env,record),field),key,narrow)
+    case Bitmap{record, data, summary, after}:
+      +x = lookup(env,record)
+      S.bitmap(S.member(x,data),S.member(x,summary),lookup(env,after))
     case ValidViews{record, field, lo, hi, bytes}:
       +x = lookup(env,record)
       S.valid_views(S.member(x,field),lo,hi,S.member(x,bytes))
     case RankedLayout{record, types, nodes, key, shape}:
       +owner = lookup(env,record)
       S.ranked_layout(shape,S.member(owner,nodes),S.member(owner,types),lookup(env,key))
+    case RankedRegion{record,types,nodes,key,shape,arrays,tuple,first,memo}:
+      +owner = lookup(env,record)
+      S.region_entry(shape,arrays,tuple,first,memo,S.member(owner,nodes),S.member(owner,types),lookup(env,key))
     case RankedClone{record,types,nodes,key,depth,shape,arrays,tuple,first,fixed,growing}:
       +owner = lookup(env,record)
       S.clone_entry(shape,arrays,tuple,first,fixed,growing,S.member(owner,nodes),S.member(owner,types),lookup(env,key),lookup(env,depth))
@@ -281,6 +290,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
     case GrowScalar{array, target}:
       S.grow_scalar(lookup(env,array),lookup(env,target))
     case Loop{limit, out, state, body}:
+      S.Fault{}
+    case RankedTree{record,keys,links,body}:
       S.Fault{}
     case DepthTree{record,keys,links,body}:
       S.Fault{}
@@ -457,6 +468,8 @@ def needs_expansion(e: Expr, +fixed: Bool) -> Bool:
       True{}
     case Loop{limit, out, state, body}:
       Bool.or(fixed,needs_expansion(body,fixed))
+    case RankedTree{record,keys,links,body}:
+      True{}
     case DepthTree{record,keys,links,body}:
       True{}
     case Ranked{record,keys,links,body}:
@@ -675,6 +688,11 @@ def expand(e: Expr, +env: Env) -> Expr:
       Let{slot,Integer{0n},walk(fuel,slot,gate,expand(stop,env),expand(found,env),step,expand(finish,env))}
     case Loop{limit, out, state, body}:
       copies(limit,out,state,expand(body,env),Abort{})
+    case RankedTree{record,keys,links,body}:
+      +owner = lookup(env,record)
+      +depth = S.visits(S.member(owner,keys))
+      +visits = S.visits(S.member(owner,links))
+      descend(depth,visits,resolve(body,depth,visits))
     case DepthTree{record,keys,links,body}:
       +owner = lookup(env,record)
       +depth = S.visits(S.member(owner,keys))
