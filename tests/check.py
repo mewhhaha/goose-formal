@@ -1241,8 +1241,10 @@ def compiler_runtime(name, folder):
         import numeric_types
         numeric_types.check(folder)
     elif name == "check_root_head":
+        import formal_symbol
         import root_head
         root_head.check(folder)
+        formal_symbol.check(folder / "Module.wasm")
     elif name == "parse_find_ns_alias":
         import ns_alias
         ns_alias.check(folder)

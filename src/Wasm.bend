@@ -2008,6 +2008,15 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Flag{B.matches(xs,v)}, s}, state}
     case Ne64{} Push{Pattern{xs}, Push{Long{v}, s}}:
       Run{ls, Push{Flag{Bool.not(B.matches(xs,v))}, s}, state}
+    # A signed threshold can occur on the right of gt_s and on the
+    # left of sub. Pattern also carries i32 literals, so check its
+    # width before applying the ordinary two-word instruction.
+    case GtS64{} Push{Pattern{+xs}, Push{Long{a}, s}}:
+      push(Bool.pick(Slot,Nat.is_eq(B.width(xs),64n),
+        compare(GtS64{},a,B.value(xs),m),Unknown{}),ls,s,state)
+    case Sub64{} Push{Long{b}, Push{Pattern{+xs}, s}}:
+      push(Bool.pick(Slot,Nat.is_eq(B.width(xs),64n),
+        compare(Sub64{},B.value(xs),b,m),Unknown{}),ls,s,state)
     case And64{} Push{Power{bits}, Push{Long{v}, s}}:
       Run{ls, Push{Long{B.single(bits,v)}, s}, state}
     case And32{} Push{Small{mask}, Push{Full32{x}, s}}:
