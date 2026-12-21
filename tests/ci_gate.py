@@ -92,6 +92,14 @@ class Collection(unittest.TestCase):
 
 
 class Scheduling(unittest.TestCase):
+    def test_dispatch_only_reorders_work(self):
+        for lane in ("compiler", "regression"):
+            self.assertCountEqual(ci_gate.dispatch(lane), ci_gate.assignments(lane).keys())
+        self.assertEqual(ci_gate.dispatch("compiler"), list(ci_gate.assignments("compiler")))
+        first = ci_gate.dispatch("regression")[:6]
+        self.assertCountEqual(first, ["regression-core", "regression-arithmetic",
+                                     *(f"regression-examples-{i}" for i in range(1, 5))])
+
     def test_weighted_plan(self):
         names = ["new0", "heavy", "new1", "new2", "medium1", "new3", "new4", "new5", "medium2"]
         requests = [SimpleNamespace(function=name) for name in names]

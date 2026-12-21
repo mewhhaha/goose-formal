@@ -1358,7 +1358,7 @@ def compiler_examples(work, only=None):
         # Each oracle has a distinct verified folder and uses private copies
         # for mutations. Limit concurrent Node/Bend processes on CI runners.
         # Consume in plan order and join all workers before the shared cases.
-        with ThreadPoolExecutor(max_workers=2) as pool:
+        with ThreadPoolExecutor(max_workers=min(3, jobs)) as pool:
             done = list(pool.map(runtime, folders.items()))
     else:
         done = [runtime(item) for item in folders.items()]

@@ -21,7 +21,7 @@ import proof_search
 import proof_writers
 from tools import ci_timing
 from trusted import bend as elaborator, modulecheck, syntax
-from trusted.capture import capture, capture_root, replay_rows, select
+from trusted.capture import capture_root, replay_rows, select
 from trusted.contracts import describe, read_contracts, render, return_value, unique_keys
 from trusted.kernel import VERDICT, audit, digest, kernel_check, kernel_path
 from trusted.layout import checked_indices, layout
@@ -320,12 +320,14 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
     paths = [Path(p).resolve() for p in tables["sources"]]
     selectors = []
     indices = []
+    roots = []
     for request, path in zip(requests, targets):
         if paths.count(path) != 1:
             raise ValueError(f"expected exactly one checked module for {path}")
         index = paths.index(path)
         indices.append(index)
         node = select(tables, request.function, request.params, index)
+        roots.append(node["id"])
         selectors.extend([request.function, str(node["id"])])
     if archive:
         modulecheck.require_selection(tables, map(int, selectors[1::2]), tree, complete)
@@ -347,7 +349,10 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
     if paths[0] != source.resolve() or any(by_path.get(p) != value for p, value in initial.items()):
         raise ValueError("input changed during extraction")
     inputs = {name: by_path[p] for name, p in zip(tables["sources"], paths)}
-    checked = [capture(tables, r.function, r.params, index) for r, index in zip(requests, indices)]
+    # capture() selects a declaration and calls capture_root(). This parse
+    # already resolved every name, overload and module above. Use those IDs
+    # only within this extraction, never across inventory checks or replays.
+    checked = [capture_root(tables, root) for root in roots]
     if options:
         with tempfile.TemporaryDirectory(dir=BUILD) as directory:
             summary = Path(directory) / "stats.json"

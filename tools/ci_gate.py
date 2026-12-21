@@ -26,6 +26,17 @@ def assignments(lane):
     raise ValueError("unknown proof lane")
 
 
+def dispatch(lane):
+    jobs = list(assignments(lane))
+    if lane == "regression":
+        # With six slots, request the long examples, arithmetic and core
+        # first. These are scheduling hints only. Never filter assignments
+        # or rely on Actions starting jobs in the requested order.
+        later = {INTERFACES: 1, "regression-frontend": 2, "regression-library": 3, "regression-rows": 4}
+        jobs.sort(key=lambda name: later.get(name, 0))
+    return jobs
+
+
 def prefix():
     return f"{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}-"
 
@@ -111,7 +122,7 @@ def main(args):
         raise RuntimeError("Python assertions are disabled")
     if args == ["plan"]:
         for lane in ("compiler", "regression"):
-            output(lane, json.dumps(list(assignments(lane))))
+            output(lane, json.dumps(dispatch(lane)))
         return
     op, lane, *names = args
     if op == "run":

@@ -1,5 +1,6 @@
 """Exercise only regression scheduling and reporting, without generating proof results."""
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -15,7 +16,7 @@ from ci_regression import check
 
 
 class ExampleRuntime(unittest.TestCase):
-    names = ["first", "second", "third"]
+    names = ["first", "second", "third", "fourth"]
 
     def examples(self, jobs, runtime, *, subset=True, cases=()):
         folders = {name: Path(name) for name in self.names}
@@ -29,16 +30,20 @@ class ExampleRuntime(unittest.TestCase):
             return done
 
     def test_bounded_overlap_and_ordered_followups(self):
+        for jobs, limit in [(2, 2), (3, 3), (8, 3)]:
+            with self.subTest(jobs=jobs):
+                self.check_overlap(jobs, limit)
+
+    def check_overlap(self, jobs, limit):
         owner = threading.current_thread()
-        start = threading.Barrier(2, timeout=10)
+        start = threading.Barrier(limit, timeout=10)
         release = threading.Event()
         finished = []
-        workers = set()
+        followups = []
 
         def runtime(name, folder):
             self.assertEqual(folder, Path(name))
-            workers.add(threading.current_thread())
-            if name in ("first", "second"):
+            if name in self.names[:limit]:
                 start.wait()
             if name == "first":
                 self.assertTrue(release.wait(10))
@@ -49,12 +54,17 @@ class ExampleRuntime(unittest.TestCase):
         def followup(work, folder):
             self.assertIs(threading.current_thread(), owner)
             self.assertCountEqual(finished, self.names)
+            followups.append(folder.name)
 
-        done = self.examples(8, runtime, cases=(("second", followup), ("first", followup)))
-        self.assertEqual(len(workers), 2)
+        # The barrier proves actual overlap. Check the configured cap too,
+        # since a short task could finish before an excess worker starts.
+        with patch("concurrent.futures.ThreadPoolExecutor", wraps=ThreadPoolExecutor) as pool:
+            done = self.examples(jobs, runtime, cases=(("second", followup), ("first", followup)))
+        pool.assert_called_once_with(max_workers=limit)
         self.assertLess(finished.index("second"), finished.index("first"))
+        self.assertEqual(followups, ["second", "first"])
         self.assertEqual(done, ["compiler_runtime:first", "compiler_runtime:second", "compiler_runtime:third",
-                                "followup:second", "followup:first"])
+                                "compiler_runtime:fourth", "followup:second", "followup:first"])
 
     def test_default_and_one_worker_stay_serial(self):
         for jobs, subset in [(3, False), (1, True)]:
@@ -70,8 +80,9 @@ class ExampleRuntime(unittest.TestCase):
         def followup(work, folder):
             self.fail("ran negative after a failed runtime")
 
-        with self.assertRaisesRegex(AssertionError, "runtime fixture failed"):
-            self.examples(2, runtime, cases=(("first", followup),))
+        for jobs in (1, 2, 3, 8):
+            with self.subTest(jobs=jobs), self.assertRaisesRegex(AssertionError, "runtime fixture failed"):
+                self.examples(jobs, runtime, cases=(("first", followup),))
 
 
 class RegressionPlan(unittest.TestCase):

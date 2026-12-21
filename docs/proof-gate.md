@@ -9,9 +9,15 @@ main push, which runs the complete gate on that commit again.
 ## Work and evidence
 
 The standard Ubuntu 24.04 jobs use three local proof workers each. At most
-ten compiler and ten regression jobs run concurrently. The final jobs can
-start independently as soon as their own inputs are complete. The compiler
-partition uses the elapsed time from the proof-directory log to the
+ten compiler and six regression jobs run concurrently. The two matrices
+still require all twenty shards. In the [previous run](https://github.com/mewhhaha/goose-formal/actions/runs/50721705803)
+sixteen jobs started promptly and four compiler shards waited over six
+minutes. Request the longer regression jobs first and leave room for the
+compiler shards, which have a longer final check. GitHub controls actual
+order and capacity. The final jobs can start independently as soon as their
+own inputs are complete.
+
+The compiler partition uses the elapsed time from the proof-directory log to the
 receipt log in [the serial run](https://github.com/mewhhaha/goose-formal/actions/runs/50703114353)
 and [the first sharded run](https://github.com/mewhhaha/goose-formal/actions/runs/50714029300).
 An interval of at least 40 and 80 seconds respectively gets weight six,
@@ -32,11 +38,15 @@ Both final jobs derive their expected assignments from the checked plan.
   checks on their assigned receipts. The final job verifies exact assignments
   and independently rebuilds the ordinary IR and Wasm. One job runs both
   interface levels and the four source-only writers, replay and negatives.
-  Up to two independent runtime oracles run together. All 49 follow-up
+  Up to three independent runtime oracles run together. All 49 follow-up
   checks stay ordered after their runtime checks. The row suite checks
   three distinct member folders at a time and joins before the final fixture.
 * Each compiler job uses the hosted memory and region profile. It creates
   fresh proofs and performs full module replay on its own disjoint set.
+  Each extraction resolves module, name and overload in its own checked IR.
+  It passes the resulting declaration IDs both to the extractor and to
+  the independent Python projection. Inventory reconstruction still selects
+  each declaration again from the saved IR.
   Replay audits the archive, extracts again, elaborates again and runs
   BendTT again. The reproduced receipt digests must match the originals.
   Workers transfer only the required files as deduplicated blobs. The final

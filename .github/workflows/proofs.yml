@@ -82,7 +82,7 @@ jobs:
         working-directory: .
         run: df -h .
 
-  # The two independent matrices use at most 20 standard runners together.
+  # Use up to 16 standard runners across the two independent matrices.
   # GitHub combines unique job output keys independently of completion order.
   compiler_parts:
     name: ${{ matrix.shard }}
@@ -162,7 +162,7 @@ jobs:
     timeout-minutes: 360
     strategy:
       fail-fast: false
-      max-parallel: 10
+      max-parallel: 6
       matrix:
         shard: ${{ fromJSON(needs.readiness.outputs.regression) }}
     env: *consumer
