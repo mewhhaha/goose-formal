@@ -1,7 +1,9 @@
 """Partition only the independent member work of the hosted compiler check."""
 
 from collections import Counter
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 import json
+import multiprocessing
 from pathlib import Path
 import runpy
 import subprocess
@@ -18,9 +20,29 @@ ROOT = Path(__file__).resolve().parents[1]
 GOOSE = ROOT.parent / "goose-to-wasm"
 BUILD = ROOT / "build"
 cli = SimpleNamespace(**runpy.run_path(str(ROOT / "gooxedo")))
-SHARDS = 8
+SHARDS = 10
+
+# Coarse scheduling hints, never proof inputs. Both hosted runs saw these
+# long dispatch-to-receipt intervals. Logging happens in request order, so
+# this includes time behind earlier work. Unknown names take the base cost.
+SLOW = {
+    "cg_scale_index", "cg_const_integer", "wa_const", "wa_add", "wc_load", "wc_store",
+    "wb_i32", "wb_i64", "cg_slot_size", "cc_image_type", "cc_variable_enum_image",
+    "cc_size_class", "cg_byte_record", "opt_key_unsigned_raw", "cg_borrowed_sequence",
+    "parse_find_ns_alias",
+}
+MEDIUM = {
+    "guide_section_idioms", "cg_get", "cg_save", "cg_tee", "cg_ws_pack_hflags", "ws_store",
+    "wb_u", "same_name", "operation_array_operand", "operation_field_operand", "cache_sp_i64",
+    "cache_sp_u8", "cg_terminal", "cg_record_initializer", "cg_hoist_array_types_disjoint",
+    "cg_value_array_receiver", "life_root_class",
+}
 IDENTITY = ("format", "tree", "complete", "source", "sources_sha256", "ir_sha256", "flags", "optimization",
             "wasm", "wasm_sha256", "goosew", "extractor_sha256", "bend", "bendtt")
+
+
+def cost(name):
+    return 6 if name in SLOW else 3 if name in MEDIUM else 1
 
 
 def plan():
@@ -28,7 +50,14 @@ def plan():
     names = [r.function for r in requests]
     if len(set(names)) != len(names) or len(names) < SHARDS:
         raise ValueError("expected a nonempty partition of unique compiler names")
-    return {f"compiler-{i + 1}": names[i::SHARDS] for i in range(SHARDS)}
+    # Allocate expensive work first. Materialize in original proof-plan order.
+    loads = [0] * SHARDS
+    owner = {}
+    for name in sorted(names, key=cost, reverse=True):
+        i = min(range(SHARDS), key=loads.__getitem__)
+        loads[i] += cost(name)
+        owner[name] = i
+    return {f"compiler-{i + 1}": [n for n in names if owner[n] == i] for i in range(SHARDS)}
 
 
 def generation(source, requests, tree, folder):
@@ -104,7 +133,7 @@ def match_replay(folder, entries, requests, extracted):
         cli.compare(receipt["wasm"], target[0].metadata, "replayed target")
 
 
-def join(parts, folder, tree):
+def restore(parts, folder):
     expected = plan()
     if parts.keys() != expected.keys():
         raise ValueError("wrong compiler shard set")
@@ -113,14 +142,40 @@ def join(parts, folder, tree):
         validate(expected[name], result)
         ci_members.restore(source / "members", folder, result["entries"])
         entries.extend(result["entries"])
-    path, index = cli.index_batch(folder, True, tree, False, False, False)
+    return entries
+
+
+# Use module-level workers with paths and data only. No live proof objects
+# or compiled code are exchanged between processes.
+def index_module(folder, tree):
+    with ci_timing.phase("assembly-inventory"):
+        return cli.index_batch(folder, True, tree, False, False, False)
+
+
+def recheck_inventory(path, index):
+    with ci_timing.phase("replay-inventory"):
+        cli.rebuild_inventory(path, index)
+
+
+def join(parts, folder, tree, requests, extracted):
+    # Runtime probes read the new compiler. Restore writes only private
+    # member directories. Inventory and receipt checks then read the same
+    # complete immutable member set and must agree before any use.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        samples = pool.submit(cli.compiler_samples, folder, extracted, 2)
+        entries = restore(parts, folder)
+        cases = samples.result()
+    with ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn")) as pool:
+        rebuilt = pool.submit(index_module, folder, tree)
+        match_replay(folder, entries, requests, extracted)
+        path, index = rebuilt.result()
     cli.compare(cli.identify("bend", "version", "bend 2.0.41")[1], index["bend"], "Bend")
     cli.compare({"sha256": digest(cli.kernel_path().read_bytes())}, index["bendtt"], "BendTT")
     for result, _ in parts.values():
         cli.compare(identity(index), result["identity"], "full compiler inputs")
     order = lambda entry: entry["root"]
     cli.compare(sorted(entries, key=order), sorted(index["functions"], key=order), "combined inventory")
-    return path, index
+    return path, index, cases
 
 
 def check(parts):
@@ -134,13 +189,11 @@ def check(parts):
     folder = Path(tempfile.mkdtemp(prefix="compiler-", dir=BUILD))
     with ci_timing.phase("assemble"):
         extracted = generation(source, requests, tree, folder)
-        samples = cli.compiler_samples(folder, extracted, 2)
-        path, index = join(parts, folder, tree)
-        match_replay(folder, index["functions"], requests, extracted)
+        path, index, samples = join(parts, folder, tree, requests, extracted)
         del extracted
     with ci_timing.phase("compiler-self-build-programs"):
         report = cli.finish_compiler(goosew, runner, tree, requests, 2, path, index, samples,
-                                     libraries, None, True)
+                                     libraries, None, True, parallel=True)
 
     # Snapshot the outer report and linked module just as manifest.load_archive does.
     # All local CLI invocations still perform the entire replay on one machine.
@@ -150,12 +203,19 @@ def check(parts):
         cli.compare(modulecheck.COMPILER_REPORT, saved["format"], "compiler report format")
         inputs = cli.compiler_report_inputs(saved, GOOSE)
         cli.compare((path, index, requests), inputs[:3], "linked compiler")
-        cli.rebuild_inventory(path, index)
-        fresh = cli.extract_many(source, requests, 2, library=True, hosted_pages=modulecheck.SELFHOST_PAGES)
-        match_replay(folder, index["functions"], requests, fresh)
-        cli.finish_compiler_replay(saved, inputs, fresh)
+        # Independently reconstruct the saved inventory while building a
+        # fresh compiler. Neither result is accepted without the other.
+        with ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn")) as pool:
+            verified = pool.submit(recheck_inventory, path, index)
+            fresh = cli.extract_many(source, requests, 2, library=True, hosted_pages=modulecheck.SELFHOST_PAGES)
+            match_replay(folder, index["functions"], requests, fresh)
+            verified.result()
+        cli.finish_compiler_replay(saved, inputs, fresh, parallel=True)
+        del fresh
         if any(file.read_bytes() != data for file, data in snapshots.items()):
             raise ValueError("receipt changed during replay")
     summary = manifest.summarize(folder, index, saved["calls"], "full")
     (BUILD / "ci/manifest.json").write_text(json.dumps(summary, indent=2) + "\n")
-    subprocess.run(["bash", "tools/ci_serial.sh", "coverage", report], check=True)
+    subprocess.run(["bash", "tools/ci_serial.sh", "parallel-coverage", report], check=True)
+    if any(file.read_bytes() != data for file, data in snapshots.items()):
+        raise ValueError("receipt changed during coverage checks")

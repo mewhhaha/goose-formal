@@ -1,11 +1,15 @@
 """Exercise shard accounting with synthetic records and no proof toolchain."""
 
+from contextlib import redirect_stdout
 from hashlib import sha256
+from io import StringIO
 import json
 import os
 from pathlib import Path
 import sys
 import tempfile
+from threading import Barrier
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -85,6 +89,56 @@ class Collection(unittest.TestCase):
         pins[key] = sha256(file.read_bytes()).hexdigest()
         with self.assertRaisesRegex(ValueError, "provenance"):
             ci_gate.collect("regression", self.directory, pins)
+
+
+class Scheduling(unittest.TestCase):
+    def test_weighted_plan(self):
+        names = ["new0", "heavy", "new1", "new2", "medium1", "new3", "new4", "new5", "medium2"]
+        requests = [SimpleNamespace(function=name) for name in names]
+        with (patch.multiple(ci_compiler, SHARDS=3, SLOW={"heavy"}, MEDIUM={"medium1", "medium2"}),
+              patch.object(ci_compiler.cli, "read_plan", return_value=requests)):
+            self.assertEqual(ci_compiler.cost("new0"), 1)
+            jobs = ci_compiler.plan()
+            self.assertEqual(jobs, ci_compiler.plan())
+            self.assertCountEqual([name for group in jobs.values() for name in group], names)
+            self.assertEqual(len(jobs), 3)
+            for group in jobs.values():
+                self.assertEqual(group, sorted(group, key=names.index))
+                self.assertEqual(sum(map(ci_compiler.cost, group)), 6)
+
+    def simulate(self, parallel, *, failure=None, self_compile=True):
+        run = ci_compiler.cli.run_compiler
+        programs = [(f"program{i}", dict(source=f"source{i}", functions=[i])) for i in range(5)]
+        # Require real overlap on the successful parallel path without timing it.
+        barrier = Barrier(2, timeout=5) if parallel and self_compile and not failure else None
+        calls = []
+
+        def compare(command, path, original):
+            calls.append(path)
+            if barrier and path in ("compiler", "program0"):
+                barrier.wait()
+            if path == failure:
+                raise ValueError(f"failed {path}")
+            return {"wasm_sha256": sha256(path.encode()).hexdigest()}
+
+        with patch.dict(run.__globals__, compare_program=compare), redirect_stdout(StringIO()):
+            result = run(["fixture"], "compiler", {}, self_compile, iter(programs), parallel=parallel)
+        expected = [name for name, _ in programs]
+        self.assertCountEqual(calls, (["compiler"] if self_compile else []) + expected)
+        self.assertEqual([row["module"] for row in result[1]], expected)
+        return result
+
+    def test_parallel_matches_serial(self):
+        serial = self.simulate(False)
+        self.assertEqual(serial[0]["regions_sha256"], modulecheck.REGIONS_SHA256)
+        self.assertEqual(self.simulate(True), serial)
+        self.assertEqual(self.simulate(True, self_compile=False), (None, serial[1]))
+
+    def test_comparison_errors_propagate(self):
+        for parallel in (False, True):
+            for failure in ("compiler", "program3"):
+                with self.subTest(parallel=parallel, failure=failure), self.assertRaisesRegex(ValueError, failure):
+                    self.simulate(parallel, failure=failure)
 
 
 class Compiler(unittest.TestCase):

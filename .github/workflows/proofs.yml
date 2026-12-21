@@ -52,20 +52,17 @@ jobs:
       - name: Test the partition and rejection paths
         id: plan
         run: |
+          python3 tests/ci_bootstrap.py
+          python3 tests/ci_coverage.py
+          python3 tests/ci_rows.py
           python3 tests/ci_context.py
           python3 tests/ci_toolchain.py
           python3 tests/ci_members.py
           python3 tests/ci_regression_test.py
           python3 tests/ci_gate.py
           python3 tools/ci_gate.py plan
-      - name: Install Bend 2.0.41 and build the pinned BendTT kernel
-        run: python3 tools/ci_timing.py kernel-build bash tools/ci-bend.sh
-      - name: Bootstrap Goosew and verify its fixed point
-        working-directory: goose-to-wasm
-        run: |
-          python3 ../goose-formal/tools/ci_timing.py bootstrap python3 scripts/bootstrap.py --verify
-          test "$("$GOOSEW" --version)" = 'goose-to-wasm v2026.6-2 (Goose v2026.6)'
-          sha256sum "$GOOSEW" "$BENDTT" "$(command -v bend)"
+      - name: Build the pinned kernel and verify the Goosew fixed point concurrently
+        run: bash tools/ci_bootstrap.sh
       - name: Build the extractor and check a real Wasm proof
         run: |
           python3 tools/ci_timing.py extractor make build/extract CC="$CC"
@@ -94,7 +91,7 @@ jobs:
     timeout-minutes: 360
     strategy:
       fail-fast: false
-      max-parallel: 8
+      max-parallel: 10
       matrix:
         shard: ${{ fromJSON(needs.readiness.outputs.compiler) }}
     env: &consumer
@@ -109,6 +106,8 @@ jobs:
       compiler_6: ${{ steps.shard.outputs.compiler_6 }}
       compiler_7: ${{ steps.shard.outputs.compiler_7 }}
       compiler_8: ${{ steps.shard.outputs.compiler_8 }}
+      compiler_9: ${{ steps.shard.outputs.compiler_9 }}
+      compiler_10: ${{ steps.shard.outputs.compiler_10 }}
     steps:
       - *checkout
       - *setup
@@ -163,7 +162,7 @@ jobs:
     timeout-minutes: 360
     strategy:
       fail-fast: false
-      max-parallel: 12
+      max-parallel: 10
       matrix:
         shard: ${{ fromJSON(needs.readiness.outputs.regression) }}
     env: *consumer
@@ -171,9 +170,7 @@ jobs:
       regression_core: ${{ steps.shard.outputs.regression_core }}
       regression_arithmetic: ${{ steps.shard.outputs.regression_arithmetic }}
       regression_library: ${{ steps.shard.outputs.regression_library }}
-      regression_writers: ${{ steps.shard.outputs.regression_writers }}
       regression_frontend: ${{ steps.shard.outputs.regression_frontend }}
-      regression_selfhost: ${{ steps.shard.outputs.regression_selfhost }}
       regression_rows: ${{ steps.shard.outputs.regression_rows }}
       regression_examples_1: ${{ steps.shard.outputs.regression_examples_1 }}
       regression_examples_2: ${{ steps.shard.outputs.regression_examples_2 }}
@@ -186,6 +183,7 @@ jobs:
       - name: Check the assigned regression work
         id: shard
         env:
+          CI_ROW_JOBS: '3'
           SHARD: ${{ matrix.shard }}
         run: python3 tools/ci_timing.py "$SHARD" python3 tools/ci_gate.py run regression "$SHARD"
       - *transfer

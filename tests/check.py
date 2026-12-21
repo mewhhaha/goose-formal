@@ -1340,12 +1340,28 @@ COMPILER_CASES = (
 
 
 def compiler_examples(work, only=None):
+    # Only CI selects a subset. Keep make test serial even when the proof
+    # batch itself uses multiple workers.
+    jobs = int(os.environ.get("GOOXEDO_JOBS", "1")) if only is not None else 1
+    if jobs < 1:
+        raise ValueError("GOOXEDO_JOBS must be a positive integer")
     folders = batch(SELFHOST / "main.goose", COMPILER_PLAN, only)
-    done = []
-    for name, folder in folders.items():
+
+    def runtime(item):
+        name, folder = item
         with phase("example-runtime"):
             compiler_runtime(name, folder)
-        done.append(f"compiler_runtime:{name}")
+        return f"compiler_runtime:{name}"
+
+    if jobs > 1:
+        from concurrent.futures import ThreadPoolExecutor
+        # Each oracle has a distinct verified folder and uses private copies
+        # for mutations. Limit concurrent Node/Bend processes on CI runners.
+        # Consume in plan order and join all workers before the shared cases.
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            done = list(pool.map(runtime, folders.items()))
+    else:
+        done = [runtime(item) for item in folders.items()]
     for name, check, *args in COMPILER_CASES:
         if only is None or name in only:
             with phase("source-predicate" if check is source_predicate else "example-negatives"):

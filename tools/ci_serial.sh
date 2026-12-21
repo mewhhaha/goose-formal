@@ -29,6 +29,21 @@ check_coverage() {
     git show "$BASE:examples/compiler.json" > build/ci/base-plan.json
     time_stage coverage python3 tools/ci-coverage.py "$report" build/ci/manifest.json build/ci/base-plan.json
     time_stage milestones python3 tools/milestones.py build/ci/manifest.json --through M6
+    if [[ ${2-} == parallel ]]; then
+        # Each check reads the completed report and uses private fixtures.
+        # Collect all statuses even if an earlier process has already failed.
+        local queue negatives variants status=0
+        time_stage coverage-queue python3 tools/coverage_queue.py build/ci/manifest.json "$module" > build/ci/queue.csv &
+        queue=$!
+        time_stage compiler-negatives python3 tests/compiler.py "$report" &
+        negatives=$!
+        time_stage specializations python3 tests/specializations.py build/ci/manifest.json "$module" &
+        variants=$!
+        wait "$queue" || status=$?
+        wait "$negatives" || status=$?
+        wait "$variants" || status=$?
+        return "$status"
+    fi
     time_stage coverage-queue python3 tools/coverage_queue.py build/ci/manifest.json "$module" > build/ci/queue.csv
     time_stage compiler-negatives python3 tests/compiler.py "$report"
     time_stage specializations python3 tests/specializations.py build/ci/manifest.json "$module"
@@ -58,12 +73,12 @@ case "${1-}:$#" in
     all:1) run_serial_gate ;;
     writers:1) check_fixed_writers ;;
     stdlib:1) prepare_stdlib ;;
-    coverage:2)
+    coverage:2|parallel-coverage:2)
         [[ $2 = /* ]] || { echo "Expected an absolute compiler report path" >&2; exit 2; }
-        check_coverage "$2"
+        check_coverage "$2" "${1%-coverage}"
         ;;
     *)
-        echo "Usage: bash tools/ci_serial.sh {all|writers|stdlib|coverage /path/to/compiler-check.json}" >&2
+        echo "Usage: bash tools/ci_serial.sh {all|writers|stdlib|coverage /path/to/compiler-check.json|parallel-coverage /path/to/compiler-check.json}" >&2
         exit 2
         ;;
 esac

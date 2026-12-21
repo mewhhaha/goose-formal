@@ -1280,7 +1280,8 @@ def compiler_check(root, programs, level, resume, all_planned, self_compile):
                            libraries, progress, self_compile)
 
 
-def finish_compiler(goosew, runner, tree, requests, level, path, index, samples, libraries, progress, self_compile):
+def finish_compiler(goosew, runner, tree, requests, level, path, index, samples, libraries, progress, self_compile,
+                    *, parallel=False):
     folder = path.parent
     calls = compiler_calls(folder, index, build=True)
     wasm = (folder / "Module.wasm").read_bytes()
@@ -1297,7 +1298,7 @@ def finish_compiler(goosew, runner, tree, requests, level, path, index, samples,
             yield verify_batch(jobs, compiled, program, progress, True, None, True, True)
 
     command = hosted_command(runner, folder / "Module.wasm", goosew)
-    rebuilt, results = run_compiler(command, path, index, self_compile, verified_programs())
+    rebuilt, results = run_compiler(command, path, index, self_compile, verified_programs(), parallel=parallel)
     summary = compiler_summary(path, index, entry, interfaces, calls, samples, rebuilt, results)
     out = folder / "compiler-check.json"
     out.write_text(json.dumps(summary, indent=2) + "\n")
@@ -1307,21 +1308,33 @@ def finish_compiler(goosew, runner, tree, requests, level, path, index, samples,
     return out
 
 
-def run_compiler(command, path, index, self_compile, programs):
+def run_compiler(command, path, index, self_compile, programs, *, parallel=False):
     """Compare every hosted output against the module whose proofs just passed."""
-    rebuilt = None
-    if self_compile:
+    def rebuild():
         print("Rebuilding the compiler with its own Wasm module", flush=True)
-        rebuilt = compare_program(command, path, index)
+        with ci_timing.phase("self-build"):
+            rebuilt = compare_program(command, path, index)
         rebuilt["regions_sha256"] = modulecheck.REGIONS_SHA256
         print("Self-compilation reproduced the checked IR, function bindings and Wasm.", flush=True)
-    results = []
-    for module, original in programs:
-        result = compare_program(command, module, original)
-        results.append({"source": original["source"], "module": str(module),
-                        "functions": len(original["functions"]), **result})
-        print("Hosted compiler reproduced the checked IR, function bindings and Wasm.", flush=True)
-    return rebuilt, results
+        return rebuilt
+
+    def compare_programs():
+        results = []
+        for module, original in programs:
+            result = compare_program(command, module, original)
+            results.append({"source": original["source"], "module": str(module),
+                            "functions": len(original["functions"]), **result})
+            print("Hosted compiler reproduced the checked IR, function bindings and Wasm.", flush=True)
+        return results
+
+    # Each compare_program starts a fresh Node process and uses private files.
+    # The common compiler bytes have passed the entry check and are read-only.
+    if parallel and self_compile:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            self_build = pool.submit(rebuild)
+            results = compare_programs()
+            return self_build.result(), results
+    return (rebuild() if self_compile else None), compare_programs()
 
 
 def compiler_report_inputs(saved, root):
@@ -1374,7 +1387,7 @@ def replay_compiler(saved, root):
     finish_compiler_replay(saved, inputs, extracted)
 
 
-def finish_compiler_replay(saved, inputs, extracted):
+def finish_compiler_replay(saved, inputs, extracted, *, parallel=False):
     path, index, plan, level, goosew, runner, tree, entry, programs = inputs
 
     def replayed_programs():
@@ -1399,7 +1412,8 @@ def finish_compiler_replay(saved, inputs, extracted):
         samples = compiler_samples(binary.parent, extracted, level)
         del extracted
         command = hosted_command(runner, binary, goosew)
-        rebuilt, results = run_compiler(command, path, index, saved["self_compile"] is not None, replayed_programs())
+        rebuilt, results = run_compiler(command, path, index, saved["self_compile"] is not None,
+                                        replayed_programs(), parallel=parallel)
     actual = compiler_summary(path, index, entry, interfaces, calls, samples, rebuilt, results)
     compare(actual, saved, "compiler report")
     if json.dumps(actual, sort_keys=True) != json.dumps(saved, sort_keys=True):

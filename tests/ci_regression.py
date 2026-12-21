@@ -19,9 +19,8 @@ GROUPS = {
     "regression-core": (check.core_checks, check.final_checks),
     "regression-arithmetic": (check.arithmetic_checks,),
     "regression-library": (check.library_checks,),
-    "regression-writers": (check.writer_checks,),
-    "regression-frontend": (check.frontend_suite,),
-    "regression-selfhost": (check.compiler_reads, check.growth, check.interner),
+    "regression-frontend": (check.frontend_suite, check.writer_checks,
+                            check.compiler_reads, check.growth, check.interner),
     "regression-rows": (check.row_push,),
 }
 EXAMPLE_SHARDS = 4

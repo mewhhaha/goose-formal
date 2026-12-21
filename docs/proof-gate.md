@@ -9,11 +9,21 @@ main push, which runs the complete gate on that commit again.
 ## Work and evidence
 
 The standard Ubuntu 24.04 jobs use three local proof workers each. At most
-eight compiler and twelve regression jobs run concurrently. The final
-jobs can start independently as soon as their own inputs are complete.
+ten compiler and ten regression jobs run concurrently. The final jobs can
+start independently as soon as their own inputs are complete. The compiler
+partition uses the elapsed time from the proof-directory log to the
+receipt log in [the serial run](https://github.com/mewhhaha/goose-formal/actions/runs/50703114353)
+and [the first sharded run](https://github.com/mewhhaha/goose-formal/actions/runs/50714029300).
+An interval of at least 40 and 80 seconds respectively gets weight six,
+or at least 20 and 40 seconds gets weight three. All other entries,
+including new ones, get weight one. Logging waits for earlier receipts,
+so these are approximate scheduling hints. The scheduler assigns larger
+weights first to the lightest group, then restores declaration request order.
+Both final jobs derive their expected assignments from the checked plan.
 
-* Readiness verifies the fixed point of the pinned Goosew build and the
-  pinned BendTT binary. A one-day artifact contains the resulting tools.
+* Readiness builds the pinned Goosew and BendTT releases concurrently.
+  Both the fixed point and kernel checksum must pass before tool
+  publication. A one-day artifact contains the resulting tools.
   Every consumer checks out the same sources, recomputes the run, attempt,
   workflow, revision and tree binding, verifies the digest from the producing
   job and checks each tool before use.
@@ -22,6 +32,9 @@ jobs can start independently as soon as their own inputs are complete.
   checks on their assigned receipts. The final job verifies exact assignments
   and independently rebuilds the ordinary IR and Wasm. One job runs both
   interface levels and the four source-only writers, replay and negatives.
+  Up to two independent runtime oracles run together. All 49 follow-up
+  checks stay ordered after their runtime checks. The row suite checks
+  three distinct member folders at a time and joins before the final fixture.
 * Each compiler job uses the hosted memory and region profile. It creates
   fresh proofs and performs full module replay on its own disjoint set.
   Replay audits the archive, extracts again, elaborates again and runs
@@ -31,8 +44,13 @@ jobs can start independently as soon as their own inputs are complete.
   inventory and checks both the exact partition and its replay bindings.
   It runs the shared compiler and report checks including cross-shard calls,
   entry, runtime probes, self-build and all five programs in both passes.
-  Only then does it generate the manifest and run the coverage, milestones,
-  queue, specialization and negative tests.
+  The self-build overlaps the five ordered programs in separate Node
+  processes using the same checked, read-only compiler. After the report
+  snapshot, saved-inventory verification overlaps fresh replay extraction.
+  Both checks must finish successfully before replay can execute. Only then
+  does the job generate the manifest and run the coverage and milestones.
+  The queue, specialization and negative tests read those completed files
+  concurrently. Every process must succeed and the receipts must stay fixed.
 * Each matrix entry emits a distinct digest through an Actions job output.
   Both final jobs require the exact output and artifact sets for the current
   attempt. Partial reruns cannot borrow any results from earlier attempts.
@@ -58,6 +76,7 @@ export BASE
 export GOOSEW="$(realpath ../goose-to-wasm/build/bin/goosew)"
 export SELFHOST="$(realpath ../goose-to-wasm/selfhost)"
 export GOOXEDO_JOBS=2
+export CI_ROW_JOBS=1
 test -s "$SELFHOST/main.goose"
 python3 -c 'import sys; sys.exit(0 if __debug__ else "Python assertions are disabled")'
 bash tools/ci_serial.sh all

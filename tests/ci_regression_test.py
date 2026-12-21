@@ -6,11 +6,72 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
 import ci_regression as ci
 from ci_regression import check
+
+
+class ExampleRuntime(unittest.TestCase):
+    names = ["first", "second", "third"]
+
+    def examples(self, jobs, runtime, *, subset=True, cases=()):
+        folders = {name: Path(name) for name in self.names}
+        with (patch.dict(os.environ, GOOXEDO_JOBS=str(jobs)),
+              patch.object(check, "SELFHOST", Path("fixture"), create=True),
+              patch.object(check, "batch", return_value=folders),
+              patch.object(check, "compiler_runtime", runtime),
+              patch.object(check, "COMPILER_CASES", cases),
+              patch.object(check, "print", create=True)):
+            _, done = check.compiler_examples(Path("work"), self.names if subset else None)
+            return done
+
+    def test_bounded_overlap_and_ordered_followups(self):
+        owner = threading.current_thread()
+        start = threading.Barrier(2, timeout=10)
+        release = threading.Event()
+        finished = []
+        workers = set()
+
+        def runtime(name, folder):
+            self.assertEqual(folder, Path(name))
+            workers.add(threading.current_thread())
+            if name in ("first", "second"):
+                start.wait()
+            if name == "first":
+                self.assertTrue(release.wait(10))
+            finished.append(name)
+            if name == "second":
+                release.set()
+
+        def followup(work, folder):
+            self.assertIs(threading.current_thread(), owner)
+            self.assertCountEqual(finished, self.names)
+
+        done = self.examples(8, runtime, cases=(("second", followup), ("first", followup)))
+        self.assertEqual(len(workers), 2)
+        self.assertLess(finished.index("second"), finished.index("first"))
+        self.assertEqual(done, ["compiler_runtime:first", "compiler_runtime:second", "compiler_runtime:third",
+                                "followup:second", "followup:first"])
+
+    def test_default_and_one_worker_stay_serial(self):
+        for jobs, subset in [(3, False), (1, True)]:
+            calls = []
+            self.examples(jobs, lambda name, _: calls.append((name, threading.current_thread())), subset=subset)
+            self.assertEqual(calls, [(name, threading.current_thread()) for name in self.names])
+
+    def test_worker_failure_stops_followups(self):
+        def runtime(name, folder):
+            if name == "second":
+                raise AssertionError("runtime fixture failed")
+
+        def followup(work, folder):
+            self.fail("ran negative after a failed runtime")
+
+        with self.assertRaisesRegex(AssertionError, "runtime fixture failed"):
+            self.examples(2, runtime, cases=(("first", followup),))
 
 
 class RegressionPlan(unittest.TestCase):
