@@ -2123,3 +2123,68 @@ def region_entry(shape: Layout,arrays: Arrays,tuple: Nat,first: Nat,memo: WidthM
     case Good{Table{xs}} Good{Table{ys}} Good{Word{i}}:
       bit(region_allowed(shape,arrays,tuple,first,memo,xs,ys,i))
     case _ _ _: Fault{}
+
+# A call at depth 64 may still descend, and the call at 65 must
+# perform its lookup and image test. Additional rank admits paths
+# starting at negative depths without interpreting them as unsigned.
+def clone_budget(k: Nat) -> Nat:
+  Nat.add(k,66n)
+
+def clone_head(+shape: Layout,tuple: Nat,first: Nat,xs: List<&2,List<&2,Nat>>,+row: List<&2,Nat>) -> Value:
+  match shape:
+    case Columns{k,a,b,d,f,_,_,_,_}:
+      Bool.pick(Value,Nat.is_eq(cell(row,k),tuple),word(cell(row,first)),field_head(xs,cell(row,k),a,b,cell(row,d),f))
+
+def clone_record(shape: Layout,row: List<&2,Nat>) -> Bool:
+  match shape:
+    case Columns{k,a,_,_,_,_,_,_,_}: Nat.is_eq(cell(row,k),a)
+
+def clone_links(shape: Layout,skip: Bool,+xs: List<&2,List<&2,Nat>>,+i: Nat,
+                child: @+v: Value -> Bool,rest: @+v: Value -> Bool) -> Bool:
+  match shape:
+    case Columns{_,_,_,_,_,next,key,flags,pad}:
+      +row = row_at(xs,i)
+      +active = Bool.or(Bool.not(skip),Nat.is_eq(B.single(pad,cell(row,flags)),0n))
+      +sub = Bool.pick(Bool,active,child(word(link(True{},cell(row,key)))),True{})
+      +tail = rest(word(link(True{},cell(row,next))))
+      Bool.pick(Bool,Cmp.is_ge(Z.compare(i,0n)),
+        Bool.and(Nat.is_lt(i,rows(xs)),Bool.and(sub,tail)),True{})
+
+def clone_edges(arrays: Arrays,owner: Nat,growing: Nat,+row: List<&2,Nat>,
+                child: @+v: Value -> Bool,fields: Bool) -> Bool:
+  match arrays:
+    case Elements{k,tag,m,_,_,_,key}:
+      +mode = cell(row,m)
+      owned = Bool.or(Nat.is_eq(mode,owner),Nat.is_eq(mode,growing))
+      Bool.pick(Bool,Nat.is_eq(cell(row,k),tag),Bool.or(owned,child(word(cell(row,key)))),fields)
+
+# A cache-independent rank. Each in-range call validates the nested
+# image and layout budgets on its own receiver. Siblings keep the
+# parent's depth. A signed cutoff skips only the clone descendants.
+def clone(plan: Schedule,+shape: Layout,+arrays: Arrays,+tuple: Nat,+first: Nat,+owner: Nat,+growing: Nat,+skip: Bool,
+          +xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,start: Value,+d: Nat) -> Bool:
+  match plan start:
+    case Query{Visit{+sub,+tail}} Good{Word{+i}}:
+      +row = row_at(ys,i)
+      +outside = Bool.or(Cmp.is_lt(Z.compare(i,0n)),Cmp.is_ge(Z.compare(i,rows(ys))))
+      +layout_ok = layout(schedule(1n+rows(ys),1n+rows(xs)),shape,xs,ys,word(i))
+      +image_ok = image(schedule(1n+rows(ys),2n+rows(xs)),shape,arrays,xs,ys,word(i))
+      +scan = clone(Visit{sub,tail},shape,arrays,tuple,first,owner,growing,clone_record(shape,row),xs,ys,
+        clone_head(shape,tuple,first,xs,row),d)
+      +edges = clone_edges(arrays,owner,growing,row,
+        +key => clone(sub,shape,arrays,tuple,first,owner,growing,False{},xs,ys,key,sum(64n,d,1n)),scan)
+      Bool.or(outside,Bool.and(Bool.and(layout_ok,image_ok),Bool.or(Cmp.is_gt(Z.compare(d,64n)),edges)))
+    case Visit{sub,rest} Good{Word{+i}}:
+      clone_links(shape,skip,xs,i,
+        +key => clone(sub,shape,arrays,tuple,first,owner,growing,False{},xs,ys,key,sum(64n,d,1n)),
+        +j => clone(rest,shape,arrays,tuple,first,owner,growing,skip,xs,ys,j,d))
+    case Visit{_,_} Good{Limit{True{},0n}}: True{}
+    case _ _: False{}
+
+def clone_entry(shape: Layout,arrays: Arrays,tuple: Nat,first: Nat,owner: Nat,growing: Nat,
+                nodes: Value,types: Value,start: Value,depth: Value) -> Value:
+  match nodes types depth:
+    case Good{Table{+xs}} Good{Table{+ys}} Good{Word{d}}:
+      bit(clone(schedule(clone_budget(rows(ys)),1n+rows(xs)),shape,arrays,tuple,first,owner,growing,
+        False{},xs,ys,start,d))
+    case _ _ _: Fault{}

@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 
 from trusted import kernel, wasm
-from trusted.layout import audit_layout, layout
+from trusted.layout import aggregate_loops, audit_layout, layout
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -30,6 +30,31 @@ def reject(expected, f, *args):
         assert expected in str(exc), exc
         return
     raise AssertionError(f"expected rejection of {expected}")
+
+
+def aggregate_calls(target, code, proof, *, depth):
+    """Only clone's own calls carry depth. Both embedded queries take two arguments."""
+    root = target["function_index"]
+    fold, image = target["nested"]
+    expected = {root: 4 if depth else 3, fold: 2, image: 3}
+    seen = dict.fromkeys(expected, 0)
+    for j, (index, arity) in enumerate(target["calls"]):
+        if index not in expected:
+            continue
+        seen[index] += 1
+        assert arity == (3 if depth and index == root else 2)
+        calls = target["calls"].copy()
+        calls[j] = [index, 2 if arity == 3 else 3]
+        reason = "recursive function binding" if index == root else "recursive aggregate query binding"
+        reject(reason, kernel.audit_links, proof, code, {**target, "calls": calls})
+    assert seen == expected
+
+    # Cross-check the array site on the actual body, independently of the call list.
+    body = code[target["instruction_offset"]:target["end_offset"]]
+    aggregate_loops(body, root, require_array=depth)
+    reason = "unexpected recursive array call" if depth else "missing recursive array call"
+    reject(reason, lambda: aggregate_loops(body, root, require_array=not depth))
+    print("Rejected", sum(seen.values()), "changed call arities and the wrong array traversal")
 
 
 def check(path, body, ir, binary, indices, module):

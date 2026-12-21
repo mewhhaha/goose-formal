@@ -5,7 +5,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from recursive_wasm import reject
+from recursive_wasm import aggregate_calls, reject
 from trusted import kernel
 from trusted.layout import audit_layout
 
@@ -38,6 +38,7 @@ def challenge(target, signature, source, code, proof):
     kernel.audit_inputs(*args, target)
     kernel.audit_encoding(proof, code, target)
     kernel.audit_links(proof, code, target)
+    aggregate_calls(target, code, proof, depth=False)
     for ids in ([image, fold], [fold], [image], []):
         reject("nested query", kernel.audit_inputs, *args, {**target, "nested": ids})
     for label, why in (("recursion", "back-reference"), ("backedge", "field-loop"),

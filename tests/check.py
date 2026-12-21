@@ -1254,6 +1254,14 @@ def compiler_runtime(name, folder):
         import region_writes
         for test in (region_capture, region_links, region_conditions, region_width, region_writes):
             test.check(folder)
+    elif name == "cc_needs_clone":
+        import clone_capture
+        import clone_conditions
+        import clone_layout
+        import clone_links
+        import clone_writes
+        for test in (clone_capture, clone_links, clone_conditions, clone_layout, clone_writes):
+            test.check(folder)
     elif name in memo_updates.CASES:
         memo_updates.check(folder)
     elif name in ("life_has_bytes", "life_set_has_nonstatic", "life_has_class_root",

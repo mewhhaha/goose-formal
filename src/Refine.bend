@@ -715,6 +715,9 @@ def execute_simulation(e, env, m):
     case G.RankedRegion{record,types,nodes,key,shape,arrays,tuple,first,memo}:
       +owner = G.lookup(env,record)
       refl(S.region_entry(shape,arrays,tuple,first,memo,S.member(owner,nodes),S.member(owner,types),G.lookup(env,key)))
+    case G.RankedClone{record,types,nodes,key,depth,shape,arrays,tuple,first,fixed,growing}:
+      +owner = G.lookup(env,record)
+      refl(S.clone_entry(shape,arrays,tuple,first,fixed,growing,S.member(owner,nodes),S.member(owner,types),G.lookup(env,key),G.lookup(env,depth)))
     case G.RankedImage{record, types, nodes, key, shape,arrays}:
       +owner = G.lookup(env,record)
       refl(S.ranked_image(shape,arrays,S.member(owner,nodes),S.member(owner,types),G.lookup(env,key)))
@@ -738,11 +741,15 @@ def execute_simulation(e, env, m):
       Unit{}
     case G.RankedTree{record,keys,links,body}:
       Unit{}
+    case G.DepthTree{record,keys,links,body}:
+      Unit{}
     case G.Expanded{body}:
       execute_simulation(body,env,m)
     case G.Ranked{record,keys,links,body}:
       Unit{}
     case G.Recur{}:
+      Unit{}
+    case G.ShortFold{owner,cursor,acc,tmp,gate,step}:
       Unit{}
     case G.Fold{owner,cursor,acc,tmp,gate,step}:
       Unit{}

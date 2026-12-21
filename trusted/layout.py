@@ -303,8 +303,8 @@ def initialized_output(parsed, function):
     return simulate(parsed, parsed.imported, views=addresses)["views"]
 
 
-def aggregate_loops(data, index):
-    """Check the three direct sites without relying on the flattened call list.
+def aggregate_loops(data, index, *, require_array):
+    """Check three loop sites and, for depth queries alone, one direct array site.
 
     This extra restriction applies only to a recursive caller of recursive
     queries. Walk instruction boundaries in the validated integer body.
@@ -315,6 +315,7 @@ def aggregate_loops(data, index):
     loop = None
     backedge = False
     sites = []
+    array = False
     while True:
         op = reader.byte()
         if op in (2, 3, 4):  # block, loop, if
@@ -341,8 +342,11 @@ def aggregate_loops(data, index):
                 backedge = True
         elif op == 16:
             if reader.u32() == index:
-                expect(loop is not None, "recursive call outside aggregate loop")
-                sites[-1] += 1
+                if loop is None:
+                    expect(require_array and not sites and not array, "unexpected recursive array call")
+                    array = True
+                else:
+                    sites[-1] += 1
         elif 0x20 <= op <= 0x24:
             reader.u32()
         elif 0x28 <= op <= 0x3e:
@@ -354,6 +358,7 @@ def aggregate_loops(data, index):
         else:
             expect(op in (0, 5, 0x1a, 0x1b) or 0x45 <= op <= 0xc4, "unsupported aggregate instruction")
     reader.done()
+    expect(array == require_array, "missing recursive array call")
     expect(sites == [1, 1, 1], "expected one recursive child in each of three aggregate loops")
 
 

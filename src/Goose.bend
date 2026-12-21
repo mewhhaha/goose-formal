@@ -29,6 +29,7 @@ type Expr is Data:
   ValidViews{record: Nat, field: Nat, lo: Nat, hi: Nat, bytes: Nat}
   RankedLayout{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout}
   RankedRegion{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays, tuple: Nat, first: Nat, memo: S.WidthMemo}
+  RankedClone{record: Nat, types: Nat, nodes: Nat, key: Nat, depth: Nat, shape: S.Layout, arrays: S.Arrays, tuple: Nat, first: Nat, owner: Nat, growing: Nat}
   RankedImage{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays}
   SearchVia{record: Nat, field: Nat, key: Nat, narrow: Bool, target: Nat, other: Nat, column: Nat, small: Bool, wanted: Nat, start: Expr}
   Search{record: Nat, field: Nat, key: Nat, narrow: Bool, column: Nat, small: Bool, wanted: Nat, start: Expr}
@@ -62,9 +63,11 @@ type Expr is Data:
   SignedShr{operand: Expr, count: Expr}
   Loop{limit: Nat, out: Nat, state: Nat, body: Expr}
   RankedTree{record: Nat, keys: Nat, links: Nat, body: Expr}
+  DepthTree{record: Nat, keys: Nat, links: Nat, body: Expr}
   Expanded{body: Expr}
   Ranked{record: Nat, keys: Nat, links: Nat, body: Expr}
   Recur{}
+  ShortFold{owner: Nat, cursor: Nat, acc: Nat, tmp: Nat, gate: Expr, step: Expr}
   Fold{owner: Nat, cursor: Nat, acc: Nat, tmp: Nat, gate: Expr, step: Expr}
   ScratchByte{byte: Nat, padding: Nat}
   CursorPrefix{result: Nat}
@@ -160,6 +163,21 @@ def fold(fuel: Nat, +owner: Nat, +cursor: Nat, +acc: Nat, +tmp: Nat,
         Let{owner,Second{First{Name{tmp}}},fold(n,owner,cursor,acc,tmp,gate,step)}}}},
         Pair{Name{acc},Name{owner}}}
 
+# A search breaks on the first true result. Return the exact receiver
+# of that child without charging another visit or loading a successor.
+def short_fold(fuel: Nat, +owner: Nat, +cursor: Nat, +acc: Nat, +tmp: Nat,
+         +gate: Expr, +step: Expr) -> Expr:
+  match fuel:
+    case 0n:
+      Abort{}
+    case 1n+n:
+      If{gate,Let{tmp,step,
+        Let{cursor,Second{Name{tmp}},
+        Let{acc,First{First{Name{tmp}}},
+        Let{owner,Second{First{Name{tmp}}},
+          If{Name{acc},Pair{Name{acc},Name{owner}},short_fold(n,owner,cursor,acc,tmp,gate,step)}}}}},
+        Pair{Name{acc},Name{owner}}}
+
 # Keep the actual call frame and arguments. Only recursive edges in the
 # current body use the preceding approximation. A nested Ranked query
 # owns its own edges. An unexpanded marker cannot execute.
@@ -167,6 +185,8 @@ def plug(e: Expr, +links: Nat, +child: Expr) -> Expr:
   match e:
     case Recur{}:
       child
+    case ShortFold{owner,cursor,acc,tmp,gate,step}:
+      short_fold(links,owner,cursor,acc,tmp,gate,plug(step,links,child))
     case Fold{owner,cursor,acc,tmp,gate,step}:
       fold(links,owner,cursor,acc,tmp,gate,plug(step,links,child))
     case Walk{record,field,cursor,test,stop,found,step,finish}:
@@ -246,6 +266,9 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
     case RankedRegion{record,types,nodes,key,shape,arrays,tuple,first,memo}:
       +owner = lookup(env,record)
       S.region_entry(shape,arrays,tuple,first,memo,S.member(owner,nodes),S.member(owner,types),lookup(env,key))
+    case RankedClone{record,types,nodes,key,depth,shape,arrays,tuple,first,fixed,growing}:
+      +owner = lookup(env,record)
+      S.clone_entry(shape,arrays,tuple,first,fixed,growing,S.member(owner,nodes),S.member(owner,types),lookup(env,key),lookup(env,depth))
     case RankedImage{record, types, nodes, key, shape,arrays}:
       +owner = lookup(env,record)
       S.ranked_image(shape,arrays,S.member(owner,nodes),S.member(owner,types),lookup(env,key))
@@ -270,11 +293,15 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.Fault{}
     case RankedTree{record,keys,links,body}:
       S.Fault{}
+    case DepthTree{record,keys,links,body}:
+      S.Fault{}
     case Expanded{body}:
       execute(body,env,policy)
     case Ranked{record,keys,links,body}:
       S.Fault{}
     case Recur{}:
+      S.Fault{}
+    case ShortFold{owner,cursor,acc,tmp,gate,step}:
       S.Fault{}
     case Fold{owner,cursor,acc,tmp,gate,step}:
       S.Fault{}
@@ -442,6 +469,8 @@ def needs_expansion(e: Expr, +fixed: Bool) -> Bool:
     case Loop{limit, out, state, body}:
       Bool.or(fixed,needs_expansion(body,fixed))
     case RankedTree{record,keys,links,body}:
+      True{}
+    case DepthTree{record,keys,links,body}:
       True{}
     case Ranked{record,keys,links,body}:
       True{}
@@ -622,6 +651,13 @@ def resolve(e: Expr, +depth: Nat, +links: Nat) -> Expr:
     case other:
       other
 
+# The explicit-depth search can revisit the same type. Its nested
+# queries continue to use the independent table extents above.
+def depth_budget(bound: Nat) -> Nat:
+  match bound:
+    case 0n: 0n
+    case 1n+n: S.clone_budget(n)
+
 # Expand bounded loops wherever a callee occurs. A loop inside an
 # argument, condition or conversion has the same budget as a root loop.
 # Exhaustion reaches Abort and must be excluded by the totality proof.
@@ -657,6 +693,11 @@ def expand(e: Expr, +env: Env) -> Expr:
       +depth = S.visits(S.member(owner,keys))
       +visits = S.visits(S.member(owner,links))
       descend(depth,visits,resolve(body,depth,visits))
+    case DepthTree{record,keys,links,body}:
+      +owner = lookup(env,record)
+      +depth = S.visits(S.member(owner,keys))
+      +visits = S.visits(S.member(owner,links))
+      descend(depth_budget(depth),visits,resolve(body,depth,visits))
     case Ranked{record,keys,links,body}:
       +owner = lookup(env,record)
       ranked(S.visits(S.member(owner,keys)),S.visits(S.member(owner,links)),body,env)
