@@ -2347,6 +2347,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Wide{S.sum(64n,a,b)}, s}, state}
     case Add64{} Push{SavedLength{by,i}, Push{Long{pos}, s}}:
       add64(pos, by, get(ls, 0n), ls, s, state)
+    # A shifted integer used by i64.add is a numeric operand. Apply
+    # the same masked shift count and addition as for ordinary words.
+    case Add64{} Push{Long{by}, Push{Shifted64{pos,n}, s}}:
+      add64(shifted_value(pos,n), by, get(ls, 0n), ls, s, state)
     case Add64{} Push{Long{by}, Push{Long{pos}, s}}:
       add64(pos, by, get(ls, 0n), ls, s, state)
     case Add64{} Push{Long{by}, Push{Index{i, limit}, s}}:

@@ -136,6 +136,16 @@ def condition(expr, args):
         require(key in args, f"unknown or unobserved field {expr[1]}.{expr[2]}")
         kind, slot, ordinal = args[key]
         return kind, ("G.Member", slot, ordinal)
+    if op == "bitmap":
+        require(len(expr) == 4, "bitmap expects data, summary and after")
+        (dk, data), (sk, summary), (ak, after) = [condition(e, args) for e in expr[1:]]
+        require(dk == sk == "table" and data[0] == summary[0] == "G.Member"
+                and data[1] == summary[1] and data[2] != summary[2]
+                and all(args.get((*e[1:], "value")) == ("word", 0)
+                        and args.get((*e[1:], None)) == 9 for e in expr[1:3])
+                and ak == "i64" and after[0] == "G.Name",
+                "bitmap expects distinct observed word arrays of one record and an i64 parameter")
+        return "bit", ("G.Bitmap", *data[1:], summary[2], after[1])
     if op == "linear-table":
         require(len(expr) == 3, "linear-table expects a slot table and a target table")
         tables = [condition(e, args) for e in expr[1:]]
@@ -370,7 +380,7 @@ def describe(expr):
     op = expr[0]
     operands = [describe(e) for e in expr[1:]]
     if op in ("u64.ctz", "u64.shl", "u64.shr", "ranked-layout", "ranked-image", "containers",
-              "links", "arrays", "guarded-rows", "search-via", "via"):
+              "bitmap", "links", "arrays", "guarded-rows", "search-via", "via"):
         return f"{op}({', '.join(operands)})"
     if op in ("add-safe", "sub-safe", "mul-safe", "div-safe", "i64.add", "i64.sub", "i64.mul", "i64.div", "i64.rem", "u64.div", "u64.rem", "i64.shr", "i64.and"):
         return f"{op}({operands[0]}, {operands[1]})"
@@ -470,6 +480,9 @@ def argument_types(fn, params, capture):
                 domain = ("bytes" if field.get("table", {}).get("row") == 6 else
                           "table" if "table" in field else SCALAR_DOMAINS[field["type"]])
                 args[member] = (domain, param["slot"], field["ordinal"])
+                if "table" in field:
+                    # A record with a word column is not a scalar u64 array.
+                    args[(*member, None)] = field["table"]["row"]
                 for col in field.get("table", {}).get("columns", []):
                     key = (*member, col["name"])
                     require(key not in args, "ambiguous projected column")

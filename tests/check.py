@@ -1182,6 +1182,7 @@ def different_comparison(work, folder):
 
 
 def compiler_runtime(name, folder):
+    import bitmap
     import control_words
     import events
     import grow32
@@ -1198,7 +1199,9 @@ def compiler_runtime(name, folder):
     import paged
     import word_ops
 
-    if name in control_words.NAMES:
+    if name in bitmap.SCANS:
+        bitmap.check_member(folder, name)
+    elif name in control_words.NAMES:
         control_words.check(folder)
     elif name == "cg_ws_pack_hflags":
         packing.check(folder, json.loads((folder / "receipt.json").read_bytes()))
