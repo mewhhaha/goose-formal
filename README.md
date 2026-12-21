@@ -58,3 +58,7 @@ The full compiler remains unverified.
 - [Contract guide](docs/contracts.md) shows how to specify valid inputs, results and effects.
 - [Scope](GUIDE.md#scope) and [trust assumptions](docs/trust.md) explain the limits of a proof.
 - [Compiler checks](GUIDE.md#verify-parts-of-the-compiler) and [open work](CONTINUE.MD) show how to reproduce and extend the coverage report.
+
+## License
+
+Gooxedo is licensed under the [MIT License](LICENSE).
