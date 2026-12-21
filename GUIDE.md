@@ -205,7 +205,7 @@ make compare-extractors
 
 [The build script](tools/wtime-extractor.sh) downloads the Linux releases
 of [Goosew v2026.6-12](https://github.com/mewhhaha/goose-to-wasm/releases/tag/v2026.6-12)
-and [wtime v0.18.18](https://github.com/mewhhaha/wtime/releases/tag/v0.18.18)
+and [wtime v0.18.20](https://github.com/mewhhaha/wtime/releases/tag/v0.18.20)
 with curl. It checks pinned SHA-256 digests for both archives and both
 tools. The release Goosew compiles `src/main.goose` to `build/extract-wtime.wasm`.
 `wtime-aot --backend x64` produces `build/extract-wtime`. This path requires

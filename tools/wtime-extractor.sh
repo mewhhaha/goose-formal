@@ -27,8 +27,8 @@ release() {
 seed=goose-to-wasm-v2026.6-12-linux-x64
 release goose-to-wasm v2026.6-12 "$seed.tar.gz" \
     d0f8c656dda190fe85314f6baecb634d917e12508e61d7da7f992cb1e3cee638
-release wtime v0.18.18 wtime-aot-v0.18.18-x86_64-unknown-linux-gnu.tar.gz \
-    d3600d2113329646e82ebca9ea1cf0c202b4ad3e58b2576df53cabe423c0e1fc
+release wtime v0.18.20 wtime-aot-v0.18.20-x86_64-unknown-linux-gnu.tar.gz \
+    48bca51b6e75266699e2c6ecba107c4a1ade8a2b171413b484776de8d81ac676
 goosew="$tmp/$seed/bin/goosew"
 seed_sha=4e1a2d8b46b09f981ca48a73bd6697947f3b5ceb72f01fdd4658a9ba2531ad7a
 echo "$seed_sha  $goosew" | sha256sum --check
@@ -39,7 +39,7 @@ with open(sys.argv[1]) as f:
 if build["fixed_point"] is not True or build["executable_sha256"] != sys.argv[2]:
     sys.exit("unexpected Goosew release build metadata")
 PYTHON
-echo "82c380d266d628ad90360cae1236f45cc203a703e53fd79c90ca94e806585f83  $tmp/wtime-aot" | sha256sum --check
+echo "7f5dc78c4c1daa758701ee9c4919d97d1f9805721366a62ffaafde32a4ab493a  $tmp/wtime-aot" | sha256sum --check
 test "$("$goosew" --version)" = 'goose-to-wasm v2026.6-12 (Goose v2026.6)'
 
 # Goose's documented large-program Memory64 layout reserves sparse address
