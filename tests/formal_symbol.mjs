@@ -104,4 +104,10 @@ for (const bad of [lo, -1, path.length, hi]) {
   check(next, 3n, 0n, threshold - 2n, null);
 }
 for (const e of [threshold - 4n, -2147483648n, min]) check(path, 3n, 0n, e, null);
+// A count can end before an invalid link or revisit the same row.
+// The last case succeeds in standard Wasm beyond the one-row proof budget.
+check([[0, 1, 7]], 0n, 0n, threshold, 7n);
+check([[0, -1, 7]], 0n, 0n, threshold - 1n, null);
+check([[0, 0, 7]], 0n, 0n, threshold - 1n, 7n);
+check([[0, 0, 7]], 0n, 0n, threshold - 2n, 7n);
 console.log("life_watch_decode_lsym", index, valid, "results and", invalid, "bounds aborts, full memory unchanged");
