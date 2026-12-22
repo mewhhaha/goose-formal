@@ -200,6 +200,7 @@ def audit(cap, targets, profiles, paths, work, files, rules):
     kernel.audit_tree(book, cap.modules()["Capture.bend"], cap.evidence["functions"])
     terms = reference.declarations(book)
     assert {"linked", "recheck", "miss", "grow", "shrink", "cached", "image", "missing",
+            "cut", "reread", "changed", "stale",
             "StageFrame_3a_stable", "StageFrame_3a_element", "StageFrame_3a_fallthrough"} <= terms.keys()
     print("Reference", reference.audit(work, book, target=True, contracts=True))
     audit_conditions(book, cap, rules)
@@ -242,7 +243,8 @@ def check(args, archive, work):
     subprocess.run([*command, "StageKind.bend", "-o", "Proof.bendtt"], cwd=work, env=env, check=True)
     assert kernel.digest(kernel.kernel_path().read_bytes()) == archive["bendtt"]["sha256"]
     kernel.kernel_check(work)
-    print("BendTT checked stage witnesses, frame and links", kernel.digest((work / "Proof.bendtt").read_bytes()))
+    print("BendTT checked stage witnesses, frame, links and false-arm reread",
+          kernel.digest((work / "Proof.bendtt").read_bytes()))
     audit(cap, targets, profiles, paths, work, files, rules)
 
 
