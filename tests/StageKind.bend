@@ -26,6 +26,7 @@ import ./SizeProbe.bend as Probe
 import ./SizeCode.bend as Z
 import ./ImageCode.bend as Img
 import ./ImageTypeCode.bend as Ty
+import ./ImageTypeProbe.bend as Look
 import ./CodeJoin.bend as Join
 import ./Signed.bend as Sign
 import ./Bits.bend as Bits
@@ -622,3 +623,163 @@ def grow_machine() ->
     {W.revision_result(W.limited_in(code(),f,0n,1n,_),5n,input) == out : S.Value}
   Equal.trans(S.Value,W.revision_result(run,5n,input),O.observe(O.finish(run),5n,input),out,
     O.result(run,5n,input),(%grow_stack() : {O.observe(_,5n,input) == out : S.Value} {==}))
+
+# The same two-row frame also admits a variable array at key 1.
+# Its own image memo is tagged 1 with code 2 in bits 2..3. Neither
+# the element nor the parent changes on this path.
+def image_rows() -> List<&2,List<&2,Nat>>:
+  [[3n],S.set_cell(S.set_cell(array(1n,0n),24n,1n),25n,8n)]
+
+def image_cached() -> witness(image_rows(),1n,2n,image_rows()):
+  ({==},{==},{==},{==})
+
+def image_abi() -> O.ABI:
+  O.Header{1n,4n,2n,5n,3n,image_rows()}
+
+def image_entry() -> W.Locals:
+  caller(image_abi(),[],1n)
+
+def image_kind() -> W.Locals:
+  +p = O.owner(image_abi(),[])
+  +h = U.header(p)
+  args : W.Locals = W.SetAt{7n,W.Flag{False{}},W.SetAt{4n,W.Long{1n},W.SetAt{6n,p,image_entry()}}}
+  W.SetAt{3n,W.Long{5n},W.SetAt{5n,U.table(h),W.SetAt{6n,h,W.SetAt{8n,h,args}}}}
+
+# Both mode tests read the array. The second also saves the index.
+def image_saved() -> W.Locals:
+  +h = U.header(O.owner(image_abi(),[]))
+  first : W.Locals = W.SetAt{3n,U.table(h),W.SetAt{6n,h,image_kind()}}
+  W.SetAt{4n,W.Long{1n},W.SetAt{3n,U.table(h),W.SetAt{6n,h,first}}}
+
+def image_start() -> W.Flow:
+  O.start(Probe.params(False{},O.owner(image_abi(),[]),1n,W.BaseLocals{}),image_rows())
+
+def image_hit() -> W.Flow:
+  W.Run{W.BaseLocals{},W.Push{W.Flag{True{}},W.EmptyStack{}},O.state(image_rows())}
+
+def image_read() ->
+  {Probe.read(W.limited(Look.body(),image_start(),0n,1n)) ==
+   Probe.FoundSize{W.Flag{True{}},O.state(image_rows())} : Probe.Read}:
+  {==}
+
+# A hit jumps over the remainder of cc_image_type. Keep the actual
+# tail in the composition so no assumptions about other calls enter.
+def image_jump(+a: W.Code,+b: W.Code,+f: W.Flow,
+               ok: Probe.Holds(Probe.FoundSize{W.Flag{True{}},O.state(image_rows())},P.path(f))) ->
+  {O.finish(W.limited(last(),W.leave(W.limited(A.after(11n,Ty.body(a,b)),f,0n,1n)),0n,1n)) == image_hit() : W.Flow}:
+  (same,word) = ok
+  +t = A.after(11n,Ty.body(a,b))
+  +ls = Probe.frame(P.path(f))
+  +st = O.state(image_rows())
+  +jump : W.Flow = W.Jump{0n,ls,st}
+  +x = W.limited(t,f,0n,1n)
+  O.use(W.limited(last(),W.leave(x),0n,1n),W.limited(last(),W.leave(jump),0n,1n),image_hit(),
+    P.exec_at(last(),W.leave(x),0n,1n,W.leave(jump),
+      P.leave(x,jump,P.exec_at(t,f,0n,1n,jump,same))),
+    (%Equal.sym(W.Slot,W.get(ls,2n),W.Flag{True{}},word) :
+      {O.finish(W.limited(W.End{},W.push(_,ls,W.EmptyStack{},st),0n,1n)) == image_hit() : W.Flow} {==}))
+
+def image_body(+a: W.Code,+b: W.Code) ->
+  {O.finish(W.limited(Ty.whole(a,b),image_start(),0n,1n)) == image_hit() : W.Flow}:
+  +p = Join.prefix(Look.body())
+  +t = A.after(11n,Ty.body(a,b))
+  +f = W.limited(Look.body(),image_start(),0n,1n)
+  +lhs = W.limited(Join.emit(p,t),image_start(),0n,1n)
+  +rhs = W.limited(t,f,0n,1n)
+  %Equal.sym(W.Flow,lhs,rhs,Join.compose_at(p,t,image_start(),0n,1n)) :
+    {O.finish(W.limited(last(),W.leave(_),0n,1n)) == image_hit() : W.Flow}
+  image_jump(a,b,f,Probe.evidence(f,Probe.FoundSize{W.Flag{True{}},O.state(image_rows())},image_read()))
+
+# Transport execution before instantiating the recursive child bodies.
+def apply_image(+c: W.Code,+body: W.Code,same: {c == body : W.Code},
+                proof: {O.finish(W.limited(body,image_start(),0n,1n)) == image_hit() : W.Flow}) ->
+  {O.finish(W.limited(c,image_start(),0n,1n)) == image_hit() : W.Flow}:
+  %Equal.sym(W.Code,c,body,same) : {O.finish(W.limited(_,image_start(),0n,1n)) == image_hit() : W.Flow}
+  proof
+
+def image_true() ->
+  {O.finish(W.limited(image_code(),image_start(),0n,1n)) == image_hit() : W.Flow}:
+  +size = Z.linked(3n,1n)
+  +fields = Img.linked(3n,1n)
+  apply_image(image_code(),Ty.whole(size,fields),Ty.linked(3n,1n),image_body(size,fields))
+
+def image_exit() -> W.Flow:
+  W.Jump{1n,W.SetAt{2n,W.Long{2n},image_saved()},O.state(image_rows())}
+
+def image_arm(c: W.Code) -> W.Code:
+  W.Step{W.Get{0n},W.Step{W.Get{1n},W.Call{W.Groups{110n,21n},2n,c,when_true(2n,1n)}}}
+
+def image_resume(+f: W.Flow,ok: {O.finish(f) == image_hit() : W.Flow}) ->
+  {P.path(W.limited(when_true(2n,1n),W.resume(f,image_saved()),0n,1n)) == image_exit() : W.Flow}:
+  +ls = image_saved()
+  P.exec_at(when_true(2n,1n),W.resume(f,ls),0n,1n,O.bind(image_hit(),ls),
+    (%ok : {P.path(W.resume(f,ls)) == O.bind(_,ls) : W.Flow} O.resume(f,ls)))
+
+def image_return(+c: W.Code,ok: {O.finish(W.limited(c,image_start(),0n,1n)) == image_hit() : W.Flow}) ->
+  {P.path(W.limited(image_arm(c),O.start(image_saved(),image_rows()),0n,1n)) == image_exit() : W.Flow}:
+  image_resume(W.limited(c,image_start(),0n,1n),ok)
+
+def image_skip() -> W.Flow:
+  W.Jump{0n,image_saved(),O.state(image_rows())}
+
+def image_modes() ->
+  {P.path(W.limited(A.body(after_kind()),O.start(image_kind(),image_rows()),0n,1n)) == image_skip() : W.Flow}:
+  +f = O.start(image_kind(),image_rows())
+  prepend(Join.prefix(tags()),after_tags(code()),f,image_skip(),image_skip(),{==},{==})
+
+# The first jump enters the image arm. The next skips the zero fallback.
+def image_blocks(+left: W.Code,+right: W.Code,
+                 skip: {P.path(W.limited(left,O.start(image_kind(),image_rows()),0n,1n)) == image_skip() : W.Flow},
+                 done: {P.path(W.limited(right,O.start(image_saved(),image_rows()),0n,1n)) == image_exit() : W.Flow}) ->
+  {P.path(W.limited(W.Block{left,W.Block{right,exit_with(0n,0n)}},O.start(image_kind(),image_rows()),0n,1n)) ==
+   W.leave(image_exit()) : W.Flow}:
+  +g = O.start(image_saved(),image_rows())
+  +x = W.limited(left,O.start(image_kind(),image_rows()),0n,1n)
+  +y = W.limited(right,g,0n,1n)
+  +tail : W.Code = W.Block{right,exit_with(0n,0n)}
+  Equal.trans(W.Flow,P.path(W.limited(tail,W.leave(x),0n,1n)),
+    P.path(W.limited(tail,g,0n,1n)),W.leave(image_exit()),
+    P.exec_at(tail,W.leave(x),0n,1n,g,P.leave(x,image_skip(),skip)),
+    P.exec_at(exit_with(0n,0n),W.leave(y),0n,1n,W.leave(image_exit()),P.leave(y,image_exit(),done)))
+
+def image_split() ->
+  {after_kind() == W.Block{A.body(after_kind()),W.Block{image_arm(image_code()),exit_with(0n,0n)}} : W.Code}:
+  {==}
+
+def image_join(+c: W.Code,+left: W.Code,+right: W.Code,
+               same: {c == W.Block{left,W.Block{right,exit_with(0n,0n)}} : W.Code},
+               skip: {P.path(W.limited(left,O.start(image_kind(),image_rows()),0n,1n)) == image_skip() : W.Flow},
+               done: {P.path(W.limited(right,O.start(image_saved(),image_rows()),0n,1n)) == image_exit() : W.Flow}) ->
+  {P.path(W.limited(c,O.start(image_kind(),image_rows()),0n,1n)) == W.leave(image_exit()) : W.Flow}:
+  %Equal.sym(W.Code,c,W.Block{left,W.Block{right,exit_with(0n,0n)}},same) :
+    {P.path(W.limited(_,O.start(image_kind(),image_rows()),0n,1n)) == W.leave(image_exit()) : W.Flow}
+  image_blocks(left,right,skip,done)
+
+def image_branch() ->
+  {P.path(W.limited(after_kind(),O.start(image_kind(),image_rows()),0n,1n)) == W.leave(image_exit()) : W.Flow}:
+  image_join(after_kind(),A.body(after_kind()),image_arm(image_code()),image_split(),image_modes(),
+    image_return(image_code(),image_true()))
+
+def image_stack() ->
+  {O.finish(W.limited(code(),O.start(image_entry(),image_rows()),0n,1n)) ==
+   W.Run{W.BaseLocals{},O.value(2n),O.state(image_rows())} : W.Flow}:
+  +f = O.start(image_entry(),image_rows())
+  +g = O.start(image_kind(),image_rows())
+  +x = W.limited(A.body(code()),f,0n,1n)
+  +jump = W.leave(image_exit())
+  +tail = A.after(1n,code())
+  O.use(W.limited(code(),f,0n,1n),W.limited(tail,W.leave(jump),0n,1n),
+    W.Run{W.BaseLocals{},O.value(2n),O.state(image_rows())},
+    P.exec_at(tail,W.leave(x),0n,1n,W.leave(jump),
+      P.leave(x,jump,prepend(Join.prefix(prefix()),after_kind(),f,g,jump,{==},image_branch()))),{==})
+
+def image_machine() ->
+  {machine([],image_rows(),1n) == S.Good{S.Pair{S.Word{2n},D.record([],image_rows())}} : S.Value}:
+  +f = O.start(image_entry(),image_rows())
+  +input : S.Value = S.Good{D.record([],image_rows())}
+  +out : S.Value = S.Good{S.Pair{S.Word{2n},D.record([],image_rows())}}
+  +run = W.limited(code(),f,0n,1n)
+  %Equal.sym(Nat,W.allowance(code()),W.scratch(),grow_budget()) :
+    {W.revision_result(W.limited_in(code(),f,0n,1n,_),5n,input) == out : S.Value}
+  Equal.trans(S.Value,W.revision_result(run,5n,input),O.observe(O.finish(run),5n,input),out,
+    O.result(run,5n,input),(%image_stack() : {O.observe(_,5n,input) == out : S.Value} {==}))

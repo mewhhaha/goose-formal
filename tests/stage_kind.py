@@ -181,6 +181,10 @@ EDITS = (
     # the final local.get 2 with i64.const 0 loses only the stage result.
     (INDEX, "two-row grow", "420121020c01", "420121020c00", 0, [[0, 17], [1, 4]]),
     (INDEX, "two-row grow", "0c000b20020b", "0c000b42000b", 0, [[0, 17]]),
+    # Compare the image memo with code 1 instead of 2, or replace only
+    # the successful caller result. Neither should write the receiver.
+    (2798, "two-row image", "200341024621020c01", "200341014621020c01", 0, []),
+    (INDEX, "two-row image", "420221020c01", "420021020c01", 0, []),
 )
 
 
@@ -222,6 +226,9 @@ def audit(cap, targets, profiles, paths, work, files, rules):
             "stage__calls", "stage__frame", "self__frame", "scan__frame", "size__frame",
             "image__layer", "image__fields__frame", "image__calls", "image__frame",
             "grow__budget", "wrong__frame", "grow__machine",
+            "image__cached", "image__read", "image__jump", "image__body", "image__true",
+            "apply__image", "image__resume", "image__return", "image__modes", "image__blocks",
+            "image__split", "image__join", "image__branch", "image__stack", "image__machine",
             "GuardScanExecution_3a_execute", "GuardIteration_3a_loop",
             "StageFrame_3a_stable", "StageFrame_3a_element", "StageFrame_3a_fallthrough"} <= terms.keys()
     print("Reference", reference.audit(work, book, target=True, contracts=True))
@@ -268,7 +275,7 @@ def check(args, archive, work):
     subprocess.run([*command, "StageKind.bend", "-o", "Proof.bendtt"], cwd=work, env=env, check=True)
     assert kernel.digest(kernel.kernel_path().read_bytes()) == archive["bendtt"]["sha256"]
     kernel.kernel_check(work)
-    print("BendTT checked stage witnesses, frame, links, reread, nested scan and framed grow return",
+    print("BendTT checked stage witnesses, frame, links, reread, nested scan and framed grow and image returns",
           kernel.digest((work / "Proof.bendtt").read_bytes()))
     audit(cap, targets, profiles, paths, work, files, rules)
 
