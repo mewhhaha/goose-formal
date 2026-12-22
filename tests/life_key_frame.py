@@ -229,7 +229,17 @@ def audit(defs, code, operands=False):
         assert defs[label + "links"].startswith(f"{label}links : {link_type} =\n")
 
 
-def prove(modules, work, terms, operands=False):
+def paired_wire(defs, code):
+    # Bind the model's opcode to the same store as the certified clear span.
+    wire = kernel.vector(map(kernel.nat, code[6515:6518]))
+    statement = ("Paired_3a_wire : {(Encode_3a_emit Paired_3a_opcode (.Nil, ())) == "
+                 + wire + " : (List -.Q2 -Nat)} =\n")
+    if not defs["Paired_3a_wire"].startswith(statement):
+        raise ValueError("changed paired store bytes")
+
+
+def prove(modules, work, terms, operands=False, paired=False):
+    operands = operands or paired
     target, code, _ = windows(modules[0], operands)
     for stem in (*reference.LIBRARIES["source"], *reference.LIBRARIES["wasm"],
                  *reference.LIBRARIES["store"], "SelectedFlow"):
@@ -240,6 +250,9 @@ def prove(modules, work, terms, operands=False):
     if operands:
         shutil.copyfile(HERE / "LifeStore.bend", work / "LifeStore.bend")
         imports += "import ./LifeStore.bend as L\n"
+    if paired:
+        shutil.copyfile(HERE / "Paired.bend", work / "Paired.bend")
+        imports += "import ./Paired.bend as P\n"
     (work / "Verify.bend").write_text(imports)
     subprocess.run(["bend", "Verify.bend", "-o", "Proof.bendtt"], cwd=work, check=True)
     kernel.kernel_check(work)
@@ -250,6 +263,11 @@ def prove(modules, work, terms, operands=False):
         assert (quoted, instructions) == (target, code)
         kernel.audit_encoding(book, raw, child, 3069)
         audit(defs, instructions, operands)
+        if paired:
+            paired_wire(defs, instructions)
+            reject("changed paired store bytes", paired_wire, defs,
+                   instructions[:6515] + b"\x36\x02\x00" + instructions[6518:])
+            subprocess.run(["node", HERE / "life_key_pair.mjs"], input=instructions, check=True)
     for name in ("address", "past", "setaddress", "clearaddress", "prior", "marked", "cleared",
                  "setmatch", "clearmatch", "apart", "physical", "snapshot", "overlap", "stale",
                  "staleset", "staleclear", "otherbit", "lastbit", "sourceother", "sourcelast",
@@ -275,6 +293,13 @@ def prove(modules, work, terms, operands=False):
             assert code[pos-1:pos+1] == bytes([0x42, before])
             reject("changed " + name + " bytes", audit, defs, code[:pos] + bytes([after]) + code[pos+1:], True)
         print("Checked six additional spans through byte 6514 and two changed constants")
+    if paired:
+        for name in ("bound", "paired", "bytes", "source", "borrowed", "reread", "latest", "other",
+                     "changed", "stale", "stalegroup", "crossing", "mismatch", "owner", "moved",
+                     "wrongaddr", "width", "swapped", "alias", "onkey", "onreceiver", "misaligned",
+                     "redirected", "wrongop"):
+            assert "Paired_3a_" + name in defs
+        print("Test View at byte 6515 with explicit field-89 authority. W.exec stops before this store.")
     print("BendTT", kernel.digest(book.encode()), reference.audit(work, book, target=True, contracts=False))
     print("Checked nine spans in both profiles and eight encoding rejections")
 
@@ -313,7 +338,9 @@ if __name__ == "__main__":
     parser.add_argument("--expect-manifest", required=True)
     parser.add_argument("--store-operands", action="store_true",
                         help="Also check the last-bit path up to the pending summary store")
+    parser.add_argument("--paired-model", action="store_true",
+                        help="Include --store-operands and a separate fixed two-table specification (needs Node)")
     args = parser.parse_args()
     modules, terms = inputs(args.module.resolve(), args.checkout, args.hosted, args.expect_manifest)
     with tempfile.TemporaryDirectory() as temp:
-        prove(modules, Path(temp), terms, args.store_operands)
+        prove(modules, Path(temp), terms, args.store_operands, args.paired_model)
