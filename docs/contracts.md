@@ -1016,7 +1016,7 @@ A negative key returns zero. Grow and grow-shrink arrays call
 on the element read from the **returned** receiver. The other path calls
 `cc_image_type` (2798). Both optimized modules have the same 610
 instruction bytes and linked bodies. The test checks the full encoding
-and links, 26 runtime cases twice per profile and eight altered copies
+and links, 27 runtime cases twice per profile and ten altered copies
 per profile. Forwarding the parent instead of the element inside
 `cc_self_run` moves the false memo write while preserving the answer.
 
@@ -1035,7 +1035,7 @@ Only the empty-table witness also evaluates the whole Wasm interpreter.
 Given the input locals, a live row and a resumed false reply, `reread`
 proves that the selected Wasm path enters the size query with the
 element from the revised rows and carries those rows as mutable state.
-The header still supplies the original bounds. The proof keeps the
+The header still supplies the original bounds. This step keeps the
 size body symbolic and retains the comparison and branch exits.
 `changed` checks a false reply that updates memo flags from 1 to 17.
 `stale` rules out substituting the old state at size entry even though
@@ -1053,10 +1053,18 @@ result to resume the wrapper and caller and reach the size query on
 the revised rows. Separate controls distinguish losing the saved
 alias local and losing the memo write.
 
-**No new receipt.** This checks one grow witness through the self call.
-The size body remains symbolic. The size and image exits and the
-universal source, call and machine laws remain open. The group and
-compiler plan are unchanged.
+On that same witness, `size_zero` links the actual size body (2797)
+at depth 3 with one visit. Its memo lookup reads tag 1 on element 0,
+returns class zero and preserves flags 17. Starting just after the
+kind and mode checks, `grow_exit` follows the linked self call, size
+call and comparison to the outgoing branch at depth 1. Local 2 holds
+the stage result 1 and the receiver still has flags 17. Two altered
+copies keep the write but return the raw size tag or change the
+caller’s exit value. Both give stage result 0.
+
+**No new receipt.** The outer block unwind and final local read,
+other size outcomes, the image exit and the universal source, call
+and machine laws remain open. The group and compiler plan are unchanged.
 
 ### Conditional execution of the other guarded loops
 
