@@ -60,7 +60,13 @@ const cases = [
 // array at index 1. It has no field nodes. A false self result adds bit 4.
 const witness = ["two-row grow", 1, 1, [[0, 17]], [[0, 1]]];
 
-function exercise(raw, tests, small = false) {
+// Keep the same two rows, changing only the parent memo between
+// the positive image witness and the negative input control.
+const image = ["two-row image", 1, 2, [], [[1, 8]]];
+const negative = ["two-row false image", 1, 0, [], [[1, 4]]];
+
+function exercise(raw, tests, mode = null) {
+  const small = mode !== null;
   assert(WebAssembly.validate(raw));
   const exported = expose(expose(expose(raw, index), 11, 3, "a"), 1, 3, "s");
   const module = new WebAssembly.Module(exported), imports = {};
@@ -94,7 +100,7 @@ function exercise(raw, tests, small = false) {
     mem.fill(0, start, start + count * 180);
     mem.writeBigInt64LE(3n, start);
     mem.writeBigInt64LE(5n, start + 180);
-    mem.writeBigInt64LE(BigInt(grow), start + 180 + 72);
+    mem.writeBigInt64LE(BigInt(mode), start + 180 + 72);
   } else types.forEach(({kind, element = -1, count = 0, declaration = -1, flags = 0,
                   size = 4, mode = 0, storage = 0, length = -1}, i) => {
     const off = start + i * 180;
@@ -130,16 +136,17 @@ function exercise(raw, tests, small = false) {
 }
 
 exercise(original, cases);
-exercise(original, [witness], true);
+exercise(original, [witness], grow);
+exercise(original, [image, negative], variable);
 for (const [name, at, before, after, result, writes] of edits) {
   const raw = Buffer.from(original);
   assert.equal(raw.subarray(at, at + before.length / 2).toString("hex"), before);
   assert.equal(before.length, after.length);
   Buffer.from(after, "hex").copy(raw, at);
-  const small = name === witness[0];
-  const [, key, expected, changes = [], initial = []] = small ? witness : cases.find(c => c[0] === name);
+  const mode = name === witness[0] ? grow : name === image[0] ? variable : null;
+  const [, key, expected, changes = [], initial = []] = [witness, image, ...cases].find(c => c[0] === name);
   assert.notDeepEqual([expected, changes], [result, writes]);
-  exercise(raw, [[name, key, result, writes, initial]], small);
+  exercise(raw, [[name, key, result, writes, initial]], mode);
 }
-console.log("cc_stage_kind", index, digest, cases.length + 1, "cases twice with exact memory, aliases and stack,",
+console.log("cc_stage_kind", index, digest, cases.length + 3, "cases twice with exact memory, aliases and stack,",
             edits.length, "changed outcomes");
