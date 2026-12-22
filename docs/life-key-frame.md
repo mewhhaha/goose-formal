@@ -1,4 +1,4 @@
-# One live holder summary write and the key flag
+# Fixed holder words and the borrowed key flag
 
 This opt-in #308 check uses the pinned compiler at
 `2ac92981326333b71a1e6b3c911c69171c149cca`. It needs an existing ordinary
@@ -26,7 +26,12 @@ Byte offsets below are half-open and relative to the first instruction.
 | 2502 | 297–374 | Read the inline key header, check the index and bind the 21-byte row address to local 4 |
 | 2503, 2528, 2545 | 376–399, 3499–3522, 6521–6544 | Resolve local 4 again and read column 5 at byte 20 |
 | 2527 | 3390–3497 | Set bit zero in the existing holder summary word |
+| 2543 | 6212–6317 | Clear bit zero in the existing holder data word |
+| 2544 | 6319–6408 | Reload that word, compare with zero and branch |
+| 2544 | 6317–6519 | Execute the enclosing block when another bit survives |
 | 2544 | 6408–6518 | Clear that bit on the path where the data word became zero |
+
+## Standalone summary writes
 
 The [proof](../tests/LifeKeyFrame.bend) uses the [two table roles](trust.md)
 from `VisitMachine`. It supplies one inline key and one writable summary
@@ -50,12 +55,49 @@ execution credit. A separate syntactic check finds no local 4 reassignment.
 The bounds, changed-local, stale-flag and stale-summary controls exercise
 different checks. The two stale summaries are one-word predicate cases.
 
+## Clear one data bit and test the updated word
+
+The second fixture uses the same key layout. Here the writable payload is
+`live_holder_bits` at [88,96) and the read-only `live_holder_words` payload
+at [96,104) holds 1. Locals 12 and 13 supply word 0 and mask 1 after the
+gap from the borrow to line 2543. The harness checks assignment 243818,
+the following condition 243824 and its link to the summary assignment.
+It assembles the scalar expressions for these fragments, as above.
+
+The store lemmas check the complete resulting Wasm state, including
+shadowed locals and the old inline descriptor. The guard must use the
+current writable rows. Both executions use the ordinary `W.exec` limits.
+
+* With data 3, the store leaves 2. The full block skips the summary
+  write. Local 4 still points at the key row and the reload returns its
+  flag. The projected receiver agrees with the source update. The scan
+  predicate holds before and after, and fails for a prematurely cleared
+  summary. The flat-memory equality `bothwords` shows the exact eight-byte
+  replacement preserves the flag, summary and arbitrary following bytes.
+  The `framed` lemma relates that post-store image to the flag and receiver
+  observed from Wasm. It reads only the low byte of each word because
+  `bothwords` establishes seven high zero bytes in each.
+* With data 1, the store leaves 0. The guard falls through at byte 6408.
+  A stale read of 1 gives the opposite decision. This path stops before
+  the summary store. Its standalone check above uses a different writable
+  table.
+
+The nine byte spans overlap. Eight controls compare changed instructions
+against the original encoding theorems. Six change local operands,
+including the data mask and the index used by the reread. Two redirect
+the data access to the summary field or change the tested zero to one.
+These are encoding checks. The stale-read and early-clear controls above
+are separate BendTT propositions.
+
 ## Remaining dependency
 
 The void update prefix rejects the row reference at node 243459. The
-existing `bind_row` also requires a declared result type. These fragments
-give no accepted function capture, proof of table growth, proof of all
-intervening aliases or proof of paired bitmap updates. The three scan
+existing `bind_row` also requires a declared result type. `Revising` has
+one writable row set. A paired clear would need two distinct writable
+inline tables in the same state. The keyed mutable-slice representation
+addresses packed record slices. Both holder arrays have inline dynamic
+headers and scalar elements. Function capture, table growth, general
+alias preservation and the paired update remain open. The three scan
 receipts are unchanged.
 
 A compiler-side option for review is to bind
