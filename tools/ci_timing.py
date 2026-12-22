@@ -12,7 +12,7 @@ import time
 
 
 @contextmanager
-def phase(name, *, proof=None):
+def phase(name, *, proof=None, case=None):
     """Record one short append per worker, even if an expected rejection occurs."""
     output = os.environ.get("GOOXEDO_TIMING")
     if not output or not name:
@@ -35,6 +35,9 @@ def phase(name, *, proof=None):
                     line = f"elaboration {split}\nkernel {elapsed - split}\n"
             with open(output, "ab", buffering=0) as stream:
                 stream.write(line.encode("ascii"))
+            # Emit each case ID in one short write without counting its time twice.
+            if case and re.fullmatch(r"[a-zA-Z0-9_]{1,96}:[a-zA-Z0-9_]{1,96}", case):
+                os.write(2, f"case-ns {name} {case} {elapsed}\n".encode("ascii"))
         except OSError:
             # Timing failures must never replace a proof error or its verdict.
             pass

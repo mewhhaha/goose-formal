@@ -21,7 +21,7 @@ import proof_search
 import proof_writers
 from tools import ci_timing
 from trusted import bend as elaborator, modulecheck, syntax
-from trusted.capture import capture, capture_root, replay_rows, select
+from trusted.capture import Selector, capture_root, replay_rows
 from trusted.contracts import describe, read_contracts, render, return_value, unique_keys
 from trusted.kernel import VERDICT, audit, digest, kernel_check, kernel_path
 from trusted.layout import checked_indices, layout
@@ -100,6 +100,46 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "EnumImageSource.bend", "EnumImageTotal.bend", "EnumImageCalls.bend",
                      "EnumImageCode.bend", "EnumImageReturn.bend", "EnumImageExecution.bend", "EnumImageWasm.bend",
                      "ImageTypeOutput.bend",
+                     "RegionAdvance.bend", "RegionBranch.bend", "RegionCache.bend", "RegionCacheFrame.bend",
+                     "RegionCacheSource.bend", "RegionCalls.bend", "RegionCases.bend", "RegionChild.bend",
+                     "RegionCode.bend", "RegionDispatch.bend", "RegionEnter.bend", "RegionExecution.bend",
+                     "RegionExit.bend", "RegionFetch.bend", "RegionGraph.bend", "RegionGraphBound.bend",
+                     "RegionGraphCompare.bend", "RegionGraphFrame.bend", "RegionGraphMiss.bend",
+                     "RegionGraphOutcome.bend", "RegionGraphPreserve.bend", "RegionGraphQuery.bend",
+                     "RegionGraphRows.bend", "RegionGraphRun.bend", "RegionGraphStep.bend", "RegionGraphStored.bend",
+                     "RegionGraphTotal.bend", "RegionGraphWrite.bend", "RegionGuard.bend", "RegionImageCall.bend",
+                     "RegionImageCalls.bend", "RegionImageFrame.bend", "RegionImageSource.bend",
+                     "RegionInterval.bend", "RegionJoin.bend", "RegionLoop.bend", "RegionMagnitude.bend",
+                     "RegionModel.bend", "RegionPadding.bend", "RegionProbe.bend", "RegionPublish.bend",
+                     "RegionRows.bend", "RegionRule.bend", "RegionSlice.bend", "RegionSource.bend",
+                     "RegionSourceFrame.bend", "RegionStage.bend", "RegionStart.bend", "RegionTurn.bend",
+                     "RegionUpdate.bend", "RegionVisit.bend", "RegionVisitSource.bend", "RegionWasm.bend",
+                     "FormalAdmit.bend", "FormalComplete.bend", "FormalCount.bend", "FormalEntry.bend", "FormalGuard.bend",
+                     "FormalLimit.bend", "FormalPath.bend", "FormalPrefix.bend", "FormalSource.bend",
+                     "FormalSubtract.bend", "FormalSymbol.bend", "SymbolThreshold.bend",
+                     "CloneAdvance.bend", "CloneArray.bend", "CloneArrayOwner.bend", "CloneAttempt.bend",
+                     "CloneBranches.bend", "CloneCalls.bend", "CloneCases.bend", "CloneCode.bend",
+                     "CloneContinue.bend", "CloneDecision.bend", "CloneDepth.bend", "CloneDispatch.bend",
+                     "CloneEnter.bend", "CloneEntry.bend", "CloneExecution.bend", "CloneExit.bend",
+                     "CloneFetch.bend", "CloneFinish.bend", "CloneGraph.bend", "CloneGuard.bend",
+                     "CloneImageCall.bend", "CloneImageCalls.bend", "CloneImageSource.bend", "CloneLoop.bend",
+                     "CloneModel.bend", "CloneModelBranch.bend", "CloneModelVisit.bend", "ClonePlan.bend",
+                     "ClonePreserve.bend", "CloneProbe.bend", "ClonePublish.bend", "CloneRule.bend",
+                     "CloneSafety.bend", "CloneSelect.bend", "CloneSource.bend", "CloneSourceCache.bend",
+                     "CloneSourceChoice.bend", "CloneSourceFrame.bend", "CloneSourceGuard.bend", "CloneSourceQuery.bend",
+                     "CloneSourceVisit.bend", "CloneStable.bend", "CloneStart.bend", "CloneStore.bend",
+                     "CloneTest.bend", "CloneTotal.bend", "CloneWasm.bend",
+                     "GuardCache.bend", "GuardCaller.bend", "GuardClassify.bend", "GuardCommit.bend",
+                     "GuardDeclare.bend", "GuardEntry.bend", "GuardFinish.bend", "GuardFrame.bend", "GuardGate.bend",
+                     "GuardInvoke.bend", "GuardIteration.bend", "GuardKind.bend", "GuardLinks.bend",
+                     "GuardModel.bend", "GuardMove.bend", "GuardPath.bend", "GuardPending.bend", "GuardProbe.bend",
+                     "GuardProjection.bend", "GuardPublish.bend", "GuardQualify.bend", "GuardRounds.bend",
+                     "GuardRule.bend", "GuardScanCode.bend", "GuardScanExecution.bend", "GuardScanLimit.bend",
+                     "GuardScanOutput.bend", "GuardScanWasm.bend", "GuardSelect.bend", "GuardSource.bend",
+                     "GuardStart.bend", "GuardStore.bend", "GuardTotal.bend", "GuardTurn.bend", "GuardWalk.bend",
+                     "MemoFlag.bend", "MemoFlagProbe.bend", "MemoFlagPublish.bend", "MemoFlagStore.bend",
+                     "RunDispatch.bend", "RunEntry.bend", "RunMachine.bend", "RunMachineCode.bend", "RunModel.bend",
+                     "RunRule.bend", "RunSource.bend", "RunTotal.bend", "RunWasm.bend", "SharedSize.bend",
                      "GuardedSource.bend", "GuardedPath.bend", "NamespaceSource.bend", "RecordSelfSource.bend",
                      "SliceParamSource.bend",
                      "GuardedMachine.bend",
@@ -149,6 +189,8 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "CompactGroups.bend", "FixedWriter.bend", "CursorGroups.bend", "CursorMachine.bend", "SignedOp.bend", "SignedOpMachine.bend",
                      "SignedConst.bend", "SignedConstMachine.bend",
                      "SignedAddress.bend", "SignedAddressMachine.bend", "Scale.bend", "Product.bend", "LeafStamp.bend",
+                     "BitmapMask.bend", "BitmapSummary.bend", "BitmapMath.bend", "BitmapSource.bend",
+                     "BitmapSpec.bend", "BitmapSafety.bend", "BitmapWasm.bend", "BitmapPrefix.bend", "BitmapAgreement.bend", "BitmapWrap.bend", "BitmapModulo.bend",
                      "Trailing.bend",
                      "Quotient.bend", "Shift.bend", "Division.bend", "Divide.bend", "Remainder.bend", "Unsigned.bend",
                      "Decimal.bend", "DecimalGuard.bend",
@@ -317,6 +359,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
     initial = {p: digest(p.read_bytes()) for p in {source.resolve(), *targets}}
     options, flags, ir = checked_ir(goosew, source, optimization, library, hosted_pages)
     tables = json.loads(ir)
+    lookup = Selector(tables)
     paths = [Path(p).resolve() for p in tables["sources"]]
     selectors = []
     indices = []
@@ -325,7 +368,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
             raise ValueError(f"expected exactly one checked module for {path}")
         index = paths.index(path)
         indices.append(index)
-        node = select(tables, request.function, request.params, index)
+        node = lookup.select(request.function, request.params, index)
         selectors.extend([request.function, str(node["id"])])
     if archive:
         modulecheck.require_selection(tables, map(int, selectors[1::2]), tree, complete)
@@ -347,7 +390,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
     if paths[0] != source.resolve() or any(by_path.get(p) != value for p, value in initial.items()):
         raise ValueError("input changed during extraction")
     inputs = {name: by_path[p] for name, p in zip(tables["sources"], paths)}
-    checked = [capture(tables, r.function, r.params, index) for r, index in zip(requests, indices)]
+    checked = [lookup.capture(r.function, r.params, index) for r, index in zip(requests, indices)]
     if options:
         with tempfile.TemporaryDirectory(dir=BUILD) as directory:
             summary = Path(directory) / "stats.json"

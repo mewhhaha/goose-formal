@@ -161,6 +161,9 @@ def check(path):
     assert sum(report["runtime_cases"].values()) == 264
     check_group(report, module, archive)
     bitmap_encoding(module.parent)
+    if report["optimization"] == 2:
+        import bitmap_runtime
+        bitmap_runtime.check(module)
     altered_reports(report, checkout)
     assert entry["max_pages"] == modulecheck.SELFHOST_PAGES
     if report["self_compile"] is not None:

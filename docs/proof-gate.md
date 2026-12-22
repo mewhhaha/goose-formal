@@ -93,8 +93,11 @@ To refine these hints, use the `Regression timing` lines from a successful
 run on the exact plan. They record nanoseconds inside each worker before
 ordered reporting. The zero-based indices refer to `ARITHMETIC_CHECKS`,
 the full `examples/compiler.json` before subset selection, and
-`COMPILER_CASES` for follow-ups. Worker times overlap. Timings do not
-control the running schedule or count as evidence for any check.
+`COMPILER_CASES` for follow-ups. The `case-ns` lines retain the runtime,
+follow-up and `arithmetic_checks:<function>` names across schedule changes.
+These named and positional timers cover the same calls. Use either series
+for each call and account for overlapping workers. Timings do not control
+the running schedule or count as evidence for any check.
 
 ## Serial reproduction
 

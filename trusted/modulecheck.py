@@ -9,7 +9,7 @@ from collections import Counter
 import json
 from pathlib import Path
 
-from .capture import capture, chain, row
+from .capture import Selector, chain, row
 from .contracts import parse_contracts
 from .kernel import digest
 from .layout import checked_indices, layout
@@ -116,6 +116,7 @@ def inventory(folder, wasm, tree=None, complete=True):
     """
     raw = (folder / "Checked.json").read_bytes()
     ir = json.loads(raw)
+    lookup = Selector(ir)
     ir_digest = digest(raw)
     source = Path(ir["sources"][0])
     result = {"format": FORMAT, "source": str(source), "ir_sha256": ir_digest,
@@ -154,7 +155,7 @@ def inventory(folder, wasm, tree=None, complete=True):
         for filename, sha in receipt["artifacts_sha256"].items():
             if filename.endswith(".bend") and filename not in local:
                 same(sha, shared.setdefault(filename, sha), "shared proof library " + filename)
-        projected = capture(ir, name, receipt.get("params"), index)
+        projected = lookup.capture(name, receipt.get("params"), index)
         same(projected.evidence["root"], root, "overload")
         if receipt["format"] >= 7:
             same(list(receipt["sources_sha256"]), ir["sources"], "source file order")

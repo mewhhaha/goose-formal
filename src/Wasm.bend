@@ -2008,6 +2008,15 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Flag{B.matches(xs,v)}, s}, state}
     case Ne64{} Push{Pattern{xs}, Push{Long{v}, s}}:
       Run{ls, Push{Flag{Bool.not(B.matches(xs,v))}, s}, state}
+    # A signed threshold can occur on the right of gt_s and on the
+    # left of sub. Pattern also carries i32 literals, so check its
+    # width before applying the ordinary two-word instruction.
+    case GtS64{} Push{Pattern{+xs}, Push{Long{a}, s}}:
+      push(Bool.pick(Slot,Nat.is_eq(B.width(xs),64n),
+        compare(GtS64{},a,B.value(xs),m),Unknown{}),ls,s,state)
+    case Sub64{} Push{Long{b}, Push{Pattern{+xs}, s}}:
+      push(Bool.pick(Slot,Nat.is_eq(B.width(xs),64n),
+        compare(Sub64{},B.value(xs),b,m),Unknown{}),ls,s,state)
     case And64{} Push{Power{bits}, Push{Long{v}, s}}:
       Run{ls, Push{Long{B.single(bits,v)}, s}, state}
     case And32{} Push{Small{mask}, Push{Full32{x}, s}}:
@@ -2347,6 +2356,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Wide{S.sum(64n,a,b)}, s}, state}
     case Add64{} Push{SavedLength{by,i}, Push{Long{pos}, s}}:
       add64(pos, by, get(ls, 0n), ls, s, state)
+    # A shifted integer used by i64.add is a numeric operand. Apply
+    # the same masked shift count and addition as for ordinary words.
+    case Add64{} Push{Long{by}, Push{Shifted64{pos,n}, s}}:
+      add64(shifted_value(pos,n), by, get(ls, 0n), ls, s, state)
     case Add64{} Push{Long{by}, Push{Long{pos}, s}}:
       add64(pos, by, get(ls, 0n), ls, s, state)
     case Add64{} Push{Long{by}, Push{Index{i, limit}, s}}:
@@ -3534,32 +3547,46 @@ def unroll(n: Nat, +body: Code) -> Code:
     case 0n: exhausted()
     case 1n+n: rewind(body,unroll(n,body))
 
-def relink(c: Code, +target: Immediate, +child: Code, +visits: Nat) -> Code:
+def relink_as(c: Code, +target: Immediate, +arity: Nat, +child: Code, +visits: Nat) -> Code:
   match c:
     case End{}: End{}
     case Step{op,tail}:
-      Step{op,relink(tail,target,child,visits)}
+      Step{op,relink_as(tail,target,arity,child,visits)}
     case Block{body,tail}:
-      Block{relink(body,target,child,visits),relink(tail,target,child,visits)}
+      Block{relink_as(body,target,arity,child,visits),relink_as(tail,target,arity,child,visits)}
     case Loop{+body,tail}:
       Block{Bool.pick(Code,single_edge(body,0n),
-        unroll(visits,relink(body,target,child,visits)),exhausted()),relink(tail,target,child,visits)}
+        unroll(visits,relink_as(body,target,arity,child,visits)),exhausted()),relink_as(tail,target,arity,child,visits)}
     case Call{+i,+n,body,tail}:
       Call{i,n,Bool.pick(Code,same_index(i,target),
-        Bool.pick(Code,Nat.is_eq(n,2n),child,exhausted()),body),relink(tail,target,child,visits)}
+        Bool.pick(Code,Nat.is_eq(n,arity),child,exhausted()),body),relink_as(tail,target,arity,child,visits)}
     case IfVoid{yes,tail}:
-      IfVoid{relink(yes,target,child,visits),relink(tail,target,child,visits)}
+      IfVoid{relink_as(yes,target,arity,child,visits),relink_as(tail,target,arity,child,visits)}
     case IfElse{yes,no,tail}:
-      IfElse{relink(yes,target,child,visits),relink(no,target,child,visits),relink(tail,target,child,visits)}
+      IfElse{relink_as(yes,target,arity,child,visits),relink_as(no,target,arity,child,visits),relink_as(tail,target,arity,child,visits)}
     case If32{yes,no,tail}:
-      If32{relink(yes,target,child,visits),relink(no,target,child,visits),relink(tail,target,child,visits)}
+      If32{relink_as(yes,target,arity,child,visits),relink_as(no,target,arity,child,visits),relink_as(tail,target,arity,child,visits)}
     case If64{yes,no,tail}:
-      If64{relink(yes,target,child,visits),relink(no,target,child,visits),relink(tail,target,child,visits)}
+      If64{relink_as(yes,target,arity,child,visits),relink_as(no,target,arity,child,visits),relink_as(tail,target,arity,child,visits)}
 
-def descend(depth: Nat, +visits: Nat, +target: Immediate, +body: Code) -> Code:
+def descend_as(depth: Nat, +visits: Nat, +target: Immediate, +arity: Nat, +body: Code) -> Code:
   match depth:
     case 0n: exhausted()
-    case 1n+n: relink(body,target,descend(n,visits,target,body),visits)
+    case 1n+n: relink_as(body,target,arity,descend_as(n,visits,target,arity,body),visits)
+
+def relink(c: Code, +target: Immediate, +child: Code, +visits: Nat) -> Code:
+  relink_as(c,target,2n,child,visits)
+
+def descend(depth: Nat, +visits: Nat, +target: Immediate, +body: Code) -> Code:
+  descend_as(depth,visits,target,2n,body)
+
+# A third argument carries the signed recursion depth. Every child still
+# receives a fresh field budget. The linked nested queries keep their own.
+def depth_query(code: Code, ls: Locals, m: Nat, target: Immediate, +table: List<&2,List<&2,Nat>>,
+                key: Nat, record: S.Value, links: List<&2,List<&2,Nat>>) -> S.Value:
+  start : Flow = Run{ls,EmptyStack{},Revising{Saved{},table,0n,Unknown{}}}
+  linked = descend_as(S.clone_budget(S.rows(table)),1n+S.rows(links),target,3n,code)
+  revision_result(exec(linked,start,m),key,record)
 
 # Both child sites use the same direct function. Give each invocation
 # a fresh budget for its field walk. This profile has no frame allocation.

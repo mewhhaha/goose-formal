@@ -1,0 +1,19 @@
+[
+  {
+    "function": "life_next_local_holder",
+    "requires": [
+      "bitmap",
+      [
+        "field",
+        "l",
+        "local_holder_bits"
+      ],
+      [
+        "field",
+        "l",
+        "local_holder_words"
+      ],
+      "after"
+    ]
+  }
+]

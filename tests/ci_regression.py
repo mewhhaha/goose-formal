@@ -177,7 +177,7 @@ def run(shard):
             for fn in GROUPS[shard]:
                 label = f"arithmetic-{arithmetic.index(fn)}" if fn in arithmetic else None
                 with check.phase(label):
-                    fn(work)
+                    check.run_standard(fn, work)
                 result["work"].append(fn.__name__)
         else:
             folders, done = check.compiler_examples(work, expected["roots"])

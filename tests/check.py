@@ -25,12 +25,11 @@ def configure(goosew, selfhost):
     sys.path.insert(0, str(ROOT))
 
 
-def phase(name):
-    # Keep local runs independent of the CI tools. Only fixed labels and
-    # elapsed times are recorded, including for expected rejections.
+def phase(name, *, case=None):
+    # Only phase labels, case IDs and elapsed times are recorded.
     if name and os.environ.get("GOOXEDO_TIMING"):
         from tools.ci_timing import phase as timing
-        return timing(name)
+        return timing(name, case=case)
     from contextlib import nullcontext
     return nullcontext()
 
@@ -83,6 +82,9 @@ def batch(source, plan, only=None):
             raise ValueError("expected a nonempty ordered subset of the batch")
         for name in only:
             cmd.extend(["--only", name])
+    # Keep the original IR and statistics for the decimal initializer.
+    if plan == COMPILER_PLAN and any(r["function"] == "cc_word_byte" for r in requests):
+        cmd.extend(["--coverage", source.parent])
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode:
         raise AssertionError(result.stdout + result.stderr)
@@ -1182,6 +1184,7 @@ def different_comparison(work, folder):
 
 
 def compiler_runtime(name, folder):
+    import bitmap
     import control_words
     import events
     import grow32
@@ -1198,7 +1201,24 @@ def compiler_runtime(name, folder):
     import paged
     import word_ops
 
-    if name in control_words.NAMES:
+    if name in bitmap.SCANS:
+        bitmap.check_member(folder, name)
+    elif name == "life_is_holder_cell":
+        import holder_cell
+        from changes import checked_rows
+        from trusted import layout
+        path = folder / "receipt.json"
+        record = json.loads(path.read_bytes())
+        _, root, cap = checked_rows(folder)
+        target = record["wasm"]
+        assert root == holder_cell.ROOT_ID and target["function_index"] == holder_cell.INDEX
+        assert target["flags"] == ["--library", "-O2"] and set(record["claims"]) == {"lookup", "outside"}
+        body, signature, _ = layout.layout((folder / "Module.wasm").read_bytes()).body(holder_cell.INDEX)
+        assert signature == (b"\x7f\x7e", b"\x7f") and hashlib.sha256(body.data).hexdigest() == holder_cell.BODY
+        assert record["checks"]["encoded_callees_sha256"] == {"3069": holder_cell.RESOLVER}
+        assert target["calls"] == [[3069, 2]] * 7
+        holder_cell.controls(cap, record, path)
+    elif name in control_words.NAMES:
         control_words.check(folder)
     elif name == "cg_ws_pack_hflags":
         packing.check(folder, json.loads((folder / "receipt.json").read_bytes()))
@@ -1237,12 +1257,60 @@ def compiler_runtime(name, folder):
     elif name == "check_numeric_value_type":
         import numeric_types
         numeric_types.check(folder)
+    elif name == "life_watch_decode_lsym":
+        import formal_condition
+        formal_condition.check(folder)
     elif name == "check_root_head":
+        import formal_symbol
         import root_head
         root_head.check(folder)
+        goals = run(CLI, "goals", SELFHOST / "main.goose", "life_watch_decode_lsym",
+                    "--module", SELFHOST / "checker_lifetimes.goose", "--wasm", "-O2")
+        formal_symbol.check(folder / "Module.wasm", Path(goals.decode().splitlines()[-1]))
     elif name == "parse_find_ns_alias":
         import ns_alias
         ns_alias.check(folder)
+    elif name == "cc_region_width":
+        import region_capture
+        import region_conditions
+        import region_links
+        import region_width
+        import region_writes
+        for test in (region_capture, region_links, region_conditions, region_width, region_writes):
+            test.check(folder)
+    elif name == "cc_needs_clone":
+        import clone_capture
+        import clone_conditions
+        import clone_layout
+        import clone_links
+        import clone_writes
+        for test in (clone_capture, clone_links, clone_conditions, clone_layout, clone_writes):
+            test.check(folder)
+    elif name == "cc_run_reference":
+        import guard_links
+        import run_reference
+        guard_links.check(folder)
+        run_reference.check(folder)
+    elif name == "cc_self_run":
+        import guard_links
+        import guarded_layout
+        import guarded_cases
+        import run_selection
+        guard_links.check(folder)
+        guarded_cases.check(folder, name)
+        guarded_layout.check(folder)
+        run_selection.check(folder)
+    elif name == "cc_self_relative_image":
+        import guard_capture
+        import guard_links
+        import guarded_cases
+        import guarded_layout
+        import guarded_writes
+        guard_capture.check(folder)
+        guard_links.check(folder)
+        guarded_cases.check(folder)
+        guarded_layout.check(folder)
+        guarded_writes.check(folder, fast=True)
     elif name in memo_updates.CASES:
         memo_updates.check(folder)
     elif name in ("life_has_bytes", "life_set_has_nonstatic", "life_has_class_root",
@@ -1292,8 +1360,14 @@ def compiler_runtime(name, folder):
     else:
         run("node", ROOT / "tests/wasm.mjs", folder)
 
+    # Reuse a checked codegen_c.goose module once per batch. The
+    # separate cc_u64 fragment checks do not add a certified root.
+    if name == "cc_word_byte":
+        import decimal_loop
+        decimal_loop.check(folder / "Module.wasm", selfhost=SELFHOST)
 
-def word_operators(work):
+
+def word_operators():
     import word_ops
     directory = ROOT / "examples/word_ops"
     for folder in batch(directory / "words.goose", directory / "plan.json").values():
@@ -1358,9 +1432,10 @@ def compiler_examples(work, only=None):
 
     def runtime(item):
         name, folder = item
-        with phase("example-runtime"), example_phase(name, "runtime"):
+        case = f"compiler_runtime:{name}"
+        with phase("example-runtime", case=case), example_phase(name, "runtime"):
             compiler_runtime(name, folder)
-        return f"compiler_runtime:{name}"
+        return case
 
     if jobs > 1:
         from concurrent.futures import ThreadPoolExecutor
@@ -1373,10 +1448,11 @@ def compiler_examples(work, only=None):
         done = [runtime(item) for item in folders.items()]
     for number, (name, check, *args) in enumerate(COMPILER_CASES):
         if only is None or name in only:
+            case = f"{check.__name__}:{name}"
             label = "source-predicate" if check is source_predicate else "example-negatives"
-            with phase(label), example_phase(name, f"followup-{number}"):
+            with phase(label, case=case), example_phase(name, f"followup-{number}"):
                 check(work, folders[name], *args)
-            done.append(f"{check.__name__}:{name}")
+            done.append(case)
     print(f"{len(folders)} compiler functions passed runtime checks against independent oracles")
     return folders, done
 
@@ -3892,12 +3968,20 @@ STANDARD_CHECKS = (core_checks, *ARITHMETIC_CHECKS, frontend_suite, library_chec
 SELFHOST_CHECKS = (compiler_reads, row_push, growth, interner)
 
 
+def run_standard(fn, work):
+    # Keep the same arguments and diagnostic IDs in serial and sharded runs.
+    if fn not in ARITHMETIC_CHECKS:
+        return fn(work)
+    with phase("arithmetic", case=f"arithmetic_checks:{fn.__name__}"):
+        return fn() if fn is word_operators else fn(work)
+
+
 if __name__ == "__main__":
     configure(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else ROOT.parent / "goose-to-wasm/selfhost")
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)
         for check in STANDARD_CHECKS:
-            check(work)
+            run_standard(check, work)
         if SELFHOST.is_dir():
             for check in SELFHOST_CHECKS:
                 check(work)

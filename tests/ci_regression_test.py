@@ -87,12 +87,44 @@ class ExampleRuntime(unittest.TestCase):
                   patch.object(check, "SELFHOST", Path("fixture"), create=True),
                   patch.object(check, "batch", return_value={name: Path(directory)}),
                   patch.object(check, "compiler_runtime"), patch.object(check, "COMPILER_CASES", cases),
+                  patch("os.write") as emit,
                   self.assertRaisesRegex(AssertionError, "unchanged rejection")):
                 check.compiler_examples(Path(directory), [name])
+            self.assertEqual([call.args[1].decode().split()[:3] for call in emit.call_args_list], [
+                ["case-ns", "example-runtime", f"compiler_runtime:{name}"],
+                ["case-ns", "example-negatives", f"fail:{name}"],
+            ])
             labels = [line.split()[0] for line in data.read_text().splitlines()]
             index = len(names) - 1
             self.assertCountEqual(labels, [f"example-{index}-runtime", "example-runtime",
                                            f"example-{index}-followup-1", "example-negatives"])
+
+    def test_arithmetic_arguments_and_timing_survive_a_failure(self):
+        calls = []
+
+        def word_operators():
+            calls.append("word")
+
+        def signed_math(work):
+            calls.append(work)
+            raise AssertionError("arithmetic fixture failed")
+
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            data = work / "times"
+            with (patch.dict(os.environ, GOOXEDO_TIMING=str(data)),
+                  patch.object(check, "word_operators", word_operators),
+                  patch.object(check, "ARITHMETIC_CHECKS", (word_operators, signed_math)),
+                  patch("os.write") as emit):
+                check.run_standard(word_operators, work)
+                with self.assertRaisesRegex(AssertionError, "arithmetic fixture failed"):
+                    check.run_standard(signed_math, work)
+            self.assertEqual(calls, ["word", work])
+            self.assertEqual([line.split()[0] for line in data.read_text().splitlines()], ["arithmetic"] * 2)
+            self.assertEqual([call.args[1].decode().split()[:3] for call in emit.call_args_list], [
+                ["case-ns", "arithmetic", "arithmetic_checks:word_operators"],
+                ["case-ns", "arithmetic", "arithmetic_checks:signed_math"],
+            ])
 
 
 class RegressionPlan(unittest.TestCase):

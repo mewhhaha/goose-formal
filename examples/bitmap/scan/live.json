@@ -1,0 +1,19 @@
+[
+  {
+    "function": "life_next_live",
+    "requires": [
+      "bitmap",
+      [
+        "field",
+        "l",
+        "live_bits"
+      ],
+      [
+        "field",
+        "l",
+        "live_words"
+      ],
+      "after"
+    ]
+  }
+]
