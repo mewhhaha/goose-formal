@@ -66,9 +66,49 @@ limit and page guards. It proves the resulting state for an arbitrary
 incoming local environment and rejects a 3,119-byte budget. Separate
 controls exercise 56, 256, 3,120 and 8,184 bytes in Bend and Node.
 
+## First row displacement at instruction byte 90
+
+The [opt-in check](../tests/diagnostic_offset.py) reuses the pinned default
+`-O2` selfhost coverage archive. Set `ARCHIVE` to its directory and
+`GOOSE` to the pinned goose-to-wasm checkout. Supply the independently
+recorded digest of `module.json`. The archive needs the original inventory
+and member files, checked IR, statistics and Wasm. It need not contain a
+proof receipt for either diagnostic function.
+
+```sh
+python3 tests/diagnostic_offset.py "$ARCHIVE/module.json" --checkout "$GOOSE" \
+  --expect-manifest "$MANIFEST_SHA256"
+```
+
+The [BendTT proof](../tests/DiagnosticOffset.bend) splits the checked
+quote at the first row address addition. Starting from the allocation
+theorem, bytes 77 through 89 leave `Large(520)` above `Frame(0)`.
+Local 21 still holds the incoming frame base. The signed LEB bytes
+`88 04` encode the positive displacement 8 + 4 × 128.
+
+The proposed `Frame(520)` passes the existing relative alignment and
+extent check for a row of 65 eight-byte cells. The row would occupy
+`[520, 1040)` within the live `[0, 3120)` scratch region. Absolute alignment
+also requires an aligned incoming base. Under the existing reservation
+condition `base + 3120 < 2^32`, ordinary unsigned i32 addition gives
+`base + 520` without wrap and preserves the locals and scratch state.
+The [Node control](../tests/diagnostic_offset.mjs) executes just bytes
+85 through 90 with a supplied base. It performs no memory access.
+
+The controls distinguish offset 512 (aligned but in the preceding row),
+a row crossing the frame end, an unaligned offset, the wrong local or
+operand origin and an unsigned carry. The encoding audit also rejects
+substituting local 22 or displacement 512 in a copy of the module.
+
 ## Remaining work
 
-The next instructions compute row addresses including an offset of 520.
+The correspondence is a proof about a candidate address and separate
+numeric operands. The interpreter still traps on the actual
+`Large(520)` and `Frame(0)` operands at byte 90. A typed rule would need
+to preserve the saved origin, check the positive static displacement
+against the live frame and leave its size and contents unchanged.
+The existing allocation rule applies only to a fresh frame.
+
 General large frame offsets, row initialization and copying, the
 recurrence, rotation and cutoff are outside the allocation proof.
 The source projections still stop on the repeat expression at
