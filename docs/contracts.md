@@ -1016,8 +1016,9 @@ A negative key returns zero. Grow and grow-shrink arrays call
 on the element read from the **returned** receiver. The other path calls
 `cc_image_type` (2798). Both optimized modules have the same 610
 instruction bytes and linked bodies. The test checks the full encoding
-and links, 26 runtime cases twice per profile and seven altered copies
-per profile. One edit changes only a memo write.
+and links, 26 runtime cases twice per profile and eight altered copies
+per profile. Forwarding the parent instead of the element inside
+`cc_self_run` moves the false memo write while preserving the answer.
 
 [StageFrame](../tests/StageFrame.bend) proves a successful self query
 preserves the row count and all cells except columns 24 and 25. This
@@ -1040,11 +1041,22 @@ size body symbolic and retains the comparison and branch exits.
 `stale` rules out substituting the old state at size entry even though
 the key and scalar answer agree.
 
-**No new receipt.** The next step is to connect the actual optimized
-self call and its saved caller locals to this resumed frame. The size
-and image results still need to compose with the remaining exits.
-The universal source, call and machine laws remain open. The group
-and compiler plan are unchanged.
+On the two-row grow witness, `kind_locals` and `grow_locals` check
+the two optimized prefixes that populate the caller's saved locals.
+`link_scan` reconstructs the wrapper at call 2801, including its call
+to `cc_self_relative_image` (2800). `grow_from_scan` checks how the
+wrapper and caller resume and reach the size query **conditional on**
+the nested scan returning false with memo flags 17. Separate controls
+distinguish losing the saved alias local and losing the memo write.
+
+**No new receipt.** The outstanding witness equation is
+`O.finish(nested(scan_code())) == answer()`. The scan is linked at
+depth 3 with one visit, called on element 0 with flags 1 and no
+field nodes. Direct reduction exhausted BendTT fuel. The standalone
+scan proof selects a different entry in `GuardScanCode.runner`. Its
+instantiation for this exact nested body still needs checking.
+The size and image exits and the universal source, call and machine
+laws remain open. The group and compiler plan are unchanged.
 
 ### Conditional execution of the other guarded loops
 

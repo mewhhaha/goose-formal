@@ -185,3 +185,148 @@ def retained(f: W.Flow) -> Bool:
 
 def stale(+p: W.Slot,same: {size_entry(p,rows(1n),1n) == size_entry(p,rows(17n),1n) : W.Flow}) -> Empty:
   J.impossible((%same : {False{} == retained(_) : Bool} {==}))
+
+# The grow witness has two types and no field nodes. Keep the header
+# over the incoming rows while the self call writes the false memo bit.
+def initial() -> O.ABI:
+  O.Header{1n,4n,2n,5n,3n,rows(1n)}
+
+def owner() -> W.Slot:
+  O.owner(initial(),[])
+
+def entry() -> W.Locals:
+  caller(initial(),[],1n)
+
+def kind_frame() -> W.Locals:
+  +h = U.header(owner())
+  args : W.Locals = W.SetAt{7n,W.Flag{False{}},W.SetAt{4n,W.Long{1n},W.SetAt{6n,owner(),entry()}}}
+  W.SetAt{3n,W.Long{5n},W.SetAt{5n,U.table(h),W.SetAt{6n,h,W.SetAt{8n,h,args}}}}
+
+def saved() -> W.Locals:
+  +h = U.header(owner())
+  W.SetAt{3n,U.table(h),W.SetAt{6n,h,kind_frame()}}
+
+def prefix() -> W.Code:
+  A.take(8n,A.body(T.code()),W.End{})
+
+def tags() -> W.Code:
+  A.take(6n,A.block(8n,A.body(T.code())),W.End{})
+
+def kind_locals() ->
+  {P.path(W.limited(prefix(),O.start(entry(),rows(1n)),0n,1n)) == O.start(kind_frame(),rows(1n)) : W.Flow}:
+  {==}
+
+def grow_locals() ->
+  {P.path(W.limited(tags(),O.start(kind_frame(),rows(1n)),0n,1n)) == O.start(saved(),rows(1n)) : W.Flow}:
+  {==}
+
+def first(run: W.Code,size: W.Code,image: W.Code) -> W.Code:
+  A.block(6n,A.block(8n,A.body(stage(run,size,image))))
+
+# Split the wrapper at its final call to cc_self_relative_image. The
+# wrapper is entered by an actual two-argument call, with local 0 last.
+def send() -> W.Code:
+  W.Step{W.Set{2n},W.Step{W.Br{0n},W.End{}}}
+
+def last() -> W.Code:
+  W.Step{W.Get{2n},W.End{}}
+
+def wrapper(scan: W.Code) -> W.Code:
+  call : W.Code = W.Call{W.Groups{112n,21n},2n,scan,send()}
+  W.Block{A.take(41n,A.body(T.callee2801()),call),last()}
+
+def link_scan(+depth: Nat,+visits: Nat) ->
+  {W.embedded(T.callee2801(),T.queries(),depth,visits) ==
+   wrapper(W.embedded(T.callee2800(),T.queries(),depth,visits)) : W.Code}:
+  {==}
+
+def params(i: Nat) -> W.Locals:
+  W.SetAt{0n,owner(),W.SetAt{1n,W.Long{i},W.BaseLocals{}}}
+
+def read(ls: W.Locals) -> W.Locals:
+  +h = U.header(owner())
+  W.SetAt{4n,U.table(h),W.SetAt{3n,h,ls}}
+
+def frame() -> W.Locals:
+  read(read(read(params(1n))))
+
+def nested(scan: W.Code) -> W.Flow:
+  W.limited(scan,O.start(params(0n),rows(1n)),0n,1n)
+
+def return_from(f: W.Flow) -> W.Flow:
+  W.limited(last(),W.leave(W.limited(send(),f,0n,1n)),0n,1n)
+
+def self_result(run: W.Code) -> W.Flow:
+  W.limited(run,O.start(params(1n),rows(1n)),0n,1n)
+
+def forwarded(+scan: W.Code) ->
+  {O.finish(self_result(wrapper(scan))) ==
+   O.finish(return_from(W.resume(nested(scan),frame()))) : W.Flow}:
+  {==}
+
+def answer() -> W.Flow:
+  resumed(W.BaseLocals{},rows(17n))
+
+def resume_false(+f: W.Flow,+ls: W.Locals,ok: {O.finish(f) == answer() : W.Flow}) ->
+  {P.path(W.resume(f,ls)) == resumed(ls,rows(17n)) : W.Flow}:
+  %ok : {P.path(W.resume(f,ls)) == O.bind(_,ls) : W.Flow}
+  O.resume(f,ls)
+
+def delivered(+f: W.Flow,ok: {P.path(f) == resumed(frame(),rows(17n)) : W.Flow}) ->
+  {O.finish(return_from(f)) == answer() : W.Flow}:
+  +g = resumed(frame(),rows(17n))
+  +x = W.limited(send(),f,0n,1n)
+  +y = W.limited(send(),g,0n,1n)
+  O.use(return_from(f),return_from(g),answer(),
+    P.exec_at(last(),W.leave(x),0n,1n,W.leave(y),
+      P.leave(x,y,P.exec_at(send(),f,0n,1n,g,ok))),{==})
+
+def self_done(+scan: W.Code,ok: {O.finish(nested(scan)) == answer() : W.Flow}) ->
+  {O.finish(self_result(wrapper(scan))) == answer() : W.Flow}:
+  +f = W.resume(nested(scan),frame())
+  Equal.trans(W.Flow,O.finish(self_result(wrapper(scan))),O.finish(return_from(f)),answer(),
+    forwarded(scan),delivered(f,resume_false(nested(scan),frame(),ok)))
+
+def scan_code() -> W.Code:
+  W.embedded(T.callee2800(),T.queries(),3n,1n)
+
+# The actual call site pushes receiver then key. On return retain all
+# temporaries of the inlined caller while taking the revised row data.
+def call_to_size(+run: W.Code,+size: W.Code,+image: W.Code,
+                 ok: {O.finish(self_result(run)) == answer() : W.Flow}) ->
+  {P.path(W.limited(first(run,size,image),O.start(saved(),rows(1n)),0n,1n)) ==
+   from_size(size,owner(),saved(),rows(17n),1n,0n,1n,W.scratch()) : W.Flow}:
+  P.exec_at(post(size),W.resume(self_result(run),saved()),0n,1n,resumed(saved(),rows(17n)),
+    resume_false(self_result(run),saved(),ok))
+
+def self_code() -> W.Code:
+  W.embedded(T.callee2801(),T.queries(),3n,1n)
+
+def self_from_scan(ok: {O.finish(nested(scan_code())) == answer() : W.Flow}) ->
+  {O.finish(self_result(self_code())) == answer() : W.Flow}:
+  %Equal.sym(W.Code,self_code(),wrapper(scan_code()),link_scan(3n,1n)) :
+    {O.finish(self_result(_)) == answer() : W.Flow}
+  self_done(scan_code(),ok)
+
+# The exact nested scan equation is a proof obligation, not a receipt.
+# Keeping size and image symbolic permits the linked bodies from linked().
+def grow_from_scan(+size: W.Code,+image: W.Code,ok: {O.finish(nested(scan_code())) == answer() : W.Flow}) ->
+  {P.path(W.limited(first(self_code(),size,image),O.start(saved(),rows(1n)),0n,1n)) ==
+   from_size(size,owner(),saved(),rows(17n),1n,0n,1n,W.scratch()) : W.Flow}:
+  call_to_size(self_code(),size,image,self_from_scan(ok))
+
+def saved_alias(slot: W.Slot) -> Bool:
+  match slot:
+    case W.Flag{False{}}: True{}
+    case _: False{}
+
+def kept_frame(f: W.Flow) -> Bool:
+  match f:
+    case W.Run{ls,_,_}: saved_alias(W.get(ls,7n))
+    case _: False{}
+
+def dropped(same: {resumed(entry(),rows(17n)) == resumed(saved(),rows(17n)) : W.Flow}) -> Empty:
+  J.impossible((%same : {False{} == kept_frame(_) : Bool} {==}))
+
+def lost_write(same: {resumed(saved(),rows(1n)) == resumed(saved(),rows(17n)) : W.Flow}) -> Empty:
+  J.impossible((%same : {False{} == retained(_) : Bool} {==}))

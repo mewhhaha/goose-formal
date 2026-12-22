@@ -167,6 +167,9 @@ EDITS = (
     (INDEX, "grow fixed", "29030010ed15", "1a200110ed15", 0, [[6, 16], [9, 3]]),
     (INDEX, "grow fixed", "10ed15420052", "10ed15420051", 0, [[6, 17]]),
     (INDEX, "variable array", "42022102", "42012102", 1, [[7, 8]]),
+    # cc_self_run forwarding the parent leaves the scalar answer intact
+    # but deposits the false memo on row 9 instead of its element, row 6.
+    (2801, "grow fixed", "29030010f015", "1a200110f015", 1, [[6, 1], [9, 16]]),
     (2800, "grow fixed", "3602000b0b200321020c000b20020b",
      "1a1a010b0b200321020c000b20020b", 1, [[6, 1]]),
 )
@@ -201,6 +204,8 @@ def audit(cap, targets, profiles, paths, work, files, rules):
     terms = reference.declarations(book)
     assert {"linked", "recheck", "miss", "grow", "shrink", "cached", "image", "missing",
             "cut", "reread", "changed", "stale",
+            "kind__locals", "grow__locals", "link__scan", "forwarded", "delivered",
+            "self__from__scan", "call__to__size", "grow__from__scan", "dropped", "lost__write",
             "StageFrame_3a_stable", "StageFrame_3a_element", "StageFrame_3a_fallthrough"} <= terms.keys()
     print("Reference", reference.audit(work, book, target=True, contracts=True))
     audit_conditions(book, cap, rules)
@@ -243,7 +248,7 @@ def check(args, archive, work):
     subprocess.run([*command, "StageKind.bend", "-o", "Proof.bendtt"], cwd=work, env=env, check=True)
     assert kernel.digest(kernel.kernel_path().read_bytes()) == archive["bendtt"]["sha256"]
     kernel.kernel_check(work)
-    print("BendTT checked stage witnesses, frame, links and false-arm reread",
+    print("BendTT checked stage witnesses, frame, links, reread and conditional scan return",
           kernel.digest((work / "Proof.bendtt").read_bytes()))
     audit(cap, targets, profiles, paths, work, files, rules)
 
