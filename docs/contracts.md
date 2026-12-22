@@ -999,6 +999,46 @@ The fast scan regression checks both changed stores. The standalone
 `guarded_writes.py` also covers the padding skip, early return instead
 of break, wrong memo read and stale setter flag.
 
+### The remaining decoded caller in #159
+
+The optional [stage test](../tests/stage_kind.py) uses the pinned
+`build/extract` and both modules above. Supply the ordinary group
+directory, its recorded manifest hash and the compiler-profile module.
+
+```sh
+python3 tests/stage_kind.py "$dir/module.json" --checkout "$SELFHOST/.." \
+  --expect-manifest "$manifest_sha" --page-wasm "$page_wasm"
+```
+
+`codegen_c.goose:398` (root 639234, Wasm 2568) inlines `cc_kind`.
+A negative key returns zero. Grow and grow-shrink arrays call
+`cc_self_run` (2801). Only a false result reaches `cc_size_class` (2797)
+on the element read from the **returned** receiver. The other path calls
+`cc_image_type` (2798). Both optimized modules have the same 610
+instruction bytes and linked bodies. The test checks the full encoding
+and links, 26 runtime cases twice per profile and seven altered copies
+per profile. One edit changes only a memo write.
+
+[StageFrame](../tests/StageFrame.bend) proves a successful self query
+preserves the row count and all cells except columns 24 and 25. This
+transports ranked layout to the selected element after a false reply.
+[StageKind](../tests/StageKind.bend) proves the linked branch structure
+for arbitrary budgets. For a live caller row and a false self reply,
+`recheck` connects the entry's selected layout condition to the size
+gate at slots 14 and 15 on the returned table. Five concrete witnesses
+compare the extracted model, the captured IR and the IR with call
+checks enabled. Each compares both the result and the updated receiver.
+Only the empty-table witness also evaluates the whole Wasm interpreter.
+
+**No new receipt.** `GuardScanCode.runner` selects the terminal
+`cc_self_run` call in `cc_run_reference`. Here the call continues into
+an `If32` whose false arm loads the element and calls the size query.
+Direct reduction of the grow witness exhausted BendTT fuel. The next
+proof must carry the returned table through the call continuation and
+compose the remaining size and image paths with the caller's exits.
+The universal source, call and machine laws remain open. The group and
+compiler plan are unchanged.
+
 ### Conditional execution of the other guarded loops
 
 After replaying the group, use the same module archive for two separate
