@@ -23,13 +23,13 @@ def call(site: W.Code,body: W.Code) -> W.Code:
     case _: W.exhausted()
 
 def whole(body: W.Code) -> W.Code:
-  +main = A.body(T.code())
+  +main = A.body(C.runner())
   op = call(A.after(41n,main),body)
   W.Block{A.take(41n,main,op),last()}
 
 def linked(+depth: Nat,+visits: Nat) ->
-  {W.embedded(T.code(),T.queries(),depth,visits) == whole(C.whole(C.size(depth,visits))) : W.Code}:
-  %C.linked(depth,visits) : {W.embedded(T.code(),T.queries(),depth,visits) == whole(_) : W.Code}
+  {W.embedded(C.runner(),T.queries(),depth,visits) == whole(C.whole(C.size(depth,visits))) : W.Code}:
+  %C.linked(depth,visits) : {W.embedded(C.runner(),T.queries(),depth,visits) == whole(_) : W.Code}
   {==}
 
 def budget(+depth: Nat,+visits: Nat) ->
