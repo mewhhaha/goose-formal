@@ -2,6 +2,7 @@ name: Proof gate
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, converted_to_draft, ready_for_review]
   push:
     branches: [main]
 
@@ -30,6 +31,7 @@ defaults:
 jobs:
   readiness:
     name: Readiness
+    if: ${{ !(github.event_name == 'pull_request' && github.event.action != 'ready_for_review' && github.event.pull_request.draft == true) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     outputs:
@@ -49,7 +51,8 @@ jobs:
       - &setup
         id: setup
         uses: ./goose-formal/.github/actions/proof-setup
-      - name: Test the partition and rejection paths
+      - &plan
+        name: Test the partition and rejection paths
         id: plan
         run: |
           python3 tests/ci_bootstrap.py
@@ -87,6 +90,7 @@ jobs:
   compiler_parts:
     name: ${{ matrix.shard }}
     needs: readiness
+    if: needs.readiness.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     strategy:
@@ -129,7 +133,7 @@ jobs:
   compiler:
     name: Compiler
     needs: [readiness, compiler_parts]
-    if: always()
+    if: &require_proofs always() && !(github.event_name == 'pull_request' && github.event.action != 'ready_for_review' && github.event.pull_request.draft == true)
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env: *consumer
@@ -158,6 +162,7 @@ jobs:
   regression_parts:
     name: ${{ matrix.shard }}
     needs: readiness
+    if: needs.readiness.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     strategy:
@@ -192,7 +197,7 @@ jobs:
   regression:
     name: Regression
     needs: [readiness, regression_parts]
-    if: always()
+    if: *require_proofs
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env: *consumer
@@ -217,3 +222,53 @@ jobs:
           CI_SHARD_OUTPUTS: ${{ toJSON(needs.regression_parts.outputs) }}
         run: python3 tools/ci_timing.py regression-gate python3 tools/ci_gate.py check regression
       - *space
+
+  feedback:
+    name: Draft feedback (no proofs)
+    if: github.event_name == 'pull_request' && github.event.action != 'ready_for_review' && github.event.pull_request.draft == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - name: Verify the proposed merge
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$BASE $CHANGE_HEAD"
+          echo "Draft feedback only for $GITHUB_SHA tree $(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_STEP_SUMMARY"
+          echo "Mark ready for the full compiler and regression suites." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12.14'
+      - *plan
+
+  policy:
+    name: PR verification policy
+    if: always() && github.event_name == 'pull_request'
+    needs: [feedback, readiness, compiler_parts, regression_parts, compiler, regression]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require complete proof results
+        working-directory: .
+        env:
+          PR_ACTION: ${{ github.event.action }}
+          DRAFT: ${{ toJSON(github.event.pull_request.draft) }}
+          FEEDBACK: ${{ needs.feedback.result }}
+          READY: ${{ needs.readiness.result }}
+          COMPILER_PARTS: ${{ needs.compiler_parts.result }}
+          REGRESSION_PARTS: ${{ needs.regression_parts.result }}
+          COMPILER: ${{ needs.compiler.result }}
+          REGRESSION: ${{ needs.regression.result }}
+        run: |
+          set -euo pipefail
+          echo "PR action=$PR_ACTION draft=$DRAFT run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT"
+          echo "base=$BASE head=$CHANGE_HEAD merge=$GITHUB_SHA"
+          if [[ "$DRAFT" != false || "$PR_ACTION" == converted_to_draft ]]; then
+            echo "::error::Draft feedback cannot authorize a merge. Mark ready to run both proof suites."
+            exit 1
+          fi
+          test "$FEEDBACK" = skipped
+          for result in "$READY" "$COMPILER_PARTS" "$REGRESSION_PARTS" "$COMPILER" "$REGRESSION"; do
+            test "$result" = success
+          done

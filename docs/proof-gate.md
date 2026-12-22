@@ -1,10 +1,40 @@
 # Running and reviewing the proof gate
 
-The required results are **Regression** and **Compiler**. Readiness checks
-the proposed merge, tool bootstrap and a small Wasm proof. It cannot establish
-either final result. A pull request must test the synthetic merge with the
-event's exact base and head as parents. Compare its tree with the actual
-main push, which runs the complete gate on that commit again.
+The project requires **Compiler**, **Regression** and **PR verification policy**
+before merging a ready PR. Contributors check this manually. GitHub does
+not enforce these results on main. Collaborators with write access can
+merge manually or push directly without waiting for verification. Every
+push to main triggers the full proof gate on the pushed commit.
+
+## Draft feedback
+
+Opening, reopening or updating a draft, or converting a PR to draft,
+runs **Draft feedback (no proofs)**. It checks the prospective merge
+parents, runs the readiness unit tests and generates the two matrices.
+It publishes no tools or receipts. **PR verification policy** deliberately
+fails on drafts. A successful feedback job cannot authorize a merge.
+
+## Checking a ready PR
+
+1. Marking ready starts a new full run even at the same head SHA. Opening,
+   reopening and updating a ready PR also run the full gate. Record the
+   newest relevant event and its new run ID. A rerun of an older event is
+   insufficient. PR concurrency requests cancellation of superseded runs.
+2. Confirm the PR is still open, ready and targeting main. Match the
+   policy log's event, base, head and prospective merge to the live PR and
+   current main tip. Check the merge parents in base, head order and compare
+   the checked tree with the reviewed tree. Review changes to the workflow
+   itself independently. The policy sees an event snapshot, not live state.
+3. Check the latest attempt of that run. Require actual success for
+   Readiness, all ten compiler and ten regression shards, Compiler,
+   Regression and PR verification policy. Only draft feedback should be
+   skipped. Missing, skipped, cancelled or failed proof jobs cannot count.
+   Never combine jobs or artifacts across runs or attempts.
+4. Immediately before merging, recheck the live PR state, latest event,
+   revisions and results. If anything changed, stop and require fresh
+   evidence. After merging, compare the actual main tree with the tested
+   tree and verify all 23 proof jobs on the push. Both PR-only jobs are
+   excluded on main.
 
 ## Work and evidence
 
