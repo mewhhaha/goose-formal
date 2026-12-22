@@ -18,6 +18,9 @@ SPANS = (("borrow", 297, 374, 3), ("flag", 376, 399, 3),
          ("mark", 3390, 3497, 5), ("clear", 6408, 6518, 5),
          ("erase", 6212, 6317, 5), ("retest", 6319, 6408, 4),
          ("guarded", 6317, 6519, 9))
+OPERANDS = (("wordindex", 1417, 1424, 0), ("masks", 2888, 2911, 0),
+            ("datahead", 6319, 6366, 3), ("guardtail", 6366, 6408, 1),
+            ("summaryhead", 6408, 6455, 3), ("prestore", 6455, 6515, 2))
 
 
 def expressions(ir, src, lines):
@@ -142,7 +145,7 @@ def expressions(ir, src, lines):
     return result
 
 
-def windows(raw):
+def windows(raw, operands=False):
     binary = layout.layout(raw)
     reader, sig, _ = binary.body(INDEX)
     assert sig == (b"\x7f\x7e\x7f", b"")
@@ -155,6 +158,14 @@ def windows(raw):
     assert whole.count("W.Set{4n}") == 1
     tail = whole.split("W.Set{4n}")[1]
     assert "W.Tee{4n}" not in tail and "W.Ones64{4n}" not in tail
+    if operands:
+        # Conservative byte test for local.set / local.tee, including
+        # the first seven bits of a padded local index. No gap execution.
+        for local, start in ((12, 1424), (13, 2901), (14, 2911)):
+            assert code[start-2:start] == bytes([0x21, local])
+            assert not any(code[i] in (0x21, 0x22) and code[i+1] & 127 == local
+                           for i in range(start, 6515))
+        assert code[6515:6518] == b"\x37\x03\x00"
     # Only the inline header path is claimed. The alternate header helper
     # stays a DeadCall and the bounds-failure handler stays an Abort.
     resolver, sig, child = binary.body(3069)
@@ -168,7 +179,7 @@ import ./Semantics.bend as S
 import ./Encode.bend as E
 
 """ + body.declaration(3069)
-    for name, lo, hi, count in SPANS:
+    for name, lo, hi, count in SPANS + (OPERANDS if operands else ()):
         calls = []
 
         def link(index):
@@ -201,12 +212,13 @@ def {name}links() ->
     return text, code, child
 
 
-def audit(defs, code):
+def audit(defs, code, operands=False):
     # Check both statements against the actual spans. All three
     # occurrences of the reload must equal the same checked quote.
     index = kernel.constructor("Wasm_3a_Groups", kernel.nat(125), kernel.nat(23))
     link = kernel.constructor("Encode_3a_Link", index, kernel.nat(2), "Target_3a_callee3069")
-    for name, lo, hi, count in (*SPANS, ("flag", 3499, 3522, 3), ("flag", 6521, 6544, 3)):
+    spans = (*SPANS, ("flag", 3499, 3522, 3), ("flag", 6521, 6544, 3))
+    for name, lo, hi, count in spans + (OPERANDS if operands else ()):
         label = "Target_3a_" + name
         wire = kernel.vector(map(kernel.nat, code[lo:hi]))
         wire_type = f"{{(Encode_3a_emit {label} (.Nil, ())) == {wire} : (List -.Q2 -Nat)}}"
@@ -217,23 +229,27 @@ def audit(defs, code):
         assert defs[label + "links"].startswith(f"{label}links : {link_type} =\n")
 
 
-def prove(modules, work, terms):
-    target, code, _ = windows(modules[0])
+def prove(modules, work, terms, operands=False):
+    target, code, _ = windows(modules[0], operands)
     for stem in (*reference.LIBRARIES["source"], *reference.LIBRARIES["wasm"],
                  *reference.LIBRARIES["store"], "SelectedFlow"):
         shutil.copyfile(ROOT / "src" / (stem + ".bend"), work / (stem + ".bend"))
     (work / "Target.bend").write_text(target + terms)
     shutil.copyfile(HERE / "LifeKeyFrame.bend", work / "LifeKeyFrame.bend")
-    (work / "Verify.bend").write_text("import Base\nimport ./LifeKeyFrame.bend as F\n")
+    imports = "import Base\nimport ./LifeKeyFrame.bend as F\n"
+    if operands:
+        shutil.copyfile(HERE / "LifeStore.bend", work / "LifeStore.bend")
+        imports += "import ./LifeStore.bend as L\n"
+    (work / "Verify.bend").write_text(imports)
     subprocess.run(["bend", "Verify.bend", "-o", "Proof.bendtt"], cwd=work, check=True)
     kernel.kernel_check(work)
     book = (work / "Proof.bendtt").read_text()
     defs = reference.declarations(book)
     for raw in modules:
-        quoted, instructions, child = windows(raw)
+        quoted, instructions, child = windows(raw, operands)
         assert (quoted, instructions) == (target, code)
         kernel.audit_encoding(book, raw, child, 3069)
-        audit(defs, instructions)
+        audit(defs, instructions, operands)
     for name in ("address", "past", "setaddress", "clearaddress", "prior", "marked", "cleared",
                  "setmatch", "clearmatch", "apart", "physical", "snapshot", "overlap", "stale",
                  "staleset", "staleclear", "otherbit", "lastbit", "sourceother", "sourcelast",
@@ -251,6 +267,14 @@ def prove(modules, work, terms):
     assert code[6220:6223] == b"\x41\xa8\x0e" and code[6416:6419] == b"\x41\xc0\x0e"
     reject("changed erase bytes", audit, defs, code[:6220] + code[6416:6419] + code[6223:])
     reject("changed retest bytes", audit, defs, code[:6403] + b"\x01" + code[6404:])
+    if operands:
+        for name in ("computed", "stored", "datahead", "retested", "summaryhead", "pending",
+                     "unkeyed", "physical", "agrees"):
+            assert "LifeStore_3a_" + name in defs
+        for name, pos, before, after in (("wordindex", 1420, 6, 5), ("masks", 2906, 63, 62)):
+            assert code[pos-1:pos+1] == bytes([0x42, before])
+            reject("changed " + name + " bytes", audit, defs, code[:pos] + bytes([after]) + code[pos+1:], True)
+        print("Checked six additional spans through byte 6514 and two changed constants")
     print("BendTT", kernel.digest(book.encode()), reference.audit(work, book, target=True, contracts=False))
     print("Checked nine spans in both profiles and eight encoding rejections")
 
@@ -287,7 +311,9 @@ if __name__ == "__main__":
     parser.add_argument("--checkout", type=Path, required=True)
     parser.add_argument("--hosted", type=Path, required=True)
     parser.add_argument("--expect-manifest", required=True)
+    parser.add_argument("--store-operands", action="store_true",
+                        help="Also check the last-bit path up to the pending summary store")
     args = parser.parse_args()
     modules, terms = inputs(args.module.resolve(), args.checkout, args.hosted, args.expect_manifest)
     with tempfile.TemporaryDirectory() as temp:
-        prove(modules, Path(temp), terms)
+        prove(modules, Path(temp), terms, args.store_operands)
