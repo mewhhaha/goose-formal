@@ -6,6 +6,22 @@ import ./Wasm.bend as W
 import ./Target.bend as T
 import ./CodeSplit.bend as A
 
+# In cc_run_reference the fourth short-circuit arm ends with the
+# two-argument call to cc_self_run. Its own call to the scan is still
+# selected below. Neither selection substitutes for proving linkage.
+def arm(site: W.Code) -> W.Code:
+  match site:
+    case W.If32{yes,W.Step{W.False32{},W.End{}},W.Step{W.Set{2n},W.Step{W.Br{0n},W.End{}}}}: yes
+    case _: W.exhausted()
+
+def caller(site: W.Code) -> W.Code:
+  match site:
+    case W.Call{_,2n,child,W.End{}}: child
+    case _: T.code()
+
+def runner() -> W.Code:
+  caller(A.after(40n,arm(A.after(6n,A.body(T.code())))))
+
 # A standalone scan saves the receiver before probing the memo. The
 # array wrapper loads it twice and invokes the scan at its final call.
 # This selects only a candidate. The linkage proofs reconstruct the
@@ -17,8 +33,8 @@ def select(root: W.Code,op: W.Code,site: W.Code) -> W.Code:
     case _ _: W.exhausted()
 
 def raw() -> W.Code:
-  +entry = A.body(T.code())
-  select(T.code(),A.after(2n,entry),A.after(41n,entry))
+  +entry = A.body(runner())
+  select(runner(),A.after(2n,entry),A.after(41n,entry))
 
 def main() -> W.Code:
   A.body(raw())

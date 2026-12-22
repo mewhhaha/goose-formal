@@ -1272,6 +1272,11 @@ def compiler_runtime(name, folder):
         import clone_writes
         for test in (clone_capture, clone_links, clone_conditions, clone_layout, clone_writes):
             test.check(folder)
+    elif name == "cc_run_reference":
+        import guard_links
+        import run_reference
+        guard_links.check(folder)
+        run_reference.check(folder)
     elif name == "cc_self_run":
         import guard_links
         import guarded_layout
