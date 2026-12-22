@@ -35,8 +35,7 @@ def phase(name, *, proof=None, case=None):
                     line = f"elaboration {split}\nkernel {elapsed - split}\n"
             with open(output, "ab", buffering=0) as stream:
                 stream.write(line.encode("ascii"))
-            # Emit the existing plan ID in one short log write per case.
-            # Keep these overlapping durations out of the phase totals.
+            # Emit each case ID in one short write without counting its time twice.
             if case and re.fullmatch(r"[a-zA-Z0-9_]{1,96}:[a-zA-Z0-9_]{1,96}", case):
                 os.write(2, f"case-ns {name} {case} {elapsed}\n".encode("ascii"))
         except OSError:

@@ -15,7 +15,9 @@ HOSTED = "573cf093da0db2a57d485d87bf902c9bfafa98899faf4bb4de9a4e4386f767f7"
 BODY = "967931af82e1ed3b07890f4b5fe21485ba54b6ea89d2f161833630a9473011b7"
 RESOLVER = "559adee83d43705d672b8dfd71a99cbb10b75bd4a0df5aa5ebefe36464573e6e"
 SPANS = (("borrow", 297, 374, 3), ("flag", 376, 399, 3),
-         ("mark", 3390, 3497, 5), ("clear", 6408, 6518, 5))
+         ("mark", 3390, 3497, 5), ("clear", 6408, 6518, 5),
+         ("erase", 6212, 6317, 5), ("retest", 6319, 6408, 4),
+         ("guarded", 6317, 6519, 9))
 
 
 def expressions(ir, src, lines):
@@ -81,13 +83,28 @@ def expressions(ir, src, lines):
         decl = nodes[node]
         init = p.term(decl["right"], scope)
         bindings.append((p.bind(fn, decl, 10, scope), init))
+
+    def let(label, expr, values):
+        for slot, init in reversed(values):
+            expr = f"G.Let{{{slot}n,{init},{expr}}}"
+        return f"\ndef {label}() -> G.Expr:\n  {expr}\n"
+
+    bit = nodes[243651]
+    at(bit, 2522, "bit")
+    assert nodes[243646]["next"] == bit["id"] and bit["next"] == 243659
+    init = p.term(bit["right"], scope)
+    data = bindings[:2] + [(p.bind(fn, bit, 10, scope), init)]
     for node, line, tag, op, label in ((243716, 2527, 32, "S.BitOr{64n}", "setword"),
-                                       (243834, 2544, 31, "S.AndNot64{}", "clearword")):
+                                      (243834, 2544, 31, "S.AndNot64{}", "clearword"),
+                                      (243818, 2543, 31, "S.AndNot64{}", "erasebit")):
         action = nodes[node]
         at(action, line, "|=" if tag == 32 else "&=")
         assert (action["kind"], action["integer"], action["symbol"]) == (36, tag, -1)
         entry = nodes[action["left"]]
-        words = table(entry, 89, "live_holder_words", 1856, line)
+        summary = node != 243818
+        ordinal, name, offset = ((89, "live_holder_words", 1856) if summary
+                                 else (88, "live_holder_bits", 1832))
+        words = table(entry, ordinal, name, offset, line)
         assert (words["stride"], words["row"]) == (8, 9)
         index = p.row_key(entry, scope)
         operand = nodes[action["right"]]
@@ -100,12 +117,28 @@ def expressions(ir, src, lines):
             operand = nodes[operand["left"]]
         assert operand["type_id"] == 9
         value = p.term(operand["id"], scope)
-        assert value == "G.Name{5n}"
-        old = f"G.Column{{G.Member{{0n,89n}},G.Pair{{{index},G.Integer{{0n}}}}}}"
-        expr = f"G.Binary{{{op},{old},{value}}}"
-        for slot, init in reversed(bindings):
-            expr = f"G.Let{{{slot}n,{init},{expr}}}"
-        result += f"\ndef {label}() -> G.Expr:\n  {expr}\n"
+        assert value == ("G.Name{5n}" if summary else "G.Name{6n}")
+        old = f"G.Column{{G.Member{{0n,{ordinal}n}},G.Pair{{{index},G.Integer{{0n}}}}}}"
+        result += let(label, f"G.Binary{{{op},{old},{value}}}", bindings if summary else data)
+
+    # The test following &= reads the same field and index from the post-state.
+    branch = nodes[nodes[243818]["next"]]
+    at(branch, 2544, "if")
+    assert (branch["kind"], branch["id"], branch["third"]) == (27, 243835, -1)
+    body = nodes[branch["right"]]
+    assert (body["kind"], body["first"], nodes[243834]["next"]) == (11, 243834, -1)
+    test = nodes[branch["left"]]
+    at(test, 2544, "==")
+    assert (test["kind"], test["type_id"], test["aux"], test["integer"],
+            test["symbol"]) == (19, 1, 9, 37, -1)
+    entry, zero = nodes[test["left"]], nodes[test["right"]]
+    assert table(entry, 88, "live_holder_bits", 1832, 2544)["row"] == 9
+    index = p.row_key(entry, scope)
+    assert index == p.row_key(nodes[nodes[243818]["left"]], scope) == "G.Name{3n}"
+    at(zero, 2544, "0")
+    assert (zero["kind"], zero["type_id"], zero["integer"]) == (12, 9, 0)
+    read = f"G.Column{{G.Member{{0n,88n}},G.Pair{{{index},G.Integer{{0n}}}}}}"
+    result += let("isempty", f"G.Binary{{S.Eq{{}},{read},{p.term(zero['id'], scope)}}}", bindings[:1])
     return result
 
 
@@ -163,6 +196,7 @@ def {name}links() ->
   {{==}}
 """
     assert code[3497:3522] == b"\x02\x40" + code[376:399]
+    assert code[6317:6319] == b"\x02\x40" and code[6402:6408] == b"\x42\x00\x51\x45\x0d\x00"
     assert code[6518:6544] == b"\x0b\x02\x40" + code[376:399]
     return text, code, child
 
@@ -202,15 +236,23 @@ def prove(modules, work, terms):
         audit(defs, instructions)
     for name in ("address", "past", "setaddress", "clearaddress", "prior", "marked", "cleared",
                  "setmatch", "clearmatch", "apart", "physical", "snapshot", "overlap", "stale",
-                 "staleset", "staleclear"):
+                 "staleset", "staleclear", "otherbit", "lastbit", "sourceother", "sourcelast",
+                 "remaining", "empty", "skip", "fallthrough", "stillbound", "survivor",
+                 "readback", "bothwords", "framed", "retained", "staleguard", "earlyclear"):
         assert "LifeKeyFrame_3a_" + name in defs
-    # Change one local per span, independently of the module digest.
+    # Change local operands independently of the module digest.
     for name, pos, old in (("flag", 3500, 4), ("flag", 6522, 4),
-                           ("mark", 3481, 14), ("clear", 6499, 14)):
+                           ("mark", 3481, 14), ("clear", 6499, 14),
+                           ("erase", 6298, 13), ("retest", 6388, 12)):
         assert code[pos-1:pos+1] == bytes([0x20, old])
-        reject("changed " + name + " bytes", audit, defs, code[:pos] + bytes([old-1]) + code[pos+1:])
+        new = 13 if name == "retest" else old - 1
+        reject("changed " + name + " bytes", audit, defs, code[:pos] + bytes([new]) + code[pos+1:])
+    # Redirect the data access to the real summary field, then change the guard literal.
+    assert code[6220:6223] == b"\x41\xa8\x0e" and code[6416:6419] == b"\x41\xc0\x0e"
+    reject("changed erase bytes", audit, defs, code[:6220] + code[6416:6419] + code[6223:])
+    reject("changed retest bytes", audit, defs, code[:6403] + b"\x01" + code[6404:])
     print("BendTT", kernel.digest(book.encode()), reference.audit(work, book, target=True, contracts=False))
-    print("Checked six spans in both profiles and four changed-local rejections")
+    print("Checked nine spans in both profiles and eight encoding rejections")
 
 
 def inputs(module, checkout, hosted, expected):

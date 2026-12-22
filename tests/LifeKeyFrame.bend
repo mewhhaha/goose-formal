@@ -17,9 +17,12 @@ def receiver(v: Nat,w: Nat) -> W.Slot:
   ys : W.Slot = W.Rows{88n,8n,W.Column{0n,0n,W.Word{},W.Unknown{}},[[w]]}
   W.Record{128n,0n,W.Cell{1320n,W.Inline{k},W.Cell{1856n,W.Inline{ys},W.Unknown{}}}}
 
-def bound(v: Nat,+w: Nat,i: Nat) -> W.Flow:
-  ls : W.Locals = W.SetAt{1n,W.Long{i},W.SetAt{0n,receiver(v,w),W.BaseLocals{}}}
+def borrow(r: W.Slot,w: Nat,i: Nat) -> W.Flow:
+  ls : W.Locals = W.SetAt{1n,W.Long{i},W.SetAt{0n,r,W.BaseLocals{}}}
   F.path(W.exec(T.borrow(),W.Run{ls,W.EmptyStack{},W.Revising{W.Saved{},[[w]],0n,W.Unknown{}}},0n))
+
+def bound(v: Nat,+w: Nat,i: Nat) -> W.Flow:
+  borrow(receiver(v,w),w,i)
 
 def locals(f: W.Flow) -> W.Locals:
   match f:
@@ -92,7 +95,7 @@ def apart(+prefix: List<&2,Nat>,+v: Nat,+gap: List<&2,Nat>,+old: List<&2,Nat>,
   %atbyte(prefix,v,later) : {S.word(W.byte(M.append(prefix,v <> later),S.count(prefix))) == S.word(_) : S.Value}
   {==}
 
-# The concrete words 0 and 1 have seven high zero bytes.
+# The concrete words 0 through 3 have seven high zero bytes.
 def word(v: Nat) -> List<&2,Nat>:
   v <> S.zero_rows(7n)
 
@@ -171,4 +174,163 @@ def staleset() ->
 
 def staleclear() ->
   {S.bitmap_valid([[0n]],[[1n]],0n) == False{} : Bool}:
+  {==}
+
+# Lines 2543–2545 on the selected clear path. Use one writable inline
+# table throughout. The key and summary have distinct read-only backing.
+def holder(v: Nat,w: Nat,at: Nat) -> W.Slot:
+  k : W.Slot = W.Rows{64n,21n,W.ReadOnly{W.Column{20n,5n,W.Boolean{},W.Unknown{}}},keys(v)}
+  +cols : W.Slot = W.Column{0n,0n,W.Word{},W.Unknown{}}
+  data : W.Slot = W.Rows{88n,8n,cols,[[w]]}
+  summary : W.Slot = W.Rows{96n,8n,W.ReadOnly{cols},[[1n]]}
+  W.Record{128n,at,W.Cell{1320n,W.Inline{k},W.Cell{1832n,W.Inline{data},W.Cell{1856n,W.Inline{summary},W.Unknown{}}}}}
+
+# Keep local 4 and the very same Revising state from the borrow.
+# Supply word = 0 and bit = 1 across the unproved intervening gap.
+def erase(f: W.Flow) -> W.Flow:
+  match f:
+    case W.Run{saved,W.EmptyStack{},st}:
+      ready : W.Locals = W.SetAt{13n,W.Long{1n},W.SetAt{12n,W.Long{0n},saved}}
+      F.path(W.exec(T.erase(),W.Run{ready,W.EmptyStack{},st},0n))
+    case _: W.Trap{}
+
+def erased(v: Nat,+w: Nat) -> W.Flow:
+  erase(borrow(holder(v,w,0n),w,0n))
+
+# Normal form after the store. Keep even the shadowed locals and old
+# descriptor. Reads of the payload must use the current Revising rows.
+def saved(+v: Nat,+w: Nat,+next: Nat) -> W.Flow:
+  +cols : W.Slot = W.Column{0n,0n,W.Word{},W.Unknown{}}
+  args : W.Locals = W.SetAt{1n,W.Long{0n},W.SetAt{0n,holder(v,w,0n),W.BaseLocals{}}}
+  +flag : W.Slot = W.Column{20n,5n,W.Boolean{},W.Unknown{}}
+  keyslice : W.Slot = W.Rows{64n,21n,W.ReadOnly{flag},keys(v)}
+  ptr = W.row_pointer(64n,21n,flag,keys(v),0n)
+  start : W.Locals = W.SetAt{4n,ptr,W.SetAt{12n,keyslice,W.SetAt{4n,holder(v,w,1320n),args}}}
+  ready : W.Locals = W.SetAt{13n,W.Long{1n},W.SetAt{12n,W.Long{0n},start}}
+  header : W.Locals = W.SetAt{15n,W.Rows{88n,8n,cols,[[w]]},W.SetAt{3n,holder(v,w,1832n),ready}}
+  addr : W.Slot = W.Existing{0n,W.RowData{8n,cols},0n}
+  ls : W.Locals = W.SetAt{15n,W.Long{next},W.SetAt{3n,addr,header}}
+  W.Run{ls,W.EmptyStack{},W.Revising{W.Saved{},[[next]],0n,W.Unknown{}}}
+
+def otherbit(+v: Nat) -> {saved(v,3n,2n) == erased(v,3n) : W.Flow}: {==}
+def lastbit(+v: Nat) -> {saved(v,1n,0n) == erased(v,1n) : W.Flow}: {==}
+
+def projected(v: Nat,w: Nat,s: Nat) -> S.Value:
+  S.Good{S.Field{60n,S.Table{keys(v)},S.Field{88n,S.Table{[[w]]},S.Field{89n,S.Table{[[s]]},S.EmptyRecord{}}}}}
+
+def holderrecord(v: Nat,w: Nat) -> S.Value:
+  projected(v,w,1n)
+
+def erasedrecord(v: Nat,+w: Nat) -> S.Value:
+  +initial = holderrecord(v,w)
+  S.update(S.set_word([[w]],0n,0n,scalar(T.erasebit(),initial)),initial,88n)
+
+# Observe the br_if at 6406 before the optional second store. Jump 0
+# skips the summary. Fallthrough enters the summary at byte 6408.
+def decision(f: W.Flow) -> S.Value:
+  match f:
+    case W.Jump{0n,_,W.Revising{W.Saved{},xs,0n,W.Unknown{}}}:
+      S.Good{S.Pair{S.Bit{False{}},S.Table{xs}}}
+    case W.Run{_,W.EmptyStack{},W.Revising{W.Saved{},xs,0n,W.Unknown{}}}:
+      S.Good{S.Pair{S.Bit{True{}},S.Table{xs}}}
+    case _: S.Fault{}
+
+def testword(f: W.Flow) -> S.Value:
+  decision(F.path(W.exec(T.retest(),f,0n)))
+
+def sourceother(+v: Nat) -> {holderrecord(v,2n) == erasedrecord(v,3n) : S.Value}: {==}
+def sourcelast(+v: Nat) -> {holderrecord(v,0n) == erasedrecord(v,1n) : S.Value}: {==}
+
+def wanted(+post: S.Value) -> S.Value:
+  S.apply(~S.pair,scalar(T.isempty(),post),S.member(post,88n))
+
+def remaining(v: Nat) ->
+  {testword(saved(v,3n,2n)) == S.Good{S.Pair{S.Bit{False{}},S.Table{[[2n]]}}} : S.Value}: {==}
+
+def empty(v: Nat) ->
+  {testword(saved(v,1n,0n)) == S.Good{S.Pair{S.Bit{True{}},S.Table{[[0n]]}}} : S.Value}: {==}
+
+def skip(+v: Nat) ->
+  {testword(erased(v,3n)) == wanted(erasedrecord(v,3n)) : S.Value}:
+  %otherbit(v) : {testword(_) == wanted(erasedrecord(v,3n)) : S.Value}
+  %sourceother(v) : {testword(saved(v,3n,2n)) == wanted(_) : S.Value}
+  remaining(v)
+
+def fallthrough(+v: Nat) ->
+  {testword(erased(v,1n)) == wanted(erasedrecord(v,1n)) : S.Value}:
+  %lastbit(v) : {testword(_) == wanted(erasedrecord(v,1n)) : S.Value}
+  %sourcelast(v) : {testword(saved(v,1n,0n)) == wanted(_) : S.Value}
+  empty(v)
+
+def staleguard(+v: Nat) ->
+  {S.binary(S.Ne{},S.Exact{},scalar(T.isempty(),holderrecord(v,1n)),S.first(wanted(erasedrecord(v,1n))))
+    == S.bit(True{}) : S.Value}:
+  %sourcelast(v) : {S.binary(S.Ne{},S.Exact{},scalar(T.isempty(),holderrecord(v,1n)),S.first(wanted(_)))
+    == S.bit(True{}) : S.Value}
+  {==}
+
+# Execute the entire original block, including its branch target, only
+# with a surviving bit. No rebinding or state substitution on this path.
+def survived(f: W.Flow) -> W.Flow:
+  F.path(W.exec(T.guarded(),f,0n))
+
+def stillbound(+v: Nat) ->
+  {W.get(locals(survived(erased(v,3n))),4n) ==
+    W.row_pointer(64n,21n,W.Column{20n,5n,W.Boolean{},W.Unknown{}},keys(v),0n) : W.Slot}:
+  %otherbit(v) : {W.get(locals(survived(_)),4n) ==
+    W.row_pointer(64n,21n,W.Column{20n,5n,W.Boolean{},W.Unknown{}},keys(v),0n) : W.Slot}
+  {==}
+
+def observedholder(+v: Nat) -> S.Value:
+  W.revision_result(reload(survived(erased(v,3n))),88n,holderrecord(v,3n))
+
+def survivor(+v: Nat) ->
+  {S.apply(~S.pair,S.bit(Nat.is_ne(v,0n)),holderrecord(v,2n)) == observedholder(v) : S.Value}:
+  %otherbit(v) : {S.apply(~S.pair,S.bit(Nat.is_ne(v,0n)),holderrecord(v,2n)) ==
+    W.revision_result(reload(survived(_)),88n,holderrecord(v,3n)) : S.Value}
+  {==}
+
+def flagged(+post: S.Value) -> S.Value:
+  S.apply(~S.pair,scalar(T.key(),post),post)
+
+def readback(+v: Nat) ->
+  {observedholder(v) == flagged(erasedrecord(v,3n)) : S.Value}:
+  %survivor(v) : {_ == flagged(erasedrecord(v,3n)) : S.Value}
+  %sourceother(v) : {S.apply(~S.pair,S.bit(Nat.is_ne(v,0n)),holderrecord(v,2n)) == flagged(_) : S.Value}
+  {==}
+
+# Independent flat bytes. Replacing [88,96) preserves both byte 84
+# and [96,104), as well as everything following the summary.
+def bothwords(+v: Nat,+tail: List<&2,Nat>) ->
+  {D.put_block(88n,word(2n),M.append(flat(v,3n),M.append(word(1n),tail))) ==
+    Some{M.append(flat(v,2n),M.append(word(1n),tail))} : Maybe<&2,List<&2,Nat>>}: {==}
+
+# For these two words bothwords proves all seven high bytes are zero.
+def frombytes(post: Maybe<&2,List<&2,Nat>>) -> S.Value:
+  match post:
+    case Some{+mem}: flagged(projected(W.byte(mem,84n),W.byte(mem,88n),W.byte(mem,96n)))
+    case None{}: S.Fault{}
+
+def framed(+v: Nat,+tail: List<&2,Nat>) ->
+  {observedholder(v) ==
+    frombytes(D.put_block(88n,word(2n),M.append(flat(v,3n),M.append(word(1n),tail)))) : S.Value}:
+  %survivor(v) : {_ == frombytes(D.put_block(88n,word(2n),M.append(flat(v,3n),M.append(word(1n),tail)))) : S.Value}
+  %Equal.sym(Maybe<&2,List<&2,Nat>>,D.put_block(88n,word(2n),M.append(flat(v,3n),M.append(word(1n),tail))),
+    Some{M.append(flat(v,2n),M.append(word(1n),tail))},bothwords(v,tail)) :
+    {S.apply(~S.pair,S.bit(Nat.is_ne(v,0n)),holderrecord(v,2n)) == frombytes(_) : S.Value}
+  {==}
+
+def validholder(+r: S.Value) -> S.Value:
+  S.bitmap(S.member(r,88n),S.member(r,89n),S.word(0n))
+
+def retained(+v: Nat) ->
+  {S.apply(~S.pair,validholder(holderrecord(v,3n)),validholder(S.second(observedholder(v)))) ==
+   S.Good{S.Pair{S.Bit{True{}},S.Bit{True{}}}} : S.Value}:
+  %survivor(v) : {S.apply(~S.pair,validholder(holderrecord(v,3n)),validholder(S.second(_))) ==
+    S.Good{S.Pair{S.Bit{True{}},S.Bit{True{}}}} : S.Value}
+  {==}
+
+def earlyclear(+v: Nat) ->
+  {validholder(S.update(S.table([[0n]]),S.second(observedholder(v)),89n)) == S.bit(False{}) : S.Value}:
+  %survivor(v) : {validholder(S.update(S.table([[0n]]),S.second(_),89n)) == S.bit(False{}) : S.Value}
   {==}

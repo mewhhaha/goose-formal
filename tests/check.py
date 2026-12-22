@@ -26,7 +26,7 @@ def configure(goosew, selfhost):
 
 
 def phase(name, *, case=None):
-    # Only phase labels, regression plan IDs and elapsed times are recorded.
+    # Only phase labels, case IDs and elapsed times are recorded.
     if name and os.environ.get("GOOXEDO_TIMING"):
         from tools.ci_timing import phase as timing
         return timing(name, case=case)
@@ -3880,16 +3880,21 @@ def core_checks(work):
 
 
 def arithmetic_checks(work):
-    word_operators()
-    signed_math(work)
-    signed_products(work)
-    signed_division(work)
-    unsigned_division(work)
-    decimal_digits(work)
-    bitmap_scans(work)
-    local_updates(work)
-    signed_index(work)
-    automatic_conditions(work)
+    # These serial intervals sum to the arithmetic total. Nested phases overlap.
+    def timed(check, *args):
+        with phase("arithmetic", case=f"arithmetic_checks:{check.__name__}"):
+            check(*args)
+
+    timed(word_operators)
+    timed(signed_math, work)
+    timed(signed_products, work)
+    timed(signed_division, work)
+    timed(unsigned_division, work)
+    timed(decimal_digits, work)
+    timed(bitmap_scans, work)
+    timed(local_updates, work)
+    timed(signed_index, work)
+    timed(automatic_conditions, work)
 
 
 def frontend_suite(work):
