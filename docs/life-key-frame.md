@@ -89,6 +89,34 @@ the data access to the summary field or change the tested zero to one.
 These are encoding checks. The stale-read and early-clear controls above
 are separate BendTT propositions.
 
+## Last-bit path up to the second store
+
+Append `--store-operands` to the command above for the additional
+[operand checks](../tests/LifeStore.bend). The original command keeps
+its own proof book. Both use the same body and ordinary `W.exec` limits.
+
+For cell zero and initial data and summary words both equal to 1, the
+new check executes the borrow and derives locals 12, 13 and 14 from
+bytes [1417,1424) and [2888,2911). It retains the shifted-word values
+produced by the Wasm instructions. The gaps receive only a syntactic
+check for assignments to those locals. The intervening allocation and
+control flow remain outside the proof.
+
+The same machine state flows through the data clear at [6212,6317).
+Inside the empty-stack block at 6317 the proof splits the guard at 6366
+and the summary calculation at 6455. It checks the entire state at each
+split. The zero data row falls through at 6408. Immediately before the
+`i64.store` at 6515, the stack contains zero above the address of the
+summary row at 96. The data row is still zero and local 4 retains the
+borrowed key. Two additional encoding checks change the word shift
+count and the group mask.
+
+The separate `physical` and `agrees` lemmas use those pending operands
+in a flat-memory calculation. The replacements at [88,96) and [96,104)
+preserve the key byte and any following bytes. The resulting flag and
+projected record agree with the two selected source updates. This
+calculation gives no Wasm execution credit for the second store.
+
 ## Remaining dependency
 
 The void update prefix rejects the row reference at node 243459. The
@@ -99,6 +127,15 @@ addresses packed record slices. Both holder arrays have inline dynamic
 headers and scalar elements. Function capture, table growth, general
 alias preservation and the paired update remain open. The three scan
 receipts are unchanged.
+
+More precisely, the summary address at 6515 is a read-only `Record`.
+The selected `Store64` rule for a revision needs an `Existing` address.
+The `unkeyed` lemma checks that making both scalar descriptors writable
+would give them identical row-zero handles even at distinct bases.
+What is missing is a checked transition that updates field 89 at row
+zero while retaining the already revised field 88 and the key from
+field 60. Replacing the single current row set at 6408 would discard
+the data update.
 
 A compiler-side option for review is to bind
 `let is_glob = l.cell_keys[cell].global;` at the current line 2502 after
