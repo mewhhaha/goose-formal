@@ -1029,7 +1029,8 @@ for arbitrary budgets. For a live caller row and a false self reply,
 gate at slots 14 and 15 on the returned table. Six concrete witnesses
 compare the extracted model, the captured IR and the IR with call
 checks enabled. Each compares both the result and the updated receiver.
-Only the empty-table witness also evaluates the whole Wasm interpreter.
+The empty-table witness and the two-row grow witness with initial
+flags 1 also check the complete framed Wasm result.
 
 `cut` isolates the `If32` after `cc_self_run` in the linked branch.
 Given the input locals, a live row and a resumed false reply, `reread`
@@ -1073,11 +1074,22 @@ Changing the branch depth to zero instead runs the image call and sets
 flags 4 on row 1. Replacing the final read with zero leaves the table
 intact but changes the result.
 
-**No new receipt.** The framed walk uses `W.allowance(code())`. Direct
-reduction of its equality to `W.scratch()` exhausted normal kernel fuel.
-That equality and the framed result for this grow input remain open,
-as do other size outcomes, the image exit and the universal source,
-call and machine laws. The group and compiler plan are unchanged.
+The framed walk computes its allowance from the entire linked caller,
+including the image arm that this input skips. `stage_frame` proves
+that the self and size calls pass on the allowance of the image arm.
+`image_fields_frame` follows both recursive child sites at each depth
+with one field visit. Together these give `grow_budget`, the equality
+of `W.allowance(code())` and `W.scratch()` at normal kernel fuel.
+As a separate control, `wrong_frame` rules out that equality when a
+synthetic 56-byte frame replaces the 48-byte default in the skipped arm.
+
+`grow_machine` uses that allowance and `grow_stack` to check the
+complete framed result for the input in `changed`. It returns 1 and
+the exact revised table with flags 17 on row 0.
+
+**No new receipt.** Other size outcomes, the image exit and universal
+source, call and machine laws remain open. The group and compiler plan
+are unchanged.
 
 ### Conditional execution of the other guarded loops
 

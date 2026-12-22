@@ -218,6 +218,9 @@ def audit(cap, targets, profiles, paths, work, files, rules):
             "probe__hit", "cached__jump", "cached__body",
             "size__zero", "size__branch", "leave__grow", "grow__exit",
             "prepend", "bypass", "grow__stack",
+            "stage__calls", "stage__frame", "self__frame", "scan__frame", "size__frame",
+            "image__layer", "image__fields__frame", "image__calls", "image__frame",
+            "grow__budget", "wrong__frame", "grow__machine",
             "GuardScanExecution_3a_execute", "GuardIteration_3a_loop",
             "StageFrame_3a_stable", "StageFrame_3a_element", "StageFrame_3a_fallthrough"} <= terms.keys()
     print("Reference", reference.audit(work, book, target=True, contracts=True))
@@ -261,7 +264,7 @@ def check(args, archive, work):
     subprocess.run([*command, "StageKind.bend", "-o", "Proof.bendtt"], cwd=work, env=env, check=True)
     assert kernel.digest(kernel.kernel_path().read_bytes()) == archive["bendtt"]["sha256"]
     kernel.kernel_check(work)
-    print("BendTT checked stage witnesses, frame, links, reread, nested scan and grow return",
+    print("BendTT checked stage witnesses, frame, links, reread, nested scan and framed grow return",
           kernel.digest((work / "Proof.bendtt").read_bytes()))
     audit(cap, targets, profiles, paths, work, files, rules)
 
