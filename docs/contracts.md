@@ -1016,8 +1016,9 @@ A negative key returns zero. Grow and grow-shrink arrays call
 on the element read from the **returned** receiver. The other path calls
 `cc_image_type` (2798). Both optimized modules have the same 610
 instruction bytes and linked bodies. The test checks the full encoding
-and links, 26 runtime cases twice per profile and seven altered copies
-per profile. One edit changes only a memo write.
+and links, 26 runtime cases twice per profile and eight altered copies
+per profile. Forwarding the parent instead of the element inside
+`cc_self_run` moves the false memo write while preserving the answer.
 
 [StageFrame](../tests/StageFrame.bend) proves a successful self query
 preserves the row count and all cells except columns 24 and 25. This
@@ -1040,11 +1041,22 @@ size body symbolic and retains the comparison and branch exits.
 `stale` rules out substituting the old state at size entry even though
 the key and scalar answer agree.
 
-**No new receipt.** The next step is to connect the actual optimized
-self call and its saved caller locals to this resumed frame. The size
-and image results still need to compose with the remaining exits.
-The universal source, call and machine laws remain open. The group
-and compiler plan are unchanged.
+On the two-row grow witness, `kind_locals` and `grow_locals` check
+the two optimized prefixes that populate the caller's saved locals.
+`link_scan` reconstructs the wrapper at call 2801, including its call
+to `cc_self_relative_image` (2800). `scan_body` checks that the proof
+helper selects the exact quoted body of 2800 under the caller's `If32`.
+`scan_result` applies the existing scan and loop proofs at depth 3
+with one visit, element 0 and no field nodes. The nested call returns
+false and changes the memo flags from 1 to 17. `grow_return` uses that
+result to resume the wrapper and caller and reach the size query on
+the revised rows. Separate controls distinguish losing the saved
+alias local and losing the memo write.
+
+**No new receipt.** This checks one grow witness through the self call.
+The size body remains symbolic. The size and image exits and the
+universal source, call and machine laws remain open. The group and
+compiler plan are unchanged.
 
 ### Conditional execution of the other guarded loops
 

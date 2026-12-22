@@ -14,10 +14,18 @@ def arm(site: W.Code) -> W.Code:
     case W.If32{yes,W.Step{W.False32{},W.End{}},W.Step{W.Set{2n},W.Step{W.Br{0n},W.End{}}}}: yes
     case _: W.exhausted()
 
+# In cc_stage_kind the array arm continues with an If32. Select only
+# the wrapper candidate. StageKind checks both call indices and bodies.
+def stage(site: W.Code) -> W.Code:
+  match site:
+    case W.Step{W.Get{0n},W.Step{W.Get{1n},W.Call{W.Groups{113n,21n},2n,child,W.If32{W.Step{W.True32{},W.End{}},_,_}}}}:
+      child
+    case _: T.code()
+
 def caller(site: W.Code) -> W.Code:
   match site:
     case W.Call{_,2n,child,W.End{}}: child
-    case _: T.code()
+    case _: stage(A.block(6n,A.block(8n,A.body(T.code()))))
 
 def runner() -> W.Code:
   caller(A.after(40n,arm(A.after(6n,A.body(T.code())))))
