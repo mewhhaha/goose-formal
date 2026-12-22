@@ -25,12 +25,11 @@ def configure(goosew, selfhost):
     sys.path.insert(0, str(ROOT))
 
 
-def phase(name):
-    # Keep local runs independent of the CI tools. Only fixed labels and
-    # elapsed times are recorded, including for expected rejections.
+def phase(name, *, case=None):
+    # Only phase labels, regression plan IDs and elapsed times are recorded.
     if name and os.environ.get("GOOXEDO_TIMING"):
         from tools.ci_timing import phase as timing
-        return timing(name)
+        return timing(name, case=case)
     from contextlib import nullcontext
     return nullcontext()
 
@@ -1426,9 +1425,10 @@ def compiler_examples(work, only=None):
 
     def runtime(item):
         name, folder = item
-        with phase("example-runtime"):
+        case = f"compiler_runtime:{name}"
+        with phase("example-runtime", case=case):
             compiler_runtime(name, folder)
-        return f"compiler_runtime:{name}"
+        return case
 
     if jobs > 1:
         from concurrent.futures import ThreadPoolExecutor
@@ -1441,9 +1441,10 @@ def compiler_examples(work, only=None):
         done = [runtime(item) for item in folders.items()]
     for name, check, *args in COMPILER_CASES:
         if only is None or name in only:
-            with phase("source-predicate" if check is source_predicate else "example-negatives"):
+            case = f"{check.__name__}:{name}"
+            with phase("source-predicate" if check is source_predicate else "example-negatives", case=case):
                 check(work, folders[name], *args)
-            done.append(f"{check.__name__}:{name}")
+            done.append(case)
     print(f"{len(folders)} compiler functions passed runtime checks against independent oracles")
     return folders, done
 
