@@ -886,13 +886,13 @@ child and a terminal byte array. They check that the child's word changes
 from 2 to 34 on a miss, that a stale hit at 18 survives, and that the
 parent's different answer does not affect either outcome.
 
-To check both predicates, their callees and the image queries that share
-these helpers, run
+To check the scan, both callers, their callees and the image queries
+that share these helpers, run
 
 ```sh
 src=../goose-to-wasm/selfhost
 ./gooxedo batch "$src/main.goose" examples/compiler.json \
-  --only cc_self_run --only cc_self_relative_image \
+  --only cc_run_reference --only cc_self_run --only cc_self_relative_image \
   --only cc_size_class --only root_struct_type \
   --only cc_memo_get2 --only cc_memo_set2 --only cc_memo_prepare \
   --only cc_image_type --only cc_variable_enum_image \
@@ -913,41 +913,91 @@ python3 tests/guarded_cases.py "$dir/module.json" cc_self_run
 python3 tests/guard_capture.py "$dir/function-713000"
 python3 tests/guard_links.py "$dir/function-713000"
 python3 tests/guard_links.py "$dir/function-713222"
+python3 tests/guard_links.py "$dir/function-713264"
 python3 tests/guarded_writes.py "$dir/function-713000"
 python3 tests/run_selection.py "$dir/function-713222"
+python3 tests/run_reference.py "$dir/function-713264"
+sha256sum "$dir/module.json" "$dir/function-713264/receipt.json"
+./gooxedo survey "$src/main.goose" --tree "$src" -O2 --json
 ```
 
-On the pinned compiler at `2ac9298`, the
-[26 roots from #159](../tests/guarded_callers.py) divide as follows.
-The batch and current replay checked eleven optimized bodies and 29 conditional
-caller–callee pairs. The table counts only the roots in the sample.
+At proof checkpoint `37a3aa1` on `fe6a5e5`, **three of the four decoded
+roots** in the [26-root sample from #159](../tests/guarded_callers.py)
+passed isolated local replay. The ordinary `-O2` group retained the
+original 11 bodies and 29 conditional pairs. With the new caller,
+`--require-current --check-group` replayed 12 bodies and matched **36
+distinct conditional caller–callee pairs** (29 retained and seven
+added), including nested calls. Two further pairs were unconditional.
+The 411-root compiler plan still needs full CI on the proposed merge.
 
-| First historical stop | Roots | Both projections and Wasm decoding | Optimized proof replay |
+| First historical stop | Roots | Both projections and Wasm decoding | Isolated optimized replay |
 | --- | ---: | ---: | ---: |
-| `cc_self_relative_image` | 15 | 4 | 2 |
+| `cc_self_relative_image` | 15 | 4 | 3 |
 | `cc_flat_relative_image` | 8 | 0 | 0 |
 | `cc_relative_tail_struct` | 2 | 0 | 0 |
 | `cc_variable_prefix_frame` | 1 | 0 | 0 |
+| Total | 26 | 4 | 3 |
 
-The proved roots are `cc_self_relative_image` and `cc_self_run`.
-`cc_run_reference` and `cc_stage_kind` still need caller proofs. The
-other eleven roots in that group reach separate restrictions on
-receiver updates, traversal, recursion or coercion.
+[`cc_run_reference`](../examples/memo/run_reference/conditions.json)
+(`codegen_c_storage.goose:130`, root 713264, Wasm index 2802) joins
+`cc_self_run` and `cc_self_relative_image`. Only `cc_stage_kind` (639234)
+decoded without a receipt. The other 22 roots still have projection
+gaps. The whole-tree Python surveys of the base and checkpoint were
+byte-identical, including diagnostics, at **418/2,803** projected roots.
+The previously reported recursive query binding gap for
+`cc_empty_global_owner_init` is outside this sample.
 
-The whole-tree Python survey (`./gooxedo survey "$src/main.goose" --tree
-"$src" -O2`) advanced from 412 projected roots at `fe83435` to 417 of
-2,803, with no losses. The extra root outside the sample,
-`cc_empty_global_owner_init`, still stops at recursive query binding
-when preparing Wasm goals.
+Both profiles used Goosew `2ac92981326333b71a1e6b3c911c69171c149cca`
+and Bend 2.0.41. The compiler profile separately replayed just the new
+caller locally with 32,768 maximum pages and `examples/selfhost.regions`.
+To reproduce that check with the pinned sibling checkout, use a fresh
+output directory.
 
-Six re-encoded scan changes fail their BendTT execution goals, including
-a changed padding skip, a return in place of a break, a stale setter flag
-and a lost update. The two changed caller bodies select a different mode
-or load the count in place of the element. The standard Wasm harness
-checks 182 calls across five functions and rejects 21 changed copies.
-Run `guarded_writes.py` as shown above for all six scan mutations.
-The fast compiler regression checks the two changed stores. The
-standalone command also checks the skip, break, pair read and setter flag.
+```sh
+python3 - <<'PY'
+from pathlib import Path
+from tempfile import mkdtemp
+from tools.ci_compiler import prove
+out = Path(mkdtemp(dir="build")) / "members"
+result = prove(["cc_run_reference"], out)
+print(out / result["reproduced"]["cc_run_reference"])
+PY
+```
+
+The modules differ. The caller's 474 instruction bytes, checked IR,
+source and model projections, BendTT book and checked statements match.
+The local SHA-256 values below identify the recorded files. Absolute
+paths in receipts and timed statistics in the archive can change the
+file digests on a fresh build.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Ordinary group `module.json` | `3650afb8bb7efef609e91d584ad7cb456162b15b3eff3e18af55f83ab1c4aecf` |
+| Ordinary caller receipt | `c6056ddc398b7f75c4741d0df072cd099456a8b0ca3701c72c5fba44377075ff` |
+| Compiler-profile caller receipt | `26fcb9dd872f2f5b7d7561ea2455dc20ab57e4c0dac12b048e6fe83e24b027ab` |
+| Ordinary `Module.wasm` | `a988dda4a74e39ffaa13650d9797d09d93a3e5e07f955a4fba3d4cee7f698e74` |
+| Compiler-profile `Module.wasm` | `573cf093da0db2a57d485d87bf902c9bfafa98899faf4bb4de9a4e4386f767f7` |
+| Caller instructions in both profiles | `ae2ee96aaee2ea0a486d88a5fdbbb9570f4cd347b90b3c217473475a2ca6e4f9` |
+| Caller `Proof.bendtt` in both profiles | `030bfd75aa77bbaba0efc9f7174f7bfb1eec7b07886338ebabf442f5fb84c144` |
+
+| Local controls | Guarded scan | `cc_self_run` | `cc_run_reference` per profile |
+| --- | --- | --- | --- |
+| Source and contract rejections | 18 checked IR, 4 source, 5 reprojected | 4 malformed bindings, 2 changed selections, 1 changed projection | 4 changed selections, 4 projections each rejected against source and BendTT |
+| Loop, receiver, slot and statement rejections | 26 | 29 | 29 |
+| Re-encoded variants rejected by BendTT execution lemmas | 6 | 2 | 5 |
+| Original Wasm calls / edited-copy checks | 42 / 4 | 38 / 5 | 48 / 6 |
+
+The ordinary five-function harness checked 182 calls and 21 edited
+copies. With the new caller that totals 230 calls and 27 edited-copy
+checks across six functions. All six caller edits failed the encoding
+or linkage audit and changed the runtime result or memory. Four also
+failed the execution lemma (kind, two length comparisons and the
+optional bit). The other two edits passed the parent key instead of
+the element or dropped a memo store while still returning false. The
+fifth execution variant selected the count instead of the element.
+The fast scan regression checks both changed stores. The standalone
+`guarded_writes.py` also covers the padding skip, early return instead
+of break, wrong memo read and stale setter flag.
 
 ### Conditional execution of the other guarded loops
 
