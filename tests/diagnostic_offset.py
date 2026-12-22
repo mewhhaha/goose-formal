@@ -1,0 +1,130 @@
+"""Opt-in address correspondence for diag_edit_distance. Reuse an archived -O2 module."""
+import argparse
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+from prefix_frames import HERE, ROOT, manifest, sources
+from decimal_initializer import reject
+from trusted import capture, kernel, layout, reference, wasm
+from trusted.specializations import checked_json
+
+
+def inputs(module, checkout, expected):
+    archive, original = manifest(module, expected)
+    files = sources(archive, checkout)
+    folder = module.parent
+    data = (folder / "Module.wasm").read_bytes()
+    assert kernel.digest(data) == archive["wasm_sha256"]
+    ir = checked_json(folder / "Checked.json", archive["ir_sha256"])
+    stats = checked_json(folder / "Stats.json", archive["stats_sha256"])
+    assert ir["sources"] == list(archive["sources_sha256"]) and ir["pointer_bytes"] == 4
+    idx = ir["sources"].index(str(Path(archive["tree"]) / "checker.goose"))
+    assert capture.Selector(ir).select("diag_edit_distance", None, idx)["id"] == 89472
+    assert layout.checked_indices(ir, layout.layout(data), stats)[89472] == 595
+    # Bind the row stride independently of the immediate in the Wasm quote.
+    nodes, types = ir["nodes"], ir["types"]
+    assert files[idx].splitlines()[3507].strip() == b"var prev2: i64[65] = [0; 65];"
+    decl, init = nodes[89541], nodes[89545]
+    assert decl["right"] == 89545 and init["kind"] == 25 and init["type_id"] == decl["type_id"]
+    assert [nodes[init[k]]["integer"] for k in ("first", "right")] == [0, 65]
+    row = types[nodes[89541]["type_id"]]
+    assert (row["element"], row["count"], row["size"], types[5]["size"]) == (5, 65, 520, 8)
+    assert module.read_bytes() == original
+    return data
+
+
+def prove(data, work):
+    binary = layout.layout(data)
+    reader, sig, entry = binary.body(595)
+    assert sig == (b"\x7e" * 3, b"\x7e") and entry["instruction_offset"] == 1502916
+    resolve, abi, child = binary.body(3069)
+    assert abi == (b"\x7f\x7f", b"\x7f")
+    resolver = wasm.Body.read(resolve, None, [])
+    calls = []
+
+    def link(i):
+        assert i == 3069
+        calls.append([i, 2])
+        return 2
+
+    body = wasm.Body.read(reader, link, calls)
+    code = body.instructions
+    assert len(calls) == 45 and len(code) == 1979 and code.index(b"\x24\0") + 2 == 77
+    assert code[77:93] == bytes.fromhex("230121162015211720154188046a2118")
+    subprocess.run(["node", HERE / "diagnostic_offset.mjs"], input=code[85:91], check=True)
+    prefix = wasm.Body.read(layout.Reader(code[:77] + b"\x0b"), None, [])
+    prepare = wasm.Body.read(layout.Reader(code[77:90] + b"\x0b"), None, [])
+    after = wasm.Body.read(layout.Reader(code[91:]), lambda _: 2, [])
+    links = ", ".join(f"E.Link{{{wasm.groups(i)},{a}n,callee{i}()}}" for i, a in calls)
+    target = f"""import Base
+import ./Goose.bend as G
+import ./Wasm.bend as W
+import ./Semantics.bend as S
+import ./Encode.bend as E
+
+{resolver.declaration(3069)}
+
+{body.declaration(None)}
+
+def linkage() -> {{E.calls(code()) == [{links}] : List<&2,E.Binding>}}:
+  {{==}}
+
+def scratch() -> {{E.scratch(code()) == {wasm.scratch_literal(3120)} : Nat}}:
+  {{==}}
+
+def limits() -> {{E.limits(code()) == 1n : Nat}}:
+  {{==}}
+
+def prefix() -> W.Code:
+  {prefix.code}
+
+def prepare() -> W.Code:
+  {prepare.code}
+
+def after() -> W.Code:
+  {after.code}
+"""
+    for stem in ("Bits", "Encode", "Goose", "Semantics", "Signed", "Wasm", "SelectedFlow", "CodeJoin",
+                 "Positive", "Bounds", "Refine", "Arithmetic", "Residue", "SignedOrder", "SignedMath",
+                 "Complement", "Groups", "Leb", "Mask", "Slices", "Threshold"):
+        shutil.copyfile(ROOT / "src" / (stem + ".bend"), work / (stem + ".bend"))
+    (work / "Target.bend").write_text(target)
+    shutil.copyfile(HERE / "frame_allocation.bend", work / "Allocation.bend")
+    shutil.copyfile(HERE / "DiagnosticOffset.bend", work / "DiagnosticOffset.bend")
+    (work / "Verify.bend").write_text("import Base\nimport ./DiagnosticOffset.bend as D\n")
+    subprocess.run(["bend", "Verify.bend", "-o", "Proof.bendtt"], cwd=work, check=True)
+    kernel.kernel_check(work)
+    book = (work / "Proof.bendtt").read_text()
+    kernel.audit_encoding(book, data, entry)
+    # Keep instruction lengths and types unchanged. Independently require
+    # the exact local.get 21 and the displacement in the kernel statement.
+    for pos, original, changed in [(86, 21, 22), (88, 0x88, 0x80)]:
+        variant = bytearray(data)
+        i = entry["instruction_offset"] + pos
+        assert variant[i] == original
+        variant[i] = changed
+        reject("Wasm instructions differ from the BendTT encoding theorem",
+               kernel.audit_encoding, book, variant, entry)
+    kernel.audit_links(book, data, dict(entry, calls=calls, index_encoding="uleb2",
+                                        callees=[dict(child, parameters=["i32", "i32"])]))
+    kernel.audit_scratch(book, 3120)
+    terms = reference.declarations(book)
+    for name in ("split", "reached", "relative", "absolute", "correspondence", "prior_fits", "prior",
+                 "past", "crosses", "unaligned", "scalar", "wrong_local", "displaced", "wrapping"):
+        assert "DiagnosticOffset_3a_" + name.replace("_", "__") in terms, name
+    print("BendTT and reference audit", reference.audit(work, book, target=True, contracts=False))
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("Enable Python assertions")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("module", type=Path)
+    parser.add_argument("--checkout", type=Path, required=True)
+    parser.add_argument("--expect-manifest", required=True)
+    args = parser.parse_args()
+    data = inputs(args.module.resolve(), args.checkout, args.expect_manifest)
+    with tempfile.TemporaryDirectory() as work:
+        prove(data, Path(work))
