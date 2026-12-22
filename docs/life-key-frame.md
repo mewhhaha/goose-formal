@@ -117,6 +117,34 @@ preserve the key byte and any following bytes. The resulting flag and
 projected record agree with the two selected source updates. This
 calculation gives no Wasm execution credit for the second store.
 
+## Test-only model of the paired clear
+
+Append `--paired-model` to the original command with Node on PATH.
+This includes `--store-operands` in the same book. The last production
+judgment is still `LifeStore.pending`, immediately before byte 6515.
+The [model](../tests/Paired.bend) takes that state and **supplies write
+authority for field 89 explicitly** via `group()`. Its `apply_store`
+returns a test `View`. There is no production `W.Flow` result for this
+paired store.
+
+For this fixed layout, `paired` checks the pending address, saved locals,
+inline headers and current words. The data row comes from the revised
+state. The summary starts at 1 because this is its first write. Both
+become zero. A second read through the saved address observes zero
+even though local 3 still holds the old row. The proof retains the
+field-60 borrow in local 4 for both flags. It compares the projected
+bytes with `LifeStore.flat` for every suffix after byte 103 and checks
+agreement with the selected source expressions. The word projection
+only uses 0 and 1.
+
+Data row 1 would also start at 96. The model rejects it because field 88
+has just one row. Other controls reject stale writes, mismatched handles,
+overlaps with the key, receiver or other word, and a changed store.
+The [Node check](../tests/life_key_pair.mjs) runs the actual three-byte
+load and store in small Wasm functions for each profile. JavaScript
+supplies the addresses and masks, checks the complete memory after
+each write and tests the store width separately. This adds no receipt.
+
 ## Remaining dependency
 
 The void update prefix rejects the row reference at node 243459. The
