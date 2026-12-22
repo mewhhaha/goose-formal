@@ -24,6 +24,8 @@ import ./GuardRule.bend as R
 import ./GuardPublish.bend as Pub
 import ./SizeProbe.bend as Probe
 import ./SizeCode.bend as Z
+import ./ImageCode.bend as Img
+import ./ImageTypeCode.bend as Ty
 import ./CodeJoin.bend as Join
 import ./Signed.bend as Sign
 import ./Bits.bend as Bits
@@ -479,3 +481,144 @@ def grow_exit() ->
   %Equal.sym(W.Code,W.embedded(T.code(),T.queries(),3n,1n),stage(self_code(),size_code(),image),linked(3n,1n)) :
     {P.path(W.limited(after_tags(_),O.start(saved(),rows(1n)),0n,1n)) == exit_one() : W.Flow}
   leave_grow(size_code(),image,size_zero())
+
+# Reassemble a quoted prefix and its continuation. Only the selected
+# path of the prefix needs to reach the continuation's entry state.
+def prepend(+p: Join.Prefix,+tail: W.Code,+f: W.Flow,+g: W.Flow,+out: W.Flow,
+            before: {P.path(W.limited(Join.emit(p,W.End{}),f,0n,1n)) == g : W.Flow},
+            after: {P.path(W.limited(tail,g,0n,1n)) == out : W.Flow}) ->
+  {P.path(W.limited(Join.emit(p,tail),f,0n,1n)) == out : W.Flow}:
+  +x = W.limited(Join.emit(p,W.End{}),f,0n,1n)
+  +y = W.limited(tail,x,0n,1n)
+  +whole = W.limited(Join.emit(p,tail),f,0n,1n)
+  %Equal.sym(W.Flow,whole,y,Join.compose_at(p,tail,f,0n,1n)) : {P.path(_) == out : W.Flow}
+  Equal.trans(W.Flow,P.path(y),P.path(W.limited(tail,g,0n,1n)),out,
+    P.exec_at(tail,x,0n,1n,g,before),after)
+
+def code() -> W.Code:
+  W.embedded(T.code(),T.queries(),3n,1n)
+
+def after_kind() -> W.Code:
+  A.after(8n,A.body(code()))
+
+# Leaving the array block turns the depth-one jump into a depth-zero
+# jump. The image call and fallback still occur in the quoted tail.
+def bypass() ->
+  {P.path(W.limited(after_kind(),O.start(kind_frame(),rows(1n)),0n,1n)) == W.leave(exit_one()) : W.Flow}:
+  +f = O.start(kind_frame(),rows(1n))
+  +g = O.start(saved(),rows(1n))
+  +arm = A.body(after_kind())
+  +x = W.limited(arm,f,0n,1n)
+  +tail = A.after(1n,after_kind())
+  P.exec_at(tail,W.leave(x),0n,1n,W.leave(exit_one()),
+    P.leave(x,exit_one(),prepend(Join.prefix(tags()),after_tags(code()),f,g,exit_one(),grow_locals(),grow_exit())))
+
+# The outer block consumes that jump. Its actual tail reads local 2.
+def grow_stack() ->
+  {O.finish(W.limited(code(),O.start(entry(),rows(1n)),0n,1n)) ==
+   W.Run{W.BaseLocals{},O.value(1n),O.state(rows(17n))} : W.Flow}:
+  +f = O.start(entry(),rows(1n))
+  +g = O.start(kind_frame(),rows(1n))
+  +x = W.limited(A.body(code()),f,0n,1n)
+  +jump = W.leave(exit_one())
+  +tail = A.after(1n,code())
+  O.use(W.limited(code(),f,0n,1n),W.limited(tail,W.leave(jump),0n,1n),
+    W.Run{W.BaseLocals{},O.value(1n),O.state(rows(17n))},
+    P.exec_at(tail,W.leave(x),0n,1n,W.leave(jump),
+      P.leave(x,jump,prepend(Join.prefix(prefix()),after_kind(),f,g,jump,kind_locals(),bypass()))),{==})
+
+# The frame scan visits both sides of each branch, even the skipped
+# image call. Each frameless child must pass on its continuation's
+# allowance, which need not be the default scratch size.
+def size_frame(+k: Nat) -> {W.forwarded_frame(size_code(),k) == k : Nat}:
+  %Z.schedule(3n,1n) : {W.forwarded_frame(_,k) == k : Nat}
+  B.frame(S.schedule(3n,1n),k)
+
+def scan_frame(+child: W.Code,+k: Nat) ->
+  {W.forwarded_frame(wrapper(B.whole(child)),k) == W.forwarded_frame(child,k) : Nat}:
+  {==}
+
+def self_frame(+k: Nat) -> {W.forwarded_frame(self_code(),k) == k : Nat}:
+  %Equal.sym(W.Code,self_code(),wrapper(scan_code()),link_scan(3n,1n)) :
+    {W.forwarded_frame(_,k) == k : Nat}
+  %scan_body() : {W.forwarded_frame(wrapper(W.embedded(_,T.queries(),3n,1n)),k) == k : Nat}
+  %Equal.sym(W.Code,W.embedded(B.raw(),T.queries(),3n,1n),B.whole(size_code()),B.linked(3n,1n)) :
+    {W.forwarded_frame(wrapper(_),k) == k : Nat}
+  Equal.trans(Nat,W.forwarded_frame(wrapper(B.whole(size_code())),k),
+    W.forwarded_frame(size_code(),k),k,scan_frame(size_code(),k),size_frame(k))
+
+# With one field visit, cc_image_fields has the direct array child
+# followed by a single loop child. Both use the same smaller depth.
+def image_layer(+child: W.Code,+k: Nat) ->
+  {W.forwarded_frame(Img.whole(child,Img.step(child,W.exhausted())),k) ==
+   W.forwarded_frame(child,W.forwarded_frame(child,k)) : Nat}:
+  {==}
+
+def image_fields_frame(+d: Nat,+k: Nat) -> {W.forwarded_frame(Img.linked(d,1n),k) == k : Nat}:
+  match d:
+    case 0n: {==}
+    case 1n++n:
+      +child = Img.linked(n,1n)
+      +layer = Img.whole(child,Img.step(child,W.exhausted()))
+      +next = W.forwarded_frame(child,k)
+      %Equal.sym(W.Code,Img.linked(1n+n,1n),layer,Img.relink(1n,child)) :
+        {W.forwarded_frame(_,k) == k : Nat}
+      %Equal.sym(Nat,W.forwarded_frame(layer,k),W.forwarded_frame(child,next),image_layer(child,k)) :
+        {_ == k : Nat}
+      Equal.trans(Nat,W.forwarded_frame(child,next),next,k,image_fields_frame(n,next),image_fields_frame(n,k))
+
+def image_calls(+size: W.Code,+fields: W.Code,+k: Nat) ->
+  {W.forwarded_frame(Ty.whole(size,fields),k) == W.forwarded_frame(size,W.forwarded_frame(fields,k)) : Nat}:
+  {==}
+
+def image_code() -> W.Code:
+  W.embedded(T.callee2798(),T.queries(),3n,1n)
+
+def image_frame(+k: Nat) -> {W.forwarded_frame(image_code(),k) == k : Nat}:
+  +fields = Img.linked(3n,1n)
+  +both = Ty.whole(size_code(),fields)
+  +next = W.forwarded_frame(fields,k)
+  %Equal.sym(W.Code,image_code(),both,Ty.linked(3n,1n)) : {W.forwarded_frame(_,k) == k : Nat}
+  %Equal.sym(Nat,W.forwarded_frame(both,k),W.forwarded_frame(size_code(),next),
+    image_calls(size_code(),fields,k)) : {_ == k : Nat}
+  Equal.trans(Nat,W.forwarded_frame(size_code(),next),next,k,size_frame(next),image_fields_frame(3n,k))
+
+def stage_calls(+run: W.Code,+size: W.Code,+image: W.Code) ->
+  {W.allowance(stage(run,size,image)) ==
+   W.forwarded_frame(run,W.forwarded_frame(size,W.forwarded_frame(image,W.scratch()))) : Nat}:
+  {==}
+
+def stage_frame(+image: W.Code) ->
+  {W.allowance(stage(self_code(),size_code(),image)) == W.forwarded_frame(image,W.scratch()) : Nat}:
+  +next = W.forwarded_frame(image,W.scratch())
+  +k = W.forwarded_frame(size_code(),next)
+  %Equal.sym(Nat,W.allowance(stage(self_code(),size_code(),image)),W.forwarded_frame(self_code(),k),
+    stage_calls(self_code(),size_code(),image)) : {_ == next : Nat}
+  Equal.trans(Nat,W.forwarded_frame(self_code(),k),k,next,self_frame(k),size_frame(next))
+
+def grow_budget() -> {W.allowance(code()) == W.scratch() : Nat}:
+  +whole = stage(self_code(),size_code(),image_code())
+  %Equal.sym(W.Code,code(),whole,linked(3n,1n)) : {W.allowance(_) == W.scratch() : Nat}
+  Equal.trans(Nat,W.allowance(whole),W.forwarded_frame(image_code(),W.scratch()),W.scratch(),
+    stage_frame(image_code()),image_frame(W.scratch()))
+
+# A synthetic larger prologue in the skipped arm must still change
+# the allowance. This control is separate from the quoted module.
+def larger() -> W.Code:
+  W.Step{W.ReadFrame{},W.Step{W.Tee{2n},W.Step{W.Small32{56n},W.Step{W.Add32{},image_code()}}}}
+
+def wrong_frame(same: {W.allowance(stage(self_code(),size_code(),larger())) == W.scratch() : Nat}) -> Empty:
+  +n = W.allowance(stage(self_code(),size_code(),larger()))
+  +bad = Equal.trans(Nat,56n,n,W.scratch(),Equal.sym(Nat,n,56n,stage_frame(larger())),same)
+  J.impossible((%bad : {False{} == Nat.is_eq(_,W.scratch()) : Bool} {==}))
+
+def grow_machine() ->
+  {machine([],rows(1n),1n) == S.Good{S.Pair{S.Word{1n},D.record([],rows(17n))}} : S.Value}:
+  +f = O.start(entry(),rows(1n))
+  +input : S.Value = S.Good{D.record([],rows(1n))}
+  +out : S.Value = S.Good{S.Pair{S.Word{1n},D.record([],rows(17n))}}
+  +run = W.limited(code(),f,0n,1n)
+  %Equal.sym(Nat,W.allowance(code()),W.scratch(),grow_budget()) :
+    {W.revision_result(W.limited_in(code(),f,0n,1n,_),5n,input) == out : S.Value}
+  Equal.trans(S.Value,W.revision_result(run,5n,input),O.observe(O.finish(run),5n,input),out,
+    O.result(run,5n,input),(%grow_stack() : {O.observe(_,5n,input) == out : S.Value} {==}))

@@ -176,6 +176,10 @@ EDITS = (
     # subtracting one, or change the caller's successful exit to zero.
     (2797, "two-row grow", "200841016bad2102", "200841006bad2102", 0, [[0, 17]]),
     (INDEX, "two-row grow", "420121020c01", "420021020c01", 0, [[0, 17]]),
+    # A shallower branch runs the image call and writes row 1. Replacing
+    # the final local.get 2 with i64.const 0 loses only the stage result.
+    (INDEX, "two-row grow", "420121020c01", "420121020c00", 0, [[0, 17], [1, 4]]),
+    (INDEX, "two-row grow", "0c000b20020b", "0c000b42000b", 0, [[0, 17]]),
 )
 
 
@@ -213,6 +217,10 @@ def audit(cap, targets, profiles, paths, work, files, rules):
             "scan__body", "scan__result", "grow__return", "GuardScanCode_3a_linked",
             "probe__hit", "cached__jump", "cached__body",
             "size__zero", "size__branch", "leave__grow", "grow__exit",
+            "prepend", "bypass", "grow__stack",
+            "stage__calls", "stage__frame", "self__frame", "scan__frame", "size__frame",
+            "image__layer", "image__fields__frame", "image__calls", "image__frame",
+            "grow__budget", "wrong__frame", "grow__machine",
             "GuardScanExecution_3a_execute", "GuardIteration_3a_loop",
             "StageFrame_3a_stable", "StageFrame_3a_element", "StageFrame_3a_fallthrough"} <= terms.keys()
     print("Reference", reference.audit(work, book, target=True, contracts=True))
@@ -256,7 +264,7 @@ def check(args, archive, work):
     subprocess.run([*command, "StageKind.bend", "-o", "Proof.bendtt"], cwd=work, env=env, check=True)
     assert kernel.digest(kernel.kernel_path().read_bytes()) == archive["bendtt"]["sha256"]
     kernel.kernel_check(work)
-    print("BendTT checked stage witnesses, frame, links, reread, nested scan and grow size exit",
+    print("BendTT checked stage witnesses, frame, links, reread, nested scan and framed grow return",
           kernel.digest((work / "Proof.bendtt").read_bytes()))
     audit(cap, targets, profiles, paths, work, files, rules)
 

@@ -1016,7 +1016,7 @@ A negative key returns zero. Grow and grow-shrink arrays call
 on the element read from the **returned** receiver. The other path calls
 `cc_image_type` (2798). Both optimized modules have the same 610
 instruction bytes and linked bodies. The test checks the full encoding
-and links, 27 runtime cases twice per profile and ten altered copies
+and links, 27 runtime cases twice per profile and twelve altered copies
 per profile. Forwarding the parent instead of the element inside
 `cc_self_run` moves the false memo write while preserving the answer.
 
@@ -1029,7 +1029,8 @@ for arbitrary budgets. For a live caller row and a false self reply,
 gate at slots 14 and 15 on the returned table. Six concrete witnesses
 compare the extracted model, the captured IR and the IR with call
 checks enabled. Each compares both the result and the updated receiver.
-Only the empty-table witness also evaluates the whole Wasm interpreter.
+The empty-table witness and the two-row grow witness with initial
+flags 1 also check the complete framed Wasm result.
 
 `cut` isolates the `If32` after `cc_self_run` in the linked branch.
 Given the input locals, a live row and a resumed false reply, `reread`
@@ -1062,9 +1063,33 @@ the stage result 1 and the receiver still has flags 17. Two altered
 copies keep the write but return the raw size tag or change the
 caller’s exit value. Both give stage result 0.
 
-**No new receipt.** The outer block unwind and final local read,
-other size outcomes, the image exit and the universal source, call
-and machine laws remain open. The group and compiler plan are unchanged.
+`bypass` joins the mode checks to that branch. Leaving the array
+block reduces the branch depth to zero, so execution skips the image
+call and fallback. `grow_stack` joins the kind checks at entry, leaves
+the outer block and reads local 2. It checks the linked caller from
+entry through the final read under `W.limited` with the same depth 3,
+one visit and `W.scratch()` as the branch proof. The result stack
+contains 1 and the exact revised table has flags 17 on row 0.
+Changing the branch depth to zero instead runs the image call and sets
+flags 4 on row 1. Replacing the final read with zero leaves the table
+intact but changes the result.
+
+The framed walk computes its allowance from the entire linked caller,
+including the image arm that this input skips. `stage_frame` proves
+that the self and size calls pass on the allowance of the image arm.
+`image_fields_frame` follows both recursive child sites at each depth
+with one field visit. Together these give `grow_budget`, the equality
+of `W.allowance(code())` and `W.scratch()` at normal kernel fuel.
+As a separate control, `wrong_frame` rules out that equality when a
+synthetic 56-byte frame replaces the 48-byte default in the skipped arm.
+
+`grow_machine` uses that allowance and `grow_stack` to check the
+complete framed result for the input in `changed`. It returns 1 and
+the exact revised table with flags 17 on row 0.
+
+**No new receipt.** Other size outcomes, the image exit and universal
+source, call and machine laws remain open. The group and compiler plan
+are unchanged.
 
 ### Conditional execution of the other guarded loops
 
