@@ -1016,7 +1016,7 @@ A negative key returns zero. Grow and grow-shrink arrays call
 on the element read from the **returned** receiver. The other path calls
 `cc_image_type` (2798). Both optimized modules have the same 610
 instruction bytes and linked bodies. The test checks the full encoding
-and links, 27 runtime cases twice per profile and ten altered copies
+and links, 27 runtime cases twice per profile and twelve altered copies
 per profile. Forwarding the parent instead of the element inside
 `cc_self_run` moves the false memo write while preserving the answer.
 
@@ -1062,9 +1062,22 @@ the stage result 1 and the receiver still has flags 17. Two altered
 copies keep the write but return the raw size tag or change the
 caller’s exit value. Both give stage result 0.
 
-**No new receipt.** The outer block unwind and final local read,
-other size outcomes, the image exit and the universal source, call
-and machine laws remain open. The group and compiler plan are unchanged.
+`bypass` joins the mode checks to that branch. Leaving the array
+block reduces the branch depth to zero, so execution skips the image
+call and fallback. `grow_stack` joins the kind checks at entry, leaves
+the outer block and reads local 2. It checks the linked caller from
+entry through the final read under `W.limited` with the same depth 3,
+one visit and `W.scratch()` as the branch proof. The result stack
+contains 1 and the exact revised table has flags 17 on row 0.
+Changing the branch depth to zero instead runs the image call and sets
+flags 4 on row 1. Replacing the final read with zero leaves the table
+intact but changes the result.
+
+**No new receipt.** The framed walk uses `W.allowance(code())`. Direct
+reduction of its equality to `W.scratch()` exhausted normal kernel fuel.
+That equality and the framed result for this grow input remain open,
+as do other size outcomes, the image exit and the universal source,
+call and machine laws. The group and compiler plan are unchanged.
 
 ### Conditional execution of the other guarded loops
 

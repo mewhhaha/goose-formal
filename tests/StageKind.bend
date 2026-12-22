@@ -479,3 +479,48 @@ def grow_exit() ->
   %Equal.sym(W.Code,W.embedded(T.code(),T.queries(),3n,1n),stage(self_code(),size_code(),image),linked(3n,1n)) :
     {P.path(W.limited(after_tags(_),O.start(saved(),rows(1n)),0n,1n)) == exit_one() : W.Flow}
   leave_grow(size_code(),image,size_zero())
+
+# Reassemble a quoted prefix and its continuation. Only the selected
+# path of the prefix needs to reach the continuation's entry state.
+def prepend(+p: Join.Prefix,+tail: W.Code,+f: W.Flow,+g: W.Flow,+out: W.Flow,
+            before: {P.path(W.limited(Join.emit(p,W.End{}),f,0n,1n)) == g : W.Flow},
+            after: {P.path(W.limited(tail,g,0n,1n)) == out : W.Flow}) ->
+  {P.path(W.limited(Join.emit(p,tail),f,0n,1n)) == out : W.Flow}:
+  +x = W.limited(Join.emit(p,W.End{}),f,0n,1n)
+  +y = W.limited(tail,x,0n,1n)
+  +whole = W.limited(Join.emit(p,tail),f,0n,1n)
+  %Equal.sym(W.Flow,whole,y,Join.compose_at(p,tail,f,0n,1n)) : {P.path(_) == out : W.Flow}
+  Equal.trans(W.Flow,P.path(y),P.path(W.limited(tail,g,0n,1n)),out,
+    P.exec_at(tail,x,0n,1n,g,before),after)
+
+def code() -> W.Code:
+  W.embedded(T.code(),T.queries(),3n,1n)
+
+def after_kind() -> W.Code:
+  A.after(8n,A.body(code()))
+
+# Leaving the array block turns the depth-one jump into a depth-zero
+# jump. The image call and fallback still occur in the quoted tail.
+def bypass() ->
+  {P.path(W.limited(after_kind(),O.start(kind_frame(),rows(1n)),0n,1n)) == W.leave(exit_one()) : W.Flow}:
+  +f = O.start(kind_frame(),rows(1n))
+  +g = O.start(saved(),rows(1n))
+  +arm = A.body(after_kind())
+  +x = W.limited(arm,f,0n,1n)
+  +tail = A.after(1n,after_kind())
+  P.exec_at(tail,W.leave(x),0n,1n,W.leave(exit_one()),
+    P.leave(x,exit_one(),prepend(Join.prefix(tags()),after_tags(code()),f,g,exit_one(),grow_locals(),grow_exit())))
+
+# The outer block consumes that jump. Its actual tail reads local 2.
+def grow_stack() ->
+  {O.finish(W.limited(code(),O.start(entry(),rows(1n)),0n,1n)) ==
+   W.Run{W.BaseLocals{},O.value(1n),O.state(rows(17n))} : W.Flow}:
+  +f = O.start(entry(),rows(1n))
+  +g = O.start(kind_frame(),rows(1n))
+  +x = W.limited(A.body(code()),f,0n,1n)
+  +jump = W.leave(exit_one())
+  +tail = A.after(1n,code())
+  O.use(W.limited(code(),f,0n,1n),W.limited(tail,W.leave(jump),0n,1n),
+    W.Run{W.BaseLocals{},O.value(1n),O.state(rows(17n))},
+    P.exec_at(tail,W.leave(x),0n,1n,W.leave(jump),
+      P.leave(x,jump,prepend(Join.prefix(prefix()),after_kind(),f,g,jump,kind_locals(),bypass()))),{==})
