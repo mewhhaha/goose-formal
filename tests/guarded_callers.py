@@ -4,6 +4,7 @@ Use python3 tests/guarded_callers.py PATH [--replay].
 PATH is module.json or a directory containing Checked.json, Stats.json
 and Module.wasm. A raw directory supplies no evidence of completed proofs.
 Only --replay runs the full current replay, including --check-group.
+A wtime survey of a module requires --replay. Raw projections earn no receipts.
 
 To recover this sample from #140, use git archive for trusted/ and tools/
 at each revision and tools.manifest.diagnose on the same 2ac9298 checked
@@ -63,6 +64,7 @@ def evidence(folder, entry, row, model, projected, target, archive):
     receipt = json.loads(data, object_pairs_hook=unique_keys)
     same((receipt["function"], receipt["ir_sha256"], receipt["verdict"]),
          (name, archive["ir_sha256"], VERDICT), "member identity")
+    same(receipt.get("extractor_sha256"), archive["extractor_sha256"], "member extractor_sha256")
     artifacts = receipt["artifacts_sha256"]
 
     def read(file):
@@ -104,10 +106,6 @@ def survey(path, replay=False):
             raise ValueError("expected module.json")
         if archive["optimization"] != 2:
             raise ValueError("expected -O2 compiler module")
-        if replay:
-            subprocess.run([ROOT / "gooxedo", "replay", module, "--require-current", "--check-group"],
-                           check=True, stdout=sys.stderr)
-            modulecheck.same(original, module.read_bytes(), "module changed during replay")
         members = {entry["root"]: entry for entry in archive["functions"]}
         modulecheck.same(len(members), len(archive["functions"]), "duplicate member")
     elif replay:
@@ -123,6 +121,16 @@ def survey(path, replay=False):
     raw = read("Checked.json", "ir_sha256")
     sha = digest(raw)
     command = native.command(len(raw))
+    subprocess.run(["make", "-s", command[0].relative_to(ROOT)], cwd=ROOT, check=True, stdout=sys.stderr)
+    extractor = digest(command[0].read_bytes())
+    if archive is not None:
+        modulecheck.same(extractor, archive.get("extractor_sha256"), "module extractor_sha256")
+        if command[0] != native.BUILD / "extract" and not replay:
+            raise ValueError("wtime module survey requires --replay")
+        if replay:
+            subprocess.run([ROOT / "gooxedo", "replay", module, "--require-current", "--check-group"],
+                           check=True, stdout=sys.stderr)
+            modulecheck.same(original, module.read_bytes(), "module changed during replay")
     ir = json.loads(raw)
     del raw
     code = read("Module.wasm", "wasm_sha256")
@@ -133,8 +141,6 @@ def survey(path, replay=False):
         for i, file in enumerate(ir["sources"]):
             modulecheck.same(digest(sources[i]), archive["sources_sha256"][file], file)
     declarations = modulecheck.declarations(ir, Path(ir["sources"][0]).parent)
-    subprocess.run(["make", "-s", command[0].relative_to(ROOT)], cwd=ROOT, check=True, stdout=sys.stderr)
-    extractor = digest(command[0].read_bytes())
     rows = {}
     for former, group in SAMPLE.items():
         for name in group.split():

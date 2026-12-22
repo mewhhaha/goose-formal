@@ -10,7 +10,7 @@ import tempfile
 from prefix_frames import HERE, ROOT, manifest, sources
 from recursive_wasm import reject
 from tools import extractor
-from trusted import bend, capture, contracts, kernel, layout, reference, syntax, wasm
+from trusted import bend, capture, contracts, kernel, layout, modulecheck, reference, syntax, wasm
 from trusted.specializations import checked_json
 
 NAME = "cc_stage_kind"
@@ -251,9 +251,11 @@ def check(args, archive, work):
     ir = (folder / "Checked.json").read_bytes()
     assert kernel.digest(ir) == archive["ir_sha256"]
     command = extractor.command(len(ir))
-    assert kernel.digest(command[0].read_bytes()) == archive["extractor_sha256"]
+    modulecheck.same(kernel.digest(command[0].read_bytes()), archive.get("extractor_sha256"),
+                     "module extractor_sha256")
     model = subprocess.check_output([*command, NAME, str(ROOT_ID)], input=ir)
-    assert kernel.digest(command[0].read_bytes()) == archive["extractor_sha256"]
+    modulecheck.same(kernel.digest(command[0].read_bytes()), archive.get("extractor_sha256"),
+                     "module extractor_sha256")
     (work / "Model.bend").write_bytes(model)
     (work / "Capture.bend").write_text(cap.modules()["Capture.bend"])
     (work / "Requires.bend").write_text(parsed.program())

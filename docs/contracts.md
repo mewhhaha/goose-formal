@@ -1001,13 +1001,29 @@ of break, wrong memo read and stale setter flag.
 
 ### The remaining decoded caller in #159
 
-The optional [stage test](../tests/stage_kind.py) uses the pinned
-`build/extract` and both modules above. Supply the ordinary group
-directory, its recorded manifest hash and the compiler-profile module.
+The optional [stage test](../tests/stage_kind.py) checks the selected
+extractor against the recorded digest and uses both modules above. Supply
+the ordinary group directory, its recorded manifest hash and the
+compiler-profile module.
 
 ```sh
 python3 tests/stage_kind.py "$dir/module.json" --checkout "$SELFHOST/.." \
   --expect-manifest "$manifest_sha" --page-wasm "$page_wasm"
+```
+
+For an extractor comparison, generate the ordinary group above separately
+with the default Clang extractor and with `GOOXEDO_EXTRACTOR=wtime`.
+Record each manifest SHA-256 when generated. The wtime survey requires
+`--replay` for a module. Supplying only raw IR, statistics and Wasm can
+show projections but gives no receipt credit. The following opt-in test
+checks mixed inputs, default receipt reporting, current wtime group replay
+and both stage checks. The stage witnesses give no whole-caller receipt.
+
+```sh
+python3 tests/extractor_receipts.py \
+  --clang "$clang_dir/module.json" "$clang_sha" \
+  --wtime "$wtime_dir/module.json" "$wtime_sha" \
+  --checkout "$SELFHOST/.." --page-wasm "$page_wasm"
 ```
 
 `codegen_c.goose:398` (root 639234, Wasm 2568) inlines `cc_kind`.
