@@ -2064,5 +2064,6 @@
   {"function": "gp_native_available", "module": "parallel.goose", "proofs": "platform/unavailable"},
   {"function": "gp_effective_jobs", "module": "parallel.goose", "proofs": "platform/jobs"},
   {"function": "gp_default_jobs", "module": "parallel.goose", "proofs": "platform/serial"},
-  {"function": "gp_watch_daemon_check", "module": "watch.goose", "proofs": "platform/unavailable"}
+  {"function": "gp_watch_daemon_check", "module": "watch.goose", "proofs": "platform/unavailable"},
+  {"function": "life_is_holder_cell", "module": "checker_lifetimes.goose", "proofs": "bitmap/holder", "contracts": "bitmap/holder/conditions.json"}
 ]
