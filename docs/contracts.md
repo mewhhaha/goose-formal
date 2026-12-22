@@ -1016,7 +1016,7 @@ A negative key returns zero. Grow and grow-shrink arrays call
 on the element read from the **returned** receiver. The other path calls
 `cc_image_type` (2798). Both optimized modules have the same 610
 instruction bytes and linked bodies. The test checks the full encoding
-and links, 27 runtime cases twice per profile and twelve altered copies
+and links, 29 runtime cases twice per profile and fourteen altered copies
 per profile. Forwarding the parent instead of the element inside
 `cc_self_run` moves the false memo write while preserving the answer.
 
@@ -1026,11 +1026,11 @@ transports ranked layout to the selected element after a false reply.
 [StageKind](../tests/StageKind.bend) proves the linked branch structure
 for arbitrary budgets. For a live caller row and a false self reply,
 `recheck` connects the entry's selected layout condition to the size
-gate at slots 14 and 15 on the returned table. Six concrete witnesses
+gate at slots 14 and 15 on the returned table. Seven concrete witnesses
 compare the extracted model, the captured IR and the IR with call
 checks enabled. Each compares both the result and the updated receiver.
-The empty-table witness and the two-row grow witness with initial
-flags 1 also check the complete framed Wasm result.
+The empty table, two-row grow and two-row cached image witnesses also
+check the complete framed Wasm result.
 
 `cut` isolates the `If32` after `cc_self_run` in the linked branch.
 Given the input locals, a live row and a resumed false reply, `reread`
@@ -1087,9 +1087,19 @@ synthetic 56-byte frame replaces the 48-byte default in the skipped arm.
 complete framed result for the input in `changed`. It returns 1 and
 the exact revised table with flags 17 on row 0.
 
-**No new receipt.** Other size outcomes, the image exit and universal
-source, call and machine laws remain open. The group and compiler plan
-are unchanged.
+On the two-row cached image witness, row 1 is a variable array with
+tag 1 and flags 8. Both mode comparisons fail. `image_true` follows
+the inlined memo lookup in the linked `cc_image_type` (2798), which
+finds code 2 in bits 2 and 3. `image_branch` follows the true reply
+past the zero fallback. `image_machine` uses the same frame allowance
+at depth 3 with one visit and returns 2 with both rows unchanged.
+In the runtime control, changing only flags 8 to 4 returns 0. Altering
+the linked memo comparison or the caller's success constant on the
+original input also returns 0. Neither altered encoding passes audit.
+
+**No new receipt.** Other size outcomes, image misses and negative
+image replies still need framed proofs. Universal source, call and
+machine laws remain open. The group and compiler plan are unchanged.
 
 ### Conditional execution of the other guarded loops
 
