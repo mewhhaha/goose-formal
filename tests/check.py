@@ -1204,6 +1204,21 @@ def compiler_runtime(name, folder):
 
     if name in bitmap.SCANS:
         bitmap.check_member(folder, name)
+    elif name == "life_is_holder_cell":
+        import holder_cell
+        from changes import checked_rows
+        from trusted import layout
+        path = folder / "receipt.json"
+        record = json.loads(path.read_bytes())
+        _, root, cap = checked_rows(folder)
+        target = record["wasm"]
+        assert root == holder_cell.ROOT_ID and target["function_index"] == holder_cell.INDEX
+        assert target["flags"] == ["--library", "-O2"] and set(record["claims"]) == {"lookup", "outside"}
+        body, signature, _ = layout.layout((folder / "Module.wasm").read_bytes()).body(holder_cell.INDEX)
+        assert signature == (b"\x7f\x7e", b"\x7f") and hashlib.sha256(body.data).hexdigest() == holder_cell.BODY
+        assert record["checks"]["encoded_callees_sha256"] == {"3069": holder_cell.RESOLVER}
+        assert target["calls"] == [[3069, 2]] * 7
+        holder_cell.controls(cap, record, path)
     elif name in control_words.NAMES:
         control_words.check(folder)
     elif name == "cg_ws_pack_hflags":
