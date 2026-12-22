@@ -1044,19 +1044,19 @@ the key and scalar answer agree.
 On the two-row grow witness, `kind_locals` and `grow_locals` check
 the two optimized prefixes that populate the caller's saved locals.
 `link_scan` reconstructs the wrapper at call 2801, including its call
-to `cc_self_relative_image` (2800). `grow_from_scan` checks how the
-wrapper and caller resume and reach the size query **conditional on**
-the nested scan returning false with memo flags 17. Separate controls
-distinguish losing the saved alias local and losing the memo write.
+to `cc_self_relative_image` (2800). `scan_body` checks that the proof
+helper selects the exact quoted body of 2800 under the caller's `If32`.
+`scan_result` applies the existing scan and loop proofs at depth 3
+with one visit, element 0 and no field nodes. The nested call returns
+false and changes the memo flags from 1 to 17. `grow_return` uses that
+result to resume the wrapper and caller and reach the size query on
+the revised rows. Separate controls distinguish losing the saved
+alias local and losing the memo write.
 
-**No new receipt.** The outstanding witness equation is
-`O.finish(nested(scan_code())) == answer()`. The scan is linked at
-depth 3 with one visit, called on element 0 with flags 1 and no
-field nodes. Direct reduction exhausted BendTT fuel. The standalone
-scan proof selects a different entry in `GuardScanCode.runner`. Its
-instantiation for this exact nested body still needs checking.
-The size and image exits and the universal source, call and machine
-laws remain open. The group and compiler plan are unchanged.
+**No new receipt.** This checks one grow witness through the self call.
+The size body remains symbolic. The size and image exits and the
+universal source, call and machine laws remain open. The group and
+compiler plan are unchanged.
 
 ### Conditional execution of the other guarded loops
 

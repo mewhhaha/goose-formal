@@ -17,6 +17,12 @@ import ./SizeReturn.bend as O
 import ./SelectedFlow.bend as P
 import ./LayoutSchedule.bend as J
 import ./MemoRows.bend as H
+import ./GuardScanCode.bend as B
+import ./GuardIteration.bend as I
+import ./GuardScanExecution.bend as E
+import ./GuardRule.bend as R
+import ./GuardPublish.bend as Pub
+import ./SizeProbe.bend as Probe
 
 def machine(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) -> S.Value:
   W.walk_framed(W.embedded(T.code(),T.queries(),1n+S.rows(ys),1n+S.rows(xs)),
@@ -308,12 +314,49 @@ def self_from_scan(ok: {O.finish(nested(scan_code())) == answer() : W.Flow}) ->
     {O.finish(self_result(_)) == answer() : W.Flow}
   self_done(scan_code(),ok)
 
-# The exact nested scan equation is a proof obligation, not a receipt.
 # Keeping size and image symbolic permits the linked bodies from linked().
 def grow_from_scan(+size: W.Code,+image: W.Code,ok: {O.finish(nested(scan_code())) == answer() : W.Flow}) ->
   {P.path(W.limited(first(self_code(),size,image),O.start(saved(),rows(1n)),0n,1n)) ==
    from_size(size,owner(),saved(),rows(17n),1n,0n,1n,W.scratch()) : W.Flow}:
   call_to_size(self_code(),size,image,self_from_scan(ok))
+
+# Bind the scan selected underneath 2801 to the actual quoted 2800.
+# The nested call enters with local 0 last, unlike a top-level invocation.
+def scan_body() -> {B.raw() == T.callee2800() : W.Code}:
+  {==}
+
+# Transport the checked execution while the linked body is abstract.
+# Reducing the complete concrete scan during conversion exhausts fuel.
+def apply_scan(+code: W.Code,+body: W.Code,+ls: W.Locals,+ys: List<&2,List<&2,Nat>>,+n: Nat,+out: W.Flow,
+               same: {code == body : W.Code},args: {params(0n) == ls : W.Locals},
+               table: {rows(1n) == ys : List<&2,List<&2,Nat>>},limit: {1n == n : Nat},
+               result: {out == answer() : W.Flow},
+               proof: {O.finish(W.limited(body,O.start(ls,ys),0n,n)) == out : W.Flow}) ->
+  {O.finish(nested(code)) == answer() : W.Flow}:
+  %Equal.sym(W.Code,code,body,same) : {O.finish(nested(_)) == answer() : W.Flow}
+  %Equal.sym(W.Locals,params(0n),ls,args) :
+    {O.finish(W.limited(body,O.start(_,rows(1n)),0n,1n)) == answer() : W.Flow}
+  %Equal.sym(List<&2,List<&2,Nat>>,rows(1n),ys,table) :
+    {O.finish(W.limited(body,O.start(ls,_),0n,1n)) == answer() : W.Flow}
+  %Equal.sym(Nat,1n,n,limit) : {O.finish(W.limited(body,O.start(ls,ys),0n,_)) == answer() : W.Flow}
+  %result : {O.finish(W.limited(body,O.start(ls,ys),0n,n)) == _ : W.Flow}
+  proof
+
+def scan_result() -> {O.finish(nested(scan_code())) == answer() : W.Flow}:
+  +a = initial()
+  +xs : List<&2,List<&2,Nat>> = []
+  +ys = O.initial(a)
+  +d : Nat = 1n+S.rows(ys)
+  +n : Nat = 1n+S.rows(xs)
+  ls = Probe.params(False{},O.owner(a,xs),0n,W.BaseLocals{})
+  out = Pub.end(R.run(S.Modulo{0n},xs,ys,0n))
+  apply_scan(scan_code(),B.whole(B.size(d,n)),ls,ys,n,out,B.linked(d,n),{==},{==},{==},{==},
+    E.execute(a,xs,0n,0n,False{},W.BaseLocals{},I.loop(a,xs,0n,0n)))
+
+def grow_return(+size: W.Code,+image: W.Code) ->
+  {P.path(W.limited(first(self_code(),size,image),O.start(saved(),rows(1n)),0n,1n)) ==
+   from_size(size,owner(),saved(),rows(17n),1n,0n,1n,W.scratch()) : W.Flow}:
+  grow_from_scan(size,image,scan_result())
 
 def saved_alias(slot: W.Slot) -> Bool:
   match slot:
