@@ -58,7 +58,13 @@ def main(stage, *command):
         for line in data:
             match = re.fullmatch(rb"([a-z][a-z0-9-]{0,47}) ([0-9]{1,20})\n", line)
             if match:
-                totals[match[1].decode()] += int(match[2])
+                name, ns = match[1].decode(), int(match[2])
+                # Keep individual numeric samples out of the aggregate summary.
+                # Repeated samples must remain visible when checking a schedule.
+                if re.fullmatch(r"arithmetic-\d+|example-\d+-(proof|runtime|followup-\d+)", name):
+                    print(f"Regression timing {name} {ns} ns", file=sys.stderr)
+                else:
+                    totals[name] += ns
     report = f"{stage} took {elapsed:.3f} s wall, peak process RSS {rss} KiB."
     if totals:
         report += " Overlapping worker seconds (approximate Bend split) " + ", ".join(

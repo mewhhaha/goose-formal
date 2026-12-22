@@ -1214,10 +1214,14 @@ def compare_program(command, path, archive):
             "function_bindings": len(expected)}
 
 
-def verify_batch(requests, extractions, archive, progress, wasm, tree, complete, check_calls, *, check_group=False):
+def verify_batch(requests, extractions, archive, progress, wasm, tree, complete, check_calls, *,
+                 check_group=False, example_positions=None):
     def verify_one(job):
         request, extraction = job
-        return verify(*extraction, request.proofs, request.contracts, archive, progress)
+        # Measure inside the worker, before ordered reporting can add head-of-line waits.
+        label = None if example_positions is None else f"example-{example_positions[request.function]}-proof"
+        with ci_timing.phase(label):
+            return verify(*extraction, request.proofs, request.contracts, archive, progress)
 
     for result in independent(verify_one, zip(requests, extractions, strict=True)):
         report(*result)
@@ -1941,9 +1945,13 @@ def main():
         level = (2 if args.O is None else args.O) if args.wasm else None
         source = args.source.resolve()
         archive = tree = progress = None
+        example_positions = None
         complete = False
         if args.command == "batch":
             requests = [r for p in args.plans for r in read_plan(p.resolve(), source)]
+            if (os.environ.get("GOOXEDO_TIMING") and len(args.plans) == 1
+                    and args.plans[0].resolve() == ROOT / "examples/compiler.json"):
+                example_positions = {r.function: i for i, r in enumerate(requests)}
             if args.only:
                 names = set(args.only)
                 missing = names - {r.function for r in requests}
@@ -1980,7 +1988,7 @@ def main():
 
         verify_batch(requests, extractions, archive, progress, args.wasm, tree, complete,
                      args.command == "batch" and args.check_calls,
-                     check_group=args.command == "batch" and args.check_group)
+                     check_group=args.command == "batch" and args.check_group, example_positions=example_positions)
 
 
 if __name__ == "__main__":
