@@ -158,7 +158,7 @@ def selections(body, sources, book):
 
 
 # Each same-length edit has an independently specified different result or
-# memory effect. The last discards a false memo write without changing the
+# memory effect. The scan edit drops a false memo write without changing the
 # Boolean. Use only copies, and never replace a body in either input file.
 EDITS = (
     (INDEX, "grow fixed", "420351", "420451", 0, [[9, 4]]),
@@ -172,6 +172,10 @@ EDITS = (
     (2801, "grow fixed", "29030010f015", "1a200110f015", 1, [[6, 1], [9, 16]]),
     (2800, "grow fixed", "3602000b0b200321020c000b20020b",
      "1a1a010b0b200321020c000b20020b", 1, [[6, 1]]),
+    # Keep the 1 -> 17 write but return the raw cached tag instead of
+    # subtracting one, or change the caller's successful exit to zero.
+    (2797, "two-row grow", "200841016bad2102", "200841006bad2102", 0, [[0, 17]]),
+    (INDEX, "two-row grow", "420121020c01", "420021020c01", 0, [[0, 17]]),
 )
 
 
@@ -207,6 +211,8 @@ def audit(cap, targets, profiles, paths, work, files, rules):
             "kind__locals", "grow__locals", "link__scan", "forwarded", "delivered",
             "self__from__scan", "call__to__size", "grow__from__scan", "dropped", "lost__write",
             "scan__body", "scan__result", "grow__return", "GuardScanCode_3a_linked",
+            "probe__hit", "cached__jump", "cached__body",
+            "size__zero", "size__branch", "leave__grow", "grow__exit",
             "GuardScanExecution_3a_execute", "GuardIteration_3a_loop",
             "StageFrame_3a_stable", "StageFrame_3a_element", "StageFrame_3a_fallthrough"} <= terms.keys()
     print("Reference", reference.audit(work, book, target=True, contracts=True))
@@ -250,7 +256,7 @@ def check(args, archive, work):
     subprocess.run([*command, "StageKind.bend", "-o", "Proof.bendtt"], cwd=work, env=env, check=True)
     assert kernel.digest(kernel.kernel_path().read_bytes()) == archive["bendtt"]["sha256"]
     kernel.kernel_check(work)
-    print("BendTT checked stage witnesses, frame, links, reread and nested grow scan return",
+    print("BendTT checked stage witnesses, frame, links, reread, nested scan and grow size exit",
           kernel.digest((work / "Proof.bendtt").read_bytes()))
     audit(cap, targets, profiles, paths, work, files, rules)
 

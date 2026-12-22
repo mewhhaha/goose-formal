@@ -23,6 +23,10 @@ import ./GuardScanExecution.bend as E
 import ./GuardRule.bend as R
 import ./GuardPublish.bend as Pub
 import ./SizeProbe.bend as Probe
+import ./SizeCode.bend as Z
+import ./CodeJoin.bend as Join
+import ./Signed.bend as Sign
+import ./Bits.bend as Bits
 
 def machine(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) -> S.Value:
   W.walk_framed(W.embedded(T.code(),T.queries(),1n+S.rows(ys),1n+S.rows(xs)),
@@ -373,3 +377,105 @@ def dropped(same: {resumed(entry(),rows(17n)) == resumed(saved(),rows(17n)) : W.
 
 def lost_write(same: {resumed(saved(),rows(1n)) == resumed(saved(),rows(17n)) : W.Flow}) -> Empty:
   J.impossible((%same : {False{} == retained(_) : Bool} {==}))
+
+# On the same two-row grow path the selected element has size bits 01.
+# Link the actual recursive target at the caller's three levels and one
+# field visit. The initial header and the revised table are distinct.
+def size_code() -> W.Code:
+  W.descend(3n,1n,T.fold_index(),T.fold_body())
+
+def sized() -> D.Reply:
+  D.Sized{D.Class0{},rows(17n)}
+
+def size_run(code: W.Code) -> W.Flow:
+  W.limited(code,size_entry(owner(),rows(17n),1n),0n,1n)
+
+# The inlined probe precedes the recursive tail. Expose its selected
+# jump at the caller's one-visit limit before specializing the rows.
+def probe_hit(+a: O.ABI,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
+  {Probe.read(W.limited(Probe.body(),O.start(Probe.params(False{},O.owner(a,xs),i,W.BaseLocals{}),ys),0n,1n)) ==
+   Probe.trial(O.owner(a,xs),i,O.state(ys),Sign.compare(i,0n),Nat.cmp(i,S.rows(O.initial(a))),
+     Nat.is_ne(H.tag(ys,i),Bits.low(32n,i)),Bits.odd(H.bits(ys,i)),Bits.odd(Bits.half(H.bits(ys,i)))) : Probe.Read}:
+  {==}
+
+def size_tail(loop: W.Code) -> W.Code:
+  A.after(11n,A.body(Z.whole(loop)))
+
+def cached_jump(+loop: W.Code,+f: W.Flow,
+                ok: Probe.Holds(Probe.FoundSize{W.Extended{0n},O.state(rows(17n))},P.path(f))) ->
+  {O.finish(W.limited(last(),W.leave(W.limited(size_tail(loop),f,0n,1n)),0n,1n)) == O.end(sized()) : W.Flow}:
+  (same,word) = ok
+  +ls = Probe.frame(P.path(f))
+  +st = O.state(rows(17n))
+  +jump : W.Flow = W.Jump{0n,ls,st}
+  +x = W.limited(size_tail(loop),f,0n,1n)
+  O.use(W.limited(last(),W.leave(x),0n,1n),W.limited(last(),W.leave(jump),0n,1n),O.end(sized()),
+    P.exec_at(last(),W.leave(x),0n,1n,W.leave(jump),
+      P.leave(x,jump,P.exec_at(size_tail(loop),f,0n,1n,jump,same))),
+    (%Equal.sym(W.Slot,W.get(ls,2n),W.Extended{0n},word) :
+      {O.finish(W.limited(W.End{},W.push(_,ls,W.EmptyStack{},st),0n,1n)) == O.end(sized()) : W.Flow} {==}))
+
+def cached_body(+loop: W.Code) ->
+  {O.finish(size_run(Z.whole(loop))) == O.end(sized()) : W.Flow}:
+  +entry = size_entry(owner(),rows(17n),1n)
+  +p = Join.prefix(Probe.body())
+  +t = size_tail(loop)
+  +f = W.limited(Probe.body(),entry,0n,1n)
+  +lhs = W.limited(Join.emit(p,t),entry,0n,1n)
+  +rhs = W.limited(t,f,0n,1n)
+  %Equal.sym(W.Flow,lhs,rhs,Join.compose_at(p,t,entry,0n,1n)) :
+    {O.finish(W.limited(last(),W.leave(_),0n,1n)) == O.end(sized()) : W.Flow}
+  cached_jump(loop,f,Probe.evidence(f,Probe.FoundSize{W.Extended{0n},O.state(rows(17n))},
+    probe_hit(initial(),[],rows(17n),0n)))
+
+def size_zero() -> {O.finish(size_run(size_code())) == O.end(sized()) : W.Flow}:
+  +child = Z.linked(2n,1n)
+  +loop = W.unroll(1n,Z.body(child))
+  %Equal.sym(W.Code,size_code(),Z.whole(loop),Z.relink(1n,child)) :
+    {O.finish(size_run(_)) == O.end(sized()) : W.Flow}
+  cached_body(loop)
+
+def reread_frame() -> W.Locals:
+  +h = U.header(owner())
+  W.SetAt{3n,U.table(h),W.SetAt{6n,h,saved()}}
+
+def take_one() -> W.Flow:
+  W.Jump{0n,reread_frame(),O.state(rows(17n))}
+
+# Resume the suspended comparison. A zero size makes != 0 false and
+# branches out of the inner block, where the caller returns one.
+def size_branch(+size: W.Code,ok: {O.finish(size_run(size)) == O.end(sized()) : W.Flow}) ->
+  {from_size(size,owner(),saved(),rows(17n),1n,0n,1n,W.scratch()) == take_one() : W.Flow}:
+  +ls = reread_frame()
+  +f = W.resume(size_run(size),ls)
+  +g = O.bind(O.end(sized()),ls)
+  +test : W.Code = W.Step{W.Const64{0n},W.Step{W.Ne64{},W.End{}}}
+  +x = W.limited(test,f,0n,1n)
+  +y = W.limited(test,g,0n,1n)
+  P.exec_at(when_true(0n,2n),W.leave(x),0n,1n,W.leave(y),
+    P.leave(x,y,P.exec_at(test,f,0n,1n,g,O.call(size_run(size),ls,sized(),ok))))
+
+def after_tags(code: W.Code) -> W.Code:
+  A.after(6n,A.block(8n,A.body(code)))
+
+def exit_one() -> W.Flow:
+  W.Jump{1n,W.SetAt{2n,W.Long{1n},reread_frame()},O.state(rows(17n))}
+
+def leave_grow(+size: W.Code,+image: W.Code,ok: {O.finish(size_run(size)) == O.end(sized()) : W.Flow}) ->
+  {P.path(W.limited(after_tags(stage(self_code(),size,image)),O.start(saved(),rows(1n)),0n,1n)) ==
+   exit_one() : W.Flow}:
+  +f = W.limited(first(self_code(),size,image),O.start(saved(),rows(1n)),0n,1n)
+  +next = from_size(size,owner(),saved(),rows(17n),1n,0n,1n,W.scratch())
+  +g = take_one()
+  P.exec_at(exit_with(1n,1n),W.leave(f),0n,1n,W.leave(g),
+    P.leave(f,g,Equal.trans(W.Flow,P.path(f),next,g,grow_return(size,image),size_branch(size,ok))))
+
+# Start at the real post-tag block with the locals proved by grow_locals.
+# The outgoing branch has depth one, result local 2 and the revised rows.
+def grow_exit() ->
+  {P.path(W.limited(after_tags(W.embedded(T.code(),T.queries(),3n,1n)),
+    O.start(saved(),rows(1n)),0n,1n)) == exit_one() : W.Flow}:
+  +image = W.embedded(T.callee2798(),T.queries(),3n,1n)
+  %Equal.sym(W.Code,W.embedded(T.code(),T.queries(),3n,1n),stage(self_code(),size_code(),image),linked(3n,1n)) :
+    {P.path(W.limited(after_tags(_),O.start(saved(),rows(1n)),0n,1n)) == exit_one() : W.Flow}
+  leave_grow(size_code(),image,size_zero())
