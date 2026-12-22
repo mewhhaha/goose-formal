@@ -1025,19 +1025,26 @@ transports ranked layout to the selected element after a false reply.
 [StageKind](../tests/StageKind.bend) proves the linked branch structure
 for arbitrary budgets. For a live caller row and a false self reply,
 `recheck` connects the entry's selected layout condition to the size
-gate at slots 14 and 15 on the returned table. Five concrete witnesses
+gate at slots 14 and 15 on the returned table. Six concrete witnesses
 compare the extracted model, the captured IR and the IR with call
 checks enabled. Each compares both the result and the updated receiver.
 Only the empty-table witness also evaluates the whole Wasm interpreter.
 
-**No new receipt.** `GuardScanCode.runner` selects the terminal
-`cc_self_run` call in `cc_run_reference`. Here the call continues into
-an `If32` whose false arm loads the element and calls the size query.
-Direct reduction of the grow witness exhausted BendTT fuel. The next
-proof must carry the returned table through the call continuation and
-compose the remaining size and image paths with the caller's exits.
-The universal source, call and machine laws remain open. The group and
-compiler plan are unchanged.
+`cut` isolates the `If32` after `cc_self_run` in the linked branch.
+Given the input locals, a live row and a resumed false reply, `reread`
+proves that the selected Wasm path enters the size query with the
+element from the revised rows and carries those rows as mutable state.
+The header still supplies the original bounds. The proof keeps the
+size body symbolic and retains the comparison and branch exits.
+`changed` checks a false reply that updates memo flags from 1 to 17.
+`stale` rules out substituting the old state at size entry even though
+the key and scalar answer agree.
+
+**No new receipt.** The next step is to connect the actual optimized
+self call and its saved caller locals to this resumed frame. The size
+and image results still need to compose with the remaining exits.
+The universal source, call and machine laws remain open. The group
+and compiler plan are unchanged.
 
 ### Conditional execution of the other guarded loops
 
