@@ -1,5 +1,8 @@
 """Bind the diagnostic frame proof to the pinned optimized compiler body."""
+import hashlib
+import os
 from pathlib import Path
+import resource
 import shutil
 import subprocess
 import sys
@@ -82,6 +85,22 @@ def shared() -> {{E.scratch(callee2()) == {wasm.scratch_literal(peak)} : Nat}}:
     return "\n\n".join(cases)
 
 
+def bend_digest(folder):
+    # Resolve relative PATH entries from the child's working directory.
+    search = os.pathsep.join(str(folder / item) for item in os.get_exec_path())
+    exe = shutil.which("bend", path=search)
+    if exe is None:
+        return "unresolved"
+    digest = hashlib.sha256()
+    try:
+        with open(exe, "rb") as binary:
+            while block := binary.read(1024 * 1024):
+                digest.update(block)
+    except OSError:
+        return "unreadable"
+    return digest.hexdigest()
+
+
 def check(path):
     raw = path.read_bytes()
     module = layout(raw)
@@ -146,7 +165,16 @@ def same_body() -> {{J.emit(J.prefix(prefix()),rest()) == code() : W.Code}}:
             shutil.copy(ROOT / "src" / f"{name}.bend", folder)
         (folder / "Target.bend").write_text(target)
         shutil.copy(ROOT / "tests/frame_allocation.bend", folder)
-        subprocess.run(["bend", "frame_allocation.bend", "-o", "Proof.bendtt"], check=True, cwd=folder)
+        soft, hard = resource.getrlimit(resource.RLIMIT_STACK)
+        print("frame_allocation phase=bend start", f"module_sha256={kernel.digest(raw)}",
+              f"target_sha256={kernel.digest((folder / 'Target.bend').read_bytes())}",
+              f"bend_sha256={bend_digest(folder)}", f"stack_soft={soft} stack_hard={hard}", flush=True)
+        try:
+            subprocess.run(["bend", "frame_allocation.bend", "-o", "Proof.bendtt"], check=True, cwd=folder)
+        except subprocess.CalledProcessError as error:
+            print(f"frame_allocation phase=bend returncode={error.returncode}", flush=True)
+            raise
+        print("frame_allocation phase=bend returncode=0 next=bendtt", flush=True)
         kernel.kernel_check(folder)
         book = (folder / "Proof.bendtt").read_text()
         reference.audit(folder, book, target=True, contracts=False)
