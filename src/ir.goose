@@ -30,6 +30,7 @@ let N_RETURN = 33;
 let N_BREAK = 34;
 let N_CONTINUE = 35;
 let N_ASSIGN = 36;
+let N_TYPE_NAME = 38;
 let N_CAST = 45;
 let N_RANGE = 46;
 let N_BINDING = 48;
@@ -60,12 +61,12 @@ struct Node {
     kind: i64 = -1, token: i64 = -1, ty: i64 = -1, symbol: i64 = -1,
     left: i64 = -1, right: i64 = -1, third: i64 = -1,
     first: i64 = -1, next: i64 = -1, aux: i64 = -1,
-    integer: i64 = 0, flags: i64 = 0, coerced: i64 = -1,
+    integer: i64 = 0, flags: i64 = 0, coerced: i64 = -1, captures: i64 = -1,
 }
 struct Token {
     source: i64 = -1, line: i64 = -1, target: i64 = -1, len_name: bool = false, push_name: bool = false,
     append_name: bool = false, literal_len: i64 = -1, literal_at: i64 = 0, stream: i64 = -1,
-    from_bits: i64 = -1, to_bits: i64 = -1, ctz: bool = false,
+    from_bits: i64 = -1, to_bits: i64 = -1, ctz: bool = false, discard: bool = false,
 }
 struct Symbol { flags: i64 = 0, declaration: i64 = -1, name: i64 = -1 }
 struct Ty { size: i64 = -1, count: i64 = -1, declaration: i64 = -1, array_kind: i64 = -1, storage: i64 = -1, kind: i64 = -1, element: i64 = -1, first: i64 = -1, flags: i64 = 0 }
@@ -93,6 +94,7 @@ fn read_node(r: json::Reader&) -> Node {
         else if k == "integer" { n.integer = v; }
         else if k == "flags" { n.flags = v; }
         else if k == "coerced_type" { n.coerced = v; }
+        else if k == "captures" { n.captures = v; }
     };
     return n;
 }
@@ -142,6 +144,7 @@ fn read_token(r: json::Reader&, requests: u8[:][:], literals: u16[>..]&) -> Toke
             t.len_name = s == "len";
             t.push_name = s == "push";
             t.append_name = s == "append";
+            t.discard = s == "_";
             if s.len >= 2 && s[0] == 34 && s[s.len - 1] == 34 {
                 t.literal_at = literals.len;
                 t.literal_len = save_literal(s, literals);

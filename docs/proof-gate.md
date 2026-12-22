@@ -1,0 +1,127 @@
+# Running and reviewing the proof gate
+
+The project requires **Compiler**, **Regression** and **PR verification policy**
+before merging a ready PR. Contributors check this manually. GitHub does
+not enforce these results on main. Collaborators with write access can
+merge manually or push directly without waiting for verification. Every
+push to main triggers the full proof gate on the pushed commit.
+
+## Draft feedback
+
+Opening, reopening or updating a draft, or converting a PR to draft,
+runs **Draft feedback (no proofs)**. It checks the prospective merge
+parents, runs the readiness unit tests and generates the two matrices.
+It publishes no tools or receipts. **PR verification policy** deliberately
+fails on drafts. A successful feedback job cannot authorize a merge.
+
+## Checking a ready PR
+
+1. Marking ready starts a new full run even at the same head SHA. Opening,
+   reopening and updating a ready PR also run the full gate. Record the
+   newest relevant event and its new run ID. A rerun of an older event is
+   insufficient. PR concurrency requests cancellation of superseded runs.
+2. Confirm the PR is still open, ready and targeting main. Match the
+   policy log's event, base, head and prospective merge to the live PR and
+   current main tip. Check the merge parents in base, head order and compare
+   the checked tree with the reviewed tree. Review changes to the workflow
+   itself independently. The policy sees an event snapshot, not live state.
+3. Check the latest attempt of that run. Require actual success for
+   Readiness, all ten compiler and ten regression shards, Compiler,
+   Regression and PR verification policy. Only draft feedback should be
+   skipped. Missing, skipped, cancelled or failed proof jobs cannot count.
+   Never combine jobs or artifacts across runs or attempts.
+4. Immediately before merging, recheck the live PR state, latest event,
+   revisions and results. If anything changed, stop and require fresh
+   evidence. After merging, compare the actual main tree with the tested
+   tree and verify all 23 proof jobs on the push. Both PR-only jobs are
+   excluded on main.
+
+## Work and evidence
+
+The standard Ubuntu 24.04 jobs use three local proof workers each. At most
+ten compiler and ten regression jobs run concurrently. The final jobs can
+start independently as soon as their own inputs are complete. The compiler
+partition uses the elapsed time from the proof-directory log to the
+receipt log in [the serial run](https://github.com/mewhhaha/goose-formal/actions/runs/50703114353)
+and [the first sharded run](https://github.com/mewhhaha/goose-formal/actions/runs/50714029300).
+An interval of at least 40 and 80 seconds respectively gets weight six,
+or at least 20 and 40 seconds gets weight three. All other entries,
+including new ones, get weight one. Logging waits for earlier receipts,
+so these are approximate scheduling hints. The scheduler assigns larger
+weights first to the lightest group, then restores declaration request order.
+Both final jobs derive their expected assignments from the checked plan.
+
+* Readiness builds the pinned Goosew and BendTT releases concurrently.
+  Both the fixed point and kernel checksum must pass before tool
+  publication. A one-day artifact contains the resulting tools.
+  Every consumer checks out the same sources, recomputes the run, attempt,
+  workflow, revision and tree binding, verifies the digest from the producing
+  job and checks each tool before use.
+* Regression partitions the same functions called by `make test`. It
+  requires the entire ordinary Wasm plan, runtime oracles and the additional
+  checks on their assigned receipts. The final job verifies exact assignments
+  and independently rebuilds the ordinary IR and Wasm. One job runs both
+  interface levels and the four source-only writers, replay and negatives.
+  Up to two independent runtime oracles run together. All 49 follow-up
+  checks stay ordered after their runtime checks. The row suite checks
+  three distinct member folders at a time and joins before the final fixture.
+* Each compiler job uses the hosted memory and region profile. It creates
+  fresh proofs and performs full module replay on its own disjoint set.
+  Replay audits the archive, extracts again, elaborates again and runs
+  BendTT again. The reproduced receipt digests must match the originals.
+  Workers transfer only the required files as deduplicated blobs. The final
+  job builds its own IR, statistics and Wasm, reconstructs the entire
+  inventory and checks both the exact partition and its replay bindings.
+  It runs the shared compiler and report checks including cross-shard calls,
+  entry, runtime probes, self-build and all five programs in both passes.
+  The self-build overlaps the five ordered programs in separate Node
+  processes using the same checked, read-only compiler. After the report
+  snapshot, saved-inventory verification overlaps fresh replay extraction.
+  Both checks must finish successfully before replay can execute. Only then
+  does the job generate the manifest and run the coverage and milestones.
+  The queue, specialization and negative tests read those completed files
+  concurrently. Every process must succeed and the receipts must stay fixed.
+* Each matrix entry emits a distinct digest through an Actions job output.
+  Both final jobs require the exact output and artifact sets for the current
+  attempt. Partial reruns cannot borrow any results from earlier attempts.
+  If transfer fails, use a fresh full run or the serial reproduction below.
+
+Job outputs and artifacts depend on the workflow code in the proposed
+tree. Review changes to that code independently. A run provides no
+certification of unproved declarations or of an unreviewed workflow.
+
+## Serial reproduction
+
+Use the pinned sibling checkout, Bend installation, Node and Python from
+[the workflow](../.github/workflows/proofs.yml). Start with a clean build
+directory. Verify the compiler bootstrap with `python3 scripts/bootstrap.py
+--verify` from the sibling directory. With the same Bash environment and
+working directory as the proof steps, run the following commands. Supply
+the actual base commit in `BASE` so lost coverage is an error.
+
+```sh
+set -eu
+: "${BASE:?set the base commit to check for lost coverage}"
+export BASE
+export GOOSEW="$(realpath ../goose-to-wasm/build/bin/goosew)"
+export SELFHOST="$(realpath ../goose-to-wasm/selfhost)"
+export GOOXEDO_JOBS=2
+export CI_ROW_JOBS=1
+test -s "$SELFHOST/main.goose"
+python3 -c 'import sys; sys.exit(0 if __debug__ else "Python assertions are disabled")'
+bash tools/ci_serial.sh all
+```
+
+This runs the original complete local commands including `make test` and
+`tools/manifest.py --replay full`. It needs no Actions artifacts. A local
+run cannot replace required hosted results.
+
+## Timing
+
+Compare exact checkouts, proof plans, pins and runner classes. Measure wall
+time from workflow creation through the last required completion, including
+queue time. Sum each job's start-to-finish duration for runner time.
+Stage summaries show elapsed seconds and the maximum individual process RSS
+on Linux. Overlapping phase times cannot be added to obtain wall time.
+Elaboration and kernel times use the proof book's write time to approximate
+the split. Timings never determine acceptance.

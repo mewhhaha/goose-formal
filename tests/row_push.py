@@ -1,6 +1,7 @@
 """M1 checks for extracted models, table update laws and optimized Wasm."""
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 import shutil
@@ -80,15 +81,24 @@ def changed_constructor(ir):
     tag["symbol"], index["symbol"] = index["symbol"], tag["symbol"]
     rejected(ir, "insert", "wrong push initializer field")
     tag["symbol"], index["symbol"] = index["symbol"], tag["symbol"]
+
+    # A stale literal fails before the constructor is compared with the
+    # declaration. Give the changed value a matching token for that check.
     default = nodes[spare["right"]]
+    original = default["integer"], default["token"]
     default["integer"] = 1
+    rejected(ir, "insert", "signed integer differs from its token")
+    default["token"] = next(t["id"] for t in ir["tokens"] if t["text"] == "1")
     rejected(ir, "insert", "push default differs from declaration")
-    default["integer"] = 0
+    default["integer"], default["token"] = original
 
     # A missing '=' leaves every captured name and literal at its old
     # byte position. The declaration parser must still reject the edit.
     sources = syntax.collect(accepted.checked_rows, ir["sources"])
-    sources[0] = sources[0].replace(b"spare: i64 = 0", b"spare: i64   0")
+    syntax.check_syntax(accepted.evidence, accepted.checked_rows, sources)
+    source = ir["tokens"][default["token"]]["source"]
+    assert sources[source].count(b"spare: i64 = 0") == 1
+    sources[source] = sources[source].replace(b"spare: i64 = 0", b"spare: i64   0")
     try:
         syntax.check_syntax(accepted.evidence, accepted.checked_rows, sources)
     except ValueError as exc:
@@ -373,6 +383,9 @@ def packed_writes(work, compiler):
 def machine(work, compiler, tree):
     # Use the same laws, entry conditions and optimized bodies as the
     # coverage batch. Include a wrapper with a nested scratch frame.
+    jobs = int(os.environ.get("CI_ROW_JOBS", "1"))
+    if not 1 <= jobs <= 3:
+        raise ValueError("CI_ROW_JOBS must be between 1 and 3")
     plan = ROOT / "examples/compiler.json"
     names = NODE_WRITERS | set(ROW_ARGUMENTS) | {"operation_ident", "new_node", "parse_node", "life_new_set", "cg_local"}
     selected = [r for r in json.loads(plan.read_text()) if r["function"] in names]
@@ -388,7 +401,16 @@ def machine(work, compiler, tree):
         env={**os.environ, "GOOSEW": compiler}, text=True)
     print(output, end="", flush=True)
     receipts = [Path(line) for line in output.splitlines() if line.endswith("/receipt.json")]
-    for request, receipt in zip(selected, receipts, strict=True):
+    check_machine_rows(work, selected, receipts, jobs)
+    fixture_checks(work, compiler)
+
+
+def check_machine_rows(work, selected, receipts, jobs):
+    def model_file(name):
+        return "".join(word.title() for word in name.split("_")) + ".bend"
+
+    def check_one(pair):
+        request, receipt = pair
         proof = json.loads(receipt.read_text())
         name = request["function"]
         assert proof["function"] == name and {"total", "compiled", "certified"} <= proof["checks"].keys()
@@ -398,16 +420,31 @@ def machine(work, compiler, tree):
         folder = receipt.parent
         if name in ROW_ARGUMENTS:
             check_row_argument(work, folder, name)
-            continue
+            return
         capture.replay_rows(folder)
         if name == "new_node" or name in MULTI_ROW:
             changed_reservation(work, folder)
-        module = "".join(word.title() for word in name.split("_"))
-        shutil.copyfile(folder / "Model.bend", work / f"{module}.bend")
+        shutil.copyfile(folder / "Model.bend", work / model_file(name))
         subprocess.run(["node", ROOT / "tests/wasm.mjs", folder], check=True)
         capacity(work, folder, name, proof["wasm"])
         wrong_body(work / name, folder, name, proof["wasm"])
-    fixture_checks(work, compiler)
+
+    pairs = zip(selected, receipts, strict=True)
+    if jobs == 1:
+        for pair in pairs:
+            check_one(pair)
+        return
+
+    # Workers only read the generated receipts. Each owns its capacity
+    # directory, shortened reservation copy and model for the final fixture.
+    names = [request["function"] for request in selected]
+    outputs = [*names, *("short_" + path.parent.name for path in receipts),
+               *(model_file(name) for name in names if name not in ROW_ARGUMENTS)]
+    if len(set(outputs)) != len(outputs):
+        raise ValueError("overlapping row check outputs")
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        # Consume every result before fixture_checks imports the copied models.
+        list(pool.map(check_one, pairs))
 
 
 if __name__ == "__main__":

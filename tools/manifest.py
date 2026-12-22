@@ -153,7 +153,10 @@ def load_archive(path, replay, checkout):
 
 
 def report(path, replay, checkout=None):
-    folder, archive, calls = load_archive(path, replay, checkout)
+    return summarize(*load_archive(path, replay, checkout), replay)
+
+
+def summarize(folder, archive, calls, replay):
     origins = {s["root"]: s["origin"] for s in calls["specializations"]} if calls else {}
     raw = (folder / "Checked.json").read_bytes()
     if digest(raw) != archive["ir_sha256"]:

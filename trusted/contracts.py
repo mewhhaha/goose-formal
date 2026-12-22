@@ -58,10 +58,19 @@ def row_test(test, args, table):
 
 def ranked_layout(expr, args):
     """Check the two tables and resolve every ordinal against the captured projection."""
-    image = expr[0] == "ranked-image"
-    require(len(expr) == 7 + image,
+    clone = expr[0] == "ranked-clone"
+    if clone:
+        require(len(expr) == 11, "ranked-clone expects a depth, image rules, tuple and owner modes")
+        depth, items, modes = expr[4], expr[9], expr[10]
+        require(type(depth) is str and depth in args and args[depth][0] == "i64" and depth != expr[3],
+                "expected a distinct signed depth parameter")
+        expr = expr[:4] + expr[5:9]
+    region = expr[0] == "ranked-region"
+    image = clone or region or expr[0] == "ranked-image"
+    require(len(expr) == 7 + image + 2 * region,
             f"{expr[0]} expects types, nodes, key, containers, links and padding" +
-            (", followed by an array rule" if image else ""))
+            (", followed by an array rule" if image else "") +
+            (", tuple and width cache" if region else ""))
     _, types, nodes, key, tags, links, pad = expr[:7]
     ty, ts = condition(types, args)
     ny, ns = condition(nodes, args)
@@ -94,8 +103,71 @@ def ranked_layout(expr, args):
                 "expected arrays with a separate kind tag, mode column, two mode tags, count and element")
         arrays = ("S.Elements", shape[1], rule[1], column(types, rule[2], False), *rule[3:5],
                   column(types, rule[5], False), column(types, rule[6], False))
+        if region:
+            product, cache = expr[8:]
+            require(isinstance(product, list) and len(product) == 3 and product[0] == "tuple"
+                    and type(product[1]) is int and 0 <= product[1] <= 8191
+                    and len({*tags[2:4], rule[1], product[1]}) == 4,
+                    "expected tuple with a separate kind tag and a first column")
+            require(isinstance(cache, list) and len(cache) == 5 and cache[0] == "width-cache"
+                    and type(cache[2]) is str and type(cache[3]) is int and 0 <= cache[3] < 32,
+                    "expected width-cache with a tag, u32 flags, bit position and width")
+            flag = (*types[1:], cache[2])
+            require(flag in args and args[flag][0] == "word"
+                    and args.get((*flag, None)) == 8 and cache[1] != cache[4],
+                    "expected a u32 flags column and distinct tag and width columns")
+            memo = ("S.WidthColumns", column(types, cache[1], True), args[flag][1],
+                    cache[3], column(types, cache[4], True))
+            return "bit", ("G.RankedRegion", *ts[1:], ns[2], args[key][1], shape, arrays,
+                           product[1], column(types, product[2], False), memo)
+        if clone:
+            require(isinstance(items, list) and len(items) == 3 and items[0] == "tuple"
+                    and type(items[1]) is int and 0 <= items[1] <= 8191
+                    and items[1] not in (*tags[2:4], rule[1]), "expected a distinct tuple kind and first column")
+            require(isinstance(modes, list) and len(modes) == 3 and modes[0] == "owners"
+                    and all(type(m) is int and 0 <= m <= 8191 for m in modes[1:])
+                    and len(set(modes[1:] + rule[3:5])) == 4, "expected two distinct owner modes")
+            return "bit", ("G.RankedClone", *ts[1:], ns[2], args[key][1], args[depth][1], shape, arrays,
+                           items[1], column(types, items[2], False), *modes[1:])
         return "bit", ("G.RankedImage", *ts[1:], ns[2], args[key][1], shape, arrays)
     return "bit", ("G.RankedLayout", *ts[1:], ns[2], args[key][1], shape)
+
+
+def counted_prefix(expr, args):
+    """Check exactly count links, including the initial and final row."""
+    require(len(expr) == 6, "counted-prefix expects table, index, first, next and count")
+    _, field, index, first, link, count = expr
+    domain, table = condition(field, args)
+    require(domain == "table" and table[0] == "G.Member", "counted-prefix expects an observed table")
+    kind, key = condition(index, args)
+    require(kind == "i64" and key[0] == "G.Name", "counted-prefix expects an i64 index parameter")
+    start, a = link_column(args, field, first)
+    successor, b = link_column(args, field, link)
+    require(a == b == ("True",), "counted-prefix expects signed i32 links")
+    kind, bound = condition(count, args)
+    require(kind == "i64", "counted-prefix expects a signed i64 count")
+
+    # Both private bindings are local to the predicate. The count is
+    # evaluated once, before binding the mathematical counter and cursor.
+    limit = 1 + max(args[name][1] for name in args if isinstance(name, str))
+    state = limit + 1
+    i, j = ("G.First", ("G.Name", state)), ("G.Second", ("G.Name", state))
+    zero, one = ("G.Integer", 0), ("G.Integer", 1)
+    yes, no = ("G.Boolean", ("True",)), ("G.Boolean", ("False",))
+
+    def inside(x, op="S.Lt"):
+        return ("G.If", ("G.Binary", ("S.SignedGe",), x, zero),
+                ("G.Binary", (op,), x, ("G.Length", table)), no)
+
+    def read(x, column):
+        return ("G.Widen32", ("G.Column", table, ("G.Pair", x, ("G.Integer", column))))
+
+    stop = ("G.Not", ("G.Binary", ("S.Lt",), i, ("G.Name", limit)))
+    step = ("G.Pair", ("G.Endpoint", one, i), read(j, successor))
+    walk = ("G.Walk", *table[1:], state, inside(j), stop, yes, step, no)
+    begin = ("G.Let", state, ("G.Pair", zero, read(key, start)), walk)
+    check = ("G.If", inside(("G.Name", limit), "S.Le"), ("G.If", inside(key), begin, no), no)
+    return "bit", ("G.Let", limit, bound, check)
 
 
 def condition(expr, args):
@@ -121,7 +193,9 @@ def condition(expr, args):
         return domain, ("G.Name", slot)
     require(isinstance(expr, list) and expr and isinstance(expr[0], str), "expected an expression")
     op = expr[0]
-    if op in ("ranked-layout", "ranked-image"):
+    if op == "counted-prefix":
+        return counted_prefix(expr, args)
+    if op in ("ranked-layout", "ranked-image", "ranked-region", "ranked-clone"):
         return ranked_layout(expr, args)
     if op == "mask":
         require(len(expr) == 4 and type(expr[1]) is int and expr[1] in (8, 16, 32, 64),
@@ -136,6 +210,16 @@ def condition(expr, args):
         require(key in args, f"unknown or unobserved field {expr[1]}.{expr[2]}")
         kind, slot, ordinal = args[key]
         return kind, ("G.Member", slot, ordinal)
+    if op == "bitmap":
+        require(len(expr) == 4, "bitmap expects data, summary and after")
+        (dk, data), (sk, summary), (ak, after) = [condition(e, args) for e in expr[1:]]
+        require(dk == sk == "table" and data[0] == summary[0] == "G.Member"
+                and data[1] == summary[1] and data[2] != summary[2]
+                and all(args.get((*e[1:], "value")) == ("word", 0)
+                        and args.get((*e[1:], None)) == 9 for e in expr[1:3])
+                and ak == "i64" and after[0] == "G.Name",
+                "bitmap expects distinct observed word arrays of one record and an i64 parameter")
+        return "bit", ("G.Bitmap", *data[1:], summary[2], after[1])
     if op == "linear-table":
         require(len(expr) == 3, "linear-table expects a slot table and a target table")
         tables = [condition(e, args) for e in expr[1:]]
@@ -144,6 +228,19 @@ def condition(expr, args):
         require(args.get((*expr[1][1:], "value")) == ("i32", 0),
                 "linear-table expects an observed i32 slot column")
         return "bit", ("G.OpenTable", *tables[0][1][1:], *tables[1][1][1:])
+    if op == "with-key":
+        # Bind only the key of the enclosing predicate. The column
+        # is read in the outer environment and the receiver is unchanged.
+        require(len(expr) == 4 and type(expr[1]) is str and expr[1] in args
+                and args[expr[1]][0] == "i64", "with-key expects an i64 key parameter")
+        _, name, cell, predicate = expr
+        require(type(cell) is list and len(cell) == 4 and cell[0] == "cell" and cell[2] == name,
+                "with-key expects a cell indexed by that key")
+        kind, selected = condition(cell, args)
+        require(kind == "i64", "with-key expects an observed i64 column")
+        kind, test = condition(predicate, args)
+        require(kind == "bit", "with-key expects a Boolean condition")
+        return "bit", ("G.Let", args[name][1], selected, test)
     if op == "after-i32-store":
         require(len(expr) == 6, "after-i32-store expects table, index, column, value and condition")
         domain, table = condition(expr[1], args)
@@ -370,7 +467,8 @@ def describe(expr):
     op = expr[0]
     operands = [describe(e) for e in expr[1:]]
     if op in ("u64.ctz", "u64.shl", "u64.shr", "ranked-layout", "ranked-image", "containers",
-              "links", "arrays", "guarded-rows", "search-via", "via"):
+              "bitmap", "links", "arrays", "ranked-region", "tuple", "width-cache", "ranked-clone", "owners",
+              "counted-prefix", "guarded-rows", "search-via", "via"):
         return f"{op}({', '.join(operands)})"
     if op in ("add-safe", "sub-safe", "mul-safe", "div-safe", "i64.add", "i64.sub", "i64.mul", "i64.div", "i64.rem", "u64.div", "u64.rem", "i64.shr", "i64.and"):
         return f"{op}({operands[0]}, {operands[1]})"
@@ -385,6 +483,9 @@ def describe(expr):
         return f"linked_rows({tab}.{link}, {start}, {tab}.{key}, {target})"
     if op in ("acyclic", "follow"):
         return f"{op}({operands[0]}.{operands[1]}, {operands[2]}, {operands[3]})"
+    if op == "with-key":
+        key, selected, test = operands
+        return f"(let {key} = {selected} in {test})"
     if op == "after-i32-store":
         tab, index, field, value, check = operands
         return f"after({tab}[{index}].{field} = i32({value}), {check})"
@@ -470,10 +571,15 @@ def argument_types(fn, params, capture):
                 domain = ("bytes" if field.get("table", {}).get("row") == 6 else
                           "table" if "table" in field else SCALAR_DOMAINS[field["type"]])
                 args[member] = (domain, param["slot"], field["ordinal"])
+                if "table" in field:
+                    # A record with a word column is not a scalar u64 array.
+                    args[(*member, None)] = field["table"]["row"]
                 for col in field.get("table", {}).get("columns", []):
                     key = (*member, col["name"])
                     require(key not in args, "ambiguous projected column")
                     args[key] = (SCALAR_DOMAINS[col["type"]], col["ordinal"])
+                    # The width cache distinguishes u32 from other unsigned columns.
+                    args[(*key, None)] = col["type"]
     for flag in capture.get("globals", []):
         # A parameter in this declaration can shadow a module name.
         args.setdefault(flag["name"], ("bit", flag["slot"]))

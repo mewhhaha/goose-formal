@@ -82,7 +82,10 @@ contracts:
 transforms:
 	GOOSEW="$(GOOSEW)" ./gooxedo batch "$(SELFHOST)/main.goose" examples/transforms.json --wasm -O2
 
-.PHONY: m1-test m1-goals m1-callers test
+.PHONY: m1-test m1-goals m1-callers bitmap-test test
+bitmap-test:
+	GOOSEW="$(GOOSEW)" python3 tests/bitmap.py --selfhost "$(SELFHOST)"
+
 m1-test:
 	python3 tests/row_push.py "$(GOOSEW)" "$(SELFHOST)"
 

@@ -303,9 +303,101 @@ def initialized_output(parsed, function):
     return simulate(parsed, parsed.imported, views=addresses)["views"]
 
 
+def aggregate_loops(data, index, *, require_array):
+    """Check three loop sites and, for depth queries alone, one direct array site.
+
+    This extra restriction applies only to a recursive caller of recursive
+    queries. Walk instruction boundaries in the validated integer body.
+    A loop has one child site and one final backedge, as in W.single_edge.
+    """
+    reader = Reader(data)
+    depth = 0
+    loop = None
+    backedge = False
+    sites = []
+    array = False
+    while True:
+        op = reader.byte()
+        if op in (2, 3, 4):  # block, loop, if
+            kind = reader.byte()
+            expect(kind == 0x40 or op == 4 and kind in (0x7e, 0x7f), "unexpected aggregate block type")
+            depth += 1
+            if op == 3:
+                expect(loop is None, "nested aggregate loop")
+                loop = depth
+                backedge = False
+                sites.append(0)
+        elif op == 11:
+            if not depth:
+                break
+            if loop == depth:
+                expect(backedge, "missing aggregate backedge")
+                loop = None
+            depth -= 1
+        elif op in (12, 13):  # br, br_if
+            label = reader.u32()
+            if loop == depth - label:
+                expect(op == 12 and label == 0 and reader.data[reader.i:reader.i+1] == b"\x0b",
+                       "unexpected aggregate backedge")
+                backedge = True
+        elif op == 16:
+            if reader.u32() == index:
+                if loop is None:
+                    expect(require_array and not sites and not array, "unexpected recursive array call")
+                    array = True
+                else:
+                    sites[-1] += 1
+        elif 0x20 <= op <= 0x24:
+            reader.u32()
+        elif 0x28 <= op <= 0x3e:
+            reader.u32()
+            reader.u32()
+        elif op in (0x41, 0x42):
+            while reader.byte() & 128:
+                pass
+        else:
+            expect(op in (0, 5, 0x1a, 0x1b) or 0x45 <= op <= 0xc4, "unsupported aggregate instruction")
+    reader.done()
+    expect(array == require_array, "missing recursive array call")
+    expect(sites == [1, 1, 1], "expected one recursive child in each of three aggregate loops")
+
+
+def scan_binding(functions):
+    """A guarded scan and its callers must agree on both table roles."""
+    scans = [fn for fn in functions if "guarded_scan" in fn]
+    if not scans:
+        return None
+    expect(len(scans) == 1, "expected a single guarded scan declaration")
+    root, scan = functions[0], scans[0]
+    # A scan can call a recursive size query, but its enclosing walk
+    # cannot also use the aggregate recursion schedule.
+    expect("fold" not in root and "descent" not in root, "recursive caller of a guarded scan")
+    plan = scan["guarded_scan"]
+    slots = [*scan["slots"], *plan["slots"], plan["state"], plan["owner"], plan["result"]]
+    expect(len(plan["slots"]) >= 2 and len(slots) == len(set(slots))
+           and all(type(i) is int and i >= 0 for i in slots), "invalid guarded scan locals")
+    expect(scan.get("projected") and scan["params"] == root["params"] == [scan["projected"]["id"], 5]
+           and len(scan["slots"]) == 2 and scan["results"] == [1]
+           and root.get("walk") and scan.get("walk") == [scan["slots"][0], root["walk"][1]]
+           and scan.get("revision") is not None and scan["revision"] == root.get("revision")
+           and scan["revision"] != root["walk"][1] and not scan.get("fold") and not scan.get("descent"),
+           "guarded scan receiver, key or traversal differs from caller")
+    return scan
+
+
 def audit_layout(module, target, functions):
     """Recompute all named extents and ABI shapes from the saved module."""
     parsed = layout(module)
+    scan = scan_binding(functions) if target.get("nested") else None
+    if scan:
+        matches = [entry for entry in [target, *target["callees"]]
+                   if entry["function_index"] == target.get("scan")]
+        expect(len(matches) == 1 and not matches[0].get("runtime")
+               and all(matches[0][k] == v for k, v in describe(scan).items())
+               and (matches[0] is target) == (scan is functions[0]),
+               "saved scan differs from captured declaration")
+    else:
+        expect("scan" not in target, "unexpected guarded scan binding")
     output = functions[0].get("output", False)
     if functions[0].get("output_globals"):
         expect(output and target.get("output_globals") == initialized_output(parsed, functions[0]),

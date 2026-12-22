@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tools import extractor
 from trusted import modulecheck
-from trusted.capture import select
+from trusted.capture import Selector
 
 
 BINARIES = {"clang": ROOT / "build/extract", "wtime": ROOT / "build/extract-wtime"}
@@ -40,6 +40,7 @@ def compare(data, args, count):
         raise AssertionError("missing name did not reach the expected rejection")
     if invoke("wtime", data, args) != expected:
         raise AssertionError("extractor exit status, models or diagnostic differ")
+    print(f"ir_sha256={sha256(data).hexdigest()} models_sha256={sha256(output).hexdigest()} bytes={len(output)}")
 
 
 def main(tree):
@@ -52,12 +53,13 @@ def main(tree):
     _, _, data = cli["checked_ir"](compiler, source, 2, hosted_pages=modulecheck.SELFHOST_PAGES)
     tables = json.loads(data)
     paths = [Path(p).resolve() for p in tables["sources"]]
+    lookup = Selector(tables)
     args = []
     for item in requests:
         index = paths.index((item.module or source).resolve())
-        root = select(tables, item.function, item.params, index)
+        root = lookup.select(item.function, item.params, index)
         args.extend([item.function, str(root["id"])])
-    del tables
+    del lookup, tables
     compare(data, args, len(requests))
     print(f"All {len(requests)} planned models matched byte for byte.")
     _, _, sample = cli["checked_ir"](compiler, compiler.parent / "stdlib/binary.goose", 2)

@@ -9,7 +9,7 @@ def path(f: W.Flow) -> W.Flow:
     case W.Fork{b,yes,no}: Bool.pick(W.Flow,b,path(yes),path(no))
     case other: other
 
-def end_in(f: W.Flow, m: Nat, budget: Nat) -> {W.limited_in(W.End{},f,m,10n,budget) == f : W.Flow}:
+def end_limit(f: W.Flow, m: Nat, budget: Nat,+limit: Nat) -> {W.limited_in(W.End{},f,m,limit,budget) == f : W.Flow}:
   match f:
     case W.Run{a,b,c}: {==}
     case W.Jump{d,ls,s}: {==}
@@ -17,14 +17,14 @@ def end_in(f: W.Flow, m: Nat, budget: Nat) -> {W.limited_in(W.End{},f,m,10n,budg
     case W.Fork{b,x,y}: {==}
     case W.Trap{}: {==}
 
-def split_in(+code: W.Code, +b: Bool, +yes: W.Flow, +no: W.Flow, +m: Nat, +budget: Nat) ->
-  {W.limited_in(code,W.Fork{b,yes,no},m,10n,budget) == W.Fork{b,W.limited_in(code,yes,m,10n,budget),W.limited_in(code,no,m,10n,budget)} : W.Flow}:
+def split_limit(+code: W.Code, +b: Bool, +yes: W.Flow, +no: W.Flow, +m: Nat, +budget: Nat,+limit: Nat) ->
+  {W.limited_in(code,W.Fork{b,yes,no},m,limit,budget) == W.Fork{b,W.limited_in(code,yes,m,limit,budget),W.limited_in(code,no,m,limit,budget)} : W.Flow}:
   match code:
     case W.End{}:
-      %Equal.sym(W.Flow,yes,W.limited_in(W.End{},yes,m,10n,budget),Equal.sym(W.Flow,W.limited_in(W.End{},yes,m,10n,budget),yes,end_in(yes,m,budget))) :
-        {W.Fork{b,_,no} == W.Fork{b,W.limited_in(W.End{},yes,m,10n,budget),W.limited_in(W.End{},no,m,10n,budget)} : W.Flow}
-      %end_in(no,m,budget) :
-        {W.Fork{b,W.limited_in(W.End{},yes,m,10n,budget),_} == W.Fork{b,W.limited_in(W.End{},yes,m,10n,budget),W.limited_in(W.End{},no,m,10n,budget)} : W.Flow}
+      %Equal.sym(W.Flow,yes,W.limited_in(W.End{},yes,m,limit,budget),Equal.sym(W.Flow,W.limited_in(W.End{},yes,m,limit,budget),yes,end_limit(yes,m,budget,limit))) :
+        {W.Fork{b,_,no} == W.Fork{b,W.limited_in(W.End{},yes,m,limit,budget),W.limited_in(W.End{},no,m,limit,budget)} : W.Flow}
+      %end_limit(no,m,budget,limit) :
+        {W.Fork{b,W.limited_in(W.End{},yes,m,limit,budget),_} == W.Fork{b,W.limited_in(W.End{},yes,m,limit,budget),W.limited_in(W.End{},no,m,limit,budget)} : W.Flow}
       {==}
     case W.Step{op,tail}: {==}
     case W.Loop{body,tail}: {==}
@@ -35,23 +35,34 @@ def split_in(+code: W.Code, +b: Bool, +yes: W.Flow, +no: W.Flow, +m: Nat, +budge
     case W.IfElse{a,b,c}: {==}
     case W.Call{i,n,f,t}: {==}
 
-def through_in(+code: W.Code, +f: W.Flow, +m: Nat, +budget: Nat) ->
-  {path(W.limited_in(code,f,m,10n,budget)) == path(W.limited_in(code,path(f),m,10n,budget)) : W.Flow}:
+def through_limit(+code: W.Code, +f: W.Flow, +m: Nat, +budget: Nat,+limit: Nat) ->
+  {path(W.limited_in(code,f,m,limit,budget)) == path(W.limited_in(code,path(f),m,limit,budget)) : W.Flow}:
   match f:
     case W.Fork{True{},+yes,+no}:
       +branch : W.Flow = W.Fork{True{},yes,no}
-      %Equal.sym(W.Flow,W.limited_in(code,branch,m,10n,budget),W.Fork{True{},W.limited_in(code,yes,m,10n,budget),W.limited_in(code,no,m,10n,budget)},
-        split_in(code,True{},yes,no,m,budget)) : {path(_) == path(W.limited_in(code,path(yes),m,10n,budget)) : W.Flow}
-      through_in(code,yes,m,budget)
+      %Equal.sym(W.Flow,W.limited_in(code,branch,m,limit,budget),W.Fork{True{},W.limited_in(code,yes,m,limit,budget),W.limited_in(code,no,m,limit,budget)},
+        split_limit(code,True{},yes,no,m,budget,limit)) : {path(_) == path(W.limited_in(code,path(yes),m,limit,budget)) : W.Flow}
+      through_limit(code,yes,m,budget,limit)
     case W.Fork{False{},+yes,+no}:
       +branch : W.Flow = W.Fork{False{},yes,no}
-      %Equal.sym(W.Flow,W.limited_in(code,branch,m,10n,budget),W.Fork{False{},W.limited_in(code,yes,m,10n,budget),W.limited_in(code,no,m,10n,budget)},
-        split_in(code,False{},yes,no,m,budget)) : {path(_) == path(W.limited_in(code,path(no),m,10n,budget)) : W.Flow}
-      through_in(code,no,m,budget)
+      %Equal.sym(W.Flow,W.limited_in(code,branch,m,limit,budget),W.Fork{False{},W.limited_in(code,yes,m,limit,budget),W.limited_in(code,no,m,limit,budget)},
+        split_limit(code,False{},yes,no,m,budget,limit)) : {path(_) == path(W.limited_in(code,path(no),m,limit,budget)) : W.Flow}
+      through_limit(code,no,m,budget,limit)
     case W.Run{locals,stack,state}: {==}
     case W.Jump{depth,locals,state}: {==}
     case W.Exited{value,state}: {==}
     case W.Trap{}: {==}
+
+def end_in(f: W.Flow, m: Nat, budget: Nat) -> {W.limited_in(W.End{},f,m,10n,budget) == f : W.Flow}:
+  end_limit(f,m,budget,10n)
+
+def split_in(+code: W.Code, +b: Bool, +yes: W.Flow, +no: W.Flow, +m: Nat, +budget: Nat) ->
+  {W.limited_in(code,W.Fork{b,yes,no},m,10n,budget) == W.Fork{b,W.limited_in(code,yes,m,10n,budget),W.limited_in(code,no,m,10n,budget)} : W.Flow}:
+  split_limit(code,b,yes,no,m,budget,10n)
+
+def through_in(+code: W.Code, +f: W.Flow, +m: Nat, +budget: Nat) ->
+  {path(W.limited_in(code,f,m,10n,budget)) == path(W.limited_in(code,path(f),m,10n,budget)) : W.Flow}:
+  through_limit(code,f,m,budget,10n)
 
 def split(+code: W.Code, +b: Bool, +yes: W.Flow, +no: W.Flow, +m: Nat) ->
   {W.exec(code,W.Fork{b,yes,no},m) == W.Fork{b,W.exec(code,yes,m),W.exec(code,no,m)} : W.Flow}:
@@ -103,3 +114,8 @@ def result(+f: W.Flow, +g: W.Flow, ok: {path(f) == g : W.Flow}) ->
   {W.observe(f) == W.observe(g) : S.Value}:
   %ok : {W.observe(f) == W.observe(_) : S.Value}
   observe(f)
+
+def exec_at(+code: W.Code,+f: W.Flow,+m: Nat,+limit: Nat,+g: W.Flow, ok: {path(f) == g : W.Flow}) ->
+  {path(W.limited(code,f,m,limit)) == path(W.limited(code,g,m,limit)) : W.Flow}:
+  %ok : {path(W.limited(code,f,m,limit)) == path(W.limited(code,_,m,limit)) : W.Flow}
+  through_limit(code,f,m,W.scratch(),limit)

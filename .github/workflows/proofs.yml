@@ -1,0 +1,274 @@
+name: Proof gate
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, converted_to_draft, ready_for_review]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: proofs-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+  CHANGE_HEAD: ${{ github.event.pull_request.head.sha || github.event.after }}
+  GOOSE_REVISION: 2ac92981326333b71a1e6b3c911c69171c149cca
+  GOOSEW: ${{ github.workspace }}/goose-to-wasm/build/bin/goosew
+  SELFHOST: ${{ github.workspace }}/goose-to-wasm/selfhost
+  GOOXEDO_JOBS: '3'
+  PYTHONUNBUFFERED: '1'
+  CC: clang-18
+
+defaults:
+  run:
+    shell: bash
+    working-directory: goose-formal
+
+jobs:
+  readiness:
+    name: Readiness
+    if: ${{ !(github.event_name == 'pull_request' && github.event.action != 'ready_for_review' && github.event.pull_request.draft == true) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      context: ${{ steps.setup.outputs.context }}
+      tools: ${{ steps.bundle.outputs.digest }}
+      compiler: ${{ steps.plan.outputs.compiler }}
+      regression: ${{ steps.plan.outputs.regression }}
+    steps:
+      - &checkout
+        name: Check out the proposed merge or pushed main commit and its history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: goose-formal
+          persist-credentials: false
+          fetch-depth: 0
+      - &setup
+        id: setup
+        uses: ./goose-formal/.github/actions/proof-setup
+      - &plan
+        name: Test the partition and rejection paths
+        id: plan
+        run: |
+          python3 tests/ci_bootstrap.py
+          python3 tests/ci_coverage.py
+          python3 tests/ci_rows.py
+          python3 tests/ci_context.py
+          python3 tests/ci_toolchain.py
+          python3 tests/ci_members.py
+          python3 tests/ci_regression_test.py
+          python3 tests/ci_gate.py
+          python3 tools/ci_gate.py plan
+      - name: Build the pinned kernel and verify the Goosew fixed point concurrently
+        run: bash tools/ci_bootstrap.sh
+      - name: Build the extractor and check a real Wasm proof
+        run: |
+          python3 tools/ci_timing.py extractor make build/extract CC="$CC"
+          python3 tools/ci_timing.py smoke make wasm
+      - name: Bind this toolchain to the tested trees
+        id: bundle
+        run: python3 tools/ci_toolchain.py pack "$RUNNER_TEMP/tools-bundle"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tools-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/tools-bundle
+          if-no-files-found: error
+          retention-days: 1
+      - &space
+        name: Report remaining disk space
+        if: always()
+        working-directory: .
+        run: df -h .
+
+  # The two independent matrices use at most 20 standard runners together.
+  # GitHub combines unique job output keys independently of completion order.
+  compiler_parts:
+    name: ${{ matrix.shard }}
+    needs: readiness
+    if: needs.readiness.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        shard: ${{ fromJSON(needs.readiness.outputs.compiler) }}
+    env: &consumer
+      CI_EXPECTED_CONTEXT: ${{ needs.readiness.outputs.context }}
+      CI_TOOLS_SHA256: ${{ needs.readiness.outputs.tools }}
+    outputs:
+      compiler_1: ${{ steps.shard.outputs.compiler_1 }}
+      compiler_2: ${{ steps.shard.outputs.compiler_2 }}
+      compiler_3: ${{ steps.shard.outputs.compiler_3 }}
+      compiler_4: ${{ steps.shard.outputs.compiler_4 }}
+      compiler_5: ${{ steps.shard.outputs.compiler_5 }}
+      compiler_6: ${{ steps.shard.outputs.compiler_6 }}
+      compiler_7: ${{ steps.shard.outputs.compiler_7 }}
+      compiler_8: ${{ steps.shard.outputs.compiler_8 }}
+      compiler_9: ${{ steps.shard.outputs.compiler_9 }}
+      compiler_10: ${{ steps.shard.outputs.compiler_10 }}
+    steps:
+      - *checkout
+      - *setup
+      - name: Check the assigned compiler work
+        id: shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: python3 tools/ci_timing.py "$SHARD" python3 tools/ci_gate.py run compiler "$SHARD"
+      - &transfer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/outgoing
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 1
+      - *space
+
+  compiler:
+    name: Compiler
+    needs: [readiness, compiler_parts]
+    if: &require_proofs always() && !(github.event_name == 'pull_request' && github.event.action != 'ready_for_review' && github.event.pull_request.draft == true)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env: *consumer
+    steps:
+      - name: Require every producer to have succeeded
+        working-directory: .
+        env:
+          READY: ${{ needs.readiness.result }}
+          PARTS: ${{ needs.compiler_parts.result }}
+        run: |
+          test "$READY" = success
+          test "$PARTS" = success
+      - *checkout
+      - *setup
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ${{ github.run_id }}-${{ github.run_attempt }}-compiler-*
+          path: ${{ runner.temp }}/incoming
+          digest-mismatch: error
+      - name: Verify the assembled module, self-build, five programs, full replay and coverage
+        env:
+          CI_SHARD_OUTPUTS: ${{ toJSON(needs.compiler_parts.outputs) }}
+        run: python3 tools/ci_timing.py compiler-gate python3 tools/ci_gate.py check compiler
+      - *space
+
+  regression_parts:
+    name: ${{ matrix.shard }}
+    needs: readiness
+    if: needs.readiness.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        shard: ${{ fromJSON(needs.readiness.outputs.regression) }}
+    env: *consumer
+    outputs:
+      regression_core: ${{ steps.shard.outputs.regression_core }}
+      regression_arithmetic: ${{ steps.shard.outputs.regression_arithmetic }}
+      regression_library: ${{ steps.shard.outputs.regression_library }}
+      regression_frontend: ${{ steps.shard.outputs.regression_frontend }}
+      regression_rows: ${{ steps.shard.outputs.regression_rows }}
+      regression_examples_1: ${{ steps.shard.outputs.regression_examples_1 }}
+      regression_examples_2: ${{ steps.shard.outputs.regression_examples_2 }}
+      regression_examples_3: ${{ steps.shard.outputs.regression_examples_3 }}
+      regression_examples_4: ${{ steps.shard.outputs.regression_examples_4 }}
+      regression_interfaces: ${{ steps.shard.outputs.regression_interfaces }}
+    steps:
+      - *checkout
+      - *setup
+      - name: Check the assigned regression work
+        id: shard
+        env:
+          CI_ROW_JOBS: '3'
+          SHARD: ${{ matrix.shard }}
+        run: python3 tools/ci_timing.py "$SHARD" python3 tools/ci_gate.py run regression "$SHARD"
+      - *transfer
+      - *space
+
+  regression:
+    name: Regression
+    needs: [readiness, regression_parts]
+    if: *require_proofs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env: *consumer
+    steps:
+      - name: Require every producer to have succeeded
+        working-directory: .
+        env:
+          READY: ${{ needs.readiness.result }}
+          PARTS: ${{ needs.regression_parts.result }}
+        run: |
+          test "$READY" = success
+          test "$PARTS" = success
+      - *checkout
+      - *setup
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ${{ github.run_id }}-${{ github.run_attempt }}-regression-*
+          path: ${{ runner.temp }}/incoming
+          digest-mismatch: error
+      - name: Verify the full regression suite, default Wasm profile and negative cases
+        env:
+          CI_SHARD_OUTPUTS: ${{ toJSON(needs.regression_parts.outputs) }}
+        run: python3 tools/ci_timing.py regression-gate python3 tools/ci_gate.py check regression
+      - *space
+
+  feedback:
+    name: Draft feedback (no proofs)
+    if: github.event_name == 'pull_request' && github.event.action != 'ready_for_review' && github.event.pull_request.draft == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - name: Verify the proposed merge
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$BASE $CHANGE_HEAD"
+          echo "Draft feedback only for $GITHUB_SHA tree $(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_STEP_SUMMARY"
+          echo "Mark ready for the full compiler and regression suites." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12.14'
+      - *plan
+
+  policy:
+    name: PR verification policy
+    if: always() && github.event_name == 'pull_request'
+    needs: [feedback, readiness, compiler_parts, regression_parts, compiler, regression]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require complete proof results
+        working-directory: .
+        env:
+          PR_ACTION: ${{ github.event.action }}
+          DRAFT: ${{ toJSON(github.event.pull_request.draft) }}
+          FEEDBACK: ${{ needs.feedback.result }}
+          READY: ${{ needs.readiness.result }}
+          COMPILER_PARTS: ${{ needs.compiler_parts.result }}
+          REGRESSION_PARTS: ${{ needs.regression_parts.result }}
+          COMPILER: ${{ needs.compiler.result }}
+          REGRESSION: ${{ needs.regression.result }}
+        run: |
+          set -euo pipefail
+          echo "PR action=$PR_ACTION draft=$DRAFT run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT"
+          echo "base=$BASE head=$CHANGE_HEAD merge=$GITHUB_SHA"
+          if [[ "$DRAFT" != false || "$PR_ACTION" == converted_to_draft ]]; then
+            echo "::error::Draft feedback cannot authorize a merge. Mark ready to run both proof suites."
+            exit 1
+          fi
+          test "$FEEDBACK" = skipped
+          for result in "$READY" "$COMPILER_PARTS" "$REGRESSION_PARTS" "$COMPILER" "$REGRESSION"; do
+            test "$result" = success
+          done
