@@ -12,6 +12,11 @@ import ./Semantics.bend as S
 import ./Target.bend as T
 import ./Wasm.bend as W
 import ./SizeClass.bend as D
+import ./SizeLoad.bend as U
+import ./SizeReturn.bend as O
+import ./SelectedFlow.bend as P
+import ./LayoutSchedule.bend as J
+import ./MemoRows.bend as H
 
 def machine(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) -> S.Value:
   W.walk_framed(W.embedded(T.code(),T.queries(),1n+S.rows(ys),1n+S.rows(xs)),
@@ -124,3 +129,59 @@ def linked(+depth: Nat,+visits: Nat) ->
      W.descend(depth,visits,T.fold_index(),T.fold_body()),
      W.embedded(T.callee2798(),T.queries(),depth,visits)) : W.Code}:
   {==}
+
+# Cut immediately after cc_self_run in the linked array arm. Keep the
+# If32, the real resolver calls and the original block exits. The size
+# body is a parameter so this step need not expand the recursive query.
+def post(size: W.Code) -> W.Code:
+  A.after(3n,A.block(6n,A.block(8n,A.body(stage(W.End{},size,W.End{})))))
+
+def cut(+run: W.Code,+size: W.Code,+image: W.Code) ->
+  {A.after(3n,A.block(6n,A.block(8n,A.body(stage(run,size,image))))) == post(size) : W.Code}:
+  {==}
+
+def caller(+a: O.ABI,xs: List<&2,List<&2,Nat>>,id: Nat) -> W.Locals:
+  T.inputs(xs,O.initial(a),id,O.addr(a,0n),O.addr(a,1n),O.addr(a,2n),O.addr(a,3n),O.addr(a,4n))
+
+def resumed(ls: W.Locals,zs: List<&2,List<&2,Nat>>) -> W.Flow:
+  W.resume(W.Run{W.BaseLocals{},W.Push{W.Flag{False{}},W.EmptyStack{}},O.state(zs)},ls)
+
+# Only the bounds come from the initial table. Both the size key and
+# the mutable state come from the rows returned by the first call.
+def size_entry(p: W.Slot,+zs: List<&2,List<&2,Nat>>,i: Nat) -> W.Flow:
+  key = S.cell(S.row_at(zs,i),1n)
+  O.start(W.SetAt{0n,p,W.SetAt{1n,W.Long{key},W.BaseLocals{}}},zs)
+
+def from_size(size: W.Code,+p: W.Slot,ls: W.Locals,zs: List<&2,List<&2,Nat>>,i: Nat,
+              +m: Nat,+limit: Nat,+budget: Nat) -> W.Flow:
+  +h = U.header(p)
+  frame : W.Locals = W.SetAt{3n,U.table(h),W.SetAt{6n,h,ls}}
+  called = W.limited_in(size,size_entry(p,zs,i),m,limit,budget)
+  test : W.Code = W.Step{W.Const64{0n},W.Step{W.Ne64{},W.End{}}}
+  inside = W.limited_in(test,W.resume(called,frame),m,limit,budget)
+  P.path(W.limited_in(when_true(0n,2n),W.leave(inside),m,limit,budget))
+
+def reread(+size: W.Code,+a: O.ABI,+xs: List<&2,List<&2,Nat>>,+zs: List<&2,List<&2,Nat>>,
+           +id: Nat,+m: Nat,+limit: Nat,+budget: Nat,
+           live: {Nat.is_lt(S.bits64(id),S.rows(O.initial(a))) == True{} : Bool}) ->
+  {P.path(W.limited_in(post(size),resumed(caller(a,xs,id),zs),m,limit,budget)) ==
+   from_size(size,O.owner(a,xs),caller(a,xs,id),zs,S.bits64(id),m,limit,budget) : W.Flow}:
+  U.active(Nat.cmp(S.bits64(id),S.rows(O.initial(a))),
+    from_size(size,O.owner(a,xs),caller(a,xs,id),zs,S.bits64(id),m,limit,budget),live)
+
+# A scalar size hit followed by a false self memo write. The element
+# and final scalar answer agree even if the revised receiver is lost.
+def rows(flags: Nat) -> List<&2,List<&2,Nat>>:
+  [S.set_cell([3n],25n,flags),array(3n,0n)]
+
+def changed() -> F.Done(S.Exact{},[],rows(1n),1n,rows(17n),False{}) &
+                 witness(rows(1n),1n,1n,rows(17n)):
+  ({==},({==},{==},{==},{==}))
+
+def retained(f: W.Flow) -> Bool:
+  match f:
+    case W.Run{_,_,W.Revising{_,ys,_,_}}: Nat.is_eq(H.bits(ys,0n),17n)
+    case _: False{}
+
+def stale(+p: W.Slot,same: {size_entry(p,rows(1n),1n) == size_entry(p,rows(17n),1n) : W.Flow}) -> Empty:
+  J.impossible((%same : {False{} == retained(_) : Bool} {==}))
