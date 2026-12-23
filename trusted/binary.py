@@ -94,6 +94,7 @@ class Module:
     exports: dict = field(default_factory=dict)
     bodies: list = field(default_factory=list)
     segments: list = field(default_factory=list)
+    contents: dict = field(default_factory=dict)  # of whole sections
 
     def signature(self, index):
         require(0 <= index < len(self.functions), "unknown function")
@@ -179,6 +180,7 @@ def read(data):
         require(kind > last, "sections out of order")
         last = kind
         s = r.part()
+        m.contents[kind] = s.at, s.end
         if kind == 1:
             m.types = s.items(function_type)
         elif kind == 2:
@@ -224,6 +226,8 @@ def compare(module, layout):
             names.setdefault(index, []).append(name)
     same("the exports", names, layout.exports)
     same("the start section", False, layout.has_start)
+    start, end = module.contents.get(6, (0, 0))
+    same("the globals", module.data[start:end], layout.globals)
     if module.memory and module.memory[1] is not None:
         same("the memory limits", module.memory, tuple(layout.page_limits().values()))
     same("the data segments", module.segments, list(layout.active_segments()) if layout.data else [])

@@ -5,7 +5,7 @@ interprets sections needed for the bindings. binary.py reads each module
 a second time, and both must agree.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from . import binary
 from .capture import TYPES, borrows, parameter_name, row
@@ -64,6 +64,8 @@ class Layout:
     function_imports: tuple = ()
     memories: bytes = b""
     has_start: bool = False
+    checked: binary.Module | None = None
+    valid: set = field(default_factory=set)
 
     def page_limits(self):
         r = Reader(self.memories)
@@ -129,6 +131,9 @@ class Layout:
         expect(type(index) is int, "invalid function index")
         rank = index - self.imported
         expect(0 <= rank < len(self.bodies), "missing defined function")
+        if index not in self.valid:
+            binary.validate(self.checked, index)
+            self.valid.add(index)
         base, offset, length = self.bodies[rank]
         body = Reader(self.code[offset:offset + length], base)
         groups = []
@@ -193,7 +198,8 @@ def layout(module):
                     sections[11].data if 11 in sections else b"",
                     sections[6].data if 6 in sections else b"", tuple(function_imports),
                     sections[5].data if 5 in sections else b"", 8 in sections)
-    binary.compare(binary.read(module), result)
+    result.checked = binary.read(module)
+    binary.compare(result.checked, result)
     return result
 
 
@@ -451,10 +457,8 @@ def audit_layout(module, target, functions):
         expect(functions[0].get("writer") and image == parsed.image(image["address"], len(image["bytes"])),
                "saved literal differs from the module data section")
     pages = False
-    checked = binary.read(module)
     for position, entry in enumerate([target, *target.get("callees", [])]):
         reader, actual, fields = parsed.body(entry["function_index"])
-        binary.validate(checked, entry["function_index"])
         for key, value in fields.items():
             expect(entry[key] == value, f"saved function boundary or ABI mismatch at {key}")
         if position and entry.get("runtime"):

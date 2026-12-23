@@ -1981,10 +1981,10 @@ has no budget counter.
   Even a pointer that the function never uses must occupy its ABI slot.
 - A valid instance is already available. Node.js checks module validity with
   `WebAssembly.validate` after compilation. [Two readers](../trusted/binary.py)
-  parse the sections separately and must agree on types, imports, exports,
-  data, memory limits and the bytes of each body. Every replay, also with
-  `--kernel-only`, types the proved body and its callees with the validation
-  algorithm of the specification. [A test](../tests/binary.py) compares this
+  parse the sections separately and must agree on imports, function types and
+  exports, globals, data, memory limits and the bytes of each body. Every body
+  that a proof or check reads is typed first with the validation algorithm of
+  the specification, also in a `--kernel-only` replay. [A test](../tests/binary.py) compares this
   with Node on damaged modules. Both readers are Python and stay trusted, and
   so does associating the selected function with its body. Gooxedo uses the compiler's reached
   function IDs in the [order used by cg_collect](https://github.com/mewhhaha/goose-to-wasm/blob/v2026.6-2/selfhost/codegen.goose).

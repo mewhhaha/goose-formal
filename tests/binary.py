@@ -82,7 +82,7 @@ def check(work, compiler):
     assert totals[True] > 100 and totals[False] > 1000, totals
     assert sum(refused.values()) < totals[True] / 20, refused
 
-    # The first reader takes these as they are. Node rejects all of them.
+    # Both readers must refuse what Node refuses here.
     parsed = binary.read(data)
     section = data.index(b"\x0a", parsed.bodies[0].start - 12)
     for label, broken in (("a missing end", data[:parsed.bodies[0].end - 1] + b"\x01" + data[parsed.bodies[0].end:]),
@@ -96,7 +96,7 @@ def check(work, compiler):
         raise AssertionError(f"accepted {label}")
     # Any disagreement between the readers must stop a proof.
     first = layout(data)
-    for change in ("signatures", "exports", "bodies", "imported", "code"):
+    for change in ("signatures", "exports", "bodies", "imported", "code", "globals"):
         wrong = layout(data)
         value = getattr(wrong, change)
         if change == "signatures":
@@ -115,6 +115,16 @@ def check(work, compiler):
         else:
             raise AssertionError(f"readers may disagree on {change}")
     binary.compare(parsed, first)
+    # Asking for a body types it. Here an operand of drop has gone missing.
+    body = parsed.bodies[0]
+    wrong = layout(data[:body.code] + b"\x1a" + data[body.code + 1:])
+    wrong.body(wrong.imported + 1)
+    try:
+        wrong.body(wrong.imported)
+    except ValueError as error:
+        assert "missing operand" in str(error), error
+    else:
+        raise AssertionError("handed out an ill-typed body")
     print(f"Node and the module checker agree on {sum(totals.values())} damaged modules, "
           f"{totals[True]} of them valid. {sum(refused.values())} valid ones use features outside the profile")
 
