@@ -246,6 +246,12 @@ def bodies(folder, receipt):
     def copied(local):
         return small.replace(enter, "20112109" + enter).replace(loop, f"20111a{local}20134104746a2114")
 
+    # Copies of the counter and the bound look like the start of a visit.
+    visit = "2013200f4f0d012011"
+    assert small.count(visit) == 1
+    def hidden(code):
+        return small.replace(visit, visit + code + "200f210f20132113")
+
     old, new, minus = "[[1n]],[[5n,6n],[7n,8n]],[],0n", "[[0n]],[],[],0n", (1 << 64) - 1
     empty = result([1], [], [], 0)
     full = result([0], [(0, 0), (minus, minus)], [(minus, 7970487399031501762)], 1)
@@ -256,6 +262,8 @@ def bodies(folder, receipt):
         ("checked address of the fill", copied("2011"), new, full),
         ("another address of the fill", copied("2009"), new, None),
         ("changed source of the fill", head + first + "200c4207370300" + rest, new, None),
+        *((f"{label} hidden in the fill", hidden(code), new, None) for label, code in (
+            ("local", "42072103"), ("base", "41002111"), ("saved frame", "4100210a"), ("bound", ""))),
         ("moved frame in the fill", head + first + "23002400" + rest, new, None),
     ]
     arities = dict(target["calls"])
@@ -275,8 +283,10 @@ def bodies(folder, receipt):
         (case / "Cases.bend").write_text("\n".join(terms) + "\n")
         subprocess.run(["bend", "Cases.bend", "-o", "Cases.bendtt"], check=True, cwd=case)
         sys.setrecursionlimit(100000)
-        book = ClosedBook((case / "Cases.bendtt").read_text())
+        text = (case / "Cases.bendtt").read_text()
         for i, (label, *_, answer) in enumerate(cases):
+            # The reduction limit applies to each case.
+            book = ClosedBook(text)
             value = book.quote(book.invoke(f"answer{i}", ())).pretty()
             assert value == (answer or "S.Fault{}"), (label, value)
     print("Interpreted", len(cases), "rebuild bodies")

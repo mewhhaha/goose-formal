@@ -6286,12 +6286,26 @@ def index_behind(xs: List<&2,List<&2,Nat>>, +cells: List<&2,S.Cell>) -> List<&2,
     case Nil{}: [S.materialize(cells)]
     case x <> rest: index_behind(rest,cells)
 
+# Copied rows consist of whole words, so every column must be one.
+def word_columns(cols: Slot, +n: Nat, stride: Nat) -> Bool:
+  match cols:
+    case Column{at,key,Word{},more}:
+      Bool.and(Bool.and(Nat.is_eq(at,Nat.mul(8n,n)),Nat.is_eq(key,n)),word_columns(more,1n+n,stride))
+    case Unknown{}: Nat.is_eq(stride,Nat.mul(8n,n))
+    case _: False{}
+
+def index_words(value: Slot) -> Bool:
+  match value:
+    case Header{h,Rows{ptr,stride,Growable{key,cols},xs}}: word_columns(cols,0n,stride)
+    case _: False{}
+
 # One row behind the current ones, after a check of the free space.
 def index_add(cells: List<&2,S.Cell>, key: Nat, stride: Nat, +at: Nat, n: Nat, fields: Slot, ls: Locals, s: Stack, st: State, edit: Slot) -> Flow:
   match cells fields:
     case c <> cs Cell{+owner,Enlarge{Room{agreed,length,count}},+rest}:
-      +xs = rows_in(field(rest,owner))
-      same = Bool.and(Nat.is_eq(key,owner),Nat.is_eq(n,stride))
+      +table = field(rest,owner)
+      +xs = rows_in(table)
+      same = Bool.and(index_words(table),Bool.and(Nat.is_eq(key,owner),Nat.is_eq(n,stride)))
       current = Bool.and(agreed,Bool.and(Nat.is_eq(count,1n),Bool.and(Nat.is_eq(length,at),Nat.is_eq(at,S.rows(xs)))))
       Fork{same,Run{ls,s,index_state(st,Cell{owner,Enlarge{Added{current,index_behind(xs,c <> cs),False{}}},rest},edit)},Trap{}}
     case _ _: Trap{}
@@ -6412,7 +6426,9 @@ def index_call(body: Code, arity: Nat, stack: Stack, state: State, ls: Locals, m
     case _ _ _: normal
 
 # One visit of the loop that copies the row in the frame to every new
-# row. The locals follow the same rules as in fill_turn.
+# row. The locals follow the same rules as in fill_turn: the unknown
+# temporary below the counter marks where the visit started, and no
+# instruction can put an unknown value into a local.
 type IndexFill is Data:
   FullIndex{}
   IndexRow{cells: List<&2,S.Cell>}
@@ -6421,9 +6437,9 @@ type IndexFill is Data:
 def index_filled(f: Flow) -> IndexFill:
   match f:
     case Fork{b,l,r}: Bool.pick(IndexFill,b,index_filled(l),index_filled(r))
-    case Jump{1n,SetAt{i,Enlarge{Here{0n}},SetAt{c,Enlarge{FillBound{}},ls}},
+    case Jump{1n,SetAt{i,Enlarge{Here{0n}},SetAt{t,Unknown{},ls}},
               Linking{st,Enlarge{Filled{key,w,Nil{}}},Nil{},edit}}: FullIndex{}
-    case Jump{0n,SetAt{+i,Enlarge{Next{left}},SetAt{y,v,SetAt{x,a,SetAt{+j,Enlarge{Here{old}},SetAt{c,Enlarge{FillBound{}},ls}}}}},
+    case Jump{0n,SetAt{+i,Enlarge{Next{left}},SetAt{y,v,SetAt{x,a,SetAt{+j,Enlarge{Here{old}},SetAt{t,Unknown{},ls}}}}},
               Linking{st,Enlarge{Filled{key,w,cell <> cells}},Nil{},edit}}:
       temps = Bool.and(Nat.is_eq(x,1n+j),Nat.is_eq(y,2n+j))
       Bool.pick(IndexFill,Bool.and(Nat.is_eq(i,j),temps),IndexRow{cell <> cells},BadRow{})
@@ -6459,10 +6475,11 @@ def index_added(current: Bool, +rows: S.Value, +i: Nat, ls: Locals, key: Nat, fi
 def index_array(owner: Slot, body: Code, +i: Nat, c: Nat, b: Nat, +count: Nat, +key: Nat, at: Nat, agreed: Bool, length: Nat, size: Nat, +ls: Locals,
                 fields: Slot, +st: State, +edit: Slot, m: Nat) -> Flow:
   match owner:
-    case Header{h,Rows{ptr,+stride,cols,+xs}}:
-      frame : Locals = SetAt{c,Enlarge{FillBound{}},SetAt{2n+i,Unknown{},SetAt{1n+i,Unknown{},SetAt{b,Enlarge{FillBase{key,stride}},ls}}}}
+    case Header{h,Rows{ptr,+stride,Growable{own,cols},+xs}}:
+      frame : Locals = SetAt{2n+i,Unknown{},SetAt{1n+i,Unknown{},SetAt{c,Enlarge{FillBound{}},SetAt{b,Enlarge{FillBase{key,stride}},ls}}}}
       current = Bool.and(agreed,Bool.and(Nat.is_eq(at,S.rows(xs)),Bool.and(Nat.is_eq(length,S.rows(xs)),Nat.is_eq(size,count))))
-      index_added(current,index_fill_steps(count,body,i,frame,key,stride,st,edit,m),i,ls,key,fields,st,edit)
+      Fork{word_columns(cols,0n,stride),
+        index_added(current,index_fill_steps(count,body,i,frame,key,stride,st,edit,m),i,ls,key,fields,st,edit),Trap{}}
     case _: Trap{}
 
 def index_fill_loop(counter: Slot, bound: Slot, base: Slot, body: Code, i: Nat, c: Nat, b: Nat, ls: Locals, state: State, m: Nat) -> Flow:

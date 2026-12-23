@@ -371,8 +371,15 @@ arrays must be the ones that the called update assigns to.
 
 The number of turns of every loop comes from the length of `extent`. The
 interpreter runs them with `W.run_index`, and a body that needs more turns
-has no result. The receipt assumes that neither array moves. Each one owns
-its pool, and the reservation holds every row that it has at any time. For
+has no result. The fill loop follows the rules of an
+enlarged array: a visit stores one row at the cursor and may change only
+the counter and two temporaries, which start unknown. New rows are copied
+as whole words, so every column of the two arrays has eight bytes.
+
+The receipt assumes that neither array moves. As for an enlarged array, the
+receiver, both payloads and their pools are pairwise disjoint, and a cursor
+is the end of the last element, at or above the floor of the pool. Each
+array owns its pool, and the reservation holds every row that it has at any time. For
 `type_index_sync` a rebuild needs twice the types, rounded up to a power of
 two of at least 1024, for `table`, and `rows` needs one row for every type.
 These lengths belong to the program, not to the profile, so `checkReceiver`
