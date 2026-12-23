@@ -2770,26 +2770,40 @@ type Line is Data:
   Check{tail: Line}
   Invalid{}
 
+# These values carry their own contents. A record, a row or an address
+# in the frame depends on stores that the private iteration cannot see.
+def settled(value: Slot, tail: Line) -> Line:
+  match value:
+    case Length{n}: Immediate{Length{n}, tail}
+    case Region{base, at, n, data}: Immediate{Region{base, at, n, data}, tail}
+    case Address{base, at, data}: Immediate{Address{base, at, data}, tail}
+    case Pointer{base, data}: Immediate{Pointer{base, data}, tail}
+    case _: Invalid{}
+
+# List every instruction that a byte scanner may repeat. Each result
+# depends only on the stack and the changing local, never on the state
+# that the loop discards. An instruction outside this list is a fault.
 def resolve_op(i: Instr, +tail: Line, index: Nat, ls: Locals) -> Line:
   match i:
     case Get{+j}:
-      Bool.pick(Line, Nat.is_eq(index, j), Do{Get{0n}, tail}, Immediate{get(ls, j), tail})
+      Bool.pick(Line, Nat.is_eq(index, j), Do{Get{0n}, tail}, settled(get(ls, j), tail))
     case Set{j}:
       Bool.pick(Line, Nat.is_eq(index, j), Do{Set{0n}, tail}, Invalid{})
-    case Tee{j}:
+    case Count64{}: Do{Count64{}, tail}
+    case Const64{n}: Do{Const64{n}, tail}
+    case Shr64{}: Do{Shr64{}, tail}
+    case Add64{}: Do{Add64{}, tail}
+    case GeS64{}: Do{GeS64{}, tail}
+    case Ge64{}: Do{Ge64{}, tail}
+    case Wrap64{}: Do{Wrap64{}, tail}
+    case Add32{}: Do{Add32{}, tail}
+    case Load8{}: Do{Load8{}, tail}
+    case False32{}: Do{False32{}, tail}
+    case Eq32{}: Do{Eq32{}, tail}
+    case Br{d}: Do{Br{d}, tail}
+    case BrIf{d}: Do{BrIf{d}, tail}
+    case _:
       Invalid{}
-    case WriteSP{}:
-      Invalid{}
-    case ReadSP{}:
-      Invalid{}
-    case Store64{}:
-      Invalid{}
-    case Load64{}:
-      Invalid{}
-    case Sub64{}:
-      Invalid{}
-    case op:
-      Do{op, tail}
 
 def resolve(code: Code, +index: Nat, +ls: Locals) -> Line:
   match code:

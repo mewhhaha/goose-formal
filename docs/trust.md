@@ -969,11 +969,14 @@ and checkpoints may save work but never substitute for kernel acceptance.
 * Format 8 adds interpreter fingerprints. Detached certificates version 1 require format 8.
 
 The [reference inventory](../trusted/reference.json) retains earlier
-reviewed profiles. As of the inlined parser proof it has 33 source, 48 Wasm,
-18 contract and 44 store profiles. Review changes using
-`python3 -m trusted.reference` before adding an entry. Preserve earlier
-entries for historical replay. To select a specific historical semantics,
-check the actual profile hashes as well as the format number.
+reviewed profiles of the source, contract and store groups. It holds only
+the current Wasm profile. Earlier Wasm interpreters ran some counted loops
+in a separate state without checking that every instruction in the loop
+could be repeated there. A receipt that uses one of them needs a new proof.
+Review changes using `python3 -m trusted.reference` before adding an
+entry. Preserve earlier entries for historical replay unless a flaw in
+them lets a proof describe other behavior. To select a specific historical
+semantics, check the actual profile hashes as well as the format number.
 
 Full replay followed by detached checking passed on the 188-function
 checkpoint's `lex_hex` (checkout `875208b`, source profile `af78cfd8…`)
