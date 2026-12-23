@@ -31,7 +31,7 @@ def frame(+side: Bool, +n: Nat, +t: Nat, +saved: W.Locals) -> W.Locals:
   +k = S.shortfall(n,B.low(32n,t))
   +at = offset(side)
   W.SetAt{7n,W.Enlarge{W.FillBound{}},W.SetAt{13n,W.Unknown{},W.SetAt{12n,W.Unknown{},W.SetAt{11n,W.Flag{False{}},
-  W.SetAt{10n,W.Enlarge{W.NewEdge{at,k,4n}},W.SetAt{9n,W.Enlarge{W.Edge{at}},W.SetAt{8n,W.Enlarge{W.Arena{at}},
+  W.SetAt{10n,W.Enlarge{W.NewEdge{at,n,k}},W.SetAt{9n,W.Enlarge{W.Edge{at,4n,n}},W.SetAt{8n,W.Enlarge{W.Arena{at}},
   W.SetAt{scratch(side),W.Enlarge{W.MissingBytes{k,4n}},W.SetAt{7n,W.Enlarge{W.Missing{k}},
   W.SetAt{6n,W.Offset{t},W.SetAt{5n,W.Full32{n},W.SetAt{4n,W.AllOnes32{},saved}}}}}}}}}}}}
 
@@ -72,6 +72,16 @@ def fill(+k: Nat, +side: Bool, +n: Nat, +t: Nat, +saved: W.Locals, +m: Nat, +cel
           W.FillOne{S.Ones{32n}},W.FillOne{cell},turn(j,side,n,t,saved,m),one),
         fill(j,side,n,t,saved,m,cell,one))
 
+# The space check, the loop and the new cursor start at the old length n
+# and cover the same k elements.
+def agreed(+n: Nat, +k: Nat, +added: Nat) -> Bool:
+  Bool.and(Bool.and(Nat.is_eq(n,n),Bool.and(Nat.is_eq(n,n),Nat.is_eq(k,k))),Bool.and(Nat.is_eq(n,n),Nat.is_eq(k,added)))
+
+def agrees(+n: Nat, +k: Nat) -> {agreed(n,k,k) == True{} : Bool}:
+  %Equal.sym(Bool,Nat.is_eq(n,n),True{},Q.reflexive(n)) : {Bool.and(Bool.and(_,Bool.and(_,Nat.is_eq(k,k))),Bool.and(_,Nat.is_eq(k,k))) == True{} : Bool}
+  %Equal.sym(Bool,Nat.is_eq(k,k),True{},Q.reflexive(k)) : {Bool.and(_,_) == True{} : Bool}
+    {==}
+
 def appended(+side: Bool, +xs: List<&2,List<&2,Nat>>, +other: List<&2,List<&2,Nat>>, +i: Nat, +v: Nat,
              +t: Nat, +rows: S.Value) -> S.Value:
   +n = S.rows(xs)
@@ -79,7 +89,7 @@ def appended(+side: Bool, +xs: List<&2,List<&2,Nat>>, +other: List<&2,List<&2,Na
   +added = W.table_rows(rows)
   +more = Nat.is_gt(size,n)
   S.choose(S.bit(more),S.choose(S.bit(more),S.choose(S.bit(W.has_table(rows)),
-    S.choose(S.bit(Nat.is_eq(S.shortfall(n,size),S.rows(added))),
+    S.choose(S.bit(agreed(n,S.shortfall(n,size),S.rows(added))),
       S.choose(S.bit(Nat.is_eq(size,Nat.add(n,S.rows(added)))),
         N.finish(side,S.join_rows(xs,added),other,i,v),S.Fault{}),S.Fault{}),S.Fault{}),S.Fault{}),S.Fault{})
 
@@ -100,7 +110,7 @@ def counted(+cells: List<&2,S.Cell>, +side: Bool, +xs: List<&2,List<&2,Nat>>, +o
             +size: Nat, +more: Bool, fits: {more == True{} : Bool} -> {Nat.add(S.rows(xs),S.shortfall(S.rows(xs),size)) == size : Nat},
             same: {size == t : Nat}) ->
   {S.choose(S.bit(more),S.choose(S.bit(more),
-    S.choose(S.bit(Nat.is_eq(S.shortfall(S.rows(xs),size),S.rows(S.repeated_cells(S.shortfall(S.rows(xs),size),cells)))),
+    S.choose(S.bit(agreed(S.rows(xs),S.shortfall(S.rows(xs),size),S.rows(S.repeated_cells(S.shortfall(S.rows(xs),size),cells)))),
       S.choose(S.bit(Nat.is_eq(size,Nat.add(S.rows(xs),S.rows(S.repeated_cells(S.shortfall(S.rows(xs),size),cells))))),
         N.finish(side,S.join_rows(xs,S.repeated_cells(S.shortfall(S.rows(xs),size),cells)),other,i,v),S.Fault{}),S.Fault{}),S.Fault{}),S.Fault{}) ==
    N.publish(side,N.grown(cells,side,xs,other,t,more),i,v) : S.Value}:
@@ -112,8 +122,8 @@ def counted(+cells: List<&2,S.Cell>, +side: Bool, +xs: List<&2,List<&2,Nat>>, +o
       +ys = S.join_rows(xs,S.repeated_cells(k,cells))
       +goal = N.publish(side,N.grown(cells,side,xs,other,t,True{}),i,v)
       %Equal.sym(Nat,S.rows(S.repeated_cells(k,cells)),k,E.repeated(k,cells)) :
-        {S.choose(S.bit(Nat.is_eq(k,_)),S.choose(S.bit(Nat.is_eq(size,Nat.add(n,_))),N.finish(side,ys,other,i,v),S.Fault{}),S.Fault{}) == goal : S.Value}
-      %Equal.sym(Bool,Nat.is_eq(k,k),True{},Q.reflexive(k)) :
+        {S.choose(S.bit(agreed(n,k,_)),S.choose(S.bit(Nat.is_eq(size,Nat.add(n,_))),N.finish(side,ys,other,i,v),S.Fault{}),S.Fault{}) == goal : S.Value}
+      %Equal.sym(Bool,agreed(n,k,k),True{},agrees(n,k)) :
         {S.choose(S.bit(_),S.choose(S.bit(Nat.is_eq(size,Nat.add(n,k))),N.finish(side,ys,other,i,v),S.Fault{}),S.Fault{}) == goal : S.Value}
       %Equal.sym(Nat,Nat.add(n,k),size,fits({==})) :
         {S.choose(S.bit(Nat.is_eq(size,_)),N.finish(side,ys,other,i,v),S.Fault{}) == goal : S.Value}

@@ -235,14 +235,19 @@ the cursor through the header of the selected array. A fill loop runs the
 quoted body once for each missing element and once more for the exit test.
 Each pass must store one element at the cursor plus its counter times the
 stride, and may change only the counter and two temporaries, which start
-unknown. The cursor and then the length are published. Each has to count
-exactly the stored elements, and until then every other access to that
+unknown. The loop bound and the cursor may not be kept in those locals.
+The cursor and then the length are published. The space check, the loop
+and the new cursor must all concern the same array, its current length,
+its stride and the number of stored elements. A cursor read before an
+earlier enlargement is therefore refused. From the space check until the
+length is published only headers can be read, and any other access to the
 record traps. The shrinking branch of the builtin always traps.
 
 This assumes that the receiver, both payloads and their pools are
 pairwise disjoint, that each array owns its pool and that the cursor is
-the end of its last element. The rest of the reservation must be mapped
-and hold every new element. Header alias tags and global 11 are zero.
+the end of its last element, at or above the pool floor. The rest of the
+reservation must hold every new element of its own array and lie within
+current memory of fewer than 65536 pages. Header alias tags and global 11 are zero.
 Exhaustion and page growth remain in the
 [reserved growth model](manifest.md#reserved-growth).
 

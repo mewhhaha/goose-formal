@@ -1,8 +1,16 @@
 """Exercise both growing head tables of check_root_index and reject changed bodies."""
 import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
 
 from branch_walks import check_examples
 from changes import checked_rows, reject_ir, reject_wasm
+from closed_terms import ClosedBook
+from trusted import wasm
+from trusted.layout import Reader
 
 
 MINUS = (1 << 32) - 1
@@ -16,6 +24,65 @@ def heads(nodes, symbols):
         return head
     return (f"S.Good{{S.Field{{11n, S.Table{{{rows(nodes)}}}, "
             f"S.Field{{12n, S.Table{{{rows(symbols)}}}, S.EmptyRecord{{}}}}}}}}")
+
+
+def check_enlargements(folder, record):
+    """Run small bodies made of the enlargement of root_nodes in Module.wasm.
+
+    The proof of check_root_index can reject a changed body only because
+    its lemmas quote the original one. These cases ask the interpreter.
+    """
+    target = record["wasm"]
+    body = (folder / "Module.wasm").read_bytes()[target["instruction_offset"]:target["end_offset"]]
+    start = body.index(bytes.fromhex("200e42ffffffff0f56"))
+    publish = bytes.fromhex("200320063602" "04")
+    grow = body[start:body.index(publish, start) + len(publish)]
+    other = "200041bc016a280208"
+
+    def enlarge(length, *changes):
+        # Load the length, set the fill and grow to the requested length.
+        block = grow
+        for old, new, count in changes:
+            old, new = bytes.fromhex(old), bytes.fromhex(new)
+            assert block.count(old) == count, old.hex()
+            block = block.replace(old, new)
+        return bytes.fromhex(f"42{length:02x}210e20032802042105427fa72104") + block
+
+    four = enlarge(4)
+    entry = bytes.fromhex("200041a4016a2103")
+    old = [5, 6]
+    cases = [
+        ("one enlargement", four, heads([*old, MINUS, MINUS], [7])),
+        ("two enlargements", four + enlarge(6), heads([*old, *[MINUS] * 4], [7])),
+        ("cursor of an earlier length", four + enlarge(6, ("2802002209", "1a2009", 1)), None),
+        ("loop bound in a temporary", enlarge(4, ("6b2207ad", "6b220cad", 1), ("20074f", "200c4f", 1)), None),
+        ("base address in a temporary", enlarge(4, ("2209", "220c", 1), ("2009", "200c", 4)), None),
+        ("cursor stride", enlarge(4, ("07ad42047e", "07ad42087e", 1)), None),
+        ("space of another array", enlarge(4, ("200820096bad56", f"{other}{other}2802006bad56", 1)), None),
+        ("missing space check", enlarge(4, ("200e200820096bad5672", "", 1)), None),
+    ]
+    arities = dict(target["calls"])
+    terms = ["import Base", "import ./Wasm.bend as W", "import ./Semantics.bend as S",
+             "import ./Signed.bend as Z", "import ./Target.bend as Target"]
+    for i, (_, code, _) in enumerate(cases):
+        quoted = wasm.Body.read(Reader(entry + code + b"\x0b"), arities.get, [], None, False).declaration(None)
+        quoted = quoted.split("law encoding")[0].replace("def code()", f"def code{i}()")
+        terms += [re.sub(r"\bcallee(\d+)\(\)", r"Target.callee\1()", quoted),
+                  f"def answer{i}() -> S.Value:\n"
+                  f"  W.run_resizes(code{i}(),Target.inputs([[5n],[6n]],[[7n]],0n,0n,0n,0n,0n),64n)\n"]
+    with tempfile.TemporaryDirectory() as work:
+        case = Path(work) / "proof"
+        shutil.copytree(folder, case)
+        # Keep the inputs and callees, without the laws about the root.
+        source = (case / "Target.bend").read_text()
+        (case / "Target.bend").write_text(source.split("law linkage:")[0])
+        (case / "Cases.bend").write_text("\n".join(terms) + "\n")
+        subprocess.run(["bend", "Cases.bend", "-o", "Cases.bendtt"], check=True, cwd=case)
+        book = ClosedBook((case / "Cases.bendtt").read_text())
+        for i, (label, _, answer) in enumerate(cases):
+            value = book.quote(book.invoke(f"answer{i}", ())).pretty()
+            assert value == (answer or "S.Fault{}"), (label, value)
+    print("Interpreted", len(cases), "enlargement bodies")
 
 
 def check(folder):
@@ -36,6 +103,7 @@ def check(folder):
         changes += [(store, "integer", 38), (nodes[store["left"]], "type_id", 5)]
     reject_ir(ir, root, changes)
 
+    check_enlargements(folder, record)
     old = "[[5n],[6n]],[[7n]],"
     negative = "Nat.sub(Z.mask(64n),{}n)".format
     check_examples(folder, [
@@ -72,5 +140,4 @@ def check(folder):
 
 if __name__ == "__main__":
     import sys
-    from pathlib import Path
     check(Path(sys.argv[1]).resolve())
