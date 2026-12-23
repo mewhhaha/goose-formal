@@ -1,0 +1,143 @@
+"""Exercise both growing head tables of check_root_index and reject changed bodies."""
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+
+from branch_walks import check_examples
+from changes import checked_rows, reject_ir, reject_wasm
+from closed_terms import ClosedBook
+from trusted import wasm
+from trusted.layout import Reader
+
+
+MINUS = (1 << 32) - 1
+
+
+def heads(nodes, symbols):
+    def rows(xs):
+        head = "Nil{}"
+        for x in reversed(xs):
+            head = f"Con{{Con{{{x}n, Nil{{}}}}, {head}}}"
+        return head
+    return (f"S.Good{{S.Field{{11n, S.Table{{{rows(nodes)}}}, "
+            f"S.Field{{12n, S.Table{{{rows(symbols)}}}, S.EmptyRecord{{}}}}}}}}")
+
+
+def check_enlargements(folder, record):
+    """Run small bodies made of the enlargement of root_nodes in Module.wasm.
+
+    The proof of check_root_index can reject a changed body only because
+    its lemmas quote the original one. These cases ask the interpreter.
+    """
+    target = record["wasm"]
+    body = (folder / "Module.wasm").read_bytes()[target["instruction_offset"]:target["end_offset"]]
+    start = body.index(bytes.fromhex("200e42ffffffff0f56"))
+    publish = bytes.fromhex("200320063602" "04")
+    grow = body[start:body.index(publish, start) + len(publish)]
+    other = "200041bc016a280208"
+
+    def enlarge(length, *changes):
+        # Load the length, set the fill and grow to the requested length.
+        block = grow
+        for old, new, count in changes:
+            old, new = bytes.fromhex(old), bytes.fromhex(new)
+            assert block.count(old) == count, old.hex()
+            block = block.replace(old, new)
+        return bytes.fromhex(f"42{length:02x}210e20032802042105427fa72104") + block
+
+    four = enlarge(4)
+    entry = bytes.fromhex("200041a4016a2103")
+    old = [5, 6]
+    cases = [
+        ("one enlargement", four, heads([*old, MINUS, MINUS], [7])),
+        ("two enlargements", four + enlarge(6), heads([*old, *[MINUS] * 4], [7])),
+        ("cursor of an earlier length", four + enlarge(6, ("2802002209", "1a2009", 1)), None),
+        ("loop bound in a temporary", enlarge(4, ("6b2207ad", "6b220cad", 1), ("20074f", "200c4f", 1)), None),
+        ("base address in a temporary", enlarge(4, ("2209", "220c", 1), ("2009", "200c", 4)), None),
+        ("cursor stride", enlarge(4, ("07ad42047e", "07ad42087e", 1)), None),
+        ("space of another array", enlarge(4, ("200820096bad56", f"{other}{other}2802006bad56", 1)), None),
+        ("missing space check", enlarge(4, ("200e200820096bad5672", "", 1)), None),
+    ]
+    arities = dict(target["calls"])
+    terms = ["import Base", "import ./Wasm.bend as W", "import ./Semantics.bend as S",
+             "import ./Signed.bend as Z", "import ./Target.bend as Target"]
+    for i, (_, code, _) in enumerate(cases):
+        quoted = wasm.Body.read(Reader(entry + code + b"\x0b"), arities.get, [], None, False).declaration(None)
+        quoted = quoted.split("law encoding")[0].replace("def code()", f"def code{i}()")
+        terms += [re.sub(r"\bcallee(\d+)\(\)", r"Target.callee\1()", quoted),
+                  f"def answer{i}() -> S.Value:\n"
+                  f"  W.run_resizes(code{i}(),Target.inputs([[5n],[6n]],[[7n]],0n,0n,0n,0n,0n),64n)\n"]
+    with tempfile.TemporaryDirectory() as work:
+        case = Path(work) / "proof"
+        shutil.copytree(folder, case)
+        # Keep the inputs and callees, without the laws about the root.
+        source = (case / "Target.bend").read_text()
+        (case / "Target.bend").write_text(source.split("law linkage:")[0])
+        (case / "Cases.bend").write_text("\n".join(terms) + "\n")
+        subprocess.run(["bend", "Cases.bend", "-o", "Cases.bendtt"], check=True, cwd=case)
+        book = ClosedBook((case / "Cases.bendtt").read_text())
+        for i, (label, _, answer) in enumerate(cases):
+            value = book.quote(book.invoke(f"answer{i}", ())).pretty()
+            assert value == (answer or "S.Fault{}"), (label, value)
+    print("Interpreted", len(cases), "enlargement bodies")
+
+
+def check(folder):
+    record = json.loads((folder / "receipt.json").read_bytes())
+    ir, root, _ = checked_rows(folder)
+    nodes = ir["nodes"]
+    changes = []
+    resizes = [n for n in nodes.values() if n["kind"] == 20 and nodes[n["first"]]["next"] >= 0]
+    assert len(resizes) == 2
+    for call in resizes:
+        header = nodes[call["first"]]
+        target = nodes[header["next"]]
+        fill = nodes[target["next"]]
+        one = nodes[fill["left"]]
+        changes += [(call, "third", root), (header, "symbol", call["symbol"]), (target, "type_id", 4),
+                    (fill, "integer", 21), (fill, "kind", 12), (one, "integer", 2), (fill, "next", one["id"])]
+    for store in (n for n in nodes.values() if n["kind"] == 36):
+        changes += [(store, "integer", 38), (nodes[store["left"]], "type_id", 5)]
+    reject_ir(ir, root, changes)
+
+    check_enlargements(folder, record)
+    old = "[[5n],[6n]],[[7n]],"
+    negative = "Nat.sub(Z.mask(64n),{}n)".format
+    check_examples(folder, [
+        ("[],[],0n,0n", True, heads([0], [])),
+        (old + "1n,9n", True, heads([5, 9], [7])),
+        (old + "2n,9n", True, heads([5, 6, 9], [7])),
+        (old + "4n,9n", True, heads([5, 6, MINUS, MINUS, 9], [7])),
+        (old + "Z.mask(64n),9n", True, heads([5, 6], [9])),
+        (old + negative(2) + ",9n", True, heads([5, 6], [7, MINUS, 9])),
+        # A negative root keeps its low 32 bits. A wider one is refused.
+        (old + "0n,Z.mask(64n)", True, heads([MINUS, 6], [7])),
+        (old + "0n,Z.weight(31n)", False, "S.Fault{}"),
+        # Neither a u32 length nor the signed negation may wrap.
+        (old + "Z.mask(32n),9n", False, "S.Fault{}"),
+        (old + "Nat.sub(Z.mask(64n),Z.mask(32n)),9n", False, "S.Fault{}"),
+    ])
+    reject_wasm(folder, record, [
+        ("key sign", "20014200530d", "20014200570d"),
+        ("symbol bias", "42017d210e0240", "42007d210e0240"),
+        ("node length", "42017c220e", "42027c220e"),
+        ("symbol length", "42017c220f", "42027c220f"),
+        ("node fill", "8607108a18000b427f", "8607108a18000b427e"),
+        ("symbol fill", "8a07108a18000b427f", "8a07108a18000b427e"),
+        ("node count", "200320063602042003410410fc1702402003280214450d00200320064186",
+         "200320053602042003410410fc1702402003280214450d00200320064186"),
+        ("symbol count", "200320063602042003410410fc1702402003280214450d0020032006418a",
+         "200320053602042003410410fc1702402003280214450d0020032006418a"),
+        ("node cursor", "2008200a36020005200520066bad42047e210e", "2008200936020005200520066bad42047e210e"),
+        ("symbol cursor", "2008200a36020005200520066bad42047e210f", "2008200936020005200520066bad42047e210f"),
+        ("node slot", "200ea72001a7410274", "200ea72001a7410374"),
+        ("symbol table", "bc016a411810fd17411810fd172103200e", "a4016a411810fd17411810fd172103200e"),
+    ], isolated=True)
+
+
+if __name__ == "__main__":
+    import sys
+    check(Path(sys.argv[1]).resolve())

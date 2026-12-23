@@ -163,7 +163,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "ClassInvariant.bend",
                      "ClassQuery.bend", "ClassFields.bend", "ClassSound.bend", "ClassWarm.bend",
                      "ClassAgreement.bend",
-                     "RootNumber.bend",
+                     "RootNumber.bend", "Enlarge.bend", "RootTables.bend",
                      "KeyHash.bend", "KeyTranslation.bend", "KeySource.bend", "KeyValue.bend",
                      "KeyLoop.bend", "KeyWindow.bend", "KeyMachine.bend",
                      "RowMatch.bend", "RowRange.bend", "RowBound.bend", "RowChoice.bend",
@@ -438,6 +438,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
                           **({"revision": captured.revision} if captured.revision is not None else {}),
                           **({"edit_append": captured.edit_append} if captured.edit_append is not None else {}),
                           **({"trace": captured.trace} if captured.trace is not None else {}),
+                          **({"resized": captured.resized} if captured.resized else {}),
                           **({"receiver": captured.receiver} if captured.receiver is not None else {}),
                           **({"projected": captured.projected} if captured.projected else {}),
                           **({"product": captured.product} if captured.product else {})},
@@ -749,7 +750,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                     f"p{i} is a live byte buffer in element order. Its contents stay constant during the call.")
                 continue
             columns = ", ".join(f"{c['name']} at ordinal {c['ordinal']}" for c in table["columns"])
-            access = "writable exclusive" if table.get("append") or table.get("revise") or captured.link else "read-only"
+            access = "writable exclusive" if table.get("append") or table.get("revise") or table.get("grow") or captured.link else "read-only"
             receipt["assumptions"].append(
                 f"p{i} is a live {access} table of rows in declaration order. "
                 f"Each observed scalar has its declared bit width. Missing trailing values denote zero. "
@@ -769,6 +770,13 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                           if captured.results else "The result is the complete projected receiver. ")
             receipt["assumptions"].append(
                 separation + output + "The table length is unchanged. Earlier stores are visible to later loads.")
+        elif captured.resized:
+            receipt["assumptions"].append(
+                "The exclusive receiver embeds each enlarged array header. The receiver, payloads and pools are "
+                "pairwise disjoint. The result is the receiver projected onto every enlarged array. "
+                "Each array owns its pool, whose cursor is the end of its last element. "
+                "The cursor is at or above the pool floor. The remaining reservation holds every new element of "
+                "its own array and is within current memory of fewer than 65536 pages. Header alias tags are zero.")
         elif captured.link == "chain":
             receipt["assumptions"].append(
                 "The exclusive receiver, table header, payload and scratch are disjoint. "

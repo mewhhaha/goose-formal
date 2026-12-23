@@ -861,6 +861,8 @@
    "contracts": "checker/numeric-value-type/conditions.json"},
   {"function": "check_root_head", "module": "checker.goose", "proofs": "checker/root-head",
    "contracts": "checker/root-head/conditions.json"},
+  {"function": "check_root_index", "module": "checker.goose", "proofs": "checker/root-index",
+   "contracts": "checker/root-index/conditions.json"},
   {"function": "check_spec_hash_head", "module": "checker.goose", "proofs": "checker/hash_head",
    "contracts": "checker/hash_head/conditions.json"},
   {"function": "check_namespace_in", "module": "checker.goose", "proofs": "tables/namespace-in", "contracts": "tables/namespace-in/conditions.json"},

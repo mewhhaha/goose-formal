@@ -162,6 +162,37 @@ type Width is Data:
   Dword{}
   Word{}
 
+# Symbolic quantities in one enlargement of an embedded array. The array
+# owns its pool, so the pool cursor is the end of its last element. The
+# positions of a fill loop are relative to the element being visited.
+type Part is Data:
+  # The number of missing elements as i32, as i64, and in bytes.
+  Missing{count: Nat}
+  Missing64{count: Nat}
+  MissingBytes{count: Nat, stride: Nat}
+  MissingSize{count: Nat, stride: Nat}
+  # The control block, its cursor, the cursor after the new elements and
+  # the free space behind the old cursor. A cursor remembers the length it
+  # was read at, because a later enlargement moves it.
+  Arena{key: Nat}
+  Edge{key: Nat, stride: Nat, length: Nat}
+  NewEdge{key: Nat, length: Nat, count: Nat}
+  Space{key: Nat, stride: Nat, length: Nat}
+  Space64{key: Nat, stride: Nat, length: Nat}
+  # The free space at this length was compared with this many elements.
+  Room{length: Nat, count: Nat}
+  # The loop bound and its counter, with the number of elements left.
+  FillBound{}
+  Here{left: Nat}
+  Next{left: Nat}
+  HereOffset{stride: Nat}
+  HereCell{key: Nat, stride: Nat}
+  # The element stored during this visit, then all of them. The first
+  # flag says that the space check and the loop used the current cursor
+  # and the same number of elements.
+  Filled{key: Nat, stride: Nat, cells: List<&2,S.Cell>}
+  Added{current: Bool, rows: List<&2,List<&2,Nat>>, published: Bool}
+
 type Slot is Data:
   Flag{bit: Bool}
   Small{byte: Nat}
@@ -239,6 +270,9 @@ type Slot is Data:
   Reserved{columns: Slot}
   ReadOnly{columns: Slot}
   SliceAt{offset: Nat, columns: Slot}
+  # An embedded array of the receiver that this call can enlarge.
+  Growable{offset: Nat, columns: Slot}
+  Enlarge{part: Part}
   # Batch is present for multiple appends to the same exclusive table.
   Batch{count: Nat, columns: Slot}
   # A snapshot carries both the absolute index returned to Goose and the
@@ -4260,6 +4294,268 @@ def link_start(+ls: Locals, st: State, receiver: Slot, first: Slot, last: Slot) 
 def run_links(+code: Code, +ls: Locals, m: Nat) -> S.Value:
   start = link_start(ls,initial(get(ls,0n)),get(ls,0n),get(ls,1n),get(ls,2n))
   observe(drive(~link_advance,~link_loop,code,start,m,10n,10n,allowance(code)))
+
+# Enlarge arrays embedded in one exclusive record. The entry for each
+# field holds its current rows. From the check of the free space on, a
+# leading Cell keeps the enlargement until the cursor and then the length
+# are published. Only headers can be read in the meantime.
+def run_field(value: Slot, sp: Slot, fields: Slot, ls: Locals, s: Stack) -> Flow:
+  match value:
+    case Unknown{}: Trap{}
+    case x: Run{ls,Push{x,s},Editing{sp,fields}}
+
+def array_tag(value: Slot) -> Slot:
+  match value:
+    case Inline{Rows{ptr,stride,Growable{key,cols},xs}}: Flag{False{}}
+    case _: Unknown{}
+
+def array_length(value: Slot) -> Slot:
+  match value:
+    case Inline{Rows{ptr,stride,Growable{key,cols},xs}}: Full32{S.rows(xs)}
+    case _: Unknown{}
+
+def array_pool(value: Slot) -> Slot:
+  match value:
+    case Inline{Rows{ptr,stride,Growable{key,cols},xs}}: Enlarge{Arena{key}}
+    case _: Unknown{}
+
+def array_edge(value: Slot) -> Slot:
+  match value:
+    case Inline{Rows{ptr,stride,Growable{key,cols},xs}}: Enlarge{Edge{key,stride,S.rows(xs)}}
+    case _: Unknown{}
+
+# The cursor is read before any new element is initialized.
+def pool_edge(+fields: Slot, key: Nat) -> Slot:
+  match fields:
+    case Entry{off,ordinal,value,rest}: array_edge(field(fields,key))
+    case _: Unknown{}
+
+# The reservation of an array holds its own new elements. The answer is
+# only used for that array, that length and that number of elements.
+def reserve(+fields: Slot, key: Nat, length: Nat, count: Nat, sp: Slot, ls: Locals, s: Stack) -> Flow:
+  match fields:
+    case Entry{off,ordinal,value,rest}:
+      Run{ls,Push{Flag{False{}},s},Editing{sp,Cell{key,Enlarge{Room{length,count}},fields}}}
+    case _: Trap{}
+
+def stored_cell(value: Slot) -> List<&2,S.Cell>:
+  match value:
+    case AllOnes32{}: [S.Ones{32n}]
+    case Offset{x}: [S.Scalar{B.low(32n,x)}]
+    case _: Nil{}
+
+def fill_store(cells: List<&2,S.Cell>, +key: Nat, +stride: Nat, fields: Slot, sp: Slot, ls: Locals, s: Stack) -> Flow:
+  match cells fields:
+    case x <> Nil{} Enlarge{Filled{+owner,+width,Nil{}}}:
+      Fork{Bool.and(Nat.is_eq(key,owner),Nat.is_eq(stride,width)),
+        Run{ls,s,Editing{sp,Enlarge{Filled{owner,width,[x]}}}},Trap{}}
+    case _ _: Trap{}
+
+def rows_in(value: Slot) -> List<&2,List<&2,Nat>>:
+  match value:
+    case Inline{Rows{ptr,stride,cols,xs}}: xs
+    case _: Nil{}
+
+# The cursor moves from the end of the current rows by as many elements
+# as the loop has stored.
+def publish_edge(+key: Nat, pool: Nat, length: Nat, count: Nat, fields: Slot, sp: Slot, ls: Locals, s: Stack) -> Flow:
+  match fields:
+    case Cell{+owner,Enlarge{Added{+current,+added,False{}}},+rest}:
+      same = Bool.and(Nat.is_eq(key,pool),Nat.is_eq(key,owner))
+      moved = Bool.and(Nat.is_eq(length,S.rows(rows_in(field(rest,key)))),Nat.is_eq(count,S.rows(added)))
+      Fork{Bool.and(same,Bool.and(current,moved)),
+        Run{ls,s,Editing{sp,Cell{owner,Enlarge{Added{current,added,True{}}},rest}}},Trap{}}
+    case _: Trap{}
+
+def with_rows(value: Slot, rows: List<&2,List<&2,Nat>>) -> Slot:
+  match value:
+    case Inline{Rows{ptr,stride,Growable{key,cols},xs}}: Inline{Rows{ptr,stride,Growable{key,cols},rows}}
+    case _: Unknown{}
+
+def set_rows(fields: Slot, +key: Nat, +rows: List<&2,List<&2,Nat>>) -> Slot:
+  match fields:
+    case Entry{+offset,+ordinal,+value,+rest}:
+      Bool.pick(Slot,Nat.is_eq(key,offset),Entry{offset,ordinal,with_rows(value,rows),rest},
+        keep_field(offset,ordinal,value,set_rows(rest,key,rows)))
+    case _: Unknown{}
+
+# The published length has to cover exactly the initialized elements.
+def publish_length(+key: Nat, length: Nat, fields: Slot, sp: Slot, ls: Locals, s: Stack) -> Flow:
+  match fields:
+    case Cell{owner,Enlarge{Added{current,+added,True{}}},+rest}:
+      +xs = rows_in(field(rest,key))
+      ok = Bool.and(Nat.is_eq(key,owner),Nat.is_eq(length,Nat.add(S.rows(xs),S.rows(added))))
+      Fork{ok,stored(set_rows(rest,key,S.join_rows(xs,added)),sp,ls,s),Trap{}}
+    case _: Trap{}
+
+# Assign through an index computed from the current header. The index is
+# in bounds, and enlarging an array never moves its rows.
+def assign_row(change: Slot, +fields: Slot, +key: Nat, sp: Slot, ls: Locals, s: Stack) -> Flow:
+  match change:
+    case Changed{i,k,x}:
+      stored(set_rows(fields,key,S.replaced(rows_in(field(fields,key)),i,k,x)),sp,ls,s)
+    case _: Trap{}
+
+def enlarge_step(+inst: Instr, +stack: Stack, +ls: Locals, +sp: Slot, +fields: Slot, m: Nat, budget: Nat) -> Flow:
+  match inst stack:
+    case Load32{20n} Push{Mutable{ptr,at,old},s}: run_field(array_tag(field(fields,at)),sp,fields,ls,s)
+    case Load32{4n} Push{Mutable{ptr,at,old},s}: run_field(array_length(field(fields,at)),sp,fields,ls,s)
+    case Load32{8n} Push{Mutable{ptr,at,old},s}: run_field(array_pool(field(fields,at)),sp,fields,ls,s)
+    case Load32{0n} Push{Enlarge{Arena{key}},s}: run_field(pool_edge(fields,key),sp,fields,ls,s)
+    case Load32{8n} Push{Enlarge{Arena{key}},s}: Run{ls,Push{Floor{},s},Editing{sp,fields}}
+    # A u32 length and a request that has been checked against 2^32.
+    case Gt32{} Push{Full32{n},Push{Offset{t},s}}:
+      Run{ls,Push{Flag{Nat.is_gt(B.low(32n,t),n)},s},Editing{sp,fields}}
+    case Sub32{} Push{Full32{+n},Push{Offset{t},s}}:
+      +size = B.low(32n,t)
+      Fork{Nat.is_gt(size,n),Run{ls,Push{Enlarge{Missing{S.shortfall(n,size)}},s},Editing{sp,fields}},Trap{}}
+    case Extend32{} Push{Enlarge{Missing{n}},s}: Run{ls,Push{Enlarge{Missing64{n}},s},Editing{sp,fields}}
+    case Mul64{} Push{Long{w},Push{Enlarge{Missing64{n}},s}}:
+      Run{ls,Push{Enlarge{MissingBytes{n,w}},s},Editing{sp,fields}}
+    case Wrap64{} Push{Enlarge{MissingBytes{n,w}},s}:
+      Run{ls,Push{Enlarge{MissingSize{n,w}},s},Editing{sp,fields}}
+    # The reservation covers the missing elements. It starts above the
+    # pool floor, ends below the control block and is already mapped.
+    case Lt32{} Push{Floor{},Push{Enlarge{Edge{key,w,at}},s}}: Run{ls,Push{Flag{False{}},s},Editing{sp,fields}}
+    case Gt32{} Push{Enlarge{Arena{+key}},Push{Enlarge{Edge{owner,w,at}},s}}:
+      Fork{Nat.is_eq(key,owner),Run{ls,Push{Flag{False{}},s},Editing{sp,fields}},Trap{}}
+    case Sub32{} Push{Enlarge{Edge{+owner,w,at}},Push{Enlarge{Arena{key}},s}}:
+      Fork{Nat.is_eq(key,owner),Run{ls,Push{Enlarge{Space{owner,w,at}},s},Editing{sp,fields}},Trap{}}
+    case Extend32{} Push{Enlarge{Space{key,w,at}},s}: Run{ls,Push{Enlarge{Space64{key,w,at}},s},Editing{sp,fields}}
+    case Gt64{} Push{Enlarge{Space64{key,width,at}},Push{Enlarge{MissingBytes{n,w}},s}}:
+      Fork{Nat.is_eq(w,width),reserve(fields,key,at,n,sp,ls,s),Trap{}}
+    case Add32{} Push{Enlarge{MissingSize{n,w}},Push{Enlarge{Edge{key,width,at}},s}}:
+      Fork{Nat.is_eq(w,width),Run{ls,Push{Enlarge{NewEdge{key,at,n}},s},Editing{sp,fields}},Trap{}}
+    case Gt32{} Push{Capacity{},Push{Enlarge{NewEdge{key,at,n}},s}}:
+      Run{ls,Push{Flag{False{}},s},Editing{sp,fields}}
+    # One visit of the fill loop.
+    case Ge32{} Push{Enlarge{FillBound{}},Push{Enlarge{Here{left}},s}}:
+      Run{ls,Push{Flag{Nat.is_eq(left,0n)},s},Editing{sp,fields}}
+    case Shl32{} Push{Small{n},Push{Enlarge{Here{left}},s}}:
+      Run{ls,Push{Enlarge{HereOffset{Z.weight(n)}},s},Editing{sp,fields}}
+    case Add32{} Push{Enlarge{HereOffset{w}},Push{Enlarge{Edge{key,width,at}},s}}:
+      Run{ls,Push{Enlarge{HereCell{key,w}},s},Editing{sp,fields}}
+    case Add32{} Push{Flag{True{}},Push{Enlarge{Here{1n+left}},s}}:
+      Run{ls,Push{Enlarge{Next{left}},s},Editing{sp,fields}}
+    case Store32{0n} Push{v,Push{Enlarge{HereCell{key,w}},s}}:
+      fill_store(stored_cell(v),key,w,fields,sp,ls,s)
+    case Store32{0n} Push{Enlarge{NewEdge{key,at,n}},Push{Enlarge{Arena{pool}},s}}:
+      publish_edge(key,pool,at,n,fields,sp,ls,s)
+    case Store32{4n} Push{Offset{t},Push{Mutable{ptr,at,old},s}}:
+      publish_length(at,B.low(32n,t),fields,sp,ls,s)
+    case Add32{} Push{Scaled{i,n},Push{RowBase{base,+stride,Growable{key,cols},rows},s}}:
+      existing(stride,n,i,RowData{stride,Growable{key,cols}},S.rows(rows),ls,s,Editing{sp,fields})
+    case Store32{off} Push{v,Push{Existing{i,RowData{stride,Growable{key,cols}},at},s}}:
+      assign_row(edit32(v,cols,Nat.add(at,off),i),fields,key,sp,ls,s)
+    case i s: step_with(i,s,ls,Editing{sp,fields},m,budget)
+
+def enlarge_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
+  match state:
+    case Editing{sp,fields}: enlarge_step(i,s,ls,sp,fields,m,budget)
+    case _: Trap{}
+
+type FillStep is Data:
+  StopFill{}
+  FillOne{cell: S.Cell}
+  BadFill{}
+
+# A visit assigns the two temporaries behind the counter and then the
+# counter. They are unknown on entry, so a visit cannot depend on values
+# left by an earlier one. No other local may change on the back edge.
+def fill_result(f: Flow) -> FillStep:
+  match f:
+    case Fork{b,l,r}: Bool.pick(FillStep,b,fill_result(l),fill_result(r))
+    case Jump{1n,SetAt{i,Enlarge{Here{0n}},SetAt{c,Enlarge{FillBound{}},ls}},
+              Editing{Saved{},Enlarge{Filled{key,w,Nil{}}}}}: StopFill{}
+    case Jump{0n,SetAt{+i,Enlarge{Next{left}},SetAt{y,v,SetAt{x,a,SetAt{+j,Enlarge{Here{old}},SetAt{c,Enlarge{FillBound{}},ls}}}}},
+              Editing{Saved{},Enlarge{Filled{key,w,cell <> Nil{}}}}}:
+      temps = Bool.and(Nat.is_eq(x,1n+j),Nat.is_eq(y,2n+j))
+      Bool.pick(FillStep,Bool.and(Nat.is_eq(i,j),temps),FillOne{cell},BadFill{})
+    case _: BadFill{}
+
+def fill_turn(left: Nat, body: Code, i: Nat, ls: Locals, key: Nat, stride: Nat, m: Nat) -> FillStep:
+  frame : Locals = SetAt{i,Enlarge{Here{left}},ls}
+  state : State = Editing{Saved{},Enlarge{Filled{key,stride,Nil{}}}}
+  fill_result(drive(~enlarge_advance,~nested,body,Run{frame,EmptyStack{},state},m,0n,0n,0n))
+
+def fill_end(step: FillStep) -> S.Value:
+  match step:
+    case StopFill{}: S.table(Nil{})
+    case _: S.Fault{}
+
+def fill_next(step: FillStep, later: S.Value) -> S.Value:
+  match step later:
+    case FillOne{x} S.Good{S.Table{ys}}: S.table(S.materialize([x]) <> ys)
+    case _ _: S.Fault{}
+
+# Visit every missing element, then require the guard to leave the loop.
+def fill_steps(left: Nat, +body: Code, +i: Nat, +ls: Locals, +key: Nat, +stride: Nat, +m: Nat) -> S.Value:
+  match left:
+    case 0n: fill_end(fill_turn(0n,body,i,ls,key,stride,m))
+    case 1n+k:
+      +k = k
+      fill_next(fill_turn(1n+k,body,i,ls,key,stride,m),fill_steps(k,body,i,ls,key,stride,m))
+
+def has_table(value: S.Value) -> Bool:
+  match value:
+    case S.Good{S.Table{xs}}: True{}
+    case _: False{}
+
+def table_rows(value: S.Value) -> List<&2,List<&2,Nat>>:
+  match value:
+    case S.Good{S.Table{xs}}: xs
+    case _: Nil{}
+
+def filled(current: Bool, +rows: S.Value, +i: Nat, ls: Locals, key: Nat, fields: Slot) -> Flow:
+  done : Locals = SetAt{2n+i,Unknown{},SetAt{1n+i,Unknown{},SetAt{i,Unknown{},ls}}}
+  Fork{has_table(rows),
+    Jump{0n,done,Editing{Saved{},Cell{key,Enlarge{Added{current,table_rows(rows),False{}}},fields}}},Trap{}}
+
+# The space check, the loop bound and the base address have to describe
+# the same missing elements behind the current rows.
+def fill_array(owner: Slot, body: Code, +i: Nat, c: Nat, +count: Nat, +key: Nat, at: Nat, length: Nat, size: Nat, +ls: Locals, fields: Slot, m: Nat) -> Flow:
+  match owner:
+    case Inline{Rows{ptr,stride,cols,+xs}}:
+      frame : Locals = SetAt{c,Enlarge{FillBound{}},SetAt{2n+i,Unknown{},SetAt{1n+i,Unknown{},ls}}}
+      current = Bool.and(Nat.is_eq(at,S.rows(xs)),Bool.and(Nat.is_eq(length,S.rows(xs)),Nat.is_eq(size,count)))
+      filled(current,fill_steps(count,body,i,frame,key,stride,m),i,ls,key,fields)
+    case _: Trap{}
+
+def fill_loop(counter: Slot, bound: Slot, base: Slot, body: Code, i: Nat, c: Nat, ls: Locals, state: State, m: Nat) -> Flow:
+  match counter bound base state:
+    case Flag{False{}} Enlarge{Missing{count}} Enlarge{Edge{+key,w,at}} Editing{Saved{},Cell{owner,Enlarge{Room{length,size}},+fields}}:
+      Fork{Nat.is_eq(key,owner),fill_array(field(fields,key),body,i,c,count,key,at,length,size,ls,fields,m),Trap{}}
+    case _ _ _ _: Trap{}
+
+# The bound and the base survive a visit only outside the counter and the
+# two temporaries behind it.
+def outside(+local: Nat, +i: Nat) -> Bool:
+  Bool.or(Nat.is_lt(local,i),Nat.is_gt(local,2n+i))
+
+def enlarge_loop(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
+  match body:
+    case Step{Get{+i},Step{Get{+c},Step{Ge32{},Step{BrIf{1n},Step{Get{+b},tail}}}}}:
+      +ls = ls
+      visit : Code = Step{Get{i},Step{Get{c},Step{Ge32{},Step{BrIf{1n},Step{Get{b},tail}}}}}
+      Fork{Bool.and(outside(c,i),outside(b,i)),fill_loop(get(ls,i),get(ls,c),get(ls,b),visit,i,c,ls,state,m),Trap{}}
+    case other: loop_result(other,ls,state,first)
+
+def enlarged_fields(fields: Slot) -> S.Value:
+  match fields:
+    case Entry{off,ordinal,Inline{Rows{ptr,stride,Growable{key,cols},xs}},rest}:
+      S.put(ordinal,S.table(xs),enlarged_fields(rest))
+    case Unknown{}: S.blank()
+    case _: S.Fault{}
+
+def observe_enlarged(f: Flow) -> S.Value:
+  match f:
+    case Run{ls,EmptyStack{},Editing{Saved{},fields}}: enlarged_fields(fields)
+    case Fork{b,y,n}: S.choose(S.bit(b),observe_enlarged(y),observe_enlarged(n))
+    case _: S.Fault{}
+
+def run_resizes(+code: Code, +ls: Locals, m: Nat) -> S.Value:
+  start : Flow = Run{ls,EmptyStack{},initial(get(ls,0n))}
+  observe_enlarged(drive(~enlarge_advance,~enlarge_loop,code,start,m,10n,10n,allowance(code)))
 
 # Constant-fill loops use the ordinary instruction evaluator, including
 # both linked resolver helpers. The enclosing blocks are discharged
