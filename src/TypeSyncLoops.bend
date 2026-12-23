@@ -4,6 +4,8 @@ import ./BitmapMath.bend as A
 import ./Bounds.bend as D
 import ./BucketIndex.bend as I
 import ./Enlarge.bend as E
+import ./Bucket.bend as M
+import ./Mix.bend as Mix
 import ./OrderedLink.bend as O
 import ./Residue.bend as Q
 import ./RowPush.bend as P
@@ -102,6 +104,13 @@ def opened(+t: List<&2,List<&2,Nat>>, +n: Nat, x: Y.Index, -f: @+v:S.Value -> S.
   match x:
     case Y.Index{a,b}: same
 
+def renamed(+t: List<&2,List<&2,Nat>>, +n: Nat, x: Y.Index, +w: S.Value, -f: @+v:S.Value -> S.Value, -g: @+v:S.Value -> S.Value, +goal: S.Value,
+            same: {f(R.full(t,n,x)) == w : S.Value}, last: {S.chain(w,g) == goal : S.Value}) ->
+  {S.chain(S.chain(R.full(t,n,x),f),g) == goal : S.Value}:
+  match x:
+    case Y.Index{+a,+b}:
+      %Equal.sym(S.Value,f(R.full(t,n,Y.Index{a,b})),w,same) : {S.chain(_,g) == goal : S.Value} last
+
 def advanced(+v: Nat, +i: Nat, +n: Nat, same: {v == 1n+i : Nat}, row: {Nat.is_lt(i,n) == True{} : Bool}, few: {Z.high(30n,n) == False{} : Bool}) ->
   {X.next(S.Exact{},S.word(i)) == S.word(v) : S.Value}:
   %Equal.sym(Nat,v,1n+i,same) : {X.next(S.Exact{},S.word(i)) == S.word(_) : S.Value} advance(i,n,row,few)
@@ -135,3 +144,103 @@ def relinks(k: Nat, +guard: Bool, +t: List<&2,List<&2,Nat>>, +n: Nat, x: Y.Index
     case 1n+ +j Y.Index{+a,+b}:
       relink(j,1n+i,guard,t,n,a,b,i,size,{==},before(j,i,n,sum),few,some,kept,R.full(t,n,Y.relinked(j,Y.put(a,b,i),1n+i)),
         relinks(j,guard,t,n,Y.put(a,b,i),1n+i,size,next(j,i,n,sum),few,some,after(a,b,i,size,n,kept)))
+
+def inside(ok: Bool, +v: S.Value, yes: {ok == True{} : Bool}) -> {S.within(ok,v) == v : S.Value}:
+  match ok:
+    case True{}: {==}
+    case False{}: L.conflict({S.Fault{} == v : S.Value},yes)
+
+def named(+xs: List<&2,Nat>, +n: Nat, +p: Nat, +s: Nat, +z: Nat) ->
+  {S.word(B.half(Mix.fold([S.cell(xs,0n),S.cell(xs,1n),S.cell(xs,2n),S.cell(xs,5n),H.last(Nat.is_eq(S.cell(xs,0n),5n),S.cell(xs,3n),z)],n,p,29n,s))) == S.word(Y.mixed(n,p,s,xs,z)) : S.Value}:
+  {==}
+
+def keyed(+xs: List<&2,Nat>) ->
+  {X.key(S.Exact{},S.Good{S.Row{xs}}) ==
+   H.choice(S.Exact{},H.prefix(S.cell(xs,0n),S.cell(xs,1n),S.cell(xs,2n),S.cell(xs,5n)),S.cell(xs,3n),Nat.is_eq(S.cell(xs,0n),5n),0n) : S.Value}:
+  {==}
+
+def identity(+xs: List<&2,Nat>) -> {X.key(S.Exact{},S.Good{S.Row{xs}}) == S.word(Y.mixed(64n,B.value(M.prime()),B.value(M.seed()),xs,0n)) : S.Value}:
+  %named(xs,64n,B.value(M.prime()),B.value(M.seed()),0n) : {X.key(S.Exact{},S.Good{S.Row{xs}}) == _ : S.Value}
+  %H.sound(S.cell(xs,0n),S.cell(xs,1n),S.cell(xs,2n),S.cell(xs,5n),S.cell(xs,3n),0n) : {X.key(S.Exact{},S.Good{S.Row{xs}}) == _ : S.Value}
+  keyed(xs)
+
+def hashed(+t: List<&2,List<&2,Nat>>, +m: Nat, +a: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +i: Nat, +h: Nat,
+           row: {Nat.is_lt(i,S.rows(t)) == True{} : Bool}, same: {X.key(S.Exact{},S.Good{S.Row{S.row_at(t,i)}}) == S.word(h) : S.Value}) ->
+  {X.hash(S.Exact{},K.full(t,m,S.Table{a},S.Table{b}),S.word(i)) == S.word(h) : S.Value}:
+  +item : S.Value = S.Good{S.Row{S.row_at(t,i)}}
+  %Equal.sym(S.Value,S.within(Nat.is_lt(i,S.rows(t)),item),item,inside(Nat.is_lt(i,S.rows(t)),item,row)) : {X.key(S.Exact{},_) == S.word(h) : S.Value}
+  same
+
+def pushed(+t: List<&2,List<&2,Nat>>, +a: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +i: Nat, +h: Nat,
+           row: {Nat.is_lt(i,S.rows(t)) == True{} : Bool}, same: {X.key(S.Exact{},S.Good{S.Row{S.row_at(t,i)}}) == S.word(h) : S.Value}) ->
+  {X.pushed(S.Exact{},K.full(t,i,S.Table{a},S.Table{b}),S.word(i)) == K.full(t,i,S.Table{a},S.Table{Y.linked(b,h)}) : S.Value}:
+  +r = K.full(t,i,S.Table{a},S.Table{b})
+  %Equal.sym(S.Value,X.hash(S.Exact{},r,S.word(i)),S.word(h),hashed(t,i,a,b,i,h,row,same)) :
+    {S.update(S.apply(~S.push_row,S.member(r,17n),P.cons(S.boundary(False{},64n),P.cons(_,P.empty()))),r,17n) ==
+     K.full(t,i,S.Table{a},S.Table{Y.linked(b,h)}) : S.Value}
+  {==}
+
+def longer(b: List<&2,List<&2,Nat>>, +cells: List<&2,S.Cell>) -> {S.rows(S.extend_cells(b,cells)) == 1n+S.rows(b) : Nat}:
+  match b:
+    case Nil{}: {==}
+    case h <> +rest: %longer(rest,cells) : {1n+S.rows(S.extend_cells(rest,cells)) == 1n+_ : Nat} {==}
+
+def counted(+t: List<&2,List<&2,Nat>>, +v: Nat, +i: Nat, x: Y.Index, same: {X.next(S.Exact{},S.word(i)) == S.word(v) : S.Value}) ->
+  {S.update(X.next(S.Exact{},S.member(R.full(t,i,x),18n)),R.full(t,i,x),18n) == R.full(t,v,x) : S.Value}:
+  match x:
+    case Y.Index{+a,+b}:
+      %Equal.sym(S.Value,X.next(S.Exact{},S.word(i)),S.word(v),same) : {S.update(_,K.full(t,i,S.Table{a},S.Table{b}),18n) == K.full(t,v,S.Table{a},S.Table{b}) : S.Value}
+      {==}
+
+def extended(+a: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +h: Nat, +i: Nat, +v: Nat, +size: Nat, same: {v == 1n+i : Nat}, kept: R.Kept(Y.Index{a,b},i,size,i)) ->
+  R.Kept(Y.Index{a,Y.linked(b,h)},i,size,v):
+  (ok,(one,two)) = kept
+  (ok,(one,
+    %Equal.sym(Nat,v,1n+i,same) : {S.rows(Y.linked(b,h)) == _ : Nat}
+    %two : {S.rows(Y.linked(b,h)) == 1n+_ : Nat}
+    longer(b,[S.Ones{64n},S.Scalar{h}])))
+
+# One visit of the append loop.
+def append(+j: Nat, +v: Nat, +guard: Bool, +t: List<&2,List<&2,Nat>>, +a: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +i: Nat, +size: Nat, +h: Nat,
+           +same: {v == 1n+i : Nat}, +row: {Nat.is_lt(i,S.rows(t)) == True{} : Bool}, +few: {Z.high(30n,S.rows(t)) == False{} : Bool},
+           +some: {S.bit(Cmp.is_gt(Z.compare(size,0n))) == S.bit(True{}) : S.Value}, +kept: R.Kept(Y.Index{a,b},i,size,i), +goal: S.Value,
+           hash: {X.key(S.Exact{},S.Good{S.Row{S.row_at(t,i)}}) == S.word(h) : S.Value},
+           rest: {X.adds(guard,1n+j,S.Exact{},R.full(t,v,Y.put(a,Y.linked(b,h),i))) == goal : S.Value}) ->
+  {X.adds(guard,2n+j,S.Exact{},K.full(t,i,S.Table{a},S.Table{b})) == goal : S.Value}:
+  +r = K.full(t,i,S.Table{a},S.Table{b})
+  +c = Y.linked(b,h)
+  +x = Y.put(a,c,i)
+  +more = S.chain(X.added(guard,S.Exact{},r), +r => X.adds(guard,1n+j,S.Exact{},r))
+  %Equal.sym(S.Value,X.adds(guard,2n+j,S.Exact{},r),more,visited(i,S.rows(t),more,r,row,E.above(33n,30n,S.rows(t),few))) : {_ == goal : S.Value}
+  %Equal.sym(S.Value,X.pushed(S.Exact{},r,S.word(i)),K.full(t,i,S.Table{a},S.Table{c}),pushed(t,a,b,i,h,row,hash)) :
+    {S.chain(S.chain(_, +r => S.chain(X.link(guard,S.Exact{},r,S.word(i)), +r => S.update(X.next(S.Exact{},S.member(r,18n)),r,18n))),
+       +r => X.adds(guard,1n+j,S.Exact{},r)) == goal : S.Value}
+  %Equal.sym(S.Value,X.link(guard,S.Exact{},K.full(t,i,S.Table{a},S.Table{c}),S.word(i)),R.full(t,i,x),
+      link(guard,t,i,a,c,i,size,v,%Equal.sym(Nat,v,1n+i,same) : {Nat.is_lt(i,_) == True{} : Bool} E.last(i),
+        nonnegative(i,S.rows(t),row,few),some,extended(a,b,h,i,v,size,same,kept))) :
+    {S.chain(S.chain(_, +r => S.update(X.next(S.Exact{},S.member(r,18n)),r,18n)), +r => X.adds(guard,1n+j,S.Exact{},r)) == goal : S.Value}
+  renamed(t,i,x,R.full(t,v,x),+r => S.update(X.next(S.Exact{},S.member(r,18n)),r,18n),+r => X.adds(guard,1n+j,S.Exact{},r),goal,
+    counted(t,v,i,x,advanced(v,i,S.rows(t),same,row,few)),opened(t,v,x,+r => X.adds(guard,1n+j,S.Exact{},r),goal,rest))
+
+def grown(+a: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +h: Nat, +i: Nat, +size: Nat, +kept: R.Kept(Y.Index{a,b},i,size,i)) ->
+  R.Kept(Y.put(a,Y.linked(b,h),i),1n+i,size,1n+i):
+  after(a,Y.linked(b,h),i,size,1n+i,extended(a,b,h,i,1n+i,size,{==},kept))
+
+def ended(+t: List<&2,List<&2,Nat>>, +a: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +guard: Bool, +i: Nat, +n: Nat, +size: {S.rows(t) == n : Nat}, sum: {i == n : Nat}) ->
+  {X.adds(guard,1n,S.Exact{},K.full(t,i,S.Table{a},S.Table{b})) == R.full(t,S.rows(t),Y.Index{a,b}) : S.Value}:
+  %Equal.sym(Nat,i,n,sum) : {X.adds(guard,1n,S.Exact{},K.full(t,_,S.Table{a},S.Table{b})) == R.full(t,S.rows(t),Y.Index{a,b}) : S.Value}
+  %size : {X.adds(guard,1n,S.Exact{},K.full(t,_,S.Table{a},S.Table{b})) == R.full(t,S.rows(t),Y.Index{a,b}) : S.Value}
+  +r = K.full(t,S.rows(t),S.Table{a},S.Table{b})
+  left(S.rows(t),S.chain(X.added(guard,S.Exact{},r), +r => X.adds(guard,0n,S.Exact{},r)),r)
+
+# Append a link for each of the k types from i on.
+def appends(~w: Nat, ~p: Nat, ~s: Nat, ~z: Nat, ~same: @+xs:List<&2,Nat> -> {X.key(S.Exact{},S.Good{S.Row{xs}}) == S.word(Y.mixed(w,p,s,xs,z)) : S.Value}, k: Nat, +guard: Bool, +t: List<&2,List<&2,Nat>>, x: Y.Index, +i: Nat, +size: Nat, +sum: {Nat.add(k,i) == S.rows(t) : Nat},
+            +few: {Z.high(30n,S.rows(t)) == False{} : Bool}, +some: {S.bit(Cmp.is_gt(Z.compare(size,0n))) == S.bit(True{}) : S.Value}, +kept: R.Kept(x,i,size,i)) ->
+  {X.adds(guard,1n+k,S.Exact{},R.full(t,i,x)) == R.full(t,S.rows(t),Y.appended(k,w,p,s,z,t,x,i)) : S.Value}:
+  match k x:
+    case 0n Y.Index{+a,+b}: ended(t,a,b,guard,i,S.rows(t),{==},sum)
+    case 1n+ +j Y.Index{+a,+b}:
+      +h = Y.mixed(w,p,s,S.row_at(t,i),z)
+      append(j,1n+i,guard,t,a,b,i,size,h,{==},before(j,i,S.rows(t),sum),few,some,kept,R.full(t,S.rows(t),Y.appended(j,w,p,s,z,t,Y.put(a,Y.linked(b,h),i),1n+i)),
+        same(S.row_at(t,i)),
+        appends(~w,~p,~s,~z,~same,j,guard,t,Y.put(a,Y.linked(b,h),i),1n+i,size,next(j,i,S.rows(t),sum),few,some,grown(a,b,h,i,size,kept)))

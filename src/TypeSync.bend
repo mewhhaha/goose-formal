@@ -29,19 +29,19 @@ def relinked(n: Nat, x: Index, +i: Nat) -> Index:
     case 1n+n Index{+a,+b}: relinked(n,put(a,b,i),1n+i)
 
 # The identity of a type is its kind, element, count, flags and
-# declaration. An array has no declaration.
-def hash(+t: List<&2,Nat>) -> Nat:
-  B.half(M.fold([S.cell(t,0n),S.cell(t,1n),S.cell(t,2n),S.cell(t,5n),
-    T.last(Nat.is_eq(S.cell(t,0n),5n),S.cell(t,3n),0n)],64n,B.value(K.prime()),29n,B.value(K.seed())))
+# declaration. An array has no declaration, which the all-ones word at z = 0
+# stands for. The constants stay arguments since they are large.
+def mixed(+n: Nat, +prime: Nat, +seed: Nat, +t: List<&2,Nat>, +z: Nat) -> Nat:
+  B.half(M.fold([S.cell(t,0n),S.cell(t,1n),S.cell(t,2n),S.cell(t,5n),T.last(Nat.is_eq(S.cell(t,0n),5n),S.cell(t,3n),z)],n,prime,29n,seed))
 
 # Append the link of type i, which has no successor yet.
 def linked(b: List<&2,List<&2,Nat>>, h: Nat) -> List<&2,List<&2,Nat>>:
   S.extend_cells(b,[S.Ones{64n},S.Scalar{h}])
 
-def appended(n: Nat, +types: List<&2,List<&2,Nat>>, x: Index, +i: Nat) -> Index:
+def appended(n: Nat, +w: Nat, +prime: Nat, +seed: Nat, +z: Nat, +types: List<&2,List<&2,Nat>>, x: Index, +i: Nat) -> Index:
   match n x:
     case 0n Index{a,b}: Index{a,b}
-    case 1n+n Index{+a,+b}: appended(n,types,put(a,linked(b,hash(S.row_at(types,i))),i),1n+i)
+    case 1n+n Index{+a,+b}: appended(n,w,prime,seed,z,types,put(a,linked(b,mixed(w,prime,seed,S.row_at(types,i),z)),i),1n+i)
 
 # Double the number of buckets until there are two for every type.
 def capacity(n: Nat, +types: Nat, +x: Nat) -> Nat:
@@ -59,7 +59,7 @@ def based(+types: List<&2,List<&2,Nat>>, +a: List<&2,List<&2,Nat>>, +b: List<&2,
 # when there are fewer buckets than types, and the new types are appended.
 def synced(+types: List<&2,List<&2,Nat>>, +a: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +count: Nat) -> Index:
   Bool.pick(Index,Nat.is_eq(count,S.rows(types)),Index{a,b},
-    appended(S.shortfall(count,S.rows(types)),types,based(types,a,b,count),count))
+    appended(S.shortfall(count,S.rows(types)),64n,B.value(K.prime()),B.value(K.seed()),0n,types,based(types,a,b,count),count))
 
 def record(+types: List<&2,List<&2,Nat>>, x: Index) -> S.Atom:
   match x:
