@@ -31,7 +31,8 @@ PROOF_SECONDS = 12
 RUNTIME_SECONDS = {
     "wb_i32": 160, "cc_needs_clone": 160, "wa_const": 130, "check_root_head": 120, "cc_region_width": 110,
     "cc_variable_prefix_frame": 160,
-    "cc_relative_fields": 150, "cc_fixed_storage": 90,
+    "cc_relative_fields": 150, "cc_fixed_storage": 90, "check_float_constant_tree": 160, "check_literal_tree": 120,
+    "check_bottom": 120, "check_literal_scalar": 120,
     "cc_word_byte": 110, "wa_add": 90, "cc_stage_kind": 90, "cg_const_integer": 70, "operation_array_operand": 60,
     "cc_number": 260, "cc_u64": 140,
     "cc_self_relative_image": 60, "life_next_holder": 60, "wb_signed_op": 60, "expansion_query": 60,

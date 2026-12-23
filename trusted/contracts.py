@@ -211,6 +211,46 @@ def slice_chain(expr, args):
     return "bit", ("G.Let", at, first, ("G.Across", table[1], walk))
 
 
+def visits(expr, args):
+    """Bind the rows that a recursive query can visit, and the links it follows."""
+    op, bounded = expr[0], expr[0] == "visits"
+    if bounded:
+        require(len(expr) == 6, "visits expects a table, a start index, a depth, a last depth and routes")
+        _, table, start, depth, last, routes = expr
+        require(start != depth, "visits expects a depth other than the start index")
+        require(type(last) is int and 0 <= last < 254, "expected a last depth from 0 through 253")
+    else:
+        require(len(expr) == 4, "ends expects a table, a start index and routes")
+        _, table, start, routes = expr
+    domain, nodes = condition(table, args)
+    require(domain == "table" and nodes[0] == "G.Member", f"{op} expects an observed table")
+    # A caller without a depth can only enter such a query at zero.
+    entry = bounded and type(depth) is int and depth == 0
+    for name in (start, depth) if bounded and not entry else (start,):
+        require(type(name) is str and name in args and args[name][0] == "i64", f"{op} expects i64 parameters")
+    require(isinstance(routes, list) and routes, f"{op} expects a list of routes")
+    found = ("Nil",)
+    for route in reversed(routes):
+        require(isinstance(route, list) and len(route) > 1, "a route needs a row test and at least one step")
+        test, *steps = route
+        taken, at = [], table
+        for step in steps:
+            require(isinstance(step, list) and (len(step) == 2 or len(step) == 3 and step[2] == "required"),
+                    "a step needs a link column and its target table")
+            column, at = link_column(args, at, step[0]), step[1]
+            domain, target = condition(at, args)
+            require(domain == "table" and target[:2] == nodes[:2], "a step leaves the record of its table")
+            taken.append(("S.Step" if len(step) == 2 else "S.Need", target[2], *column))
+        path = ("Nil",)
+        for step in reversed(taken):
+            path = ("Con", step, path)
+        found = ("Con", ("S.Route", row_test(test, args, table), path, ("True" if at == table else "False",)), found)
+    if bounded:
+        return "bit", ("G.Reaches", *nodes[1:], found, last, args[start][1],
+                       ("None",) if entry else ("Some", args[depth][1]))
+    return "bit", ("G.Ends", *nodes[1:], found, args[start][1])
+
+
 def condition(expr, args):
     if type(expr) is bool:
         return "bit", ("G.Boolean", ("True" if expr else "False",))
@@ -322,6 +362,8 @@ def condition(expr, args):
         hi, right = link_column(args, expr[1], expr[3])
         require(left == right == ("True",), "valid-views expects two signed i32 columns")
         return "bit", ("G.ValidViews", *table[1:], lo, hi, data[2])
+    if op in ("visits", "ends"):
+        return visits(expr, args)
     if op == "valid-runs":
         require(len(expr) == 5, "valid-runs expects a table, first and count columns and a target table")
         tables = [condition(e, args) for e in (expr[1], expr[4])]
@@ -553,6 +595,12 @@ def describe(expr):
     if not isinstance(expr, list):
         return json.dumps(expr)
     op = expr[0]
+    if op in ("visits", "ends"):
+        table, start, *limit, routes = expr[1:]
+        paths = [f"{describe(test)}: " + ", ".join(" ".join([column, *need, "in", describe(target)]) for column, target, *need in steps)
+                 for test, *steps in routes]
+        bound = f", {limit[0]} <= {limit[1]}" if limit else ""
+        return f"{op}({describe(table)}[{start}]{bound}, {'; '.join(paths)})"
     operands = [describe(e) for e in expr[1:4 if op == "child-lists" else None]]
     if op in ("u64.ctz", "u64.shl", "u64.shr", "ranked-layout", "ranked-image", "containers",
               "bitmap", "links", "arrays", "ranked-region", "tuple", "width-cache", "ranked-clone", "owners",

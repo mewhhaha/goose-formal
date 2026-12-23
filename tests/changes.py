@@ -44,7 +44,8 @@ def execution_probe(folder, case, goal):
     ask the same kernel that checked the receipt for the failing goal.
     """
     proof = reference.declarations((folder / "Proof.bendtt").read_text())
-    target = goal.replace("_", "__").replace(".", "_3a_", 1) if "." in goal else f"BACKEND_3a_{goal}"
+    module, _, name = goal.rpartition(".")
+    target = (module or "BACKEND") + "_3a_" + name.replace("_", "__")
     encoding = "Target_3a_encoding"
     code = "Target_3a_code"
     pending = [target, encoding]

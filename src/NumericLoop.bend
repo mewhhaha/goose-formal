@@ -5,7 +5,6 @@ import ./Wasm.bend as W
 import ./Sequence.bend as Q
 import ./RowRange.bend as D
 import ./RowBranch.bend as J
-import ./RowMemory.bend as Mem
 import ./NumericRange.bend as NR
 import ./NumericState.bend as NS
 
@@ -28,7 +27,7 @@ def agree(+xs: List<&2,List<&2,Nat>>,+id: Nat,+first: Nat,+i: Nat,+tail: S.Value
   J.sign(c,S.word(id),NS.probes(order,hit,i,tail))
 
 def walk(+call: Bool,+k: Nat,+xs: List<&2,List<&2,Nat>>,+id: Nat,+first: Nat,+i: Nat,
-         +ptrs: Mem.Pointers,+ls: W.Locals,+m: Nat) ->
+         +ptrs: NS.Site,+ls: W.Locals,+m: Nat) ->
   {NS.attempt(call,k,xs,id,first,i,ptrs,ls,m) ==
    NR.scan(1n+k,xs,id,NR.field(xs,id),first,i,S.Modulo{m}) : S.Value}:
   match k:
@@ -36,8 +35,7 @@ def walk(+call: Bool,+k: Nat,+xs: List<&2,List<&2,Nat>>,+id: Nat,+first: Nat,+i:
       %agree(xs,id,first,i,S.Fault{},m) : {NS.attempt(call,0n,xs,id,first,i,ptrs,ls,m) == _ : S.Value}
       NS.stop(call,xs,id,first,i,ptrs,ls,m)
     case 1n+ +j:
-      +r = NS.program(xs,ptrs)
-      next = NS.advance(r,i,NS.ready(r,id,first,i,ls))
+      next = NS.advance(xs,ptrs,i,NS.ready(xs,ptrs,id,first,i,ls))
       ih = walk(call,j,xs,id,first,D.next(i),ptrs,next,m)
       +tail = NS.after(call,j,xs,id,first,i,ptrs,ls,m)
       %ih : {NS.attempt(call,1n+j,xs,id,first,i,ptrs,ls,m) ==

@@ -29,6 +29,8 @@ type Expr is Data:
   ChildLists{record: Nat, field: Nat, first: Nat, next: Nat, others: List<&2,Nat>}
   Bitmap{record: Nat, data: Nat, summary: Nat, after: Nat}
   ValidViews{record: Nat, field: Nat, lo: Nat, hi: Nat, bytes: Nat}
+  Reaches{record: Nat, field: Nat, routes: List<&2,S.Route>, last: Nat, start: Nat, depth: Maybe<&2,Nat>}
+  Ends{record: Nat, field: Nat, routes: List<&2,S.Route>, start: Nat}
   ValidRuns{record: Nat, field: Nat, first: Nat, count: Nat, target: Nat}
   RankedLayout{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout}
   RankedRegion{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays, tuple: Nat, first: Nat, memo: S.WidthMemo}
@@ -79,6 +81,8 @@ type Expr is Data:
   Rounds{limit: Nat, body: Expr}
   Expanded{body: Expr}
   Ranked{record: Nat, keys: Nat, links: Nat, body: Expr}
+  Limited{last: Nat, depth: Nat, body: Expr}
+  LimitedRows{record: Nat, table: Nat, body: Expr}
   Recur{}
   ShortFold{owner: Nat, cursor: Nat, acc: Nat, tmp: Nat, gate: Expr, step: Expr}
   Fold{owner: Nat, cursor: Nat, acc: Nat, tmp: Nat, gate: Expr, step: Expr}
@@ -137,6 +141,12 @@ def lookup(env: Env, +symbol: Nat) -> S.Value:
       S.Fault{}
     case Bind{id, v, prev}:
       S.choose(S.bit(Nat.is_eq(id, symbol)), v, lookup(prev, symbol))
+
+# A query without a depth of its own enters its callee at depth zero.
+def level(env: Env, depth: Maybe<&2,Nat>) -> S.Value:
+  match depth:
+    case None{}: S.word(0n)
+    case Some{slot}: lookup(env, slot)
 
 # A step returns its answer on exit, a pair of new values on fall-through.
 # Keep the next iteration separate so an evaluated step is only used once.
@@ -288,6 +298,10 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
     case ValidViews{record, field, lo, hi, bytes}:
       +x = lookup(env,record)
       S.valid_views(S.member(x,field),lo,hi,S.member(x,bytes))
+    case Reaches{record, field, routes, last, start, depth}:
+      S.reaches(lookup(env,record),field,routes,last,lookup(env,start),level(env,depth))
+    case Ends{record, field, routes, start}:
+      S.ends(lookup(env,record),field,routes,lookup(env,start))
     case ValidRuns{record, field, first, count, target}:
       +x = lookup(env,record)
       S.valid_runs(S.member(x,field),first,count,S.member(x,target))
@@ -347,6 +361,10 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
     case Expanded{body}:
       execute(body,env,policy)
     case Ranked{record,keys,links,body}:
+      S.Fault{}
+    case Limited{last,depth,body}:
+      S.Fault{}
+    case LimitedRows{record,table,body}:
       S.Fault{}
     case Recur{}:
       S.Fault{}
@@ -541,6 +559,10 @@ def expands(e: Expr, +fixed: Bool, +tables: Bool) -> Bool:
     case Rounds{limit,body}:
       True{}
     case Ranked{record,keys,links,body}:
+      True{}
+    case Limited{last,depth,body}:
+      True{}
+    case LimitedRows{record,table,body}:
       True{}
     case Each{src, item, index, acc, body, finish}:
       True{}
@@ -775,6 +797,13 @@ def unfold(+n: Nat, +scoped: Bool, e: Expr, +env: Env) -> Expr:
     case _ Deep{record,links,limit,body}:
       +visits = S.visits(S.member(lookup(env,record),links))
       descend(S.paced(visits,limit),visits,body)
+    # Loops in the body are expanded first, so its only open edges are
+    # the recursive calls. A caller cannot capture them. The parameter
+    # before the depth only delays the number of calls.
+    case _ Limited{last,+depth,body}:
+      Expanded{descend(S.allowed(last,lookup(env,Nat.sub(depth,1n))),0n,unfold(n,scoped,body,env))}
+    case _ LimitedRows{record,table,body}:
+      Expanded{descend(S.visits(S.member(lookup(env,record),table)),0n,unfold(n,scoped,body,env))}
     # A loop over integers with a literal limit. Recur starts the next
     # round with the current values of its locals. The body has no table
     # traversal of its own.

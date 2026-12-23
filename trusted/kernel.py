@@ -9,8 +9,8 @@ import shutil
 import subprocess
 
 from . import reference, slots
-from .capture import (TYPES, called_queries, leaves, loop_budgets, nested_entry, nested_field, nested_queries,
-                      search_parameter, slice_tables, walk_parameter, walk_parameters)
+from .capture import (TYPES, called_queries, leaves, limited_queries, loop_budgets, nested_entry, nested_field,
+                      nested_queries, query_bound, search_parameter, slice_tables, walk_parameter, walk_parameters)
 from .contracts import read_contracts, render, return_value
 from .layout import Reader, aggregate_loops, audit_layout, describe, layout, skip_body
 
@@ -231,7 +231,7 @@ def audit_profile(module, target, functions, signature):
     """Repeat the rules of wasm.decode that the interpreter depends on."""
     main = target["function_index"]
     entries = {main: target, **{entry["function_index"]: entry for entry in target["callees"]}}
-    nested = target.get("nested", [])
+    nested = target.get("nested", []) + target.get("limited", [])
     for i, (plain, calls) in functions.items():
         # A function without results returns nothing in a Wasm engine.
         if "ReturnOne" in plain and (i == main or entries[i].get("runtime") is not True
@@ -425,7 +425,46 @@ def audit_queries(kernel, target, callees):
     return counts
 
 
-def audit_links(kernel, module, target, functions=None):
+def audited_bounds(functions):
+    """The arity and the number of calls of a recursive root, if any, and of each recursive callee."""
+    root = functions[0]
+    bounds = [(len(f["params"]), *query_bound(root, f)) for f in [root] * ("deep" in root) + limited_queries(functions)]
+    return (bounds[0], bounds[1:]) if "deep" in root else (None, bounds)
+
+
+def audit_limited(kernel, target, callees, queries, deep=None):
+    """Bind the recursive leaf of each depth-limited callee and count its calls."""
+    limited = target.get("limited", [])
+    if (type(limited) is not list or any(type(i) is not int or not 0 <= i < 16384 for i in limited)
+            or len(set(limited)) != len(limited) or len(limited) != len(queries)
+            or ("limited" in target) != bool(limited)):
+        raise ValueError("invalid recursive query binding")
+    if limited and (target.get("index_encoding") != "uleb2" or "scratch_bytes" in target or target.get("result_abi")
+                    or "recursive" in target and not deep
+                    or any(k in target for k in ("nested", "scan", "cursor", "descent"))):
+        raise ValueError("invalid caller of recursive queries")
+    counts = {}
+    lines = set(kernel.splitlines())
+    for i, query in zip(limited, queries):
+        callee = callees.get(i)
+        arity = len(query["params"])
+        if (not callee or callee.get("runtime") or callee.get("result_abi") or arity != (3 if "last" in query["deep"] else 2)
+                or len(callee["parameters"]) != arity or callee["parameters"][1:] != ["i64"] * (arity - 1)
+                or callee["results"] != ["bool"]):
+            raise ValueError("invalid recursive query signature")
+        index = constructor("Wasm_3a_Groups", nat(i & 127), nat(i >> 7))
+        if (f"\nTarget_3a_target{i} : Wasm_3a_Immediate =\n  {index}\n" not in kernel or
+                f"\nTarget_3a_return{i} : Wasm_3a_Code =\n  (.Wasm_3a_End, ())\n" not in kernel):
+            raise ValueError("recursive query leaf differs from the original function")
+        child = "depth" if arity == 3 else "direct"
+        if (f"Target_3a_direct{i} : {{(Encode_3a_{child}__child Target_3a_callee{i} +Target_3a_target{i}) "
+                "== (.True, ()) : Bool} =") not in lines:
+            raise ValueError("missing direct recursive call")
+        counts[i] = len(query["deep"]["targets"])
+    return counts
+
+
+def audit_links(kernel, module, target, functions=None, deep=None, limited=()):
     callees = {}
     for entry in target["callees"]:
         i = entry["function_index"]
@@ -438,7 +477,7 @@ def audit_links(kernel, module, target, functions=None):
     recursive = target.get("recursive", False)
     if "scan" in target and "recursive" in target:
         raise ValueError("recursive caller of a guarded scan")
-    nested = audit_queries(kernel, target, callees)
+    nested = audit_queries(kernel, target, callees) | audit_limited(kernel, target, callees, limited, deep)
     if "scan" in target:
         scan = target["scan"]
         label = "code" if scan == main else f"callee{scan}"
@@ -454,24 +493,26 @@ def audit_links(kernel, module, target, functions=None):
         descent = target.get("descent", False)
         # Without a depth, a field search that makes nested queries has no
         # other recursive edge.
-        lone = bool(nested) and search and not descent and len(target["parameters"]) == 2
-        depth = bool(nested) and search and not lone and not descent
+        lone = bool(nested) and search and not descent and not deep and len(target["parameters"]) == 2
+        depth = bool(nested) and search and not lone and not descent and not deep
         # A cached search without nested queries can carry a Boolean mode.
-        wide = depth or search and not nested and not descent and target["parameters"][2:] == ["bool"]
-        nest = search and not nested and not descent and not wide and len(target["parameters"]) > 2
-        arity = len(target["parameters"]) if nest else 3 if wide else 2
+        wide = depth or search and not nested and not descent and not deep and target["parameters"][2:] == ["bool"]
+        nest = search and not nested and not descent and not deep and not wide and len(target["parameters"]) > 2
+        rest = ["bool"] if wide and not depth else ["i64"] * (len(target["parameters"]) - 2 if nest else
+                                                              1 if depth or deep and "last" in deep else 0)
+        arity = 2 + len(rest)
         # The source traversal fixes the number of nested calls. It is
         # compared with the capture separately, before this check.
-        expected = (max(2, target["calls"].count([main, arity])) if nest else
+        expected = (len(deep["targets"]) if deep else max(2, target["calls"].count([main, arity])) if nest else
                     1 if lone or descent else 4 if depth else 3 if nested else 2 if search else 1)
         if (recursive is not True or target.get("index_encoding") != "uleb2"
                 or type(main) is not int or not 0 <= main < 16384
-                or len(target["parameters"]) != arity or target["parameters"][1:] != ["i64", *(["bool"] if wide and not depth else ["i64"] * (arity - 2))]
+                or len(target["parameters"]) != arity or target["parameters"][1:] != ["i64", *rest]
                 or target["results"] not in (["i64"], ["bool"])
                 or target.get("result_abi") or "scratch_bytes" in target
                 or target["calls"].count([main, arity]) != expected):
             raise ValueError("invalid recursive function binding")
-        if nested and not descent:
+        if nested and not descent and not deep:
             aggregate_loops(module[target["instruction_offset"]:target["end_offset"]], main, require_array=depth,
                             loops=1 if lone else 3)
         # This leaf stands only for the current function. Its real bytes
@@ -487,11 +528,12 @@ def audit_links(kernel, module, target, functions=None):
         if nest:
             theorem = (f"Target_3a_backedge : {{{site}+{nat(arity)} +(.False, ()) +(.True, ())) "
                        "== (.True, ()) : Bool} =")
-        # The single call of a descent is outside every loop. Only the
-        # direct theorem below applies to it.
-        if not descent and theorem not in kernel.splitlines():
+        # The single call of a descent is outside every loop, and so are the
+        # calls of a query with a depth limit. Only the direct theorem below
+        # applies to them.
+        if not descent and not deep and theorem not in kernel.splitlines():
             raise ValueError("missing direct field-loop self call")
-        direct = "depth" if wide else "direct"
+        direct = "depth" if arity == 3 else "direct"
         leaf = (f"{site}+{nat(arity)} +(.True, ()) +(.False, ()))" if nest else
                 f"(Encode_3a_{direct}__child Target_3a_code +Target_3a_recursion)")
         if search and not lone and f"Target_3a_direct : {{{leaf} == (.True, ()) : Bool}} =" not in kernel.splitlines():
@@ -1768,12 +1810,21 @@ def audit_inputs(kernel, signature, capture, function, target):
                     or any(i not in entries or any(entries[i][k] != v for k, v in describe(fn).items())
                            for i, fn in zip(ids, queries))):
                 raise ValueError("nested query differs from captured declaration")
+        limited = limited_queries(capture["functions"])
+        if limited or "limited" in target:
+            ids = target.get("limited", [])
+            entries = {item["function_index"]: item for item in target["callees"]}
+            if (len(limited) != len(ids) or len(set(ids)) != len(ids)
+                    or any(i not in entries or any(entries[i][k] != v for k, v in describe(fn).items())
+                           for i, fn in zip(ids, limited))):
+                raise ValueError("recursive query differs from captured declaration")
         audit_called_walks(capture["functions"], target)
         fold = root.get("fold")
         search = root.get("descent")
         nest = root.get("nest")
         descent = root.get("descent_query")
-        if (("recursive" in target) != (fold is not None or search is not None or descent is not None or nest is not None)
+        deep = root.get("deep")
+        if (("recursive" in target) != any(v is not None for v in (fold, search, descent, nest, deep))
                 or ("descent" in target) != (descent is not None)):
             raise ValueError("recursive binding does not match the source traversal")
         if descent is not None and (target["recursive"] is not True or target["descent"] is not True
@@ -1793,6 +1844,13 @@ def audit_inputs(kernel, signature, capture, function, target):
                     or depth and (fold["depth"] != 2 or type(fold["array"]) is not int or fold["array"] in targets)
                     or target["calls"].count([target["function_index"], 3 if depth else 2]) != (4 if depth else 3)):
                 raise ValueError("recursive aggregate differs from the source traversal")
+        if deep is not None and (target["recursive"] is not True or not projected or revision is not None
+                or fold is not None or search is not None or queries or root["results"] != [1] or target["results"] != ["bool"]
+                or [root["slots"], root["params"], set(deep)] not in (
+                    [[0, 1, 2], [projected["id"], 5, 5], {"last", "targets"}], [[0, 1], [projected["id"], 5], {"table", "targets"}])
+                or any(type(deep[k]) is not int or not 0 <= deep[k] < 254 for k in deep if k != "targets")
+                or not deep["targets"] or len(set(deep["targets"])) != len(deep["targets"])):
+            raise ValueError("wrong depth-limited receiver, parameters or calls")
         if nest is not None and (target["recursive"] is not True or not projected or revision is not None
                 or fold is not None or search is not None or root.get("walk", [None])[0] != 0
                 or type(nest["limit"]) is not int or not 2 <= nest["limit"] <= 1026
@@ -2348,7 +2406,7 @@ def copied_load_statement():
 
 
 def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=None, walks=None, span=False,
-                 breaks=False, nest=None, budgets=None):
+                 breaks=False, nest=None, budgets=None, deep=None, limited=()):
     """Match the whole theorem, including quantifiers and all premises.
 
     Reconstruct the expected BendTT terms from the checked signature, without
@@ -2459,6 +2517,31 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             out, err = wasm["streams"]
             runner = (f"(Wasm_3a_run__traced +Target_3a_code +{slots} x{m} "
                       f"{nat(signature['trace'], 8191)} {nat(out)} {nat(err)})")
+        elif deep is not None or limited:
+            if len(limited) != len(wasm.get("limited", [])) or walk is not None and walk not in tables:
+                raise ValueError("missing recursive query or loop bound")
+            visits = nat(1) if walk is None else constructor("Succ", f"(Semantics_3a_rows x{walk})")
+
+            def bounded(calls, table):
+                if table not in tables:
+                    raise ValueError("missing row bound for recursive calls")
+                return (constructor("Succ", f"(Semantics_3a_rows x{table})") if calls is None else
+                        f"(Semantics_3a_after__known (Semantics_3a_rows x{table}) +{nat(calls)})")
+
+            # Each entry is the bound of one callee, in the order of its binding.
+            entries = [constructor("Wasm_3a_Query", f"Target_3a_target{i}", nat(arity), bounded(*bound))
+                       for i, (arity, *bound) in zip(wasm.get("limited", []), limited)]
+            code = "Target_3a_code"
+            if deep is None:
+                runner = f"(Wasm_3a_calling {code} +{slots} x{m} {vector(entries)} +{visits})"
+            elif not wasm.get("recursive"):
+                raise ValueError("missing recursive binding")
+            else:
+                arity, *bound = deep
+                if entries:
+                    code = f"(Wasm_3a_attached {code} +{vector(entries)} +{visits})"
+                runner = (f"(Wasm_3a_limited__calls {code} +{slots} x{m} Target_3a_recursion {nat(arity)} "
+                          f"{bounded(*bound)} +{visits})")
         elif nest is not None and "nested_calls" in wasm:
             if walk not in tables or wasm.get("recursive"):
                 raise ValueError("missing loop bound for a nested search")
@@ -2670,7 +2753,8 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False):
                            walk_parameter(root), search_parameter(root), walk_parameters(root),
                            "span" in root, root.get("search", False),
                            {**nest["nest"], "params": nest["params"]} if nest else None,
-                           loop_budgets(capture["functions"])) if signature else {})
+                           loop_budgets(capture["functions"]),
+                           *audited_bounds(capture["functions"])) if signature else {})
     if pin:
         checks["interpreters"] = reference.audit(folder, kernel, target is not None, scope is not None)
     if "\nMask_3a_signed__zero :" in kernel:
@@ -2753,7 +2837,9 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False):
         if pin and not all(isinstance(target.get(key), list) for key in ("calls", "callees")):
             raise ValueError("missing Wasm call bindings")
         if "calls" in target or "Target_3a_linkage : " in kernel:
-            checks["encoded_callees_sha256"] = audit_links(kernel, module, target, functions)
+            checks["encoded_callees_sha256"] = audit_links(
+                kernel, module, target, functions, capture.get("functions", [{}])[0].get("deep"),
+                limited_queries(capture["functions"]) if capture.get("functions") else ())
         if pin:
             audit_profile(module, target, functions, signature)
         if "\nEncode_3a_scratch :" in kernel:

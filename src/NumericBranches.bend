@@ -6,7 +6,6 @@ import ./Wasm.bend as W
 import ./Iteration.bend as I
 import ./Sequence.bend as Q
 import ./RowBranch.bend as J
-import ./RowMemory.bend as Mem
 import ./RowFlow.bend as Flow
 import ./NumericRange.bend as NR
 import ./NumericChoice.bend as NC
@@ -14,11 +13,10 @@ import ./NumericState.bend as NS
 import ./NumericLoop.bend as NL
 import ./NumericMachine.bend as NA
 
-def loop(+call: Bool,+xs: List<&2,List<&2,Nat>>,+id: Nat,+first: Nat,+ptrs: Mem.Pointers,+ls: W.Locals,+m: Nat) ->
+def loop(+call: Bool,+xs: List<&2,List<&2,Nat>>,+id: Nat,+first: Nat,+ptrs: NS.Site,+ls: W.Locals,+m: Nat) ->
   {NA.start(call,xs,id,first,ptrs,ls,m) == NR.scan(1n+S.rows(xs),xs,id,NR.field(xs,id),first,first,S.Modulo{m}) : S.Value}:
-  +r = NS.program(xs,ptrs)
-  +entry = NA.begin(first,NA.locals(r,id,ls))
-  +flow = I.run(S.rows(xs),NS.ops(),NS.ready(r,id,first,first,entry),m)
+  +entry = NA.begin(first,NA.locals(xs,ptrs,id,ls))
+  +flow = I.run(S.rows(xs),NS.ops(),NS.ready(xs,ptrs,id,first,first,entry),m)
   %NL.walk(call,S.rows(xs),xs,id,first,first,ptrs,entry,m) : {NA.start(call,xs,id,first,ptrs,ls,m) == _ : S.Value}
   %I.ended_with(flow,m,1n+S.rows(xs)) :
     {NA.start(call,xs,id,first,ptrs,ls,m) == NS.finish(call,1n+S.rows(xs),_,m) : S.Value}
@@ -75,7 +73,7 @@ def early(+id: Nat,+v: S.Value) -> {NA.early(id,v) == NC.early(id,v) : S.Value}:
     {NA.early(id,v) == S.choose(S.bit(Cmp.is_lt(Z.compare(id,0n))),S.word(id),_) : S.Value}
   J.sign(Z.compare(id,0n),S.choose(S.bit(Cmp.is_gt(Z.compare(id,11n))),v,S.word(id)),S.word(id))
 
-def open(+call: Bool,+xs: List<&2,List<&2,Nat>>,+id: Nat,+ptrs: Mem.Pointers,+ls: W.Locals,+m: Nat) ->
+def open(+call: Bool,+xs: List<&2,List<&2,Nat>>,+id: Nat,+ptrs: NS.Site,+ls: W.Locals,+m: Nat) ->
   {NA.open(call,xs,id,ptrs,ls,m) == NC.run(xs,id,S.Modulo{m}) : S.Value}:
   +two = NA.start(call,xs,id,2n,ptrs,ls,m)
   +six = NA.start(call,xs,id,6n,ptrs,ls,m)

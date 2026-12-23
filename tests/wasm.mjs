@@ -8,6 +8,11 @@ import { afterWalk } from "./after_walk.mjs";
 import { branchingWalk } from "./branch_walks.mjs";
 import { numericTypes } from "./numeric_types.mjs";
 import { floatValue } from "./float_value.mjs";
+import { literalTree } from "./literal_tree.mjs";
+import { bottomCheck } from "./bottom.mjs";
+import { recursiveQueries, recursiveQuery } from "./recursive.mjs";
+import { floatTree } from "./float_tree.mjs";
+import { literalScalar } from "./literal_scalar.mjs";
 import { rowSearches, rowSearch } from "./row_search.mjs";
 import { constantBound } from "./constant_bound.mjs";
 import { spans, compareSlices } from "./span.mjs";
@@ -1068,6 +1073,16 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   numericTypes(call, programTables);
 } else if (name === "opt_float_value") {
   floatValue(call, programTables);
+} else if (name === "check_literal_tree") {
+  literalTree(call, programTables);
+} else if (name in recursiveQueries) {
+  recursiveQuery(name, call, programTables);
+} else if (name === "check_bottom") {
+  bottomCheck(call, programTables);
+} else if (name === "check_float_constant_tree") {
+  floatTree(call, programTables);
+} else if (name === "check_literal_scalar") {
+  literalScalar(call, programTables);
 } else if (rowSearches.includes(name)) {
   rowSearch(name, call, programTables, instance.exports, wasm);
 } else if (name === "parse_find_ns_alias") {
