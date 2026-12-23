@@ -4044,6 +4044,112 @@ fn emit_row_search(c: Context, loop_node: Node, cursor: i64, start: i64, close: 
     out.append("\n\n");
 }
 
+// The value of an accumulator after a block of local values and nested
+// guards. An untaken guard keeps the old value.
+fn fold_step(c: Context, first: i64, carry: i64, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    var bindings: Binding[>..] = [];
+    bindings.append(c.bindings);
+    // Every open value ends with a parenthesis. A guard adds the old value.
+    var guards: bool[>..] = [];
+    var id = first;
+    loop {
+        if id < 0 { reject(ir, c.function, "expected one final accumulator update"); }
+        let n = ir.nodes[id];
+        let active = Context { ir, bindings, c.function, -1 };
+        if n.kind == N_VARIABLE {
+            if (n.flags & (F_VAR | F_MULTI)) != 0 || n.symbol < 0 || n.right < 0 || n.coerced >= 0 ||
+               n.ty != ir.nodes[n.right].ty { reject(ir, n, "expected an immutable scalar in a fold"); }
+            out.append("S.bind(");
+            expr(active, n.right, work, out);
+            out.append(str(", +v", bindings.len, " => "));
+            bindings.push(Binding { n.symbol, n.ty });
+            guards.push(false);
+            id = n.next;
+            continue;
+        }
+        if n.next >= 0 { reject(ir, n, "expected one final accumulator update"); }
+        if n.kind == N_ASSIGN {
+            if n.integer != 36 || n.left < 0 || ir.nodes[n.left].symbol != c.bindings[carry].symbol {
+                reject(ir, n, "expected an assignment to the loop accumulator");
+            }
+            local_assignment(active, n, -1, work, out);
+            break;
+        }
+        let branch = scan_node(ir, n.right, N_BLOCK);
+        if n.kind != N_IF || n.third >= 0 || n.left < 0 || ir.nodes[n.left].ty != BOOL {
+            reject(ir, n, "expected a guarded accumulator update");
+        }
+        out.append("S.choose(");
+        expr(active, n.left, work, out);
+        out.append(", ");
+        guards.push(true);
+        id = branch.first;
+    }
+    while guards.len > 0 {
+        if guards.pop() { out.append(str(", v", carry)); }
+        out.push(')');
+    }
+}
+
+// Visit the rows of one table and update the last local before the loop.
+fn emit_fold(c: Context, n: Node, start: i64, close: i64, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    let body = scan_node(ir, n.right, N_BLOCK);
+    let source = ir.nodes[n.left];
+    let name = scan_node(ir, n.first, N_BINDING);
+    if c.cell >= 0 || work.revising || n.third >= 0 || n.next < 0 || body.first < 0 || ir.nodes[c.function.left].next >= 0 ||
+       name.symbol < 0 || name.next >= 0 || name.ty != I64 || source.ty != I64 || source.integer != 17 ||
+       source.left < 0 || source.right < 0 || ir.nodes[source.right].ty != I64 || ir.nodes[source.right].kind != N_MEMBER {
+        reject(ir, n, "expected a range from zero to a record field");
+    }
+    let zero = scan_node(ir, source.left, N_INTEGER);
+    if zero.ty != I64 || zero.integer != 0 { reject(ir, zero, "expected a range from zero to a record field"); }
+    let local = scan_node(ir, body.first, N_VARIABLE);
+    if local.right < 0 || local.next < 0 || local.symbol < 0 || local.ty != ir.nodes[local.right].ty ||
+       (local.flags & (F_VAR | F_MULTI)) != 0 { reject(ir, local, "expected an immutable row"); }
+    let origin = if ir.nodes[local.right].kind == N_INDEX { local.right } else { row_value(ir, ir.nodes[local.right]) };
+    let row = scan_node(ir, origin, N_INDEX);
+    check_row(ir, row);
+    if !counter(ir.nodes[row.right], name.symbol) { reject(ir, row, "expected current index"); }
+    let record, field = table_member(c, ir.nodes[row.left], work);
+    work.arithmetic = true;
+    work.memory = true;
+    let pos = c.bindings.len;
+    let carry = pos - 1;
+    var helper: u8[>..] = [];
+    helper.append("scan");
+    if work.ordinal != 0 { helper.append(str(work.ordinal)); }
+    out.append(str(helper, "(S.visits(S.member(v", record, ", ", field, "n))"));
+    for i in pos { out.append(str(", v", i)); }
+    out.append(", S.word(0n)");
+    flag_args(work.shared, true, false, out);
+    for i in close + 1 { out.push(')'); }
+    var entry: u8[>..] = [];
+    entry.append(out[start..]);
+    out.resize(start, 0);
+    out.append(str("def ", helper, "(fuel: Nat"));
+    loop_signature(work.shared, pos + 1, out, true);
+    out.append(str("  match fuel:\n    case 0n: S.Fault{}\n    case 1n+n:\n      S.choose(S.binary(S.SignedLt{}, S.Exact{}, v", pos, ", "));
+    expr(c, source.right, work, out);
+    out.append(str("), S.bind(S.apply(~S.index, S.member(v", record, ", ", field, "n), v", pos, "), +v", pos + 1, " => "));
+    var bindings: Binding[>..] = [];
+    bindings.append(c.bindings);
+    bindings.push(Binding { name.symbol, I64 });
+    bindings.push(Binding { local.symbol, local.ty });
+    out.append("S.bind(");
+    fold_step(Context { ir, bindings, c.function, -1 }, local.next, carry, work, out);
+    out.append(str(", +updated => S.bind(S.calculate(S.Plus{}, False{}, S.Exact{}, v", pos, ", S.word(1n)), +next => ", helper, "(n"));
+    for i in carry { out.append(str(", v", i)); }
+    out.append(", updated, next");
+    flag_args(work.shared, true, false, out);
+    out.append(")))), ");
+    emit_result(c, n.next, work, out);
+    out.append(")\n\n");
+    out.append(entry);
+    out.append("\n\n");
+}
+
 // Traverse the whole slice or leave through a guarded early return.
 // The generated recursive function consumes one byte of fuel per step.
 fn emit_each(c: Context, n: Node, carry: i64, start: i64, close: i64, work: Work&, out: u8[>..]&) {
@@ -5709,6 +5815,17 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
             // Terminal loop emitters rewrite the enclosing function.
             // A nested block must instead end in a local return.
             break;
+        } else if n.kind == N_VARIABLE && n.ty == I64 && n.next >= 0 && ir.nodes[n.next].kind == N_FOR &&
+                  ir.nodes[n.next].left >= 0 && ir.nodes[ir.nodes[n.next].left].kind == N_RANGE {
+            if n.symbol < 0 || (n.flags & F_MULTI) != 0 || n.right < 0 || ir.nodes[n.right].ty != I64 {
+                reject(ir, n, "expected an i64 accumulator");
+            }
+            out.append("S.bind(");
+            expr(c, n.right, work, out);
+            out.append(str(", +v", bindings.len, " => "));
+            bindings.push(Binding { n.symbol, n.ty });
+            emit_fold(Context { ir, bindings, f, cell }, ir.nodes[n.next], start, close + 1, work, out);
+            return;
         } else if n.kind == N_VARIABLE && n.next >= 0 && ir.nodes[n.next].kind == N_FOR {
             if n.symbol < 0 || (n.flags & F_MULTI) != 0 || n.right < 0 || n.ty < U8 ||
                n.ty > U64 || ir.nodes[n.right].ty != n.ty {

@@ -3833,6 +3833,8 @@ class Projection:
                     return self.probe(fn, n, statements[-1], results, scope)
                 if second and second["kind"] == 29:
                     self.record(second)
+                    if row(self.nodes, second["left"])["kind"] == 46:
+                        return self.folded_scan(fn, n, second, statements[-1], results, scope)
                     ty = n["type_id"]
                     require(second["next"] == statements[-1]["id"] and ty in (6, 7, 8, 9)
                             and row(self.nodes, n["right"])["type_id"] == ty,
@@ -4612,6 +4614,83 @@ class Projection:
         self.memory = self.arithmetic = True
         return (f"G.Let{{{slot}n, {seed}, G.Walk{{{root}n, {field}n, {slot}n, "
                 f"{test}, {stop}, {found}, {step}, {finish}}}}}")
+
+    def folded_scan(self, fn, decl, loop, last, results, scope):
+        """A range over the rows of one table that updates one i64 local."""
+        get = lambda i: row(self.nodes, i)
+        source, block = get(loop["left"]), get(loop["right"])
+        self.record(block)
+        names = list(chain(self.nodes, loop["first"]))
+        actions = list(chain(self.nodes, block["first"]))
+        self.record(source)
+        require(self.record(loop)["text"] == "for" and loop["type_id"] == 0 and loop["next"] == last["id"]
+                and loop["third"] == loop["coerced_type"] == loop["captures"] == -1
+                and results == [5] and len(names) == 1 and block["kind"] == 11 and len(actions) == 2
+                and fn["id"] not in self.revising and decl["type_id"] == 5
+                and get(decl["right"])["type_id"] == 5, "expected one i64 accumulator over a table range")
+        name, = names
+        require(name["first"] == name["left"] == name["right"] == name["third"] == name["captures"] == -1
+                and name["type_id"] == source["type_id"] == get(source["left"])["type_id"]
+                == get(source["right"])["type_id"] == 5 and source["integer"] == 17
+                and source["token"] == loop["token"] and source["first"] == source["third"] == -1
+                and source["next"] == source["symbol"] == source["coerced_type"] == source["captures"] == -1
+                and get(source["left"])["kind"] == 12 and get(source["left"])["integer"] == 0
+                and get(source["right"])["kind"] == 21, "expected a range from zero to a record field")
+        initial = self.term(decl["right"], scope)
+        seed = self.term(source["left"], scope)
+        # The limit is read before the loop. The record is immutable here.
+        end = self.term(source["right"], scope)
+        best = self.bind(fn, decl, 10, scope, mutable=True)
+        # One private slot pairs the index with the accumulator.
+        state = len(self.bindings)
+        self.bindings[-1-loop["id"]] = {"slot": state, "type": "effect", "owner": fn["id"],
+                                         "name": None, "node": loop["id"]}
+        inner = scope.copy()
+        index = self.bind(fn, name, 48, inner)
+        opened = (f"G.Let{{{index}n, G.First{{G.Name{{{state}n}}}}, "
+                  f"G.Let{{{best}n, G.Second{{G.Name{{{state}n}}}}, ")
+        table, wrapper = self.scan_binding(fn, actions[0], inner, name["symbol"])
+        root, field = self.walk_table(self.functions[fn["id"]], table)
+        update = self.fold_step(fn, actions[1:], inner, decl["symbol"])
+        test = f"G.Binary{{S.SignedLt{{}}, G.First{{G.Name{{{state}n}}}}, {end}}}"
+        following = f"G.Compute{{S.Plus{{}}, False{{}}, G.Name{{{index}n}}, G.Integer{{1n}}}}"
+        step = f"{opened}{wrapper}G.Pair{{{following}, {update}}}}}}}}}"
+        finish = self.returned(fn, last, results, scope)
+        self.memory = self.arithmetic = True
+        return (f"G.Let{{{state}n, G.Pair{{{seed}, {initial}}}, G.Walk{{{root}n, {field}n, {state}n, {test}, "
+                f"G.Boolean{{False{{}}}}, G.Abort{{}}, {step}, "
+                f"G.Let{{{best}n, G.Second{{G.Name{{{state}n}}}}, {finish}}}}}}}")
+
+    def fold_step(self, fn, actions, scope, target):
+        """The accumulator after a block of local values and nested guards."""
+        get = lambda i: row(self.nodes, i)
+        scope = scope.copy()
+        *locals_, last = actions
+        prefix = ""
+        for n in locals_:
+            require(n["kind"] == 10 and n["type_id"] in TYPES and not n["flags"] & (1 | 1 << 23)
+                    and n["first"] == n["third"] == n["captures"] == -1
+                    and get(n["right"])["type_id"] == n["type_id"], "expected an immutable scalar in a fold")
+            value = self.term(n["right"], scope)
+            slot = self.bind(fn, n, 10, scope)
+            prefix += f"G.Let{{{slot}n, {value}, "
+        old = f"G.Name{{{self.bindings[target]['slot']}n}}"
+        if last["kind"] == 36:
+            slot, value = self.local_assign(last, scope)
+            require(last["integer"] == 36 and slot == self.bindings[target]["slot"],
+                    "expected an assignment to the loop accumulator")
+        else:
+            self.record(last)
+            require(last["kind"] == 27 and last["type_id"] == 0 and get(last["left"])["type_id"] == 1
+                    and last["third"] == last["coerced_type"] == last["captures"] == -1,
+                    "expected a guarded accumulator update")
+            branch = get(last["right"])
+            self.record(branch)
+            require(branch["kind"] == 11 and branch["first"] >= 0, "expected a block after the fold guard")
+            guard = self.term(last["left"], scope)
+            inside = self.fold_step(fn, list(chain(self.nodes, branch["first"])), scope, target)
+            value = f"G.If{{{guard}, {inside}, {old}}}"
+        return prefix + value + "}" * len(locals_)
 
     def reverse_scan(self, fn, decl, body, last, results, scope, slot, seed, test):
         change, local, guard = body

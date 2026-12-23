@@ -157,6 +157,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "IndexKey.bend", "IndexKeyChoice.bend", "IndexKeyMachine.bend", "IndexKeyMember.bend",
                      "IndexKeySource.bend", "IndexKeyModel.bend", "IndexKeyTranslation.bend", "IndexKeySafety.bend",
                      "Unwrap.bend", "TableWalks.bend", "TableWalksSource.bend", "TableWalksMachine.bend", "TableWalksSafety.bend",
+                     "ConstantBound.bend", "ConstantBoundSource.bend", "ConstantBoundMachine.bend", "ConstantBoundSafety.bend",
                      "ArrayPath.bend", "ArrayPathChoice.bend", "ArrayPathMachine.bend",
                      "ArrayPathModel.bend", "ArrayPathTranslation.bend", "ArrayPathSafety.bend",
                      "FunctionCutoffSource.bend", "FunctionCutoffMachine.bend",
