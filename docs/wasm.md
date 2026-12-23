@@ -492,8 +492,8 @@ Wasm truncations. The four functions have no entry preconditions.
 
 ### Unsigned decimal scratch loop
 
-For the unsigned `cc_u64` writer, [DecimalCapacity](../tests/DecimalCapacity.bend)
-bounds every u64 by `10^20`. [DecimalLoop](../tests/DecimalLoop.bend) checks
+For the unsigned `cc_u64` writer, [DecimalCapacity](../src/DecimalCapacity.bend)
+bounds every u64 by `10^20`. [DecimalLoop](../src/DecimalLoop.bend) checks
 the one-byte return, including zero, and a backwards loop for positive
 inputs. With `k` places left the remaining magnitude is below `10^k`.
 Reading the suffix left to right from that magnitude recovers the input.
@@ -564,9 +564,10 @@ diagnostic when support lands.
 
 Node executes the complete writer and observes the initializer at two
 instruction boundaries. The full counted initializer loop still lacks
-an execution proof. Both source projections stop at the initializer.
-Connecting it, the mutable locals and the suffix append to the full
-target execution still requires a writer rule. This check adds no compiler receipt.
+an execution proof. The [source proof](../examples/emission/decimal)
+covers the initializer, the three mutable locals and the suffix append.
+Connecting it to the full target execution still requires a machine
+rule. This check adds no compiler receipt.
 
 #### Signed decimal output
 

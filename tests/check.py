@@ -2279,6 +2279,13 @@ def decimal_digits(work):
         division.digit(folder)
 
 
+def decimal_writer(work):
+    import decimal_writer as writer
+    folder = work / "decimal-writer"
+    folder.mkdir()
+    writer.check(folder)
+
+
 def unsigned_division(work):
     import division
     fixture = ROOT / "examples/division"
@@ -3894,6 +3901,7 @@ def arithmetic_checks(work):
     timed(signed_division, work)
     timed(unsigned_division, work)
     timed(decimal_digits, work)
+    timed(decimal_writer, work)
     timed(bitmap_scans, work)
     timed(local_updates, work)
     timed(signed_index, work)

@@ -192,7 +192,7 @@ class Parser:
                 items.append(("return", token, values))
                 continue
             value = self.expression()
-            if self.text in ("=", "-=", "+=", "++", "--", ">>=", "^=", "*=", "|="):
+            if self.text in ("=", "-=", "+=", "++", "--", ">>=", "^=", "*=", "/=", "|="):
                 op = self.take()
                 rhs = None if op[1] in ("++", "--") else self.expression()
                 value = ("update", op, value, rhs)

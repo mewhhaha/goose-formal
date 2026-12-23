@@ -463,6 +463,20 @@ def take_bytes(n: Nat, bytes: List<&2,Nat>) -> List<&2,Nat>:
     case 1n+i b <> rest: b <> take_bytes(i,rest)
 
 # The offset returned by the in-place writer is the exclusive slice end.
+def drop_bytes(n: Nat, bytes: List<&2,Nat>) -> List<&2,Nat>:
+  match n bytes:
+    case 0n xs: xs
+    case 1n+i Nil{}: Nil{}
+    case 1n+i b <> rest: drop_bytes(i,rest)
+
+# A fixed local array from a dynamic start to its end. The start is
+# signed in Goose, so its negative patterns also fail this bound.
+def suffix(data: Atom, start: Atom) -> Value:
+  match data start:
+    case Buffer{+xs,Nil{}} Word{+lo}:
+      within(Nat.is_le(lo,count(xs)),Good{Buffer{Nil{},drop_bytes(lo,xs)}})
+    case _ _: Fault{}
+
 def cursor_prefix(result: Value) -> Value:
   match result:
     case Good{Pair{View{0n,size,xs},Word{+end}}}:

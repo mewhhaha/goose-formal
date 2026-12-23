@@ -2569,6 +2569,10 @@ class Projection:
                     prefixes.append(f"G.If{{{test}, G.Block{{G.Return{{{result}}}}},")
                     continue
             elif k == 10:
+                if row(self.nodes, n["right"])["kind"] == 25:
+                    require(state is None, "nested scratch loop")
+                    tree = self.scratch_suffix(fn, chain(self.nodes, n["id"]), scope, out)
+                    break
                 slot, value = self.writer_local(fn, n, scope)
             elif k == 36:
                 slot, value = self.local_assign(n, scope)
@@ -3262,6 +3266,112 @@ class Projection:
         copy = f"G.Append{{G.Name{{{out}n}}, G.CursorPrefix{{{result}n}}}}"
         return f"G.Block{{G.Let{{{result}n, {run}, {copy}}}}}"
 
+    def scratch_suffix(self, fn, statements, outer, out):
+        """Fill a fresh zeroed array downward, then append its written suffix.
+
+        The array, signed position and remaining word are all carried by
+        the loop. Its budget is one test more than the number of elements,
+        since a further store is out of bounds. Exhaustion is a fault.
+        """
+        statements = list(statements)
+        require(len(statements) == 5, "expected scratch array, position, word, loop and append")
+        dest, at, word, loop, append = statements
+        scope = outer.copy()
+
+        def check(n, kind, ty, code=0, unused=("first", "third")):
+            token = self.record(n)
+            require(n["kind"] == kind and n["type_id"] == ty and n["integer"] == code
+                    and n["coerced_type"] == n["captures"] == -1 and (kind == 20 or n["symbol"] == -1)
+                    and all(n[field] == -1 for field in unused), "wrong scratch loop operation")
+            return token["text"]
+
+        def name(index, decl):
+            n = row(self.nodes, index)
+            self.record(n)
+            require(n["kind"] == 17 and n["symbol"] == decl["symbol"] and n["symbol"] in scope
+                    and n["type_id"] == decl["type_id"] and n["coerced_type"] == n["captures"] == -1,
+                    "wrong scratch loop operand")
+
+        def builtin(n, text, ty, count):
+            check(n, 20, ty, unused=("right", "third"))
+            label = row(self.nodes, n["left"])
+            self.record(label)
+            sym = row(self.symbols, n["symbol"])
+            args = list(chain(self.nodes, n["first"]))
+            require(label["kind"] == 17 and label["symbol"] == n["symbol"] and sym["flags"] & 64
+                    and sym["node"] == -1 and row(self.tokens, sym["name_token"])["text"] == text
+                    and len(args) == count, f"expected builtin {text} in scratch loop")
+            return args
+
+        ty = row(self.types, dest["type_id"])
+        size = ty["count"]
+        require(ty["kind"] == 5 and ty["array_kind"] == ty["flags"] == ty["storage"] == 0
+                and ty["element"] == 6 and 0 < size == ty["size"] < 128
+                and all(n["kind"] == 10 and n["flags"] == 257 and n["first"] == n["third"] == -1
+                        for n in (dest, at, word))
+                and at["type_id"] == 5 and word["type_id"] == 9 == row(self.nodes, word["right"])["type_id"],
+                "expected a byte array, i64 position and u64 word")
+        self.check_type(6)
+        init = row(self.nodes, dest["right"])
+        check(init, 25, ty["id"], unused=("left", "third"))
+        for index, kind, value in ((init["first"], 6, 0), (init["right"], 5, size)):
+            check(row(self.nodes, index), 12, kind, value, ("first", "left", "right", "third", "next"))
+        data = self.bind(fn, dest, 10, scope, {"name": f"u8[{size}]"}, mutable=True)
+        length = row(self.nodes, at["right"])
+        name(builtin(length, "len", 5, 1)[0]["id"], dest)
+        position = self.bind(fn, at, 10, scope, mutable=True)
+        # The two later locals cannot occur in the initial word.
+        start = self.term(word["right"], outer)
+        rest = self.bind(fn, word, 10, scope, mutable=True)
+
+        temp = len(self.bindings)
+        require(-1 - loop["id"] not in self.bindings, "shared scratch loop")
+        self.bindings[-1 - loop["id"]] = {"slot": temp, "type": "effect", "owner": fn["id"],
+                                            "name": None, "node": loop["id"]}
+        check(loop, 28, 0)
+        block = row(self.nodes, loop["right"])
+        check(block, 11, 0, unused=("left", "right", "third"))
+        test = row(self.nodes, loop["left"])
+        require(test["type_id"] == 1, "expected a scratch loop test")
+        gate = self.term(test["id"], scope)
+        steps = []
+        for n in chain(self.nodes, block["first"]):
+            place = row(self.nodes, n["left"])
+            if place["kind"] != 22:
+                steps.append(self.local_assign(n, scope))
+                require(steps[-1][0] in (position, rest), "expected an update carried by the scratch loop")
+                continue
+            require(check(n, 36, 0, 36) == "=", "expected a scratch store")
+            check(place, 22, 6)
+            name(place["left"], dest)
+            at_, value = (row(self.nodes, x) for x in (place["right"], n["right"]))
+            require(at_["type_id"] == 5 and value["type_id"] == 6, "expected an indexed byte")
+            change = f"G.Pair{{{self.term(at_['id'], scope)}, {self.term(value['id'], scope)}}}"
+            steps.append((data, f"G.StoreByte{{G.Name{{{data}n}}, {change}}}"))
+        again = f"G.Pair{{G.Name{{{data}n}}, G.Pair{{G.Name{{{position}n}}, G.Name{{{rest}n}}}}}}"
+        for slot, value in reversed(steps):
+            again = f"G.Let{{{slot}n, {value},\n    {again}}}"
+
+        base, part = builtin(append, "append", 0, 2)
+        slot, ref = self.ref_name(base, scope)
+        require(slot == out and ref["name"] == "u8[>..]&" and byte_view(row(self.types, part["type_id"])),
+                "expected append of scratch suffix to this buffer")
+        check(part, 23, part["type_id"])
+        name(part["left"], dest)
+        name(part["right"], at)
+        self.memory = True
+        self.functions[fn["id"]]["writer"].setdefault("scratch_loops", []).append(
+            {"loop": loop["id"], "append": append["id"], "bytes": size})
+        done = f"G.Append{{G.Name{{{out}n}}, G.CursorSuffix{{{data}n, {position}n}}}}"
+        body = (f"G.Let{{{position}n, G.First{{G.Name{{{temp}n}}}}, G.Let{{{rest}n, G.Second{{G.Name{{{temp}n}}}},\n"
+                f"    G.If{{{gate}, G.Block{{{again}}},\n    {done}}}}}}}")
+        tree = f"G.Loop{{{size + 1}n, {data}n, {temp}n, {body}}}"
+        for slot, value in reversed([
+                (data, f"G.ZeroBytes{{{size}n}}"), (position, f"G.Length{{G.Name{{{data}n}}}}"), (rest, start),
+                (temp, f"G.Pair{{G.Name{{{position}n}}, G.Name{{{rest}n}}}}")]):
+            tree = f"G.Let{{{slot}n, {value},\n    {tree}}}"
+        return tree
+
     def writer_choice(self, fn, n, scope, out):
         self.record(n)
         require(n["type_id"] == 0 and n["coerced_type"] == n["captures"] == -1,
@@ -3296,6 +3406,12 @@ class Projection:
                 "expected assignment to a local name")
         binding = self.bindings[sym]
         decl = row(self.nodes, binding["node"])
+        if query is None and (token["text"], n["integer"]) == ("--", 35):
+            require(decl["kind"] == 10 and decl["flags"] & 1 and lhs["type_id"] == decl["type_id"] == 5
+                    and n["right"] == n["first"] == n["third"] == -1, "expected decrement of a mutable i64 local")
+            self.arithmetic = True
+            slot = binding["slot"]
+            return slot, f"G.Compute{{S.Minus{{}}, False{{}}, G.Name{{{slot}n}}, G.Integer{{1n}}}}"
         rhs = row(self.nodes, n["right"])
         widen = n["integer"] == 36 and lhs["type_id"] == 5 and rhs["type_id"] == 4
         require(decl["kind"] == 10 and decl["flags"] & 1 and lhs["type_id"] in TYPES
@@ -3317,6 +3433,9 @@ class Projection:
         if ty == 5 and signed:
             self.arithmetic = True
             return slot, f"G.Compute{{S.{signed}{{}}, False{{}}, G.Name{{{slot}n}}, {value}}}"
+        if ty == 9 and (token["text"], n["integer"]) == ("/=", 29):
+            self.arithmetic = True
+            return slot, f"G.Binary{{S.UnsignedDiv{{False{{}}}}, G.Name{{{slot}n}}, {value}}}"
         require(op is not None and (ty in (6, 7, 8, 9) or ty == 5 and op == "BitOr"),
                 "unsupported compound assignment")
         return slot, f"G.Binary{{S.{op}{{{TYPES[ty][3]}n}}, G.Name{{{slot}n}}, {value}}}"
@@ -5375,6 +5494,9 @@ class Projection:
         if k == 45 and ty == 9:
             source = row(nodes, n["left"])
             wrapping = n["flags"] & 512
+            if source["type_id"] == 5 and not wrapping and source["kind"] != 20:
+                # A checked i64 to u64 conversion fails exactly on the sign bit.
+                return f"G.CheckedSigned{{63n, {term(n['left'])}}}"
             require(source["type_id"] == 5 and (wrapping or (source["kind"] == 20
                     and row(self.symbols, source["symbol"])["flags"] & 64)),
                     "unsupported cast")

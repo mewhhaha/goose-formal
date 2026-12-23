@@ -383,6 +383,23 @@ with any callee conditions inserted. Full replay regenerates the proof.
 [Compact signed groups](src/CompactGroups.bend) agree with the integer
 encoder for every input bit list.
 
+### Decimal digits
+
+The [decimal writer](examples/emission/decimal) fills a zeroed local
+array from its end, then appends the written suffix. The captured loop
+carries the array, the signed position and the remaining `u64`. Its
+budget is one test more than the array length. The [proof](src/DecimalWrite.bend)
+gives the exact bytes for every input, and shows that they read back as
+the word in base ten, take at most twenty digits and have no leading
+zero, except for zero itself. This is a source proof. The plan does not
+claim anything about the compiled loop.
+
+```sh
+s=../goose-to-wasm/selfhost
+./gooxedo batch "$s/main.goose" examples/emission/decimal/plan.json --coverage "$s"
+python3 tests/decimal_writer.py
+```
+
 ### Variable-length integers
 
 The [unsigned LEB128 writer](examples/emission/uleb) treats all 64 bits

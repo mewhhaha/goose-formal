@@ -1218,7 +1218,9 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
               n.ty == I64 && ir.nodes[n.left].ty == I32 {
         out.append("S.widen32("); expr(c, n.left, work, out); out.push(')');
     } else if n.kind == N_CAST && (n.flags & F_WRAPPING_CAST) == 0 &&
-              n.ty == I64 && ir.nodes[n.left].ty == U64 {
+              ((n.ty == I64 && ir.nodes[n.left].ty == U64) ||
+               (n.ty == U64 && ir.nodes[n.left].ty == I64 && ir.nodes[n.left].kind != N_CALL)) {
+        // Both directions fail exactly when the sign bit is set.
         out.append("S.checked_signed(S.Exact{}, 63n, ");
         expr(c, n.left, work, out); out.push(')');
     } else if n.kind == N_CAST && (n.flags & F_WRAPPING_CAST) == 0 &&
@@ -2587,6 +2589,119 @@ fn scratch_prefix(c: Context, bytes: Node, work: Work&, out: u8[>..]&) {
     out.append(str("), +after => S.apply(~S.splice, v", c.cell, ", S.cursor_prefix(after)))"));
 }
 
+// Fill a fresh zeroed array downward and append its written suffix. The
+// array, signed position and remaining word are carried by one round.
+// The budget allows one final test after every element has been stored.
+fn scratch_suffix(ir: IR, index: i64, id: i64, cell: i64, bs: Binding[>..]&, work: Work&,
+                  out: u8[>..]&, result: u8[>..]&) {
+    let f = ir.nodes[index];
+    let bytes = ir.nodes[id];
+    let saved = bs.len;
+    if bytes.ty < 0 || bytes.flags != 257 || bytes.symbol < 0 || bytes.coerced >= 0 || bytes.next < 0 ||
+       !fixed_bytes(ir.types[bytes.ty]) || ir.types[bytes.ty].count <= 0 || ir.types[bytes.ty].count > 127 {
+        reject(ir, bytes, "expected a scratch byte array");
+    }
+    let size = ir.types[bytes.ty].count;
+    let init = group_node(ir, bytes.right, N_ARRAY_REPEAT, bytes.ty);
+    group_node(ir, init.first, N_INTEGER, U8);
+    group_node(ir, init.right, N_INTEGER, I64, size);
+    let at = ir.nodes[bytes.next];
+    if at.kind != N_VARIABLE || at.flags != 257 || at.symbol < 0 || at.ty != I64 || at.coerced >= 0 ||
+       at.right < 0 || at.next < 0 { reject(ir, at, "expected a scratch position"); }
+    let length = ir.nodes[at.right];
+    if length.kind != N_CALL || length.ty != I64 || length.symbol < 0 || length.coerced >= 0 || length.first < 0 ||
+       ir.symbols[length.symbol].declaration >= 0 || ir.symbols[length.symbol].name < 0 ||
+       (ir.symbols[length.symbol].flags & S_BUILTIN) == 0 || !ir.tokens[ir.symbols[length.symbol].name].len_name ||
+       ir.nodes[length.first].next >= 0 { reject(ir, length, "expected the scratch length"); }
+    group_operand(ir, length.first, bytes);
+    let word = ir.nodes[at.next];
+    if word.kind != N_VARIABLE || word.flags != 257 || word.symbol < 0 || word.ty != U64 || word.coerced >= 0 ||
+       word.right < 0 || ir.nodes[word.right].ty != U64 || word.next < 0 { reject(ir, word, "expected a remaining word"); }
+    out.append(str("S.bind(S.buffer(S.zero_rows(", size, "n)), +v", saved, " => S.bind(S.length(v", saved,
+                   "), +v", saved + 1, " => S.bind("));
+    expr(Context { ir, bs, f, cell }, word.right, work, out);
+    out.append(str(", +v", saved + 2, " => S.bind(S.apply(~S.pair, v", saved + 1, ", v", saved + 2, "), +v", saved + 3,
+                   " => round", index, "(", size + 1, "n"));
+    bs.push(Binding { bytes.symbol, bytes.ty });
+    bs.push(Binding { at.symbol, I64 });
+    bs.push(Binding { word.symbol, U64 });
+    // The packed position and word have no source symbol.
+    bs.push(Binding { -2, -2 });
+    let width = bs.len;
+    for i in width { out.append(str(", v", i)); }
+    flag_args(work.shared, true, false, out);
+    out.append(")))))");
+
+    let scan = group_node(ir, word.next, N_WHILE, 0);
+    let body = group_node(ir, scan.right, N_BLOCK, 0);
+    if scan.left < 0 || ir.nodes[scan.left].ty != BOOL || scan.next < 0 { reject(ir, scan, "expected a scratch loop"); }
+    var step: u8[>..] = [];
+    step.append(str("def round", index, "(fuel: Nat"));
+    loop_signature(work.shared, width, step, true);
+    step.append(str("  match fuel:\n    case 0n:\n      S.Fault{}\n    case 1n+n:\n      S.resume(",
+                    "S.bind(S.first(v", saved + 3, "), +v", width, " => S.bind(S.second(v", saved + 3, "), +v", width + 1,
+                    " => S.choose("));
+    bs.push(Binding { at.symbol, I64 });
+    bs.push(Binding { word.symbol, U64 });
+    expr(Context { ir, bs, f, cell }, scan.left, work, step);
+    step.append(", ");
+    var item = body.first;
+    var closes = 0;
+    while item >= 0 {
+        let n = ir.nodes[item];
+        if n.kind != N_ASSIGN || n.left < 0 { reject(ir, n, "expected a scratch loop update"); }
+        step.append("S.bind(");
+        if ir.nodes[n.left].kind == N_INDEX {
+            let store = group_node(ir, item, N_ASSIGN, 0, 36);
+            let place = group_node(ir, store.left, N_INDEX, U8);
+            group_operand(ir, place.left, bytes);
+            if place.right < 0 || ir.nodes[place.right].ty != I64 || store.right < 0 || ir.nodes[store.right].ty != U8 {
+                reject(ir, store, "expected a scratch byte store");
+            }
+            step.append(str("S.apply(~S.store_byte, v", latest(bs, bytes.symbol), ", S.apply(~S.pair, "));
+            expr(Context { ir, bs, f, cell }, place.right, work, step);
+            step.append(", ");
+            expr(Context { ir, bs, f, cell }, store.right, work, step);
+            step.append("))");
+            bs.push(Binding { bytes.symbol, bytes.ty });
+        } else {
+            let next = local_assignment(Context { ir, bs, f, cell }, n, -1, work, step);
+            if next.symbol != at.symbol && next.symbol != word.symbol { reject(ir, n, "expected a carried scratch local"); }
+            bs.push(next);
+        }
+        step.append(str(", +v", bs.len - 1, " => "));
+        closes++;
+        item = n.next;
+    }
+    step.append(str("S.apply(~S.pair, v", latest(bs, bytes.symbol), ", S.apply(~S.pair, v", latest(bs, at.symbol),
+                    ", v", latest(bs, word.symbol), "))"));
+    for i in closes { step.push(')'); }
+
+    let append = ir.nodes[scan.next];
+    if append.kind != N_CALL || append.ty != 0 || append.symbol < 0 || append.coerced >= 0 || append.next >= 0 ||
+       (append.flags & F_DISPATCH) != 0 || append.first < 0 { reject(ir, append, "expected a final append"); }
+    let builtin = ir.symbols[append.symbol];
+    if (builtin.flags & S_BUILTIN) == 0 || builtin.declaration >= 0 ||
+       builtin.name < 0 || !ir.tokens[builtin.name].append_name { reject(ir, append, "wrong builtin"); }
+    group_operand(ir, append.first, ir.nodes[f.first]);
+    let place = ir.nodes[append.first].next;
+    if place < 0 { reject(ir, append, "missing suffix"); }
+    let part = ir.nodes[place];
+    if part.kind != N_SLICE || part.ty < 0 || !byte_slice(ir.types[part.ty]) ||
+       part.coerced >= 0 || part.third >= 0 || part.next >= 0 { reject(ir, part, "expected a suffix"); }
+    group_operand(ir, part.left, bytes);
+    group_operand(ir, part.right, at);
+    step.append(str(", S.apply(~S.splice, v", cell, ", S.apply(~S.suffix, v", saved, ", v", width, "))))), +a => +b => round",
+                    index, "(n"));
+    for i in width {
+        step.append(if i == saved { str(", a") } else if i == saved + 3 { str(", b") } else { str(", v", i) });
+    }
+    flag_args(work.shared, true, false, step);
+    step.append("))\n\n");
+    result.append(step);
+    while bs.len > saved { bs.pop(); }
+}
+
 // A terminal if expression in a void writer is an implicit return.
 // Only the chosen block runs. Pass each call its predecessor's buffer.
 recursive fn writer_choice(c: Context, id: i64, work: Work&, out: u8[>..]&) {
@@ -2634,9 +2749,20 @@ recursive fn writer_choice(c: Context, id: i64, work: Work&, out: u8[>..]&) {
 fn local_assignment(c: Context, n: Node, condition: i64, work: Work&, out: u8[>..]&,
                     paired: bool = false, test: i64 = -1) -> Binding {
     let ir = c.ir;
-    if n.kind != N_ASSIGN || n.left < 0 || n.right < 0 || n.ty != 0 { reject(ir, n, "expected assignment"); }
+    let decrement = n.kind == N_ASSIGN && n.integer == 35 && n.right < 0 && !paired && condition < 0;
+    if n.kind != N_ASSIGN || n.left < 0 || (n.right < 0 && !decrement) || n.ty != 0 { reject(ir, n, "expected assignment"); }
     let lhs = ir.nodes[n.left];
     let prev = latest(c.bindings, lhs.symbol);
+    if decrement {
+        if prev < 0 || !counter(lhs, lhs.symbol) || c.bindings[prev].ty != I64 { reject(ir, n, "expected local decrement"); }
+        let local = ir.symbols[lhs.symbol].declaration;
+        if local < 0 || ir.nodes[local].kind != N_VARIABLE || (ir.nodes[local].flags & F_VAR) == 0 {
+            reject(ir, n, "expected mutable local");
+        }
+        work.arithmetic = true;
+        out.append(str("S.calculate(S.Minus{}, False{}, S.Exact{}, v", prev, ", S.word(1n))"));
+        return Binding { lhs.symbol, lhs.ty };
+    }
     let widen = n.integer == 36 && lhs.ty == I64 && ir.nodes[n.right].ty == I32;
     if lhs.kind != N_NAME || lhs.symbol < 0 || lhs.coerced >= 0 || prev < 0 ||
        c.bindings[prev].ty != lhs.ty || (!widen && ir.nodes[n.right].ty != lhs.ty) { reject(ir, n, "expected local update"); }
@@ -2665,7 +2791,10 @@ fn local_assignment(c: Context, n: Node, condition: i64, work: Work&, out: u8[>.
         expr(c, n.right, work, out);
         out.push(')');
     } else {
-        if lhs.ty == I64 && n.integer == 32 {
+        if lhs.ty == U64 && n.integer == 29 {
+            work.arithmetic = true;
+            out.append(str("S.binary(S.UnsignedDiv{False{}}, S.Exact{}, v", prev, ", "));
+        } else if lhs.ty == I64 && n.integer == 32 {
             out.append(str("S.binary(S.BitOr{64n}, S.Exact{}, v", prev, ", "));
         } else if lhs.ty < U8 || lhs.ty > U64 || (n.integer != 33 && n.integer != 28 && n.integer != 32) {
             reject(ir, n, "unsupported compound assignment");
@@ -3662,6 +3791,12 @@ fn emit_writer(ir: IR, index: i64, work: Work&, result: u8[>..]&) {
             if ir.nodes[op].next >= 0 { reject(ir, action, "expected a single conditional update"); }
         }
         let n = ir.nodes[op];
+        if n.kind == N_VARIABLE && n.right >= 0 && ir.nodes[n.right].kind == N_ARRAY_REPEAT {
+            if width != 0 || condition >= 0 { reject(ir, n, "expected a final scratch loop"); }
+            scratch_suffix(ir, index, op, cell, bindings, work, out, result);
+            done = true;
+            break;
+        }
         let transfer = n.kind == N_CALL && n.symbol >= 0 && (ir.symbols[n.symbol].flags & S_BUILTIN) == 0;
         out.append(if transfer { "S.chain(" } else { "S.bind(" });
         let slot = bindings.len;
