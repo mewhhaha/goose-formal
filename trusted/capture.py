@@ -4246,6 +4246,9 @@ class Projection:
             return (f"G.Let{{{slot}n, {seed}, G.Walk{{{root}n, {field}n, {slot}n, "
                     f"{test}, {stop}, {found}, {step}, {finish}}}}}")
         require(body, "expected a table link")
+        if (len(body) == 2 and body[0]["kind"] == 27 and body[0]["left"] >= 0
+                and self.changes_receiver(fn, get(body[0]["left"]))):
+            return self.receiver_walk(fn, decl, body, last, results, scope, slot, seed, test)
         stop, found = "G.Boolean{False{}}", "G.Abort{}"
         if len(body) > 1:
             stop, found = self.walk_exit(fn, body[:-1], results, scope)
@@ -4293,6 +4296,75 @@ class Projection:
         finish = self.returned(fn, last, results, scope)
         return (f"G.Let{{{slot}n, {seed}, G.Walk{{{root}n, {field}n, {slot}n, "
                 f"{test}, {stop}, {found}, {step}, {finish}}}}}")
+
+    def receiver_walk(self, fn, decl, body, last, results, outer, slot, seed, test):
+        """A walk whose exit test can revise the receiver before each step.
+
+        Its state is (done, (cursor, receiver)). Each visit runs the query
+        once. On false it reads the next cursor through the receiver just
+        returned. On true it keeps the cursor and leaves at the next test
+        without evaluating the link. Both exits return the live receiver.
+        """
+        get = lambda i: row(self.nodes, i)
+        entry = self.functions[fn["id"]]
+        owner = entry["slots"][0]
+        guard, change = body
+        self.record(guard)
+        require(fn["id"] in self.revising and "descent" not in entry and "fold" not in entry
+                and guard["type_id"] == 0 and guard["third"] == guard["captures"] == guard["coerced_type"] == -1
+                and get(guard["left"])["type_id"] == 1, "expected one query and an early return")
+        branch = get(guard["right"])
+        self.record(branch)
+        actions = list(chain(self.nodes, branch["first"]))
+        require(branch["kind"] == 11 and branch["next"] == -1 and len(actions) == 1 and actions[0]["kind"] == 33,
+                "expected a direct return from the walk")
+        query = self.query(fn, get(guard["left"]), outer)
+        found = self.returned(fn, actions[0], results, outer)
+        updated, step = self.local_assign(change, outer)
+        link = get(change["right"])
+        require(updated == slot and change["integer"] == 36 and link["kind"] == 21,
+                "expected the next cursor from a table column")
+        index = get(link["left"])
+        _, table = self.row_index(index, outer)
+        key = get(index["right"])
+        if key["kind"] == 21:
+            # cursor -> row -> link -> cursor, through two tables of the
+            # same receiver. Bound the walk by the table of links. Each
+            # one determines the cursor of the following visit.
+            index = get(key["left"])
+            _, source = self.row_index(index, outer)
+            require(source is not table, "expected a link through a second table")
+            key = get(index["right"])
+        require(index["kind"] == 22 and key["kind"] == 17 and key["symbol"] == decl["symbol"],
+                "expected a load indexed by the cursor")
+        root, field = self.walk_table(entry, table)
+        require(root == owner and not table.get("revise"), "expected immutable links on the receiver")
+        finish = self.returned(fn, last, results, outer)
+        slots = []
+        for n in (change, guard):
+            require(-1 - n["id"] not in self.bindings, "shared stateful walk")
+            slots.append(len(self.bindings))
+            self.bindings[-1 - n["id"]] = {"slot": slots[-1], "type": "effect", "owner": fn["id"],
+                                             "name": None, "node": n["id"]}
+        state, answer = slots
+        live = f"G.Second{{G.Name{{{state}n}}}}"
+
+        def bind(tree):
+            return (f"G.Let{{{slot}n, G.First{{{live}}}, "
+                    f"G.Let{{{owner}n, G.Second{{{live}}}, {tree}}}}}")
+
+        def pack(done, cursor):
+            return f"G.Pair{{G.Boolean{{{done}{{}}}}, G.Pair{{{cursor}, G.Name{{{owner}n}}}}}}"
+
+        done = f"G.First{{G.Name{{{state}n}}}}"
+        step = (f"G.Let{{{answer}n, G.Share{{{query}}}, "
+                f"G.Let{{{owner}n, G.Second{{G.Name{{{answer}n}}}}, "
+                f"G.If{{G.First{{G.Name{{{answer}n}}}}, {pack('True', f'G.Name{{{slot}n}}')}, "
+                f"{pack('False', step)}}}}}}}")
+        entry["receiver_walk"] = {"loop": decl["next"], "cursor": slot, "state": state, "answer": answer}
+        gate = bind(f"G.If{{{done}, G.Boolean{{True{{}}}}, {test}}}")
+        return (f"G.Let{{{state}n, {pack('False', seed)}, G.Walk{{{root}n, {field}n, {state}n, "
+                f"{gate}, {done}, {bind(found)}, {bind(step)}, {bind(finish)}}}}}")
 
     def scan_exit(self, fn, guard, results, scope):
         """One pure guard followed by a single terminal return."""

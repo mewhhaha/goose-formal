@@ -2154,7 +2154,18 @@ fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u
         } else { ir.nodes[link.left] };
     }
     if !probe && !descending { check_row(ir, row); }
-    if row.kind != N_INDEX || row.right < 0 || row.left < 0 || !counter(ir.nodes[row.right], decl.symbol, decl.ty) {
+    // A receiver query between the test and the link may write back a
+    // memo. Resume with the receiver it returns, before loading the link.
+    let querying = work.revising && guarded && !scoped && !borrow && !probe && !descending &&
+                   returns_receiver(ir, c.function, first.left);
+    var at = row;
+    if querying && row.kind == N_INDEX && row.right >= 0 && ir.nodes[row.right].kind == N_MEMBER {
+        // cursor -> row -> link -> cursor. The link table bounds the
+        // number of steps because each link leads to a single cursor.
+        at = scan_node(ir, ir.nodes[row.right].left, N_INDEX);
+        check_row(ir, at);
+    }
+    if at.kind != N_INDEX || at.right < 0 || row.left < 0 || !counter(ir.nodes[at.right], decl.symbol, decl.ty) {
         reject(ir, row, "expected cursor index");
     }
     let record, field = table_member(c, ir.nodes[row.left], work);
@@ -2234,6 +2245,30 @@ fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u
         if next.symbol != decl.symbol { reject(ir, change, "unexpected loop update"); }
         out.push(')');
     } else {
+        if querying {
+            var inner: Binding[>..] = [];
+            inner.append(bindings);
+            out.append("S.chain(");
+            emit_query(active, first.left, work, out);
+            let test_slot = open_answer(inner, ir.nodes[c.function.first], out);
+            let revised = Context { ir, inner, c.function, -1 };
+            out.append(str("S.choose(S.first(v", test_slot, "), "));
+            emit_result(revised, ir.nodes[first.right].first, work, out);
+            out.append(", S.bind(");
+            let next = local_assignment(revised, change, -1, work, out);
+            if next.symbol != decl.symbol { reject(ir, change, "unexpected loop update"); }
+            out.append(str(", +next => ", helper, "(n"));
+            let owner = latest(inner, ir.nodes[c.function.first].symbol);
+            for i in pos { out.append(str(", v", if i == 0 { owner } else { i })); }
+            out.append(", next");
+            flag_args(work.shared, true, false, out);
+            out.append("))))), ");
+            emit_result(active, test.next, work, out);
+            out.append(")\n\n");
+            out.append(entry);
+            out.append("\n\n");
+            return;
+        }
         if guarded {
             out.append("S.choose(");
             var answer = ir.nodes[first.right].first;
