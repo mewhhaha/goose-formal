@@ -78,6 +78,31 @@ The [replay check](../trusted/kernel.py) reconstructs that list directly
 from the module. Calls, frame limits and peak scratch space still have
 separate proofs. Fixed byte reservations can reach 8,191 bytes. The
 interpreter checks actual writes against the reserved space.
+
+The encoder writes operands as the proof gives them. A group above 127
+can join the next opcode to its number, and a missing sign byte can turn
+a constant negative. The byte lists still match while a Wasm engine
+reads another program. The replay check therefore follows the proved
+code term and requires a literal operand inside the range that the
+encoder writes faithfully. It rejects computed operands and unknown
+instructions with operands. A new instruction needs its range in the
+`OPERANDS` table.
+
+A call in the proof also carries the body that the interpreter runs. The
+replay check requires the list of calls and callees in the receipt and
+compares each body with the module.
+
+Three rules of the decoder protect assumptions of the interpreter, and
+the replay check repeats them. Only the page resolver may return early.
+A recursive call stands for its own function, and one nested query
+cannot call another. A body that reads the forwarding list needs global
+11 to start at zero. Outside a writer the receipt must also set
+`empty_channels`.
+
+These checks rely on the interpreter fingerprints and on the interpreter
+itself. Receipts before format 8 have no fingerprints. Pass `--require-
+current` to refuse them.
+
 A successful encoding alone says nothing about which bytes the
 function will write when it runs.
 
@@ -1038,11 +1063,14 @@ and checkpoints may save work but never substitute for kernel acceptance.
 * Format 8 adds interpreter fingerprints. Detached certificates version 1 require format 8.
 
 The [reference inventory](../trusted/reference.json) retains earlier
-reviewed profiles. As of the inlined parser proof it has 33 source, 48 Wasm,
-18 contract and 44 store profiles. Review changes using
-`python3 -m trusted.reference` before adding an entry. Preserve earlier
-entries for historical replay. To select a specific historical semantics,
-check the actual profile hashes as well as the format number.
+reviewed profiles of the source, contract and store groups. It holds only
+the current Wasm profile. Earlier Wasm interpreters ran some counted loops
+in a separate state without checking that every instruction in the loop
+could be repeated there. A receipt that uses one of them needs a new proof.
+Review changes using `python3 -m trusted.reference` before adding an
+entry. Preserve earlier entries for historical replay unless a flaw in
+them lets a proof describe other behavior. To select a specific historical
+semantics, check the actual profile hashes as well as the format number.
 
 Full replay followed by detached checking passed on the 188-function
 checkpoint's `lex_hex` (checkout `875208b`, source profile `af78cfd8…`)

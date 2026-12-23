@@ -973,7 +973,8 @@ its locals and its revised rows.
 Rows can name tokens of any length. The [source evaluator](../src/Goose.bend)
 therefore expands the visits of a walk first. It then sizes each loop
 in a callee in the scope of that visit, including a second walk in the
-exit test. A loop inside an iteration over a slice or a range is still
+exit test. A walk whose only inner loops are plain walks over the rows of
+a record keeps one size for all visits. A loop inside an iteration over a slice or a range is still
 sized before the first element. If its length changes, the evaluation
 faults and no totality proof can go through. The same holds for more
 than 15 loops of this kind, whether nested or one after another.
