@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
 from branch_walks import check_examples
@@ -77,6 +78,15 @@ def check_bodies(folder, record):
         ("the end of the search instead of the return", change(("0c030b", "0c020b")), known, again),
         ("the root column instead of the kind", change(
             ("41086a410410fd17410410fd172802002006470d00", "41046a410410fd17410410fd172802002006470d00")), known, again),
+        ("any other root instead of the root", change(("2005470d00", "2005460d00")), known, again),
+        ("the root as the first cell", change(("2001a7210a", "2002a7210a")), new,
+         receiver([*ROOTS, [8, 8, 0, 1]], [3], SYMBOLS)),
+        ("the root as the last cell", change(("200ba721062005", "2002a721062005")), new,
+         receiver([*ROOTS, [0, 8, 0, 8]], [3], SYMBOLS)),
+        ("the row size as the new head", change(("20002001200c10", "20002001200b10")), new,
+         receiver([*ROOTS, [0, 8, 0, 1]], [16], SYMBOLS)),
+        ("no new head", change(("20002001200c10ea03", "")), new,
+         receiver([*ROOTS, [0, 8, 0, 1]], NODES, SYMBOLS)),
         ("a list that never ends", change(("410c6a410410fd17410410fd17280200" + visit,
                                            "41086a410410fd17410410fd17280200" + visit)), new, None),
         ("a cursor that never moves", change((visit, "ac1a0c000b0b")), new, None),
@@ -120,16 +130,94 @@ def check_bodies(folder, record):
         subprocess.run(["bend", "Cases.bend", "-o", "Cases.bendtt"], check=True, cwd=case)
         book = ClosedBook((case / "Cases.bendtt").read_text())
         for i, (label, _, _, answer) in enumerate(cases):
+            book.fuel, book.nodes = 10_000_000, 10_000_000
             value = book.quote(book.invoke(f"answer{i}", ())).pretty()
             assert value == (answer or "S.Fault{}"), (label, value)
     print("Interpreted", len(cases), "bodies with a list search and a row append")
 
 
+def check_sources(folder):
+    """Reject changed nodes of the list search and the row append."""
+    ir, root, _ = checked_rows(folder)
+    nodes = ir["nodes"]
+    changes = []
+
+    def change(node, *edits):
+        changes.extend((node, key, wrong) for key, wrong in edits)
+
+    loop, = (n for n in nodes.values() if n["kind"] == 28 and n["id"] in reached(nodes, root))
+    limit = nodes[loop["left"]]
+    row = nodes[nodes[loop["right"]]["first"]]
+    test = nodes[row["next"]]
+    step = nodes[test["next"]]
+    both = nodes[test["left"]]
+    after = nodes[loop["next"]]
+    push = nodes[after["next"]]
+    record = nodes[nodes[push["first"]]["next"]]
+    change(loop, ("kind", 27), ("right", nodes[loop["right"]]["first"]))
+    change(limit, ("integer", 41), ("left", limit["right"]))
+    change(row, ("next", step["id"]), ("right", nodes[row["right"]]["left"]))
+    # The operator must agree with its token.
+    change(both, ("integer", 51), ("integer", 37))
+    change(nodes[both["left"]], ("integer", 38))
+    change(nodes[test["right"]], ("first", step["id"]))
+    change(step, ("integer", 37), ("left", nodes[limit["left"]]["left"]), ("right", nodes[step["right"]]["left"]))
+    change(nodes[nodes[step["right"]]["left"]], ("symbol", nodes[nodes[both["left"]]["left"]]["symbol"]))
+    change(push, ("symbol", nodes[after["right"]]["symbol"]), ("first", record["id"]), ("third", root))
+    change(record, ("type_id", 4), ("kind", 11))
+    field = nodes[record["first"]]
+    change(field, ("symbol", nodes[field["next"]]["symbol"]), ("next", nodes[field["next"]]["next"]))
+    reject_ir(ir, root, changes)
+
+
+def reached(nodes, root):
+    """Return the nodes below the body of a function, without its callees."""
+    pending, seen = [root], set()
+    while pending:
+        node = pending.pop()
+        if node in nodes and node not in seen:
+            seen.add(node)
+            pending += [nodes[node][k] for k in ("left", "right", "third", "first", "next")]
+    return seen
+
+
 def check(folder):
     record = json.loads((folder / "receipt.json").read_bytes())
+    # The search and the append nest deeper than the default limit.
+    sys.setrecursionlimit(max(sys.getrecursionlimit(), 20000))
+    check_sources(folder)
     check_bodies(folder, record)
+    # Row 1 heads the list of key 0 and row 0 ends it.
+    high = "Z.weight(31n)"
+    tables = arguments(0, 0, 0).rsplit(",", 3)[0]
+    check_examples(folder, [
+        (arguments(0, 6, 1), True, receiver(ROOTS, NODES, SYMBOLS)),
+        (arguments(0, 5, 0), True, receiver(ROOTS, NODES, SYMBOLS)),
+        (arguments(-1, 7, 0), True, receiver(ROOTS, NODES, SYMBOLS)),
+        # Equal roots of another kind and equal kinds of another root are new.
+        (arguments(0, 6, 0), True, receiver([*ROOTS, [0, 6, 0, 1]], [3], SYMBOLS)),
+        (arguments(0, 5, 1), True, receiver([*ROOTS, [0, 5, 1, 1]], [3], SYMBOLS)),
+        (arguments(-1, 5, 0), True, receiver([*ROOTS, [MINUS, 5, 0, 2]], NODES, [3])),
+        # A key without a list starts one and may enlarge its head table.
+        (arguments(1, 5, 0), True, receiver([*ROOTS, [1, 5, 0, MINUS]], [1, 3], SYMBOLS)),
+        (arguments(3, 5, 0), True, receiver([*ROOTS, [3, 5, 0, MINUS]], [1, MINUS, MINUS, 3], SYMBOLS)),
+        (arguments(-2, -1, 0), True, receiver([*ROOTS, [MINUS - 1, MINUS, 0, MINUS]], NODES, [2, 3])),
+        (arguments(0, 5, 0, [], [], []), True, receiver([[0, 5, 0, MINUS]], [0], [])),
+        # Each input must fit in a signed 32-bit number.
+        (f"{tables},{high},5n,0n", False, "S.Fault{}"),
+        (f"{tables},0n,{high},0n", False, "S.Fault{}"),
+        (f"{tables},0n,5n,{high}", False, "S.Fault{}"),
+        # A list must go to earlier rows and a head must name a row.
+        (arguments(0, 8, 0, [[0, 5, 0, 1], [0, 6, 1, 0]], [1], []), False, "S.Fault{}"),
+        (arguments(0, 8, 0, ROOTS, [3], SYMBOLS), False, "S.Fault{}"),
+    ])
+    # The staged proof starts by splitting the code, so the kernel stops
+    # there. check_bodies shows what such changes do.
+    reject_wasm(folder, record, [
+        ("root column", "41046a410410fd17410410fd172802002005470d00", "41086a410410fd17410410fd172802002005470d00"),
+        ("new length", "41016a2106", "41026a2106"),
+    ], "parts", isolated=True)
 
 
 if __name__ == "__main__":
-    import sys
     check(Path(sys.argv[1]).resolve())

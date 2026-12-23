@@ -2874,12 +2874,13 @@ class Projection:
 
         def fields(i):
             n = get(i)
-            self.record(n)
-            require(n["kind"] == 19 and n["type_id"] == 1 and plain({**n, "next": -1}), "expected column equalities")
+            text = self.record(n)["text"]
+            require(n["kind"] == 19 and n["type_id"] == 1 and plain({**n, "next": -1})
+                    and (n["integer"], text) in ((37, "=="), (52, "&&")), "expected column equalities")
             if n["integer"] == 52:
                 return fields(n["left"]) + fields(n["right"])
             column, value = get(n["left"]), get(n["right"])
-            require(self.record(n)["text"] == "==" and column["kind"] == 21 and value["kind"] == 17
+            require(column["kind"] == 21 and value["kind"] == 17
                     and column["type_id"] == value["type_id"] == n["aux"] == 4
                     and get(get(column["left"])["left"])["symbol"] == view["symbol"], "expected an i32 column equality")
             self.term(column["id"], inner)

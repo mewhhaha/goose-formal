@@ -38,6 +38,8 @@ def check_examples(folder, cases, model=False):
         book = ClosedBook((case / "Cases.bendtt").read_text())
         for i, (args, allowed, answer) in enumerate(cases):
             for name, _ in checks:
+                # The limits hold for one evaluation, not for all cases.
+                book.fuel, book.nodes = 120_000, 700_000
                 expected = allowed if name == "allow" else answer
                 if isinstance(expected, bool):
                     expected = f"S.Good{{S.Bit{{{expected}{{}}}}}}"
