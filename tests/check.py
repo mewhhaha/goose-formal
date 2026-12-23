@@ -4131,6 +4131,7 @@ def core_checks(work):
     import table_budgets
     import fall_through
     import record_positions
+    import record_values
     import record_transfer
     import scan_flags
     import hash_type
@@ -4189,6 +4190,9 @@ def core_checks(work):
     fall_through.refused(work, GOOSEW)
     record_positions.verify()
     record_positions.positions(work, GOOSEW)
+    record_values.verify()
+    record_values.unsupported(work, GOOSEW)
+    record_values.conditions(work)
     hash_type.embedded()
     pair_writes.verify()
     record_answers.verify(work, GOOSEW)

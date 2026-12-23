@@ -2709,6 +2709,9 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Flag{greater(i, n)}, s}, state}
     case LtS64{} Push{Power{bits}, Push{Long{v}, s}}:
       Run{ls, Push{Flag{Z.fits(bits, v)}, s}, state}
+    # A 64-bit value against the smallest signed value of a narrower type.
+    case GeS64{} Push{Limit{True{}, bits}, Push{Long{v}, s}}:
+      Run{ls, Push{Flag{S.lower_bound(bits, v)}, s}, state}
     case GeS64{} Push{Power{bits}, Push{Long{v}, s}}:
       Run{ls, Push{Flag{Bool.not(Z.fits(bits, v))}, s}, state}
     case LeS64{} Push{Limit{False{}, bits}, Push{Long{v}, s}}:

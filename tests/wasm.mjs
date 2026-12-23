@@ -38,6 +38,7 @@ import { boundProven } from "./bound_proven.mjs";
 import { chooseRecord, scanFlags, storeByte } from "./scan_flags.mjs";
 import { fallsThrough, runBranches } from "./fall_through.mjs";
 import { placed, recordPositions } from "./record_positions.mjs";
+import { byValue, recordValues } from "./record_values.mjs";
 import { scanRegion } from "./scan_region.mjs";
 import { byteCursor, cursorMatch } from "./byte_cursor.mjs";
 import { cacheRound, typeHash } from "./cache_round.mjs";
@@ -887,6 +888,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     }
     assert(bytes.equals(before));
   }
+} else if (byValue(name, signature)) {
+  recordValues(name, call, instance.exports.memory);
 } else if (fallsThrough(name, signature)) {
   runBranches(name, call, instance.exports.memory);
 } else if (placed(name, signature)) {

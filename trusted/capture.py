@@ -217,6 +217,26 @@ def projected_records(function):
     return [record, *record.get("others", [])] if record else []
 
 
+# The evidence of functions that only read. A record passed by value allows
+# nothing else, so a new kind of update is refused beside one by default.
+READS = {"root", "function", "source", "index", "params", "slots", "results", "reference", "projected",
+         "type_args", "traversal", "walk", "walks", "row_slices", "integer_slices"}
+
+
+def only_reads(functions):
+    # A store through a cursor reference is a plain binding in the terms.
+    return all(set(f) <= READS and f["reference"] is None for f in functions)
+
+
+def by_value(record):
+    """A record parameter without a reference. The machine still passes its address."""
+    return record["id"] == record["element"]
+
+
+def read_only(record):
+    return by_value(record) or record["name"].startswith("const ")
+
+
 def record_positions(function):
     """Where the projected records stand among the declared parameters."""
     ids = [record["id"] for record in projected_records(function)]
@@ -266,7 +286,7 @@ def nested_field(record):
     inner = [f for f in record["observed"] if "record" in f]
     if not inner:
         return None
-    require(len(record["observed"]) == 1 and not record["name"].startswith("const ")
+    require(len(record["observed"]) == 1 and not read_only(record)
             and inner[0]["record"]["observed"]
             and all("table" not in f and "record" not in f for f in inner[0]["record"]["observed"]),
             "an embedded record update must be its parent's only observation")
@@ -299,7 +319,7 @@ def stored_references(records):
 
 def record_output(function):
     candidates = [i for i, record in enumerate(projected_records(function))
-                  if not record["name"].startswith("const ")]
+                  if not read_only(record)]
     if len(candidates) == 1:
         return candidates[0]
     selected = function.get("receiver")
@@ -1257,6 +1277,18 @@ class Projection:
                 and (ref["flags"] != 0 or row(self.nodes, item["declaration"])["flags"] & (1 << 43)
                      or [f["type_id"] for f in chain(self.nodes, item["first"])] != [12, 5]))
 
+    def value_parameter(self, ty):
+        """A plain record passed by value."""
+        item = row(self.types, ty)
+        return (item["kind"] == 8 and item["flags"] == 0
+                and not row(self.nodes, item["declaration"])["flags"] & (1 << 43))
+
+    def pushed(self, fn, param):
+        """The second of two parameters, appended whole by the second statement."""
+        body = list(chain(self.nodes, row(self.nodes, fn["right"])["first"]))
+        return (param["next"] == -1 and len(list(chain(self.nodes, fn["first"]))) == 2 and len(body) == 3 and body[1]["kind"] == 20
+                and row(self.tokens, body[1]["token"])["text"] == "push")
+
     def output_buffer(self, ty):
         """An exclusive growing byte array."""
         ref = row(self.types, ty)
@@ -1271,8 +1303,9 @@ class Projection:
         if ty in self.records:
             return self.records[ty]
         ref = row(self.types, ty)
-        require(ref["kind"] == 7 and ref["flags"] in (0, 4), "unsupported reference flags")
-        table = row(self.types, ref["element"])
+        value = self.value_parameter(ty)
+        require(value or ref["kind"] == 7 and ref["flags"] in (0, 4), "unsupported reference flags")
+        table = ref if value else row(self.types, ref["element"])
         if table["kind"] == 5:
             return self.array_reference(ref, table)
         decl, fields, sizes, offsets, offset, _ = self.record_layout(table)
@@ -1280,7 +1313,7 @@ class Projection:
         prefix = "const " if ref["flags"] == 4 else ""
         self.memory = True
         self.records[ty] = {
-            "id": ty, "name": prefix + self.record(decl)["text"] + "&",
+            "id": ty, "name": prefix + self.record(decl)["text"] + ("" if value else "&"),
             "element": table["id"], "declaration": decl["id"], "bytes": offset,
             "fields": [f["id"] for f in fields], "sizes": sizes,
             "observed": self.observed.setdefault(table["id"], []),
@@ -1464,16 +1497,17 @@ class Projection:
     def member(self, n, scope, indexed=False):
         token = self.record(n)
         require(n["kind"] == 21 and n["coerced_type"] == -1, "expected field access")
-        deref = row(self.nodes, n["left"])
+        deref = name = row(self.nodes, n["left"])
         if indexed and deref["kind"] == 21:
             return self.inner_table(n, deref, scope)
-        holder = row(self.nodes, deref["left"])
-        if deref["kind"] == 18 and holder["kind"] == 21:
-            return self.referenced_field(n, deref, holder, scope, indexed)
+        if deref["kind"] == 18 and row(self.nodes, deref["left"])["kind"] == 21:
+            return self.referenced_field(n, deref, row(self.nodes, deref["left"]), scope, indexed)
         self.record(deref)
-        require(deref["kind"] == 18 and deref["integer"] == 23
-                and deref["coerced_type"] == -1, "expected implicit dereference")
-        slot, ref = self.ref_name(row(self.nodes, deref["left"]), scope)
+        if deref["kind"] != 17 or not self.value_parameter(deref["type_id"]):
+            require(deref["kind"] == 18 and deref["integer"] == 23
+                    and deref["coerced_type"] == -1, "expected implicit dereference")
+            name = row(self.nodes, deref["left"])
+        slot, ref = self.ref_name(name, scope)
         # For N_MEMBER the symbol link is a field declaration node ID.
         field = row(self.nodes, n["symbol"])
         require(deref["type_id"] == ref["element"] and field["id"] in ref["fields"]
@@ -1491,7 +1525,7 @@ class Projection:
                 root = self.functions[next(iter(self.functions))]
                 require(root.get("emission", {}).get("locals") != ordinal,
                         "read of locals after allocation")
-                reader = self.functions[self.bindings[row(self.nodes, deref["left"])["symbol"]]["owner"]]
+                reader = self.functions[self.bindings[name["symbol"]]["owner"]]
                 query = (reader is not root and reader["results"] == [1] and len(root["slots"]) > 0
                          and root["slots"][0] in self.editable)
                 allowed = bool(root["results"] or root.get("guarded_push") or root.get("emission") or root.get("link")
@@ -2249,7 +2283,8 @@ class Projection:
                 ref = self.reference(ty["id"])
             else:
                 projected = self.record_reference(ty["id"])
-        elif not word_cell and (found := [p for p in params if self.record_parameter(p["type_id"])]):
+        elif not word_cell and (found := [p for p in params if self.record_parameter(p["type_id"])
+                                          or results and self.value_parameter(p["type_id"])]):
             projected = self.record_reference(found[0]["type_id"])
         leading = projected if projected and writer else ref or writer or projected
         references = [leading] if leading else []
@@ -2260,7 +2295,8 @@ class Projection:
             for i, param in enumerate(params[positions[0] + 1:], positions[0] + 1):
                 ty = row(self.types, param["type_id"])
                 # References to other types are only known beside a leading record.
-                if ty["kind"] != 7 or positions[-1] != i - 1 and not self.record_parameter(ty["id"]):
+                value = bool(results) and self.value_parameter(ty["id"]) and not self.pushed(fn, param)
+                if not value and (ty["kind"] != 7 or positions[-1] != i - 1 and not self.record_parameter(ty["id"])):
                     continue
                 if writer and i == writer["position"]:
                     continue
@@ -2284,7 +2320,7 @@ class Projection:
                 desc = writer
             if cells and i in (1, 2):
                 desc = {"name": "i64&"}
-            if (i == 1 and len(params) == 2 and projected and len(references) == 1
+            if (i == 1 and i not in positions and len(params) == 2 and projected and len(references) == 1
                     and not self.functions and results == [5] and row(self.types, p["type_id"])["kind"] == 8):
                 record = row(self.types, p["type_id"])
                 decl = row(self.nodes, record["declaration"])
@@ -2605,6 +2641,10 @@ class Projection:
                 "expected fixed-length embedded tables")
         require(key not in self.borrowed_rows or "keyed" in entry or "resized" in entry,
                 "expected fixed-length embedded tables")
+        # A record passed by value may be the caller's own row. Without a
+        # write, a copy and the original can't be told apart.
+        require(not any(map(by_value, projected_records(entry))) or results and not self.revising
+                and only_reads(self.functions.values()), "expected no writes beside a record passed by value")
         # These profiles still find their record in the first slot.
         require(leading_records(entry) or key not in self.revising and not any(
             k in entry for k in ("revision", "resized", "extension", "guarded_push", "append_field", "descent",
