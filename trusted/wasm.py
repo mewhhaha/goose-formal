@@ -259,13 +259,49 @@ def frame_amount(lo, hi):
     return lo + hi * 128
 
 
-def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=False, cuts=None, *, entry=True):
+def skip_body(r):
+    """Take the instructions up to the end of the enclosing loop.
+
+    The bytes stay in the encoding theorem and trap when executed. This
+    only has to find the matching end, so any unknown opcode is an error.
+    """
+    first = r.i
+    depth = 0
+    while r.i < len(r.data) and (r.data[r.i] != 0x0b or depth):
+        op = r.byte()
+        if op in (0x02, 0x03, 0x04):
+            expect(r.byte() in (0x40, 0x7f, 0x7e), "unsupported block in an unentered loop")
+            depth += 1
+        elif op == 0x0b:
+            depth -= 1
+        elif op == 0x05:
+            expect(depth > 0, "misplaced else in an unentered loop")
+        elif op in (0x0c, 0x0d, 0x10, 0x20, 0x21, 0x22, 0x23, 0x24):
+            r.u32()
+        elif 0x28 <= op <= 0x3e:
+            r.u32(), r.u32()
+        elif op in (0x41, 0x42):
+            size = 5 if op == 0x41 else 10
+            while r.byte() >= 128:
+                size -= 1
+                expect(size > 0, "overlong constant in an unentered loop")
+        elif op == 0xfc:
+            expect(r.u32() == 10 and r.byte() == r.byte() == 0, "unsupported bulk operation in an unentered loop")
+        else:
+            expect(op in (0x00, 0x1a, 0x1b) or 0x45 <= op <= 0xc4, "unsupported opcode in an unentered loop")
+    expect(r.i < len(r.data), "unterminated loop")
+    return r.data[first:r.i]
+
+
+def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=False, cuts=None, *, entry=True, idle=None, loop=False):
+    # idle collects the loops whose guard must fail on entry. Everything
+    # after the exit branch of such a loop is quoted without a meaning.
     # In a value conditional, branches may target nested void blocks
     # without crossing the value-producing label.
     inner = None if local_depth is None else local_depth + 1
 
-    def nested(stop, depth=inner):
-        return sequence(r, call, stop, depth, images, byte_result, cuts, entry=False)
+    def nested(stop, depth=inner, loop=False):
+        return sequence(r, call, stop, depth, images, byte_result, cuts, entry=False, idle=idle, loop=loop)
 
     ops = []
     starts = []
@@ -276,7 +312,7 @@ def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=Fals
         if op in (2, 3):
             expect(r.byte() == 0x40, "expected empty block type")
             label = "Block" if op == 2 else "Loop"
-            ops.append("W." + label + "{" + nested(11))
+            ops.append("W." + label + "{" + nested(11, loop=idle is not None and op == 3))
         elif op == 4:
             kind = r.byte()
             if kind == 0x40:
@@ -335,6 +371,9 @@ def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=Fals
             if op == 0x7e and ops and ops[-1].startswith("W.Step{W.Get{"):
                 double = len(ops) >= 2 and ops[-2] == "W.Step{W.Const64{2n}"
                 view = "Double64{}" if double else "Product64{}"
+            elif op == 0x7e and loop:
+                # The guard multiplies a literal by a symbolic length.
+                view = "Product64{}"
             elif op == 0x7e and ops and ops[-1] == "W.Step{W.Const64{1n}" and (
                     len(ops) < 2 or ops[-2] != "W.Step{W.Extend32{}"):
                 # The identity view belongs to zero-extended byte counts.
@@ -353,6 +392,13 @@ def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=Fals
                     r.byte()
                     view = f"FrameAdd{{{groups(size)}}}"
             ops.append("W.Step{W." + view)
+            if loop and view == "BrIf{1n}" and not any(o.startswith("W.Step{W.Unentered") for o in ops):
+                if cuts is not None:
+                    starts.append(r.i)
+                body = skip_body(r)
+                expect(body, "empty loop body")
+                idle.append(len(body))
+                ops.append(f"W.Step{{W.Unentered{{{byte_list(body)}}}")
     if cuts is not None and starts:
         # A suffix of any block is itself a complete W.Code. The block
         # delimiter belongs to the enclosing encoder's continuation.
@@ -532,12 +578,14 @@ class Body:
     split: EncodingSplit | EncodingChain | None = None
 
     @classmethod
-    def read(cls, reader, call, calls, images=None, byte_result=False):
+    def read(cls, reader, call, calls, images=None, byte_result=False, loops=0):
         offset = reader.i
         instructions = reader.data[offset:]
         # Large inlined bodies can exhaust BendTT's per-definition fuel.
         cuts = [] if len(instructions) > 2048 else None
-        code = sequence(reader, call, images=images, byte_result=byte_result, cuts=cuts)
+        idle = [] if loops else None
+        code = sequence(reader, call, images=images, byte_result=byte_result, cuts=cuts, idle=idle)
+        expect(len(idle or []) == loops, "a growth loop has another shape in the compiled code")
         reader.done()
         # A two-part proof repeats the trailing byte list in both halves.
         # Large nested blocks can exceed kernel fuel before 4 KiB.
@@ -1134,7 +1182,8 @@ def decode(ir, captured, source, indices, module):
                 return arity
 
             literals = None if captured.output and i != main else images
-            bodies[i] = Body.read(reader, call, calls, literals, i == main and captured.results in ([6], [8]))
+            bodies[i] = Body.read(reader, call, calls, literals, i == main and captured.results in ([6], [8]),
+                                  functions[0].get("idle_loops", 0) if i == main else 0)
             if i in nested:
                 # A nested leaf must refer to this body, never to the
                 # outer caller or to a different recursive query.

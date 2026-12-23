@@ -1,4 +1,5 @@
 """Check stores to two arrays of one record, each through its own header."""
+from concurrent.futures import ThreadPoolExecutor
 import copy
 import json
 import os
@@ -27,11 +28,18 @@ CHANGES = {
     "set_cell": [("mask the wrong index in the summary", "42012006423f83868421082003", "42012001423f83868421082003"),
                  ("shift the first mask by half a word", "2001423f83862107", "2001421f83862107"),
                  ("take the word from a wider shift", "2001420687", "2001420787")],
+    "reserve": [("skip the words growth one word early", "2001550d01", "2001590d01"),
+                ("skip the groups growth one word early", "590d01", "550d01"),
+                ("clear instead of set", "200284210a", "200283210a")],
 }
 # A borrow is a snapshot in both models. That is only right while nothing
 # in the function can write the row, directly or through a call.
 WRITES = "m.words[cell] = 0; m.last = 2;"
 HELD = "let key: const Key& = m.keys[cell]; "
+HELPERS = """
+fn reset(m: Marks&, cell: i64) { m.keys[cell].root = 3; }
+fn grow(m: Marks&, cell: i64) { while m.words.len <= cell { m.words.push(0); } m.words[cell] = 0; m.last = 2; }
+"""
 REJECTED = {
     "stale": (HELD + "m.keys[cell].root = 3; if key.global { m.last = cell; }",
               "a row is borrowed from a table that changes"),
@@ -50,13 +58,20 @@ REJECTED = {
     "ended": ("if cell < 0 { m.last = 1; let last = m.last; return; } " + WRITES, "expected a void action"),
     "local": ("if cell < 0 { let last = m.last; return; } " + WRITES, "expected a void action"),
     "row": ("if cell < 0 { " + HELD + "return; } " + WRITES, "expected a void action"),
+    # A growth loop must be nothing but zero pushes to the same record.
+    "filled": ("while m.words.len <= cell { m.words.push(1); } " + WRITES, "expected a zero push"),
+    "counted": ("while m.last < cell { m.last += 1; } " + WRITES, "expected only pushes in a growth loop"),
+    "mixed": ("while m.words.len <= cell { m.words.push(0); m.last = 1; } " + WRITES, "expected only pushes in a growth loop"),
+    "straight": ("m.words.push(0); " + WRITES, "expected a void action"),
+    "hidden": ("grow(m, cell); " + WRITES, "a growth loop needs the entry condition of the checked function"),
     "unwritten": (HELD + "if key.global { m.last = cell; }", "expected one exclusive fixed-length table"),
 }
 
 
 def verify():
-    for example in ("pair", "live"):
-        prove(ROOT / "examples/bitmap" / example / f"{example}.goose")
+    # The time goes to the checkers, which are separate processes.
+    with ThreadPoolExecutor() as pool:
+        list(pool.map(prove, [ROOT / "examples/bitmap" / name / f"{name}.goose" for name in ("pair", "live", "grow")]))
     unsupported(ROOT / "examples/bitmap/pair/pair.goose")
 
 
@@ -73,7 +88,7 @@ def prove(source):
 def unsupported(source):
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "unsupported.goose"
-        path.write_text(source.read_text() + "fn reset(m: Marks&, cell: i64) { m.keys[cell].root = 3; }\n" + "".join(
+        path.write_text(source.read_text() + HELPERS + "".join(
             f"fn {name}(m: Marks&, cell: i64) {{ {body} }}\n" for name, (body, _) in REJECTED.items()))
         raw = json.loads(subprocess.check_output(
             [os.environ["GOOSEW"], "--library", "-O2", "--check", "--dump-ir", path]))
@@ -135,6 +150,13 @@ def check(folder):
     if inner:
         uses = {n["symbol"]: n for n in nodes.values() if n["kind"] == 17}
         changes.append((uses[inner[1]["symbol"]], "symbol", inner[0]["symbol"]))
+    loops = [n for n in nodes.values() if n["kind"] == 28]
+    for loop in loops:
+        push = nodes[nodes[loop["right"]]["first"]]
+        table = nodes[push["first"]]
+        zero = nodes[table["next"]]
+        changes.extend([(loop, "third", loop["left"]), (loop, "right", nodes[loop["right"]]["first"]), (zero, "integer", 1),
+                        (table, "symbol", fields[1 - fields.index(table["symbol"])]), (table, "next", -1), (push, "symbol", root)])
     reject_ir(ir, root, changes)
 
     # The writable tables are part of the checked declaration. Dropping one
@@ -158,6 +180,22 @@ def check(folder):
                 assert "differs from proof signature" not in str(error), error
             else:
                 raise AssertionError(f"accepted writable tables {keyed}")
+
+        # Every growth loop is listed and holds every push.
+        if loops:
+            fresh = max(nodes) + 1
+            push = nodes[nodes[loops[0]["right"]]["first"]]
+            for count, extra in ((0, []), (1, []), (3, []), (True, []), (2, [push | {"id": fresh, "next": -1}])):
+                changed = copy.deepcopy(evidence)
+                changed["functions"][0]["idle_loops"] = count
+                changed["nodes"] += extra
+                path.write_text(json.dumps(changed))
+                try:
+                    kernel.audit(folder, receipt["wasm"], signature, name, receipt.get("contracts"))
+                except ValueError as error:
+                    assert "growth" in str(error), error
+                else:
+                    raise AssertionError(f"accepted {count} growth loops")
 
         # Stores that no table recognizes must fail, not go unseen.
         stores = [n for n in evidence["nodes"] if n["kind"] == 36]
@@ -187,5 +225,11 @@ def check(folder):
         assert "differs from proof signature" in str(error), error
     else:
         raise AssertionError("accepted Booleans as table ordinals")
+    if name == "reserve":
+        # The proof holds for every literal in the second guard, so a wrong
+        # one fails where it is compared with the source's 64.
+        reject_wasm(folder, receipt, CHANGES[name], "any", isolated=True)
+        reject_wasm(folder, receipt, [("count 65 words in a group", "42c000", "42c100")], "linked", isolated=True)
+        return
     # The front end can spend minutes printing a wrong pair of masks.
     reject_wasm(folder, receipt, CHANGES[name], "Target.execution", isolated=name == "set_cell")

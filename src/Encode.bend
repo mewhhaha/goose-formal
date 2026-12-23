@@ -117,6 +117,11 @@ def power(bits: Nat, tail: List<&2, Nat>) -> List<&2, Nat>:
 # Canonical Wasm encoding for the supported instruction subset. Local
 # and label indices are single-byte LEBs (<128) in the accepted profile.
 # The list of bytes will be compared to the original code section.
+def raw(bytes: List<&2,Nat>, tail: List<&2,Nat>) -> List<&2,Nat>:
+  match bytes:
+    case Nil{}: tail
+    case b <> rest: b <> raw(rest,tail)
+
 def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
   match i:
     case W.Get{n}:
@@ -307,6 +312,8 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       46n <> 1n <> 0n <> tail
     case W.Load8{}:
       45n <> 0n <> 0n <> tail
+    case W.Unentered{bytes}:
+      raw(bytes, tail)
     case W.Abort{i}:
       16n <> target(i, 0n <> tail)
     case W.Count64{}:

@@ -112,7 +112,9 @@ def reject_wasm(folder, record, cases, goal="Target.execution", callee=None, *, 
     flags = {g["address"] for g in record["signature"].get("globals", [])}
     # An empty alias list says nothing about string constants. Use the
     # original source evidence to distinguish packed views from powers of two.
-    nodes = json.loads((folder / "capture.json").read_bytes())["nodes"]
+    evidence = json.loads((folder / "capture.json").read_bytes())
+    nodes = evidence["nodes"]
+    loops = evidence["functions"][0].get("idle_loops", 0) if callee is None else 0
     views = any(n["kind"] == 14 for n in nodes)
 
     def quote(raw):
@@ -121,7 +123,7 @@ def reject_wasm(folder, record, cases, goal="Target.execution", callee=None, *, 
         if views or flags or record["signature"].get("writer") or "streams" in target:
             images = wasm.Static(flags, set(), views, set() if target.get("static_views") else None,
                                  target.get("streams"))
-        return wasm.Body.read(Reader(raw), arities.get, [], images, byte_result).declaration(index)
+        return wasm.Body.read(Reader(raw), arities.get, [], images, byte_result, loops).declaration(index)
 
     with tempfile.TemporaryDirectory() as work:
         case = Path(work) / "proof"

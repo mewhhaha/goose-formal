@@ -640,6 +640,7 @@ class Projection:
         self.editable = set()
         self.read_tables = set()
         self.edits = {}
+        self.idle_loops = 0
         self.revising = set()
         self.signed_ranges = set()
         self.scalar_exits = set()
@@ -1623,10 +1624,12 @@ class Projection:
                 borrowed = self.borrowed_rows.get(key, [])
                 require(set(borrowed) <= held, "a row is borrowed from a table that changes")
                 if inline and (None in edited or len(keys) > 1 or scalar or borrowed
-                               or output in self.flag_columns):
+                               or self.idle_loops or output in self.flag_columns):
                     # Every store names its table by the header's offset, so
                     # several tables and scalar fields can change together.
                     entry["keyed"] = sorted(keys)
+                    if self.idle_loops:
+                        entry["idle_loops"] = self.idle_loops
                 else:
                     require(len(keys) == 1, "expected one exclusive fixed-length table")
                     entry["revision"], = keys
@@ -1665,6 +1668,8 @@ class Projection:
                 entry["descent"] = {"loop": statements[-2]["id"], "targets": [],
                                     "row": statements[0]["symbol"]}
             tree = self.statements(fn, statements, results, scope, prefixes)
+        require(not self.idle_loops or key == next(iter(self.functions)) and "idle_loops" in entry,
+                "a growth loop needs the entry condition of the checked function")
         require(not (key in self.borrowed_rows or self.flag_columns & set(slots)) or "keyed" in entry,
                 "expected fixed-length embedded tables")
         if key in self.revising or "revision" in entry:
@@ -2391,6 +2396,49 @@ class Projection:
         value = self.term(n["right"], scope)
         return self.bind(fn, n, 10, scope), value
 
+    def idle_growth(self, n, scope, slot):
+        """Admit a growth loop only where its guard is false.
+
+        A true guard aborts the model, so a law with a normal result needs
+        an entry condition that rules the loop out. The pushes are checked
+        to name the loop for what it is. They never contribute a value.
+        """
+        require(slot in self.editable and self.record(n)["text"] == "while"
+                and n["third"] == n["first"] == n["aux"] == n["symbol"] == -1
+                and row(self.nodes, n["left"])["type_id"] == 1, "expected a growth loop beside an update")
+        block = row(self.nodes, n["right"])
+        require(self.record(block)["text"] == "{" and block["kind"] == 11 and block["type_id"] == 0
+                and block["next"] == block["coerced_type"] == block["captures"] == -1, "expected a growth body")
+        pushes = list(chain(self.nodes, block["first"]))
+        require(pushes, "empty growth body")
+        for push in pushes:
+            require(push["kind"] == 20 and push["symbol"] >= 0, "expected only pushes in a growth loop")
+            sym, label = row(self.symbols, push["symbol"]), row(self.nodes, push["left"])
+            args = list(chain(self.nodes, push["first"]))
+            require(sym["flags"] == 65 and sym["node"] == -1 and label["kind"] == 17
+                    and label["symbol"] == push["symbol"] and push["coerced_type"] == push["captures"] == -1
+                    and self.record(push)["text"] == self.record(label)["text"] == "push"
+                    and row(self.tokens, sym["name_token"])["text"] == "push" and len(args) == 2,
+                    "expected only pushes in a growth loop")
+            dest, zero = args
+            require(dest["kind"] == 21 and dest["coerced_type"] == -1, "expected a push to a field")
+            deref = row(self.nodes, dest["left"])
+            require(deref["kind"] == 18 and deref["integer"] == 23, "expected a push to a field")
+            base, ref = self.ref_name(row(self.nodes, deref["left"]), scope)
+            table = row(self.types, dest["type_id"])
+            require(base == slot and dest["symbol"] in ref["fields"]
+                    and row(self.nodes, dest["symbol"])["type_id"] == dest["type_id"]
+                    and self.record(dest)["text"] == self.record(row(self.nodes, dest["symbol"]))["text"],
+                    "growth of another record")
+            require(zero["kind"] == 12 and zero["integer"] == 0 and self.record(zero)["text"] == "0"
+                    and zero["type_id"] == table["element"] and zero["coerced_type"] == -1,
+                    "expected a zero push")
+            for part in (deref, row(self.nodes, deref["left"])):
+                self.record(part)
+        guard = self.term(n["left"], scope)
+        self.idle_loops += 1
+        return f"G.If{{{guard}, G.Abort{{}}, G.Name{{{slot}n}}}}"
+
     def edit_owner(self, statements, candidates, slots):
         """Suggest one output. Each subsequent update still has to prove it uses that slot."""
         todo = list(statements)
@@ -2447,6 +2495,8 @@ class Projection:
             no = (self.edit_action(fn, row(self.nodes, n["third"]), scope, slot)
                   if n["third"] != -1 else f"G.Name{{{slot}n}}")
             return f"G.If{{{guard}, {yes}, {no}}}"
+        if n["kind"] == 28:
+            return self.idle_growth(n, scope, slot)
         if n["kind"] == 20:
             call = self.call(n, scope, results=[], effect=True)
             callee = self.functions[row(self.symbols, n["symbol"])["node"]]

@@ -233,3 +233,42 @@ export function cellMasks(name, call, memory, signature) {
   assert(cleared);
   console.log(`${name} passed ${updates} updates, ${same} unchanged flags, ${faults} bound faults and a sequence with an exact summary.`);
 }
+
+// Neither array is short, so the growth loops test their guards and leave.
+// A push would move an array or change a header.
+export function idleGrowth(name, call, memory, signature) {
+  const body = Buffer.from(memory.buffer);
+  const {projected, keyed} = signature;
+  assert.deepEqual(keyed, [0, 1]);
+  const at = Object.fromEntries(projected.observed.map(f => [f.name, f]));
+  const owner = 256, words = 4096, groups = 8192, mask = 0xffffffffffffffffn;
+  const receipt = {signature, wasm: {}};
+  const saved = Buffer.from(body);
+  let updates = 0;
+  for (const n of [1, 2, 63, 64, 65, 128, 129]) for (const spare of [0, 1]) {
+    const m = Math.ceil(n / 64) + spare;
+    for (const word of new Set([0, 1, 62, 63, 64, n - 1])) for (const old of [0n, 6n, mask]) for (const bit of [0n, 1n, 1n << 63n, mask]) {
+      if (word >= n) continue;
+      const group = Math.floor(word / 64), groupBit = 1n << BigInt(word % 64);
+      body.set(saved);
+      body.fill(0x5a, owner - 8, owner + projected.bytes + 8);
+      body.fill(0xa5, words - 8, groups + 64);
+      for (const [field, data, length] of [[at.words, words, n], [at.groups, groups, m]]) {
+        body.fill(0, owner + field.offset, owner + field.offset + 24);
+        body.writeUInt32LE(data, owner + field.offset);
+        body.writeUInt32LE(length, owner + field.offset + 4);
+      }
+      for (let k = 0; k < n; ++k) body.writeBigUInt64LE(old ^ BigInt(k), words + 8 * k);
+      for (let k = 0; k < m; ++k) body.writeBigUInt64LE(BigInt(k), groups + 8 * k);
+      const expected = Buffer.from(body);
+      expected.writeBigUInt64LE(old ^ BigInt(word) | bit, words + 8 * word);
+      expected.writeBigUInt64LE(BigInt(group) | groupBit, groups + 8 * group);
+      checkReceiver(receipt, memory, owner, {addresses: {words, groups}});
+      assert.equal(call(owner, BigInt(word), BigInt.asIntN(64, bit), BigInt.asIntN(64, groupBit)), undefined);
+      assert(body.equals(expected));
+      ++updates;
+    }
+  }
+  assert(updates);
+  console.log(`${name} passed ${updates} updates without growth.`);
+}

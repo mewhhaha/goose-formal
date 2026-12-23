@@ -1843,6 +1843,19 @@ fn edit_column(c: Context, n: Node, work: Work&, out: u8[>..]&, receiver: i64 = 
     out.append(str("))), v", slot, ", ", key, "n)"));
 }
 
+// A loop that only pushes to arrays.
+fn idle_growth(ir: IR, n: Node) -> bool {
+    if n.left < 0 || ir.nodes[n.left].ty != BOOL || n.right < 0 || ir.nodes[n.right].kind != N_BLOCK { return false; }
+    var id = ir.nodes[n.right].first;
+    if id < 0 { return false; }
+    while id >= 0 {
+        let push = ir.nodes[id];
+        if push.kind != N_CALL || push.first < 0 || !ir.tokens[push.token].push_name { return false; }
+        id = push.next;
+    }
+    return true;
+}
+
 // Actions of a branch, up to stop. Each edit names the record's next
 // version. A local lasts until the end of the branch.
 recursive fn edit_sequence(ir: IR, f: Node, cell: i64, bs: Binding[>..]&, first: i64, stop: i64,
@@ -1894,6 +1907,11 @@ recursive fn edit(ir: IR, f: Node, cell: i64, bs: Binding[>..]&, id: i64, work: 
         out.push(')');
     } else if n.kind == N_BLOCK && n.first >= 0 {
         edit_sequence(ir, f, cell, bs, n.first, -1, work, out);
+    } else if n.kind == N_WHILE && idle_growth(ir, n) {
+        // The entry condition has to rule out any growth.
+        out.append("S.choose(");
+        expr(c, n.left, work, out);
+        out.append(str(", S.Fault{}, v", cell, ")"));
     } else if n.kind == N_CALL && effect_call(ir, id) {
         let callee = ir.nodes[ir.symbols[n.symbol].declaration];
         let output = edit_slot(ir, callee);

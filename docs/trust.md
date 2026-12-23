@@ -561,7 +561,7 @@ assume that the receiver, the payloads and scratch are pairwise disjoint.
 of the record. Capture binds that row once, before the stores. A snapshot
 agrees with the source only while the row cannot change, so the capture
 rejects a mutable binding and a borrow from any array the function
-or its callees write. Appends are not supported in these functions. The interpreter reads the held row from the initial keys.
+or its callees write. No append runs in these functions. The interpreter reads the held row from the initial keys.
 
 [`set_live`](../examples/bitmap/live/live.goose) also stores a `bool` in
 a column of a record row. Rows hold integers, so the source model writes
@@ -590,6 +590,27 @@ the summary bit only if the updated word is zero. They do not relate the caller'
 `group_bit` to the index or prove that the summary was correct before
 the call. The [checks](../tests/pair_writes.py) redirect the second store,
 test the word before its update and compare all of memory at runtime.
+
+#### Growth loops that must not run
+
+[`reserve`](../examples/bitmap/grow/grow.goose) starts with two loops that
+push zeros until both arrays can hold the word. The theorem covers only
+calls that find both arrays large enough. It says nothing about a call
+that grows an array.
+
+The capture accepts a `while` in such an update if its body only pushes
+zeros to arrays of the same record. The model returns a fault as soon as
+a guard is true, so a law with a normal result must derive from
+the entry condition that every guard is false. For `reserve` the condition
+is that the word exists and the scans' bitmap condition holds, which makes
+the summary cover the word table. Only the checked function itself may
+contain these loops, because a caller's proof would not see the condition.
+
+The decoder gives meaning to the compiled loop up to its exit branch.
+The rest of the body is quoted as raw bytes in one `Unentered`
+instruction. Executing it traps, and the encoding theorem still binds
+every byte. The number of these loops in the source, the capture and the
+decoded function must agree. A push anywhere else is rejected.
 
 ### Editing a column without appending
 

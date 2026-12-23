@@ -104,6 +104,8 @@ type Instr is Data:
   Drop{}
   Extend8{}
   Abort{index: Immediate}
+  # The raw rest of a loop body that a proof must never enter.
+  Unentered{bytes: List<&2,Nat>}
   And32{}
   And64{}
   Eqz32{}
@@ -2430,6 +2432,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Trap{}
     case Abort{target} _:
       Trap{}
+    case Unentered{bytes} _:
+      Trap{}
     case op Push{Small{b}, Push{Small{a}, s}}:
       push(compare32(op, a, b), ls, s, state)
     # i32.const 0 and 1 use Flag even when compared to a byte.
@@ -2810,6 +2814,21 @@ def once(f: Flow) -> Flow:
     case other:
       other
 
+# The code after the exit branch has no meaning, so the first pass has to
+# leave the loop. Any other path traps there and never reaches a back edge.
+def unentered(body: Code) -> Bool:
+  match body:
+    case Step{BrIf{1n}, Step{Unentered{bytes}, End{}}}: True{}
+    case Step{i, tail}: unentered(tail)
+    case Block{inner, tail}: unentered(tail)
+    case Loop{inner, tail}: unentered(tail)
+    case If32{yes, no, tail}: unentered(tail)
+    case If64{yes, no, tail}: unentered(tail)
+    case IfVoid{yes, tail}: unentered(tail)
+    case IfElse{yes, no, tail}: unentered(tail)
+    case Call{index, arity, inner, tail}: unentered(tail)
+    case End{}: False{}
+
 def loop_result(body: Code, ls: Locals, state: State, first: Flow) -> Flow:
   match body:
     case End{}:
@@ -2820,8 +2839,8 @@ def loop_result(body: Code, ls: Locals, state: State, first: Flow) -> Flow:
       once(first)
     case Step{Get{c}, Step{Eqz32{}, tail}}:
       once(first)
-    case _:
-      Trap{}
+    case other:
+      Bool.pick(Flow, unentered(other), once(first), Trap{})
 
 def product(view: Slot, position: Slot) -> S.Value:
   match view position:
@@ -3397,6 +3416,7 @@ def reads_only(code: Code) -> Bool:
     case Step{Copy{},_}: False{}
     case Step{Fill{},_}: False{}
     case Step{Grow{},_}: False{}
+    case Step{Unentered{_},_}: False{}
     case Step{ResetBuckets{},_}: False{}
     case Step{ResetPageStart{},_}: False{}
     case Step{ResetPageEnd{},_}: False{}

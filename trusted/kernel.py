@@ -544,6 +544,31 @@ def changed_tables(capture, record, nodes):
     return sorted(changed)
 
 
+def idle_growth(nodes, tokens):
+    """Return the pushes of the growth loops, which must be their whole body.
+
+    The model aborts where such a loop is entered, so these pushes never
+    run. Beside an update of several tables no other push is allowed.
+    """
+    idle = set()
+    for loop in nodes.values():
+        if loop["kind"] != 28:
+            continue
+        block = nodes[loop["right"]]
+        at = block["first"]
+        if block["kind"] != 11 or at == -1:
+            raise ValueError("invalid growth loop")
+        while at != -1:
+            push = nodes[at]
+            if push["kind"] != 20 or tokens[push["token"]] != "push" or at in idle:
+                raise ValueError("invalid growth loop")
+            idle.add(at)
+            at = push["next"]
+    if any(n["kind"] == 20 and tokens[n["token"]] == "push" and i not in idle for i, n in nodes.items()):
+        raise ValueError("unsupported growth beside several tables")
+    return idle
+
+
 def table_layout(field, nodes, tokens, types, writable=False, revision=False, record_owner=None, owners=(), keyed=False):
     """Derive stride, offsets and column ordinals from archived declarations."""
     outer = types[nodes[field]["type_id"]]
@@ -563,7 +588,8 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
             raise ValueError("invalid mutable row type")
     else:
         raise ValueError("invalid table reference")
-    append = any(n["kind"] == 20 and tokens[n["token"]] == "push"
+    idle = idle_growth(nodes, tokens) if keyed else ()
+    append = any(n["kind"] == 20 and tokens[n["token"]] == "push" and n["id"] not in idle
                  and nodes[n["first"]]["kind"] == 21 and nodes[n["first"]]["symbol"] == field
                  for n in nodes.values())
     record = types[array["element"]]
@@ -890,6 +916,10 @@ def audit_inputs(kernel, signature, capture, function, target):
                             or link or revision is not None or receiver is not None
                             or any(k in root for k in ("guarded_push", "emission", "row_argument", "walk"))):
         raise ValueError("invalid update of several tables")
+    # Each loop aborts the model if entered and traps in the quoted code.
+    loops = sum(n["kind"] == 28 for n in capture["nodes"]) if keyed is not None else 0
+    if type(root.get("idle_loops", 0)) is not int or root.get("idle_loops", 0) != loops:
+        raise ValueError("unlisted growth loop")
     slice_edit = False
     if revision is not None and (type(revision) is not int or not projected or root["results"] not in ([], [1], [5])
                                  or link or ("walk" in root and not root["results"])
