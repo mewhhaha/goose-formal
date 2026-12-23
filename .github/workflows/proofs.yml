@@ -5,21 +5,25 @@ on:
     types: [opened, synchronize, reopened, converted_to_draft, ready_for_review]
   push:
     branches: [main]
+  # Rebuild the tools and re-prove everything on main every night.
+  schedule:
+    - cron: '23 1 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: proofs-${{ github.event.pull_request.number || github.ref }}
+  group: proofs-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-  CHANGE_HEAD: ${{ github.event.pull_request.head.sha || github.event.after }}
+  BASE: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
+  CHANGE_HEAD: ${{ github.event.pull_request.head.sha || github.event.after || github.sha }}
   GOOSE_REVISION: 2ac92981326333b71a1e6b3c911c69171c149cca
   GOOSEW: ${{ github.workspace }}/goose-to-wasm/build/bin/goosew
   SELFHOST: ${{ github.workspace }}/goose-to-wasm/selfhost
-  GOOXEDO_JOBS: '3'
+  GOOXEDO_JOBS: '4'
   PYTHONUNBUFFERED: '1'
   CC: clang-18
 
@@ -29,9 +33,35 @@ defaults:
     working-directory: goose-formal
 
 jobs:
+  # Merging an up-to-date PR pushes the tree its own run just tested. Any
+  # error, other base or different tree falls through to the full gate.
+  proven:
+    name: Already proven
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      hit: ${{ steps.find.outputs.hit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: goose-formal
+          persist-credentials: false
+      - name: Look for the PR run that tested this exact tree on this base
+        id: find
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 tools/ci_proven.py
+
   readiness:
     name: Readiness
-    if: ${{ !(github.event_name == 'pull_request' && github.event.action != 'ready_for_review' && github.event.pull_request.draft == true) }}
+    needs: proven
+    if: ${{ !cancelled() && needs.proven.outputs.hit != 'true' && !(github.event_name == 'pull_request' && github.event.action != 'ready_for_review' && github.event.pull_request.draft == true) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     outputs:
@@ -39,6 +69,7 @@ jobs:
       tools: ${{ steps.bundle.outputs.digest }}
       compiler: ${{ steps.plan.outputs.compiler }}
       regression: ${{ steps.plan.outputs.regression }}
+      tree: ${{ steps.tree.outputs.tree }}
     steps:
       - &checkout
         name: Check out the proposed merge or pushed main commit and its history
@@ -63,13 +94,44 @@ jobs:
           python3 tests/ci_members.py
           python3 tests/ci_regression_test.py
           python3 tests/ci_gate.py
+          python3 tests/ci_proven.py
           python3 tools/ci_gate.py plan
-      - name: Build the pinned kernel and verify the Goosew fixed point concurrently
+      - name: Name the pinned tool builds by their inputs
+        id: pins
+        run: |
+          set -euo pipefail
+          inputs=$({ "$CC" --version; cat tools/ci-bend.sh tools/ci_bootstrap.sh; } | sha256sum | cut -d ' ' -f 1)
+          echo "key=tools-$ImageOS-$GOOSE_REVISION-$inputs" >> "$GITHUB_OUTPUT"
+      # Only runs on main can write a cache that other branches can read.
+      - name: Restore the pinned kernel and compiler builds
+        id: tools
+        if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ steps.pins.outputs.key }}
+          path: &tool_paths |
+            ${{ runner.temp }}/bend
+            ${{ runner.temp }}/bendtt
+            goose-to-wasm/build/bin
+            goose-to-wasm/build/toolchain.json
+      - name: Build or recheck the pinned kernel and Goosew fixed point
+        env:
+          CI_TOOLS_CACHED: ${{ steps.tools.outputs.cache-hit }}
         run: bash tools/ci_bootstrap.sh
+      - name: Keep the verified builds for later runs
+        if: steps.tools.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ steps.pins.outputs.key }}
+          path: *tool_paths
       - name: Build the extractor and check a real Wasm proof
         run: |
           python3 tools/ci_timing.py extractor make build/extract CC="$CC"
           python3 tools/ci_timing.py smoke make wasm
+      - name: Record the tested tree
+        id: tree
+        run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
       - name: Bind this toolchain to the tested trees
         id: bundle
         run: python3 tools/ci_toolchain.py pack "$RUNNER_TEMP/tools-bundle"
@@ -90,12 +152,12 @@ jobs:
   compiler_parts:
     name: ${{ matrix.shard }}
     needs: readiness
-    if: needs.readiness.result == 'success'
+    if: ${{ !cancelled() && needs.readiness.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     strategy:
       fail-fast: false
-      max-parallel: 10
+      max-parallel: 9
       matrix:
         shard: ${{ fromJSON(needs.readiness.outputs.compiler) }}
     env: &consumer
@@ -111,7 +173,6 @@ jobs:
       compiler_7: ${{ steps.shard.outputs.compiler_7 }}
       compiler_8: ${{ steps.shard.outputs.compiler_8 }}
       compiler_9: ${{ steps.shard.outputs.compiler_9 }}
-      compiler_10: ${{ steps.shard.outputs.compiler_10 }}
     steps:
       - *checkout
       - *setup
@@ -132,8 +193,8 @@ jobs:
 
   compiler:
     name: Compiler
-    needs: [readiness, compiler_parts]
-    if: &require_proofs always() && !(github.event_name == 'pull_request' && github.event.action != 'ready_for_review' && github.event.pull_request.draft == true)
+    needs: [proven, readiness, compiler_parts]
+    if: &require_proofs always() && needs.proven.outputs.hit != 'true' && !(github.event_name == 'pull_request' && github.event.action != 'ready_for_review' && github.event.pull_request.draft == true)
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env: *consumer
@@ -162,12 +223,12 @@ jobs:
   regression_parts:
     name: ${{ matrix.shard }}
     needs: readiness
-    if: needs.readiness.result == 'success'
+    if: ${{ !cancelled() && needs.readiness.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     strategy:
       fail-fast: false
-      max-parallel: 10
+      max-parallel: 11
       matrix:
         shard: ${{ fromJSON(needs.readiness.outputs.regression) }}
     env: *consumer
@@ -181,6 +242,7 @@ jobs:
       regression_examples_2: ${{ steps.shard.outputs.regression_examples_2 }}
       regression_examples_3: ${{ steps.shard.outputs.regression_examples_3 }}
       regression_examples_4: ${{ steps.shard.outputs.regression_examples_4 }}
+      regression_examples_5: ${{ steps.shard.outputs.regression_examples_5 }}
       regression_interfaces: ${{ steps.shard.outputs.regression_interfaces }}
     steps:
       - *checkout
@@ -189,6 +251,7 @@ jobs:
         id: shard
         env:
           CI_ROW_JOBS: '3'
+          CI_ARITHMETIC_JOBS: '4'
           SHARD: ${{ matrix.shard }}
         run: python3 tools/ci_timing.py "$SHARD" python3 tools/ci_gate.py run regression "$SHARD"
       - *transfer
@@ -196,7 +259,7 @@ jobs:
 
   regression:
     name: Regression
-    needs: [readiness, regression_parts]
+    needs: [proven, readiness, regression_parts]
     if: *require_proofs
     runs-on: ubuntu-24.04
     timeout-minutes: 360
@@ -272,3 +335,17 @@ jobs:
           for result in "$READY" "$COMPILER_PARTS" "$REGRESSION_PARTS" "$COMPILER" "$REGRESSION"; do
             test "$result" = success
           done
+      - name: Name the tested tree
+        working-directory: .
+        env:
+          TREE: ${{ needs.readiness.outputs.tree }}
+        run: |
+          set -euo pipefail
+          [[ "$TREE" =~ ^[0-9a-f]{40}$ ]]
+          echo "$GITHUB_SHA" > "$RUNNER_TEMP/proven"
+      # Merging this exact tree onto this base need not prove it again.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: proven-${{ env.BASE }}-${{ needs.readiness.outputs.tree }}
+          path: ${{ runner.temp }}/proven
+          retention-days: 7

@@ -3,8 +3,10 @@
 The project requires **Compiler**, **Regression** and **PR verification policy**
 before merging a ready PR. Contributors check this manually. GitHub does
 not enforce these results on main. Collaborators with write access can
-merge manually or push directly without waiting for verification. Every
-push to main triggers the full proof gate on the pushed commit.
+merge manually or push directly without waiting for verification. A push
+to main runs the full proof gate unless a PR run already passed it on the
+same tree and base. Every night a scheduled run rebuilds the tools and
+repeats the whole gate on main without using any cache.
 
 ## Draft feedback
 
@@ -26,20 +28,20 @@ fails on drafts. A successful feedback job cannot authorize a merge.
    the checked tree with the reviewed tree. Review changes to the workflow
    itself independently. The policy sees an event snapshot, not live state.
 3. Check the latest attempt of that run. Require actual success for
-   Readiness, all ten compiler and ten regression shards, Compiler,
+   Readiness, all nine compiler and eleven regression shards, Compiler,
    Regression and PR verification policy. Only draft feedback should be
-   skipped. Missing, skipped, cancelled or failed proof jobs cannot count.
+   skipped, along with the main-only **Already proven**. Missing, skipped, cancelled or failed proof jobs cannot count.
    Never combine jobs or artifacts across runs or attempts.
 4. Immediately before merging, recheck the live PR state, latest event,
    revisions and results. If anything changed, stop and require fresh
-   evidence. After merging, compare the actual main tree with the tested
-   tree and verify all 23 proof jobs on the push. Both PR-only jobs are
-   excluded on main.
+   evidence. After merging, check the push. **Already proven** either names
+   the PR run that tested this exact tree on this base, or all 23 proof jobs
+   must succeed on the push. Both PR-only jobs are excluded on main.
 
 ## Work and evidence
 
-The standard Ubuntu 24.04 jobs use three local proof workers each. At most
-ten compiler and ten regression jobs run concurrently. The final jobs can
+The standard Ubuntu 24.04 jobs use four local proof workers each. At most
+nine compiler and eleven regression jobs run concurrently. The final jobs can
 start independently as soon as their own inputs are complete. The compiler
 partition uses the elapsed time from the proof-directory log to the
 receipt log in [the serial run](https://github.com/mewhhaha/goose-formal/actions/runs/50703114353)
@@ -53,7 +55,11 @@ Both final jobs derive their expected assignments from the checked plan.
 
 * Readiness builds the pinned Goosew and BendTT releases concurrently.
   Both the fixed point and kernel checksum must pass before tool
-  publication. A one-day artifact contains the resulting tools.
+  publication. The verified builds are cached under the compiler revision,
+  C compiler, runner image and build scripts. A cached build must match the
+  same kernel checksum, compiler version and bootstrap report. GitHub lets
+  a PR read caches from main but not from other PRs. Nightly and manually
+  started runs always build again. A one-day artifact contains the resulting tools.
   Every consumer checks out the same sources, recomputes the run, attempt,
   workflow, revision and tree binding, verifies the digest from the producing
   job and checks each tool before use.
@@ -62,7 +68,8 @@ Both final jobs derive their expected assignments from the checked plan.
   checks on their assigned receipts. The final job verifies exact assignments
   and independently rebuilds the ordinary IR and Wasm. One job runs both
   interface levels and the four source-only writers, replay and negatives.
-  Up to two independent runtime oracles run together. All 49 follow-up
+  Up to four independent runtime oracles and four arithmetic checks run
+  together, each arithmetic check in its own process and directory. All 49 follow-up
   checks stay ordered after their runtime checks. The row suite checks
   three distinct member folders at a time and joins before the final fixture.
 * Each compiler job uses the hosted memory and region profile. It creates
@@ -81,6 +88,11 @@ Both final jobs derive their expected assignments from the checked plan.
   does the job generate the manifest and run the coverage and milestones.
   The queue, specialization and negative tests read those completed files
   concurrently. Every process must succeed and the receipts must stay fixed.
+* After every proof job succeeds on a ready PR, the policy job publishes
+  an artifact named for the tested base and tree. On a push to main,
+  [ci_proven.py](../tools/ci_proven.py) looks for that name. It accepts only
+  a successful run of this workflow for the PR whose merge produced the
+  pushed commit. A lookup failure or any mismatch runs the full gate.
 * Each matrix entry emits a distinct digest through an Actions job output.
   Both final jobs require the exact output and artifact sets for the current
   attempt. Partial reruns cannot borrow any results from earlier attempts.
