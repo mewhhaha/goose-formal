@@ -1196,9 +1196,12 @@ def different_comparison(work, folder):
 def compiler_runtime(name, folder):
     import after_walk
     import bitmap
+    import buffer_writers
     import control_words
     import decimal_compiled
     import events
+    import field_writers
+    import region_call
     import grow32
     import integer_slices
     import keywords
@@ -1516,6 +1519,12 @@ def compiler_runtime(name, folder):
         emission_calls.check(folder)
     elif name in decimal_compiled.CASES:
         decimal_compiled.check(folder)
+    elif name in buffer_writers.CASES:
+        buffer_writers.check(folder)
+    elif name in field_writers.CASES:
+        field_writers.check(folder)
+    elif name in region_call.CASES:
+        region_call.check(folder)
     elif name in list_links.CASES:
         list_links.check(folder)
     elif name in grow32.NAMES:
@@ -4093,11 +4102,13 @@ def core_checks(work):
     import forged_operands
     import linkage
     import private_loops
+    import field_order
     wasm_immediates.check(work)
     wasm_control.check(work)
     wasm_rules.check(work)
     forged_operands.check(work)
     linkage.check(work, GOOSEW)
+    field_order.check()
     private_loops.verify()
     select = work / "select"
     shutil.copytree(ROOT / "examples/select", select)

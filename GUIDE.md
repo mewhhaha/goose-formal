@@ -413,8 +413,8 @@ something these proofs derive.
 Both also have [proofs of their compiled code](docs/wasm.md#decimal-writers),
 for a buffer with enough free space.
 
-A separate plan covers three small callers: a prefix with a number, the
-name of a type, and a cache field. These three are source proofs only.
+A separate plan covers one small caller that writes a cache field. It is
+a source proof only.
 
 ```sh
 s=../goose-to-wasm/selfhost
