@@ -1,4 +1,5 @@
 """Check that every search is bounded by the table that it reads."""
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -17,7 +18,8 @@ SOURCE = """struct Row { kind: i64, link: i32 }
 struct Item { kind: i64, link: i32, extra: i64 }
 root struct Tree { rows: Row[>..], extra: i64[>..] }
 root struct Pool { items: Item[>..], rows: Row[>..] }
-struct Out { found: i64 }
+root struct Log { count: i64, items: Item[>..] }
+struct Out { found: i64, extra: i64 }
 
 fn rows(t: const Tree&, start: i64) -> i64 {
     var cur = start;
@@ -34,6 +36,17 @@ fn others(p: const Pool&, start: i64) -> i64 {
     while cur >= 0 && p.rows[cur].kind == 18 { cur = p.rows[cur].link; }
     return cur;
 }
+// Test one table and follow the links of another.
+fn gated(p: const Pool&, start: i64, key: i64) -> i64 {
+    var cur = start;
+    while cur >= 0 && p.items[key].kind == p.rows[cur].kind { cur = p.rows[cur].link; }
+    return cur;
+}
+// Copy each row before it is compared.
+fn copied(l: const Log&, kind: i64) -> i64 {
+    for item in l.items { if item.kind == kind { return item.extra; } }
+    return -1;
+}
 
 fn once(a: const Tree&, start: i64) -> i64 { return rows(a, rows(a, start)); }
 fn records(a: const Tree&, b: const Tree&, start: i64) -> i64 { return rows(b, rows(a, start)); }
@@ -41,6 +54,15 @@ fn swapped(a: const Tree&, b: const Tree&, start: i64) -> i64 { return rows(a, r
 fn types(a: const Tree&, p: const Pool&, start: i64) -> i64 { return items(p, rows(a, start)); }
 fn fields(p: const Pool&, start: i64) -> i64 { return others(p, items(p, start)); }
 fn nested(a: const Tree&, b: const Tree&, start: i64) -> i64 { return records(b, a, start); }
+fn tested(p: const Pool&, start: i64, key: i64) -> i64 { return gated(p, items(p, start), key); }
+fn copies(a: const Tree&, l: const Log&, start: i64) -> i64 { return copied(l, rows(a, start)); }
+fn publish(a: const Tree&, b: const Tree&, out: Out&, start: i64) -> bool {
+    let x = rows(a, start);
+    let y = rows(b, x);
+    if y < 0 { out.found = -1; return false; }
+    out.found = y;
+    return true;
+}
 fn writes(a: const Tree&, b: const Tree&, out: Out&, start: i64) { out.found = rows(b, rows(a, start)); }
 """
 # Each bound is an argument slot and a table field of its record. An outer
@@ -52,7 +74,66 @@ WALKS = {
     "types": ([1, 0], [[1, 0], [0, 0]]),
     "fields": ([0, 1], [[0, 1], [0, 0]]),
     "nested": ([1, 0], [[1, 0], [0, 0]]),
+    "tested": ([0, 1], [[0, 1], [0, 0]]),
+    "copies": ([1, 1], [[1, 1], [0, 0]]),
 }
+UNSUPPORTED = {"writes": "table access in an update", "publish": "several table walks need a read-only query"}
+
+
+def chain(n, *extra):
+    """Every row links to the next. The last row has another kind."""
+    return [[18, i + 1, *extra] if i < n - 1 else [17, 0, *extra] for i in range(n)]
+
+
+# Run each search past the end of the other table and past ten visits.
+RUNS = {
+    "once": [([chain(20), 0], 19)],
+    "records": [([chain(3), chain(20), 0], 19), ([chain(20), chain(3), 0], None), ([chain(20), chain(20), 19], 19)],
+    "types": [([chain(3), chain(20), 0], 19), ([chain(20), chain(3), 17], None)],
+    "fields": [([chain(3), chain(20), 0], 19), ([chain(20), chain(20), 0], 19)],
+    "tested": [([chain(3), chain(20), 0, 0], 19), ([chain(20), chain(25), 0, 19], 19), ([chain(3), [[18, 0]] * 3, 0, 0], None)],
+    "copies": [([chain(18), chain(20, 77), 0], 77), ([chain(2), chain(3, 77), 0], -1)],
+}
+
+
+def compared(source, name, cases):
+    """Run the source and the Wasm interpreter on concrete tables."""
+    output = subprocess.check_output([ROOT / "gooxedo", "goals", source, name, "--library", "--wasm", "-O2"], text=True)
+    path = Path(output.splitlines()[-1])
+    target = (path / "Target.bend").read_text()
+    at = target.index("\nlaw execution:")
+    runner = "walk_tables" if name != "once" else "walk"
+    assert f"W.{runner}(code()" in target[at:], name
+    # The unfinished goals are not needed to evaluate both sides.
+    (path / "Target.bend").write_text(target[:at] + "\n")
+    addresses = target[target.index("def inputs("):].splitlines()[0].count(": Nat")
+    lines = []
+    for args, wanted in cases:
+        source_args = ", ".join(literal(a) for a in args)
+        pointers = ", ".join(f"{4096 * i}n" for i in range(1, addresses - sum(type(a) is int for a in args) + 1))
+        last = f", {literal(args[0])}" if runner == "walk" else ""
+        lines.append(f"[W.{runner}(T.code(), T.inputs({source_args}, {pointers}), 64n{last}), "
+                     f"G.eval(C.tree(), C.inputs({source_args}), S.Exact{{}})] == [{answer(wanted)}, {answer(wanted)}]")
+    laws = "\n".join(f"law run{i}:\n  {{{line} : List<&2, S.Value>}}\n\ndef run{i}():\n  {{==}}\n" for i, line in enumerate(lines))
+    (path / "Runs.bend").write_text("""import Base
+import ./Semantics.bend as S
+import ./Goose.bend as G
+import ./Capture.bend as C
+import ./Wasm.bend as W
+import ./Target.bend as T
+
+""" + laws)
+    subprocess.run(["bend", "Runs.bend"], cwd=path, check=True, stdout=subprocess.DEVNULL)
+    shutil.rmtree(path)
+    return len(cases)
+
+
+def literal(value):
+    return f"{value}n" if type(value) is int else "[" + ", ".join(map(literal, value)) + "]"
+
+
+def answer(value):
+    return "S.Fault{}" if value is None else "S.boundary(True{}, 0n)" if value < 0 else f"S.word({value}n)"
 
 
 def bounds(compiler):
@@ -65,20 +146,23 @@ def bounds(compiler):
             function = capture.capture_root(ir, roots[name]).evidence["functions"][0]
             assert (function["walk"], function.get("walks")) == (walk, walks), (name, function)
             subprocess.run([ROOT / "gooxedo", "model", source, name, "--library"], check=True, stdout=subprocess.DEVNULL)
-        try:
-            capture.capture_root(ir, roots["writes"])
-        except ValueError as exc:
-            assert "table access in an update" in str(exc), exc
-        else:
-            raise AssertionError("accepted two searches below a write")
-        for key in ("revision", "receiver", "writer", "extension"):
+        for name, why in UNSUPPORTED.items():
+            try:
+                capture.capture_root(ir, roots[name])
+            except ValueError as exc:
+                assert why in str(exc), (name, exc)
+            else:
+                raise AssertionError(f"accepted {name}")
+        with ThreadPoolExecutor(int(os.environ.get("GOOXEDO_JOBS", os.cpu_count()))) as pool:
+            count = sum(pool.map(lambda case: compared(source, *case), RUNS.items()))
+        for key in ("revision", "receiver", "writer", "extension", "append_field"):
             try:
                 capture.walk_parameters({**function, key: 0})
             except ValueError as exc:
                 assert "read-only query" in str(exc), exc
             else:
                 raise AssertionError(f"accepted two search limits with {key}")
-    print("Bound", len(WALKS), "callers to the tables of their arguments")
+    print("Bound", len(WALKS), "callers to the tables of their arguments and compared", count, "runs")
 
 
 def changed_receipts(folder, receipt):

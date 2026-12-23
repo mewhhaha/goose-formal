@@ -189,7 +189,8 @@ def array_path(folder):
     ], "published")
     reject_wasm(folder, receipt, [
         ("ignore a direct write", "4106714100460541000b2108", "4104714100460541000b2108"),
-        ("treat a mutable symbol as constant", "420a834200", "4208834200"),
+        ("treat a global symbol as constant", "420a834200", "4208834200"),
+        ("treat a mutable symbol as constant", "420a834200", "4202834200"),
         ("report a missing path as found", "370300410021040c000b20040b", "370300410121040c000b20040b"),
         ("publish into the program", "200241900210fd1741e5016a410810fd1721072006ac210c",
          "200041900210fd1741e5016a410810fd1721072006ac210c"),

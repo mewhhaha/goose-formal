@@ -262,7 +262,7 @@ def walk_parameters(function):
             and len({tuple(w) for w in walks}) == len(walks), "expected distinct table walks")
     require(function["results"] and all(function.get(k) is None for k in (
         "revision", "receiver", "link", "emission", "writer", "reference", "fold", "descent", "extension",
-        "guarded_push", "row_argument", "span", "offset_ref")), "several table walks need a read-only query")
+        "guarded_push", "append_field", "row_argument", "span", "offset_ref")), "several table walks need a read-only query")
     return [walk_parameter({**function, "walk": w}) for w in walks]
 
 

@@ -24,7 +24,7 @@ def whole(s: Nat, imm: Bool) -> S.Value:
 def constant(slice: Bool, below: Bool, fact: Bool, stable: Bool, +s: Nat) -> S.Value:
   Bool.pick(S.Value,Bool.and(slice,below),S.within(fact,whole(s,stable)),whole(s,False{}))
 
-# Only a slice (kind 6) that is neither mutable (2) nor global (8)
+# Only a slice (kind 6) that is neither global (2) nor mutable (8)
 # can be immutable. A symbol without a type has no type row to read.
 def typed(fixed: Bool, neg: Bool, inside: Bool, slice: Bool, below: Bool, fact: Bool, stable: Bool, +s: Nat) -> S.Value:
   Bool.pick(S.Value,Bool.and(fixed,Bool.not(neg)),S.within(inside,constant(slice,below,fact,stable,s)),whole(s,False{}))

@@ -631,10 +631,12 @@ finite budget. A cycle can run forever in the raw Wasm.
 A read-only caller can search several tables. The capture lists every
 table that bounds a search, as an argument slot and a field. With more
 than one, the theorem uses `W.walk_tables`. It gives each loop one
-visit per row of the table that the loop itself reads through a record
-in the current frame. This choice cannot make a wrong result provable,
-since a loop that runs out of visits traps. A wrong table would only
-make the theorem fail. The [two-table caller](../examples/table_budgets/budgets.goose)
+visit per row, plus a final test, of the last table that the loop body
+reads through a record that stays in one local. That read loads the next
+link. A loop without such a table gets 10 visits. This choice cannot
+make a wrong result provable, since a loop that runs out of visits
+traps. With a budget from the wrong table, the caller is still
+captured but its theorem is false and has no proof. The [two-table caller](../examples/table_budgets/budgets.goose)
 passes the endpoint in one table to a search in another. Its
 [Wasm proof](../src/TableWalksMachine.bend) covers tables of unrelated
 lengths, cycles in either one, and both exits of each loop. Check it
