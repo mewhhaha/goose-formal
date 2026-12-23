@@ -7190,6 +7190,108 @@ class Projection:
         params = list(chain(self.nodes, fn["first"]))
         return value["kind"] == 17 and pos < len(params) and value["symbol"] == params[pos]["symbol"]
 
+    def promoted(self, i, target, scope):
+        """Convert an operand to the wider type at which the checker compares or adds it."""
+        n = row(self.nodes, i)
+        ty = n["type_id"]
+        if n["kind"] == 12 and ty in (2, 3):
+            self.record(n)
+            require(n["coerced_type"] == n["captures"] == -1 and 0 <= n["integer"] < 1 << (TYPES[ty][3] - 1),
+                    "expected a nonnegative literal of the narrow type")
+            return f"G.Integer{{{n['integer']}n}}"
+        value = self.term(i, scope)
+        if ty == target and ty not in (2, 3):
+            return value
+        if ty in (6, 7, 8):
+            return f"G.WidenUnsigned{{{TYPES[ty][3]}n, {TYPES[target][3]}n, {value}}}"
+        if ty in (2, 3):
+            value = f"G.Widen{TYPES[ty][3]}{{{value}}}"
+        return f"G.Widen32{{{value}}}" if target == 5 else value
+
+    def integer_term(self, n, t, scope):
+        """Integer operations at narrow widths, mixed operands and the casts between them.
+
+        Every result is exact. An overflow or a value outside the target
+        type is a fault. Returns None for the forms handled elsewhere.
+        """
+        nodes, k, ty = self.nodes, n["kind"], n["type_id"]
+        if k not in (18, 19, 45) or n["left"] < 0:
+            return None
+        a = row(nodes, n["left"])["type_id"]
+
+        def term(i):
+            return self.term(i, scope)
+
+        if k == 18:
+            if a != ty or (n["integer"], ty) not in ((22, 4), (48, 4), (48, 6), (48, 7)):
+                return None
+            require(n["integer"] == t["kind"] and t["text"] == ("-" if n["integer"] == 22 else "~")
+                    and all(n[key] == -1 for key in ("symbol", "first", "right", "third", "aux")),
+                    "expected a built-in integer negation or complement")
+            if n["integer"] == 22:
+                return f"G.Compute32{{S.Minus{{}}, G.Integer{{0n}}, {term(n['left'])}}}"
+            width = TYPES[ty][3]
+            return f"G.Binary{{S.BitXor{{{width}n}}, {term(n['left'])}, G.Literal32{{{payloads((1 << width) - 1)}}}}}"
+        if k == 45:
+            wraps = bool(n["flags"] & 512)
+            form = {(4, 4, False): "{0}", (5, 5, False): "{0}",
+                    (4, 9, True): "G.Widen32{{{0}}}",
+                    (4, 9, False): "G.Widen32{{G.CheckedSigned{{31n, {0}}}}}",
+                    (4, 8, False): "G.CheckedSigned{{31n, {0}}}",
+                    (5, 4, True): "G.Narrow{{32n, {0}}}",
+                    (9, 4, False): "G.Narrow{{32n, G.CheckedSigned{{31n, {0}}}}}",
+                    (6, 4, False): "G.WidenUnsigned{{8n, 32n, {0}}}",
+                    (7, 4, False): "G.WidenUnsigned{{16n, 32n, {0}}}",
+                    (2, 5, False): "G.Widen32{{G.Widen8{{{0}}}}}",
+                    (3, 5, False): "G.Widen32{{G.Widen16{{{0}}}}}",
+                    (5, 2, False): "G.CastInt{{7n, {0}}}",
+                    (5, 3, False): "G.CastInt{{15n, {0}}}"}.get((a, ty, wraps))
+            if form is None:
+                return None
+            require(n["symbol"] == -1, "expected a built-in integer cast")
+            return form.format(term(n["left"]))
+        b, aux, op = row(nodes, n["right"])["type_id"], n["aux"], t["text"]
+        built_in = n["symbol"] == n["first"] == n["third"] == -1 and n["integer"] == t["kind"]
+        if op == "+" and (a, b, ty) == (6, 6, 6):
+            require(built_in and n["integer"] == 21 and aux == 6, "expected a u8 sum")
+            return f"G.Binary{{S.WrapAdd{{8n}}, {term(n['left'])}, {term(n['right'])}}}"
+        if op in ("+", "-") and (a, b, ty) == (5, 6, 5):
+            require(built_in and n["integer"] == (21 if op == "+" else 22) and aux == 5, "expected an i64 sum with a u8")
+            self.arithmetic = True
+            return (f"G.Compute{{S.{'Plus' if op == '+' else 'Minus'}{{}}, False{{}}, {term(n['left'])}, "
+                    f"{self.promoted(n['right'], 5, scope)}}}")
+        if a == b == ty and (op, ty) in (("&", 7), ("|", 4), ("^", 4), ("^", 5)):
+            name, code = {"&": ("BitAnd", 49), "|": ("BitOr", 50), "^": ("BitXor", 51)}[op]
+            require(built_in and n["integer"] == code and aux == ty, "expected equal-width integer operands")
+            return f"G.Binary{{S.{name}{{{TYPES[ty][3]}n}}, {term(n['left'])}, {term(n['right'])}}}"
+        if op in ("<<", ">>") and ty == a == 4:
+            count = row(nodes, n["right"])
+            self.record(count)
+            require(built_in and n["integer"] == (43 if op == "<<" else 44) and aux == 4 and count["kind"] == 12
+                    and count["type_id"] == 5 and count["coerced_type"] == count["captures"] == -1
+                    and 0 <= count["integer"] < 32, "expected a constant i32 shift")
+            count = f"G.Integer{{{count['integer']}n}}"
+            if op == "<<":
+                return f"G.Binary{{S.ShiftLeft{{32n}}, {term(n['left'])}, {count}}}"
+            # Shift the sign-extended word and keep its low half.
+            return f"G.Narrow{{32n, G.SignedShr{{G.Widen32{{{term(n['left'])}}}, {count}}}}}"
+        if op not in OPS or op in ("&&", "||") or ty != 1:
+            return None
+        bound = aux == a == 4 and b == 5 and op in ("<", ">", "<=")
+        mixed = aux == 5 and {a, b} <= {3, 4, 5, 7} and (a, b) != (5, 5) and (4 not in (a, b) or 5 in (a, b))
+        if not (bound or mixed or a == b == aux and aux in (2, 3, 7)):
+            return None
+        require(built_in and n["integer"] == 37 + ("==", "!=", "<", ">", "<=", ">=").index(op),
+                "expected a built-in integer comparison")
+        if bound:
+            # The negated literal keeps its i64 type. Compare its low word.
+            return f"G.Binary{{S.Signed{OPS[op]}32{{}}, {term(n['left'])}, {self.low_literal(n['right'])}}}"
+        target = 7 if aux == 7 else 4 if aux in (2, 3) else 5
+        signed = op not in ("==", "!=") and target != 7
+        name = ("Signed" if signed else "") + OPS[op] + ("32" if signed and target == 4 else "")
+        return (f"G.Binary{{S.{name}{{}}, {self.promoted(n['left'], target, scope)}, "
+                f"{self.promoted(n['right'], target, scope)}}}")
+
     def term(self, i, scope, *, shift_count=False, forward=None, tail=False, updating=None, compact=False):
         nodes, bindings = self.nodes, self.bindings
 
@@ -7231,6 +7333,8 @@ class Projection:
                 and (ty in TYPES or (k in (20, 26) and ty in self.products)
                      or (k == 23 and mutable_bytes(row(self.types, ty)) and byte_view(row(self.types, ty)))),
                 f"unsupported type or coercion at node {i}")
+        if (value := self.integer_term(n, t, scope)) is not None:
+            return value
         if k == 26 and ty in self.products:
             label = row(nodes, n["left"])
             self.record(label)

@@ -612,6 +612,14 @@ def widen16(v: Value) -> Value:
     case _:
       Fault{}
 
+# An i8 is widened to i32 in the same way.
+def widen8(v: Value) -> Value:
+  match v:
+    case Good{Int{8n, n}}:
+      word(B.extend(7n, 24n, n))
+    case _:
+      Fault{}
+
 # I32 fields carry their unsigned representation until a signed
 # operation interprets the sign bit. Widening preserves the signed value.
 def widen32(v: Value) -> Value:
@@ -716,6 +724,27 @@ def fits32(v: Value) -> Bool:
       Bool.or(Bool.not(Z.high(31n,x)),Nat.is_eq(B.extend(31n,32n,B.low(32n,x)),x))
     case _:
       False{}
+
+# An i64 fits a signed integer of 1+k bits when it is a nonnegative
+# number below 2^k, or when sign extension of its low bits restores it.
+def fits_int(+k: Nat, v: Value) -> Bool:
+  match v:
+    case Good{Word{+x}}:
+      Bool.or(Bool.not(Z.high(k,x)),Nat.is_eq(B.extend(k,Nat.sub(63n,k),B.low(1n+k,x)),x))
+    case _:
+      False{}
+
+def int_low(width: Atom, value: Atom) -> Value:
+  match width value:
+    case Word{+w} Word{x}: Good{Int{w,B.low(w,x)}}
+    case _ _: Fault{}
+
+def cast_int(policy: Policy, +k: Nat, +v: Value) -> Value:
+  match policy:
+    case Exact{}:
+      within(fits_int(k,v),apply(~int_low,word(1n+k),v))
+    case Modulo{m}:
+      apply(~int_low,word(1n+k),v)
 
 def cast32(policy: Policy, +v: Value) -> Value:
   match policy:
@@ -1810,6 +1839,18 @@ def with_flags(op: Op, a: Nat, xs: List<&2,Bool>) -> Value:
       Good{Flags{B.intersect(B.digits(32n,a),B.truncate(32n,xs))}}
     case BitOr{32n}:
       Good{Flags{B.union(B.digits(32n,a),B.truncate(32n,xs))}}
+    case BitXor{8n}:
+      word(B.value(B.xor(B.digits(8n,a),B.truncate(8n,xs))))
+    case BitXor{16n}:
+      word(B.value(B.xor(B.digits(16n,a),B.truncate(16n,xs))))
+    case SignedLt32{}:
+      bit(B.signed_below(B.digits(32n,a),B.truncate(32n,xs),False{}))
+    case SignedLe32{}:
+      bit(B.signed_below(B.digits(32n,a),B.truncate(32n,xs),True{}))
+    case SignedGt32{}:
+      bit(Bool.not(B.signed_below(B.digits(32n,a),B.truncate(32n,xs),True{})))
+    case SignedGe32{}:
+      bit(Bool.not(B.signed_below(B.digits(32n,a),B.truncate(32n,xs),False{})))
     case Multiply{32n}:
       Good{Flags{B.digits(32n,by_literal(32n,a,xs))}}
     case Multiply{64n}:

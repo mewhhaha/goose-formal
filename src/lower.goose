@@ -1210,6 +1210,171 @@ fn relative_bound(n: Node) -> bool {
     return (n.kind == N_INDEX || n.kind == N_SLICE) && (n.flags & (F_FROM_END | F_TO_END)) != 0;
 }
 
+// The bit width of an integer type, or zero.
+fn integer_width(ty: i64) -> i64 {
+    if ty >= I8 && ty <= I64 { return 8 << (ty - I8); }
+    if ty >= U8 && ty <= U64 { return 8 << (ty - U8); }
+    return 0;
+}
+
+// Convert an operand to the wider type at which the checker compares or
+// adds it. Narrow signed fields keep their own width until they widen.
+recursive fn emit_promoted(c: Context, id: i64, target: i64, work: Work&, out: u8[>..]&) {
+    let from = c.ir.nodes[id].ty;
+    if from == target && from != I8 && from != I16 { expr(c, id, work, out); return; }
+    if from >= U8 && from < U64 { out.append("S.widen_unsigned("); }
+    else if from == I32 || target == I64 { out.append("S.widen32("); }
+    if from == I8 { out.append("S.widen8("); }
+    if from == I16 { out.append("S.widen16("); }
+    expr(c, id, work, out);
+    if from == I8 || from == I16 { out.push(')'); }
+    if (from >= U8 && from < U64) || from == I32 || target == I64 { out.push(')'); }
+}
+
+// A literal beside an i8 or i16 has its value at the comparison width.
+recursive fn emit_compared(c: Context, id: i64, target: i64, work: Work&, out: u8[>..]&) {
+    let n = c.ir.nodes[id];
+    if n.kind == N_INTEGER && (n.ty == I8 || n.ty == I16) {
+        if n.coerced >= 0 || n.integer < 0 || n.integer >= 1 << (integer_width(n.ty) - 1) {
+            reject(c.ir, n, "expected a nonnegative literal of the narrow type");
+        }
+        out.append(str("S.word(", n.integer, "n)"));
+    } else { emit_promoted(c, id, target, work, out); }
+}
+
+// Integer operations at the narrow widths, mixed operands and the casts
+// between them. Each result is exact, and any overflow is a fault.
+recursive fn emit_integer(c: Context, id: i64, work: Work&, out: u8[>..]&) -> bool {
+    let ir = c.ir;
+    let n = ir.nodes[id];
+    if n.left < 0 { return false; }
+    let a = ir.nodes[n.left].ty;
+    if n.kind == N_UNARY && n.symbol < 0 && n.right < 0 && n.third < 0 && n.first < 0 && n.aux < 0 && a == n.ty {
+        if n.integer == 22 && n.ty == I32 {
+            out.append("S.calculate_at(31n, S.Minus{}, False{}, S.Exact{}, S.word(0n), ");
+            expr(c, n.left, work, out); out.push(')');
+            return true;
+        }
+        if n.integer == 48 && (n.ty == I32 || n.ty == U8 || n.ty == U16) {
+            out.append(str("S.binary(S.BitXor{", integer_width(n.ty), "n}, S.Exact{}, "));
+            expr(c, n.left, work, out);
+            out.append(if n.ty == I32 { ", S.literal32([127n,127n,127n,127n,15n]))" }
+                       else if n.ty == U16 { ", S.literal32([127n,127n,3n]))" } else { ", S.literal32([127n,1n]))" });
+            return true;
+        }
+        return false;
+    }
+    if n.kind == N_CAST && n.symbol < 0 {
+        let wraps = (n.flags & F_WRAPPING_CAST) != 0;
+        if a == n.ty && (a == I32 || a == I64) && !wraps { expr(c, n.left, work, out); return true; }
+        if n.ty == U64 && a == I32 {
+            // Sign extension. A checked cast first requires a clear sign bit.
+            out.append(if wraps { "S.widen32(" } else { "S.widen32(S.checked_signed(S.Exact{}, 31n, " });
+            expr(c, n.left, work, out);
+            out.append(if wraps { ")" } else { "))" });
+            return true;
+        }
+        if n.ty == U32 && a == I32 && !wraps {
+            out.append("S.checked_signed(S.Exact{}, 31n, "); expr(c, n.left, work, out); out.push(')');
+            return true;
+        }
+        if n.ty == I32 && a == I64 && wraps {
+            out.append("S.apply(~S.narrow, S.word(32n), "); expr(c, n.left, work, out); out.push(')');
+            return true;
+        }
+        if n.ty == I32 && a == U64 && !wraps {
+            out.append("S.apply(~S.narrow, S.word(32n), S.checked_signed(S.Exact{}, 31n, ");
+            expr(c, n.left, work, out); out.append("))");
+            return true;
+        }
+        if n.ty == I32 && (a == U8 || a == U16) && !wraps {
+            out.append("S.widen_unsigned("); expr(c, n.left, work, out); out.push(')');
+            return true;
+        }
+        if n.ty == I64 && (a == I8 || a == I16) && !wraps {
+            emit_promoted(c, n.left, I64, work, out);
+            return true;
+        }
+        if (n.ty == I8 || n.ty == I16) && a == I64 && !wraps {
+            out.append(str("S.cast_int(S.Exact{}, ", integer_width(n.ty) - 1, "n, "));
+            expr(c, n.left, work, out); out.push(')');
+            return true;
+        }
+        return false;
+    }
+    if n.kind != N_BINARY || n.symbol >= 0 || n.right < 0 { return false; }
+    let b = ir.nodes[n.right].ty;
+    if n.integer == 21 && n.ty == U8 && n.aux == U8 && a == U8 && b == U8 {
+        out.append("S.binary(S.WrapAdd{8n}, S.Exact{}, ");
+        expr(c, n.left, work, out); out.append(", "); expr(c, n.right, work, out); out.push(')');
+        return true;
+    }
+    if (n.integer == 21 || n.integer == 22) && n.ty == I64 && n.aux == I64 && a == I64 && b == U8 {
+        work.arithmetic = true;
+        out.append(if n.integer == 21 { "S.calculate(S.Plus{}, " } else { "S.calculate(S.Minus{}, " });
+        out.append("False{}, S.Exact{}, ");
+        expr(c, n.left, work, out); out.append(", ");
+        emit_promoted(c, n.right, I64, work, out); out.push(')');
+        return true;
+    }
+    if n.ty == n.aux && a == n.ty && b == n.ty &&
+       ((n.integer == 49 && n.ty == U16) || (n.integer == 50 && n.ty == I32) || (n.integer == 51 && (n.ty == I32 || n.ty == I64))) {
+        let op = if n.integer == 49 { "BitAnd" } else if n.integer == 50 { "BitOr" } else { "BitXor" };
+        out.append(str("S.binary(S.", op, "{", integer_width(n.ty), "n}, S.Exact{}, "));
+        expr(c, n.left, work, out); out.append(", "); expr(c, n.right, work, out); out.push(')');
+        return true;
+    }
+    if (n.integer == 43 || n.integer == 44) && n.ty == I32 && n.aux == I32 && a == I32 {
+        let count = ir.nodes[n.right];
+        if count.kind != N_INTEGER || count.ty != I64 || count.coerced >= 0 || count.integer < 0 || count.integer >= 32 {
+            reject(ir, n, "expected a constant i32 shift");
+        }
+        if n.integer == 43 { out.append("S.binary(S.ShiftLeft{32n}, S.Exact{}, "); expr(c, n.left, work, out); }
+        else {
+            // Shift the sign-extended word and keep its low half.
+            out.append("S.apply(~S.narrow, S.word(32n), S.apply(~S.shr_signed, S.widen32(");
+            expr(c, n.left, work, out); out.push(')');
+        }
+        out.append(str(", S.word(", count.integer, if n.integer == 43 { "n))" } else { "n)))" }));
+        return true;
+    }
+    if n.integer < 37 || n.integer > 42 || n.ty != BOOL { return false; }
+    let order = n.integer - 37;
+    if n.aux == I32 && a == I32 && b == I64 && order >= 2 && order < 5 {
+        // The negated literal keeps its i64 type. Compare its low word.
+        out.append(if order == 2 { "S.binary(S.SignedLt32{}" } else if order == 3 { "S.binary(S.SignedGt32{}" }
+                   else { "S.binary(S.SignedLe32{}" });
+        out.append(", S.Exact{}, ");
+        expr(c, n.left, work, out); out.append(", ");
+        emit_low(ir, ir.nodes[n.right], out); out.push(')');
+        return true;
+    }
+    if n.aux == I8 || n.aux == I16 {
+        if a != n.aux || b != n.aux { return false; }
+    } else if n.aux == I64 {
+        let left = a == I64 || a == I16 || a == U16;
+        let right = b == I64 || b == I16 || b == U16;
+        let mixed = (a == I32 && b == I64) || (a == I64 && b == I32);
+        if !mixed && (!left || !right || (a == I64 && b == I64)) { return false; }
+    } else if n.aux != U16 || a != U16 || b != U16 { return false; }
+    if n.aux == U16 {
+        out.append(if order == 0 { "S.binary(S.Eq{}" } else if order == 1 { "S.binary(S.Ne{}" }
+                   else if order == 2 { "S.binary(S.Lt{}" } else if order == 3 { "S.binary(S.Gt{}" }
+                   else if order == 4 { "S.binary(S.Le{}" } else { "S.binary(S.Ge{}" });
+    } else {
+        out.append(if order == 0 { "S.binary(S.Eq" } else if order == 1 { "S.binary(S.Ne" }
+                   else if order == 2 { "S.binary(S.SignedLt" } else if order == 3 { "S.binary(S.SignedGt" }
+                   else if order == 4 { "S.binary(S.SignedLe" } else { "S.binary(S.SignedGe" });
+        // Narrow fields compare as i32, everything else here as i64.
+        out.append(if order >= 2 && n.aux < I32 { "32{}" } else { "{}" });
+    }
+    out.append(", S.Exact{}, ");
+    let at = if n.aux == U16 { U16 } else if n.aux < I32 { I32 } else { I64 };
+    emit_compared(c, n.left, at, work, out); out.append(", ");
+    emit_compared(c, n.right, at, work, out); out.push(')');
+    return true;
+}
+
 recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect: bool = false,
                   shift_count: bool = false, updating: i64 = -1, compact: bool = false) {
     let ir = c.ir;
@@ -1219,6 +1384,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
     if n.kind == N_BINARY && (n.left < 0 || n.right < 0 || n.third != -1 || n.first != -1 || n.symbol != -1) {
         reject(ir, n, "expected two operands for a built-in binary expression");
     }
+    if (n.kind == N_UNARY || n.kind == N_BINARY || n.kind == N_CAST) && emit_integer(c, id, work, out) { return; }
     if n.kind == N_STRING && n.token >= 0 && ir.tokens[n.token].literal_len >= 0 &&
        ir.types[n.ty].kind == 6 && ir.types[n.ty].element == U8 {
         work.memory = true;

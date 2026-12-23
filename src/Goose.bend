@@ -106,7 +106,10 @@ type Expr is Data:
   Ordered{operand: Expr}
   WrapI8{operand: Expr}
   WrapI16{operand: Expr}
+  Widen8{operand: Expr}
   Widen16{operand: Expr}
+  # A checked i64 conversion to a signed integer of 1+top bits.
+  CastInt{top: Nat, operand: Expr}
   Cast32{operand: Expr}
   Widen32{operand: Expr}
   CheckedSigned{positive_bits: Nat, operand: Expr}
@@ -455,6 +458,10 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.wrap_i8(execute(x, env, policy))
     case WrapI16{x}:
       S.wrap_i16(execute(x, env, policy))
+    case Widen8{x}:
+      S.widen8(execute(x, env, policy))
+    case CastInt{k, x}:
+      S.cast_int(policy,k,execute(x, env, policy))
     case Widen16{x}:
       S.widen16(execute(x, env, policy))
     case Cast32{x}:
@@ -604,6 +611,10 @@ def expands(e: Expr, +fixed: Bool, +tables: Bool) -> Bool:
     case WrapI8{operand}:
       expands(operand,fixed,tables)
     case WrapI16{operand}:
+      expands(operand,fixed,tables)
+    case Widen8{operand}:
+      expands(operand,fixed,tables)
+    case CastInt{k, operand}:
       expands(operand,fixed,tables)
     case Widen16{operand}:
       expands(operand,fixed,tables)
@@ -764,115 +775,114 @@ def unfold(+n: Nat, +scoped: Bool, e: Expr, +env: Env) -> Expr:
       Abort{}
     case 1n+ +k Ranked{record,keys,links,+body}:
       +owner = lookup(env,record)
-      +tree = descend(S.visits(S.member(owner,keys)),S.visits(S.member(owner,links)),body)
-      # A single copy with calls to the current rank cut off tells us
-      # whether a dynamic iteration is left after plugging in its links.
-      Bool.pick(Expr,needs_expansion(plug(body,0n,Abort{}),False{}),unfold(k,True{},tree,env),tree)
-    case _ Each{+src, item, index, acc, body, finish}:
-      iteration(lookup(env,src),src,item,index,acc,unfold(n,scoped,body,env),unfold(n,scoped,finish,env))
-    case _ Update{symbol, ordinal, value}:
-      Update{symbol, ordinal, unfold(n,scoped,value,env)}
-    case _ Length{slice}:
-      Length{unfold(n,scoped,slice,env)}
-    case _ Index{slice, at}:
-      Index{unfold(n,scoped,slice,env), unfold(n,scoped,at,env)}
-    case _ Column{table, address}:
-      Column{unfold(n,scoped,table,env), unfold(n,scoped,address,env)}
-    case _ Endpoint{left, right}:
-      Endpoint{unfold(n,scoped,left,env), unfold(n,scoped,right,env)}
-    case _ Limit{view, sum}:
-      Limit{unfold(n,scoped,view,env), unfold(n,scoped,sum,env)}
-    case _ Slice{slice, bounds}:
-      Slice{unfold(n,scoped,slice,env), unfold(n,scoped,bounds,env)}
-    case _ While{limit, data, op, byte}:
-      While{unfold(n,scoped,limit,env), unfold(n,scoped,data,env), op, byte}
-    case _ Advance{record, amount}:
-      Advance{unfold(n,scoped,record,env), unfold(n,scoped,amount,env)}
-    case _ Append{buffer, bytes}:
-      Append{unfold(n,scoped,buffer,env), unfold(n,scoped,bytes,env)}
-    case _ RowCell{x, y}:
-      RowCell{unfold(n,scoped,x,env), unfold(n,scoped,y,env)}
-    case _ PushRow{x, y}:
-      PushRow{unfold(n,scoped,x,env), unfold(n,scoped,y,env)}
-    case _ Revise{x, y}:
-      Revise{unfold(n,scoped,x,env), unfold(n,scoped,y,env)}
-    case _ Resize{x, y}:
-      Resize{unfold(n,scoped,x,env), unfold(n,scoped,y,env)}
-    case _ Linked{x, y}:
-      Linked{unfold(n,scoped,x,env), unfold(n,scoped,y,env)}
-    case _ Push{buffer, byte}:
-      Push{unfold(n,scoped,buffer,env), unfold(n,scoped,byte,env)}
-    case _ StoreByte{buffer, change}:
-      StoreByte{unfold(n,scoped,buffer,env), unfold(n,scoped,change,env)}
-    case _ Unsigned{operand}:
-      Unsigned{unfold(n,scoped,operand,env)}
-    case _ Narrow{width, operand}:
-      Narrow{width, unfold(n,scoped,operand,env)}
-    case _ CheckedNarrow{width, operand}:
-      CheckedNarrow{width, unfold(n,scoped,operand,env)}
-    case _ Shr{operand, count}:
-      Shr{unfold(n,scoped,operand,env), unfold(n,scoped,count,env)}
-    case _ SignedShr{operand, count}:
-      SignedShr{unfold(n,scoped,operand,env), unfold(n,scoped,count,env)}
-    case _ Step{out, state, body, rest}:
-      Step{out, state, unfold(n,scoped,body,env), unfold(n,scoped,rest,env)}
-    case _ Pair{first, second}:
-      Pair{unfold(n,scoped,first,env), unfold(n,scoped,second,env)}
-    case _ First{pair}:
-      First{unfold(n,scoped,pair,env)}
-    case _ Second{pair}:
-      Second{unfold(n,scoped,pair,env)}
-    case _ Settle{buffer}:
-      Settle{unfold(n,scoped,buffer,env)}
-    case _ From32{operand}:
-      From32{unfold(n,scoped,operand,env)}
-    case _ Ctz64{operand}:
-      Ctz64{unfold(n,scoped,operand,env)}
-    case _ From64{operand}:
-      From64{unfold(n,scoped,operand,env)}
-    case _ To32{operand}:
-      To32{unfold(n,scoped,operand,env)}
-    case _ To64{operand}:
-      To64{unfold(n,scoped,operand,env)}
-    case _ Demote{operand}:
-      Demote{unfold(n,scoped,operand,env)}
-    case _ Promote{operand}:
-      Promote{unfold(n,scoped,operand,env)}
-    case _ Ordered{operand}:
-      Ordered{unfold(n,scoped,operand,env)}
-    case _ WrapI8{operand}:
-      WrapI8{unfold(n,scoped,operand,env)}
-    case _ WrapI16{operand}:
-      WrapI16{unfold(n,scoped,operand,env)}
-    case _ Widen16{operand}:
-      Widen16{unfold(n,scoped,operand,env)}
-    case _ Cast32{operand}:
-      Cast32{unfold(n,scoped,operand,env)}
-    case _ Widen32{operand}:
-      Widen32{unfold(n,scoped,operand,env)}
-    case _ WidenUnsigned{source, target, operand}:
-      WidenUnsigned{source,target,unfold(n,scoped,operand,env)}
-    case _ CheckedSigned{k, operand}:
-      CheckedSigned{k,unfold(n,scoped,operand,env)}
-    case _ Reinterpret{width, operand}:
-      Reinterpret{width, unfold(n,scoped,operand,env)}
-    case _ Call{function, frame}:
-      Call{function, unfold(n,scoped,frame,env)}
-    case _ CastU64{operand}:
-      CastU64{unfold(n,scoped,operand,env)}
-    case _ WrapU64{operand}:
-      WrapU64{unfold(n,scoped,operand,env)}
-    case _ Not{operand}:
-      Not{unfold(n,scoped,operand,env)}
-    case _ Compute32{op, left, right}:
-      Compute32{op, unfold(n,scoped,left,env), unfold(n,scoped,right,env)}
-    case _ Compute{op, check, left, right}:
-      Compute{op, check, unfold(n,scoped,left,env), unfold(n,scoped,right,env)}
-    case _ Binary{op, left, right}:
-      Binary{op, unfold(n,scoped,left,env), unfold(n,scoped,right,env)}
-    case _ If{condition, yes, no}:
-      If{unfold(n,scoped,condition,env), unfold(n,scoped,yes,env), unfold(n,scoped,no,env)}
-    case _ Let{+symbol, initial, +rest}:
+      ranked(S.visits(S.member(owner,keys)),S.visits(S.member(owner,links)),body,env)
+    case Each{+src, item, index, acc, body, finish}:
+      iteration(lookup(env,src),src,item,index,acc,expand(body,env),expand(finish,env))
+    case Update{symbol, ordinal, value}:
+      Update{symbol, ordinal, expand(value,env)}
+    case Length{slice}:
+      Length{expand(slice,env)}
+    case Index{slice, at}:
+      Index{expand(slice,env), expand(at,env)}
+    case Column{table, address}:
+      Column{expand(table,env), expand(address,env)}
+    case Endpoint{left, right}:
+      Endpoint{expand(left,env), expand(right,env)}
+    case Limit{view, sum}:
+      Limit{expand(view,env), expand(sum,env)}
+    case Slice{slice, bounds}:
+      Slice{expand(slice,env), expand(bounds,env)}
+    case While{limit, data, op, byte}:
+      While{expand(limit,env), expand(data,env), op, byte}
+    case Advance{record, amount}:
+      Advance{expand(record,env), expand(amount,env)}
+    case Append{buffer, bytes}:
+      Append{expand(buffer,env), expand(bytes,env)}
+    case RowCell{x, y}:
+      RowCell{expand(x,env), expand(y,env)}
+    case PushRow{x, y}:
+      PushRow{expand(x,env), expand(y,env)}
+    case Revise{x, y}:
+      Revise{expand(x,env), expand(y,env)}
+    case Resize{x, y}:
+      Resize{expand(x,env), expand(y,env)}
+    case Linked{x, y}:
+      Linked{expand(x,env), expand(y,env)}
+    case Push{buffer, byte}:
+      Push{expand(buffer,env), expand(byte,env)}
+    case StoreByte{buffer, change}:
+      StoreByte{expand(buffer,env), expand(change,env)}
+    case Unsigned{operand}:
+      Unsigned{expand(operand,env)}
+    case Narrow{width, operand}:
+      Narrow{width, expand(operand,env)}
+    case CheckedNarrow{width, operand}:
+      CheckedNarrow{width, expand(operand,env)}
+    case Shr{operand, count}:
+      Shr{expand(operand,env), expand(count,env)}
+    case SignedShr{operand, count}:
+      SignedShr{expand(operand,env), expand(count,env)}
+    case Step{out, state, body, rest}:
+      Step{out, state, expand(body,env), expand(rest,env)}
+    case Pair{first, second}:
+      Pair{expand(first,env), expand(second,env)}
+    case First{pair}:
+      First{expand(pair,env)}
+    case Second{pair}:
+      Second{expand(pair,env)}
+    case From32{operand}:
+      From32{expand(operand,env)}
+    case Ctz64{operand}:
+      Ctz64{expand(operand,env)}
+    case From64{operand}:
+      From64{expand(operand,env)}
+    case To32{operand}:
+      To32{expand(operand,env)}
+    case To64{operand}:
+      To64{expand(operand,env)}
+    case Demote{operand}:
+      Demote{expand(operand,env)}
+    case Promote{operand}:
+      Promote{expand(operand,env)}
+    case Ordered{operand}:
+      Ordered{expand(operand,env)}
+    case WrapI8{operand}:
+      WrapI8{expand(operand,env)}
+    case WrapI16{operand}:
+      WrapI16{expand(operand,env)}
+    case Widen8{operand}:
+      Widen8{expand(operand,env)}
+    case CastInt{k, operand}:
+      CastInt{k, expand(operand,env)}
+    case Widen16{operand}:
+      Widen16{expand(operand,env)}
+    case Cast32{operand}:
+      Cast32{expand(operand,env)}
+    case Widen32{operand}:
+      Widen32{expand(operand,env)}
+    case WidenUnsigned{source, target, operand}:
+      WidenUnsigned{source,target,expand(operand,env)}
+    case CheckedSigned{k, operand}:
+      CheckedSigned{k,expand(operand,env)}
+    case Reinterpret{width, operand}:
+      Reinterpret{width, expand(operand,env)}
+    case Call{function, frame}:
+      Call{function, expand(frame,env)}
+    case CastU64{operand}:
+      CastU64{expand(operand,env)}
+    case WrapU64{operand}:
+      WrapU64{expand(operand,env)}
+    case Not{operand}:
+      Not{expand(operand,env)}
+    case Compute32{op, left, right}:
+      Compute32{op, expand(left,env), expand(right,env)}
+    case Compute{op, check, left, right}:
+      Compute{op, check, expand(left,env), expand(right,env)}
+    case Binary{op, left, right}:
+      Binary{op, expand(left,env), expand(right,env)}
+    case If{condition, yes, no}:
+      If{expand(condition,env), expand(yes,env), expand(no,env)}
+    case Let{+symbol, initial, +rest}:
       # Size loops in the scope of their actual arguments. In particular
       # the extent of a borrowed subslice need not equal any root input.
       # Only the unrolling budget comes from the sizing environment.

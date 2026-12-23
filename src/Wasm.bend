@@ -121,6 +121,7 @@ type Instr is Data:
   Select{}
   Shr64{}
   ShrS64{}
+  ShrS32{}
   Unreachable{}
   Sub64{}
   Eq32{}
@@ -523,6 +524,11 @@ def read_view(ls: Locals, +a: Nat, +b: Nat, +c: Nat, +n: Nat) -> Slot:
       Bool.pick(Slot,hit,Packed{ptr,n,xs},read_view(prev,a,b,c,n))
     case _:
       Unknown{}
+
+# i32.shr_s takes the count modulo 32 and copies the sign into the
+# vacated bits. Shift the sign-extended word and keep its low half.
+def shift_signed32(+x: Nat, n: Nat) -> Nat:
+  B.low(32n,S.signed_shift(B.extend(31n,32n,x),B.low(5n,n)))
 
 def compare32(instr: Instr, a: Nat, b: Nat) -> Slot:
   match instr:
@@ -2220,6 +2226,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Full32{S.difference(32n,a,b)}, s}, state}
     case Sub32{} Push{Full32{b}, Push{Small{a}, s}}:
       Run{ls, Push{Full32{S.difference(32n,a,b)}, s}, state}
+    case Add32{} Push{Small{b}, Push{Small{a}, s}}:
+      Run{ls, Push{Full32{S.sum(32n,a,b)}, s}, state}
+    case Add32{} Push{Small{b}, Push{Full32{a}, s}}:
+      Run{ls, Push{Full32{S.sum(32n,a,b)}, s}, state}
     case Shl32{} Push{Full32{n}, Push{Full32{x}, s}}:
       Run{ls, Push{Full32{B.low(32n,B.shift(B.low(5n,n),x))}, s}, state}
     case Shl32{} Push{Full32{n}, Push{Small{x}, s}}:
@@ -2501,10 +2511,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
         Run{ls, Push{Region{ptr, at, n, data}, s}, state}, Trap{}})
     case Drop{} Push{x, s}:
       Run{ls, s, state}
-    case Add32{} Push{Small{8n}, Push{Dest{addr, 0n}, s}}:
-      Run{ls, Push{Dest{addr, 8n}, s}, state}
-    case Add32{} Push{Small{8n}, Push{Ref{location, ptr, data, pos}, s}}:
-      Run{ls, Push{Position{}, s}, state}
+    case Add32{} Push{Small{n}, Push{Dest{addr, 0n}, s}}:
+      Fork{Nat.is_eq(n,8n), Run{ls, Push{Dest{addr, 8n}, s}, state}, Trap{}}
+    case Add32{} Push{Small{n}, Push{Ref{location, ptr, data, pos}, s}}:
+      Fork{Nat.is_eq(n,8n), Run{ls, Push{Position{}, s}, state}, Trap{}}
     case Add32{} Push{Flag{True{}}, Push{Mutable{ptr, 0n, fields}, s}}:
       Run{ls, Push{Mutable{ptr, 1n, fields}, s}, state}
     case Add32{} Push{Small{n}, Push{Mutable{ptr, 0n, fields}, s}}:
@@ -2631,6 +2641,59 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Signed8{0n}, s}, state}
     case Extend8{} Push{Flag{True{}}, s}:
       Run{ls, Push{Signed8{1n}, s}, state}
+    # Arithmetic at 32 bits on words, bytes and halves. A later mask or
+    # sign extension reduces the result of a narrow operation.
+    case ShrS32{} Push{Offset{n}, Push{Full32{x}, s}}:
+      Run{ls, Push{Full32{shift_signed32(x,B.low(32n,n))}, s}, state}
+    case ShrS32{} Push{Small{n}, Push{Full32{x}, s}}:
+      Run{ls, Push{Full32{shift_signed32(x,n)}, s}, state}
+    case Shl32{} Push{Offset{n}, Push{Full32{x}, s}}:
+      Run{ls, Push{Full32{B.low(32n,B.shift(B.low(5n,B.low(32n,n)),x))}, s}, state}
+    case Sub32{} Push{Full32{b}, Push{Full32{a}, s}}:
+      Run{ls, Push{Full32{S.difference(32n,a,b)}, s}, state}
+    case Sub32{} Push{Full32{b}, Push{Flag{a}, s}}:
+      Run{ls, Push{Full32{S.difference(32n,Bool.pick(Nat,a,1n,0n),b)}, s}, state}
+    case Sub32{} Push{Small{b}, Push{Full32{a}, s}}:
+      Run{ls, Push{Full32{S.difference(32n,a,b)}, s}, state}
+    case Sub32{} Push{Flag{False{}}, Push{Full32{a}, s}}:
+      Run{ls, Push{Full32{S.difference(32n,a,0n)}, s}, state}
+    # A negated literal keeps its low word as bits. Compare them directly.
+    case LtS32{} Push{Pattern{ys}, Push{Full32{x}, s}}:
+      Run{ls, Push{Flag{B.signed_below(B.digits(32n,x),B.truncate(32n,ys),False{})}, s}, state}
+    case LeS32{} Push{Pattern{ys}, Push{Full32{x}, s}}:
+      Run{ls, Push{Flag{B.signed_below(B.digits(32n,x),B.truncate(32n,ys),True{})}, s}, state}
+    case GtS32{} Push{Pattern{ys}, Push{Full32{x}, s}}:
+      Run{ls, Push{Flag{Bool.not(B.signed_below(B.digits(32n,x),B.truncate(32n,ys),True{}))}, s}, state}
+    case GeS32{} Push{Pattern{ys}, Push{Full32{x}, s}}:
+      Run{ls, Push{Flag{Bool.not(B.signed_below(B.digits(32n,x),B.truncate(32n,ys),False{}))}, s}, state}
+    case Add32{} Push{Pattern{bits}, Push{Full32{a}, s}}:
+      Run{ls, Push{Full32{S.sum(32n,a,B.value(B.truncate(32n,bits)))}, s}, state}
+    case Xor32{} Push{AllOnes32{}, Push{Small{x}, s}}:
+      Run{ls,Push{Pattern{B.xor(B.digits(32n,x),B.ones(32n))},s},state}
+    case Xor32{} Push{AllOnes32{}, Push{Half{x}, s}}:
+      Run{ls,Push{Pattern{B.xor(B.digits(32n,x),B.ones(32n))},s},state}
+    case And32{} Push{Mask{}, Push{Pattern{bits}, s}}:
+      Run{ls, Push{Small{B.value(B.truncate(8n,bits))}, s}, state}
+    case And32{} Push{LowMask{}, Push{Pattern{bits}, s}}:
+      Run{ls, Push{Half{B.value(B.truncate(16n,bits))}, s}, state}
+    case And32{} Push{Full32{b}, Push{Full32{a}, s}}:
+      Run{ls, Push{Full32{B.masked(32n,a,b)}, s}, state}
+    case And32{} Push{Half{b}, Push{Half{a}, s}}:
+      Run{ls, Push{Half{B.masked(16n,a,b)}, s}, state}
+    case Extend8{} Push{Full32{x}, s}:
+      Run{ls, Push{Signed8{B.low(8n,x)}, s}, state}
+    case Extend8{} Push{Offset{x}, s}:
+      Run{ls, Push{Signed8{B.low(8n,x)}, s}, state}
+    case Extend16{} Push{Full32{x}, s}:
+      Run{ls, Push{Signed16{B.low(16n,x)}, s}, state}
+    case Extend16{} Push{Offset{x}, s}:
+      Run{ls, Push{Signed16{B.low(16n,x)}, s}, state}
+    case ExtendS32{} Push{Signed8{x}, s}:
+      Run{ls, Push{Long{B.extend(31n,32n,B.extend(7n,24n,x))}, s}, state}
+    case Extend32{} Push{Half{x}, s}:
+      Run{ls, Push{Long{x}, s}, state}
+    case Extend32{} Push{Flag{b}, s}:
+      Run{ls, Push{Long{Bool.pick(Nat,b,1n,0n)}, s}, state}
     case Unreachable{} _:
       Trap{}
     case Abort{target} _:
@@ -2660,9 +2723,32 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       push(compare32(op, a, B.extend(15n,16n,b)), ls, s, state)
     case op Push{Full32{b}, Push{Signed16{a}, s}}:
       push(compare32(op, B.extend(15n,16n,a), b), ls, s, state)
+    case op Push{Signed16{b}, Push{Signed16{a}, s}}:
+      push(compare32(op, B.extend(15n,16n,a), B.extend(15n,16n,b)), ls, s, state)
+    case op Push{Flag{b}, Push{Signed16{a}, s}}:
+      push(compare32(op, B.extend(15n,16n,a), Bool.pick(Nat, b, 1n, 0n)), ls, s, state)
+    case op Push{Small{b}, Push{Signed16{a}, s}}:
+      push(compare32(op, B.extend(15n,16n,a), b), ls, s, state)
+    case op Push{Signed8{b}, Push{Signed8{a}, s}}:
+      push(compare32(op, B.extend(7n,24n,a), B.extend(7n,24n,b)), ls, s, state)
+    case op Push{Flag{b}, Push{Signed8{a}, s}}:
+      push(compare32(op, B.extend(7n,24n,a), Bool.pick(Nat, b, 1n, 0n)), ls, s, state)
+    case op Push{Small{b}, Push{Signed8{a}, s}}:
+      push(compare32(op, B.extend(7n,24n,a), b), ls, s, state)
+    case op Push{Half{b}, Push{Half{a}, s}}:
+      push(compare32(op, a, b), ls, s, state)
+    case op Push{Flag{b}, Push{Half{a}, s}}:
+      push(compare32(op, a, Bool.pick(Nat, b, 1n, 0n)), ls, s, state)
+    case op Push{Small{b}, Push{Half{a}, s}}:
+      push(compare32(op, a, b), ls, s, state)
     case op Push{Full32{b}, Push{Full32{a}, s}}:
       push(compare32(op, a, b), ls, s, state)
     case op Push{Long{b}, Push{Long{a}, s}}:
+      push(compare(op, a, b, m), ls, s, state)
+    # A zero-extended u32 is an ordinary i64 to a later comparison.
+    case op Push{Long{b}, Push{Extended{a}, s}}:
+      push(compare(op, a, b, m), ls, s, state)
+    case op Push{Extended{b}, Push{Long{a}, s}}:
       push(compare(op, a, b, m), ls, s, state)
     case op Push{Long{b}, Push{Shifted64{a,n}, s}}:
       push(compare(op, shifted_value(a,n), b, m), ls, s, state)
@@ -3109,6 +3195,8 @@ def result(stack: Stack) -> S.Value:
     case Push{Flag{b}, Push{Full32{x}, EmptyStack{}}}:
       S.Good{S.Pair{S.Word{x}, S.Bit{b}}}
     case Push{Flag{b}, Push{Long{x}, EmptyStack{}}}:
+      S.Good{S.Pair{S.Word{x}, S.Bit{b}}}
+    case Push{Flag{b}, Push{Extended{x}, EmptyStack{}}}:
       S.Good{S.Pair{S.Word{x}, S.Bit{b}}}
     case Push{Flag{b}, Push{Signed8{x}, EmptyStack{}}}:
       S.Good{S.Pair{S.Int{8n, x}, S.Bit{b}}}
@@ -4617,13 +4705,8 @@ def literal32_bits(v: Slot) -> List<&2,Bool>:
     case Pattern{+bits}: Bool.pick(List<&2,Bool>,Nat.is_eq(B.width(bits),32n),bits,Nil{})
     case _: Nil{}
 
-# The most significant unequal bit decides the order. At the sign
-# bit a one denotes the smaller number.
 def signed_below(xs: List<&2,Bool>,ys: List<&2,Bool>,less: Bool) -> Bool:
-  match xs ys:
-    case +x <> Nil{} y <> Nil{}: Bool.pick(Bool,Bool.xor(x,y),x,less)
-    case x <> xs +y <> ys: signed_below(xs,ys,Bool.pick(Bool,Bool.xor(x,y),y,less))
-    case _ _: False{}
+  B.signed_below(xs,ys,less)
 
 def literal_binary(i: Instr,a: List<&2,Bool>,b: List<&2,Bool>) -> Slot:
   match i:

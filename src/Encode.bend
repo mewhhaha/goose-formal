@@ -343,6 +343,8 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       0n <> tail
     case W.ShrS64{}:
       135n <> tail
+    case W.ShrS32{}:
+      117n <> tail
     case W.Shr64{}:
       136n <> tail
     case W.Sub64{}:
