@@ -35,8 +35,25 @@ def hash(+policy: S.Policy, +r: S.Value, +i: S.Value) -> S.Value:
 def next(+policy: S.Policy, i: S.Value) -> S.Value:
   S.calculate(S.Plus{},False{},policy,i,S.word(1n))
 
-def link(+policy: S.Policy, +r: S.Value, i: S.Value) -> S.Value:
-  T.source(r,i,policy)
+# What type_link asks of the row and of the bucket that its hash selects.
+def allowed(+policy: S.Policy, +r: S.Value, +i: S.Value) -> S.Value:
+  +a = S.member(r,16n)
+  +b = S.member(r,17n)
+  +k = S.binary(S.BitAnd{64n},policy,S.apply(~S.column,b,S.apply(~S.pair,i,S.word(1n))),
+    S.calculate(S.Minus{},False{},policy,S.length(a),S.word(1n)))
+  +last = S.apply(~S.column,a,S.apply(~S.pair,k,S.word(1n)))
+  S.binary(S.And{},policy,S.binary(S.Lt{},policy,i,S.length(b)),
+    S.binary(S.And{},policy,S.binary(S.SignedGt{},policy,S.length(a),S.word(0n)),
+      S.binary(S.Or{},policy,S.binary(S.SignedLt{},policy,last,S.word(0n)),
+        S.binary(S.And{},policy,S.binary(S.Lt{},policy,last,S.length(b)),
+          S.binary(S.Or{},policy,S.binary(S.SignedLt{},policy,last,i),
+            S.check_path(S.apply(~S.column,a,S.apply(~S.pair,k,S.word(0n))),b,0n,False{},S.Always{}))))))
+
+# A guarded call also checks the precondition of its callee.
+def link(guard: Bool, +policy: S.Policy, +r: S.Value, +i: S.Value) -> S.Value:
+  match guard:
+    case False{}: T.source(r,i,policy)
+    case True{}: S.seq(r,S.seq(i,S.choose(allowed(policy,r,i),T.steps(r,i,policy),S.Fault{})))
 
 # Double the number of buckets until two of them fit every type.
 def sizes(n: Nat, +policy: S.Policy, +types: S.Value, +x: S.Value) -> S.Value:
@@ -47,12 +64,12 @@ def sizes(n: Nat, +policy: S.Policy, +types: S.Value, +x: S.Value) -> S.Value:
         S.chain(S.binary(S.ShiftLeft{64n},policy,x,S.word(1n)), +x => sizes(n,policy,types,x)),x)
 
 # Link the rows from i up to the limit again.
-def relinks(n: Nat, +policy: S.Policy, +r: S.Value, +i: S.Value, +limit: S.Value) -> S.Value:
+def relinks(+guard: Bool, n: Nat, +policy: S.Policy, +r: S.Value, +i: S.Value, +limit: S.Value) -> S.Value:
   match n:
     case 0n: S.Fault{}
     case 1n+n:
       S.choose(S.binary(S.SignedLt{},policy,i,limit),
-        S.chain(link(policy,r,i), +r => S.bind(next(policy,i), +i => relinks(n,policy,r,i,limit))),r)
+        S.chain(link(guard,policy,r,i), +r => S.bind(next(policy,i), +i => relinks(guard,n,policy,r,i,limit))),r)
 
 def cleared(+r: S.Value) -> S.Value:
   S.update(S.clear(S.member(r,16n)),r,16n)
@@ -61,34 +78,34 @@ def refilled(+r: S.Value, size: S.Value) -> S.Value:
   S.update(S.apply(~S.resize,S.member(r,16n),S.apply(~S.pair,size,
     P.cons(S.boundary(False{},64n),P.cons(S.boundary(False{},64n),P.empty())))),r,16n)
 
-def filling(+n: Nat, +policy: S.Policy, +r: S.Value, +size: S.Value) -> S.Value:
+def filling(+guard: Bool, +n: Nat, +policy: S.Policy, +r: S.Value, +size: S.Value) -> S.Value:
   S.chain(cleared(r), +r => S.chain(refilled(r,size), +r =>
-    S.bind(S.member(r,18n), +limit => relinks(n,policy,r,S.word(0n),limit))))
+    S.bind(S.member(r,18n), +limit => relinks(guard,n,policy,r,S.word(0n),limit))))
 
-def rebuilt(+n: Nat, +policy: S.Policy, +r: S.Value) -> S.Value:
-  S.bind(sizes(n,policy,S.member(r,5n),S.word(1024n)), +size => filling(n,policy,r,size))
+def rebuilt(+guard: Bool, +n: Nat, +policy: S.Policy, +r: S.Value) -> S.Value:
+  S.bind(sizes(n,policy,S.member(r,5n),S.word(1024n)), +size => filling(guard,n,policy,r,size))
 
 def pushed(+policy: S.Policy, +r: S.Value, +i: S.Value) -> S.Value:
   S.update(S.apply(~S.push_row,S.member(r,17n),
     P.cons(S.boundary(False{},64n),P.cons(hash(policy,r,i),P.empty()))),r,17n)
 
-def added(+policy: S.Policy, +r: S.Value) -> S.Value:
+def added(+guard: Bool, +policy: S.Policy, +r: S.Value) -> S.Value:
   S.bind(S.member(r,18n), +i =>
-    S.chain(pushed(policy,r,i), +r => S.chain(link(policy,r,i), +r =>
+    S.chain(pushed(policy,r,i), +r => S.chain(link(guard,policy,r,i), +r =>
       S.update(next(policy,S.member(r,18n)),r,18n))))
 
 # Append one row for every type that has none.
-def adds(n: Nat, +policy: S.Policy, +r: S.Value) -> S.Value:
+def adds(+guard: Bool, n: Nat, +policy: S.Policy, +r: S.Value) -> S.Value:
   match n:
     case 0n: S.Fault{}
     case 1n+n:
       S.choose(S.binary(S.SignedLt{},policy,S.member(r,18n),S.length(S.member(r,5n))),
-        S.chain(added(policy,r), +r => adds(n,policy,r)),r)
+        S.chain(added(guard,policy,r), +r => adds(guard,n,policy,r)),r)
 
-def sync(+n: Nat, +policy: S.Policy, +r: S.Value) -> S.Value:
+def sync(+guard: Bool, +n: Nat, +policy: S.Policy, +r: S.Value) -> S.Value:
   S.choose(S.binary(S.Eq{},policy,S.member(r,18n),S.length(S.member(r,5n))),r,
-    S.chain(S.choose(S.binary(S.SignedLt{},policy,S.length(S.member(r,16n)),S.length(S.member(r,5n))),rebuilt(n,policy,r),r), +r =>
-      adds(n,policy,r)))
+    S.chain(S.choose(S.binary(S.SignedLt{},policy,S.length(S.member(r,16n)),S.length(S.member(r,5n))),rebuilt(guard,n,policy,r),r), +r =>
+      adds(guard,n,policy,r)))
 
 def record(+types: List<&2,List<&2,Nat>>, buckets: S.Atom, links: S.Atom, count: S.Atom) -> S.Atom:
   S.Field{5n,S.Table{types},S.Field{16n,buckets,S.Field{17n,links,S.Field{18n,count,S.EmptyRecord{}}}}}
@@ -112,5 +129,5 @@ def step(c: S.Value, +w: S.Value, +stay: S.Value, -f: @+v:S.Value -> S.Value, -g
 def input(types: List<&2,List<&2,Nat>>, buckets: List<&2,List<&2,Nat>>, links: List<&2,List<&2,Nat>>, count: Nat) -> S.Value:
   S.put(5n,S.table(types),S.put(16n,S.table(buckets),S.put(17n,S.table(links),S.put(18n,S.word(count),S.blank()))))
 
-def whole(+policy: S.Policy, +r: S.Value) -> S.Value:
-  S.seq(r,S.seq(r,sync(S.visits(S.member(r,5n)),policy,r)))
+def whole(+guard: Bool, +policy: S.Policy, +r: S.Value) -> S.Value:
+  S.seq(r,S.seq(r,sync(guard,S.visits(S.member(r,5n)),policy,r)))

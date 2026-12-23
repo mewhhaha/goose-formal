@@ -61,21 +61,21 @@ def counting(+policy: S.Policy, +r: S.Value) -> S.Value:
 
 # Link the new row and count it.
 def step(+t: List<&2,List<&2,Nat>>, +n: Nat, +a: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +policy: S.Policy, g: @+v:S.Value -> S.Value) -> S.Value:
-  S.chain(I.link(policy,K.full(t,n,S.Table{a},S.Table{b}),S.word(n)),+r => S.chain(counting(policy,r),g))
+  S.chain(I.link(False{},policy,K.full(t,n,S.Table{a},S.Table{b}),S.word(n)),+r => S.chain(counting(policy,r),g))
 
 def pushed(+t: List<&2,List<&2,Nat>>, +n: Nat, +a: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +h: S.Value) -> S.Value:
   S.update(S.apply(~S.push_row,S.table(b),P.cons(S.boundary(False{},64n),P.cons(h,P.empty()))),K.full(t,n,S.Table{a},S.Table{b}),17n)
 
 def one(+t: List<&2,List<&2,Nat>>, +n: Nat, +a: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +h: Nat, +policy: S.Policy, -g: @+v:S.Value -> S.Value) ->
-  {S.chain(S.chain(pushed(t,n,a,b,S.word(h)),+r => S.chain(I.link(policy,r,S.word(n)),+r => counting(policy,r))),g) ==
+  {S.chain(S.chain(pushed(t,n,a,b,S.word(h)),+r => S.chain(I.link(False{},policy,r,S.word(n)),+r => counting(policy,r))),g) ==
    step(t,n,a,X.behind(b,h),policy,g) : S.Value}:
-  %extended(b,X.cells(h)) : {S.chain(S.chain(pushed(t,n,a,b,S.word(h)),+r => S.chain(I.link(policy,r,S.word(n)),+r => counting(policy,r))),g) ==
+  %extended(b,X.cells(h)) : {S.chain(S.chain(pushed(t,n,a,b,S.word(h)),+r => S.chain(I.link(False{},policy,r,S.word(n)),+r => counting(policy,r))),g) ==
     step(t,n,a,_,policy,g) : S.Value}
-  flat(I.link(policy,K.full(t,n,S.Table{a},S.Table{S.extend_cells(b,X.cells(h))}),S.word(n)),+r => counting(policy,r),g)
+  flat(I.link(False{},policy,K.full(t,n,S.Table{a},S.Table{S.extend_cells(b,X.cells(h))}),S.word(n)),+r => counting(policy,r),g)
 
 def rows(inside: Bool, array: Bool, +t: List<&2,List<&2,Nat>>, +n: Nat, +a: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +p: Nat, +q: Nat,
          +policy: S.Policy, -g: @+v:S.Value -> S.Value) ->
-  {S.chain(S.chain(pushed(t,n,a,b,S.within(inside,result(array,p,q))),+r => S.chain(I.link(policy,r,S.word(n)),+r => counting(policy,r))),g) ==
+  {S.chain(S.chain(pushed(t,n,a,b,S.within(inside,result(array,p,q))),+r => S.chain(I.link(False{},policy,r,S.word(n)),+r => counting(policy,r))),g) ==
    S.within(inside,S.choose(S.bit(Bool.not(array)),step(t,n,a,X.behind(b,p),policy,g),step(t,n,a,X.behind(b,q),policy,g))) : S.Value}:
   match inside array:
     case False{} True{}: {==}
@@ -85,11 +85,11 @@ def rows(inside: Bool, array: Bool, +t: List<&2,List<&2,Nat>>, +n: Nat, +a: List
 
 # One visit of the append loop in the source.
 def added(+t: List<&2,List<&2,Nat>>, +n: Nat, +a: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +m: Nat, -g: @+v:S.Value -> S.Value) ->
-  {S.chain(I.added(S.Modulo{m},K.full(t,n,S.Table{a},S.Table{b})),g) ==
+  {S.chain(I.added(False{},S.Modulo{m},K.full(t,n,S.Table{a},S.Table{b})),g) ==
    S.within(Nat.is_lt(n,S.rows(t)),S.choose(S.bit(Bool.not(Nat.is_eq(X.part(t,n,0n),5n))),
      step(t,n,a,X.behind(b,X.result(X.plain(t,n))),S.Modulo{m},g),step(t,n,a,X.behind(b,X.result(X.array(t,n))),S.Modulo{m},g))) : S.Value}:
   %Equal.sym(S.Value,I.hash(S.Modulo{m},K.full(t,n,S.Table{a},S.Table{b}),S.word(n)),value(t,n),hashed(t,n,S.Table{a},S.Table{b},m)) :
-    {S.chain(S.chain(pushed(t,n,a,b,_),+r => S.chain(I.link(S.Modulo{m},r,S.word(n)),+r => counting(S.Modulo{m},r))),g) ==
+    {S.chain(S.chain(pushed(t,n,a,b,_),+r => S.chain(I.link(False{},S.Modulo{m},r,S.word(n)),+r => counting(S.Modulo{m},r))),g) ==
      S.within(Nat.is_lt(n,S.rows(t)),S.choose(S.bit(Bool.not(Nat.is_eq(X.part(t,n,0n),5n))),
      step(t,n,a,X.behind(b,X.result(X.plain(t,n))),S.Modulo{m},g),step(t,n,a,X.behind(b,X.result(X.array(t,n))),S.Modulo{m},g))) : S.Value}
   rows(Nat.is_lt(n,S.rows(t)),Nat.is_eq(X.part(t,n,0n),5n),t,n,a,b,X.result(X.plain(t,n)),X.result(X.array(t,n)),S.Modulo{m},g)

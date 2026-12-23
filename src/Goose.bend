@@ -25,6 +25,7 @@ type Expr is Data:
   Column{table: Expr, address: Expr}
   OpenTable{record: Nat, field: Nat, target: Nat, other: Nat}
   Earlier{record: Nat, field: Nat, key: Nat, narrow: Bool}
+  Below{record: Nat, field: Nat, key: Nat, narrow: Bool, limit: Expr}
   Bitmap{record: Nat, data: Nat, summary: Nat, after: Nat}
   ValidViews{record: Nat, field: Nat, lo: Nat, hi: Nat, bytes: Nat}
   RankedLayout{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout}
@@ -272,6 +273,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.open_table(S.member(lookup(env,record),field),S.member(lookup(env,target),other))
     case Earlier{record, field, key, narrow}:
       S.earlier(S.member(lookup(env,record),field),key,narrow)
+    case Below{record, field, key, narrow, limit}:
+      S.below(execute(limit,env,policy),S.member(lookup(env,record),field),key,narrow)
     case Bitmap{record, data, summary, after}:
       +x = lookup(env,record)
       S.bitmap(S.member(x,data),S.member(x,summary),lookup(env,after))
@@ -486,6 +489,8 @@ def needs_expansion(e: Expr, +fixed: Bool) -> Bool:
       needs_expansion(start,fixed)
     case Follow{record, field, key, narrow, gate, start}:
       needs_expansion(start,fixed)
+    case Below{record, field, key, narrow, limit}:
+      needs_expansion(limit,fixed)
     case Walk{record, field, slot, test, stop, found, step, finish}:
       True{}
     case Rounds{record,extent,field,slot,test,step,next}:
@@ -705,6 +710,8 @@ def expand(e: Expr, +env: Env) -> Expr:
       Chain{record,field,key,narrow,gate,expand(start,env)}
     case Follow{record, field, key, narrow, gate, start}:
       Follow{record,field,key,narrow,gate,expand(start,env)}
+    case Below{record, field, key, narrow, limit}:
+      Below{record,field,key,narrow,expand(limit,env)}
     case Walk{record, field, slot, test, stop, found, step, finish}:
       fuel = S.visits(S.member(lookup(env,record),field))
       walk(fuel,slot,expand(test,env),expand(stop,env),expand(found,env),expand(step,env),expand(finish,env))

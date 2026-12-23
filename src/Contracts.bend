@@ -64,6 +64,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.OpenTable{record,field,target,other}
     case G.Earlier{record, field, key, narrow}:
       G.Earlier{record,field,key,narrow}
+    case G.Below{record, field, key, narrow, limit}:
+      G.Below{record,field,key,narrow,enforce(limit,rules)}
     case G.Bitmap{record, data, summary, after}:
       G.Bitmap{record,data,summary,after}
     case G.ValidViews{record, field, lo, hi, bytes}:

@@ -39,8 +39,11 @@ def bucket(+r: S.Value, +i: S.Value, count: S.Value) -> S.Value:
 def mask(+policy: S.Policy, +r: S.Value) -> S.Value:
   S.calculate(S.Minus{},False{},policy,S.length(S.member(r,16n)),S.word(1n))
 
+def steps(+r: S.Value, +i: S.Value, +policy: S.Policy) -> S.Value:
+  S.bind(bucket(r,i,mask(policy,r)), +k => S.chain(write(r,17n,i,0n,S.boundary(True{},0n)), +s => linking(s,i,k)))
+
 def source(+r: S.Value, +i: S.Value, +policy: S.Policy) -> S.Value:
-  S.seq(r,S.seq(i,S.bind(bucket(r,i,mask(policy,r)), +k => S.chain(write(r,17n,i,0n,S.boundary(True{},0n)), +s => linking(s,i,k)))))
+  S.seq(r,S.seq(i,steps(r,i,policy)))
 
 # The same steps with their row and sign tests made explicit. The row
 # before the gap only matters if the chain does not start behind it.

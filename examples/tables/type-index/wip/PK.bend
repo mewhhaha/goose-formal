@@ -50,18 +50,18 @@ def twice(+c: W.Code, turn: W.IndexTurn, +r: Nat, +old: W.Slot, +m: Nat, +limit:
     case W.BadIndex{}: {==}
 
 def appends(+t: List<&2,List<&2,Nat>>, +a: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +n: Nat, +x: W.Slot, +y: W.Slot, +r: Nat, +d0: Nat, +h0: Nat, +d1: Nat, +h1: Nat, +d2: Nat, +h2: Nat, +old: W.Slot, +m: Nat) ->
-  {X.linked(Target.code(),W.LeaveIndex{X.fields(t,a,b,n,d0,h0,d1,h1,d2,h2),x,y},r,old,m,1n+S.rows(t)) == I.adds(1n+S.rows(t),S.Modulo{m},K.full(t,n,S.Table{a},S.Table{b})) : S.Value}:
+  {X.linked(Target.code(),W.LeaveIndex{X.fields(t,a,b,n,d0,h0,d1,h1,d2,h2),x,y},r,old,m,1n+S.rows(t)) == I.adds(False{},1n+S.rows(t),S.Modulo{m},K.full(t,n,S.Table{a},S.Table{b})) : S.Value}:
   +limit : Nat = 1n+S.rows(t)
   +turn : W.IndexTurn = W.LeaveIndex{X.fields(t,a,b,n,d0,h0,d1,h1,d2,h2),x,y}
   +rest = C.after(2n,X.append(Target.code()))
   +next = C.after(3n,X.main(Target.code()))
   +visit = W.index_visit(X.append(Target.code()),W.Mutable{r,0n,old},W.index_long(x),W.index_long(y),X.fields(t,a,b,n,d0,h0,d1,h1,d2,h2),32n,m)
-  %twice(C.after(2n,X.main(Target.code())),turn,r,old,m,limit) : {X.ending(Target.code(),_,m,limit) == I.adds(1n+S.rows(t),S.Modulo{m},K.full(t,n,S.Table{a},S.Table{b})) : S.Value}
-  %last_loop() : {X.ending(Target.code(),X.all(_,X.left(turn,r,old),m,limit),m,limit) == I.adds(1n+S.rows(t),S.Modulo{m},K.full(t,n,S.Table{a},S.Table{b})) : S.Value}
+  %twice(C.after(2n,X.main(Target.code())),turn,r,old,m,limit) : {X.ending(Target.code(),_,m,limit) == I.adds(False{},1n+S.rows(t),S.Modulo{m},K.full(t,n,S.Table{a},S.Table{b})) : S.Value}
+  %last_loop() : {X.ending(Target.code(),X.all(_,X.left(turn,r,old),m,limit),m,limit) == I.adds(False{},1n+S.rows(t),S.Modulo{m},K.full(t,n,S.Table{a},S.Table{b})) : S.Value}
   %looped(rest,next,visit,t,a,b,n,x,y,r,d0,h0,d1,h1,d2,h2,old,m,S.rows(t),
      %append_code() : {W.index_visit(_,W.Mutable{r,0n,old},W.index_long(x),W.index_long(y),X.fields(t,a,b,n,d0,h0,d1,h1,d2,h2),32n,m) == visit : W.IndexTurn} {==}) :
-    {X.ending(Target.code(),_,m,limit) == I.adds(1n+S.rows(t),S.Modulo{m},K.full(t,n,S.Table{a},S.Table{b})) : S.Value}
-  %append_code() : {X.ending(Target.code(),X.all(next,X.left(L.turns(S.rows(t),_,r,old,m,visit),r,old),m,limit),m,limit) == I.adds(1n+S.rows(t),S.Modulo{m},K.full(t,n,S.Table{a},S.Table{b})) : S.Value}
+    {X.ending(Target.code(),_,m,limit) == I.adds(False{},1n+S.rows(t),S.Modulo{m},K.full(t,n,S.Table{a},S.Table{b})) : S.Value}
+  %append_code() : {X.ending(Target.code(),X.all(next,X.left(L.turns(S.rows(t),_,r,old,m,visit),r,old),m,limit),m,limit) == I.adds(False{},1n+S.rows(t),S.Modulo{m},K.full(t,n,S.Table{a},S.Table{b})) : S.Value}
   L.adds(S.rows(t),t,a,b,n,W.index_long(x),W.index_long(y),r,d0,h0,d1,h1,d2,h2,old,m,limit)
 
 def stopped(+k: Nat, +t: List<&2,List<&2,Nat>>, +r: Nat, +d0: Nat, +h0: Nat, +d1: Nat, +h1: Nat, +d2: Nat, +h2: Nat, +old: W.Slot, +m: Nat) -> {X.linked(Target.code(),L.turns(k,X.relink(Target.code()),r,old,m,W.BadIndex{}),r,old,m,1n+S.rows(t)) == S.Fault{} : S.Value}:
@@ -69,8 +69,8 @@ def stopped(+k: Nat, +t: List<&2,List<&2,Nat>>, +r: Nat, +d0: Nat, +h0: Nat, +d1
   {==}
 
 def ended(+k: Nat, +t: List<&2,List<&2,Nat>>, +a: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +n: Nat, +x: W.Slot, +y: W.Slot, +r: Nat, +d0: Nat, +h0: Nat, +d1: Nat, +h1: Nat, +d2: Nat, +h2: Nat, +old: W.Slot, +m: Nat) ->
-  {X.linked(Target.code(),L.turns(k,X.relink(Target.code()),r,old,m,W.LeaveIndex{X.fields(t,a,b,n,d0,h0,d1,h1,d2,h2),x,y}),r,old,m,1n+S.rows(t)) == I.adds(1n+S.rows(t),S.Modulo{m},K.full(t,n,S.Table{a},S.Table{b})) : S.Value}:
-  %L.leaves(k,X.relink(Target.code()),r,old,m,X.fields(t,a,b,n,d0,h0,d1,h1,d2,h2),x,y) : {X.linked(Target.code(),_,r,old,m,1n+S.rows(t)) == I.adds(1n+S.rows(t),S.Modulo{m},K.full(t,n,S.Table{a},S.Table{b})) : S.Value}
+  {X.linked(Target.code(),L.turns(k,X.relink(Target.code()),r,old,m,W.LeaveIndex{X.fields(t,a,b,n,d0,h0,d1,h1,d2,h2),x,y}),r,old,m,1n+S.rows(t)) == I.adds(False{},1n+S.rows(t),S.Modulo{m},K.full(t,n,S.Table{a},S.Table{b})) : S.Value}:
+  %L.leaves(k,X.relink(Target.code()),r,old,m,X.fields(t,a,b,n,d0,h0,d1,h1,d2,h2),x,y) : {X.linked(Target.code(),_,r,old,m,1n+S.rows(t)) == I.adds(False{},1n+S.rows(t),S.Modulo{m},K.full(t,n,S.Table{a},S.Table{b})) : S.Value}
   appends(t,a,b,n,x,y,r,d0,h0,d1,h1,d2,h2,old,m)
 
 def sorted(c: Cmp, +leave: W.IndexTurn, +next: W.IndexTurn, v: S.Value, +stay: S.Atom, -f: @+v:S.Value -> S.Value, -g: @+v:S.Value -> S.Value, -h: W.IndexTurn -> S.Value,
@@ -92,26 +92,26 @@ def more(+j: Nat, +t: List<&2,List<&2,Nat>>, +a: List<&2,List<&2,Nat>>, +b: List
 # The relink loop, from the visit with k more visits to go.
 def relinks(k: Nat, +t: List<&2,List<&2,Nat>>, +a: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +n: Nat, +i: Nat, +q: Nat, +r: Nat, +d0: Nat, +h0: Nat, +d1: Nat, +h1: Nat, +d2: Nat, +h2: Nat, +old: W.Slot, +m: Nat) ->
   {X.linked(Target.code(),L.turns(k,X.relink(Target.code()),r,old,m,W.index_visit(X.relink(Target.code()),W.Mutable{r,0n,old},W.Long{i},W.Long{q},X.fields(t,a,b,n,d0,h0,d1,h1,d2,h2),32n,m)),r,old,m,1n+S.rows(t)) ==
-   S.chain(I.relinks(1n+k,S.Modulo{m},K.full(t,n,S.Table{a},S.Table{b}),S.word(i),S.word(q)),+r => I.adds(1n+S.rows(t),S.Modulo{m},r)) : S.Value}:
+   S.chain(I.relinks(False{},1n+k,S.Modulo{m},K.full(t,n,S.Table{a},S.Table{b}),S.word(i),S.word(q)),+r => I.adds(False{},1n+S.rows(t),S.Modulo{m},r)) : S.Value}:
   match k:
     case 0n:
       %Equal.sym(W.IndexTurn,W.index_visit(X.relink(Target.code()),W.Mutable{r,0n,old},W.Long{i},W.Long{q},X.fields(t,a,b,n,d0,h0,d1,h1,d2,h2),32n,m),
           Bool.pick(W.IndexTurn,Cmp.is_ge(Z.compare(i,q)),W.LeaveIndex{X.fields(t,a,b,n,d0,h0,d1,h1,d2,h2),W.Long{i},W.Long{q}},X.again(X.both(X.nested(Target.callee180(),a,b,i,r,d1,h1,d2,h2,m)),X.fields(t,X.buckets(X.nested(Target.callee180(),a,b,i,r,d1,h1,d2,h2,m)),X.links(X.nested(Target.callee180(),a,b,i,r,d1,h1,d2,h2,m)),n,d0,h0,d1,h1,d2,h2),W.Long{S.sum(64n,i,1n)},W.Long{q})),D.relinked(t,a,b,n,i,q,r,d0,h0,d1,h1,d2,h2,old,m)) :
-        {X.linked(Target.code(),L.turns(0n,X.relink(Target.code()),r,old,m,_),r,old,m,1n+S.rows(t)) == S.chain(I.relinks(1n,S.Modulo{m},K.full(t,n,S.Table{a},S.Table{b}),S.word(i),S.word(q)),+r => I.adds(1n+S.rows(t),S.Modulo{m},r)) : S.Value}
+        {X.linked(Target.code(),L.turns(0n,X.relink(Target.code()),r,old,m,_),r,old,m,1n+S.rows(t)) == S.chain(I.relinks(False{},1n,S.Modulo{m},K.full(t,n,S.Table{a},S.Table{b}),S.word(i),S.word(q)),+r => I.adds(False{},1n+S.rows(t),S.Modulo{m},r)) : S.Value}
       sorted(Z.compare(i,q),W.LeaveIndex{X.fields(t,a,b,n,d0,h0,d1,h1,d2,h2),W.Long{i},W.Long{q}},
         X.again(X.both(X.nested(Target.callee180(),a,b,i,r,d1,h1,d2,h2,m)),X.fields(t,X.buckets(X.nested(Target.callee180(),a,b,i,r,d1,h1,d2,h2,m)),X.links(X.nested(Target.callee180(),a,b,i,r,d1,h1,d2,h2,m)),n,d0,h0,d1,h1,d2,h2),W.Long{S.sum(64n,i,1n)},W.Long{q}),
-        I.link(S.Modulo{m},K.full(t,n,S.Table{a},S.Table{b}),S.word(i)),I.record(t,S.Table{a},S.Table{b},S.Word{n}),+r => S.bind(I.next(S.Modulo{m},S.word(i)), +i => I.relinks(0n,S.Modulo{m},r,i,S.word(q))),+r => I.adds(1n+S.rows(t),S.Modulo{m},r),
+        I.link(False{},S.Modulo{m},K.full(t,n,S.Table{a},S.Table{b}),S.word(i)),I.record(t,S.Table{a},S.Table{b},S.Word{n}),+r => S.bind(I.next(S.Modulo{m},S.word(i)), +i => I.relinks(False{},0n,S.Modulo{m},r,i,S.word(q))),+r => I.adds(False{},1n+S.rows(t),S.Modulo{m},r),
         v => X.linked(Target.code(),L.turns(0n,X.relink(Target.code()),r,old,m,v),r,old,m,1n+S.rows(t)),ended(0n,t,a,b,n,W.Long{i},W.Long{q},r,d0,h0,d1,h1,d2,h2,old,m),
         F.after(X.nested(Target.callee180(),a,b,i,r,d1,h1,d2,h2,m),a,b,i,S.Modulo{m},L.nested(a,b,i,r,d1,h1,d2,h2,m),t,n,n,W.Long{S.sum(64n,i,1n)},W.Long{q},d0,h0,d1,h1,d2,h2,
-          v => X.linked(Target.code(),L.turns(0n,X.relink(Target.code()),r,old,m,v),r,old,m,1n+S.rows(t)),+r => S.chain(S.bind(I.next(S.Modulo{m},S.word(i)), +i => I.relinks(0n,S.Modulo{m},r,i,S.word(q))),+r => I.adds(1n+S.rows(t),S.Modulo{m},r)),stopped(0n,t,r,d0,h0,d1,h1,d2,h2,old,m),+a => +b => {==}))
+          v => X.linked(Target.code(),L.turns(0n,X.relink(Target.code()),r,old,m,v),r,old,m,1n+S.rows(t)),+r => S.chain(S.bind(I.next(S.Modulo{m},S.word(i)), +i => I.relinks(False{},0n,S.Modulo{m},r,i,S.word(q))),+r => I.adds(False{},1n+S.rows(t),S.Modulo{m},r)),stopped(0n,t,r,d0,h0,d1,h1,d2,h2,old,m),+a => +b => {==}))
     case 1n+j:
       +j = j
       %Equal.sym(W.IndexTurn,W.index_visit(X.relink(Target.code()),W.Mutable{r,0n,old},W.Long{i},W.Long{q},X.fields(t,a,b,n,d0,h0,d1,h1,d2,h2),32n,m),
           Bool.pick(W.IndexTurn,Cmp.is_ge(Z.compare(i,q)),W.LeaveIndex{X.fields(t,a,b,n,d0,h0,d1,h1,d2,h2),W.Long{i},W.Long{q}},X.again(X.both(X.nested(Target.callee180(),a,b,i,r,d1,h1,d2,h2,m)),X.fields(t,X.buckets(X.nested(Target.callee180(),a,b,i,r,d1,h1,d2,h2,m)),X.links(X.nested(Target.callee180(),a,b,i,r,d1,h1,d2,h2,m)),n,d0,h0,d1,h1,d2,h2),W.Long{S.sum(64n,i,1n)},W.Long{q})),D.relinked(t,a,b,n,i,q,r,d0,h0,d1,h1,d2,h2,old,m)) :
-        {X.linked(Target.code(),L.turns(1n+j,X.relink(Target.code()),r,old,m,_),r,old,m,1n+S.rows(t)) == S.chain(I.relinks(1n+1n+j,S.Modulo{m},K.full(t,n,S.Table{a},S.Table{b}),S.word(i),S.word(q)),+r => I.adds(1n+S.rows(t),S.Modulo{m},r)) : S.Value}
+        {X.linked(Target.code(),L.turns(1n+j,X.relink(Target.code()),r,old,m,_),r,old,m,1n+S.rows(t)) == S.chain(I.relinks(False{},1n+1n+j,S.Modulo{m},K.full(t,n,S.Table{a},S.Table{b}),S.word(i),S.word(q)),+r => I.adds(False{},1n+S.rows(t),S.Modulo{m},r)) : S.Value}
       sorted(Z.compare(i,q),W.LeaveIndex{X.fields(t,a,b,n,d0,h0,d1,h1,d2,h2),W.Long{i},W.Long{q}},
         X.again(X.both(X.nested(Target.callee180(),a,b,i,r,d1,h1,d2,h2,m)),X.fields(t,X.buckets(X.nested(Target.callee180(),a,b,i,r,d1,h1,d2,h2,m)),X.links(X.nested(Target.callee180(),a,b,i,r,d1,h1,d2,h2,m)),n,d0,h0,d1,h1,d2,h2),W.Long{S.sum(64n,i,1n)},W.Long{q}),
-        I.link(S.Modulo{m},K.full(t,n,S.Table{a},S.Table{b}),S.word(i)),I.record(t,S.Table{a},S.Table{b},S.Word{n}),+r => S.bind(I.next(S.Modulo{m},S.word(i)), +i => I.relinks(1n+j,S.Modulo{m},r,i,S.word(q))),+r => I.adds(1n+S.rows(t),S.Modulo{m},r),
+        I.link(False{},S.Modulo{m},K.full(t,n,S.Table{a},S.Table{b}),S.word(i)),I.record(t,S.Table{a},S.Table{b},S.Word{n}),+r => S.bind(I.next(S.Modulo{m},S.word(i)), +i => I.relinks(False{},1n+j,S.Modulo{m},r,i,S.word(q))),+r => I.adds(False{},1n+S.rows(t),S.Modulo{m},r),
         v => X.linked(Target.code(),L.turns(1n+j,X.relink(Target.code()),r,old,m,v),r,old,m,1n+S.rows(t)),ended(1n+j,t,a,b,n,W.Long{i},W.Long{q},r,d0,h0,d1,h1,d2,h2,old,m),
         F.after(X.nested(Target.callee180(),a,b,i,r,d1,h1,d2,h2,m),a,b,i,S.Modulo{m},L.nested(a,b,i,r,d1,h1,d2,h2,m),t,n,n,W.Long{S.sum(64n,i,1n)},W.Long{q},d0,h0,d1,h1,d2,h2,
-          v => X.linked(Target.code(),L.turns(1n+j,X.relink(Target.code()),r,old,m,v),r,old,m,1n+S.rows(t)),+r => S.chain(S.bind(I.next(S.Modulo{m},S.word(i)), +i => I.relinks(1n+j,S.Modulo{m},r,i,S.word(q))),+r => I.adds(1n+S.rows(t),S.Modulo{m},r)),stopped(1n+j,t,r,d0,h0,d1,h1,d2,h2,old,m),+a => +b => more(j,t,a,b,n,S.sum(64n,i,1n),q,r,d0,h0,d1,h1,d2,h2,old,m,1n+S.rows(t),S.chain(I.relinks(1n+j,S.Modulo{m},K.full(t,n,S.Table{a},S.Table{b}),S.word(S.sum(64n,i,1n)),S.word(q)),+r => I.adds(1n+S.rows(t),S.Modulo{m},r)),relinks(j,t,a,b,n,S.sum(64n,i,1n),q,r,d0,h0,d1,h1,d2,h2,old,m))))
+          v => X.linked(Target.code(),L.turns(1n+j,X.relink(Target.code()),r,old,m,v),r,old,m,1n+S.rows(t)),+r => S.chain(S.bind(I.next(S.Modulo{m},S.word(i)), +i => I.relinks(False{},1n+j,S.Modulo{m},r,i,S.word(q))),+r => I.adds(False{},1n+S.rows(t),S.Modulo{m},r)),stopped(1n+j,t,r,d0,h0,d1,h1,d2,h2,old,m),+a => +b => more(j,t,a,b,n,S.sum(64n,i,1n),q,r,d0,h0,d1,h1,d2,h2,old,m,1n+S.rows(t),S.chain(I.relinks(False{},1n+j,S.Modulo{m},K.full(t,n,S.Table{a},S.Table{b}),S.word(S.sum(64n,i,1n)),S.word(q)),+r => I.adds(False{},1n+S.rows(t),S.Modulo{m},r)),relinks(j,t,a,b,n,S.sum(64n,i,1n),q,r,d0,h0,d1,h1,d2,h2,old,m))))

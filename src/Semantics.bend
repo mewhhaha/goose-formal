@@ -959,6 +959,21 @@ def earlier(table: Value, key: Nat, narrow: Bool) -> Value:
     case _:
       Fault{}
 
+# The same test of every row with one limit for the whole table.
+def beneath(xs: List<&2,List<&2,Nat>>, +limit: Nat, +key: Nat, +narrow: Bool) -> Bool:
+  match xs:
+    case Nil{}:
+      True{}
+    case row <> more:
+      Bool.and(prior(link(narrow,cell(row,key)),limit),beneath(more,limit,key,narrow))
+
+def below(limit: Value, table: Value, key: Nat, narrow: Bool) -> Value:
+  match limit table:
+    case Good{Word{n}} Good{Table{xs}}:
+      bit(beneath(xs,n,key,narrow))
+    case _ _:
+      Fault{}
+
 # A signed i32 slice of the projected byte view must be ordered
 # and within the view. Widening matches the actual slice operands.
 def intervals(xs: List<&2,List<&2,Nat>>, +lo: Nat, +hi: Nat, +size: Nat) -> Bool:

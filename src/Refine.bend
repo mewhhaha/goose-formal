@@ -62,6 +62,14 @@ def chain(a: S.Value, b: S.Value, +table: S.Value, +key: Nat, +narrow: Bool,
       %p : Refines(S.check_path(S.Good{x},table,key,narrow,gate),S.check_path(_,table,key,narrow,gate))
       refl(S.check_path(S.Good{x},table,key,narrow,gate))
 
+def below(a: S.Value, b: S.Value, +table: S.Value, +key: Nat, +narrow: Bool, p: Refines(a,b)) ->
+  Refines(S.below(a,table,key,narrow),S.below(b,table,key,narrow)):
+  match a:
+    case S.Fault{}: Unit{}
+    case S.Good{x}:
+      %p : Refines(S.below(S.Good{x},table,key,narrow),S.below(_,table,key,narrow))
+      refl(S.below(S.Good{x},table,key,narrow))
+
 def follow(a: S.Value, b: S.Value, +table: S.Value, +key: Nat, +narrow: Bool,
            +gate: S.Gate, p: Refines(a,b)) ->
   Refines(S.path_end(a,table,key,narrow,gate),S.path_end(b,table,key,narrow,gate)):
@@ -705,6 +713,9 @@ def execute_simulation(e, env, m):
       refl(S.open_table(S.member(G.lookup(env,record),field),S.member(G.lookup(env,target),other)))
     case G.Earlier{record, field, key, narrow}:
       refl(S.earlier(S.member(G.lookup(env,record),field),key,narrow))
+    case G.Below{record, field, key, narrow, limit}:
+      below(G.execute(limit,env,S.Exact{}),G.execute(limit,env,S.Modulo{m}),
+            S.member(G.lookup(env,record),field),key,narrow,execute_simulation(limit,env,m))
     case G.Bitmap{record, data, summary, after}:
       +x = G.lookup(env,record)
       refl(S.bitmap(S.member(x,data),S.member(x,summary),G.lookup(env,after)))
