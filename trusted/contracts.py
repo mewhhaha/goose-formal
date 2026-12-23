@@ -7,7 +7,7 @@ The kernel audit checks the exact definitions against these terms.
 from dataclasses import dataclass
 import json
 
-from .capture import projected_records
+from .capture import projected_records, slice_tables
 
 
 BINARY = {"&&": "And", "||": "Or", "==": "Eq", "!=": "Ne",
@@ -23,7 +23,7 @@ def require(ok, message):
 
 def link_column(args, table, column):
     require(type(column) is str, "expected a link column name")
-    target = (*table[1:], column)
+    target = (table, column) if type(table) is str else (*table[1:], column)
     require(target in args and args[target][0] in ("i32", "i64"),
             f"expected an observed signed column {column!r}")
     kind, ordinal = args[target]
@@ -183,6 +183,33 @@ def counted_prefix(expr, args):
     return "bit", ("G.Let", limit, bound, check)
 
 
+def slice_chain(expr, args):
+    """Follow one link through a slice of records until it is negative.
+
+    No record holds the table, so the budget comes from the slice itself.
+    It allows one test for each row and a final one. A repeated or missing
+    row therefore never gives true.
+    """
+    _, name, column, start, test = expr
+    require(test is True, "a path through a slice expects the test true")
+    table = condition(name, args)[1]
+    key, narrow = link_column(args, name, column)
+    kind, first = condition(start, args)
+    require(kind in ("i32", "i64"), "acyclic expects a signed start index")
+    if kind == "i32":
+        first = ("G.Widen32", first)
+    # The cursor is private to the predicate.
+    at = 1 + max(args[n][1] for n in args if isinstance(n, str))
+    here = ("G.Name", at)
+    link = ("G.Column", table, ("G.Pair", here, ("G.Integer", key)))
+    if narrow == ("True",):
+        link = ("G.Widen32", link)
+    visit = ("G.If", ("G.Binary", ("S.Lt",), here, ("G.Length", table)),
+             ("G.Let", at, link, ("G.Recur",)), ("G.Boolean", ("False",)))
+    walk = ("G.If", ("G.Binary", ("S.SignedGe",), here, ("G.Integer", 0)), visit, ("G.Boolean", ("True",)))
+    return "bit", ("G.Let", at, first, ("G.Across", table[1], walk))
+
+
 def condition(expr, args):
     if type(expr) is bool:
         return "bit", ("G.Boolean", ("True" if expr else "False",))
@@ -311,6 +338,8 @@ def condition(expr, args):
         arity = {"earlier": 3, "rows-within": 4, "linked-rows": 6, "guarded-rows": 7, "search-via": 7}.get(op, 5)
         require(len(expr) == arity, f"wrong operand count for {op}")
         domain, table = condition(expr[1], args)
+        if op == "acyclic" and domain == "table" and table[0] == "G.Name":
+            return slice_chain(expr, args)
         require(domain == "table" and table[0] == "G.Member", f"{op} expects an observed table")
         column = link_column(args, expr[1], expr[2])
         if op == "earlier":
@@ -607,6 +636,7 @@ def unique_keys(items):
 def argument_types(fn, params, capture):
     args = {}
     records = projected_records(fn)
+    rows = {item["name"]: slice_tables(fn)[item["id"]] for item in fn.get("row_slices", [])}
     for position, param in enumerate(params):
         ty = param["type"]
         kind = {"bool": "bit", "const u8[:]": "bytes", "u8[:]": "bytes", "i64": "i64",
@@ -614,6 +644,8 @@ def argument_types(fn, params, capture):
                 "i16": "i16", "i32": "i32", "u8": "word", "u16": "word", "u32": "word", "u64": "word", "f64": "f64"}.get(ty)
         if fn.get("reference") and ty == fn["reference"]["name"]:
             kind = "cursor"
+        if ty in rows:
+            kind = "table"
         if ty == "i64&" and ((fn.get("link") == "cells" and position in (1, 2))
                               or ("offset_ref" in fn and position == 1)
                               or ("word_cell" in fn and position == fn["word_cell"][0])):
@@ -621,6 +653,8 @@ def argument_types(fn, params, capture):
         require(param["owner"] == fn["root"] and param["name"] not in args,
                 "invalid parameter binding")
         args[param["name"]] = (kind, param["slot"])
+        for col in rows.get(ty, {}).get("columns", []):
+            args[(param["name"], col["name"])] = (SCALAR_DOMAINS[col["type"]], col["ordinal"])
         if position < len(records) and ty == records[position]["name"]:
             for field in records[position]["observed"]:
                 member = (param["name"], field["name"])

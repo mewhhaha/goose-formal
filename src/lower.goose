@@ -383,6 +383,15 @@ fn integer_slice(t: Ty) -> bool {
     t.count == -1 && (t.element == I32 || t.element == I64)
 }
 
+// A read-only slice of packed records. A parameter of this type is a
+// table on its own, without a record that holds it.
+fn row_slice(ir: IR, ty: i64) -> bool {
+    if ty < 0 { return false; }
+    let t = ir.types[ty];
+    return t.kind == 6 && t.flags == 4 && t.array_kind == 5 && t.element >= 0 &&
+           ir.types[t.element].kind == 8 && row_type(ir, ty) == t.element;
+}
+
 fn row_type(ir: IR, ty: i64) -> i64 {
     if ty < 0 { return -1; }
     let outer = ir.types[ty];
@@ -515,6 +524,26 @@ fn member(c: Context, n: Node, work: Work&, table: bool = false) -> i64, i64 {
     return -1, -1;
 }
 
+// Whether the walks of a function can read rows of a parameter.
+fn has_table(ir: IR, f: Node) -> bool {
+    if f.first >= 0 && projected(ir, ir.nodes[f.first].ty) { return true; }
+    var id = f.first;
+    while id >= 0 {
+        if row_slice(ir, ir.nodes[id].ty) { return true; }
+        id = ir.nodes[id].next;
+    }
+    return false;
+}
+
+// The position reported for a slice parameter. The caller has to
+// name such a table with table_name, or the generated Bend is invalid.
+let SLICE = -1;
+
+fn table_name(slot: i64, pos: i64, out: u8[>..]&) {
+    if pos == SLICE { out.append(str("v", slot)); }
+    else { out.append(str("S.member(v", slot, ", ", pos, "n)")); }
+}
+
 fn table_member(c: Context, base: Node, work: Work&) -> i64, i64 {
     let ir = c.ir;
     let name = if base.kind == N_UNARY && base.integer == 23 && base.left >= 0 { ir.nodes[base.left] } else { base };
@@ -522,6 +551,12 @@ fn table_member(c: Context, base: Node, work: Work&) -> i64, i64 {
         for view in work.views {
             if view.symbol == name.symbol && view.ty == name.ty { return c.cell, view.field; }
         }
+    }
+    if base.kind == N_NAME && base.coerced < 0 && c.cell < 0 && row_slice(ir, base.ty) {
+        let slot = latest(c.bindings, base.symbol);
+        if slot < 0 || c.bindings[slot].ty != base.ty { reject(ir, base, "slice out of scope"); }
+        work.memory = true;
+        return slot, SLICE;
     }
     if base.coerced < 0 && base.kind == N_UNARY && base.integer == 23 && base.left >= 0 {
         let owner = ir.nodes[base.left];
@@ -1263,7 +1298,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         let slot, pos = table_member(c, ir.nodes[row.left], work);
         if n.ty == BOOL { out.append("S.binary(S.Ne{}, S.Exact{}, "); }
         if n.ty == I16 { out.append("S.wrap_i16("); }
-        out.append(str("S.apply(~S.column, S.member(v", slot, ", ", pos, "n), S.apply(~S.pair, "));
+        out.append("S.apply(~S.column, "); table_name(slot, pos, out); out.append(", S.apply(~S.pair, ");
         if ir.nodes[row.right].ty == I32 { out.append("S.widen32("); }
         expr(c, row.right, work, out);
         if ir.nodes[row.right].ty == I32 { out.push(')'); }
@@ -1278,7 +1313,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         // happen here even if no later statement uses the reference.
         let live = work.revising && n.kind != N_INDEX;
         if live { out.append("S.bind("); }
-        else { out.append(str("S.apply(~S.index, S.member(v", slot, ", ", pos, "n), ")); }
+        else { out.append("S.apply(~S.index, "); table_name(slot, pos, out); out.append(", "); }
         if ir.nodes[row.right].ty == I32 { out.append("S.widen32("); }
         expr(c, row.right, work, out);
         if ir.nodes[row.right].ty == I32 { out.push(')'); }
@@ -3474,7 +3509,8 @@ fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u
     var helper: u8[>..] = [];
     helper.append("walk");
     if work.ordinal != 0 { helper.append(str(work.ordinal)); }
-    out.append(str(", +v", pos, " => ", helper, "(S.visits(S.member(v", record, ", ", field, "n))"));
+    out.append(str(", +v", pos, " => ", helper, "(S.visits("));
+    table_name(record, field, out); out.push(')');
     for i in bindings.len { out.append(str(", v", i)); }
     flag_args(work.shared, true, false, out);
     for i in close + 2 { out.push(')'); }
@@ -8010,7 +8046,7 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
         } else if counted(ir, n) {
             emit_counted(c, index, n, start, close, work, out);
             return;
-        } else if n.kind == N_VARIABLE && n.next >= 0 && f.first >= 0 && projected(ir, ir.nodes[f.first].ty) {
+        } else if n.kind == N_VARIABLE && n.next >= 0 && has_table(ir, f) {
             let loop_node = ir.nodes[n.next];
             let body = if loop_node.kind == N_WHILE && loop_node.right >= 0 { ir.nodes[loop_node.right].first } else { -1 };
             if loop_node.kind == N_LOOP && n.ty == U64 {
@@ -8231,7 +8267,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
             id = ir.nodes[id].next;
             continue;
         }
-        if integer_slice(ir.types[ty]) {
+        if integer_slice(ir.types[ty]) || row_slice(ir, ty) {
             out.append(str("+p", i, ": List<&2, List<&2, Nat>>"));
             args.append(str("S.table(p", i, ")"));
             i += 1;

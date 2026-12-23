@@ -10,7 +10,7 @@ import subprocess
 
 from . import reference, slots
 from .capture import (TYPES, called_queries, leaves, nested_entry, nested_field, nested_queries, search_parameter,
-                      walk_parameter, walk_parameters)
+                      slice_tables, walk_parameter, walk_parameters)
 from .contracts import read_contracts, render, return_value
 from .layout import aggregate_loops, audit_layout, describe, layout
 
@@ -868,6 +868,31 @@ def enlarged_array(field, mode, ty, nodes, tokens, views):
     return bool(calls)
 
 
+def row_columns(record, used, every, nodes, tokens, types):
+    """Lay out a packed record. Keep the columns that are read, or all of them."""
+    used = set(used)
+    fields, columns = [], []
+    offset, i = 0, record["first"]
+    while i != -1:
+        col = nodes[i]
+        ty = col["type_id"]
+        item = types[ty]
+        if (i in fields or col["kind"] != 6 or col["integer"] != offset or item["size"] <= 0):
+            raise ValueError("invalid column offset")
+        if every or i in used:
+            if (ty not in (1, 3, 4, 5, 6, 7, 8, 9) or item["size"] != (1 if ty == 1 else TYPES[ty][3] // 8)
+                    or tuple(item[k] for k in ("kind", "count", "flags")) != TYPES[ty][2:]):
+                raise ValueError("unsupported column type")
+            used.discard(i)
+            columns.append({"ordinal": len(fields), "offset": offset, "name": tokens[col["token"]], "type": ty})
+        fields.append(i)
+        offset += item["size"]
+        i = col["next"]
+    if used or not 0 < offset == record["size"] <= 8191:
+        raise ValueError("inconsistent table stride or columns")
+    return offset, fields, columns
+
+
 def table_layout(field, nodes, tokens, types, writable=False, revision=False, record_owner=None, owners=(),
                  enlarged=False, views=None):
     """Derive stride, offsets and column ordinals from archived declarations."""
@@ -980,25 +1005,7 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
             if index["type_id"] != record["id"] or base["type_id"] != outer["id"]:
                 raise ValueError("inconsistent table element")
             used.add(node["symbol"])
-    fields, columns = [], []
-    offset, i = 0, record["first"]
-    while i != -1:
-        col = nodes[i]
-        ty = col["type_id"]
-        item = types[ty]
-        if (i in fields or col["kind"] != 6 or col["integer"] != offset or item["size"] <= 0):
-            raise ValueError("invalid column offset")
-        if append or i in used:
-            if (ty not in (1, 3, 4, 5, 6, 7, 8, 9) or item["size"] != (1 if ty == 1 else TYPES[ty][3] // 8)
-                    or tuple(item[k] for k in ("kind", "count", "flags")) != TYPES[ty][2:]):
-                raise ValueError("unsupported column type")
-            used.discard(i)
-            columns.append({"ordinal": len(fields), "offset": offset, "name": tokens[col["token"]], "type": ty})
-        fields.append(i)
-        offset += item["size"]
-        i = col["next"]
-    if used or not 0 < offset == record["size"] <= 8191:
-        raise ValueError("inconsistent table stride or columns")
+    offset, fields, columns = row_columns(record, used, append, nodes, tokens, types)
     layout = {"mode": mode, "row": record["id"], "stride": offset, "fields": fields, "columns": columns}
     if append and enlarged:
         # The caller searches a list in this table, appends one row and
@@ -1049,6 +1056,34 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
             raise ValueError("missing existing-row assignment")
         layout["revise"] = True
     return layout
+
+
+def row_slice(capture, kind):
+    """Rebuild a parameter's row layout and observed columns from the archived declarations."""
+    nodes = {n["id"]: n for n in capture["nodes"]}
+    tokens = {t["id"]: t["text"] for t in capture["tokens"]}
+    types = {t["id"]: t for t in capture["components"]}
+    outer = types[kind]
+    record = types[outer["element"]]
+    decl = nodes[record["declaration"]]
+    if (tuple(outer[k] for k in ("kind", "array_kind", "size", "flags", "count")) != (6, 5, 8, 4, -1)
+            or record["kind"] != 8 or record["flags"] or decl["kind"] != 5 or decl["flags"] & (1 << 43)
+            or decl["type_id"] != record["id"] or decl["first"] != record["first"]
+            or any(t["storage"] or t["tail"] != -1 or t["length_storage"] != -1 for t in (outer, record))):
+        raise ValueError("invalid record slice layout")
+    formals = {n["symbol"] for n in nodes.values() if n["kind"] == 4 and n["type_id"] == kind}
+    bindings = {n["symbol"]: n for n in nodes.values() if n["kind"] == 10 and n["right"] >= 0}
+    used = set()
+    for node in nodes.values():
+        if node["kind"] == 21 and (index := indexed_base(node, nodes, bindings, types)):
+            base = nodes[index["left"]]
+            if base["kind"] == 17 and base["symbol"] in formals:
+                if base["type_id"] != kind or index["type_id"] != record["id"]:
+                    raise ValueError("inconsistent slice element")
+                used.add(node["symbol"])
+    stride, fields, columns = row_columns(record, used, False, nodes, tokens, types)
+    return {"id": kind, "name": f"const {tokens[decl['token']]}[:]",
+            "table": {"mode": "slice", "row": record["id"], "stride": stride, "fields": fields, "columns": columns}}
 
 
 def flag_union(action, member, index, nodes, tokens):
@@ -1358,6 +1393,23 @@ def emission_call(slots, m, observed, wasm):
     return f"(Wasm_3a_run__emission +Target_3a_code +{slots} +x{m} +{vector(sites)} +{keys} +{nat(wasm['spare_bytes'], 8191)})"
 
 
+def column_slots(columns, legacy=False):
+    """Expected machine slots for the observed columns of a packed row."""
+    slots = constructor("Wasm_3a_Unknown")
+    for col in reversed(columns):
+        if not legacy:
+            tag = {1: "Boolean", 3: "Halfword", 4: "Dword", 5: "Word",
+                   6: "Byte", 7: "Unsigned16", 8: "Dword", 9: "Word"}[col["type"]]
+            width = constructor("Wasm_3a_" + tag)
+        else:
+            # Earlier table receipts used a Boolean byte/word selector.
+            if col["type"] in (1, 3, 4, 8):
+                raise ValueError("unsupported column in a legacy table")
+            width = constructor("False" if col["type"] == 6 else "True")
+        slots = constructor("Wasm_3a_Column", nat(col["offset"], 8191), nat(col["ordinal"], 8191), width, slots)
+    return slots
+
+
 def audit_inputs(kernel, signature, capture, function, target):
     """Rebuild the kernel input definitions from the declaration's ABI.
 
@@ -1392,7 +1444,7 @@ def audit_inputs(kernel, signature, capture, function, target):
                              or any(type(i) is not int for i in stores) or stores != sorted(set(stores))
                              or any(k in root for k in ("receiver", "revision", "link", "emission", "guarded_push", "walk",
                                                         "row_argument", "writer", "product", "output", "offset_ref",
-                                                        "slice_id", "integer_slices", "fold", "descent",
+                                                        "slice_id", "integer_slices", "row_slices", "fold", "descent",
                                                         "resized", "edit_append", "trace", "extension"))
                              or any("stores" in fn for fn in capture["functions"][1:])):
         raise ValueError("invalid selection of several written records")
@@ -1635,12 +1687,18 @@ def audit_inputs(kernel, signature, capture, function, target):
         if ref or writer or projected or not memory or kind in TYPES or kind not in params:
             raise ValueError("invalid input slice")
         params = [12 if t == kind else t for t in params]
-    slices = dict(root.get("integer_slices", []))
-    if signature.get("integer_slices") != root.get("integer_slices"):
-        raise ValueError("integer slice signature mismatch")
-    if slices:
+    if any(signature.get(key) != root.get(key) for key in ("integer_slices", "row_slices")):
+        raise ValueError("slice signature mismatch")
+    slices = slice_tables(root)
+    if "row_slices" in root:
+        if ref or writer or projected or not memory or len({s["id"] for s in root["row_slices"]}) != len(root["row_slices"]):
+            raise ValueError("invalid record slice")
+        for item in root["row_slices"]:
+            if item["id"] in TYPES or item["id"] not in params or item != row_slice(capture, item["id"]):
+                raise ValueError("record slice differs from its declaration")
+    if "integer_slices" in root:
         types = {t["id"]: t for t in capture["components"]}
-        for kind, element in slices.items():
+        for kind, element in root["integer_slices"]:
             a, e = types[kind], types[element]
             if (not memory or ref or writer or projected or kind in TYPES or kind not in params
                     or element not in (4, 5) or a["element"] != element
@@ -1797,19 +1855,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             if target is None:
                 continue
             if table:
-                columns = constructor("Wasm_3a_Unknown")
-                for col in reversed(table["columns"]):
-                    if "\nWasm_3a_Width :" in kernel:
-                        tag = {1: "Boolean", 3: "Halfword", 4: "Dword", 5: "Word",
-                                 6: "Byte", 7: "Unsigned16", 8: "Dword", 9: "Word"}[col["type"]]
-                        width = constructor("Wasm_3a_" + tag)
-                    else:
-                        # Earlier table receipts used a Boolean byte/word selector.
-                        if col["type"] in (1, 3, 4, 8):
-                            raise ValueError("unsupported column in a legacy table")
-                        width = constructor("False" if col["type"] == 6 else "True")
-                    columns = constructor("Wasm_3a_Column", nat(col["offset"], 8191),
-                                          nat(col["ordinal"], 8191), width, columns)
+                columns = column_slots(table["columns"], "\nWasm_3a_Width :" not in kernel)
                 if table.get("append"):
                     count = root.get("append_count", 1)
                     key = ("reserved_local_bytes" if emission and emission.get("locals") == field["ordinal"]
@@ -1878,9 +1924,8 @@ def audit_inputs(kernel, signature, capture, function, target):
             slot = constructor("Wasm_3a_RowArgument", nat(destination["stride"], 8191), name)
         elif t in slices:
             value = f"(Semantics_3a_table {name})"
-            width = constructor("Wasm_3a_Dword" if slices[t] == 4 else "Wasm_3a_Word")
-            columns = constructor("Wasm_3a_Column", nat(0), nat(0), width, constructor("Wasm_3a_Unknown"))
-            slot = constructor("Wasm_3a_Rows", f"x{next_pointer}", nat(TYPES[slices[t]][3] // 8), columns, name)
+            columns = column_slots(slices[t]["columns"])
+            slot = constructor("Wasm_3a_Rows", f"x{next_pointer}", nat(slices[t]["stride"], 8191), columns, name)
             next_pointer += 1
         elif t == 12:
             pointer = f"x{next_pointer}"
@@ -2009,7 +2054,7 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
     records = [first, *first.get("others", [])] if first else []
     fields = [f for r in records for f in leaves(r)]
     tables = {i: f["table"] for i, f in enumerate(fields) if "table" in f}
-    slices = dict(signature.get("integer_slices", []))
+    slices = slice_tables(signature)
     formals = ["(List -.Q2 -Nat)" if i == 1 and signature.get("row_argument") else
                "(List -.Q2 -Nat)" if i in tables and tables[i]["row"] == 6 else
                ROWS if i in tables or t in slices or i == 0 and signature.get("writer", {}).get("record")

@@ -93,11 +93,27 @@ def integer_slice(t):
             and t["storage"] == 0 and t["tail"] == t["length_storage"] == -1)
 
 
+def row_slice(t, types):
+    """A read-only slice of packed records."""
+    return (t["kind"] == 6 and t["flags"] == 4 and t["array_kind"] == 5
+            and row(types, t["element"])["kind"] == 8)
+
+
+def slice_tables(fn):
+    """Row layout of each slice parameter other than bytes. An integer is a row of one column."""
+    scalars = {k: {"stride": TYPES[ty][3] // 8, "columns": [{"ordinal": 0, "offset": 0, "type": ty}]}
+               for k, ty in fn.get("integer_slices", [])}
+    return {**scalars, **{item["id"]: item["table"] for item in fn.get("row_slices", [])}}
+
+
 def parameter_name(fn, ty):
     if ty == fn.get("row_argument", {}).get("id"):
         return fn["row_argument"]["name"]
     if ty in dict(fn.get("integer_slices", [])):
         return "const " + TYPES[dict(fn["integer_slices"])[ty]][0] + "[:]"
+    for item in fn.get("row_slices", []):
+        if item["id"] == ty:
+            return item["name"]
     if ty in fn.get("arrays", []):
         return "i32[>..]&"
     for ref in borrows(fn):
@@ -147,6 +163,9 @@ def _declaration(ir, root, name, params, module):
             ref = row(ir["types"], ty)
             if integer_slice(ref):
                 return "const " + TYPES[ref["element"]][0] + "[:]"
+            if ref["kind"] == 6 and row_slice(ref, ir["types"]):
+                decl = row(nodes, row(ir["types"], ref["element"])["declaration"])
+                return "const " + row(tokens, decl["token"])["text"] + "[:]"
             if mutable_bytes(ref):
                 return "u8[:]"
             if ref["kind"] == 7:
@@ -226,7 +245,7 @@ def walk_parameter(function):
                 "invalid slice traversal binding")
         pos = function["slots"].index(slot)
         ty = function["params"][pos]
-        require(ty == 12 or ty in dict(function.get("integer_slices", [])), "expected a slice traversal bound")
+        require(ty == 12 or ty in slice_tables(function), "expected a slice traversal bound")
         return pos
     if "walk" not in function:
         return None
@@ -711,13 +730,21 @@ class Capture:
         return dict(self.evidence["functions"][0].get("integer_slices", []))
 
     @property
+    def row_slices(self):
+        return self.evidence["functions"][0].get("row_slices")
+
+    @property
+    def slice_tables(self):
+        return slice_tables(self.evidence["functions"][0])
+
+    @property
     def row_argument(self):
         return self.evidence["functions"][0].get("row_argument")
 
     def param_type(self, ty):
         if self.row_argument and ty == self.row_argument["id"]:
             return "List<&2, Nat>"
-        if ty in self.integer_slices or ty == 12 and self.writer and self.writer.get("record"):
+        if ty in self.slice_tables or ty == 12 and self.writer and self.writer.get("record"):
             return "List<&2, List<&2, Nat>>"
         if ty not in TYPES:
             for field in self.fields:
@@ -751,7 +778,7 @@ class Capture:
                 env = f"G.Bind{{{slot}n, S.by_value({count}n, p{i}), {env}}}"
                 continue
             tag = {1: "bit", 2: "i8", 3: "i16", 10: "f32", 11: "f64", 12: "view" if self.memory else "extent"}.get(ty, "word")
-            if ty in self.integer_slices:
+            if ty in self.slice_tables:
                 tag = "table"
             if ty in (5, 9) and (self.arithmetic or self.counter_loop
                                   or self.writer and (self.writer.get("loop_bound") or self.writer.get("growth"))):
@@ -847,6 +874,7 @@ class Projection:
         self.intrinsics = {}
         self.printing = False
         self.products = {}
+        self.row_slices = {}
         self.records = {}
         # The extractor projects the union of the fields used for each
         # declaration. A const and an exclusive borrow share the layout.
@@ -1220,6 +1248,16 @@ class Projection:
         require(0 < offset == item["size"] <= 8191, "unsupported record stride")
         return {"mode": mode, "row": item["id"], "stride": offset, "fields": fields, "columns": []}
 
+    def row_slice(self, t):
+        """Functions that pass on a slice share one set of observed columns."""
+        if t["id"] not in self.row_slices:
+            table = self.table_layout(t["id"])
+            decl = row(self.nodes, row(self.types, t["element"])["declaration"])
+            name = "const " + self.record(decl)["text"] + "[:]"
+            self.row_slices[t["id"]] = {"id": t["id"], "name": name, "table": table}
+            self.memory = True
+        return self.row_slices[t["id"]]
+
     def table(self, n, scope):
         self.record(n)
         require(n["coerced_type"] == n["captures"] == -1, "table conversion")
@@ -1234,6 +1272,8 @@ class Projection:
                     "expected table storage")
         if base["kind"] == 17 and integer_slice(row(self.types, base["type_id"])):
             return self.term(base["id"], scope), self.table_layout(base["type_id"])
+        if base["kind"] == 17 and base["type_id"] in self.row_slices:
+            return self.term(base["id"], scope), self.row_slices[base["type_id"]]["table"]
         if base["kind"] == 17 and base["symbol"] in self.views:
             self.record(base)
             slot, key, table, ty = self.views[base["symbol"]]
@@ -1742,7 +1782,7 @@ class Projection:
         slots = []
         slice_id = frozen_slice_id = None
         argument = None
-        integer_slices = {}
+        integer_slices, row_slices = {}, {}
         for i, p in enumerate(params):
             desc = references[i] if i < len(references) else None
             if cells and i in (1, 2):
@@ -1767,6 +1807,8 @@ class Projection:
                     self.memory = True
                     integer_slices[t["id"]] = t["element"]
                     desc = {"name": "const " + TYPES[t["element"]][0] + "[:]"}
+                elif row_slice(t, self.types):
+                    desc = row_slices[t["id"]] = self.row_slice(t)
                 elif mutable_bytes(t):
                     require(slice_id in (None, t["id"]), "mixed slice representations")
                     slice_id = t["id"]
@@ -1791,6 +1833,8 @@ class Projection:
             entry["word_cell"] = word_cell
         if integer_slices:
             entry["integer_slices"] = [[k, v] for k, v in integer_slices.items()]
+        if row_slices:
+            entry["row_slices"] = list(row_slices.values())
         if slice_id is not None:
             entry["slice_id"] = slice_id
         if frozen_slice_id is not None:
@@ -5199,7 +5243,7 @@ class Projection:
                     return self.traverse(fn, second, statements[-1], results, scope, n)
                 if second and second["kind"] == 10 and second["flags"] & 1:
                     return self.counting_loop(fn, n, second, next(pending, None), statements[-1], results, scope)
-                if second and second["kind"] == 28 and self.functions[fn["id"]].get("projected"):
+                if second and second["kind"] == 28 and any(self.functions[fn["id"]].get(k) for k in ("projected", "row_slices")):
                     return self.walk(fn, n, second, [*pending, statements[-1]], results, scope)
                 prefixes.append(self.scan(fn, n, second, scope))
             elif n["kind"] == 10:
@@ -5339,6 +5383,15 @@ class Projection:
             walks = entry.setdefault("walks", [entry["walk"]])
             if bound not in walks:
                 walks.append(bound)
+
+    def walk_slice(self, entry, base):
+        """A slice parameter bounds its own walk. No record names the table."""
+        slot = self.bindings[base["symbol"]]["slot"]
+        require(base["kind"] == 17 and slot in entry["slots"] and "walk" not in entry
+                and entry["index"] == 0 and entry.setdefault("span", slot) == slot, "expected one direct slice parameter")
+        walk_parameter(entry)
+        entry["traversal"] = True
+        return slot
 
     @staticmethod
     def walk_table(entry, table):
@@ -5786,7 +5839,8 @@ class Projection:
         require(index["kind"] == 22 and get(index["right"])["kind"] == 17
                 and get(index["right"])["symbol"] == decl["symbol"], "expected row at the cursor")
         _, table = self.row_index(index, outer)
-        root, field = self.walk_table(entry, table)
+        source = (self.walk_slice(entry, get(index["left"])) if any(s["table"] is table for s in self.row_slices.values())
+                  else self.walk_table(entry, table))
         finish = self.walk_finish(fn, rest, results, outer)
         seen = set()
 
@@ -5840,6 +5894,9 @@ class Projection:
             return f"G.Let{{{slot}n, {step}, G.Recur{{}}}}"
 
         visit = sequence(body, outer.copy(), None)
+        if type(source) is int:
+            return f"G.Let{{{slot}n, {seed}, G.Across{{{source}n, G.If{{{test}, {visit}, {finish}}}}}}}"
+        root, field = source
         return (f"G.Let{{{slot}n, {seed}, G.Ranked{{{root}n, {field}n, {field}n, "
                 f"G.If{{{test}, {visit}, {finish}}}}}}}")
 
@@ -7148,7 +7205,8 @@ class Projection:
                     and n["coerced_type"] == base["coerced_type"] == base["captures"] == n["captures"] == -1,
                     "invalid i64 reference read")
             return f"G.Name{{{bindings[base['symbol']]['slot']}n}}"
-        if k == 17 and sym in scope and bindings[sym]["type"] in ("u8[:]", "const i32[:]", "const i64[:]"):
+        if k == 17 and sym in scope and (bindings[sym]["type"] in ("u8[:]", "const i32[:]", "const i64[:]")
+                                         or ty in self.row_slices):
             require(n["coerced_type"] == n["captures"] == -1
                     and row(nodes, bindings[sym]["node"])["type_id"] == ty, "slice name type changed")
             return f"G.Name{{{bindings[sym]['slot']}n}}"
