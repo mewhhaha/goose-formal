@@ -3952,7 +3952,7 @@ def single_edge(c: Code, +depth: Nat) -> Bool:
     case Block{body,tail}:
       Bool.and(single_edge(body,1n+depth),single_edge(tail,depth))
     case Loop{body,tail}:
-      False{}
+      Bool.and(single_edge(body,1n+depth),single_edge(tail,depth))
     case Call{i,n,body,tail}:
       single_edge(tail,depth)
     case IfVoid{yes,tail}:
@@ -4099,6 +4099,39 @@ def nested_entry(code: Code, ls: Locals, m: Nat, +target: Immediate, callee: Cod
   start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
   child : Code = descend_as(S.paced(1n+S.rows(links),limit),1n+S.rows(links),target,arity,callee)
   observe(nested_exec(search_entries(code,target,arity,child,True{}),start,m))
+
+def listed(+i: Immediate, ids: List<&2,Immediate>) -> Bool:
+  match ids:
+    case Nil{}: False{}
+    case h <> t: Bool.or(same_index(i,h),listed(i,t))
+
+# Give each loop of a body its own budget: `outer` visits for a loop at
+# the top, `inner` for a loop inside it, on every entry. A deeper loop
+# gets none and traps. The listed callees loop over integers and get the
+# number of rounds in their source. Other callees, such as the address
+# resolver, keep their loops.
+def budgeted(c: Code, +outer: Nat, +inner: Nat, +ids: List<&2,Immediate>) -> Code:
+  match c:
+    case End{}: End{}
+    case Step{op,t}: Step{op,budgeted(t,outer,inner,ids)}
+    case Block{b,t}: Block{budgeted(b,outer,inner,ids),budgeted(t,outer,inner,ids)}
+    case Loop{+b,t}:
+      Block{Bool.pick(Code,single_edge(b,0n),unroll(outer,budgeted(b,inner,0n,ids)),exhausted()),
+        budgeted(t,outer,inner,ids)}
+    case Call{+i,n,+b,t}:
+      Call{i,n,Bool.pick(Code,listed(i,ids),budgeted(b,65n,0n,ids),b),budgeted(t,outer,inner,ids)}
+    case IfVoid{b,t}: IfVoid{budgeted(b,outer,inner,ids),budgeted(t,outer,inner,ids)}
+    case IfElse{x,y,t}:
+      IfElse{budgeted(x,outer,inner,ids),budgeted(y,outer,inner,ids),budgeted(t,outer,inner,ids)}
+    case If32{x,y,t}:
+      If32{budgeted(x,outer,inner,ids),budgeted(y,outer,inner,ids),budgeted(t,outer,inner,ids)}
+    case If64{x,y,t}:
+      If64{budgeted(x,outer,inner,ids),budgeted(y,outer,inner,ids),budgeted(t,outer,inner,ids)}
+
+def nested_loops(code: Code, ls: Locals, m: Nat, outer: Nat, inner: Nat, ids: List<&2,Immediate>) -> S.Value:
+  +ls = ls
+  start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
+  observe(nested_exec(budgeted(code,outer,inner,ids),start,m))
 
 def recursive(code: Code, ls: Locals, m: Nat, target: Immediate, table: List<&2,List<&2,Nat>>,
               key: Nat, record: S.Value, links: List<&2,List<&2,Nat>>) -> S.Value:

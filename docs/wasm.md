@@ -1047,6 +1047,42 @@ its copy of the search and the slots of its arguments. The
 separate reading of the source, and the
 [mutation checks](../tests/nested_entry.py) change each guard and argument.
 
+### A walk inside a walk
+
+[`life_effect_recursive`](../examples/tables/effect/LAWS.bend) follows a
+chain of alternatives. For an alternative whose root belongs to the
+given frame, it walks that frame's cells and looks the root up in the
+set of each cell. The lookup,
+[`life_find`](../examples/tables/interval/LAWS.bend), counts through a
+run of fewer than eight rows and halves a longer one.
+
+[`nested_loops`](../src/Wasm.bend) gives the outer loop one more visit
+than its table has rows. The inner loop gets the same for its own table
+each time the outer loop enters it. A loop nested deeper than that traps
+at once, and so does one that can go back from more than one place. A
+direct callee that loops over integers is listed by its function index
+and gets 65 rounds on each call, enough to halve any `i64` range. A
+longer count runs out of rounds and traps, and in the source it faults,
+so the totality proof fails. Loops in other callees, such as the address
+resolver, keep the budget they had before. So does a loop over integers
+that is only reached through another callee.
+
+The [capture](../trusted/capture.py) takes the outer budget from the row
+read at the outer cursor and the inner one from the row read at the
+inner cursor. The inner walk can only end or reach one `return`, and it
+cannot assign a local of the outer walk. The outer cursor can move
+before the tests of a visit. Reads after that use the new cursor, and a
+row borrowed before it stays the old row. The auditor compares both
+budgets and the listed callees with the statement.
+
+The [inner walk](../src/EffectInner.bend) is proved for any code in place
+of the lookup's, so checking one visit does not open its loops. Each walk
+is an induction that returns the locals of the visit where it stopped.
+[Native checks](../tests/nested_scans.mjs) compare 9,655 lookups and
+16,902 walks with a separate reading of the source. The
+[mutation checks](../tests/nested_scans.py) change both cursors, the
+searched set and root, each bound of the lookup and every answer.
+
 ## Integer reads
 
 `make words` checks the compiled integer readers against a

@@ -1315,6 +1315,9 @@ def compiler_runtime(name, folder):
     elif name == "validation_fresh_local":
         import nested_entry
         nested_entry.check(folder)
+    elif name in ("life_find", "life_effect_recursive"):
+        import nested_scans
+        nested_scans.check(folder)
     elif name == "cc_region_width":
         import region_capture
         import region_conditions
@@ -4130,6 +4133,8 @@ def writer_checks(work):
     nested_calls.fixture(GOOSEW)
     import nested_entry
     nested_entry.fixture()
+    import nested_scans
+    nested_scans.fixture(GOOSEW)
     checked_casts(work)
     import list_links
     list_links.fixture(work)
