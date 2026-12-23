@@ -156,6 +156,8 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "WideCast.bend", "WideCastDecision.bend", "WideCastSource.bend", "WideCastMachine.bend",
                      "IndexKey.bend", "IndexKeyChoice.bend", "IndexKeyMachine.bend", "IndexKeyMember.bend",
                      "IndexKeySource.bend", "IndexKeyModel.bend", "IndexKeyTranslation.bend", "IndexKeySafety.bend",
+                     "Unwrap.bend", "ArrayPath.bend", "ArrayPathChoice.bend", "ArrayPathMachine.bend",
+                     "ArrayPathModel.bend", "ArrayPathTranslation.bend", "ArrayPathSafety.bend",
                      "FunctionCutoffSource.bend", "FunctionCutoffMachine.bend",
                      "NSName.bend", "TokenRanges.bend", "NSAliasSource.bend",
                      "NameExecution.bend",
