@@ -1223,35 +1223,68 @@ its range unchanged.
 
 [RecordMemory](../src/RecordMemory.bend) relates the model's records to
 such bytes. A record at `base` is `Placed` in memory if every number and
-Boolean fits its width and a load at `base + offset` returns it. For
-other fields `Placed` only requires their bytes to be inside memory: 8 for
-a packed slice, 24 for a dynamic array header, 4 for a pointer to one and
-4 for a 32-bit number.
+Boolean fits its width and a load at `base + offset` returns it. A pointer
+to a dynamic array header is the number of its address. For packed slices
+and array headers inside the record, `Placed` only requires their 8 or 24
+bytes to be inside memory.
 
 - `current` and `fixed` give the exact result of the model's `i64.load`
-  and `i32.load8_u` steps on a mutable and a constant record. A number is
-  pushed only by the load of its own width. `find` proves that memory
-  holds the same number at that address, for a pointer equal to `base`.
+  and `i32.load8_u` steps on a mutable and a constant record, and
+  `current_part` and `fixed_part` that of its 16-bit and 32-bit loads. A
+  number is pushed only by the load of its own width. `find` proves that
+  memory holds the same number at that address, for a pointer equal to
+  `base`.
 - `write` gives the exact result of the model's `i64.store` and
   `i32.store8` steps. `store` proves that if the model doesn't trap, the
   store at `base + offset` doesn't either, and the next record is placed
   in the new memory. The fields must not overlap, which `separate`
   computes from the layout.
+- `current_field`, `fixed_field`, `fixed_part_field`, `write_field` and
+  `write_next` say the same about instructions with a static offset.
 - `alike` shows that a store keeps the layout, and `grow` that a record
   stays placed when bytes are appended to memory. The other effects of
   `memory.grow`, such as its result and its limit, aren't described.
 
-These laws cover the plain load and store steps, whose static offset is
-zero, on a record of the machine state `Editing` or a constant record.
-Most field accesses use the combined field instructions with a static
-offset, which aren't related to bytes yet. The same holds for 16-bit and
-32-bit numbers, 64-bit accesses with a different alignment hint, what
-slices and tables hold, records that end in a single word (`Position`) or
-contain host writes, several writable records, stack frames and calls.
-The model can't load or replace a stored -1, so the laws end there. No
-function receipt uses them so far. They take a list of bytes, so its
-elements must be below 256, and `base + offset` must fit u32, which holds
-for every address inside a 32-bit memory.
+These laws cover a record of the machine state `Editing` or a constant
+record. They assume that the list holds bytes, so its elements are below
+256, and that addresses fit u32, which holds for every address inside a
+32-bit memory. No function receipt uses them so far. Not covered yet:
+
+- what packed slices and array headers hold, and the words of a header
+  that `i32.load` reads from the record;
+- 16-bit and 32-bit stores;
+- 32-bit loads with a static offset from a mutable record, and from a
+  constant record for offsets above 16 or while a buffer or table is
+  being written;
+- 64-bit accesses with a different alignment hint;
+- records that end in a single word (`Position`) or contain host writes,
+  several writable records, and calls;
+- a field after -1 was stored in it, which the model can't load or replace.
+
+[FrameMemory](../src/FrameMemory.bend) describes the bytes that a function
+which builds text keeps in its stack frame. The model records them as a
+chain of writes at offsets from the outermost function's incoming stack
+pointer `base`, and `replay` applies these writes to memory.
+
+- `write` gives the exact result of the stores listed in `Save`, which are
+  `i32.store8`, `i32.store16` and `memory.fill`. `copy` does so for a
+  `memory.copy` within the frame.
+- `replayed` proves that the new chain describes memory after the same
+  bytes are stored at `base + offset`, and `reserved` that this doesn't
+  trap. `engine` shows that an engine stores the same bytes for a number
+  with these digits, so for bytes below 256.
+- `read` gives the exact result of a load of two or eight bytes, which is
+  a fault if one of them was never written. `loaded` proves that memory
+  holds the bytes that a load or copy reads.
+- `resized` shows that moving the stack pointer changes no byte.
+
+These laws assume that `base` plus the frame's size is inside memory,
+which the emitted stack check enforces, and that nothing else writes to
+the frame, also not to a part that was freed and allocated again. Every
+store stays inside the frame, so by `frame` in FlatMemory the rest of
+memory keeps its bytes. Not covered yet are copies of a string constant,
+`i64.store` and the clearing loop, and frames that hold rows, records or
+table columns. The output buffer isn't described either.
 
 [The test](../tests/flat_memory.py) compares loads and stores of the
 byte memory with Node's engine, checks an example and breaks the definitions.
