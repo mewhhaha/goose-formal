@@ -738,6 +738,31 @@ initial state and the compiled code. The [runtime
 tests](../tests/array_argument.mjs) compare the real function with an
 independent reference on empty and long arrays and on sets out of range.
 
+### Appending bytes while reading a record
+
+A void function can read records and append to one exclusive `u8[>..]&`.
+[`cc_zero_initializer`](../examples/emission/zero/LAWS.bend) is the first
+example. It reads the kind of a type from `Program` and writes `{}` or
+`{0}`. The theorem gives the whole final buffer for every table, ID and
+starting text.
+
+The compiled proof starts with the interpreter's output state set to this
+one buffer. Records are read-only slots, so a store through them has no
+rule and the proof cannot finish. The kernel checks the buffer's type and
+position again from the archived rows. It rejects an assignment to a record
+and any helper without a result that is not itself a writer. A literal's
+bytes are bound to the module's data section, and its length counts toward
+the reserved space.
+
+The model assumes that the buffer header, bytes, reservation and allocator
+data overlap none of the records, their tables or the static data. The
+receipt lists this. Growing the buffer past its reservation remains open.
+
+The [rejection tests](../tests/record_output.py) use small programs that
+write to a record or to two buffers, and change the evidence, the statement
+and the compiled code. The [runtime tests](../tests/record_output.mjs) check
+that only the buffer, its length and its cursor change.
+
 ### Updating one of several records
 
 The [record transfer examples](../examples/record_transfer) have more

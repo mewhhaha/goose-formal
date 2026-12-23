@@ -898,6 +898,11 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 f"{endpoints} Endpoint storage, receiver, table data, allocator metadata and scratch "
                 "are pairwise disjoint. The table header is disjoint from the payload and endpoints. "
                 "The result pairs the complete table with the final endpoint values in declaration order.")
+        elif captured.output_input is not None:
+            receipt["assumptions"].append(
+                "Every record is only read. The buffer header, its bytes, its reservation and the allocator "
+                "metadata are disjoint from all records, from the headers and contents of their tables and "
+                f"from all static data. The result is the final contents of p{captured.output_input}.")
         elif captured.stores:
             names = ", ".join(str(captured.record_positions[i] + 1) for i in captured.stores)
             receipt["assumptions"].append(

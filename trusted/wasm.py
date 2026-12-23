@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 
 from .capture import (called_queries, chain, leaves, limited_queries, nested_entry, nested_queries,
-                      projected_records, row)
+                      output_bytes, projected_records, row, value_positions)
 from .layout import (APPEND_SIGNATURE, PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
                      initialized_output, output_imports, saves_page_mark, scan_binding, skip_body)
 from .obligations import offset_cases
@@ -640,7 +640,7 @@ class Target:
         slots = {}
         for index, layout in enumerate(capture.records):
             writable = ((not capture.results or capture.receiver is not None) and not capture.emission and not capture.evidence["functions"][0].get("guarded_push")
-                        and not (capture.link and index == 0) and (capture.revision is None or capture.slice_edit)
+                        and not capture.writer and not (capture.link and index == 0) and (capture.revision is None or capture.slice_edit)
                         and capture.receiver in (None, index) and (not capture.stores or index in capture.stores)
                         and not layout["name"].startswith("const "))
             cells = "W.Unknown{}"
@@ -704,7 +704,7 @@ class Target:
             else:
                 tag = {1: "Flag", 2: "Signed8", 3: "Signed16", 4: "Full32",
                        6: "Small", 7: "Half", 8: "Full32", 10: "Float32", 11: "Float64"}.get(t, "Long")
-                if (capture.writer or capture.counter_loop) and t in (5, 9):
+                if (capture.writer and not capture.projected or capture.counter_loop) and t in (5, 9):
                     tag = "Wide"
                 value = f"p{i}"
                 if ((capture.arithmetic and t in (5, 9)) or
@@ -715,7 +715,7 @@ class Target:
             if capture.writer and i == 0 and capture.writer.get("record"):
                 images = packed_images(self.metadata.get("growth_images", []))
                 slot = f"W.Rows{{ptr0, {capture.writer['growth']}n, {images}, p0}}"
-            elif capture.writer and i == 0:
+            elif i == capture.output_input:
                 image = "W.Unknown{}"
                 if data := self.metadata.get("static_data"):
                     a = data["address"]
@@ -726,7 +726,7 @@ class Target:
                 for pos in self.metadata.get("spare_lengths", []):
                     count = f"S.count(p{pos})"
                     amount = f"Nat.add({amount}, {count})" if amount else count
-                slot = f"W.Output{{ptr0, p0, {amount or '0n'}, {image}}}"
+                slot = f"W.Output{{ptr{i}, p{i}, {amount or '0n'}, {image}}}"
             if capture.reference and i == 0:
                 slot = "W.Ref{record, ptr0, p0, p1}"
             if capture.offset_ref and i == 1:
@@ -1084,6 +1084,12 @@ def writer_space(ir, functions, index=0):
                    "expected a whole input slice in a writer call")
             return inputs[arg["symbol"]]
 
+        def lengths_of(args):
+            """The bytes of all literals, and the slices of unknown length."""
+            literals = [a for a in args if a["kind"] == 14]
+            return (sum(len(output_bytes(ir["tokens"][a["token"]]["text"])) for a in literals),
+                    [length_of(a) for a in args if a["kind"] != 14])
+
         def amount(stmt):
             expect(stmt["kind"] == 20, "expected writer call")
             if stmt["id"] in suffixes:
@@ -1093,12 +1099,13 @@ def writer_space(ir, functions, index=0):
             if target["flags"] & 64:
                 ty = ir["types"][args[1]["type_id"]]
                 if ty["kind"] == 6:
-                    return 0, [length_of(args[1])]
+                    return lengths_of([args[1]])
                 # For format this is the width of its integer in bits. No
                 # decimal text is longer.
                 return (1 if ty["id"] == 6 else ty["count"]), []
             added, used = reservation(target["node"])
-            return added, [length_of(args[i]) for i in used]
+            fixed, lengths = lengths_of([args[i] for i in used])
+            return added + fixed, lengths
 
         def choice(index):
             n = nodes[index]
@@ -1305,8 +1312,8 @@ def decode(ir, captured, source, indices, module):
         if any(t["id"] in strings and t["text"] != '""' for t in captured.evidence["tokens"]):
             tag = (captured.results == [5] and captured.projected and buffers == 1
                    and not captured.link and not captured.emission and not captured.product)
-            expect((captured.results == [1] or tag or returned_slice)
-                   and not captured.writer and not captured.globals
+            expect((captured.results == [1] or tag or returned_slice or captured.writer and captured.projected)
+                   and not captured.globals
                    and not captured.reference and captured.revision is None,
                    "static views require a read-only predicate, i64 tag or byte view")
             images.views = set()
@@ -1423,6 +1430,9 @@ def decode(ir, captured, source, indices, module):
         # on each actual payload write and both final header values.
         spare, lengths = writer_space(ir, functions)
         if lengths:
+            if captured.projected:
+                # Name the inputs. They list the fields of all records first.
+                lengths = [len(captured.fields) + value_positions(functions[0]).index(i) for i in lengths]
             meta["spare_lengths"] = lengths
         if images.ranges:
             expect(len(images.ranges) == 1, "expected one static byte range")
