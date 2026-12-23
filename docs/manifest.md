@@ -198,7 +198,8 @@ that revision have source and optimized Wasm proofs. Of the original
 M8 candidates, 454 still lack a proof.
 
 The [backward search](../examples/tables/scans/opt-has-nonneg)
-checks the optimizer's list of nonnegative facts. The
+checks the optimizer's list of nonnegative facts. Its caller
+[adds a symbol](../examples/optimizer/add-nonneg) to that list. The
 [numeric type search](../examples/checker/numeric-value-type)
 examines the four candidate rows beginning at a supplied index.
 Runtime checks covered 585 returns and 176 expected traps.

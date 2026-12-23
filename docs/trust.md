@@ -502,6 +502,23 @@ an observed table. A call to such a query is accepted only as the whole
 returned value of a caller that publishes into the same record. Using
 the answer inside a condition is outside this model.
 
+A void function on one exclusive record can fill a spare row of an i64
+table, or append one, and then increment the count held by the same
+record. The write must be the last action and use a generic helper with
+the exact body that [slots.py](../trusted/slots.py) checks against the
+source, the checked nodes and the archived rows. A guard before it may
+pass the record to a read-only Boolean search. Its answer always refers
+to the table and count that the function received, because a call after
+either write traps in `W.run_extension`. The result is the final record.
+Another helper body, a second write, or a table or count that differs
+from the searched one is rejected.
+The [nonnegative symbols](../examples/optimizer/add-nonneg/LAWS.bend)
+proof shows that the key ends up in the active prefix once the guard
+passes, and that every earlier entry stays unchanged. The caller must
+keep the table, its header, the allocator metadata and the record in
+disjoint storage. Its entry condition admits only a count between zero
+and the table length, unless the key is negative or the set is full.
+
 The external caller must supply live, correctly typed records with
 disjoint storage. After replay, `checkRecordOutput` in
 [receiver.mjs](../tools/receiver.mjs) takes the receipt, Wasm memory,

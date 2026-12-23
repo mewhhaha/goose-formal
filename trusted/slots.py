@@ -115,11 +115,11 @@ def arguments(get, call, receiver):
 def spelling(tokens, start):
     """Compare the declaration with the template token by token."""
     names = ("name", "T", "arr", "len", "item")
-    words = [t[1] for t in tokens[start:start + 80]]
-    expect(len(words) > 40 and words[0] == "fn", "missing declaration")
     pattern = TEMPLATE.format(**{k: "{" + k + "}" for k in names}).split()
+    words = [t[1] for t in tokens[start:start + len(pattern)]]
+    expect(len(words) == len(pattern), "missing declaration")
     bound = {}
-    for want, got in zip(pattern, words, strict=False):
+    for want, got in zip(pattern, words, strict=True):
         if want[0] == "{" and want[-1] == "}" and len(want) > 1:
             expect(got.isidentifier() and bound.setdefault(want, got) == got, "helper uses another name")
         else:
