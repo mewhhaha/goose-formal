@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -72,7 +73,7 @@ def check(work):
         if name in WRONG_BYTES:
             assert result.returncode and "L.emit" in result.stderr, (name, result.stderr[-600:])
             return
-        assert result.returncode and "extract failed" in result.stderr, (name, result.stderr[-600:])
+        assert result.returncode and re.search(r"extract\S* failed", result.stderr), (name, result.stderr[-600:])
         # The capture rejects the program without help from the extractor.
         ir = json.loads(subprocess.run([os.environ.get("GOOSEW", "goosew"), "--check", "--dump-ir", path],
                                        capture_output=True, check=True).stdout)

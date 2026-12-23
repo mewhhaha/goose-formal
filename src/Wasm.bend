@@ -123,6 +123,7 @@ type Instr is Data:
   Select{}
   Shr64{}
   ShrS64{}
+  ShrS32{}
   Unreachable{}
   Sub64{}
   Eq32{}
@@ -226,6 +227,11 @@ type Part is Data:
   # and the same number of elements.
   Filled{key: Nat, stride: Nat, cells: List<&2,S.Cell>}
   Added{current: Bool, rows: List<&2,List<&2,Nat>>, published: Bool}
+  # The start of the row data, a cleared array whose cursor still has to
+  # move there, and a length plus one before it wraps to 32 bits.
+  Start{key: Nat}
+  Cleared{}
+  Longer{length: Nat}
   # One row copied as a whole. Its cells stay in their compact form.
   Copied{current: Bool, cells: List<&2,S.Cell>, published: Bool}
   # The frame in use, its size and the leading cells of a row stored in
@@ -548,6 +554,11 @@ def read_view(ls: Locals, +a: Nat, +b: Nat, +c: Nat, +n: Nat) -> Slot:
       Bool.pick(Slot,hit,Packed{ptr,n,xs},read_view(prev,a,b,c,n))
     case _:
       Unknown{}
+
+# i32.shr_s takes the count modulo 32 and copies the sign into the
+# vacated bits. Shift the sign-extended word and keep its low half.
+def shift_signed32(+x: Nat, n: Nat) -> Nat:
+  B.low(32n,S.signed_shift(B.extend(31n,32n,x),B.low(5n,n)))
 
 def compare32(instr: Instr, a: Nat, b: Nat) -> Slot:
   match instr:
@@ -1830,12 +1841,36 @@ def replace_slice(change: Slot, offset: Nat, ordinal: Nat, value: Slot, rest: Sl
       Entry{offset,ordinal,Header{h,Rows{ptr,stride,SliceAt{pos,columns},S.replaced(xs,i,k,x)}},rest}
     case _ _: Unknown{}
 
+# A flag column holds 0 or 1, so it cannot receive an arbitrary byte.
+def byte_cell(kind: Width, change: Slot) -> Slot:
+  match kind:
+    case Byte{}: change
+    case _: Unknown{}
+
+def byte_column(columns: Slot, +at: Nat, +value: Nat, +i: Nat) -> Slot:
+  match columns:
+    case Column{off,key,kind,more}:
+      Bool.pick(Slot,Nat.is_eq(off,at),byte_cell(kind,Changed{i,key,value}),byte_column(more,at,value,i))
+    case _: Unknown{}
+
+# A Small operand is one byte, so its low eight bits are the value itself.
+# The element of a byte array takes the operand as it is, like any other
+# stored byte. A column of a wider row names the low bits, because the
+# source describes an update there by its eight-bit operation.
+def byte_change(columns: Slot, +at: Nat, +value: Nat, +i: Nat) -> Slot:
+  match columns:
+    case Column{off,key,Byte{},Unknown{}}:
+      Bool.pick(Slot,Nat.is_eq(off,at),Changed{i,key,value},Unknown{})
+    case Column{off,key,kind,more}: byte_column(Column{off,key,kind,more},at,B.low(8n,value),i)
+    case _: Unknown{}
+
 def slice_change(v: Slot, width: Nat, at: Nat, i: Nat, layout: Slot) -> Slot:
   match v width:
     case Long{x} 8n: select_column(layout,at,8n,x,i)
     case value 4n: edit32(value,layout,at,i)
     case Flag{b} 1n: select_column(layout,at,1n,Bool.pick(Nat,b,1n,0n),i)
-    case Small{x} 1n: select_column(layout,at,1n,B.low(8n,x),i)
+    case Small{x} 1n: byte_change(layout,at,x,i)
+    case Mask{} 1n: byte_change(layout,at,255n,i)
     case _ _: Unknown{}
 
 def changed_slice(+changed: Slot, fields: Slot, +key: Nat) -> Slot:
@@ -1846,11 +1881,18 @@ def changed_slice(+changed: Slot, fields: Slot, +key: Nat) -> Slot:
         keep_field(offset,ordinal,value,changed_slice(changed,rest,key)))
     case _: Unknown{}
 
+# An i64.const -1 stays in its compact form up to this store.
+def slice_word(v: Slot, descriptor: Slot) -> Slot:
+  match v descriptor:
+    case Limit{True{},0n} Rows{ptr,stride,cols,xs}: Long{S.all_ones(xs)}
+    case Limit{True{},0n} Header{h,Rows{ptr,stride,cols,xs}}: Long{S.all_ones(xs)}
+    case other _: other
+
 def slice_store(cols: Slot, at: Nat, width: Nat, v: Slot, i: Nat,
-                sp: Slot, fields: Slot, ls: Locals, s: Stack) -> Flow:
+                sp: Slot, +fields: Slot, ls: Locals, s: Stack) -> Flow:
   match cols:
-    case SliceAt{key,layout}:
-      change : Slot = slice_change(v,width,at,i,layout)
+    case SliceAt{+key,layout}:
+      change : Slot = slice_change(slice_word(v,field(fields,key)),width,at,i,layout)
       stored(changed_slice(change,fields,key),sp,ls,s)
     case _: Trap{}
 
@@ -1906,6 +1948,69 @@ def literal32(stack: Stack, groups: List<&2,Nat>) -> Slot:
         case 0n <> 0n <> 0n <> 4n <> Nil{}: Ceiling{}
         case other: Pattern{B.expand(other,32n)}
     case _: Pattern{B.expand(groups,32n)}
+
+# Every comparison that needs no other rule. Matching the two operands
+# here keeps their cases out of the branch of each instruction below.
+def compare_slots(op: Instr, right: Slot, left: Slot, m: Nat) -> Slot:
+  match right left:
+    case Small{b} Small{a}:
+      compare32(op, a, b)
+    # i32.const 0 and 1 use Flag even when compared to a byte.
+    case Flag{b} Small{a}:
+      compare32(op, a, Bool.pick(Nat, b, 1n, 0n))
+    case Small{b} Flag{a}:
+      compare32(op, Bool.pick(Nat, a, 1n, 0n), b)
+    case Flag{b} Full32{a}:
+      compare32(op, a, Bool.pick(Nat, b, 1n, 0n))
+    case Full32{b} Flag{a}:
+      compare32(op, Bool.pick(Nat, a, 1n, 0n), b)
+    case Small{b} Full32{a}:
+      compare32(op, a, b)
+    case Full32{b} Small{a}:
+      compare32(op, a, b)
+    case Large{b} Full32{a}:
+      compare32(op, a, b)
+    case Full32{b} Large{a}:
+      compare32(op, a, b)
+    case Signed16{b} Full32{a}:
+      compare32(op, a, B.extend(15n,16n,b))
+    case Full32{b} Signed16{a}:
+      compare32(op, B.extend(15n,16n,a), b)
+    case Signed16{b} Signed16{a}:
+      compare32(op, B.extend(15n,16n,a), B.extend(15n,16n,b))
+    case Flag{b} Signed16{a}:
+      compare32(op, B.extend(15n,16n,a), Bool.pick(Nat, b, 1n, 0n))
+    case Small{b} Signed16{a}:
+      compare32(op, B.extend(15n,16n,a), b)
+    case Signed8{b} Signed8{a}:
+      compare32(op, B.extend(7n,24n,a), B.extend(7n,24n,b))
+    case Flag{b} Signed8{a}:
+      compare32(op, B.extend(7n,24n,a), Bool.pick(Nat, b, 1n, 0n))
+    case Small{b} Signed8{a}:
+      compare32(op, B.extend(7n,24n,a), b)
+    case Half{b} Half{a}:
+      compare32(op, a, b)
+    case Flag{b} Half{a}:
+      compare32(op, a, Bool.pick(Nat, b, 1n, 0n))
+    case Small{b} Half{a}:
+      compare32(op, a, b)
+    case Full32{b} Full32{a}:
+      compare32(op, a, b)
+    case Long{b} Long{a}:
+      compare(op, a, b, m)
+    # A zero-extended u32 is an ordinary i64 to a later comparison.
+    case Long{b} Extended{a}:
+      compare(op, a, b, m)
+    case Extended{b} Long{a}:
+      compare(op, a, b, m)
+    case Long{b} Shifted64{a,n}:
+      compare(op, shifted_value(a,n), b, m)
+    case Shifted64{b,k} Long{a}:
+      compare(op, a, shifted_value(b,k), m)
+    case Shifted64{b,k} Shifted64{a,n}:
+      compare(op, shifted_value(a,n), shifted_value(b,k), m)
+    case _ _:
+      Unknown{}
 
 def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget: Nat) -> Flow:
   match i stack:
@@ -1995,6 +2100,11 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
           edit_store(select_column(cols,at,8n,v,i),sp,xs,top,data,ls,s)
         case Editing{sp,fields}:
           slice_store(cols,at,8n,Long{v},i,sp,fields,ls,s)
+        case _: Trap{}
+    case Store64{} Push{Limit{True{},0n},Push{Existing{i,RowData{stride,cols},at},s}}:
+      match state:
+        case Editing{sp,fields}:
+          slice_store(cols,at,8n,Limit{True{},0n},i,sp,fields,ls,s)
         case _: Trap{}
     case Store32{off} Push{v,Push{Existing{i,RowData{stride,cols},at},s}}:
       match state:
@@ -2366,6 +2476,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Full32{S.difference(32n,a,b)}, s}, state}
     case Sub32{} Push{Full32{b}, Push{Small{a}, s}}:
       Run{ls, Push{Full32{S.difference(32n,a,b)}, s}, state}
+    case Add32{} Push{Small{b}, Push{Small{a}, s}}:
+      Run{ls, Push{Full32{S.sum(32n,a,b)}, s}, state}
+    case Add32{} Push{Small{b}, Push{Full32{a}, s}}:
+      Run{ls, Push{Full32{S.sum(32n,a,b)}, s}, state}
     case Shl32{} Push{Full32{n}, Push{Full32{x}, s}}:
       Run{ls, Push{Full32{B.low(32n,B.shift(B.low(5n,n),x))}, s}, state}
     case Shl32{} Push{Full32{n}, Push{Small{x}, s}}:
@@ -2553,8 +2667,9 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Scaled{i, n}, s}, state}
     case Mul32{} Push{Large{n}, Push{Offset{i}, s}}:
       Run{ls, Push{Scaled{i, n}, s}, state}
-    case Shl32{} Push{Small{n}, Push{Offset{i}, s}}:
-      Run{ls, Push{Scaled{i, Z.weight(n)}, s}, state}
+    # Wasm reduces the count modulo 32. Larger counts have no rule.
+    case Shl32{} Push{Small{+n}, Push{Offset{i}, s}}:
+      push(Bool.pick(Slot,Nat.is_lt(n,32n),Scaled{i, Z.weight(n)},Unknown{}),ls,s,state)
     case Shl32{} Push{Flag{True{}}, Push{Offset{i}, s}}:
       Run{ls, Push{Scaled{i, 2n}, s}, state}
     case Add32{} Push{Scaled{i, n}, Push{RowBase{base, stride, columns, rows}, s}}:
@@ -2647,10 +2762,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
         Run{ls, Push{Region{ptr, at, n, data}, s}, state}, Trap{}})
     case Drop{} Push{x, s}:
       Run{ls, s, state}
-    case Add32{} Push{Small{8n}, Push{Dest{addr, 0n}, s}}:
-      Run{ls, Push{Dest{addr, 8n}, s}, state}
-    case Add32{} Push{Small{8n}, Push{Ref{location, ptr, data, pos}, s}}:
-      Run{ls, Push{Position{}, s}, state}
+    case Add32{} Push{Small{n}, Push{Dest{addr, 0n}, s}}:
+      Fork{Nat.is_eq(n,8n), Run{ls, Push{Dest{addr, 8n}, s}, state}, Trap{}}
+    case Add32{} Push{Small{n}, Push{Ref{location, ptr, data, pos}, s}}:
+      Fork{Nat.is_eq(n,8n), Run{ls, Push{Position{}, s}, state}, Trap{}}
     case Add32{} Push{Flag{True{}}, Push{Mutable{ptr, 0n, fields}, s}}:
       Run{ls, Push{Mutable{ptr, 1n, fields}, s}, state}
     case Add32{} Push{Small{n}, Push{Mutable{ptr, 0n, fields}, s}}:
@@ -2777,6 +2892,67 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Signed8{0n}, s}, state}
     case Extend8{} Push{Flag{True{}}, s}:
       Run{ls, Push{Signed8{1n}, s}, state}
+    # Arithmetic at 32 bits on words, bytes and halves. A later mask or
+    # sign extension reduces the result of a narrow operation.
+    case ShrS32{} Push{Offset{n}, Push{Full32{x}, s}}:
+      Run{ls, Push{Full32{shift_signed32(x,B.low(32n,n))}, s}, state}
+    case ShrS32{} Push{Small{n}, Push{Full32{x}, s}}:
+      Run{ls, Push{Full32{shift_signed32(x,n)}, s}, state}
+    case Shl32{} Push{Offset{n}, Push{Full32{x}, s}}:
+      Run{ls, Push{Full32{B.low(32n,B.shift(B.low(5n,B.low(32n,n)),x))}, s}, state}
+    case Sub32{} Push{Full32{b}, Push{Full32{a}, s}}:
+      Run{ls, Push{Full32{S.difference(32n,a,b)}, s}, state}
+    case Sub32{} Push{Full32{b}, Push{Flag{a}, s}}:
+      Run{ls, Push{Full32{S.difference(32n,Bool.pick(Nat,a,1n,0n),b)}, s}, state}
+    case Sub32{} Push{Small{b}, Push{Full32{a}, s}}:
+      Run{ls, Push{Full32{S.difference(32n,a,b)}, s}, state}
+    case Sub32{} Push{Flag{False{}}, Push{Full32{a}, s}}:
+      Run{ls, Push{Full32{S.difference(32n,a,0n)}, s}, state}
+    # A negated literal keeps its low word as bits. Compare them directly.
+    case LtS32{} Push{AllOnes32{}, Push{Full32{x}, s}}:
+      Run{ls, Push{Flag{B.signed_below(B.digits(32n,x),B.expand([127n,127n,127n,127n,15n],32n),False{})}, s}, state}
+    case LtS32{} Push{Pattern{ys}, Push{Full32{x}, s}}:
+      Run{ls, Push{Flag{B.signed_below(B.digits(32n,x),B.truncate(32n,ys),False{})}, s}, state}
+    case LeS32{} Push{AllOnes32{}, Push{Full32{x}, s}}:
+      Run{ls, Push{Flag{B.signed_below(B.digits(32n,x),B.expand([127n,127n,127n,127n,15n],32n),True{})}, s}, state}
+    case LeS32{} Push{Pattern{ys}, Push{Full32{x}, s}}:
+      Run{ls, Push{Flag{B.signed_below(B.digits(32n,x),B.truncate(32n,ys),True{})}, s}, state}
+    case GtS32{} Push{AllOnes32{}, Push{Full32{x}, s}}:
+      Run{ls, Push{Flag{Bool.not(B.signed_below(B.digits(32n,x),B.expand([127n,127n,127n,127n,15n],32n),True{}))}, s}, state}
+    case GtS32{} Push{Pattern{ys}, Push{Full32{x}, s}}:
+      Run{ls, Push{Flag{Bool.not(B.signed_below(B.digits(32n,x),B.truncate(32n,ys),True{}))}, s}, state}
+    case GeS32{} Push{AllOnes32{}, Push{Full32{x}, s}}:
+      Run{ls, Push{Flag{Bool.not(B.signed_below(B.digits(32n,x),B.expand([127n,127n,127n,127n,15n],32n),False{}))}, s}, state}
+    case GeS32{} Push{Pattern{ys}, Push{Full32{x}, s}}:
+      Run{ls, Push{Flag{Bool.not(B.signed_below(B.digits(32n,x),B.truncate(32n,ys),False{}))}, s}, state}
+    case Add32{} Push{Pattern{bits}, Push{Full32{a}, s}}:
+      Run{ls, Push{Full32{S.sum(32n,a,B.value(B.truncate(32n,bits)))}, s}, state}
+    case Xor32{} Push{AllOnes32{}, Push{Small{x}, s}}:
+      Run{ls,Push{Pattern{B.xor(B.digits(32n,x),B.ones(32n))},s},state}
+    case Xor32{} Push{AllOnes32{}, Push{Half{x}, s}}:
+      Run{ls,Push{Pattern{B.xor(B.digits(32n,x),B.ones(32n))},s},state}
+    case And32{} Push{Mask{}, Push{Pattern{bits}, s}}:
+      Run{ls, Push{Small{B.value(B.truncate(8n,bits))}, s}, state}
+    case And32{} Push{LowMask{}, Push{Pattern{bits}, s}}:
+      Run{ls, Push{Half{B.value(B.truncate(16n,bits))}, s}, state}
+    case And32{} Push{Full32{b}, Push{Full32{a}, s}}:
+      Run{ls, Push{Full32{B.masked(32n,a,b)}, s}, state}
+    case And32{} Push{Half{b}, Push{Half{a}, s}}:
+      Run{ls, Push{Half{B.masked(16n,a,b)}, s}, state}
+    case Extend8{} Push{Full32{x}, s}:
+      Run{ls, Push{Signed8{B.low(8n,x)}, s}, state}
+    case Extend8{} Push{Offset{x}, s}:
+      Run{ls, Push{Signed8{B.low(8n,x)}, s}, state}
+    case Extend16{} Push{Full32{x}, s}:
+      Run{ls, Push{Signed16{B.low(16n,x)}, s}, state}
+    case Extend16{} Push{Offset{x}, s}:
+      Run{ls, Push{Signed16{B.low(16n,x)}, s}, state}
+    case ExtendS32{} Push{Signed8{x}, s}:
+      Run{ls, Push{Long{B.extend(31n,32n,B.extend(7n,24n,x))}, s}, state}
+    case Extend32{} Push{Half{x}, s}:
+      Run{ls, Push{Long{x}, s}, state}
+    case Extend32{} Push{Flag{b}, s}:
+      Run{ls, Push{Long{Bool.pick(Nat,b,1n,0n)}, s}, state}
     case Unreachable{} _:
       Trap{}
     case Abort{target} _:
@@ -2785,39 +2961,28 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Trap{}
     case WriteBytes{target} Push{bytes, s}:
       host_write(target, bytes, ls, s, state)
-    case op Push{Small{b}, Push{Small{a}, s}}:
-      push(compare32(op, a, b), ls, s, state)
-    # i32.const 0 and 1 use Flag even when compared to a byte.
-    case op Push{Flag{b}, Push{Small{a}, s}}:
-      push(compare32(op, a, Bool.pick(Nat, b, 1n, 0n)), ls, s, state)
-    case op Push{Small{b}, Push{Flag{a}, s}}:
-      push(compare32(op, Bool.pick(Nat, a, 1n, 0n), b), ls, s, state)
-    case op Push{Flag{b}, Push{Full32{a}, s}}:
-      push(compare32(op, a, Bool.pick(Nat, b, 1n, 0n)), ls, s, state)
-    case op Push{Full32{b}, Push{Flag{a}, s}}:
-      push(compare32(op, Bool.pick(Nat, a, 1n, 0n), b), ls, s, state)
-    case op Push{Small{b}, Push{Full32{a}, s}}:
-      push(compare32(op, a, b), ls, s, state)
-    case op Push{Full32{b}, Push{Small{a}, s}}:
-      push(compare32(op, a, b), ls, s, state)
-    case op Push{Large{b}, Push{Full32{a}, s}}:
-      push(compare32(op, a, b), ls, s, state)
-    case op Push{Full32{b}, Push{Large{a}, s}}:
-      push(compare32(op, a, b), ls, s, state)
-    case op Push{Signed16{b}, Push{Full32{a}, s}}:
-      push(compare32(op, a, B.extend(15n,16n,b)), ls, s, state)
-    case op Push{Full32{b}, Push{Signed16{a}, s}}:
-      push(compare32(op, B.extend(15n,16n,a), b), ls, s, state)
-    case op Push{Full32{b}, Push{Full32{a}, s}}:
-      push(compare32(op, a, b), ls, s, state)
-    case op Push{Long{b}, Push{Long{a}, s}}:
-      push(compare(op, a, b, m), ls, s, state)
-    case op Push{Long{b}, Push{Shifted64{a,n}, s}}:
-      push(compare(op, shifted_value(a,n), b, m), ls, s, state)
-    case op Push{Shifted64{b,k}, Push{Long{a}, s}}:
-      push(compare(op, a, shifted_value(b,k), m), ls, s, state)
-    case op Push{Shifted64{b,k}, Push{Shifted64{a,n}, s}}:
-      push(compare(op, shifted_value(a,n), shifted_value(b,k), m), ls, s, state)
+    # List the right operands. A rule for every slot would make one-operand
+    # instructions such as i32.wrap_i64 wait for a second operand.
+    case op Push{Small{b}, Push{a, s}}:
+      push(compare_slots(op, Small{b}, a, m), ls, s, state)
+    case op Push{Flag{b}, Push{a, s}}:
+      push(compare_slots(op, Flag{b}, a, m), ls, s, state)
+    case op Push{Full32{b}, Push{a, s}}:
+      push(compare_slots(op, Full32{b}, a, m), ls, s, state)
+    case op Push{Large{b}, Push{a, s}}:
+      push(compare_slots(op, Large{b}, a, m), ls, s, state)
+    case op Push{Signed16{b}, Push{a, s}}:
+      push(compare_slots(op, Signed16{b}, a, m), ls, s, state)
+    case op Push{Signed8{b}, Push{a, s}}:
+      push(compare_slots(op, Signed8{b}, a, m), ls, s, state)
+    case op Push{Half{b}, Push{a, s}}:
+      push(compare_slots(op, Half{b}, a, m), ls, s, state)
+    case op Push{Long{b}, Push{a, s}}:
+      push(compare_slots(op, Long{b}, a, m), ls, s, state)
+    case op Push{Extended{b}, Push{a, s}}:
+      push(compare_slots(op, Extended{b}, a, m), ls, s, state)
+    case op Push{Shifted64{b,k}, Push{a, s}}:
+      push(compare_slots(op, Shifted64{b,k}, a, m), ls, s, state)
     case _ _:
       Trap{}
 
@@ -3272,6 +3437,8 @@ def result(stack: Stack) -> S.Value:
     case Push{Flag{b}, Push{Full32{x}, EmptyStack{}}}:
       S.Good{S.Pair{S.Word{x}, S.Bit{b}}}
     case Push{Flag{b}, Push{Long{x}, EmptyStack{}}}:
+      S.Good{S.Pair{S.Word{x}, S.Bit{b}}}
+    case Push{Flag{b}, Push{Extended{x}, EmptyStack{}}}:
       S.Good{S.Pair{S.Word{x}, S.Bit{b}}}
     case Push{Flag{b}, Push{Signed8{x}, EmptyStack{}}}:
       S.Good{S.Pair{S.Int{8n, x}, S.Bit{b}}}
@@ -4887,13 +5054,8 @@ def literal32_bits(v: Slot) -> List<&2,Bool>:
     case Pattern{+bits}: Bool.pick(List<&2,Bool>,Nat.is_eq(B.width(bits),32n),bits,Nil{})
     case _: Nil{}
 
-# The most significant unequal bit decides the order. At the sign
-# bit a one denotes the smaller number.
 def signed_below(xs: List<&2,Bool>,ys: List<&2,Bool>,less: Bool) -> Bool:
-  match xs ys:
-    case +x <> Nil{} y <> Nil{}: Bool.pick(Bool,Bool.xor(x,y),x,less)
-    case x <> xs +y <> ys: signed_below(xs,ys,Bool.pick(Bool,Bool.xor(x,y),y,less))
-    case _ _: False{}
+  B.signed_below(xs,ys,less)
 
 def literal_binary(i: Instr,a: List<&2,Bool>,b: List<&2,Bool>) -> Slot:
   match i:
@@ -5335,6 +5497,7 @@ def array_pool(value: Slot) -> Slot:
 
 def array_edge(value: Slot) -> Slot:
   match value:
+    case Header{h,Rows{ptr,stride,Growable{key,cols},xs}}: Enlarge{Edge{key,stride,S.rows(xs)}}
     case Inline{Rows{ptr,stride,Growable{key,cols},xs}}: Enlarge{Edge{key,stride,S.rows(xs)}}
     case _: Unknown{}
 
@@ -5377,6 +5540,7 @@ def fill_store(cells: List<&2,S.Cell>, +key: Nat, +stride: Nat, fields: Slot, sp
 
 def rows_in(value: Slot) -> List<&2,List<&2,Nat>>:
   match value:
+    case Header{h,Rows{ptr,stride,cols,xs}}: xs
     case Inline{Rows{ptr,stride,cols,xs}}: xs
     case _: Nil{}
 
@@ -5398,6 +5562,7 @@ def publish_edge(+key: Nat, pool: Nat, length: Nat, count: Nat, fields: Slot, sp
 
 def with_rows(value: Slot, rows: List<&2,List<&2,Nat>>) -> Slot:
   match value:
+    case Header{h,Rows{ptr,stride,Growable{key,cols},xs}}: Header{h,Rows{ptr,stride,Growable{key,cols},rows}}
     case Inline{Rows{ptr,stride,Growable{key,cols},xs}}: Inline{Rows{ptr,stride,Growable{key,cols},rows}}
     case _: Unknown{}
 
@@ -5697,6 +5862,9 @@ def list_step(+inst: Instr, +stack: Stack, +ls: Locals, +sp: Slot, +fields: Slot
       current_field(field(fields,key),i,cols,Nat.add(at,off),sp,fields,ls,s)
     case Store32{off} Push{v,Push{Frame{at},s}}:
       staged(sp,Nat.add(at,off),stored_cell(v),fields,ls,s)
+    # A head that is still the constant -1, before a head from a table.
+    case Ne64{} Push{Long{b},Push{Limit{True{},bits},s}}:
+      Run{ls,Push{Flag{Bool.not(S.negative_equal(bits,b))},s},Editing{sp,fields}}
     # One more row than the current length.
     case Add32{} Push{Flag{True{}},Push{Full32{n},s}}: Run{ls,Push{Enlarge{Count{1n+n}},s},Editing{sp,fields}}
     case Gt64{} Push{Enlarge{Space64{key,width,at}},Push{Long{w},s}}:
@@ -5887,9 +6055,94 @@ def list_visits(+body: Code, ls: Locals, +state: State, first: Flow, m: Nat, lin
 def list_loop(body: Code, ls: Locals, state: State, first: Flow, m: Nat, links: Nat) -> Flow:
   list_visits(body,ls,state,first,m,links)
 
+# A walk of the same list can also change the receiver at every row. A
+# visit starts from the current receiver with the locals assigned in the
+# loop unknown, and hands its receiver and cursor to the next one.
+type Round is Data:
+  Rest{fields: Slot}
+  Again{cursor: Slot, fields: Slot}
+  Astray{}
+
+def again(cursor: Slot, fields: Slot) -> Round:
+  match cursor:
+    case Extended{x}: Again{Long{x},fields}
+    case Long{x}: Again{Long{x},fields}
+    case _: Astray{}
+
+# No visit may keep a frame or leave space reserved, so each one starts
+# with the whole scratch area and only the arrays of the record.
+def round_of(f: Flow, +cursor: Nat) -> Round:
+  match f:
+    case Fork{b,yes,no}: Bool.pick(Round,b,round_of(yes,cursor),round_of(no,cursor))
+    case Jump{0n,ls,Editing{Saved{},Entry{off,key,value,rest}}}: again(get(ls,cursor),Entry{off,key,value,rest})
+    case Jump{1n,ls,Editing{Saved{},Entry{off,key,value,rest}}}: Rest{Entry{off,key,value,rest}}
+    case _: Astray{}
+
+def take_round(body: Code, +cursor: Nat, at: Slot, ls: Locals, fields: Slot, m: Nat, +links: Nat) -> Round:
+  start : Flow = Run{SetAt{cursor,at,ls},EmptyStack{},Editing{Saved{},fields}}
+  round_of(dispatch(~list_advance,~list_loop,~receiver_call,body,start,m,links,links,scratch()),cursor)
+
+def round_cursor(round: Round) -> Slot:
+  match round:
+    case Again{at,fields}: at
+    case _: Unknown{}
+
+def round_fields(round: Round) -> Slot:
+  match round:
+    case Again{at,fields}: fields
+    case _: Unknown{}
+
+def after_round(round: Round, later: S.Value) -> S.Value:
+  match round:
+    case Rest{fields}: enlarged_fields(fields)
+    case Again{at,fields}: later
+    case Astray{}: S.Fault{}
+
+def relay(fuel: Nat, +body: Code, +cursor: Nat, at: Slot, +ls: Locals, fields: Slot, +m: Nat, +links: Nat) -> S.Value:
+  match fuel:
+    case 0n: S.Fault{}
+    case 1n+n:
+      +round = take_round(body,cursor,at,ls,fields,m,links)
+      after_round(round,relay(n,body,cursor,round_cursor(round),ls,round_fields(round),m,links))
+
+def past_loop(cells: Slot, ls: Locals) -> Flow:
+  match cells:
+    case Unknown{}: Trap{}
+    case fields: Jump{0n,ls,Editing{Saved{},fields}}
+
+def relay_result(+value: S.Value, ls: Locals, fields: Slot) -> Flow:
+  Fork{completes(value),past_loop(with_result(fields,value),ls),Trap{}}
+
+# The rows at the first visit bound the walk, also when it adds rows.
+def list_rounds(+body: Code, ls: Locals, +state: State, first: Flow, m: Nat, +links: Nat) -> Flow:
+  match body state:
+    case Step{Get{+cursor},Step{Const64{0n},Step{LtS64{},Step{BrIf{1n},tail}}}} Editing{Saved{},+fields}:
+      +ls = ls
+      +scope = forget(body,cursor,ls)
+      +turn : Code = Step{Get{cursor},Step{Const64{0n},Step{LtS64{},Step{BrIf{1n},tail}}}}
+      fuel : Nat = 1n+S.rows(rows_in(field(fields,links)))
+      relay_result(relay(fuel,turn,cursor,get(ls,cursor),scope,fields,m,links),SetAt{cursor,Unknown{},scope},fields)
+    case _ _: Trap{}
+
+# Only a loop that starts with a cursor test and changes the state walks
+# the list this way. Every other loop keeps its own rule.
+def relays(+body: Code) -> Bool:
+  match body:
+    case Step{Get{cursor},Step{Const64{0n},Step{LtS64{},Step{BrIf{1n},tail}}}}: Bool.not(reads_only(tail))
+    case _: False{}
+
+def walk_loop(body: Code, ls: Locals, state: State, first: Flow, m: Nat, links: Nat) -> Flow:
+  +body = body
+  +ls = ls
+  +state = state
+  +first = first
+  +m = m
+  +links = links
+  Bool.pick(Flow,relays(body),list_rounds(body,ls,state,first,m,links),list_loop(body,ls,state,first,m,links))
+
 def run_lists(+code: Code, +ls: Locals, m: Nat, +links: Nat) -> S.Value:
   start : Flow = Run{ls,EmptyStack{},initial(get(ls,0n))}
-  observe_enlarged(dispatch(~list_advance,~list_loop,~receiver_call,code,start,m,links,links,allowance(code)))
+  observe_enlarged(dispatch(~list_advance,~walk_loop,~receiver_call,code,start,m,links,links,allowance(code)))
 
 # Constant-fill loops use the ordinary instruction evaluator, including
 # both linked resolver helpers. The enclosing blocks are discharged
@@ -6450,6 +6703,361 @@ def append_observe(f: Flow) -> S.Value:
 def run_append(+code: Code, +ls: Locals, m: Nat) -> S.Value:
   start = append_start(ls,get(ls,0n))
   append_observe(drive(~append_advance,~link_loop,code,start,m,10n,10n,allowance(code)))
+
+# Rebuild an index of one table in two others: clear and refill the first
+# array, then append rows to the second one, updating both after each row.
+# The base state holds the frame and the fields hold the current rows.
+# The edit slot holds the row that is being built in the frame. As for an
+# embedded array, a leading Cell keeps an enlargement until it is published.
+# Every array owns its pool, so no store can reach the rows of another one.
+def index_state(st: State, fields: Slot, edit: Slot) -> State:
+  Linking{st,fields,Nil{},edit}
+
+def index_flow(flow: Flow, +st: State, +edit: Slot) -> Flow:
+  match flow:
+    case Run{ls,s,Editing{Saved{},fields}}: Run{ls,s,index_state(st,fields,edit)}
+    case Jump{d,ls,Editing{Saved{},fields}}: Jump{d,ls,index_state(st,fields,edit)}
+    case Fork{b,l,r}: Fork{b,index_flow(l,st,edit),index_flow(r,st,edit)}
+    case _: Trap{}
+
+# Two consecutive words make up one row in the frame.
+def index_cell(+cell: S.Cell, +at: Nat, +top: Nat, ls: Locals, s: Stack, st: State, fields: Slot, edit: Slot) -> Flow:
+  match edit:
+    case Enlarge{Filled{+from,+used,+cells}}:
+      next = Bool.pick(Slot,Nat.is_eq(at,Nat.add(from,used)),
+        Enlarge{Filled{from,Nat.add(used,8n),cell <> cells}},Enlarge{Filled{at,8n,[cell]}})
+      Fork{Nat.is_le(Nat.add(at,8n),top),Run{ls,s,index_state(st,fields,next)},Trap{}}
+    case _: Fork{Nat.is_le(Nat.add(at,8n),top),Run{ls,s,index_state(st,fields,Enlarge{Filled{at,8n,[cell]}})},Trap{}}
+
+# A fill loop copies the same row on every visit, so it must not write one.
+def index_word(cell: S.Cell, at: Nat, ls: Locals, s: Stack, st: State, fields: Slot, edit: Slot) -> Flow:
+  match st fields:
+    case Copying{sp,+top,old} Entry{off,ordinal,value,rest}:
+      index_cell(cell,at,top,ls,s,Copying{sp,top,old},Entry{off,ordinal,value,rest},edit)
+    case _ _: Trap{}
+
+# The complete row in the frame, or nothing for any other range.
+def index_row(edit: Slot, at: Nat, n: Nat) -> List<&2,S.Cell>:
+  match edit:
+    case Enlarge{Filled{from,used,cells}}:
+      Bool.pick(List<&2,S.Cell>,Bool.and(Nat.is_eq(at,from),Nat.is_eq(n,used)),ordered(cells,Nil{}),Nil{})
+    case _: Nil{}
+
+def index_fill(cells: List<&2,S.Cell>, key: Nat, +stride: Nat, n: Nat, fields: Slot, ls: Locals, s: Stack, st: State, edit: Slot) -> Flow:
+  match cells fields:
+    case c <> cs Enlarge{Filled{+owner,+width,Nil{}}}:
+      Fork{Bool.and(Nat.is_eq(key,owner),Bool.and(Nat.is_eq(stride,width),Nat.is_eq(n,stride))),
+        Run{ls,s,index_state(st,Enlarge{Filled{owner,width,c <> cs}},edit)},Trap{}}
+    case _ _: Trap{}
+
+# Fill in the constants of a new row once the current rows are known.
+def index_behind(xs: List<&2,List<&2,Nat>>, +cells: List<&2,S.Cell>) -> List<&2,List<&2,Nat>>:
+  match xs:
+    case Nil{}: [S.materialize(cells)]
+    case x <> rest: index_behind(rest,cells)
+
+# Copied rows consist of whole words, so every column must be one.
+def word_columns(cols: Slot, +n: Nat, stride: Nat) -> Bool:
+  match cols:
+    case Column{at,key,Word{},more}:
+      Bool.and(Bool.and(Nat.is_eq(at,Nat.mul(8n,n)),Nat.is_eq(key,n)),word_columns(more,1n+n,stride))
+    case Unknown{}: Nat.is_eq(stride,Nat.mul(8n,n))
+    case _: False{}
+
+def index_words(value: Slot) -> Bool:
+  match value:
+    case Header{h,Rows{ptr,stride,Growable{key,cols},xs}}: word_columns(cols,0n,stride)
+    case _: False{}
+
+# One row behind the current ones, after a check of the free space.
+def index_add(cells: List<&2,S.Cell>, key: Nat, stride: Nat, +at: Nat, n: Nat, fields: Slot, ls: Locals, s: Stack, st: State, edit: Slot) -> Flow:
+  match cells fields:
+    case c <> cs Cell{+owner,Enlarge{Room{agreed,length,count}},+rest}:
+      +table = field(rest,owner)
+      +xs = rows_in(table)
+      same = Bool.and(index_words(table),Bool.and(Nat.is_eq(key,owner),Nat.is_eq(n,stride)))
+      current = Bool.and(agreed,Bool.and(Nat.is_eq(count,1n),Bool.and(Nat.is_eq(length,at),Nat.is_eq(at,S.rows(xs)))))
+      Fork{same,Run{ls,s,index_state(st,Cell{owner,Enlarge{Added{current,index_behind(xs,c <> cs),False{}}},rest},edit)},Trap{}}
+    case _ _: Trap{}
+
+def index_clear(fields: Slot, +key: Nat, ls: Locals, s: Stack, st: State, edit: Slot) -> Flow:
+  match fields:
+    case Entry{off,ordinal,value,rest}:
+      Run{ls,s,index_state(st,Cell{key,Enlarge{Cleared{}},set_rows(Entry{off,ordinal,value,rest},key,Nil{})},edit)}
+    case _: Trap{}
+
+# The cursor of a cleared array returns to its first row. Nothing else
+# can use the array before that.
+def index_start(key: Nat, pool: Nat, fields: Slot, ls: Locals, s: Stack, st: State, edit: Slot) -> Flow:
+  match fields:
+    case Cell{+owner,Enlarge{Cleared{}},rest}:
+      Fork{Bool.and(Nat.is_eq(key,owner),Nat.is_eq(pool,owner)),Run{ls,s,index_state(st,rest,edit)},Trap{}}
+    case _: Trap{}
+
+def index_length(value: Slot) -> Slot:
+  match value:
+    case Header{h,Rows{ptr,stride,cols,xs}}: Full32{S.rows(xs)}
+    case _: Unknown{}
+
+# Both header words as they are now.
+def index_pair(value: Slot, ls: Locals, s: Stack, st: State) -> Flow:
+  match value:
+    case Header{h,packed}: packed_load(packed,ls,s,st)
+    case _: Trap{}
+
+# Every visit of a fill loop needs the same frame.
+def index_moved(fields: Slot, flow: Flow) -> Flow:
+  match fields:
+    case Enlarge{x}: Trap{}
+    case _: flow
+
+def index_step(+i: Instr, +s: Stack, +ls: Locals, +st: State, +fields: Slot, +edit: Slot, m: Nat, budget: Nat) -> Flow:
+  match i s:
+    case ReadFrame{} t: retain(step_with(ReadFrame{},t,ls,st,m,budget),fields,Nil{},edit)
+    # A moved frame has other addresses, so its row is gone.
+    case WriteFrame{} t: index_moved(fields,retain(step_with(WriteFrame{},t,ls,st,m,budget),fields,Nil{},Unknown{}))
+    case Store64{} Push{Limit{True{},0n},Push{Frame{at},t}}: index_word(S.Ones{64n},at,ls,t,st,fields,edit)
+    case Store64{} Push{Long{x},Push{Frame{at},t}}: index_word(S.Scalar{x},at,ls,t,st,fields,edit)
+    case Copy{} Push{Small{+n},Push{Frame{at},Push{Enlarge{HereCell{key,w}},t}}}:
+      index_fill(index_row(edit,at,n),key,w,n,fields,ls,t,st,edit)
+    case Copy{} Push{Small{+n},Push{Frame{at},Push{Enlarge{Edge{key,w,length}},t}}}:
+      index_add(index_row(edit,at,n),key,w,length,n,fields,ls,t,st,edit)
+    # Read the current length and cursor, never the snapshot in the pointer.
+    case Load64{} Push{Header{h,Rows{p,w,Growable{key,cols},xs}},t}:
+      index_pair(field(fields,key),ls,t,index_state(st,fields,edit))
+    case Load32{4n} Push{Header{h,Rows{p,w,Growable{key,cols},xs}},t}:
+      push(index_length(field(fields,key)),ls,t,index_state(st,fields,edit))
+    case Load32{8n} Push{Header{h,Rows{p,w,Growable{key,cols},xs}},t}:
+      Run{ls,Push{Enlarge{Arena{key}},t},index_state(st,fields,edit)}
+    case Load32{0n} Push{Header{h,Rows{p,w,Growable{key,cols},xs}},t}:
+      Run{ls,Push{Enlarge{Start{key}},t},index_state(st,fields,edit)}
+    case Store32{4n} Push{Flag{False{}},Push{Header{h,Rows{p,w,Growable{key,cols},xs}},t}}:
+      index_clear(fields,key,ls,t,st,edit)
+    case Store32{0n} Push{Enlarge{Start{key}},Push{Enlarge{Arena{pool}},t}}:
+      index_start(key,pool,fields,ls,t,st,edit)
+    case Store32{4n} Push{Offset{x},Push{Header{h,Rows{p,w,Growable{key,cols},xs}},t}}:
+      index_flow(publish_length(key,B.low(32n,x),fields,Saved{},ls,t),st,edit)
+    case Store32{4n} Push{Enlarge{Longer{n}},Push{Header{h,Rows{p,w,Growable{key,cols},xs}},t}}:
+      index_flow(publish_length(key,1n+n,fields,Saved{},ls,t),st,edit)
+    # The space for a single row.
+    case Add32{} Push{Flag{True{}},Push{Full32{n},t}}:
+      Run{ls,Push{Enlarge{Longer{n}},t},index_state(st,fields,edit)}
+    case Gt64{} Push{Enlarge{Space64{key,w,length}},Push{Long{n},t}}:
+      Fork{Nat.is_eq(n,w),index_flow(reserve(fields,key,length,1n,Saved{},ls,t),st,edit),Trap{}}
+    case Add32{} Push{Offset{n},Push{Enlarge{Edge{key,w,length}},t}}:
+      Fork{Nat.is_eq(B.low(32n,n),w),Run{ls,Push{Enlarge{NewEdge{key,length,1n}},t},index_state(st,fields,edit)},Trap{}}
+    case op t: index_flow(enlarge_step(op,t,ls,Saved{},fields,m,budget),st,edit)
+
+def index_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
+  match state:
+    case Linking{st,fields,Nil{},edit}: index_step(i,s,ls,st,fields,edit,m,budget)
+    case _: Trap{}
+
+# A nested update sees only the growable arrays, at their fixed lengths,
+# and runs by itself. Its result replaces the rows of both.
+def index_view(fields: Slot) -> Slot:
+  match fields:
+    case Entry{at,ordinal,Header{h,Rows{p,w,Growable{key,cols},xs}},rest}:
+      Entry{at,ordinal,Header{h,Rows{p,w,SliceAt{key,cols},xs}},index_view(rest)}
+    case Entry{at,ordinal,value,rest}: index_view(rest)
+    case _: Unknown{}
+
+# The rows of the last growable array bound a search in the nested update.
+def index_budget(fields: Slot, last: List<&2,List<&2,Nat>>) -> List<&2,List<&2,Nat>>:
+  match fields:
+    case Entry{at,ordinal,Header{h,Rows{p,w,Growable{key,cols},xs}},rest}: index_budget(rest,xs)
+    case Entry{at,ordinal,value,rest}: index_budget(rest,last)
+    case _: last
+
+def index_tables(fields: Slot, +result: S.Value) -> Bool:
+  match fields:
+    case Entry{at,ordinal,Header{h,Rows{p,w,Growable{key,cols},xs}},rest}:
+      Bool.and(has_table(S.member(result,ordinal)),index_tables(rest,result))
+    case Entry{at,ordinal,value,rest}: index_tables(rest,result)
+    case Unknown{}: True{}
+    case _: False{}
+
+def index_merged(fields: Slot, +result: S.Value) -> Slot:
+  match fields:
+    case Entry{at,+ordinal,Header{h,Rows{p,w,Growable{key,cols},xs}},rest}:
+      Entry{at,ordinal,Header{h,Rows{p,w,Growable{key,cols},table_rows(S.member(result,ordinal))}},index_merged(rest,result)}
+    case Entry{at,ordinal,value,rest}: Entry{at,ordinal,value,index_merged(rest,result)}
+    case _: Unknown{}
+
+def index_done(+result: S.Value, ls: Locals, s: Stack, st: State, +fields: Slot) -> Flow:
+  Fork{index_tables(fields,result),Run{ls,s,index_state(st,index_merged(fields,result),Unknown{})},Trap{}}
+
+def index_call(body: Code, arity: Nat, stack: Stack, state: State, ls: Locals, m: Nat, normal: Flow) -> Flow:
+  match arity stack state:
+    case 2n Push{Long{x},Push{Mutable{r,0n,old},s}} Linking{st,Entry{at,ordinal,value,rest},Nil{},edit}:
+      +fields : Slot = Entry{at,ordinal,value,rest}
+      args : Locals = SetAt{1n,Long{x},SetAt{0n,Mutable{r,0n,index_view(fields)},BaseLocals{}}}
+      index_done(walk(body,args,m,index_budget(fields,Nil{})),ls,s,st,fields)
+    case _ _ _: normal
+
+# One visit of the loop that copies the row in the frame to every new
+# row. The locals follow the same rules as in fill_turn: the unknown
+# temporary below the counter marks where the visit started, and no
+# instruction can put an unknown value into a local.
+type IndexFill is Data:
+  FullIndex{}
+  IndexRow{cells: List<&2,S.Cell>}
+  BadRow{}
+
+def index_filled(f: Flow) -> IndexFill:
+  match f:
+    case Fork{b,l,r}: Bool.pick(IndexFill,b,index_filled(l),index_filled(r))
+    case Jump{1n,SetAt{i,Enlarge{Here{0n}},SetAt{t,Unknown{},ls}},
+              Linking{st,Enlarge{Filled{key,w,Nil{}}},Nil{},edit}}: FullIndex{}
+    case Jump{0n,SetAt{+i,Enlarge{Next{left}},SetAt{y,v,SetAt{x,a,SetAt{+j,Enlarge{Here{old}},SetAt{t,Unknown{},ls}}}}},
+              Linking{st,Enlarge{Filled{key,w,cell <> cells}},Nil{},edit}}:
+      temps = Bool.and(Nat.is_eq(x,1n+j),Nat.is_eq(y,2n+j))
+      Bool.pick(IndexFill,Bool.and(Nat.is_eq(i,j),temps),IndexRow{cell <> cells},BadRow{})
+    case _: BadRow{}
+
+def index_fill_turn(left: Nat, body: Code, i: Nat, ls: Locals, key: Nat, stride: Nat, st: State, edit: Slot, m: Nat) -> IndexFill:
+  frame : Locals = SetAt{i,Enlarge{Here{left}},ls}
+  state : State = index_state(st,Enlarge{Filled{key,stride,Nil{}}},edit)
+  index_filled(drive(~index_advance,~nested,body,Run{frame,EmptyStack{},state},m,0n,0n,0n))
+
+def index_fill_end(step: IndexFill) -> S.Value:
+  match step:
+    case FullIndex{}: S.table(Nil{})
+    case _: S.Fault{}
+
+def index_fill_next(step: IndexFill, later: S.Value) -> S.Value:
+  match step later:
+    case IndexRow{cells} S.Good{S.Table{ys}}: S.table(S.materialize(cells) <> ys)
+    case _ _: S.Fault{}
+
+def index_fill_steps(left: Nat, +body: Code, +i: Nat, +ls: Locals, +key: Nat, +stride: Nat, +st: State, +edit: Slot, +m: Nat) -> S.Value:
+  match left:
+    case 0n: index_fill_end(index_fill_turn(0n,body,i,ls,key,stride,st,edit,m))
+    case 1n+k:
+      +k = k
+      index_fill_next(index_fill_turn(1n+k,body,i,ls,key,stride,st,edit,m),index_fill_steps(k,body,i,ls,key,stride,st,edit,m))
+
+def index_added(current: Bool, +rows: S.Value, +i: Nat, ls: Locals, key: Nat, fields: Slot, st: State, edit: Slot) -> Flow:
+  done : Locals = SetAt{2n+i,Unknown{},SetAt{1n+i,Unknown{},SetAt{i,Unknown{},ls}}}
+  Fork{has_table(rows),
+    Jump{0n,done,index_state(st,Cell{key,Enlarge{Added{current,table_rows(rows),False{}}},fields},edit)},Trap{}}
+
+def index_array(owner: Slot, body: Code, +i: Nat, c: Nat, b: Nat, +count: Nat, +key: Nat, at: Nat, agreed: Bool, length: Nat, size: Nat, +ls: Locals,
+                fields: Slot, +st: State, +edit: Slot, m: Nat) -> Flow:
+  match owner:
+    case Header{h,Rows{ptr,+stride,Growable{own,cols},+xs}}:
+      frame : Locals = SetAt{2n+i,Unknown{},SetAt{1n+i,Unknown{},SetAt{c,Enlarge{FillBound{}},SetAt{b,Enlarge{FillBase{key,stride}},ls}}}}
+      current = Bool.and(agreed,Bool.and(Nat.is_eq(at,S.rows(xs)),Bool.and(Nat.is_eq(length,S.rows(xs)),Nat.is_eq(size,count))))
+      Fork{word_columns(cols,0n,stride),
+        index_added(current,index_fill_steps(count,body,i,frame,key,stride,st,edit,m),i,ls,key,fields,st,edit),Trap{}}
+    case _: Trap{}
+
+def index_fill_loop(counter: Slot, bound: Slot, base: Slot, body: Code, i: Nat, c: Nat, b: Nat, ls: Locals, state: State, m: Nat) -> Flow:
+  match counter bound base state:
+    case Flag{False{}} Enlarge{Missing{count}} Enlarge{Edge{+key,w,at}} Linking{st,Cell{owner,Enlarge{Room{agreed,length,size}},+fields},Nil{},edit}:
+      Fork{Nat.is_eq(key,owner),index_array(field(fields,key),body,i,c,b,count,key,at,agreed,length,size,ls,fields,st,edit,m),Trap{}}
+    case _ _ _ _: Trap{}
+
+# Every other loop starts each visit from the receiver, two i64 locals
+# and the frame pointer. All other locals are unknown on entry, so a
+# visit cannot depend on what an earlier one left there.
+type IndexTurn is Data:
+  LeaveIndex{fields: Slot, x: Slot, y: Slot}
+  AgainIndex{fields: Slot, x: Slot, y: Slot}
+  BadIndex{}
+
+def index_locals(receiver: Slot, x: Slot, y: Slot) -> Locals:
+  SetAt{10n,Frame{0n},SetAt{4n,y,SetAt{3n,x,SetAt{0n,receiver,BaseLocals{}}}}}
+
+def index_long(v: Slot) -> Slot:
+  match v:
+    case Long{x}: Long{x}
+    case Shifted64{x,n}: Long{shifted_value(x,n)}
+    case _: Unknown{}
+
+# The receiver and the frame pointer still have to be in place, and the
+# fields must not hold an unpublished update.
+def index_kept(receiver: Slot, frame: Slot, turn: IndexTurn) -> IndexTurn:
+  match receiver frame:
+    case Mutable{r,0n,old} Frame{0n}: turn
+    case _ _: BadIndex{}
+
+def index_turned(f: Flow, +top: Nat) -> IndexTurn:
+  match f:
+    case Fork{b,l,r}: Bool.pick(IndexTurn,b,index_turned(l,top),index_turned(r,top))
+    case Jump{0n,+ls,Linking{Copying{Saved{},size,Unknown{}},Entry{at,ordinal,value,rest},Nil{},edit}}:
+      turn : IndexTurn = AgainIndex{Entry{at,ordinal,value,rest},index_long(get(ls,3n)),index_long(get(ls,4n))}
+      Bool.pick(IndexTurn,Nat.is_eq(top,size),index_kept(get(ls,0n),get(ls,10n),turn),BadIndex{})
+    case Jump{1n,+ls,Linking{Copying{Saved{},size,Unknown{}},Entry{at,ordinal,value,rest},Nil{},edit}}:
+      turn : IndexTurn = LeaveIndex{Entry{at,ordinal,value,rest},index_long(get(ls,3n)),index_long(get(ls,4n))}
+      Bool.pick(IndexTurn,Nat.is_eq(top,size),index_kept(get(ls,0n),get(ls,10n),turn),BadIndex{})
+    case _: BadIndex{}
+
+def index_visit(body: Code, receiver: Slot, x: Slot, y: Slot, fields: Slot, +top: Nat, m: Nat) -> IndexTurn:
+  state : State = index_state(Copying{Saved{},top,Unknown{}},fields,Unknown{})
+  start : Flow = Run{index_locals(receiver,x,y),EmptyStack{},state}
+  index_turned(dispatch(~index_advance,~nested,~index_call,body,start,m,0n,0n,top),top)
+
+def index_turns(fuel: Nat, turn: IndexTurn, +body: Code, +receiver: Slot, +top: Nat, +m: Nat) -> IndexTurn:
+  match fuel turn:
+    case k LeaveIndex{fields,x,y}: LeaveIndex{fields,x,y}
+    case 1n+k AgainIndex{fields,x,y}: index_turns(k,index_visit(body,receiver,x,y,fields,top,m),body,receiver,top,m)
+    case _ _: BadIndex{}
+
+def index_left(turn: IndexTurn, receiver: Slot, top: Nat) -> Flow:
+  match turn:
+    case LeaveIndex{fields,x,y}:
+      Jump{0n,index_locals(receiver,x,y),index_state(Copying{Saved{},top,Unknown{}},fields,Unknown{})}
+    case _: Trap{}
+
+def index_rounds(frame: Slot, limit: Nat, +body: Code, +receiver: Slot, x: Slot, y: Slot, state: State, +m: Nat) -> Flow:
+  match frame limit state:
+    case Frame{0n} 1n+n Linking{Copying{Saved{},+top,Unknown{}},Entry{at,ordinal,value,rest},Nil{},edit}:
+      first = index_visit(body,receiver,index_long(x),index_long(y),Entry{at,ordinal,value,rest},top,m)
+      index_left(index_turns(n,first,body,receiver,top,m),receiver,top)
+    case _ _ _: Trap{}
+
+def index_loop(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
+  match body:
+    case Step{Get{+i},Step{Get{+c},Step{Ge32{},Step{BrIf{1n},Step{Get{+b},tail}}}}}:
+      +ls = ls
+      visit : Code = Step{Get{i},Step{Get{c},Step{Ge32{},Step{BrIf{1n},Step{Get{b},tail}}}}}
+      Fork{Bool.and(outside(c,i),outside(b,i)),index_fill_loop(get(ls,i),get(ls,c),get(ls,b),visit,i,c,b,ls,state,m),Trap{}}
+    # The runtime helpers leave their loops at once.
+    case Step{ReadAliases{},tail}: loop_result(Step{ReadAliases{},tail},ls,state,first)
+    case Loop{inner,tail}: loop_result(Loop{inner,tail},ls,state,first)
+    case Step{Get{2n},Step{Eqz32{},tail}}: loop_result(Step{Get{2n},Step{Eqz32{},tail}},ls,state,first)
+    case other:
+      +ls = ls
+      index_rounds(get(ls,10n),limit,other,get(ls,0n),get(ls,3n),get(ls,4n),state,m)
+
+def index_scalar(value: Slot) -> S.Value:
+  match value:
+    case Header{h,Rows{p,w,cols,xs}}: S.table(xs)
+    case Long{x}: S.word(x)
+    case _: S.Fault{}
+
+def index_fields(fields: Slot) -> S.Value:
+  match fields:
+    case Entry{at,ordinal,value,rest}: S.put(ordinal,index_scalar(value),index_fields(rest))
+    case Unknown{}: S.blank()
+    case _: S.Fault{}
+
+def index_observe(f: Flow) -> S.Value:
+  match f:
+    case Run{ls,EmptyStack{},Linking{Plain{Saved{}},fields,Nil{},edit}}: index_fields(fields)
+    case Fork{b,y,n}: S.choose(S.bit(b),index_observe(y),index_observe(n))
+    case _: S.Fault{}
+
+def index_enter(+ls: Locals, receiver: Slot) -> Flow:
+  match receiver:
+    case Mutable{ptr,0n,fields}: Run{ls,EmptyStack{},index_state(Plain{Saved{}},fields,Unknown{})}
+    case _: Trap{}
+
+# The rows of the indexed table bound the visits of every loop.
+def run_index(+code: Code, +ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>) -> S.Value:
+  +limit : Nat = 1n+S.rows(table)
+  index_observe(dispatch(~index_advance,~index_loop,~index_call,code,index_enter(ls,get(ls,0n)),m,limit,limit,allowance(code)))
 
 # A caller of proved writers borrows one record. Its own instructions run
 # over the byte buffer of that record. A call named by a site runs the

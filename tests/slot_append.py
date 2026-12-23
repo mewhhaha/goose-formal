@@ -77,7 +77,6 @@ UNSUPPORTED = {
     "early_count": "expected only a slot write to one table and its count",
     "stale_read": "expected one slot helper on the only record",
     "no_write": "table read by a guard outside a slot write",
-    "two_records": "table read by a guard outside a slot write",
     "constant": "expected a table, its count and a local item",
 }
 
@@ -92,7 +91,11 @@ def unsupported(compiler):
         assert (plan["table"], plan["count"]) == (0, 1), plan
         # A generic byte writer is an ordinary emission, not a slot write.
         assert not capture.capture_root(ir, roots["emit"]).extension
-        for name in ("add", "emit"):
+        # An update of several records can read a table in a guard, but not
+        # through the slot write profile.
+        several = capture.capture_root(ir, roots["two_records"])
+        assert not several.extension and several.evidence["functions"][0]["stores"] == [0, 1], several.evidence["functions"][0]
+        for name in ("add", "emit", "two_records"):
             subprocess.run([ROOT / "gooxedo", "model", source, name, "--library"], check=True, stdout=subprocess.DEVNULL)
         for name, why in UNSUPPORTED.items():
             try:

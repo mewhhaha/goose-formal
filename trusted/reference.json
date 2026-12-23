@@ -801,41 +801,33 @@
       }
     },
     {
-      "declarations": 497,
-      "kernel_sha256": "17732cb58c89e5304aac31f13c7b19479a99226898a641973a95219efd87b34b",
+      "declarations": 515,
+      "kernel_sha256": "fc69de7e2105b86131df156bfb43971853007188c010bbeae7bba53f3610a1ca",
       "files": {
         "Signed.bend": "4b1d9643dee650025e2bbccee2deee82d706e9dcd22198d7c714f3b9ae0c5c2b",
-        "Bits.bend": "128619b0bcc21a27ce0af130fdfac6ff18e3c4024aa258baa33dde2c2b65ec99",
-        "Semantics.bend": "a3c14b620eb5c65d03b50d23224a48aacf294cfbc640a0c9a431d22acb1f840b",
-        "Goose.bend": "1230cd7ced42dcad4e927fceb216c459344242f9c1b0dec420cf5e65d83e3e9c"
+        "Bits.bend": "04f1f5fb13c6626c3a555a0ef137763abceacc335a13035ec1fedfd89b6db312",
+        "Semantics.bend": "c675b73189ade44e565c65d30082fc71963c94d163a638f08ddd82b1a32d8576",
+        "Goose.bend": "e1f68ebb30854510ce106598ad0c86ee33ed178ea34849caf943337f77b9859c"
       }
     },
     {
-      "declarations": 497,
-      "kernel_sha256": "5efb8b1219f7215b59b25e0b5f3c55216ace2f04fa288458f82125f08e5e52ff",
+      "declarations": 515,
+      "kernel_sha256": "e2258e86f7115a65d133c12468dd3fc0269c12c24366ce59135a2648afe06c8c",
       "files": {
         "Signed.bend": "4b1d9643dee650025e2bbccee2deee82d706e9dcd22198d7c714f3b9ae0c5c2b",
-        "Bits.bend": "128619b0bcc21a27ce0af130fdfac6ff18e3c4024aa258baa33dde2c2b65ec99",
-        "Semantics.bend": "a3c14b620eb5c65d03b50d23224a48aacf294cfbc640a0c9a431d22acb1f840b",
-        "Goose.bend": "e8af726e055e5f97f5956f3007154bc64391c793c4ebedf99a560fec4f0369f7"
+        "Bits.bend": "04f1f5fb13c6626c3a555a0ef137763abceacc335a13035ec1fedfd89b6db312",
+        "Semantics.bend": "c675b73189ade44e565c65d30082fc71963c94d163a638f08ddd82b1a32d8576",
+        "Goose.bend": "d81ed6f1b31261888d4863b9ffbf5a3022185f12163c0d4e744f348fceb033c6"
       }
     }
   ],
   "wasm": [
     {
-      "declarations": 922,
-      "kernel_sha256": "84b86e7a541c050e0587cac6041fda32b5633a86394297f95e3a1616f5bade6f",
+      "declarations": 1008,
+      "kernel_sha256": "ae25ba1cfc648b36282f0944641b3e03c2d14626c594d74fc7eae4cbde08185a",
       "files": {
-        "Wasm.bend": "c6d6377b3745720e99bdcf1c77efe58a75b751679103d374276640d9388bce3e",
-        "Encode.bend": "90fc2d0740e06561b0271864d76685a658245129e3a1975f1bd55d71c60d569d"
-      }
-    },
-    {
-      "declarations": 927,
-      "kernel_sha256": "8bf9c77c6a15ca26d44bd3c088cc1dbfda1b92017b539b52066e17fec951c9de",
-      "files": {
-        "Wasm.bend": "9cf03b4157001856a3c23f89f16cddce48d72ff4857f262efd34fb8172d2689c",
-        "Encode.bend": "90fc2d0740e06561b0271864d76685a658245129e3a1975f1bd55d71c60d569d"
+        "Wasm.bend": "c7a6f8f915618f5c693168143e1cc22a0b1d840fe1604c8f69a3972bdcd49626",
+        "Encode.bend": "17fcae7cc315639d1c42c44d961e10b2ef00e24e106dd4a184c4816d1c5310cd"
       }
     }
   ],
@@ -1178,9 +1170,9 @@
     },
     {
       "declarations": 40,
-      "kernel_sha256": "2e9aeb30aad0701a621d0f4edb35c99141cc06214877369fbf4981d826540c1f",
+      "kernel_sha256": "0c1da2c69c0dc1cfc060bf081c25b7ff2fe703704d283614c7cc0a888582962d",
       "files": {
-        "Contracts.bend": "16ae1425b45a567af2d743c96bfb4960ffe02b7f69f07f6b320e52408c1f43d6"
+        "Contracts.bend": "6724f24e00a66639c4104fd75b7685c5b48f4c60c56b31b36e3598262426d1d5"
       }
     }
   ],
@@ -2256,13 +2248,13 @@
       }
     },
     {
-      "declarations": 362,
-      "kernel_sha256": "bd487c0d95a18846a4dbfb75054f5759315225281d5432036ccab21584c03e87",
+      "declarations": 371,
+      "kernel_sha256": "49af824626dd2d6431624f2220e30906ec05f1ccac9eeea087762ad7b1623355",
       "files": {
         "Store.bend": "15aa02526b6d6e4697b22c6bda50f71ba53573c4669d94e31f0c8ca77dcf5506",
         "Memory.bend": "5f8d6a16d4975a812a018c1b8a8b45c9e2016426f7aa9ee0e3abf16778a0b40d",
         "Bounds.bend": "ae5b5726f285bd2270f878c2183df78345b2096ba3adf197f9f987364d265326",
-        "Refine.bend": "660519f3405ff0debb82e1134e77079f0637c8d4e03dfabd9467422a0d83dd24"
+        "Refine.bend": "7bbfcddec7a65fe32572b0b9be59a359494f235b2a377c6e9b48e4e4fe4de638"
       }
     }
   ]
