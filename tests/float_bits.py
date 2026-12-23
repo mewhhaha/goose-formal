@@ -7,7 +7,7 @@ import sys
 from branch_walks import check_examples
 from changes import checked_rows, reject_ir, reject_wasm
 from tools import extractor
-from trusted import capture
+from trusted import capture, wasm
 
 
 SOURCE = """fn bits(value: f64) -> i64 {
@@ -137,6 +137,17 @@ def writer_checks(folder, single):
         (nodes[call["first"]], "symbol", view["symbol"]), (last, "symbol", values["symbol"]), (last, "type_id", 11),
         (opcode, "symbol", raw["symbol"]), (ir["types"][values["type_id"]], "count", 2),
     ])
+    # The bytes to reserve come from the only array that the view can name.
+    functions = json.loads((folder / "capture.json").read_bytes())["functions"]
+    tables = {**ir, **{k: capture.ReadTable(ir[k]) for k in capture.TABLES}}
+    assert wasm.writer_space(tables, functions) == (5 if single else 9, [])
+    view["flags"] |= 1
+    try:
+        wasm.writer_space(tables, functions)
+    except ValueError as exc:
+        assert "never changes" in str(exc), exc
+    else:
+        raise AssertionError("reserved the bytes of a view that can change")
 
 
 def writer(folder, record):
@@ -160,6 +171,9 @@ def writer(folder, record):
         ("read the array before it is written", f"200541{offset}10fd17" + load, f"200441{offset}10fd17" + load),
         ("leave the old cursor", "200620083602", "200620073602"),
         ("copy to the start of the output", "2007200aa72004fc0a0000", "2006200aa72004fc0a0000"),
+        ("keep the frame", "200224000b", "200324000b"),
+        ("copy the length of the output", "2007200aa72004fc0a0000", "2007200aa72005fc0a0000"),
+        ("store behind the array", "200541006a2106", "200541016a2106"),
     ], goal="machine" if single else "Target.execution", isolated=True)
 
 

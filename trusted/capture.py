@@ -2153,7 +2153,8 @@ class Projection:
                     require(writer.setdefault("slice_id", t["id"]) == t["id"], "mixed slice representations")
                     desc = {"name": "u8[:]"}
                 elif self.functions and byte_view(t) and t["array_kind"] == 5 and t["flags"] == 4:
-                    # A specialization of u8[:] for the bytes of a local.
+                    # A read-only specialization of u8[:], for example
+                    # for the bytes of a local.
                     require(frozen_slice_id in (None, t["id"]), "mixed read-only slice representations")
                     frozen_slice_id = t["id"]
                     desc = {"name": "u8[:]"}

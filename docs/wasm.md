@@ -1326,7 +1326,8 @@ stack pointer does not change.
 
 The [setters](../examples/floats/setter/BACKEND.bend) of tokens and nodes
 inline that function and store the bits in an integer field. One proof
-covers both. Their test checks every byte around the field.
+covers both. Their test checks the 248 bytes on
+either side of the field.
 
 The writers of [f64](../examples/floats/double/BACKEND.bend) and
 [f32](../examples/floats/single/BACKEND.bend) constants copy the frame to

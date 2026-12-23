@@ -1091,6 +1091,8 @@ def writer_space(ir, functions, index=0):
             view = nodes[decl["right"]] if decl["kind"] == 10 else arg
             if view["kind"] != 20 or not ir["symbols"][view["symbol"]]["flags"] & 64:
                 return None
+            # A view that changes could name another array when it is written.
+            expect(decl["kind"] != 10 or not decl["flags"] & 1, "expected a view that never changes")
             ty = ir["types"][nodes[view["first"]]["type_id"]]
             expect(ty["kind"] == 5 and ty["element"] in (10, 11) and ty["count"] == 1, "expected one floating-point element")
             return ty["size"]
