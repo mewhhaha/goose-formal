@@ -687,8 +687,15 @@ def stored_fields(capture):
                 if nodes[i]["kind"] == 4 and nodes[i]["type_id"] == records[position]["id"]:
                     symbols.add(nodes[i]["symbol"])
             i = nodes[i]["next"]
-    if any(n["kind"] == 29 for n in nodes.values()):
-        raise ValueError("unsupported loop over several exclusive records")
+    # Functions called by the root only read, so a loop in one cannot write a record.
+    links = ("first", "left", "right", "third", "next")
+    pending = [nodes[root["root"]][key] for key in links[:-1]]
+    while pending:
+        i = pending.pop()
+        if i in nodes:
+            if nodes[i]["kind"] in (28, 29):
+                raise ValueError("unsupported loop over several exclusive records")
+            pending.extend(nodes[i][key] for key in links)
 
     def owned(member):
         return any(receiver_member(member, nodes, records[i], symbols) for i, symbols in owners.items())

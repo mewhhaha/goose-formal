@@ -162,6 +162,10 @@ fn merge(t: Rows&, i: i64, m: i64) { t.rows[i].value |= m; }
 fn otherwise(log: Log&, state: State&, a: bool, b: bool) { if a { log.last = 1; } else if b { state.current = 2; } log.full = b; }
 fn column(log: Log&, t: Rows&, i: i64) { if t.rows[i].on { log.last = 1; } t.used = 2; }
 fn copied(log: Log&, t: Rows&, old: const Rows&) { log.last = old.used; t.used = 1; }
+fn has(s: const u8[:], k: u8) -> bool { for b in s { if b == k { return true; } } return false; }
+fn spaces(s: const u8[:]) -> i64 { var i = 0; while i < s.len && s[i] == ' ' { i++; } return i; }
+fn asks(log: Log&, state: State&, s: const u8[:], k: u8) { log.full = has(s, k); state.current = 2; }
+fn scans(log: Log&, state: State&, s: const u8[:]) { log.last = spaces(s); state.current = 2; }
 fn nested(log: Log&, state: State&) { put(log,state); }
 fn looped(log: Log&, state: State&) { for i in 0..3 { log.last = i; } state.current = 2; }
 fn local(log: Log&, state: State&) { var x = 1; x = 2; log.last = x; state.current = x; }
@@ -173,7 +177,7 @@ fn local(log: Log&, state: State&) { var x = 1; x = 2; log.last = x; state.curre
         return node["id"]
     # The checked model covers both the projection and the extractor. No laws are needed.
     cli = Path(__file__).resolve().parents[1] / "gooxedo"
-    for name in ("put", "inner", "once", "stops", "compound", "merge", "otherwise", "column"):
+    for name in ("put", "inner", "once", "stops", "compound", "merge", "otherwise", "column", "asks", "scans"):
         body = capture.capture_root(ir, root(name))
         assert body.stores == ([0, 1] if name != "merge" else [])
         evidence = body.evidence
@@ -182,6 +186,11 @@ fn local(log: Log&, state: State&) { var x = 1; x = 2; log.last = x; state.curre
             kernel.projected_fields(evidence, body.projected)
         else:
             kernel.stored_fields(evidence)
+    # Capture refuses a loop in the writer. The kernel must not rely on that.
+    for kind in (28, 29):
+        changed = copy.deepcopy(evidence)
+        next(n for n in changed["nodes"] if n["kind"] == 36)["kind"] = kind
+        reject("unsupported loop", lambda: kernel.stored_fields(changed))
     for name, why in (("same", "expected one writable record"), ("copied", "expected one writable record"), ("nested", "nested update of several records"),
                       ("looped", "expected a record update"), ("local", "expected an unconverted immutable scalar")):
         reject(why, lambda: capture.capture_root(ir, root(name)))
