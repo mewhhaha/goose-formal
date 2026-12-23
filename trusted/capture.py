@@ -4743,9 +4743,10 @@ class Projection:
                 "expected final local return")
         values = list(chain(self.nodes, ret["first"]))
         actual = [v["type_id"] for v in values]
-        # A u8 magnitude is unchanged when widened to i64.
+        # A u8 magnitude is unchanged when widened to i64. A tail call that
+        # shares a cell returns its pair whole, so it cannot sign-extend.
         entry = self.functions[fn["id"]]
-        widen = actual in ([3], [4]) and results == [5] and not entry["reference"]
+        widen = actual in ([3], [4]) and results == [5] and not entry["reference"] and "word_cell" not in entry
         view = (len(values) == 1 and (results == [12] or "slice_result" in entry)
                 and (values[0]["kind"] == 14 or
                      (results == [12] and mutable_bytes(row(self.types, actual[0])))))
@@ -5131,7 +5132,7 @@ class Projection:
         t = self.record(n)
         k, ty, sym = n["kind"], n["type_id"], n["symbol"]
         if k == 18 and n["integer"] == 23 and ty == 5 and (
-                self.functions[next(iter(self.functions))].get("link") == "cells" or self.cell_name(n["left"], scope)):
+                self.functions[next(iter(self.functions))].get("link") == "cells" or self.cell_name(n["left"], scope) is not None):
             base = row(nodes, n["left"])
             self.record(base)
             require(base["kind"] == 17 and base["symbol"] in scope and bindings[base["symbol"]]["type"] == "i64&"

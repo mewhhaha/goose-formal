@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 
 from changes import checked_rows, reject_ir, reject_wasm
+from trusted import capture
 
 
 NAMES = ("cache_get_u8", "cache_get_u32", "cache_get_i32", "cache_get_u64")
@@ -49,3 +50,32 @@ def check(folder):
             ("second byte offset", "42017c2207", "42027c2207"),
             ("byte order", "4208a774", "4210a774"),
         ], isolated=True)
+
+
+PROGRAMS = """fn small(pos: i64&, x: i16) -> i16 { pos = 1; return x; }
+fn leaf(pos: i64&, x: i32) -> i32 { pos = 1; return x; }
+fn exact(pos: i64&, x: i32) -> i32 { return leaf(pos, x); }
+fn read(pos: i64&) -> i64 { return pos; }
+fn from_small(pos: i64&, x: i16) -> i64 { return small(pos, x); }
+fn from_leaf(pos: i64&, x: i32) -> i64 { return leaf(pos, x); }
+"""
+
+
+def tail_calls(goosew, work):
+    """A tail call returns its callee's pair, so it cannot also widen the result."""
+    path = work / "cursor_calls.goose"
+    path.write_text(PROGRAMS)
+    result = subprocess.run([goosew, "--library", "--check", "--dump-ir", path], check=True, capture_output=True)
+    ir = json.loads(result.stdout)
+    for name in ("small", "leaf", "exact", "read"):
+        capture.capture(ir, name)
+    for name in ("from_small", "from_leaf"):
+        # Call the trusted capture itself. The native extractor also rejects these.
+        try:
+            capture.capture(ir, name)
+        except ValueError as error:
+            if "wrong return types" not in str(error):
+                raise
+        else:
+            raise AssertionError(f"accepted a widened cursor call in {name}")
+    print("Cursor calls passed as tails and widened results were rejected")

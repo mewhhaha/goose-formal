@@ -3949,6 +3949,8 @@ def writer_checks(work):
     composed_writers(work)
     bounded_counters(work)
     changed_writes(work)
+    import byte_cursor
+    byte_cursor.tail_calls(GOOSEW, work)
     record_calls(work)
     shared_records(work)
     record_updates(work)
