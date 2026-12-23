@@ -11,6 +11,7 @@ import { floatValue } from "./float_value.mjs";
 import { rowSearches, rowSearch } from "./row_search.mjs";
 import { constantBound } from "./constant_bound.mjs";
 import { spans, compareSlices } from "./span.mjs";
+import { rowSlices } from "./row_slices.mjs";
 import { namespaceAliases } from "./ns_alias.mjs";
 import { resolveComponent } from "./resolve_component.mjs";
 import { nestedCalls } from "./nested_calls.mjs";
@@ -1057,6 +1058,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     }
   });
   console.log(name, "passed", count, "field and symbol selections and", faults, "faults");
+} else if (name === "life_field_killed") {
+  rowSlices(name, call, instance.exports);
 } else if (spans.includes(name)) {
   compareSlices(name, call, instance.exports, wasm);
 } else if (name === "check_numeric_value_type") {
