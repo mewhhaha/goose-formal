@@ -1,0 +1,6 @@
+[
+  {
+    "function": "cache_parse_uint",
+    "requires": ["signed>=", "pos", 0]
+  }
+]

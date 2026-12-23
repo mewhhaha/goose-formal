@@ -22,6 +22,7 @@ import { boundProven } from "./bound_proven.mjs";
 import { chooseRecord, scanFlags } from "./scan_flags.mjs";
 import { byteCursor } from "./byte_cursor.mjs";
 import { cacheRound, typeHash } from "./cache_round.mjs";
+import { decimal } from "./decimal_text.mjs";
 import { imageCaller, recursiveLayout } from "./recursive_layout.mjs";
 import { byteRecord } from "./byte_record.mjs";
 import { linearLookup } from "./linear_lookup.mjs";
@@ -3861,7 +3862,9 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   console.log(`${name} passed ${admitted} checked casts and ${outside} Wasm-only truncations.`);
 } else if (/^cache_get_(u8|u32|i32|u64)$/.test(name)) {
   byteCursor(name, call, instance.exports.memory);
-} else if (["cache_sip_round", "cache_sp_i64", "cache_sp_u8"].includes(name)) {
+} else if (["cache_parse_uint", "driver_number", "driver_size"].includes(name)) {
+  decimal(name, call, instance.exports.memory);
+} else if (["cache_sip_round", "cache_sp_i64", "cache_sp_u8", "cache_sp_bytes"].includes(name)) {
   cacheRound(name, call, instance.exports.memory, signature);
 } else if (name === "life_fpw_hash_type") {
   typeHash(name, call, instance.exports.memory, signature);

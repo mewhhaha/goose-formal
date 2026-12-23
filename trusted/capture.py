@@ -219,7 +219,9 @@ def walk_parameter(function):
     """Find the projected table or direct slice supplying a terminal walk's budget."""
     if "span" in function:
         slot = function["span"]
-        require(type(slot) is int and slot in function["slots"] and not projected_records(function)
+        records = projected_records(function)
+        require(type(slot) is int and slot in function["slots"]
+                and (not records or len(records) == 1 and not function["results"] and slot != function["slots"][0])
                 and not function.get("writer") and not function.get("reference") and "walk" not in function,
                 "invalid slice traversal binding")
         pos = function["slots"].index(slot)
@@ -795,6 +797,9 @@ class Projection:
         self.emitting = []
         self.reached = {}
         self.memory = False
+        # A block loop checks each byte before it loads it, so its bytes
+        # are joined by separate shifts and ORs.
+        self.separate = False
         self.arithmetic = False
 
     def record(self, n):
@@ -1779,13 +1784,19 @@ class Projection:
             if len(writable) > 1:
                 entry["receiver"] = self.edit_owner(statements, writable, slots)
             output = slots[record_output(entry)]
+            # A loop beside a byte slice reads that slice. Without one it walks linked rows.
+            looping = any(n["kind"] == 28 for n in statements)
+            blocks = looping and 12 in entry["params"]
             if len(references) == 1:
                 self.editable.add(output)
-                if any(n["kind"] == 28 for n in statements):
+                if looping and not blocks:
                     entry["lists"] = []
             else:
                 self.read_tables.update(slot for slot in slots[:len(references)] if slot != output)
-            for n in self.edit_prefix(fn, statements, scope, output, prefixes):
+            if blocks:
+                self.separate = True
+                tree = self.block_updates(fn, statements, scope, output)
+            for n in [] if blocks else self.edit_prefix(fn, statements, scope, output, prefixes):
                 if n["kind"] == 33:
                     self.record(n)
                     actions = list(chain(self.nodes, n["first"]))
@@ -2669,6 +2680,90 @@ class Projection:
                 local, value = slot, self.edit_action(n, scope, slot)
             prefixes.append(f"G.Let{{{local}n, {value},")
         return statements[-1:]
+
+    def block_updates(self, fn, statements, scope, slot):
+        """Record updates, scalar locals and byte loops in source order.
+
+        Each statement continues into the ones after it. A guard has to be
+        the last statement, so that no statement follows both of its paths.
+        """
+        if not statements:
+            return f"G.Name{{{slot}n}}"
+        n, *rest = statements
+        self.record(n)
+        if n["kind"] == 28:
+            return self.block_loop(fn, n, rest, scope, slot)
+        if n["kind"] == 33:
+            actions = list(chain(self.nodes, n["first"]))
+            require(not rest and n["symbol"] == fn["symbol"] and len(actions) == 1, "expected a final record action")
+            return self.block_updates(fn, actions, scope, slot)
+        if n["kind"] == 27:
+            block = row(self.nodes, n["right"])
+            self.record(block)
+            require(not rest and n["type_id"] == block["type_id"] == 0
+                    and n["third"] == n["coerced_type"] == n["captures"] == -1
+                    and block["kind"] == 11 and block["coerced_type"] == block["captures"] == -1
+                    and row(self.nodes, n["left"])["type_id"] == 1, "expected a final guard")
+            guard = self.term(n["left"], scope)
+            inner = list(chain(self.nodes, block["first"]))
+            require(inner, "empty record branch")
+            return f"G.If{{{guard},\n    {self.block_updates(fn, inner, scope.copy(), slot)}, G.Name{{{slot}n}}}}"
+        if n["kind"] == 10:
+            require(rest and n["type_id"] in TYPES and n["type_id"] != 12 and not n["flags"] & (1 << 23)
+                    and row(self.nodes, n["right"])["type_id"] == n["type_id"],
+                    "expected an unconverted scalar binding before the store")
+            value = self.term(n["right"], scope)
+            local = self.bind(fn, n, 10, scope, mutable=bool(n["flags"] & 1))
+        elif n["kind"] == 36 and row(self.nodes, n["left"])["kind"] == 17:
+            local, value = self.local_assign(n, scope)
+        else:
+            local, value = slot, self.edit_action(n, scope, slot)
+            if not rest:
+                return value
+        return f"G.Let{{{local}n, {value},\n    {self.block_updates(fn, rest, scope, slot)}}}"
+
+    def block_loop(self, fn, loop, rest, scope, slot):
+        """A while loop that changes only scalar locals between record updates.
+
+        The length of the only byte slice limits the trips. The test and all
+        assignments remain ordinary expressions. Running out of trips faults.
+        """
+        body, guard = (row(self.nodes, loop[k]) for k in ("right", "left"))
+        require(self.record(loop)["text"] == "while" and self.record(body)["text"] == "{" and body["kind"] == 11
+                and loop["type_id"] == body["type_id"] == 0 and guard["type_id"] == 1 and body["next"] == -1
+                and all(n["coerced_type"] == n["captures"] == -1 for n in (loop, body))
+                and loop["first"] == loop["third"] == loop["symbol"] == -1
+                and loop["next"] == (rest[0]["id"] if rest else -1), "expected a while loop over scalar locals")
+        entry = self.functions[fn["id"]]
+        views = [s for s, ty in zip(entry["slots"], entry["params"]) if ty == 12]
+        require(len(views) == 1, "expected one byte slice")
+        source, = views
+        require(entry.setdefault("span", source) == source, "conflicting loop bounds")
+        walk_parameter(entry)
+        entry["cursor_span"] = True
+        test = self.term(guard["id"], scope)
+        inner = scope.copy()
+        steps = []
+        for n in chain(self.nodes, body["first"]):
+            self.record(n)
+            if n["kind"] == 10:
+                require(not n["flags"] & (1 | 1 << 23) and n["type_id"] in TYPES and n["type_id"] != 12
+                        and row(self.nodes, n["right"])["type_id"] == n["type_id"], "expected an immutable loop local")
+                value = self.term(n["right"], inner)
+                steps.append(f"G.Let{{{self.bind(fn, n, 10, inner)}n, {value},")
+            else:
+                require(n["kind"] == 36 and row(self.nodes, n["left"])["kind"] == 17,
+                        "unsupported statement in a block loop")
+                local, value = self.local_assign(n, inner)
+                steps.append(f"G.Let{{{local}n, {value},")
+        require(steps, "empty loop body")
+        again = "G.Recur{}"
+        for step in reversed(steps):
+            again = f"{step}\n    {again}}}"
+        finish = self.block_updates(fn, rest, scope, slot)
+        entry["traversal"] = next(iter(self.functions.values()))["traversal"] = True
+        self.memory = self.arithmetic = True
+        return f"G.Across{{{source}n, G.If{{{test},\n    {again},\n    {finish}}}}}"
 
     def answer_owner(self, statements, params):
         """Find the record assigned directly by a Boolean query.
@@ -4595,6 +4690,8 @@ class Projection:
         op = {("^=", 33): "BitXor", ("*=", 28): "Multiply", ("|=", 32): "BitOr"}.get(
             (token["text"], n["integer"]))
         ty = lhs["type_id"]
+        if ty == 9 and (token["text"], n["integer"]) == ("+=", 26):
+            op = "WrapAdd"
         signed = {("+=", 26): "Plus", ("-=", 27): "Minus"}.get((token["text"], n["integer"]))
         if ty == 5 and signed:
             self.arithmetic = True
@@ -4920,7 +5017,11 @@ class Projection:
                 prefixes.append(f"G.Let{{{slot}n, {value},")
             elif n["kind"] == 10 and n["flags"] & (1 << 23):
                 prefixes.extend(self.unpack(fn, n, scope))
-            elif n["kind"] == 10 and n["flags"] & 1 and self.loop_seed(n):
+            elif n["kind"] == 28 and "word_cell" in self.functions[fn["id"]]:
+                require(not nested, "loop in returning guard")
+                return self.cursor_loop(fn, n, [*pending, statements[-1]], results, scope)
+            elif (n["kind"] == 10 and n["flags"] & 1 and "word_cell" not in self.functions[fn["id"]]
+                  and self.loop_seed(n)):
                 if nested and len(statements) == 4 and statements[1] is n and statements[2]["kind"] == 29:
                     return self.counted_link(fn, statements, results, scope)
                 require(not nested, "loop in returning guard")
@@ -5994,6 +6095,33 @@ class Projection:
         params = chain(self.nodes, row(self.nodes, symbol["node"])["first"])
         return any(p["type_id"] == caller["word_cell"][1] for p in params)
 
+    def lent_local(self, fn, call, scope):
+        """The mutable i64 local whose address a direct call receives, if any.
+
+        The callee must hold the call's only reference, so the local has no
+        other access until the result and its final value come back.
+        """
+        if "word_cell" in self.functions[fn["id"]] or call["kind"] != 20 or call["first"] == -1:
+            return None
+        cells = [a for a in chain(self.nodes, call["first"])
+                 if row(self.types, a["type_id"])["kind"] == 7]
+        if len(cells) != 1 or cells[0]["kind"] != 18:
+            return None
+        arg, ty = cells[0], row(self.types, cells[0]["type_id"])
+        name = row(self.nodes, arg["left"])
+        if arg["integer"] != 49 or ty["element"] != 5 or name["kind"] != 17 or name["symbol"] not in scope:
+            return None
+        binding = self.bindings[name["symbol"]]
+        decl = row(self.nodes, binding["node"])
+        require(ty["flags"] == ty["storage"] == 0 and ty["size"] == 4 and name["type_id"] == decl["type_id"] == 5
+                and decl["kind"] == 10 and decl["flags"] & 1 and binding["owner"] == fn["id"]
+                and binding["type"] == "i64"
+                and arg["symbol"] == -1 and all(n["coerced_type"] == n["captures"] == -1 for n in (arg, name)),
+                "expected an exclusive borrow of a mutable i64 local")
+        self.record(arg)
+        self.record(name)
+        return binding["slot"]
+
     def cell_update(self, action, scope, slot):
         token = self.record(action)
         rhs = row(self.nodes, action["right"])
@@ -6006,6 +6134,96 @@ class Projection:
             self.arithmetic = True
             value = f"G.Compute{{S.{op}{{}}, False{{}}, {previous}, {value}}}"
         return slot, previous, value
+
+    def forward_span(self, target, args, scope):
+        """Bound a callee's trips by the caller's slice.
+
+        A subslice is never longer than its base. The bound only limits how
+        long execution may run, and running out of trips is a fault.
+        """
+        if "cursor_span" not in target:
+            return
+        arg = args[target["slots"].index(target["span"])]
+        if arg["kind"] == 23:
+            arg = row(self.nodes, arg["left"])
+        require(arg["kind"] == 17 and arg["type_id"] == 12 and arg["symbol"] in scope, "expected a direct byte slice")
+        binding = self.bindings[arg["symbol"]]
+        entry = self.functions[binding["owner"]]
+        require(binding["slot"] in entry["slots"] and entry.setdefault("span", binding["slot"]) == binding["slot"],
+                "conflicting slice traversal bounds")
+        walk_parameter(entry)
+        entry["traversal"] = entry["cursor_span"] = True
+
+    def cursor_bound(self, fn, test, scope):
+        """The slice parameter in the leading cursor < bytes.len test."""
+        while test["kind"] == 19 and test["integer"] == 52:
+            test = row(self.nodes, test["left"])
+        require(test["kind"] == 19 and test["integer"] == 39 and self.record(test)["text"] == "<",
+                "expected a leading bound on the cursor")
+        entry = self.functions[fn["id"]]
+        length = row(self.nodes, test["right"])
+        require(self.term(test["left"], scope) == f"G.Name{{{cell_slot(entry)}n}}" and length["kind"] == 20,
+                "expected the shared cursor below a slice length")
+        sources = [slot for slot, ty in zip(entry["slots"], entry["params"]) if ty == 12
+                   and self.term(length["id"], scope) == f"G.Length{{G.Name{{{slot}n}}}}"]
+        require(len(sources) == 1 and entry.setdefault("span", sources[0]) == sources[0],
+                "expected a direct byte slice parameter")
+        walk_parameter(entry)
+        # Callers of this function inherit the same bound.
+        entry["cursor_span"] = True
+        return sources[0]
+
+    def cursor_loop(self, fn, loop, after, results, scope):
+        """A while loop that advances the shared cursor and other locals.
+
+        The slice length only supplies the number of trips. The test, every
+        statement and the exits remain ordinary expressions, evaluated in
+        source order. Falling off the body reaches Recur with the updated
+        locals in scope. Running out of trips faults.
+        """
+        body, guard = (row(self.nodes, loop[k]) for k in ("right", "left"))
+        require(self.record(loop)["text"] == "while" and self.record(body)["text"] == "{" and body["kind"] == 11
+                and loop["type_id"] == body["type_id"] == 0 and guard["type_id"] == 1 and body["next"] == -1
+                and all(n["coerced_type"] == n["captures"] == -1 for n in (loop, body))
+                and loop["first"] == loop["third"] == loop["symbol"] == -1 and loop["next"] == after[0]["id"],
+                "expected a while loop over the shared cursor")
+        source = self.cursor_bound(fn, guard, scope)
+        test = self.term(guard["id"], scope)
+        inner = scope.copy()
+        steps = []
+        for n in chain(self.nodes, body["first"]):
+            self.record(n)
+            if n["kind"] == 10:
+                require(not n["flags"] & (1 | 1 << 23) and row(self.nodes, n["right"])["type_id"] == n["type_id"],
+                        "expected an immutable loop local")
+                value = self.term(n["right"], inner)
+                steps.append(f"G.Let{{{self.bind(fn, n, 10, inner)}n, {value},")
+            elif n["kind"] == 27:
+                block = row(self.nodes, n["right"])
+                self.record(block)
+                require(n["third"] == -1 and n["type_id"] == 0 and block["kind"] == 11
+                        and row(self.nodes, n["left"])["type_id"] == 1, "expected an early return in a cursor loop")
+                early = self.nested_return(fn, list(chain(self.nodes, block["first"])), results, inner)
+                steps.append(f"G.If{{{self.term(n['left'], inner)}, G.Block{{{early}}},")
+            else:
+                require(n["kind"] == 36, "unsupported statement in a cursor loop")
+                slot, _, value = self.update(n, inner)
+                steps.append(f"G.Let{{{slot}n, {value},")
+        again = "G.Recur{}"
+        for step in reversed(steps):
+            again = f"{step}\n    {again}}}"
+        finish = self.nested_return(fn, after, results, scope)
+        self.functions[fn["id"]]["traversal"] = next(iter(self.functions.values()))["traversal"] = True
+        self.memory = self.arithmetic = True
+        return f"G.Across{{{source}n, G.If{{{test},\n    {again},\n    {finish}}}}}"
+
+    def nested_return(self, fn, statements, results, scope):
+        require(statements and statements[-1]["kind"] == 33, "expected a return")
+        prefixes = []
+        tree = self.statements(fn, statements, results, scope.copy(), prefixes, nested=True)
+        for step in reversed(prefixes):
+            tree = f"{step}\n    {tree}}}"
+        return tree
 
     def update(self, action, scope, context=None):
         if (slot := self.cell_name(action["left"], scope)) is not None:
@@ -6173,7 +6391,8 @@ class Projection:
         effect = (caller["reference"] is not None and source["first"] != -1 and
                   row(self.nodes, source["first"])["type_id"] == caller["reference"]["id"]
                   or self.cell_call(caller, source))
-        value = self.call(source, scope, types, effect=effect)
+        lent = None if effect else self.lent_local(fn, source, scope)
+        value = self.call(source, scope, types, effect=effect or lent is not None, lent=lent)
         # A synthetic slot retains the call result, so projections never
         # duplicate the evaluation of either argument or callee.
         temp = len(self.bindings)
@@ -6181,8 +6400,8 @@ class Projection:
                                        "type": "pair", "node": decl["id"]}
         a, b = [self.bind(fn, n, 48, scope) for n in parts]
         prefix = [f"G.Let{{{temp}n, {value},"]
-        if effect:
-            cell = cell_slot(caller) if "word_cell" in caller else caller["slots"][0]
+        if effect or lent is not None:
+            cell = lent if lent is not None else cell_slot(caller) if "word_cell" in caller else caller["slots"][0]
             prefix.extend([f"G.Let{{{cell}n, G.Second{{G.Name{{{temp}n}}}},",
                            f"G.Let{{{temp}n, G.First{{G.Name{{{temp}n}}}},"])
         return prefix + [f"G.Let{{{a}n, G.First{{G.Name{{{temp}n}}}},",
@@ -6249,7 +6468,7 @@ class Projection:
         return "G.Return{" + result + "}"
 
     def call(self, n, scope, results=None, effect=False, forward=None, emission=None, tail=False, recursive=None,
-             paired=False, output=False, prior=None, answer=None, owner=None):
+             paired=False, output=False, prior=None, answer=None, owner=None, lent=None):
         symbol = row(self.symbols, n["symbol"])
         args = list(chain(self.nodes, n["first"]))
         if symbol["flags"] & 64:
@@ -6364,6 +6583,8 @@ class Projection:
                     "append must reborrow the same table owner")
             root = caller["id"]
             self.append_counts[root] = self.append_counts.get(root, 0) + target.get("append_count", 1)
+        require(lent is None or "word_cell" in target, "expected a callee that updates the local")
+        self.forward_span(target, args, scope)
         values = []
         cell = target["word_cell"][0] if "word_cell" in target else None
         borrowed = [] if cell is not None else borrows(target)
@@ -6403,8 +6624,8 @@ class Projection:
             values.append(f"G.Name{{{slot}n}}")
         for pos, a in enumerate(args[len(borrowed):], len(borrowed)):
             if pos == cell:
-                slot = self.cell_name(a["id"], scope)
-                require(slot is not None, "expected a reborrow of the i64 cursor")
+                slot = self.cell_name(a["id"], scope) if lent is None else lent
+                require(slot is not None and (lent is None or a["kind"] == 18), "expected a reborrow of the i64 cursor")
                 values.append(f"G.Name{{{slot}n}}")
             elif answer is not None and pos == len(args) - 1:
                 values.append(answer)
@@ -6833,13 +7054,19 @@ class Projection:
             return f"G.Binary{{S.{op}{{32n}}, {term(n['left'])}, {self.flag_mask(row(nodes, n['right']))}}}"
         if k == 19 and t["text"] == "|" and ty in (5, 6, 7, 8, 9):
             require(sym == -1 and n["integer"] == t["kind"], "expected built-in bitwise OR")
-            if self.gathered(n):
+            if not self.separate and self.gathered(n):
                 shifted = row(nodes, n["right"])
                 bits = row(nodes, shifted["right"])["integer"]
                 return f"G.Binary{{S.Join{{{bits}n, True{{}}}}, {term(n['left'])}, {term(shifted['left'])}}}"
             if n["aux"] == ty == row(nodes, n["left"])["type_id"] == row(nodes, n["right"])["type_id"]:
                 return f"G.Binary{{S.BitOr{{{TYPES[ty][3]}n}}, {term(n['left'])}, {term(n['right'])}}}"
             return self.join(n, scope)
+        if k == 19 and t["text"] == "-" and ty == 6:
+            # Compiled code masks the i32 difference back to one byte.
+            require(sym == -1 and t["kind"] == n["integer"] == 22 and n["aux"] == 6
+                    and all(row(nodes, n[side])["type_id"] == 6 for side in ("left", "right")),
+                    "expected a u8 difference")
+            return f"G.Binary{{S.WrapSub{{8n}}, {term(n['left'])}, {term(n['right'])}}}"
         if k == 19 and t["text"] in ("+", "-") and ty in (8, 9):
             add = t["text"] == "+"
             other = row(nodes, n["right"])["type_id"]

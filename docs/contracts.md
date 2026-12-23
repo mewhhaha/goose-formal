@@ -158,7 +158,37 @@ the position has moved by four. Its [law](../examples/cache/get/u64/LAWS.bend)
 states this case.
 
 A second reference parameter, a wrapping or narrower update, and a call
-that passes anything except the parameter itself are rejected.
+that passes anything except the parameter itself are rejected. The one
+exception is a caller that owns the position. It can lend a mutable i64
+local, as `driver_number` does with `let n, ok = cache_parse_uint(text, &pos)`,
+and the model then carries on from the word that the callee left there.
+Both extractors accept this only in a `let` with two results.
+
+`cache_parse_uint` walks the position across the text in a loop. The
+loop must be bounded by `pos < text.len`. The model gives it one trip
+per byte plus one, and running out of trips is a fault, so the proof has
+to show that the position grows. The [law](../examples/cache/parse/LAWS.bend)
+says what every exit leaves behind. Text without a digit at the position,
+and a number above 2^63 - 1, both return zero and `false`, and the
+position stops at the first digit that does not fit. The condition is a
+nonnegative position. The [law for `driver_number`](../examples/driver/number/LAWS.bend)
+needs no condition: the result is `true` only if the digits are the whole text.
+
+`driver_size` cuts an optional `K`, `M`, `G` or `T` and an optional `B`,
+in either case, off the end of a size and gives the rest to `driver_number` as a checked
+subslice. Its [law](../examples/driver/size/LAWS.bend) allows at most 18
+digits and rejects any size of 2^63 or more. The condition is a
+nonnegative length. The model counts the reader's trips from the
+subslice, so its proof first shows that exact and wrapping arithmetic
+agree on where the subslice ends.
+
+A loop may also advance by whole blocks, as in `cache_sp_bytes`:
+`while pos <= limit` reads eight bytes at fixed offsets and adds eight,
+and a second loop reads what is left. Both loops run under the same trip
+limit, one trip per byte of the slice plus one. The
+[law](../examples/cache/bytes/LAWS.bend) says that the function absorbs the
+length, then each full block as a little-endian word, and then one more
+word only if bytes are left. The condition is a nonnegative length.
 
 ## Signed arithmetic
 

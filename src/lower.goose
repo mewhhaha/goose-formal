@@ -19,6 +19,7 @@ root struct Work {
     constants: i64[>..], lifting: bool = false,
     scans: BreakScan[>..], depth: i64 = -1, indexed_child: i64 = -1,
     finding: bool = false, outer: Binding = Binding { -1, -1 },
+    lending: i64 = -1,
     ordinal: i64 = 0, row_push: bool = false, memory: bool = false, arithmetic: bool = false,
     revising: bool = false, stages: i64 = 0, counted_link: bool = false, guard_literal: i64 = -1,
     guarded_scan: bool = false, fold: i64 = -1, cursor: i64 = -1, acc: i64 = -1,
@@ -679,6 +680,32 @@ fn cell_name(c: Context, id: i64) -> bool {
     return n.kind == N_NAME && n.symbol == p.symbol && n.ty == p.ty && n.coerced < 0;
 }
 
+// The binding of the mutable i64 local whose address a direct call receives.
+// The callee holds the only reference, so its last value comes back after it.
+fn lent_local(c: Context, id: i64) -> i64 {
+    let ir = c.ir;
+    if word_cell(ir, c.function) >= 0 || id < 0 { return -1; }
+    let n = ir.nodes[id];
+    if n.kind != N_UNARY || n.integer != 49 || !word_reference(ir, n.ty) || n.left < 0 ||
+       n.symbol >= 0 || n.coerced >= 0 { return -1; }
+    let name = ir.nodes[n.left];
+    if name.kind != N_NAME || name.symbol < 0 || name.ty != I64 || name.coerced >= 0 { return -1; }
+    let decl = ir.symbols[name.symbol].declaration;
+    if decl < 0 || ir.nodes[decl].kind != N_VARIABLE || (ir.nodes[decl].flags & F_VAR) == 0 { return -1; }
+    return latest(c.bindings, name.symbol);
+}
+
+// The argument that lends a local to a call, or -1.
+fn lent_argument(c: Context, id: i64) -> i64 {
+    let ir = c.ir;
+    if !effect_call(ir, id) { return -1; }
+    let f = ir.nodes[ir.symbols[ir.nodes[id].symbol].declaration];
+    let at = word_cell(ir, f);
+    var arg = ir.nodes[id].first;
+    for i in at { if arg >= 0 { arg = ir.nodes[arg].next; } }
+    return if at >= 0 && lent_local(c, arg) >= 0 { arg } else { -1 };
+}
+
 fn cell_update(c: Context, n: Node, work: Work&, out: u8[>..]&) {
     let ir = c.ir;
     if n.ty != 0 || n.coerced >= 0 || n.symbol >= 0 || n.right < 0 || ir.nodes[n.right].ty != I64 {
@@ -961,6 +988,7 @@ fn binary_op(ir: IR, n: Node, shift_count: bool = false) -> const u8[:] {
             if a == U64 { return "S.WrapAdd{64n}"; }
         }
         if n.integer == 22 && n.ty == a {
+            if a == U8 { return "S.WrapSub{8n}"; }
             if a == U32 { return "S.WrapSub{32n}"; }
             // Only a masked shift count can discard a borrow here.
             // Ordinary u64 subtraction must be defined under Exact.
@@ -1403,7 +1431,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         out.append(str("S.binary(S.", op, "{", 8 << (n.ty - U8), "n}, S.Exact{}, "));
         expr(c, n.left, work, out); out.append(", ");
         expr(c, n.right, work, out); out.push(')');
-    } else if n.kind == N_BINARY && n.integer == 50 && gathered(ir, n) > 0 {
+    } else if n.kind == N_BINARY && n.integer == 50 && !edits(ir, c.function) && gathered(ir, n) > 0 {
         // The low operand is below the shift, so the OR never carries.
         let high = ir.nodes[n.right];
         out.append(str("S.binary(S.Join{", ir.nodes[high.right].integer, "n, True{}}, S.Exact{}, "));
@@ -1695,7 +1723,8 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             if !allow_effect && append_field(ir, id) >= 0 {
                 reject(ir, n, "table mutation in a scalar expression");
             }
-            if mutates && (!allow_effect || (c.cell < 0 && !(work.revising && edit_slot(ir, f) == 0))) {
+            if mutates && (!allow_effect || (c.cell < 0 && work.lending != id &&
+                                              !(work.revising && edit_slot(ir, f) == 0))) {
                 reject(ir, n, "effectful call outside tail position");
             }
             if !allow_effect && returns_receiver(ir, f) {
@@ -1765,8 +1794,9 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                      byte_slice(ir.types[ir.nodes[arg_id].ty])) { reject(ir, n, "argument conversion"); }
                 if arg_id != n.first { out.append(", "); }
                 if shared_cell == position {
-                    if !cell_name(c, arg_id) { reject(ir, n, "expected reborrow of the i64 cursor"); }
-                    out.append(str("v", c.cell));
+                    let lent = lent_local(c, arg_id);
+                    if lent < 0 && !cell_name(c, arg_id) { reject(ir, n, "expected reborrow of the i64 cursor"); }
+                    out.append(str("v", if lent >= 0 { lent } else { c.cell }));
                 } else if arg_id == work.answered {
                     if widen || ir.nodes[arg_id].coerced >= 0 { reject(ir, n, "argument conversion"); }
                     out.append(str("S.first(v", work.answer, ")"));
@@ -3889,6 +3919,136 @@ recursive fn writer_choice(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     for i in count { out.push(')'); }
 }
 
+// The byte slice whose length bounds every trip: the first test reached by
+// the loop must be cursor < bytes.len, for a direct slice parameter.
+fn cursor_bound(c: Context, loop_node: Node) -> i64 {
+    let ir = c.ir;
+    var id = loop_node.left;
+    while id >= 0 && ir.nodes[id].kind == N_BINARY && ir.nodes[id].integer == 52 { id = ir.nodes[id].left; }
+    if id < 0 { reject(ir, loop_node, "expected a cursor bound"); }
+    let test = ir.nodes[id];
+    if test.kind != N_BINARY || test.integer != 39 || test.left < 0 || test.right < 0 ||
+       ir.nodes[test.left].kind != N_UNARY || ir.nodes[test.left].integer != 23 ||
+       !cell_name(c, ir.nodes[test.left].left) || ir.nodes[test.right].kind != N_CALL ||
+       ir.nodes[test.right].first < 0 {
+        reject(ir, test, "expected a cursor below a slice length");
+    }
+    let bytes = ir.nodes[ir.nodes[test.right].first];
+    if bytes.kind == N_NAME && bytes.ty == BYTES && bytes.next < 0 {
+        var id = c.function.first;
+        var at = 0;
+        while id >= 0 {
+            if ir.nodes[id].symbol == bytes.symbol { return at; }
+            id = ir.nodes[id].next;
+            at += 1;
+        }
+    }
+    reject(ir, bytes, "expected a direct slice parameter");
+}
+
+// Plain early returns followed by a final one, with no new locals.
+fn emit_exits(c: Context, first: i64, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    var id = first;
+    var guards = 0;
+    while id >= 0 && ir.nodes[id].kind == N_IF {
+        let n = ir.nodes[id];
+        if n.third >= 0 || n.ty != 0 || n.left < 0 || ir.nodes[n.left].ty != BOOL ||
+           n.right < 0 || ir.nodes[n.right].kind != N_BLOCK {
+            reject(ir, n, "expected an early return");
+        }
+        out.append("S.choose(");
+        expr(c, n.left, work, out);
+        out.append(", ");
+        emit_result(c, ir.nodes[n.right].first, work, out);
+        out.append(",\n    ");
+        guards += 1;
+        id = n.next;
+    }
+    emit_result(c, id, work, out);
+    for i in guards { out.push(')'); }
+}
+
+// A while loop over a shared cursor. Its locals and the cursor go through
+// a recursive helper together. Each assignment binds the next version, and
+// the backedge passes the last version of every value live at the header.
+fn emit_cursor_loop(c: Context, n: Node, start: i64, close: i64, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    let width = c.bindings.len;
+    let source = cursor_bound(c, n);
+    if work.revising || n.ty != 0 || n.left < 0 || ir.nodes[n.left].ty != BOOL || n.next < 0 ||
+       n.third >= 0 || n.right < 0 || ir.nodes[n.right].kind != N_BLOCK {
+        reject(ir, n, "expected a cursor loop followed by a return");
+    }
+    work.memory = true;
+    var helper: u8[>..] = [];
+    helper.append("trip");
+    if work.ordinal != 0 { helper.append(str(work.ordinal)); }
+    out.append(str(helper, "(S.visits(v", source, ")"));
+    for i in width { out.append(str(", v", i)); }
+    flag_args(work.shared, true, false, out);
+    for i in close + 1 { out.push(')'); }
+    var entry: u8[>..] = [];
+    entry.append(out[start..]);
+    out.resize(start, 0);
+    out.append(str("def ", helper, "(fuel: Nat"));
+    loop_signature(work.shared, width, out, true);
+    out.append("  match fuel:\n    case 0n:\n      S.Fault{}\n    case 1n+n:\n      S.choose(");
+    expr(c, n.left, work, out);
+    out.append(",\n    ");
+    var inner: Binding[>..] = [];
+    inner.append(c.bindings);
+    var cell = c.cell;
+    var closers = 0;
+    var id = ir.nodes[n.right].first;
+    while id >= 0 {
+        let item = ir.nodes[id];
+        let here = Context { ir, inner, c.function, cell };
+        if item.kind == N_IF {
+            if item.third >= 0 || item.ty != 0 || item.left < 0 || ir.nodes[item.left].ty != BOOL ||
+               item.right < 0 || ir.nodes[item.right].kind != N_BLOCK {
+                reject(ir, item, "expected an early return in a cursor loop");
+            }
+            out.append("S.choose(");
+            expr(here, item.left, work, out);
+            out.append(", ");
+            emit_exits(here, ir.nodes[item.right].first, work, out);
+            out.append(",\n    ");
+        } else {
+            out.append("S.bind(");
+            var next = Binding { -1, -1 };
+            if item.kind == N_VARIABLE {
+                if item.right < 0 || item.symbol < 0 || (item.flags & (F_VAR | F_MULTI)) != 0 ||
+                   item.ty != ir.nodes[item.right].ty { reject(ir, item, "expected an immutable loop local"); }
+                expr(here, item.right, work, out);
+                next = Binding { item.symbol, item.ty };
+            } else if item.kind == N_ASSIGN && cell_name(here, item.left) {
+                cell_update(here, item, work, out);
+                cell = inner.len;
+                next = Binding { -1, ir.nodes[item.left].ty };
+            } else { next = local_assignment(here, item, -1, work, out); }
+            out.append(str(", +v", inner.len, " => "));
+            inner.push(next);
+        }
+        closers += 1;
+        id = item.next;
+    }
+    out.append(str(helper, "(n"));
+    for binding, i in c.bindings {
+        var slot = if i == c.cell { cell } else { i };
+        if binding.symbol >= 0 && latest(c.bindings, binding.symbol) == i && i != c.cell { slot = latest(inner, binding.symbol); }
+        out.append(str(", v", slot));
+    }
+    flag_args(work.shared, true, false, out);
+    out.push(')');
+    for i in closers { out.push(')'); }
+    out.append(",\n    ");
+    emit_exits(c, n.next, work, out);
+    out.append(")\n\n");
+    out.append(entry);
+    out.append("\n\n");
+}
+
 fn local_assignment(c: Context, n: Node, condition: i64, work: Work&, out: u8[>..]&,
                     paired: bool = false, test: i64 = -1) -> Binding {
     let ir = c.ir;
@@ -3939,6 +4099,8 @@ fn local_assignment(c: Context, n: Node, condition: i64, work: Work&, out: u8[>.
             out.append(str("S.binary(S.UnsignedDiv{False{}}, S.Exact{}, v", prev, ", "));
         } else if lhs.ty == I64 && n.integer == 32 {
             out.append(str("S.binary(S.BitOr{64n}, S.Exact{}, v", prev, ", "));
+        } else if lhs.ty == U64 && n.integer == 26 {
+            out.append(str("S.binary(S.WrapAdd{64n}, S.Exact{}, v", prev, ", "));
         } else if lhs.ty < U8 || lhs.ty > U64 || (n.integer != 33 && n.integer != 28 && n.integer != 32) {
             reject(ir, n, "unsupported compound assignment");
         } else {
@@ -5680,6 +5842,164 @@ fn computed_edits(ir: IR, f: Node, first: i64, bs: Binding[>..]&, cell: i64,
     return true;
 }
 
+// The only byte slice of a record update. Its length limits the trips of
+// every loop in the body. Running out of trips is a fault.
+fn block_source(ir: IR, f: Node) -> i64 {
+    var id = f.first;
+    var at = 0;
+    var found = -1;
+    while id >= 0 {
+        if ir.nodes[id].ty == BYTES {
+            if found >= 0 { reject(ir, f, "expected one byte slice"); }
+            found = at;
+        }
+        id = ir.nodes[id].next;
+        at += 1;
+    }
+    if found < 0 { reject(ir, f, "expected a byte slice beside the record"); }
+    return found;
+}
+
+// A loop beside a byte slice reads that slice. Without one it walks linked rows.
+fn has_block_loop(ir: IR, f: Node, first: i64) -> bool {
+    var bytes = false;
+    var param = f.first;
+    while param >= 0 {
+        if ir.nodes[param].ty == BYTES { bytes = true; }
+        param = ir.nodes[param].next;
+    }
+    if !bytes { return false; }
+    var id = first;
+    while id >= 0 {
+        if ir.nodes[id].kind == N_WHILE { return true; }
+        id = ir.nodes[id].next;
+    }
+    return false;
+}
+
+// Put text before the pending end of a definition.
+fn prepend(text: const u8[:], rest: u8[>..]&) {
+    var joined: u8[>..] = [];
+    joined.append(text);
+    joined.append(rest[..]);
+    rest.resize(0, 0);
+    rest.append(joined[..]);
+}
+
+// Record updates, scalar locals and byte loops in source order. Every
+// statement continues into the ones after it, so a guard must come last.
+// A loop changes scalar locals only. Its helper receives every live value
+// and contains the later statements. The helper is written before the
+// definition that calls it: out holds the definition in progress, ending
+// holds what is left of it, and callers holds the finished text after it.
+fn emit_blocks(ir: IR, f: Node, first: i64, bs: Binding[>..]&, cell: i64, start: i64, work: Work&,
+               ending: u8[>..]&, out: u8[>..]&) {
+    let source = block_source(ir, f);
+    var callers: u8[>..] = [];
+    var id = first;
+    while id >= 0 {
+        let n = ir.nodes[id];
+        if n.kind == N_WHILE {
+            if n.ty != 0 || n.coerced >= 0 || n.left < 0 || ir.nodes[n.left].ty != BOOL || n.third >= 0 ||
+               n.right < 0 || ir.nodes[n.right].kind != N_BLOCK || ir.nodes[n.right].first < 0 {
+                reject(ir, n, "expected a loop over scalar locals");
+            }
+            let width = bs.len;
+            out.append(str("loop", id, "(S.visits(v", source, ")"));
+            for i in width { out.append(str(", v", i)); }
+            flag_args(work.shared, true, false, out);
+            out.push(')');
+            out.append(ending[..]);
+            prepend(out[start..], callers);
+            ending.resize(0, 0);
+            ending.append(")\n\n");
+            out.resize(start, 0);
+            out.append(str("def loop", id, "(fuel: Nat"));
+            loop_signature(work.shared, width, out, true);
+            out.append("  match fuel:\n    case 0n:\n      S.Fault{}\n    case 1n+n:\n      S.choose(");
+            expr(Context { ir, bs, f, cell }, n.left, work, out);
+            out.append(",\n    ");
+            var item = ir.nodes[n.right].first;
+            while item >= 0 {
+                let action = ir.nodes[item];
+                let here = Context { ir, bs, f, cell };
+                var next = Binding { -1, -1 };
+                out.append("S.bind(");
+                if action.kind == N_VARIABLE {
+                    if action.right < 0 || action.symbol < 0 || (action.flags & (F_VAR | F_MULTI)) != 0 ||
+                       action.ty != ir.nodes[action.right].ty || action.ty < BOOL || action.ty > U64 {
+                        reject(ir, action, "expected an immutable loop local");
+                    }
+                    expr(here, action.right, work, out);
+                    next = Binding { action.symbol, action.ty };
+                } else { next = local_assignment(here, action, -1, work, out); }
+                out.append(str(", +v", bs.len, " =>\n    "));
+                bs.push(next);
+                item = action.next;
+            }
+            out.append(str("loop", id, "(n"));
+            for i in width {
+                let slot = if i == cell { i } else { latest(bs, bs[i].symbol) };
+                out.append(str(", v", slot));
+            }
+            flag_args(work.shared, true, false, out);
+            out.push(')');
+            for i in bs.len - width { out.push(')'); }
+            out.append(",\n    ");
+            bs.resize(width, Binding { -1, -1 });
+            if n.next < 0 { out.append(str("v", cell)); }
+            id = n.next;
+            continue;
+        }
+        let c = Context { ir, bs, f, cell };
+        if n.kind == N_RETURN {
+            if n.symbol != f.symbol || n.next >= 0 || n.first < 0 || ir.nodes[n.first].next >= 0 {
+                reject(ir, n, "expected a final action");
+            }
+            id = n.first;
+            continue;
+        }
+        if n.kind == N_IF {
+            if n.next >= 0 || n.left < 0 || ir.nodes[n.left].ty != BOOL || n.third >= 0 || n.ty != 0 ||
+               n.coerced >= 0 || n.right < 0 || ir.nodes[n.right].kind != N_BLOCK || ir.nodes[n.right].first < 0 {
+                reject(ir, n, "expected a final guard");
+            }
+            out.append("S.choose(");
+            expr(c, n.left, work, out);
+            out.append(",\n    ");
+            prepend(str(", v", cell, ")"), ending);
+            id = ir.nodes[n.right].first;
+            continue;
+        }
+        if n.kind == N_VARIABLE || (n.kind == N_ASSIGN && n.left >= 0 && ir.nodes[n.left].kind == N_NAME) {
+            if n.next < 0 { reject(ir, n, "expected a statement after a local"); }
+            out.append("S.bind(");
+            var next = Binding { -1, -1 };
+            if n.kind == N_VARIABLE {
+                if n.right < 0 || n.symbol < 0 || n.ty != ir.nodes[n.right].ty ||
+                   (n.flags & F_MULTI) != 0 || n.ty < BOOL || n.ty > U64 {
+                    reject(ir, n, "expected a scalar initializer");
+                }
+                expr(c, n.right, work, out);
+                next = Binding { n.symbol, n.ty };
+            } else { next = local_assignment(c, n, -1, work, out); }
+            out.append(str(", +v", bs.len, " =>\n    "));
+            bs.push(next);
+            prepend(")", ending);
+        } else if n.next < 0 {
+            edit(ir, f, cell, bs, id, work, out);
+        } else {
+            out.append(if effect_call(ir, id) { "S.chain(" } else { "S.bind(" });
+            edit(ir, f, cell, bs, id, work, out);
+            out.append(str(", +v", cell, " =>\n    "));
+            prepend(")", ending);
+        }
+        id = n.next;
+    }
+    out.append(ending[..]);
+    out.append(callers[..]);
+}
+
 // Bind the output of a long series of dependent scalar updates at
 // explicit boundaries. A proof can check each stage independently.
 // No arguments or local variables besides the receiver cross a boundary.
@@ -5951,6 +6271,17 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     if edits(ir, f) {
         if id < 0 { reject(ir, f, "empty record body"); }
         if emit_guarded_push(Context { ir, bindings, f, -1 }, id, work, out) { return; }
+        if has_block_loop(ir, f, id) {
+            if cell != 0 || bindings.len < 2 || projected(ir, bindings[1].ty) { reject(ir, f, "expected one record"); }
+            work.memory = true;
+            out.append("  ");
+            for i in bindings.len { out.append(str("S.seq(v", i, ", ")); }
+            var closing: u8[>..] = [];
+            for i in bindings.len { closing.push(')'); }
+            closing.append("\n\n");
+            emit_blocks(ir, f, id, bindings, cell, start, work, closing, out);
+            return;
+        }
         if cell == 0 && edit_stages(ir, f, index, id, bindings, start, work, out) { return; }
         if computed_edits(ir, f, id, bindings, cell, work, out) { return; }
         if bindings.len > 1 && projected(ir, bindings[1].ty) {
@@ -7222,17 +7553,26 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
                 while bindings.len > saved { bindings.pop(); }
                 out.append(",\n    ");
             }
-        } else if n.kind == N_VARIABLE && (n.flags & F_MULTI) != 0 && word_cell(ir, f) >= 0 && effect_call(ir, n.right) {
+        } else if n.kind == N_VARIABLE && (n.flags & F_MULTI) != 0 && effect_call(ir, n.right) &&
+                  (word_cell(ir, f) >= 0 || lent_argument(c, n.right) >= 0) {
             // The callee returns its results with the new cursor. Later
             // statements see the new cursor and never the old one.
             let a, b = pair_bindings(ir, n);
+            let lent = if word_cell(ir, f) >= 0 { -1 } else { lent_argument(c, n.right) };
             let outcome = bindings.len;
             out.append("S.bind(");
+            // Only this binding unpacks a lent word from the results.
+            work.lending = if lent >= 0 { n.right } else { -1 };
             expr(c, n.right, work, out, true);
+            work.lending = -1;
             bindings.push(Binding { -1, ir.nodes[n.right].ty });
-            cell = bindings.len;
-            out.append(str(", +v", outcome, " => S.bind(S.second(v", outcome, "), +v", cell, " => "));
-            bindings.push(Binding { -1, parameter(ir, f, word_cell(ir, f)).ty });
+            out.append(str(", +v", outcome, " => S.bind(S.second(v", outcome, "), +v", bindings.len, " => "));
+            if lent >= 0 {
+                bindings.push(Binding { ir.nodes[ir.nodes[lent].left].symbol, I64 });
+            } else {
+                cell = bindings.len;
+                bindings.push(Binding { -1, parameter(ir, f, word_cell(ir, f)).ty });
+            }
             let results = bindings.len;
             out.append(str("S.bind(S.first(v", outcome, "), +v", results, " => "));
             bindings.push(Binding { -1, ir.nodes[n.right].ty });
@@ -7241,6 +7581,18 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
             out.append(str("S.bind(S.second(v", results, "), +v", bindings.len, " => "));
             bindings.push(Binding { b.symbol, b.ty });
             close += 4;
+        } else if n.kind == N_VARIABLE && (n.flags & F_MULTI) != 0 && n.right >= 0 && !effect_call(ir, n.right) {
+            // Keep the pair in a binding of its own, so that the call runs once.
+            let a, b = pair_bindings(ir, n);
+            let outcome = bindings.len;
+            out.append("S.bind(");
+            expr(c, n.right, work, out);
+            bindings.push(Binding { -1, ir.nodes[n.right].ty });
+            out.append(str(", +v", outcome, " => S.bind(S.first(v", outcome, "), +v", bindings.len, " => "));
+            bindings.push(Binding { a.symbol, a.ty });
+            out.append(str("S.bind(S.second(v", outcome, "), +v", bindings.len, " => "));
+            bindings.push(Binding { b.symbol, b.ty });
+            close += 2;
         } else if n.kind == N_ASSIGN && cell_name(c, n.left) {
             out.append("S.bind(");
             cell_update(c, n, work, out);
@@ -7264,7 +7616,10 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
             cell = bindings.len;
             out.append(str("), +v", cell, " => "));
             bindings.push(Binding { -1, ir.nodes[f.first].ty });
-        } else if n.kind == N_VARIABLE && ((n.flags & F_VAR) == 0 ||
+        } else if !nested && n.kind == N_WHILE && cell >= 0 && word_cell(ir, f) >= 0 {
+            emit_cursor_loop(c, n, start, close, work, out);
+            return;
+        } else if n.kind == N_VARIABLE && ((n.flags & F_VAR) == 0 || word_cell(ir, f) >= 0 ||
                   (n.next >= 0 && ir.nodes[n.next].kind != N_FOR && ir.nodes[n.next].kind != N_WHILE &&
                    ir.nodes[n.next].kind != N_LOOP && !counted(ir, n))) {
             if (n.flags & F_MULTI) != 0 || n.symbol < 0 || n.right < 0 || n.ty != ir.nodes[n.right].ty {
