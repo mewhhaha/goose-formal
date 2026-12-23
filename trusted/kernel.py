@@ -1355,7 +1355,7 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                         code = (f"(Wasm_3a_embedded {code} +Target_3a_queries "
                                 f"+(.Succ, ((Semantics_3a_rows x{index}), ())) "
                                 f"+(.Succ, ((Semantics_3a_rows x{walk}), ())))")
-                    if wasm.get("nested") and wasm["results"] == ["bool"]:
+                    if wasm.get("nested") and wasm["results"] == ["bool"] and count - len(tables) == 2:
                         runner = (f"(Wasm_3a_depth__query {code} {slots} x{m} Target_3a_recursion "
                                   f"+x{index} {key} {entry} x{walk})")
                     else:
