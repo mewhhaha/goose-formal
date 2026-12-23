@@ -642,7 +642,7 @@ class Target:
         first = 0
         slots = {}
         for index, layout in enumerate(capture.records):
-            writable = ((not capture.results or capture.receiver is not None) and not capture.emission and not capture.evidence["functions"][0].get("guarded_push")
+            writable = ((not capture.results or capture.receiver is not None or capture.rebuild) and not capture.emission and not capture.evidence["functions"][0].get("guarded_push")
                         and not capture.writer and not (capture.link and index == 0) and (capture.revision is None or capture.slice_edit)
                         and capture.receiver in (None, index) and (not capture.stores or index in capture.stores)
                         and not layout["name"].startswith("const "))

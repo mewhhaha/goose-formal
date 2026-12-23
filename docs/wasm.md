@@ -2347,6 +2347,17 @@ memory, with colliding, empty and already synchronized sets, and compare
 every row. [Changed bodies](../tests/type_index.py) fail at the lemma for
 the changed bound, hash or link.
 
+[`type_find`](../examples/tables/type-find/BACKEND.bend) calls the rebuild
+and then reads the head of one bucket. The rebuild has its proof in the
+library [`TypeSyncMachine`](../src/TypeSyncMachine.bend), for the code in
+[`TypeSyncCode`](../src/TypeSyncCode.bend), and `type_index_sync` itself uses
+the same proof. A caller shows that its own copy of the callee is that code.
+[`TypeSyncShape`](../src/TypeSyncShape.bend) shows that the rebuild faults or
+leaves a record with the same types, two tables and a count, which is all
+that the code behind the call needs. The lemmas that join both parts take
+the code and the hash as arguments. Otherwise the kernel runs the body
+again for every step.
+
 ## Assumptions and limits
 
 - Both initial verification and standalone replay read the saved module's

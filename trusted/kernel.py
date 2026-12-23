@@ -2165,17 +2165,25 @@ def audit_inputs(kernel, signature, capture, function, target):
         raise ValueError("invalid update of several tables")
     rebuild = root.get("rebuild")
     if "rebuild" in root:
-        helpers = capture["functions"][1:]
+        # The root is the rebuild itself or calls it through functions that
+        # return an i64 and change nothing else.
+        holders = [f for f in capture["functions"] if "extent" in f]
+        callers = [f for f in capture["functions"] if "rebuild" in f and "extent" not in f]
+        helpers = [f for f in capture["functions"] if "rebuild" not in f and "extent" not in f]
         roles = ("table", "rows", "count", "extent")
         if (not isinstance(rebuild, dict) or set(rebuild) != set(roles)
                 or any(type(k) is not int for k in rebuild.values()) or len(set(rebuild.values())) != len(roles)
-                or not projected or "others" in projected or root["results"] or capture.get("globals")
-                or revision is not None or resized is not None or rewrites is not None or receiver is not None
-                or root.get("extent", {}).get("field") != rebuild["extent"]
+                or not projected or "others" in projected or capture.get("globals")
+                or resized is not None or rewrites is not None or receiver is not None
+                or len(holders) != 1 or holders[0].get("rebuild") != rebuild or holders[0]["results"]
+                or holders[0]["params"] != [projected["id"]] or holders[0]["extent"].get("field") != rebuild["extent"]
+                or any(f["results"] != [5] or f["rebuild"] != rebuild or f["params"][0] != projected["id"]
+                       or any(t not in TYPES or t == 12 for t in f["params"][1:]) for f in callers)
                 or any(k in root for k in ("link", "guarded_push", "emission", "row_argument", "edit_append", "append_count",
                                           "keyed", "pushes", "idle_loops"))
                 or [f["rewrites"] for f in helpers if not f["results"]] != [sorted([rebuild["table"], rebuild["rows"]])]
-                or any(k in f for f in helpers for k in ("append_field", "revision", "resized", "rebuild", "extent", "keyed"))
+                or any(k in f for f in capture["functions"] for k in ("append_field", "revision", "resized", "keyed"))
+                or any("rewrites" in f for f in [*holders, *callers])
                 or any("rewrites" in f and f["results"] for f in helpers)):
             raise ValueError("invalid table rebuild profile")
     if revision is not None and (type(revision) is not int or not projected or root["results"] not in ([], [1], [5])
@@ -2300,7 +2308,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             roles_ = ("clear", "refill", "revise", "append", "grow")
             expected = {rebuild["extent"]: [], rebuild["table"]: ["clear", "refill", "revise"],
                         rebuild["rows"]: ["revise", "append"], rebuild["count"]: None}
-            if (records[0]["name"].startswith("const ") or params[len(fields):]
+            if (records[0]["name"].startswith("const ") or bool(params[len(fields):]) and not root["results"]
                     or {f["ordinal"]: [k for k in roles_ if f["table"].get(k)] if "table" in f else None for f in fields} != expected
                     or any(f["table"]["mode"] != "dynamic" if "table" in f else f["type"] != 5 for f in fields)):
                 raise ValueError("invalid layout of a rebuilt table")
@@ -2543,7 +2551,7 @@ def audit_inputs(kernel, signature, capture, function, target):
                             nat(a >> 14), f"x{next_table + pos}", vector(map(nat, image["bytes"])), frame)
     bound = {}
     for position, (first, observed) in enumerate(groups):
-        mutable = ((not root["results"] or receiver is not None) and not root.get("guarded_push") and not emission
+        mutable = ((not root["results"] or receiver is not None or rebuild) and not root.get("guarded_push") and not emission
                    and not writer and not (link and position == 0) and (revision is None or slice_edit)
                    and receiver in (None, position) and (not stores or position in stores)
                    and not records[position]["name"].startswith("const "))
@@ -3039,7 +3047,8 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                 runner = f"(Semantics_3a_put {key} {updated} Semantics_3a_blank)"
         elif rebuild := signature.get("rebuild"):
             index, = [i for i, f in enumerate(signature["projected"]["observed"]) if f["ordinal"] == rebuild["extent"]]
-            runner = f"(Wasm_3a_run__index +Target_3a_code +{slots} x{m} x{index})"
+            run = "rebuilt" if signature["results"] else "index"
+            runner = f"(Wasm_3a_run__{run} +Target_3a_code +{slots} x{m} x{index})"
         elif signature.get("stores"):
             runner = f"(Wasm_3a_run__stores +Target_3a_code +{slots} x{m})"
         elif signature.get("resized") is not None:

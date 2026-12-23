@@ -934,6 +934,7 @@
    "contracts": "checker/root-index/conditions.json"},
   {"function": "type_link", "module": "model.goose", "proofs": "tables/type-link", "contracts": "tables/type-link/conditions.json"},
   {"function": "type_index_sync", "module": "model.goose", "proofs": "tables/type-index", "contracts": "tables/type-index/conditions.json"},
+  {"function": "type_find", "module": "model.goose", "proofs": "tables/type-find", "contracts": "tables/type-find/conditions.json"},
   {"function": "check_add_root", "module": "checker.goose", "proofs": "checker/root-add",
    "contracts": "checker/root-add/conditions.json"},
   {"function": "check_copy_roots", "module": "checker.goose", "proofs": "checker/root-copy",
