@@ -1261,13 +1261,18 @@ for all 25,092 remaining calls at `-O2`. Each build takes about two seconds.
 
 Runtime helpers may not call source functions or externs. The exception is
 the `_start` wrapper, which may call only the global initializers and then
-`main`. A start section, an unknown runtime import and an extern without
-its import are rejected, except for the listed externs that become
-instructions or helpers.
+`main`. Their order is not checked. Every exported source function must
+have its own name and an `export` modifier. A start section, an unknown
+runtime import and an extern without its import are rejected, except for
+the listed externs that become instructions or helpers.
+
+This compares the text of the bodies, not their execution. A call can sit
+in code that never runs, and a changed condition or a changed helper goes
+unnoticed. Only a body proof covers what a function does.
 
 The 3,021 functions form 97,597 pairs with equal signatures. At `-O0` the
 check notices an exchange of any pair with at least one caller, even if
-all calls are updated to match. The other 22 pairs have no callers. At
+all calls are updated to match and the bodies are otherwise unchanged. The other 22 pairs have no callers. At
 `-O2` it misses 2,156 pairs that involve 769 functions, and another 4,876
 pairs have no callers after inlining. This counts exchanges of two
 functions, not longer cycles. A body proof still compares the function
@@ -1275,14 +1280,14 @@ with its own source.
 
 [The tests](../tests/linkage.py) redirect calls, hide them in helpers and
 exchange private functions in modules that still validate and keep all
-signatures and exports. The check does not match calls to the 28 runtime
+signatures and exports. The check does not match calls to the 27 runtime
 helpers, calls to the runtime's own imports or externs that become
 instructions. A module with an indirect call is rejected. So are some
 valid programs. At `-O0` the compiler can repeat, move or drop a call, for
 example when it converts an array argument element by element. A helper
 can call a source function in programs with threads or function values. Of
-the 1,312 compiler fixtures and examples that build as libraries, 73 are
-rejected at `-O0` and 17 at `-O2`.
+the 1,312 compiler fixtures and examples that build as libraries, 75 are
+rejected at `-O0` and 19 at `-O2`.
 
 ### Integer conversions
 

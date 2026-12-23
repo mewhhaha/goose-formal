@@ -139,7 +139,7 @@ def check(work, compiler):
             binary = layout(forged)
             assert checked_indices(ir, binary, stats) == indices, label
             assert binary.signatures[:len(indices)] == original.signatures[:len(indices)], label
-            assert binary.exports == original.exports, label
+            assert binary.exports == original.exports or 7 in sections, label
             try:
                 linkage.check(ir, binary, indices, level)
             except ValueError as error:
@@ -196,11 +196,22 @@ def check(work, compiler):
         code = bodies(original)
         code[start] = retarget(code[start], {roots["main"][0]: roots["other"][0]})
         rejected("another function started as main", code, "start wrapper")
+        main = b"\x10" + leb(roots["main"][0])
+        code = bodies(original)
+        assert code[start].count(main) == 1
+        code[start] = code[start].replace(main, main * 2)
+        rejected("main called twice", code, "start wrapper")
+        rejected("exchanged exports", bodies(original), "is exported as",
+                 {7: lambda old: old.replace(b"\x04rise", b"\x04tmp1").replace(b"\x04fall", b"\x04rise")
+                  .replace(b"\x04tmp1", b"\x04fall")})
+        rejected("an exported private function", bodies(original), "is exported as",
+                 {7: lambda old: leb(old[0] + 1) + old[1:] + b"\x02up\x00" + leb(up)})
         rejected("a restarted program", inserted(rise, b"\x10" + leb(start + original.imported)), "call of the start")
         rejected("a start section", bodies(original), "start section", {8: leb(roots["other"][0])})
         for before, after, message in ((b"\x03env\x0afirst_host", b"\x05goose\x0afirst_host", "unknown runtime import"),
                                        (b"\x03env\x0afirst_host", b"\x04evil\x0afirst_host", "unknown module"),
-                                       (b"\x0afirst_host", b"\x0afirst_hosT", "expected one import")):
+                                       (b"\x0afirst_host", b"\x0afirst_hosT", "expected one import"),
+                                       (b"\x03env\x05trunc", b"\x05goose\x09print_i64", "expected one import")):
             rejected("a renamed import", bodies(original), message, {2: lambda old: old.replace(before, after)})
         if level == 0:
             # Optimized code may call what the source reaches indirectly.

@@ -18,25 +18,32 @@ and to the compiler's own imports are counted but not matched.
 
 from collections import Counter
 
-from .capture import chain, row
+from .capture import TYPES, chain, mutable_bytes, row
 from .layout import Reader, expect
 
 
 MODULE, FUNCTION, VARIABLE, CALL = 0, 3, 10, 20
-EXTERN, DISPATCH = 8, 8589934592
+EXPORT, EXTERN, DISPATCH = 4, 8, 8589934592
 LINKS = ("left", "first", "right", "third")
 
 # Imports that the compiler adds itself, see cg_host_name in codegen.goose.
 RUNTIME = {name.encode() for name in """
     write print_i64 print_u64 print_f64 print_f32 print_bool format_f32 format_f64 newline abort exit
     hardware_threads thread_spawn thread_wait qput qget qpoll qlimit""".split()}
-# Externs that become instructions or runtime helpers, see cg_intrinsic.
-INLINE = set("""
-    ceil ceilf copysign copysignf fabs fabsf floor floorf gs_add_carry gs_byte_swap16 gs_byte_swap32
-    gs_byte_swap64 gs_clz gs_ctz gs_f32_from_bits gs_f32_to_bits gs_f64_from_bits gs_f64_to_bits gs_mul_hi
-    gs_mul_wide gs_popcount gs_rotl32 gs_rotl64 gs_rotr32 gs_rotr64 gs_slice_pool_free gs_slice_pool_place
-    gs_slice_pool_regrow gs_slice_pool_trim gs_sqrt gs_sqrtf gs_sub_borrow gs_trim_memory sqrt sqrtf trunc
-    truncf""".split())
+# Externs that become instructions or runtime helpers, see cg_intrinsic. An
+# extern with the same name and other parameters is an ordinary import.
+INLINE = {name: params.split() for name, params in {
+    **dict.fromkeys(("ceilf", "fabsf", "floorf", "sqrtf", "truncf", "gs_sqrtf", "gs_f32_to_bits"), "f32"),
+    **dict.fromkeys(("ceil", "fabs", "floor", "sqrt", "trunc", "gs_sqrt", "gs_f64_to_bits"), "f64"),
+    **dict.fromkeys(("gs_clz", "gs_ctz", "gs_popcount", "gs_byte_swap64", "gs_f64_from_bits"), "u64"),
+    **dict.fromkeys(("gs_byte_swap32", "gs_f32_from_bits"), "u32"),
+    **dict.fromkeys(("gs_rotl32", "gs_rotr32"), "u32 i64"),
+    **dict.fromkeys(("gs_rotl64", "gs_rotr64"), "u64 i64"),
+    **dict.fromkeys(("gs_add_carry", "gs_sub_borrow"), "u64 u64 u64 u64&"),
+    "gs_byte_swap16": "u16", "gs_mul_hi": "u64 u64", "gs_mul_wide": "u64 u64 u64&",
+    "copysign": "f64 f64", "copysignf": "f32 f32", "gs_trim_memory": "",
+    "gs_slice_pool_place": "& & i64 i64", "gs_slice_pool_free": "& & i64 i64",
+    "gs_slice_pool_regrow": "& & i64 i64 i64", "gs_slice_pool_trim": "& & u8[:] i64"}.items()}
 
 # Immediates of the instructions in the binary format of the WebAssembly
 # specification, section 5.4.
@@ -148,6 +155,15 @@ def source_calls(ir, indices, imports):
     """List the calls of each function in the order of their evaluation."""
     nodes, symbols, tokens = ir["nodes"], ir["symbols"], ir["tokens"]
 
+    def spelled(param):
+        kind = row(ir["types"], param["type_id"])
+        if kind["kind"] == 7:  # A reference. Only scalars need their name.
+            return TYPES.get(kind["element"], ("",))[0] + "&"
+        return "u8[:]" if mutable_bytes(kind) else TYPES.get(param["type_id"], ("",))[0]
+
+    def inlined(name, callee):
+        return name in INLINE and [spelled(p) for p in chain(nodes, callee["first"])] == INLINE[name]
+
     def targets(node):
         # A call that selects a function by its enum argument lists one
         # binding for each variant. The code tests the variants in order.
@@ -166,7 +182,7 @@ def source_calls(ir, indices, imports):
         # `extern fn f() = "name"` keeps the token of the name.
         name = row(tokens, callee["integer"] if callee["integer"] >= 0 else callee["token"])["text"]
         name = name.strip('"')
-        found = imports.get(name.encode(), [None] if name in INLINE else [])
+        found = imports.get(name.encode(), [None] if inlined(name, callee) else [])
         expect(len(found) == 1, f"expected one import of the extern function {name}")
         return found[0]
 
@@ -274,6 +290,14 @@ def check(ir, binary, indices, optimization):
 
     wrappers = [i for i, exported in binary.exports.items() if "_start" in exported]
     expect(len(wrappers) == 1 and wrappers[0] in actual and wrappers[0] not in names, "expected one start wrapper")
+    for index in actual:
+        exported = set(binary.exports.get(index, ()))
+        if index in names:
+            decl = ir["nodes"][names[index]]
+            own = {row(ir["tokens"], decl["token"])["text"]} if decl["flags"] & EXPORT else set()
+            expect(exported == own, f"{label(index)} is exported as {sorted(exported) or 'nothing'}")
+        else:
+            expect(exported <= {"_start", "goose.reserve", "goose.worker"}, f"unknown export of runtime helper {index}")
     total = runtime = 0
     for index, body in actual.items():
         calls = [i for i in body if i in explained]
@@ -290,10 +314,11 @@ def check(ir, binary, indices, optimization):
         else:
             # Imported modules initialize their globals first. Their order
             # in the wrapper is not checked, only that main comes last.
-            started = initial + main
-            expect(not main or calls[-1:] == main, "the start wrapper does not end with main")
+            if main:
+                expect(calls[-1:] == main, "the start wrapper does not end with main")
+                calls = calls[:-1]
             if limit is None:
-                expect(Counter(calls) == Counter(started), "the start wrapper differs from the global initializers")
+                expect(Counter(calls) == Counter(initial), "the start wrapper differs from the global initializers")
             else:
-                bounded("the start wrapper", calls, set(started).union(*(limit.get(i, ()) for i in started)))
+                bounded("the start wrapper", calls, set(initial).union(*(limit.get(i, ()) for i in initial)))
     return {"functions": len(indices), "calls": total, "runtime_calls": runtime}

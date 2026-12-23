@@ -3,6 +3,8 @@ import std;
 
 extern fn first_host(n: i64) -> i64;
 extern fn second_host(n: i64) -> i64;
+// The name of an instruction with other parameters is an ordinary import.
+extern fn trunc(n: i64);
 enum Shape { Round { size: i64 }, Flat { size: i64 } }
 
 // The optimizer keeps recursive functions as calls.
@@ -23,4 +25,4 @@ export fn apply(n: i64) -> i64 {
     return values.fold(0) { a, b => a + up(b) };
 }
 fn main() { }
-fn other() { }
+fn other() { trunc(1); }
