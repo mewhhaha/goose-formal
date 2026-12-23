@@ -1032,7 +1032,7 @@ A negative key returns zero. Grow and grow-shrink arrays call
 on the element read from the **returned** receiver. The other path calls
 `cc_image_type` (2798). Both optimized modules have the same 610
 instruction bytes and linked bodies. The test checks the full encoding
-and links, 29 runtime cases twice per profile and fourteen altered copies
+and links, 30 runtime cases twice per profile and fourteen altered copies
 per profile. Forwarding the parent instead of the element inside
 `cc_self_run` moves the false memo write while preserving the answer.
 
@@ -1051,7 +1051,8 @@ check the complete framed Wasm result.
 In `stage_class_one`, a grow array at key 1 selects an integer at key 0
 with nonzero storage. Its memo flags 18 encode a false self reply and
 size class 1, matching the direct size rule. The caller returns 0 with
-both rows unchanged. This witness covers the functional result only.
+both rows unchanged. The runtime test checks this same input twice
+on each profile. The proof covers the functional result only.
 
 `cut` isolates the `If32` after `cc_self_run` in the linked branch.
 Given the input locals, a live row and a resumed false reply, `reread`
