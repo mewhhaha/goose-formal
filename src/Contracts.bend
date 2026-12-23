@@ -68,6 +68,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Below{record,field,key,narrow,enforce(limit,rules)}
     case G.RowsWithin{record, field, key, narrow, target, other}:
       G.RowsWithin{record,field,key,narrow,target,other}
+    case G.ChildLists{record, field, first, next, others}:
+      G.ChildLists{record,field,first,next,others}
     case G.Bitmap{record, data, summary, after}:
       G.Bitmap{record,data,summary,after}
     case G.ValidViews{record, field, lo, hi, bytes}:
@@ -89,6 +91,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Rounds{record,extent,field,slot,enforce(test,rules),enforce(step,rules),enforce(next,rules)}
     case G.Span{source,slot,stop,found,finish}:
       G.Span{source,slot,enforce(stop,rules),enforce(found,rules),enforce(finish,rules)}
+    case G.Across{source,body}:
+      G.Across{source,enforce(body,rules)}
     case G.Each{src, item, ix, acc, body, finish}:
       G.Each{src,item,ix,acc,enforce(body,rules),enforce(finish,rules)}
     case G.GrowRecord{array,target,bytes}:
@@ -113,6 +117,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.RankedTree{record,keys,links,enforce(body,rules)}
     case G.DepthTree{record,keys,links,body}:
       G.DepthTree{record,keys,links,enforce(body,rules)}
+    case G.Deep{record,links,limit,body}:
+      G.Deep{record,links,limit,enforce(body,rules)}
     case G.Expanded{body}:
       G.Expanded{enforce(body,rules)}
     case G.Ranked{record,keys,links,body}:
@@ -215,6 +221,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.First{enforce(x, rules)}
     case G.Second{x}:
       G.Second{enforce(x, rules)}
+    case G.Settle{x}:
+      G.Settle{enforce(x, rules)}
     case G.From32{x}:
       G.From32{enforce(x, rules)}
     case G.Ctz64{x}:

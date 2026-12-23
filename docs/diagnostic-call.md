@@ -1,0 +1,105 @@
+# Arguments that diagnose passes on
+
+[Issue #126](https://github.com/mewhhaha/goose-formal/issues/126) asks how
+`diagnose` turns a token number into a source position. The function copies
+a row of `p.tokens` in one branch and passes three of its fields, with the
+program and the message, to `diagnose_at`. For a negative or too large
+token number it passes three zeros.
+
+[The proof](../tests/DiagnosticCall.bend) covers the optimized body at the
+pinned compiler `2ac92981326333b71a1e6b3c911c69171c149cca`. For every contiguous
+table, token number and message, execution from the first instruction reaches the
+call of `diagnose_at` with
+
+- the program pointer and the message view it was given,
+- `source`, `start` and `end` of the selected row when the token exists,
+  zero extended from u16 and sign extended from i32,
+- three zeros otherwise.
+
+The 32-byte frame is reserved at that point. If the callee returns with the
+frame unchanged, the epilogue restores the stack pointer on all three paths.
+
+`split` shows that the prologue, the guard, the copy, the fallback and the
+epilogue make up the whole quoted body. The theorem runs these pieces in
+order. Its `follow` step states that a failed guard continues with the
+fallback, which is the exit of the inner block. That step is read from the
+block structure, not derived by running the whole body at once.
+
+## What is not proved
+
+`diagnose_at` is an open assumption. The proof stops at its operands and
+says nothing about the message, the position or the memory it writes. The
+program is a read-only record here, whereas the real callee appends to it.
+So `diagnose`, `cg_fail` and their callers do not count as proved, and they
+are not in `examples/compiler.json`. The usual assumptions of the
+interpreter apply: the token table is contiguous, the resolver's alias list
+is empty, and the reserved frame fits below the stack limit. The segmented
+lookup and the abort calls trap. To close the group, prove
+`record_diagnostic`, `format_token_location` and `diagnose_at` first.
+
+## The unsigned load
+
+The token's `source` is a u16 at offset 28. The backend reads it with
+`i32.load16_u` and alignment 2. `LoadU16` accepts only a u16 field, and the
+signed `LoadS16` accepts only an i16 field, so an incorrect extension traps
+in the interpreter. Row fields of type u16 can also be read in ordinary
+source models. They hold their magnitude, like u8 and u32 fields.
+
+## Check it
+
+The full test suite runs this after it has built the compiler module.
+`FOLDER` is a directory with `Module.wasm`, `Checked.json` and `Stats.json`
+of an `-O2` library build.
+
+```sh
+python3 tests/diagnostic_call.py "$FOLDER"
+```
+
+[The test](../tests/diagnostic_call.py) reads the branch, the snapshot and
+both argument lists from the checked IR, and compares the quoted
+instructions with the bytes of the module. It rejects
+
+- 12 source changes while reading the IR, such as another comparison, row,
+  receiver or message, and 2 consistent ones in the theorem,
+- 18 instruction changes, each requoted and checked against the unchanged
+  theorem. They include wrong field offsets, a signed load, swapped arms, a
+  nonzero fallback, another message and another callee.
+
+[A Node control](../tests/diagnostic_call.mjs) runs the same body with a
+recorder in place of `diagnose_at`, for row counts 0, 1 and 4 and tokens at
+the signed 32- and 64-bit limits. It also observes a difference for each of
+the 16 changed bodies that still call `diagnose_at`.
+
+## Lines and columns
+
+`record_diagnostic` and `format_token_location` inline the same loop, which
+turns a byte offset into a line and a column. It reads `p.text` from the start
+of the source and starts column one of the next line after each newline.
+
+[The loop proof](../tests/LineCount.bend) covers this loop in both optimized
+bodies, for any older locals and any starting counters:
+
+- `enters` gives the exact locals and exit for every positive budget, cursor
+  and limit, including a limit below the cursor.
+  A read outside the text traps.
+- `counted` states that a range inside the text leaves the line and column of
+  `place`, which follows the source rule byte by byte. Counters wrap at 2^64
+  like the source.
+
+This proves neither function. The test checks which source expressions bound
+the range, but not that their values and the initial counters reach the loop's
+locals. The program is a read-only record, while
+`record_diagnostic` also writes to it. The state is an idle one, one with a
+reserved frame, or an output buffer without new bytes. After
+`format_token_location` has appended the path, the interpreter does not allow
+another table read, because the output might be the text itself. So the
+theorem does not yet apply to its executions with a nonempty path.
+
+```sh
+python3 tests/line_count.py "$FOLDER"
+```
+
+[The test](../tests/line_count.py) compares the loop bytes with the module and
+reads the update rule from the checked IR. It rejects 14 source changes in
+each function and 16 instruction changes, such as another newline byte, an
+inclusive limit, a wrong column reset and a wrong branch.

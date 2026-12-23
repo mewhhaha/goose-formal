@@ -538,12 +538,44 @@ def doubled(+guard: Bool, k: Nat, +n: Nat, +policy: S.Policy, +size: S.Atom, +en
           +v => I.filling(guard,n,policy,r,v),+a => doubled(guard,k,n,policy,a,one)),
         filling(guard,n,policy,size,env))
 
-def whole(+guard: Bool, +n: Nat, +policy: S.Policy, +env: G.Env) -> S.Value:
+# The captured refill still sizes its loop from the entry record.
+def unsized(+guard: Bool) -> G.Expr:
+  G.Let{0n,G.Share{G.Update{0n,16n,G.Clear{G.Member{0n,16n}}}},
+  G.Let{0n,G.Share{G.Update{0n,16n,G.Resize{G.Member{0n,16n},G.Pair{G.Name{1n},G.RowCell{G.MaskWord{64n},G.RowCell{G.MaskWord{64n},G.EmptyRow{}}}}}}},
+  G.Let{3n,G.Integer{0n},G.Let{4n,G.Member{0n,18n},
+    G.Rounds{0n,2n,5n,3n,G.Binary{S.SignedLt{},G.Name{3n},G.Name{4n}},relink(guard),later(3n)}}}}}
+
+def extent(+env: G.Env) -> Nat:
+  S.visits(S.member(G.lookup(env,2n),5n))
+
+def sized(guard: Bool, +env: G.Env) -> {refill(guard,extent(env)) == G.unfold(15n,True{},unsized(guard),env) : G.Expr}:
+  match guard:
+    case False{}: {==}
+    case True{}: {==}
+
+# Every step of the doubling loop sizes the refill again. The entry record
+# doesn't change, so each step gets the same bound.
+def settled(+guard: Bool, k: Nat, +env: G.Env) ->
+  {grow(k,refill(guard,extent(env))) == G.unfold(15n,True{},grow(k,unsized(guard)),env) : G.Expr}:
+  match k:
+    case 0n: {==}
+    case 1n++k:
+      +next = G.extend_scope(1n,twice(),env)
+      %sized(guard,env) : {grow(1n+k,refill(guard,extent(env))) ==
+        G.If{small(),G.If{G.Boolean{False{}},G.Name{1n},G.Let{1n,twice(),G.unfold(15n,True{},grow(k,unsized(guard)),next)}},_} : G.Expr}
+      %settled(guard,k,next) : {grow(1n+k,refill(guard,extent(env))) ==
+        G.If{small(),G.If{G.Boolean{False{}},G.Name{1n},G.Let{1n,twice(),_}},refill(guard,extent(env))} : G.Expr}
+      {==}
+
+def running(+guard: Bool, +loops: G.Expr, +n: Nat, +policy: S.Policy, +env: G.Env) -> S.Value:
   +r = G.lookup(env,0n)
   S.choose(S.binary(S.Eq{},policy,S.member(r,18n),S.length(S.member(r,5n))),r,
     S.chain(S.choose(S.binary(S.SignedLt{},policy,S.length(S.member(r,16n)),S.length(S.member(r,5n))),
-        G.execute(grow(n,refill(guard,n)),G.Bind{1n,S.word(1024n),env},policy),r),
+        G.execute(loops,G.Bind{1n,S.word(1024n),env},policy),r),
       +s => G.execute(rest(guard,n),G.Bind{12n,S.word(0n),G.Bind{0n,s,env}},policy)))
+
+def whole(+guard: Bool, +n: Nat, +policy: S.Policy, +env: G.Env) -> S.Value:
+  running(guard,grow(n,refill(guard,n)),n,policy,env)
 
 def synced(+guard: Bool, +n: Nat, +policy: S.Policy, +env: G.Env) -> {whole(guard,n,policy,env) == I.sync(guard,n,policy,G.lookup(env,0n)) : S.Value}:
   +r = G.lookup(env,0n)
@@ -562,11 +594,21 @@ def program(guard: Bool) -> G.Expr:
     case False{}: C.tree()
     case True{}: Q.enforce(C.tree(),Requires.rules())
 
+def entered(+r: S.Atom) -> G.Env:
+  G.Bind{2n,S.Good{r},G.Bind{0n,S.Good{r},G.EmptyEnv{}}}
+
+def fitted(+guard: Bool, +r: S.Atom, +policy: S.Policy) ->
+  {running(guard,G.unfold(15n,True{},grow(S.visits(S.member(S.Good{r},5n)),unsized(guard)),G.Bind{1n,S.word(1024n),entered(r)}),
+     S.visits(S.member(S.Good{r},5n)),policy,entered(r)) == I.whole(guard,policy,S.Good{r}) : S.Value}:
+  +n = S.visits(S.member(S.Good{r},5n))
+  %settled(guard,n,G.Bind{1n,S.word(1024n),entered(r)}) : {running(guard,_,n,policy,entered(r)) == I.whole(guard,policy,S.Good{r}) : S.Value}
+  synced(guard,n,policy,entered(r))
+
 def captured(guard: Bool, +r: S.Atom, +policy: S.Policy) ->
   {G.eval(program(guard),G.Bind{0n,S.Good{r},G.EmptyEnv{}},policy) == I.whole(guard,policy,S.Good{r}) : S.Value}:
   match guard:
-    case False{}: synced(False{},S.visits(S.member(S.Good{r},5n)),policy,G.Bind{2n,S.Good{r},G.Bind{0n,S.Good{r},G.EmptyEnv{}}})
-    case True{}: synced(True{},S.visits(S.member(S.Good{r},5n)),policy,G.Bind{2n,S.Good{r},G.Bind{0n,S.Good{r},G.EmptyEnv{}}})
+    case False{}: fitted(False{},r,policy)
+    case True{}: fitted(True{},r,policy)
 
 def record(+types: List<&2,List<&2,Nat>>, +buckets: List<&2,List<&2,Nat>>, +links: List<&2,List<&2,Nat>>, +count: Nat) -> S.Atom:
   I.record(types,S.Table{buckets},S.Table{links},S.Word{count})

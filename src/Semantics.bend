@@ -169,6 +169,22 @@ def concat(xs: List<&2, Nat>, ys: List<&2, Nat>) -> List<&2, Nat>:
     case a <> tail:
       a <> concat(tail, ys)
 
+# The whole buffer. Nothing written leaves the prefix as it was.
+def joined(xs: List<&2, Nat>, ys: List<&2, Nat>) -> List<&2, Nat>:
+  match ys:
+    case Nil{}:
+      xs
+    case y <> more:
+      concat(xs, y <> more)
+
+# Close a buffer for writing. A later length or append sees one list.
+def settle(out: Value) -> Value:
+  match out:
+    case Good{Buffer{xs, ys}}:
+      Good{Buffer{joined(xs, ys), Nil{}}}
+    case _:
+      Fault{}
+
 def within(ok: Bool, result: Value) -> Value:
   match ok:
     case True{}:
@@ -245,6 +261,12 @@ def shr_signed(value: Atom, count: Atom) -> Value:
   match value count:
     case Word{x} Word{n}:
       word(signed_shift(x,n))
+    # Shifting 2^k - 1 right by n leaves 2^(k - n) - 1, or zero. The
+    # pattern for k = 64 is -1, which an arithmetic shift preserves.
+    case Limit{False{},k} Word{n}:
+      +n = n
+      +k = k
+      within(Bool.and(Nat.is_lt(n,64n),Nat.is_lt(k,64n)),Good{Limit{False{},Nat.sub(k,n)}})
     case Limit{sign,k} Word{n}: shifted_flags(B.endpoint(sign,k),n)
     case Power{k} Word{n}: shifted_flags(B.unit64(k),n)
     case Flags{bits} Word{n}: shifted_flags(bits,n)
@@ -831,6 +853,13 @@ def passes(n: Nat, +child: Schedule) -> Schedule:
     case 0n: Exhausted{}
     case 1n+i: Visit{child,passes(i,child)}
 
+# A literal limit, read past the rows of a table. The answer is the limit.
+# A proof over any table then keeps a large limit closed.
+def paced(links: Nat, limit: Nat) -> Nat:
+  match links:
+    case 0n: limit
+    case 1n+k: paced(k,limit)
+
 def schedule(depth: Nat, +links: Nat) -> Schedule:
   match depth:
     case 0n: NoChild{}
@@ -1165,6 +1194,31 @@ def check_path(start: Value, table: Value, key: Nat, narrow: Bool, gate: Gate) -
     case _ _:
       Fault{}
 
+def optional_link(+i: Nat, limit: Nat) -> Bool:
+  Bool.or(Cmp.is_lt(Z.compare(i,0n)),Nat.is_lt(i,limit))
+
+# Every row owns a list of child rows and may name more children. Each
+# list must end at a negative link and each child must be a row. All the
+# links are i32 columns. Children of different rows may coincide.
+def named_children(others: List<&2,Nat>, +row: List<&2,Nat>, +limit: Nat) -> Bool:
+  match others:
+    case Nil{}: True{}
+    case key <> more:
+      Bool.and(optional_link(link(True{},cell(row,key)),limit),named_children(more,row,limit))
+
+def child_rows(left: List<&2,List<&2,Nat>>, +xs: List<&2,List<&2,Nat>>, +first: Nat, +next: Nat,
+               +others: List<&2,Nat>) -> Bool:
+  match left:
+    case Nil{}: True{}
+    case +row <> more:
+      Bool.and(Bool.and(acyclic(1n+rows(xs),xs,next,True{},Always{},Nil{},link(True{},cell(row,first))),
+        named_children(others,row,rows(xs))),child_rows(more,xs,first,next,others))
+
+def child_lists(table: Value, first: Nat, next: Nat, others: List<&2,Nat>) -> Value:
+  match table:
+    case Good{Table{+xs}}: bit(child_rows(xs,xs,first,next,others))
+    case _: Fault{}
+
 # Follow a single chain to a negative sentinel. Each visited row
 # must also address an existing row in the second table. The budget
 # includes the terminal test. A cycle cannot reach it in any budget.
@@ -1184,9 +1238,6 @@ def linked(n: Nat, +xs: List<&2,List<&2,Nat>>, +key: Nat, +narrow: Bool,
 type CheckChild is Data:
   DirectChild{}
   ViaChild{gate: Gate, column: Nat, narrow: Bool}
-
-def optional_link(+i: Nat, limit: Nat) -> Bool:
-  Bool.or(Cmp.is_lt(Z.compare(i,0n)),Nat.is_lt(i,limit))
 
 def indirect(test: CheckChild, +xs: List<&2,List<&2,Nat>>, +i: Nat) -> Bool:
   match test:

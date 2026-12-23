@@ -1,7 +1,4 @@
 import Base
-import ./Capture.bend as C
-import ./Goose.bend as G
-import ./Model.bend as M
 import ./Semantics.bend as S
 import ./Signed.bend as Z
 
@@ -42,11 +39,3 @@ def image(i: Nat) -> Nat:
 
 type Trial is Data:
   Run{nodes: List<&2,List<&2,Nat>>, types: List<&2,List<&2,Nat>>, id: Nat, frozen: Bool}
-
-def model(t: Trial) -> S.Value:
-  match t:
-    case Run{xs,ys,i,f}: M.run(xs,ys,i,f)
-
-def source(t: Trial) -> S.Value:
-  match t:
-    case Run{xs,ys,i,f}: G.eval(C.tree(),C.inputs(xs,ys,i,f),S.Exact{})

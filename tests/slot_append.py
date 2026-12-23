@@ -14,6 +14,7 @@ from trusted import capture, kernel
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = """struct Set { rows: i64[>..]&, used: i64, other: i64[>..]&, count: i64 }
+struct Other { first: i64, second: i64 }
 struct Out { code: u8[>..]&, used: i64 }
 
 inline fn put<T>(arr: T[>..]&, len: i64&, item: T) {
@@ -63,6 +64,7 @@ fn relayed<T>(out: u8[>..]&, v: T) { out.push(v as u8); }
 fn emit(w: Out&, op: i64) { if op == 3 { return; } relayed(w.code, op); relayed(w.code, op); }
 fn no_write(s: Set&, x: i64) { if x < 0 || s.used >= 32 || has(s, x) { return; } s.used = x; }
 fn constant(s: Set&, x: i64) { if x < 0 || s.used >= 32 || has(s, x) { return; } put(s.rows, s.used, 7); }
+fn two_records(o: Other&, s: Set&, x: i64) { o.first = 3; if has(s, x) { return; } s.used = x; o.second = 2; }
 """
 UNSUPPORTED = {
     "add_past": "slot helper: unexpected operation",
@@ -75,6 +77,7 @@ UNSUPPORTED = {
     "early_count": "expected only a slot write to one table and its count",
     "stale_read": "expected one slot helper on the only record",
     "no_write": "table read by a guard outside a slot write",
+    "two_records": "table read by a guard outside a slot write",
     "constant": "expected a table, its count and a local item",
 }
 

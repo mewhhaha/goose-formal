@@ -195,7 +195,11 @@ def proofs(arities, counts=(), bounds=(), divisions=()):
                       "def conjunct_guard(+negative: Bool, +order: Cmp, +s: Nat) -> G.Conjunction(negative,order,s):",
                       "  G.conjunct(negative,order,s)", "",
                       "def paired_guard(+a: Nat, +b: Nat, +i: Nat, +s: Nat) -> G.Paired(a,b,i,s):",
-                      "  G.paired(a,b,i,s)", ""])
+                      "  G.paired(a,b,i,s)", "",
+                      "def counted_guard(~reads: Nat -> Nat -> Nat -> Bool, ~step: Nat -> Nat -> Nat -> G.Exit,",
+                      "                  +turns: Nat, +count: Nat, +i: Nat, +n: Nat, +r: G.Exit) ->",
+                      "  G.Counted(~reads,~step,turns,count,i,n,r):",
+                      "  G.counted(~reads,~step,turns,count,i,n,r)", ""])
         for maximum in bounds:
             lines.extend([f"def fixed{maximum}(+extra: Nat, +i: Nat, +s: Nat) -> G.Fixed({maximum}n,extra,i,s):",
                           f"  G.fixed({maximum}n,extra,i,s)", ""])
@@ -245,6 +249,8 @@ def audit(arities, proof, counts=(), bounds=(), divisions=()):
                  "(Guards_3a_Conjunction +x0 +x1 +x2) =") in statements, "wrong kernel conjunction guard")
         require(("paired__guard : ∀+x0 : Nat -> ∀+x1 : Nat -> ∀+x2 : Nat -> ∀+x3 : Nat -> "
                  "(Guards_3a_Paired +x0 +x1 +x2 +x3) =") in statements, "wrong kernel paired guard")
+        require(("counted__guard.qvv : ∀+x0 : Nat -> ∀+x1 : Nat -> ∀+x2 : Nat -> ∀+x3 : Nat -> "
+                 "∀+x4 : Guards_3a_Exit -> (Guards_3a_Counted.qvv +x0 +x1 +x2 +x3 +x4) =") in statements, "wrong kernel counted loop")
         for maximum in bounds:
             expected = (f"fixed{maximum} : ∀+x0 : Nat -> ∀+x1 : Nat -> ∀+x2 : Nat -> "
                         f"(Guards_3a_Fixed +{nat(maximum)} +x0 +x1 +x2) =")

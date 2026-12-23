@@ -1,4 +1,4 @@
-"""Prove the marked walk and the cached recursive query, then reject changes to its rows, bindings and code."""
+"""Prove the marked walk, the cached recursive query and its caller, then reject changes to its rows, bindings and code."""
 import json
 from pathlib import Path
 import subprocess
@@ -23,7 +23,7 @@ CHANGES = {
     "remember": [
         ("store another answer", "2004450d0042022106", "2004450d0042012106"),
         ("write the key", "41086a2105", "41006a2105"),
-        ("store the row number", "2005100f2006370300", "2005100f2007370300"),
+        ("store the row number", "200510102006370300", "200510102007370300"),
     ],
 }
 # The code before the call, the call itself and the write after it.
@@ -40,10 +40,17 @@ CLOSED = {
     ],
     "store": [
         ("store another answer", "2005450d0042022106", "2005450d0042012106"),
-        ("write the key", "41086a21032003100f", "41006a21032003100f"),
-        ("store the row number", "2003100f2006370300", "2003100f2007370300"),
+        ("write the key", "41086a210320031010", "41006a210320031010"),
+        ("store the row number", "200310102006370300", "200310102007370300"),
     ],
 }
+
+# The caller asks once more after a no.
+EITHER = [
+    ("ask the first question again", "20002002100b", "20002001100b"),
+    ("another answer after a yes", "047f410105", "047f410005"),
+    ("answer before the second question", "20002001100b047f", "20002002100b047f"),
+]
 
 
 def reject_rows(folder):
@@ -96,8 +103,24 @@ def reject_tail(folder, record):
     # The receipt has to say that the body calls itself with a new receiver.
     # A callee that is not part of the runtime could be a query with a loop.
     callees = [{k: v for k, v in callee.items() if k != "runtime"} for callee in record["wasm"]["callees"]]
-    changes = [("descent", None), ("descent", False), ("recursive", None), ("cursor", True), ("nested", []),
-               ("callees", callees)]
+    reject_receipt(folder, record, [
+        ("descent", None), ("descent", False), ("recursive", None), ("cursor", True), ("nested", []),
+        ("callees", callees)])
+
+
+def reject_caller(folder, record):
+    """The receipt has to name the recursion that the body calls."""
+    wasm = record["wasm"]
+    closed, = wasm["nested"]
+    helper, = [c["function_index"] for c in wasm["callees"] if c.get("runtime")]
+    assert wasm["leaves"] == wasm["cursors"] == wasm["wrappers"] == []
+    reject_receipt(folder, record, [
+        ("nested", None), ("nested", []), ("nested", [helper]), ("nested", [closed, helper]), ("leaves", None),
+        ("leaves", [closed]), ("cursors", [closed]), ("wrappers", [closed]), ("cursor", True), ("descent", True),
+        ("recursive", True), ("callees", [c for c in wasm["callees"] if c["function_index"] != closed])])
+
+
+def reject_receipt(folder, record, changes):
     for field, value in changes:
         target = {k: v for k, v in record["wasm"].items() if k != field}
         if value is not None:
@@ -108,7 +131,7 @@ def reject_tail(folder, record):
             pass
         else:
             raise AssertionError(f"accepted {field}={value} in the receipt")
-    print("Rejected", len(changes), "changes to the recursive binding")
+    print("Rejected", len(changes), "changes to the binding of", record["function"])
 
 
 def check(folder):
@@ -120,10 +143,17 @@ def check(folder):
     if name == "closed":
         reject_tail(folder, record)
         reject_bindings(folder, record)
+    if name == "either":
+        reject_caller(folder, record)
     subprocess.run(["node", ROOT / "tests/marked_walk.mjs", folder], check=True)
     if name == "closed":
         for lemma, cases in CLOSED.items():
             reject_wasm(folder, record, cases, lemma)
+        return
+    if name == "either":
+        reject_wasm(folder, record, EITHER, "linked")
+        # The proof covers the recursion that this caller holds, too.
+        reject_wasm(folder, record, CLOSED["called"], "called", "closed")
         return
     lemma = {"mark_chain": "simulate", "remember": "execution"}.get(name, "Target.execution")
     reject_wasm(folder, record, CHANGES[name], lemma)

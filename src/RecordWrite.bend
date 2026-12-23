@@ -282,6 +282,8 @@ def alias(+width: W.Width, base: Nat, at: Nat, initial: W.Slot, +fields: W.Slot,
       {==}
     case W.Halfword{}:
       {==}
+    case W.Unsigned16{}:
+      {==}
     case W.Dword{}:
       {==}
     case W.Word{}:
