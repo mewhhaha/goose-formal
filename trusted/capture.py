@@ -197,7 +197,7 @@ def described(record):
     """Name every input with its address for the receipt's assumptions."""
     inner = nested_field(record)
     prefix = inner["name"] + "." if inner else ""
-    return ", ".join(f"{prefix}{f['name']} at byte {f['offset']}" for f in leaves(record))
+    return ", ".join(f"{prefix}{f['name'] or 'the array header'} at byte {f['offset']}" for f in leaves(record))
 
 
 def record_output(function):

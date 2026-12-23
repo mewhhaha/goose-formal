@@ -31,7 +31,7 @@ def evidence(folder, record):
     rejected(lambda: kernel.projected_fields(data, argument, stored=0), "a write through a read-only array")
 
     changes = [
-        ("bytes", 32), ("name", "u8[>..]&"), ("sizes", [16]), ("fields", [6]),
+        ("id", 5), ("element", 5), ("bytes", 32), ("name", "u8[>..]&"), ("sizes", [16]), ("fields", [6]),
         (("observed", 0, "offset"), 4), (("observed", 0, "ordinal"), 1), (("observed", 0, "name"), "data"),
         (("observed", 0, "table", "stride"), 8), (("observed", 0, "table", "row"), 5),
         (("observed", 0, "table", "mode"), "slice"),

@@ -624,12 +624,12 @@ def borrowed_array(capture, record):
     nodes = {n["id"]: n for n in capture["nodes"]}
     tokens = {t["id"]: t["text"] for t in capture["tokens"]}
     types = {item["id"]: item for item in capture.get("components", [])}
-    ref, array = types[record["id"]], types[record["element"]]
-    item = types.get(array["element"])
-    if (item is None or tuple(ref[k] for k in ("kind", "element", "size", "storage", "tail", "length_storage"))
+    ref, array = types.get(record["id"]), types.get(record["element"])
+    item = types.get(array["element"]) if array else None
+    if (not ref or not item or tuple(ref[k] for k in ("kind", "element", "size", "storage", "tail", "length_storage"))
             != (7, array["id"], 4, 0, -1, -1) or ref["flags"] not in (0, 4) or array["kind"] != 5):
         raise ValueError("invalid reference to a growing array")
-    name = tokens[nodes[item["declaration"]]["token"]] if item["kind"] == 8 else TYPES[item["id"]][0]
+    name = tokens[nodes[item["declaration"]]["token"]] if item["kind"] == 8 else TYPES.get(item["id"], ("",))[0]
     # A symbol is a number and a field is a node, so this key matches neither.
     field = ("array", array["id"])
     views = {}
