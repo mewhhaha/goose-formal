@@ -7924,7 +7924,7 @@ fn loop_head(ir: IR, f: Node, bs: Binding[>..]&, id: i64, targets: i64, work: Wo
             let table = Text { limit.start + 9, limit.end - 1 };
             out.append(", S.word(0n)");
             seeds = save_text(start, work, out);
-            out.append(str("S.binary(S.SignedLt{}, S.Exact{}, v", count, ", S.length("));
+            out.append(str("S.binary(S.Lt{}, S.Exact{}, v", count, ", S.length("));
             put_text(table, work, out);
             out.append("))");
             test = save_text(start, work, out);

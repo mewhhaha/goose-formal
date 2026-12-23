@@ -226,7 +226,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "PagedLaws.bend", "PagedEntry.bend",
                      "KeyHash.bend", "KeyTranslation.bend", "KeySource.bend", "KeyValue.bend",
                      "KeyLoop.bend", "KeyWindow.bend", "KeyMachine.bend",
-                     "RowMatch.bend", "RowRange.bend", "RowBound.bend", "RowChoice.bend",
+                     "RowMatch.bend", "RowRange.bend", "RowBound.bend", "Countdown.bend", "RowChoice.bend",
                      "RowWalk.bend", "RowProjection.bend", "RowRead.bend", "RowStep.bend",
                      "RowSearch.bend", "RowBranch.bend", "RowState.bend", "RowLoop.bend",
                      "RowBackend.bend",
@@ -702,9 +702,12 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
             modules["Verify.bend"] = "import ./Product.bend as Product\n" + modules["Verify.bend"]
     if split:
         try:
-            if recursive or looping:
-                proof, backend = (proof_recursion if recursive else proof_loops).propose(bend, run, ROOT / "src", modules, model.decode(), captured,
+            if recursive:
+                proof, backend = proof_recursion.propose(bend, run, ROOT / "src", modules, model.decode(), captured,
                                                          contracts, expected, supplied_laws)
+            elif looping:
+                proof, backend = proof_loops.propose(bend, run, ROOT / "src", modules, model.decode(), captured,
+                                                     contracts, expected, supplied_laws, target and target[0].metadata)
             else:
                 proof, backend = proof_paths.propose(bend, run, ROOT / "src", modules, captured,
                                                      contracts, expected, supplied_laws)

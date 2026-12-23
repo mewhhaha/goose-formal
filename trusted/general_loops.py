@@ -267,7 +267,7 @@ class GeneralLoops:
             slot = self.bind(fn, item, 48, scope, {"name": label})
             self.local_rows[item["symbol"]] = (layout, False)
         step = f"G.Compute{{S.Plus{{}}, False{{}}, {name(at)}, G.Integer{{1n}}}}"
-        test = f"G.Binary{{S.SignedLt{{}}, {name(at)}, G.Length{{{data}}}}}"
+        test = f"G.Binary{{S.Lt{{}}, {name(at)}, G.Length{{{data}}}}}"
         return [at], ["G.Integer{0n}"], test, [(at, step)], [(slot, value)], table
 
     def loop_table(self, base, scope):
