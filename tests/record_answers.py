@@ -38,6 +38,7 @@ fn other(a: Key&, b: Key&, id: i64) -> bool { a.field = 0; return find(b, id); }
 def changed_receipts(folder, receipt):
     """The signature, evidence and theorem must select the same record."""
     signature = receipt["signature"]
+    assert {"linear_store", "linear_load", "current_load"} <= set(receipt["checks"])
     others = [i for i in range(-1, len(signature["projected"]["others"]) + 2) if i != signature["receiver"]]
     for wrong in (*others, None, True):
         changed = {**signature, "receiver": wrong}
@@ -53,16 +54,21 @@ def changed_receipts(folder, receipt):
         case = Path(shutil.copytree(folder, Path(work) / "proof"))
         path = case / "capture.json"
         evidence = json.loads(path.read_bytes())
-        del evidence["functions"][0]["receiver"]
-        path.write_text(json.dumps(evidence))
-        changed = {k: v for k, v in signature.items() if k != "receiver"}
-        try:
-            kernel.audit(case, receipt["wasm"], changed, receipt["function"], receipt.get("contracts"))
-        except ValueError:
-            pass
-        else:
-            raise AssertionError("accepted a plain predicate in place of a published answer")
-    print(receipt["function"], "rejected", len(others) + 3, "changed record selections")
+        function = evidence["functions"][0]
+        # Change both files, so the check cannot stop at their difference.
+        for wrong in (*others, None, True):
+            function["receiver"] = wrong
+            changed = {**signature, "receiver": wrong}
+            if wrong is None:
+                del function["receiver"], changed["receiver"]
+            path.write_text(json.dumps(evidence))
+            try:
+                kernel.audit(case, receipt["wasm"], changed, receipt["function"], receipt.get("contracts"))
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(f"accepted {wrong} in both the evidence and the signature")
+    print(receipt["function"], "rejected", 2 * (len(others) + 2), "changed record selections")
 
 
 def source_changes(folder):
@@ -105,8 +111,12 @@ def unsupported(work, compiler):
     source = work / "answers.goose"
     source.write_text(UNSUPPORTED)
     ir = json.loads(subprocess.check_output([compiler, "--library", "-O2", "--check", "--dump-ir", source]))
-    for name, why in [("both", "expected one writable record"), ("alias", "update aliases another argument"),
-                      ("ignored", "call effect mismatch"), ("other", "update must reborrow the same receiver")]:
+    for name, why, reason in [
+        ("both", "expected one writable record", "expected one writable record in a Boolean query"),
+        ("alias", "update aliases another argument", "publication must reborrow only the returned record"),
+        ("ignored", "call effect mismatch", "record publication outside a tail call"),
+        ("other", "update must reborrow the same receiver", "publication must reborrow only the returned record"),
+    ]:
         root, = [n for n in ir["nodes"] if n["kind"] == 3 and ir["tokens"][n["token"]]["text"] == name]
         try:
             capture.capture_root(ir, root["id"])
@@ -116,7 +126,7 @@ def unsupported(work, compiler):
             raise AssertionError(f"accepted {name}")
         # The extractor enforces the same rules without the capture.
         run = subprocess.run([ROOT / "gooxedo", "model", source, name, "--library"], capture_output=True, text=True)
-        assert run.returncode and "record" in run.stderr, (name, run)
+        assert run.returncode and reason in run.stderr, (name, run)
     print("Both projections rejected four unsupported publications")
 
 

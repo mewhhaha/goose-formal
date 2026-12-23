@@ -848,6 +848,7 @@ instruction stream, including when a helper call disappears.
 ## Scalar field updates
 
 A void function taking an exclusive record may update projected fields.
+A Boolean function may do the same and return its answer with the record.
 Exactly one record in the leading group of references is writable.
 Its position follows the parameter list. For example, the watch session
 is the second parameter in both [save](../examples/records/save)

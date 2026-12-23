@@ -1489,7 +1489,7 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False):
                 if f"Tables_3a_copied__load : {expected} =" not in kernel.splitlines():
                     raise ValueError("missing exact copied field load theorem in BendTT")
                 checks["copied_load"] = expected
-        if not signature["results"]:
+        if not signature["results"] or signature.get("receiver") is not None:
             for name in ("current_load", "linear_store"):
                 label = "RecordWrite_3a_" + name.replace("_", "__")
                 statement = re.search(rf"^{label} : (.+) =$", kernel, re.M)
