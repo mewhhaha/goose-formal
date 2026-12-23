@@ -5158,7 +5158,30 @@ fn emit_writer(ir: IR, index: i64, work: Work&, result: u8[>..]&) {
                 id = action.next;
                 continue;
             }
-            if ir.nodes[op].next >= 0 { reject(ir, action, "expected a single conditional update"); }
+            if ir.nodes[op].next >= 0 {
+                // Test once. Each update is then chosen in source order, so
+                // a later value sees the earlier ones.
+                if width != 0 { reject(ir, action, "expected a single conditional update"); }
+                let test = bindings.len;
+                out.append("S.bind(");
+                expr(Context { ir, bindings, f, cell }, condition, work, out);
+                out.append(str(", +v", test, " => "));
+                closes++;
+                bindings.push(Binding { -1, BOOL });
+                while op >= 0 {
+                    let update = ir.nodes[op];
+                    if update.kind != N_ASSIGN || update.left < 0 { reject(ir, update, "expected a conditional update"); }
+                    let old = latest(bindings, ir.nodes[update.left].symbol);
+                    out.append(str("S.bind(S.choose(v", test, ", "));
+                    let item = local_assignment(Context { ir, bindings, f, cell }, update, -1, work, out);
+                    out.append(str(", v", old, "), +v", bindings.len, " => "));
+                    bindings.push(item);
+                    closes++;
+                    op = update.next;
+                }
+                id = action.next;
+                continue;
+            }
         }
         let n = ir.nodes[op];
         if n.kind == N_VARIABLE && n.right >= 0 && ir.nodes[n.right].kind == N_ARRAY_REPEAT {
@@ -5175,7 +5198,9 @@ fn emit_writer(ir: IR, index: i64, work: Work&, result: u8[>..]&) {
         if n.kind == N_VARIABLE {
             if n.symbol < 0 || (n.flags & F_MULTI) != 0 || n.right < 0 ||
                n.ty != ir.nodes[n.right].ty || n.coerced >= 0 { reject(ir, n, "expected a single writer local"); }
-            expr(Context { ir, bindings, f, cell }, n.right, work, out);
+            // A call may read this local bit by bit, as it does a literal argument.
+            let compact = ir.nodes[n.right].kind == N_INTEGER && (n.flags & F_VAR) != 0;
+            expr(Context { ir, bindings, f, cell }, n.right, work, out, false, false, -1, compact);
             if width == 0 && (n.flags & F_VAR) != 0 {
                 state = if state != -1 { -2 } else { n.symbol };
             }

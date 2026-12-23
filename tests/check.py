@@ -3969,6 +3969,10 @@ def core_checks(work):
     compact_masks(work)
     import fixed_writers
     fixed_writers.check_constants(work)
+    import conditional_pair
+    updates = work / "conditional-pair"
+    updates.mkdir()
+    conditional_pair.check(updates)
     layout_flags.verify()
     receiver_queries.verify()
     layout_choices.verify()

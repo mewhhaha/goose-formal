@@ -3476,6 +3476,16 @@ class Projection:
                 if len(actions) == 1 and actions[0]["kind"] in (27, 36):
                     slot, update = self.local_choice(actions[0], scope)
                     value = f"G.If{{{test}, {update}, G.Name{{{slot}n}}}}"
+                elif len(actions) > 1 and all(action["kind"] == 36 for action in actions):
+                    # Test once. Each update is then chosen in source order,
+                    # so a later value sees the earlier ones.
+                    require(state is None, "several conditional updates in a writer loop")
+                    saved = self.temporary(fn, n)
+                    prefixes.append(f"G.Let{{{saved}n, {test},")
+                    for action in actions:
+                        slot, update = self.local_assign(action, scope)
+                        prefixes.append(f"G.Let{{{slot}n, G.If{{G.Name{{{saved}n}}, {update}, G.Name{{{slot}n}}}},")
+                    continue
                 else:
                     require(actions, "expected an early writer return")
                     *actions, ret = actions
@@ -3524,13 +3534,18 @@ class Projection:
                 pending.extend(row(self.nodes, n[k]) for k in ("right", "third") if n[k] >= 0)
         return False
 
-    def bind_answer(self, fn, n, value, prefixes):
-        """Split a strict pair. A fault at either projection stops the continuation."""
-        receiver = self.functions[fn["id"]]["slots"][0]
+    def temporary(self, fn, n):
+        """Allocate one unnamed slot for the value of a source node."""
         temp = len(self.bindings)
         require(-1 - n["id"] not in self.bindings, "shared stateful expression")
         self.bindings[-1 - n["id"]] = {"slot": temp, "type": "effect", "owner": fn["id"],
                                          "name": None, "node": n["id"]}
+        return temp
+
+    def bind_answer(self, fn, n, value, prefixes):
+        """Split a strict pair. A fault at either projection stops the continuation."""
+        receiver = self.functions[fn["id"]]["slots"][0]
+        temp = self.temporary(fn, n)
         prefixes.extend([f"G.Let{{{temp}n, {value},",
                          f"G.Let{{{receiver}n, G.Second{{G.Name{{{temp}n}}}},"])
         return f"G.First{{G.Name{{{temp}n}}}}"
@@ -4513,7 +4528,9 @@ class Projection:
         require(not n["flags"] & (1 << 23) and n["type_id"] == init["type_id"],
                 "expected a single writer local without conversion")
         if init["kind"] != 24:
-            value = self.term(init["id"], scope)
+            # A call may read this local bit by bit, as it does a literal argument.
+            compact = init["kind"] == 12 and init["type_id"] == 5 and bool(n["flags"] & 1)
+            value = self.term(init["id"], scope, compact=compact)
             return self.bind(fn, n, 10, scope, mutable=bool(n["flags"] & 1)), value
         self.record(init)
         ty = row(self.types, n["type_id"])
