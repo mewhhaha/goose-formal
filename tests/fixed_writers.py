@@ -98,8 +98,9 @@ def patches(name):
     # An inlined byte append loads the buffer length, resolves its pool,
     # stores the byte and advances the pool end and the length in turn.
     resolve = rb"\x41\x01\x10\xfd\x17"
-    yield ("length advanced twice", rb"\x41\x01(\x6a\x21.\x42\x01)", b"\x41\x02\\1", "narrow")
-    yield ("byte written over the pool", rb"\x20(.)(" + resolve + rb"\x20.\x3a\x00\x00)",
+    yield ("length not advanced", rb"(\x41\x01)\x6a(\x21.\x42\x01)", b"\\1\x1a\\2", "narrow")
+    # The model has no rule for a store outside the next free byte.
+    yield ("byte stored at another address", rb"\x20(.)(" + resolve + rb"\x20.\x3a\x00\x00)",
            lambda m: bytes([0x20, m[1][0] - 1]) + m[2], "narrow")
     yield ("pool end left in place", rb"\x20(.)\x20(.)(\x36\x02\x00\x20)",
            lambda m: bytes([0x20, m[1][0], 0x20, m[2][0] - 1]) + m[3], "narrow")
@@ -108,9 +109,9 @@ def patches(name):
         # The first copy of this immediate is dropped before the call.
         yield ("implicit mantissa bit", rb"(\x41\xc2\x00\x42)\x80(\x80{6}\x08\x10)", b"\\1\x81\\2", "narrow")
     else:
-        yield ("ignored width flag", rb"\x45\x0d(\x00\x42\xfe\x00)", b"\x45\x0c\\1", "wide")
-        yield ("narrow address type", rb"\x42\xff(\x00\x21)", b"\x42\xfd\\1", "narrow")
-    yield ("stack pointer left in the frame", rb"\x20(.)\x24\x00\x0b$",
+        yield ("narrow type for wide memory", rb"\x42\xfe(\x00\x21)", b"\x42\xff\\1", "wide")
+        yield ("unknown type for narrow memory", rb"\x42\xff(\x00\x21)", b"\x42\xfd\\1", "narrow")
+    yield ("stack pointer restored from another local", rb"\x20(.)\x24\x00\x0b$",
            lambda m: bytes([0x20, m[1][0] + 1, 0x24, 0, 0x0b]), "narrow")
 
 
@@ -178,8 +179,9 @@ def optimized(folder):
             rejects(label, goal, trace.replace(old, text))
         count = len(goals)
 
-        # The frames of nested calls are live together. One word less must
-        # fail the reservation, and the caller's frame alone must trap.
+        # The frames of nested calls are live together. The stated budget
+        # must be the reservation, even if a run could do with less. The
+        # caller's frame alone must trap.
         rejects("short reservation", "frames", trace.replace(
             f"{{{budget} == W.reservation", f"{{{target['scratch_bytes'] - 8}n == W.reservation"))
         # Every one of those statements holds for the code that was compiled.
@@ -195,7 +197,7 @@ def optimized(folder):
             assert "cannot continue after stage" in str(exc), exc
         else:
             raise AssertionError("ran nested writers in the frame of their caller")
-    print(f"{record['function']} rejected {count} changed instructions and two short frames")
+    print(f"{record['function']} rejected {count} changed instructions, a wrong reservation and a run in the outer frame")
 
 
 def check(folder):

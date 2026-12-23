@@ -1288,7 +1288,7 @@ write.
 The compiler emits four of its helper bodies with a fixed list of writer
 calls. After optimization each body has 9 to 17 kB of instructions. Most
 appends are inlined, and the rest call outlined writers whose frames are
-live below the caller's.
+live together with the caller's.
 
 ```sh
 ./gooxedo batch ../goose-to-wasm/selfhost/main.goose examples/emission/fixed/plan.json --wasm -O2
@@ -1298,7 +1298,8 @@ live below the caller's.
 frames as its budget. The ordinary allowance covers one frame and traps
 at the first nested call. The same interpreter also computes on constant
 operands of the signed encoder, in two's complement bits, when the
-ordinary rules reject them. It checks the operand width and keeps every
+ordinary rules reject them. Constants of 512 or more use bits from
+the start. It checks the operand width and keeps every
 frame access inside the reservation. Capture selects it for a writer
 with no value argument and more than 16 statements. The receipt audit
 requires that statement for exactly those writers.

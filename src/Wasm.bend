@@ -4176,8 +4176,8 @@ def literal_op(i: Instr,s: Stack,ls: Locals,+st: State) -> Flow:
     case And32{} Push{b,Push{a,rest}}: literal_pair(And32{},32n,literal32_bits(a),literal32_bits(b),ls,rest,st)
     case _ _: Trap{}
 
-# The ordinary rules go first. Only an instruction they reject can use
-# the literal rules, so every existing case keeps its meaning.
+# The ordinary rules go first. Except for the two cases in literal_step,
+# only an instruction they reject can use the literal rules.
 def literal_retry(f: Flow,i: Instr,s: Stack,ls: Locals,st: State) -> Flow:
   match f:
     case Trap{}: literal_op(i,s,ls,st)
@@ -4190,7 +4190,8 @@ def literal_rules(+i: Instr,+s: Stack,+ls: Locals,+st: State,m: Nat,budget: Nat)
 # store, but only after inspecting the caller's bytes. Those can be
 # variables here, so select the literal rule first. A constant of
 # 512 or more starts as bits instead of a long unary natural. The
-# ordinary rules still handle the masks of the unsigned encoder.
+# ordinary rules still handle the masks of the unsigned encoder. Both
+# forms denote the same 64 bits.
 def literal_step(i: Instr,s: Stack,ls: Locals,st: State,m: Nat,budget: Nat) -> Flow:
   match i s st:
     case Store64{} Push{Long{x},Push{Frame{at},rest}} Writing{sp,buf,ys,n,pos,cap,Area{top,mem,Unknown{}}}:
@@ -4213,7 +4214,7 @@ def literal_loop(body: Code,ls: Locals,state: State,first: Flow,m: Nat,limit: Na
 def fixed_in(+code: Code,f: Flow,m: Nat,budget: Nat) -> Flow:
   drive(~literal_step,~literal_loop,code,f,m,10n,10n,budget)
 
-# A fixed sequence of writer calls nests frames below the caller's.
+# A fixed sequence of writer calls nests frames above the caller's.
 # The budget is the checked peak of all simultaneously live frames.
 def fixed_writer(+code: Code,+ls: Locals,m: Nat) -> S.Value:
   start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}

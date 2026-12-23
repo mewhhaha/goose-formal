@@ -1732,7 +1732,7 @@
       "declarations": 643,
       "kernel_sha256": "aba12667754885e4b66f1d79b9dabe7b501a95a8f3b678844f849d24e7bbb386",
       "files": {
-        "Wasm.bend": "b8c421b47d068a20787baced0b2a49eb9a62204c6a9331d92edbdfff4d03c95a",
+        "Wasm.bend": "2fdecbbea40cd4b5ec757fce69b4ddd7460239e5008f0067e6ffd99ddeb8de60",
         "Encode.bend": "dba9ec4b88794088415ea6e573d592c7e444de36db513b6f4afc0fc9078b3291"
       }
     }
