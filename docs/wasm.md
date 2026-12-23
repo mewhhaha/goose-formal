@@ -1242,10 +1242,28 @@ record. They say nothing yet about 16-bit and 32-bit stores, 32-bit loads
 with a static offset from a mutable record, 64-bit accesses with a
 different alignment hint, what slices and tables hold, records that end in
 a single word (`Position`) or contain host writes, several writable
-records, stack frames and calls. The model can't load or replace a stored
+records and calls. The model can't load or replace a stored
 -1, so the laws end there. No function receipt uses them so far. They take
 a list of bytes, so its elements must be below 256, and the address must
 fit u32, which holds for every address inside a 32-bit memory.
+
+[FrameMemory](../src/FrameMemory.bend) does the same for the bytes that a
+function which builds text keeps in its stack frame. The model records
+them as a chain of writes at offsets from the incoming stack pointer
+`base`, and `replay` applies these writes to memory. `write` gives the
+exact result of each store step, `replayed` proves that the new chain
+describes memory after storing the same bytes at `base + offset`, and
+`reserved` that this store doesn't trap. `read` gives the exact result of
+a load of two or eight bytes, which is a fault if any of them was never
+written, and `loaded` proves that memory holds the bytes it returns.
+`resized` shows that moving the stack pointer changes no byte.
+
+These laws assume that `base` plus the frame's size is inside memory,
+which the function's stack check establishes, and that nothing else
+writes to the frame. Every store stays inside the frame, so by `frame` in
+FlatMemory the rest of memory keeps its bytes. Frames that hold copied
+rows, records or table columns, and the output buffer beside the frame,
+aren't covered.
 
 [The test](../tests/flat_memory.py) compares loads and stores of the
 byte memory with Node's engine, checks an example and breaks the definitions.

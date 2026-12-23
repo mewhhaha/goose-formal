@@ -11,6 +11,7 @@ SOURCES = HERE.parent / "src"
 # word and an array header at address 3.
 EXAMPLE = """import Base
 import ./FlatMemory.bend as F
+import ./FrameMemory.bend as K
 import ./RecordMemory.bend as M
 import ./Wasm.bend as W
 
@@ -65,6 +66,27 @@ def overlap() -> {M.separate(M.Field{0n,0n,owned(),M.Field{16n,1n,M.Number{M.Lon
 
 def truncated() -> {F.store(M.width(M.Small{300n}),0n,300n,[7n]) == F.Stored{[44n]} : F.Access}:
   {==}
+
+# A frame of 16 bytes at address 2, with bytes 7 and 8 at its offset 8.
+def rest() -> K.Rest:
+  K.Rest{W.Saved{},[],[],0n,0n,0n,K.Bare{}}
+
+def frame() -> K.Trail:
+  K.Wrote{9n,8n,K.Wrote{8n,7n,K.Fresh{}}}
+
+def saved() -> {W.step(W.StorePair{},W.Push{W.Parcel{[7n,8n]},W.Push{W.Frame{8n},W.EmptyStack{}}},W.BaseLocals{},K.state(rest(),16n,K.Fresh{}),0n) ==
+                K.put([7n,8n],8n,rest(),16n,K.Fresh{},W.BaseLocals{},W.EmptyStack{}) : W.Flow}:
+  K.write(K.Pair{7n,8n},8n,rest(),16n,K.Fresh{},W.BaseLocals{},W.EmptyStack{},0n)
+
+def read() -> {W.step(W.LoadPair{},W.Push{W.Frame{8n},W.EmptyStack{}},W.BaseLocals{},K.state(rest(),16n,frame()),0n) ==
+               W.Run{W.BaseLocals{},W.Push{W.Parcel{[7n,8n]},W.EmptyStack{}},K.state(rest(),16n,frame())} : W.Flow}:
+  K.read(False{},8n,rest(),16n,frame(),W.BaseLocals{},W.EmptyStack{},0n)
+
+def unwritten() -> {W.step(W.LoadPair{},W.Push{W.Frame{9n},W.EmptyStack{}},W.BaseLocals{},K.state(rest(),16n,frame()),0n) == W.Trap{} : W.Flow}:
+  K.read(False{},9n,rest(),16n,frame(),W.BaseLocals{},W.EmptyStack{},0n)
+
+def replayed() -> {K.replay(frame(),2n,W.zeros(20n)) == F.put(10n,[7n,8n],W.zeros(20n)) : List<&2,Nat>}:
+  K.replayed([7n,8n],8n,K.Fresh{},2n,W.zeros(20n))
 """
 
 # Each changed definition, in this work or in the model, and the law that
@@ -89,6 +111,10 @@ MUTANTS = [
      "case Long{x} True{}:\n      Run{ls, Push{Long{x}, EmptyStack{}}, state}", "took"),
     ("Wasm", "case Small{x} Small{n} False{}:\n      Entry{at, ordinal, Small{n}, rest}",
      "case Small{x} Small{n} False{}:\n      Entry{at, ordinal, Small{x}, rest}", "swap"),
+    ("Wasm", "ok = Nat.is_le(Nat.add(at, S.count(xs)), top)", "ok = Nat.is_le(at, top)", "stored"),
+    ("Wasm", "put_bytes(xs, 1n+at, SetAt{at, Small{x}, mem})", "SetAt{at, Small{x}, put_bytes(xs, 1n+at, mem)}", "logged"),
+    ("Wasm", "cons_byte(get(mem, at), fetch(n, 1n+at, mem))", "cons_byte(get(mem, at), fetch(n, at, mem))", "fetched"),
+    ("FrameMemory", "case Wrote{i,x,rest}: newer(Nat.is_eq(at,i)", "case Wrote{i,x,rest}: newer(Nat.is_le(at,i)", "looked"),
 ]
 
 
@@ -101,17 +127,17 @@ with tempfile.TemporaryDirectory() as work:
     for path in SOURCES.glob("*.bend"):
         shutil.copyfile(path, folder / path.name)
     (folder / "Example.bend").write_text(EXAMPLE)
-    for name in ("FlatMemory", "RecordMemory", "Example"):
+    for name in ("FlatMemory", "RecordMemory", "FrameMemory", "Example"):
         result = bend(folder, name + ".bend", "--verdict")
         assert not result.returncode and result.stdout.strip() == "ALL PROOFS CHECK", result
     for name, old, new, law in MUTANTS:
         source = (SOURCES / f"{name}.bend").read_text()
         assert source.count(old) == 1, old
         (folder / f"{name}.bend").write_text(source.replace(old, new))
-        result = bend(folder, "FlatMemory.bend" if name == "FlatMemory" else "RecordMemory.bend")
+        result = bend(folder, "FlatMemory.bend" if name == "FlatMemory" else "FrameMemory.bend")
         assert result.returncode and f"Location: {law}\n" in result.stdout + result.stderr, (old, result)
         (folder / f"{name}.bend").write_text(source)
-    print(f"Checked both files and an example, and rejected {len(MUTANTS)} broken variants.")
+    print(f"Checked three files and an example, and rejected {len(MUTANTS)} broken variants.")
     result = bend(folder, "FlatMemory.bend", "-o", "memory.mjs")
     assert not result.returncode, result
     # These two count down by twos, which takes too long for large numbers.
