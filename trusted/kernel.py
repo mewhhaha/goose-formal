@@ -110,7 +110,7 @@ def payloads(groups):
 # sign that the interpreter does not see. The encoding theorem then holds
 # for a program that a Wasm engine reads differently.
 OPERANDS = {
-    **dict.fromkeys(("Get", "Set", "Tee", "Ones64", "Br", "BrIf", "Load32", "Store32", "Const64"), (BYTE, one_byte)),
+    **dict.fromkeys(("Get", "Set", "Tee", "Ones64", "Br", "BrIf", "Load32", "Unread", "Store32", "Const64"), (BYTE, one_byte)),
     **dict.fromkeys(("DeadCall", "WriteBytes", "Abort"), (PAIR, unsigned_pair)),
     "Call": (PAIR + r"\(#\d+, ", unsigned_pair),
     **dict.fromkeys(("LoadField", "StoreField"), (BOOL + PAIR, unsigned_pair)),
