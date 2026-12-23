@@ -1438,7 +1438,7 @@ def compiler_examples(work, only=None):
         # Each oracle has a distinct verified folder and uses private copies
         # for mutations. Limit concurrent Node/Bend processes on CI runners.
         # Consume in plan order and join all workers before the shared cases.
-        with ThreadPoolExecutor(max_workers=2) as pool:
+        with ThreadPoolExecutor(max_workers=min(jobs, 4)) as pool:
             done = list(pool.map(runtime, folders.items()))
     else:
         done = [runtime(item) for item in folders.items()]
@@ -3888,22 +3888,40 @@ def core_checks(work):
     defaults.verify()
 
 
-def arithmetic_checks(work):
-    # These serial intervals sum to the arithmetic total. Nested phases overlap.
-    def timed(check, *args):
-        with phase("arithmetic", case=f"arithmetic_checks:{check.__name__}"):
-            check(*args)
+ARITHMETIC_CHECKS = (unsigned_division, signed_products, decimal_digits, signed_division, bitmap_scans,
+                     local_updates, word_operators, signed_index, signed_math, automatic_conditions)
 
-    timed(word_operators)
-    timed(signed_math, work)
-    timed(signed_products, work)
-    timed(signed_division, work)
-    timed(unsigned_division, work)
-    timed(decimal_digits, work)
-    timed(bitmap_scans, work)
-    timed(local_updates, work)
-    timed(signed_index, work)
-    timed(automatic_conditions, work)
+
+def arithmetic_check(name, work):
+    # Overlapping checks share the runner. Give each batch one proof worker.
+    os.environ["GOOXEDO_JOBS"] = "1"
+    with phase("arithmetic", case=f"arithmetic_checks:{name}"):
+        check = globals()[name]
+        check() if check is word_operators else check(work)
+
+
+def arithmetic_checks(work):
+    # Only CI overlaps these. Each check gets its own process and directory,
+    # so it shares neither files nor patched state. Any failure propagates.
+    jobs = int(os.environ.get("CI_ARITHMETIC_JOBS", "1"))
+    if not 1 <= jobs <= 4:
+        raise ValueError("CI_ARITHMETIC_JOBS must be between 1 and 4")
+    if jobs == 1:
+        for check in ARITHMETIC_CHECKS:
+            with phase("arithmetic", case=f"arithmetic_checks:{check.__name__}"):
+                check() if check is word_operators else check(work)
+        return
+    from concurrent.futures import ProcessPoolExecutor
+    from multiprocessing import get_context
+    # Fork keeps the configured compiler paths. No threads run at this point.
+    with ProcessPoolExecutor(max_workers=jobs, mp_context=get_context("fork")) as pool:
+        pending = []
+        for check in ARITHMETIC_CHECKS:
+            folder = work / check.__name__
+            folder.mkdir()
+            pending.append(pool.submit(arithmetic_check, check.__name__, folder))
+        for result in pending:
+            result.result()
 
 
 def frontend_suite(work):
