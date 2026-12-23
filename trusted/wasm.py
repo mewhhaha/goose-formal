@@ -1177,10 +1177,11 @@ def scratch_literal(size):
     return f"{size}n" if size < 256 else f"W.number({groups(size)})"
 
 
-def frame_peaks(bodies, main):
+def frame_peaks(bodies, main, least=0):
     """Each body's own frame, and its simultaneously live frames in total.
 
-    Siblings reuse the callee region.
+    Siblings reuse the callee region. A body that touches the scratch
+    pointer counts for the least size, with or without a known prologue.
     """
     prologue = re.compile(r"W\.Step\{W\.ReadFrame\{\},W\.Step\{W\.Tee\{[0-9]+n\},"
                           r"W\.Step\{W\.(?:Small32\{([0-9]+)n\},W\.Step\{W\.Add32\{\},"
@@ -1201,7 +1202,8 @@ def frame_peaks(bodies, main):
         expect(index not in active, "recursive scratch reservation")
         active.add(index)
         code = "".join(bodies[index].code.split())
-        local = own[index] = max(map(amount, prologue.findall(code)), default=0)
+        framed = least if re.search(r"W\.(?:Read|Write)Frame\{\}", code) else 0
+        local = own[index] = max([framed, *map(amount, prologue.findall(code))])
         calls = set(map(int, re.findall(r"callee([0-9]+)\(\)", code)))
         child = max(map(peak, calls), default=0)
         active.remove(index)
@@ -1439,7 +1441,7 @@ def decode(ir, captured, source, indices, module):
             expect(not lengths and spare == room, "unsupported byte reservation")
         if emission.get("procedure"):
             meta["procedure"] = procedure.plan(captured, bodies, located, indices, main,
-                                               lambda index: writer_space(ir, functions, index), frame_peaks(bodies, main))
+                                               lambda index: writer_space(ir, functions, index), frame_peaks(bodies, main, 48))
             meta["spare_bytes"] = meta["procedure"]["room"]
         else:
             meta["spare_bytes"] = sum(spaces) if "calls" in emission else emission["capacity"]

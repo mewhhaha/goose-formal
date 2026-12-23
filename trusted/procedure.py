@@ -369,12 +369,8 @@ def plan(captured, bodies, located, indices, main, space, frames):
         planner = Planner(tables, callees)
         steps, _ = planner.steps(planner.items(nodes(parse(bodies[compiled].code))), None, code)
         room = reserved(emission)
-        # A callee runs above the frame of its caller. One with a frame of
-        # its own gets at least the scratch size.
-        return steps, room, planner.opened, depth, max(need(compiled), own[compiled] + stack)
-
-    def need(compiled):
-        return max(48, peaks[compiled]) if peaks[compiled] else 0
+        # A callee runs above the frame of its caller.
+        return steps, room, planner.opened, depth, max(peaks[compiled], own[compiled] + stack)
 
     def reserved(emission):
         """Bytes appended by the source, over every call that it makes."""
@@ -401,7 +397,7 @@ def plan(captured, bodies, located, indices, main, space, frames):
         kind, results = item["kind"], len(callee["results"])
         want = [offsets[k] for k in item.get("fields", ())]
         part = callee.get("emission") or {}
-        rows, depth, stack = {}, 0, need(index)
+        rows, depth, stack = {}, 0, peaks[index]
         if kind in ("record", "events", "saved"):
             events = offsets[part["events"]]
             rows[events] = 1

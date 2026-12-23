@@ -4258,6 +4258,8 @@ def writer_checks(work):
     import procedures
     procedures.sources(GOOSEW)
     procedures.bodies()
+    import procedure_attacks
+    procedure_attacks.verify()
     import record_output
     record_output.shapes(GOOSEW)
     import resolve_component

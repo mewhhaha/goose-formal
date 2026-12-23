@@ -7229,16 +7229,35 @@ def used_row(layout: Slot) -> Slot:
     case Reserved{columns}: Reserved{Batch{0n,columns}}
     case _: Unknown{}
 
+def plain_layout(layout: Slot) -> Slot:
+  match layout:
+    case Reserved{Batch{n,columns}}: columns
+    case Reserved{columns}: columns
+    case other: other
+
+# A part that is not open can only be read. Without a reservation no
+# instruction accepts the header as the target of an append.
+def shut_field(value: Slot) -> Slot:
+  match value:
+    case Header{h,Rows{p,w,layout,xs}}: Header{h,Rows{p,w,plain_layout(layout),xs}}
+    case other: other
+
 def lent_field(value: Slot) -> Slot:
   match value:
     case Header{h,Rows{p,w,layout,xs}}: Header{h,Rows{p,w,one_row(layout),xs}}
     case other: other
 
-def lent_fields(fields: Slot, want: List<&2,Nat>) -> Slot:
-  match fields want:
-    case Cell{+off,+value,+rest} +at <> +more:
-      Bool.pick(Slot,Nat.is_eq(off,at),Cell{off,lent_field(value),lent_fields(rest,more)},lent_fields(rest,at <> more))
-    case _ _: Unknown{}
+# Only a table that the caller expects to grow keeps a free row. A push
+# on another table then faults, even if its rows have the same shape.
+def lent_fields(fields: Slot, want: List<&2,Nat>, grows: List<&2,Bool>) -> Slot:
+  match fields want grows:
+    case Cell{+off,+value,+rest} +at <> +more +grow <> +others:
+      Bool.pick(Slot,Nat.is_eq(off,at),
+        Cell{off,Bool.pick(Slot,grow,lent_field(value),shut_field(value)),lent_fields(rest,more,others)},
+        lent_fields(rest,at <> more,grow <> others))
+    case Cell{+off,+value,+rest} +at <> +more Nil{}:
+      Bool.pick(Slot,Nat.is_eq(off,at),Cell{off,shut_field(value),lent_fields(rest,more,Nil{})},lent_fields(rest,at <> more,Nil{}))
+    case _ _ _: Unknown{}
 
 def new_rows(fields: Slot, +rows: List<&2,List<&2,Nat>>) -> Slot:
   match fields:
@@ -7341,7 +7360,7 @@ def lend(site: Site, +arity: Nat, fn: Code, stack: Stack, ls: Locals, r: Nat, +f
       match arity stack:
         case 2n Push{Long{x},Push{Record{_,0n,RowData{_,_}},EmptyStack{}}}: S.Fault{}
         case 2n Push{Long{x},Push{Record{at,0n,_},EmptyStack{}}}:
-          emit(fn,SetAt{1n,Long{x},SetAt{0n,Record{at,0n,lent_fields(fields,want)},BaseLocals{}}},m,room)
+          emit(fn,SetAt{1n,Long{x},SetAt{0n,Record{at,0n,lent_fields(fields,want,[True{}])},BaseLocals{}}},m,room)
         case _ _: S.Fault{}
     case Bytes{i,room}: run(fn,lent_buffer(emission_frame(arity,stack,shared_inputs(ls)),buffer_bytes(fields),room),m)
     case Constant{i,room}: signed_const(fn,lent_buffer(emission_frame(arity,stack,shared_inputs(ls)),buffer_bytes(fields),room),m)
@@ -7512,24 +7531,11 @@ def free_rows(layout: Slot) -> Nat:
     case Reserved{columns}: 1n
     case _: 0n
 
-def plain_layout(layout: Slot) -> Slot:
-  match layout:
-    case Reserved{Batch{n,columns}}: columns
-    case Reserved{columns}: columns
-    case other: other
-
 def with_free(n: Nat, columns: Slot) -> Slot:
   match n:
     case 0n: columns
     case 1n: Reserved{columns}
     case 2n+k: Reserved{Batch{2n+k,columns}}
-
-# A part that is not open can only be read. Without a reservation no
-# instruction accepts the header as the target of an append.
-def shut_field(value: Slot) -> Slot:
-  match value:
-    case Header{h,Rows{p,w,layout,xs}}: Header{h,Rows{p,w,plain_layout(layout),xs}}
-    case other: other
 
 def shut_fields(fields: Slot) -> Slot:
   match fields:
@@ -7708,13 +7714,20 @@ def settled_rows(f: State, +room: Nat) -> Settled:
       Contents{observe(Run{BaseLocals{},EmptyStack{},Writing{Saved{},Nil{},Nil{},n,pos,cap,Area{0n,mem,image}}}),top,room}
     case _: Unsettled{}
 
+# A write that the entries do not describe is kept after the last one.
+def only_entries(entries: Slot) -> Bool:
+  match entries:
+    case Entry{at,key,value,rest}: only_entries(rest)
+    case Unknown{}: True{}
+    case _: False{}
+
 def settle_part(part: Section, +st: State, +top: Nat, +room: Nat) -> Settled:
   match part st:
     case Buffer{} Writing{sp,xs,ys,n,+pos,+cap,area}:
       Contents{S.within(Nat.is_le(pos,cap),emitted_bytes(st)),live_top(st),Nat.sub(cap,pos)}
     case Growing{at} _: settled_rows(st,room)
     case Dropping{at} Linking{Plain{Saved{}},Unknown{},rows,Position{}}: Contents{S.table(rows),top,room}
-    case Scalars{} Editing{Saved{},entries}: Values{entries,top,room}
+    case Scalars{} Editing{Saved{},+entries}: Bool.pick(Settled,only_entries(entries),Values{entries,top,room},Unsettled{})
     case _ _: Unsettled{}
 
 # The record after a part is settled. A new row uses up a free one.
@@ -7913,13 +7926,13 @@ def lend_to(plan: Plan, code: Code, more: List<&2,Route>, +s: Stack, +ls: Locals
             +r: Nat, +fields: Slot, +m: Nat) -> Walk:
   match plan code:
     case LendEvents{+want,+k,rest} Call{i,+n,fn,tail}:
-      result = emit(fn,event_input(operands(n,s),r,lent_fields(fields,want)),m,k)
+      result = emit(fn,event_input(operands(n,s),r,lent_fields(fields,want,[True{}])),m,k)
       Walk{Back{land_events(result,fields,wanted(0n,want),opened_stack(below(n,s))),ls,top,Nat.sub(room,k)},tail,rest,more}
     case LendSaved{+want,+k,rest} Call{i,+n,fn,tail}:
-      result = emit(fn,event_input(operands(n,s),r,lent_fields(fields,want)),m,k)
+      result = emit(fn,event_input(operands(n,s),r,lent_fields(fields,want,[True{},False{},False{},True{}])),m,k)
       Walk{Back{land_saved(result,fields,wanted(0n,want),wanted(3n,want),opened_stack(below(n,s))),ls,top,Nat.sub(room,k)},tail,rest,more}
     case LendLocal{+locals,rest} Call{i,+n,fn,tail}:
-      result = run(fn,event_input(operands(n,s),r,lent_fields(fields,[locals])),m)
+      result = run(fn,event_input(operands(n,s),r,lent_fields(fields,[locals],[True{}])),m)
       Walk{Back{land_local(result,fields,locals,opened_stack(below(n,s))),ls,top,room},tail,rest,more}
     case LendBytes{+k,rest} Call{i,+n,fn,tail}:
       result = run(fn,buffer_input(n,operands(n,s),open_buffer(fields,k),shared_inputs(ls)),m)
@@ -7947,11 +7960,28 @@ def left_empty(s: Stack, walk: Walk) -> Walk:
     case Push{v,rest}: broken()
 
 # The bytes of stack that a function may use on its own or through its
-# callees. A body without a prologue needs none. Otherwise its runner
-# allows at least the scratch size.
+# callees. The runner lets any body with a frame move the pointer by the
+# scratch size, whether or not it starts with a known prologue.
+def stack_use(code: Code) -> Frames:
+  match code:
+    case End{}: Depth{0n,0n}
+    case Step{ReadFrame{},Step{Tee{i},Step{FrameAdd{size},tail}}}:
+      join_frames(Depth{larger(scratch(),frame_amount(size)),0n},stack_use(tail))
+    case Step{ReadFrame{},Step{Tee{i},Step{Small32{n},Step{Add32{},tail}}}}:
+      join_frames(Depth{larger(scratch(),n),0n},stack_use(tail))
+    case Step{ReadFrame{},tail}: join_frames(Depth{scratch(),0n},stack_use(tail))
+    case Step{WriteFrame{},tail}: join_frames(Depth{scratch(),0n},stack_use(tail))
+    case Step{inst,tail}: stack_use(tail)
+    case Block{body,tail}: join_frames(stack_use(body),stack_use(tail))
+    case Loop{body,tail}: join_frames(stack_use(body),stack_use(tail))
+    case Call{i,n,body,tail}: join_frames(Depth{0n,peak(stack_use(body))},stack_use(tail))
+    case IfVoid{yes,tail}: join_frames(stack_use(yes),stack_use(tail))
+    case IfElse{yes,no,tail}: join_frames(stack_use(yes),join_frames(stack_use(no),stack_use(tail)))
+    case If32{yes,no,tail}: join_frames(stack_use(yes),join_frames(stack_use(no),stack_use(tail)))
+    case If64{yes,no,tail}: join_frames(stack_use(yes),join_frames(stack_use(no),stack_use(tail)))
+
 def stack_need(code: Code) -> Nat:
-  +most = peak(stack_frames(code))
-  Bool.pick(Nat,Nat.is_eq(most,0n),0n,larger(scratch(),most))
+  peak(stack_use(code))
 
 def lent_room(plan: Plan) -> Nat:
   match plan:

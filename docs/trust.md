@@ -903,7 +903,10 @@ open part, so a wrong plan makes the execution law false. It also faults
   as an argument;
 - when a branch or the end of a block would lose an operand;
 - when the scratch pointer moves while a table loses a row;
-- when a call needs more scratch bytes than the receipt states.
+- when a call pushes on another table than the one its caller expects;
+- when a call writes an output stream, which the record cannot show;
+- when a call needs more scratch bytes than the receipt states. Any body
+  that uses the scratch pointer counts for at least 48.
 
 The free bytes, the free rows of each table and the scratch bytes are
 assumptions, and the receipt lists them. The kernel checks that they
@@ -914,7 +917,8 @@ other. Growth is not modeled.
 
 [Runtime tests](../tests/procedures.mjs) reserve exactly what the receipt
 states and compare the whole page. The [other tests](../tests/procedures.py)
-compile edited sources that both readers must refuse, change the audited
+compile edited sources that both readers must refuse, [hide
+effects](../tests/procedure_attacks.py) from the runner, change the audited
 evidence and single instructions, and run
 [compiled bodies with wrong plans](../tests/ProcedureCases.bend) beside
 the same bodies with an honest plan.
