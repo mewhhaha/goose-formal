@@ -791,13 +791,13 @@
       }
     },
     {
-      "declarations": 419,
-      "kernel_sha256": "a51a08d38bd76d69f0975408a8e1a4067ffbed07f2b24ce98c6978b6517934f9",
+      "declarations": 421,
+      "kernel_sha256": "ffba0646abb48227fab7dffbbba920e7dc583c52d5049864c49657e18ca17c4a",
       "files": {
         "Signed.bend": "4b1d9643dee650025e2bbccee2deee82d706e9dcd22198d7c714f3b9ae0c5c2b",
         "Bits.bend": "128619b0bcc21a27ce0af130fdfac6ff18e3c4024aa258baa33dde2c2b65ec99",
         "Semantics.bend": "11195b57b432e588ac951de10f3d6ac966f1a0e3f6f9e8c13bcced2715321441",
-        "Goose.bend": "e6b8f8512cd0357ead761c3a0dc370ff0347d2dac3a5c9ad8e35ba6f86651cad"
+        "Goose.bend": "e1f0d067204af764ff16433a0ccde24fc6cf6cedffb9db705187a6a1a7259ce2"
       }
     }
   ],

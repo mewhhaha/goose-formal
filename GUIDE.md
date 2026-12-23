@@ -885,8 +885,9 @@ a constant field. The [law](examples/checker/resolve-component/LAWS.bend)
 gives the answer and the complete program afterwards, so no other row
 or column can change. It holds for every input, including those that
 fault. The [entry condition](examples/checker/resolve-component/conditions.json)
-rules out faults. If the search runs at all, the chain of fields must
-be acyclic and every token must have a valid span.
+rules out faults. For an owner of a structure type with a declaration,
+the chain of fields must be acyclic and every token must have a valid
+span, even if another check ends the call before the search.
 
 After such a loop the function may assign i32, u32 and i64 columns of
 one table, either directly or in a guard with no `else`. An i64 column

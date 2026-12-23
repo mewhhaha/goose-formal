@@ -996,16 +996,19 @@ flag, token, scope, next link, interned key and both byte-loop bounds.
 [`check_resolve_component`](../examples/checker/resolve-component/LAWS.bend)
 calls the same comparison in a loop, then writes to the symbol table.
 A walk that ends with a `break` runs in
-[`search_framed`](../src/Wasm.bend). Each call in the loop gets its own
-counted byte loops and a view of the record without the table that the
-function can change. A callee that reads that table traps, so the proof
-cannot rely on rows from before a write. Its body may not store to
-memory. The caller keeps its locals and its revised rows.
+[`search_framed`](../src/Wasm.bend). In a loop over an i32 cursor, a
+call with the record and two indices gets its own counted byte loops
+and a view of the record without the table that the function can change.
+A callee that reads that table traps, so the proof cannot rely on rows
+from before a write. Its body may not store to memory. The caller keeps
+its locals and its revised rows.
 
-Rows can name tokens of any length. The source evaluator therefore
-[sizes the byte loop again](../src/Goose.bend) in the scope of each
-visit. An earlier version used the length at the first cursor, which
-faulted if a later field had a longer name.
+Rows can name tokens of any length. The [source evaluator](../src/Goose.bend)
+therefore expands the visits of a walk first. It then sizes each loop
+in a callee in the scope of that visit, including a second walk in the
+exit test. A loop inside an iteration over a slice or a range is still
+sized before the first element. If its length changes, the evaluation
+faults and no totality proof can go through.
 
 The [machine lemmas](../src/ResolveMachine.bend) cover the code before
 the loop, one visit, and the writes after the exit. The

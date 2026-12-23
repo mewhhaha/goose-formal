@@ -1,11 +1,16 @@
 """Cross-check a table walk that stops at a row and then writes another table."""
 import json
 from pathlib import Path
+import re
+import shutil
 import subprocess
+import sys
+import tempfile
 
-from trusted import capture
+from trusted import capture, kernel
 
 from branch_walks import check_examples
+from closed_terms import ClosedBook
 from changes import checked_rows, reject_ir, reject_wasm
 
 
@@ -40,6 +45,9 @@ def fixture(goosew):
         return (f"{text},{spans}," * names + f"{table(nodes)},{table(before)},0n", True,
                 FAULT if value is None else answer())
 
+    def number(nodes, answer):
+        return f"{text},{spans},{table(nodes)},0n", True, answer
+
     cases = {
         "bind_name": [
             # The first row has a shorter span and the second is not eligible.
@@ -59,6 +67,25 @@ def fixture(goosew):
             case([[0, None, 0, 0]], [[9, 8, 7, 6]], False, [[9, None, 7, None]], names=False),
             case(nodes, [], names=False),
             case([[0, 1, 0, 0]], [[9, 8, 7, 6]], names=False),
+        ],
+        "nested_walk": [
+            # Row 0 points at a chain without a 7, and row 1 at one with it.
+            case([[0, 1, 0, 2], [0, 2, 0, 3], [0, None, 5, 0], [0, 4, 6, 0], [0, None, 7, 0]],
+                 [[9, 0, 7, 6]], True, [[9, 0, 7, 1]], names=False),
+            case([[0, None, 1, 0]], [[9, 0, 7, 6]], False, [[9, 0, 7, None]], names=False),
+            case([[0, None, 1, 4]], [[9, 0, 7, 6]], names=False),
+            case([[0, None, 1, 1], [0, 1, 1, 0]], [[9, 0, 7, 6]], names=False),  # inner cycle
+        ],
+        "scored": [
+            number([[0, 1, 0, 0], [0, None, 1, 2]], "S.word(9n)"),
+            number([[0, 1, 0, 0], [0, None, 0, 1]], "S.word(1n)"),
+            number([[0, 1, 0, 0], [0, None, 1, 3]], "S.boundary(True{},0n)"),
+            number([[0, 1, 0, 0], [0, None, 9, 1]], FAULT),
+        ],
+        "unequal": [
+            number([[0, 1, 0, 0], [0, 2, 0, 3], [0, None, 0, 2]], "S.word(2n)"),
+            number([[0, 1, 0, 3], [0, None, 0, 0]], "S.word(Z.mask(64n))"),
+            number([[0, 9, 0, 0]], FAULT),
         ],
     }
     for name, rows in cases.items():
@@ -84,7 +111,9 @@ def fixture(goosew):
             model = subprocess.run([ROOT / "gooxedo", "model", "--library", source, name],
                                    capture_output=True, text=True)
             assert model.returncode and message in model.stderr, model
-    print("Refused", len(refused), "other writes after a table walk")
+    model = subprocess.run([ROOT / "gooxedo", "model", "--library", source, "early_write"], capture_output=True, text=True)
+    assert model.returncode and "write to a read-only record projection" in model.stderr, model
+    print("Refused", len(refused) + 1, "other writes around a table walk")
 
 
 def examples(folder):
@@ -139,6 +168,73 @@ def examples(folder):
     ], evaluate=True)
 
 
+def borrowed_tables(folder):
+    """Run the machine on closed tables, then let the callee read the written table."""
+    text, tokens = "[5n,6n,5n]", table([[0, 0, 2], [0, 2, 3], [0, 0, 2]])
+    nodes = "[[0n,Z.weight(43n),5n,0n,1n],[0n,0n,9n,1n,0n,0n,2n,0n,0n,0n,3n],[0n,0n,9n,2n,0n,0n,Z.mask(32n),0n,0n,0n,4n]]"
+    types = table([[8]])
+    symbols = table([[0] * 12 + [None, None], [0, 77, 0, 0, 0, 15, 0, 0, 0, 0, 0, 0, 0, None]] + [[]] * 2)
+    args = f"{text},{tokens},{nodes},{types},{symbols},1n"
+    record = (f"S.put(0n,S.view({text}),S.put(3n,S.table({tokens}),S.put(4n,S.table({nodes}),"
+              f"S.put(5n,S.table({types}),S.put(11n,S.table({symbols}),S.blank())))))")
+    addresses = ",".join(f"{16 * i}n" for i in range(1, 12))
+    terms = f"""import Base
+import ./Semantics.bend as S
+import ./Signed.bend as Z
+import ./Goose.bend as G
+import ./Capture.bend as C
+import ./Wasm.bend as W
+import ./Target.bend as T
+
+def source() -> S.Value:
+  G.eval(C.tree(),C.inputs({args}),S.Modulo{{64n}})
+
+def target() -> S.Value:
+  W.search_framed(T.code(),T.inputs({args},{addresses}),64n,{symbols},11n,{record},{nodes})
+"""
+    with tempfile.TemporaryDirectory() as work:
+        case = Path(work) / "proof"
+        shutil.copytree(folder, case)
+        (case / "Cases.bend").write_text(terms)
+        path = case / "Target.bend"
+        original = path.read_text().partition("\nlaw execution")[0]
+        start = original.index("def callee127()")
+        # The first field offset in the comparison selects the token table.
+        at = original.index("W.Small32{12n}", start)
+        changed = original[:at] + "W.Small32{48n}" + original[at + len("W.Small32{12n}"):]
+        original, changed = (re.sub(r"(?ms)^(law|def) encoding\w*.*?(?=^(?:law|def) (?!encoding)|\Z)", "", x)
+                             for x in (original, changed))
+        for body, faults in ((original, False), (changed, True)):
+            path.write_text(body)
+            subprocess.run(["bend", "Cases.bend", "-o", "Cases.bendtt"], check=True, cwd=case)
+            sys.setrecursionlimit(20000)  # the quoted code is one nested term
+            book = ClosedBook((case / "Cases.bendtt").read_text())
+            source, target = (book.quote(book.invoke(name, ())).pretty() for name in ("source", "target"))
+            assert source.startswith("S.Good{S.Pair{S.Bit{True{}}")
+            assert target == (FAULT if faults else source), target
+    print("Trapped a comparison that reads the table written after the loop")
+
+
+def runner(folder, record, source):
+    """The statement has to use the machine that hides the written table."""
+    proof = (folder / "Proof.bendtt").read_text()
+    rules = kernel.read_contracts(folder / "contracts.json", source.evidence)
+    root = source.evidence["functions"][0]
+    assert root["search"] is True
+    walk = capture.walk_parameter(root)
+    statement = lambda book, breaks: kernel.exact_checks(book, record["signature"], record["wasm"], rules, None,
+                                                         walk, None, breaks)
+    statement(proof, True)
+    for book, breaks in ((proof, False), (proof.replace("Wasm_3a_search__framed", "Wasm_3a_walk__framed"), True)):
+        try:
+            statement(book, breaks)
+        except ValueError as exc:
+            assert "statement in BendTT" in str(exc), exc
+        else:
+            raise AssertionError("accepted a different machine for the search")
+    print("Rejected two execution statements with the wrong machine")
+
+
 def source_changes(ir, root):
     """Change the exit, the predicate, each guard and each write after the loop."""
     nodes = ir["nodes"]
@@ -171,9 +267,11 @@ def source_changes(ir, root):
 def check(folder):
     subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
     record = json.loads((folder / "receipt.json").read_bytes())
-    ir, root, _ = checked_rows(folder)
+    ir, root, source = checked_rows(folder)
+    runner(folder, record, source)
     source_changes(ir, root)
     examples(folder)
+    borrowed_tables(folder)
     reject_wasm(folder, record, [
         ("structure size", "41386a410810fd17", "41286a410810fd17"),
         ("resolved symbol", "0d010b41012102", "0d010b41002102"),
