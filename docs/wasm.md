@@ -2094,8 +2094,11 @@ has no budget counter.
   among matching source signatures is rejected. Custom export names
   are unsupported. Two private bodies can have the same signature,
   visibility and bytes. The export check alone cannot distinguish
-  them. Private symbol selection still relies on collection order,
-  and runtime helper identification still relies on the ABI profile.
+  them. Private symbol selection relies on collection order. Module and
+  coverage receipts [compare the calls between all bodies](manifest.md#calls-between-functions)
+  with the source, so a wrong order shows in the callers. A standalone
+  member receipt has no other bodies to compare. Runtime helper
+  identification still relies on the ABI profile.
 - Booleans are canonical i32 values 0 or 1. Bytes are i32 values in
   0 through 255. Masking either with 255 leaves it unchanged. The byte
   classifiers use unsigned i32 comparisons. For a single u8 input
