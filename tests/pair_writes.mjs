@@ -215,7 +215,7 @@ export function cellMasks(name, call, memory, signature) {
     // Few distinct words, so that many of them lose their last bit.
     const word = [0, 1, 63, 64, 65][(seed >>> 8) % 5], cell = 64 * word + [0, 7, 63][(seed >>> 16) % 3];
     if (cell >= count) continue;
-    const on = seed >>> 31;
+    const on = seed >>> 31, before = body.readBigUInt64LE(words + 8 * word);
     call(owner, BigInt(cell), on);
     if (on) live.add(cell); else live.delete(cell);
     for (let g = 0; g < m; ++g) {
@@ -228,7 +228,7 @@ export function cellMasks(name, call, memory, signature) {
       }
       assert.equal(body.readBigUInt64LE(groups + 8 * g), expected);
     }
-    if (!on && body.readBigUInt64LE(words + 8 * word) === 0n) ++cleared;
+    if (before && body.readBigUInt64LE(words + 8 * word) === 0n) ++cleared;
   }
   assert(cleared);
   console.log(`${name} passed ${updates} updates, ${same} unchanged flags, ${faults} bound faults and a sequence with an exact summary.`);

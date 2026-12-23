@@ -580,9 +580,10 @@ the bit that changes in each array. A second law, `scannable`, assumes
 the [bitmap condition](contracts.md#bitmap-scans) of the three scans and
 shows that both final arrays satisfy it, for any later cursor. Each
 summary bit then still says whether its word is nonzero, including in a
-partial last group. The [proof](../src/BitmapChange.bend) also shows
-that the condition fails if either update leaves the summary stale. It
-does not relate the words to the `live` flags of the rows.
+partial last group. Two examples beside the
+[proof](../src/BitmapChange.bend) show that the condition fails for a
+stale summary, after a set and after a clear. The law does not relate
+the words to the `live` flags of the rows.
 
 The laws of the other functions state both final arrays. `erase` clears
 the summary bit only if the updated word is zero. They do not relate the caller's `bit` and

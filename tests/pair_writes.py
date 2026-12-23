@@ -30,6 +30,7 @@ CHANGES = {
 }
 # A borrow is a snapshot in both models. That is only right while nothing
 # in the function can write the row, directly or through a call.
+WRITES = "m.words[cell] = 0; m.last = 2;"
 HELD = "let key: const Key& = m.keys[cell]; "
 REJECTED = {
     "stale": (HELD + "m.keys[cell].root = 3; if key.global { m.last = cell; }",
@@ -37,6 +38,18 @@ REJECTED = {
     "called": (HELD + "reset(m, cell); if key.global { m.last = cell; }",
                "a row is borrowed from a table that changes"),
     "grown": (HELD + "m.keys.push(Key { 1, 2, false }); if key.global { m.last = cell; }", "expected a void action"),
+    "inner": ("if cell > 0 { " + HELD + "m.keys[cell].root = 3; if key.global { m.last = cell; } }",
+              "a row is borrowed from a table that changes"),
+    "earlier": ("if cell > 0 { m.keys[cell].root = 3; " + HELD + "if key.global { m.last = cell; } }",
+                "a row is borrowed from a table that changes"),
+    "beside": ("if cell > 0 { " + HELD + "if key.global { m.last = cell; } } else { m.keys[cell].root = 3; }",
+               "a row is borrowed from a table that changes"),
+    "nested": ("if cell > 0 { " + HELD + "reset(m, cell); if key.global { m.last = cell; } }",
+               "a row is borrowed from a table that changes"),
+    # The value of a branch is its final record, never its last local.
+    "ended": ("if cell < 0 { m.last = 1; let last = m.last; return; } " + WRITES, "expected a void action"),
+    "local": ("if cell < 0 { let last = m.last; return; } " + WRITES, "expected a void action"),
+    "row": ("if cell < 0 { " + HELD + "return; } " + WRITES, "expected a void action"),
     "unwritten": (HELD + "if key.global { m.last = cell; }", "expected one exclusive fixed-length table"),
 }
 

@@ -2369,7 +2369,8 @@ class Projection:
         scope = scope.copy()
         parts = []
         for n in actions:
-            if n["kind"] == 10 and n["next"] != -1:
+            # A return may follow the last action, so next does not tell.
+            if n["kind"] == 10 and n is not actions[-1]:
                 require(slot in self.editable, "expected a local beside an exclusive update")
                 parts.append(self.edit_local(fn, n, scope, slot))
             else:
