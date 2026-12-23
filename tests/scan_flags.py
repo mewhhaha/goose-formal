@@ -133,6 +133,46 @@ def check(folder):
                 "branches" if symbols else "words", isolated=True)
 
 
+def proven(folder):
+    """An element of an integer slice is its own row. The count is read again after the store."""
+    receipt = json.loads((folder / "receipt.json").read_bytes())
+    ir, root, body = checked_rows(folder)
+    nodes = ir["nodes"]
+    assert body.stores == [0, 1] and body.receiver is None and body.revision is None
+    program = nodes[nodes[root]["first"]]
+    sink = nodes[program["next"]]
+    names = [n for n in nodes.values() if n["kind"] == 17]
+    store, = (n for n in nodes.values() if n["kind"] == 36 and nodes[n["left"]]["kind"] == 22)
+    step, = (n for n in nodes.values() if n["kind"] == 36 and n["right"] == -1)
+    element = nodes[store["left"]]
+    reject_ir(ir, root, [
+        (store, "integer", 26), (store, "symbol", 0), (element, "type_id", 4), (element, "third", 0),
+        (nodes[store["right"]], "type_id", 4), (nodes[element["right"]], "type_id", 1),
+        (step, "integer", 35), (step, "symbol", 0),
+        *((n, "symbol", sink["symbol"]) for n in names if n["symbol"] == program["symbol"]),
+        *((n, "symbol", program["symbol"]) for n in names if n["symbol"] == sink["symbol"]),
+    ])
+    evidence = json.loads((folder / "capture.json").read_bytes())
+    kernel.stored_fields(evidence)
+    for key, value in (("integer", 26), ("symbol", 0), ("right", step["id"])):
+        changed = copy.deepcopy(evidence)
+        next(n for n in changed["nodes"] if n["id"] == store["id"])[key] = value
+        reject("exclusive record", lambda: kernel.stored_fields(changed))
+    changed = copy.deepcopy(evidence)
+    next(n for n in changed["nodes"] if n["id"] == step["id"])["integer"] = 35
+    reject("invalid field assignment", lambda: kernel.stored_fields(changed))
+    subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
+    reject_wasm(folder, receipt, [
+        ("skip both paths", "2d0000450d00200041f602", "2d0000450d01200041f602"),
+        ("set another flag", "4280800184", "4280c00084"),
+        ("invert the space test", "422088530d00", "422088590d00"),
+        ("clear the request", "4101210420", "4100210420"),
+        ("address half an element", "a74103746a", "a74102746a"),
+        ("save the count", "210320022105", "210320062105"),
+        ("lose the increment", "42017c", "42007c"),
+    ], "words")
+
+
 def examples():
     """The array readers of mark and finish keep the address resolver out of line, so those proofs cover its return."""
     root = Path(__file__).resolve().parents[1]
@@ -184,6 +224,12 @@ fn asks(log: Log&, state: State&, s: const u8[:], k: u8) { log.full = has(s, k);
 fn scans(log: Log&, state: State&, s: const u8[:]) { log.last = spaces(s); state.current = 2; }
 fn incr(state: State&) { state.current += 1; }
 fn helps(log: Log&, state: State&) { incr(state); log.last = 1; }
+struct Queue { items: i64[:], used: i64 }
+struct Small { items: i32[:], used: i64 }
+fn queue(log: Log&, q: Queue&, x: i64) { q.items[q.used] = x; q.used++; log.last = x; }
+fn narrow(log: Log&, q: Small&, i: i32, x: i32) { q.items[i] = x; log.last++; }
+fn alone(q: Queue&, x: i64) { q.items[q.used] = x; q.used++; }
+fn add(log: Log&, q: Queue&, x: i64) { q.items[0] += x; log.last = x; }
 fn nested(log: Log&, state: State&) { put(log,state); }
 fn looped(log: Log&, state: State&) { for i in 0..3 { log.last = i; } state.current = 2; }
 fn local(log: Log&, state: State&) { var x = 1; x = 2; log.last = x; state.current = x; }
@@ -195,7 +241,7 @@ fn local(log: Log&, state: State&) { var x = 1; x = 2; log.last = x; state.curre
         return node["id"]
     # The checked model covers both the projection and the extractor. No laws are needed.
     cli = Path(__file__).resolve().parents[1] / "gooxedo"
-    for name in ("put", "inner", "once", "stops", "compound", "merge", "otherwise", "column", "asks", "scans", "helps"):
+    for name in ("put", "inner", "once", "stops", "compound", "merge", "otherwise", "column", "asks", "scans", "helps", "queue", "narrow"):
         body = capture.capture_root(ir, root(name))
         assert body.stores == ([0, 1] if name != "merge" else [])
         evidence = body.evidence
@@ -205,7 +251,8 @@ fn local(log: Log&, state: State&) { var x = 1; x = 2; log.last = x; state.curre
         else:
             kernel.stored_fields(evidence)
     # Capture refuses a loop around a write. The kernel must not rely on that.
-    # The last source also writes through a callee.
+    # One of these sources also writes through a callee.
+    evidence = capture.capture_root(ir, root("helps")).evidence
     blocks = [i for i, n in enumerate(evidence["nodes"]) if n["kind"] == 11]
     assert len(blocks) == 2
     for i in blocks:
@@ -214,6 +261,7 @@ fn local(log: Log&, state: State&) { var x = 1; x = 2; log.last = x; state.curre
             changed["nodes"][i]["kind"] = kind
             reject("unsupported loop", lambda: kernel.stored_fields(changed))
     for name, why in (("same", "expected one writable record"), ("copied", "expected one writable record"), ("nested", "nested update of several records"),
-                      ("looped", "expected a record update"), ("local", "expected an unconverted immutable scalar")):
+                      ("looped", "expected a record update"), ("local", "expected an unconverted immutable scalar"), ("alone", "element store beside another"),
+                      ("add", "column assignment")):
         reject(why, lambda: capture.capture_root(ir, root(name)))
     print("rejected unsupported writes to several records")

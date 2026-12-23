@@ -14,6 +14,7 @@ import { declDiverges, guardedWalk, initializer, lifetimeWalk } from "./narrow_w
 import { arrayDisjoint, codegenQuery } from "./codegen_queries.mjs";
 import { receiverQueries } from "./receiver_queries.mjs";
 import { scanPatch } from "./scan_patch.mjs";
+import { boundProven } from "./bound_proven.mjs";
 import { chooseRecord, scanFlags } from "./scan_flags.mjs";
 import { cacheRound } from "./cache_round.mjs";
 import { imageCaller, recursiveLayout } from "./recursive_layout.mjs";
@@ -3282,6 +3283,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   assert.throws(() => call(p, 3n, 0, 1), /unreachable|unexpected import call/);
 } else if (name === "select_key" || name === "update_key") {
   receiverQueries(name, call, instance.exports.memory, signature, wasm);
+} else if (name === "opt_bound_proven") {
+  boundProven(name, call, instance.exports.memory, signature, wasm);
 } else if (name === "cg_scan_node_flag" || name === "cg_scan_symbol_flag") {
   scanFlags(name, call, instance.exports.memory, signature, wasm);
 } else if (name === "cg_scan_patch" || name === "cg_scan_print_root") {

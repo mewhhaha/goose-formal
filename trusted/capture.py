@@ -601,6 +601,7 @@ class Projection:
         # declaration. A const and an exclusive borrow share the layout.
         self.observed = {}
         self.editable = set()
+        self.several = False
         self.read_tables = set()
         self.edits = {}
         self.revising = set()
@@ -879,7 +880,7 @@ class Projection:
         self.components[item["id"]] = item
         require(all(t["storage"] == 0 and t["tail"] == -1 and t["length_storage"] == -1
                     for t in (outer, array, item)), "expected ordinary table storage")
-        require(mode != "mutable" or item["kind"] == 8, "expected mutable record elements")
+        require(mode != "mutable" or item["kind"] == 8 or item["id"] in (4, 5, 8, 9), "expected mutable record elements")
         if item["id"] == 6:
             self.check_type(6)
             require(item["size"] == 1 and mode in ("inline", "dynamic"), "invalid byte buffer")
@@ -2336,6 +2337,7 @@ class Projection:
         """Write several disjoint records. The result holds all of them in parameter order."""
         require(statements, "empty record body")
         owned = [entry["slots"][i] for i in entry["stores"]]
+        self.several = True
         self.editable.update(owned)
         self.read_tables.update(slot for slot in entry["slots"][:len(references)] if slot not in owned)
         result = f"G.Name{{{owned[-1]}n}}"
@@ -2446,14 +2448,17 @@ class Projection:
         require(n["kind"] == 36 and n["integer"] == token["kind"], "expected a record update")
         field = row(self.nodes, n["left"])
         if field["kind"] == 21 and row(self.nodes, field["left"])["kind"] == 22:
-            return self.edit_column(n, token, field, scope, slot)
+            return self.edit_column(n, token, field, row(self.nodes, field["left"]), scope, slot)
+        if field["kind"] == 22:
+            require(self.several, "expected an element store beside another written record")
+            return self.edit_column(n, token, field, field, scope, slot)
         base, key, projected = self.member(field, scope)
         require(base == slot and projected, "expected an exclusive record member")
         self.edits.setdefault(slot, set()).add(None)
         ty = field["type_id"]
         op = token["text"]
-        if op == "--":
-            require(n["right"] == -1, "unexpected decrement operand")
+        if op in ("--", "++"):
+            require(n["right"] == -1, "unexpected step operand")
             value = "G.Integer{1n}"
         else:
             require(row(self.nodes, n["right"])["type_id"] == ty, "assignment conversion")
@@ -2462,8 +2467,8 @@ class Projection:
             tag, code = ("WrapAdd", 26) if op == "+=" else ("BitXor", 33)
             require(n["symbol"] == -1 and n["integer"] == code, "expected built-in u64 field update")
             value = f"G.Binary{{S.{tag}{{64n}}, G.Member{{{slot}n, {key}n}}, {value}}}"
-        elif op == "+=":
-            require(ty == 5 and n["symbol"] == -1 and n["integer"] == 26,
+        elif op in ("+=", "++"):
+            require(ty == 5 and n["symbol"] == -1 and n["integer"] == (26 if op == "+=" else 34),
                     "expected built-in i64 field addition")
             self.arithmetic = True
             value = f"G.Compute{{S.Plus{{}}, False{{}}, G.Member{{{slot}n, {key}n}}, {value}}}"
@@ -2473,9 +2478,10 @@ class Projection:
             value = f"G.Binary{{S.{tag}{{}}, G.Member{{{slot}n, {key}n}}, {value}}}"
         return f"G.Update{{{slot}n, {key}n, {value}}}"
 
-    def edit_column(self, action, token, field, scope, slot):
-        """A store through the unique mutable borrow changes one existing row."""
-        index = row(self.nodes, field["left"])
+    def edit_column(self, action, token, field, index, scope, slot):
+        """A store through the unique mutable borrow changes one existing row.
+        The element of an integer table is its own row."""
+        element = field["id"] == index["id"]
         value = row(self.nodes, action["right"])
         merge = action["integer"] == 32 and token["text"] == "|="
         mark = merge and field["type_id"] == 8
@@ -2484,7 +2490,7 @@ class Projection:
         require(slot in self.editable and action["symbol"] == -1 and (plain or mark or union)
                 and field["coerced_type"] == field["captures"] == -1
                 and index["third"] == -1, "expected an i32, u32 or i64 column assignment")
-        base, table = self.row_index(index, scope)
+        base, table = self.row_index(index, scope, scalar=element)
         owner = row(self.nodes, index["left"])
         if owner["kind"] == 18:
             owner = row(self.nodes, owner["left"])
@@ -2496,7 +2502,11 @@ class Projection:
                 and row(self.types, owner["type_id"])["flags"] == 0, "write outside exclusive table")
         self.edits.setdefault(slot, set()).add(key)
         table["revise"] = True
-        column = self.observe_column(field, table)
+        if element:
+            column = 0
+            table["columns"] = [{"name": "value", "type": field["type_id"], "offset": 0, "ordinal": 0}]
+        else:
+            column = self.observe_column(field, table)
         i = self.row_key(index, scope)
         if merge:
             require(row(self.nodes, index["right"])["kind"] == 17, "expected an immutable index expression")

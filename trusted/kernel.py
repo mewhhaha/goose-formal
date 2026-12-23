@@ -494,7 +494,7 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
     elif ((outer["kind"], outer["size"], outer["array_kind"], outer["count"]) == (6, 8, 5, -1)
           and outer["flags"] in (0, 4)):
         mode, array = ("slice" if outer["flags"] else "mutable"), outer
-        if mode == "mutable" and types[outer["element"]]["kind"] != 8:
+        if mode == "mutable" and types[outer["element"]]["kind"] != 8 and outer["element"] not in (4, 5, 8, 9):
             raise ValueError("invalid mutable row type")
     else:
         raise ValueError("invalid table reference")
@@ -661,6 +661,8 @@ def scalar_store(action, member, nodes, tokens):
         return False
     if op == "--":
         return ty in (5, 9) and action["right"] == -1
+    if op == "++":
+        return ty == 5 and action["right"] == -1 and action["integer"] == 34
     if action["right"] == -1 or nodes[action["right"]]["type_id"] != ty:
         return False
     return (op == "=" and action["integer"] == 36 and ty in (1, 5, 6, 9)
@@ -711,9 +713,11 @@ def stored_fields(capture):
         member = nodes[action["left"]]
         if member["kind"] == 17 and member["symbol"] in locals_:
             continue
-        if action["symbol"] != -1 or member["kind"] != 21:
+        if action["symbol"] != -1 or member["kind"] not in (21, 22):
             raise ValueError("invalid assignment to an exclusive record")
-        index = nodes[member["left"]]
+        # The element of an integer table is its own row.
+        element = member["kind"] == 22
+        index = member if element else nodes[member["left"]]
         if index["kind"] == 18:
             if not scalar_store(action, member, nodes, tokens) or not owned(member):
                 raise ValueError("invalid field assignment to an exclusive record")

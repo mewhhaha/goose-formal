@@ -2035,6 +2035,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     case Sub64{} Push{Long{b}, Push{Pattern{+xs}, s}}:
       push(Bool.pick(Slot,Nat.is_eq(B.width(xs),64n),
         compare(Sub64{},B.value(xs),b,m),Unknown{}),ls,s,state)
+    case Or64{} Push{Power{bits}, Push{Long{v}, s}}:
+      Run{ls, Push{Long{B.value(B.union(B.digits(64n,v),B.unit64(bits)))}, s}, state}
     case And64{} Push{Power{bits}, Push{Long{v}, s}}:
       Run{ls, Push{Long{B.single(bits,v)}, s}, state}
     case And32{} Push{Small{mask}, Push{Full32{x}, s}}:

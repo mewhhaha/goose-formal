@@ -485,6 +485,12 @@ states which records a path leaves unchanged. Early returns yield the
 records at that point. Later statements are repeated after each branch
 that can return or that writes several records.
 
+The [bounds sink](../examples/optimizer/bound_proven/LAWS.bend) stores a
+node index into an `i64` slice of one record or flags the node in the
+other. The element of an integer slice is its own row, at column zero.
+Only a full slice of the sink leaves both the slice and the node alone
+and requests a serial pass.
+
 The kernel rebuilds the list's roles from the archive. Each assignment
 must reach its field or row through a parameter of the record it
 changes. All record parameters must refer to different structs. A callee

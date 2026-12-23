@@ -96,6 +96,8 @@
   {"function": "opt_sym_immutable", "module": "optimizer.goose", "proofs": "tables/facts"},
   {"function": "opt_is_index_var", "module": "optimizer.goose", "proofs": "tables/facts"},
   {"function": "opt_bound_stopped", "module": "optimizer.goose", "proofs": "records/stopped"},
+  {"function": "opt_bound_proven", "module": "optimizer.goose", "proofs": "optimizer/bound_proven",
+   "contracts": "optimizer/bound_proven/conditions.json"},
   {"function": "opt_pool_path", "module": "optimizer.goose", "proofs": "records/pool_path", "contracts": "records/pool_path/conditions.json"},
   {"function": "opt_add_safe", "module": "optimizer.goose", "proofs": "optimizer/overflow"},
   {"function": "opt_sub_safe", "module": "optimizer.goose", "proofs": "optimizer/overflow"},
