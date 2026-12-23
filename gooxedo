@@ -19,7 +19,7 @@ import checkpoints
 import proof_paths
 import proof_search
 import proof_writers
-from tools import ci_timing
+from tools import ci_timing, extractor
 from trusted import bend as elaborator, modulecheck, syntax
 from trusted.capture import Selector, capture_root, replay_rows
 from trusted.contracts import describe, read_contracts, render, return_value, unique_keys
@@ -31,6 +31,7 @@ from trusted.wasm import decode
 
 ROOT = Path(__file__).resolve().parent
 BUILD = ROOT / "build"
+# The fixed CI tool bundle and regression gate independently bind Clang.
 EXTRACT = BUILD / "extract"
 LOCAL_COMPILER = ROOT.parent / "goose-to-wasm/build/bin/goosew"
 SEMANTICS = ("Semantics.bend", "Goose.bend", "Refine.bend")
@@ -354,10 +355,11 @@ def survey(source, tree, level, machine, library=False):
 @ci_timing.phase("extract-compile")
 def extract_many(source, requests, optimization, archive=None, tree=None, complete=True, library=False, hosted_pages=None):
     goosew, tool = compiler()
-    run("make", "-s", "build/extract", f"GOOSEW={goosew}", cwd=ROOT)
     targets = [(r.module or source).resolve() for r in requests]
     initial = {p: digest(p.read_bytes()) for p in {source.resolve(), *targets}}
     options, flags, ir = checked_ir(goosew, source, optimization, library, hosted_pages)
+    command = extractor.command(len(ir))
+    run("make", "-s", command[0].relative_to(ROOT), f"GOOSEW={goosew}", cwd=ROOT)
     tables = json.loads(ir)
     lookup = Selector(tables)
     paths = [Path(p).resolve() for p in tables["sources"]]
@@ -373,8 +375,9 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
     if archive:
         modulecheck.require_selection(tables, map(int, selectors[1::2]), tree, complete)
         (archive / "Checked.json").write_bytes(ir)
+    extractor_sha = digest(command[0].read_bytes())
     try:
-        models = run(EXTRACT, *selectors, data=ir).split(b"\0")
+        models = run(*command, *selectors, data=ir).split(b"\0")
     except ValueError as error:
         if len(requests) != 1:
             raise
@@ -382,6 +385,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
         token = tables["tokens"][root["token"]]
         where = f"{targets[0]}:{token['line']}:{token['column']}"
         raise ValueError(f"{where}: {requests[0].function}: {error}") from error
+    compare(extractor_sha, digest(command[0].read_bytes()), "extractor during execution")
     if len(models) != len(requests) or not all(models):
         raise ValueError("extractor did not return one model per function")
     # Resolve links for selection and content checks, but retain the compiler's
@@ -406,7 +410,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
             bindings = checked_indices(tables, module, json.loads(summary.read_text()))
     shared = {
         "source": str(source), "sources_sha256": inputs, "goosew": tool, "flags": flags,
-        "ir_sha256": digest(ir), "extractor_sha256": digest(EXTRACT.read_bytes()),
+        "ir_sha256": digest(ir), "extractor_sha256": extractor_sha,
     }
     results = []
     for request, index, model, captured in zip(requests, indices, models, checked):

@@ -2807,6 +2807,9 @@ def contract_checks(work, advance, cursor):
 
 
 def direct_call_checks(work, module, gate):
+    sys.path.insert(0, str(ROOT))
+    from tools import extractor
+    sys.path.pop(0)
     # A dispatch flag overrides a perfectly plausible symbol link. A
     # non-function symbol cannot identify a statically called declaration.
     rows = module.parent / f"function-{gate['root']}" / "CheckedRows.json"
@@ -2822,7 +2825,7 @@ def direct_call_checks(work, module, gate):
                 next(s for s in ir["symbols"] if s["id"] == call["symbol"])["flags"] &= ~1
             data = json.dumps(ir, separators=(",", ":")).encode()
             if path.name == "Checked.json":
-                check = subprocess.run([ROOT / "build/extract", "gate", str(gate["root"])],
+                check = subprocess.run([*extractor.command(len(data)), "gate", str(gate["root"])],
                                        input=data, capture_output=True)
                 if not check.returncode or b"direct call" not in check.stderr:
                     raise AssertionError(check)

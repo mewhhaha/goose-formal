@@ -8,6 +8,7 @@ import tempfile
 from changes import reject_ir
 import ranked_layout
 import recursive_wasm
+from tools import extractor
 from trusted import capture, kernel, syntax
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -77,7 +78,7 @@ def check(ir, root, checked, binary, indices):
         for library in (ROOT / "src").glob("*.bend"):
             shutil.copyfile(library, path / library.name)
         with checked.open("rb") as source, (path / "Model.bend").open("wb") as out:
-            subprocess.run([ROOT / "build/extract", entry["function"], str(root)], stdin=source,
+            subprocess.run([*extractor.command(checked.stat().st_size), entry["function"], str(root)], stdin=source,
                            stdout=out, check=True, timeout=60)
         code = body.modules(manual_translation=True)["Capture.bend"]
 
