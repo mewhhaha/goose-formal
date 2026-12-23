@@ -2131,14 +2131,14 @@ def audit_inputs(kernel, signature, capture, function, target):
                 or target["calls"].count([target["function_index"], len(root["params"])]) != 2 - bool(queries)):
             raise ValueError("recursive search differs from the source traversal")
     keyed = root.get("keyed")
-    if "keyed" in root and (type(keyed) is not list or not keyed or any(type(k) is not int for k in keyed)
+    if "keyed" in root and (type(keyed) is not list or any(type(k) is not int for k in keyed)
                             or keyed != sorted(set(keyed)) or not projected or root["results"]
                             or link or revision is not None or receiver is not None
                             or any(k in root for k in ("guarded_push", "emission", "row_argument", "walk", "resized",
                                                   "stores", "edit_append", "trace", "extension", "lists"))):
         raise ValueError("invalid update of several tables")
     # Each loop aborts the model if entered and traps in the quoted code.
-    loops = sum(n["kind"] == 28 for n in capture["nodes"]) if keyed is not None else 0
+    loops = sum(n["kind"] == 28 for n in capture["nodes"]) if keyed is not None and "loops" not in root else 0
     if type(root.get("idle_loops", 0)) is not int or root.get("idle_loops", 0) != loops:
         raise ValueError("unlisted growth loop")
     if "pushes" in root and (keyed is None or not root["pushes"] or repr(root["pushes"]) != repr(

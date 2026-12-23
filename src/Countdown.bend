@@ -2,6 +2,7 @@ import Base
 import ./Bounds.bend as A
 import ./ByteCursor.bend as B
 import ./Edges.bend as E
+import ./Enlarge.bend as L
 import ./Positive.bend as P
 import ./Semantics.bend as S
 import ./Signed.bend as Z
@@ -107,3 +108,13 @@ def next(+rest: Nat, +at: Nat, +size: Nat, +small: {Z.high(63n,size) == False{} 
   turn(at,rest,
     %Equal.sym(Nat,Nat.add(at,rest),size,left) : {Z.high(63n,_) == False{} : Bool}
     small)
+
+# A value that passed a test for equality with a constant can be replaced.
+def equal(a: Nat, b: Nat, ok: {Nat.is_eq(a,b) == True{} : Bool}) -> {b == a : Nat}:
+  match a b:
+    case 0n 0n: {==}
+    case 0n 1n+j: Empty.absurd({1n+j == 0n : Nat},L.conflict(ok))
+    case 1n+i 0n: Empty.absurd({0n == 1n+i : Nat},L.conflict(ok))
+    case 1n+i 1n+j:
+      %equal(i,j,ok) : {1n+j == 1n+_ : Nat}
+      {==}

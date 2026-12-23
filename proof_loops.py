@@ -292,6 +292,38 @@ class Loop(Search):
                 return self.counted(left, right, test)
         return super().step(left, right)
 
+    def split(self, left, right, test, kind, cases):
+        """Once a value equals a constant, no other test of that value is open."""
+        if kind == "Bool" and test.name == "Cmp.is__eq" and test.args[0].name == "Nat.cmp":
+            value, constant = test.args[0].args
+            if constant.name == "#" and value.name != "#" and any(
+                    t.name in ("Nat.cmp", "Signed_3a_compare") and t.args[0] == value and t.args[1] != constant
+                    for side in (left, right) for t in terms(side)):
+                return self.settled(left, right, test, value, constant)
+        return super().split(left, right, test, kind, cases)
+
+    def settled(self, left, right, test, value, constant):
+        for side in (left, right):
+            self.text.count(side)
+        goal = self.goal(*(replace(x, test, var("test")) for x in (left, right)))
+        shown, number = self.text.show(value), self.text.show(constant)
+        body = "  match test:\n"
+        for case in (".True", ".False"):
+            sides = [self.simplify(replace(x, test, Term(case))) for x in (left, right)]
+            self.path.append(f"{test.pretty()} = {case[1:]};")
+            if case == ".True" and sides[0] != sides[1]:
+                known = [self.simplify(replace(x, value, constant)) for x in sides]
+                motive = self.goal(*(replace(x, value, var("_")) for x in sides))
+                proof = f"\n      %Count.equal({shown},{number},sure) : {motive}\n      {self.prove(*known)}"
+            else:
+                proof = " " + self.prove(*sides)
+            self.path.pop()
+            body += f"    case {case[1:]}{{}}:{proof}\n"
+        values, facts = self.scope((left, right), body)
+        name = self.helper([*self.binders(values, facts), "+test: Bool",
+                            f"+sure: {{Nat.is_eq({shown},{number}) == test : Bool}}"], goal, body)
+        return call(name, *values, *(n for n, _ in facts), self.text.show(test), "{==}")
+
     def nonnegative(self, side):
         """A test of the condition that a length has a clear sign bit."""
         test, order = [None, *self.chain(side)][-2:]
@@ -420,6 +452,13 @@ class Loop(Search):
 
     def arrive(self, left, right, loops):
         """Use the statement about the loop that both sides run next."""
+        for side in (left, right):
+            for t in terms(side):
+                # An arm can leave an empty block behind the next round. All
+                # arrivals must have the same form.
+                if t.name.startswith(RUN) and t.args[0] == Term(".Wasm_3a_End") and self.last(t) in loops:
+                    fact = f"Frames.ended({', '.join(map(self.text.show, (t.args[1], t.args[2], t.args[5])))})"
+                    return self.rewrite(left, right, t, t.args[1], fact)
         rounds = loops[0].args[0]
         loops = [t for t in loops if t.args[0] == rounds]
         key = tuple(t.name if t.name.startswith("Model") else Term(t.name, t.args[1:]) for t in loops)
@@ -598,6 +637,11 @@ def present(r: Maybe<&2,Bool>) -> Bool:
   match r:
     case Some{_}: True{}
     case None{}: False{}
+
+def finished(v: S.Value) -> Bool:
+  match v:
+    case S.Good{_}: True{}
+    case _: False{}
 """
 HELPERS = """
 def excluded(b: Bool) -> Rec.Yes(Rec.unless(b,True{})):
@@ -605,6 +649,11 @@ def excluded(b: Bool) -> Rec.Yes(Rec.unless(b,True{})):
     case True{}: {==}
     case False{}: {==}
 
+def allows(+v: S.Value, ok: {v == S.bit(True{}) : S.Value}) -> Rec.Yes(flag(v)):
+  %Equal.sym(S.Value,v,S.bit(True{}),ok) : Rec.Yes(flag(_))
+  {==}
+"""
+ANSWERS = """
 def given(+r: Maybe<&2,Bool>, +b: Bool, on: Rec.Yes(b), ok: Rec.Yes(Rec.unless(present(r),Bool.not(b)))) ->
   (&a: Bool -> {r == Some{a} : Maybe<&2,Bool>}):
   match r b:
@@ -616,10 +665,19 @@ def answered(+r: Maybe<&2,Bool>, ok: Rec.Yes(present(r))) -> (&a: Bool -> {r == 
   match r:
     case Some{+a}: (a,{==})
     case None{}: Empty.absurd((&a: Bool -> {None{} == Some{a} : Maybe<&2,Bool>}),Rec.never(ok))
+"""
+RECORDS = """
+def given(+r: S.Value, +b: Bool, on: Rec.Yes(b), ok: Rec.Yes(Rec.unless(finished(r),Bool.not(b)))) ->
+  (&a: S.Atom -> {r == S.Good{a} : S.Value}):
+  match r b:
+    case S.Good{+a} _: (a,{==})
+    case S.Fault{} True{}: Empty.absurd((&a: S.Atom -> {S.Fault{} == S.Good{a} : S.Value}),Rec.never(ok))
+    case S.Fault{} False{}: Empty.absurd((&a: S.Atom -> {S.Fault{} == S.Good{a} : S.Value}),Rec.never(on))
 
-def allows(+v: S.Value, ok: {v == S.bit(True{}) : S.Value}) -> Rec.Yes(flag(v)):
-  %Equal.sym(S.Value,v,S.bit(True{}),ok) : Rec.Yes(flag(_))
-  {==}
+def answered(+r: S.Value, ok: Rec.Yes(finished(r))) -> (&a: S.Atom -> {r == S.Good{a} : S.Value}):
+  match r:
+    case S.Good{+a}: (a,{==})
+    case S.Fault{}: Empty.absurd((&a: S.Atom -> {S.Fault{} == S.Good{a} : S.Value}),Rec.never(ok))
 """
 
 
@@ -658,8 +716,8 @@ def propose(bend, run, source_folder, modules, model, capture, contracts, expect
     """Write PROOF.bend and BACKEND.bend for a query with loops."""
     if contracts and contracts.calls or expected is not None:
         raise Unsupported("a loop with call conditions or an expected result needs a manual proof")
-    if not capture.predicate:
-        raise Unsupported("expected a loop that answers true or false")
+    if not capture.predicate and capture.results:
+        raise Unsupported("expected a loop that answers true or false, or changes a record")
     book, types = inspect(bend, run, source_folder, modules, model)
     with _reduction_lock:
         limit = sys.getrecursionlimit()
@@ -706,13 +764,15 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
     inputs = Term("Capture_3a_inputs", values)
     source = lambda policy: Term("Goose_3a_eval", (Term("Capture_3a_tree"), inputs, policy))
     model = Term("Model_3a_run", values)
-    present = Term("present", (model,))
+    kind, answer = (("Maybe<&2,Bool>", lambda v: Term("Semantics_3a_predicate", (v,))) if capture.predicate else
+                    ("S.Value", lambda v: v))
+    present = Term("present" if capture.predicate else "finished", (model,))
     condition = contracts.scope["entry"]["requires"] if contracts and contracts.entry else None
     total = present
     if condition:
         allowed = Term("flag", (Term("Goose_3a_eval", (Term("Requires_3a_entry"), inputs, exact)),))
         total = Term(UNLESS, (present, Term("Bool.not", (allowed,))))
-    same = induct(plan, "same", params, model, Term("Semantics_3a_predicate", (source(exact),)), "Maybe<&2,Bool>")
+    same = induct(plan, "same", params, model, answer(source(exact)), kind)
     answers = induct(plan, "answers", params, total, Term(".True"), "Bool")
     repeat = "".join(f"  +{p} = {p}\n" for p in params)
     law = "Safety.total" if supplied_laws else "L.defined"
@@ -722,6 +782,9 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
     entry = f"G.eval(Requires.entry(),C.inputs({names}),S.Exact{{}})"
     result = (f"given(M.run({names}),flag({entry}),allows({entry},ok),answers({names}))" if condition else
               f"answered(M.run({names}),answers({names}))")
+    evaluated = f"G.eval(C.tree(),C.inputs({names}),S.Exact{{}})"
+    if capture.predicate:
+        evaluated = f"S.predicate({evaluated})"
     script = "\n".join([
         IMPORTS + """import ./Query.bend as Q
 import ./Guard.bend as H
@@ -730,11 +793,11 @@ import ./Model.bend as M
 import ./Capture.bend as C
 import ./Safety.bend as Safety
 import ./LAWS.bend as L
-""" + ("import ./Requires.bend as Requires\n" if condition else "") + EXTRA + HELPERS, same, answers, f"""
+""" + ("import ./Requires.bend as Requires\n" if condition else "") + EXTRA + HELPERS + (ANSWERS if capture.predicate else RECORDS), same, answers, f"""
 def {law}({given}):
 {repeat}  {result}
 
-{alias}def translation({formal}) -> {{M.run({names}) == S.predicate(G.eval(C.tree(),C.inputs({names}),S.Exact{{}})) : Maybe<&2,Bool>}}:
+{alias}def translation({formal}) -> {{M.run({names}) == {evaluated} : {kind}}}:
   same({names})
 """, *([proof_search.witness(capture, list(params), condition)] if condition else [])])
     if target is None:
@@ -750,6 +813,8 @@ def {law}({given}):
     return script, IMPORTS + f"""import ./Target.bend as T
 import ./Capture.bend as C
 import ./Guard.bend as H
+import ./Countdown.bend as Count
+import ./LoopFrames.bend as Frames
 
 {runs}
 
