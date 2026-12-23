@@ -383,6 +383,27 @@ fn projected(ir: IR, ty: i64) -> bool {
     return t.kind == 8 && t.flags == 0;
 }
 
+// A plain record passed by value is read like a borrowed one. A whole
+// row that is only appended stays a list of cells.
+fn value_record(ir: IR, ty: i64) -> bool {
+    if ty < 0 { return false; }
+    let t = ir.types[ty];
+    return t.kind == 8 && t.flags == 0 && t.declaration >= 0 && (ir.nodes[t.declaration].flags & F_ROOT) == 0;
+}
+
+fn appended_record(ir: IR, f: Node, param: Node) -> bool {
+    if param.next >= 0 || f.first < 0 || ir.nodes[f.first].next < 0 || f.right < 0 ||
+       ir.nodes[ir.nodes[f.first].next].next >= 0 { return false; }
+    let first = ir.nodes[f.right].first;
+    if first < 0 || ir.nodes[first].next < 0 { return false; }
+    return push_builtin(ir, ir.nodes[ir.nodes[first].next]);
+}
+
+fn read_value(ir: IR, f: Node, param: Node) -> bool {
+    return param.kind == N_PARAM && value_record(ir, param.ty) && f.left >= 0 &&
+           !appended_record(ir, f, param);
+}
+
 // A table field stores an embedded or borrowed array header or a packed
 // slice. Integer elements occupy column zero of one-word rows. Byte
 // arrays also support read-only views of bounded intervals.
@@ -421,7 +442,7 @@ fn row_type(ir: IR, ty: i64) -> i64 {
 // type. Resolve the actual binding by symbol, including reborrows.
 fn record_local(c: Context, arg: Node) -> i64 {
     let ir = c.ir;
-    if arg.kind == N_NAME && arg.coerced < 0 && projected(ir, arg.ty) {
+    if arg.kind == N_NAME && arg.coerced < 0 && (projected(ir, arg.ty) || value_record(ir, arg.ty)) {
         var id = c.function.first;
         var slot = 0;
         while id >= 0 {
@@ -497,12 +518,13 @@ fn member(c: Context, n: Node, work: Work&, table: bool = false) -> i64, i64 {
     let ir = c.ir;
     if n.kind != N_MEMBER || c.function.first < 0 || n.left < 0 { reject(ir, n, "expected record member"); }
     let base = ir.nodes[n.left];
-    if base.kind != N_UNARY || base.integer != 23 || base.coerced >= 0 || base.left < 0 {
+    let value = base.kind == N_NAME && value_record(ir, base.ty);
+    if !value && (base.kind != N_UNARY || base.integer != 23 || base.coerced >= 0 || base.left < 0) {
         reject(ir, n, "expected dereferenced record");
     }
-    let arg = ir.nodes[base.left];
+    let arg = if value { base } else { ir.nodes[base.left] };
     let slot = record_local(c, arg);
-    if base.ty != ir.types[arg.ty].element { reject(ir, base, "wrong record type"); }
+    if !value && base.ty != ir.types[arg.ty].element { reject(ir, base, "wrong record type"); }
     var ordinal = 0;
     var id = ir.types[base.ty].first;
     while id >= 0 {
@@ -1941,7 +1963,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                 } else if mutates && edits(ir, f) && embedded(ir, ir.nodes[arg_id]) {
                     let slot, key = embedded_record(c, ir.nodes[arg_id], work);
                     out.append(str("S.member(v", slot, ", ", key, "n)"));
-                } else if projected(ir, ir.nodes[param_id].ty) {
+                } else if projected(ir, ir.nodes[param_id].ty) || read_value(ir, f, ir.nodes[param_id]) {
                     out.append(str("v", record_local(c, ir.nodes[arg_id])));
                 } else if arg_id == guarded {
                     emit_sum(c, ir.nodes[arg_id], work, out);
@@ -8537,8 +8559,8 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
     var ends: i64[>..] = [];
     while id >= 0 {
         let ty = ir.nodes[id].ty;
-        if projected(ir, ty) && !writer(ir, f) {
-            i = record_inputs(ir, ir.types[ty].element, fields, byte_field, memory, i, out, records, trace);
+        if projected(ir, ty) && !writer(ir, f) || read_value(ir, f, ir.nodes[id]) {
+            i = record_inputs(ir, if value_record(ir, ty) { ty } else { ir.types[ty].element }, fields, byte_field, memory, i, out, records, trace);
             ends.push(records.len);
         }
         id = ir.nodes[id].next;
@@ -8549,7 +8571,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
     while id >= 0 {
         let ty = ir.nodes[id].ty;
         if id != f.first { args.append(", "); }
-        if projected(ir, ty) && !writer(ir, f) {
+        if projected(ir, ty) && !writer(ir, f) || read_value(ir, f, ir.nodes[id]) {
             args.append(records[copied..ends[taken]]);
             copied = ends[taken];
             taken += 1;

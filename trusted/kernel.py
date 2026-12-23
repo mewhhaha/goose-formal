@@ -9,8 +9,9 @@ import shutil
 import subprocess
 
 from . import reference, slots
-from .capture import (TYPES, called_queries, leaves, loop_budgets, nested_entry, nested_field, nested_queries,
-                      record_positions, search_parameter, value_positions, walk_parameter, walk_parameters)
+from .capture import (TYPES, WRITES, by_value, called_queries, leaves, loop_budgets, nested_entry, nested_field,
+                      nested_queries, read_only, record_positions, search_parameter, value_positions, walk_parameter,
+                      walk_parameters)
 from .contracts import read_contracts, render, return_value
 from .layout import aggregate_loops, audit_layout, describe, layout
 
@@ -1193,7 +1194,7 @@ def embedded_record(capture, parent, ordinal, components, nodes, tokens):
     used = [n for n in nodes.values() if n["kind"] == 21 and n["symbol"] == field["id"]]
     if (item["flags"] or item["storage"] or decl["kind"] != 5 or decl["type_id"] != item["id"]
             or decl["first"] != item["first"] or decl["flags"] & (1 << 43) or "frame_offsets" in parent
-            or item["id"] == parent["element"] or parent["name"].startswith("const ")
+            or item["id"] == parent["element"] or read_only(parent)
             or tuple(ref[k] for k in ("kind", "element", "size", "flags", "storage")) != (7, item["id"], 4, 0, 0)
             or saved["element"] != item["id"] or saved["declaration"] != decl["id"]
             or saved["name"] != tokens[decl["token"]] + "&"
@@ -1299,7 +1300,7 @@ def audit_extension(capture):
     tokens = {t["id"]: t["text"] for t in capture["tokens"]}
     types = {t["id"]: t for t in capture.get("components", [])}
     if (set(plan) != {"table", "count", "helper", "call"} or not record or "others" in record
-            or record["name"].startswith("const ") or root["results"] or root["params"] != [record["id"], 5]
+            or read_only(record) or root["results"] or root["params"] != [record["id"], 5]
             or any(k in root for k in ("revision", "receiver", "guarded_push", "emission", "link", "append_field", "edit_append", "trace", "resized", "stores",
                                   "walks", "writer", "output", "product", "row_argument", "fold", "descent", "lists"))
             or root["reference"] is not None
@@ -1569,7 +1570,7 @@ def audit_inputs(kernel, signature, capture, function, target):
     if projected:
         records = [projected, *projected.get("others", [])]
         positions = record_positions(root)
-        writable = [i for i, layout in enumerate(records) if not layout["name"].startswith("const ")]
+        writable = [i for i, layout in enumerate(records) if not read_only(layout)]
         # A void update names its output only when the choice is not unique.
         # A Boolean query always names the record paired with its answer.
         if receiver is not None and (receiver not in writable or not root["results"] and len(writable) < 2):
@@ -1581,6 +1582,14 @@ def audit_inputs(kernel, signature, capture, function, target):
                 or not root["results"] and receiver is None and not stores and len(writable) != (2 if link == "list" else 1)
                 or any("others" in r for r in records[1:])):
             raise ValueError("invalid projected record argument")
+        # Nothing may write beside a record passed by value. Its address can
+        # be that of the caller's own row.
+        for layout in records:
+            if by_value(layout) == layout["name"].endswith("&"):
+                raise ValueError("a record's name differs from how it is passed")
+        if any(map(by_value, records)) and (not root["results"] or any(
+                k in fn for fn in capture["functions"] for k in WRITES)):
+            raise ValueError("expected no writes beside a record passed by value")
         changed = stored_fields(capture) if stores else None
         for position, layout in enumerate(records):
             projected_fields(capture, layout, changed if stores and position in stores else None)
@@ -1610,13 +1619,13 @@ def audit_inputs(kernel, signature, capture, function, target):
                 raise ValueError("invalid append beside a mutable slice")
             if slice_edit and (root["results"] or sum("table" in f for f in fields) != 1 + ("edit_append" in root)):
                 raise ValueError("invalid mutable slice profile")
-            if (len(records) != 1 or records[0]["name"].startswith("const ") or writes != [revision]
+            if (len(records) != 1 or read_only(records[0]) or writes != [revision]
                     or [f["ordinal"] for f in fields if f.get("table", {}).get("append")] != appended
                     or any(t not in TYPES or t == 12 for t in params[len(fields):])):
                 raise ValueError("invalid existing-row layout")
         grown = [f["ordinal"] for f in fields if f.get("table", {}).get("grow")]
         if grown != (resized or []) or (resized is not None and (
-                len(records) != 1 or records[0]["name"].startswith("const ") or len(grown) != len(fields)
+                len(records) != 1 or read_only(records[0]) or len(grown) != len(fields)
                 or any(t not in TYPES or t == 12 for t in params[len(fields):]))):
             raise ValueError("invalid enlarged array layout")
         lists = [f["offset"] for f in fields if f["ordinal"] in links]
@@ -1625,7 +1634,7 @@ def audit_inputs(kernel, signature, capture, function, target):
         if link:
             table = fields[0].get("table", {}) if fields else {}
             if (len(groups[0][1]) != 1 or not table or root["params"][-1] != 5
-                    or any(r["name"].startswith("const ") for r in records)):
+                    or any(read_only(r) for r in records)):
                 raise ValueError("invalid list link receiver")
             columns = [(c["offset"], c["type"]) for c in table["columns"]]
             if link == "cells":
@@ -1827,7 +1836,7 @@ def audit_inputs(kernel, signature, capture, function, target):
         mutable = ((not root["results"] or receiver is not None) and not root.get("guarded_push") and not emission
                    and not (link and position == 0) and (revision is None or slice_edit)
                    and receiver in (None, position) and (not stores or position in stores)
-                   and not records[position]["name"].startswith("const "))
+                   and not read_only(records[position]))
         value = "Semantics_3a_blank"
         if trace is not None:
             value = f"(Semantics_3a_put {nat(trace, 8191)} (Semantics_3a_bit (.True, ())) {value})"
