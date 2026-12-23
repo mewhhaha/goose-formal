@@ -1094,6 +1094,21 @@ def short_cells(table: Value, key: Nat) -> Value:
     case _:
       Fault{}
 
+# The rows whose i32 cell has its sign bit set.
+def negative_rows(xs: List<&2,List<&2,Nat>>, +key: Nat) -> Nat:
+  match xs:
+    case Nil{}:
+      0n
+    case row <> more:
+      Nat.add(Bool.pick(Nat,Z.high(31n,cell(row,key)),1n,0n),negative_rows(more,key))
+
+def negatives(table: Value, key: Nat) -> Value:
+  match table:
+    case Good{Table{xs}}:
+      word(negative_rows(xs,key))
+    case _:
+      Fault{}
+
 # A link may name any row of the target, in either direction. Only a
 # negative link has no row.
 def targets(xs: List<&2,List<&2,Nat>>, +key: Nat, +narrow: Bool, +limit: Nat) -> Bool:

@@ -481,6 +481,13 @@ def condition(expr, args):
             return "bit", ("G.Search", *table[1:], *column, *compared, args[name][1], start)
         gate = row_test(test, args, expr[1])
         return "bit", ("G.Chain", *table[1:], *column, gate, start)
+    if op == "negatives":
+        require(len(expr) == 3, "negatives expects a table and a column")
+        domain, table = condition(expr[1], args)
+        require(domain == "table" and table[0] == "G.Member", "negatives expects an observed table")
+        column, signed = link_column(args, expr[1], expr[2])
+        require(signed == ("True",), "negatives expects a signed i32 column")
+        return "i64", ("G.Negatives", *table[1:], column)
     if op == "below":
         require(len(expr) == 4, "below expects a table, a column and an i64 limit")
         domain, table = condition(expr[1], args)
@@ -694,6 +701,8 @@ def describe(expr):
     if op == "valid-views":
         tab, lo, hi, data = operands
         return f"valid_views({tab}.{lo}, {tab}.{hi}, {data})"
+    if op == "negatives":
+        return f"negatives({operands[0]}.{operands[1]})"
     if op == "short-cells":
         return f"short_cells({operands[0]}.{operands[1]})"
     if op == "valid-runs":
