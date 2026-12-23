@@ -10,7 +10,8 @@ import subprocess
 
 from . import reference, slots
 from .capture import (TYPES, called_queries, leaves, limited_queries, loop_budgets, nested_entry, nested_field,
-                      nested_queries, query_bound, search_parameter, slice_tables, walk_parameter, walk_parameters)
+                      nested_queries, query_bound, record_positions, search_parameter, slice_tables, value_positions,
+                      walk_parameter, walk_parameters)
 from .contracts import read_contracts, render, return_value
 from .layout import Reader, aggregate_loops, audit_layout, describe, layout, skip_body
 
@@ -1931,6 +1932,7 @@ def audit_inputs(kernel, signature, capture, function, target):
         params = [12, *(12 if t == writer.get("slice_id") else t for t in params[1:])]
     if projected:
         records = [projected, *projected.get("others", [])]
+        positions = record_positions(root)
         writable = [i for i, layout in enumerate(records) if not layout["name"].startswith("const ")]
         # A void update names its output only when the choice is not unique.
         # A Boolean query always names the record paired with its answer.
@@ -1939,7 +1941,7 @@ def audit_inputs(kernel, signature, capture, function, target):
         if stores and (not set(stores) <= set(writable)
                        or any(len({r[key] for r in records}) != len(records) for key in ("id", "element"))):
             raise ValueError("invalid written record index")
-        if (ref or writer or not memory or params[:len(records)] != [r["id"] for r in records]
+        if (ref or writer or not memory or [params[i] for i in positions] != [r["id"] for r in records]
                 or not root["results"] and receiver is None and not stores and len(writable) != (2 if link == "list" else 1)
                 or any("others" in r for r in records[1:])):
             raise ValueError("invalid projected record argument")
@@ -1955,10 +1957,14 @@ def audit_inputs(kernel, signature, capture, function, target):
             embedded.append(inner)
             groups.append((len(fields), observed))
             fields.extend(observed)
+        if positions != list(range(len(records))) and any(
+                k in root for k in ("revision", "resized", "extension", "guarded_push", "append_field", "descent",
+                                    "descent_query", "fold", "nest", "link", "emission", "row_argument")):
+            raise ValueError("expected a leading record for a table update")
         if stores and any("append" in table or "grow" in table or "revise" in table and i not in stores
                           for i, (_, group) in enumerate(groups) for f in group for table in [f.get("table", {})]):
             raise ValueError("invalid table write beside several records")
-        params = [field["type"] for field in fields] + params[len(records):]
+        params = [field["type"] for field in fields] + [params[i] for i in value_positions(root)]
         if revision is not None:
             writes = [f["ordinal"] for f in fields if f.get("table", {}).get("revise")]
             slice_edit = any(f.get("table", {}).get("mode") == "mutable" for f in fields)
@@ -2200,6 +2206,7 @@ def audit_inputs(kernel, signature, capture, function, target):
         a = image["address"]
         frame = constructor("Wasm_3a_ImageAt", nat(a & 127), nat(a >> 7 & 127),
                             nat(a >> 14), f"x{next_table + pos}", vector(map(nat, image["bytes"])), frame)
+    bound = {}
     for position, (first, observed) in enumerate(groups):
         mutable = ((not root["results"] or receiver is not None) and not root.get("guarded_push") and not emission
                    and not (link and position == 0) and (revision is None or slice_edit)
@@ -2263,12 +2270,13 @@ def audit_inputs(kernel, signature, capture, function, target):
         if embedded[position]:
             key = nat(embedded[position]["ordinal"], 8191)
             value = f"(Semantics_3a_put {key} {value} Semantics_3a_blank)"
-        env = constructor("Goose_3a_Bind", nat(position), value, env)
+        env = constructor("Goose_3a_Bind", nat(positions[position]), value, env)
         shape = "Mutable" if mutable else "Record"
         address = constructor("Wasm_3a_" + shape, f"x{record + position}", nat(0), cells)
         if stores and mutable:
             address = constructor("Wasm_3a_Owned", nat(stores.index(position)), address)
-        frame = constructor("Wasm_3a_SetAt", nat(position), address, frame)
+        bound[positions[position]] = address
+    values = value_positions(root) if projected else []
     for i, t in enumerate(params):
         if i in addresses:
             ty = "(List -.Q2 -Nat)" if fields[i]["table"]["row"] == 6 else ROWS
@@ -2373,9 +2381,11 @@ def audit_inputs(kernel, signature, capture, function, target):
             slot = constructor("Wasm_3a_DirectSlice", pointer, f"(Semantics_3a_count {name})", name)
         if link == "cells" and i in (1, 2):
             slot = constructor("Wasm_3a_RefWord", f"x{record+i}", nat(8 * (i - 1)), name)
-        index = nat(i - int(bool(ref) and i > 1) + len(groups) - len(fields))
-        env = constructor("Goose_3a_Bind", index, value, env)
-        frame = constructor("Wasm_3a_SetAt", index, slot, frame)
+        index = values[i - len(fields)] if projected else i - int(bool(ref) and i > 1)
+        env = constructor("Goose_3a_Bind", nat(index), value, env)
+        bound[index] = slot
+    for index, slot in sorted(bound.items()):
+        frame = constructor("Wasm_3a_SetAt", nat(index), slot, frame)
     input_definition(kernel, "Capture", formals, "Goose_3a_Env", env)
     if target is not None:
         pointers_end = next_table if projected else record + int(bool(ref or offset_ref or word_cell))

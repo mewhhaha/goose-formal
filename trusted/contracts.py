@@ -7,7 +7,7 @@ The kernel audit checks the exact definitions against these terms.
 from dataclasses import dataclass
 import json
 
-from .capture import projected_records
+from .capture import projected_records, record_positions
 
 
 BINARY = {"&&": "And", "||": "Or", "==": "Eq", "!=": "Ne",
@@ -696,7 +696,7 @@ def unique_keys(items):
 
 def argument_types(fn, params, capture):
     args = {}
-    records = projected_records(fn)
+    records = dict(zip(record_positions(fn), projected_records(fn)))
     # Two types can share a name, so find a slice's columns by type ID.
     rows = {item["id"]: item["table"] for item in fn.get("row_slices", [])}
     for position, param in enumerate(params):
@@ -718,7 +718,7 @@ def argument_types(fn, params, capture):
         args[param["name"]] = (kind, param["slot"])
         for col in table["columns"] if table else []:
             args[(param["name"], col["name"])] = (SCALAR_DOMAINS[col["type"]], col["ordinal"])
-        if position < len(records) and ty == records[position]["name"]:
+        if position in records and ty == records[position]["name"]:
             for field in records[position]["observed"]:
                 member = (param["name"], field["name"])
                 require(member not in args, "ambiguous projected field")

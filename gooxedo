@@ -807,7 +807,8 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             "and successful allocation of the appended bytes is possible.")
     for i, layout in enumerate(captured.records):
         description = described(layout)
-        position = "leading" if not i else f"parameter {i + 1}"
+        place = captured.record_positions[i]
+        position = "leading" if not place else f"parameter {place + 1}"
         receipt["assumptions"].append(
             f"The {position} {layout['name']} reference is live, stable and correctly typed "
             f"throughout the call. Its projected inputs in declaration order are {description or 'empty'}.")
@@ -898,7 +899,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 "are pairwise disjoint. The table header is disjoint from the payload and endpoints. "
                 "The result pairs the complete table with the final endpoint values in declaration order.")
         elif captured.stores:
-            names = ", ".join(str(i + 1) for i in captured.stores)
+            names = ", ".join(str(captured.record_positions[i] + 1) for i in captured.stores)
             receipt["assumptions"].append(
                 f"Record parameters {names} are exclusive. Their fields, table headers and table contents are "
                 "pairwise disjoint and disjoint from every other input. Table lengths are unchanged. "
@@ -906,9 +907,10 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 "including records that a path leaves unchanged.")
         elif (not captured.results or captured.receiver is not None) and len(captured.records) > 1:
             if captured.receiver is None:
-                writable, = [i for i, r in enumerate(captured.records, 1) if not r["name"].startswith("const ")]
+                writable, = [i for i, r in enumerate(captured.records) if not r["name"].startswith("const ")]
             else:
-                writable = captured.receiver + 1
+                writable = captured.receiver
+            writable = captured.record_positions[writable] + 1
             receipt["assumptions"].append(
                 f"Record parameter {writable} is writable and disjoint from every other input, "
                 "including the headers and contents of any observed tables. "

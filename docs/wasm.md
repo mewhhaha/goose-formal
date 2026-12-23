@@ -694,13 +694,25 @@ It quantifies over arbitrary bytes before the record and on both sides of
 the field. Canonical booleans occupy one byte. Alignment is unnecessary for
 Wasm integer loads.
 
-Read-only calls can have several leading record references. Each has
+A function can have several record references, between and behind its
+other parameters. Each has
 a separate Wasm local and a symbolic base address. The proof of a load
 uses the fields of the record that produced its address. The [example](../examples/records/overlap)
 checks both direct and inlined calls with two same-typed arguments.
 The ABI proof inputs include each address independently of how many
 fields are observed. If the caller aliases shared references, their
 descriptions of the same memory must agree.
+
+The inputs of the model always list the fields of all records first and
+the other parameters after them. The locals and the arguments of a call
+keep the declared order. The [examples](../examples/record_positions/records.goose)
+read, update and forward records in such positions, and their
+[tests](../tests/record_positions.py) compare real memory and move the
+records to other parameters. Updates of a table, except beside a second
+written record, and an update that is bounded by the length of a byte
+slice still need the record as the first parameter. The compiler's
+`cg_inline_array_receiver` reads a second record behind an `i64`. Its
+proof covers the exact answer for every type table and both type IDs.
 
 ## Record tables
 
@@ -820,7 +832,7 @@ instruction stream, including when a helper call disappears.
 
 A void function taking an exclusive record may update projected fields.
 A Boolean function may do the same and return its answer with the record.
-Exactly one record in the leading group of references is writable.
+Exactly one of its record references is writable.
 Its position follows the parameter list. For example, the watch session
 is the second parameter in both [save](../examples/records/save)
 and [restore](../examples/records/restore), and writable only in save.

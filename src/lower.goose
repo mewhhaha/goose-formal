@@ -214,16 +214,14 @@ fn edit_slot(ir: IR, f: Node) -> i64 {
     var result: i64 = -1;
     while id >= 0 {
         let p = ir.nodes[id];
-        if !projected(ir, p.ty) { break; }
-        if ir.types[p.ty].flags == 0 {
+        if projected(ir, p.ty) && ir.types[p.ty].flags == 0 {
             if result >= 0 {
                 var candidate = f.first;
                 var position = 0;
                 var output = -1;
                 while candidate >= 0 {
                     let r = ir.nodes[candidate];
-                    if !projected(ir, r.ty) { break; }
-                    if ir.types[r.ty].flags == 0 && writes_parameter(ir, f, r.symbol) {
+                    if projected(ir, r.ty) && ir.types[r.ty].flags == 0 && writes_parameter(ir, f, r.symbol) {
                         if output >= 0 { return SEVERAL; }
                         output = position;
                     }
@@ -437,7 +435,6 @@ fn record_local(c: Context, arg: Node) -> i64 {
         var slot = 0;
         while id >= 0 {
             let param = ir.nodes[id];
-            if !projected(ir, param.ty) { break; }
             if arg.symbol == param.symbol && arg.ty == param.ty {
                 // Each append or field write shadows the original borrow.
                 var i = c.bindings.len;
@@ -569,7 +566,7 @@ fn member(c: Context, n: Node, work: Work&, table: bool = false) -> i64, i64 {
 
 // Whether the walks of a function can read rows of a parameter.
 fn has_table(ir: IR, f: Node) -> bool {
-    if f.first >= 0 && projected(ir, ir.nodes[f.first].ty) { return true; }
+    if record_parameters(ir, f) > 0 { return true; }
     var id = f.first;
     while id >= 0 {
         if row_slice(ir, ir.nodes[id].ty) { return true; }
@@ -828,8 +825,8 @@ fn answer_slot(ir: IR, f: Node) -> i64 {
                ir.nodes[base.left].kind != N_NAME { continue; }
             var param = f.first;
             var slot = 0;
-            while param >= 0 && projected(ir, ir.nodes[param].ty) {
-                if ir.nodes[param].symbol == ir.nodes[base.left].symbol {
+            while param >= 0 {
+                if projected(ir, ir.nodes[param].ty) && ir.nodes[param].symbol == ir.nodes[base.left].symbol {
                     if ir.types[ir.nodes[param].ty].flags != 0 || (output >= 0 && output != slot) {
                         reject(ir, n, "expected one writable record in a Boolean query");
                     }
@@ -2170,8 +2167,9 @@ fn check_answer_call(c: Context, n: Node, f: Node) {
     for i in owner { param = ir.nodes[param].next; }
     var arg = n.first;
     var position = 0;
-    while arg >= 0 && projected(ir, ir.nodes[arg].ty) {
-        if (ir.nodes[arg].symbol == ir.nodes[param].symbol) != (position == output) {
+    while arg >= 0 {
+        if projected(ir, ir.nodes[arg].ty) &&
+           (ir.nodes[arg].symbol == ir.nodes[param].symbol) != (position == output) {
             reject(ir, n, "publication must reborrow only the returned record");
         }
         arg = ir.nodes[arg].next;
@@ -2625,8 +2623,12 @@ fn edit_trace(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     if work.trace >= 0 || work.ordinal != 0 || call.first < 0 || ir.nodes[call.first].ty != BYTES {
         reject(ir, call, "expected one output call with a byte view in the entry");
     }
-    let param = ir.nodes[c.function.first];
-    if param.next >= 0 && projected(ir, ir.nodes[param.next].ty) { reject(ir, call, "expected one traced record"); }
+    var param = ir.nodes[c.function.first];
+    while !projected(ir, param.ty) {
+        if param.next < 0 { reject(ir, call, "expected a traced record"); }
+        param = ir.nodes[param.next];
+    }
+    if record_parameters(ir, c.function) > 1 { reject(ir, call, "expected one traced record"); }
     var field = ir.types[ir.types[param.ty].element].first;
     var ordinal = 0;
     while field >= 0 { ordinal++; field = ir.nodes[field].next; }
@@ -2971,13 +2973,15 @@ fn edit_action(c: Context, id: i64, work: Work&, out: u8[>..]&) {
         var arg = n.first;
         var position = 0;
         var inner = -1;
-        while arg >= 0 && projected(ir, ir.nodes[arg].ty) {
-            var owner = -1;
-            if position == output && embedded(ir, ir.nodes[arg]) {
-                owner, inner = embedded_record(c, ir.nodes[arg], work);
-            } else { owner = record_local(c, ir.nodes[arg]); }
-            if (owner == c.cell) != (position == output) {
-                reject(ir, n, "update must reborrow only the selected receiver");
+        while arg >= 0 {
+            if projected(ir, ir.nodes[arg].ty) {
+                var owner = -1;
+                if position == output && embedded(ir, ir.nodes[arg]) {
+                    owner, inner = embedded_record(c, ir.nodes[arg], work);
+                } else { owner = record_local(c, ir.nodes[arg]); }
+                if (owner == c.cell) != (position == output) {
+                    reject(ir, n, "update must reborrow only the selected receiver");
+                }
             }
             arg = ir.nodes[arg].next;
             position++;
@@ -3103,8 +3107,8 @@ fn stored_records(ir: IR, f: Node) -> u8[>..] {
     var slots: i64[>..] = [];
     var id = f.first;
     var slot: i64 = 0;
-    while id >= 0 && projected(ir, ir.nodes[id].ty) {
-        if ir.types[ir.nodes[id].ty].flags == 0 && writes_parameter(ir, f, ir.nodes[id].symbol) { slots.push(slot); }
+    while id >= 0 {
+        if projected(ir, ir.nodes[id].ty) && ir.types[ir.nodes[id].ty].flags == 0 && writes_parameter(ir, f, ir.nodes[id].symbol) { slots.push(slot); }
         id = ir.nodes[id].next;
         slot++;
     }
@@ -6596,6 +6600,16 @@ fn writes_local(ir: IR, first: i64) -> bool {
     return false;
 }
 
+fn record_parameters(ir: IR, f: Node) -> i64 {
+    var count = 0;
+    var id = f.first;
+    while id >= 0 {
+        if projected(ir, ir.nodes[id].ty) { count++; }
+        id = ir.nodes[id].next;
+    }
+    return count;
+}
+
 // A local captures the receiver version at the binding site. Each
 // subsequent write shadows only the receiver, preserving that snapshot.
 fn computed_edits(ir: IR, f: Node, first: i64, bs: Binding[>..]&, cell: i64,
@@ -6603,7 +6617,7 @@ fn computed_edits(ir: IR, f: Node, first: i64, bs: Binding[>..]&, cell: i64,
     var id = first;
     var compute = false;
     var leading = true;
-    let multiple = bs.len > 1 && projected(ir, bs[1].ty);
+    let multiple = record_parameters(ir, f) > 1;
     while ir.nodes[id].next >= 0 {
         let n = ir.nodes[id];
         if (n.kind == N_VARIABLE && (!multiple || !leading)) ||
@@ -7069,9 +7083,9 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         let p = ir.nodes[id];
         if p.kind != N_PARAM || p.symbol < 0 { reject(ir, p, "unsupported parameter"); }
         if bindings.len > 0 && (cursor_type(ir, p.ty) || buffer_type(ir, p.ty) ||
-           (projected(ir, p.ty) && (!projected(ir, bindings[bindings.len - 1].ty) ||
+           (projected(ir, p.ty) && (cursor_type(ir, bindings[0].ty) || buffer_type(ir, bindings[0].ty) ||
             (cell >= 0 && output_slot == -1)))) {
-            reject(ir, p, "expected leading read-only record references");
+            reject(ir, p, "expected read-only record references");
         }
         if bindings.len > 0 { out.append(", "); }
         out.append(str("+v", bindings.len, ": S.Value"));
@@ -7172,7 +7186,7 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         if id < 0 { reject(ir, f, "empty record body"); }
         if emit_guarded_push(Context { ir, bindings, f, -1 }, id, work, out) { return; }
         if has_block_loop(ir, f, id) {
-            if cell != 0 || bindings.len < 2 || projected(ir, bindings[1].ty) { reject(ir, f, "expected one record"); }
+            if cell != 0 || bindings.len < 2 || record_parameters(ir, f) > 1 { reject(ir, f, "expected one record"); }
             work.memory = true;
             out.append("  ");
             for i in bindings.len { out.append(str("S.seq(v", i, ", ")); }
@@ -7184,7 +7198,7 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         }
         if cell == 0 && edit_stages(ir, f, index, id, bindings, start, work, out) { return; }
         if computed_edits(ir, f, id, bindings, cell, work, out) { return; }
-        if bindings.len > 1 && projected(ir, bindings[1].ty) {
+        if record_parameters(ir, f) > 1 {
             while id >= 0 && ir.nodes[id].kind == N_VARIABLE {
                 let local = ir.nodes[id];
                 if local.next < 0 || local.right < 0 || local.symbol < 0 || local.ty != ir.nodes[local.right].ty ||
@@ -8827,11 +8841,28 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
     var args: u8[>..] = [];
     var i = 0;
     var id = f.first;
+    // The inputs list the fields of every record before the other
+    // parameters, wherever the records stand in the declaration.
+    var records: u8[>..] = [];
+    var ends: i64[>..] = [];
+    while id >= 0 {
+        let ty = ir.nodes[id].ty;
+        if projected(ir, ty) && !writer(ir, f) {
+            i = record_inputs(ir, ir.types[ty].element, fields, byte_field, memory, i, out, records, trace);
+            ends.push(records.len);
+        }
+        id = ir.nodes[id].next;
+    }
+    var taken = 0;
+    var copied = 0;
+    id = f.first;
     while id >= 0 {
         let ty = ir.nodes[id].ty;
         if id != f.first { args.append(", "); }
         if projected(ir, ty) && !writer(ir, f) {
-            i = record_inputs(ir, ir.types[ty].element, fields, byte_field, memory, i, out, args, trace);
+            args.append(records[copied..ends[taken]]);
+            copied = ends[taken];
+            taken += 1;
             id = ir.nodes[id].next;
             continue;
         }
