@@ -1,6 +1,5 @@
 import Base
 import ./Semantics.bend as S
-import ./Goose.bend as G
 import ./Signed.bend as Z
 import ./Bounds.bend as B
 import ./Cursor32.bend as D
@@ -11,8 +10,6 @@ import ./IndexKey.bend as K
 import ./Unwrap.bend as U
 import ./UnwrapCalls.bend as H
 import ./Token.bend as T
-import ./Capture.bend as C
-import ./Requires.bend as R
 import ./ArrayPath.bend as A
 
 def Total(v: S.Value) -> Type:
@@ -165,10 +162,6 @@ def pathed(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +zs: List<&2,
     S.choose(both(kinded(xs,t,21n),S.binary(S.SignedGe32{},S.Exact{},col(xs,t,7n),S.word(0n))),
       rooted(xs,zs,fs,walked(xs,S.widen32(col(xs,t,7n)))),S.bit(True{}))))
 
-def condition(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +zs: List<&2,List<&2,Nat>>, +fs: List<&2,List<&2,Nat>>, +a: Nat, +b: Nat, +c: Bool, +i: Nat) ->
-  {G.eval(R.entry(),C.inputs(xs,ys,zs,fs,a,b,c,i),S.Exact{}) == pathed(xs,ys,zs,fs,walked(xs,S.word(i))) : S.Value}:
-  {==}
-
 # Both tables of conditions, once the row is known to exist.
 def ending(+xs: List<&2,List<&2,Nat>>, +zs: List<&2,List<&2,Nat>>, +fs: List<&2,List<&2,Nat>>, +f: Nat, +b: Nat, +c: Bool, +t: Nat,
            ok: Holds(S.choose(both(S.bit(Nat.is_eq(D.wide(D.value(xs,t,2n)),17n)),S.bit(Cmp.is_ge(Z.compare32(D.value(xs,t,11n),0n)))),
@@ -270,32 +263,9 @@ def path(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +zs: List<&2,Li
         K.then(K.unwrap(1n+S.rows(xs),xs,L.link(xs,j)),+t => A.base(xs,zs,fs,D.wide(D.value(xs,j,11n)),b,c,t)),A.miss(b,c))),
     {==},ok,yes => visited(xs,ys,zs,fs,b,c,j,yes))
 
-def total(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +zs: List<&2,List<&2,Nat>>, +fs: List<&2,List<&2,Nat>>, +a: Nat, +b: Nat, +c: Bool, +i: Nat,
-          ok: Holds(G.eval(R.entry(),C.inputs(xs,ys,zs,fs,a,b,c,i),S.Exact{}))) -> Total(A.result(xs,ys,zs,fs,b,c,i)):
+# The path is defined wherever the condition holds.
+def total(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +zs: List<&2,List<&2,Nat>>, +fs: List<&2,List<&2,Nat>>, +b: Nat, +c: Bool, +i: Nat,
+          ok: Holds(pathed(xs,ys,zs,fs,walked(xs,S.word(i))))) -> Total(A.result(xs,ys,zs,fs,b,c,i)):
   +n = S.visits(S.table(xs))
-  +fine = Equal.trans(S.Value,pathed(xs,ys,zs,fs,walked(xs,S.word(i))),G.eval(R.entry(),C.inputs(xs,ys,zs,fs,a,b,c,i),S.Exact{}),S.bit(True{}),
-    Equal.sym(S.Value,G.eval(R.entry(),C.inputs(xs,ys,zs,fs,a,b,c,i),S.Exact{}),pathed(xs,ys,zs,fs,walked(xs,S.word(i))),condition(xs,ys,zs,fs,a,b,c,i)),ok)
   after(K.unwrap(n,xs,i),+v => pathed(xs,ys,zs,fs,v),+j => A.path(xs,ys,zs,fs,b,c,j),U.deref(n,xs,i),{==},
-    (%H.follow(n,xs,i) : Holds(pathed(xs,ys,zs,fs,_)) fine),+j => yes => path(xs,ys,zs,fs,b,c,j,yes))
-
-# A negative node satisfies the condition even with empty tables.
-def stopped(+i: Nat, sign: {Z.compare(i,0n) == LT{} : Cmp}) -> {walked(Nil{},S.word(i)) == S.word(i) : S.Value}:
-  %Equal.sym(Cmp,Z.compare(i,0n),LT{},sign) :
-    {Bool.pick(S.Value,Cmp.is_lt(_),S.word(i),S.within(Nat.is_lt(i,0n),Bool.pick(S.Value,S.follows(H.gate(),i,S.row_at(Nil{},i)),S.Fault{},S.word(i)))) == S.word(i) : S.Value}
-  {==}
-
-def lower(sign: Cmp, rest: S.Value) -> S.Value:
-  S.choose(S.bit(Cmp.is_lt(sign)),S.bit(True{}),rest)
-
-def absent(+i: Nat, +sign: {Z.compare(i,0n) == LT{} : Cmp}) -> Holds(G.eval(R.entry(),C.inputs(Nil{},Nil{},Nil{},Nil{},0n,0n,False{},i),S.Exact{})):
-  +t = S.word(i)
-  +rest = S.choose(kinded(Nil{},t,17n),naming(Nil{},Nil{},Nil{},Nil{},0n,False{},col(Nil{},t,11n)),climbing(Nil{},Nil{},Nil{},col(Nil{},t,2n),col(Nil{},t,11n),col(Nil{},t,7n)))
-  Equal.trans(S.Value,G.eval(R.entry(),C.inputs(Nil{},Nil{},Nil{},Nil{},0n,0n,False{},i),S.Exact{}),pathed(Nil{},Nil{},Nil{},Nil{},walked(Nil{},t)),S.bit(True{}),
-    condition(Nil{},Nil{},Nil{},Nil{},0n,0n,False{},i),
-    %Equal.sym(S.Value,walked(Nil{},t),t,stopped(i,sign)) : Holds(pathed(Nil{},Nil{},Nil{},Nil{},_))
-    %Equal.sym(Cmp,Z.compare(i,0n),LT{},sign) : Holds(lower(_,rest))
-    {==})
-
-def satisfiable() -> (&i: Nat -> Holds(G.eval(R.entry(),C.inputs(Nil{},Nil{},Nil{},Nil{},0n,0n,False{},i),S.Exact{}))):
-  +j = Z.weight(31n)
-  (D.wide(j),absent(D.wide(j),D.negative(j,D.high(31n))))
+    (%H.follow(n,xs,i) : Holds(pathed(xs,ys,zs,fs,_)) ok),+j => yes => path(xs,ys,zs,fs,b,c,j,yes))

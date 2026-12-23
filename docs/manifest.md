@@ -203,7 +203,11 @@ M8 candidates, 454 still lack a proof.
 
 The [backward search](../examples/tables/scans/opt-has-nonneg)
 checks the optimizer's list of nonnegative facts. Its caller
-[adds a symbol](../examples/optimizer/add-nonneg) to that list. The
+[adds a symbol](../examples/optimizer/add-nonneg) to that list. A
+related function [adds a guard](../examples/optimizer/add-guard), a row
+of seven columns, unless one with the same index and array is present.
+Another [adds a relation](../examples/optimizer/add-length) between the
+lengths of two arrays in the same way. The
 [numeric type search](../examples/checker/numeric-value-type)
 examines the four candidate rows beginning at a supplied index.
 Runtime checks covered 585 returns and 176 expected traps.
