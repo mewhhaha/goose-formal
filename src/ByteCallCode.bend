@@ -2,6 +2,7 @@ import Base
 import ./ByteClass.bend as D
 import ./CodeSplit.bend as A
 import ./Semantics.bend as S
+import ./SelectedFlow.bend as G
 import ./Target.bend as T
 import ./Wasm.bend as W
 
@@ -19,6 +20,30 @@ def whole(loop: W.Code) -> W.Code:
 def linked(+depth: Nat,+visits: Nat) ->
   {W.descend(1n+depth,visits,T.query_index(),T.query_body()) == whole(W.unroll(visits,ops())) : W.Code}:
   {==}
+
+# A call from straight code may use the budget of its caller. Inside a
+# loop round the machine grants neither rounds nor scratch space.
+type Mode is Data:
+  Top{limit: Nat}
+  Round{}
+
+def exec(code: W.Code,f: W.Flow,m: Nat,mode: Mode) -> W.Flow:
+  match mode:
+    case Top{n}: W.limited(code,f,m,n)
+    case Round{}: W.machine(~W.nested,code,f,m,0n,0n,0n)
+
+def still(f: W.Flow,m: Nat) -> {exec(W.End{},f,m,Round{}) == f : W.Flow}:
+  match f:
+    case W.Run{ls,s,st}: {==}
+    case W.Jump{d,ls,st}: {==}
+    case W.Exited{x,st}: {==}
+    case W.Fork{b,x,y}: {==}
+    case W.Trap{}: {==}
+
+def ended(f: W.Flow,m: Nat,mode: Mode) -> {exec(W.End{},f,m,mode) == f : W.Flow}:
+  match mode:
+    case Top{n}: G.end_limit(f,m,W.scratch(),n)
+    case Round{}: still(f,m)
 
 def rest() -> W.Code:
   A.after(55n,main())
@@ -52,11 +77,11 @@ def close(v: S.Value) -> W.Flow:
       W.Run{W.BaseLocals{},W.Push{W.Flag{b},W.EmptyStack{}},state(ys)}
     case _: W.Trap{}
 
-def finish(+xs: List<&2,List<&2,Nat>>,u: W.Flow,+m: Nat,+limit: Nat) -> S.Value:
-  sent = W.limited(rest(),W.leave(W.leave(u)),m,limit)
-  observe(xs,W.limited(last(),W.leave(sent),m,limit))
+def finish(+xs: List<&2,List<&2,Nat>>,u: W.Flow,+m: Nat,+mode: Mode) -> S.Value:
+  sent = exec(rest(),W.leave(W.leave(u)),m,mode)
+  observe(xs,exec(last(),W.leave(sent),m,mode))
 
 # One visit of the original body, entered with the receiver, the key
 # and the field cursor in locals 0, 1 and 6.
-def run(n: Nat,+xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>,ls: W.Locals,+m: Nat,+limit: Nat) -> S.Value:
-  finish(xs,W.limited(W.unroll(n,ops()),start(ls,ys),m,limit),m,limit)
+def run(n: Nat,+xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>,ls: W.Locals,+m: Nat,+mode: Mode) -> S.Value:
+  finish(xs,exec(W.unroll(n,ops()),start(ls,ys),m,mode),m,mode)
