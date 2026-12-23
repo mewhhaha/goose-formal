@@ -25,10 +25,12 @@ type Expr is Data:
   Column{table: Expr, address: Expr}
   OpenTable{record: Nat, field: Nat, target: Nat, other: Nat}
   Earlier{record: Nat, field: Nat, key: Nat, narrow: Bool}
+  Below{record: Nat, field: Nat, key: Nat, narrow: Bool, limit: Expr}
   RowsWithin{record: Nat, field: Nat, key: Nat, narrow: Bool, target: Nat, other: Nat}
   ChildLists{record: Nat, field: Nat, first: Nat, next: Nat, others: List<&2,Nat>}
   Bitmap{record: Nat, data: Nat, summary: Nat, after: Nat}
   ValidViews{record: Nat, field: Nat, lo: Nat, hi: Nat, bytes: Nat}
+  ShortCells{record: Nat, field: Nat, key: Nat}
   Reaches{record: Nat, field: Nat, routes: List<&2,S.Route>, last: Nat, start: Nat, depth: Maybe<&2,Nat>}
   Ends{record: Nat, field: Nat, routes: List<&2,S.Route>, start: Nat}
   ValidRuns{record: Nat, field: Nat, first: Nat, count: Nat, target: Nat}
@@ -44,7 +46,13 @@ type Expr is Data:
   GuardedRows{record: Nat, field: Nat, key: Nat, narrow: Bool, column: Nat, small: Bool, target: Nat, other: Nat, test: S.CheckChild, start: Expr}
   Chain{record: Nat, field: Nat, key: Nat, narrow: Bool, gate: S.Gate, start: Expr}
   Follow{record: Nat, field: Nat, key: Nat, narrow: Bool, gate: S.Gate, start: Expr}
+  # A search that keeps the index before the current one.
+  Trail{record: Nat, field: Nat, key: Nat, below: Bool, limit: Nat, previous: Nat, at: Nat}
   Walk{record: Nat, field: Nat, slot: Nat, test: Expr, stop: Expr, found: Expr, step: Expr, finish: Expr}
+  # A loop whose step returns the next version of a record. One i64 local
+  # counts passes. The rows of one table of an earlier record version bound
+  # them, and a longer run faults.
+  Passes{record: Nat, extent: Nat, field: Nat, slot: Nat, test: Expr, step: Expr, next: Expr}
   Span{source: Nat, slot: Nat, stop: Expr, found: Expr, finish: Expr}
   # A loop over a byte slice that can update several locals. Its body
   # continues through Recur after rebinding them, or leaves the function.
@@ -65,6 +73,7 @@ type Expr is Data:
   PushRow{table: Expr, row: Expr}
   Revise{table: Expr, change: Expr}
   Resize{table: Expr, change: Expr}
+  Clear{table: Expr}
   # Whether a list threaded through a table has a row with given columns.
   Linked{table: Expr, probe: Expr}
   Push{buffer: Expr, byte: Expr}
@@ -86,6 +95,7 @@ type Expr is Data:
   Recur{}
   ShortFold{owner: Nat, cursor: Nat, acc: Nat, tmp: Nat, gate: Expr, step: Expr}
   Fold{owner: Nat, cursor: Nat, acc: Nat, tmp: Nat, gate: Expr, step: Expr}
+  Relay{owner: Nat, source: Nat, field: Nat, cursor: Nat, tmp: Nat, gate: Expr, step: Expr}
   ScratchByte{byte: Nat, padding: Nat}
   CursorPrefix{result: Nat}
   ZeroBytes{count: Nat}
@@ -115,7 +125,10 @@ type Expr is Data:
   Ordered{operand: Expr}
   WrapI8{operand: Expr}
   WrapI16{operand: Expr}
+  Widen8{operand: Expr}
   Widen16{operand: Expr}
+  # A checked i64 conversion to a signed integer of 1+top bits.
+  CastInt{top: Nat, operand: Expr}
   Cast32{operand: Expr}
   Widen32{operand: Expr}
   CheckedSigned{positive_bits: Nat, operand: Expr}
@@ -181,6 +194,13 @@ def walk(fuel: Nat, +slot: Nat, +test: Expr, +stop: Expr, +found: Expr, +step: E
     case 1n+n:
       If{test,If{stop,found,Let{slot,step,walk(n,slot,test,stop,found,step,finish)}},finish}
 
+def passes(fuel: Nat, +record: Nat, +slot: Nat, +test: Expr, +step: Expr, +next: Expr) -> Expr:
+  match fuel:
+    case 0n:
+      Abort{}
+    case 1n+n:
+      If{test,Let{record,Share{step},Let{slot,next,passes(n,record,slot,test,step,next)}},Name{record}}
+
 # A continuing step returns ((accumulator, receiver), next). Bind the
 # step once, replace all three inputs, and retest the signed cursor.
 # Use one final test after the last possible row. Exhaustion is a fault.
@@ -195,6 +215,19 @@ def fold(fuel: Nat, +owner: Nat, +cursor: Nat, +acc: Nat, +tmp: Nat,
         Let{acc,First{First{Name{tmp}}},
         Let{owner,Second{First{Name{tmp}}},fold(n,owner,cursor,acc,tmp,gate,step)}}}},
         Pair{Name{acc},Name{owner}}}
+
+# A list walk that hands the updated receiver to the next visit. A step
+# returns (receiver, next). The row and the link are read before the
+# update. Exhaustion is a fault.
+def relay(fuel: Nat, +owner: Nat, +cursor: Nat, +tmp: Nat, +gate: Expr, +step: Expr) -> Expr:
+  match fuel:
+    case 0n:
+      Abort{}
+    case 1n+n:
+      If{gate,Let{tmp,step,
+        Let{cursor,Second{Name{tmp}},
+        Let{owner,First{Name{tmp}},relay(n,owner,cursor,tmp,gate,step)}}},
+        Name{owner}}
 
 # A search breaks on the first true result. Return the exact receiver
 # of that child without charging another visit or loading a successor.
@@ -214,6 +247,8 @@ def short_fold(fuel: Nat, +owner: Nat, +cursor: Nat, +acc: Nat, +tmp: Nat,
 # Keep the actual call frame and arguments. Only recursive edges in the
 # current body use the preceding approximation. A nested Ranked query
 # owns its own edges. An unexpanded marker cannot execute.
+# A walk of an inlined callee gets the links of this query as well. If its
+# own table has more rows, a long walk faults instead of answering.
 def plug(e: Expr, +links: Nat, +child: Expr) -> Expr:
   match e:
     case Recur{}:
@@ -234,7 +269,7 @@ def plug(e: Expr, +links: Nat, +child: Expr) -> Expr:
     case Let{slot,x,y}:
       Let{slot,plug(x,links,child),plug(y,links,child)}
     case If{test,yes,no}:
-      If{test,plug(yes,links,child),plug(no,links,child)}
+      If{plug(test,links,child),plug(yes,links,child),plug(no,links,child)}
     case Pair{x,y}:
       Pair{plug(x,links,child),plug(y,links,child)}
     case Block{body}:
@@ -287,10 +322,14 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.check_path(execute(start,env,policy),S.member(lookup(env,record),field),key,narrow,gate)
     case Follow{record, field, key, narrow, gate, start}:
       S.path_end(execute(start,env,policy),S.member(lookup(env,record),field),key,narrow,gate)
+    case Trail{record, field, key, below, limit, previous, at}:
+      S.trail(S.member(lookup(env,record),field),key,below,lookup(env,limit),lookup(env,previous),lookup(env,at))
     case OpenTable{record, field, target, other}:
       S.open_table(S.member(lookup(env,record),field),S.member(lookup(env,target),other))
     case Earlier{record, field, key, narrow}:
       S.earlier(S.member(lookup(env,record),field),key,narrow)
+    case Below{record, field, key, narrow, limit}:
+      S.below(execute(limit,env,policy),S.member(lookup(env,record),field),key,narrow)
     case RowsWithin{record, field, key, narrow, target, other}:
       S.rows_within(S.member(lookup(env,record),field),key,narrow,S.member(lookup(env,target),other))
     case ChildLists{record, field, first, next, others}:
@@ -301,6 +340,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
     case ValidViews{record, field, lo, hi, bytes}:
       +x = lookup(env,record)
       S.valid_views(S.member(x,field),lo,hi,S.member(x,bytes))
+    case ShortCells{record, field, key}:
+      S.short_cells(S.member(lookup(env,record),field),key)
     case Reaches{record, field, routes, last, start, depth}:
       S.reaches(lookup(env,record),field,routes,last,lookup(env,start),level(env,depth))
     case Ends{record, field, routes, start}:
@@ -327,6 +368,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       +owner = lookup(env,record)
       S.ranked_image(shape,arrays,S.member(owner,nodes),S.member(owner,types),lookup(env,key))
     case Walk{record, field, slot, test, stop, found, step, finish}:
+      S.Fault{}
+    case Passes{record,extent,field,slot,test,step,next}:
       S.Fault{}
     case Span{source,slot,stop,found,finish}:
       S.Fault{}
@@ -374,6 +417,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
     case ShortFold{owner,cursor,acc,tmp,gate,step}:
       S.Fault{}
     case Fold{owner,cursor,acc,tmp,gate,step}:
+      S.Fault{}
+    case Relay{owner,source,field,cursor,tmp,gate,step}:
       S.Fault{}
     case Each{src, item, index, acc, body, finish}:
       S.Fault{}
@@ -441,6 +486,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.apply(~S.revise, execute(x, env, policy), execute(y, env, policy))
     case Resize{x, y}:
       S.apply(~S.resize, execute(x, env, policy), execute(y, env, policy))
+    case Clear{x}:
+      S.clear(execute(x, env, policy))
     case Linked{x, y}:
       S.apply(~S.listed, execute(x, env, policy), execute(y, env, policy))
     case Push{x, y}:
@@ -489,6 +536,10 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.wrap_i8(execute(x, env, policy))
     case WrapI16{x}:
       S.wrap_i16(execute(x, env, policy))
+    case Widen8{x}:
+      S.widen8(execute(x, env, policy))
+    case CastInt{k, x}:
+      S.cast_int(policy,k,execute(x, env, policy))
     case Widen16{x}:
       S.widen16(execute(x, env, policy))
     case Cast32{x}:
@@ -546,9 +597,14 @@ def expands(e: Expr, +fixed: Bool, +tables: Bool) -> Bool:
       expands(start,fixed,tables)
     case Follow{record, field, key, narrow, gate, start}:
       expands(start,fixed,tables)
+    case Below{record, field, key, narrow, limit}:
+      expands(limit,fixed,tables)
     case Walk{record, field, slot, test, stop, found, step, finish}:
       Bool.or(tables,Bool.or(expands(test,fixed,tables),Bool.or(expands(stop,fixed,tables),
         Bool.or(expands(found,fixed,tables),Bool.or(expands(step,fixed,tables),expands(finish,fixed,tables))))))
+    # Its step can bind the record that bounds it, so size it in scope.
+    case Passes{record,extent,field,slot,test,step,next}:
+      True{}
     case Span{source,slot,stop,found,finish}:
       True{}
     case Across{source,body}:
@@ -570,6 +626,8 @@ def expands(e: Expr, +fixed: Bool, +tables: Bool) -> Bool:
     case LimitedRows{record,table,body}:
       True{}
     case Each{src, item, index, acc, body, finish}:
+      True{}
+    case Relay{owner,source,field,cursor,tmp,gate,step}:
       True{}
     case Update{symbol, ordinal, value}:
       expands(value,fixed,tables)
@@ -599,6 +657,8 @@ def expands(e: Expr, +fixed: Bool, +tables: Bool) -> Bool:
       Bool.or(expands(x,fixed,tables),expands(y,fixed,tables))
     case Resize{x, y}:
       Bool.or(expands(x,fixed,tables),expands(y,fixed,tables))
+    case Clear{x}:
+      expands(x,fixed,tables)
     case Linked{x, y}:
       Bool.or(expands(x,fixed,tables),expands(y,fixed,tables))
     case Push{buffer, byte}:
@@ -646,6 +706,10 @@ def expands(e: Expr, +fixed: Bool, +tables: Bool) -> Bool:
     case WrapI8{operand}:
       expands(operand,fixed,tables)
     case WrapI16{operand}:
+      expands(operand,fixed,tables)
+    case Widen8{operand}:
+      expands(operand,fixed,tables)
+    case CastInt{k, operand}:
       expands(operand,fixed,tables)
     case Widen16{operand}:
       expands(operand,fixed,tables)
@@ -764,6 +828,8 @@ def unfold(+n: Nat, +scoped: Bool, e: Expr, +env: Env) -> Expr:
       Chain{record,field,key,narrow,gate,unfold(n,scoped,start,env)}
     case _ Follow{record, field, key, narrow, gate, start}:
       Follow{record,field,key,narrow,gate,unfold(n,scoped,start,env)}
+    case _ Below{record, field, key, narrow, limit}:
+      Below{record,field,key,narrow,unfold(n,scoped,limit,env)}
     case 0n Walk{_,_,_,_,_,_,_,_}:
       Abort{}
     case 1n+ +k Walk{record, field, +slot, +test, +stop, +found, +step, +finish}:
@@ -773,6 +839,19 @@ def unfold(+n: Nat, +scoped: Bool, e: Expr, +env: Env) -> Expr:
       Bool.pick(Expr,dynamic_walk(test,stop,found,step,finish),
         unfold(k,True{},walk(fuel,slot,test,stop,found,step,finish),env),
         walk(fuel,slot,unfold(1n+k,scoped,test,env),unfold(1n+k,scoped,stop,env),unfold(1n+k,scoped,found,env),unfold(1n+k,scoped,step,env),unfold(1n+k,scoped,finish,env)))
+    case 0n Passes{_,_,_,_,_,_,_}:
+      Abort{}
+    # The step names the record of its own visit, so size it there.
+    case 1n+ +k Passes{+record, extent, field, +slot, +test, +step, +next}:
+      +fuel = S.visits(S.member(lookup(env,extent),field))
+      Bool.pick(Expr,Bool.or(expands(test,False{},False{}),Bool.or(expands(step,False{},False{}),expands(next,False{},False{}))),
+        unfold(k,True{},passes(fuel,record,slot,test,step,next),env),
+        passes(fuel,record,slot,unfold(1n+k,scoped,test,env),unfold(1n+k,scoped,step,env),unfold(1n+k,scoped,next,env)))
+    # The rows linked at the first visit bound the visits, also when the
+    # updates append to that table.
+    case _ Relay{+owner,source,field,cursor,tmp,gate,step}:
+      fuel = S.visits(S.member(lookup(env,source),field))
+      relay(fuel,owner,cursor,tmp,unfold(n,scoped,gate,env),unfold(n,scoped,step,env))
     # A signed half-open range over an immutable slice parameter.
     # The extent bounds the expansion. The signed guard, individual
     # loads and checked increment are still ordinary expressions.
@@ -854,6 +933,8 @@ def unfold(+n: Nat, +scoped: Bool, e: Expr, +env: Env) -> Expr:
       Revise{unfold(n,scoped,x,env), unfold(n,scoped,y,env)}
     case _ Resize{x, y}:
       Resize{unfold(n,scoped,x,env), unfold(n,scoped,y,env)}
+    case _ Clear{x}:
+      Clear{unfold(n,scoped,x,env)}
     case _ Linked{x, y}:
       Linked{unfold(n,scoped,x,env), unfold(n,scoped,y,env)}
     case _ Push{buffer, byte}:
@@ -902,6 +983,10 @@ def unfold(+n: Nat, +scoped: Bool, e: Expr, +env: Env) -> Expr:
       WrapI8{unfold(n,scoped,operand,env)}
     case _ WrapI16{operand}:
       WrapI16{unfold(n,scoped,operand,env)}
+    case _ Widen8{operand}:
+      Widen8{unfold(n,scoped,operand,env)}
+    case _ CastInt{k, operand}:
+      CastInt{k, unfold(n,scoped,operand,env)}
     case _ Widen16{operand}:
       Widen16{unfold(n,scoped,operand,env)}
     case _ Cast32{operand}:

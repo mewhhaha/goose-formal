@@ -68,6 +68,7 @@ struct Node {
 }
 struct Token {
     source: i64 = -1, line: i64 = -1, target: i64 = -1, len_name: bool = false, push_name: bool = false, pop_name: bool = false, resize_name: bool = false,
+    clear_name: bool = false,
     append_name: bool = false, format_name: bool = false, literal_len: i64 = -1, literal_at: i64 = 0, stream: i64 = -1,
     from_bits: i64 = -1, to_bits: i64 = -1, ctz: bool = false, discard: bool = false,
 }
@@ -148,6 +149,7 @@ fn read_token(r: json::Reader&, requests: u8[:][:], literals: u16[>..]&) -> Toke
             t.push_name = s == "push";
             t.pop_name = s == "pop";
             t.resize_name = s == "resize";
+            t.clear_name = s == "clear";
             t.append_name = s == "append";
             t.format_name = s == "format";
             t.discard = s == "_";

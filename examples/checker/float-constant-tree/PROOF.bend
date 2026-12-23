@@ -31,11 +31,12 @@ def code(k: Nat) -> G.Expr:
 def push(v: S.Value,e: G.Env) -> G.Env:
   G.Bind{11n,v,e}
 
-def trace(raw: Bool,n: Nat,+e: G.Env,v: S.Value,p: S.Policy) -> S.Value:
+# Unrolling one call also enters the walk, which holds no call of its own.
+def trace(raw: Bool,+c: G.Expr,n: Nat,+e: G.Env,v: S.Value,p: S.Policy) -> S.Value:
   match raw:
     case True{}:
       w = G.walk(n,11n,code(0n),code(1n),code(2n),code(3n),code(4n))
-      G.execute(w,push(v,e),p)
+      G.execute(G.plug(w,0n,c),push(v,e),p)
     case False{}: M.scan1(n,G.lookup(e,7n),G.lookup(e,8n),G.lookup(e,9n),S.word(2n),G.lookup(e,10n),v)
 
 def policy(raw: Bool,p: S.Policy) -> S.Policy:
@@ -49,15 +50,15 @@ def table(e: G.Env) -> S.Value:
 def width(e: G.Env) -> S.Value:
   S.member(G.lookup(e,9n),2n)
 
-def step(+raw: Bool,+k: Nat,+e: G.Env,+v: S.Value,+p: S.Policy) ->
-  {trace(raw,1n+k,e,v,p) ==
-   NR.turn(table(e),G.lookup(e,8n),width(e),G.lookup(e,10n),v,policy(raw,p),trace(raw,k,push(v,e),NR.step(v,policy(raw,p)),p)) : S.Value}:
+def step(+raw: Bool,+c: G.Expr,+k: Nat,+e: G.Env,+v: S.Value,+p: S.Policy) ->
+  {trace(raw,c,1n+k,e,v,p) ==
+   NR.turn(table(e),G.lookup(e,8n),width(e),G.lookup(e,10n),v,policy(raw,p),trace(raw,c,k,push(v,e),NR.step(v,policy(raw,p)),p)) : S.Value}:
   match raw:
     case True{}: {==}
     case False{}: {==}
 
-def walk(+n: Nat,+raw: Bool,+e: G.Env,+v: S.Value,+p: S.Policy) ->
-  {trace(raw,n,e,v,p) == NR.run(n,table(e),G.lookup(e,8n),width(e),G.lookup(e,10n),v,policy(raw,p)) : S.Value}:
+def walk(+n: Nat,+raw: Bool,+c: G.Expr,+e: G.Env,+v: S.Value,+p: S.Policy) ->
+  {trace(raw,c,n,e,v,p) == NR.run(n,table(e),G.lookup(e,8n),width(e),G.lookup(e,10n),v,policy(raw,p)) : S.Value}:
   match n:
     case 0n:
       match raw:
@@ -65,9 +66,9 @@ def walk(+n: Nat,+raw: Bool,+e: G.Env,+v: S.Value,+p: S.Policy) ->
         case False{}: {==}
     case 1n+ +k:
       +q = policy(raw,p)
-      ih = walk(k,raw,push(v,e),NR.step(v,q),p)
-      %ih : {trace(raw,1n+k,e,v,p) == NR.turn(table(e),G.lookup(e,8n),width(e),G.lookup(e,10n),v,q,_) : S.Value}
-      step(raw,k,e,v,p)
+      ih = walk(k,raw,c,push(v,e),NR.step(v,q),p)
+      %ih : {trace(raw,c,1n+k,e,v,p) == NR.turn(table(e),G.lookup(e,8n),width(e),G.lookup(e,10n),v,q,_) : S.Value}
+      step(raw,c,k,e,v,p)
 
 # The parts of the query before its loop.
 def lookups(+r: S.Value,+id: S.Value,+e: G.Env,+p: S.Policy) -> G.Env:
@@ -123,7 +124,7 @@ def plain(+k: Nat,+p: S.Policy,+r: S.Value,+i: S.Value,+d: S.Value,+e: G.Env) ->
   +z = S.widen32(L.column(r,s,8n))
   +id = L.child(v,10n)
   +u = L.row(r,5n,id)
-  %walk(S.visits(S.member(r,5n)),True{},lookups(r,id,g,p),T.first(u,p),p) :
+  %walk(S.visits(S.member(r,5n)),True{},G.descend(k,0n,body(False{},r)),lookups(r,id,g,p),T.first(u,p),p) :
     {rec(False{},1n+k,p,r,i,d,e) == T.turned(False{},p,r,i,d,S.seq(r,S.seq(id,L.guard(False{},T.known(p,r,id),T.tests(p,id,u,_)))),rec(False{},k,p,r,z,t,g),rec(False{},k,p,r,x,t,g),rec(False{},k,p,r,y,t,g),rec(False{},k,p,r,x,t,f),rec(False{},k,p,r,y,t,f)) : S.Value}
   {==}
 
@@ -138,7 +139,7 @@ def ruled(+k: Nat,+p: S.Policy,+r: S.Value,+i: S.Value,+d: S.Value,+e: G.Env) ->
   +z = S.widen32(L.column(r,s,8n))
   +id = L.child(v,10n)
   +u = L.row(r,5n,id)
-  %walk(S.visits(S.member(r,5n)),True{},lookups(r,id,g,p),T.first(u,p),p) :
+  %walk(S.visits(S.member(r,5n)),True{},G.descend(k,0n,body(True{},r)),lookups(r,id,g,p),T.first(u,p),p) :
     {rec(True{},1n+k,p,r,i,d,e) == T.turned(False{},p,r,i,d,S.seq(r,S.seq(id,L.guard(True{},T.known(p,r,id),T.tests(p,id,u,_)))),rec(True{},k,p,r,z,t,g),rec(True{},k,p,r,x,t,g),rec(True{},k,p,r,y,t,g),rec(True{},k,p,r,x,t,f),rec(True{},k,p,r,y,t,f)) : S.Value}
   {==}
 
@@ -191,7 +192,7 @@ def model(n: Nat,+r: S.Value,+i: S.Value,+d: S.Value) ->
       %model(k,r,x,t) : {M.deep0(1n+k,r,i,d) == T.turn(p,r,i,d,q,T.walk(k,p,r,z,t),_,T.walk(k,p,r,y,t),_,T.walk(k,p,r,y,t)) : S.Value}
       %model(k,r,y,t) : {M.deep0(1n+k,r,i,d) == T.turn(p,r,i,d,q,T.walk(k,p,r,z,t),M.deep0(k,r,x,t),_,M.deep0(k,r,x,t),_) : S.Value}
       %model(k,r,z,t) : {M.deep0(1n+k,r,i,d) == T.turn(p,r,i,d,q,_,M.deep0(k,r,x,t),M.deep0(k,r,y,t),M.deep0(k,r,x,t),M.deep0(k,r,y,t)) : S.Value}
-      %walk(S.visits(S.member(r,5n)),False{},lookups(r,id,G.EmptyEnv{},p),T.first(u,p),p) :
+      %walk(S.visits(S.member(r,5n)),False{},G.Abort{},lookups(r,id,G.EmptyEnv{},p),T.first(u,p),p) :
         {M.deep0(1n+k,r,i,d) == T.turn(p,r,i,d,S.seq(r,S.seq(id,T.tests(p,id,u,_))),M.deep0(k,r,z,t),M.deep0(k,r,x,t),M.deep0(k,r,y,t),M.deep0(k,r,x,t),M.deep0(k,r,y,t)) : S.Value}
       {==}
 

@@ -16,7 +16,7 @@ def paced(c: W.Code, +outer: Nat, +inner: Nat, +search: W.Code) -> W.Code:
     case W.Step{op,t}: W.Step{op,paced(t,outer,inner,search)}
     case W.Block{b,t}: W.Block{paced(b,outer,inner,search),paced(t,outer,inner,search)}
     case W.Loop{+b,t}:
-      W.Block{Bool.pick(W.Code,W.single_edge(b,0n),W.unroll(outer,paced(b,inner,0n,search)),W.exhausted()),paced(t,outer,inner,search)}
+      W.loop_copies(b,outer,paced(b,inner,0n,search),paced(t,outer,inner,search))
     case W.Call{+i,k,+b,t}: W.Call{i,k,Bool.pick(W.Code,W.listed(i,ids()),search,b),paced(t,outer,inner,search)}
     case W.IfVoid{b,t}: W.IfVoid{paced(b,outer,inner,search),paced(t,outer,inner,search)}
     case W.IfElse{x,y,t}: W.IfElse{paced(x,outer,inner,search),paced(y,outer,inner,search),paced(t,outer,inner,search)}
@@ -47,7 +47,7 @@ def spaced(c: W.Code, +outer: Nat, +inner: Nat, +n: Nat) -> W.Code:
     case W.Step{op,t}: W.Step{op,spaced(t,outer,inner,n)}
     case W.Block{b,t}: W.Block{spaced(b,outer,inner,n),spaced(t,outer,inner,n)}
     case W.Loop{+b,t}:
-      W.Block{Bool.pick(W.Code,W.single_edge(b,0n),W.unroll(outer,spaced(b,inner,0n,n)),W.exhausted()),spaced(t,outer,inner,n)}
+      W.loop_copies(b,outer,spaced(b,inner,0n,n),spaced(t,outer,inner,n))
     case W.Call{+i,k,+b,t}: W.Call{i,k,Bool.pick(W.Code,W.listed(i,ids()),W.budgeted(b,n,0n,ids()),b),spaced(t,outer,inner,n)}
     case W.IfVoid{b,t}: W.IfVoid{spaced(b,outer,inner,n),spaced(t,outer,inner,n)}
     case W.IfElse{x,y,t}: W.IfElse{spaced(x,outer,inner,n),spaced(y,outer,inner,n),spaced(t,outer,inner,n)}
@@ -87,8 +87,8 @@ def spacing(c: W.Code, +outer: Nat, +inner: Nat) -> {spaced(c,outer,inner,65n) =
       %spacing(t,outer,inner) : {spaced(W.If64{x,y,t},outer,inner,65n) == W.If64{spaced(x,outer,inner,65n),spaced(y,outer,inner,65n),_} : W.Code}
       {==}
     case W.Loop{+b,+t}:
-      %spacing(b,inner,0n) : {spaced(W.Loop{b,t},outer,inner,65n) == W.Block{Bool.pick(W.Code,W.single_edge(b,0n),W.unroll(outer,_),W.exhausted()),W.budgeted(t,outer,inner,ids())} : W.Code}
-      %spacing(t,outer,inner) : {spaced(W.Loop{b,t},outer,inner,65n) == W.Block{Bool.pick(W.Code,W.single_edge(b,0n),W.unroll(outer,spaced(b,inner,0n,65n)),W.exhausted()),_} : W.Code}
+      %spacing(b,inner,0n) : {spaced(W.Loop{b,t},outer,inner,65n) == W.loop_copies(b,outer,_,W.budgeted(t,outer,inner,ids())) : W.Code}
+      %spacing(t,outer,inner) : {spaced(W.Loop{b,t},outer,inner,65n) == W.loop_copies(b,outer,spaced(b,inner,0n,65n),_) : W.Code}
       {==}
 
 # The search holds no call with that number itself.

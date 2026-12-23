@@ -105,6 +105,7 @@ fn find(i: i64, t: const Table&) -> i64 {
     while j >= 0 && !t.rows[j].on { j = t.rows[j].value; }
     return j;
 }
+fn listed(k: i64, rows: const Row[>..]&, i: i64) -> i64 { return rows[i].value + k; }
 fn at(k: i64, s: const Span&) -> i64 { return s.pos + k; }
 fn size(text: const u8[:], s: State&) { s.extra = text.len; }
 fn feed(text: const u8[:], k: i64, s: State&) { size(text, s); s.current = k; }
@@ -122,7 +123,7 @@ fn absorb(text: const u8[:], s: State&) { var i = 0; while i < text.len { s.curr
         tokens = [(n["id"], ir["tokens"][n["token"]]) for n in ir["nodes"] if n["kind"] == 3]
         found, = [i for i, t in tokens if t["text"] == name and ir["sources"][t["source"]] == str(bad)]
         return found
-    for name in ("first", "read", "find", "at", "size", "feed", "report", "skip", "skipped"):
+    for name in ("first", "read", "find", "at", "listed", "size", "feed", "report", "skip", "skipped"):
         capture.capture_root(ir, root(name))
         goals = subprocess.run([ROOT / "gooxedo", "goals", bad, name, "--module", bad, "--wasm", "-O2"], capture_output=True, text=True)
         assert goals.returncode == 0, (name, goals.stderr)

@@ -206,14 +206,17 @@ def audit(folder, record, source):
     binding = "statement in BendTT"
     integers = "loops over integers differ from the source"
     limit = lambda n: lambda i, f: {**f, "rounds": n} if "rounds" in f else f
+    longer = lambda: inputs(change=limit(64))
     wrong = [
         (binding, lambda: statement(visits=None)),
         (binding, lambda: statement(visits=(outer, "1n"))),
         (binding, lambda: statement(visits=("64n", inner))),
         (binding, lambda: statement(proof.replace("Wasm_3a_nested__loops", "Wasm_3a_run"))),
-        (integers, lambda: inputs(change=limit(64))),
+        (integers, longer),
         (integers, lambda: inputs({**target, "rounds": [target["function_index"]]})),
     ]
+    if not any("rounds" in f for f in functions):
+        wrong = [w for w in wrong if w[1] is not longer]
     if "rounds" in target:
         wrong += [
             (binding, lambda: statement(visits=(inner, outer))),

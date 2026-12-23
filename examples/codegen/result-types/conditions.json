@@ -1,0 +1,5 @@
+[{"function": "cg_result_types", "requires":
+  ["||", ["negative", "id"],
+  ["||", ["!", ["<", "id", ["len", ["field", "p", "types"]]]],
+  ["||", ["!", ["==", ["cell", ["field", "p", "types"], "id", "kind"], 13]],
+    ["acyclic", ["field", "p", "nodes"], "next", ["cell", ["field", "p", "types"], "id", "first"], true]]]]}]

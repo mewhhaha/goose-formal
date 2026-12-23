@@ -119,6 +119,37 @@ calls into the host.
 Each supported mutable input has a separate memory profile. Unknown
 addresses and accesses outside that profile produce a fault.
 
+## Comparing single instructions with an engine
+
+[A test](../tests/wasm_rules.py) runs the [Wasm interpreter](../src/Wasm.bend)
+and Node on the same instruction. It covers 59 numeric instructions:
+integer arithmetic, bitwise operations, shifts, comparisons, width
+changes, and conversions between floats and their bits. The model's own
+encoder supplies the bytes for the engine, so a wrong opcode is found too.
+
+The interpreter has several forms for one value, such as a flag, a byte
+or a power of two. The test states which number each form stands for and
+gives every operand in all its forms, including the words around each
+power of two that it samples. Of the 11 million cases the interpreter
+answers 1,268,986 in 430 combinations of forms, all with the engine's
+result. It refuses the rest, which can stop a proof but not make a wrong
+one. It must refuse divisions that trap.
+
+The comparison found one wrong rule. `i32.shl` by a constant of 32 or
+more, applied to a wrapped i64, gave zero instead of reducing the count
+modulo 32. Goose emits such a shift for a byte count, as in
+`((a as! i32) << b) as i64`. The interpreter now refuses these counts.
+
+The samples are finite, and the engine is assumed to follow the
+standard. The compiled interpreter is rewritten to use unbounded
+integers, with shortcuts for three functions that count down by one or
+two. The test does not cover:
+
+- memory, locals, globals, control flow, calls and constants
+- `select`, and the rules that join a literal with the next instruction
+- the symbolic forms for addresses, and any form of an operand that the
+  test does not list
+
 ## Integer bounds
 
 The signed i64 literal decoder recognizes small positive values,
@@ -714,6 +745,14 @@ slice still need the record as the first parameter. The compiler's
 `cg_inline_array_receiver` reads a second record behind an `i64`. Its
 proof covers the exact answer for every type table and both type IDs.
 
+A block can also end without a return. The model then repeats the
+statements behind the block in both arms, after the assignments of the
+block. A local of the block is not visible there. The repeated part may
+hold at most 16,384 characters and no loop, and the function may not
+update a table. The [examples](../examples/fall_through/branches.goose)
+nest such blocks, and the compiler's `cg_numeric_opcode` picks both
+bases of its opcode table in one.
+
 ## Record tables
 
 An observed table field in a record is a packed slice, a 24-byte dynamic
@@ -1032,8 +1071,9 @@ past the rows. A proof about an unknown table then keeps 130 folded.
 The function must return a `bool` and take one table record followed by
 at least two `i64` arguments. The cutoff must compare the last argument
 with a literal of at most 1024, on its own or in an `||`. Two or more
-recursive calls must pass the same record, at least one in the loop and
-one after it.
+recursive calls must pass the same record, at least one of them in the
+loop and at least one outside it. The latter can come before or after
+the loop, also in the test of an `if`.
 
 The [step lemmas](../src/NestStep.bend) cover one iteration with an
 unknown result for the nested call. The [tail lemmas](../src/NestTail.bend)
@@ -1043,6 +1083,14 @@ siblings. [Native checks](../tests/nested_calls.mjs) compare 10,904 calls
 with a separate search, including chains at the cutoff. The
 [mutation checks](../tests/nested_calls.py) change each kind of child,
 the depth, the early answer and the cutoff.
+
+[`cg_heap_expr_mentions_sym`](../examples/tables/heap_sym/LAWS.bend)
+makes three of its calls before the loop, each behind the test of a
+link. The [operand lemmas](../src/HeapKids.bend) prove one such call from
+an unknown answer and an unknown rest of the function, and apply it three
+times. The [induction](../src/HeapWasm.bend) covers whole calls and
+started walks in one statement. [Native checks](../tests/heap_search.mjs)
+compare 11,358 calls with a separate search.
 
 [`validation_fresh_local`](../examples/tables/fresh/LAWS.bend) starts
 this search from its last `return` and has no loop of its own. Its
@@ -1076,8 +1124,7 @@ run of fewer than eight rows and halves a longer one.
 [`nested_loops`](../src/Wasm.bend) gives the outer loop one more visit
 than its table has rows. The inner loop gets the same for its own table
 each time the outer loop enters it. A loop nested deeper than that traps
-at once, and so does one that can go back from more than one place. A
-direct callee that loops over integers is listed by its function index
+at once. A direct callee that loops over integers is listed by its function index
 and gets 65 rounds on each call, enough to halve any `i64` range. A
 longer count runs out of rounds and traps, and in the source it faults,
 so the totality proof fails. Loops in other callees, such as the address
@@ -1099,6 +1146,26 @@ is an induction that returns the locals of the visit where it stopped.
 16,902 walks with a separate reading of the source. The
 [mutation checks](../tests/nested_scans.py) change both cursors, the
 searched set and root, each bound of the lookup and every answer.
+
+A `continue` gives a loop a second place to go back from.
+[`check_in_defer_body`](../examples/tables/defer_body/LAWS.bend) reads
+the open loops from the last one down, skips those that are no defer
+with a `continue`, and walks the enclosing function values for each of
+the others. Such a loop cannot be cut at its last instruction, so
+[`restarts`](../src/Wasm.bend) puts every visit into a block that takes
+the place of the loop's label. A branch back leaves the block and starts
+the next visit, and a branch outwards crosses as many labels as before.
+This applies only if the body ends with an unconditional branch back.
+Otherwise the loop traps, so no reachable code after the loop is left
+out of a proof.
+
+The function also copies each entry into its stack frame, which has 120
+bytes. `nested_loops` therefore allows the frame that the code itself
+reserves, and the receipt includes a proof of that size. The
+[native checks](../tests/defer_body.mjs) compare 6,734 calls with a separate
+reading of the source, and for 855 of them also all memory outside the
+frame. The [mutation checks](../tests/defer_body.py) change both walks,
+the copied entry, the skip and both answers.
 
 ## Integer reads
 
@@ -1154,6 +1221,114 @@ the engine's check against the end of linear memory.
 - The ABI assumes the supplied bytes occupy the specified immutable
   memory range and the base address plus length is at most 2^32.
 
+## Records as bytes
+
+[FlatMemory](../src/FlatMemory.bend) states what the Wasm standard says
+about loads and stores. Memory is a list of bytes, a number is stored
+modulo its width with its low byte first, and an access that ends after
+the last byte traps and writes nothing. It proves that a load returns
+what was stored at its address and that a store leaves every load outside
+its range unchanged.
+
+[RecordMemory](../src/RecordMemory.bend) relates the model's records to
+such bytes. A record at `base` is `Placed` in memory if every number and
+Boolean fits its width and a load at `base + offset` returns it. A pointer
+to a dynamic array header is the number of its address. A packed slice is
+two 32-bit words, its address and its length. An array header inside the
+record starts with the same words, and its tag at offset 20 must be zero.
+`Placed` says nothing about its other words or about the elements.
+
+- `current` and `fixed` give the exact result of the model's `i64.load`
+  and `i32.load8_u` steps on a mutable and a constant record, and
+  `current_part` and `fixed_part` that of its 16-bit and 32-bit loads. A
+  number is pushed only by the load of its own width. `find` proves that
+  memory holds the same number at that address, for a pointer equal to
+  `base`.
+- `write` gives the exact result of the model's `i64.store` and
+  `i32.store8` steps. `store` proves that if the model doesn't trap, the
+  store at `base + offset` doesn't either, and the next record is placed
+  in the new memory. The fields must not overlap, which `separate`
+  computes from the layout.
+- `current_field`, `fixed_field`, `fixed_part_field`, `write_field` and
+  `write_next` say the same about instructions with a static offset.
+- `alike` shows that a store keeps the layout, and `grow` that a record
+  stays placed when bytes are appended to memory. The other effects of
+  `memory.grow`, such as its result and its limit, aren't described.
+
+These laws cover a record of the machine state `Editing` or a constant
+record without an array that is being appended to. They assume that the
+list holds bytes, so its elements are below 256, and that addresses fit
+u32, which holds for every address inside a 32-bit memory. No function
+receipt uses them so far. Not covered yet:
+
+- the words of an array header inside the record that `i32.load` reads,
+  other than its tag (`fixed_tag`, `current_tag`);
+- 16-bit and 32-bit stores;
+- 32-bit loads with a static offset from a mutable record, and from a
+  constant record for offsets above 16 or while a buffer or table is
+  being written;
+- 64-bit accesses with a different alignment hint;
+- records that end in a single word (`Position`) or contain host writes,
+  several writable records, and calls;
+- a field after -1 was stored in it, which the model can't load or replace.
+
+[FrameMemory](../src/FrameMemory.bend) describes the bytes that a function
+which builds text keeps in its stack frame. The model records them as a
+chain of writes at offsets from the outermost function's incoming stack
+pointer `base`, and `replay` applies these writes to memory.
+
+- `write` gives the exact result of the stores listed in `Save`, which are
+  `i32.store8`, `i32.store16` and `memory.fill`. `copy` does so for a
+  `memory.copy` within the frame.
+- `replayed` proves that the new chain describes memory after the same
+  bytes are stored at `base + offset`, and `reserved` that this doesn't
+  trap. `engine` shows that a numeric store in an engine writes the same
+  bytes if they are the number's digits, so for bytes below 256.
+- `read` gives the exact result of a load of two or eight bytes, which is
+  a fault if one of them was never written. `loaded` proves that memory
+  holds the bytes that a load or copy reads.
+- `resized` shows that moving the stack pointer changes no byte.
+
+These laws assume that `base` plus the frame's size is inside memory,
+which the emitted stack check enforces, and that nothing else writes to
+the frame, also not to a part that was freed and allocated again. Every
+store stays inside the frame, so by `frame` in FlatMemory the rest of
+memory keeps its bytes. Not covered yet are copies of a string constant,
+`i64.store` and the clearing loop, and frames that hold rows, records or
+table columns. The output buffer isn't described either.
+
+[TableMemory](../src/TableMemory.bend) describes a read-only table as rows
+that lie one stride apart, each with the bytes of its observed columns,
+and a byte slice as consecutive bytes. The assumptions on bytes and
+addresses are the same.
+
+- `indexed` gives the exact result of the step that adds a scaled index to
+  the base of a table. It fails unless the scale is the stride and the
+  index is in range, and otherwise points to `base + index * stride`.
+  `indexed_byte` does so for rows of one byte. `select` proves that memory
+  holds the row with that index there.
+- `column`, `column_field`, `column_part` and `column_part_field` give the
+  exact results of loads from a row. By `find` in RecordMemory, memory
+  holds the same number. A Boolean column must hold 0 or 1.
+- `byte` and `byte_first` give the exact result of loading a byte of a
+  slice, and `character` proves that memory holds it.
+
+Not covered yet:
+
+- tables that the function writes, and pointers into other tables while it
+  writes a table or a buffer;
+- the narrowing of a signed index;
+- the header behind a pointer to a dynamic array;
+- a law that joins a descriptor's address and length with the table or
+  bytes at that address.
+
+[The test](../tests/flat_memory.py) compares loads and stores of the
+byte memory with Node's engine, checks an example and breaks the definitions.
+
+```sh
+python3 tests/flat_memory.py
+```
+
 ## A mutable record
 
 The `Reader&` overload takes a Wasm32 address. The verifier checks the
@@ -1187,6 +1362,11 @@ the returned values with the final word, on early returns too. The
 caller must supply a cell disjoint from the slice. The
 [runtime test](../tests/byte_cursor.mjs) reads each input again through a
 `DataView`, with unaligned cells and inputs, and compares all bytes around both.
+
+[`cache_expect`](../examples/cache/expect/BACKEND.bend) compares a slice at
+that word with a second slice in an inlined loop, then stores the moved
+word. Each exit of the loop runs the rest of the function, so the theorem
+for one trip already ends in the function's two results.
 
 In [`cache_parse_uint`](../examples/cache/parse/BACKEND.bend) the word also
 drives a loop. The evaluator allows one trip per byte of the slice plus
@@ -2023,6 +2203,40 @@ the full parent path as a bound even for a successful early return.
 These are statements about finite interpreter runs. The Wasm binary
 has no budget counter.
 
+### Searching an updated table
+
+[`type_link`](../examples/tables/type-link/BACKEND.bend) searches a chain
+after its first store, with one cursor for the current row and one for
+the row before it. `W.walk` runs the loop with one visit for each row and
+one for the exit test. A row address refers to a field of the record, not
+to a copy of the table, so each load sees the stores before it.
+
+[`TypeLinkMachine`](../src/TypeLinkMachine.bend) splits the body at the
+loop. The proof first runs the code in front of it, then shows by
+induction that each pass is one step of `S.trail_from`, then runs the
+last two stores from the row where the search ended. The optimized body
+writes the sentinel -1 as a word of 64 ones. [Live tests](../tests/type_link.mjs)
+link five rows in every order, with one to sixteen buckets, and compare
+the whole page after each call.
+
+### Rebuilding an index
+
+[`type_index_sync`](../examples/tables/type-index/BACKEND.bend) runs under
+`W.run_index`. One table is read, one is cleared, enlarged and refilled, and
+one gains rows. A nested call to `type_link` runs the callee's own
+body on the two updated tables. The number of types plus one bounds the
+visits of each loop, and the proof shows that no loop reaches this bound.
+
+[`TypeIndexMachine`](../src/TypeIndexMachine.bend) cuts the body into
+the three loops and the code between them. Each loop has a lemma for one
+visit, stated for symbolic tables, and an induction over the visits. The
+proof keeps the hash as an opaque value: its four numbers are arguments
+with an equality, so that the kernel never expands a product of 64 bits.
+[Live tests](../tests/type_index.mjs) rebuild and extend indexes in real
+memory, with colliding, empty and already synchronized sets, and compare
+every row. [Changed bodies](../tests/type_index.py) fail at the lemma for
+the changed bound, hash or link.
+
 ## Assumptions and limits
 
 - Both initial verification and standalone replay read the saved module's
@@ -2033,8 +2247,13 @@ has no budget counter.
   arguments and the expansion of a cursor reference into slice and position.
   Even a pointer that the function never uses must occupy its ABI slot.
 - A valid instance is already available. Node.js checks module validity with
-  `WebAssembly.validate`. Parsing the sections and associating the selected
-  function with its body stay trusted. Gooxedo uses the compiler's reached
+  `WebAssembly.validate` after compilation. [Two readers](../trusted/binary.py)
+  parse the sections separately and must agree on imports, function types and
+  exports, globals, data, memory limits and the bytes of each body. Every body
+  that a proof or check reads is typed first with the validation algorithm of
+  the specification, also in a `--kernel-only` replay. [A test](../tests/binary.py) compares this
+  with Node on damaged modules. Both readers are Python and stay trusted, and
+  so does associating the selected function with its body. Gooxedo uses the compiler's reached
   function IDs in the [order used by cg_collect](https://github.com/mewhhaha/goose-to-wasm/blob/v2026.6-2/selfhost/codegen.goose).
   For receipts with archived source (format 7 onward), both replay
   modes read the declaration's `export` modifier independently and
@@ -2044,8 +2263,11 @@ has no budget counter.
   among matching source signatures is rejected. Custom export names
   are unsupported. Two private bodies can have the same signature,
   visibility and bytes. The export check alone cannot distinguish
-  them. Private symbol selection still relies on collection order,
-  and runtime helper identification still relies on the ABI profile.
+  them. Private symbol selection relies on collection order. Module and
+  coverage receipts [compare the calls between all bodies](manifest.md#calls-between-functions)
+  with the source, so a wrong order shows in the callers. A standalone
+  member receipt has no other bodies to compare. Runtime helper
+  identification still relies on the ABI profile.
 - Booleans are canonical i32 values 0 or 1. Bytes are i32 values in
   0 through 255. Masking either with 255 leaves it unchanged. The byte
   classifiers use unsigned i32 comparisons. For a single u8 input
