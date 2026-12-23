@@ -251,6 +251,14 @@ def visits(expr, args):
     return "bit", ("G.Ends", *nodes[1:], found, args[start][1])
 
 
+def leb(value):
+    """Seven-bit groups, least significant first."""
+    groups = ("Nil",)
+    for shift in reversed(range(0, value.bit_length(), 7)):
+        groups = ("Con", value >> shift & 127, groups)
+    return groups
+
+
 def condition(expr, args):
     if type(expr) is bool:
         return "bit", ("G.Boolean", ("True" if expr else "False",))
@@ -262,10 +270,7 @@ def condition(expr, args):
         if 8191 < expr < (1 << 63) and expr & (expr - 1) == 0:
             return "word", ("G.Power", expr.bit_length() - 1)
         if 8191 < expr < (1 << 63):
-            groups = ("Nil",)
-            for shift in reversed(range(0, expr.bit_length(), 7)):
-                groups = ("Con", expr >> shift & 127, groups)
-            return "word", ("G.Magnitude", groups)
+            return "word", ("G.Magnitude", leb(expr))
         require(0 <= expr <= 8191, "expected a nonnegative i64 or -2^k for k <= 63")
         return "word", ("G.Integer", expr)
     if type(expr) is str:
@@ -274,6 +279,12 @@ def condition(expr, args):
         return domain, ("G.Name", slot)
     require(isinstance(expr, list) and expr and isinstance(expr[0], str), "expected an expression")
     op = expr[0]
+    if (literal := ["i32"]) in [e[:1] for e in expr[1:] if isinstance(e, list)]:
+        # The bit pattern equals an i32 only at that width, and the ordered
+        # comparisons read it only on the right.
+        require(op in ("==", "!=", "signed<", "signed<=", "signed>", "signed>=") and len(expr) == 3
+                and expr[1][:1] != literal and condition(expr[1], args)[0] == "i32",
+                "an i32 literal must be the right operand of a comparison with an i32")
     if op == "counted-prefix":
         return counted_prefix(expr, args)
     if op in ("ranked-layout", "ranked-image", "ranked-region", "ranked-clone", "ranked-storage", "ranked-prefix"):
@@ -284,6 +295,11 @@ def condition(expr, args):
         operands = [condition(e, args) for e in expr[2:]]
         require(all(k in ("i32", "i64", "word") for k, _ in operands), "mask expects words")
         return "word", ("G.Binary", ("S.BitAnd", expr[1]), *(term for _, term in operands))
+    if op == "i32":
+        # A negative i32 is compared through its bit pattern, as in a body.
+        require(len(expr) == 2 and type(expr[1]) is int and -(1 << 31) <= expr[1] < 0,
+                "i32 expects a negative literal that fits an i32")
+        return "i32", ("G.Literal32", leb((1 << 32) + expr[1]))
     if op == "field":
         require(len(expr) == 3 and all(isinstance(s, str) for s in expr[1:]),
                 "field expects a parameter and field name")
@@ -559,6 +575,21 @@ def condition(expr, args):
         check = op.endswith("-safe")
         math = "S.Plus" if op in ("add-safe", "i64.add") else "S.Minus"
         return ("bit" if check else "i64"), ("G.Compute", (math,), ("True" if check else "False",), *terms)
+    if op == "signed":
+        # Only an argument is known to fit its width. A sum of magnitudes may not.
+        require(kinds == ["word"] and type(expr[1]) is str, "signed expects an unsigned argument")
+        return "i64", *terms
+    if op == "defined":
+        # A checked expression that overflows has no value, and then the
+        # comparison has none either. The condition is not met.
+        require(kinds in (["i32"], ["i64"]), "defined expects a signed integer")
+        return "bit", ("G.Binary", ("S.Eq",), *terms, *terms)
+    if op in ("i32.add", "i32.sub"):
+        require(len(kinds) == 2 and "i32" in kinds
+                and all(kind == "i32" or type(arg) is int and 0 <= arg < 1 << 31
+                        for kind, arg in zip(kinds, expr[1:])),
+                f"{op} expects two signed i32 operands")
+        return "i32", ("G.Compute32", ("S.Plus" if op == "i32.add" else "S.Minus",), *terms)
     if op in ("signed<", "signed<=", "signed>", "signed>=") and len(kinds) == 2:
         for i in range(2):
             if type(expr[i + 1]) is int and kinds[1 - i] in ("i32", "i64"):
@@ -621,10 +652,11 @@ def describe(expr):
     operands = [describe(e) for e in expr[1:4 if op == "child-lists" else None]]
     if op in ("u64.ctz", "u64.shl", "u64.shr", "ranked-layout", "ranked-image", "containers",
               "bitmap", "links", "arrays", "ranked-region", "tuple", "width-cache", "ranked-clone", "owners",
-              "ranked-storage", "ranked-prefix", "fixed",
+              "ranked-storage", "ranked-prefix", "fixed", "i32", "defined", "signed",
               "counted-prefix", "guarded-rows", "search-via", "via"):
         return f"{op}({', '.join(operands)})"
-    if op in ("add-safe", "sub-safe", "mul-safe", "div-safe", "i64.add", "i64.sub", "i64.mul", "i64.div", "i64.rem", "u64.div", "u64.rem", "i64.shr", "i64.and"):
+    if op in ("add-safe", "sub-safe", "mul-safe", "div-safe", "i64.add", "i64.sub", "i64.mul", "i64.div", "i64.rem", "u64.div", "u64.rem", "i64.shr", "i64.and",
+              "i32.add", "i32.sub"):
         return f"{op}({operands[0]}, {operands[1]})"
     if op == "cursor-result":
         return f"({operands[0]}, advance({operands[1]}, {operands[2]}, {operands[3]}))"
