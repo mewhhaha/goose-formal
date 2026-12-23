@@ -9,9 +9,9 @@ import shutil
 import subprocess
 
 from . import reference, slots
-from .capture import (TYPES, called_queries, leaves, limited_queries, loop_budgets, nested_entry, nested_field,
-                      nested_queries, query_bound, record_positions, search_parameter, slice_tables, value_positions,
-                      walk_parameter, walk_parameters)
+from .capture import (SCALAR_ROWS, TYPES, called_queries, element_bytes, leaves, limited_queries, loop_budgets,
+                      nested_entry, nested_field, nested_queries, query_bound, record_positions, search_parameter,
+                      slice_tables, slices_unchanged, value_positions, walk_parameter, walk_parameters)
 from .contracts import read_contracts, render, return_value
 from .layout import Reader, aggregate_loops, audit_layout, describe, layout, skip_body
 
@@ -1727,6 +1727,18 @@ def column_slots(columns, legacy=False):
     return slots
 
 
+def check_integer_slice(capture, kind, element):
+    """Compare a slice of scalars with its archived type and that of its element."""
+    types = {t["id"]: t for t in capture["components"]}
+    a, e = types[kind], types[element]
+    if (element not in SCALAR_ROWS or a["element"] != element
+            or tuple(a[k] for k in ("kind", "array_kind", "size", "flags", "count")) != (6, 5, 8, 4, -1)
+            or tuple(e[k] for k in ("kind", "count", "flags")) != TYPES[element][2:]
+            or e["size"] != element_bytes(element)
+            or any(t["storage"] or t["tail"] != -1 or t["length_storage"] != -1 for t in (a, e))):
+        raise ValueError("invalid integer slice layout")
+
+
 def audit_inputs(kernel, signature, capture, function, target):
     """Rebuild the kernel input definitions from the declaration's ABI.
 
@@ -2054,33 +2066,32 @@ def audit_inputs(kernel, signature, capture, function, target):
         params = [5 if i == position else t for i, t in enumerate(params)]
     if "slice_id" in root:
         kind = root["slice_id"]
-        if ref or writer or projected or not memory or kind in TYPES or kind not in params:
+        if ref or writer or not memory or kind in TYPES or kind not in params[len(fields):]:
             raise ValueError("invalid input slice")
-        params = [12 if t == kind else t for t in params]
+        params = params[:len(fields)] + [12 if t == kind else t for t in params[len(fields):]]
     if any(signature.get(key) != root.get(key) for key in ("integer_slices", "row_slices")):
         raise ValueError("slice signature mismatch")
     slices = slice_tables(root)
     if "row_slices" in root:
-        if ref or writer or projected or not memory or len({s["id"] for s in root["row_slices"]}) != len(root["row_slices"]):
+        if ref or writer or not memory or len({s["id"] for s in root["row_slices"]}) != len(root["row_slices"]):
             raise ValueError("invalid record slice")
         for item in root["row_slices"]:
-            if item["id"] in TYPES or item["id"] not in params or item != row_slice(capture, item["id"]):
+            if item["id"] in TYPES or item["id"] not in params[len(fields):] or item != row_slice(capture, item["id"]):
                 raise ValueError("record slice differs from its declaration")
+    if "integer_slices" in root and (ref or writer or not memory):
+        raise ValueError("invalid integer slice")
+    for kind, _ in root.get("integer_slices", []):
+        if kind in TYPES or kind not in params[len(fields):]:
+            raise ValueError("invalid integer slice")
     # A condition on a call reads the callee's own list of slices.
     for fn in capture["functions"][1:]:
         if any(item["id"] not in fn["params"] or item != row_slice(capture, item["id"]) for item in fn.get("row_slices", [])):
             raise ValueError("record slice differs from its declaration in a callee")
-    if "integer_slices" in root:
-        types = {t["id"]: t for t in capture["components"]}
-        for kind, element in root["integer_slices"]:
-            a, e = types[kind], types[element]
-            if (not memory or ref or writer or projected or kind in TYPES or kind not in params
-                    or element not in (4, 5) or a["element"] != element
-                    or tuple(a[k] for k in ("kind", "array_kind", "size", "flags", "count")) != (6, 5, 8, 4, -1)
-                    or tuple(e[k] for k in ("kind", "count", "flags")) != TYPES[element][2:]
-                    or e["size"] != TYPES[element][3] // 8
-                    or any(t["storage"] or t["tail"] != -1 or t["length_storage"] != -1 for t in (a, e))):
-                raise ValueError("invalid integer slice layout")
+        if any(kind not in fn["params"] for kind, _ in fn.get("integer_slices", [])):
+            raise ValueError("invalid integer slice in a callee")
+    for fn in capture["functions"]:
+        for kind, element in fn.get("integer_slices", []):
+            check_integer_slice(capture, kind, element)
     ordinary = len(params)
     flags = capture.get("globals", [])
     params = params + [1] * len(flags)
@@ -2119,7 +2130,7 @@ def audit_inputs(kernel, signature, capture, function, target):
     formals = []
     machine = []
     next_pointer = len(params)
-    record = next_pointer + sum(t == 12 or t in slices for t in params)
+    record = next_pointer + sum(t == 12 or i >= len(fields) and t in slices for i, t in enumerate(params))
     addresses = {}
     next_table = record + len(groups) + (2 if link == "cells" else 0)
     emission = root.get("emission")
@@ -2510,7 +2521,7 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
     if wasm is not None:
         actuals = [f"+x{i}" if (memory and t == 12) or (i in tables and tables[i]["row"] == 6)
                    else f"x{i}" for i, t in enumerate(params)]
-        pointers = (sum(t == 12 or t in slices for t in params) + sum(1 + int(t["mode"] == "dynamic") for t in tables.values())
+        pointers = (sum(t == 12 or i >= len(fields) and t in slices for i, t in enumerate(params)) + sum(1 + int(t["mode"] == "dynamic") for t in tables.values())
                     + int(bool(signature.get("reference") or signature.get("offset_ref") or signature.get("word_cell"))) + len(records)
                     + (2 if signature.get("link") == "cells" else 0)
                     + len(wasm.get("static_views", [])) + int(wasm.get("result_abi") == "indirect"))
@@ -2702,7 +2713,7 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             formal = walk + len(fields) - 1 if records else walk
             if not span and walk in tables:
                 runner = f"(Wasm_3a_walk Target_3a_code {slots} x{m} x{walk})"
-            elif ((not records or span and len(records) == 1 and walk > 0) and 0 <= formal < count
+            elif ((not records or span and len(records) == 1 and walk > 0) and len(fields) <= formal < count
                   and (params[formal] in slices or memory and params[formal] == 12)):
                 runner = f"(Wasm_3a_span Target_3a_code +{slots} x{m} {nat(walk)})"
             else:
@@ -2747,7 +2758,10 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False):
     if signature:
         capture = json.loads((folder / "capture.json").read_text())
         audit_inputs(kernel, signature, capture, function, target)
-        audit_tree(kernel, (folder / "Capture.bend").read_text(), capture["functions"])
+        source = (folder / "Capture.bend").read_text()
+        audit_tree(kernel, source, capture["functions"])
+        if not slices_unchanged(capture["functions"][0], source):
+            raise ValueError("unsupported slice parameter beside a write")
         if scope is not None:
             contracts = read_contracts(folder / "contracts.json", capture)
             if contracts.scope != {k: v for k, v in scope.items() if k != "path"}:

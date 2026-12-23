@@ -1,0 +1,13 @@
+[
+  {"function": "life_isl_enc_cls_ord", "requires":
+    ["&&", ["<", "fid", ["len", ["field", "l", "frames"]]],
+      ["&&", ["mul-safe", 3, ["cell", ["field", "l", "frames"], "fid", "class_base"]],
+        ["&&", ["add-safe", ["cell", ["field", "l", "frames"], "fid", "classes"],
+                 ["i64.mul", 3, ["cell", ["field", "l", "frames"], "fid", "class_base"]]],
+          ["&&", ["if", ["&&", ["signed>=", "r", ["cell", ["field", "l", "frames"], "fid", "classes"]],
+                          ["signed<", "r", ["i64.add", ["cell", ["field", "l", "frames"], "fid", "classes"],
+                            ["i64.mul", 3, ["cell", ["field", "l", "frames"], "fid", "class_base"]]]]],
+                    ["sub-safe", "r", ["cell", ["field", "l", "frames"], "fid", "classes"]], true],
+            ["<=", ["+", ["i64.mul", 3, ["cell", ["field", "l", "frames"], "fid", "class_base"]], ["len", "typed_roots"]],
+              9223372036854775807]]]]]}
+]

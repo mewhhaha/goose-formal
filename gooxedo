@@ -958,8 +958,9 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 "Literal views expose contents and length, excluding pointer identity and write permission.")
         if captured.integer_slices:
             receipt["assumptions"].append(
-                "Each immutable integer slice is in linear memory with base + stride * length <= 2^32. "
-                "Each row holds one in-range bit pattern in column zero, with stride 4 for i32 or 8 for i64.")
+                "Each immutable slice of scalars is in linear memory with base + stride * length <= 2^32. "
+                "Each row holds one in-range bit pattern in column zero. The stride is 1 for bool, 4 for i32 or u32 "
+                "and 8 for i64 or u64. Any bool byte other than zero reads as true.")
         if captured.row_slices:
             receipt["assumptions"].append(
                 "Each immutable record slice is in linear memory with base + stride * length <= 2^32. "

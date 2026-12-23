@@ -394,7 +394,7 @@ fn scalar_element(ty: i64) -> bool {
 
 fn integer_slice(t: Ty) -> bool {
     t.kind == 6 && t.flags == 4 && t.array_kind == 5 && t.storage == 0 &&
-    t.count == -1 && (t.element == I32 || t.element == I64)
+    t.count == -1 && (scalar_element(t.element) || t.element == BOOL)
 }
 
 // A read-only slice of packed records. A parameter of this type is a
@@ -409,6 +409,7 @@ fn row_slice(ir: IR, ty: i64) -> bool {
 fn row_type(ir: IR, ty: i64) -> i64 {
     if ty < 0 { return -1; }
     let outer = ir.types[ty];
+    if integer_slice(outer) { return outer.element; }
     var element = -1;
     if outer.kind == 7 && (outer.flags == 0 || outer.flags == 4) && outer.element >= 0 {
         let a = ir.types[outer.element];
@@ -1330,13 +1331,14 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         out.append("S.apply(~S.pair, ");
         expr(c, data.right, work, out); out.append(", ");
         expr(c, pos.right, work, out); out.push(')');
-    } else if n.kind == N_INDEX && scalar_element(n.ty) {
+    } else if n.kind == N_INDEX && (scalar_element(n.ty) || n.ty == BOOL) {
         if n.left < 0 || n.right < 0 || n.third >= 0 || n.symbol >= 0 ||
            row_type(ir, ir.nodes[n.left].ty) != n.ty ||
            (ir.nodes[n.right].ty != I64 && ir.nodes[n.right].ty != I32) {
             reject(ir, n, "expected an integer table and signed index");
         }
         let base = ir.nodes[n.left];
+        if n.ty == BOOL { out.append("S.binary(S.Ne{}, S.Exact{}, "); }
         if base.kind == N_NAME && integer_slice(ir.types[base.ty]) {
             out.append("S.apply(~S.column, "); expr(c, n.left, work, out);
             out.append(", S.apply(~S.pair, ");
@@ -1348,6 +1350,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         expr(c, n.right, work, out);
         if ir.nodes[n.right].ty == I32 { out.push(')'); }
         out.append(", S.word(0n)))");
+        if n.ty == BOOL { out.append(", S.word(0n))"); }
     } else if n.kind == N_MEMBER && n.left >= 0 && ir.nodes[n.left].kind == N_INDEX {
         let row = ir.nodes[n.left];
         check_row(ir, row);
@@ -1428,6 +1431,18 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                 if value.kind == N_INTEGER && value.ty == n.ty {
                     expr(c, decl.right, work, out);
                     return;
+                }
+                // A negative i32 is its 32-bit pattern.
+                if n.ty == I32 && value.kind == N_UNARY && value.integer == 22 && value.ty == I64 &&
+                   value.coerced < 0 && value.symbol < 0 && value.left >= 0 {
+                    let magnitude = ir.nodes[value.left];
+                    if magnitude.kind == N_INTEGER && magnitude.ty == I64 && magnitude.coerced < 0 &&
+                       magnitude.integer > 0 && magnitude.integer <= 2147483648 {
+                        out.append("S.magnitude(");
+                        magnitude_groups(4294967296 - magnitude.integer, out);
+                        out.push(')');
+                        return;
+                    }
                 }
             }
         }
