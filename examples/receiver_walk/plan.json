@@ -1,0 +1,5 @@
+[
+  {"function":"put", "proofs":"put", "contracts":"put/conditions.json"},
+  {"function":"mark", "proofs":"mark", "contracts":"mark/conditions.json"},
+  {"function":"mark_chain", "proofs":"mark_chain", "contracts":"mark_chain/conditions.json"}
+]

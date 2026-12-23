@@ -11,10 +11,10 @@ def state(first: W.Slot, second: W.Slot, +xs: List<&2,List<&2,Nat>>) -> W.State:
   W.Editing{W.Saved{},array(0n,0n,first,xs,array(24n,1n,second,xs,W.Unknown{}))}
 
 def room() -> W.Slot:
-  W.Append{W.Room{True{}}}
+  W.Append{W.Spare{True{}}}
 
 def filled(arena: Bool, x: Nat) -> W.Slot:
-  W.Append{W.Filled{arena,x}}
+  W.Append{W.Placed{arena,x}}
 
 def free(key: Nat) -> W.Slot:
   W.Append{W.FreeRow{key,W.Dword{}}}

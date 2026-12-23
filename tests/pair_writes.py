@@ -346,7 +346,7 @@ def check_push(folder, receipt):
     claim = target | {"push_arena": not target["push_arena"]}
     book = folder / "Proof.bendtt"
     original = book.read_text()
-    room = "(.Wasm_3a_Room, ((.%s, ()), ()))"
+    room = "(.Wasm_3a_Spare, ((.%s, ()), ()))"
     start = original.index("\nTarget_3a_inputs")
     assert original.count(room % target["push_arena"], start) == 1
     changed = original[:start] + original[start:].replace(room % target["push_arena"], room % claim["push_arena"])

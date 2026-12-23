@@ -66,11 +66,13 @@ def ranked_layout(expr, args):
                 "expected a distinct signed depth parameter")
         expr = expr[:4] + expr[5:9]
     region = expr[0] == "ranked-region"
-    image = clone or region or expr[0] == "ranked-image"
-    require(len(expr) == 7 + image + 2 * region,
+    storage = expr[0] == "ranked-storage"
+    image = clone or region or storage or expr[0] == "ranked-image"
+    require(len(expr) == 7 + image + 2 * (region or storage),
             f"{expr[0]} expects types, nodes, key, containers, links and padding" +
             (", followed by an array rule" if image else "") +
-            (", tuple and width cache" if region else ""))
+            (", tuple and width cache" if region else "") +
+            (", tuple and fixed mode" if storage else ""))
     _, types, nodes, key, tags, links, pad = expr[:7]
     ty, ts = condition(types, args)
     ny, ns = condition(nodes, args)
@@ -120,6 +122,17 @@ def ranked_layout(expr, args):
                     cache[3], column(types, cache[4], True))
             return "bit", ("G.RankedRegion", *ts[1:], ns[2], args[key][1], shape, arrays,
                            product[1], column(types, product[2], False), memo)
+        if storage:
+            product, fixed = expr[8:]
+            require(isinstance(product, list) and len(product) == 3 and product[0] == "tuple"
+                    and type(product[1]) is int and 0 <= product[1] <= 8191
+                    and len({*tags[2:4], rule[1], product[1]}) == 4,
+                    "expected tuple with a separate kind tag and a first column")
+            require(isinstance(fixed, list) and len(fixed) == 2 and fixed[0] == "fixed"
+                    and type(fixed[1]) is int and 0 <= fixed[1] <= 8191 and fixed[1] not in rule[3:5],
+                    "expected a distinct fixed array mode")
+            return "bit", ("G.RankedStorage", *ts[1:], ns[2], args[key][1], shape, arrays,
+                           product[1], column(types, product[2], False), fixed[1])
         if clone:
             require(isinstance(items, list) and len(items) == 3 and items[0] == "tuple"
                     and type(items[1]) is int and 0 <= items[1] <= 8191
@@ -195,7 +208,7 @@ def condition(expr, args):
     op = expr[0]
     if op == "counted-prefix":
         return counted_prefix(expr, args)
-    if op in ("ranked-layout", "ranked-image", "ranked-region", "ranked-clone"):
+    if op in ("ranked-layout", "ranked-image", "ranked-region", "ranked-clone", "ranked-storage"):
         return ranked_layout(expr, args)
     if op == "mask":
         require(len(expr) == 4 and type(expr[1]) is int and expr[1] in (8, 16, 32, 64),
@@ -267,14 +280,19 @@ def condition(expr, args):
         hi, right = link_column(args, expr[1], expr[3])
         require(left == right == ("True",), "valid-views expects two signed i32 columns")
         return "bit", ("G.ValidViews", *table[1:], lo, hi, data[2])
-    if op in ("earlier", "acyclic", "follow", "linked-rows", "guarded-rows", "search-via"):
-        arity = {"earlier": 3, "linked-rows": 6, "guarded-rows": 7, "search-via": 7}.get(op, 5)
+    if op in ("earlier", "rows-within", "acyclic", "follow", "linked-rows", "guarded-rows", "search-via"):
+        arity = {"earlier": 3, "rows-within": 4, "linked-rows": 6, "guarded-rows": 7, "search-via": 7}.get(op, 5)
         require(len(expr) == arity, f"wrong operand count for {op}")
         domain, table = condition(expr[1], args)
         require(domain == "table" and table[0] == "G.Member", f"{op} expects an observed table")
         column = link_column(args, expr[1], expr[2])
         if op == "earlier":
             return "bit", ("G.Earlier", *table[1:], *column)
+        if op == "rows-within":
+            target_kind, target = condition(expr[3], args)
+            require(target_kind == "table" and target[0] == "G.Member",
+                    "rows-within expects an observed target table")
+            return "bit", ("G.RowsWithin", *table[1:], *column, *target[1:])
         kind, start = condition(expr[3], args)
         require(kind in ("i32", "i64"), f"{op} expects a signed start index")
         if kind == "i32":
@@ -363,6 +381,9 @@ def condition(expr, args):
         return "i32", ("G.Widen16", *terms)
     if op == "widen" and kinds == ["i32"]:
         return "i64", ("G.Widen32", *terms)
+    if op == "ordered":
+        require(kinds == ["f64"], "ordered expects one f64")
+        return "bit", ("G.Ordered", *terms)
     if op == "u64.ctz":
         require(kinds == ["word"], "u64.ctz expects one unsigned operand")
         return "i64", ("G.Ctz64", *terms)
@@ -468,6 +489,7 @@ def describe(expr):
     operands = [describe(e) for e in expr[1:]]
     if op in ("u64.ctz", "u64.shl", "u64.shr", "ranked-layout", "ranked-image", "containers",
               "bitmap", "links", "arrays", "ranked-region", "tuple", "width-cache", "ranked-clone", "owners",
+              "ranked-storage", "fixed",
               "counted-prefix", "guarded-rows", "search-via", "via"):
         return f"{op}({', '.join(operands)})"
     if op in ("add-safe", "sub-safe", "mul-safe", "div-safe", "i64.add", "i64.sub", "i64.mul", "i64.div", "i64.rem", "u64.div", "u64.rem", "i64.shr", "i64.and"):
@@ -498,6 +520,8 @@ def describe(expr):
         return f"valid_views({tab}.{lo}, {tab}.{hi}, {data})"
     if op == "earlier":
         return f"earlier({operands[0]}.{operands[1]})"
+    if op == "rows-within":
+        return f"rows_within({operands[0]}.{operands[1]}, {operands[2]})"
     if op == "cell":
         return f"{operands[0]}[{operands[1]}].{operands[2]}"
     if op == "byte":
@@ -555,11 +579,12 @@ def argument_types(fn, params, capture):
         ty = param["type"]
         kind = {"bool": "bit", "const u8[:]": "bytes", "u8[:]": "bytes", "i64": "i64",
                 "const i32[:]": "i32-slice",
-                "i16": "i16", "i32": "i32", "u8": "word", "u16": "word", "u32": "word", "u64": "word"}.get(ty)
+                "i16": "i16", "i32": "i32", "u8": "word", "u16": "word", "u32": "word", "u64": "word", "f64": "f64"}.get(ty)
         if fn.get("reference") and ty == fn["reference"]["name"]:
             kind = "cursor"
         if ty == "i64&" and ((fn.get("link") == "cells" and position in (1, 2))
-                              or ("offset_ref" in fn and position == 1)):
+                              or ("offset_ref" in fn and position == 1)
+                              or ("word_cell" in fn and position == fn["word_cell"][0])):
             kind = "i64"
         require(param["owner"] == fn["root"] and param["name"] not in args,
                 "invalid parameter binding")
@@ -593,7 +618,8 @@ def return_value(expr, capture, index=0):
     root = capture["functions"][index]
     slots = {p["slot"]: p for p in capture["symbols"].values()}
     params = [slots[i] for i in root["slots"]]
-    require(not root.get("reference") and root.get("revision") is None and len(root["results"]) == 1,
+    require(not root.get("reference") and root.get("revision") is None
+            and root.get("receiver") is None and len(root["results"]) == 1,
             "returns expects one scalar result without updated receiver state")
     result = root["results"][0]
     kind, term = condition(expr, argument_types(root, params, capture))

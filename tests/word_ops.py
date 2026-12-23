@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 
 from changes import checked_rows, reject_ir, reject_wasm
+from trusted import capture
 from trusted.contracts import return_value
 from trusted.layout import checked_signature
 
@@ -17,7 +18,33 @@ CLASS_LINKS = [
     ("include the class boundary", "29030053450d00", "29030057450d00"),
 ]
 
+# The checker compares an i32 with a negated literal at width i32.
+# Swapping in a zero extension and an i64 comparison keeps the length.
+# The interpreter has no rule for that mixed comparison, so the proof stops.
+SENTINELS = {
+    "is_sentinel": [
+        ("change the constant", "427da746", "427ca746"),
+        ("zero extend the operand", "427da746", "ad427d51"),
+        ("check inequality", "427da746", "427da747"),
+    ],
+    "is_set": [
+        ("change the constant", "427fa747", "427ea747"),
+        ("zero extend the operand", "427fa747", "ad427f52"),
+        ("check equality", "427fa747", "427fa746"),
+    ],
+    "is_lowest": [
+        ("change the constant", "428080808078a746", "42808080807ca746"),
+        ("zero extend the operand", "428080808078a746", "ad42808080807851"),
+        ("check inequality", "428080808078a746", "428080808078a747"),
+    ],
+}
+RETURNS = {
+    "or_unset": [("return -2", "427fa7", "427ea7"), ("test another value", "4107", "4106")],
+}
+
 CASES = {
+    **RETURNS,
+    **SENTINELS,
     "same_flag": [("check inequality", "200546", "200547")],
     "different_flag": [("check equality", "200547", "200546")],
     "life_root_class": [
@@ -215,6 +242,38 @@ def check(folder):
                     pass
                 else:
                     raise AssertionError(f"accepted invalid flag comparison {expr}")
+    elif name in RETURNS:
+        neg, = [n for n in nodes.values() if n["kind"] == 18]
+        magnitude = nodes[neg["left"]]
+        reject_ir(ir, root, [
+            (neg, "type_id", 9), (neg, "integer", 48), (neg, "coerced_type", 4),
+            (magnitude, "type_id", 4), (magnitude, "coerced_type", 4),
+        ])
+    elif name in SENTINELS:
+        test, = [n for n in nodes.values() if n["kind"] == 19]
+        left, neg = nodes[test["left"]], nodes[test["right"]]
+        magnitude = nodes[neg["left"]]
+        reject_ir(ir, root, [
+            (test, "aux", 8), (test, "type_id", 5), (test, "integer", 75 - test["integer"]),
+            (test, "symbol", nodes[root]["symbol"]), (left, "type_id", 8), (left, "coerced_type", 5),
+            (neg, "type_id", 9), (neg, "integer", 48), (neg, "coerced_type", 4),
+            (magnitude, "type_id", 4), (magnitude, "coerced_type", 4),
+        ])
+        # Keep the token consistent so each value reaches the literal check.
+        token = ir["tokens"][magnitude["token"]]
+        value, text = magnitude["integer"], token["text"]
+        for wrong in (0, (1 << 31) + 1):
+            magnitude["integer"], token["text"] = wrong, str(wrong)
+            try:
+                capture.capture_root(ir, root)
+            except ValueError as exc:
+                assert str(exc) == "IR capture: expected a negated i32 literal", exc
+            else:
+                raise AssertionError(f"accepted literal -{wrong}")
+        magnitude["integer"], token["text"] = 5, "5"
+        changed = capture.capture_root(ir, root).modules()["Capture.bend"]
+        assert changed != captured.modules()["Capture.bend"]
+        magnitude["integer"], token["text"] = value, text
     elif name in ("add_u32", "add_u64", "add_byte64"):
         expr, = [n for n in nodes.values() if n["kind"] == 19]
         left, right = nodes[expr["left"]], nodes[expr["right"]]
@@ -275,7 +334,7 @@ def check(folder):
         reject_wasm(folder, record, [
             ("invert same type ID", "20012002520d00", "20012002510d00"),
         ], callee="life_same")
-    elif name in ("same_flag", "different_flag"):
+    elif name in ("same_flag", "different_flag", *SENTINELS):
         reject_wasm(folder, record, CASES[name], "execution")
     elif name == "check_constant_wrap":
         reject_wasm(folder, record, CASES[name][:2], "dispatch")

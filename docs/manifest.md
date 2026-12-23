@@ -183,6 +183,10 @@ absence of effects in Wasm platform procedures. The runtime comparison
 matched 210 requests. Host delivery lies outside the
 [output contract](contracts.md#check-ordered-output).
 
+Four [option setters](../examples/options) joined later. Each stores a
+known option, or prints a diagnostic and marks the options as rejected.
+The numbers in this section predate them.
+
 All 366 earlier proofs, 311 captured calls (183 unconditional, 101
 matching entry conditions and 27 specializations), 264 runtime cases,
 five compiled programs, the self-build and M0 through M6 passed.
@@ -198,7 +202,8 @@ that revision have source and optimized Wasm proofs. Of the original
 M8 candidates, 454 still lack a proof.
 
 The [backward search](../examples/tables/scans/opt-has-nonneg)
-checks the optimizer's list of nonnegative facts. The
+checks the optimizer's list of nonnegative facts. Its caller
+[adds a symbol](../examples/optimizer/add-nonneg) to that list. The
 [numeric type search](../examples/checker/numeric-value-type)
 examines the four candidate rows beginning at a supplied index.
 Runtime checks covered 585 returns and 176 expected traps.
@@ -468,6 +473,10 @@ The original M8 set has 482 outstanding declarations.
   writes, exhaustion, and the nonworker path. Active writes
   require a valid slice index and a safe increment. Separate runtime
   checks exercised invalid indices.
+* `cg_scan_edge` and `cg_scan_capture_edge` joined later. A worker records
+  a patch and the main thread appends one edge to a growing array. The
+  group of four passed with its three captured call pairs. The numbers
+  below predate them.
 
 All 280 captured call pairs passed (172 unconditional, 82 matching
 preconditions and 26 specialization calls). The 264 runtime cases,

@@ -25,11 +25,13 @@ type Expr is Data:
   Column{table: Expr, address: Expr}
   OpenTable{record: Nat, field: Nat, target: Nat, other: Nat}
   Earlier{record: Nat, field: Nat, key: Nat, narrow: Bool}
+  RowsWithin{record: Nat, field: Nat, key: Nat, narrow: Bool, target: Nat, other: Nat}
   Bitmap{record: Nat, data: Nat, summary: Nat, after: Nat}
   ValidViews{record: Nat, field: Nat, lo: Nat, hi: Nat, bytes: Nat}
   RankedLayout{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout}
   RankedRegion{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays, tuple: Nat, first: Nat, memo: S.WidthMemo}
   RankedClone{record: Nat, types: Nat, nodes: Nat, key: Nat, depth: Nat, shape: S.Layout, arrays: S.Arrays, tuple: Nat, first: Nat, owner: Nat, growing: Nat}
+  RankedStorage{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays, tuple: Nat, first: Nat, fixed: Nat}
   RankedImage{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays}
   SearchVia{record: Nat, field: Nat, key: Nat, narrow: Bool, target: Nat, other: Nat, column: Nat, small: Bool, wanted: Nat, start: Expr}
   Search{record: Nat, field: Nat, key: Nat, narrow: Bool, column: Nat, small: Bool, wanted: Nat, start: Expr}
@@ -54,6 +56,9 @@ type Expr is Data:
   RowCell{value: Expr, rest: Expr}
   PushRow{table: Expr, row: Expr}
   Revise{table: Expr, change: Expr}
+  Resize{table: Expr, change: Expr}
+  # Whether a list threaded through a table has a row with given columns.
+  Linked{table: Expr, probe: Expr}
   Push{buffer: Expr, byte: Expr}
   StoreByte{buffer: Expr, change: Expr}
   Unsigned{operand: Expr}
@@ -71,6 +76,9 @@ type Expr is Data:
   Fold{owner: Nat, cursor: Nat, acc: Nat, tmp: Nat, gate: Expr, step: Expr}
   ScratchByte{byte: Nat, padding: Nat}
   CursorPrefix{result: Nat}
+  ZeroBytes{count: Nat}
+  CursorSuffix{data: Nat, start: Nat}
+  SignedText{value: Nat}
   SliceGroups{signed: Bool, dest: Nat, offset: Nat, input: Nat}
   GrowScalar{array: Nat, target: Nat}
   GrowRecord{array: Nat, target: Nat, bytes: List<&2,Nat>}
@@ -86,6 +94,9 @@ type Expr is Data:
   From64{operand: Expr}
   To32{operand: Expr}
   To64{operand: Expr}
+  Demote{operand: Expr}
+  Promote{operand: Expr}
+  Ordered{operand: Expr}
   WrapI8{operand: Expr}
   WrapI16{operand: Expr}
   Widen16{operand: Expr}
@@ -226,6 +237,7 @@ def replaces(sym: Nat, rhs: Expr) -> Bool:
   match rhs:
     case Share{value}: True{}
     case Update{i,c,Revise{x,y}}: True{}
+    case Update{i,c,Resize{x,y}}: True{}
     case Update{i,c,Second{x}}: True{}
     case Call{id, Let{slot, Name{prior}, body}}:
       Nat.is_eq(sym,prior)
@@ -254,6 +266,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.open_table(S.member(lookup(env,record),field),S.member(lookup(env,target),other))
     case Earlier{record, field, key, narrow}:
       S.earlier(S.member(lookup(env,record),field),key,narrow)
+    case RowsWithin{record, field, key, narrow, target, other}:
+      S.rows_within(S.member(lookup(env,record),field),key,narrow,S.member(lookup(env,target),other))
     case Bitmap{record, data, summary, after}:
       +x = lookup(env,record)
       S.bitmap(S.member(x,data),S.member(x,summary),lookup(env,after))
@@ -269,6 +283,9 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
     case RankedClone{record,types,nodes,key,depth,shape,arrays,tuple,first,fixed,growing}:
       +owner = lookup(env,record)
       S.clone_entry(shape,arrays,tuple,first,fixed,growing,S.member(owner,nodes),S.member(owner,types),lookup(env,key),lookup(env,depth))
+    case RankedStorage{record,types,nodes,key,shape,arrays,tuple,first,fixed}:
+      +owner = lookup(env,record)
+      S.ranked_storage(shape,arrays,tuple,first,fixed,S.member(owner,nodes),S.member(owner,types),lookup(env,key))
     case RankedImage{record, types, nodes, key, shape,arrays}:
       +owner = lookup(env,record)
       S.ranked_image(shape,arrays,S.member(owner,nodes),S.member(owner,types),lookup(env,key))
@@ -285,6 +302,12 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.scratch_byte(lookup(env,byte),padding)
     case CursorPrefix{result}:
       S.cursor_prefix(lookup(env,result))
+    case ZeroBytes{n}:
+      S.buffer(S.zero_rows(n))
+    case CursorSuffix{data,start}:
+      S.apply(~S.suffix,lookup(env,data),lookup(env,start))
+    case SignedText{value}:
+      S.signed_text(lookup(env,value))
     case SliceGroups{signed,dest,offset,input}:
       S.slice_groups(signed,lookup(env,dest),lookup(env,offset),lookup(env,input))
     case GrowScalar{array, target}:
@@ -369,6 +392,10 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.apply(~S.push_row, execute(x, env, policy), execute(y, env, policy))
     case Revise{x, y}:
       S.apply(~S.revise, execute(x, env, policy), execute(y, env, policy))
+    case Resize{x, y}:
+      S.apply(~S.resize, execute(x, env, policy), execute(y, env, policy))
+    case Linked{x, y}:
+      S.apply(~S.listed, execute(x, env, policy), execute(y, env, policy))
     case Push{x, y}:
       S.apply(~S.push, execute(x, env, policy), execute(y, env, policy))
     case StoreByte{x, y}:
@@ -401,6 +428,12 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.to32(execute(x, env, policy))
     case To64{x}:
       S.to64(execute(x, env, policy))
+    case Demote{x}:
+      S.demote(execute(x, env, policy))
+    case Promote{x}:
+      S.promote(execute(x, env, policy))
+    case Ordered{x}:
+      S.ordered(execute(x, env, policy))
     case WrapI8{x}:
       S.wrap_i8(execute(x, env, policy))
     case WrapI16{x}:
@@ -502,6 +535,10 @@ def needs_expansion(e: Expr, +fixed: Bool) -> Bool:
       Bool.or(needs_expansion(x,fixed),needs_expansion(y,fixed))
     case Revise{x, y}:
       Bool.or(needs_expansion(x,fixed),needs_expansion(y,fixed))
+    case Resize{x, y}:
+      Bool.or(needs_expansion(x,fixed),needs_expansion(y,fixed))
+    case Linked{x, y}:
+      Bool.or(needs_expansion(x,fixed),needs_expansion(y,fixed))
     case Push{buffer, byte}:
       Bool.or(needs_expansion(buffer,fixed),needs_expansion(byte,fixed))
     case StoreByte{buffer, change}:
@@ -533,6 +570,12 @@ def needs_expansion(e: Expr, +fixed: Bool) -> Bool:
     case To32{operand}:
       needs_expansion(operand,fixed)
     case To64{operand}:
+      needs_expansion(operand,fixed)
+    case Demote{operand}:
+      needs_expansion(operand,fixed)
+    case Promote{operand}:
+      needs_expansion(operand,fixed)
+    case Ordered{operand}:
       needs_expansion(operand,fixed)
     case WrapI8{operand}:
       needs_expansion(operand,fixed)
@@ -729,6 +772,10 @@ def expand(e: Expr, +env: Env) -> Expr:
       PushRow{expand(x,env), expand(y,env)}
     case Revise{x, y}:
       Revise{expand(x,env), expand(y,env)}
+    case Resize{x, y}:
+      Resize{expand(x,env), expand(y,env)}
+    case Linked{x, y}:
+      Linked{expand(x,env), expand(y,env)}
     case Push{buffer, byte}:
       Push{expand(buffer,env), expand(byte,env)}
     case StoreByte{buffer, change}:
@@ -761,6 +808,12 @@ def expand(e: Expr, +env: Env) -> Expr:
       To32{expand(operand,env)}
     case To64{operand}:
       To64{expand(operand,env)}
+    case Demote{operand}:
+      Demote{expand(operand,env)}
+    case Promote{operand}:
+      Promote{expand(operand,env)}
+    case Ordered{operand}:
+      Ordered{expand(operand,env)}
     case WrapI8{operand}:
       WrapI8{expand(operand,env)}
     case WrapI16{operand}:

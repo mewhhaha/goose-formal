@@ -3,7 +3,7 @@ import ./Semantics.bend as S
 import ./Goose.bend as G
 import ./Capture.bend as C
 import ./Model.bend as M
-import ./LAWS.bend as L
+import ./WideCast.bend as L
 import ./Wasm.bend as W
 import ./Target.bend as T
 import ./WideCastSource.bend as N

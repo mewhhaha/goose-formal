@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 import re
 
+from . import slots
 from .capture import TYPES, parameter_name
 from .layout import describe
 from .numeral import integer
@@ -192,7 +193,7 @@ class Parser:
                 items.append(("return", token, values))
                 continue
             value = self.expression()
-            if self.text in ("=", "-=", "+=", "++", "--", ">>=", "^=", "*=", "|=", "&="):
+            if self.text in ("=", "-=", "+=", "++", "--", ">>=", "^=", "*=", "/=", "|=", "&="):
                 op = self.take()
                 rhs = None if op[1] in ("++", "--") else self.expression()
                 value = ("update", op, value, rhs)
@@ -470,7 +471,7 @@ class Checked:
                     require(self.copied_default(default, actual, ty), "wrong omitted argument")
             args = tuple(self.shape(v["id"]) for v in items)
             if target is None:
-                require(token[1] in ("len", "push", "append") and token[1] == self.builtins.get(n["symbol"]),
+                require(token[1] in ("len", "push", "append", "format", "resize") and token[1] == self.builtins.get(n["symbol"]),
                         "unexpected builtin name")
                 pos = self.positions[n["token"]]
                 origin = self.sources[self.module].tokens
@@ -579,6 +580,12 @@ class Checked:
         require(parsed == expected, f"{f['function']} differs from checked syntax")
         return [name] if exported else []
 
+    def check_slot_helper(self, helper):
+        """A template instance has no spelling of its own. Compare the template."""
+        parser = self.parser(self.nodes[helper])
+        name = slots.spelling(parser.tokens, parser.i)
+        require(name == self.tokens[self.nodes[helper]["token"]]["text"], "slot helper name differs from source")
+
     def check_intrinsic(self, root, link):
         decl = self.nodes[root]
         parser = self.parser(decl)
@@ -607,6 +614,11 @@ def check_syntax(evidence, rows, data, target=None):
     checked = Checked(evidence, rows, sources)
     functions = evidence["functions"]
     exports = [checked.check_function(f, target is not None) for f in functions]
+    if "extension" in functions[0]:
+        checked.check_slot_helper(functions[0]["extension"]["helper"])
+    # An inlined array helper has no function of its own in the capture.
+    for f in evidence.get("inlined", []):
+        checked.check_function(f)
     if target is not None:
         # audit_layout independently reads each export list from Module.wasm.
         # Inlining can remove callees. Only compare bodies still present.

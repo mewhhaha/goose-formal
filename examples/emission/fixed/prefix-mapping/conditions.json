@@ -1,0 +1,3 @@
+[
+  {"function": "ww", "requires": ["if", "cg_wide", ["mul-safe", "words", 8], ["mul-safe", "words", 4]]}
+]

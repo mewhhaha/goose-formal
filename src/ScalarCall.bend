@@ -38,6 +38,7 @@ def inverse(+s: W.Slot) -> {slot(cell(s)) == s : W.Slot}:
     case W.Float64{_}: {==}
     case W.Extended{_}: {==}
     case W.Raised{_,_}: {==}
+    case W.Limb{_,_,_}: {==}
     case W.LowMask{}: {==}
     case W.AllOnes32{}: {==}
     case W.Long{_}: {==}
@@ -87,6 +88,8 @@ def inverse(+s: W.Slot) -> {slot(cell(s)) == s : W.Slot}:
     case W.Reserved{_}: {==}
     case W.ReadOnly{_}: {==}
     case W.SliceAt{_,_}: {==}
+    case W.Growable{_,_}: {==}
+    case W.Enlarge{_}: {==}
     case W.Batch{_,_}: {==}
     case W.SavedLength{_,_}: {==}
     case W.Published{_,_,_,_}: {==}
@@ -105,6 +108,7 @@ def inverse(+s: W.Slot) -> {slot(cell(s)) == s : W.Slot}:
     case W.RowArgument{_,_}: {==}
     case W.Mutable{_,_,_}: {==}
     case W.Entry{_,_,_,_}: {==}
+    case W.Written{_,_,_}: {==}
     case W.Dest{_,_}: {==}
     case W.Frame{_}: {==}
     case W.Ceiling{}: {==}
@@ -117,6 +121,7 @@ def inverse(+s: W.Slot) -> {slot(cell(s)) == s : W.Slot}:
     case W.Saved{}: {==}
     case W.Mask{}: {==}
     case W.Unknown{}: {==}
+    case W.Owned{_,_}: {==}
 
 def result(v: Cell, sp: Cell) -> S.Value:
   match v sp:
@@ -194,6 +199,7 @@ def resume(+f: W.Flow, +ls: W.Locals, +s: W.Stack) ->
     case W.Run{_,_,W.Writing{_,_,_,_,_,_,_}}: Unit{}
     case W.Run{_,_,W.Borrowed{_,_,_}}: Unit{}
     case W.Run{_,_,W.Returning{_,_,_,_}}: Unit{}
+    case W.Run{_,_,W.Stores{_,_}}: Unit{}
     case W.Trap{}: Unit{}
     case W.Jump{_,_,_}: Unit{}
     case W.Exited{_,_}: Unit{}

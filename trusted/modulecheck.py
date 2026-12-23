@@ -135,7 +135,7 @@ def inventory(folder, wasm, tree=None, complete=True):
         bindings = checked_indices(ir, binary, json.loads(stats))
     shared = {}
     local = {"Verify.bend", "Safety.bend", "Capture.bend", "Model.bend", "Target.bend", "Requires.bend",
-             "LAWS.bend", "PROOF.bend", "BINDINGS.bend", "BACKEND.bend", "CALLS.bend", "WriterTrace.bend"}
+             "LAWS.bend", "PROOF.bend", "BINDINGS.bend", "BACKEND.bend", "CALLS.bend", "WriterTrace.bend", "MachineTrace.bend"}
     for root, (name, line, index) in members.items():
         module = Path(ir["sources"][index])
         if tree is not None and root not in selected:

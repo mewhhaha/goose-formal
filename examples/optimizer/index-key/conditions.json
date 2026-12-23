@@ -1,0 +1,13 @@
+[
+  {"function": "opt_index_key_into", "requires":
+    ["&&",
+      ["guarded-rows", ["field", "p", "nodes"], "left", "node",
+        "type_id", ["field", "p", "types"], "direct"],
+      ["rows-within", ["field", "p", "symbols"], "type_id", ["field", "p", "types"]]]},
+  {"function": "opt_unwrap_wide_cast", "requires":
+    ["guarded-rows", ["field", "p", "nodes"], "left", "node",
+      "type_id", ["field", "p", "types"], "direct"]},
+  {"function": "opt_unwrap_deref", "requires":
+    ["acyclic", ["field", "p", "nodes"], "left", "node",
+      ["&&", ["==", "kind", 18], ["==", "integer", 23]]]}
+]

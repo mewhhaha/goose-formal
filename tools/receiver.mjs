@@ -5,12 +5,16 @@ function check(ok, message) {
   if (!ok) throw new RangeError(message);
 }
 
+// Types of value arguments, as listed in trusted/capture.py.
+const SCALARS = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+const BYTES = 12;
+
 function storage(signature, wasm, memory, {stack, limit}) {
   const buffer = memory.buffer;
   check(buffer instanceof ArrayBuffer && buffer.byteLength < 2 ** 32, "expected unshared Wasm32 memory");
   const view = new DataView(buffer);
   const ranges = [];
-  function region(label, start, bytes) {
+  function region(label, start, bytes, shared = false) {
     check(Number.isSafeInteger(start) && start >= 0 && Number.isSafeInteger(bytes) &&
           bytes >= 0 && start + bytes <= view.byteLength, `${label} outside memory`);
     if (bytes === 0) return;
@@ -18,7 +22,7 @@ function storage(signature, wasm, memory, {stack, limit}) {
     for (const other of ranges) {
       check(end <= other.start || start >= other.end, `${label} overlaps ${other.label}`);
     }
-    ranges.push({start, end, label});
+    if (!shared) ranges.push({start, end, label});
   }
 
   const scratch = wasm.scratch_bytes ?? 0;
@@ -37,12 +41,16 @@ function storage(signature, wasm, memory, {stack, limit}) {
   return {view, region};
 }
 
-function checkTables(projected, receiver, revised, view, region, addresses, arena) {
+// `append` names the one growing table that a receipt allows beside the
+// revised slice. Its row reservation must directly follow the live rows.
+function checkTables(projected, receiver, revised, view, region, addresses, arena, append, stored = false) {
   const tables = [];
   for (const {name, ordinal, offset, table} of projected.observed) {
     if (!table) continue;
-    const writable = revised.includes(ordinal);
-    check(!table.append && writable === (table.revise === true) &&
+    const writable = stored ? table.revise === true : revised.includes(ordinal);
+    const grows = ordinal === append;
+    check((table.append === true) === grows && writable === (table.revise === true) &&
+          !(grows && (writable || table.mode !== "dynamic")) &&
           (!writable || table.mode !== "slice"), `inconsistent write role for ${name}`);
     const width = {dynamic: 4, inline: 24, slice: 8, mutable: 8}[table.mode];
     check(Number.isInteger(width) && Number.isInteger(offset) && offset >= 0 &&
@@ -72,7 +80,8 @@ function checkTables(projected, receiver, revised, view, region, addresses, aren
       check(view.getUint32(header + 12, true) > rows, `no free row in ${name}`);
     }
     // Never wrap row counts or products to 32 bits during the checks.
-    region(`${name} payload`, data, (rows + (table.push ? 1 : 0)) * table.stride);
+    const bytes = rows * table.stride;
+    region(`${name} payload`, data, bytes + (table.push ? table.stride : 0));
     // The proofs read a Boolean column as zero or nonzero. The compiled
     // code may compare the whole byte.
     for (const column of table.columns.filter(c => c.type === 1)) {
@@ -80,7 +89,16 @@ function checkTables(projected, receiver, revised, view, region, addresses, aren
         check(view.getUint8(at) < 2, `invalid boolean in ${name}.${column.name}`);
       }
     }
-    tables.push({name, writable, header, data, rows, stride: table.stride});
+    const entry = {name, writable, header, data, rows, stride: table.stride};
+    if (grows) {
+      const pool = view.getUint32(header + 8, true);
+      region(`${name} allocator`, pool, 12);
+      check(view.getUint32(pool, true) === data + bytes && view.getUint32(pool + 8, true) <= data &&
+            pool >= data + bytes, `noncontiguous reservation for ${name}`);
+      entry.capacity = Math.floor((pool - data - bytes) / table.stride);
+      region(`${name} spare rows`, data + bytes, pool - data - bytes);
+    }
+    tables.push(entry);
   }
   return tables;
 }
@@ -94,19 +112,24 @@ export function checkReceiver({signature, wasm}, memory, receiver, options = {})
         (keyed !== undefined || !projected.frame_offsets), "expected a single existing-row receiver");
   const {view, region} = storage(signature, wasm, memory, options);
   region("receiver", receiver, projected.bytes);
-  const tables = checkTables(projected, receiver, revised, view, region, options.addresses, wasm.push_arena);
+  const tables = checkTables(projected, receiver, revised, view, region, options.addresses, wasm.push_arena,
+                             signature.edit_append);
   check(tables.filter(t => t.writable).length === revised.length, "expected every writable table");
   return tables;
 }
 
 // The receipt selects a single result even if the source signature
 // permits multiple mutable parameters. Supply the actual ABI pointers
-// in order and the destination address expected by the caller.
+// in order and the destination address expected by the caller. A
+// Boolean query returns its answer beside that record.
 export function checkRecordOutput({signature, wasm}, memory, pointers, destination, options = {}) {
   const {receiver, projected} = signature;
-  check(Number.isInteger(receiver) && projected?.others?.length > 0 && !signature.results.length,
+  const answers = signature.results.length === 1 && signature.results[0] === 1;
+  // A void update names its receiver only when it has a choice. A query always does.
+  check(Number.isInteger(receiver) && projected &&
+    (answers || !signature.results.length && projected.others?.length > 0),
     "expected a selected record output");
-  const records = [projected, ...projected.others];
+  const records = [projected, ...(projected.others ?? [])];
   check(Array.isArray(pointers) && pointers.length === records.length &&
     receiver >= 0 && receiver < records.length && pointers[receiver] === destination,
     "wrong destination record");
@@ -119,5 +142,32 @@ export function checkRecordOutput({signature, wasm}, memory, pointers, destinati
     check(!inputs.length || i !== receiver, "unsupported table in destination");
     tables.push(...inputs);
   }
+  return tables;
+}
+
+// Several records may change in one call. Supply the actual ABI pointers
+// in parameter order. Every record, header and payload needs its own region.
+// Pass a {data, length} pair in slices for each byte slice argument. Slices
+// may overlap each other, but none of the regions above.
+export function checkStores({signature, wasm}, memory, pointers, options = {}) {
+  const {stores, projected} = signature;
+  check(Array.isArray(stores) && stores.length > 1 && projected?.others?.length > 0 && !signature.results.length,
+    "expected several written records");
+  const records = [projected, ...projected.others];
+  check(Array.isArray(pointers) && pointers.length === records.length &&
+    stores.every(i => Number.isInteger(i) && i >= 0 && i < records.length), "wrong record pointers");
+  const {view, region} = storage(signature, wasm, memory, options);
+  for (const [i, layout] of records.entries()) {
+    check(!layout.frame_offsets, "unsupported record frame");
+    region(`record ${i}`, pointers[i], layout.bytes);
+  }
+  const tables = records.flatMap((layout, i) =>
+    checkTables(layout, pointers[i], [], view, region, options.addresses?.[i], undefined, undefined, stores.includes(i)));
+  // The parameters list every observed field before the value arguments.
+  const values = signature.parameters.slice(records.flatMap(layout => layout.observed).length);
+  check(values.every(type => SCALARS.has(type) || type === BYTES), "unsupported argument type");
+  const slices = options.slices ?? [];
+  check(slices.length === values.filter(type => type === BYTES).length, "expected one range for each byte slice");
+  for (const [i, {data, length}] of slices.entries()) region(`slice ${i}`, data, length, true);
   return tables;
 }

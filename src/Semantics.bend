@@ -281,10 +281,19 @@ def push_row(out: Atom, item: Atom) -> Value:
     case Table{xs} PendingRow{cells}: table(extend_cells(xs,cells))
     case _ _: Fault{}
 
+# The compact form of -1 as a 32-bit word. Other words that are only known
+# bit by bit are not stored.
+def all_set(n: Nat, bits: List<&2,Bool>) -> Bool:
+  match n bits:
+    case 0n Nil{}: True{}
+    case 1n+k True{} <> rest: all_set(k,rest)
+    case _ _: False{}
+
 def row_cell(value: Atom, rest: Atom) -> Value:
   match value rest:
     case Word{x} PendingRow{xs}: Good{PendingRow{Scalar{x} <> xs}}
     case Limit{False{},width} PendingRow{xs}: Good{PendingRow{Ones{width} <> xs}}
+    case Flags{bits} PendingRow{xs}: within(all_set(32n,bits),Good{PendingRow{Ones{32n} <> xs}})
     case _ _: Fault{}
 
 # Columns are declaration ordinals checked by the projection. A short
@@ -340,6 +349,37 @@ def repeated_rows(n: Nat, +row: List<&2,Nat>) -> List<&2,List<&2,Nat>>:
   match n:
     case 0n: Nil{}
     case 1n+k: row <> repeated_rows(k,row)
+
+# Build equal rows from delayed cells. The cells stay unevaluated while
+# the count is symbolic, so a -1 fill never expands to a unary literal.
+def repeated_cells(n: Nat, +cells: List<&2,Cell>) -> List<&2,List<&2,Nat>>:
+  match n:
+    case 0n: Nil{}
+    case 1n+k: materialize(cells) <> repeated_cells(k,cells)
+
+# Rows added by an enlargement follow every existing row. They stay a
+# separate suffix until published so no old cell needs to be inspected.
+def join_rows(xs: List<&2,List<&2,Nat>>, ys: List<&2,List<&2,Nat>>) -> List<&2,List<&2,Nat>>:
+  match xs:
+    case Nil{}: ys
+    case h <> t: h <> join_rows(t,ys)
+
+# An array length is a u32. Both a longer request and one that does not
+# enlarge the array are outside this effect. The latter would discard
+# rows or do nothing, and the callers test the old length beforehand.
+def enlarges(+n: Nat, +target: Nat) -> Bool:
+  Bool.and(Bool.not(Z.high(32n,target)),Nat.is_lt(n,target))
+
+# A negative i64 target has its high bits set and is rejected as well.
+def resize_rows(+xs: List<&2,List<&2,Nat>>, +target: Nat, +cells: List<&2,Cell>) -> Value:
+  +n = rows(xs)
+  within(enlarges(n,target),
+    table(join_rows(xs,repeated_cells(shortfall(n,target),cells))))
+
+def resize(array: Atom, change: Atom) -> Value:
+  match array change:
+    case Table{xs} Pair{Word{target},PendingRow{cells}}: resize_rows(xs,target,cells)
+    case _ _: Fault{}
 
 def grow_record(array: Value, target: Value, row: List<&2,Nat>) -> Value:
   match array target:
@@ -461,6 +501,21 @@ def take_bytes(n: Nat, bytes: List<&2,Nat>) -> List<&2,Nat>:
     case 0n _: Nil{}
     case 1n+i Nil{}: Nil{}
     case 1n+i b <> rest: b <> take_bytes(i,rest)
+
+# Skip bytes, stopping at the end of the list.
+def drop_bytes(n: Nat, bytes: List<&2,Nat>) -> List<&2,Nat>:
+  match n bytes:
+    case 0n xs: xs
+    case 1n+i Nil{}: Nil{}
+    case 1n+i b <> rest: drop_bytes(i,rest)
+
+# A fixed local array from a dynamic start to its end. The start is
+# signed in Goose, so its negative patterns also fail this bound.
+def suffix(data: Atom, start: Atom) -> Value:
+  match data start:
+    case Buffer{+xs,Nil{}} Word{+lo}:
+      within(Nat.is_le(lo,count(xs)),Good{Buffer{Nil{},drop_bytes(lo,xs)}})
+    case _ _: Fault{}
 
 # The offset returned by the in-place writer is the exclusive slice end.
 def cursor_prefix(result: Value) -> Value:
@@ -631,8 +686,10 @@ def checked_signed(policy: Policy, k: Nat, +v: Value) -> Value:
 
 # Signed narrowing preserves either a nonnegative magnitude or a
 # negative word whose low 32 bits sign-extend back to the input.
+# The compact limits are -2^k and 2^k - 1.
 def fits32(v: Value) -> Bool:
   match v:
+    case Good{Limit{sign,k}}: Nat.is_lt(k,32n)
     case Good{Word{+x}}:
       Bool.or(Bool.not(Z.high(31n,x)),Nat.is_eq(B.extend(31n,32n,B.low(32n,x)),x))
     case _:
@@ -913,6 +970,20 @@ def earlier(table: Value, key: Nat, narrow: Bool) -> Value:
     case _:
       Fault{}
 
+# A link may name any row of the target, in either direction. Only a
+# negative link has no row.
+def targets(xs: List<&2,List<&2,Nat>>, +key: Nat, +narrow: Bool, +limit: Nat) -> Bool:
+  match xs:
+    case Nil{}: True{}
+    case row <> more:
+      +i = link(narrow,cell(row,key))
+      Bool.and(Bool.or(Cmp.is_lt(Z.compare(i,0n)),Nat.is_lt(i,limit)),targets(more,key,narrow,limit))
+
+def rows_within(table: Value, key: Nat, narrow: Bool, target: Value) -> Value:
+  match table target:
+    case Good{Table{xs}} Good{Table{ys}}: bit(targets(xs,key,narrow,rows(ys)))
+    case _ _: Fault{}
+
 # A signed i32 slice of the projected byte view must be ordered
 # and within the view. Widening matches the actual slice operands.
 def intervals(xs: List<&2,List<&2,Nat>>, +lo: Nat, +hi: Nat, +size: Nat) -> Bool:
@@ -1124,6 +1195,40 @@ def search(start: Value, wanted: Value, table: Value, key: Nat, narrow: Bool,
     case _ _:
       Fault{}
 
+# Conjunction of equalities between columns of one row and fixed i32
+# values. Every value is a normalized 32-bit pattern, like the cells.
+def selects(+row: List<&2,Nat>, test: Atom) -> Bool:
+  match test:
+    case Pair{Pair{Word{column},Word{value}},rest}:
+      Bool.and(Nat.is_eq(cell(row,column),value),selects(row,rest))
+    case _: True{}
+
+def selector(test: Atom) -> Bool:
+  match test:
+    case Pair{Pair{Word{column},Word{value}},rest}: selector(rest)
+    case Bit{True{}}: True{}
+    case _: False{}
+
+# Follow signed i32 links from an i64 cursor. A negative cursor ends the
+# list. A cursor past the table and a list longer than the table fault.
+def in_list(fuel: Nat, +xs: List<&2,List<&2,Nat>>, +key: Nat, +test: Atom, +at: Nat) -> Value:
+  match fuel:
+    case 0n: Fault{}
+    case 1n+n:
+      +row = row_at(xs,at)
+      choose(bit(Cmp.is_lt(Z.compare(at,0n))),bit(False{}),
+        choose(bit(Nat.is_lt(at,rows(xs))),
+          choose(bit(selects(row,test)),bit(True{}),in_list(n,xs,key,test,B.extend(31n,32n,cell(row,key)))),
+          Fault{}))
+
+def listed(table: Atom, probe: Atom) -> Value:
+  match table probe:
+    case Table{+xs} Pair{Pair{Word{key},Word{at}},+test}:
+      within(selector(test),in_list(1n+rows(xs),xs,key,test,at))
+    case Table{xs} Pair{Pair{Word{key},Limit{True{},k}},test}:
+      within(selector(test),bit(False{}))
+    case _ _: Fault{}
+
 def member(record: Value, ordinal: Nat) -> Value:
   match record:
     case Good{r}:
@@ -1189,6 +1294,35 @@ def difference(width: Nat, a: Nat, b: Nat) -> Nat:
       1n+x
     case 1n+x 1n+y:
       difference(width, x, y)
+
+# Decimal text of a natural number, least significant digit first, in
+# front of an already written suffix. At most k digits are produced.
+def decimal(k: Nat,x: Nat,zs: List<&2,Nat>) -> List<&2,Nat>:
+  match k x:
+    case _ 0n: zs
+    case 0n 1n+y: zs
+    case 1n+j 1n++y:
+      decimal(j,Nat.div(1n+y,10n),Nat.add(48n,Nat.mod(1n+y,10n)) <> zs)
+
+# Zero still has one digit.
+def digits_of(+k: Nat,x: Nat) -> List<&2,Nat>:
+  match x:
+    case 0n: [48n]
+    case 1n+y: decimal(k,1n+y,[])
+
+# The magnitude of a negative i64 is at most 2^63, so twenty digits
+# suffice for every pattern, including the minimum.
+def signed_digits(+x: Nat) -> List<&2,Nat>:
+  Bool.pick(List<&2,Nat>,Z.high(63n,x),45n <> digits_of(20n,difference(64n,0n,x)),digits_of(20n,x))
+
+def buffer_tail(data: List<&2,Nat>) -> Value:
+  Good{Buffer{Nil{},data}}
+
+# The meaning of the builtin buffer.format on an i64.
+def signed_text(value: Value) -> Value:
+  match value:
+    case Good{Word{x}}: buffer_tail(signed_digits(x))
+    case _: Fault{}
 
 # The interpreter receives a compatibility parameter with the wrapping
 # policy. The i64 instruction itself fixes the modulus, including for
@@ -1928,6 +2062,96 @@ def roundtrip32(bits):
 def f64(bits: Nat) -> Value:
   Good{Float{64n, bits}}
 
+# Conversions between binary64 and binary32 act on their bits, lowest
+# first. The magnitude excludes the sign. A NaN has no single result in
+# Wasm, which may choose its sign and payload, so converting one faults.
+def any_bit(bits: List<&2,Bool>) -> Bool:
+  match bits:
+    case Nil{}: False{}
+    case True{} <> _: True{}
+    case False{} <> xs: any_bit(xs)
+
+def glue(lo: List<&2,Bool>,hi: List<&2,Bool>) -> List<&2,Bool>:
+  match lo:
+    case Nil{}: hi
+    case b <> xs: b <> glue(xs,hi)
+
+def carry(up: Bool,bits: List<&2,Bool>) -> List<&2,Bool>:
+  match up bits:
+    case _ Nil{}: Nil{}
+    case False{} b <> xs: b <> xs
+    case True{} False{} <> xs: True{} <> xs
+    case True{} True{} <> xs: False{} <> carry(True{},xs)
+
+# Drop 1+n low bits and keep the next 31, the magnitude of a binary32.
+# Round to nearest, with ties to an even result.
+def round_bits(+n: Nat,+bits: List<&2,Bool>) -> List<&2,Bool>:
+  +rest = B.truncate(31n,B.skip(1n+n,bits))
+  odd = Bool.or(any_bit(B.truncate(n,bits)),B.at(0n,rest))
+  carry(Bool.and(B.at(n,bits),odd),rest)
+
+# A carry out of the fraction increments the exponent. It gives the
+# smallest normal value after a subnormal and infinity after the largest.
+# The exponent offset between the two formats is 1023 - 127 = 896.
+def demoted(+exp: Nat,+frac: List<&2,Bool>) -> List<&2,Bool>:
+  Bool.pick(List<&2,Bool>,Nat.is_lt(exp,897n),
+    round_bits(Nat.add(28n,Nat.sub(897n,exp)),glue(frac,True{} <> Nil{})),
+    Bool.pick(List<&2,Bool>,Nat.is_lt(exp,1151n),
+      round_bits(28n,glue(frac,B.digits(8n,Nat.sub(exp,896n)))),
+      B.zeros(23n,B.ones(8n))))
+
+def demote_bits(+bits: List<&2,Bool>) -> List<&2,Bool>:
+  glue(demoted(B.value(B.truncate(11n,B.skip(52n,bits))),B.truncate(52n,bits)),B.at(63n,bits) <> Nil{})
+
+# Find the leading one of a subnormal fraction. Bit i has weight
+# 2^(i - 149), so the binary64 exponent is 1023 - 149 + i.
+def normalize(n: Nat,+frac: List<&2,Bool>) -> List<&2,Bool>:
+  match n:
+    case 0n: B.zeros(63n,Nil{})
+    case 1n+ +i:
+      Bool.pick(List<&2,Bool>,B.at(i,frac),
+        B.zeros(Nat.sub(52n,i),glue(B.truncate(i,frac),B.digits(11n,Nat.add(874n,i)))),
+        normalize(i,frac))
+
+def promoted(+exp: Nat,+frac: List<&2,Bool>) -> List<&2,Bool>:
+  Bool.pick(List<&2,Bool>,Nat.is_eq(exp,0n),normalize(23n,frac),
+    Bool.pick(List<&2,Bool>,Nat.is_lt(exp,255n),
+      B.zeros(29n,glue(frac,B.digits(11n,Nat.add(exp,896n)))),
+      B.zeros(52n,B.ones(11n))))
+
+def promote_bits(+bits: List<&2,Bool>) -> List<&2,Bool>:
+  glue(promoted(B.value(B.truncate(8n,B.skip(23n,bits))),B.truncate(23n,bits)),B.at(31n,bits) <> Nil{})
+
+def nan_bits(+frac: Nat,+exp: Nat,+bits: List<&2,Bool>) -> Bool:
+  Bool.and(B.uniform(True{},B.truncate(exp,B.skip(frac,bits))),any_bit(B.truncate(frac,bits)))
+
+def ordered64(+x: Nat) -> Bool:
+  Bool.not(nan_bits(52n,11n,B.digits(64n,x)))
+
+def ordered32(+x: Nat) -> Bool:
+  Bool.not(nan_bits(23n,8n,B.digits(32n,x)))
+
+def demoted64(+x: Nat) -> Nat:
+  B.value(demote_bits(B.digits(64n,x)))
+
+def promoted32(+x: Nat) -> Nat:
+  B.value(promote_bits(B.digits(32n,x)))
+
+def demote(v: Value) -> Value:
+  match v:
+    case Good{Float{64n, +x}}: choose(bit(ordered64(x)),f32(demoted64(x)),Fault{})
+    case _: Fault{}
+
+def promote(v: Value) -> Value:
+  match v:
+    case Good{Float{32n, +x}}: choose(bit(ordered32(x)),f64(promoted32(x)),Fault{})
+    case _: Fault{}
+
+def ordered(v: Value) -> Value:
+  match v:
+    case Good{Float{64n, x}}: bit(ordered64(x))
+    case _: Fault{}
+
 # Scan the low n bits from least to most significant. A zero word
 # returns the entire width. Trailing.bend relates this to the bit list.
 def trailing(n: Nat, x: Nat) -> Nat:
@@ -2190,3 +2414,41 @@ def clone_entry(shape: Layout,arrays: Arrays,tuple: Nat,first: Nat,owner: Nat,gr
       bit(clone(schedule(clone_budget(rows(ys)),1n+rows(xs)),shape,arrays,tuple,first,owner,growing,
         False{},xs,ys,start,d))
     case _ _ _: Fault{}
+
+# A storage query follows the element of a closed array: a fixed array,
+# or a limited one with a count. An open array ends the path, so a record
+# may own a growing array of its own type.
+def storage_edge(arrays: Arrays,fixed: Nat,+row: List<&2,Nat>,child: @+v: Value -> Bool,fields: Bool) -> Bool:
+  match arrays:
+    case Elements{k,tag,m,_,b,n,key}:
+      +mode = cell(row,m)
+      open = Bool.not(Bool.or(Nat.is_eq(mode,fixed),
+        Bool.and(Nat.is_eq(mode,b),Cmp.is_ge(Z.compare(cell(row,n),0n)))))
+      Bool.pick(Bool,Nat.is_eq(cell(row,k),tag),Bool.or(open,child(word(cell(row,key)))),fields)
+
+# Every reachable child is out of range or a rankable row with an i32 key.
+# Records, variants and tuples all skip padding. A direct child and the
+# field scan share one budget, as in the query itself. The rank ignores
+# the cache, so it is conservative for a query that starts with a hit.
+def storage(plan: Schedule,+shape: Layout,+arrays: Arrays,+tuple: Nat,+first: Nat,+fixed: Nat,
+            +xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,start: Value) -> Bool:
+  match plan start:
+    case Query{Visit{+sub,+tail}} Good{Word{+i}}:
+      +row = row_at(ys,i)
+      +outside = Bool.or(Cmp.is_lt(Z.compare(i,0n)),Cmp.is_ge(Z.compare(i,rows(ys))))
+      Bool.or(outside,Bool.and(Bool.not(Z.high(31n,i)),storage_edge(arrays,fixed,row,
+        +key => storage(sub,shape,arrays,tuple,first,fixed,xs,ys,key),
+        storage(Visit{sub,tail},shape,arrays,tuple,first,fixed,xs,ys,region_head(shape,tuple,first,xs,row)))))
+    case Visit{sub,rest} Good{Word{+i}}:
+      layout_links(shape,xs,i,
+        +key => storage(sub,shape,arrays,tuple,first,fixed,xs,ys,key),
+        +j => storage(rest,shape,arrays,tuple,first,fixed,xs,ys,j))
+    case Visit{_,_} Good{Limit{True{},0n}}: True{}
+    case _ _: False{}
+
+def ranked_storage(shape: Layout,arrays: Arrays,tuple: Nat,first: Nat,fixed: Nat,
+                   nodes: Value,types: Value,start: Value) -> Value:
+  match nodes types:
+    case Good{Table{+xs}} Good{Table{+ys}}:
+      bit(storage(schedule(1n+rows(ys),1n+rows(xs)),shape,arrays,tuple,first,fixed,xs,ys,start))
+    case _ _: Fault{}

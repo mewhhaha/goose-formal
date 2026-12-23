@@ -1,0 +1,15 @@
+[
+  {"function": "cc_relative_fields", "requires":
+    ["ranked-storage", ["field", "p", "types"], ["field", "p", "nodes"], "type_id",
+      ["containers", "kind", 8, 9, "declaration"], ["links", "first", "next", "type_id"],
+      ["bit-set", "flags", 19],
+      ["arrays", 5, "array_kind", 1, 2, "count", "element"], ["tuple", 13, "first"], ["fixed", 0]]},
+  {"function": "cc_memo_get2", "requires":
+    ["&&", ["<", "id", ["len", ["field", "p", "types"]]], ["<", "id", 2147483648]]},
+  {"function": "cc_memo_set_bool", "requires":
+    ["&&", ["<", "id", ["len", ["field", "p", "types"]]], ["<", "id", 2147483648]]},
+  {"function": "cc_memo_set2", "requires":
+    ["&&", ["<", "id", ["len", ["field", "p", "types"]]], ["<", "id", 2147483648]]},
+  {"function": "cc_memo_prepare", "requires":
+    ["&&", ["<", "id", ["len", ["field", "p", "types"]]], ["<", "id", 2147483648]]}
+]

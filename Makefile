@@ -3,7 +3,9 @@ GOOSEW ?= $(if $(wildcard $(LOCAL_GOOSEW)),$(LOCAL_GOOSEW),goosew)
 BINARY ?= $(dir $(realpath $(shell command -v "$(GOOSEW)")))stdlib/binary.goose
 SELFHOST ?= ../goose-to-wasm/selfhost
 CC = clang
-GOOXEDO_EXTRACTOR ?= clang
+# Goosew -> Wasm -> wtime-aot on Linux x86-64. Clang elsewhere and as a control.
+# Keep this default equal to DEFAULT in tools/extractor.py.
+GOOXEDO_EXTRACTOR ?= $(if $(filter Linux-x86_64,$(shell uname -s)-$(shell uname -m)),wtime,clang)
 ifeq ($(GOOXEDO_EXTRACTOR),wtime)
 EXTRACT = build/extract-wtime
 else ifeq ($(GOOXEDO_EXTRACTOR),clang)
