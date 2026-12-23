@@ -198,9 +198,15 @@ def apart(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat, +j: N
   Bool.or(Nat.is_eq(b,c),L.separate(L.absent(xs,b),L.absent(xs,c),
     Nat.add(P.entry(xs,b),slot(i)),Nat.add(P.entry(xs,c),slot(j)),S.rows(ys)))
 
+# The run returns the record after the store, and key i reads as value r.
 def Answer(+size: Nat, +none: S.Value, +side: Bool, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat, +r: Nat, +run: S.Value) -> Type:
   {run == P.record(side,directory(xs,ys,i),pool(size,xs,ys,i,r)) : S.Value} &
   {lookup(none,directory(xs,ys,i),pool(size,xs,ys,i,r),i) == S.word(r) : S.Value}
+
+# The run returns that record, and key j reads as it did before.
+def Kept(+size: Nat, +none: S.Value, +side: Bool, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat, +r: Nat, +j: Nat, +run: S.Value) -> Type:
+  {run == P.record(side,directory(xs,ys,i),pool(size,xs,ys,i,r)) : S.Value} &
+  {lookup(none,directory(xs,ys,i),pool(size,xs,ys,i,r),j) == lookup(none,xs,ys,j) : S.Value}
 
 def unique(+i: Nat, +j: Nat, +high: {page(i) == page(j) : Nat}, +low: {slot(i) == slot(j) : Nat}) -> {i == j : Nat}:
   %H.restore(10n,i) : {_ == j : Nat}
@@ -292,3 +298,10 @@ def kept(+none: S.Value, +fill: {L.blank(T.minus()) == none : S.Value}, +size: N
   (inside,c) = b
   (short,_) = c
   others(none,fill,size,xs,ys,i,j,r,room,inside,short,other,clear)
+
+def joined(+size: Nat, +none: S.Value, +side: Bool, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat, +r: Nat, +j: Nat, +run: S.Value,
+           done: Answer(size,none,side,xs,ys,i,r,run),
+           rest: {lookup(none,directory(xs,ys,i),pool(size,xs,ys,i,r),j) == lookup(none,xs,ys,j) : S.Value}) ->
+  Kept(size,none,side,xs,ys,i,r,j,run):
+  (start,_) = done
+  (start,rest)
