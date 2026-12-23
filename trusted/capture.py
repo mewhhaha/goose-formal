@@ -1017,6 +1017,7 @@ class Projection:
         if ref["kind"] != 7 or row(self.types, ref["element"])["kind"] != 5:
             return None
         slot, ref = self.ref_name(n, scope)
+        require(ref.get("observed"), "read of an array that is only written")
         for user in self.active:
             self.field_uses[user].add(0)
         return slot, ref["observed"][0]["table"]

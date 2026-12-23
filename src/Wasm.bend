@@ -5022,10 +5022,13 @@ def field_result_of(end: Ended,xs: List<&2,Nat>,m: Nat) -> S.Value:
 
 # Appends through one record field reload the reference before each
 # write. The body itself has no frame. Its reservation bounds every
-# frame of the functions it calls.
+# frame of the functions it calls. The prefix is kept out of the state,
+# so its length has to stay unreadable. The lent header gives a length
+# only when it names no free space, hence one more byte there. A write
+# is still checked against the room in the state.
 def field_ended(+code: Code,+ls: Locals,+m: Nat,+room: Nat) -> Ended:
   state : State = Writing{Saved{},Nil{},Nil{},0n,0n,room,Area{0n,BaseLocals{},Unknown{}}}
-  start : Flow = Run{SetAt{0n,field_receiver(get(ls,0n),room),ls},EmptyStack{},state}
+  start : Flow = Run{SetAt{0n,field_receiver(get(ls,0n),1n+room),ls},EmptyStack{},state}
   Bool.pick(Ended,calls_apart(code,False{}),
     ended(dispatch_by(~field_block,~advance_step,~bounded,~field_call,code,start,m,10n,10n,reservation(code))),
     Ended{Unknown{},S.Fault{}})

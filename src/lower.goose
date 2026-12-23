@@ -7127,8 +7127,6 @@ recursive fn field_actions(c: Context, id: i64, cell: i64, tail: bool, work: Wor
         return;
     }
     if n.kind == N_CALL {
-        var arg = if n.first >= 0 { ir.nodes[n.first].next } else { -1 };
-        while arg >= 0 { field_operand(c, arg, work); arg = ir.nodes[arg].next; }
         if n.next >= 0 { out.append("S.chain("); }
         emit_field_call(c, id, true, work, out, cell);
         if n.next >= 0 {
@@ -7228,6 +7226,7 @@ fn emit_field_call(c: Context, id: i64, bytes: bool, work: Work&, out: u8[>..]&,
         if ty != ir.nodes[param].ty || (ty != I64 && !(bytes && ty >= 0 && byte_slice(ir.types[ty]))) {
             reject(ir, n, "expected i64 writer operand");
         }
+        if bytes && prior >= 0 { field_operand(c, arg, work); }
         out.append(", ");
         let compact = ir.nodes[arg].kind == N_INTEGER && wrapped_input(ir, f, ir.nodes[param]);
         expr(c, arg, work, out, false, false, -1, compact);
