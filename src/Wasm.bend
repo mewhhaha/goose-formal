@@ -5523,6 +5523,12 @@ def open_buffer(fields: Slot, +room: Nat) -> Slot:
     case Cell{off,value,rest}: open_buffer(rest,room)
     case _: Unknown{}
 
+def buffer_bytes(fields: Slot) -> List<&2,Nat>:
+  match fields:
+    case Cell{off,Header{h,Packed{p,n,xs}},rest}: xs
+    case Cell{off,value,rest}: buffer_bytes(rest)
+    case _: Nil{}
+
 # Scalars and the caller's frame survive a call. The record and buffer
 # pointers get their new contents, and every other address is dropped.
 def renewed(v: Slot, record: Slot, out: Slot) -> Slot:
@@ -5577,10 +5583,12 @@ def emission_frame(+arity: Nat, stack: Stack, ls: Locals) -> Locals:
     case 1n+n Push{v,rest}: SetAt{n,callee_word(v),emission_frame(n,rest,ls)}
     case _ _: BaseLocals{}
 
-def lent_buffer(ls: Locals, +room: Nat) -> Locals:
+# The callee sees the bytes that the caller has written so far. The
+# pointer on the stack still names the buffer as it was reopened.
+def lent_buffer(ls: Locals, +xs: List<&2,Nat>, +room: Nat) -> Locals:
   match ls:
-    case SetAt{0n,Output{h,xs,old,image},rest}: SetAt{0n,Output{h,xs,room,Unknown{}},rest}
-    case SetAt{1n+i,v,rest}: SetAt{1n+i,v,lent_buffer(rest,room)}
+    case SetAt{0n,Output{h,old,free,image},rest}: SetAt{0n,Output{h,xs,room,Unknown{}},rest}
+    case SetAt{1n+i,v,rest}: SetAt{1n+i,v,lent_buffer(rest,xs,room)}
     case _: BaseLocals{}
 
 def room_left(st: State) -> Nat:
@@ -5597,8 +5605,8 @@ def lend(site: Site, +arity: Nat, fn: Code, stack: Stack, ls: Locals, r: Nat, +f
         case 2n Push{Long{x},Push{Record{at,0n,_},EmptyStack{}}}:
           emit(fn,SetAt{1n,Long{x},SetAt{0n,Record{at,0n,lent_fields(fields,want)},BaseLocals{}}},m,room)
         case _ _: S.Fault{}
-    case Bytes{i,room}: run(fn,lent_buffer(emission_frame(arity,stack,shared_inputs(ls)),room),m)
-    case Constant{i,room}: signed_const(fn,lent_buffer(emission_frame(arity,stack,shared_inputs(ls)),room),m)
+    case Bytes{i,room}: run(fn,lent_buffer(emission_frame(arity,stack,shared_inputs(ls)),buffer_bytes(fields),room),m)
+    case Constant{i,room}: signed_const(fn,lent_buffer(emission_frame(arity,stack,shared_inputs(ls)),buffer_bytes(fields),room),m)
     case NoSite{}: S.Fault{}
 
 type Emission is Data:
@@ -5693,12 +5701,6 @@ def emission_run(fuel: Nat, visit: Visit, +r: Nat, +fields: Slot,
       +after = new_bytes(fields,bytes)
       emission_run(n,Visit{reopen(ls,r,after,bytes,top,room),code,rest},r,after,sites,keys,m)
     case _ _: S.Fault{}
-
-def buffer_bytes(fields: Slot) -> List<&2,Nat>:
-  match fields:
-    case Cell{off,Header{h,Packed{p,n,xs}},rest}: xs
-    case Cell{off,value,rest}: buffer_bytes(rest)
-    case _: Nil{}
 
 def emission_open(ls: Locals, base: Slot, +room: Nat, +code: Code, +sites: List<&2,Site>, +keys: List<&2,Nat>, +m: Nat) -> S.Value:
   match base:

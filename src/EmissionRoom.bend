@@ -5,18 +5,18 @@ import ./Complement.bend as C
 import ./Event.bend as E
 import ./EventInstruction.bend as I
 import ./Fields.bend as F
-import ./LAWS.bend as L
+import ./Emission.bend as X
 import ./Leb.bend as D
 import ./Narrowing.bend as N
 import ./Parts.bend as P
 import ./Residue.bend as R
-import ./Resize.bend as Z2
 import ./Semantics.bend as S
 import ./Signed.bend as Z
 import ./SignedAddress.bend as K
 import ./SignedConst.bend as V
 import ./SignedOp.bend as O
 import ./Sleb.bend as T
+import ./Token.bend as H
 
 # The caller appends at most 22 bytes before it reads the length again:
 # 11 for local.get, 10 and its opcode for the constant, without the
@@ -46,6 +46,14 @@ def constant_size(+x: Nat, +wide: Bool) -> Z.Below(S.count(K.bytes(x,wide)),12n)
       +v = V.wide(x)
       number_size(Bool.and(S.lower_bound(6n,v),Z.fits(6n,v)),v)
 
+def lengths(+xs: List<&2,Nat>, +ys: List<&2,Nat>) ->
+  {Nat.add(S.count(xs),S.count(ys)) == S.count(S.concat(xs,ys)) : Nat}:
+  match xs:
+    case Nil{}: {==}
+    case x <> +rest:
+      %lengths(rest,ys) : {1n+Nat.add(S.count(rest),S.count(ys)) == 1n+_ : Nat}
+      {==}
+
 def turned(+x: Nat, +y: Nat, +k: Nat) -> {Nat.add(y,Nat.add(k,x)) == Nat.add(k,Nat.add(x,y)) : Nat}:
   %A.swap(Nat.add(k,x),y) : {_ == Nat.add(k,Nat.add(x,y)) : Nat}
   B.associate(k,x,y)
@@ -53,7 +61,7 @@ def turned(+x: Nat, +y: Nat, +k: Nat) -> {Nat.add(y,Nat.add(k,x)) == Nat.add(k,N
 # Appending at most n bytes uses n bytes of the reserved length.
 def grown(+xs: List<&2,Nat>, +ys: List<&2,Nat>, +n: Nat, +k: Nat, +cap: Nat, short: Z.Below(S.count(ys),1n+n),
           room: Z.Below(Nat.add(n,Nat.add(k,S.count(xs))),cap)) -> Z.Below(Nat.add(k,S.count(S.concat(xs,ys))),cap):
-  %Z2.total(xs,ys) : Z.Below(Nat.add(k,_),cap)
+  %lengths(xs,ys) : Z.Below(Nat.add(k,_),cap)
   %turned(S.count(xs),S.count(ys),k) : Z.Below(_,cap)
   F.reduce(S.count(ys),n,Nat.add(k,S.count(xs)),cap,short,room)
 
@@ -89,17 +97,8 @@ def fits_at(+k: Nat, +extra: Nat, +x: Nat, range: Z.Below(x,Z.weight(k))) ->
 def fits(+x: Nat, range: Z.Below(x,Z.weight(31n))) -> {E.fits(x) == True{} : Bool}:
   fits_at(31n,32n,x,range)
 
-def access_size(+tag: Nat, +slot: Nat) -> Z.Below(S.count(L.instruction(tag,slot)),12n):
+def access_size(+tag: Nat, +slot: Nat) -> Z.Below(S.count(X.instruction(tag,slot)),12n):
   D.size(10n,B.low(64n,slot))
-
-# The code length before the final access still fits an event's offset.
-def summed(+code: List<&2,Nat>, +cursor: Nat, +amount: Nat, +wide: Bool, +cap: Nat, room: Z.Below(Nat.add(23n,S.count(code)),cap)) ->
-  Z.Below(S.count(L.summed(code,cursor,amount,wide)),cap):
-  +a = S.concat(code,L.instruction(32n,cursor))
-  +b = S.concat(a,K.bytes(amount,wide))
-  grown(b,[K.opcode(wide)],1n,0n,cap,Unit{},
-    grown(a,K.bytes(amount,wide),11n,1n,cap,constant_size(amount,wide),
-      grown(code,L.instruction(32n,cursor),11n,12n,cap,access_size(32n,cursor),room)))
 
 def start(n: Nat, +x: Nat, +cap: Nat, room: Z.Below(Nat.add(n,x),cap)) -> Z.Below(x,cap):
   A.second_addend(n,x,cap,room)
@@ -107,3 +106,18 @@ def start(n: Nat, +x: Nat, +cap: Nat, room: Z.Below(Nat.add(n,x),cap)) -> Z.Belo
 def never(no: {False{} == True{} : Bool}) -> Empty:
   %no : Bool.pick(Type,_,Empty,Unit)
   Unit{}
+
+def sure(b: Bool, ok: H.Active(S.bit(b))) -> {b == True{} : Bool}:
+  match b:
+    case True{}: {==}
+    case False{}: match ok:
+
+def inside(x: Nat, y: Nat, small: {Nat.is_lt(x,y) == True{} : Bool}) -> Z.Below(x,y):
+  match x y:
+    case 0n 0n: Empty.absurd(Empty,never(small))
+    case 1n+i 0n: Empty.absurd(Empty,never(small))
+    case 0n 1n+j: Unit{}
+    case 1n+i 1n+j: inside(i,j,small)
+
+def holds(+b: Bool, ok: {S.bit(b) == S.bit(True{}) : S.Value}) -> {b == True{} : Bool}:
+  sure(b,H.yes(S.bit(b),ok))
