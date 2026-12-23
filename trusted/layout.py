@@ -1,11 +1,13 @@
 """Read the integer function ABI and code extents from a Wasm v1 module.
 
-This reader is shared by compilation and saved-proof replay. It trusts
-Wasm validation and only interprets sections needed for the bindings.
+This reader is shared by compilation and saved-proof replay. It only
+interprets sections needed for the bindings. binary.py reads each module
+a second time, and both must agree.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
+from . import binary
 from .capture import TYPES, borrows, parameter_name, row
 
 
@@ -100,6 +102,8 @@ class Layout:
     function_imports: tuple = ()
     memories: bytes = b""
     has_start: bool = False
+    checked: binary.Module | None = None
+    valid: set = field(default_factory=set)
 
     def page_limits(self):
         r = Reader(self.memories)
@@ -165,6 +169,9 @@ class Layout:
         expect(type(index) is int, "invalid function index")
         rank = index - self.imported
         expect(0 <= rank < len(self.bodies), "missing defined function")
+        if index not in self.valid:
+            binary.validate(self.checked, index)
+            self.valid.add(index)
         base, offset, length = self.bodies[rank]
         body = Reader(self.code[offset:offset + length], base)
         groups = []
@@ -225,10 +232,13 @@ def layout(module):
         code.i += length
         expect(code.i <= len(code.data), "incomplete code body")
     code.done()
-    return Layout(count, [signatures[i] for i in indices], exported, code.data, bodies,
-                  sections[11].data if 11 in sections else b"",
-                  sections[6].data if 6 in sections else b"", tuple(function_imports),
-                  sections[5].data if 5 in sections else b"", 8 in sections)
+    result = Layout(count, [signatures[i] for i in indices], exported, code.data, bodies,
+                    sections[11].data if 11 in sections else b"",
+                    sections[6].data if 6 in sections else b"", tuple(function_imports),
+                    sections[5].data if 5 in sections else b"", 8 in sections)
+    result.checked = binary.read(module)
+    binary.compare(result.checked, result)
+    return result
 
 
 def ordinary_indices(nodes, symbols, binary):
