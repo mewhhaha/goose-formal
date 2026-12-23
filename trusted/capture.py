@@ -1110,6 +1110,8 @@ class Projection:
         self.local_rows = {}
         self.live_rows = {}
         self.borrowed_rows = {}
+        # Expressions that an earlier step has already evaluated, and their slots.
+        self.lifted = {}
         self.flag_columns = set()
         self.constants = {}
         self.output_globals = {}
@@ -2934,6 +2936,7 @@ class Projection:
             if n["kind"] == 10 and n["right"] >= 0:
                 n = row(self.nodes, n["right"])
             if n["kind"] == 27:
+                found |= self.emits(row(self.nodes, n["left"]), seen)
                 for side in ("right", "third"):
                     if n[side] >= 0:
                         arm = row(self.nodes, n[side])
@@ -2941,8 +2944,66 @@ class Projection:
                         found |= any(self.emission_role(m, seen) in EMITTED for m in inner) \
                             or self.is_procedure({"flags": 0}, inner, seen)
             elif n["kind"] == 20:
-                found |= self.emission_role(n, seen) in EMITTED
+                found |= self.emits(n, seen)
+            else:
+                found |= self.emits(n, seen)
         return found
+
+    def operands(self, n):
+        """The parts of an expression in the order of their evaluation."""
+        if n["kind"] in (12, 13, 14, 15, 16, 17):
+            return []
+        if n["kind"] == 20:
+            return list(chain(self.nodes, n["first"])) if n["first"] >= 0 else []
+        return [row(self.nodes, n[k]) for k in ("left", "right") if n[k] >= 0]
+
+    def emits(self, n, seen=()):
+        """Whether an expression contains a call that writes instructions."""
+        return self.emission_role(n, seen) in EMITTED or any(self.emits(m, seen) for m in self.operands(n))
+
+    def lift(self, fn, n, scope, entry, steps, spend, *, whole=False):
+        """Evaluate the calls inside an expression that change the record, in source order.
+
+        Each one becomes a step. An operand that is evaluated before such a
+        call keeps its value in a slot of its own. The expression itself is
+        left to term(), which reads those slots.
+        """
+        if not any(self.emits(m) for m in self.operands(n)) and (not whole or self.emission_role(n) not in EMITTED):
+            return
+        receiver = entry["slots"][0]
+        parts = self.operands(n)
+        token = self.record(n)["text"]
+        if n["kind"] == 19 and token in ("&&", "||") and self.emits(parts[1]):
+            self.lift(fn, parts[0], scope, entry, steps, spend, whole=True)
+            guard = self.term(parts[0]["id"], scope)
+            inner, more = [], {}
+            self.lift(fn, parts[1], scope, entry, inner, lambda x: more.update({k: more.get(k, 0) + v for k, v in x.items()}), whole=True)
+            tree = f"G.Pair{{{self.term(parts[1]['id'], scope)}, G.Name{{{receiver}n}}}}"
+            for step in reversed(inner):
+                tree = f"{step}{tree}}}"
+            skipped = f"G.Pair{{G.Boolean{{{'False' if token == '&&' else 'True'}{{}}}}, G.Name{{{receiver}n}}}}"
+            arms = (tree, skipped) if token == "&&" else (skipped, tree)
+            slot = self.temporary(fn, n)
+            steps.append(f"G.Let{{{slot}n, G.Share{{G.If{{{guard}, G.Block{{{arms[0]}}}, G.Block{{{arms[1]}}}}}}}, ")
+            steps.append(f"G.Let{{{receiver}n, G.Share{{G.Second{{G.Name{{{slot}n}}}}}}, ")
+            steps.append(f"G.Let{{{slot}n, G.Share{{G.First{{G.Name{{{slot}n}}}}}}, ")
+            self.lifted[n["id"]] = slot
+            spend(more)
+            return
+        last = max((k for k, m in enumerate(parts) if self.emits(m)), default=-1)
+        for k, m in enumerate(parts):
+            if self.emits(m):
+                self.lift(fn, m, scope, entry, steps, spend, whole=True)
+            elif k < last and m["kind"] not in (12, 13, 15, 16) and not (m["kind"] == 17 and m["type_id"] in TYPES) \
+                    and m["type_id"] in TYPES:
+                slot = self.temporary(fn, m)
+                steps.append(f"G.Let{{{slot}n, G.Share{{{self.term(m['id'], scope)}}}, ")
+                self.lifted[m["id"]] = slot
+        if self.emission_role(n) in EMITTED and whole:
+            number = self.instruct(fn, n, self.emission_role(n), scope, entry, steps, spend, True)
+            slot = self.temporary(fn, row(self.nodes, n["left"]))
+            steps.append(f"G.Let{{{slot}n, G.Share{{{number}}}, ")
+            self.lifted[n["id"]] = slot
 
     def procedure(self, fn, statements, scope, entry):
         """Run every statement on the record that the ones before it left.
@@ -3009,11 +3070,13 @@ class Projection:
                 if not entry["results"]:
                     n, token = value, self.record(value)
                 elif self.emission_role(value) is None:
+                    self.lift(fn, value, scope, entry, steps, spend)
                     require(value["type_id"] == 5 and entry["results"] == [5], "expected a returned number")
                     return done(f"G.Return{{{answer(self.term(value['id'], scope))}}}")
             if n["kind"] == 27:
                 require(n["type_id"] == 0 and n["coerced_type"] == n["captures"] == -1
                         and row(self.nodes, n["left"])["type_id"] == 1, "expected a boolean guard")
+                self.lift(fn, row(self.nodes, n["left"]), scope, entry, steps, spend, whole=True)
                 guard = self.term(n["left"], scope)
                 arms = []
                 for side in ("right", "third"):
@@ -3044,6 +3107,8 @@ class Projection:
                 continue
             if n["kind"] == 36:
                 before = len(self.edits.get(receiver, set()))
+                if n["right"] >= 0:
+                    self.lift(fn, row(self.nodes, n["right"]), scope, entry, steps, spend, whole=True)
                 action = self.edit_action(n, scope, receiver)
                 require(row(self.nodes, n["left"])["symbol"] in entry["projected"]["fields"], "expected a scalar field update")
                 ordinal = entry["projected"]["fields"].index(row(self.nodes, n["left"])["symbol"])
@@ -3055,6 +3120,7 @@ class Projection:
             if n["kind"] == 20 and self.builtin(n, "push"):
                 ref, item, tab, table = self.push_target(n, scope)
                 require(table["row"] == 5 and table["mode"] == "dynamic", "expected a push of an i64 number")
+                self.lift(fn, item, scope, entry, steps, spend, whole=True)
                 payload = self.push_item(item, table, scope, entry)
                 ordinal = entry["projected"]["fields"].index(ref["symbol"])
                 table["append"] = True
@@ -3085,6 +3151,7 @@ class Projection:
             if value is not None and entry["results"]:
                 call = value
             role = self.emission_role(call)
+            self.lift(fn, call, scope, entry, steps, spend)
             if bound is not None and role is None:
                 term = self.term(call["id"], scope)
                 slot = self.bind(fn, bound, 10, scope)
@@ -8958,6 +9025,8 @@ class Projection:
 
         n = row(nodes, i)
         t = self.record(n)
+        if i in self.lifted:
+            return f"G.Name{{{self.lifted[i]}n}}"
         k, ty, sym = n["kind"], n["type_id"], n["symbol"]
         if k == 18 and n["integer"] == 23 and ty == 5 and (
                 self.functions[next(iter(self.functions))].get("link") == "cells" or self.cell_name(n["left"], scope) is not None):
