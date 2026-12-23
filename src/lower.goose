@@ -37,7 +37,7 @@ root struct Work {
     helpers: u8[>..],
     flags: i64[>..], shared: i64[>..], views: ArrayView[>..],
     // The fields of the byte arrays read as one view.
-    byte_reads: i64[>..],
+    byte_reads: i64[>..], walks: i64 = 0,
     // Where a block that falls off its end continues.
     resumes: Resume[>..]
 }
@@ -4421,7 +4421,7 @@ fn emit_word_scan(c: Context, decl: Node, start: i64, close: i64, work: Work&, o
     let selected = scan_node(ir, hit.right, N_BLOCK);
     let found = scan_node(ir, selected.first, N_VARIABLE);
     let exhausted = scan_node(ir, done.right, N_BLOCK);
-    if c.cell >= 0 || work.ordinal != 0 || work.revising ||
+    if c.cell >= 0 || work.ordinal != 0 || work.walks > 0 || work.revising ||
        ir.nodes[c.function.left].ty != I64 || ir.nodes[c.function.left].next >= 0 ||
        decl.ty != U64 || decl.symbol < 0 || (decl.flags & (F_VAR | F_MULTI)) != F_VAR ||
        decl.right < 0 || ir.nodes[decl.right].ty != U64 || loop_node.ty != 0 ||
@@ -4513,7 +4513,10 @@ fn emit_writes(c: Context, first: i64, receiver: i64, work: Work&, out: u8[>..]&
     for i in closers { out.push(')'); }
 }
 
-fn emit_walk_finish(c: Context, first: i64, work: Work&, out: u8[>..]&) {
+// A walk in a block can also fall off the end of that block. A mark for
+// `resume` then stands for the statements that follow. `fill_walk`
+// replaces it, because those statements can hold another walk.
+fn emit_walk_finish(c: Context, first: i64, work: Work&, out: u8[>..]&, resume: i64 = -1) {
     let ir = c.ir;
     var locals: Binding[>..] = [];
     locals.append(c.bindings);
@@ -4566,6 +4569,11 @@ fn emit_walk_finish(c: Context, first: i64, work: Work&, out: u8[>..]&) {
         fuel -= 1;
         at = item.next;
     }
+    if at < 0 && resume >= 0 {
+        out.append(str("@", resume, ";"));
+        for i in closers { out.push(')'); }
+        return;
+    }
     if at < 0 || ir.nodes[at].kind != N_RETURN || ir.nodes[at].next >= 0 {
         reject(ir, c.function, "missing return after a walk");
     }
@@ -4573,7 +4581,10 @@ fn emit_walk_finish(c: Context, first: i64, work: Work&, out: u8[>..]&) {
     for i in closers { out.push(')'); }
 }
 
-fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u8[>..]&) {
+//
+// With `inside`, the walk ends a block of a function that is not
+// complete yet. The caller goes on with the text after the helper.
+fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u8[>..]&, inside: bool = false, resume: i64 = -1) {
     let ir = c.ir;
     let test = ir.nodes[decl.next];
     let probe = test.kind == N_LOOP;
@@ -4590,7 +4601,7 @@ fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u
            item.next < 0 || !scalar_element(item.ty) || item.ty != ir.nodes[item.right].ty {
             reject(ir, test, "expected a terminal probe with an integer load");
         }
-    } else if test.kind != N_WHILE || test.left < 0 || ir.nodes[test.left].ty != BOOL || test.next < 0 {
+    } else if test.kind != N_WHILE || test.left < 0 || ir.nodes[test.left].ty != BOOL || (test.next < 0 && resume < 0) {
         reject(ir, test, "expected a terminal while and final return");
     }
     let borrow = !probe && item.kind == N_VARIABLE && item.right >= 0 &&
@@ -4710,6 +4721,11 @@ fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u
     var helper: u8[>..] = [];
     helper.append("walk");
     if work.ordinal != 0 { helper.append(str(work.ordinal)); }
+    // Walks on different paths need different names.
+    // The helper of an inner walk is only written for one of them.
+    if work.walks > 0 && work.inner_walk >= 0 { reject(ir, item, "expected no walk after a nested walk"); }
+    if work.walks > 0 { helper.append(str("_", work.walks)); }
+    work.walks++;
     out.append(str(", +v", pos, " => ", helper, "(S.visits("));
     table_name(record, field, out); out.push(')');
     for i in bindings.len { out.append(str(", v", i)); }
@@ -4732,7 +4748,7 @@ fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u
         // text for each pending branch after them, then pop on return.
         var code: u8[>..] = [];
         code.append(helper);
-        emit_walk_finish(active, test.next, work, code);
+        emit_walk_finish(active, test.next, work, code, resume);
         let tail = WalkTail { decl.next, pos, helper.len, code.len };
         emit_walk_actions(ir, c.function, bindings, body, tail, code, -1, ir.nodes.len, work, out);
         out.append(", ");
@@ -4746,7 +4762,7 @@ fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u
             out.append(outer);
         }
         out.append(entry);
-        out.append("\n\n");
+        if !inside { out.append("\n\n"); }
         return;
     }
     if borrow {
@@ -4829,7 +4845,7 @@ fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u
                 if ir.nodes[answer].symbol != decl.next || ir.nodes[answer].next >= 0 || probe {
                     reject(ir, ir.nodes[answer], "expected a break from the current walk");
                 }
-                emit_walk_finish(active, test.next, work, out);
+                emit_walk_finish(active, test.next, work, out, resume);
             } else { emit_result(active, answer, work, out); }
             out.append(", ");
         }
@@ -4849,10 +4865,36 @@ fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u
     out.append("))");
     if guarded { out.push(')'); }
     out.append(", ");
-    if probe { out.append("S.Fault{}"); } else { emit_walk_finish(active, test.next, work, out); }
+    if probe { out.append("S.Fault{}"); } else { emit_walk_finish(active, test.next, work, out, resume); }
     out.append(")\n\n");
     out.append(entry);
-    out.append("\n\n");
+    if !inside { out.append("\n\n"); }
+}
+
+// Replace each mark for `resume` by the text behind the last `\x01`.
+fn fill_walk(resume: i64, start: i64, out: u8[>..]&) {
+    var cut = out.len - 1;
+    while out[cut] != 1 { cut--; }
+    var tail: u8[>..] = [];
+    tail.append(out[cut + 1..]);
+    out.resize(cut, 0);
+    var mark: u8[>..] = [];
+    mark.append(str("@", resume, ";"));
+    var text: u8[>..] = [];
+    var i = start;
+    while i < out.len {
+        var same = 0;
+        while same < mark.len && i + same < out.len && out[i + same] == mark[same] { same++; }
+        if same == mark.len {
+            text.append(tail);
+            i += mark.len;
+        } else {
+            text.push(out[i]);
+            i += 1;
+        }
+    }
+    out.resize(start, 0);
+    out.append(text);
 }
 
 // A type query may either follow a direct child or scan a field list.
@@ -9557,6 +9599,24 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
             return;
         } else if nested && close == 1 && n.kind == N_VARIABLE && n.next >= 0 && ir.nodes[n.next].kind == N_FOR {
             emit_counted_link(c, first, id, start, work, out);
+            return;
+        } else if nested && !work.revising && field < 0 && cell < 0 && n.kind == N_VARIABLE && n.next >= 0 &&
+                  ir.nodes[n.next].kind == N_WHILE && record_parameters(ir, f) > 0 && (f.flags & 16) == 0 {
+            var back = at;
+            if rest >= 0 {
+                back = work.resumes.len;
+                work.resumes.push(Resume { rest, -1 });
+            }
+            let saved = bindings.len;
+            emit_walk(c, n, start, close, work, out, true, back);
+            if back >= 0 {
+                let next = work.resumes[back];
+                out.push(1);
+                emit_statements(ir, index, next.id, bindings, cell, start, true, work, out, -1, next.next);
+                while bindings.len > saved { bindings.pop(); }
+                fill_walk(back, start, out);
+                if out.len - start > 65536 { reject(ir, n, "too many paths behind a walk"); }
+            }
             return;
         } else if nested {
             // Terminal loop emitters rewrite the enclosing function.

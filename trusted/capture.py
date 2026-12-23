@@ -6447,7 +6447,15 @@ class Projection:
                   and self.loop_seed(n)):
                 if nested and len(statements) == 4 and statements[1] is n and statements[2]["kind"] == 29:
                     return self.counted_link(fn, statements, results, scope)
-                require(not nested, "loop in returning guard")
+                inner = (nested and fn["id"] not in self.revising and not fn["flags"] & 16
+                         and self.functions[fn["id"]].get("projected") and n["next"] >= 0
+                         and row(self.nodes, n["next"])["kind"] == 28)
+                require(not nested or inner, "loop in returning guard")
+                if inner:
+                    loop = next(pending, None)
+                    require(loop is not None and loop["id"] == n["next"], "expected a table walk")
+                    rest = [*pending] if falls else [*pending, statements[-1]]
+                    return self.walk(fn, n, loop, rest, results, scope, after if falls else None)
                 second = next(pending, None)
                 if second is None and statements[-1]["kind"] == 30:
                     if n["type_id"] == 9:
@@ -7062,11 +7070,14 @@ class Projection:
                 return test, found
             wrappers.append((f"G.If{{{test}, ", ", G.Boolean{False{}}}"))
 
-    def walk_finish(self, fn, rest, results, scope):
-        """Leave the loop with its cursor in scope and run every later statement."""
-        if len(rest) == 1:
+    def walk_finish(self, fn, rest, results, scope, after=None):
+        """Leave the loop with its cursor in scope and run every later statement.
+        A walk in a block that can fall off its end continues with `after`."""
+        if after is not None and not rest:
+            return after
+        if len(rest) == 1 and after is None:
             return self.returned(fn, rest[0], results, scope)
-        for item in rest[:-1]:
+        for item in rest if after is not None else rest[:-1]:
             if self.finish_write(fn, item):
                 require(self.writes_after_walk(fn) and fn["id"] in self.revising,
                         "expected a write to the exclusive receiver after a table walk")
@@ -7082,12 +7093,12 @@ class Projection:
                 require(item["kind"] == 10 and not item["flags"] & (1 | (1 << 23)),
                         "expected an immutable local after a table walk")
         inside = []
-        result = self.statements(fn, rest, results, scope.copy(), inside, nested=True)
+        result = self.statements(fn, rest, results, scope.copy(), inside, nested=True, after=after)
         for step in reversed(inside):
             result = f"{step} {result}}}"
         return result
 
-    def branching_walk(self, fn, decl, loop, body, rest, results, outer, slot, seed, test):
+    def branching_walk(self, fn, decl, loop, body, rest, results, outer, slot, seed, test, after=None):
         """Use ranked tail calls for a walk with several exits and scoped reads."""
         get = lambda i: row(self.nodes, i)
         entry = self.functions[fn["id"]]
@@ -7102,7 +7113,9 @@ class Projection:
         _, table = self.row_index(index, outer)
         source = (self.walk_slice(entry, get(index["left"])) if any(s["table"] is table for s in self.row_slices.values())
                   else self.walk_table(entry, table))
-        finish = self.walk_finish(fn, rest, results, outer)
+        finish = self.walk_finish(fn, rest, results, outer, after)
+        # A walk or fold in this body would get its number of visits from this table.
+        require(not re.search(r"G\.(Walk|Fold|ShortFold)\{", finish), "loop after a walk with several exits")
         visit = self.loop_visit(fn, loop, body, outer.copy(), results, finish, {slot})
         if type(source) is int:
             return f"G.Let{{{slot}n, {seed}, G.Across{{{source}n, G.If{{{test}, {visit}, {finish}}}}}}}"
@@ -7367,13 +7380,13 @@ class Projection:
             tree = f"G.Let{{{slot}n, {seed}, {tree}}}"
         return tree
 
-    def walk(self, fn, decl, loop, rest, results, scope):
+    def walk(self, fn, decl, loop, rest, results, scope, after=None):
         """One mutable cursor, an optional early return and a table link."""
         entry = self.functions[fn["id"]]
         get = lambda i: row(self.nodes, i)
         block = get(loop["right"])
         self.record(block)
-        require(len(results) == 1 and loop["next"] == rest[0]["id"]
+        require(len(results) == 1 and loop["next"] == (rest[0]["id"] if rest else -1)
                 and self.record(loop)["text"] == "while" and loop["type_id"] == 0
                 and loop["third"] == loop["coerced_type"] == loop["captures"] == -1
                 and block["kind"] == 11 and get(loop["left"])["type_id"] == 1
@@ -7395,7 +7408,7 @@ class Projection:
         test = self.term(loop["left"], scope)
         body = list(chain(self.nodes, block["first"]))
         if len(body) == 3 and body[0]["kind"] == 36 and body[0]["integer"] == 27:
-            require(len(rest) == 1, "expected a final return after a reverse scan")
+            require(len(rest) == 1 and after is None, "expected a final return after a reverse scan")
             return self.reverse_scan(fn, decl, body, rest[0], results, scope, slot, seed, test)
         # The cursor can move right after the load, before the tests that
         # use the loaded row. A guard can also contain another walk.
@@ -7403,7 +7416,7 @@ class Projection:
                 and (body[1]["kind"] == 36 or any(n["kind"] == 27 and any(
                     c["kind"] == 28 for c in chain(self.nodes, get(n["right"])["first"])) for n in body)
                      or any(n["kind"] == 28 for n in body))):
-            return self.branching_walk(fn, decl, loop, body, rest, results, scope, slot, seed, test)
+            return self.branching_walk(fn, decl, loop, body, rest, results, scope, slot, seed, test, after)
         # A first cursor load followed by several tests (or an alternate
         # exit) needs a continuation that stays inside the binding scope.
         if body and body[0]["kind"] == 10:
@@ -7415,11 +7428,11 @@ class Projection:
                         or guard["third"] >= 0 or child["kind"] == 34
                         or (child["kind"] == 27 and child["third"] >= 0)
                         or (change["kind"] == 36 and body[0]["type_id"] not in TYPES)):
-                    return self.branching_walk(fn, decl, loop, body, rest, results, scope, slot, seed, test)
+                    return self.branching_walk(fn, decl, loop, body, rest, results, scope, slot, seed, test, after)
         if len(body) == 3 and body[0]["kind"] == 10 and body[0]["type_id"] not in TYPES:
             table, stop, found, step = self.row_walk(fn, decl, body, results, scope, slot)
             root, field = self.walk_table(entry, table)
-            finish = self.walk_finish(fn, rest, results, scope)
+            finish = self.walk_finish(fn, rest, results, scope, after)
             return (f"G.Let{{{slot}n, {seed}, G.Walk{{{root}n, {field}n, {slot}n, "
                     f"{test}, {stop}, {found}, {step}, {finish}}}}}")
         require(body, "expected a table link")
@@ -7473,7 +7486,7 @@ class Projection:
         require(index["kind"] == 22 and key["kind"] == 17 and key["symbol"] == decl["symbol"],
                 "expected a load indexed by the cursor")
         root, field = self.walk_table(entry, table)
-        finish = self.walk_finish(fn, rest, results, scope)
+        finish = self.walk_finish(fn, rest, results, scope, after)
         if found is None:
             found = finish
             entry["search"] = True

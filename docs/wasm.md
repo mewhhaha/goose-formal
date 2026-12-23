@@ -2199,6 +2199,17 @@ array type walk only does so for its first kind test.
 [WalkFinish](../src/WalkFinish.bend) relates the captured continuation
 to the extracted model.
 
+A read-only function without recursion can also walk inside a branch.
+Where the block runs on after the walk, each way out of the loop goes
+on with the statements behind the branch. The capture and the extractor
+repeat them there, and the extractor refuses a walk that makes the model
+too large.
+[The storage type](../examples/tables/storage_type/BACKEND.bend) walks
+references in one of four branches. An index may load the header of the
+symbol table before it gets there or not, so `enter` starts the walk
+from two sets of locals. `simulate` covers both, because it holds for
+any locals behind the ones that the loop reads.
+
 ### Any finite number of visits
 
 The [machine proof](../src/PathMachine.bend) runs the recorded code

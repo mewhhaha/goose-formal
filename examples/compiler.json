@@ -216,6 +216,7 @@
   {"function": "check_place_root", "module": "checker.goose", "proofs": "tables/place", "contracts": "tables/place/conditions.json"},
   {"function": "check_index_value", "module": "checker.goose", "proofs": "tables/index_value", "contracts": "tables/index_value/conditions.json"},
   {"function": "wchk_type_is_unlaid", "module": "checker.goose", "proofs": "tables/unlaid", "contracts": "tables/unlaid/conditions.json"},
+  {"function": "check_storage_type", "module": "checker.goose", "proofs": "tables/storage_type", "contracts": "tables/storage_type/conditions.json"},
   {"function": "wchk_op_bucket_key", "module": "checker.goose", "proofs": "checker/bucket"},
   {"function": "wchk_decode_node", "module": "checker.goose", "proofs": "checker/decode/node", "contracts": "checker/decode/node/conditions.json"},
   {"function": "wchk_decode_scope", "module": "checker.goose", "proofs": "checker/decode/scope", "contracts": "checker/decode/scope/conditions.json"},
