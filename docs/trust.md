@@ -1014,7 +1014,8 @@ before it may only return. [slots.py](../trusted/slots.py) matches these
 statements node by node, and `kernel.audit_row_slot` matches them again on
 the archived rows. Both require one table and one count of the same
 record, a complete row that is not changed after it is built, and no other
-assignment or push. [Two laws](../examples/row_place) state the result:
+assignment or push. The function may not read a second table, because the
+model does not record which table a store changes. [Two laws](../examples/row_place) state the result:
 the row at the count is the new one, every other row stays, and the count
 goes up by one. Their entry conditions admit a count between zero and the
 table length.

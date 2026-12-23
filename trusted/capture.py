@@ -4484,6 +4484,9 @@ class Projection:
             self.record(row(self.nodes, plan["step"]["right"]))
         table["append"] = table["revise"] = True
         field = entry["projected"]["fields"].index(plan["table"]["symbol"])
+        # The model of the compiled code changes one table, so no other one may be read.
+        require([f["ordinal"] for f in entry["projected"]["observed"] if "table" in f] == [field],
+                "row slot beside a second table")
         entry["extension"] = {"table": field, "count": key, "row": plan["literal"]["id"]}
         self.edits.setdefault(slot, set()).add("extension")
         self.arithmetic = True

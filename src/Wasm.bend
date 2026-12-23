@@ -5632,7 +5632,7 @@ def extend_step(+inst: Instr, +stack: Stack, +ls: Locals, +st: State, +fields: S
     case Store64{} Push{Long{x},Push{Existing{i,Reserved{cols},at},s}}:
       revise_cell(cols,at,8n,x,i,ls,s,st,fields,xs,edit)
     case Load8{} Push{Mutable{ptr,at,old},s}:
-      push(field(fields,at),ls,s,Linking{st,fields,xs,edit})
+      load_field(field(fields,at),False{},ls,s,Linking{st,fields,xs,edit})
     case Eq64{} Push{SavedLength{n,j},Push{Long{i},s}}:
       Run{ls,Push{Flag{Nat.is_eq(i,n)},s},Linking{st,fields,xs,edit}}
     # The guard compares the signed count with the zero-extended length.

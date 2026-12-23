@@ -14,6 +14,8 @@ from trusted import capture, kernel, slots
 ROOT = Path(__file__).resolve().parents[1]
 HEAD = """struct Row { a: i64, b: i64 }
 struct Box { rows: Row[>..]&, used: i64, other: Row[>..]&, count: i64 }
+struct One { a: i32 }
+struct Pair { ones: One[>..]&, used: i64, more: One[>..]& }
 """
 SAFE = "let r = Row { a: a, b: b };"
 LESS = "if p.used < p.rows.len { p.rows[p.used] = r; } else { p.rows.push(r); }"
@@ -55,7 +57,9 @@ def shapes(compiler):
         source = Path(work) / "rows.goose"
         cases = {**ACCEPTED, **REFUSED}
         source.write_text(HEAD + "".join(f"fn {name}(p: Box&, a: i64, b: i64) {{ {body} }}\n" for name, body in cases.items())
-                          + f"fn foreign(p: Box&, q: Box&, a: i64, b: i64) {{ {SAFE} {LESS} q.used += 1; }}\n")
+                          + f"fn foreign(p: Box&, q: Box&, a: i64, b: i64) {{ {SAFE} {LESS} q.used += 1; }}\n"
+                          + f"fn beside(p: Pair&, a: i64) {{ if p.more.len < 3 {{ return; }} let r = One {{ a: a as i32 }}; "
+                          f"{LESS.replace('rows', 'ones')} p.used += 1; }}\n")
         ir = json.loads(subprocess.check_output([compiler, "--library", "-O2", "--check", "--dump-ir", source]))
         roots = {ir["tokens"][n["token"]]["text"]: n["id"] for n in ir["nodes"] if n["kind"] == 3 and n["origin"] < 0}
         for name in ACCEPTED:
@@ -72,7 +76,14 @@ def shapes(compiler):
             # The generator of the model refuses the same functions.
             run = subprocess.run([ROOT / "gooxedo", "model", source, name, "--library"], capture_output=True)
             assert run.returncode, f"the generator accepted {name}"
-    print("Accepted", len(ACCEPTED), "row slots and rejected", len(REFUSED) + 1, "other shapes")
+        # A compiled store does not say which table it changes.
+        try:
+            capture.capture_root(ir, roots["beside"])
+        except ValueError as e:
+            assert "second table" in str(e), e
+        else:
+            raise AssertionError("accepted a second table")
+    print("Accepted", len(ACCEPTED), "row slots and rejected", len(REFUSED) + 2, "other shapes")
 
 
 def source_changes(folder):
@@ -99,6 +110,52 @@ def source_changes(folder):
         (m["step"], "integer", 35), (m["step"], "left", table["id"]), (nodes[m["step"]["right"]], "integer", 2),
         (first, "next", -1), (m["literal"], "type_id", 5),
     ])
+
+
+def changed_rows(folder):
+    """The kernel reads the row, its table and the guards again from the archive."""
+    source = (folder / "capture.json").read_text()
+
+    def altered(change):
+        evidence = json.loads(source)
+        root, nodes = evidence["functions"][0], {n["id"]: n for n in evidence["nodes"]}
+        change(root, nodes, nodes[root["extension"]["row"]])
+        return evidence
+
+    def table(root):
+        return next(f for f in root["projected"]["observed"] if "table" in f)
+
+    def second_table(root, nodes, literal):
+        root["projected"]["observed"].append({**table(root), "ordinal": table(root)["ordinal"] + 1})
+
+    def last_column(root, nodes, literal):
+        part = nodes[literal["first"]]
+        while nodes[part["next"]]["next"] != -1:
+            part = nodes[part["next"]]
+        part["next"] = -1
+
+    def same_column(root, nodes, literal):
+        first = nodes[literal["first"]]
+        nodes[first["next"]]["symbol"] = first["symbol"]
+
+    def cell_type(root, nodes, literal):
+        nodes[nodes[literal["first"]]["right"]]["type_id"] = 4
+
+    cases = [second_table, last_column, same_column, cell_type,
+             lambda root, *_: root.pop("row_constructor"),
+             lambda root, *_: root["row_constructor"].update(item=root["root"]),
+             lambda root, *_: root.update(walk=[0, root["extension"]["table"]]),
+             lambda root, *_: root.update(row_search={"loop": root["root"], "table": root["extension"]["table"]}),
+             lambda root, *_: table(root)["table"].update(row=5)]
+    kernel.audit_extension(altered(lambda *_: None))
+    for change in cases:
+        try:
+            kernel.audit_extension(altered(change))
+        except (ValueError, KeyError):
+            pass
+        else:
+            raise AssertionError(f"accepted changed rows: {change.__name__}")
+    print("Rejected", len(cases), "changed archives of the new row")
 
 
 def changed_receipts(folder, receipt):
@@ -145,6 +202,7 @@ BODIES = {
         ("rows of eight bytes", "a74104746a2105", "a74103746a2105"),
         ("half a row", "411010fd174110fc0a00000c01", "411010fd174108fc0a00000c01"),
         ("append after the store", "fc0a00000c010b", "fc0a00000c000b"),
+        ("one byte of the table's address", "280200411810fd17220528021445047e", "2d0000411810fd17220528021445047e"),
         ("count twice", "42017c210a", "42027c210a"),
         ("lose the append", "20052006360204", "20052005360204"),
     ],
@@ -164,6 +222,7 @@ def check(folder, compiler=None):
     receipt = json.loads((folder / "receipt.json").read_bytes())
     subprocess.run(["node", ROOT / "tests/row_slot.mjs", folder], check=True)
     source_changes(folder)
+    changed_rows(folder)
     changed_receipts(folder, receipt)
     reject_wasm(folder, receipt, BODIES[receipt["function"]], isolated=True)
     if compiler is not None:
