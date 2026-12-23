@@ -82,9 +82,6 @@ def batch(source, plan, only=None):
             raise ValueError("expected a nonempty ordered subset of the batch")
         for name in only:
             cmd.extend(["--only", name])
-    # Keep the original IR and statistics for the decimal initializer.
-    if plan == COMPILER_PLAN and any(r["function"] == "cc_word_byte" for r in requests):
-        cmd.extend(["--coverage", source.parent])
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode:
         raise AssertionError(result.stdout + result.stderr)
@@ -1195,6 +1192,7 @@ def compiler_runtime(name, folder):
     import after_walk
     import bitmap
     import control_words
+    import decimal_compiled
     import events
     import grow32
     import integer_slices
@@ -1265,7 +1263,8 @@ def compiler_runtime(name, folder):
     elif name in ("wb_signed_op", "wb_i32", "wb_i64", "wa_const", "wa_add", "cg_const_integer", "cg_scale_index"):
         import signed_ops
         signed_ops.check(folder)
-    elif name in ("cg_allocator_body", "cg_float_wrap_body", "cg_header_publish_body", "cg_prefix_mapping_body"):
+    elif name in ("cg_allocator_body", "cg_float_wrap_body", "cg_header_publish_body", "cg_prefix_mapping_body",
+                  "cg_resolver_body"):
         import fixed_writers
         fixed_writers.check(folder)
     elif name in ("wb_slice_s", "wb_slice_u"):
@@ -1439,6 +1438,8 @@ def compiler_runtime(name, folder):
     elif name in ("cg_wire_advance", "cg_sp_node_ptr"):
         import emission_calls
         emission_calls.check(folder)
+    elif name in decimal_compiled.CASES:
+        decimal_compiled.check(folder)
     elif name in list_links.CASES:
         list_links.check(folder)
     elif name in grow32.NAMES:
@@ -1451,12 +1452,6 @@ def compiler_runtime(name, folder):
         keywords.check(folder)
     else:
         run("node", ROOT / "tests/wasm.mjs", folder)
-
-    # Reuse a checked codegen_c.goose module once per batch. The
-    # separate cc_u64 fragment checks do not add a certified root.
-    if name == "cc_word_byte":
-        import decimal_loop
-        decimal_loop.check(folder / "Module.wasm", selfhost=SELFHOST)
 
 
 def word_operators():
@@ -3999,6 +3994,10 @@ def core_checks(work):
     compact_masks(work)
     import fixed_writers
     fixed_writers.check_constants(work)
+    import conditional_pair
+    updates = work / "conditional-pair"
+    updates.mkdir()
+    conditional_pair.check(updates)
     layout_flags.verify()
     receiver_queries.verify()
     layout_choices.verify()

@@ -1,10 +1,10 @@
-// Assemble the four fixed compiler bodies from Wasm text, independently of
+// Assemble the five fixed compiler bodies from Wasm text, independently of
 // the byte lists in their laws. An address op "a.*" uses the memory's width.
 import assert from "node:assert/strict";
 
 const codes = {
   "unreachable": 0x00, "block": [0x02, 0x40], "loop": [0x03, 0x40], "if": [0x04, 0x40],
-  "if.i64": [0x04, 0x7e], "else": 0x05, "end": 0x0b, "i64.reinterpret_f64": 0xbd,
+  "if.i64": [0x04, 0x7e], "else": 0x05, "end": 0x0b, "return": 0x0f, "i64.reinterpret_f64": 0xbd,
   "memory.size": [0x3f, 0], "memory.grow": [0x40, 0],
   "i32.eqz": 0x45, "i32.lt_s": 0x48, "i32.ge_s": 0x4e, "i32.sub": 0x6b, "i32.and": 0x71, "i32.or": 0x72,
   "i64.eqz": 0x50, "i64.lt_s": 0x53, "i64.le_u": 0x58, "i64.add": 0x7c, "i64.sub": 0x7d,
@@ -35,7 +35,9 @@ function assemble(source, wide) {
   const words = source.trim().split(/\s+/);
   const word = () => {
     // Table fields occupy whole address-sized words.
-    const text = words.shift();
+    // A pair gives one value for each width.
+    const pair = words.shift().split(":");
+    const text = pair[wide ? pair.length - 1 : 0];
     return text.startsWith("w") ? BigInt(text.slice(1)) * (wide ? 8n : 4n) : BigInt(text);
   };
   while (words.length) {
@@ -96,6 +98,25 @@ const bodies = {
         end
         local.get 2 a.load w0 local.set 2 br 0
       end end end end`},
+  cg_resolver_body: {
+    params: a => [a], results: a => [a], locals: a => [[3, a]], source: `
+      local.get 0 global.get 7 a.lt_u local.get 0 global.get 6 a.ge_u i32.or if local.get 0 return end
+      global.get 5 local.tee 2 a.eqz if local.get 0 return end
+      loop
+        local.get 2 local.get 0 a.const 12 a.shr_u a.const 4095:16383 a.and a.const 2:3 a.shl a.add
+        a.load w0 local.set 1
+        loop
+          local.get 1 a.eqz if local.get 0 return end
+          local.get 0 local.get 1 a.load w1 local.tee 3 a.ge_u
+          local.get 0 local.get 1 a.load w2 a.lt_u i32.and if
+            local.get 0 local.get 3 a.sub local.get 1 a.load w3 a.add local.tee 0
+            global.get 7 a.lt_u local.get 0 global.get 6 a.ge_u i32.or if local.get 0 return end
+            br 2
+          end
+          local.get 1 a.load w0 local.set 1 br 0
+        end
+      end
+      local.get 0 end`},
   cg_prefix_mapping_body: {
     params: a => [a, a], results: a => [a], locals: a => [[2, a]], source: `
       block loop global.get 11 local.set 2 loop

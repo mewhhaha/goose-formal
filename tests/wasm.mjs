@@ -4866,7 +4866,7 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
                    wa_load: 12, wa_store: 12, wc_load: 12, wc_store: 12,
                    ws_load: 31, ws_store: 31,
                    cg_allocator_body: 278, cg_float_wrap_body: 394, cg_header_publish_body: 407,
-                   cg_prefix_mapping_body: 353};
+                   cg_prefix_mapping_body: 353, cg_resolver_body: 498};
   const width = literal?.length ?? immediate ?? reserve[name] ??
     (name in wordOps ? 1 : integer ? 10 : name === "wb_pair" ? 2 : 3);
   const vectors = [];

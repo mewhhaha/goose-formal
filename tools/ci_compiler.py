@@ -31,12 +31,13 @@ SLOW = {
     "cc_size_class", "cg_byte_record", "opt_key_unsigned_raw", "cg_borrowed_sequence",
     "parse_find_ns_alias", "life_fpw_hash_type", "cc_fixed_storage", "cc_stage_kind", "cc_relative_fields",
     "cg_allocator_body", "cg_float_wrap_body", "cg_header_publish_body", "cg_prefix_mapping_body",
+    "cg_resolver_body",
 }
 MEDIUM = {
     "guide_section_idioms", "cg_get", "cg_save", "cg_tee", "cg_ws_pack_hflags", "ws_store",
     "wb_u", "same_name", "operation_array_operand", "operation_field_operand", "cache_sp_i64",
     "cache_sp_u8", "cg_terminal", "cg_record_initializer", "cg_hoist_array_types_disjoint",
-    "cg_value_array_receiver", "life_root_class",
+    "cg_value_array_receiver", "life_root_class", "cc_number", "cc_u64",
 }
 IDENTITY = ("format", "tree", "complete", "source", "sources_sha256", "ir_sha256", "flags", "optimization",
             "wasm", "wasm_sha256", "goosew", "extractor_sha256", "bend", "bendtt")
