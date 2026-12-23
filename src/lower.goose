@@ -1049,8 +1049,10 @@ fn binary_op(ir: IR, n: Node, shift_count: bool = false) -> const u8[:] {
     let right = ir.nodes[n.right].ty;
     let promote = (n.aux == I32 && ((left == I16 && right == I32) || (left == I32 && right == I16))) ||
                   (n.aux == I64 && ((left == I32 && right == I64) || (left == I64 && right == I32)));
-    let a = if promote { n.aux } else { left };
-    let b = if promote { n.aux } else { right };
+    // Two i16 operands are compared after sign extension to i32.
+    let halves = left == I16 && right == I16 && n.aux == I16 && n.ty == BOOL && n.integer >= 37 && n.integer <= 42;
+    let a = if halves { I32 } else if promote { n.aux } else { left };
+    let b = if halves { I32 } else if promote { n.aux } else { right };
     if a == BOOL && b == BOOL && n.ty == BOOL {
         if n.aux == -1 && n.integer == 37 { return "S.Eq{}"; }
         if n.aux == -1 && n.integer == 38 { return "S.Ne{}"; }
@@ -1067,7 +1069,7 @@ fn binary_op(ir: IR, n: Node, shift_count: bool = false) -> const u8[:] {
         if n.integer == 37 { return "S.Eq{}"; }
         if n.integer == 38 { return "S.Ne{}"; }
     }
-    if (a == U64 || a == U32 || a == U8 || a == I64 || a == I32) && b == a && n.aux == a {
+    if (a == U64 || a == U32 || a == U8 || a == I64 || a == I32) && b == a && (n.aux == a || halves) {
         if n.integer == 21 && n.ty == a && n.symbol < 0 {
             if a == U32 { return "S.WrapAdd{32n}"; }
             if a == U64 { return "S.WrapAdd{64n}"; }
@@ -1464,6 +1466,8 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                 out.push(')');
             }
         }
+    } else if n.kind == N_INTEGER && n.ty == I16 && n.integer >= 0 && n.integer < 32768 {
+        out.append(str("S.wrap_i16(S.word(", n.integer, "n))"));
     } else if n.kind == N_INTEGER && n.ty >= I32 && n.ty <= U64 && n.integer >= 0 {
         out.append(str("S.word(", n.integer, "n)"));
     } else if n.kind == N_UNARY && n.integer == 48 && (n.ty == U32 || n.ty == I64 || n.ty == U64) &&

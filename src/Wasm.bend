@@ -2345,6 +2345,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     # Match the lower slot before inspecting the flag. This keeps
     # comparisons of two symbolic flags reducible. The ordinary
     # Small comparison below already handles both 0 and 1.
+    case Eq32{} Push{Flag{b}, Push{Signed16{a}, s}}:
+      Run{ls, Push{Flag{Nat.is_eq(B.extend(15n,16n,a), Bool.pick(Nat, b, 1n, 0n))}, s}, state}
     case Eq32{} Push{Flag{b}, Push{Pattern{bits}, s}}:
       push(Bool.pick(Slot,b,Unknown{},Flag{B.matches(B.truncate(32n,bits),0n)}),ls,s,state)
     case Ne32{} Push{Flag{b}, Push{Pattern{bits}, s}}:
@@ -2438,6 +2440,9 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Flag{greater(i, n)}, s}, state}
     case LtS64{} Push{Power{bits}, Push{Long{v}, s}}:
       Run{ls, Push{Flag{Z.fits(bits, v)}, s}, state}
+    # A 64-bit value against the smallest signed value of a narrower type.
+    case GeS64{} Push{Limit{True{}, bits}, Push{Long{v}, s}}:
+      Run{ls, Push{Flag{S.lower_bound(bits, v)}, s}, state}
     case GeS64{} Push{Power{bits}, Push{Long{v}, s}}:
       Run{ls, Push{Flag{Bool.not(Z.fits(bits, v))}, s}, state}
     case LeS64{} Push{Limit{False{}, bits}, Push{Long{v}, s}}:

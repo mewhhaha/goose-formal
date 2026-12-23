@@ -361,6 +361,14 @@ class Book:
                 if fn == "Semantics_3a_sum" and width == Term("#", (64,)):
                     return natural(left.args[0] + right.args[0])
             return expr
+        # An i16 literal is sign-extended before a comparison. A small
+        # one has a clear sign bit. Bend recomputes the extension.
+        if fn == "Bits_3a_extend":
+            expr = self.wrap_call(fn, args)
+            top, _, value = expr.args
+            if top.name == value.name == "#" and top.args[0] >= 8 and value.args[0] < 256:
+                return natural(value.args[0])
+            return expr
         # Leave bit arithmetic on open operands in its original form.
         if fn in (
             "Semantics_3a_trailing",

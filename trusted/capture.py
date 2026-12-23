@@ -7610,6 +7610,8 @@ class Projection:
                 return f"G.Power{{{x.bit_length() - 1}n}}"
             if limit < x < (1 << 63):
                 return f"G.Magnitude{{{payloads(x)}}}"
+        if k == 12 and ty == 3 and 0 <= n["integer"] < 1 << 15:
+            return f"G.WrapI16{{G.Integer{{{n['integer']}n}}}}"
         if k == 12 and ty in (4, 5, 6, 7, 8, 9) and 0 <= n["integer"] < 1 << (TYPES[ty][3] - int(ty in (4, 5))):
             return f"G.Integer{{{n['integer']}n}}"
         if k == 18 and t["text"] == "!" and ty == 1:
@@ -7796,7 +7798,9 @@ class Projection:
                         "expected Boolean comparison")
             allowed = (1,) if bits or op in ("&&", "||") else (4, 5, 6, 8, 9)
             promoted = ({left, right}, n["aux"]) in (({3, 4}, 4), ({4, 5}, 5))
-            operand = n["aux"] if promoted else left
+            # Two i16 operands are compared after sign extension to i32.
+            halves = left == right == n["aux"] == 3
+            operand = 4 if halves else n["aux"] if promoted else left
             require(sym == -1 and n["integer"] == t["kind"] and ty == 1
                     and operand in allowed and (left == right or promoted),
                     f"unsupported operator types at node {i}")
