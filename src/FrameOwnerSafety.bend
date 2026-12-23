@@ -459,3 +459,54 @@ def walk(n: Nat,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+j: Nat,+f
         +rec => +a => +neg => stopped(m,xs,ys,j,f,rec,permit(xs,ys,j,a),neg,result(xs,ys,j,f,permit(xs,ys,j,a))),
         +rec => +a => +neg => +at => rest => continued(m,xs,ys,j,f,rec,permit(xs,ys,j,a),neg,at,rest,
           +zs => +i => go => walk(m,xs,zs,i,f,go),result(xs,ys,j,f,permit(xs,ys,j,a))))
+
+def negated(+ok: Bool,+kind: Nat) ->
+  {S.binary(S.Ne{},S.Exact{},S.Good{Bool.pick(S.Atom,ok,S.Word{kind},S.Word{0n})},S.word(8n)) ==
+   S.bit(Bool.not(Bool.and(ok,Nat.is_eq(kind,8n)))) : S.Value}:
+  match ok:
+    case True{}: {==}
+    case False{}: {==}
+
+def rejected(+ys: List<&2,List<&2,Nat>>,+j: Nat) ->
+  {S.binary(S.Ne{},S.Exact{},T.kind(ys,j),S.word(8n)) == S.bit(Bool.not(record(ys,j))) : S.Value}:
+  +ok = D.valid(ys,j)
+  +kind = D.cell(ys,j,0n)
+  %Equal.sym(S.Value,T.kind(ys,j),S.Good{Bool.pick(S.Atom,ok,S.Word{kind},S.Word{0n})},known(ys,j)) :
+    {S.binary(S.Ne{},S.Exact{},_,S.word(8n)) == S.bit(Bool.not(record(ys,j))) : S.Value}
+  negated(ok,kind)
+
+def refused(+k: M.Rule,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+j: Nat,+f: Bool,
+            plain: {record(ys,j) == False{} : Bool}) -> {M.run(k,xs,ys,j,f) == M.no(xs,ys) : S.Value}:
+  %Equal.sym(S.Value,S.binary(S.Ne{},S.Exact{},T.kind(ys,j),S.word(8n)),S.bit(Bool.not(record(ys,j))),rejected(ys,j)) :
+    {S.choose(_,M.no(xs,ys),M.walk(1n+S.rows(xs),k,xs,ys,j,f)) == M.no(xs,ys) : S.Value}
+  %Equal.sym(Bool,record(ys,j),False{},plain) :
+    {S.choose(S.bit(Bool.not(_)),M.no(xs,ys),M.walk(1n+S.rows(xs),k,xs,ys,j,f)) == M.no(xs,ys) : S.Value}
+  {==}
+
+def run(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+j: Nat,+f: Bool,
+        ok: {ready(1n+S.rows(xs),xs,ys,j) == True{} : Bool}) ->
+  Q.Defined(M.run(M.Plain{S.Exact{}},xs,ys,j,f)) &
+  {M.run(M.Checked{},xs,ys,j,f) == M.run(M.Plain{S.Exact{}},xs,ys,j,f) : S.Value}:
+  +n : Nat = 1n+S.rows(xs)
+  +a = M.walk(n,M.Plain{S.Exact{}},xs,ys,j,f)
+  +b = M.walk(n,M.Checked{},xs,ys,j,f)
+  %Equal.sym(S.Value,S.binary(S.Ne{},S.Exact{},T.kind(ys,j),S.word(8n)),S.bit(Bool.not(record(ys,j))),rejected(ys,j)) :
+    Q.Defined(S.choose(_,M.no(xs,ys),a)) & {S.choose(_,M.no(xs,ys),b) == S.choose(_,M.no(xs,ys),a) : S.Value}
+  choice(Bool.not(record(ys,j)),D.keep(xs,ys,False{}),a,b,walk(n,xs,ys,j,f,ok))
+
+def left(-v: S.Value,-w: S.Value,both: Q.Defined(v) & {w == v : S.Value}) -> Q.Defined(v):
+  (a,b) = both
+  a
+
+def right(-v: S.Value,-w: S.Value,both: Q.Defined(v) & {w == v : S.Value}) -> {w == v : S.Value}:
+  (a,b) = both
+  b
+
+def total(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+j: Nat,+f: Bool,
+          ok: {ready(1n+S.rows(xs),xs,ys,j) == True{} : Bool}) -> Q.Defined(M.run(M.Plain{S.Exact{}},xs,ys,j,f)):
+  left(M.run(M.Plain{S.Exact{}},xs,ys,j,f),M.run(M.Checked{},xs,ys,j,f),run(xs,ys,j,f,ok))
+
+def agreed(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+j: Nat,+f: Bool,
+           ok: {ready(1n+S.rows(xs),xs,ys,j) == True{} : Bool}) ->
+  {M.run(M.Checked{},xs,ys,j,f) == M.run(M.Plain{S.Exact{}},xs,ys,j,f) : S.Value}:
+  right(M.run(M.Plain{S.Exact{}},xs,ys,j,f),M.run(M.Checked{},xs,ys,j,f),run(xs,ys,j,f,ok))
