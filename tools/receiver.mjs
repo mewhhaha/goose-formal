@@ -99,10 +99,12 @@ export function checkReceiver({signature, wasm}, memory, receiver, options = {})
 // Boolean query returns its answer beside that record.
 export function checkRecordOutput({signature, wasm}, memory, pointers, destination, options = {}) {
   const {receiver, projected} = signature;
-  check(Number.isInteger(receiver) && projected?.others?.length > 0 &&
-    (!signature.results.length || signature.results.length === 1 && signature.results[0] === 1),
+  const answers = signature.results.length === 1 && signature.results[0] === 1;
+  // A void update names its receiver only when it has a choice. A query always does.
+  check(Number.isInteger(receiver) && projected &&
+    (answers || !signature.results.length && projected.others?.length > 0),
     "expected a selected record output");
-  const records = [projected, ...projected.others];
+  const records = [projected, ...(projected.others ?? [])];
   check(Array.isArray(pointers) && pointers.length === records.length &&
     receiver >= 0 && receiver < records.length && pointers[receiver] === destination,
     "wrong destination record");

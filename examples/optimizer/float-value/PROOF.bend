@@ -4,6 +4,8 @@ import ./Signed.bend as Z
 import ./Goose.bend as G
 import ./Model.bend as M
 import ./Capture.bend as C
+import ./Contracts.bend as K
+import ./Requires.bend as Q
 import ./Safety.bend as Safety
 import ./LAWS.bend as L
 import ./FloatCast.bend as F
@@ -98,3 +100,20 @@ def Safety.total(xs,ty,x,ok):
 
 def Safety.satisfiable():
   ([],(10n,(0n,{==})))
+
+# The type query needs only the first half of the entry condition.
+def inputs(+xs: List<&2,List<&2,Nat>>,+id: Nat,+x: Nat) -> G.Env:
+  G.Bind{2n,S.f64(x),G.Bind{1n,S.word(id),G.Bind{0n,S.put(5n,S.table(xs),S.blank()),G.EmptyEnv{}}}}
+
+def checked(+xs: List<&2,List<&2,Nat>>,+id: Nat,+x: Nat,
+            ok: {S.choose(S.bit(Cmp.is_le(Z.compare(id,11n))),S.bit(True{}),S.bit(Nat.is_lt(id,S.rows(xs)))) == S.bit(True{}) : S.Value}) ->
+  {G.eval(K.enforce(C.tree(),Q.rules()),inputs(xs,id,x),S.Exact{}) == G.eval(C.tree(),inputs(xs,id,x),S.Exact{}) : S.Value}:
+  +p : S.Policy = S.Exact{}
+  +query = G.eval(C.body1(),G.Bind{4n,S.word(id),G.Bind{3n,S.put(5n,S.table(xs),S.blank()),inputs(xs,id,x)}},p)
+  %Equal.sym(S.Value,S.choose(S.bit(Cmp.is_le(Z.compare(id,11n))),S.bit(True{}),S.bit(Nat.is_lt(id,S.rows(xs)))),S.bit(True{}),ok) :
+    {FS.branch(S.choose(_,query,S.Fault{}),x,p) == G.eval(C.tree(),inputs(xs,id,x),p) : S.Value}
+  {==}
+
+def Safety.calls(xs,ty,x,ok):
+  +id = S.bits64(ty)
+  checked(xs,id,x,known(Cmp.is_le(Z.compare(id,11n)),Nat.is_lt(id,S.rows(xs)),S.ordered64(x),Nat.is_eq(id,10n),ok))
