@@ -119,16 +119,22 @@ tools. A key covers the arguments, both tool binaries, the Bend library,
 stack settings, the entry file, all transitive local imports and the names
 of the Bend files beside them. A kernel key covers the kernel and the exact
 book. Foreign imports, packages, missing files and other commands always
-run. Crashes, kills and unknown failures are never recorded. A failed job
-keeps only its successful verdicts.
+run, as does anything reached through a symbolic link or outside the entry
+directory. A rejection is recorded only with a specific failing goal.
+Crashes, kills, stack overflows and unknown failures are never recorded. A
+failed job keeps only its successful verdicts. Each record is sealed with
+its own key and exit code.
 
 Records from main are readable by all branches. A PR's own records are
-visible only to that PR until it merges. Then main adds the records from
-the PR run that proved its tree. The nightly records replace the store.
+visible only to that PR until it merges. Then main adds the records that
+the PR run which proved its tree made or used. Some may come from an earlier
+push to the same PR with the same workflow and launcher. The nightly records
+replace the store.
 Changing `ci_memo.py` starts an empty store. Receipts name the launcher's
 digest, which pins the real tools, so hosted and local tool digests differ.
-A wrong record written by reviewed code could last until the nightly run.
-Treat a nightly failure as a failure on main.
+A wrong record could last until the next successful nightly run. Treat a
+nightly failure as a failure on main. If the nightly rejects a proof that
+main accepted, also change `ci_memo.py` or delete the `memo-main` caches.
 
 ## Serial reproduction
 

@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import re
+import resource
 import shutil
 import subprocess
 import sys
@@ -25,6 +26,10 @@ import zlib
 VERSION = 1
 VERDICT = b"ALL PROOFS CHECK"
 FAILURE = b"SOME PROOFS FAIL"
+# Bend prints the same banner when its own stack overflows or it cannot load
+# a file. Only a located or compared goal is a decision about the proof.
+REASON = re.compile(rb"^(?:Location:|(?:- )?expected\s*: )", re.M)
+OVERFLOW = b"stack overflow"
 HERE = b"\0cwd\0"
 SETTINGS = ("BUN_JSC_maxPerThreadStackUsage", "LEAN_STACK_SIZE_KB")
 IMPORT = re.compile(r"import(?:\s+Base|\s+(\.{1,2}/(?:\w+/|\.\./)*\w+\.bend)\s+as\s+\w+)\s*(?:#.*)?")
@@ -38,9 +43,12 @@ def closure(entry):
     """Hash the entry and all transitive imports, or return None if unsure.
 
     Bend also looks at sibling names, for example a LAWS.bend next to its
-    proof. Include every Bend filename in the directories involved.
+    proof. Include every Bend filename in the directories involved. It
+    resolves imports from real paths, so links are left to the real tool.
     """
     base = entry.parent
+    if os.path.realpath(base) != str(base):
+        return None
     files, names = {}, {}
     pending = [entry]
     while pending:
@@ -48,6 +56,9 @@ def closure(entry):
         key = os.path.relpath(path, base)
         if key in files:
             continue
+        # Diagnostics name outside files by absolute path. Skip those too.
+        if key.startswith("..") or os.path.realpath(path) != str(path):
+            return None
         try:
             data = path.read_bytes()
             text = data.decode()
@@ -56,7 +67,10 @@ def closure(entry):
         files[key] = digest(data)
         folder = os.path.relpath(path.parent, base)
         if folder not in names:
-            names[folder] = sorted(p.name for p in path.parent.glob("*.bend"))
+            siblings = list(path.parent.glob("*.bend"))
+            if any(p.is_symlink() for p in siblings):
+                return None
+            names[folder] = sorted(p.name for p in siblings)
         for line in text.splitlines():
             line = line.strip()
             if line.startswith("#") or not re.search(r"\bimport\b", line):
@@ -112,24 +126,30 @@ def reusable(kind, args, code, stdout, stderr, output):
         if kind == "bendtt" or args[1:] == ["--verdict"]:
             return VERDICT in stdout and (output is None or os.path.isfile(output))
         return output is None or os.path.isfile(output)
-    if code != 1 or "-o" in args:
+    text = stdout + b"\n" + stderr
+    if code != 1 or "-o" in args or not REASON.search(text) or b"overflowed" in text or OVERFLOW in text.lower():
         return False
-    return stdout.startswith(FAILURE) if kind == "bendtt" else FAILURE in stdout + stderr
+    return stdout.startswith(FAILURE) if kind == "bendtt" else FAILURE in text
 
 
-def pack(code, stdout, stderr, book, cwd):
+def seal(key, code, sizes, book, body):
+    return digest(json.dumps([key, code, sizes, book]).encode() + b"\n" + body)
+
+
+def pack(key, code, stdout, stderr, book, cwd):
     here = os.fsencode(cwd)
     parts = [stdout.replace(here, HERE), stderr.replace(here, HERE), book or b""]
     body = b"".join(parts)
-    head = dict(code=code, sizes=[len(p) for p in parts], book=book is not None, sha256=digest(body))
+    head = dict(code=code, sizes=[len(p) for p in parts], book=book is not None)
+    head["sha256"] = seal(key, *head.values(), body)
     return json.dumps(head).encode() + b"\n" + zlib.compress(body, 6)
 
 
-def unpack(data, cwd):
+def unpack(key, data, cwd):
     head, _, body = data.partition(b"\n")
     head = json.loads(head)
     body = zlib.decompress(body)
-    if digest(body) != head["sha256"] or sum(head["sizes"]) != len(body):
+    if seal(key, head["code"], head["sizes"], head["book"], body) != head["sha256"] or sum(head["sizes"]) != len(body):
         raise ValueError("damaged record")
     first, second, _ = head["sizes"]
     here = os.fsencode(cwd)
@@ -140,7 +160,7 @@ def unpack(data, cwd):
 def lookup(stores, key, cwd):
     for store in stores:
         try:
-            return unpack((Path(store) / key).read_bytes(), cwd)
+            return unpack(key, (Path(store) / key).read_bytes(), cwd)
         except (OSError, ValueError, KeyError, zlib.error):
             continue
     return None
@@ -150,6 +170,14 @@ def record(store, key, data):
     with tempfile.NamedTemporaryFile(dir=store, prefix=".", delete=False) as out:
         out.write(data)
     os.replace(out.name, Path(store) / key)
+
+
+def follow_parent():
+    # A caller's timeout kills this launcher. Take the real tool down too.
+    import ctypes
+    import signal
+
+    ctypes.CDLL(None).prctl(1, signal.SIGKILL)
 
 
 def launch(kind, real, tools):
@@ -165,6 +193,10 @@ def launch(kind, real, tools):
             return None, None
         inputs, output = request
         settings = {name: env.get(name) for name in SETTINGS}
+        # Other runtime options could load code or change Bend itself.
+        if any(name.startswith("BUN_") and name not in SETTINGS for name in env):
+            return None, None
+        settings["stack"] = resource.getrlimit(resource.RLIMIT_STACK)
         data = json.dumps([VERSION, kind, tools, settings, inputs], sort_keys=True).encode()
         return digest(data), output
 
@@ -178,14 +210,14 @@ def launch(kind, real, tools):
         os.execv(real, [real, *args])
     found = lookup(stores, key, cwd)
     if found is None:
-        result = subprocess.run([real, *args], capture_output=True)
+        result = subprocess.run([real, *args], capture_output=True, preexec_fn=follow_parent)
         code, stdout, stderr = result.returncode, result.stdout, result.stderr
         try:
             if reusable(kind, args, code, stdout, stderr, output):
                 book = Path(output).read_bytes() if output and os.path.isfile(output) else None
                 # Skip the record if an input changed during the check.
                 if identify()[0] == key:
-                    record(new, key, pack(code, stdout, stderr, book, cwd))
+                    record(new, key, pack(key, code, stdout, stderr, book, cwd))
         except OSError as error:
             # Losing a record costs time later. It never changes a verdict.
             print(f"ci_memo: {error}", file=sys.stderr)
@@ -238,6 +270,18 @@ def install(temp, module=Path(__file__).resolve()):
         path.chmod(0o700)
 
 
+def offer(delta, log, output):
+    """Copy only the PR's records that this very run made or relied on."""
+    used = {line.split()[1] for line in log.read_text().splitlines()} if log.exists() else set()
+    output.mkdir(exist_ok=True)
+    count = 0
+    for path in delta.iterdir():
+        if path.name in used and not (output / path.name).exists():
+            shutil.copyfile(path, output / path.name)
+            count += 1
+    return count
+
+
 def select(new, output, failed):
     """Keep new records. A failed job may have recorded a bad rejection."""
     output.mkdir(exist_ok=True)
@@ -263,7 +307,7 @@ def merge(sources, store):
         if not re.fullmatch("[0-9a-f]{64}", path.name):
             raise ValueError(f"unexpected record {path.name}")
         if not (store / path.name).exists():
-            unpack(path.read_bytes(), Path("/"))
+            unpack(path.name, path.read_bytes(), Path("/"))
             shutil.copyfile(path, store / path.name)
             count += 1
     return count
@@ -273,14 +317,21 @@ def main(mode, *args):
     if mode == "install":
         install(Path(*args))
     elif mode == "select":
-        new, output, status = args
-        print(f"Saved {select(Path(new), Path(output), status != 'success')} new verdicts")
+        folder, status = Path(args[0]), args[1]
+        failed = status != "success"
+        select(folder / "new", folder / "offer", failed)
+        offer(folder / "delta", folder / "log", folder / "offer")
+        count = select(folder / "new", folder / "delta", failed)
+        with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+            print(f"new={count}", file=output)
+        reused = len((folder / "log").read_text().splitlines()) if (folder / "log").exists() else 0
+        print(f"- Recorded {count} new verdicts and reused verdicts {reused} times.")
     elif mode == "merge":
         store, *sources = args
         print(f"Merged {merge(map(Path, sources), Path(store))} new verdicts, "
               f"{sum(1 for _ in Path(store).iterdir())} in total")
     else:
-        raise SystemExit("usage: ci_memo.py install TEMP | select NEW OUTPUT STATUS | merge STORE SOURCE...")
+        raise SystemExit("usage: ci_memo.py install TEMP | select MEMO STATUS | merge STORE SOURCE...")
 
 
 if __name__ == "__main__":

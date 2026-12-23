@@ -18,7 +18,8 @@ BEND = """#!/bin/bash
 echo bend >> "$COUNT"
 if [[ -v KILL ]]; then kill -9 $$; fi
 if [[ $2 == -o ]]; then echo "book $(cat "$1")" > "$3"; exit 0; fi
-if grep -q wrong "$1"; then echo "SOME PROOFS FAIL"; echo "--> $PWD/$1" >&2; exit 1; fi
+if grep -q wrong "$1"; then echo "SOME PROOFS FAIL"; echo "Location: --> $PWD/$1" >&2; exit 1; fi
+if grep -q overflow "$1"; then echo "SOME PROOFS FAIL"; echo "Error: the machine stack overflowed"; exit 1; fi
 if grep -q crash "$1"; then echo crashed >&2; exit 1; fi
 echo "book $(cat "$1")" > "$SCRATCH"
 "$BENDTT" "$SCRATCH"
@@ -26,7 +27,7 @@ echo "book $(cat "$1")" > "$SCRATCH"
 KERNEL = """#!/bin/bash
 echo kernel >> "$COUNT"
 grep -q crash "$1" && exit 1
-grep -q reject "$1" && { echo "SOME PROOFS FAIL"; exit 1; }
+grep -q reject "$1" && { printf "SOME PROOFS FAIL\\nIn x:\\nexpected: a\\n"; exit 1; }
 echo "ALL PROOFS CHECK"
 """
 
@@ -105,11 +106,11 @@ class Memo(unittest.TestCase):
             folder = self.folder(Verify="import Base\nwrong\n")
             result = self.bend(folder)
             self.assertEqual(result.returncode, 1)
-            self.assertEqual(result.stderr, f"--> {folder}/Verify.bend\n")
+            self.assertEqual(result.stderr, f"Location: --> {folder}/Verify.bend\n")
         self.assertEqual(self.runs, [])
 
     def test_crashes_and_kills_are_not_recorded(self):
-        for text, env in (("crash", {}), ("fine", dict(KILL="1"))):
+        for text, env in (("crash", {}), ("overflow", {}), ("fine", dict(KILL="1"))):
             for _ in range(2):
                 result = self.bend(self.folder(Verify=f"import Base\n{text}\n"), **env)
                 self.assertNotEqual(result.returncode, 0)
@@ -126,6 +127,26 @@ class Memo(unittest.TestCase):
             for _ in range(2):
                 self.bend(self.folder(), *args)
                 self.assertIn("bend", self.runs)
+
+    def test_links_and_outside_files_always_run(self):
+        # Bend follows real paths, where the neighbours can be different.
+        library = self.folder()
+        for link, target in (("Model.bend", library / "Model.bend"), ("LAWS.bend", library / "Model.bend")):
+            for _ in range(2):
+                folder = self.folder()
+                (folder / link).unlink(missing_ok=True)
+                (folder / link).symlink_to(target)
+                self.bend(folder)
+                self.assertIn("bend", self.runs)
+        linked = self.root / "linked"
+        linked.symlink_to(library)
+        nested = self.folder(Verify=f"import ../{library.name}/Model.bend as M\n")
+        for _ in range(2):
+            self.bend(nested)
+            self.assertIn("bend", self.runs)
+        for _ in range(2):
+            self.bend(self.folder(), BUN_OPTIONS="--preload ./x.js")
+            self.assertIn("bend", self.runs)
 
     def test_exported_book(self):
         for expected in (["bend"], []):
@@ -188,6 +209,30 @@ class Memo(unittest.TestCase):
             path.unlink()
         self.assertEqual(self.bend(self.folder()).returncode, 0)
         self.assertEqual(self.runs, [])
+
+    def test_records_are_bound_to_key_and_code(self):
+        self.bend(self.folder(Verify="import Base\nwrong\n"))
+        path, = self.new.iterdir()
+        data = path.read_bytes()
+        source = self.root / "forged"
+        source.mkdir()
+        for name, forged in ((path.name, data.replace(b'"code": 1', b'"code": 0')), ("0" * 64, data)):
+            (source / name).write_bytes(forged)
+            with self.assertRaises(ValueError):
+                memo.merge([source], self.store)
+            (source / name).unlink()
+        path.write_bytes(data.replace(b'"code": 1', b'"code": 0'))
+        self.assertEqual(self.bend(self.folder(Verify="import Base\nwrong\n")).returncode, 1)
+        self.assertEqual(self.runs, ["bend"])
+
+    def test_main_is_offered_only_records_this_run_used(self):
+        delta, log, output = self.root / "delta", self.root / "log", self.root / "offer"
+        delta.mkdir()
+        for name in ("used", "unused"):
+            (delta / name).touch()
+        log.write_text("bend used\nbend elsewhere\n")
+        self.assertEqual(memo.offer(delta, log, output), 1)
+        self.assertEqual([p.name for p in output.iterdir()], ["used"])
 
     def test_merge_rejects_unexpected_files(self):
         for name, data in (("notes", b"x"), ("0" * 64, b"x")):

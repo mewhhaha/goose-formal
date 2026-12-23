@@ -203,28 +203,26 @@ jobs:
       # be the very failure, so only a successful job records those.
       - &verdicts
         name: Collect the new verdicts
+        id: verdicts
         if: ${{ !cancelled() && env.CI_MEMO_NEW != '' }}
         env:
           STATUS: ${{ job.status }}
-        run: |
-          python3 tools/ci_memo.py select "$RUNNER_TEMP/memo/new" "$RUNNER_TEMP/memo/delta" "$STATUS" | tee -a "$GITHUB_STEP_SUMMARY"
-          touch "$RUNNER_TEMP/memo/log"
-          echo "- Reused $(wc -l < "$RUNNER_TEMP/memo/log") recorded verdicts." | tee -a "$GITHUB_STEP_SUMMARY"
+        run: python3 tools/ci_memo.py select "$RUNNER_TEMP/memo" "$STATUS" | tee -a "$GITHUB_STEP_SUMMARY"
       - &keep_verdicts
         name: Save the new verdicts for later runs of this PR
-        if: ${{ !cancelled() && env.CI_MEMO_NEW != '' && github.event_name == 'pull_request' }}
+        if: ${{ !cancelled() && steps.verdicts.outputs.new > 0 && github.event_name == 'pull_request' }}
         continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/memo/delta
-          key: memo-pr-${{ hashFiles('goose-formal/tools/ci_memo.py') }}-${{ matrix.shard || github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: memo-pr-${{ hashFiles('goose-formal/tools/ci_memo.py', 'goose-formal/.github/workflows/proofs.yml', 'goose-formal/.github/actions/proof-setup/action.yml', 'goose-formal/trusted/record.py') }}-${{ matrix.shard || github.job }}--${{ github.run_id }}-${{ github.run_attempt }}
       - &offer_verdicts
         name: Offer the new verdicts to main
         if: ${{ success() && env.CI_MEMO_NEW != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: memo-${{ matrix.shard || github.job }}
-          path: ${{ runner.temp }}/memo/delta
+          path: ${{ runner.temp }}/memo/offer
           if-no-files-found: ignore
           retention-days: 7
           compression-level: 0
@@ -353,6 +351,10 @@ jobs:
       (needs.proven.outputs.hit == 'true' || (needs.compiler.result == 'success' && needs.regression.result == 'success')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    # Restoring and saving must not interleave with a nightly replacement.
+    concurrency:
+      group: save-verdicts
+      cancel-in-progress: false
     permissions:
       actions: read
       contents: read
