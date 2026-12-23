@@ -71,7 +71,10 @@ CHANGES = {
 WRITES = "m.words[cell] = 0; m.last = 2;"
 HELD = "let key: const Key& = m.keys[cell]; "
 HELPERS = """
+struct Link { a: i32, b: i32, next: i32 }
+root struct Lists { links: Link[>..], heads: i32[>..], big: i64[>..] }
 fn reset(m: Marks&, cell: i64) { m.keys[cell].root = 3; }
+fn seta(m: Lists&, h: i64) { m.links[h].a = 3; }
 fn grow(m: Marks&, cell: i64) { while m.words.len <= cell { m.words.push(0); } m.words[cell] = 0; m.last = 2; }
 """
 REJECTED = {
@@ -79,8 +82,7 @@ REJECTED = {
               "a row is borrowed from a table that changes"),
     "called": (HELD + "reset(m, cell); if key.global { m.last = cell; }",
                "a row is borrowed from a table that changes"),
-    "grown": (HELD + "m.keys.push(Key { 1, 2, false }); if key.global { m.last = cell; }",
-              "expected a push of one integer to an embedded array"),
+    "grown": (HELD + "m.keys.push(Key { 1, 2, false }); if key.global { m.last = cell; }", "invalid table link"),
     "inner": ("if cell > 0 { " + HELD + "m.keys[cell].root = 3; if key.global { m.last = cell; } }",
               "a row is borrowed from a table that changes"),
     "earlier": ("if cell > 0 { m.keys[cell].root = 3; " + HELD + "if key.global { m.last = cell; } }",
@@ -98,12 +100,27 @@ REJECTED = {
     "lowered": ("m.keys[cell].root -= 1; m.last = 2;", "expected an integer or Boolean column assignment"),
     # A growth loop must be nothing but zero pushes to the same record.
     "filled": ("while m.words.len <= cell { m.words.push(1); } " + WRITES, "expected a zero push"),
-    "counted": ("while m.last < cell { m.last += 1; } " + WRITES, "expected only pushes in a growth loop"),
-    "mixed": ("while m.words.len <= cell { m.words.push(0); m.last = 1; } " + WRITES, "expected only pushes in a growth loop"),
+    "counted": ("while m.last < cell { m.last += 1; } " + WRITES, "expected an i64 cursor"),
+    "mixed": ("while m.words.len <= cell { m.words.push(0); m.last = 1; } " + WRITES, "expected an i64 cursor"),
     "twofold": ("while cell < 9 && m.words.len <= cell { m.words.push(0); } " + WRITES, "expected one comparison in a growth guard"),
     "straight": ("m.words.push(0); m.words.push(1); m.last = 2;", "expected one push to each array"),
     "hidden": ("grow(m, cell); " + WRITES, "a growth loop needs the entry condition of the checked function"),
     "unwritten": (HELD + "if key.global { m.last = cell; }", "expected one exclusive fixed-length table"),
+}
+# A list search and a push leave existing rows alone. A store does not.
+SEARCH = """var at: i64 = m.heads[h] as i64;
+    while at >= 0 { let r: const Link& = m.links[at]; if r.a == a && r.b == b { return; } at = r.next as i64; }
+"""
+LINK = "let k: const Link& = m.links[h]; "
+GROWN = " m.links.push(Link { a: a, b: b, next: a }); m.heads.resize(h, -1); m.heads[h] = "
+LISTS = {
+    "direct": (SEARCH + LINK + "m.links[h].a = 3;" + GROWN + "k.a;", "a row is borrowed from a table that changes"),
+    "callee": (SEARCH + LINK + "seta(m, h);" + GROWN + "k.a;", "a row is borrowed from a table that changes"),
+    "before": (LINK + "seta(m, h); " + SEARCH + GROWN + "k.a;", "a row is borrowed from a table that changes"),
+    "branch": (SEARCH + "if h > 0 { " + LINK + "m.links[h].a = 3; m.heads[h] = k.a; }" + GROWN + "a;",
+               "a row is borrowed from a table that changes"),
+    "fixed": (SEARCH + LINK + "m.links[h].a = 3; m.heads[h] = k.a;", "a row is borrowed from a table that changes"),
+    "wide": (SEARCH + GROWN + "a; m.big[h] = 3;", "unsupported array assignment"),
 }
 
 
@@ -137,12 +154,15 @@ def unsupported(source):
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "unsupported.goose"
         path.write_text(source.read_text() + HELPERS + "".join(
-            f"fn {name}(m: Marks&, cell: i64) {{ {body} }}\n" for name, (body, _) in REJECTED.items()))
+            f"fn {name}(m: Marks&, cell: i64) {{ {body} }}\n" for name, (body, _) in REJECTED.items()) + "".join(
+            f"fn {name}(m: Lists&, h: i64, a: i32, b: i32) {{ {body} }}\n" for name, (body, _) in LISTS.items())
+            + f"fn held(m: Lists&, h: i64, a: i32, b: i32) {{ {SEARCH + LINK + GROWN}k.a; }}\n")
         raw = json.loads(subprocess.check_output(
             [os.environ["GOOSEW"], "--library", "-O2", "--check", "--dump-ir", path]))
     ir = {k: {n["id"]: n for n in raw[k]} for k in capture.TABLES}
     ir["pointer_bytes"], ir["sources"] = raw["pointer_bytes"], raw["sources"]
-    for name, (_, expected) in REJECTED.items():
+    capture.capture_root(ir, capture.select(raw, "held")["id"])
+    for name, (_, expected) in (REJECTED | LISTS).items():
         root = capture.select(raw, name)
         try:
             capture.capture_root(ir, root["id"])
@@ -150,7 +170,7 @@ def unsupported(source):
             assert expected in str(error), (name, error)
         else:
             raise AssertionError(f"accepted {name}")
-    print("Rejected", len(REJECTED), "unsupported updates")
+    print("Rejected", len(REJECTED | LISTS), "unsupported updates")
 
 
 def quotes(folder):

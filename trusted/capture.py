@@ -1270,7 +1270,7 @@ class Projection:
         info = {"name": f"const {name}&" if borrowed else name}
         slot = self.bind(fn, n, 10, scope, info)
         self.local_rows[n["symbol"]] = (table, borrowed)
-        if update and "lists" not in self.functions[fn["id"]]:
+        if update and borrowed:
             self.borrowed_rows.setdefault(fn["id"], []).append(tab)
         if borrowed and fn["id"] in self.revising:
             # Check the borrow at its declaration. Retain the evaluated
@@ -1847,6 +1847,10 @@ class Projection:
                                                       not entry["index"] and edited == set(grown)
                                                       and len(grown) == len(observed)),
                             "expected updates to enlarged arrays only")
+                    # A push keeps the existing rows, so a borrowed row stays valid.
+                    changed = {f"G.Member{{{output}n, {f['ordinal']}n}}" for f in tables if f["table"].get("revise")}
+                    require(not changed & set(self.borrowed_rows.get(key, [])), "a row is borrowed from a table that changes")
+                    require(all(f["table"]["row"] == 4 or f["table"]["fields"] for f in tables), "unsupported array assignment")
                     entry["resized"] = sorted(edited)
                 else:
                     if output in self.pushes:
@@ -1930,7 +1934,9 @@ class Projection:
         found = (self.idle_loops, self.inner_tables, len(self.free_rows)) != before
         require(self.idle_loops == before[0] or key == next(iter(self.functions)) and "idle_loops" in entry,
                 "a growth loop needs the entry condition of the checked function")
-        require(not (key in self.borrowed_rows or self.flag_columns & set(slots) or found) or "keyed" in entry,
+        require(not (self.flag_columns & set(slots) or found) or "keyed" in entry,
+                "expected fixed-length embedded tables")
+        require(key not in self.borrowed_rows or "keyed" in entry or "resized" in entry,
                 "expected fixed-length embedded tables")
         if key in self.revising or "revision" in entry:
             # Observations are shared across reborrows. Only an assignment
@@ -3485,7 +3491,9 @@ class Projection:
         join = merge and field["type_id"] == value["type_id"] == 6
         add = action["integer"] == 26 and token["text"] == "+=" and field["type_id"] == value["type_id"] == 5
         plain = action["integer"] == 36 and token["text"] == "=" and field["type_id"] == value["type_id"] in (1, 4, 5, 8)
-        require(slot in self.editable and action["symbol"] == -1 and (plain or mark or union or add or join)
+        several = "stores" in self.functions[self.active_function(scope)["id"]]
+        require(slot in self.editable and action["symbol"] == -1
+                and (plain or mark or union or (add or join) and not several)
                 and field["coerced_type"] == field["captures"] == -1
                 and index["third"] == -1, "expected an integer or Boolean column assignment")
         base, table = self.row_index(index, scope, scalar=element)
