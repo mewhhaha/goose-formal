@@ -1,10 +1,13 @@
 """Redirect calls and exchange bodies in valid modules. Each must be rejected."""
 
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
@@ -51,7 +54,11 @@ def call_sites(body):
     for _ in range(r.u32()):
         r.u32()
         r.byte()
-    return linkage.direct_calls(body, r.i, len(body), sites=True)
+    starts = []
+    targets = iter(linkage.direct_calls(body, r.i, len(body), starts))
+    for start, stop in zip(starts, [*starts[1:], len(body)]):
+        if body[start] == 0x10:
+            yield start + 1, stop, next(targets)
 
 
 def retarget(body, change):
@@ -110,6 +117,40 @@ def check_receipts(work, prove):
     else:
         raise AssertionError("accepted exchanged functions beside a proof")
     print("Rejected exchanged functions that no proof covers in a coverage receipt")
+
+
+def check_swap(work):
+    """Prove a function against the body of another one with the same type.
+
+    The call check misses many such exchanges at -O2. The proof itself has
+    to fail then, because it quotes the body at the function's own index.
+    """
+    loader = SourceFileLoader("gooxedo", str(HERE.parent / "gooxedo"))
+    cli = module_from_spec(spec_from_loader("gooxedo", loader))
+    loader.exec_module(cli)
+    source = Path(tempfile.mkdtemp(dir=work)) / "swap.goose"
+    source.write_text((HERE.parent / "examples/select/select.goose").read_text().replace("export ", "")
+                      + "fn reject(condition: bool, yes: bool, no: bool) -> bool { if condition { no } else { yes } }\n")
+    names = []
+
+    def exchanged(ir, binary, stats):
+        roots = {ir["tokens"][ir["nodes"][root]["token"]]["text"]: root for root in checked_indices(ir, binary, stats)}
+        result = checked_indices(ir, binary, stats)
+        first, second = (roots[name] for name in ("select", "reject"))
+        names.append((result[first], result[second]))
+        return {**result, first: result[second], second: result[first]}
+
+    plain = ["gooxedo", "verify", str(source), "select", str(HERE.parent / "examples/select"), "--wasm", "-O2"]
+    for bindings, accepted in ((checked_indices, True), (exchanged, False)):
+        with patch.object(cli, "checked_indices", bindings), patch.object(sys, "argv", plain):
+            try:
+                cli.main()
+            except ValueError as error:
+                assert not accepted and "bend failed" in str(error), error
+            else:
+                assert accepted, "proved a function against the body of another one"
+    assert len(names) == 1
+    print("Rejected the proof of a function whose private body was exchanged")
 
 
 def check(work, compiler):
@@ -198,6 +239,19 @@ def check(work, compiler):
         # No function body calls a source function through a helper.
         start = next(i for i, names in original.exports.items() if "_start" in names) - original.imported
         rejected("a call in a runtime helper", inserted(start + 1, call), "runtime helper")
+        # Each helper is known by its code. Two failures may differ only in
+        # their messages.
+        helpers = [i for i in range(len(code)) if i != start and i + original.imported not in indices.values()]
+        assert len(helpers) == result["helpers"]
+        for i in helpers:
+            rejected("a changed runtime helper", inserted(i, b"\x01"), "unknown runtime helper")
+        failures = [i for i in helpers if original.body(i + original.imported)[1] == (b"\x7f", b"")]
+        code = bodies(original)
+        assert len(failures) > 1 and len({code[i] for i in failures}) == len(failures)
+        code[failures[0]] = code[failures[1]]
+        rejected("the same failure twice", code, "two copies of one runtime helper")
+        code[failures[0]] = b"\x00\x0b"
+        rejected("a failure that returns", code, "unknown runtime helper")
         code = bodies(original)
         code[start] = retarget(code[start], {roots["main"][0]: roots["other"][0]})
         rejected("another function started as main", code, "start wrapper")

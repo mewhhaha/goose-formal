@@ -3063,6 +3063,7 @@ def gate_checks(work):
 def module_checks(work):
     import linkage
     linkage.check_receipts(work, lambda *args: run(CLI, *args))
+    linkage.check_swap(work)
     # Two indistinguishable implementations still need distinct bindings.
     # Prove both under one build, including the private function.
     source = work / "two.goose"
