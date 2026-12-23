@@ -124,6 +124,7 @@ jobs:
           python3 tests/ci_memo.py
           python3 tests/check_calls.py
           python3 tests/direct_runs.py
+          python3 tests/local_gate.py
           python3 tools/ci_gate.py plan
       - *pins
       # Only runs on main can write a cache that other branches can read.
@@ -387,6 +388,37 @@ jobs:
         with:
           path: ${{ runner.temp }}/memo/store
           key: memo-main-${{ hashFiles('goose-formal/tools/ci_memo.py') }}-${{ github.run_id }}
+
+  # PRs may merge on a local run, so this is the only check of main from
+  # scratch. Keep its result in one issue that stays open until it passes.
+  nightly_result:
+    name: Report the nightly result
+    needs: [readiness, compiler, regression]
+    if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open, update or close the nightly issue
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULTS: readiness ${{ needs.readiness.result }}, compiler ${{ needs.compiler.result }}, regression ${{ needs.regression.result }}
+          PASSED: ${{ needs.compiler.result == 'success' && needs.regression.result == 'success' }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title='The nightly proof run on main failed'
+          issue=$(gh issue list --state open --author 'app/github-actions' --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
+          if [[ $PASSED == true ]]; then
+            if [[ -n $issue ]]; then gh issue close "$issue" --comment "Passed again at $GITHUB_SHA. $RUN"; fi
+            exit 0
+          fi
+          body="Commit $GITHUB_SHA didn't pass the full run without reused verdicts: $RESULTS. $RUN"
+          if [[ -n $issue ]]; then gh issue comment "$issue" --body "$body"
+          else gh issue create --title "$title" --body "$body"; fi
 
   feedback:
     name: Draft feedback (no proofs)

@@ -141,6 +141,24 @@ A wrong record could last until the next successful nightly run. Treat a
 nightly failure as a failure on main. If the nightly rejects a proof that
 main accepted, also change `ci_memo.py` or delete the `memo-main` caches.
 
+## Local gate
+
+`python3 tools/local_gate.py` runs this complete gate on one machine. It
+uses the same shards and final checks through `tools/ci_gate.py`, then prints
+a summary with the tested tree for the PR. Merge main first and commit, since
+the result counts only for that exact tree on that base. `--quick` stops
+after the checks without proofs, and `--resume` keeps the stages that already
+passed on the same tree.
+
+It looks up verdicts under the rules above, from a folder that several
+authors can share (`GOOXEDO_VERDICTS`). Each stage adds one pack there, named
+by its digest. A seal detects damage. It can't detect a forged record, so
+only trusted authors may write to the folder. The nightly run doesn't read it.
+
+A PR that merged on a local run gets its first full check without reuse at
+night. If that fails, the workflow opens the issue **The nightly proof run on
+main failed**, and closes it after the next pass. Fix that before other work.
+
 ## Serial reproduction
 
 Use the pinned sibling checkout, Bend installation, Node and Python from
