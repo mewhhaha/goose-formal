@@ -225,7 +225,7 @@ def record_slots(function):
 # Terms that write to a record, a buffer or a table. tests/record_slices.py
 # lists every other term, so a new one has to be put on one side.
 WRITES = re.compile(r"\bG\.(Update|Advance|Append|PushRow|Revise|Resize|Push|StoreByte|SliceGroups|Settle"
-                    r"|GrowScalar|GrowRecord)\{")
+                    r"|GrowScalar|GrowRecord|Clear|Relay|Passes)\{")
 
 
 def slices_unchanged(function, bodies):
