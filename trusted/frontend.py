@@ -486,8 +486,9 @@ def check(raw, tree, archive=None, layouts=None, wasm=None, growth=False, projec
                             "fields": fields})
     report = {"source": str(paths[0]), "ir_sha256": digest(raw), "sources_sha256": hashes}
     if bodies:
-        from . import bodies as tree_check
+        from . import bodies as tree_check, typed
         report["bodies"] = tree_check.collect(audit)
+        report["types"] = typed.collect(audit)
     if wasm is not None:
         report["wasm_sha256"] = digest(wasm)
         report["wasm"] = wasm_interfaces(audit, wasm, archive, growth)

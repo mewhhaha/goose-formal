@@ -7,10 +7,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from trusted import bodies, frontend
+from trusted import bodies, frontend, typed
 
 GOOSEW = os.environ["GOOSEW"]
 SOURCE = ROOT / "tests/bodies.goose"
+TYPED = ROOT / "tests/typed.goose"
 LINKS = "left", "right", "third", "first", "next"
 # A selection of the flags. The results of the checker's own analyses are not compared.
 FLAGS = 0, 1, 2, 5, 9, 10, 11, 14, 23, 24, 29, 30, 34, 39, 41, 47
@@ -29,8 +30,8 @@ EDITS = [("x * by", "x / by"), ("x, x + 1", "x + 1, x"), ("t.used = true;", "t.u
          ("{ break; }", "{        }"), ("&& !(flag || t.used)", "&& (!flag || t.used)")]
 
 
-def load():
-    raw = subprocess.run([GOOSEW, "--library", "-O2", "--check", "--dump-ir", SOURCE],
+def load(source=SOURCE):
+    raw = subprocess.run([GOOSEW, "--library", "-O2", "--check", "--dump-ir", source],
                          check=True, capture_output=True).stdout
     ir = json.loads(raw)
     files = [Path(p).read_bytes() for p in ir["sources"]]
@@ -46,7 +47,7 @@ def audited(ir, files):
 def rejected(check, *args):
     try:
         check(*args)
-    except ValueError:
+    except (ValueError, KeyError):
         return True
     return False
 
@@ -176,7 +177,93 @@ def joint_changes(audit):
     audit.bodies[template] = saved
 
 
+def equivalent(audit, n, old, new):
+    """Another type that means the same for this node, or that nothing reads."""
+    kind, types = n["kind"], audit.types
+    if old == -1 or new == -1 or kind == 49:
+        # Defaults in declarations are untyped, like field order numbers.
+        # A block that control leaves early has no value.
+        return kind in (12, 49) or kind == 11 and {old, new} == {-1, 0}
+    if kind == 12:
+        # The place converts a constant.
+        return new == typed.I64
+    if kind == 11 and new == [*frontend.chain(audit.nodes, n["first"])][-1]["type_id"]:
+        # A converted value may be converted inside or outside its block.
+        return True
+    a, b = types[old], types[new]
+    borrow = a["kind"] == b["kind"] and a["kind"] in (6, 7) and a["element"] == b["element"]
+    if kind == 16:
+        return b["kind"] == 7 and bool(b["flags"] & typed.OPTIONAL)
+    if kind == 10:
+        # The declaration of several variables may name the first or all.
+        return bool(n["flags"] & bodies.MULTI) and typed.VOID not in (old, new)
+    # Reading through a const or optional borrow is always allowed. The check
+    # of narrowed paths decides whether an optional one may be null.
+    return borrow and (a["flags"] & ~b["flags"] == 0 or a["flags"] ^ b["flags"] == typed.OPTIONAL)
+
+
+def check_types(audit, root, copies, roots):
+    types = typed.Types(audit)
+    for i in roots:
+        types.body(i)
+    bodies.compare(audit, root, copies, set())
+
+
+def type_changes(audit):
+    nodes, changes = audit.nodes, 0
+    found = {root: [n["id"] for n in nodes if n["kind"] == 3 and n["origin"] == root] for root in audit.functions}
+    choices = [-1, typed.VOID, typed.BOOL, typed.I32, typed.I64, typed.U8, typed.U64, typed.F64,
+               *(t["id"] for t in audit.types if t["kind"] in (5, 6, 7, 8, 13) and t["id"] > 11)]
+    for root, copies in found.items():
+        roots = copies if nodes[root]["flags"] & bodies.GENERIC else [root, *copies]
+
+        check_types(audit, root, copies, roots)
+        starts = [nodes[i][link] for i in roots for link in (("right",) if i == root else LINKS[:4])]
+        for i in sorted(reachable(nodes, starts)):
+            n, old = nodes[i], nodes[i]["type_id"]
+            for new in choices:
+                if new != old and not equivalent(audit, n, old, new):
+                    n["type_id"] = new
+                    assert rejected(check_types, audit, root, copies, roots), (n["id"], n["kind"], spelling(audit, n), old, new)
+                    changes += 1
+            n["type_id"] = old
+    return changes
+
+
+def conversions(audit):
+    """Conversions that would change or invent a value."""
+    types = typed.Types(audit)
+    entry = {}
+    for t in audit.types:
+        entry.setdefault((t["kind"], t["element"], t["flags"]), t["id"])
+    literal = next(n for n in audit.nodes if n["kind"] == 12)
+    name = next(n for n in audit.nodes if n["kind"] == 17 and n["type_id"] == typed.I64)
+    view, const_view = entry[6, typed.I64, 0], entry[6, typed.I64, typed.CONST]
+    row = next(t["element"] for t in audit.types if t["kind"] == 7 and t["flags"] == typed.CONST | typed.OPTIONAL)
+    borrows = [entry[7, row, flags] for flags in (0, typed.CONST, typed.CONST | typed.OPTIONAL)]
+    for source, target, allowed in [
+            (typed.I32, typed.I64, True), (typed.I64, typed.I32, False), (typed.U8, typed.I32, True),
+            (typed.I32, typed.U64, False), (typed.U8, 2, False), (typed.U64, typed.I64, False),
+            (typed.F64, typed.I64, False), (typed.BOOL, typed.I64, False), (typed.I64, typed.BOOL, False),
+            (view, const_view, True), (const_view, view, False), (const_view, entry[6, typed.U8, typed.CONST], False),
+            (borrows[0], borrows[1], True), (borrows[1], borrows[0], False), (borrows[2], borrows[1], False)]:
+        assert bool(types.converts({**name, "type_id": source}, target)) == allowed, (source, target)
+    for value, target, allowed in [(255, typed.U8, True), (256, typed.U8, False), (-1, typed.U8, False),
+                                   (-1 << 31, typed.I32, True), (1 << 31, typed.I32, False)]:
+        constant = {**literal, "type_id": typed.I64, "integer": value, "flags": 0}
+        assert bool(types.converts(constant, target)) == allowed, (value, target)
+
+
 def main():
+    ir, files = load(TYPED)
+    audit = audited(ir, files)
+    bodies.collect(audit)
+    counts = typed.collect(audit)
+    for form in ("constant", "reference", "slice", "widened"):
+        assert counts["conversion_" + form], form
+    assert counts["narrowed"] and counts["builtin_calls"] and counts["const_parameters"]
+    conversions(audit)
+    types = type_changes(audit)
     ir, files = load()
     audit = audited(ir, files)
     counts = bodies.collect(audit)
@@ -185,9 +272,10 @@ def main():
         assert counts[form], form
     source_changes(ir, files)
     joint_changes(audit)
+    types += type_changes(audit)
     changes = node_changes(audit)
     assert bodies.collect(audit) == counts
-    print(f"Rejected {changes} changed nodes and {len(EDITS)} changed expressions")
+    print(f"Rejected {changes} changed nodes, {types} changed types and {len(EDITS)} changed expressions")
 
 
 if __name__ == "__main__":

@@ -1222,13 +1222,40 @@ twice or keep an extra child.
 of each node in a small program one at a time, with a selection of its
 flags and the target of each jump. This includes copies and the generated
 comparison. It also changes the source under an
-unchanged tree and several nodes together. All of these are rejected
-with two exceptions. The flag that marks a proven bound is a claim of the
-checker, and an added return at the end of a procedure has no effect.
+unchanged tree, the types of nodes and several nodes together. All of these are rejected
+apart from changes without an effect and one flag. The flag that marks a proven bound is a claim of the
+checker. An added return at the end of a procedure has no effect, and
+some nodes have several valid types, such as a constant that is converted
+where it is used.
 
-The parser, the list of accepted additions and the meaning of each node
-kind are trusted. The comparison does not show that types, coercions,
-overloads and names are resolved correctly. The dump keeps only the
+The same flag [checks the type](../trusted/typed.py) of each of the
+659,047 nodes in these bodies, without the four templates that have no
+types before they are copied. A type must follow from the operands, the
+declarations and the place where the value goes:
+
+| Checked | Count |
+|---|---:|
+| Integers widened without loss | 7,224 |
+| Constants that fit a narrower type | 2,730 |
+| Integers converted to floating point | 4 |
+| Arrays and slices borrowed as slices | 1,360 |
+| References borrowed as const or optional | 644 |
+| Optional references narrowed after a test | 94 |
+| Builtin calls with a rule for their arguments and result | 10,867 |
+| Parameters that a copy takes as const | 31 |
+
+No other conversion is accepted. Written types are resolved by name, and
+the type arguments of a copy must agree everywhere in its signature and
+body. Assignments need a variable declared with `var`, a field or an
+element, and no const borrow on the way. The compiler accepts more: it
+lets a function change a scalar `let` through a reference, which the
+selfhost never does. There are no overloaded functions in the selfhost,
+so each call has one candidate.
+
+The parser, the list of accepted additions, the type rules and the
+meaning of each node kind are trusted. The [binding check](#lexical-variable-lookup)
+covers which declaration a name stands for, and the [path check](#non-null-paths)
+covers narrowing. Lifetimes are not covered. The dump keeps only the
 digits in front of the point of a floating literal, so its bits are not
 compared. The checker's flags for checked nodes, reference context,
 tail position, reachability and divergence are trusted as well, as are
