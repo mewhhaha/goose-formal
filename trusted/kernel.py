@@ -1555,10 +1555,14 @@ def referenced_fields(capture, record, ordinal, start, components, nodes, tokens
     uses = {n["id"]: n for n in nodes.values() if n["kind"] == 21 and n["symbol"] == field["id"]}
     borrows = {n["id"] for n in nodes.values() if n["kind"] == 18 and n["integer"] == 23 and n["left"] in uses}
     reads = [n for n in nodes.values() if n["kind"] == 21 and n["left"] in borrows]
+    parents = [nodes[n["left"]] for n in uses.values()]
     if (any(n["type_id"] != ref["id"] for n in uses.values())
+            or any(n["kind"] != 18 or n["integer"] != 23 or n["type_id"] != record["element"] for n in parents)
             or any(nodes[b]["type_id"] != item["id"] for b in borrows)
             or {nodes[b]["left"] for b in borrows} != set(uses) or {n["left"] for n in reads} != borrows):
         raise ValueError("invalid read through a stored reference")
+    if any(n["kind"] == 36 and nodes[n["left"]]["kind"] != 17 for n in nodes.values()):
+        raise ValueError("assignment beside a stored reference")
     found = []
     offset = position = 0
     at = item["first"]
@@ -1610,14 +1614,15 @@ def projected_fields(capture, record, stored=None):
     widest = 4
     current = decl["first"]
     views = array_views(capture, nodes, components)
-    used = {n["symbol"] for n in nodes.values() if n["kind"] == 21}
+    followed = {n["id"] for n in nodes.values() if n["kind"] == 21 and nodes[n["left"]]["kind"] == 18
+                and nodes[nodes[n["left"]]["left"]]["kind"] == 21}
+    # The record behind a stored reference may have the type of a parameter.
+    used = {n["symbol"] for n in nodes.values() if n["kind"] == 21 and n["id"] not in followed}
     through = {nodes[n["left"]]["symbol"] for n in nodes.values()
                if n["kind"] == 21 and nodes[n["left"]]["kind"] == 21} & set(record["fields"])
     if len(through) > 1 or through and "keyed" not in capture["functions"][0]:
         raise ValueError("unsupported tables of embedded records")
-    referenced = {nodes[nodes[n["left"]]["left"]]["symbol"] for n in nodes.values()
-                  if n["kind"] == 21 and nodes[n["left"]]["kind"] == 18
-                  and nodes[nodes[n["left"]]["left"]]["kind"] == 21} & set(record["fields"])
+    referenced = {nodes[nodes[nodes[i]["left"]]["left"]]["symbol"] for i in followed} & set(record["fields"])
     if len(referenced) + len(through) > 1 or referenced and stored is not None:
         raise ValueError("unsupported fields behind stored references")
     flat = []

@@ -21,6 +21,17 @@ fn total(o: Outer&) -> i64 {
     return o.inner.used as i64;
 }
 
+// The inner record has the type of a parameter, which reads other fields.
+struct Node { next: Node&, v: i64, w: i64 }
+fn next_value(n: const Node&) -> i64 { if n.w == 0 { return n.next.v; } return n.w; }
+fn beside(o: const Outer&, i: const Inner&) -> i64 { if i.on { return o.inner.total; } return o.n; }
+
+// Each parent stores a reference of its own.
+fn parents(s: const Small&, o: const Outer&, at: i64) -> i64 {
+    if at < 0 || at >= o.inner.keys.len { return s.b.code; }
+    return s.a;
+}
+
 fn code(s: const Small&) -> i64 { return s.b.code; }
 
 // Two records can be the same one, and a write could reach either.

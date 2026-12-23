@@ -1121,9 +1121,10 @@ the inner record, whose address is a parameter of its own in the theorem.
 
 The caller has to supply a parent whose stored pointer holds the address
 of a live inner record. The two records may overlap or share arrays,
-because the function and its callees must not write anything. The capture
-and the audit refuse a write, an `i64&` parameter, a second stored
-reference in the same parent and a reference inside the inner record.
+because the function and its callees must not write anything. Headers and
+rows of the observed arrays have to be live too. The capture and the audit
+refuse a write, an `i64&` parameter, a second stored reference in the same
+parent and a reference from the inner record to a third one.
 Conditions name the field as `["field", "l", "isl.ord_to_glob"]`.
 
 #### Growth loops that must not run

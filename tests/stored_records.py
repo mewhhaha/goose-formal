@@ -89,6 +89,22 @@ def evidence(folder, receipt):
             observed=[f for f in cap["functions"][0]["projected"]["observed"] if "through" not in f])),
         ("no result", lambda cap: cap["functions"][0].update(results=[])),
     ]
+    nodes = {n["id"]: n for n in original["nodes"]}
+    row_read = next(n for n in nodes.values() if n["kind"] == 22 and nodes[n["left"]]["kind"] in (18, 21))
+    read = next(n for n in nodes.values() if n["kind"] == 21 and nodes[n["left"]]["kind"] == 18
+                and nodes[nodes[n["left"]]["left"]]["kind"] == 21)
+    parent = nodes[nodes[read["left"]]["left"]]["left"]
+
+    def assign(target):
+        blank = dict.fromkeys(target, -1)
+        return lambda cap: cap["nodes"].append({**blank, "id": max(nodes) + 1, "kind": 36, "left": target["id"],
+                                                "right": target["id"], "token": target["token"], "flags": 0})
+
+    def retype(cap):
+        next(n for n in cap["nodes"] if n["id"] == parent)["type_id"] = nodes[read["left"]]["type_id"]
+
+    cases += [("a store to a row", assign(row_read)), ("a store to an inner field", assign(read)),
+              ("a pointer in another record", retype)]
     for label, apply in cases:
         try:
             audit(apply)
@@ -117,6 +133,17 @@ def layouts():
     print("Evaluated", sum(map(len, goals.values())), "calls that follow a stored reference")
 
 
+def proofs():
+    """Small programs with a theorem of their own, checked together with the kernel's audit."""
+    names = ("next_value", "beside", "parents")
+    runs = [subprocess.Popen([ROOT / "gooxedo", "verify", SOURCE, name, "--auto", "--wasm", "-O2"],
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for name in names]
+    for name, run in zip(names, runs, strict=True):
+        output, _ = run.communicate()
+        assert run.returncode == 0 and f"ALL PROOFS CHECK  {name}" in output, output
+    print("Proved", len(names), "functions with several records or a record of its parameter's type")
+
+
 def writers():
     """The model assumes that the inner record is separate and unchanged."""
     dump = subprocess.check_output([os.environ.get("GOOSEW", "goosew"), "--library", "-O2", "--check", "--dump-ir", SOURCE])
@@ -136,6 +163,7 @@ def check(folder):
     source(folder)
     evidence(folder, receipt)
     layouts()
+    proofs()
     writers()
     reject_wasm(folder, receipt, CHANGES)
 
