@@ -1708,15 +1708,16 @@ fn emit_scan(c: Context, decl: Node, scan: Node, work: Work&, out: u8[>..]&) {
     out.append(str("), +v", c.bindings.len, " => "));
 }
 
-fn column_assignment(ir: IR, n: Node) -> bool {
-    if n.kind != N_ASSIGN || n.left < 0 { return false; }
-    let target = ir.nodes[n.left];
-    return target.kind == N_MEMBER && target.left >= 0 && ir.nodes[target.left].kind == N_INDEX;
-}
-
 // An integer table has no columns. Its element is the entire row.
 fn element_assignment(ir: IR, n: Node) -> bool {
     return n.kind == N_ASSIGN && n.left >= 0 && ir.nodes[n.left].kind == N_INDEX && scalar_element(ir.nodes[n.left].ty);
+}
+
+fn column_assignment(ir: IR, n: Node) -> bool {
+    if n.kind != N_ASSIGN || n.left < 0 { return false; }
+    if element_assignment(ir, n) { return true; }
+    let target = ir.nodes[n.left];
+    return target.kind == N_MEMBER && target.left >= 0 && ir.nodes[target.left].kind == N_INDEX;
 }
 
 // The record and table stay at the same address. An update to an
@@ -1788,7 +1789,7 @@ recursive fn edit(c: Context, id: i64, work: Work&, out: u8[>..]&) {
         while item >= 0 {
             let action = ir.nodes[item];
             if action.next >= 0 {
-                let refresh = column_assignment(ir, action) || element_assignment(ir, action) || effect_call(ir, item);
+                let refresh = column_assignment(ir, action) || effect_call(ir, item);
                 out.append(if refresh { "S.chain(" } else { "S.bind(" });
             }
             edit(c, item, work, out);
@@ -1814,7 +1815,7 @@ recursive fn edit(c: Context, id: i64, work: Work&, out: u8[>..]&) {
         }
         if position <= output { reject(ir, n, "missing reborrowed argument"); }
         expr(c, id, work, out, true);
-    } else if column_assignment(ir, n) || element_assignment(ir, n) {
+    } else if column_assignment(ir, n) {
         edit_column(c, n, work, out);
     } else if n.kind == N_ASSIGN && n.left >= 0 && ir.nodes[n.left].kind == N_MEMBER {
         let target = ir.nodes[n.left];
@@ -1943,7 +1944,7 @@ recursive fn store_actions(ir: IR, f: Node, bs: Binding[>..]&, id: i64, code: u8
     }
     let owner = action_record(Context { ir, bs, f, 0 }, id);
     if owner >= 0 {
-        let refresh = column_assignment(ir, n) || element_assignment(ir, n) || effect_call(ir, id);
+        let refresh = column_assignment(ir, n) || effect_call(ir, id);
         out.append(if refresh { "S.chain(" } else { "S.bind(" });
         edit(Context { ir, bs, f, owner }, id, work, out);
         out.append(str(", +v", owner, " => "));

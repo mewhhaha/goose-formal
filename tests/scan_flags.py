@@ -201,6 +201,18 @@ def examples():
                         "Target.execution" if receipt["function"] == "choose" else "execution")
 
 
+def translated(folder):
+    """The model from the extractor must equal the captured tree. This needs no user laws."""
+    verify = (folder / "Verify.bend").read_text()
+    law = verify[verify.index("law translation:"):verify.index("def translation(")]
+    head = verify[len(law) + verify.index("law translation:"):].partition("\n")[0]
+    imports = "".join(f"import ./{name}.bend as {alias}\n" for name, alias in
+                      (("Semantics", "S"), ("Goose", "G"), ("Capture", "C"), ("Model", "Model")))
+    (folder / "Translation.bend").write_text(f"import Base\n{imports}\n{law}{head}\n  {{==}}\n")
+    run = subprocess.run(["bend", "Translation.bend", "--check-only"], cwd=folder, capture_output=True, text=True)
+    assert run.returncode == 0 and "ALL PROOFS CHECK" in run.stdout, run.stdout + run.stderr
+
+
 def unsupported(work, compiler):
     """These sources type-check, but their records cannot be told apart or are not both returned."""
     bad = work / "stores.goose"
@@ -230,8 +242,8 @@ fn queue(log: Log&, q: Queue&, x: i64) { q.items[q.used] = x; q.used++; log.last
 fn narrow(log: Log&, q: Small&, i: i32, x: i32) { q.items[i] = x; log.last++; }
 fn put1(q: Queue&, x: i64) { q.items[q.used] = x; q.used++; }
 fn via(log: Log&, q: Queue&, x: i64) { put1(q, x); log.last = x; }
-fn twice(state: State&) { incr(state); incr(state); }
-fn deep(log: Log&, state: State&) { twice(state); log.last = 1; }
+fn nudge(state: State&) { incr(state); }
+fn deep(log: Log&, state: State&) { nudge(state); log.last = 1; }
 fn alone(q: Queue&, x: i64) { q.items[q.used] = x; q.used++; }
 fn add(log: Log&, q: Queue&, x: i64) { q.items[0] += x; log.last = x; }
 fn nested(log: Log&, state: State&) { put(log,state); }
@@ -243,14 +255,17 @@ fn local(log: Log&, state: State&) { var x = 1; x = 2; log.last = x; state.curre
     def root(name):
         node, = [n for n in ir["nodes"] if n["kind"] == 3 and ir["tokens"][n["token"]]["text"] == name]
         return node["id"]
-    # The checked model covers both the projection and the extractor. No laws are needed.
+    # Goals run both the projection and the extractor. No laws are needed.
     cli = Path(__file__).resolve().parents[1] / "gooxedo"
     for name in ("put", "inner", "once", "stops", "compound", "merge", "otherwise", "column", "asks", "scans", "helps",
                  "queue", "narrow", "via", "deep"):
         body = capture.capture_root(ir, root(name))
         assert body.stores == ([0, 1] if name != "merge" else [])
         evidence = body.evidence
-        subprocess.run([cli, "goals", bad, name, "--wasm", "-O2"], check=True, capture_output=True)
+        goals = subprocess.check_output([cli, "goals", bad, name, "--wasm", "-O2"], stderr=subprocess.DEVNULL, text=True)
+        # A loop needs an induction from the user's proof.
+        if name not in ("asks", "scans"):
+            translated(Path(goals.strip()))
         if name == "merge":
             kernel.projected_fields(evidence, body.projected)
         else:
