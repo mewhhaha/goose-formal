@@ -323,6 +323,8 @@ class Capture:
                 return f"W.run_revised({args}, p0, {self.revision}n)"
             return f"S.put({self.revision}n, W.run_edits({args}, p0), S.blank())"
         if self.resized:
+            if self.lists is not None:
+                return f"W.run_lists({args}, {self.lists}n)"
             return f"W.run_resizes({args})"
         if self.link == "chain":
             return f"W.run_edits({args}, p0)"
@@ -425,6 +427,15 @@ class Capture:
     @property
     def resized(self):
         return self.evidence["functions"][0].get("resized")
+
+    @property
+    def lists(self):
+        """Offset of the array that bounds every list search, including those in helpers."""
+        used = {i for f in self.evidence["functions"] for i in f.get("lists", ())}
+        if not used:
+            return None
+        ordinal, = used
+        return next(f["offset"] for f in self.records[0]["observed"] if f["ordinal"] == ordinal)
 
     @property
     def slice_edit(self):
@@ -836,7 +847,7 @@ class Projection:
                 require(root.get("emission", {}).get("locals") != ordinal,
                         "read of locals after allocation")
                 require(root["results"] or root.get("guarded_push") or root.get("emission") or root.get("link")
-                        or slot in self.editable or slot in self.read_tables,
+                        or slot in self.editable or slot in self.read_tables or "lists" in root,
                         "table access in an update")
                 if not present:
                     info["table"] = self.table_layout(ty)
@@ -979,7 +990,7 @@ class Projection:
         typ = row(self.types, n["type_id"])
         value = row(self.nodes, n["right"])
         borrowed = typ["kind"] == 7
-        require(fn["left"] >= 0 and value["type_id"] == typ["id"]
+        require((fn["left"] >= 0 or "lists" in self.functions[fn["id"]]) and value["type_id"] == typ["id"]
                 and value["captures"] == value["coerced_type"] == -1, "invalid row binding")
         if borrowed:
             self.record(value)
@@ -1520,6 +1531,8 @@ class Projection:
             output = slots[record_output(entry)]
             if len(references) == 1:
                 self.editable.add(output)
+                if any(n["kind"] == 28 for n in statements):
+                    entry["lists"] = []
             else:
                 self.read_tables.update(slot for slot in slots[:len(references)] if slot != output)
             for n in self.edit_prefix(fn, statements, scope, output, prefixes):
@@ -1541,9 +1554,13 @@ class Projection:
                     # Every observed array is enlarged and every write goes
                     # to one of them. No fixed table or scalar takes part.
                     grown = [f["ordinal"] for f in tables if f["table"].get("grow")]
-                    require(len(references) == 1 and not entry["index"] and edited == set(grown)
-                            and len(grown) == len(observed), "expected updates to enlarged arrays only")
-                    entry["resized"] = grown
+                    # The caller of a helper owns the arrays left unchanged.
+                    nested = entry["index"] and "lists" in self.functions[next(iter(self.functions))]
+                    require(len(references) == 1 and (edited <= set(grown) if nested else
+                                                      not entry["index"] and edited == set(grown)
+                                                      and len(grown) == len(observed)),
+                            "expected updates to enlarged arrays only")
+                    entry["resized"] = sorted(edited)
                 else:
                     require(len(references) == 1 and len(keys) == 1, "expected one exclusive fixed-length table")
                     entry["revision"], = keys
@@ -1661,7 +1678,7 @@ class Projection:
         if value["kind"] == 12 and value["type_id"] == ty and value["integer"] == 0:
             require(token["text"] == "0", "expected zero initializer")
             return "G.Integer{0n}"
-        if value["kind"] == 17 and ty == value["type_id"] == 5 and not default:
+        if value["kind"] == 17 and ty == value["type_id"] in (4, 5) and not default:
             return self.term(value["id"], scope)
         if value["kind"] == 18 and ty in (4, 5):
             one = row(self.nodes, value["left"])
@@ -2266,6 +2283,11 @@ class Projection:
                 guard = self.term(n["left"], scope)
                 prefixes.append(f"G.If{{{guard}, {done},")
                 continue
+            elif n["kind"] == 28:
+                prefixes.append(f"G.If{{{self.list_search(fn, n, scope, slot)}, G.Name{{{slot}n}},")
+                # The cursor has moved to the end of the list.
+                scope.remove(row(self.nodes, row(self.nodes, n["left"])["left"])["symbol"])
+                continue
             elif n["kind"] in (27, 36) and self.local_edit(n):
                 local, value = self.local_choice(n, scope, fn, linked=True)
             else:
@@ -2342,6 +2364,8 @@ class Projection:
 
     def edit_action(self, n, scope, slot):
         token = self.record(n)
+        if slot in self.editable and n["kind"] == 20 and self.builtin(n, "push"):
+            return self.push_table(n, scope, slot)
         require(n["type_id"] == 0 and n["coerced_type"] == n["captures"] == -1,
                 "expected a void action")
         if n["kind"] == 11:
@@ -2359,7 +2383,8 @@ class Projection:
         if n["kind"] == 20:
             call = self.call(n, scope, results=[], effect=True)
             callee = self.functions[row(self.symbols, n["symbol"])["node"]]
-            require(callee.get("projected") and "resized" not in callee and not callee.get("guarded_push")
+            require(callee.get("projected") and not callee.get("guarded_push")
+                    and ("resized" not in callee or "lists" in self.functions[next(iter(self.functions))])
                     and not callee.get("link"), "expected a record update call")
             args = list(chain(self.nodes, n["first"]))
             owner = record_output(callee)
@@ -2368,7 +2393,7 @@ class Projection:
             for i, arg in enumerate(args[:len(projected_records(callee))]):
                 require(i == owner or self.ref_name(arg, scope)[0] != actual,
                         "update aliases another argument")
-            self.edits.setdefault(slot, set()).add(callee.get("revision"))
+            self.edits.setdefault(slot, set()).update(callee.get("resized", [callee.get("revision")]))
             return call
         require(n["kind"] == 36 and n["integer"] == token["kind"], "expected a record update")
         field = row(self.nodes, n["left"])
@@ -2444,6 +2469,90 @@ class Projection:
         length = self.term(target["id"], scope)
         cells = "G.RowCell{G.MaskWord{32n}, G.EmptyRow{}}"
         return f"G.Update{{{slot}n, {key}n, G.Resize{{{tab}, G.Pair{{{length}, {cells}}}}}}}"
+
+    def push_table(self, call, scope, slot):
+        """Append one constructed row to a table embedded in the exclusive receiver."""
+        self.record(row(self.nodes, call["left"]))
+        args = list(chain(self.nodes, call["first"]))
+        require(self.record(call)["text"] == "push" and len(args) == 2
+                and call["third"] == call["right"] == -1, "expected a table and a row")
+        receiver, item = args
+        tab, table = self.member(receiver, scope, indexed=True)
+        base, ref = self.ref_name(row(self.nodes, row(self.nodes, receiver["left"])["left"]), scope)
+        # The builtin yields a reference to the new row, which is discarded.
+        result = row(self.types, call["type_id"])
+        require(result["kind"] == 7 and result["element"] == table["row"] and result["flags"] == 0
+                and call["coerced_type"] == call["captures"] == -1, "expected a discarded row reference")
+        key = ref["fields"].index(receiver["symbol"])
+        require(slot in self.editable and base == slot and table["mode"] == "inline" and table["fields"]
+                and row(self.types, receiver["type_id"])["flags"] == 0, "expected an embedded record table of the receiver")
+        payload = self.push_item(item, table, scope, self.functions[self.active_function(scope)["id"]])
+        for part in chain(self.nodes, item["first"]):
+            self.observe_column(part, table)
+        table["grow"] = True
+        self.edits.setdefault(slot, set()).add(key)
+        return f"G.Update{{{slot}n, {key}n, G.PushRow{{{tab}, {payload}}}}}"
+
+    def list_search(self, fn, loop, scope, slot):
+        """Return from the function at the first list row with the given i32 columns."""
+        get = lambda i: row(self.nodes, i)
+        plain = lambda n: n["next"] == n["coerced_type"] == n["captures"] == -1
+        require(self.record(loop)["text"] == "while" and loop["type_id"] == 0 and loop["third"] == -1
+                and loop["coerced_type"] == loop["captures"] == -1, "expected a list search")
+        test, body = get(loop["left"]), get(loop["right"])
+        self.record(body)
+        cursor = get(test["left"])
+        require(test["kind"] == 19 and cursor["kind"] == 17 and cursor["type_id"] == 5
+                and cursor["symbol"] in scope and self.bindings[cursor["symbol"]]["owner"] == fn["id"],
+                "expected an i64 cursor")
+        at = self.term(cursor["id"], scope)
+        require(self.term(test["id"], scope) == f"G.Binary{{S.SignedGe{{}}, {at}, G.Integer{{0n}}}}",
+                "expected a nonnegative cursor test")
+        actions = list(chain(self.nodes, body["first"]))
+        require(body["kind"] == 11 and plain(body) and [a["kind"] for a in actions] == [10, 27, 36],
+                "expected one row, one early return and one link")
+        view, guard, step = actions
+        first = get(view["right"])
+        index = get(first["left"]) if first["kind"] == 18 else first
+        require(index["kind"] == 22 and get(index["right"])["symbol"] == cursor["symbol"], "expected the row at the cursor")
+        table, layout = self.row_index(index, scope)
+        inner = scope.copy()
+        self.bind_row(fn, view, inner)
+        self.record(guard)
+        exit_ = get(guard["right"])
+        require(guard["third"] == -1 and guard["type_id"] == 0 and self.edit_exit(fn, exit_, inner, slot) == f"G.Name{{{slot}n}}",
+                "expected a return without an update")
+
+        def fields(i):
+            n = get(i)
+            self.record(n)
+            require(n["kind"] == 19 and n["type_id"] == 1 and plain({**n, "next": -1}), "expected column equalities")
+            if n["integer"] == 52:
+                return fields(n["left"]) + fields(n["right"])
+            column, value = get(n["left"]), get(n["right"])
+            require(self.record(n)["text"] == "==" and column["kind"] == 21 and value["kind"] == 17
+                    and column["type_id"] == value["type_id"] == n["aux"] == 4
+                    and get(get(column["left"])["left"])["symbol"] == view["symbol"], "expected an i32 column equality")
+            return [(self.observe_column(column, layout), self.term(value["id"], scope))]
+
+        probe = "G.Boolean{True{}}"
+        for column, value in reversed(fields(guard["left"])):
+            probe = f"G.Pair{{G.Pair{{G.Integer{{{column}n}}, {value}}}, {probe}}}"
+        self.record(step)
+        widened = get(step["right"])
+        self.record(widened)
+        link = get(widened["left"])
+        require(step["integer"] == 36 and self.record(step)["text"] == "=" and get(step["left"])["symbol"] == cursor["symbol"]
+                and step["symbol"] == -1 and widened["kind"] == 45 and widened["type_id"] == 5
+                and link["kind"] == 21 and link["type_id"] == 4 and get(get(link["left"])["left"])["symbol"] == view["symbol"],
+                "expected the next row of the list")
+        self.term(widened["id"], inner)
+        key = self.observe_column(link, layout)
+        owner = self.functions[next(iter(self.functions))]
+        ordinal = next(f["ordinal"] for f in owner["projected"]["observed"] if f.get("table") is layout)
+        lists = self.functions[fn["id"]]["lists"]
+        lists.append(ordinal)
+        return f"G.Linked{{{table}, G.Pair{{G.Pair{{G.Integer{{{key}n}}, {at}}}, {probe}}}}}"
 
     def edit_element(self, action, token, index, scope, slot):
         """Assign one i32 element of an array that this function also enlarges."""

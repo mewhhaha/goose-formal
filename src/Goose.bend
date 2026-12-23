@@ -55,6 +55,8 @@ type Expr is Data:
   PushRow{table: Expr, row: Expr}
   Revise{table: Expr, change: Expr}
   Resize{table: Expr, change: Expr}
+  # Whether a list threaded through a table has a row with given columns.
+  Linked{table: Expr, probe: Expr}
   Push{buffer: Expr, byte: Expr}
   StoreByte{buffer: Expr, change: Expr}
   Unsigned{operand: Expr}
@@ -373,6 +375,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.apply(~S.revise, execute(x, env, policy), execute(y, env, policy))
     case Resize{x, y}:
       S.apply(~S.resize, execute(x, env, policy), execute(y, env, policy))
+    case Linked{x, y}:
+      S.apply(~S.listed, execute(x, env, policy), execute(y, env, policy))
     case Push{x, y}:
       S.apply(~S.push, execute(x, env, policy), execute(y, env, policy))
     case StoreByte{x, y}:
@@ -507,6 +511,8 @@ def needs_expansion(e: Expr, +fixed: Bool) -> Bool:
     case Revise{x, y}:
       Bool.or(needs_expansion(x,fixed),needs_expansion(y,fixed))
     case Resize{x, y}:
+      Bool.or(needs_expansion(x,fixed),needs_expansion(y,fixed))
+    case Linked{x, y}:
       Bool.or(needs_expansion(x,fixed),needs_expansion(y,fixed))
     case Push{buffer, byte}:
       Bool.or(needs_expansion(buffer,fixed),needs_expansion(byte,fixed))
@@ -737,6 +743,8 @@ def expand(e: Expr, +env: Env) -> Expr:
       Revise{expand(x,env), expand(y,env)}
     case Resize{x, y}:
       Resize{expand(x,env), expand(y,env)}
+    case Linked{x, y}:
+      Linked{expand(x,env), expand(y,env)}
     case Push{buffer, byte}:
       Push{expand(buffer,env), expand(byte,env)}
     case StoreByte{buffer, change}:

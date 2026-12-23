@@ -1724,7 +1724,8 @@ fn resize_builtin(ir: IR, n: Node) -> bool {
 // Any table update needs a checked successor for the following action.
 fn table_update(ir: IR, id: i64) -> bool {
     let n = ir.nodes[id];
-    return column_assignment(ir, n) || element_assignment(ir, n) || resize_builtin(ir, n) || effect_call(ir, id);
+    return column_assignment(ir, n) || element_assignment(ir, n) || resize_builtin(ir, n) ||
+           push_builtin(ir, n) || effect_call(ir, id);
 }
 
 // An i32 array stored inline in the borrowed record. Its header and
@@ -1813,6 +1814,139 @@ fn edit_column(c: Context, n: Node, work: Work&, out: u8[>..]&, receiver: i64 = 
     out.append(str("))), v", slot, ", ", key, "n)"));
 }
 
+// Append one constructed row to a table stored inline in the borrowed
+// record. The reference to the new row is discarded.
+fn push_table(c: Context, n: Node, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    if n.first < 0 || n.right >= 0 || n.third >= 0 || n.ty < 0 || n.coerced >= 0 || (n.flags & F_DISPATCH) != 0 {
+        reject(ir, n, "expected a table push");
+    }
+    let header = ir.nodes[n.first];
+    let element = row_type(ir, header.ty);
+    let result = ir.types[n.ty];
+    if header.kind != N_MEMBER || header.coerced >= 0 || header.next < 0 || element < 0 ||
+       ir.types[header.ty].kind != 5 || ir.types[header.ty].flags != 0 || ir.types[element].kind != 8 ||
+       result.kind != 7 || result.element != element || result.flags != 0 {
+        reject(ir, header, "expected an embedded record table");
+    }
+    let slot, key = table_member(c, header, work);
+    if slot != c.cell { reject(ir, header, "write outside the exclusive record"); }
+    let item = ir.nodes[header.next];
+    if item.kind != N_PRODUCT || item.ty != element || item.coerced >= 0 || item.next >= 0 || item.first < 0 {
+        reject(ir, item, "expected a record initializer");
+    }
+    out.append(str("S.update(S.apply(~S.push_row, S.member(v", slot, ", ", key, "n), "));
+    var field = ir.types[element].first;
+    var at = item.first;
+    var count = 0;
+    while at >= 0 {
+        let part = ir.nodes[at];
+        if field < 0 || part.kind != N_BINDING || part.symbol != field || part.right < 0 || part.coerced >= 0 ||
+           part.ty != ir.nodes[field].ty || (part.ty != I32 && part.ty != I64) || ir.nodes[part.right].ty != part.ty {
+            reject(ir, part, "expected one initializer per table column");
+        }
+        out.append("S.apply(~S.row_cell, ");
+        expr(c, part.right, work, out);
+        out.append(", ");
+        count++;
+        field = ir.nodes[field].next;
+        at = part.next;
+    }
+    if field >= 0 { reject(ir, item, "incomplete table initializer"); }
+    out.append("S.Good{S.PendingRow{Nil{}}}");
+    for i in count { out.push(')'); }
+    out.append(str("), v", slot, ", ", key, "n)"));
+}
+
+// A list is threaded through an i32 column of one table. The loop returns
+// at the first row whose columns have the given values. Its body has no
+// other effect, so its outcome is whether there is such a row.
+fn list_search(c: Context, n: Node, work: Work&, out: u8[>..]&) -> i64 {
+    let ir = c.ir;
+    if n.left < 0 || n.right < 0 || n.third >= 0 || n.ty != 0 || n.coerced >= 0 { reject(ir, n, "expected a list search"); }
+    let test = ir.nodes[n.left];
+    let body = ir.nodes[n.right];
+    if test.kind != N_BINARY || test.integer != 42 || test.symbol >= 0 || test.aux != I64 || test.left < 0 || test.right < 0 ||
+       ir.nodes[test.right].kind != N_INTEGER || ir.nodes[test.right].integer != 0 || ir.nodes[test.right].ty != I64 {
+        reject(ir, test, "expected a nonnegative cursor test");
+    }
+    let cursor = ir.nodes[test.left];
+    if cursor.kind != N_NAME || cursor.ty != I64 || cursor.coerced >= 0 || body.kind != N_BLOCK || body.first < 0 {
+        reject(ir, n, "expected an i64 cursor");
+    }
+    let view = ir.nodes[body.first];
+    if view.kind != N_VARIABLE || view.symbol < 0 || view.right < 0 || view.next < 0 || (view.flags & (F_VAR | F_MULTI)) != 0 {
+        reject(ir, view, "expected the row at the cursor");
+    }
+    let index = row_value(ir, ir.nodes[view.right]);
+    if index < 0 { reject(ir, view, "expected a borrowed row"); }
+    let row = ir.nodes[index];
+    check_row(ir, row);
+    if ir.nodes[row.right].kind != N_NAME || ir.nodes[row.right].symbol != cursor.symbol {
+        reject(ir, row, "expected the row at the cursor");
+    }
+    let slot, key = table_member(c, ir.nodes[row.left], work);
+    if slot != c.cell { reject(ir, row, "expected a list in the exclusive record"); }
+    let found = ir.nodes[view.next];
+    if found.kind != N_IF || found.left < 0 || found.right < 0 || found.third >= 0 || found.next < 0 || found.ty != 0 {
+        reject(ir, found, "expected one early return");
+    }
+    let done = ir.nodes[found.right];
+    if done.kind != N_BLOCK || done.ty != -1 || done.first < 0 { reject(ir, done, "expected a return"); }
+    let ret = ir.nodes[done.first];
+    if ret.kind != N_RETURN || ret.symbol != c.function.symbol || ret.next >= 0 || ret.first >= 0 { reject(ir, ret, "expected a bare return"); }
+    let step = ir.nodes[found.next];
+    if step.kind != N_ASSIGN || step.integer != 36 || step.symbol >= 0 || step.next >= 0 || step.left < 0 || step.right < 0 ||
+       ir.nodes[step.left].kind != N_NAME || ir.nodes[step.left].symbol != cursor.symbol || ir.nodes[step.right].ty != I64 ||
+       ir.nodes[step.right].kind != N_CAST || ir.nodes[step.right].left < 0 {
+        reject(ir, step, "expected the next row of the list");
+    }
+    let link = list_column(ir, row, view.symbol, ir.nodes[ir.nodes[step.right].left]);
+    out.append(str("S.apply(~S.listed, S.member(v", slot, ", ", key, "n), S.apply(~S.pair, S.apply(~S.pair, S.word(", link, "n), "));
+    expr(c, test.left, work, out);
+    out.append("), ");
+    list_probe(c, found.left, row, view.symbol, work, out);
+    out.append("S.bit(True{})");
+    for i in list_tests(ir, found.left) { out.push(')'); }
+    out.append("))");
+    return cursor.symbol;
+}
+
+fn list_column(ir: IR, row: Node, view: i64, access: Node) -> i64 {
+    if access.kind != N_MEMBER || access.ty != I32 || access.coerced >= 0 || access.left < 0 { reject(ir, access, "expected an i32 column"); }
+    let base = ir.nodes[access.left];
+    if base.kind != N_UNARY || base.integer != 23 || base.left < 0 || ir.nodes[base.left].kind != N_NAME ||
+       ir.nodes[base.left].symbol != view { reject(ir, access, "expected a column of the current row"); }
+    return column_key(ir, row, access);
+}
+
+recursive fn list_tests(ir: IR, id: i64) -> i64 {
+    let n = ir.nodes[id];
+    if n.integer == 52 { return list_tests(ir, n.left) + list_tests(ir, n.right); }
+    return 1;
+}
+
+// The equalities have no effect and cannot fail after the row is bound.
+recursive fn list_probe(c: Context, id: i64, row: Node, view: i64, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    let n = ir.nodes[id];
+    if n.kind != N_BINARY || n.ty != BOOL || n.symbol >= 0 || n.coerced >= 0 || n.left < 0 || n.right < 0 {
+        reject(ir, n, "expected column equalities");
+    }
+    if n.integer == 52 {
+        list_probe(c, n.left, row, view, work, out);
+        list_probe(c, n.right, row, view, work, out);
+        return;
+    }
+    let value = ir.nodes[n.right];
+    if n.integer != 37 || n.aux != I32 || value.kind != N_NAME || value.ty != I32 || value.coerced >= 0 {
+        reject(ir, n, "expected an i32 column equality");
+    }
+    out.append(str("S.apply(~S.pair, S.apply(~S.pair, S.word(", list_column(ir, row, view, ir.nodes[n.left]), "n), "));
+    expr(c, n.right, work, out);
+    out.append("), ");
+}
+
 // One call or assignment on the current version of the record.
 fn edit_action(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     let ir = c.ir;
@@ -1832,6 +1966,8 @@ fn edit_action(c: Context, id: i64, work: Work&, out: u8[>..]&) {
         }
         if position <= output { reject(ir, n, "missing reborrowed argument"); }
         expr(c, id, work, out, true);
+    } else if push_builtin(ir, n) {
+        push_table(c, n, work, out);
     } else if resize_builtin(ir, n) {
         resize_table(c, n, work, out);
     } else if element_assignment(ir, n) {
@@ -1874,7 +2010,7 @@ fn edit_action(c: Context, id: i64, work: Work&, out: u8[>..]&) {
 // branches that skip a write return the incoming version unchanged.
 recursive fn edit(ir: IR, f: Node, cell: i64, bs: Binding[>..]&, id: i64, work: Work&, out: u8[>..]&) {
     let n = ir.nodes[id];
-    if n.ty != 0 || n.coerced >= 0 { reject(ir, n, "expected a void record action"); }
+    if (n.ty != 0 && !push_builtin(ir, n)) || n.coerced >= 0 { reject(ir, n, "expected a void record action"); }
     if n.kind == N_IF && n.left >= 0 && ir.nodes[n.left].ty == BOOL && n.right >= 0 {
         out.append("S.choose(");
         expr(Context { ir, bs, f, cell }, n.left, work, out);
@@ -4118,6 +4254,12 @@ fn computed_edits(ir: IR, f: Node, first: i64, bs: Binding[>..]&, cell: i64,
             out.append(", ");
             returning_edits(ir, f, cell, bs, ir.nodes[n.right], work, out);
             out.append(", ");
+        } else if n.kind == N_WHILE {
+            out.append("S.choose(");
+            let cursor = list_search(c, n, work, out);
+            out.append(str(", v", cell, ", "));
+            // The cursor has moved to the end of the list.
+            for i in bs.len { if bs[i].symbol == cursor { bs[i].symbol = -1; } }
         } else if n.kind == N_VARIABLE || writes_local(ir, id) {
             out.append("S.bind(");
             var next = Binding { -1, -1 };
@@ -4134,8 +4276,7 @@ fn computed_edits(ir: IR, f: Node, first: i64, bs: Binding[>..]&, cell: i64,
             out.append(str(", +v", bs.len, " => "));
             bs.push(next);
         } else {
-            let refresh = column_assignment(ir, n) || effect_call(ir, id);
-            out.append(if refresh { "S.chain(" } else { "S.bind(" });
+            out.append(if table_update(ir, id) { "S.chain(" } else { "S.bind(" });
             edit(ir, f, cell, bs, id, work, out);
             out.append(str(", +v", cell, " => "));
         }

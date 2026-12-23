@@ -197,6 +197,12 @@ type Part is Data:
   # and the same number of elements.
   Filled{key: Nat, stride: Nat, cells: List<&2,S.Cell>}
   Added{current: Bool, rows: List<&2,List<&2,Nat>>, published: Bool}
+  # One row copied as a whole. Its cells stay in their compact form.
+  Copied{current: Bool, cells: List<&2,S.Cell>, published: Bool}
+  # The frame in use, its size and the leading cells of a row stored in
+  # it. The other part is the length after one more row.
+  Draft{size: Nat, cells: List<&2,S.Cell>}
+  Count{length: Nat}
 
 type Slot is Data:
   Flag{bit: Bool}
@@ -4329,6 +4335,11 @@ def publish_edge(+key: Nat, pool: Nat, length: Nat, count: Nat, fields: Slot, sp
       moved = Bool.and(Nat.is_eq(length,S.rows(rows_in(field(rest,key)))),Nat.is_eq(count,S.rows(added)))
       Fork{Bool.and(same,Bool.and(current,moved)),
         Run{ls,s,Editing{sp,Cell{owner,Enlarge{Added{current,added,True{}}},rest}}},Trap{}}
+    case Cell{+owner,Enlarge{Copied{+current,+cells,False{}}},+rest}:
+      same = Bool.and(Nat.is_eq(key,pool),Nat.is_eq(key,owner))
+      moved = Bool.and(Nat.is_eq(length,S.rows(rows_in(field(rest,key)))),Nat.is_eq(count,1n))
+      Fork{Bool.and(same,Bool.and(current,moved)),
+        Run{ls,s,Editing{sp,Cell{owner,Enlarge{Copied{current,cells,True{}}},rest}}},Trap{}}
     case _: Trap{}
 
 def with_rows(value: Slot, rows: List<&2,List<&2,Nat>>) -> Slot:
@@ -4350,6 +4361,10 @@ def publish_length(+key: Nat, length: Nat, fields: Slot, sp: Slot, ls: Locals, s
       +xs = rows_in(field(rest,key))
       ok = Bool.and(Nat.is_eq(key,owner),Nat.is_eq(length,Nat.add(S.rows(xs),S.rows(added))))
       Fork{ok,stored(set_rows(rest,key,S.join_rows(xs,added)),sp,ls,s),Trap{}}
+    case Cell{owner,Enlarge{Copied{current,+cells,True{}}},+rest}:
+      +xs = rows_in(field(rest,key))
+      ok = Bool.and(Nat.is_eq(key,owner),Nat.is_eq(length,1n+S.rows(xs)))
+      Fork{ok,stored(set_rows(rest,key,S.extend_cells(xs,cells)),sp,ls,s),Trap{}}
     case _: Trap{}
 
 # Assign through an index computed from the current header. The index is
@@ -4476,27 +4491,27 @@ def table_rows(value: S.Value) -> List<&2,List<&2,Nat>>:
     case S.Good{S.Table{xs}}: xs
     case _: Nil{}
 
-def filled(current: Bool, +rows: S.Value, +i: Nat, ls: Locals, key: Nat, fields: Slot) -> Flow:
+def filled(current: Bool, +rows: S.Value, +i: Nat, ls: Locals, key: Nat, sp: Slot, fields: Slot) -> Flow:
   done : Locals = SetAt{2n+i,Unknown{},SetAt{1n+i,Unknown{},SetAt{i,Unknown{},ls}}}
   Fork{has_table(rows),
-    Jump{0n,done,Editing{Saved{},Cell{key,Enlarge{Added{current,table_rows(rows),False{}}},fields}}},Trap{}}
+    Jump{0n,done,Editing{sp,Cell{key,Enlarge{Added{current,table_rows(rows),False{}}},fields}}},Trap{}}
 
 # The space check, the loop bound and the base address have to describe
 # the same missing elements behind the current rows. The visits see the
 # base only as the value that was checked here, so another cursor kept in
 # some other local cannot take its place.
-def fill_array(owner: Slot, body: Code, +i: Nat, c: Nat, b: Nat, +count: Nat, +key: Nat, at: Nat, agreed: Bool, length: Nat, size: Nat, +ls: Locals, fields: Slot, m: Nat) -> Flow:
+def fill_array(owner: Slot, body: Code, +i: Nat, c: Nat, b: Nat, +count: Nat, +key: Nat, at: Nat, agreed: Bool, length: Nat, size: Nat, +ls: Locals, sp: Slot, fields: Slot, m: Nat) -> Flow:
   match owner:
     case Inline{Rows{ptr,+stride,cols,+xs}}:
       frame : Locals = SetAt{2n+i,Unknown{},SetAt{1n+i,Unknown{},SetAt{c,Enlarge{FillBound{}},SetAt{b,Enlarge{FillBase{key,stride}},ls}}}}
       current = Bool.and(agreed,Bool.and(Nat.is_eq(at,S.rows(xs)),Bool.and(Nat.is_eq(length,S.rows(xs)),Nat.is_eq(size,count))))
-      filled(current,fill_steps(count,body,i,frame,key,stride,m),i,ls,key,fields)
+      filled(current,fill_steps(count,body,i,frame,key,stride,m),i,ls,key,sp,fields)
     case _: Trap{}
 
 def fill_loop(counter: Slot, bound: Slot, base: Slot, body: Code, i: Nat, c: Nat, b: Nat, ls: Locals, state: State, m: Nat) -> Flow:
   match counter bound base state:
-    case Flag{False{}} Enlarge{Missing{count}} Enlarge{Edge{+key,w,at}} Editing{Saved{},Cell{owner,Enlarge{Room{agreed,length,size}},+fields}}:
-      Fork{Nat.is_eq(key,owner),fill_array(field(fields,key),body,i,c,b,count,key,at,agreed,length,size,ls,fields,m),Trap{}}
+    case Flag{False{}} Enlarge{Missing{count}} Enlarge{Edge{+key,w,at}} Editing{sp,Cell{owner,Enlarge{Room{agreed,length,size}},+fields}}:
+      Fork{Nat.is_eq(key,owner),fill_array(field(fields,key),body,i,c,b,count,key,at,agreed,length,size,ls,sp,fields,m),Trap{}}
     case _ _ _ _: Trap{}
 
 # The bound and the base survive a visit only outside the counter and the
@@ -4528,6 +4543,261 @@ def observe_enlarged(f: Flow) -> S.Value:
 def run_resizes(+code: Code, +ls: Locals, m: Nat) -> S.Value:
   start : Flow = Run{ls,EmptyStack{},initial(get(ls,0n))}
   observe_enlarged(drive(~enlarge_advance,~enlarge_loop,code,start,m,10n,10n,allowance(code)))
+
+# A function can also search a list threaded through one of the arrays,
+# append a row to it and pass the receiver on. The new row is staged in
+# the frame, in declaration order, and copied to the cursor as a whole.
+# The slot for global 1 holds the only frame while it is allocated.
+def cell_count(cells: List<&2,S.Cell>) -> Nat:
+  match cells:
+    case Nil{}: 0n
+    case _ <> more: 1n+cell_count(more)
+
+def append_cell(cells: List<&2,S.Cell>, x: S.Cell) -> List<&2,S.Cell>:
+  match cells:
+    case Nil{}: [x]
+    case y <> more: y <> append_cell(more,x)
+
+def open_frame(sp: Slot, +at: Nat, budget: Nat, fields: Slot, ls: Locals, s: Stack) -> Flow:
+  match sp:
+    case Saved{}:
+      ok = Bool.and(Nat.is_gt(at,0n),Nat.is_le(at,budget))
+      Fork{ok,Run{ls,s,Editing{Enlarge{Draft{at,Nil{}}},fields}},Trap{}}
+    case Enlarge{Draft{size,cells}}: Fork{Nat.is_eq(at,0n),Run{ls,s,Editing{Saved{},fields}},Trap{}}
+    case _: Trap{}
+
+def staged(draft: Slot, +at: Nat, new: List<&2,S.Cell>, +fields: Slot, ls: Locals, s: Stack) -> Flow:
+  match draft new:
+    case Enlarge{Draft{+size,+cells}} x <> Nil{}:
+      next = Bool.and(Nat.is_eq(at,Nat.mul(4n,cell_count(cells))),Nat.is_le(Nat.add(4n,at),size))
+      Fork{next,Run{ls,s,Editing{Enlarge{Draft{size,append_cell(cells,x)}},fields}},Trap{}}
+    case _ _: Trap{}
+
+def stride_of(value: Slot) -> Nat:
+  match value:
+    case Inline{Rows{ptr,stride,Growable{key,cols},xs}}: stride
+    case _: 0n
+
+# Copy exactly one complete row to the current cursor of the array that
+# it belongs to, after the free space there was checked for one row.
+def copy_draft(draft: Slot, +key: Nat, +at: Nat, +size: Nat, fields: Slot, ls: Locals, s: Stack) -> Flow:
+  match draft fields:
+    case Enlarge{Draft{top,+cells}} Cell{+owner,Enlarge{Room{agreed,length,count}},+rest}:
+      array = field(rest,key)
+      +n = S.rows(rows_in(array))
+      full = Bool.and(Nat.is_eq(size,stride_of(field(rest,key))),Nat.is_eq(size,Nat.mul(4n,cell_count(cells))))
+      current = Bool.and(agreed,Bool.and(Nat.is_eq(at,n),Bool.and(Nat.is_eq(length,n),Nat.is_eq(count,1n))))
+      Fork{Bool.and(Nat.is_eq(key,owner),full),
+        Run{ls,s,Editing{Enlarge{Draft{top,Nil{}}},Cell{owner,Enlarge{Copied{current,cells,False{}}},rest}}},Trap{}}
+    case _ _: Trap{}
+
+# A load after an update reads the current rows. Rows never move, so the
+# address stays valid, and an array can only get longer.
+def current_field(value: Slot, i: Nat, cols: Slot, at: Nat, sp: Slot, fields: Slot, ls: Locals, s: Stack) -> Flow:
+  push(field(project(cols,S.row_at(rows_in(value),i)),at),ls,s,Editing{sp,fields})
+
+def list_step(+inst: Instr, +stack: Stack, +ls: Locals, +sp: Slot, +fields: Slot, m: Nat, budget: Nat) -> Flow:
+  match inst stack:
+    case ReadFrame{} s:
+      match sp:
+        case Saved{}: Run{ls,Push{Frame{0n},s},Editing{Saved{},fields}}
+        case _: Trap{}
+    case WriteFrame{} Push{Frame{at},s}: open_frame(sp,at,budget,fields,ls,s)
+    case Load32{off} Push{Existing{i,RowData{stride,Growable{+key,cols}},at},s}:
+      current_field(field(fields,key),i,cols,Nat.add(at,off),sp,fields,ls,s)
+    case Store32{off} Push{v,Push{Frame{at},s}}:
+      staged(sp,Nat.add(at,off),stored_cell(v),fields,ls,s)
+    # One more row than the current length.
+    case Add32{} Push{Flag{True{}},Push{Full32{n},s}}: Run{ls,Push{Enlarge{Count{1n+n}},s},Editing{sp,fields}}
+    case Gt64{} Push{Enlarge{Space64{key,width,at}},Push{Long{w},s}}:
+      Fork{Nat.is_eq(w,width),reserve(fields,key,at,1n,sp,ls,s),Trap{}}
+    case Add32{} Push{Offset{w},Push{Enlarge{Edge{key,width,at}},s}}:
+      Fork{Nat.is_eq(w,width),Run{ls,Push{Enlarge{NewEdge{key,at,1n}},s},Editing{sp,fields}},Trap{}}
+    case Copy{} Push{Small{size},Push{Frame{0n},Push{Enlarge{Edge{key,width,at}},s}}}:
+      copy_draft(sp,key,at,size,fields,ls,s)
+    case Store32{4n} Push{Enlarge{Count{n}},Push{Mutable{ptr,at,old},s}}:
+      publish_length(at,n,fields,sp,ls,s)
+    case i s: enlarge_step(i,s,ls,sp,fields,m,budget)
+
+def list_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
+  match state:
+    case Editing{sp,fields}: list_step(i,s,ls,sp,fields,m,budget)
+    case _: Trap{}
+
+# The outcome of a query on the receiver is a signed i64.
+def answered(stack: Stack) -> S.Value:
+  match stack:
+    case Push{Long{x},EmptyStack{}}: S.word(x)
+    case Push{Extended{x},EmptyStack{}}: S.word(x)
+    case Push{Limit{negative,bits},EmptyStack{}}: S.boundary(negative,bits)
+    case _: S.Fault{}
+
+def answer_of(f: Flow) -> S.Value:
+  match f:
+    case Run{ls,stack,Editing{sp,fields}}: answered(stack)
+    case Fork{b,y,n}: S.choose(S.bit(b),answer_of(y),answer_of(n))
+    case _: S.Fault{}
+
+# Between two rows the frame is either released or has nothing staged.
+def frame_size_of(sp: Slot) -> Maybe<&2,Nat>:
+  match sp:
+    case Saved{}: Some{0n}
+    case Enlarge{Draft{size,Nil{}}}: Some{size}
+    case _: None{}
+
+def same_frame(before: Maybe<&2,Nat>, after: Maybe<&2,Nat>) -> Bool:
+  match before after:
+    case Some{x} Some{y}: Nat.is_eq(x,y)
+    case _ _: False{}
+
+def left_behind(+sp: Slot, f: Flow) -> S.Value:
+  match f:
+    case Run{ls,EmptyStack{},Editing{now,fields}}:
+      S.within(same_frame(frame_size_of(sp),frame_size_of(now)),enlarged_fields(fields))
+    case Fork{b,y,n}: S.choose(S.bit(b),left_behind(sp,y),left_behind(sp,n))
+    case _: S.Fault{}
+
+def minus_one(value: S.Value) -> Bool:
+  match value:
+    case S.Good{S.Limit{True{},0n}}: True{}
+    case _: False{}
+
+def is_word(value: S.Value) -> Bool:
+  match value:
+    case S.Good{S.Word{x}}: True{}
+    case _: False{}
+
+def number_of(value: S.Value) -> Nat:
+  match value:
+    case S.Good{S.Word{x}}: x
+    case _: 0n
+
+def completes(value: S.Value) -> Bool:
+  match value:
+    case S.Good{x}: True{}
+    case _: False{}
+
+def with_result(fields: Slot, +value: S.Value) -> Slot:
+  match fields:
+    case Entry{offset,+ordinal,old,rest}:
+      Entry{offset,ordinal,with_rows(old,table_rows(S.member(value,ordinal))),with_result(rest,value)}
+    case _: Unknown{}
+
+def query_result(+value: S.Value, +ls: Locals, +state: State) -> Flow:
+  Fork{minus_one(value),Run{ls,Push{Limit{True{},0n},EmptyStack{}},state},
+    Fork{is_word(value),Run{ls,Push{Long{number_of(value)},EmptyStack{}},state},Trap{}}}
+
+def update_result(+value: S.Value, ls: Locals, sp: Slot, fields: Slot) -> Flow:
+  Fork{completes(value),Run{ls,EmptyStack{},Editing{sp,with_result(fields,value)}},Trap{}}
+
+# Reduce a finished call to the receiver it leaves behind. The caller
+# continues once instead of once for each path through the callee.
+# A query has no store or call to a writer and leaves the receiver alone.
+def receiver_call(body: Code, arity: Nat, stack: Stack, state: State, ls: Locals, m: Nat, normal: Flow) -> Flow:
+  match arity stack state:
+    case 2n Push{Long{x},Push{Mutable{ptr,0n,old},EmptyStack{}}} Editing{sp,fields}:
+      Bool.pick(Flow,reads_only(body),query_result(answer_of(normal),ls,Editing{sp,fields}),Trap{})
+    case 3n Push{x,Push{y,Push{Mutable{ptr,0n,old},EmptyStack{}}}} Editing{+sp,fields}:
+      update_result(left_behind(sp,normal),ls,sp,fields)
+    case 4n Push{x,Push{y,Push{z,Push{Mutable{ptr,0n,old},EmptyStack{}}}}} Editing{+sp,fields}:
+      update_result(left_behind(sp,normal),ls,sp,fields)
+    case _ _ _: normal
+
+# Every local assigned in a loop except its cursor starts unknown, both
+# on each visit and after the loop.
+def forget(code: Code, +cursor: Nat, +ls: Locals) -> Locals:
+  match code:
+    case End{}: ls
+    case Step{Set{+i},next}: forget(next,cursor,Bool.pick(Locals,Nat.is_eq(i,cursor),ls,SetAt{i,Unknown{},ls}))
+    case Step{Tee{+i},next}: forget(next,cursor,Bool.pick(Locals,Nat.is_eq(i,cursor),ls,SetAt{i,Unknown{},ls}))
+    case Step{Ones64{+i},next}: forget(next,cursor,Bool.pick(Locals,Nat.is_eq(i,cursor),ls,SetAt{i,Unknown{},ls}))
+    case Step{i,next}: forget(next,cursor,ls)
+    case Block{body,next}: forget(next,cursor,forget(body,cursor,ls))
+    case Loop{body,next}: forget(next,cursor,forget(body,cursor,ls))
+    case If32{yes,no,next}: forget(next,cursor,forget(no,cursor,forget(yes,cursor,ls)))
+    case If64{yes,no,next}: forget(next,cursor,forget(no,cursor,forget(yes,cursor,ls)))
+    case IfVoid{yes,next}: forget(next,cursor,forget(yes,cursor,ls))
+    case IfElse{yes,no,next}: forget(next,cursor,forget(no,cursor,forget(yes,cursor,ls)))
+    case Call{i,n,body,next}: forget(next,cursor,ls)
+
+# One visit of a loop without stores, frames or calls to a writer leaves
+# the loop, returns from the function or continues with another cursor.
+type Visit is Data:
+  Past{}
+  Found{}
+  Onward{cursor: Slot}
+  Stray{}
+
+def onward(cursor: Slot) -> Visit:
+  match cursor:
+    case Extended{x}: Onward{Long{x}}
+    case Long{x}: Onward{Long{x}}
+    case _: Stray{}
+
+def visited(f: Flow, +cursor: Nat) -> Visit:
+  match f:
+    case Fork{b,yes,no}: Bool.pick(Visit,b,visited(yes,cursor),visited(no,cursor))
+    case Jump{0n,ls,state}: onward(get(ls,cursor))
+    case Jump{1n,ls,state}: Past{}
+    case Jump{2n,ls,state}: Found{}
+    case _: Stray{}
+
+def visit_list(body: Code, +cursor: Nat, at: Slot, ls: Locals, state: State, m: Nat) -> Visit:
+  start : Flow = Run{SetAt{cursor,at,ls},EmptyStack{},state}
+  visited(drive(~list_advance,~nested,body,start,m,0n,0n,0n),cursor)
+
+def next_cursor(visit: Visit) -> Slot:
+  match visit:
+    case Onward{at}: at
+    case _: Unknown{}
+
+def after_visit(visit: Visit, later: S.Value) -> S.Value:
+  match visit:
+    case Past{}: S.bit(False{})
+    case Found{}: S.bit(True{})
+    case Onward{at}: later
+    case Stray{}: S.Fault{}
+
+def search_list(fuel: Nat, +body: Code, +cursor: Nat, at: Slot, +ls: Locals, +state: State, +m: Nat) -> S.Value:
+  match fuel:
+    case 0n: S.Fault{}
+    case 1n+n:
+      +visit = visit_list(body,cursor,at,ls,state,m)
+      after_visit(visit,search_list(n,body,cursor,next_cursor(visit),ls,state,m))
+
+def is_bit(value: S.Value) -> Bool:
+  match value:
+    case S.Good{S.Bit{b}}: True{}
+    case _: False{}
+
+def bit_of(value: S.Value) -> Bool:
+  match value:
+    case S.Good{S.Bit{b}}: b
+    case _: False{}
+
+def searched(+value: S.Value, +ls: Locals, +state: State) -> Flow:
+  Fork{is_bit(value),Fork{bit_of(value),Jump{1n,ls,state},Jump{0n,ls,state}},Trap{}}
+
+# The array that links the rows bounds the visits. One more visit
+# tests the cursor after the last row.
+def list_visits(+body: Code, ls: Locals, +state: State, first: Flow, m: Nat, links: Nat) -> Flow:
+  match body state:
+    case Step{Get{+cursor},Step{Const64{0n},Step{LtS64{},Step{BrIf{1n},tail}}}} Editing{+sp,+fields}:
+      +ls = ls
+      +scope = forget(body,cursor,ls)
+      +turn : Code = Step{Get{cursor},Step{Const64{0n},Step{LtS64{},Step{BrIf{1n},tail}}}}
+      fuel : Nat = 1n+S.rows(rows_in(field(fields,links)))
+      Bool.pick(Flow,reads_only(turn),
+        searched(search_list(fuel,turn,cursor,get(ls,cursor),scope,Editing{sp,fields},m),
+          SetAt{cursor,Unknown{},scope},Editing{sp,fields}),Trap{})
+    case other st: enlarge_loop(other,ls,st,first,m,0n)
+
+def list_loop(body: Code, ls: Locals, state: State, first: Flow, m: Nat, links: Nat) -> Flow:
+  list_visits(body,ls,state,first,m,links)
+
+def run_lists(+code: Code, +ls: Locals, m: Nat, +links: Nat) -> S.Value:
+  start : Flow = Run{ls,EmptyStack{},initial(get(ls,0n))}
+  observe_enlarged(dispatch(~list_advance,~list_loop,~receiver_call,code,start,m,links,links,allowance(code)))
 
 # Constant-fill loops use the ordinary instruction evaluator, including
 # both linked resolver helpers. The enclosing blocks are discharged

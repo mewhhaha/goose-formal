@@ -494,7 +494,7 @@ def enlarged_array(field, mode, ty, nodes, tokens):
     return bool(calls)
 
 
-def table_layout(field, nodes, tokens, types, writable=False, revision=False, record_owner=None, owners=()):
+def table_layout(field, nodes, tokens, types, writable=False, revision=False, record_owner=None, owners=(), enlarged=False):
     """Derive stride, offsets and column ordinals from archived declarations."""
     outer = types[nodes[field]["type_id"]]
     if writable and (outer["kind"] != 7 or outer["flags"]):
@@ -626,7 +626,13 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
     if used or not 0 < offset == record["size"] <= 8191:
         raise ValueError("inconsistent table stride or columns")
     layout = {"mode": mode, "row": record["id"], "stride": offset, "fields": fields, "columns": columns}
-    if append:
+    if append and enlarged:
+        # The caller searches a list in this table, appends one row and
+        # keeps the receiver, so the header moves with the record.
+        if mode != "inline" or outer["flags"] or writable or revision:
+            raise ValueError("expected a table embedded in the exclusive receiver")
+        layout["grow"] = True
+    elif append:
         layout["append"] = True
     if revision:
         # The regular revision runner returns the table alone. A mutable
@@ -710,7 +716,8 @@ def projected_fields(capture, record):
                         if param["kind"] != 4 or param["type_id"] != record["id"]:
                             raise ValueError("invalid slice parameter")
                         owners.add(param["symbol"])
-                info["table"] = table_layout(field, nodes, tokens, components, writable, revision, record, owners)
+                info["table"] = table_layout(field, nodes, tokens, components, writable, revision, record, owners,
+                                             "resized" in capture["functions"][0])
                 if size != components[ty]["size"]:
                     raise ValueError("inconsistent table field size")
             elif size != {1: 1, 4: 4, 6: 1, 8: 4, 5: 8, 9: 8}.get(ty):
@@ -794,8 +801,12 @@ def audit_inputs(kernel, signature, capture, function, target):
             raise ValueError("wrong recursive receiver, key or traversal")
     slice_edit = False
     resized = root.get("resized")
+    links = {i for fn in capture["functions"] for i in fn.get("lists", ())}
+    if len(links) > 1 or (links and ("resized" not in root or not links <= set(root["resized"]))):
+        raise ValueError("invalid list search profile")
     if "resized" in root and (not isinstance(resized, list) or not projected or root["results"] or revision is not None
-                              or len(capture["functions"]) != 1 or capture.get("globals") or receiver is not None
+                              or (len(capture["functions"]) != 1 and "lists" not in root)
+                              or capture.get("globals") or receiver is not None
                               or any(k in root for k in ("link", "guarded_push", "emission", "row_argument", "walk"))):
         raise ValueError("invalid array enlargement profile")
     if revision is not None and (type(revision) is not int or not projected or root["results"] not in ([], [1], [5])
@@ -846,6 +857,9 @@ def audit_inputs(kernel, signature, capture, function, target):
                 len(records) != 1 or records[0]["name"].startswith("const ") or len(grown) != len(fields)
                 or any(t not in TYPES or t == 12 for t in params[len(fields):]))):
             raise ValueError("invalid enlarged array layout")
+        lists = [f["offset"] for f in fields if f["ordinal"] in links]
+        if signature.get("lists") != (lists[0] if lists else None):
+            raise ValueError("invalid table of the list search")
         if link:
             table = fields[0].get("table", {}) if fields else {}
             if (len(groups[0][1]) != 1 or not table or root["params"][-1] != 5
@@ -1405,6 +1419,8 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                 runner = f"(Semantics_3a_put {key} {updated} Semantics_3a_blank)"
         elif signature.get("resized") is not None:
             runner = f"(Wasm_3a_run__resizes +Target_3a_code +{slots} x{m})"
+            if signature.get("lists") is not None:
+                runner = f"(Wasm_3a_run__lists +Target_3a_code +{slots} x{m} +{nat(signature['lists'], 8191)})"
         elif signature.get("link") == "chain":
             runner = f"(Wasm_3a_run__edits Target_3a_code {slots} x{m} x0)"
         elif signature.get("link"):
