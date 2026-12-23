@@ -33,6 +33,14 @@ class Context(unittest.TestCase):
             with self.assertRaises(ValueError):
                 revisions(push | change, HEAD, [BASE], GOOSE)
 
+    def test_full_run(self):
+        for event in ("schedule", "workflow_dispatch"):
+            full = dict(PR, BASE=HEAD, GITHUB_SHA=HEAD, GITHUB_REF="refs/heads/main", GITHUB_EVENT_NAME=event)
+            self.assertEqual(revisions(full, HEAD, [BASE], GOOSE)["GITHUB_SHA"], HEAD)
+            for change in (dict(GITHUB_REF="refs/heads/other"), dict(BASE=BASE), dict(CHANGE_HEAD=MERGE)):
+                with self.assertRaises(ValueError):
+                    revisions(full | change, HEAD, [BASE], GOOSE)
+
     def test_consumer(self):
         commits = revisions(PR, MERGE, [BASE, HEAD], GOOSE)
         trees = {key: "0" * 40 for key in commits}

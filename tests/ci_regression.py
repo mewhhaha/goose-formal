@@ -12,6 +12,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 import check
+from tools import ci_compiler
 from trusted.contracts import unique_keys
 
 
@@ -23,7 +24,30 @@ GROUPS = {
                             check.compiler_reads, check.growth, check.interner, check.moved_loads),
     "regression-rows": (check.row_push,),
 }
-EXAMPLE_SHARDS = 4
+EXAMPLE_SHARDS = 5
+# Coarse scheduling hints in worker seconds from one hosted run, never proof
+# inputs. A missing or outdated name only affects balance.
+PROOF_SECONDS = 12
+RUNTIME_SECONDS = {
+    "wb_i32": 160, "cc_needs_clone": 160, "wa_const": 130, "check_root_head": 120, "cc_region_width": 110,
+    "cc_word_byte": 110, "wa_add": 90, "cg_const_integer": 70, "operation_array_operand": 60,
+    "cc_self_relative_image": 60, "life_next_holder": 60, "wb_signed_op": 60, "expansion_query": 60,
+    "check_align": 50, "wb_i64": 50, "life_next_local_holder": 50, "opt_mul_safe": 50, "life_next_live": 50,
+    "wc_load": 40, "parse_trusted": 40, "cg_memo_write": 40, "cc_run_reference": 40, "parse_find_ns_alias":
+    40, "gp_grow_opt_body_results": 30, "gp_grow_nodes": 30, "gp_grow_cg_calls": 30, "gp_grow_cc_edges": 30,
+    "cg_scale_index": 30, "wc_store": 30, "operation_field_operand": 30, "cc_self_run": 30,
+    "life_leaf_offered": 30, "cg_byte_record": 30, "gp_grow_cg_body_results": 30, "life_paged_get": 30,
+    "token_ident_key": 30, "life_watch_decode_lsym": 30, "gp_grow_cg_symbol_ids": 20, "life_par_sr_get": 20,
+    "cg_set": 20, "opt_pool_path": 20, "cc_match_bytes": 20, "cc_memo_prepare": 20, "cache_sp_i64": 20,
+    "gp_grow_parse_idents": 20, "gp_grow_cg_scan_results": 20, "gp_grow_cg_reqs": 20, "gp_grow_u8": 20,
+    "gp_grow_check_scope_column": 20, "cg_save": 20, "wb_slice_s": 20, "cc_split_match": 20, "cc_memo_set2":
+    20, "check_numeric_value_type": 20, "cg_scan_patch": 20, "gp_grow_tokens": 20,
+    "gp_grow_opt_fact_deltas": 20, "gp_grow_cc_results": 20, "gp_grow_opt_proofs": 20, "gp_grow_cc_names":
+    20, "cg_get": 20, "parse_at_const_assert": 20, "lin_var_named": 20, "life_assume_hash": 20,
+    "check_constant_wrap": 20, "cg_decl_diverges": 20, "gp_grow_parse_imports": 20,
+    "gp_grow_cg_scan_patches": 20, "gp_grow_cg_fixups": 20, "gp_grow_opt_u8": 20, "gp_grow_opt_i32": 20,
+    "cg_tee": 20, "wb_slice_u": 20, "cg_vector_offset": 20, "life_leaf_offered_in": 20,
+}
 FLAGS = ["--library", "-O2", "--check", "--dump-ir"]
 INPUTS = ("flags", "ir_sha256", "sources_sha256", "extractor_sha256", "goosew", "bend", "bendtt")
 
@@ -43,9 +67,11 @@ def plan():
         raise ValueError("compiler examples require unique function names without overload selectors")
     if any(name not in names for name, *_ in check.COMPILER_CASES):
         raise ValueError("missing compiler example required by a regression check")
-    # Interleave the plan to spread groups of similar, expensive examples.
+    # Allocate expensive examples first. Keep the original plan order in a shard.
+    cost = lambda name: PROOF_SECONDS * ci_compiler.cost(name) + RUNTIME_SECONDS.get(name, 1)
+    owner = ci_compiler.balance(names, EXAMPLE_SHARDS, cost)
     for i in range(EXAMPLE_SHARDS):
-        roots = names[i::EXAMPLE_SHARDS]
+        roots = [name for name in names if owner[name] == i]
         work = [f"compiler_runtime:{name}" for name in roots]
         work.extend(f"{case.__name__}:{name}" for name, case, *_ in check.COMPILER_CASES if name in roots)
         result[f"regression-examples-{i + 1}"] = {"work": work, "roots": roots}
