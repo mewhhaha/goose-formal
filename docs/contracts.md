@@ -886,6 +886,37 @@ child and a terminal byte array. They check that the child's word changes
 from 2 to 34 on a miss, that a stale hit at 18 survives, and that the
 parent's different answer does not affect either outcome.
 
+### A cursor that waits for a cache write
+
+`cg_frame_owner` asks `cg_byte_record` about each struct before it loads
+that struct's tail. The query can write a memo to the type table, so the
+next load, both exits and the final array test must use the receiver it
+returned. The captured loop keeps the pair `(cursor, receiver)` as its
+state. Its exit test and its step each evaluate the query from the same
+pair, and both continue with the receiver in the query's result. The
+copies are pure and therefore equal. A true answer returns before the
+tail is read. Links go from a type through a node to the next type, so
+the node table bounds the number of visits.
+
+The emitted body has a loop of its own and a call to a second function
+with a loop. The caller keeps its loop, with one more visit than there
+are nodes. The linker unrolls the query with a fresh budget of the same
+size. The [kernel audit](../trusted/kernel.py) requires both loops and
+the query's original index. A budget that runs out is always a trap.
+
+This projection has no entry condition or general proof yet. The
+[walk test](../tests/receiver_walk.py) evaluates nine tables in the
+model, the captured source and the decoded instructions. It compares the
+answer and every cell of both tables. Changed variants must fail when
+they lose a write, keep a stale cursor, store another memo or read a tail
+that the source skips.
+
+```sh
+goals=$(./gooxedo goals "$src/main.goose" cg_frame_owner \
+  --module "$src/codegen.goose" --wasm -O2 | tail -n 1)
+python3 tests/receiver_walk.py "$goals"
+```
+
 To check the scan, both callers, their callees and the image queries
 that share these helpers, run
 

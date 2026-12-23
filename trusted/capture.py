@@ -200,9 +200,36 @@ def walk_parameter(function):
     raise ValueError("IR capture: walk bound is not a projected table")
 
 
+def cursor_queries(functions):
+    """Loops run by a query on each visit of the caller's receiver walk.
+
+    They share the receiver and the link table with the caller, but each
+    invocation starts with a fresh traversal budget.
+    """
+    root = functions[0]
+    layout, keys = root.get("projected"), root.get("revision")
+    require(layout and not layout.get("others") and len(layout["observed"]) == 2 and keys is not None
+            and root["params"] == [layout["id"], 5] and root["results"] == [1]
+            and root.get("walk") and root["walk"][0] == root["slots"][0] and root["walk"][1] != keys
+            and not any(k in f for f in functions for k in ("fold", "descent", "guarded_scan"))
+            and not any("receiver_walk" in f for f in functions[1:]),
+            "expected one receiver walk over a pair of tables")
+    links = root["walk"][1]
+    require({keys, links} == {f["ordinal"] for f in layout["observed"] if "table" in f},
+            "expected distinct key and link tables")
+    nested = [f for f in functions[1:] if "walk" in f]
+    for f in nested:
+        require(f["params"] == [layout["id"], 5] and f["projected"]["id"] == layout["id"]
+                and f["results"] == [1] and f.get("revision") == keys and f["walk"] == [f["slots"][0], links],
+                "nested query receiver or traversal mismatch")
+    return nested
+
+
 def nested_queries(functions):
     """The caller and recursive queries must share one fixed pair of tables."""
     root = functions[0]
+    if "receiver_walk" in root:
+        return cursor_queries(functions)
     nested = [f for f in functions[1:] if "fold" in f or "descent" in f]
     depth = "depth" in root.get("fold", {})
     aggregate = "branches" in root.get("fold", {})
@@ -309,7 +336,8 @@ class Capture:
                             return (f"W.recursive({args}, {prefix}recursion(), "
                                     f"p{i}, {self.revision}n, {entry}, p{bound})")
                         if nested_queries(self.evidence["functions"]):
-                            if any(f.get("guarded_scan") for f in self.evidence["functions"]):
+                            if any("guarded_scan" in f or "receiver_walk" in f
+                                   for f in self.evidence["functions"]):
                                 program = (f"W.embedded({prefix}code(), {prefix}queries(), "
                                            f"1n+S.rows(p{i}), 1n+S.rows(p{bound}))")
                                 return (f"W.walk_framed({program}, {prefix}inputs({vals}), m, "
@@ -4300,10 +4328,11 @@ class Projection:
     def receiver_walk(self, fn, decl, body, last, results, outer, slot, seed, test):
         """A walk whose exit test can revise the receiver before each step.
 
-        Its state is (done, (cursor, receiver)). Each visit runs the query
-        once. On false it reads the next cursor through the receiver just
-        returned. On true it keeps the cursor and leaves at the next test
-        without evaluating the link. Both exits return the live receiver.
+        Its state is (cursor, receiver). The test, the exit and the step all
+        start from the same state. The latter two name the query's result and
+        continue with the receiver it returned. Every copy of the query has
+        the same value, so a visit observes one update. An exit on the last
+        permitted visit needs no additional step.
         """
         get = lambda i: row(self.nodes, i)
         entry = self.functions[fn["id"]]
@@ -4347,24 +4376,20 @@ class Projection:
             self.bindings[-1 - n["id"]] = {"slot": slots[-1], "type": "effect", "owner": fn["id"],
                                              "name": None, "node": n["id"]}
         state, answer = slots
-        live = f"G.Second{{G.Name{{{state}n}}}}"
+        pair = f"G.Name{{{state}n}}"
 
         def bind(tree):
-            return (f"G.Let{{{slot}n, G.First{{{live}}}, "
-                    f"G.Let{{{owner}n, G.Second{{{live}}}, {tree}}}}}")
+            return (f"G.Let{{{slot}n, G.First{{{pair}}}, "
+                    f"G.Let{{{owner}n, G.Second{{{pair}}}, {tree}}}}}")
 
-        def pack(done, cursor):
-            return f"G.Pair{{G.Boolean{{{done}{{}}}}, G.Pair{{{cursor}, G.Name{{{owner}n}}}}}}"
+        def after(tree):
+            return bind(f"G.Let{{{answer}n, G.Share{{{query}}}, "
+                        f"G.Let{{{owner}n, G.Second{{G.Name{{{answer}n}}}}, {tree}}}}}")
 
-        done = f"G.First{{G.Name{{{state}n}}}}"
-        step = (f"G.Let{{{answer}n, G.Share{{{query}}}, "
-                f"G.Let{{{owner}n, G.Second{{G.Name{{{answer}n}}}}, "
-                f"G.If{{G.First{{G.Name{{{answer}n}}}}, {pack('True', f'G.Name{{{slot}n}}')}, "
-                f"{pack('False', step)}}}}}}}")
         entry["receiver_walk"] = {"loop": decl["next"], "cursor": slot, "state": state, "answer": answer}
-        gate = bind(f"G.If{{{done}, G.Boolean{{True{{}}}}, {test}}}")
-        return (f"G.Let{{{state}n, {pack('False', seed)}, G.Walk{{{root}n, {field}n, {state}n, "
-                f"{gate}, {done}, {bind(found)}, {bind(step)}, {bind(finish)}}}}}")
+        step = after(f"G.Pair{{{step}, G.Name{{{owner}n}}}}")
+        return (f"G.Let{{{state}n, G.Pair{{{seed}, G.Name{{{owner}n}}}}, G.Walk{{{root}n, {field}n, {state}n, "
+                f"{bind(test)}, {bind(f'G.First{{{query}}}')}, {after(found)}, {step}, {bind(finish)}}}}}")
 
     def scan_exit(self, fn, guard, results, scope):
         """One pure guard followed by a single terminal return."""

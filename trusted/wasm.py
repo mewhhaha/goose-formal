@@ -791,7 +791,19 @@ def scan_loop():
         if nested:
             indices = ", ".join(groups(i) for i in nested)
             entries = f"def queries() -> List<&2,W.Immediate>:\n  [{indices}]\n\n"
-            for i in nested:
+            if self.metadata.get("cursor"):
+                for label in ("code", *(f"callee{i}" for i in nested)):
+                    law = "cursor_loop" if label == "code" else label.replace("callee", "field_loop")
+                    recursion += f"""law {law}:
+  {{W.looping({label}()) == True{{}} : Bool}}
+
+def {law}():
+  {{==}}
+
+"""
+                for i in nested:
+                    entries += f"def target{i}() -> W.Immediate:\n  {groups(i)}\n\n"
+            for i in () if self.metadata.get("cursor") else nested:
                 entries += (f"def target{i}() -> W.Immediate:\n  {groups(i)}\n\n"
                             f"def return{i}() -> W.Code:\n  W.End{{}}\n\n")
                 recursion += f"""law backedge{i}:
@@ -824,7 +836,8 @@ def direct{i}():
                 label = "code" if classifiers[0] == main else f"callee{classifiers[0]}"
                 definitions += f"\n\ndef image_type_body() -> W.Code:\n  {label}()"
         for i in nested:
-            roles.setdefault("image" if counts[i] == 2 else "fold", (f"callee{i}", f"target{i}"))
+            role = "image" if counts[i] == 2 else "fold" if counts[i] else "query"
+            roles.setdefault(role, (f"callee{i}", f"target{i}"))
         for role, (body, index) in roles.items():
             definitions += (f"\n\ndef {role}_body() -> W.Code:\n  {body}()"
                             f"\n\ndef {role}_index() -> W.Immediate:\n  {index}()")
@@ -1070,7 +1083,7 @@ def decode(ir, captured, source, indices, module):
     nested = {}
     for fn in nested_queries(functions):
         expect(fn["root"] in indices, "recursive callee has no Wasm binding")
-        nested[indices[fn["root"]]] = 2 if "descent" in fn else 1
+        nested[indices[fn["root"]]] = 2 if "descent" in fn else 1 if "fold" in fn else 0
     if aggregate:
         branches = recursive["branches"]
         targets = {b["target"] for b in branches}
@@ -1237,6 +1250,12 @@ def decode(ir, captured, source, indices, module):
                    "expected one entry per nested recursive query")
             aggregate_loops(bodies[main].instructions, main, require_array=depth)
         meta["nested"] = list(nested)
+        if "receiver_walk" in functions[0]:
+            # Each query runs its own field loop. The caller keeps the
+            # cursor loop, so neither loop can use the other's budget.
+            expect(all(bodies[i].code.count("W.Loop{") == 1 for i in (main, *nested)),
+                   "expected one loop in the receiver walk and each query")
+            meta["cursor"] = True
         if scan := scan_binding(functions):
             # Require an actual scan body, with its own loop and the
             # recursive fold call. The resolver's loops are not its own.

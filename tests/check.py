@@ -1330,6 +1330,12 @@ def compiler_runtime(name, folder):
     elif name == "cg_byte_record":
         import byte_record
         byte_record.check(folder)
+        # cg_frame_owner calls this predicate from a loop of its own. It has
+        # no complete proof, so replay its generated goals on fixed tables.
+        import receiver_walk
+        goals = run(CLI, "goals", SELFHOST / "main.goose", receiver_walk.NAME,
+                    "--module", SELFHOST / "codegen.goose", "--wasm", "-O2")
+        receiver_walk.check(goals.decode().splitlines()[-1])
     elif name == "opt_pool_path":
         import record_transfer
         record_transfer.pool_path(folder)
