@@ -1,11 +1,13 @@
 """Read the integer function ABI and code extents from a Wasm v1 module.
 
-This reader is shared by compilation and saved-proof replay. It trusts
-Wasm validation and only interprets sections needed for the bindings.
+This reader is shared by compilation and saved-proof replay. It only
+interprets sections needed for the bindings. binary.py reads each module
+a second time, and both must agree.
 """
 
 from dataclasses import dataclass
 
+from . import binary
 from .capture import TYPES, borrows, parameter_name, row
 
 
@@ -187,10 +189,12 @@ def layout(module):
         code.i += length
         expect(code.i <= len(code.data), "incomplete code body")
     code.done()
-    return Layout(count, [signatures[i] for i in indices], exported, code.data, bodies,
-                  sections[11].data if 11 in sections else b"",
-                  sections[6].data if 6 in sections else b"", tuple(function_imports),
-                  sections[5].data if 5 in sections else b"", 8 in sections)
+    result = Layout(count, [signatures[i] for i in indices], exported, code.data, bodies,
+                    sections[11].data if 11 in sections else b"",
+                    sections[6].data if 6 in sections else b"", tuple(function_imports),
+                    sections[5].data if 5 in sections else b"", 8 in sections)
+    binary.compare(binary.read(module), result)
+    return result
 
 
 def ordinary_indices(nodes, symbols, binary):
@@ -447,8 +451,10 @@ def audit_layout(module, target, functions):
         expect(functions[0].get("writer") and image == parsed.image(image["address"], len(image["bytes"])),
                "saved literal differs from the module data section")
     pages = False
+    checked = binary.read(module)
     for position, entry in enumerate([target, *target.get("callees", [])]):
         reader, actual, fields = parsed.body(entry["function_index"])
+        binary.validate(checked, entry["function_index"])
         for key, value in fields.items():
             expect(entry[key] == value, f"saved function boundary or ABI mismatch at {key}")
         if position and entry.get("runtime"):

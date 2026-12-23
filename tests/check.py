@@ -4021,6 +4021,7 @@ def core_checks(work):
     import root_writer
     import condition_effects
     import defaults
+    import binary
     import forged_operands
     import linkage
     import private_loops
@@ -4028,6 +4029,7 @@ def core_checks(work):
     wasm_control.check(work)
     forged_operands.check(work)
     linkage.check(work, GOOSEW)
+    binary.check(work, GOOSEW)
     private_loops.verify()
     select = work / "select"
     shutil.copytree(ROOT / "examples/select", select)
