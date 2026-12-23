@@ -916,6 +916,8 @@
    "contracts": "checker/root-index/conditions.json"},
   {"function": "check_add_root", "module": "checker.goose", "proofs": "checker/root-add",
    "contracts": "checker/root-add/conditions.json"},
+  {"function": "check_copy_roots", "module": "checker.goose", "proofs": "checker/root-copy",
+   "contracts": "checker/root-copy/conditions.json"},
   {"function": "check_spec_hash_head", "module": "checker.goose", "proofs": "checker/hash_head",
    "contracts": "checker/hash_head/conditions.json"},
   {"function": "check_namespace_in", "module": "checker.goose", "proofs": "tables/namespace-in", "contracts": "tables/namespace-in/conditions.json"},

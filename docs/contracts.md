@@ -1959,6 +1959,7 @@ a parameter or a JSON array with the operation first.
 | `["visits", table, start, depth, last, routes]` | [Every row on the routes](#recursion-with-a-depth-limit) from a start row exists, down to the last depth. The depth is a parameter or `0` |
 | `["ends", table, start, routes]` | [Every path on the routes](#recursion-bounded-by-the-rows) from a start row finds its rows and comes to an end |
 | `["earlier", table, column]` | Every signed link is negative or points to a strictly earlier row |
+| `["short-cells", table, column]` | Every cell of the signed i32 column is a 32-bit pattern. Tables in memory always satisfy this |
 | `["rows-within", table, column, target]` | [Every signed link](#rows-in-a-second-table) is negative or names a row of the target table |
 | `["valid-runs", table, first, count, target]` | Each row names an empty run or a [run of rows](#runs-of-rows) inside the target table |
 | `["child-lists", table, first, next, [column, ...]]` | Every row has a finite list of children, and each other child is negative or a row |

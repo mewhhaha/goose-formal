@@ -115,9 +115,10 @@ rows, and a head that is negative or names a row. The number of roots must
 fit i32. The selected head table needs the same bounds as in the writer's
 condition. [CALLS](../examples/checker/root-add/CALLS.bend) proves that the
 conditions of `check_root_head` and `check_root_index` hold at both calls.
-The tables that `check_add_root` returns are not yet shown to
-satisfy the condition again, which the callers with loops need. Verify
-the member and its rejection paths with
+[RootPath](../src/RootPath.bend) and [RootShare](../src/RootShare.bend)
+show that the returned tables keep the links ordered and every head in
+range, so a loop can call it again. Verify the member and its rejection
+paths with
 
 ```sh
 ./gooxedo verify "$GOOSE/selfhost/main.goose" check_add_root examples/checker/root-add \
@@ -125,3 +126,49 @@ the member and its rejection paths with
   --module "$GOOSE/selfhost/checker.goose" --wasm -O2
 PYTHONPATH=.:tests python3 tests/root_append.py "$PROOF"
 ```
+
+## Copying the roots of a list
+
+[The proof of `check_copy_roots`](../examples/checker/root-copy/LAWS.bend)
+covers its three outcomes. An empty source or two equal heads leave the
+tables unchanged. A destination without a list shares the head of the
+source. Otherwise the function visits the source list and adds each root
+and kind to the destination, and it stops early at the old head of the
+destination, where both lists share their tail. `copied` in
+[RootShare](../src/RootShare.bend) states the result as repeated uses of
+the result of `check_add_root`. The source list is read from the tables
+that the previous visit left behind.
+
+The [entry condition](../examples/checker/root-copy/conditions.json) asks
+for a destination that fits i32, links that go to earlier rows, root and
+kind cells that are 32-bit patterns, heads that are negative or name a
+row, and at most 1,073,741,823 roots. Both keys need the same bounds on
+their head tables as in the writer's condition. Each visit adds at most
+one row and there are no more visits than rows, so the count still fits
+i32 at the last call. [CALLS](../examples/checker/root-copy/CALLS.bend)
+proves the conditions of all three callees at every call, also for the
+tables that earlier visits changed. Verify the member and its rejection
+paths with
+
+```sh
+./gooxedo verify "$GOOSE/selfhost/main.goose" check_copy_roots examples/checker/root-copy \
+  --contracts examples/checker/root-copy/conditions.json \
+  --module "$GOOSE/selfhost/checker.goose" --wasm -O2
+PYTHONPATH=.:tests python3 tests/root_copy.py "$PROOF"
+```
+
+## Callers that are not proved yet
+
+Five more functions of the original scan reach `check_add_root`. All of
+them pass a `Program&` and a `Checker&`. The capture does not yet compose
+a function that enlarges tables with a caller that holds two records, so
+it reports "table access in an update" for each. Capturing their direct
+callees one at a time shows what else each caller waits for:
+
+| Caller | Callees that cannot be captured yet |
+|---|---|
+| `check_store_roots` | `check_contains_refs`, through the recursive `check_type_property` and its cache |
+| `check_wrap_borrow` | `diagnose` in `check_named_writable` and `check_require_referenceable`, and the node copy in `check_wrap_unary` |
+| `check_prepare_function` | 13 of 15, among them `check_type`, `check_resolve_type` and `diagnose` |
+| `check_implicit_function_parameter` | `check_find_it` and `check_prepare_function` |
+| `check_assignment` | 20 of 26, among them `check_expression` and `check_store_roots` |
