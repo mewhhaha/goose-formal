@@ -1817,6 +1817,69 @@ def literal32(stack: Stack, groups: List<&2,Nat>) -> Slot:
         case other: Pattern{B.expand(other,32n)}
     case _: Pattern{B.expand(groups,32n)}
 
+# Every comparison that needs no other rule. Matching the two operands
+# here keeps their cases out of the branch of each instruction below.
+def compare_slots(op: Instr, right: Slot, left: Slot, m: Nat) -> Slot:
+  match right left:
+    case Small{b} Small{a}:
+      compare32(op, a, b)
+    # i32.const 0 and 1 use Flag even when compared to a byte.
+    case Flag{b} Small{a}:
+      compare32(op, a, Bool.pick(Nat, b, 1n, 0n))
+    case Small{b} Flag{a}:
+      compare32(op, Bool.pick(Nat, a, 1n, 0n), b)
+    case Flag{b} Full32{a}:
+      compare32(op, a, Bool.pick(Nat, b, 1n, 0n))
+    case Full32{b} Flag{a}:
+      compare32(op, Bool.pick(Nat, a, 1n, 0n), b)
+    case Small{b} Full32{a}:
+      compare32(op, a, b)
+    case Full32{b} Small{a}:
+      compare32(op, a, b)
+    case Large{b} Full32{a}:
+      compare32(op, a, b)
+    case Full32{b} Large{a}:
+      compare32(op, a, b)
+    case Signed16{b} Full32{a}:
+      compare32(op, a, B.extend(15n,16n,b))
+    case Full32{b} Signed16{a}:
+      compare32(op, B.extend(15n,16n,a), b)
+    case Signed16{b} Signed16{a}:
+      compare32(op, B.extend(15n,16n,a), B.extend(15n,16n,b))
+    case Flag{b} Signed16{a}:
+      compare32(op, B.extend(15n,16n,a), Bool.pick(Nat, b, 1n, 0n))
+    case Small{b} Signed16{a}:
+      compare32(op, B.extend(15n,16n,a), b)
+    case Signed8{b} Signed8{a}:
+      compare32(op, B.extend(7n,24n,a), B.extend(7n,24n,b))
+    case Flag{b} Signed8{a}:
+      compare32(op, B.extend(7n,24n,a), Bool.pick(Nat, b, 1n, 0n))
+    case Small{b} Signed8{a}:
+      compare32(op, B.extend(7n,24n,a), b)
+    case Half{b} Half{a}:
+      compare32(op, a, b)
+    case Flag{b} Half{a}:
+      compare32(op, a, Bool.pick(Nat, b, 1n, 0n))
+    case Small{b} Half{a}:
+      compare32(op, a, b)
+    case Full32{b} Full32{a}:
+      compare32(op, a, b)
+    case Long{b} Long{a}:
+      compare(op, a, b, m)
+    # A zero-extended u32 is an ordinary i64 to a later comparison.
+    case Long{b} Extended{a}:
+      compare(op, a, b, m)
+    case Extended{b} Long{a}:
+      compare(op, a, b, m)
+    case Long{b} Shifted64{a,n}:
+      compare(op, shifted_value(a,n), b, m)
+    case Shifted64{b,k} Long{a}:
+      compare(op, a, shifted_value(b,k), m)
+    case Shifted64{b,k} Shifted64{a,n}:
+      compare(op, shifted_value(a,n), shifted_value(b,k), m)
+    case _ _:
+      Unknown{}
+
 def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget: Nat) -> Flow:
   match i stack:
     case Get{n} s:
@@ -2708,62 +2771,28 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Trap{}
     case WriteBytes{target} Push{bytes, s}:
       host_write(target, bytes, ls, s, state)
-    case op Push{Small{b}, Push{Small{a}, s}}:
-      push(compare32(op, a, b), ls, s, state)
-    # i32.const 0 and 1 use Flag even when compared to a byte.
-    case op Push{Flag{b}, Push{Small{a}, s}}:
-      push(compare32(op, a, Bool.pick(Nat, b, 1n, 0n)), ls, s, state)
-    case op Push{Small{b}, Push{Flag{a}, s}}:
-      push(compare32(op, Bool.pick(Nat, a, 1n, 0n), b), ls, s, state)
-    case op Push{Flag{b}, Push{Full32{a}, s}}:
-      push(compare32(op, a, Bool.pick(Nat, b, 1n, 0n)), ls, s, state)
-    case op Push{Full32{b}, Push{Flag{a}, s}}:
-      push(compare32(op, Bool.pick(Nat, a, 1n, 0n), b), ls, s, state)
-    case op Push{Small{b}, Push{Full32{a}, s}}:
-      push(compare32(op, a, b), ls, s, state)
-    case op Push{Full32{b}, Push{Small{a}, s}}:
-      push(compare32(op, a, b), ls, s, state)
-    case op Push{Large{b}, Push{Full32{a}, s}}:
-      push(compare32(op, a, b), ls, s, state)
-    case op Push{Full32{b}, Push{Large{a}, s}}:
-      push(compare32(op, a, b), ls, s, state)
-    case op Push{Signed16{b}, Push{Full32{a}, s}}:
-      push(compare32(op, a, B.extend(15n,16n,b)), ls, s, state)
-    case op Push{Full32{b}, Push{Signed16{a}, s}}:
-      push(compare32(op, B.extend(15n,16n,a), b), ls, s, state)
-    case op Push{Signed16{b}, Push{Signed16{a}, s}}:
-      push(compare32(op, B.extend(15n,16n,a), B.extend(15n,16n,b)), ls, s, state)
-    case op Push{Flag{b}, Push{Signed16{a}, s}}:
-      push(compare32(op, B.extend(15n,16n,a), Bool.pick(Nat, b, 1n, 0n)), ls, s, state)
-    case op Push{Small{b}, Push{Signed16{a}, s}}:
-      push(compare32(op, B.extend(15n,16n,a), b), ls, s, state)
-    case op Push{Signed8{b}, Push{Signed8{a}, s}}:
-      push(compare32(op, B.extend(7n,24n,a), B.extend(7n,24n,b)), ls, s, state)
-    case op Push{Flag{b}, Push{Signed8{a}, s}}:
-      push(compare32(op, B.extend(7n,24n,a), Bool.pick(Nat, b, 1n, 0n)), ls, s, state)
-    case op Push{Small{b}, Push{Signed8{a}, s}}:
-      push(compare32(op, B.extend(7n,24n,a), b), ls, s, state)
-    case op Push{Half{b}, Push{Half{a}, s}}:
-      push(compare32(op, a, b), ls, s, state)
-    case op Push{Flag{b}, Push{Half{a}, s}}:
-      push(compare32(op, a, Bool.pick(Nat, b, 1n, 0n)), ls, s, state)
-    case op Push{Small{b}, Push{Half{a}, s}}:
-      push(compare32(op, a, b), ls, s, state)
-    case op Push{Full32{b}, Push{Full32{a}, s}}:
-      push(compare32(op, a, b), ls, s, state)
-    case op Push{Long{b}, Push{Long{a}, s}}:
-      push(compare(op, a, b, m), ls, s, state)
-    # A zero-extended u32 is an ordinary i64 to a later comparison.
-    case op Push{Long{b}, Push{Extended{a}, s}}:
-      push(compare(op, a, b, m), ls, s, state)
-    case op Push{Extended{b}, Push{Long{a}, s}}:
-      push(compare(op, a, b, m), ls, s, state)
-    case op Push{Long{b}, Push{Shifted64{a,n}, s}}:
-      push(compare(op, shifted_value(a,n), b, m), ls, s, state)
-    case op Push{Shifted64{b,k}, Push{Long{a}, s}}:
-      push(compare(op, a, shifted_value(b,k), m), ls, s, state)
-    case op Push{Shifted64{b,k}, Push{Shifted64{a,n}, s}}:
-      push(compare(op, shifted_value(a,n), shifted_value(b,k), m), ls, s, state)
+    # List the right operands. A rule for every slot would make one-operand
+    # instructions such as i32.wrap_i64 wait for a second operand.
+    case op Push{Small{b}, Push{a, s}}:
+      push(compare_slots(op, Small{b}, a, m), ls, s, state)
+    case op Push{Flag{b}, Push{a, s}}:
+      push(compare_slots(op, Flag{b}, a, m), ls, s, state)
+    case op Push{Full32{b}, Push{a, s}}:
+      push(compare_slots(op, Full32{b}, a, m), ls, s, state)
+    case op Push{Large{b}, Push{a, s}}:
+      push(compare_slots(op, Large{b}, a, m), ls, s, state)
+    case op Push{Signed16{b}, Push{a, s}}:
+      push(compare_slots(op, Signed16{b}, a, m), ls, s, state)
+    case op Push{Signed8{b}, Push{a, s}}:
+      push(compare_slots(op, Signed8{b}, a, m), ls, s, state)
+    case op Push{Half{b}, Push{a, s}}:
+      push(compare_slots(op, Half{b}, a, m), ls, s, state)
+    case op Push{Long{b}, Push{a, s}}:
+      push(compare_slots(op, Long{b}, a, m), ls, s, state)
+    case op Push{Extended{b}, Push{a, s}}:
+      push(compare_slots(op, Extended{b}, a, m), ls, s, state)
+    case op Push{Shifted64{b,k}, Push{a, s}}:
+      push(compare_slots(op, Shifted64{b,k}, a, m), ls, s, state)
     case _ _:
       Trap{}
 
