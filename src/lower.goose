@@ -3222,7 +3222,10 @@ fn emit_search(ir: IR, index: i64, start: i64, body_start: i64, work: Work&, out
     let calls = str("(v0,v1", mode, closure);
     let size = bs.len;
     let row = ir.nodes[ir.nodes[ir.nodes[scan.loop_id].right].first];
-    let direct = "child: @+r: S.Value -> @+i: S.Value -> S.Value";
+    // The recursive call passes its own mode argument to the child.
+    let direct = str("child: @+r: S.Value -> @+i: S.Value -> ", if param >= 0 { "@+b: S.Value -> " } else { "" }, "S.Value");
+    let into = if param >= 0 { ",+r => +i => +b => " } else { ",+r => +i => " };
+    let given = if param >= 0 { ",b" } else { "" };
     out.append(str("def test", k, args, ") -> S.Value:\n  "));
     expr(Context { ir, bs, f, -1 }, ir.nodes[scan.loop_id].left, work, out);
     out.append(str("\n\ndef read", k, args, ") -> S.Value:\n  "));
@@ -3245,12 +3248,12 @@ fn emit_search(ir: IR, index: i64, start: i64, body_start: i64, work: Work&, out
     out.append(str("\n\ndef ", name, "(plan: S.Schedule, +v0: S.Value, +v1: S.Value", more, signature, ") -> S.Value:\n",
                    "  match plan:\n    case S.Exhausted{}: S.Fault{}\n    case S.NoChild{}: S.Fault{}\n",
                    "    case S.Query{S.Visit{+sub,+tail}}:\n",
-                   "      start", k, "(v0,v1", mode, ",+r => +i => ", name, "(sub,r,i", mode, rest, "),"));
+                   "      start", k, "(v0,v1", mode, into, name, "(sub,r,i", given, rest, "),"));
     out.append(str(if closure.len > 0 { "+r => +i => +t => " } else { "+r => +i => " }, name, "(S.Visit{sub,tail},r,i", mode,
                    if closure.len > 0 { ",t" } else { "" }, "))\n",
                    "    case S.Visit{sub,rest}:\n",
                    "      S.choose(test", k, calls, "),\n",
-                   "        S.chain(adjust", k, calls, ",+r => +i => ", name, "(sub,r,i", mode, rest, ")), +step =>\n",
+                   "        S.chain(adjust", k, calls, into, name, "(sub,r,i", given, rest, ")), +step =>\n",
                    "          S.choose(S.first(S.first(step)), S.first(step),\n",
                    "            S.bind(S.second(step), +next => S.bind(S.second(S.first(step)), +r => ",
                    name, "(rest,r,next", mode, closure, "))))),\n",
