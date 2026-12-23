@@ -1311,6 +1311,9 @@ def compiler_runtime(name, folder):
         import run_reference
         guard_links.check(folder)
         run_reference.check(folder)
+    elif name == "cc_stage_kind":
+        import stage_kind
+        stage_kind.check_member(folder)
     elif name == "cc_self_run":
         import guard_links
         import guarded_layout

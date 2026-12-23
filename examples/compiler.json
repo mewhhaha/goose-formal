@@ -279,6 +279,7 @@
   {"function": "cc_self_relative_image", "module": "codegen_c_storage.goose", "proofs": "memo/self_relative_image", "contracts": "memo/self_relative_image/conditions.json"},
   {"function": "cc_self_run", "module": "codegen_c_storage.goose", "proofs": "memo/self_run", "contracts": "memo/self_run/conditions.json"},
   {"function": "cc_run_reference", "module": "codegen_c_storage.goose", "proofs": "memo/run_reference", "contracts": "memo/run_reference/conditions.json"},
+  {"function": "cc_stage_kind", "module": "codegen_c.goose", "proofs": "memo/stage_kind", "contracts": "memo/stage_kind/conditions.json"},
   {"function": "cc_image_fields", "module": "codegen_c_storage.goose", "proofs": "memo/image_fields", "contracts": "memo/image_fields/conditions.json"},
   {"function": "cc_size_class", "module": "codegen_c_storage.goose", "proofs": "memo/size_class", "contracts": "memo/size_class/conditions.json"},
   {"function": "life_leaf_offered", "module": "checker_lifetimes.goose", "proofs": "lifetime/leaf-offered", "contracts": "lifetime/leaf-offered/conditions.json"},
