@@ -954,7 +954,8 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             receipt["assumptions"].append(
                 "The referenced global view descriptors and their bytes retain the values "
                 "computed by the checked startup path up to main.")
-        if (captured.returns_view or captured.output or captured.trace is not None) and receipt["wasm"].get("static_views"):
+        if ((captured.returns_view or captured.output or captured.trace is not None
+             or captured.records and captured.writer) and receipt["wasm"].get("static_views")):
             receipt["assumptions"].append(
                 "The referenced static bytes retain their module initialization values. "
                 "Literal views expose contents and length, excluding pointer identity and write permission.")
@@ -979,6 +980,12 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 capacity += "".join(f" + len(p{i})" for i in lengths)
                 receipt["assumptions"].append(
                     "The input byte slices remain readable and disjoint from all writable regions.")
+            if captured.records and any(
+                    ty == 12 and i not in (captured.output_input, *receipt["wasm"].get("spare_lengths", []))
+                    for i, ty in enumerate(captured.parameters)):
+                receipt["assumptions"].append(
+                    "Each immutable byte slice occupies valid linear memory at its packed address, with "
+                    "address + length <= 2^32, and is disjoint from all writable regions.")
             receipt["assumptions"].append(
                 "The exclusive 24-byte buffer uses inline length and has no forwarding list (global 11 is zero). "
                 "Its arena cursor is at the end of the buffer, at or above the arena floor, with "

@@ -1617,6 +1617,8 @@ def audit_output(capture, root):
     types = {t["id"]: t for t in capture.get("components", [])}
     writer, params = root["writer"], root["params"]
     position = writer.get("position")
+    effects = ("receiver", "revision", "link", "emission", "guarded_push", "stores", "offset_ref", "word_cell",
+               "resized", "edit_append", "extension", "append_field")
     ref, array = types.get(writer["id"]), types.get(writer["element"])
     if (set(writer) - {"slice_id"} != {"name", "id", "element", "position"} or writer["name"] != "u8[>..]&"
             or type(position) is not int or not 0 <= position < len(params) or params.count(writer["id"]) != 1
@@ -1625,31 +1627,36 @@ def audit_output(capture, root):
             or tuple(ref[k] for k in ("kind", "element", "size", "flags", "storage")) != (7, array["id"], 4, 0, 0)
             or tuple(array[k] for k in ("kind", "array_kind", "element", "size", "flags", "storage", "count"))
             != (5, 3, 6, 24, 0, 0, -1)
-            or any(k in root for k in ("receiver", "revision", "link", "emission", "guarded_push", "stores", "walk",
-                                       "row_argument", "product", "output", "offset_ref", "word_cell", "slice_id",
-                                       "integer_slices", "fold", "descent", "resized", "edit_append", "trace",
-                                       "extension", "append_field"))):
+            or any(k in root for k in (*effects, "walk", "row_argument", "product", "output", "slice_id",
+                                       "integer_slices", "fold", "descent", "trace"))):
         raise ValueError("invalid output buffer beside a record")
     buffers = {}
     for fn in capture["functions"]:
         for param in siblings(nodes[fn["root"]]["first"], nodes):
             if param["type_id"] == writer["id"]:
                 buffers[param["symbol"]] = fn["root"]
-        if not fn["results"] and not fn.get("writer"):
+        own = fn.get("writer")
+        if fn is not root and own and (fn["results"] or fn.get("reference") is not None or "growth" in own
+                                       or any(own.get(k) != writer[k] for k in ("name", "id", "element"))):
+            raise ValueError("a helper has to write the caller's own buffer")
+        if not fn["results"] and not own:
             raise ValueError("a function without a result has to write the output buffer")
-        if fn["results"] and any(k in fn for k in ("receiver", "revision", "append_field")):
+        if fn.get("reference") is not None or any(k in fn for k in effects):
             raise ValueError("a query beside an output buffer may not change its records")
-    locals_ = {n["symbol"] for n in nodes.values() if n["kind"] == 10 and n["flags"] & 1}
+    # A store may reach a mutable local, the bytes of an array that a local
+    # owns, or a byte of the buffer. A view of a record's bytes is no local array.
+    declared = {n["symbol"]: n for n in nodes.values() if n["kind"] == 10 and n["flags"] & 1}
     for n in nodes.values():
         if n["kind"] != 36:
             continue
-        target = nodes[n["left"]]
-        if target["kind"] == 17 and target["symbol"] in locals_:
+        target = nodes.get(n["left"], {})
+        if target.get("kind") == 17 and target["symbol"] in declared:
             continue
-        deref = nodes.get(target["left"], {}) if target["kind"] == 22 else {}
-        name = nodes.get(deref.get("left"), {})
-        array_local = deref.get("kind") == 17 and deref["symbol"] in locals_
-        if not array_local and not (deref.get("kind") == 18 and name.get("kind") == 17 and name["symbol"] in buffers):
+        base = nodes.get(target.get("left"), {}) if target.get("kind") == 22 else {}
+        if base.get("kind") == 17 and nodes.get(declared.get(base["symbol"], {}).get("right"), {}).get("kind") == 25:
+            continue
+        name = nodes.get(base.get("left"), {})
+        if not (base.get("kind") == 18 and name.get("kind") == 17 and name["symbol"] in buffers):
             raise ValueError("write to a record beside an output buffer")
     return position
 

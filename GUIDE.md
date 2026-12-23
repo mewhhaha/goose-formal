@@ -1663,8 +1663,9 @@ A void function may read any number of records and append to one
 
 This checks `Model.run(types, out, id)`. The model takes the observed
 record fields first, then the other parameters in order. Its result is the
-final buffer. A write to a record, a second buffer, a loop and a scratch
-array are rejected. See [what the proof
+final buffer. A write to a record and a second buffer are rejected, and so
+are a loop or a scratch array in the function itself. A helper that only
+takes the buffer may still have them. See [what the proof
 assumes](docs/trust.md#appending-bytes-while-reading-a-record).
 
 ### Pass several borrowed records

@@ -22,6 +22,7 @@ REFUSED = [
     ("label", [('text(out, "one")', 'text(b.notes, "one")')]),
     ("label", [(SIGNATURE, SIGNATURE.replace("id: i64", "id: i64, more: u8[>..]&")), (CALL, CALL.replace("id)", "id, other)")),
                ("label(b, out, id); }", "text(out, \"x\"); }"), ("out.push('?')", "more.push('?')")]),
+    ("label", [("kind == 1", "out[id] == 49")]),
     ("label", [("    if kind == 1 { text(out", "    for i in 0..3 { out.push('-'); }\n    if kind == 1 { text(out")]),
     ("numbered", [("    if kind == 1 { text(out", "    b.count = kind;\n    if kind == 1 { text(out")]),
 ]
@@ -83,6 +84,10 @@ def evidence(folder, record):
     program = data["functions"][0]["params"][0]
     name = next(n for n in data["nodes"] if n["kind"] == 17)
     assignment = {**name, "id": -5, "kind": 36, "left": name["id"]}
+    # var s = b.notes[..]; s[0] = 1;
+    view = [{**name, "id": -6, "kind": 10, "flags": 1, "symbol": -9, "right": name["id"]},
+            {**name, "id": -7, "symbol": -9}, {**name, "id": -8, "kind": 22, "left": -7},
+            {**assignment, "left": -8}]
     edits = [
         ("record position", lambda d, f, t: f["writer"].update(position=0)),
         ("scalar position", lambda d, f, t: f["writer"].update(position=2)),
@@ -98,6 +103,12 @@ def evidence(folder, record):
         ("element width", lambda d, f, t: t[array].update(element=5)),
         ("fixed array", lambda d, f, t: t[array].update(array_kind=2)),
         ("void helper", lambda d, f, t: d["functions"][3].pop("writer")),
+        ("helper buffer", lambda d, f, t: d["functions"][3]["writer"].update(id=program)),
+        ("growing helper", lambda d, f, t: d["functions"][3]["writer"].update(growth=1)),
+        ("storing query", lambda d, f, t: d["functions"][1].update(stores=[0])),
+        ("mutable query", lambda d, f, t: d["functions"][1].update(reference=program)),
+        ("view store", lambda d, f, t: d["nodes"].extend(view)),
+        ("dangling store", lambda d, f, t: d["nodes"].append({**assignment, "left": -7})),
         ("record store", lambda d, f, t: d["nodes"].append(assignment)),
     ]
     for label, edit in edits:
