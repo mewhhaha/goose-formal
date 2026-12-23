@@ -2853,8 +2853,6 @@ def result(stack: Stack) -> S.Value:
       S.Good{S.Flags{B.expand([127n,127n,127n,127n,15n],32n)}}
     case Push{Power{bits}, EmptyStack{}}:
       S.power(bits)
-    case Push{Float32{x}, EmptyStack{}}:
-      S.f32(x)
     case Push{Float64{x}, EmptyStack{}}:
       S.f64(x)
     case Push{Long{x}, EmptyStack{}}:

@@ -12,7 +12,7 @@ from .capture import projected_records
 
 BINARY = {"&&": "And", "||": "Or", "==": "Eq", "!=": "Ne",
           "<": "Lt", "<=": "Le", ">": "Gt", ">=": "Ge"}
-SCALAR_DOMAINS = {1: "bit", 3: "i16", 4: "i32", 5: "i64", 6: "word", 8: "word", 9: "word", 11: "f64"}
+SCALAR_DOMAINS = {1: "bit", 3: "i16", 4: "i32", 5: "i64", 6: "word", 8: "word", 9: "word"}
 MODULES = {"G": "Goose", "S": "Semantics", "K": "Contracts"}
 
 

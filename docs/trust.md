@@ -456,7 +456,8 @@ where the formula changes.
 Wasm may choose the sign and payload when it converts a NaN. Both
 conversions therefore fault on a NaN, and a proof needs the
 [`ordered` precondition](contracts.md#writing-a-condition) or a path
-that does not convert. [Narrowing never creates a NaN](../src/FloatCast.bend),
+that does not convert. The condition accepts only an f64, so a function
+that widens an arbitrary f32 parameter cannot be proved yet. [Narrowing never creates a NaN](../src/FloatCast.bend),
 so widening the result succeeds. The
 [optimizer's helper](../examples/optimizer/float-value) uses both to
 round a literal of type f32. Its contract allows a NaN for built-in

@@ -12,6 +12,26 @@ ROOT = Path(__file__).resolve().parents[1]
 INF64, INF32 = 2047 << 52, 255 << 23
 
 
+# Relate the conversions of values to the tests on bits below. Both
+# directions refuse a NaN and an operand of the wrong width.
+HEADER = "import Base\nimport ./Bits.bend as B\nimport ./Semantics.bend as S\nimport ./FloatCast.bend as F\n" + "".join(f"""
+def ordered{n}(+bits: List<&2,Bool>,wide: {{B.width(bits) == {n}n : Nat}}) ->
+  {{S.ordered{n}(B.value(bits)) == Bool.not(S.nan_bits({frac}n,{exp}n,bits)) : Bool}}:
+  %wide : {{Bool.not(S.nan_bits({frac}n,{exp}n,B.digits(_,B.value(bits)))) == Bool.not(S.nan_bits({frac}n,{exp}n,bits)) : Bool}}
+  %Equal.sym(List<&2,Bool>,B.digits(B.width(bits),B.value(bits)),bits,F.reread(bits)) :
+    {{Bool.not(S.nan_bits({frac}n,{exp}n,_)) == Bool.not(S.nan_bits({frac}n,{exp}n,bits)) : Bool}}
+  {{==}}
+
+def guarded{n}(+x: Nat) ->
+  {{S.{convert}(S.f{n}(x)) == S.choose(S.bit(S.ordered{n}(x)),S.f{96-n}(S.{result}(x)),S.Fault{{}}) : S.Value}}:
+  {{==}}
+
+def width{n}(+x: Nat) -> {{S.{other}(S.f{n}(x)) == S.Fault{{}} : S.Value}}:
+  {{==}}
+""" for n, frac, exp, convert, result, other in [
+    (64, 52, 11, "demote", "demoted64", "promote"), (32, 23, 8, "promote", "promoted32", "demote")])
+
+
 def narrow(x):
     value, = struct.unpack("<d", x.to_bytes(8, "little"))
     return int.from_bytes(struct.pack("<I", struct.unpack("<I", ctypes.c_float(value))[0]), "little")
@@ -43,25 +63,25 @@ def bits(n, x):
 
 
 def compare(doubles, singles):
-    """Return the names of the conversions that Bend does not accept."""
+    """Return the number of claims and the first one that Bend does not accept."""
     claims = [(f"narrow{i}", "demote_bits", bits(64, x), bits(32, y)) for i, (x, y) in enumerate(doubles)]
     claims += [(f"widen{i}", "promote_bits", bits(32, x), bits(64, y)) for i, (x, y) in enumerate(singles)]
     # An infinity is ordered and any larger magnitude is not.
     for n, inf in (64, INF64), (32, INF32):
         for i, (x, ok) in enumerate([(0, True), (inf - 1, True), (inf, True), (inf + 1, False), (2*inf - 1 | inf, False)]):
             x &= (1 << (n-1)) - 1
-            claims += [(f"nan{n}_{i}{s}", f"nan_bits({'52n,11n' if n == 64 else '23n,8n'},", bits(n, x | s << (n-1)), ok)
+            claims += [(f"nan{n}_{i}{s}", f"nan_bits({'52n,11n' if n == 64 else '23n,8n'},", bits(n, x | s << (n-1)), not ok)
                        for s in (0, 1)]
-    source = "import Base\nimport ./Semantics.bend as S\n"
+    source = HEADER
     for name, function, given, wanted in claims:
         if isinstance(wanted, bool):
-            left, right, kind = f"S.{function}{given})", f"{not wanted}{{}}", "Bool"
+            left, right, kind = f"S.{function}{given})", f"{wanted}{{}}", "Bool"
         else:
             left, right, kind = f"S.{function}({given})", wanted, "List<&2,Bool>"
         source += f"\ndef {name}() -> {{{left} == {right} : {kind}}}:\n  {{==}}\n"
     with tempfile.TemporaryDirectory() as work:
-        for name in ("Signed", "Bits", "Semantics"):
-            shutil.copy(ROOT / "src" / f"{name}.bend", work)
+        for path in (ROOT / "src").glob("*.bend"):
+            shutil.copy(path, work)
         (Path(work) / "Cases.bend").write_text(source)
         run = subprocess.run(["bend", "Cases.bend", "--check-only"], cwd=work, capture_output=True, text=True)
     output = run.stdout + run.stderr
@@ -84,8 +104,8 @@ def check():
     assert compare([(x, y ^ 1)], [])[1] == "narrow0"
     x, y = singles[5]
     assert compare([], [(x, y ^ 1)])[1] == "widen0"
-    print("Checked", len(doubles), "narrowings,", len(singles), "widenings and",
-          count - len(doubles) - len(singles), "NaN tests against the hardware")
+    print("Checked", len(doubles), "narrowings,", len(singles), "widenings against the hardware and",
+          count - len(doubles) - len(singles), "NaN cases")
 
 
 if __name__ == "__main__":

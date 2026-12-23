@@ -1,8 +1,10 @@
 """Check the f32 round trip of float literals in the optimizer."""
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
+import tempfile
 
 import float_casts
 from branch_walks import check_examples
@@ -51,6 +53,29 @@ def examples(folder):
         (f"{rows},12n,2n", True, bits(0)), (f"{rows},13n,2n", True, bits(2)),
         (f"{rows},14n,2n", False, "S.Fault{}"),
     ])
+    nan_contract(folder)
+
+
+def nan_contract(folder):
+    """A NaN is admitted only for a built-in type other than f32."""
+    rows = "[" + ",".join(["[0n,0n,19n]"]*12 + ["[4n,0n,32n]", "[4n,0n,64n]"]) + "]"
+    terms = ["import Base", "import ./Semantics.bend as S", "import ./Goose.bend as G",
+             "import ./Capture.bend as C", "import ./Requires.bend as R"]
+    cases = (5, True), (10, False), (11, True), (12, False), (13, False)
+    for ty, allowed in cases:
+        terms.append(f"""
+def nan{ty}(+x: Nat,nan: {{S.ordered64(x) == False{{}} : Bool}}) ->
+  {{G.eval(R.entry(),C.inputs({rows},{ty}n,x),S.Exact{{}}) == S.bit({allowed}{{}}) : S.Value}}:
+  %Equal.sym(Bool,S.ordered64(x),False{{}},nan) :
+    {{S.choose(S.bit(_),S.bit(True{{}}),S.bit({allowed}{{}})) == S.bit({allowed}{{}}) : S.Value}}
+  {{==}}""")
+    with tempfile.TemporaryDirectory() as work:
+        case = Path(work) / "proof"
+        shutil.copytree(folder, case)
+        (case / "Nan.bend").write_text("\n".join(terms) + "\n")
+        run = subprocess.run(["bend", "Nan.bend", "--check-only"], cwd=case, capture_output=True, text=True)
+    assert run.returncode == 0 and "ALL PROOFS CHECK" in run.stdout, (run.stdout + run.stderr)[:2000]
+    print("Checked a NaN against", len(cases), "types")
 
 
 def check(folder):
