@@ -2347,8 +2347,8 @@ class Projection:
                 and loop["first"] == loop["third"] == loop["symbol"] == -1
                 and loop["next"] == (rest[0]["id"] if rest else -1), "expected a while loop over scalar locals")
         entry = self.functions[fn["id"]]
-        source, = [s for s, ty in zip(entry["slots"], entry["params"]) if ty == 12] or [None]
-        require(source is not None and entry.setdefault("span", source) == source, "expected one byte slice")
+        views = [s for s, ty in zip(entry["slots"], entry["params"]) if ty == 12]
+        require(len(views) == 1 and entry.setdefault("span", views[0]) == views[0], "expected one byte slice")
         walk_parameter(entry)
         entry["cursor_span"] = True
         test = self.term(guard["id"], scope)
