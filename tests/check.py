@@ -1241,7 +1241,9 @@ def compiler_runtime(name, folder):
         import array_argument
         array_argument.check(folder)
     elif name == "cc_zero_initializer":
-        import record_output
+        import emission_stack
+    emission_stack.verify()
+    import record_output
         record_output.check(folder)
     elif name in control_words.NAMES:
         control_words.check(folder)
