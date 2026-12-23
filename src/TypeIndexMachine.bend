@@ -9,6 +9,11 @@ import ./Signed.bend as Z
 import ./TypeHash.bend as T
 import ./Wasm.bend as W
 
+def arm(c: W.Code) -> W.Code:
+  match c:
+    case W.IfElse{a,b,t}: a
+    case _: W.End{}
+
 # The loops of type_index_sync and the code behind each of them.
 def main(+code: W.Code) -> W.Code:
   C.block(20n,code)
@@ -218,3 +223,42 @@ def all(+code: W.Code, f: W.Flow, +m: Nat, +limit: Nat) -> W.Flow:
 # Everything behind the outermost block.
 def ending(+code: W.Code, f: W.Flow, +m: Nat, +limit: Nat) -> S.Value:
   W.index_observe(all(C.after(21n,code),W.restore(W.EmptyStack{},W.leave(f)),m,limit))
+
+# The rebuild clears the buckets and fills x new ones.
+def start(+r: Nat, +old: W.Slot, x: W.Slot, y: W.Slot) -> W.Locals:
+  W.index_locals(W.Mutable{r,0n,old},x,y)
+
+def wiped(+a: List<&2,List<&2,Nat>>, +x: Nat, +d1: Nat, +h1: Nat, tail: W.Locals) -> W.Locals:
+  W.SetAt{4n,W.Limit{True{},0n},W.SetAt{13n,W.Frame{8n},W.SetAt{4n,W.Limit{True{},0n},W.SetAt{13n,W.Frame{0n},W.SetAt{12n,W.Frame{0n},
+    W.SetAt{11n,grown(68n,d1,h1,Nil{}),W.SetAt{12n,W.Enlarge{W.Start{68n}},W.SetAt{12n,W.Flag{False{}},W.SetAt{11n,grown(68n,d1,h1,a),tail}}}}}}}}}
+
+def sized(+x: Nat, tail: W.Locals) -> W.Locals:
+  W.SetAt{14n,W.Offset{x},W.SetAt{13n,W.Full32{0n},tail}}
+
+def missing(+x: Nat) -> Nat:
+  S.shortfall(0n,B.low(32n,x))
+
+def reserved(+k: Nat, tail: W.Locals) -> W.Locals:
+  W.SetAt{19n,W.Flag{False{}},W.SetAt{18n,W.Enlarge{W.NewEdge{68n,0n,k}},W.SetAt{17n,W.Enlarge{W.Edge{68n,16n,0n}},W.SetAt{16n,W.Enlarge{W.Arena{68n}},
+    W.SetAt{3n,W.Enlarge{W.MissingBytes{k,16n}},W.SetAt{15n,W.Enlarge{W.Missing{k}},tail}}}}}}
+
+def filler() -> W.Slot:
+  W.Enlarge{W.Filled{0n,16n,[S.Ones{64n},S.Ones{64n}]}}
+
+def copying(+k: Nat, tail: W.Locals) -> W.Locals:
+  W.SetAt{15n,W.Enlarge{W.FillBound{}},W.SetAt{21n,W.Unknown{},W.SetAt{20n,W.Unknown{},reserved(k,tail)}}}
+
+def copy(+code: W.Code) -> W.Code:
+  C.body(C.block(40n,arm(C.after(125n,rebuild(code)))))
+
+def filled(left: Nat, +code: W.Code, +k: Nat, +tail: W.Locals, +m: Nat) -> S.Value:
+  W.index_fill_steps(left,copy(code),19n,copying(k,tail),68n,16n,frame(),filler(),m)
+
+def relinking(+n: Nat, +k: Nat, tail: W.Locals) -> W.Locals:
+  W.SetAt{4n,W.Long{n},W.SetAt{3n,W.Long{0n},W.SetAt{21n,W.Unknown{},W.SetAt{20n,W.Unknown{},W.SetAt{19n,W.Unknown{},reserved(k,tail)}}}}}
+
+# All rows are filled before the new length is published.
+def refilled(+k: Nat, +size: Nat, +fill: S.Value, f: W.Flow) -> W.Flow:
+  +count = S.rows(W.table_rows(fill))
+  W.Fork{Nat.is_gt(size,0n),checked(3n,W.Fork{False{},W.Trap{},checked(1n,W.Fork{False{},W.Trap{},checked(2n,
+    W.Fork{W.has_table(fill),W.Fork{Bool.and(Nat.is_eq(k,k),Nat.is_eq(k,count)),W.Fork{Nat.is_eq(size,count),checked(5n,f),W.Trap{}},W.Trap{}},W.Trap{}})})}),W.Trap{}}

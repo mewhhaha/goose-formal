@@ -21,14 +21,16 @@ def identity(+policy: S.Policy, +k: S.Value, +e: S.Value, +c: S.Value, +f: S.Val
   S.bind(S.binary(S.BitXor{64n},policy,h,S.apply(~S.shr,h,S.word(29n))), +h =>
     S.checked_signed(policy,63n,S.apply(~S.shr,h,S.word(1n)))))))))))))))
 
-def hash(+policy: S.Policy, +r: S.Value, +i: S.Value) -> S.Value:
-  +t = S.apply(~S.index,S.member(r,5n),i)
+def key(+policy: S.Policy, +t: S.Value) -> S.Value:
   +k = S.member(t,0n)
   +e = S.member(t,1n)
   +c = S.member(t,2n)
   +f = S.member(t,5n)
   +d = S.member(t,3n)
-  S.seq(r,S.seq(i,S.seq(t,S.seq(k,S.seq(e,S.seq(c,S.seq(f,S.seq(d,identity(policy,k,e,c,f,d)))))))))
+  S.seq(t,S.seq(k,S.seq(e,S.seq(c,S.seq(f,S.seq(d,identity(policy,k,e,c,f,d)))))))
+
+def hash(+policy: S.Policy, +r: S.Value, +i: S.Value) -> S.Value:
+  S.seq(r,S.seq(i,key(policy,S.apply(~S.index,S.member(r,5n),i))))
 
 def next(+policy: S.Policy, i: S.Value) -> S.Value:
   S.calculate(S.Plus{},False{},policy,i,S.word(1n))
