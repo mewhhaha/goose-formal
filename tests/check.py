@@ -3950,9 +3950,11 @@ def core_checks(work):
     import root_writer
     import defaults
     import forged_operands
+    import private_loops
     wasm_immediates.check(work)
     wasm_control.check(work)
     forged_operands.check(work)
+    private_loops.verify()
     select = work / "select"
     shutil.copytree(ROOT / "examples/select", select)
     mistranslation(work, verify(select / "select.goose", "select", select))
