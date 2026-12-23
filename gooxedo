@@ -156,7 +156,9 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "ZeroLayoutSource.bend", "ZeroLayoutMachine.bend",
                      "ChildWalk.bend", "ChildFrame.bend", "ForPathSource.bend", "ForPathMachine.bend",
                      "ReachedSource.bend", "ReachedMachine.bend",
-                     "WideCastSource.bend", "WideCastMachine.bend",
+                     "WideCast.bend", "WideCastDecision.bend", "WideCastSource.bend", "WideCastMachine.bend",
+                     "IndexKey.bend", "IndexKeyChoice.bend", "IndexKeyMachine.bend", "IndexKeyMember.bend",
+                     "IndexKeySource.bend", "IndexKeyModel.bend", "IndexKeyTranslation.bend", "IndexKeySafety.bend",
                      "FunctionCutoffSource.bend", "FunctionCutoffMachine.bend",
                      "NSName.bend", "TokenRanges.bend", "NSAliasSource.bend",
                      "NameExecution.bend",
@@ -574,7 +576,7 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
             if captured.tables:
                 shutil.copyfile(ROOT / "src/Tables.bend", folder / "Tables.bend")
                 modules["Verify.bend"] = "import ./Tables.bend as Tables\n" + modules["Verify.bend"]
-            if not captured.results:
+            if not captured.results or captured.receiver is not None:
                 for name in ("RecordWrite.bend", "Store.bend", "Write.bend"):
                     shutil.copyfile(ROOT / "src" / name, folder / name)
                 modules["Verify.bend"] = "import ./RecordWrite.bend as RecordWrite\n" + modules["Verify.bend"]
@@ -781,7 +783,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 f"{endpoints} Endpoint storage, receiver, table data, allocator metadata and scratch "
                 "are pairwise disjoint. The table header is disjoint from the payload and endpoints. "
                 "The result pairs the complete table with the final endpoint values in declaration order.")
-        elif not captured.results and len(captured.records) > 1:
+        elif (not captured.results or captured.receiver is not None) and len(captured.records) > 1:
             if captured.receiver is None:
                 writable, = [i for i, r in enumerate(captured.records, 1) if not r["name"].startswith("const ")]
             else:
@@ -789,7 +791,12 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             receipt["assumptions"].append(
                 f"Record parameter {writable} is writable and disjoint from every other input, "
                 "including the headers and contents of any observed tables. "
-                "The result is the final projection of that record.")
+                + ("The result pairs the Boolean answer with the final projection of that record."
+                   if captured.results else "The result is the final projection of that record."))
+        elif captured.receiver is not None:
+            receipt["assumptions"].append(
+                "The referenced record is exclusive and disjoint from all other inputs. "
+                "The result pairs the Boolean answer with the final projection of that record.")
         elif captured.evidence["functions"][0].get("guarded_push"):
             receipt["assumptions"].append(
                 "The exclusive record stores disjoint array references. Only its append destination "

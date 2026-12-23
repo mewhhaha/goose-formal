@@ -588,7 +588,7 @@ class Target:
             locals_ = f"W.FlagAt{{{a & 127}n, {a >> 7 & 127}n, {a >> 14}n, p{i}, {locals_}}}"
         first = 0
         for index, layout in enumerate(capture.records):
-            writable = (not capture.results and not capture.emission and not capture.evidence["functions"][0].get("guarded_push")
+            writable = ((not capture.results or capture.receiver is not None) and not capture.emission and not capture.evidence["functions"][0].get("guarded_push")
                         and not (capture.link and index == 0) and (capture.revision is None or capture.slice_edit)
                         and capture.receiver in (None, index)
                         and not layout["name"].startswith("const "))

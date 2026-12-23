@@ -2,7 +2,7 @@ import Base
 import ./Semantics.bend as S
 import ./Signed.bend as Z
 import ./Cursor32.bend as D
-import ./LAWS.bend as L
+import ./WideCast.bend as L
 import ./Wasm.bend as W
 import ./Query.bend as Q
 import ./Iteration.bend as I

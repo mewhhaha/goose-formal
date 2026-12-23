@@ -267,14 +267,19 @@ def condition(expr, args):
         hi, right = link_column(args, expr[1], expr[3])
         require(left == right == ("True",), "valid-views expects two signed i32 columns")
         return "bit", ("G.ValidViews", *table[1:], lo, hi, data[2])
-    if op in ("earlier", "acyclic", "follow", "linked-rows", "guarded-rows", "search-via"):
-        arity = {"earlier": 3, "linked-rows": 6, "guarded-rows": 7, "search-via": 7}.get(op, 5)
+    if op in ("earlier", "rows-within", "acyclic", "follow", "linked-rows", "guarded-rows", "search-via"):
+        arity = {"earlier": 3, "rows-within": 4, "linked-rows": 6, "guarded-rows": 7, "search-via": 7}.get(op, 5)
         require(len(expr) == arity, f"wrong operand count for {op}")
         domain, table = condition(expr[1], args)
         require(domain == "table" and table[0] == "G.Member", f"{op} expects an observed table")
         column = link_column(args, expr[1], expr[2])
         if op == "earlier":
             return "bit", ("G.Earlier", *table[1:], *column)
+        if op == "rows-within":
+            target_kind, target = condition(expr[3], args)
+            require(target_kind == "table" and target[0] == "G.Member",
+                    "rows-within expects an observed target table")
+            return "bit", ("G.RowsWithin", *table[1:], *column, *target[1:])
         kind, start = condition(expr[3], args)
         require(kind in ("i32", "i64"), f"{op} expects a signed start index")
         if kind == "i32":
@@ -501,6 +506,8 @@ def describe(expr):
         return f"valid_views({tab}.{lo}, {tab}.{hi}, {data})"
     if op == "earlier":
         return f"earlier({operands[0]}.{operands[1]})"
+    if op == "rows-within":
+        return f"rows_within({operands[0]}.{operands[1]}, {operands[2]})"
     if op == "cell":
         return f"{operands[0]}[{operands[1]}].{operands[2]}"
     if op == "byte":
@@ -597,7 +604,8 @@ def return_value(expr, capture, index=0):
     root = capture["functions"][index]
     slots = {p["slot"]: p for p in capture["symbols"].values()}
     params = [slots[i] for i in root["slots"]]
-    require(not root.get("reference") and root.get("revision") is None and len(root["results"]) == 1,
+    require(not root.get("reference") and root.get("revision") is None
+            and root.get("receiver") is None and len(root["results"]) == 1,
             "returns expects one scalar result without updated receiver state")
     result = root["results"][0]
     kind, term = condition(expr, argument_types(root, params, capture))

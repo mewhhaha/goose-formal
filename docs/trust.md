@@ -531,6 +531,17 @@ a local holds the old value of a destination field. The first store
 changes the destination while the local keeps that old value. A taken
 return commits the writes on that path and skips the later table read.
 
+A Boolean query can also publish its findings in scalar fields of one
+exclusive record. Its result pairs the returned flag with the final
+projection of that record, at every exit. The [answer examples](../examples/record_answers)
+show a guard that reads a field after its store, an early return that
+leaves later fields alone and a caller that returns the callee's answer.
+The [index key](../examples/optimizer/index-key/LAWS.bend) uses the same
+form with three helpers and two loops. The published record cannot hold
+an observed table. A call to such a query is accepted only as the whole
+returned value of a caller that publishes into the same record. Using
+the answer inside a condition is outside this model.
+
 The external caller must supply live, correctly typed records with
 disjoint storage. After replay, `checkRecordOutput` in
 [receiver.mjs](../tools/receiver.mjs) takes the receipt, Wasm memory,

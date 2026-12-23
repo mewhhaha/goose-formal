@@ -15,6 +15,7 @@ import { checkRowPush } from "./row_push.mjs";
 import { declDiverges, guardedWalk, initializer, lifetimeWalk } from "./narrow_walks.mjs";
 import { arrayDisjoint, codegenQuery } from "./codegen_queries.mjs";
 import { receiverQueries } from "./receiver_queries.mjs";
+import { indexKey, recordAnswers } from "./record_answers.mjs";
 import { scanPatch } from "./scan_patch.mjs";
 import { byteCursor } from "./byte_cursor.mjs";
 import { cacheRound, typeHash } from "./cache_round.mjs";
@@ -3286,6 +3287,10 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   assert.throws(() => call(p, 3n, 0, 1), /unreachable|unexpected import call/);
 } else if (name === "select_key" || name === "update_key") {
   receiverQueries(name, call, instance.exports.memory, signature, wasm);
+} else if (name === "publish_key" || name === "relay_key") {
+  recordAnswers(name, call, instance.exports.memory, signature, wasm);
+} else if (name === "opt_index_key_into") {
+  indexKey(call, instance.exports.memory, programTables, signature, wasm);
 } else if (name === "cg_scan_patch" || name === "cg_scan_print_root") {
   scanPatch(name, call, instance.exports.memory, signature, wasm);
 } else if (name === "cc_image_type" || name === "cc_variable_enum_image") {

@@ -207,6 +207,11 @@ def record_output(function):
     return selected
 
 
+def publishes(function):
+    """A Boolean query that returns its answer with one updated scalar record."""
+    return "receiver" in function and function["results"] == [1]
+
+
 def walk_parameter(function):
     """Find the projected table or direct slice supplying a terminal walk's budget."""
     if "span" in function:
@@ -382,8 +387,11 @@ class Capture:
         if "span" in self.evidence["functions"][0]:
             return f"W.span({args}, {bound}n)"
         if self.embedded:
-            require(bound is None, "unexpected walk in an embedded record update")
+            require(bound is None and not publishes(self.evidence["functions"][0]),
+                    "unexpected walk or answer in an embedded record update")
             return f"S.put({self.embedded['ordinal']}n, W.run({args}), S.blank())"
+        if publishes(self.evidence["functions"][0]):
+            return f"W.walk_answer({args}, p{bound})" if bound is not None else f"W.run_answer({args})"
         return f"W.walk({args}, p{bound})" if bound is not None else f"W.run({args})"
 
     def rows_json(self):
@@ -448,7 +456,8 @@ class Capture:
 
     @property
     def predicate(self):
-        return not self.reference and not self.word_cell and self.revision is None and self.results == [1]
+        return (not self.reference and not self.word_cell and self.revision is None and self.receiver is None
+                and self.results == [1])
 
     @property
     def records(self):
@@ -1638,6 +1647,13 @@ class Projection:
                 if None in edited or any(f["table"]["mode"] == "mutable" for f in tables):
                     require(len(tables) == 1 and tables[0]["table"]["mode"] == "mutable",
                             "scalar edits require a single writable record slice")
+        elif (projected and results == [1]
+              and (owner := self.answer_owner(statements, params[:len(references)])) is not None):
+            require(row(self.types, references[owner]["id"])["flags"] == 0, "expected a writable record")
+            entry["receiver"] = owner
+            tree = self.answer(fn, statements, scope, slots[owner], None)
+            require(all("table" not in f for f in references[owner]["observed"]),
+                    "table access through a published record")
         elif writer and (buf["element"] != 6 or
                          (len(statements) == 1 and statements[0]["kind"] == 33 and statements[0]["first"] >= 0
                           and row(self.nodes, statements[0]["first"])["kind"] == 28)):
@@ -2361,6 +2377,97 @@ class Projection:
             prefixes.append(f"G.Let{{{local}n, {value},")
         return statements[-1:]
 
+    def answer_owner(self, statements, params):
+        """Find the record assigned directly by a Boolean query.
+
+        This only selects the return shape. answer() still checks every
+        statement, including that each write goes to this record.
+        """
+        symbols = [p["symbol"] for p in params]
+        todo, owners = list(statements), set()
+        while todo:
+            n = todo.pop()
+            if n["kind"] == 11:
+                todo.extend(chain(self.nodes, n["first"]))
+            elif n["kind"] == 27:
+                todo.extend(row(self.nodes, n[k]) for k in ("right", "third") if n[k] >= 0)
+            elif n["kind"] == 36 and (field := row(self.nodes, n["left"]))["kind"] == 21:
+                base = row(self.nodes, field["left"])
+                if base["kind"] == 18 and base["integer"] == 23:
+                    name = row(self.nodes, base["left"])
+                    if name["kind"] == 17 and name["symbol"] in symbols:
+                        owners.add(symbols.index(name["symbol"]))
+        require(len(owners) <= 1, "expected one writable record")
+        return owners.pop() if owners else None
+
+    def answer(self, fn, statements, scope, slot, after):
+        """Pair the result of every exit with the record version it reached.
+
+        A guard that falls off its block continues with the statements after
+        it. Those are captured once in the outer scope and passed as `after`.
+        """
+        if not statements:
+            require(after is not None, "missing return")
+            return after
+        n, *rest = statements
+        token = self.record(n)
+        require(n["coerced_type"] == n["captures"] == -1, "expected a plain statement")
+        if n["kind"] == 33:
+            values = list(chain(self.nodes, n["first"]))
+            require(not rest and n["symbol"] == fn["symbol"] and [v["type_id"] for v in values] == [1],
+                    "expected one final Boolean result")
+            value = values[0]
+            if value["kind"] == 20 and value["symbol"] >= 0:
+                decl = row(self.symbols, value["symbol"])["node"]
+                target = self.functions.get(decl)
+                if target is None and decl >= 0 and row(self.nodes, decl)["kind"] == 3 \
+                        and not row(self.nodes, decl)["flags"] & 8:
+                    target = self.function(row(self.nodes, decl))
+                if target and publishes(target):
+                    self.record(value)
+                    require(value["coerced_type"] == value["captures"] == -1, "unexpected query conversion")
+                    self.same_receiver(list(chain(self.nodes, value["first"])), target, scope, slot)
+                    return f"G.Return{{{self.call(value, scope, effect=True)}}}"
+            return f"G.Return{{G.Pair{{{self.term(value['id'], scope)}, G.Name{{{slot}n}}}}}}"
+        if n["kind"] == 10:
+            require(n["type_id"] in TYPES and n["type_id"] != 12 and not n["flags"] & (1 | 1 << 23)
+                    and row(self.nodes, n["right"])["type_id"] == n["type_id"],
+                    "expected an immutable scalar without conversion")
+            value = self.term(n["right"], scope)
+            local = self.bind(fn, n, 10, scope)
+            return f"G.Let{{{local}n, {value},\n    {self.answer(fn, rest, scope, slot, after)}}}"
+        require(n["type_id"] == 0, "unsupported statement in a Boolean query")
+        if n["kind"] == 27:
+            block = row(self.nodes, n["right"])
+            require(token["text"] == "if" and n["third"] == -1 and block["kind"] == 11
+                    and row(self.nodes, n["left"])["type_id"] == 1,
+                    "expected a guard without an alternative")
+            guard = self.term(n["left"], scope)
+            self.record(block)
+            tail = self.answer(fn, rest, set(scope), slot, after)
+            body = self.answer(fn, list(chain(self.nodes, block["first"])), set(scope), slot, tail)
+            return f"G.If{{{guard},\n    {body},\n    {tail}}}"
+        require(n["kind"] == 36 and token["text"] == "=" and n["integer"] == token["kind"]
+                and n["symbol"] == -1, "expected a plain field assignment")
+        field, rhs = row(self.nodes, n["left"]), row(self.nodes, n["right"])
+        base, key, projected = self.member(field, scope)
+        require(base == slot and projected, "write outside the returned record")
+        value = self.term(rhs["id"], scope)
+        if (rhs["type_id"], field["type_id"]) == (4, 5):
+            value = f"G.Widen32{{{value}}}"
+        else:
+            require(rhs["type_id"] == field["type_id"], "assignment conversion")
+        return (f"G.Let{{{slot}n, G.Update{{{slot}n, {key}n, {value}}},\n    "
+                f"{self.answer(fn, rest, scope, slot, after)}}}")
+
+    def same_receiver(self, args, callee, scope, slot):
+        """The updated record must be passed on, and only once."""
+        owner = record_output(callee)
+        require(owner < len(args) and self.ref_name(args[owner], scope)[0] == slot,
+                "update must reborrow the same receiver")
+        for i, arg in enumerate(args[:len(projected_records(callee))]):
+            require(i == owner or self.ref_name(arg, scope)[0] != slot, "update aliases another argument")
+
     def edit_block(self, actions, scope, slot):
         require(actions, "empty record branch")
         parts = [self.edit_action(a, scope, slot) for a in actions]
@@ -2433,15 +2540,15 @@ class Projection:
             args = list(chain(self.nodes, n["first"]))
             owner = record_output(callee)
             inner = None
-            if args[owner]["kind"] == 18:
+            if owner < len(args) and args[owner]["kind"] == 18:
                 actual, inner, _ = self.embedded_record(args[owner], scope)
                 require(callee.get("revision") is None, "expected scalar updates of an embedded record")
+                require(actual == slot, "update must reborrow the same receiver")
+                for i, arg in enumerate(args[:len(projected_records(callee))]):
+                    require(i == owner or self.ref_name(arg, scope)[0] != actual,
+                            "update aliases another argument")
             else:
-                actual, _ = self.ref_name(args[owner], scope)
-            require(actual == slot, "update must reborrow the same receiver")
-            for i, arg in enumerate(args[:len(projected_records(callee))]):
-                require(i == owner or self.ref_name(arg, scope)[0] != actual,
-                        "update aliases another argument")
+                self.same_receiver(args, callee, scope, slot)
             self.edits.setdefault(slot, set()).add(callee.get("revision"))
             if inner is not None:
                 # Put the callee's record back. The parent keeps every other field.
@@ -5087,7 +5194,8 @@ class Projection:
             target = self.function(fn, stream=output)
         require(bool(target.get("output")) == output, "unobserved or missing output trace")
         require(not target.get("emission"), "nested record emission")
-        require(bool(target["reference"] or "word_cell" in target or not target["results"]) == effect, "call effect mismatch")
+        require(bool(target["reference"] or "word_cell" in target or not target["results"] or publishes(target)) == effect,
+                "call effect mismatch")
         revision = target.get("revision") if recursive is None else None
         if paired:
             require(revision is not None and target["results"] in ([1], [5]), "missing query effect")

@@ -881,6 +881,7 @@
   {"function": "life_for_path", "module": "checker_lifetimes.goose", "proofs": "lifetimes/for-path", "contracts": "lifetimes/for-path/conditions.json"},
   {"function": "life_reached", "module": "checker_lifetimes.goose", "proofs": "lifetimes/reached", "contracts": "lifetimes/reached/conditions.json"},
   {"function": "opt_unwrap_wide_cast", "module": "optimizer.goose", "proofs": "tables/wide-cast", "contracts": "tables/wide-cast/conditions.json"},
+  {"function": "opt_index_key_into", "module": "optimizer.goose", "proofs": "optimizer/index-key", "contracts": "optimizer/index-key/conditions.json"},
   {"function": "check_function_cutoff", "module": "checker.goose", "proofs": "tables/function-cutoff", "contracts": "tables/function-cutoff/conditions.json"},
   {"function": "parse_find_ns_alias", "module": "parser.goose", "proofs": "parser/ns-alias", "contracts": "parser/ns-alias/conditions.json"},
   {"function": "life_next_live", "module": "checker_lifetimes.goose", "proofs": "bitmap/scan", "contracts": "bitmap/scan/live.json"},

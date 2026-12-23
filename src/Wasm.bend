@@ -3528,6 +3528,31 @@ def revision_result(f: Flow, +key: Nat, +record: S.Value) -> S.Value:
       S.choose(S.bit(b),revision_result(yes,key,record),revision_result(no,key,record))
     case _: S.Fault{}
 
+# A Boolean query can publish into scalar fields of one exclusive
+# record. Pair its answer with the whole record at the same exit.
+# The original global must have been restored, as in observe.
+def claim(stack: Stack, state: State) -> S.Value:
+  match stack state:
+    case Push{Flag{b},EmptyStack{}} Editing{Saved{},fields}:
+      S.apply(~S.pair,S.bit(b),snapshot(fields))
+    case _ _: S.Fault{}
+
+def observe_answer(f: Flow) -> S.Value:
+  match f:
+    case Run{ls,stack,state}: claim(returned(stack),state)
+    case Fork{b,yes,no}: S.choose(S.bit(b),observe_answer(yes),observe_answer(no))
+    case _: S.Fault{}
+
+def answer_in(+code: Code, +ls: Locals, m: Nat, limit: Nat) -> S.Value:
+  start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
+  observe_answer(limited_in(code,start,m,limit,allowance(code)))
+
+def run_answer(code: Code, ls: Locals, m: Nat) -> S.Value:
+  answer_in(code,ls,m,10n)
+
+def walk_answer(code: Code, ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>) -> S.Value:
+  answer_in(code,ls,m,1n+S.rows(table))
+
 # A recursive table query uses the ordinary machine, including the
 # full caller frame and every linked helper. Instantiate just the direct
 # self call at smaller depth. Empty approximants always trap.

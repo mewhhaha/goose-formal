@@ -567,6 +567,23 @@ An acyclic table with a forward link can fail this condition, even if a
 particular lookup would stop immediately. The proof does not establish
 how the compiler builds these tables.
 
+### Rows in a second table
+
+`rows-within` also checks **every row** of the projected table. The
+named signed i32 or i64 column must be negative or less than the number
+of rows in the target table. It gives no order, so links of a table
+into itself can still form a cycle.
+
+```json
+["rows-within", ["field", "p", "symbols"], "type_id", ["field", "p", "types"]]
+```
+
+Use it when the function finds the row by a rule that the condition
+language cannot express. The [index key](../examples/optimizer/index-key)
+reads the type of a symbol after two walks over the nodes. If a chain
+of links gives the row, prefer `guarded-rows`, which leaves the rows
+outside the chain unrestricted.
+
 ### Paths in either direction
 
 The [type resolution contract](../examples/tables/resolve/conditions.json)
@@ -1446,6 +1463,7 @@ a parameter or a JSON array with the operation first.
 | `["linear-table", slots, rows]` | The [slot array](../examples/tables/probe) has a power-of-two length below 2^63, contains a zero, and every entry is a nonnegative i32 no larger than the row count |
 | `["bitmap", data, summary, after]` | [Consistent bitmap arrays and a valid signed cursor](#bitmap-scans) |
 | `["earlier", table, column]` | Every signed link is negative or points to a strictly earlier row |
+| `["rows-within", table, column, target]` | [Every signed link](#rows-in-a-second-table) is negative or names a row of the target table |
 | `["acyclic", table, column, start, test]` | [The selected path](#paths-in-either-direction) stays in bounds and never repeats |
 | `["follow", table, column, start, test]` | Signed i64 endpoint for a [row test](#paths-in-either-direction). A missing row or a continuing cycle faults. |
 | `["ranked-layout", types, nodes, key, containers, links, padding]` | Bounded [recursive field and type paths](#ranked-layouts), independent of memo contents. |

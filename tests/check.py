@@ -1353,6 +1353,9 @@ def compiler_runtime(name, folder):
     elif name == "opt_pool_path":
         import record_transfer
         record_transfer.pool_path(folder)
+    elif name == "opt_index_key_into":
+        import record_answers
+        record_answers.index_key(folder)
     elif name in ("check_place_root", "check_reference_kind", "append_child"):
         node_walks.check(folder)
     elif name in ("operation_field_operand", "operation_array_operand"):
@@ -3880,6 +3883,7 @@ def core_checks(work):
     import table_roles
     import record_transfer
     import hash_type
+    import record_answers
     import defaults
     wasm_immediates.check(work)
     wasm_control.check(work)
@@ -3908,6 +3912,7 @@ def core_checks(work):
     table_roles.verify()
     record_transfer.verify(work, GOOSEW)
     hash_type.embedded()
+    record_answers.verify(work, GOOSEW)
     defaults.verify()
 
 
