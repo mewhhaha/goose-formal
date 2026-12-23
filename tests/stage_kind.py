@@ -217,6 +217,15 @@ def audit_class_one(terms):
     modulecheck.same(terms["stage__class__one"].splitlines()[0], expected, "class-one result and rows")
 
 
+def audit_fixed_image(terms):
+    assert {"fixed__lookup", "fixed__calls"} <= terms.keys()
+    for name, initial in (("fixed__miss", 17), ("fixed__hit", 21)):
+        before = f"(fixed__rows {kernel.nat(initial)})"
+        after = f"(fixed__rows {kernel.nat(21)})"
+        expected = f"{name} : (witness +{before} +{kernel.nat(1)} +{kernel.nat(0)} +{after}) ="
+        modulecheck.same(terms[name].splitlines()[0], expected, "fixed image result and rows")
+
+
 def audit(cap, targets, profiles, paths, work, files, rules):
     book = (work / "Proof.bendtt").read_text()
     sig = {k: getattr(cap, k) for k in ("parameters", "results", "memory", "reference",
@@ -224,6 +233,7 @@ def audit(cap, targets, profiles, paths, work, files, rules):
     kernel.audit_tree(book, cap.modules()["Capture.bend"], cap.evidence["functions"])
     terms = reference.declarations(book)
     audit_class_one(terms)
+    audit_fixed_image(terms)
     assert {"linked", "recheck", "miss", "grow", "shrink", "cached", "image", "missing",
             "cut", "reread", "changed", "stale",
             "kind__locals", "grow__locals", "link__scan", "forwarded", "delivered",
