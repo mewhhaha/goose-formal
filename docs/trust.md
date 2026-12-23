@@ -712,6 +712,31 @@ independently encoded instructions and events. The [rejection
 tests](../tests/emission_calls.py) change operands, opcodes, destinations
 and the order of calls.
 
+### Passing a growing array
+
+A parameter such as `const u8[>..]&` or `Row[>..]&` holds the address of
+the array's 24-byte header, not of its elements. Both projections treat it
+as a borrowed record whose only field is that array, at offset zero. The
+rules for a [table inside a borrowed record](#saved-indices-and-table-updates)
+then cover its length, its element reads and its header loads.
+
+[`life_set_kept`](../examples/lifetimes/kept/LAWS.bend) is the first
+example. The kernel rebuilds this one-field record from the archived
+reference and array types and rejects any other size, offset or element
+type. The array may only be read or passed on to a helper that reads it.
+A void function that starts with a `u8[>..]&` still treats it as an output
+buffer, and pushes, stores and resizes through an array parameter are not
+covered here. The model assumes a valid header and live elements, as it
+does for an array stored in a record. When the function also writes to a
+record, that record must not overlap the header or the elements. Goose
+does not enforce this: `f(rows[0], rows, i)` compiles, but it is outside
+the proof. The receipt lists the assumption.
+
+The [rejection tests](../tests/array_argument.py) change the evidence, the
+initial state and the compiled code. The [runtime
+tests](../tests/array_argument.mjs) compare the real function with an
+independent reference on empty and long arrays and on sets out of range.
+
 ### Updating one of several records
 
 The [record transfer examples](../examples/record_transfer) have more

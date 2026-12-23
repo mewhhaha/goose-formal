@@ -633,6 +633,21 @@ reads the type of a symbol after two walks over the nodes. If a chain
 of links gives the row, prefer `guarded-rows`, which leaves the rows
 outside the chain unrestricted.
 
+### Runs of rows
+
+[`life_effect_recursive`](../examples/tables/effect/conditions.json)
+looks up a root in a set. The set names a run of another table by its
+first row and a count.
+
+```json
+["valid-runs", ["field", "l", "sets"], "first", "count", ["field", "l", "alts"]]
+```
+
+`valid-runs` checks every row of the first table. Both columns must be
+i32. The count must be zero, or neither column may be negative and
+`first + count` must be at most the number of rows in the last table. A
+row with a zero count can have any first row.
+
 ### Lists of children
 
 [`validation_contains_binding`](../examples/tables/nested/conditions.json)
@@ -1144,6 +1159,26 @@ rows as node rows. It is sufficient, not necessary.
 ```sh
 d=examples/receiver_walk
 ./gooxedo batch "$d/walk.goose" "$d/plan.json" --wasm -O2 --complete --check-calls
+```
+
+### A query in a condition beside a second record
+
+A void function can test a query that writes its first record and then
+write another record in the chosen branch. The model and the captured
+source run the condition once. They bind its answer and the updated
+record before either branch, and every later read uses that record. The
+arguments of the query, including calls that only read, finish first.
+
+[`enter`](../examples/condition_effects/enter.goose) follows a link in
+the condition, marks that row and then writes a second struct. Its
+[laws](../examples/condition_effects/enter/LAWS.bend) give both records.
+They also show that a row linked to itself reads back the mark, which a
+stale receiver would miss. The kernel audit refuses a loop in any
+function that writes one of the records, including the query.
+
+```sh
+d=examples/condition_effects
+./gooxedo batch "$d/enter.goose" "$d/plan.json" --wasm -O2 --complete --check-calls
 ```
 
 ### A recursive query inside a cache write
@@ -1794,6 +1829,7 @@ a parameter or a JSON array with the operation first.
 | `["bitmap", data, summary, after]` | [Consistent bitmap arrays and a valid signed cursor](#bitmap-scans) |
 | `["earlier", table, column]` | Every signed link is negative or points to a strictly earlier row |
 | `["rows-within", table, column, target]` | [Every signed link](#rows-in-a-second-table) is negative or names a row of the target table |
+| `["valid-runs", table, first, count, target]` | Each row names an empty run or a [run of rows](#runs-of-rows) inside the target table |
 | `["child-lists", table, first, next, [column, ...]]` | Every row has a finite list of children, and each other child is negative or a row |
 | `["along", key, table, test, check, step]` | [Each step of a walk](#a-condition-on-every-step-of-a-walk) that starts at the key meets `check` while `test` holds |
 | `["acyclic", table, column, start, test]` | [The selected path](#paths-in-either-direction) stays in bounds and never repeats |

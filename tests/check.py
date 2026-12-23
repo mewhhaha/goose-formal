@@ -1226,6 +1226,9 @@ def compiler_runtime(name, folder):
         assert record["checks"]["encoded_callees_sha256"] == {"3069": holder_cell.RESOLVER}
         assert target["calls"] == [[3069, 2]] * 7
         holder_cell.controls(cap, record, path)
+    elif name == "life_set_kept":
+        import array_argument
+        array_argument.check(folder)
     elif name in control_words.NAMES:
         control_words.check(folder)
     elif name == "cg_ws_pack_hflags":
@@ -1315,6 +1318,9 @@ def compiler_runtime(name, folder):
     elif name == "validation_fresh_local":
         import nested_entry
         nested_entry.check(folder)
+    elif name in ("life_find", "life_effect_recursive"):
+        import nested_scans
+        nested_scans.check(folder)
     elif name == "cc_region_width":
         import region_capture
         import region_conditions
@@ -3997,11 +4003,14 @@ def core_checks(work):
     import hash_type
     import record_answers
     import root_writer
+    import condition_effects
     import defaults
     import forged_operands
+    import private_loops
     wasm_immediates.check(work)
     wasm_control.check(work)
     forged_operands.check(work)
+    private_loops.verify()
     select = work / "select"
     shutil.copytree(ROOT / "examples/select", select)
     mistranslation(work, verify(select / "select.goose", "select", select))
@@ -4033,6 +4042,7 @@ def core_checks(work):
     table_budgets.verify(GOOSEW)
     record_transfer.verify(work, GOOSEW)
     scan_flags.examples()
+    condition_effects.verify()
     scan_flags.unsupported(work, GOOSEW)
     hash_type.embedded()
     record_answers.verify(work, GOOSEW)
@@ -4126,6 +4136,8 @@ def writer_checks(work):
     nested_calls.fixture(GOOSEW)
     import nested_entry
     nested_entry.fixture()
+    import nested_scans
+    nested_scans.fixture(GOOSEW)
     checked_casts(work)
     import list_links
     list_links.fixture(work)
