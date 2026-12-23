@@ -10,6 +10,7 @@ import ./Unwrap.bend as U
 import ./UnwrapCalls.bend as H
 import ./ArrayPath.bend as A
 import ./ArrayPathModel.bend as Q
+import ./ArrayPathValue.bend as V
 import ./ArrayPathTranslation.bend as T
 
 # The caller with a test of the callee's condition before each walk.
@@ -111,5 +112,5 @@ def calls(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +zs: List<&2,L
   %Equal.sym(S.Value,G.eval(C.tree(),C.inputs(xs,ys,zs,fs,a,b,c,i),S.Exact{}),out,T.source(xs,ys,zs,fs,a,b,c,i,S.Exact{})) :
     {G.eval(tree(),C.inputs(xs,ys,zs,fs,a,b,c,i),S.Exact{}) == _ : S.Value}
   %T.inputs(xs,ys,zs,fs,a,b,c,i) : {G.eval(tree(),_,S.Exact{}) == out : S.Value}
-  checked(xs,ys,zs,Q.facts(fs),Q.state(a,b,c),i,x,out,U.deref(n,xs,i),T.started(xs,ys,zs,i),
-    T.continued(xs,ys,zs,fs,a,b,c,i,x,out,Q.joined(xs,ys,zs,fs,a,b,c,i)))
+  checked(xs,ys,zs,V.facts(fs),V.state(a,b,c),i,x,out,U.deref(n,xs,i),T.started(xs,ys,zs,i),
+    T.continued(xs,ys,zs,fs,a,b,c,i,x,out,V.joined(~M.callee0,Q.program(xs,ys,zs),xs,ys,zs,fs,a,b,c,i,+t => Q.derefs(S.visits(S.table(xs)),xs,ys,zs,t,t))))

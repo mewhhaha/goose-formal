@@ -31,6 +31,7 @@ type Allocation is Data:
   FirstTag{rest: W.Slot, row: W.Slot}
   NextTag{rest: W.Slot, row: W.Slot}
   LastTag{rest: W.Slot, row: W.Slot}
+  Edited{rest: W.Slot, fields: W.Slot, steps: Nat, head: W.Slot, table: W.Slot, node: W.Slot}
 
 def state(r: Allocation) -> W.State:
   match r:
@@ -38,14 +39,22 @@ def state(r: Allocation) -> W.State:
     case FirstTag{rest,row}: W.Copying{W.Saved{},64n,row}
     case NextTag{rest,row}: W.Copying{W.Saved{},64n,row}
     case LastTag{rest,row}: W.Copying{W.Saved{},64n,row}
+    case Edited{rest,fields,steps,head,table,node}: W.Editing{W.Saved{},fields}
 
 def budget(r: Allocation) -> Nat:
   match r:
     case Flat{site}: W.scratch()
+    case Edited{rest,fields,steps,head,table,node}: W.scratch()
     case _: 64n
 
-def exec(r: Allocation, code: W.Code, f: W.Flow, m: Nat) -> W.Flow:
-  W.limited_in(code,f,m,10n,budget(r))
+# The caller's own loops may need a larger bound than its tests.
+def depth(r: Allocation) -> Nat:
+  match r:
+    case Edited{rest,fields,steps,head,table,node}: steps
+    case _: 10n
+
+def exec(+r: Allocation, code: W.Code, f: W.Flow, m: Nat) -> W.Flow:
+  W.limited_in(code,f,m,depth(r),budget(r))
 
 def extra(r: Allocation) -> W.Slot:
   match r:
@@ -53,6 +62,7 @@ def extra(r: Allocation) -> W.Slot:
     case FirstTag{rest,row}: rest
     case NextTag{rest,row}: rest
     case LastTag{rest,row}: rest
+    case Edited{rest,fields,steps,head,table,node}: rest
 
 def sp(r: Allocation) -> Nat:
   match r:
@@ -69,6 +79,7 @@ def sp(r: Allocation) -> Nat:
     case FirstTag{rest,row}: 19n
     case NextTag{rest,row}: 19n
     case LastTag{rest,row}: 19n
+    case Edited{rest,fields,steps,head,table,node}: 2n
 
 def program(r: Allocation) -> Nat:
   match r:
@@ -85,6 +96,7 @@ def program(r: Allocation) -> Nat:
     case FirstTag{rest,row}: 21n
     case NextTag{rest,row}: 9n
     case LastTag{rest,row}: 9n
+    case Edited{rest,fields,steps,head,table,node}: 8n
 
 def outer(r: Allocation) -> Nat:
   match r:
@@ -101,6 +113,7 @@ def outer(r: Allocation) -> Nat:
     case FirstTag{rest,row}: 22n
     case NextTag{rest,row}: 10n
     case LastTag{rest,row}: 10n
+    case Edited{rest,fields,steps,head,table,node}: 9n
 
 def scratch(r: Allocation) -> Nat:
   match r:
@@ -117,6 +130,7 @@ def scratch(r: Allocation) -> Nat:
     case FirstTag{rest,row}: 23n
     case NextTag{rest,row}: 11n
     case LastTag{rest,row}: 11n
+    case Edited{rest,fields,steps,head,table,node}: 10n
 
 def temp(r: Allocation) -> Nat:
   match r:
@@ -133,6 +147,7 @@ def temp(r: Allocation) -> Nat:
     case FirstTag{rest,row}: 24n
     case NextTag{rest,row}: 21n
     case LastTag{rest,row}: 12n
+    case Edited{rest,fields,steps,head,table,node}: 11n
 
 def left(r: Allocation) -> Nat:
   match r:
@@ -149,6 +164,7 @@ def left(r: Allocation) -> Nat:
     case FirstTag{rest,row}: 3n
     case NextTag{rest,row}: 3n
     case LastTag{rest,row}: 3n
+    case Edited{rest,fields,steps,head,table,node}: 12n
 
 def counter(r: Allocation) -> Nat:
   match r:
@@ -165,6 +181,7 @@ def counter(r: Allocation) -> Nat:
     case FirstTag{rest,row}: 5n
     case NextTag{rest,row}: 5n
     case LastTag{rest,row}: 5n
+    case Edited{rest,fields,steps,head,table,node}: 14n
 
 def out(r: Allocation) -> Nat:
   match r:
@@ -181,6 +198,7 @@ def out(r: Allocation) -> Nat:
     case FirstTag{rest,row}: 9n
     case NextTag{rest,row}: 12n
     case LastTag{rest,row}: 15n
+    case Edited{rest,fields,steps,head,table,node}: 5n
 
 def empty(r: Allocation) -> Nat:
   match r:
@@ -197,6 +215,7 @@ def empty(r: Allocation) -> Nat:
     case FirstTag{rest,row}: 10n
     case NextTag{rest,row}: 13n
     case LastTag{rest,row}: 16n
+    case Edited{rest,fields,steps,head,table,node}: 6n
 
 def inner(r: Allocation) -> Nat:
   match r:
@@ -213,6 +232,7 @@ def inner(r: Allocation) -> Nat:
     case FirstTag{rest,row}: 10n
     case NextTag{rest,row}: 9n
     case LastTag{rest,row}: 9n
+    case Edited{rest,fields,steps,head,table,node}: 6n
 
 def base(r: Allocation) -> Nat:
   match r:
@@ -229,6 +249,7 @@ def base(r: Allocation) -> Nat:
     case FirstTag{rest,row}: 21n
     case NextTag{rest,row}: 11n
     case LastTag{rest,row}: 11n
+    case Edited{rest,fields,steps,head,table,node}: 8n
 
 def byte(r: Allocation) -> Nat:
   match r:
@@ -245,6 +266,7 @@ def byte(r: Allocation) -> Nat:
     case FirstTag{rest,row}: 23n
     case NextTag{rest,row}: 13n
     case LastTag{rest,row}: 12n
+    case Edited{rest,fields,steps,head,table,node}: 10n
 
 def right(r: Allocation) -> Nat:
   1n+left(r)
@@ -366,6 +388,7 @@ def zero(+r: Allocation, +a: V.Range, +c: M.Context, +ys: List<&2,Nat>, +i: Nat,
     case FirstTag{rest,row}: {==}
     case NextTag{rest,row}: {==}
     case LastTag{rest,row}: {==}
+    case Edited{rest,fields,steps,head,table,node}: {==}
 
 def step(+r: Allocation, +a: V.Range, +c: M.Context, +ys: List<&2,Nat>, +i: Nat, +ls: W.Locals, +n: Nat) ->
   {attempt(r,a,c,ys,i,ls,1n+n) == one(r,a,c,ys,i,ls,attempt(r,a,c,ys,1n+i,next(r,a,c,ys,i,ls),n)) : W.Flow}:
@@ -383,11 +406,14 @@ def step(+r: Allocation, +a: V.Range, +c: M.Context, +ys: List<&2,Nat>, +i: Nat,
     case FirstTag{rest,row}: {==}
     case NextTag{rest,row}: {==}
     case LastTag{rest,row}: {==}
+    case Edited{rest,fields,steps,head,table,node}: {==}
 
 # Only these locals and the static image are observable by the suffix.
 def live_frame(r: Allocation, +ls: W.Locals, prev: W.Locals) -> W.Locals:
   match r:
     case Flat{site}: prev
+    # Local 3 is the node. Key 3 already names the saved alias flag.
+    case Edited{rest,fields,steps,head,table,node}: W.SetAt{40n,W.get(ls,3n),prev}
     case _: W.SetAt{20n,W.get(ls,20n),W.SetAt{18n,W.get(ls,18n),prev}}
 
 def preserved(sp: Nat, +ls: W.Locals) -> W.Locals:
@@ -399,8 +425,12 @@ def expected(+ls: W.Locals) -> W.Locals:
 def retain(+r: Allocation, +ls: W.Locals) -> W.Locals:
   live_frame(r,ls,preserved(sp(r),ls))
 
+# Local 2 holds the output record there, not a saved stack pointer.
 def base_frame(r: Allocation, +ls: W.Locals) -> W.Locals:
-  live_frame(r,ls,expected(ls))
+  match r:
+    case Edited{rest,fields,steps,head,table,node}: W.SetAt{40n,W.get(ls,3n),preserved(2n,ls)}
+    case Flat{site}: expected(ls)
+    case other: live_frame(other,ls,expected(ls))
 
 def frame(+r: Allocation, +ls: W.Locals) -> W.Locals:
   W.SetAt{3n,W.get(ls,outer(r)),retain(r,ls)}
@@ -433,6 +463,7 @@ def stable(+r: Allocation, +a: V.Range, +c: M.Context, +ys: List<&2,Nat>, +i: Na
     case FirstTag{rest,row}: ({==},{==},{==})
     case NextTag{rest,row}: ({==},{==},{==})
     case LastTag{rest,row}: ({==},{==},{==})
+    case Edited{rest,fields,steps,head,table,node}: ({==},{==},{==})
 
 def preserve(+r: Allocation, +a: V.Range, +c: M.Context, +ys: List<&2,Nat>, +i: Nat, +ls: W.Locals,
              ok: Frame(r,c,ls)) ->
@@ -533,6 +564,7 @@ def initialized(+r: Allocation, +a: V.Range, +c: M.Context, +ls: W.Locals, ok: F
     case FirstTag{rest,row}: ok
     case NextTag{rest,row}: ok
     case LastTag{rest,row}: ok
+    case Edited{rest,fields,steps,head,table,node}: ok
 
 def start(+r: Allocation, +a: V.Range, +c: M.Context, +ys: List<&2,Nat>, +ls: W.Locals, fit: V.Valid(a),
           ok: Frame(r,c,ls), eq: {V.size(a) == V.size(V.whole(ys)) : Nat}) ->

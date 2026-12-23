@@ -957,9 +957,9 @@ an observed table. A call to such a query is accepted only as the whole
 returned value of a caller that publishes into the same record. Using
 the answer inside a condition is outside this model.
 
-A void function on one exclusive record can fill a spare row of an i64
-table, or append one, and then increment the count held by the same
-record. The write must be the last action and use a generic helper with
+A void function on one exclusive record can fill a spare row of a table,
+or append one, and then increment the count held by the same record. The
+table holds i64 values or records of i64 and Boolean columns. The write must be the last action and use a generic helper with
 the exact body that [slots.py](../trusted/slots.py) checks against the
 source, the checked nodes and the archived rows. A guard before it may
 pass the record to a read-only Boolean search. The write is the only
@@ -976,6 +976,17 @@ keep the table, its header, the allocator metadata and the record in
 disjoint storage. Its entry condition admits only a count between zero
 and the table length, unless the key is negative or the set is full.
 
+Instead of calling a search, the function can loop over the rows from
+zero to the count and return at the first match. The loop must read the
+table that the write changes, have no other effect and come before the
+write. `W.run_extension` runs it on the incoming record with one visit
+for each row and one more for the exit test, and forgets every local
+that the loop assigns. A write to a record table must give every column
+a parameter or a literal. The runner copies all columns to a spare row
+one by one, as the source assignment does. The
+[guard proof](../examples/optimizer/add-guard/LAWS.bend) shows that a
+matching guard is in the active prefix afterwards.
+
 The external caller must supply live, correctly typed records with
 disjoint storage. After replay, `checkRecordOutput` in
 [receiver.mjs](../tools/receiver.mjs) takes the receipt, Wasm memory,
@@ -984,6 +995,13 @@ the caller. It checks the destination, bounds and overlap immediately
 before the call. It supports ordinary records and requires unshared
 memory. It cannot establish ownership, prevent later writes or check
 the source entry condition.
+
+A Boolean query that publishes into one record can also compare text
+from the module's data image, as `opt_len_target_into` does with `len`.
+The proof keeps those bytes fixed, so they must stay apart from the
+published record and from every input. `checkRecordOutput` includes them
+in its overlap check. The assumption that no earlier write changed the
+literal remains with the caller.
 
 The [optimizer path proof](../examples/records/pool_path) reads two
 columns of `Program.symbols` and updates `OptBoundState`. The entry

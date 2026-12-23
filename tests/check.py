@@ -1507,12 +1507,21 @@ def compiler_runtime(name, folder):
     elif name == "opt_array_path_into":
         import record_answers
         record_answers.array_path(folder)
+    elif name == "opt_len_target_into":
+        import record_answers
+        record_answers.len_target(folder)
     elif name == "opt_sym_const_ub":
         import constant_bound
         constant_bound.check(folder, GOOSEW)
     elif name == "opt_add_nonneg":
         import slot_append
         slot_append.check(folder, GOOSEW)
+    elif name == "opt_add_guard_raw":
+        import guard_append
+        guard_append.check(folder, GOOSEW)
+    elif name == "opt_add_len_eq_raw":
+        import length_append
+        length_append.check(folder)
     elif name in ("check_place_root", "check_reference_kind", "append_child"):
         node_walks.check(folder)
     elif name in ("operation_field_operand", "operation_array_operand"):

@@ -5398,6 +5398,21 @@ def run_links(+code: Code, +ls: Locals, m: Nat) -> S.Value:
   start = link_start(ls,initial(get(ls,0n)),get(ls,0n),get(ls,1n),get(ls,2n))
   observe(drive(~link_advance,~link_loop,code,start,m,10n,10n,allowance(code)))
 
+# The frame holds every column of the row, in the order of the layout.
+# Only the first write may take this path, so no row is added and no cell
+# has changed. The staging area is empty again afterwards.
+def replace_row(st: State, size: Nat, at: Nat, i: Nat, ls: Locals, s: Stack, fields: Slot,
+                xs: List<&2,List<&2,Nat>>, edit: Slot) -> Flow:
+  match st edit:
+    case Writing{sp,Nil{},Nil{},0n,0n,+cap,Area{+top,+mem,Building{+stride,1n,+layout,Unknown{},rows,cells,False{},Nil{}}}} Unknown{}:
+      +size = size
+      +at = at
+      area : Workspace = Area{top,mem,Building{stride,1n,layout,layout,rows,Nil{},False{},Nil{}}}
+      ok = Bool.and(Nat.is_eq(size,stride),Bool.and(Nat.is_eq(at,row_slot(mem,top,stride,1n,0n)),Nat.is_le(Nat.add(at,size),top)))
+      change : Slot = Existing{i,RowArgument{stride,S.materialize(ordered(cells,Nil{}))},0n}
+      Fork{ok,Run{ls,s,Linking{Writing{sp,Nil{},Nil{},0n,0n,cap,area},fields,xs,change}},Trap{}}
+    case _ _: Trap{}
+
 # A record that reuses a spare row or appends one, and then updates its
 # scalar fields. Linking keeps the table and the fields apart, so a load
 # after either write sees the current version.
@@ -5411,6 +5426,9 @@ def extend_step(+inst: Instr, +stack: Stack, +ls: Locals, +st: State, +fields: S
     # The guard compares the signed count with the zero-extended length.
     case LtS64{} Push{SavedLength{n,j},Push{Long{i},s}}:
       Run{ls,Push{Flag{Cmp.is_lt(Z.compare(i,n))},s},Linking{st,fields,xs,edit}}
+    # A complete staged row replaces the row at a checked index.
+    case Copy{} Push{Small{size},Push{Frame{at},Push{Existing{i,Reserved{cols},0n},s}}}:
+      replace_row(st,size,at,i,ls,s,fields,xs,edit)
     case i s: link_step(i,s,ls,st,fields,xs,edit,m,budget)
 
 def extend_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
@@ -5440,6 +5458,36 @@ def extend_call(body: Code, arity: Nat, stack: Stack, state: State, ls: Locals, 
       Bool.pick(Flow,reads_only(body),return_bit(walk(body,args,m,xs),ls,after),Trap{})
     case _ _ _: normal
 
+# A counted loop before the first write only searches the rows. Run it on the
+# receiver as a read-only callee would see it. Afterwards forget each
+# local that the loop may write, since it can point into the old rows.
+def untouched(state: State) -> Bool:
+  match state:
+    case Plain{Saved{}}: True{}
+    case _: False{}
+
+def searched_flow(f: Flow, +ls: Locals, +state: State) -> Flow:
+  match f:
+    case Jump{d,old,end}: Bool.pick(Flow,untouched(end),Jump{d,ls,state},Trap{})
+    case Fork{b,yes,no}: Fork{b,searched_flow(yes,ls,state),searched_flow(no,ls,state)}
+    case _: Trap{}
+
+def search_from(receiver: Slot, state: State, +body: Code, +ls: Locals, m: Nat) -> Flow:
+  match receiver state:
+    case Mutable{ptr,0n,old} Linking{Writing{sp,Nil{},Nil{},0n,0n,cap,area},+fields,+xs,Unknown{}}:
+      frame : Locals = SetAt{0n,Record{ptr,0n,frozen(fields,xs)},ls}
+      after : State = Linking{Writing{sp,Nil{},Nil{},0n,0n,cap,area},fields,xs,Unknown{}}
+      Bool.pick(Flow,reads_only(body),
+        searched_flow(bounded(body,frame,Plain{Saved{}},Trap{},m,1n+S.rows(xs)),fixed_locals(body,ls),after),Trap{})
+    case _ _: Trap{}
+
+def extend_loop(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
+  match body:
+    case Step{Get{i},Step{Get{j},Step{GeS64{},ops}}}:
+      +ls = ls
+      search_from(get(ls,0n),state,Step{Get{i},Step{Get{j},Step{GeS64{},ops}}},ls,m)
+    case _: once(first)
+
 # Start from the single writable record. Its only table supplies the
 # reserved row, and every other observed field is a scalar.
 def extend_start(+ls: Locals, receiver: Slot) -> Flow:
@@ -5454,12 +5502,24 @@ def extended(fields: Slot, table: S.Value) -> S.Value:
     case Entry{off,key,Header{h,rows},rest}: S.put(key,table,snapshot(rest))
     case _: S.Fault{}
 
+# A replaced row changes one column at a time, as the source does.
+def rewritten(values: List<&2,Nat>, table: S.Value, +i: Nat, +column: Nat) -> S.Value:
+  match values:
+    case Nil{}: table
+    case x <> rest:
+      rewritten(rest,S.apply(~S.revise,table,S.apply(~S.pair,S.word(i),S.apply(~S.pair,S.word(column),S.word(x)))),i,1n+column)
+
+def reused(xs: List<&2,List<&2,Nat>>, change: Slot) -> S.Value:
+  match change:
+    case Existing{i,RowArgument{width,values},0n}: rewritten(values,S.table(xs),i,0n)
+    case other: revised(xs,other)
+
 # Exactly one of the two writes may have happened. An appended row must
 # be complete and published, and must fill its whole reservation.
 def extension(state: State, change: Slot, xs: List<&2,List<&2,Nat>>) -> S.Value:
   match state change:
     case Writing{Saved{},Nil{},Nil{},0n,0n,cap,Area{0n,mem,Building{width,1n,layout,cols,rows,Nil{},False{},Nil{}}}} edit:
-      revised(xs,edit)
+      reused(xs,edit)
     case Writing{Saved{},Nil{},Nil{},1n,+pos,+cap,Area{0n,mem,Building{width,1n,layout,cols,rows,Nil{},False{},row <> Nil{}}}} Unknown{}:
       S.within(Bool.and(Nat.is_eq(pos,cap),Nat.is_eq(cap,width)),S.table(S.extend_cells(rows,row)))
     case _ _: S.Fault{}
@@ -5471,7 +5531,7 @@ def observe_extension(f: Flow) -> S.Value:
     case _: S.Fault{}
 
 def run_extension(+code: Code, +ls: Locals, m: Nat) -> S.Value:
-  observe_extension(dispatch(~extend_advance,~link_loop,~extend_call,code,extend_start(ls,get(ls,0n)),m,10n,10n,allowance(code)))
+  observe_extension(dispatch(~extend_advance,~extend_loop,~extend_call,code,extend_start(ls,get(ls,0n)),m,10n,10n,allowance(code)))
 
 # Enlarge arrays embedded in one exclusive record. The entry for each
 # field holds its current rows. From the check of the free space on, a
