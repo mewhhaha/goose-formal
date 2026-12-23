@@ -85,7 +85,7 @@ def mutations(work, folder):
             original = path.read_text()
             assert original.count(old) == 1
             path.write_text(original.replace(old, new))
-        result = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=target,
+        result = subprocess.run([sys.executable, bend.__file__, "bend", "Verify.bend", "--verdict"], cwd=target,
                                 capture_output=True, text=True)
         if not result.returncode or f"Location: {goal}" not in result.stdout + result.stderr:
             raise AssertionError((result.stdout + result.stderr)[-600:])
