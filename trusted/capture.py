@@ -3102,7 +3102,10 @@ class Projection:
             self.read_tables.update(slot for i, slot in enumerate(record_slots(entry)) if i != written)
         receiver = record_slots(entry)[record_output(entry)]
         self.editable.add(receiver)
+        # A callee may be read while its caller evaluates an expression.
+        outer, self.lifted = self.lifted, {}
         tree, room = self.procedure_body(fn, statements, scope, entry, True)
+        self.lifted = outer
         for key in ("pushes", "pops", "stores"):
             effect[key] = sorted(set(effect[key]))
         effect["rows"] = sorted([k, v] for k, v in room.items())

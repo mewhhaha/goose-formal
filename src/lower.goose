@@ -3543,23 +3543,25 @@ fn edit_action(c: Context, id: i64, work: Work&, out: u8[>..]&) {
         edit_column(c, n, work, out);
     } else if n.kind == N_ASSIGN && n.left >= 0 && ir.nodes[n.left].kind == N_MEMBER {
         let target = ir.nodes[n.left];
-        let slot, key = member(c, target, work);
+        // A procedure reads every record that it holds, as in its other steps.
+        let read = Context { ir, c.bindings, c.function, if work.procedure { -1 } else { c.cell } };
+        let slot, key = member(read, target, work);
         if slot != c.cell { reject(ir, target, "update to a different record"); }
         out.append("S.update(");
         if n.integer == 36 && n.right >= 0 && ir.nodes[n.right].ty == target.ty {
-            expr(c, n.right, work, out);
+            expr(read, n.right, work, out);
         } else if target.ty == U64 && n.symbol < 0 && (n.integer == 26 || n.integer == 33) &&
                   n.right >= 0 && ir.nodes[n.right].ty == U64 {
             let op = if n.integer == 26 { "WrapAdd" } else { "BitXor" };
             out.append(str("S.binary(S.", op, "{64n}, S.Exact{}, S.member(v", c.cell, ", ", key, "n), "));
-            expr(c, n.right, work, out);
+            expr(read, n.right, work, out);
             out.push(')');
         } else if n.symbol < 0 && target.ty == I64 &&
                   ((n.integer == 26 && n.right >= 0 && ir.nodes[n.right].ty == I64) || (n.integer == 34 && n.right < 0)) {
             work.arithmetic = true;
             out.append(str("S.calculate(S.Plus{}, False{}, S.Exact{}, S.member(v", c.cell, ", ", key, "n), "));
             if n.right < 0 { out.append("S.word(1n)"); }
-            else { expr(c, n.right, work, out); }
+            else { expr(read, n.right, work, out); }
             out.push(')');
         } else if (target.ty == I64 || target.ty == U64) &&
                   ((n.integer == 27 && n.right >= 0 && ir.nodes[n.right].ty == target.ty) ||
@@ -3567,7 +3569,7 @@ fn edit_action(c: Context, id: i64, work: Work&, out: u8[>..]&) {
             out.append(if target.ty == I64 { "S.binary(S.SignedSub{}, " } else { "S.binary(S.Sub{}, " });
             out.append(str("S.Exact{}, S.member(v", c.cell, ", ", key, "n), "));
             if n.right < 0 { out.append("S.word(1n)"); }
-            else { expr(c, n.right, work, out); }
+            else { expr(read, n.right, work, out); }
             out.push(')');
         } else { reject(ir, n, "unsupported record assignment"); }
         out.append(str(", v", c.cell, ", ", key, "n)"));
@@ -8882,7 +8884,7 @@ fn emit_record_writer(c: Context, id: i64, work: Work&, out: u8[>..]&) -> bool {
     }
     out.append(", ");
     emit_field_call(ctx, record.next, true, work, out);
-    if work.sequence { for i in c.bindings.len { out.push(')'); } }
+    if work.sequence && !saved { for i in c.bindings.len { out.push(')'); } }
     out.append(if saved { "))))" } else { ")" });
     if saved { close_nested(c, work, out); }
     out.append("\n\n");

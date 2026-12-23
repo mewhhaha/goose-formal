@@ -1,7 +1,9 @@
-"""Compare the source reader for writer procedures with native runs of random programs.
+"""Compare both source readers for writer procedures with native runs of random programs.
 
-Each function edits one record. The captured model is evaluated in Bend and
-has to give the record that the compiled program prints.
+Each function edits one record and may read another one beside it. The
+captured model is evaluated in Bend and has to give the record that the
+compiled program prints. The generated model has to agree with it, and
+both readers have to accept the same functions.
 """
 import json
 import os
@@ -15,9 +17,11 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from trusted import capture
+from tools import extractor
 
 HEADER = """struct Event { start: i32, operand: i32, opcode: u8 }
 struct Body { events: Event[>..]&, record_events: bool, code: u8[>..]&, spare: u8[>..]&, labels: i64[>..]&, depth: i64 }
+struct Prog { limit: i64, unused: i64, sizes: i64[>..]&, wide: bool }
 inline fn byte(out: u8[>..]&, value: i64) { out.push((value & 255) as u8); }
 inline fn record(f: Body&, opcode: i64, operand: i64) {
     if f.record_events { f.events.push(Event { start: f.code.len as i32, operand: operand as i32, opcode: opcode as u8 }); }
@@ -26,13 +30,22 @@ inline fn control(f: Body&, opcode: i64) { record(f, opcode, 0); byte(f.code, op
 inline fn local(f: Body&, value: i64) -> i64 { let at = f.labels.len; f.labels.push(value); return at; }
 inline fn saved(f: Body&, value: i64) -> i64 { let at = local(f, value); record(f, 33, at); byte(f.code, at); return at; }
 inline fn choice(f: Body&, value: i64) { if value > 2 { byte(f.code, 9); return; } byte(f.code, 7); byte(f.code, value); }
+inline fn bump(f: Body&, value: i64) -> i64 { f.depth = f.depth + value; control(f, 13); return f.depth; }
+inline fn small(f: Body&, value: i64) -> bool { byte(f.code, 14); if value > 2 { return false; } f.depth = value; return true; }
+inline fn size(p: const Prog&, f: Body&, value: i64) -> i64 { control(f, value); return p.sizes[0] + f.depth; }
 """
 INPUTS = [(rec, kind) for rec in (False, True) for kind in (0, 1, 3, 4)]
 
 
 class Gen:
-    def __init__(self, rng, callees):
-        self.rng, self.callees, self.fresh = rng, callees, 0
+    def __init__(self, rng, callees, beside):
+        """The record that is only read comes before the edited one, after it, or not at all."""
+        self.rng, self.beside, self.fresh = rng, beside, 0
+        self.callees = [c for c in callees if beside or not c[2]]
+
+    def call(self, callee, names):
+        name, _, beside = callee
+        return f"{name}({arguments(beside)}, {self.value(names, True)})"
 
     def value(self, names, simple=False):
         r = self.rng
@@ -41,6 +54,11 @@ class Gen:
             return r.choice(pick)
         pick += ["f.depth", "f.labels[0]", "f.code.len", "f.labels.len", "f.events.len", "kind + 2", "f.depth + 1",
                  *(f"{n} + f.depth" for n in names)]
+        if self.beside:
+            pick += ["p.limit", "p.sizes[1]", "p.sizes.len", "p.sizes[0] + f.depth"]
+        if r.random() < 0.25:
+            made = f"{r.choice(['bump(', 'saved(', 'size(p, '] if self.beside else ['bump(', 'saved('])}f, {self.value(names, True)})"
+            return r.choice([made, f"{made} + {r.choice(pick)}", f"{r.choice(pick)} + {made}", f"{made} + bump(f, 1)"])
         return r.choice(pick)
 
     def cond(self, names):
@@ -48,7 +66,8 @@ class Gen:
         a, b = self.value(names), self.value(names)
         test = f"{a} {r.choice(['==', '<', '>=', '!='])} {b}"
         if r.random() < 0.3:
-            test += r.choice([" && ", " || "]) + r.choice(["f.record_events", f"{self.value(names)} < 3"])
+            right = ["f.record_events", f"{self.value(names)} < 3", f"small(f, {self.value(names, True)})"]
+            test += r.choice([" && ", " || "]) + r.choice(right + ["p.wide"] * bool(self.beside))
         return test
 
     def block(self, names, depth, final, results):
@@ -75,9 +94,9 @@ class Gen:
                 out.append(f"let n{self.fresh} = {right};")
                 names.append(f"n{self.fresh}")
             elif kind == "whole" and self.callees:
-                name, gives = r.choice(self.callees)
-                call = f"{name}(f, {self.value(names, True)})"
-                if gives:
+                callee = r.choice(self.callees)
+                call = self.call(callee, names)
+                if callee[1]:
                     self.fresh += 1
                     call = f"let n{self.fresh} = {call}"
                     names.append(f"n{self.fresh}")
@@ -103,29 +122,37 @@ class Gen:
     def function(self, name, results):
         body = self.block([], 2, True, results)
         tail = f" return {self.value([])};" if results else ""
-        giving = [n for n, gives in self.callees if gives]
+        giving = [c for c in self.callees if c[1]]
         if results and giving and self.rng.random() < 0.3:
-            tail = f" return {self.rng.choice(giving)}(f, {self.value([], True)});"
-        return f"fn {name}(f: Body&, kind: i64){' -> i64' if results else ''} {{ control(f, 11); {body}{tail} }}\n"
+            tail = f" return {self.call(self.rng.choice(giving), [])};"
+        taken = arguments(self.beside).replace("p", "p: const Prog&").replace("f", "f: Body&")
+        return f"fn {name}({taken}, kind: i64){' -> i64' if results else ''} {{ control(f, 11); {body}{tail} }}\n"
+
+
+def arguments(beside):
+    return {None: "f", "before": "p, f", "after": "f, p"}[beside]
 
 
 def program(seed, count):
     rng, text, names = random.Random(seed), HEADER, []
     for at in range(count):
         results = rng.random() < 0.4
-        text += Gen(rng, names[-3:]).function(f"t{at}", results)
-        names.append((f"t{at}", results))
+        beside = rng.choice([None, "before", "after"])
+        text += Gen(rng, names[-3:], beside).function(f"t{at}", results)
+        names.append((f"t{at}", results, beside))
     runs = "fn show(f: Body&, got: i64) { print(\"R\"); print(got); print(f.record_events); print(f.depth);" \
            " for e in f.events { print(\"E\"); print(e.start); print(e.operand); print(e.opcode); }" \
            " for c in f.code { print(\"C\"); print(c); } for l in f.labels { print(\"L\"); print(l); } }\n"
     main = "fn main() {\n"
-    for at, (name, results) in enumerate(names):
+    for at, (name, results, beside) in enumerate(names):
         for rec, kind in INPUTS:
             main += (f"  run{at}({str(rec).lower()}, {kind});\n")
         runs += (f"fn run{at}(rec: bool, kind: i64) {{ var ev: Event[>..] = []; var co: u8[>..] = [65]; var sp: u8[>..] = [];"
                  " var la: i64[>..] = [2, 5, 1, 0, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3];"
                  " var f = Body { events: ev, record_events: rec, code: co, spare: sp, labels: la, depth: 4 };"
-                 + (f" let got = {name}(f, kind); show(f, got); }}\n" if results else f" {name}(f, kind); show(f, 0); }}\n"))
+                 " var si: i64[>..] = [6, 1]; var p = Prog { limit: 3, unused: 8, sizes: si, wide: true };"
+                 + (f" let got = {name}({arguments(beside)}, kind); show(f, got); }}\n" if results else
+                    f" {name}({arguments(beside)}, kind); show(f, 0); }}\n"))
     return text, runs + main + "}\n", names
 
 
@@ -157,6 +184,32 @@ def native_run(goosew, work):
                           capture_output=True, text=True, timeout=60)
 
 
+def fields(observed, items):
+    """A record's observed fields as one term, and as separate inputs of the generated model."""
+    tree, inputs = "S.EmptyRecord{}", []
+    for ordinal, (name, value) in reversed(list(enumerate(items))):
+        if name in observed:
+            tree = f"S.Field{{{ordinal}n, {value}, {tree}}}"
+            inputs.insert(0, re.fullmatch(r"S\.\w+\{(.*?)(?:, \[\])?\}", value)[1])
+    return tree, inputs
+
+
+def state(observed, rec, depth, events, code, labels):
+    rows = ", ".join("[" + ", ".join(f"{x}n" for x in e) + "]" for e in events)
+    return fields(observed, [
+        ("events", f"S.Table{{[{rows}]}}"), ("record_events", f"S.Bit{{{rec}{{}}}}"),
+        ("code", f"S.Buffer{{[{', '.join(f'{c}n' for c in code)}], []}}"), ("spare", "S.Nope"),
+        ("labels", f"S.Table{{[{', '.join(f'[{x}n]' for x in labels)}]}}"), ("depth", f"S.Word{{{depth}n}}")])
+
+
+def generated(ir, names, roots):
+    """The model of each function from the other reader, or None if it refuses."""
+    raw = json.dumps(ir).encode()
+    runs = {name: subprocess.run([*extractor.command(len(raw)), name, str(roots[name])], input=raw, capture_output=True)
+            for name in names}
+    return {name: out.stdout.decode() if out.returncode == 0 else None for name, out in runs.items()}
+
+
 def run(seed, count, goosew):
     text, main, names = program(seed, count)
     with tempfile.TemporaryDirectory() as work:
@@ -171,7 +224,8 @@ def run(seed, count, goosew):
         words = {t["id"]: t["text"] for t in ir["tokens"]}
         roots = {words[n["token"]]: n["id"] for n in ir["nodes"] if n["kind"] == 3}
         why, used, parts, errors = {}, 0, [], []
-        for at, (name, results) in enumerate(names):
+        models = generated(ir, [name for name, *_ in names], roots)
+        for at, (name, results, beside) in enumerate(names):
             try:
                 body = capture.capture_root(ir, roots[name])
             except ValueError as error:
@@ -180,32 +234,36 @@ def run(seed, count, goosew):
             except Exception as error:
                 errors.append((name, repr(error)))
                 continue
+            if models[name] is None:
+                errors.append((name, "refused by the generator"))
+                continue
             used += 1
-            observed = {f["name"] for f in body.projected["observed"]}
+            (work / f"Model{at}.bend").write_text(models[name])
+            observed = {f["name"] for record in [body.projected, *body.projected.get("others", [])]
+                        for f in record["observed"]}
             defs = "\n".join(body.definitions)
             defs = re.sub(r"\b(body\d+|tree|region\d+)\(", rf"p{at}_\1(", defs)
             parts.append(defs)
             for k, (rec, kind) in enumerate(INPUTS):
                 got = native[at * len(INPUTS) + k]
-                def value(rec, depth, events, code, labels):
-                    items = [("events", f"S.Table{{[{', '.join('[' + ', '.join(f'{x}n' for x in e) + ']' for e in events)}]}}"),
-                             ("record_events", f"S.Bit{{{rec}{{}}}}"), ("code", f"S.Buffer{{[{', '.join(f'{c}n' for c in code)}], []}}"),
-                             ("spare", "S.Nope"), ("labels", f"S.Table{{[{', '.join(f'[{x}n]' for x in labels)}]}}"),
-                             ("depth", f"S.Word{{{depth}n}}")]
-                    tree = "S.EmptyRecord{}"
-                    for o, (n, v) in reversed(list(enumerate(items))):
-                        if n in observed:
-                            tree = f"S.Field{{{o}n, {v}, {tree}}}"
-                    return tree
-                start = value(rec, 4, [], [65], [2, 5, 1, 0] + [3] * 16)
-                end = value(got["rec"], got["depth"], got["E"], got["C"], got["L"])
+                start, given = state(observed, rec, 4, [], [65], [2, 5, 1, 0] + [3] * 16)
+                end, _ = state(observed, got["rec"], got["depth"], got["E"], got["C"], got["L"])
                 if results:
                     end = f"S.Pair{{S.Word{{{got['got']}n}}, {end}}}"
-                parts.append(f"def p{at}_case{k}() -> {{G.eval(p{at}_tree(), G.Bind{{1n, S.Good{{S.Word{{{kind}n}}}}, "
-                             f"G.Bind{{0n, S.Good{{{start}}}, G.EmptyEnv{{}}}}}}, S.Exact{{}}) == S.Good{{{end}}} : S.Value}}:\n  {{==}}")
+                read, others = fields(observed, [("limit", "S.Word{3n}"), ("unused", "S.Nope"), ("sizes", "S.Table{[[6n], [1n]]}"),
+                                                 ("wide", "S.Bit{True{}}")])
+                inputs = {None: given, "before": others + given, "after": given + others}[beside] + [f"{kind}n"]
+                slots = {None: [start], "before": [read, start], "after": [start, read]}[beside] + [f"S.Word{{{kind}n}}"]
+                env = "G.EmptyEnv{}"
+                for slot, term in enumerate(slots):
+                    env = f"G.Bind{{{slot}n, S.Good{{{term}}}, {env}}}"
+                parts.append(f"def p{at}_case{k}() -> {{G.eval(p{at}_tree(), {env}, S.Exact{{}}) == S.Good{{{end}}} : S.Value}}:\n  {{==}}")
+                parts.append(f"def p{at}_model{k}() -> {{M{at}.run({', '.join(inputs)}) == S.Good{{{end}}} : S.Value}}:\n  {{==}}")
         for path in (ROOT / "src").glob("*.bend"):
             (work / path.name).write_bytes(path.read_bytes())
-        (work / "Sources.bend").write_text("import Base\nimport ./Semantics.bend as S\nimport ./Goose.bend as G\n" + "\n".join(parts) + "\n")
+        head = ["import Base", "import ./Semantics.bend as S", "import ./Goose.bend as G",
+                *(f"import ./{path.name} as M{path.stem[5:]}" for path in work.glob("Model*.bend"))]
+        (work / "Sources.bend").write_text("\n".join([*head, *parts]) + "\n")
         out = subprocess.run(["bend", "Sources.bend"], cwd=work, capture_output=True, text=True)
         good = "ALL PROOFS CHECK" in out.stdout
         return used, why, errors, good, out.stdout + out.stderr
@@ -217,7 +275,7 @@ def check(goosew, seeds=(1, 2), count=30):
         assert not errors, (seed, errors)
         assert good, (seed, out[:2000])
         assert used > count // 2, (seed, used, why)
-        print("Read", used, "of", count, "random procedures. All agree with native runs.")
+        print("Read", used, "of", count, "random procedures. Both readers agree with native runs.")
 
 
 if __name__ == "__main__":
