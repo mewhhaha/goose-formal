@@ -12,15 +12,14 @@ def scan(n: Nat, +t: J.Table, +m: Nat, +i: Nat) -> Nat:
     case 0n: i
     case 1n+k: Bool.pick(Nat,J.stop(t,i),i,scan(k,t,m,N.tick(m,i)))
 
-def pred(n: Nat) -> Nat:
+def seat(n: Nat, +t: J.Table, +key: Nat) -> Nat:
   match n:
     case 0n: 0n
-    case 1n+m: m
+    case 1n+ +m: scan(1n+m,t,m,J.home(key,m))
 
 # The slot of a key. The search starts at the hash of the key.
 def position(+slots: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +key: Nat) -> Nat:
-  +m = pred(S.rows(slots))
-  scan(S.rows(slots),J.Index{slots,extras,key},m,J.home(key,m))
+  seat(S.rows(slots),J.Index{slots,extras,key},key)
 
 # Change the only column of one row.
 def put(xs: List<&2,List<&2,Nat>>, i: Nat, v: Nat) -> List<&2,List<&2,Nat>>:
