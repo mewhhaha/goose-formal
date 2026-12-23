@@ -1224,9 +1224,10 @@ its range unchanged.
 [RecordMemory](../src/RecordMemory.bend) relates the model's records to
 such bytes. A record at `base` is `Placed` in memory if every number and
 Boolean fits its width and a load at `base + offset` returns it. A pointer
-to a dynamic array header is the number of its address. For packed slices
-and array headers inside the record, `Placed` only requires their 8 or 24
-bytes to be inside memory.
+to a dynamic array header is the number of its address. A packed slice is
+two 32-bit words, its address and its length. An array header inside the
+record starts with the same words, and its tag at offset 20 is zero.
+`Placed` says nothing about its other words or about the elements.
 
 - `current` and `fixed` give the exact result of the model's `i64.load`
   and `i32.load8_u` steps on a mutable and a constant record, and
@@ -1250,8 +1251,8 @@ record. They assume that the list holds bytes, so its elements are below
 256, and that addresses fit u32, which holds for every address inside a
 32-bit memory. No function receipt uses them so far. Not covered yet:
 
-- what packed slices and array headers hold, and the words of a header
-  that `i32.load` reads from the record;
+- the words of an array header inside the record that `i32.load` reads,
+  other than its tag (`fixed_tag`, `current_tag`);
 - 16-bit and 32-bit stores;
 - 32-bit loads with a static offset from a mutable record, and from a
   constant record for offsets above 16 or while a buffer or table is
@@ -1301,9 +1302,7 @@ slice as consecutive bytes.
   slice, and `character` proves that memory holds it.
 
 A Boolean column must hold 0 or 1. Not covered yet are tables and slices
-that the function writes, the narrowing of a signed index, and the words
-that describe a slice: that a descriptor in memory holds the base and
-length which the model uses is still an assumption.
+that the function writes, and the narrowing of a signed index.
 
 [The test](../tests/flat_memory.py) compares loads and stores of the
 byte memory with Node's engine, checks an example and breaks the definitions.

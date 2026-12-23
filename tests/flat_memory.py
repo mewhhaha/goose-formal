@@ -28,10 +28,10 @@ def words(last: Nat) -> M.Record:
 
 def bytes(last: Nat) -> List<&2,Nat>:
   [9n,9n,9n,1n,2n,0n,0n,0n,0n,0n,0n,7n,1n,8n,8n,0n,16n,0n,0n,last,0n,0n,0n,0n,0n,0n,0n,
-   0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,9n]
+   0n,16n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,9n]
 
 def placed() -> M.Placed(words(4n),3n,bytes(4n)):
-  ((({==},Unit{}),{==}),((({==},Unit{}),{==}),((M.flag(True{}),{==}),(({==},{==}),(({==},{==}),((({==},Unit{}),{==}),({==},Unit{})))))))
+  ((({==},Unit{}),{==}),((({==},Unit{}),{==}),((M.flag(True{}),{==}),(({==},{==}),(({==},{==}),((({==},Unit{}),{==}),(({==},(({==},{==}),(({==},{==}),(({==},{==}),Unit{})))),Unit{})))))))
 
 def store() -> M.Outcome(Some{words(5n)},M.Long{5n},16n,3n,bytes(4n)):
   M.store(words(4n),M.Long{5n},16n,3n,bytes(4n),({==},Unit{}),{==},placed())
@@ -57,6 +57,10 @@ def ahead() -> {W.step(W.StoreField{True{},W.Groups{16n,0n}},W.Push{W.Long{5n},W
 def half() -> {W.step(W.LoadU16{},W.Push{W.Mutable{3n,10n,W.Unknown{}},W.EmptyStack{}},W.BaseLocals{},state(4n),0n) ==
                W.Run{W.BaseLocals{},W.Push{W.Half{2056n},W.EmptyStack{}},state(4n)} : W.Flow}:
   M.current_part(words(4n),M.LoadU16{},3n,10n,W.Unknown{},W.BaseLocals{},W.EmptyStack{},W.Unknown{},0n)
+
+def tag() -> {W.step(W.Load32{20n},W.Push{W.Mutable{3n,24n,W.Unknown{}},W.EmptyStack{}},W.BaseLocals{},state(4n),0n) ==
+              W.Run{W.BaseLocals{},W.Push{W.Flag{False{}},W.EmptyStack{}},state(4n)} : W.Flow}:
+  M.current_tag(words(4n),M.Bytes{4096n,0n,[]},3n,24n,W.Unknown{},W.BaseLocals{},W.EmptyStack{},W.Unknown{},0n,{==})
 
 def refused() -> {M.change(words(4n),12n,M.Long{5n}) == None{} : Maybe<&2,M.Record>}:
   {==}
@@ -137,6 +141,7 @@ MUTANTS = [
     ("RecordMemory", "{F.low(width(v),number(v)) == number(v) : Nat} & Full(v)", "{F.low(T.One{},number(v)) == number(v) : Nat} & Full(v)", "fresh"),
     ("RecordMemory", "Bool.and(free(rest,at,n),disjoint(rest))", "disjoint(rest)", "store"),
     ("RecordMemory", "False{}: W.StoreByte{}", "False{}: W.Store64{}", "write"),
+    ("RecordMemory", "case Other{Inline{_}}: 24n", "case Other{Inline{_}}: 8n", "contained"),
     ("RecordMemory", "case Signed{_}: T.Two{}", "case Signed{_}: T.Four{}", "widths"),
     ("Wasm", "    case Half{v}:\n      Half{v}\n    case _:\n      Unknown{}\n\ndef loaded32",
      "    case Half{v}:\n      Half{0n}\n    case _:\n      Unknown{}\n\ndef loaded32", "caught"),
