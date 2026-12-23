@@ -981,7 +981,7 @@ def audit_inputs(kernel, signature, capture, function, target):
                              or any(k in root for k in ("receiver", "revision", "link", "emission", "guarded_push", "walk",
                                                         "row_argument", "writer", "product", "output", "offset_ref",
                                                         "slice_id", "integer_slices", "fold", "descent",
-                                                        "resized", "edit_append", "trace"))
+                                                        "resized", "edit_append", "trace", "extension"))
                              or any("stores" in fn for fn in capture["functions"][1:])):
         raise ValueError("invalid selection of several written records")
     link = root.get("link")
@@ -1061,7 +1061,8 @@ def audit_inputs(kernel, signature, capture, function, target):
     if "resized" in root and (not isinstance(resized, list) or not projected or root["results"] or revision is not None
                               or (len(capture["functions"]) != 1 and "lists" not in root)
                               or capture.get("globals") or receiver is not None
-                              or any(k in root for k in ("link", "guarded_push", "emission", "row_argument", "walk", "edit_append", "trace"))):
+                              or any(k in root for k in ("link", "guarded_push", "emission", "row_argument", "walk", "edit_append", "trace",
+                                                    "extension"))):
         raise ValueError("invalid array enlargement profile")
     appended = [root["edit_append"]] if "edit_append" in root else []
     if any("edit_append" in f for f in capture["functions"][1:]):

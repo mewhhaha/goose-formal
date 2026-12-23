@@ -2949,9 +2949,8 @@ class Projection:
             n = row(self.nodes, i)
             self.record(n)
             if n["kind"] == 20 and n["id"] != call["id"]:
-                used = row(self.symbols, n["symbol"])
-                require(used["flags"] == 65 and used["node"] == -1
-                        and row(self.tokens, used["name_token"])["text"] == self.record(n)["text"],
+                name = self.record(n)["text"]
+                require(self.builtin(n, name) and self.record(row(self.nodes, n["left"]))["text"] == name,
                         "expected a builtin in a slot helper")
             return n
 
