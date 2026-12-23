@@ -9,6 +9,7 @@ from itertools import product
 from pathlib import Path
 import re
 
+from . import procedure
 from .capture import (called_queries, chain, leaves, limited_queries, nested_entry, nested_queries,
                       projected_records, row)
 from .layout import (APPEND_SIGNATURE, PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
@@ -1377,7 +1378,9 @@ def decode(ir, captured, source, indices, module):
     if images and images.views:
         meta["static_views"] = [module.image(a, n, output="streams" in meta) for a, n in sorted(images.views)]
     if emission := captured.emission:
-        if "calls" in emission:
+        if emission.get("procedure"):
+            targets, spaces = [], []
+        elif "calls" in emission:
             sites, targets, spaces = {}, [], []
             for item in emission["calls"]:
                 fn = functions[item["function"]]
@@ -1401,9 +1404,16 @@ def decode(ir, captured, source, indices, module):
         for index, room in zip(targets, spaces, strict=True):
             spare, lengths = writer_space(ir, functions, index)
             expect(not lengths and spare == room, "unsupported byte reservation")
-        meta["spare_bytes"] = sum(spaces) if "calls" in emission else emission["capacity"]
+        if emission.get("procedure"):
+            meta["procedure"] = procedure.plan(captured, bodies, located, indices, main,
+                                               lambda index: writer_space(ir, functions, index))
+            meta["spare_bytes"] = meta["procedure"]["room"]
+        else:
+            meta["spare_bytes"] = sum(spaces) if "calls" in emission else emission["capacity"]
     for i, table in captured.tables.items():
         if table.get("append"):
+            if emission and emission.get("procedure"):
+                continue
             if emission and captured.fields[i]["ordinal"] == emission.get("locals"):
                 meta["reserved_local_bytes"] = table["stride"]
                 continue
