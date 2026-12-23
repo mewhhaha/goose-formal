@@ -1,0 +1,4 @@
+[
+  {"function":"publish_key","proofs":"publish_key"},
+  {"function":"relay_key","proofs":"relay_key"}
+]

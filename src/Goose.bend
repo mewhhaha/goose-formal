@@ -25,6 +25,7 @@ type Expr is Data:
   Column{table: Expr, address: Expr}
   OpenTable{record: Nat, field: Nat, target: Nat, other: Nat}
   Earlier{record: Nat, field: Nat, key: Nat, narrow: Bool}
+  RowsWithin{record: Nat, field: Nat, key: Nat, narrow: Bool, target: Nat, other: Nat}
   Bitmap{record: Nat, data: Nat, summary: Nat, after: Nat}
   ValidViews{record: Nat, field: Nat, lo: Nat, hi: Nat, bytes: Nat}
   RankedLayout{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout}
@@ -254,6 +255,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.open_table(S.member(lookup(env,record),field),S.member(lookup(env,target),other))
     case Earlier{record, field, key, narrow}:
       S.earlier(S.member(lookup(env,record),field),key,narrow)
+    case RowsWithin{record, field, key, narrow, target, other}:
+      S.rows_within(S.member(lookup(env,record),field),key,narrow,S.member(lookup(env,target),other))
     case Bitmap{record, data, summary, after}:
       +x = lookup(env,record)
       S.bitmap(S.member(x,data),S.member(x,summary),lookup(env,after))

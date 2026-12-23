@@ -81,10 +81,12 @@ export function checkReceiver({signature, wasm}, memory, receiver, options = {})
 
 // The receipt selects a single result even if the source signature
 // permits multiple mutable parameters. Supply the actual ABI pointers
-// in order and the destination address expected by the caller.
+// in order and the destination address expected by the caller. A
+// Boolean query returns its answer beside that record.
 export function checkRecordOutput({signature, wasm}, memory, pointers, destination, options = {}) {
   const {receiver, projected} = signature;
-  check(Number.isInteger(receiver) && projected?.others?.length > 0 && !signature.results.length,
+  check(Number.isInteger(receiver) && projected?.others?.length > 0 &&
+    (!signature.results.length || signature.results.length === 1 && signature.results[0] === 1),
     "expected a selected record output");
   const records = [projected, ...projected.others];
   check(Array.isArray(pointers) && pointers.length === records.length &&

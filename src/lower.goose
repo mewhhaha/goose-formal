@@ -535,6 +535,43 @@ fn stateful(ir: IR, f: Node) -> bool {
     return f.first >= 0 && (cursor_type(ir, ir.nodes[f.first].ty) || writer(ir, f) || edits(ir, f));
 }
 
+// A Boolean query can publish its findings in scalar fields of one
+// exclusive record. Find the parameters assigned directly in its body.
+// emit_answer checks every statement and rejects a different owner.
+fn answer_slot(ir: IR, f: Node) -> i64 {
+    if f.first < 0 || f.left < 0 || f.right < 0 || ir.nodes[f.left].ty != BOOL ||
+       ir.nodes[f.left].next >= 0 { return -1; }
+    var todo: i64[>..] = [ir.nodes[f.right].first];
+    var output = -1;
+    while todo.len > 0 {
+        let id = todo.pop();
+        if id < 0 { continue; }
+        let n = ir.nodes[id];
+        todo.push(n.next);
+        if n.kind == N_IF { todo.push(n.right); todo.push(n.third); }
+        else if n.kind == N_BLOCK { todo.push(n.first); }
+        else if n.kind == N_ASSIGN && n.left >= 0 && ir.nodes[n.left].kind == N_MEMBER &&
+                ir.nodes[n.left].left >= 0 {
+            let base = ir.nodes[ir.nodes[n.left].left];
+            if base.kind != N_UNARY || base.integer != 23 || base.left < 0 ||
+               ir.nodes[base.left].kind != N_NAME { continue; }
+            var param = f.first;
+            var slot = 0;
+            while param >= 0 && projected(ir, ir.nodes[param].ty) {
+                if ir.nodes[param].symbol == ir.nodes[base.left].symbol {
+                    if ir.types[ir.nodes[param].ty].flags != 0 || (output >= 0 && output != slot) {
+                        reject(ir, n, "expected one writable record in a Boolean query");
+                    }
+                    output = slot;
+                }
+                param = ir.nodes[param].next;
+                slot++;
+            }
+        }
+    }
+    return output;
+}
+
 // Select one return convention for the entire function, including
 // exits before a write. A predicate can reborrow the first record on
 // just one branch. A specified start limits the scan to that subtree.
@@ -1389,6 +1426,10 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                 return;
             }
             check_function(ir, f);
+            if answer_slot(ir, f) >= 0 {
+                if !allow_effect { reject(ir, n, "record publication outside a tail call"); }
+                check_answer_call(c, n, f);
+            }
             if output_body(ir, f) && !allow_effect { reject(ir, n, "output in a scalar expression"); }
             let mutates = stateful(ir, f);
             if !allow_effect && append_field(ir, id) >= 0 {
@@ -1585,6 +1626,102 @@ recursive fn query_body(ir: IR, f: Node, cell: i64, bs: Binding[>..]&, id: i64, 
         out.append(str("), v", latest(bs, owner.symbol), ")"));
     }
     while bs.len > saved { bs.pop(); out.push(')'); }
+}
+
+// The callee publishes into the caller's receiver. No other argument
+// may borrow the same record, or a read could observe a partial update.
+fn check_answer_call(c: Context, n: Node, f: Node) {
+    let ir = c.ir;
+    let owner = answer_slot(ir, c.function);
+    let output = answer_slot(ir, f);
+    if owner < 0 { reject(ir, n, "expected a caller that returns the same record"); }
+    var param = c.function.first;
+    for i in owner { param = ir.nodes[param].next; }
+    var arg = n.first;
+    var position = 0;
+    while arg >= 0 && projected(ir, ir.nodes[arg].ty) {
+        if (ir.nodes[arg].symbol == ir.nodes[param].symbol) != (position == output) {
+            reject(ir, n, "publication must reborrow only the returned record");
+        }
+        arg = ir.nodes[arg].next;
+        position++;
+    }
+    if position <= output { reject(ir, n, "missing reborrowed argument"); }
+}
+
+fn answer_call(ir: IR, id: i64) -> bool {
+    if id < 0 || ir.nodes[id].kind != N_CALL || ir.nodes[id].symbol < 0 { return false; }
+    let at = ir.symbols[ir.nodes[id].symbol].declaration;
+    return at >= 0 && answer_slot(ir, ir.nodes[at]) >= 0;
+}
+
+struct Resume { id: i64, next: i64 }
+
+// Return (answer, receiver) on every path. A guard that falls off its
+// block continues after the guard, with the receiver version it reached.
+// Emit that continuation in each arm, so no path can skip a statement.
+recursive fn emit_answer(ir: IR, f: Node, owner: Node, bs: Binding[>..]&, id: i64, rest: Resume[>..]&,
+                         at: i64, fuel: i64, work: Work&, out: u8[>..]&) {
+    if fuel <= 0 { reject(ir, f, "cyclic statements in a Boolean query"); }
+    if id < 0 {
+        if at < 0 { reject(ir, f, "missing return"); }
+        emit_answer(ir, f, owner, bs, rest[at].id, rest, rest[at].next, fuel - 1, work, out);
+        return;
+    }
+    let n = ir.nodes[id];
+    let c = Context { ir, bs, f, -1 };
+    let saved = bs.len;
+    if n.kind == N_RETURN {
+        if n.next >= 0 || n.symbol != f.symbol || n.first < 0 || ir.nodes[n.first].next >= 0 ||
+           ir.nodes[n.first].ty != BOOL { reject(ir, n, "expected one Boolean result"); }
+        if answer_call(ir, n.first) { expr(c, n.first, work, out, true); return; }
+        out.append("S.apply(~S.pair, ");
+        expr(c, n.first, work, out);
+        out.append(str(", v", latest(bs, owner.symbol), ")"));
+        return;
+    }
+    if n.ty != 0 && n.kind != N_VARIABLE || n.coerced >= 0 { reject(ir, n, "expected a plain statement"); }
+    if n.kind == N_VARIABLE {
+        if n.symbol < 0 || n.right < 0 || (n.flags & (F_VAR | F_MULTI)) != 0 ||
+           n.ty != ir.nodes[n.right].ty || n.ty < BOOL || n.ty > U64 {
+            reject(ir, n, "expected an immutable scalar without conversion");
+        }
+        out.append("S.bind(");
+        expr(c, n.right, work, out);
+        out.append(str(", +v", bs.len, " => "));
+        bs.push(Binding { n.symbol, n.ty });
+        emit_answer(ir, f, owner, bs, n.next, rest, at, fuel - 1, work, out);
+        out.push(')');
+    } else if n.kind == N_ASSIGN {
+        if n.left < 0 || n.right < 0 || n.integer != 36 || ir.nodes[n.left].kind != N_MEMBER ||
+           n.symbol >= 0 { reject(ir, n, "expected a plain field assignment"); }
+        let field = ir.nodes[n.left].ty;
+        let widen = field == I64 && ir.nodes[n.right].ty == I32;
+        if !widen && ir.nodes[n.right].ty != field { reject(ir, n, "expected a field assignment without conversion"); }
+        let slot, key = member(c, ir.nodes[n.left], work);
+        if slot != latest(bs, owner.symbol) { reject(ir, n, "write outside the returned record"); }
+        out.append("S.bind(S.update(");
+        if widen { out.append("S.widen32("); }
+        expr(c, n.right, work, out);
+        if widen { out.push(')'); }
+        out.append(str(", v", slot, ", ", key, "n), +v", bs.len, " =>\n    "));
+        bs.push(Binding { owner.symbol, owner.ty });
+        emit_answer(ir, f, owner, bs, n.next, rest, at, fuel - 1, work, out);
+        out.push(')');
+    } else if n.kind == N_IF {
+        if n.left < 0 || ir.nodes[n.left].ty != BOOL || n.third >= 0 || n.right < 0 ||
+           ir.nodes[n.right].kind != N_BLOCK { reject(ir, n, "expected a guard without an alternative"); }
+        out.append("S.choose(");
+        expr(c, n.left, work, out);
+        out.append(",\n    ");
+        rest.push(Resume { n.next, at });
+        emit_answer(ir, f, owner, bs, ir.nodes[n.right].first, rest, rest.len - 1, fuel - 1, work, out);
+        while bs.len > saved { bs.pop(); }
+        out.append(",\n    ");
+        emit_answer(ir, f, owner, bs, n.next, rest, at, fuel - 1, work, out);
+        out.push(')');
+    } else { reject(ir, n, "unsupported statement in a Boolean query"); }
+    while bs.len > saved { bs.pop(); }
 }
 
 fn setter_arm(ir: IR, id: i64) -> bool {
@@ -4296,6 +4433,20 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     }
     if work.ordinal == 0 && id >= 0 && f.first >= 0 && projected(ir, ir.nodes[f.first].ty) &&
        emit_record_writer(Context { ir, bindings, f, -1 }, id, work, out) { return; }
+    let published = answer_slot(ir, f);
+    if published >= 0 {
+        if cell >= 0 || work.revising { reject(ir, f, "mixed effects in a Boolean query"); }
+        work.memory = true;
+        let owner = bindings[published];
+        out.append("  ");
+        for i in bindings.len { out.append(str("S.seq(v", i, ", ")); }
+        let count = bindings.len;
+        var rest: Resume[>..] = [];
+        emit_answer(ir, f, ir.nodes[ir.symbols[owner.symbol].declaration], bindings, id, rest, -1, ir.nodes.len, work, out);
+        for i in count { out.push(')'); }
+        out.append("\n\n");
+        return;
+    }
     if edits(ir, f) {
         if id < 0 { reject(ir, f, "empty record body"); }
         if emit_guarded_push(Context { ir, bindings, f, -1 }, id, work, out) { return; }
@@ -5767,7 +5918,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
         args.append(str("p", i));
         i += 1;
     }
-    let predicate = f.left >= 0 && !stateful(ir, f) && !returns_receiver(ir, f) &&
+    let predicate = f.left >= 0 && !stateful(ir, f) && !returns_receiver(ir, f) && answer_slot(ir, f) < 0 &&
                     ir.nodes[f.left].ty == BOOL && ir.nodes[f.left].next < 0;
     out.append(if predicate { ") -> Maybe<&2, Bool>:\n  S.predicate(" } else { ") -> S.Value:\n  " });
     out.append(str("fn", root, "(")); out.append(args); out.push(')');

@@ -913,6 +913,20 @@ def earlier(table: Value, key: Nat, narrow: Bool) -> Value:
     case _:
       Fault{}
 
+# A link may name any row of the target, in either direction. Only a
+# negative link has no row.
+def targets(xs: List<&2,List<&2,Nat>>, +key: Nat, +narrow: Bool, +limit: Nat) -> Bool:
+  match xs:
+    case Nil{}: True{}
+    case row <> more:
+      +i = link(narrow,cell(row,key))
+      Bool.and(Bool.or(Cmp.is_lt(Z.compare(i,0n)),Nat.is_lt(i,limit)),targets(more,key,narrow,limit))
+
+def rows_within(table: Value, key: Nat, narrow: Bool, target: Value) -> Value:
+  match table target:
+    case Good{Table{xs}} Good{Table{ys}}: bit(targets(xs,key,narrow,rows(ys)))
+    case _ _: Fault{}
+
 # A signed i32 slice of the projected byte view must be ordered
 # and within the view. Widening matches the actual slice operands.
 def intervals(xs: List<&2,List<&2,Nat>>, +lo: Nat, +hi: Nat, +size: Nat) -> Bool:

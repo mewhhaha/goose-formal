@@ -732,8 +732,8 @@ def audit_inputs(kernel, signature, capture, function, target):
                     or capture.get("globals")):
                 raise ValueError("unexpected stream output signature")
     receiver = root.get("receiver")
-    if "receiver" in root and (type(receiver) is not int or not projected or root["results"]
-                               or root.get("link") or root.get("emission") or root.get("guarded_push")
+    if "receiver" in root and (type(receiver) is not int or not projected
+                               or root["results"] not in ([], [1]) or root.get("link") or root.get("emission") or root.get("guarded_push")
                                or root.get("revision") is not None):
         raise ValueError("invalid output record selection")
     link = root.get("link")
@@ -796,7 +796,9 @@ def audit_inputs(kernel, signature, capture, function, target):
     if projected:
         records = [projected, *projected.get("others", [])]
         writable = [i for i, layout in enumerate(records) if not layout["name"].startswith("const ")]
-        if receiver is not None and (len(writable) < 2 or receiver not in writable):
+        # A void update names its output only when the choice is not unique.
+        # A Boolean query always names the record paired with its answer.
+        if receiver is not None and (receiver not in writable or not root["results"] and len(writable) < 2):
             raise ValueError("invalid output record index")
         if (ref or writer or not memory or params[:len(records)] != [r["id"] for r in records]
                 or not root["results"] and receiver is None and len(writable) != (2 if link == "list" else 1)
@@ -964,7 +966,8 @@ def audit_inputs(kernel, signature, capture, function, target):
             raise ValueError("invalid conditional append target")
     for i, field in enumerate(fields):
         if table := field.get("table"):
-            if not root["results"] and not root.get("guarded_push") and not emission and not link and revision is None:
+            if ((not root["results"] or receiver is not None) and not root.get("guarded_push")
+                    and not emission and not link and revision is None):
                 # The sole output is a scalar record. An observed table
                 # may only occur on a different, read-only record.
                 output = receiver if receiver is not None else writable[0]
@@ -978,7 +981,7 @@ def audit_inputs(kernel, signature, capture, function, target):
     # A predicate may get its text through projected fields or directly
     # from one packed byte slice. In the latter case the data pointer
     # precedes all image pointers and there are no record addresses.
-    predicate = root["results"] == [1] and (projected or params == [12] and memory)
+    predicate = root["results"] == [1] and receiver is None and (projected or params == [12] and memory)
     # Integer tags compare against one byte buffer in the projected
     # input. Image arguments follow every record and table address.
     tag = (root["results"] == [5] and projected and not link and not emission
@@ -996,7 +999,7 @@ def audit_inputs(kernel, signature, capture, function, target):
         frame = constructor("Wasm_3a_ImageAt", nat(a & 127), nat(a >> 7 & 127),
                             nat(a >> 14), f"x{next_table + pos}", vector(map(nat, image["bytes"])), frame)
     for position, (first, observed) in enumerate(groups):
-        mutable = (not root["results"] and not root.get("guarded_push") and not emission
+        mutable = ((not root["results"] or receiver is not None) and not root.get("guarded_push") and not emission
                    and not (link and position == 0) and (revision is None or slice_edit)
                    and receiver in (None, position)
                    and not records[position]["name"].startswith("const "))
@@ -1203,7 +1206,7 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
     memory = signature["memory"]
     if wasm is not None and wasm["memory"] != memory:
         raise ValueError("inconsistent memory profile")
-    predicate = not signature.get("reference") and signature.get("revision") is None and signature["results"] == [1]
+    predicate = not signature.get("reference") and signature.get("revision") is None and signature.get("receiver") is None and signature["results"] == [1]
     result = "(Maybe -.Q2 -Bool)" if predicate else "Semantics_3a_Value"
     payload = "Bool" if predicate else "Semantics_3a_Atom"
     answer_tag = ".Some" if predicate else ".Semantics_3a_Good"
@@ -1383,6 +1386,13 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
         elif signature.get("writer", {}).get("growth"):
             bits = 8 * signature["writer"]["growth"]
             runner = f"(Wasm_3a_grow{bits} Target_3a_code {slots} x{m})"
+        elif signature.get("receiver") is not None and signature["results"]:
+            if walk is None:
+                runner = f"(Wasm_3a_run__answer Target_3a_code {slots} x{m})"
+            elif walk in tables:
+                runner = f"(Wasm_3a_walk__answer Target_3a_code {slots} x{m} x{walk})"
+            else:
+                raise ValueError("invalid loop bound in a published answer")
         elif walk is not None:
             if walk in tables:
                 runner = f"(Wasm_3a_walk Target_3a_code {slots} x{m} x{walk})"
