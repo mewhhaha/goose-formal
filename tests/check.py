@@ -3994,6 +3994,7 @@ def core_checks(work):
     import hash_type
     import record_answers
     import root_writer
+    import condition_effects
     import defaults
     import forged_operands
     import private_loops
@@ -4032,6 +4033,7 @@ def core_checks(work):
     table_budgets.verify(GOOSEW)
     record_transfer.verify(work, GOOSEW)
     scan_flags.examples()
+    condition_effects.verify()
     scan_flags.unsupported(work, GOOSEW)
     hash_type.embedded()
     record_answers.verify(work, GOOSEW)

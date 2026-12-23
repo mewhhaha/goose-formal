@@ -1093,6 +1093,7 @@ def stored_fields(capture):
                 if nodes[i]["kind"] == 4 and nodes[i]["type_id"] == records[position]["id"]:
                     symbols.add(nodes[i]["symbol"])
             i = nodes[i]["next"]
+    names = {n["symbol"] for n in nodes.values() if n["kind"] == 10 and n["flags"] & 1}
     links = ("first", "left", "right", "third", "next")
     bodies, writers = {}, {nodes[root["root"]]["symbol"]}
     for fn in capture["functions"]:
@@ -1116,13 +1117,12 @@ def stored_fields(capture):
     def owned(member):
         return any(receiver_member(member, nodes, records[i], symbols) for i, symbols in owners.items())
 
-    locals_ = {n["symbol"] for n in nodes.values() if n["kind"] == 10 and n["flags"] & 1}
     changed, written = set(), set()
     for action in nodes.values():
         if action["kind"] != 36:
             continue
         member = nodes[action["left"]]
-        if member["kind"] == 17 and member["symbol"] in locals_:
+        if member["kind"] == 17 and member["symbol"] in names:
             continue
         if action["symbol"] != -1 or member["kind"] not in (21, 22):
             raise ValueError("invalid assignment to an exclusive record")
