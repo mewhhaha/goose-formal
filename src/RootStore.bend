@@ -128,7 +128,7 @@ def index(+owner: S.Value, +i: Nat, +v: S.Value) -> S.Value:
     S.seq(key,put(False{},owner,K.next(key),key,v))))
 
 def appended(+rows: List<&2,List<&2,Nat>>, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat, +row: S.Value) -> S.Value:
-  S.chain(S.update(S.apply(~S.push_row,S.table(rows),row),L.receiver(rows,xs,ys),10n),
+  S.bind(S.update(S.apply(~S.push_row,S.table(rows),row),L.receiver(rows,xs,ys),10n),
     +owner => index(owner,i,S.cast32(S.Exact{},S.word(S.rows(rows)))))
 
 def probe(+head: S.Value, +b: S.Value, +c: S.Value) -> S.Value:

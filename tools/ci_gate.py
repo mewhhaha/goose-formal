@@ -15,7 +15,7 @@ from trusted.contracts import unique_keys
 from trusted.kernel import digest
 
 INTERFACES = "regression-interfaces"
-WRITERS = ["interfaces-O0-O2", "fixed-source", "fixed-replay", "fixed-negatives"]
+WRITERS = ["interfaces-O0-O2", "fixed-source", "fixed-replay", "fixed-negatives", "extractor-control"]
 
 
 def assignments(lane):
@@ -51,6 +51,8 @@ def run(lane, shard, folder):
     elif shard == INTERFACES:
         subprocess.run(["python3", "tools/ci_timing.py", "interfaces", "make", "interfaces"], check=True)
         subprocess.run(["bash", "tools/ci_serial.sh", "writers"], check=True)
+        # Build the independent Clang control here and compare every planned model.
+        subprocess.run(["python3", "tools/ci_timing.py", "extractors", "make", "compare-extractors"], check=True)
         result = WRITERS
     else:
         result = ci_regression.run(shard)
@@ -98,7 +100,7 @@ def regression(parts):
     wasm = cli.compile_library(goosew, options, source)
     _, bend = cli.identify("bend", "version", "bend 2.0.41")
     expected = dict(flags=flags, goosew=compiler, bend=bend, bendtt=dict(sha256=digest(cli.kernel_path().read_bytes())),
-                    extractor_sha256=digest(cli.EXTRACT.read_bytes()), ir_sha256=digest(ir), wasm_sha256=digest(wasm),
+                    extractor_sha256=digest(cli.extractor.command(len(ir))[0].read_bytes()), ir_sha256=digest(ir), wasm_sha256=digest(wasm),
                     sources_sha256={name: digest(Path(name).read_bytes()) for name in json.loads(ir)["sources"]})
     cli.compare(expected, common, "regression compiler inputs")
     jobs = ci_regression.plan()

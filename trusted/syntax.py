@@ -192,7 +192,7 @@ class Parser:
                 items.append(("return", token, values))
                 continue
             value = self.expression()
-            if self.text in ("=", "-=", "+=", "++", "--", ">>=", "^=", "*=", "|="):
+            if self.text in ("=", "-=", "+=", "++", "--", ">>=", "^=", "*=", "/=", "|="):
                 op = self.take()
                 rhs = None if op[1] in ("++", "--") else self.expression()
                 value = ("update", op, value, rhs)
@@ -447,7 +447,7 @@ class Checked:
             return "name", token
         if k == 18:
             # The type checker inserts dereferences for borrowed records.
-            if (n["integer"] == 49 and n["flags"] & (1 << 34) and self.nodes[left]["kind"] == 17
+            if (n["integer"] == 49 and n["flags"] & (1 << 34) and self.nodes[left]["kind"] in (17, 21)
                     and n["token"] == self.nodes[left]["token"]):
                 return self.shape(left)
             if n["integer"] == 49 and token[1] == "[" and self.nodes[left]["kind"] == 22:
@@ -470,7 +470,7 @@ class Checked:
                     require(self.copied_default(default, actual, ty), "wrong omitted argument")
             args = tuple(self.shape(v["id"]) for v in items)
             if target is None:
-                require(token[1] in ("len", "push", "append", "resize") and token[1] == self.builtins.get(n["symbol"]),
+                require(token[1] in ("len", "push", "append", "format", "resize") and token[1] == self.builtins.get(n["symbol"]),
                         "unexpected builtin name")
                 pos = self.positions[n["token"]]
                 origin = self.sources[self.module].tokens

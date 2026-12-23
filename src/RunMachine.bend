@@ -87,3 +87,29 @@ def execute(+body: W.Code,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: Nat,+m: Nat,
   %Equal.sym(W.Flow,child,Pub.end(r),resume(f,ls,m,n,r,ok)) :
     {B.choice(ys,neg,Cmp.is_ge(o),Cmp.is_lt(o),kind,array,_) == out : W.Flow}
   choose(ys,neg,o,kind,array,r)
+
+# The nested cc_self_run enters with the two argument locals installed
+# by W.enter, in the opposite order to a top-level invocation.
+def nested(+body: W.Code,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: Nat,+m: Nat,
+           ok: {R.finish(W.limited(body,R.start(K.params(False{},R.owner(a,xs),
+             S.cell(S.row_at(R.initial(a),i),1n),W.BaseLocals{}),R.initial(a)),m,1n+S.rows(xs))) ==
+             Pub.end(G.run(S.Modulo{m},xs,R.initial(a),S.cell(S.row_at(R.initial(a),i),1n))) : W.Flow}) ->
+  {R.finish(B.child(B.whole(body),R.owner(a,xs),i,R.initial(a),m,1n+S.rows(xs))) ==
+   Pub.end(H.run(S.Modulo{m},xs,R.initial(a),i)) : W.Flow}:
+  +ys = R.initial(a)
+  +p = R.owner(a,xs)
+  +row = S.row_at(ys,i)
+  +j = S.cell(row,1n)
+  +n : Nat = 1n+S.rows(xs)
+  +r = G.run(S.Modulo{m},xs,ys,j)
+  +out = Pub.end(H.run(S.Modulo{m},xs,ys,i))
+  +neg = Cmp.is_lt(Z.compare(i,0n))
+  +o = Nat.cmp(i,S.rows(ys))
+  +kind = Nat.is_ne(S.cell(row,0n),5n)
+  +array = Nat.is_ne(S.cell(row,9n),3n)
+  +ls = B.read(p,B.read(p,B.read(p,K.params(False{},p,i,W.BaseLocals{}))))
+  +f = B.child(body,p,j,ys,m,n)
+  +child = R.finish(B.post(W.resume(f,ls),m,n))
+  %Equal.sym(W.Flow,child,Pub.end(r),resume(f,ls,m,n,r,ok)) :
+    {B.choice(ys,neg,Cmp.is_ge(o),Cmp.is_lt(o),kind,array,_) == out : W.Flow}
+  choose(ys,neg,o,kind,array,r)

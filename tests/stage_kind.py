@@ -1,4 +1,8 @@
-"""Opt-in checks for cc_stage_kind on both pinned -O2 modules. No whole-caller receipt."""
+"""Checks for cc_stage_kind.
+
+A member receipt gets the rejection controls and the runtime cases below.
+The command line runs the opt-in witnesses on both pinned -O2 modules.
+"""
 import argparse
 import json
 import os
@@ -7,6 +11,7 @@ import shutil
 import subprocess
 import tempfile
 
+from changes import checked_rows, reject_wasm
 from prefix_frames import HERE, ROOT, manifest, sources
 from recursive_wasm import reject
 from tools import extractor
@@ -258,6 +263,50 @@ def audit(cap, targets, profiles, paths, work, files, rules):
         runtime(raw, target, book, path)
 
 
+def execution(folder, record):
+    # Re-encode each changed caller. One lemma reads the kind and mode tests
+    # from the code, one the element load, and the link lemma fixes every exit.
+    def edits(*codes):
+        found = [(f"{case} {old}", old, new) for site, case, old, new, _, _ in EDITS if site == INDEX and old in codes]
+        assert len(found) == len(codes)
+        return found
+
+    branches = [*edits("420351", "420451"), ("another kind", "420551", "420451")]
+    element = [("count instead of element", "41086a410810fd17", "41106a410810fd17")]
+    for goal, variants in (("StageChoice.machine", branches), ("StageMachine.reread", element),
+                           ("StageCode.linked", edits("10ed15420052", "42022102", "0c000b20020b"))):
+        reject_wasm(folder, record, variants, goal=goal, isolated=True)
+
+
+def check_member(folder):
+    record = json.loads((folder / "receipt.json").read_bytes(), object_pairs_hook=contracts.unique_keys)
+    assert record["function"] == NAME and record["verdict"] == kernel.VERDICT
+    assert Path(record["module"]).name == "codegen_c.goose"
+
+    def read(name):
+        data = (folder / name).read_bytes()
+        assert kernel.digest(data) == record["artifacts_sha256"][name], name
+        return data
+
+    for name in ("CheckedRows.json", "Capture.bend"):
+        read(name)
+    target, raw, book = record["wasm"], read("Module.wasm"), read("Proof.bendtt").decode()
+    files = {int(k): v.encode() for k, v in json.loads(read("Sources.json")).items()}
+    assert target["optimization"] == 2 and target["function_index"] == INDEX
+    assert target["nested"] == [2797, 2799] and target["scan"] == 2800
+    capture.replay_rows(folder)
+    _, _, body = checked_rows(folder)
+    layout.audit_layout(raw, target, body.evidence["functions"])
+    assert {"total", "certified", "execution", "compiled"} <= record["checks"].keys()
+    # The plan must state exactly the preconditions of the existing calls.
+    rules = conditions()
+    assert json.loads(read("contracts.json")) == rules
+    audit_conditions(book, body, rules)
+    selections(body, files, book)
+    runtime(raw, target, book, folder / "Module.wasm")
+    execution(folder, record)
+
+
 def check(args, archive, work):
     folder = args.module.parent
     paths = folder / "Module.wasm", args.page_wasm
@@ -271,8 +320,7 @@ def check(args, archive, work):
 
     for src in (ROOT / "src").glob("*.bend"):
         shutil.copyfile(src, work / src.name)
-    for name in ("StageFrame.bend", "StageKind.bend"):
-        shutil.copyfile(HERE / name, work / name)
+    shutil.copyfile(HERE / "StageKind.bend", work / "StageKind.bend")
     # Independently extract from the same checked bytes used for projection.
     ir = (folder / "Checked.json").read_bytes()
     assert kernel.digest(ir) == archive["ir_sha256"]

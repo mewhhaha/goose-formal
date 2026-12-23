@@ -49,3 +49,58 @@ export function cacheRound(name, call, memory, signature) {
   }
   console.log(`${name} passed ${cases} state updates including the record frame.`);
 }
+
+// The hash is a record inside the worker. Both type tables are borrowed
+// slices, so check the whole memory after every call.
+export function typeHash(name, call, memory, signature) {
+  const {projected} = signature;
+  const [worker] = projected.others;
+  const [{ordinal, offset, record}] = worker.observed;
+  assert.deepEqual([worker.bytes, worker.observed.length, ordinal, record.bytes], [119, 1, 0, 40]);
+  assert.deepEqual(record.observed.map(f => f.offset), [0, 8, 16, 24, 32]);
+  const [first, second] = projected.observed.map(f => f.offset);
+  const mask = 0xffffffffffffffffn;
+  const words = [0n, 1n, 1n << 63n, mask, 0x829e5174f0a3bc6dn, 0x7a00000000000000n];
+  const body = Buffer.from(memory.buffer);
+  const context = 211, owner = 503, left = body.length - 128, right = left - 72;
+  const slice = (at, data, length) => {
+    body.writeUInt32LE(data, at);
+    body.writeUInt32LE(length, at + 4);
+  };
+  const absorb = ([a, b, c, d, count], value) => {
+    const [x, ...rest] = round(a, b, c, d ^ value);
+    return [x ^ value, ...rest, BigInt.asUintN(64, count + 1n)];
+  };
+  let absorbed = 0, markers = 0, faults = 0;
+  const saved = Buffer.from(body);
+  for (const [n, m] of [[0, 0], [4, 4], [4, 2], [2, 4]]) for (let salt = 0; salt < words.length; ++salt) {
+    for (const id of [-(1n << 63n), -1n, 0n, 1n, 2n, 3n, 4n, 1n << 32n, (1n << 63n) - 1n]) {
+      body.set(saved);
+      body.fill(0xa5, context, owner + worker.bytes + 32);
+      body.fill(0x5a, right - 8);
+      slice(context + first, left, n);
+      slice(context + second, right, m);
+      const h0 = Array.from({length: n}, (_, i) => words[(i + salt) % words.length]);
+      const h1 = Array.from({length: m}, (_, i) => words[(3 * i + salt + 1) % words.length] ^ BigInt(i));
+      h0.forEach((v, i) => body.writeBigUInt64LE(v, left + 8 * i));
+      h1.forEach((v, i) => body.writeBigUInt64LE(v, right + 8 * i));
+      let state = Array.from({length: 5}, (_, i) => words[(i * salt + i) % words.length]);
+      state.forEach((v, i) => body.writeBigUInt64LE(v, owner + offset + 8 * i));
+      const i = Number(id), known = id >= 0n && id < BigInt(n);
+      const invoke = () => call(context, owner, id);
+      if (known && i >= m) {
+        assert.throws(invoke, /unreachable|unexpected import call/);
+        ++faults;
+        continue;
+      }
+      state = known ? absorb(absorb(state, h0[i]), h1[i]) : absorb(state, 0x7an << 56n);
+      const expected = Buffer.from(body);
+      state.forEach((v, k) => expected.writeBigUInt64LE(v, owner + offset + 8 * k));
+      assert.equal(invoke(), undefined);
+      assert(body.equals(expected));
+      if (known) ++absorbed; else ++markers;
+    }
+  }
+  assert(absorbed && markers && faults);
+  console.log(`${name} passed ${absorbed} table hashes, ${markers} markers and ${faults} read faults.`);
+}
