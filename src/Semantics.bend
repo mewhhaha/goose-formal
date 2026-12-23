@@ -1205,6 +1205,35 @@ def difference(width: Nat, a: Nat, b: Nat) -> Nat:
     case 1n+x 1n+y:
       difference(width, x, y)
 
+# Decimal text of a natural number, least significant digit first, in
+# front of an already written suffix. At most k digits are produced.
+def decimal(k: Nat,x: Nat,zs: List<&2,Nat>) -> List<&2,Nat>:
+  match k x:
+    case _ 0n: zs
+    case 0n 1n+y: zs
+    case 1n+j 1n++y:
+      decimal(j,Nat.div(1n+y,10n),Nat.add(48n,Nat.mod(1n+y,10n)) <> zs)
+
+# Zero still has one digit.
+def digits_of(+k: Nat,x: Nat) -> List<&2,Nat>:
+  match x:
+    case 0n: [48n]
+    case 1n+y: decimal(k,1n+y,[])
+
+# The magnitude of a negative i64 is at most 2^63, so twenty digits
+# suffice for every pattern, including the minimum.
+def signed_digits(+x: Nat) -> List<&2,Nat>:
+  Bool.pick(List<&2,Nat>,Z.high(63n,x),45n <> digits_of(20n,difference(64n,0n,x)),digits_of(20n,x))
+
+def buffer_tail(data: List<&2,Nat>) -> Value:
+  Good{Buffer{Nil{},data}}
+
+# The meaning of the builtin buffer.format on an i64.
+def signed_text(value: Value) -> Value:
+  match value:
+    case Good{Word{x}}: buffer_tail(signed_digits(x))
+    case _: Fault{}
+
 # The interpreter receives a compatibility parameter with the wrapping
 # policy. The i64 instruction itself fixes the modulus, including for
 # signed subtraction whose exact answer can have a negative sign.

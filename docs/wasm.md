@@ -589,9 +589,10 @@ the length, cursor, prefix and memory outside the released frame.
 Two control modules must emit `1` for zero and `+9223372036854775808`
 for the signed minimum, respectively.
 
-This is a finite output test. A general formatting proof, the signed
-writer's loop and negative fallback correspondence, buffer growth and
-the 20 dependent callers remain open.
+This is a finite output test. The [source proof](../examples/emission/decimal/signed)
+gives the appended bytes for every i64. It takes the builtin `format` as
+part of the source semantics. The compiled loop, the compiled `format`,
+buffer growth and the 20 dependent callers remain open.
 
 ## Optimizer overflow checks
 

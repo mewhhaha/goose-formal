@@ -1332,7 +1332,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         let s = ir.symbols[n.symbol];
         if (s.flags & S_BUILTIN) != 0 {
             if allow_effect && writer(ir, c.function) && s.declaration == -1 && s.name >= 0 &&
-                (ir.tokens[s.name].push_name || ir.tokens[s.name].append_name) && n.first >= 0 {
+                (ir.tokens[s.name].push_name || ir.tokens[s.name].append_name || ir.tokens[s.name].format_name) && n.first >= 0 {
                 let base = ir.nodes[n.first];
                 if base.kind != N_NAME || base.symbol != ir.nodes[c.function.first].symbol ||
                    base.ty != ir.nodes[c.function.first].ty || base.next < 0 ||
@@ -1340,6 +1340,14 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                     reject(ir, n, "expected a write to the exclusive buffer");
                 }
                 let arg = ir.nodes[base.next];
+                if ir.tokens[s.name].format_name {
+                    if n.ty != 0 || arg.kind != N_NAME || arg.ty != I64 || arg.next >= 0 {
+                        reject(ir, n, "expected an i64 name in signed text");
+                    }
+                    out.append(str("S.apply(~S.splice, v", c.cell, ", S.signed_text("));
+                    expr(c, base.next, work, out); out.append("))");
+                    return;
+                }
                 if ir.tokens[s.name].append_name {
                     if n.ty != 0 || arg.kind != N_NAME ||
                        (!fixed_bytes(ir.types[arg.ty]) && !byte_slice(ir.types[arg.ty])) {
@@ -2525,8 +2533,21 @@ fn writer_action(c: Context, id: i64, work: Work&, out: u8[>..]&) {
 fn writer_return(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     var ret = id;
     if c.ir.nodes[id].kind == N_CALL {
-        writer_action(c, id, work, out);
-        ret = c.ir.nodes[id].next;
+        var cell = c.cell;
+        var count = 0;
+        while c.ir.nodes[ret].next >= 0 && c.ir.nodes[c.ir.nodes[ret].next].kind == N_CALL {
+            let call = c.ir.nodes[ret];
+            let builtin = call.symbol >= 0 && (c.ir.symbols[call.symbol].flags & S_BUILTIN) != 0;
+            out.append(if builtin { "S.bind(" } else { "S.chain(" });
+            writer_action(Context { c.ir, c.bindings, c.function, cell }, ret, work, out);
+            cell = c.bindings.len + count;
+            out.append(str(", +v", cell, " => "));
+            count++;
+            ret = call.next;
+        }
+        writer_action(Context { c.ir, c.bindings, c.function, cell }, ret, work, out);
+        for i in count { out.push(')'); }
+        ret = c.ir.nodes[ret].next;
     } else {
         out.append(str("v", c.cell));
     }
@@ -2598,7 +2619,7 @@ fn scratch_prefix(c: Context, bytes: Node, work: Work&, out: u8[>..]&) {
 // array, signed position and remaining word are carried by one round.
 // The budget allows one final test after every element has been stored.
 fn scratch_suffix(ir: IR, index: i64, id: i64, cell: i64, bs: Binding[>..]&, work: Work&,
-                  out: u8[>..]&, result: u8[>..]&) {
+                  out: u8[>..]&, result: u8[>..]&) -> i64 {
     let f = ir.nodes[index];
     let bytes = ir.nodes[id];
     let saved = bs.len;
@@ -2683,7 +2704,7 @@ fn scratch_suffix(ir: IR, index: i64, id: i64, cell: i64, bs: Binding[>..]&, wor
     for i in closes { step.push(')'); }
 
     let append = ir.nodes[scan.next];
-    if append.kind != N_CALL || append.ty != 0 || append.symbol < 0 || append.coerced >= 0 || append.next >= 0 ||
+    if append.kind != N_CALL || append.ty != 0 || append.symbol < 0 || append.coerced >= 0 ||
        (append.flags & F_DISPATCH) != 0 || append.first < 0 { reject(ir, append, "expected a final append"); }
     let builtin = ir.symbols[append.symbol];
     if (builtin.flags & S_BUILTIN) == 0 || builtin.declaration >= 0 ||
@@ -2705,6 +2726,7 @@ fn scratch_suffix(ir: IR, index: i64, id: i64, cell: i64, bs: Binding[>..]&, wor
     step.append("))\n\n");
     result.append(step);
     while bs.len > saved { bs.pop(); }
+    return append.next;
 }
 
 // A terminal if expression in a void writer is an implicit return.
@@ -3733,6 +3755,7 @@ fn emit_writer(ir: IR, index: i64, work: Work&, result: u8[>..]&) {
     var state = -1;
     var cell = 0;
     var done = false;
+    var scratched = false;
     while id >= 0 {
         let action = ir.nodes[id];
         if action.kind == N_RETURN {
@@ -3745,7 +3768,7 @@ fn emit_writer(ir: IR, index: i64, work: Work&, result: u8[>..]&) {
             break;
         }
         if action.kind == N_LOOP {
-            if width != 0 || action.next >= 0 || action.right < 0 || ir.nodes[action.right].kind != N_BLOCK {
+            if width != 0 || scratched || action.next >= 0 || action.right < 0 || ir.nodes[action.right].kind != N_BLOCK {
                 reject(ir, action, "expected a final writer loop");
             }
             width = bindings.len;
@@ -3787,7 +3810,16 @@ fn emit_writer(ir: IR, index: i64, work: Work&, result: u8[>..]&) {
                 out.append("S.choose(");
                 expr(Context { ir, bindings, f, cell }, condition, work, out);
                 out.append(", ");
-                writer_return(Context { ir, bindings, f, cell }, op, work, out);
+                let local = ir.nodes[op];
+                if local.kind == N_VARIABLE && local.right >= 0 && ir.nodes[local.right].kind == N_ARRAY_REPEAT {
+                    if width != 0 || scratched { reject(ir, local, "expected one scratch loop"); }
+                    scratched = true;
+                    let last = scratch_suffix(ir, index, op, cell, bindings, work, out, result);
+                    if last < 0 || ir.nodes[last].kind != N_RETURN || ir.nodes[last].symbol != f.symbol ||
+                       ir.nodes[last].first >= 0 || ir.nodes[last].next >= 0 {
+                        reject(ir, local, "expected an early void return");
+                    }
+                } else { writer_return(Context { ir, bindings, f, cell }, op, work, out); }
                 out.append(", ");
                 closes++;
                 id = action.next;
@@ -3798,7 +3830,9 @@ fn emit_writer(ir: IR, index: i64, work: Work&, result: u8[>..]&) {
         let n = ir.nodes[op];
         if n.kind == N_VARIABLE && n.right >= 0 && ir.nodes[n.right].kind == N_ARRAY_REPEAT {
             if width != 0 || condition >= 0 { reject(ir, n, "expected a final scratch loop"); }
-            scratch_suffix(ir, index, op, cell, bindings, work, out, result);
+            if scratched || scratch_suffix(ir, index, op, cell, bindings, work, out, result) >= 0 {
+                reject(ir, n, "expected one final scratch loop");
+            }
             done = true;
             break;
         }

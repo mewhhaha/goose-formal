@@ -2564,12 +2564,19 @@ class Projection:
                     slot, update = self.local_choice(actions[0], scope)
                     value = f"G.If{{{test}, {update}, G.Name{{{slot}n}}}}"
                 else:
-                    require(len(actions) in (1, 2), "expected an early writer return")
-                    ret = actions[-1]
+                    require(actions, "expected an early writer return")
+                    *actions, ret = actions
                     self.record(ret)
                     require(ret["kind"] == 33 and ret["first"] == -1 and ret["symbol"] == fn["symbol"],
                             "expected a void return from the same writer")
-                    result = self.write_action(actions[0], scope) if len(actions) == 2 else f"G.Name{{{out}n}}"
+                    if actions and actions[0]["kind"] == 10:
+                        require(state is None, "nested scratch loop")
+                        result = self.scratch_suffix(fn, actions, scope, out)
+                    else:
+                        values = [self.write_action(action, scope) for action in actions]
+                        result = values.pop() if values else f"G.Name{{{out}n}}"
+                        for value in reversed(values):
+                            result = f"G.Let{{{out}n, {value}, {result}}}"
                     prefixes.append(f"G.If{{{test}, G.Block{{G.Return{{{result}}}}},")
                     continue
             elif k == 10:
@@ -3278,6 +3285,7 @@ class Projection:
         since a further store is out of bounds. Exhaustion is a fault.
         """
         statements = list(statements)
+        require("scratch_loops" not in self.functions[fn["id"]]["writer"], "expected one scratch loop")
         require(len(statements) == 5, "expected scratch array, position, word, loop and append")
         dest, at, word, loop, append = statements
         scope = outer.copy()
@@ -3521,6 +3529,14 @@ class Projection:
                 require(decl["kind"] == 10 and row(self.nodes, decl["right"])["kind"] == 24,
                         "expected an initialized fixed array")
             return f"G.Append{{G.Name{{{slot}n}}, G.Name{{{binding['slot']}n}}}}"
+        if name == "format":
+            arg = args[1]
+            self.record(arg)
+            require(n["type_id"] == 0 and arg["kind"] == 17 and arg["symbol"] in scope and arg["type_id"] == 5
+                    and self.bindings[arg["symbol"]]["type"] == "i64"
+                    and arg["captures"] == arg["coerced_type"] == -1, "expected an i64 name in signed text")
+            self.check_type(5)
+            return f"G.Append{{G.Name{{{slot}n}}, G.SignedText{{{self.bindings[arg['symbol']]['slot']}n}}}}"
         require(name == "push" and args[1]["type_id"] == 6
                 and ret["kind"] == 7 and ret["element"] == 6 and ret["flags"] == 0,
                 "expected the byte push builtin")

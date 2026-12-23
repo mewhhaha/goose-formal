@@ -15,28 +15,14 @@ import ./ProbeTable.bend as T
 import ./Semantics.bend as S
 import ./Signed.bend as Z
 
-# The digits of x in front of an already written suffix. At most k
-# digits are produced, least significant first.
-def render(k: Nat,x: Nat,zs: List<&2,Nat>) -> List<&2,Nat>:
-  match k x:
-    case _ 0n: zs
-    case 0n 1n+y: zs
-    case 1n+j 1n++y:
-      render(j,Nat.div(1n+y,10n),Nat.add(48n,Nat.mod(1n+y,10n)) <> zs)
-
-def nothing(k: Nat,+zs: List<&2,Nat>) -> {render(k,0n,zs) == zs : List<&2,Nat>}:
+def nothing(k: Nat,+zs: List<&2,Nat>) -> {S.decimal(k,0n,zs) == zs : List<&2,Nat>}:
   match k:
     case 0n: {==}
     case 1n+j: {==}
 
-# Every u64 fits in twenty digits. Zero still has one digit.
-def spell(+k: Nat,x: Nat) -> List<&2,Nat>:
-  match x:
-    case 0n: [48n]
-    case 1n+y: render(k,1n+y,[])
-
+# Every u64 fits in twenty digits.
 def text(x: Nat) -> List<&2,Nat>:
-  spell(20n,x)
+  S.digits_of(20n,x)
 
 # One continuing turn of the source loop, in its evaluation order.
 def fill(+data: S.Value,+i: S.Value,+rest: S.Value) -> S.Value:
@@ -138,7 +124,7 @@ def turned(+n: Nat,+out: S.Value,+data: S.Value,+at: S.Atom,+i: S.Atom,+y: Nat,+
 
 def goal(+k: Nat,+at: Nat,+x: Nat,+xs: List<&2,Nat>,+ys: List<&2,Nat>,+zs: List<&2,Nat>) -> Type:
   {run(1n+k,S.Good{S.Buffer{xs,ys}},S.Good{S.Buffer{D.pad(k,zs),[]}},S.Good{S.Pair{S.Word{at},S.Word{x}}}) ==
-   S.Good{S.Buffer{xs,S.concat(ys,render(k,x,zs))}} : S.Value}
+   S.Good{S.Buffer{xs,S.concat(ys,S.decimal(k,x,zs))}} : S.Value}
 
 def again(+j: Nat,+at: Nat,+y: Nat,+xs: List<&2,Nat>,+ys: List<&2,Nat>,+zs: List<&2,Nat>,
           eq: {1n+j == at : Nat},small: Z.Below(1n+j,Z.weight(6n)),
@@ -149,14 +135,14 @@ def again(+j: Nat,+at: Nat,+y: Nat,+xs: List<&2,Nat>,+ys: List<&2,Nat>,+zs: List
   (bound,digit) = fits
   turned(1n+j,S.Good{S.Buffer{xs,ys}},S.Good{S.Buffer{D.pad(1n+j,zs),[]}},S.Word{at},S.Word{j},y,
     S.Buffer{D.pad(j,Nat.add(48n,Nat.mod(1n+y,10n)) <> zs),[]},S.Pair{S.Word{j},S.Word{Nat.div(1n+y,10n)}},
-    S.Good{S.Buffer{xs,S.concat(ys,render(j,Nat.div(1n+y,10n),Nat.add(48n,Nat.mod(1n+y,10n)) <> zs))}},
+    S.Good{S.Buffer{xs,S.concat(ys,S.decimal(j,Nat.div(1n+y,10n),Nat.add(48n,Nat.mod(1n+y,10n)) <> zs))}},
     down(at,j,small,eq),stored(j,y,zs,digit),ih(bound))
 
 def ended(+k: Nat,+at: Nat,+xs: List<&2,Nat>,+ys: List<&2,Nat>,+zs: List<&2,Nat>,eq: {k == at : Nat}) ->
   goal(k,at,0n,xs,ys,zs):
   +out : S.Value = S.Good{S.Buffer{xs,ys}}
   %eq : goal(k,_,0n,xs,ys,zs)
-  %Equal.sym(List<&2,Nat>,render(k,0n,zs),zs,nothing(k,zs)) :
+  %Equal.sym(List<&2,Nat>,S.decimal(k,0n,zs),zs,nothing(k,zs)) :
     {run(1n+k,out,S.Good{S.Buffer{D.pad(k,zs),[]}},S.Good{S.Pair{S.Word{k},S.Word{0n}}}) ==
      S.Good{S.Buffer{xs,S.concat(ys,_)}} : S.Value}
   %Equal.sym(S.Value,S.apply(~S.splice,out,S.apply(~S.suffix,S.buffer(D.pad(k,zs)),S.word(k))),
@@ -200,7 +186,7 @@ def number(+out: S.Value,+value: S.Value) -> S.Value:
     one(out,value),suffix(out,value))))
 
 def long(+x: Nat,+xs: List<&2,Nat>,+ys: List<&2,Nat>,fit: Z.Below(x,Z.weight(64n))) ->
-  {suffix(S.Good{S.Buffer{xs,ys}},S.word(x)) == S.Good{S.Buffer{xs,S.concat(ys,render(20n,x,[]))}} : S.Value}:
+  {suffix(S.Good{S.Buffer{xs,ys}},S.word(x)) == S.Good{S.Buffer{xs,S.concat(ys,S.decimal(20n,x,[]))}} : S.Value}:
   loop(20n,20n,x,xs,ys,[],{==},(Unit{},Unit{}),K.capacity(x,fit))
 
 def single(+b: Nat,+xs: List<&2,Nat>,+ys: List<&2,Nat>) ->
@@ -231,13 +217,13 @@ def small(+x: Nat,+xs: List<&2,Nat>,+ys: List<&2,Nat>,eq: {Nat.is_lt(x,10n) == T
         Equal.trans(Bool,True{},Nat.is_lt(r,0n),False{},Equal.sym(Bool,Nat.is_lt(r,0n),True{},eq),nonnegative(r)))
 
 # Rendering agrees with the text of every word except zero.
-def same(+x: Nat,eq: {Nat.is_lt(x,10n) == False{} : Bool}) -> {render(20n,x,[]) == text(x) : List<&2,Nat>}:
+def same(+x: Nat,eq: {Nat.is_lt(x,10n) == False{} : Bool}) -> {S.decimal(20n,x,[]) == text(x) : List<&2,Nat>}:
   match x:
-    case 0n: I.impossible({render(20n,0n,[]) == text(0n) : List<&2,Nat>},eq)
+    case 0n: I.impossible({S.decimal(20n,0n,[]) == text(0n) : List<&2,Nat>},eq)
     case 1n+y: {==}
 
 def arms(+b: Bool,+x: Nat,+xs: List<&2,Nat>,+ys: List<&2,Nat>,eq: {Nat.is_lt(x,10n) == b : Bool},
-         rest: {suffix(S.Good{S.Buffer{xs,ys}},S.word(x)) == S.Good{S.Buffer{xs,S.concat(ys,render(20n,x,[]))}} : S.Value}) ->
+         rest: {suffix(S.Good{S.Buffer{xs,ys}},S.word(x)) == S.Good{S.Buffer{xs,S.concat(ys,S.decimal(20n,x,[]))}} : S.Value}) ->
   {S.choose(S.bit(b),one(S.Good{S.Buffer{xs,ys}},S.word(x)),suffix(S.Good{S.Buffer{xs,ys}},S.word(x))) ==
    S.Good{S.Buffer{xs,S.concat(ys,text(x))}} : S.Value}:
   match b:
@@ -249,7 +235,7 @@ def arms(+b: Bool,+x: Nat,+xs: List<&2,Nat>,+ys: List<&2,Nat>,eq: {Nat.is_lt(x,1
 # Rewrite the comparison while the word is abstract. Splitting the word
 # instead would unroll the loop and expand its 64-bit bound.
 def cases(+b: Bool,+x: Nat,+xs: List<&2,Nat>,+ys: List<&2,Nat>,eq: {Nat.is_lt(x,10n) == b : Bool} & {Nat.is_lt(x,10n) == b : Bool},
-          rest: {suffix(S.Good{S.Buffer{xs,ys}},S.word(x)) == S.Good{S.Buffer{xs,S.concat(ys,render(20n,x,[]))}} : S.Value}) ->
+          rest: {suffix(S.Good{S.Buffer{xs,ys}},S.word(x)) == S.Good{S.Buffer{xs,S.concat(ys,S.decimal(20n,x,[]))}} : S.Value}) ->
   {number(S.Good{S.Buffer{xs,ys}},S.word(x)) == S.Good{S.Buffer{xs,S.concat(ys,text(x))}} : S.Value}:
   (p,q) = eq
   +out : S.Value = S.Good{S.Buffer{xs,ys}}
@@ -302,17 +288,17 @@ def descend(+j: Nat,+z: Nat,+zs: List<&2,Nat>,+n: Nat,+y: Nat,+total: Nat,
             inv: D.Invariant(1n+j,1n+z,zs,n,total),
             ih: Z.Below(Nat.div(1n+z,10n),K.power(j,10n)) ->
               D.Invariant(j,Nat.div(1n+z,10n),Nat.add(48n,Nat.mod(1n+z,10n)) <> zs,n,total) ->
-              Canonical(n,1n+y,total,render(j,Nat.div(1n+z,10n),Nat.add(48n,Nat.mod(1n+z,10n)) <> zs))) ->
-  Canonical(n,1n+y,total,render(1n+j,1n+z,zs)):
+              Canonical(n,1n+y,total,S.decimal(j,Nat.div(1n+z,10n),Nat.add(48n,Nat.mod(1n+z,10n)) <> zs))) ->
+  Canonical(n,1n+y,total,S.decimal(1n+j,1n+z,zs)):
   (bound,digit) = fits
   ih(bound,D.rotate(j,z,Nat.div(1n+z,10n),Nat.mod(1n+z,10n),zs,n,total,inv,V.magnitude(1n+z,9n)))
 
 def canonical(+k: Nat,+x: Nat,+zs: List<&2,Nat>,+n: Nat,+y: Nat,+total: Nat,
               bound: Z.Below(x,K.power(k,10n)),inv: D.Invariant(k,x,zs,n,total)) ->
-  Canonical(n,1n+y,total,render(k,x,zs)):
+  Canonical(n,1n+y,total,S.decimal(k,x,zs)):
   match k x:
     case +i 0n:
-      %Equal.sym(List<&2,Nat>,render(i,0n,zs),zs,nothing(i,zs)) : Canonical(n,1n+y,total,_)
+      %Equal.sym(List<&2,Nat>,S.decimal(i,0n,zs),zs,nothing(i,zs)) : Canonical(n,1n+y,total,_)
       closed(i,zs,n,y,total,inv)
     case 0n 1n++z: G.absurd(Canonical(n,1n+y,total,zs),G.never(z,bound))
     case 1n++j 1n++z:
@@ -329,7 +315,7 @@ def zero_suffix(n: Nat) -> {Nat.add(n,0n) == n : Nat}:
 
 # Match the word while its budget is abstract, as for the loop.
 def spelled(+i: Nat,+x: Nat,bound: Z.Below(x,K.power(1n+i,10n))) ->
-  Canonical(1n+i,x,x,spell(1n+i,x)):
+  Canonical(1n+i,x,x,S.digits_of(1n+i,x)):
   match x:
     case 0n: (Unit{},({==},(Unit{},(Unit{},{==}))))
     case 1n++y: canonical(1n+i,1n+y,[],1n+i,y,1n+y,bound,(zero_suffix(1n+i),(Unit{},{==})))

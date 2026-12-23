@@ -1,4 +1,4 @@
-"""Reject changed arithmetic, positions and copies in the decimal scratch writer."""
+"""Reject changed arithmetic, positions, copies and branches in the decimal writers."""
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
@@ -37,6 +37,33 @@ WRONG_SHAPE = {
     "extra effect": ("rest /= 10;", "rest /= 10; out.push(48);"),
 }
 
+# The signed writer repeats that loop behind range checks. Every changed
+# branch still gives a well-typed program.
+SIGNED_BYTES = {
+    "loop digit": ("rest % 10", "rest % 8"),
+    "one digit bound": ("value < 10 {", "value < 9 {"),
+    "one digit sign": ("value >= 0 &&", "value >= -1 &&"),
+    "two digit bound": ("value < 100 {", "value < 101 {"),
+    "first of two": ("value / 10", "value / 8"),
+    "second of two": ("value % 10", "value % 8"),
+    "two digit order": ("""out.push(('0' + value / 10) as u8);
+        out.push(('0' + value % 10) as u8);""", """out.push(('0' + value % 10) as u8);
+        out.push(('0' + value / 10) as u8);"""),
+    "missing digit": ("        out.push(('0' + value / 10) as u8);\n", ""),
+    "dropped sign": ("out.format(value);", "out.push(45);"),
+    "negative digits": ("if value >= 100 {", "if value >= 100 || value < 0 {"),
+}
+
+SIGNED_SHAPE = {
+    "missing return": ("""out.append(digits[start..]);
+        return;""", "out.append(digits[start..]);"),
+    "effect after the scratch": ("""out.append(digits[start..]);
+        return;""", "out.append(digits[start..]); out.push(48);\n        return;"),
+    "format another width": ("out.format(value);", "out.format(value as u64);"),
+    "format an expression": ("out.format(value);", "out.format(value + 1);"),
+    "nonzero initializer": ("[0; 20]", "[1; 20]"),
+}
+
 
 def edited(source, change):
     old, new = change
@@ -53,31 +80,38 @@ def check(work):
     source = (PROOFS / "decimal.goose").read_text()
 
     def variant(item):
-        name, change, bytes_differ = item
-        path = work / (name.replace(" ", "-") + ".goose")
-        path.write_text(edited(source, change))
+        function, name, change, bytes_differ = item
+        path = work / f"{function}-{name.replace(' ', '-')}.goose"
+        start = source.index(f"fn {function}(")
+        end = source.index("\n}\n", start)
+        path.write_text(source[:start] + edited(source[start:end], change) + source[end:])
         if bytes_differ:
-            result = run("verify", path, "unsigned", PROOFS)
+            result = run("verify", path, function, PROOFS / function)
             assert result.returncode and "L.emit" in result.stderr, (name, result.stderr[-900:])
         else:
-            result = run("model", path, "unsigned")
+            result = run("model", path, function)
             assert result.returncode and "extract failed" in result.stderr, (name, result.stderr[-900:])
             # The capture rejects the program without help from the extractor.
             goosew = os.environ.get("GOOSEW", "goosew")
-            ir = json.loads(subprocess.run([goosew, "--check", "--dump-ir", path], 
+            ir = json.loads(subprocess.run([goosew, "--check", "--dump-ir", path],
                                            capture_output=True, check=True).stdout)
             try:
-                capture.capture(ir, "unsigned")
+                capture.capture(ir, function)
             except ValueError as error:
                 assert str(error).startswith("IR capture: "), (name, error)
             else:
                 raise AssertionError(f"captured {name}")
 
-    result = run("verify", PROOFS / "decimal.goose", "unsigned", PROOFS)
-    assert not result.returncode, result.stderr[-900:]
-    folder = Path(result.stdout.strip().splitlines()[-1]).parent
-    cases = [(*item, True) for item in WRONG_BYTES.items()] + [(*item, False) for item in WRONG_SHAPE.items()]
+    def accepted(function):
+        result = run("verify", PROOFS / "decimal.goose", function, PROOFS / function)
+        assert not result.returncode, result.stderr[-900:]
+        return Path(result.stdout.strip().splitlines()[-1]).parent
+
+    groups = [("unsigned", WRONG_BYTES, True), ("unsigned", WRONG_SHAPE, False),
+              ("signed", SIGNED_BYTES, True), ("signed", SIGNED_SHAPE, False)]
+    cases = [(function, *item, differs) for function, items, differs in groups for item in items.items()]
     with ThreadPoolExecutor(int(os.environ.get("GOOXEDO_JOBS", "4"))) as pool:
+        folder, _ = pool.map(accepted, ["unsigned", "signed"])
         list(pool.map(variant, cases))
 
     # The model and the independent capture must agree on the loop budget.
@@ -87,8 +121,8 @@ def check(work):
     quoted.write_text(edited(quoted.read_text(), ("G.Loop{21n", "G.Loop{20n")))
     result = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=target, capture_output=True, text=True)
     assert result.returncode and "Location: translation" in result.stdout + result.stderr
-    print(f"The decimal writer rejected {len(WRONG_BYTES)} wrong digit loops, "
-          f"{len(WRONG_SHAPE)} other scratch uses and a shorter captured budget")
+    print(f"The decimal writers rejected {len(WRONG_BYTES) + len(SIGNED_BYTES)} wrong bodies, "
+          f"{len(WRONG_SHAPE) + len(SIGNED_SHAPE)} other shapes and a shorter captured budget")
 
 
 if __name__ == "__main__":
