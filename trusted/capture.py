@@ -2696,9 +2696,10 @@ class Projection:
         entry = self.functions[fn["id"]]
         owner = entry["slots"][0]
         get = lambda part: row(self.nodes, part)
-        require(fn["id"] in self.revising and fn["flags"] & 16 and entry["results"] == [5]
-                and entry["params"] == [entry["projected"]["id"], 5]
-                and ("fold" not in entry or "branches" in entry["fold"]),
+        require(fn["id"] in self.revising and fn["flags"] & 16 and entry["results"] in ([1], [5])
+                and entry["params"][:2] == [entry["projected"]["id"], 5]
+                and entry["params"][2:] in ([], [1] if entry["results"] == [1] else [])
+                and ("fold" not in entry or (entry["results"] == [1]) != ("branches" in entry["fold"])),
                 "expected one recursive receiver and signed key")
         require(self.record(loop)["text"] == "while" and loop["type_id"] == 0
                 and loop["third"] == loop["coerced_type"] == loop["captures"] == -1,
@@ -2708,6 +2709,8 @@ class Projection:
         self.record(block)
         require(block["kind"] == 11 and gate["type_id"] == 1, "expected a boolean loop test")
         items = list(chain(self.nodes, block["first"]))
+        if entry["results"] == [1]:
+            return self.search_fold(fn, loop, scope, test, items)
         if len(items) == 2 or "fold" in entry:
             return self.aggregate_fold(fn, loop, scope, gate, test, items)
         require([i["kind"] for i in items] == [10, 27, 36], "expected a row, query guard and cursor step")
@@ -2763,6 +2766,78 @@ class Projection:
                                 f"G.Fold{{{owner}n, {cursor}n, {accumulator}n, {local}n, "
                                 f"gate{index}(), step{index}()}}")
         return accumulator, f"fold{index}()"
+
+    def search_fold(self, fn, loop, scope, test, items):
+        """A search of the fields that breaks on its first recursive hit.
+
+        The guard returns (hit, receiver). The next link is read through
+        that receiver, and only on a miss. The assignment before the break
+        is a Boolean literal, so apply it once to the flag after the loop.
+        """
+        get = lambda i: row(self.nodes, i)
+        entry = self.functions[fn["id"]]
+        owner = entry["slots"][0]
+        plan = entry.get("fold", {})
+        require("direct" in plan and "loop" not in plan and loop["next"] == -1
+                and [i["kind"] for i in items] == [10, 27, 36],
+                "expected one recursive field search after the array query")
+        decl, guard, advance = items
+        cursor = get(get(loop["left"])["left"])
+        inner = scope.copy()
+        local, init = self.bind_row(fn, decl, inner)
+        table, borrow = self.local_rows[decl["symbol"]]
+        table_slot, links = self.walk_table(entry, table)
+        key = get(get(get(decl["right"])["left"])["right"]) if borrow else cursor
+        require(borrow and decl["symbol"] in self.live_rows and table_slot == owner
+                and not table.get("revise") and cursor["kind"] == key["kind"] == 17
+                and key["symbol"] == cursor["symbol"], "expected a live borrow of the current link row")
+        self.record(guard)
+        block = get(guard["right"])
+        self.record(block)
+        actions = list(chain(self.nodes, block["first"]))
+        require(guard["type_id"] == 0 and get(guard["left"])["type_id"] == 1 and block["kind"] == 11
+                and guard["third"] == guard["captures"] == guard["coerced_type"] == -1
+                and block["next"] == block["captures"] == block["coerced_type"] == -1
+                and [i["kind"] for i in actions] == [36, 34], "expected an assignment and a break on a hit")
+        change, stop = actions
+        value = get(change["right"])
+        accumulator, answer = self.local_assign(change, scope)
+        require(change["integer"] == 36 and value["kind"] == 15 and value["type_id"] == 1,
+                "expected a literal search result")
+        require(self.record(stop)["text"] == "break" and stop["symbol"] == loop["id"] and stop["type_id"] == 0
+                and all(stop[k] == -1 for k in ("left", "right", "third", "first", "coerced_type", "captures")),
+                "expected a break from the current field loop")
+        plan["row"] = decl["symbol"]
+        prefixes = []
+        hit = self.query_value(fn, get(guard["left"]), inner, prefixes)
+        del plan["row"]
+        slot, nxt = self.local_assign(advance, inner)
+        outer = {self.bindings[s]["slot"] for s in scope}
+        link = get(advance["right"])
+        require("target" in plan and advance["integer"] == 36 and slot != accumulator
+                and slot == self.bindings[cursor["symbol"]]["slot"] and {slot, accumulator} <= outer
+                and link["kind"] == 21 and get(link["left"])["kind"] == 18
+                and get(get(link["left"])["left"])["symbol"] == decl["symbol"],
+                "expected the successor of the borrowed row")
+        # Two effect slots, one for the flag and one for the saved step.
+        flag, step = len(self.bindings), len(self.bindings) + 1
+        for at, node in ((flag, stop), (step, guard)):
+            require(-1 - node["id"] not in self.bindings, "reused search state")
+            self.bindings[-1 - node["id"]] = {"slot": at, "type": "effect", "owner": fn["id"],
+                                              "name": None, "node": node["id"]}
+        body = (f"G.Let{{{flag}n, {hit}, G.Pair{{G.Pair{{G.Name{{{flag}n}}, G.Name{{{owner}n}}}}, "
+                f"G.If{{G.Name{{{flag}n}}, G.Name{{{slot}n}}, {nxt}}}}}}}")
+        for prefix in reversed(prefixes):
+            body = f"{prefix} {body}}}"
+        plan.update(loop=loop["id"], links=links, cursor=slot, accumulator=accumulator, stop=stop["id"])
+        index = entry["index"]
+        self.definitions.extend([f"def gate{index}() -> G.Expr:\n  {test}",
+                                 f"def step{index}() -> G.Expr:\n  G.Let{{{local}n, {init}, {body}}}",
+                                 f"def fold{index}() -> G.Expr:\n  G.ShortFold{{{owner}n, {slot}n, {flag}n, "
+                                 f"{step}n, gate{index}(), step{index}()}}"])
+        return accumulator, (f"G.Let{{{flag}n, G.Boolean{{False{{}}}}, G.Let{{{step}n, G.Share{{fold{index}()}}, "
+                             f"G.Pair{{G.If{{G.First{{G.Name{{{step}n}}}}, {answer}, G.Name{{{accumulator}n}}}}, "
+                             f"G.Second{{G.Name{{{step}n}}}}}}}}}}")
 
     def aggregate_root(self, fn, statements, entry):
         """The query, preparation and both publications use the same key."""
@@ -4762,9 +4837,31 @@ class Projection:
                     "expected a child key from the current row")
             recursive = fn
             search["targets"].append(n["id"])
+        elif fn["id"] in self.active and paired and forward and forward[0]["id"] == fn["id"]:
+            # The array query comes first, on the borrowed type. The field
+            # query belongs to the row borrowed in the current iteration.
+            entry = self.functions[fn["id"]]
+            require(recursive is None and fn["id"] in self.revising and entry["results"] == [1]
+                    and entry["params"][:2] == [entry["projected"]["id"], 5] and entry["params"][2:] in ([], [1])
+                    and len(args) == len(entry["params"]) and args[1]["kind"] == 21,
+                    "expected a cached recursive search")
+            # A Boolean mode selects the cache bits. Each child keeps it.
+            for arg, param in zip(args[2:], list(chain(self.nodes, fn["first"]))[2:]):
+                require(arg["kind"] == 17 and arg["symbol"] == param["symbol"], "changed recursive search mode")
+            plan = entry.setdefault("fold", {})
+            base = row(self.nodes, args[1]["left"])
+            name = row(self.nodes, base["left"]) if base["kind"] == 18 else base
+            label = "target" if "row" in plan else "direct"
+            require(label not in plan and base["kind"] == 18 and name["kind"] == 17
+                    and name["symbol"] in self.live_rows and name["symbol"] in scope
+                    and ("row" not in plan or name["symbol"] == plan["row"]),
+                    "expected a child key from the borrowed row")
+            plan[label] = n["id"]
+            recursive = fn
         if recursive is not None:
             depth = "depth" in self.functions[recursive["id"]].get("fold", {})
-            require(fn["id"] == recursive["id"] and fn["id"] in self.active and len(args) == (3 if depth else 2)
+            count = len(self.functions[fn["id"]]["params"]) if paired else 3 if depth else 2
+            require(fn["id"] == recursive["id"] and fn["id"] in self.active and len(args) == count
                     and args[0]["kind"] == 17 and args[0]["symbol"] == row(self.nodes, fn["first"])["symbol"],
                     "expected direct recursion on the original receiver")
             target = self.functions[fn["id"]]
@@ -4774,7 +4871,7 @@ class Projection:
         require(not target.get("emission"), "nested record emission")
         require(bool(target["reference"] or not target["results"]) == effect, "call effect mismatch")
         revision = target.get("revision") if recursive is None else None
-        if paired:
+        if paired and recursive is None:
             require(revision is not None and target["results"] in ([1], [5]), "missing query effect")
         if revision is not None and (target["results"] or forward is not None):
             require(forward is not None and (forward[1] is not None or tail or paired), "receiver update outside a binding")

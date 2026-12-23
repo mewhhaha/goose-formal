@@ -158,11 +158,13 @@ def audit_links(kernel, module, target):
     if recursive:
         search = target["results"] == ["bool"]
         depth = bool(nested) and search
-        arity = 3 if depth else 2
+        # A cached search without nested queries can carry a Boolean mode.
+        wide = depth or search and not nested and target["parameters"][2:] == ["bool"]
+        arity = 3 if wide else 2
         expected = 4 if depth else 3 if nested else 2 if search else 1
         if (recursive is not True or target.get("index_encoding") != "uleb2"
                 or type(main) is not int or not 0 <= main < 16384
-                or len(target["parameters"]) != arity or target["parameters"][1:] != ["i64"] * (arity - 1)
+                or len(target["parameters"]) != arity or target["parameters"][1:] != ["i64", *(["i64"] if depth else ["bool"] if wide else [])]
                 or target["results"] not in (["i64"], ["bool"])
                 or target.get("result_abi") or "scratch_bytes" in target
                 or target["calls"].count([main, arity]) != expected):
@@ -175,12 +177,12 @@ def audit_links(kernel, module, target):
         index = constructor("Wasm_3a_Groups", nat(main & 127), nat(main >> 7))
         theorem = ("Target_3a_backedge : {(Encode_3a_self__call Target_3a_code +Target_3a_recursion "
                    "+(.False, ())) == (.True, ()) : Bool} =")
-        if depth:
+        if wide:
             theorem = ("Target_3a_backedge : {(Encode_3a_depth__edge Target_3a_code +Target_3a_recursion) "
                        "== (.True, ()) : Bool} =")
         if theorem not in kernel.splitlines():
             raise ValueError("missing direct field-loop self call")
-        direct = "depth" if depth else "direct"
+        direct = "depth" if wide else "direct"
         if search and (f"Target_3a_direct : {{(Encode_3a_{direct}__child Target_3a_code +Target_3a_recursion) "
                        "== (.True, ()) : Bool} =") not in kernel.splitlines():
             raise ValueError("missing direct non-loop self call")
@@ -765,13 +767,20 @@ def audit_inputs(kernel, signature, capture, function, target):
                 or len(set(search["targets"])) != 2 or root["params"] != [projected["id"], 5]
                 or root["slots"] != [0, 1] or root["results"] != [1] or target["results"] != ["bool"]):
             raise ValueError("wrong recursive search receiver, key or traversal")
+        # A cached search has one array query and one field query. It can
+        # pass a Boolean mode through both edges.
+        found = fold is not None and "stop" in fold
+        extra = [5] if depth else [1] if found and len(root["params"]) == 3 else []
         if fold is not None and (target["recursive"] is not True or not projected or revision is None
                 or root.get("walk") != [0, fold["links"]] or revision == fold["links"]
-                or root["params"] != [projected["id"], 5, *([5] if depth else [])]
-                or root["slots"] != ([0, 1, 2] if depth else [0, 1])
-                or root["results"] != ([1] if depth else [5])
-                or target["results"] != (["bool"] if depth else ["i64"])):
+                or root["params"] != [projected["id"], 5, *extra]
+                or root["slots"] != list(range(2 + len(extra)))
+                or root["results"] != ([1] if depth or found else [5])
+                or target["results"] != (["bool"] if depth or found else ["i64"])):
             raise ValueError("wrong recursive receiver, key or traversal")
+        if found and (queries or len({fold["loop"], fold["direct"], fold["target"], fold["stop"]}) != 4
+                or target["calls"].count([target["function_index"], len(root["params"])]) != 2):
+            raise ValueError("recursive search differs from the source traversal")
     slice_edit = False
     if revision is not None and (type(revision) is not int or not projected or root["results"] not in ([], [1], [5])
                                  or link or ("walk" in root and not root["results"])

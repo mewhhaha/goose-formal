@@ -766,8 +766,13 @@ def backedge():
   {==}
 
 """ if self.metadata.get("recursive") else ""
-        depth = "depth" in capture.evidence["functions"][0].get("fold", {})
-        if self.metadata.get("recursive") and (capture.predicate or depth):
+        fold = capture.evidence["functions"][0].get("fold", {})
+        depth = "depth" in fold
+        # A cached search has a direct edge and a loop edge like an
+        # uncached one, and may carry one more argument.
+        found = "stop" in fold
+        wide = depth or found and len(capture.evidence["functions"][0]["params"]) == 3
+        if self.metadata.get("recursive") and (capture.predicate or depth or found):
             recursion += """law direct:
   {E.direct_child(code(),recursion()) == True{} : Bool}
 
@@ -775,7 +780,7 @@ def direct():
   {==}
 
 """
-        if depth:
+        if wide:
             recursion = recursion.replace("E.self_call(code(),recursion(),False{})", "E.depth_edge(code(),recursion())")
             recursion = recursion.replace("E.direct_child(", "E.depth_child(")
         if "scan" in self.metadata:
@@ -815,7 +820,8 @@ def direct{i}():
         # the full original program and every decoded call binding.
         roles = {}
         if self.metadata.get("recursive"):
-            root = "clone" if depth else "region" if nested else "image" if capture.predicate else "fold"
+            root = ("clone" if depth else "search" if found else "region" if nested
+                    else "image" if capture.predicate else "fold")
             roles[root] = ("code", "recursion")
         if nested:
             classifiers = [b["function_index"] for b in (self.metadata, *self.metadata["callees"])
@@ -1039,6 +1045,7 @@ def decode(ir, captured, source, indices, module):
     recursive = functions[0].get("fold") or search
     aggregate = "branches" in functions[0].get("fold", {})
     depth = "depth" in functions[0].get("fold", {})
+    found = "stop" in functions[0].get("fold", {})
     if search:
         fn = functions[0]
         expect("fold" not in fn and fn["params"] == [fn["projected"]["id"], 5] and fn["results"] == [1]
@@ -1052,6 +1059,14 @@ def decode(ir, captured, source, indices, module):
                and fn["slots"] == [0, 1, 2] and fn.get("walk") == [0, recursive["links"]]
                and fn.get("revision") is not None and fn["revision"] != recursive["links"]
                and recursive.get("depth") == 2 and "result_abi" not in meta, "invalid depth query ABI")
+    elif found:
+        fn = functions[0]
+        expect(fn["params"][:2] == [fn["projected"]["id"], 5] and fn["params"][2:] in ([], [1])
+               and fn["results"] == [1] and fn["slots"] == list(range(len(fn["params"])))
+               and fn.get("walk") == [0, recursive["links"]]
+               and fn.get("revision") is not None and fn["revision"] != recursive["links"]
+               and len({recursive[k] for k in ("loop", "direct", "target", "stop")}) == 4
+               and "result_abi" not in meta, "invalid cached search ABI")
     elif recursive:
         fn = functions[0]
         expect(fn["params"] == [fn["projected"]["id"], 5] and fn["results"] == [5]
@@ -1112,7 +1127,7 @@ def decode(ir, captured, source, indices, module):
 
             def call(j):
                 if i == j and ((recursive and i == main) or i in nested):
-                    arity = 3 if i == main and depth else 2
+                    arity = len(functions[0]["params"]) if i == main else 2
                     calls.append([j, arity])
                     return arity
                 if j not in located and j in candidates:
@@ -1222,11 +1237,11 @@ def decode(ir, captured, source, indices, module):
     meta["callees"] = [located[i][1] for i in bodies if i != main]
     meta["calls"] = bodies[main].calls
     if recursive:
-        expected = 4 if depth else 3 if aggregate else 2 if search else 1
-        expect(meta["calls"].count([main, 3 if depth else 2]) == expected and "scratch_bytes" not in meta,
+        expected = 4 if depth else 3 if aggregate else 2 if search or found else 1
+        expect(meta["calls"].count([main, len(functions[0]["params"])]) == expected and "scratch_bytes" not in meta,
                "expected four direct recursive calls without scratch allocation" if depth else
                "expected three direct recursive calls without scratch allocation" if aggregate else
-               "expected two direct recursive calls without scratch allocation" if search else
+               "expected two direct recursive calls without scratch allocation" if search or found else
                "expected one direct recursive call without scratch allocation")
         meta["recursive"] = True
     if nested:
