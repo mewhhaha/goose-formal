@@ -462,7 +462,7 @@ def take_bytes(n: Nat, bytes: List<&2,Nat>) -> List<&2,Nat>:
     case 1n+i Nil{}: Nil{}
     case 1n+i b <> rest: b <> take_bytes(i,rest)
 
-# The offset returned by the in-place writer is the exclusive slice end.
+# Skip bytes, stopping at the end of the list.
 def drop_bytes(n: Nat, bytes: List<&2,Nat>) -> List<&2,Nat>:
   match n bytes:
     case 0n xs: xs
@@ -477,6 +477,7 @@ def suffix(data: Atom, start: Atom) -> Value:
       within(Nat.is_le(lo,count(xs)),Good{Buffer{Nil{},drop_bytes(lo,xs)}})
     case _ _: Fault{}
 
+# The offset returned by the in-place writer is the exclusive slice end.
 def cursor_prefix(result: Value) -> Value:
   match result:
     case Good{Pair{View{0n,size,xs},Word{+end}}}:

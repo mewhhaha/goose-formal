@@ -29,6 +29,7 @@ WRONG_BYTES = {
 # These programs have a different copy, initializer or final effect.
 WRONG_SHAPE = {
     "prefix copy": ("digits[start..]", "digits[..start]"),
+    "suffix from the end": ("digits[start..]", "digits[^start..]"),
     "whole copy": ("digits[start..]", "digits[..]"),
     "nonzero initializer": ("[0; 20]", "[1; 20]"),
     "wrong length": ("start = digits.len", "start = 20"),

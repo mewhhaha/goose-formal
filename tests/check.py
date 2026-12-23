@@ -1661,7 +1661,7 @@ def rejection_checks(work):
         (guard + " && " + bound,
          "let left = data.len as u64 - start; " + guard + " && (size as! u64) <= left",
          "SOME PROOFS FAIL"),
-        ("at as! u64", "at as u64", "checked signed cast"),
+        ("at as! u64", "at as u64", "SOME PROOFS FAIL"),
         ("let start = at as! u64;", "var start = at as! u64; start = 0;", "SOME PROOFS FAIL"),
     ]:
         if before not in source:

@@ -787,11 +787,16 @@ fn magnitude_groups(value: i64, out: u8[>..]&) {
     out.push(']');
 }
 
+fn relative_bound(n: Node) -> bool {
+    return (n.kind == N_INDEX || n.kind == N_SLICE) && (n.flags & (F_FROM_END | F_TO_END)) != 0;
+}
+
 recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect: bool = false,
                   shift_count: bool = false, updating: i64 = -1, compact: bool = false) {
     let ir = c.ir;
     let n = ir.nodes[id];
     if n.coerced >= 0 { reject(ir, n, "implicit conversion"); }
+    if relative_bound(n) { reject(ir, n, "indexing from the end is unsupported"); }
     if n.kind == N_BINARY && (n.left < 0 || n.right < 0 || n.third != -1 || n.first != -1 || n.symbol != -1) {
         reject(ir, n, "expected two operands for a built-in binary expression");
     }
@@ -2575,7 +2580,7 @@ fn scratch_prefix(c: Context, bytes: Node, work: Work&, out: u8[>..]&) {
     let index = ir.nodes[append.first].next;
     if index < 0 { reject(ir, append, "missing prefix"); }
     let part = ir.nodes[index];
-    if part.kind != N_SLICE || part.ty < 0 || !byte_slice(ir.types[part.ty]) ||
+    if part.kind != N_SLICE || relative_bound(part) || part.ty < 0 || !byte_slice(ir.types[part.ty]) ||
        part.coerced >= 0 || part.right >= 0 || part.next >= 0 { reject(ir, part, "expected a prefix"); }
     group_operand(ir, part.left, bytes);
     group_operand(ir, part.third, at);
@@ -2687,7 +2692,7 @@ fn scratch_suffix(ir: IR, index: i64, id: i64, cell: i64, bs: Binding[>..]&, wor
     let place = ir.nodes[append.first].next;
     if place < 0 { reject(ir, append, "missing suffix"); }
     let part = ir.nodes[place];
-    if part.kind != N_SLICE || part.ty < 0 || !byte_slice(ir.types[part.ty]) ||
+    if part.kind != N_SLICE || relative_bound(part) || part.ty < 0 || !byte_slice(ir.types[part.ty]) ||
        part.coerced >= 0 || part.third >= 0 || part.next >= 0 { reject(ir, part, "expected a suffix"); }
     group_operand(ir, part.left, bytes);
     group_operand(ir, part.right, at);

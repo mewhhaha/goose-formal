@@ -12,6 +12,8 @@ from .numeral import integer
 
 
 # Type IDs in goosew selfhost/model.goose, checked against the type table.
+# An index or slice bound counted from the end carries one of these flags.
+RELATIVE = (1 << 29) | (1 << 30)
 TYPES = {
     1: ("bool", "Bool", 2, 1, 0),
     2: ("i8", "Nat", 3, 8, 0),
@@ -620,6 +622,8 @@ class Projection:
         if n["kind"] == 19:
             require(n["left"] >= 0 and n["right"] >= 0 and n["third"] == n["first"] == n["symbol"] == -1,
                     "expected two operands for a built-in binary expression")
+        # The compiler marks a bound counted from the end only by a flag.
+        require(n["kind"] not in (22, 23) or not n["flags"] & RELATIVE, "indexing from the end is unsupported")
         if n["kind"] == 20:
             require(n["symbol"] >= 0 and not n["flags"] & (1 << 33),
                     "unresolved or dispatched call is outside the direct call profile")
