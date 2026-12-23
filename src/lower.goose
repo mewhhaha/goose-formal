@@ -3826,6 +3826,17 @@ fn searched_table(c: Context, work: Work&) -> i64 {
     return keys;
 }
 
+// A fold returns only its accumulator and receiver. Its cursor has to live
+// in the block of the loop, unused by the rest of that block, or a later
+// read would see the value from before the loop.
+fn loop_cursor(ir: IR, id: i64, symbol: i64) {
+    let scan = ir.nodes[id];
+    var item = if symbol >= 0 { ir.symbols[symbol].declaration } else { -1 };
+    if item >= 0 && ir.nodes[item].kind != N_VARIABLE { item = -1; }
+    while item >= 0 && item != id { item = ir.nodes[item].next; }
+    if item != id || mentions(ir, scan.next, symbol) { reject(ir, scan, "loop cursor outlives its loop"); }
+}
+
 // One loop over a borrowed link row. A hit assigns a literal and breaks.
 // The traversal only reports whether it stopped, and the assignment is
 // applied once, to the flag as it was before the loop.
@@ -3855,9 +3866,7 @@ fn search_slots(ir: IR, f: Node, bs: const Binding[:], id: i64, work: Work&, out
        !counter(current, bs[pos].symbol, bs[pos].ty) || !counter(acc, bs[value].symbol, BOOL) {
         reject(ir, scan, "expected a cursor and one break after a recursive hit");
     }
-    // Only the flag leaves the loop, so no later statement may see the cursor.
-    let start = ir.nodes[next_required(ir, ir.symbols[current.symbol].declaration, N_VARIABLE, current)];
-    if start.next != id { reject(ir, start, "expected the cursor directly before its field loop"); }
+    loop_cursor(ir, id, current.symbol);
     let result = ir.nodes[next_required(ir, ir.symbols[acc.symbol].declaration, N_VARIABLE, acc)];
     if (result.flags & (F_VAR | F_MULTI)) != F_VAR || row.symbol < 0 || row.right < 0 || row.coerced >= 0 ||
        (row.flags & (F_VAR | F_MULTI)) != 0 || row.ty != ir.nodes[row.right].ty || row_value(ir, ir.nodes[row.right]) < 0 {
@@ -3942,7 +3951,10 @@ fn emit_search(ir: IR, index: i64, start: i64, body_start: i64, work: Work&, out
     let calls = str("(v0,v1", mode, closure);
     let size = bs.len;
     let row = ir.nodes[ir.nodes[ir.nodes[scan.loop_id].right].first];
-    let direct = "child: @+r: S.Value -> @+i: S.Value -> S.Value";
+    // The recursive call passes its own mode argument to the child.
+    let direct = str("child: @+r: S.Value -> @+i: S.Value -> ", if param >= 0 { "@+b: S.Value -> " } else { "" }, "S.Value");
+    let into = if param >= 0 { ",+r => +i => +b => " } else { ",+r => +i => " };
+    let given = if param >= 0 { ",b" } else { "" };
     out.append(str("def test", k, args, ") -> S.Value:\n  "));
     expr(Context { ir, bs, f, -1 }, ir.nodes[scan.loop_id].left, work, out);
     out.append(str("\n\ndef read", k, args, ") -> S.Value:\n  "));
@@ -3957,7 +3969,9 @@ fn emit_search(ir: IR, index: i64, start: i64, body_start: i64, work: Work&, out
     let next = local_assignment(Context { ir, bs, f, -1 }, ir.nodes[scan.advance], -1, work, out);
     if next.symbol != scan.cursor.symbol { reject(ir, ir.nodes[scan.advance], "unexpected cursor"); }
     out.append(")))))\n\n");
-    out.append(str("def start", k, "(+v0: S.Value, +v1: S.Value", more, if work.querying { ", " } else { "" }, if work.querying { direct } else { "" }, ", visit", k,
+    out.append(str("def start", k, "(+v0: S.Value, +v1: S.Value", more));
+    if work.querying { out.append(str(", ", direct)); }
+    out.append(str(", visit", k,
                    ": @+r: S.Value -> @+i: S.Value -> ", if closure.len > 0 { "@+t: S.Value -> " } else { "" }, "S.Value) -> S.Value:\n"));
     out.append(entry);
     let rest = if closure.len > 0 { ",S.Fault{}" } else { "" };
@@ -3965,13 +3979,14 @@ fn emit_search(ir: IR, index: i64, start: i64, body_start: i64, work: Work&, out
     out.append(str("\n\ndef ", name, "(plan: S.Schedule, +v0: S.Value, +v1: S.Value", more, signature, ") -> S.Value:\n",
                    "  match plan:\n    case S.Exhausted{}: S.Fault{}\n    case S.NoChild{}: S.Fault{}\n",
                    "    case S.Query{S.Visit{+sub,+tail}}:\n",
-                   "      start", k, "(v0,v1", mode, ","));
-    if work.querying { out.append(str("+r => +i => ", name, "(sub,r,i", mode, rest, "),")); }
+                   "      start", k, "(v0,v1", mode));
+    if work.querying { out.append(str(into, name, "(sub,r,i", given, rest, ")")); }
+    out.append(",");
     out.append(str(if closure.len > 0 { "+r => +i => +t => " } else { "+r => +i => " }, name, "(S.Visit{sub,tail},r,i", mode,
                    if closure.len > 0 { ",t" } else { "" }, "))\n",
                    "    case S.Visit{sub,rest}:\n",
                    "      S.choose(test", k, calls, "),\n",
-                   "        S.chain(adjust", k, calls, ",+r => +i => ", name, "(sub,r,i", mode, rest, ")), +step =>\n",
+                   "        S.chain(adjust", k, calls, into, name, "(sub,r,i", given, rest, ")), +step =>\n",
                    "          S.choose(S.first(S.first(step)), S.first(step),\n",
                    "            S.bind(S.second(step), +next => S.bind(S.second(S.first(step)), +r => ",
                    name, "(rest,r,next", mode, closure, "))))),\n",
@@ -4188,6 +4203,7 @@ fn fold_slots(ir: IR, f: Node, bs: const Binding[:], id: i64, work: Work&, out: 
        row.symbol < 0 || row_value(ir, ir.nodes[row.right]) < 0 || row.ty != ir.nodes[row.right].ty {
         reject(ir, iteration, "expected signed cursor, independent accumulator and child result");
     }
+    loop_cursor(ir, id, current.symbol);
     work.fold = id;
     work.acc = acc.symbol;
     work.cursor = current.symbol;

@@ -1319,6 +1319,9 @@ def compiler_runtime(name, folder):
     elif name == "cc_stage_kind":
         import stage_kind
         stage_kind.check_member(folder)
+    elif name == "cc_relative_fields":
+        import relative_fields
+        relative_fields.check(folder)
     elif name == "cc_self_run":
         import guard_links
         import guarded_layout
@@ -3915,7 +3918,6 @@ def core_checks(work):
     import layout_updates
     import table_roles
     import marked_walk
-    import prefix_frame
     import record_transfer
     import hash_type
     import record_answers
@@ -3946,7 +3948,6 @@ def core_checks(work):
     layout_updates.verify()
     table_roles.verify()
     marked_walk.verify()
-    prefix_frame.searches()
     record_transfer.verify(work, GOOSEW)
     hash_type.embedded()
     record_answers.verify(work, GOOSEW)
@@ -4030,6 +4031,8 @@ def writer_checks(work):
     writers(work)
     import after_walk
     after_walk.fixture(GOOSEW)
+    import cached_search
+    cached_search.check(GOOSEW)
     checked_casts(work)
     import list_links
     list_links.fixture(work)

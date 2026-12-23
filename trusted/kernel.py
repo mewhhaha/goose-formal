@@ -190,7 +190,7 @@ def audit_links(kernel, module, target):
         lone = bool(nested) and search and not descent and len(target["parameters"]) == 2
         depth = bool(nested) and search and not lone and not descent
         # A cached search without nested queries can carry a Boolean mode.
-        wide = depth or search and not nested and target["parameters"][2:] == ["bool"]
+        wide = depth or search and not nested and not descent and target["parameters"][2:] == ["bool"]
         arity = 3 if wide else 2
         expected = 1 if lone or descent else 4 if depth else 3 if nested else 2 if search else 1
         if (recursive is not True or target.get("index_encoding") != "uleb2"
@@ -1494,7 +1494,8 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                         runner = (f"(Wasm_3a_depth__query {code} {slots} x{m} Target_3a_recursion "
                                   f"+x{index} {key} {entry} x{walk})")
                     else:
-                        runner = (f"(Wasm_3a_recursive {code} {slots} x{m} Target_3a_recursion "
+                        query = "mode__query" if len(wasm["parameters"]) == 3 else "recursive"
+                        runner = (f"(Wasm_3a_{query} {code} {slots} x{m} Target_3a_recursion "
                                   f"x{index} {key} {entry} x{walk})")
                 elif wasm.get("nested"):
                     if walk is None or walk == index:

@@ -394,7 +394,8 @@ class Capture:
                                 if "depth" in self.evidence["functions"][0].get("fold", {}):
                                     return (f"W.depth_query({args}, {prefix}recursion(), "
                                             f"p{i}, {self.revision}n, {entry}, p{bound})")
-                            return (f"W.recursive({args}, {prefix}recursion(), "
+                            runner = "mode_query" if len(self.evidence["functions"][0]["params"]) == 3 else "recursive"
+                            return (f"W.{runner}({args}, {prefix}recursion(), "
                                     f"p{i}, {self.revision}n, {entry}, p{bound})")
                         if nested_queries(self.evidence["functions"]):
                             if any("guarded_scan" in f or "receiver_walk" in f
@@ -1795,8 +1796,7 @@ class Projection:
             plan.update(keys=entry["revision"], links=entry["walk"][1])
             tree = f"G.Ranked{{{entry['slots'][0]}n, {plan['keys']}n, {plan['links']}n, {tree}}}"
         if "fold" in entry:
-            # A search needs its field loop. A direct edge alone has no rank.
-            require("links" in entry["fold"], "recursive call graph")
+            require("links" in entry["fold"], "expected a recursive field loop")
             require(entry["fold"]["links"] != entry["revision"], "recursive fold cannot mutate its links")
             index = entry["index"]
             rank = "Ranked"
@@ -2993,11 +2993,8 @@ class Projection:
         t = self.record(n)
         require(n["coerced_type"] == n["captures"] == -1, "unexpected query conversion")
         if n["kind"] == 20:
-            if n["symbol"] == fn["symbol"]:
-                plan = self.functions[fn["id"]].get("descent_query")
-                if plan is None:
-                    # The call checks that this is an edge of a cached search.
-                    return self.call(n, scope, forward=(fn, None), paired=True)
+            plan = self.functions[fn["id"]].get("descent_query")
+            if plan and n["symbol"] == fn["symbol"]:
                 require(plan["target"] == n["id"], "recursive call graph")
                 return self.call(n, scope, recursive=fn)
             arg = self.query_argument(fn, n)
@@ -3109,6 +3106,26 @@ class Projection:
             arms.append(action)
         return arms
 
+    def loop_cursor(self, loop, symbol):
+        """Require that nothing reads the cursor of a fold after its loop.
+
+        A fold returns only its accumulator and receiver, so a later read
+        would see the value from before the loop. The cursor has to live
+        in the block of the loop, and the rest of that block cannot use it.
+        """
+        require(symbol in self.bindings, "expected a local loop cursor")
+        item = row(self.nodes, self.bindings[symbol]["node"])
+        require(item["kind"] == 10, "expected a local loop cursor")
+        while item["id"] != loop["id"]:
+            require(item["next"] >= 0, "loop cursor outlives its loop")
+            item = row(self.nodes, item["next"])
+        pending = [loop["next"]]
+        while pending:
+            if (at := pending.pop()) >= 0:
+                n = row(self.nodes, at)
+                require(n["symbol"] != symbol, "loop cursor outlives its loop")
+                pending.extend(n[k] for k in ("left", "right", "third", "first", "next"))
+
     def field_fold(self, fn, loop, scope):
         """One link, optional stateful child query, one carried local."""
         entry = self.functions[fn["id"]]
@@ -3161,6 +3178,7 @@ class Projection:
         bound = self.bind(fn, child, 10, nested)
         accumulator, update = self.local_choice(change, nested, fn)
         cursor, nxt = self.local_assign(advance, inner)
+        self.loop_cursor(loop, get(advance["left"])["symbol"])
         outer = {self.bindings[s]["slot"] for s in scope if self.bindings[s]["type"] == "i64"}
         require(cursor != accumulator and {cursor, accumulator} <= outer,
                 "expected separate signed cursor and accumulator")
@@ -3225,14 +3243,12 @@ class Projection:
         require(self.record(stop)["text"] == "break" and stop["symbol"] == loop["id"] and stop["type_id"] == 0
                 and all(stop[k] == -1 for k in ("left", "right", "third", "first", "coerced_type", "captures")),
                 "expected a break from the current field loop")
-        # Only the flag leaves the loop, so no later statement may see the cursor.
-        require(get(self.bindings[cursor["symbol"]]["node"])["next"] == loop["id"],
-                "expected the cursor directly before its field loop")
         plan["row"] = decl["symbol"]
         prefixes = []
         hit = self.query_value(fn, get(guard["left"]), inner, prefixes)
         del plan["row"]
         slot, nxt = self.local_assign(advance, inner)
+        self.loop_cursor(loop, cursor["symbol"])
         outer = {self.bindings[s]["slot"] for s in scope}
         link = get(advance["right"])
         require("target" in plan and advance["integer"] == 36 and slot != accumulator

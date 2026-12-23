@@ -13,8 +13,7 @@ import sys
 import tempfile
 import threading
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from changes import checked_rows, reject_wasm
 from closed_terms import ClosedBook
 from recursive_wasm import reject
@@ -274,26 +273,6 @@ WASM = {
         ("reject an enum", "42 09 52 0d 01", "42 08 52 0d 01"),
     ],
 }
-
-
-def searches():
-    """Both source readers reject a search whose fold would lose a value."""
-    path = ROOT / "tests/cached_search.goose"
-
-    def run(command, *args):
-        result = subprocess.run([ROOT / "gooxedo", command, "--library", path, *args], capture_output=True, text=True)
-        return result.returncode, result.stdout + result.stderr
-
-    reasons = {"escape": "expected the cursor directly before its field loop", "noloop": "recursive call graph"}
-    code, output = run("survey")
-    assert code == 0 and "accepted 2/4" in output, output[-700:]
-    for reason in reasons.values():
-        assert output.count(reason) == 1, reason
-    assert run("model", "plain")[0] == 0
-    for name, reason in reasons.items():
-        code, output = run("model", name)
-        assert code != 0 and reason in output, (name, output[-700:])
-    print("Accepted a cached field search and rejected an escaping cursor and a missing loop in both readers")
 
 
 def wasm(folder, record):

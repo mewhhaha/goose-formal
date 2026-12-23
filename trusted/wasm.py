@@ -898,9 +898,9 @@ def limits():
         if roles:
             common = list(params)
             arguments_ = list(names)
-            if depth:
+            if wide:
                 del common[3]
-                arguments_[3] = "0n"
+                arguments_[3] = "0n" if depth else "False{}"
             words += f"\ndef headers({', '.join(common)}) -> W.Locals:\n  inputs({', '.join(arguments_)})\n"
         program = f"""import Base
 import ./Semantics.bend as S
@@ -1099,6 +1099,14 @@ def decode(ir, captured, source, indices, module):
                and fn["slots"] == [0, 1] and fn.get("walk") == [0, descent["links"]]
                and fn.get("revision") == descent["keys"] != descent["links"]
                and "result_abi" not in meta, "invalid recursive receiver query ABI")
+    elif found:
+        fn = functions[0]
+        expect(fn["params"][:2] == [fn["projected"]["id"], 5] and fn["params"][2:] in ([], [1])
+               and fn["results"] == [1] and fn["slots"] == list(range(len(fn["params"])))
+               and fn.get("walk") == [0, recursive["links"]]
+               and fn.get("revision") is not None and fn["revision"] != recursive["links"]
+               and len({recursive[k] for k in ("loop", "direct", "target", "stop")}) == 4
+               and "result_abi" not in meta, "invalid cached search ABI")
     elif recursive:
         fn = functions[0]
         expect(fn["params"] == [fn["projected"]["id"], 5] and fn["results"] == [5]
