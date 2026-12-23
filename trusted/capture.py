@@ -557,6 +557,13 @@ def query_bound(root, query):
     return None, table
 
 
+def text_turns(function):
+    """The input with the text whose length bounds a writer's loops."""
+    field = function["writer"].get("turns")
+    observed = projected_records(function)[0]["observed"]
+    return None if field is None else next(i for i, f in enumerate(observed) if f["ordinal"] == field)
+
+
 def output_position(function):
     """The declared position of the byte buffer that a void writer appends to."""
     return function["writer"].get("position", 0)
@@ -747,8 +754,10 @@ class Capture:
             slots = f"{prefix}inputs({vals})"
             code = f"{prefix}code()"
             state = f"W.initial(W.get({slots},{output_position(self.evidence['functions'][0])}n))"
+            turns = text_turns(self.evidence["functions"][0])
+            limit = "10n" if turns is None else f"Nat.add(S.count(p{turns}),11n)"
             return (f"W.observe(W.limited_in({code},W.Run{{{slots},W.EmptyStack{{}},{state}}},"
-                    f"m,10n,W.allowance({code})))")
+                    f"m,{limit},W.allowance({code})))")
         if self.writer and self.writer.get("fixed"):
             return f"W.fixed_writer({args})"
         if self.writer and self.writer.get("deferred"):
@@ -1699,13 +1708,14 @@ class Projection:
                 and index["integer"] == 0 and index["first"] == index["third"] == index["aux"] == -1
                 and index["type_id"] == table["row"]
                 and index["coerced_type"] == index["captures"] == index["symbol"] == -1
-                and row(self.nodes, index["right"])["type_id"] in (4, 5), "invalid table index")
+                and row(self.nodes, index["right"])["type_id"] in (4, 5, 7), "invalid table index")
         return tab, table
 
     def row_key(self, index, scope):
         key = self.term(index["right"], scope)
-        if row(self.nodes, index["right"])["type_id"] == 4:
-            key = f"G.Widen32{{{key}}}"
+        width = row(self.nodes, index["right"])["type_id"]
+        if width != 5:
+            key = f"G.Widen32{{{key}}}" if width == 4 else f"G.WidenUnsigned{{16n, 64n, {key}}}"
         return key
 
     def observe_column(self, access, table):
@@ -1769,7 +1779,7 @@ class Projection:
         info = {"name": f"const {name}&" if borrowed else name}
         slot = self.bind(fn, n, 10, scope, info)
         self.local_rows[n["symbol"]] = (table, borrowed)
-        if update and borrowed:
+        if update and borrowed and "position" not in self.functions[fn["id"]].get("writer", {}):
             self.borrowed_rows.setdefault(fn["id"], []).append(tab)
         if borrowed and fn["id"] in self.revising:
             # Check the borrow at its declaration. Retain the evaluated
@@ -5991,13 +6001,79 @@ class Projection:
             return f"G.If{{{test}, {yes}, {no}}}"
         require(n["kind"] == 11, "expected writer actions in each branch")
         statements = list(chain(self.nodes, n["first"]))
-        if statements and statements[0]["kind"] == 10:
+        if statements and statements[0]["kind"] == 10 and row(self.nodes, statements[0]["right"])["kind"] == 25:
             return self.scratch_prefix(fn, n, statements, scope, out)
-        calls = [self.write_action(s, scope) for s in statements]
+        beside = "position" in self.functions[fn["id"]]["writer"]
+        scope, steps = scope.copy(), []
+        for s in statements:
+            if beside and s["kind"] == 10:
+                bind = self.bind_row if row(self.types, s["type_id"])["kind"] in (7, 8) else self.writer_local
+                steps.append(bind(fn, s, scope))
+            elif beside and s["kind"] == 29:
+                steps += self.counter_loop(fn, s, scope)
+            else:
+                steps.append((out, self.write_action(s, scope)))
         tree = f"G.Name{{{out}n}}"
-        for call in reversed(calls):
-            tree = f"G.Let{{{out}n, {call}, {tree}}}"
+        for slot, value in reversed(steps):
+            tree = f"G.Let{{{slot}n, {value}, {tree}}}"
         return f"G.Block{{{tree}}}"
+
+    def counter_loop(self, fn, n, scope):
+        """Two counters over a range of byte positions. The text bounds the turns."""
+        actions = self.loop_parts(n, 29, "for")
+        inner = scope.copy()
+        span = row(self.nodes, n["left"])
+        self.record(span)
+        ends = [row(self.nodes, span[k]) for k in ("left", "right")]
+        require(span["kind"] == 46 and span["integer"] == 17 and span["type_id"] == 5
+                and span["coerced_type"] == span["captures"] == -1
+                and all(e["type_id"] in (4, 5) and e["coerced_type"] == e["captures"] == -1 for e in ends),
+                "expected a half-open i64 range")
+        start, end = (f"G.Widen32{{{self.term(e['id'], inner)}}}" if e["type_id"] == 4 else self.term(e["id"], inner)
+                      for e in ends)
+        item, choice = row(self.nodes, n["first"]), actions[0]
+        require(item["next"] == item["right"] == -1 and item["type_id"] == 5, "expected one loop index")
+        at = self.bind(fn, item, 48, inner)
+        limit = self.temporary(fn, n)
+        self.record(choice)
+        arms = [row(self.nodes, choice[k]) for k in ("right", "third")]
+        test = row(self.nodes, choice["left"])
+        require(len(actions) == 1 and choice["kind"] == 27 and choice["type_id"] == 0 and test["type_id"] == 1
+                and choice["coerced_type"] == choice["captures"] == -1
+                and all(arm["kind"] == 11 and arm["type_id"] == 0 for arm in arms), "expected one choice in a counter loop")
+        updates = []
+        for arm in arms:
+            self.record(arm)
+            updates.append(list(chain(self.nodes, arm["first"])))
+            require(updates[-1] and all(u["kind"] == 36 for u in updates[-1]), "expected counter updates")
+        changed = {row(self.nodes, u["left"])["symbol"] for arm in updates for u in arm}
+        require(len(changed) == 2 and changed <= scope and all(self.bindings[s]["type"] == "i64" for s in changed),
+                "expected two integer counters")
+        first, second = sorted(self.bindings[s]["slot"] for s in changed)
+        source = self.term(test["id"], inner)
+        found = re.fullmatch(rf"G\.Binary\{{S\.Eq\{{\}}, G\.Index\{{G\.Member\{{(\d+)n, (\d+)n\}}, G\.Name\{{{at}n\}}\}}, "
+                             r"G\.Integer\{\d+n\}\}", source)
+        entry = self.functions[fn["id"]]
+        require(found and int(found[1]) == entry["slots"][record_positions(entry)[0]],
+                "expected a test of the byte at the loop index")
+        # The compiled loop may turn once for each byte of this text.
+        require(entry["writer"].setdefault("turns", int(found[2])) == int(found[2]), "expected loops over one text")
+        pair = self.temporary(fn, choice)
+        value = f"G.Pair{{G.Name{{{first}n}}, G.Name{{{second}n}}}}"
+        opened = [(first, f"G.First{{G.Name{{{pair}n}}}}"), (second, f"G.Second{{G.Name{{{pair}n}}}}")]
+
+        def lets(steps, tree):
+            for slot, step in reversed(steps):
+                tree = f"G.Let{{{slot}n, {step}, {tree}}}"
+            return tree
+
+        yes, no = (lets([self.local_assign(u, inner) for u in arm], value) for arm in updates)
+        self.arithmetic = True
+        turn = lets(opened, f"G.If{{{source}, {yes}, {no}}}")
+        loop = (f"G.Passes{{{pair}n, {found[1]}n, {found[2]}n, {at}n, "
+                f"G.Binary{{S.SignedLt{{}}, G.Name{{{at}n}}, G.Name{{{limit}n}}}}, {turn}, "
+                f"G.Compute{{S.Plus{{}}, False{{}}, G.Name{{{at}n}}, G.Integer{{1n}}}}}}")
+        return [(at, start), (limit, end), (pair, value), (pair, loop), *opened]
 
     def local_assign(self, n, scope, *, query=None):
         token = self.record(n)
@@ -6119,6 +6195,11 @@ class Projection:
         name = row(self.tokens, sym["name_token"])["text"]
         if name == "append":
             arg = args[1]
+            if arg["kind"] in (14, 23) and byte_view(row(self.types, arg["type_id"])):
+                # The bytes of a message or of a part of a record's text.
+                require(n["type_id"] == 0, "expected a void append")
+                bytes_ = self.term(arg["id"], scope)
+                return f"G.Append{{G.Name{{{slot}n}}, {f'G.Part{{{bytes_}}}' if arg['kind'] == 23 else bytes_}}}"
             self.record(arg)
             require(n["type_id"] == 0 and arg["kind"] == 17 and arg["symbol"] in scope
                     and arg["captures"] == arg["coerced_type"] == -1, "expected a byte array or slice name")

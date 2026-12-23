@@ -280,6 +280,8 @@ type Slot is Data:
   # Distinguish the existing byte prefix from the append frontier.
   # Length and address increments are relative to the incoming values.
   Output{header: Nat, prefix: List<&2, Nat>, spare: Nat, image: Slot}
+  # In place of an image: no table of a record overlaps the output.
+  Apart{}
   OutputView{length: Nat}
   GrowthHeader{length: Nat}
   # For a packed constructor, retain only the initialized prefix of
@@ -689,6 +691,9 @@ def packed_load(value: Slot, ls: Locals, stack: Stack, state: State) -> Flow:
       view : Slot = Published{stride,layout,1n+n,Nat.add(1n+n,S.rows(xs))}
       Fork{Bool.and(Nat.is_eq(width,stride),Nat.is_eq(pos,Nat.mul(1n+n,stride))),
         Run{ls,Push{view,stack},st},Trap{}}
+    # The output may be the array that is read, unless the function's
+    # inputs say that it lies apart from all records.
+    case _ Writing{sp,buf,ys,1n+n,pos,cap,Area{top,mem,Apart{}}}: push(value,ls,stack,state)
     case _ Writing{sp,buf,ys,1n+n,pos,cap,area}: Trap{}
     case x st: push(x,ls,stack,st)
 

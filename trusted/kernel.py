@@ -10,8 +10,8 @@ import subprocess
 
 from . import reference, slots
 from .capture import (SCALAR_ROWS, TYPES, called_queries, element_bytes, leaves, limited_queries, loop_budgets,
-                      nested_entry, nested_field, nested_queries, query_bound, record_positions, search_parameter,
-                      slice_tables, slices_unchanged, stored_references, value_positions, walk_parameter,
+                      nested_entry, nested_field, nested_queries, projected_records, query_bound, record_positions, search_parameter,
+                      slice_tables, slices_unchanged, stored_references, text_turns, value_positions, walk_parameter,
                       walk_parameters)
 from .contracts import read_contracts, render, return_value
 from .layout import Reader, aggregate_loops, audit_layout, describe, layout, skip_body
@@ -1730,7 +1730,7 @@ def audit_output(capture, root):
     effects = ("receiver", "revision", "link", "emission", "guarded_push", "stores", "offset_ref", "word_cell",
                "resized", "edit_append", "extension", "append_field", "keyed", "pushes", "lists")
     ref, array = types.get(writer["id"]), types.get(writer["element"])
-    if (set(writer) - {"slice_id"} != {"name", "id", "element", "position"} or writer["name"] != "u8[>..]&"
+    if (set(writer) - {"slice_id", "turns"} != {"name", "id", "element", "position"} or writer["name"] != "u8[>..]&"
             or type(position) is not int or not 0 <= position < len(params) or params.count(writer["id"]) != 1
             or params[position] != writer["id"] or root["results"] or root.get("reference") is not None
             or not capture["uses_memory"] or not ref or not array
@@ -1740,6 +1740,11 @@ def audit_output(capture, root):
             or set(root) - {"root", "function", "source", "index", "params", "slots", "results", "reference",
                             "writer", "projected"}):
         raise ValueError("invalid output buffer beside a record")
+    # Reads after a write are only allowed for a function that counts over a text.
+    turns = [f for f in projected_records(root)[0]["observed"] if f["ordinal"] == writer.get("turns", -1)]
+    if (("turns" in writer) != any(n["kind"] == 29 for n in nodes.values())
+            or "turns" in writer and [f.get("table", {}).get("row") for f in turns] != [6]):
+        raise ValueError("a loop beside an output buffer has to count over one text")
     buffers = {}
     for fn in capture["functions"]:
         for param in siblings(nodes[fn["root"]]["first"], nodes):
@@ -2131,7 +2136,7 @@ def audit_inputs(kernel, signature, capture, function, target):
         if not memory or not params or params[0] != ref["id"]:
             raise ValueError("invalid cursor argument")
         params = [12, 5, *params[1:]]
-    buffer = 0
+    buffer, turns = 0, None
     if writer and projected:
         place = audit_output(capture, root)
         kinds = (writer["id"], writer.get("slice_id"))
@@ -2180,6 +2185,7 @@ def audit_inputs(kernel, signature, capture, function, target):
         params = [field["type"] for field in fields] + [params[i] for i in value_positions(root)]
         if writer:
             buffer = len(fields) + value_positions(root).index(place)
+            turns = text_turns(root)
             if embedded != [None] * len(records) or any(
                     f.get("table", {}).get(k) for f in fields for k in ("append", "revise", "grow")):
                 raise ValueError("unsupported record write beside an output buffer")
@@ -2621,13 +2627,14 @@ def audit_inputs(kernel, signature, capture, function, target):
                     fixed = target["spare_bytes"] if target is not None else 0
                 capacity = contract_nat(fixed)
                 for j, pos in enumerate(target.get("spare_lengths", []) if target else []):
-                    if type(pos) is not int or not len(fields) <= pos < len(params) or pos == buffer or params[pos] != 12:
+                    if (type(pos) is not int or pos != turns and not len(fields) <= pos < len(params)
+                            or pos == buffer or params[pos] != 12):
                         raise ValueError("invalid input slice in writer reservation")
                     count = f"(Semantics_3a_count x{pos})"
                     capacity = f"(Nat.add {capacity} {count})" if j or fixed else count
                 extra = []
                 if "\nWasm_3a_Workspace :" in kernel:
-                    image = constructor("Wasm_3a_Unknown")
+                    image = constructor("Wasm_3a_Apart" if turns is not None else "Wasm_3a_Unknown")
                     if target and (data := target.get("static_data")):
                         a = data["address"]
                         image = constructor("Wasm_3a_Image", nat(a & 127), nat(a >> 7 & 127),
@@ -2967,7 +2974,9 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
         elif signature.get("writer") and records:
             state = f"(Wasm_3a_initial (Wasm_3a_get {slots} +{nat(signature['writer']['position'])}))"
             entry = constructor("Wasm_3a_Run", slots, constructor("Wasm_3a_EmptyStack"), state)
-            runner = (f"(Wasm_3a_observe (Wasm_3a_limited__in Target_3a_code {entry} x{m} +{nat(10)} "
+            turns = text_turns(signature)
+            limit = f"+{nat(10)}" if turns is None else f"+(Nat.add (Semantics_3a_count x{turns}) {nat(11)})"
+            runner = (f"(Wasm_3a_observe (Wasm_3a_limited__in Target_3a_code {entry} x{m} {limit} "
                       "(Wasm_3a_allowance Target_3a_code)))")
         elif signature.get("writer", {}).get("fixed"):
             runner = f"(Wasm_3a_fixed__writer +Target_3a_code +{slots} x{m})"

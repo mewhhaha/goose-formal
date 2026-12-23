@@ -10,7 +10,8 @@ from pathlib import Path
 import re
 
 from .capture import (called_queries, chain, leaves, limited_queries, nested_entry, nested_queries,
-                      output_bytes, packed_bytes, projected_records, row, value_positions)
+                      output_bytes, packed_bytes, projected_records, row, record_positions, text_turns,
+                      value_positions)
 from .layout import (APPEND_SIGNATURE, PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
                      initialized_output, output_imports, saves_page_mark, scan_binding, skip_body)
 from .obligations import offset_cases
@@ -730,7 +731,7 @@ class Target:
                 images = packed_images(self.metadata.get("growth_images", []))
                 slot = f"W.Rows{{ptr0, {capture.writer['growth']}n, {images}, p0}}"
             elif i == capture.output_input:
-                image = "W.Unknown{}"
+                image = "W.Apart{}" if "turns" in capture.writer else "W.Unknown{}"
                 if data := self.metadata.get("static_data"):
                     a = data["address"]
                     values = ", ".join(f"{b}n" for b in data["bytes"])
@@ -1076,6 +1077,15 @@ law compiled:
         return (program, finish) if manual else (program + finish, "")
 
 
+def text_input(function, position, field):
+    """The input that holds a byte array of a record parameter."""
+    records = projected_records(function)
+    which = record_positions(function).index(position)
+    ordinal = records[which]["fields"].index(field)
+    return (sum(len(r["observed"]) for r in records[:which])
+            + next(i for i, f in enumerate(records[which]["observed"]) if f["ordinal"] == ordinal))
+
+
 def writer_space(ir, functions, index=0):
     """Fixed maximum over early exits, plus every possible slice length."""
     nodes, sizes = ir["nodes"], {}
@@ -1096,6 +1106,16 @@ def writer_space(ir, functions, index=0):
         inputs = {p["symbol"]: i for i, p in enumerate(chain(nodes, nodes[root]["first"]))}
 
         def length_of(arg):
+            if arg["kind"] == 23:
+                # A part of a record's text is no longer than the text. Name its
+                # record by position and its field by declaration.
+                text = nodes[arg["left"]]
+                text = nodes[text["left"]] if text["kind"] == 18 else text
+                holder = nodes[text["left"]]
+                name = nodes[holder["left"]] if holder["kind"] == 18 else {}
+                expect(root == functions[0]["root"] and text["kind"] == 21 and name.get("kind") == 17
+                       and name["symbol"] in inputs, "expected a part of a record's text")
+                return inputs[name["symbol"]], text["symbol"]
             expect(arg["kind"] == 17 and arg["symbol"] in inputs
                    and ir["types"][arg["type_id"]]["size"] == 8,
                    "expected a whole input slice in a writer call")
@@ -1141,7 +1161,8 @@ def writer_space(ir, functions, index=0):
             size = early = 0
             lengths = []
             for stmt in chain(nodes, nodes[body]["first"]):
-                if stmt["kind"] in (10, 36) or stmt["id"] in fills:
+                # A range loop here only counts. The source capture refuses writes in it.
+                if stmt["kind"] in (10, 29, 36) or stmt["id"] in fills:
                     continue
                 if stmt["kind"] == 27 and fields and body in fields:
                     actions = list(chain(nodes, nodes[stmt["right"]]["first"]))
@@ -1473,7 +1494,8 @@ def decode(ir, captured, source, indices, module):
         if lengths:
             if captured.projected:
                 # Name the inputs. They list the fields of all records first.
-                lengths = [len(captured.fields) + value_positions(functions[0]).index(i) for i in lengths]
+                lengths = [text_input(functions[0], *i) if type(i) is tuple else
+                           len(captured.fields) + value_positions(functions[0]).index(i) for i in lengths]
             meta["spare_lengths"] = lengths
         if images.ranges:
             expect(len(images.ranges) == 1, "expected one static byte range")
