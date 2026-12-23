@@ -48,6 +48,7 @@ class Interfaces:
         self.counts = Counter(files=len(files))
 
         self.functions = modulecheck.declarations(ir, tree)
+        self.declared = {row(self.tokens, n["token"])["text"] for n in self.nodes if n["kind"] == 3}
         self.records = {}
         self.members = {}
         self.bodies = {}

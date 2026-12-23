@@ -28,6 +28,18 @@ fn mark(t: Table&, on: bool) {
     if on { t.used = true; } else { t.used = false; }
 }
 
+fn offset<T>(x: T, less: i64 = 3, more: i64 = 7) -> i64 { return more - less; }
+
+fn nested(limit: i64) -> i64 {
+    var n = 0;
+    while true {
+        for i in 0..limit { if i > 4 { break; } if i == 2 { continue; } n += i; }
+        n += 1;
+        if n > limit { break; }
+    }
+    return n;
+}
+
 fn halve(x: i64) -> i64 {
     var left = x;
     loop {
@@ -62,6 +74,6 @@ fn values(t: Table&, flag: bool) -> i64 {
     let view: const u8[:] = t.name[..];
     let same = view == "abc";
     if same { total = largest(grid[..], 7); }
-    total = halve(total) + (0xffffffffffffffff as! i64);
+    total = halve(total) + offset(total) + nested(total) + (0xffffffffffffffff as! i64);
     return scaled(pick, 5) + scaled(total + mask) - (small as i64) + d + t.rows.len;
 }

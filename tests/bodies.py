@@ -7,21 +7,26 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from trusted import bodies, frontend  # noqa: E402
+from trusted import bodies, frontend
 
 GOOSEW = os.environ["GOOSEW"]
 SOURCE = ROOT / "tests/bodies.goose"
 LINKS = "left", "right", "third", "first", "next"
+# A selection of the flags. The results of the checker's own analyses are not compared.
+FLAGS = 0, 1, 2, 5, 9, 10, 11, 14, 23, 24, 29, 30, 34, 39, 41, 47
 # The bounds flag is the checker's own claim, not part of the expression.
 CLAIMS = {(22, 14)}
+# Jumps and returns name the loop or function that they leave.
+JUMPS = {33, 34, 35}
 # Each pair has the same length, so only the expression itself changes.
 EDITS = [("x * by", "x / by"), ("x, x + 1", "x + 1, x"), ("t.used = true;", "t.used= false;"), ("i; i++", "i; i--"),
          ("i < limit && !(", "!(i < limit && "), ("i++; }", "}i++; "), ("k % 3; }", "k % 4; }"), ("0x10", "0x11"),
          ("z: a, x: b", "x: b, z: a"), ("[1, 2, 3]", "[1, 3, 2]"), ("[1..]", "[..1]"), ("1.5e1", "1.5e2"),
          ("total as! u8", "total as  u8"), ("{ p.x }", "{ q.x }"), ("{ p.x }", "{ p.y }"), ('"abc"', '"abd"'),
-         ("(pick, 5)", "(pick   )"), ("continue;", "break;   "), ("for x, i in", "for i, x in"), ("var best", "let best"),
-         ("c, d = pair", "d, c = pair"), ("let a, b", "let b, a"), ("if up { return x * by; }", "if up { x * by; }       "),
-         ("- (small as i64) + d", "+ (small as i64) - d"), ("{ break; }", "{        }"), ("&& !(flag || t.used)", "&& (!flag || t.used)")]
+         ("(pick, 5)", "(pick   )"), ("continue;", "break;   "), ("for x, i in", "for i, x in"),
+         ("var best", "let best"), ("c, d = pair", "d, c = pair"), ("let a, b", "let b, a"),
+         ("if up { return x * by; }", "if up { x * by; }       "), ("- (small as i64) + d", "+ (small as i64) - d"),
+         ("{ break; }", "{        }"), ("&& !(flag || t.used)", "&& (!flag || t.used)")]
 
 
 def load():
@@ -61,7 +66,10 @@ def node_changes(audit):
             n = nodes[i]
             kinds.add(n["kind"])
             values = {"kind": [12, 17, 19], "token": [n["token"] - 1, n["token"] + 1], "integer": [n["integer"] + 1],
-                      "flags": [n["flags"] ^ 1 << b for b in (0, 1, 2, 5, 9, 10, 11, 14, 23, 24, 29, 30, 34, 39, 41, 47)]}
+                      "flags": [n["flags"] ^ 1 << b for b in FLAGS]}
+            if n["kind"] in JUMPS:
+                values["symbol"] = [-1, *(m["symbol" if n["kind"] == 33 else "id"] for m in nodes
+                                          if m["kind"] in ((3,) if n["kind"] == 33 else (28, 29, 30)))]
             for link in LINKS:
                 # Drop the child, skip over it, or point at another node.
                 child = n[link]
@@ -94,6 +102,53 @@ def source_changes(ir, files):
         assert rejected(bodies.collect, audit), (old, new)
 
 
+def joint_changes(audit):
+    """Change several nodes in ways that agree with each other."""
+    nodes = audit.nodes
+
+    def reject(changes):
+        old = [(i, dict(nodes[i])) for i, _ in changes]
+        for i, values in changes:
+            nodes[i].update(values)
+        assert rejected(bodies.collect, audit), changes
+        for i, n in old:
+            nodes[i].update(n)
+
+    def spelling(n):
+        return audit.tokens[n["token"]]["text"]
+
+    [template] = [root for root, f in audit.functions.items() if f[0] == "offset"]
+    [copy] = [n for n in nodes if n["kind"] == 3 and n["origin"] == template]
+    x, less, more = (n["id"] for n in frontend.chain(nodes, copy["first"]))
+    a, b = nodes[less]["right"], nodes[more]["right"]
+    [call] = [n for n in nodes if n["kind"] == 20 and n["symbol"] == copy["symbol"]]
+    receiver, first, _ = (n["id"] for n in frontend.chain(nodes, call["first"]))
+    # Exchange two parameters, or a default together with its argument.
+    reject([(x, {"next": more}), (more, {"next": less}), (less, {"next": -1})])
+    reject([(a, {"integer": 9}), (first, {"integer": 9})])
+    reject([(less, {"right": b}), (more, {"right": a})])
+    # Drop the added arguments and make the call look unresolved.
+    reject([(receiver, {"next": -1}), (call["id"], {"symbol": -1})])
+    reject([(receiver, {"next": -1}), (call["id"], {"symbol": -1, "type_id": -1})])
+    reject([(receiver, {"next": -1}), (copy["id"], {"first": x}), (x, {"next": -1})])
+    # Drop the added field of a record and make it look unchecked.
+    record = next(n for n in nodes if n["kind"] == 26 and spelling(nodes[n["left"]]) == "Point"
+                  and nodes[nodes[n["first"]]["next"]]["flags"] & bodies.DEFAULT and n["right"] == -1)
+    reject([(record["first"], {"next": -1}), (record["id"], {"type_id": -1})])
+    # Give two generated names one symbol.
+    for wanted in ("__goose_result", "__goose_a"):
+        [one, *others] = [n for n in nodes if n["kind"] in (4, 48) and spelling(n).startswith(wanted)
+                          and n["flags"] in (0, bodies.RESULT)][:2]
+        if wanted == "__goose_a":
+            others = [nodes[one["next"]]]
+        [other] = others
+        reject([(n["id"], {"symbol": one["symbol"]}) for n in nodes if n["symbol"] == other["symbol"]])
+    # Keep the checker from claiming that the source has no body.
+    saved = audit.bodies.pop(template)
+    assert rejected(bodies.collect, audit)
+    audit.bodies[template] = saved
+
+
 def main():
     ir, files = load()
     audit = audited(ir, files)
@@ -102,6 +157,7 @@ def main():
                  "reordered_records", "generated_comparisons", "folded_literals", "unreachable_statements"):
         assert counts[form], form
     source_changes(ir, files)
+    joint_changes(audit)
     changes = node_changes(audit)
     assert bodies.collect(audit) == counts
     print(f"Rejected {changes} changed nodes and {len(EDITS)} changed expressions")

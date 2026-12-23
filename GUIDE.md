@@ -2344,7 +2344,8 @@ source bytes and compares every expression with its node in the checked
 tree, including order, operators and literals. It fails on a missing,
 moved, repeated or added node. The compiler's own additions, such as
 dereferences and default arguments, are accepted only in listed forms.
-This is a comparison in Python, without a Bend proof. See the
+Types, coercions, overloads and the results of the checker's own analyses
+are not compared. This is a check in Python, without a Bend proof. See the
 [counts and limits](docs/manifest.md#body-expressions).
 
 ### Module resolution

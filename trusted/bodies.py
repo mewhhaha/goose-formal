@@ -22,10 +22,10 @@ ASSIGN = {"=": 36, "+=": 26, "-=": 27, "*=": 28, "/=": 29, "%=": 30, "&=": 31, "
 VAR, WRAPPING, IMPLICIT, MULTI, DEFAULT, SYNTHETIC, PROPERTY, RESULT = (
     1 << b for b in (0, 9, 11, 23, 24, 34, 39, 41))
 # Results of the checker's own analyses: tail position, checked, reachable,
-# reference context and diverging. A backend may use them, but they do not
-# say anything about the source expression.
+# reference context and diverging. The backends rely on them. They are not
+# compared here and stay trusted.
 ANALYSIS = sum(1 << b for b in (6, 8, 13, 35, 36))
-UNSIGNED, BOUNDS_PROVEN = 1 << 9, 1 << 14
+GENERIC, UNSIGNED, BOUNDS_PROVEN = 1 << 7, 1 << 9, 1 << 14
 FLAGS = {10: VAR | MULTI | SYNTHETIC, 11: SYNTHETIC, 12: UNSIGNED | SYNTHETIC, 18: SYNTHETIC, 20: PROPERTY,
          22: BOUNDS_PROVEN, 33: IMPLICIT, 38: 4, 39: 4, 40: 6, 45: WRAPPING, 48: DEFAULT | RESULT}
 # Kinds whose integer holds a value or an operator.
@@ -114,7 +114,7 @@ class Parser:
                 found.append(self.variable())
                 self.take(";")
                 continue
-            value = self.expression(statement=True)
+            value = self.expression()
             if self.text == "." and self.ahead() == "=":
                 at = self.take()
                 self.take("=")
@@ -150,7 +150,7 @@ class Parser:
         value = self.expression() if self.accept("=") else None
         return "variable", names[0], mutable, names, ty, value
 
-    def expression(self, restricted=False, statement=False):
+    def expression(self, restricted=False):
         at, text = self.i, self.text
         if text == "if":
             self.take()
@@ -204,7 +204,8 @@ class Parser:
         if self.text in UNARY:
             at = self.take()
             value = self.unary(restricted)
-            if self.tokens[at][1] == "-" and value == ("integer", at + 1) and integer(self.tokens[at + 1][1]) == 1 << 63:
+            minimum = self.tokens[at][1] == "-" and value == ("integer", at + 1)
+            if minimum and integer(self.tokens[at + 1][1]) == 1 << 63:
                 return "integer", at
             return "unary", at, value
         return self.postfix(self.primary(restricted), restricted)
@@ -335,6 +336,9 @@ class Body:
         self.counts = Counter()
         self.seen = set()
         self.listed = set()
+        self.loops = []
+        # The body of a template that was not copied has no types yet.
+        self.template = bool(self.nodes[root]["flags"] & GENERIC) and root in audit.functions
 
     def items(self, head):
         found = list(chain(self.nodes, head))
@@ -342,9 +346,31 @@ class Body:
         return found
 
     def check(self, tree):
+        if self.root not in self.audit.functions:
+            self.signature()
         self.match(tree, self.nodes[self.root]["right"])
         for i in self.seen - self.listed:
             require(self.nodes[i]["next"] == -1, f"single operand {i} is part of a list")
+
+    def signature(self):
+        """A copy keeps the parameters and defaults of its template."""
+        copy = self.nodes[self.root]
+        params, written = (self.items(n["first"]) for n in (copy, row(self.nodes, copy["origin"])))
+        require(len(params) == len(written), "wrong parameters of a copy")
+        for param, source in zip(params, written):
+            require(all(param[k] == source[k] for k in ("kind", "token", "integer"))
+                    and row(self.audit.symbols, param["symbol"])["node"] == param["id"], "wrong parameter of a copy")
+            self.copied(source["right"], param["right"])
+
+    def generated(self, bindings):
+        """Names without a source position have a symbol of their own."""
+        for n in bindings:
+            require(row(self.audit.symbols, n["symbol"])["node"] == n["id"], "wrong symbol of a generated name")
+
+    def inside(self, loop, body):
+        self.loops.append(loop["id"])
+        self.match(body, loop["right"])
+        self.loops.pop()
 
     def node(self, i):
         n = row(self.nodes, i)
@@ -545,6 +571,7 @@ class Body:
         self.only(first, "first", "right")
         require(first["kind"] == 10 and first["flags"] & FLAGS[10] == MULTI | SYNTHETIC, "expected saved results")
         saved = self.items(first["first"])
+        self.generated(saved)
         require(len(saved) == len(stores) == len(targets), "different number of results")
         self.match(value, first["right"])
         for source, result, store in zip(targets, saved, stores):
@@ -576,8 +603,8 @@ class Body:
         callee = self.node(n["left"])
         self.only(callee)
         symbol = row(self.audit.symbols, n["symbol"])
-        require(callee["kind"] == 17 and not n["flags"] & PROPERTY and self.tokens[pos][1] == "==" and callee["symbol"] == symbol["id"] and n["type_id"] == 1,
-                "wrong generated comparison")
+        require(callee["kind"] == 17 and callee["symbol"] == symbol["id"] and self.tokens[pos][1] == "=="
+                and not n["flags"] & PROPERTY and n["type_id"] == 1, "wrong generated comparison")
         require(callee["token"] == symbol["name_token"], "wrong name of a generated comparison")
         self.audit_equality(row(self.nodes, symbol["node"]))
         self.series([left, right], n["first"])
@@ -586,7 +613,9 @@ class Body:
 
     def audit_equality(self, decl):
         """Lengths are compared first, then the elements from the first on."""
-        a, b = (p["symbol"] for p in self.items(decl["first"]))
+        params = self.items(decl["first"])
+        self.generated(params)
+        a, b = (p["symbol"] for p in params)
         body = [x["id"] for x in self.items(row(self.nodes, decl["right"])["first"])]
 
         def shape(i):
@@ -594,10 +623,13 @@ class Body:
             items = [shape(x["id"]) for x in self.items(n["first"])]
             links = [None if n[k] == -1 else shape(n[k]) for k in ("left", "right", "third")]
             k = n["kind"]
-            require(n["flags"] & ~ANALYSIS == {20: PROPERTY, 22: SYNTHETIC}.get(k, 0), "wrong generated comparison body")
+            require(n["flags"] & ~ANALYSIS == {20: PROPERTY, 22: SYNTHETIC}.get(k, 0),
+                    "wrong generated comparison body")
             if k == 20:
                 name = row(self.audit.tokens, row(self.audit.symbols, n["symbol"])["name_token"])["text"]
                 return name, *items
+            if k == 48:
+                self.generated([n])
             if k in (17, 48):
                 require(not items and links == [None] * 3, "wrong generated comparison body")
                 return "name" if k == 17 else "bind", n["symbol"]
@@ -616,9 +648,9 @@ class Body:
         [(_, i)] = loop[2]
         size = ("len", ("name", a)), ("len", ("name", b))
         items = ((22, 0, [], ("name", x), ("name", i), None) for x in (a, b))
-        same = 19, BINARY["=="], [], *items, None
+        unequal = 18, UNARY["!"], [], (19, BINARY["=="], [], *items, None), None, None
         require(length == leave(differ(*size)) and end == stop(1) and i not in (a, b)
-                and loop == (29, 0, [("bind", i)], size[0], (11, 0, [leave((18, UNARY["!"], [], same, None, None))], None, None, None), None),
+                and loop == (29, 0, [("bind", i)], size[0], (11, 0, [leave(unequal)], None, None, None), None),
                 "wrong generated comparison body")
 
     def visit_unary(self, n, pos, value):
@@ -644,7 +676,7 @@ class Body:
             self.type(source, ty["id"])
         if callee["kind"] == 21:
             # A template keeps the method form until it is specialized.
-            require(receiver is not None and n["type_id"] == -1, "unresolved method in a checked body")
+            require(receiver is not None and self.template, "unresolved method in a checked body")
             self.match(receiver, callee["left"])
             receiver = None
         actual = [x["id"] for x in self.items(n["first"])]
@@ -661,6 +693,10 @@ class Body:
                 self.copied(param["right"], i)
                 self.counts["added_arguments"] += 1
         else:
+            # Only builtins and external functions have no declaration here.
+            name = self.tokens[pos][1]
+            require(self.template or n["type_id"] != -1 and name not in self.audit.declared,
+                    f"unresolved call of {name}")
             require(len(actual) == len(args), "added argument")
 
     def copied(self, original, i):
@@ -700,8 +736,9 @@ class Body:
 
     def visit_member(self, n, pos, value):
         self.only(n, "left")
-        ty = row(self.nodes, n["left"])["type_id"]
-        require(ty == -1 or self.audit.types[ty]["kind"] != 7, "missing implicit dereference")
+        if not self.template:
+            ty = row(self.audit.types, row(self.nodes, n["left"])["type_id"])
+            require(ty["kind"] != 7, "missing implicit dereference")
         self.match(value, n["left"])
 
     def visit_index(self, n, pos, value, at):
@@ -738,9 +775,9 @@ class Body:
         require(head["kind"] == 38 and not head["flags"], "expected the name of a record")
         bindings = self.items(n["first"])
         order = self.items(n["right"])
-        if n["type_id"] == -1:
+        if self.template:
             # A record inside a template has not been completed yet.
-            require(not order, "unexpected field order")
+            require(n["type_id"] == -1 and not order, "unexpected field order")
             supplied = bindings
         else:
             self.defaults(n)
@@ -774,11 +811,11 @@ class Body:
     def visit_while(self, n, pos, test, body):
         self.only(n, "left", "right")
         self.match(test, n["left"])
-        self.match(body, n["right"])
+        self.inside(n, body)
 
     def visit_loop(self, n, pos, body):
         self.only(n, "right")
-        self.match(body, n["right"])
+        self.inside(n, body)
 
     def visit_for(self, n, pos, names, source, body):
         self.only(n, "first", "left", "right")
@@ -787,7 +824,7 @@ class Body:
         for binding, name in zip(bindings, names):
             self.binding(binding, name)
         self.match(source, n["left"])
-        self.match(body, n["right"])
+        self.inside(n, body)
 
     def visit_range(self, n, pos, low, high):
         self.only(n, "left", "right")
@@ -798,10 +835,12 @@ class Body:
     def visit_return(self, n, pos, values):
         self.only(n, "first")
         require(not n["flags"] & IMPLICIT, "written return marked as implicit")
+        require(n["symbol"] == (-1 if self.template else self.nodes[self.root]["symbol"]), "return from another function")
         self.series(values, n["first"])
 
     def visit_break(self, n, pos):
         self.only(n)
+        require(self.loops and n["symbol"] == (-1 if self.template else self.loops[-1]), "jump to another loop")
 
     visit_continue = visit_break
 
@@ -817,8 +856,8 @@ def compare(audit, root, copies):
         for i in (root, *copies):
             body = Body(audit, i, index)
             body.check(tree)
-            counts += body.counts
-    except ValueError as exc:
+            counts.update(body.counts)
+    except (ValueError, RecursionError) as exc:
         raise ValueError(f"{audit.paths[index]} {audit.functions[root][0]} body: {exc}") from exc
     return counts
 
@@ -832,5 +871,5 @@ def collect(audit):
             copies[n["origin"]].append(n["id"])
     counts = Counter(functions=len(copies), copies=sum(map(len, copies.values())))
     for root, found in copies.items():
-        counts += compare(audit, root, found)
-    return {"copies": 0, **counts}
+        counts.update(compare(audit, root, found))
+    return dict(counts)

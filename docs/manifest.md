@@ -1179,7 +1179,8 @@ Proving evaluation of a supplied expression still requires the body check.
 These are IR occurrences, so copies of a source expression can count
 more than once. These checks start from the nodes present in the dump,
 so an expression that the compiler dropped would not be counted. The
-[body comparison](#body-expressions) covers that case. It checks the shape of admitted conversions, including 11 optional
+[body comparison](#body-expressions) covers that case. The older
+checks cover the shape of admitted conversions, including 11 optional
 parameter reference narrowings. The separate [non-null path
 check](#non-null-paths) tests the conditions for these uses. Bounds,
 argument values and overload selection remain separate work.
@@ -1208,22 +1209,31 @@ with the checked tree. All 2,803 bodies and 47 specialized copies match:
 | Folded complements of a literal | 4 |
 | Comparisons of byte views through a generated loop | 17 |
 
-Each source expression needs exactly one node at its position, with the
-same operator, literal, number of operands and order. Nodes that the
-checker adds are accepted only in the forms in the table. A node may
-not be used twice, keep an extra child or carry an unknown flag.
+Apart from the dropped statements, each source expression needs exactly
+one node at its position, with the same operator, literal, number of
+operands and order. Jumps must name the innermost loop and returns the
+enclosing function. Nodes that the checker adds are accepted only in the
+forms in the table. A specialized copy must keep the parameters and
+defaults of its template. A node may not be used twice or keep an extra
+child.
 
-[The test](../tests/bodies.py) changes the kind, token, payload, flags
-and links of each node in a small program one at a time, and changes the
-source under an unchanged tree. All of these are rejected except the
-flag that marks a proven bound, which is a claim of the checker.
+[The test](../tests/bodies.py) changes the kind, token, payload and links
+of each node in a small program one at a time, with a selection of its
+flags and the target of each jump. It also changes the source under an
+unchanged tree and several nodes together. All of these are rejected
+except the flag that marks a proven bound, which is a claim of the
+checker.
 
 The parser, the list of accepted additions and the meaning of each node
 kind are trusted. The comparison does not show that types, coercions,
 overloads and names are resolved correctly. The dump keeps only the
 digits in front of the point of a floating literal, so its bits are not
-compared. Syntax that the selfhost does not use, such as `match` and
-`defer`, is refused.
+compared. The checker's flags for tail position, reachability and
+divergence are trusted as well, as are `coerced_type`, `captures`, `aux`
+and `scope`. Dropped statements are parsed but not compared with anything.
+Syntax that the selfhost does not use is refused, for example `match`,
+`defer`, a loop with a value and a final expression that returns a value
+from a function.
 
 ### Lexer and parser
 
