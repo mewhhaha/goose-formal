@@ -256,6 +256,8 @@ class Loop(Search):
         self.inside = inside
         self.by_index = {lemma.index: lemma for lemma in lemmas.values()}
         self.used = {}
+        # The statement that proves the goal without any test before it.
+        self.direct = None
         # The tables whose length has a clear sign bit, by the name of the fact.
         self.clear = {}
 
@@ -437,6 +439,8 @@ class Loop(Search):
         if again:
             shown = [*(self.text.show(given[x]) for x in lemma.open), *facts]
             return call(f"h{lemma.index}", *shown) if shown else f"h{lemma.index}"
+        if not self.path and rounds == Term(".Succ", (lemma.size,)):
+            self.direct = lemma, args
         clear = [self.clear.get(size) for size in sizes(self.by_index)]
         if None in clear:
             raise Unsupported("the condition must include a nonnegative length for each table that a loop goes over")
@@ -485,9 +489,13 @@ class Plan:
         return self.book.quote(self.book.unquote(term))
 
 
-def induct(plan, name, params, left, right, kind):
-    """Prove one equality between two programs that run the same loops."""
-    left, right = map(plan.normal, (left, right))
+def induct(plan, name, params, left, right, kind, source=None):
+    """Prove one equality between two programs that run the same loops.
+
+    `source` is the evaluation of the source tree inside the right side.
+    """
+    whole = left, right
+    left, right = map(plan.normal, whole)
     lemmas, texts, fresh, numbers = {}, {}, count(), count()
     for _ in range(200):
         try:
@@ -531,9 +539,55 @@ def induct(plan, name, params, left, right, kind):
     else:
         raise Unsupported(f"{name}: no statement covers every round")
     formal = ", ".join(f"+{p}: {t}" for p, t in params.items())
-    goals = [statement(plan, lemma, kind) for lemma in sorted((lemmas[k] for k in order), key=lambda x: x.index)]
-    return "\n\n".join([*goals, *(texts[key][0] for key in order), *search.text.definitions, *search.helpers,
-                        f"def {name}({formal}) ->\n  {search.goal(left, right)}:\n  {proof}\n"])
+    goal, before = search.goal(left, right), []
+    first = search.direct
+    if source and first:
+        goal, before, proof = opened(plan, name, params, whole, right, kind, source, proof, *first)
+    goals = [statement(plan, lemma, kind, bool(source and first) and lemma is first[0])
+             for lemma in sorted((lemmas[k] for k in order), key=lambda x: x.index)]
+    return "\n\n".join([*goals, *(texts[key][0] for key in order), *search.text.definitions, *search.helpers, *before,
+                        f"def {name}({formal}) ->\n  {goal}:\n  {proof}\n"])
+
+
+def opened(plan, name, params, whole, right, kind, source, proof, lemma, args):
+    """Reach the first loop of the source tree without running it.
+
+    To compare two evaluations of a tree, the kernel runs a round of each loop
+    and copies its value to every use. So the loops of the tree are variables
+    while the kernel evaluates what is before them.
+    """
+    show = Rounds({}, "", "").show
+    tree, inputs, policy = source.args
+    prepared = Term("Goose_3a_prepare", (tree, inputs))
+    expanded = plan.normal(prepared)
+    loops = {}
+
+    def close(term):
+        if term.name == "Goose_3a_descend":
+            return loops.setdefault(term, var(f"loop{len(loops)}"))
+        return term if not term.args or term.name == "#" else Term(term.name, tuple(map(close, term.args)))
+
+    end = close(right)
+    count_ = len(loops)
+    start = close(expanded)
+    if len(loops) != count_:
+        raise Unsupported(f"{name}: a loop of the tree is not in its value")
+    around = lambda t: replace(whole[1], source, Term("Goose_3a_execute", (t, inputs, policy)))
+    formal = ", ".join(f"+{p}: {t}" for p, t in params.items())
+    names = ", ".join(params)
+    variables_ = "".join(f"+{v.name[1:]}: G.Expr, " for v in loops.values())
+    reached = call(f"{lemma.name}_right", "1n+" + show(lemma.size), *map(show, args))
+    goal = lambda value: f"{{{show(whole[0])} == {value} : {kind}}}"
+    before = [
+        f"def {name}_expanded({formal}) ->\n  {{{show(prepared)} == {show(expanded)} : G.Expr}}:\n  {{==}}",
+        f"def {name}_reached({variables_}{formal}) ->\n  {{{show(around(start))} == {show(end)} : {kind}}}:\n  {{==}}",
+        f"def {name}_source({formal}) ->\n  {{{show(whole[1])} == {reached} : {kind}}}:\n"
+        f"  %Equal.sym(G.Expr,{show(prepared)},{show(expanded)},{name}_expanded({names})) :\n"
+        f"    {{{show(around(var('_')))} == {reached} : {kind}}}\n"
+        f"  {call(name + '_reached', *map(show, loops), names)}"]
+    proof = (f"%Equal.sym({kind},{show(whole[1])},{reached},{name}_source({names})) :\n"
+             f"    {goal('_')}\n  {proof}")
+    return goal(show(whole[1])), before, proof
 
 
 def forget(lemmas, index):
@@ -542,12 +596,17 @@ def forget(lemmas, index):
         del lemmas[inner]
 
 
-def statement(plan, lemma, kind):
+def statement(plan, lemma, kind, named=False):
     whole = Rounds({"n": "Nat", **lemma.params}, lemma.name + "_side", "", plan.book.types)
     for s in lemma.sides:
         whole.count(s)
     goal = f"{{{whole.show(lemma.sides[0])} == {whole.show(lemma.sides[1])} : {kind}}}"
     formal = ", ".join(f"+{p}: {t}" for p, t in lemma.params.items())
+    if named:
+        # The evaluation of the source tree has to reach this very term.
+        right = Rounds({}, "", "").show(lemma.sides[1])
+        whole.definitions.append(f"def {lemma.name}_right(+n: Nat, {formal}) -> {kind}:\n  {right}")
+        goal = f"{{{whole.show(lemma.sides[0])} == {call(lemma.name + '_right', 'n', *lemma.params)} : {kind}}}"
     return "\n\n".join([*whole.definitions, f"def {lemma.name}_goal(+n: Nat, {formal}) -> Data:\n  {goal}"])
 
 
@@ -712,7 +771,7 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
     if condition:
         allowed = Term("flag", (Term("Goose_3a_eval", (Term("Requires_3a_entry"), inputs, exact)),))
         total = Term(UNLESS, (present, Term("Bool.not", (allowed,))))
-    same = induct(plan, "same", params, model, Term("Semantics_3a_predicate", (source(exact),)), "Maybe<&2,Bool>")
+    same = induct(plan, "same", params, model, Term("Semantics_3a_predicate", (source(exact),)), "Maybe<&2,Bool>", source(exact))
     answers = induct(plan, "answers", params, total, Term(".True"), "Bool")
     repeat = "".join(f"  +{p} = {p}\n" for p in params)
     law = "Safety.total" if supplied_laws else "L.defined"
@@ -745,7 +804,8 @@ def {law}({given}):
     machine = Term("Wasm_3a_looped", (
         Term("Target_3a_code"), Term("Target_3a_inputs", tuple(map(var, [*params, *pointers]))), var("m"),
         *machine_limits(capture, target["loops"])))
-    runs = induct(plan, "runs", inputs_, machine, source(Term(".Semantics_3a_Modulo", (var("m"),))), "S.Value")
+    modulo = source(Term(".Semantics_3a_Modulo", (var("m"),)))
+    runs = induct(plan, "runs", inputs_, machine, modulo, "S.Value", modulo)
     here = ", ".join(inputs_)
     return script, IMPORTS + f"""import ./Target.bend as T
 import ./Capture.bend as C
