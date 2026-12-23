@@ -494,7 +494,7 @@ def enlarged_array(field, mode, ty, nodes, tokens):
     return bool(calls)
 
 
-def table_layout(field, nodes, tokens, types, writable=False, revision=False, record_owner=None, owners=()):
+def table_layout(field, nodes, tokens, types, writable=False, revision=False, record_owner=None, owners=(), rewritten=()):
     """Derive stride, offsets and column ordinals from archived declarations."""
     outer = types[nodes[field]["type_id"]]
     if writable and (outer["kind"] != 7 or outer["flags"]):
@@ -651,6 +651,9 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
                 continue
             base = nodes[index["left"]]
             header = nodes[base["left"]] if base["kind"] == 18 else base
+            if header["kind"] == 21 and header["symbol"] != field and header["symbol"] in rewritten:
+                # Another listed table, whose own layout checks this store.
+                continue
             plain = (action["integer"] == 36 and tokens[action["token"]] == "="
                      and member["type_id"] == nodes[action["right"]]["type_id"] in (4, 5, 8))
             if (action["symbol"] != -1 or member["kind"] != 21 or member["symbol"] not in fields
@@ -700,7 +703,8 @@ def projected_fields(capture, record):
             info = {"ordinal": i, "offset": offset, "type": ty, "name": tokens[node["token"]]}
             if ty not in TYPES:
                 writable = capture["functions"][0].get("link") == "chain"
-                revision = capture["functions"][0].get("revision") == i
+                rewrites = capture["functions"][0].get("rewrites") or []
+                revision = capture["functions"][0].get("revision") == i or i in rewrites
                 owners = set()
                 if revision and components[ty]["kind"] == 6:
                     for fn in capture["functions"]:
@@ -710,7 +714,8 @@ def projected_fields(capture, record):
                         if param["kind"] != 4 or param["type_id"] != record["id"]:
                             raise ValueError("invalid slice parameter")
                         owners.add(param["symbol"])
-                info["table"] = table_layout(field, nodes, tokens, components, writable, revision, record, owners)
+                info["table"] = table_layout(field, nodes, tokens, components, writable, revision, record, owners,
+                                             [record["fields"][k] for k in rewrites])
                 if size != components[ty]["size"]:
                     raise ValueError("inconsistent table field size")
             elif size != {1: 1, 4: 4, 6: 1, 8: 4, 5: 8, 9: 8}.get(ty):
