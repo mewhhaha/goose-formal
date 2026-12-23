@@ -198,6 +198,8 @@
   {"function": "wchk_op_bucket_key", "module": "checker.goose", "proofs": "checker/bucket"},
   {"function": "check_reference_kind", "module": "checker.goose", "proofs": "tables/reference", "contracts": "tables/reference/conditions.json"},
   {"function": "cg_hoist_unwrap", "module": "codegen.goose", "proofs": "tables/unwrap", "contracts": "tables/unwrap/cg_hoist_unwrap.json"},
+  {"function": "cc_cursor_symbol", "module": "codegen_c.goose", "proofs": "tables/cursor-symbol", "contracts": "tables/cursor-symbol/conditions.json"},
+  {"function": "validation_array_type", "module": "checker_validation.goose", "proofs": "tables/array-walk", "contracts": "tables/array-walk/conditions.json"},
   {"function": "opt_unwrap_deref", "module": "optimizer.goose", "proofs": "tables/unwrap", "contracts": "tables/unwrap/opt_unwrap_deref.json"},
   {"function": "lin_is_storage_place", "module": "checker.goose", "proofs": "tables/storage_place", "contracts": "tables/storage_place/conditions.json"},
   {"function": "lin_var_named", "module": "checker.goose", "proofs": "tables/var_named", "contracts": "tables/var_named/conditions.json"},

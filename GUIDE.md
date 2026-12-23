@@ -869,6 +869,14 @@ find the start of an exit list. It returns the first matching exit
 or a negative sentinel. The proof covers both tables. An unused
 link after a match places no restriction on the call.
 
+Two walks run more statements once the loop ends.
+[`cc_cursor_symbol`](examples/tables/cursor-symbol) skips dereferences,
+then reads the symbol of a name. [`validation_array_type`](examples/tables/array-walk)
+follows references from a node's type and accepts an array or slice.
+The statements after the loop may be immutable locals and guards with
+a single return. They see the cursor where the loop stopped. Both laws
+hold for every table and start, including a missing row or a cycle.
+
 ### Check the iteration limit
 
 The eight table walks above include a `cutoff` law. With the stated

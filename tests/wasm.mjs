@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { afterWalk } from "./after_walk.mjs";
 import { branchingWalk } from "./branch_walks.mjs";
 import { numericTypes } from "./numeric_types.mjs";
 import { rowSearches, rowSearch } from "./row_search.mjs";
@@ -1052,6 +1053,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   declDiverges(call, programTables);
 } else if (["life_storage_path", "check_function_cutoff", "opt_unwrap_wide_cast", "life_reached", "life_for_path", "validation_zero_layout", "cg_scalar_only_import", "life_frame_for"].includes(name)) {
   branchingWalk(name, call, programTables);
+} else if (name === "cc_cursor_symbol" || name === "validation_array_type") {
+  afterWalk(name, call, programTables);
 } else if (["cg_record_has_self", "check_namespace_in", "life_slice_slot_params"].includes(name)) {
   guardedWalk(name, call, programTables);
 } else if (name === "check_init_binding" || name === "cg_record_initializer") {
