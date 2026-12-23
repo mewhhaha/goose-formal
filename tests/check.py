@@ -3915,6 +3915,7 @@ def core_checks(work):
     import layout_updates
     import table_roles
     import marked_walk
+    import prefix_frame
     import record_transfer
     import hash_type
     import record_answers
@@ -3945,6 +3946,7 @@ def core_checks(work):
     layout_updates.verify()
     table_roles.verify()
     marked_walk.verify()
+    prefix_frame.searches()
     record_transfer.verify(work, GOOSEW)
     hash_type.embedded()
     record_answers.verify(work, GOOSEW)

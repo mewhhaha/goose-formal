@@ -910,10 +910,11 @@ image ranks. It takes the same arguments as `ranked-image`.
   ["bit-set", "flags", 19], ["arrays", 5, "array_kind", 1, 2, "count", "element"]]
 ```
 
-A negative or past-end key is always admitted. Any other key needs a
-ranked layout and a ranked image path. A struct or enum also needs a
-nonnegative declaration, and each unpadded member must be admitted in the
-same way on a shorter type path. The condition checks every member, also
+A negative or past-end key is always admitted at the entry. Any other key
+needs a ranked layout and a ranked image path. A struct or enum also needs
+a nonnegative declaration, and each unpadded member must meet the same
+requirements on a shorter type path. A member may be negative, but not past
+the end, because its size is read first. The condition checks every member, also
 those after the one that ends the scan. It does not read the memo
 columns, so it assumes nothing about whether cached answers are fresh.
 

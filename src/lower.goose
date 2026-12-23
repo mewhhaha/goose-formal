@@ -3855,6 +3855,9 @@ fn search_slots(ir: IR, f: Node, bs: const Binding[:], id: i64, work: Work&, out
        !counter(current, bs[pos].symbol, bs[pos].ty) || !counter(acc, bs[value].symbol, BOOL) {
         reject(ir, scan, "expected a cursor and one break after a recursive hit");
     }
+    // Only the flag leaves the loop, so no later statement may see the cursor.
+    let start = ir.nodes[next_required(ir, ir.symbols[current.symbol].declaration, N_VARIABLE, current)];
+    if start.next != id { reject(ir, start, "expected the cursor directly before its field loop"); }
     let result = ir.nodes[next_required(ir, ir.symbols[acc.symbol].declaration, N_VARIABLE, acc)];
     if (result.flags & (F_VAR | F_MULTI)) != F_VAR || row.symbol < 0 || row.right < 0 || row.coerced >= 0 ||
        (row.flags & (F_VAR | F_MULTI)) != 0 || row.ty != ir.nodes[row.right].ty || row_value(ir, ir.nodes[row.right]) < 0 {

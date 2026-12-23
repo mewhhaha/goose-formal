@@ -1795,6 +1795,8 @@ class Projection:
             plan.update(keys=entry["revision"], links=entry["walk"][1])
             tree = f"G.Ranked{{{entry['slots'][0]}n, {plan['keys']}n, {plan['links']}n, {tree}}}"
         if "fold" in entry:
+            # A search needs its field loop. A direct edge alone has no rank.
+            require("links" in entry["fold"], "recursive call graph")
             require(entry["fold"]["links"] != entry["revision"], "recursive fold cannot mutate its links")
             index = entry["index"]
             rank = "Ranked"
@@ -3223,6 +3225,9 @@ class Projection:
         require(self.record(stop)["text"] == "break" and stop["symbol"] == loop["id"] and stop["type_id"] == 0
                 and all(stop[k] == -1 for k in ("left", "right", "third", "first", "coerced_type", "captures")),
                 "expected a break from the current field loop")
+        # Only the flag leaves the loop, so no later statement may see the cursor.
+        require(get(self.bindings[cursor["symbol"]]["node"])["next"] == loop["id"],
+                "expected the cursor directly before its field loop")
         plan["row"] = decl["symbol"]
         prefixes = []
         hit = self.query_value(fn, get(guard["left"]), inner, prefixes)
