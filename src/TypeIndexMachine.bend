@@ -1,6 +1,12 @@
 import Base
+import ./Bits.bend as B
+import ./Bucket.bend as K
 import ./CodeSplit.bend as C
+import ./Hash.bend as H
+import ./Mix.bend as M
 import ./Semantics.bend as S
+import ./Signed.bend as Z
+import ./TypeHash.bend as T
 import ./Wasm.bend as W
 
 # The loops of type_index_sync and the code behind each of them.
@@ -25,11 +31,15 @@ def pair() -> W.Slot:
 def identity() -> W.Slot:
   W.Column{0n,0n,W.Word{},W.Column{8n,1n,W.Word{},W.Column{16n,2n,W.Word{},W.Column{24n,3n,W.Word{},W.Column{40n,5n,W.Word{},W.Unknown{}}}}}}
 
+def types(d: Nat, h: Nat, t: List<&2,List<&2,Nat>>) -> W.Slot:
+  W.Header{h,W.Rows{d,180n,identity(),t}}
+
+def grown(+at: Nat, d: Nat, h: Nat, rows: List<&2,List<&2,Nat>>) -> W.Slot:
+  W.Header{h,W.Rows{d,16n,W.Growable{at,pair()},rows}}
+
 def fields(+t: List<&2,List<&2,Nat>>, +a: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +n: Nat,
            d0: Nat, h0: Nat, d1: Nat, h1: Nat, d2: Nat, h2: Nat) -> W.Slot:
-  W.Entry{20n,5n,W.Header{h0,W.Rows{d0,180n,identity(),t}},
-    W.Entry{68n,16n,W.Header{h1,W.Rows{d1,16n,W.Growable{68n,pair()},a}},
-    W.Entry{72n,17n,W.Header{h2,W.Rows{d2,16n,W.Growable{72n,pair()},b}},
+  W.Entry{20n,5n,types(d0,h0,t),W.Entry{68n,16n,grown(68n,d1,h1,a),W.Entry{72n,17n,grown(72n,d2,h2,b),
     W.Entry{76n,18n,W.Long{n},W.Unknown{}}}}}
 
 # The machine state between two visits of a loop.
@@ -54,3 +64,149 @@ def view(+a: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, d1: Nat, h1: Nat,
 def nested(+body: W.Code, +a: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, i: Nat, r: Nat,
            d1: Nat, h1: Nat, d2: Nat, h2: Nat, m: Nat) -> S.Value:
   W.walk(body,W.SetAt{1n,W.Long{i},W.SetAt{0n,W.Mutable{r,0n,view(a,b,d1,h1,d2,h2)},W.BaseLocals{}}},m,b)
+
+# Run a part of one visit. A stage keeps the code behind it opaque.
+def go(+code: W.Code, f: W.Flow, +m: Nat) -> W.Flow:
+  W.dispatch(~W.index_advance,~W.nested,~W.index_call,code,f,m,0n,0n,48n)
+
+def stage(from: Nat, count: Nat, code: W.Code, rest: W.Code) -> W.Code:
+  C.take(count,C.after(from,code),rest)
+
+def turned(f: W.Flow) -> W.IndexTurn:
+  W.index_turned(f,48n)
+
+# A row of checks that hold for every input.
+def checked(n: Nat, f: W.Flow) -> W.Flow:
+  match n:
+    case 0n: f
+    case 1n+n: W.Fork{True{},checked(n,f),W.Trap{}}
+
+def hashing(+code: W.Code) -> W.Code:
+  C.block(77n,append(code))
+
+def mixing(+code: W.Code) -> W.Code:
+  C.block(83n,hashing(code))
+
+# The locals before the hash of a new row.
+def opened(+t: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +n: Nat, d0: Nat, h0: Nat, d2: Nat, h2: Nat, frame: W.Locals) -> W.Locals:
+  W.SetAt{13n,W.Frame{24n},W.SetAt{4n,W.Limit{True{},0n},W.SetAt{13n,W.Frame{16n},W.SetAt{12n,W.Frame{16n},
+    W.SetAt{11n,grown(72n,d2,h2,b),W.SetAt{3n,W.Long{n},W.SetAt{11n,types(d0,h0,t),frame}}}}}}}
+
+def called(+n: Nat, +r: Nat, +old: W.Slot, tail: W.Locals) -> W.Locals:
+  W.SetAt{15n,W.Flag{False{}},W.SetAt{4n,W.Long{n},W.SetAt{14n,W.Mutable{r,0n,old},tail}}}
+
+def part(+t: List<&2,List<&2,Nat>>, +i: Nat, k: Nat) -> Nat:
+  S.cell(S.row_at(t,i),k)
+
+def loaded(+t: List<&2,List<&2,Nat>>, +i: Nat) -> W.Slot:
+  W.RowData{180n,W.Cell{0n,W.Long{part(t,i,0n)},W.Cell{8n,W.Long{part(t,i,1n)},W.Cell{16n,W.Long{part(t,i,2n)},
+    W.Cell{24n,W.Long{part(t,i,3n)},W.Cell{40n,W.Long{part(t,i,5n)},W.Unknown{}}}}}}}
+
+def keys(+k: Nat, +e: Nat, +c: Nat, +f: Nat, +d: Nat, tail: W.Locals) -> W.Locals:
+  W.SetAt{8n,W.Long{d},W.SetAt{7n,W.Long{f},W.SetAt{6n,W.Long{c},W.SetAt{5n,W.Long{e},W.SetAt{4n,W.Long{k},tail}}}}}
+
+def row(+t: List<&2,List<&2,Nat>>, +i: Nat, +d: Nat, +h: Nat, tail: W.Locals) -> W.Locals:
+  keys(part(t,i,0n),part(t,i,1n),part(t,i,2n),part(t,i,5n),part(t,i,3n),
+    W.SetAt{14n,W.Record{Nat.add(d,Nat.mul(i,180n)),0n,loaded(t,i)},W.SetAt{5n,W.Rows{d,180n,identity(),t},W.SetAt{14n,types(d,h,t),tail}}})
+
+def tee(u: W.Slot, v: W.Slot, tail: W.Locals) -> W.Locals:
+  W.SetAt{9n,u,W.SetAt{9n,v,tail}}
+
+def top(v: W.Slot) -> W.Stack:
+  W.Push{v,W.EmptyStack{}}
+
+# The hash of one more field before and after the shift.
+def times(h: Nat) -> Nat:
+  S.by_literal(64n,h,K.prime())
+
+def mix(h: Nat, x: Nat) -> Nat:
+  H.shifted(64n,K.prime(),29n,h,x)
+
+def shifted(+y: Nat, tail: W.Locals) -> W.Locals:
+  tee(W.Long{K.shift_xor(64n,29n,y)},W.Long{y},tail)
+
+def ready(st: W.State, fs: W.Slot, g: W.Slot, v: W.Slot, ls: W.Locals) -> W.Flow:
+  W.Run{ls,top(v),W.index_state(st,fs,g)}
+
+def trail(+k: Nat, +e: Nat, +c: Nat, +f: Nat, ls: W.Locals) -> W.Locals:
+  +h1 = M.start(64n,K.prime(),29n,K.seed(),k)
+  +h2 = mix(h1,e)
+  shifted(times(B.exclusive(64n,mix(h2,c),f)),shifted(times(B.exclusive(64n,h2,c)),shifted(times(B.exclusive(64n,h1,e)),
+    shifted(times(S.seeded(64n,K.seed(),k)),ls))))
+
+def halved(+x: Nat, ls: W.Locals) -> W.Locals:
+  W.SetAt{2n,W.Long{B.high(1n,K.shift_xor(64n,29n,times(x)))},shifted(times(x),ls)}
+
+# The checks of a read-only row access before the row is used.
+def inside(+i: Nat, +t: List<&2,List<&2,Nat>>, f: W.Flow) -> W.Flow:
+  checked(5n,W.Fork{Cmp.is_ge(Nat.cmp(i,S.rows(t))),W.Trap{},checked(1n,W.Fork{Cmp.is_lt(Nat.cmp(i,S.rows(t))),checked(15n,f),W.Trap{}})})
+
+def seeds(ls: W.Locals) -> W.Locals:
+  W.SetAt{9n,W.Pattern{K.seed()},ls}
+
+def shared(+t: List<&2,List<&2,Nat>>, +i: Nat) -> Nat:
+  T.prefix(part(t,i,0n),part(t,i,1n),part(t,i,2n),part(t,i,5n))
+
+# What the last round of the hash mixes in, without and with a fixed
+# declaration for arrays.
+def plain(+t: List<&2,List<&2,Nat>>, +i: Nat) -> Nat:
+  B.exclusive(64n,shared(t,i),part(t,i,3n))
+
+def array(+t: List<&2,List<&2,Nat>>, +i: Nat) -> Nat:
+  B.xor_negative(shared(t,i),0n)
+
+def trailing(+t: List<&2,List<&2,Nat>>, +i: Nat, ls: W.Locals) -> W.Locals:
+  trail(part(t,i,0n),part(t,i,1n),part(t,i,2n),part(t,i,5n),ls)
+
+def result(+x: Nat) -> Nat:
+  B.high(1n,K.shift_xor(64n,29n,times(x)))
+
+def either(+t: List<&2,List<&2,Nat>>, +i: Nat, plain: W.Flow, array: W.Flow) -> W.Flow:
+  W.Fork{Bool.not(Nat.is_eq(part(t,i,0n),5n)),plain,array}
+
+def after_plain(+t: List<&2,List<&2,Nat>>, +i: Nat, ls: W.Locals) -> W.Locals:
+  halved(plain(t,i),trailing(t,i,seeds(ls)))
+
+def after_array(+t: List<&2,List<&2,Nat>>, +i: Nat, ls: W.Locals) -> W.Locals:
+  halved(array(t,i),trailing(t,i,W.SetAt{8n,W.Limit{True{},0n},seeds(ls)}))
+
+def cells(+h: Nat) -> List<&2,S.Cell>:
+  [S.Ones{64n},S.Scalar{h}]
+
+def behind(+b: List<&2,List<&2,Nat>>, +h: Nat) -> List<&2,List<&2,Nat>>:
+  S.join_rows(b,W.index_behind(b,cells(h)))
+
+# Publish a new row only if the old length and the reservation agree.
+def current(+b: List<&2,List<&2,Nat>>, +h: Nat) -> Bool:
+  Bool.and(Bool.and(Nat.is_eq(S.rows(b),S.rows(b)),Nat.is_eq(S.rows(b),S.rows(b))),
+    Bool.and(Nat.is_eq(S.rows(b),S.rows(b)),Nat.is_eq(1n,S.rows(W.index_behind(b,cells(h))))))
+
+def longer(+b: List<&2,List<&2,Nat>>, +h: Nat) -> Bool:
+  Nat.is_eq(1n+S.rows(b),Nat.add(S.rows(b),S.rows(W.index_behind(b,cells(h)))))
+
+def publishing(+b: List<&2,List<&2,Nat>>, +h: Nat, f: W.Flow) -> W.Flow:
+  checked(6n,W.Fork{False{},W.Trap{},checked(1n,W.Fork{False{},W.Trap{},checked(3n,
+    W.Fork{current(b,h),W.Fork{longer(b,h),checked(2n,f),W.Trap{}},W.Trap{}})})})
+
+def frame() -> W.State:
+  W.Copying{W.Saved{},48n,W.Unknown{}}
+
+def begun(+t: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +n: Nat, +x: W.Slot, +y: W.Slot, +r: Nat, d0: Nat, h0: Nat, d2: Nat, h2: Nat, +old: W.Slot) -> W.Locals:
+  called(n,r,old,opened(t,b,n,d0,h0,d2,h2,W.index_locals(W.Mutable{r,0n,old},x,y)))
+
+def published(+n: Nat, +b: List<&2,List<&2,Nat>>, +h: Nat, ls: W.Locals) -> W.Locals:
+  W.SetAt{16n,W.Enlarge{W.NewEdge{72n,S.rows(b),1n}},W.SetAt{15n,W.Enlarge{W.Edge{72n,16n,S.rows(b)}},W.SetAt{14n,W.Enlarge{W.Arena{72n}},
+    W.SetAt{4n,W.Long{16n},W.SetAt{13n,W.Enlarge{W.Longer{S.rows(b)}},W.SetAt{4n,W.Long{h},ls}}}}}}
+
+# The state after the nested update linked row n and the count moved on.
+def counted(+result: S.Value, +t: List<&2,List<&2,Nat>>, +n: Nat, d0: Nat, h0: Nat, d1: Nat, h1: Nat, d2: Nat, h2: Nat) -> W.IndexTurn:
+  +k = S.sum(64n,n,1n)
+  again(both(result),fields(t,buckets(result),links(result),k,d0,h0,d1,h1,d2,h2),W.Long{k},W.Long{16n})
+
+def guarded(+t: List<&2,List<&2,Nat>>, +n: Nat, leave: W.IndexTurn, more: W.IndexTurn) -> W.IndexTurn:
+  Bool.pick(W.IndexTurn,Bool.not(Cmp.is_lt(Z.compare(n,S.rows(t)))),leave,more)
+
+def visited(+t: List<&2,List<&2,Nat>>, +n: Nat, leave: W.IndexTurn, plain: W.IndexTurn, array: W.IndexTurn) -> W.IndexTurn:
+  guarded(t,n,leave,
+    Bool.pick(W.IndexTurn,Cmp.is_ge(Nat.cmp(n,S.rows(t))),W.BadIndex{},Bool.pick(W.IndexTurn,Cmp.is_lt(Nat.cmp(n,S.rows(t))),
+      Bool.pick(W.IndexTurn,Bool.not(Nat.is_eq(part(t,n,0n),5n)),plain,array),W.BadIndex{})))
