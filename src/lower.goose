@@ -2821,6 +2821,50 @@ fn edit_column(c: Context, n: Node, work: Work&, out: u8[>..]&, receiver: i64 = 
     out.append(str("))), v", slot, ", ", key, "n)"));
 }
 
+// A row that a local built before the update. A by-value parameter has
+// its own rule.
+fn new_row(c: Context, id: i64) -> i64 {
+    let ir = c.ir;
+    if id < 0 || c.function.first < 0 { return -1; }
+    let n = ir.nodes[id];
+    if n.kind != N_NAME || n.ty < 0 || ir.types[n.ty].kind != 8 || n.coerced >= 0 || n.next >= 0 { return -1; }
+    var param = c.function.first;
+    while param >= 0 {
+        if ir.nodes[param].symbol == n.symbol { return -1; }
+        param = ir.nodes[param].next;
+    }
+    let slot = latest(c.bindings, n.symbol);
+    return if slot >= 0 && c.bindings[slot].ty == n.ty { slot } else { -1 };
+}
+
+fn row_assignment(ir: IR, n: Node) -> bool {
+    return n.kind == N_ASSIGN && n.integer == 36 && n.left >= 0 && n.right >= 0 &&
+           ir.nodes[n.left].kind == N_INDEX && ir.nodes[n.left].ty >= 0 && ir.types[ir.nodes[n.left].ty].kind == 8;
+}
+
+// Append a new row or put it over an existing one. Every other row and
+// field keeps its current value.
+fn place_row(c: Context, table: i64, item: i64, index: i64, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    let header = ir.nodes[table];
+    let row = new_row(c, item);
+    let field = if header.kind == N_UNARY && header.left >= 0 { ir.nodes[header.left] } else { header };
+    if row < 0 || row_type(ir, field.ty) != ir.nodes[item].ty || ir.types[field.ty].flags != 0 {
+        reject(ir, header, "expected a new row and its exclusive table");
+    }
+    let slot, key = if header.kind == N_MEMBER { member(c, header, work, true) } else { table_member(c, header, work) };
+    if slot != c.cell { reject(ir, header, "write outside the exclusive record"); }
+    work.row_push = true;
+    if index < 0 {
+        out.append(str("S.update(S.apply(~S.push_row, S.member(v", slot, ", ", key, "n), v", row));
+    } else {
+        out.append(str("S.update(S.apply(~S.revise, S.member(v", slot, ", ", key, "n), S.apply(~S.pair, "));
+        expr(c, index, work, out);
+        out.append(str(", v", row, ")"));
+    }
+    out.append(str("), v", slot, ", ", key, "n)"));
+}
+
 // Append one row to a dynamic table of the record being updated. The
 // other fields, including a fixed slice, keep their current values.
 fn edit_push(c: Context, call: Node, work: Work&, out: u8[>..]&) {
@@ -3298,6 +3342,17 @@ fn push_integer(c: Context, n: Node, work: Work&, out: u8[>..]&) {
 fn edit_action(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     let ir = c.ir;
     let n = ir.nodes[id];
+    if push_builtin(ir, n) && n.first >= 0 && new_row(c, ir.nodes[n.first].next) >= 0 {
+        place_row(c, n.first, ir.nodes[n.first].next, -1, work, out);
+        return;
+    }
+    if row_assignment(ir, n) {
+        let at = ir.nodes[n.left];
+        if n.symbol >= 0 || at.coerced >= 0 || at.symbol >= 0 || at.third >= 0 || at.first >= 0 ||
+           at.right < 0 || ir.nodes[at.right].ty != I64 { reject(ir, n, "expected a plain row store"); }
+        place_row(c, at.left, n.right, at.right, work, out);
+        return;
+    }
     if push_builtin(ir, n) {
         let embedded = n.first >= 0 && ir.types[ir.nodes[n.first].ty].kind == 5;
         if embedded && scalar_element(row_type(ir, ir.nodes[n.first].ty)) { push_integer(c, n, work, out); }
@@ -7008,12 +7063,13 @@ fn computed_edits(ir: IR, f: Node, first: i64, bs: Binding[>..]&, cell: i64,
             out.append("S.bind(");
             var next = Binding { -1, -1 };
             if n.kind == N_VARIABLE {
-                let held = n.right >= 0 && row_value(ir, ir.nodes[n.right]) >= 0 && (n.flags & F_VAR) == 0;
+                let built = n.right >= 0 && ir.nodes[n.right].kind == N_PRODUCT;
+                let held = n.right >= 0 && (built || row_value(ir, ir.nodes[n.right]) >= 0) && (n.flags & F_VAR) == 0;
                 if n.right < 0 || n.symbol < 0 || n.ty != ir.nodes[n.right].ty ||
                    (n.flags & F_MULTI) != 0 || (!held && (n.ty < BOOL || n.ty > U64)) {
                     reject(ir, n, "expected a scalar initializer");
                 }
-                expr(c, n.right, work, out);
+                if built { push_item(c, n.right, n.ty, work, out); } else { expr(c, n.right, work, out); }
                 next = Binding { n.symbol, n.ty };
             } else {
                 next = local_choice(ir, f, cell, bs, id, work, out, true, true);
@@ -8088,6 +8144,7 @@ fn push_item(c: Context, item_id: i64, element: i64, work: Work&, out: u8[>..]&)
         } else if (part.ty == I64 || part.ty == I32 || part.ty == U8) && value.ty == part.ty &&
                   ((value.kind == N_INTEGER && value.integer == 0) ||
                    ((value.kind == N_NAME || value.kind == N_MEMBER) && part.ty == I64) ||
+                   (value.kind == N_NAME && part.ty == I32) ||
                    (value.kind == N_CAST && part.ty == I32 &&
                     (value.flags & F_WRAPPING_CAST) == 0 && value.left >= 0 &&
                     (ir.nodes[value.left].kind == N_NAME || ir.nodes[value.left].kind == N_CALL) &&

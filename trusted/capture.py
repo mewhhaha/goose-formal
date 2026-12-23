@@ -2228,6 +2228,9 @@ class Projection:
                     "expected an exclusive leading record")
             entry["guarded_push"] = True
             tree = self.guarded_push(fn, statements[0], scope, entry)
+        elif (projected and not results and not entry["index"] and len(references) == 1
+              and (plan := self.is_row_slot(statements, params[0]))):
+            tree = self.row_slot(fn, statements, plan, scope, entry)
         elif projected and not results and len(stores := self.edit_owners(fn, statements, references, record_slots(entry))) > 1:
             require(not entry["index"], "nested update of several records")
             entry["stores"] = stores
@@ -3893,6 +3896,71 @@ class Projection:
                 f"G.Revise{{{tab}, {change}}}, G.PushRow{{{tab}, G.RowCell{{{value}, G.EmptyRow{{}}}}}}}}")
         step = f"G.Compute{{S.Plus{{}}, False{{}}, {at}, G.Integer{{1n}}}}"
         return f"G.Let{{{slot}n, G.Update{{{slot}n, {field}n, {rows}}}, G.Update{{{slot}n, {key}n, {step}}}}}"
+
+    def is_row_slot(self, statements, owner):
+        """Find a new row that is written at a count, after any returning guards."""
+        return slots.row_write(lambda i: row(self.nodes, i), lambda n: row(self.tokens, n["token"])["text"],
+                               statements[-3:], owner["symbol"])
+
+    def row_slot(self, fn, statements, plan, scope, entry):
+        """Build one row, then reuse the row at the count or append it."""
+        slot, = record_slots(entry)
+        self.editable.add(slot)
+        guards = []
+        for n in statements[:-3]:
+            self.record(n)
+            exit_ = row(self.nodes, n["right"])
+            require(n["kind"] == 27 and n["type_id"] == 0 and n["third"] == n["coerced_type"] == n["captures"] == -1
+                    and self.record(n)["text"] == "if" and row(self.nodes, n["left"])["type_id"] == 1
+                    and self.edit_exit(fn, exit_, scope, slot) == f"G.Name{{{slot}n}}", "expected a guard without an update")
+            guards.append(self.term(n["left"], scope))
+        for n in plan.values():
+            if isinstance(n, dict):
+                self.record(n)
+        require(self.builtin(plan["push"], "push"), "expected the push builtin")
+        for n in (plan["push"], row(self.nodes, plan["test"]["right"])):
+            self.record(row(self.nodes, n["left"]))
+        for block in (plan["choice"]["right"], plan["choice"]["third"]):
+            self.record(row(self.nodes, block))
+        test = self.term(plan["test"]["id"], scope)
+        base, key, _ = self.member(plan["count"], scope)
+        tab, table = self.member(row(self.nodes, plan["push"]["first"]), scope, indexed=True)
+        header = row(self.types, plan["table"]["type_id"])
+        result = row(self.types, plan["push"]["type_id"])
+        if header["kind"] == 7:
+            require(header["flags"] == 0, "expected an exclusive table")
+        require(base == slot and table["mode"] in ("dynamic", "inline") and table["fields"]
+                and table["row"] == plan["local"]["type_id"] == plan["place"]["type_id"]
+                and result["kind"] == 7 and result["element"] == table["row"] and result["flags"] == 0,
+                "expected a table of the exclusive record")
+        payload = self.push_item({**plan["literal"]}, table, scope, entry)
+        for part in chain(self.nodes, plan["literal"]["first"]):
+            self.observe_column(part, table)
+        name = row(self.types, table["row"])
+        local = self.bind(fn, plan["local"], 10, scope, {"name": self.record(row(self.nodes, name["declaration"]))["text"]})
+        for arm in (row(self.nodes, plan["push"]["first"])["next"], plan["store"]["right"]):
+            self.record(row(self.nodes, arm))
+        # The store and the increment name the same table and count.
+        require(self.row_index(plan["place"], scope)[0] == tab
+                and self.row_key(plan["place"], scope) == self.term(plan["count"]["id"], scope)
+                and self.member(row(self.nodes, plan["step"]["left"]), scope)[:2] == (base, key), "row slot differs")
+        if plan["step"]["right"] >= 0:
+            self.record(row(self.nodes, plan["step"]["right"]))
+        table["append"] = table["revise"] = True
+        field = entry["projected"]["fields"].index(plan["table"]["symbol"])
+        entry["extension"] = {"table": field, "count": key, "row": plan["literal"]["id"]}
+        self.edits.setdefault(slot, set()).add("extension")
+        self.arithmetic = True
+        at = f"G.Member{{{slot}n, {key}n}}"
+        push = f"G.PushRow{{{tab}, G.Name{{{local}n}}}}"
+        store = f"G.Revise{{{tab}, G.Pair{{{at}, G.Name{{{local}n}}}}}}"
+        yes, no = (push, store) if plan["equal"] else (store, push)
+        step = f"G.Compute{{S.Plus{{}}, False{{}}, {at}, G.Integer{{1n}}}}"
+        tree = (f"G.Let{{{local}n, {payload}, G.Let{{{slot}n, G.Update{{{slot}n, {field}n, G.If{{{test}, {yes}, {no}}}}}, "
+                f"G.Update{{{slot}n, {key}n, {step}}}}}}}")
+        for guard in reversed(guards):
+            tree = f"G.If{{{guard}, G.Name{{{slot}n}}, {tree}}}"
+        return tree
 
     def updates_arrays(self, call):
         """Whether a direct callee starts with an exclusive i32 array."""

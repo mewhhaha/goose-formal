@@ -335,6 +335,8 @@ type Slot is Data:
   # Part of a push into an embedded array of integers.
   Append{part: PushPart}
   Changed{index: Nat, ordinal: Nat, value: Nat}
+  # A complete row copied over an existing one, in declaration order.
+  Replaced{index: Nat, cells: List<&2,S.Cell>}
   Column{offset: Nat, ordinal: Nat, width: Width, rest: Slot}
   RowBase{base: Nat, stride: Nat, columns: Slot, rows: List<&2, List<&2, Nat>>}
   Scaled{index: Nat, stride: Nat}
@@ -3027,6 +3029,7 @@ def revised(xs: List<&2,List<&2,Nat>>, change: Slot) -> S.Value:
   match change:
     case Unknown{}: S.table(xs)
     case Changed{i,c,x}: S.set_row(xs,i,c,x)
+    case Replaced{i,cells}: S.put_row(xs,i,S.materialize(cells))
     case _: S.Fault{}
 
 def link_result(state: State, fields: Slot, xs: List<&2,List<&2,Nat>>, change: Slot) -> S.Value:
@@ -5354,6 +5357,38 @@ def run_links(+code: Code, +ls: Locals, m: Nat) -> S.Value:
   start = link_start(ls,initial(get(ls,0n)),get(ls,0n),get(ls,1n),get(ls,2n))
   observe(drive(~link_advance,~link_loop,code,start,m,10n,10n,allowance(code)))
 
+# Copy a complete row from the frame over an existing row. The pending
+# cells follow the declaration, so only a finished row fits. The frame
+# copy is given up with them and nothing can read it again.
+def overlay(+i: Nat, prev: Slot, +at: Nat, +width: Nat, ls: Locals, s: Stack, st: State, fields: Slot,
+            xs: List<&2,List<&2,Nat>>) -> Flow:
+  match prev st:
+    case Unknown{} Writing{sp,Nil{},Nil{},0n,0n,+cap,Area{+top,+mem,Building{+stride,1n,+layout,Unknown{},rows,cells,False{},Nil{}}}}:
+      area : Workspace = Area{top,mem,Building{stride,1n,layout,layout,rows,Nil{},False{},Nil{}}}
+      source = Bool.and(Nat.is_eq(at,row_slot(mem,top,stride,1n,0n)),Nat.is_le(Nat.add(at,width),top))
+      Fork{Bool.and(Nat.is_eq(width,stride),source),
+        Run{ls,s,Linking{Writing{sp,Nil{},Nil{},0n,0n,cap,area},fields,xs,Replaced{i,ordered(cells,Nil{})}}},Trap{}}
+    case _ _: Trap{}
+
+# The header of a table stored inside the record has no pointer of its
+# own. Its address is the address of the field.
+def inside(value: Slot, address: Slot) -> Slot:
+  match value:
+    case Inline{rows}: Header{0n,rows}
+    case _: address
+
+def header_address(address: Slot, fields: Slot) -> Slot:
+  match address:
+    case Mutable{ptr,+at,old}: inside(field(fields,at),Mutable{ptr,at,old})
+    case other: other
+
+def header_access(i: Instr, s: Stack, fields: Slot) -> Stack:
+  match i s:
+    case Load32{off} Push{p,rest}: Push{header_address(p,fields),rest}
+    case Load64{} Push{p,rest}: Push{header_address(p,fields),rest}
+    case Store32{off} Push{v,Push{p,rest}}: Push{v,Push{header_address(p,fields),rest}}
+    case _ other: other
+
 # A record that reuses a spare row or appends one, and then updates its
 # scalar fields. Linking keeps the table and the fields apart, so a load
 # after either write sees the current version.
@@ -5364,14 +5399,20 @@ def extend_step(+inst: Instr, +stack: Stack, +ls: Locals, +st: State, +fields: S
       push(loaded32(field(fields,at)),ls,s,Linking{st,fields,xs,edit})
     case Store64{} Push{Long{x},Push{Existing{i,Reserved{cols},at},s}}:
       revise_cell(cols,at,8n,x,i,ls,s,st,fields,xs,edit)
+    case Copy{} Push{Small{width},Push{Frame{at},Push{Existing{i,Reserved{cols},0n},s}}}:
+      overlay(i,edit,at,width,ls,s,st,fields,xs)
+    case Load8{} Push{Mutable{ptr,at,old},s}:
+      push(field(fields,at),ls,s,Linking{st,fields,xs,edit})
+    case Eq64{} Push{SavedLength{n,j},Push{Long{i},s}}:
+      Run{ls,Push{Flag{Nat.is_eq(i,n)},s},Linking{st,fields,xs,edit}}
     # The guard compares the signed count with the zero-extended length.
     case LtS64{} Push{SavedLength{n,j},Push{Long{i},s}}:
       Run{ls,Push{Flag{Cmp.is_lt(Z.compare(i,n))},s},Linking{st,fields,xs,edit}}
     case i s: link_step(i,s,ls,st,fields,xs,edit,m,budget)
 
-def extend_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
+def extend_advance(+i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
   match state:
-    case Linking{st,fields,rows,edit}: extend_step(i,s,ls,st,fields,rows,edit,m,budget)
+    case Linking{st,+fields,rows,edit}: extend_step(i,header_access(i,s,fields),ls,st,fields,rows,edit,m,budget)
     case _: Trap{}
 
 # The receiver as a read-only callee sees it before the first write.
@@ -5403,10 +5444,14 @@ def extend_start(+ls: Locals, receiver: Slot) -> Flow:
     case Mutable{ptr,0n,Entry{off,key,Header{h,Rows{p,+stride,Reserved{+cols},+xs}},rest}}:
       cells : Slot = Entry{off,key,Header{h,Rows{p,stride,Reserved{cols},xs}},rest}
       Run{ls,EmptyStack{},Linking{row_writer(stride,cols,xs),cells,xs,Unknown{}}}
+    case Mutable{ptr,0n,Entry{off,key,Inline{Rows{p,+stride,Reserved{+cols},+xs}},rest}}:
+      cells : Slot = Entry{off,key,Inline{Rows{p,stride,Reserved{cols},xs}},rest}
+      Run{ls,EmptyStack{},Linking{row_writer(stride,cols,xs),cells,xs,Unknown{}}}
     case _: Trap{}
 
 def extended(fields: Slot, table: S.Value) -> S.Value:
   match fields:
+    case Entry{off,key,Inline{rows},rest}: S.put(key,table,snapshot(rest))
     case Entry{off,key,Header{h,rows},rest}: S.put(key,table,snapshot(rest))
     case _: S.Fault{}
 

@@ -353,8 +353,16 @@ def set_word(xs: List<&2,List<&2,Nat>>, index: Nat, column: Nat, value: Value) -
     case Good{Word{x}}: set_row(xs,index,column,x)
     case _: Fault{}
 
+# Replace a whole row. As with one column, an absent row faults.
+def put_row(xs: List<&2,List<&2,Nat>>, index: Nat, row: List<&2,Nat>) -> Value:
+  match xs index:
+    case Nil{} _: Fault{}
+    case h <> t 0n: table(row <> t)
+    case h <> t 1n+n: prepend_row(h,put_row(t,n,row))
+
 def revise(out: Atom, change: Atom) -> Value:
   match out change:
+    case Table{xs} Pair{Word{i},PendingRow{cells}}: put_row(xs,i,materialize(cells))
     case Table{xs} Pair{Word{i},Pair{Word{c},v}}: set_word(xs,i,c,decoded(Good{v}))
     case _ _: Fault{}
 
