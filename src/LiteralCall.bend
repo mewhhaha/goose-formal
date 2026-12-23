@@ -13,10 +13,12 @@ import ./DepthCall.bend as D
 
 # The query of check_literal_tree in optimized Wasm, as an entry or as the
 # callee of another function. A caller can observe the table of types too,
-# and may allow more loop steps, although no loop runs here.
+# or also more columns of the nodes. It may allow more loop steps,
+# although no loop runs here.
 type Other is Data:
   Alone{}
   Beside{types: List<&2,List<&2,Nat>>, data: Nat, header: Nat}
+  Wide{types: List<&2,List<&2,Nat>>, data: Nat, header: Nat}
 
 type Use is Data:
   Per{modulus: Nat, visits: Nat}
@@ -73,6 +75,9 @@ def nodes(o: Other,+xs: List<&2,List<&2,Nat>>,p: Nat) -> W.Slot:
     case Beside{ts,u,w}:
       W.Rows{p,64n,W.Column{0n,0n,W.Word{},W.Column{16n,2n,W.Dword{},W.Column{36n,7n,W.Dword{},
         W.Column{40n,8n,W.Dword{},W.Column{48n,10n,W.Dword{},W.Column{52n,11n,W.Dword{},W.Unknown{}}}}}}},xs}
+    case Wide{ts,u,w}:
+      W.Rows{p,64n,W.Column{0n,0n,W.Word{},W.Column{8n,1n,W.Word{},W.Column{16n,2n,W.Dword{},W.Column{28n,5n,W.Dword{},W.Column{36n,7n,W.Dword{},
+        W.Column{40n,8n,W.Dword{},W.Column{44n,9n,W.Dword{},W.Column{48n,10n,W.Dword{},W.Column{52n,11n,W.Dword{},W.Unknown{}}}}}}}}}},xs}
 
 def symbols(+ys: List<&2,List<&2,Nat>>,q: Nat) -> W.Slot:
   W.Rows{q,112n,W.Column{16n,2n,W.Word{},W.Column{40n,5n,W.Word{},W.Unknown{}}},ys}
@@ -87,6 +92,9 @@ def record(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+r: Nat,+p: Nat
     case Beside{+ts,+u,+w}:
       W.Record{r,0n,W.Cell{16n,W.Header{h,nodes(Beside{ts,u,w},xs,p)},W.Cell{20n,W.Header{w,types(ts,u)},
         W.Cell{48n,W.Header{g,symbols(ys,q)},W.Unknown{}}}}}
+    case Wide{+ts,+u,+w}:
+      W.Record{r,0n,W.Cell{16n,W.Header{h,nodes(Wide{ts,u,w},xs,p)},W.Cell{20n,W.Header{w,types(ts,u)},
+        W.Cell{48n,W.Header{g,symbols(ys,q)},W.Unknown{}}}}}
 
 def node(o: Other,a: Nat,+n: List<&2,Nat>) -> W.Slot:
   match o:
@@ -96,6 +104,10 @@ def node(o: Other,a: Nat,+n: List<&2,Nat>) -> W.Slot:
     case Beside{ts,u,w}:
       W.Record{a,0n,W.RowData{64n,W.Cell{0n,W.Long{S.cell(n,0n)},W.Cell{16n,W.Full32{S.cell(n,2n)},W.Cell{36n,W.Full32{S.cell(n,7n)},
         W.Cell{40n,W.Full32{S.cell(n,8n)},W.Cell{48n,W.Full32{S.cell(n,10n)},W.Cell{52n,W.Full32{S.cell(n,11n)},W.Unknown{}}}}}}}}}
+    case Wide{ts,u,w}:
+      W.Record{a,0n,W.RowData{64n,W.Cell{0n,W.Long{S.cell(n,0n)},W.Cell{8n,W.Long{S.cell(n,1n)},W.Cell{16n,W.Full32{S.cell(n,2n)},
+        W.Cell{28n,W.Full32{S.cell(n,5n)},W.Cell{36n,W.Full32{S.cell(n,7n)},W.Cell{40n,W.Full32{S.cell(n,8n)},W.Cell{44n,W.Full32{S.cell(n,9n)},
+        W.Cell{48n,W.Full32{S.cell(n,10n)},W.Cell{52n,W.Full32{S.cell(n,11n)},W.Unknown{}}}}}}}}}}}}
 
 def symbol(o: Nat,+s: List<&2,Nat>) -> W.Slot:
   W.Record{o,0n,W.RowData{112n,W.Cell{16n,W.Long{S.cell(s,2n)},W.Cell{40n,W.Long{S.cell(s,5n)},W.Unknown{}}}}}
@@ -186,8 +198,10 @@ def declaration(root: Bool,+k: W.Code,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,Li
   match root o:
     case True{} Alone{}: {==}
     case True{} Beside{_,_,_}: {==}
+    case True{} Wide{_,_,_}: {==}
     case False{} Alone{}: {==}
     case False{} Beside{_,_,_}: {==}
+    case False{} Wide{_,_,_}: {==}
 
 def kind(+n: List<&2,Nat>,x: Nat) -> Bool:
   Nat.is_eq(L.link(n,2n),x)
@@ -202,8 +216,10 @@ def numbers(root: Bool,+k: W.Code,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&
   match root o:
     case True{} Alone{}: {==}
     case True{} Beside{_,_,_}: {==}
+    case True{} Wide{_,_,_}: {==}
     case False{} Alone{}: {==}
     case False{} Beside{_,_,_}: {==}
+    case False{} Wide{_,_,_}: {==}
 
 def prefixes(root: Bool,+k: W.Code,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+r: Nat,+p: Nat,+h: Nat,+q: Nat,+g: Nat,+o: Other,
                 +i: Nat,+d: Nat,+b: W.Locals,+n: List<&2,Nat>,+m: Use) ->
@@ -215,8 +231,10 @@ def prefixes(root: Bool,+k: W.Code,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<
   match root o:
     case True{} Alone{}: {==}
     case True{} Beside{_,_,_}: {==}
+    case True{} Wide{_,_,_}: {==}
     case False{} Alone{}: {==}
     case False{} Beside{_,_,_}: {==}
+    case False{} Wide{_,_,_}: {==}
 
 def binaries(root: Bool,+k: W.Code,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+r: Nat,+p: Nat,+h: Nat,+q: Nat,+g: Nat,+o: Other,
                 +i: Nat,+d: Nat,+b: W.Locals,+n: List<&2,Nat>,+m: Use) ->
@@ -226,8 +244,10 @@ def binaries(root: Bool,+k: W.Code,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<
   match root o:
     case True{} Alone{}: {==}
     case True{} Beside{_,_,_}: {==}
+    case True{} Wide{_,_,_}: {==}
     case False{} Alone{}: {==}
     case False{} Beside{_,_,_}: {==}
+    case False{} Wide{_,_,_}: {==}
 
 def names(root: Bool,+k: W.Code,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+r: Nat,+p: Nat,+h: Nat,+q: Nat,+g: Nat,+o: Other,
                 +i: Nat,+d: Nat,+b: W.Locals,+n: List<&2,Nat>,+m: Use) ->
@@ -238,8 +258,10 @@ def names(root: Bool,+k: W.Code,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,
   match root o:
     case True{} Alone{}: {==}
     case True{} Beside{_,_,_}: {==}
+    case True{} Wide{_,_,_}: {==}
     case False{} Alone{}: {==}
     case False{} Beside{_,_,_}: {==}
+    case False{} Wide{_,_,_}: {==}
 
 def loads(root: Bool,+k: W.Code,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+r: Nat,+p: Nat,+h: Nat,+q: Nat,+g: Nat,+o: Other,
                 +i: Nat,+d: Nat,+b: W.Locals,+m: Use) ->
@@ -248,8 +270,10 @@ def loads(root: Bool,+k: W.Code,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,
   match root o:
     case True{} Alone{}: {==}
     case True{} Beside{_,_,_}: {==}
+    case True{} Wide{_,_,_}: {==}
     case False{} Alone{}: {==}
     case False{} Beside{_,_,_}: {==}
+    case False{} Wide{_,_,_}: {==}
 
 def guards(root: Bool,+k: W.Code,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+r: Nat,+p: Nat,+h: Nat,+q: Nat,+g: Nat,+o: Other,
                 +i: Nat,+d: Nat,+b: W.Locals,+m: Use) ->
@@ -259,8 +283,10 @@ def guards(root: Bool,+k: W.Code,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2
   match root o:
     case True{} Alone{}: {==}
     case True{} Beside{_,_,_}: {==}
+    case True{} Wide{_,_,_}: {==}
     case False{} Alone{}: {==}
     case False{} Beside{_,_,_}: {==}
+    case False{} Wide{_,_,_}: {==}
 
 def enters(root: Bool,+k: W.Code,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+r: Nat,+p: Nat,+h: Nat,+q: Nat,+g: Nat,+o: Other,
                 +i: Nat,+d: Nat,+b: W.Locals,+m: Use) ->
@@ -276,8 +302,10 @@ def second(root: Bool,+k: W.Code,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2
   match root o:
     case True{} Alone{}: {==}
     case True{} Beside{_,_,_}: {==}
+    case True{} Wide{_,_,_}: {==}
     case False{} Alone{}: {==}
     case False{} Beside{_,_,_}: {==}
+    case False{} Wide{_,_,_}: {==}
 
 def operands(+root: Bool,+k: W.Code,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+r: Nat,+p: Nat,+h: Nat,+q: Nat,+g: Nat,+o: Other,
                 +i: Nat,+d: Nat,+b: W.Locals,+n: List<&2,Nat>,+m: Use,x: Maybe<&2,Bool>,+y: Maybe<&2,Bool>,
@@ -352,8 +380,10 @@ def splits(root: Bool,+k: W.Code,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2
   match root o:
     case True{} Alone{}: {==}
     case True{} Beside{_,_,_}: {==}
+    case True{} Wide{_,_,_}: {==}
     case False{} Alone{}: {==}
     case False{} Beside{_,_,_}: {==}
+    case False{} Wide{_,_,_}: {==}
 
 def starts(root: Bool,+k: W.Code,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+r: Nat,+p: Nat,+h: Nat,+q: Nat,+g: Nat,+o: Other,
                 +i: Nat,+d: Nat,+b: W.Locals,+m: Use) ->
@@ -361,8 +391,10 @@ def starts(root: Bool,+k: W.Code,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2
   match root o:
     case True{} Alone{}: {==}
     case True{} Beside{_,_,_}: {==}
+    case True{} Wide{_,_,_}: {==}
     case False{} Alone{}: {==}
     case False{} Beside{_,_,_}: {==}
+    case False{} Wide{_,_,_}: {==}
 
 # What a nested call answers at a row, as the source computes it.
 def value(+n: Nat,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+j: Nat,+e: Nat,+m: Use) -> S.Value:

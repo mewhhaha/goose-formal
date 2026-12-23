@@ -348,6 +348,45 @@ host writes each requested view in order, returns normally and leaves
 module state unchanged. It covers the requests made by the program.
 Host failures and device delivery are outside the theorem.
 
+### Insert a row into a bucket
+
+[`type_link`](../examples/tables/type-link) puts one row into the chain of
+its hash bucket. Its [condition](../examples/tables/type-link/conditions.json)
+requires the row and at least one bucket. The bucket must be empty, or
+its last row must exist and either be smaller than the new row or belong
+to a finite chain. The number of buckets
+does not need to be a power of two for the proof. A mask of any other
+length reaches only some of them.
+
+[`O.linked`](../src/OrderedLink.bend) defines the result. In the third
+case `O.gap` follows the chain while its rows are smaller than the new
+one, then the link of the new row and the one in front of it change.
+No hash, no other link and no other bucket changes. The law follows the
+steps of the function. It does not require or conclude that a chain is
+in ascending order, or that the new row was absent from it. A row that is
+already linked can end up behind itself. Callers have to unlink it first,
+as `type_reindex` does.
+
+### Synchronize a hash index
+
+[`type_index_sync`](../examples/tables/type-index) hashes every type that
+has no link yet and puts it into its bucket. With fewer buckets than types
+it first doubles their number, empties them and links the old types again.
+Its [condition](../examples/tables/type-index/conditions.json) allows any
+index that covers all types. Otherwise there must be one link for each
+indexed type, fewer than 2³⁰ types in total, and either too few buckets or
+no bucket whose last row lies behind the indexed ones.
+
+[`Y.synced`](../src/TypeSync.bend) defines the result: the same types, the
+links with the hash of every new type, and the buckets. Two more laws
+describe it. If the chains held exactly the indexed types in ascending
+order, they do so for all types afterwards. A rebuild gives that order
+whatever the old buckets and links held. It also leaves two buckets for
+every type, and their number is an u32. The condition of `type_link` is
+proved for both of its calls, and that of `type_hash_of` for its one call.
+Stored hashes of old types are kept. A
+change to an indexed type has to go through `type_reindex`.
+
 ### Beside a record update
 
 A void body that edits its record can also make one call to a stream
@@ -651,11 +690,19 @@ condition of each query and proves it for its own arguments.
 A query with a depth limit can also call another one, or itself, at any
 depth. The number of calls does not depend on the depth, so the source
 and Wasm models give the inner query the same number everywhere.
+The [floating literal check](../examples/checker/float-literal-tree) does
+both. It calls itself for operands, blocks and the arms of a conditional,
+and it starts the integer literal check at the row itself, one level down.
+Its [Wasm proof](../src/FloatLiteralCall.bend) runs each block once with the
+answers of the inner calls left open, and a
+[second module](../src/FloatLiteralWalk.bend) shows that the source gives the
+same answer at every depth.
 
 A step may end in `"required"`, as in `["left", ["field", "p", "nodes"], "required"]`.
 Its link must then select a row. Without the word, a negative link ends
 the route. A query needs this if it reads the row without a test for a
-negative index.
+negative index. The floating literal check does so for both operands of
+arithmetic, because it reads their types as soon as it knows the operator.
 
 ### Recursion bounded by the rows
 
@@ -1963,6 +2010,7 @@ a parameter or a JSON array with the operation first.
 | `["visits", table, start, depth, last, routes]` | [Every row on the routes](#recursion-with-a-depth-limit) from a start row exists, down to the last depth. The depth is a parameter or `0` |
 | `["ends", table, start, routes]` | [Every path on the routes](#recursion-bounded-by-the-rows) from a start row finds its rows and comes to an end |
 | `["earlier", table, column]` | Every signed link is negative or points to a strictly earlier row |
+| `["below", table, column, limit]` | Every signed entry of the column is negative or smaller than the i64 limit. The limit counts as unsigned, so a negative one allows every entry. See the [hash index](../examples/tables/type-index) |
 | `["short-cells", table, column]` | Every cell of the signed i32 column is a 32-bit pattern. Tables in memory always satisfy this |
 | `["rows-within", table, column, target]` | [Every signed link](#rows-in-a-second-table) is negative or names a row of the target table |
 | `["valid-runs", table, first, count, target]` | Each row names an empty run or a [run of rows](#runs-of-rows) inside the target table |

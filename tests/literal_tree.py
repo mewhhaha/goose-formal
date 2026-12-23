@@ -8,7 +8,7 @@ from branch_walks import check_examples
 from changes import checked_rows, reject_ir, reject_wasm
 
 
-def capture_checks(folder):
+def capture_checks(folder, count=4):
     ir, root, _ = checked_rows(folder)
     nodes = ir["nodes"]
     fn = nodes[root]
@@ -22,7 +22,7 @@ def capture_checks(folder):
              and nodes[nodes[nodes[n["first"]]["next"]]["next"]]["kind"] == 19]
     steps = [nodes[nodes[nodes[n["first"]]["next"]]["next"]] for n in calls]
     steps = [n for n in steps if nodes[n["left"]]["symbol"] == depth["symbol"]]
-    assert len(steps) == 4
+    assert len(steps) == count
     reject_ir(ir, root, [change for step in steps for change in [
         (nodes[step["left"]], "symbol", node["symbol"]), (step, "right", step["left"])]])
     # Nothing else bounds the calls, so the capture needs this exact guard.

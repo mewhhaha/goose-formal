@@ -1305,6 +1305,9 @@ def compiler_runtime(name, folder):
     elif name == "check_float_constant_tree":
         import float_tree
         float_tree.check(folder)
+    elif name == "check_float_literal_tree":
+        import float_literal_tree
+        float_literal_tree.check(folder)
     elif name == "check_literal_scalar":
         import literal_scalar
         literal_scalar.check(folder)
@@ -1430,6 +1433,9 @@ def compiler_runtime(name, folder):
     elif name in ("cg_scan_node_flag", "cg_scan_symbol_flag"):
         import scan_flags
         scan_flags.check(folder)
+    elif name == "cg_scan_region":
+        import scan_flags
+        scan_flags.region(folder)
     elif name == "opt_bound_proven":
         import scan_flags
         scan_flags.proven(folder)
@@ -1439,6 +1445,12 @@ def compiler_runtime(name, folder):
     elif name in ("cg_scan_patch", "cg_scan_print_root"):
         import scan_patch
         scan_patch.check(folder)
+    elif name == "type_link":
+        import type_link
+        type_link.check(folder)
+    elif name == "type_index_sync":
+        import type_index
+        type_index.check(folder)
     elif name in ("cg_scan_edge", "cg_scan_capture_edge"):
         import scan_edge
         scan_edge.check(folder)
@@ -4071,6 +4083,7 @@ def core_checks(work):
     import table_roles
     import marked_walk
     import table_budgets
+    import fall_through
     import record_positions
     import record_transfer
     import scan_flags
@@ -4122,6 +4135,8 @@ def core_checks(work):
     scan_flags.examples()
     condition_effects.verify()
     scan_flags.unsupported(work, GOOSEW)
+    fall_through.verify()
+    fall_through.refused(work, GOOSEW)
     record_positions.verify()
     record_positions.positions(work, GOOSEW)
     hash_type.embedded()

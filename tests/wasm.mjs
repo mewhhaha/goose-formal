@@ -11,6 +11,7 @@ import { floatValue } from "./float_value.mjs";
 import { literalTree } from "./literal_tree.mjs";
 import { bottomCheck } from "./bottom.mjs";
 import { recursiveQueries, recursiveQuery } from "./recursive.mjs";
+import { floatLiteralTree } from "./float_literal_tree.mjs";
 import { floatTree } from "./float_tree.mjs";
 import { literalScalar } from "./literal_scalar.mjs";
 import { rowSearches, rowSearch } from "./row_search.mjs";
@@ -31,8 +32,10 @@ import { receiverQueries } from "./receiver_queries.mjs";
 import { arrayPath, indexKey, recordAnswers } from "./record_answers.mjs";
 import { scanPatch } from "./scan_patch.mjs";
 import { boundProven } from "./bound_proven.mjs";
-import { chooseRecord, scanFlags } from "./scan_flags.mjs";
+import { chooseRecord, scanFlags, storeByte } from "./scan_flags.mjs";
+import { fallsThrough, runBranches } from "./fall_through.mjs";
 import { placed, recordPositions } from "./record_positions.mjs";
+import { scanRegion } from "./scan_region.mjs";
 import { byteCursor } from "./byte_cursor.mjs";
 import { cacheRound, typeHash } from "./cache_round.mjs";
 import { cellMasks, dirtyList, idleGrowth, innerRead, islandCount, liveCell, pairWrites } from "./pair_writes.mjs";
@@ -881,8 +884,12 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     }
     assert(bytes.equals(before));
   }
+} else if (fallsThrough(name, signature)) {
+  runBranches(name, call, instance.exports.memory);
 } else if (placed(name, signature)) {
   recordPositions(name, call, instance.exports.memory);
+} else if (["clear", "fill", "copy"].includes(name) && signature.stores) {
+  storeByte(name, call, instance.exports.memory, signature, wasm);
 } else if (name === "choose" && signature.stores) {
   chooseRecord(name, call, instance.exports.memory, signature, wasm);
 } else if (name === "choose") {
@@ -1088,6 +1095,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   bottomCheck(call, programTables);
 } else if (name === "check_float_constant_tree") {
   floatTree(call, programTables);
+} else if (name === "check_float_literal_tree") {
+  floatLiteralTree(call, programTables);
 } else if (name === "check_literal_scalar") {
   literalScalar(call, programTables);
 } else if (rowSearches.includes(name)) {
@@ -3341,6 +3350,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   boundProven(name, call, instance.exports.memory, signature, wasm);
 } else if (name === "cg_scan_node_flag" || name === "cg_scan_symbol_flag") {
   scanFlags(name, call, instance.exports.memory, signature, wasm);
+} else if (name === "cg_scan_region") {
+  scanRegion(name, call, instance.exports.memory, signature, wasm);
 } else if (name === "publish_key" || name === "relay_key") {
   recordAnswers(name, call, instance.exports.memory, signature, wasm);
 } else if (name === "opt_index_key_into") {

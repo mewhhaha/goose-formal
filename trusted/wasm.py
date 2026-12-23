@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 
 from .capture import (called_queries, chain, leaves, limited_queries, nested_entry, nested_queries,
-                      output_bytes, projected_records, row, value_positions)
+                      output_bytes, packed_bytes, projected_records, row, value_positions)
 from .layout import (APPEND_SIGNATURE, PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
                      initialized_output, output_imports, saves_page_mark, scan_binding, skip_body)
 from .obligations import offset_cases
@@ -361,8 +361,8 @@ def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=Fals
             if op == 0x7e and ops and ops[-1].startswith("W.Step{W.Get{"):
                 double = len(ops) >= 2 and ops[-2] == "W.Step{W.Const64{2n}"
                 view = "Double64{}" if double else "Product64{}"
-            elif op == 0x7e and loop:
-                # The guard multiplies a literal by a symbolic length.
+            elif op == 0x7e and (loop or ops[-2:] == ["W.Step{W.Count64{}", "W.Step{W.Shr64{}"]):
+                # A guard multiplies a literal by the length of a table.
                 view = "Product64{}"
             elif op == 0x7e and ops and ops[-1] == "W.Step{W.Const64{1n}" and (
                     len(ops) < 2 or ops[-2] != "W.Step{W.Extend32{}"):
@@ -620,7 +620,7 @@ class Target:
         parameters = capture.parameters
         memory_import = "import ./Memory.bend as Memory\n" if capture.memory else ""
         names = [f"p{i}" for i in range(len(parameters))]
-        params = [f"{name}: {capture.param_type(ty)}" for name, ty in zip(names, parameters)]
+        params = [f"{name}: {capture.param_type(i)}" for i, name in enumerate(names)]
         args = ", ".join(names)
         locals_ = "W.EmptyPages{}" if self.metadata.get("empty_pages") else "W.BaseLocals{}"
         for entry in self.metadata.get("output_globals", []):
@@ -647,20 +647,23 @@ class Target:
             for i, field in reversed(list(enumerate(leaves(layout), first))):
                 if table := field.get("table"):
                     columns = column_slots(table["columns"])
-                    if table.get("append"):
+                    if capture.rebuild:
+                        if field["ordinal"] != capture.rebuild["extent"]:
+                            columns = f"W.Growable{{{field['offset']}n, {columns}}}"
+                    elif table.get("append"):
                         if count := self.metadata.get("reserved_rows"):
                             columns = f"W.Batch{{{count}n, {columns}}}"
                         columns = f"W.Reserved{{{columns}}}"
                     elif table.get("grow"):
                         columns = f"W.Growable{{{field['offset']}n, {columns}}}"
-                    elif capture.slice_edit or index in capture.stores or field["ordinal"] in (capture.keyed or ()):
+                    elif capture.slice_edit or capture.rewrites or index in capture.stores or field["ordinal"] in (capture.keyed or ()):
                         if table.get("push"):
                             arena = "True" if self.metadata["push_arena"] else "False"
                             columns = columns.replace("W.Unknown{}", f"W.Append{{W.Spare{{{arena}{{}}}}}}")
                         columns = f"W.SliceAt{{{field['offset']}n, {columns}}}"
                     elif capture.revision is not None and field["ordinal"] != capture.revision:
                         columns = f"W.ReadOnly{{{columns}}}"
-                    if table["row"] == 6:
+                    if packed_bytes(table):
                         params[i] = "+" + params[i]
                         slot = f"W.Packed{{data{i}, S.count(p{i}), p{i}}}"
                     else:
@@ -1195,7 +1198,7 @@ def decode(ir, captured, source, indices, module):
            or captured.results in ([i, 1] for i in range(2, 12)), "unsupported result signature")
     functions = captured.evidence["functions"]
     returned_slice = captured.returns_view and len(captured.results) == 1 and not captured.product
-    buffers = captured.parameters.count(12) + sum(t["row"] == 6 for t in captured.tables.values())
+    buffers = captured.parameters.count(12) + sum(packed_bytes(t) for t in captured.tables.values())
     reader, meta = locate(ir, functions[0], source, indices, module)
     main = meta["function_index"]
     search = functions[0].get("descent")
@@ -1409,7 +1412,7 @@ def decode(ir, captured, source, indices, module):
             expect(not lengths and spare == room, "unsupported byte reservation")
         meta["spare_bytes"] = sum(spaces) if "calls" in emission else emission["capacity"]
     for i, table in captured.tables.items():
-        if table.get("append"):
+        if table.get("append") and not captured.rebuild:
             if emission and captured.fields[i]["ordinal"] == emission.get("locals"):
                 meta["reserved_local_bytes"] = table["stride"]
                 continue
