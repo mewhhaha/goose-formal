@@ -25,7 +25,7 @@ root struct Work {
     guarded_scan: bool = false, fold: i64 = -1, cursor: i64 = -1, acc: i64 = -1,
     indexed: IndexedFold[>..], keys: i64 = -1, links: i64 = -1,
     search: i64 = -1, edges: i64 = 0, child_row: i64 = -1, nest: i64 = -1, limit: i64 = 0, locals: i64 = 0,
-    row_argument: i64 = -1, byte_field: i64 = -1, sequence: bool = false, trace: i64 = -1,
+    row_argument: i64 = -1, byte_field: i64 = -1, stored_bytes: i64 = -1, sequence: bool = false, trace: i64 = -1,
     // The self call inside a setter's argument, and an argument whose
     // answer is already bound to a local.
     nested_child: i64 = -1, answered: i64 = -1, answer: i64 = -1,
@@ -1207,6 +1207,15 @@ fn relative_bound(n: Node) -> bool {
     return (n.kind == N_INDEX || n.kind == N_SLICE) && (n.flags & (F_FROM_END | F_TO_END)) != 0;
 }
 
+// One i64 operand. Narrower integers keep their value.
+recursive fn widened(c: Context, id: i64, work: Work&, out: u8[>..]&) {
+    let ty = c.ir.nodes[id].ty;
+    if ty == I32 { out.append("S.widen32("); }
+    else if ty == U8 { out.append("S.widen_unsigned("); }
+    expr(c, id, work, out);
+    if ty != I64 { out.push(')'); }
+}
+
 recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect: bool = false,
                   shift_count: bool = false, updating: i64 = -1, compact: bool = false) {
     let ir = c.ir;
@@ -1475,18 +1484,14 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         expr(c, n.right, work, out); out.push(')');
     } else if n.kind == N_BINARY && (n.integer == 21 || n.integer == 22) &&
               n.ty == I64 && n.aux == I64 && n.symbol < 0 &&
-              (ir.nodes[n.left].ty == I64 || ir.nodes[n.left].ty == I32) &&
-              (ir.nodes[n.right].ty == I64 || ir.nodes[n.right].ty == I32) {
+              (ir.nodes[n.left].ty == I64 || ir.nodes[n.left].ty == I32 || ir.nodes[n.left].ty == U8) &&
+              (ir.nodes[n.right].ty == I64 || ir.nodes[n.right].ty == I32 || ir.nodes[n.right].ty == U8) {
         work.arithmetic = true;
         out.append(if n.integer == 21 { "S.calculate(S.Plus{}, " } else { "S.calculate(S.Minus{}, " });
         out.append("False{}, S.Exact{}, ");
-        if ir.nodes[n.left].ty == I32 { out.append("S.widen32("); }
-        expr(c, n.left, work, out);
-        if ir.nodes[n.left].ty == I32 { out.push(')'); }
+        widened(c, n.left, work, out);
         out.append(", ");
-        if ir.nodes[n.right].ty == I32 { out.append("S.widen32("); }
-        expr(c, n.right, work, out);
-        if ir.nodes[n.right].ty == I32 { out.push(')'); }
+        widened(c, n.right, work, out);
         out.push(')');
     } else if n.kind == N_BINARY && (n.integer == 43 || n.integer == 44) &&
               n.ty >= I64 && n.ty <= U64 && n.aux == n.ty {
@@ -2312,9 +2317,10 @@ fn emit_scan(c: Context, decl: Node, scan: Node, work: Work&, out: u8[>..]&) {
     out.append(str("), +v", c.bindings.len, " => "));
 }
 
-// An integer table has no columns. Its element is the entire row.
+// An integer or byte table has no columns. Its element is the entire row.
 fn element_assignment(ir: IR, n: Node) -> bool {
-    return n.kind == N_ASSIGN && n.left >= 0 && ir.nodes[n.left].kind == N_INDEX && scalar_element(ir.nodes[n.left].ty);
+    return n.kind == N_ASSIGN && n.left >= 0 && ir.nodes[n.left].kind == N_INDEX &&
+           (ir.nodes[n.left].ty == U8 || scalar_element(ir.nodes[n.left].ty));
 }
 
 fn column_assignment(ir: IR, n: Node) -> bool {
@@ -2430,8 +2436,8 @@ fn edit_column(c: Context, n: Node, work: Work&, out: u8[>..]&, receiver: i64 = 
                 ir.nodes[n.right].kind == N_UNARY && ir.nodes[n.right].integer == 48 && ir.nodes[n.right].ty == I64;
     let widen = n.integer == 36 && field.ty == I64 && n.right >= 0 && ir.nodes[n.right].ty == I32;
     if n.symbol >= 0 || n.right < 0 || (!mark && !union && !clear && !widen && (n.integer != 36 || ir.nodes[n.right].ty != field.ty)) ||
-       (field.ty != I32 && field.ty != U32 && field.ty != I64) || field.coerced >= 0 || row.third >= 0 {
-        reject(ir, n, "expected an i32, u32 or i64 column assignment");
+       (field.ty != I32 && field.ty != U32 && field.ty != I64 && field.ty != U8) || field.coerced >= 0 || row.third >= 0 {
+        reject(ir, n, "expected a u8, i32, u32 or i64 column assignment");
     }
     let base = ir.nodes[row.left];
     let slot, key = table_member(c, base, work);
@@ -2439,6 +2445,11 @@ fn edit_column(c: Context, n: Node, work: Work&, out: u8[>..]&, receiver: i64 = 
     let owner = if receiver >= 0 { receiver } else { c.cell };
     if slot != owner || ir.types[header.ty].flags != 0 { reject(ir, base, "write outside exclusive table"); }
     let col = if element { 0 } else { column_key(ir, row, field) };
+    if element && field.ty == U8 {
+        // Every stored byte is one row, so the table cannot also be a view.
+        if work.stored_bytes >= 0 && work.stored_bytes != header.symbol { reject(ir, base, "stores to different byte tables"); }
+        work.stored_bytes = header.symbol;
+    }
     out.append(str("S.update(S.apply(~S.revise, S.member(v", slot, ", ", key, "n), S.apply(~S.pair, "));
     if ir.nodes[row.right].ty == I32 { out.append("S.widen32("); }
     expr(c, row.right, work, out);
@@ -8143,7 +8154,7 @@ fn lower(ir: IR, target: i64, selected: const u8[:], out: u8[>..]&) {
 // callees use different subsets of the fields. An embedded record
 // contributes its own fields in place. The trace of the outer record is
 // one more field after the declared ones.
-recursive fn record_inputs(ir: IR, ty: i64, fields: const i64[:], byte_field: i64, memory: bool,
+recursive fn record_inputs(ir: IR, ty: i64, fields: const i64[:], byte_field: i64, stored_bytes: i64, memory: bool,
                            first: i64, out: u8[>..]&, args: u8[>..]&, trace: i64 = -1) -> i64 {
     var i = first;
     if ir.types[ty].kind == 5 {
@@ -8163,15 +8174,16 @@ recursive fn record_inputs(ir: IR, ty: i64, fields: const i64[:], byte_field: i6
         if used {
             args.append(str("S.put(", ordinal, "n, "));
             if ir.types[field.ty].kind == 8 {
-                i = record_inputs(ir, field.ty, fields, byte_field, memory, i, out, args);
+                i = record_inputs(ir, field.ty, fields, byte_field, stored_bytes, memory, i, out, args);
             } else {
                 if i != 0 { out.append(", "); }
                 let row = row_type(ir, field.ty);
-                let kind = if row == U8 { "List<&2, Nat>" }
+                let view = row == U8 && id != stored_bytes;
+                let kind = if view { "List<&2, Nat>" }
                            else if row >= 0 { "List<&2, List<&2, Nat>>" }
                            else { bend_type(field.ty, memory) };
                 out.append(str("+p", i, ": ", kind));
-                let convert = if id == byte_field { "buffer" } else if row == U8 { "view" } else if row >= 0 { "table" }
+                let convert = if id == byte_field { "buffer" } else if view { "view" } else if row >= 0 { "table" }
                               else if field.ty == BOOL { "bit" } else { "word" };
                 args.append(str("S.", convert, "(p", i, ")"));
                 i += 1;
@@ -8200,6 +8212,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
     var arithmetic = false;
     var row_argument = -1;
     var byte_field = -1;
+    var stored_bytes = -1;
     var sequence = false;
     var trace = -1;
     var imports_rows = false;
@@ -8222,7 +8235,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
         defs[index].start = bodies.len;
         emit_function(ir, index, work, bodies);
         stages = work.stages;
-        if index == root { row_argument = work.row_argument; byte_field = work.byte_field; sequence = work.sequence; trace = work.trace; }
+        if index == root { row_argument = work.row_argument; byte_field = work.byte_field; stored_bytes = work.stored_bytes; sequence = work.sequence; trace = work.trace; }
         if work.row_push { imports_rows = true; }
         defs[index].end = bodies.len;
         if work.memory { memory = true; }
@@ -8253,7 +8266,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
     while id >= 0 {
         let ty = ir.nodes[id].ty;
         if projected(ir, ty) && !writer(ir, f) {
-            i = record_inputs(ir, ir.types[ty].element, fields, byte_field, memory, i, out, records, trace);
+            i = record_inputs(ir, ir.types[ty].element, fields, byte_field, stored_bytes, memory, i, out, records, trace);
             ends.push(records.len);
         }
         id = ir.nodes[id].next;

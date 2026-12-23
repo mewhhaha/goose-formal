@@ -87,6 +87,11 @@ def byte_view(t):
             and t["size"] == 8 and (t["array_kind"], t["flags"]) in ((0, 4), (5, 0), (5, 4)))
 
 
+def byte_view(table):
+    """A byte array is read as one view. A stored byte makes each byte a row."""
+    return table.get("row") == 6 and not table.get("revise")
+
+
 def integer_slice(t):
     return (t["kind"] == 6 and t["element"] in (4, 5) and t["flags"] == 4
             and t["array_kind"] == 5 and t["count"] == -1 and t["size"] == 8
@@ -470,7 +475,7 @@ class Capture:
         record = "S.blank()" if self.trace is None else f"S.put({self.trace}n, S.bit(True{{}}), S.blank())"
         for i, field in reversed(list(enumerate(leaves(layout), first))):
             tag = ("buffer" if self.emission and self.emission["code"] == field["ordinal"] else
-                   "view" if field.get("table", {}).get("row") == 6 else
+                   "view" if byte_view(field.get("table", {})) else
                    "table" if "table" in field else "bit" if field["type"] == 1 else "word")
             record = f"S.put({field['ordinal']}n, S.{tag}(p{i}), {record})"
         if inner := nested_field(layout):
@@ -762,7 +767,7 @@ class Capture:
         if ty not in TYPES:
             for field in self.fields:
                 if field["type"] == ty and "table" in field:
-                    return "List<&2, Nat>" if field["table"]["row"] == 6 else "List<&2, List<&2, Nat>>"
+                    return "List<&2, Nat>" if byte_view(field["table"]) else "List<&2, List<&2, Nat>>"
         return "List<&2, Nat>" if ty == 12 and self.memory else TYPES[ty][1]
 
     def modules(self, *, manual_translation=False):
@@ -1323,11 +1328,11 @@ class Projection:
             return f"G.Member{{{borrowed[0]}n, 0n}}", borrowed[1]
         return self.member(base, scope, indexed=True)
 
-    def row_index(self, index, scope, scalar=False):
+    def row_index(self, index, scope, scalar=False, store=False):
         op = self.record(index)
         tab, table = self.table(row(self.nodes, index["left"]), scope)
-        require((table["row"] in (4, 5, 8, 9)) == scalar, "wrong table element shape")
-        require(table["row"] != 6 and index["kind"] == 22 and op["text"] == "["
+        require((table["row"] in (4, 5, 6, 8, 9)) == scalar, "wrong table element shape")
+        require((table["row"] != 6 or store) and index["kind"] == 22 and op["text"] == "["
                 and index["integer"] == 0 and index["first"] == index["third"] == index["aux"] == -1
                 and index["type_id"] == table["row"]
                 and index["coerced_type"] == index["captures"] == index["symbol"] == -1
@@ -3148,7 +3153,7 @@ class Projection:
         for i in entry["stores"]:
             for field in references[i]["observed"]:
                 if table := field.get("table"):
-                    require(table["mode"] in ("dynamic", "mutable") and table["row"] != 6 and not table.get("append"),
+                    require(table["mode"] in ("dynamic", "mutable") and not byte_view(table) and not table.get("append"),
                             "unsupported table in a writable record")
         return tree
 
@@ -3686,15 +3691,15 @@ class Projection:
         merge = action["integer"] == 32 and token["text"] == "|="
         mark = merge and field["type_id"] == 8
         union = merge and field["type_id"] == value["type_id"] == 5
-        plain = action["integer"] == 36 and token["text"] == "=" and field["type_id"] == value["type_id"] in (4, 5, 8)
+        plain = action["integer"] == 36 and token["text"] == "=" and field["type_id"] == value["type_id"] in (4, 5, 6, 8)
         clear = (action["integer"] == 31 and token["text"] == "&=" and field["type_id"] == value["type_id"] == 5
                  and value["kind"] == 18 and value["integer"] == 48)
         widen = (action["integer"] == 36 and token["text"] == "="
                  and field["type_id"] == 5 and value["type_id"] == 4)
         require(slot in self.editable and action["symbol"] == -1 and (plain or mark or union or clear or widen)
                 and field["coerced_type"] == field["captures"] == -1
-                and index["third"] == -1, "expected an i32, u32 or i64 column assignment")
-        base, table = self.row_index(index, scope, scalar=element)
+                and index["third"] == -1, "expected a u8, i32, u32 or i64 column assignment")
+        base, table = self.row_index(index, scope, scalar=element, store=element)
         owner = row(self.nodes, index["left"])
         if owner["kind"] == 18:
             owner = row(self.nodes, owner["left"])
@@ -7405,7 +7410,7 @@ class Projection:
             require(n["aux"] == 5 and sym == -1 and n["integer"] == t["kind"],
                     "expected built-in i64 addition or subtraction")
             types = [row(nodes, n[side])["type_id"] for side in ("left", "right")]
-            require(all(tid in (4, 5) for tid in types), "expected i32 or i64 operands")
+            require(all(tid in (4, 5, 6) for tid in types), "expected i32, i64 or u8 operands")
             owners = {self.bindings[s]["owner"] for s in scope}
             if t["text"] == "+" and types == [5, 5] and len(owners) == 1:
                 # An inlined array helper is not a separate function.
@@ -7417,7 +7422,8 @@ class Projection:
             self.arithmetic = True
             op = "Plus" if t["text"] == "+" else "Minus"
             values = [term(n[side]) for side in ("left", "right")]
-            a, b = [f"G.Widen32{{{v}}}" if t == 4 else v for t, v in zip(types, values)]
+            a, b = [f"G.Widen32{{{v}}}" if t == 4 else f"G.WidenUnsigned{{8n, 64n, {v}}}" if t == 6 else v
+                    for t, v in zip(types, values)]
             return f"G.Compute{{S.{op}{{}}, False{{}}, {a}, {b}}}"
         if k == 19 and t["text"] in ("/", "%") and ty in (5, 9):
             quotient = t["text"] == "/"

@@ -1172,7 +1172,7 @@ def stored_fields(capture):
         plain = (action["integer"] == 36 and tokens[action["token"]] == "="
                  and member["type_id"] == nodes[action["right"]]["type_id"])
         if (index["kind"] != 22 or header["kind"] != 21 or not owned(header)
-                or not (plain and member["type_id"] in (4, 5, 8)
+                or not (plain and member["type_id"] in (4, 5, 6, 8)
                         or flag_store(action, member, index, nodes, tokens)
                         or flag_union(action, member, index, nodes, tokens))):
             raise ValueError("invalid row assignment to an exclusive record")
@@ -1262,14 +1262,19 @@ def projected_fields(capture, record, stored=None):
                                              "resized" in capture["functions"][0], views)
                 if stored is not None:
                     # A written record holds its tables behind exclusive
-                    # headers. Bytes and appends need a different machine.
+                    # headers. Appends need a different machine, and so do
+                    # bytes unless they are only stored, one per row.
                     table = info["table"]
-                    if table["mode"] not in ("dynamic", "mutable") or table["row"] == 6 or table.get("append"):
+                    if table["mode"] not in ("dynamic", "mutable") or table.get("append"):
                         raise ValueError("unsupported table in a written record")
                     if field in stored:
                         if components[ty]["flags"]:
                             raise ValueError("expected an exclusive table")
                         table["revise"] = True
+                        if table["row"] == 6:
+                            table["columns"] = [{"ordinal": 0, "offset": 0, "type": 6, "name": "value"}]
+                    elif table["row"] == 6:
+                        raise ValueError("unsupported table in a written record")
                 if size != components[ty]["size"]:
                     raise ValueError("inconsistent table field size")
                 if capture["functions"][0].get("extension", {}).get("table") == i:
@@ -1290,6 +1295,11 @@ def projected_fields(capture, record, stored=None):
     if current != -1 or offset != record["bytes"] or expected != record["observed"]:
         raise ValueError("inconsistent projected record fields")
     return expected
+
+
+def byte_view(table):
+    """A byte array is read as one view. A stored byte makes each byte a row."""
+    return table.get("row") == 6 and not table.get("revise")
 
 
 def audit_extension(capture):
@@ -1830,7 +1840,7 @@ def audit_inputs(kernel, signature, capture, function, target):
         for i, field in reversed(list(enumerate(observed, first))):
             table = field.get("table")
             tag = ("buffer" if emission and emission["code"] == field["ordinal"] else
-                   "view" if table and table["row"] == 6 else
+                   "view" if table and byte_view(table) else
                    "table" if table else "bit" if field["type"] == 1 else "word")
             ordinal = nat(field["ordinal"], 8191)
             offset = nat(field["offset"], 8191)
@@ -1871,7 +1881,7 @@ def audit_inputs(kernel, signature, capture, function, target):
                 elif revision is not None and field["ordinal"] != revision:
                     columns = constructor("Wasm_3a_ReadOnly", columns)
                 ptr = addresses[i]
-                if table["row"] == 6:
+                if byte_view(table):
                     slot = constructor("Wasm_3a_Packed", f"x{ptr}", f"(Semantics_3a_count x{i})", f"x{i}")
                 else:
                     slot = constructor("Wasm_3a_Rows", f"x{ptr}", nat(table["stride"], 8191), columns, f"x{i}")
@@ -1898,7 +1908,7 @@ def audit_inputs(kernel, signature, capture, function, target):
     values = value_positions(root) if projected else []
     for i, t in enumerate(params):
         if i in addresses:
-            ty = "(List -.Q2 -Nat)" if fields[i]["table"]["row"] == 6 else ROWS
+            ty = "(List -.Q2 -Nat)" if byte_view(fields[i]["table"]) else ROWS
         elif argument and i == 1:
             ty = "(List -.Q2 -Nat)"
         elif t in slices or i == 0 and writer and writer.get("record"):
@@ -1909,7 +1919,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             raise ValueError("unknown input type")
         name = f"x{i}"
         formals.append((name, ty))
-        reused = (memory and t == 12) or (i in addresses and fields[i]["table"]["row"] == 6)
+        reused = (memory and t == 12) or (i in addresses and byte_view(fields[i]["table"]))
         machine.append(("+" + name if reused else name, ty))
         if i >= ordinary:
             index = nat(flags[i - ordinary]["slot"])
@@ -2058,7 +2068,7 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
     tables = {i: f["table"] for i, f in enumerate(fields) if "table" in f}
     slices = dict(signature.get("integer_slices", []))
     formals = ["(List -.Q2 -Nat)" if i == 1 and signature.get("row_argument") else
-               "(List -.Q2 -Nat)" if i in tables and tables[i]["row"] == 6 else
+               "(List -.Q2 -Nat)" if i in tables and byte_view(tables[i]) else
                ROWS if i in tables or t in slices or i == 0 and signature.get("writer", {}).get("record")
                else "Bool" if t == 1
                else "(List -.Q2 -Nat)" if memory and t == 12 else "Nat"
@@ -2128,7 +2138,7 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
     inputs = formals + ["Nat"]
     runner = evaluate(count)
     if wasm is not None:
-        actuals = [f"+x{i}" if (memory and t == 12) or (i in tables and tables[i]["row"] == 6)
+        actuals = [f"+x{i}" if (memory and t == 12) or (i in tables and byte_view(tables[i]))
                    else f"x{i}" for i, t in enumerate(params)]
         pointers = (sum(t == 12 or t in slices for t in params) + sum(1 + int(t["mode"] == "dynamic") for t in tables.values())
                     + int(bool(signature.get("reference") or signature.get("offset_ref") or signature.get("word_cell"))) + len(records)
