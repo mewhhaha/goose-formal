@@ -4955,6 +4955,8 @@ def enlarge_step(+inst: Instr, +stack: Stack, +ls: Locals, +sp: Slot, +fields: S
       run_field(grown_cell(field(fields,key),i,Nat.add(at,off)),sp,fields,ls,s)
     case Store32{off} Push{v,Push{Existing{i,RowData{stride,Growable{key,cols}},at},s}}:
       assign_row(edit32(v,cols,Nat.add(at,off),i),fields,key,sp,ls,s)
+    case WriteSP{} Push{Saved{},s}: Run{ls,s,Editing{Saved{},fields}}
+    case WriteSP{} s: Trap{}
     # A view of static data that is not listed would be an unknown value.
     case StaticView{low,mid,high,width} s: Trap{}
     case i s: step_with(i,s,ls,Editing{sp,fields},m,budget)
@@ -5187,7 +5189,7 @@ def answered(stack: Stack) -> S.Value:
 
 def answer_of(f: Flow) -> S.Value:
   match f:
-    case Run{ls,stack,Editing{sp,fields}}: answered(stack)
+    case Run{ls,stack,Editing{sp,Entry{off,key,value,rest}}}: answered(stack)
     case Fork{b,y,n}: S.choose(S.bit(b),answer_of(y),answer_of(n))
     case _: S.Fault{}
 
@@ -5292,9 +5294,9 @@ def onward(cursor: Slot) -> Visit:
 def visited(f: Flow, +cursor: Nat) -> Visit:
   match f:
     case Fork{b,yes,no}: Bool.pick(Visit,b,visited(yes,cursor),visited(no,cursor))
-    case Jump{0n,ls,state}: onward(get(ls,cursor))
-    case Jump{1n,ls,state}: Past{}
-    case Jump{2n,ls,state}: Found{}
+    case Jump{0n,ls,Editing{sp,Entry{off,key,value,rest}}}: onward(get(ls,cursor))
+    case Jump{1n,ls,Editing{sp,Entry{off,key,value,rest}}}: Past{}
+    case Jump{2n,ls,Editing{sp,Entry{off,key,value,rest}}}: Found{}
     case _: Stray{}
 
 def visit_list(body: Code, +cursor: Nat, at: Slot, ls: Locals, state: State, m: Nat) -> Visit:
