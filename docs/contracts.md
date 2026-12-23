@@ -312,6 +312,25 @@ in ascending order, or that the new row was absent from it. A row that is
 already linked can end up behind itself. Callers have to unlink it first,
 as `type_reindex` does.
 
+### Synchronize a hash index
+
+[`type_index_sync`](../examples/tables/type-index) hashes every type that
+has no link yet and puts it into its bucket. With fewer buckets than types
+it first doubles their number, empties them and links the old types again.
+Its [condition](../examples/tables/type-index/conditions.json) allows any
+index that covers all types. Otherwise there must be one link for each
+indexed type, fewer than 2³⁰ types in total, and either too few buckets or
+no bucket whose last row lies behind the indexed ones.
+
+[`Y.synced`](../src/TypeSync.bend) defines the result: the same types, the
+links with the hash of every new type, and the buckets. Two more laws
+describe it. If the chains held exactly the indexed types in ascending
+order, they do so for all types afterwards. A rebuild gives that order
+whatever the old buckets and links held. It also leaves two buckets for
+every type, and their number is an u32. The condition of `type_link` is
+proved for both of its calls. Stored hashes of old types are kept. A
+change to an indexed type has to go through `type_reindex`.
+
 ### Beside a record update
 
 A void body that edits its record can also make one call to a stream
@@ -1458,6 +1477,7 @@ a parameter or a JSON array with the operation first.
 | `["linear-table", slots, rows]` | The [slot array](../examples/tables/probe) has a power-of-two length below 2^63, contains a zero, and every entry is a nonnegative i32 no larger than the row count |
 | `["bitmap", data, summary, after]` | [Consistent bitmap arrays and a valid signed cursor](#bitmap-scans) |
 | `["earlier", table, column]` | Every signed link is negative or points to a strictly earlier row |
+| `["below", table, column, limit]` | Every signed entry of the column is negative or smaller than the i64 limit. See the [hash index](../examples/tables/type-index) |
 | `["acyclic", table, column, start, test]` | [The selected path](#paths-in-either-direction) stays in bounds and never repeats |
 | `["follow", table, column, start, test]` | Signed i64 endpoint for a [row test](#paths-in-either-direction). A missing row or a continuing cycle faults. |
 | `["ranked-layout", types, nodes, key, containers, links, padding]` | Bounded [recursive field and type paths](#ranked-layouts), independent of memo contents. |

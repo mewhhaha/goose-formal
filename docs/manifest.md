@@ -873,6 +873,11 @@ bindings and all 12,213,657 bytes of the compiler library.
 hash bucket and is the first proof that stores to two tables in one run. The
 numbers above predate it.
 
+`type_index_sync` calls it to rebuild and extend a hash index. This is the
+first proof of a loop that calls a function with stores to several tables,
+and the first in which one table is cleared, enlarged and assigned in the
+same run.
+
 ## Compiler events and node links
 
 Full replay at `c2c4e89` checked **273 of 2,803** functions (9.74%).

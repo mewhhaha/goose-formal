@@ -82,13 +82,50 @@ function checkTables(projected, receiver, revised, view, region, addresses, appe
   return tables;
 }
 
+// A rebuild clears, refills and extends its tables in place. Each one owns
+// its pool, and the reservation holds everything that one call can add.
+function checkRebuild({projected, rebuild}, receiver, view, region, addresses) {
+  const tables = new Map();
+  for (const {name, ordinal, offset, table} of projected.observed) {
+    if (!table) continue;
+    const writable = ordinal !== rebuild.extent;
+    check(table.mode === "dynamic" && Number.isInteger(table.stride) && table.stride > 0 &&
+          (table.revise === true) === writable && (table.clear === true) === (ordinal === rebuild.table) &&
+          (table.append === true) === (ordinal === rebuild.rows), `inconsistent write role for ${name}`);
+    const header = view.getUint32(receiver + offset, true);
+    region(`${name} header`, header, 24);
+    check(view.getUint32(header + 20, true) === 0, `alias tag for ${name}`);
+    const data = view.getUint32(header, true);
+    check(!addresses || data === addresses[name], `wrong payload for ${name}`);
+    tables.set(ordinal, {name, writable, header, data, rows: view.getUint32(header + 4, true), stride: table.stride});
+  }
+  check(tables.size === 3, "expected the tables of a rebuild");
+  const types = tables.get(rebuild.extent).rows;
+  let size = 1024;
+  while (size < 2 * types) size *= 2;
+  for (const [ordinal, table] of tables) {
+    const {name, writable, header, data, rows, stride} = table;
+    region(`${name} payload`, data, rows * stride);
+    if (!writable) continue;
+    const pool = view.getUint32(header + 8, true);
+    region(`${name} pool`, pool, 12);
+    const end = data + rows * stride;
+    check(view.getUint32(pool, true) === end && view.getUint32(pool + 8, true) <= data, `wrong cursor for ${name}`);
+    const needed = data + Math.max(rows, ordinal === rebuild.table ? size : types) * stride;
+    check(needed <= pool, `short reservation for ${name}`);
+    region(`${name} spare rows`, end, needed - end);
+  }
+  return [...tables.values()];
+}
+
 export function checkReceiver({signature, wasm}, memory, receiver, options = {}) {
   const {revision, rewrites, projected} = signature;
-  const revised = rewrites ?? [revision];
+  const revised = signature.rebuild ? [signature.rebuild.table] : rewrites ?? [revision];
   check(revised.length > 0 && revised.every(k => Number.isInteger(k) && k >= 0) && projected && !projected.others &&
         !projected.frame_offsets, "expected a single existing-row receiver");
   const {view, region} = storage(signature, wasm, memory, options);
   region("receiver", receiver, projected.bytes);
+  if (signature.rebuild) return checkRebuild(signature, receiver, view, region, options.addresses);
   const tables = checkTables(projected, receiver, revised, view, region, options.addresses, signature.edit_append);
   check(tables.filter(t => t.writable).length === revised.length, "expected exactly the written tables");
   return tables;

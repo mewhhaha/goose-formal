@@ -271,6 +271,23 @@ i64 name. The capture accepts only the test `at >= 0 && at < limit`, or
 The [meaning](../src/Semantics.bend) is `S.trail`. It starts from the
 current cursors, allows one step for each row and faults after that.
 
+### Rebuilt tables
+
+[`type_index_sync`](../examples/tables/type-index) updates two arrays and a
+counter of one exclusive record. `rebuild` in the receipt names four
+fields: `table` is cleared, enlarged and assigned, `rows` receives pushes
+and assignments, `count` is an i64 field and `extent` a table that the
+function only reads. The kernel derives the layouts again from their
+declarations and requires each field to have exactly these uses. The two
+arrays must be the ones that the called update assigns to.
+
+The number of turns of every loop comes from the length of `extent`. The
+interpreter runs them with `W.run_index`, and a body that needs more turns
+has no result. The receipt assumes that neither array moves. Each one owns
+its pool, and the reservation holds twice the types, rounded up to a power
+of two of at least 1024, for `table`, and one row for every type for `rows`.
+`checkReceiver` checks these ranges before a call.
+
 ### Compiler event recording
 
 The [event proofs](../examples/events.json) use a live, exclusive
