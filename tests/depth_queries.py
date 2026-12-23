@@ -162,16 +162,16 @@ def check(work, compiler):
     read = "let n = t.nodes[node];"
     guard = "if node < 0 { return false; }"
     wrong = {
-        "no guard": (guard + "\n", "\n"),
-        "another guard": (guard, "if node <= 0 { return false; }"),
-        "a guard on a constant": (guard, "if 0 < node { return false; }"),
         "another row": (read, "let n = t.nodes[node + 1];"),
         "a mutable row": (read, "var n = t.nodes[node];"),
         "a statement before the row": (read, "let k = node; " + read),
     }
     refuse(ROWS, wrong)
-    # The extractor bounds the same calls, for a copied or a borrowed row.
-    for text in (ROWS, ROWS.replace("let n =", "let n: const Node& =")):
+    # The extractor bounds the same calls, for a copied or a borrowed row,
+    # after any guards, and for a local from a column of the row.
+    others = [ROWS.replace(guard, "if node < 0 || node >= t.nodes.len { return false; }"), ROWS.replace(guard + "\n", "\n"),
+              ROWS.replace("n.kind", "kind").replace("n.", "t.nodes[node].").replace(read, "let kind = t.nodes[node].kind;")]
+    for text in (ROWS, ROWS.replace("let n =", "let n: const Node& ="), *others):
         assert "deep0(S.visits(S.member(v0, 0n)),v0,v1)" in extract(text) and "deep" in project(text).evidence["functions"][0]
     assert "deep0(S.allowed(8n,v1),v0,v1,v2)" in extract(SOURCE)
     assert all(extract(ROWS.replace(old, new)) is None for old, new in wrong.values())

@@ -1390,8 +1390,8 @@ theorem checks all four bytes. A frozen cache leaves the row unchanged.
 ### Recursion with a depth limit
 
 A read-only query may call itself if its entry guard bounds an i64
-depth, or if it first tests for a negative row index and then reads the
-row at that index. The source model and the Wasm model each
+depth, or if its first local after any guards reads the row at its
+index. The source model and the Wasm model each
 replace a nested call with a copy of the body that has one call less,
 and with a fault once none is left. Both take the number of calls from
 the same guard constant, or from the row count of

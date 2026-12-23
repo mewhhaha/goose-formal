@@ -12,9 +12,9 @@ ROOT = Path(__file__).resolve().parents[1]
 NONE = "Z.weight(31n)"
 
 
-def node(kind, left=None, right=None, integer=0, flags=0, first=None, last=None, next=None, third=None, type=None):
+def node(kind, left=None, right=None, integer=0, flags=0, first=None, last=None, next=None, third=None, type=None, symbol=None):
     """A row with the columns that these queries read."""
-    links = (NONE if i is None else f"{i}n" for i in (first, last, next, left, right, third, type))
+    links = (NONE if i is None else f"{i}n" for i in (first, last, next, left, right, third, type, symbol))
     flags = flags if isinstance(flags, str) else f"{flags}n"
     return f"[{integer}n,{flags},{kind}n,0n,{','.join(links)}]"
 
@@ -24,7 +24,7 @@ def rows(*items):
 
 
 FUNCTION, BLOCK, INTEGER, NULL, NAME, UNARY, CALL, MEMBER, INDEX, ARRAY, FILL, IF = 3, 11, 12, 16, 17, 18, 20, 21, 22, 24, 25, 27
-MATCH, ARM, CONTINUE, EMPTY, DEFER, YIELD = 31, 32, 35, 47, 59, 62
+MATCH, ARM, RETURN, CONTINUE, EMPTY, DEFER, YIELD = 31, 32, 33, 35, 47, 59, 62
 REFERENCE, TAIL, DEFAULT = 49, 64, "Z.weight(24n)"
 # A reference, an optional one and a slice.
 TYPES = "[[7n,0n,0n,0n,0n,0n],[7n,0n,0n,0n,0n,2n],[6n,0n,0n,0n,0n,0n]]"
@@ -54,6 +54,37 @@ def loops(nodes, answers, types=False):
     """The answer for each listed row, or a pair with the value of the condition."""
     extra = f",{TYPES}" if types else ""
     return [(f"{rows(*nodes)}{extra},{i}n", *(a if isinstance(a, tuple) else (True, a))) for i, a in answers.items()]
+
+
+def symbol(flags, index):
+    return f"[0n,0n,0n,0n,0n,{flags}n,0n,0n,0n,{index}n]"
+
+
+def record(kind, element=None, declaration=None, flags=0, linear=0):
+    """A type with the columns that type_holds_linear reads."""
+    element, declaration = ("Z.weight(63n)" if i is None else f"{i}n" for i in (element, declaration))
+    return f"[{kind}n,{element},0n,{declaration},0n,{flags}n,{','.join(['0n'] * 13)},{linear}n]"
+
+
+FLOW = rows(
+    node(NAME), node(RETURN), node(BLOCK, last=1), node(BLOCK, last=1, flags="Z.weight(25n)"), node(IF, right=1, third=2),
+    node(IF, right=1, third=0), node(CALL, symbol=1), node(CALL, symbol=0), node(CALL), node(BLOCK, last=99),
+    node(FUNCTION, flags="Z.weight(36n)"), node(NAME, flags="Z.weight(36n)"), node(IF, right=0, third=99))
+CALLED = rows(symbol(0, 4), symbol(64, 5))
+KINDS = rows(record(7), record(8, linear=1), record(5, element=1), record(7, flags=8), record(8, declaration=1),
+             record(8, declaration=0), record(5), record(5, element=99), record(5, element=8), record(8, declaration=99))
+DECLARED = rows(node(NAME), node(NAME, type=1))
+# These have no loop. The first one reads locals from its row, and the
+# second one starts from any number and tests it against the rows itself.
+CASES |= {
+    "opt_diverges": [(f"{FLOW},{CALLED},{i}n", allowed, answer) for i, allowed, answer in [
+        (0, True, False), (1, True, True), (2, True, True), (3, True, False), (4, True, True), (5, True, False),
+        (6, True, True), (7, True, False), (8, True, False), (9, False, FAULT), (10, True, False), (11, True, True),
+        (12, False, False)]],
+    "type_holds_linear": [(f"{DECLARED},{KINDS},{i}n", allowed, answer) for i, allowed, answer in [
+        (0, True, False), (1, True, True), (2, True, True), (3, True, True), (4, True, True), (5, True, False),
+        (6, True, False), (7, False, False), (8, False, FAULT), (9, True, False), (10, False, False)]],
+}
 
 
 # In each of these a child comes before its next one, and a row 99 does
@@ -98,6 +129,13 @@ CASES |= {
     ], {0: False, 1: True, 2: True, 3: False, 5: False, 6: False, 7: False, 8: (False, FAULT), 9: True, 10: True}),
 }
 CHANGES = {
+    "opt_diverges": [
+        ("right branch", "1741286a4104", "1741246a4104"), ("builtin", "420451", "420651"), ("break kind", "422251", "422451"),
+    ],
+    "type_holds_linear": [
+        ("record kind", "420852", "420952"), ("array kind", "420552", "420652"),
+        ("answer for a linear record", "410121020c03", "410021020c03"),
+    ],
     "cc_loop_path": [
         ("followed column", "1741246a", "1741286a"), ("operator", "4217520d01", "4218520d01"),
         ("answer at a name", "410121020c010b0240", "410021020c010b0240"),

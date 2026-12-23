@@ -373,6 +373,8 @@ class Search:
             if last.name == WALK:
                 return self.replied(left, right, last)
             if last.name in COMPARE:
+                if len(chain) > 1 and (proof := self.inside(chain[-2])):
+                    return self.rewrite(left, right, chain[-2], Term(".True"), proof)
                 if pair := self.signs(left, right, last):
                     return self.rewrite(left, right, *pair)
                 return self.split(left, right, *self.comparison(left, right, chain))
@@ -393,6 +395,29 @@ class Search:
             if order not in whole:
                 return test, "Bool", (".True", ".False")
         return order, "Cmp", (".LT", ".EQ", ".GT")
+
+    def shown(self, goal):
+        """Prove a Boolean test from one that this path decided."""
+        for test, (name, case, _) in self.seen.items():
+            if self.simplify(replace(goal, test, Term("." + case))) == Term(".True"):
+                return f"(%{name} : {{True{{}} == {self.text.show(replace(goal, test, var('_')))} : Bool}} {{==}})"
+        return None
+
+    def inside(self, test):
+        """A signed test `0 <= i && i < n` also bounds the row that is read."""
+        if test.name != "Cmp.is__lt" or test.args[0].name != "Nat.cmp":
+            return None
+        i, n = test.args[0].args
+        sign = Term("Signed_3a_compare", (i, Term("#", (0,))))
+        below = self.shown(Term("Cmp.is__lt", (Term("Signed_3a_compare", (i, n)),)))
+        if below is None:
+            return None
+        show = self.text.show
+        above = self.shown(Term("Cmp.is__ge", (sign,)))
+        if above is None:
+            above = self.shown(Term("Bool.not", (Term("Cmp.is__lt", (sign,)),)))
+            above = above and f"Rec.upward({show(sign)},{above})"
+        return above and f"Rec.inside({show(i)},{show(n)},{above},{below})"
 
     def signs(self, left, right, test):
         """A link may be tested before and after it is widened."""

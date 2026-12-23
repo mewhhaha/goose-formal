@@ -5,6 +5,7 @@ import ./ScalarCall.bend as A
 import ./SelectedFlow.bend as P
 import ./CallPath.bend as Path
 import ./CallResult.bend as Out
+import ./Signed.bend as Z
 
 # Lemmas for generated proofs about functions that call themselves. A
 # nested call is one opaque reply, in the source and in the Wasm code.
@@ -504,3 +505,21 @@ def picked(keep: List<&2,Bool>,xs: List<&2,Bool>,ok: Yes(some(chosen(keep,xs))))
 
 def truth(+b: Bool,ok: {True{} == b : Bool}) -> Yes(b):
   Equal.sym(Bool,True{},b,ok)
+
+# A signed index that passed `0 <= i && i < n` is below n as a number too.
+def upward(c: Cmp,ok: {True{} == Bool.not(Cmp.is_lt(c)) : Bool}) -> {True{} == Cmp.is_ge(c) : Bool}:
+  match c:
+    case LT{}: ok
+    case EQ{}: {==}
+    case GT{}: {==}
+
+def inside_signs(a: Bool,b: Bool,+i: Nat,+n: Nat,up: {True{} == Cmp.is_ge(Z.order(a,False{},i,0n)) : Bool},
+                 below: {True{} == Cmp.is_lt(Z.order(a,b,i,n)) : Bool}) -> {True{} == Cmp.is_lt(Nat.cmp(i,n)) : Bool}:
+  match a b:
+    case False{} False{}: below
+    case False{} True{}: Empty.absurd({True{} == Cmp.is_lt(Nat.cmp(i,n)) : Bool},never(Equal.sym(Bool,True{},False{},below)))
+    case True{} _: Empty.absurd({True{} == Cmp.is_lt(Nat.cmp(i,n)) : Bool},never(Equal.sym(Bool,True{},False{},up)))
+
+def inside(+i: Nat,+n: Nat,up: {True{} == Cmp.is_ge(Z.compare(i,0n)) : Bool},below: {True{} == Cmp.is_lt(Z.compare(i,n)) : Bool}) ->
+  {True{} == Cmp.is_lt(Nat.cmp(i,n)) : Bool}:
+  inside_signs(Z.high(63n,i),Z.high(63n,n),i,n,up,below)

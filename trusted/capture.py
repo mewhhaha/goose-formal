@@ -2691,19 +2691,14 @@ class Projection:
         return True
 
     def row_bound(self, params, statements):
-        """Find the row that a query reads first, after an entry guard `node < 0`."""
-        if (len(statements) < 2 or not self.plain_statements(statements)
-                or statements[0]["kind"] != 27 or statements[1]["kind"] != 10 or statements[1]["right"] < 0):
+        """Find the row that a query binds, or reads its first local from, after any entry guards."""
+        first = next((n for n in statements if n["kind"] != 27), None)
+        if first is None or not self.plain_statements(statements) or first["kind"] != 10 or first["right"] < 0:
             return None
-        test = row(self.nodes, statements[0]["left"])
-        if test["kind"] != 19 or row(self.tokens, test["token"])["text"] != "<":
-            return None
-        key, zero = row(self.nodes, test["left"]), row(self.nodes, test["right"])
-        index = row(self.nodes, statements[1]["right"])
-        if index["kind"] == 18 and index["integer"] == 49:
+        index = row(self.nodes, first["right"])
+        if index["kind"] == 18 and index["integer"] == 49 or index["kind"] == 21:
             index = row(self.nodes, index["left"])
-        if (key["kind"] != 17 or key["symbol"] != params[1]["symbol"] or zero["kind"] != 12 or zero["integer"] != 0
-                or index["kind"] != 22 or index["type_id"] in (4, 5, 8, 9)):
+        if index["kind"] != 22 or index["type_id"] in (4, 5, 8, 9):
             return None
         at = row(self.nodes, index["right"])
         return index if at["kind"] == 17 and at["symbol"] == params[1]["symbol"] else None
