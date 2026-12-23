@@ -77,7 +77,7 @@ def chosen(+negative: Bool,+past: Bool,+inside: Bool,+k: Nat,+no: S.Value,+v: S.
 # The whole compiled function follows the rule from the first type on.
 def execution(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+f: Bool,+r: Nat,+d: Nat,+h: Nat,+e: Nat,+g: Nat,+m: Nat) ->
   {W.walk_framed(W.embedded(Target.code(),Target.queries(),1n+S.rows(ys),1n+S.rows(xs)),Target.inputs(xs,ys,i,f,r,d,h,e,g),m,
-     ys,5n,V.tables(xs,ys),xs) == M.run(X.rule(m),xs,ys,S.bits64(i),f) : S.Value}:
+     ys,5n,S.put(4n,S.table(xs),S.put(5n,S.table(ys),S.blank())),xs) == M.run(M.Plain{S.Modulo{m}},xs,ys,S.bits64(i),f) : S.Value}:
   +a : T.Site = T.At{r,d,h,e,g,ys}
   +j = S.bits64(i)
   +n = S.rows(ys)
@@ -94,9 +94,3 @@ def execution(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+f: 
   %chosen(neg,past,Nat.is_lt(j,n),D.cell(ys,j,0n),M.no(xs,ys),walk) : {start == _ : S.Value}
   %shown : {start == tests(neg,past,Nat.is_lt(j,n),Nat.is_eq(D.cell(ys,j,0n),8n),M.no(xs,ys),_) : S.Value}
   enter(a,xs,ys,j,f,m,limit,budget)
-
-def site(r: Nat,d: Nat,h: Nat,e: Nat,g: Nat,ys: List<&2,List<&2,Nat>>) -> T.Site:
-  T.At{r,d,h,e,g,ys}
-
-def budget(xs: List<&2,List<&2,Nat>>) -> Nat:
-  W.allowance(O.whole(X.query(xs)))

@@ -258,3 +258,27 @@ def source(+k: M.Rule,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: 
     {G.eval(tree(checked(k)),inputs(xs,ys,i,f),policy(k)) ==
      S.choose(S.binary(S.Ne{},S.Exact{},T.kind(ys,i),S.word(8n)),M.no(xs,ys),_) : S.Value}
   enter(k,xs,ys,i,f)
+
+# Rename the program, its inputs and its arithmetic without running it.
+def renamed(+t: G.Expr,+u: G.Expr,+a: G.Env,+b: G.Env,+p: S.Policy,+q: S.Policy,+v: S.Value,
+            code: {t == u : G.Expr},env: {a == b : G.Env},rule: {p == q : S.Policy},ok: {G.eval(t,a,p) == v : S.Value}) ->
+  {G.eval(u,b,q) == v : S.Value}:
+  %code : {G.eval(_,b,q) == v : S.Value}
+  %env : {G.eval(t,_,q) == v : S.Value}
+  %rule : {G.eval(t,a,_) == v : S.Value}
+  ok
+
+def unchecked(+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+id: Nat,+f: Bool) ->
+  {G.eval(C.tree(),C.inputs(xs,ys,id,f),p) == M.run(M.Plain{p},xs,ys,S.bits64(id),f) : S.Value}:
+  +k : M.Rule = M.Plain{p}
+  +i = S.bits64(id)
+  renamed(tree(checked(k)),C.tree(),inputs(xs,ys,i,f),C.inputs(xs,ys,id,f),policy(k),p,M.run(k,xs,ys,i,f),
+    {==},{==},{==},source(k,xs,ys,i,f))
+
+def guarded(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+id: Nat,+f: Bool) ->
+  {G.eval(K.enforce(C.tree(),R.rules()),C.inputs(xs,ys,id,f),S.Exact{}) ==
+   M.run(M.Checked{},xs,ys,S.bits64(id),f) : S.Value}:
+  +k : M.Rule = M.Checked{}
+  +i = S.bits64(id)
+  renamed(tree(checked(k)),K.enforce(C.tree(),R.rules()),inputs(xs,ys,i,f),C.inputs(xs,ys,id,f),policy(k),S.Exact{},
+    M.run(k,xs,ys,i,f),{==},{==},{==},source(k,xs,ys,i,f))

@@ -1,5 +1,6 @@
 import Base
 import ./Capture.bend as C
+import ./Contracts.bend as K
 import ./FrameOwner.bend as M
 import ./FrameOwnerEntry.bend as E
 import ./FrameOwnerModel.bend as P
@@ -28,9 +29,9 @@ def L.refuses(xs,ys,id,f,plain):
 def translation(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+id: Nat,+f: Bool) ->
   {Model.run(xs,ys,id,f) == G.eval(C.tree(),C.inputs(xs,ys,id,f),S.Exact{}) : S.Value}:
   +i = S.bits64(id)
-  +k : M.Rule = M.Plain{S.Exact{}}
-  Equal.trans(S.Value,Model.run(xs,ys,id,f),M.run(k,xs,ys,i,f),G.eval(C.tree(),C.inputs(xs,ys,id,f),S.Exact{}),
-    P.run(xs,ys,id,f),Equal.sym(S.Value,G.eval(C.tree(),C.inputs(xs,ys,id,f),S.Exact{}),M.run(k,xs,ys,i,f),O.source(k,xs,ys,i,f)))
+  +p : S.Policy = S.Exact{}
+  Equal.trans(S.Value,Model.run(xs,ys,id,f),M.run(M.Plain{p},xs,ys,i,f),G.eval(C.tree(),C.inputs(xs,ys,id,f),p),
+    P.run(xs,ys,id,f),Equal.sym(S.Value,G.eval(C.tree(),C.inputs(xs,ys,id,f),p),M.run(M.Plain{p},xs,ys,i,f),O.unchecked(p,xs,ys,id,f)))
 
 def Safety.total(xs,ys,id,f,ok):
   +xs = xs
@@ -52,11 +53,11 @@ def Safety.calls(xs,ys,id,f,ok):
   +p : M.Rule = M.Plain{S.Exact{}}
   +q : M.Rule = M.Checked{}
   +ready : {F.ready(1n+S.rows(xs),xs,ys,i) == True{} : Bool} = E.entry(xs,ys,i,f,ok)
-  +kept = G.eval(O.tree(True{}),O.inputs(xs,ys,i,f),S.Exact{})
-  +plain = G.eval(O.tree(False{}),O.inputs(xs,ys,i,f),S.Exact{})
-  Equal.trans(S.Value,kept,M.run(q,xs,ys,i,f),plain,O.source(q,xs,ys,i,f),
+  +kept = G.eval(K.enforce(C.tree(),R.rules()),C.inputs(xs,ys,id,f),S.Exact{})
+  +plain = G.eval(C.tree(),C.inputs(xs,ys,id,f),S.Exact{})
+  Equal.trans(S.Value,kept,M.run(q,xs,ys,i,f),plain,O.guarded(xs,ys,id,f),
     Equal.trans(S.Value,M.run(q,xs,ys,i,f),M.run(p,xs,ys,i,f),plain,F.agreed(xs,ys,i,f,ready),
-      Equal.sym(S.Value,plain,M.run(p,xs,ys,i,f),O.source(p,xs,ys,i,f))))
+      Equal.sym(S.Value,plain,M.run(p,xs,ys,i,f),O.unchecked(S.Exact{},xs,ys,id,f))))
 
 def Safety.satisfiable():
   ([],[],0n,False{},{==})
