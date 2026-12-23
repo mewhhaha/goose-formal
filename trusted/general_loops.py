@@ -1,0 +1,287 @@
+"""Capture read-only functions with any nesting of loops, one statement at a time.
+
+A loop repeats a limited number of rounds. The limit comes from the inputs of
+the function: one round for each row of a table or element of a slice, and one
+for the last test. Running out is a fault, so a wrong limit can only lose a
+proof. Every round starts by binding each live name again, in one fixed order.
+
+The statements behind an outermost loop belong to its last round. A loop
+inside another loop has a value instead: the locals of the enclosing body that
+it changes. If it can return, the value is a pair of a flag and either that
+answer or those locals.
+"""
+
+from dataclasses import dataclass, field, replace
+
+
+def require(ok, why):
+    if not ok:
+        raise ValueError(f"IR capture: {why}")
+
+
+@dataclass(frozen=True)
+class Place:
+    """Where the statements of a block continue."""
+    results: list
+    loops: list = field(compare=False)  # The limits of the loops found here, in source order.
+    end: str | None = None  # Behind the last statement. None means that every path must return.
+    loop: dict | None = None  # The innermost loop, with the terms that leave and repeat it.
+    leave: str = ""
+    again: str = ""
+    valued: bool = False  # Whether a return gives its answer to an enclosing loop.
+    hidden: tuple = ()  # Unnamed counters and ends of the enclosing loops.
+
+
+def rebind(items, tree):
+    for slot, value in reversed(items):
+        tree = f"G.Let{{{slot}n, {value}, {tree}}}"
+    return tree
+
+
+def name(slot):
+    return f"G.Name{{{slot}n}}"
+
+
+def state(slots):
+    """The values of some locals, as one local or as nested pairs."""
+    if not slots:
+        return "G.Integer{0n}"
+    first, *rest = slots
+    return f"G.Pair{{{name(first)}, {state(rest)}}}" if rest else name(first)
+
+
+def parts(slots, value):
+    """How to get each local back from `state`."""
+    if len(slots) < 2:
+        return [(s, value) for s in slots]
+    return [(slots[0], f"G.First{{{value}}}"), *parts(slots[1:], f"G.Second{{{value}}}")]
+
+
+class GeneralLoops:
+    """Methods of Projection. `self.general` selects this capture for the whole call graph."""
+
+    def node(self, i):
+        require(type(i) is int and 0 <= i, "missing node")
+        return self.nodes[i]
+
+    def siblings(self, i):
+        found, seen = [], set()
+        while i != -1:
+            require(i not in seen, "cyclic node chain")
+            seen.add(i)
+            found.append(self.node(i))
+            i = found[-1]["next"]
+        return found
+
+    def below(self, n):
+        """A node and everything inside it, in the order left, right, third, children."""
+        yield n
+        for key in ("left", "right", "third"):
+            if n[key] >= 0:
+                yield from self.below(self.node(n[key]))
+        for child in self.siblings(n["first"]):
+            yield from self.below(child)
+
+    def has_general_loop(self, fn):
+        return self.general and any(n["kind"] in (28, 29, 30) for n in self.below(self.node(fn["right"])))
+
+    def loop_function(self, fn, statements, results, scope):
+        entry = self.functions[fn["id"]]
+        require(results and fn["id"] not in self.revising and not entry["reference"] and not any(
+            entry.get(k) is not None for k in ("word_cell", "offset_ref", "writer", "product", "slice_result")),
+            "expected loops in a read-only function with a result")
+        self.signed_ranges.add(fn["id"])
+        self.memory = self.arithmetic = True
+        entry["traversal"] = next(iter(self.functions.values()))["traversal"] = True
+        entry["loops"] = []
+        return self.loop_statements(fn, statements, scope, Place(results, entry["loops"]))
+
+    def loop_block(self, fn, i, scope, place):
+        block = self.node(i)
+        self.record(block)
+        require(block["kind"] == 11 and block["next"] == block["coerced_type"] == block["captures"] == -1,
+                "expected a block")
+        return self.loop_statements(fn, self.siblings(block["first"]), scope.copy(), place)
+
+    def loop_statements(self, fn, items, scope, place):
+        """Every path through these statements returns, or ends in one of the terms of the place."""
+        if not items:
+            require(place.end is not None, "missing final return")
+            return place.end
+        n, *tail = items
+        require(n["coerced_type"] == -1, "converted statement")
+        if n["kind"] in (28, 29):
+            return self.general_loop(fn, n, tail, scope, place)
+        if n["kind"] == 10:
+            value = self.node(n["right"])
+            require(n["captures"] == -1 and not n["flags"] & (1 << 23), "expected one local")
+            mutable = bool(n["flags"] & 1)
+            if self.is_scalar(n["type_id"]):
+                init = self.term(value["id"], scope)
+                if (value["type_id"], n["type_id"]) == (4, 5):
+                    label = self.node(n["left"])
+                    self.record(label)
+                    require(label["kind"] == 38 and label["type_id"] == 5, "a widened local needs its type")
+                    init = f"G.Widen32{{{init}}}"
+                else:
+                    require(value["type_id"] == n["type_id"], "converted local")
+                slot = self.bind(fn, n, 10, scope, mutable=mutable)
+            else:
+                require(not mutable, "expected an immutable row")
+                slot, init = self.bind_row(fn, n, scope)
+            return f"G.Let{{{slot}n, {init}, {self.loop_statements(fn, tail, scope, place)}}}"
+        if n["kind"] == 36:
+            slot, value = self.local_assign(n, scope)
+            return f"G.Let{{{slot}n, {value}, {self.loop_statements(fn, tail, scope, place)}}}"
+        self.record(n)
+        if n["kind"] == 27:
+            require(n["type_id"] == 0 and n["captures"] == -1 and self.node(n["left"])["type_id"] == 1,
+                    "expected a Boolean guard")
+            test = self.term(n["left"], scope)
+            # Both arms continue behind the guard. Those statements are
+            # captured once, in the scope outside, and limits stay in order.
+            later = []
+            end = self.loop_statements(fn, tail, scope.copy(), replace(place, loops=later)) if tail else place.end
+            require(end is None or len(end) <= 16384, "too many paths behind a branch")
+            arm = replace(place, end=end)
+            yes = self.loop_block(fn, n["right"], scope, arm)
+            no = self.loop_block(fn, n["third"], scope, arm) if n["third"] != -1 else end
+            require(no is not None, "missing final return")
+            place.loops.extend(later)
+            return f"G.If{{{test}, {yes}, {no}}}"
+        require(not tail, "statement behind a jump")
+        if n["kind"] == 33:
+            answer = self.returned(fn, n, place.results, scope)
+            return f"G.Pair{{G.Boolean{{True{{}}}}, {answer}}}" if place.valued else answer
+        require(n["kind"] in (34, 35) and place.loop is not None, f"unsupported statement {n['id']}")
+        self.jump(n, place.loop)
+        return place.leave if n["kind"] == 34 else place.again
+
+    def hidden_slot(self, fn, key, node):
+        slot = len(self.bindings)
+        require(key not in self.bindings, "repeated loop")
+        self.bindings[key] = {"slot": slot, "type": "effect", "owner": fn["id"], "name": None, "node": node["id"]}
+        return slot
+
+    def general_loop(self, fn, n, tail, scope, place):
+        entry = self.functions[fn["id"]]
+        self.record(n)
+        body = self.node(n["right"])
+        require(n["type_id"] == 0 and n["third"] == n["captures"] == -1 and body["kind"] == 11, "expected an ordinary loop")
+        inner = scope.copy()
+        inside = [*self.below(body)]
+        # The names of the enclosing scope that a round can change.
+        targets = {self.node(m["left"])["symbol"] for m in inside if m["kind"] == 36}
+        changed = sorted(self.bindings[s]["slot"] for s in targets if s in scope)
+        moving = targets & scope
+        if n["kind"] == 29:
+            require(self.tokens[n["token"]]["text"] == "for", "expected a for loop")
+            source, names = self.node(n["left"]), self.siblings(n["first"])
+            if source["kind"] == 46:
+                own, seeds, test, steps, load = self.range_loop(fn, n, source, names, inner)
+                moving = moving | {names[0]["symbol"]}
+                table = None
+            else:
+                own, seeds, test, steps, load, table = self.item_loop(fn, n, source, names, inner)
+        else:
+            require(self.tokens[n["token"]]["text"] == "while" and n["first"] == -1
+                    and self.node(n["left"])["type_id"] == 1, "expected a while loop with a Boolean test")
+            own, seeds, steps, load, table = [], [], [], [], None
+            test = self.term(n["left"], inner)
+            inside = [*self.below(self.node(n["left"])), *inside]
+        if table is None:
+            index = next((m for m in inside if m["kind"] == 22
+                          and any(k["kind"] == 17 and k["symbol"] in moving for k in self.below(self.node(m["right"])))), None)
+            require(index is not None, "expected a loop that moves through a table")
+            table = self.loop_table(self.node(index["left"]), scope)
+        limit, wrapper = self.loop_limit(entry, table)
+        found = {"limit": limit, "loops": []}
+        place.loops.append(found)
+        live = sorted({*(self.bindings[s]["slot"] for s in scope), *place.hidden})
+        same = [(s, name(s)) for s in live]
+        hidden = (*place.hidden, *own)
+        again = rebind([*same, *steps], "G.Recur{}")
+        nested = place.loop is not None
+        returns = any(m["kind"] == 33 for m in inside)
+        if nested:
+            result = state(changed)
+            done = f"G.Pair{{G.Boolean{{False{{}}}}, {result}}}" if returns else result
+        else:
+            later = []
+            done = self.loop_statements(fn, tail, scope.copy(), replace(place, loops=later))
+        visit = self.loop_block(fn, n["right"], inner, Place(
+            place.results, found["loops"], again, n, done, again, nested and returns, hidden))
+        tree = rebind([*same, *zip(own, seeds)],
+                      f"{wrapper}G.If{{{test}, {rebind(load, visit)}, {done}}}}}")
+        if not nested:
+            place.loops.extend(later)
+            return tree
+        slot = self.hidden_slot(fn, -1 - n["right"], body)
+        value = f"G.Second{{{name(slot)}}}" if returns else name(slot)
+        after = rebind(parts(changed, value), self.loop_statements(fn, tail, scope.copy(), place))
+        if returns:
+            answer = name(slot) if place.valued else f"G.Return{{{value}}}"
+            after = f"G.If{{G.First{{{name(slot)}}}, {answer}, {after}}}"
+        return f"G.Let{{{slot}n, {tree}, {after}}}"
+
+    def range_loop(self, fn, loop, source, names, scope):
+        self.record(source)
+        item, = names
+        require(item["type_id"] == source["type_id"] == 5 and item["left"] == item["right"] == -1
+                and source["integer"] == 17 and source["token"] == loop["token"]
+                and all(source[k] == -1 for k in ("first", "next", "third", "coerced_type", "captures", "symbol")),
+                "expected a half-open i64 range")
+        ends = [self.node(source[k]) for k in ("left", "right")]
+        require(all(e["type_id"] == 5 for e in ends), "expected i64 range bounds")
+        seeds = [self.term(e["id"], scope) for e in ends]
+        slot = self.bind(fn, item, 48, scope)
+        stop = self.hidden_slot(fn, -1 - loop["id"], loop)
+        step = f"G.Compute{{S.Plus{{}}, False{{}}, {name(slot)}, G.Integer{{1n}}}}"
+        return ([slot, stop], seeds, f"G.Binary{{S.SignedLt{{}}, {name(slot)}, {name(stop)}}}",
+                [(slot, step), (stop, name(stop))], [])
+
+    def item_loop(self, fn, loop, source, names, scope):
+        """Each element of a slice or a table, with an optional index."""
+        require(len(names) in (1, 2) and (len(names) == 1 or names[1]["type_id"] == 5), "expected an element and an index")
+        table = self.loop_table(source, scope)
+        data, layout, _ = table
+        item = names[0]
+        if len(names) == 2:
+            at = self.bind(fn, names[1], 48, scope)
+        else:
+            at = self.hidden_slot(fn, -1 - loop["id"], loop)
+        if layout is None:
+            require(item["type_id"] == 6, "expected a byte")
+            value = f"G.Index{{{data}, {name(at)}}}"
+            slot = self.bind(fn, item, 48, scope)
+        elif self.is_scalar(layout["row"]):
+            require(item["type_id"] == layout["row"] != 6, "expected an element of the table")
+            layout["columns"] = [{"name": "value", "type": layout["row"], "offset": 0, "ordinal": 0}]
+            value = self.column_value(layout["row"], f"G.Column{{{data}, G.Pair{{{name(at)}, G.Integer{{0n}}}}}}")
+            slot = self.bind(fn, item, 48, scope)
+        else:
+            row = self.types[layout["row"]]
+            require(item["type_id"] == row["id"], "expected a row of the table")
+            label = self.record(self.node(row["declaration"]))["text"]
+            value = f"G.Index{{{data}, {name(at)}}}"
+            slot = self.bind(fn, item, 48, scope, {"name": label})
+            self.local_rows[item["symbol"]] = (layout, False)
+        step = f"G.Compute{{S.Plus{{}}, False{{}}, {name(at)}, G.Integer{{1n}}}}"
+        test = f"G.Binary{{S.Lt{{}}, {name(at)}, G.Length{{{data}}}}}"
+        return [at], ["G.Integer{0n}"], test, [(at, step)], [(slot, value)], table
+
+    def loop_table(self, base, scope):
+        """The term of a table or slice, its layout and the parameter of a slice."""
+        slot = self.bindings[base["symbol"]]["slot"] if base["kind"] == 17 and base["symbol"] in scope else None
+        if slot is not None and self.is_bytes(base["type_id"]):
+            return self.term(base["id"], scope), None, slot
+        data, layout = self.table(base, scope)
+        return data, layout, slot
+
+    def loop_limit(self, entry, table):
+        """The input that bounds the rounds, and the term that expands them."""
+        _, layout, slot = table
+        if slot is not None and slot in entry["slots"]:
+            return ["length", entry["slots"].index(slot)], f"G.Across{{{slot}n, "
+        record, field = self.table_source(entry, layout)
+        return ["rows", record, field], f"G.LimitedRows{{{record}n, {field}n, "
