@@ -100,13 +100,13 @@ fn growth_type(ir: IR, ty: i64) -> bool {
            (a.element == I32 || a.element == I64 || (a.element >= 0 && ir.types[a.element].kind == 8));
 }
 
-// Byte arrays also support ordinary writers. Only a terminal while
-// expression can be the scalar growth profile checked by emit_growth.
+// Byte arrays also support ordinary writers. Other arrays can be edited
+// like a record. Only a terminal while expression can be the growth
+// profile checked by emit_growth.
 fn growth_loop(ir: IR, f: Node) -> bool {
     if f.first < 0 || f.right < 0 { return false; }
     let ty = ir.nodes[f.first].ty;
-    if growth_type(ir, ty) { return true; }
-    if !buffer_type(ir, ty) { return false; }
+    if f.left >= 0 || !growth_type(ir, ty) && !buffer_type(ir, ty) { return false; }
     let first = ir.nodes[f.right].first;
     if first < 0 { return false; }
     let ret = ir.nodes[first];
@@ -114,7 +114,7 @@ fn growth_loop(ir: IR, f: Node) -> bool {
 }
 
 fn writer(ir: IR, f: Node) -> bool {
-    return f.first >= 0 && (buffer_type(ir, ir.nodes[f.first].ty) || growth_type(ir, ir.nodes[f.first].ty));
+    return f.first >= 0 && (buffer_type(ir, ir.nodes[f.first].ty) || growth_loop(ir, f));
 }
 
 // A tail link has two destinations. The endpoints are either two i64
@@ -360,11 +360,20 @@ fn cursor_type(ir: IR, ty: i64) -> bool {
     return cursor_value(ir, ref_type.element);
 }
 
+// A borrowed growing array points to its header. It has the layout of a
+// record whose only field is that array. An exclusive byte array is an
+// output buffer instead.
+fn array_reference(ir: IR, ty: i64) -> bool {
+    if ty < 0 || ir.types[ty].kind != 7 || buffer_type(ir, ty) { return false; }
+    return row_type(ir, ty) >= 0;
+}
+
 // A plain record reference can be observed through scalar fields. For
 // a non-void function every use must still be a read or a reborrow
 // by a read-only helper. No reference value may escape.
 fn projected(ir: IR, ty: i64) -> bool {
     if ty < 0 || cursor_type(ir, ty) { return false; }
+    if array_reference(ir, ty) { return true; }
     let r = ir.types[ty];
     if r.kind != 7 || (r.flags != 0 && r.flags != 4) || r.element < 0 { return false; }
     let t = ir.types[r.element];
@@ -435,7 +444,7 @@ fn record_local(c: Context, arg: Node) -> i64 {
 // A record stored inside another one. The checker borrows it implicitly.
 fn embedded(ir: IR, arg: Node) -> bool {
     arg.kind == N_UNARY && arg.integer == 49 && arg.coerced < 0 && arg.left >= 0 && projected(ir, arg.ty) &&
-    ir.types[arg.ty].flags == 0 && ir.nodes[arg.left].kind == N_MEMBER
+    !array_reference(ir, arg.ty) && ir.types[arg.ty].flags == 0 && ir.nodes[arg.left].kind == N_MEMBER
 }
 
 fn embedded_record(c: Context, arg: Node, work: Work&) -> i64, i64 {
@@ -526,7 +535,13 @@ fn table_member(c: Context, base: Node, work: Work&) -> i64, i64 {
     if base.coerced < 0 && base.kind == N_UNARY && base.integer == 23 && base.left >= 0 {
         let owner = ir.nodes[base.left];
         if owner.ty >= 0 && ir.types[owner.ty].kind == 7 && ir.types[owner.ty].element == base.ty &&
-           owner.coerced < 0 { return member(c, owner, work, true); }
+           owner.coerced < 0 {
+            if owner.kind == N_NAME && array_reference(ir, owner.ty) {
+                work.memory = true;
+                return record_local(c, owner), 0;
+            }
+            return member(c, owner, work, true);
+        }
     } else if base.coerced < 0 && base.kind == N_MEMBER && base.ty >= 0 &&
               (ir.types[base.ty].kind == 5 || ir.types[base.ty].kind == 6) {
         return member(c, base, work, true);
@@ -7851,6 +7866,13 @@ fn lower(ir: IR, target: i64, selected: const u8[:], out: u8[>..]&) {
 recursive fn record_inputs(ir: IR, ty: i64, fields: const i64[:], byte_field: i64, memory: bool,
                            first: i64, out: u8[>..]&, args: u8[>..]&, trace: i64 = -1) -> i64 {
     var i = first;
+    if ir.types[ty].kind == 5 {
+        if i != 0 { out.append(", "); }
+        let bytes = ir.types[ty].element == U8;
+        out.append(str("+p", i, if bytes { ": List<&2, Nat>" } else { ": List<&2, List<&2, Nat>>" }));
+        args.append(str("S.put(0n, S.", if bytes { "view" } else { "table" }, "(p", i, "), S.blank())"));
+        return i + 1;
+    }
     var close = 0;
     var ordinal = 0;
     var id = ir.types[ty].first;
@@ -7947,7 +7969,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
     while id >= 0 {
         let ty = ir.nodes[id].ty;
         if id != f.first { args.append(", "); }
-        if projected(ir, ty) {
+        if projected(ir, ty) && !writer(ir, f) {
             i = record_inputs(ir, ir.types[ty].element, fields, byte_field, memory, i, out, args, trace);
             id = ir.nodes[id].next;
             continue;
@@ -7967,7 +7989,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
             id = ir.nodes[id].next;
             continue;
         }
-        if buffer_type(ir, ty) || growth_type(ir, ty) {
+        if buffer_type(ir, ty) || growth_loop(ir, f) && id == f.first {
             if i != 0 { reject(ir, f, "only one leading reference is supported"); }
             let elem = ir.types[ir.types[ty].element].element;
             if ir.types[elem].kind == 8 {
