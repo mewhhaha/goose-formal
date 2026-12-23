@@ -342,8 +342,9 @@ def term(steps):
     return out
 
 
-def plan(captured, bodies, located, indices, main, space):
-    """The plan of a procedure with its nesting depth, reserved bytes and rows."""
+def plan(captured, bodies, located, indices, main, space, frames):
+    """The plan of a procedure with its nesting depth, reserved bytes, rows and stack."""
+    own, peaks = frames
     functions = captured.evidence["functions"]
     offsets = {f["ordinal"]: f["offset"] for f in captured.fields}
     names = {i: located[i][1]["name"] for i in bodies}
@@ -353,14 +354,14 @@ def plan(captured, bodies, located, indices, main, space):
         emission = fn["emission"]
         code = offsets[emission["code"]]
         tables = {f["offset"]: "code" if f["offset"] == code else "rows" for f in captured.fields if f.get("table")}
-        callees, depth = {}, 0
+        callees, depth, stack = {}, 0, 0
         for item in emission["calls"]:
             callee = functions[item["function"]]
             index = indices.get(callee["root"])
             if index not in dict(bodies[compiled].calls):
                 continue
-            callees[index], below = lend(item, callee, index)
-            depth = max(depth, below)
+            callees[index], below, used = lend(item, callee, index)
+            depth, stack = max(depth, below), max(stack, used)
         for index, _ in bodies[compiled].calls:
             if index not in callees:
                 name = names[index]
@@ -368,7 +369,8 @@ def plan(captured, bodies, located, indices, main, space):
         planner = Planner(tables, callees)
         steps, _ = planner.steps(planner.items(nodes(parse(bodies[compiled].code))), None, code)
         room = reserved(emission)
-        return steps, room, planner.opened, depth
+        # A callee runs above the frame of its caller.
+        return steps, room, planner.opened, depth, max(peaks[compiled], own[compiled] + stack)
 
     def reserved(emission):
         """Bytes appended by the source, over every call that it makes."""
@@ -395,15 +397,14 @@ def plan(captured, bodies, located, indices, main, space):
         kind, results = item["kind"], len(callee["results"])
         want = [offsets[k] for k in item.get("fields", ())]
         part = callee.get("emission") or {}
-        rows, depth = {}, 0
+        rows, depth, stack = {}, 0, peaks[index]
         if kind in ("record", "events", "saved"):
             events = offsets[part["events"]]
             rows[events] = 1
-            operands = [vector(want), natural(events)]
+            operands = [vector(want)]
             if kind == "saved":
                 locals_ = offsets[part["locals"]]
                 rows[locals_] = 1
-                operands.append(natural(locals_))
             operands.append(natural(capacity(item, callee)))
             name = "LendSaved" if kind == "saved" else "LendEvents"
         elif kind == "local":
@@ -413,14 +414,14 @@ def plan(captured, bodies, located, indices, main, space):
             name = "LendBytes" if kind == "bytes" else "LendConstant"
             operands = [natural(capacity(item, callee))]
         elif kind == "choice":
-            name, operands = "LendChoice", [natural(offsets[part["code"]])]
+            name, operands = "LendChoice", []
         else:
-            steps, room, rows, depth = effect(callee, index)
+            steps, room, rows, depth, stack = effect(callee, index)
             depth += 1
             name = "LendWhole"
             operands = [vector(want), vector(item["fields"]), vector(rows.get(k, 0) for k in want), natural(room), term(steps)]
-        return {"name": name, "operands": operands, "rows": rows, "results": results}, depth
+        return {"name": name, "operands": operands, "rows": rows, "results": results}, depth, stack
 
-    steps, room, rows, depth = effect(functions[0], main)
-    return {"plan": term(steps), "depth": depth, "room": room,
+    steps, room, rows, depth, stack = effect(functions[0], main)
+    return {"plan": term(steps), "depth": depth, "room": room, "stack": stack,
             "rows": [[k, n] for k, n in sorted(rows.items()) if n]}

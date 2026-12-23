@@ -203,9 +203,12 @@ def links(record, source, raw, book, rules):
             changed = target["calls"].copy()
             changed[j] = [root, 2]
             reject("recursive function binding", kernel.audit_links, book, raw, {**target, "calls": changed})
-    for kinds in (["i64", "i64"], ["bool", "i64"], ["i64"]):
+    # Two i64 arguments are the profile of a nested search, whose edges have
+    # another theorem.
+    for kinds, why in ((["i64", "i64"], "missing direct field-loop self call"),
+                       (["bool", "i64"], "recursive function binding"), (["i64"], "recursive function binding")):
         params = target["parameters"][:1] + kinds
-        reject("recursive", kernel.audit_links, book, raw, {**target, "parameters": params})
+        reject(why, kernel.audit_links, book, raw, {**target, "parameters": params})
 
     def audit(text):
         return kernel.exact_checks(text, signature, target, rules, None, capture.walk_parameter(source["functions"][0]))

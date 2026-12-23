@@ -392,8 +392,20 @@ def set_word(xs: List<&2,List<&2,Nat>>, index: Nat, column: Nat, value: Value) -
     case Good{Pair{Limit{sign,bits},Word{0n}}}: set_constant(xs,index,column,Limit{sign,bits})
     case _: Fault{}
 
+# The number stored for a word of all ones. No store into an empty table
+# succeeds, so that case is arbitrary. Taking the table as an argument
+# stops a symbolic store from ever expanding 2^64 - 1 in unary.
+def ones_in(xs: List<&2,List<&2,Nat>>, width: Nat) -> Nat:
+  match xs:
+    case Nil{}: 0n
+    case row <> rest: Z.mask(width)
+
+def all_ones(xs: List<&2,List<&2,Nat>>) -> Nat:
+  ones_in(xs,64n)
+
 def revise(out: Atom, change: Atom) -> Value:
   match out change:
+    case Table{+xs} Pair{Word{i},Pair{Word{c},Limit{True{},0n}}}: set_row(xs,i,c,all_ones(xs))
     case Table{xs} Pair{Word{i},Pair{Word{c},v}}: set_word(xs,i,c,decoded(Good{v}))
     case _ _: Fault{}
 
@@ -436,6 +448,12 @@ def resize_rows(+xs: List<&2,List<&2,Nat>>, +target: Nat, +cells: List<&2,Cell>)
   +n = rows(xs)
   within(enlarges(n,target),
     table(join_rows(xs,repeated_cells(shortfall(n,target),cells))))
+
+# Removing every row keeps the array, so a later resize starts at zero.
+def clear(array: Value) -> Value:
+  match array:
+    case Good{Table{xs}}: table(Nil{})
+    case _: Fault{}
 
 def resize(array: Atom, change: Atom) -> Value:
   match array change:
@@ -651,6 +669,14 @@ def widen16(v: Value) -> Value:
     case _:
       Fault{}
 
+# An i8 is widened to i32 in the same way.
+def widen8(v: Value) -> Value:
+  match v:
+    case Good{Int{8n, n}}:
+      word(B.extend(7n, 24n, n))
+    case _:
+      Fault{}
+
 # I32 fields carry their unsigned representation until a signed
 # operation interprets the sign bit. Widening preserves the signed value.
 def widen32(v: Value) -> Value:
@@ -755,6 +781,27 @@ def fits32(v: Value) -> Bool:
       Bool.or(Bool.not(Z.high(31n,x)),Nat.is_eq(B.extend(31n,32n,B.low(32n,x)),x))
     case _:
       False{}
+
+# An i64 fits a signed integer of 1+k bits when it is a nonnegative
+# number below 2^k, or when sign extension of its low bits restores it.
+def fits_int(+k: Nat, v: Value) -> Bool:
+  match v:
+    case Good{Word{+x}}:
+      Bool.or(Bool.not(Z.high(k,x)),Nat.is_eq(B.extend(k,Nat.sub(63n,k),B.low(1n+k,x)),x))
+    case _:
+      False{}
+
+def int_low(width: Atom, value: Atom) -> Value:
+  match width value:
+    case Word{+w} Word{x}: Good{Int{w,B.low(w,x)}}
+    case _ _: Fault{}
+
+def cast_int(policy: Policy, +k: Nat, +v: Value) -> Value:
+  match policy:
+    case Exact{}:
+      within(fits_int(k,v),apply(~int_low,word(1n+k),v))
+    case Modulo{m}:
+      apply(~int_low,word(1n+k),v)
 
 def cast32(policy: Policy, +v: Value) -> Value:
   match policy:
@@ -1054,6 +1101,38 @@ def earlier(table: Value, key: Nat, narrow: Bool) -> Value:
     case _:
       Fault{}
 
+# The same test of every row with one limit for the whole table.
+def beneath(xs: List<&2,List<&2,Nat>>, +limit: Nat, +key: Nat, +narrow: Bool) -> Bool:
+  match xs:
+    case Nil{}:
+      True{}
+    case row <> more:
+      Bool.and(prior(link(narrow,cell(row,key)),limit),beneath(more,limit,key,narrow))
+
+def below(limit: Value, table: Value, key: Nat, narrow: Bool) -> Value:
+  match limit table:
+    case Good{Word{n}} Good{Table{xs}}:
+      bit(beneath(xs,n,key,narrow))
+    case _ _:
+      Fault{}
+
+# Every cell of an i32 column is a 32-bit pattern. This holds for each
+# table in memory, but a list of naturals can also hold larger cells.
+def short_column(xs: List<&2,List<&2,Nat>>, +key: Nat) -> Bool:
+  match xs:
+    case Nil{}:
+      True{}
+    case row <> more:
+      +x = link(True{},cell(row,key))
+      Bool.and(Nat.is_eq(link(True{},B.low(32n,x)),x),short_column(more,key))
+
+def short_cells(table: Value, key: Nat) -> Value:
+  match table:
+    case Good{Table{xs}}:
+      bit(short_column(xs,key))
+    case _:
+      Fault{}
+
 # A link may name any row of the target, in either direction. Only a
 # negative link has no row.
 def targets(xs: List<&2,List<&2,Nat>>, +key: Nat, +narrow: Bool, +limit: Nat) -> Bool:
@@ -1194,6 +1273,30 @@ def follow(n: Nat, +xs: List<&2,List<&2,Nat>>, +key: Nat, +narrow: Bool,
       Bool.pick(Value,stops(gate,Z.compare(i,0n)),word(i),
         within(Nat.is_lt(i,rows(xs)),Bool.pick(Value,follows(row_gate(gate),i,row),
           follow(k,xs,key,narrow,gate,link(narrow,cell(row,key))),word(i))))
+
+# Whether an ordered search has yet to reach its limit. The other form
+# looks for the limit itself.
+def ahead(below: Bool, +limit: Nat, +i: Nat) -> Bool:
+  Bool.and(Cmp.is_ge(Z.compare(i,0n)),
+    Bool.pick(Bool,below,Cmp.is_lt(Z.compare(i,limit)),Nat.is_ne(i,limit)))
+
+# Search a linked list with one index trailing behind. The answer is the
+# row before the stop and the stop itself, either of which can be
+# negative. A cycle or a missing row has no result.
+def trail_from(n: Nat, +xs: List<&2,List<&2,Nat>>, +key: Nat, +below: Bool, +limit: Nat,
+               +previous: Atom, +i: Nat) -> Value:
+  match n:
+    case 0n: Fault{}
+    case 1n+k:
+      Bool.pick(Value,ahead(below,limit,i),
+        within(Nat.is_lt(i,rows(xs)),trail_from(k,xs,key,below,limit,Word{i},cell(row_at(xs,i),key))),
+        Good{Pair{previous,Word{i}}})
+
+def trail(table: Value, key: Nat, below: Bool, limit: Value, previous: Value, start: Value) -> Value:
+  match table limit previous start:
+    case Good{Table{+xs}} Good{Word{x}} Good{p} Good{Word{i}}:
+      trail_from(1n+rows(xs),xs,key,below,x,p,i)
+    case _ _ _ _: Fault{}
 
 def path_end(start: Value, table: Value, key: Nat, narrow: Bool, gate: Gate) -> Value:
   match start table:
@@ -1710,11 +1813,13 @@ def debit(policy: Policy, negative: Bool, a: Nat, b: Nat) -> Value:
       subtract(p, a, b)
 
 def multiply(width: Nat, a: Nat, b: Nat) -> Nat:
-  match a:
-    case 0n:
+  match a b:
+    case 0n _:
       0n
-    case 1n+i:
-      Nat.mod(Nat.mul(1n+i,b),Z.weight(width))
+    case 1n+i 0n:
+      0n
+    case 1n+i 1n+j:
+      Nat.mod(Nat.mul(1n+i,1n+j),Z.weight(width))
 
 # Keep an immediate as a short bit vector until the variable operand
 # is available. Hash.literal_product proves the same modular product.
@@ -1976,6 +2081,18 @@ def with_flags(op: Op, a: Nat, xs: List<&2,Bool>) -> Value:
       Good{Flags{B.intersect(B.digits(32n,a),B.truncate(32n,xs))}}
     case BitOr{32n}:
       Good{Flags{B.union(B.digits(32n,a),B.truncate(32n,xs))}}
+    case BitXor{8n}:
+      word(B.value(B.xor(B.digits(8n,a),B.truncate(8n,xs))))
+    case BitXor{16n}:
+      word(B.value(B.xor(B.digits(16n,a),B.truncate(16n,xs))))
+    case SignedLt32{}:
+      bit(B.signed_below(B.digits(32n,a),B.truncate(32n,xs),False{}))
+    case SignedLe32{}:
+      bit(B.signed_below(B.digits(32n,a),B.truncate(32n,xs),True{}))
+    case SignedGt32{}:
+      bit(Bool.not(B.signed_below(B.digits(32n,a),B.truncate(32n,xs),True{})))
+    case SignedGe32{}:
+      bit(Bool.not(B.signed_below(B.digits(32n,a),B.truncate(32n,xs),False{})))
     case Multiply{32n}:
       Good{Flags{B.digits(32n,by_literal(32n,a,xs))}}
     case Multiply{64n}:
@@ -2150,6 +2267,11 @@ def boundary_action(op: Op,low: Bool,k: Nat,v: Atom) -> Value:
         case Word{64n}: bit(B.fits_below(63n,6n,B.endpoint(low,k)))
         case value: Bool.pick(Value,low,against_zero(Good{value},SignedLt{},k),Fault{})
     case BitAnd{width}: combine(Good{v},BitAnd{width},B.endpoint(low,k))
+    # The literal can also be the value that a call returned.
+    case Eq{}:
+      match v:
+        case Word{x}: Bool.pick(Value,low,bit(negative_equal(k,x)),Fault{})
+        case _: Fault{}
     case other:
       match low:
         case True{}: against_zero(Good{v},other,k)

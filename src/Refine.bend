@@ -62,6 +62,14 @@ def chain(a: S.Value, b: S.Value, +table: S.Value, +key: Nat, +narrow: Bool,
       %p : Refines(S.check_path(S.Good{x},table,key,narrow,gate),S.check_path(_,table,key,narrow,gate))
       refl(S.check_path(S.Good{x},table,key,narrow,gate))
 
+def below(a: S.Value, b: S.Value, +table: S.Value, +key: Nat, +narrow: Bool, p: Refines(a,b)) ->
+  Refines(S.below(a,table,key,narrow),S.below(b,table,key,narrow)):
+  match a:
+    case S.Fault{}: Unit{}
+    case S.Good{x}:
+      %p : Refines(S.below(S.Good{x},table,key,narrow),S.below(_,table,key,narrow))
+      refl(S.below(S.Good{x},table,key,narrow))
+
 def follow(a: S.Value, b: S.Value, +table: S.Value, +key: Nat, +narrow: Bool,
            +gate: S.Gate, p: Refines(a,b)) ->
   Refines(S.path_end(a,table,key,narrow,gate),S.path_end(b,table,key,narrow,gate)):
@@ -699,10 +707,15 @@ def execute_simulation(e, env, m):
     case G.Follow{record, field, key, narrow, gate, start}:
       follow(G.execute(start,env,S.Exact{}),G.execute(start,env,S.Modulo{m}),
              S.member(G.lookup(env,record),field),key,narrow,gate,execute_simulation(start,env,m))
+    case G.Trail{record, field, key, below, limit, previous, at}:
+      refl(S.trail(S.member(G.lookup(env,record),field),key,below,G.lookup(env,limit),G.lookup(env,previous),G.lookup(env,at)))
     case G.OpenTable{record, field, target, other}:
       refl(S.open_table(S.member(G.lookup(env,record),field),S.member(G.lookup(env,target),other)))
     case G.Earlier{record, field, key, narrow}:
       refl(S.earlier(S.member(G.lookup(env,record),field),key,narrow))
+    case G.Below{record, field, key, narrow, limit}:
+      below(G.execute(limit,env,S.Exact{}),G.execute(limit,env,S.Modulo{m}),
+            S.member(G.lookup(env,record),field),key,narrow,execute_simulation(limit,env,m))
     case G.RowsWithin{record, field, key, narrow, target, other}:
       refl(S.rows_within(S.member(G.lookup(env,record),field),key,narrow,S.member(G.lookup(env,target),other)))
     case G.ChildLists{record, field, first, next, others}:
@@ -713,6 +726,8 @@ def execute_simulation(e, env, m):
     case G.ValidViews{record, field, lo, hi, bytes}:
       +x = G.lookup(env,record)
       refl(S.valid_views(S.member(x,field),lo,hi,S.member(x,bytes)))
+    case G.ShortCells{record, field, key}:
+      refl(S.short_cells(S.member(G.lookup(env,record),field),key))
     case G.Reaches{record, field, routes, last, start, depth}:
       refl(S.reaches(G.lookup(env,record),field,routes,last,G.lookup(env,start),G.level(env,depth)))
     case G.Ends{record, field, routes, start}:
@@ -739,6 +754,8 @@ def execute_simulation(e, env, m):
       +owner = G.lookup(env,record)
       refl(S.ranked_image(shape,arrays,S.member(owner,nodes),S.member(owner,types),G.lookup(env,key)))
     case G.Walk{record, field, slot, test, stop, found, step, finish}:
+      Unit{}
+    case G.Passes{record, extent, field, slot, test, step, next}:
       Unit{}
     case G.Span{source,slot,stop,found,finish}:
       Unit{}
@@ -785,6 +802,8 @@ def execute_simulation(e, env, m):
     case G.ShortFold{owner,cursor,acc,tmp,gate,step}:
       Unit{}
     case G.Fold{owner,cursor,acc,tmp,gate,step}:
+      Unit{}
+    case G.Relay{owner,source,field,cursor,tmp,gate,step}:
       Unit{}
     case G.SignedShr{x, y}:
       strict(~S.shr_signed, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
@@ -849,6 +868,13 @@ def execute_simulation(e, env, m):
       unary(~S.wrap_i8, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
     case G.WrapI16{x}:
       unary(~S.wrap_i16, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
+    case G.Widen8{x}:
+      unary(~S.widen8, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
+    case G.CastInt{+k, x}:
+      +v = G.execute(x,env,S.Exact{})
+      +w = G.execute(x,env,S.Modulo{m})
+      filtered(S.fits_int(k,v), S.apply(~S.int_low,S.word(1n+k),v), S.apply(~S.int_low,S.word(1n+k),w),
+        strict(~S.int_low,S.word(1n+k),S.word(1n+k),v,w,{==},execute_simulation(x,env,m)))
     case G.Widen16{x}:
       unary(~S.widen16, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
     case G.Cast32{x}:
@@ -918,6 +944,8 @@ def execute_simulation(e, env, m):
       strict(~S.resize, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
              G.execute(y, env, S.Exact{}), G.execute(y, env, S.Modulo{m}),
              execute_simulation(x, env, m), execute_simulation(y, env, m))
+    case G.Clear{x}:
+      unary(~S.clear, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
     case G.Linked{x, y}:
       strict(~S.listed, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
              G.execute(y, env, S.Exact{}), G.execute(y, env, S.Modulo{m}),

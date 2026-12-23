@@ -1,6 +1,7 @@
 """Exercise only regression scheduling and reporting, without generating proof results."""
 
 import json
+import multiprocessing
 import os
 from pathlib import Path
 import subprocess
@@ -29,30 +30,36 @@ class ExampleRuntime(unittest.TestCase):
             return done
 
     def test_bounded_overlap_and_ordered_followups(self):
-        owner = threading.current_thread()
-        start = threading.Barrier(2, timeout=10)
-        release = threading.Event()
-        finished = []
-        workers = set()
+        # Workers are forked, so they report through a file and shared locks.
+        owner = os.getpid()
+        start = multiprocessing.Barrier(2, timeout=10)
+        release = multiprocessing.Event()
 
         def runtime(name, folder):
             self.assertEqual(folder, Path(name))
-            workers.add(threading.current_thread())
             if name in ("first", "second"):
                 start.wait()
             if name == "first":
                 self.assertTrue(release.wait(10))
-            finished.append(name)
+            with open(log, "ab", buffering=0) as stream:
+                stream.write(f"{os.getpid()} {name}\n".encode())
             if name == "second":
                 release.set()
 
-        def followup(work, folder):
-            self.assertIs(threading.current_thread(), owner)
-            self.assertCountEqual(finished, self.names)
+        def finished():
+            return [line.split()[1] for line in log.read_text().splitlines()]
 
-        done = self.examples(2, runtime, cases=(("second", followup), ("first", followup)))
-        self.assertEqual(len(workers), 2)
-        self.assertLess(finished.index("second"), finished.index("first"))
+        def followup(work, folder):
+            self.assertEqual(os.getpid(), owner)
+            self.assertCountEqual(finished(), self.names)
+
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "log"
+            done = self.examples(2, runtime, cases=(("second", followup), ("first", followup)))
+            workers = {line.split()[0] for line in log.read_text().splitlines()}
+            self.assertEqual(len(workers), 2)
+            self.assertNotIn(str(owner), workers)
+            self.assertLess(finished().index("second"), finished().index("first"))
         self.assertEqual(done, ["compiler_runtime:first", "compiler_runtime:second", "compiler_runtime:third",
                                 "followup:second", "followup:first"])
 

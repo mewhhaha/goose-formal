@@ -11,9 +11,10 @@ def checked(+xs: List<&2,List<&2,Nat>>, +i: Nat, +k: Nat, +v: Nat) ->
   Equal.sym(S.Value,S.set_row(xs,i,k,v),S.within(Nat.is_lt(i,S.rows(xs)),S.table(S.replaced(xs,i,k,v))),K.edit(xs,i,k,v))
 
 # The new table when the store finds its row. Its value can still fault.
-def written(xs: List<&2,List<&2,Nat>>, i: Nat, k: Nat, v: S.Value) -> S.Value:
+def written(+xs: List<&2,List<&2,Nat>>, i: Nat, k: Nat, v: S.Value) -> S.Value:
   match v:
     case S.Good{S.Word{x}}: S.table(S.replaced(xs,i,k,x))
+    case S.Good{S.Limit{True{},0n}}: S.table(S.replaced(xs,i,k,S.all_ones(xs)))
     case S.Good{S.Limit{a,b}}: S.table(S.replaced(xs,i,k,B.boundary(a,b)))
     case S.Good{S.Power{a}}: S.table(S.replaced(xs,i,k,Z.weight(a)))
     case S.Good{S.Flags{a}}: S.table(S.replaced(xs,i,k,B.value(a)))
@@ -61,7 +62,9 @@ def stored(+xs: List<&2,List<&2,Nat>>, +i: Nat, +k: Nat, +v: S.Value) ->
    S.apply(~S.revise,S.table(xs),S.apply(~S.pair,S.word(i),S.apply(~S.pair,S.word(k),v))) : S.Value}:
   match v:
     case S.Good{S.Word{x}}: checked(xs,i,k,x)
-    case S.Good{S.Limit{a,b}}: checked(xs,i,k,B.boundary(a,b))
+    case S.Good{S.Limit{True{},0n}}: checked(xs,i,k,S.all_ones(xs))
+    case S.Good{S.Limit{True{},1n+b}}: checked(xs,i,k,B.boundary(True{},1n+b))
+    case S.Good{S.Limit{False{},b}}: checked(xs,i,k,B.boundary(False{},b))
     case S.Good{S.Power{a}}: checked(xs,i,k,Z.weight(a))
     case S.Good{S.Flags{a}}: checked(xs,i,k,B.value(a))
     case S.Good{S.Pair{S.Flags{a},S.Bit{a2}}}: absent(Nat.is_lt(i,S.rows(xs)))

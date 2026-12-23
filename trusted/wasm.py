@@ -11,7 +11,7 @@ import re
 
 from . import procedure
 from .capture import (called_queries, chain, leaves, limited_queries, nested_entry, nested_queries,
-                      projected_records, row)
+                      output_bytes, packed_bytes, projected_records, row, value_positions)
 from .layout import (APPEND_SIGNATURE, PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
                      initialized_output, output_imports, saves_page_mark, scan_binding, skip_body)
 from .obligations import offset_cases
@@ -60,7 +60,7 @@ def locate(ir, function, source, indices, module):
 
 
 PLAIN = {
-    0x00: "Unreachable", 0x0f: "ReturnOne", 0x87: "ShrS64",
+    0x00: "Unreachable", 0x0f: "ReturnOne", 0x87: "ShrS64", 0x75: "ShrS32",
     0x1b: "Select", 0x80: "DivU64", 0x81: "RemS64", 0x82: "RemU64",
     0x1a: "Drop", 0x7a: "Ctz64", 0x7c: "Add64", 0x7e: "Mul64", 0x7f: "DivS64",
     0xbe: "From32", 0xbf: "From64", 0xbc: "To32", 0xbd: "To64", 0xb6: "Demote", 0xbb: "Promote",
@@ -362,8 +362,8 @@ def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=Fals
             if op == 0x7e and ops and ops[-1].startswith("W.Step{W.Get{"):
                 double = len(ops) >= 2 and ops[-2] == "W.Step{W.Const64{2n}"
                 view = "Double64{}" if double else "Product64{}"
-            elif op == 0x7e and loop:
-                # The guard multiplies a literal by a symbolic length.
+            elif op == 0x7e and (loop or ops[-2:] == ["W.Step{W.Count64{}", "W.Step{W.Shr64{}"]):
+                # A guard multiplies a literal by the length of a table.
                 view = "Product64{}"
             elif op == 0x7e and ops and ops[-1] == "W.Step{W.Const64{1n}" and (
                     len(ops) < 2 or ops[-2] != "W.Step{W.Extend32{}"):
@@ -621,7 +621,7 @@ class Target:
         parameters = capture.parameters
         memory_import = "import ./Memory.bend as Memory\n" if capture.memory else ""
         names = [f"p{i}" for i in range(len(parameters))]
-        params = [f"{name}: {capture.param_type(ty)}" for name, ty in zip(names, parameters)]
+        params = [f"{name}: {capture.param_type(i)}" for i, name in enumerate(names)]
         args = ", ".join(names)
         locals_ = "W.EmptyPages{}" if self.metadata.get("empty_pages") else "W.BaseLocals{}"
         for entry in self.metadata.get("output_globals", []):
@@ -641,10 +641,11 @@ class Target:
         slots = {}
         for index, layout in enumerate(capture.records):
             writable = ((not capture.results or capture.receiver is not None) and not capture.emission and not capture.evidence["functions"][0].get("guarded_push")
-                        and not (capture.link and index == 0) and (capture.revision is None or capture.slice_edit)
+                        and not capture.writer and not (capture.link and index == 0) and (capture.revision is None or capture.slice_edit)
                         and capture.receiver in (None, index) and (not capture.stores or index in capture.stores)
                         and not layout["name"].startswith("const "))
-            cells = "W.Unknown{}"
+            cells = inner = "W.Unknown{}"
+            stored = None
             for i, field in reversed(list(enumerate(leaves(layout), first))):
                 if table := field.get("table"):
                     columns = column_slots(table["columns"])
@@ -654,20 +655,23 @@ class Target:
                             columns = f"W.Batch{{{count}n, {columns}}}"
                         if count:
                             columns = f"W.Reserved{{{columns}}}"
+                    elif capture.rebuild:
+                        if field["ordinal"] != capture.rebuild["extent"]:
+                            columns = f"W.Growable{{{field['offset']}n, {columns}}}"
                     elif table.get("append"):
                         if count := self.metadata.get("reserved_rows"):
                             columns = f"W.Batch{{{count}n, {columns}}}"
                         columns = f"W.Reserved{{{columns}}}"
                     elif table.get("grow"):
                         columns = f"W.Growable{{{field['offset']}n, {columns}}}"
-                    elif capture.slice_edit or index in capture.stores or field["ordinal"] in (capture.keyed or ()):
+                    elif capture.slice_edit or capture.rewrites or index in capture.stores or field["ordinal"] in (capture.keyed or ()):
                         if table.get("push"):
                             arena = "True" if self.metadata["push_arena"] else "False"
                             columns = columns.replace("W.Unknown{}", f"W.Append{{W.Spare{{{arena}{{}}}}}}")
                         columns = f"W.SliceAt{{{field['offset']}n, {columns}}}"
                     elif capture.revision is not None and field["ordinal"] != capture.revision:
                         columns = f"W.ReadOnly{{{columns}}}"
-                    if table["row"] == 6:
+                    if packed_bytes(table):
                         params[i] = "+" + params[i]
                         slot = f"W.Packed{{data{i}, S.count(p{i}), p{i}}}"
                     else:
@@ -679,10 +683,16 @@ class Target:
                 else:
                     tag = {1: "Flag", 4: "Full32", 8: "Full32", 6: "Small", 5: "Long", 9: "Long"}[field["type"]]
                     slot = f"W.{tag}{{p{i}}}"
-                if not writable:
+                if "reference" in field:
+                    stored = field["reference"]["offset"]
+                    inner = f"W.Cell{{{field['offset']}n, {slot}, {inner}}}"
+                elif not writable:
                     cells = f"W.Cell{{{field['offset']}n, {slot}, {cells}}}"
                 else:
                     cells = f"W.Entry{{{field['offset']}n, {field['ordinal']}n, {slot}, {cells}}}"
+            if stored is not None:
+                expect(not writable, "stored reference in a written record")
+                cells = f"W.Cell{{{stored}n, W.Record{{inner{index}, 0n, {inner}}}, {cells}}}"
             shape = "Mutable" if writable else "Record"
             base = capture.record_pointers[index]
             address = f"W.{shape}{{{base}, 0n, {cells}}}"
@@ -695,10 +705,9 @@ class Target:
                 continue
             if capture.row_argument and t == capture.row_argument["id"]:
                 slot = f"W.RowArgument{{{capture.tables[0]['stride']}n, p{i}}}"
-            elif t in capture.slice_tables:
+            elif table := capture.slice_input(i, t):
                 names.append(f"ptr{i}")
                 params.append(f"ptr{i}: Nat")
-                table = capture.slice_tables[t]
                 slot = f"W.Rows{{ptr{i}, {table['stride']}n, {column_slots(table['columns'])}, p{i}}}"
             elif t == 12:
                 names.append(f"ptr{i}")
@@ -711,7 +720,7 @@ class Target:
             else:
                 tag = {1: "Flag", 2: "Signed8", 3: "Signed16", 4: "Full32",
                        6: "Small", 7: "Half", 8: "Full32", 10: "Float32", 11: "Float64"}.get(t, "Long")
-                if (capture.writer or capture.counter_loop) and t in (5, 9):
+                if (capture.writer and not capture.projected or capture.counter_loop) and t in (5, 9):
                     tag = "Wide"
                 value = f"p{i}"
                 if ((capture.arithmetic and t in (5, 9)) or
@@ -722,7 +731,7 @@ class Target:
             if capture.writer and i == 0 and capture.writer.get("record"):
                 images = packed_images(self.metadata.get("growth_images", []))
                 slot = f"W.Rows{{ptr0, {capture.writer['growth']}n, {images}, p0}}"
-            elif capture.writer and i == 0:
+            elif i == capture.output_input:
                 image = "W.Unknown{}"
                 if data := self.metadata.get("static_data"):
                     a = data["address"]
@@ -733,7 +742,7 @@ class Target:
                 for pos in self.metadata.get("spare_lengths", []):
                     count = f"S.count(p{pos})"
                     amount = f"Nat.add({amount}, {count})" if amount else count
-                slot = f"W.Output{{ptr0, p0, {amount or '0n'}, {image}}}"
+                slot = f"W.Output{{ptr{i}, p{i}, {amount or '0n'}, {image}}}"
             if capture.reference and i == 0:
                 slot = "W.Ref{record, ptr0, p0, p1}"
             if capture.offset_ref and i == 1:
@@ -1094,6 +1103,12 @@ def writer_space(ir, functions, index=0):
                    "expected a whole input slice in a writer call")
             return inputs[arg["symbol"]]
 
+        def lengths_of(args):
+            """The bytes of all literals, and the slices of unknown length."""
+            literals = [a for a in args if a["kind"] == 14]
+            return (sum(len(output_bytes(ir["tokens"][a["token"]]["text"])) for a in literals),
+                    [length_of(a) for a in args if a["kind"] != 14])
+
         def amount(stmt):
             expect(stmt["kind"] == 20, "expected writer call")
             if stmt["id"] in suffixes:
@@ -1103,12 +1118,13 @@ def writer_space(ir, functions, index=0):
             if target["flags"] & 64:
                 ty = ir["types"][args[1]["type_id"]]
                 if ty["kind"] == 6:
-                    return 0, [length_of(args[1])]
+                    return lengths_of([args[1]])
                 # For format this is the width of its integer in bits. No
                 # decimal text is longer.
                 return (1 if ty["id"] == 6 else ty["count"]), []
             added, used = reservation(target["node"])
-            return added, [length_of(args[i]) for i in used]
+            fixed, lengths = lengths_of([args[i] for i in used])
+            return added + fixed, lengths
 
         def choice(index):
             n = nodes[index]
@@ -1161,8 +1177,12 @@ def scratch_literal(size):
     return f"{size}n" if size < 256 else f"W.number({groups(size)})"
 
 
-def frame_reservation(bodies, main):
-    """Sum simultaneously live frames. Siblings reuse the callee region."""
+def frame_peaks(bodies, main, least=0):
+    """Each body's own frame, and its simultaneously live frames in total.
+
+    Siblings reuse the callee region. A body that touches the scratch
+    pointer counts for the least size, with or without a known prologue.
+    """
     prologue = re.compile(r"W\.Step\{W\.ReadFrame\{\},W\.Step\{W\.Tee\{[0-9]+n\},"
                           r"W\.Step\{W\.(?:Small32\{([0-9]+)n\},W\.Step\{W\.Add32\{\},"
                           r"|FrameAdd\{W\.Groups\{([0-9]+)n,([0-9]+)n\}\},)")
@@ -1173,7 +1193,7 @@ def frame_reservation(bodies, main):
             return int(small)
         return frame_amount(int(low), int(high))
 
-    sizes = {}
+    own, sizes = {}, {}
     active = set()
 
     def peak(index):
@@ -1182,14 +1202,20 @@ def frame_reservation(bodies, main):
         expect(index not in active, "recursive scratch reservation")
         active.add(index)
         code = "".join(bodies[index].code.split())
-        local = max(map(amount, prologue.findall(code)), default=0)
+        framed = least if re.search(r"W\.(?:Read|Write)Frame\{\}", code) else 0
+        local = own[index] = max([framed, *map(amount, prologue.findall(code))])
         calls = set(map(int, re.findall(r"callee([0-9]+)\(\)", code)))
         child = max(map(peak, calls), default=0)
         active.remove(index)
         sizes[index] = local + child
         return sizes[index]
 
-    return max(48, peak(main))
+    peak(main)
+    return own, sizes
+
+
+def frame_reservation(bodies, main):
+    return max(48, frame_peaks(bodies, main)[1][main])
 
 
 def decode(ir, captured, source, indices, module):
@@ -1199,7 +1225,7 @@ def decode(ir, captured, source, indices, module):
            or captured.results in ([i, 1] for i in range(2, 12)), "unsupported result signature")
     functions = captured.evidence["functions"]
     returned_slice = captured.returns_view and len(captured.results) == 1 and not captured.product
-    buffers = captured.parameters.count(12) + sum(t["row"] == 6 for t in captured.tables.values())
+    buffers = captured.parameters.count(12) + sum(packed_bytes(t) for t in captured.tables.values())
     reader, meta = locate(ir, functions[0], source, indices, module)
     main = meta["function_index"]
     search = functions[0].get("descent")
@@ -1315,8 +1341,8 @@ def decode(ir, captured, source, indices, module):
         if any(t["id"] in strings and t["text"] != '""' for t in captured.evidence["tokens"]):
             tag = (captured.results == [5] and captured.projected and buffers == 1
                    and not captured.link and not captured.emission and not captured.product)
-            expect((captured.results == [1] or tag or returned_slice)
-                   and not captured.writer and not captured.globals
+            expect((captured.results == [1] or tag or returned_slice or captured.writer and captured.projected)
+                   and not captured.globals
                    and not captured.reference and captured.revision is None,
                    "static views require a read-only predicate, i64 tag or byte view")
             images.views = set()
@@ -1415,12 +1441,12 @@ def decode(ir, captured, source, indices, module):
             expect(not lengths and spare == room, "unsupported byte reservation")
         if emission.get("procedure"):
             meta["procedure"] = procedure.plan(captured, bodies, located, indices, main,
-                                               lambda index: writer_space(ir, functions, index))
+                                               lambda index: writer_space(ir, functions, index), frame_peaks(bodies, main, 48))
             meta["spare_bytes"] = meta["procedure"]["room"]
         else:
             meta["spare_bytes"] = sum(spaces) if "calls" in emission else emission["capacity"]
     for i, table in captured.tables.items():
-        if table.get("append"):
+        if table.get("append") and not captured.rebuild:
             if emission and emission.get("procedure"):
                 continue
             if emission and captured.fields[i]["ordinal"] == emission.get("locals"):
@@ -1442,6 +1468,9 @@ def decode(ir, captured, source, indices, module):
         # on each actual payload write and both final header values.
         spare, lengths = writer_space(ir, functions)
         if lengths:
+            if captured.projected:
+                # Name the inputs. They list the fields of all records first.
+                lengths = [len(captured.fields) + value_positions(functions[0]).index(i) for i in lengths]
             meta["spare_lengths"] = lengths
         if images.ranges:
             expect(len(images.ranges) == 1, "expected one static byte range")

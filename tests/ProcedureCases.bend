@@ -1,0 +1,145 @@
+import Base
+import ./Semantics.bend as S
+import ./Wasm.bend as W
+
+# Compiled bodies that the procedure runner has to refuse, next to the
+# honest form of each. Every body here is valid Wasm. A runner that
+# accepts a refused one would return a value that memory does not hold.
+
+def steps(xs: List<&2,W.Instr>, tail: W.Code) -> W.Code:
+  match xs:
+    case Nil{}: tail
+    case x <> rest: W.Step{x,steps(rest,tail)}
+
+def alone(xs: List<&2,W.Instr>) -> W.Code:
+  steps(xs,W.End{})
+
+def receiver(fields: W.Slot) -> W.Locals:
+  W.SetAt{0n,W.Record{1000n,0n,fields},W.BaseLocals{}}
+
+def kept(n: Nat) -> W.Plan:
+  W.Switch{W.Scalars{},W.Keep{n,W.Arrived{}}}
+
+def numbers(header: Nat, data: Nat) -> W.Slot:
+  W.Header{header,W.Rows{data,8n,W.Column{0n,0n,W.Word{},W.Unknown{}},[[42n]]}}
+
+def bytes() -> W.Slot:
+  W.Header{2000n,W.Packed{3000n,0n,Nil{}}}
+
+def number(n: Nat) -> W.Slot:
+  W.Cell{0n,W.Long{n},W.Unknown{}}
+
+# A pointer to a row is not a pointer to the record. The store must not
+# read the row's column as a field after the part is closed.
+def row_store() -> W.Code:
+  alone([W.Get{0n},W.Small32{8n},W.Add32{},W.Load32{0n},W.Load64{},W.Wrap64{},W.Const64{0n},W.Wrap64{},W.Small32{3n},W.Shl32{},
+    W.Add32{},W.Set{1n},W.Get{0n},W.Small32{12n},W.Add32{},W.Get{1n},W.Load64{},W.Store64{}])
+
+def with_table(rest: W.Slot) -> W.Locals:
+  receiver(W.Cell{0n,W.Long{7n},W.Cell{8n,numbers(2000n,3000n),rest}})
+
+def row_pointer(plan: W.Plan) -> S.Value:
+  W.run_procedure(0n,row_store(),with_table(W.Cell{12n,W.Long{0n},W.Unknown{}}),0n,plan,[0n,1n,2n],8n,0n)
+
+def row_pointer_refused() ->
+  {row_pointer(W.Switch{W.Scalars{},W.Keep{12n,kept(6n)}}) == S.Fault{} : S.Value}:
+  {==}
+
+def row_pointer_honest() ->
+  {row_pointer(kept(18n)) ==
+    S.Good{S.Field{0n,S.Word{7n},S.Field{1n,S.Table{[[42n]]},S.Field{2n,S.Word{42n},S.EmptyRecord{}}}}} : S.Value}:
+  {==}
+
+# The same pointer must not reach a callee as its record.
+def store_nine() -> W.Code:
+  alone([W.Get{0n},W.Const64{9n},W.Store64{}])
+
+def lent_row(body: W.Code, kept_first: Nat) -> S.Value:
+  W.run_procedure(1n,body,with_table(W.Unknown{}),0n,
+    W.Switch{W.Scalars{},W.Keep{kept_first,W.LendWhole{[0n,8n],[0n,1n],[0n,0n],0n,kept(3n),W.Arrived{}}}},[0n,1n],8n,0n)
+
+def lent_row_refused() ->
+  {lent_row(steps([W.Get{0n},W.Small32{8n},W.Add32{},W.Load32{0n},W.Load64{},W.Wrap64{},W.Const64{0n},W.Wrap64{},W.Small32{3n},
+    W.Shl32{},W.Add32{}],W.Call{W.Groups{0n,0n},1n,store_nine(),W.End{}}),11n) == S.Fault{} : S.Value}:
+  {==}
+
+def lent_record_honest() ->
+  {W.run_procedure(1n,W.Step{W.Get{0n},W.Call{W.Groups{0n,0n},1n,store_nine(),W.End{}}},
+    receiver(W.Cell{0n,W.Long{7n},W.Cell{8n,bytes(),W.Unknown{}}}),0n,
+    W.Switch{W.Buffer{},W.Keep{1n,W.LendWhole{[0n],[0n],[0n],0n,kept(3n),W.Arrived{}}}},[0n,1n],8n,0n) ==
+    S.Good{S.Field{0n,S.Word{9n},S.Field{1n,S.Buffer{[],[]},S.EmptyRecord{}}}} : S.Value}:
+  {==}
+
+# A block in the callee ends with a number on its stack. A branch out of
+# it, or its end, must not lose that number.
+def leaves(inside: W.Code) -> W.Code:
+  W.Step{W.Const64{9n},W.Block{inside,W.End{}}}
+
+def lent_block(inside: W.Code, plan: W.Plan) -> S.Value:
+  W.run_procedure(1n,
+    W.Block{W.Step{W.Const64{5n},W.Step{W.Get{0n},W.Call{W.Groups{0n,0n},1n,leaves(inside),alone([W.Set{1n},W.Br{0n}])}}},
+      alone([W.Get{0n},W.Get{1n},W.Store64{}])},
+    receiver(number(7n)),0n,
+    W.Within{W.Switch{W.Scalars{},W.Keep{2n,W.LendWhole{[0n],[0n],[0n],0n,plan,kept(2n)}}},kept(3n)},[0n],1n,0n)
+
+def lent_block_refused() ->
+  {lent_block(W.Block{alone([W.Br{1n}]),W.End{}},
+    W.Switch{W.Scalars{},W.Keep{1n,W.Within{W.Keep{1n,W.Arrived{}},W.Arrived{}}}}) == S.Fault{} : S.Value}:
+  {==}
+
+# The 5 below an entered block is still there after its end.
+def entered_honest() ->
+  {W.run_procedure(0n,
+    W.Step{W.Const64{5n},W.Block{alone([W.Get{0n},W.Const64{9n},W.Store64{}]),alone([W.Set{1n},W.Get{0n},W.Get{1n},W.Store64{}])}},
+    receiver(number(7n)),0n,
+    W.Switch{W.Scalars{},W.Keep{1n,W.Within{W.Keep{3n,W.Arrived{}},W.Keep{4n,W.Arrived{}}}}},[0n],1n,0n) ==
+    S.Good{S.Field{0n,S.Word{5n},S.EmptyRecord{}}} : S.Value}:
+  {==}
+
+# The scratch buffer must not move while the part for a pop is open. The
+# second frame starts at 16 here, whichever part reads the global.
+def allocate() -> List<&2,W.Instr>:
+  [W.ReadFrame{},W.Tee{2n},W.Small32{16n},W.Add32{},W.WriteFrame{}]
+
+def pop() -> List<&2,W.Instr>:
+  [W.Get{0n},W.Small32{16n},W.Add32{},W.Load32{0n},W.Tee{5n},W.Load32{8n},W.Get{5n},W.Load32{8n},W.Load32{0n},W.Const64{8n},
+   W.Wrap64{},W.Sub32{},W.Store32{0n},W.Get{5n},W.Get{5n},W.Load32{4n},W.True32{},W.Sub32{},W.Store32{4n}]
+
+def emit() -> List<&2,W.Instr>:
+  [W.Get{3n},W.Small32{16n},W.Add32{},W.WriteFrame{},W.Get{2n},W.Small32{5n},W.StoreByte{},W.Get{3n},W.Small32{6n},W.StoreByte{},
+   W.Get{0n},W.Load32{0n},W.Tee{4n},W.Load32{8n},W.Tee{6n},W.Load32{0n},W.Get{2n},W.Small32{1n},W.Copy{},W.Get{6n},W.Get{6n},
+   W.Load32{0n},W.Const64{1n},W.Wrap64{},W.Add32{},W.Store32{0n},
+   W.Get{4n},W.Get{4n},W.Load32{4n},W.True32{},W.Add32{},W.Store32{4n},W.Get{2n},W.WriteFrame{}]
+
+def moved_frame(popped: Nat, last: Nat) -> S.Value:
+  W.run_procedure(0n,steps(allocate(),steps(pop(),steps([W.ReadFrame{},W.Set{3n}],alone(emit())))),
+    receiver(W.Cell{0n,bytes(),W.Cell{16n,numbers(4000n,5000n),W.Unknown{}}}),0n,
+    W.Switch{W.Buffer{},W.Keep{5n,W.Switch{W.Dropping{16n},W.Keep{popped,W.Switch{W.Buffer{},W.Keep{last,W.Arrived{}}}}}}},
+    [0n,1n],8n,48n)
+
+def moved_frame_refused() ->
+  {moved_frame(21n,34n) == S.Fault{} : S.Value}:
+  {==}
+
+def moved_frame_honest() ->
+  {moved_frame(19n,36n) == S.Good{S.Field{0n,S.Buffer{[5n],[]},S.Field{1n,S.Table{[]},S.EmptyRecord{}}}} : S.Value}:
+  {==}
+
+# The caller holds 48 bytes of scratch space when it calls a writer that
+# takes 48 more. The stated 96 bytes suffice and one less does not.
+def frames(limit: Nat) -> S.Value:
+  W.run_procedure(0n,
+    steps([W.ReadFrame{},W.Tee{2n},W.Small32{16n},W.Add32{},W.WriteFrame{},W.ReadFrame{},W.Tee{3n},W.Small32{32n},W.Add32{},
+      W.WriteFrame{},W.Get{0n},W.Load32{0n}],
+      W.Call{W.Groups{0n,0n},1n,alone([W.ReadFrame{},W.Tee{1n},W.Small32{48n},W.Add32{},W.WriteFrame{},W.Get{1n},W.WriteFrame{}]),
+        alone([W.Get{2n},W.WriteFrame{}])}),
+    receiver(W.Cell{0n,bytes(),W.Unknown{}}),0n,
+    W.Switch{W.Buffer{},W.Keep{12n,W.LendBytes{0n,W.Switch{W.Buffer{},W.Keep{2n,W.Arrived{}}}}}},[0n],8n,limit)
+
+def frames_refused() ->
+  {frames(95n) == S.Fault{} : S.Value}:
+  {==}
+
+def frames_honest() ->
+  {frames(96n) == S.Good{S.Field{0n,S.Buffer{[],[]},S.EmptyRecord{}}} : S.Value}:
+  {==}

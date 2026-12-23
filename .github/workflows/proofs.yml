@@ -125,6 +125,7 @@ jobs:
           python3 tests/check_calls.py
           python3 tests/direct_runs.py
           python3 tests/local_gate.py
+          python3 tests/workers.py
           python3 tools/ci_gate.py plan
       - *pins
       # Only runs on main can write a cache that other branches can read.
@@ -153,6 +154,8 @@ jobs:
         run: |
           python3 tools/ci_timing.py extractor make build/extract-wtime
           python3 tools/ci_timing.py smoke make wasm
+      - name: Check the memory model's laws and compare it with an engine
+        run: python3 tools/ci_timing.py flat-memory python3 tests/flat_memory.py
       - name: Record the tested tree
         id: tree
         run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"

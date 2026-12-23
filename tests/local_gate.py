@@ -5,6 +5,8 @@ from pathlib import Path
 import sys
 import tarfile
 import tempfile
+import threading
+from types import SimpleNamespace
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -66,13 +68,7 @@ class SharedVerdicts(unittest.TestCase):
         self.assertFalse((self.work / "outside").exists())
 
 
-class Parts(unittest.TestCase):
-    def test_parts_cover_every_shard_once(self):
-        lanes = dict(compiler=[f"compiler-{i}" for i in range(9)], regression=[f"regression-{i}" for i in range(11)])
-        for parts in (1, 3, 10, 25):
-            names = [name for part in range(1, parts + 1) for name in local_gate.split(lanes, part, parts)]
-            self.assertEqual(sorted(names), sorted(sum(lanes.values(), [])))
-
+class Results(unittest.TestCase):
     def test_results_need_a_complete_copy(self):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work) / "results"
@@ -82,6 +78,56 @@ class Parts(unittest.TestCase):
             self.assertEqual(list(local_gate.find(folder, "compiler-1")), [])
             (folder / name).write_bytes(b"resul")
             self.assertEqual(list(local_gate.find(folder, "compiler-1.")), [])
+
+
+class Machines(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.results = Path(temp.name)
+
+    def machine(self, token, stop=False):
+        gate = object.__new__(local_gate.Gate)
+        gate.args, gate.results, gate.token = SimpleNamespace(stop=stop, jobs=1), self.results, token
+        gate.settle, gate.here, gate.lock = 0, 0, threading.Lock()
+        gate.lanes = {"compiler": ["compiler-1", "compiler-2"], "regression": ["regression-core", "regression-examples-1"]}
+        gate.done = []
+
+        def shard(name):
+            gate.done.append(name)
+            local_gate.publish(self.results, f"{name}.", name.encode())
+            gate.here += 1
+
+        gate.shard = shard
+        return gate
+
+    def test_one_machine_runs_everything_with_examples_last(self):
+        gate = self.machine("a")
+        self.assertTrue(gate.share_work())
+        self.assertEqual(gate.done, ["regression-core", "compiler-1", "compiler-2", "regression-examples-1"])
+        self.assertEqual(list((self.results / "claims").iterdir()), [])
+
+    def test_a_claimed_shard_is_left_alone_and_examples_wait(self):
+        first, second = self.machine("a"), self.machine("b")
+        self.assertEqual([first.next()[0], second.next()[0], first.next()[0]],
+                         ["regression-core", "compiler-1", "compiler-2"])
+        self.assertEqual(second.next(), (None, True))
+        for name in ("compiler-1", "compiler-2"):
+            first.shard(name)
+        self.assertEqual(second.next(), ("regression-examples-1", True))
+
+    def test_an_abandoned_claim_expires(self):
+        self.assertTrue(self.machine("a").claim("compiler-1"))
+        self.assertFalse(self.machine("b").claim("compiler-1"))
+        (self.results / "claims/compiler-1.a").write_text("0")
+        self.assertTrue(self.machine("b").claim("compiler-1"))
+
+    def test_a_failure_ends_the_work_and_is_reported(self):
+        gate = self.machine("a")
+        (self.results / "compiler-1.failed.log").write_text("wrong proof")
+        self.assertFalse(gate.share_work())
+        self.assertNotIn("compiler-1", gate.done)
+        self.assertIn("regression-examples-1", gate.done)
 
 
 class QuickChecks(unittest.TestCase):
