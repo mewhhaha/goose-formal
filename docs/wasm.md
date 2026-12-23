@@ -1354,6 +1354,11 @@ caller must supply a cell disjoint from the slice. The
 [runtime test](../tests/byte_cursor.mjs) reads each input again through a
 `DataView`, with unaligned cells and inputs, and compares all bytes around both.
 
+[`cache_expect`](../examples/cache/expect/BACKEND.bend) compares a slice at
+that word with a second slice in an inlined loop, then stores the moved
+word. Each exit of the loop runs the rest of the function, so the theorem
+for one trip already ends in the function's two results.
+
 In [`cache_parse_uint`](../examples/cache/parse/BACKEND.bend) the word also
 drives a loop. The evaluator allows one trip per byte of the slice plus
 one, and faults if the loop needs more. [`driver_number`](../examples/driver/number/BACKEND.bend)
@@ -2233,8 +2238,13 @@ the changed bound, hash or link.
   arguments and the expansion of a cursor reference into slice and position.
   Even a pointer that the function never uses must occupy its ABI slot.
 - A valid instance is already available. Node.js checks module validity with
-  `WebAssembly.validate`. Parsing the sections and associating the selected
-  function with its body stay trusted. Gooxedo uses the compiler's reached
+  `WebAssembly.validate` after compilation. [Two readers](../trusted/binary.py)
+  parse the sections separately and must agree on imports, function types and
+  exports, globals, data, memory limits and the bytes of each body. Every body
+  that a proof or check reads is typed first with the validation algorithm of
+  the specification, also in a `--kernel-only` replay. [A test](../tests/binary.py) compares this
+  with Node on damaged modules. Both readers are Python and stay trusted, and
+  so does associating the selected function with its body. Gooxedo uses the compiler's reached
   function IDs in the [order used by cg_collect](https://github.com/mewhhaha/goose-to-wasm/blob/v2026.6-2/selfhost/codegen.goose).
   For receipts with archived source (format 7 onward), both replay
   modes read the declaration's `export` modifier independently and

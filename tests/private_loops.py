@@ -150,8 +150,16 @@ def pending():
         yield (f"W.run_lists({code(*steps)}, W.SetAt{{0n, {array('[[5n]]')}, W.BaseLocals{{}}}}, 0n, 0n)", result, "S.Value")
 
 
+def dropped():
+    """A call that faults must not count as one without an effect."""
+    record = "W.Mutable{0n, 0n, W.Entry{0n, 0n, W.Long{5n}, W.Unknown{}}}"
+    text = code(("Get", 0), ("Get", 1), ("Call", 9, 2)).replace("callee9()", code(("Get", 0), ("Get", 1), ("Store64",)))
+    yield (f"W.run_index({text}, W.SetAt{{1n, W.Long{{7n}}, W.SetAt{{0n, {record}, W.BaseLocals{{}}}}}}, 0n, Nil{{}})",
+           "S.Fault{}", "S.Value")
+
+
 def verify(library=ROOT / "src"):
-    cases = [case for group in (shortcut, stale, filled, unproved, layouts, pending) for case in group()]
+    cases = [case for group in (shortcut, stale, filled, unproved, layouts, pending, dropped) for case in group()]
     laws = "".join(f"def law{i}() -> {{{term} == {value} : {kind}}}:\n  {{==}}\n\n"
                    for i, (term, value, kind) in enumerate(cases))
     with tempfile.TemporaryDirectory() as work:

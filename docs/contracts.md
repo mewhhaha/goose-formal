@@ -190,6 +190,17 @@ limit, one trip per byte of the slice plus one. The
 length, then each full block as a little-endian word, and then one more
 word only if bytes are left. The condition is a nonnegative length.
 
+A position can also end a slice, as in `cache_expect`, which compares
+`text[pos..pos + literal.len]` with a literal. That end is an ordinary
+checked addition, because the emitted code adds 64-bit words. The same
+holds in a function whose body has a loop over a range, `for i in a..b`.
+In every other function `a..a + b` keeps the mathematical sum, which the
+slice check bounds. The [law](../examples/cache/expect/LAWS.bend) says
+that the answer is `true` exactly when the literal fits before the end of
+the text and its bytes are those at the position, and only then does the
+position move. The condition is a nonnegative position and literal length
+whose sum stays below 2^63.
+
 ## Signed arithmetic
 
 For [this Goose function](../examples/arithmetic/arithmetic.goose), the
