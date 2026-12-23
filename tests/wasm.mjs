@@ -32,6 +32,7 @@ import { scanPatch } from "./scan_patch.mjs";
 import { boundProven } from "./bound_proven.mjs";
 import { chooseRecord, scanFlags } from "./scan_flags.mjs";
 import { placed, recordPositions } from "./record_positions.mjs";
+import { byValue, recordValues } from "./record_values.mjs";
 import { byteCursor } from "./byte_cursor.mjs";
 import { cacheRound, typeHash } from "./cache_round.mjs";
 import { cellMasks, dirtyList, idleGrowth, innerRead, islandCount, liveCell, pairWrites } from "./pair_writes.mjs";
@@ -880,6 +881,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     }
     assert(bytes.equals(before));
   }
+} else if (byValue(name, signature)) {
+  recordValues(name, call, instance.exports.memory);
 } else if (placed(name, signature)) {
   recordPositions(name, call, instance.exports.memory);
 } else if (name === "choose" && signature.stores) {

@@ -1,0 +1,4 @@
+[
+  {"function": "heavy", "requires":
+    ["||", ["!", ["field", "it", "on"]], ["<", ["field", "it", "row"], ["len", ["field", "t", "rows"]]]]}
+]

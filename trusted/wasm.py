@@ -9,8 +9,8 @@ from itertools import product
 from pathlib import Path
 import re
 
-from .capture import (called_queries, chain, leaves, limited_queries, nested_entry, nested_queries,
-                      projected_records, row)
+from .capture import (by_value, called_queries, chain, leaves, limited_queries, nested_entry, nested_queries,
+                      projected_records, read_only, row)
 from .layout import (APPEND_SIGNATURE, PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
                      initialized_output, output_imports, saves_page_mark, scan_binding, skip_body)
 from .obligations import offset_cases
@@ -38,7 +38,8 @@ def locate(ir, function, source, indices, module):
                "unsupported Wasm32 cursor layout")
 
     for record in projected_records(function):
-        expect(ir["pointer_bytes"] == 4 and ir["types"][record["id"]]["size"] == 4,
+        expect(ir["pointer_bytes"] == 4
+               and ir["types"][record["id"]]["size"] == (record["bytes"] if by_value(record) else 4),
                "expected a Wasm32 record reference")
     if writer := function.get("writer"):
         expect(ir["pointer_bytes"] == 4 and ir["types"][writer["id"]]["size"] == 4
@@ -642,7 +643,7 @@ class Target:
             writable = ((not capture.results or capture.receiver is not None) and not capture.emission and not capture.evidence["functions"][0].get("guarded_push")
                         and not (capture.link and index == 0) and (capture.revision is None or capture.slice_edit)
                         and capture.receiver in (None, index) and (not capture.stores or index in capture.stores)
-                        and not layout["name"].startswith("const "))
+                        and not read_only(layout))
             cells = "W.Unknown{}"
             for i, field in reversed(list(enumerate(leaves(layout), first))):
                 if table := field.get("table"):

@@ -542,6 +542,9 @@ row. The caller supplies canonical scalar bit patterns in declaration
 order. These are ABI assumptions. The abstract input is a list of
 field values. Only the declared ordinals are observed.
 
+A record that is only read may be shared. Its address may be the one of
+another parameter or of a table row, and the function must not write.
+
 The [source projection](../trusted/capture.py) checks that the push
 uses the second parameter itself and that its record type matches the
 destination. The Wasm interpreter checks the source pointer, destination
