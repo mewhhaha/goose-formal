@@ -291,6 +291,9 @@ type Slot is Data:
   OutputBase{}
   OutputIndex{index: Nat}
   OutputCell{index: Nat}
+  # A call that still has to append its text, after these earlier bytes.
+  # Only W.field_writer and W.buffer_writer create and resolve one.
+  DeferredCall{body: Code, value: Nat, header: Nat, before: List<&2,Nat>, earlier: Slot}
   # Three positive signed LEB groups identify initialized module data.
   Image{lo: Nat, mid: Nat, hi: Nat, bytes: List<&2, Nat>}
   Static{lo: Nat, mid: Nat, hi: Nat}
@@ -1159,6 +1162,8 @@ def store64(stack: Stack, ls: Locals, state: State) -> Flow:
       write_cell(index,at,cols,8n,S.Scalar{x},ls,s,st)
     case Push{Long{x},Push{Frame{at},s}} Writing{sp,buf,ys,n,pos,cap,area}:
       stage(at,8n,S.Scalar{x},ls,s,Writing{sp,buf,ys,n,pos,cap,area})
+    case Push{Limit{True{},0n},Push{Frame{at},s}} Writing{sp,buf,ys,n,pos,cap,area}:
+      stage(at,8n,S.Ones{64n},ls,s,Writing{sp,buf,ys,n,pos,cap,area})
     case Push{Long{x},Push{Frontier{0n,8n},s}} Writing{sp,Nil{},Nil{},0n,0n,8n,Area{0n,mem,Building{8n,1n,layout,Column{0n,0n,Word{},Unknown{}},xs,Nil{},False{},Nil{}}}}:
       area : Workspace = Area{0n,mem,Building{8n,1n,layout,Unknown{},xs,[S.Scalar{x}],True{},Nil{}}}
       Run{ls,s,Writing{sp,Nil{},Nil{},0n,0n,8n,area}}
@@ -5307,6 +5312,185 @@ def field_result(code: Code,ls: Locals,m: Nat) -> S.Value:
 
 def field_const(+code: Code,ls: Locals,m: Nat) -> S.Value:
   Bool.pick(S.Value,Nat.is_le(56n,reservation(code)),field_result(code,ls,m),S.Fault{})
+
+# Lend the referenced byte array to one body. Every other field of the
+# record stays readable, and nothing in the record can be written.
+def lent(fields: Slot,room: Nat) -> Slot:
+  match fields:
+    case Cell{at,Header{h,Packed{p,n,xs}},rest}: Cell{at,Output{h,Nil{},room,Unknown{}},rest}
+    case Cell{at,value,rest}: Cell{at,value,lent(rest,room)}
+    case _: Unknown{}
+
+def lent_prefix(fields: Slot) -> List<&2,Nat>:
+  match fields:
+    case Cell{at,Header{h,Packed{p,n,xs}},rest}: xs
+    case Cell{at,value,rest}: lent_prefix(rest)
+    case _: Nil{}
+
+def field_receiver(record: Slot,room: Nat) -> Slot:
+  match record:
+    case Record{r,0n,cells}: Record{r,0n,lent(cells,room)}
+    case _: Unknown{}
+
+def field_prefix(record: Slot) -> List<&2,Nat>:
+  match record:
+    case Record{r,0n,cells}: lent_prefix(cells)
+    case _: Nil{}
+
+# Lengths and addresses read before a call are stale after it. Keep only
+# values that no append can change. This clears the locals of the body
+# that makes the call. undeferred, field_block and calls_apart exclude
+# every other place that could keep one.
+def lasting(value: Slot) -> Slot:
+  match value:
+    case Record{a,at,cells}: Record{a,at,cells}
+    case Output{h,xs,n,image}: Output{h,xs,n,image}
+    case Packed{p,n,xs}: Packed{p,n,xs}
+    case Long{x}: Long{x}
+    case Wide{x}: Wide{x}
+    case Full32{x}: Full32{x}
+    case Small{x}: Small{x}
+    case Flag{b}: Flag{b}
+    case _: Unknown{}
+
+def lasting_locals(ls: Locals) -> Locals:
+  match ls:
+    case SetAt{i,value,rest}: SetAt{i,lasting(value),lasting_locals(rest)}
+    case base: base
+
+# Set aside a called integer writer with the bytes published before it.
+# It gets 64 bytes of the remaining reservation. The caller continues
+# from the end of that text, so its space counts stay numbers however
+# long the text is.
+def field_defer(call: Slot,ls: Locals,i: Nat,j: Nat,+n: Nat,+cap: Nat) -> Flow:
+  +end = Nat.add(n,64n)
+  ok = Bool.and(Nat.is_eq(i,n),Bool.and(Nat.is_eq(j,n),Nat.is_le(end,cap)))
+  state : State = Writing{Saved{},Nil{},Nil{},0n,0n,Nat.sub(cap,end),Area{0n,BaseLocals{},call}}
+  Fork{ok,Run{lasting_locals(ls),EmptyStack{},state},Trap{}}
+
+def field_loop(body: Code,ptr: Nat,x: Nat,state: State,ls: Locals,normal: Flow) -> Flow:
+  match state:
+    case Writing{Saved{},Nil{},+ys,i,j,cap,Area{0n,BaseLocals{},earlier}}:
+      field_defer(DeferredCall{body,x,ptr,ys,earlier},ls,i,j,S.count(ys),cap)
+    case _: normal
+
+def deferred(calls: Slot) -> Nat:
+  match calls:
+    case DeferredCall{body,x,ptr,before,earlier}: 1n+deferred(earlier)
+    case _: 0n
+
+def deferred_calls(state: State) -> Nat:
+  match state:
+    case Writing{sp,xs,ys,i,j,cap,Area{top,mem,calls}}: deferred(calls)
+    case _: 0n
+
+# A call that is set aside restarts the relative lengths and addresses.
+# Only its own caller drops the old ones, so any other call has to
+# return without a new one.
+def undeferred(+count: Nat,f: Flow) -> Flow:
+  match f:
+    case Fork{b,yes,no}: Fork{b,undeferred(count,yes),undeferred(count,no)}
+    case Run{+ls,+stack,+state}: Fork{Nat.is_eq(deferred_calls(state),count),Run{ls,stack,state},Trap{}}
+    case other: other
+
+def field_step(body: Code,arity: Nat,stack: Stack,state: State,ls: Locals,other: Flow) -> Flow:
+  match arity stack:
+    case 2n Push{Long{x},Push{Output{ptr,_,_,_},EmptyStack{}}}: field_loop(body,ptr,x,state,ls,other)
+    case 2n Push{Wide{x},Push{Output{ptr,_,_,_},EmptyStack{}}}: field_loop(body,ptr,x,state,ls,other)
+    case _ _: other
+
+def field_call(body: Code,arity: Nat,stack: Stack,state: State,ls: Locals,m: Nat,normal: Flow) -> Flow:
+  +state = state
+  field_step(body,arity,stack,state,ls,undeferred(deferred_calls(state),normal))
+
+# Operands below a block would also keep an old length or address.
+def field_block(body: Code,tail: Code,ls: Locals,saved: Stack,state: State,normal: Flow) -> Flow:
+  match saved:
+    case EmptyStack{}: normal
+    case _: Trap{}
+
+# The arms of a condition can have operands below them as well, and a
+# loop repeats its first locals. Neither may contain a call.
+def calls_apart(code: Code,+inside: Bool) -> Bool:
+  match code:
+    case End{}: True{}
+    case Step{i,tail}: calls_apart(tail,inside)
+    case Block{body,tail}: Bool.and(calls_apart(body,inside),calls_apart(tail,inside))
+    case Loop{body,tail}: Bool.and(calls_apart(body,True{}),calls_apart(tail,inside))
+    case Call{index,arity,body,tail}: Bool.and(Bool.not(inside),calls_apart(tail,inside))
+    case IfVoid{yes,tail}: Bool.and(calls_apart(yes,True{}),calls_apart(tail,inside))
+    case IfElse{yes,no,tail}: Bool.and(calls_apart(yes,True{}),Bool.and(calls_apart(no,True{}),calls_apart(tail,inside)))
+    case If64{yes,no,tail}: Bool.and(calls_apart(yes,True{}),Bool.and(calls_apart(no,True{}),calls_apart(tail,inside)))
+    case If32{yes,no,tail}: Bool.and(calls_apart(yes,True{}),Bool.and(calls_apart(no,True{}),calls_apart(tail,inside)))
+
+def called_text(earlier: S.Value,before: List<&2,Nat>,result: S.Value) -> S.Value:
+  match earlier result:
+    case S.Good{S.Buffer{Nil{},xs}} S.Good{S.Buffer{Nil{},ys}}:
+      S.Good{S.Buffer{Nil{},S.concat(xs,S.concat(before,ys))}}
+    case _ _: S.Fault{}
+
+# Run every call in order, each in its own frame. A body that traps or
+# writes more than its 64 bytes makes the whole result a fault.
+def called_texts(calls: Slot,+m: Nat) -> S.Value:
+  match calls:
+    case Unknown{}: S.buffer(Nil{})
+    case DeferredCall{body,x,ptr,before,earlier}:
+      args : Locals = SetAt{1n,Wide{S.bits64(x)},SetAt{0n,Output{ptr,Nil{},64n,Unknown{}},BaseLocals{}}}
+      called_text(called_texts(earlier,m),before,run_with(body,args,m,10n))
+    case _: S.Fault{}
+
+# The calls of one path in order, and the bytes written after the last.
+type Ended is Data:
+  Ended{calls: Slot, rest: S.Value}
+
+def ended(f: Flow) -> Ended:
+  match f:
+    case Fork{b,yes,no}: Bool.pick(Ended,b,ended(yes),ended(no))
+    case Run{ls,EmptyStack{},Writing{Saved{},ys,zs,i,j,cap,Area{0n,BaseLocals{},calls}}}:
+      Ended{calls,observe_write(Unknown{},ys,zs,i,j,cap)}
+    case _: Ended{Unknown{},S.Fault{}}
+
+def field_text(calls: S.Value,rest: S.Value,xs: List<&2,Nat>) -> S.Value:
+  match calls rest:
+    case S.Good{S.Buffer{Nil{},ys}} S.Good{S.Buffer{Nil{},zs}}: S.Good{S.Buffer{xs,S.concat(ys,zs)}}
+    case _ _: S.Fault{}
+
+def field_result_of(end: Ended,xs: List<&2,Nat>,m: Nat) -> S.Value:
+  match end:
+    case Ended{calls,rest}: field_text(called_texts(calls,m),rest,xs)
+
+# The body itself has no frame. Its reservation bounds every frame of the
+# functions it calls. The prefix is kept out of the state, so its length
+# has to stay unreadable. The lent header gives a length only when it
+# names no free space, hence one more byte there. A write is still
+# checked against the room in the state.
+def lent_ended(+code: Code,receiver: Slot,ls: Locals,+m: Nat,room: Nat) -> Ended:
+  state : State = Writing{Saved{},Nil{},Nil{},0n,0n,room,Area{0n,BaseLocals{},Unknown{}}}
+  start : Flow = Run{SetAt{0n,receiver,ls},EmptyStack{},state}
+  Bool.pick(Ended,calls_apart(code,False{}),
+    ended(dispatch_by(~field_block,~advance_step,~bounded,~field_call,code,start,m,10n,10n,reservation(code))),
+    Ended{Unknown{},S.Fault{}})
+
+# Appends through one record field reload the reference before each write.
+def field_ended(+code: Code,+ls: Locals,+m: Nat,+room: Nat) -> Ended:
+  lent_ended(code,field_receiver(get(ls,0n),1n+room),ls,m,room)
+
+def field_writer(+code: Code,+ls: Locals,+m: Nat,+room: Nat) -> S.Value:
+  field_result_of(field_ended(code,ls,m,room),field_prefix(get(ls,0n)),m)
+
+# The same calls in a body whose first argument is the byte array.
+def buffer_ended(+code: Code,out: Slot,ls: Locals,m: Nat) -> Ended:
+  match out:
+    case Output{h,xs,+room,Unknown{}}: lent_ended(code,Output{h,Nil{},1n+room,Unknown{}},ls,m,room)
+    case _: Ended{Unknown{},S.Fault{}}
+
+def buffer_prefix(out: Slot) -> List<&2,Nat>:
+  match out:
+    case Output{h,xs,room,Unknown{}}: xs
+    case _: Nil{}
+
+def buffer_writer(+code: Code,+ls: Locals,+m: Nat) -> S.Value:
+  field_result_of(buffer_ended(code,get(ls,0n),ls,m),buffer_prefix(get(ls,0n)),m)
 
 def signed_const(+code: Code,ls: Locals,m: Nat) -> S.Value:
   Bool.pick(S.Value,Nat.is_le(56n,reservation(code)),constant_result(code,ls,m),S.Fault{})
