@@ -21,6 +21,7 @@ import { namespaceAliases } from "./ns_alias.mjs";
 import { resolveComponent } from "./resolve_component.mjs";
 import { nestedCalls } from "./nested_calls.mjs";
 import { nestedEntry } from "./nested_entry.mjs";
+import { heapSearch } from "./heap_search.mjs";
 import { deferBody } from "./defer_body.mjs";
 import { nestedScans } from "./nested_scans.mjs";
 import { checkRowPush } from "./row_push.mjs";
@@ -1099,6 +1100,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   nestedEntry(call, programTables, instance.exports);
 } else if (["life_find", "life_effect_recursive"].includes(name)) {
   nestedScans(name, call, programTables);
+} else if (name === "cg_heap_expr_mentions_sym") {
+  heapSearch(call, programTables, instance.exports);
 } else if (name === "check_in_defer_body") {
   deferBody(call, programTables, instance.exports.s);
 } else if (name === "cg_decl_diverges") {

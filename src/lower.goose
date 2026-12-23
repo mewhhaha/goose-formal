@@ -2045,7 +2045,6 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             if arg_id >= 0 || param_id >= 0 { reject(ir, n, "wrong argument count"); }
             flag_args(work.shared, n.first >= 0, false, out);
             if recursive_edge && work.nest >= 0 {
-                if work.locals == 0 { reject(ir, n, "nested call before the walk"); }
                 for i in work.locals { out.append(", S.Fault{}"); }
             }
             out.push(')');
@@ -4192,7 +4191,18 @@ fn nested_values(from: i64, to: i64, typed: bool, out: u8[>..]&) {
     }
 }
 
-// Calls nest both inside a table walk and in the expression after it.
+// The locals of one call: every binding up to the walk, and its cursor.
+fn walk_locals(ir: IR, first: i64) -> i64 {
+    var id = first;
+    var count = 0;
+    while id >= 0 && ir.nodes[id].kind != N_WHILE {
+        if ir.nodes[id].kind == N_VARIABLE { count += 1; }
+        id = ir.nodes[id].next;
+    }
+    return count;
+}
+
+// Calls nest inside a table walk and in the statements around it.
 // Every call restarts the walk, so the schedule holds one full list of
 // links for each depth. Query runs the statements before the walk. Visit
 // runs one iteration, and keeps the locals of its own call.
@@ -4200,7 +4210,7 @@ fn emit_nested(c: Context, decl: Node, start: i64, close: i64, work: Work&, out:
     let ir = c.ir;
     let f = c.function;
     let test = ir.nodes[decl.next];
-    if work.shared.len != 0 || work.edges != 0 || (decl.flags & F_MULTI) != 0 || decl.symbol < 0 || decl.right < 0 ||
+    if work.shared.len != 0 || (decl.flags & F_MULTI) != 0 || decl.symbol < 0 || decl.right < 0 ||
        (decl.ty != I32 && decl.ty != I64) || ir.nodes[decl.right].ty != decl.ty ||
        test.left < 0 || ir.nodes[test.left].ty != BOOL || test.third >= 0 || test.next < 0 {
         reject(ir, decl, "expected a table walk before the final return");
@@ -4220,10 +4230,12 @@ fn emit_nested(c: Context, decl: Node, start: i64, close: i64, work: Work&, out:
     bs.push(Binding { decl.symbol, decl.ty });
     let active = Context { ir, bs, f, -1 };
     let k = work.ordinal;
-    work.locals = pos + 1 - params;
+    if work.locals != pos + 1 - params { reject(ir, decl, "expected plain locals before the walk"); }
+    // A call before the walk shares the schedule of the calls below it.
+    let shared = if work.edges > 0 { "+" } else { "" };
     out.append(str("def nested", k, "(plan: S.Schedule, +v0: S.Value"));
     nested_values(1, pos + 1, true, out);
-    out.append(") -> S.Value:\n  match plan:\n    case S.Query{S.Visit{sub,rest}}:\n    ");
+    out.append(str(") -> S.Value:\n  match plan:\n    case S.Query{S.Visit{", shared, "sub,rest}}:\n    "));
     for b in prefix {
         out.push(b);
         if b == 10 { out.append("    "); }
@@ -4272,7 +4284,7 @@ fn emit_nested(c: Context, decl: Node, start: i64, close: i64, work: Work&, out:
     for i in guards { out.push(')'); }
     out.append(",\n    ");
     emit_result(active, test.next, work, out);
-    if work.edges < 2 { reject(ir, test, "expected nested calls in and after the walk"); }
+    if work.edges < 2 { reject(ir, test, "expected nested calls around the walk"); }
     out.append(")\n    case _: S.Fault{}\n\n");
     out.append(heading);
     out.append(str("  nested", k, "(S.schedule(S.paced(S.visits(S.member(v0, ", field, "n)), ", work.limit,
@@ -7145,6 +7157,7 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         if scalars {
             work.limit = depth_limit(ir, f, id, bindings[bindings.len - 1].symbol);
             work.nest = body_start;
+            work.locals = walk_locals(ir, id);
         }
     }
     if link_mode(ir, f) != 0 {

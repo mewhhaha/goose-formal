@@ -232,7 +232,7 @@ def plug(e: Expr, +links: Nat, +child: Expr) -> Expr:
     case Let{slot,x,y}:
       Let{slot,plug(x,links,child),plug(y,links,child)}
     case If{test,yes,no}:
-      If{test,plug(yes,links,child),plug(no,links,child)}
+      If{plug(test,links,child),plug(yes,links,child),plug(no,links,child)}
     case Pair{x,y}:
       Pair{plug(x,links,child),plug(y,links,child)}
     case Block{body}:

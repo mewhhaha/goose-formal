@@ -1032,8 +1032,9 @@ past the rows. A proof about an unknown table then keeps 130 folded.
 The function must return a `bool` and take one table record followed by
 at least two `i64` arguments. The cutoff must compare the last argument
 with a literal of at most 1024, on its own or in an `||`. Two or more
-recursive calls must pass the same record, at least one in the loop and
-one after it.
+recursive calls must pass the same record, at least one of them in the
+loop. The others can come before or after it, also in the test of an
+`if`.
 
 The [step lemmas](../src/NestStep.bend) cover one iteration with an
 unknown result for the nested call. The [tail lemmas](../src/NestTail.bend)
@@ -1043,6 +1044,14 @@ siblings. [Native checks](../tests/nested_calls.mjs) compare 10,904 calls
 with a separate search, including chains at the cutoff. The
 [mutation checks](../tests/nested_calls.py) change each kind of child,
 the depth, the early answer and the cutoff.
+
+[`cg_heap_expr_mentions_sym`](../examples/tables/heap_sym/LAWS.bend)
+makes three of its calls before the loop, each behind the test of a
+link. The [operand lemmas](../src/HeapKids.bend) prove one such call from
+an unknown answer and an unknown rest of the function, and apply it three
+times. The [induction](../src/HeapWasm.bend) covers whole calls and
+started walks in one statement. [Native checks](../tests/heap_search.mjs)
+compare 11,358 calls with a separate search.
 
 [`validation_fresh_local`](../examples/tables/fresh/LAWS.bend) starts
 this search from its last `return` and has no loop of its own. Its

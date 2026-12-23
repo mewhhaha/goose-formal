@@ -38,6 +38,9 @@ def fixture(goosew):
     def weighs(nodes, value, left=1, right=1, depth=0):
         return f"{cells(nodes)},0n,{left}n,{right}n,{depth}n", True, answer(value)
 
+    def first(nodes, value):
+        return f"{cells(nodes)},0n,7n,0n", True, answer(value)
+
     # Rows are kind, first, next and other.
     chain = [[0, 1, end, end], [0, end, end, 2], [7, end, end, end]]
     cases = {
@@ -64,7 +67,18 @@ def fixture(goosew):
             weighs([[1, end, 5, end]], None),
             weighs([[2, end, 5, end]], False),  # the second call never runs
         ],
+        "call_first": [
+            first([[0, 1, end, end], [7, end, end, end]], True),
+            first([[0, end, end, 1], [7, end, end, end]], True),
+            first([[0, end, 1, end], [8, end, end, end]], True),  # the second call looks for the next number
+            first([[0, end, 1, end], [7, end, end, end]], False),
+            first([[0, 5, end, 1], [7, end, end, end]], True),  # a match before the broken link
+            first([[0, 1, end, 5], [7, end, end, end]], None),
+            first([[0, 1, end, end], [0, end, 1, end]], None),  # sibling cycle
+            first([[0, end, end, 0]], False),
+        ],
     }
+    sys.setrecursionlimit(20000)  # the expanded recursion is one nested term
     for name, rows in cases.items():
         out = subprocess.check_output([ROOT / "gooxedo", "goals", "--library", source, name],
                                       text=True, stderr=subprocess.DEVNULL)
@@ -76,7 +90,6 @@ def fixture(goosew):
         "no_cutoff": ("expected a recursion depth cutoff",) * 2,
         "other_cutoff": ("expected a recursion depth cutoff",) * 2,
         "both_tests": ("expected a recursion depth cutoff",) * 2,
-        "call_first": (None, "nested call before the walk"),
         "two_answers": ("expected the same answer from every guard", None),
     }
     for name, (reason, message) in refused.items():

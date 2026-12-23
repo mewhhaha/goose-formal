@@ -50,10 +50,14 @@ recursive fn other_cutoff(p: Program&, node: i64, depth: i64, goal: i64) -> bool
     return other_cutoff(p, n.other, depth + 1, goal);
 }
 
+// Two calls run before the walk, the first only for a link that is not
+// negative.
 recursive fn call_first(p: Program&, node: i64, goal: i64, depth: i64) -> bool {
     if node < 0 || depth > 2 { return false; }
     let n: const Node& = p.nodes[node];
-    if call_first(p, n.other, goal, depth + 1) { return true; }
+    if n.kind == goal { return true; }
+    if n.other >= 0 && call_first(p, n.other, goal, depth + 1) { return true; }
+    if call_first(p, n.next, goal + 1, depth + 1) { return true; }
     var child = n.first;
     while child >= 0 {
         if call_first(p, child, goal, depth + 1) { return true; }

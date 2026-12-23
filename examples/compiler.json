@@ -2160,5 +2160,6 @@
   {"function": "life_set_kept", "module": "checker_lifetimes.goose", "proofs": "lifetimes/kept"},
   {"function": "life_find", "module": "checker_lifetimes.goose", "proofs": "tables/interval", "contracts": "tables/interval/conditions.json"},
   {"function": "life_effect_recursive", "module": "checker_lifetimes.goose", "proofs": "tables/effect", "contracts": "tables/effect/conditions.json"},
-  {"function": "check_in_defer_body", "module": "checker.goose", "proofs": "tables/defer_body", "contracts": "tables/defer_body/conditions.json"}
+  {"function": "check_in_defer_body", "module": "checker.goose", "proofs": "tables/defer_body", "contracts": "tables/defer_body/conditions.json"},
+  {"function": "cg_heap_expr_mentions_sym", "module": "codegen.goose", "proofs": "tables/heap_sym", "contracts": "tables/heap_sym/conditions.json"}
 ]

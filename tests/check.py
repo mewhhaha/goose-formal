@@ -1341,6 +1341,9 @@ def compiler_runtime(name, folder):
     elif name in ("life_find", "life_effect_recursive"):
         import nested_scans
         nested_scans.check(folder)
+    elif name == "cg_heap_expr_mentions_sym":
+        import heap_search
+        heap_search.check(folder)
     elif name == "check_in_defer_body":
         import defer_body
         defer_body.check(folder)
