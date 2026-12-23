@@ -15,6 +15,9 @@ struct IndexedFold {
 struct BreakScan {
     loop_id: i64, test: i64, child: i64, advance: i64, cursor: Binding, acc: Binding,
 }
+// A statement list to run after the current one, and the one after that.
+struct Later { id: i64 = -1, link: i64 = -1 }
+
 root struct Work {
     constants: i64[>..], lifting: bool = false,
     scans: BreakScan[>..], depth: i64 = -1, indexed_child: i64 = -1,
@@ -25,13 +28,13 @@ root struct Work {
     guarded_scan: bool = false, fold: i64 = -1, cursor: i64 = -1, acc: i64 = -1,
     indexed: IndexedFold[>..], keys: i64 = -1, links: i64 = -1,
     search: i64 = -1, edges: i64 = 0, child_row: i64 = -1, deep: bool = false, nest: i64 = -1, limit: i64 = 0, locals: i64 = 0,
-    row_argument: i64 = -1, byte_field: i64 = -1, sequence: bool = false, trace: i64 = -1,
+    row_argument: i64 = -1, byte_field: i64 = -1, sequence: bool = false, procedure: bool = false, trace: i64 = -1,
     // The self call inside a setter's argument, and an argument whose
     // answer is already bound to a local.
     nested_child: i64 = -1, answered: i64 = -1, answer: i64 = -1,
     // Loops over integers, and one walk inside another with its return.
     rounds: i64 = 0, inner_walk: i64 = -1, inner_return: i64 = -1, inner: Binding[>..],
-    pending: i64[>..], fields: i64[>..],
+    pending: i64[>..], fields: i64[>..], later: Later[>..],
     flags: i64[>..], shared: i64[>..], views: ArrayView[>..]
 }
 
@@ -7154,10 +7157,12 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         } else { emit_link(Context { ir, bindings, f, -1 }, id, work, out); }
         return;
     }
-    if work.ordinal == 0 && emit_instructions(Context { ir, bindings, f, -1 }, id, work, out) { return; }
-    if (work.ordinal == 0 || work.sequence && event_writer(ir, index) >= 0) &&
+    if (work.ordinal == 0 || work.procedure) &&
+       emit_instructions(Context { ir, bindings, f, -1 }, id, work, out) { return; }
+    if (work.ordinal == 0 || work.procedure || work.sequence && event_writer(ir, index) >= 0) &&
        id >= 0 && f.first >= 0 && projected(ir, ir.nodes[f.first].ty) &&
        emit_record_writer(Context { ir, bindings, f, -1 }, id, work, out) { return; }
+    if (work.ordinal == 0 || work.procedure) && emit_procedure(Context { ir, bindings, f, -1 }, id, work, out) { return; }
     if output_slot == SEVERAL {
         out.append("  ");
         for i in bindings.len { out.append(str("S.seq(v", i, ", ")); }
@@ -7401,13 +7406,17 @@ fn emit_field_choice(c: Context, ret: Node, work: Work&, out: u8[>..]&) -> bool 
        second.kind != N_MEMBER || second.symbol != first.symbol || second.ty != first.ty {
         reject(ir, ret, "expected two writers of the same exclusive byte field");
     }
-    out.append("  S.choose(");
+    out.append("  ");
+    open_nested(c, work, out);
+    out.append("S.choose(");
     expr(c, test.left, work, out);
     out.append(", ");
     emit_field_call(c, yes.first, true, work, out);
     out.append(", ");
     emit_field_call(c, no.first, true, work, out);
-    out.append(")\n");
+    out.push(')');
+    close_nested(c, work, out);
+    out.push(10);
     return true;
 }
 
@@ -7445,6 +7454,7 @@ fn emit_guarded_pairs(c: Context, start: i64, work: Work&, out: u8[>..]&) -> boo
     var id = start;
     var count = 0;
     while id >= 0 && ir.nodes[id].kind == N_IF {
+        if last_kind(ir, ir.nodes[id].right) != N_RETURN { return false; }
         id = ir.nodes[id].next;
         count++;
     }
@@ -7458,6 +7468,7 @@ fn emit_guarded_pairs(c: Context, start: i64, work: Work&, out: u8[>..]&) -> boo
     if base != 0 { reject(ir, dest, "wrong receiver for writer pair"); }
     work.byte_field = dest.symbol;
     out.append("  ");
+    open_nested(c, work, out);
     var test = start;
     while test != id {
         let branch = ir.nodes[test];
@@ -7474,8 +7485,19 @@ fn emit_guarded_pairs(c: Context, start: i64, work: Work&, out: u8[>..]&) -> boo
     }
     emit_field_pair(c, id, false, ordinal, work, out);
     for i in 0..count { out.push(')'); }
+    close_nested(c, work, out);
     out.push(10);
     return true;
+}
+
+// A nested procedure runs only on defined arguments. Its caller passes
+// them as terms, so test each one first.
+fn open_nested(c: Context, work: Work&, out: u8[>..]&) {
+    if work.ordinal != 0 { for i in c.bindings.len { out.append(str("S.seq(v", i, ", ")); } }
+}
+
+fn close_nested(c: Context, work: Work&, out: u8[>..]&) {
+    if work.ordinal != 0 { for i in c.bindings.len { out.push(')'); } }
 }
 
 // A function that may append one event and then writes its instruction.
@@ -7511,6 +7533,7 @@ fn emit_instructions(c: Context, start: i64, work: Work&, out: u8[>..]&) -> bool
         let n = ir.nodes[id];
         if n.kind != N_CALL || n.symbol < 0 || n.first < 0 { return false; }
         let events = event_call(ir, n);
+        if events < 0 && (ir.nodes[n.first].kind != N_MEMBER || !buffer_type(ir, ir.nodes[n.first].ty)) { return false; }
         if events >= 0 {
             let body = ir.nodes[ir.nodes[ir.symbols[n.symbol].declaration].right];
             let send = ir.nodes[ir.nodes[body.first].next];
@@ -7530,6 +7553,7 @@ fn emit_instructions(c: Context, start: i64, work: Work&, out: u8[>..]&) -> bool
     work.sequence = true;
     work.byte_field = code;
     out.append("  ");
+    open_nested(c, work, out);
     var depth = 0;
     id = start;
     while id >= 0 {
@@ -7551,8 +7575,342 @@ fn emit_instructions(c: Context, start: i64, work: Work&, out: u8[>..]&) -> bool
     }
     out.append("v0");
     for i in depth { out.push(')'); }
+    close_nested(c, work, out);
     out.append("\n\n");
     return true;
+}
+
+// How a call in a procedure uses the record behind its first argument.
+let NOT_EMISSION = 0;
+let TO_BUFFER = 1;      // One field: the callee returns the longer buffer.
+let CHOSEN_BUFFER = 2;  // The record: the callee returns only its buffer.
+let ONE_EVENT = 3;      // The callee returns the event table.
+let NEW_LOCAL = 4;      // An index and the table of local types.
+let EVENT_AND_CODE = 5; // Both tables of one instruction.
+let SAVED_LOCAL = 6;    // NEW_LOCAL and EVENT_AND_CODE.
+let PROCEDURE = 7;      // The record, after a number if there is one.
+
+fn last_kind(ir: IR, body: i64) -> i64 {
+    if body < 0 { return -1; }
+    if ir.nodes[body].kind != N_BLOCK { return ir.nodes[body].kind; }
+    var id = ir.nodes[body].first;
+    var kind = -1;
+    while id >= 0 { kind = ir.nodes[id].kind; id = ir.nodes[id].next; }
+    return kind;
+}
+
+fn writes_buffer(ir: IR, id: i64) -> bool {
+    if id < 0 || ir.nodes[id].kind != N_CALL || ir.nodes[id].first < 0 { return false; }
+    let dest = ir.nodes[ir.nodes[id].first];
+    return dest.kind == N_MEMBER && buffer_type(ir, dest.ty);
+}
+
+// Two instructions or a choice of one, written without an event.
+fn buffer_choice(ir: IR, first: i64) -> bool {
+    var id = first;
+    if ir.nodes[id].kind == N_RETURN {
+        if ir.nodes[id].first < 0 { return false; }
+        let test = ir.nodes[ir.nodes[id].first];
+        if test.kind != N_IF || test.right < 0 || test.third < 0 { return false; }
+        let yes = ir.nodes[test.right]; let no = ir.nodes[test.third];
+        return yes.kind == N_BLOCK && no.kind == N_BLOCK && writes_buffer(ir, yes.first) && writes_buffer(ir, no.first) &&
+               ir.nodes[yes.first].next < 0 && ir.nodes[no.first].next < 0;
+    }
+    if ir.nodes[id].kind != N_IF { return false; }
+    while id >= 0 && ir.nodes[id].kind == N_IF {
+        if last_kind(ir, ir.nodes[id].right) != N_RETURN { return false; }
+        id = ir.nodes[id].next;
+    }
+    return writes_buffer(ir, id) && writes_buffer(ir, ir.nodes[id].next) && ir.nodes[ir.nodes[id].next].next < 0;
+}
+
+recursive fn emission_kind(ir: IR, id: i64, depth: i64) -> i64 {
+    if id < 0 || depth == 0 { return NOT_EMISSION; }
+    let call = ir.nodes[id];
+    if call.kind != N_CALL || call.symbol < 0 || call.first < 0 { return NOT_EMISSION; }
+    let root = ir.symbols[call.symbol].declaration;
+    if root < 0 || ir.nodes[root].kind != N_FUNCTION || ir.nodes[root].right < 0 { return NOT_EMISSION; }
+    if writes_buffer(ir, id) { return TO_BUFFER; }
+    if ir.nodes[call.first].kind != N_NAME || !projected(ir, ir.nodes[call.first].ty) { return NOT_EMISSION; }
+    let first = ir.nodes[ir.nodes[root].right].first;
+    if first < 0 { return NOT_EMISSION; }
+    if event_writer(ir, root) >= 0 { return EVENT_AND_CODE; }
+    if guarded_field(ir, id) >= 0 { return ONE_EVENT; }
+    let second = ir.nodes[first].next;
+    if ir.nodes[first].kind == N_VARIABLE && second >= 0 && ir.nodes[second].next >= 0 {
+        let third = ir.nodes[second].next;
+        if push_builtin(ir, ir.nodes[second]) && ir.nodes[third].kind == N_RETURN { return NEW_LOCAL; }
+        if guarded_field(ir, second) >= 0 && writes_buffer(ir, third) && last_kind(ir, ir.nodes[root].right) == N_RETURN &&
+           ir.nodes[ir.nodes[third].next].next < 0 { return SAVED_LOCAL; }
+    }
+    if buffer_choice(ir, first) { return CHOSEN_BUFFER; }
+    return if emits(ir, first, depth - 1) { PROCEDURE } else { NOT_EMISSION };
+}
+
+// Whether a statement list writes instructions, in a branch or not.
+recursive fn emits(ir: IR, start: i64, depth: i64) -> bool {
+    var id = start;
+    while id >= 0 {
+        var at = id;
+        if ir.nodes[at].kind == N_RETURN && ir.nodes[at].first >= 0 { at = ir.nodes[at].first; }
+        if ir.nodes[at].kind == N_VARIABLE && ir.nodes[at].right >= 0 { at = ir.nodes[at].right; }
+        let n = ir.nodes[at];
+        if n.kind == N_IF {
+            for side in [n.right, n.third] {
+                if side >= 0 {
+                    let arm = ir.nodes[side];
+                    if emits(ir, if arm.kind == N_BLOCK { arm.first } else { side }, depth) { return true; }
+                }
+            }
+        } else if n.kind == N_CALL {
+            let kind = emission_kind(ir, at, depth);
+            if kind != NOT_EMISSION && kind != ONE_EVENT && kind != NEW_LOCAL { return true; }
+        }
+        id = ir.nodes[id].next;
+    }
+    return false;
+}
+
+fn pop_builtin(ir: IR, n: Node) -> bool {
+    if n.kind != N_CALL || n.symbol < 0 { return false; }
+    let s = ir.symbols[n.symbol];
+    return s.flags == (S_FUNCTION | S_BUILTIN) && s.declaration < 0 && s.name >= 0 && ir.tokens[s.name].pop_name;
+}
+
+// A body of instructions with branches, saved numbers and edits of the
+// same record. Every step gets the record left by the step before it.
+fn emit_procedure(c: Context, start: i64, work: Work&, out: u8[>..]&) -> bool {
+    let ir = c.ir;
+    if start < 0 || c.function.first < 0 || (c.function.flags & 16) != 0 || !projected(ir, ir.nodes[c.function.first].ty) ||
+       !emits(ir, start, 32) { return false; }
+    if ir.types[ir.nodes[c.function.first].ty].flags != 0 { return false; }
+    var param = ir.nodes[c.function.first].next;
+    while param >= 0 {
+        if ir.nodes[param].ty != I64 { return false; }
+        param = ir.nodes[param].next;
+    }
+    if c.function.left >= 0 && (ir.nodes[c.function.left].ty != I64 || ir.nodes[c.function.left].next >= 0) { return false; }
+    work.sequence = true;
+    work.procedure = true;
+    var bindings: Binding[>..] = [];
+    bindings.append(c.bindings);
+    out.append("  ");
+    open_nested(c, work, out);
+    emit_steps(ir, c.function, bindings, start, -1, true, work, out);
+    close_nested(c, work, out);
+    out.append("\n\n");
+    return true;
+}
+
+// Emit the statements from start, then the list named by rest and those
+// linked to it. A final list ends the function with its result. Any other
+// list ends with the record.
+recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, rest: i64, final: bool,
+                        work: Work&, out: u8[>..]&) {
+    let saved = bindings.len;
+    var waiting = rest;
+    var id = start;
+    var close = 0;
+    var ended = false;
+    while !ended {
+        while id < 0 && waiting >= 0 { id = work.later[waiting].id; waiting = work.later[waiting].link; }
+        if id < 0 { break; }
+        var at = id;
+        var returned = false;
+        let more = ir.nodes[id].next >= 0 || waiting >= 0;
+        if ir.nodes[id].kind == N_RETURN {
+            let ret = ir.nodes[id];
+            if !final || more || ret.symbol != f.symbol || ret.ty != 0 || ret.coerced >= 0 {
+                reject(ir, ret, "expected a final return");
+            }
+            returned = true;
+            if ret.first < 0 {
+                if f.left >= 0 { reject(ir, ret, "missing returned number"); }
+                break;
+            }
+            at = ret.first;
+            if ir.nodes[at].next >= 0 { reject(ir, ret, "expected one returned number"); }
+        }
+        let n = ir.nodes[at];
+        let ctx = Context { ir, bindings, f, -1 };
+        if n.kind == N_IF {
+            if n.ty != 0 || n.left < 0 || ir.nodes[n.left].ty != BOOL { reject(ir, n, "expected a Boolean guard"); }
+            let yes = last_kind(ir, n.right) == N_RETURN;
+            let no = last_kind(ir, n.third) == N_RETURN;
+            let leaves = yes || no || returned;
+            if leaves && (!final || (returned && more) || (yes && no && more)) { reject(ir, n, "return inside a nested branch"); }
+            if !leaves { out.append("S.chain("); close++; }
+            out.append("S.choose(");
+            expr(ctx, n.left, work, out);
+            for side, i in [n.right, n.third] {
+                out.append(", ");
+                var first = side;
+                if side >= 0 && ir.nodes[side].kind == N_BLOCK { first = ir.nodes[side].first; }
+                var after = -1;
+                if leaves && !(if i == 0 { yes } else { no }) && more {
+                    var item = first;
+                    while item >= 0 {
+                        if ir.nodes[item].kind == N_VARIABLE { reject(ir, ir.nodes[item], "a branch-local name before more statements"); }
+                        item = ir.nodes[item].next;
+                    }
+                    after = waiting;
+                    if ir.nodes[id].next >= 0 {
+                        after = work.later.len;
+                        work.later.push(Later { ir.nodes[id].next, waiting });
+                    }
+                }
+                emit_steps(ir, f, bindings, first, after, leaves, work, out);
+            }
+            out.push(')');
+            if leaves { ended = true; break; }
+            out.append(", +v0 => ");
+        } else if n.kind == N_ASSIGN {
+            if embedded_element(ir, n) || column_assignment(ir, n) { reject(ir, n, "expected a scalar field update"); }
+            out.append("S.chain(");
+            edit_action(Context { ir, bindings, f, 0 }, at, work, out);
+            out.append(", +v0 => ");
+            close++;
+        } else if push_builtin(ir, n) || pop_builtin(ir, n) {
+            let pushes = push_builtin(ir, n);
+            if n.first < 0 || row_type(ir, ir.nodes[n.first].ty) != I64 || ir.types[ir.nodes[n.first].ty].flags != 0 {
+                reject(ir, n, "expected a growing list of numbers");
+            }
+            let slot, key = member(ctx, ir.nodes[n.first], work, true);
+            if slot != 0 { reject(ir, n, "expected a list of the record"); }
+            out.append(if pushes { "S.chain(S.update(S.apply(~S.push_row, " } else { "S.chain(S.update(S.drop_row(" });
+            out.append(str("S.member(v0, ", key, "n)"));
+            if pushes {
+                if push_element(ir, n) != I64 { reject(ir, n, "expected a push of a number"); }
+                work.row_push = true;
+                out.append(", ");
+                push_item(ctx, ir.nodes[n.first].next, I64, work, out);
+            } else if ir.nodes[n.first].next >= 0 || n.ty != I64 || n.coerced >= 0 {
+                reject(ir, n, "expected a pop of one number");
+            }
+            out.append(str("), v0, ", key, "n), +v0 => "));
+            close++;
+        } else {
+            var call = at;
+            if n.kind == N_VARIABLE {
+                if n.right < 0 || n.ty != I64 || (n.flags & (F_VAR | F_MULTI)) != 0 || ir.nodes[n.right].ty != I64 {
+                    reject(ir, n, "expected an immutable i64 name");
+                }
+                call = n.right;
+            }
+            let kind = emission_kind(ir, call, 32);
+            let number = n.kind == N_VARIABLE || (returned && f.left >= 0);
+            if kind == NOT_EMISSION {
+                if !number { reject(ir, n, "expected a direct emission call"); }
+                if n.kind == N_VARIABLE {
+                    out.append("S.chain(");
+                    expr(ctx, call, work, out);
+                    out.append(str(", +v", bindings.len, " => "));
+                    bindings.push(Binding { n.symbol, I64 });
+                    close++;
+                } else {
+                    if n.ty != I64 { reject(ir, n, "expected a returned number"); }
+                    out.append("S.apply(~S.pair, ");
+                    expr(ctx, at, work, out);
+                    out.append(", v0)");
+                    ended = true;
+                    break;
+                }
+            } else {
+                let whole = bindings.len;
+                close += emit_step(ctx, call, kind, number, work, out);
+                if number {
+                    // The outcome of the call keeps the number that it returned.
+                    bindings.push(Binding { -1, -1 });
+                    let value = str(if kind == SAVED_LOCAL { "S.first(S.first(v" } else { "S.first(v" }, whole,
+                                    if kind == SAVED_LOCAL { "))" } else { ")" });
+                    if n.kind == N_VARIABLE {
+                        out.append(str("S.chain(", value, ", +v", bindings.len, " => "));
+                        bindings.push(Binding { n.symbol, I64 });
+                        close++;
+                    } else {
+                        out.append(str("S.apply(~S.pair, ", value, ", v0)"));
+                        ended = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if returned { break; }
+        id = ir.nodes[id].next;
+    }
+    if !ended {
+        if final && f.left >= 0 { reject(ir, f, "missing final return"); }
+        out.append("v0");
+    }
+    for i in close { out.push(')'); }
+    bindings.resize(saved, Binding { -1, -1 });
+}
+
+// One call, then the fields that it changed. Returns the open parentheses.
+fn emit_step(c: Context, id: i64, kind: i64, number: bool, work: Work&, out: u8[>..]&) -> i64 {
+    let ir = c.ir;
+    let n = ir.nodes[id];
+    let callee = ir.nodes[ir.symbols[n.symbol].declaration];
+    let record = ir.types[ir.nodes[c.function.first].ty].element;
+    if number && callee.left < 0 { reject(ir, n, "expected a call with a number"); }
+    let first = ir.nodes[callee.right].first;
+    out.append("S.chain(");
+    if kind == TO_BUFFER || kind == CHOSEN_BUFFER || kind == ONE_EVENT {
+        out.append(if kind == ONE_EVENT { "S.update(" } else { "S.update(S.settle(" });
+        emit_field_call(c, id, kind == TO_BUFFER, work, out);
+        var field = -1;
+        if kind == ONE_EVENT { field = guarded_field(ir, id); }
+        else if kind == TO_BUFFER { field = ir.nodes[n.first].symbol; }
+        else { field = chosen_field(ir, first); }
+        let key = field_ordinal(ir, record, field);
+        if key < 0 { reject(ir, n, "unrelated output field"); }
+        out.append(if kind == ONE_EVENT { ", v0, " } else { "), v0, " });
+        out.append(str(key, "n), +v0 => "));
+        return 1;
+    }
+    emit_field_call(c, id, false, work, out);
+    if kind == PROCEDURE && callee.left < 0 {
+        out.append(", +v0 => ");
+        return 1;
+    }
+    let at = c.bindings.len;
+    out.append(str(", +v", at, " => "));
+    if kind == PROCEDURE {
+        out.append(str("S.chain(S.second(v", at, "), +v0 => "));
+        return 2;
+    }
+    var count = 1;
+    var pair = str("v", at);
+    var action = first;
+    if kind == NEW_LOCAL || kind == SAVED_LOCAL {
+        let locals = append_field(ir, id);
+        if locals < 0 { reject(ir, n, "unrelated table of locals"); }
+        out.append(str("S.chain(S.update(S.second(", if kind == SAVED_LOCAL { str("S.first(", pair, ")") } else { str(pair) }, "), v0, ",
+                       locals, "n), +v0 => "));
+        count++;
+        if kind == NEW_LOCAL { return count; }
+        pair = str("S.second(v", at, ")");
+        action = ir.nodes[first].next;
+    }
+    var event = action;
+    if ir.nodes[event].kind == N_IF { event = ir.nodes[ir.nodes[event].right].first; }
+    let events = field_ordinal(ir, record, guarded_field(ir, event));
+    let output = ir.nodes[ir.nodes[ir.nodes[action].next].first].symbol;
+    let bytes = field_ordinal(ir, record, output);
+    if work.byte_field >= 0 && work.byte_field != output { reject(ir, n, "different output field"); }
+    work.byte_field = output;
+    if events < 0 || bytes < 0 { reject(ir, n, "unrelated output fields"); }
+    out.append(str("S.chain(S.update(S.first(", pair, "), v0, ", events, "n), +v0 => S.chain(S.update(S.settle(S.second(", pair,
+                   ")), v0, ", bytes, "n), +v0 => "));
+    return count + 2;
+}
+
+// The byte field that a choice of instructions returns.
+fn chosen_field(ir: IR, first: i64) -> i64 {
+    var id = first;
+    if ir.nodes[id].kind == N_RETURN { id = ir.nodes[ir.nodes[ir.nodes[id].first].right].first; }
+    while ir.nodes[id].kind == N_IF { id = ir.nodes[id].next; }
+    return ir.nodes[ir.nodes[id].first].symbol;
 }
 
 fn field_ordinal(ir: IR, record: i64, wanted: i64) -> i64 {
@@ -7583,6 +7941,7 @@ fn emit_record_writer(c: Context, id: i64, work: Work&, out: u8[>..]&) -> bool {
     if writer_call.kind != N_CALL || writer_call.symbol < 0 || writer_call.first < 0 { return false; }
     let dest = ir.nodes[writer_call.first];
     if dest.kind != N_MEMBER || !buffer_type(ir, dest.ty) { return false; }
+    if !saved && writer_call.next >= 0 { return false; }
     if ir.types[ir.nodes[c.function.first].ty].flags != 0 || record.ty != 0 || writer_call.ty != 0 ||
        (conditional && (record.third >= 0 || record.left < 0 || ir.nodes[record.left].ty != BOOL ||
                         ir.nodes[call].next >= 0)) { reject(ir, record, "invalid guarded writer"); }
@@ -7597,8 +7956,10 @@ fn emit_record_writer(c: Context, id: i64, work: Work&, out: u8[>..]&) -> bool {
         let ret = ir.nodes[writer_call.next];
         if ret.kind != N_RETURN || ret.first < 0 || ret.next >= 0 || ir.nodes[ret.first].next >= 0 ||
            !counter(ir.nodes[ret.first], first.symbol) { reject(ir, ret, "expected the saved local"); }
-        if work.sequence { reject(ir, first, "allocation in a sequence of instructions"); }
-        out.append("  S.bind(");
+        if work.sequence && !work.procedure { reject(ir, first, "allocation in a sequence of instructions"); }
+        out.append("  ");
+        open_nested(c, work, out);
+        out.append("S.bind(");
         emit_field_call(c, first.right, false, work, out);
         out.append(str(", +allocation => S.bind(S.first(allocation), +v", slot, " => S.apply(~S.pair, allocation, "));
         bindings.push(Binding { first.symbol, I64 });
@@ -7622,7 +7983,9 @@ fn emit_record_writer(c: Context, id: i64, work: Work&, out: u8[>..]&) -> bool {
     out.append(", ");
     emit_field_call(ctx, record.next, true, work, out);
     if work.sequence { for i in c.bindings.len { out.push(')'); } }
-    out.append(if saved { "))))\n\n" } else { ")\n\n" });
+    out.append(if saved { "))))" } else { ")" });
+    if saved { close_nested(c, work, out); }
+    out.append("\n\n");
     return true;
 }
 
@@ -7682,7 +8045,7 @@ fn push_item(c: Context, item_id: i64, element: i64, work: Work&, out: u8[>..]&)
     if item.ty != element || item.coerced >= 0 || item.next >= 0 {
         reject(ir, item, "expected one unconverted table element");
     }
-    if (element == I64 && item.kind == N_NAME) || (element == I32 && narrowed_name(ir, item)) {
+    if (element == I64 && (item.kind == N_NAME || work.procedure)) || (element == I32 && narrowed_name(ir, item)) {
         out.append("R.cons(");
         expr(c, item_id, work, out);
         out.append(", R.empty())");
@@ -8796,6 +9159,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
     var row_argument = -1;
     var byte_field = -1;
     var sequence = false;
+    var procedure = false;
     var trace = -1;
     var imports_rows = false;
     var order: i64[>..] = [];
@@ -8814,10 +9178,11 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
         ordinal++;
         work.shared.append(shared);
         work.sequence = sequence;
+        work.procedure = procedure;
         defs[index].start = bodies.len;
         emit_function(ir, index, work, bodies);
         stages = work.stages;
-        if index == root { row_argument = work.row_argument; byte_field = work.byte_field; sequence = work.sequence; trace = work.trace; }
+        if index == root { row_argument = work.row_argument; byte_field = work.byte_field; sequence = work.sequence; procedure = work.procedure; trace = work.trace; }
         if work.row_push { imports_rows = true; }
         defs[index].end = bodies.len;
         if work.memory { memory = true; }

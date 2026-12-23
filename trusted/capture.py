@@ -2712,7 +2712,8 @@ class Projection:
         effect["rows"] = sorted([k, v] for k, v in room.items())
         tables = {f["ordinal"]: f["table"] for f in entry["projected"]["observed"] if f.get("table")}
         output = {effect[k] for k in ("events", "code") if k in effect}
-        require("code" in effect and tables[effect["code"]]["row"] == 6
+        require("code" in effect and (root is not entry or "events" in effect)
+                and tables[effect["code"]]["row"] == 6
                 and not tables[effect["code"]].get("append")
                 and ("events" not in effect or tables[effect["events"]]["stride"] == 9)
                 and all(t["mode"] == "dynamic" for t in tables.values())
@@ -2790,7 +2791,7 @@ class Projection:
                 trees = [self.procedure_body(fn, arm, scope, entry, False) for arm in arms]
                 for k in {*trees[0][1], *trees[1][1]}:
                     spend({k: max(t[1].get(k, 0) for t in trees)})
-                steps.append(f"G.Let{{{receiver}n, G.If{{{guard}, G.Block{{{trees[0][0]}}}, G.Block{{{trees[1][0]}}}}}, ")
+                steps.append(f"G.Let{{{receiver}n, G.Share{{G.If{{{guard}, G.Block{{{trees[0][0]}}}, G.Block{{{trees[1][0]}}}}}}}, ")
                 continue
             if n["kind"] == 36:
                 before = len(self.edits.get(receiver, set()))
@@ -2799,7 +2800,7 @@ class Projection:
                 require("table" not in next(f for f in entry["projected"]["observed"] if f["ordinal"] == ordinal),
                         "expected a scalar field update")
                 entry["emission"]["stores"].append(ordinal)
-                steps.append(f"G.Let{{{receiver}n, {action}, ")
+                steps.append(f"G.Let{{{receiver}n, G.Share{{{action}}}, ")
                 continue
             if n["kind"] == 20 and self.builtin(n, "push"):
                 ref, item, tab, table = self.push_target(n, scope)
@@ -2810,7 +2811,7 @@ class Projection:
                 table["columns"] = [{"name": "value", "type": 5, "offset": 0, "ordinal": 0}]
                 entry["emission"]["pushes"].append(ordinal)
                 spend({ordinal: 1})
-                steps.append(f"G.Let{{{receiver}n, G.Update{{{receiver}n, {ordinal}n, G.PushRow{{{tab}, {payload}}}}}, ")
+                steps.append(f"G.Let{{{receiver}n, G.Share{{G.Update{{{receiver}n, {ordinal}n, G.PushRow{{{tab}, {payload}}}}}}}, ")
                 continue
             if n["kind"] == 20 and self.builtin(n, "pop"):
                 args = list(chain(self.nodes, n["first"]))
@@ -2836,13 +2837,13 @@ class Projection:
             if bound is not None and role is None:
                 term = self.term(call["id"], scope)
                 slot = self.bind(fn, bound, 10, scope)
-                steps.append(f"G.Let{{{slot}n, {term}, ")
+                steps.append(f"G.Let{{{slot}n, G.Share{{{term}}}, ")
                 continue
             require(role is not None, "expected a direct emission call")
             number = self.instruct(fn, call, role, scope, entry, steps, spend, bound is not None or bool(value and entry["results"]))
             if bound is not None:
                 slot = self.bind(fn, bound, 10, scope)
-                steps.append(f"G.Let{{{slot}n, {number}, ")
+                steps.append(f"G.Let{{{slot}n, G.Share{{{number}}}, ")
             elif value is not None and entry["results"]:
                 return done(f"G.Return{{{answer(number)}}}")
         require(not final or not entry["results"], "missing final return")
@@ -2883,8 +2884,12 @@ class Projection:
                 kind = "constant" if scratch and len(callee["params"]) == 2 else "bytes"
             number = None
         elif role == "events":
-            steps.append(put(field("events", callee["append_field"]), call))
+            field("events", callee["append_field"])
+            steps.append(f"G.Let{{{receiver}n, G.Share{{G.Update{{{receiver}n, {effect['events']}n, {call}}}}}, ")
             spend({effect["events"]: 1})
+            number = None
+        elif role == "whole" and not results:
+            steps.append(f"G.Let{{{receiver}n, G.Share{{{call}}}, ")
             number = None
         else:
             saved = len(self.bindings)
@@ -2907,14 +2912,15 @@ class Projection:
                 steps.append(put(field("code", part["code"]), f"G.Settle{{G.Second{{{pair}}}}}"))
                 spend({part["events"]: 1})
             else:
-                for key in ("events", "code"):
-                    if key in part:
-                        field(key, part[key])
-                for key in ("pushes", "pops", "stores"):
-                    effect[key] += part.get(key, [])
-                spend(dict(part["rows"]) if "rows" in part else
-                      {part["events"]: sum(c["kind"] == "events" for c in part["calls"])})
-                steps.append(f"G.Let{{{receiver}n, {f'G.Second{{{name}}}' if results else name}, ")
+                steps.append(f"G.Let{{{receiver}n, G.Share{{G.Second{{{name}}}}}, ")
+        if role == "whole":
+            for key in ("events", "code"):
+                if key in part:
+                    field(key, part[key])
+            for key in ("pushes", "pops", "stores"):
+                effect[key] += part.get(key, [])
+            spend(dict(part["rows"]) if "rows" in part else
+                  {part["events"]: sum(c["kind"] == "events" for c in part["calls"])})
         effect["calls"].append({"function": callee["index"], "kind": kind,
                                 **({"fields": fields} if kind not in ("bytes", "constant") else {})})
         return number
