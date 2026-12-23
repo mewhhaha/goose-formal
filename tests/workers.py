@@ -50,6 +50,30 @@ class Workers(unittest.TestCase):
             stop.set()
             other.join()
 
+    def test_every_failure_is_named(self):
+        def odd(item):
+            if item % 2:
+                raise ValueError(f"wrong proof {item}")
+            return item
+
+        for jobs in (1, 2):
+            for last, message in [(4, "2 failures\nwrong proof 1\nwrong proof 3"), (2, "wrong proof 1")]:
+                found = []
+                with self.assertRaises(ValueError) as caught:
+                    run = workers.attempt(odd, ValueError)
+                    outcomes = map(run, range(last)) if jobs == 1 else workers.ordered(run, range(last), jobs)
+                    for item in workers.settled(outcomes, ValueError):
+                        found.append(item)
+                self.assertEqual(found, list(range(0, last, 2)))
+                self.assertEqual(str(caught.exception), message)
+
+    def test_an_unexpected_error_still_stops(self):
+        def broken(item):
+            raise KeyError("not a rejection")
+
+        with self.assertRaises(KeyError):
+            list(workers.settled(workers.ordered(workers.attempt(broken, ValueError), range(3), 2), ValueError))
+
 
 if __name__ == "__main__":
     unittest.main()

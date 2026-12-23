@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import traceback
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1615,18 +1616,25 @@ def compiler_examples(work, only=None):
     def runtime(item):
         name, folder = item
         case = f"compiler_runtime:{name}"
-        with phase("example-runtime", case=case):
-            compiler_runtime(name, folder)
+        try:
+            with phase("example-runtime", case=case):
+                compiler_runtime(name, folder)
+        except Exception:
+            traceback.print_exc()
+            raise
         return case
 
+    from tools import workers
+    # Name every failed oracle, not only the first one.
+    guarded = workers.attempt(runtime, Exception)
     if jobs > 1:
-        from tools import workers
         # Each oracle has a distinct verified folder and uses private copies
         # for mutations. Most of it is Python, so threads would use one core.
         # Consume in plan order and join all workers before the shared cases.
-        done = list(workers.ordered(runtime, folders.items(), min(jobs, 4)))
+        outcomes = workers.ordered(guarded, folders.items(), min(jobs, 4))
     else:
-        done = [runtime(item) for item in folders.items()]
+        outcomes = map(guarded, folders.items())
+    done = list(workers.settled(outcomes, AssertionError))
     for name, check, *args in COMPILER_CASES:
         if only is None or name in only:
             case = f"{check.__name__}:{name}"
