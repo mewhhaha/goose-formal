@@ -2,11 +2,13 @@ import Base
 import ./Semantics.bend as S
 import ./Goose.bend as G
 import ./Capture.bend as C
+import ./Contracts.bend as K
 import ./Model.bend as Model
 import ./DecimalScan.bend as D
 import ./DecimalSource.bend as Source
 import ./DecimalWhole.bend as Whole
 import ./LAWS.bend as Laws
+import ./Requires.bend as Requires
 import ./Safety.bend as Safety
 
 def start(+xs: List<&2,Nat>, +p: S.Policy) -> S.Value:
@@ -49,3 +51,15 @@ def Laws.read_exactly(xs):
 
 def Safety.total(xs):
   (Laws.expected(xs),Laws.read_exactly(xs))
+
+# The reader starts at zero, which its condition admits.
+def guarded(+xs: List<&2,Nat>, +p: S.Policy) ->
+  {G.eval(K.enforce(C.tree(),Requires.rules()),C.inputs(xs),p) == start(xs,p) : S.Value}:
+  %Source.raw(1n+S.count(xs),Source.Number{},frame(xs),p) :
+    {G.eval(K.enforce(C.tree(),Requires.rules()),C.inputs(xs),p) == D.close(p,S.word(S.count(xs)),_) : S.Value}
+  {==}
+
+def Safety.calls(xs):
+  +p : S.Policy = S.Exact{}
+  Equal.trans(S.Value,G.eval(K.enforce(C.tree(),Requires.rules()),C.inputs(xs),p),start(xs,p),G.eval(C.tree(),C.inputs(xs),p),
+    guarded(xs,p),Equal.sym(S.Value,G.eval(C.tree(),C.inputs(xs),p),start(xs,p),evaluated(xs,p)))
