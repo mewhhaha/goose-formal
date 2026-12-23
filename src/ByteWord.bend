@@ -181,3 +181,35 @@ def halves(+v: Nat, ok: {Z.high(63n,Nat.add(v,8n)) == False{} : Bool} & {Z.high(
 def wide(+v: Nat, ok: Admitted(v,8n)) -> Clear(v) & Clear(Nat.add(v,4n)):
   halves(v,R.duplicate(Bool,Z.high(63n,Nat.add(v,8n)),False{},
     clear(v,7n,{==},B.both(Cmp.is_ge(Z.compare(v,0n)),S.safe(S.Plus{},63n,v,8n),ok))))
+
+# The entry condition of the four-byte read, as each caller checks it.
+def ready(+v: Nat) -> S.Value:
+  S.choose(S.bit(Cmp.is_ge(Z.compare(v,0n))),S.bit(S.safe(S.Plus{},63n,v,4n)),S.bit(False{}))
+
+def least(v: Nat) -> {Cmp.is_ge(Nat.cmp(v,0n)) == True{} : Bool}:
+  match v:
+    case 0n: {==}
+    case 1n+n: {==}
+
+def unsigned(+v: Nat, +high: Bool, ok: {high == False{} : Bool}) -> {Cmp.is_ge(Z.order(high,False{},v,0n)) == True{} : Bool}:
+  %Equal.sym(Bool,high,False{},ok) : {Cmp.is_ge(Z.order(_,False{},v,0n)) == True{} : Bool}
+  least(v)
+
+def unmoved(v: Nat) -> {Nat.add(v,0n) == v : Nat}:
+  match v:
+    case 0n: {==}
+    case 1n+n:
+      %unmoved(n) : {1n+Nat.add(n,0n) == 1n+_ : Nat}
+      {==}
+
+def nonnegative(+v: Nat, ok: Clear(v)) -> {Z.high(63n,v) == False{} : Bool}:
+  %unmoved(v) : {Z.high(63n,_) == False{} : Bool}
+  shorter(63n,v,0n,4n,Unit{},ok)
+
+def admitted(+v: Nat, first: Clear(v), second: Clear(v)) -> {ready(v) == S.bit(True{}) : S.Value}:
+  %Equal.sym(Bool,Cmp.is_ge(Z.compare(v,0n)),True{},unsigned(v,Z.high(63n,v),nonnegative(v,first))) :
+    {S.choose(S.bit(_),S.bit(S.safe(S.Plus{},63n,v,4n)),S.bit(False{})) == S.bit(True{}) : S.Value}
+  %Equal.sym(Bool,S.safe(S.Plus{},63n,v,4n),True{},P.safe(63n,v,4n,P.below(63n,Nat.add(v,4n),
+      %Equal.sym(Bool,Z.high(63n,Nat.add(v,4n)),False{},second) : {S.bit(Bool.not(_)) == S.bit(True{}) : S.Value}
+      {==}))) : {S.bit(_) == S.bit(True{}) : S.Value}
+  {==}

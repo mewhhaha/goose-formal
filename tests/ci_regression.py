@@ -31,8 +31,9 @@ PROOF_SECONDS = 12
 RUNTIME_SECONDS = {
     "wb_i32": 160, "cc_needs_clone": 160, "wa_const": 130, "check_root_head": 120, "cc_region_width": 110,
     "cc_variable_prefix_frame": 160,
-    "cc_relative_fields": 150,
+    "cc_relative_fields": 150, "cc_fixed_storage": 90,
     "cc_word_byte": 110, "wa_add": 90, "cc_stage_kind": 90, "cg_const_integer": 70, "operation_array_operand": 60,
+    "cc_number": 260, "cc_u64": 140,
     "cc_self_relative_image": 60, "life_next_holder": 60, "wb_signed_op": 60, "expansion_query": 60,
     "check_align": 50, "wb_i64": 50, "life_next_local_holder": 50, "opt_mul_safe": 50, "life_next_live": 50,
     "wc_load": 40, "parse_trusted": 40, "cg_memo_write": 40, "cc_run_reference": 40, "parse_find_ns_alias":
@@ -47,7 +48,7 @@ RUNTIME_SECONDS = {
     "gp_grow_opt_fact_deltas": 20, "gp_grow_cc_results": 20, "gp_grow_opt_proofs": 20, "gp_grow_cc_names":
     20, "cg_get": 20, "parse_at_const_assert": 20, "lin_var_named": 20, "life_assume_hash": 20,
     "check_constant_wrap": 20, "cg_decl_diverges": 20, "cg_allocator_body": 40, "cg_float_wrap_body": 40,
-    "cg_header_publish_body": 40, "cg_prefix_mapping_body": 40, "gp_grow_parse_imports": 20,
+    "cg_header_publish_body": 40, "cg_prefix_mapping_body": 40, "cg_resolver_body": 40, "gp_grow_parse_imports": 20,
     "gp_grow_cg_scan_patches": 20, "gp_grow_cg_fixups": 20, "gp_grow_opt_u8": 20, "gp_grow_opt_i32": 20,
     "cg_tee": 20, "wb_slice_u": 20, "cg_vector_offset": 20, "life_leaf_offered_in": 20,
 }

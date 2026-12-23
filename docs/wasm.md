@@ -499,109 +499,69 @@ Wasm truncations. The four functions have no entry preconditions.
 ./gooxedo batch examples/division/digits.goose examples/division/digits.json --complete --wasm -O2
 ```
 
-### Unsigned decimal scratch loop
+### Decimal writers
 
-For the unsigned `cc_u64` writer, [DecimalCapacity](../src/DecimalCapacity.bend)
-bounds every u64 by `10^20`. [DecimalLoop](../src/DecimalLoop.bend) checks
-the one-byte return, including zero, and a backwards loop for positive
-inputs. With `k` places left the remaining magnitude is below `10^k`.
-Reading the suffix left to right from that magnitude recovers the input.
-Each checked store replaces exactly the last byte of the zero prefix.
-At exit the suffix is nonempty and has no leading zero.
+The optimized `cc_u64` and `cc_number` bodies append exactly the decimal
+text of every 64-bit input. As for other writers, the buffer must have
+free space after its last byte and no active alias list. The proof
+assumes 20 free bytes for `cc_u64` and 64 for `cc_number`. The second
+number is a rough bound, since no text is longer than 20 bytes. Growing
+the buffer remains open, and so do most callers of `cc_number`. The
+[source proofs](../examples/emission/decimal) and the compiled proofs
+end at the same bytes, so the two agree. For `cc_number` this includes
+the signed minimum.
 
-[DecimalMachine](../tests/DecimalMachine.bend) checks fragments of the
-optimized body, including both branches of the digit calculation and
-the jump past the scratch path. The frame takes 40 bytes for two arrays
-of 20 bytes each, within the existing 48-byte reference minimum.
-The [test](../tests/decimal_loop.py) reuses the default `-O2` coverage
-archive from the batch containing `cc_word_byte`. The
-[initializer check](../tests/decimal_initializer.py) matches the source
-declaration and `digits.len` to the checked IR, verifies the type and
-layout of `u8[20]`, and binds both functions to that module's statistics.
-[DecimalInitializer](../tests/DecimalInitializer.bend) checks the writable
-zero prefix, valid indexed writes and the rejected index 20. It checks
-the optimized fill, setup, instruction order, single store and copy
-separately. The store takes a resolved address and the copy takes an
-already initialized temporary.
+[DecimalSite](../src/DecimalSite.bend) finds the digit loop in the quoted
+body. It names the locals and frame at the head of the loop, and the
+code that follows the loop. [DecimalCall](../src/DecimalCall.bend)
+proves one turn: the zero test, the checked position, the remainder,
+the stored byte and the quotient. With `k` places left the remaining
+magnitude is below `10^k`, so the loop ends within the 20-byte array.
+The copy after the loop is checked for each length from 0 to 20. Both
+writers contain this loop. The proofs read its sizes from the frame.
 
-For a focused run, use the member's `Module.wasm` beside its
-`receipt.json` in the coverage archive. The first command is only
-needed to create a fresh archive.
+[DecimalUnsigned](../src/DecimalUnsigned.bend) adds the one-digit branch
+of `cc_u64`. [DecimalNumber](../src/DecimalNumber.bend) follows the
+branches of `cc_number`. Values from 0 to 99 are pushed byte by byte,
+larger ones use the loop above, and negative ones use the inlined
+`format`. [DecimalMinus](../src/DecimalMinus.bend) proves that last
+part. Its loop writes the magnitude from the end of a second array and
+stores a digit before it tests the quotient. A minus sign follows, and
+a runtime helper appends the text. The quoted helper can also read the
+length field of a packed record. The model has no such record, so
+running that load is a fault.
 
-```sh
-./gooxedo batch "$SELFHOST/main.goose" examples/compiler.json --only cc_word_byte --coverage "$SELFHOST" --wasm -O2
-python3 tests/decimal_loop.py path/to/function-700916/Module.wasm --selfhost "$SELFHOST"
-```
+The model gained unsigned arithmetic and comparisons on a full 64-bit
+word, and address arithmetic inside the frame. Three rules are special:
 
-Passing only a Wasm path runs the original decimal fragments. The two
-optional checks below reuse the same coverage member. The standard
-regression runs without either flag.
+- The compiler emits two forms of the loop that clears a byte array.
+  The model matches either sequence and writes that many zeros, but
+  only when the last byte is inside the frame.
+- A digit loop may take 21 rounds instead of the usual ten. A twenty
+  digit value needs 20 turns and one test. Any further turn is a fault.
+- An address computed from an index must stay inside the current frame.
 
-#### Counted initializer and linked stores
+The proofs treat the round limit as a parameter and fix it only in the
+last step. With a fixed limit the kernel would try to run the whole
+loop on an unknown word.
 
-```sh
-python3 tests/decimal_loop.py path/to/function-700916/Module.wasm --selfhost "$SELFHOST" --counted
-```
-
-[DecimalCounted](../tests/DecimalCounted.bend) proves that an isolated
-Goose loop expression clears any writable 20-byte buffer in 20 stores
-and one final guard. Each step consumes one byte of the unvisited
-suffix. Controls cover too few visits, counts of 19 and 21, the invalid
-index 20 and a changed byte. The expression uses test-local bindings.
-Trusted capture of the compiler initializer remains open.
-
-[DecimalStores](../tests/DecimalStores.bend) checks 20 linked resolver
-and store fragments with the address and byte supplied in locals 9 and
-10 at each step. Each store inherits the preceding memory. The final
-memory matches the input to the copy lemma. Computing those locals and
-taking the loop backedge still need an execution proof. The test also
-re-encodes a shorter count and a changed store operand. The preceding
-fill can hide the shorter count in Node's memory images.
-
-#### Optional reference interpreter diagnostic
+[The test](../tests/decimal_compiled.py) checks both writers against
+`BigInt.toString(10)` in Node. It then changes one instruction at a
+time, such as a guard, the divisor, the array length, the minus sign or
+the order of two steps. Each change must break a named lemma.
 
 ```sh
-python3 tests/decimal_loop.py path/to/function-700916/Module.wasm --selfhost "$SELFHOST" --diagnose-dispatch
+./gooxedo batch "$SELFHOST/main.goose" examples/compiler.json --only cc_u64 --only cc_number --wasm -O2
+python3 tests/decimal_compiled.py path/to/cc_u64-folder path/to/cc_number-folder
 ```
 
-[DecimalDispatch](../tests/DecimalDispatch.bend) records the current
-blocker. The 11-byte dispatcher misses the 20-byte loop. Even direct
-bounded iteration reaches an unsupported `i32.ge_u` comparison between
-local 8 (`Flag(false)`) and local 6 (`Offset(20)`). The resulting trap
-is a limitation of the reference interpreter. Update or remove this
-diagnostic when support lands.
-
-Node executes the complete writer and observes the initializer at two
-instruction boundaries. The full counted initializer loop still lacks
-an execution proof. The [source proof](../examples/emission/decimal)
-covers the initializer, the three mutable locals and the suffix append.
-Connecting it to the full target execution still requires a machine
-rule. This check adds no compiler receipt.
-
-#### Signed decimal output
-
-[The signed test](../tests/signed_decimal.py) selects `cc_number` (root
-641126, Wasm 2581) from the pinned checked IR and statistics. Use the
-default coverage archive above (the directory containing `module.json`)
-and the compiler profile module from the same pin.
+[The signed test](../tests/signed_decimal.py) runs the same outputs on
+the compiler profile module as well. It covers 117 inputs, each after an
+empty prefix and after 17 earlier bytes.
 
 ```sh
 python3 tests/signed_decimal.py path/to/default-coverage --page-wasm path/to/compiler/Module.wasm
 ```
-
-[Node](../tests/signed_decimal.mjs) checks the actual appended bytes
-against `BigInt.toString(10)` on both profiles. The 117 inputs include
-zero, both i64 endpoints, their neighbors and both signs around decimal
-width changes. Each runs with both an empty prefix and a 17-byte prefix
-in a contiguous buffer with space for 20 more bytes. The test checks
-the length, cursor, prefix and memory outside the released frame.
-Two control modules must emit `1` for zero and `+9223372036854775808`
-for the signed minimum, respectively.
-
-This is a finite output test. The [source proof](../examples/emission/decimal/signed)
-gives the appended bytes for every i64. It takes the builtin `format` as
-part of the source semantics. The compiled loop, the compiled `format`,
-buffer growth and the 20 dependent callers remain open.
 
 ## Optimizer overflow checks
 
@@ -1091,6 +1051,40 @@ caller must supply a cell disjoint from the slice. The
 [runtime test](../tests/byte_cursor.mjs) reads each input again through a
 `DataView`, with unaligned cells and inputs, and compares all bytes around both.
 
+In [`cache_parse_uint`](../examples/cache/parse/BACKEND.bend) the word also
+drives a loop. The evaluator allows one trip per byte of the slice plus
+one, and faults if the loop needs more. [`driver_number`](../examples/driver/number/BACKEND.bend)
+keeps the word in its own eight-byte stack frame, with the reader inlined.
+A full-width store at offset zero of such a frame is accepted while the
+frame holds nothing else. The frame must be released before the result
+is observed. The [runtime test](../tests/decimal_text.mjs) decides each
+number with unbounded integers and compares the surrounding bytes.
+
+[`driver_size`](../examples/driver/size/BACKEND.bend) inlines both readers.
+Its loop walks over the subslice. The evaluator takes the trip limit
+from the whole text that enters the function, since a subslice is never
+longer. The source capture carries that limit up through each caller
+that passes the text on. The range check shifts the largest i64
+right by 0, 10, 20, 30 or 40. The evaluator keeps such a value as a
+limit with fewer bits, never as a written-out number.
+
+### Whole blocks and a tail
+
+[`cache_sp_bytes`](../examples/cache/bytes/BACKEND.bend) mixes a byte
+slice into a five-word record. The compiled code keeps the record in
+locals while it reads whole blocks of eight bytes, stores the five words
+back, and then packs the remaining bytes in a second loop. Each load in
+a trip has its own bounds check. The evaluator allows one trip per byte
+plus one for each loop. The cursor may wrap in Wasm, so the proof tracks
+it as eight times the number of trips, modulo 2^64.
+
+The proof cuts the code into short parts at points where the operand
+stack is empty. Each value that a part computes is a variable in the
+next part, so no step repeats earlier arithmetic
+([`SpongeStage`](../src/SpongeStage.bend) joins the parts). The
+[runtime test](../tests/cache_round.mjs) covers lengths 0 to 17 and
+longer texts at unaligned addresses, with a word counter that wraps.
+
 ## Linking a row and changing the endpoints
 
 [`W.run_links`](../src/Wasm.bend) executes the quoted control flow with
@@ -1359,8 +1353,8 @@ write.
 
 ### Fixed writer sequences
 
-The compiler emits four of its helper bodies with a fixed list of writer
-calls. After optimization each body has 9 to 17 kB of instructions. Most
+The compiler emits five of its helper bodies with a fixed list of writer
+calls. After optimization each body has 9 to 19 kB of instructions. Most
 appends are inlined, and the rest call outlined writers whose frames are
 live together with the caller's.
 

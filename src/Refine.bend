@@ -733,6 +733,8 @@ def execute_simulation(e, env, m):
       Unit{}
     case G.Span{source,slot,stop,found,finish}:
       Unit{}
+    case G.Across{source,body}:
+      Unit{}
     case G.Each{src, item, index, acc, body, finish}:
       Unit{}
     case G.GrowRecord{array,target,bytes}:
@@ -806,6 +808,8 @@ def execute_simulation(e, env, m):
       unary(~S.first, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
     case G.Second{x}:
       unary(~S.second, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
+    case G.Settle{x}:
+      unary(~S.settle, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
     case G.From32{x}:
       unary(~S.from32, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
     case G.Ctz64{x}:
@@ -889,6 +893,14 @@ def execute_simulation(e, env, m):
              execute_simulation(x, env, m), execute_simulation(y, env, m))
     case G.Revise{x, y}:
       strict(~S.revise, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
+             G.execute(y, env, S.Exact{}), G.execute(y, env, S.Modulo{m}),
+             execute_simulation(x, env, m), execute_simulation(y, env, m))
+    case G.Resize{x, y}:
+      strict(~S.resize, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
+             G.execute(y, env, S.Exact{}), G.execute(y, env, S.Modulo{m}),
+             execute_simulation(x, env, m), execute_simulation(y, env, m))
+    case G.Linked{x, y}:
+      strict(~S.listed, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
              G.execute(y, env, S.Exact{}), G.execute(y, env, S.Modulo{m}),
              execute_simulation(x, env, m), execute_simulation(y, env, m))
     case G.Push{x, y}:

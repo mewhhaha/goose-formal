@@ -14,8 +14,11 @@ from changes import checked_rows, reject_ir, reject_wasm
 NAMES = {"life_storage_path", "check_function_cutoff", "opt_unwrap_wide_cast", "life_reached", "life_for_path", "validation_zero_layout", "cg_scalar_only_import", "life_frame_for"}
 
 
-def check_examples(folder, cases, model=False):
-    """Check both entry and actual capture, including rejected inputs. Optionally add the extracted model."""
+def check_examples(folder, cases, model=False, fuel=None):
+    """Check both entry and actual capture, including rejected inputs. Optionally add the extracted model.
+
+    fuel replaces the usual limit on reductions, for results with many rows.
+    """
     with tempfile.TemporaryDirectory() as work:
         case = Path(work) / "proof"
         shutil.copytree(folder, case)
@@ -36,8 +39,11 @@ def check_examples(folder, cases, model=False):
         (case / "Cases.bend").write_text("\n".join(terms) + "\n")
         subprocess.run(["bend", "Cases.bend", "-o", "Cases.bendtt"], check=True, cwd=case)
         book = ClosedBook((case / "Cases.bendtt").read_text())
+        book.fuel = fuel or book.fuel
         for i, (args, allowed, answer) in enumerate(cases):
             for name, _ in checks:
+                # The limits hold for one evaluation, not for all cases.
+                book.fuel, book.nodes = 120_000, 700_000
                 expected = allowed if name == "allow" else answer
                 if isinstance(expected, bool):
                     expected = f"S.Good{{S.Bit{{{expected}{{}}}}}}"

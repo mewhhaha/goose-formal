@@ -272,11 +272,17 @@ def saves_page_mark(reader):
             and head[4:7] == b"\x23\x08\x21" and head[7] < 128 and head[3] != head[7])
 
 
+# Buffer, first byte, byte count and source location.
+APPEND_SIGNATURE = b"\x7f\x7f\x7f\x7f", b""
+
+
 def helper_signature(actual):
     if actual == (b"\x7f", b"\x7f"):
         return {"name": "$resolve_pages", "runtime": True, "parameters": ["i32"], "results": ["i32"]}
     if actual == (b"\x7f\x7f", b"\x7f"):
         return {"name": "$resolve", "runtime": True, "parameters": ["i32", "i32"], "results": ["i32"]}
+    if actual == APPEND_SIGNATURE:
+        return {"name": "$append", "runtime": True, "parameters": ["i32"] * 4, "results": []}
     expect(actual == (b"\x7f\x7f", b""), "unexpected forwarding helper signature")
     return {"name": "$forward", "runtime": True, "parameters": ["i32", "i32"], "results": []}
 

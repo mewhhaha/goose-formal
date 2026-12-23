@@ -240,6 +240,8 @@ def conditions(+a: W.Code,+b: W.Code,+t: W.Code,+ls: W.Locals,+st: W.State,+m: N
     case W.Push{W.Reserved{_},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
     case W.Push{W.ReadOnly{_},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
     case W.Push{W.SliceAt{_,_},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
+    case W.Push{W.Growable{_,_},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
+    case W.Push{W.Enlarge{_},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
     case W.Push{W.Batch{_,_},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
     case W.Push{W.SavedLength{_,_},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
     case W.Push{W.Published{_,_,_,_},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
@@ -270,6 +272,7 @@ def conditions(+a: W.Code,+b: W.Code,+t: W.Code,+ls: W.Locals,+st: W.State,+m: N
     case W.Push{W.Saved{},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
     case W.Push{W.Mask{},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
     case W.Push{W.Unknown{},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
+    case W.Push{W.Owned{_,_},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
 
 def test(+mode: Branch,+a: W.Code,+b: W.Code,+t: W.Code,+ls: W.Locals,+st: W.State,+m: Nat,+n: Nat,+k: Nat,+s: W.Stack,
          proofs: Checks(Word32{},a,b,t,W.Run{ls,s,st},m,n,k) & Checks(Word64{},a,b,t,W.Run{ls,s,st},m,n,k) &
@@ -356,6 +359,8 @@ def fetched(+x: W.Slot,+a: W.Code,+ls: W.Locals,+st: W.State,+m: Nat,+n: Nat,+k:
     case W.Reserved{_}: ok
     case W.ReadOnly{_}: ok
     case W.SliceAt{_,_}: ok
+    case W.Growable{_,_}: ok
+    case W.Enlarge{_}: ok
     case W.Batch{_,_}: ok
     case W.SavedLength{_,_}: ok
     case W.Published{_,_,_,_}: ok
@@ -386,6 +391,7 @@ def fetched(+x: W.Slot,+a: W.Code,+ls: W.Locals,+st: W.State,+m: Nat,+n: Nat,+k:
     case W.Saved{}: ok
     case W.Mask{}: ok
     case W.Unknown{}: {==}
+    case W.Owned{_,_}: ok
 
 def stable(+p: Part,+m: Nat,+n: Nat,+f: W.Flow,+k: Nat) -> Same(emit(p),f,m,n,k):
   match p f:

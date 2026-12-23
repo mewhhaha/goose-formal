@@ -82,9 +82,6 @@ def batch(source, plan, only=None):
             raise ValueError("expected a nonempty ordered subset of the batch")
         for name in only:
             cmd.extend(["--only", name])
-    # Keep the original IR and statistics for the decimal initializer.
-    if plan == COMPILER_PLAN and any(r["function"] == "cc_word_byte" for r in requests):
-        cmd.extend(["--coverage", source.parent])
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode:
         raise AssertionError(result.stdout + result.stderr)
@@ -1195,6 +1192,7 @@ def compiler_runtime(name, folder):
     import after_walk
     import bitmap
     import control_words
+    import decimal_compiled
     import events
     import grow32
     import integer_slices
@@ -1265,7 +1263,8 @@ def compiler_runtime(name, folder):
     elif name in ("wb_signed_op", "wb_i32", "wb_i64", "wa_const", "wa_add", "cg_const_integer", "cg_scale_index"):
         import signed_ops
         signed_ops.check(folder)
-    elif name in ("cg_allocator_body", "cg_float_wrap_body", "cg_header_publish_body", "cg_prefix_mapping_body"):
+    elif name in ("cg_allocator_body", "cg_float_wrap_body", "cg_header_publish_body", "cg_prefix_mapping_body",
+                  "cg_resolver_body"):
         import fixed_writers
         fixed_writers.check(folder)
     elif name in ("wb_slice_s", "wb_slice_u"):
@@ -1287,6 +1286,20 @@ def compiler_runtime(name, folder):
         goals = run(CLI, "goals", SELFHOST / "main.goose", "life_watch_decode_lsym",
                     "--module", SELFHOST / "checker_lifetimes.goose", "--wasm", "-O2")
         formal_symbol.check(folder / "Module.wasm", Path(goals.decode().splitlines()[-1]))
+    elif name == "check_root_index":
+        import root_writer
+        root_writer.check(folder)
+    elif name == "check_add_root":
+        import root_append
+        root_append.check(folder)
+    elif name in ("life_par_sr_set", "life_par_ss_set"):
+        import paged_writer
+        paged_writer.check(folder)
+    elif name == "life_par_set_wl_r2s":
+        import array_helpers
+        import source_map
+        source_map.check(folder)
+        array_helpers.check()
     elif name == "parse_find_ns_alias":
         import ns_alias
         ns_alias.check(folder)
@@ -1316,6 +1329,9 @@ def compiler_runtime(name, folder):
         import run_reference
         guard_links.check(folder)
         run_reference.check(folder)
+    elif name == "cc_fixed_storage":
+        import fixed_storage
+        fixed_storage.check(folder)
     elif name == "cc_stage_kind":
         import stage_kind
         stage_kind.check_member(folder)
@@ -1355,9 +1371,18 @@ def compiler_runtime(name, folder):
     elif name.startswith("cache_get_"):
         import byte_cursor
         byte_cursor.check(folder)
-    elif name in ("cache_sip_round", "cache_sp_i64", "cache_sp_u8"):
+    elif name in ("cache_parse_uint", "driver_number", "driver_size"):
+        import decimal_text
+        decimal_text.check(folder)
+    elif name in ("cache_sip_round", "cache_sp_i64", "cache_sp_u8", "cache_sp_bytes"):
         import cache_round
         cache_round.check(folder)
+    elif name in ("cg_scan_node_flag", "cg_scan_symbol_flag"):
+        import scan_flags
+        scan_flags.check(folder)
+    elif name == "opt_bound_proven":
+        import scan_flags
+        scan_flags.proven(folder)
     elif name == "life_fpw_hash_type":
         import hash_type
         hash_type.check(folder)
@@ -1392,6 +1417,15 @@ def compiler_runtime(name, folder):
     elif name == "opt_index_key_into":
         import record_answers
         record_answers.index_key(folder)
+    elif name == "opt_array_path_into":
+        import record_answers
+        record_answers.array_path(folder)
+    elif name == "opt_sym_const_ub":
+        import constant_bound
+        constant_bound.check(folder, GOOSEW)
+    elif name == "opt_add_nonneg":
+        import slot_append
+        slot_append.check(folder, GOOSEW)
     elif name in ("check_place_root", "check_reference_kind", "append_child"):
         node_walks.check(folder)
     elif name in ("operation_field_operand", "operation_array_operand"):
@@ -1406,6 +1440,11 @@ def compiler_runtime(name, folder):
         word_ops.check(folder)
     elif name in events.CASES:
         events.check(folder)
+    elif name in ("cg_wire_advance", "cg_sp_node_ptr"):
+        import emission_calls
+        emission_calls.check(folder)
+    elif name in decimal_compiled.CASES:
+        decimal_compiled.check(folder)
     elif name in list_links.CASES:
         list_links.check(folder)
     elif name in grow32.NAMES:
@@ -1418,12 +1457,6 @@ def compiler_runtime(name, folder):
         keywords.check(folder)
     else:
         run("node", ROOT / "tests/wasm.mjs", folder)
-
-    # Reuse a checked codegen_c.goose module once per batch. The
-    # separate cc_u64 fragment checks do not add a certified root.
-    if name == "cc_word_byte":
-        import decimal_loop
-        decimal_loop.check(folder / "Module.wasm", selfhost=SELFHOST)
 
 
 def word_operators():
@@ -2161,6 +2194,27 @@ fn copied(t: const Table&, id: i64) -> bool {
     for level in ("-O0", "-O2"):
         folder = verify(path, "accepts", "--auto", "--wasm", level)
         run(CLI, "replay", folder / "receipt.json", "--kernel-only")
+    # A u16 column is zero extended, also from a row copied to the frame.
+    rows = work / "halfword.goose"
+    rows.write_text("""struct Token { start: i32, end: i32, source: u16, kind: u8, flags: u8 }
+struct Program { text: i64, tokens: Token[>..] }
+fn guarded(p: const Program&, token: i64) -> u16 {
+    if token < 0 || token >= p.tokens.len { return 0; }
+    return p.tokens[token].source;
+}
+fn copied(p: const Program&, token: i64) -> i64 {
+    let t = p.tokens[token];
+    return t.source as i64;
+}
+""")
+    conditions = work / "halfword.json"
+    conditions.write_text(json.dumps([{"function": "copied", "requires":
+                                       ["<", "token", ["len", ["field", "p", "tokens"]]]}]))
+    folder = verify(rows, "copied", "--auto", "--contracts", conditions, "--wasm", "-O2")
+    target = (folder / "Target.bend").read_text()
+    assert "W.LoadU16{}" in target and "W.Copy{}" in target
+    run(CLI, "replay", folder / "receipt.json", "--kernel-only")
+    verify(rows, "guarded", "--auto", "--wasm", "-O2")
     print("Guarded rows passed. Missing, late and unrelated bounds checks were rejected")
 
 
@@ -3918,9 +3972,12 @@ def core_checks(work):
     import layout_updates
     import table_roles
     import marked_walk
+    import table_budgets
     import record_transfer
+    import scan_flags
     import hash_type
     import record_answers
+    import root_writer
     import defaults
     wasm_immediates.check(work)
     wasm_control.check(work)
@@ -3942,15 +3999,24 @@ def core_checks(work):
     compact_masks(work)
     import fixed_writers
     fixed_writers.check_constants(work)
+    import conditional_pair
+    updates = work / "conditional-pair"
+    updates.mkdir()
+    conditional_pair.check(updates)
     layout_flags.verify()
     receiver_queries.verify()
     layout_choices.verify()
     layout_updates.verify()
     table_roles.verify()
     marked_walk.verify()
+    table_budgets.verify(GOOSEW)
     record_transfer.verify(work, GOOSEW)
+    scan_flags.examples()
+    scan_flags.unsupported(work, GOOSEW)
     hash_type.embedded()
     record_answers.verify(work, GOOSEW)
+    root_writer.names(work, GOOSEW)
+    root_writer.continued(work)
     defaults.verify()
 
 
