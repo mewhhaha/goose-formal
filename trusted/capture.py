@@ -2866,9 +2866,20 @@ class Projection:
         self.active.pop()
         return entry
 
+    @staticmethod
+    def plain_statements(statements):
+        """Only tests, returns, bindings that never change, and loops with a cursor of their own."""
+        for n, after in zip(statements, [*statements[1:], None]):
+            if n["kind"] == 10 and n["flags"] & 1:
+                if after is None or after["kind"] != 28:
+                    return False
+            elif n["kind"] not in (10, 27, 28, 33):
+                return False
+        return True
+
     def row_bound(self, params, statements):
         """Find the row that a query reads first, after an entry guard `node < 0`."""
-        if (len(statements) < 2 or any(n["kind"] not in (10, 27, 33) or (n["kind"] == 10 and n["flags"] & 1) for n in statements)
+        if (len(statements) < 2 or not self.plain_statements(statements)
                 or statements[0]["kind"] != 27 or statements[1]["kind"] != 10 or statements[1]["right"] < 0):
             return None
         test = row(self.nodes, statements[0]["left"])
@@ -2886,7 +2897,7 @@ class Projection:
 
     def last_depth(self, params, statements):
         """Read the last depth that a query visits from an entry guard `... || depth > K`."""
-        if any(n["kind"] not in (10, 27, 33) or (n["kind"] == 10 and n["flags"] & 1) for n in statements):
+        if not self.plain_statements(statements):
             return None
         test = row(self.nodes, statements[0]["left"]) if statements[0]["kind"] == 27 else None
         if test is None or test["kind"] != 19 or test["integer"] != 53:
@@ -6777,6 +6788,11 @@ class Projection:
                   and self.loop_seed(n)):
                 if nested and len(statements) == 4 and statements[1] is n and statements[2]["kind"] == 29:
                     return self.counted_link(fn, statements, results, scope)
+                if "deep" in self.functions[fn["id"]]:
+                    require(not falls, "loop in a branch that falls through")
+                    loop = next(pending, None)
+                    require(loop is not None and loop["kind"] == 28, "expected a walk in a recursive query")
+                    return self.child_walk(fn, n, loop, [*pending, statements[-1]], results, scope)
                 inner = (nested and fn["id"] not in self.revising and not fn["flags"] & 16
                          and self.functions[fn["id"]].get("projected") and n["next"] >= 0
                          and row(self.nodes, n["next"])["kind"] == 28)
@@ -6888,7 +6904,8 @@ class Projection:
                 else:
                     items = list(chain(self.nodes, branch["first"]))
                     deep = "deep" in self.functions[fn["id"]]
-                    shared = items[-1]["kind"] == 27 and statements[-1]["kind"] == 33 and (
+                    # In a bounded query a walk can also run past its last row.
+                    shared = (items[-1]["kind"] == 27 or deep and items[-1]["kind"] == 28) and statements[-1]["kind"] == 33 and (
                         n["next"] == statements[-1]["id"] or n["next"] == -1 or deep)
                     if shared:
                         # A nested guard can fall off its block. Reuse the
@@ -7234,6 +7251,77 @@ class Projection:
                         and k["type_id"] == 5 and 0 <= k["integer"] <= 1024):
                     return k["integer"] + 2
         raise ValueError("IR capture: expected a recursion depth cutoff")
+
+    def child_walk(self, fn, decl, loop, rest, results, scope):
+        """A walk over linked rows whose tests can call the query itself.
+
+        The body binds immutable locals, tests returning guards with one
+        answer and then follows a link of the row at the cursor. The loop
+        has a budget of its own at every level of the recursion.
+        """
+        entry = self.functions[fn["id"]]
+        get = lambda i: row(self.nodes, i)
+        block = get(loop["right"])
+        self.record(block)
+        require(len(results) == 1 and decl["next"] == loop["id"] and loop["next"] in (rest[0]["id"], -1)
+                and self.record(loop)["text"] == "while" and loop["type_id"] == 0
+                and loop["third"] == loop["coerced_type"] == loop["captures"] == -1
+                and block["kind"] == 11 and block["next"] == -1 and get(loop["left"])["type_id"] == 1
+                and decl["type_id"] in (4, 5) and get(decl["right"])["type_id"] == decl["type_id"],
+                "expected a walk with a signed cursor in a recursive query")
+        calls = len(entry["deep"]["targets"])
+        seed = self.term(decl["right"], scope)
+        slot = self.bind(fn, decl, 10, scope, mutable=True)
+        test = self.term(loop["left"], scope)
+        require(len(entry["deep"]["targets"]) == calls, "recursive call outside the tests of a walk")
+        body = list(chain(self.nodes, block["first"]))
+        lets = [n for n in body if n["kind"] == 10]
+        guards = body[len(lets):-1]
+        require(body and guards and body[:len(lets)] == lets and body[-1]["kind"] == 36,
+                "expected locals, returning guards and the next cursor")
+        inner, wrappers = scope.copy(), []
+        for item in lets:
+            require(not item["flags"] & (1 | (1 << 23)) and item["captures"] == -1, "expected an immutable walk binding")
+            if item["type_id"] in TYPES:
+                require(get(item["right"])["type_id"] == item["type_id"], "implicit let cast")
+                value = self.term(item["right"], inner)
+                local = self.bind(fn, item, 10, inner)
+            else:
+                local, value = self.bind_row(fn, item, inner)
+            wrappers.append(f"G.Let{{{local}n, {value}, ")
+        require(len(entry["deep"]["targets"]) == calls, "recursive call outside the tests of a walk")
+        found, tests = None, []
+        for guard in guards:
+            self.record(guard)
+            branch = get(guard["right"])
+            self.record(branch)
+            require(guard["kind"] == 27 and guard["type_id"] == 0 and guard["third"] == -1
+                    and guard["coerced_type"] == guard["captures"] == -1 and get(guard["left"])["type_id"] == 1
+                    and branch["kind"] == 11 and branch["next"] == -1 and branch["first"] >= 0,
+                    "expected a returning guard in a walk")
+            # The answer cannot depend on the locals of the visit.
+            answer = f"G.Block{{{self.returned(fn, get(branch['first']), results, scope)}}}"
+            require(found in (None, answer), "expected the same answer from every guard")
+            require(len(entry["deep"]["targets"]) == calls + sum(len(t[1]) for t in tests),
+                    "recursive call in the answer of a walk")
+            found = answer
+            before = len(entry["deep"]["targets"])
+            term = self.term(guard["left"], inner)
+            tests.append((term, entry["deep"]["targets"][before:]))
+        stop = tests[-1][0]
+        for term, _ in reversed(tests[:-1]):
+            stop = f"G.If{{{term}, G.Boolean{{True{{}}}}, {stop}}}"
+        _, table = self.row_index(self.cursor_index(body, decl["symbol"]), inner)
+        updated, step = self.local_assign(body[-1], inner)
+        require(updated == slot and body[-1]["integer"] == 36, "expected the next cursor")
+        require(len(entry["deep"]["targets"]) == calls + sum(len(t[1]) for t in tests),
+                "recursive call outside the tests of a walk")
+        for wrapper in reversed(wrappers):
+            stop, step = f"{wrapper}{stop}}}", f"{wrapper}{step}}}"
+        root, field = self.walk_table(entry, table)
+        finish = self.nested_return(fn, rest, results, scope)
+        return (f"G.Let{{{slot}n, {seed}, G.Walk{{{root}n, {field}n, {slot}n, "
+                f"{test}, {stop}, {found}, {step}, {finish}}}}}")
 
     def walk_guards(self, fn, guards, results, scope):
         """Consecutive returning guards, tested in order before the next link."""

@@ -33,6 +33,19 @@ recursive fn query(t: Tree&, node: i64) -> bool {
 }
 """
 
+LOOP = """struct Node { left: i64, first: i64, next: i64, kind: i32 }
+struct Tree { nodes: Node[>..] }
+
+recursive fn query(t: Tree&, node: i64) -> bool {
+    if node < 0 { return false; }
+    let n = t.nodes[node];
+    if n.kind == 1 { return true; }
+    var child = n.first;
+    while child >= 0 { if query(t, child) { return true; } child = t.nodes[child].next; }
+    return query(t, n.left);
+}
+"""
+
 CALLER = "\nfn caller(t: Tree&, node: i64) -> bool { return query(t, node, 0) || query(t, t.nodes[node].left, 0); }\n"
 
 
@@ -169,6 +182,35 @@ def check(work, compiler):
     for text in (plain, flat):
         assert "deep" not in project(text).evidence["functions"][0] and "deep0" not in extract(text)
     print("Captured a query bounded by its rows and rejected", len(wrong), "other shapes")
+
+    # A loop over children counts its visits apart from the calls. Every
+    # level starts it again, so both captures bound it by the same rows.
+    guard = "if query(t, child) { return true; }"
+    step = "child = t.nodes[child].next;"
+    wrong = {
+        "a call in the loop's test": ("while child >= 0 {", "while child >= 0 && !query(t, child) {"),
+        "a loop without a guard": (guard + " ", ""),
+        "another answer from a second guard": (guard, guard + " if query(t, t.nodes[child].left) { return false; }"),
+        "an answer about the visited row": (guard, "let c = t.nodes[child]; if query(t, child) { return c.kind == 2; }"),
+        "a call in the answer": (guard, "if n.kind == 2 { return query(t, n.left); }"),
+        "a call in a local": (guard, "let q = query(t, child); if q { return true; }"),
+        "a guard with another way out": (guard, "if query(t, child) { break; }"),
+        "a cursor that a guard moves": (guard, "if query(t, child) { child = n.left; }"),
+        "a second mutable local": ("    var child", "    var last = n.left;\n    var child"),
+        "a loop with a statement before it": ("    while", "    let k = child;\n    while"),
+    }
+    refuse(LOOP, wrong)
+    accepted = [name for name, (old, new) in wrong.items() if extract(LOOP.replace(old, new)) is not None]
+    assert not accepted, accepted
+    twice = guard + " if query(t, t.nodes[child].left) { return true; }"
+    second = LOOP[LOOP.index("    var child"):LOOP.index("    return query")]
+    both = LOOP.replace("    return query", second.replace("child", "other") + "    return query")
+    for name, text, walks in [("one loop", LOOP, 1), ("two guards", LOOP.replace(guard, twice), 1), ("two loops", both, 2)]:
+        captured = "\n".join(map(str, project(text).definitions))
+        model = extract(text)
+        assert captured.count("G.Walk{") == walks and f"case 1n+ +n {walks}n _:" in model, name
+        assert model.count("S.visits(S.member(v0, 0n))") == walks + 1, name
+    print("Captured loops over children and rejected", len(wrong), "other shapes")
 
     # A caller has no calls of its own to bound. Each query gets the bound
     # of a direct entry, and the extractor counts from the argument.
