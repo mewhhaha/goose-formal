@@ -2698,7 +2698,7 @@ def copied_load_statement():
 
 
 def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=None, walks=None, span=False,
-                 breaks=False, nest=None, budgets=None, deep=None, limited=()):
+                 breaks=False, nest=None, budgets=None, deep=None, limited=(), depth=False):
     """Match the whole theorem, including quantifiers and all premises.
 
     Reconstruct the expected BendTT terms from the checked signature, without
@@ -2901,7 +2901,7 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                         code = (f"(Wasm_3a_embedded {code} +Target_3a_queries "
                                 f"+(.Succ, ((Semantics_3a_rows x{index}), ())) "
                                 f"+(.Succ, ((Semantics_3a_rows x{walk}), ())))")
-                    if wasm.get("nested") and wasm["results"] == ["bool"] and count - len(tables) == 2:
+                    if depth:
                         runner = (f"(Wasm_3a_depth__query {code} {slots} x{m} Target_3a_recursion "
                                   f"+x{index} {key} {entry} x{walk})")
                     else:
@@ -3066,7 +3066,8 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False):
                            "span" in root, root.get("search", False),
                            {**nest["nest"], "params": nest["params"]} if nest else None,
                            loop_budgets(capture["functions"]),
-                           *audited_bounds(capture["functions"])) if signature else {})
+                           *audited_bounds(capture["functions"]),
+                           depth="depth" in root.get("fold", {})) if signature else {})
     if pin:
         checks["interpreters"] = reference.audit(folder, kernel, target is not None, scope is not None)
     if "\nMask_3a_signed__zero :" in kernel:
