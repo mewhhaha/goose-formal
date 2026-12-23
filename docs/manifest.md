@@ -1224,7 +1224,9 @@ twice or keep an extra child.
 of each node in a small program one at a time, with a selection of its
 flags and the target of each jump. This includes copies and the generated
 comparison. It also changes the source under an
-unchanged tree, the types of nodes and several nodes together. All of these are rejected
+unchanged tree, the types of nodes and several nodes together. For
+[small functions](../tests/widths.goose) it tries every choice among three integer
+types for the operators and variables. All of these are rejected
 apart from changes without an effect and one flag. The flag that marks a proven bound is a claim of the
 checker. An added return at the end of a procedure has no effect. Some
 nodes have several valid types, and the test accepts these: a constant
@@ -1250,15 +1252,25 @@ declarations and the place where the value goes:
 | Parameters that a copy takes as const | 40 |
 
 No other conversion of a value to its destination is accepted. The
-operands of an operator are widened to the wider one, and a literal takes
-the type of the other operand. Literals among themselves are `i64`.
+type of an operator is computed from its operands alone, as the wider of
+their two types. A conditional without a wanted type has the widest type
+of its branches, and an array the type of its first element that is not a
+literal. Only literals, and shifts, complements and conditionals of
+literals, take the type of the other operand or of the destination.
+Without either, they are `i64`. These rules follow what the pinned
+compiler does with small examples and are checked on the selfhost. They
+refuse some valid programs, such as an `f32` or `f64` times a literal,
+or an `i32` times a global constant.
 Written types are resolved by name, and the type arguments of a copy must
 agree everywhere in its signature and body and follow from the arguments
-of the call. A call must name its declaration. If several declarations
+that the source of the call has. A call must name its declaration. If several declarations
 share that name, as `read_file` in the library, the chosen one must fit
 the arguments strictly better than the others. An inferred variable holds a copy of
 what a reference points to, except for growing arrays, which stay
-borrowed. A reference that may be null cannot be read through. A function
+borrowed. It may hold an optional reference only from a call, a field or
+a name that is not compared with null anywhere. Labels must name the
+fields that they fill, a record must have the type that it names, and
+global variables must keep their order. A reference that may be null cannot be read through. A function
 with a result cannot reach its end without one.
 Assignments need a variable declared with `var`, a field or an
 element, and no const borrow on the way. The compiler accepts more: it

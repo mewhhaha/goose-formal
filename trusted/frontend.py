@@ -52,6 +52,7 @@ class Interfaces:
         self.records = {}
         self.members = {}
         self.bodies = {}
+        self.written = {}
         self.parameters = {}
         self.integer_arguments = []
         self.float_arguments = []

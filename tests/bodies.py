@@ -1,4 +1,5 @@
 """Change every node of a small checked program and expect a mismatch."""
+import itertools
 import json
 import os
 import subprocess
@@ -12,6 +13,7 @@ from trusted import bodies, frontend, typed
 GOOSEW = os.environ["GOOSEW"]
 SOURCE = ROOT / "tests/bodies.goose"
 TYPED = ROOT / "tests/typed.goose"
+WIDTHS = ROOT / "tests/widths.goose"
 LINKS = "left", "right", "third", "first", "next"
 # A selection of the flags. The results of the checker's own analyses are not compared.
 FLAGS = 0, 1, 2, 5, 9, 10, 11, 14, 23, 24, 29, 30, 34, 39, 41, 47
@@ -233,7 +235,7 @@ def type_changes(audit):
         checks.append(({n["id"]} | reachable(nodes, [n[k] for k in LINKS[:4]]), check_variable, (audit, n)))
     for n in nodes:
         if n["kind"] == 3 and spelling(audit, n).startswith("__goose_operation"):
-            checks.append((reachable(nodes, [n["first"], n["right"]]), typed.Types(audit).generated, (n["id"],)))
+            checks.append((reachable(nodes, [n["first"], n["right"]]), lambda i: typed.Types(audit).generated(i), (n["id"],)))
     for reach, check, args in checks:
         check(*args)
         for i in sorted(reach):
@@ -283,7 +285,7 @@ def joint_type_changes(audit):
     [narrow] = [n for n in calls if n["type_id"] == typed.I32]
     reject("wrong copy", (narrow, {"symbol": wide["symbol"], "type_id": typed.I64}))
     after = find(10, "after")
-    reject("wrong operands", *variable(after, typed.I64), (nodes[after["right"]], {"type_id": typed.I64}))
+    reject("follows from the parts", *variable(after, typed.I64), (nodes[after["right"]], {"type_id": typed.I64}))
     # Keep a reference where the program copies a record.
     kept = find(10, "kept")
     borrow = nodes[nodes[kept["right"]]["left"]]
@@ -301,6 +303,114 @@ def joint_type_changes(audit):
     # Take the initial value of a global variable from another type.
     limit = find(10, "LIMIT")
     reject("wrong declared type", *variable(limit, typed.I32))
+
+
+def width_changes(audit):
+    """Try every choice of integer types for the parts of each small function."""
+    nodes, choices = audit.nodes, (typed.I32, typed.I64, typed.U8)
+    tried = 0
+    for root, (name, *_) in audit.functions.items():
+        if spelling(audit, nodes[root]) == "labels":
+            break
+        inside = [nodes[i] for i in sorted(reachable(nodes, [nodes[root]["right"]]))]
+        variables = {n["symbol"] for n in inside if n["kind"] in (10, 48)}
+        arrays = {audit.types[t["id"]]["element"]: t["id"] for t in audit.types
+                  if t["kind"] == 5 and t["array_kind"] == typed.FIXED and t["count"] == 2}
+        # A variable and its uses change together, and so does a list with its elements.
+        groups = [[n for n in inside if n["symbol"] == s and n["kind"] in (10, 17, 48)] + [audit.symbols[s]]
+                  for s in variables]
+        named = {id(n) for group in groups for n in group}
+        groups += [[n] for n in inside if n["kind"] in (18, 19, 22, 27, 46) and id(n) not in named]
+        groups = [g for g in groups if g[0]["type_id"] in (*choices, 8) or audit.types[g[0]["type_id"]]["kind"] == 5]
+        blocks = [n for n in inside if n["kind"] in (11, 12) and typed.I32 <= n["type_id"] <= typed.U64]
+        lists = [n for n in inside if n["kind"] in (24, 25)]
+        before = [(n, n["type_id"]) for n in (*inside, *(x for g in groups for x in g))]
+        right = tuple(g[0]["type_id"] for g in groups)
+        options = [tuple(arrays.get(t, -1) for t in choices) if audit.types[ty]["kind"] == 5
+                   else tuple({*choices, ty}) for ty in right]
+        assert not rejected(typed.Types(audit).body, root), name
+        for types in itertools.product(*options):
+            for inner in choices:
+                if types == right:
+                    continue
+                for group, ty in zip(groups, types):
+                    for n in group:
+                        n["type_id"] = ty
+                for n in blocks:
+                    n["type_id"] = inner
+                for n in lists:
+                    n["type_id"] = arrays.get(inner, -1)
+                assert rejected(typed.Types(audit).body, root), (name, types, inner)
+                tried += 1
+        for n, ty in before:
+            n["type_id"] = ty
+        assert not rejected(typed.Types(audit).body, root), name
+    return tried
+
+
+def identity_changes(audit):
+    """Exchange fields, records, copies, overloads and global variables."""
+    nodes, symbols = audit.nodes, audit.symbols
+
+    def find(kind, name, nth=0):
+        return [n for n in nodes if n["kind"] == kind and n["type_id"] != -1 and spelling(audit, n) == name][nth]
+
+    def check():
+        audit.written.clear()
+        bodies.collect(audit)
+        typed.collect(audit)
+
+    def reject(reason, *changes):
+        old = [(n, dict(n)) for n, _ in changes]
+        for n, values in changes:
+            n.update(values)
+        try:
+            check()
+        except ValueError as exc:
+            assert reason in str(exc), (reason, exc)
+        else:
+            raise AssertionError(reason)
+        for n, values in reversed(old):
+            n.update(values)
+        check()
+
+    # Store the values of two labels in each other's fields.
+    pair, other = (nodes[find(5, name)["id"]] for name in ("Pair", "Other"))
+    record = next(n for n in nodes if n["kind"] == 26 and n["type_id"] == pair["type_id"])
+    x, y = frontend.chain(nodes, record["first"])
+    reject("wrong field of a label", (x, {k: y[k] for k in ("token", "right")}), (y, {k: x[k] for k in ("token", "right")}),
+           (record, {"right": -1}))
+    # Build another record with the same labels.
+    record = next(n for n in nodes if n["kind"] == 26 and n["type_id"] == other["type_id"])
+    fields = [n["id"] for n in frontend.chain(nodes, pair["first"])]
+    member = next(n for n in nodes if n["kind"] == 21 and spelling(audit, nodes[n["left"]]) == "q")
+    kept = find(10, "q")
+    reject("wrong type of a record", *((n, {"type_id": pair["type_id"]}) for n in (record, nodes[record["left"]], kept, symbols[kept["symbol"]],
+                                                          nodes[member["left"]])),
+           *((n, {"symbol": f}) for n, f in zip(frontend.chain(nodes, record["first"]), fields)),
+           (member, {"symbol": fields[1]}))
+    # Let a variable or an array alias the record that it should copy.
+    optional = next(t["id"] for t in audit.types if t["kind"] == 7 and t["flags"] == typed.OPTIONAL
+                    and t["element"] == pair["type_id"])
+    kept = find(10, "kept")
+    copy = nodes[kept["right"]]
+    assert (copy["kind"], copy["integer"]) == (18, 23)
+    uses = [n for n in nodes if n["kind"] == 17 and n["symbol"] == kept["symbol"]]
+    call = find(20, "change")
+    # Move the reference from the argument to the variable.
+    borrow = nodes[call["first"]]
+    assert (borrow["kind"], borrow["integer"], borrow["left"]) == (18, 49, uses[0]["id"])
+    reject("borrow instead of a copy", (borrow, {"left": copy["id"], "type_id": optional, "token": copy["token"]}),
+           (kept, {"type_id": optional, "right": borrow["id"]}), (symbols[kept["symbol"]], {"type_id": optional}),
+           *((n, {"type_id": optional}) for n in uses), (call, {"first": uses[0]["id"]}))
+    # Choose the function or copy for another width.
+    for name, reason in (("chosen", "ambiguous call"), ("twice", "wrong copy")):
+        one, two = (n for n in nodes if n["kind"] == 20 and n["type_id"] != -1 and spelling(audit, n) == name)
+        reject(reason, (one, {k: two[k] for k in ("symbol", "type_id")}))
+    # Initialize global variables in another order.
+    one, two = audit.globals(0)
+    module = next(n for n in nodes if n["next"] == one["id"])
+    reject("wrong order", (module, {"next": two["id"]}), (two, {"next": one["id"]}), (one, {"next": -1}))
 
 
 def check_variable(audit, n):
@@ -342,6 +452,9 @@ def main():
     conversions(audit)
     joint_type_changes(audit)
     types = type_changes(audit)
+    audit = audited(*load(WIDTHS))
+    widths = width_changes(audit)
+    identity_changes(audit)
     ir, files = load()
     audit = audited(ir, files)
     counts = bodies.collect(audit)
@@ -353,7 +466,8 @@ def main():
     types += type_changes(audit)
     changes = node_changes(audit)
     assert bodies.collect(audit) == counts
-    print(f"Rejected {changes} changed nodes, {types} changed types and {len(EDITS)} changed expressions")
+    print(f"Rejected {changes} changed nodes, {types} changed types, "
+          f"{widths} combinations of widths and {len(EDITS)} changed expressions")
 
 
 if __name__ == "__main__":

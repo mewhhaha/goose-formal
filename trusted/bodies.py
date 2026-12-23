@@ -751,6 +751,7 @@ class Body:
         actual = [x["id"] for x in self.items(n["first"])]
         if receiver is not None:
             args = [receiver, *args]
+        self.audit.written[n["id"]] = len(args)
         require(len(actual) >= len(args), "missing argument")
         for source, i in zip(args, actual):
             self.match(source, i)
@@ -869,6 +870,9 @@ class Body:
         require(len(supplied) == len(fields), "different number of fields")
         for (label, value), binding in zip(fields, supplied):
             self.binding(binding, label, link=["right"])
+            if not self.template:
+                field = row(self.nodes, binding["symbol"])
+                require(row(self.audit.tokens, field["token"])["text"] == self.tokens[label][1], "wrong field of a label")
             self.match(value, binding["right"])
 
     def visit_if(self, n, pos, test, yes, no):
@@ -941,6 +945,8 @@ def variables(audit, index):
     """Pair the variables of a source file with the nodes of its module."""
     tokens = audit.sources[index].tokens
     nodes = {audit.position(n, index): n for n in audit.globals(index)}
+    # They are initialized in the order of the module.
+    require(list(nodes) == sorted(nodes), "wrong order of variables")
     depth, i, found = 0, 0, []
     while tokens[i][1]:
         text = tokens[i][1]
