@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { branchingWalk } from "./branch_walks.mjs";
 import { numericTypes } from "./numeric_types.mjs";
 import { rowSearches, rowSearch } from "./row_search.mjs";
+import { constantBound } from "./constant_bound.mjs";
 import { spans, compareSlices } from "./span.mjs";
 import { namespaceAliases } from "./ns_alias.mjs";
 import { checkRowPush } from "./row_push.mjs";
@@ -3284,6 +3285,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   recordAnswers(name, call, instance.exports.memory, signature, wasm);
 } else if (name === "opt_index_key_into") {
   indexKey(call, instance.exports.memory, programTables, signature, wasm);
+} else if (name === "opt_sym_const_ub") {
+  constantBound(call, programTables, instance.exports);
 } else if (name === "opt_array_path_into") {
   arrayPath(call, instance.exports.memory, programTables, signature, wasm);
 } else if (name === "cg_scan_patch" || name === "cg_scan_print_root") {

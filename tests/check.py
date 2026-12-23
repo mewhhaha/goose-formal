@@ -1339,6 +1339,9 @@ def compiler_runtime(name, folder):
     elif name == "opt_array_path_into":
         import record_answers
         record_answers.array_path(folder)
+    elif name == "opt_sym_const_ub":
+        import constant_bound
+        constant_bound.check(folder, GOOSEW)
     elif name == "opt_add_nonneg":
         import slot_append
         slot_append.check(folder, GOOSEW)

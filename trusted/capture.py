@@ -4625,7 +4625,7 @@ class Projection:
         self.record(source)
         require(self.record(loop)["text"] == "for" and loop["type_id"] == 0 and loop["next"] == last["id"]
                 and loop["third"] == loop["coerced_type"] == loop["captures"] == -1
-                and results == [5] and len(names) == 1 and block["kind"] == 11 and len(actions) == 2
+                and results == [5] and len(names) == 1 and block["kind"] == 11 and len(actions) >= 2
                 and fn["id"] not in self.revising and decl["type_id"] == 5
                 and get(decl["right"])["type_id"] == 5, "expected one i64 accumulator over a table range")
         name, = names
