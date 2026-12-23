@@ -2,6 +2,7 @@ import Base
 import ./ByteClass.bend as D
 import ./CodeSplit.bend as A
 import ./Semantics.bend as S
+import ./SlotKind.bend as K
 import ./SelectedFlow.bend as G
 import ./Target.bend as T
 import ./Wasm.bend as W
@@ -59,9 +60,14 @@ def start(ls: W.Locals,ys: List<&2,List<&2,Nat>>) -> W.Flow:
 
 # A caller sees one flag and the current type table. Any other normal
 # result is kept apart from both a proper answer and a trap.
+def result(+xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>,flag: K.Name,saved: K.Name,image: K.Name) -> S.Value:
+  match flag saved image:
+    case K.Bit{b} K.Kept{} K.Nothing{}: S.Good{D.keep(xs,ys,b)}
+    case _ _ _: S.word(0n)
+
 def answer(xs: List<&2,List<&2,Nat>>,s: W.Stack,st: W.State) -> S.Value:
   match s st:
-    case W.Push{W.Flag{b},W.EmptyStack{}} W.Revising{W.Saved{},ys,0n,W.Unknown{}}: S.Good{D.keep(xs,ys,b)}
+    case W.Push{t,W.EmptyStack{}} W.Revising{p,ys,0n,u}: result(xs,ys,K.kind(t),K.kind(p),K.kind(u))
     case _ _: S.word(0n)
 
 def observe(+xs: List<&2,List<&2,Nat>>,f: W.Flow) -> S.Value:
@@ -70,12 +76,6 @@ def observe(+xs: List<&2,List<&2,Nat>>,f: W.Flow) -> S.Value:
     case W.Run{ls,s,st}: answer(xs,s,st)
     case W.Trap{}: S.Fault{}
     case _: S.word(0n)
-
-def close(v: S.Value) -> W.Flow:
-  match v:
-    case S.Good{S.Pair{S.Bit{b},S.Field{4n,xs,S.Field{5n,S.Table{ys},S.EmptyRecord{}}}}}:
-      W.Run{W.BaseLocals{},W.Push{W.Flag{b},W.EmptyStack{}},state(ys)}
-    case _: W.Trap{}
 
 def finish(+xs: List<&2,List<&2,Nat>>,u: W.Flow,+m: Nat,+mode: Mode) -> S.Value:
   sent = exec(rest(),W.leave(W.leave(u)),m,mode)
