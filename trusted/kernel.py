@@ -1900,6 +1900,9 @@ def audit_inputs(kernel, signature, capture, function, target):
                 slot = constructor("Wasm_3a_" + kind, f"(Semantics_3a_bits64 x{i})" if masked else f"x{i}")
             if root.get("guarded_push") and table and table.get("append"):
                 # The machine finds the reserved table in the first cell.
+                # The machine finds the append table by its tag alone.
+                if reserved is not None:
+                    raise ValueError("more than one append table")
                 reserved = offset, slot
             elif not mutable:
                 cells = constructor("Wasm_3a_Cell", offset, slot, cells)

@@ -139,3 +139,29 @@ def hidden_length_with_room() -> {fails(header_length()) == True{} : Bool}:
 
 def no_room() -> {stopped(W.field_ended(W.End{},locals(),0n,0n)) == False{} : Bool}:
   {==}
+
+# The same rules hold for a writer's own output argument.
+def buffer(+room: Nat,+code: W.Code) -> W.Ended:
+  +out : W.Slot = W.Output{0n,[7n],room,W.Unknown{}}
+  W.buffer_ended(code,out,W.SetAt{1n,W.Long{5n},W.SetAt{0n,out,W.BaseLocals{}}},0n)
+
+def own_number(+tail: W.Code) -> W.Code:
+  W.Step{W.Get{0n},W.Step{W.Get{1n},W.Call{index(),2n,W.End{},tail}}}
+
+def own_exact_room() -> {stopped(buffer(128n,own_number(own_number(W.End{})))) == False{} : Bool}:
+  {==}
+
+def own_short_room() -> {stopped(buffer(127n,own_number(own_number(W.End{})))) == True{} : Bool}:
+  {==}
+
+def own_length() -> W.Code:
+  W.Step{W.Get{0n},W.Step{W.Load64{},W.Step{W.Set{2n},W.End{}}}}
+
+def own_hidden_length() -> {stopped(buffer(0n,own_length())) == True{} : Bool}:
+  {==}
+
+def own_no_room() -> {stopped(buffer(0n,W.End{})) == False{} : Bool}:
+  {==}
+
+def other_argument() -> {stopped(W.buffer_ended(W.End{},W.Long{0n},locals(),0n)) == True{} : Bool}:
+  {==}

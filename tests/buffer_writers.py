@@ -4,6 +4,7 @@ Every changed instruction gives other output in Node, and the proof must
 fail at the named lemma.
 """
 from concurrent.futures import ThreadPoolExecutor
+import copy
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from changes import reject_wasm
+from trusted import kernel, layout
 
 # Label, original bytes and changed bytes.
 CHANGES = {
@@ -41,6 +43,50 @@ CHANGES = {
 CASES = tuple(CHANGES)
 
 
+def audited(folder, record):
+    """The audits derive the runner, the room and the views themselves."""
+    raw = (folder / "capture.json").read_bytes()
+    proof = (folder / "Proof.bendtt").read_text()
+    module = (folder / "Module.wasm").read_bytes()
+
+    def audit(change=lambda source, receipt: None):
+        source, receipt = json.loads(raw), copy.deepcopy(record)
+        change(source, receipt)
+        signature, target = receipt["signature"], receipt["wasm"]
+        kernel.audit_inputs(proof, signature, source, record["function"], target)
+        layout.audit_layout(module, target, source["functions"])
+        kernel.exact_checks(proof, signature, target, None, None)
+
+    def plain(source, receipt):
+        for writer in (source["functions"][0]["writer"], receipt["signature"]["writer"]):
+            del writer["deferred"]
+
+    audit()
+    changes = {
+        "an ordinary writer": plain,
+        "an ordinary source": lambda s, r: s["functions"][0]["writer"].pop("deferred"),
+        "an ordinary signature": lambda s, r: r["signature"]["writer"].pop("deferred"),
+        "a fixed writer": lambda s, r: r["signature"]["writer"].update(fixed=True),
+        "less room": lambda s, r: r["wasm"].update(spare_bytes=r["wasm"]["spare_bytes"] - 1),
+        "negative room": lambda s, r: r["wasm"].update(spare_bytes=-1),
+        "a growing buffer": lambda s, r: s["functions"][0]["writer"].update(growth=1),
+    }
+    lengths, views = record["wasm"].get("spare_lengths"), record["wasm"].get("static_views")
+    if lengths:
+        changes["no room for the name"] = lambda s, r: r["wasm"].update(spare_lengths=[])
+        changes["a name counted twice"] = lambda s, r: r["wasm"].update(spare_lengths=lengths * 2)
+    if views:
+        changes["a missing view"] = lambda s, r: r["wasm"]["static_views"].pop()
+        changes["another static byte"] = lambda s, r: r["wasm"]["static_views"][0]["bytes"].__setitem__(0, 36)
+    for label, change in changes.items():
+        try:
+            audit(change)
+        except ValueError:
+            continue
+        raise AssertionError(f"accepted {label}")
+    print(f"Rejected {len(changes)} changed declarations of the output argument")
+
+
 def check(folder):
     folder = Path(folder)
     record = json.loads((folder / "receipt.json").read_bytes())
@@ -52,6 +98,7 @@ def check(folder):
     for label, old, new in CHANGES[name]:
         assert body.count(bytes.fromhex(old)) == 1, label
         changes.append((label, body.index(bytes.fromhex(old)), new))
+    audited(folder, record)
     subprocess.run(["node", HERE / "buffer_writers.mjs", name, str(index), str(start), json.dumps(changes)],
                    input=data, check=True)
     jobs = int(os.environ.get("GOOXEDO_JOBS", "1"))

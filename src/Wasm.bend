@@ -261,7 +261,7 @@ type Slot is Data:
   OutputIndex{index: Nat}
   OutputCell{index: Nat}
   # A call that still has to append its text, after these earlier bytes.
-  # Only W.field_writer creates and resolves one.
+  # Only W.field_writer and W.buffer_writer create and resolve one.
   DeferredCall{body: Code, value: Nat, header: Nat, before: List<&2,Nat>, earlier: Slot}
   # Three positive signed LEB groups identify initialized module data.
   Image{lo: Nat, mid: Nat, hi: Nat, bytes: List<&2, Nat>}
