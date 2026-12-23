@@ -1328,6 +1328,13 @@ The [setters](../examples/floats/setter/BACKEND.bend) of tokens and nodes
 inline that function and store the bits in an integer field. One proof
 covers both. Their test checks every byte around the field.
 
+The writers of [f64](../examples/floats/double/BACKEND.bend) and
+[f32](../examples/floats/single/BACKEND.bend) constants copy the frame to
+the output buffer after an opcode. Their evaluator keeps the frame and
+the output in one state, as for other writers. The reservation counts the
+four or eight bytes of the array. The f32 writer converts its argument
+first, so its theorem requires a number that is not a NaN.
+
 ### Whole blocks and a tail
 
 [`cache_sp_bytes`](../examples/cache/bytes/BACKEND.bend) mixes a byte
