@@ -1689,11 +1689,18 @@ def changed_slice(+changed: Slot, fields: Slot, +key: Nat) -> Slot:
         keep_field(offset,ordinal,value,changed_slice(changed,rest,key)))
     case _: Unknown{}
 
+# An i64.const -1 stays in its compact form up to this store.
+def slice_word(v: Slot, descriptor: Slot) -> Slot:
+  match v descriptor:
+    case Limit{True{},0n} Rows{ptr,stride,cols,xs}: Long{S.all_ones(xs)}
+    case Limit{True{},0n} Header{h,Rows{ptr,stride,cols,xs}}: Long{S.all_ones(xs)}
+    case other _: other
+
 def slice_store(cols: Slot, at: Nat, width: Nat, v: Slot, i: Nat,
-                sp: Slot, fields: Slot, ls: Locals, s: Stack) -> Flow:
+                sp: Slot, +fields: Slot, ls: Locals, s: Stack) -> Flow:
   match cols:
-    case SliceAt{key,layout}:
-      change : Slot = slice_change(v,width,at,i,layout)
+    case SliceAt{+key,layout}:
+      change : Slot = slice_change(slice_word(v,field(fields,key)),width,at,i,layout)
       stored(changed_slice(change,fields,key),sp,ls,s)
     case _: Trap{}
 
@@ -1817,6 +1824,11 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
           edit_store(select_column(cols,at,8n,v,i),sp,xs,top,data,ls,s)
         case Editing{sp,fields}:
           slice_store(cols,at,8n,Long{v},i,sp,fields,ls,s)
+        case _: Trap{}
+    case Store64{} Push{Limit{True{},0n},Push{Existing{i,RowData{stride,cols},at},s}}:
+      match state:
+        case Editing{sp,fields}:
+          slice_store(cols,at,8n,Limit{True{},0n},i,sp,fields,ls,s)
         case _: Trap{}
     case Store32{off} Push{v,Push{Existing{i,RowData{stride,cols},at},s}}:
       match state:

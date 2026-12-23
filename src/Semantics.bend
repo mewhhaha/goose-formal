@@ -322,8 +322,17 @@ def set_word(xs: List<&2,List<&2,Nat>>, index: Nat, column: Nat, value: Value) -
     case Good{Word{x}}: set_row(xs,index,column,x)
     case _: Fault{}
 
+# The number stored for a word of all ones. No store into an empty table
+# succeeds, so that case is arbitrary. Taking the table as an argument
+# stops a symbolic store from ever expanding 2^64 - 1 in unary.
+def all_ones(xs: List<&2,List<&2,Nat>>) -> Nat:
+  match xs:
+    case Nil{}: 0n
+    case row <> rest: Z.mask(64n)
+
 def revise(out: Atom, change: Atom) -> Value:
   match out change:
+    case Table{+xs} Pair{Word{i},Pair{Word{c},Limit{True{},0n}}}: set_row(xs,i,c,all_ones(xs))
     case Table{xs} Pair{Word{i},Pair{Word{c},v}}: set_word(xs,i,c,decoded(Good{v}))
     case _ _: Fault{}
 
@@ -1064,19 +1073,19 @@ def ahead(below: Bool, +limit: Nat, +i: Nat) -> Bool:
 # Search a linked list with one index trailing behind. The answer is the
 # row before the stop and the stop itself, either of which can be
 # negative. A cycle or a missing row has no result.
-def trailing(n: Nat, +xs: List<&2,List<&2,Nat>>, +key: Nat, +below: Bool, +limit: Nat,
-             +previous: Nat, +i: Nat) -> Value:
+def trail_from(n: Nat, +xs: List<&2,List<&2,Nat>>, +key: Nat, +below: Bool, +limit: Nat,
+               +previous: Atom, +i: Nat) -> Value:
   match n:
     case 0n: Fault{}
     case 1n+k:
       Bool.pick(Value,ahead(below,limit,i),
-        within(Nat.is_lt(i,rows(xs)),trailing(k,xs,key,below,limit,i,cell(row_at(xs,i),key))),
-        Good{Pair{Word{previous},Word{i}}})
+        within(Nat.is_lt(i,rows(xs)),trail_from(k,xs,key,below,limit,Word{i},cell(row_at(xs,i),key))),
+        Good{Pair{previous,Word{i}}})
 
 def trail(table: Value, key: Nat, below: Bool, limit: Value, previous: Value, start: Value) -> Value:
   match table limit previous start:
-    case Good{Table{+xs}} Good{Word{x}} Good{Word{p}} Good{Word{i}}:
-      trailing(1n+rows(xs),xs,key,below,x,p,i)
+    case Good{Table{+xs}} Good{Word{x}} Good{p} Good{Word{i}}:
+      trail_from(1n+rows(xs),xs,key,below,x,p,i)
     case _ _ _ _: Fault{}
 
 def path_end(start: Value, table: Value, key: Nat, narrow: Bool, gate: Gate) -> Value:
