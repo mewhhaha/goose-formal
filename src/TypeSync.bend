@@ -57,9 +57,9 @@ def based(+types: List<&2,List<&2,Nat>>, +a: List<&2,List<&2,Nat>>, +b: List<&2,
 
 # Nothing changes if every type has a link. Otherwise the index is rebuilt
 # when there are fewer buckets than types, and the new types are appended.
-def synced(+types: List<&2,List<&2,Nat>>, +a: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +count: Nat) -> Index:
+def synced(+w: Nat, +prime: Nat, +seed: Nat, +z: Nat, +types: List<&2,List<&2,Nat>>, +a: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +count: Nat) -> Index:
   Bool.pick(Index,Nat.is_eq(count,S.rows(types)),Index{a,b},
-    appended(S.shortfall(count,S.rows(types)),64n,B.value(K.prime()),B.value(K.seed()),0n,types,based(types,a,b,count),count))
+    appended(S.shortfall(count,S.rows(types)),w,prime,seed,z,types,based(types,a,b,count),count))
 
 def record(+types: List<&2,List<&2,Nat>>, x: Index) -> S.Atom:
   match x:
