@@ -2144,6 +2144,8 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             if s.declaration == -1 && s.name >= 0 && ir.tokens[s.name].bytes_name && n.ty == BYTES && n.first >= 0 &&
                ir.nodes[n.first].next < 0 && ir.nodes[n.first].kind == N_NAME && ir.nodes[n.first].coerced < 0 &&
                float_array(ir, ir.nodes[n.first].ty) {
+                let declared = ir.symbols[ir.nodes[n.first].symbol].declaration;
+                if declared < 0 || (ir.nodes[declared].flags & F_VAR) != 0 { reject(ir, n, "expected an array that never changes"); }
                 // The only element of the array is bound under its name.
                 let values = latest(c.bindings, ir.nodes[n.first].symbol);
                 if values < 0 || c.bindings[values].ty != ir.nodes[n.first].ty { reject(ir, n, "expected a local array"); }

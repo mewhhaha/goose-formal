@@ -1293,6 +1293,9 @@ def compiler_runtime(name, folder):
     elif name == "opt_float_value":
         import float_value
         float_value.check(folder)
+    elif name == "float_bits":
+        import float_bits
+        float_bits.check(folder)
     elif name == "check_bottom":
         import bottom
         bottom.check(folder)
@@ -3410,6 +3413,8 @@ def frontend_checks(work):
     default_calls.check(work, GOOSEW)
     import depth_queries
     depth_queries.check(work, GOOSEW)
+    import float_bits
+    float_bits.shapes(work, GOOSEW)
     sys.path.insert(0, str(ROOT))
     from trusted import frontend
     sys.path.pop(0)
