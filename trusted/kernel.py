@@ -8,8 +8,8 @@ import re
 import shutil
 import subprocess
 
-from . import reference
-from .capture import TYPES, leaves, nested_field, nested_queries, search_parameter, walk_parameter
+from . import reference, slots
+from .capture import TYPES, leaves, nested_field, nested_queries, search_parameter, walk_parameter, walk_parameters
 from .contracts import read_contracts, render, return_value
 from .layout import aggregate_loops, audit_layout, describe
 
@@ -748,6 +748,12 @@ def projected_fields(capture, record):
                 info["table"] = table_layout(field, nodes, tokens, components, writable, revision, record, owners)
                 if size != components[ty]["size"]:
                     raise ValueError("inconsistent table field size")
+                if capture["functions"][0].get("extension", {}).get("table") == i:
+                    table = info["table"]
+                    if (table["mode"], table["row"]) != ("dynamic", slots.ITEM) or components[ty]["flags"] or len(table) != 5:
+                        raise ValueError("invalid slot table")
+                    table.update(append=True, revise=True,
+                                 columns=[{"ordinal": 0, "offset": 0, "type": slots.ITEM, "name": "value"}])
             elif size != {1: 1, 4: 4, 6: 1, 8: 4, 5: 8, 9: 8}.get(ty):
                 raise ValueError("unsupported projected field width")
             expected.append(info)
@@ -760,6 +766,33 @@ def projected_fields(capture, record):
     if current != -1 or offset != record["bytes"] or expected != record["observed"]:
         raise ValueError("inconsistent projected record fields")
     return expected
+
+
+def audit_extension(capture):
+    """Check the slot helper again from archived rows and bind its fields."""
+    root = capture["functions"][0]
+    plan, record = root["extension"], root.get("projected")
+    nodes = {n["id"]: n for n in capture["nodes"]}
+    tokens = {t["id"]: t["text"] for t in capture["tokens"]}
+    types = {t["id"]: t for t in capture.get("components", [])}
+    if (set(plan) != {"table", "count", "helper", "call"} or not record or "others" in record
+            or record["name"].startswith("const ") or root["results"] or root["params"] != [record["id"], 5]
+            or any(k in root for k in ("revision", "receiver", "guarded_push", "emission", "link", "append_field", "edit_append", "trace"))
+            or any(f["results"] != [1] or f.get("projected", {}).get("element") != record["element"]
+                   for f in capture["functions"][1:])):
+        raise ValueError("invalid slot write profile")
+    call, helper = nodes[plan["call"]], nodes[plan["helper"]]
+    param = nodes[nodes[root["root"]]["first"]]
+    data, count, item, word = slots.arguments(nodes.__getitem__, call, param["symbol"])
+    slots.body(nodes.__getitem__, lambda n: tokens[n["token"]], helper, types[data["type_id"]], types[word])
+    void = [n["id"] for n in nodes.values() if n["kind"] == 20 and n["type_id"] == 0]
+    stores = {n["id"] for n in nodes.values() if n["kind"] == 36 and n["type_id"] == 0
+              and nodes[n["left"]]["kind"] == 21}
+    if (call["symbol"] != helper["symbol"] or item["symbol"] != nodes[param["next"]]["symbol"]
+            or [plan["table"], plan["count"]] != [record["fields"].index(n["symbol"]) for n in (data, count)]
+            or [f["ordinal"] for f in record["observed"]] != sorted((plan["table"], plan["count"]))
+            or void != [call["id"]] or stores):
+        raise ValueError("slot write differs from the captured call")
 
 
 def audit_inputs(kernel, signature, capture, function, target):
@@ -805,13 +838,18 @@ def audit_inputs(kernel, signature, capture, function, target):
                 or any("table" in f and (f["table"].get("append") or f["table"].get("revise"))
                        for f in projected["observed"])
                 or any(root.get(k) is not None for k in ("reference", "writer", "product", "receiver", "link",
-                                                         "revision", "emission", "guarded_push", "edit_append", "walk"))
+                                                         "revision", "emission", "guarded_push", "edit_append", "extension", "walk"))
                 or capture.get("globals") or not printers
                 or any(fn["output"] is not True or fn["params"] not in ([], [12]) or fn["results"]
                        for fn in printers)):
             raise ValueError("invalid stream trace beside a record update")
     elif printers and "output" not in root:
         raise ValueError("unobserved stream output")
+    extension = root.get("extension")
+    if "extension" in root:
+        audit_extension(capture)
+        if target is not None and (target.get("reserved_row_bytes") != 8 or target.get("reserved_rows")):
+            raise ValueError("invalid spare row reservation")
     if target is not None:
         queries = nested_queries(capture["functions"])
         if queries or "nested" in target:
@@ -1004,6 +1042,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             or signature.get("revision") != revision
             or signature.get("edit_append") != root.get("edit_append")
             or signature.get("trace") != trace or type(signature.get("trace")) is not type(trace)
+            or signature.get("extension") != extension
             or signature.get("receiver") != receiver or type(signature.get("receiver")) is not type(receiver)
             or signature.get("reference") != ref or signature["memory"] != memory
             or signature.get("product") != root.get("product")):
@@ -1079,7 +1118,7 @@ def audit_inputs(kernel, signature, capture, function, target):
     for i, field in enumerate(fields):
         if table := field.get("table"):
             if ((not root["results"] or receiver is not None) and not root.get("guarded_push")
-                    and not emission and not link and revision is None):
+                    and not emission and not link and revision is None and extension is None):
                 # The sole output is a scalar record. An observed table
                 # may only occur on a different, read-only record.
                 output = receiver if receiver is not None else writable[0]
@@ -1320,7 +1359,7 @@ def copied_load_statement():
             f"(Records_3a_read x0 (Records_3a_absolute +x1 +x2 x3)) x0 x6 x5 {after}) : Wasm_3a_Flow}}")
 
 
-def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=None):
+def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=None, walks=None):
     """Match the whole theorem, including quantifiers and all premises.
 
     Reconstruct the expected BendTT terms from the checked signature, without
@@ -1520,6 +1559,8 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
         elif signature.get("writer", {}).get("growth"):
             bits = 8 * signature["writer"]["growth"]
             runner = f"(Wasm_3a_grow{bits} Target_3a_code {slots} x{m})"
+        elif signature.get("extension"):
+            runner = f"(Wasm_3a_run__extension +Target_3a_code +{slots} x{m})"
         elif signature.get("receiver") is not None and signature["results"]:
             if walk is None:
                 runner = f"(Wasm_3a_run__answer Target_3a_code {slots} x{m})"
@@ -1527,6 +1568,10 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                 runner = f"(Wasm_3a_walk__answer Target_3a_code {slots} x{m} x{walk})"
             else:
                 raise ValueError("invalid loop bound in a published answer")
+        elif walks is not None:
+            if walk != walks[0] or any(w not in tables for w in walks):
+                raise ValueError("invalid table bound in Wasm execution statement")
+            runner = f"(Wasm_3a_walk__tables Target_3a_code {slots} x{m})"
         elif walk is not None:
             if walk in tables:
                 runner = f"(Wasm_3a_walk Target_3a_code {slots} x{m} x{walk})"
@@ -1586,7 +1631,8 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False):
                 raise ValueError("unexpected return expression in BendTT")
     checks = (exact_checks(kernel, signature, target, contracts, post,
                            walk_parameter(capture["functions"][0]),
-                           search_parameter(capture["functions"][0])) if signature else {})
+                           search_parameter(capture["functions"][0]),
+                           walk_parameters(capture["functions"][0])) if signature else {})
     if pin:
         checks["interpreters"] = reference.audit(folder, kernel, target is not None, scope is not None)
     if "\nMask_3a_signed__zero :" in kernel:

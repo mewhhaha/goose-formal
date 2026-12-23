@@ -542,6 +542,25 @@ an observed table. A call to such a query is accepted only as the whole
 returned value of a caller that publishes into the same record. Using
 the answer inside a condition is outside this model.
 
+A void function on one exclusive record can fill a spare row of an i64
+table, or append one, and then increment the count held by the same
+record. The write must be the last action and use a generic helper with
+the exact body that [slots.py](../trusted/slots.py) checks against the
+source, the checked nodes and the archived rows. A guard before it may
+pass the record to a read-only Boolean search. The write is the only
+effect and comes last, so the answer refers to the table and count that
+the function received. `W.run_extension` gives the search the current
+fields and does not model such a call once a row was written. The result
+is the final record.
+Another helper body, a second write, or a table or count that differs
+from the searched one is rejected.
+The [nonnegative symbols](../examples/optimizer/add-nonneg/LAWS.bend)
+proof shows that the key ends up in the active prefix once the guard
+passes, and that every earlier entry stays unchanged. The caller must
+keep the table, its header, the allocator metadata and the record in
+disjoint storage. Its entry condition admits only a count between zero
+and the table length, unless the key is negative or the set is full.
+
 The external caller must supply live, correctly typed records with
 disjoint storage. After replay, `checkRecordOutput` in
 [receiver.mjs](../tools/receiver.mjs) takes the receipt, Wasm memory,
@@ -689,13 +708,27 @@ state change.
 The [table examples](../examples/table_roles) also cover a loop in a
 callee. For `visit_from`, the cursor follows `nodes` and a hit revises
 `types`. Each call maps the cursor's record parameter back to the
-actual argument. The checker rejects conflicting bounds. The kernel
+actual argument. The kernel
 checks the loop bound and the writable table separately in the Wasm
 theorem. The [loop proof](../src/VisitMachine.bend) covers a taken
 back edge, the branch to the hit, the negative sentinel, and exhaustion.
 The [source proof](../src/VisitSource.bend) shows why the acyclic entry
 condition suffices and why a nonmatching self-link exhausts every
 finite budget. A cycle can run forever in the raw Wasm.
+
+A read-only caller can search several tables. The capture lists every
+table that bounds a search, as an argument slot and a field. With more
+than one, the theorem uses `W.walk_tables`. It gives each loop one
+visit per row, plus a final test, of the last table that the loop body
+reads through a record that stays in one local. That read loads the next
+link. A loop without such a table gets 10 visits. This choice cannot
+make a wrong result provable, since a loop that runs out of visits
+traps. With a budget from the wrong table, the caller is still
+captured but its theorem is false and has no proof. The [two-table caller](../examples/table_budgets/budgets.goose)
+passes the endpoint in one table to a search in another. Its
+[Wasm proof](../src/TableWalksMachine.bend) covers tables of unrelated
+lengths, cycles in either one, and both exits of each loop. Check it
+and its rejected changes with `python3 tests/table_budgets.py`.
 
 ```sh
 ./gooxedo batch examples/table_roles/roles.goose \

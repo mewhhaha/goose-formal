@@ -1384,6 +1384,15 @@ def compiler_runtime(name, folder):
     elif name == "opt_index_key_into":
         import record_answers
         record_answers.index_key(folder)
+    elif name == "opt_array_path_into":
+        import record_answers
+        record_answers.array_path(folder)
+    elif name == "opt_sym_const_ub":
+        import constant_bound
+        constant_bound.check(folder, GOOSEW)
+    elif name == "opt_add_nonneg":
+        import slot_append
+        slot_append.check(folder, GOOSEW)
     elif name in ("check_place_root", "check_reference_kind", "append_child"):
         node_walks.check(folder)
     elif name in ("operation_field_operand", "operation_array_operand"):
@@ -3910,6 +3919,7 @@ def core_checks(work):
     import layout_updates
     import table_roles
     import marked_walk
+    import table_budgets
     import record_transfer
     import hash_type
     import record_answers
@@ -3940,6 +3950,7 @@ def core_checks(work):
     layout_updates.verify()
     table_roles.verify()
     marked_walk.verify()
+    table_budgets.verify(GOOSEW)
     record_transfer.verify(work, GOOSEW)
     hash_type.embedded()
     record_answers.verify(work, GOOSEW)
