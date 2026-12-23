@@ -15,6 +15,9 @@ check_fixed_writers() {
     fixed=$(tail -n 1 "$work/fixed.log")
     time_stage writers-replay ./gooxedo replay "$fixed" --require-current
     time_stage writers-negatives python3 tests/fixed_writers.py "$fixed"
+    time_stage decimal-generate ./gooxedo batch "$SELFHOST/main.goose" examples/emission/decimal/plan.json \
+        --coverage "$SELFHOST" | tee "$work/decimal.log"
+    time_stage decimal-replay ./gooxedo replay "$(tail -n 1 "$work/decimal.log")" --require-current
 }
 
 prepare_stdlib() {

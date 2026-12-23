@@ -253,6 +253,10 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       188n <> tail
     case W.To64{}:
       189n <> tail
+    case W.Demote{}:
+      182n <> tail
+    case W.Promote{}:
+      187n <> tail
     case W.Extend16{}:
       193n <> tail
     case W.Mask32{}:

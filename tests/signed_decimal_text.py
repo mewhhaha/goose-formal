@@ -19,7 +19,7 @@ from trusted import bend, kernel, reference
 def check(folder):
     for src in (ROOT / "src").glob("*.bend"):
         shutil.copyfile(src, folder / src.name)
-    for name in ("DecimalCapacity.bend", "DecimalLoop.bend", "SignedDecimal.bend"):
+    for name in ["SignedDecimal.bend"]:
         shutil.copyfile(HERE / name, folder / name)
     env = dict(os.environ)
     cmd = bend.command("bend", folder, env)

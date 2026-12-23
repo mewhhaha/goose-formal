@@ -125,8 +125,8 @@ def survey(path, replay=False):
     extractor = digest(command[0].read_bytes())
     if archive is not None:
         modulecheck.same(extractor, archive.get("extractor_sha256"), "module extractor_sha256")
-        if command[0] != native.BUILD / "extract" and not replay:
-            raise ValueError("wtime module survey requires --replay")
+        if native.selected() != native.DEFAULT and not replay:
+            raise ValueError(f"{native.selected()} module survey requires --replay")
         if replay:
             subprocess.run([ROOT / "gooxedo", "replay", module, "--require-current", "--check-group"],
                            check=True, stdout=sys.stderr)

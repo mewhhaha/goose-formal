@@ -466,6 +466,21 @@ def take_bytes(n: Nat, bytes: List<&2,Nat>) -> List<&2,Nat>:
     case 1n+i Nil{}: Nil{}
     case 1n+i b <> rest: b <> take_bytes(i,rest)
 
+# Skip bytes, stopping at the end of the list.
+def drop_bytes(n: Nat, bytes: List<&2,Nat>) -> List<&2,Nat>:
+  match n bytes:
+    case 0n xs: xs
+    case 1n+i Nil{}: Nil{}
+    case 1n+i b <> rest: drop_bytes(i,rest)
+
+# A fixed local array from a dynamic start to its end. The start is
+# signed in Goose, so its negative patterns also fail this bound.
+def suffix(data: Atom, start: Atom) -> Value:
+  match data start:
+    case Buffer{+xs,Nil{}} Word{+lo}:
+      within(Nat.is_le(lo,count(xs)),Good{Buffer{Nil{},drop_bytes(lo,xs)}})
+    case _ _: Fault{}
+
 # The offset returned by the in-place writer is the exclusive slice end.
 def cursor_prefix(result: Value) -> Value:
   match result:
@@ -917,6 +932,20 @@ def earlier(table: Value, key: Nat, narrow: Bool) -> Value:
     case _:
       Fault{}
 
+# A link may name any row of the target, in either direction. Only a
+# negative link has no row.
+def targets(xs: List<&2,List<&2,Nat>>, +key: Nat, +narrow: Bool, +limit: Nat) -> Bool:
+  match xs:
+    case Nil{}: True{}
+    case row <> more:
+      +i = link(narrow,cell(row,key))
+      Bool.and(Bool.or(Cmp.is_lt(Z.compare(i,0n)),Nat.is_lt(i,limit)),targets(more,key,narrow,limit))
+
+def rows_within(table: Value, key: Nat, narrow: Bool, target: Value) -> Value:
+  match table target:
+    case Good{Table{xs}} Good{Table{ys}}: bit(targets(xs,key,narrow,rows(ys)))
+    case _ _: Fault{}
+
 # A signed i32 slice of the projected byte view must be ordered
 # and within the view. Widening matches the actual slice operands.
 def intervals(xs: List<&2,List<&2,Nat>>, +lo: Nat, +hi: Nat, +size: Nat) -> Bool:
@@ -1193,6 +1222,35 @@ def difference(width: Nat, a: Nat, b: Nat) -> Nat:
       1n+x
     case 1n+x 1n+y:
       difference(width, x, y)
+
+# Decimal text of a natural number, least significant digit first, in
+# front of an already written suffix. At most k digits are produced.
+def decimal(k: Nat,x: Nat,zs: List<&2,Nat>) -> List<&2,Nat>:
+  match k x:
+    case _ 0n: zs
+    case 0n 1n+y: zs
+    case 1n+j 1n++y:
+      decimal(j,Nat.div(1n+y,10n),Nat.add(48n,Nat.mod(1n+y,10n)) <> zs)
+
+# Zero still has one digit.
+def digits_of(+k: Nat,x: Nat) -> List<&2,Nat>:
+  match x:
+    case 0n: [48n]
+    case 1n+y: decimal(k,1n+y,[])
+
+# The magnitude of a negative i64 is at most 2^63, so twenty digits
+# suffice for every pattern, including the minimum.
+def signed_digits(+x: Nat) -> List<&2,Nat>:
+  Bool.pick(List<&2,Nat>,Z.high(63n,x),45n <> digits_of(20n,difference(64n,0n,x)),digits_of(20n,x))
+
+def buffer_tail(data: List<&2,Nat>) -> Value:
+  Good{Buffer{Nil{},data}}
+
+# The meaning of the builtin buffer.format on an i64.
+def signed_text(value: Value) -> Value:
+  match value:
+    case Good{Word{x}}: buffer_tail(signed_digits(x))
+    case _: Fault{}
 
 # The interpreter receives a compatibility parameter with the wrapping
 # policy. The i64 instruction itself fixes the modulus, including for
@@ -1600,8 +1658,29 @@ def negative(op: Op, bits: Nat, x: Nat) -> Value:
     case _:
       Fault{}
 
+# XOR a compact literal a bit at a time. Never materialize the entire
+# seed as a unary number before the variable operand is known. Missing
+# high bits are zero. Hash.seeded proves equivalence for any width.
+def pattern_xor(width: Nat, bits: List<&2,Bool>, +x: Nat) -> Nat:
+  match width bits:
+    case 0n _:
+      0n
+    case 1n+n Nil{}:
+      B.exclusive_bits(1n+n,0n,x)
+    case 1n+n b <> tail:
+      B.push(Bool.xor(B.odd(x),b),pattern_xor(n,tail,B.half(x)))
+
+def seeded(width: Nat, bits: List<&2,Bool>, x: Nat) -> Nat:
+  match x:
+    case 0n:
+      pattern_xor(width,bits,0n)
+    case 1n+y:
+      pattern_xor(width,bits,1n+y)
+
 def with_flags(op: Op, a: Nat, xs: List<&2,Bool>) -> Value:
   match op:
+    case BitXor{64n}:
+      word(seeded(64n,xs,a))
     case BitXor{32n}:
       Good{Flags{B.xor(B.digits(32n,a),B.truncate(32n,xs))}}
     case BitAnd{32n}:
@@ -1657,25 +1736,6 @@ def right(op: Op, policy: Policy, a: Nat, b: Value) -> Value:
       negative(op, bits, a)
     case _:
       Fault{}
-
-# XOR a compact literal a bit at a time. Never materialize the entire
-# seed as a unary number before the variable operand is known. Missing
-# high bits are zero. Hash.seeded proves equivalence for any width.
-def pattern_xor(width: Nat, bits: List<&2,Bool>, +x: Nat) -> Nat:
-  match width bits:
-    case 0n _:
-      0n
-    case 1n+n Nil{}:
-      B.exclusive_bits(1n+n,0n,x)
-    case 1n+n b <> tail:
-      B.push(Bool.xor(B.odd(x),b),pattern_xor(n,tail,B.half(x)))
-
-def seeded(width: Nat, bits: List<&2,Bool>, x: Nat) -> Nat:
-  match x:
-    case 0n:
-      pattern_xor(width,bits,0n)
-    case 1n+y:
-      pattern_xor(width,bits,1n+y)
 
 def below64(top: Nat, width: Nat, bound: Nat, bits: List<&2,Bool>) -> Value:
   match bound:
@@ -1929,6 +1989,96 @@ def roundtrip32(bits):
 
 def f64(bits: Nat) -> Value:
   Good{Float{64n, bits}}
+
+# Conversions between binary64 and binary32 act on their bits, lowest
+# first. The magnitude excludes the sign. A NaN has no single result in
+# Wasm, which may choose its sign and payload, so converting one faults.
+def any_bit(bits: List<&2,Bool>) -> Bool:
+  match bits:
+    case Nil{}: False{}
+    case True{} <> _: True{}
+    case False{} <> xs: any_bit(xs)
+
+def glue(lo: List<&2,Bool>,hi: List<&2,Bool>) -> List<&2,Bool>:
+  match lo:
+    case Nil{}: hi
+    case b <> xs: b <> glue(xs,hi)
+
+def carry(up: Bool,bits: List<&2,Bool>) -> List<&2,Bool>:
+  match up bits:
+    case _ Nil{}: Nil{}
+    case False{} b <> xs: b <> xs
+    case True{} False{} <> xs: True{} <> xs
+    case True{} True{} <> xs: False{} <> carry(True{},xs)
+
+# Drop 1+n low bits and keep the next 31, the magnitude of a binary32.
+# Round to nearest, with ties to an even result.
+def round_bits(+n: Nat,+bits: List<&2,Bool>) -> List<&2,Bool>:
+  +rest = B.truncate(31n,B.skip(1n+n,bits))
+  odd = Bool.or(any_bit(B.truncate(n,bits)),B.at(0n,rest))
+  carry(Bool.and(B.at(n,bits),odd),rest)
+
+# A carry out of the fraction increments the exponent. It gives the
+# smallest normal value after a subnormal and infinity after the largest.
+# The exponent offset between the two formats is 1023 - 127 = 896.
+def demoted(+exp: Nat,+frac: List<&2,Bool>) -> List<&2,Bool>:
+  Bool.pick(List<&2,Bool>,Nat.is_lt(exp,897n),
+    round_bits(Nat.add(28n,Nat.sub(897n,exp)),glue(frac,True{} <> Nil{})),
+    Bool.pick(List<&2,Bool>,Nat.is_lt(exp,1151n),
+      round_bits(28n,glue(frac,B.digits(8n,Nat.sub(exp,896n)))),
+      B.zeros(23n,B.ones(8n))))
+
+def demote_bits(+bits: List<&2,Bool>) -> List<&2,Bool>:
+  glue(demoted(B.value(B.truncate(11n,B.skip(52n,bits))),B.truncate(52n,bits)),B.at(63n,bits) <> Nil{})
+
+# Find the leading one of a subnormal fraction. Bit i has weight
+# 2^(i - 149), so the binary64 exponent is 1023 - 149 + i.
+def normalize(n: Nat,+frac: List<&2,Bool>) -> List<&2,Bool>:
+  match n:
+    case 0n: B.zeros(63n,Nil{})
+    case 1n+ +i:
+      Bool.pick(List<&2,Bool>,B.at(i,frac),
+        B.zeros(Nat.sub(52n,i),glue(B.truncate(i,frac),B.digits(11n,Nat.add(874n,i)))),
+        normalize(i,frac))
+
+def promoted(+exp: Nat,+frac: List<&2,Bool>) -> List<&2,Bool>:
+  Bool.pick(List<&2,Bool>,Nat.is_eq(exp,0n),normalize(23n,frac),
+    Bool.pick(List<&2,Bool>,Nat.is_lt(exp,255n),
+      B.zeros(29n,glue(frac,B.digits(11n,Nat.add(exp,896n)))),
+      B.zeros(52n,B.ones(11n))))
+
+def promote_bits(+bits: List<&2,Bool>) -> List<&2,Bool>:
+  glue(promoted(B.value(B.truncate(8n,B.skip(23n,bits))),B.truncate(23n,bits)),B.at(31n,bits) <> Nil{})
+
+def nan_bits(+frac: Nat,+exp: Nat,+bits: List<&2,Bool>) -> Bool:
+  Bool.and(B.uniform(True{},B.truncate(exp,B.skip(frac,bits))),any_bit(B.truncate(frac,bits)))
+
+def ordered64(+x: Nat) -> Bool:
+  Bool.not(nan_bits(52n,11n,B.digits(64n,x)))
+
+def ordered32(+x: Nat) -> Bool:
+  Bool.not(nan_bits(23n,8n,B.digits(32n,x)))
+
+def demoted64(+x: Nat) -> Nat:
+  B.value(demote_bits(B.digits(64n,x)))
+
+def promoted32(+x: Nat) -> Nat:
+  B.value(promote_bits(B.digits(32n,x)))
+
+def demote(v: Value) -> Value:
+  match v:
+    case Good{Float{64n, +x}}: choose(bit(ordered64(x)),f32(demoted64(x)),Fault{})
+    case _: Fault{}
+
+def promote(v: Value) -> Value:
+  match v:
+    case Good{Float{32n, +x}}: choose(bit(ordered32(x)),f64(promoted32(x)),Fault{})
+    case _: Fault{}
+
+def ordered(v: Value) -> Value:
+  match v:
+    case Good{Float{64n, x}}: bit(ordered64(x))
+    case _: Fault{}
 
 # Scan the low n bits from least to most significant. A zero word
 # returns the entire width. Trailing.bend relates this to the bit list.

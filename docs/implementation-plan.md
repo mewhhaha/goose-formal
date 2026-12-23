@@ -345,7 +345,7 @@ Run this with a full replay manifest and its matching optimized
 `module.json`. Both files must come from the pinned compiler inventory.
 
 ```sh
-make build/extract
+make extractor
 python3 tests/layouts.py "$report" "$receipt"
 ```
 
