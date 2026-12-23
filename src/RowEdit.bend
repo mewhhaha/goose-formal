@@ -1,6 +1,7 @@
 import Base
 import ./Semantics.bend as S
 import ./ListLinks.bend as K
+import ./NarrowSum.bend as N
 import ./Bits.bend as B
 import ./Signed.bend as Z
 
@@ -134,6 +135,18 @@ def length(+xs: List<&2,List<&2,Nat>>, i: Nat, k: Nat, v: Nat) ->
       %length(t,n,k,v) : {1n+S.rows(t) == 1n+_ : Nat}
       {==}
 
+def padding(n: Nat) -> {n == Nat.add(n,0n) : Nat}:
+  match n:
+    case 0n: {==}
+    case 1n+m:
+      %padding(m) : {1n+m == 1n+_ : Nat}
+      {==}
+
+# Storing a sum at its own width keeps every bit of it.
+def narrow_sum(+n: Nat, +a: Nat, +b: Nat) -> {S.sum(n,a,b) == B.low(n,S.sum(n,a,b)) : Nat}:
+  %Equal.sym(Nat,n,Nat.add(n,0n),padding(n)) : {S.sum(n,a,b) == B.low(n,S.sum(_,a,b)) : Nat}
+  Equal.sym(Nat,B.low(n,S.sum(Nat.add(n,0n),a,b)),S.sum(n,a,b),N.reduced(n,0n,a,b))
+
 def impossible(-T: Type, wrong: {True{} == False{} : Bool}) -> T:
   Empty.absurd(T,%wrong : Bool.pick(Type,_,Unit,Empty) Unit{})
 
@@ -172,3 +185,17 @@ def field_by(+xs: List<&2,List<&2,Nat>>, +i: Nat, +k: Nat, +v: S.Atom, +j: Nat, 
   {S.cell(S.row_at(xs,j),c) == S.cell(S.row_at(S.replaced_by(xs,i,k,v),j),c) : Nat}:
   %same(xs,i,k,v) : {S.cell(S.row_at(xs,j),c) == S.cell(S.row_at(_,j),c) : Nat}
   field(xs,i,k,S.compact_word(v),j,c,other)
+
+# A checked sum in an entry condition has no value when it overflows.
+# The condition is not met then.
+def met(guard: S.Value) -> S.Value:
+  match guard:
+    case S.Good{S.Bit{True{}}}: S.bit(True{})
+    case _: S.bit(False{})
+
+def allowed_value(+guard: S.Value, +actual: S.Value,
+  allowed: {guard == S.bit(True{}) : S.Value},
+  proof: (&a:S.Atom -> {S.choose(met(guard),actual,S.word(0n)) == S.Good{a} : S.Value})) ->
+  (&a:S.Atom -> {actual == S.Good{a} : S.Value}):
+  %allowed : (&a:S.Atom -> {S.choose(met(_),actual,S.word(0n)) == S.Good{a} : S.Value})
+  proof

@@ -6,6 +6,7 @@ BendTT still checks totality, call conditions, the requested result and
 target agreement against the actual interpreters.
 """
 
+import json
 import re
 import shutil
 import sys
@@ -338,6 +339,11 @@ class Search:
                     args = term.args[0].args
                     lemma = "E.length_by" if term.args[0].name.endswith("__by") else "E.length"
                     after = Term("Semantics_3a_rows", args[:1])
+                elif (term.name == "Bits_3a_low" and term.args[1].name == "Semantics_3a_sum"
+                        and term.args[0] == term.args[1].args[0]):
+                    after = term.args[1]
+                    self.used_guards.add("edit")
+                    return term, after, f"E.narrow_sum({', '.join(x.pretty() for x in after.args)})"
                 elif kept := kept_field(term):
                     after, lemma, args = kept
                     self.used_guards.add("edit")
@@ -552,7 +558,7 @@ class Search:
             return self.memo[key]
         if len(data) == 2 and data[0] == data[1]:
             return "{==}"
-        if data in self.active or len(self.active) > 32 or len(self.memo) > (640 if self.remember else 160):
+        if data in self.active or len(self.active) > (128 if self.remember else 32) or len(self.memo) > (640 if self.remember else 160):
             raise Unsupported("branch budget exhausted")
         self.active.add(data)
         for t in data:
@@ -632,7 +638,8 @@ import ./Capture.bend as C
 def writes_record(capture):
     """An update of single fields and existing rows of one record, without loops or pushes."""
     root = capture.evidence["functions"][0]
-    return bool(capture.projected and not capture.results and capture.keyed is not None
+    return bool(capture.projected
+                and (capture.receiver is not None if capture.results else capture.keyed is not None)
                 and not root.get("idle_loops") and not root.get("pushes") and not capture.emission)
 
 
@@ -669,7 +676,7 @@ def inspect(bend, run, source, modules, expected):
     """Ask the ordinary elaborator for the computational terms only."""
     with tempfile.TemporaryDirectory() as temp:
         dest = Path(temp)
-        for name in ("Goose", "Semantics", "Bits", "Signed", "Contracts", "Wasm", "RowEdit", "ListLinks", "Token"):
+        for name in ("Goose", "Semantics", "Bits", "Signed", "Contracts", "Wasm", "RowEdit", "NarrowSum", "Arithmetic", "Mask", "Shift", "ListLinks", "Token"):
             shutil.copyfile(source / f"{name}.bend", dest / f"{name}.bend")
         (dest / "Capture.bend").write_text(modules["Capture.bend"])
         imports = IMPORTS + "import ./RowEdit.bend as RowEdit\n"
@@ -751,10 +758,19 @@ import ./Assume.bend as U
         else book.invoke("Semantics_3a_word", (wrap("Zero"),))
     )
     total = Search(book, params, "total", capture.predicate, remember)
-    result = total.obligation("Safety.total", guarded(actual, outside))
+    partial = entry and remember and '"defined"' in json.dumps(contracts.scope["entry"]["requires"])
+    if partial:
+        # A checked sum in the condition can lack a value.
+        met = book.invoke("RowEdit_3a_met", (guard,))
+        goal = book.quote(book.invoke("Semantics_3a_choose", (met, actual, outside)))
+        total.used_guards.add("edit")
+    else:
+        goal = guarded(actual, outside)
+    result = total.obligation("Safety.total", goal)
     if entry:
         method = "predicate" if capture.predicate else "value"
-        result = f"U.{method}({condition},{observed},allowed,\n    {result})"
+        lemma = "E.allowed_value" if partial else f"U.{method}"
+        result = f"{lemma}({condition},{observed},allowed,\n    {result})"
     script = [
         imports,
         *total.definitions,

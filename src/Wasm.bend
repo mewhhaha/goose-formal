@@ -2531,6 +2531,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Full32{S.sum(32n,a,b)}, s}, state}
     case Add32{} Push{Small{b}, Push{Full32{a}, s}}:
       Run{ls, Push{Full32{S.sum(32n,a,b)}, s}, state}
+    case Add32{} Push{Flag{True{}}, Push{Full32{a}, s}}:
+      Run{ls, Push{Full32{S.sum(32n,a,1n)}, s}, state}
     case Shl32{} Push{Full32{n}, Push{Full32{x}, s}}:
       Run{ls, Push{Full32{B.low(32n,B.shift(B.low(5n,n),x))}, s}, state}
     case Shl32{} Push{Full32{n}, Push{Small{x}, s}}:
