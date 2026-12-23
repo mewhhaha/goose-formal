@@ -87,6 +87,12 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.ScratchByte{byte,padding}
     case G.CursorPrefix{result}:
       G.CursorPrefix{result}
+    case G.ZeroBytes{n}:
+      G.ZeroBytes{n}
+    case G.CursorSuffix{data,start}:
+      G.CursorSuffix{data,start}
+    case G.SignedText{value}:
+      G.SignedText{value}
     case G.SliceGroups{signed,dest,offset,input}:
       G.SliceGroups{signed,dest,offset,input}
     case G.GrowScalar{array,target}:

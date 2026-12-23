@@ -496,8 +496,8 @@ Wasm truncations. The four functions have no entry preconditions.
 
 ### Unsigned decimal scratch loop
 
-For the unsigned `cc_u64` writer, [DecimalCapacity](../tests/DecimalCapacity.bend)
-bounds every u64 by `10^20`. [DecimalLoop](../tests/DecimalLoop.bend) checks
+For the unsigned `cc_u64` writer, [DecimalCapacity](../src/DecimalCapacity.bend)
+bounds every u64 by `10^20`. [DecimalLoop](../src/DecimalLoop.bend) checks
 the one-byte return, including zero, and a backwards loop for positive
 inputs. With `k` places left the remaining magnitude is below `10^k`.
 Reading the suffix left to right from that magnitude recovers the input.
@@ -568,9 +568,10 @@ diagnostic when support lands.
 
 Node executes the complete writer and observes the initializer at two
 instruction boundaries. The full counted initializer loop still lacks
-an execution proof. Both source projections stop at the initializer.
-Connecting it, the mutable locals and the suffix append to the full
-target execution still requires a writer rule. This check adds no compiler receipt.
+an execution proof. The [source proof](../examples/emission/decimal)
+covers the initializer, the three mutable locals and the suffix append.
+Connecting it to the full target execution still requires a machine
+rule. This check adds no compiler receipt.
 
 #### Signed decimal output
 
@@ -592,9 +593,10 @@ the length, cursor, prefix and memory outside the released frame.
 Two control modules must emit `1` for zero and `+9223372036854775808`
 for the signed minimum, respectively.
 
-This is a finite output test. A general formatting proof, the signed
-writer's loop and negative fallback correspondence, buffer growth and
-the 20 dependent callers remain open.
+This is a finite output test. The [source proof](../examples/emission/decimal/signed)
+gives the appended bytes for every i64. It takes the builtin `format` as
+part of the source semantics. The compiled loop, the compiled `format`,
+buffer growth and the 20 dependent callers remain open.
 
 ## Optimizer overflow checks
 

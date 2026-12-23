@@ -462,6 +462,21 @@ def take_bytes(n: Nat, bytes: List<&2,Nat>) -> List<&2,Nat>:
     case 1n+i Nil{}: Nil{}
     case 1n+i b <> rest: b <> take_bytes(i,rest)
 
+# Skip bytes, stopping at the end of the list.
+def drop_bytes(n: Nat, bytes: List<&2,Nat>) -> List<&2,Nat>:
+  match n bytes:
+    case 0n xs: xs
+    case 1n+i Nil{}: Nil{}
+    case 1n+i b <> rest: drop_bytes(i,rest)
+
+# A fixed local array from a dynamic start to its end. The start is
+# signed in Goose, so its negative patterns also fail this bound.
+def suffix(data: Atom, start: Atom) -> Value:
+  match data start:
+    case Buffer{+xs,Nil{}} Word{+lo}:
+      within(Nat.is_le(lo,count(xs)),Good{Buffer{Nil{},drop_bytes(lo,xs)}})
+    case _ _: Fault{}
+
 # The offset returned by the in-place writer is the exclusive slice end.
 def cursor_prefix(result: Value) -> Value:
   match result:
@@ -1189,6 +1204,35 @@ def difference(width: Nat, a: Nat, b: Nat) -> Nat:
       1n+x
     case 1n+x 1n+y:
       difference(width, x, y)
+
+# Decimal text of a natural number, least significant digit first, in
+# front of an already written suffix. At most k digits are produced.
+def decimal(k: Nat,x: Nat,zs: List<&2,Nat>) -> List<&2,Nat>:
+  match k x:
+    case _ 0n: zs
+    case 0n 1n+y: zs
+    case 1n+j 1n++y:
+      decimal(j,Nat.div(1n+y,10n),Nat.add(48n,Nat.mod(1n+y,10n)) <> zs)
+
+# Zero still has one digit.
+def digits_of(+k: Nat,x: Nat) -> List<&2,Nat>:
+  match x:
+    case 0n: [48n]
+    case 1n+y: decimal(k,1n+y,[])
+
+# The magnitude of a negative i64 is at most 2^63, so twenty digits
+# suffice for every pattern, including the minimum.
+def signed_digits(+x: Nat) -> List<&2,Nat>:
+  Bool.pick(List<&2,Nat>,Z.high(63n,x),45n <> digits_of(20n,difference(64n,0n,x)),digits_of(20n,x))
+
+def buffer_tail(data: List<&2,Nat>) -> Value:
+  Good{Buffer{Nil{},data}}
+
+# The meaning of the builtin buffer.format on an i64.
+def signed_text(value: Value) -> Value:
+  match value:
+    case Good{Word{x}}: buffer_tail(signed_digits(x))
+    case _: Fault{}
 
 # The interpreter receives a compatibility parameter with the wrapping
 # policy. The i64 instruction itself fixes the modulus, including for

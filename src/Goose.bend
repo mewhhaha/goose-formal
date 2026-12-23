@@ -71,6 +71,9 @@ type Expr is Data:
   Fold{owner: Nat, cursor: Nat, acc: Nat, tmp: Nat, gate: Expr, step: Expr}
   ScratchByte{byte: Nat, padding: Nat}
   CursorPrefix{result: Nat}
+  ZeroBytes{count: Nat}
+  CursorSuffix{data: Nat, start: Nat}
+  SignedText{value: Nat}
   SliceGroups{signed: Bool, dest: Nat, offset: Nat, input: Nat}
   GrowScalar{array: Nat, target: Nat}
   GrowRecord{array: Nat, target: Nat, bytes: List<&2,Nat>}
@@ -288,6 +291,12 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.scratch_byte(lookup(env,byte),padding)
     case CursorPrefix{result}:
       S.cursor_prefix(lookup(env,result))
+    case ZeroBytes{n}:
+      S.buffer(S.zero_rows(n))
+    case CursorSuffix{data,start}:
+      S.apply(~S.suffix,lookup(env,data),lookup(env,start))
+    case SignedText{value}:
+      S.signed_text(lookup(env,value))
     case SliceGroups{signed,dest,offset,input}:
       S.slice_groups(signed,lookup(env,dest),lookup(env,offset),lookup(env,input))
     case GrowScalar{array, target}:

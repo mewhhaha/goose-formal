@@ -1681,7 +1681,7 @@ def rejection_checks(work):
         (guard + " && " + bound,
          "let left = data.len as u64 - start; " + guard + " && (size as! u64) <= left",
          "SOME PROOFS FAIL"),
-        ("at as! u64", "at as u64", "checked signed cast"),
+        ("at as! u64", "at as u64", "SOME PROOFS FAIL"),
         ("let start = at as! u64;", "var start = at as! u64; start = 0;", "SOME PROOFS FAIL"),
     ]:
         if before not in source:
@@ -2297,6 +2297,13 @@ def decimal_digits(work):
     for folder in folders.values():
         run(CLI, "replay", folder / "receipt.json", "--require-current")
         division.digit(folder)
+
+
+def decimal_writer(work):
+    import decimal_writer as writer
+    folder = work / "decimal-writer"
+    folder.mkdir()
+    writer.check(folder)
 
 
 def unsigned_division(work):
@@ -3904,8 +3911,8 @@ def core_checks(work):
     defaults.verify()
 
 
-ARITHMETIC_CHECKS = (unsigned_division, signed_products, decimal_digits, signed_division, bitmap_scans,
-                     local_updates, word_operators, signed_index, signed_math, automatic_conditions)
+ARITHMETIC_CHECKS = (decimal_writer, unsigned_division, signed_products, decimal_digits, signed_division,
+                     bitmap_scans, local_updates, word_operators, signed_index, signed_math, automatic_conditions)
 
 
 def arithmetic_check(name, work):

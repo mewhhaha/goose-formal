@@ -383,6 +383,36 @@ with any callee conditions inserted. Full replay regenerates the proof.
 [Compact signed groups](src/CompactGroups.bend) agree with the integer
 encoder for every input bit list.
 
+### Decimal digits
+
+The [unsigned writer](examples/emission/decimal) fills a zeroed local
+array from its end, then appends the written suffix. The captured loop
+carries the array, the signed position and the remaining `u64`. Its
+budget is one test more than the array length. The [proof](src/DecimalWrite.bend)
+gives the exact bytes for every input, and shows that they read back as
+the word in base ten, take at most twenty digits and have no leading
+zero, except for zero itself.
+
+The signed writer handles one digit, two digits and larger values in
+separate branches, and gives negative values to the builtin `format`.
+Its [proof](src/DecimalSigned.bend) covers every `i64`: a negative value
+is a minus sign and the digits of its magnitude, including the signed
+minimum. The meaning of `format` on an `i64` is `signed_digits` in
+[Semantics](src/Semantics.bend). It is part of the source semantics, not
+something these proofs derive.
+
+The plan also covers three small callers: a prefix with a number, the
+name of a type, and a cache field.
+
+These are source proofs. The plan does not claim anything about the
+compiled code.
+
+```sh
+s=../goose-to-wasm/selfhost
+./gooxedo batch "$s/main.goose" examples/emission/decimal/plan.json --coverage "$s"
+python3 tests/decimal_writer.py
+```
+
 ### Variable-length integers
 
 The [unsigned LEB128 writer](examples/emission/uleb) treats all 64 bits
