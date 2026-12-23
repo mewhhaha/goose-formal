@@ -2553,8 +2553,9 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Scaled{i, n}, s}, state}
     case Mul32{} Push{Large{n}, Push{Offset{i}, s}}:
       Run{ls, Push{Scaled{i, n}, s}, state}
-    case Shl32{} Push{Small{n}, Push{Offset{i}, s}}:
-      Run{ls, Push{Scaled{i, Z.weight(n)}, s}, state}
+    # Wasm reduces the count modulo 32. Larger counts have no rule.
+    case Shl32{} Push{Small{+n}, Push{Offset{i}, s}}:
+      push(Bool.pick(Slot,Nat.is_lt(n,32n),Scaled{i, Z.weight(n)},Unknown{}),ls,s,state)
     case Shl32{} Push{Flag{True{}}, Push{Offset{i}, s}}:
       Run{ls, Push{Scaled{i, 2n}, s}, state}
     case Add32{} Push{Scaled{i, n}, Push{RowBase{base, stride, columns, rows}, s}}:

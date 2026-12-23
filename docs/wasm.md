@@ -119,6 +119,37 @@ calls into the host.
 Each supported mutable input has a separate memory profile. Unknown
 addresses and accesses outside that profile produce a fault.
 
+## Comparing single instructions with an engine
+
+[A test](../tests/wasm_rules.py) runs the [Wasm interpreter](../src/Wasm.bend)
+and Node on the same instruction. It covers 59 numeric instructions:
+integer arithmetic, bitwise operations, shifts, comparisons, width
+changes, and conversions between floats and their bits. The model's own
+encoder supplies the bytes for the engine, so a wrong opcode is found too.
+
+The interpreter has several forms for one value, such as a flag, a byte
+or a power of two. The test states which number each form stands for and
+gives every operand in all its forms, including the words around each
+power of two that it samples. Of the 11 million cases the interpreter
+answers 1,268,986 in 430 combinations of forms, all with the engine's
+result. It refuses the rest, which can stop a proof but not make a wrong
+one. It must refuse divisions that trap.
+
+The comparison found one wrong rule. `i32.shl` by a constant of 32 or
+more, applied to a wrapped i64, gave zero instead of reducing the count
+modulo 32. Goose emits such a shift for a byte count, as in
+`((a as! i32) << b) as i64`. The interpreter now refuses these counts.
+
+The samples are finite, and the engine is assumed to follow the
+standard. The compiled interpreter is rewritten to use unbounded
+integers, with shortcuts for three functions that count down by one or
+two. The test does not cover:
+
+- memory, locals, globals, control flow, calls and constants
+- `select`, and the rules that join a literal with the next instruction
+- the symbolic forms for addresses, and any form of an operand that the
+  test does not list
+
 ## Integer bounds
 
 The signed i64 literal decoder recognizes small positive values,

@@ -4023,6 +4023,7 @@ def changed_store(work, folder):
 def core_checks(work):
     import wasm_immediates
     import wasm_control
+    import wasm_rules
     import layout_flags
     import receiver_queries
     import layout_choices
@@ -4043,6 +4044,7 @@ def core_checks(work):
     import private_loops
     wasm_immediates.check(work)
     wasm_control.check(work)
+    wasm_rules.check(work)
     forged_operands.check(work)
     private_loops.verify()
     select = work / "select"
@@ -4131,6 +4133,7 @@ def frontend_suite(work):
     import_checks(work)
     lexer_checks(work)
     binding_checks(work)
+    run("python3", ROOT / "tests/bodies.py")
     cast_checks(work)
     tree_checks(work)
 

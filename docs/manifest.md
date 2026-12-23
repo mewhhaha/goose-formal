@@ -1177,9 +1177,10 @@ six record and two null defaults. The audit checks the copies and positions.
 Proving evaluation of a supplied expression still requires the body check.
 
 These are IR occurrences, so copies of a source expression can count
-more than once. The check starts from the nodes present in the dump.
-It does not establish that the compiler preserved every body expression.
-It checks the shape of admitted conversions, including 11 optional
+more than once. These checks start from the nodes present in the dump,
+so an expression that the compiler dropped would not be counted. The
+[body comparison](#body-expressions) covers that case. The older
+checks cover the shape of admitted conversions, including 11 optional
 parameter reference narrowings. The separate [non-null path
 check](#non-null-paths) tests the conditions for these uses. Bounds,
 argument values and overload selection remain separate work.
@@ -1189,6 +1190,110 @@ The checker reports 10,867 builtin names, 441 external calls and 113
 untyped calls separately. It also distinguishes 6,140 array methods
 and 941 untyped accesses from typed field references and indices.
 No execution claim follows from these counts.
+
+### Body expressions
+
+`--bodies` parses every function body from the source bytes with a
+[separate parser](../trusted/bodies.py) and walks the result together
+with the checked tree. It does the same with global variables. All 2,803
+bodies, 47 specialized copies and 868 variables match:
+
+| Compared | Count |
+|---|---:|
+| Expressions and statements | 577,323 |
+| Written types | 14,327 |
+| Added dereferences and references | 64,223 and 5,762 |
+| Added record fields and default arguments | 9,755 and 1,452 |
+| Added returns at the end of procedures | 596 |
+| Records with fields out of declaration order | 12 |
+| Dropped statements after an endless loop | 8 |
+| Folded complements of a literal | 4 |
+| Comparisons of byte views through a generated loop | 17 |
+| Calls of `embed_file` that became a string | 19 |
+
+Apart from the dropped statements, each source expression needs exactly
+one node at its position, with the same operator, literal, number of
+operands and order. Jumps must name the loop that they leave and returns
+the enclosing function. A template that was not copied has no such
+targets yet, and its nodes must say so. Nodes that the checker adds are accepted only in the
+forms in the table. A specialized copy must keep the parameters, defaults,
+written result types and flags of its template. A node may not be used
+twice or keep an extra child.
+
+[The test](../tests/bodies.py) changes the kind, token, payload and links
+of each node in a small program one at a time, with a selection of its
+flags and the target of each jump. This includes copies and the generated
+comparison. It also changes the source under an
+unchanged tree, the types of nodes and several nodes together. For
+[small functions](../tests/widths.goose) it tries every choice among three integer
+types for the operators and variables. All of these are rejected
+apart from changes without an effect and one flag. The flag that marks a proven bound is a claim of the
+checker. An added return at the end of a procedure has no effect. Some
+nodes have several valid types, and the test accepts these: a constant
+before or after its conversion, a value converted inside or outside its
+block, a borrow that is const where only a read follows, and a new
+reference marked as optional.
+
+The same flag [checks the type](../trusted/typed.py) of each of the
+662,025 nodes in these bodies, variables and the generated comparison,
+without the four templates that have no
+types before they are copied. A type must follow from the operands, the
+declarations and the place where the value goes:
+
+| Checked | Count |
+|---|---:|
+| Integers widened without loss | 7,224 |
+| Constants that fit a narrower type | 2,738 |
+| Integers converted to floating point | 4 |
+| Arrays and slices borrowed as slices | 1,360 |
+| References borrowed as const or optional | 644 |
+| Optional references narrowed after a test | 94 |
+| Builtin calls with a rule for their arguments and result | 10,870 |
+| Parameters that a copy takes as const | 40 |
+
+No other conversion of a value to its destination is accepted. The type
+of an operator is computed from its operands, as the wider of their two
+types. A conditional without a wanted type has the widest type of its
+branches, and an array the type of its first element. Literals, and
+shifts, complements and conditionals of literals, take the type of the
+other operand or of the destination. Without either, they are `i64`.
+These rules cover the selfhost and not the whole language. The check
+refuses the [forms](../tests/unsupported.goose) where the compiler's
+choice depends on more, such as an array literal inside another
+expression, a shifted literal in only one branch, a narrow operand
+beside a global constant without a written type, a division of
+literals, or a call where several overloads fit the arguments. It also
+refuses a floating-point value times a literal.
+Written types are resolved by name, and the type arguments of a copy must
+agree everywhere in its signature and body and follow from the arguments
+that the source of the call has. A call must name its declaration. If several declarations
+share that name, as `read_file` in the library, the chosen one must take
+each argument with its exact type, and no other one may. An inferred variable holds a copy of
+what a reference points to, except for growing arrays, which stay
+borrowed. It may hold an optional reference only from a call, a field or
+a name that is not compared with null anywhere. Labels must name the
+fields that they fill, a record must have the type that it names, and
+global variables must keep their order. A reference that may be null cannot be read through. A function
+with a result cannot reach its end without one.
+Assignments need a variable declared with `var`, a field or an
+element, and no const borrow on the way. The compiler accepts more: it
+lets a function change a scalar `let` through a reference, which the
+selfhost never does.
+
+The parser, the list of accepted additions, the type rules and the
+meaning of each node kind are trusted. The [binding check](#lexical-variable-lookup)
+covers which declaration a name stands for, and the [path check](#non-null-paths)
+covers whether each narrowed reference was tested. Lifetimes are not
+covered. The content of an embedded file is not compared, because the
+dump does not name the file. Nor are the types of default values and of
+functions in the library. The dump keeps only the
+digits in front of the point of a floating literal, so its bits are not
+compared. The checker's flags for checked nodes, reference context,
+tail position, reachability and divergence are trusted as well, as are
+`coerced_type`, `captures`, `aux`, `scope` and `origin`. Dropped statements are parsed but not compared with anything.
+Syntax that the selfhost does not use is refused, for example `match`,
+`defer`, a loop with a value, statements after `return`, `!=` on byte
+views and a final expression that returns a value from a function.
 
 ### Lexer and parser
 
