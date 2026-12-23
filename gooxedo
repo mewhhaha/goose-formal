@@ -230,7 +230,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "Literal.bend", "Grid.bend", "Rounding.bend", "FloatFold.bend", "DivideBound.bend", "MulLimit.bend",
                      "Sleb.bend", "SignedGroups.bend", "SignedWrite.bend", "SignedMachine.bend",
                      "Width.bend", "WidthMachine.bend", "Rows.bend", "RowPush.bend", "Event.bend", "EventInstruction.bend", "EventMachine.bend",
-                     "EventAllocation.bend", "EventReturn.bend", "NodeWrites.bend", "NodeLinks.bend",
+                     "EventAllocation.bend", "EventReturn.bend", "Emission.bend", "EmissionRoom.bend", "EmissionMachine.bend", "NodeWrites.bend", "NodeLinks.bend",
                      "OperandRows.bend", "OperandDecision.bend", "OperandSource.bend",
                      "OperandSafety.bend", "OperandMachine.bend",
                      "NodeProjection.bend", "ListLinks.bend", "ArraySymbol.bend", "Parts.bend",
@@ -786,8 +786,10 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
     if captured.projected:
         for i, table in captured.tables.items():
             if table["row"] == 6:
-                receipt["assumptions"].append(
-                    f"p{i} is a live byte buffer in element order. Its contents stay constant during the call.")
+                output = captured.emission and captured.fields[i]["ordinal"] == captured.emission["code"]
+                effect = ("The call appends to it and leaves its existing bytes unchanged." if output
+                          else "Its contents stay constant during the call.")
+                receipt["assumptions"].append(f"p{i} is a live byte buffer in element order. {effect}")
                 continue
             columns = ", ".join(f"{c['name']} at ordinal {c['ordinal']}" for c in table["columns"])
             access = "writable exclusive" if table.get("append") or table.get("revise") or table.get("grow") or captured.link else "read-only"
