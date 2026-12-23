@@ -4444,6 +4444,11 @@ def row_push(work):
     subprocess.run([sys.executable, ROOT / "tests/row_push.py", GOOSEW, SELFHOST], check=True)
 
 
+def wasm_functions(work):
+    import wasm_functions as functions
+    functions.check(work, SELFHOST)
+
+
 def final_checks(work):
     space = verify(LIBRARY.with_name("std.goose"), "is_space", ROOT / "examples/space", "--wasm", "-O2")
     run("node", ROOT / "tests/wasm.mjs", space)
@@ -4453,7 +4458,7 @@ def final_checks(work):
 
 
 STANDARD_CHECKS = (core_checks, arithmetic_checks, frontend_suite, library_checks, writer_checks)
-SELFHOST_CHECKS = (compiler_reads, row_push, growth, interner, moved_loads)
+SELFHOST_CHECKS = (compiler_reads, row_push, growth, interner, moved_loads, wasm_functions)
 
 
 if __name__ == "__main__":
