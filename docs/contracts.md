@@ -982,6 +982,18 @@ child and a terminal byte array. They check that the child's word changes
 from 2 to 34 on a miss, that a stale hit at 18 survives, and that the
 parent's different answer does not affect either outcome.
 
+### A condition on every step of a walk
+
+`["along", key, table, test, check, step]` starts at an i64 parameter.
+While `test` holds for the key, `check` must hold too, and the key moves
+to `step`. All three may read observed tables at the key, so a walk can
+alternate between two tables. The number of rows in `table` bounds the
+steps. A key that still passes `test` after one more than that many
+steps makes the condition a fault, so a cycle is never accepted.
+[`cg_frame_owner`](../examples/memo/frame_owner/conditions.json) uses it
+to ask for a callee's entry condition at each type on its path. The
+[tests](../tests/frame_owner.py) alter all six arguments.
+
 ### A cursor that waits for a cache write
 
 `cg_frame_owner` asks `cg_byte_record` about each struct before it loads
@@ -1000,8 +1012,21 @@ are nodes. The linker unrolls the query with a fresh budget of the same
 size. The [kernel audit](../trusted/kernel.py) requires both loops and
 the query's original index. A budget that runs out is always a trap.
 
-This projection has no entry condition or general proof yet. The
-[walk test](../tests/receiver_walk.py) evaluates nine tables in the
+The [proof](../examples/memo/frame_owner) covers every pair of tables.
+Its [rule](../src/FrameOwner.bend) follows the tail of each struct and
+asks the query about every type on the way. The entry condition walks
+the same chain with [`along`](#a-condition-on-every-step-of-a-walk). Each
+struct meets the query's own condition, and its tail is negative or a
+valid node. The condition allows for the last struct's missing tail only
+if the node table has a row to spare.
+
+The [machine proof](../src/FrameOwnerMachine.bend) never opens the body
+of the query. It takes the [proof of the call](../src/ByteCallEntry.bend)
+as a flag and a new type table, and [resumes the caller](../src/ByteCallFlow.bend)
+with them. The source proof also leaves the callee closed, which keeps
+the check in the independent kernel under two minutes.
+
+The [walk test](../tests/receiver_walk.py) evaluates nine tables in the
 model, the captured source and the decoded instructions. It compares the
 answer and every cell of both tables. Changed variants must fail when
 they lose a write, keep a stale cursor, store another memo or read a tail
@@ -1639,6 +1664,7 @@ a parameter or a JSON array with the operation first.
 | `["bitmap", data, summary, after]` | [Consistent bitmap arrays and a valid signed cursor](#bitmap-scans) |
 | `["earlier", table, column]` | Every signed link is negative or points to a strictly earlier row |
 | `["rows-within", table, column, target]` | [Every signed link](#rows-in-a-second-table) is negative or names a row of the target table |
+| `["along", key, table, test, check, step]` | [Each step of a walk](#a-condition-on-every-step-of-a-walk) that starts at the key meets `check` while `test` holds |
 | `["acyclic", table, column, start, test]` | [The selected path](#paths-in-either-direction) stays in bounds and never repeats |
 | `["follow", table, column, start, test]` | Signed i64 endpoint for a [row test](#paths-in-either-direction). A missing row or a continuing cycle faults. |
 | `["ranked-layout", types, nodes, key, containers, links, padding]` | Bounded [recursive field and type paths](#ranked-layouts), independent of memo contents. |
