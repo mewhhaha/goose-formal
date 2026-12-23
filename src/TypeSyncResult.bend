@@ -36,6 +36,11 @@ def negated(b: Bool, ok: {Bool.not(b) == True{} : Bool}) -> {b == False{} : Bool
     case False{}: {==}
     case True{}: Equal.sym(Bool,False{},True{},ok)
 
+def later_by(j: Nat, +i: Nat) -> {Nat.is_lt(i,Nat.add(j,1n+i)) == True{} : Bool}:
+  match j:
+    case 0n: E.last(i)
+    case 1n+ +k: later(i,Nat.add(k,1n+i),later_by(k,i))
+
 # A number below one without high bits has none either.
 def shrunk(+k: Nat, +x: Nat, +y: Nat, first: {Nat.is_lt(x,y) == True{} : Bool}, low: {Z.high(k,y) == False{} : Bool}) ->
   {Z.high(k,x) == False{} : Bool}:
@@ -232,6 +237,10 @@ def ready(+a: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +i: Nat, +ok: Be
 def lifted(+t: List<&2,List<&2,Nat>>, +n: Nat, x: Y.Index) -> {K.lift(t,n,tables(x)) == full(t,n,x) : S.Value}:
   match x:
     case Y.Index{a,b}: {==}
+
+def slotted(+a: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +i: Nat, +some: {S.bit(Cmp.is_gt(Z.compare(S.rows(a),0n))) == S.bit(True{}) : S.Value}) ->
+  {Nat.is_lt(O.bucket(a,b,i),S.rows(a)) == True{} : Bool}:
+  R.selected(S.rows(a),S.cell(S.row_at(b,i),1n),some)
 
 # Linking a row behind every other row puts it at the end of its chain.
 def linking(+t: List<&2,List<&2,Nat>>, +n: Nat, +a: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +i: Nat, +ok: Before(a,i),
