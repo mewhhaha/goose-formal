@@ -2819,6 +2819,7 @@ class Projection:
                 continue
             if n["kind"] == 20 and self.builtin(n, "pop"):
                 args = list(chain(self.nodes, n["first"]))
+                self.record(row(self.nodes, n["left"]))
                 require(len(args) == 1 and n["type_id"] == 5 and n["coerced_type"] == n["captures"] == -1,
                         "expected a pop of an i64 number")
                 tab, table = self.member(args[0], scope, indexed=True)

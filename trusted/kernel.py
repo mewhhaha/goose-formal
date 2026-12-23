@@ -1189,6 +1189,11 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
             elif index["type_id"] != ty or nodes[index["right"]]["type_id"] not in (4, 5):
                 raise ValueError("inconsistent integer table element")
             columns = [{"ordinal": 0, "offset": 0, "type": ty, "name": "value"}]
+        # Taking the last element reads it, with or without a use.
+        if any(True for _ in array_calls("pop", nodes, tokens, field, views)):
+            if ty != 5 or mode != "dynamic":
+                raise ValueError("expected a growing array of i64 numbers")
+            columns = [{"ordinal": 0, "offset": 0, "type": ty, "name": "value"}]
         if keyed and append:
             element_stores(field, outer, ty, nodes, tokens, record_owner, owners)
             if mode != "inline":
@@ -1717,7 +1722,8 @@ def audit_procedure(capture, root, emission, groups, fields, target):
             or tables[events]["stride"] != 9
             or not isinstance(calls, list) or grown != sorted(set(grown))
             or any(k == code or k not in tables or type(n) is not int or n < 1 for k, n in emission["rows"])
-            or any(k not in tables or tables[k]["stride"] != 8 for k in emission["pops"] + emission["pushes"])
+            or any(k not in grown for k, t in tables.items() if t.get("append"))
+            or any(k not in tables or tables[k]["row"] != 5 for k in emission["pops"] + emission["pushes"])
             or any(k not in observed or k in tables for k in emission["stores"])):
         raise ValueError("invalid emission procedure")
     for item in calls:
