@@ -1,10 +1,11 @@
 """Conservative local witnesses for eliminated checks in optimized IR."""
 from collections import Counter
 
-from . import quotient
+from . import hoists, quotient
 from .capture import chain, RELATIVE, require, row
 
 PROVEN = 16384
+INCLUSIVE = 1024
 
 
 def collect(ir):
@@ -197,6 +198,75 @@ def collect(ir):
                     key[1][0][:3] == (17, index["symbol"], 5)):
                 paired[expr["id"]] = (test["id"], after["id"])
 
+    def counted():
+        # for i in 0..a.len { ...a[i]... }. The limit is read once, so
+        # nothing in the loop may change the length or the index.
+        if not any(kind == 22 for kind in marked.values()):
+            return {}
+        checker = hoists.Check(ir)
+        found = {}
+
+        def scan(function, loop, out):
+            """The marked accesses to a[i], or none if i can change."""
+            limit = row(nodes, row(nodes, loop["left"])["right"])
+            bound = checker.pointee(row(nodes, limit["first"])["id"])
+            symbol = row(nodes, loop["first"])["symbol"]
+            if bound.root is None or len(bound.fields) > 1 or path(limit["first"]) is None:
+                return
+            hits, pending = [], [(loop["right"], None)]
+            while pending:
+                i, parent = pending.pop()
+                n = row(nodes, i)
+                # Such code could run after the iteration.
+                if n["kind"] in (3, 43, 59):
+                    return
+                if n["kind"] == 17 and n["symbol"] == symbol:
+                    if (n["type_id"] != 5 or n["coerced_type"] != -1 or parent["kind"] == 18
+                            or parent["kind"] == 45 and row(types, parent["type_id"])["kind"] == 7
+                            or parent["kind"] == 36 and parent["left"] == i):
+                        return
+                    if parent["kind"] == 22 and parent["right"] == i and parent["id"] in marked:
+                        target = checker.pointee(parent["left"])
+                        if (not parent["flags"] & RELATIVE and path(parent["left"]) is not None and
+                                (target.root, target.fields) == (bound.root, bound.fields)):
+                            hits.append(parent["id"])
+                pending.extend((c["id"], n) for c in checker.children(n))
+            if not hits:
+                return
+            field = bound.fields[0] if bound.fields else -1
+            try:
+                checker.loop(function, loop["id"], bound.root, field)
+            except ValueError:
+                return
+            for i in hits:
+                out[i] = loop["id"]
+
+        for function in nodes:
+            if function["kind"] not in (3, 43) or function["right"] == -1:
+                continue
+            pending = [function["right"]]
+            while pending:
+                n = row(nodes, pending.pop())
+                if n["kind"] in (3, 43):
+                    continue
+                pending.extend(c["id"] for c in checker.children(n))
+                if n["kind"] != 29 or n["first"] < 0:
+                    continue
+                item, over = row(nodes, n["first"]), row(nodes, n["left"])
+                if (over["kind"] != 46 or over["flags"] & INCLUSIVE or min(over["left"], over["right"]) < 0
+                        or item["kind"] != 48 or item["next"] != -1 or item["type_id"] != 5
+                        or item["symbol"] < 0 or row(ir["symbols"], item["symbol"])["node"] != item["id"]
+                        or row(ir["symbols"], item["symbol"])["type_id"] != 5
+                        # A block argument could borrow it out of our sight.
+                        or row(ir["symbols"], item["symbol"])["flags"] & hoists.CAPTURE):
+                    continue
+                low = row(nodes, over["left"])
+                if (low["kind"] == 12 and low["type_id"] == 5 and low["coerced_type"] == -1
+                        and low["integer"] >= 0 and row(nodes, over["right"])["coerced_type"] == -1
+                        and length(over["right"])):
+                    scan(function["id"], n, found)
+        return found
+
     hits = {}
     stores = {}
     visited = set()
@@ -301,14 +371,16 @@ def collect(ir):
         if n["kind"] in (3, 43) and n["right"] != -1:
             visit(n["right"], {})
     arithmetic = quotient.collect(ir, marked, length, path, visited)
+    loops = counted()
     covered = set(hits) | set(stores) | set(full) | set(arithmetic)
-    for group in (ranges, paired, fixed, conjunctions):
+    for group in (ranges, paired, fixed, conjunctions, loops):
         for i in covered.intersection(group):
             del group[i]
         covered.update(group)
     other = {i: k for i, k in marked.items() if i not in covered}
     return dict(total=len(marked), whole=full, repeats=sorted(hits.items()),
                 arithmetic=sorted(arithmetic.items()),
+                counted=sorted(loops.items()),
                 conjunctions=sorted(conjunctions.items()),
                 fixed=sorted(fixed.items()), ranges=sorted(ranges.items()), paired=sorted(paired.items()),
                 framed=sorted(stores.items()), remaining=dict(Counter(other.values())))
