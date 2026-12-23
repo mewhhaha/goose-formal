@@ -5022,21 +5022,38 @@ def field_result_of(end: Ended,xs: List<&2,Nat>,m: Nat) -> S.Value:
   match end:
     case Ended{calls,rest}: field_text(called_texts(calls,m),rest,xs)
 
-# Appends through one record field reload the reference before each
-# write. The body itself has no frame. Its reservation bounds every
-# frame of the functions it calls. The prefix is kept out of the state,
-# so its length has to stay unreadable. The lent header gives a length
-# only when it names no free space, hence one more byte there. A write
-# is still checked against the room in the state.
-def field_ended(+code: Code,+ls: Locals,+m: Nat,+room: Nat) -> Ended:
+# The body itself has no frame. Its reservation bounds every frame of the
+# functions it calls. The prefix is kept out of the state, so its length
+# has to stay unreadable. The lent header gives a length only when it
+# names no free space, hence one more byte there. A write is still
+# checked against the room in the state.
+def lent_ended(+code: Code,receiver: Slot,ls: Locals,+m: Nat,room: Nat) -> Ended:
   state : State = Writing{Saved{},Nil{},Nil{},0n,0n,room,Area{0n,BaseLocals{},Unknown{}}}
-  start : Flow = Run{SetAt{0n,field_receiver(get(ls,0n),1n+room),ls},EmptyStack{},state}
+  start : Flow = Run{SetAt{0n,receiver,ls},EmptyStack{},state}
   Bool.pick(Ended,calls_apart(code,False{}),
     ended(dispatch_by(~field_block,~advance_step,~bounded,~field_call,code,start,m,10n,10n,reservation(code))),
     Ended{Unknown{},S.Fault{}})
 
+# Appends through one record field reload the reference before each write.
+def field_ended(+code: Code,+ls: Locals,+m: Nat,+room: Nat) -> Ended:
+  lent_ended(code,field_receiver(get(ls,0n),1n+room),ls,m,room)
+
 def field_writer(+code: Code,+ls: Locals,+m: Nat,+room: Nat) -> S.Value:
   field_result_of(field_ended(code,ls,m,room),field_prefix(get(ls,0n)),m)
+
+# The same calls in a body whose first argument is the byte array.
+def buffer_ended(+code: Code,out: Slot,ls: Locals,m: Nat) -> Ended:
+  match out:
+    case Output{h,xs,+room,Unknown{}}: lent_ended(code,Output{h,Nil{},1n+room,Unknown{}},ls,m,room)
+    case _: Ended{Unknown{},S.Fault{}}
+
+def buffer_prefix(out: Slot) -> List<&2,Nat>:
+  match out:
+    case Output{h,xs,room,Unknown{}}: xs
+    case _: Nil{}
+
+def buffer_writer(+code: Code,+ls: Locals,+m: Nat) -> S.Value:
+  field_result_of(buffer_ended(code,get(ls,0n),ls,m),buffer_prefix(get(ls,0n)),m)
 
 def signed_const(+code: Code,ls: Locals,m: Nat) -> S.Value:
   Bool.pick(S.Value,Nat.is_le(56n,reservation(code)),constant_result(code,ls,m),S.Fault{})

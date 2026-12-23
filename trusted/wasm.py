@@ -1230,7 +1230,8 @@ def decode(ir, captured, source, indices, module):
         if functions[0].get("output_globals"):
             meta["output_globals"] = initialized_output(module, functions[0])
         images = Static(set(), set(), empty_views, set(), meta["streams"])
-    elif captured.emission and "sequence" in captured.emission:
+    elif (captured.emission and "sequence" in captured.emission
+          or captured.writer and captured.writer.get("deferred")):
         images = Static(set(), set(), empty_views, set())
     elif captured.trace is not None:
         meta["streams"] = output_imports(module)

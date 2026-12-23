@@ -632,6 +632,14 @@ output in Node and must break a named lemma.
 python3 tests/field_writers.py path/to/each-proof-folder
 ```
 
+`cc_id`, `cc_type` and `cc_undef` append a name and a number to their own
+output argument. `W.buffer_writer` runs them by the same rules, with the
+bytes already in that argument kept out of the state. A target may use
+static views here, for the fixed text. `DecimalName.bend` holds the
+shared proof of the tests, the call and the last byte.
+[buffer_writers.py](../tests/buffer_writers.py) compares all of memory in
+Node and rejects changed instructions.
+
 ## Optimizer overflow checks
 
 The [optimizer contracts](../examples/optimizer/overflow/laws) use the

@@ -554,6 +554,8 @@ class Capture:
             return f"W.emit({args}, {self.emission['capacity']}n)"
         if self.writer and self.writer.get("fixed"):
             return f"W.fixed_writer({args})"
+        if self.writer and self.writer.get("deferred"):
+            return f"W.buffer_writer({args})"
         if self.writer and self.writer.get("scratch_call"):
             return f"W.signed_const({args})"
         if self.writer and self.writer.get("scratch_blocks"):
@@ -2100,6 +2102,11 @@ class Projection:
         if (writer and len(params) == 2 and len(self.active) == 1 and not writer.get("scratch_blocks")
                 and any(f.get("writer", {}).get("scratch_blocks") for f in self.functions.values())):
             writer["scratch_call"] = True
+        # A caller that hands its own buffer to a decimal writer sets those
+        # calls aside, like a caller that owns the buffer in a record.
+        if (writer and len(self.active) == 1 and "scratch_loops" not in writer and "loop_bound" not in writer
+                and any(f is not entry and f.get("writer", {}).get("scratch_loops") for f in self.functions.values())):
+            writer["deferred"] = True
         # A long body with no value argument passes literals to outlined
         # writers whose frames are live together. Short ones fold away.
         if writer and len(params) == 1 and len(self.active) == 1 and len(statements) > 16:
@@ -7350,7 +7357,8 @@ class Projection:
             # The bytes appended to a record field are bound the same way
             # and can spell a line break.
             limit = 4095 if self.printing else 48
-            fragment = "sequence" in self.functions[next(iter(self.functions))].get("emission", {})
+            root = self.functions[next(iter(self.functions))]
+            fragment = "sequence" in root.get("emission", {}) or bool(root.get("writer"))
             contents = output_bytes(spelling) if fragment else spelling[1:-1].encode()
             require((len(contents) <= limit if fragment else byte_literal(spelling, limit))
                     and byte_view(row(self.types, ty)) and n["integer"] == 0

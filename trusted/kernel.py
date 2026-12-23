@@ -1816,8 +1816,9 @@ def audit_inputs(kernel, signature, capture, function, target):
     tag = (root["results"] == [5] and projected and not link and not emission
            and not root.get("product")
            and params.count(12) + sum(f.get("table", {}).get("row") == 6 for f in fields) == 1)
-    if images and (flags or ref or writer or revision is not None
-                   or not (streams or trace is not None or view_result or predicate or tag
+    deferred = bool(writer and writer.get("deferred"))
+    if images and (flags or ref or writer and not deferred or revision is not None
+                   or not (streams or trace is not None or view_result or predicate or tag or deferred
                            or emission and "sequence" in emission)):
         raise ValueError("expected a read-only predicate, i64 tag or byte view without global flags")
     for image in (target or {}).get("output_globals", []):
@@ -2285,6 +2286,8 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             runner = f"(Wasm_3a_run__links +Target_3a_code +{slots} x{m})"
         elif signature.get("writer", {}).get("fixed"):
             runner = f"(Wasm_3a_fixed__writer +Target_3a_code +{slots} x{m})"
+        elif signature.get("writer", {}).get("deferred"):
+            runner = f"(Wasm_3a_buffer__writer +Target_3a_code +{slots} +x{m})"
         elif signature.get("writer", {}).get("scratch_call"):
             runner = f"(Wasm_3a_signed__const +Target_3a_code {slots} x{m})"
         elif signature.get("writer", {}).get("scratch_blocks"):

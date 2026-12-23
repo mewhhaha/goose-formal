@@ -254,7 +254,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "OperandRows.bend", "OperandDecision.bend", "OperandSource.bend",
                      "OperandSafety.bend", "OperandMachine.bend",
                      "NodeProjection.bend", "ListLinks.bend", "ArraySymbol.bend", "Parts.bend",
-                     "LebCall.bend", "DecimalSite.bend", "DecimalCall.bend", "DecimalUnsigned.bend", "DecimalMinus.bend", "DecimalNumber.bend", "DecimalField.bend", "DecimalCaller.bend", "Fields.bend", "FieldCalls.bend", "Octet.bend", "Immediate.bend",
+                     "LebCall.bend", "DecimalSite.bend", "DecimalCall.bend", "DecimalUnsigned.bend", "DecimalMinus.bend", "DecimalNumber.bend", "DecimalField.bend", "DecimalName.bend", "DecimalCaller.bend", "Fields.bend", "FieldCalls.bend", "Octet.bend", "Immediate.bend",
                      "ImmediateMachine.bend", "Memarg.bend", "MemargMachine.bend", "Arithmetic.bend",
                      "Residue.bend", "SignedOrder.bend", "SignedMath.bend",
                      "Threshold.bend", "Edges.bend", "Overflow.bend", "Positive.bend", "Sequence.bend",
@@ -909,7 +909,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             receipt["assumptions"].append(
                 "The referenced global view descriptors and their bytes retain the values "
                 "computed by the checked startup path up to main.")
-        fragments = "sequence" in (captured.emission or {})
+        fragments = "sequence" in (captured.emission or {}) or bool((captured.writer or {}).get("deferred"))
         if (captured.returns_view or captured.output or captured.trace is not None or fragments) and receipt["wasm"].get("static_views"):
             receipt["assumptions"].append(
                 "The referenced static bytes retain their module initialization values. "

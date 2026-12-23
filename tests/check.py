@@ -1191,6 +1191,7 @@ def different_comparison(work, folder):
 def compiler_runtime(name, folder):
     import after_walk
     import bitmap
+    import buffer_writers
     import control_words
     import decimal_compiled
     import events
@@ -1466,6 +1467,8 @@ def compiler_runtime(name, folder):
         emission_calls.check(folder)
     elif name in decimal_compiled.CASES:
         decimal_compiled.check(folder)
+    elif name in buffer_writers.CASES:
+        buffer_writers.check(folder)
     elif name in field_writers.CASES:
         field_writers.check(folder)
     elif name in region_call.CASES:

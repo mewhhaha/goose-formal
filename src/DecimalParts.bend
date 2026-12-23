@@ -17,6 +17,8 @@ type Parts is Data:
   # These bytes and this number appear only when the flag is set.
   PlainOption{on: Bool, bytes: List<&2,Nat>, value: Nat, next: Parts}
   ClosingBytes{bytes: List<&2,Nat>}
+  # An inline writer keeps its last call apart from its own result.
+  ClosingCall{bytes: List<&2,Nat>}
   ClosingNumber{value: Nat}
 
 def copied(out: S.Value) -> S.Value:
@@ -40,6 +42,7 @@ def run(parts: Parts,+out: S.Value) -> S.Value:
     case PlainName{+bytes,+x,+next}: S.chain(name(out,bytes,x),+v => run(next,v))
     case PlainOption{+on,+bytes,+x,+next}: S.bind(S.choose(S.bit(on),labelled(out,bytes,x),out),+v => run(next,v))
     case ClosingBytes{+bytes}: put(out,bytes)
+    case ClosingCall{+bytes}: S.chain(put(out,bytes),+w => w)
     case ClosingNumber{+x}: D.number(out,x)
 
 def option(on: Bool,bytes: List<&2,Nat>,x: Nat) -> List<&2,Nat>:
@@ -54,6 +57,7 @@ def text(parts: Parts) -> List<&2,Nat>:
     case PlainName{bytes,x,next}: S.concat(bytes,S.concat(S.signed_digits(x),text(next)))
     case PlainOption{on,bytes,x,next}: S.concat(option(on,bytes,x),text(next))
     case ClosingBytes{bytes}: bytes
+    case ClosingCall{bytes}: bytes
     case ClosingNumber{x}: S.signed_digits(x)
 
 # Every number is its own 64-bit pattern.
@@ -64,6 +68,7 @@ def Fits(parts: Parts) -> Type:
     case PlainName{bytes,x,next}: {B.low(64n,x) == x : Nat} & Fits(next)
     case PlainOption{on,bytes,x,next}: {B.low(64n,x) == x : Nat} & Fits(next)
     case ClosingBytes{bytes}: Unit
+    case ClosingCall{bytes}: Unit
     case ClosingNumber{x}: {B.low(64n,x) == x : Nat}
 
 def result(xs: List<&2,Nat>,ys: List<&2,Nat>) -> S.Value:
@@ -166,4 +171,5 @@ def appended(parts,xs,ys,fit):
       bound(first,next,result(xs,S.concat(ys,S.concat(added,text(next)))),
         step(first,next,xs,ys,added,chosen(on,xs,ys,bytes,x,one),appended(next,xs,S.concat(ys,added),later)))
     case ClosingBytes{+bytes} fit: placed(xs,ys,bytes)
+    case ClosingCall{+bytes} fit: through(put(result(xs,ys),bytes),S.Buffer{xs,S.concat(ys,bytes)},placed(xs,ys,bytes))
     case ClosingNumber{+x} fit: integer(xs,ys,x,fit)
