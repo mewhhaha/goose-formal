@@ -9,9 +9,9 @@ A limit depends only on the inputs. It is one of
     ["length", parameter]   one more than the length of a slice
     ["literal", n]          a number of rounds
     ["sum", limit, limit]
-A wrong limit can only lose an answer. A run faults if the limits do not fit
-the compiled loops, and both it and the model stop at a loop that needs more
-rounds.
+A wrong limit can only lose an answer. Both the model and the compiled code
+stop with a fault at a loop that needs more rounds, and a compiled loop without
+a limit gets no round at all.
 """
 import re
 
@@ -114,9 +114,18 @@ def compiled_shape(code):
     return root
 
 
-def program(limits, callees, *, call, number, plus):
-    """Write the limits as W.Trips and the callees as W.Callees.
+def local_width(code):
+    """The number of locals that one decoded function uses, without its callees.
 
+    Too small a number can only lose an answer, like a limit.
+    """
+    return max((int(i) + 1 for i in re.findall(r"W\.(?:Get|Set|Tee|Ones64)\{([0-9]+)n\}", code)), default=0)
+
+
+def write_limits(target, limits, callees, *, call, number, plus):
+    """Write the last three arguments of W.looped: the width, W.Trips and W.Callees.
+
+    `target` binds the compiled functions to the callees in the evidence.
     `call(name, *args)` builds a constructor of Wasm.bend or a function of
     Semantics.bend, `number(n, term)` the sum of a literal and a term or
     None, and `plus` the sum of two terms.
@@ -136,7 +145,7 @@ def program(limits, callees, *, call, number, plus):
         return call("W.Trip", limit(count), trips(inside), trips(rest))
 
     listed = call("W.NoCallee")
-    for index, items in reversed(callees):
+    for index, root, locals_ in reversed(target["callees"]):
         group = call("W.Groups", number(index & 127, None), number(index >> 7, None))
-        listed = call("W.Callee", group, trips(items), listed)
-    return trips(limits), listed
+        listed = call("W.Callee", group, number(locals_, None), trips(callees[root]), listed)
+    return number(target["width"], None), trips(limits), listed

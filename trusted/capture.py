@@ -10,7 +10,7 @@ import json
 import re
 
 from . import slots
-from .loops import loop_limits, program
+from .loops import loop_limits, write_limits
 from .numeral import integer
 
 
@@ -672,10 +672,10 @@ class Capture:
             def call(name, *fields):
                 fields = [re.sub(r"^input", "p", f) for f in fields]
                 return f"{name}({', '.join(fields)})" if name.startswith("S.") else f"{name}{{{', '.join(fields)}}}"
-            trips, listed = program(root, [(i, callees[f]) for i, f in target.get("loops", [])], call=call,
-                                    number=lambda n, term: f"{n}n" + (f"+{term}" if term else ""),
-                                    plus=lambda a, b: f"Nat.add({a}, {b})")
-            return f"W.looped({args}, {trips}, {listed})"
+            limits = write_limits(target["loops"], root, callees, call=call,
+                                  number=lambda n, term: f"{n}n" + (f"+{term}" if term else ""),
+                                  plus=lambda a, b: f"Nat.add({a}, {b})")
+            return f"W.looped({args}, {', '.join(limits)})"
         if (budgets := loop_budgets(self.evidence["functions"])) is not None:
             budgets = ", ".join(b if type(b) is str else f"1n+S.rows(p{b[0]})" for b in budgets)
             ids = ", ".join(f"W.Groups{{{i & 127}n, {i >> 7}n}}" for i in target.get("rounds", []))

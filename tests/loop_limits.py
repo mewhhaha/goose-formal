@@ -73,7 +73,7 @@ def fixture(goosew):
 
     yes, no, fault = "S.bit(True{})", "S.bit(False{})", "S.Fault{}"
     target = f"W.Groups{{{index['mostly'] & 127}n, {index['mostly'] >> 7}n}}"
-    mostly = lambda *items: f"W.Callee{{{target}, {trips(*items)}, W.NoCallee{{}}}}"
+    mostly = lambda *items: f"W.Callee{{{target}, {loops.local_width(codes[index['mostly']])}n, {trips(*items)}, W.NoCallee{{}}}}"
     last = f"W.SetAt{{2n, W.Full32{{5n}}, {ints([1, 5], [2, 5, 6])}}}"
     cases = [
         ("subset", ints([3, 4], [4, 7, 3]), trips((3, [(4, [])])), yes),
@@ -83,11 +83,11 @@ def fixture(goosew):
         # One round too few, for the outer and the inner loop.
         ("subset", ints([3, 4], [4, 7, 3]), trips((2, [(4, [])])), fault),
         ("subset", ints([3, 4], [4, 7, 3]), trips((3, [(2, [])])), fault),
-        # A loop without a limit and a limit without a loop.
+        # A loop without a limit gets no round. A limit without a loop has no effect.
         ("subset", ints([3, 4], [4, 7, 3]), trips(), fault),
         ("subset", ints([3, 4], [4, 7, 3]), trips((9, [])), fault),
-        ("subset", ints([3, 4], [4, 7, 3]), trips((9, [(9, [])]), (9, [])), fault),
-        ("subset", ints([3, 4], [4, 7, 3]), trips((9, [(9, [(9, [])])])), fault),
+        ("subset", ints([3, 4], [4, 7, 3]), trips((9, [(9, [])]), (9, [])), yes),
+        ("subset", ints([3, 4], [4, 7, 3]), trips((9, [(9, [(9, [])])])), yes),
         ("subset", ints([3, 4], [4, 7, 3]), trips((9, []), (9, [])), fault),
         # Each loop has its own limit, in the order of the code.
         ("both", last, trips((2, []), (2, [])), yes),
@@ -106,15 +106,18 @@ def fixture(goosew):
         ("apart", ints([3, 4, 5], [2, 1, 5]), (trips(), mostly((4, []))), no),
         ("apart", ints([1, 2, 5], [9, 1, 2]), (trips(), mostly((4, []))), yes),
         ("apart", ints([3, 4, 5], [2, 1, 5]), (trips(), mostly((3, []))), fault),
-        ("apart", ints([3, 4, 5], [2, 1, 5]), (trips(), mostly((9, []), (9, []))), fault),
+        ("apart", ints([3, 4, 5], [2, 1, 5]), (trips(), mostly((9, []), (9, []))), no),
         ("apart", ints([3, 4, 5], [2, 1, 5]), (trips(), mostly()), fault),
     ]
     parts = ["import Base\nimport ./Semantics.bend as S\nimport ./Wasm.bend as W\n"]
     order = [i for i in codes if i not in index.values()] + [index[n] for n in ("mostly", *(k for k in index if k != "mostly"))]
     parts += [f"def callee{i}() -> W.Code:\n  {codes[i]}\n" for i in order]
+    # A round forgets the locals above the width.
+    short = f"W.looped(callee{index['blend']}(), {ints([5, 9])}, 4096n, 9n, {trips((3, []))}, W.NoCallee{{}})"
+    parts.append(f"law width: {{{short} == {fault} : S.Value}}\ndef width(): {{==}}\n")
     for i, (name, locals_, limits, value) in enumerate(cases):
         limits = limits if isinstance(limits, tuple) else (limits, "W.NoCallee{}")
-        run = f"W.looped(callee{index[name]}(), {locals_}, 4096n, {', '.join(limits)})"
+        run = f"W.looped(callee{index[name]}(), {locals_}, 4096n, {loops.local_width(codes[index[name]])}n, {', '.join(limits)})"
         parts.append(f"law case{i}: {{{run} == {value} : S.Value}}\ndef case{i}(): {{==}}\n")
     with tempfile.TemporaryDirectory() as tmp:
         for path in (ROOT / "src").glob("*.bend"):
@@ -122,7 +125,7 @@ def fixture(goosew):
         (Path(tmp) / "Cases.bend").write_text("\n".join(parts))
         result = subprocess.run(["bend", "Cases.bend"], cwd=tmp, capture_output=True, text=True)
         assert result.returncode == 0 and "ALL PROOFS CHECK" in result.stdout, (result.stdout + result.stderr)[:2000]
-    print(f"Ran {len(cases)} compiled loops with their limits")
+    print(f"Ran {len(cases) + 1} compiled loops with their limits")
     evidence()
 
 

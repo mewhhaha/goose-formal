@@ -15,7 +15,7 @@ from .capture import (SCALAR_ROWS, TYPES, called_queries, element_bytes, leaves,
                       walk_parameters)
 from .contracts import read_contracts, render, return_value
 from .layout import Reader, aggregate_loops, audit_layout, describe, layout, skip_body
-from .loops import program
+from .loops import write_limits
 
 
 VERDICT = "ALL PROOFS CHECK"
@@ -1983,7 +1983,9 @@ def audit_inputs(kernel, signature, capture, function, target):
             raise ValueError("loops over integers differ from the source")
         # Bind the limits of each callee to its own compiled function.
         looping = [[fn["function"], fn["root"]] for fn in capture["functions"][1:] if fn.get("loops")]
-        if [[named.get(i), f] for i, f in target.get("loops", [])] != looping:
+        limited = target.get("loops", {"callees": []})
+        if (("loops" in target) != any("loops" in fn for fn in capture["functions"])
+                or [[named.get(i), f] for i, f, _ in limited["callees"]] != looping):
             raise ValueError("loop limits differ from the source")
         entry = nested_entry(capture["functions"])
         queries = [entry] if entry else nested_queries(capture["functions"])
@@ -2824,10 +2826,10 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             def call(name, *args):
                 return (constructor(name.replace("W.", "Wasm_3a_"), *args) if name.startswith("W.") else
                         f"({name.replace('S.', 'Semantics_3a_')} {' '.join(a.replace('input', 'x') for a in args)})")
-            trips, listed = program(root, [(i, callees[f]) for i, f in wasm.get("loops", [])], call=call,
-                                    number=lambda n, term: nat(n) if term is None else constructor("Succ", term),
-                                    plus=lambda a, b: f"(Nat.add {a} {b})")
-            runner = f"(Wasm_3a_looped Target_3a_code {slots} x{m} {trips} {listed})"
+            limits = write_limits(wasm["loops"], root, callees, call=call,
+                                  number=lambda n, term: nat(n) if term is None else constructor("Succ", term),
+                                  plus=lambda a, b: f"(Nat.add {a} {b})")
+            runner = f"(Wasm_3a_looped Target_3a_code {slots} x{m} {' '.join(limits)})"
         elif budgets is not None:
             if any(type(b) is not str and b[0] not in tables for b in budgets):
                 raise ValueError("missing loop bound for a nested loop")

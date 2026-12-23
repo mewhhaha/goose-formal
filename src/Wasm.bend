@@ -4546,10 +4546,10 @@ type Trips is Data:
   NoTrips{}
   Trip{count: Nat, inside: Trips, rest: Trips}
 
-# Limits for the loops of some direct or indirect callees.
+# The number of locals and the limits of some direct or indirect callees.
 type Callees is Data:
   NoCallee{}
-  Callee{index: Immediate, trips: Trips, rest: Callees}
+  Callee{index: Immediate, width: Nat, trips: Trips, rest: Callees}
 
 def trip_count(trips: Trips) -> Nat:
   match trips:
@@ -4566,11 +4566,6 @@ def trips_after(trips: Trips) -> Trips:
     case NoTrips{}: NoTrips{}
     case Trip{n,inside,rest}: rest
 
-def no_trips(trips: Trips) -> Bool:
-  match trips:
-    case NoTrips{}: True{}
-    case Trip{n,inside,rest}: False{}
-
 # The limits that are left behind the loops of a piece of code. A call has
 # its own limits.
 def trips_left(c: Code, trips: Trips) -> Trips:
@@ -4585,62 +4580,20 @@ def trips_left(c: Code, trips: Trips) -> Trips:
     case If32{x,y,t}: trips_left(t,trips_left(y,trips_left(x,trips)))
     case If64{x,y,t}: trips_left(t,trips_left(y,trips_left(x,trips)))
 
-# Every loop has a limit of its own, and the limits of its inner loops fit
-# the loops in its body.
-def trips_match(c: Code, +trips: Trips) -> Bool:
-  match c:
-    case End{}: True{}
-    case Step{op,t}: trips_match(t,trips)
-    case Block{+b,t}: Bool.and(trips_match(b,trips),trips_match(t,trips_left(b,trips)))
-    case Loop{+b,t}:
-      +inside = trips_inside(trips)
-      Bool.and(Bool.not(no_trips(trips)),Bool.and(trips_match(b,inside),
-        Bool.and(no_trips(trips_left(b,inside)),trips_match(t,trips_after(trips)))))
-    case Call{i,n,b,t}: trips_match(t,trips)
-    case IfVoid{+b,t}: Bool.and(trips_match(b,trips),trips_match(t,trips_left(b,trips)))
-    case IfElse{+x,+y,t}:
-      +after = trips_left(x,trips)
-      Bool.and(trips_match(x,trips),Bool.and(trips_match(y,after),trips_match(t,trips_left(y,after))))
-    case If32{+x,+y,t}:
-      +after = trips_left(x,trips)
-      Bool.and(trips_match(x,trips),Bool.and(trips_match(y,after),trips_match(t,trips_left(y,after))))
-    case If64{+x,+y,t}:
-      +after = trips_left(x,trips)
-      Bool.and(trips_match(x,trips),Bool.and(trips_match(y,after),trips_match(t,trips_left(y,after))))
-
-def trips_fit(+c: Code, +trips: Trips) -> Bool:
-  Bool.and(trips_match(c,trips),no_trips(trips_left(c,trips)))
-
 def has_trips(+i: Immediate, callees: Callees) -> Bool:
   match callees:
     case NoCallee{}: False{}
-    case Callee{h,trips,t}: Bool.or(same_index(i,h),has_trips(i,t))
+    case Callee{h,width,trips,t}: Bool.or(same_index(i,h),has_trips(i,t))
 
 def callee_trips(+i: Immediate, callees: Callees) -> Trips:
   match callees:
     case NoCallee{}: NoTrips{}
-    case Callee{h,trips,t}: Bool.pick(Trips,same_index(i,h),trips,callee_trips(i,t))
+    case Callee{h,width,trips,t}: Bool.pick(Trips,same_index(i,h),trips,callee_trips(i,t))
 
-# The number of locals that a body uses. A call has its own locals.
-def local_slots(op: Instr, +n: Nat) -> Nat:
-  match op:
-    case Get{i}: larger(1n+i,n)
-    case Set{i}: larger(1n+i,n)
-    case Tee{i}: larger(1n+i,n)
-    case Ones64{i}: larger(1n+i,n)
-    case _: n
-
-def local_width(c: Code, n: Nat) -> Nat:
-  match c:
-    case End{}: n
-    case Step{op,t}: local_width(t,local_slots(op,n))
-    case Block{b,t}: local_width(t,local_width(b,n))
-    case Loop{b,t}: local_width(t,local_width(b,n))
-    case Call{i,k,b,t}: local_width(t,n)
-    case IfVoid{b,t}: local_width(t,local_width(b,n))
-    case IfElse{x,y,t}: local_width(t,local_width(y,local_width(x,n)))
-    case If32{x,y,t}: local_width(t,local_width(y,local_width(x,n)))
-    case If64{x,y,t}: local_width(t,local_width(y,local_width(x,n)))
+def callee_width(+i: Immediate, callees: Callees) -> Nat:
+  match callees:
+    case NoCallee{}: 0n
+    case Callee{h,width,trips,t}: Bool.pick(Nat,same_index(i,h),width,callee_width(i,t))
 
 # Every round starts at such a mark. Valid code has no loop that only reads
 # a local, because the value would be left on the stack.
@@ -4686,9 +4639,8 @@ def with_trips(c: Code, +width: Nat, +trips: Trips, +callees: Callees) -> Code:
     case Block{+b,t}: Block{with_trips(b,width,trips,callees),with_trips(t,width,trips_left(b,trips),callees)}
     case Loop{+b,t}: all_rounds(b,trip_count(trips),width,with_trips(b,width,trips_inside(trips),callees))
     case Call{+i,n,+b,t}:
-      +own = callee_trips(i,callees)
-      Call{i,n,Bool.pick(Code,has_trips(i,callees),
-        Bool.pick(Code,trips_fit(b,own),with_trips(b,local_width(b,0n),own,callees),exhausted()),b),with_trips(t,width,trips,callees)}
+      Call{i,n,Bool.pick(Code,has_trips(i,callees),with_trips(b,callee_width(i,callees),callee_trips(i,callees),callees),b),
+        with_trips(t,width,trips,callees)}
     case IfVoid{+b,t}: IfVoid{with_trips(b,width,trips,callees),with_trips(t,width,trips_left(b,trips),callees)}
     case IfElse{+x,+y,t}:
       +after = trips_left(x,trips)
@@ -4700,16 +4652,19 @@ def with_trips(c: Code, +width: Nat, +trips: Trips, +callees: Callees) -> Code:
       +after = trips_left(x,trips)
       If64{with_trips(x,width,trips,callees),with_trips(y,width,after,callees),with_trips(t,width,trips_left(y,after),callees)}
 
+# The budget is the largest frame that the code may allocate.
+def looped_within(code: Code, f: Flow, m: Nat, budget: Nat) -> Flow:
+  machine(~round_start,code,f,m,10n,10n,budget)
+
 # Run a function whose loops all have a limit. A wrong limit can only lose
-# an answer: the run faults if the limits do not fit the loops, and traps
-# if a loop needs more rounds.
-def looped(code: Code, ls: Locals, m: Nat, trips: Trips, callees: Callees) -> S.Value:
+# an answer, because a loop that needs more rounds traps. A loop without a
+# limit gets no round at all. The same holds for the width: a local that is
+# left out reads as unknown after a round.
+def looped(code: Code, ls: Locals, m: Nat, width: Nat, trips: Trips, callees: Callees) -> S.Value:
   +code = code
   +ls = ls
-  +trips = trips
   start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
-  linked : Code = with_trips(code,local_width(code,0n),trips,callees)
-  S.choose(S.bit(trips_fit(code,trips)),observe(machine(~round_start,linked,start,m,10n,10n,allowance(code))),S.Fault{})
+  observe(looped_within(with_trips(code,width,trips,callees),start,m,allowance(code)))
 
 def recursive(code: Code, ls: Locals, m: Nat, target: Immediate, table: List<&2,List<&2,Nat>>,
               key: Nat, record: S.Value, links: List<&2,List<&2,Nat>>) -> S.Value:
