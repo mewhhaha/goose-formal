@@ -3998,8 +3998,10 @@ def core_checks(work):
     import record_answers
     import root_writer
     import defaults
+    import forged_operands
     wasm_immediates.check(work)
     wasm_control.check(work)
+    forged_operands.check(work)
     select = work / "select"
     shutil.copytree(ROOT / "examples/select", select)
     mistranslation(work, verify(select / "select.goose", "select", select))

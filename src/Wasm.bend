@@ -2864,26 +2864,40 @@ type Line is Data:
   Check{tail: Line}
   Invalid{}
 
+# These values carry their own contents. A record, a row or an address
+# in the frame depends on stores that the private iteration cannot see.
+def settled(value: Slot, tail: Line) -> Line:
+  match value:
+    case Length{n}: Immediate{Length{n}, tail}
+    case Region{base, at, n, data}: Immediate{Region{base, at, n, data}, tail}
+    case Address{base, at, data}: Immediate{Address{base, at, data}, tail}
+    case Pointer{base, data}: Immediate{Pointer{base, data}, tail}
+    case _: Invalid{}
+
+# List every instruction that a byte scanner may repeat. Each result
+# depends only on the stack and the changing local, never on the state
+# that the loop discards. An instruction outside this list is a fault.
 def resolve_op(i: Instr, +tail: Line, index: Nat, ls: Locals) -> Line:
   match i:
     case Get{+j}:
-      Bool.pick(Line, Nat.is_eq(index, j), Do{Get{0n}, tail}, Immediate{get(ls, j), tail})
+      Bool.pick(Line, Nat.is_eq(index, j), Do{Get{0n}, tail}, settled(get(ls, j), tail))
     case Set{j}:
       Bool.pick(Line, Nat.is_eq(index, j), Do{Set{0n}, tail}, Invalid{})
-    case Tee{j}:
+    case Count64{}: Do{Count64{}, tail}
+    case Const64{n}: Do{Const64{n}, tail}
+    case Shr64{}: Do{Shr64{}, tail}
+    case Add64{}: Do{Add64{}, tail}
+    case GeS64{}: Do{GeS64{}, tail}
+    case Ge64{}: Do{Ge64{}, tail}
+    case Wrap64{}: Do{Wrap64{}, tail}
+    case Add32{}: Do{Add32{}, tail}
+    case Load8{}: Do{Load8{}, tail}
+    case False32{}: Do{False32{}, tail}
+    case Eq32{}: Do{Eq32{}, tail}
+    case Br{d}: Do{Br{d}, tail}
+    case BrIf{d}: Do{BrIf{d}, tail}
+    case _:
       Invalid{}
-    case WriteSP{}:
-      Invalid{}
-    case ReadSP{}:
-      Invalid{}
-    case Store64{}:
-      Invalid{}
-    case Load64{}:
-      Invalid{}
-    case Sub64{}:
-      Invalid{}
-    case op:
-      Do{op, tail}
 
 def resolve(code: Code, +index: Nat, +ls: Locals) -> Line:
   match code:
@@ -5238,6 +5252,8 @@ def enlarge_step(+inst: Instr, +stack: Stack, +ls: Locals, +sp: Slot, +fields: S
       run_field(grown_cell(field(fields,key),i,Nat.add(at,off)),sp,fields,ls,s)
     case Store32{off} Push{v,Push{Existing{i,RowData{stride,Growable{key,cols}},at},s}}:
       assign_row(edit32(v,cols,Nat.add(at,off),i),fields,key,sp,ls,s)
+    case WriteSP{} Push{Saved{},s}: Run{ls,s,Editing{Saved{},fields}}
+    case WriteSP{} s: Trap{}
     # A view of static data that is not listed would be an unknown value.
     case StaticView{low,mid,high,width} s: Trap{}
     case i s: step_with(i,s,ls,Editing{sp,fields},m,budget)
@@ -5470,7 +5486,7 @@ def answered(stack: Stack) -> S.Value:
 
 def answer_of(f: Flow) -> S.Value:
   match f:
-    case Run{ls,stack,Editing{sp,fields}}: answered(stack)
+    case Run{ls,stack,Editing{sp,Entry{off,key,value,rest}}}: answered(stack)
     case Fork{b,y,n}: S.choose(S.bit(b),answer_of(y),answer_of(n))
     case _: S.Fault{}
 
@@ -5575,9 +5591,9 @@ def onward(cursor: Slot) -> Visit:
 def visited(f: Flow, +cursor: Nat) -> Visit:
   match f:
     case Fork{b,yes,no}: Bool.pick(Visit,b,visited(yes,cursor),visited(no,cursor))
-    case Jump{0n,ls,state}: onward(get(ls,cursor))
-    case Jump{1n,ls,state}: Past{}
-    case Jump{2n,ls,state}: Found{}
+    case Jump{0n,ls,Editing{sp,Entry{off,key,value,rest}}}: onward(get(ls,cursor))
+    case Jump{1n,ls,Editing{sp,Entry{off,key,value,rest}}}: Past{}
+    case Jump{2n,ls,Editing{sp,Entry{off,key,value,rest}}}: Found{}
     case _: Stray{}
 
 def visit_list(body: Code, +cursor: Nat, at: Slot, ls: Locals, state: State, m: Nat) -> Visit:
