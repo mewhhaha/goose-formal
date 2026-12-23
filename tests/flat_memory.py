@@ -1,0 +1,111 @@
+"""Check the byte memory laws, compare them with an engine and break them."""
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+SOURCES = HERE.parent / "src"
+
+# A word, a byte, a flag, a pointer to an array header, a word and an
+# array header at address 3.
+EXAMPLE = """import Base
+import ./FlatMemory.bend as F
+import ./RecordMemory.bend as M
+import ./Wasm.bend as W
+
+def shared() -> M.Value:
+  M.Other{M.Header{4096n,W.Unknown{}}}
+
+def owned() -> M.Value:
+  M.Other{M.Inline{M.Bytes{4096n,0n,[]}}}
+
+def words(last: Nat) -> M.Record:
+  M.Field{0n,0n,M.Number{M.Long{513n}},M.Field{8n,1n,M.Number{M.Small{7n}},M.Field{9n,2n,M.Number{M.Flag{True{}}},
+    M.Field{12n,3n,shared(),M.Field{16n,4n,M.Number{M.Long{last}},M.Field{24n,5n,owned(),M.End{}}}}}}}
+
+def bytes(last: Nat) -> List<&2,Nat>:
+  [9n,9n,9n,1n,2n,0n,0n,0n,0n,0n,0n,7n,1n,8n,8n,0n,16n,0n,0n,last,0n,0n,0n,0n,0n,0n,0n,
+   0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,9n]
+
+def placed() -> M.Placed(words(4n),3n,bytes(4n)):
+  ((({==},Unit{}),{==}),((({==},Unit{}),{==}),((M.flag(True{}),{==}),({==},((({==},Unit{}),{==}),({==},Unit{}))))))
+
+def store() -> M.Outcome(Some{words(5n)},M.Long{5n},16n,3n,bytes(4n)):
+  M.store(words(4n),M.Long{5n},16n,3n,bytes(4n),({==},Unit{}),{==},placed())
+
+def stored() -> {F.store(M.width(M.Long{5n}),19n,5n,bytes(4n)) == F.Stored{bytes(5n)} : F.Access}:
+  {==}
+
+def state(last: Nat) -> W.State:
+  W.Editing{W.Unknown{},M.writable(words(last))}
+
+def model() -> {W.step(W.Store64{},W.Push{W.Long{5n},W.Push{W.Mutable{3n,16n,W.Unknown{}},W.EmptyStack{}}},W.BaseLocals{},state(4n),0n) ==
+                W.Run{W.BaseLocals{},W.EmptyStack{},state(5n)} : W.Flow}:
+  M.write(words(4n),M.Long{5n},16n,3n,W.Unknown{},W.BaseLocals{},W.EmptyStack{},W.Unknown{},0n)
+
+def loaded() -> {W.step(W.Load8{},W.Push{W.Mutable{3n,8n,W.Unknown{}},W.EmptyStack{}},W.BaseLocals{},state(4n),0n) ==
+                 W.Run{W.BaseLocals{},W.Push{W.Small{7n},W.EmptyStack{}},state(4n)} : W.Flow}:
+  M.current(words(4n),False{},3n,8n,W.Unknown{},W.BaseLocals{},W.EmptyStack{},W.Unknown{},0n)
+
+def refused() -> {M.change(words(4n),12n,M.Long{5n}) == None{} : Maybe<&2,M.Record>}:
+  {==}
+
+# A field after an array header starts 24 bytes later, not 8.
+def overlap() -> {M.separate(M.Field{0n,0n,owned(),M.Field{16n,1n,M.Number{M.Long{0n}},M.End{}}}) == False{} : Bool}:
+  {==}
+
+def truncated() -> {F.store(M.width(M.Small{300n}),0n,300n,[7n]) == F.Stored{[44n]} : F.Access}:
+  {==}
+"""
+
+# Each changed definition, in this work or in the model, and the law that
+# has to fail.
+MUTANTS = [
+    ("FlatMemory", "case d <> ds _ <> xs: d <> over(ds,xs)", "case d <> ds _ <> xs: d <> xs", "over_size"),
+    ("FlatMemory", "case 1n+_ Nil{}: []\n    case 1n+k x <> xs: x <> put(k,data,xs)",
+     "case 1n+_ Nil{}: []\n    case 1n+k x <> xs: put(k,data,xs)", "size"),
+    ("FlatMemory", "Bool.or(Nat.is_le(Nat.add(b,y),a),", "Bool.or(Nat.is_le(b,a),", "frame"),
+    ("FlatMemory", "case T.One{}: [B.low(8n,x)]", "case T.One{}: [x]", "decoded"),
+    ("RecordMemory", "case Number{Long{_}} Ones{_}: True{}", "case Number{Long{_}} Ones{_}: False{}", "swap"),
+    ("RecordMemory", "{F.low(width(v),number(v)) == number(v) : Nat} & Full(v)", "{F.low(T.One{},number(v)) == number(v) : Nat} & Full(v)", "fresh"),
+    ("RecordMemory", "Bool.and(free(rest,at,n),disjoint(rest))", "disjoint(rest)", "store"),
+    ("RecordMemory", "False{}: W.StoreByte{}", "False{}: W.Store64{}", "write"),
+    ("Wasm", "case Small{x} False{}:\n      Run{ls, Push{Small{x}, stack}, state}",
+     "case Small{x} _:\n      Run{ls, Push{Small{x}, stack}, state}", "took"),
+    ("Wasm", "case Long{x} True{}:\n      Run{ls, Push{Long{x}, stack}, state}",
+     "case Long{x} True{}:\n      Run{ls, Push{Long{x}, EmptyStack{}}, state}", "took"),
+    ("Wasm", "case Small{x} Small{n} False{}:\n      Entry{at, ordinal, Small{n}, rest}",
+     "case Small{x} Small{n} False{}:\n      Entry{at, ordinal, Small{x}, rest}", "swap"),
+]
+
+
+def bend(folder, name, *flags):
+    return subprocess.run(["bend", name, *flags], cwd=folder, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+
+
+with tempfile.TemporaryDirectory() as work:
+    folder = Path(work)
+    for path in SOURCES.glob("*.bend"):
+        shutil.copyfile(path, folder / path.name)
+    (folder / "Example.bend").write_text(EXAMPLE)
+    for name in ("FlatMemory", "RecordMemory", "Example"):
+        result = bend(folder, name + ".bend", "--verdict")
+        assert not result.returncode and result.stdout.strip() == "ALL PROOFS CHECK", result
+    for name, old, new, law in MUTANTS:
+        source = (SOURCES / f"{name}.bend").read_text()
+        assert source.count(old) == 1, old
+        (folder / f"{name}.bend").write_text(source.replace(old, new))
+        result = bend(folder, "FlatMemory.bend" if name == "FlatMemory" else "RecordMemory.bend")
+        assert result.returncode and f"Location: {law}\n" in result.stdout + result.stderr, (old, result)
+        (folder / f"{name}.bend").write_text(source)
+    print(f"Checked both files and an example, and rejected {len(MUTANTS)} broken variants.")
+    result = bend(folder, "FlatMemory.bend", "-o", "memory.mjs")
+    assert not result.returncode, result
+    # These two count down by twos, which takes too long for large numbers.
+    compiled = (folder / "memory.mjs").read_text()
+    for head, value in (("function $Bits_half(_x_0) {", "Math.floor(_x_0 / 2)"), ("function $Bits_odd($0) {", "$0 % 2 === 1")):
+        assert compiled.count(head) == 1
+        compiled = compiled.replace(head, f"{head}\n  return {value};")
+    (folder / "memory.mjs").write_text(compiled)
+    subprocess.run(["node", HERE / "flat_memory.mjs", folder / "memory.mjs"], check=True)
