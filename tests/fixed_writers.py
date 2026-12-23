@@ -11,12 +11,11 @@ import subprocess
 import sys
 import tempfile
 
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 import proof_machine
 from trusted import bend, wasm
 from trusted.layout import Reader
-
-
-ROOT = Path(__file__).resolve().parents[1]
 
 
 def leb(x):
