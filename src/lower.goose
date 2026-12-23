@@ -4059,7 +4059,7 @@ fn fold_step(c: Context, first: i64, carry: i64, work: Work&, out: u8[>..]&) {
         let active = Context { ir, bindings, c.function, -1 };
         if n.kind == N_VARIABLE {
             if (n.flags & (F_VAR | F_MULTI)) != 0 || n.symbol < 0 || n.right < 0 || n.coerced >= 0 ||
-               n.ty != ir.nodes[n.right].ty { reject(ir, n, "expected an immutable scalar in a fold"); }
+               n.ty < BOOL || n.ty > 12 || n.ty != ir.nodes[n.right].ty { reject(ir, n, "expected an immutable scalar in a fold"); }
             out.append("S.bind(");
             expr(active, n.right, work, out);
             out.append(str(", +v", bindings.len, " => "));
@@ -4098,7 +4098,8 @@ fn emit_fold(c: Context, n: Node, start: i64, close: i64, work: Work&, out: u8[>
     let body = scan_node(ir, n.right, N_BLOCK);
     let source = ir.nodes[n.left];
     let name = scan_node(ir, n.first, N_BINDING);
-    if c.cell >= 0 || work.revising || n.third >= 0 || n.next < 0 || body.first < 0 || ir.nodes[c.function.left].next >= 0 ||
+    if c.cell >= 0 || work.revising || n.third >= 0 || n.next < 0 || body.first < 0 ||
+       ir.nodes[c.function.left].ty != I64 || ir.nodes[c.function.left].next >= 0 || (source.flags & F_INCLUSIVE) != 0 ||
        name.symbol < 0 || name.next >= 0 || name.ty != I64 || source.ty != I64 || source.integer != 17 ||
        source.left < 0 || source.right < 0 || ir.nodes[source.right].ty != I64 || ir.nodes[source.right].kind != N_MEMBER {
         reject(ir, n, "expected a range from zero to a record field");

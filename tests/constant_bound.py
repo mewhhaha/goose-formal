@@ -31,6 +31,18 @@ UNSUPPORTED = {
     "local": ("if g.sym == sym { var up = g.size; best = up; }", "0..s.glen", "i",
               "expected an immutable scalar in a fold", "expected an immutable scalar in a fold"),
 }
+FOLD = "for i in 0..s.glen { let g: const Guard& = s.guards[i]; if g.sym == sym { best = g.size; } }"
+# Whole bodies: a statement that must not be dropped, an update of
+# another local, a result of another type and a second row.
+BODIES = {
+    "dropped": ("i64", f"var best: i64 = -1; {FOLD} if best < 0 {{ return 7; }} return best;"),
+    "redirected": ("i64", "var n: i64 = 3; n = n + 1; var best: i64 = -1; "
+                   + FOLD.replace("best = g.size", "n = g.size") + " return best;"),
+    "tested": ("bool", f"var best: i64 = -1; {FOLD} return best > 0;"),
+    "copied": ("i64", "var best: i64 = -1; " + FOLD.replace("if g", "let o: const Guard& = s.guards[i]; if o") + " return best;"),
+    "empty": ("i64", "var best: i64 = -1; " + FOLD.replace("best = g.size;", "") + " return best;"),
+    "unused": ("i64", "var best: i64 = -1; " + FOLD.replace("if g.sym == sym { best = g.size; }", "") + " return best;"),
+}
 
 
 def unsupported(compiler):
@@ -39,9 +51,11 @@ def unsupported(compiler):
         source.write_text("struct Guard { sym: i64, size: i64 }\nroot struct State { guards: Guard[>..], glen: i64 }\n" + "".join(
             f"fn {name}(s: {'' if name == 'changed' else 'const '}State&, sym: i64) -> i64 "
             f"{{ {LOOP.format(range=limit, row=row, body=body)} }}\n"
-            for name, (body, limit, row, _, _) in UNSUPPORTED.items()))
+            for name, (body, limit, row, _, _) in UNSUPPORTED.items())
+            + "".join(f"fn {name}(s: const State&, sym: i64) -> {result} {{ {body} }}\n" for name, (result, body) in BODIES.items()))
         ir = json.loads(subprocess.check_output([compiler, "--library", "-O2", "--check", "--dump-ir", source]))
-        for name, (_, _, _, why, reason) in UNSUPPORTED.items():
+        cases = {name: case[3:] for name, case in UNSUPPORTED.items()} | {name: ("", "") for name in BODIES}
+        for name, (why, reason) in cases.items():
             root, = [n for n in ir["nodes"] if n["kind"] == 3 and ir["tokens"][n["token"]]["text"] == name]
             try:
                 capture.capture_root(ir, root["id"])
@@ -50,8 +64,8 @@ def unsupported(compiler):
             else:
                 raise AssertionError(f"accepted {name}")
             run = subprocess.run([ROOT / "gooxedo", "model", source, name, "--library"], capture_output=True, text=True)
-            assert run.returncode and reason in run.stderr, (name, run)
-    print(f"Both projections rejected {len(UNSUPPORTED)} unsupported folds")
+            assert run.returncode and "extract failed" in run.stderr and reason in run.stderr, (name, run)
+    print(f"Both projections rejected {len(cases)} unsupported folds")
 
 
 def source_changes(folder):
@@ -67,7 +81,7 @@ def source_changes(folder):
     change = nodes[nodes[smaller["right"]]["first"]]
     index = next(n for n in nodes.values() if n["kind"] == 22)
     reject_ir(ir, root, [
-        (best, "type_id", 4), (source, "integer", 18), (source, "left", source["right"]), (source, "right", source["left"]),
+        (best, "type_id", 4), (best, "third", source["id"]), (source, "flags", 1024), (source, "integer", 18), (source, "left", source["right"]), (source, "right", source["left"]),
         (item, "type_id", 4), (nodes[index["right"]], "symbol", -1), (local, "flags", local["flags"] | 1),
         (bound, "flags", bound["flags"] | 1), (guard, "third", guard["right"]), (smaller, "third", smaller["right"]),
         (change, "integer", 26), (nodes[change["left"]], "symbol", bound["symbol"]), (change, "next", change["id"]),
@@ -80,9 +94,10 @@ def check(folder, compiler):
     subprocess.run(["node", ROOT / "tests/wasm.mjs", folder], check=True)
     source_changes(folder)
     unsupported(compiler)
-    row = lambda key, size: f"[{key}n,Z.mask(64n),0n,Z.mask(64n)-1n,{size}n]"
+    row = lambda key, size: f"[{key}n,Z.mask(64n),0n,(Z.mask(64n)-1n : Nat),{size}n]"
     none = "S.Good{S.Limit{True{}, 0n}}"
     check_examples(folder, [("[],0n,1n", True, none), ("[[1n,0n,0n,0n,9n]],1n,1n", True, none),
+                            (f"[{row(1, 9)},{row(1, 5)},{row(2, 2)},{row(1, 7)},{row(1, 2)}],4n,1n", True, "S.Good{S.Word{4n}}"),
                             ("[[1n]],2n,1n", False, "S.Fault{}"), ("[[1n]],1n,Z.mask(64n)", True, none)])
     reject_wasm(folder, receipt, [
         ("ignore a positive count", "290300420052", "290300420051"),

@@ -4546,7 +4546,7 @@ class Projection:
             self.record(source)
             require(name["type_id"] == source["type_id"] == get(source["left"])["type_id"]
                     == get(source["right"])["type_id"] == 5 and source["integer"] == 17
-                    and source["token"] == loop["token"] and source["first"] == source["third"] == -1
+                    and not source["flags"] & 1024 and source["token"] == loop["token"] and source["first"] == source["third"] == -1
                     and source["next"] == source["symbol"] == source["coerced_type"] == source["captures"] == -1
                     and get(source["left"])["kind"] in (12, 17)
                     and get(source["right"])["kind"] in (19, 20, 21) and len(actions) in (1, 2),
@@ -4627,12 +4627,14 @@ class Projection:
                 and loop["third"] == loop["coerced_type"] == loop["captures"] == -1
                 and results == [5] and len(names) == 1 and block["kind"] == 11 and len(actions) >= 2
                 and fn["id"] not in self.revising and decl["type_id"] == 5
+                and decl["first"] == decl["third"] == decl["captures"] == -1
+                and block["next"] == block["coerced_type"] == block["captures"] == -1
                 and get(decl["right"])["type_id"] == 5, "expected one i64 accumulator over a table range")
         name, = names
         require(name["first"] == name["left"] == name["right"] == name["third"] == name["captures"] == -1
                 and name["type_id"] == source["type_id"] == get(source["left"])["type_id"]
                 == get(source["right"])["type_id"] == 5 and source["integer"] == 17
-                and source["token"] == loop["token"] and source["first"] == source["third"] == -1
+                and not source["flags"] & 1024 and source["token"] == loop["token"] and source["first"] == source["third"] == -1
                 and source["next"] == source["symbol"] == source["coerced_type"] == source["captures"] == -1
                 and get(source["left"])["kind"] == 12 and get(source["left"])["integer"] == 0
                 and get(source["right"])["kind"] == 21, "expected a range from zero to a record field")
@@ -4686,7 +4688,8 @@ class Projection:
                     "expected a guarded accumulator update")
             branch = get(last["right"])
             self.record(branch)
-            require(branch["kind"] == 11 and branch["first"] >= 0, "expected a block after the fold guard")
+            require(branch["kind"] == 11 and branch["first"] >= 0
+                    and branch["next"] == branch["coerced_type"] == branch["captures"] == -1, "expected a block after the fold guard")
             guard = self.term(last["left"], scope)
             inside = self.fold_step(fn, list(chain(self.nodes, branch["first"])), scope, target)
             value = f"G.If{{{guard}, {inside}, {old}}}"
