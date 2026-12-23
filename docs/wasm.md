@@ -1079,6 +1079,15 @@ caller must supply a cell disjoint from the slice. The
 [runtime test](../tests/byte_cursor.mjs) reads each input again through a
 `DataView`, with unaligned cells and inputs, and compares all bytes around both.
 
+In [`cache_parse_uint`](../examples/cache/parse/BACKEND.bend) the word also
+drives a loop. The evaluator allows one trip per byte of the slice plus
+one, and faults if the loop needs more. [`driver_number`](../examples/driver/number/BACKEND.bend)
+keeps the word in its own eight-byte stack frame, with the reader inlined.
+A full-width store at offset zero of such a frame is accepted while the
+frame holds nothing else. The frame must be released before the result
+is observed. The [runtime test](../tests/decimal_text.mjs) decides each
+number with unbounded integers and compares the surrounding bytes.
+
 ## Linking a row and changing the endpoints
 
 [`W.run_links`](../src/Wasm.bend) executes the quoted control flow with
