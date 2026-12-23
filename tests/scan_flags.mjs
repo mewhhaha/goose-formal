@@ -1,0 +1,81 @@
+import assert from "node:assert/strict";
+import { checkStores } from "../tools/receiver.mjs";
+
+// A worker records a patch in the scan state. Any other caller sets bits
+// in one row of the program's table. Compare all of memory after a call,
+// so a write to the wrong record or a lost write cannot pass.
+export function scanFlags(name, call, memory, signature, wasm) {
+  const symbols = name === "cg_scan_symbol_flag";
+  const {stride, flags, owner, field} = symbols
+    ? {stride: 112, flags: 40, owner: 56, field: 48} : {stride: 64, flags: 8, field: 16};
+  const p = 111, ps = 611, header = 811, rows = 907, patches = 1403;
+  const bytes = Buffer.from(memory.buffer, 0, 1536);
+  assert.deepEqual(signature.stores, [0, 1]);
+  const addresses = [{[symbols ? "symbols" : "nodes"]: rows}, {patches}];
+  const verify = (pointers = [p, ps]) => checkStores({signature, wasm}, memory, pointers, {addresses});
+  const tags = symbols ? [0n, 4n, 5n, 6n, (1n << 32n) + 4n] : [0n, 1n, 4n, 1n << 32n];
+  const ids = [0n, 1n, 2n, 3n, 4n, -1n, -(1n << 63n), 1n << 32n];
+  const masks = [0n, 1n, 1n << 40n, -(1n << 63n), -1n];
+  const counts = {patched: 0, full: 0, marked: 0, traps: 0, raised: 0};
+  for (const size of [0, 1, 4]) for (const [len, at, cap] of [[2, 1n, 2n], [2, 1n, 1n], [1, 1n, 2n]]) {
+    for (const worker of [0, 1]) for (const old of [0, 1]) for (const cur of symbols ? [0n, 7n] : [7n]) {
+      for (const id of ids) for (const tag of tags) for (const mask of worker ? [5n] : masks) {
+        bytes.fill(0x67);
+        bytes.writeUInt32LE(header, p + field);
+        bytes.fill(0, header, header + 24);
+        bytes.writeUInt32LE(rows, header);
+        bytes.writeUInt32LE(size, header + 4);
+        // Rows alternate between the current function and another one.
+        if (symbols) for (let i = 0; i < size; i++) bytes.writeBigInt64LE(BigInt(i % 2) * 7n, rows + i * stride + owner);
+        bytes.writeUInt32LE(patches, ps + 76);
+        bytes.writeUInt32LE(len, ps + 80);
+        bytes.writeBigInt64LE(cap, ps + 84);
+        bytes.writeBigInt64LE(at, ps + 92);
+        for (const flag of [108, 114, 115, 116]) bytes[ps + flag] = old;
+        bytes[ps + 110] = worker;
+        bytes.writeBigInt64LE(cur, ps + 129);
+        const tables = verify();
+        assert.deepEqual(tables.map(t => [t.rows, t.writable]), [[size, true], [len, true]]);
+
+        const expected = Buffer.from(bytes);
+        const inside = id >= 0n && id < size;
+        if (symbols) {
+          const foreign = inside && BigInt(id % 2n) * 7n !== cur;
+          if (foreign && tag === 4n) { expected[ps + 115] = 1; counts.raised++; }
+          if (foreign && tag === 5n) { expected[ps + 116] = 1; counts.raised++; }
+        } else if (tag === 0n) { expected[ps + 114] = 1; counts.raised++; }
+        const run = () => call(p, ps, id, tag, mask);
+        if (worker ? at !== cap && at >= len : !inside) {
+          // A trap keeps the flags raised before it and changes nothing else.
+          assert.throws(run, /unreachable|unexpected import call/);
+          counts.traps++;
+        } else {
+          if (!worker) {
+            const cell = rows + Number(id) * stride + flags;
+            expected.writeBigInt64LE(BigInt.asIntN(64, expected.readBigInt64LE(cell) | mask), cell);
+            counts.marked++;
+          } else if (at === cap) {
+            expected[ps + 108] = 1;
+            counts.full++;
+          } else {
+            expected.writeBigInt64LE(BigInt.asIntN(64, (id << 4n) | tag), patches + Number(at) * 8);
+            expected.writeBigInt64LE(at + 1n, ps + 92);
+            counts.patched++;
+          }
+          run();
+        }
+        assert.deepEqual(bytes, expected);
+      }
+    }
+  }
+  bytes.writeUInt32LE(1, header + 4);
+  assert.throws(() => verify([p, p + 8]), /overlaps/);
+  assert.throws(() => verify([ps, p]), RangeError);
+  bytes.writeUInt32LE(rows, ps + 76);
+  assert.throws(() => checkStores({signature, wasm}, memory, [p, ps]), /patches payload overlaps/);
+  bytes.writeUInt32LE(patches, ps + 76);
+  bytes.writeUInt32LE(ps + 92, p + field);
+  assert.throws(verify, /header overlaps/);
+  for (const count of Object.values(counts)) assert(count > 0);
+  console.log(name, "passed", JSON.stringify(counts), "and four bad frames");
+}

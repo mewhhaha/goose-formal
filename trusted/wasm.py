@@ -590,7 +590,7 @@ class Target:
         for index, layout in enumerate(capture.records):
             writable = (not capture.results and not capture.emission and not capture.evidence["functions"][0].get("guarded_push")
                         and not (capture.link and index == 0) and (capture.revision is None or capture.slice_edit)
-                        and capture.receiver in (None, index)
+                        and capture.receiver in (None, index) and (not capture.stores or index in capture.stores)
                         and not layout["name"].startswith("const "))
             cells = "W.Unknown{}"
             for i, field in reversed(list(enumerate(layout["observed"], first))):
@@ -605,7 +605,7 @@ class Target:
                         if count := self.metadata.get("reserved_rows"):
                             columns = f"W.Batch{{{count}n, {columns}}}"
                         columns = f"W.Reserved{{{columns}}}"
-                    elif capture.slice_edit:
+                    elif capture.slice_edit or index in capture.stores:
                         columns = f"W.SliceAt{{{field['offset']}n, {columns}}}"
                     elif capture.revision is not None and field["ordinal"] != capture.revision:
                         columns = f"W.ReadOnly{{{columns}}}"
@@ -627,7 +627,10 @@ class Target:
                     cells = f"W.Entry{{{field['offset']}n, {field['ordinal']}n, {slot}, {cells}}}"
             shape = "Mutable" if writable else "Record"
             base = capture.record_pointers[index]
-            locals_ = f"W.SetAt{{{index}n, W.{shape}{{{base}, 0n, {cells}}}, {locals_}}}"
+            address = f"W.{shape}{{{base}, 0n, {cells}}}"
+            if index in capture.stores:
+                address = f"W.Owned{{{capture.stores.index(index)}n, {address}}}"
+            locals_ = f"W.SetAt{{{index}n, {address}, {locals_}}}"
             first += len(layout["observed"])
         for i, t in enumerate(parameters[:ordinary]):
             if (capture.reference and i == 1) or i < first:
@@ -863,7 +866,7 @@ def limits():
         # specialize to the actual ABI. The audited inputs below still perform
         # every conversion. A helper mismatch fails the final execution proof.
         words = ""
-        if manual and capture.revision is not None and "S.bits64(" in locals_:
+        if manual and (capture.revision is not None or capture.stores) and "S.bits64(" in locals_:
             raw = re.sub(r"S\.bits64\((p\d+)\)", r"\1", locals_)
             words = f"\ndef word_inputs({', '.join(params)}) -> W.Locals:\n  {raw}\n"
         if roles:

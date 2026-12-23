@@ -187,6 +187,10 @@ fn writes_parameter(ir: IR, f: Node, symbol: i64) -> bool {
     return false;
 }
 
+// No single slot holds the output of a procedure that writes several
+// exclusive records. store_actions returns all of them instead.
+let SEVERAL = -2;
+
 // A void function can also expose the final scalar fields of a single
 // exclusive record. Cursors have a separate, fixed state representation.
 fn edit_slot(ir: IR, f: Node) -> i64 {
@@ -207,7 +211,7 @@ fn edit_slot(ir: IR, f: Node) -> i64 {
                     let r = ir.nodes[candidate];
                     if !projected(ir, r.ty) { break; }
                     if ir.types[r.ty].flags == 0 && writes_parameter(ir, f, r.symbol) {
-                        if output >= 0 { reject(ir, r, "expected one writable record"); }
+                        if output >= 0 { return SEVERAL; }
                         output = position;
                     }
                     candidate = r.next;
@@ -225,7 +229,7 @@ fn edit_slot(ir: IR, f: Node) -> i64 {
 }
 
 fn edits(ir: IR, f: Node) -> bool {
-    return edit_slot(ir, f) >= 0;
+    return edit_slot(ir, f) != -1;
 }
 
 // An observation is a list of (stderr, bytes) events, terminated by
@@ -1718,7 +1722,9 @@ fn edit_column(c: Context, n: Node, work: Work&, out: u8[>..]&, receiver: i64 = 
     let row = ir.nodes[field.left];
     check_row(ir, row);
     let mark = n.integer == 32 && field.ty == U32 && ir.nodes[row.right].kind == N_NAME;
-    if n.symbol >= 0 || n.right < 0 || (!mark && (n.integer != 36 || ir.nodes[n.right].ty != field.ty)) ||
+    let union = n.integer == 32 && field.ty == I64 && ir.nodes[row.right].kind == N_NAME &&
+                n.right >= 0 && ir.nodes[n.right].ty == I64;
+    if n.symbol >= 0 || n.right < 0 || (!mark && !union && (n.integer != 36 || ir.nodes[n.right].ty != field.ty)) ||
        (field.ty != I32 && field.ty != U32 && field.ty != I64) || field.coerced >= 0 || row.third >= 0 {
         reject(ir, n, "expected an i32, u32 or i64 column assignment");
     }
@@ -1738,6 +1744,12 @@ fn edit_column(c: Context, n: Node, work: Work&, out: u8[>..]&, receiver: i64 = 
         out.append("S.binary(S.BitOr{32n}, S.Exact{}, ");
         expr(c, n.left, work, out);
         out.append(str(", S.power(", bit, "n))"));
+    } else if union {
+        out.append("S.binary(S.BitOr{64n}, S.Exact{}, ");
+        expr(c, n.left, work, out);
+        out.append(", ");
+        expr(c, n.right, work, out);
+        out.push(')');
     } else {
         expr(c, n.right, work, out);
     }
@@ -1823,6 +1835,134 @@ recursive fn edit(c: Context, id: i64, work: Work&, out: u8[>..]&) {
         } else { reject(ir, n, "unsupported record assignment"); }
         out.append(str(", v", c.cell, ", ", key, "n)"));
     } else { reject(ir, n, "expected a field update or record reborrow"); }
+}
+
+// Collect the written records in parameter order, for the final result.
+fn stored_records(ir: IR, f: Node) -> u8[>..] {
+    var slots: i64[>..] = [];
+    var id = f.first;
+    var slot: i64 = 0;
+    while id >= 0 && projected(ir, ir.nodes[id].ty) {
+        if ir.types[ir.nodes[id].ty].flags == 0 && writes_parameter(ir, f, ir.nodes[id].symbol) { slots.push(slot); }
+        id = ir.nodes[id].next;
+        slot++;
+    }
+    var out: u8[>..] = [];
+    for i in slots.len {
+        out.append(if i + 1 < slots.len { str("S.apply(~S.pair, v", slots[i], ", ") } else { str("v", slots[i]) });
+    }
+    for i in slots.len - 1 { out.push(')'); }
+    return out;
+}
+
+// Find the only record an action writes. An action that can write several
+// records, or leave the function, must carry its continuation instead.
+recursive fn action_record(c: Context, id: i64) -> i64 {
+    let ir = c.ir;
+    if id < 0 { return -1; }
+    let n = ir.nodes[id];
+    if n.kind == N_RETURN { return SEVERAL; }
+    if n.kind == N_IF {
+        let yes = action_record(c, n.right);
+        let no = action_record(c, n.third);
+        if yes == -1 || yes == no { return no; }
+        return if no == -1 { yes } else { SEVERAL };
+    }
+    if n.kind == N_BLOCK {
+        var only: i64 = -1;
+        var item = n.first;
+        while item >= 0 {
+            let next = action_record(c, item);
+            if only == -1 { only = next; }
+            else if next != -1 && next != only { return SEVERAL; }
+            item = ir.nodes[item].next;
+        }
+        return only;
+    }
+    if n.kind == N_ASSIGN {
+        var base = n.left;
+        while base >= 0 {
+            let b = ir.nodes[base];
+            if b.kind == N_NAME && projected(ir, b.ty) { return record_local(c, b); }
+            if b.kind != N_MEMBER && b.kind != N_INDEX && !(b.kind == N_UNARY && b.integer == 23) { break; }
+            base = b.left;
+        }
+    } else if n.kind == N_CALL && effect_call(ir, id) {
+        let output = edit_slot(ir, ir.nodes[ir.symbols[n.symbol].declaration]);
+        if output < 0 { reject(ir, n, "expected a record update call"); }
+        var arg = n.first;
+        for i in output { if arg >= 0 { arg = ir.nodes[arg].next; } }
+        if arg >= 0 { return record_local(c, ir.nodes[arg]); }
+    }
+    reject(ir, n, "expected an update of one of several records");
+    return -1;
+}
+
+// Each written record keeps its own name, which every update shadows.
+// A branch over several records receives the text of what follows it,
+// so both outcomes finish with the versions current on that path. The
+// text sits in code[from..to]. code[..done] is the final result.
+recursive fn store_actions(ir: IR, f: Node, bs: Binding[>..]&, id: i64, code: u8[>..]&, from: i64, to: i64,
+                           done: i64, work: Work&, out: u8[>..]&) {
+    if id < 0 { out.append(code[from..to]); return; }
+    let n = ir.nodes[id];
+    if n.kind == N_RETURN {
+        if n.symbol != f.symbol || n.next >= 0 || n.coerced >= 0 || n.left >= 0 || n.right >= 0 ||
+           n.third >= 0 || n.aux >= 0 || (n.first >= 0 && ir.nodes[n.first].next >= 0) {
+            reject(ir, n, "expected a final action");
+        }
+        // Discard the continuation of the enclosing branch.
+        store_actions(ir, f, bs, n.first, code, 0, done, done, work, out);
+        return;
+    }
+    if n.kind == N_VARIABLE {
+        if n.right < 0 || n.symbol < 0 || n.ty != ir.nodes[n.right].ty ||
+           (n.flags & (F_MULTI | F_VAR)) != 0 || n.ty < BOOL || n.ty > U64 {
+            reject(ir, n, "expected an immutable scalar initializer");
+        }
+        out.append("S.bind(");
+        expr(Context { ir, bs, f, 0 }, n.right, work, out);
+        out.append(str(", +v", bs.len, " => "));
+        bs.push(Binding { n.symbol, n.ty });
+        store_actions(ir, f, bs, n.next, code, from, to, done, work, out);
+        bs.pop();
+        out.push(')');
+        return;
+    }
+    let owner = action_record(Context { ir, bs, f, 0 }, id);
+    if owner >= 0 {
+        let refresh = column_assignment(ir, n) || effect_call(ir, id);
+        out.append(if refresh { "S.chain(" } else { "S.bind(" });
+        edit(Context { ir, bs, f, owner }, id, work, out);
+        out.append(str(", +v", owner, " => "));
+        store_actions(ir, f, bs, n.next, code, from, to, done, work, out);
+        out.push(')');
+        return;
+    }
+    if n.ty != 0 || n.coerced >= 0 || n.kind != N_IF || n.left < 0 || n.right < 0 || ir.nodes[n.left].ty != BOOL ||
+       ir.nodes[n.right].kind != N_BLOCK || (n.third >= 0 && ir.nodes[n.third].kind != N_BLOCK) {
+        reject(ir, n, "expected a branch over several records");
+    }
+    out.append("S.choose(");
+    expr(Context { ir, bs, f, 0 }, n.left, work, out);
+    let saved = code.len;
+    var start = from;
+    var end = to;
+    if n.next >= 0 {
+        let at = out.len;
+        store_actions(ir, f, bs, n.next, code, from, to, done, work, out);
+        if out.len - at > 16384 { reject(ir, n, "too many paths over several records"); }
+        start = saved;
+        code.append(out[at..]);
+        end = code.len;
+        out.resize(at, 0);
+    }
+    out.append(", ");
+    store_actions(ir, f, bs, ir.nodes[n.right].first, code, start, end, done, work, out);
+    out.append(", ");
+    store_actions(ir, f, bs, if n.third >= 0 { ir.nodes[n.third].first } else { -1 }, code, start, end, done, work, out);
+    code.resize(saved, 0);
+    out.push(')');
 }
 
 // Locals are immutable Bend values. Each assignment introduces
@@ -4245,7 +4385,7 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         if p.kind != N_PARAM || p.symbol < 0 { reject(ir, p, "unsupported parameter"); }
         if bindings.len > 0 && (cursor_type(ir, p.ty) || buffer_type(ir, p.ty) ||
            (projected(ir, p.ty) && (!projected(ir, bindings[bindings.len - 1].ty) ||
-            (cell >= 0 && output_slot < 0)))) {
+            (cell >= 0 && output_slot == -1)))) {
             reject(ir, p, "expected leading read-only record references");
         }
         if bindings.len > 0 { out.append(", "); }
@@ -4296,6 +4436,16 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     }
     if work.ordinal == 0 && id >= 0 && f.first >= 0 && projected(ir, ir.nodes[f.first].ty) &&
        emit_record_writer(Context { ir, bindings, f, -1 }, id, work, out) { return; }
+    if output_slot == SEVERAL {
+        out.append("  ");
+        for i in bindings.len { out.append(str("S.seq(v", i, ", ")); }
+        var code = stored_records(ir, f);
+        let done = code.len;
+        store_actions(ir, f, bindings, id, code, 0, done, done, work, out);
+        for i in bindings.len { out.push(')'); }
+        out.append("\n\n");
+        return;
+    }
     if edits(ir, f) {
         if id < 0 { reject(ir, f, "empty record body"); }
         if emit_guarded_push(Context { ir, bindings, f, -1 }, id, work, out) { return; }

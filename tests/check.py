@@ -1324,6 +1324,9 @@ def compiler_runtime(name, folder):
     elif name in ("cache_sip_round", "cache_sp_i64", "cache_sp_u8"):
         import cache_round
         cache_round.check(folder)
+    elif name in ("cg_scan_node_flag", "cg_scan_symbol_flag"):
+        import scan_flags
+        scan_flags.check(folder)
     elif name in ("cg_scan_patch", "cg_scan_print_root"):
         import scan_patch
         scan_patch.check(folder)
@@ -3852,6 +3855,7 @@ def core_checks(work):
     import layout_updates
     import table_roles
     import record_transfer
+    import scan_flags
     import defaults
     wasm_immediates.check(work)
     wasm_control.check(work)
@@ -3879,6 +3883,7 @@ def core_checks(work):
     layout_updates.verify()
     table_roles.verify()
     record_transfer.verify(work, GOOSEW)
+    scan_flags.unsupported(work, GOOSEW)
     defaults.verify()
 
 

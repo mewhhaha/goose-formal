@@ -37,11 +37,11 @@ function storage(signature, wasm, memory, {stack, limit}) {
   return {view, region};
 }
 
-function checkTables(projected, receiver, revision, view, region, addresses) {
+function checkTables(projected, receiver, revision, view, region, addresses, stored = false) {
   const tables = [];
   for (const {name, ordinal, offset, table} of projected.observed) {
     if (!table) continue;
-    const writable = ordinal === revision;
+    const writable = stored ? table.revise === true : ordinal === revision;
     check(!table.append && writable === (table.revise === true) &&
           (!writable || table.mode !== "slice"), `inconsistent write role for ${name}`);
     const width = {dynamic: 4, inline: 24, slice: 8, mutable: 8}[table.mode];
@@ -100,4 +100,22 @@ export function checkRecordOutput({signature, wasm}, memory, pointers, destinati
     tables.push(...inputs);
   }
   return tables;
+}
+
+// Several records may change in one call. Supply the actual ABI pointers
+// in parameter order. Every record, header and payload needs its own region.
+export function checkStores({signature, wasm}, memory, pointers, options = {}) {
+  const {stores, projected} = signature;
+  check(Array.isArray(stores) && stores.length > 1 && projected?.others?.length > 0 && !signature.results.length,
+    "expected several written records");
+  const records = [projected, ...projected.others];
+  check(Array.isArray(pointers) && pointers.length === records.length &&
+    stores.every(i => Number.isInteger(i) && i >= 0 && i < records.length), "wrong record pointers");
+  const {view, region} = storage(signature, wasm, memory, options);
+  for (const [i, layout] of records.entries()) {
+    check(!layout.frame_offsets, "unsupported record frame");
+    region(`record ${i}`, pointers[i], layout.bytes);
+  }
+  return records.flatMap((layout, i) =>
+    checkTables(layout, pointers[i], undefined, view, region, options.addresses?.[i], stores.includes(i)));
 }

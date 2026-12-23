@@ -646,7 +646,66 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
     return layout
 
 
-def projected_fields(capture, record):
+def flag_union(action, member, index, nodes, tokens):
+    """A read/modify/write on an i64 column reads the row index twice, so it must be a name."""
+    return (action["integer"] == 32 and tokens[action["token"]] == "|="
+            and member["type_id"] == nodes[action["right"]]["type_id"] == 5
+            and nodes[index["right"]]["kind"] == 17)
+
+
+def stored_fields(capture):
+    """Bind every assignment to one of several exclusive records.
+
+    Return the declarations of all table fields with a changed row.
+    """
+    nodes = {n["id"]: n for n in capture["nodes"]}
+    tokens = {t["id"]: t["text"] for t in capture["tokens"]}
+    root = capture["functions"][0]
+    projected = root["projected"]
+    records = [projected, *projected.get("others", [])]
+    owners = {i: set() for i in root["stores"]}
+    for fn in capture["functions"]:
+        i = nodes[fn["root"]]["first"]
+        while i != -1:
+            for position, symbols in owners.items():
+                if nodes[i]["kind"] == 4 and nodes[i]["type_id"] == records[position]["id"]:
+                    symbols.add(nodes[i]["symbol"])
+            i = nodes[i]["next"]
+    if any(n["kind"] == 29 for n in nodes.values()):
+        raise ValueError("unsupported loop over several exclusive records")
+
+    def owned(member):
+        return any(receiver_member(member, nodes, records[i], symbols) for i, symbols in owners.items())
+
+    locals_ = {n["symbol"] for n in nodes.values() if n["kind"] == 10 and n["flags"] & 1}
+    changed, written = set(), set()
+    for action in nodes.values():
+        if action["kind"] != 36:
+            continue
+        member = nodes[action["left"]]
+        if member["kind"] == 17 and member["symbol"] in locals_:
+            continue
+        plain = (action["integer"] == 36 and tokens[action["token"]] == "="
+                 and member["type_id"] == nodes[action["right"]]["type_id"])
+        if action["symbol"] != -1 or member["kind"] != 21:
+            raise ValueError("invalid assignment to an exclusive record")
+        index = nodes[member["left"]]
+        if index["kind"] == 18:
+            if not plain or member["type_id"] not in (1, 5, 6, 9) or not owned(member):
+                raise ValueError("invalid field assignment to an exclusive record")
+            continue
+        base = nodes[index["left"]]
+        header = nodes[base["left"]] if base["kind"] == 18 else base
+        if (index["kind"] != 22 or header["kind"] != 21 or not owned(header)
+                or not (plain and member["type_id"] in (4, 5, 8)
+                        or flag_store(action, member, index, nodes, tokens)
+                        or flag_union(action, member, index, nodes, tokens))):
+            raise ValueError("invalid row assignment to an exclusive record")
+        changed.add(header["symbol"])
+    return changed
+
+
+def projected_fields(capture, record, stored=None):
     """Check all field extents and rebuild the ordered set of member reads."""
     nodes = {n["id"]: n for n in capture["nodes"]}
     tokens = {t["id"]: t["text"] for t in capture["tokens"]}
@@ -691,6 +750,16 @@ def projected_fields(capture, record):
                             raise ValueError("invalid slice parameter")
                         owners.add(param["symbol"])
                 info["table"] = table_layout(field, nodes, tokens, components, writable, revision, record, owners)
+                if stored is not None:
+                    # A written record holds its tables behind exclusive
+                    # headers. Bytes and appends need a different machine.
+                    table = info["table"]
+                    if table["mode"] not in ("dynamic", "mutable") or table["row"] == 6 or table.get("append"):
+                        raise ValueError("unsupported table in a written record")
+                    if field in stored:
+                        if components[ty]["flags"]:
+                            raise ValueError("expected an exclusive table")
+                        table["revise"] = True
                 if size != components[ty]["size"]:
                     raise ValueError("inconsistent table field size")
             elif size != {1: 1, 4: 4, 6: 1, 8: 4, 5: 8, 9: 8}.get(ty):
@@ -736,6 +805,14 @@ def audit_inputs(kernel, signature, capture, function, target):
                                or root.get("link") or root.get("emission") or root.get("guarded_push")
                                or root.get("revision") is not None):
         raise ValueError("invalid output record selection")
+    stores = root.get("stores")
+    if "stores" in root and (type(stores) is not list or len(stores) < 2 or not projected or root["results"]
+                             or any(type(i) is not int for i in stores) or stores != sorted(set(stores))
+                             or any(k in root for k in ("receiver", "revision", "link", "emission", "guarded_push", "walk",
+                                                        "row_argument", "writer", "product", "output", "offset_ref",
+                                                        "slice_id", "integer_slices", "fold", "descent"))
+                             or any("stores" in fn for fn in capture["functions"][1:])):
+        raise ValueError("invalid selection of several written records")
     link = root.get("link")
     revision = root.get("revision")
     if target is not None:
@@ -798,14 +875,19 @@ def audit_inputs(kernel, signature, capture, function, target):
         writable = [i for i, layout in enumerate(records) if not layout["name"].startswith("const ")]
         if receiver is not None and (len(writable) < 2 or receiver not in writable):
             raise ValueError("invalid output record index")
+        if stores and (not set(stores) <= set(writable) or len({r["id"] for r in records}) != len(records)):
+            raise ValueError("invalid written record index")
         if (ref or writer or not memory or params[:len(records)] != [r["id"] for r in records]
-                or not root["results"] and receiver is None and len(writable) != (2 if link == "list" else 1)
+                or not root["results"] and receiver is None and not stores and len(writable) != (2 if link == "list" else 1)
                 or any("others" in r for r in records[1:])):
             raise ValueError("invalid projected record argument")
-        for layout in records:
-            observed = projected_fields(capture, layout)
+        changed = stored_fields(capture) if stores else None
+        for position, layout in enumerate(records):
+            observed = projected_fields(capture, layout, changed if stores and position in stores else None)
             groups.append((len(fields), observed))
             fields.extend(observed)
+        if stores and any("revise" in f.get("table", {}) for i, (_, group) in enumerate(groups) if i not in stores for f in group):
+            raise ValueError("row assignment to a read-only record")
         params = [field["type"] for field in fields] + params[len(records):]
         if revision is not None:
             writes = [f["ordinal"] for f in fields if f.get("table", {}).get("revise")]
@@ -890,6 +972,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             or signature.get("emission") != root.get("emission")
             or signature.get("link") != link
             or signature.get("revision") != revision
+            or json.dumps(signature.get("stores")) != json.dumps(stores)
             or signature.get("receiver") != receiver or type(signature.get("receiver")) is not type(receiver)
             or signature.get("reference") != ref or signature["memory"] != memory
             or signature.get("product") != root.get("product")):
@@ -964,7 +1047,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             raise ValueError("invalid conditional append target")
     for i, field in enumerate(fields):
         if table := field.get("table"):
-            if not root["results"] and not root.get("guarded_push") and not emission and not link and revision is None:
+            if not root["results"] and not root.get("guarded_push") and not emission and not link and revision is None and not stores:
                 # The sole output is a scalar record. An observed table
                 # may only occur on a different, read-only record.
                 output = receiver if receiver is not None else writable[0]
@@ -998,7 +1081,7 @@ def audit_inputs(kernel, signature, capture, function, target):
     for position, (first, observed) in enumerate(groups):
         mutable = (not root["results"] and not root.get("guarded_push") and not emission
                    and not (link and position == 0) and (revision is None or slice_edit)
-                   and receiver in (None, position)
+                   and receiver in (None, position) and (not stores or position in stores)
                    and not records[position]["name"].startswith("const "))
         value = "Semantics_3a_blank"
         cells = constructor("Wasm_3a_Unknown")
@@ -1039,7 +1122,7 @@ def audit_inputs(kernel, signature, capture, function, target):
                     if count > 1:
                         columns = constructor("Wasm_3a_Batch", nat(count), columns)
                     columns = constructor("Wasm_3a_Reserved", columns)
-                elif slice_edit:
+                elif slice_edit or stores and mutable:
                     columns = constructor("Wasm_3a_SliceAt", nat(field["offset"], 8191), columns)
                 elif revision is not None and field["ordinal"] != revision:
                     columns = constructor("Wasm_3a_ReadOnly", columns)
@@ -1062,6 +1145,8 @@ def audit_inputs(kernel, signature, capture, function, target):
         env = constructor("Goose_3a_Bind", nat(position), value, env)
         shape = "Mutable" if mutable else "Record"
         address = constructor("Wasm_3a_" + shape, f"x{record + position}", nat(0), cells)
+        if stores and mutable:
+            address = constructor("Wasm_3a_Owned", nat(stores.index(position)), address)
         frame = constructor("Wasm_3a_SetAt", nat(position), address, frame)
     for i, t in enumerate(params):
         if i in addresses:
@@ -1370,6 +1455,8 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             else:
                 updated = f"(Wasm_3a_run__edits Target_3a_code {slots} x{m} x0)"
                 runner = f"(Semantics_3a_put {key} {updated} Semantics_3a_blank)"
+        elif signature.get("stores"):
+            runner = f"(Wasm_3a_run__stores +Target_3a_code +{slots} x{m})"
         elif signature.get("link") == "chain":
             runner = f"(Wasm_3a_run__edits Target_3a_code {slots} x{m} x0)"
         elif signature.get("link"):

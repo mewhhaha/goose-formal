@@ -1,0 +1,144 @@
+"""Exercise writes to two exclusive records, and reject sources that mix them up."""
+import copy
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+from changes import checked_rows, reject_ir, reject_wasm
+from trusted import capture, kernel
+
+COMMON = [
+    ("test another worker flag", "41ee006a", "41ec006a"),
+    ("invert the full test", "290300520d00200541960110fd1741ec006a", "290300510d00200541960110fd1741ec006a"),
+    ("clear overflow", "4101210720064101", "4100210720064101"),
+    ("shift by five", "4204862008", "4205862008"),
+    ("lose the increment", "42017c", "42007c"),
+    ("load the table from the scan state", "0b0c010b200041f602", "0b0c010b200141f602"),
+    ("replace the old bits", "20048421082005", "20048321082005"),
+]
+CASES = {
+    "cg_scan_node_flag": [
+        ("invert the tag test", "4200520d00", "4200510d00"),
+        ("clear the value flag", "4101210620054101", "4100210620054101"),
+        ("mark another flag", "41f2006a", "41f3006a"),
+        ("mark another column", "41086a", "41106a"),
+    ],
+    "cg_scan_symbol_flag": [
+        ("change the address tag", "4204520d00", "4203520d00"),
+        ("swap the two flags", "41f3006a", "41f4006a"),
+        ("compare a wrong owner", "4181016a", "41d4006a"),
+        ("write the owner column", "41286a", "41386a"),
+    ],
+}
+
+
+def reject(why, action):
+    try:
+        action()
+    except (ValueError, KeyError) as exc:
+        assert why in str(exc), exc
+    else:
+        raise AssertionError(f"accepted {why}")
+
+
+def sources(folder, ir, root, body):
+    nodes = ir["nodes"]
+    assert body.stores == [0, 1] and body.receiver is None and body.revision is None
+    program = nodes[nodes[root]["first"]]
+    scan = nodes[program["next"]]
+    names = [n for n in nodes.values() if n["kind"] == 17]
+    merge, = (n for n in nodes.values() if n["kind"] == 36 and n["integer"] == 32)
+    column = nodes[merge["left"]]
+    index = nodes[column["left"]]
+    call, = (n for n in nodes.values() if n["kind"] == 20 and n["first"] >= 0
+             and nodes[n["first"]]["kind"] == 17 and nodes[n["first"]]["symbol"] == scan["symbol"])
+    changes = [
+        (merge, "integer", 36), (merge, "symbol", 0), (column, "type_id", 4), (index, "type_id", 5),
+        (nodes[merge["right"]], "type_id", 4), (nodes[index["right"]], "type_id", 4),
+        (nodes[call["first"]], "symbol", program["symbol"]),
+    ]
+    changes.extend((n, "symbol", program["symbol"]) for n in names if n["symbol"] == scan["symbol"])
+    changes.extend((n, "symbol", scan["symbol"]) for n in names if n["symbol"] == program["symbol"])
+    reject_ir(ir, root, changes)
+
+
+def archives(folder, receipt):
+    """The kernel reads the write roles from the declarations, not from the suggested list."""
+    name, signature = receipt["function"], receipt["signature"]
+    text = (folder / "Proof.bendtt").read_text()
+    archived = json.loads((folder / "capture.json").read_bytes())
+    target = receipt["wasm"]
+
+    def audit(sig=signature, change=lambda cap: None):
+        cap = copy.deepcopy(archived)
+        change(cap)
+        return lambda: kernel.audit_inputs(text, sig, cap, name, target)
+
+    audit()()
+    for stores in ([1, 0], [0], [0, 0], [0, 2], [False, 1], None):
+        def select(cap):
+            cap["functions"][0]["stores"] = stores
+        reject("invalid selection", audit({**signature, "stores": stores}, select)) if stores != [0, 2] else \
+            reject("invalid written record index", audit({**signature, "stores": stores}, select))
+        reject("signature", audit({**signature, "stores": stores}))
+    reject("signature", audit({k: v for k, v in signature.items() if k != "stores"}))
+
+    nodes = {n["id"]: n for n in archived["nodes"]}
+    program, scan = archived["functions"][0]["projected"], archived["functions"][0]["projected"]["others"][0]
+    params = {n["type_id"]: n["symbol"] for n in nodes.values() if n["kind"] == 4}
+    assert program["id"] in params and scan["id"] in params
+
+    def swap(cap):
+        for n in cap["nodes"]:
+            if n["kind"] == 17 and n["symbol"] == params[program["id"]]:
+                n["symbol"] = params[scan["id"]]
+    reject("assignment to an exclusive record", audit(change=swap))
+
+    def shared(cap):
+        cap["functions"][0]["projected"]["others"][0]["name"] = "const " + scan["name"]
+    sig = copy.deepcopy(signature)
+    sig["projected"]["others"][0]["name"] = "const " + scan["name"]
+    reject("invalid written record index", audit(sig, shared))
+
+    def same(cap):
+        cap["functions"][0]["projected"]["others"][0]["id"] = program["id"]
+    reject("invalid written record index", audit(change=same))
+    print(name, "rejected changed write roles")
+
+
+def check(folder):
+    receipt = json.loads((folder / "receipt.json").read_bytes())
+    ir, root, body = checked_rows(folder)
+    sources(folder, ir, root, body)
+    archives(folder, receipt)
+    subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
+    symbols = receipt["function"] == "cg_scan_symbol_flag"
+    reject_wasm(folder, receipt, COMMON + CASES[receipt["function"]],
+                "branches" if symbols else "words", isolated=True)
+
+
+def unsupported(work, compiler):
+    """These sources type-check, but their records cannot be told apart or are not both returned."""
+    bad = work / "stores.goose"
+    bad.write_text("""struct Log { last: i64, full: bool }
+struct State { current: i64, extra: i64 }
+struct Row { value: i64 }
+struct Rows { rows: Row[:], used: i64 }
+fn same(a: State&, b: State&) { a.current = 1; b.current = 2; }
+fn put(log: Log&, state: State&) { log.last = 1; state.current = 2; }
+fn nested(log: Log&, state: State&) { put(log,state); }
+fn looped(log: Log&, state: State&) { for i in 0..3 { log.last = i; } state.current = 2; }
+fn local(log: Log&, state: State&) { var x = 1; x = 2; log.last = x; state.current = x; }
+""")
+    raw = subprocess.check_output([compiler, "--library", "-O2", "--check", "--dump-ir", bad])
+    ir = json.loads(raw)
+    def root(name):
+        node, = [n for n in ir["nodes"] if n["kind"] == 3 and ir["tokens"][n["token"]]["text"] == name]
+        return node["id"]
+    assert capture.capture_root(ir, root("put")).stores == [0, 1]
+    for name, why in (("same", "expected one writable record"), ("nested", "nested update of several records"),
+                      ("looped", "expected a record update"), ("local", "expected an unconverted immutable scalar")):
+        reject(why, lambda: capture.capture_root(ir, root(name)))
+    print("rejected unsupported writes to several records")

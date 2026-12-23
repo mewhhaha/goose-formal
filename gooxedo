@@ -57,6 +57,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "DeclFrame.bend", "DeclCheck.bend", "DeclLoop.bend",
                      "ScanPatch.bend",
                      "ScanMachine.bend",
+                     "ScanFlags.bend",
                      "CacheRound.bend",
                      "CacheSource.bend", "CacheFrame.bend",
                      "CacheProgram.bend",
@@ -435,6 +436,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
                           **({"emission": captured.emission} if captured.emission else {}),
                           **({"link": captured.link} if captured.link else {}),
                           **({"revision": captured.revision} if captured.revision is not None else {}),
+                          **({"stores": captured.stores} if captured.stores else {}),
                           **({"receiver": captured.receiver} if captured.receiver is not None else {}),
                           **({"projected": captured.projected} if captured.projected else {}),
                           **({"product": captured.product} if captured.product else {})},
@@ -777,6 +779,13 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 f"{endpoints} Endpoint storage, receiver, table data, allocator metadata and scratch "
                 "are pairwise disjoint. The table header is disjoint from the payload and endpoints. "
                 "The result pairs the complete table with the final endpoint values in declaration order.")
+        elif captured.stores:
+            names = ", ".join(str(i + 1) for i in captured.stores)
+            receipt["assumptions"].append(
+                f"Record parameters {names} are exclusive. Their fields, table headers and table contents are "
+                "pairwise disjoint and disjoint from every other input. Table lengths are unchanged. "
+                "The result pairs the final projections of these records in parameter order, "
+                "including records that a path leaves unchanged.")
         elif not captured.results and len(captured.records) > 1:
             if captured.receiver is None:
                 writable, = [i for i, r in enumerate(captured.records, 1) if not r["name"].startswith("const ")]
