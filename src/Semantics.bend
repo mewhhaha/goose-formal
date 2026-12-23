@@ -245,10 +245,12 @@ def shr_signed(value: Atom, count: Atom) -> Value:
   match value count:
     case Word{x} Word{n}:
       word(signed_shift(x,n))
-    # Shifting 2^k - 1 right by n leaves 2^(k - n) - 1, or zero.
+    # Shifting 2^k - 1 right by n leaves 2^(k - n) - 1, or zero. The
+    # pattern for k = 64 is -1, which an arithmetic shift preserves.
     case Limit{False{},k} Word{n}:
       +n = n
-      within(Nat.is_lt(n,64n),Good{Limit{False{},Nat.sub(k,n)}})
+      +k = k
+      within(Bool.and(Nat.is_lt(n,64n),Nat.is_lt(k,64n)),Good{Limit{False{},Nat.sub(k,n)}})
     case Limit{sign,k} Word{n}: shifted_flags(B.endpoint(sign,k),n)
     case Power{k} Word{n}: shifted_flags(B.unit64(k),n)
     case Flags{bits} Word{n}: shifted_flags(bits,n)

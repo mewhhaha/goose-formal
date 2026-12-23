@@ -2190,9 +2190,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Full32{B.high(16n, x)}, s}, state}
     case Shr32{} Push{Offset{24n}, Push{Full32{x}, s}}:
       Run{ls, Push{Full32{B.high(24n, x)}, s}, state}
-    # Shifting 2^k - 1 right by n leaves 2^(k - n) - 1, or zero.
-    case ShrS64{} Push{Long{n}, Push{Limit{False{},k}, s}}:
-      Run{ls, Push{Limit{False{},Nat.sub(k,B.low(6n,n))}, s}, state}
+    # Shifting 2^k - 1 right by n leaves 2^(k - n) - 1, or zero. The
+    # pattern for k = 64 is -1, which an arithmetic shift preserves.
+    case ShrS64{} Push{Long{n}, Push{Limit{False{},+k}, s}}:
+      Fork{Nat.is_lt(k,64n), Run{ls, Push{Limit{False{},Nat.sub(k,B.low(6n,n))}, s}, state}, Trap{}}
     case ShrS64{} Push{Long{n}, Push{Wide{x}, s}}:
       Run{ls, Push{Wide{S.signed_shift(x,B.low(6n,n))}, s}, state}
     case Wrap64{} Push{Octet{x}, s}:

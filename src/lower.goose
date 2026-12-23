@@ -5860,7 +5860,15 @@ fn block_source(ir: IR, f: Node) -> i64 {
     return found;
 }
 
-fn has_block_loop(ir: IR, first: i64) -> bool {
+// A loop beside a byte slice reads that slice. Without one it walks linked rows.
+fn has_block_loop(ir: IR, f: Node, first: i64) -> bool {
+    var bytes = false;
+    var param = f.first;
+    while param >= 0 {
+        if ir.nodes[param].ty == BYTES { bytes = true; }
+        param = ir.nodes[param].next;
+    }
+    if !bytes { return false; }
     var id = first;
     while id >= 0 {
         if ir.nodes[id].kind == N_WHILE { return true; }
@@ -5979,10 +5987,10 @@ fn emit_blocks(ir: IR, f: Node, first: i64, bs: Binding[>..]&, cell: i64, start:
             bs.push(next);
             prepend(")", ending);
         } else if n.next < 0 {
-            edit(c, id, work, out);
+            edit(ir, f, cell, bs, id, work, out);
         } else {
             out.append(if effect_call(ir, id) { "S.chain(" } else { "S.bind(" });
-            edit(c, id, work, out);
+            edit(ir, f, cell, bs, id, work, out);
             out.append(str(", +v", cell, " =>\n    "));
             prepend(")", ending);
         }
@@ -6261,7 +6269,7 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     if edits(ir, f) {
         if id < 0 { reject(ir, f, "empty record body"); }
         if emit_guarded_push(Context { ir, bindings, f, -1 }, id, work, out) { return; }
-        if has_block_loop(ir, id) {
+        if has_block_loop(ir, f, id) {
             if cell != 0 || bindings.len < 2 || projected(ir, bindings[1].ty) { reject(ir, f, "expected one record"); }
             work.memory = true;
             out.append("  ");

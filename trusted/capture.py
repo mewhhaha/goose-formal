@@ -1749,13 +1749,15 @@ class Projection:
             if len(writable) > 1:
                 entry["receiver"] = self.edit_owner(statements, writable, slots)
             output = slots[record_output(entry)]
+            # A loop beside a byte slice reads that slice. Without one it walks linked rows.
+            looping = any(n["kind"] == 28 for n in statements)
+            blocks = looping and 12 in entry["params"]
             if len(references) == 1:
                 self.editable.add(output)
-                if any(n["kind"] == 28 for n in statements):
+                if looping and not blocks:
                     entry["lists"] = []
             else:
                 self.read_tables.update(slot for slot in slots[:len(references)] if slot != output)
-            blocks = any(n["kind"] == 28 for n in statements)
             if blocks:
                 self.separate = True
                 tree = self.block_updates(fn, statements, scope, output)
