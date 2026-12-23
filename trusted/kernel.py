@@ -12,7 +12,7 @@ from . import reference, slots
 from .capture import (TYPES, called_queries, leaves, nested_entry, nested_field, nested_queries, search_parameter,
                       walk_parameter, walk_parameters)
 from .contracts import read_contracts, render, return_value
-from .layout import aggregate_loops, audit_layout, describe
+from .layout import aggregate_loops, audit_layout, describe, layout
 
 
 VERDICT = "ALL PROOFS CHECK"
@@ -72,7 +72,159 @@ def vector(items):
             + "(.Nil, ())" + ", ())))" * len(values))
 
 
-def audit_encoding(kernel, module, target, callee=None):
+ZERO, SUCC, SUCC_END = "(.Zero, ())", "(.Succ, (", ", ()))"
+NUMERAL = re.compile(f"((?:{re.escape(SUCC)})*){re.escape(ZERO)}((?:{re.escape(SUCC_END)})*)")
+CODE = re.compile(r"(?:∀x[0-9]+ : Wasm_3a_Code -> )?Wasm_3a_Code =\n  (?:λ(x[0-9]+) => )?(.+)(?=\n|$)")
+WORD = re.compile(r"[^(), ]+")
+BYTE = r"\(#(\d+), "
+PAIR = r"\(\(\.Wasm_3a_Groups, \(#(\d+), \(#(\d+), \(\)\)\)\), "
+BOOL = r"\(\(\.(?:True|False), \(\)\), "
+LIST = r"\(((?:\(\.Con, \(#\d+, \()*)\(\.Nil, \(\)\)(?:, \(\)\)\)\))*, "
+
+
+def unsigned_pair(low, high):
+    return low < 128 and high < 128
+
+
+def signed_pair(low, high):
+    # target() writes one byte when the high group is zero. Bit six of
+    # the last byte is the sign.
+    return low < 128 and high < 64 and (high > 0 or low < 64)
+
+
+def padded_pair(low, high):
+    # positive() adds a zero byte when the high group has its sign bit set.
+    return low < 128 and high < 128 and (high > 0 or low < 64)
+
+
+def one_byte(n):
+    return n < 128
+
+
+def payloads(groups):
+    return all(n < 128 for n in groups)
+
+
+# Encode.bend writes these operands as given. Outside these ranges a byte
+# can set the LEB continuation bit and absorb the next opcode, or carry a
+# sign that the interpreter does not see. The encoding theorem then holds
+# for a program that a Wasm engine reads differently.
+OPERANDS = {
+    **dict.fromkeys(("Get", "Set", "Tee", "Ones64", "Br", "BrIf", "Load32", "Store32", "Const64"), (BYTE, one_byte)),
+    **dict.fromkeys(("DeadCall", "WriteBytes", "Abort"), (PAIR, unsigned_pair)),
+    "Call": (PAIR + r"\(#\d+, ", unsigned_pair),
+    **dict.fromkeys(("LoadField", "StoreField"), (BOOL + PAIR, unsigned_pair)),
+    **dict.fromkeys(("Large32", "FrameAdd"), (PAIR, padded_pair)),
+    "Extended64": (PAIR, signed_pair),
+    "Small32": (BYTE, lambda n: n < 256),
+    "Static32": (BYTE * 3, lambda a, b, c: a < 128 and b < 128 and c < 64 and (b > 0 or c > 0 or a < 64)),
+    "EmptyView": (BYTE * 3, lambda *xs: payloads(xs)),
+    "StaticView": (BYTE * 4, lambda a, b, c, width: max(a, b, c) < 128 and width < 4096),
+    "Power64": (BYTE, lambda bits: bits < 63),
+    "Boundary64": (BOOL + BYTE, lambda bits: bits < 64),
+    # The fifth i32 group holds four bits, the tenth i64 group one.
+    "Literal32": (LIST, lambda *xs: payloads(xs) and (len(xs) < 5 or len(xs) == 5 and xs[4] < 16)),
+    "Magnitude64": (LIST, lambda *xs: payloads(xs) and (len(xs) < 10 or len(xs) == 10 and xs[9] == 1)),
+    "Negative32": (LIST + BYTE, lambda *xs: payloads(xs) and len(xs) < 5 and xs[-1] < 64),
+}
+OPERANDS = {tag: (re.compile(", " + shape), check) for tag, (shape, check) in OPERANDS.items()}
+CONTROL = {"Step", "Block", "Loop", "If32", "If64", "IfVoid", "IfElse"}
+CALLEE = re.compile(r"\(Target_3a_(callee|return)(\d+), \(")
+
+
+def numeral(match):
+    # The enclosing constructor closes with the same text as a successor.
+    depth = len(match[1]) // len(SUCC)
+    if len(match[2]) < depth * len(SUCC_END):
+        raise ValueError("unrecognized Wasm operand in BendTT")
+    return f"#{depth}" + match[2][depth * len(SUCC_END):]
+
+
+def audit_code(kernel, label):
+    """Check what the bytes of one function leave open in its code term.
+
+    Require literal operands within the ranges that Encode.bend encodes
+    faithfully. Reject anything except instruction constructors, calls to
+    named functions, parts of the same body and an open continuation, so a
+    proof cannot compute an operand or hide one in a helper.
+    reference.audit checks the layout of the declarations read here.
+    Return the instructions without operands and the callees.
+    """
+    root = f"Target_3a_{label}"
+    pending, seen, plain, calls = [root], set(), set(), set()
+    while pending:
+        name = pending.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        start = kernel.find(f"\n{name} : ")
+        found = CODE.match(kernel, start + len(name) + 4) if start >= 0 else None
+        if (not found or kernel.find(f"\n{name} : ", start + 1) >= 0
+                or f"\nopaque {name} : " in kernel or "#" in found[2]):
+            raise ValueError(f"unrecognized Wasm code definition {name} in BendTT")
+        hole, term = found.groups()
+        term = NUMERAL.sub(numeral, term)
+        at = 0
+        while word := WORD.search(term, at):
+            at, text = word.end(), word[0]
+            tag = text.removeprefix(".Wasm_3a_")
+            if text.startswith(root + "__"):
+                pending.append(text)
+            elif tag in OPERANDS and tag != text:
+                shape, check = OPERANDS[tag]
+                operand = shape.match(term, at)
+                if not operand:
+                    raise ValueError(f"unrecognized {tag} operand in BendTT")
+                values = [int(n) for field in operand.groups() for n in re.findall(r"[0-9]+", field)]
+                if not check(*values):
+                    raise ValueError(f"{tag} operand outside its encoded range")
+                at = operand.end()
+                if tag == "Call":
+                    callee = CALLEE.match(term, at)
+                    if not callee or int(callee[2]) != values[0] + 128 * values[1]:
+                        raise ValueError("unrecognized Wasm callee in BendTT")
+                    calls.add((callee[1], int(callee[2])))
+                    at = callee.end()
+            elif tag != text and term.startswith(", ())", at):
+                plain.add(tag)
+            elif not (tag != text and tag in CONTROL or hole and text == hole):
+                raise ValueError(f"unrecognized Wasm code term {text[:40]} in BendTT")
+    return plain, calls
+
+
+def audit_profile(module, target, functions, signature):
+    """Repeat the rules of wasm.decode that the interpreter depends on."""
+    main = target["function_index"]
+    entries = {main: target, **{entry["function_index"]: entry for entry in target["callees"]}}
+    nested = target.get("nested", [])
+    for i, (plain, calls) in functions.items():
+        # A function without results returns nothing in a Wasm engine.
+        if "ReturnOne" in plain and (i == main or entries[i].get("runtime") is not True
+                                     or entries[i]["name"] != "$resolve_pages"):
+            raise ValueError("return outside single-result helper")
+        # A recursive call has an empty body in the term. The interpreter
+        # expands it only inside the function that it belongs to.
+        for kind, j in calls:
+            if not (i == j and j in nested if kind == "return" else
+                    i == main and target.get("recursive") is True if j == main else i != j and j in entries):
+                raise ValueError("unbound recursive Wasm call")
+    for i in nested:
+        reached, pending = set(), [i]
+        while pending:
+            j = pending.pop()
+            if j not in reached:
+                reached.add(j)
+                pending.extend(k for _, k in functions[j][1])
+        if reached.intersection(nested) != {i}:
+            raise ValueError("nested query calls another recursive query")
+    if any(plain & {"ReadAliases", "RestoreAliases"} for plain, _ in functions.values()):
+        # The interpreter reads zero from global 11.
+        layout(module).check_globals(12, (11,))
+        if not signature.get("writer") and target.get("empty_channels") is not True:
+            raise ValueError("missing runtime forwarding assumption")
+
+
+def audit_encoding(kernel, module, target, callee=None, functions=None):
     # Reconstruct the expected kernel statement from the actual byte span.
     # This never consults the decoded instructions or the Bend source.
     start, end = target["instruction_offset"], target["end_offset"]
@@ -84,6 +236,9 @@ def audit_encoding(kernel, module, target, callee=None):
     statement = f"Target_3a_encoding{suffix} : {{(Encode_3a_bytes Target_3a_{label}) == "
     if statement + vector(map(nat, data)) + " : (List -.Q2 -Nat)} =" not in kernel.splitlines():
         raise ValueError("Wasm instructions differ from the BendTT encoding theorem")
+    code = audit_code(kernel, label)
+    if functions is not None:
+        functions[target["function_index"]] = code
     return digest(data)
 
 
@@ -231,7 +386,7 @@ def audit_queries(kernel, target, callees):
     return counts
 
 
-def audit_links(kernel, module, target):
+def audit_links(kernel, module, target, functions=None):
     callees = {}
     for entry in target["callees"]:
         i = entry["function_index"]
@@ -330,7 +485,7 @@ def audit_links(kernel, module, target):
             + vector(links) + " : (List -.Q2 -Encode_3a_Binding)} =")
     if any(remaining.values()) or used != set(callees) or line not in kernel.splitlines():
         raise ValueError("Wasm call graph differs from the BendTT linkage theorem")
-    return {str(i): audit_encoding(kernel, module, entry, i) for i, entry in callees.items()}
+    return {str(i): audit_encoding(kernel, module, entry, i, functions) for i, entry in callees.items()}
 
 
 def audit_scratch(kernel, size):
@@ -2215,9 +2370,16 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False):
         module = (folder / "Module.wasm").read_bytes()
         if signature:
             audit_layout(module, target, capture["functions"])
-        checks["encoded_instructions_sha256"] = audit_encoding(kernel, module, target)
+        functions = {}
+        checks["encoded_instructions_sha256"] = audit_encoding(kernel, module, target, functions=functions)
+        # A call carries the body that the interpreter runs. A receipt that
+        # leaves out its calls must not skip the comparison with the module.
+        if pin and not all(isinstance(target.get(key), list) for key in ("calls", "callees")):
+            raise ValueError("missing Wasm call bindings")
         if "calls" in target or "Target_3a_linkage : " in kernel:
-            checks["encoded_callees_sha256"] = audit_links(kernel, module, target)
+            checks["encoded_callees_sha256"] = audit_links(kernel, module, target, functions)
+        if pin:
+            audit_profile(module, target, functions, signature)
         if "\nEncode_3a_scratch :" in kernel:
             size = target.get("scratch_bytes", 0)
             audit_scratch(kernel, size)
