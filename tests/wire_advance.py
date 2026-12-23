@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 
 from prefix_frames import HERE, ROOT, MODULE_SHA, manifest, sources
+from tools import extractor
 from tools.manifest import diagnose
 from trusted import bend, capture, kernel, layout, reference, syntax, wasm
 from trusted.specializations import checked_json
@@ -156,11 +157,11 @@ def check(args, archive, work):
         "b7ce0b986dd41386ff7c3f6d1a2e24e905c44e6bdb859a5b287788c4d5afc4fb")
     arguments(ir)
     print("Caller projection", diagnose(ir, ROOT_ID, files))
-    extractor = ROOT / "build" / "extract"
-    assert kernel.digest(extractor.read_bytes()) == archive["extractor_sha256"]
+    command = extractor.command((folder / "Checked.json").stat().st_size)
+    assert kernel.digest(command[0].read_bytes()) == archive["extractor_sha256"]
     for name, root, _, model in [(NAME, ROOT_ID, INDEX, None), *CALLS]:
         with (folder / "Checked.json").open("rb") as source:
-            result = subprocess.run([extractor, name, str(root)], stdin=source, capture_output=True)
+            result = subprocess.run([*command, name, str(root)], stdin=source, capture_output=True)
         if model is None and result.returncode == 1 and result.stderr.startswith(b"gooxedo: "):
             print(result.stderr.decode().strip())
             continue

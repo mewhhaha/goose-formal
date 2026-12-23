@@ -23,11 +23,11 @@ class ToolDelivery(unittest.TestCase):
                                      GITHUB_OUTPUT=str(work / "out"), GITHUB_ENV=str(work / "env"),
                                      GITHUB_PATH=str(work / "path")))
         self.stage, self.bundle = work / "producer", work / "bundle"
-        for name in (ci.REQUIRED - {"goosew", "extract"}) | {"bend/bend2/effs/write.js"}:
+        for name in (ci.REQUIRED - {"goosew", "extract-wtime"}) | {"bend/bend2/effs/write.js"}:
             path = self.stage / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(name.encode())
-        for name in (*ci.EXTRACT, "tools/ci-bend.sh", "build/extract"):
+        for name in (*ci.EXTRACT, "tools/ci-bend.sh", "build/extract-wtime"):
             (root / name).parent.mkdir(parents=True, exist_ok=True)
             (root / name).write_bytes(name.encode())
         for folder in (goose / "selfhost", goose / "stdlib", ci.BIN / "stdlib"):
@@ -54,7 +54,7 @@ class ToolDelivery(unittest.TestCase):
         self.fresh_checkout()
         ci.restore(self.work, self.bundle, self.std)
         self.assertEqual(ci.files(ci.BIN / "stdlib"), self.std)
-        for tool in (ci.BIN / "goosew", ci.ROOT / "build/extract", self.work / "bendtt", self.work / "bend/bin/bend"):
+        for tool in (ci.BIN / "goosew", ci.ROOT / "build/extract-wtime", self.work / "bendtt", self.work / "bend/bin/bend"):
             self.assertEqual(tool.stat().st_mode & 0o777, 0o700)
         self.assertEqual((self.work / "bend/bend2/base.bend").stat().st_mode & 0o777, 0o600)
         self.assertEqual((self.work / "path").read_text().strip(), str(self.work / "bend/bin"))

@@ -345,6 +345,7 @@ and a separate counter update.
   objects across calls, branches and loops. Generate proof obligations
   from that description and keep IR capture independent. Trial it on
   `cg_scan_patch` and `cg_scan_print_root`, then the other four callers.
+  `cg_scan_edge` and `cg_scan_capture_edge` now pass.
   This costs more up front because it needs alias, frame and termination
   proofs. It could address shared causes across the 450 writable-record
   failures. [Choosing a destination alone](manifest.md#writable-records)

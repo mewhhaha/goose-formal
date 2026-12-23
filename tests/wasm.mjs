@@ -4,8 +4,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { afterWalk } from "./after_walk.mjs";
 import { branchingWalk } from "./branch_walks.mjs";
 import { numericTypes } from "./numeric_types.mjs";
+import { floatValue } from "./float_value.mjs";
 import { rowSearches, rowSearch } from "./row_search.mjs";
 import { spans, compareSlices } from "./span.mjs";
 import { namespaceAliases } from "./ns_alias.mjs";
@@ -13,13 +15,16 @@ import { checkRowPush } from "./row_push.mjs";
 import { declDiverges, guardedWalk, initializer, lifetimeWalk } from "./narrow_walks.mjs";
 import { arrayDisjoint, codegenQuery } from "./codegen_queries.mjs";
 import { receiverQueries } from "./receiver_queries.mjs";
+import { indexKey, recordAnswers } from "./record_answers.mjs";
 import { scanPatch } from "./scan_patch.mjs";
-import { cacheRound } from "./cache_round.mjs";
+import { byteCursor } from "./byte_cursor.mjs";
+import { cacheRound, typeHash } from "./cache_round.mjs";
 import { imageCaller, recursiveLayout } from "./recursive_layout.mjs";
 import { byteRecord } from "./byte_record.mjs";
 import { linearLookup } from "./linear_lookup.mjs";
 import { lifetimeRoot, rootClass } from "./lifetime_roots.mjs";
 import { expose } from "./expose.mjs";
+import { fixedWriter, fixedWriters } from "./fixed_writers.mjs";
 import { checkReceiver, checkRecordOutput } from "../tools/receiver.mjs";
 
 // Reinterpret float results inside Wasm. Passing an f32 to JS first
@@ -1044,6 +1049,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   compareSlices(name, call, instance.exports, wasm);
 } else if (name === "check_numeric_value_type") {
   numericTypes(call, programTables);
+} else if (name === "opt_float_value") {
+  floatValue(call, programTables);
 } else if (rowSearches.includes(name)) {
   rowSearch(name, call, programTables, instance.exports, wasm);
 } else if (name === "parse_find_ns_alias") {
@@ -1052,6 +1059,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   declDiverges(call, programTables);
 } else if (["life_storage_path", "check_function_cutoff", "opt_unwrap_wide_cast", "life_reached", "life_for_path", "validation_zero_layout", "cg_scalar_only_import", "life_frame_for"].includes(name)) {
   branchingWalk(name, call, programTables);
+} else if (name === "cc_cursor_symbol" || name === "validation_array_type") {
+  afterWalk(name, call, programTables);
 } else if (["cg_record_has_self", "check_namespace_in", "life_slice_slot_params"].includes(name)) {
   guardedWalk(name, call, programTables);
 } else if (name === "check_init_binding" || name === "cg_record_initializer") {
@@ -3279,6 +3288,10 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   assert.throws(() => call(p, 3n, 0, 1), /unreachable|unexpected import call/);
 } else if (name === "select_key" || name === "update_key") {
   receiverQueries(name, call, instance.exports.memory, signature, wasm);
+} else if (name === "publish_key" || name === "relay_key") {
+  recordAnswers(name, call, instance.exports.memory, signature, wasm);
+} else if (name === "opt_index_key_into") {
+  indexKey(call, instance.exports.memory, programTables, signature, wasm);
 } else if (name === "cg_scan_patch" || name === "cg_scan_print_root") {
   scanPatch(name, call, instance.exports.memory, signature, wasm);
 } else if (name === "cc_image_type" || name === "cc_variable_enum_image") {
@@ -3729,6 +3742,20 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     assert.equal(call(a, b), Number((a === b) === (name === "same_flag")));
   }
   console.log(name, "passed its four-entry truth table");
+} else if (name === "or_unset") {
+  const cases = [0, 6, 7, 8, -1, -7, 0x7fffffff, -2147483648];
+  for (const x of cases) assert.equal(call(x), x === 7 ? -1 : x);
+  console.log(name, "passed", cases.length, "signed returns");
+} else if (["is_sentinel", "is_set", "is_lowest"].includes(name)) {
+  const expected = {
+    is_sentinel: x => x === -3,
+    is_set: x => x !== -1,
+    is_lowest: x => x === -2147483648,
+  }[name];
+  const cases = [0, 1, 3, 0x7ffffffd, 0x7fffffff, -2147483648, -2147483647, -65536, -4, -3, -2, -1];
+  for (let bit = 0; bit < 32; bit++) cases.push(1 << bit, ~(1 << bit), -3 ^ (1 << bit));
+  for (const x of cases) assert.equal(call(x), Number(expected(x)), `${name}(${x})`);
+  console.log(name, "passed", cases.length, "signed comparisons");
 } else if (name === "life_alt_same") {
   const {p, c, bytes, readOnly} = programTables([], [], []);
   const fields = [0, 4, 8, 12, 20];
@@ -3819,8 +3846,12 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   }
   assert(admitted > 0 && outside > 0);
   console.log(`${name} passed ${admitted} checked casts and ${outside} Wasm-only truncations.`);
+} else if (/^cache_get_(u8|u32|i32|u64)$/.test(name)) {
+  byteCursor(name, call, instance.exports.memory);
 } else if (["cache_sip_round", "cache_sp_i64", "cache_sp_u8"].includes(name)) {
   cacheRound(name, call, instance.exports.memory, signature);
+} else if (name === "life_fpw_hash_type") {
+  typeHash(name, call, instance.exports.memory, signature);
 } else if (name === "cache_rotr32" || name === "cache_rotl64") {
   // Rotate a fixed-length string. This avoids reproducing the compiler's
   // subtraction, shift masks and OR in the runtime oracle.
@@ -4801,7 +4832,7 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     rejected++;
   }
   console.log(name, passed, "writes and", rejected, "expected bounds traps");
-} else if (name in wordOps || name in memarg || ["wa_op", "wb_u", "wb_s", "wb_signed_op", "wb_i32", "wb_i64", "wa_const", "wa_add", "cg_const_integer", "cg_scale_index", "wb_op", "wb_mem", "wb_pair", "wb_triplet", "wb_copy", "wb_fill"].includes(name)) {
+} else if (name in wordOps || name in memarg || ["wa_op", "wb_u", "wb_s", "wb_signed_op", "wb_i32", "wb_i64", "wa_const", "wa_add", "cg_const_integer", "cg_scale_index", "wb_op", "wb_mem", "wb_pair", "wb_triplet", "wb_copy", "wb_fill", ...fixedWriters].includes(name)) {
   const memory = instance.exports.memory.buffer;
   const actual = Buffer.from(memory);
   const expected = Buffer.from(actual);
@@ -4817,7 +4848,9 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
                    cg_scale_index: 12,
                    ws_ptr: 12, ws_count: 12, ws_len: 13, wa_op: 1, wa_truth: 2,
                    wa_load: 12, wa_store: 12, wc_load: 12, wc_store: 12,
-                   ws_load: 31, ws_store: 31};
+                   ws_load: 31, ws_store: 31,
+                   cg_allocator_body: 278, cg_float_wrap_body: 394, cg_header_publish_body: 407,
+                   cg_prefix_mapping_body: 353};
   const width = literal?.length ?? immediate ?? reserve[name] ??
     (name in wordOps ? 1 : integer ? 10 : name === "wb_pair" ? 2 : 3);
   const vectors = [];
@@ -4849,6 +4882,14 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     assert.equal(signature.globals[0].name, "cg_wide");
     for (const [args, encoded] of lebVectors(false)) {
       for (const bit of [0, 1]) vectors.push([args, [...memarg[name][bit], ...encoded], bit]);
+    }
+  } else if (fixedWriters.includes(name)) {
+    if (name === "cg_float_wrap_body") {
+      assert.equal(signature.globals, undefined);
+      vectors.push([[], fixedWriter(name, false)]);
+    } else {
+      assert.equal(signature.globals[0].name, "cg_wide");
+      for (const bit of [0, 1]) vectors.push([[], fixedWriter(name, Boolean(bit)), bit]);
     }
   } else if (name in wordOps) {
     assert.equal(signature.globals[0].name, "cg_wide");

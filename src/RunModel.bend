@@ -8,7 +8,7 @@ import ./Semantics.bend as S
 import ./SizePlan.bend as P
 
 def child(xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>) -> D.Call():
-  +v => N.model(P.input(xs,ys),v)
+  +v => N.guard_model(P.input(xs,ys),v)
 
 def projection(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+id: Nat) ->
   {M.run(xs,ys,id) == D.run(xs,ys,S.bits64(id),child(xs,ys)) : S.Value}:

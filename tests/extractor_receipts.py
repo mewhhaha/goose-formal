@@ -1,4 +1,4 @@
-"""Exercise the opt-in #159 consumers with separately proved ordinary -O2 groups."""
+"""Exercise the opt-in #159 consumers on Linux x86-64 with separately proved ordinary -O2 groups."""
 import argparse
 from hashlib import sha256
 import json
@@ -12,10 +12,7 @@ HERE = Path(__file__).resolve().parent
 
 
 def invoke(mode, script, *args, reject=None):
-    env = os.environ.copy()
-    env.pop("GOOXEDO_EXTRACTOR", None)
-    if mode == "wtime":
-        env["GOOXEDO_EXTRACTOR"] = mode
+    env = os.environ | {"GOOXEDO_EXTRACTOR": mode}
     result = subprocess.run([sys.executable, HERE / script, *args], env=env, capture_output=True, text=True)
     if reject:
         # The stage check prints successful inventory and projection steps first.
@@ -47,15 +44,15 @@ def main(args):
         assert clang[key] == wtime[key]
     survey = "guarded_callers.py"
     mismatch = "module receipt mismatch for module extractor_sha256"
-    invoke("wtime", survey, args.clang[0], reject=mismatch)
-    invoke("clang", survey, args.wtime[0], "--replay", reject=mismatch)
-    invoke("wtime", survey, args.wtime[0], reject="wtime module survey requires --replay")
+    invoke("clang", survey, args.wtime[0], reject=mismatch)
+    invoke("wtime", survey, args.clang[0], "--replay", reject=mismatch)
+    invoke("clang", survey, args.clang[0], reject="clang module survey requires --replay")
 
     # Change only the member's extractor and rebind its outer file hash.
     # Keep the original module and its evidence immutable.
     with tempfile.TemporaryDirectory() as temp:
         folder = Path(temp)
-        base = Path(args.clang[0]).resolve().parent
+        base = Path(args.wtime[0]).resolve().parent
         archive = json.loads((base / "module.json").read_bytes())
         entry, = [f for f in archive["functions"] if f["function"] == "cc_run_reference"]
         name = f"function-{entry['root']}"
@@ -67,20 +64,20 @@ def main(args):
             if item.name != "receipt.json":
                 (folder / name / item.name).symlink_to(item)
         receipt = json.loads((base / name / "receipt.json").read_bytes())
-        receipt["extractor_sha256"] = wtime["extractor_sha256"]
+        receipt["extractor_sha256"] = clang["extractor_sha256"]
         data = json.dumps(receipt).encode()
         (folder / name / "receipt.json").write_bytes(data)
         entry["receipt_sha256"] = sha256(data).hexdigest()
         (folder / "module.json").write_text(json.dumps(archive))
-        invoke("clang", survey, folder, reject="module receipt mismatch for member extractor_sha256")
+        invoke("wtime", survey, folder, reject="module receipt mismatch for member extractor_sha256")
 
     def stage(mode, pair, **kwargs):
         return invoke(mode, "stage_kind.py", pair[0], "--expect-manifest", pair[1],
                       "--checkout", args.checkout, "--page-wasm", args.page_wasm, **kwargs)
 
-    stage("wtime", args.clang, reject=mismatch)
+    stage("clang", args.wtime, reject=mismatch)
     for mode, pair, archive in (("clang", args.clang, clang), ("wtime", args.wtime, wtime)):
-        full = mode == "wtime"
+        full = mode == "clang"
         result = invoke(mode, survey, pair[0], *(["--replay"] if full else []))
         report = json.loads(result.stdout)
         assert report["extractor_sha256"] == archive["extractor_sha256"]

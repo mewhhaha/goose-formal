@@ -27,21 +27,21 @@ def agree(+xs: List<&2,List<&2,Nat>>,+id: Nat,+first: Nat,+i: Nat,+tail: S.Value
     {NS.branch(xs,id,first,i,tail) == S.choose(S.bit(Cmp.is_lt(c)),_,S.word(id)) : S.Value}
   J.sign(c,S.word(id),NS.probes(order,hit,i,tail))
 
-def walk(+k: Nat,+xs: List<&2,List<&2,Nat>>,+id: Nat,+first: Nat,+i: Nat,
+def walk(+call: Bool,+k: Nat,+xs: List<&2,List<&2,Nat>>,+id: Nat,+first: Nat,+i: Nat,
          +ptrs: Mem.Pointers,+ls: W.Locals,+m: Nat) ->
-  {NS.attempt(k,xs,id,first,i,ptrs,ls,m) ==
+  {NS.attempt(call,k,xs,id,first,i,ptrs,ls,m) ==
    NR.scan(1n+k,xs,id,NR.field(xs,id),first,i,S.Modulo{m}) : S.Value}:
   match k:
     case 0n:
-      %agree(xs,id,first,i,S.Fault{},m) : {NS.attempt(0n,xs,id,first,i,ptrs,ls,m) == _ : S.Value}
-      NS.stop(xs,id,first,i,ptrs,ls,m)
+      %agree(xs,id,first,i,S.Fault{},m) : {NS.attempt(call,0n,xs,id,first,i,ptrs,ls,m) == _ : S.Value}
+      NS.stop(call,xs,id,first,i,ptrs,ls,m)
     case 1n+ +j:
       +r = NS.program(xs,ptrs)
       next = NS.advance(r,i,NS.ready(r,id,first,i,ls))
-      ih = walk(j,xs,id,first,D.next(i),ptrs,next,m)
-      +tail = NS.after(j,xs,id,first,i,ptrs,ls,m)
-      %ih : {NS.attempt(1n+j,xs,id,first,i,ptrs,ls,m) ==
+      ih = walk(call,j,xs,id,first,D.next(i),ptrs,next,m)
+      +tail = NS.after(call,j,xs,id,first,i,ptrs,ls,m)
+      %ih : {NS.attempt(call,1n+j,xs,id,first,i,ptrs,ls,m) ==
              NR.turn(S.table(xs),S.word(id),S.word(NR.field(xs,id)),S.word(first),S.word(i),S.Modulo{m},_) : S.Value}
       %agree(xs,id,first,i,tail,m) :
-        {NS.attempt(1n+j,xs,id,first,i,ptrs,ls,m) == _ : S.Value}
-      NS.step(j,xs,id,first,i,ptrs,ls,m)
+        {NS.attempt(call,1n+j,xs,id,first,i,ptrs,ls,m) == _ : S.Value}
+      NS.step(call,j,xs,id,first,i,ptrs,ls,m)

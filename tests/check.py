@@ -1093,6 +1093,14 @@ def compiler_reads(work):
         subprocess.run(["node", ROOT / "tests/reads.mjs", scope / "report.json", binary], check=True)
 
 
+def moved_loads(work):
+    import hoists
+
+    scope = work / "hoists"
+    scope.mkdir()
+    hoists.check(scope, GOOSEW, SELFHOST)
+
+
 def growth(work):
     for level in ("-O0", "-O2"):
         extra = ["--prove-control", "--prove-casts", "--prove-interner",
@@ -1184,6 +1192,7 @@ def different_comparison(work, folder):
 
 
 def compiler_runtime(name, folder):
+    import after_walk
     import bitmap
     import control_words
     import events
@@ -1228,6 +1237,8 @@ def compiler_runtime(name, folder):
         row_search.check(folder)
     elif name in branch_walks.NAMES:
         branch_walks.check(folder)
+    elif name in after_walk.NAMES:
+        after_walk.check(folder)
     elif name == "token_ident_key":
         import ident_key
         ident_key.check(folder)
@@ -1236,6 +1247,9 @@ def compiler_runtime(name, folder):
           or name.startswith("guide_section_")):
         import output
         output.check(folder)
+    elif name in ("driver_set_error_format", "driver_set_color", "driver_set_runner", "driver_set_target"):
+        import option_setters
+        option_setters.check(folder)
     elif name in ("ws_count", "ws_len"):
         import signed_ops
         signed_ops.slice_size(folder)
@@ -1251,12 +1265,18 @@ def compiler_runtime(name, folder):
     elif name in ("wb_signed_op", "wb_i32", "wb_i64", "wa_const", "wa_add", "cg_const_integer", "cg_scale_index"):
         import signed_ops
         signed_ops.check(folder)
+    elif name in ("cg_allocator_body", "cg_float_wrap_body", "cg_header_publish_body", "cg_prefix_mapping_body"):
+        import fixed_writers
+        fixed_writers.check(folder)
     elif name in ("wb_slice_s", "wb_slice_u"):
         import cursor_groups
         cursor_groups.check(folder)
     elif name == "check_numeric_value_type":
         import numeric_types
         numeric_types.check(folder)
+    elif name == "opt_float_value":
+        import float_value
+        float_value.check(folder)
     elif name == "life_watch_decode_lsym":
         import formal_condition
         formal_condition.check(folder)
@@ -1291,6 +1311,9 @@ def compiler_runtime(name, folder):
         import run_reference
         guard_links.check(folder)
         run_reference.check(folder)
+    elif name == "cc_stage_kind":
+        import stage_kind
+        stage_kind.check_member(folder)
     elif name == "cc_self_run":
         import guard_links
         import guarded_layout
@@ -1321,18 +1344,46 @@ def compiler_runtime(name, folder):
     elif name == "cg_hoist_array_types_disjoint":
         import array_disjoint
         array_disjoint.check(folder)
+    elif name.startswith("cache_get_"):
+        import byte_cursor
+        byte_cursor.check(folder)
     elif name in ("cache_sip_round", "cache_sp_i64", "cache_sp_u8"):
         import cache_round
         cache_round.check(folder)
+    elif name == "life_fpw_hash_type":
+        import hash_type
+        hash_type.check(folder)
     elif name in ("cg_scan_patch", "cg_scan_print_root"):
         import scan_patch
         scan_patch.check(folder)
+    elif name in ("cg_scan_edge", "cg_scan_capture_edge"):
+        import scan_edge
+        scan_edge.check(folder)
     elif name == "cg_byte_record":
         import byte_record
         byte_record.check(folder)
+        # Two callers have no complete proof, so replay their generated goals
+        # on fixed tables. One queries this predicate in a loop of its own
+        # and the other before a recursive call.
+        import receiver_walk
+        import record_image
+
+        def goals(source, function):
+            output = run(CLI, "goals", source / "main.goose", function,
+                         "--module", source / "codegen.goose", "--wasm", "-O2")
+            return output.decode().splitlines()[-1]
+
+        receiver_walk.check(goals(SELFHOST, receiver_walk.NAME))
+        with tempfile.TemporaryDirectory() as work:
+            guarded = receiver_walk.guarded_source(SELFHOST, Path(work))
+            receiver_walk.check_guarded(goals(guarded, receiver_walk.NAME))
+        record_image.check(goals(SELFHOST, record_image.NAME))
     elif name == "opt_pool_path":
         import record_transfer
         record_transfer.pool_path(folder)
+    elif name == "opt_index_key_into":
+        import record_answers
+        record_answers.index_key(folder)
     elif name in ("check_place_root", "check_reference_kind", "append_child"):
         node_walks.check(folder)
     elif name in ("operation_field_operand", "operation_array_operand"):
@@ -1661,7 +1712,7 @@ def rejection_checks(work):
         (guard + " && " + bound,
          "let left = data.len as u64 - start; " + guard + " && (size as! u64) <= left",
          "SOME PROOFS FAIL"),
-        ("at as! u64", "at as u64", "checked signed cast"),
+        ("at as! u64", "at as u64", "SOME PROOFS FAIL"),
         ("let start = at as! u64;", "var start = at as! u64; start = 0;", "SOME PROOFS FAIL"),
     ]:
         if before not in source:
@@ -2277,6 +2328,13 @@ def decimal_digits(work):
     for folder in folders.values():
         run(CLI, "replay", folder / "receipt.json", "--require-current")
         division.digit(folder)
+
+
+def decimal_writer(work):
+    import decimal_writer as writer
+    folder = work / "decimal-writer"
+    folder.mkdir()
+    writer.check(folder)
 
 
 def unsigned_division(work):
@@ -3851,7 +3909,10 @@ def core_checks(work):
     import layout_choices
     import layout_updates
     import table_roles
+    import marked_walk
     import record_transfer
+    import hash_type
+    import record_answers
     import defaults
     wasm_immediates.check(work)
     wasm_control.check(work)
@@ -3878,12 +3939,15 @@ def core_checks(work):
     layout_choices.verify()
     layout_updates.verify()
     table_roles.verify()
+    marked_walk.verify()
     record_transfer.verify(work, GOOSEW)
+    hash_type.embedded()
+    record_answers.verify(work, GOOSEW)
     defaults.verify()
 
 
-ARITHMETIC_CHECKS = (unsigned_division, signed_products, decimal_digits, signed_division, bitmap_scans,
-                     local_updates, word_operators, signed_index, signed_math, automatic_conditions)
+ARITHMETIC_CHECKS = (decimal_writer, unsigned_division, signed_products, decimal_digits, signed_division,
+                     bitmap_scans, local_updates, word_operators, signed_index, signed_math, automatic_conditions)
 
 
 def arithmetic_check(name, work):
@@ -3957,6 +4021,8 @@ def library_checks(work):
 
 def writer_checks(work):
     writers(work)
+    import after_walk
+    after_walk.fixture(GOOSEW)
     checked_casts(work)
     import list_links
     list_links.fixture(work)
@@ -3964,6 +4030,8 @@ def writer_checks(work):
     composed_writers(work)
     bounded_counters(work)
     changed_writes(work)
+    import byte_cursor
+    byte_cursor.tail_calls(GOOSEW, work)
     record_calls(work)
     shared_records(work)
     record_updates(work)
@@ -3984,7 +4052,7 @@ def final_checks(work):
 
 
 STANDARD_CHECKS = (core_checks, arithmetic_checks, frontend_suite, library_checks, writer_checks)
-SELFHOST_CHECKS = (compiler_reads, row_push, growth, interner)
+SELFHOST_CHECKS = (compiler_reads, row_push, growth, interner, moved_loads)
 
 
 if __name__ == "__main__":

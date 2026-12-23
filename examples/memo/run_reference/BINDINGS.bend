@@ -131,7 +131,7 @@ def scan_move(+p: S.Value,+i: S.Value,+field: S.Value,+link: S.Value,+text: S.Va
 def width(+p: S.Value,+i: S.Value) -> S.Value:
   M.fn712481(p,i)
 
-def model(+p: S.Value,+i: S.Value) -> S.Value:
+def guard_model(+p: S.Value,+i: S.Value) -> S.Value:
   M.fn713000(p,i)
 
 # Constant ordinals are determined independently by each capture.

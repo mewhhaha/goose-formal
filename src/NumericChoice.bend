@@ -3,7 +3,7 @@ import ./Semantics.bend as S
 import ./Signed.bend as Z
 import ./Bits.bend as B
 import ./NumericRange.bend as NR
-import ./NumericModel.bend as NM
+import ./NumericForm.bend as NF
 
 def unsigned(row: List<&2,Nat>) -> Bool:
   Nat.is_ne(B.masked(64n,S.cell(row,5n),1n),0n)
@@ -36,20 +36,20 @@ def by_flag(+flag: Bool,+n: Nat,+xs: List<&2,List<&2,Nat>>,+id: Nat,+w: Nat,+p: 
     case False{}: {==}
 
 def by_index(+ok: Bool,+xs: List<&2,List<&2,Nat>>,+id: Nat,+r: List<&2,Nat>,+p: S.Policy) ->
-  {NM.body(id,S.within(ok,S.Good{S.Row{r}}),p,
+  {NF.body(id,S.within(ok,S.Good{S.Row{r}}),p,
     NR.run(1n+S.rows(xs),S.table(xs),S.word(id),S.member(S.within(ok,S.Good{S.Row{r}}),2n),
-      NM.first(S.within(ok,S.Good{S.Row{r}}),p),NM.first(S.within(ok,S.Good{S.Row{r}}),p),p)) ==
+      NF.first(S.within(ok,S.Good{S.Row{r}}),p),NF.first(S.within(ok,S.Good{S.Row{r}}),p),p)) ==
    early(id,S.within(ok,read(xs,id,r,p))) : S.Value}:
   match ok:
     case False{}: {==}
     case True{}:
       +v : S.Value = S.Good{S.Row{r}}
-      +f = NM.first(v,p)
+      +f = NF.first(v,p)
       +tail = NR.run(1n+S.rows(xs),S.table(xs),S.word(id),S.member(v,2n),f,f,p)
       %by_flag(unsigned(r),1n+S.rows(xs),xs,id,S.cell(r,2n),p) :
-        {NM.body(id,v,p,tail) == early(id,choose(id,r,_)) : S.Value}
+        {NF.body(id,v,p,tail) == early(id,choose(id,r,_)) : S.Value}
       {==}
 
 def normal(+xs: List<&2,List<&2,Nat>>,+id: Nat,+p: S.Policy) ->
-  {NM.run(xs,id,p) == run(xs,id,p) : S.Value}:
+  {NF.run(xs,id,p) == run(xs,id,p) : S.Value}:
   by_index(Nat.is_lt(id,S.rows(xs)),xs,id,S.row_at(xs,id),p)
