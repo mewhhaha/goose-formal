@@ -3467,6 +3467,26 @@ fn copy(s: const State&, i: i64) -> Leaf { return s.rows[i]; }
             raise
     else:
         raise AssertionError("different Wasm parameter and result widths accepted")
+    # Both signatures agree here. Only the call shows the other function.
+    text = """recursive fn up(n: i64) -> i64 { if n > 9 { return n; } return 1 + up(n + 1); }
+recursive fn down(n: i64) -> i64 { if n < 1 { return n; } return 1 + down(n - 1); }
+export fn move(n: i64) -> i64 { return up(n); }
+"""
+    scalar.write_text(text.replace("return up(n)", "return down(n)"))
+    run(GOOSEW, "--library", "-O2", scalar, "-o", binary)
+    raw = run(GOOSEW, "--library", "-O2", "--check", "--dump-ir", scalar)
+    checked = frontend.check(raw, None, wasm=binary.read_bytes(), optimization=2)["checks"]
+    if checked["linked_bodies"] != 3 or checked["linked_calls"] != 3:
+        raise AssertionError(checked)
+    scalar.write_text(text)
+    raw = run(GOOSEW, "--library", "-O2", "--check", "--dump-ir", scalar)
+    try:
+        frontend.check(raw, None, wasm=binary.read_bytes(), optimization=2)
+    except ValueError as error:
+        if "move at line 3 calls down at line 2, which its source cannot reach" not in str(error):
+            raise
+    else:
+        raise AssertionError("call of another function accepted")
     print("Frontend rejected incorrect declarations, layouts, references, indexing, calls and Wasm widths")
 
 

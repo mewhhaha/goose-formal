@@ -25,15 +25,22 @@ def bodies(binary):
     return [binary.code[at:at + size] for _, at, size in binary.bodies]
 
 
-def rebuild(data, replacement):
-    """Write other function bodies into an otherwise unchanged module."""
+def rebuild(data, replacement, sections={}):
+    """Write other function bodies and sections into an otherwise unchanged module.
+
+    A replacement maps the old contents of a section to its new contents.
+    """
     code = leb(len(replacement)) + b"".join(leb(len(b)) + b for b in replacement)
     r = Reader(data)
     out = bytearray(r.take(8))
     while r.i < len(data):
         kind, content = r.byte(), r.vector()
         if kind == 10:
+            if 8 in sections:
+                out += b"\x08" + leb(len(sections[8])) + sections[8]
             content = code
+        elif kind in sections:
+            content = sections[kind](content)
         out += bytes([kind]) + leb(len(content)) + content
     return bytes(out)
 
@@ -125,12 +132,14 @@ def check(work, compiler):
         assert result["functions"] == len(indices) and result["calls"] >= 10, result
         assert rebuild(data, bodies(original)) == data
 
-        def rejected(label, code, message):
+        def rejected(label, code, message, sections={}):
             """The engine and the checks of single functions accept all of these."""
-            forged = rebuild(data, code)
+            forged = rebuild(data, code, sections)
             assert valid(forged), f"{label} is not a valid module"
             binary = layout(forged)
             assert checked_indices(ir, binary, stats) == indices, label
+            assert binary.signatures[:len(indices)] == original.signatures[:len(indices)], label
+            assert binary.exports == original.exports, label
             try:
                 linkage.check(ir, binary, indices, level)
             except ValueError as error:
@@ -163,6 +172,36 @@ def check(work, compiler):
         code[up - original.imported], code[down - original.imported] = (
             code[down - original.imported], code[up - original.imported])
         rejected("two exchanged bodies", code, "at line")
+        def inserted(rank, prefix, groups=0):
+            """Put instructions, or groups of locals before them, in front of a body."""
+            code = bodies(original)
+            r = Reader(code[rank])
+            count = r.u32()
+            for _ in range(count):
+                r.u32()
+                r.byte()
+            head = leb(count + groups) + code[rank][1:r.i]
+            code[rank] = head + prefix + code[rank][r.i:]
+            return code
+
+        # A reader that knows only the usual operands can lose a call after these.
+        rise = body("rise")
+        call = b"\x42\x00\x10" + leb(down) + b"\x1a"
+        rejected("a memory index", inserted(rise, b"\x41\x00\x42\x00\x37\x43\x00\x00" + call), "memory operand")
+        rejected("a reference block", inserted(rise, b"\x02\x63\x00\xd0\x00\x0b\x1a" + call), "block type")
+        rejected("a reference local", inserted(rise, b"\x01\x63\x00" + call, groups=1), "local type")
+        # No function body calls a source function through a helper.
+        start = next(i for i, names in original.exports.items() if "_start" in names) - original.imported
+        rejected("a call in a runtime helper", inserted(start + 1, call), "runtime helper")
+        code = bodies(original)
+        code[start] = retarget(code[start], {roots["main"][0]: roots["other"][0]})
+        rejected("another function started as main", code, "start wrapper")
+        rejected("a restarted program", inserted(rise, b"\x10" + leb(start + original.imported)), "call of the start")
+        rejected("a start section", bodies(original), "start section", {8: leb(roots["other"][0])})
+        for before, after, message in ((b"\x03env\x0afirst_host", b"\x05goose\x0afirst_host", "unknown runtime import"),
+                                       (b"\x03env\x0afirst_host", b"\x04evil\x0afirst_host", "unknown module"),
+                                       (b"\x0afirst_host", b"\x0afirst_hosT", "expected one import")):
+            rejected("a renamed import", bodies(original), message, {2: lambda old: old.replace(before, after)})
         if level == 0:
             # Optimized code may call what the source reaches indirectly.
             rejected("a wrong dispatch target", redirected("choose", {roots["area"][0]: up}), "choose")

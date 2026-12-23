@@ -22,3 +22,5 @@ export fn apply(n: i64) -> i64 {
     let values = [n, n + 1];
     return values.fold(0) { a, b => a + up(b) };
 }
+fn main() { }
+fn other() { }

@@ -7,32 +7,52 @@ each body must call the source functions in source order. An optimized
 body may lose calls or take over those of an inlined callee, so its
 calls must stay within the functions that its source can reach.
 
+A runtime helper may call no source function and no extern. Only the
+start wrapper does. It runs the global initializers and then main.
+
 This walks each body with its own opcode table and does not use the
-instruction reader in wasm.py. Calls to runtime helpers and to the
-compiler's own imports are counted but not explained.
+instruction reader in wasm.py. It rejects every encoding outside the
+table, since a skipped byte could hide a call. Calls to runtime helpers
+and to the compiler's own imports are counted but not matched.
 """
+
+from collections import Counter
 
 from .capture import chain, row
 from .layout import Reader, expect
 
 
-FUNCTION, CALL = 3, 20
+MODULE, FUNCTION, VARIABLE, CALL = 0, 3, 10, 20
 EXTERN, DISPATCH = 8, 8589934592
 LINKS = ("left", "first", "right", "third")
-PARTS = (*LINKS, "next", "captures")
+
+# Imports that the compiler adds itself, see cg_host_name in codegen.goose.
+RUNTIME = {name.encode() for name in """
+    write print_i64 print_u64 print_f64 print_f32 print_bool format_f32 format_f64 newline abort exit
+    hardware_threads thread_spawn thread_wait qput qget qpoll qlimit""".split()}
+# Externs that become instructions or runtime helpers, see cg_intrinsic.
+INLINE = set("""
+    ceil ceilf copysign copysignf fabs fabsf floor floorf gs_add_carry gs_byte_swap16 gs_byte_swap32
+    gs_byte_swap64 gs_clz gs_ctz gs_f32_from_bits gs_f32_to_bits gs_f64_from_bits gs_f64_to_bits gs_mul_hi
+    gs_mul_wide gs_popcount gs_rotl32 gs_rotl64 gs_rotr32 gs_rotr64 gs_slice_pool_free gs_slice_pool_place
+    gs_slice_pool_regrow gs_slice_pool_trim gs_sqrt gs_sqrtf gs_sub_borrow gs_trim_memory sqrt sqrtf trunc
+    truncf""".split())
 
 # Immediates of the instructions in the binary format of the WebAssembly
-# specification, section 5.4. Block types share the LEB of an index.
-NONE, INDEX, MEMORY, BYTES4, BYTES8, DIRECT, TABLE, BULK = range(8)
+# specification, section 5.4.
+NONE, INDEX, MEMORY, BYTES4, BYTES8, DIRECT, TABLE, BULK, BLOCK = range(9)
 OPERANDS = [None] * 256
 for op in (0x00, 0x01, 0x05, 0x0b, 0x0f, 0x1a, 0x1b, *range(0x45, 0xc5)):
     OPERANDS[op] = NONE
-for op in (0x02, 0x03, 0x04, 0x0c, 0x0d, *range(0x20, 0x25), 0x3f, 0x40, 0x41, 0x42):
+for op in (0x02, 0x03, 0x04):
+    OPERANDS[op] = BLOCK
+for op in (0x0c, 0x0d, *range(0x20, 0x25), 0x3f, 0x40, 0x41, 0x42):
     OPERANDS[op] = INDEX
 for op in range(0x28, 0x3f):
     OPERANDS[op] = MEMORY
 OPERANDS[0x43], OPERANDS[0x44], OPERANDS[0x10], OPERANDS[0x0e], OPERANDS[0xfc] = (
     BYTES4, BYTES8, DIRECT, TABLE, BULK)
+VALUES = {0x7f, 0x7e, 0x7d, 0x7c}
 # memory.copy and memory.fill name one or two memories. The first eight
 # are the saturating conversions.
 BULK_OPERANDS = {**dict.fromkeys(range(8), 0), 10: 2, 11: 1}
@@ -66,8 +86,16 @@ def direct_calls(code, start, end, sites=False):
         if operands == INDEX:
             skip()
         elif operands == MEMORY:
+            # A larger first operand names another memory in a third one.
+            expect(code[i] < 0x40, "memory operand is outside the call check")
+            i += 1
             skip()
+        elif operands == BLOCK:
+            # Either one byte or the index of a function type. The other
+            # one-byte forms introduce references with a longer operand.
+            single = code[i]
             skip()
+            expect(single in VALUES or single == 0x40 or code[i - 1] < 0x40, "block type is outside the call check")
         elif operands == DIRECT:
             at = i
             target = u32()
@@ -97,7 +125,7 @@ def module_calls(binary):
         body = Reader(binary.code[offset:offset + length])
         for _ in range(body.u32()):
             body.u32()
-            body.byte()
+            expect(body.byte() in VALUES, "local type is outside the call check")
         index = binary.imported + rank
         result[index] = direct_calls(binary.code, offset + body.i, offset + length)
         expect(all(i < binary.imported + len(binary.bodies) for i in result[index]), "call of a missing function")
@@ -105,10 +133,13 @@ def module_calls(binary):
 
 
 def import_indices(binary):
-    """Find the import of each extern function. The module goose is the runtime's."""
+    """Find the import of each extern function."""
     found = {}
     for i, (module, field, _) in enumerate(binary.function_imports):
-        if module != b"goose":
+        if module == b"goose":
+            expect(field in RUNTIME, "unknown runtime import")
+        else:
+            expect(module == b"env", "import from an unknown module")
             found.setdefault(field, []).append(i)
     return found
 
@@ -134,18 +165,16 @@ def source_calls(ir, indices, imports):
         expect(callee["kind"] == FUNCTION and callee["flags"] & EXTERN, "call of a function without a body")
         # `extern fn f() = "name"` keeps the token of the name.
         name = row(tokens, callee["integer"] if callee["integer"] >= 0 else callee["token"])["text"]
-        # An extern without its own import is an instruction or a helper.
-        found = imports.get(name.strip('"').encode(), [None])
-        expect(len(found) == 1, "ambiguous import of an extern function")
+        name = name.strip('"')
+        found = imports.get(name.encode(), [None] if name in INLINE else [])
+        expect(len(found) == 1, f"expected one import of the extern function {name}")
         return found[0]
 
-    result = {}
-    for root, index in indices.items():
+    def collect(first):
         calls = []
         seen = set()
         # A call comes after its arguments. Visit it a second time then.
-        decl = nodes[root]
-        stack = [(decl[key], False) for key in reversed(LINKS)] + [(decl["captures"], False)]
+        stack = [(i, False) for i in first]
         while stack:
             i, evaluated = stack.pop()
             if i < 0:
@@ -164,8 +193,20 @@ def source_calls(ir, indices, imports):
                 stack.append((i, True))
             stack.extend((node[key], False) for key in reversed(LINKS))
             stack.append((node["captures"], False))
-        result[index] = [i for i in calls if i is not None]
-    return result
+        return [i for i in calls if i is not None]
+
+    result = {index: collect([nodes[root][key] for key in reversed(LINKS)] + [nodes[root]["captures"]])
+              for root, index in indices.items()}
+    start = []
+    main = []
+    for module in (n for n in nodes if n["kind"] == MODULE):
+        for decl in chain(nodes, module["first"]):
+            if decl["kind"] == VARIABLE:
+                start += collect([decl["right"]])
+            elif decl["id"] in indices and row(tokens, decl["token"])["text"] == "main" and module["id"] == 0:
+                main.append(indices[decl["id"]])
+    expect(len(main) <= 1, "ambiguous main function")
+    return result, start, main
 
 
 def reachable(calls):
@@ -207,9 +248,10 @@ def reachable(calls):
 
 def check(ir, binary, indices, optimization):
     """Compare all bodies, whether or not a proof covers them."""
+    expect(not binary.has_start, "a start section is outside the call check")
     imports = import_indices(binary)
     explained = {*indices.values(), *(i for found in imports.values() for i in found)}
-    expected = source_calls(ir, indices, imports)
+    expected, initial, main = source_calls(ir, indices, imports)
     actual = module_calls(binary)
     limit = None if optimization == 0 else reachable(expected)
     names = {index: root for root, index in indices.items()}
@@ -220,20 +262,38 @@ def check(ir, binary, indices, optimization):
         token = row(ir["tokens"], ir["nodes"][names[index]]["token"])
         return f"{token['text']} at line {token['line']}"
 
+    def compare(name, calls, wanted):
+        at = next((n for n, pair in enumerate(zip(calls, wanted)) if pair[0] != pair[1]),
+                  min(len(calls), len(wanted)))
+        found, source = (label(c[at]) if at < len(c) else "nothing" for c in (calls, wanted))
+        expect(calls == wanted, f"call {at + 1} in {name} reaches {found}, in source order it is {source}")
+
+    def bounded(name, calls, allowed):
+        extra = set(calls) - allowed
+        expect(not extra, f"{name} calls {', '.join(map(label, sorted(extra)))}, which its source cannot reach")
+
+    wrappers = [i for i, exported in binary.exports.items() if "_start" in exported]
+    expect(len(wrappers) == 1 and wrappers[0] in actual and wrappers[0] not in names, "expected one start wrapper")
     total = runtime = 0
-    for index in indices.values():
-        calls = [i for i in actual[index] if i in explained]
-        total += len(calls)
-        runtime += len(actual[index]) - len(calls)
-        if limit is None:
-            if calls != expected[index]:
-                at = next((n for n, pair in enumerate(zip(calls, expected[index])) if pair[0] != pair[1]),
-                          min(len(calls), len(expected[index])))
-                found, wanted = (label(c[at]) if at < len(c) else "nothing" for c in (calls, expected[index]))
-                raise ValueError(f"Wasm capture: call {at + 1} in {label(index)} reaches {found}, "
-                                 f"in source order it is {wanted}")
+    for index, body in actual.items():
+        calls = [i for i in body if i in explained]
+        expect(wrappers[0] not in body, "call of the start wrapper")
+        if index in names:
+            total += len(calls)
+            runtime += len(body) - len(calls)
+            if limit is None:
+                compare(label(index), calls, expected[index])
+            else:
+                bounded(label(index), calls, limit[index])
+        elif index != wrappers[0]:
+            expect(not calls, f"runtime helper {index} calls {', '.join(map(label, calls))}")
         else:
-            extra = set(calls) - limit[index]
-            expect(not extra, f"{label(index)} calls {', '.join(map(label, sorted(extra)))}, "
-                              "which its source cannot reach")
+            # Imported modules initialize their globals first. Their order
+            # in the wrapper is not checked, only that main comes last.
+            started = initial + main
+            expect(not main or calls[-1:] == main, "the start wrapper does not end with main")
+            if limit is None:
+                expect(Counter(calls) == Counter(started), "the start wrapper differs from the global initializers")
+            else:
+                bounded("the start wrapper", calls, set(started).union(*(limit.get(i, ()) for i in started)))
     return {"functions": len(indices), "calls": total, "runtime_calls": runtime}
