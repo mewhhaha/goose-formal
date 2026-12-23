@@ -2,6 +2,7 @@ import Base
 import ./Bits.bend as B
 import ./Endian.bend as E
 import ./FlatMemory.bend as F
+import ./Guards.bend as G
 import ./Semantics.bend as S
 import ./Wasm.bend as W
 import ./Write.bend as T
@@ -16,9 +17,10 @@ type Scalar is Data:
   Small{byte: Nat}
   Flag{bit: Bool}
 
-# Of these fields only the size is described, not what they hold.
-# A packed slice takes 8 bytes, a dynamic array header 24 and a pointer to
-# such a header 4.
+# A packed slice takes 8 bytes, its address and its length. A dynamic
+# array header takes 24. It starts with the same two words, and its tag at
+# offset 20 must be zero, as in an array of one segment. The elements are
+# not part of the record.
 type Slice is Data:
   Rows{base: Nat, stride: Nat, columns: W.Slot, rows: List<&2,List<&2,Nat>>}
   Bytes{address: Nat, length: Nat, data: List<&2,Nat>}
@@ -26,11 +28,18 @@ type Slice is Data:
 type Opaque is Data:
   Packed{slice: Slice}
   Inline{slice: Slice}
+
+# Numbers of two and four bytes, which the model loads by instructions of
+# their own. A pointer to an array header is the number of its address.
+type Narrow is Data:
+  Word{bits: Nat}
+  Signed{bits: Nat}
+  Unsigned{bits: Nat}
   Header{address: Nat, slice: W.Slot}
-  Word32{bits: Nat}
 
 type Value is Data:
   Number{scalar: Scalar}
+  Part{narrow: Narrow}
   Other{kind: Opaque}
 
 type Record is Data:
@@ -53,12 +62,18 @@ def opaque(k: Opaque) -> W.Slot:
   match k:
     case Packed{x}: packed(x)
     case Inline{x}: W.Inline{packed(x)}
+
+def narrow(v: Narrow) -> W.Slot:
+  match v:
+    case Word{x}: W.Full32{x}
+    case Signed{x}: W.Signed16{x}
+    case Unsigned{x}: W.Half{x}
     case Header{p,x}: W.Header{p,x}
-    case Word32{x}: W.Full32{x}
 
 def slot(v: Value) -> W.Slot:
   match v:
     case Number{x}: scalar(x)
+    case Part{x}: narrow(x)
     case Other{k}: opaque(k)
 
 def writable(r: Record) -> W.Slot:
@@ -87,11 +102,24 @@ def wide(v: Scalar) -> Bool:
 def width(v: Scalar) -> T.Width:
   span(wide(v))
 
+def short(v: Narrow) -> T.Width:
+  match v:
+    case Word{_}: T.Four{}
+    case Signed{_}: T.Two{}
+    case Unsigned{_}: T.Two{}
+    case Header{_,_}: T.Four{}
+
+def bits(v: Narrow) -> Nat:
+  match v:
+    case Word{x}: x
+    case Signed{x}: x
+    case Unsigned{x}: x
+    case Header{x,_}: x
+
 def size(v: Value) -> Nat:
   match v:
     case Number{x}: T.bytes(width(x))
-    case Other{Word32{_}}: 4n
-    case Other{Header{_,_}}: 4n
+    case Part{x}: T.bytes(short(x))
     case Other{Packed{_}}: 8n
     case Other{Inline{_}}: 24n
 
@@ -129,10 +157,36 @@ def Reads(+w: T.Width, +x: Nat, +at: Nat, +memory: List<&2,Nat>) -> Type:
 def Inside(+n: Nat, +at: Nat, +memory: List<&2,Nat>) -> Type:
   {F.fits(at,n,memory) == True{} : Bool}
 
+def Fits(+v: Narrow) -> Type:
+  {F.low(short(v),bits(v)) == bits(v) : Nat}
+
+def start(x: Slice) -> Nat:
+  match x:
+    case Rows{p,_,_,_}: p
+    case Bytes{p,_,_}: p
+
+def extent(x: Slice) -> Nat:
+  match x:
+    case Rows{_,_,_,rows}: S.rows(rows)
+    case Bytes{_,n,_}: n
+
+# Offsets of four-byte words and their numbers.
+def words(k: Opaque) -> List<&2,Nat>:
+  match k:
+    case Packed{+x}: [0n,start(x),4n,extent(x)]
+    case Inline{+x}: [0n,start(x),4n,extent(x),20n,0n]
+
+def Words(ws: List<&2,Nat>, +at: Nat, +memory: List<&2,Nat>) -> Type:
+  match ws:
+    case d <> +x <> rest:
+      ({F.low(T.Four{},x) == x : Nat} & Reads(T.Four{},x,Nat.add(at,d),memory)) & Words(rest,at,memory)
+    case _: Unit
+
 def Holds(v: Value, +at: Nat, +memory: List<&2,Nat>) -> Type:
   match v:
     case Number{+x}: Valid(x) & Reads(width(x),number(x),at,memory)
-    case Other{+k}: Inside(size(Other{k}),at,memory)
+    case Part{+x}: Fits(x) & Reads(short(x),bits(x),at,memory)
+    case Other{+k}: Inside(size(Other{k}),at,memory) & Words(words(k),at,memory)
 
 def Placed(r: Record, +base: Nat, +memory: List<&2,Nat>) -> Type:
   match r:
@@ -234,8 +288,10 @@ def took(out: Maybe<&2,Value>, wide: Bool, +ls: W.Locals, +s: W.Stack, +state: W
     case Some{Other{Packed{Rows{_,_,_,_}}}} True{}: {==}
     case Some{Other{Packed{Bytes{_,_,_}}}} True{}: {==}
     case Some{Other{Inline{_}}} True{}: {==}
-    case Some{Other{Header{_,_}}} True{}: {==}
-    case Some{Other{Word32{_}}} True{}: {==}
+    case Some{Part{Word{_}}} True{}: {==}
+    case Some{Part{Signed{_}}} True{}: {==}
+    case Some{Part{Unsigned{_}}} True{}: {==}
+    case Some{Part{Header{_,_}}} True{}: {==}
     case None{} False{}: {==}
     case Some{Number{Long{_}}} False{}: {==}
     case Some{Number{Ones{_}}} False{}: {==}
@@ -244,8 +300,22 @@ def took(out: Maybe<&2,Value>, wide: Bool, +ls: W.Locals, +s: W.Stack, +state: W
     case Some{Other{Packed{Rows{_,_,_,_}}}} False{}: {==}
     case Some{Other{Packed{Bytes{_,_,_}}}} False{}: {==}
     case Some{Other{Inline{_}}} False{}: {==}
-    case Some{Other{Header{_,_}}} False{}: {==}
-    case Some{Other{Word32{_}}} False{}: {==}
+    case Some{Part{Word{_}}} False{}: {==}
+    case Some{Part{Signed{_}}} False{}: {==}
+    case Some{Part{Unsigned{_}}} False{}: {==}
+    case Some{Part{Header{_,_}}} False{}: {==}
+
+def mutable(+r: Record, +at: Nat, +wide: Bool, +ls: W.Locals, +s: W.Stack, +state: W.State) ->
+  {W.load_field(W.field(writable(r),at),wide,ls,s,state) == taken(get(r,at),wide,ls,s,state) : W.Flow}:
+  %Equal.sym(W.Slot,W.field(writable(r),at),found(get(r,at)),looked(r,at)) :
+    {W.load_field(_,wide,ls,s,state) == taken(get(r,at),wide,ls,s,state) : W.Flow}
+  took(get(r,at),wide,ls,s,state)
+
+def immutable(+r: Record, +at: Nat, +wide: Bool, +ls: W.Locals, +s: W.Stack, +state: W.State) ->
+  {W.load_field(W.field(readonly(r),at),wide,ls,s,state) == taken(get(r,at),wide,ls,s,state) : W.Flow}:
+  %Equal.sym(W.Slot,W.field(readonly(r),at),found(get(r,at)),constant(r,at)) :
+    {W.load_field(_,wide,ls,s,state) == taken(get(r,at),wide,ls,s,state) : W.Flow}
+  took(get(r,at),wide,ls,s,state)
 
 # The actual step of the model for a load through a pointer to the
 # record in the machine state, or to a record that never changes. By find,
@@ -254,28 +324,184 @@ def current(+r: Record, wide: Bool, +ptr: Nat, +at: Nat, +old: W.Slot, +ls: W.Lo
   {W.step(read(wide),W.Push{W.Mutable{ptr,at,old},s},ls,W.Editing{sp,writable(r)},m) ==
    taken(get(r,at),wide,ls,s,W.Editing{sp,writable(r)}) : W.Flow}:
   match wide:
-    case True{}:
-      %Equal.sym(W.Slot,W.field(writable(r),at),found(get(r,at)),looked(r,at)) :
-        {W.load_field(_,True{},ls,s,W.Editing{sp,writable(r)}) ==
-         taken(get(r,at),True{},ls,s,W.Editing{sp,writable(r)}) : W.Flow}
-      took(get(r,at),True{},ls,s,W.Editing{sp,writable(r)})
-    case False{}:
-      %Equal.sym(W.Slot,W.field(writable(r),at),found(get(r,at)),looked(r,at)) :
-        {W.load_field(_,False{},ls,s,W.Editing{sp,writable(r)}) ==
-         taken(get(r,at),False{},ls,s,W.Editing{sp,writable(r)}) : W.Flow}
-      took(get(r,at),False{},ls,s,W.Editing{sp,writable(r)})
+    case True{}: mutable(r,at,True{},ls,s,W.Editing{sp,writable(r)})
+    case False{}: mutable(r,at,False{},ls,s,W.Editing{sp,writable(r)})
 
 def fixed(+r: Record, wide: Bool, +ptr: Nat, +at: Nat, +ls: W.Locals, +s: W.Stack, +state: W.State, +m: Nat) ->
   {W.step(read(wide),W.Push{W.Record{ptr,at,readonly(r)},s},ls,state,m) == taken(get(r,at),wide,ls,s,state) : W.Flow}:
   match wide:
-    case True{}:
-      %Equal.sym(W.Slot,W.field(readonly(r),at),found(get(r,at)),constant(r,at)) :
-        {W.load_field(_,True{},ls,s,state) == taken(get(r,at),True{},ls,s,state) : W.Flow}
-      took(get(r,at),True{},ls,s,state)
-    case False{}:
-      %Equal.sym(W.Slot,W.field(readonly(r),at),found(get(r,at)),constant(r,at)) :
-        {W.load_field(_,False{},ls,s,state) == taken(get(r,at),False{},ls,s,state) : W.Flow}
-      took(get(r,at),False{},ls,s,state)
+    case True{}: immutable(r,at,True{},ls,s,state)
+    case False{}: immutable(r,at,False{},ls,s,state)
+
+# The same loads with a static offset in the instruction. The address is
+# the sum of the pointer and that offset.
+def current_field(+r: Record, +wide: Bool, +off: W.Immediate, +ptr: Nat, +at: Nat, +old: W.Slot, +ls: W.Locals,
+                  +s: W.Stack, +sp: W.Slot, +m: Nat) ->
+  {W.step(W.LoadField{wide,off},W.Push{W.Mutable{ptr,at,old},s},ls,W.Editing{sp,writable(r)},m) ==
+   taken(get(r,Nat.add(at,W.number(off))),wide,ls,s,W.Editing{sp,writable(r)}) : W.Flow}:
+  mutable(r,Nat.add(at,W.number(off)),wide,ls,s,W.Editing{sp,writable(r)})
+
+def fixed_field(+r: Record, +wide: Bool, +off: W.Immediate, +ptr: Nat, +at: Nat, +ls: W.Locals, +s: W.Stack,
+                +state: W.State, +m: Nat) ->
+  {W.step(W.LoadField{wide,off},W.Push{W.Record{ptr,at,readonly(r)},s},ls,state,m) ==
+   taken(get(r,Nat.add(at,W.number(off))),wide,ls,s,state) : W.Flow}:
+  immutable(r,Nat.add(at,W.number(off)),wide,ls,s,state)
+
+# Loads of two and four bytes.
+type Half is Data:
+  Load32{}
+  LoadS16{}
+  LoadU16{}
+
+def fetch(i: Half) -> W.Instr:
+  match i:
+    case Load32{}: W.Load32{0n}
+    case LoadS16{}: W.LoadS16{}
+    case LoadU16{}: W.LoadU16{}
+
+# The tag of a pushed 16-bit number says how its bits are extended.
+def got(out: Maybe<&2,Value>, i: Half, +ls: W.Locals, +s: W.Stack, +state: W.State) -> W.Flow:
+  match out i:
+    case Some{Part{Word{x}}} Load32{}: W.Run{ls,W.Push{W.Full32{x},s},state}
+    case Some{Part{Header{p,x}}} Load32{}: W.Run{ls,W.Push{W.Header{p,x},s},state}
+    case Some{Other{k}} Load32{}: W.push(W.loaded32(opaque(k)),ls,s,state)
+    case Some{Part{Signed{x}}} LoadS16{}: W.Run{ls,W.Push{W.Signed16{x},s},state}
+    case Some{Part{Unsigned{x}}} LoadU16{}: W.Run{ls,W.Push{W.Half{x},s},state}
+    case _ _: W.Trap{}
+
+def sent(i: Half, v: W.Slot) -> W.Slot:
+  match i:
+    case Load32{}: W.loaded32(v)
+    case LoadS16{}: W.loaded16(v)
+    case LoadU16{}: W.loadedu16(v)
+
+def caught(out: Maybe<&2,Value>, i: Half, +ls: W.Locals, +s: W.Stack, +state: W.State) ->
+  {W.push(sent(i,found(out)),ls,s,state) == got(out,i,ls,s,state) : W.Flow}:
+  match out i:
+    case None{} Load32{}: {==}
+    case Some{Number{Long{_}}} Load32{}: {==}
+    case Some{Number{Ones{_}}} Load32{}: {==}
+    case Some{Number{Small{_}}} Load32{}: {==}
+    case Some{Number{Flag{_}}} Load32{}: {==}
+    case Some{Other{Packed{Rows{_,_,_,_}}}} Load32{}: {==}
+    case Some{Other{Packed{Bytes{_,_,_}}}} Load32{}: {==}
+    case Some{Other{Inline{_}}} Load32{}: {==}
+    case Some{Part{Word{_}}} Load32{}: {==}
+    case Some{Part{Signed{_}}} Load32{}: {==}
+    case Some{Part{Unsigned{_}}} Load32{}: {==}
+    case Some{Part{Header{_,_}}} Load32{}: {==}
+    case None{} LoadS16{}: {==}
+    case Some{Number{Long{_}}} LoadS16{}: {==}
+    case Some{Number{Ones{_}}} LoadS16{}: {==}
+    case Some{Number{Small{_}}} LoadS16{}: {==}
+    case Some{Number{Flag{_}}} LoadS16{}: {==}
+    case Some{Other{Packed{Rows{_,_,_,_}}}} LoadS16{}: {==}
+    case Some{Other{Packed{Bytes{_,_,_}}}} LoadS16{}: {==}
+    case Some{Other{Inline{_}}} LoadS16{}: {==}
+    case Some{Part{Word{_}}} LoadS16{}: {==}
+    case Some{Part{Signed{_}}} LoadS16{}: {==}
+    case Some{Part{Unsigned{_}}} LoadS16{}: {==}
+    case Some{Part{Header{_,_}}} LoadS16{}: {==}
+    case None{} LoadU16{}: {==}
+    case Some{Number{Long{_}}} LoadU16{}: {==}
+    case Some{Number{Ones{_}}} LoadU16{}: {==}
+    case Some{Number{Small{_}}} LoadU16{}: {==}
+    case Some{Number{Flag{_}}} LoadU16{}: {==}
+    case Some{Other{Packed{Rows{_,_,_,_}}}} LoadU16{}: {==}
+    case Some{Other{Packed{Bytes{_,_,_}}}} LoadU16{}: {==}
+    case Some{Other{Inline{_}}} LoadU16{}: {==}
+    case Some{Part{Word{_}}} LoadU16{}: {==}
+    case Some{Part{Signed{_}}} LoadU16{}: {==}
+    case Some{Part{Unsigned{_}}} LoadU16{}: {==}
+    case Some{Part{Header{_,_}}} LoadU16{}: {==}
+
+def mutable_part(+r: Record, +at: Nat, +i: Half, +ls: W.Locals, +s: W.Stack, +state: W.State) ->
+  {W.push(sent(i,W.field(writable(r),at)),ls,s,state) == got(get(r,at),i,ls,s,state) : W.Flow}:
+  %Equal.sym(W.Slot,W.field(writable(r),at),found(get(r,at)),looked(r,at)) :
+    {W.push(sent(i,_),ls,s,state) == got(get(r,at),i,ls,s,state) : W.Flow}
+  caught(get(r,at),i,ls,s,state)
+
+def immutable_part(+r: Record, +at: Nat, +i: Half, +ls: W.Locals, +s: W.Stack, +state: W.State) ->
+  {W.push(sent(i,W.field(readonly(r),at)),ls,s,state) == got(get(r,at),i,ls,s,state) : W.Flow}:
+  %Equal.sym(W.Slot,W.field(readonly(r),at),found(get(r,at)),constant(r,at)) :
+    {W.push(sent(i,_),ls,s,state) == got(get(r,at),i,ls,s,state) : W.Flow}
+  caught(get(r,at),i,ls,s,state)
+
+def current_part(+r: Record, i: Half, +ptr: Nat, +at: Nat, +old: W.Slot, +ls: W.Locals, +s: W.Stack, +sp: W.Slot, +m: Nat) ->
+  {W.step(fetch(i),W.Push{W.Mutable{ptr,at,old},s},ls,W.Editing{sp,writable(r)},m) ==
+   got(get(r,at),i,ls,s,W.Editing{sp,writable(r)}) : W.Flow}:
+  match i:
+    case Load32{}: mutable_part(r,at,Load32{},ls,s,W.Editing{sp,writable(r)})
+    case LoadS16{}: mutable_part(r,at,LoadS16{},ls,s,W.Editing{sp,writable(r)})
+    case LoadU16{}: mutable_part(r,at,LoadU16{},ls,s,W.Editing{sp,writable(r)})
+
+def fixed_part(+r: Record, i: Half, +ptr: Nat, +at: Nat, +ls: W.Locals, +s: W.Stack, +state: W.State, +m: Nat) ->
+  {W.step(fetch(i),W.Push{W.Record{ptr,at,readonly(r)},s},ls,state,m) == got(get(r,at),i,ls,s,state) : W.Flow}:
+  match i:
+    case Load32{}: immutable_part(r,at,Load32{},ls,s,state)
+    case LoadS16{}: immutable_part(r,at,LoadS16{},ls,s,state)
+    case LoadU16{}: immutable_part(r,at,LoadU16{},ls,s,state)
+
+# The static offsets that a four-byte load of a constant record can have,
+# in the two states where the model has no array under construction.
+type Stride is Data:
+  By4{}
+  By8{}
+  By12{}
+  By16{}
+
+type Calm is Data:
+  Idle{frame: W.Slot}
+  Busy{frame: W.Slot, fields: W.Slot}
+
+def step_size(k: Stride) -> Nat:
+  match k:
+    case By4{}: 4n
+    case By8{}: 8n
+    case By12{}: 12n
+    case By16{}: 16n
+
+def calm(c: Calm) -> W.State:
+  match c:
+    case Idle{sp}: W.Plain{sp}
+    case Busy{sp,fields}: W.Editing{sp,fields}
+
+def fixed_part_field(+r: Record, k: Stride, c: Calm, +ptr: Nat, +at: Nat, +ls: W.Locals, +s: W.Stack, +m: Nat) ->
+  {W.step(W.Load32{step_size(k)},W.Push{W.Record{ptr,at,readonly(r)},s},ls,calm(c),m) ==
+   got(get(r,Nat.add(at,step_size(k))),Load32{},ls,s,calm(c)) : W.Flow}:
+  match k c:
+    case By4{} Idle{+sp}: immutable_part(r,Nat.add(at,4n),Load32{},ls,s,W.Plain{sp})
+    case By4{} Busy{+sp,+fs}: immutable_part(r,Nat.add(at,4n),Load32{},ls,s,W.Editing{sp,fs})
+    case By8{} Idle{+sp}: immutable_part(r,Nat.add(at,8n),Load32{},ls,s,W.Plain{sp})
+    case By8{} Busy{+sp,+fs}: immutable_part(r,Nat.add(at,8n),Load32{},ls,s,W.Editing{sp,fs})
+    case By12{} Idle{+sp}: immutable_part(r,Nat.add(at,12n),Load32{},ls,s,W.Plain{sp})
+    case By12{} Busy{+sp,+fs}: immutable_part(r,Nat.add(at,12n),Load32{},ls,s,W.Editing{sp,fs})
+    case By16{} Idle{+sp}: immutable_part(r,Nat.add(at,16n),Load32{},ls,s,W.Plain{sp})
+    case By16{} Busy{+sp,+fs}: immutable_part(r,Nat.add(at,16n),Load32{},ls,s,W.Editing{sp,fs})
+
+# The tag of an array header in the record. By Holds, memory has 0 there.
+def fixed_tag(+r: Record, +x: Slice, +ptr: Nat, +at: Nat, +ls: W.Locals, +s: W.Stack, +state: W.State, +m: Nat,
+              header: {get(r,at) == Some{Other{Inline{x}}} : Maybe<&2,Value>}) ->
+  {W.step(W.Load32{20n},W.Push{W.Record{ptr,at,readonly(r)},s},ls,state,m) ==
+   W.Run{ls,W.Push{W.Flag{False{}},s},state} : W.Flow}:
+  %Equal.sym(W.Slot,W.field(readonly(r),at),found(get(r,at)),constant(r,at)) :
+    {W.push(W.tag_or_field(_,W.field(readonly(r),Nat.add(at,20n))),ls,s,state) == W.Run{ls,W.Push{W.Flag{False{}},s},state} : W.Flow}
+  %Equal.sym(Maybe<&2,Value>,get(r,at),Some{Other{Inline{x}}},header) :
+    {W.push(W.tag_or_field(found(_),W.field(readonly(r),Nat.add(at,20n))),ls,s,state) ==
+     W.Run{ls,W.Push{W.Flag{False{}},s},state} : W.Flow}
+  {==}
+
+def current_tag(+r: Record, +x: Slice, +ptr: Nat, +at: Nat, +old: W.Slot, +ls: W.Locals, +s: W.Stack, +sp: W.Slot, +m: Nat,
+                header: {get(r,at) == Some{Other{Inline{x}}} : Maybe<&2,Value>}) ->
+  {W.step(W.Load32{20n},W.Push{W.Mutable{ptr,at,old},s},ls,W.Editing{sp,writable(r)},m) ==
+   W.Run{ls,W.Push{W.Flag{False{}},s},W.Editing{sp,writable(r)}} : W.Flow}:
+  %Equal.sym(W.Slot,W.field(writable(r),at),found(get(r,at)),looked(r,at)) :
+    {W.push(W.tag_or_field(_,W.field(writable(r),Nat.add(at,20n))),ls,s,W.Editing{sp,writable(r)}) ==
+     W.Run{ls,W.Push{W.Flag{False{}},s},W.Editing{sp,writable(r)}} : W.Flow}
+  %Equal.sym(Maybe<&2,Value>,get(r,at),Some{Other{Inline{x}}},header) :
+    {W.push(W.tag_or_field(found(_),W.field(writable(r),Nat.add(at,20n))),ls,s,W.Editing{sp,writable(r)}) ==
+     W.Run{ls,W.Push{W.Flag{False{}},s},W.Editing{sp,writable(r)}} : W.Flow}
+  {==}
 
 # A store has to hit the first byte of a field with a number of the same
 # width. The model refuses everything else.
@@ -342,14 +568,22 @@ def swap(+at: Nat, +k: Nat, old: Value, v: Scalar, +rest: Record) ->
     case Other{Inline{_}} Ones{_}: {==}
     case Other{Inline{_}} Small{_}: {==}
     case Other{Inline{_}} Flag{_}: {==}
-    case Other{Header{_,_}} Long{_}: {==}
-    case Other{Header{_,_}} Ones{_}: {==}
-    case Other{Header{_,_}} Small{_}: {==}
-    case Other{Header{_,_}} Flag{_}: {==}
-    case Other{Word32{_}} Long{_}: {==}
-    case Other{Word32{_}} Ones{_}: {==}
-    case Other{Word32{_}} Small{_}: {==}
-    case Other{Word32{_}} Flag{_}: {==}
+    case Part{Word{_}} Long{_}: {==}
+    case Part{Word{_}} Ones{_}: {==}
+    case Part{Word{_}} Small{_}: {==}
+    case Part{Word{_}} Flag{_}: {==}
+    case Part{Signed{_}} Long{_}: {==}
+    case Part{Signed{_}} Ones{_}: {==}
+    case Part{Signed{_}} Small{_}: {==}
+    case Part{Signed{_}} Flag{_}: {==}
+    case Part{Unsigned{_}} Long{_}: {==}
+    case Part{Unsigned{_}} Ones{_}: {==}
+    case Part{Unsigned{_}} Small{_}: {==}
+    case Part{Unsigned{_}} Flag{_}: {==}
+    case Part{Header{_,_}} Long{_}: {==}
+    case Part{Header{_,_}} Ones{_}: {==}
+    case Part{Header{_,_}} Small{_}: {==}
+    case Part{Header{_,_}} Flag{_}: {==}
 
 def hold(+at: Nat, +k: Nat, +old: Value, out: Maybe<&2,Record>) ->
   {W.keep_field(at,k,slot(old),image(out)) == image(held(at,k,old,out)) : W.Slot}:
@@ -416,6 +650,14 @@ def clear(r: Record, +at: Nat, +n: Nat) -> Bool:
 def separate(r: Record) -> Bool:
   disjoint(layout(r))
 
+def bound(x: Nat, y: Nat, z: Nat, a: {Nat.is_le(x,y) == True{} : Bool}, b: {Nat.is_le(y,z) == True{} : Bool}) ->
+  {Nat.is_le(x,z) == True{} : Bool}:
+  match x y z:
+    case 0n _ +z: Equal.sym(Bool,True{},Nat.is_le(0n,z),G.zero(z))
+    case 1n+ +i 0n +z: Empty.absurd({Nat.is_le(1n+i,z) == True{} : Bool},F.no(a))
+    case 1n+ +i 1n+_ 0n: Empty.absurd({False{} == True{} : Bool},F.no(b))
+    case 1n+i 1n+j 1n+k: bound(i,j,k,a,b)
+
 def cancel(base: Nat, +a: Nat, +b: Nat) -> {Nat.is_le(Nat.add(base,a),Nat.add(base,b)) == Nat.is_le(a,b) : Bool}:
   match base:
     case 0n: {==}
@@ -457,25 +699,94 @@ def away(+v: Scalar, +key: Nat, +n: Nat, +at: Nat, +base: Nat, ok: {F.apart(at,T
       moved(base,at,T.bytes(width(v)),key,n)) : {_ == True{} : Bool}
   ok
 
+def unmoved(+w: T.Width, +y: Nat, +v: Scalar, +key: Nat, +at: Nat, +base: Nat, +memory: List<&2,Nat>,
+            ok: {F.apart(at,T.bytes(width(v)),key,T.bytes(w)) == True{} : Bool}, reads: Reads(w,y,Nat.add(base,key),memory)) ->
+  Reads(w,y,Nat.add(base,key),patched(base,at,v,memory)):
+  +b = Nat.add(base,key)
+  +next = patched(base,at,v,memory)
+  %Equal.sym(F.Access,F.load(w,b,next),F.load(w,b,memory),
+      F.kept(w,b,width(v),Nat.add(base,at),number(v),memory,away(v,key,T.bytes(w),at,base,ok))) :
+    {_ == F.Loaded{y} : F.Access}
+  reads
+
+def word_stays(+x: Nat, +d: Nat, +v: Scalar, +key: Nat, +at: Nat, +base: Nat, +memory: List<&2,Nat>,
+               ok: {F.apart(at,T.bytes(width(v)),Nat.add(key,d),4n) == True{} : Bool},
+               reads: Reads(T.Four{},x,Nat.add(Nat.add(base,key),d),memory)) ->
+  Reads(T.Four{},x,Nat.add(Nat.add(base,key),d),patched(base,at,v,memory)):
+  %Equal.sym(Nat,Nat.add(Nat.add(base,key),d),Nat.add(base,Nat.add(key,d)),B.associate(base,key,d)) :
+    Reads(T.Four{},x,_,patched(base,at,v,memory))
+  unmoved(T.Four{},x,v,Nat.add(key,d),at,base,memory,ok,
+    %B.associate(base,key,d) : Reads(T.Four{},x,_,memory) reads)
+
+def beyond(b: Nat, +d: Nat) -> {Nat.is_le(b,Nat.add(b,d)) == True{} : Bool}:
+  match b:
+    case 0n: Equal.sym(Bool,True{},Nat.is_le(0n,d),G.zero(d))
+    case 1n+k: beyond(k,d)
+
+def bothways(p: Bool, q: Bool, +x: Bool, +y: Bool, ok: {Bool.or(p,q) == True{} : Bool},
+             first: {p == True{} : Bool} -> {x == True{} : Bool}, second: {q == True{} : Bool} -> {y == True{} : Bool}) ->
+  {Bool.or(x,y) == True{} : Bool}:
+  match p q:
+    case True{} _:
+      %Equal.sym(Bool,x,True{},first({==})) : {Bool.or(_,y) == True{} : Bool}
+      {==}
+    case False{} True{}:
+      %Equal.sym(Bool,y,True{},second({==})) : {Bool.or(x,_) == True{} : Bool}
+      swapped(x,True{})
+    case False{} False{}: Empty.absurd({Bool.or(x,y) == True{} : Bool},F.no(ok))
+
+# A range apart from a field is apart from every word inside the field.
+def inner(+a: Nat, +x: Nat, +b: Nat, +n: Nat, +d: Nat, +within: {Nat.is_le(Nat.add(d,4n),n) == True{} : Bool},
+          ok: {F.apart(a,x,b,n) == True{} : Bool}) -> {F.apart(a,x,Nat.add(b,d),4n) == True{} : Bool}:
+  bothways(Nat.is_le(Nat.add(b,n),a),Nat.is_le(Nat.add(a,x),b),
+    Nat.is_le(Nat.add(Nat.add(b,d),4n),a),Nat.is_le(Nat.add(a,x),Nat.add(b,d)),ok,
+    p => %Equal.sym(Nat,Nat.add(Nat.add(b,d),4n),Nat.add(b,Nat.add(d,4n)),B.associate(b,d,4n)) : {Nat.is_le(_,a) == True{} : Bool}
+         bound(Nat.add(b,Nat.add(d,4n)),Nat.add(b,n),a,
+           %Equal.sym(Bool,Nat.is_le(Nat.add(b,Nat.add(d,4n)),Nat.add(b,n)),Nat.is_le(Nat.add(d,4n),n),
+               cancel(b,Nat.add(d,4n),n)) : {_ == True{} : Bool}
+           within,p),
+    q => bound(Nat.add(a,x),b,Nat.add(b,d),q,beyond(b,d)))
+
+def Within(ws: List<&2,Nat>, +n: Nat) -> Type:
+  match ws:
+    case d <> _ <> rest: {Nat.is_le(Nat.add(d,4n),n) == True{} : Bool} & Within(rest,n)
+    case _: Unit
+
+def contained(k: Opaque) -> Within(words(k),size(Other{k})):
+  match k:
+    case Packed{_}: ({==},({==},Unit{}))
+    case Inline{_}: ({==},({==},({==},Unit{})))
+
+def words_stay(ws: List<&2,Nat>, +n: Nat, +v: Scalar, +key: Nat, +at: Nat, +base: Nat, +memory: List<&2,Nat>,
+               within: Within(ws,n), +ok: {F.apart(at,T.bytes(width(v)),key,n) == True{} : Bool},
+               all: Words(ws,Nat.add(base,key),memory)) -> Words(ws,Nat.add(base,key),patched(base,at,v,memory)):
+  match ws:
+    case Nil{}: Unit{}
+    case _ <> Nil{}: Unit{}
+    case +d <> +x <> +rest:
+      (here,next) = within
+      (word,more) = all
+      (fits,reads) = word
+      ((fits,word_stays(x,d,v,key,at,base,memory,inner(at,T.bytes(width(v)),key,n,d,here,ok),reads)),
+       words_stay(rest,n,v,key,at,base,memory,next,ok,more))
+
 def stays(old: Value, +v: Scalar, +key: Nat, +at: Nat, +base: Nat, +memory: List<&2,Nat>,
           ok: {F.apart(at,T.bytes(width(v)),key,size(old)) == True{} : Bool}, here: Holds(old,Nat.add(base,key),memory)) ->
   Holds(old,Nat.add(base,key),patched(base,at,v,memory)):
   match old:
     case Number{+y}:
       (valid,reads) = here
-      +b = Nat.add(base,key)
-      +next = patched(base,at,v,memory)
-      (valid,
-        %Equal.sym(F.Access,F.load(width(y),b,next),F.load(width(y),b,memory),
-            F.kept(width(y),b,width(v),Nat.add(base,at),number(v),memory,away(v,key,T.bytes(width(y)),at,base,ok))) :
-          {_ == F.Loaded{number(y)} : F.Access}
-        reads)
+      (valid,unmoved(width(y),number(y),v,key,at,base,memory,ok,reads))
+    case Part{+y}:
+      (valid,reads) = here
+      (valid,unmoved(short(y),bits(y),v,key,at,base,memory,ok,reads))
     case Other{+k}:
-      +b = Nat.add(base,key)
-      +next = patched(base,at,v,memory)
-      %Equal.sym(Nat,S.count(next),S.count(memory),F.size(Nat.add(base,at),F.digits(width(v),number(v)),memory)) :
-        {Nat.is_le(Nat.add(b,size(Other{k})),_) == True{} : Bool}
-      here
+      (inside,all) = here
+      (%Equal.sym(Nat,S.count(patched(base,at,v,memory)),S.count(memory),
+          F.size(Nat.add(base,at),F.digits(width(v),number(v)),memory)) :
+        {Nat.is_le(Nat.add(Nat.add(base,key),size(Other{k})),_) == True{} : Bool}
+       inside,
+       words_stay(words(k),size(Other{k}),v,key,at,base,memory,contained(k),ok,all))
 
 def others(r: Record, +v: Scalar, +at: Nat, +base: Nat, +memory: List<&2,Nat>,
            +ok: {clear(r,at,T.bytes(width(v))) == True{} : Bool}, all: Placed(r,base,memory)) ->
@@ -518,14 +829,22 @@ def widths(old: Value, v: Scalar, ok: {accepts(old,v) == True{} : Bool}) -> {siz
     case Other{Inline{_}} Ones{_}: Empty.absurd({24n == 8n : Nat},F.no(ok))
     case Other{Inline{_}} Small{_}: Empty.absurd({24n == 1n : Nat},F.no(ok))
     case Other{Inline{_}} Flag{_}: Empty.absurd({24n == 1n : Nat},F.no(ok))
-    case Other{Header{_,_}} Long{_}: Empty.absurd({4n == 8n : Nat},F.no(ok))
-    case Other{Header{_,_}} Ones{_}: Empty.absurd({4n == 8n : Nat},F.no(ok))
-    case Other{Header{_,_}} Small{_}: Empty.absurd({4n == 1n : Nat},F.no(ok))
-    case Other{Header{_,_}} Flag{_}: Empty.absurd({4n == 1n : Nat},F.no(ok))
-    case Other{Word32{_}} Long{_}: Empty.absurd({4n == 8n : Nat},F.no(ok))
-    case Other{Word32{_}} Ones{_}: Empty.absurd({4n == 8n : Nat},F.no(ok))
-    case Other{Word32{_}} Small{_}: Empty.absurd({4n == 1n : Nat},F.no(ok))
-    case Other{Word32{_}} Flag{_}: Empty.absurd({4n == 1n : Nat},F.no(ok))
+    case Part{Word{_}} Long{_}: Empty.absurd({4n == 8n : Nat},F.no(ok))
+    case Part{Word{_}} Ones{_}: Empty.absurd({4n == 8n : Nat},F.no(ok))
+    case Part{Word{_}} Small{_}: Empty.absurd({4n == 1n : Nat},F.no(ok))
+    case Part{Word{_}} Flag{_}: Empty.absurd({4n == 1n : Nat},F.no(ok))
+    case Part{Signed{_}} Long{_}: Empty.absurd({2n == 8n : Nat},F.no(ok))
+    case Part{Signed{_}} Ones{_}: Empty.absurd({2n == 8n : Nat},F.no(ok))
+    case Part{Signed{_}} Small{_}: Empty.absurd({2n == 1n : Nat},F.no(ok))
+    case Part{Signed{_}} Flag{_}: Empty.absurd({2n == 1n : Nat},F.no(ok))
+    case Part{Unsigned{_}} Long{_}: Empty.absurd({2n == 8n : Nat},F.no(ok))
+    case Part{Unsigned{_}} Ones{_}: Empty.absurd({2n == 8n : Nat},F.no(ok))
+    case Part{Unsigned{_}} Small{_}: Empty.absurd({2n == 1n : Nat},F.no(ok))
+    case Part{Unsigned{_}} Flag{_}: Empty.absurd({2n == 1n : Nat},F.no(ok))
+    case Part{Header{_,_}} Long{_}: Empty.absurd({4n == 8n : Nat},F.no(ok))
+    case Part{Header{_,_}} Ones{_}: Empty.absurd({4n == 8n : Nat},F.no(ok))
+    case Part{Header{_,_}} Small{_}: Empty.absurd({4n == 1n : Nat},F.no(ok))
+    case Part{Header{_,_}} Flag{_}: Empty.absurd({4n == 1n : Nat},F.no(ok))
 
 def trapped(a: F.Access) -> Type:
   match a:
@@ -549,7 +868,12 @@ def room(v: Value, +at: Nat, +memory: List<&2,Nat>, here: Holds(v,at,memory)) ->
     case Number{+x}:
       (valid,reads) = here
       loads(width(x),number(x),at,memory,reads)
-    case Other{_}: here
+    case Part{+x}:
+      (valid,reads) = here
+      loads(short(x),bits(x),at,memory,reads)
+    case Other{_}:
+      (inside,all) = here
+      inside
 
 # What a store must establish. None means that the model traps.
 def Outcome(out: Maybe<&2,Record>, +v: Scalar, +at: Nat, +base: Nat, +memory: List<&2,Nat>) -> Type:
@@ -693,13 +1017,28 @@ def extended(+w: T.Width, +x: Nat, +at: Nat, +memory: List<&2,Nat>, +more: List<
       F.grown(w,at,memory,more,loads(w,x,at,memory,reads))) : {_ == F.Loaded{x} : F.Access}
   reads
 
+def words_longer(ws: List<&2,Nat>, +at: Nat, +memory: List<&2,Nat>, +more: List<&2,Nat>, all: Words(ws,at,memory)) ->
+  Words(ws,at,S.concat(memory,more)):
+  match ws:
+    case Nil{}: Unit{}
+    case _ <> Nil{}: Unit{}
+    case +d <> +x <> +rest:
+      (word,next) = all
+      (fits,reads) = word
+      ((fits,extended(T.Four{},x,Nat.add(at,d),memory,more,reads)),words_longer(rest,at,memory,more,next))
+
 def longer(v: Value, +at: Nat, +memory: List<&2,Nat>, +more: List<&2,Nat>, here: Holds(v,at,memory)) ->
   Holds(v,at,S.concat(memory,more)):
   match v:
     case Number{+x}:
       (valid,reads) = here
       (valid,extended(width(x),number(x),at,memory,more,reads))
-    case Other{+k}: F.longer(Nat.add(at,size(Other{k})),memory,more,here)
+    case Part{+x}:
+      (valid,reads) = here
+      (valid,extended(short(x),bits(x),at,memory,more,reads))
+    case Other{+k}:
+      (inside,all) = here
+      (F.longer(Nat.add(at,size(Other{k})),memory,more,inside),words_longer(words(k),at,memory,more,all))
 
 # A record is still there after memory grows.
 def grow(r: Record, +base: Nat, +memory: List<&2,Nat>, +more: List<&2,Nat>, all: Placed(r,base,memory)) ->
@@ -747,3 +1086,31 @@ def write(+r: Record, v: Scalar, +at: Nat, +ptr: Nat, +old: W.Slot, +ls: W.Local
     case Ones{+x}: wrote(r,Ones{x},at,ls,s,sp)
     case Small{+x}: wrote(r,Small{x},at,ls,s,sp)
     case Flag{+b}: wrote(r,Flag{b},at,ls,s,sp)
+
+# The same stores with a static offset. An offset of eight has its own
+# instruction for words.
+def WriteField(+r: Record, +v: Scalar, +off: W.Immediate, +at: Nat, +ptr: Nat, +old: W.Slot, +ls: W.Locals, +s: W.Stack,
+               +sp: W.Slot, +m: Nat) -> Type:
+  {W.step(W.StoreField{wide(v),off},W.Push{scalar(v),W.Push{W.Mutable{ptr,at,old},s}},ls,W.Editing{sp,writable(r)},m) ==
+   flow(change(r,Nat.add(at,W.number(off)),v),ls,s,sp) : W.Flow}
+
+def write_field(+r: Record, v: Scalar, +off: W.Immediate, +at: Nat, +ptr: Nat, +old: W.Slot, +ls: W.Locals, +s: W.Stack,
+                +sp: W.Slot, +m: Nat) -> WriteField(r,v,off,at,ptr,old,ls,s,sp,m):
+  match v:
+    case Long{+x}: wrote(r,Long{x},Nat.add(at,W.number(off)),ls,s,sp)
+    case Ones{+x}: wrote(r,Ones{x},Nat.add(at,W.number(off)),ls,s,sp)
+    case Small{+x}: wrote(r,Small{x},Nat.add(at,W.number(off)),ls,s,sp)
+    case Flag{+b}: wrote(r,Flag{b},Nat.add(at,W.number(off)),ls,s,sp)
+
+def WriteNext(+r: Record, +v: Scalar, +at: Nat, +ptr: Nat, +old: W.Slot, +ls: W.Locals, +s: W.Stack, +sp: W.Slot,
+              +m: Nat) -> Type:
+  {W.step(W.StoreNext64{},W.Push{scalar(v),W.Push{W.Mutable{ptr,at,old},s}},ls,W.Editing{sp,writable(r)},m) ==
+   flow(change(r,Nat.add(at,8n),v),ls,s,sp) : W.Flow}
+
+def write_next(+r: Record, v: Scalar, +word: {wide(v) == True{} : Bool}, +at: Nat, +ptr: Nat, +old: W.Slot, +ls: W.Locals,
+               +s: W.Stack, +sp: W.Slot, +m: Nat) -> WriteNext(r,v,at,ptr,old,ls,s,sp,m):
+  match v:
+    case Long{+x}: wrote(r,Long{x},Nat.add(at,8n),ls,s,sp)
+    case Ones{+x}: wrote(r,Ones{x},Nat.add(at,8n),ls,s,sp)
+    case Small{+x}: Empty.absurd(WriteNext(r,Small{x},at,ptr,old,ls,s,sp,m),F.no(word))
+    case Flag{+b}: Empty.absurd(WriteNext(r,Flag{b},at,ptr,old,ls,s,sp,m),F.no(word))

@@ -6,7 +6,7 @@ import ./CodeSplit.bend as A
 import ./NestCode.bend as C
 import ./NestFrame.bend as H
 import ./NestFlow.bend as N
-import ./NestStep.bend as E
+import ./NestReply.bend as R
 import ./SelectedFlow.bend as F
 import ./NestSpec.bend as L
 
@@ -87,7 +87,7 @@ def arm(+f: W.Flow, +ls: W.Locals, +m: Nat, +r: Maybe<&2,Bool>, ok: {H.finish(f)
   {F.path(W.leave(W.nested_exec(W.End{},W.resume(f,ls),m))) == F.path(H.answer(ls,r)) : W.Flow}:
   %left(m,ls,r) : {F.path(W.leave(W.nested_exec(W.End{},W.resume(f,ls),m))) == _ : W.Flow}
   N.leave(W.nested_exec(W.End{},W.resume(f,ls),m),W.nested_exec(W.End{},H.answer(ls,r),m),
-    N.exec(W.End{},W.resume(f,ls),H.answer(ls,r),m,E.call_path(f,ls,r,ok)))
+    N.exec(W.End{},W.resume(f,ls),H.answer(ls,r),m,R.call_path(f,ls,r,ok)))
 
 def ends(+a: H.ABI, +xs: List<&2,List<&2,Nat>>,+i: Nat,+x: Nat,+d: Nat,+c: Nat,+at: Nat,+r: List<&2,Nat>,+m: Nat,+child: W.Code,+s: H.Shape, r9: Maybe<&2,Bool>) ->
   {close(W.nested_exec(A.after(19n,C.tail(child)),H.answer(H.locals(s,H.owner(a,xs),i,x,d,H.columns(r,at),c),r9),m),m) == H.end(r9) : W.Flow}:
@@ -141,4 +141,4 @@ def stop(+a: H.ABI, +xs: List<&2,List<&2,Nat>>,+i: Nat,+x: Nat,+d: Nat,+c: Nat,+
   Equal.trans(W.Flow,close(start,m),close(W.nested_exec(A.after(17n,C.tail(child)),g,m),m),close(W.nested_exec(A.after(17n,C.tail(child)),H.answer(ls,r7),m),m),
     closed(start,W.nested_exec(A.after(17n,C.tail(child)),g,m),m,first(a,xs,i,x,d,c,at,r,m,child,s)),
     closed(W.nested_exec(A.after(17n,C.tail(child)),g,m),W.nested_exec(A.after(17n,C.tail(child)),H.answer(ls,r7),m),m,
-      N.exec(A.after(17n,C.tail(child)),g,H.answer(ls,r7),m,E.call_path(f,ls,r7,o7))))
+      N.exec(A.after(17n,C.tail(child)),g,H.answer(ls,r7),m,R.call_path(f,ls,r7,o7))))

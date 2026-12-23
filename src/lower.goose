@@ -221,6 +221,9 @@ fn writes_parameter(ir: IR, f: Node, symbol: i64) -> bool {
                 base = b.left;
             }
         } else if n.kind == N_CALL && n.symbol >= 0 {
+            // A push to a borrowed array names the array directly.
+            if push_builtin(ir, n) && n.first >= 0 && ir.nodes[n.first].kind == N_NAME &&
+               ir.nodes[n.first].symbol == path.receiver { return true; }
             let at = ir.symbols[n.symbol].declaration;
             if at < 0 { continue; }
             let callee = ir.nodes[at];
@@ -551,6 +554,42 @@ fn field_count(ir: IR, ty: i64) -> i64 {
     return count;
 }
 
+// A field of the record behind a reference that a parameter stores. The
+// two records are one flat record, with the same keys as above.
+fn referenced_member(c: Context, n: Node, work: Work&, table: bool) -> i64, i64 {
+    let ir = c.ir;
+    let inner = ir.nodes[n.left];
+    let holder = ir.nodes[inner.left];
+    if holder.coerced >= 0 || holder.left < 0 || edits(ir, c.function) || c.cell >= 0 {
+        reject(ir, n, "expected a read through a stored reference");
+    }
+    let ref = ir.types[holder.ty];
+    let base = ir.nodes[holder.left];
+    if ref.kind != 7 || (ref.flags != 0 && ref.flags != 4) || ref.element != inner.ty || ir.types[inner.ty].kind != 8 ||
+       base.kind != N_UNARY || base.integer != 23 || base.coerced >= 0 || base.left < 0 {
+        reject(ir, n, "expected a read through a stored reference");
+    }
+    let arg = ir.nodes[base.left];
+    let slot = record_local(c, arg);
+    if base.ty != ir.types[arg.ty].element { reject(ir, base, "wrong record type"); }
+    var ordinal = field_count(ir, base.ty);
+    var at = ir.types[inner.ty].first;
+    while at >= 0 {
+        if n.symbol == at {
+            let supported = if table { row_type(ir, n.ty) >= 0 }
+                            else { n.ty == BOOL || n.ty == U8 || n.ty == I64 || n.ty == U64 || n.ty == I32 || n.ty == U32 };
+            if n.ty != ir.nodes[at].ty || !supported { reject(ir, n, "unsupported field behind a stored reference"); }
+            work.fields.push(-2 - at - holder.symbol * ir.nodes.len);
+            work.memory = true;
+            return slot, ordinal;
+        }
+        ordinal += 1;
+        at = ir.nodes[at].next;
+    }
+    reject(ir, n, "field outside the record behind a stored reference");
+    return -1, -1;
+}
+
 fn member(c: Context, n: Node, work: Work&, table: bool = false) -> i64, i64 {
     let ir = c.ir;
     if n.kind != N_MEMBER || c.function.first < 0 || n.left < 0 { reject(ir, n, "expected record member"); }
@@ -564,6 +603,7 @@ fn member(c: Context, n: Node, work: Work&, table: bool = false) -> i64, i64 {
     if base.kind != N_UNARY || base.integer != 23 || base.coerced >= 0 || base.left < 0 {
         reject(ir, n, "expected dereferenced record");
     }
+    if !inner && ir.nodes[base.left].kind == N_MEMBER { return referenced_member(c, n, work, table); }
     let arg = ir.nodes[base.left];
     let slot = record_local(c, arg);
     if base.ty != ir.types[arg.ty].element { reject(ir, base, "wrong record type"); }
@@ -1661,7 +1701,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                     let magnitude = ir.nodes[value.left];
                     if magnitude.kind == N_INTEGER && magnitude.ty == I64 && magnitude.coerced < 0 &&
                        magnitude.integer > 0 && magnitude.integer <= 2147483648 {
-                        out.append("S.magnitude(");
+                        out.append("S.literal32(");
                         magnitude_groups(4294967296 - magnitude.integer, out);
                         out.push(')');
                         return;
@@ -2061,7 +2101,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         if hi.ty == I32 {
             out.append("S.widen32("); expr(c, n.third, work, out); out.push(')');
         } else if hi.kind == N_BINARY && hi.integer == 21 && hi.aux == I64 &&
-           ir.nodes[hi.left].ty == I64 && ir.nodes[hi.right].ty == I64 {
+           ir.nodes[hi.left].ty == I64 && ir.nodes[hi.right].ty == I64 && !signed_range(ir, c.function) {
             // Only here can a successful slice check also bound this sum.
             emit_sum(c, hi, work, out);
         } else {
@@ -2287,7 +2327,6 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             if arg_id >= 0 || param_id >= 0 { reject(ir, n, "wrong argument count"); }
             flag_args(work.shared, n.first >= 0, false, out);
             if recursive_edge && work.nest >= 0 {
-                if work.locals == 0 { reject(ir, n, "nested call before the walk"); }
                 for i in work.locals { out.append(", S.Fault{}"); }
             }
             out.push(')');
@@ -3078,6 +3117,17 @@ fn follows_list(ir: IR, n: Node) -> bool {
     return test.kind == N_BINARY && test.integer == 42;
 }
 
+// Move the definitions of the list walks in front of the function that uses them.
+fn place_helpers(start: i64, work: Work&, out: u8[>..]&) {
+    if work.helpers.len == 0 { return; }
+    var entry: u8[>..] = [];
+    entry.append(out[start..]);
+    out.resize(start, 0);
+    out.append(work.helpers);
+    out.append(entry);
+    work.helpers.resize(0, 0);
+}
+
 // A list walk with one update of the record at every row. The row and the
 // link are read first, so the update may append to the table of the list.
 // The rows linked before the first visit bound the walk.
@@ -3117,8 +3167,12 @@ fn list_relay(c: Context, n: Node, work: Work&, out: u8[>..]&) -> i64 {
         close++;
         id = local.next;
     }
+    // The update can only come first if it leaves the list alone.
+    let ahead = ir.nodes[id].next >= 0 && ir.nodes[ir.nodes[id].next].kind == N_ASSIGN;
+    let action_id = if ahead { id } else { ir.nodes[id].next };
+    if ahead { id = ir.nodes[id].next; }
     let move = ir.nodes[id];
-    if move.kind != N_ASSIGN || move.integer != 36 || move.symbol >= 0 || move.next < 0 || move.left < 0 || move.right < 0 ||
+    if move.kind != N_ASSIGN || move.integer != 36 || move.symbol >= 0 || (move.next < 0) != ahead || move.left < 0 || move.right < 0 ||
        ir.nodes[move.left].kind != N_NAME || ir.nodes[move.left].symbol != cursor.symbol {
         reject(ir, move, "expected the next row of the list");
     }
@@ -3136,17 +3190,17 @@ fn list_relay(c: Context, n: Node, work: Work&, out: u8[>..]&) -> i64 {
         reject(ir, row, "expected the row at the cursor");
     }
     let slot, key = table_member(c, ir.nodes[row.left], work);
-    if slot != c.cell { reject(ir, row, "expected a list in the exclusive record"); }
-    let action = ir.nodes[move.next];
-    if action.next >= 0 { reject(ir, action, "expected one update for each row"); }
+    if (slot != c.cell) != ahead { reject(ir, row, "expected a list in the exclusive record"); }
+    let action = ir.nodes[action_id];
+    if !ahead && action.next >= 0 { reject(ir, action, "expected one update for each row"); }
     let at = latest(c.bindings, cursor.symbol);
     var moved: Binding[>..] = [];
     moved.append(bs);
-    // The update runs after the cursor moved and must not read it.
-    moved[at].symbol = -1;
+    // An update that runs after the cursor moved must not read it.
+    if !ahead { moved[at].symbol = -1; }
     step.append("S.apply(~S.pair, ");
     let update = Context { ir, moved, c.function, c.cell };
-    id = move.next;
+    id = action_id;
     var guards: i64 = 0;
     while ir.nodes[id].kind == N_IF {
         let branch = ir.nodes[id];
@@ -3363,13 +3417,34 @@ fn push_integer(c: Context, n: Node, work: Work&, out: u8[>..]&) {
     out.append(str(", R.empty())), v", c.cell, ", ", key, "n)"));
 }
 
+// Append one i64 to a borrowed array. An i32 is widened as in an assignment.
+fn collect_number(c: Context, n: Node, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    let receiver = ir.nodes[n.first];
+    if n.third >= 0 || n.right >= 0 || n.coerced >= 0 || receiver.coerced >= 0 || receiver.next < 0 ||
+       ir.types[ir.types[receiver.ty].element].element != I64 || ir.types[receiver.ty].flags != 0 ||
+       record_local(c, receiver) != c.cell {
+        reject(ir, n, "expected a push to the collected array");
+    }
+    let item = ir.nodes[receiver.next];
+    if item.next >= 0 || item.coerced >= 0 || (item.ty != I64 && item.ty != I32) { reject(ir, item, "expected a signed number"); }
+    work.memory = true;
+    out.append(str("S.update(S.apply(~S.push_row, S.member(v", c.cell, ", 0n), S.apply(~S.row_cell, "));
+    if item.ty == I32 { out.append("S.widen32("); }
+    expr(c, receiver.next, work, out);
+    if item.ty == I32 { out.push(')'); }
+    out.append(str(", S.Good{S.PendingRow{Nil{}}})), v", c.cell, ", 0n)"));
+}
+
 // One call or assignment on the current version of the record.
 fn edit_action(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     let ir = c.ir;
     let n = ir.nodes[id];
     if push_builtin(ir, n) {
         let embedded = n.first >= 0 && ir.types[ir.nodes[n.first].ty].kind == 5;
-        if embedded && scalar_element(row_type(ir, ir.nodes[n.first].ty)) { push_integer(c, n, work, out); }
+        if n.first >= 0 && ir.nodes[n.first].kind == N_NAME && array_reference(ir, ir.nodes[n.first].ty) {
+            collect_number(c, n, work, out);
+        } else if embedded && scalar_element(row_type(ir, ir.nodes[n.first].ty)) { push_integer(c, n, work, out); }
         else if embedded { push_table(c, n, work, out); }
         else { edit_push(c, n, work, out); }
         return;
@@ -3618,8 +3693,10 @@ recursive fn edit_sequence(ir: IR, f: Node, cell: i64, bs: Binding[>..]&, first:
         if action.next == stop { edit(ir, f, cell, bs, item, work, out); }
         else if action.kind == N_VARIABLE {
             let value = if action.right >= 0 { ir.nodes[action.right] } else { action };
+            // Only a size that the next loop doubles and the cursor of a list walk can be mutable.
+            let walked = ir.nodes[action.next].kind == N_WHILE && follows_list(ir, ir.nodes[action.next]);
             if action.right < 0 || action.symbol < 0 || action.ty != value.ty || (action.flags & F_MULTI) != 0 ||
-               ((action.flags & F_VAR) != 0 && work.origin < 0) ||
+               ((action.flags & F_VAR) != 0 && work.origin < 0 && !walked) ||
                (row_value(ir, value) < 0 && (action.ty < BOOL || action.ty > U64)) {
                 reject(ir, action, "expected an immutable local in an update");
             }
@@ -4770,7 +4847,18 @@ fn nested_values(from: i64, to: i64, typed: bool, out: u8[>..]&) {
     }
 }
 
-// Calls nest both inside a table walk and in the expression after it.
+// The locals of one call: every binding up to the walk, and its cursor.
+fn walk_locals(ir: IR, first: i64) -> i64 {
+    var id = first;
+    var count = 0;
+    while id >= 0 && ir.nodes[id].kind != N_WHILE {
+        if ir.nodes[id].kind == N_VARIABLE { count += 1; }
+        id = ir.nodes[id].next;
+    }
+    return count;
+}
+
+// Calls nest inside a table walk and in the statements around it.
 // Every call restarts the walk, so the schedule holds one full list of
 // links for each depth. Query runs the statements before the walk. Visit
 // runs one iteration, and keeps the locals of its own call.
@@ -4778,7 +4866,7 @@ fn emit_nested(c: Context, decl: Node, start: i64, close: i64, work: Work&, out:
     let ir = c.ir;
     let f = c.function;
     let test = ir.nodes[decl.next];
-    if work.shared.len != 0 || work.edges != 0 || (decl.flags & F_MULTI) != 0 || decl.symbol < 0 || decl.right < 0 ||
+    if work.shared.len != 0 || (decl.flags & F_MULTI) != 0 || decl.symbol < 0 || decl.right < 0 ||
        (decl.ty != I32 && decl.ty != I64) || ir.nodes[decl.right].ty != decl.ty ||
        test.left < 0 || ir.nodes[test.left].ty != BOOL || test.third >= 0 || test.next < 0 {
         reject(ir, decl, "expected a table walk before the final return");
@@ -4798,16 +4886,20 @@ fn emit_nested(c: Context, decl: Node, start: i64, close: i64, work: Work&, out:
     bs.push(Binding { decl.symbol, decl.ty });
     let active = Context { ir, bs, f, -1 };
     let k = work.ordinal;
-    work.locals = pos + 1 - params;
+    if work.locals != pos + 1 - params { reject(ir, decl, "expected plain locals before the walk"); }
+    // A call before the walk shares the schedule of the calls below it.
+    let before = work.edges;
+    let shared = if before > 0 { "+" } else { "" };
     out.append(str("def nested", k, "(plan: S.Schedule, +v0: S.Value"));
     nested_values(1, pos + 1, true, out);
-    out.append(") -> S.Value:\n  match plan:\n    case S.Query{S.Visit{sub,rest}}:\n    ");
+    out.append(str(") -> S.Value:\n  match plan:\n    case S.Query{S.Visit{", shared, "sub,rest}}:\n    "));
     for b in prefix {
         out.push(b);
         if b == 10 { out.append("    "); }
     }
     out.append("S.bind(");
     expr(c, decl.right, work, out);
+    if work.edges != before { reject(ir, decl, "nested call in the first link of the walk"); }
     out.append(str(", +v", pos, " => nested", k, "(rest, v0"));
     nested_values(1, pos + 1, false, out);
     out.append("))");
@@ -4849,8 +4941,9 @@ fn emit_nested(c: Context, decl: Node, start: i64, close: i64, work: Work&, out:
     out.append(", i))");
     for i in guards { out.push(')'); }
     out.append(",\n    ");
+    let inside = work.edges - before;
     emit_result(active, test.next, work, out);
-    if work.edges < 2 { reject(ir, test, "expected nested calls in and after the walk"); }
+    if inside == 0 || work.edges == inside { reject(ir, test, "expected nested calls in the walk and outside it"); }
     out.append(")\n    case _: S.Fault{}\n\n");
     out.append(heading);
     out.append(str("  nested", k, "(S.schedule(S.paced(S.visits(S.member(v0, ", field, "n)), ", work.limit,
@@ -7799,6 +7892,7 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         if scalars {
             work.limit = depth_limit(ir, f, id, bindings[bindings.len - 1].symbol);
             work.nest = body_start;
+            work.locals = walk_locals(ir, id);
         }
     }
     if link_mode(ir, f) != 0 {
@@ -7852,14 +7946,7 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         }
         if cell == 0 && edit_stages(ir, f, index, id, bindings, start, work, out) { return; }
         if computed_edits(ir, f, id, bindings, cell, work, out) {
-            if work.helpers.len > 0 {
-                var entry: u8[>..] = [];
-                entry.append(out[start..]);
-                out.resize(start, 0);
-                out.append(work.helpers);
-                out.append(entry);
-                work.helpers.resize(0, 0);
-            }
+            place_helpers(start, work, out);
             return;
         }
         if record_parameters(ir, f) > 1 {
@@ -7911,6 +7998,7 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         out.append(str("v", cell));
         for i in cell { out.push(')'); }
         out.append("\n\n");
+        place_helpers(start, work, out);
         return;
     }
     while id >= 0 && ir.nodes[id].kind == N_VARIABLE {
@@ -9463,16 +9551,22 @@ recursive fn record_inputs(ir: IR, ty: i64, fields: const i64[:], byte_field: i6
     id = ir.types[ty].first;
     while id >= 0 {
         let holder = ir.nodes[id];
-        var inner = if ir.types[holder.ty].kind == 8 { ir.types[holder.ty].first } else { -1 };
+        let stored = if ir.types[holder.ty].kind == 7 { ir.types[holder.ty].element } else { holder.ty };
+        var inner = if ir.types[stored].kind == 8 { ir.types[stored].first } else { -1 };
         var key = ordinal;
         while inner >= 0 {
             var used = false;
             for referenced in fields { if referenced == -2 - inner - id * ir.nodes.len { used = true; } }
             if used {
                 if i != 0 { out.append(", "); }
-                let bytes = row_type(ir, ir.nodes[inner].ty) == U8;
-                out.append(str("+p", i, if bytes { ": List<&2, Nat>" } else { ": List<&2, List<&2, Nat>>" }));
-                args.append(str("S.put(", key, if bytes { "n, S.view(p" } else { "n, S.table(p" }, i, "), "));
+                let row = row_type(ir, ir.nodes[inner].ty);
+                let kind = if row == U8 { "List<&2, Nat>" }
+                           else if row >= 0 { "List<&2, List<&2, Nat>>" }
+                           else { bend_type(ir.nodes[inner].ty, memory) };
+                out.append(str("+p", i, ": ", kind));
+                let convert = if row == U8 { "view" } else if row >= 0 { "table" }
+                              else if ir.nodes[inner].ty == BOOL { "bit" } else { "word" };
+                args.append(str("S.put(", key, "n, S.", convert, "(p", i, "), "));
                 i += 1;
                 close += 1;
             }

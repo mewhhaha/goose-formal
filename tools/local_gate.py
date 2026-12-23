@@ -300,7 +300,8 @@ class Gate:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(str(time.time()))
         time.sleep(self.settle)
-        if min(self.claims(shard), default=self.token) == self.token:
+        # It may have finished between reading the results and the claims.
+        if min(self.claims(shard), default=self.token) == self.token and self.finished(shard) is None:
             return True
         path.unlink(missing_ok=True)
         return False
