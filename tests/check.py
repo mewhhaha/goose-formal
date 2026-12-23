@@ -1325,6 +1325,9 @@ def compiler_runtime(name, folder):
         import run_reference
         guard_links.check(folder)
         run_reference.check(folder)
+    elif name == "cc_fixed_storage":
+        import fixed_storage
+        fixed_storage.check(folder)
     elif name == "cc_stage_kind":
         import stage_kind
         stage_kind.check_member(folder)

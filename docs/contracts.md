@@ -843,6 +843,35 @@ proofs=examples/memo/image_fields
   --contracts "$proofs/conditions.json"
 ```
 
+### Ranked fixed storage
+
+The [storage contract](../examples/memo/fixed_storage/conditions.json)
+follows the search of `cc_fixed_storage`. It differs from the image contract
+in two ways. An open or owning array never needs its element, and a tuple's
+fields are part of the path.
+
+```json
+["ranked-storage", ["field", "p", "types"], ["field", "p", "nodes"], "type_id",
+  ["containers", "kind", 8, 9, "declaration"], ["links", "first", "next", "type_id"],
+  ["bit-set", "flags", 19], ["arrays", 5, "array_kind", 1, 2, "count", "element"],
+  ["tuple", 13, "first"], ["fixed", 0]]
+```
+
+A negative or out-of-range key is allowed and answers true. Every other
+key must fit a nonnegative signed i32. A fixed array (mode 0) and a limited
+array (mode 2) with a nonnegative count need a valid element. Structs and
+enums start at their declaration and tuples at their own `first` link. The
+link and type budgets are those of the ranked layout, and `next` is followed
+even when the padding bit skips a child. The condition ignores cached
+answers and also checks the siblings after a child without fixed storage.
+
+The [rule](../src/StorageRule.bend) gives the answer and the final type
+table, including the cache writes of every child. The
+[graph proof](../src/StorageGraph.bend) shows that the rank survives those
+writes. The array element and the first field share one descent, so the
+optimized body has a single [link theorem](../src/StorageCode.bend) for both
+recursive calls.
+
 ### Relative field layout
 
 [`cc_relative_fields`](../examples/memo/relative_fields/conditions.json)
@@ -1642,6 +1671,7 @@ a parameter or a JSON array with the operation first.
 | `["acyclic", table, column, start, test]` | [The selected path](#paths-in-either-direction) stays in bounds and never repeats |
 | `["follow", table, column, start, test]` | Signed i64 endpoint for a [row test](#paths-in-either-direction). A missing row or a continuing cycle faults. |
 | `["ranked-layout", types, nodes, key, containers, links, padding]` | Bounded [recursive field and type paths](#ranked-layouts), independent of memo contents. |
+| `["ranked-storage", types, nodes, key, containers, links, padding, arrays, tuple, fixed]` | [Fixed-storage search](#ranked-fixed-storage) through array elements and fields, stopping at open arrays. |
 | `["ranked-region", types, nodes, key, containers, links, padding, arrays, tuple, memo]` | [Recursive widths](#ranked-region-widths) with the layout and image ranks and an i32 cache bound. |
 | `["ranked-storage", types, nodes, key, containers, links, padding, arrays, tuple, fixed]` | Bounded [paths through closed arrays, records and tuples](#relative-field-layout) with i32 keys. An open array ends its path. |
 | `["signed<", x, y]` and `signed<=`, `signed>`, `signed>=` | Signed comparisons of two i32 or two i64 expressions. One operand may be a small literal. |
