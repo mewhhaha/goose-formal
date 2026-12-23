@@ -2342,7 +2342,8 @@ and field offsets. Each altered module still validates as Wasm.
 The [body checker](trusted/bodies.py) parses each function body from the
 source bytes and compares every expression with its node in the checked
 tree, including order, operators and literals. It fails on a missing,
-moved, repeated or added node. The compiler's own additions, such as
+moved, repeated or added node. Only statements after an endless loop may
+be missing. The compiler's own additions, such as
 dereferences and default arguments, are accepted only in listed forms.
 Types, coercions, overloads and the results of the checker's own analyses
 are not compared. This is a check in Python, without a Bend proof. See the

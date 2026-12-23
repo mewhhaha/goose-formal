@@ -40,6 +40,18 @@ fn nested(limit: i64) -> i64 {
     return n;
 }
 
+fn headers(limit: i64) -> i64 {
+    var n = 0;
+    loop { for i in 0..(if n > 9 { break } else { limit }) { n += i + 1; } }
+    n += 5;
+    loop {
+        n += 1;
+        while (if n > limit { break } else { n < 100 }) { n += 2; }
+        if n > 200 { break; }
+    }
+    return n;
+}
+
 fn halve(x: i64) -> i64 {
     var left = x;
     loop {
@@ -74,6 +86,6 @@ fn values(t: Table&, flag: bool) -> i64 {
     let view: const u8[:] = t.name[..];
     let same = view == "abc";
     if same { total = largest(grid[..], 7); }
-    total = halve(total) + offset(total) + nested(total) + (0xffffffffffffffff as! i64);
+    total = halve(total) + offset(total) + nested(total) + headers(total) + (0xffffffffffffffff as! i64);
     return scaled(pick, 5) + scaled(total + mask) - (small as i64) + d + t.rows.len;
 }

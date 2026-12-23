@@ -25,9 +25,10 @@ VAR, WRAPPING, IMPLICIT, MULTI, DEFAULT, SYNTHETIC, PROPERTY, RESULT = (
 # reference context and diverging. The backends rely on them. They are not
 # compared here and stay trusted.
 ANALYSIS = sum(1 << b for b in (6, 8, 13, 35, 36))
-GENERIC, UNSIGNED, BOUNDS_PROVEN = 1 << 7, 1 << 9, 1 << 14
-FLAGS = {10: VAR | MULTI | SYNTHETIC, 11: SYNTHETIC, 12: UNSIGNED | SYNTHETIC, 18: SYNTHETIC, 20: PROPERTY,
-         22: BOUNDS_PROVEN, 33: IMPLICIT, 38: 4, 39: 4, 40: 6, 45: WRAPPING, 48: DEFAULT | RESULT}
+EXTERN, GENERIC, UNSIGNED, BOUNDS_PROVEN = 1 << 3, 1 << 7, 1 << 9, 1 << 14
+RETURNS = 1 << 37
+FLAGS = {4: 0, 10: VAR | MULTI | SYNTHETIC, 11: SYNTHETIC, 12: UNSIGNED | SYNTHETIC, 18: SYNTHETIC, 20: PROPERTY,
+         22: BOUNDS_PROVEN | SYNTHETIC, 33: IMPLICIT, 38: 4, 39: 4, 40: 6, 45: WRAPPING, 48: DEFAULT | RESULT}
 # Kinds whose integer holds a value or an operator.
 PAYLOAD = {12, 13, 15, 18, 19, 36, 39, 46, 49}
 
@@ -311,11 +312,17 @@ class Parser:
 
 
 def escapes(tree):
-    """Whether a break leaves this loop body. Nested loops keep their own."""
+    """Whether a break leaves this loop body. Nested loops keep their own.
+
+    A break in the condition of a while belongs to that loop, but the source
+    of a for runs before its loop starts.
+    """
     if not isinstance(tree, (tuple, list)):
         return False
-    if tree and tree[0] in ("while", "for", "loop"):
+    if tree and tree[0] in ("while", "loop"):
         return False
+    if tree and tree[0] == "for":
+        return escapes(tree[3])
     return bool(tree) and tree[0] == "break" or any(map(escapes, tree))
 
 
@@ -327,14 +334,15 @@ class Body:
              "while": 28, "for": 29, "loop": 30, "return": 33, "break": 34, "continue": 35, "assign": 36,
              "assign_all": 11, "rebind": 36, "cast": 45, "range": 46, "variable": 10, "member": 21}
 
-    def __init__(self, audit, root, index):
+    def __init__(self, audit, root, index, seen):
         self.audit = audit
         self.nodes = audit.nodes
         self.index = index
         self.root = root
         self.tokens = audit.sources[index].tokens
         self.counts = Counter()
-        self.seen = set()
+        self.seen = seen
+        self.own = set()
         self.listed = set()
         self.loops = []
         # The body of a template that was not copied has no types yet.
@@ -349,23 +357,43 @@ class Body:
         if self.root not in self.audit.functions:
             self.signature()
         self.match(tree, self.nodes[self.root]["right"])
-        for i in self.seen - self.listed:
+        for i in self.own - self.listed:
             require(self.nodes[i]["next"] == -1, f"single operand {i} is part of a list")
 
     def signature(self):
-        """A copy keeps the parameters and defaults of its template."""
+        """A copy keeps the parameters, defaults and results of its template."""
         copy = self.nodes[self.root]
-        params, written = (self.items(n["first"]) for n in (copy, row(self.nodes, copy["origin"])))
+        template = row(self.nodes, copy["origin"])
+        ignored = ANALYSIS | GENERIC | RETURNS
+        require(copy["token"] == template["token"] and copy["third"] == -1
+                and copy["flags"] & ~ignored == template["flags"] & ~ignored, "wrong declaration of a copy")
+        self.same_types(copy["left"], template["left"])
+        params, written = (self.items(n["first"]) for n in (copy, template))
         require(len(params) == len(written), "wrong parameters of a copy")
         for param, source in zip(params, written):
-            require(all(param[k] == source[k] for k in ("kind", "token", "integer"))
+            self.node(param["id"])
+            self.only(param, "left", "right")
+            self.same_types(param["left"], source["left"])
+            require(all(param[k] == source[k] for k in ("kind", "token", "integer", "flags"))
                     and row(self.audit.symbols, param["symbol"])["node"] == param["id"], "wrong parameter of a copy")
             self.copied(source["right"], param["right"])
+
+    def same_types(self, i, j):
+        """Compare written types, without what their names stand for."""
+        copies, written = self.items(i), self.items(j)
+        require(len(copies) == len(written), "wrong type in a copy")
+        for n, source in zip(copies, written):
+            self.node(n["id"])
+            require(all(n[k] == source[k] for k in ("kind", "token", "integer", "flags"))
+                    and n["third"] == source["third"] == n["first"] == source["first"] == -1, "wrong type in a copy")
+            for link in ("left", "right"):
+                self.same_types(n[link], source[link])
 
     def generated(self, bindings):
         """Names without a source position have a symbol of their own."""
         for n in bindings:
-            require(row(self.audit.symbols, n["symbol"])["node"] == n["id"], "wrong symbol of a generated name")
+            symbol = row(self.audit.symbols, n["symbol"])
+            require((symbol["node"], symbol["name_token"]) == (n["id"], n["token"]), "wrong symbol of a generated name")
 
     def inside(self, loop, body):
         self.loops.append(loop["id"])
@@ -376,6 +404,7 @@ class Body:
         n = row(self.nodes, i)
         require(n["id"] not in self.seen, f"shared node {n['id']}")
         self.seen.add(n["id"])
+        self.own.add(n["id"])
         extra = n["flags"] & ~(ANALYSIS | FLAGS.get(n["kind"], 0))
         require(not extra, f"unexpected flags {extra:#x} of node {n['id']}")
         if n["kind"] not in PAYLOAD:
@@ -501,9 +530,11 @@ class Body:
         self.only(n, "first")
         if n["type_id"] not in (-1, 0):
             require(tail, "value of a block without a final expression")
-        elif tail and n["type_id"] == 0:
+        elif tail and not self.template:
+            # A block that never ends has no type.
             *_, last = self.items(n["first"])
-            require(last["type_id"] == 0, "lost value of a block")
+            endless = last["type_id"] == -1 or last["kind"] == 30 and not escapes(items[-1][2])
+            require(last["type_id"] == 0 if n["type_id"] == 0 else endless, "lost value of a block")
         count = len(self.items(n["first"]))
         if count < len(items):
             # The checker drops what follows a loop that never ends.
@@ -606,33 +637,48 @@ class Body:
         require(callee["kind"] == 17 and callee["symbol"] == symbol["id"] and self.tokens[pos][1] == "=="
                 and not n["flags"] & PROPERTY and n["type_id"] == 1, "wrong generated comparison")
         require(callee["token"] == symbol["name_token"], "wrong name of a generated comparison")
-        self.audit_equality(row(self.nodes, symbol["node"]))
+        decl = row(self.nodes, symbol["node"])
+        if decl["id"] not in self.seen:
+            self.audit_equality(decl)
         self.series([left, right], n["first"])
         self.counts["generated_comparisons"] += 1
         self.counts["expressions"] += 1
 
     def audit_equality(self, decl):
         """Lengths are compared first, then the elements from the first on."""
+        self.seen.add(decl["id"])
         params = self.items(decl["first"])
         self.generated(params)
+        body = row(self.nodes, decl["right"])
+        result = row(self.nodes, decl["left"])
+        require(row(self.audit.tokens, result["token"])["text"] == "==", "wrong generated comparison")
+        for n in (*params, result):
+            self.node(n["id"])
+            require(not n["flags"], "wrong generated comparison")
+            self.only(n)
+        require((decl["kind"], decl["third"], result["kind"], result["type_id"]) == (3, -1, 38, 1)
+                and not decl["flags"] & EXTERN and [p["kind"] for p in params] == [4, 4],
+                "wrong generated comparison")
         a, b = (p["symbol"] for p in params)
-        body = [x["id"] for x in self.items(row(self.nodes, decl["right"])["first"])]
 
         def shape(i):
-            n = row(self.nodes, i)
+            n = self.node(i)
             items = [shape(x["id"]) for x in self.items(n["first"])]
             links = [None if n[k] == -1 else shape(n[k]) for k in ("left", "right", "third")]
             k = n["kind"]
             require(n["flags"] & ~ANALYSIS == {20: PROPERTY, 22: SYNTHETIC}.get(k, 0),
                     "wrong generated comparison body")
             if k == 20:
-                name = row(self.audit.tokens, row(self.audit.symbols, n["symbol"])["name_token"])["text"]
-                return name, *items
+                called = row(self.audit.symbols, n["symbol"])
+                require(links == [("name", n["symbol"]), None, None], "wrong generated comparison body")
+                return row(self.audit.tokens, called["name_token"])["text"], *items
             if k == 48:
                 self.generated([n])
             if k in (17, 48):
                 require(not items and links == [None] * 3, "wrong generated comparison body")
                 return "name" if k == 17 else "bind", n["symbol"]
+            if k == 33:
+                require(n["symbol"] == decl["symbol"], "return from another function")
             return k, n["integer"], items, *links
 
         def stop(value):
@@ -641,16 +687,21 @@ class Body:
         def differ(x, y):
             return 19, BINARY["!="], [], x, y, None
 
-        def leave(test):
-            return 27, 0, [], test, (11, 0, [stop(0)], None, None, None), None
+        def block(*items):
+            return 11, 0, [*items], None, None, None
 
-        length, loop, end = map(shape, body)
-        [(_, i)] = loop[2]
+        def leave(test):
+            return 27, 0, [], test, block(stop(0)), None
+
+        actual = shape(body["id"])
+        loops = [n for n in self.items(body["first"]) if n["kind"] == 29]
+        require(len(loops) == 1 and loops[0]["first"] != -1, "wrong generated comparison body")
+        i = self.nodes[loops[0]["first"]]["symbol"]
         size = ("len", ("name", a)), ("len", ("name", b))
         items = ((22, 0, [], ("name", x), ("name", i), None) for x in (a, b))
         unequal = 18, UNARY["!"], [], (19, BINARY["=="], [], *items, None), None, None
-        require(length == leave(differ(*size)) and end == stop(1) and i not in (a, b)
-                and loop == (29, 0, [("bind", i)], size[0], (11, 0, [leave(unequal)], None, None, None), None),
+        loop = 29, 0, [("bind", i)], size[0], block(leave(unequal)), None
+        require(i not in (a, b) and actual == block(leave(differ(*size)), loop, stop(1)),
                 "wrong generated comparison body")
 
     def visit_unary(self, n, pos, value):
@@ -701,7 +752,7 @@ class Body:
 
     def copied(self, original, i):
         """A default is copied from its declaration, with its own tokens."""
-        require((original == -1) == (i == -1), "missing default")
+        require((original == -1) == (i == -1) and (i == -1 or i != original), "missing or shared default")
         if i == -1:
             return
         n = self.unwrap(i)
@@ -810,7 +861,9 @@ class Body:
 
     def visit_while(self, n, pos, test, body):
         self.only(n, "left", "right")
+        self.loops.append(n["id"])
         self.match(test, n["left"])
+        self.loops.pop()
         self.inside(n, body)
 
     def visit_loop(self, n, pos, body):
@@ -835,7 +888,8 @@ class Body:
     def visit_return(self, n, pos, values):
         self.only(n, "first")
         require(not n["flags"] & IMPLICIT, "written return marked as implicit")
-        require(n["symbol"] == (-1 if self.template else self.nodes[self.root]["symbol"]), "return from another function")
+        target = -1 if self.template else self.nodes[self.root]["symbol"]
+        require(n["symbol"] == target, "return from another function")
         self.series(values, n["first"])
 
     def visit_break(self, n, pos):
@@ -845,8 +899,11 @@ class Body:
     visit_continue = visit_break
 
 
-def compare(audit, root, copies):
-    """Compare one function and the copies made of it for type arguments."""
+def compare(audit, root, copies, seen):
+    """Compare one function and the copies made of it for type arguments.
+
+    No node may belong to two functions, so `seen` is shared.
+    """
     index, start, end = audit.bodies[root]
     counts = Counter()
     try:
@@ -854,7 +911,7 @@ def compare(audit, root, copies):
         tree = parser.block()
         require(parser.i == end + 1, "wrong end of a function body")
         for i in (root, *copies):
-            body = Body(audit, i, index)
+            body = Body(audit, i, index, seen)
             body.check(tree)
             counts.update(body.counts)
     except (ValueError, RecursionError) as exc:
@@ -870,6 +927,7 @@ def collect(audit):
         if n["kind"] == 3 and n["origin"] in copies and n["id"] not in copies:
             copies[n["origin"]].append(n["id"])
     counts = Counter(functions=len(copies), copies=sum(map(len, copies.values())))
+    seen = set()
     for root, found in copies.items():
-        counts.update(compare(audit, root, found))
+        counts.update(compare(audit, root, found, seen))
     return dict(counts)

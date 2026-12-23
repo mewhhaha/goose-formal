@@ -51,18 +51,31 @@ def rejected(check, *args):
     return False
 
 
+def spelling(audit, n):
+    return audit.tokens[n["token"]]["text"]
+
+
+def reachable(nodes, stack):
+    reach = set()
+    while stack:
+        i = stack.pop()
+        if i != -1:
+            reach.add(i)
+            stack += (nodes[i][link] for link in LINKS)
+    return reach
+
+
 def node_changes(audit):
     nodes = audit.nodes
     copies = {root: [n["id"] for n in nodes if n["kind"] == 3 and n["origin"] == root] for root in audit.functions}
     changes, kinds = 0, set()
     for root, found in copies.items():
-        reach, stack = set(), [nodes[i]["right"] for i in (root, *found)]
-        while stack:
-            i = stack.pop()
-            if i != -1:
-                reach.add(i)
-                stack += (nodes[i][link] for link in LINKS)
-        for i in sorted(reach):
+        # The declarations of copies and generated helpers are compared as well.
+        written = reachable(nodes, [nodes[root]["right"], *(nodes[i][link] for i in found for link in LINKS[:4])])
+        called = {nodes[i]["symbol"] for i in written if nodes[i]["kind"] == 20}
+        generated = reachable(nodes, [n[link] for n in nodes if n["kind"] == 3 and n["symbol"] in called
+                                      and spelling(audit, n).startswith("__goose_operation") for link in LINKS[:4]])
+        for i in sorted(written | generated):
             n = nodes[i]
             kinds.add(n["kind"])
             values = {"kind": [12, 17, 19], "token": [n["token"] - 1, n["token"] + 1], "integer": [n["integer"] + 1],
@@ -70,6 +83,9 @@ def node_changes(audit):
             if n["kind"] in JUMPS:
                 values["symbol"] = [-1, *(m["symbol" if n["kind"] == 33 else "id"] for m in nodes
                                           if m["kind"] in ((3,) if n["kind"] == 33 else (28, 29, 30)))]
+            if i in generated:
+                # No source position corresponds to these.
+                del values["token"]
             for link in LINKS:
                 # Drop the child, skip over it, or point at another node.
                 child = n[link]
@@ -80,12 +96,12 @@ def node_changes(audit):
                     n[key] = value
                     # Falling off the end of a procedure is the same as returning there.
                     end = key == "first" and nodes[old]["flags"] & bodies.IMPLICIT and value == nodes[old]["first"]
-                    if not rejected(bodies.compare, audit, root, found) and not end:
+                    if not rejected(bodies.compare, audit, root, found, set()) and not end:
                         flag = (value ^ old).bit_length() - 1
                         assert key == "flags" and (n["kind"], flag) in CLAIMS, (n["id"], n["kind"], key, old, value)
                     changes += 1
                 n[key] = old
-    assert kinds == set(bodies.Body.KINDS.values()) - {16} | {38, 39, 48, 49}, kinds
+    assert kinds == set(bodies.Body.KINDS.values()) - {16} | {4, 38, 39, 48, 49}, kinds
     return changes
 
 
@@ -114,9 +130,6 @@ def joint_changes(audit):
         for i, n in old:
             nodes[i].update(n)
 
-    def spelling(n):
-        return audit.tokens[n["token"]]["text"]
-
     [template] = [root for root, f in audit.functions.items() if f[0] == "offset"]
     [copy] = [n for n in nodes if n["kind"] == 3 and n["origin"] == template]
     x, less, more = (n["id"] for n in frontend.chain(nodes, copy["first"]))
@@ -132,17 +145,31 @@ def joint_changes(audit):
     reject([(receiver, {"next": -1}), (call["id"], {"symbol": -1, "type_id": -1})])
     reject([(receiver, {"next": -1}), (copy["id"], {"first": x}), (x, {"next": -1})])
     # Drop the added field of a record and make it look unchecked.
-    record = next(n for n in nodes if n["kind"] == 26 and spelling(nodes[n["left"]]) == "Point"
+    record = next(n for n in nodes if n["kind"] == 26 and spelling(audit, nodes[n["left"]]) == "Point"
                   and nodes[nodes[n["first"]]["next"]]["flags"] & bodies.DEFAULT and n["right"] == -1)
     reject([(record["first"], {"next": -1}), (record["id"], {"type_id": -1})])
     # Give two generated names one symbol.
     for wanted in ("__goose_result", "__goose_a"):
-        [one, *others] = [n for n in nodes if n["kind"] in (4, 48) and spelling(n).startswith(wanted)
+        [one, *others] = [n for n in nodes if n["kind"] in (4, 48) and spelling(audit, n).startswith(wanted)
                           and n["flags"] in (0, bodies.RESULT)][:2]
         if wanted == "__goose_a":
             others = [nodes[one["next"]]]
         [other] = others
         reject([(n["id"], {"symbol": one["symbol"]}) for n in nodes if n["symbol"] == other["symbol"]])
+    # Declare a generated helper or a copy differently.
+    helper = next(n for n in nodes if n["kind"] == 3 and spelling(audit, n).startswith("__goose_operation"))
+    for n in (helper, copy):
+        reject([(n["id"], {"flags": n["flags"] ^ bodies.EXTERN})])
+        reject([(n["id"], {"left": -1})])
+        reject([(n["id"], {"kind": 5})])
+    # Use the body or a default of one function in another one.
+    reject([(copy["id"], {"right": nodes[template]["right"]})])
+    reject([(first, {"next": nodes[nodes[template]["first"]]["next"]})])
+    # Drop the statements after a loop that is left from the source of a for.
+    [headers] = [root for root, f in audit.functions.items() if f[0] == "headers"]
+    outer = nodes[nodes[nodes[nodes[headers]["right"]]["first"]]["next"]]
+    assert outer["kind"] == 30
+    reject([(outer["id"], {"next": -1})])
     # Keep the checker from claiming that the source has no body.
     saved = audit.bodies.pop(template)
     assert rejected(bodies.collect, audit)

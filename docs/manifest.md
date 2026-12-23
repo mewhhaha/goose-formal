@@ -1211,29 +1211,31 @@ with the checked tree. All 2,803 bodies and 47 specialized copies match:
 
 Apart from the dropped statements, each source expression needs exactly
 one node at its position, with the same operator, literal, number of
-operands and order. Jumps must name the innermost loop and returns the
-enclosing function. Nodes that the checker adds are accepted only in the
-forms in the table. A specialized copy must keep the parameters and
-defaults of its template. A node may not be used twice or keep an extra
-child.
+operands and order. Jumps must name the loop that they leave and returns
+the enclosing function. A template that was not copied has no such
+targets yet, and its nodes must say so. Nodes that the checker adds are accepted only in the
+forms in the table. A specialized copy must keep the parameters, defaults,
+written result types and flags of its template. A node may not be used
+twice or keep an extra child.
 
 [The test](../tests/bodies.py) changes the kind, token, payload and links
 of each node in a small program one at a time, with a selection of its
-flags and the target of each jump. It also changes the source under an
+flags and the target of each jump. This includes copies and the generated
+comparison. It also changes the source under an
 unchanged tree and several nodes together. All of these are rejected
-except the flag that marks a proven bound, which is a claim of the
-checker.
+with two exceptions. The flag that marks a proven bound is a claim of the
+checker, and an added return at the end of a procedure has no effect.
 
 The parser, the list of accepted additions and the meaning of each node
 kind are trusted. The comparison does not show that types, coercions,
 overloads and names are resolved correctly. The dump keeps only the
 digits in front of the point of a floating literal, so its bits are not
-compared. The checker's flags for tail position, reachability and
-divergence are trusted as well, as are `coerced_type`, `captures`, `aux`
-and `scope`. Dropped statements are parsed but not compared with anything.
+compared. The checker's flags for checked nodes, reference context,
+tail position, reachability and divergence are trusted as well, as are
+`coerced_type`, `captures`, `aux`, `scope` and `origin`. Dropped statements are parsed but not compared with anything.
 Syntax that the selfhost does not use is refused, for example `match`,
-`defer`, a loop with a value and a final expression that returns a value
-from a function.
+`defer`, a loop with a value, statements after `return`, `!=` on byte
+views and a final expression that returns a value from a function.
 
 ### Lexer and parser
 
