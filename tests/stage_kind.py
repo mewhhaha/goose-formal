@@ -264,17 +264,18 @@ def audit(cap, targets, profiles, paths, work, files, rules):
 
 
 def execution(folder, record):
-    # Re-encode each changed caller. The branch lemma reads its kind, mode
-    # and element tests from the code. The link lemma fixes every exit.
-    branches = [(f"{case} {old}", old, new) for site, case, old, new, _, _ in EDITS
-                if site == INDEX and old in ("420351", "420451")]
-    branches += [("another kind", "420551", "420451"),
-                 ("count instead of element", "41086a410810fd17", "41106a410810fd17")]
-    exits = [(f"{case} {old}", old, new) for site, case, old, new, _, _ in EDITS
-             if site == INDEX and old in ("10ed15420052", "42022102", "0c000b20020b")]
-    assert len(branches) == 4 and len(exits) == 3
-    reject_wasm(folder, record, branches, goal="StageChoice.machine", isolated=True)
-    reject_wasm(folder, record, exits, goal="StageCode.linked", isolated=True)
+    # Re-encode each changed caller. One lemma reads the kind and mode tests
+    # from the code, one the element load, and the link lemma fixes every exit.
+    def edits(*codes):
+        found = [(f"{case} {old}", old, new) for site, case, old, new, _, _ in EDITS if site == INDEX and old in codes]
+        assert len(found) == len(codes)
+        return found
+
+    branches = [*edits("420351", "420451"), ("another kind", "420551", "420451")]
+    element = [("count instead of element", "41086a410810fd17", "41106a410810fd17")]
+    for goal, variants in (("StageChoice.machine", branches), ("StageMachine.reread", element),
+                           ("StageCode.linked", edits("10ed15420052", "42022102", "0c000b20020b"))):
+        reject_wasm(folder, record, variants, goal=goal, isolated=True)
 
 
 def check_member(folder):

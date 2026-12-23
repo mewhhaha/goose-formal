@@ -55,19 +55,31 @@ def prepare(+code: G.Expr,+pre: G.Expr,+body: G.Expr,+env: G.Env,
   %expand : {G.expand(G.If{pre,body,G.Abort{}},env) == G.If{_,G.expand(body,env),G.Abort{}} : G.Expr}
   {==}
 
+# Open the checked call with its program and value opaque.
+def opened(+code: G.Expr,+env: G.Env,+r: S.Value,ok: {G.eval(code,env,S.Exact{}) == r : S.Value}) ->
+  {G.execute(G.prepare(code,env),env,S.Exact{}) == r : S.Value}:
+  ok
+
+def admit(+pre: G.Expr,+body: G.Expr,+env: G.Env,+a: Bool,+r: S.Value,
+          check: {G.execute(pre,env,S.Exact{}) == S.bit(a) : S.Value},ok: {a == True{} : Bool},
+          done: {G.execute(body,env,S.Exact{}) == r : S.Value}) ->
+  {G.execute(G.If{pre,body,G.Abort{}},env,S.Exact{}) == r : S.Value}:
+  +w = G.execute(body,env,S.Exact{})
+  %Equal.sym(S.Value,G.execute(pre,env,S.Exact{}),S.bit(a),check) : {S.choose(_,w,S.Fault{}) == r : S.Value}
+  %Equal.sym(Bool,a,True{},ok) : {S.choose(S.bit(_),w,S.Fault{}) == r : S.Value}
+  done
+
 def evaluate(+pre: G.Expr,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+env: G.Env,
              need: {G.needs_expansion(guarded(pre),True{}) == True{} : Bool},
              expand: {G.expand(pre,F.input(xs,ys,i,env)) == pre : G.Expr},
              check: {G.execute(pre,F.input(xs,ys,i,env),S.Exact{}) == contract(xs,ys,i) : S.Value},
              +ok: {V.allowed(xs,ys,i) == True{} : Bool}) ->
   {G.eval(guarded(pre),F.input(xs,ys,i,env),S.Exact{}) == X.result(S.Exact{},xs,ys,i) : S.Value}:
-  +e = F.input(xs,ys,i,env)
-  +p : S.Policy = S.Exact{}
-  +r = X.result(p,xs,ys,i)
-  +w = G.execute(G.prepare(A.program(),e),e,p)
-  Scope.evaluate(guarded(pre),e,p,G.If{pre,G.prepare(A.program(),e),G.Abort{}},r,
-    prepare(guarded(pre),pre,A.program(),e,need,{==},expand,{==}),
-    (%Equal.sym(S.Value,G.execute(pre,e,p),contract(xs,ys,i),check) : {S.choose(_,w,S.Fault{}) == r : S.Value}
-     %Equal.sym(S.Value,contract(xs,ys,i),S.bit(V.allowed(xs,ys,i)),allowed(xs,ys,i)) : {S.choose(_,w,S.Fault{}) == r : S.Value}
-     %Equal.sym(Bool,V.allowed(xs,ys,i),True{},ok) : {S.choose(S.bit(_),w,S.Fault{}) == r : S.Value}
-     I.exact(xs,ys,i,env,ok)))
+  Scope.evaluate(guarded(pre),F.input(xs,ys,i,env),S.Exact{},
+    G.If{pre,G.prepare(A.program(),F.input(xs,ys,i,env)),G.Abort{}},X.result(S.Exact{},xs,ys,i),
+    prepare(guarded(pre),pre,A.program(),F.input(xs,ys,i,env),need,{==},expand,{==}),
+    admit(pre,G.prepare(A.program(),F.input(xs,ys,i,env)),F.input(xs,ys,i,env),V.allowed(xs,ys,i),
+      X.result(S.Exact{},xs,ys,i),
+      Equal.trans(S.Value,G.execute(pre,F.input(xs,ys,i,env),S.Exact{}),contract(xs,ys,i),S.bit(V.allowed(xs,ys,i)),
+        check,allowed(xs,ys,i)),ok,
+      opened(A.program(),F.input(xs,ys,i,env),X.result(S.Exact{},xs,ys,i),I.exact(xs,ys,i,env,ok))))

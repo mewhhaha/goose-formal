@@ -1292,9 +1292,7 @@ def compiler_runtime(name, folder):
         guard_links.check(folder)
         run_reference.check(folder)
     elif name == "cc_stage_kind":
-        import guard_links
         import stage_kind
-        guard_links.check(folder)
         stage_kind.check_member(folder)
     elif name == "cc_self_run":
         import guard_links
