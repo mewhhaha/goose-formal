@@ -1290,6 +1290,12 @@ def compiler_runtime(name, folder):
     elif name == "check_root_index":
         import root_writer
         root_writer.check(folder)
+    elif name in ("life_par_sr_set", "life_par_ss_set"):
+        import paged_writer
+        paged_writer.check(folder)
+    elif name == "life_par_set_wl_r2s":
+        import source_map
+        source_map.check(folder)
     elif name == "parse_find_ns_alias":
         import ns_alias
         ns_alias.check(folder)
