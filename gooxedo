@@ -228,7 +228,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "OperandRows.bend", "OperandDecision.bend", "OperandSource.bend",
                      "OperandSafety.bend", "OperandMachine.bend",
                      "NodeProjection.bend", "ListLinks.bend", "ArraySymbol.bend", "Parts.bend",
-                     "LebCall.bend", "Fields.bend", "FieldCalls.bend", "Octet.bend", "Immediate.bend",
+                     "LebCall.bend", "DecimalRun.bend", "DecimalCall.bend", "DecimalUnsigned.bend", "DecimalMinus.bend", "DecimalNumber.bend", "Fields.bend", "FieldCalls.bend", "Octet.bend", "Immediate.bend",
                      "ImmediateMachine.bend", "Memarg.bend", "MemargMachine.bend", "Arithmetic.bend",
                      "Residue.bend", "SignedOrder.bend", "SignedMath.bend",
                      "Threshold.bend", "Edges.bend", "Overflow.bend", "Positive.bend", "Sequence.bend",

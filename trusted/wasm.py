@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 
 from .capture import chain, leaves, nested_queries, projected_records, row
-from .layout import (PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
+from .layout import (APPEND_SIGNATURE, PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
                      initialized_output, output_imports, saves_page_mark, scan_binding)
 from .obligations import offset_cases
 
@@ -94,7 +94,7 @@ def short_negative(*groups):
     return f"Negative32{{[{low}], {groups[-1] - 64}n}}"
 
 
-def instruction(r, op, images=None, byte_result=False):
+def instruction(r, op, images=None, byte_result=False, runtime=False):
     if op in PLAIN:
         return PLAIN[op] + "{}"
     if op in INDEXED:
@@ -232,6 +232,10 @@ def instruction(r, op, images=None, byte_result=False):
         return "LoadS16{}"
     if op in (0x28, 0x36):
         align, offset = r.u32(), r.u32()
+        if runtime and op == 0x28 and align == 0 and offset < 128:
+            # The length of an inline field of a packed record. The
+            # model has no such buffer, so running this load is a fault.
+            return f"Unread{{{offset}n}}"
         expect(align == 2 and offset in (0, 4, 8, 12, 16, 20), "unsupported i32 field access")
         tag = "Load32" if op == 0x28 else "Store32"
         return f"{tag}{{{offset}n}}"
@@ -259,13 +263,13 @@ def frame_amount(lo, hi):
     return lo + hi * 128
 
 
-def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=False, cuts=None, *, entry=True):
+def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=False, cuts=None, *, entry=True, runtime=False):
     # In a value conditional, branches may target nested void blocks
     # without crossing the value-producing label.
     inner = None if local_depth is None else local_depth + 1
 
     def nested(stop, depth=inner):
-        return sequence(r, call, stop, depth, images, byte_result, cuts, entry=False)
+        return sequence(r, call, stop, depth, images, byte_result, cuts, entry=False, runtime=runtime)
 
     ops = []
     starts = []
@@ -341,7 +345,7 @@ def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=Fals
                 view = "Product64{}"
             else:
                 at = r.i
-                view = instruction(r, op, images, byte_result)
+                view = instruction(r, op, images, byte_result, runtime)
                 # Keep the original read and tee. Quote just the aligned
                 # positive two-byte constant and add as one checked step.
                 if (entry and op == 0x41 and len(ops) == 2 and ops[0] == "W.Step{W.ReadFrame{}"
@@ -532,12 +536,12 @@ class Body:
     split: EncodingSplit | EncodingChain | None = None
 
     @classmethod
-    def read(cls, reader, call, calls, images=None, byte_result=False):
+    def read(cls, reader, call, calls, images=None, byte_result=False, runtime=False):
         offset = reader.i
         instructions = reader.data[offset:]
         # Large inlined bodies can exhaust BendTT's per-definition fuel.
         cuts = [] if len(instructions) > 2048 else None
-        code = sequence(reader, call, images=images, byte_result=byte_result, cuts=cuts)
+        code = sequence(reader, call, images=images, byte_result=byte_result, cuts=cuts, runtime=runtime)
         reader.done()
         # A two-part proof repeats the trailing byte list in both halves.
         # Large nested blocks can exceed kernel fuel before 4 KiB.
@@ -950,6 +954,11 @@ def writer_space(ir, functions, index=0):
     """Fixed maximum over early exits, plus every possible slice length."""
     nodes, sizes = ir["nodes"], {}
     scratch = {b for f in functions for b in f.get("writer", {}).get("scratch_blocks", ())}
+    # A counted digit loop only fills its own array. Its append then
+    # copies at most the whole array.
+    fills = [x for f in functions for x in f.get("writer", {}).get("scratch_loops", ())]
+    suffixes = {x["append"]: x["bytes"] for x in fills}
+    fills = {x["loop"] for x in fills}
     limits = {f["root"]: f.get("writer", {}).get("loop_bound") for f in functions}
 
     def reservation(root):
@@ -965,12 +974,16 @@ def writer_space(ir, functions, index=0):
 
         def amount(stmt):
             expect(stmt["kind"] == 20, "expected writer call")
+            if stmt["id"] in suffixes:
+                return suffixes[stmt["id"]], []
             target = ir["symbols"][stmt["symbol"]]
             args = list(chain(nodes, stmt["first"]))
             if target["flags"] & 64:
                 ty = ir["types"][args[1]["type_id"]]
                 if ty["kind"] == 6:
                     return 0, [length_of(args[1])]
+                # For format this is the width of its integer in bits. No
+                # decimal text is longer.
                 return (1 if ty["id"] == 6 else ty["count"]), []
             added, used = reservation(target["node"])
             return added, [length_of(args[i]) for i in used]
@@ -990,7 +1003,7 @@ def writer_space(ir, functions, index=0):
             size = early = 0
             lengths = []
             for stmt in chain(nodes, nodes[body]["first"]):
-                if stmt["kind"] in (10, 36):
+                if stmt["kind"] in (10, 36) or stmt["id"] in fills:
                     continue
                 if stmt["kind"] == 27:
                     actions = list(chain(nodes, nodes[stmt["right"]]["first"]))
@@ -1175,7 +1188,9 @@ def decode(ir, captured, source, indices, module):
                     # signature even though there is no Goose AST.
                     runtime, sig, fields = module.body(j)
                     head = runtime.data[runtime.i:runtime.i + len(PAGE_PREFIX)]
-                    if not head.startswith((b"\x02\x40\x03\x40\x23\x0b", PAGE_PREFIX)):
+                    appends = (sig == APPEND_SIGNATURE and head.startswith(b"\x20\x00\x28\x02\x14")
+                               and any("G.SignedText{" in d for d in captured.definitions))
+                    if not (appends or head.startswith((b"\x02\x40\x03\x40\x23\x0b", PAGE_PREFIX))):
                         expect(captured.writer or captured.tables, f"unresolved call to function {j}")
                         return None
                     located[j] = runtime, {**fields, **helper_signature(sig)}
@@ -1185,7 +1200,9 @@ def decode(ir, captured, source, indices, module):
                 return arity
 
             literals = None if (captured.output or captured.trace is not None) and i != main else images
-            bodies[i] = Body.read(reader, call, calls, literals, i == main and captured.results in ([6], [8]))
+            appends = entry.get("name") == "$append"
+            bodies[i] = Body.read(reader, call, calls, None if appends else literals,
+                                  i == main and captured.results in ([6], [8]), appends)
             if i in nested:
                 # A nested leaf must refer to this body, never to the
                 # outer caller or to a different recursive query.

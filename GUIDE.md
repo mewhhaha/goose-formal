@@ -410,11 +410,11 @@ minimum. The meaning of `format` on an `i64` is `signed_digits` in
 [Semantics](src/Semantics.bend). It is part of the source semantics, not
 something these proofs derive.
 
-The plan also covers three small callers: a prefix with a number, the
-name of a type, and a cache field.
+Both also have [proofs of their compiled code](docs/wasm.md#decimal-writers),
+for a buffer with enough free space.
 
-These are source proofs. The plan does not claim anything about the
-compiled code.
+A separate plan covers three small callers: a prefix with a number, the
+name of a type, and a cache field. These three are source proofs only.
 
 ```sh
 s=../goose-to-wasm/selfhost

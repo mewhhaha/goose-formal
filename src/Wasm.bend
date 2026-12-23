@@ -39,6 +39,8 @@ type Instr is Data:
   Store32{offset: Nat}
   StoreByte{}
   DeadCall{index: Immediate}
+  # An unaligned load without a rule below. Running it is a fault.
+  Unread{offset: Nat}
   WriteBytes{index: Immediate}
   Pages{}
   Grow{}
@@ -913,6 +915,12 @@ def frame(state: State) -> Slot:
       Frame{top}
     case _:
       Unknown{}
+
+# An address in the current frame, or one past its last byte.
+def allocated(end: Nat, frame: Slot) -> Bool:
+  match frame:
+    case Frame{top}: Nat.is_le(end,top)
+    case _: False{}
 
 # The frame size determines the scratch slot for the current row.
 # Keep it fixed from the first column store through the copy.
@@ -1942,6 +1950,12 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls,Push{Flag{Nat.is_eq(x,0n)},s},state}
     case Select{} Push{Flag{b}, Push{no, Push{yes,+s}}}:
       Fork{b,Run{ls,Push{yes,s},state},Run{ls,Push{no,s},state}}
+    # A saved i64 argument is already the unsigned representative.
+    # Keep the quotient in the same form so a digit loop can repeat.
+    case DivU64{} Push{Long{+y}, Push{Wide{x},s}}:
+      Fork{Nat.is_eq(y,0n),Trap{},Run{ls,Push{Wide{Nat.div(x,y)},s},state}}
+    case RemU64{} Push{Long{+y}, Push{Wide{x},s}}:
+      Fork{Nat.is_eq(y,0n),Trap{},Run{ls,Push{Long{Nat.mod(x,y)},s},state}}
     case DivU64{} Push{Long{+y}, Push{Long{x},s}}:
       Fork{Nat.is_eq(y,0n),Trap{},Run{ls,Push{Long{S.unsigned_result(False{},x,y)},s},state}}
     case RemU64{} Push{Long{+y}, Push{Long{x},s}}:
@@ -2018,6 +2032,23 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     case Add32{} Push{Small{n}, Push{Frame{at}, s}}:
       +end = Nat.add(at, n)
       Fork{Nat.is_le(end, budget), Run{ls, Push{Frame{end}, s}, state}, Trap{}}
+    # A computed index must stay inside the frame that is already
+    # allocated. It does not need the budget for a new frame.
+    case Add32{} Push{Offset{n}, Push{Frame{at}, s}}:
+      +end = Nat.add(at, n)
+      +state = state
+      Fork{allocated(end,frame(state)), Run{ls, Push{Frame{end}, s}, state}, Trap{}}
+    # Text can be written from the end of a frame array to its front.
+    # Stores and copies check that an address is in the frame. The final
+    # difference of two addresses is the byte count.
+    case Sub32{} Push{Flag{True{}}, Push{Frame{1n+at}, s}}:
+      Run{ls, Push{Frame{at}, s}, state}
+    case Sub32{} Push{Frame{+b}, Push{Frame{+a}, s}}:
+      Fork{Nat.is_le(b,a), Run{ls, Push{Offset{Nat.sub(a,b)}, s}, state}, Trap{}}
+    case Add32{} Push{Small{n}, Push{Offset{x}, s}}:
+      Run{ls, Push{Offset{Nat.add(n,x)}, s}, state}
+    case StoreByte{} Push{Offset{x}, Push{Frame{at}, s}}:
+      write_bytes(Parcel{[B.low(8n,B.low(32n,x))]}, Frame{at}, ls, s, state)
     case Lt32{} Push{Frame{b}, Push{Frame{a}, s}}:
       Run{ls, Push{Flag{Nat.is_lt(a, b)}, s}, state}
     case Gt32{} Push{Ceiling{}, Push{Frame{at}, s}}:
@@ -2060,6 +2091,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Flag{Nat.is_eq(a,b)}, s}, state}
     case Ne64{} Push{Long{b}, Push{Wide{a}, s}}:
       Run{ls, Push{Flag{Nat.is_ne(a,b)}, s}, state}
+    case Le64{} Push{Long{b}, Push{Wide{a}, s}}:
+      Run{ls, Push{Flag{Nat.is_le(a,b)}, s}, state}
     case Ge64{} Push{Long{b}, Push{Wide{a}, s}}:
       Run{ls, Push{Flag{Nat.is_ge(a,b)}, s}, state}
     case Eq64{} Push{Limit{True{},63n}, Push{Limit{low,63n},s}}:
@@ -2480,6 +2513,12 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Long{S.bound_result(S.Plus{},64n,negative,bits,b)}, s}, state}
     case Sub64{} Push{Long{b}, Push{Limit{negative,bits}, s}}:
       Run{ls, Push{Long{S.bound_result(S.Minus{},64n,negative,bits,b)}, s}, state}
+    case Sub64{} Push{Wide{b}, Push{Long{a}, s}}:
+      Run{ls, Push{Wide{S.difference(64n,a,b)}, s}, state}
+    case Eqz64{} Push{Wide{x}, s}:
+      Run{ls, Push{Flag{Nat.is_eq(x,0n)}, s}, state}
+    case Add64{} Push{Wide{b}, Push{Long{a}, s}}:
+      Run{ls, Push{Wide{S.sum(64n,a,b)}, s}, state}
     case Add64{} Push{Long{b}, Push{Wide{a}, s}}:
       Run{ls, Push{Wide{S.sum(64n,a,b)}, s}, state}
     case Add64{} Push{SavedLength{by,i}, Push{Long{pos}, s}}:
@@ -3359,6 +3398,13 @@ def resume_locals(body: Code, ls: Locals) -> Locals:
       prefix(9n,ls)
     case Step{Get{i},Step{Const64{0n},Step{LeS64{},ops}}}:
       prefix(9n,ls)
+    # The signed form keeps the store address and the rest of the value.
+    case Step{Get{+i},Step{True32{},Step{Sub32{},ops}}}:
+      prefix(12n,ls)
+    # A digit loop tests its remaining value. Every other local it
+    # carries, such as the position and the array base, is lower.
+    case Step{Get{+i},Step{Const64{0n},Step{Le64{},ops}}}:
+      prefix(1n+i,ls)
     case Step{Get{i},Step{Get{+j},Step{Ge64{},Step{BrIf{1n},
          Step{Get{+base},Step{Get{k},Step{Wrap64{},ops}}}}}}}:
       prefix(counted_prefix(j,base),ls)
@@ -3432,18 +3478,19 @@ def empty_resolver(body: Code) -> Bool:
     case Block{Loop{Step{ReadAliases{},Step{Set{2n},Loop{Step{Get{2n},Step{Eqz32{},Step{BrIf{2n},rest}}},End{}}}},End{}},Step{Get{0n},End{}}}: True{}
     case _: False{}
 
-# This is the emitted counted byte initializer. After n iterations
+# These are the emitted counted byte initializers. After n iterations
 # the counter equals n, the last store address is base+n-1, and
 # the value temporary still contains zero. Only the empty alias path
-# through the pointer resolver can reach the stores here.
-def fill_repeat(ls: Locals,ok: Bool,i: Slot,limit: Slot,value: Slot,address: Slot,state: State) -> Flow:
-  match ok i limit value address state:
-    case True{} Flag{False{}} Offset{11n} Flag{False{}} Frame{+base}
-         Writing{sp,buf,ys,n,pos,cap,Area{+top,mem,Unknown{}}}:
-      +last : Nat = 10n+base
-      done : Locals = SetAt{11n,Offset{11n},SetAt{13n,Flag{False{}},SetAt{12n,Frame{last},ls}}}
-      area : Workspace = Area{top,put_bytes(zeros(11n),base,mem),Unknown{}}
-      Fork{Nat.is_lt(last,top),Jump{0n,done,Writing{sp,buf,ys,n,pos,cap,area}},Trap{}}
+# through the pointer resolver can reach the stores here. The indices
+# name the counter, store address and value temporary of each loop.
+def fill_repeat(+counter: Nat,+address: Nat,+temporary: Nat,ls: Locals,ok: Bool,i: Slot,limit: Slot,value: Slot,start: Slot,state: State) -> Flow:
+  match ok i limit value start state:
+    case True{} Flag{False{}} Offset{1n+(+n)} Flag{False{}} Frame{+base}
+         Writing{sp,buf,ys,len,pos,cap,Area{+top,mem,Unknown{}}}:
+      +last : Nat = Nat.add(n,base)
+      done : Locals = SetAt{counter,Offset{1n+n},SetAt{temporary,Flag{False{}},SetAt{address,Frame{last},ls}}}
+      area : Workspace = Area{top,put_bytes(zeros(1n+n),base,mem),Unknown{}}
+      Fork{Nat.is_lt(last,top),Jump{0n,done,Writing{sp,buf,ys,len,pos,cap,area}},Trap{}}
     case _ _ _ _ _ _: Trap{}
 
 def bounded(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
@@ -3454,7 +3501,14 @@ def bounded(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Na
          Step{Get{13n},Step{StoreByte{},Step{Get{11n},Step{True32{},Step{Add32{},
          Step{Set{11n},Step{Br{0n},End{}}}}}}}}}}}}}}}}}}}}}}}:
       +ls = ls
-      fill_repeat(ls,empty_resolver(resolver1),get(ls,11n),get(ls,9n),get(ls,10n),get(ls,8n),state)
+      fill_repeat(11n,12n,13n,ls,empty_resolver(resolver1),get(ls,11n),get(ls,9n),get(ls,10n),get(ls,8n),state)
+    case Step{Get{8n},Step{Get{6n},Step{Ge32{},Step{BrIf{1n},Step{Get{5n},
+         Step{Get{8n},Step{True32{},Step{Mul32{},Step{Add32{},Step{Set{9n},
+         Step{Get{7n},Step{Set{10n},Step{Get{9n},Step{True32{},Call{index1,2n,resolver1,
+         Step{Get{10n},Step{StoreByte{},Step{Get{8n},Step{True32{},Step{Add32{},
+         Step{Set{8n},Step{Br{0n},End{}}}}}}}}}}}}}}}}}}}}}}}:
+      +ls = ls
+      fill_repeat(8n,9n,10n,ls,empty_resolver(resolver1),get(ls,8n),get(ls,6n),get(ls,7n),get(ls,5n),state)
     # A signed range may start away from zero or have a negative
     # bound. Use the actual table budget and execute both comparisons.
     case Step{Get{i},Step{Get{+j},Step{GeS64{},ops}}}:
@@ -3467,6 +3521,14 @@ def bounded(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Na
     # Preserve the whole instruction sequence and charge every backedge.
     case Step{Get{i},Step{Large32{size},Call{index,2n,resolver,tail}}}:
       rounds(limit,Step{Get{i},Step{Large32{size},Call{index,2n,resolver,tail}}},Jump{0n,ls,state},m)
+    # An unsigned word has at most twenty decimal digits, and the
+    # last turn only leaves the loop. The usual ten rounds are raised
+    # to those 21. Any further backedge traps.
+    case Step{Get{i},Step{Const64{0n},Step{Le64{},rest}}}:
+      rounds(Nat.add(limit,11n),Step{Get{i},Step{Const64{0n},Step{Le64{},rest}}},Jump{0n,ls,state},m)
+    # The signed form stores before it tests, so 20 rounds would do.
+    case Step{Get{i},Step{True32{},Step{Sub32{},rest}}}:
+      rounds(Nat.add(limit,11n),Step{Get{i},Step{True32{},Step{Sub32{},rest}}},Jump{0n,ls,state},m)
     case Step{Get{i},Step{Const64{mask},rest}}:
       rounds(limit,Step{Get{i},Step{Const64{mask},rest}},Jump{0n,ls,state},m)
     case Step{Get{i},Step{False32{},Step{LtS32{},rest}}}:

@@ -113,6 +113,10 @@ def patches(name):
     else:
         yield ("narrow type for wide memory", rb"\x42\xfe(\x00\x21)", b"\x42\xff\\1", "wide")
         yield ("unknown type for narrow memory", rb"\x42\xff(\x00\x21)", b"\x42\xfd\\1", "narrow")
+    if name == "cg_resolver_body":
+        # Each width sets the mask and the shift in its own branch.
+        yield ("mask for 4 kB pages", rb"(\x42)\xff(\x1f\x21.\x42\x02\x21)", b"\\1\xfe\\2", "narrow")
+        yield ("shift for wide entries", rb"(\x42\xff\xff\x00\x21.\x42)\x03", b"\\1\x02", "wide")
     yield ("stack pointer restored from another local", rb"\x20(.)\x24\x00\x0b$",
            lambda m: bytes([0x20, m[1][0] + 1, 0x24, 0, 0x0b]), "narrow")
 
@@ -131,7 +135,8 @@ def optimized(folder):
                           r"\(.*\n(?:  .*\n)+", source, re.M)
     trace = (folder / "MachineTrace.bend").read_text()
     prologue, chunks, epilogue = proof_machine.split(source)
-    budget = f"{target['scratch_bytes']}n"
+    size = target["scratch_bytes"]
+    budget = f"{size}n" if size < 256 else f"W.number(W.Groups{{{size % 128}n, {size // 128}n}})"
 
     with tempfile.TemporaryDirectory() as tmp:
         case = Path(tmp)
@@ -185,14 +190,14 @@ def optimized(folder):
         # must be the reservation, even if a run could do with less. The
         # caller's frame alone must trap.
         rejects("short reservation", "frames", trace.replace(
-            f"{{{budget} == W.reservation", f"{{{target['scratch_bytes'] - 8}n == W.reservation"))
+            f"{{{budget} == W.reservation", f"{{{size - 8}n == W.reservation"))
         # Every one of those statements holds for the code that was compiled.
         status, report = check("|".join(goals), trace)
         assert status == 0, report[-600:]
         inputs = "inputs([9n]," + ("False{}," if flags else "") + "7777n)"
         text = (case / "Target.bend").read_text()
         outer = re.search(r"W\.Small32\{(\d+n)\}", proof_machine.body(prologue, ""))[1]
-        assert int(outer[:-1]) < target["scratch_bytes"]
+        assert int(outer[:-1]) < size
         try:
             proof_machine.simulate("bend", case, text, [prologue, *chunks], inputs, outer)
         except ValueError as exc:
