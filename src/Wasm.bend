@@ -807,6 +807,8 @@ def scalar(v: Slot) -> S.Value:
   match v:
     case Rows{ptr,stride,SliceAt{offset,cols},xs}:
       S.table(xs)
+    case Header{h,Rows{ptr,stride,SliceAt{offset,cols},xs}}:
+      S.table(xs)
     case Limit{True{}, 0n}:
       S.boundary(True{}, 0n)
     case Long{n}:
@@ -1101,6 +1103,8 @@ def inline_word(+i: Nat, addr: Slot, +normal: Slot, state: State) -> Slot:
 def current_cell(descriptor: Slot, i: Nat, at: Nat) -> Slot:
   match descriptor:
     case Rows{ptr,stride,SliceAt{offset,cols},xs}:
+      field(project(cols,S.row_at(xs,i)),at)
+    case Header{h,Rows{ptr,stride,SliceAt{offset,cols},xs}}:
       field(project(cols,S.row_at(xs,i)),at)
     case _: Unknown{}
 
@@ -1667,6 +1671,8 @@ def replace_slice(change: Slot, offset: Nat, ordinal: Nat, value: Slot, rest: Sl
   match change value:
     case Changed{i,k,x} Rows{ptr,stride,SliceAt{pos,columns},xs}:
       Entry{offset,ordinal,Rows{ptr,stride,SliceAt{pos,columns},S.replaced(xs,i,k,x)},rest}
+    case Changed{i,k,x} Header{h,Rows{ptr,stride,SliceAt{pos,columns},xs}}:
+      Entry{offset,ordinal,Header{h,Rows{ptr,stride,SliceAt{pos,columns},S.replaced(xs,i,k,x)}},rest}
     case _ _: Unknown{}
 
 def slice_change(v: Slot, width: Nat, at: Nat, i: Nat, layout: Slot) -> Slot:

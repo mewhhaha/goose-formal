@@ -439,6 +439,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
                           **({"edit_append": captured.edit_append} if captured.edit_append is not None else {}),
                           **({"trace": captured.trace} if captured.trace is not None else {}),
                           **({"resized": captured.resized} if captured.resized else {}),
+                          **({"rewrites": captured.rewrites} if captured.rewrites else {}),
                           **({"receiver": captured.receiver} if captured.receiver is not None else {}),
                           **({"projected": captured.projected} if captured.projected else {}),
                           **({"product": captured.product} if captured.product else {})},
@@ -777,6 +778,11 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 "Each array owns its pool, whose cursor is the end of its last element. "
                 "The cursor is at or above the pool floor. The remaining reservation holds every new element of "
                 "its own array and is within current memory of fewer than 65536 pages. Header alias tags are zero.")
+        elif captured.rewrites:
+            receipt["assumptions"].append(
+                "The exclusive receiver, the dynamic headers, their live payloads and scratch are pairwise disjoint. "
+                "The result is the receiver projected onto every updated table. "
+                "No table changes its length or moves. Earlier stores are visible to later loads.")
         elif captured.link == "chain":
             receipt["assumptions"].append(
                 "The exclusive receiver, table header, payload and scratch are disjoint. "

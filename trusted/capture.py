@@ -432,6 +432,11 @@ class Capture:
         return self.evidence["functions"][0].get("resized")
 
     @property
+    def rewrites(self):
+        """The tables of one record whose rows this function changes."""
+        return self.evidence["functions"][0].get("rewrites")
+
+    @property
     def slice_edit(self):
         return self.revision is not None and any(
             f["ordinal"] == self.revision and f.get("table", {}).get("mode") == "mutable"
@@ -1559,6 +1564,14 @@ class Projection:
                     require(len(references) == 1 and not entry["index"] and edited == set(grown)
                             and len(grown) == len(observed), "expected updates to enlarged arrays only")
                     entry["resized"] = grown
+                elif output not in self.pushes and None not in edited and len(keys) > 1:
+                    # Rows of several fixed-length lists change in turn. Each
+                    # field keeps its own rows, so no write can reach another.
+                    require(len(references) == 1 and not entry["index"] and len(tables) == len(observed)
+                            and keys == {f["ordinal"] for f in tables}
+                            and all(f["table"]["mode"] == "dynamic" for f in tables),
+                            "expected updates to separate dynamic tables only")
+                    entry["rewrites"] = sorted(keys)
                 else:
                     if output in self.pushes:
                         # The arena row and the fixed slice are disjoint. Only the
@@ -2305,12 +2318,67 @@ class Projection:
                 guard = self.term(n["left"], scope)
                 prefixes.append(f"G.If{{{guard}, {done},")
                 continue
+            elif n["kind"] == 28:
+                prefixes.extend(self.trailing_search(fn, n, scope, slot))
+                continue
             elif n["kind"] in (27, 36) and self.local_edit(n):
                 local, value = self.local_choice(n, scope, fn, linked=True)
             else:
                 local, value = slot, self.edit_action(n, scope, slot)
             prefixes.append(f"G.Let{{{local}n, {value},")
         return statements[-1:]
+
+    def trailing_search(self, fn, loop, scope, slot):
+        """Find a place in one linked list, keeping the index before it."""
+        def action(n, kind, op):
+            token = self.record(n)
+            require(n["kind"] == kind and n["type_id"] == 0 and token["text"] == op
+                    and n["coerced_type"] == n["captures"] == n["symbol"] == n["third"] == -1,
+                    "invalid list search")
+            return n
+
+        action(loop, 28, "while")
+        # A block has no text of its own beyond its brace.
+        block = action(row(self.nodes, loop["right"]), 11, "{")
+        steps = list(chain(self.nodes, block["first"]))
+        require(len(steps) == 2 and all(n["kind"] == 36 for n in steps), "expected two list search steps")
+        targets = []
+        for n in steps:
+            action(n, 36, "=")
+            name = row(self.nodes, n["left"])
+            require(name["kind"] == 17 and name["type_id"] == 5 and name["symbol"] in scope,
+                    "expected a local list index")
+            targets.append(self.bindings[name["symbol"]]["slot"])
+        previous, at = targets
+        limit = row(self.nodes, row(self.nodes, row(self.nodes, loop["left"])["right"])["right"])
+        require(limit["kind"] == 17 and limit["type_id"] == 5 and limit["symbol"] in scope, "expected a local search limit")
+        bound = self.bindings[limit["symbol"]]["slot"]
+        require(len({slot, previous, at, bound}) == 4, "list search aliases its limit")
+        condition = self.term(loop["left"], scope)
+        test = next((below for below, op in ((True, "SignedLt"), (False, "Ne"))
+                     if condition == (f"G.Binary{{S.And{{}}, G.Binary{{S.SignedGe{{}}, G.Name{{{at}n}}, G.Integer{{0n}}}}, "
+                                      f"G.Binary{{S.{op}{{}}, G.Name{{{at}n}}, G.Name{{{bound}n}}}}}}")), None)
+        require(test is not None, "expected a nonnegative list index and its limit")
+        assigned = [self.local_assign(n, scope) for n in steps]
+        access = row(self.nodes, steps[1]["right"])
+        require(access["kind"] == 21 and access["type_id"] == 5, "expected an i64 link")
+        tab, table = self.row_index(row(self.nodes, access["left"]), scope)
+        key = self.observe_column(access, table)
+        require(assigned == [(previous, f"G.Name{{{at}n}}"),
+                             (at, f"G.Column{{{tab}, G.Pair{{G.Name{{{at}n}}, G.Integer{{{key}n}}}}}}")],
+                "expected the link of the current row")
+        prefix = f"G.Member{{{slot}n, "
+        require(tab.startswith(prefix) and tab.endswith("n}"), "expected a list of the edited record")
+        field = tab[len(prefix):-2]
+        bound_field = [slot, int(field)]
+        entry = self.functions[fn["id"]]
+        require(entry.setdefault("walk", bound_field) == bound_field, "conflicting table walk bounds")
+        pair = len(self.bindings)
+        self.bindings[-1-loop["id"]] = {"slot": pair, "type": "effect", "owner": fn["id"],
+                                        "name": None, "node": loop["id"]}
+        value = f"G.Trail{{{slot}n, {field}n, {key}n, {test}{{}}, {bound}n, {previous}n, {at}n}}"
+        return [f"G.Let{{{pair}n, {value},", f"G.Let{{{previous}n, G.First{{G.Name{{{pair}n}}}},",
+                f"G.Let{{{at}n, G.Second{{G.Name{{{pair}n}}}},"]
 
     def edit_block(self, actions, scope, slot):
         require(actions, "empty record branch")
@@ -2432,7 +2500,7 @@ class Projection:
         if n["kind"] == 20:
             call = self.call(n, scope, results=[], effect=True)
             callee = self.functions[row(self.symbols, n["symbol"])["node"]]
-            require(callee.get("projected") and "resized" not in callee and not callee.get("guarded_push")
+            require(callee.get("projected") and not {"resized", "rewrites"} & callee.keys() and not callee.get("guarded_push")
                     and not callee.get("link"), "expected a record update call")
             args = list(chain(self.nodes, n["first"]))
             owner = record_output(callee)

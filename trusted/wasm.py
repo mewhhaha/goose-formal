@@ -607,7 +607,7 @@ class Target:
                         columns = f"W.Reserved{{{columns}}}"
                     elif table.get("grow"):
                         columns = f"W.Growable{{{field['offset']}n, {columns}}}"
-                    elif capture.slice_edit:
+                    elif capture.slice_edit or capture.rewrites:
                         columns = f"W.SliceAt{{{field['offset']}n, {columns}}}"
                     elif capture.revision is not None and field["ordinal"] != capture.revision:
                         columns = f"W.ReadOnly{{{columns}}}"

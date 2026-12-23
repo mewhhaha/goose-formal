@@ -820,6 +820,13 @@ def audit_inputs(kernel, signature, capture, function, target):
                               or len(capture["functions"]) != 1 or capture.get("globals") or receiver is not None
                               or any(k in root for k in ("link", "guarded_push", "emission", "row_argument", "walk"))):
         raise ValueError("invalid array enlargement profile")
+    rewrites = root.get("rewrites")
+    if "rewrites" in root and (not isinstance(rewrites, list) or len(rewrites) < 2 or not projected or root["results"]
+                               or revision is not None or resized is not None or receiver is not None
+                               or any(type(k) is not int for k in rewrites) or rewrites != sorted(set(rewrites))
+                               or len(capture["functions"]) != 1 or capture.get("globals")
+                               or any(k in root for k in ("link", "guarded_push", "emission", "row_argument", "edit_append"))):
+        raise ValueError("invalid update of several tables")
     if revision is not None and (type(revision) is not int or not projected or root["results"] not in ([], [1], [5])
                                  or link or ("walk" in root and not root["results"])
                                  or any(k in root for k in ("guarded_push", "emission", "row_argument"))):
@@ -872,6 +879,13 @@ def audit_inputs(kernel, signature, capture, function, target):
                 len(records) != 1 or records[0]["name"].startswith("const ") or len(grown) != len(fields)
                 or any(t not in TYPES or t == 12 for t in params[len(fields):]))):
             raise ValueError("invalid enlarged array layout")
+        if rewrites is not None and (
+                len(records) != 1 or records[0]["name"].startswith("const ")
+                or [f["ordinal"] for f in fields] != rewrites
+                or any(f.get("table", {}).get("mode") != "dynamic" or not f["table"].get("revise")
+                       or f["table"].get("append") for f in fields)
+                or any(t not in TYPES or t == 12 for t in params[len(fields):])):
+            raise ValueError("invalid layout of several updated tables")
         if link:
             table = fields[0].get("table", {}) if fields else {}
             if (len(groups[0][1]) != 1 or not table or root["params"][-1] != 5
@@ -949,6 +963,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             or signature.get("edit_append") != root.get("edit_append")
             or signature.get("trace") != trace or type(signature.get("trace")) is not type(trace)
             or signature.get("resized") != resized
+            or signature.get("rewrites") != rewrites
             or signature.get("receiver") != receiver or type(signature.get("receiver")) is not type(receiver)
             or signature.get("reference") != ref or signature["memory"] != memory
             or signature.get("product") != root.get("product")):
@@ -1023,7 +1038,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             raise ValueError("invalid conditional append target")
     for i, field in enumerate(fields):
         if table := field.get("table"):
-            if not root["results"] and not root.get("guarded_push") and not emission and not link and revision is None and resized is None:
+            if not root["results"] and not root.get("guarded_push") and not emission and not link and revision is None and resized is None and rewrites is None:
                 # The sole output is a scalar record. An observed table
                 # may only occur on a different, read-only record.
                 output = receiver if receiver is not None else writable[0]
@@ -1102,7 +1117,7 @@ def audit_inputs(kernel, signature, capture, function, target):
                     columns = constructor("Wasm_3a_Reserved", columns)
                 elif table.get("grow"):
                     columns = constructor("Wasm_3a_Growable", nat(field["offset"], 8191), columns)
-                elif slice_edit:
+                elif slice_edit or rewrites:
                     columns = constructor("Wasm_3a_SliceAt", nat(field["offset"], 8191), columns)
                 elif revision is not None and field["ordinal"] != revision:
                     columns = constructor("Wasm_3a_ReadOnly", columns)

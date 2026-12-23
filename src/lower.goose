@@ -4124,6 +4124,51 @@ fn writes_local(ir: IR, first: i64) -> bool {
 
 // A local captures the receiver version at the binding site. Each
 // subsequent write shadows only the receiver, preserving that snapshot.
+// Search one linked list with an index and its predecessor. The step moves
+// both, so a failed guard leaves the two rows around the wanted position.
+fn trail_step(c: Context, loop_node: Node, work: Work&, out: u8[>..]&) -> Binding, Binding {
+    let ir = c.ir;
+    let test = link_node(ir, loop_node.left, N_BINARY);
+    let ground = link_node(ir, test.left, N_BINARY);
+    let goal = link_node(ir, test.right, N_BINARY);
+    let body = link_node(ir, loop_node.right, N_BLOCK);
+    let save = link_node(ir, body.first, N_ASSIGN);
+    let step = link_node(ir, save.next, N_ASSIGN);
+    let previous = link_node(ir, save.left, N_NAME);
+    let at = link_node(ir, step.left, N_NAME);
+    let limit = link_node(ir, goal.right, N_NAME);
+    let zero = link_node(ir, ground.right, N_INTEGER);
+    if loop_node.ty != 0 || loop_node.coerced >= 0 || loop_node.third >= 0 || loop_node.symbol >= 0 ||
+       test.ty != BOOL || test.integer != 52 || test.symbol >= 0 ||
+       ground.ty != BOOL || ground.integer != 42 || ground.aux != I64 || ground.symbol >= 0 ||
+       goal.ty != BOOL || (goal.integer != 39 && goal.integer != 38) || goal.aux != I64 || goal.symbol >= 0 ||
+       zero.ty != I64 || zero.integer != 0 || save.integer != 36 || step.integer != 36 || step.next >= 0 ||
+       save.ty != 0 || step.ty != 0 || previous.symbol == at.symbol || limit.symbol == at.symbol ||
+       limit.symbol == previous.symbol || limit.ty != I64 ||
+       !counter(ir.nodes[ground.left], at.symbol, I64) || !counter(ir.nodes[goal.left], at.symbol, I64) ||
+       !counter(ir.nodes[save.right], at.symbol, I64) {
+        reject(ir, loop_node, "expected a list search with a trailing index");
+    }
+    let next = link_node(ir, step.right, N_MEMBER);
+    let row = link_node(ir, next.left, N_INDEX);
+    check_row(ir, row);
+    if next.ty != I64 || !counter(ir.nodes[row.right], at.symbol, I64) { reject(ir, next, "expected an i64 link"); }
+    let slot, field = table_member(c, ir.nodes[row.left], work);
+    if slot != c.cell { reject(ir, row, "expected a list of the edited record"); }
+    for name in [previous, at] {
+        let slot = latest(c.bindings, name.symbol);
+        let decl = if slot >= 0 { ir.symbols[name.symbol].declaration } else { -1 };
+        if decl < 0 || c.bindings[slot].ty != I64 || ir.nodes[decl].kind != N_VARIABLE ||
+           (ir.nodes[decl].flags & F_VAR) == 0 { reject(ir, name, "expected a mutable i64 index"); }
+    }
+    let bound = latest(c.bindings, limit.symbol);
+    if bound < 0 { reject(ir, limit, "expected a local search limit"); }
+    out.append(str("S.trail(S.member(v", slot, ", ", field, "n), ", column_key(ir, row, next), "n, ",
+                   if goal.integer == 39 { "True" } else { "False" }, "{}, v", bound,
+                   ", v", latest(c.bindings, previous.symbol), ", v", latest(c.bindings, at.symbol), ")"));
+    return Binding { previous.symbol, I64 }, Binding { at.symbol, I64 };
+}
+
 fn computed_edits(ir: IR, f: Node, first: i64, bs: Binding[>..]&, cell: i64,
                   work: Work&, out: u8[>..]&) -> bool {
     var id = first;
@@ -4156,6 +4201,16 @@ fn computed_edits(ir: IR, f: Node, first: i64, bs: Binding[>..]&, cell: i64,
             out.append(", ");
             returning_edits(ir, f, cell, bs, ir.nodes[n.right], work, out);
             out.append(", ");
+        } else if n.kind == N_WHILE {
+            let pair = bs.len;
+            out.append("S.bind(");
+            let previous, at = trail_step(c, n, work, out);
+            out.append(str(", +v", pair, " => S.bind(S.first(v", pair, "), +v", pair + 1,
+                           " => S.bind(S.second(v", pair, "), +v", pair + 2, " => "));
+            bs.push(Binding { -1, -1 });
+            bs.push(previous);
+            bs.push(at);
+            close += 2;
         } else if n.kind == N_VARIABLE || writes_local(ir, id) {
             out.append("S.bind(");
             var next = Binding { -1, -1 };

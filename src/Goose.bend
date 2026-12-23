@@ -37,6 +37,8 @@ type Expr is Data:
   GuardedRows{record: Nat, field: Nat, key: Nat, narrow: Bool, column: Nat, small: Bool, target: Nat, other: Nat, test: S.CheckChild, start: Expr}
   Chain{record: Nat, field: Nat, key: Nat, narrow: Bool, gate: S.Gate, start: Expr}
   Follow{record: Nat, field: Nat, key: Nat, narrow: Bool, gate: S.Gate, start: Expr}
+  # A search that keeps the index before the current one.
+  Trail{record: Nat, field: Nat, key: Nat, below: Bool, limit: Nat, previous: Nat, at: Nat}
   Walk{record: Nat, field: Nat, slot: Nat, test: Expr, stop: Expr, found: Expr, step: Expr, finish: Expr}
   Span{source: Nat, slot: Nat, stop: Expr, found: Expr, finish: Expr}
   Endpoint{left: Expr, right: Expr}
@@ -252,6 +254,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.check_path(execute(start,env,policy),S.member(lookup(env,record),field),key,narrow,gate)
     case Follow{record, field, key, narrow, gate, start}:
       S.path_end(execute(start,env,policy),S.member(lookup(env,record),field),key,narrow,gate)
+    case Trail{record, field, key, below, limit, previous, at}:
+      S.trail(S.member(lookup(env,record),field),key,below,lookup(env,limit),lookup(env,previous),lookup(env,at))
     case OpenTable{record, field, target, other}:
       S.open_table(S.member(lookup(env,record),field),S.member(lookup(env,target),other))
     case Earlier{record, field, key, narrow}:

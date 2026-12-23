@@ -1055,6 +1055,30 @@ def follow(n: Nat, +xs: List<&2,List<&2,Nat>>, +key: Nat, +narrow: Bool,
         within(Nat.is_lt(i,rows(xs)),Bool.pick(Value,follows(row_gate(gate),i,row),
           follow(k,xs,key,narrow,gate,link(narrow,cell(row,key))),word(i))))
 
+# Whether an ordered search has yet to reach its limit. The other form
+# looks for the limit itself.
+def ahead(below: Bool, +limit: Nat, +i: Nat) -> Bool:
+  Bool.and(Cmp.is_ge(Z.compare(i,0n)),
+    Bool.pick(Bool,below,Cmp.is_lt(Z.compare(i,limit)),Nat.is_ne(i,limit)))
+
+# Search a linked list with one index trailing behind. The answer is the
+# row before the stop and the stop itself, either of which can be
+# negative. A cycle or a missing row has no result.
+def trailing(n: Nat, +xs: List<&2,List<&2,Nat>>, +key: Nat, +below: Bool, +limit: Nat,
+             +previous: Nat, +i: Nat) -> Value:
+  match n:
+    case 0n: Fault{}
+    case 1n+k:
+      Bool.pick(Value,ahead(below,limit,i),
+        within(Nat.is_lt(i,rows(xs)),trailing(k,xs,key,below,limit,i,cell(row_at(xs,i),key))),
+        Good{Pair{Word{previous},Word{i}}})
+
+def trail(table: Value, key: Nat, below: Bool, limit: Value, previous: Value, start: Value) -> Value:
+  match table limit previous start:
+    case Good{Table{+xs}} Good{Word{x}} Good{Word{p}} Good{Word{i}}:
+      trailing(1n+rows(xs),xs,key,below,x,p,i)
+    case _ _ _ _: Fault{}
+
 def path_end(start: Value, table: Value, key: Nat, narrow: Bool, gate: Gate) -> Value:
   match start table:
     case Good{Word{i}} Good{Table{+xs}}:

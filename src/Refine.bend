@@ -699,6 +699,8 @@ def execute_simulation(e, env, m):
     case G.Follow{record, field, key, narrow, gate, start}:
       follow(G.execute(start,env,S.Exact{}),G.execute(start,env,S.Modulo{m}),
              S.member(G.lookup(env,record),field),key,narrow,gate,execute_simulation(start,env,m))
+    case G.Trail{record, field, key, below, limit, previous, at}:
+      refl(S.trail(S.member(G.lookup(env,record),field),key,below,G.lookup(env,limit),G.lookup(env,previous),G.lookup(env,at)))
     case G.OpenTable{record, field, target, other}:
       refl(S.open_table(S.member(G.lookup(env,record),field),S.member(G.lookup(env,target),other)))
     case G.Earlier{record, field, key, narrow}:
