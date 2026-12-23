@@ -1184,6 +1184,7 @@ def different_comparison(work, folder):
 
 
 def compiler_runtime(name, folder):
+    import after_walk
     import bitmap
     import control_words
     import events
@@ -1228,6 +1229,8 @@ def compiler_runtime(name, folder):
         row_search.check(folder)
     elif name in branch_walks.NAMES:
         branch_walks.check(folder)
+    elif name in after_walk.NAMES:
+        after_walk.check(folder)
     elif name == "token_ident_key":
         import ident_key
         ident_key.check(folder)
@@ -3960,6 +3963,8 @@ def library_checks(work):
 
 def writer_checks(work):
     writers(work)
+    import after_walk
+    after_walk.fixture(GOOSEW)
     checked_casts(work)
     import list_links
     list_links.fixture(work)

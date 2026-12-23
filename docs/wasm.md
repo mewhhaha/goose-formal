@@ -1747,6 +1747,16 @@ ID from the frame table, then switches to the descriptor at offset
 link load in the 53-byte exit rows. The number of exits determines
 the loop budget, regardless of how many frames there are.
 
+[The symbol lookup](../examples/tables/cursor-symbol/BACKEND.bend) and
+[the array type walk](../examples/tables/array-walk/BACKEND.bend) keep
+executing after the loop. Each failed loop test leaves a different set
+of cached table registers. The `stop` and `step` equalities run the
+code after the loop from each of those states, so the final reads use
+the cursor in local 3. The symbol lookup checks its bounds again. The
+array type walk only does so for its first kind test.
+[WalkFinish](../src/WalkFinish.bend) relates the captured continuation
+to the extracted model.
+
 ### Any finite number of visits
 
 The [machine proof](../src/PathMachine.bend) runs the recorded code

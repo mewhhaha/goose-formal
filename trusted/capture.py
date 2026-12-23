@@ -3649,7 +3649,7 @@ class Projection:
                 if second and second["kind"] == 10 and second["flags"] & 1:
                     return self.counting_loop(fn, n, second, next(pending, None), statements[-1], results, scope)
                 if second and second["kind"] == 28 and self.functions[fn["id"]].get("projected"):
-                    return self.walk(fn, n, second, statements[-1], results, scope)
+                    return self.walk(fn, n, second, [*pending, statements[-1]], results, scope)
                 prefixes.append(self.scan(fn, n, second, scope))
             elif n["kind"] == 10:
                 if n["type_id"] not in TYPES and row(self.types, n["type_id"])["kind"] in (7, 8):
@@ -4121,7 +4121,30 @@ class Projection:
                 return test, "G.Block{" + found + "}"
             wrappers.append((f"G.If{{{test}, ", ", G.Boolean{False{}}}"))
 
-    def branching_walk(self, fn, decl, loop, body, last, results, outer, slot, seed, test):
+    def walk_finish(self, fn, rest, results, scope):
+        """Leave the loop with its cursor in scope and run every later statement."""
+        if len(rest) == 1:
+            return self.returned(fn, rest[0], results, scope)
+        require(fn["id"] not in self.revising, "expected a read-only continuation after a table walk")
+        for item in rest[:-1]:
+            if item["kind"] == 27:
+                branch = row(self.nodes, item["right"])
+                require(item["third"] == item["coerced_type"] == item["captures"] == -1
+                        and branch["next"] == -1 and branch["first"] >= 0,
+                        "expected a returning guard after a table walk")
+                answer = row(self.nodes, branch["first"])
+                require(answer["kind"] == 33 and answer["next"] == -1,
+                        "expected a single return in a guard after a table walk")
+            else:
+                require(item["kind"] == 10 and not item["flags"] & (1 | (1 << 23)),
+                        "expected an immutable local after a table walk")
+        inside = []
+        result = self.statements(fn, rest, results, scope.copy(), inside, nested=True)
+        for step in reversed(inside):
+            result = f"{step} {result}}}"
+        return result
+
+    def branching_walk(self, fn, decl, loop, body, rest, results, outer, slot, seed, test):
         """Use ranked tail calls for a walk with several exits and scoped reads."""
         get = lambda i: row(self.nodes, i)
         entry = self.functions[fn["id"]]
@@ -4135,7 +4158,7 @@ class Projection:
                 and get(index["right"])["symbol"] == decl["symbol"], "expected row at the cursor")
         _, table = self.row_index(index, outer)
         root, field = self.walk_table(entry, table)
-        finish = self.returned(fn, last, results, outer)
+        finish = self.walk_finish(fn, rest, results, outer)
         seen = set()
 
         def jump(n):
@@ -4198,13 +4221,13 @@ class Projection:
         return (f"G.Let{{{slot}n, {seed}, G.Ranked{{{root}n, {field}n, {field}n, "
                 f"G.If{{{test}, {visit}, {finish}}}}}}}")
 
-    def walk(self, fn, decl, loop, last, results, scope):
+    def walk(self, fn, decl, loop, rest, results, scope):
         """One mutable cursor, an optional early return and a table link."""
         entry = self.functions[fn["id"]]
         get = lambda i: row(self.nodes, i)
         block = get(loop["right"])
         self.record(block)
-        require(len(results) == 1 and loop["next"] == last["id"]
+        require(len(results) == 1 and loop["next"] == rest[0]["id"]
                 and self.record(loop)["text"] == "while" and loop["type_id"] == 0
                 and loop["third"] == loop["coerced_type"] == loop["captures"] == -1
                 and block["kind"] == 11 and get(loop["left"])["type_id"] == 1
@@ -4226,7 +4249,8 @@ class Projection:
         test = self.term(loop["left"], scope)
         body = list(chain(self.nodes, block["first"]))
         if len(body) == 3 and body[0]["kind"] == 36 and body[0]["integer"] == 27:
-            return self.reverse_scan(fn, decl, body, last, results, scope, slot, seed, test)
+            require(len(rest) == 1, "expected a final return after a reverse scan")
+            return self.reverse_scan(fn, decl, body, rest[0], results, scope, slot, seed, test)
         # A first cursor load followed by several tests (or an alternate
         # exit) needs a continuation that stays inside the binding scope.
         if body and body[0]["kind"] == 10:
@@ -4238,11 +4262,11 @@ class Projection:
                         or guard["third"] >= 0 or child["kind"] == 34
                         or (child["kind"] == 27 and child["third"] >= 0)
                         or (change["kind"] == 36 and body[0]["type_id"] not in TYPES)):
-                    return self.branching_walk(fn, decl, loop, body, last, results, scope, slot, seed, test)
+                    return self.branching_walk(fn, decl, loop, body, rest, results, scope, slot, seed, test)
         if len(body) == 3 and body[0]["kind"] == 10 and body[0]["type_id"] not in TYPES:
             table, stop, found, step = self.row_walk(fn, decl, body, results, scope, slot)
             root, field = self.walk_table(entry, table)
-            finish = self.returned(fn, last, results, scope)
+            finish = self.walk_finish(fn, rest, results, scope)
             return (f"G.Let{{{slot}n, {seed}, G.Walk{{{root}n, {field}n, {slot}n, "
                     f"{test}, {stop}, {found}, {step}, {finish}}}}}")
         require(body, "expected a table link")
@@ -4290,7 +4314,7 @@ class Projection:
         require(index["kind"] == 22 and key["kind"] == 17 and key["symbol"] == decl["symbol"],
                 "expected a load indexed by the cursor")
         root, field = self.walk_table(entry, table)
-        finish = self.returned(fn, last, results, scope)
+        finish = self.walk_finish(fn, rest, results, scope)
         return (f"G.Let{{{slot}n, {seed}, G.Walk{{{root}n, {field}n, {slot}n, "
                 f"{test}, {stop}, {found}, {step}, {finish}}}}}")
 

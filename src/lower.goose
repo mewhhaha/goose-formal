@@ -2080,6 +2080,52 @@ fn emit_word_scan(c: Context, decl: Node, start: i64, close: i64, work: Work&, o
 // A terminal while follows a table link. A terminal loop may instead
 // load an integer at the cursor and use that local in its exit test.
 // In either form the table length is only an unrolling budget.
+// The answer or the guarded returns after a walk see the cursor at its
+// exit. Bind each local once, on the path that reaches it.
+fn emit_walk_finish(c: Context, first: i64, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    var locals: Binding[>..] = [];
+    locals.append(c.bindings);
+    var at = first;
+    var closers = 0;
+    var fuel = ir.nodes.len;
+    while at >= 0 && ir.nodes[at].kind != N_RETURN && fuel > 0 {
+        let item = ir.nodes[at];
+        let inner = Context { ir, locals, c.function, -1 };
+        if work.revising { reject(ir, item, "expected a read-only continuation after a walk"); }
+        if item.kind == N_VARIABLE {
+            if item.right < 0 || item.symbol < 0 || (item.flags & (F_VAR | F_MULTI)) != 0 ||
+               item.ty != ir.nodes[item.right].ty { reject(ir, item, "expected an immutable local after a walk"); }
+            out.append("S.bind(");
+            expr(inner, item.right, work, out);
+            out.append(str(", +v", locals.len, " => "));
+            locals.push(Binding { item.symbol, item.ty });
+        } else {
+            if item.kind != N_IF || item.ty != 0 || item.left < 0 || ir.nodes[item.left].ty != BOOL ||
+               item.third >= 0 || item.right < 0 || ir.nodes[item.right].kind != N_BLOCK {
+                reject(ir, item, "expected a returning guard after a walk");
+            }
+            let answer = ir.nodes[item.right].first;
+            if answer < 0 || ir.nodes[answer].kind != N_RETURN || ir.nodes[answer].next >= 0 {
+                reject(ir, item, "expected a single return in a guard after a walk");
+            }
+            out.append("S.choose(");
+            expr(inner, item.left, work, out);
+            out.append(", ");
+            emit_result(inner, answer, work, out);
+            out.append(", ");
+        }
+        closers += 1;
+        fuel -= 1;
+        at = item.next;
+    }
+    if at < 0 || ir.nodes[at].kind != N_RETURN || ir.nodes[at].next >= 0 {
+        reject(ir, c.function, "missing return after a walk");
+    }
+    emit_result(Context { ir, locals, c.function, -1 }, at, work, out);
+    for i in closers { out.push(')'); }
+}
+
 fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u8[>..]&) {
     let ir = c.ir;
     let test = ir.nodes[decl.next];
@@ -2224,7 +2270,7 @@ fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u
         // text for each pending branch after them, then pop on return.
         var code: u8[>..] = [];
         code.append(helper);
-        emit_result(active, test.next, work, code);
+        emit_walk_finish(active, test.next, work, code);
         let tail = WalkTail { decl.next, pos, helper.len, code.len };
         emit_walk_actions(ir, c.function, bindings, body, tail, code, -1, ir.nodes.len, work, out);
         out.append(", ");
@@ -2301,7 +2347,7 @@ fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u
     out.append("))");
     if guarded { out.push(')'); }
     out.append(", ");
-    if probe { out.append("S.Fault{}"); } else { emit_result(active, test.next, work, out); }
+    if probe { out.append("S.Fault{}"); } else { emit_walk_finish(active, test.next, work, out); }
     out.append(")\n\n");
     out.append(entry);
     out.append("\n\n");
