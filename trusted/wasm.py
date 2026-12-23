@@ -59,7 +59,7 @@ def locate(ir, function, source, indices, module):
 
 
 PLAIN = {
-    0x00: "Unreachable", 0x0f: "ReturnOne", 0x87: "ShrS64",
+    0x00: "Unreachable", 0x0f: "ReturnOne", 0x87: "ShrS64", 0x75: "ShrS32",
     0x1b: "Select", 0x80: "DivU64", 0x81: "RemS64", 0x82: "RemU64",
     0x1a: "Drop", 0x7a: "Ctz64", 0x7c: "Add64", 0x7e: "Mul64", 0x7f: "DivS64",
     0xbe: "From32", 0xbf: "From64", 0xbc: "To32", 0xbd: "To64", 0xb6: "Demote", 0xbb: "Promote",

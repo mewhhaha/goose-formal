@@ -1522,6 +1522,15 @@ def word_operators():
         word_ops.check(folder)
 
 
+def narrow_integers():
+    import integers
+    directory = ROOT / "examples/integers"
+    folders = batch(directory / "integers.goose", directory / "plan.json")
+    integers.conditions(folders["or_i32"])
+    for folder in folders.values():
+        integers.check(folder)
+
+
 # Each extra check consumes one compiler receipt. Keep serial order here and
 # schedule a check only alongside its own freshly checked receipt in CI.
 COMPILER_CASES = (
@@ -4094,7 +4103,8 @@ def core_checks(work):
 
 
 ARITHMETIC_CHECKS = (decimal_writer, unsigned_division, signed_products, decimal_digits, signed_division,
-                     bitmap_scans, local_updates, word_operators, signed_index, signed_math, automatic_conditions)
+                     bitmap_scans, local_updates, word_operators, narrow_integers, signed_index, signed_math,
+                     automatic_conditions)
 
 
 def arithmetic_check(name, work):
@@ -4102,7 +4112,7 @@ def arithmetic_check(name, work):
     os.environ["GOOXEDO_JOBS"] = "1"
     with phase("arithmetic", case=f"arithmetic_checks:{name}"):
         check = globals()[name]
-        check() if check is word_operators else check(work)
+        check() if check in (word_operators, narrow_integers) else check(work)
 
 
 def arithmetic_checks(work):
@@ -4114,7 +4124,7 @@ def arithmetic_checks(work):
     if jobs == 1:
         for check in ARITHMETIC_CHECKS:
             with phase("arithmetic", case=f"arithmetic_checks:{check.__name__}"):
-                check() if check is word_operators else check(work)
+                check() if check in (word_operators, narrow_integers) else check(work)
         return
     from concurrent.futures import ProcessPoolExecutor
     from multiprocessing import get_context
