@@ -1158,6 +1158,30 @@ reading of the source, and for 855 of them also all memory outside the
 frame. The [mutation checks](../tests/defer_body.py) change both walks,
 the copied entry, the skip and both answers.
 
+### A limit for each loop
+
+[`looped`](../src/Wasm.bend) runs a read-only query with any nesting and
+order of loops. The capture lists the loops in source order, each with
+the number of rounds that it may start. This number depends only on the
+inputs: one more than the rows of a table or the length of a slice, a
+literal of at most 65, or a sum of these. [`loops.py`](../trusted/loops.py)
+checks the list and writes the limits for the theorem. Decoding refuses a
+function whose compiled loops are nested or ordered in another way than
+the loops in the source.
+
+Every round is a copy of the loop body in a block that takes the place of
+the loop's label, as in `restarts`. Before each round the runner writes
+down the current value of every local and forgets the assignments that
+led to it, so that all rounds start from locals of the same form. A proof
+can then use one statement for any number of rounds that are left. A loop
+that needs more rounds than its limit traps, and so does a loop without a
+limit. A wrong limit therefore can only lose an answer.
+
+A called function can have limits of its own. The loops of other callees
+run under the rules for [other loops](#loops), as before.
+The [examples](../tests/loop_limits.py) run compiled nested, sequential
+and called loops and check that a limit with one round too few faults.
+
 ## Integer reads
 
 `make words` checks the compiled integer readers against a
