@@ -240,7 +240,7 @@ jobs:
   compiler:
     name: Compiler
     needs: [proven, readiness, compiler_parts]
-    if: &require_proofs always() && needs.proven.outputs.hit != 'true' && !(github.event_name == 'pull_request' && github.event.action != 'ready_for_review' && github.event.pull_request.draft == true)
+    if: &require_proofs ${{ !cancelled() && needs.proven.outputs.hit != 'true' && !(github.event_name == 'pull_request' && github.event.action != 'ready_for_review' && github.event.pull_request.draft == true) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env: *consumer
@@ -404,7 +404,7 @@ jobs:
 
   policy:
     name: PR verification policy
-    if: always() && github.event_name == 'pull_request'
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     needs: [feedback, readiness, compiler_parts, regression_parts, compiler, regression]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
