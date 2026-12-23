@@ -2047,6 +2047,11 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls,Push{Full32{B.low(32n,B.shift(B.low(5n,n),x))},s},state}
     case Shl32{} Push{Full32{n}, Push{Flag{b}, s}}:
       Run{ls,Push{Full32{B.low(32n,B.shift(B.low(5n,n),Bool.pick(Nat,b,1n,0n)))},s},state}
+    # A count that a branch chose from two constants stays small.
+    case Shl32{} Push{Small{n}, Push{Small{x}, s}}:
+      Run{ls,Push{Full32{B.low(32n,B.shift(B.low(5n,n),x))},s},state}
+    case Shl32{} Push{Small{n}, Push{Flag{b}, s}}:
+      Run{ls,Push{Full32{B.low(32n,B.shift(B.low(5n,n),Bool.pick(Nat,b,1n,0n)))},s},state}
     # Offset retains the original i64 magnitude for indexed accesses.
     # Here both wrapped operands feed a numeric instruction directly.
     case Shl32{} Push{Offset{n}, Push{Offset{x}, s}}:
