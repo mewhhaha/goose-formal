@@ -41,7 +41,7 @@ WRONG_SHAPE = {
 # branch still gives a well-typed program.
 SIGNED_BYTES = {
     "loop digit": ("rest % 10", "rest % 8"),
-    "one digit bound": ("value < 10 {", "value < 9 {"),
+    "one digit bound": ("value < 10 {", "value < 11 {"),
     "one digit sign": ("value >= 0 &&", "value >= -1 &&"),
     "two digit bound": ("value < 100 {", "value < 101 {"),
     "first of two": ("value / 10", "value / 8"),
@@ -59,7 +59,7 @@ SIGNED_SHAPE = {
         return;""", "out.append(digits[start..]);"),
     "effect after the scratch": ("""out.append(digits[start..]);
         return;""", "out.append(digits[start..]); out.push(48);\n        return;"),
-    "format another width": ("out.format(value);", "out.format(value as u64);"),
+    "format another width": ("out.format(value);", "let word = value as! u64; out.format(word);"),
     "format an expression": ("out.format(value);", "out.format(value + 1);"),
     "nonzero initializer": ("[0; 20]", "[1; 20]"),
 }

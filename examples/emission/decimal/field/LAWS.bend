@@ -3,6 +3,7 @@ import ./Model.bend as Model
 import ./Semantics.bend as S
 
 # A cache field is the tag, an equals sign, the number and a newline.
+# This holds for any natural x. An i64 argument is its 64-bit pattern.
 law emit:
   for +xs: List<&2,Nat>
   for +tag: List<&2,Nat>
