@@ -82,7 +82,7 @@ def agree(+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i:
 # Use raw selected words for both nested invocations. Only the public
 # id is narrowed by the entry ABI.
 def scan_model(xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>) -> D.Call():
-  +v => N.model(P.input(xs,ys),v)
+  +v => N.guard_model(P.input(xs,ys),v)
 
 def inner_model(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
   {M.callee0(P.input(xs,ys),S.word(i)) == R.result(S.Exact{},xs,ys,i) : S.Value}:
