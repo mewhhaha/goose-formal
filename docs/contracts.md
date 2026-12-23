@@ -940,8 +940,9 @@ The 411-root compiler plan still needs full CI on the proposed merge.
 
 [`cc_run_reference`](../examples/memo/run_reference/conditions.json)
 (`codegen_c_storage.goose:130`, root 713264, Wasm index 2802) joins
-`cc_self_run` and `cc_self_relative_image`. Only `cc_stage_kind` (639234)
-decoded without a receipt. The other 22 roots still have projection
+`cc_self_run` and `cc_self_relative_image`. At that revision only
+`cc_stage_kind` (639234) decoded without a receipt. It now has a [full
+proof](#the-remaining-decoded-caller-in-159). The other 22 roots still have projection
 gaps. The whole-tree Python surveys of the base and checkpoint were
 byte-identical, including diagnostics, at **418/2,803** projected roots.
 The previously reported recursive query binding gap for
@@ -1001,6 +1002,26 @@ of break, wrong memo read and stale setter flag.
 
 ### The remaining decoded caller in #159
 
+[`cc_stage_kind`](../examples/memo/stage_kind/conditions.json) is in the
+compiler plan. It answers 1 for a grow or grow-shrink array whose
+element has size class 0 and holds no pointer into itself, 2 for a value
+image and 0 otherwise. The laws cover every key, table size and memo
+state. The entry condition is the one the stage test below spells out
+from the existing call contracts.
+
+| Step | Proof |
+| --- | --- |
+| Rule | [StageRule](../src/StageRule.bend) states the answer and the revised rows |
+| Model and source | [StageModel](../src/StageModel.bend) and [StageSource](../src/StageSource.bend) equate both with the rule |
+| Calls and totality | [StageCalls](../src/StageCalls.bend) and [StageTotal](../src/StageTotal.bend) discharge all four call conditions on the returned rows |
+| Linked caller | [StageCode](../src/StageCode.bend) rebuilds the code around its three calls and bounds the scratch frame |
+| Wasm | [StageChoice](../src/StageChoice.bend) follows every branch and [StageExecution](../src/StageExecution.bend) replaces each call by its reply |
+
+`Target.execution` holds at any depth, visit count and memory modulus.
+`tests/check.py` rejects changed selections, keys, bindings, conditions
+and re-encoded branches on each member receipt. It also runs 31 cases
+twice and fourteen altered copies.
+
 The optional [stage test](../tests/stage_kind.py) checks the selected
 extractor against the recorded digest and uses both modules above. Supply
 the ordinary group directory, its recorded manifest hash and the
@@ -1017,7 +1038,7 @@ Record each manifest SHA-256 when generated. The wtime survey requires
 `--replay` for a module. Supplying only raw IR, statistics and Wasm can
 show projections but gives no receipt credit. The following opt-in test
 checks mixed inputs, default receipt reporting, current wtime group replay
-and both stage checks. The stage witnesses give no whole-caller receipt.
+and both stage checks. The stage witnesses give no receipt themselves.
 
 ```sh
 python3 tests/extractor_receipts.py \
@@ -1036,7 +1057,7 @@ and links, 31 runtime cases twice per profile and fourteen altered copies
 per profile. Forwarding the parent instead of the element inside
 `cc_self_run` moves the false memo write while preserving the answer.
 
-[StageFrame](../tests/StageFrame.bend) proves a successful self query
+[StageFrame](../src/StageFrame.bend) proves a successful self query
 preserves the row count and all cells except columns 24 and 25. This
 transports ranked layout to the selected element after a false reply.
 [StageKind](../tests/StageKind.bend) proves the linked branch structure
@@ -1059,8 +1080,8 @@ For the fixed array at key 1, `fixed_miss` starts with tag 1 and flags
 the size and self replies and the integer at key 0. On the returned
 table, `fixed_hit` reads that cached false reply and leaves both rows
 unchanged. Both calls return 0. The runtime test repeats this sequence
-on each profile. The two functional witnesses do not prove framed
-execution of the image miss or the false fallback.
+on each profile. The two functional witnesses do not check framed
+execution of the image miss or the false fallback. The general proof does.
 
 `cut` isolates the `If32` after `cc_self_run` in the linked branch.
 Given the input locals, a live row and a resumed false reply, `reread`
@@ -1127,9 +1148,9 @@ In the runtime control, changing only flags 8 to 4 returns 0. Altering
 the linked memo comparison or the caller's success constant on the
 original input also returns 0. Neither altered encoding passes audit.
 
-**No new receipt.** Other size outcomes, image misses and negative
-image replies still need framed proofs. Universal source, call and
-machine laws remain open. The group and compiler plan are unchanged.
+These witnesses pin selected results and give no receipt. The general
+laws in `examples/memo/stage_kind` cover every other size outcome, image
+miss and negative image reply.
 
 ### Conditional execution of the other guarded loops
 

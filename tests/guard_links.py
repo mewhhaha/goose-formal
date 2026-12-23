@@ -13,7 +13,7 @@ from trusted.layout import audit_layout
 def check(path):
     folder = path if path.is_dir() else path.parent
     record = json.loads((folder / "receipt.json").read_bytes())
-    assert record["function"] in ("cc_self_relative_image", "cc_self_run", "cc_run_reference")
+    assert record["function"] in ("cc_self_relative_image", "cc_self_run", "cc_run_reference", "cc_stage_kind")
     assert record["verdict"] == kernel.VERDICT
 
     def artifact(name):

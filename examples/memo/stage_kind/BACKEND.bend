@@ -7,18 +7,36 @@ import ./GuardScanExecution.bend as Scan
 import ./PROOF.bend as Source
 import ./RunMachine.bend as Self
 import ./RunMachineCode.bend as M
+import ./RunRule.bend as U
 import ./Semantics.bend as S
 import ./SizeCode.bend as V
 import ./SizeReturn.bend as R
 import ./StageCode.bend as B
 import ./StageExecution.bend as Run
+import ./StageMachine.bend as N
 import ./StageOutput.bend as Output
 import ./StageRule.bend as Rule
 import ./Target.bend as Target
 import ./Wasm.bend as W
 
-# The element of the selected row starts the guarded scan. The size
-# query after a false reply and the image query use the same schedule.
+# The element of the selected row starts the guarded scan. A false
+# reply is followed by the size query on the rows that it returned.
+def grow(+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: Nat,+m: Nat,+both: Bool,+image: W.Code) ->
+  {R.finish(N.grown(V.linked(1n+S.rows(R.initial(a)),1n+S.rows(xs)),image,
+     W.resume(M.child(M.whole(C.whole(C.size(1n+S.rows(R.initial(a)),1n+S.rows(xs)))),
+       R.owner(a,xs),i,R.initial(a),m,1n+S.rows(xs)),
+       N.ready(both,R.owner(a,xs),i,S.cell(S.row_at(R.initial(a),i),0n))),m,1n+S.rows(xs))) ==
+   N.end(Rule.after(S.Modulo{m},xs,i,U.run(S.Modulo{m},xs,R.initial(a),i))) : W.Flow}:
+  +j = S.cell(S.row_at(R.initial(a),i),1n)
+  +scan = C.whole(C.size(1n+S.rows(R.initial(a)),1n+S.rows(xs)))
+  Run.grow(V.linked(1n+S.rows(R.initial(a)),1n+S.rows(xs)),image,
+    M.child(M.whole(scan),R.owner(a,xs),i,R.initial(a),m,1n+S.rows(xs)),
+    a,xs,i,S.cell(S.row_at(R.initial(a),i),0n),both,m,
+    Self.nested(scan,a,xs,i,m,Scan.execute(a,xs,j,m,False{},W.BaseLocals{},Loop.loop(a,xs,j,m))),
+    +zs => +k => length => Run.size(a,xs,zs,k,m,False{},W.BaseLocals{},length))
+
+# The two array modes differ in their locals. The image query uses the
+# same schedule as both of them.
 def project(+raw: W.Code,+ls: W.Locals,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: Nat,+m: Nat,
             same: {raw == Target.code() : W.Code},args: {ls == M.params(R.owner(a,xs),i) : W.Locals}) ->
   {W.walk_framed(W.embedded(raw,Target.queries(),1n+S.rows(R.initial(a)),1n+S.rows(xs)),
@@ -28,7 +46,6 @@ def project(+raw: W.Code,+ls: W.Locals,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: 
   +d : Nat = 1n+S.rows(ys)
   +n : Nat = 1n+S.rows(xs)
   +r = Rule.run(S.Modulo{m},xs,ys,i)
-  +j = S.cell(S.row_at(ys,i),1n)
   +scan = C.whole(C.size(d,n))
   +image = B.image(d,n)
   %Equal.sym(W.Code,raw,Target.code(),same) :
@@ -36,9 +53,8 @@ def project(+raw: W.Code,+ls: W.Locals,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: 
       S.put(4n,S.table(xs),S.put(5n,S.table(ys),S.blank())),xs) == Rule.result(S.Modulo{m},xs,ys,i) : S.Value}
   Output.active(W.embedded(Target.code(),Target.queries(),d,n),B.whole(M.whole(scan),V.linked(d,n),image),ls,
     M.params(R.owner(a,xs),i),m,xs,ys,r,B.linked(d,n),args,B.budget(d,n),
-    Run.execute(M.whole(scan),image,a,xs,i,m,
-      Self.nested(scan,a,xs,i,m,Scan.execute(a,xs,j,m,False{},W.BaseLocals{},Loop.loop(a,xs,j,m))),
-      Run.image(a,xs,i,m,False{},W.BaseLocals{})))
+    Run.execute(M.whole(scan),V.linked(d,n),image,a,xs,i,m,
+      grow(a,xs,i,m,False{},image),grow(a,xs,i,m,True{},image),Run.image(a,xs,i,m,False{},W.BaseLocals{})))
 
 # Compare the input frame before unfolding the linked code and schedule.
 def at(+raw: W.Code,+ls: W.Locals,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+m: Nat,

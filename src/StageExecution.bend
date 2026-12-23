@@ -25,25 +25,47 @@ import ./StageMachine.bend as N
 import ./StageRule.bend as Rule
 import ./Wasm.bend as W
 
+# Keep the linked body abstract while its limit and its equality change.
+def carry(+code: W.Code,+body: W.Code,+entry: W.Flow,+m: Nat,+n: Nat,+out: W.Flow,
+          same: {code == body : W.Code},fixed: {Q.quote(code) == code : W.Code},
+          ok: {R.finish(W.exec(body,entry,m)) == out : W.Flow}) ->
+  {R.finish(W.limited(code,entry,m,n)) == out : W.Flow}:
+  %Equal.sym(W.Flow,W.limited(code,entry,m,n),W.exec(code,entry,m),Q.same(code,entry,m,n,fixed)) : {R.finish(_) == out : W.Flow}
+  %Equal.sym(W.Code,code,body,same) : {R.finish(W.exec(_,entry,m)) == out : W.Flow}
+  ok
+
 # The size query starts on revised rows. Their count is unchanged, so
 # the caller's linked schedule is still the one the rule describes.
-def size(+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+zs: List<&2,List<&2,Nat>>,+j: Nat,+m: Nat,
+def counted(+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+zs: List<&2,List<&2,Nat>>,+j: Nat,+m: Nat,
+            length: {S.rows(zs) == S.rows(R.initial(a)) : Nat}) ->
+  {D.run(S.schedule(1n+S.rows(R.initial(a)),1n+S.rows(xs)),S.Modulo{m},xs,zs,D.At{j},D.Class0{}) ==
+   X.classify(xs,zs,j,S.Modulo{m}) : D.Reply}:
+  %length : {D.run(S.schedule(1n+_,1n+S.rows(xs)),S.Modulo{m},xs,zs,D.At{j},D.Class0{}) ==
+    X.classify(xs,zs,j,S.Modulo{m}) : D.Reply}
+  {==}
+
+def size(+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+zs: List<&2,List<&2,Nat>>,+j: Nat,+m: Nat,+top: Bool,+ls: W.Locals,
          +length: {S.rows(zs) == S.rows(R.initial(a)) : Nat}) ->
-  {R.finish(M.child(V.linked(1n+S.rows(R.initial(a)),1n+S.rows(xs)),R.owner(a,xs),j,zs,m,1n+S.rows(xs))) ==
+  {R.finish(W.limited(V.linked(1n+S.rows(R.initial(a)),1n+S.rows(xs)),
+     R.start(K.params(top,R.owner(a,xs),j,ls),zs),m,1n+S.rows(xs))) ==
    R.end(X.classify(xs,zs,j,S.Modulo{m})) : W.Flow}:
-  +d : Nat = 1n+S.rows(R.initial(a))
-  +n : Nat = 1n+S.rows(xs)
-  +s = S.schedule(d,n)
-  +code = V.linked(d,n)
-  +entry = R.start(K.params(False{},R.owner(a,xs),j,W.BaseLocals{}),zs)
-  %Equal.sym(Nat,S.rows(zs),S.rows(R.initial(a)),length) :
-    {R.finish(W.limited(code,entry,m,n)) ==
-     R.end(D.run(S.schedule(1n+_,n),S.Modulo{m},xs,zs,D.At{j},D.Class0{})) : W.Flow}
-  %Equal.sym(W.Flow,W.limited(code,entry,m,n),W.exec(code,entry,m),Q.same(code,entry,m,n,C.linked_fixed(d,n))) :
-    {R.finish(_) == R.end(D.run(s,S.Modulo{m},xs,zs,D.At{j},D.Class0{})) : W.Flow}
-  %V.schedule(d,n) :
-    {R.finish(W.exec(_,entry,m)) == R.end(D.run(s,S.Modulo{m},xs,zs,D.At{j},D.Class0{})) : W.Flow}
-  Size.induction(s,True{},a,xs,m,P.schedule(d,n))(zs,j,False{},W.BaseLocals{},length)
+  %counted(a,xs,zs,j,m,length) :
+    {R.finish(W.limited(V.linked(1n+S.rows(R.initial(a)),1n+S.rows(xs)),
+       R.start(K.params(top,R.owner(a,xs),j,ls),zs),m,1n+S.rows(xs))) == R.end(_) : W.Flow}
+  carry(V.linked(1n+S.rows(R.initial(a)),1n+S.rows(xs)),V.code(S.schedule(1n+S.rows(R.initial(a)),1n+S.rows(xs))),
+    R.start(K.params(top,R.owner(a,xs),j,ls),zs),m,1n+S.rows(xs),
+    R.end(D.run(S.schedule(1n+S.rows(R.initial(a)),1n+S.rows(xs)),S.Modulo{m},xs,zs,D.At{j},D.Class0{})),
+    Equal.sym(W.Code,V.code(S.schedule(1n+S.rows(R.initial(a)),1n+S.rows(xs))),
+      V.linked(1n+S.rows(R.initial(a)),1n+S.rows(xs)),V.schedule(1n+S.rows(R.initial(a)),1n+S.rows(xs))),
+    C.linked_fixed(1n+S.rows(R.initial(a)),1n+S.rows(xs)),
+    Size.induction(S.schedule(1n+S.rows(R.initial(a)),1n+S.rows(xs)),True{},a,xs,m,
+      P.schedule(1n+S.rows(R.initial(a)),1n+S.rows(xs)))(zs,j,top,ls,length))
+
+# The linked size query, stated for any body that answers it.
+def Sizes(+code: W.Code,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+m: Nat) -> Type:
+  @+zs: List<&2,List<&2,Nat>> -> @+j: Nat -> @length: {S.rows(zs) == S.rows(R.initial(a)) : Nat} ->
+    {R.finish(W.limited(code,R.start(K.params(False{},R.owner(a,xs),j,W.BaseLocals{}),zs),m,1n+S.rows(xs))) ==
+     R.end(X.classify(xs,zs,j,S.Modulo{m})) : W.Flow}
 
 def load(+order: Cmp,+r: D.Reply) ->
   {M.load(Cmp.is_ge(order),Cmp.is_lt(order),N.end(Rule.graded(r))) ==
@@ -53,15 +75,14 @@ def load(+order: Cmp,+r: D.Reply) ->
     case EQ{}: {==}
     case GT{}: {==}
 
-def false(+image: W.Code,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+zs: List<&2,List<&2,Nat>>,+i: Nat,+k: Nat,
-          +both: Bool,+m: Nat,+length: {S.rows(zs) == S.rows(R.initial(a)) : Nat}) ->
-  {R.finish(N.grown(V.linked(1n+S.rows(R.initial(a)),1n+S.rows(xs)),image,
+def false(+code: W.Code,+image: W.Code,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+zs: List<&2,List<&2,Nat>>,+i: Nat,+k: Nat,
+          +both: Bool,+m: Nat,+length: {S.rows(zs) == S.rows(R.initial(a)) : Nat},sizes: Sizes(code,a,xs,m)) ->
+  {R.finish(N.grown(code,image,
      R.bind(Pub.end(X.Flagged{False{},zs}),N.ready(both,R.owner(a,xs),i,k)),m,1n+S.rows(xs))) ==
    N.end(Rule.graded(Rule.element(S.Modulo{m},xs,zs,i))) : W.Flow}:
   +ys = R.initial(a)
   +p = R.owner(a,xs)
   +n : Nat = 1n+S.rows(xs)
-  +code = V.linked(1n+S.rows(ys),n)
   +j = S.cell(S.row_at(zs,i),1n)
   +ls = N.ready(both,p,i,k)
   +f = M.child(code,p,j,zs,m,n)
@@ -73,46 +94,36 @@ def false(+image: W.Code,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+zs: List<&2,List<
     {whole == N.end(Rule.graded(Bool.pick(D.Reply,Nat.is_lt(i,_),r,D.Failed{}))) : W.Flow}
   %Equal.sym(W.Flow,whole,M.load(Cmp.is_ge(o),Cmp.is_lt(o),inner),N.reread(code,image,a,xs,zs,i,k,both,m,n)) :
     {_ == N.end(Rule.graded(Bool.pick(D.Reply,Cmp.is_lt(o),r,D.Failed{}))) : W.Flow}
-  %Equal.sym(W.Flow,inner,N.end(Rule.graded(r)),N.measure(image,f,N.again(p,ls),m,n,r,size(a,xs,zs,j,m,length))) :
+  %Equal.sym(W.Flow,inner,N.end(Rule.graded(r)),N.measure(image,f,N.again(p,ls),m,n,r,sizes(zs,j,length))) :
     {M.load(Cmp.is_ge(o),Cmp.is_lt(o),_) ==
      N.end(Rule.graded(Bool.pick(D.Reply,Cmp.is_lt(o),r,D.Failed{}))) : W.Flow}
   load(o,r)
 
 # A false self reply fixes the row count needed by the next query.
-def reply(+image: W.Code,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: Nat,+k: Nat,+both: Bool,+m: Nat,+r: X.Reply,
-          same: {Self.run(S.Modulo{m},xs,R.initial(a),i) == r : X.Reply}) ->
-  {R.finish(N.grown(V.linked(1n+S.rows(R.initial(a)),1n+S.rows(xs)),image,
+def reply(+code: W.Code,+image: W.Code,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: Nat,+k: Nat,+both: Bool,+m: Nat,+r: X.Reply,
+          same: {Self.run(S.Modulo{m},xs,R.initial(a),i) == r : X.Reply},sizes: Sizes(code,a,xs,m)) ->
+  {R.finish(N.grown(code,image,
      R.bind(Pub.end(r),N.ready(both,R.owner(a,xs),i,k)),m,1n+S.rows(xs))) ==
    N.end(Rule.after(S.Modulo{m},xs,i,r)) : W.Flow}:
   match r:
     case X.Failed{}: {==}
     case X.Flagged{True{},zs}: {==}
     case X.Flagged{False{},+zs}:
-      false(image,a,xs,zs,i,k,both,m,
-        Keep.stable(S.Modulo{m},xs,R.initial(a),i,zs,False{},same)(Frame.Count{},{==}))
+      false(code,image,a,xs,zs,i,k,both,m,
+        Keep.stable(S.Modulo{m},xs,R.initial(a),i,zs,False{},same)(Frame.Count{},{==}),sizes)
 
-def grow(+image: W.Code,+f: W.Flow,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: Nat,+k: Nat,+both: Bool,+m: Nat,
-         ok: {R.finish(f) == Pub.end(Self.run(S.Modulo{m},xs,R.initial(a),i)) : W.Flow}) ->
-  {R.finish(N.grown(V.linked(1n+S.rows(R.initial(a)),1n+S.rows(xs)),image,
+def grow(+code: W.Code,+image: W.Code,+f: W.Flow,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: Nat,+k: Nat,+both: Bool,+m: Nat,
+         ok: {R.finish(f) == Pub.end(Self.run(S.Modulo{m},xs,R.initial(a),i)) : W.Flow},sizes: Sizes(code,a,xs,m)) ->
+  {R.finish(N.grown(code,image,
      W.resume(f,N.ready(both,R.owner(a,xs),i,k)),m,1n+S.rows(xs))) ==
    N.end(Rule.after(S.Modulo{m},xs,i,Self.run(S.Modulo{m},xs,R.initial(a),i))) : W.Flow}:
   +n : Nat = 1n+S.rows(xs)
-  +code = V.linked(1n+S.rows(R.initial(a)),n)
   +r = Self.run(S.Modulo{m},xs,R.initial(a),i)
   +ls = N.ready(both,R.owner(a,xs),i,k)
   +g = R.bind(Pub.end(r),ls)
   R.use(N.grown(code,image,W.resume(f,ls),m,n),N.grown(code,image,g,m,n),N.end(Rule.after(S.Modulo{m},xs,i,r)),
     N.grow_path(code,image,W.resume(f,ls),g,m,n,N.resumed(f,ls,r,ok)),
-    reply(image,a,xs,i,k,both,m,r,{==}))
-
-# Keep the linked body abstract while its limit and its equality change.
-def carry(+code: W.Code,+body: W.Code,+entry: W.Flow,+m: Nat,+n: Nat,+out: W.Flow,
-          same: {code == body : W.Code},fixed: {Q.quote(code) == code : W.Code},
-          ok: {R.finish(W.exec(body,entry,m)) == out : W.Flow}) ->
-  {R.finish(W.limited(code,entry,m,n)) == out : W.Flow}:
-  %Equal.sym(W.Flow,W.limited(code,entry,m,n),W.exec(code,entry,m),Q.same(code,entry,m,n,fixed)) : {R.finish(_) == out : W.Flow}
-  %Equal.sym(W.Code,code,body,same) : {R.finish(W.exec(_,entry,m)) == out : W.Flow}
-  ok
+    reply(code,image,a,xs,i,k,both,m,r,{==},sizes))
 
 # An unknown argument order keeps the linked body from running while
 # its two presentations are compared.
@@ -129,12 +140,16 @@ def image(+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: Nat,+m: Nat,+top: Bool,+ls: W
 
 # Replace each call by its reply. The array arm and the image call can
 # each be reached with different locals, which the answer does not keep.
-def execute(+run: W.Code,+pic: W.Code,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: Nat,+m: Nat,
-            +self: {R.finish(M.child(run,R.owner(a,xs),i,R.initial(a),m,1n+S.rows(xs))) ==
-              Pub.end(Self.run(S.Modulo{m},xs,R.initial(a),i)) : W.Flow},
+def execute(+run: W.Code,+size: W.Code,+pic: W.Code,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: Nat,+m: Nat,
+            one: {R.finish(N.grown(size,pic,W.resume(M.child(run,R.owner(a,xs),i,R.initial(a),m,1n+S.rows(xs)),
+              N.ready(False{},R.owner(a,xs),i,S.cell(S.row_at(R.initial(a),i),0n))),m,1n+S.rows(xs))) ==
+              N.end(Rule.after(S.Modulo{m},xs,i,Self.run(S.Modulo{m},xs,R.initial(a),i))) : W.Flow},
+            two: {R.finish(N.grown(size,pic,W.resume(M.child(run,R.owner(a,xs),i,R.initial(a),m,1n+S.rows(xs)),
+              N.ready(True{},R.owner(a,xs),i,S.cell(S.row_at(R.initial(a),i),0n))),m,1n+S.rows(xs))) ==
+              N.end(Rule.after(S.Modulo{m},xs,i,Self.run(S.Modulo{m},xs,R.initial(a),i))) : W.Flow},
             +view: {R.finish(W.limited(pic,R.start(K.params(False{},R.owner(a,xs),i,W.BaseLocals{}),R.initial(a)),m,1n+S.rows(xs))) ==
               Pub.end(X.run(S.Modulo{m},xs,R.initial(a),i)) : W.Flow}) ->
-  {R.finish(W.limited(B.whole(run,V.linked(1n+S.rows(R.initial(a)),1n+S.rows(xs)),pic),
+  {R.finish(W.limited(B.whole(run,size,pic),
      R.start(M.params(R.owner(a,xs),i),R.initial(a)),m,1n+S.rows(xs))) ==
    N.end(Rule.run(S.Modulo{m},xs,R.initial(a),i)) : W.Flow}:
   +ys = R.initial(a)
@@ -142,7 +157,6 @@ def execute(+run: W.Code,+pic: W.Code,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: N
   +row = S.row_at(ys,i)
   +k = S.cell(row,0n)
   +n : Nat = 1n+S.rows(xs)
-  +size = V.linked(1n+S.rows(ys),n)
   +sign = Z.compare(i,0n)
   +big = Cmp.is_ge(Z.compare(i,S.rows(ys)))
   +o = Nat.cmp(i,S.rows(ys))
@@ -174,8 +188,8 @@ def execute(+run: W.Code,+pic: W.Code,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: N
     {H.choice(ys,sign,big,Cmp.is_ge(o),Cmp.is_lt(o),five,three,four,seen,seen,_,none,first,second) == out : W.Flow}
   %Equal.sym(W.Flow,none,seen,N.picture(g,N.modes(p,i,k),m,n,v,view)) :
     {H.choice(ys,sign,big,Cmp.is_ge(o),Cmp.is_lt(o),five,three,four,seen,seen,seen,_,first,second) == out : W.Flow}
-  %Equal.sym(W.Flow,first,N.end(r),grow(pic,f,a,xs,i,k,False{},m,self)) :
+  %Equal.sym(W.Flow,first,N.end(r),one) :
     {H.choice(ys,sign,big,Cmp.is_ge(o),Cmp.is_lt(o),five,three,four,seen,seen,seen,seen,_,second) == out : W.Flow}
-  %Equal.sym(W.Flow,second,N.end(r),grow(pic,f,a,xs,i,k,True{},m,self)) :
+  %Equal.sym(W.Flow,second,N.end(r),two) :
     {H.choice(ys,sign,big,Cmp.is_ge(o),Cmp.is_lt(o),five,three,four,seen,seen,seen,seen,N.end(r),_) == out : W.Flow}
   H.choose(ys,sign,big,o,five,three,four,r,other)

@@ -47,12 +47,17 @@ def called(+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i
   {G.execute(C.self(code),C.base(xs,ys,i),p) == G.execute(code,R.input(xs,ys,i,C.base(xs,ys,i)),p) : S.Value}:
   {==}
 
+# Enter the frame while the nested tree is opaque.
+def entered(+code: G.Expr,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
+  {G.sizing(C.self(code),C.base(xs,ys,i)) ==
+   G.execute(code,R.input(xs,ys,i,C.base(xs,ys,i)),S.Modulo{0n}) : S.Value}:
+  {==}
+
 def sizing(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
   {G.sizing(C.self(nested(xs,ys)),C.base(xs,ys,i)) == scope(xs,ys,i) : S.Value}:
-  +m : S.Policy = S.Modulo{0n}
   Equal.trans(S.Value,G.sizing(C.self(nested(xs,ys)),C.base(xs,ys,i)),
-    G.execute(nested(xs,ys),R.input(xs,ys,i,C.base(xs,ys,i)),m),scope(xs,ys,i),
-    called(m,xs,ys,i,nested(xs,ys)),R.source(m,xs,ys,i,C.base(xs,ys,i)))
+    G.execute(nested(xs,ys),R.input(xs,ys,i,C.base(xs,ys,i)),S.Modulo{0n}),scope(xs,ys,i),
+    entered(nested(xs,ys),xs,ys,i),R.source(S.Modulo{0n},xs,ys,i,C.base(xs,ys,i)))
 
 def body(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
   {G.expand(C.select(C.grow(N.run(),N.size()),C.other(N.classify())),C.base(xs,ys,i)) ==
@@ -73,22 +78,68 @@ def prepared(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
     C.select(C.grow(nested(xs,ys),budget(scope(xs,ys,i))),C.other(picture(xs,ys,i))),{==},{==},{==},body(xs,ys,i))
 
 # At the second call the budget equals the bounds of the returned rows.
+# Settle both counts before the recursive program is unfolded.
+def depth(+xs: List<&2,List<&2,Nat>>,+zs: List<&2,List<&2,Nat>>) ->
+  {S.visits(S.member(S.second(X.value(xs,X.Flagged{False{},zs})),5n)) == 1n+S.rows(zs) : Nat}:
+  {==}
+
+def links(+xs: List<&2,List<&2,Nat>>,+zs: List<&2,List<&2,Nat>>) ->
+  {S.visits(S.member(S.second(X.value(xs,X.Flagged{False{},zs})),4n)) == 1n+S.rows(xs) : Nat}:
+  {==}
+
+def returned(+xs: List<&2,List<&2,Nat>>,+zs: List<&2,List<&2,Nat>>) ->
+  {budget(X.value(xs,X.Flagged{False{},zs})) == G.Block{Q.tree(1n+S.rows(zs),1n+S.rows(xs))} : G.Expr}:
+  +v : S.Value = X.value(xs,X.Flagged{False{},zs})
+  %depth(xs,zs) : {budget(v) == G.Block{Q.tree(_,1n+S.rows(xs))} : G.Expr}
+  %links(xs,zs) : {budget(v) == G.Block{Q.tree(S.visits(S.member(S.second(v),5n)),_)} : G.Expr}
+  {==}
+
+def measured(+code: G.Expr,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+zs: List<&2,List<&2,Nat>>,+j: Nat,+env: G.Env) ->
+  {S.bind(S.within(True{},S.word(j)),+k => G.execute(G.Block{code},
+     G.Bind{N.size_id(),k,G.Bind{N.size_owner(),P.input(xs,zs),env}},p)) ==
+   G.execute(code,P.environment(xs,zs,j,env),p) : S.Value}:
+  {==}
+
 def width(+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+zs: List<&2,List<&2,Nat>>,+j: Nat,+env: G.Env,b: Bool) ->
   {S.bind(S.within(b,S.word(j)),+k => G.execute(budget(X.value(xs,X.Flagged{False{},zs})),
      G.Bind{N.size_id(),k,G.Bind{N.size_owner(),P.input(xs,zs),env}},p)) ==
    D.value(xs,Bool.pick(D.Reply,b,X.classify(xs,zs,j,p),D.Failed{})) : S.Value}:
   match b:
     case False{}: {==}
-    case True{}: L.size(1n+S.rows(zs),1n+S.rows(xs),p,xs,zs,j,env)
+    case True{}:
+      %Equal.sym(G.Expr,budget(X.value(xs,X.Flagged{False{},zs})),G.Block{Q.tree(1n+S.rows(zs),1n+S.rows(xs))},returned(xs,zs)) :
+        {S.bind(S.within(True{},S.word(j)),+k => G.execute(_,
+          G.Bind{N.size_id(),k,G.Bind{N.size_owner(),P.input(xs,zs),env}},p)) == D.value(xs,X.classify(xs,zs,j,p)) : S.Value}
+      Equal.trans(S.Value,
+        S.bind(S.within(True{},S.word(j)),+k => G.execute(G.Block{Q.tree(1n+S.rows(zs),1n+S.rows(xs))},
+          G.Bind{N.size_id(),k,G.Bind{N.size_owner(),P.input(xs,zs),env}},p)),
+        G.execute(Q.tree(1n+S.rows(zs),1n+S.rows(xs)),P.environment(xs,zs,j,env),p),D.value(xs,X.classify(xs,zs,j,p)),
+        measured(Q.tree(1n+S.rows(zs),1n+S.rows(xs)),p,xs,zs,j,env),L.size(1n+S.rows(zs),1n+S.rows(xs),p,xs,zs,j,env))
+
+# Read the element with the sizing code opaque.
+def element(+code: G.Expr,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+zs: List<&2,List<&2,Nat>>) ->
+  {C.size(p,xs,ys,i,code)(X.value(xs,X.Flagged{False{},zs}),P.input(xs,zs)) ==
+   S.bind(S.within(Nat.is_lt(i,S.rows(zs)),S.word(S.cell(S.row_at(zs,i),1n))),+k => G.execute(code,
+     G.Bind{N.size_id(),k,G.Bind{N.size_owner(),P.input(xs,zs),G.Bind{0n,P.input(xs,zs),
+       G.Bind{N.stage_run(),X.value(xs,X.Flagged{False{},zs}),C.base(xs,ys,i)}}}},p)) : S.Value}:
+  {==}
 
 def again(+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
   B.Again(p,xs,ys,i,C.size(p,xs,ys,i,budget(scope(xs,ys,i)))):
   out => inside => grow => +zs => +same =>
-    +v : S.Value = X.value(xs,X.Flagged{False{},zs})
-    +r = P.input(xs,zs)
+    +j = S.cell(S.row_at(zs,i),1n)
     %Equal.sym(X.Reply,U.run(S.Modulo{0n},xs,ys,i),X.Flagged{False{},zs},W.scope(p,xs,ys,i,False{},zs,same)) :
-      {C.size(p,xs,ys,i,budget(X.value(xs,_)))(v,r) == D.value(xs,Rule.element(p,xs,zs,i)) : S.Value}
-    width(p,xs,zs,S.cell(S.row_at(zs,i),1n),G.Bind{0n,r,G.Bind{N.stage_run(),v,C.base(xs,ys,i)}},Nat.is_lt(i,S.rows(zs)))
+      {C.size(p,xs,ys,i,budget(X.value(xs,_)))(X.value(xs,X.Flagged{False{},zs}),P.input(xs,zs)) ==
+       D.value(xs,Rule.element(p,xs,zs,i)) : S.Value}
+    Equal.trans(S.Value,
+      C.size(p,xs,ys,i,budget(X.value(xs,X.Flagged{False{},zs})))(X.value(xs,X.Flagged{False{},zs}),P.input(xs,zs)),
+      S.bind(S.within(Nat.is_lt(i,S.rows(zs)),S.word(j)),+k => G.execute(budget(X.value(xs,X.Flagged{False{},zs})),
+        G.Bind{N.size_id(),k,G.Bind{N.size_owner(),P.input(xs,zs),G.Bind{0n,P.input(xs,zs),
+          G.Bind{N.stage_run(),X.value(xs,X.Flagged{False{},zs}),C.base(xs,ys,i)}}}},p)),
+      D.value(xs,Rule.element(p,xs,zs,i)),
+      element(budget(X.value(xs,X.Flagged{False{},zs})),p,xs,ys,i,zs),
+      width(p,xs,zs,j,G.Bind{0n,P.input(xs,zs),G.Bind{N.stage_run(),X.value(xs,X.Flagged{False{},zs}),C.base(xs,ys,i)}},
+        Nat.is_lt(i,S.rows(zs))))
 
 def self(+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
   B.Self(p,xs,ys,i,C.run(p,xs,ys,i,nested(xs,ys))):
