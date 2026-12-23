@@ -61,7 +61,7 @@ PLAIN = {
     0x00: "Unreachable", 0x0f: "ReturnOne", 0x87: "ShrS64",
     0x1b: "Select", 0x80: "DivU64", 0x81: "RemS64", 0x82: "RemU64",
     0x1a: "Drop", 0x7a: "Ctz64", 0x7c: "Add64", 0x7e: "Mul64", 0x7f: "DivS64",
-    0xbe: "From32", 0xbf: "From64", 0xbc: "To32", 0xbd: "To64",
+    0xbe: "From32", 0xbf: "From64", 0xbc: "To32", 0xbd: "To64", 0xb6: "Demote", 0xbb: "Promote",
     0x6b: "Sub32", 0x76: "Shr32", 0x74: "Shl32", 0xc1: "Extend16",
     0xac: "ExtendS32", 0xad: "Extend32", 0x86: "Shl64", 0x83: "And64", 0x84: "Or64", 0x85: "Xor64", 0x72: "Or32",
     0x6a: "Add32", 0x6c: "Mul32", 0x73: "Xor32", 0xa7: "Wrap64", 0xc0: "Extend8",
@@ -1028,7 +1028,7 @@ def frame_reservation(bodies, main):
 def decode(ir, captured, source, indices, module):
     expect(captured.output or captured.offset_ref or captured.writer or captured.product or (captured.projected and not captured.results)
            or (len(captured.results) == 1 and captured.returns_view)
-           or captured.results in ([1], [4], [5], [6], [7], [8], [9], [9, 9], [12, 1])
+           or captured.results in ([1], [4], [5], [6], [7], [8], [9], [11], [9, 9], [12, 1])
            or captured.results in ([i, 1] for i in range(2, 12)), "unsupported result signature")
     functions = captured.evidence["functions"]
     returned_slice = captured.returns_view and len(captured.results) == 1 and not captured.product

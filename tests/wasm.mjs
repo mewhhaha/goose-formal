@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 import { branchingWalk } from "./branch_walks.mjs";
 import { numericTypes } from "./numeric_types.mjs";
+import { floatValue } from "./float_value.mjs";
 import { rowSearches, rowSearch } from "./row_search.mjs";
 import { spans, compareSlices } from "./span.mjs";
 import { namespaceAliases } from "./ns_alias.mjs";
@@ -1044,6 +1045,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   compareSlices(name, call, instance.exports, wasm);
 } else if (name === "check_numeric_value_type") {
   numericTypes(call, programTables);
+} else if (name === "opt_float_value") {
+  floatValue(call, programTables);
 } else if (rowSearches.includes(name)) {
   rowSearch(name, call, programTables, instance.exports, wasm);
 } else if (name === "parse_find_ns_alias") {

@@ -855,6 +855,8 @@
   {"function": "check_specialization_head", "module": "checker.goose", "proofs": "checker/head"},
   {"function": "check_numeric_value_type", "module": "checker.goose", "proofs": "checker/numeric-value-type",
    "contracts": "checker/numeric-value-type/conditions.json"},
+  {"function": "opt_float_value", "module": "optimizer.goose", "proofs": "optimizer/float-value",
+   "contracts": "optimizer/float-value/conditions.json"},
   {"function": "check_root_head", "module": "checker.goose", "proofs": "checker/root-head",
    "contracts": "checker/root-head/conditions.json"},
   {"function": "check_spec_hash_head", "module": "checker.goose", "proofs": "checker/hash_head",

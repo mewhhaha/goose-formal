@@ -5364,6 +5364,11 @@ class Projection:
         if k == 11 and row(nodes, n["first"])["next"] == -1:
             require(row(nodes, n["first"])["type_id"] == ty, "unexpected block conversion")
             return "G.Block{" + term(n["first"]) + "}"
+        if k == 45 and ty in (10, 11):
+            source = row(nodes, n["left"])
+            require(source["type_id"] == 21 - ty and sym == -1 and bool(n["flags"] & 512) == (ty == 10),
+                    "expected f64 as! f32 or f32 as f64")
+            return ("G.Demote{" if ty == 10 else "G.Promote{") + term(n["left"]) + "}"
         if k == 45 and ty == 4 and row(nodes, n["left"])["type_id"] == 5 and not n["flags"] & 512:
             return f"G.Cast32{{{self.term(n['left'], scope, forward=forward)}}}"
         if k == 45 and ty in (5, 7, 8, 9) and not n["flags"] & 512:

@@ -1400,6 +1400,7 @@ a parameter or a JSON array with the operation first.
 | `["if", test, yes, no]` | Evaluate the selected arm. Both arms must be Boolean or both must be words. |
 | `["fits-i32", x]` | An i64 is unchanged by truncation to 32 bits followed by sign extension |
 | `["widen", x]` | Sign-extend an i16 to i32 or an i32 to i64 |
+| `["ordered", x]` | An f64 is not a NaN. Finite values and infinities are ordered |
 | `["+", a, b]` | Addition of natural magnitudes without truncation |
 | `["add-safe", x, y]`, `["sub-safe", x, y]`, `["mul-safe", x, y]` | Whether the mathematical signed result is representable in i64 |
 | `["div-safe", x, y]` | Whether y is nonzero and the operands avoid −2^63 divided by −1 |

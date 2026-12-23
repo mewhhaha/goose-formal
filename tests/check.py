@@ -1257,6 +1257,9 @@ def compiler_runtime(name, folder):
     elif name == "check_numeric_value_type":
         import numeric_types
         numeric_types.check(folder)
+    elif name == "opt_float_value":
+        import float_value
+        float_value.check(folder)
     elif name == "life_watch_decode_lsym":
         import formal_condition
         formal_condition.check(folder)

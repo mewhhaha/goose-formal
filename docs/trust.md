@@ -441,6 +441,28 @@ that proof fails too. For `>=`, the capture sign extends the
 operand instead. The other orderings remain unsupported.
 An i32 function can also return a negated literal, with the same low word.
 
+### Conversions between f32 and f64
+
+`as! f32` on an f64 and `as f64` on an f32 act on bit lists in
+[the source semantics](../src/Semantics.bend). Narrowing drops 29 or
+more fraction bits and rounds to nearest with ties to even. A carry can
+turn a subnormal into the smallest normal value or the largest normal
+value into infinity. The capture and the Wasm rules for
+`f32.demote_f64` and `f64.promote_f32` share this definition, so a
+mistake in it would affect both sides. [A test](../tests/float_casts.py)
+compares it with the processor on 437 bit patterns around every exponent
+where the formula changes.
+
+Wasm may choose the sign and payload when it converts a NaN. Both
+conversions therefore fault on a NaN, and a proof needs the
+[`ordered` precondition](contracts.md#writing-a-condition) or a path
+that does not convert. [Narrowing never creates a NaN](../src/FloatCast.bend),
+so widening the result succeeds. The
+[optimizer's helper](../examples/optimizer/float-value) uses both to
+round a literal of type f32. Its contract allows a NaN for built-in
+types other than f32. It excludes a NaN with an alias type, including an
+alias of f64, because the contract cannot call the type query.
+
 ### Unsigned sums
 
 The [word examples](../examples/word_ops/plan.json) prove each result

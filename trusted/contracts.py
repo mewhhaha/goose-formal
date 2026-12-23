@@ -12,7 +12,7 @@ from .capture import projected_records
 
 BINARY = {"&&": "And", "||": "Or", "==": "Eq", "!=": "Ne",
           "<": "Lt", "<=": "Le", ">": "Gt", ">=": "Ge"}
-SCALAR_DOMAINS = {1: "bit", 3: "i16", 4: "i32", 5: "i64", 6: "word", 8: "word", 9: "word"}
+SCALAR_DOMAINS = {1: "bit", 3: "i16", 4: "i32", 5: "i64", 6: "word", 8: "word", 9: "word", 11: "f64"}
 MODULES = {"G": "Goose", "S": "Semantics", "K": "Contracts"}
 
 
@@ -363,6 +363,9 @@ def condition(expr, args):
         return "i32", ("G.Widen16", *terms)
     if op == "widen" and kinds == ["i32"]:
         return "i64", ("G.Widen32", *terms)
+    if op == "ordered":
+        require(kinds == ["f64"], "ordered expects one f64")
+        return "bit", ("G.Ordered", *terms)
     if op == "u64.ctz":
         require(kinds == ["word"], "u64.ctz expects one unsigned operand")
         return "i64", ("G.Ctz64", *terms)
@@ -555,7 +558,7 @@ def argument_types(fn, params, capture):
         ty = param["type"]
         kind = {"bool": "bit", "const u8[:]": "bytes", "u8[:]": "bytes", "i64": "i64",
                 "const i32[:]": "i32-slice",
-                "i16": "i16", "i32": "i32", "u8": "word", "u16": "word", "u32": "word", "u64": "word"}.get(ty)
+                "i16": "i16", "i32": "i32", "u8": "word", "u16": "word", "u32": "word", "u64": "word", "f64": "f64"}.get(ty)
         if fn.get("reference") and ty == fn["reference"]["name"]:
             kind = "cursor"
         if ty == "i64&" and ((fn.get("link") == "cells" and position in (1, 2))

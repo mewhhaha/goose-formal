@@ -1926,6 +1926,96 @@ def roundtrip32(bits):
 def f64(bits: Nat) -> Value:
   Good{Float{64n, bits}}
 
+# Conversions between binary64 and binary32 act on their bits, lowest
+# first. The magnitude excludes the sign. A NaN has no single result in
+# Wasm, which may choose its sign and payload, so converting one faults.
+def any_bit(bits: List<&2,Bool>) -> Bool:
+  match bits:
+    case Nil{}: False{}
+    case True{} <> _: True{}
+    case False{} <> xs: any_bit(xs)
+
+def glue(lo: List<&2,Bool>,hi: List<&2,Bool>) -> List<&2,Bool>:
+  match lo:
+    case Nil{}: hi
+    case b <> xs: b <> glue(xs,hi)
+
+def carry(up: Bool,bits: List<&2,Bool>) -> List<&2,Bool>:
+  match up bits:
+    case _ Nil{}: Nil{}
+    case False{} b <> xs: b <> xs
+    case True{} False{} <> xs: True{} <> xs
+    case True{} True{} <> xs: False{} <> carry(True{},xs)
+
+# Drop 1+n low bits and keep the next 31, the magnitude of a binary32.
+# Round to nearest, with ties to an even result.
+def round_bits(+n: Nat,+bits: List<&2,Bool>) -> List<&2,Bool>:
+  +rest = B.truncate(31n,B.skip(1n+n,bits))
+  odd = Bool.or(any_bit(B.truncate(n,bits)),B.at(0n,rest))
+  carry(Bool.and(B.at(n,bits),odd),rest)
+
+# A carry out of the fraction increments the exponent. It gives the
+# smallest normal value after a subnormal and infinity after the largest.
+# The exponent offset between the two formats is 1023 - 127 = 896.
+def demoted(+exp: Nat,+frac: List<&2,Bool>) -> List<&2,Bool>:
+  Bool.pick(List<&2,Bool>,Nat.is_lt(exp,897n),
+    round_bits(Nat.add(28n,Nat.sub(897n,exp)),glue(frac,True{} <> Nil{})),
+    Bool.pick(List<&2,Bool>,Nat.is_lt(exp,1151n),
+      round_bits(28n,glue(frac,B.digits(8n,Nat.sub(exp,896n)))),
+      B.zeros(23n,B.ones(8n))))
+
+def demote_bits(+bits: List<&2,Bool>) -> List<&2,Bool>:
+  glue(demoted(B.value(B.truncate(11n,B.skip(52n,bits))),B.truncate(52n,bits)),B.at(63n,bits) <> Nil{})
+
+# Find the leading one of a subnormal fraction. Bit i has weight
+# 2^(i - 149), so the binary64 exponent is 1023 - 149 + i.
+def normalize(n: Nat,+frac: List<&2,Bool>) -> List<&2,Bool>:
+  match n:
+    case 0n: B.zeros(63n,Nil{})
+    case 1n+ +i:
+      Bool.pick(List<&2,Bool>,B.at(i,frac),
+        B.zeros(Nat.sub(52n,i),glue(B.truncate(i,frac),B.digits(11n,Nat.add(874n,i)))),
+        normalize(i,frac))
+
+def promoted(+exp: Nat,+frac: List<&2,Bool>) -> List<&2,Bool>:
+  Bool.pick(List<&2,Bool>,Nat.is_eq(exp,0n),normalize(23n,frac),
+    Bool.pick(List<&2,Bool>,Nat.is_lt(exp,255n),
+      B.zeros(29n,glue(frac,B.digits(11n,Nat.add(exp,896n)))),
+      B.zeros(52n,B.ones(11n))))
+
+def promote_bits(+bits: List<&2,Bool>) -> List<&2,Bool>:
+  glue(promoted(B.value(B.truncate(8n,B.skip(23n,bits))),B.truncate(23n,bits)),B.at(31n,bits) <> Nil{})
+
+def nan_bits(+frac: Nat,+exp: Nat,+bits: List<&2,Bool>) -> Bool:
+  Bool.and(B.uniform(True{},B.truncate(exp,B.skip(frac,bits))),any_bit(B.truncate(frac,bits)))
+
+def ordered64(+x: Nat) -> Bool:
+  Bool.not(nan_bits(52n,11n,B.digits(64n,x)))
+
+def ordered32(+x: Nat) -> Bool:
+  Bool.not(nan_bits(23n,8n,B.digits(32n,x)))
+
+def demoted64(+x: Nat) -> Nat:
+  B.value(demote_bits(B.digits(64n,x)))
+
+def promoted32(+x: Nat) -> Nat:
+  B.value(promote_bits(B.digits(32n,x)))
+
+def demote(v: Value) -> Value:
+  match v:
+    case Good{Float{64n, +x}}: choose(bit(ordered64(x)),f32(demoted64(x)),Fault{})
+    case _: Fault{}
+
+def promote(v: Value) -> Value:
+  match v:
+    case Good{Float{32n, +x}}: choose(bit(ordered32(x)),f64(promoted32(x)),Fault{})
+    case _: Fault{}
+
+def ordered(v: Value) -> Value:
+  match v:
+    case Good{Float{64n, x}}: bit(ordered64(x))
+    case _: Fault{}
+
 # Scan the low n bits from least to most significant. A zero word
 # returns the entire width. Trailing.bend relates this to the bit list.
 def trailing(n: Nat, x: Nat) -> Nat:

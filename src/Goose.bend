@@ -86,6 +86,9 @@ type Expr is Data:
   From64{operand: Expr}
   To32{operand: Expr}
   To64{operand: Expr}
+  Demote{operand: Expr}
+  Promote{operand: Expr}
+  Ordered{operand: Expr}
   WrapI8{operand: Expr}
   WrapI16{operand: Expr}
   Widen16{operand: Expr}
@@ -401,6 +404,12 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.to32(execute(x, env, policy))
     case To64{x}:
       S.to64(execute(x, env, policy))
+    case Demote{x}:
+      S.demote(execute(x, env, policy))
+    case Promote{x}:
+      S.promote(execute(x, env, policy))
+    case Ordered{x}:
+      S.ordered(execute(x, env, policy))
     case WrapI8{x}:
       S.wrap_i8(execute(x, env, policy))
     case WrapI16{x}:
@@ -533,6 +542,12 @@ def needs_expansion(e: Expr, +fixed: Bool) -> Bool:
     case To32{operand}:
       needs_expansion(operand,fixed)
     case To64{operand}:
+      needs_expansion(operand,fixed)
+    case Demote{operand}:
+      needs_expansion(operand,fixed)
+    case Promote{operand}:
+      needs_expansion(operand,fixed)
+    case Ordered{operand}:
       needs_expansion(operand,fixed)
     case WrapI8{operand}:
       needs_expansion(operand,fixed)
@@ -761,6 +776,12 @@ def expand(e: Expr, +env: Env) -> Expr:
       To32{expand(operand,env)}
     case To64{operand}:
       To64{expand(operand,env)}
+    case Demote{operand}:
+      Demote{expand(operand,env)}
+    case Promote{operand}:
+      Promote{expand(operand,env)}
+    case Ordered{operand}:
+      Ordered{expand(operand,env)}
     case WrapI8{operand}:
       WrapI8{expand(operand,env)}
     case WrapI16{operand}:

@@ -78,6 +78,8 @@ type Instr is Data:
   From64{}
   To32{}
   To64{}
+  Demote{}
+  Promote{}
   Count64{}
   Const64{value: Nat}
   Extended64{value: Immediate}
@@ -2407,6 +2409,11 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Full32{x}, s}, state}
     case To64{} Push{Float64{x}, s}:
       Run{ls, Push{as_word(x, state), s}, state}
+    # Wasm leaves the sign and payload of a converted NaN open.
+    case Demote{} Push{Float64{+x}, s}:
+      Fork{S.ordered64(x), Run{ls, Push{Float32{S.demoted64(x)}, s}, state}, Trap{}}
+    case Promote{} Push{Float32{+x}, s}:
+      Fork{S.ordered32(x), Run{ls, Push{Float64{S.promoted32(x)}, s}, state}, Trap{}}
     case Extend16{} Push{Half{x}, s}:
       Run{ls, Push{Signed16{x}, s}, state}
     case Extend16{} Push{Flag{False{}}, s}:
@@ -2846,6 +2853,10 @@ def result(stack: Stack) -> S.Value:
       S.Good{S.Flags{B.expand([127n,127n,127n,127n,15n],32n)}}
     case Push{Power{bits}, EmptyStack{}}:
       S.power(bits)
+    case Push{Float32{x}, EmptyStack{}}:
+      S.f32(x)
+    case Push{Float64{x}, EmptyStack{}}:
+      S.f64(x)
     case Push{Long{x}, EmptyStack{}}:
       S.word(x)
     case Push{Shifted64{x,n}, EmptyStack{}}:
