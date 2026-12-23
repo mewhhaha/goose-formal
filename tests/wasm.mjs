@@ -25,6 +25,7 @@ import { cacheRound, typeHash } from "./cache_round.mjs";
 import { imageCaller, recursiveLayout } from "./recursive_layout.mjs";
 import { byteRecord } from "./byte_record.mjs";
 import { frameOwner } from "./frame_owner.mjs";
+import { recordImage } from "./record_image.mjs";
 import { linearLookup } from "./linear_lookup.mjs";
 import { lifetimeRoot, rootClass } from "./lifetime_roots.mjs";
 import { expose } from "./expose.mjs";
@@ -3316,6 +3317,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   byteRecord(call, instance.exports.memory, programTables, signature, wasm);
 } else if (name === "cg_frame_owner") {
   frameOwner(call, instance.exports.memory, programTables, signature, wasm);
+} else if (name === "cg_record_image") {
+  recordImage(call, instance.exports.memory, programTables, signature, wasm);
 } else if (["cg_memo_write", "cg_memo_set"].includes(name)) {
   const setter = name === "cg_memo_set";
   const terms = setter ? [0, 1] : [0n, 1n, 2n, 3n, 4n, -1n, -(1n << 63n)];

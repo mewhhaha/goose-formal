@@ -1385,6 +1385,9 @@ def compiler_runtime(name, folder):
     elif name == "cg_frame_owner":
         import frame_owner
         frame_owner.check(folder)
+    elif name == "cg_record_image":
+        import record_image_proof
+        record_image_proof.check(folder)
     elif name == "cg_byte_record":
         import byte_record
         byte_record.check(folder)

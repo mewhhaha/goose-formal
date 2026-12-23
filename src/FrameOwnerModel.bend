@@ -4,7 +4,7 @@ import ./ByteShape.bend as H
 import ./ByteTests.bend as T
 import ./FieldMemo.bend as F
 import ./FrameOwner.bend as M
-import ./FrameOwnerCall.bend as Q
+import ./ByteCallSource.bend as Q
 import ./FrameOwnerSource.bend as P
 import ./Model.bend as Model
 import ./Semantics.bend as S

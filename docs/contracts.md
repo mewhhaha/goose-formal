@@ -991,8 +991,9 @@ alternate between two tables. The number of rows in `table` bounds the
 steps. A key that still passes `test` after one more than that many
 steps makes the condition a fault, so a cycle is never accepted.
 [`cg_frame_owner`](../examples/memo/frame_owner/conditions.json) uses it
-to ask for a callee's entry condition at each type on its path. The
-[tests](../tests/frame_owner.py) alter all six arguments.
+to ask for a callee's entry condition at each type on its path, and
+[`cg_record_image`](../examples/memo/record_image/conditions.json) does the
+same for its recursion. The [tests](../tests/frame_owner.py) alter all six arguments.
 
 ### A cursor that waits for a cache write
 
@@ -1071,8 +1072,25 @@ aggregate queries above. The kernel audit requires one direct call to the
 function itself, outside every loop. A cycle uses up the depth and is a
 trap.
 
-There is no entry condition or general proof yet. The
-[recursion test](../tests/record_image.py) compares 16 tables in all
+The [proof](../examples/memo/record_image) covers every pair of tables.
+Its [rule](../src/RecordImage.bend) asks the byte-record query, reads
+the cache, and then lets the type of the tail decide. An array and an
+enum give an answer of their own. Any other type is asked in turn, with
+the tables that the first query left. The entry condition walks the same
+chain with [`along`](#a-condition-on-every-step-of-a-walk), and each
+record on it meets the condition of `cg_byte_record`. It asks for a valid
+tail even where a cached answer would stop first, so it is sufficient,
+not necessary.
+
+The machine proof cuts one [level](../src/RecordImageCode.bend) of the
+optimized body into four parts and keeps the byte-record query, the
+setter and the next level as open callees. [One level](../src/RecordImageTurn.bend)
+is one step of the rule, and [induction](../src/RecordImageRun.bend) on
+the depth gives the whole call. Three ways to miss the cache leave
+different registers, and so do three ways to look up a kind. The proof
+names these cases and takes them all through the call.
+
+The [recursion test](../tests/record_image.py) also compares 16 tables in all
 three interpreters. Changed variants must fail when they lose a child's
 write, recur on the wrong key, store another memo, read the tail of a
 cached answer or skip the enum's own answer.

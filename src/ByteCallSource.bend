@@ -12,9 +12,8 @@ import ./Semantics.bend as S
 import ./Sentinel.bend as N
 import ./Signed.bend as Z
 
-# The byte-record query as the captured walk calls it. Its body has
-# its own symbols: receiver 5, key 6, field cursor 31. The shared
-# cache flag keeps symbol 28 across both functions.
+# The byte-record query as another captured function calls it. Its
+# body has its own symbols. The cache flag is shared with the caller.
 def tree(test: Bool) -> G.Expr:
   Bool.pick(G.Expr,test,K.enforce(C.body2(),R.rules()),C.body2())
 
@@ -29,15 +28,24 @@ def part(t: G.Expr,k: Nat) -> G.Expr:
         case _: finish
     case _: G.Abort{}
 
+# The symbols of one captured copy are numbered from its receiver.
+def receiver(t: G.Expr) -> Nat:
+  match t:
+    case G.Block{G.If{a,b,G.Let{i,start,G.If{c,d,G.If{e,f,G.Let{j,init,G.Walk{r,_,_,_,_,_,_,_}}}}}}}: r
+    case _: 0n
+
+def slot(k: Nat) -> Nat:
+  Nat.add(k,receiver(C.body2()))
+
 def loop(+test: Bool,n: Nat) -> G.Expr:
   +t = tree(test)
-  G.walk(n,31n,part(t,0n),part(t,1n),part(t,2n),part(t,3n),part(t,4n))
+  G.walk(n,slot(26n),part(t,0n),part(t,1n),part(t,2n),part(t,3n),part(t,4n))
 
 def input(xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>) -> S.Value:
   S.Good{D.record(xs,ys)}
 
 def exit(test: Bool,k: Nat,r: S.Value,i: S.Value,flag: S.Value,p: S.Policy) -> S.Value:
-  G.execute(part(tree(test),k),G.Bind{28n,flag,G.Bind{6n,i,G.Bind{5n,r,G.EmptyEnv{}}}},p)
+  G.execute(part(tree(test),k),G.Bind{slot(23n),flag,G.Bind{slot(1n),i,G.Bind{slot(0n),r,G.EmptyEnv{}}}},p)
 
 def output(+test: Bool,+v: Bool,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+f: Bool,+p: S.Policy) ->
   {exit(test,Bool.pick(Nat,v,2n,4n),input(xs,ys),S.word(i),S.bit(f),p) == F.source(xs,ys,i,f,v,test,p) : S.Value}:
@@ -53,7 +61,7 @@ def output(+test: Bool,+v: Bool,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,
 
 # The field type goes through one inlined test, here as captured.
 def encoded(r: S.Value,v: S.Value) -> S.Value:
-  G.execute(G.Let{32n,G.Name{0n},G.Let{33n,G.Name{1n},C.body8()}},
+  G.execute(G.Let{slot(27n),G.Name{0n},G.Let{slot(28n),G.Name{1n},C.body8()}},
     G.Bind{1n,v,G.Bind{0n,r,G.EmptyEnv{}}},S.Exact{})
 
 def tested(r: S.Value,flags: S.Value,ty: S.Value) -> S.Value:
@@ -67,10 +75,10 @@ def round(+r: S.Value,+v: S.Value,yes: S.Value,no: S.Value,next: @+v:S.Value -> 
     S.choose(tested(r,T.fetch(xs,v,1n),T.fetch(xs,v,10n)),yes,S.bind(S.widen32(T.fetch(xs,v,6n)),next)),no)
 
 def one(+test: Bool,+k: Nat,+env: G.Env,+v: S.Value,+p: S.Policy) ->
-  {G.execute(loop(test,1n+k),G.Bind{31n,v,env},p) ==
-   round(G.lookup(env,5n),v,exit(test,2n,G.lookup(env,5n),G.lookup(env,6n),G.lookup(env,28n),p),
-     exit(test,4n,G.lookup(env,5n),G.lookup(env,6n),G.lookup(env,28n),p),
-     +w => G.execute(loop(test,k),G.Bind{31n,w,G.Bind{31n,v,env}},p)) : S.Value}:
+  {G.execute(loop(test,1n+k),G.Bind{slot(26n),v,env},p) ==
+   round(G.lookup(env,slot(0n)),v,exit(test,2n,G.lookup(env,slot(0n)),G.lookup(env,slot(1n)),G.lookup(env,slot(23n)),p),
+     exit(test,4n,G.lookup(env,slot(0n)),G.lookup(env,slot(1n)),G.lookup(env,slot(23n)),p),
+     +w => G.execute(loop(test,k),G.Bind{slot(26n),w,G.Bind{slot(26n),v,env}},p)) : S.Value}:
   match test p:
     case True{} S.Exact{}: {==}
     case False{} S.Exact{}: {==}
@@ -108,41 +116,41 @@ def field(+sign: Cmp,+inside: Bool,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<
 # Every field on the chain, for any environment that still holds the
 # receiver, the key and the flag.
 def walk(n: Nat,+test: Bool,+env: G.Env,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+j: Nat,+p: S.Policy,
-         +rec: {G.lookup(env,5n) == input(xs,ys) : S.Value},+key: {G.lookup(env,6n) == S.word(i) : S.Value}) ->
-  {G.execute(loop(test,n),G.Bind{31n,S.word(j),env},p) ==
-   D.scan(n,xs,ys,j,exit(test,2n,input(xs,ys),S.word(i),G.lookup(env,28n),p),
-     exit(test,4n,input(xs,ys),S.word(i),G.lookup(env,28n),p)) : S.Value}:
+         +rec: {G.lookup(env,slot(0n)) == input(xs,ys) : S.Value},+key: {G.lookup(env,slot(1n)) == S.word(i) : S.Value}) ->
+  {G.execute(loop(test,n),G.Bind{slot(26n),S.word(j),env},p) ==
+   D.scan(n,xs,ys,j,exit(test,2n,input(xs,ys),S.word(i),G.lookup(env,slot(23n)),p),
+     exit(test,4n,input(xs,ys),S.word(i),G.lookup(env,slot(23n)),p)) : S.Value}:
   match n:
     case 0n: {==}
     case 1n+ +k:
       +r = input(xs,ys)
-      +flag = G.lookup(env,28n)
+      +flag = G.lookup(env,slot(23n))
       +row = S.row_at(xs,j)
       +next = S.link(True{},S.cell(row,6n))
       +yes = exit(test,2n,r,S.word(i),flag,p)
       +no = exit(test,4n,r,S.word(i),flag,p)
-      +here = G.execute(loop(test,1n+k),G.Bind{31n,S.word(j),env},p)
-      %walk(k,test,G.Bind{31n,S.word(j),env},xs,ys,i,next,p,rec,key) :
+      +here = G.execute(loop(test,1n+k),G.Bind{slot(26n),S.word(j),env},p)
+      %walk(k,test,G.Bind{slot(26n),S.word(j),env},xs,ys,i,next,p,rec,key) :
         {here == N.step(Cmp.is_lt(Z.compare(j,0n)),Nat.is_lt(j,S.rows(xs)),D.field(ys,row),yes,no,_) : S.Value}
       %field(Z.compare(j,0n),Nat.is_lt(j,S.rows(xs)),xs,ys,row,yes,no,
-        +w => G.execute(loop(test,k),G.Bind{31n,w,G.Bind{31n,S.word(j),env}},p)) : {here == _ : S.Value}
+        +w => G.execute(loop(test,k),G.Bind{slot(26n),w,G.Bind{slot(26n),S.word(j),env}},p)) : {here == _ : S.Value}
       %rec : {here == round(_,S.word(j),exit(test,2n,_,S.word(i),flag,p),exit(test,4n,_,S.word(i),flag,p),
-        +w => G.execute(loop(test,k),G.Bind{31n,w,G.Bind{31n,S.word(j),env}},p)) : S.Value}
-      %key : {here == round(G.lookup(env,5n),S.word(j),exit(test,2n,G.lookup(env,5n),_,flag,p),
-        exit(test,4n,G.lookup(env,5n),_,flag,p),
-        +w => G.execute(loop(test,k),G.Bind{31n,w,G.Bind{31n,S.word(j),env}},p)) : S.Value}
+        +w => G.execute(loop(test,k),G.Bind{slot(26n),w,G.Bind{slot(26n),S.word(j),env}},p)) : S.Value}
+      %key : {here == round(G.lookup(env,slot(0n)),S.word(j),exit(test,2n,G.lookup(env,slot(0n)),_,flag,p),
+        exit(test,4n,G.lookup(env,slot(0n)),_,flag,p),
+        +w => G.execute(loop(test,k),G.Bind{slot(26n),w,G.Bind{slot(26n),S.word(j),env}},p)) : S.Value}
       one(test,k,env,S.word(j),p)
 
 # The captured body once its walk has a budget. The node table alone
 # fixes that budget.
 def body(+test: Bool,+xs: List<&2,List<&2,Nat>>) -> G.Expr:
-  G.expand(tree(test),G.Bind{6n,S.word(0n),G.Bind{5n,input(xs,[]),G.EmptyEnv{}}})
+  G.expand(tree(test),G.Bind{slot(1n),S.word(0n),G.Bind{slot(0n),input(xs,[]),G.EmptyEnv{}}})
 
 def frame(xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>,i: Nat,env: G.Env) -> G.Env:
-  G.Bind{6n,S.word(i),G.Bind{5n,input(xs,ys),env}}
+  G.Bind{slot(1n),S.word(i),G.Bind{slot(0n),input(xs,ys),env}}
 
 def opened(xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,test: Bool,p: S.Policy,env: G.Env) -> G.Env:
-  G.Bind{15n,T.known(ys,i,test,p),frame(xs,ys,i,env)}
+  G.Bind{slot(10n),T.known(ys,i,test,p),frame(xs,ys,i,env)}
 
 def begin(+ys: List<&2,List<&2,Nat>>,+i: Nat) -> S.Value:
   T.fetch(S.table(ys),S.word(i),4n)
@@ -163,8 +171,8 @@ def budgeted(+test: Bool,+xs: List<&2,List<&2,Nat>>) ->
 
 def before(+test: Bool,+w: G.Expr,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+env: G.Env) ->
   {G.execute(head(tree(test),w),frame(xs,ys,i,env),p) ==
-   T.start(xs,ys,i,test,p,exit(test,4n,input(xs,ys),S.word(i),G.lookup(env,28n),p),
-     S.seq(begin(ys,i),G.execute(w,G.Bind{31n,begin(ys,i),opened(xs,ys,i,test,p,env)},p))) : S.Value}:
+   T.start(xs,ys,i,test,p,exit(test,4n,input(xs,ys),S.word(i),G.lookup(env,slot(23n)),p),
+     S.seq(begin(ys,i),G.execute(w,G.Bind{slot(26n),begin(ys,i),opened(xs,ys,i,test,p,env)},p))) : S.Value}:
   match test p:
     case True{} S.Exact{}: {==}
     case False{} S.Exact{}: {==}
@@ -173,27 +181,27 @@ def before(+test: Bool,+w: G.Expr,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: L
 
 def split(+test: Bool,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+env: G.Env) ->
   {G.execute(body(test,xs),frame(xs,ys,i,env),p) ==
-   T.start(xs,ys,i,test,p,exit(test,4n,input(xs,ys),S.word(i),G.lookup(env,28n),p),
-     S.seq(begin(ys,i),G.execute(loop(test,1n+S.rows(xs)),G.Bind{31n,begin(ys,i),opened(xs,ys,i,test,p,env)},p))) : S.Value}:
+   T.start(xs,ys,i,test,p,exit(test,4n,input(xs,ys),S.word(i),G.lookup(env,slot(23n)),p),
+     S.seq(begin(ys,i),G.execute(loop(test,1n+S.rows(xs)),G.Bind{slot(26n),begin(ys,i),opened(xs,ys,i,test,p,env)},p))) : S.Value}:
   +w = loop(test,1n+S.rows(xs))
   %Equal.sym(G.Expr,body(test,xs),head(tree(test),w),budgeted(test,xs)) :
     {G.execute(_,frame(xs,ys,i,env),p) ==
-     T.start(xs,ys,i,test,p,exit(test,4n,input(xs,ys),S.word(i),G.lookup(env,28n),p),
-       S.seq(begin(ys,i),G.execute(w,G.Bind{31n,begin(ys,i),opened(xs,ys,i,test,p,env)},p))) : S.Value}
+     T.start(xs,ys,i,test,p,exit(test,4n,input(xs,ys),S.word(i),G.lookup(env,slot(23n)),p),
+       S.seq(begin(ys,i),G.execute(w,G.Bind{slot(26n),begin(ys,i),opened(xs,ys,i,test,p,env)},p))) : S.Value}
   before(test,w,p,xs,ys,i,env)
 
 def entered(+inside: Bool,+test: Bool,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+j: Nat,+env: G.Env) ->
   {S.seq(S.within(inside,S.word(j)),G.execute(loop(test,1n+S.rows(xs)),
-     G.Bind{31n,S.within(inside,S.word(j)),opened(xs,ys,i,test,p,env)},p)) ==
-   S.within(inside,D.scan(1n+S.rows(xs),xs,ys,j,exit(test,2n,input(xs,ys),S.word(i),G.lookup(env,28n),p),
-     exit(test,4n,input(xs,ys),S.word(i),G.lookup(env,28n),p))) : S.Value}:
+     G.Bind{slot(26n),S.within(inside,S.word(j)),opened(xs,ys,i,test,p,env)},p)) ==
+   S.within(inside,D.scan(1n+S.rows(xs),xs,ys,j,exit(test,2n,input(xs,ys),S.word(i),G.lookup(env,slot(23n)),p),
+     exit(test,4n,input(xs,ys),S.word(i),G.lookup(env,slot(23n)),p))) : S.Value}:
   match inside:
     case True{}: walk(1n+S.rows(xs),test,opened(xs,ys,i,test,p,env),xs,ys,i,j,p,{==},{==})
     case False{}: {==}
 
 # The whole call is the source rule already proved for this query.
 def call(+test: Bool,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+f: Bool,+env: G.Env,
-         flag: {G.lookup(env,28n) == S.bit(f) : S.Value}) ->
+         flag: {G.lookup(env,slot(23n)) == S.bit(f) : S.Value}) ->
   {G.execute(body(test,xs),frame(xs,ys,i,env),p) == T.source(xs,ys,i,f,test,p) : S.Value}:
   +value = G.execute(body(test,xs),frame(xs,ys,i,env),p)
   +r = input(xs,ys)
@@ -204,5 +212,5 @@ def call(+test: Bool,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&
   %output(test,False{},xs,ys,i,f,p) : {value == T.expression(xs,ys,i,test,p,yes,_) : S.Value}
   %flag : {value == T.expression(xs,ys,i,test,p,exit(test,2n,r,S.word(i),_,p),exit(test,4n,r,S.word(i),_,p)) : S.Value}
   %entered(Nat.is_lt(i,S.rows(ys)),test,p,xs,ys,i,D.cell(ys,i,4n),env) :
-    {value == T.start(xs,ys,i,test,p,exit(test,4n,r,S.word(i),G.lookup(env,28n),p),_) : S.Value}
+    {value == T.start(xs,ys,i,test,p,exit(test,4n,r,S.word(i),G.lookup(env,slot(23n)),p),_) : S.Value}
   split(test,p,xs,ys,i,env)

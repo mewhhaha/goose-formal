@@ -6,7 +6,7 @@ import ./ByteTests.bend as T
 import ./Capture.bend as C
 import ./Contracts.bend as K
 import ./FrameOwner.bend as M
-import ./FrameOwnerCall.bend as Q
+import ./ByteCallSource.bend as Q
 import ./Goose.bend as G
 import ./Requires.bend as R
 import ./Semantics.bend as S
