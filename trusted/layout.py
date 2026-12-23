@@ -50,20 +50,22 @@ class Reader:
         expect(self.i == len(self.data), "trailing bytes in section")
 
 
-def skip_body(r):
+def skip_body(r, other=False):
     """Take the instructions up to the end of the enclosing loop.
 
     The bytes stay in the encoding theorem and trap when executed. This
     only has to find the matching end, so any unknown opcode is an error.
+    With other, the body is a branch that ends at its else.
     """
     first = r.i
     depth = 0
-    while r.i < len(r.data) and (r.data[r.i] != 0x0b or depth):
+    while r.i < len(r.data) and (depth or r.data[r.i] != (0x05 if other else 0x0b)):
         op = r.byte()
         if op in (0x02, 0x03, 0x04):
             expect(r.byte() in (0x40, 0x7f, 0x7e), "unsupported block in an unentered loop")
             depth += 1
         elif op == 0x0b:
+            expect(depth > 0, "unterminated branch")
             depth -= 1
         elif op == 0x05:
             expect(depth > 0, "misplaced else in an unentered loop")

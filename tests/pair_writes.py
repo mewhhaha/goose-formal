@@ -36,6 +36,17 @@ CHANGES = {
     "set_contents": [("count a local change twice", "41046a2203100d29030042017c", "41046a2203100d29030042027c"),
                      ("count in the frame of island 0", "2903004200570d00", "2903004200530d00"),
                      ("add to the next column", "6c6a100d41046a", "6c6a100d41006a")],
+    "mark_cell": [("test another column of the row", "410c6a2d00000d", "410b6a2d00000d"),
+                  ("push to another array", "41306a2102", "41006a2102"),
+                  ("count two elements", "200441016a2105", "200441026a2105"),
+                  ("store past the free row", "20044102746a2104", "20044103746a2104"),
+                  ("list the length", "200336020020022005", "200536020020022005"),
+                  ("lose the new length", "2002200536020402", "2002200536020002"),
+                  ("leave the flag clear", "2102410121032002100e", "2102410021032002100e")],
+    "mark_root": [("test another flag", "41027141ff0171", "41017141ff0171"),
+                  ("set another flag", "41027241ff0171", "41017241ff0171"),
+                  ("replace the flags", "41027241ff0171", "41027141ff0171"),
+                  ("list the length", "200336020020022005", "200536020020022005")],
     "reserve": [("skip the words growth one word early", "2001550d01", "2001590d01"),
                 ("skip the groups growth one word early", "590d01", "550d01"),
                 ("clear instead of set", "200284210a", "200283210a")],
@@ -53,7 +64,8 @@ REJECTED = {
               "a row is borrowed from a table that changes"),
     "called": (HELD + "reset(m, cell); if key.global { m.last = cell; }",
                "a row is borrowed from a table that changes"),
-    "grown": (HELD + "m.keys.push(Key { 1, 2, false }); if key.global { m.last = cell; }", "expected a void action"),
+    "grown": (HELD + "m.keys.push(Key { 1, 2, false }); if key.global { m.last = cell; }",
+              "expected a push of one integer to an embedded array"),
     "inner": ("if cell > 0 { " + HELD + "m.keys[cell].root = 3; if key.global { m.last = cell; } }",
               "a row is borrowed from a table that changes"),
     "earlier": ("if cell > 0 { m.keys[cell].root = 3; " + HELD + "if key.global { m.last = cell; } }",
@@ -67,14 +79,14 @@ REJECTED = {
     "local": ("if cell < 0 { let last = m.last; return; } " + WRITES, "expected a void action"),
     "row": ("if cell < 0 { " + HELD + "return; } " + WRITES, "expected a void action"),
     # Only an i64 column can be advanced in place.
-    "narrow": ("m.keys[cell].root += 1; m.last = 2;", "i64 column assignment"),
-    "lowered": ("m.keys[cell].root -= 1; m.last = 2;", "i64 column assignment"),
+    "narrow": ("m.keys[cell].root += 1; m.last = 2;", "expected an integer or Boolean column assignment"),
+    "lowered": ("m.keys[cell].root -= 1; m.last = 2;", "expected an integer or Boolean column assignment"),
     # A growth loop must be nothing but zero pushes to the same record.
     "filled": ("while m.words.len <= cell { m.words.push(1); } " + WRITES, "expected a zero push"),
     "counted": ("while m.last < cell { m.last += 1; } " + WRITES, "expected only pushes in a growth loop"),
     "mixed": ("while m.words.len <= cell { m.words.push(0); m.last = 1; } " + WRITES, "expected only pushes in a growth loop"),
     "twofold": ("while cell < 9 && m.words.len <= cell { m.words.push(0); } " + WRITES, "expected one comparison in a growth guard"),
-    "straight": ("m.words.push(0); " + WRITES, "expected a void action"),
+    "straight": ("m.words.push(0); m.words.push(1); m.last = 2;", "expected one push to each array"),
     "hidden": ("grow(m, cell); " + WRITES, "a growth loop needs the entry condition of the checked function"),
     "unwritten": (HELD + "if key.global { m.last = cell; }", "expected one exclusive fixed-length table"),
 }
@@ -83,7 +95,7 @@ REJECTED = {
 def verify():
     # The time goes to the checkers, which are separate processes.
     with ThreadPoolExecutor() as pool:
-        list(pool.map(prove, [ROOT / "examples/bitmap" / name / f"{name}.goose" for name in ("pair", "live", "grow", "nested", "epoch")]))
+        list(pool.map(prove, [ROOT / "examples/bitmap" / name / f"{name}.goose" for name in ("pair", "live", "grow", "nested", "epoch", "dirty")]))
     inner_unsupported()
     unsupported(ROOT / "examples/bitmap/pair/pair.goose")
 
@@ -244,11 +256,78 @@ def check_inner(folder, receipt):
     reject_wasm(folder, receipt, CHANGES["hold"], "Target.execution", isolated=True)
 
 
+def check_push(folder, receipt):
+    """One integer goes in a free row, after a store to another table."""
+    name, signature = receipt["function"], receipt["signature"]
+    subprocess.run(["node", ROOT / "tests/wasm.mjs", folder], check=True)
+    ir, root, body = checked_rows(folder)
+    nodes, tokens = ir["nodes"], ir["tokens"]
+    fields = body.records[0]["fields"]
+    push = next(n for n in nodes.values() if n["kind"] == 20 and tokens[n["token"]]["text"] == "push")
+    table = nodes[push["first"]]
+    item, store = nodes[table["next"]], next(n for n in nodes.values() if n["kind"] == 36)
+    column = nodes[store["left"]]
+    pushed = fields.index(table["symbol"])
+    reject_ir(ir, root, [
+        (table, "symbol", fields[0]), (table, "type_id", 5), (table, "next", -1), (item, "next", store["right"]),
+        (item, "type_id", 5), (push, "symbol", root), (push, "first", item["id"]), (tokens[push["token"]], "text", "pop"),
+        (store, "integer", 26), (store, "symbol", root), (column, "symbol", fields[0]),
+        (nodes[column["left"]], "third", item["id"])])
+
+    path = folder / "capture.json"
+    original = path.read_bytes()
+
+    def rejected(change, expected):
+        evidence, claim = json.loads(original), copy.deepcopy(signature)
+        change(evidence, claim)
+        path.write_text(json.dumps(evidence))
+        try:
+            kernel.audit(folder, receipt["wasm"], claim, name, receipt.get("contracts"))
+        except ValueError as error:
+            assert re.search(expected, str(error)), error
+        else:
+            raise AssertionError(f"accepted evidence that should fail with {expected}")
+
+    def listed(pushes):
+        def change(evidence, claim):
+            evidence["functions"][0]["pushes"] = pushes
+        return change
+
+    def unlisted(evidence, claim):
+        del evidence["functions"][0]["pushes"]
+
+    def unmarked(evidence, claim):
+        for layout in (evidence["functions"][0]["projected"], claim["projected"]):
+            del next(f for f in layout["observed"] if f["ordinal"] == pushed)["table"]["push"]
+
+    def twice(evidence, claim):
+        evidence["nodes"].append(push | {"id": max(nodes) + 1, "next": -1})
+
+    def other(evidence, claim):
+        fresh = max(nodes) + 1
+        evidence["nodes"] += [table | {"id": fresh, "symbol": fields[next(
+            i for i, f in enumerate(fields) if i != pushed and nodes[f]["type_id"] == table["type_id"])]},
+            push | {"id": fresh + 1, "first": fresh, "next": -1}]
+
+    try:
+        for pushes in ([], [0], [pushed, pushed], [float(pushed)], None):
+            rejected(listed(pushes), "invalid pushes")
+        rejected(unlisted, "differs from|writable tables|pushes|invalid")
+        rejected(unmarked, "inconsistent projected record fields")
+        rejected(twice, "second push to one array")
+        rejected(other, "invalid pushes")
+    finally:
+        path.write_bytes(original)
+    reject_wasm(folder, receipt, CHANGES[name], "Target.execution", isolated=True)
+
+
 def check(folder):
     receipt = json.loads((folder / "receipt.json").read_bytes())
     name = receipt["function"]
     if name == "hold":
         return check_inner(folder, receipt)
+    if name in ("mark_cell", "mark_root"):
+        return check_push(folder, receipt)
     signature = receipt["signature"]
     assert signature["keyed"] == [0, 1, *([2] if name in ("set_live", "set_cell") else [])] and "revision" not in signature
     subprocess.run(["node", ROOT / "tests/wasm.mjs", folder], check=True)
@@ -337,7 +416,8 @@ def check(folder):
                 try:
                     kernel.audit(folder, receipt["wasm"], signature, name, receipt.get("contracts"))
                 except ValueError as error:
-                    assert "growth" in str(error), error
+                    # An unlisted push makes its array one that must have room.
+                    assert ("inconsistent projected record fields" if extra else "growth") in str(error), error
                 else:
                     raise AssertionError(f"accepted {count} growth loops")
 

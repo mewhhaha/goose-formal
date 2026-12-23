@@ -259,15 +259,17 @@ def frame_amount(lo, hi):
     return lo + hi * 128
 
 
-def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=False, cuts=None, *, entry=True, idle=None, loop=False):
+def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=False, cuts=None, *, entry=True, idle=None, loop=False, pushes=None):
     # idle collects the loops whose guard must fail on entry. Everything
     # after the exit branch of such a loop is quoted without a meaning.
+    # pushes collects the branches of a push that a free row rules out: the
+    # capacity of a segmented array and the move to a larger allocation.
     # In a value conditional, branches may target nested void blocks
     # without crossing the value-producing label.
     inner = None if local_depth is None else local_depth + 1
 
     def nested(stop, depth=inner, loop=False):
-        return sequence(r, call, stop, depth, images, byte_result, cuts, entry=False, idle=idle, loop=loop)
+        return sequence(r, call, stop, depth, images, byte_result, cuts, entry=False, idle=idle, loop=loop, pushes=pushes)
 
     ops = []
     starts = []
@@ -281,7 +283,17 @@ def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=Fals
             ops.append("W." + label + "{" + nested(11, loop=idle is not None and op == 3))
         elif op == 4:
             kind = r.byte()
-            if kind == 0x40:
+            if pushes is not None and (
+                    kind == 0x7f and ops[-3:] == ["W.Step{W.Load32{20n}", "W.Step{W.Small32{5n}", "W.Step{W.Eq32{}"]
+                    or kind == 0x40 and len(ops) > 2 and ops[-1] == "W.Step{W.Gt32{}"
+                    and all(o.startswith("W.Step{W.Get{") for o in ops[-3:-1])):
+                body = skip_body(r, other=kind == 0x7f)
+                expect(body, "empty growth branch")
+                pushes.append(len(body))
+                r.byte()
+                quote = f"W.Step{{W.Unentered{{{byte_list(body)}}}, W.End{{}}}}"
+                ops.append("W.If32{" + quote + ", " + nested(11, 0) if kind == 0x7f else "W.IfVoid{" + quote)
+            elif kind == 0x40:
                 yes = nested((5, 11))
                 if r.data[r.i - 1] == 5:
                     no = nested(11)
@@ -544,13 +556,13 @@ class Body:
     split: EncodingSplit | EncodingChain | None = None
 
     @classmethod
-    def read(cls, reader, call, calls, images=None, byte_result=False, loops=0):
+    def read(cls, reader, call, calls, images=None, byte_result=False, loops=0, pushes=False):
         offset = reader.i
         instructions = reader.data[offset:]
         # Large inlined bodies can exhaust BendTT's per-definition fuel.
         cuts = [] if len(instructions) > 2048 else None
         idle = [] if loops else None
-        code = sequence(reader, call, images=images, byte_result=byte_result, cuts=cuts, idle=idle)
+        code = sequence(reader, call, images=images, byte_result=byte_result, cuts=cuts, idle=idle, pushes=[] if pushes else None)
         expect(len(idle or []) == loops, "a growth loop has another shape in the compiled code")
         reader.done()
         # A two-part proof repeats the trailing byte list in both halves.
@@ -620,6 +632,8 @@ class Target:
                             columns = f"W.Batch{{{count}n, {columns}}}"
                         columns = f"W.Reserved{{{columns}}}"
                     elif capture.slice_edit or field["ordinal"] in (capture.keyed or ()):
+                        if table.get("push"):
+                            columns = columns.replace("W.Unknown{}", "W.Room{}")
                         columns = f"W.SliceAt{{{field['offset']}n, {columns}}}"
                     elif capture.revision is not None and field["ordinal"] != capture.revision:
                         columns = f"W.ReadOnly{{{columns}}}"
@@ -1149,7 +1163,7 @@ def decode(ir, captured, source, indices, module):
 
             literals = None if captured.output and i != main else images
             bodies[i] = Body.read(reader, call, calls, literals, i == main and captured.results in ([6], [8]),
-                                  functions[0].get("idle_loops", 0) if i == main else 0)
+                                  functions[0].get("idle_loops", 0) if i == main else 0, "pushes" in functions[0])
             if i in nested:
                 # A nested leaf must refer to this body, never to the
                 # outer caller or to a different recursive query.

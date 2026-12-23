@@ -545,19 +545,25 @@ def stores_column(action, field, nodes):
     return header is not index and header["kind"] == 21 and header["symbol"] == field
 
 
+def record_owners(capture, record, nodes):
+    """Collect the parameters that name the exclusive record in any function."""
+    owners = set()
+    for fn in capture["functions"]:
+        param = nodes.get(nodes[fn["root"]]["first"], {})
+        if param.get("kind") == 4 and param["type_id"] == record["id"]:
+            owners.add(param["symbol"])
+    return owners
+
+
 def changed_tables(capture, record, nodes):
     """Classify every assignment and return the tables of the record that change.
 
     The tables with a store are found here without the captured list. An
     assignment of any other form is an error, never something to skip.
     """
-    owners = set()
-    for fn in capture["functions"]:
-        param = nodes.get(nodes[fn["root"]]["first"], {})
-        if param.get("kind") == 4 and param["type_id"] == record["id"]:
-            owners.add(param["symbol"])
+    owners = record_owners(capture, record, nodes)
     locals_ = {n["symbol"] for n in nodes.values() if n["kind"] == 10 and n["flags"] & 1}
-    changed = set()
+    changed = set(pushed_tables(capture, record, nodes))
     for action in nodes.values():
         if action["kind"] != 36:
             continue
@@ -579,8 +585,7 @@ def changed_tables(capture, record, nodes):
 def idle_growth(nodes, tokens):
     """Return the pushes of the growth loops, which must be their whole body.
 
-    The model aborts where such a loop is entered, so these pushes never
-    run. Beside an update of several tables no other push is allowed.
+    The model aborts where such a loop is entered, so these pushes never run.
     """
     idle = set()
     for loop in nodes.values():
@@ -596,9 +601,33 @@ def idle_growth(nodes, tokens):
                 raise ValueError("invalid growth loop")
             idle.add(at)
             at = push["next"]
-    if any(n["kind"] == 20 and tokens[n["token"]] == "push" and i not in idle for i, n in nodes.items()):
-        raise ValueError("unsupported growth beside several tables")
     return idle
+
+
+def pushed_tables(capture, record, nodes):
+    """Find the embedded integer arrays that take one element in a free row.
+
+    Every push outside a growth loop must be one of these.
+    """
+    tokens = {t["id"]: t["text"] for t in capture["tokens"]}
+    types = {t["id"]: t for t in capture["components"]}
+    owners = record_owners(capture, record, nodes)
+    idle = idle_growth(nodes, tokens)
+    found = []
+    for i, push in nodes.items():
+        if push["kind"] != 20 or tokens[push["token"]] != "push" or i in idle:
+            continue
+        table = nodes[push["first"]]
+        item = nodes[table["next"]] if table["next"] in nodes else None
+        if (item is None or item["next"] != -1 or not receiver_member(table, nodes, record, owners)
+                or push["coerced_type"] != -1 or push["captures"] != -1
+                or table["coerced_type"] != -1 or item["coerced_type"] != -1 or item["captures"] != -1
+                or types[table["type_id"]]["element"] != item["type_id"] or item["type_id"] not in (4, 5, 8, 9)):
+            raise ValueError("unsupported growth beside several tables")
+        found.append(record["fields"].index(table["symbol"]))
+    if len(set(found)) != len(found):
+        raise ValueError("unsupported second push to one array")
+    return sorted(found)
 
 
 def table_layout(field, nodes, tokens, types, writable=False, revision=False, record_owner=None, owners=(), keyed=False):
@@ -659,6 +688,12 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
             elif index["type_id"] != ty or nodes[index["right"]]["type_id"] not in (4, 5):
                 raise ValueError("inconsistent integer table element")
             columns = [{"ordinal": 0, "offset": 0, "type": ty, "name": "value"}]
+        if keyed and append:
+            element_stores(field, outer, ty, nodes, tokens, record_owner, owners)
+            if mode != "inline":
+                raise ValueError("expected an exclusive embedded integer table")
+            return {"mode": mode, "row": ty, "stride": stride, "fields": [], "revise": True, "push": True,
+                    "columns": [{"ordinal": 0, "offset": 0, "type": ty, "name": "value"}]}
         if append:
             if ty != 5:
                 raise ValueError("unsupported scalar row write")
@@ -767,10 +802,10 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
             header = nodes[base["left"]] if base["kind"] == 18 else base
             plain = (action["integer"] == 36 and tokens[action["token"]] == "="
                      and member["type_id"] == nodes[action["right"]]["type_id"] in ((1, 4, 5, 8) if keyed else (4, 5, 8)))
-            add = (action["integer"] == 26 and tokens[action["token"]] == "+="
-                   and member["type_id"] == nodes[action["right"]]["type_id"] == 5)
+            step = ((action["integer"], tokens[action["token"]], member["type_id"]) in ((26, "+=", 5), (32, "|=", 6))
+                    and member["type_id"] == nodes[action["right"]]["type_id"])
             if (action["symbol"] != -1 or member["kind"] != 21 or member["symbol"] not in fields
-                    or not (plain or add or flag_store(action, member, index, nodes, tokens))
+                    or not (plain or step or flag_store(action, member, index, nodes, tokens))
                     or index["kind"] != 22 or header["kind"] != 21 or header["symbol"] != field):
                 raise ValueError("invalid existing-row assignment")
             if (keyed or mode == "mutable") and (not record_owner or not receiver_member(header, nodes, record_owner, owners)):
@@ -1000,6 +1035,9 @@ def audit_inputs(kernel, signature, capture, function, target):
     loops = sum(n["kind"] == 28 for n in capture["nodes"]) if keyed is not None else 0
     if type(root.get("idle_loops", 0)) is not int or root.get("idle_loops", 0) != loops:
         raise ValueError("unlisted growth loop")
+    if "pushes" in root and (keyed is None or not root["pushes"] or repr(root["pushes"]) != repr(
+            pushed_tables(capture, projected, {n["id"]: n for n in capture["nodes"]}))):
+        raise ValueError("invalid pushes beside several tables")
     slice_edit = False
     if revision is not None and (type(revision) is not int or not projected or root["results"] not in ([], [1], [5])
                                  or link or ("walk" in root and not root["results"])
@@ -1056,6 +1094,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             tables = [f for f in fields if "table" in f]
             if (len(records) != 1 or records[0]["name"].startswith("const ")
                     or keyed != [f["ordinal"] for f in tables if f["table"].get("revise")]
+                    or [f["ordinal"] for f in tables if f["table"].get("push")] != root.get("pushes", [])
                     or keyed != changed_tables(capture, projected, {n["id"]: n for n in capture["nodes"]})
                     or any(f["table"]["mode"] != ("dynamic" if "through" in f else "inline")
                            or f["table"].get("append") for f in tables)
@@ -1286,6 +1325,8 @@ def audit_inputs(kernel, signature, capture, function, target):
                         columns = constructor("Wasm_3a_Batch", nat(count), columns)
                     columns = constructor("Wasm_3a_Reserved", columns)
                 elif slice_edit or field["ordinal"] in (keyed or ()):
+                    if table.get("push"):
+                        columns = columns.replace(constructor("Wasm_3a_Unknown"), constructor("Wasm_3a_Room"))
                     columns = constructor("Wasm_3a_SliceAt", nat(field["offset"], 8191), columns)
                 elif revision is not None and field["ordinal"] != revision:
                     columns = constructor("Wasm_3a_ReadOnly", columns)
@@ -1758,8 +1799,11 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False):
         module = (folder / "Module.wasm").read_bytes()
         if signature:
             audit_layout(module, target, capture["functions"])
-        if audit_quotes(kernel) != (capture["functions"][0].get("idle_loops", 0) if signature else 0):
-            raise ValueError("raw instruction quotes differ from the source growth loops")
+        # A push has two raw branches, for a segmented array and for a full one.
+        root = capture["functions"][0] if signature else {}
+        extra = audit_quotes(kernel) - root.get("idle_loops", 0)
+        if extra % 2 or extra < 2 * len(root.get("pushes", [])) or extra and "pushes" not in root:
+            raise ValueError("raw instruction quotes differ from the source growth")
         checks["encoded_instructions_sha256"] = audit_encoding(kernel, module, target)
         if "calls" in target or "Target_3a_linkage : " in kernel:
             checks["encoded_callees_sha256"] = audit_links(kernel, module, target)

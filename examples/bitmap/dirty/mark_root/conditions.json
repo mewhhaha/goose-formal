@@ -1,0 +1,3 @@
+[
+  {"function": "mark_root", "requires": ["&&", ["<", "root", ["len", ["field", "l", "roots"]]], ["fits-i32", "root"]]}
+]

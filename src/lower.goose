@@ -1843,9 +1843,10 @@ fn edit_column(c: Context, n: Node, work: Work&, out: u8[>..]&, receiver: i64 = 
     check_row(ir, row);
     let mark = n.integer == 32 && field.ty == U32 && ir.nodes[row.right].kind == N_NAME;
     let add = n.integer == 26 && field.ty == I64;
-    if n.symbol >= 0 || n.right < 0 || (!mark && ((n.integer != 36 && !add) || ir.nodes[n.right].ty != field.ty)) ||
-       (field.ty != BOOL && field.ty != I32 && field.ty != U32 && field.ty != I64) || field.coerced >= 0 || row.third >= 0 {
-        reject(ir, n, "expected a bool, i32, u32 or i64 column assignment");
+    let join = n.integer == 32 && field.ty == U8;
+    if n.symbol >= 0 || n.right < 0 || (!mark && ((n.integer != 36 && !add && !join) || ir.nodes[n.right].ty != field.ty)) ||
+       (field.ty != BOOL && field.ty != I32 && field.ty != U32 && field.ty != I64 && !join) || field.coerced >= 0 || row.third >= 0 {
+        reject(ir, n, "expected an integer or Boolean column assignment");
     }
     let base = ir.nodes[row.left];
     let slot, key = table_member(c, base, work);
@@ -1863,6 +1864,12 @@ fn edit_column(c: Context, n: Node, work: Work&, out: u8[>..]&, receiver: i64 = 
         out.append("S.binary(S.BitOr{32n}, S.Exact{}, ");
         expr(c, n.left, work, out);
         out.append(str(", S.power(", bit, "n))"));
+    } else if join {
+        out.append("S.binary(S.BitOr{8n}, S.Exact{}, ");
+        expr(c, n.left, work, out);
+        out.append(", ");
+        expr(c, n.right, work, out);
+        out.push(')');
     } else if add {
         work.arithmetic = true;
         out.append("S.calculate(S.Plus{}, False{}, S.Exact{}, ");
@@ -1932,6 +1939,22 @@ recursive fn edit_sequence(ir: IR, f: Node, cell: i64, bs: Binding[>..]&, first:
 recursive fn edit(ir: IR, f: Node, cell: i64, bs: Binding[>..]&, id: i64, work: Work&, out: u8[>..]&) {
     let c = Context { ir, bs, f, cell };
     let n = ir.nodes[id];
+    if n.kind == N_CALL && n.first >= 0 && ir.tokens[n.token].push_name {
+        // One integer for an embedded array of the record.
+        let dest = ir.nodes[n.first];
+        let element = row_type(ir, dest.ty);
+        if n.coerced >= 0 || !scalar_element(element) || dest.kind != N_MEMBER || dest.next < 0 ||
+           ir.nodes[dest.next].next >= 0 || ir.nodes[dest.next].ty != element || ir.nodes[dest.next].coerced >= 0 {
+            reject(ir, n, "expected a push of one integer to an embedded array");
+        }
+        let slot, key = member(c, dest, work, true);
+        if slot != cell { reject(ir, dest, "push to a different record"); }
+        work.row_push = true;
+        out.append(str("S.update(S.apply(~S.push_row, S.member(v", cell, ", ", key, "n), R.cons("));
+        expr(c, dest.next, work, out);
+        out.append(str(", R.empty())), v", cell, ", ", key, "n)"));
+        return;
+    }
     if n.ty != 0 || n.coerced >= 0 { reject(ir, n, "expected a void record action"); }
     if n.kind == N_IF && n.left >= 0 && ir.nodes[n.left].ty == BOOL && n.right >= 0 {
         out.append("S.choose(");

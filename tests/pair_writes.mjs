@@ -372,3 +372,73 @@ export function islandCount(name, call, memory, signature) {
   assert(Object.values(counts).every(n => n));
   console.log(`${name} passed`, counts);
 }
+
+// A row joins a list at most once. The free row holds a pattern, so the
+// comparison of all memory shows the element, the length and the flag as
+// the only changes. A full array would move, which the proof excludes.
+export function dirtyList(name, call, memory, signature) {
+  const body = Buffer.from(memory.buffer);
+  const {projected, keyed} = signature;
+  const at = Object.fromEntries(projected.observed.map(f => [f.name, f]));
+  const cells = name === "mark_cell";
+  const pushes = projected.observed.filter(f => f.table?.push).map(f => f.ordinal);
+  assert.deepEqual([keyed, pushes], cells ? [[0, 2], [2]] : [[1, 3], [3]]);
+  const table = cells ? at.cells : at.roots, list = cells ? at.dirty_cells : at.dirty_roots;
+  const owner = 256, rows = 4096, items = 8192, stride = 13, count = 3;
+  assert(table.table.stride === stride && list.table.stride === 4 && list.table.push === true);
+  const receipt = {signature, wasm: {}};
+  const addresses = {[table.name]: rows, [list.name]: items};
+  const saved = Buffer.from(body);
+  const flags = cells ? [0, 1] : [0, 1, 2, 3, 0xfc, 0xff];
+  const header = (field, data, length, capacity) => {
+    const start = owner + field.offset;
+    body.fill(0, start, start + 24);
+    body.writeUInt32LE(data, start);
+    body.writeUInt32LE(length, start + 4);
+    body.writeUInt32LE(capacity, start + 12);
+  };
+  let listed = 0, kept = 0, faults = 0;
+  for (const length of [0, 1, 5]) for (const spare of [1, 4]) for (const off of [0, 1]) {
+    for (const i of [0n, 1n, 2n, 3n, -1n, 1n << 32n]) for (const flag of flags) {
+      for (const frame of [0, 1, -1]) for (const [live, held] of [[1, 1], [1, 0], [-1, 0], [0, 256]]) {
+        body.set(saved);
+        body.fill(0x5a, owner - 8, owner + projected.bytes + 8);
+        body.fill(0xa5, rows - 8, rows + 64);
+        body.fill(0xa5, items - 8, items + 64);
+        header(table, rows, count, count);
+        header(list, items, length, length + spare);
+        body.writeUInt8(off, owner + at.discovery.offset);
+        for (let k = 0; k < count; ++k) {
+          // Every other row would be listed.
+          const row = rows + stride * k, here = BigInt(k) === i;
+          body.writeInt32LE(here ? frame : 0, row);
+          body.writeInt32LE(here ? held : 1, row + 4);
+          body.writeInt32LE(here ? live : 2, row + 8);
+          body.writeUInt8(here ? flag : 0, row + 12);
+        }
+        checkReceiver(receipt, memory, owner, {addresses});
+        const valid = i >= 0n && i < BigInt(count);
+        if (!valid && !off) {
+          assert.throws(() => call(owner, i), /unreachable|unexpected import call/);
+          ++faults;
+          continue;
+        }
+        const expected = Buffer.from(body);
+        if (!off && frame === 0 && live !== held && !(cells ? flag : flag & 2)) {
+          expected.writeUInt8(cells ? 1 : flag | 2, rows + stride * Number(i) + 12);
+          expected.writeInt32LE(Number(i), items + 4 * length);
+          expected.writeUInt32LE(length + 1, owner + list.offset + 4);
+          ++listed;
+        } else ++kept;
+        assert.equal(call(owner, i), undefined);
+        assert(body.equals(expected));
+      }
+    }
+  }
+  header(list, items, 5, 5);
+  assert.throws(() => checkReceiver(receipt, memory, owner), /no free row in dirty_/);
+  header(list, rows - 4 * 5, 5, 6);
+  assert.throws(() => checkReceiver(receipt, memory, owner), /payload overlaps/);
+  assert(listed && kept && faults);
+  console.log(`${name} passed ${listed} pushes, ${kept} unchanged records and ${faults} bound faults.`);
+}

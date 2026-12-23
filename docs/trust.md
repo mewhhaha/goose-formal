@@ -597,8 +597,33 @@ reads the old value at the same index and adds with overflow as a fault,
 so the entry condition excludes overflow. The execution theorem holds for
 the wrapped sum. The [proof](../src/IslandCount.bend) covers an unchanged
 value, both counters and a selector that names no row. Other compound
-assignments to a column of a record row are rejected, except setting one
-bit of a `u32`.
+assignments to a column of a record row are rejected, except `|=` on a
+`u8` and setting one bit of a `u32`.
+
+#### Appending to a list with a free row
+
+[`mark_cell` and `mark_root`](../examples/bitmap/dirty/dirty.goose) set the
+flag of a row and push the row's index on a list in the same record. The
+law states when the row is listed, the new flag and the longer list. A
+row whose flag is already set leaves the record unchanged. The law does
+not say that every flagged row is on the list.
+
+The source model of a push always succeeds. The theorem about the
+compiled code covers only a push that need not move the array. Its layout
+gives the interpreter one free row, so the length is below the capacity.
+The receipt states this as an assumption, together with the free row being
+disjoint from the receiver and all other payloads. A caller has to
+establish it. The proof says nothing about a call that finds the array
+full. `checkReceiver` compares the capacity with the length and reserves
+the extra row.
+
+The interpreter admits the element store and then the length store, once
+for each array. After that the array has no address, so a later access to
+it, or a second push, traps. The code has two other branches, for a segmented array
+and for a move to a larger allocation. Both are quoted as raw bytes, as
+[below](#growth-loops-that-must-not-run), and trap. The audit requires a
+listed push for these quotes and derives the listed arrays from the
+source nodes.
 
 #### Tables of an embedded record
 

@@ -61,8 +61,10 @@ function checkTables(projected, receiver, revised, view, region, addresses) {
       check(Object.hasOwn(addresses, name) && data === addresses[name], `wrong payload for ${name}`);
     }
     check(Number.isInteger(table.stride) && table.stride > 0, `invalid stride for ${name}`);
+    // The proof of a push covers only an array that need not move.
+    check(!table.push || view.getUint32(header + 12, true) > rows, `no free row in ${name}`);
     // Never wrap row counts or products to 32 bits during the checks.
-    region(`${name} payload`, data, rows * table.stride);
+    region(`${name} payload`, data, (rows + (table.push ? 1 : 0)) * table.stride);
     // The proofs read a Boolean column as zero or nonzero. The compiled
     // code may compare the whole byte.
     for (const column of table.columns.filter(c => c.type === 1)) {

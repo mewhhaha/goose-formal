@@ -641,6 +641,7 @@ class Projection:
         self.read_tables = set()
         self.edits = {}
         self.idle_loops = 0
+        self.pushes = []
         self.inner_tables = False
         self.revising = set()
         self.signed_ranges = set()
@@ -1433,6 +1434,8 @@ class Projection:
         if key in self.functions:
             return self.functions[key]
         self.active.add(key)
+        # A callee is finished while its caller is still being read.
+        before = self.idle_loops, self.inner_tables, len(self.pushes)
         token = self.record(fn)
         sig = row(self.types, fn["type_id"])
         sym = row(self.symbols, fn["symbol"])
@@ -1674,12 +1677,14 @@ class Projection:
                 borrowed = self.borrowed_rows.get(key, [])
                 require(set(borrowed) <= held, "a row is borrowed from a table that changes")
                 if inline and (None in edited or len(keys) > 1 or scalar or borrowed
-                               or self.idle_loops or self.inner_tables or output in self.flag_columns):
+                               or self.idle_loops or self.inner_tables or self.pushes or output in self.flag_columns):
                     # Every store names its table by the header's offset, so
                     # several tables and scalar fields can change together.
                     entry["keyed"] = sorted(keys)
                     if self.idle_loops:
                         entry["idle_loops"] = self.idle_loops
+                    if self.pushes:
+                        entry["pushes"] = sorted(self.pushes)
                 else:
                     require(len(keys) == 1, "expected one exclusive fixed-length table")
                     entry["revision"], = keys
@@ -1718,9 +1723,10 @@ class Projection:
                 entry["descent"] = {"loop": statements[-2]["id"], "targets": [],
                                     "row": statements[0]["symbol"]}
             tree = self.statements(fn, statements, results, scope, prefixes)
-        require(not self.idle_loops or key == next(iter(self.functions)) and "idle_loops" in entry,
+        found = (self.idle_loops, self.inner_tables, len(self.pushes)) != before
+        require(self.idle_loops == before[0] or key == next(iter(self.functions)) and "idle_loops" in entry,
                 "a growth loop needs the entry condition of the checked function")
-        require(not (key in self.borrowed_rows or self.flag_columns & set(slots) or self.inner_tables) or "keyed" in entry,
+        require(not (key in self.borrowed_rows or self.flag_columns & set(slots) or found) or "keyed" in entry,
                 "expected fixed-length embedded tables")
         if key in self.revising or "revision" in entry:
             # Observations are shared across reborrows. Only an assignment
@@ -2492,6 +2498,33 @@ class Projection:
         self.idle_loops += 1
         return f"G.If{{{guard}, G.Abort{{}}, G.Name{{{slot}n}}}}"
 
+    def edit_push(self, n, scope, slot):
+        """Append one integer to an embedded array of the updated record.
+
+        The model always succeeds. The compiled code only does so without
+        moving the array, which the layout assumes by one free row.
+        """
+        sym, label = row(self.symbols, n["symbol"]), row(self.nodes, n["left"])
+        args = list(chain(self.nodes, n["first"]))
+        require(slot in self.editable and n["coerced_type"] == n["captures"] == -1
+                and sym["flags"] == 65 and sym["node"] == -1 and label["kind"] == 17
+                and label["symbol"] == n["symbol"] and self.record(label)["text"] == "push"
+                and row(self.tokens, sym["name_token"])["text"] == "push" and len(args) == 2,
+                "expected the two-argument push builtin")
+        dest, item = args
+        tab, table = self.member(dest, scope, indexed=True)
+        receiver, ref = self.ref_name(row(self.nodes, row(self.nodes, dest["left"])["left"]), scope)
+        key = ref["fields"].index(dest["symbol"])
+        require(receiver == slot and tab == f"G.Member{{{slot}n, {key}n}}" and table["mode"] == "inline"
+                and table["row"] in (4, 5, 8, 9) and item["type_id"] == table["row"]
+                and item["coerced_type"] == item["captures"] == -1, "expected a push of one integer to an embedded array")
+        require(key not in self.pushes, "expected one push to each array")
+        self.pushes.append(key)
+        self.edits.setdefault(slot, set()).add(key)
+        table["revise"] = table["push"] = True
+        table["columns"] = [{"name": "value", "type": table["row"], "offset": 0, "ordinal": 0}]
+        return f"G.Update{{{slot}n, {key}n, G.PushRow{{{tab}, G.RowCell{{{self.term(item['id'], scope)}, G.EmptyRow{{}}}}}}}}"
+
     def edit_owner(self, statements, candidates, slots):
         """Suggest one output. Each subsequent update still has to prove it uses that slot."""
         todo = list(statements)
@@ -2518,6 +2551,12 @@ class Projection:
             elif n["kind"] == 20 and n["symbol"] >= 0:
                 decl = row(self.symbols, n["symbol"])["node"]
                 if decl < 0:
+                    if row(self.tokens, n["token"])["text"] == "push" and n["first"] >= 0:
+                        base = row(self.nodes, n["first"])
+                        while base["kind"] == 21 or base["kind"] == 18 and base["integer"] == 23:
+                            base = row(self.nodes, base["left"])
+                        if base["kind"] == 17 and base["symbol"] in self.bindings:
+                            owners.add(self.bindings[base["symbol"]]["slot"])
                     continue
                 target = row(self.nodes, decl)
                 if target["kind"] != 3 or target["left"] >= 0:
@@ -2536,6 +2575,8 @@ class Projection:
 
     def edit_action(self, fn, n, scope, slot):
         token = self.record(n)
+        if n["kind"] == 20 and token["text"] == "push":
+            return self.edit_push(n, scope, slot)
         require(n["type_id"] == 0 and n["coerced_type"] == n["captures"] == -1,
                 "expected a void action")
         if n["kind"] == 11:
@@ -2612,9 +2653,10 @@ class Projection:
         mark = action["integer"] == 32 and token["text"] == "|=" and field["type_id"] == 8
         plain = action["integer"] == 36 and token["text"] == "=" and field["type_id"] == value["type_id"] in (1, 4, 5, 8)
         add = action["integer"] == 26 and token["text"] == "+=" and field["type_id"] == value["type_id"] == 5
-        require(slot in self.editable and action["symbol"] == -1 and (plain or mark or add)
+        join = action["integer"] == 32 and token["text"] == "|=" and field["type_id"] == value["type_id"] == 6
+        require(slot in self.editable and action["symbol"] == -1 and (plain or mark or add or join)
                 and field["coerced_type"] == field["captures"] == -1
-                and index["third"] == -1, "expected a bool, i32, u32 or i64 column assignment")
+                and index["third"] == -1, "expected an integer or Boolean column assignment")
         base, table = self.row_index(index, scope)
         owner = row(self.nodes, index["left"])
         if owner["kind"] == 18:
@@ -2633,6 +2675,9 @@ class Projection:
             require(row(self.nodes, index["right"])["kind"] == 17, "expected an immutable index expression")
             old = self.term(field["id"], scope)
             rhs = f"G.Binary{{S.BitOr{{32n}}, {old}, {self.flag_mask(value)}}}"
+        elif join:
+            old = self.term(field["id"], scope)
+            rhs = f"G.Binary{{S.BitOr{{8n}}, {old}, {self.term(value['id'], scope)}}}"
         elif add:
             # The index is pure, so reading the old value selects the same row.
             self.arithmetic = True
