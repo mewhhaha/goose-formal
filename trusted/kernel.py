@@ -736,7 +736,7 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
         if (i in fields or col["kind"] != 6 or col["integer"] != offset or item["size"] <= 0):
             raise ValueError("invalid column offset")
         if append or i in used:
-            if (ty not in (1, 3, 4, 5, 6, 8, 9) or item["size"] != (1 if ty == 1 else TYPES[ty][3] // 8)
+            if (ty not in (1, 3, 4, 5, 6, 7, 8, 9) or item["size"] != (1 if ty == 1 else TYPES[ty][3] // 8)
                     or tuple(item[k] for k in ("kind", "count", "flags")) != TYPES[ty][2:]):
                 raise ValueError("unsupported column type")
             used.discard(i)
@@ -1449,7 +1449,7 @@ def audit_inputs(kernel, signature, capture, function, target):
                 for col in reversed(table["columns"]):
                     if "\nWasm_3a_Width :" in kernel:
                         tag = {1: "Boolean", 3: "Halfword", 4: "Dword", 5: "Word",
-                                 6: "Byte", 8: "Dword", 9: "Word"}[col["type"]]
+                                 6: "Byte", 7: "Unsigned16", 8: "Dword", 9: "Word"}[col["type"]]
                         width = constructor("Wasm_3a_" + tag)
                     else:
                         # Earlier table receipts used a Boolean byte/word selector.

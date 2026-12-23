@@ -100,6 +100,7 @@ type Instr is Data:
   Add32{}
   Load8{}
   LoadS16{}
+  LoadU16{}
   Load64{}
   Store64{}
   Add64{}
@@ -161,6 +162,7 @@ type Width is Data:
   Boolean{}
   Byte{}
   Halfword{}
+  Unsigned16{}
   Dword{}
   Word{}
 
@@ -671,6 +673,15 @@ def loaded16(value: Slot) -> Slot:
     case _:
       Unknown{}
 
+# An unsigned column holds a different tag from a signed one, so a load
+# with the wrong sign extension never succeeds.
+def loadedu16(value: Slot) -> Slot:
+  match value:
+    case Half{v}:
+      Half{v}
+    case _:
+      Unknown{}
+
 def loaded32(value: Slot) -> Slot:
   match value:
     case Output{h, xs, n, image}:
@@ -686,6 +697,8 @@ def read_field(value: Slot, width: Width, ls: Locals, stack: Stack, state: State
   match width:
     case Halfword{}:
       push(loaded16(value),ls,stack,state)
+    case Unsigned16{}:
+      push(loadedu16(value),ls,stack,state)
     case Dword{}:
       push(loaded32(value),ls,stack,state)
     case Word{}:
@@ -701,6 +714,8 @@ def column_value(width: Width, v: Nat) -> Slot:
       Small{v}
     case Halfword{}:
       Signed16{v}
+    case Unsigned16{}:
+      Half{v}
     case Dword{}:
       Full32{v}
     case Word{}:
@@ -970,6 +985,7 @@ def column_size(width: Width) -> Nat:
     case Word{}: 8n
     case Dword{}: 4n
     case Halfword{}: 2n
+    case Unsigned16{}: 2n
     case _: 1n
 
 # A single inlined constructor can follow other temporaries. Remember
@@ -1509,6 +1525,17 @@ def load16(address: Slot, state: State) -> Slot:
     case _ _:
       Unknown{}
 
+def loadu16(address: Slot, state: State) -> Slot:
+  match address state:
+    case Frame{at} Copying{sp, top, fields}:
+      loadedu16(field(fields, at))
+    case Record{ptr, at, fields} _:
+      loadedu16(field(fields, at))
+    case Mutable{ptr, at, initial} Editing{sp, fields}:
+      loadedu16(field(fields, at))
+    case _ _:
+      Unknown{}
+
 def as_word(x: Nat, state: State) -> Slot:
   match state:
     case Writing{sp, prefix, suffix, length, cursor, spare, area}:
@@ -1827,6 +1854,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Fork{pages(shared(ls)), Exited{x,state}, Trap{}}
     case LoadS16{} Push{address, s}:
       push(load16(address,state), ls, s, state)
+    case LoadU16{} Push{address, s}:
+      push(loadu16(address,state), ls, s, state)
     case Load32{offset} Push{address, s}:
       push(load32(offset, address, state), ls, s, state)
     case Add32{} Push{Flag{True{}},Push{Existing{i,cols,0n},s}}:
@@ -2232,6 +2261,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     case Or32{} Push{Limb{24n, 32n, hi}, Push{Limb{0n, 24n, lo}, s}}:
       Run{ls, Push{Full32{B.join(24n, lo, hi)}, s}, state}
     case Extend32{} Push{Small{x}, s}:
+      Run{ls, Push{Long{x}, s}, state}
+    case Extend32{} Push{Half{x}, s}:
       Run{ls, Push{Long{x}, s}, state}
     case Extend32{} Push{Pattern{bits}, s}:
       Run{ls, Push{Extended{B.value(bits)}, s}, state}

@@ -225,6 +225,8 @@ def instruction(r, op, images=None, byte_result=False):
         hint = r.u32(), r.u32()
         if op == 0x3b and hint == (1, 0):
             return "StoreHalf{}"
+        if op == 0x2f and hint == (1, 0):
+            return "LoadU16{}"
         expect(hint == (0, 0), "expected unaligned halfword access")
         return "LoadPair{}" if op == 0x2f else "StorePair{}"
     if op == 0x2e:
@@ -598,7 +600,7 @@ class Target:
                     columns = "W.Unknown{}"
                     for col in reversed(table["columns"]):
                         width = {1: "Boolean", 3: "Halfword", 4: "Dword", 5: "Word",
-                                 6: "Byte", 8: "Dword", 9: "Word"}[col["type"]]
+                                 6: "Byte", 7: "Unsigned16", 8: "Dword", 9: "Word"}[col["type"]]
                         columns = (f"W.Column{{{col['offset']}n, {col['ordinal']}n, "
                                    f"W.{width}{{}}, {columns}}}")
                     if table.get("append"):
@@ -1185,7 +1187,7 @@ def decode(ir, captured, source, indices, module):
                 return arity
 
             literals = None if (captured.output or captured.trace is not None) and i != main else images
-            bodies[i] = Body.read(reader, call, calls, literals, i == main and captured.results in ([6], [8]))
+            bodies[i] = Body.read(reader, call, calls, literals, i == main and captured.results in ([6], [7], [8]))
             if i in nested:
                 # A nested leaf must refer to this body, never to the
                 # outer caller or to a different recursive query.

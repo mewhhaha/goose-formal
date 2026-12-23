@@ -1159,7 +1159,7 @@ class Projection:
     def observe_field(self, decl, table):
         ty = decl["type_id"]
         self.check_type(ty)
-        require(decl["id"] in table["fields"] and ty in (1, 3, 4, 5, 6, 8, 9)
+        require(decl["id"] in table["fields"] and ty in (1, 3, 4, 5, 6, 7, 8, 9)
                 and self.types[ty]["size"] == (1 if ty == 1 else TYPES[ty][3] // 8), "invalid table column")
         ordinal = table["fields"].index(decl["id"])
         info = {"ordinal": ordinal, "offset": decl["integer"], "type": ty,

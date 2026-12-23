@@ -2185,6 +2185,27 @@ fn copied(t: const Table&, id: i64) -> bool {
     for level in ("-O0", "-O2"):
         folder = verify(path, "accepts", "--auto", "--wasm", level)
         run(CLI, "replay", folder / "receipt.json", "--kernel-only")
+    # A u16 column is zero extended, also from a row copied to the frame.
+    rows = work / "halfword.goose"
+    rows.write_text("""struct Token { start: i32, end: i32, source: u16, kind: u8, flags: u8 }
+struct Program { text: i64, tokens: Token[>..] }
+fn guarded(p: const Program&, token: i64) -> u16 {
+    if token < 0 || token >= p.tokens.len { return 0; }
+    return p.tokens[token].source;
+}
+fn copied(p: const Program&, token: i64) -> i64 {
+    let t = p.tokens[token];
+    return t.source as i64;
+}
+""")
+    conditions = work / "halfword.json"
+    conditions.write_text(json.dumps([{"function": "copied", "requires":
+                                       ["<", "token", ["len", ["field", "p", "tokens"]]]}]))
+    folder = verify(rows, "copied", "--auto", "--contracts", conditions, "--wasm", "-O2")
+    target = (folder / "Target.bend").read_text()
+    assert "W.LoadU16{}" in target and "W.Copy{}" in target
+    run(CLI, "replay", folder / "receipt.json", "--kernel-only")
+    verify(rows, "guarded", "--auto", "--wasm", "-O2")
     print("Guarded rows passed. Missing, late and unrelated bounds checks were rejected")
 
 

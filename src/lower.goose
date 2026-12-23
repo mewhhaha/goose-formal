@@ -583,7 +583,7 @@ fn local_row(c: Context, field: Node) -> i64 {
 
 fn column_key(ir: IR, row: Node, access: Node) -> i64 {
     if access.ty != I64 && access.ty != I32 && access.ty != I16 && access.ty != BOOL &&
-       access.ty != U64 && access.ty != U32 && access.ty != U8 {
+       access.ty != U64 && access.ty != U32 && access.ty != U16 && access.ty != U8 {
         reject(ir, row, "expected a scalar column");
     }
     var ordinal = 0;
