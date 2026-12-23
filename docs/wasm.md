@@ -1283,6 +1283,45 @@ write.
   --only wb_slice_s --only wb_slice_u --wasm -O2 --check-group
 ```
 
+### Fixed writer sequences
+
+The compiler emits four of its helper bodies with a fixed list of writer
+calls. After optimization each body has 9 to 17 kB of instructions. Most
+appends are inlined, and the rest call outlined writers whose frames are
+live below the caller's.
+
+```sh
+./gooxedo batch ../goose-to-wasm/selfhost/main.goose examples/emission/fixed/plan.json --wasm -O2
+```
+
+`W.fixed_writer` runs such a body with the audited peak of all nested
+frames as its budget. The ordinary allowance covers one frame and traps
+at the first nested call. The same interpreter also computes on constant
+operands of the signed encoder, in two's complement bits, when the
+ordinary rules reject them. It checks the operand width and keeps every
+frame access inside the reservation. Capture selects it for a writer
+with no value argument and more than 16 statements. The receipt audit
+requires that statement for exactly those writers.
+
+A single evaluation of a whole body exceeds the kernel's step limit. The
+[generator](../proof_machine.py) cuts the body after each nested block or
+call, runs the pieces in Bend once, and writes each intermediate state
+into `MachineTrace.bend`. For any buffer, header address and modulus the
+kernel then checks
+
+- each piece from its stated state to the next one,
+- [the composition](../src/FixedMachine.bend) of all pieces into `Target.code()`,
+- the reservation, and
+- the restored stack pointer and exact bytes at the end, for both address widths.
+
+The generator is not trusted. A wrong state, byte or budget fails in one
+of these lemmas. [Rejection checks](../tests/fixed_writers.py) change the
+length, the pool end, the store address, a branch, the width test, an
+operand and the frame. [Node](../tests/fixed_writers.mjs) runs the
+compiled bodies and compares them with separately assembled Wasm. It
+also validates the emitted text as Wasm. What the emitted instructions
+compute remains [open](https://github.com/mewhhaha/goose-formal/issues/13).
+
 ### Signed opcode and immediate
 
 [`wb_signed_op`](../examples/emission/signed-op) appends its opcode

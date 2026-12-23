@@ -29,7 +29,7 @@ SLOW = {
     "cg_scale_index", "cg_const_integer", "wa_const", "wa_add", "wc_load", "wc_store",
     "wb_i32", "wb_i64", "cg_slot_size", "cc_image_type", "cc_variable_enum_image",
     "cc_size_class", "cg_byte_record", "opt_key_unsigned_raw", "cg_borrowed_sequence",
-    "parse_find_ns_alias",
+    "parse_find_ns_alias", "cg_allocator_body", "cg_float_wrap_body", "cg_header_publish_body", "cg_prefix_mapping_body",
 }
 MEDIUM = {
     "guide_section_idioms", "cg_get", "cg_save", "cg_tee", "cg_ws_pack_hflags", "ws_store",
