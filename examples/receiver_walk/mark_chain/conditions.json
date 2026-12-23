@@ -1,0 +1,5 @@
+[
+  {"function":"mark_chain","requires":["&&",["<=",["len",["field","p","nodes"]],["len",["field","p","types"]]],["acyclic",["field","p","nodes"],"width","id",true]]},
+  {"function":"mark","requires":["<","id",["len",["field","p","types"]]]},
+  {"function":"put","requires":["<","id",["len",["field","p","types"]]]}
+]

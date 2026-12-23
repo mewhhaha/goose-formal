@@ -296,9 +296,9 @@ def variants(record):
     tail = "    cc_memo_set_bool(p, type_id, shift, res);\n    return res;"
     cases = (
         ("cursor stored after the loop", (*late, (tail, tail.replace("res", "field == 1"))),
-         "cursor in the block of its loop", "cursor outlives its loop"),
+         "loop cursor outlives its loop", "loop cursor outlives its loop"),
         ("cursor saved after the loop", (*late, (tail, "    let at = field;\n" + tail.replace("res", "(at < 0)"))),
-         "cursor in the block of its loop", "cursor outlives its loop"),
+         "loop cursor outlives its loop", "loop cursor outlives its loop"),
         ("missing field loop", ((loop, "        res = field >= 0;\n"),),
          "expected a recursive field loop", "recursive call graph"),
     )

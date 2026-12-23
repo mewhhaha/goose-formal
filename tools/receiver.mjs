@@ -37,12 +37,16 @@ function storage(signature, wasm, memory, {stack, limit}) {
   return {view, region};
 }
 
-function checkTables(projected, receiver, revision, view, region, addresses) {
+// `append` names the one growing table that a receipt allows beside the
+// revised slice. Its row reservation must directly follow the live rows.
+function checkTables(projected, receiver, revision, view, region, addresses, append) {
   const tables = [];
   for (const {name, ordinal, offset, table} of projected.observed) {
     if (!table) continue;
     const writable = ordinal === revision;
-    check(!table.append && writable === (table.revise === true) &&
+    const grows = ordinal === append;
+    check((table.append === true) === grows && writable === (table.revise === true) &&
+          !(grows && (writable || table.mode !== "dynamic")) &&
           (!writable || table.mode !== "slice"), `inconsistent write role for ${name}`);
     const width = {dynamic: 4, inline: 24, slice: 8, mutable: 8}[table.mode];
     check(Number.isInteger(width) && Number.isInteger(offset) && offset >= 0 &&
@@ -62,8 +66,18 @@ function checkTables(projected, receiver, revision, view, region, addresses) {
     }
     check(Number.isInteger(table.stride) && table.stride > 0, `invalid stride for ${name}`);
     // Never wrap row counts or products to 32 bits during the checks.
-    region(`${name} payload`, data, rows * table.stride);
-    tables.push({name, writable, header, data, rows, stride: table.stride});
+    const bytes = rows * table.stride;
+    region(`${name} payload`, data, bytes);
+    const entry = {name, writable, header, data, rows, stride: table.stride};
+    if (grows) {
+      const pool = view.getUint32(header + 8, true);
+      region(`${name} allocator`, pool, 12);
+      check(view.getUint32(pool, true) === data + bytes && view.getUint32(pool + 8, true) <= data &&
+            pool >= data + bytes, `noncontiguous reservation for ${name}`);
+      entry.capacity = Math.floor((pool - data - bytes) / table.stride);
+      region(`${name} spare rows`, data + bytes, pool - data - bytes);
+    }
+    tables.push(entry);
   }
   return tables;
 }
@@ -74,17 +88,19 @@ export function checkReceiver({signature, wasm}, memory, receiver, options = {})
         !projected.frame_offsets, "expected a single existing-row receiver");
   const {view, region} = storage(signature, wasm, memory, options);
   region("receiver", receiver, projected.bytes);
-  const tables = checkTables(projected, receiver, revision, view, region, options.addresses);
+  const tables = checkTables(projected, receiver, revision, view, region, options.addresses, signature.edit_append);
   check(tables.filter(t => t.writable).length === 1, "expected exactly one writable table");
   return tables;
 }
 
 // The receipt selects a single result even if the source signature
 // permits multiple mutable parameters. Supply the actual ABI pointers
-// in order and the destination address expected by the caller.
+// in order and the destination address expected by the caller. A
+// Boolean query returns its answer beside that record.
 export function checkRecordOutput({signature, wasm}, memory, pointers, destination, options = {}) {
   const {receiver, projected} = signature;
-  check(Number.isInteger(receiver) && projected?.others?.length > 0 && !signature.results.length,
+  check(Number.isInteger(receiver) && projected?.others?.length > 0 &&
+    (!signature.results.length || signature.results.length === 1 && signature.results[0] === 1),
     "expected a selected record output");
   const records = [projected, ...projected.others];
   check(Array.isArray(pointers) && pointers.length === records.length &&

@@ -135,6 +135,31 @@ executes. The [caller proof](../examples/reader/CALLS.bend) uses the
 first read's success bit to justify the update. It works even when the
 Wasm optimizer inlines the helper.
 
+### An i64 position shared across reads
+
+A function that returns values can also take one exclusive `i64&`, such
+as the position in the compiler's [cache readers](../examples/cache/get).
+The model takes the word it holds on entry and pairs every result with
+the word it holds on exit. In a condition, the parameter's name is its
+entry value.
+
+```sh
+selfhost=../goose-to-wasm/selfhost
+./gooxedo verify "$selfhost/main.goose" cache_get_u32 examples/cache/get/u32 \
+  --module "$selfhost/cache.goose" --contracts examples/cache/get/u32/conditions.json --wasm
+```
+
+The condition requires a nonnegative position with room for four more
+bytes below 2^63. The position need not be inside the slice. If fewer
+than four bytes remain, the reader returns zero and `false` and leaves
+the position alone. The eight-byte reader makes two such reads. With
+four to seven bytes remaining it still returns zero and `false`, but
+the position has moved by four. Its [law](../examples/cache/get/u64/LAWS.bend)
+states this case.
+
+A second reference parameter, a wrapping or narrower update, and a call
+that passes anything except the parameter itself are rejected.
+
 ## Signed arithmetic
 
 For [this Goose function](../examples/arithmetic/arithmetic.goose), the
@@ -290,6 +315,23 @@ bytes still have their original values, the input is readable, and the
 host writes each requested view in order, returns normally and leaves
 module state unchanged. It covers the requests made by the program.
 Host failures and device delivery are outside the theorem.
+
+### Beside a record update
+
+A void body that edits its record can also make one call to a stream
+helper. The capture stores its trace in one more field of the record,
+numbered after all declared fields. The field starts as the empty trace,
+so a path that reports nothing leaves `S.bit(True{})` there. The
+[option setters](../examples/options) use this for `DriverOptions`,
+which has fields 0 to 49. Their [laws](../examples/options/target/LAWS.bend)
+state the new option on a known name. On an unknown name the option
+keeps its old value, `bad` is set, and field 50 holds the three writes
+of the diagnostic. The order between a write and a store to the record
+is not observed.
+
+The call must be in the entry function, whose only record must be the
+one it edits. The helper must take one byte view. A second call is
+rejected, since it would replace the events of the first one.
 
 For `driver_help`, the middle write loads `GOOSE_TO_WASM_VERSION`.
 The two projections resolve its immutable literal declaration. The
@@ -541,6 +583,23 @@ valid row indices, including an empty path for a negative start.
 An acyclic table with a forward link can fail this condition, even if a
 particular lookup would stop immediately. The proof does not establish
 how the compiler builds these tables.
+
+### Rows in a second table
+
+`rows-within` also checks **every row** of the projected table. The
+named signed i32 or i64 column must be negative or less than the number
+of rows in the target table. It gives no order, so links of a table
+into itself can still form a cycle.
+
+```json
+["rows-within", ["field", "p", "symbols"], "type_id", ["field", "p", "types"]]
+```
+
+Use it when the function finds the row by a rule that the condition
+language cannot express. The [index key](../examples/optimizer/index-key)
+reads the type of a symbol after two walks over the nodes. If a chain
+of links gives the row, prefer `guarded-rows`, which leaves the rows
+outside the chain unrestricted.
 
 ### Paths in either direction
 
@@ -921,6 +980,104 @@ child and a terminal byte array. They check that the child's word changes
 from 2 to 34 on a miss, that a stale hit at 18 survives, and that the
 parent's different answer does not affect either outcome.
 
+### A cursor that waits for a cache write
+
+`cg_frame_owner` asks `cg_byte_record` about each struct before it loads
+that struct's tail. The query can write a memo to the type table, so the
+next load, both exits and the final array test must use the receiver it
+returned. The captured loop keeps the pair `(cursor, receiver)` as its
+state. Its exit test and its step each evaluate the query from the same
+pair, and both continue with the receiver in the query's result. The
+copies are pure and therefore equal. A true answer returns before the
+tail is read. Links go from a type through a node to the next type, so
+the node table bounds the number of visits.
+
+The emitted body has a loop of its own and a call to a second function
+with a loop. The caller keeps its loop, with one more visit than there
+are nodes. The linker unrolls the query with a fresh budget of the same
+size. The [kernel audit](../trusted/kernel.py) requires both loops and
+the query's original index. A budget that runs out is always a trap.
+
+This projection has no entry condition or general proof yet. The
+[walk test](../tests/receiver_walk.py) evaluates nine tables in the
+model, the captured source and the decoded instructions. It compares the
+answer and every cell of both tables. Changed variants must fail when
+they lose a write, keep a stale cursor, store another memo or read a tail
+that the source skips.
+
+```sh
+goals=$(./gooxedo goals "$src/main.goose" cg_frame_owner \
+  --module "$src/codegen.goose" --wasm -O2 | tail -n 1)
+python3 tests/receiver_walk.py "$goals"
+```
+
+A [smaller walk](../examples/receiver_walk/walk.goose) with the same shape
+has a proof for every input. Each visit marks a row in `types`, returns
+early if the row was already marked, and otherwise follows a link in
+`nodes`. The [laws](../examples/receiver_walk/mark_chain/LAWS.bend) give
+the answer and every row of the final table. They also show that a
+self-linked row sees the mark from the visit before, which a walk with
+a stale receiver would miss. The [machine proof](../src/MarkChainMachine.bend)
+carries the written table through each back edge of the optimized loop.
+The entry condition asks for an acyclic path and at least as many type
+rows as node rows. It is sufficient, not necessary.
+
+```sh
+d=examples/receiver_walk
+./gooxedo batch "$d/walk.goose" "$d/plan.json" --wasm -O2 --complete --check-calls
+```
+
+### A recursive query inside a cache write
+
+`cg_record_image` caches the answer for a record after asking about its
+tail. The last argument of its final `cg_memo_set` holds that question,
+and the question can write other rows. The model and the captured source
+finish the argument first. They then call the setter with the receiver
+and answer from its result. The other arguments must be locals or
+literals, so their values do not depend on this order.
+
+Each level of the recursion enters one row of the type table, which
+bounds the depth. `cg_byte_record` runs once per level and starts its own
+field loop with a budget from the node table. The Wasm statement links
+that loop first and then the recursive call, in the same way as the
+aggregate queries above. The kernel audit requires one direct call to the
+function itself, outside every loop. A cycle uses up the depth and is a
+trap.
+
+There is no entry condition or general proof yet. The
+[recursion test](../tests/record_image.py) compares 16 tables in all
+three interpreters. Changed variants must fail when they lose a child's
+write, recur on the wrong key, store another memo, read the tail of a
+cached answer or skip the enum's own answer.
+
+```sh
+goals=$(./gooxedo goals "$src/main.goose" cg_record_image \
+  --module "$src/codegen.goose" --wasm -O2 | tail -n 1)
+python3 tests/record_image.py "$goals"
+```
+
+A [smaller query](../examples/receiver_walk/tail.goose) with the same
+shape has a proof for every input. It returns a cached answer, answers
+for a row without a tail, or asks about the tail and caches the result.
+The [laws](../examples/receiver_walk/closed/LAWS.bend) give the answer
+and every row of the final table. They also show that the inner call's
+write is still there after the caller's own write. The
+[machine proof](../src/MarkTailMachine.bend) carries the child's table
+through each return of the optimized call. The entry condition asks for
+links that run strictly backwards in both tables and at least as many
+nodes as types. This query has no loop, so the recursive call is the only
+one that needs a budget.
+
+```sh
+d=examples/receiver_walk
+./gooxedo batch "$d/tail.goose" "$d/tail-plan.json" --wasm -O2 --complete --check-calls
+```
+
+The source projection of `cg_image_owner`, `cg_region_value` and
+`cg_named_array_mode` now succeeds. Their optimized code calls the
+recursive function from another function, and the linker does not accept
+that binding yet.
+
 To check the scan, both callers, their callees and the image queries
 that share these helpers, run
 
@@ -1070,11 +1227,11 @@ python3 tests/stage_kind.py "$dir/module.json" --checkout "$SELFHOST/.." \
 ```
 
 For an extractor comparison, generate the ordinary group above separately
-with the default Clang extractor and with `GOOXEDO_EXTRACTOR=wtime`.
-Record each manifest SHA-256 when generated. The wtime survey requires
+with the default wtime extractor and with `GOOXEDO_EXTRACTOR=clang`.
+Record each manifest SHA-256 when generated. The Clang survey requires
 `--replay` for a module. Supplying only raw IR, statistics and Wasm can
 show projections but gives no receipt credit. The following opt-in test
-checks mixed inputs, default receipt reporting, current wtime group replay
+checks mixed inputs, default receipt reporting, current Clang group replay
 and both stage checks. The stage witnesses give no receipt themselves.
 
 ```sh
@@ -1458,6 +1615,7 @@ a parameter or a JSON array with the operation first.
 | `["if", test, yes, no]` | Evaluate the selected arm. Both arms must be Boolean or both must be words. |
 | `["fits-i32", x]` | An i64 is unchanged by truncation to 32 bits followed by sign extension |
 | `["widen", x]` | Sign-extend an i16 to i32 or an i32 to i64 |
+| `["ordered", x]` | An f64 is not a NaN. Finite values and infinities are ordered |
 | `["+", a, b]` | Addition of natural magnitudes without truncation |
 | `["add-safe", x, y]`, `["sub-safe", x, y]`, `["mul-safe", x, y]` | Whether the mathematical signed result is representable in i64 |
 | `["div-safe", x, y]` | Whether y is nonzero and the operands avoid −2^63 divided by −1 |
@@ -1478,6 +1636,7 @@ a parameter or a JSON array with the operation first.
 | `["linear-table", slots, rows]` | The [slot array](../examples/tables/probe) has a power-of-two length below 2^63, contains a zero, and every entry is a nonnegative i32 no larger than the row count |
 | `["bitmap", data, summary, after]` | [Consistent bitmap arrays and a valid signed cursor](#bitmap-scans) |
 | `["earlier", table, column]` | Every signed link is negative or points to a strictly earlier row |
+| `["rows-within", table, column, target]` | [Every signed link](#rows-in-a-second-table) is negative or names a row of the target table |
 | `["acyclic", table, column, start, test]` | [The selected path](#paths-in-either-direction) stays in bounds and never repeats |
 | `["follow", table, column, start, test]` | Signed i64 endpoint for a [row test](#paths-in-either-direction). A missing row or a continuing cycle faults. |
 | `["ranked-layout", types, nodes, key, containers, links, padding]` | Bounded [recursive field and type paths](#ranked-layouts), independent of memo contents. |

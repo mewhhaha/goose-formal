@@ -2,12 +2,19 @@
 
 import os
 from pathlib import Path
+import platform
 
 BUILD = Path(__file__).resolve().parents[1] / "build"
+# Goosew to Wasm to wtime-aot where its pinned releases run, Clang elsewhere.
+DEFAULT = "wtime" if (platform.system(), platform.machine()) == ("Linux", "x86_64") else "clang"
+
+
+def selected():
+    return os.environ.get("GOOXEDO_EXTRACTOR", DEFAULT)
 
 
 def command(size):
-    backend = os.environ.get("GOOXEDO_EXTRACTOR", "clang")
+    backend = selected()
     if backend == "clang":
         return [BUILD / "extract"]
     if backend == "wtime":

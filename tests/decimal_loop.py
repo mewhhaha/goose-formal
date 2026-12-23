@@ -123,7 +123,7 @@ def check(path, *, selfhost, diagnose=False, counted=False):
         folder.mkdir()
         for source in (ROOT / "src").glob("*.bend"):
             shutil.copy(source, folder)
-        modules = ["DecimalCapacity", "DecimalLoop", "DecimalMachine"]
+        modules = ["DecimalMachine"]
         if repeat is not None:
             (folder / "Repeat.bend").write_text(repeat)
             modules.append("DecimalInitializer")

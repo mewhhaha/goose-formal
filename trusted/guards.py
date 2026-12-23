@@ -2,10 +2,9 @@
 from collections import Counter
 
 from . import quotient
-from .capture import chain, row, require
+from .capture import chain, RELATIVE, require, row
 
 PROVEN = 16384
-RELATIVE = (1 << 29) | (1 << 30)
 
 
 def collect(ir):

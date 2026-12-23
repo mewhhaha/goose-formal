@@ -44,21 +44,17 @@ choosing the multiplication rule. The focused run rejected all 12 changed
 IR cases for `wc_load` and `wc_store`. The full suite has yet to run on
 that fix. Record the result on #272 and track any new failure separately.
 
-## Continue the four fixed writers
+## The four fixed writers
 
-[The plan](examples/emission/fixed/plan.json) passed **source-only** replay
-at the end of the session. The source laws check the prefix and exact bytes.
-Encoding, frame and linkage checks also passed in isolation. Execution of
-the optimized bodies is still open. Keep them out of the 402 until it passes.
-To reproduce the source checks independently of the long test suite, use
-the environment and work directory above.
+[The plan](examples/emission/fixed/plan.json) now passes for the source
+and the optimized Wasm, and [the compiler plan](examples/compiler.json)
+includes all four bodies. See [how the machine proof works](docs/wasm.md#fixed-writer-sequences).
+The 402 above predates them. To check only these four, use the
+environment and work directory above.
 
 ```sh
 ./gooxedo batch "$SELFHOST/main.goose" examples/emission/fixed/plan.json \
-  --coverage "$SELFHOST" > "$work/fixed.log"
-fixed=$(tail -n 1 "$work/fixed.log")
-./gooxedo replay "$fixed" --require-current
-python3 tests/fixed_writers.py "$fixed"
+  --wasm -O2 > "$work/fixed.log"
 ```
 
 | Writer | Output bytes, narrow / wide | Peak scratch bytes |
@@ -68,23 +64,9 @@ python3 tests/fixed_writers.py "$fixed"
 | `cg_float_wrap_body` | 114 / 114 | 216 |
 | `cg_header_publish_body` | 99 / 101 | 224 |
 
-1. Start [#270](https://github.com/mewhhaha/goose-formal/issues/270)
-   by adding `--wasm -O2` to the batch. Isolate `cg_prefix_mapping_body`
-   first. In [Wasm.bend](src/Wasm.bend), the normal allowance traps on the
-   first nested `wb_u`. Passing the checked 192-byte peak to `run_in`
-   produced the narrow output in a probe. Require the audited reservation
-   in [capture](trusted/capture.py) and [kernel](trusted/kernel.py).
-   Reject a shorter budget and check stack restoration and disjoint frames.
-2. On `cg_allocator_body`, the first 12 bytes worked in a probe. The next
-   stop was `wa_const(7)`. Split long traces at calls and carry explicit
-   equalities for intermediate states, as [the source proof](src/FixedWriter.bend)
-   does. Check both counters, capacity, unchanged prefix and signed immediates.
-3. Exercise both widths. Reject changed operands, branches, counters and
-   overwritten bytes. Add passing bodies to [the compiler plan](examples/compiler.json)
-   and rerun full replay before closing [#246](https://github.com/mewhhaha/goose-formal/issues/246).
-   The separate [resolver](https://github.com/mewhhaha/goose-formal/issues/269)
-   first needs two local assignments to survive a branch. Correctness of
-   the code these writers emit belongs to [#13](https://github.com/mewhhaha/goose-formal/issues/13).
+The separate [resolver](https://github.com/mewhhaha/goose-formal/issues/269)
+first needs two local assignments to survive a branch. Correctness of
+the code these writers emit belongs to [#13](https://github.com/mewhhaha/goose-formal/issues/13).
 
 ## Other useful work
 

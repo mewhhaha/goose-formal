@@ -1,0 +1,6 @@
+[
+  {"function": "life_fpw_hash_type", "requires":
+    ["||", ["signed<", "tid", 0],
+      ["||", ["signed>=", "tid", ["len", ["field", "ctx", "type_h0"]]],
+        ["<", "tid", ["len", ["field", "ctx", "type_h1"]]]]]}
+]
