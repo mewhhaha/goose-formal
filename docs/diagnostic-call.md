@@ -36,6 +36,7 @@ interpreter apply: the token table is contiguous, the resolver's alias list
 is empty, and the reserved frame fits below the stack limit. The segmented
 lookup and the abort calls trap. To close the group, prove
 `record_diagnostic`, `format_token_location` and `diagnose_at` first.
+[The first one](record-diagnostic.md) has a proof of its body outside the plan.
 
 ## The unsigned load
 

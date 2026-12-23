@@ -110,7 +110,7 @@ def payloads(groups):
 # sign that the interpreter does not see. The encoding theorem then holds
 # for a program that a Wasm engine reads differently.
 OPERANDS = {
-    **dict.fromkeys(("Get", "Set", "Tee", "Ones64", "Br", "BrIf", "Load32", "Store32", "Const64"), (BYTE, one_byte)),
+    **dict.fromkeys(("Get", "Set", "Tee", "Ones64", "Br", "BrIf", "Load32", "Unread", "Store32", "Const64"), (BYTE, one_byte)),
     **dict.fromkeys(("DeadCall", "WriteBytes", "Abort"), (PAIR, unsigned_pair)),
     "Call": (PAIR + r"\(#\d+, ", unsigned_pair),
     **dict.fromkeys(("LoadField", "StoreField"), (BOOL + PAIR, unsigned_pair)),
@@ -868,11 +868,44 @@ def enlarged_array(field, mode, ty, nodes, tokens, views):
     return bool(calls)
 
 
+def borrowed_array(capture, record):
+    """Rebuild the single field of a growing array passed by reference.
+
+    The reference points to the array header, so the array is field zero of
+    a record without a declaration. Parameters stand for that field.
+    """
+    nodes = {n["id"]: n for n in capture["nodes"]}
+    tokens = {t["id"]: t["text"] for t in capture["tokens"]}
+    types = {item["id"]: item for item in capture.get("components", [])}
+    ref, array = types.get(record["id"]), types.get(record["element"])
+    item = types.get(array["element"]) if array else None
+    if (not ref or not item or tuple(ref[k] for k in ("kind", "element", "size", "storage", "tail", "length_storage"))
+            != (7, array["id"], 4, 0, -1, -1) or ref["flags"] not in (0, 4) or array["kind"] != 5):
+        raise ValueError("invalid reference to a growing array")
+    name = tokens[nodes[item["declaration"]]["token"]] if item["kind"] == 8 else TYPES.get(item["id"], ("",))[0]
+    # A symbol is a number and a field is a node, so this key matches neither.
+    field = ("array", array["id"])
+    views = {}
+    for fn in capture["functions"]:
+        for param in siblings(nodes[fn["root"]]["first"], nodes):
+            borrow = types.get(param["type_id"], {})
+            if borrow.get("kind") == 7 and borrow["element"] == array["id"]:
+                views[param["symbol"]] = field, param["type_id"]
+    expected = [{"ordinal": 0, "offset": 0, "type": array["id"], "name": "",
+                 "table": table_layout(field, nodes, tokens, types, views=views, outer=array)}]
+    if {**record, "observed": expected} != {
+            "id": ref["id"], "name": ("const " if ref["flags"] else "") + name + "[>..]&",
+            "element": array["id"], "declaration": -1, "bytes": 24, "fields": [array["id"]], "sizes": [24],
+            "observed": record["observed"], **({"others": record["others"]} if "others" in record else {})}:
+        raise ValueError("inconsistent growing array argument")
+    return expected
+
+
 def table_layout(field, nodes, tokens, types, writable=False, revision=False, record_owner=None, owners=(),
-                 enlarged=False, views=None):
+                 enlarged=False, views=None, outer=None):
     """Derive stride, offsets and column ordinals from archived declarations."""
     views = views or {}
-    outer = types[nodes[field]["type_id"]]
+    outer = outer or types[nodes[field]["type_id"]]
     if writable and (outer["kind"] != 7 or outer["flags"]):
         raise ValueError("expected an exclusive table reference")
     if (outer["kind"], outer["size"]) == (7, 4) and outer["flags"] in (0, 4):
@@ -976,8 +1009,8 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
             continue
         ref = nodes[index["left"]]
         base = nodes[ref["left"]] if ref["kind"] == 18 else ref
-        if base["symbol"] == field:
-            if index["type_id"] != record["id"] or base["type_id"] != outer["id"]:
+        if field_access(base, field, views):
+            if index["type_id"] != record["id"] or base["kind"] == 21 and base["type_id"] != outer["id"]:
                 raise ValueError("inconsistent table element")
             used.add(node["symbol"])
     fields, columns = [], []
@@ -1093,6 +1126,7 @@ def stored_fields(capture):
                 if nodes[i]["kind"] == 4 and nodes[i]["type_id"] == records[position]["id"]:
                     symbols.add(nodes[i]["symbol"])
             i = nodes[i]["next"]
+    names = {n["symbol"] for n in nodes.values() if n["kind"] == 10 and n["flags"] & 1}
     links = ("first", "left", "right", "third", "next")
     bodies, writers = {}, {nodes[root["root"]]["symbol"]}
     for fn in capture["functions"]:
@@ -1116,13 +1150,12 @@ def stored_fields(capture):
     def owned(member):
         return any(receiver_member(member, nodes, records[i], symbols) for i, symbols in owners.items())
 
-    locals_ = {n["symbol"] for n in nodes.values() if n["kind"] == 10 and n["flags"] & 1}
     changed, written = set(), set()
     for action in nodes.values():
         if action["kind"] != 36:
             continue
         member = nodes[action["left"]]
-        if member["kind"] == 17 and member["symbol"] in locals_:
+        if member["kind"] == 17 and member["symbol"] in names:
             continue
         if action["symbol"] != -1 or member["kind"] not in (21, 22):
             raise ValueError("invalid assignment to an exclusive record")
@@ -1175,6 +1208,10 @@ def embedded_record(capture, parent, ordinal, components, nodes, tokens):
 
 def projected_fields(capture, record, stored=None):
     """Check all field extents and rebuild the ordered set of member reads."""
+    if record["declaration"] == -1:
+        if stored is not None:
+            raise ValueError("unsupported write to a growing array argument")
+        return borrowed_array(capture, record)
     nodes = {n["id"]: n for n in capture["nodes"]}
     tokens = {t["id"]: t["text"] for t in capture["tokens"]}
     decl = nodes[record["declaration"]]

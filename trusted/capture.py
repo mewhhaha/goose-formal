@@ -197,7 +197,7 @@ def described(record):
     """Name every input with its address for the receipt's assumptions."""
     inner = nested_field(record)
     prefix = inner["name"] + "." if inner else ""
-    return ", ".join(f"{prefix}{f['name']} at byte {f['offset']}" for f in leaves(record))
+    return ", ".join(f"{prefix}{f['name'] or 'the array header'} at byte {f['offset']}" for f in leaves(record))
 
 
 def record_output(function):
@@ -985,6 +985,8 @@ class Projection:
         ref = row(self.types, ty)
         require(ref["kind"] == 7 and ref["flags"] in (0, 4), "unsupported reference flags")
         table = row(self.types, ref["element"])
+        if table["kind"] == 5:
+            return self.array_reference(ref, table)
         decl, fields, sizes, offsets, offset, _ = self.record_layout(table)
         owner = bool(decl["flags"] & (1 << 43))
         prefix = "const " if ref["flags"] == 4 else ""
@@ -997,6 +999,34 @@ class Projection:
             **({"frame_offsets": offsets} if owner else {}),
         }
         return self.records[ty]
+
+    def array_reference(self, ref, array):
+        """A borrowed growing array is a record whose only field is its header."""
+        require(ref["size"] == 4 and ref["storage"] == 0 and array["kind"] == 5, "expected an array reference")
+        table = self.table_layout(array["id"])
+        self.components[ref["id"]] = ref
+        self.memory = True
+        item = row(self.types, array["element"])
+        name = (self.record(row(self.nodes, item["declaration"]))["text"] if item["kind"] == 8 else TYPES[item["id"]][0])
+        self.records[ref["id"]] = {
+            "id": ref["id"], "name": ("const " if ref["flags"] == 4 else "") + name + "[>..]&",
+            "element": array["id"], "declaration": -1, "bytes": 24, "fields": [array["id"]], "sizes": [24],
+            "observed": self.observed.setdefault(array["id"], [
+                {"ordinal": 0, "type": array["id"], "name": "", "offset": 0, "table": table}]),
+        }
+        return self.records[ref["id"]]
+
+    def array_name(self, n, scope):
+        """A name of a borrowed array, or None. The array is field zero of its slot."""
+        if n["kind"] != 17 or n["symbol"] not in scope:
+            return None
+        ref = row(self.types, n["type_id"])
+        if ref["kind"] != 7 or row(self.types, ref["element"])["kind"] != 5:
+            return None
+        slot, ref = self.ref_name(n, scope)
+        for user in self.active:
+            self.field_uses[user].add(0)
+        return slot, ref["observed"][0]["table"]
 
     def global_size(self, item):
         """Reconstruct Wasm32 cg_collect layout before the last observed flag."""
@@ -1171,7 +1201,8 @@ class Projection:
                 query = (reader is not root and reader["results"] == [1] and len(root["slots"]) > 0
                          and root["slots"][0] in self.editable)
                 allowed = bool(root["results"] or root.get("guarded_push") or root.get("emission") or root.get("link")
-                               or slot in self.editable or slot in self.read_tables or "lists" in root)
+                               or slot in self.editable or slot in self.read_tables or "lists" in root
+                               or "stores" in root)
                 require(allowed or query, "table access in an update")
                 self.guard_reads |= not allowed
                 if not present:
@@ -1265,6 +1296,8 @@ class Projection:
             require(base["type_id"] == ty and base["coerced_type"] == base["captures"] == -1,
                     "wrong array parameter")
             return f"G.Member{{{slot}n, {key}n}}", table
+        if borrowed := self.array_name(base, scope):
+            return f"G.Member{{{borrowed[0]}n, 0n}}", borrowed[1]
         return self.member(base, scope, indexed=True)
 
     def row_index(self, index, scope, scalar=False):
@@ -1877,7 +1910,7 @@ class Projection:
                     "expected an exclusive leading record")
             entry["guarded_push"] = True
             tree = self.guarded_push(fn, statements[0], scope, entry)
-        elif projected and not results and len(stores := self.edit_owners(statements, references, slots)) > 1:
+        elif projected and not results and len(stores := self.edit_owners(fn, statements, references, slots)) > 1:
             require(not entry["index"], "nested update of several records")
             entry["stores"] = stores
             tree = self.store_body(fn, statements, scope, entry, references)
@@ -1887,7 +1920,7 @@ class Projection:
             writable = [i for i, r in enumerate(references) if row(self.types, r["id"])["flags"] == 0]
             require(writable, "expected one writable record")
             if len(writable) > 1:
-                entry["receiver"] = self.edit_owner(statements, writable, slots)
+                entry["receiver"] = self.edit_owner(fn, statements, writable, slots)
             output = slots[record_output(entry)]
             # A loop beside a byte slice reads that slice. Without one it walks linked rows.
             looping = any(n["kind"] == 28 for n in statements)
@@ -2993,13 +3026,13 @@ class Projection:
             body = f"G.Let{{{local}n, {value}, {body}}}"
         return body
 
-    def edit_owners(self, statements, references, slots):
+    def edit_owners(self, fn, statements, references, slots):
         """Suggest the written records. Each update still has to prove it uses its own slot."""
         candidates = [i for i, r in enumerate(references) if row(self.types, r["id"])["flags"] == 0]
         # Two references to one struct would share their observed fields.
         if len(candidates) < 2 or len({r["element"] for r in references}) != len(references):
             return candidates[:1]
-        owners = self.written_slots(statements)
+        owners = self.written_slots(fn, statements)
         return [i for i in candidates if slots[i] in owners]
 
     def active_function(self, scope):
@@ -3007,14 +3040,21 @@ class Projection:
         owner, = {self.bindings[sym]["owner"] for sym in scope}
         return row(self.nodes, owner)
 
-    def edit_owner(self, statements, candidates, slots):
+    def edit_owner(self, fn, statements, candidates, slots):
         """Suggest one output. Each subsequent update still has to prove it uses that slot."""
-        owners = self.written_slots(statements)
+        owners = self.written_slots(fn, statements)
         chosen = [i for i in candidates if slots[i] in owners]
         require(len(chosen) == 1, "expected one writable record")
         return chosen[0]
 
-    def written_slots(self, statements):
+    def updating_guard(self, fn, n):
+        """Whether the condition runs a query that updates the first record."""
+        first = row(self.nodes, fn["first"])
+        entry = self.functions[fn["id"]]
+        return bool(entry.get("projected") and row(self.types, first["type_id"])["flags"] == 0
+                    and self.returns_receiver(fn, [row(self.nodes, n["left"])]))
+
+    def written_slots(self, fn, statements):
         todo = list(statements)
         seen = set()
         owners = set()
@@ -3027,6 +3067,8 @@ class Projection:
                 todo.extend(chain(self.nodes, n["first"]))
             elif n["kind"] in (27, 28):
                 todo.extend(row(self.nodes, n[k]) for k in ("right", "third") if n[k] >= 0)
+                if n["kind"] == 27 and self.updating_guard(fn, n):
+                    owners.add(self.bindings[row(self.nodes, fn["first"])["symbol"]]["slot"])
             elif n["kind"] == 36:
                 base = row(self.nodes, n["left"])
                 path = set()
@@ -3095,8 +3137,9 @@ class Projection:
             value = self.term(n["right"], scope)
             slot = self.bind(fn, n, 10, scope)
             return f"G.Let{{{slot}n, {value}, {self.store_actions(fn, later, scope, owned, rest, result)}}}"
-        targets = self.written_slots([n])
-        if len(targets) == 1 and not self.continues(n):
+        targets = self.written_slots(fn, [n])
+        guarded = n["kind"] == 27 and self.updating_guard(fn, n)
+        if len(targets) == 1 and not guarded and not self.continues(fn, n):
             slot, = targets
             require(slot in owned, "write outside the exclusive records")
             value = self.edit_action(n, scope, slot)
@@ -3104,7 +3147,15 @@ class Projection:
         require(self.record(n)["text"] == "if" and n["kind"] == 27 and n["type_id"] == 0
                 and n["coerced_type"] == n["captures"] == -1 and row(self.nodes, n["left"])["type_id"] == 1,
                 "expected a branch over several records")
-        guard = self.term(n["left"], scope)
+        prefixes = []
+        if guarded:
+            # The answer and the updated record are bound before either arm.
+            test = row(self.nodes, n["left"])
+            self.revising.add(fn["id"])
+            guard = self.bind_answer(fn, test, self.query(fn, test, scope), prefixes)
+            self.revising.remove(fn["id"])
+        else:
+            guard = self.term(n["left"], scope)
         if later:
             rest = self.store_actions(fn, later, scope, owned, rest, result)
             require(len(rest) <= 16384, "too many paths over several records")
@@ -3121,10 +3172,13 @@ class Projection:
             require(block["kind"] == 11 and block["coerced_type"] == block["captures"] == block["next"] == -1,
                     "expected a record block")
             arms.append(self.store_actions(fn, list(chain(self.nodes, block["first"])), scope, owned, rest, result))
-        return f"G.If{{{guard}, {arms[0]}, {arms[1]}}}"
+        tree = f"G.If{{{guard}, {arms[0]}, {arms[1]}}}"
+        for step in reversed(prefixes):
+            tree = f"{step} {tree}}}"
+        return tree
 
-    def continues(self, n):
-        """Whether an action binds a local or returns, and so needs what follows it."""
+    def continues(self, fn, n):
+        """Whether an action binds a local, returns or runs an updating query, and so needs what follows it."""
         todo = [n]
         while todo:
             n = todo.pop()
@@ -3133,6 +3187,8 @@ class Projection:
             if n["kind"] == 11:
                 todo.extend(chain(self.nodes, n["first"]))
             elif n["kind"] == 27:
+                if self.updating_guard(fn, n):
+                    return True
                 todo.extend(row(self.nodes, n[k]) for k in ("right", "third") if n[k] >= 0)
         return False
 
@@ -6960,11 +7016,15 @@ class Projection:
             require(forward is not None and (forward[1] is not None or tail or paired), "receiver update outside a binding")
             caller, prefixes = forward
             owner = self.functions[caller["id"]]
-            require(caller["id"] in self.revising and len(borrows(owner)) == len(borrows(target)) == 1
+            several = "stores" in owner
+            if several:
+                self.edits.setdefault(owner["slots"][0], set()).add(revision)
+            require(caller["id"] in self.revising and len(borrows(target)) == 1
+                    and (several or len(borrows(owner)) == 1)
                     and args and args[0]["kind"] == 17
                     and args[0]["symbol"] == row(self.nodes, caller["first"])["symbol"]
                     and (not tail or target["results"] == owner["results"])
-                    and owner.setdefault("revision", revision) == revision,
+                    and (several or owner.setdefault("revision", revision) == revision),
                     "expected an update to the same receiver")
         elif forward is not None and effect:
             raise ValueError("IR capture: expected a table update")

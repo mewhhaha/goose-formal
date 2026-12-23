@@ -1147,6 +1147,26 @@ d=examples/receiver_walk
 ./gooxedo batch "$d/walk.goose" "$d/plan.json" --wasm -O2 --complete --check-calls
 ```
 
+### A query in a condition beside a second record
+
+A void function can test a query that writes its first record and then
+write another record in the chosen branch. The model and the captured
+source run the condition once. They bind its answer and the updated
+record before either branch, and every later read uses that record. The
+arguments of the query, including calls that only read, finish first.
+
+[`enter`](../examples/condition_effects/enter.goose) follows a link in
+the condition, marks that row and then writes a second struct. Its
+[laws](../examples/condition_effects/enter/LAWS.bend) give both records.
+They also show that a row linked to itself reads back the mark, which a
+stale receiver would miss. The kernel audit refuses a loop in any
+function that writes one of the records, including the query.
+
+```sh
+d=examples/condition_effects
+./gooxedo batch "$d/enter.goose" "$d/plan.json" --wasm -O2 --complete --check-calls
+```
+
 ### A recursive query inside a cache write
 
 `cg_record_image` caches the answer for a record after asking about its
