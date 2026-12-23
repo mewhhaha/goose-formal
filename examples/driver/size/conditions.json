@@ -1,0 +1,10 @@
+[
+  {
+    "function": "driver_size",
+    "requires": ["signed>=", ["len", "text"], 0]
+  },
+  {
+    "function": "cache_parse_uint",
+    "requires": ["signed>=", "pos", 0]
+  }
+]

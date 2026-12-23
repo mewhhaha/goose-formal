@@ -727,6 +727,8 @@ def execute_simulation(e, env, m):
       Unit{}
     case G.Span{source,slot,stop,found,finish}:
       Unit{}
+    case G.Across{source,body}:
+      Unit{}
     case G.Each{src, item, index, acc, body, finish}:
       Unit{}
     case G.GrowRecord{array,target,bytes}:
