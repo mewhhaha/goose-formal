@@ -9,10 +9,12 @@ import tempfile
 from branch_walks import check_examples
 from changes import checked_rows, reject_ir, reject_wasm
 from closed_terms import ClosedBook
-from trusted import wasm
+from scan_flags import translated
+from trusted import capture, kernel, wasm
 from trusted.layout import Reader
 
 
+ROOT = Path(__file__).resolve().parents[1]
 MINUS = (1 << 32) - 1
 
 
@@ -108,6 +110,66 @@ def check_enlargements(folder, record):
             value = book.quote(book.invoke(f"answer{i}", ())).pretty()
             assert value == (answer or "S.Fault{}"), (label, value)
     print("Interpreted", len(cases), "enlargement bodies")
+
+
+NAMED = """struct Store { items: i32[>..]&, pool: i64 }
+fn resize() -> i64 { return 1; }
+fn push(x: i64) -> i64 { return x + 1; }
+fn read(s: const Store&, i: i64) -> i32 { return s.items[push(i) - resize()]; }
+"""
+
+
+def names(work, compiler):
+    """Only a built-in call changes an array, not a user function of the same name."""
+    source = work / "names.goose"
+    source.write_text(NAMED)
+    ir = json.loads(subprocess.check_output([compiler, "--library", "-O2", "--check", "--dump-ir", source]))
+    root, = [n["id"] for n in ir["nodes"] if n["kind"] == 3 and ir["tokens"][n["token"]]["text"] == "read"]
+    evidence = capture.capture_root(ir, root).evidence
+    record = evidence["functions"][0]["projected"]
+    table = kernel.projected_fields(evidence, record)[0]["table"]
+    assert "append" not in table and "grow" not in table
+
+    # Without its declaration, a call can only be the built-in operation.
+    nodes = {n["id"]: n for n in evidence["nodes"]}
+    for name in ("resize", "push"):
+        call, = [n for n in nodes.values() if n["kind"] == 20
+                 and next(t["text"] for t in evidence["tokens"] if t["id"] == n["token"]) == name]
+        rest = [n for n in evidence["nodes"] if n["kind"] != 3 or n["symbol"] != call["symbol"]]
+        kept, call["first"] = call["first"], -1
+        try:
+            kernel.projected_fields({**evidence, "nodes": rest}, record)
+        except ValueError as exc:
+            assert str(exc) == f"invalid {name} of an array", exc
+        else:
+            raise AssertionError(f"accepted a {name} without an array")
+        call["first"] = kept
+    print("Told array operations from user functions of the same name")
+
+
+RESIZED = """root struct Tables { items: i32[>..], other: i32[>..] }
+fn local(t: Tables&, i: i64, v: i64) { let n = i + 1; t.items.resize(n, -1); t.items[i] = v as i32; }
+fn returns(t: Tables&, i: i64, v: i64) {
+    if i < 0 { t.items.resize(1, -1); t.items[0] = v as i32; return; }
+    t.items[i] = v as i32;
+}
+fn branch(t: Tables&, i: i64, v: i64) {
+    let n = i + 1;
+    if i >= t.items.len { t.items.resize(n, -1); }
+    t.items[i] = v as i32;
+}
+"""
+
+
+def continued(work):
+    """The model and the source must agree on a statement that follows a resize."""
+    source = work / "resized.goose"
+    source.write_text(RESIZED)
+    for name in ("local", "returns", "branch"):
+        goals = subprocess.check_output([ROOT / "gooxedo", "goals", source, name, "--library"],
+                                        stderr=subprocess.DEVNULL, text=True)
+        translated(Path(goals.strip()))
+    print("Translated three updates after a resize")
 
 
 def check(folder):

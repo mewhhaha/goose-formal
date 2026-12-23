@@ -581,6 +581,37 @@ addition of 256 fits and feeds the same word operation. The three
 field-update proofs concern the behavior of these compiler routines.
 They make no claim about the strength of the hash.
 
+### Updating several records
+
+A procedure can also write more than one of its record parameters, as in
+the [node flag](../examples/codegen/scan-node-flag/LAWS.bend) and
+[symbol flag](../examples/codegen/scan-symbol-flag/LAWS.bend) updates.
+The signature lists the zero-based written parameters in `stores`. The
+result pairs their final projections in parameter order, so it also
+states which records a path leaves unchanged. Early returns yield the
+records at that point. Later statements are repeated after each branch
+that can return or that writes several records.
+
+The [bounds sink](../examples/optimizer/bound_proven/LAWS.bend) stores a
+node index into an `i64` slice of one record or flags the node in the
+other. The element of an integer slice is its own row, at column zero.
+Only a full slice of the sink leaves both the slice and the node alone
+and requests a serial pass.
+
+The kernel rebuilds the list's roles from the archive. Each assignment
+must reach its field or row through a parameter of the record it
+changes. All record parameters must refer to different structs. A callee
+that itself writes several records, a loop in the function's own body, an
+append and a byte table are outside this model.
+
+In the Wasm model each written record has a separate state, and every
+pointer carries the number of its record. A load, store or address
+calculation runs with only that state. Reading or writing one record
+through the pointer of another traps. This relies on the callers'
+separation: the records, their table headers and all live payloads must
+occupy disjoint regions. `checkStores` in
+[receiver.mjs](../tools/receiver.mjs) checks those ranges before a call.
+
 ### Updating one of several records
 
 The [record transfer examples](../examples/record_transfer) have more
@@ -590,8 +621,8 @@ that selection, also when a caller changes argument order. The receiver
 index in the signature is zero-based. Only that Wasm parameter gets a
 mutable record. The kernel checks the input bindings against the
 captured projection. The result law describes the destination's observed
-fields. A second output or a call reusing the destination as another
-argument is outside this model.
+fields. A call reusing the destination as another argument is outside
+this model.
 
 In the [early return example](../examples/guarded_edits/edits.goose),
 a local holds the old value of a destination field. The first store

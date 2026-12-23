@@ -333,6 +333,9 @@ type Slot is Data:
   Saved{}
   Mask{}
   Unknown{}
+  # An address inside one of several disjoint writable records, or a
+  # reference loaded through it. The number selects its state in Stores.
+  Owned{owner: Nat, address: Slot}
 
 type Locals is Data:
   BaseLocals{}
@@ -368,6 +371,9 @@ type State is Data:
   Writing{global: Slot, prefix: List<&2, Nat>, suffix: List<&2, Nat>, length: Nat, cursor: Nat, spare: Nat, area: Workspace}
   Borrowed{global: Slot, data: List<&2, Nat>, position: Nat}
   Returning{base: State, output: Locals, scratch: Locals, top: Nat}
+  # One state for each writable record, in parameter order. The last
+  # state carries only the stack pointer shared by the whole call.
+  Stores{record: State, others: State}
 
 def start_rows(+stride: Nat, +limit: Nat, +columns: Slot, rows: List<&2,List<&2,Nat>>) -> State:
   area : Workspace = Area{0n,BaseLocals{},Building{stride,limit,columns,columns,rows,Nil{},False{},Nil{}}}
@@ -429,6 +435,7 @@ def read_sp(state: State) -> Slot:
       sp
     case Borrowed{sp, data, pos}:
       sp
+    case Stores{record, others}: read_sp(others)
 
 def write_sp(state: State, value: Slot) -> State:
   match state:
@@ -447,6 +454,7 @@ def write_sp(state: State, value: Slot) -> State:
       Plain{value}
     case Borrowed{sp, data, pos}:
       Borrowed{value, data, pos}
+    case Stores{record, others}: Stores{record,write_sp(others,value)}
 
 # Fork records both continuations until the return is observed. Its
 # condition chooses one, so a trap on a skipped path has no effect.
@@ -823,6 +831,8 @@ def scalar(v: Slot) -> S.Value:
   match v:
     case Rows{ptr,stride,SliceAt{offset,cols},xs}:
       S.table(xs)
+    case Header{h,Rows{ptr,stride,SliceAt{offset,cols},xs}}:
+      S.table(xs)
     case Limit{True{}, 0n}:
       S.boundary(True{}, 0n)
     case Long{n}:
@@ -1117,6 +1127,8 @@ def inline_word(+i: Nat, addr: Slot, +normal: Slot, state: State) -> Slot:
 def current_cell(descriptor: Slot, i: Nat, at: Nat) -> Slot:
   match descriptor:
     case Rows{ptr,stride,SliceAt{offset,cols},xs}:
+      field(project(cols,S.row_at(xs,i)),at)
+    case Header{h,Rows{ptr,stride,SliceAt{offset,cols},xs}}:
       field(project(cols,S.row_at(xs,i)),at)
     case _: Unknown{}
 
@@ -1492,6 +1504,8 @@ def load16(address: Slot, state: State) -> Slot:
       loaded16(field(fields,at))
     case Mutable{ptr, at, initial} Editing{sp, fields}:
       loaded16(field(fields,at))
+    case Existing{i,RowData{stride,cols},at} Editing{sp,fields}:
+      loaded16(slice_cell(fields,cols,i,at))
     case _ _:
       Unknown{}
 
@@ -1683,6 +1697,8 @@ def replace_slice(change: Slot, offset: Nat, ordinal: Nat, value: Slot, rest: Sl
   match change value:
     case Changed{i,k,x} Rows{ptr,stride,SliceAt{pos,columns},xs}:
       Entry{offset,ordinal,Rows{ptr,stride,SliceAt{pos,columns},S.replaced(xs,i,k,x)},rest}
+    case Changed{i,k,x} Header{h,Rows{ptr,stride,SliceAt{pos,columns},xs}}:
+      Entry{offset,ordinal,Header{h,Rows{ptr,stride,SliceAt{pos,columns},S.replaced(xs,i,k,x)}},rest}
     case _ _: Unknown{}
 
 def slice_change(v: Slot, width: Nat, at: Nat, i: Nat, layout: Slot) -> Slot:
@@ -1813,6 +1829,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       push(load16(address,state), ls, s, state)
     case Load32{offset} Push{address, s}:
       push(load32(offset, address, state), ls, s, state)
+    case Add32{} Push{Flag{True{}},Push{Existing{i,cols,0n},s}}:
+      Run{ls,Push{Existing{i,cols,1n},s},state}
     case Add32{} Push{Small{at},Push{Existing{i,cols,0n},s}}:
       Run{ls,Push{Existing{i,cols,at},s},state}
     case Load64{} Push{Existing{i,RowData{stride,cols},at},s}:
@@ -2093,6 +2111,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     case Sub64{} Push{Long{b}, Push{Pattern{+xs}, s}}:
       push(Bool.pick(Slot,Nat.is_eq(B.width(xs),64n),
         compare(Sub64{},B.value(xs),b,m),Unknown{}),ls,s,state)
+    case Or64{} Push{Power{bits}, Push{Long{v}, s}}:
+      Run{ls, Push{Long{B.value(B.union(B.digits(64n,v),B.unit64(bits)))}, s}, state}
     case And64{} Push{Power{bits}, Push{Long{v}, s}}:
       Run{ls, Push{Long{B.single(bits,v)}, s}, state}
     case And32{} Push{Small{mask}, Push{Full32{x}, s}}:
@@ -2437,6 +2457,11 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       copied(at, False{}, ls, s, state)
     case Load64{} Push{Frame{at}, s}:
       copied(at, True{}, ls, s, state)
+    case Load8{} Push{Existing{i,RowData{stride,cols},at},s}:
+      match state:
+        case Editing{sp,+fields}:
+          load_field(slice_cell(fields,cols,i,at),False{},ls,s,Editing{sp,fields})
+        case _: Trap{}
     case Load8{} Push{Record{ptr, at, fields}, s}:
       load_field(field(fields, at), False{}, ls, s, state)
     case Load64{} Push{Record{ptr, at, fields}, s}:
@@ -5454,6 +5479,148 @@ def emit_with(code: Code, ls: Locals, m: Nat, room: Nat, fuel: Nat) -> S.Value:
 
 def emit(code: Code, ls: Locals, m: Nat, room: Nat) -> S.Value:
   emit_with(code,ls,m,room,10n)
+
+# Several exclusive records occupy disjoint regions. Every pointer keeps
+# the number of its record. A load, store or address computation runs in
+# the state of that record alone, so it cannot reach another one. Moves,
+# branches and scalar operations never see the record states.
+def keep_owner(k: Nat, value: Slot) -> Slot:
+  match value:
+    case Flag{b}: Flag{b}
+    case Small{n}: Small{n}
+    case Large{n}: Large{n}
+    case Full32{n}: Full32{n}
+    case Pattern{bits}: Pattern{bits}
+    case Signed16{bits}: Signed16{bits}
+    case Offset{n}: Offset{n}
+    case Long{n}: Long{n}
+    case Limit{sign,bits}: Limit{sign,bits}
+    case Power{bits}: Power{bits}
+    case address: Owned{k,address}
+
+# The operation saw only its own operands. Put its result back on the
+# operands and locals that it could not observe. The supported operations
+# cannot assign a local, so its empty frame has to come back unchanged.
+def owned_result(f: Flow, +k: Nat, ls: Locals, s: Stack) -> Flow:
+  match f:
+    case Run{BaseLocals{},EmptyStack{},Editing{sp,fields}}:
+      Run{ls,s,Editing{sp,fields}}
+    case Run{BaseLocals{},Push{v,EmptyStack{}},Editing{sp,fields}}:
+      Run{ls,Push{keep_owner(k,v),s},Editing{sp,fields}}
+    case Fork{b,yes,no}:
+      +ls = ls
+      +s = s
+      Fork{b,owned_result(yes,k,ls,s),owned_result(no,k,ls,s)}
+    case _: Trap{}
+
+# Each state is used once on a path. Checking the proof repeats the work
+# of an unevaluated state for every use, which would double at each step.
+def beside(record: State, f: Flow) -> Flow:
+  match f:
+    case Run{ls,s,others}: Run{ls,s,Stores{record,others}}
+    case Jump{d,ls,others}: Jump{d,ls,Stores{record,others}}
+    case Exited{x,others}: Exited{x,Stores{record,others}}
+    case Fork{b,yes,no}:
+      +record = record
+      Fork{b,beside(record,yes),beside(record,no)}
+    case _: Trap{}
+
+def ahead(others: State, f: Flow) -> Flow:
+  match f:
+    case Run{ls,s,record}: Run{ls,s,Stores{record,others}}
+    case Fork{b,yes,no}:
+      +others = others
+      Fork{b,ahead(others,yes),ahead(others,no)}
+    case _: Trap{}
+
+def owned_step(st: State, at: Nat, i: Instr, +k: Nat, operands: Stack, ls: Locals, s: Stack, m: Nat, budget: Nat) -> Flow:
+  match st at:
+    case Stores{record,others} 0n:
+      ahead(others,owned_result(step_with(i,operands,BaseLocals{},record,m,budget),k,ls,s))
+    case Stores{record,others} 1n+n:
+      beside(record,owned_step(others,n,i,k,operands,ls,s,m,budget))
+    case _ _: Trap{}
+
+# Without a record address the instruction may only change locals, the
+# operands or the stack pointer. A scratch frame is not supported here.
+def shared_result(f: Flow) -> Flow:
+  match f:
+    case Run{ls,s,Plain{sp}}: Run{ls,s,Plain{sp}}
+    case Jump{d,ls,Plain{sp}}: Jump{d,ls,Plain{sp}}
+    case Exited{x,Plain{sp}}: Exited{x,Plain{sp}}
+    case Fork{b,yes,no}: Fork{b,shared_result(yes),shared_result(no)}
+    case _: Trap{}
+
+def shared_step(st: State, i: Instr, s: Stack, ls: Locals, m: Nat, budget: Nat) -> Flow:
+  match st:
+    case Stores{record,others}: beside(record,shared_step(others,i,s,ls,m,budget))
+    case Plain{sp}: shared_result(step_with(i,s,ls,Plain{sp},m,budget))
+    case _: Trap{}
+
+# Operations on an address alone, and those with a second operand above it.
+def takes_address(i: Instr) -> Bool:
+  match i:
+    case Load8{}: True{}
+    case LoadS16{}: True{}
+    case Load32{_}: True{}
+    case Load64{}: True{}
+    case LoadField{_,_}: True{}
+    case Wrap64{}: True{}
+    case _: False{}
+
+def joins_address(i: Instr) -> Bool:
+  match i:
+    case Add32{}: True{}
+    case Shr64{}: True{}
+    case StoreByte{}: True{}
+    case Store32{_}: True{}
+    case Store64{}: True{}
+    case StoreNext64{}: True{}
+    case StoreField{_,_}: True{}
+    case _: False{}
+
+def stores_step(+i: Instr, stack: Stack, +ls: Locals, +st: State, +m: Nat, +budget: Nat) -> Flow:
+  match stack:
+    case Push{Owned{+k,+a},+s}:
+      Bool.pick(Flow,takes_address(i),
+        owned_step(st,k,i,k,Push{a,EmptyStack{}},ls,s,m,budget),
+        shared_step(st,i,Push{Owned{k,a},s},ls,m,budget))
+    case Push{+v,Push{Owned{+k,+a},+s}}:
+      Bool.pick(Flow,joins_address(i),
+        owned_step(st,k,i,k,Push{v,Push{a,EmptyStack{}}},ls,s,m,budget),
+        shared_step(st,i,Push{v,Push{Owned{k,a},s}},ls,m,budget))
+    case other: shared_step(st,i,other,ls,m,budget)
+
+def stores_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
+  match state:
+    case Stores{record,others}: stores_step(i,s,ls,Stores{record,others},m,budget)
+    case _: Trap{}
+
+# Bindings end with the last parameter. Consing from there leaves the
+# records in parameter order, matching their owner numbers.
+def open_stores(ls: Locals, st: State) -> State:
+  match ls:
+    case SetAt{i,Owned{k,Mutable{ptr,0n,fields}},rest}: open_stores(rest,Stores{Editing{Saved{},fields},st})
+    case SetAt{i,value,rest}: open_stores(rest,st)
+    case _: st
+
+# Return every record, including those left unchanged on this path.
+def store_values(st: State) -> S.Value:
+  match st:
+    case Stores{Editing{Saved{},fields},Plain{Saved{}}}: snapshot(fields)
+    case Stores{Editing{Saved{},fields},others}:
+      S.apply(~S.pair,snapshot(fields),store_values(others))
+    case _: S.Fault{}
+
+def observe_stores(f: Flow) -> S.Value:
+  match f:
+    case Run{ls,EmptyStack{},st}: store_values(st)
+    case Fork{b,yes,no}: S.choose(S.bit(b),observe_stores(yes),observe_stores(no))
+    case _: S.Fault{}
+
+def run_stores(+code: Code, +ls: Locals, m: Nat) -> S.Value:
+  start : Flow = Run{ls,EmptyStack{},open_stores(ls,Plain{Saved{}})}
+  observe_stores(drive(~stores_advance,~link_loop,code,start,m,10n,10n,allowance(code)))
 
 # A record can own a dynamic table next to its scalar fields and one
 # fixed slice. The linking state keeps the current fields, its base state
