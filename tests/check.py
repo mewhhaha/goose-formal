@@ -1324,6 +1324,9 @@ def compiler_runtime(name, folder):
     elif name in ("cache_sip_round", "cache_sp_i64", "cache_sp_u8"):
         import cache_round
         cache_round.check(folder)
+    elif name == "life_fpw_hash_type":
+        import hash_type
+        hash_type.check(folder)
     elif name in ("cg_scan_patch", "cg_scan_print_root"):
         import scan_patch
         scan_patch.check(folder)
