@@ -418,8 +418,8 @@ def main():
     parser.add_argument("--commit", default="HEAD", help="the commit to test")
     parser.add_argument("--base", default="origin/main", help="the main commit to merge into")
     parser.add_argument("--fresh", action="store_true", help="look up no verdict or earlier result")
-    parser.add_argument("--jobs", type=int, default=2, metavar="N",
-                        help="run N shards at once, which takes about 5 GB of memory for two")
+    parser.add_argument("--jobs", type=int, default=1, metavar="N",
+                        help="run N shards at once. Two run out of memory on 16 GB with the long writers")
     parser.add_argument("--stop", action="store_true", help="stop at the first failure")
     parser.add_argument("--shared", type=Path, default=Path(os.environ.get("GOOXEDO_GATE", SHARED)))
     parser.add_argument("--cache", type=Path, default=Path.home() / ".cache/gooxedo-gate")
