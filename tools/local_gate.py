@@ -85,8 +85,9 @@ def find(folder, stem):
 
 
 def tar(entries):
+    # A compiler shard has more than 500 MB of mostly repetitive proof text.
     data = io.BytesIO()
-    with tarfile.open(fileobj=data, mode="w") as out:
+    with tarfile.open(fileobj=data, mode="w:gz", compresslevel=1) as out:
         for path, name in entries:
             out.add(path, name)
     return data.getvalue()
@@ -249,11 +250,15 @@ class Gate:
         output.unlink(missing_ok=True)
         passed = self.run(shard, ["python3", "tools/ci_gate.py", "run", lane, shard],
                           dict(self.binding, RUNNER_TEMP=str(temp), GITHUB_OUTPUT=str(output)))
-        if passed:
-            publish(self.results, f"{shard}.", tar([(temp / "outgoing", "outgoing"), (output, "output")]))
-        else:
-            self.results.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(self.args.logs / f"{shard}.log", self.results / f"{shard}.failed.log")
+        try:
+            if passed:
+                publish(self.results, f"{shard}.", tar([(temp / "outgoing", "outgoing"), (output, "output")]))
+            else:
+                self.results.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(self.args.logs / f"{shard}.log", self.results / f"{shard}.failed.log")
+        except OSError as error:
+            print(f"Couldn't share the result of {shard}: {error}", flush=True)
+            passed = False
         shutil.rmtree(temp)
         return passed
 

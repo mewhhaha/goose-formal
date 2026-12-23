@@ -270,7 +270,7 @@ tables.
 
 [Guard analysis](../trusted/guards.py) inventories the final rows with
 a bounds flag, including inherited flags. At `-O0` all 25 are literal
-indices within fixed arrays. The 6,645 flags at `-O2` split into nine groups.
+indices within fixed arrays. The 6,645 flags at `-O2` split into ten groups.
 
 | Pattern | Sites | Evidence |
 | --- | ---: | --- |
@@ -282,7 +282,8 @@ indices within fixed arrays. The 6,645 flags at `-O2` split into nine groups.
 | Fixed arrays | 42 | 31 literal indices and 11 byte indices into 256-element arrays |
 | Signed arithmetic | 23 | 11 quotients derived from lengths and 12 operations under sign guards |
 | Short-circuit conjunction | 154 | Signed lower and upper comparisons before the right operand |
-| Unmatched | 2,436 | 2,400 indices and 36 slices |
+| Counted loops | 257 | `for i in 0..a.len` over an array whose length stays put |
+| Unmatched | 2,179 | 2,143 indices and 36 slices |
 
 For `i >= 0 && i < a.len && a[i] != 0`, short-circuit evaluation
 reaches the read only after both comparisons succeed. The checker
@@ -295,6 +296,22 @@ assume stable reads and ordinary signed comparisons, including
 value-preserving widening from i32 to i64 for the length comparison.
 The tests include a changed receiver, a different index, an inclusive
 upper bound, an intervening call and an OR in place of AND.
+
+In `for i in 0..a.len` the limit is read once and tested before every
+turn. The checker accepts `a[i]` anywhere in the body if the start is a
+nonnegative literal, the limit is excluded and both places have the same
+root and field. The index must stay an i64 that is never borrowed,
+assigned or captured by a block argument. The
+[moved load check](#array-loads-moved-out-of-loops) then has to give a
+reason for every write in the loop to miss the pointer and length of
+`a`. Growing `a` is refused too, although it would be safe.
+Loops with deferred code or closures are left unmatched.
+The [Bend law](../src/Guards.bend) covers any start, length, number of
+turns and steps in a turn, with any effects and any choice of the steps
+that index the array. That includes branches and inner loops. It assumes
+that the length is still the one the loop tests. [The tests](../tests/counted.goose)
+include a `pop`, a new slice, another array, an unknown start, a later
+index, deferred code, and an index borrowed directly or in a block.
 
 The [arithmetic check](../trusted/quotient.py) traces nonnegative i64
 dividends to a length, an immutable binding of such a value or a

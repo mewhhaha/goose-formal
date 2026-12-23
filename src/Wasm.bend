@@ -4028,6 +4028,64 @@ def search(code: Code, ls: Locals, m: Nat, target: Immediate, table: List<&2,Lis
   start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
   observe(exec(descend(1n+S.rows(table),1n+S.rows(links),target,code),start,m))
 
+# An unrolled backedge is an empty loop. Repeat the current values of the
+# low locals there, as resume_locals does for a counted loop, so a visit
+# does not depend on the assignments of the visits before it. Loops that
+# were not unrolled belong to the address resolver.
+def relinked(first: Flow) -> Flow:
+  match first:
+    case Run{ls,EmptyStack{},state}: Run{prefix(16n,ls),EmptyStack{},state}
+    case _: Trap{}
+
+def revisit(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
+  match body:
+    case End{}: relinked(first)
+    case other: bounded(other,ls,state,first,m,limit)
+
+# The function cuts off its own depth argument. Every nested call, in the
+# loop or in a tail expression, gets a fresh budget for its own loop.
+def nested_exec(code: Code, f: Flow, m: Nat) -> Flow:
+  machine(~revisit,code,f,m,10n,10n,scratch())
+
+def nested_calls(code: Code, ls: Locals, m: Nat, target: Immediate, +arity: Nat, limit: Nat,
+                 +links: List<&2,List<&2,Nat>>) -> S.Value:
+  +ls = ls
+  start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
+  observe(nested_exec(descend_as(S.paced(1n+S.rows(links),limit),1n+S.rows(links),target,arity,code),start,m))
+
+def entry_loop(root: Bool, body: Code, tail: Code) -> Code:
+  match root:
+    case True{}: Block{exhausted(),tail}
+    case False{}: Loop{body,tail}
+
+# Give every call of the search the same linked copies, also one in the
+# body of another callee. The root has no budget for a loop of its own, so
+# such a loop traps. Callees, such as the address resolver, keep theirs.
+def search_entries(c: Code, +target: Immediate, +arity: Nat, +child: Code, +root: Bool) -> Code:
+  match c:
+    case End{}: End{}
+    case Step{op,t}: Step{op,search_entries(t,target,arity,child,root)}
+    case Block{b,t}: Block{search_entries(b,target,arity,child,root),search_entries(t,target,arity,child,root)}
+    case Loop{b,t}: entry_loop(root,search_entries(b,target,arity,child,root),search_entries(t,target,arity,child,root))
+    case Call{+i,+n,b,t}:
+      Call{i,n,Bool.pick(Code,same_index(i,target),Bool.pick(Code,Nat.is_eq(n,arity),child,exhausted()),
+        search_entries(b,target,arity,child,False{})),search_entries(t,target,arity,child,root)}
+    case IfVoid{b,t}: IfVoid{search_entries(b,target,arity,child,root),search_entries(t,target,arity,child,root)}
+    case IfElse{x,y,t}:
+      IfElse{search_entries(x,target,arity,child,root),search_entries(y,target,arity,child,root),search_entries(t,target,arity,child,root)}
+    case If32{x,y,t}:
+      If32{search_entries(x,target,arity,child,root),search_entries(y,target,arity,child,root),search_entries(t,target,arity,child,root)}
+    case If64{x,y,t}:
+      If64{search_entries(x,target,arity,child,root),search_entries(y,target,arity,child,root),search_entries(t,target,arity,child,root)}
+
+# A caller of such a function gives each entry the budgets of a root call.
+def nested_entry(code: Code, ls: Locals, m: Nat, +target: Immediate, callee: Code, +arity: Nat, limit: Nat,
+                 +links: List<&2,List<&2,Nat>>) -> S.Value:
+  +ls = ls
+  start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
+  child : Code = descend_as(S.paced(1n+S.rows(links),limit),1n+S.rows(links),target,arity,callee)
+  observe(nested_exec(search_entries(code,target,arity,child,True{}),start,m))
+
 def recursive(code: Code, ls: Locals, m: Nat, target: Immediate, table: List<&2,List<&2,Nat>>,
               key: Nat, record: S.Value, links: List<&2,List<&2,Nat>>) -> S.Value:
   +rows = table
@@ -4073,6 +4131,53 @@ def walk_framed(code: Code, ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>, ke
   +ops = code
   start : Flow = Run{ls,EmptyStack{},Revising{Saved{},table,0n,Unknown{}}}
   revision_result(limited_in(ops,start,m,1n+S.rows(links),allowance(ops)),key,record)
+
+# A predicate evaluated below a walk that later writes one table. Keep
+# only the borrowed tables in its view of the record. A read through
+# the exclusive table has no field and traps, so the callee can never
+# observe the rows that were current when the walk started.
+def borrowed(fields: Slot) -> Slot:
+  match fields:
+    case Cell{at,Header{h,Rows{d,stride,ReadOnly{cols},xs}},rest}:
+      Cell{at,Header{h,Rows{d,stride,cols,xs}},borrowed(rest)}
+    case Cell{at,Header{h,Packed{d,n,xs}},rest}: Cell{at,Header{h,Packed{d,n,xs}},borrowed(rest)}
+    case Cell{at,_,rest}: borrowed(rest)
+    case _: Unknown{}
+
+# As in predicate_call, the complete quoted callee runs with its own
+# counted loops. It cannot write, so the revised rows are unchanged.
+def framed_call(body: Code, arity: Nat, stack: Stack, state: State, ls: Locals, m: Nat, normal: Flow) -> Flow:
+  match arity stack state:
+    case 3n Push{Long{j},Push{Long{i},Push{Record{ptr,0n,fields},EmptyStack{}}}} Revising{Saved{},rows,0n,Unknown{}}:
+      +body = body
+      +ls = ls
+      args : Locals = SetAt{2n,Long{j},SetAt{1n,Long{i},SetAt{0n,Record{ptr,0n,borrowed(fields)},shared(ls)}}}
+      Bool.pick(Flow,reads_only(body),
+        return_bit(run_with(body,args,m,10n),ls,Revising{Saved{},rows,0n,Unknown{}}),Trap{})
+    case _ _ _: normal
+
+def framed_iteration(body: Code, ls: Locals, state: State, m: Nat) -> Flow:
+  dispatch(~advance_step,~nested,~framed_call,body,Run{ls,EmptyStack{},state},m,0n,0n,0n)
+
+def framed_step(n: Nat, body: Code, ls: Locals, state: State, m: Nat) -> Flow:
+  match n:
+    case 0n: framed_iteration(body,ls,state,m)
+    case 1n+_: framed_iteration(body,ls,state,m)
+
+def framed_loop(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
+  match body:
+    case Step{Get{i},Step{False32{},Step{LtS32{},rest}}}:
+      rounds_by(~framed_step,limit,Step{Get{i},Step{False32{},Step{LtS32{},rest}}},Jump{0n,ls,state},m)
+    case other: bounded(other,ls,state,first,m,limit)
+
+# A cursor walk can stop at a row and write after the loop. Every
+# predicate in the loop reads only borrowed tables.
+def search_framed(code: Code, ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>, key: Nat, record: S.Value,
+                  links: List<&2,List<&2,Nat>>) -> S.Value:
+  +ops = code
+  +limit : Nat = 1n+S.rows(links)
+  start : Flow = Run{ls,EmptyStack{},Revising{Saved{},table,0n,Unknown{}}}
+  revision_result(machine(~framed_loop,ops,start,m,limit,limit,allowance(ops)),key,record)
 
 def run_framed(code: Code, ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>, key: Nat, record: S.Value) -> S.Value:
   +xs = table

@@ -705,6 +705,8 @@ def execute_simulation(e, env, m):
       refl(S.earlier(S.member(G.lookup(env,record),field),key,narrow))
     case G.RowsWithin{record, field, key, narrow, target, other}:
       refl(S.rows_within(S.member(G.lookup(env,record),field),key,narrow,S.member(G.lookup(env,target),other)))
+    case G.ChildLists{record, field, first, next, others}:
+      refl(S.child_lists(S.member(G.lookup(env,record),field),first,next,others))
     case G.Bitmap{record, data, summary, after}:
       +x = G.lookup(env,record)
       refl(S.bitmap(S.member(x,data),S.member(x,summary),G.lookup(env,after)))
@@ -755,6 +757,8 @@ def execute_simulation(e, env, m):
     case G.RankedTree{record,keys,links,body}:
       Unit{}
     case G.DepthTree{record,keys,links,body}:
+      Unit{}
+    case G.Deep{record,links,limit,body}:
       Unit{}
     case G.Expanded{body}:
       execute_simulation(body,env,m)

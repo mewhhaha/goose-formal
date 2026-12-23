@@ -12,6 +12,9 @@ import { rowSearches, rowSearch } from "./row_search.mjs";
 import { constantBound } from "./constant_bound.mjs";
 import { spans, compareSlices } from "./span.mjs";
 import { namespaceAliases } from "./ns_alias.mjs";
+import { resolveComponent } from "./resolve_component.mjs";
+import { nestedCalls } from "./nested_calls.mjs";
+import { nestedEntry } from "./nested_entry.mjs";
 import { checkRowPush } from "./row_push.mjs";
 import { declDiverges, guardedWalk, initializer, lifetimeWalk } from "./narrow_walks.mjs";
 import { arrayDisjoint, codegenQuery } from "./codegen_queries.mjs";
@@ -268,7 +271,8 @@ function programTables(nodes, types, symbols, destinations) {
                                ["flags", 40], ["size", 56], ["array", 72], ["storage", 80],
                                ["length", 88], ["pool", 104], ["indexType", 112], ["tail", 128], ["memo", 152],
                                ["memoId", 160, 32], ["memoFlags", 164, 32]]);
-  rows(48, 1133, 112, symbols, [["type", 8], ["node", 16], ["flags", 40], ["next", 48], ["owner", 56], ["index", 72]]);
+  rows(48, 1133, 112, symbols, [["token", 0], ["type", 8], ["node", 16], ["flags", 40], ["next", 48], ["owner", 56], ["index", 72],
+                                 ["parent", 96], ["component", 104]]);
   if (destinations) rows(53, 1173, 67, destinations, [["type", 0], ["elements", 24, 8]], c);
   const readOnly = run => {
     const before = Buffer.from(bytes);
@@ -1063,6 +1067,12 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   rowSearch(name, call, programTables, instance.exports, wasm);
 } else if (name === "parse_find_ns_alias") {
   namespaceAliases(call, programTables, instance.exports, wasm);
+} else if (name === "check_resolve_component") {
+  resolveComponent(call, programTables, instance.exports);
+} else if (name === "validation_contains_binding") {
+  nestedCalls(call, programTables, instance.exports);
+} else if (name === "validation_fresh_local") {
+  nestedEntry(call, programTables, instance.exports);
 } else if (name === "cg_decl_diverges") {
   declDiverges(call, programTables);
 } else if (["life_storage_path", "check_function_cutoff", "opt_unwrap_wide_cast", "life_reached", "life_for_path", "validation_zero_layout", "cg_scalar_only_import", "life_frame_for"].includes(name)) {

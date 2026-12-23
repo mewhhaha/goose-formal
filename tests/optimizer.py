@@ -84,6 +84,52 @@ def guard_probes(source):
     assert not guards.collect(ir)["repeats"]
 
 
+def counted_probes(source):
+    ir = checked(source)
+    nodes, symbols = ir["nodes"], ir["symbols"]
+    accesses = {}
+    for f in nodes:
+        if f["kind"] != 3 or f["right"] < 0:
+            continue
+        name = ir["tokens"][symbols[f["symbol"]]["name_token"]]["text"]
+        pending = [f["right"]]
+        while pending:
+            n = nodes[pending.pop()]
+            if n["kind"] == 22:
+                n["flags"] |= guards.PROVEN
+                accesses.setdefault(name, []).append(n["id"])
+            for side in ("left", "right", "third", "first"):
+                child = n[side]
+                while child >= 0:
+                    pending.append(child)
+                    child = nodes[child]["next"]
+
+    def names():
+        found = dict(guards.collect(ir)["counted"])
+        return {name for name, group in accesses.items() if found.keys() & group}, found
+
+    accepted = {"plain", "later", "field", "beside"}
+    rejected = {"shrinks", "rebinds", "another", "unknown", "after", "deferred", "borrowed", "captured"}
+    assert set(accesses) == accepted | rejected
+    reached, found = names()
+    assert reached == accepted
+    assert all(i in found for name in accepted for i in accesses[name])
+    # Include the upper limit, start below zero, then read the length of
+    # an array that the loop does not index.
+    loop = nodes[found[accesses["plain"][0]]]
+    limits = nodes[loop["left"]]
+    low = nodes[limits["left"]]
+    other = nodes[found[accesses["beside"][0]]]
+    for n, field, value in ((limits, "flags", limits["flags"] | guards.INCLUSIVE), (low, "integer", -1),
+                            (nodes[nodes[limits["right"]]["first"]], "symbol",
+                             nodes[nodes[nodes[other["left"]]["right"]]["first"]]["symbol"])):
+        old, n[field] = n[field], value
+        assert names()[0] == accepted - {"plain"}, field
+        n[field] = old
+    assert names()[0] == accepted
+
+
+counted_probes(Path(__file__).resolve().with_name("counted.goose"))
 join_probes(Path(__file__).resolve().with_name("joins.goose"))
 guard_probes(Path(__file__).resolve().with_name("guards.goose"))
 path = Path(sys.argv[1])
@@ -107,12 +153,13 @@ for run in report["runs"]:
         assert 0 < copies["unchanged_spans"] <= copies["original"] + copies["nested"]
         assert copies["returns"] > 0 and copies["branches"] > 0
     group = run["guards"]
-    kinds = ("repeats", "framed", "ranges", "paired", "fixed", "arithmetic", "conjunctions")
+    kinds = ("repeats", "framed", "ranges", "paired", "fixed", "arithmetic", "conjunctions", "counted")
     matched = group["whole"] + [i for kind in kinds for i, _ in group[kind]]
     assert len(set(matched)) == len(matched)
     assert len(matched) + sum(group["remaining"].values()) == group["total"]
     if run["level"] == 2:
         assert group["ranges"] and group["paired"] and group["arithmetic"] and group["conjunctions"]
+        assert group["counted"]
         assert group["whole"] and group["repeats"] and group["framed"]
     assert group["fixed"]
 optimizer.audit(arities, proof, optimizer.store_counts(report["runs"]),
@@ -149,6 +196,7 @@ with tempfile.TemporaryDirectory() as work:
         ("Bool.or(negative,Cmp.is_ge(order))", "Bool.or(negative,Cmp.is_gt(order))", "range"),
         ("after(Cmp.is_ge(order),check,s)", "after(Cmp.is_gt(order),check,s)", "conjunct"),
         ("Nat.is_lt(i,b),s)", "Nat.is_lt(1n+i,b),s)", "paired"),
+        ("turn(~reads,~step,count,skip,Nat.is_lt(i,n)", "turn(~reads,~step,count,skip,Nat.is_le(i,n)", "counted"),
         ("slice(0n,n,n,s)", "slice(0n,1n+n,n,s)", "whole"),
     ]:
         assert code.count(old) == 1
