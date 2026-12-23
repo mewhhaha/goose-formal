@@ -5,7 +5,9 @@ import ./Cursor32.bend as D
 import ./EffectSpec.bend as E
 
 # Whether some open loop entry is a defer whose function is the current
-# function or one that encloses it. None is a failed step.
+# function or one reached from it by leaving function values. The search
+# stops after any other function, such as a nested one with a name. None is
+# a failed step, or more steps than rows because the owners form a cycle.
 def named(+nodes: List<&2,List<&2,Nat>>, +at: Nat) -> Bool:
   +row = S.row_at(nodes,at)
   Bool.or(Nat.is_ne(D.wide(S.cell(row,2n)),43n),Cmp.is_lt(Z.compare32(S.cell(row,11n),0n)))

@@ -264,7 +264,8 @@ def condition(expr, args):
         kind, bound = condition(table, args)
         require(kind == "table" and bound[0] == "G.Member", "along expects an observed table")
         if start:
-            require(name not in args, "along expects a new name for a key with its own start")
+            require(name.isidentifier() and name not in ("true", "false") and name not in args,
+                    "along expects a new name for a key with its own start")
             domain, first = condition(start[0], args)
             require(domain == "i64", "along expects an i64 start")
             slot = 1 + max(args[key][1] for key in args if isinstance(key, str))

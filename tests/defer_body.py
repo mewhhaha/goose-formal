@@ -82,7 +82,8 @@ def conditions(folder):
         else:
             raise AssertionError(f"accepted {label}")
         walk[k] = old
-    refused = [(1, "p", "new name"), (1, 3, "i64 key parameter"), (6, "at", "at"), (6, ["==", 1, 1], "i64 start"),
+    refused = [(1, "p", "new name"), (1, "c.count", "new name"), (1, "0", "new name"), (1, "true", "new name"),
+               (1, 3, "i64 key parameter"), (6, "at", "unknown parameter 'at'"), (6, 0, "i64 start"), (6, ["==", 1, 1], "i64 start"),
                (6, ["cell", field("p", "nodes"), ["i64.sub", field("c", "loop_count"), 1], "kind"], "i64 start")]
     for k, wrong, reason in refused:
         old, entries[k] = entries[k], wrong
@@ -93,16 +94,23 @@ def conditions(folder):
         else:
             raise AssertionError(f"accepted {wrong} as operand {k}")
         entries[k] = old
-    # The key means nothing outside its own walk.
-    old, owners[6] = owners[6], "at"
-    try:
-        parse()
-    except ValueError:
-        pass
-    else:
-        raise AssertionError("accepted the key of another walk")
-    owners[6] = old
-    print("Rejected", len(changed) + len(refused) + 1, "changed walk conditions")
+    # The key means nothing outside its own walk. A walk inside another one
+    # needs a second name.
+    inner = ["along", "at", *owners[2:]]
+    for walk, k, wrong, reason in [(owners, 6, "at", "unknown parameter 'at'"),
+                                   (entries, 4, ["&&", entries[4], inner], "new name")]:
+        old, walk[k] = walk[k], wrong
+        try:
+            parse()
+        except ValueError as exc:
+            assert reason in str(exc), (reason, exc)
+        else:
+            raise AssertionError(f"accepted {reason}")
+        walk[k] = old
+    old, entries[4] = entries[4], ["&&", entries[4], owners]
+    parse()
+    entries[4] = old
+    print("Rejected", len(changed) + len(refused) + 2, "changed walk conditions")
 
 
 def checked_source(ir, root):

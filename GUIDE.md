@@ -975,12 +975,15 @@ on both loops.
 [`check_in_defer_body`](examples/tables/defer_body) tells whether a
 `return` would leave the body of a `defer`. It looks at the open loops
 from the last one down. For each `defer` among them it compares the
-defer's function with the current function and with every function around
-that. The [law](examples/tables/defer_body/LAWS.bend) covers every table,
-count and starting function. The
+defer's function with the current function. If that is a function value,
+it goes on with the function around it, and it stops after the first
+function that is none, such as a nested function with a name. The
+[law](examples/tables/defer_body/LAWS.bend) covers every table, count
+and starting function. The
 [condition](examples/tables/defer_body/conditions.json) asks for a valid
-node in each open loop, and for a chain of enclosing functions that ends
-and stays inside the tables.
+node in each open loop, and for a chain of functions that ends and stays
+inside the tables. It asks for both even if an earlier match would end
+the search.
 
 ### Check the iteration limit
 

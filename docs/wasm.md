@@ -1085,22 +1085,22 @@ searched set and root, each bound of the lookup and every answer.
 A `continue` gives a loop a second place to go back from.
 [`check_in_defer_body`](../examples/tables/defer_body/LAWS.bend) reads
 the open loops from the last one down, skips those that are no defer
-with a `continue`, and walks the enclosing functions for each of the
-others. Such a loop cannot be cut at its last instruction, so
+with a `continue`, and walks the enclosing function values for each of
+the others. Such a loop cannot be cut at its last instruction, so
 [`restarts`](../src/Wasm.bend) puts every visit into a block that takes
 the place of the loop's label. A branch back leaves the block and starts
 the next visit, and a branch outwards crosses as many labels as before.
 This applies only if the body ends with an unconditional branch back.
-Otherwise the loop traps, so no code after the loop is ever left out
-of a proof.
+Otherwise the loop traps, so no reachable code after the loop is left
+out of a proof.
 
 The function also copies each entry into its stack frame, which has 120
 bytes. `nested_loops` therefore allows the frame that the code itself
 reserves, and the receipt includes a proof of that size. The
-[native checks](../tests/defer_body.mjs) compare 6,734 calls and all
-memory outside the frame with a separate reading of the source, and the
-[mutation checks](../tests/defer_body.py) change both walks, the copied
-entry, the skip and both answers.
+[native checks](../tests/defer_body.mjs) compare 6,734 calls with a separate
+reading of the source, and for 855 of them also all memory outside the
+frame. The [mutation checks](../tests/defer_body.py) change both walks,
+the copied entry, the skip and both answers.
 
 ## Integer reads
 

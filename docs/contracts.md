@@ -1090,7 +1090,8 @@ same for its recursion. The [tests](../tests/frame_owner.py) alter all six argum
 A seventh argument, `["along", key, table, test, check, step, start]`,
 starts the walk at an i64 expression instead of a parameter. The key is
 then a new name that only this walk can use. It must differ from every
-parameter and every enclosing key.
+parameter and every enclosing key. A bare number such as `0` has no
+width of its own, so it cannot be the start.
 [`check_in_defer_body`](../examples/tables/defer_body/conditions.json)
 uses one such walk for the entries of an inline table, from the count in
 a record field minus one, and another for the enclosing functions.
