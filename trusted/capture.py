@@ -601,7 +601,7 @@ class Projection:
         # declaration. A const and an exclusive borrow share the layout.
         self.observed = {}
         self.editable = set()
-        self.several = False
+        self.element_store = False
         self.read_tables = set()
         self.edits = {}
         self.revising = set()
@@ -2337,7 +2337,6 @@ class Projection:
         """Write several disjoint records. The result holds all of them in parameter order."""
         require(statements, "empty record body")
         owned = [entry["slots"][i] for i in entry["stores"]]
-        self.several = True
         self.editable.update(owned)
         self.read_tables.update(slot for slot in entry["slots"][:len(references)] if slot not in owned)
         result = f"G.Name{{{owned[-1]}n}}"
@@ -2450,7 +2449,7 @@ class Projection:
         if field["kind"] == 21 and row(self.nodes, field["left"])["kind"] == 22:
             return self.edit_column(n, token, field, row(self.nodes, field["left"]), scope, slot)
         if field["kind"] == 22:
-            require(self.several, "expected an element store beside another written record")
+            self.element_store = True
             return self.edit_column(n, token, field, field, scope, slot)
         base, key, projected = self.member(field, scope)
         require(base == slot and projected, "expected an exclusive record member")
@@ -5592,6 +5591,8 @@ def capture_root(ir, root, *, specialization=False, separate_masks=False):
                          separate_masks=separate_masks)
     fn = project.function(row(project.nodes, root))
     name = fn["function"]
+    # A helper is captured before its caller's written records are known.
+    require("stores" in fn or not project.element_store, "expected an element store beside another written record")
     flags = project.global_layout() if project.globals else []
     if project.output_globals:
         require(fn.get("output") and not flags, "unexpected output global")

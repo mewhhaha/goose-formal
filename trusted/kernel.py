@@ -690,6 +690,7 @@ def stored_fields(capture):
                     symbols.add(nodes[i]["symbol"])
             i = nodes[i]["next"]
     links = ("first", "left", "right", "third", "next")
+    bodies, writers = {}, {nodes[root["root"]]["symbol"]}
     for fn in capture["functions"]:
         pending, body = [nodes[fn["root"]][key] for key in links[:-1]], []
         while pending:
@@ -697,10 +698,16 @@ def stored_fields(capture):
             if i in nodes:
                 body.append(nodes[i])
                 pending.extend(nodes[i][key] for key in links)
-        # A helper that only reads may scan a slice with its own counter.
-        writes = any(n["kind"] == 36 and nodes[n["left"]]["kind"] != 17 for n in body)
-        if (fn is root or writes) and any(n["kind"] in (28, 29) for n in body):
-            raise ValueError("unsupported loop over several exclusive records")
+        symbol = nodes[fn["root"]]["symbol"]
+        bodies[symbol] = body
+        if any(n["kind"] == 36 and nodes[n["left"]]["kind"] != 17 for n in body):
+            writers.add(symbol)
+    # A helper that only reads may scan a slice with its own counter. One
+    # that writes, also through another function, may not repeat the write.
+    for _ in bodies:
+        writers |= {s for s, body in bodies.items() if any(n["kind"] == 20 and n["symbol"] in writers for n in body)}
+    if any(n["kind"] in (28, 29, 30) for s in writers for n in bodies[s]):
+        raise ValueError("unsupported loop over several exclusive records")
 
     def owned(member):
         return any(receiver_member(member, nodes, records[i], symbols) for i, symbols in owners.items())

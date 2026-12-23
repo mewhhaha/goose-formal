@@ -228,6 +228,10 @@ struct Queue { items: i64[:], used: i64 }
 struct Small { items: i32[:], used: i64 }
 fn queue(log: Log&, q: Queue&, x: i64) { q.items[q.used] = x; q.used++; log.last = x; }
 fn narrow(log: Log&, q: Small&, i: i32, x: i32) { q.items[i] = x; log.last++; }
+fn put1(q: Queue&, x: i64) { q.items[q.used] = x; q.used++; }
+fn via(log: Log&, q: Queue&, x: i64) { put1(q, x); log.last = x; }
+fn twice(state: State&) { incr(state); incr(state); }
+fn deep(log: Log&, state: State&) { twice(state); log.last = 1; }
 fn alone(q: Queue&, x: i64) { q.items[q.used] = x; q.used++; }
 fn add(log: Log&, q: Queue&, x: i64) { q.items[0] += x; log.last = x; }
 fn nested(log: Log&, state: State&) { put(log,state); }
@@ -241,7 +245,8 @@ fn local(log: Log&, state: State&) { var x = 1; x = 2; log.last = x; state.curre
         return node["id"]
     # The checked model covers both the projection and the extractor. No laws are needed.
     cli = Path(__file__).resolve().parents[1] / "gooxedo"
-    for name in ("put", "inner", "once", "stops", "compound", "merge", "otherwise", "column", "asks", "scans", "helps", "queue", "narrow"):
+    for name in ("put", "inner", "once", "stops", "compound", "merge", "otherwise", "column", "asks", "scans", "helps",
+                 "queue", "narrow", "via", "deep"):
         body = capture.capture_root(ir, root(name))
         assert body.stores == ([0, 1] if name != "merge" else [])
         evidence = body.evidence
@@ -249,14 +254,16 @@ fn local(log: Log&, state: State&) { var x = 1; x = 2; log.last = x; state.curre
         if name == "merge":
             kernel.projected_fields(evidence, body.projected)
         else:
-            kernel.stored_fields(evidence)
-    # Capture refuses a loop around a write. The kernel must not rely on that.
-    # One of these sources also writes through a callee.
-    evidence = capture.capture_root(ir, root("helps")).evidence
+            changed = kernel.stored_fields(evidence)
+            for record in (body.projected, *body.projected["others"]):
+                kernel.projected_fields(evidence, record, changed)
+    # Capture refuses a loop around a write. The kernel must not rely on
+    # that, also for a function that writes only through another one.
+    evidence = capture.capture_root(ir, root("deep")).evidence
     blocks = [i for i, n in enumerate(evidence["nodes"]) if n["kind"] == 11]
-    assert len(blocks) == 2
+    assert len(blocks) == 3
     for i in blocks:
-        for kind in (28, 29):
+        for kind in (28, 29, 30):
             changed = copy.deepcopy(evidence)
             changed["nodes"][i]["kind"] = kind
             reject("unsupported loop", lambda: kernel.stored_fields(changed))
