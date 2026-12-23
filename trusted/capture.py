@@ -253,6 +253,11 @@ def record_slots(function):
     return [function["slots"][i] for i in record_positions(function)]
 
 
+# Functions that store an error message and are not proved yet. A theorem
+# about a caller ends at the call, so the caller does not count as proved.
+REPORTERS = ("diagnose",)
+NO_REPORT = "G.Boolean{True{}}"
+
 # Terms that write to a record, a buffer or a table. tests/record_slices.py
 # lists every other term, so a new one has to be put on one side.
 WRITES = re.compile(r"\bG\.(Update|Advance|Append|PushRow|Revise|Resize|Push|StoreByte|SliceGroups|Settle"
@@ -694,6 +699,8 @@ class Capture:
         if self.trace is not None:
             out, err = target["streams"]
             return f"W.run_traced({args}, {self.trace}n, {out}n, {err}n)"
+        if self.report is not None:
+            return f"W.run_reported({args}, {target['report']}n)"
         if self.revision is not None and not self.slice_edit:
             if len(self.fields) > 1:
                 i, = [i for i, f in enumerate(self.fields) if f["ordinal"] == self.revision]
@@ -949,6 +956,17 @@ class Capture:
         return self.evidence["functions"][0].get("trace")
 
     @property
+    def report(self):
+        """The unproved function that receives the errors, or None."""
+        return self.evidence["functions"][0].get("report")
+
+    @property
+    def reporter(self):
+        """The name of that function."""
+        node = next(n for n in self.evidence["nodes"] if n["id"] == self.report)
+        return next(t["text"] for t in self.evidence["tokens"] if t["id"] == node["token"])
+
+    @property
     def edit_append(self):
         return self.evidence["functions"][0].get("edit_append")
 
@@ -1188,6 +1206,7 @@ class Projection:
         self.field_uses = {}
         self.emitting = []
         self.reached = {}
+        self.reporters = {}
         self.memory = False
         # A block loop checks each byte before it loads it, so its bytes
         # are joined by separate shifts and ORs.
@@ -1530,7 +1549,7 @@ class Projection:
                          and root["slots"][0] in self.editable)
                 allowed = bool(root["results"] or root.get("guarded_push") or root.get("emission") or root.get("link")
                                or slot in self.editable or slot in self.read_tables or "lists" in root
-                               or any("extent" in self.functions[k] for k in self.active) or "stores" in root
+                               or "report" in root or any("extent" in self.functions[k] for k in self.active) or "stores" in root
                                or "writer" in root or "collected" in root and ref["declaration"] != -1)
                 require(allowed or query, "table access in an update")
                 self.guard_reads |= not allowed
@@ -2121,6 +2140,91 @@ class Projection:
             events.append(f"G.Pair{{G.Pair{{G.Boolean{{{streams[link['text']]}{{}}}}, {payload}}}, ")
         return "G.Return{" + "".join(events) + tail + "}" * (len(events) + 1)
 
+    def reporter(self, fn):
+        """The function named in REPORTERS that this one reaches, if any.
+
+        Its body is not read. A theorem about the caller ends at the call.
+        """
+        if fn["id"] in self.reporters:
+            return self.reporters[fn["id"]]
+        self.reporters[fn["id"]] = None
+        todo, found = [fn["right"]], None
+        while todo and found is None:
+            for n in chain(self.nodes, todo.pop()):
+                todo += [n[k] for k in ("left", "right", "third", "first") if n[k] != -1]
+                symbol = row(self.symbols, n["symbol"]) if n["kind"] == 20 and n["symbol"] != -1 else None
+                if symbol and symbol["flags"] & 1 and symbol["node"] != -1:
+                    callee = row(self.nodes, symbol["node"])
+                    if callee["kind"] == 3 and not callee["flags"] & 8:
+                        named = row(self.tokens, callee["token"])["text"] in REPORTERS
+                        found = found or (callee if named else self.reporter(callee))
+        self.reporters[fn["id"]] = found
+        return found
+
+    def report_body(self, fn, statements, results, scope, prefixes):
+        """A read-only body in which an error report can only come last."""
+        require(statements, "empty reporting body")
+        last = statements[-1]
+        value = row(self.nodes, last["first"]) if last["kind"] == 33 and last["first"] != -1 else None
+        if value and value["type_id"] == 0:
+            # The checker wraps a final void expression in a return.
+            self.record(last)
+            require(not results and last["symbol"] == fn["symbol"] and value["next"] == -1,
+                    "expected a final void action")
+            statements = [*statements[:-1], value]
+        return self.statements(fn, statements, results, scope, prefixes,
+                               after=None if results else f"G.Return{{{NO_REPORT}}}")
+
+    def reported(self, fn, call, rest, results, scope, after):
+        """List the token and the message of an error. No read can follow."""
+        require(call["type_id"] == 0 and call["right"] == call["third"] == call["coerced_type"] == call["captures"] == -1,
+                "expected an error report")
+        symbol, ref = row(self.symbols, call["symbol"]), row(self.nodes, call["left"])
+        callee = row(self.nodes, symbol["node"])
+        entry = self.functions[fn["id"]]
+        if callee["id"] != entry["report"]:
+            trace = self.call(call, scope, results=[], effect=True, output=True)
+            require(self.functions[callee["id"]].get("report") == entry["report"], "expected one kind of error report")
+        else:
+            self.record(ref)
+            self.record(callee)
+            sig = row(self.types, callee["type_id"])
+            params, args = list(chain(self.nodes, callee["first"])), list(chain(self.nodes, call["first"]))
+            for param in params:
+                self.record(param)
+            require(symbol["flags"] & 1 and symbol["owner"] == -1 and ref["kind"] == 17
+                    and ref["symbol"] == symbol["id"] == callee["symbol"]
+                    and callee["flags"] & (8 | 128 | 256 | 65536 | (1 << 54)) == 256
+                    and callee["left"] == callee["third"] == callee["captures"] == -1
+                    and sig["kind"] == 10 and sig["element"] == 0 and sig["declaration"] == callee["id"]
+                    and sig["first"] == callee["first"]
+                    and [p["type_id"] for p in params[:-1]] == [entry["projected"]["id"], 5]
+                    and all(p["kind"] == 4 and p["right"] == -1 for p in params)
+                    and len(params) == len(args) == 3 and args[1]["type_id"] in (4, 5)
+                    and all(byte_view(row(self.types, x[2]["type_id"])) for x in (params, args)), "unsupported error reporter")
+            require(self.ref_name(args[0], scope)[0] == entry["slots"][0], "expected a report to the same record")
+            token = self.term(args[1]["id"], scope)
+            if args[1]["type_id"] == 4:
+                token = f"G.Widen32{{{token}}}"
+            self.memory = True
+            self.printing = True
+            trace = f"G.Pair{{G.Pair{{{token}, {self.term(args[2]['id'], scope)}}}, {NO_REPORT}}}"
+            self.printing = False
+        if not rest:
+            require(not results and after == f"G.Return{{{NO_REPORT}}}", "expected an error report at the end")
+            return f"G.Return{{{trace}}}"
+        self.record(rest[0])
+        values = list(chain(self.nodes, rest[0]["first"]))
+        require(len(rest) == 1 and rest[0]["kind"] == 33 and rest[0]["symbol"] == fn["symbol"]
+                and rest[0]["next"] == -1 and [v["type_id"] for v in values] == results
+                and all(v["kind"] in (12, 15, 17) for v in values), "expected a fixed result after an error report")
+        return self.report_result(trace, values, results, scope)
+
+    def report_result(self, trace, values, results, scope):
+        require([v["type_id"] for v in values] == results, "wrong return types")
+        parts = [self.term(v["id"], scope) for v in values]
+        return f"G.Return{{{f'G.Pair{{{trace}, {parts[0]}}}' if parts else trace}}}"
+
     def status(self, fn, call, ret, scope):
         """Keep the complete callee trace next to the returned status code."""
         self.record(call)
@@ -2418,6 +2522,12 @@ class Projection:
                     and all(p["right"] == -1 for p in params), "expected exclusive link inputs")
             entry["link"] = "cells" if cells else "list"
             tree = self.link_body(fn, statements, scope, entry, cells)
+        elif projected and (reporter := self.reporter(fn)) is not None:
+            require(len(references) == 1 and leading_records(entry) and results in ([], [5])
+                    and all(p["right"] == -1 for p in params),
+                    "expected one leading record beside an error report")
+            entry["report"] = reporter["id"]
+            tree = self.report_body(fn, statements, results, scope, prefixes)
         elif projected and not entry["index"] and self.is_emission_sequence(statements):
             require(len(references) == 1 and row(self.types, projected["id"])["flags"] == 0,
                     "expected an exclusive leading record")
@@ -6652,6 +6762,8 @@ class Projection:
         early_appends = 0
         for n in pending:
             self.record(n)
+            if n["kind"] == 20 and "report" in self.functions[fn["id"]]:
+                return self.reported(fn, n, [*pending, *([] if falls else statements[-1:])], results, scope, after)
             if n["kind"] == 20 and fn["id"] in self.revising:
                 value = self.setter(fn, n, scope)
                 slot = self.functions[fn["id"]]["slots"][0]
@@ -8402,6 +8514,8 @@ class Projection:
         # A u8 magnitude is unchanged when widened to i64. A tail call that
         # shares a cell returns its pair whole, so it cannot sign-extend.
         entry = self.functions[fn["id"]]
+        if "report" in entry:
+            return self.report_result(NO_REPORT, values, results, scope)
         widen = actual in ([3], [4]) and results == [5] and not entry["reference"] and "word_cell" not in entry
         view = (len(values) == 1 and (results == [12] or "slice_result" in entry)
                 and (values[0]["kind"] == 14 or
@@ -8559,7 +8673,7 @@ class Projection:
             target = self.functions[fn["id"]]
         else:
             target = self.function(fn, stream=output)
-        require(bool(target.get("output")) == output, "unobserved or missing output trace")
+        require(bool(target.get("output") or "report" in target) == output, "unobserved or missing output trace")
         nested = target.get("emission")
         require(bool(nested) == (emission == "record"), "nested record emission")
         require(bool(target["reference"] or "word_cell" in target or not target["results"] or publishes(target)) == effect,

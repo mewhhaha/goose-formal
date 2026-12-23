@@ -1564,6 +1564,43 @@ compare the whole page for arrays with no spare row, one spare row and
 the last row in use. Without space the body aborts before it changes
 the record or either array.
 
+## Errors reported to an unproved function
+
+Many functions end by passing an error to `diagnose`, whose body has no
+proof yet. [`W.run_reported`](../src/Wasm.bend) runs such a body up to
+that call. The decoder quotes the call as `DeadCall`, which every other
+runner refuses. This runner accepts it once, with the leading record as the
+first operand, no open frame and no pending store. It records the token
+and the bytes of the message. The unproved function can change any memory, so
+only constants, locals and branches may follow. A later load, store, loop or
+call of an unproved function faults.
+
+The source model lists the same event. Its result is the pair of token and
+message followed by `True`, or `True` alone when nothing is reported. A
+function with an `i64` result returns it beside that trace. The result has to
+be a constant or a local when an error is reported. The caller itself only
+reads its record.
+
+Such a theorem says when an error is reported, for which token and with which
+message. It says nothing about the effect of `diagnose`, so it is incomplete.
+Its receipt names the open call under `assumes`, and so must its plan entry.
+[`examples/open_calls.json`](../examples/open_calls.json) lists these
+functions apart from the compiler plan:
+
+```sh
+./gooxedo batch "$SELFHOST/main.goose" examples/open_calls.json \
+  --coverage "$SELFHOST" --wasm -O2
+```
+
+- A request without `"assumes": "diagnose"` is refused, and a batch cannot
+  hold both complete and incomplete proofs.
+- The batch counts them as up to an unproved call, not as proved.
+- `--check-group`, `--check-calls` and the coverage manifest refuse them.
+
+[Its test](../tests/open_calls.py) checks each of these, and rejects changes
+to the source, the receipt, the target and the compiled body. Once `diagnose`
+and its callees are proved, their callers need a proof with its real effect.
+
 ## Printing beside a record update
 
 [`W.run_traced`](../src/Wasm.bend) runs a record update whose body also

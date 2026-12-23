@@ -9,7 +9,7 @@ import shutil
 import subprocess
 
 from . import reference, slots
-from .capture import (SCALAR_ROWS, TYPES, by_value, called_queries, element_bytes, leaves, limited_queries, loop_budgets,
+from .capture import (REPORTERS, SCALAR_ROWS, TYPES, by_value, called_queries, element_bytes, leaves, limited_queries, loop_budgets,
                       nested_entry, nested_field, nested_queries, only_reads, query_bound, read_only, record_positions,
                       search_parameter, slice_tables, slices_unchanged, stored_references, value_positions,
                       walk_parameter, walk_parameters)
@@ -2022,6 +2022,27 @@ def audit_inputs(kernel, signature, capture, function, target):
             raise ValueError("invalid stream trace beside a record update")
     elif printers and "output" not in root:
         raise ValueError("unobserved stream output")
+    report = root.get("report")
+    if "report" in root:
+        # The record is only read, and the proof ends at the call of the
+        # reporter. Every callee that reports passes its errors to the same one.
+        reporter = next((n for n in capture["nodes"] if n["id"] == report), None)
+        names = {t["id"]: t["text"] for t in capture["tokens"]}
+        if (type(report) is not int or reporter is None or reporter["kind"] != 3 or names[reporter["token"]] not in REPORTERS
+                or not projected or "others" in projected or root["results"] not in ([], [5])
+                or root["params"][0] != projected["id"] or root["params"].count(projected["id"]) != 1
+                or report in [fn["root"] for fn in capture["functions"]]
+                or any(fn.get("report", report) != report for fn in capture["functions"][1:])
+                or any(f.get("table", {}).get(k) for f in projected["observed"] for k in ("append", "revise", "grow"))
+                or any(root.get(k) is not None for k in (
+                    "reference", "writer", "product", "receiver", "link", "revision", "emission", "guarded_push", "edit_append",
+                    "extension", "walk", "walks", "span", "stores", "resized", "rewrites", "rebuild", "keyed", "output", "trace",
+                    "fold", "descent", "descent_query", "deep", "nest", "rounds", "inner_walk", "word_cell", "offset_ref",
+                    "row_argument", "append_field", "collected", "row_search", "float_frame"))
+                or target is not None and type(target.get("report")) is not int):
+            raise ValueError("invalid error report")
+    elif any("report" in fn for fn in capture["functions"]) or target is not None and "report" in target:
+        raise ValueError("unlisted error report")
     extension = root.get("extension")
     if "extension" in root:
         audit_extension(capture)
@@ -2421,6 +2442,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             or signature.get("resized") != resized
             or signature.get("edit_append") != root.get("edit_append")
             or signature.get("trace") != trace or type(signature.get("trace")) is not type(trace)
+            or signature.get("report") != report or type(signature.get("report")) is not type(report)
             or signature.get("rewrites") != rewrites
             or signature.get("rebuild") != rebuild
             or signature.get("extension") != extension
@@ -2519,7 +2541,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             if ((not root["results"] or receiver is not None) and not root.get("guarded_push")
                     and not emission and not link and revision is None and extension is None
                     and resized is None and not stores and not writer and keyed is None
-                    and rewrites is None and rebuild is None and collected is None):
+                    and rewrites is None and rebuild is None and collected is None and report is None):
                 # The sole output is a scalar record. An observed table
                 # may only occur on a different, read-only record.
                 output = receiver if receiver is not None else writable[0]
@@ -2545,7 +2567,7 @@ def audit_inputs(kernel, signature, capture, function, target):
     deferred = bool(writer and writer.get("deferred"))
     beside = bool(writer and projected)
     if images and (flags or ref or writer and not (beside or deferred) or revision is not None
-                   or not (streams or trace is not None or view_result or predicate or tag or beside or deferred
+                   or not (streams or trace is not None or report is not None or view_result or predicate or tag or beside or deferred
                            or emission and "sequence" in emission)):
         raise ValueError("expected a predicate, i64 tag or byte view without global flags")
     for image in (target or {}).get("output_globals", []):
@@ -2558,7 +2580,7 @@ def audit_inputs(kernel, signature, capture, function, target):
                             nat(a >> 14), f"x{next_table + pos}", vector(map(nat, image["bytes"])), frame)
     bound = {}
     for position, (first, observed) in enumerate(groups):
-        mutable = ((not root["results"] or receiver is not None or rebuild) and not root.get("guarded_push") and not emission
+        mutable = ((not root["results"] or receiver is not None or rebuild) and report is None and not root.get("guarded_push") and not emission
                    and not writer and not (link and position == 0) and (revision is None or slice_edit)
                    and receiver in (None, position) and (not stores or position in stores)
                    and not read_only(records[position]))
@@ -2911,6 +2933,8 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             out, err = wasm["streams"]
             runner = (f"(Wasm_3a_run__traced +Target_3a_code +{slots} x{m} "
                       f"{nat(signature['trace'], 8191)} {nat(out)} {nat(err)})")
+        elif signature.get("report") is not None:
+            runner = f"(Wasm_3a_run__reported +Target_3a_code +{slots} x{m} {nat(wasm['report'], 16383)})"
         elif deep is not None or limited:
             if len(limited) != len(wasm.get("limited", [])) or walk is not None and walk not in tables:
                 raise ValueError("missing recursive query or loop bound")
