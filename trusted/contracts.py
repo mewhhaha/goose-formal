@@ -7,7 +7,7 @@ The kernel audit checks the exact definitions against these terms.
 from dataclasses import dataclass
 import json
 
-from .capture import projected_records
+from .capture import projected_records, record_positions
 
 
 BINARY = {"&&": "And", "||": "Or", "==": "Eq", "!=": "Ne",
@@ -618,7 +618,7 @@ def unique_keys(items):
 
 def argument_types(fn, params, capture):
     args = {}
-    records = projected_records(fn)
+    records = dict(zip(record_positions(fn), projected_records(fn)))
     for position, param in enumerate(params):
         ty = param["type"]
         kind = {"bool": "bit", "const u8[:]": "bytes", "u8[:]": "bytes", "i64": "i64",
@@ -633,7 +633,7 @@ def argument_types(fn, params, capture):
         require(param["owner"] == fn["root"] and param["name"] not in args,
                 "invalid parameter binding")
         args[param["name"]] = (kind, param["slot"])
-        if position < len(records) and ty == records[position]["name"]:
+        if position in records and ty == records[position]["name"]:
             for field in records[position]["observed"]:
                 member = (param["name"], field["name"])
                 require(member not in args, "ambiguous projected field")
