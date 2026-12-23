@@ -868,8 +868,8 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             receipt["assumptions"].append(
                 f"Byte {flag['address']} contains p{i} as 0 or 1 and is disjoint from all writes. "
                 "Module globals follow the Wasm32 declaration layout without component aliases.")
+    procedure = captured.emission if (captured.emission or {}).get("procedure") else None
     if captured.projected:
-        procedure = captured.emission if (captured.emission or {}).get("procedure") else None
         taken = procedure["pops"] if procedure else []
         for i, table in captured.tables.items():
             if table["row"] == 6 and not table.get("revise"):
