@@ -12,7 +12,7 @@ import ./LayoutSchedule.bend as O
 import ./MemoFlagPublish.bend as Pub
 import ./PrefixCode.bend as C
 import ./PrefixLoop.bend as U
-import ./PrefixQueryWasm.bend as K
+import ./PrefixExecution.bend as K
 import ./PrefixRule.bend as P
 import ./PrefixSource.bend as Agree
 import ./SelectedFlow.bend as F
