@@ -5,7 +5,7 @@ import ./Complement.bend as C
 import ./Goose.bend as G
 import ./Links.bend as L
 import ./ProbeExact.bend as E
-import ./ProbeSource.bend as U
+import ./ProbeWalk.bend as U
 import ./ProbeStep.bend as V
 import ./ProbeTable.bend as T
 import ./Probing.bend as J
