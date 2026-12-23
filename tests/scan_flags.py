@@ -335,7 +335,7 @@ fn local(log: Log&, state: State&) { var x = 1; x = 2; log.last = x; state.curre
             changed["nodes"][i]["kind"] = kind
             reject("unsupported loop", lambda: kernel.stored_fields(changed))
     for name, why in (("same", "expected one writable record"), ("copied", "expected one writable record"), ("nested", "nested update of several records"),
-                      ("looped", "expected a record update"), ("local", "expected an unconverted immutable scalar"), ("alone", "element store beside another"),
+                      ("looped", "expected an exclusive receiver"), ("local", "expected an unconverted immutable scalar"), ("alone", "element store beside another"),
                       ("add", "column assignment"), ("known", "byte table that is only stored")):
         reject(why, lambda: capture.capture_root(ir, root(name)))
     print("rejected unsupported writes to several records")
