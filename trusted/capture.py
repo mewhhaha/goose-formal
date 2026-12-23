@@ -173,6 +173,27 @@ def projected_records(function):
     return [record, *record.get("others", [])] if record else []
 
 
+def record_positions(function):
+    """Where the projected records stand among the declared parameters."""
+    ids = [record["id"] for record in projected_records(function)]
+    return [i for i, ty in enumerate(function["params"]) if ty in ids]
+
+
+def value_positions(function):
+    """The other declared parameters. Their inputs follow all record fields."""
+    taken = set(record_positions(function))
+    return [i for i in range(len(function["params"])) if i not in taken]
+
+
+def record_slots(function):
+    return [function["slots"][i] for i in record_positions(function)]
+
+
+def leading_records(function):
+    positions = record_positions(function)
+    return positions == list(range(len(positions)))
+
+
 def nested_field(record):
     """The one embedded record updated through a parent, if there is one."""
     inner = [f for f in record["observed"] if "record" in f]
@@ -231,7 +252,7 @@ def walk_parameter(function):
     if "walk" not in function:
         return None
     index = 0
-    for record, slot in zip(projected_records(function), function["slots"]):
+    for record, slot in zip(projected_records(function), record_slots(function)):
         for field in record["observed"]:
             if [slot, field["ordinal"]] == function["walk"] and "table" in field:
                 return index
@@ -412,6 +433,14 @@ def borrows(function):
     if function.get("link") == "cells":
         return [function["projected"], *({"id": t, "name": "i64&"} for t in function["params"][1:3])]
     return [leading] if leading else projected_records(function)
+
+
+def borrowed_parameters(function):
+    """The same references by declared position."""
+    refs = borrows(function)
+    if function.get("projected") and function.get("link") != "cells":
+        return dict(zip(record_positions(function), refs))
+    return dict(enumerate(refs))
 
 
 def emission_sites(target):
@@ -683,6 +712,16 @@ class Capture:
         return self.evidence["functions"][0].get("edit_append")
 
     @property
+    def record_positions(self):
+        return record_positions(self.evidence["functions"][0])
+
+    def value_slot(self, i):
+        """The declared position of an input that is not a record field."""
+        if not self.projected:
+            return i - int(bool(self.reference) and i > 0)
+        return value_positions(self.evidence["functions"][0])[i - len(self.fields)]
+
+    @property
     def record_pointers(self):
         count = 3 if self.link == "cells" else len(self.records) or int(bool(self.reference or self.offset_ref or self.word_cell))
         return ["record" if not i else f"record{i}" for i in range(count)]
@@ -735,7 +774,7 @@ class Capture:
         first = 0
         for index, layout in enumerate(self.records):
             record = self.record_input(layout, first)
-            env = f"G.Bind{{{index}n, {record}, {env}}}"
+            env = f"G.Bind{{{self.record_positions[index]}n, {record}, {env}}}"
             first += len(leaves(layout))
         ordinary = len(self.parameters) - len(self.globals)
         for i, ty in enumerate(self.parameters):
@@ -745,7 +784,7 @@ class Capture:
                 continue
             if (self.reference and i < 2) or i < first:
                 continue
-            slot = i - int(bool(self.reference)) + len(self.records) - first
+            slot = self.value_slot(i)
             if self.row_argument and ty == self.row_argument["id"]:
                 count = len(self.tables[0]["fields"])
                 env = f"G.Bind{{{slot}n, S.by_value({count}n, p{i}), {env}}}"
@@ -953,6 +992,13 @@ class Projection:
             return 1
         raise ValueError("IR capture: unsupported root component")
 
+    def record_parameter(self, ty):
+        """A plain record behind a reference. A text cursor is only supported as the first parameter."""
+        ref = row(self.types, ty)
+        item = row(self.types, ref["element"]) if ref["kind"] == 7 else ref
+        return (ref["kind"] == 7 and item["kind"] == 8
+                and [f["type_id"] for f in chain(self.nodes, item["first"])] != [12, 5])
+
     def record_reference(self, ty):
         """Check the entire field sequence, even though only some values are used."""
         if ty in self.records:
@@ -1103,8 +1149,8 @@ class Projection:
         binding = self.bindings[n["symbol"]]
         owner = self.functions[binding["owner"]]
         position = owner["slots"].index(binding["slot"])
-        refs = borrows(owner)
-        require(position < len(refs), "expected a record parameter")
+        refs = borrowed_parameters(owner)
+        require(position in refs, "expected a record parameter")
         ref = refs[position]
         require(binding["type"] == ref["name"] and n["type_id"] == ref["id"],
                 "wrong reference binding")
@@ -1724,7 +1770,9 @@ class Projection:
             self.components[offset_ref] = cell
         elif not results and not output:
             require(params, "expected an exclusive reference for a void function")
-            ty = row(self.types, params[0]["type_id"])
+            leader = params[0] if row(self.types, params[0]["type_id"])["kind"] == 7 else next(
+                (p for p in params if self.record_parameter(p["type_id"])), params[0])
+            ty = row(self.types, leader["type_id"])
             require(ty["kind"] == 7, "expected a leading reference")
             buf = row(self.types, ty["element"])
             if buf["kind"] == 8:
@@ -1755,14 +1803,19 @@ class Projection:
                 ref = self.reference(ty["id"])
             else:
                 projected = self.record_reference(ty["id"])
+        elif not word_cell and (found := [p for p in params if self.record_parameter(p["type_id"])]):
+            projected = self.record_reference(found[0]["type_id"])
         leading = ref or writer or projected
         references = [leading] if leading else []
+        positions = [0] if leading else []
         cells = False
         if projected:
-            for param in params[1:]:
+            positions = [next(i for i, p in enumerate(params) if p["type_id"] == projected["id"])]
+            for i, param in enumerate(params[positions[0] + 1:], positions[0] + 1):
                 ty = row(self.types, param["type_id"])
-                if ty["kind"] != 7:
-                    break
+                # References to other types are only known beside a leading record.
+                if ty["kind"] != 7 or positions[-1] != i - 1 and not self.record_parameter(ty["id"]):
+                    continue
                 if (not results and not self.functions and len(references) == 1 and ty["element"] == 5
                         and [p["type_id"] for p in params[1:]] == [ty["id"], ty["id"], 5]):
                     require(ty["flags"] == ty["storage"] == 0 and ty["size"] == 4, "expected exclusive i64 cells")
@@ -1770,6 +1823,7 @@ class Projection:
                     cells = True
                     break
                 references.append(self.record_reference(ty["id"]))
+                positions.append(i)
             if len(references) > 1:
                 projected = {**projected, "others": references[1:]}
         slots = []
@@ -1777,7 +1831,7 @@ class Projection:
         argument = None
         integer_slices = {}
         for i, p in enumerate(params):
-            desc = references[i] if i < len(references) else None
+            desc = references[positions.index(i)] if i in positions else None
             if cells and i in (1, 2):
                 desc = {"name": "i64&"}
             if (i == 1 and len(params) == 2 and projected and len(references) == 1
@@ -1885,7 +1939,7 @@ class Projection:
                     "expected an exclusive leading record")
             entry["guarded_push"] = True
             tree = self.guarded_push(fn, statements[0], scope, entry)
-        elif projected and not results and len(stores := self.edit_owners(fn, statements, references, slots)) > 1:
+        elif projected and not results and len(stores := self.edit_owners(fn, statements, references, record_slots(entry))) > 1:
             require(not entry["index"], "nested update of several records")
             entry["stores"] = stores
             tree = self.store_body(fn, statements, scope, entry, references)
@@ -1895,8 +1949,8 @@ class Projection:
             writable = [i for i, r in enumerate(references) if row(self.types, r["id"])["flags"] == 0]
             require(writable, "expected one writable record")
             if len(writable) > 1:
-                entry["receiver"] = self.edit_owner(fn, statements, writable, slots)
-            output = slots[record_output(entry)]
+                entry["receiver"] = self.edit_owner(fn, statements, writable, record_slots(entry))
+            output = record_slots(entry)[record_output(entry)]
             # A loop beside a byte slice reads that slice. Without one it walks linked rows.
             looping = any(n["kind"] == 28 for n in statements)
             blocks = looping and 12 in entry["params"]
@@ -1905,8 +1959,9 @@ class Projection:
                 if looping and not blocks:
                     entry["lists"] = []
             else:
-                self.read_tables.update(slot for slot in slots[:len(references)] if slot != output)
+                self.read_tables.update(slot for slot in record_slots(entry) if slot != output)
             if blocks:
+                require(leading_records(entry), "expected a leading record for a block loop")
                 self.separate = True
                 tree = self.block_updates(fn, statements, scope, output)
             for n in [] if blocks else self.edit_prefix(fn, statements, scope, output, prefixes):
@@ -1959,10 +2014,10 @@ class Projection:
                     require(output not in self.pushes or tables[0]["table"]["mode"] == "mutable",
                             "expected a mutable slice beside the push")
         elif (projected and results == [1]
-              and (owner := self.answer_owner(statements, params[:len(references)])) is not None):
+              and (owner := self.answer_owner(statements, [params[i] for i in positions])) is not None):
             require(row(self.types, references[owner]["id"])["flags"] == 0, "expected a writable record")
             entry["receiver"] = owner
-            tree = self.answer(fn, statements, scope, slots[owner], None)
+            tree = self.answer(fn, statements, scope, record_slots(entry)[owner], None)
             require(all("table" not in f for f in references[owner]["observed"]),
                     "table access through a published record")
         elif writer and (buf["element"] != 6 or
@@ -2003,6 +2058,11 @@ class Projection:
                     and results == [1] and len(entry["params"]) > 2 and set(entry["params"][1:]) == {5}):
                 entry["nest"] = {"limit": self.depth_limit(statements[0], params[-1]), "calls": []}
             tree = self.statements(fn, statements, results, scope, prefixes)
+        # These profiles still find their record in the first slot.
+        require(leading_records(entry) or key not in self.revising and not any(
+            k in entry for k in ("revision", "resized", "extension", "guarded_push", "append_field", "descent",
+                                 "descent_query", "fold", "nest", "link", "emission", "row_argument")),
+                "expected a leading record for a table update")
         if key in self.revising or "revision" in entry:
             # Observations are shared across reborrows. Only an assignment
             # or a checked call determines which field the function writes.
@@ -2975,11 +3035,12 @@ class Projection:
 
     def same_receiver(self, args, callee, scope, slot):
         """The updated record must be passed on, and only once."""
-        owner = record_output(callee)
+        positions = record_positions(callee)
+        owner = positions[record_output(callee)]
         require(owner < len(args) and self.ref_name(args[owner], scope)[0] == slot,
                 "update must reborrow the same receiver")
-        for i, arg in enumerate(args[:len(projected_records(callee))]):
-            require(i == owner or self.ref_name(arg, scope)[0] != slot, "update aliases another argument")
+        for i in positions:
+            require(i == owner or self.ref_name(args[i], scope)[0] != slot, "update aliases another argument")
 
     def edit_block(self, actions, scope, slot):
         require(actions, "empty record branch")
@@ -3063,7 +3124,7 @@ class Projection:
                 callee = self.function(target)
                 if callee.get("projected"):
                     args = list(chain(self.nodes, n["first"]))
-                    owner = record_output(callee)
+                    owner = record_positions(callee)[record_output(callee)]
                     require(owner < len(args), "missing reborrowed argument")
                     arg = args[owner]
                     if arg["kind"] == 17 and arg["symbol"] in self.bindings:
@@ -3073,9 +3134,9 @@ class Projection:
     def store_body(self, fn, statements, scope, entry, references):
         """Write several disjoint records. The result holds all of them in parameter order."""
         require(statements, "empty record body")
-        owned = [entry["slots"][i] for i in entry["stores"]]
+        owned = [record_slots(entry)[i] for i in entry["stores"]]
         self.editable.update(owned)
-        self.read_tables.update(slot for slot in entry["slots"][:len(references)] if slot not in owned)
+        self.read_tables.update(slot for slot in record_slots(entry) if slot not in owned)
         result = f"G.Name{{{owned[-1]}n}}"
         for slot in reversed(owned[:-1]):
             result = f"G.Pair{{G.Name{{{slot}n}}, {result}}}"
@@ -3230,14 +3291,15 @@ class Projection:
                     and ("resized" not in callee or "lists" in self.functions[next(iter(self.functions))])
                     and not callee.get("link"), "expected a record update call")
             args = list(chain(self.nodes, n["first"]))
-            owner = record_output(callee)
+            positions = record_positions(callee)
+            owner = positions[record_output(callee)]
             inner = None
             if owner < len(args) and args[owner]["kind"] == 18:
                 actual, inner, _ = self.embedded_record(args[owner], scope)
                 require(callee.get("revision") is None, "expected scalar updates of an embedded record")
                 require(actual == slot, "update must reborrow the same receiver")
-                for i, arg in enumerate(args[:len(projected_records(callee))]):
-                    require(i == owner or self.ref_name(arg, scope)[0] != actual,
+                for i in positions:
+                    require(i == owner or self.ref_name(args[i], scope)[0] != actual,
                             "update aliases another argument")
             else:
                 self.same_receiver(args, callee, scope, slot)
@@ -5399,7 +5461,7 @@ class Projection:
     @staticmethod
     def walk_table(entry, table):
         # The actual load determines the input that supplies the budget.
-        sources = [(s, f["ordinal"]) for r, s in zip(projected_records(entry), entry["slots"])
+        sources = [(s, f["ordinal"]) for r, s in zip(projected_records(entry), record_slots(entry))
                    for f in r["observed"] if f.get("table") is table]
         require(len(sources) == 1, "expected a unique table for the cursor link")
         Projection.bound_walk(entry, list(sources[0]))
@@ -6747,6 +6809,23 @@ class Projection:
             result = f"G.Pair{{{result}, G.Name{{{entry['slots'][0]}n}}}}"
         return "G.Return{" + result + "}"
 
+    def argument(self, a, pos, args, target, fn, scope, cell, answer, lent):
+        """Translate a call argument that is not a borrowed record."""
+        if pos == cell:
+            slot = self.cell_name(a["id"], scope) if lent is None else lent
+            require(slot is not None and (lent is None or a["kind"] == 18), "expected a reborrow of the i64 cursor")
+            return f"G.Name{{{slot}n}}"
+        if answer is not None and pos == len(args) - 1:
+            return answer
+        if a["kind"] == 23 and integer_slice(row(self.types, a["type_id"])):
+            params = list(chain(self.nodes, fn["first"]))
+            require(pos < len(params), "unexpected integer slice argument")
+            return self.integer_view(a, scope, params[pos])
+        writer = target.get("writer")
+        compact = (a["kind"] == 12 and a["type_id"] == 5 and writer
+                   and not writer.get("loop_bound") and self.wrapped_input(fn, pos))
+        return self.term(a["id"], scope, compact=compact)
+
     def call(self, n, scope, results=None, effect=False, forward=None, emission=None, tail=False, recursive=None,
              paired=False, output=False, prior=None, answer=None, owner=None, lent=None):
         symbol = row(self.symbols, n["symbol"])
@@ -6877,9 +6956,13 @@ class Projection:
         self.forward_span(target, args, scope)
         values = []
         cell = target["word_cell"][0] if "word_cell" in target else None
-        borrowed = [] if cell is not None else borrows(target)
-        require(len(args) >= max(len(borrowed), 0 if cell is None else cell + 1), "missing reference argument")
-        for pos, (a, expected) in enumerate(zip(args, borrowed)):
+        borrowed = {} if cell is not None else borrowed_parameters(target)
+        require(len(args) > max([*borrowed, -1 if cell is None else cell]), "missing reference argument")
+        for pos, a in enumerate(args):
+            if pos not in borrowed:
+                values.append(self.argument(a, pos, args, target, fn, scope, cell, answer, lent))
+                continue
+            expected = borrowed[pos]
             if emission == "code":
                 term, table = self.member(a, scope, indexed=True)
                 require(table["row"] == 6 and a["type_id"] == expected["id"]
@@ -6891,7 +6974,7 @@ class Projection:
                 continue
             if a["kind"] == 18:
                 # Only the callee's written record can come from inside a parent.
-                require(effect and not results and target.get("projected") and pos == record_output(target),
+                require(effect and not results and target.get("projected") and pos == record_positions(target)[record_output(target)],
                         "expected an exclusive embedded record update")
                 slot, ordinal, actual = self.embedded_record(a, scope)
                 require(actual["id"] == expected["id"], "reference type mismatch")
@@ -6912,26 +6995,10 @@ class Projection:
                     self.bound_walk(owner, [slot, column])
                     owner["traversal"] = True
             values.append(f"G.Name{{{slot}n}}")
-        for pos, a in enumerate(args[len(borrowed):], len(borrowed)):
-            if pos == cell:
-                slot = self.cell_name(a["id"], scope) if lent is None else lent
-                require(slot is not None and (lent is None or a["kind"] == 18), "expected a reborrow of the i64 cursor")
-                values.append(f"G.Name{{{slot}n}}")
-            elif answer is not None and pos == len(args) - 1:
-                values.append(answer)
-            elif a["kind"] == 23 and integer_slice(row(self.types, a["type_id"])):
-                params = list(chain(self.nodes, fn["first"]))
-                require(pos < len(params), "unexpected integer slice argument")
-                values.append(self.integer_view(a, scope, params[pos]))
-            else:
-                writer = target.get("writer")
-                compact = (a["kind"] == 12 and a["type_id"] == 5 and writer
-                           and not writer.get("loop_bound") and self.wrapped_input(fn, pos))
-                values.append(self.term(a["id"], scope, compact=compact))
         require(len(args) == len(target["params"]) and
                 all(a["type_id"] == ty or (a["type_id"], ty) == (4, 5) or
                     (ty == target.get("frozen_slice_id") and byte_view(row(self.types, a["type_id"])))
-                    for a, ty in zip(args[len(borrowed):], target["params"][len(borrowed):]))
+                    for pos, (a, ty) in enumerate(zip(args, target["params"])) if pos not in borrowed)
                 and ([n["type_id"]] if results is None else results) == target["results"], "call signature mismatch")
         for i, t in enumerate(target["params"]):
             if t == 5 and args[i]["type_id"] == 4:
@@ -7694,7 +7761,7 @@ def capture_root(ir, root, *, specialization=False, separate_masks=False):
     parameters = [12, 5, *fn["params"][1:]] if fn["reference"] else fn["params"]
     if records := projected_records(fn):
         fields = [f["type"] for record in records for f in leaves(record)]
-        parameters = fields + fn["params"][len(records):]
+        parameters = fields + [fn["params"][i] for i in value_positions(fn)]
         if fn.get("link") == "cells":
             parameters = fields + [5, 5, 5]
     if writer := fn.get("writer"):

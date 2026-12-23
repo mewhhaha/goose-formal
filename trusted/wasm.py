@@ -640,7 +640,7 @@ class Target:
             address = f"W.{shape}{{{base}, 0n, {cells}}}"
             if index in capture.stores:
                 address = f"W.Owned{{{capture.stores.index(index)}n, {address}}}"
-            locals_ = f"W.SetAt{{{index}n, {address}, {locals_}}}"
+            locals_ = f"W.SetAt{{{capture.record_positions[index]}n, {address}, {locals_}}}"
             first += len(leaves(layout))
         for i, t in enumerate(parameters[:ordinary]):
             if (capture.reference and i == 1) or i < first:
@@ -698,8 +698,7 @@ class Target:
                     slot = slot.replace("W.Packed{", "W.DirectSlice{")
             if capture.link == "cells" and i in (1, 2):
                 slot = f"W.RefWord{{record{i}, {8 * (i - 1)}n, p{i}}}"
-            index = i - int(bool(capture.reference) and i > 0) + len(capture.records) - first
-            locals_ = f"W.SetAt{{{index}n, {slot}, {locals_}}}"
+            locals_ = f"W.SetAt{{{capture.value_slot(i)}n, {slot}, {locals_}}}"
         for pointer in capture.record_pointers + capture.table_pointers:
             names.append(pointer)
             params.append(f"{pointer}: Nat")
