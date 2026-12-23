@@ -265,12 +265,12 @@ faults if the cursor passes the table or the search needs more than one
 visit beyond the number of rows. The append accepts only the `push` builtin with a complete
 record constructor on a member of the exclusive receiver.
 
-The [interpreter](../src/Wasm.bend) runs a loop that has no fill in
-progress as such a search. Neither it nor a function it calls may write
+The [interpreter](../src/Wasm.bend) runs a loop that starts by leaving on
+a negative cursor as such a search. Counted loops are refused. Neither it nor a function it calls may write
 memory, and each pass may assign only temporaries, which start unknown.
 The visits are limited to one more than the rows of the linked table,
 which is named in the receipt's signature. A search that would need more
-visits traps. Global 1, the arena cursor, must keep its value throughout.
+visits traps. Global 1, the arena cursor, must have its entry value after each step.
 
 The new row is built in the function's stack frame. Every column must be a
 four-byte integer. The cells must be stored in order without a gap and the

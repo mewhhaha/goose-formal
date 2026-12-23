@@ -112,7 +112,10 @@ of the key's list. Every older row keeps its cells.
 The [entry condition](../examples/checker/root-add/conditions.json)
 requires a value, root and kind that fit i32, links that go to earlier
 rows, and a head that is negative or names a row. The number of roots must
-fit i32. The tables that `check_add_root` returns are not yet shown to
+fit i32. The selected head table needs the same bounds as in the writer's
+condition. [CALLS](../examples/checker/root-add/CALLS.bend) proves that the
+conditions of `check_root_head` and `check_root_index` hold at both calls.
+The tables that `check_add_root` returns are not yet shown to
 satisfy the condition again, which the callers with loops need. Verify
 the member and its rejection paths with
 
