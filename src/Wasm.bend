@@ -5410,9 +5410,11 @@ def extend_step(+inst: Instr, +stack: Stack, +ls: Locals, +st: State, +fields: S
       Run{ls,Push{Flag{Cmp.is_lt(Z.compare(i,n))},s},Linking{st,fields,xs,edit}}
     case i s: link_step(i,s,ls,st,fields,xs,edit,m,budget)
 
-def extend_advance(+i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
+def extend_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
   match state:
-    case Linking{st,+fields,rows,edit}: extend_step(i,header_access(i,s,fields),ls,st,fields,rows,edit,m,budget)
+    case Linking{st,+fields,rows,edit}:
+      +op = i
+      extend_step(op,header_access(op,s,fields),ls,st,fields,rows,edit,m,budget)
     case _: Trap{}
 
 # The receiver as a read-only callee sees it before the first write.

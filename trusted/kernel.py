@@ -1586,7 +1586,10 @@ def projected_fields(capture, record, stored=None):
                         table["revise"] = True
                 if size != components[ty]["size"]:
                     raise ValueError("inconsistent table field size")
-                if capture["functions"][0].get("extension", {}).get("table") == i:
+                extension = capture["functions"][0].get("extension", {})
+                if extension.get("table") == i and "row" in extension:
+                    info["table"].update(append=True, revise=True)
+                elif extension.get("table") == i:
                     table = info["table"]
                     if (table["mode"], table["row"]) != ("dynamic", slots.ITEM) or components[ty]["flags"] or len(table) != 5:
                         raise ValueError("invalid slot table")
@@ -1661,6 +1664,23 @@ def audit_output(capture, root):
     return position
 
 
+def audit_row_slot(capture, root, nodes, tokens):
+    """Check a new row that is put at a count, and that nothing else is written."""
+    plan, record = root["extension"], root["projected"]
+    param = nodes[nodes[root["root"]]["first"]]
+    statements = siblings(nodes[nodes[root["root"]]["right"]]["first"], nodes)
+    queries = {nodes[f["root"]]["symbol"] for f in capture["functions"][1:]}
+    found = slots.row_write(nodes.__getitem__, lambda n: tokens[n["token"]], statements[-3:], param["symbol"])
+    if (found is None or param["type_id"] != record["id"]
+            or [plan["table"], plan["count"]] != [record["fields"].index(found[k]["symbol"]) for k in ("table", "count")]
+            or plan["row"] != found["literal"]["id"]
+            or {n["id"] for n in nodes.values() if n["kind"] == 36} != {found["store"]["id"], found["step"]["id"]}
+            or [n["id"] for n in nodes.values() if n["kind"] == 20 and n["symbol"] not in queries
+                and tokens[n["token"]] != "len"] != [found["push"]["id"]]
+            or any(n["kind"] == 28 or n["kind"] == 10 and n["flags"] & 1 for n in nodes.values())):
+        raise ValueError("row slot differs from the captured statements")
+
+
 def audit_extension(capture):
     """Check the slot helper again from archived rows and bind its fields."""
     root = capture["functions"][0]
@@ -1668,14 +1688,19 @@ def audit_extension(capture):
     nodes = {n["id"]: n for n in capture["nodes"]}
     tokens = {t["id"]: t["text"] for t in capture["tokens"]}
     types = {t["id"]: t for t in capture.get("components", [])}
-    if (set(plan) != {"table", "count", "helper", "call"} or not record or "others" in record
-            or record["name"].startswith("const ") or root["results"] or root["params"] != [record["id"], 5]
+    built = "row" in plan
+    if (set(plan) != ({"table", "count", "row"} if built else {"table", "count", "helper", "call"})
+            or not record or "others" in record
+            or record["name"].startswith("const ") or root["results"]
+            or (root["params"][:1] != [record["id"]] if built else root["params"] != [record["id"], 5])
             or any(k in root for k in ("revision", "receiver", "guarded_push", "emission", "link", "append_field", "edit_append", "trace", "resized", "stores",
                                   "walks", "writer", "output", "product", "row_argument", "fold", "descent", "lists"))
             or root["reference"] is not None
             or any(f["results"] != [1] or f.get("projected", {}).get("element") != record["element"]
                    for f in capture["functions"][1:])):
         raise ValueError("invalid slot write profile")
+    if built:
+        return audit_row_slot(capture, root, nodes, tokens)
     call, helper = nodes[plan["call"]], nodes[plan["helper"]]
     param = nodes[nodes[root["root"]]["first"]]
     data, count, item, word = slots.arguments(nodes.__getitem__, call, param["symbol"])
@@ -1856,7 +1881,10 @@ def audit_inputs(kernel, signature, capture, function, target):
     extension = root.get("extension")
     if "extension" in root:
         audit_extension(capture)
-        if target is not None and (target.get("reserved_row_bytes") != 8 or target.get("reserved_rows")):
+        size = 8
+        if "row" in extension:
+            size = next(f["table"]["stride"] for f in projected["observed"] if f["ordinal"] == extension["table"])
+        if target is not None and (target.get("reserved_row_bytes") != size or target.get("reserved_rows")):
             raise ValueError("invalid spare row reservation")
     if target is not None:
         rounds = {fn["function"]: fn["rounds"] for fn in capture["functions"][1:] if "rounds" in fn}
