@@ -3729,6 +3729,10 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     assert.equal(call(a, b), Number((a === b) === (name === "same_flag")));
   }
   console.log(name, "passed its four-entry truth table");
+} else if (name === "or_unset") {
+  const cases = [0, 6, 7, 8, -1, -7, 0x7fffffff, -2147483648];
+  for (const x of cases) assert.equal(call(x), x === 7 ? -1 : x);
+  console.log(name, "passed", cases.length, "signed returns");
 } else if (["is_sentinel", "is_set", "is_lowest"].includes(name)) {
   const expected = {
     is_sentinel: x => x === -3,

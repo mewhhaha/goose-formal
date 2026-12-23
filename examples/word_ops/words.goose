@@ -41,3 +41,8 @@ fn is_set(x: i32) -> bool {
 fn is_lowest(x: i32) -> bool {
     return x == -2147483648;
 }
+
+fn or_unset(x: i32) -> i32 {
+    if x == 7 { return -1; }
+    return x;
+}

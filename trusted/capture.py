@@ -4684,7 +4684,9 @@ class Projection:
         view = (len(values) == 1 and (results == [12] or "slice_result" in entry)
                 and (values[0]["kind"] == 14 or
                      (results == [12] and mutable_bytes(row(self.types, actual[0])))))
-        require(actual == results or widen or view or (actual == [6] and results == [5]), "wrong return types")
+        # An i32 result can return a negated literal still typed i64.
+        low = actual == [5] and results == [4] and values[0]["kind"] == 18
+        require(actual == results or widen or low or view or (actual == [6] and results == [5]), "wrong return types")
         last = values[-1]
         if (entry["reference"] and last["kind"] == 20 and last["first"] >= 0
                 and row(self.nodes, last["first"])["type_id"] == entry["reference"]["id"]):
@@ -4711,7 +4713,7 @@ class Projection:
                 return f"G.Return{{{result}}}"
             parts = [result]
         else:
-            parts = [self.term(v["id"], scope) for v in values]
+            parts = [self.low_literal(v["id"]) if low else self.term(v["id"], scope) for v in values]
         result = parts[0] if len(parts) == 1 else f"G.Pair{{{parts[0]}, {parts[1]}}}"
         if widen:
             if actual == [3]:
@@ -5004,6 +5006,18 @@ class Projection:
                     table["columns"] = [{"name": "value", "type": table["row"], "offset": 0, "ordinal": 0}]
                     break
         return value
+
+    def low_literal(self, i):
+        """Keep the low word of a negated i32 literal that the checker leaves at i64."""
+        neg = row(self.nodes, i)
+        magnitude = row(self.nodes, neg["left"])
+        token = self.record(neg)
+        self.record(magnitude)
+        require(neg["kind"] == 18 and neg["integer"] == token["kind"] == 22 and neg["type_id"] == 5
+                and magnitude["kind"] == 12 and magnitude["type_id"] == 5
+                and all(n["symbol"] == n["coerced_type"] == n["captures"] == -1 for n in (neg, magnitude))
+                and 0 < magnitude["integer"] <= 1 << 31, "expected a negated i32 literal")
+        return f"G.Literal32{{{payloads((1 << 32) - magnitude['integer'])}}}"
 
     def wrapped_input(self, fn, pos):
         """Keep a literal in bits when the leading binding wraps and reinterprets it."""
@@ -5307,17 +5321,9 @@ class Projection:
             if op in ("==", "!=") and n["aux"] == left == 4 and right == 5:
                 # The checker compares at i32 but leaves the negated
                 # literal at i64. Keep its low word as a bit pattern.
-                neg = row(nodes, n["right"])
-                token = self.record(neg)
-                magnitude = row(nodes, neg["left"])
-                self.record(magnitude)
-                require(sym == -1 and ty == 1 and n["integer"] == t["kind"] == (37 if op == "==" else 38)
-                        and neg["kind"] == 18 and neg["integer"] == token["kind"] == 22
-                        and magnitude["kind"] == 12 and magnitude["type_id"] == 5
-                        and all(m["symbol"] == m["coerced_type"] == m["captures"] == -1 for m in (neg, magnitude))
-                        and 0 < magnitude["integer"] <= 1 << 31, "expected a negated i32 literal")
-                word = payloads((1 << 32) - magnitude["integer"])
-                return f"G.Binary{{S.{OPS[op]}{{}}, {term(n['left'])}, G.Literal32{{{word}}}}}"
+                require(sym == -1 and ty == 1 and n["integer"] == t["kind"] == (37 if op == "==" else 38),
+                        "expected a signed equality")
+                return f"G.Binary{{S.{OPS[op]}{{}}, {term(n['left'])}, {self.low_literal(n['right'])}}}"
             if op == ">=" and n["aux"] == left == 4 and right == 5:
                 # The checker leaves a negated i32 literal at type i64.
                 # Compare the sign-extended left operand at that width.

@@ -651,6 +651,24 @@ fn bend_type(ty: i64, memory: bool) -> const u8[:] {
     return "";
 }
 
+// A negated i32 literal can keep its i64 type in checked IR.
+// Emit its low word as a bit pattern.
+fn emit_low(ir: IR, neg: Node, out: u8[>..]&) {
+    if neg.kind != N_UNARY || neg.integer != 22 || neg.left < 0 || neg.ty != I64 || neg.coerced >= 0 ||
+       ir.nodes[neg.left].kind != N_INTEGER || ir.nodes[neg.left].ty != I64 || ir.nodes[neg.left].coerced >= 0 ||
+       ir.nodes[neg.left].integer <= 0 || ir.nodes[neg.left].integer > 2147483648 {
+        reject(ir, neg, "expected a negated i32 literal");
+    }
+    out.append("S.literal32([");
+    var rest = 4294967296 - ir.nodes[neg.left].integer;
+    while rest > 0 {
+        out.append(str(rest & 127, "n"));
+        rest = rest >> 7;
+        if rest != 0 { out.append(", "); }
+    }
+    out.append("])");
+}
+
 // A contextual u32 mask can retain the type i64 on the literal shift.
 // Both the shift and its implicit conversion must be exact.
 fn flag_literal(n: Node) -> bool {
@@ -1191,21 +1209,9 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
               n.aux == I32 && ir.nodes[n.left].ty == I32 && ir.nodes[n.right].ty == I64 {
         // The comparison has width i32 but the negated literal keeps its
         // i64 type. Emit the low word of that literal as a bit pattern.
-        let neg = ir.nodes[n.right];
-        if neg.kind != N_UNARY || neg.integer != 22 || neg.left < 0 || neg.coerced >= 0 ||
-           ir.nodes[neg.left].kind != N_INTEGER || ir.nodes[neg.left].coerced >= 0 ||
-           ir.nodes[neg.left].integer <= 0 || ir.nodes[neg.left].integer > 2147483648 {
-            reject(ir, neg, "expected a negated i32 literal");
-        }
         out.append(if n.integer == 37 { "S.binary(S.Eq{}, S.Exact{}, " } else { "S.binary(S.Ne{}, S.Exact{}, " });
-        expr(c, n.left, work, out); out.append(", S.literal32([");
-        var rest = 4294967296 - ir.nodes[neg.left].integer;
-        while rest > 0 {
-            out.append(str(rest & 127, "n"));
-            rest = rest >> 7;
-            if rest != 0 { out.append(", "); }
-        }
-        out.append("]))");
+        expr(c, n.left, work, out); out.append(", ");
+        emit_low(ir, ir.nodes[n.right], out); out.push(')');
     } else if n.kind == N_BINARY && n.integer == 42 && n.ty == BOOL && n.symbol < 0 &&
               n.aux == I32 && ir.nodes[n.left].ty == I32 && ir.nodes[n.right].ty == I64 {
         // A negated literal in the i32 range keeps its i64 type in checked IR.
@@ -1631,6 +1637,8 @@ fn emit_result(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     let expected = ir.nodes[c.function.left];
     if ret.kind != N_RETURN || ret.symbol != c.function.symbol || ret.next >= 0 || ret.first < 0 ||
         (ir.nodes[ret.first].ty != expected.ty &&
+         !(expected.ty == I32 && expected.next < 0 && ir.nodes[ret.first].ty == I64 &&
+           ir.nodes[ret.first].kind == N_UNARY) &&
          !(expected.next < 0 && byte_slice(ir.types[expected.ty]) &&
            (ir.nodes[ret.first].kind == N_STRING ||
             (expected.ty == BYTES && byte_slice(ir.types[ir.nodes[ret.first].ty])))) &&
@@ -1665,7 +1673,8 @@ fn emit_result(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     let widen = (narrow == I16 || narrow == I32) && expected.ty == I64;
     if widen { out.append("S.widen32("); }
     if widen && narrow == I16 { out.append("S.widen16("); }
-    expr(c, ret.first, work, out, effect && second < 0);
+    if expected.ty == I32 && narrow == I64 { emit_low(ir, ir.nodes[ret.first], out); }
+    else { expr(c, ret.first, work, out, effect && second < 0); }
     if widen && narrow == I16 { out.push(')'); }
     if widen { out.push(')'); }
     if second >= 0 {

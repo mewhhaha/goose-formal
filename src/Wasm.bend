@@ -2842,6 +2842,8 @@ def result(stack: Stack) -> S.Value:
       S.boundary(negative, bits)
     case Push{Pattern{xs}, EmptyStack{}}:
       S.Good{S.Flags{xs}}
+    case Push{AllOnes32{}, EmptyStack{}}:
+      S.Good{S.Flags{B.expand([127n,127n,127n,127n,15n],32n)}}
     case Push{Power{bits}, EmptyStack{}}:
       S.power(bits)
     case Push{Long{x}, EmptyStack{}}:

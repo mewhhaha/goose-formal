@@ -20,6 +20,7 @@ CLASS_LINKS = [
 
 # The checker compares an i32 with a negated literal at width i32.
 # Swapping in a zero extension and an i64 comparison keeps the length.
+# The interpreter has no rule for that mixed comparison, so the proof stops.
 SENTINELS = {
     "is_sentinel": [
         ("change the constant", "427da746", "427ca746"),
@@ -37,8 +38,12 @@ SENTINELS = {
         ("check inequality", "428080808078a746", "428080808078a747"),
     ],
 }
+RETURNS = {
+    "or_unset": [("return -2", "427fa7", "427ea7"), ("test another value", "4107", "4106")],
+}
 
 CASES = {
+    **RETURNS,
     **SENTINELS,
     "same_flag": [("check inequality", "200546", "200547")],
     "different_flag": [("check equality", "200547", "200546")],
@@ -237,6 +242,13 @@ def check(folder):
                     pass
                 else:
                     raise AssertionError(f"accepted invalid flag comparison {expr}")
+    elif name in RETURNS:
+        neg, = [n for n in nodes.values() if n["kind"] == 18]
+        magnitude = nodes[neg["left"]]
+        reject_ir(ir, root, [
+            (neg, "type_id", 9), (neg, "integer", 48), (neg, "coerced_type", 4),
+            (magnitude, "type_id", 4), (magnitude, "coerced_type", 4),
+        ])
     elif name in SENTINELS:
         test, = [n for n in nodes.values() if n["kind"] == 19]
         left, neg = nodes[test["left"]], nodes[test["right"]]
@@ -246,12 +258,19 @@ def check(folder):
             (test, "symbol", nodes[root]["symbol"]), (left, "type_id", 8), (left, "coerced_type", 5),
             (neg, "type_id", 9), (neg, "integer", 48), (neg, "coerced_type", 4),
             (magnitude, "type_id", 4), (magnitude, "coerced_type", 4),
-            (magnitude, "integer", 0), (magnitude, "integer", (1 << 31) + 1),
         ])
-        # A consistent new token and value reach replay as another law.
+        # Keep the token consistent so each value reaches the literal check.
         token = ir["tokens"][magnitude["token"]]
         value, text = magnitude["integer"], token["text"]
-        magnitude["integer"], token["text"] = value - 1 or 2, str(value - 1 or 2)
+        for wrong in (0, (1 << 31) + 1):
+            magnitude["integer"], token["text"] = wrong, str(wrong)
+            try:
+                capture.capture_root(ir, root)
+            except ValueError as exc:
+                assert str(exc) == "IR capture: expected a negated i32 literal", exc
+            else:
+                raise AssertionError(f"accepted literal -{wrong}")
+        magnitude["integer"], token["text"] = 5, "5"
         changed = capture.capture_root(ir, root).modules()["Capture.bend"]
         assert changed != captured.modules()["Capture.bend"]
         magnitude["integer"], token["text"] = value, text

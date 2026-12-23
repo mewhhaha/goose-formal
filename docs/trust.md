@@ -435,9 +435,11 @@ use the comparison width from the checked operation and keep the low
 32 bits of the constant as a bit pattern. The Wasm rule for
 `i32.wrap_i64` keeps the same low word. Three
 [examples](../examples/word_ops/words.goose) cover -3, -1 and the lowest
-i32. Their checks reject a changed constant and an operand which is zero
-extended for an i64 comparison. For `>=`, the capture sign extends the
+i32. Their checks reject a changed constant and the opposite comparison.
+A zero-extended operand compared as i64 is outside the Wasm rules, so
+that proof fails too. For `>=`, the capture sign extends the
 operand instead. The other orderings remain unsupported.
+An i32 function can also return a negated literal, with the same low word.
 
 ### Unsigned sums
 

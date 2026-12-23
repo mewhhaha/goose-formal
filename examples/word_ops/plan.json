@@ -9,5 +9,6 @@
   {"function":"different_flag", "returns":["!=", "a", "b"]},
   {"function":"is_sentinel", "proofs":"is_sentinel.bend"},
   {"function":"is_set", "proofs":"is_set.bend"},
-  {"function":"is_lowest", "proofs":"is_lowest.bend"}
+  {"function":"is_lowest", "proofs":"is_lowest.bend"},
+  {"function":"or_unset", "proofs":"or_unset"}
 ]
