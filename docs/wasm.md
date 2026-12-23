@@ -1008,7 +1008,8 @@ therefore expands the visits of a walk first. It then sizes each loop
 in a callee in the scope of that visit, including a second walk in the
 exit test. A loop inside an iteration over a slice or a range is still
 sized before the first element. If its length changes, the evaluation
-faults and no totality proof can go through.
+faults and no totality proof can go through. The same holds for more
+than 15 loops of this kind, whether nested or one after another.
 
 The [machine lemmas](../src/ResolveMachine.bend) cover the code before
 the loop, one visit, and the writes after the exit. The
