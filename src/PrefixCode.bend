@@ -75,8 +75,12 @@ def scan(ops: W.Code) -> W.Code:
 def record(ops: W.Code) -> W.Code:
   A.take(53n,A.block(41n,query()),scan(ops))
 
+# The class test, the root call and the load of the type row.
+def rooted(ops: W.Code) -> W.Code:
+  A.take(38n,A.after(3n,query()),W.Block{record(ops),W.End{}})
+
 def search(size: W.Code,ops: W.Code) -> W.Code:
-  A.take(2n,query(),W.Call{T.fold_index(),2n,size,A.take(38n,A.after(3n,query()),W.Block{record(ops),W.End{}})})
+  A.take(2n,query(),W.Call{T.fold_index(),2n,size,rooted(ops)})
 
 def inner(size: W.Code,ops: W.Code) -> W.Code:
   A.swap(15n,main(),search(size,ops))
