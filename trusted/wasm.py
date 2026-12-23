@@ -649,7 +649,9 @@ class Target:
             for i, field in reversed(list(enumerate(leaves(layout), first))):
                 if table := field.get("table"):
                     columns = column_slots(table["columns"])
-                    if "procedure" in self.metadata:
+                    if "procedure" in self.metadata and index != capture.written:
+                        pass
+                    elif "procedure" in self.metadata:
                         count = dict(self.metadata["procedure"]["rows"]).get(field["offset"], 0)
                         if count > 1:
                             columns = f"W.Batch{{{count}n, {columns}}}"
@@ -693,6 +695,8 @@ class Target:
             if stored is not None:
                 expect(not writable, "stored reference in a written record")
                 cells = f"W.Cell{{{stored}n, W.Record{{inner{index}, 0n, {inner}}}, {cells}}}"
+            if "procedure" in self.metadata and index != capture.written:
+                cells = f"W.ReadOnly{{{cells}}}"
             shape = "Mutable" if writable else "Record"
             base = capture.record_pointers[index]
             address = f"W.{shape}{{{base}, 0n, {cells}}}"

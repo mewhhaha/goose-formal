@@ -291,7 +291,7 @@ def record_output(function):
                   if not record["name"].startswith("const ")]
     if len(candidates) == 1:
         return candidates[0]
-    selected = function.get("receiver")
+    selected = function.get("receiver", (function.get("emission") or {}).get("written"))
     require(type(selected) is int and selected in candidates, "expected one writable record")
     return selected
 
@@ -609,7 +609,8 @@ class Capture:
                 "unexpected trace or push beside an embedded record")
         record = "S.blank()" if self.trace is None else f"S.put({self.trace}n, S.bit(True{{}}), S.blank())"
         for i, field in reversed(list(enumerate(leaves(layout), first))):
-            tag = ("buffer" if self.emission and self.emission["code"] == field["ordinal"] else
+            tag = ("buffer" if self.emission and self.emission["code"] == field["ordinal"]
+                   and layout is self.records[self.written] else
                    "view" if packed_bytes(field.get("table", {})) else
                    "table" if "table" in field else "bit" if field["type"] == 1 else "word")
             record = f"S.put({field['ordinal']}n, S.{tag}(p{i}), {record})"
@@ -724,7 +725,9 @@ class Capture:
             return f"W.run_links({args})"
         if self.emission and self.emission.get("procedure"):
             how = target["procedure"]
-            return (f"W.run_procedure({how['depth']}n, {args}, {prefix}plan(), {self.field_keys}, "
+            keys = "[" + ", ".join(f"{f['ordinal']}n" for f in self.written_fields) + "]"
+            run = "run_procedure(" if len(self.records) == 1 else f"run_beside({self.record_positions[self.written]}n, "
+            return (f"W.{run}{how['depth']}n, {args}, {prefix}plan(), {keys}, "
                     f"{target['spare_bytes']}n, {how['stack']}n)")
         if self.emission and "calls" in self.emission:
             return f"W.run_emission({args}, {emission_sites(target)}, {self.field_keys}, {target['spare_bytes']}n)"
@@ -846,6 +849,20 @@ class Capture:
     @property
     def extension(self):
         return self.evidence["functions"][0].get("extension")
+
+    @property
+    def written(self):
+        """The record that an emission procedure writes, among all its records."""
+        return (self.emission or {}).get("written", 0)
+
+    @property
+    def written_fields(self):
+        return leaves(self.records[self.written])
+
+    @property
+    def code_field(self):
+        """The byte buffer that an emission function appends to."""
+        return next(f for f in self.written_fields if f["ordinal"] == self.emission["code"])
 
     @property
     def stores(self):
@@ -1299,7 +1316,7 @@ class Projection:
         slot, ref = self.ref_name(n, scope)
         require("observed" in ref, "read of an output buffer")
         for user in self.active:
-            self.field_uses[user].add(0)
+            self.field_uses[user].add((ref["element"], 0))
         return slot, ref["observed"][0]["table"]
 
     def global_size(self, item):
@@ -1470,7 +1487,7 @@ class Projection:
             offset = ref["frame_offsets"][ordinal] if "frame_offsets" in ref else field["integer"]
             info = {"ordinal": ordinal, "type": ty, "name": token["text"], "offset": offset}
             for user in self.active:
-                self.field_uses[user].add(ordinal)
+                self.field_uses[user].add((ref["element"], ordinal))
             present = next((f for f in ref["observed"] if f["ordinal"] == ordinal), None)
             if indexed:
                 root = self.functions[next(iter(self.functions))]
@@ -1546,7 +1563,7 @@ class Projection:
                 "name": f"{name['text']}.{self.record(n)['text']}", "offset": offsets[position],
                 "reference": {"id": ref["id"], "offset": start}}
         for user in self.active:
-            self.field_uses[user].add(info["ordinal"])
+            self.field_uses[user].add((parent["element"], info["ordinal"]))
         present = next((f for f in parent["observed"] if f["ordinal"] == info["ordinal"]), None)
         if not present:
             if indexed:
@@ -2349,10 +2366,7 @@ class Projection:
                      or len(references) > 1 and len(changed := self.written_parameters(fn)) == 1
                      and changed <= set(positions))
                 and not self.is_record_writer(statements) and self.is_procedure(fn, statements)):
-            if len(references) > 1:
-                entry["receiver"] = positions.index(*changed)
-                self.read_tables.update(slot for i, slot in enumerate(record_slots(entry)) if i != entry["receiver"])
-            tree = self.procedure(fn, statements, scope, entry)
+            tree = self.procedure(fn, statements, scope, entry, positions.index(*changed) if len(references) > 1 else None)
         elif projected and not entry["index"] and self.is_record_writer(statements):
             require(len(references) == 1 and row(self.types, projected["id"])["flags"] == 0,
                     "expected an exclusive leading record")
@@ -2895,7 +2909,7 @@ class Projection:
                 scratch = any(self.functions[k].get("writer", {}).get("scratch_blocks") for k in self.reached[target])
                 kind = "constant" if scratch and len(callee["params"]) == 2 else "bytes"
             effect["calls"].append({"function": callee["index"], "kind": kind,
-                                    **({"fields": sorted(self.field_uses[target])} if kind == "events" else {})})
+                                    **({"fields": self.used_fields(target, entry)} if kind == "events" else {})})
         tables = {f["ordinal"]: f["table"] for f in entry["projected"]["observed"] if f.get("table")}
         require(tables.keys() == {effect["events"], effect["code"]}
                 and all(t["mode"] == "dynamic" for t in tables.values())
@@ -2903,6 +2917,11 @@ class Projection:
                 and tables[effect["events"]]["stride"] == 9, "unrelated emission table")
         self.append_counts[fn["id"]] = events
         return "".join(steps) + f"G.Name{{{receiver}n}}" + "}" * len(steps)
+
+    def used_fields(self, target, entry):
+        """The fields of the written record that a callee and its callees use."""
+        element = projected_records(entry)[record_output(entry)]["element"]
+        return sorted(ordinal for ty, ordinal in self.field_uses[target] if ty == element)
 
     def written_parameters(self, fn):
         """Positions of the reference parameters that a function may write, by its syntax.
@@ -3013,11 +3032,10 @@ class Projection:
 
     def operands(self, n):
         """The parts of an expression in the order of their evaluation."""
-        if n["kind"] in (12, 13, 14, 15, 16, 17):
-            return []
         if n["kind"] == 20:
             return list(chain(self.nodes, n["first"])) if n["first"] >= 0 else []
-        return [row(self.nodes, n[k]) for k in ("left", "right") if n[k] >= 0]
+        links = {18: ("left",), 19: ("left", "right"), 45: ("left",)}.get(n["kind"], ())
+        return [row(self.nodes, n[k]) for k in links if n[k] >= 0]
 
     def emits(self, n, seen=()):
         """Whether an expression contains a call that writes instructions."""
@@ -3067,15 +3085,21 @@ class Projection:
             steps.append(f"G.Let{{{slot}n, G.Share{{{number}}}, ")
             self.lifted[n["id"]] = slot
 
-    def procedure(self, fn, statements, scope, entry):
+    def procedure(self, fn, statements, scope, entry, written=None):
         """Run every statement on the record that the ones before it left.
 
         The buffer is closed after every write, so the next event records
         the full length. The result is the record, after the returned
-        number if there is one.
+        number if there is one. Other records may stand beside the
+        written one. They are only read.
         """
         root = self.functions[next(iter(self.functions))]
         effect = entry["emission"] = {"allocates": False, "procedure": True, "calls": [], "pushes": [], "pops": [], "stores": []}
+        if written is not None:
+            records = projected_records(entry)
+            require(len({r["element"] for r in records}) == len(records), "expected records of different types")
+            effect["written"] = written
+            self.read_tables.update(slot for i, slot in enumerate(record_slots(entry)) if i != written)
         receiver = record_slots(entry)[record_output(entry)]
         self.editable.add(receiver)
         tree, room = self.procedure_body(fn, statements, scope, entry, True)
@@ -3121,6 +3145,7 @@ class Projection:
             rest = statements[at + 1:]
             token = self.record(n)
             value = None
+            self.lifted.clear()
             if n["kind"] == 33:
                 require(final and not rest and n["symbol"] == fn["symbol"] and n["type_id"] == 0
                         and n["coerced_type"] == n["captures"] == -1, "expected a final return")
@@ -3253,7 +3278,7 @@ class Projection:
         def put(ordinal, value):
             return f"G.Let{{{receiver}n, G.Update{{{receiver}n, {ordinal}n, {value}}}, "
 
-        fields = sorted(self.field_uses[target])
+        fields = self.used_fields(target, entry)
         kind = role
         if role in ("code", "choice"):
             if role == "choice":
