@@ -31,7 +31,8 @@ fn gooxedo_hoist(kind: i64, f: CgBody&, node: i64, h: CgHoist&) {
     var out: u8[>..] = [];
     out.push('['); out.format(kind); out.push(','); out.format(f.function); out.push(','); out.format(node);
     out.push(','); out.format(h.sym); out.push(','); out.format(h.field); out.push(','); out.format(h.target_type);
-    out.push(','); out.format(h.len_local >= 0); out.append("]\\n"); write_stdout(out);
+    out.push(','); out.format(h.len_local >= 0);
+    out.push(','); out.format(h.gooxedo_loop); out.append("]\\n"); write_stdout(out);
 }
 """
 LOOP, VIEW, USE = range(3)
@@ -46,6 +47,9 @@ def edit(text, *changes):
 
 def instrument(text):
     text = edit(text,
+        # Every entry remembers the loop that filled it.
+        ("struct CgHoist {\n", "struct CgHoist {\n    gooxedo_loop: i32 = -1,\n"),
+        ("        f.hoists.push(CgHoist {\n", "        f.hoists.push(CgHoist {\n            gooxedo_loop: node as i32,\n"),
         # Tell the emitter which loop receives the descriptor.
         ("recursive fn cg_hoist_emit_cands(p: Program&, m: CgModule&, f: CgBody&, cands: CgHoist[:], cand_count: i64) {",
          "recursive fn cg_hoist_emit_cands(p: Program&, m: CgModule&, f: CgBody&, cands: CgHoist[:], cand_count: i64, site: i64) {"),
@@ -54,13 +58,13 @@ def instrument(text):
         ("        cg_hoist_emit_cands(p, m, f, cands, cand_count);\n    }\n}",
          "        cg_hoist_emit_cands(p, m, f, cands, cand_count, node);\n    }\n}"),
         ("for i in 0..ready_count { f.hoists.push(ready[i]); }",
-         "for i in 0..ready_count { gooxedo_hoist(0, f, site, ready[i]); f.hoists.push(ready[i]); }"),
+         "for i in 0..ready_count { ready[i].gooxedo_loop = site as i32; gooxedo_hoist(0, f, site, ready[i]); f.hoists.push(ready[i]); }"),
         # Iterating over a view needs no entry in f.hoists.
         ("    var seq_hoistable = false;\n", "    var seq_hoistable = false; let gooxedo_stable = stable_view;\n"),
         ("                stable_view = true;\n            }\n        }\n    }\n",
          "                stable_view = true;\n            }\n        }\n    }\n"
          "    if sequence && stable_view && seq_hoistable && (!gooxedo_stable || f.hoists.len < 4) {\n"
-         "        var gooxedo_view = CgHoist { sym: seq_sym as i32, field: seq_field as i32, len_local: 0, target_type: seq_ty as i32 };\n"
+         "        var gooxedo_view = CgHoist { gooxedo_loop: node as i32, sym: seq_sym as i32, field: seq_field as i32, len_local: 0, target_type: seq_ty as i32 };\n"
          "        gooxedo_hoist(1, f, node, gooxedo_view);\n    }\n"),
         ("        if f.hoists[i].sym == sym as i32 && f.hoists[i].field == field as i32 { return i; }",
          "        if f.hoists[i].sym == sym as i32 && f.hoists[i].field == field as i32 { gooxedo_hoist(2, f, expr, f.hoists[i]); return i; }"),
@@ -475,11 +479,12 @@ def check(ir, events):
     checker = Check(ir)
     loads, uses = {}, set()
     for event in events:
-        require(len(event) == 7 and event[0] in (LOOP, VIEW, USE), "unexpected hoist event")
-        kind, function, node, symbol, field, ty, length = event
+        require(len(event) == 8 and event[0] in (LOOP, VIEW, USE), "unexpected hoist event")
+        kind, function, node, symbol, field, ty, length, loop = event
         if kind == USE:
-            uses.add((function, node, symbol, field, bool(length)))
+            uses.add((function, node, symbol, field, loop))
         else:
+            require(loop == node, "cached descriptor names another loop")
             loads.setdefault((function, node, symbol, field), set()).add((kind, ty, bool(length)))
     totals, sites = Counter(), []
     for site, forms in sorted(loads.items()):
@@ -489,7 +494,7 @@ def check(ir, events):
         require(all(checker.store.key(ty) == checker.store.key(t) for _, ty, _ in forms), "wrong cached type")
         totals.update(reasons)
         sites.append([*site, 2 if any(n for *_, n in forms) else 1, sorted(reasons)])
-    for function, expr, symbol, field, _ in sorted(uses):
+    for function, expr, symbol, field, loop in sorted(uses):
         p = checker.place(expr)
         n = row(checker.nodes, expr)
         while n["kind"] == UNARY and n["integer"] in (DEREF, ADDRESS):
@@ -501,12 +506,13 @@ def check(ir, events):
                 base = row(checker.nodes, base["left"])
         require(base["kind"] == NAME and p.root == symbol and p.fields == ((field,) if field >= 0 else ()),
                 "access reads a different descriptor")
-        # The sequence of a nested loop is read before that loop starts.
-        require(any(f == function and s == symbol and d == field and checker.enclosed(expr, loop)
-                    for f, loop, s, d in loads), "cached descriptor used outside its loop")
+        # Deferred code is emitted once for each exit. Another loop may
+        # cache the same descriptor there, so check the one that was used.
+        require((function, loop, symbol, field) in loads, "access uses an unknown cached descriptor")
+        require(checker.enclosed(expr, loop), "cached descriptor used outside its loop")
     forms = [form for group in loads.values() for form in group]
     return dict(loads=len(loads), cached=sum(k == LOOP for k, *_ in forms), views=sum(k == VIEW for k, *_ in forms),
-                uses=len(uses), reasons=dict(sorted(totals.items())), sites=sites)
+                uses=len({use[:4] for use in uses}), reasons=dict(sorted(totals.items())), sites=sites)
 
 
 def observe(work, compiler, observer, source, flags=(), mutant=0):

@@ -430,8 +430,11 @@ and only the first [initializer of a declaration](../tests/hoist_bindings.goose)
 A `pop` in the second leaves the loop with the old length, so both
 programs print 1224 at `-O2` instead of 924. It also keeps using cached
 lengths in [deferred code](../tests/hoist_defer.goose) that runs when
-the loop returns. The checker refuses all three. The compiler's own
-build contains none of them.
+the loop returns, even if [another loop](../tests/hoist_defer_loop.goose)
+in that code caches the same array on a different exit. So each access
+is checked against the loop whose copy it used. The checker refuses all
+four programs. The compiler's own build passes, so it contains no such
+access.
 
 The projection from IR to these laws is trusted. That includes the
 `private`, `calls` and `spare` rules, which have no Bend statement of
