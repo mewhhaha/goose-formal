@@ -1096,6 +1096,23 @@ that passes the text on. The range check shifts the largest i64
 right by 0, 10, 20, 30 or 40. The evaluator keeps such a value as a
 limit with fewer bits, never as a written-out number.
 
+### Whole blocks and a tail
+
+[`cache_sp_bytes`](../examples/cache/bytes/BACKEND.bend) mixes a byte
+slice into a five-word record. The compiled code keeps the record in
+locals while it reads whole blocks of eight bytes, stores the five words
+back, and then packs the remaining bytes in a second loop. Each load in
+a trip has its own bounds check. The evaluator allows one trip per byte
+plus one for each loop. The cursor may wrap in Wasm, so the proof tracks
+it as eight times the number of trips, modulo 2^64.
+
+The proof cuts the code into short parts at points where the operand
+stack is empty. Each value that a part computes is a variable in the
+next part, so no step repeats earlier arithmetic
+([`SpongeStage`](../src/SpongeStage.bend) joins the parts). The
+[runtime test](../tests/cache_round.mjs) covers lengths 0 to 17 and
+longer texts at unaligned addresses, with a word counter that wraps.
+
 ## Linking a row and changing the endpoints
 
 [`W.run_links`](../src/Wasm.bend) executes the quoted control flow with

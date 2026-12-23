@@ -182,6 +182,14 @@ nonnegative length. The model counts the reader's trips from the
 subslice, so its proof first shows that exact and wrapping arithmetic
 agree on where the subslice ends.
 
+A loop may also advance by whole blocks, as in `cache_sp_bytes`:
+`while pos <= limit` reads eight bytes at fixed offsets and adds eight,
+and a second loop reads what is left. Both loops run under the same trip
+limit, one trip per byte of the slice plus one. The
+[law](../examples/cache/bytes/LAWS.bend) says that the function absorbs the
+length, then each full block as a little-endian word, and then one more
+word only if bytes are left. The condition is a nonnegative length.
+
 ## Signed arithmetic
 
 For [this Goose function](../examples/arithmetic/arithmetic.goose), the

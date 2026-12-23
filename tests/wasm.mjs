@@ -3825,7 +3825,7 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   byteCursor(name, call, instance.exports.memory);
 } else if (["cache_parse_uint", "driver_number", "driver_size"].includes(name)) {
   decimal(name, call, instance.exports.memory);
-} else if (["cache_sip_round", "cache_sp_i64", "cache_sp_u8"].includes(name)) {
+} else if (["cache_sip_round", "cache_sp_i64", "cache_sp_u8", "cache_sp_bytes"].includes(name)) {
   cacheRound(name, call, instance.exports.memory, signature);
 } else if (name === "cache_rotr32" || name === "cache_rotl64") {
   // Rotate a fixed-length string. This avoids reproducing the compiler's

@@ -17,7 +17,57 @@ function round(a, b, c, d) {
   return [x, rotate(y, 17) ^ z, rotate(z, 32), rotate(w, 21) ^ x];
 }
 
+function absorb([a, b, c, d, count], word) {
+  const next = round(a, b, c, d ^ word);
+  next[0] ^= word;
+  return [...next, BigInt.asUintN(64, count + 1n)];
+}
+
+// The length comes first, then each block of eight bytes as a little-endian
+// word. What is left is one more word, unless nothing is left.
+function absorbBytes(state, bytes) {
+  let next = absorb(state, BigInt(bytes.length));
+  for (let at = 0; at < bytes.length; at += 8) {
+    const digits = [...bytes.slice(at, at + 8)].reverse().map(b => b.toString(16).padStart(2, "0"));
+    next = absorb(next, BigInt("0x" + digits.join("")));
+  }
+  return next;
+}
+
+function cacheBytes(call, memory, signature) {
+  const max = (1n << 64n) - 1n;
+  const body = Buffer.from(memory.buffer, 0, 1024);
+  const address = 123;
+  assert.equal(signature.projected.bytes, 40);
+  const states = [
+    [0n, 0n, 0n, 0n, 0n], [max, max, max, max, max],
+    [0x736f6d6570736575n, 0x646f72616e646f6dn, 0x6c7967656e657261n, 0x7465646279746573n, max - 1n],
+  ];
+  let cases = 0;
+  for (const base of [512, 513, 517, 519]) {
+    for (const length of [...Array(18).keys(), 23, 24, 25, 63, 64, 65, 200]) {
+      const texts = [
+        Uint8Array.from({length}, (_, n) => (37 * n + 11) & 255),
+        new Uint8Array(length).fill(0), new Uint8Array(length).fill(255),
+      ];
+      for (const state of states) for (const text of texts) {
+        // The bytes around the text and the record must neither count nor change.
+        body.fill(0xa5);
+        state.forEach((v, k) => body.writeBigUInt64LE(v, address + 8 * k));
+        body.set(text, base);
+        const expected = Buffer.from(body);
+        absorbBytes(state, text).forEach((v, k) => expected.writeBigUInt64LE(v, address + 8 * k));
+        assert.equal(call(address, BigInt.asIntN(64, BigInt(length) << 32n | BigInt(base))), undefined);
+        assert.deepEqual(body, expected, `${length} bytes at ${base}`);
+        ++cases;
+      }
+    }
+  }
+  console.log(`cache_sp_bytes absorbed ${cases} texts and kept the bytes around the record.`);
+}
+
 export function cacheRound(name, call, memory, signature) {
+  if (name === "cache_sp_bytes") return cacheBytes(call, memory, signature);
   const top = 1n << 63n;
   const max = 2n * top - 1n;
   const words = [0n, 1n, top - 1n, top, max - 1n, max, 0x829e5174f0a3bc6dn];

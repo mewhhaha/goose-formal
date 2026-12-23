@@ -1327,7 +1327,7 @@ def compiler_runtime(name, folder):
     elif name in ("cache_parse_uint", "driver_number", "driver_size"):
         import decimal_text
         decimal_text.check(folder)
-    elif name in ("cache_sip_round", "cache_sp_i64", "cache_sp_u8"):
+    elif name in ("cache_sip_round", "cache_sp_i64", "cache_sp_u8", "cache_sp_bytes"):
         import cache_round
         cache_round.check(folder)
     elif name in ("cg_scan_patch", "cg_scan_print_root"):
