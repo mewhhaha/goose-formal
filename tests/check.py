@@ -1196,9 +1196,12 @@ def different_comparison(work, folder):
 def compiler_runtime(name, folder):
     import after_walk
     import bitmap
+    import buffer_writers
     import control_words
     import decimal_compiled
     import events
+    import field_writers
+    import region_call
     import grow32
     import integer_slices
     import keywords
@@ -1206,6 +1209,7 @@ def compiler_runtime(name, folder):
     import lookahead
     import branch_walks
     import record_slices
+    import stored_records
     import row_search
     import row_slices
     import span
@@ -1248,6 +1252,8 @@ def compiler_runtime(name, folder):
         row_slices.check(folder)
     elif name in record_slices.NAMES:
         record_slices.check(folder)
+    elif name in stored_records.NAMES:
+        stored_records.check(folder)
     elif name in row_search.CHANGES:
         row_search.check(folder)
     elif name in branch_walks.NAMES:
@@ -1305,6 +1311,9 @@ def compiler_runtime(name, folder):
     elif name == "check_float_constant_tree":
         import float_tree
         float_tree.check(folder)
+    elif name == "check_float_literal_tree":
+        import float_literal_tree
+        float_literal_tree.check(folder)
     elif name == "check_literal_scalar":
         import literal_scalar
         literal_scalar.check(folder)
@@ -1421,6 +1430,9 @@ def compiler_runtime(name, folder):
     elif name.startswith("cache_get_"):
         import byte_cursor
         byte_cursor.check(folder)
+    elif name == "cache_expect":
+        import byte_cursor
+        byte_cursor.match(folder)
     elif name in ("cache_parse_uint", "driver_number", "driver_size"):
         import decimal_text
         decimal_text.check(folder)
@@ -1430,6 +1442,9 @@ def compiler_runtime(name, folder):
     elif name in ("cg_scan_node_flag", "cg_scan_symbol_flag"):
         import scan_flags
         scan_flags.check(folder)
+    elif name == "cg_scan_region":
+        import scan_flags
+        scan_flags.region(folder)
     elif name == "opt_bound_proven":
         import scan_flags
         scan_flags.proven(folder)
@@ -1439,6 +1454,12 @@ def compiler_runtime(name, folder):
     elif name in ("cg_scan_patch", "cg_scan_print_root"):
         import scan_patch
         scan_patch.check(folder)
+    elif name == "type_link":
+        import type_link
+        type_link.check(folder)
+    elif name == "type_index_sync":
+        import type_index
+        type_index.check(folder)
     elif name in ("cg_scan_edge", "cg_scan_capture_edge"):
         import scan_edge
         scan_edge.check(folder)
@@ -1507,6 +1528,12 @@ def compiler_runtime(name, folder):
         emission_calls.check(folder)
     elif name in decimal_compiled.CASES:
         decimal_compiled.check(folder)
+    elif name in buffer_writers.CASES:
+        buffer_writers.check(folder)
+    elif name in field_writers.CASES:
+        field_writers.check(folder)
+    elif name in region_call.CASES:
+        region_call.check(folder)
     elif name in list_links.CASES:
         list_links.check(folder)
     elif name in grow32.NAMES:
@@ -4071,6 +4098,7 @@ def core_checks(work):
     import table_roles
     import marked_walk
     import table_budgets
+    import fall_through
     import record_positions
     import record_transfer
     import scan_flags
@@ -4080,14 +4108,18 @@ def core_checks(work):
     import root_writer
     import condition_effects
     import defaults
+    import binary
     import forged_operands
     import linkage
     import private_loops
+    import field_order
     wasm_immediates.check(work)
     wasm_control.check(work)
     wasm_rules.check(work)
     forged_operands.check(work)
     linkage.check(work, GOOSEW)
+    field_order.check()
+    binary.check(work, GOOSEW)
     private_loops.verify()
     select = work / "select"
     shutil.copytree(ROOT / "examples/select", select)
@@ -4122,6 +4154,8 @@ def core_checks(work):
     scan_flags.examples()
     condition_effects.verify()
     scan_flags.unsupported(work, GOOSEW)
+    fall_through.verify()
+    fall_through.refused(work, GOOSEW)
     record_positions.verify()
     record_positions.positions(work, GOOSEW)
     hash_type.embedded()

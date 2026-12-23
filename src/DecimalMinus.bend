@@ -44,7 +44,7 @@ def find(code: W.Code,+rest: H.Rest) -> Tail:
     case _: Nowhere{}
 
 def found() -> Tail:
-  find(T.code(),H.Returns{})
+  find(T.writer0(),H.Returns{})
 
 def body_of(t: Tail) -> W.Code:
   match t:

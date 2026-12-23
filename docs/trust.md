@@ -339,6 +339,52 @@ The assumptions of [enlarged arrays](#enlarging-arrays-inside-a-record)
 apply to all three tables. The frame must also be disjoint from the
 receiver, the payloads and the pools.
 
+### Several updated tables
+
+[`type_link`](../examples/tables/type-link) assigns to rows of two
+arrays of one exclusive record. `rewrites` in the receipt lists their
+fields. The kernel derives each listed layout again from its declaration
+and requires every store to name a column of a listed array. All observed
+fields must be listed, so a scalar field, a push, a resize or a read-only
+table beside them is refused. So is a call to such a function.
+
+Both arrays keep their length and address. The theorem assumes that the
+receiver, both headers and both payloads are pairwise disjoint, and that
+both headers have an empty pool field. `checkReceiver` checks these ranges.
+
+A search of the source loop may follow one link column of an updated
+array. Both cursors are mutable i64 locals and the limit is a different
+i64 name. The capture accepts only the test `at >= 0 && at < limit`, or
+`!=` in place of `<`, and the two steps `previous = at; at = rows[at].next`.
+The [meaning](../src/Semantics.bend) is `S.trail`. It starts from the
+current cursors, allows one step for each row and faults after that.
+
+### Rebuilt tables
+
+[`type_index_sync`](../examples/tables/type-index) updates two arrays and a
+counter of one exclusive record. `rebuild` in the receipt names four
+fields: `table` is cleared, enlarged and assigned, `rows` receives pushes
+and assignments, `count` is an i64 field and `extent` a table that the
+function only reads. The kernel derives the layouts again from their
+declarations and requires each field to have exactly these uses. The two
+arrays must be the ones that the called update assigns to.
+
+The number of turns of every loop comes from the length of `extent`. The
+interpreter runs them with `W.run_index`, and a body that needs more turns
+has no result. The fill loop follows the rules of an
+enlarged array: a visit stores one row at the cursor and may change only
+the counter and two temporaries, which start unknown. New rows are copied
+as whole words, so every column of the two arrays has eight bytes.
+
+The receipt assumes that neither array moves. As for an enlarged array, the
+receiver, both payloads and their pools are pairwise disjoint, and a cursor
+is the end of the last element, at or above the floor of the pool. Each
+array owns its pool, and the reservation holds every row that it has at any time. For
+`type_index_sync` a rebuild needs twice the types, rounded up to a power of
+two of at least 1024, for `table`, and `rows` needs one row for every type.
+These lengths belong to the program, not to the profile, so `checkReceiver`
+takes the largest ones as `lengths` and checks the ranges before a call.
+
 ### Updating a record at every row of a list
 
 [check_copy_roots](../examples/checker/root-copy/LAWS.bend) follows a list
@@ -716,11 +762,18 @@ other. The element of an integer slice is its own row, at column zero.
 Only a full slice of the sink leaves both the slice and the node alone
 and requests a serial pass.
 
+The element of a stored byte slice is one row as well, as in the
+[region memo](../examples/codegen/scan-region/LAWS.bend). The function
+writes one byte of the module's memo, or records a row in the worker's
+patches. A byte slice that is only read stays one byte list.
+A function that stores into a byte array cannot also read it. Another
+field of the same type that is only read stays one view.
+
 The kernel rebuilds the list's roles from the archive. Each assignment
 must reach its field or row through a parameter of the record it
 changes. All record parameters must refer to different structs. A callee
-that itself writes several records, a loop in the function's own body, an
-append and a byte table are outside this model.
+that itself writes several records, a loop in the function's own body and
+an append are outside this model.
 
 In the Wasm model each written record has a separate state, and every
 pointer carries the number of its record. A load, store or address
@@ -1054,6 +1107,25 @@ that these arrays and their headers overlap neither the receiver nor any
 array that the function writes, and each caller has to establish it.
 `checkReceiver` checks it for the arguments of a call.
 Conditions name the field as `["field", "h", "fixed.slots"]`.
+
+#### Fields behind a stored reference
+
+[`life_isl_can_decode_root`](../examples/stored_records/can_decode/conditions.json)
+reads `l.isl.ord_to_glob`, where `isl` is a reference that `Lifetimes`
+stores. The model stays one flat record, with the same keys as for an
+embedded record. The byte offset of such a field is relative to the
+inner record, and its `reference` entry gives the offset of the pointer in
+the parent. The kernel rebuilds both layouts from the archived
+declarations. In Wasm, a load of the pointer has to come before any read of
+the inner record, whose address is a parameter of its own in the theorem.
+
+The caller has to supply a parent whose stored pointer holds the address
+of a live inner record. The two records may overlap or share arrays,
+because the function and its callees must not write anything. Headers and
+rows of the observed arrays have to be live too. The capture and the audit
+refuse a write, an `i64&` parameter, a second stored reference in the same
+parent and a reference from the inner record to a third one.
+Conditions name the field as `["field", "l", "isl.ord_to_glob"]`.
 
 #### Growth loops that must not run
 

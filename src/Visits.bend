@@ -101,3 +101,21 @@ def visited(a: Bool,b: Bool,ok: {S.choose(S.bit(a),S.bit(b),S.bit(False{})) == S
     case _ True{}: {==}
     case True{} False{}: Empty.absurd(Yes(False{}),Tk.yes(S.bit(False{}),ok))
     case False{} False{}: Empty.absurd(Yes(False{}),Tk.yes(S.bit(False{}),ok))
+
+# A step that needs its link selects a row, and the path goes on from it.
+def selects(+o: Bool,+n: Nat,+es: List<&2,S.Route>,+r: S.Value,+steps: List<&2,S.Step>,+returns: Bool,
+            +neg: Bool,+inside: Bool,+i: Nat,+row: List<&2,Nat>,
+            ok: Sound(o,n,es,r,S.travel(steps,r,returns,S.needed(S.landing(neg,inside,i,row))))) -> Yes(inside):
+  match neg inside:
+    case _ True{}: {==}
+    case True{} False{}: Empty.absurd(Yes(False{}),lost(o,n,es,r,steps,returns,ok))
+    case False{} False{}: Empty.absurd(Yes(False{}),lost(o,n,es,r,steps,returns,ok))
+
+def leads(+o: Bool,+n: Nat,+es: List<&2,S.Route>,+r: S.Value,+steps: List<&2,S.Step>,+returns: Bool,
+          +neg: Bool,+inside: Bool,+i: Nat,+row: List<&2,Nat>,
+          ok: Sound(o,n,es,r,S.travel(steps,r,returns,S.needed(S.landing(neg,inside,i,row))))) ->
+  Sound(o,n,es,r,S.travel(steps,r,returns,S.Found{i,row})):
+  match neg inside:
+    case False{} True{}: ok
+    case False{} False{}: Empty.absurd(Sound(o,n,es,r,S.travel(steps,r,returns,S.Found{i,row})),lost(o,n,es,r,steps,returns,ok))
+    case True{} _: Empty.absurd(Sound(o,n,es,r,S.travel(steps,r,returns,S.Found{i,row})),lost(o,n,es,r,steps,returns,ok))

@@ -270,7 +270,7 @@ tables.
 
 [Guard analysis](../trusted/guards.py) inventories the final rows with
 a bounds flag, including inherited flags. At `-O0` all 25 are literal
-indices within fixed arrays. The 6,645 flags at `-O2` split into ten groups.
+indices within fixed arrays. The 6,645 flags at `-O2` split into eleven groups.
 
 | Pattern | Sites | Evidence |
 | --- | ---: | --- |
@@ -283,7 +283,8 @@ indices within fixed arrays. The 6,645 flags at `-O2` split into ten groups.
 | Signed arithmetic | 23 | 11 quotients derived from lengths and 12 operations under sign guards |
 | Short-circuit conjunction | 154 | Signed lower and upper comparisons before the right operand |
 | Counted loops | 257 | `for i in 0..a.len` over an array whose length stays put |
-| Unmatched | 2,179 | 2,143 indices and 36 slices |
+| Control flow | 1,323 | Facts about local indices that hold on every path to the access |
+| Unmatched | 856 | 820 indices and 36 slices |
 
 For `i >= 0 && i < a.len && a[i] != 0`, short-circuit evaluation
 reaches the read only after both comparisons succeed. The checker
@@ -312,6 +313,35 @@ that index the array. That includes branches and inner loops. It assumes
 that the length is still the one the loop tests. [The tests](../tests/counted.goose)
 include a `pop`, a new slice, another array, an unknown start, a later
 index, deferred code, and an index borrowed directly or in a block.
+
+The [control flow rule](../trusted/bounds.py) runs on what the patterns
+above leave. It walks each function in evaluation order and carries
+facts about local integers, such as `i >= 0`, `i < a.len` or `i <= n`.
+They come from conditions, assignments, `for` ranges and accesses that
+kept their check. A join keeps only facts that hold on both paths. A loop repeats
+until its entry facts survive the body, including every `continue`.
+Assigning an index drops its facts, apart from what is known about the
+new value. Popping from an array, replacing it, or calling a function
+that might do either drops the facts about its length. Which functions
+might is computed over the whole call graph, by the kind of array.
+Growing an array keeps `i < a.len`. An index that is borrowed or used
+in a block argument gets no facts, and functions with deferred code,
+`yield` or unsafe casts are skipped.
+
+The [Bend law](../src/FactFlow.bend) covers runs of any length with any
+effects. If the facts hold at the start, each step keeps them, and they
+put every index below its length, then removing the checks changes
+nothing. Smaller laws cover combining `i < n` with `n <= a.len`, moving
+an index by one and growing an array. That the walk computes such facts
+for the compiler's IR is trusted, as is the reading of each condition.
+[Labelled accesses](../tests/bounds.goose) check both answers in a few
+seconds, without a module receipt. The arguments also build the observed
+compiler and repeat this on optimized code.
+
+```sh
+python3 tests/bounds.py
+python3 tests/bounds.py ../goose-to-wasm/selfhost clang
+```
 
 The [arithmetic check](../trusted/quotient.py) traces nonnegative i64
 dividends to a length, an immutable binding of such a value or a

@@ -1,7 +1,7 @@
 """Conservative local witnesses for eliminated checks in optimized IR."""
 from collections import Counter
 
-from . import hoists, quotient
+from . import bounds, hoists, quotient
 from .capture import chain, RELATIVE, require, row
 
 PROVEN = 16384
@@ -373,14 +373,16 @@ def collect(ir):
     arithmetic = quotient.collect(ir, marked, length, path, visited)
     loops = counted()
     covered = set(hits) | set(stores) | set(full) | set(arithmetic)
+    flow = bounds.collect(ir).intersection(marked) if 22 in marked.values() else set()
     for group in (ranges, paired, fixed, conjunctions, loops):
         for i in covered.intersection(group):
             del group[i]
         covered.update(group)
-    other = {i: k for i, k in marked.items() if i not in covered}
+    flow -= covered
+    other = {i: k for i, k in marked.items() if i not in covered and i not in flow}
     return dict(total=len(marked), whole=full, repeats=sorted(hits.items()),
                 arithmetic=sorted(arithmetic.items()),
-                counted=sorted(loops.items()),
+                counted=sorted(loops.items()), flow=sorted(flow),
                 conjunctions=sorted(conjunctions.items()),
                 fixed=sorted(fixed.items()), ranges=sorted(ranges.items()), paired=sorted(paired.items()),
                 framed=sorted(stores.items()), remaining=dict(Counter(other.values())))

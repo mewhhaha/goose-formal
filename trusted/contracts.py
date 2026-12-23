@@ -7,7 +7,7 @@ The kernel audit checks the exact definitions against these terms.
 from dataclasses import dataclass
 import json
 
-from .capture import projected_records, record_positions, slice_tables
+from .capture import packed_bytes, projected_records, record_positions, slice_tables
 
 
 BINARY = {"&&": "And", "||": "Or", "==": "Eq", "!=": "Ne",
@@ -283,7 +283,8 @@ def condition(expr, args):
         # The bit pattern equals an i32 only at that width, and the ordered
         # comparisons read it only on the right.
         require(op in ("==", "!=", "signed<", "signed<=", "signed>", "signed>=") and len(expr) == 3
-                and expr[1][:1] != literal and condition(expr[1], args)[0] == "i32",
+                and (not isinstance(expr[1], list) or expr[1][:1] != literal)
+                and condition(expr[1], args)[0] == "i32",
                 "an i32 literal must be the right operand of a comparison with an i32")
     if op == "counted-prefix":
         return counted_prefix(expr, args)
@@ -480,6 +481,13 @@ def condition(expr, args):
             return "bit", ("G.Search", *table[1:], *column, *compared, args[name][1], start)
         gate = row_test(test, args, expr[1])
         return "bit", ("G.Chain", *table[1:], *column, gate, start)
+    if op == "below":
+        require(len(expr) == 4, "below expects a table, a column and an i64 limit")
+        domain, table = condition(expr[1], args)
+        kind, limit = condition(expr[3], args)
+        require(domain == "table" and table[0] == "G.Member" and kind == "i64",
+                "below expects an observed table and an i64 limit")
+        return "bit", ("G.Below", *table[1:], *link_column(args, expr[1], expr[2]), limit)
     if op == "cell":
         require(len(expr) == 4 and type(expr[3]) is str, "cell expects a table, index and column")
         tab, field = condition(expr[1], args)
@@ -694,6 +702,8 @@ def describe(expr):
         return f"child_lists({operands[0]}.{operands[1]}, {operands[2]}, [{', '.join(expr[4])}])"
     if op == "earlier":
         return f"earlier({operands[0]}.{operands[1]})"
+    if op == "below":
+        return f"below({operands[0]}.{operands[1]}, {operands[2]})"
     if op == "rows-within":
         return f"rows_within({operands[0]}.{operands[1]}, {operands[2]})"
     if op == "cell":
@@ -775,7 +785,7 @@ def argument_types(fn, params, capture):
                 require(member not in args, "ambiguous projected field")
                 if "record" in field:
                     continue  # Conditions cannot name the fields of an embedded record.
-                domain = ("bytes" if field.get("table", {}).get("row") == 6 else
+                domain = ("bytes" if packed_bytes(field.get("table", {})) else
                           "table" if "table" in field else SCALAR_DOMAINS[field["type"]])
                 args[member] = (domain, param["slot"], field["ordinal"])
                 if "table" in field:

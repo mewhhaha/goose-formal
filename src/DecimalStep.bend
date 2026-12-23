@@ -7,6 +7,7 @@ import ./DecimalGuard.bend as D
 import ./Division.bend as DV
 import ./DivideBound.bend as DB
 import ./Edges.bend as E
+import ./Hash.bend as H
 import ./Literal.bend as L
 import ./Positive.bend as P
 import ./Product.bend as M
@@ -196,9 +197,10 @@ def guard(+n: Nat, +d: Nat, a: Clear(63n,n), b: Clear(63n,d) & Clear(63n,d) & Cl
 # An accepted digit makes both wrapping operations exact.
 def whole(+w: Nat, n: Nat, +m: Nat, fit: Z.Below(Nat.mul(n,m),Z.weight(w))) ->
   {S.multiply(w,n,m) == Nat.mul(n,m) : Nat}:
-  match n:
-    case 0n: {==}
-    case 1n+ +i: R.exact(Z.mask(w),Nat.mul(1n+i,m),fit)
+  match n m:
+    case 0n _: {==}
+    case 1n+ +i 0n: Equal.sym(Nat,Nat.mul(1n+i,0n),0n,H.times_zero(1n+i))
+    case 1n+ +i 1n+ +j: R.exact(Z.mask(w),Nat.mul(1n+i,1n+j),fit)
 
 def widened(+k: Nat, +n: Nat, clear: Clear(k,Nat.mul(n,10n))) ->
   {S.multiply(1n+k,n,10n) == Nat.mul(n,10n) : Nat}:
