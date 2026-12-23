@@ -1215,35 +1215,37 @@ its range unchanged.
 
 [RecordMemory](../src/RecordMemory.bend) relates the model's records to
 such bytes. A record at `base` is `Placed` in memory if every number and
-Boolean fits its width and a load at `base + offset` returns it. For
-other fields `Placed` only requires their bytes to be inside memory: 8 for
-a packed slice, 24 for a dynamic array header, 4 for a pointer to one and
-4 for a 32-bit number.
+Boolean fits its width and a load at `base + offset` returns it. A pointer
+to a dynamic array header is the number of its address. For packed slices
+and array headers inside the record, `Placed` only requires their 8 or 24
+bytes to be inside memory.
 
 - `current` and `fixed` give the exact result of the model's `i64.load`
-  and `i32.load8_u` steps on a mutable and a constant record. A number is
-  pushed only by the load of its own width. `find` proves that memory
-  holds the same number at that address, for a pointer equal to `base`.
+  and `i32.load8_u` steps on a mutable and a constant record, and
+  `current_part` and `fixed_part` that of its 16-bit and 32-bit loads. A
+  number is pushed only by the load of its own width. `find` proves that
+  memory holds the same number at that address, for a pointer equal to
+  `base`.
 - `write` gives the exact result of the model's `i64.store` and
   `i32.store8` steps. `store` proves that if the model doesn't trap, the
   store at `base + offset` doesn't either, and the next record is placed
   in the new memory. The fields must not overlap, which `separate`
   computes from the layout.
+- `current_field`, `fixed_field`, `fixed_part_field`, `write_field` and
+  `write_next` say the same about instructions with a static offset.
 - `alike` shows that a store keeps the layout, and `grow` that a record
   stays placed when bytes are appended to memory. The other effects of
   `memory.grow`, such as its result and its limit, aren't described.
 
-These laws cover the plain load and store steps, whose static offset is
-zero, on a record of the machine state `Editing` or a constant record.
-Most field accesses use the combined field instructions with a static
-offset, which aren't related to bytes yet. The same holds for 16-bit and
-32-bit numbers, 64-bit accesses with a different alignment hint, what
-slices and tables hold, records that end in a single word (`Position`) or
-contain host writes, several writable records, stack frames and calls.
-The model can't load or replace a stored -1, so the laws end there. No
-function receipt uses them so far. They take a list of bytes, so its
-elements must be below 256, and `base + offset` must fit u32, which holds
-for every address inside a 32-bit memory.
+These laws cover a record of the machine state `Editing` or a constant
+record. They say nothing yet about 16-bit and 32-bit stores, 32-bit loads
+with a static offset from a mutable record, 64-bit accesses with a
+different alignment hint, what slices and tables hold, records that end in
+a single word (`Position`) or contain host writes, several writable
+records, stack frames and calls. The model can't load or replace a stored
+-1, so the laws end there. No function receipt uses them so far. They take
+a list of bytes, so its elements must be below 256, and the address must
+fit u32, which holds for every address inside a 32-bit memory.
 
 [The test](../tests/flat_memory.py) compares loads and stores of the
 byte memory with Node's engine, checks an example and breaks the definitions.

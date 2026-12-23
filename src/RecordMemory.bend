@@ -16,9 +16,8 @@ type Scalar is Data:
   Small{byte: Nat}
   Flag{bit: Bool}
 
-# Of these fields only the size is described, not what they hold.
-# A packed slice takes 8 bytes, a dynamic array header 24 and a pointer to
-# such a header 4.
+# Of these fields only the size is described, not what they hold. A
+# packed slice takes 8 bytes and a dynamic array header 24.
 type Slice is Data:
   Rows{base: Nat, stride: Nat, columns: W.Slot, rows: List<&2,List<&2,Nat>>}
   Bytes{address: Nat, length: Nat, data: List<&2,Nat>}
@@ -26,11 +25,18 @@ type Slice is Data:
 type Opaque is Data:
   Packed{slice: Slice}
   Inline{slice: Slice}
+
+# Numbers of two and four bytes, which the model loads by instructions of
+# their own. A pointer to an array header is the number of its address.
+type Narrow is Data:
+  Word{bits: Nat}
+  Signed{bits: Nat}
+  Unsigned{bits: Nat}
   Header{address: Nat, slice: W.Slot}
-  Word32{bits: Nat}
 
 type Value is Data:
   Number{scalar: Scalar}
+  Part{narrow: Narrow}
   Other{kind: Opaque}
 
 type Record is Data:
@@ -53,12 +59,18 @@ def opaque(k: Opaque) -> W.Slot:
   match k:
     case Packed{x}: packed(x)
     case Inline{x}: W.Inline{packed(x)}
+
+def narrow(v: Narrow) -> W.Slot:
+  match v:
+    case Word{x}: W.Full32{x}
+    case Signed{x}: W.Signed16{x}
+    case Unsigned{x}: W.Half{x}
     case Header{p,x}: W.Header{p,x}
-    case Word32{x}: W.Full32{x}
 
 def slot(v: Value) -> W.Slot:
   match v:
     case Number{x}: scalar(x)
+    case Part{x}: narrow(x)
     case Other{k}: opaque(k)
 
 def writable(r: Record) -> W.Slot:
@@ -87,11 +99,24 @@ def wide(v: Scalar) -> Bool:
 def width(v: Scalar) -> T.Width:
   span(wide(v))
 
+def short(v: Narrow) -> T.Width:
+  match v:
+    case Word{_}: T.Four{}
+    case Signed{_}: T.Two{}
+    case Unsigned{_}: T.Two{}
+    case Header{_,_}: T.Four{}
+
+def bits(v: Narrow) -> Nat:
+  match v:
+    case Word{x}: x
+    case Signed{x}: x
+    case Unsigned{x}: x
+    case Header{x,_}: x
+
 def size(v: Value) -> Nat:
   match v:
     case Number{x}: T.bytes(width(x))
-    case Other{Word32{_}}: 4n
-    case Other{Header{_,_}}: 4n
+    case Part{x}: T.bytes(short(x))
     case Other{Packed{_}}: 8n
     case Other{Inline{_}}: 24n
 
@@ -129,9 +154,13 @@ def Reads(+w: T.Width, +x: Nat, +at: Nat, +memory: List<&2,Nat>) -> Type:
 def Inside(+n: Nat, +at: Nat, +memory: List<&2,Nat>) -> Type:
   {F.fits(at,n,memory) == True{} : Bool}
 
+def Fits(+v: Narrow) -> Type:
+  {F.low(short(v),bits(v)) == bits(v) : Nat}
+
 def Holds(v: Value, +at: Nat, +memory: List<&2,Nat>) -> Type:
   match v:
     case Number{+x}: Valid(x) & Reads(width(x),number(x),at,memory)
+    case Part{+x}: Fits(x) & Reads(short(x),bits(x),at,memory)
     case Other{+k}: Inside(size(Other{k}),at,memory)
 
 def Placed(r: Record, +base: Nat, +memory: List<&2,Nat>) -> Type:
@@ -234,8 +263,10 @@ def took(out: Maybe<&2,Value>, wide: Bool, +ls: W.Locals, +s: W.Stack, +state: W
     case Some{Other{Packed{Rows{_,_,_,_}}}} True{}: {==}
     case Some{Other{Packed{Bytes{_,_,_}}}} True{}: {==}
     case Some{Other{Inline{_}}} True{}: {==}
-    case Some{Other{Header{_,_}}} True{}: {==}
-    case Some{Other{Word32{_}}} True{}: {==}
+    case Some{Part{Word{_}}} True{}: {==}
+    case Some{Part{Signed{_}}} True{}: {==}
+    case Some{Part{Unsigned{_}}} True{}: {==}
+    case Some{Part{Header{_,_}}} True{}: {==}
     case None{} False{}: {==}
     case Some{Number{Long{_}}} False{}: {==}
     case Some{Number{Ones{_}}} False{}: {==}
@@ -244,8 +275,10 @@ def took(out: Maybe<&2,Value>, wide: Bool, +ls: W.Locals, +s: W.Stack, +state: W
     case Some{Other{Packed{Rows{_,_,_,_}}}} False{}: {==}
     case Some{Other{Packed{Bytes{_,_,_}}}} False{}: {==}
     case Some{Other{Inline{_}}} False{}: {==}
-    case Some{Other{Header{_,_}}} False{}: {==}
-    case Some{Other{Word32{_}}} False{}: {==}
+    case Some{Part{Word{_}}} False{}: {==}
+    case Some{Part{Signed{_}}} False{}: {==}
+    case Some{Part{Unsigned{_}}} False{}: {==}
+    case Some{Part{Header{_,_}}} False{}: {==}
 
 def mutable(+r: Record, +at: Nat, +wide: Bool, +ls: W.Locals, +s: W.Stack, +state: W.State) ->
   {W.load_field(W.field(writable(r),at),wide,ls,s,state) == taken(get(r,at),wide,ls,s,state) : W.Flow}:
@@ -288,6 +321,138 @@ def fixed_field(+r: Record, +wide: Bool, +off: W.Immediate, +ptr: Nat, +at: Nat,
   {W.step(W.LoadField{wide,off},W.Push{W.Record{ptr,at,readonly(r)},s},ls,state,m) ==
    taken(get(r,Nat.add(at,W.number(off))),wide,ls,s,state) : W.Flow}:
   immutable(r,Nat.add(at,W.number(off)),wide,ls,s,state)
+
+# Loads of two and four bytes.
+type Half is Data:
+  Load32{}
+  LoadS16{}
+  LoadU16{}
+
+def fetch(i: Half) -> W.Instr:
+  match i:
+    case Load32{}: W.Load32{0n}
+    case LoadS16{}: W.LoadS16{}
+    case LoadU16{}: W.LoadU16{}
+
+# The tag of a pushed 16-bit number says how its bits are extended.
+def got(out: Maybe<&2,Value>, i: Half, +ls: W.Locals, +s: W.Stack, +state: W.State) -> W.Flow:
+  match out i:
+    case Some{Part{Word{x}}} Load32{}: W.Run{ls,W.Push{W.Full32{x},s},state}
+    case Some{Part{Header{p,x}}} Load32{}: W.Run{ls,W.Push{W.Header{p,x},s},state}
+    case Some{Other{k}} Load32{}: W.push(W.loaded32(opaque(k)),ls,s,state)
+    case Some{Part{Signed{x}}} LoadS16{}: W.Run{ls,W.Push{W.Signed16{x},s},state}
+    case Some{Part{Unsigned{x}}} LoadU16{}: W.Run{ls,W.Push{W.Half{x},s},state}
+    case _ _: W.Trap{}
+
+def sent(i: Half, v: W.Slot) -> W.Slot:
+  match i:
+    case Load32{}: W.loaded32(v)
+    case LoadS16{}: W.loaded16(v)
+    case LoadU16{}: W.loadedu16(v)
+
+def caught(out: Maybe<&2,Value>, i: Half, +ls: W.Locals, +s: W.Stack, +state: W.State) ->
+  {W.push(sent(i,found(out)),ls,s,state) == got(out,i,ls,s,state) : W.Flow}:
+  match out i:
+    case None{} Load32{}: {==}
+    case Some{Number{Long{_}}} Load32{}: {==}
+    case Some{Number{Ones{_}}} Load32{}: {==}
+    case Some{Number{Small{_}}} Load32{}: {==}
+    case Some{Number{Flag{_}}} Load32{}: {==}
+    case Some{Other{Packed{Rows{_,_,_,_}}}} Load32{}: {==}
+    case Some{Other{Packed{Bytes{_,_,_}}}} Load32{}: {==}
+    case Some{Other{Inline{_}}} Load32{}: {==}
+    case Some{Part{Word{_}}} Load32{}: {==}
+    case Some{Part{Signed{_}}} Load32{}: {==}
+    case Some{Part{Unsigned{_}}} Load32{}: {==}
+    case Some{Part{Header{_,_}}} Load32{}: {==}
+    case None{} LoadS16{}: {==}
+    case Some{Number{Long{_}}} LoadS16{}: {==}
+    case Some{Number{Ones{_}}} LoadS16{}: {==}
+    case Some{Number{Small{_}}} LoadS16{}: {==}
+    case Some{Number{Flag{_}}} LoadS16{}: {==}
+    case Some{Other{Packed{Rows{_,_,_,_}}}} LoadS16{}: {==}
+    case Some{Other{Packed{Bytes{_,_,_}}}} LoadS16{}: {==}
+    case Some{Other{Inline{_}}} LoadS16{}: {==}
+    case Some{Part{Word{_}}} LoadS16{}: {==}
+    case Some{Part{Signed{_}}} LoadS16{}: {==}
+    case Some{Part{Unsigned{_}}} LoadS16{}: {==}
+    case Some{Part{Header{_,_}}} LoadS16{}: {==}
+    case None{} LoadU16{}: {==}
+    case Some{Number{Long{_}}} LoadU16{}: {==}
+    case Some{Number{Ones{_}}} LoadU16{}: {==}
+    case Some{Number{Small{_}}} LoadU16{}: {==}
+    case Some{Number{Flag{_}}} LoadU16{}: {==}
+    case Some{Other{Packed{Rows{_,_,_,_}}}} LoadU16{}: {==}
+    case Some{Other{Packed{Bytes{_,_,_}}}} LoadU16{}: {==}
+    case Some{Other{Inline{_}}} LoadU16{}: {==}
+    case Some{Part{Word{_}}} LoadU16{}: {==}
+    case Some{Part{Signed{_}}} LoadU16{}: {==}
+    case Some{Part{Unsigned{_}}} LoadU16{}: {==}
+    case Some{Part{Header{_,_}}} LoadU16{}: {==}
+
+def mutable_part(+r: Record, +at: Nat, +i: Half, +ls: W.Locals, +s: W.Stack, +state: W.State) ->
+  {W.push(sent(i,W.field(writable(r),at)),ls,s,state) == got(get(r,at),i,ls,s,state) : W.Flow}:
+  %Equal.sym(W.Slot,W.field(writable(r),at),found(get(r,at)),looked(r,at)) :
+    {W.push(sent(i,_),ls,s,state) == got(get(r,at),i,ls,s,state) : W.Flow}
+  caught(get(r,at),i,ls,s,state)
+
+def immutable_part(+r: Record, +at: Nat, +i: Half, +ls: W.Locals, +s: W.Stack, +state: W.State) ->
+  {W.push(sent(i,W.field(readonly(r),at)),ls,s,state) == got(get(r,at),i,ls,s,state) : W.Flow}:
+  %Equal.sym(W.Slot,W.field(readonly(r),at),found(get(r,at)),constant(r,at)) :
+    {W.push(sent(i,_),ls,s,state) == got(get(r,at),i,ls,s,state) : W.Flow}
+  caught(get(r,at),i,ls,s,state)
+
+def current_part(+r: Record, i: Half, +ptr: Nat, +at: Nat, +old: W.Slot, +ls: W.Locals, +s: W.Stack, +sp: W.Slot, +m: Nat) ->
+  {W.step(fetch(i),W.Push{W.Mutable{ptr,at,old},s},ls,W.Editing{sp,writable(r)},m) ==
+   got(get(r,at),i,ls,s,W.Editing{sp,writable(r)}) : W.Flow}:
+  match i:
+    case Load32{}: mutable_part(r,at,Load32{},ls,s,W.Editing{sp,writable(r)})
+    case LoadS16{}: mutable_part(r,at,LoadS16{},ls,s,W.Editing{sp,writable(r)})
+    case LoadU16{}: mutable_part(r,at,LoadU16{},ls,s,W.Editing{sp,writable(r)})
+
+def fixed_part(+r: Record, i: Half, +ptr: Nat, +at: Nat, +ls: W.Locals, +s: W.Stack, +state: W.State, +m: Nat) ->
+  {W.step(fetch(i),W.Push{W.Record{ptr,at,readonly(r)},s},ls,state,m) == got(get(r,at),i,ls,s,state) : W.Flow}:
+  match i:
+    case Load32{}: immutable_part(r,at,Load32{},ls,s,state)
+    case LoadS16{}: immutable_part(r,at,LoadS16{},ls,s,state)
+    case LoadU16{}: immutable_part(r,at,LoadU16{},ls,s,state)
+
+# The static offsets that a four-byte load of a constant record can have,
+# in the two states where the model has no array under construction.
+type Stride is Data:
+  By4{}
+  By8{}
+  By12{}
+  By16{}
+
+type Calm is Data:
+  Idle{frame: W.Slot}
+  Busy{frame: W.Slot, fields: W.Slot}
+
+def step_size(k: Stride) -> Nat:
+  match k:
+    case By4{}: 4n
+    case By8{}: 8n
+    case By12{}: 12n
+    case By16{}: 16n
+
+def calm(c: Calm) -> W.State:
+  match c:
+    case Idle{sp}: W.Plain{sp}
+    case Busy{sp,fields}: W.Editing{sp,fields}
+
+def fixed_part_field(+r: Record, k: Stride, c: Calm, +ptr: Nat, +at: Nat, +ls: W.Locals, +s: W.Stack, +m: Nat) ->
+  {W.step(W.Load32{step_size(k)},W.Push{W.Record{ptr,at,readonly(r)},s},ls,calm(c),m) ==
+   got(get(r,Nat.add(at,step_size(k))),Load32{},ls,s,calm(c)) : W.Flow}:
+  match k c:
+    case By4{} Idle{+sp}: immutable_part(r,Nat.add(at,4n),Load32{},ls,s,W.Plain{sp})
+    case By4{} Busy{+sp,+fs}: immutable_part(r,Nat.add(at,4n),Load32{},ls,s,W.Editing{sp,fs})
+    case By8{} Idle{+sp}: immutable_part(r,Nat.add(at,8n),Load32{},ls,s,W.Plain{sp})
+    case By8{} Busy{+sp,+fs}: immutable_part(r,Nat.add(at,8n),Load32{},ls,s,W.Editing{sp,fs})
+    case By12{} Idle{+sp}: immutable_part(r,Nat.add(at,12n),Load32{},ls,s,W.Plain{sp})
+    case By12{} Busy{+sp,+fs}: immutable_part(r,Nat.add(at,12n),Load32{},ls,s,W.Editing{sp,fs})
+    case By16{} Idle{+sp}: immutable_part(r,Nat.add(at,16n),Load32{},ls,s,W.Plain{sp})
+    case By16{} Busy{+sp,+fs}: immutable_part(r,Nat.add(at,16n),Load32{},ls,s,W.Editing{sp,fs})
 
 # A store has to hit the first byte of a field with a number of the same
 # width. The model refuses everything else.
@@ -354,14 +519,22 @@ def swap(+at: Nat, +k: Nat, old: Value, v: Scalar, +rest: Record) ->
     case Other{Inline{_}} Ones{_}: {==}
     case Other{Inline{_}} Small{_}: {==}
     case Other{Inline{_}} Flag{_}: {==}
-    case Other{Header{_,_}} Long{_}: {==}
-    case Other{Header{_,_}} Ones{_}: {==}
-    case Other{Header{_,_}} Small{_}: {==}
-    case Other{Header{_,_}} Flag{_}: {==}
-    case Other{Word32{_}} Long{_}: {==}
-    case Other{Word32{_}} Ones{_}: {==}
-    case Other{Word32{_}} Small{_}: {==}
-    case Other{Word32{_}} Flag{_}: {==}
+    case Part{Word{_}} Long{_}: {==}
+    case Part{Word{_}} Ones{_}: {==}
+    case Part{Word{_}} Small{_}: {==}
+    case Part{Word{_}} Flag{_}: {==}
+    case Part{Signed{_}} Long{_}: {==}
+    case Part{Signed{_}} Ones{_}: {==}
+    case Part{Signed{_}} Small{_}: {==}
+    case Part{Signed{_}} Flag{_}: {==}
+    case Part{Unsigned{_}} Long{_}: {==}
+    case Part{Unsigned{_}} Ones{_}: {==}
+    case Part{Unsigned{_}} Small{_}: {==}
+    case Part{Unsigned{_}} Flag{_}: {==}
+    case Part{Header{_,_}} Long{_}: {==}
+    case Part{Header{_,_}} Ones{_}: {==}
+    case Part{Header{_,_}} Small{_}: {==}
+    case Part{Header{_,_}} Flag{_}: {==}
 
 def hold(+at: Nat, +k: Nat, +old: Value, out: Maybe<&2,Record>) ->
   {W.keep_field(at,k,slot(old),image(out)) == image(held(at,k,old,out)) : W.Slot}:
@@ -469,24 +642,30 @@ def away(+v: Scalar, +key: Nat, +n: Nat, +at: Nat, +base: Nat, ok: {F.apart(at,T
       moved(base,at,T.bytes(width(v)),key,n)) : {_ == True{} : Bool}
   ok
 
+def unmoved(+w: T.Width, +y: Nat, +v: Scalar, +key: Nat, +at: Nat, +base: Nat, +memory: List<&2,Nat>,
+            ok: {F.apart(at,T.bytes(width(v)),key,T.bytes(w)) == True{} : Bool}, reads: Reads(w,y,Nat.add(base,key),memory)) ->
+  Reads(w,y,Nat.add(base,key),patched(base,at,v,memory)):
+  +b = Nat.add(base,key)
+  +next = patched(base,at,v,memory)
+  %Equal.sym(F.Access,F.load(w,b,next),F.load(w,b,memory),
+      F.kept(w,b,width(v),Nat.add(base,at),number(v),memory,away(v,key,T.bytes(w),at,base,ok))) :
+    {_ == F.Loaded{y} : F.Access}
+  reads
+
 def stays(old: Value, +v: Scalar, +key: Nat, +at: Nat, +base: Nat, +memory: List<&2,Nat>,
           ok: {F.apart(at,T.bytes(width(v)),key,size(old)) == True{} : Bool}, here: Holds(old,Nat.add(base,key),memory)) ->
   Holds(old,Nat.add(base,key),patched(base,at,v,memory)):
   match old:
     case Number{+y}:
       (valid,reads) = here
-      +b = Nat.add(base,key)
-      +next = patched(base,at,v,memory)
-      (valid,
-        %Equal.sym(F.Access,F.load(width(y),b,next),F.load(width(y),b,memory),
-            F.kept(width(y),b,width(v),Nat.add(base,at),number(v),memory,away(v,key,T.bytes(width(y)),at,base,ok))) :
-          {_ == F.Loaded{number(y)} : F.Access}
-        reads)
+      (valid,unmoved(width(y),number(y),v,key,at,base,memory,ok,reads))
+    case Part{+y}:
+      (valid,reads) = here
+      (valid,unmoved(short(y),bits(y),v,key,at,base,memory,ok,reads))
     case Other{+k}:
-      +b = Nat.add(base,key)
-      +next = patched(base,at,v,memory)
-      %Equal.sym(Nat,S.count(next),S.count(memory),F.size(Nat.add(base,at),F.digits(width(v),number(v)),memory)) :
-        {Nat.is_le(Nat.add(b,size(Other{k})),_) == True{} : Bool}
+      %Equal.sym(Nat,S.count(patched(base,at,v,memory)),S.count(memory),
+          F.size(Nat.add(base,at),F.digits(width(v),number(v)),memory)) :
+        {Nat.is_le(Nat.add(Nat.add(base,key),size(Other{k})),_) == True{} : Bool}
       here
 
 def others(r: Record, +v: Scalar, +at: Nat, +base: Nat, +memory: List<&2,Nat>,
@@ -530,14 +709,22 @@ def widths(old: Value, v: Scalar, ok: {accepts(old,v) == True{} : Bool}) -> {siz
     case Other{Inline{_}} Ones{_}: Empty.absurd({24n == 8n : Nat},F.no(ok))
     case Other{Inline{_}} Small{_}: Empty.absurd({24n == 1n : Nat},F.no(ok))
     case Other{Inline{_}} Flag{_}: Empty.absurd({24n == 1n : Nat},F.no(ok))
-    case Other{Header{_,_}} Long{_}: Empty.absurd({4n == 8n : Nat},F.no(ok))
-    case Other{Header{_,_}} Ones{_}: Empty.absurd({4n == 8n : Nat},F.no(ok))
-    case Other{Header{_,_}} Small{_}: Empty.absurd({4n == 1n : Nat},F.no(ok))
-    case Other{Header{_,_}} Flag{_}: Empty.absurd({4n == 1n : Nat},F.no(ok))
-    case Other{Word32{_}} Long{_}: Empty.absurd({4n == 8n : Nat},F.no(ok))
-    case Other{Word32{_}} Ones{_}: Empty.absurd({4n == 8n : Nat},F.no(ok))
-    case Other{Word32{_}} Small{_}: Empty.absurd({4n == 1n : Nat},F.no(ok))
-    case Other{Word32{_}} Flag{_}: Empty.absurd({4n == 1n : Nat},F.no(ok))
+    case Part{Word{_}} Long{_}: Empty.absurd({4n == 8n : Nat},F.no(ok))
+    case Part{Word{_}} Ones{_}: Empty.absurd({4n == 8n : Nat},F.no(ok))
+    case Part{Word{_}} Small{_}: Empty.absurd({4n == 1n : Nat},F.no(ok))
+    case Part{Word{_}} Flag{_}: Empty.absurd({4n == 1n : Nat},F.no(ok))
+    case Part{Signed{_}} Long{_}: Empty.absurd({2n == 8n : Nat},F.no(ok))
+    case Part{Signed{_}} Ones{_}: Empty.absurd({2n == 8n : Nat},F.no(ok))
+    case Part{Signed{_}} Small{_}: Empty.absurd({2n == 1n : Nat},F.no(ok))
+    case Part{Signed{_}} Flag{_}: Empty.absurd({2n == 1n : Nat},F.no(ok))
+    case Part{Unsigned{_}} Long{_}: Empty.absurd({2n == 8n : Nat},F.no(ok))
+    case Part{Unsigned{_}} Ones{_}: Empty.absurd({2n == 8n : Nat},F.no(ok))
+    case Part{Unsigned{_}} Small{_}: Empty.absurd({2n == 1n : Nat},F.no(ok))
+    case Part{Unsigned{_}} Flag{_}: Empty.absurd({2n == 1n : Nat},F.no(ok))
+    case Part{Header{_,_}} Long{_}: Empty.absurd({4n == 8n : Nat},F.no(ok))
+    case Part{Header{_,_}} Ones{_}: Empty.absurd({4n == 8n : Nat},F.no(ok))
+    case Part{Header{_,_}} Small{_}: Empty.absurd({4n == 1n : Nat},F.no(ok))
+    case Part{Header{_,_}} Flag{_}: Empty.absurd({4n == 1n : Nat},F.no(ok))
 
 def trapped(a: F.Access) -> Type:
   match a:
@@ -561,6 +748,9 @@ def room(v: Value, +at: Nat, +memory: List<&2,Nat>, here: Holds(v,at,memory)) ->
     case Number{+x}:
       (valid,reads) = here
       loads(width(x),number(x),at,memory,reads)
+    case Part{+x}:
+      (valid,reads) = here
+      loads(short(x),bits(x),at,memory,reads)
     case Other{_}: here
 
 # What a store must establish. None means that the model traps.
@@ -711,6 +901,9 @@ def longer(v: Value, +at: Nat, +memory: List<&2,Nat>, +more: List<&2,Nat>, here:
     case Number{+x}:
       (valid,reads) = here
       (valid,extended(width(x),number(x),at,memory,more,reads))
+    case Part{+x}:
+      (valid,reads) = here
+      (valid,extended(short(x),bits(x),at,memory,more,reads))
     case Other{+k}: F.longer(Nat.add(at,size(Other{k})),memory,more,here)
 
 # A record is still there after memory grows.

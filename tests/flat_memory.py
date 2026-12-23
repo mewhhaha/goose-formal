@@ -7,29 +7,29 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 SOURCES = HERE.parent / "src"
 
-# A word, a byte, a flag, a pointer to an array header, a word and an
-# array header at address 3.
+# A word, a byte, a flag, a 16-bit number, a pointer to an array header, a
+# word and an array header at address 3.
 EXAMPLE = """import Base
 import ./FlatMemory.bend as F
 import ./RecordMemory.bend as M
 import ./Wasm.bend as W
 
 def shared() -> M.Value:
-  M.Other{M.Header{4096n,W.Unknown{}}}
+  M.Part{M.Header{4096n,W.Unknown{}}}
 
 def owned() -> M.Value:
   M.Other{M.Inline{M.Bytes{4096n,0n,[]}}}
 
 def words(last: Nat) -> M.Record:
   M.Field{0n,0n,M.Number{M.Long{513n}},M.Field{8n,1n,M.Number{M.Small{7n}},M.Field{9n,2n,M.Number{M.Flag{True{}}},
-    M.Field{12n,3n,shared(),M.Field{16n,4n,M.Number{M.Long{last}},M.Field{24n,5n,owned(),M.End{}}}}}}}
+    M.Field{10n,6n,M.Part{M.Unsigned{2056n}},M.Field{12n,3n,shared(),M.Field{16n,4n,M.Number{M.Long{last}},M.Field{24n,5n,owned(),M.End{}}}}}}}}
 
 def bytes(last: Nat) -> List<&2,Nat>:
   [9n,9n,9n,1n,2n,0n,0n,0n,0n,0n,0n,7n,1n,8n,8n,0n,16n,0n,0n,last,0n,0n,0n,0n,0n,0n,0n,
    0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,9n]
 
 def placed() -> M.Placed(words(4n),3n,bytes(4n)):
-  ((({==},Unit{}),{==}),((({==},Unit{}),{==}),((M.flag(True{}),{==}),({==},((({==},Unit{}),{==}),({==},Unit{}))))))
+  ((({==},Unit{}),{==}),((({==},Unit{}),{==}),((M.flag(True{}),{==}),(({==},{==}),(({==},{==}),((({==},Unit{}),{==}),({==},Unit{})))))))
 
 def store() -> M.Outcome(Some{words(5n)},M.Long{5n},16n,3n,bytes(4n)):
   M.store(words(4n),M.Long{5n},16n,3n,bytes(4n),({==},Unit{}),{==},placed())
@@ -47,6 +47,14 @@ def model() -> {W.step(W.Store64{},W.Push{W.Long{5n},W.Push{W.Mutable{3n,16n,W.U
 def loaded() -> {W.step(W.Load8{},W.Push{W.Mutable{3n,8n,W.Unknown{}},W.EmptyStack{}},W.BaseLocals{},state(4n),0n) ==
                  W.Run{W.BaseLocals{},W.Push{W.Small{7n},W.EmptyStack{}},state(4n)} : W.Flow}:
   M.current(words(4n),False{},3n,8n,W.Unknown{},W.BaseLocals{},W.EmptyStack{},W.Unknown{},0n)
+
+def ahead() -> {W.step(W.StoreField{True{},W.Groups{16n,0n}},W.Push{W.Long{5n},W.Push{W.Mutable{3n,0n,W.Unknown{}},W.EmptyStack{}}},
+                       W.BaseLocals{},state(4n),0n) == W.Run{W.BaseLocals{},W.EmptyStack{},state(5n)} : W.Flow}:
+  M.write_field(words(4n),M.Long{5n},W.Groups{16n,0n},0n,3n,W.Unknown{},W.BaseLocals{},W.EmptyStack{},W.Unknown{},0n)
+
+def half() -> {W.step(W.LoadU16{},W.Push{W.Mutable{3n,10n,W.Unknown{}},W.EmptyStack{}},W.BaseLocals{},state(4n),0n) ==
+               W.Run{W.BaseLocals{},W.Push{W.Half{2056n},W.EmptyStack{}},state(4n)} : W.Flow}:
+  M.current_part(words(4n),M.LoadU16{},3n,10n,W.Unknown{},W.BaseLocals{},W.EmptyStack{},W.Unknown{},0n)
 
 def refused() -> {M.change(words(4n),12n,M.Long{5n}) == None{} : Maybe<&2,M.Record>}:
   {==}
@@ -71,6 +79,10 @@ MUTANTS = [
     ("RecordMemory", "{F.low(width(v),number(v)) == number(v) : Nat} & Full(v)", "{F.low(T.One{},number(v)) == number(v) : Nat} & Full(v)", "fresh"),
     ("RecordMemory", "Bool.and(free(rest,at,n),disjoint(rest))", "disjoint(rest)", "store"),
     ("RecordMemory", "False{}: W.StoreByte{}", "False{}: W.Store64{}", "write"),
+    ("RecordMemory", "case Signed{_}: T.Two{}", "case Signed{_}: T.Four{}", "widths"),
+    ("Wasm", "    case Half{v}:\n      Half{v}\n    case _:\n      Unknown{}\n\ndef loaded32",
+     "    case Half{v}:\n      Half{0n}\n    case _:\n      Unknown{}\n\ndef loaded32", "caught"),
+    ("Wasm", "write_current(Nat.add(at, number(off)), v, wide", "write_current(at, v, wide", "write_field"),
     ("Wasm", "case Small{x} False{}:\n      Run{ls, Push{Small{x}, stack}, state}",
      "case Small{x} _:\n      Run{ls, Push{Small{x}, stack}, state}", "took"),
     ("Wasm", "case Long{x} True{}:\n      Run{ls, Push{Long{x}, stack}, state}",
