@@ -103,18 +103,18 @@ def archives(folder, receipt):
     reject("invalid written record index", audit(sig, shared))
 
     # No source reaches this check, because capture has no such append.
-    fields = kernel.projected_fields
+    fields = kernel.leaves
 
     def appended(*args):
         found = fields(*args)
         for table in (f["table"] for f in found if "table" in f):
             table["append"] = True
         return found
-    kernel.projected_fields = appended
+    kernel.leaves = appended
     try:
         reject("invalid table write", audit())
     finally:
-        kernel.projected_fields = fields
+        kernel.leaves = fields
 
     def same(cap):
         cap["functions"][0]["projected"]["others"][0]["id"] = program["id"]
