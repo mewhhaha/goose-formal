@@ -76,6 +76,17 @@ export function scanFlags(name, call, memory, signature, wasm) {
   bytes.writeUInt32LE(patches, ps + 76);
   bytes.writeUInt32LE(ps + 92, p + field);
   assert.throws(verify, /header overlaps/);
+  bytes.writeUInt32LE(header, p + field);
+  // A byte slice argument may alias another slice, but no record or table.
+  const text = {...signature, parameters: [...signature.parameters, 12, 12]};
+  const slices = list => checkStores({signature: text, wasm}, memory, [p, ps], {addresses, slices: list});
+  const free = {data: 1500, length: 8};
+  slices([free, free]);
+  assert.throws(() => slices([free]), /one range for each byte slice/);
+  assert.throws(() => slices([free, {data: ps + 92, length: 1}]), /slice 1 overlaps record 1/);
+  assert.throws(() => slices([{data: patches, length: 4}, free]), /slice 0 overlaps patches payload/);
+  assert.throws(() => checkStores({signature: {...text, parameters: [...signature.parameters, 13]}, wasm}, memory, [p, ps]),
+    /unsupported argument type/);
   for (const count of Object.values(counts)) assert(count > 0);
-  console.log(name, "passed", JSON.stringify(counts), "and four bad frames");
+  console.log(name, "passed", JSON.stringify(counts), "and eight bad frames");
 }

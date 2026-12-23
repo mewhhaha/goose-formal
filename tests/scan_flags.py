@@ -102,6 +102,20 @@ def archives(folder, receipt):
     sig["projected"]["others"][0]["name"] = "const " + scan["name"]
     reject("invalid written record index", audit(sig, shared))
 
+    # No source reaches this check, because capture has no such append.
+    fields = kernel.projected_fields
+
+    def appended(*args):
+        found = fields(*args)
+        for table in (f["table"] for f in found if "table" in f):
+            table["append"] = True
+        return found
+    kernel.projected_fields = appended
+    try:
+        reject("invalid table write", audit())
+    finally:
+        kernel.projected_fields = fields
+
     def same(cap):
         cap["functions"][0]["projected"]["others"][0]["id"] = program["id"]
     reject("invalid written record index", audit(change=same))
@@ -166,6 +180,8 @@ fn has(s: const u8[:], k: u8) -> bool { for b in s { if b == k { return true; } 
 fn spaces(s: const u8[:]) -> i64 { var i = 0; while i < s.len && s[i] == ' ' { i++; } return i; }
 fn asks(log: Log&, state: State&, s: const u8[:], k: u8) { log.full = has(s, k); state.current = 2; }
 fn scans(log: Log&, state: State&, s: const u8[:]) { log.last = spaces(s); state.current = 2; }
+fn incr(state: State&) { state.current += 1; }
+fn helps(log: Log&, state: State&) { incr(state); log.last = 1; }
 fn nested(log: Log&, state: State&) { put(log,state); }
 fn looped(log: Log&, state: State&) { for i in 0..3 { log.last = i; } state.current = 2; }
 fn local(log: Log&, state: State&) { var x = 1; x = 2; log.last = x; state.current = x; }
@@ -177,7 +193,7 @@ fn local(log: Log&, state: State&) { var x = 1; x = 2; log.last = x; state.curre
         return node["id"]
     # The checked model covers both the projection and the extractor. No laws are needed.
     cli = Path(__file__).resolve().parents[1] / "gooxedo"
-    for name in ("put", "inner", "once", "stops", "compound", "merge", "otherwise", "column", "asks", "scans"):
+    for name in ("put", "inner", "once", "stops", "compound", "merge", "otherwise", "column", "asks", "scans", "helps"):
         body = capture.capture_root(ir, root(name))
         assert body.stores == ([0, 1] if name != "merge" else [])
         evidence = body.evidence
@@ -186,11 +202,15 @@ fn local(log: Log&, state: State&) { var x = 1; x = 2; log.last = x; state.curre
             kernel.projected_fields(evidence, body.projected)
         else:
             kernel.stored_fields(evidence)
-    # Capture refuses a loop in the writer. The kernel must not rely on that.
-    for kind in (28, 29):
-        changed = copy.deepcopy(evidence)
-        next(n for n in changed["nodes"] if n["kind"] == 36)["kind"] = kind
-        reject("unsupported loop", lambda: kernel.stored_fields(changed))
+    # Capture refuses a loop around a write. The kernel must not rely on that.
+    # The last source also writes through a callee.
+    blocks = [i for i, n in enumerate(evidence["nodes"]) if n["kind"] == 11]
+    assert len(blocks) == 2
+    for i in blocks:
+        for kind in (28, 29):
+            changed = copy.deepcopy(evidence)
+            changed["nodes"][i]["kind"] = kind
+            reject("unsupported loop", lambda: kernel.stored_fields(changed))
     for name, why in (("same", "expected one writable record"), ("copied", "expected one writable record"), ("nested", "nested update of several records"),
                       ("looped", "expected a record update"), ("local", "expected an unconverted immutable scalar")):
         reject(why, lambda: capture.capture_root(ir, root(name)))

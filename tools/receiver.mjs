@@ -5,12 +5,16 @@ function check(ok, message) {
   if (!ok) throw new RangeError(message);
 }
 
+// Types of value arguments, as listed in trusted/capture.py.
+const SCALARS = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+const BYTES = 12;
+
 function storage(signature, wasm, memory, {stack, limit}) {
   const buffer = memory.buffer;
   check(buffer instanceof ArrayBuffer && buffer.byteLength < 2 ** 32, "expected unshared Wasm32 memory");
   const view = new DataView(buffer);
   const ranges = [];
-  function region(label, start, bytes) {
+  function region(label, start, bytes, shared = false) {
     check(Number.isSafeInteger(start) && start >= 0 && Number.isSafeInteger(bytes) &&
           bytes >= 0 && start + bytes <= view.byteLength, `${label} outside memory`);
     if (bytes === 0) return;
@@ -18,7 +22,7 @@ function storage(signature, wasm, memory, {stack, limit}) {
     for (const other of ranges) {
       check(end <= other.start || start >= other.end, `${label} overlaps ${other.label}`);
     }
-    ranges.push({start, end, label});
+    if (!shared) ranges.push({start, end, label});
   }
 
   const scratch = wasm.scratch_bytes ?? 0;
@@ -104,6 +108,8 @@ export function checkRecordOutput({signature, wasm}, memory, pointers, destinati
 
 // Several records may change in one call. Supply the actual ABI pointers
 // in parameter order. Every record, header and payload needs its own region.
+// Pass a {data, length} pair in slices for each byte slice argument. Slices
+// may overlap each other, but none of the regions above.
 export function checkStores({signature, wasm}, memory, pointers, options = {}) {
   const {stores, projected} = signature;
   check(Array.isArray(stores) && stores.length > 1 && projected?.others?.length > 0 && !signature.results.length,
@@ -116,6 +122,12 @@ export function checkStores({signature, wasm}, memory, pointers, options = {}) {
     check(!layout.frame_offsets, "unsupported record frame");
     region(`record ${i}`, pointers[i], layout.bytes);
   }
-  return records.flatMap((layout, i) =>
+  const tables = records.flatMap((layout, i) =>
     checkTables(layout, pointers[i], undefined, view, region, options.addresses?.[i], stores.includes(i)));
+  const values = signature.parameters.slice(records.length);
+  check(values.every(type => SCALARS.has(type) || type === BYTES), "unsupported argument type");
+  const slices = options.slices ?? [];
+  check(slices.length === values.filter(type => type === BYTES).length, "expected one range for each byte slice");
+  for (const [i, {data, length}] of slices.entries()) region(`slice ${i}`, data, length, true);
+  return tables;
 }

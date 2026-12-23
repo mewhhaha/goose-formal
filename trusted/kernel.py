@@ -687,15 +687,18 @@ def stored_fields(capture):
                 if nodes[i]["kind"] == 4 and nodes[i]["type_id"] == records[position]["id"]:
                     symbols.add(nodes[i]["symbol"])
             i = nodes[i]["next"]
-    # Functions called by the root only read, so a loop in one cannot write a record.
     links = ("first", "left", "right", "third", "next")
-    pending = [nodes[root["root"]][key] for key in links[:-1]]
-    while pending:
-        i = pending.pop()
-        if i in nodes:
-            if nodes[i]["kind"] in (28, 29):
-                raise ValueError("unsupported loop over several exclusive records")
-            pending.extend(nodes[i][key] for key in links)
+    for fn in capture["functions"]:
+        pending, body = [nodes[fn["root"]][key] for key in links[:-1]], []
+        while pending:
+            i = pending.pop()
+            if i in nodes:
+                body.append(nodes[i])
+                pending.extend(nodes[i][key] for key in links)
+        # A helper that only reads may scan a slice with its own counter.
+        writes = any(n["kind"] == 36 and nodes[n["left"]]["kind"] != 17 for n in body)
+        if (fn is root or writes) and any(n["kind"] in (28, 29) for n in body):
+            raise ValueError("unsupported loop over several exclusive records")
 
     def owned(member):
         return any(receiver_member(member, nodes, records[i], symbols) for i, symbols in owners.items())
@@ -910,8 +913,9 @@ def audit_inputs(kernel, signature, capture, function, target):
             observed = projected_fields(capture, layout, changed if stores and position in stores else None)
             groups.append((len(fields), observed))
             fields.extend(observed)
-        if stores and any("revise" in f.get("table", {}) for i, (_, group) in enumerate(groups) if i not in stores for f in group):
-            raise ValueError("row assignment to a read-only record")
+        if stores and any("append" in table or "revise" in table and i not in stores
+                          for i, (_, group) in enumerate(groups) for f in group for table in [f.get("table", {})]):
+            raise ValueError("invalid table write beside several records")
         params = [field["type"] for field in fields] + params[len(records):]
         if revision is not None:
             writes = [f["ordinal"] for f in fields if f.get("table", {}).get("revise")]
