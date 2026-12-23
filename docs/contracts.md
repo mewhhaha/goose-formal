@@ -651,11 +651,19 @@ condition of each query and proves it for its own arguments.
 A query with a depth limit can also call another one, or itself, at any
 depth. The number of calls does not depend on the depth, so the source
 and Wasm models give the inner query the same number everywhere.
+The [floating literal check](../examples/checker/float-literal-tree) does
+both. It calls itself for operands, blocks and the arms of a conditional,
+and it starts the integer literal check at the row itself, one level down.
+Its [Wasm proof](../src/FloatLiteralCall.bend) runs each block once with the
+answers of the inner calls left open, and a
+[second module](../src/FloatLiteralWalk.bend) shows that the source gives the
+same answer at every depth.
 
 A step may end in `"required"`, as in `["left", ["field", "p", "nodes"], "required"]`.
 Its link must then select a row. Without the word, a negative link ends
 the route. A query needs this if it reads the row without a test for a
-negative index.
+negative index. The floating literal check does so for both operands of
+arithmetic, because it reads their types as soon as it knows the operator.
 
 ### Recursion bounded by the rows
 

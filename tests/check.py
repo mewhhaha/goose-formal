@@ -1305,6 +1305,9 @@ def compiler_runtime(name, folder):
     elif name == "check_float_constant_tree":
         import float_tree
         float_tree.check(folder)
+    elif name == "check_float_literal_tree":
+        import float_literal_tree
+        float_literal_tree.check(folder)
     elif name == "check_literal_scalar":
         import literal_scalar
         literal_scalar.check(folder)
