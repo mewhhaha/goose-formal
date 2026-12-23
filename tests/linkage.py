@@ -132,11 +132,16 @@ def check(work, compiler):
         assert result["functions"] == len(indices) and result["calls"] >= 10, result
         assert rebuild(data, bodies(original)) == data
 
-        def rejected(label, code, message, sections={}):
+        def rejected(label, code, message, sections={}, unread=None):
             """The engine and the checks of single functions accept all of these."""
             forged = rebuild(data, code, sections)
             assert valid(forged), f"{label} is not a valid module"
-            binary = layout(forged)
+            try:
+                binary = layout(forged)
+            except ValueError as error:  # Refused before any call is compared.
+                assert unread and unread in str(error), f"-O{level} {label}: {error}"
+                return
+            assert not unread, label
             assert checked_indices(ir, binary, stats) == indices, label
             assert binary.signatures[:len(indices)] == original.signatures[:len(indices)], label
             assert binary.exports == original.exports or 7 in sections, label
@@ -189,7 +194,7 @@ def check(work, compiler):
         call = b"\x42\x00\x10" + leb(down) + b"\x1a"
         rejected("a memory index", inserted(rise, b"\x41\x00\x42\x00\x37\x43\x00\x00" + call), "memory operand")
         rejected("a reference block", inserted(rise, b"\x02\x63\x00\xd0\x00\x0b\x1a" + call), "block type")
-        rejected("a reference local", inserted(rise, b"\x01\x63\x00" + call, groups=1), "local type")
+        rejected("a reference local", inserted(rise, b"\x01\x63\x00" + call, groups=1), "local type", unread="unexpected byte 63")
         # No function body calls a source function through a helper.
         start = next(i for i, names in original.exports.items() if "_start" in names) - original.imported
         rejected("a call in a runtime helper", inserted(start + 1, call), "runtime helper")
@@ -207,7 +212,8 @@ def check(work, compiler):
         rejected("an exported private function", bodies(original), "is exported as",
                  {7: lambda old: leb(old[0] + 1) + old[1:] + b"\x02up\x00" + leb(up)})
         rejected("a restarted program", inserted(rise, b"\x10" + leb(start + original.imported)), "call of the start")
-        rejected("a start section", bodies(original), "start section", {8: leb(roots["other"][0])})
+        rejected("a start section", bodies(original), "start section", {8: leb(roots["other"][0])},
+                 unread="unexpected byte 08")
         for before, after, message in ((b"\x03env\x0afirst_host", b"\x05goose\x0afirst_host", "unknown runtime import"),
                                        (b"\x03env\x0afirst_host", b"\x04evil\x0afirst_host", "unknown module"),
                                        (b"\x0afirst_host", b"\x0afirst_hosT", "expected one import"),

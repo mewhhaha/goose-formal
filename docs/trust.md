@@ -1111,6 +1111,25 @@ array that the function writes, and each caller has to establish it.
 `checkReceiver` checks it for the arguments of a call.
 Conditions name the field as `["field", "h", "fixed.slots"]`.
 
+#### Fields behind a stored reference
+
+[`life_isl_can_decode_root`](../examples/stored_records/can_decode/conditions.json)
+reads `l.isl.ord_to_glob`, where `isl` is a reference that `Lifetimes`
+stores. The model stays one flat record, with the same keys as for an
+embedded record. The byte offset of such a field is relative to the
+inner record, and its `reference` entry gives the offset of the pointer in
+the parent. The kernel rebuilds both layouts from the archived
+declarations. In Wasm, a load of the pointer has to come before any read of
+the inner record, whose address is a parameter of its own in the theorem.
+
+The caller has to supply a parent whose stored pointer holds the address
+of a live inner record. The two records may overlap or share arrays,
+because the function and its callees must not write anything. Headers and
+rows of the observed arrays have to be live too. The capture and the audit
+refuse a write, an `i64&` parameter, a second stored reference in the same
+parent and a reference from the inner record to a third one.
+Conditions name the field as `["field", "l", "isl.ord_to_glob"]`.
+
 #### Growth loops that must not run
 
 [`reserve`](../examples/bitmap/grow/grow.goose) starts with two loops that
