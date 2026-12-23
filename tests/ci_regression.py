@@ -38,7 +38,7 @@ RUNTIME_SECONDS = {
     "wc_load": 40, "parse_trusted": 40, "cg_memo_write": 40, "cc_run_reference": 40, "parse_find_ns_alias":
     40, "gp_grow_opt_body_results": 30, "gp_grow_nodes": 30, "gp_grow_cg_calls": 30, "gp_grow_cc_edges": 30,
     "cg_scale_index": 30, "wc_store": 30, "operation_field_operand": 30, "cc_self_run": 30,
-    "life_leaf_offered": 30, "cg_byte_record": 220, "gp_grow_cg_body_results": 30, "life_paged_get": 30,
+    "life_leaf_offered": 30, "cg_byte_record": 220, "cg_frame_owner": 60, "cg_record_image": 240, "gp_grow_cg_body_results": 30, "life_paged_get": 30,
     "token_ident_key": 30, "life_watch_decode_lsym": 30, "gp_grow_cg_symbol_ids": 20, "life_par_sr_get": 20,
     "cg_set": 20, "opt_pool_path": 20, "cc_match_bytes": 20, "cc_memo_prepare": 20, "cache_sp_i64": 20,
     "gp_grow_parse_idents": 20, "gp_grow_cg_scan_results": 20, "gp_grow_cg_reqs": 20, "gp_grow_u8": 20,

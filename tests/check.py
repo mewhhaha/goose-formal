@@ -1396,12 +1396,24 @@ def compiler_runtime(name, folder):
     elif name in ("cg_scan_edge", "cg_scan_capture_edge"):
         import scan_edge
         scan_edge.check(folder)
+    elif name == "cg_frame_owner":
+        import frame_owner
+        frame_owner.check(folder)
+    elif name == "cg_record_image":
+        import record_image_proof
+        record_image_proof.check(folder)
+        # Run the functions that call this recursion on fixed tables.
+        import image_callers
+        for caller in image_callers.CALLERS:
+            output = run(CLI, "goals", SELFHOST / "main.goose", caller,
+                         "--module", SELFHOST / "codegen.goose", "--wasm", "-O2")
+            image_callers.check(output.decode().splitlines()[-1])
     elif name == "cg_byte_record":
         import byte_record
         byte_record.check(folder)
-        # Two callers have no complete proof, so replay their generated goals
-        # on fixed tables. One queries this predicate in a loop of its own
-        # and the other before a recursive call.
+        # Replay the generated goals of two callers on fixed tables. One
+        # queries this predicate in a loop of its own and has a general
+        # proof too. The other asks before a recursive call.
         import receiver_walk
         import record_image
 

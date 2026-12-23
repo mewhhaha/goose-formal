@@ -9,7 +9,8 @@ import shutil
 import subprocess
 
 from . import reference, slots
-from .capture import TYPES, leaves, nested_entry, nested_field, nested_queries, search_parameter, walk_parameter, walk_parameters
+from .capture import (TYPES, called_queries, leaves, nested_entry, nested_field, nested_queries, search_parameter,
+                      walk_parameter, walk_parameters)
 from .contracts import read_contracts, render, return_value
 from .layout import aggregate_loops, audit_layout, describe
 
@@ -86,6 +87,56 @@ def audit_encoding(kernel, module, target, callee=None):
     return digest(data)
 
 
+def audit_called_walks(functions, target):
+    """Compare the roles of a caller's callees with the captured declarations."""
+    recursions, walks = called_queries(functions)
+    if bool(recursions) != ("leaves" in target):
+        raise ValueError("called queries differ from captured declarations")
+    if not recursions:
+        return
+    entries = {item["function_index"]: item for item in target["callees"]}
+    roles = {i: k for k in ("leaves", "cursors", "wrappers") for i in target[k]}
+    kinds = {fn["function"]: "receiver_walk" in fn for fn in walks}
+    if len(kinds) != len(walks):
+        raise ValueError("two called queries share a name")
+    # A walk that the compiler left as a call must have a role, and only
+    # a receiver walk keeps its loop for the outer budget.
+    called = {i: item["name"] for i, item in entries.items() if not item.get("runtime") and item["name"] in kinds}
+    if (roles.keys() != called.keys()
+            or any((roles[i] == "cursors") != kinds[name] for i, name in called.items())
+            or any(entries[i][k] != v for i, name in called.items()
+                   for k, v in describe(next(f for f in walks if f["function"] == name)).items())):
+        raise ValueError("called queries differ from captured declarations")
+
+
+def audit_called_queries(kernel, lines, target, callees):
+    """Bind the walks beside the recursions of a caller, and which of them run a loop."""
+    kinds = [target[k] for k in ("leaves", "cursors", "wrappers")]
+    if (any(k in target for k in ("recursive", "cursor", "scan", "descent")) or target["results"] != ["bool"]
+            or target["parameters"][1:] != ["i64"] * (len(target["parameters"]) - 1)
+            or any(type(k) is not list or any(type(i) is not int or not 0 <= i < 16384 for i in k) for k in kinds)):
+        raise ValueError("invalid called query binding")
+    ids = [i for k in kinds for i in k]
+    if len(set(ids + target["nested"])) != len(ids) + len(target["nested"]):
+        raise ValueError("a called query has two roles")
+    for i in ids:
+        callee = callees.get(i)
+        if (not callee or callee.get("runtime") or callee.get("result_abi") or callee["results"] != ["bool"]
+                or callee["parameters"] != target["parameters"][:2] or len(callee["parameters"]) != 2):
+            raise ValueError("invalid called query signature")
+    # looping ignores callees. Only the walks named here have a loop of
+    # their own, so each budget stands for the right traversal.
+    loops = [(f"field__loop{i}", f"callee{i}", "True") for k in kinds[:2] for i in k]
+    straight = [("straight", "code", "False")]
+    straight += [(f"straight{i}", f"callee{i}", "False") for i in (*target["nested"], *target["wrappers"])]
+    for law, label, answer in loops + straight:
+        if f"Target_3a_{law} : {{(Wasm_3a_looping Target_3a_{label}) == (.{answer}, ()) : Bool}} =" not in lines:
+            raise ValueError("a called query has an unexpected loop or lacks its own")
+    leaves = [constructor("Wasm_3a_Groups", nat(i & 127), nat(i >> 7)) for i in target["leaves"]]
+    if f"\nTarget_3a_leaves : (List -.Q2 -Wasm_3a_Immediate) =\n  {vector(leaves)}\n" not in kernel:
+        raise ValueError("leaf query indices differ from the execution binding")
+
+
 def audit_queries(kernel, target, callees):
     """Bind each recursive leaf and both budgets independently of the quote generator."""
     nested = target.get("nested", [])
@@ -93,6 +144,9 @@ def audit_queries(kernel, target, callees):
     if descent and (descent is not True or target.get("recursive") is not True or "cursor" in target or "scan" in target
                     or target["results"] != ["bool"] or len(target["parameters"]) != 2):
         raise ValueError("invalid recursive receiver query binding")
+    caller = "leaves" in target
+    if caller != ("cursors" in target) or caller != ("wrappers" in target) or caller and not nested:
+        raise ValueError("invalid called query binding")
     if not nested:
         if "nested" in target:
             raise ValueError("empty nested query binding")
@@ -116,8 +170,10 @@ def audit_queries(kernel, target, callees):
     looping = cursor or descent
     leaves = target.get("nested_calls")
     if leaves is not None and (type(leaves) is not int or leaves < 2 or len(nested) != 1 or target.get("recursive")
-                               or looping):
+                               or looping or caller):
         raise ValueError("invalid entry to a nested search")
+    if caller:
+        audit_called_queries(kernel, lines, target, callees)
     for i in nested:
         callee = callees.get(i)
         if leaves is not None:
@@ -129,13 +185,14 @@ def audit_queries(kernel, target, callees):
                 raise ValueError("invalid nested recursive signature")
             counts[i] = leaves
         elif (not callee or callee.get("runtime") or callee.get("result_abi")
-                or callee["parameters"] != (target["parameters"][:2] if target.get("recursive") else target["parameters"])
+                or callee["parameters"] != (target["parameters"][:2] if caller or target.get("recursive")
+                                            else target["parameters"])
                 or len(callee["parameters"]) != 2
                 or callee["parameters"][1] != "i64" or callee["results"] not in (["bool"], ["i64"])
-                or looping and callee["results"] != ["bool"]):
+                or (looping or caller) and callee["results"] != ["bool"]):
             raise ValueError("invalid nested recursive signature")
         else:
-            counts[i] = 0 if looping else 2 if callee["results"] == ["bool"] else 1
+            counts[i] = 0 if looping else 1 if caller else 2 if callee["results"] == ["bool"] else 1
         index = constructor("Wasm_3a_Groups", nat(i & 127), nat(i >> 7))
         indices.append(index)
         if looping:
@@ -154,10 +211,10 @@ def audit_queries(kernel, target, callees):
                                        ("direct", "+(.True, ()) +(.False, ())"))):
                 raise ValueError("missing nested self call in or after the loop")
             continue
-        if (f"Target_3a_backedge{i} : {{(Encode_3a_self__call Target_3a_callee{i} +Target_3a_target{i} "
+        if not caller and (f"Target_3a_backedge{i} : {{(Encode_3a_self__call Target_3a_callee{i} +Target_3a_target{i} "
                 "+(.False, ())) == (.True, ()) : Bool} =") not in lines:
             raise ValueError("missing nested field-loop self call")
-        if counts[i] == 2 and (f"Target_3a_direct{i} : {{(Encode_3a_direct__child Target_3a_callee{i} "
+        if (caller or counts[i] == 2) and (f"Target_3a_direct{i} : {{(Encode_3a_direct__child Target_3a_callee{i} "
                               f"+Target_3a_target{i}) == (.True, ()) : Bool}} =") not in lines:
             raise ValueError("missing nested direct self call")
     if cursor and ("Target_3a_cursor__loop : {(Wasm_3a_looping Target_3a_code) == (.True, ()) : Bool} ="
@@ -1224,6 +1281,7 @@ def audit_inputs(kernel, signature, capture, function, target):
                     or any(i not in entries or any(entries[i][k] != v for k, v in describe(fn).items())
                            for i, fn in zip(ids, queries))):
                 raise ValueError("nested query differs from captured declaration")
+        audit_called_walks(capture["functions"], target)
         fold = root.get("fold")
         search = root.get("descent")
         nest = root.get("nest")
@@ -1950,7 +2008,19 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                 elif wasm.get("nested"):
                     if walk is None or walk == index:
                         raise ValueError("missing independent nested traversal bound")
-                    if "scan" in wasm or "cursor" in wasm:
+                    if "leaves" in wasm:
+                        # Link the loops below each recursion first. The
+                        # recursion then copies the linked body.
+                        depth = constructor("Succ", f"(Semantics_3a_rows x{index})")
+                        visits = constructor("Succ", f"(Semantics_3a_rows x{walk})")
+                        linked = f"(Wasm_3a_embedded Target_3a_code +Target_3a_leaves +{depth} +{visits})"
+                        if wasm["cursors"]:
+                            linked = f"(Wasm_3a_embedded {linked} +Target_3a_queries +{depth} +{visits})"
+                            runner = f"(Wasm_3a_walk__framed {linked} {slots} x{m} x{index} {key} {entry} x{walk})"
+                        else:
+                            runner = (f"(Wasm_3a_nested__queries {linked} {slots} x{m} Target_3a_queries "
+                                      f"+x{index} {key} {entry} +x{walk})")
+                    elif "scan" in wasm or "cursor" in wasm:
                         # The recursive queries and the caller have
                         # independent iteration budgets. The former use
                         # both table lengths, the latter only the links.

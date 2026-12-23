@@ -28,6 +28,8 @@ import { cacheRound, typeHash } from "./cache_round.mjs";
 import { decimal } from "./decimal_text.mjs";
 import { imageCaller, recursiveLayout } from "./recursive_layout.mjs";
 import { byteRecord } from "./byte_record.mjs";
+import { frameOwner } from "./frame_owner.mjs";
+import { recordImage } from "./record_image.mjs";
 import { linearLookup } from "./linear_lookup.mjs";
 import { lifetimeRoot, rootClass } from "./lifetime_roots.mjs";
 import { expose } from "./expose.mjs";
@@ -267,7 +269,7 @@ function programTables(nodes, types, symbols, destinations) {
                             ["type", 48, 32], ["symbol", 52, 32], ["scope", 56, 32], ["aux", 60, 32]]);
   rows(20, 1093, 180, types, [["kind", 0], ["element", 8], ["count", 16], ["declaration", 24], ["first", 32],
                                ["flags", 40], ["size", 56], ["array", 72], ["storage", 80],
-                               ["length", 88], ["pool", 104], ["indexType", 112], ["memo", 152],
+                               ["length", 88], ["pool", 104], ["indexType", 112], ["tail", 128], ["memo", 152],
                                ["memoId", 160, 32], ["memoFlags", 164, 32]]);
   rows(48, 1133, 112, symbols, [["token", 0], ["type", 8], ["node", 16], ["flags", 40], ["next", 48], ["owner", 56], ["index", 72],
                                  ["parent", 96], ["component", 104]]);
@@ -3324,6 +3326,10 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   recursiveLayout(name, call, instance.exports.memory, programTables, signature, wasm);
 } else if (name === "cg_byte_record") {
   byteRecord(call, instance.exports.memory, programTables, signature, wasm);
+} else if (name === "cg_frame_owner") {
+  frameOwner(call, instance.exports.memory, programTables, signature, wasm);
+} else if (name === "cg_record_image") {
+  recordImage(call, instance.exports.memory, programTables, signature, wasm);
 } else if (["cg_memo_write", "cg_memo_set"].includes(name)) {
   const setter = name === "cg_memo_set";
   const terms = setter ? [0, 1] : [0n, 1n, 2n, 3n, 4n, -1n, -(1n << 63n)];

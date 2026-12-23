@@ -17,7 +17,7 @@ from changes import checked_rows, reject_ir
 from receiver_tables import check_changes, links, reject_links, replace
 
 NAME = "cg_record_image"
-CASES = "RecordImage.bend"
+CASES = "RecordImageTrials.bend"
 
 
 def outcomes():

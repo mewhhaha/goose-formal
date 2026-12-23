@@ -88,6 +88,7 @@ def evaluate(cases, outcomes, work, label, files, changes={}, views=VIEWS):
         shutil.copyfile(file, folder / file.name)
     for name, text in changes.items():
         (folder / name).write_text(text)
+    # A caller of the same query gives its own file by its full path.
     shutil.copyfile(ROOT / "tests" / cases, folder / "Cases.bend")
     subprocess.run(["bend", "Cases.bend", "-o", "Cases.bendtt"], cwd=folder, check=True)
     result = subprocess.run([sys.executable, __file__, folder, *views], check=True, capture_output=True,

@@ -269,9 +269,44 @@ def field_queries(functions):
     return nested
 
 
+def called_queries(functions):
+    """Recursive queries that a straight-line caller asks, and the walks beside them.
+
+    A recursion can run loops of its own on each level, and the caller
+    can ask the same loops or a whole receiver walk directly. Return the
+    recursions and every other query that uses the link table.
+    """
+    root = functions[0]
+    if "walk" not in root or any(k in root for k in ("fold", "descent", "descent_query", "receiver_walk", "guarded_scan")):
+        return [], []
+    recursions = [f for f in functions[1:] if "descent_query" in f]
+    if not recursions:
+        return [], []
+    layout, keys = root.get("projected"), root.get("revision")
+    require(layout and not layout.get("others") and len(layout["observed"]) == 2 and keys is not None
+            and root["params"][:1] == [layout["id"]] and set(root["params"][1:]) == {5} and root["results"] == [1]
+            and root["walk"][0] == root["slots"][0] and root["walk"][1] != keys
+            and not any(k in f for f in functions for k in ("fold", "descent", "guarded_scan")),
+            "expected one caller of recursive receiver queries")
+    links = root["walk"][1]
+    require({keys, links} == {f["ordinal"] for f in layout["observed"] if "table" in f},
+            "expected distinct key and link tables")
+    walks = [f for f in functions[1:] if "walk" in f]
+    for f in walks:
+        require(f["params"] == [layout["id"], 5] and f["projected"]["id"] == layout["id"]
+                and f["results"] == [1] and f.get("revision") == keys and f["walk"] == [f["slots"][0], links],
+                "called query receiver or traversal mismatch")
+    require(all(f["descent_query"]["keys"] == keys and f["descent_query"]["links"] == links for f in recursions),
+            "recursive query must use the caller's tables")
+    return recursions, [f for f in walks if "descent_query" not in f]
+
+
 def nested_queries(functions):
     """The caller and recursive queries must share one fixed pair of tables."""
     root = functions[0]
+    recursions, _ = called_queries(functions)
+    if recursions:
+        return recursions
     if "receiver_walk" in root or "descent_query" in root:
         return field_queries(functions)
     nested = [f for f in functions[1:] if "fold" in f or "descent" in f]
@@ -455,7 +490,18 @@ class Capture:
                             return (f"W.{runner}({args}, {prefix}recursion(), "
                                     f"p{i}, {self.revision}n, {entry}, p{bound})")
                         if nested_queries(self.evidence["functions"]):
-                            if any("guarded_scan" in f or "receiver_walk" in f
+                            if called_queries(self.evidence["functions"])[0]:
+                                # The loops below a recursion are linked
+                                # first. The recursion then copies them.
+                                budgets = f"1n+S.rows(p{i}), 1n+S.rows(p{bound})"
+                                program = f"W.embedded({prefix}code(), {prefix}leaves(), {budgets})"
+                                if target["cursors"]:
+                                    # A receiver walk keeps its loop, as
+                                    # in its own statement.
+                                    return (f"W.walk_framed(W.embedded({program}, {prefix}queries(), {budgets}), "
+                                            f"{prefix}inputs({vals}), m, p{i}, {self.revision}n, {entry}, p{bound})")
+                                args = f"{program}, {prefix}inputs({vals}), m"
+                            elif any("guarded_scan" in f or "receiver_walk" in f
                                    for f in self.evidence["functions"]):
                                 program = (f"W.embedded({prefix}code(), {prefix}queries(), "
                                            f"1n+S.rows(p{i}), 1n+S.rows(p{bound}))")
