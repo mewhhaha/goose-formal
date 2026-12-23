@@ -247,6 +247,18 @@ def took(out: Maybe<&2,Value>, wide: Bool, +ls: W.Locals, +s: W.Stack, +state: W
     case Some{Other{Header{_,_}}} False{}: {==}
     case Some{Other{Word32{_}}} False{}: {==}
 
+def mutable(+r: Record, +at: Nat, +wide: Bool, +ls: W.Locals, +s: W.Stack, +state: W.State) ->
+  {W.load_field(W.field(writable(r),at),wide,ls,s,state) == taken(get(r,at),wide,ls,s,state) : W.Flow}:
+  %Equal.sym(W.Slot,W.field(writable(r),at),found(get(r,at)),looked(r,at)) :
+    {W.load_field(_,wide,ls,s,state) == taken(get(r,at),wide,ls,s,state) : W.Flow}
+  took(get(r,at),wide,ls,s,state)
+
+def immutable(+r: Record, +at: Nat, +wide: Bool, +ls: W.Locals, +s: W.Stack, +state: W.State) ->
+  {W.load_field(W.field(readonly(r),at),wide,ls,s,state) == taken(get(r,at),wide,ls,s,state) : W.Flow}:
+  %Equal.sym(W.Slot,W.field(readonly(r),at),found(get(r,at)),constant(r,at)) :
+    {W.load_field(_,wide,ls,s,state) == taken(get(r,at),wide,ls,s,state) : W.Flow}
+  took(get(r,at),wide,ls,s,state)
+
 # The actual step of the model for a load through a pointer to the
 # record in the machine state, or to a record that never changes. By find,
 # memory at the pointer holds the same number.
@@ -254,28 +266,28 @@ def current(+r: Record, wide: Bool, +ptr: Nat, +at: Nat, +old: W.Slot, +ls: W.Lo
   {W.step(read(wide),W.Push{W.Mutable{ptr,at,old},s},ls,W.Editing{sp,writable(r)},m) ==
    taken(get(r,at),wide,ls,s,W.Editing{sp,writable(r)}) : W.Flow}:
   match wide:
-    case True{}:
-      %Equal.sym(W.Slot,W.field(writable(r),at),found(get(r,at)),looked(r,at)) :
-        {W.load_field(_,True{},ls,s,W.Editing{sp,writable(r)}) ==
-         taken(get(r,at),True{},ls,s,W.Editing{sp,writable(r)}) : W.Flow}
-      took(get(r,at),True{},ls,s,W.Editing{sp,writable(r)})
-    case False{}:
-      %Equal.sym(W.Slot,W.field(writable(r),at),found(get(r,at)),looked(r,at)) :
-        {W.load_field(_,False{},ls,s,W.Editing{sp,writable(r)}) ==
-         taken(get(r,at),False{},ls,s,W.Editing{sp,writable(r)}) : W.Flow}
-      took(get(r,at),False{},ls,s,W.Editing{sp,writable(r)})
+    case True{}: mutable(r,at,True{},ls,s,W.Editing{sp,writable(r)})
+    case False{}: mutable(r,at,False{},ls,s,W.Editing{sp,writable(r)})
 
 def fixed(+r: Record, wide: Bool, +ptr: Nat, +at: Nat, +ls: W.Locals, +s: W.Stack, +state: W.State, +m: Nat) ->
   {W.step(read(wide),W.Push{W.Record{ptr,at,readonly(r)},s},ls,state,m) == taken(get(r,at),wide,ls,s,state) : W.Flow}:
   match wide:
-    case True{}:
-      %Equal.sym(W.Slot,W.field(readonly(r),at),found(get(r,at)),constant(r,at)) :
-        {W.load_field(_,True{},ls,s,state) == taken(get(r,at),True{},ls,s,state) : W.Flow}
-      took(get(r,at),True{},ls,s,state)
-    case False{}:
-      %Equal.sym(W.Slot,W.field(readonly(r),at),found(get(r,at)),constant(r,at)) :
-        {W.load_field(_,False{},ls,s,state) == taken(get(r,at),False{},ls,s,state) : W.Flow}
-      took(get(r,at),False{},ls,s,state)
+    case True{}: immutable(r,at,True{},ls,s,state)
+    case False{}: immutable(r,at,False{},ls,s,state)
+
+# The same loads with a static offset in the instruction. The address is
+# the sum of the pointer and that offset.
+def current_field(+r: Record, +wide: Bool, +off: W.Immediate, +ptr: Nat, +at: Nat, +old: W.Slot, +ls: W.Locals,
+                  +s: W.Stack, +sp: W.Slot, +m: Nat) ->
+  {W.step(W.LoadField{wide,off},W.Push{W.Mutable{ptr,at,old},s},ls,W.Editing{sp,writable(r)},m) ==
+   taken(get(r,Nat.add(at,W.number(off))),wide,ls,s,W.Editing{sp,writable(r)}) : W.Flow}:
+  mutable(r,Nat.add(at,W.number(off)),wide,ls,s,W.Editing{sp,writable(r)})
+
+def fixed_field(+r: Record, +wide: Bool, +off: W.Immediate, +ptr: Nat, +at: Nat, +ls: W.Locals, +s: W.Stack,
+                +state: W.State, +m: Nat) ->
+  {W.step(W.LoadField{wide,off},W.Push{W.Record{ptr,at,readonly(r)},s},ls,state,m) ==
+   taken(get(r,Nat.add(at,W.number(off))),wide,ls,s,state) : W.Flow}:
+  immutable(r,Nat.add(at,W.number(off)),wide,ls,s,state)
 
 # A store has to hit the first byte of a field with a number of the same
 # width. The model refuses everything else.
@@ -747,3 +759,31 @@ def write(+r: Record, v: Scalar, +at: Nat, +ptr: Nat, +old: W.Slot, +ls: W.Local
     case Ones{+x}: wrote(r,Ones{x},at,ls,s,sp)
     case Small{+x}: wrote(r,Small{x},at,ls,s,sp)
     case Flag{+b}: wrote(r,Flag{b},at,ls,s,sp)
+
+# The same stores with a static offset. An offset of eight has its own
+# instruction for words.
+def WriteField(+r: Record, +v: Scalar, +off: W.Immediate, +at: Nat, +ptr: Nat, +old: W.Slot, +ls: W.Locals, +s: W.Stack,
+               +sp: W.Slot, +m: Nat) -> Type:
+  {W.step(W.StoreField{wide(v),off},W.Push{scalar(v),W.Push{W.Mutable{ptr,at,old},s}},ls,W.Editing{sp,writable(r)},m) ==
+   flow(change(r,Nat.add(at,W.number(off)),v),ls,s,sp) : W.Flow}
+
+def write_field(+r: Record, v: Scalar, +off: W.Immediate, +at: Nat, +ptr: Nat, +old: W.Slot, +ls: W.Locals, +s: W.Stack,
+                +sp: W.Slot, +m: Nat) -> WriteField(r,v,off,at,ptr,old,ls,s,sp,m):
+  match v:
+    case Long{+x}: wrote(r,Long{x},Nat.add(at,W.number(off)),ls,s,sp)
+    case Ones{+x}: wrote(r,Ones{x},Nat.add(at,W.number(off)),ls,s,sp)
+    case Small{+x}: wrote(r,Small{x},Nat.add(at,W.number(off)),ls,s,sp)
+    case Flag{+b}: wrote(r,Flag{b},Nat.add(at,W.number(off)),ls,s,sp)
+
+def WriteNext(+r: Record, +v: Scalar, +at: Nat, +ptr: Nat, +old: W.Slot, +ls: W.Locals, +s: W.Stack, +sp: W.Slot,
+              +m: Nat) -> Type:
+  {W.step(W.StoreNext64{},W.Push{scalar(v),W.Push{W.Mutable{ptr,at,old},s}},ls,W.Editing{sp,writable(r)},m) ==
+   flow(change(r,Nat.add(at,8n),v),ls,s,sp) : W.Flow}
+
+def write_next(+r: Record, v: Scalar, +word: {wide(v) == True{} : Bool}, +at: Nat, +ptr: Nat, +old: W.Slot, +ls: W.Locals,
+               +s: W.Stack, +sp: W.Slot, +m: Nat) -> WriteNext(r,v,at,ptr,old,ls,s,sp,m):
+  match v:
+    case Long{+x}: wrote(r,Long{x},Nat.add(at,8n),ls,s,sp)
+    case Ones{+x}: wrote(r,Ones{x},Nat.add(at,8n),ls,s,sp)
+    case Small{+x}: Empty.absurd(WriteNext(r,Small{x},at,ptr,old,ls,s,sp,m),F.no(word))
+    case Flag{+b}: Empty.absurd(WriteNext(r,Flag{b},at,ptr,old,ls,s,sp,m),F.no(word))
