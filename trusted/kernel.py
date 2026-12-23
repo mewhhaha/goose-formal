@@ -3326,6 +3326,8 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                 runner = f"(Wasm_3a_span Target_3a_code +{slots} x{m} {nat(walk)})"
             else:
                 raise ValueError("invalid loop bound in Wasm execution statement")
+        elif len(signature.get("keyed") or ()) > 4:
+            runner = f"(Wasm_3a_run__steady Target_3a_code +{slots} x{m})"
         else:
             runner = f"(Wasm_3a_run Target_3a_code {slots} x{m})"
             if inner := [f for f in map(nested_field, records) if f]:

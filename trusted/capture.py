@@ -817,6 +817,10 @@ class Capture:
         if self.evidence["functions"][0].get("float_frame"):
             require(bound is None, "unexpected walk beside the bytes of a floating-point value")
             return f"W.write_values({args})" if self.writer else f"W.run_values({args})"
+        if self.keyed is not None and len(self.keyed) > 4:
+            # Too long to check in one run. The proof splits it into stages.
+            require(bound is None, "unexpected walk in an update of several tables")
+            return f"W.run_steady({args})"
         return f"W.walk({args}, p{bound})" if bound is not None else f"W.run({args})"
 
     def rows_json(self):
