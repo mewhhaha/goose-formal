@@ -447,7 +447,7 @@ class Checked:
             return "name", token
         if k == 18:
             # The type checker inserts dereferences for borrowed records.
-            if (n["integer"] == 49 and n["flags"] & (1 << 34) and self.nodes[left]["kind"] == 17
+            if (n["integer"] == 49 and n["flags"] & (1 << 34) and self.nodes[left]["kind"] in (17, 21)
                     and n["token"] == self.nodes[left]["token"]):
                 return self.shape(left)
             if n["integer"] == 49 and token[1] == "[" and self.nodes[left]["kind"] == 22:

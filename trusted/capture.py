@@ -168,6 +168,26 @@ def projected_records(function):
     return [record, *record.get("others", [])] if record else []
 
 
+def nested_field(record):
+    """The one embedded record updated through a parent, if there is one."""
+    inner = [f for f in record["observed"] if "record" in f]
+    if not inner:
+        return None
+    require(len(record["observed"]) == 1 and not record["name"].startswith("const ")
+            and inner[0]["record"]["observed"]
+            and all("table" not in f and "record" not in f for f in inner[0]["record"]["observed"]),
+            "an embedded record update must be its parent's only observation")
+    return inner[0]
+
+
+def leaves(record):
+    """Each input is one scalar or table. Offsets are relative to the parent."""
+    inner = nested_field(record)
+    if inner is None:
+        return record["observed"]
+    return [{**f, "offset": inner["offset"] + f["offset"]} for f in inner["record"]["observed"]]
+
+
 def record_output(function):
     candidates = [i for i, record in enumerate(projected_records(function))
                   if not record["name"].startswith("const ")]
@@ -273,11 +293,13 @@ class Capture:
 
     def record_input(self, layout, first):
         record = "S.blank()"
-        for i, field in reversed(list(enumerate(layout["observed"], first))):
+        for i, field in reversed(list(enumerate(leaves(layout), first))):
             tag = ("buffer" if self.emission and self.emission["code"] == field["ordinal"] else
                    "view" if field.get("table", {}).get("row") == 6 else
                    "table" if "table" in field else "bit" if field["type"] == 1 else "word")
             record = f"S.put({field['ordinal']}n, S.{tag}(p{i}), {record})"
+        if inner := nested_field(layout):
+            record = f"S.put({inner['ordinal']}n, {record}, S.blank())"
         return record
 
     def machine(self, prefix, vals, target):
@@ -342,6 +364,9 @@ class Capture:
             return f"W.grow{8 * self.writer['growth']}({args})"
         if "span" in self.evidence["functions"][0]:
             return f"W.span({args}, {bound}n)"
+        if self.embedded:
+            require(bound is None, "unexpected walk in an embedded record update")
+            return f"S.put({self.embedded['ordinal']}n, W.run({args}), S.blank())"
         return f"W.walk({args}, p{bound})" if bound is not None else f"W.run({args})"
 
     def rows_json(self):
@@ -427,13 +452,17 @@ class Capture:
             for f in self.fields)
 
     @property
+    def embedded(self):
+        return next((f for f in map(nested_field, self.records) if f), None)
+
+    @property
     def record_pointers(self):
         count = 3 if self.link == "cells" else len(self.records) or int(bool(self.reference or self.offset_ref))
         return ["record" if not i else f"record{i}" for i in range(count)]
 
     @property
     def fields(self):
-        return [field for record in self.records for field in record["observed"]]
+        return [field for record in self.records for field in leaves(record)]
 
     @property
     def tables(self):
@@ -480,7 +509,7 @@ class Capture:
         for index, layout in enumerate(self.records):
             record = self.record_input(layout, first)
             env = f"G.Bind{{{index}n, {record}, {env}}}"
-            first += len(layout["observed"])
+            first += len(leaves(layout))
         ordinary = len(self.parameters) - len(self.globals)
         for i, ty in enumerate(self.parameters):
             if i >= ordinary:
@@ -805,6 +834,43 @@ class Projection:
         require(binding["type"] == ref["name"] and n["type_id"] == ref["id"],
                 "wrong reference binding")
         return binding["slot"], ref
+
+    def embedded_record(self, n, scope):
+        """Reborrow one ordinary record stored inside an exclusive parent."""
+        token = self.record(n)
+        member = row(self.nodes, n["left"])
+        ref = row(self.types, n["type_id"])
+        require(n["kind"] == 18 and n["integer"] == 49 and n["flags"] & (1 << 34)
+                and n["coerced_type"] == n["captures"] == n["symbol"] == -1
+                and all(n[k] == -1 for k in ("right", "third", "first"))
+                and ref["kind"] == 7 and ref["flags"] == ref["storage"] == 0 and ref["size"] == 4
+                and member["kind"] == 21 and member["token"] == n["token"]
+                and member["type_id"] == ref["element"]
+                and member["coerced_type"] == member["captures"] == -1
+                and self.record(member) == token, "expected an implicit borrow of an embedded record")
+        deref = row(self.nodes, member["left"])
+        self.record(deref)
+        require(deref["kind"] == 18 and deref["integer"] == 23
+                and deref["coerced_type"] == -1, "expected implicit dereference")
+        slot, parent = self.ref_name(row(self.nodes, deref["left"]), scope)
+        require("observed" in parent and "frame_offsets" not in parent
+                and row(self.types, parent["id"])["flags"] == 0,
+                "expected an embedded field of an exclusive ordinary record")
+        field = row(self.nodes, member["symbol"])
+        require(deref["type_id"] == parent["element"] and field["id"] in parent["fields"]
+                and self.record(field)["text"] == token["text"]
+                and field["type_id"] == member["type_id"], "field does not belong to reference")
+        ordinal = parent["fields"].index(field["id"])
+        inner = self.record_reference(ref["id"])
+        require(inner["element"] != parent["element"] and "frame_offsets" not in inner
+                and inner["bytes"] == parent["sizes"][ordinal], "wrong embedded record layout")
+        self.components[ref["id"]] = ref
+        self.components[ref["element"]] = row(self.types, ref["element"])
+        if not any(f["ordinal"] == ordinal for f in parent["observed"]):
+            parent["observed"].append({"ordinal": ordinal, "type": field["type_id"], "name": token["text"],
+                                       "offset": field["integer"], "record": inner})
+            parent["observed"].sort(key=lambda f: f["ordinal"])
+        return slot, ordinal, inner
 
     def member(self, n, scope, indexed=False):
         token = self.record(n)
@@ -2330,12 +2396,20 @@ class Projection:
                     and not callee.get("link"), "expected a record update call")
             args = list(chain(self.nodes, n["first"]))
             owner = record_output(callee)
-            actual, _ = self.ref_name(args[owner], scope)
+            inner = None
+            if args[owner]["kind"] == 18:
+                actual, inner, _ = self.embedded_record(args[owner], scope)
+                require(callee.get("revision") is None, "expected scalar updates of an embedded record")
+            else:
+                actual, _ = self.ref_name(args[owner], scope)
             require(actual == slot, "update must reborrow the same receiver")
             for i, arg in enumerate(args[:len(projected_records(callee))]):
                 require(i == owner or self.ref_name(arg, scope)[0] != actual,
                         "update aliases another argument")
             self.edits.setdefault(slot, set()).add(callee.get("revision"))
+            if inner is not None:
+                # Put the callee's record back. The parent keeps every other field.
+                return f"G.Update{{{slot}n, {inner}n, {call}}}"
             return call
         require(n["kind"] == 36 and n["integer"] == token["kind"], "expected a record update")
         field = row(self.nodes, n["left"])
@@ -4826,6 +4900,14 @@ class Projection:
                         "different output fields in writer branches")
                 values.append(term if prior is None else f"G.Name{{{prior}n}}")
                 continue
+            if a["kind"] == 18:
+                # Only the callee's written record can come from inside a parent.
+                require(effect and not results and target.get("projected") and pos == record_output(target),
+                        "expected an exclusive embedded record update")
+                slot, ordinal, actual = self.embedded_record(a, scope)
+                require(actual["id"] == expected["id"], "reference type mismatch")
+                values.append(f"G.Member{{{slot}n, {ordinal}n}}")
+                continue
             slot, actual = self.ref_name(a, scope)
             if actual["id"] != expected["id"]:
                 given, formal = (row(self.types, ref["id"]) for ref in (actual, expected))
@@ -5368,6 +5450,8 @@ class Projection:
         if k == 45 and ty == 2 and n["flags"] & 512:
             require(row(nodes, n["left"])["type_id"] == 6, "expected u8 as! i8")
             return "G.WrapI8{" + term(n["left"]) + "}"
+        if k == 45 and ty == 5 and n["flags"] & 512 and row(nodes, n["left"])["type_id"] == 5:
+            return term(n["left"])  # An i64 cast to itself keeps every bit.
         if k == 45 and ty in (3, 4, 5) and n["flags"] & 512:
             require(row(nodes, n["left"])["type_id"] == ty + 4, "expected same-width unsigned source")
             tag = "G.WrapI16{" if ty == 3 else f"G.Reinterpret{{{TYPES[ty][3]}n, "
@@ -5491,7 +5575,7 @@ def capture_root(ir, root, *, specialization=False, separate_masks=False):
         evidence["constants"] = project.constants
     parameters = [12, 5, *fn["params"][1:]] if fn["reference"] else fn["params"]
     if records := projected_records(fn):
-        fields = [f["type"] for record in records for f in record["observed"]]
+        fields = [f["type"] for record in records for f in leaves(record)]
         parameters = fields + fn["params"][len(records):]
         if fn.get("link") == "cells":
             parameters = fields + [5, 5, 5]

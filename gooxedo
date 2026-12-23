@@ -62,6 +62,8 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "CacheProgram.bend",
                      "CacheSteps.bend",
                      "CacheInline.bend",
+                     "HashWords.bend",
+                     "HashFrame.bend",
                      "FieldAgreement.bend", "QueryAgreement.bend",
                      "SizeClass.bend", "SizePlan.bend", "SizeVisit.bend", "SizeMemo.bend", "SizeRoot.bend",
                      "SizeStart.bend", "SizeDecision.bend", "SizeQuery.bend", "SizeSource.bend", "SizeFrame.bend",

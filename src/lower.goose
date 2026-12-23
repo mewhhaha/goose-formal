@@ -420,6 +420,56 @@ fn record_local(c: Context, arg: Node) -> i64 {
     return -1;
 }
 
+// A record stored inside another one. The checker borrows it implicitly.
+fn embedded(ir: IR, arg: Node) -> bool {
+    arg.kind == N_UNARY && arg.integer == 49 && arg.coerced < 0 && arg.left >= 0 && projected(ir, arg.ty) &&
+    ir.types[arg.ty].flags == 0 && ir.nodes[arg.left].kind == N_MEMBER
+}
+
+fn embedded_record(c: Context, arg: Node, work: Work&) -> i64, i64 {
+    let ir = c.ir;
+    let field = ir.nodes[arg.left];
+    if !embedded(ir, arg) || field.left < 0 || field.coerced >= 0 || field.ty != ir.types[arg.ty].element {
+        reject(ir, arg, "expected an embedded record");
+    }
+    let base = ir.nodes[field.left];
+    if base.kind != N_UNARY || base.integer != 23 || base.coerced >= 0 || base.left < 0 {
+        reject(ir, arg, "expected dereferenced record");
+    }
+    let owner = ir.nodes[base.left];
+    let slot = record_local(c, owner);
+    let parent = ir.types[base.ty];
+    if base.ty != ir.types[owner.ty].element || ir.types[owner.ty].flags != 0 ||
+       (ir.nodes[parent.declaration].flags & F_ROOT) != 0 || base.ty == field.ty {
+        reject(ir, arg, "expected a field of an exclusive ordinary record");
+    }
+    var ordinal = 0;
+    var id = parent.first;
+    while id >= 0 {
+        if field.symbol == id && ir.nodes[id].kind == N_FIELD && ir.nodes[id].ty == field.ty {
+            work.fields.push(id);
+            work.memory = true;
+            return slot, ordinal;
+        }
+        ordinal += 1;
+        id = ir.nodes[id].next;
+    }
+    reject(ir, arg, "field outside the borrowed record");
+    return -1, -1;
+}
+
+// Restoring the callee's result makes the next parent version. Its
+// binding matches an ordinary field update, not a direct call.
+fn refreshes(ir: IR, id: i64) -> bool {
+    if !effect_call(ir, id) { return false; }
+    var arg = ir.nodes[id].first;
+    while arg >= 0 {
+        if embedded(ir, ir.nodes[arg]) { return false; }
+        arg = ir.nodes[arg].next;
+    }
+    return true;
+}
+
 fn member(c: Context, n: Node, work: Work&, table: bool = false) -> i64, i64 {
     let ir = c.ir;
     if n.kind != N_MEMBER || c.function.first < 0 || n.left < 0 { reject(ir, n, "expected record member"); }
@@ -1244,6 +1294,8 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         } else { reject(ir, n, "unsupported conversion to unsigned"); }
     } else if n.kind == N_CAST && n.ty == I8 && ir.nodes[n.left].ty == U8 && (n.flags & F_WRAPPING_CAST) != 0 {
         out.append("S.wrap_i8("); expr(c, n.left, work, out); out.push(')');
+    } else if n.kind == N_CAST && n.ty == I64 && ir.nodes[n.left].ty == I64 && (n.flags & F_WRAPPING_CAST) != 0 {
+        expr(c, n.left, work, out);
     } else if n.kind == N_CAST && n.ty >= I16 && n.ty <= I64 &&
               ir.nodes[n.left].ty == n.ty + 4 && (n.flags & F_WRAPPING_CAST) != 0 {
         if n.ty == I16 { out.append("S.wrap_i16("); }
@@ -1462,6 +1514,9 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                         reject(ir, n, "expected reborrow of the exclusive reference");
                     }
                     out.append(str("v", c.cell));
+                } else if mutates && edits(ir, f) && embedded(ir, ir.nodes[arg_id]) {
+                    let slot, key = embedded_record(c, ir.nodes[arg_id], work);
+                    out.append(str("S.member(v", slot, ", ", key, "n)"));
                 } else if projected(ir, ir.nodes[param_id].ty) {
                     out.append(str("v", record_local(c, ir.nodes[arg_id])));
                 } else if arg_id == guarded {
@@ -1765,7 +1820,7 @@ recursive fn edit(c: Context, id: i64, work: Work&, out: u8[>..]&) {
         while item >= 0 {
             let action = ir.nodes[item];
             if action.next >= 0 {
-                let refresh = column_assignment(ir, action) || effect_call(ir, item);
+                let refresh = column_assignment(ir, action) || refreshes(ir, item);
                 out.append(if refresh { "S.chain(" } else { "S.bind(" });
             }
             edit(c, item, work, out);
@@ -1782,15 +1837,22 @@ recursive fn edit(c: Context, id: i64, work: Work&, out: u8[>..]&) {
         if output < 0 { reject(ir, n, "expected a record update call"); }
         var arg = n.first;
         var position = 0;
+        var inner = -1;
         while arg >= 0 && projected(ir, ir.nodes[arg].ty) {
-            if (record_local(c, ir.nodes[arg]) == c.cell) != (position == output) {
+            var owner = -1;
+            if position == output && embedded(ir, ir.nodes[arg]) {
+                owner, inner = embedded_record(c, ir.nodes[arg], work);
+            } else { owner = record_local(c, ir.nodes[arg]); }
+            if (owner == c.cell) != (position == output) {
                 reject(ir, n, "update must reborrow only the selected receiver");
             }
             arg = ir.nodes[arg].next;
             position++;
         }
         if position <= output { reject(ir, n, "missing reborrowed argument"); }
+        if inner >= 0 { out.append("S.update("); }
         expr(c, id, work, out, true);
+        if inner >= 0 { out.append(str(", v", c.cell, ", ", inner, "n)")); }
     } else if column_assignment(ir, n) {
         edit_column(c, n, work, out);
     } else if n.kind == N_ASSIGN && n.left >= 0 && ir.nodes[n.left].kind == N_MEMBER {
@@ -3958,7 +4020,7 @@ fn returning_edits(c: Context, branch: Node, work: Work&, out: u8[>..]&) {
         let n = ir.nodes[id];
         let last = ir.nodes[n.next].next < 0;
         if !last {
-            let refresh = column_assignment(ir, n) || effect_call(ir, id);
+            let refresh = column_assignment(ir, n) || refreshes(ir, id);
             out.append(if refresh { "S.chain(" } else { "S.bind(" });
         }
         edit(c, id, work, out);
@@ -4042,7 +4104,7 @@ fn computed_edits(ir: IR, f: Node, first: i64, bs: Binding[>..]&, cell: i64,
             out.append(str(", +v", bs.len, " => "));
             bs.push(next);
         } else {
-            let refresh = column_assignment(ir, n) || effect_call(ir, id);
+            let refresh = column_assignment(ir, n) || refreshes(ir, id);
             out.append(if refresh { "S.chain(" } else { "S.bind(" });
             edit(c, id, work, out);
             out.append(str(", +v", cell, " => "));
@@ -5608,6 +5670,46 @@ fn lower(ir: IR, target: i64, selected: const u8[:], out: u8[>..]&) {
     emit_graph(ir, root, flags, observed, out);
 }
 
+// Parameter order follows the declaration, including when different
+// callees use different subsets of the fields. An embedded record
+// contributes its own fields in place.
+recursive fn record_inputs(ir: IR, ty: i64, fields: const i64[:], byte_field: i64, memory: bool,
+                           first: i64, out: u8[>..]&, args: u8[>..]&) -> i64 {
+    var i = first;
+    var close = 0;
+    var ordinal = 0;
+    var id = ir.types[ty].first;
+    while id >= 0 {
+        var used = false;
+        for referenced in fields { if referenced == id { used = true; } }
+        let field = ir.nodes[id];
+        if used {
+            args.append(str("S.put(", ordinal, "n, "));
+            if ir.types[field.ty].kind == 8 {
+                i = record_inputs(ir, field.ty, fields, byte_field, memory, i, out, args);
+            } else {
+                if i != 0 { out.append(", "); }
+                let row = row_type(ir, field.ty);
+                let kind = if row == U8 { "List<&2, Nat>" }
+                           else if row >= 0 { "List<&2, List<&2, Nat>>" }
+                           else { bend_type(field.ty, memory) };
+                out.append(str("+p", i, ": ", kind));
+                let convert = if id == byte_field { "buffer" } else if row == U8 { "view" } else if row >= 0 { "table" }
+                              else if field.ty == BOOL { "bit" } else { "word" };
+                args.append(str("S.", convert, "(p", i, ")"));
+                i += 1;
+            }
+            args.append(", ");
+            close += 1;
+        }
+        id = field.next;
+        ordinal += 1;
+    }
+    args.append("S.blank()");
+    for k in close { args.push(')'); }
+    return i;
+}
+
 fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8[>..]&) {
     let f = ir.nodes[root];
     var defs: Definition[>..] = [];
@@ -5668,32 +5770,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
         let ty = ir.nodes[id].ty;
         if id != f.first { args.append(", "); }
         if projected(ir, ty) {
-            let start = i;
-            // Parameter order follows the declaration, including when
-            // different callees use different subsets of the fields.
-            var field_id = ir.types[ir.types[ty].element].first;
-            var ordinal = 0;
-            while field_id >= 0 {
-                var used = false;
-                for referenced in fields { if referenced == field_id { used = true; } }
-                let field = ir.nodes[field_id];
-                if used {
-                    if i != 0 { out.append(", "); }
-                    let row = row_type(ir, field.ty);
-                    let kind = if row == U8 { "List<&2, Nat>" }
-                               else if row >= 0 { "List<&2, List<&2, Nat>>" }
-                               else { bend_type(field.ty, memory) };
-                    out.append(str("+p", i, ": ", kind));
-                    let convert = if field_id == byte_field { "buffer" } else if row == U8 { "view" } else if row >= 0 { "table" }
-                                  else if field.ty == BOOL { "bit" } else { "word" };
-                    args.append(str("S.put(", ordinal, "n, S.", convert, "(p", i, "), "));
-                    i += 1;
-                }
-                field_id = field.next;
-                ordinal += 1;
-            }
-            args.append("S.blank()");
-            for k in i - start { args.push(')'); }
+            i = record_inputs(ir, ir.types[ty].element, fields, byte_field, memory, i, out, args);
             id = ir.nodes[id].next;
             continue;
         }

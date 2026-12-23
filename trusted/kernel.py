@@ -9,7 +9,7 @@ import shutil
 import subprocess
 
 from . import reference
-from .capture import TYPES, nested_queries, search_parameter, walk_parameter
+from .capture import TYPES, leaves, nested_field, nested_queries, search_parameter, walk_parameter
 from .contracts import read_contracts, render, return_value
 from .layout import aggregate_loops, audit_layout, describe
 
@@ -646,6 +646,31 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
     return layout
 
 
+def embedded_record(capture, parent, ordinal, components, nodes, tokens):
+    """Rebuild the layout of a record stored in a field of an exclusive parent."""
+    field = nodes[parent["fields"][ordinal]]
+    item = components[field["type_id"]]
+    saved, = [f["record"] for f in parent["observed"] if f["ordinal"] == ordinal]
+    ref = components[saved["id"]]
+    decl = nodes[item["declaration"]]
+    borrows = [n for n in nodes.values() if n["kind"] == 18 and n["integer"] == 49
+               and nodes[n["left"]]["kind"] == 21 and nodes[n["left"]]["symbol"] == field["id"]]
+    used = [n for n in nodes.values() if n["kind"] == 21 and n["symbol"] == field["id"]]
+    if (item["flags"] or item["storage"] or decl["kind"] != 5 or decl["type_id"] != item["id"]
+            or decl["first"] != item["first"] or decl["flags"] & (1 << 43) or "frame_offsets" in parent
+            or item["id"] == parent["element"] or parent["name"].startswith("const ")
+            or tuple(ref[k] for k in ("kind", "element", "size", "flags", "storage")) != (7, item["id"], 4, 0, 0)
+            or saved["element"] != item["id"] or saved["declaration"] != decl["id"]
+            or saved["name"] != tokens[decl["token"]] + "&"
+            or saved["bytes"] != item["size"] or item["size"] != parent["sizes"][ordinal]
+            or len(borrows) != len(used) or any(n["type_id"] != ref["id"] for n in borrows)):
+        raise ValueError("invalid embedded record")
+    observed = projected_fields(capture, saved)
+    if not observed or any(f["type"] not in TYPES for f in observed):
+        raise ValueError("expected scalar fields of an embedded record")
+    return {**saved, "observed": observed}
+
+
 def projected_fields(capture, record):
     """Check all field extents and rebuild the ordered set of member reads."""
     nodes = {n["id"]: n for n in capture["nodes"]}
@@ -678,7 +703,9 @@ def projected_fields(capture, record):
         if field in used:
             ty = node["type_id"]
             info = {"ordinal": i, "offset": offset, "type": ty, "name": tokens[node["token"]]}
-            if ty not in TYPES:
+            if ty not in TYPES and components[ty]["kind"] == 8:
+                info["record"] = embedded_record(capture, record, i, components, nodes, tokens)
+            elif ty not in TYPES:
                 writable = capture["functions"][0].get("link") == "chain"
                 revision = capture["functions"][0].get("revision") == i
                 owners = set()
@@ -783,6 +810,7 @@ def audit_inputs(kernel, signature, capture, function, target):
         raise ValueError("invalid list update profile")
     fields = []
     groups = []
+    embedded = []
     memory = capture["uses_memory"]
     params = root["params"]
     if ref:
@@ -803,7 +831,14 @@ def audit_inputs(kernel, signature, capture, function, target):
                 or any("others" in r for r in records[1:])):
             raise ValueError("invalid projected record argument")
         for layout in records:
-            observed = projected_fields(capture, layout)
+            projected_fields(capture, layout)
+            inner = nested_field(layout)
+            if inner and (root["results"] or link or revision is not None or root.get("emission")
+                          or root.get("guarded_push") or "walk" in root
+                          or receiver not in (None, len(groups))):
+                raise ValueError("an embedded record requires a scalar update")
+            observed = leaves(layout)
+            embedded.append(inner)
             groups.append((len(fields), observed))
             fields.extend(observed)
         params = [field["type"] for field in fields] + params[len(records):]
@@ -1059,6 +1094,9 @@ def audit_inputs(kernel, signature, capture, function, target):
                 cells = constructor("Wasm_3a_Cell", offset, slot, cells)
             else:
                 cells = constructor("Wasm_3a_Entry", offset, ordinal, slot, cells)
+        if embedded[position]:
+            key = nat(embedded[position]["ordinal"], 8191)
+            value = f"(Semantics_3a_put {key} {value} Semantics_3a_blank)"
         env = constructor("Goose_3a_Bind", nat(position), value, env)
         shape = "Mutable" if mutable else "Record"
         address = constructor("Wasm_3a_" + shape, f"x{record + position}", nat(0), cells)
@@ -1209,7 +1247,7 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
     answer_tag = ".Some" if predicate else ".Semantics_3a_Good"
     first = signature.get("projected")
     records = [first, *first.get("others", [])] if first else []
-    fields = [f for r in records for f in r["observed"]]
+    fields = [f for r in records for f in leaves(r)]
     tables = {i: f["table"] for i, f in enumerate(fields) if "table" in f}
     slices = dict(signature.get("integer_slices", []))
     formals = ["(List -.Q2 -Nat)" if i == 1 and signature.get("row_argument") else
@@ -1392,6 +1430,11 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                 raise ValueError("invalid loop bound in Wasm execution statement")
         else:
             runner = f"(Wasm_3a_run Target_3a_code {slots} x{m})"
+            if inner := [f for f in map(nested_field, records) if f]:
+                # The machine only sees the embedded cells. The other
+                # fields of the parent have no writable address at all.
+                key = nat(inner[0]["ordinal"], 8191)
+                runner = f"(Semantics_3a_put {key} {runner} Semantics_3a_blank)"
         expected["Target_3a_execution"] = (bind(inputs)
             + f"{{{runner} == {evaluate(m)} : Semantics_3a_Value}}")
         expected["Target_3a_compiled"] = transfer(inputs, runner, True)
