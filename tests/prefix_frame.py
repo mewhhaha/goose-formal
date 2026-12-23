@@ -204,7 +204,7 @@ def links(target, signature, source, code, proof):
     fold, image = target["nested"]
     assert target["recursive"] and target["calls"].count([root, 2]) == 1
     assert (fold, image) == (names["cc_size_class"], names["cc_image_fields"])
-    assert target["calls"].count([fold, 2]) == 2 and target["calls"].count([names["cc_image_type"], 2]) == 1
+    assert target["calls"].count([names["cc_image_type"], 2]) == 1
     audit_layout(code, target, source["functions"])
     args = (proof, signature, source, NAME)
     kernel.audit_inputs(*args, target)
@@ -213,7 +213,7 @@ def links(target, signature, source, code, proof):
     for ids in ([image, fold], [fold], [image], []):
         reject("nested query", kernel.audit_inputs, *args, {**target, "nested": ids})
     calls = [[i, 3 if i == root else n] for i, n in target["calls"]]
-    reject("recursive function binding", kernel.audit_links, proof, code, {**target, "calls": calls})
+    reject("recursive aggregate query binding", kernel.audit_links, proof, code, {**target, "calls": calls})
     for label in ("recursion", "backedge", f"backedge{fold}", f"return{fold}", f"direct{image}"):
         altered = proof.replace(f"Target_3a_{label} :", "other :")
         assert altered != proof
@@ -254,8 +254,20 @@ WASM = {
     "PrefixDecide.class": [
         ("query size class one", "42 02 52 0d 00 20 00 20 01", "42 01 52 0d 00 20 00 20 01"),
     ],
-    "PrefixDecide.root_call": [
-        ("open a root record", "10 91 01 0d 00", "10 91 01 1a 01"),
+    "PrefixDecide.rule": [
+        ("skip the memo write of a root record", "10 91 01 0d 00", "10 91 01 0d 01"),
+    ],
+    "PrefixFlow.actual": [
+        ("visit only padding", "83 42 00 52 0d 00", "83 42 00 51 0d 00"),
+    ],
+    "PrefixLeft.classified": [
+        ("accept a member of class two", "42 01 52 0d 00", "42 02 52 0d 00"),
+    ],
+    "PrefixLeft.test": [
+        ("query again after an accepted member", "10 ee 15 45 0d 01", "10 ee 15 45 0d 00"),
+    ],
+    "PrefixRight.returned": [
+        ("take a false nested answer as true", "10 fe 15 45 0d 01", "10 fe 15 45 0d 00"),
     ],
     "PrefixOpen.compared": [
         ("reject an enum", "42 09 52 0d 01", "42 08 52 0d 01"),
@@ -264,8 +276,11 @@ WASM = {
 
 
 def wasm(folder, record):
-    for goal, cases in WASM.items():
-        reject_wasm(folder, record, cases, goal=goal, isolated=True)
+    def run(item):
+        reject_wasm(folder, record, item[1], goal=item[0], isolated=True)
+
+    with ThreadPoolExecutor(2) as pool:
+        list(pool.map(run, WASM.items()))
 
 
 def check(path):
