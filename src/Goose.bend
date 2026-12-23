@@ -498,28 +498,29 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
 # to find any expansion, False to find only those needing a scope.
 # While is a primitive of execute. Search its children too, including
 # call frames where an iteration can use a caller's borrowed slice.
-def needs_expansion(e: Expr, +fixed: Bool) -> Bool:
+def expands(e: Expr, +fixed: Bool, +tables: Bool) -> Bool:
   match e:
     case SearchVia{record, field, key, narrow, target, other, column, small, wanted, start}:
-      needs_expansion(start,fixed)
+      expands(start,fixed,tables)
     case Search{record, field, key, narrow, column, small, wanted, start}:
-      needs_expansion(start,fixed)
+      expands(start,fixed,tables)
     case LinkedRows{record, field, key, narrow, column, small, target, other, start}:
-      needs_expansion(start,fixed)
+      expands(start,fixed,tables)
     case GuardedRows{record, field, key, narrow, column, small, target, other, test, start}:
-      needs_expansion(start,fixed)
+      expands(start,fixed,tables)
     case Chain{record, field, key, narrow, gate, start}:
-      needs_expansion(start,fixed)
+      expands(start,fixed,tables)
     case Follow{record, field, key, narrow, gate, start}:
-      needs_expansion(start,fixed)
+      expands(start,fixed,tables)
     case Walk{record, field, slot, test, stop, found, step, finish}:
-      True{}
+      Bool.or(tables,Bool.or(expands(test,fixed,tables),Bool.or(expands(stop,fixed,tables),
+        Bool.or(expands(found,fixed,tables),Bool.or(expands(step,fixed,tables),expands(finish,fixed,tables))))))
     case Span{source,slot,stop,found,finish}:
       True{}
     case Across{source,body}:
       True{}
     case Loop{limit, out, state, body}:
-      Bool.or(fixed,needs_expansion(body,fixed))
+      Bool.or(fixed,expands(body,fixed,tables))
     case RankedTree{record,keys,links,body}:
       True{}
     case DepthTree{record,keys,links,body}:
@@ -531,117 +532,120 @@ def needs_expansion(e: Expr, +fixed: Bool) -> Bool:
     case Each{src, item, index, acc, body, finish}:
       True{}
     case Update{symbol, ordinal, value}:
-      needs_expansion(value,fixed)
+      expands(value,fixed,tables)
     case Length{slice}:
-      needs_expansion(slice,fixed)
+      expands(slice,fixed,tables)
     case Index{slice, at}:
-      Bool.or(needs_expansion(slice,fixed),needs_expansion(at,fixed))
+      Bool.or(expands(slice,fixed,tables),expands(at,fixed,tables))
     case Column{table, address}:
-      Bool.or(needs_expansion(table,fixed),needs_expansion(address,fixed))
+      Bool.or(expands(table,fixed,tables),expands(address,fixed,tables))
     case Endpoint{left, right}:
-      Bool.or(needs_expansion(left,fixed),needs_expansion(right,fixed))
+      Bool.or(expands(left,fixed,tables),expands(right,fixed,tables))
     case Limit{view, sum}:
-      Bool.or(needs_expansion(view,fixed),needs_expansion(sum,fixed))
+      Bool.or(expands(view,fixed,tables),expands(sum,fixed,tables))
     case Slice{slice, bounds}:
-      Bool.or(needs_expansion(slice,fixed),needs_expansion(bounds,fixed))
+      Bool.or(expands(slice,fixed,tables),expands(bounds,fixed,tables))
     case While{limit, data, op, byte}:
-      Bool.or(needs_expansion(limit,fixed),needs_expansion(data,fixed))
+      Bool.or(expands(limit,fixed,tables),expands(data,fixed,tables))
     case Advance{record, amount}:
-      Bool.or(needs_expansion(record,fixed),needs_expansion(amount,fixed))
+      Bool.or(expands(record,fixed,tables),expands(amount,fixed,tables))
     case Append{buffer, bytes}:
-      Bool.or(needs_expansion(buffer,fixed),needs_expansion(bytes,fixed))
+      Bool.or(expands(buffer,fixed,tables),expands(bytes,fixed,tables))
     case RowCell{x, y}:
-      Bool.or(needs_expansion(x,fixed),needs_expansion(y,fixed))
+      Bool.or(expands(x,fixed,tables),expands(y,fixed,tables))
     case PushRow{x, y}:
-      Bool.or(needs_expansion(x,fixed),needs_expansion(y,fixed))
+      Bool.or(expands(x,fixed,tables),expands(y,fixed,tables))
     case Revise{x, y}:
-      Bool.or(needs_expansion(x,fixed),needs_expansion(y,fixed))
+      Bool.or(expands(x,fixed,tables),expands(y,fixed,tables))
     case Resize{x, y}:
-      Bool.or(needs_expansion(x,fixed),needs_expansion(y,fixed))
+      Bool.or(expands(x,fixed,tables),expands(y,fixed,tables))
     case Linked{x, y}:
-      Bool.or(needs_expansion(x,fixed),needs_expansion(y,fixed))
+      Bool.or(expands(x,fixed,tables),expands(y,fixed,tables))
     case Push{buffer, byte}:
-      Bool.or(needs_expansion(buffer,fixed),needs_expansion(byte,fixed))
+      Bool.or(expands(buffer,fixed,tables),expands(byte,fixed,tables))
     case StoreByte{buffer, change}:
-      Bool.or(needs_expansion(buffer,fixed),needs_expansion(change,fixed))
+      Bool.or(expands(buffer,fixed,tables),expands(change,fixed,tables))
     case Unsigned{operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case Narrow{width, operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case CheckedNarrow{width, operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case Shr{operand, count}:
-      Bool.or(needs_expansion(operand,fixed),needs_expansion(count,fixed))
+      Bool.or(expands(operand,fixed,tables),expands(count,fixed,tables))
     case SignedShr{operand, count}:
-      Bool.or(needs_expansion(operand,fixed),needs_expansion(count,fixed))
+      Bool.or(expands(operand,fixed,tables),expands(count,fixed,tables))
     case Step{out, state, body, rest}:
-      Bool.or(needs_expansion(body,fixed),needs_expansion(rest,fixed))
+      Bool.or(expands(body,fixed,tables),expands(rest,fixed,tables))
     case Pair{first, second}:
-      Bool.or(needs_expansion(first,fixed),needs_expansion(second,fixed))
+      Bool.or(expands(first,fixed,tables),expands(second,fixed,tables))
     case First{pair}:
-      needs_expansion(pair,fixed)
+      expands(pair,fixed,tables)
     case Second{pair}:
-      needs_expansion(pair,fixed)
+      expands(pair,fixed,tables)
     case Settle{buffer}:
-      needs_expansion(buffer,fixed)
+      expands(buffer,fixed,tables)
     case From32{operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case Ctz64{operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case From64{operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case To32{operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case To64{operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case Demote{operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case Promote{operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case Ordered{operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case WrapI8{operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case WrapI16{operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case Widen16{operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case Cast32{operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case Widen32{operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case WidenUnsigned{source, target, operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case CheckedSigned{k, operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case Reinterpret{width, operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case Call{function, frame}:
-      needs_expansion(frame,fixed)
+      expands(frame,fixed,tables)
     case CastU64{operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case WrapU64{operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case Not{operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case Compute32{op, left, right}:
-      Bool.or(needs_expansion(left,fixed),needs_expansion(right,fixed))
+      Bool.or(expands(left,fixed,tables),expands(right,fixed,tables))
     case Compute{op, check, left, right}:
-      Bool.or(needs_expansion(left,fixed),needs_expansion(right,fixed))
+      Bool.or(expands(left,fixed,tables),expands(right,fixed,tables))
     case Binary{op, left, right}:
-      Bool.or(needs_expansion(left,fixed),needs_expansion(right,fixed))
+      Bool.or(expands(left,fixed,tables),expands(right,fixed,tables))
     case If{condition, yes, no}:
-      Bool.or(needs_expansion(condition,fixed),Bool.or(needs_expansion(yes,fixed),needs_expansion(no,fixed)))
+      Bool.or(expands(condition,fixed,tables),Bool.or(expands(yes,fixed,tables),expands(no,fixed,tables)))
     case Let{symbol, initial, rest}:
-      Bool.or(needs_expansion(initial,fixed),needs_expansion(rest,fixed))
+      Bool.or(expands(initial,fixed,tables),expands(rest,fixed,tables))
     case Return{result}:
-      needs_expansion(result,fixed)
+      expands(result,fixed,tables)
     case Block{body}:
-      needs_expansion(body,fixed)
+      expands(body,fixed,tables)
     case Share{x}:
-      needs_expansion(x,fixed)
+      expands(x,fixed,tables)
     case other:
       False{}
+
+def needs_expansion(e: Expr, fixed: Bool) -> Bool:
+  expands(e,fixed,True{})
 
 # Only used to size later bounded loops. Checked computations can be
 # nested under a call, conversion or shared receiver. The wrapping
@@ -688,9 +692,12 @@ def depth_budget(bound: Nat) -> Nat:
     case 0n: 0n
     case 1n+n: S.clone_budget(n)
 
+# A plain walk inside a visit is bounded by the rows of its record. Its
+# size is the same at every visit unless a visit adds rows, and then the
+# evaluation faults. Any other loop can depend on the row just read.
 def dynamic_walk(test: Expr, stop: Expr, found: Expr, step: Expr, finish: Expr) -> Bool:
-  Bool.or(needs_expansion(stop,False{}),Bool.or(needs_expansion(found,False{}),
-    Bool.or(needs_expansion(test,False{}),Bool.or(needs_expansion(step,False{}),needs_expansion(finish,False{})))))
+  Bool.or(expands(stop,False{},False{}),Bool.or(expands(found,False{},False{}),
+    Bool.or(expands(test,False{},False{}),Bool.or(expands(step,False{},False{}),expands(finish,False{},False{})))))
 
 # Expand bounded loops wherever a callee occurs. A loop inside an
 # argument, condition or conversion has the same budget as a root loop.
