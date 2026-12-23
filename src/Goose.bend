@@ -118,6 +118,8 @@ type Expr is Data:
   From64{operand: Expr}
   To32{operand: Expr}
   To64{operand: Expr}
+  # The bytes of a local array that holds one floating-point value.
+  FloatBytes{operand: Expr}
   Demote{operand: Expr}
   Promote{operand: Expr}
   Ordered{operand: Expr}
@@ -519,6 +521,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.to32(execute(x, env, policy))
     case To64{x}:
       S.to64(execute(x, env, policy))
+    case FloatBytes{x}:
+      S.float_bytes(execute(x, env, policy))
     case Demote{x}:
       S.demote(execute(x, env, policy))
     case Promote{x}:
@@ -687,6 +691,8 @@ def expands(e: Expr, +fixed: Bool, +tables: Bool) -> Bool:
     case To32{operand}:
       expands(operand,fixed,tables)
     case To64{operand}:
+      expands(operand,fixed,tables)
+    case FloatBytes{operand}:
       expands(operand,fixed,tables)
     case Demote{operand}:
       expands(operand,fixed,tables)
@@ -962,6 +968,8 @@ def unfold(+n: Nat, +scoped: Bool, e: Expr, +env: Env) -> Expr:
       To32{unfold(n,scoped,operand,env)}
     case _ To64{operand}:
       To64{unfold(n,scoped,operand,env)}
+    case _ FloatBytes{operand}:
+      FloatBytes{unfold(n,scoped,operand,env)}
     case _ Demote{operand}:
       Demote{unfold(n,scoped,operand,env)}
     case _ Promote{operand}:
