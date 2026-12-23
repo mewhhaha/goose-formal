@@ -169,6 +169,22 @@ def concat(xs: List<&2, Nat>, ys: List<&2, Nat>) -> List<&2, Nat>:
     case a <> tail:
       a <> concat(tail, ys)
 
+# The whole buffer. Nothing written leaves the prefix as it was.
+def joined(xs: List<&2, Nat>, ys: List<&2, Nat>) -> List<&2, Nat>:
+  match ys:
+    case Nil{}:
+      xs
+    case y <> more:
+      concat(xs, y <> more)
+
+# Close a buffer for writing. A later length or append sees one list.
+def settle(out: Value) -> Value:
+  match out:
+    case Good{Buffer{xs, ys}}:
+      Good{Buffer{joined(xs, ys), Nil{}}}
+    case _:
+      Fault{}
+
 def within(ok: Bool, result: Value) -> Value:
   match ok:
     case True{}:

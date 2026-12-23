@@ -1,0 +1,127 @@
+"""Check the conditions on calls between planned functions without proving them.
+
+The assembled compiler check rejects a caller that doesn't state its
+callee's entry condition, but only after every proof has run. This reads the
+checked IR alone and applies the same comparison. It gives no proof credit.
+Each function's own proof still has to establish Safety.calls for its rules.
+
+    python3 tools/check_calls.py [function ...]
+"""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import runpy
+import sys
+from types import SimpleNamespace
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from trusted import modulecheck
+from trusted.capture import Selector
+from trusted.contracts import parse_contracts, unique_keys
+
+
+def canonical(value):
+    # Distinguish Boolean and integer literals like the module check does.
+    return json.dumps(value, sort_keys=True)
+
+
+def shown(path):
+    return os.path.relpath(path, ROOT) if path else "no conditions file"
+
+
+def member(request, evidence):
+    """The parts of one receipt that the module check compares across members."""
+    entry, rules, summaries = None, {}, {}
+    returns = canonical(request.returns) if request.returns is not None else None
+    if request.contracts:
+        scope = parse_contracts(request.contracts.read_bytes(), evidence).scope
+        if scope["entry"]:
+            entry = canonical(scope["entry"]["requires"])
+            if "returns" in scope["entry"]:
+                returns = canonical(scope["entry"]["returns"])
+        for rule in scope["calls"]:
+            rules[rule["index"]] = canonical(rule["requires"])
+            if "returns" in rule:
+                summaries[rule["index"]] = canonical(rule["returns"])
+    calls = [dict(index=fn["index"], root=fn["root"], function=fn["function"]) for fn in evidence["functions"][1:]]
+    return dict(function=request.function, contracts=request.contracts, entry=entry, returns=returns,
+                rules=rules, summaries=summaries, calls=calls)
+
+
+def problems(members, origins, only=()):
+    """Compare every captured call, nested ones included, with its callee's entry."""
+    errors, unplanned = [], set()
+    for root, caller in members.items():
+        if only and caller["function"] not in only:
+            continue
+        for call in caller["calls"]:
+            key, index = call["root"], call["index"]
+            # A generated instance follows the member it was generated from.
+            if key not in members:
+                key = origins.get(key)
+            if key not in members:
+                unplanned.add(call["function"])
+                continue
+            callee = members[key]
+            rule, summary = caller["rules"].get(index), caller["summaries"].get(index)
+            label = f"{caller['function']} -> {call['function']}"
+            where = f"\n    callee: {shown(callee['contracts'])}\n    caller: {shown(caller['contracts'])}"
+            if callee["entry"] is not None and rule is None:
+                errors.append(f"{label} has no call condition. Add a rule for {call['function']} with "
+                              f"\"requires\": {callee['entry']} and prove Safety.calls.{where}")
+            elif callee["entry"] is not None and rule != callee["entry"]:
+                errors.append(f"{label} has a different call condition.\n    expected {callee['entry']}"
+                              f"\n    found    {rule}{where}")
+            if summary is not None and callee["returns"] is None:
+                errors.append(f"{label} has no proved return summary.{where}")
+            elif summary is not None and summary != callee["returns"]:
+                errors.append(f"{label} has a different return summary.\n    expected {callee['returns']}"
+                              f"\n    found    {summary}{where}")
+    return errors, unplanned
+
+
+def main(args):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("function", nargs="*", help="only report calls made by these functions")
+    parser.add_argument("--plan", type=Path, default=ROOT / "examples/compiler.json")
+    parser.add_argument("--selfhost", type=Path,
+                        default=Path(os.environ.get("SELFHOST", ROOT.parent / "goose-to-wasm/selfhost")))
+    options = parser.parse_args(args)
+    cli = SimpleNamespace(**runpy.run_path(str(ROOT / "gooxedo")))
+    source = (options.selfhost / "main.goose").resolve()
+    requests = cli.read_plan(options.plan, source)
+    unknown = set(options.function) - {r.function for r in requests}
+    if unknown:
+        parser.error(f"not in {options.plan}: {', '.join(sorted(unknown))}")
+    goosew, _ = cli.compiler()
+    _, _, ir = cli.checked_ir(goosew, source, 2, hosted_pages=modulecheck.SELFHOST_PAGES)
+    ir = json.loads(ir)
+    lookup = Selector(ir)
+    paths = [Path(name).resolve() for name in ir["sources"]]
+    members, errors = {}, []
+    for request in requests:
+        try:
+            module = paths.index((request.module or source).resolve())
+            captured = lookup.capture(request.function, request.params, module)
+            # Use the representation that the receipt stores.
+            evidence = json.loads(json.dumps(captured.evidence), object_pairs_hook=unique_keys)
+            members[evidence["root"]] = member(request, evidence)
+        except (ValueError, OSError) as error:
+            errors.append(f"{request.function}: {error}")
+    origins = {n["id"]: n["origin"] for n in ir["nodes"] if n["kind"] == 3 and n.get("origin", -1) >= 0}
+    found, unplanned = problems(members, origins, options.function)
+    errors.extend(found)
+    if errors:
+        print(f"{len(errors)} problems with calls between planned functions\n" + "\n".join(errors), file=sys.stderr)
+        return 1
+    print(f"Checked {sum(len(m['calls']) for m in members.values())} calls made by {len(members)} planned functions.")
+    if unplanned:
+        print(f"Not checked here: {len(unplanned)} callees without a plan entry ({', '.join(sorted(unplanned)[:20])})")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

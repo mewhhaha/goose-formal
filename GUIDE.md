@@ -2854,7 +2854,7 @@ A leading record projection supports `bool`, `u8`, `i64` and
 Read-only projections also support `i32` and `u32` fields. A record can
 hold a dynamic array of packed records, a reference to one or a const
 slice of them. Lookups use an `i32` or `i64` index and support `bool`, `u8`,
-`i16`, `i32`, `u32`, `i64` and `u64` fields of the rows.
+`i16`, `u16`, `i32`, `u32`, `i64` and `u64` fields of the rows.
 A read-only local may borrow a row with an explicit `const T&` type or
 copy it with an inferred `let`. Its fields can be read throughout the
 binding's scope. A Wasm proof of a copy also requires the backend to

@@ -777,7 +777,7 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
         if (i in fields or col["kind"] != 6 or col["integer"] != offset or item["size"] <= 0):
             raise ValueError("invalid column offset")
         if append or i in used:
-            if (ty not in (1, 3, 4, 5, 6, 8, 9) or item["size"] != (1 if ty == 1 else TYPES[ty][3] // 8)
+            if (ty not in (1, 3, 4, 5, 6, 7, 8, 9) or item["size"] != (1 if ty == 1 else TYPES[ty][3] // 8)
                     or tuple(item[k] for k in ("kind", "count", "flags")) != TYPES[ty][2:]):
                 raise ValueError("unsupported column type")
             used.discard(i)
@@ -1067,6 +1067,80 @@ def audit_extension(capture):
             or [f["ordinal"] for f in record["observed"]] != sorted((plan["table"], plan["count"]))
             or void != [call["id"]] or stores):
         raise ValueError("slot write differs from the captured call")
+
+
+def audit_emission_calls(capture, root, emission, groups, fields, target):
+    """Check the calls that write consecutive instructions into one record.
+
+    Each call has a role: it writes an event and an instruction through
+    the record, or it only appends bytes to the code. A site names the
+    compiled function that takes such a role, the fields it is lent and
+    the part of the reserved bytes it may use.
+    """
+    fns = capture["functions"]
+    calls = emission["calls"]
+    observed = {f["ordinal"]: f for f in fields}
+    tables = {k: f["table"] for k, f in observed.items() if "table" in f}
+    code, events = emission["code"], emission.get("events")
+    if (set(emission) != {"allocates", "calls", "events", "code"} or emission["allocates"] is not False
+            or len(groups) != 1 or root["results"] or code == events or set(tables) != {code, events}
+            or any(t["mode"] != "dynamic" for t in tables.values())
+            or tables[code]["row"] != 6 or tables[code].get("append")
+            or tables[events]["stride"] != 9 or not tables[events].get("append")
+            or not isinstance(calls, list) or not calls):
+        raise ValueError("invalid instruction sequence")
+    for item in calls:
+        i, kind = item.get("function"), item.get("kind")
+        if type(i) is not int or not 0 < i < len(fns) or fns[i]["index"] != i or fns[i]["results"]:
+            raise ValueError("invalid call in an instruction sequence")
+        if kind == "events":
+            # A callee may use fewer fields than the whole sequence.
+            valid = (set(item) == {"function", "kind", "fields"}
+                     and item["fields"] == [k for k in sorted(observed) if k in item["fields"]]
+                     and {code, events} <= set(item["fields"])
+                     and fns[i].get("projected", {}).get("id") == root["projected"]["id"]
+                     and fns[i]["params"] == [root["projected"]["id"], 5])
+        else:
+            valid = (set(item) == {"function", "kind"} and kind in ("bytes", "constant") and bool(fns[i].get("writer"))
+                     and fns[i]["params"] in ([observed[code]["type"]], [observed[code]["type"], 5]))
+        if not valid:
+            raise ValueError("wrong destination in an instruction sequence")
+    count = sum(item["kind"] == "events" for item in calls)
+    if not count or root.get("append_count", 1) != count:
+        raise ValueError("wrong event count in an instruction sequence")
+    if target is None:
+        return
+    sites = target.get("emission_sites")
+    lent = [[observed[k]["offset"] for k in item["fields"]] for item in calls if item["kind"] == "events"]
+    # An event writer ends in an opcode or an instruction. A byte writer
+    # may add one opcode to a constant of at most 11 bytes.
+    rooms = {"events": (1, 11), "bytes": range(1, 13), "constant": (11, 12)}
+    if (type(target.get("spare_bytes")) is not int or not len(calls) <= target["spare_bytes"] <= 12 * len(calls)
+            or any(k in target for k in ("spare_lengths", "reserved_local_bytes"))
+            or not isinstance(sites, list) or not 0 < len(sites) <= len(calls)
+            or any(type(site.get("function")) is not int or type(site.get("room")) is not int for site in sites)
+            or [site["function"] for site in sites] != sorted({site["function"] for site in sites})):
+        raise ValueError("invalid reservation for an instruction sequence")
+    for site in sites:
+        kind = site.get("kind")
+        if (kind not in {item["kind"] for item in calls} or site["function"] < 0
+                or set(site) != {"function", "kind", "room"} | ({"fields"} if kind == "events" else set())
+                or kind == "events" and site["fields"] not in lent
+                or site["room"] not in rooms[kind]):
+            raise ValueError("wrong callee role in an instruction sequence")
+
+
+def emission_call(slots, m, observed, wasm):
+    """The execution of an instruction sequence over its callees' effects."""
+    sites = []
+    for site in wasm["emission_sites"]:
+        i = site["function"]
+        index = constructor("Wasm_3a_Groups", nat(i & 127), nat(i >> 7))
+        name = {"events": "Events", "bytes": "Bytes", "constant": "Constant"}[site["kind"]]
+        lent = [vector(nat(k, 8191) for k in site["fields"])] if site["kind"] == "events" else []
+        sites.append(constructor(f"Wasm_3a_{name}", index, *lent, nat(site["room"])))
+    keys = vector(nat(f["ordinal"], 8191) for f in observed)
+    return f"(Wasm_3a_run__emission +Target_3a_code +{slots} +x{m} +{vector(sites)} +{keys} +{nat(wasm['spare_bytes'], 8191)})"
 
 
 def audit_inputs(kernel, signature, capture, function, target):
@@ -1422,6 +1496,8 @@ def audit_inputs(kernel, signature, capture, function, target):
                                             or any(k in target for k in ("spare_lengths",
                                                        "reserved_row_bytes", "reserved_local_bytes")))):
             raise ValueError("invalid output field choice")
+    elif emission and "calls" in emission:
+        audit_emission_calls(capture, root, emission, groups, fields, target)
     elif emission:
         local = emission.get("locals")
         observed = {f["ordinal"]: f["table"] for f in fields if "table" in f}
@@ -1509,7 +1585,7 @@ def audit_inputs(kernel, signature, capture, function, target):
                 for col in reversed(table["columns"]):
                     if "\nWasm_3a_Width :" in kernel:
                         tag = {1: "Boolean", 3: "Halfword", 4: "Dword", 5: "Word",
-                                 6: "Byte", 8: "Dword", 9: "Word"}[col["type"]]
+                                 6: "Byte", 7: "Unsigned16", 8: "Dword", 9: "Word"}[col["type"]]
                         width = constructor("Wasm_3a_" + tag)
                     else:
                         # Earlier table receipts used a Boolean byte/word selector.
@@ -1828,6 +1904,8 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                 runner = f"(Wasm_3a_field__pairs +Target_3a_code {slots} x{m})"
             elif "branches" in emission:
                 runner = f"(Wasm_3a_field__const +Target_3a_code {slots} x{m})"
+            elif "calls" in emission:
+                runner = emission_call(slots, m, signature["projected"]["observed"], wasm)
             else:
                 runner = f"(Wasm_3a_emit Target_3a_code {slots} x{m} {nat(emission['capacity'])})"
         elif signature.get("revision") is not None:
