@@ -1333,6 +1333,9 @@ def compiler_runtime(name, folder):
     elif name == "check_copy_roots":
         import root_copy
         root_copy.check(folder)
+    elif name == "cg_result_types":
+        import number_list
+        number_list.check(folder)
     elif name in ("life_par_sr_set", "life_par_ss_set"):
         import paged_writer
         paged_writer.check(folder)
@@ -4234,6 +4237,8 @@ def writer_checks(work):
     writers(work)
     import after_walk
     after_walk.fixture(GOOSEW)
+    import number_list
+    number_list.fixture(GOOSEW)
     import cached_search
     cached_search.check(GOOSEW)
     import record_output

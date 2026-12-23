@@ -412,6 +412,38 @@ that a call returned. The [rejection test](../tests/root_copy.py) runs changed
 bodies through the interpreter and compares each result with a separate
 model of the function.
 
+### Pushing numbers to an array beside a record
+
+[cg_result_types](../examples/codegen/result-types/LAWS.bend) reads a
+`Program&` and pushes to an `i64[>..]&` in a later parameter. The array is
+the only field of its own exclusive reference, and every other record is
+read-only and of a different type. The source projection accepts a push of
+an i64, or of an i32 that is sign-extended, at any point of an update. It
+also accepts a `while` over a nonnegative i64 cursor whose body pushes one
+number and then moves the cursor to an i32 link of a table in another
+record. The [meaning](../src/Goose.bend) evaluates the number before the
+cursor moves. A visit to an index outside the table faults, and so does one
+visit more than the table has rows.
+
+The interpreter mode `run_collect` in [Wasm.bend](../src/Wasm.bend) follows
+one push at a time. It checks the free space for exactly one element of
+eight bytes, stores that element at the old end, and then moves the cursor
+of the pool and the length by one. A store anywhere else, a second store, a
+store of another width and a missing length all have no result. A walk
+cannot begin, and a visit or the function cannot end, while a push is open.
+No stack frame can be opened in this mode. A loop has to start by leaving on
+a negative cursor and each visit has to end by continuing or leaving it.
+After the loop, the cursor and every other local that the loop assigned are
+unknown.
+
+The array owns its pool. Its header, elements and pool are pairwise
+disjoint and disjoint from the program record, its table headers and its
+rows. The pool cursor starts at the end of the last element. The remaining
+reservation holds every pushed element, one for each row of the list, and is
+within current memory of fewer than 65536 pages. The header alias tag is
+zero. The [rejection test](../tests/number_list.py) runs changed bodies
+through the interpreter and compares each result.
+
 ### Compiler event recording
 
 The [event proofs](../examples/events.json) use a live, exclusive

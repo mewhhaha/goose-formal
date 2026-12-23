@@ -221,6 +221,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "RootLists.bend", "RootStore.bend", "RootRules.bend", "RootAdd.bend", "RootCopy.bend",
                      "RootWalk.bend", "RootTree.bend", "RootEnter.bend", "RootPath.bend", "RootShare.bend",
                      "RootRound.bend", "RootPlain.bend", "RootGuard.bend", "RootOuter.bend",
+                     "NumberList.bend", "NumberWalk.bend", "NumberSource.bend", "NumberSafety.bend",
                      "SourceMap.bend", "PagedMap.bend", "PagedMachine.bend",
                      "PagedLaws.bend", "PagedEntry.bend",
                      "KeyHash.bend", "KeyTranslation.bend", "KeySource.bend", "KeyValue.bend",
@@ -513,6 +514,9 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
                           **({"stores": captured.stores} if captured.stores else {}),
                           **({"resized": captured.resized} if captured.resized else {}),
                           **({"lists": captured.lists} if captured.lists is not None else {}),
+                          **({"collected": {"parameter": captured.record_positions[captured.receiver],
+                                            "list": captured.collected}}
+                             if captured.collected is not None else {}),
                           **({"edit_append": captured.edit_append} if captured.edit_append is not None else {}),
                           **({"trace": captured.trace} if captured.trace is not None else {}),
                           **({"rewrites": captured.rewrites} if captured.rewrites else {}),
@@ -916,6 +920,14 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 "The exclusive receiver, the dynamic headers, their live payloads and scratch are pairwise disjoint. "
                 "The result is the receiver projected onto every updated table. "
                 "No table changes its length or moves. Earlier stores are visible to later loads.")
+        elif captured.collected is not None:
+            place = captured.record_positions[captured.receiver] + 1
+            receipt["assumptions"].append(
+                f"Parameter {place} is an exclusive growing array that owns its pool. Its header, elements and pool are "
+                "pairwise disjoint and disjoint from every other input. The pool cursor is the end of the last element, "
+                "at or above the pool floor. The remaining reservation holds every appended element and is within "
+                "current memory of fewer than 65536 pages. The header alias tag is zero. "
+                "The result is the complete updated array.")
         elif captured.link == "chain":
             receipt["assumptions"].append(
                 "The exclusive receiver, table header, payload and scratch are disjoint. "

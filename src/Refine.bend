@@ -803,7 +803,7 @@ def execute_simulation(e, env, m):
       Unit{}
     case G.Fold{owner,cursor,acc,tmp,gate,step}:
       Unit{}
-    case G.Relay{owner,field,cursor,tmp,gate,step}:
+    case G.Relay{owner,source,field,cursor,tmp,gate,step}:
       Unit{}
     case G.SignedShr{x, y}:
       strict(~S.shr_signed, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
