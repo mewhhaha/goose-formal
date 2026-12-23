@@ -1197,9 +1197,12 @@ def different_comparison(work, folder):
 def compiler_runtime(name, folder):
     import after_walk
     import bitmap
+    import buffer_writers
     import control_words
     import decimal_compiled
     import events
+    import field_writers
+    import region_call
     import grow32
     import integer_slices
     import keywords
@@ -1297,6 +1300,9 @@ def compiler_runtime(name, folder):
     elif name == "opt_float_value":
         import float_value
         float_value.check(folder)
+    elif name in ("float_bits", "set_token_float", "set_node_float"):
+        import float_bits
+        float_bits.check(folder)
     elif name == "check_bottom":
         import bottom
         bottom.check(folder)
@@ -1507,12 +1513,21 @@ def compiler_runtime(name, folder):
     elif name == "opt_array_path_into":
         import record_answers
         record_answers.array_path(folder)
+    elif name == "opt_len_target_into":
+        import record_answers
+        record_answers.len_target(folder)
     elif name == "opt_sym_const_ub":
         import constant_bound
         constant_bound.check(folder, GOOSEW)
     elif name == "opt_add_nonneg":
         import slot_append
         slot_append.check(folder, GOOSEW)
+    elif name == "opt_add_guard_raw":
+        import guard_append
+        guard_append.check(folder, GOOSEW)
+    elif name == "opt_add_len_eq_raw":
+        import length_append
+        length_append.check(folder)
     elif name in ("check_place_root", "check_reference_kind", "append_child"):
         node_walks.check(folder)
     elif name in ("operation_field_operand", "operation_array_operand"):
@@ -1535,6 +1550,12 @@ def compiler_runtime(name, folder):
         procedures.check(folder)
     elif name in decimal_compiled.CASES:
         decimal_compiled.check(folder)
+    elif name in buffer_writers.CASES:
+        buffer_writers.check(folder)
+    elif name in field_writers.CASES:
+        field_writers.check(folder)
+    elif name in region_call.CASES:
+        region_call.check(folder)
     elif name in list_links.CASES:
         list_links.check(folder)
     elif name in grow32.NAMES:
@@ -3433,6 +3454,8 @@ def frontend_checks(work):
     default_calls.check(work, GOOSEW)
     import depth_queries
     depth_queries.check(work, GOOSEW)
+    import float_bits
+    float_bits.shapes(work, GOOSEW)
     sys.path.insert(0, str(ROOT))
     from trusted import frontend
     sys.path.pop(0)
@@ -4120,11 +4143,13 @@ def core_checks(work):
     import forged_operands
     import linkage
     import private_loops
+    import field_order
     wasm_immediates.check(work)
     wasm_control.check(work)
     wasm_rules.check(work)
     forged_operands.check(work)
     linkage.check(work, GOOSEW)
+    field_order.check()
     binary.check(work, GOOSEW)
     private_loops.verify()
     select = work / "select"

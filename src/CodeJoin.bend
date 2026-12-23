@@ -214,6 +214,7 @@ def arms_at(+x: W.Slot,+s: W.Stack,+a: W.Code,+b: W.Code,+t: W.Code,+m: Nat,+ls:
     case W.Saved{}: reject_at(t,m,limit)
     case W.Mask{}: reject_at(t,m,limit)
     case W.Unknown{}: reject_at(t,m,limit)
+    case W.DeferredCall{_,_,_,_,_}: reject_at(t,m,limit)
     case W.Owned{_,_}: reject_at(t,m,limit)
 
 def i32_at(+a: W.Code,+b: W.Code,+t: W.Code,+f: W.Flow,+m: Nat,+limit: Nat,

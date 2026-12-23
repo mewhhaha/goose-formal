@@ -31,5 +31,5 @@ def T.execution(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3,m):
   +code = W.walk_answer(T.code(),T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),m,xs)
   +out = K.result(xs,ys,zs,fs,b,c,i)
   +goal = G.eval(C.tree(),C.inputs(xs,ys,zs,fs,a,b,c,i),S.Modulo{m})
-  Equal.trans(S.Value,code,out,goal,Machine.compiled(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3,m),
+  Equal.trans(S.Value,code,out,goal,Machine.compiled(xs,ys,zs,fs,a,b,c,i,Machine.Entry{p,q,r,d0,h0,d1,h1,d2,h2,d3},m),
     Equal.sym(S.Value,goal,out,N.source(xs,ys,zs,fs,a,b,c,i,S.Modulo{m})))

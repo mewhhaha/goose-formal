@@ -203,7 +203,25 @@ def array_path(folder):
         ("report a missing path as found", "370300410021040c000b20040b", "370300410121040c000b20040b"),
         ("publish into the program", "200241900210fd1741e5016a410810fd1721072006ac210c",
          "200041900210fd1741e5016a410810fd1721072006ac210c"),
-    ], "reached")
+    ], "opened")
+
+
+def len_target(folder):
+    receipt = json.loads((folder / "receipt.json").read_bytes())
+    body = source_changes(folder)
+    assert body.receiver == 2 and [f["name"] for f in body.records[2]["observed"]] == ["path_sym", "path_field", "path_imm"]
+    changed_receipts(folder, receipt)
+    subprocess.run(["node", ROOT / "tests/wasm.mjs", folder], check=True)
+    reject_wasm(folder, receipt, [
+        ("accept any flagged symbol as a builtin", "42c0008342005205", "42c0018342005205"),
+        ("report a miss as found", "370300410021040c000b20040b", "370300410121040c000b20040b"),
+        ("publish into the program", "200241900210fd1741e5016a410810fd172105427f210c",
+         "200041900210fd1741e5016a410810fd172105427f210c"),
+    ], "entry")
+    reject_wasm(folder, receipt, [
+        ("take the path of the next node", "41246a410410fd17410410fd17280200ac10e50d21040c010b",
+         "41206a410410fd17410410fd17280200ac10e50d21040c010b"),
+    ], "seventh")
 
 
 def verify(work, compiler):

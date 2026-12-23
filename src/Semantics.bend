@@ -2499,6 +2499,28 @@ law roundtrip64:
 def roundtrip64(bits):
   {==}
 
+# The bytes of a floating-point value in memory, lowest first. A view of
+# them reads the stored bits, so a NaN keeps its sign and payload. The
+# match delays the expansion of a byte whose value is not known.
+def octet(x: Nat, k: Nat) -> Nat:
+  match x:
+    case 0n: B.low(8n,B.high(k,0n))
+    case 1n+n: B.low(8n,B.high(k,1n+n))
+
+def octets(n: Nat, +k: Nat, +x: Nat) -> List<&2,Nat>:
+  match n:
+    case 0n: Nil{}
+    case 1n+m: octet(x,k) <> octets(m,Nat.add(8n,k),x)
+
+def byte_image(n: Nat, +x: Nat) -> List<&2,Nat>:
+  octets(n,0n,x)
+
+def float_bytes(v: Value) -> Value:
+  match v:
+    case Good{Float{32n, bits}}: view(byte_image(4n,bits))
+    case Good{Float{64n, bits}}: view(byte_image(8n,bits))
+    case _: Fault{}
+
 # The summary describes the entire data table. Out-of-range positions in
 # its last group are clear, including when the last real word is empty.
 def bitmap_flags(n: Nat,+xs: List<&2,List<&2,Nat>>,+i: Nat) -> List<&2,Bool>:
