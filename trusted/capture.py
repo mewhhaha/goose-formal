@@ -1041,7 +1041,10 @@ class Projection:
         self.components = {}
         self.projection = {}
         self.functions = {}
-        self.active = set()
+        # The functions being read, from the entry to the innermost one.
+        self.active = []
+        # Slots of a function with its own numbering count from here.
+        self.frame = 0
         self.definitions = []
         self.append_counts = {}
         # Projected fields and callees used below each function. The
@@ -1238,7 +1241,7 @@ class Projection:
                 and value["integer"] == int(initial["text"] == "true"), "invalid initial flag")
         if sym not in self.globals:
             require(sym not in self.bindings, "duplicate flag binding")
-            slot = len(self.bindings)
+            slot = self.next_slot()
             self.bindings[sym] = {"slot": slot, "owner": -1, "node": decl["id"],
                                   "type": "bool", "name": name["text"]}
             self.globals[sym] = {"slot": slot, "symbol": sym, "declaration": decl["id"],
@@ -1360,7 +1363,7 @@ class Projection:
                 query = (reader is not root and reader["results"] == [1] and len(root["slots"]) > 0
                          and root["slots"][0] in self.editable)
                 allowed = bool(root["results"] or root.get("guarded_push") or root.get("emission") or root.get("link")
-                               or "extent" in root or slot in self.editable
+                               or any("extent" in self.functions[k] for k in self.active) or slot in self.editable
                                or slot in self.read_tables or "lists" in root or "stores" in root)
                 require(allowed or query, "table access in an update")
                 self.guard_reads |= not allowed
@@ -1682,7 +1685,7 @@ class Projection:
         scope.add(sym["id"])
         if again:
             return bound["slot"]
-        slot = len(self.bindings)
+        slot = self.next_slot()
         self.bindings[sym["id"]] = {"slot": slot, "name": t["text"], "owner": fn["id"],
                                     "type": reference["name"] if reference else TYPES[ty][0],
                                     "node": n["id"]}
@@ -1903,15 +1906,42 @@ class Projection:
         trace = self.call(call, scope, results=[], effect=True, output=True)
         return "G.Return{G.Pair{" + trace + ", " + self.term(value["id"], scope) + "}}"
 
-    def function(self, fn, *, stream=False, group_writer=False):
+    def rebuilds(self, fn):
+        """A void function of one record that ends in a loop which does not only push."""
+        params, body = (list(chain(self.nodes, fn[k])) for k in ("first", "right"))
+        last = list(chain(self.nodes, body[0]["first"]))[-1:] if len(body) == 1 and body[0]["kind"] == 11 else []
+        return (fn["left"] == -1 and len(params) == 1 and self.record_parameter(params[0]["type_id"])
+                and bool(last) and last[0]["kind"] == 28 and not self.only_pushes(last[0]))
+
+    def own_frame(self, fn, stream):
+        """Number the slots of a rebuild from zero, as when it is the entry.
+
+        Its only argument is the caller's record, which is evaluated before the
+        frame binds anything, so the numbers may repeat. Everything that is
+        recorded by slot belongs to one of the two frames.
+        """
+        kept = ("editable", "read_tables", "edits", "flag_columns", "pushes")
+        saved = {k: getattr(self, k) for k in kept}
+        for k, held in saved.items():
+            setattr(self, k, type(held)())
+        frame, self.frame = self.frame, len(self.bindings)
+        entry = self.function(fn, stream=stream, framed=True)
+        self.frame = frame
+        for k, held in saved.items():
+            setattr(self, k, held)
+        return entry
+
+    def function(self, fn, *, stream=False, group_writer=False, framed=False):
         key = fn["id"]
+        if self.functions and key not in self.functions and not framed and self.rebuilds(fn):
+            return self.own_frame(fn, stream)
         require(key not in self.active, "recursive call graph")
         for caller in self.active:
             self.reached[caller] |= {key} | self.reached.get(key, set())
             self.field_uses[caller] |= self.field_uses.get(key, set())
         if key in self.functions:
             return self.functions[key]
-        self.active.add(key)
+        self.active.append(key)
         # A callee is finished while its caller is still being read.
         before = self.idle_loops, self.inner_tables, len(self.free_rows)
         self.reached[key], self.field_uses[key] = set(), set()
@@ -2221,7 +2251,7 @@ class Projection:
                     cleared = [f["ordinal"] for f in tables if f["table"].get("refill")]
                     scalars = [f["ordinal"] for f in observed if "table" not in f]
                     extent, pushed = entry["extent"]["field"], self.pushes.get(output)
-                    require(len(references) == 1 and not entry["index"] and len(cleared) == len(scalars) == 1
+                    require(len(references) == 1 and len(cleared) == len(scalars) == 1
                             and {f["ordinal"] for f in tables} == {extent, cleared[0], pushed}
                             and len(tables) == 3 and edited == {None, cleared[0], pushed}
                             and all(f["table"]["mode"] == "dynamic" for f in tables),
@@ -2230,8 +2260,8 @@ class Projection:
                 elif entry["index"] and None not in edited and len(keys) > 1:
                     # The caller rebuilds these tables, so its own evidence
                     # covers every table that both functions use.
-                    require(len(references) == 1 and len(self.functions) == 2
-                            and "extent" in self.functions[next(iter(self.functions))]
+                    require(len(references) == 1 and not self.reached[key]
+                            and "extent" in self.functions[self.active[-2]]
                             and all(f["table"]["mode"] == "dynamic" for f in tables if f["ordinal"] in keys),
                             "expected updates to separate dynamic tables only")
                     entry["rewrites"] = sorted(keys)
@@ -2349,7 +2379,11 @@ class Projection:
             k in entry for k in ("revision", "resized", "extension", "guarded_push", "append_field", "descent",
                                  "descent_query", "fold", "nest", "link", "emission", "row_argument")),
                 "expected a leading record for a table update")
-        if key in self.revising or "revision" in entry:
+        if key in self.revising and "rebuild" in entry:
+            # Only the call to the rebuild changes the record.
+            require("revision" not in entry and "append_field" not in entry and len(references) == 1
+                    and results == [5] and not self.edits.get(entry["slots"][0]), "expected no other update beside a rebuild")
+        elif key in self.revising or "revision" in entry:
             # Observations are shared across reborrows. Only an assignment
             # or a checked call determines which field the function writes.
             changed = [f["ordinal"] for f in projected["observed"] if f.get("table", {}).get("revise")]
@@ -2443,7 +2477,7 @@ class Projection:
         # writers whose frames are live together. Short ones fold away.
         if writer and len(params) == 1 and len(self.active) == 1 and len(statements) > 16:
             writer["fixed"] = True
-        self.active.remove(key)
+        self.active.pop()
         return entry
 
     def row_bound(self, params, statements):
@@ -2504,7 +2538,7 @@ class Projection:
         if value["kind"] == 12 and value["type_id"] == ty and value["integer"] == 0:
             require(token["text"] == "0", "expected zero initializer")
             return "G.Integer{0n}"
-        call = value["kind"] == 20 and ty == 5 and "extent" in self.functions[next(iter(self.functions))]
+        call = value["kind"] == 20 and ty == 5 and "extent" in self.functions[self.active[-1]]
         if not default and ty == value["type_id"] and (call or (value["kind"], ty) in ((17, 4), (17, 5), (21, 5))):
             return self.term(value["id"], scope)
         if value["kind"] == 18 and ty in (4, 5):
@@ -2634,7 +2668,7 @@ class Projection:
                 part = callee["emission"]
                 require(all(effect.setdefault(k, part[k]) == part[k] for k in ("events", "code")),
                         "different output fields in emission calls")
-                saved = len(self.bindings)
+                saved = self.next_slot()
                 self.bindings[-1 - node["id"]] = {"slot": saved, "type": "effect", "owner": fn["id"],
                                                   "name": None, "node": node["id"]}
                 steps += [f"G.Let{{{saved}n, G.Share{{{call}}}, ",
@@ -2685,7 +2719,7 @@ class Projection:
 
         if len(statements) >= 3 and statements[-1]["kind"] == 20:
             require(not entry["results"] and entry["params"][1:] == [5], "expected an i64 selector")
-            slot = len(self.bindings)
+            slot = self.next_slot()
             self.bindings[-1 - fn["id"]] = {"slot": slot, "type": "effect", "owner": fn["id"],
                                                "name": None, "node": fn["id"]}
 
@@ -2797,7 +2831,7 @@ class Projection:
         pair = f"G.Pair{{{update}, {output}}}"
         if not allocates:
             return pair
-        tmp = len(self.bindings)
+        tmp = self.next_slot()
         self.bindings[-1-saved["id"]] = {"slot": tmp, "type": "effect", "owner": fn["id"],
                                          "name": None, "node": saved["id"]}
         return (f"G.Let{{{tmp}n, {allocation}, G.Let{{{slot}n, G.First{{G.Name{{{tmp}n}}}}, "
@@ -3253,7 +3287,7 @@ class Projection:
         bound_field = [slot, int(field)]
         entry = self.functions[fn["id"]]
         require(entry.setdefault("walk", bound_field) == bound_field, "conflicting table walk bounds")
-        pair = len(self.bindings)
+        pair = self.next_slot()
         self.bindings[-1-loop["id"]] = {"slot": pair, "type": "effect", "owner": fn["id"],
                                         "name": None, "node": loop["id"]}
         value = f"G.Trail{{{slot}n, {field}n, {key}n, {test}{{}}, {bound}n, {previous}n, {at}n}}"
@@ -3558,8 +3592,7 @@ class Projection:
 
     def next_record(self, value):
         """Beside loops, match each new record once before the next action uses it."""
-        entry = self.functions[next(iter(self.functions))]
-        return f"G.Share{{{value}}}" if "extent" in entry and len(self.active) == 1 else value
+        return f"G.Share{{{value}}}" if "extent" in self.functions[self.active[-1]] else value
 
     def scalar_loop(self, loop):
         """Whether a loop only assigns one local. Its body is checked later."""
@@ -3578,17 +3611,21 @@ class Projection:
         require(actions, "empty loop")
         return actions
 
+    def next_slot(self):
+        return len(self.bindings) - self.frame
+
     def effect_slot(self, node, fn):
         """Reserve a slot without a source name."""
-        slot = len(self.bindings)
+        slot = self.next_slot()
         self.bindings[-1-node["id"]] = {"slot": slot, "type": "effect", "owner": fn["id"], "name": None,
                                         "node": node["id"]}
         return slot
 
     def loop_extent(self, side, scope, slot):
         """The table whose length limits a loop. Its rows at entry bound the passes."""
-        entry = self.functions[next(iter(self.functions))]
-        require(len(self.active) == 1 and slot == entry["slots"][0], "expected a record loop in the entry")
+        entry = self.functions[self.active[-1]]
+        require(slot == entry["slots"][0] and not entry["results"] and len(entry["params"]) == 1,
+                "expected a record loop in a function of the record alone")
         value = self.term(side["id"], scope)
         found = re.fullmatch(rf"(?:G\.Binary\{{S\.SignedMul\{{False\{{\}}\}}, G\.Integer\{{2n\}}, )?"
                              rf"G\.Length\{{G\.Member\{{{slot}n, (\d+)n\}}\}}\}}?", value)
@@ -3597,7 +3634,7 @@ class Projection:
         extent = entry.setdefault("extent", {"field": field})
         require(extent["field"] == field, "expected one table to bound every loop")
         if "slot" not in extent:
-            extent["slot"] = self.effect_slot(side, row(self.nodes, entry["root"]))
+            extent["slot"] = self.effect_slot(side, row(self.nodes, self.active[-1]))
         return extent["slot"], field
 
     def doubling(self, loop, scope, slot, own):
@@ -3637,7 +3674,7 @@ class Projection:
             return (f"G.Let{{{counter}n, G.Integer{{0n}}, G.Passes{{{slot}n, {extent}n, {field}n, {counter}n, "
                     f"{condition}, {step}, G.Name{{{counter}n}}}}}}")
         actions = self.loop_parts(n, 29, "for")
-        extent = self.functions[next(iter(self.functions))].get("extent", {})
+        extent = self.functions[self.active[-1]].get("extent", {})
         require("slot" in extent, "expected an earlier loop over a table length")
         span = row(self.nodes, n["left"])
         self.record(span)
@@ -3665,14 +3702,14 @@ class Projection:
         require(call["third"] == call["right"] == -1 and len(args) == (1 if name == "clear" else 3),
                 "expected an array update")
         tab, table = self.member(args[0], scope, indexed=True)
-        fields = self.functions[next(iter(self.functions))]["projected"]["fields"]
+        entry = self.functions[self.active[-1]]
+        fields = entry["projected"]["fields"]
         key = fields.index(args[0]["symbol"])
         require(tab == f"G.Member{{{slot}n, {key}n}}" and slot in self.editable and table["mode"] == "dynamic"
                 and table["fields"] and row(self.types, args[0]["type_id"])["flags"] == 0,
                 "expected a mutable array of records")
         self.edits.setdefault(slot, set()).add(key)
-        entry = self.functions[next(iter(self.functions))]
-        require(len(self.active) == 1, "expected an array update in the entry")
+        require("extent" in entry, "expected an array update between record loops")
         if name == "clear":
             table["clear"] = True
             return f"G.Update{{{slot}n, {key}n, G.Clear{{{tab}}}}}"
@@ -4650,7 +4687,7 @@ class Projection:
 
     def temporary(self, fn, n):
         """Allocate one unnamed slot for the value of a source node."""
-        temp = len(self.bindings)
+        temp = self.next_slot()
         require(-1 - n["id"] not in self.bindings, "shared stateful expression")
         self.bindings[-1 - n["id"]] = {"slot": temp, "type": "effect", "owner": fn["id"],
                                          "name": None, "node": n["id"]}
@@ -4945,7 +4982,7 @@ class Projection:
                 and get(get(link["left"])["left"])["symbol"] == decl["symbol"],
                 "expected the successor of the borrowed row")
         # Two effect slots, one for the flag and one for the saved step.
-        flag, step = len(self.bindings), len(self.bindings) + 1
+        flag, step = self.next_slot(), self.next_slot() + 1
         for at, node in ((flag, stop), (step, guard)):
             require(-1 - node["id"] not in self.bindings, "reused search state")
             self.bindings[-1 - node["id"]] = {"slot": at, "type": "effect", "owner": fn["id"],
@@ -5037,7 +5074,7 @@ class Projection:
         link(get(get(call["first"])["next"]))
         value = self.call(call, scope, recursive=fn)
         prefixes = []
-        tmp = len(self.bindings)
+        tmp = self.next_slot()
         answer = self.bind_answer(fn, call, value, prefixes)
         if mode == 2:
             nested = scope.copy()
@@ -5272,7 +5309,7 @@ class Projection:
                 answer = f"G.If{{{take}, {answer}, G.Pair{{G.Boolean{{False{{}}}}, G.Name{{{record}n}}}}}}"
             # Bind the recursive pair once. A break preserves the current
             # cursor and suppresses both the link load and the next test.
-            tmp = len(self.bindings)
+            tmp = self.next_slot()
             prefixes = []
             found = self.bind_answer(fn, call, answer, prefixes)
             value = f"G.Pair{{G.Name{{{tmp}n}}, G.If{{{found}, G.Name{{{cursor}n}}, {nxt}}}}}"
@@ -5521,7 +5558,7 @@ class Projection:
         start = self.term(word["right"], outer)
         rest = self.bind(fn, word, 10, scope, mutable=True)
 
-        temp = len(self.bindings)
+        temp = self.next_slot()
         require(-1 - loop["id"] not in self.bindings, "shared scratch loop")
         self.bindings[-1 - loop["id"]] = {"slot": temp, "type": "effect", "owner": fn["id"],
                                             "name": None, "node": loop["id"]}
@@ -5855,7 +5892,7 @@ class Projection:
         # Use a fresh alias to bound the scan by the input link table.
         # The guard is allowed to revise the other table only.
         require(-1 - loop["id"] not in self.bindings, "reused scan state")
-        tmp = len(self.bindings)
+        tmp = self.next_slot()
         self.bindings[-1 - loop["id"]] = {"slot": tmp, "type": "effect", "owner": fn["id"],
                                          "name": None, "node": loop["id"]}
         packed = f"G.Name{{{tmp}n}}"
@@ -6087,7 +6124,7 @@ class Projection:
                         and not nested and n["next"] != statements[-1]["id"]):
                     require(n["captures"] == n["coerced_type"] == -1 and -1 - n["id"] not in self.bindings,
                             "invalid guard on a field scan")
-                    saved = len(self.bindings)
+                    saved = self.next_slot()
                     owner = self.functions[fn["id"]]["slots"][0]
                     self.bindings[-1 - n["id"]] = {"slot": saved, "type": "effect", "owner": fn["id"],
                                                  "name": None, "node": n["id"]}
@@ -6270,7 +6307,7 @@ class Projection:
         require(base is table is final and seed == start_at and move == next_at
                 and finish == f"G.Return{{{result_at}}}", "expected three loads from the same immutable table")
         root, field = self.walk_table(entry, table)
-        tmp = len(self.bindings)
+        tmp = self.next_slot()
         require(-1 - loop["id"] not in self.bindings, "duplicate range state")
         self.bindings[-1 - loop["id"]] = {"slot": tmp, "type": "effect", "owner": fn["id"],
                                          "name": None, "node": loop["id"]}
@@ -6666,7 +6703,7 @@ class Projection:
                 walk, answer = self.inner_walk(fn, n, tail[0], results, scope)
                 seen.add(tail[0]["id"])
                 after = sequence(tail[1:], scope, rest, moved)
-                hit = len(self.bindings)
+                hit = self.next_slot()
                 self.bindings[-1 - n["id"]] = {"slot": hit, "type": "effect", "owner": fn["id"],
                                               "name": None, "node": n["id"]}
                 return f"G.Let{{{hit}n, {walk}, G.If{{G.Name{{{hit}n}}, G.Block{{{answer}}}, {after}}}}}"
@@ -6806,7 +6843,7 @@ class Projection:
             require(start["type_id"] == end["type_id"] == 5, "expected i64 range bounds")
             seeds = [self.term(start["id"], scope), self.term(end["id"], scope)]
             slot = self.bind(fn, name, 48, scope)
-            stop = len(self.bindings)
+            stop = self.next_slot()
             self.bindings[-1 - loop["id"]] = {"slot": stop, "type": "effect", "owner": fn["id"],
                                              "name": None, "node": loop["id"]}
             slots = [slot, stop]
@@ -6992,7 +7029,7 @@ class Projection:
         slots = []
         for n in (change, guard):
             require(-1 - n["id"] not in self.bindings, "shared stateful walk")
-            slots.append(len(self.bindings))
+            slots.append(self.next_slot())
             self.bindings[-1 - n["id"]] = {"slot": slots[-1], "type": "effect", "owner": fn["id"],
                                              "name": None, "node": n["id"]}
         state, answer = slots
@@ -7108,7 +7145,7 @@ class Projection:
             require(len(actions) == 1 and name["type_id"] == typ["id"] and typ["kind"] == 8,
                     "expected a single record item")
             label = self.record(get(typ["declaration"]))["text"]
-            slot = len(self.bindings)
+            slot = self.next_slot()
             self.bindings[-1-loop["id"]] = {"slot": slot, "type": "i64", "owner": fn["id"],
                                              "name": None, "node": loop["id"]}
             item = self.bind(fn, name, 48, inner, {"name": label})
@@ -7157,7 +7194,7 @@ class Projection:
         end = self.term(source["right"], scope)
         best = self.bind(fn, decl, 10, scope, mutable=True)
         # One private slot pairs the index with the accumulator.
-        state = len(self.bindings)
+        state = self.next_slot()
         self.bindings[-1-loop["id"]] = {"slot": state, "type": "effect", "owner": fn["id"],
                                          "name": None, "node": loop["id"]}
         inner = scope.copy()
@@ -7254,7 +7291,7 @@ class Projection:
         if len(slots) == 2:
             index = slots[1]
         else:
-            index = len(self.bindings)
+            index = self.next_slot()
             self.bindings[-1-loop["id"]] = {"slot": index, "name": None, "owner": fn["id"],
                                              "type": "i64", "node": loop["id"]}
         action = row(self.nodes, block["first"])
@@ -7615,7 +7652,7 @@ class Projection:
         value = self.call(source, scope, types, effect=effect or lent is not None, lent=lent)
         # A synthetic slot retains the call result, so projections never
         # duplicate the evaluation of either argument or callee.
-        temp = len(self.bindings)
+        temp = self.next_slot()
         self.bindings[-1-decl["id"]] = {"slot": temp, "name": None, "owner": fn["id"],
                                        "type": "pair", "node": decl["id"]}
         a, b = [self.bind(fn, n, 48, scope) for n in parts]
@@ -7653,7 +7690,7 @@ class Projection:
             if len(values) == 1:
                 return "G.Return{" + outcome + "}"
             first = self.term(values[0]["id"], scope)
-            slot = len(self.bindings)
+            slot = self.next_slot()
             self.bindings[-1-ret["id"]] = {"slot": slot, "type": "effect", "owner": fn["id"],
                                             "name": None, "node": ret["id"]}
             name = f"G.Name{{{slot}n}}"
@@ -7667,7 +7704,7 @@ class Projection:
                 and (results == [5] or (results == [1] and fn["id"] in self.revising))):
             result = self.term(last["id"], scope, forward=(fn, None), tail=True)
             target = self.functions.get(row(self.symbols, last["symbol"])["node"], {})
-            if "append_field" in target or "revision" in target:
+            if any(k in target for k in ("append_field", "revision", "rebuild")):
                 return f"G.Return{{{result}}}"
             parts = [result]
         else:
@@ -7815,6 +7852,18 @@ class Projection:
                     and (not tail or target["results"] == owner["results"])
                     and (several or owner.setdefault("revision", revision) == revision),
                     "expected an update to the same receiver")
+        elif "rebuild" in target:
+            # The caller hands on the record as the callee left it.
+            require(forward is not None and (effect or forward[1] is not None or tail or paired),
+                    "receiver update outside a binding")
+            caller, prefixes = forward
+            owner = self.functions[caller["id"]]
+            require(caller["id"] in self.revising and len(borrows(target)) == len(borrows(owner)) == 1
+                    and args and args[0]["kind"] == 17
+                    and args[0]["symbol"] == row(self.nodes, caller["first"])["symbol"]
+                    and owner.setdefault("rebuild", target["rebuild"]) == target["rebuild"],
+                    "expected an update to the same receiver")
+            revision = target["rebuild"]
         elif forward is not None and effect:
             raise ValueError("IR capture: expected a table update")
         if emission:
@@ -7928,7 +7977,7 @@ class Projection:
                 return call
             # Save the pair once, then expose its new receiver before any
             # later column access. A fault cannot fall back to the old one.
-            slot = len(self.bindings)
+            slot = self.next_slot()
             self.bindings[-1-n["id"]] = {"slot": slot, "type": "effect", "owner": caller["id"],
                                           "name": None, "node": n["id"]}
             prefixes.append(f"G.Let{{{slot}n, {call},")
@@ -7937,7 +7986,7 @@ class Projection:
         if "append_field" in target and not emission and prefixes is not None:
             # Evaluate the call once. Rebind the owner before evaluating any
             # following expression, including a write using the saved index.
-            slot = len(self.bindings)
+            slot = self.next_slot()
             self.bindings[-1-n["id"]] = {"slot": slot, "type": "effect", "owner": caller["id"],
                                           "name": None, "node": n["id"]}
             key = owner["slots"][0]

@@ -3095,12 +3095,20 @@ fn loop_test(ir: IR, n: Node) -> Node {
     return test;
 }
 
+// A callee with loops keeps them apart from the ones of its caller.
+fn loop_name(id: i64, work: Work&, text: u8[>..]&) {
+    text.append(str("repeat", id));
+    if work.ordinal != 0 { text.append(str("in", work.ordinal)); }
+}
+
 // Each loop is a recursive definition over a budget. It receives every
 // binding in scope, so its body can read them all.
 fn loop_header(count: i64, work: Work&, text: u8[>..]&) -> i64 {
     let id = work.repeats;
     work.repeats++;
-    text.append(str("def repeat", id, "(n: Nat"));
+    text.append("def ");
+    loop_name(id, work, text);
+    text.append("(n: Nat");
     for i in count { text.append(str(", +v", i, ": S.Value")); }
     flag_args(work.shared, true, true, text);
     text.append(") -> S.Value:\n  match n:\n    case 0n: S.Fault{}\n    case 1n+n:\n      S.choose(");
@@ -3108,14 +3116,16 @@ fn loop_header(count: i64, work: Work&, text: u8[>..]&) -> i64 {
 }
 
 fn loop_call(id: i64, count: i64, work: Work&, text: u8[>..]&) {
-    text.append(str("repeat", id, "(n"));
+    loop_name(id, work, text);
+    text.append("(n");
     for i in count { text.append(str(", v", i)); }
     flag_args(work.shared, true, false, text);
     text.push(')');
 }
 
 fn loop_start(id: i64, count: i64, work: Work&, out: u8[>..]&) {
-    out.append(str("repeat", id, "(S.visits(S.member(v", work.origin, ", ", work.extent, "n))"));
+    loop_name(id, work, out);
+    out.append(str("(S.visits(S.member(v", work.origin, ", ", work.extent, "n))"));
     for i in count { out.append(str(", v", i)); }
     flag_args(work.shared, true, false, out);
     out.push(')');
@@ -3155,7 +3165,7 @@ fn doubling(c: Context, n: Node, work: Work&, out: u8[>..]&) -> Binding {
 
 // Repeat a record update while the test holds or over a range of indices.
 recursive fn record_loop(ir: IR, f: Node, cell: i64, bs: Binding[>..]&, n: Node, work: Work&, out: u8[>..]&) {
-    if work.ordinal != 0 || work.origin < 0 { reject(ir, n, "expected a record loop in the entry"); }
+    if work.origin < 0 { reject(ir, n, "expected a final record loop"); }
     let saved = bs.len;
     let c = Context { ir, bs, f, cell };
     var mark = out.len;
@@ -6870,7 +6880,7 @@ fn computed_edits(ir: IR, f: Node, first: i64, bs: Binding[>..]&, cell: i64,
         last = ir.nodes[last.first];
         if id != first && last.kind == N_IF { compute = true; }
     }
-    let repeats = last.kind == N_WHILE && !idle_growth(ir, last) && cell == 0 && bs.len == 1 && work.ordinal == 0;
+    let repeats = last.kind == N_WHILE && !idle_growth(ir, last) && cell == 0 && bs.len == 1;
     if !compute && !repeats { return false; }
     out.append("  ");
     var close = bs.len;
