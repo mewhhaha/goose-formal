@@ -306,7 +306,8 @@ class Capture:
                                 if "depth" in self.evidence["functions"][0]["fold"]:
                                     return (f"W.depth_query({args}, {prefix}recursion(), "
                                             f"p{i}, {self.revision}n, {entry}, p{bound})")
-                            return (f"W.recursive({args}, {prefix}recursion(), "
+                            runner = "mode_query" if len(self.evidence["functions"][0]["params"]) == 3 else "recursive"
+                            return (f"W.{runner}({args}, {prefix}recursion(), "
                                     f"p{i}, {self.revision}n, {entry}, p{bound})")
                         if nested_queries(self.evidence["functions"]):
                             if any(f.get("guarded_scan") for f in self.evidence["functions"]):

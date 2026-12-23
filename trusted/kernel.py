@@ -1349,7 +1349,8 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                         runner = (f"(Wasm_3a_depth__query {code} {slots} x{m} Target_3a_recursion "
                                   f"+x{index} {key} {entry} x{walk})")
                     else:
-                        runner = (f"(Wasm_3a_recursive {code} {slots} x{m} Target_3a_recursion "
+                        query = "mode__query" if len(wasm["parameters"]) == 3 else "recursive"
+                        runner = (f"(Wasm_3a_{query} {code} {slots} x{m} Target_3a_recursion "
                                   f"x{index} {key} {entry} x{walk})")
                 elif wasm.get("nested"):
                     if walk is None or walk == index:
