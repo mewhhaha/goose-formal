@@ -1294,8 +1294,10 @@ def compiler_runtime(name, folder):
         import paged_writer
         paged_writer.check(folder)
     elif name == "life_par_set_wl_r2s":
+        import array_helpers
         import source_map
         source_map.check(folder)
+        array_helpers.check()
     elif name == "parse_find_ns_alias":
         import ns_alias
         ns_alias.check(folder)

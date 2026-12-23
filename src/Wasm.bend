@@ -4553,7 +4553,8 @@ def run_links(+code: Code, +ls: Locals, m: Nat) -> S.Value:
 # Enlarge arrays embedded in one exclusive record. The entry for each
 # field holds its current rows. From the check of the free space on, a
 # leading Cell keeps the enlargement until the cursor and then the length
-# are published. Only headers can be read in the meantime.
+# are published. Only headers and elements of other arrays can be read in
+# the meantime.
 def run_field(value: Slot, sp: Slot, fields: Slot, ls: Locals, s: Stack) -> Flow:
   match value:
     case Unknown{}: Trap{}

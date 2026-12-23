@@ -1,4 +1,5 @@
 """Exercise the page table writers of the worker maps and reject changed bodies."""
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import sys
@@ -45,7 +46,6 @@ def check_source(folder):
     key = nodes[pool["next"]]
     value = nodes[key["next"]]
     changes = [
-        # One array may not be passed for both references.
         (nodes[pool["left"]], "symbol", nodes[directory["left"]]["symbol"]),
         (directory, "integer", 23), (pool, "integer", 23),
         (value, "next", key["id"]), (key, "next", -1), (value, "type_id", 4),
@@ -95,8 +95,20 @@ def check(folder):
         ("destination slot", "2011a7200fa74102746a", "2011a72011a74102746a"),
         ("slot width", "2011a7200fa74102746a", "2011a7200fa74103746a"),
         ("pool field", *pool),
+        # The directory is only assigned, never enlarged.
+        ("page load width", "2012a72011a74102746a", "2012a72011a74103746a"),
+        ("page load index", "2012a72011a74102746a", "2012a72012a74102746a"),
+        ("page load offset", "410410fd17280200ac", "410410fd17280204ac"),
+        ("page load sign", "280200ac2112", "280200ad2112"),
+        ("page store index", "2013a72011a74102746a", "2013a72010a74102746a"),
+        ("page store offset", "2003410410fd1720053602002004", "2003410410fd1720053602042004"),
+        ("page store value", "2012a721052003", "2011a721052003"),
+        ("page store field", "2005360200200441", "2005360208200441"),
     ]
-    reject_wasm(folder, record, cases, "machine", isolated=True)
+    # Every case starts its own elaboration and kernel run.
+    with ThreadPoolExecutor(2) as pool_of_two:
+        list(pool_of_two.map(lambda part: reject_wasm(folder, record, part, "machine", isolated=True),
+                             (cases[::2], cases[1::2])))
 
 
 if __name__ == "__main__":

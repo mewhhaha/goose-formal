@@ -242,8 +242,8 @@ floor, the free space and the mapped memory, the loop and the new cursor
 must all concern the same array, its current length, its stride and the
 number of stored elements. A cursor read before an
 earlier enlargement is therefore refused. From the space check until the
-length is published only the headers of other arrays can be read, and any
-other access to the record traps. The shrinking branch of the builtin always traps.
+length is published only the headers and elements of other arrays can be
+read. Any other access to the record traps. The shrinking branch of the builtin always traps.
 
 This assumes that the receiver, both payloads and their pools are
 pairwise disjoint, that each array owns its pool and that the cursor is
@@ -263,9 +263,11 @@ members of the exclusive receiver. The [receipt evidence](../trusted/capture.py)
 lists every inlined helper, and the [syntax check](../trusted/syntax.py)
 reads its source as well. The compiler inlines the same helper at -O2.
 
-In Wasm, a page number is read from the directory after the pool grew. The
-[interpreter](../src/Wasm.bend) resolves such an element through the
-header of its array and sees earlier stores in the body.
+The directory is stored into but not enlarged, so its header and rows
+are compared at the end as well. The [interpreter](../src/Wasm.bend) can
+also read an element through the header of its array and then sees every
+earlier store and enlargement. These two bodies read their page number
+before any store.
 
 Both laws state the whole record after the store. The stored key reads
 back its value, and every other key reads as it did before. The entry
