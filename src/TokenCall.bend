@@ -72,9 +72,16 @@ def row(+x: Input) -> W.Slot:
   cells : W.Slot = W.Cell{8n,W.Full32{S.cell(r,1n)},W.Cell{12n,W.Full32{S.cell(r,2n)},W.Unknown{}}}
   W.Record{Nat.add(token(x),Nat.mul(id(x),32n)),0n,W.RowData{32n,cells}}
 
+# The caller of an edited record reads the token number from a node. These
+# reads leave a header, a table and a row number in reused registers.
+def spilled(r: L.Allocation, ls: W.Locals) -> W.Locals:
+  match r:
+    case L.Edited{rest,fields,steps,head,table,node}: W.SetAt{13n,node,W.SetAt{12n,table,W.SetAt{9n,head,ls}}}
+    case _: ls
+
 def begin(+r: L.Allocation, +x: Input, +c: M.Context, ys: List<&2,Nat>, ls: W.Locals) -> W.Locals:
   W.SetAt{L.outer(r),W.Flag{False{}},W.SetAt{L.right(r),I.packed(M.right(c),ys),
-  W.SetAt{L.left(r),W.Long{id(x)},W.SetAt{L.program(r),owner(r,x,c),ls}}}}
+  W.SetAt{L.left(r),W.Long{id(x)},spilled(r,W.SetAt{L.program(r),owner(r,x,c),ls})}}}
 
 def checked(r: L.Allocation, x: Input, ls: W.Locals) -> W.Locals:
   W.SetAt{L.scratch(r),header(x),ls}
@@ -149,6 +156,7 @@ def enter(+r: L.Allocation, +x: Input, +c: M.Context, +y: Nat, +ys: List<&2,Nat>
     case L.FirstTag{rest,row}: {==}
     case L.NextTag{rest,row}: {==}
     case L.LastTag{rest,row}: {==}
+    case L.Edited{rest,fields,steps,head,table,node}: {==}
 
 # Both exiting arms of token_is restore the alias global and retain
 # the caller's two parameters, stack pointer and static images.
@@ -188,6 +196,7 @@ def before(+r: L.Allocation, +x: Input, +c: M.Context, +ys: List<&2,Nat>, +ls: W
     case L.FirstTag{rest,row}: {==}
     case L.NextTag{rest,row}: {==}
     case L.LastTag{rest,row}: {==}
+    case L.Edited{rest,fields,steps,head,table,node}: {==}
 
 def saved(+r: L.Allocation, +x: Input, +c: M.Context, +ys: List<&2,Nat>, +ls: W.Locals,
           ok: Retained(r,M.saved(c),ls)) ->
@@ -216,6 +225,7 @@ def unchanged(+r: L.Allocation, +ls: W.Locals, +b: Bool) ->
     case L.FirstTag{rest,row}: {==}
     case L.NextTag{rest,row}: {==}
     case L.LastTag{rest,row}: {==}
+    case L.Edited{rest,fields,steps,head,table,node}: {==}
 
 def restored(+r: L.Allocation, +c: M.Context, +ls: W.Locals, +b: Bool,
              ok: L.Frame(r,c,ls)) ->
@@ -250,6 +260,7 @@ def stored(+r: L.Allocation, +b: Bool, +ls: W.Locals, +m: Nat) ->
     case L.FirstTag{rest,row}: {==}
     case L.NextTag{rest,row}: {==}
     case L.LastTag{rest,row}: {==}
+    case L.Edited{rest,fields,steps,head,table,node}: {==}
 
 def exit(+r: L.Allocation, +c: M.Context, +b: Bool, +ls: W.Locals, ok: L.Frame(r,c,ls)) ->
   {W.leave(L.exec(r,D.finish(r,L.result(r),0n),L.answer(r,b,ls),M.policy(c))) ==
@@ -264,7 +275,7 @@ def follow(+r: L.Allocation, +tail: W.Code, +f: W.Flow, +m: Nat, +g: W.Flow, don
   +out = L.exec(r,tail,g,m)
   %Equal.sym(W.Flow,P.path(W.leave(out)),P.path(W.leave(P.path(out))),P.leaving(out)) :
     {P.path(W.leave(L.exec(r,tail,f,m))) == _ : W.Flow}
-  P.leave(L.exec(r,tail,f,m),P.path(L.exec(r,tail,g,m)),P.exec_in(tail,f,m,g,L.budget(r),done))
+  P.leave(L.exec(r,tail,f,m),P.path(L.exec(r,tail,g,m)),P.exec_limit(tail,f,m,g,L.budget(r),L.depth(r),done))
 
 def complete(+r: L.Allocation, +c: M.Context, +b: Bool, +f: W.Flow, +ls: W.Locals,
              done: {P.path(f) == L.answer(r,b,ls) : W.Flow},
@@ -307,6 +318,7 @@ def missing_frame(+r: L.Allocation, +x: Input, +c: M.Context, +ys: List<&2,Nat>,
     case L.FirstTag{rest,row}: ({==},{==})
     case L.NextTag{rest,row}: ({==},{==})
     case L.LastTag{rest,row}: ({==},{==})
+    case L.Edited{rest,fields,steps,head,table,node}: ({==},{==})
 
 def absent(+r: L.Allocation, +x: Input, +c: M.Context, +ys: List<&2,Nat>, +ls: W.Locals,
            ok: Retained(r,M.saved(c),ls)) ->
@@ -383,7 +395,7 @@ def opened(+r: L.Allocation, +x: Input, +c: M.Context, +y: Nat, +ys: List<&2,Nat
   +m = M.policy(c)
   +regs = frame(r,x,c,key,ls)
   +body = L.rounds(r,V.size(a),L.ready(r,a,c,key,0n,L.initial(r,a,c,regs)),m)
-  %P.end_in(body,m,L.budget(r)) :
+  %P.end_limit(body,m,L.budget(r),L.depth(r)) :
     {P.path(evaluate(r,x,c,key,ls)) == machine(r,x,c,key,ls,L.choice(r,a,key,regs,
       W.leave(L.exec(r,L.set(r,W.True32{},0n),W.leave(_),m)))) : W.Flow}
   enter(r,x,c,y,ys,ls)

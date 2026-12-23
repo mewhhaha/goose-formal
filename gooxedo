@@ -208,6 +208,10 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "ConstantBound.bend", "ConstantBoundSource.bend", "ConstantBoundMachine.bend", "ConstantBoundSafety.bend",
                      "ArrayPath.bend", "ArrayPathChoice.bend", "ArrayPathMachine.bend",
                      "ArrayPathModel.bend", "ArrayPathTranslation.bend", "ArrayPathSafety.bend", "ArrayPathCalls.bend",
+                     "ArrayPathValue.bend", "ArrayPathEntry.bend", "ArrayPathShape.bend", "AnswerCall.bend",
+                     "LenTarget.bend", "LenTargetWorld.bend", "LenTargetMachine.bend", "LenTargetMember.bend", "LenTargetToken.bend",
+                     "LenTargetWasm.bend", "LenTargetResult.bend", "LenTargetPath.bend", "LenTargetName.bend", "LenTargetSource.bend",
+                     "LenTargetSafety.bend", "LenTargetCalls.bend",
                      "FunctionCutoffSource.bend", "FunctionCutoffMachine.bend",
                      "NSName.bend", "TokenRanges.bend", "NSAliasSource.bend",
                      "NameExecution.bend",
@@ -237,9 +241,11 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "SpanMachine.bend", "SpanRun.bend", "SpanAgreement.bend",
                      "DownSweep.bend", "DownBound.bend", "DownSearch.bend", "DownMachine.bend",
                      "SlotAppend.bend", "SlotSource.bend", "SlotRows.bend", "SlotSafety.bend", "SlotCalls.bend", "SlotLaws.bend", "SlotMachine.bend",
+                     "PrefixSearch.bend", "RowSlot.bend", "GuardRow.bend", "GuardRowSource.bend", "GuardRowSearch.bend", "GuardRowMachine.bend", "GuardRowLaws.bend",
+                     "LengthRow.bend", "LengthRowSource.bend", "LengthRowSearch.bend", "LengthRowMachine.bend", "LengthRowLaws.bend",
                      "LastMark.bend", "MarkSearch.bend", "MarkMachine.bend",
                      "NumericRange.bend", "NumericWalk.bend", "NumericForm.bend", "NumericModel.bend", "NumericChoice.bend",
-                     "LiteralTree.bend", "LiteralResult.bend", "LiteralCall.bend", "LiteralScalar.bend", "FloatTreeCall.bend", "FloatLiteralTree.bend", "FloatLiteralResult.bend", "FloatLiteralCall.bend", "FloatLiteralWalk.bend",
+                     "FloatBytes.bend", "LiteralTree.bend", "LiteralResult.bend", "LiteralCall.bend", "LiteralScalar.bend", "FloatTreeCall.bend", "FloatLiteralTree.bend", "FloatLiteralResult.bend", "FloatLiteralCall.bend", "FloatLiteralWalk.bend",
                      "Visits.bend", "BottomTree.bend", "BottomResult.bend", "DepthCall.bend", "Recursion.bend", "FloatTree.bend", "FloatTreeResult.bend", "NumericWord.bend",
                      "CallResult.bend", "NumericBound.bend", "NumericState.bend", "NumericLoop.bend", "NumericMachine.bend",
                      "NumericBranches.bend", "NumericResult.bend", "FloatCast.bend", "FloatSource.bend",
@@ -262,7 +268,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "BitmapSpec.bend", "BitmapSafety.bend", "BitmapWasm.bend", "BitmapPrefix.bend", "BitmapAgreement.bend", "BitmapWrap.bend", "BitmapModulo.bend",
                      "Trailing.bend",
                      "Quotient.bend", "Shift.bend", "Division.bend", "Divide.bend", "Remainder.bend", "Unsigned.bend",
-                     "Decimal.bend", "DecimalGuard.bend", "DecimalCapacity.bend", "DecimalLoop.bend", "DecimalWrite.bend", "DecimalSigned.bend", "Binding.bend",
+                     "Decimal.bend", "DecimalGuard.bend", "DecimalCapacity.bend", "DecimalLoop.bend", "DecimalWrite.bend", "DecimalSigned.bend", "DecimalParts.bend", "AppendSteps.bend", "Binding.bend",
                      "Literal.bend", "Grid.bend", "Rounding.bend", "FloatFold.bend", "DivideBound.bend", "MulLimit.bend",
                      "Sleb.bend", "SignedGroups.bend", "SignedWrite.bend", "SignedMachine.bend",
                      "Width.bend", "WidthMachine.bend", "Rows.bend", "RowPush.bend", "Event.bend", "EventInstruction.bend", "EventMachine.bend",
@@ -276,6 +282,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "TypeSync.bend", "TypeSyncResult.bend", "TypeSyncSize.bend", "TypeSyncLoops.bend", "TypeSyncTotal.bend",
                      "TypeChains.bend", "TypeSyncChains.bend", "ArraySymbol.bend", "Parts.bend",
                      "LebCall.bend", "DecimalSite.bend", "DecimalCall.bend", "DecimalUnsigned.bend", "DecimalMinus.bend", "DecimalNumber.bend",
+                     "DecimalField.bend", "DecimalName.bend", "DecimalCaller.bend",
                      "Fields.bend", "FieldCalls.bend", "Octet.bend", "Immediate.bend",
                      "ImmediateMachine.bend", "Memarg.bend", "MemargMachine.bend", "Arithmetic.bend",
                      "Residue.bend", "SignedOrder.bend", "SignedMath.bend",
@@ -1021,7 +1028,8 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             receipt["assumptions"].append(
                 "The referenced global view descriptors and their bytes retain the values "
                 "computed by the checked startup path up to main.")
-        if ((captured.returns_view or captured.output or captured.trace is not None or captured.report is not None
+        fragments = "sequence" in (captured.emission or {}) or bool((captured.writer or {}).get("deferred"))
+        if ((captured.returns_view or captured.output or captured.trace is not None or captured.report is not None or fragments
              or captured.records and captured.writer) and receipt["wasm"].get("static_views")):
             receipt["assumptions"].append(
                 "The referenced static bytes retain their module initialization values. "

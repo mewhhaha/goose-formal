@@ -17,14 +17,27 @@ import ./Target.bend as T
 import ./Wasm.bend as W
 
 def ops() -> W.Code:
-  H.turns(T.code())
+  H.turns(T.writer0())
 
 def site() -> H.Site:
-  H.site(T.code())
+  H.site(T.writer0())
 
 # Appends the finished suffix, then restores the frame.
 def rest() -> H.Rest:
-  H.rest(T.code())
+  H.rest(T.writer0())
+
+# The body starts with the buffer and the word. A caller supplies the
+# same two arguments, so the proof covers a nested call as well.
+def frame(xs: List<&2,Nat>,x: Nat,ptr: Nat) -> W.Locals:
+  W.SetAt{1n,W.Wide{S.bits64(x)},W.SetAt{0n,W.Output{ptr,xs,H.spare(site()),W.Unknown{}},W.BaseLocals{}}}
+
+# Compare the stated body and arguments without running them.
+def started(+code: W.Code,+body: W.Code,+ls: W.Locals,+args: W.Locals,+m: Nat,+out: S.Value,
+            same: {body == code : W.Code},call: {args == ls : W.Locals},ok: {W.run(body,args,m) == out : S.Value}) ->
+  {W.run(code,ls,m) == out : S.Value}:
+  %same : {W.run(_,ls,m) == out : S.Value}
+  %call : {W.run(body,_,m) == out : S.Value}
+  ok
 
 def result(xs: List<&2,Nat>,zs: List<&2,Nat>) -> S.Value:
   S.Good{S.Buffer{xs,zs}}

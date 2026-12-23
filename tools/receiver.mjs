@@ -179,6 +179,8 @@ export function checkRecordOutput({signature, wasm}, memory, pointers, destinati
     check(!inputs.length || i !== receiver, "unsupported table in destination");
     tables.push(...inputs);
   }
+  // Text in the module's image may overlap other text, but no input.
+  for (const {address, bytes} of wasm.static_views ?? []) region("static text", address, bytes.length, true);
   return tables;
 }
 
