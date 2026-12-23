@@ -3923,6 +3923,7 @@ def core_checks(work):
     import scan_flags
     import hash_type
     import record_answers
+    import root_writer
     import defaults
     wasm_immediates.check(work)
     wasm_control.check(work)
@@ -3955,6 +3956,7 @@ def core_checks(work):
     scan_flags.unsupported(work, GOOSEW)
     hash_type.embedded()
     record_answers.verify(work, GOOSEW)
+    root_writer.names(work, GOOSEW)
     defaults.verify()
 
 

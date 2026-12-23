@@ -505,10 +505,30 @@ def receiver_member(member, nodes, record, owners):
             and member["type_id"] == nodes[member["symbol"]]["type_id"])
 
 
+def array_calls(name, field, nodes, tokens):
+    """Find calls of a built-in array operation on a field.
+
+    A user function may have the same name. Its declaration is archived with
+    the call, while a built-in symbol has none.
+    """
+    declared = {n["symbol"] for n in nodes.values() if n["kind"] == 3}
+    calls = []
+    for n in nodes.values():
+        if n["kind"] != 20 or tokens[n["token"]] != name or n["symbol"] in declared:
+            continue
+        label = nodes.get(n["left"])
+        if (n["symbol"] < 0 or label is None or (label["kind"], label["symbol"]) != (17, n["symbol"])
+                or n["first"] not in nodes):
+            raise ValueError(f"invalid {name} of an array")
+        receiver = nodes[n["first"]]
+        if (receiver["kind"], receiver["symbol"]) == (21, field):
+            calls.append(n)
+    return calls
+
+
 def enlarged_array(field, mode, ty, nodes, tokens):
     """Check every resize of a field. The fill is always the literal -1."""
-    calls = [n for n in nodes.values() if n["kind"] == 20 and tokens[n["token"]] == "resize"
-             and nodes[n["first"]]["kind"] == 21 and nodes[n["first"]]["symbol"] == field]
+    calls = array_calls("resize", field, nodes, tokens)
     for call in calls:
         target = nodes[nodes[call["first"]]["next"]]
         fill = nodes[target["next"]]
@@ -539,9 +559,7 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
             raise ValueError("invalid mutable row type")
     else:
         raise ValueError("invalid table reference")
-    append = any(n["kind"] == 20 and tokens[n["token"]] == "push"
-                 and nodes[n["first"]]["kind"] == 21 and nodes[n["first"]]["symbol"] == field
-                 for n in nodes.values())
+    append = bool(array_calls("push", field, nodes, tokens))
     record = types[array["element"]]
     if record["id"] == 6:
         if (mode == "slice" or tuple(record[k] for k in ("kind", "count", "flags", "size")) != (3, 8, 1, 1)
