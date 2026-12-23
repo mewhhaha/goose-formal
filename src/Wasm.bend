@@ -1760,6 +1760,8 @@ def slice_change(v: Slot, width: Nat, at: Nat, i: Nat, layout: Slot) -> Slot:
     case Long{x} 8n: select_column(layout,at,8n,x,i)
     case value 4n: edit32(value,layout,at,i)
     case Small{x} 1n: byte_change(layout,at,x,i)
+    case Flag{b} 1n: byte_change(layout,at,Bool.pick(Nat,b,1n,0n),i)
+    case Mask{} 1n: byte_change(layout,at,255n,i)
     case _ _: Unknown{}
 
 def changed_slice(+changed: Slot, fields: Slot, +key: Nat) -> Slot:

@@ -30,7 +30,9 @@ root struct Work {
     // answer is already bound to a local.
     nested_child: i64 = -1, answered: i64 = -1, answer: i64 = -1,
     pending: i64[>..], fields: i64[>..],
-    flags: i64[>..], shared: i64[>..], views: ArrayView[>..]
+    flags: i64[>..], shared: i64[>..], views: ArrayView[>..],
+    // The fields of the byte arrays read as one view.
+    byte_reads: i64[>..]
 }
 
 // Thread the module flags read by this call graph through every
@@ -524,6 +526,12 @@ fn member(c: Context, n: Node, work: Work&, table: bool = false) -> i64, i64 {
     return -1, -1;
 }
 
+// The declared field of a byte array, or -1 for a parameter.
+fn byte_source(ir: IR, base: Node) -> i64 {
+    let owner = if base.kind == N_UNARY && base.left >= 0 { ir.nodes[base.left] } else { base };
+    return if owner.kind == N_MEMBER { owner.symbol } else { -1 };
+}
+
 fn table_member(c: Context, base: Node, work: Work&) -> i64, i64 {
     let ir = c.ir;
     let name = if base.kind == N_UNARY && base.integer == 23 && base.left >= 0 { ir.nodes[base.left] } else { base };
@@ -783,7 +791,9 @@ struct ReceiverPath { statement: i64, receiver: i64, owner: i64 = -1 }
 // An assignment to a column of a table in the given record.
 fn receiver_column(ir: IR, n: Node, receiver: i64) -> bool {
     if !column_assignment(ir, n) { return false; }
-    var base = ir.nodes[ir.nodes[ir.nodes[n.left].left].left];
+    let row = ir.nodes[ir.nodes[n.left].left];
+    if row.left < 0 { return false; }
+    var base = ir.nodes[row.left];
     while (base.kind == N_UNARY || base.kind == N_MEMBER || base.kind == N_INDEX) && base.left >= 0 {
         base = ir.nodes[base.left];
     }
@@ -1710,6 +1720,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
               !byte_slice(ir.types[ir.nodes[n.left].ty]) && row_type(ir, ir.nodes[n.left].ty) == U8 &&
               ir.nodes[n.right].ty == I64 {
         let slot, pos = table_member(c, ir.nodes[n.left], work);
+        work.byte_reads.push(byte_source(ir, ir.nodes[n.left]));
         out.append(str("S.apply(~S.index, S.member(v", slot, ", ", pos, "n), "));
         expr(c, n.right, work, out); out.push(')');
     } else if n.kind == N_INDEX && n.ty == U8 && ir.nodes[n.left].ty >= 0 &&
@@ -1749,6 +1760,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         } else {
             if row_type(ir, base.ty) != U8 { reject(ir, base, "expected byte storage"); }
             let slot, pos = table_member(c, base, work);
+            work.byte_reads.push(byte_source(ir, base));
             out.append(str("S.member(v", slot, ", ", pos, "n)"));
         }
         out.append(", S.apply(~S.pair, ");
@@ -8213,6 +8225,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
     var row_argument = -1;
     var byte_field = -1;
     var stored_bytes = -1;
+    var byte_reads: i64[>..] = [];
     var sequence = false;
     var trace = -1;
     var imports_rows = false;
@@ -8228,14 +8241,19 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
         }
         if defs[index].emitted { continue; }
         if defs[index].start >= 0 { reject(ir, ir.nodes[index], "recursive call graph"); }
-        var work = Work { constants: [], scans: [], ordinal: ordinal, stages: stages, indexed: [], pending: [], fields: [], flags: [], shared: [], .. };
+        var work = Work { constants: [], scans: [], ordinal: ordinal, stages: stages, indexed: [], pending: [], fields: [], flags: [], shared: [], byte_reads: [], .. };
         ordinal++;
         work.shared.append(shared);
         work.sequence = sequence;
         defs[index].start = bodies.len;
         emit_function(ir, index, work, bodies);
         stages = work.stages;
-        if index == root { row_argument = work.row_argument; byte_field = work.byte_field; stored_bytes = work.stored_bytes; sequence = work.sequence; trace = work.trace; }
+        if index == root { row_argument = work.row_argument; byte_field = work.byte_field; sequence = work.sequence; trace = work.trace; }
+        if work.stored_bytes >= 0 {
+            if stored_bytes >= 0 && stored_bytes != work.stored_bytes { reject(ir, ir.nodes[index], "stores to different byte tables"); }
+            stored_bytes = work.stored_bytes;
+        }
+        byte_reads.append(work.byte_reads);
         if work.row_push { imports_rows = true; }
         defs[index].end = bodies.len;
         if work.memory { memory = true; }
@@ -8249,6 +8267,9 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
         }
     }
 
+    for field in byte_reads {
+        if field == stored_bytes && field >= 0 { reject(ir, ir.nodes[root], "expected a byte table that is only stored"); }
+    }
     if imports_rows { out.append("import ./RowPush.bend as R\n\n"); }
     for index in order {
         let item = defs[index];

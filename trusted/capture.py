@@ -759,20 +759,20 @@ class Capture:
     def row_argument(self):
         return self.evidence["functions"][0].get("row_argument")
 
-    def param_type(self, ty):
+    def param_type(self, index):
+        ty = self.parameters[index]
         if self.row_argument and ty == self.row_argument["id"]:
             return "List<&2, Nat>"
         if ty in self.integer_slices or ty == 12 and self.writer and self.writer.get("record"):
             return "List<&2, List<&2, Nat>>"
-        if ty not in TYPES:
-            for field in self.fields:
-                if field["type"] == ty and "table" in field:
-                    return "List<&2, Nat>" if packed_bytes(field["table"]) else "List<&2, List<&2, Nat>>"
+        fields = self.fields
+        if ty not in TYPES and index < len(fields) and "table" in fields[index]:
+            return "List<&2, Nat>" if packed_bytes(fields[index]["table"]) else "List<&2, List<&2, Nat>>"
         return "List<&2, Nat>" if ty == 12 and self.memory else TYPES[ty][1]
 
     def modules(self, *, manual_translation=False):
         names = [f"p{i}" for i in range(len(self.parameters))]
-        params = [f"{name}: {self.param_type(ty)}" for name, ty in zip(names, self.parameters)]
+        params = [f"{name}: {self.param_type(i)}" for i, name in enumerate(names)]
         args = ", ".join(names)
         env = "G.EmptyEnv{}"
         if self.reference:
@@ -893,6 +893,7 @@ class Projection:
         self.printing = False
         self.products = {}
         self.records = {}
+        self.byte_reads = []
         # The extractor projects the union of the fields used for each
         # declaration. A const and an exclusive borrow share the layout.
         self.observed = {}
@@ -7672,6 +7673,7 @@ class Projection:
             else:
                 data, layout = self.table(row(nodes, n["left"]), scope)
                 require(layout["row"] == 6, "expected byte storage")
+                self.byte_reads.append(layout)
             at = row(nodes, n["right"])
             token = self.record(at)
             if (byte_view(row(self.types, data_type)) and at["kind"] == 19 and token["text"] == "+"
@@ -7694,6 +7696,7 @@ class Projection:
             else:
                 data, table = self.table(base, scope)
                 require(table["row"] == 6, "expected a byte buffer")
+                self.byte_reads.append(table)
 
             def endpoint(bound):
                 require(bound["type_id"] in (4, 5), "invalid slice bound")
@@ -7750,6 +7753,7 @@ def capture_root(ir, root, *, specialization=False, separate_masks=False):
     name = fn["function"]
     # A helper is captured before its caller's written records are known.
     require("stores" in fn or not project.element_store, "expected an element store beside another written record")
+    require(not any(table.get("revise") for table in project.byte_reads), "expected a byte table that is only stored")
     flags = project.global_layout() if project.globals else []
     if project.output_globals:
         require(fn.get("output") and not flags, "unexpected output global")

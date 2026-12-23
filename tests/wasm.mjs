@@ -22,7 +22,7 @@ import { receiverQueries } from "./receiver_queries.mjs";
 import { arrayPath, indexKey, recordAnswers } from "./record_answers.mjs";
 import { scanPatch } from "./scan_patch.mjs";
 import { boundProven } from "./bound_proven.mjs";
-import { chooseRecord, scanFlags } from "./scan_flags.mjs";
+import { chooseRecord, scanFlags, storeByte } from "./scan_flags.mjs";
 import { placed, recordPositions } from "./record_positions.mjs";
 import { scanRegion } from "./scan_region.mjs";
 import { byteCursor } from "./byte_cursor.mjs";
@@ -874,6 +874,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   }
 } else if (placed(name, signature)) {
   recordPositions(name, call, instance.exports.memory);
+} else if (["clear", "fill", "copy"].includes(name) && signature.stores) {
+  storeByte(name, call, instance.exports.memory, signature, wasm);
 } else if (name === "choose" && signature.stores) {
   chooseRecord(name, call, instance.exports.memory, signature, wasm);
 } else if (name === "choose") {

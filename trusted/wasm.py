@@ -578,7 +578,7 @@ class Target:
         parameters = capture.parameters
         memory_import = "import ./Memory.bend as Memory\n" if capture.memory else ""
         names = [f"p{i}" for i in range(len(parameters))]
-        params = [f"{name}: {capture.param_type(ty)}" for name, ty in zip(names, parameters)]
+        params = [f"{name}: {capture.param_type(i)}" for i, name in enumerate(names)]
         args = ", ".join(names)
         locals_ = "W.EmptyPages{}" if self.metadata.get("empty_pages") else "W.BaseLocals{}"
         for entry in self.metadata.get("output_globals", []):

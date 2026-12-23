@@ -656,6 +656,8 @@ The element of a stored byte slice is one row as well, as in the
 [region memo](../examples/codegen/scan-region/LAWS.bend). The function
 writes one byte of the module's memo, or records a row in the worker's
 patches. A byte slice that is only read stays one byte list.
+A function that stores into a byte array cannot also read it. Another
+field of the same type that is only read stays one view.
 
 The kernel rebuilds the list's roles from the archive. Each assignment
 must reach its field or row through a parameter of the record it
