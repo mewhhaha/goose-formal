@@ -656,6 +656,8 @@ def resolve(e: Expr, +depth: Nat, +links: Nat) -> Expr:
       Share{resolve(value,depth,links)}
     case Call{index,frame}:
       Call{index,resolve(frame,depth,links)}
+    case ShortFold{owner,cursor,acc,tmp,gate,step}:
+      ShortFold{owner,cursor,acc,tmp,gate,resolve(step,depth,links)}
     case other:
       other
 
