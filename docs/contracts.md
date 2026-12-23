@@ -603,6 +603,24 @@ reads the type of a symbol after two walks over the nodes. If a chain
 of links gives the row, prefer `guarded-rows`, which leaves the rows
 outside the chain unrestricted.
 
+### Lists of children
+
+[`validation_contains_binding`](../examples/tables/nested/conditions.json)
+walks a list of children and calls itself for each one.
+
+```json
+["child-lists", ["field", "p", "nodes"], "first", "next", ["left", "right", "third"]]
+```
+
+`child-lists` checks every row of the table. The path from the `first`
+column along `next` must reach a negative link after visiting only valid
+rows, each at most once. Every column in the last list must be negative
+or name a row. All of these must be different i32 columns, and the last
+list may be empty.
+
+This does not make the table a tree. Two rows can share a child, and a
+row can be its own descendant. The function has to limit its own depth.
+
 ### Paths in either direction
 
 The [type resolution contract](../examples/tables/resolve/conditions.json)
@@ -1639,6 +1657,7 @@ a parameter or a JSON array with the operation first.
 | `["bitmap", data, summary, after]` | [Consistent bitmap arrays and a valid signed cursor](#bitmap-scans) |
 | `["earlier", table, column]` | Every signed link is negative or points to a strictly earlier row |
 | `["rows-within", table, column, target]` | [Every signed link](#rows-in-a-second-table) is negative or names a row of the target table |
+| `["child-lists", table, first, next, [column, ...]]` | Every row has a finite list of children, and each other child is negative or a row |
 | `["acyclic", table, column, start, test]` | [The selected path](#paths-in-either-direction) stays in bounds and never repeats |
 | `["follow", table, column, start, test]` | Signed i64 endpoint for a [row test](#paths-in-either-direction). A missing row or a continuing cycle faults. |
 | `["ranked-layout", types, nodes, key, containers, links, padding]` | Bounded [recursive field and type paths](#ranked-layouts), independent of memo contents. |

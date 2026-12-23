@@ -1304,6 +1304,15 @@ def compiler_runtime(name, folder):
     elif name == "parse_find_ns_alias":
         import ns_alias
         ns_alias.check(folder)
+    elif name == "check_resolve_component":
+        import resolve_component
+        resolve_component.check(folder)
+    elif name == "validation_contains_binding":
+        import nested_calls
+        nested_calls.check(folder)
+    elif name == "validation_fresh_local":
+        import nested_entry
+        nested_entry.check(folder)
     elif name == "cc_region_width":
         import region_capture
         import region_conditions
@@ -4065,6 +4074,12 @@ def writer_checks(work):
     after_walk.fixture(GOOSEW)
     import cached_search
     cached_search.check(GOOSEW)
+    import resolve_component
+    resolve_component.fixture(GOOSEW)
+    import nested_calls
+    nested_calls.fixture(GOOSEW)
+    import nested_entry
+    nested_entry.fixture()
     checked_casts(work)
     import list_links
     list_links.fixture(work)
