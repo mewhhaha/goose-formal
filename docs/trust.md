@@ -78,6 +78,31 @@ The [replay check](../trusted/kernel.py) reconstructs that list directly
 from the module. Calls, frame limits and peak scratch space still have
 separate proofs. Fixed byte reservations can reach 8,191 bytes. The
 interpreter checks actual writes against the reserved space.
+
+The encoder writes operands as the proof gives them. A group above 127
+can join the next opcode to its number, and a missing sign byte can turn
+a constant negative. The byte lists still match while a Wasm engine
+reads another program. The replay check therefore follows the proved
+code term and requires a literal operand inside the range that the
+encoder writes faithfully. It rejects computed operands and unknown
+instructions with operands. A new instruction needs its range in the
+`OPERANDS` table.
+
+A call in the proof also carries the body that the interpreter runs. The
+replay check requires the list of calls and callees in the receipt and
+compares each body with the module.
+
+Three rules of the decoder protect assumptions of the interpreter, and
+the replay check repeats them. Only the page resolver may return early.
+A recursive call stands for its own function, and one nested query
+cannot call another. A body that reads the forwarding list needs global
+11 to start at zero. Outside a writer the receipt must also set
+`empty_channels`.
+
+These checks rely on the interpreter fingerprints and on the interpreter
+itself. Receipts before format 8 have no fingerprints. Pass `--require-
+current` to refuse them.
+
 A successful encoding alone says nothing about which bytes the
 function will write when it runs.
 
@@ -669,6 +694,31 @@ independently encoded instructions and events. The [rejection
 tests](../tests/emission_calls.py) change operands, opcodes, destinations
 and the order of calls.
 
+### Passing a growing array
+
+A parameter such as `const u8[>..]&` or `Row[>..]&` holds the address of
+the array's 24-byte header, not of its elements. Both projections treat it
+as a borrowed record whose only field is that array, at offset zero. The
+rules for a [table inside a borrowed record](#saved-indices-and-table-updates)
+then cover its length, its element reads and its header loads.
+
+[`life_set_kept`](../examples/lifetimes/kept/LAWS.bend) is the first
+example. The kernel rebuilds this one-field record from the archived
+reference and array types and rejects any other size, offset or element
+type. The array may only be read or passed on to a helper that reads it.
+A void function that starts with a `u8[>..]&` still treats it as an output
+buffer, and pushes, stores and resizes through an array parameter are not
+covered here. The model assumes a valid header and live elements, as it
+does for an array stored in a record. When the function also writes to a
+record, that record must not overlap the header or the elements. Goose
+does not enforce this: `f(rows[0], rows, i)` compiles, but it is outside
+the proof. The receipt lists the assumption.
+
+The [rejection tests](../tests/array_argument.py) change the evidence, the
+initial state and the compiled code. The [runtime
+tests](../tests/array_argument.mjs) compare the real function with an
+independent reference on empty and long arrays and on sets out of range.
+
 ### Updating one of several records
 
 The [record transfer examples](../examples/record_transfer) have more
@@ -984,6 +1034,15 @@ arity of three at both call sites, the `i64` and `bool` parameter types,
 and the absence of nested queries. `Wasm.mode_query` uses the bounds of an
 ordinary recursive table query, because the mode does not limit the path.
 
+### Callers of a recursive query
+
+A caller lists the loops inside its callees (`leaves`), the recursions it
+calls (`nested`), its own loops over a table (`cursors`) and other called
+functions without a loop (`wrappers`). The kernel compares these lists
+with laws about each callee's code. A missing or misplaced index is an
+error. The linker replaces the leaves first and the recursions after
+them, each with a budget taken from the current tables.
+
 ## Versions and provenance
 
 The checkpoint used goose-to-wasm `2ac92981326333b71a1e6b3c911c69171c149cca`,
@@ -998,11 +1057,14 @@ and checkpoints may save work but never substitute for kernel acceptance.
 * Format 8 adds interpreter fingerprints. Detached certificates version 1 require format 8.
 
 The [reference inventory](../trusted/reference.json) retains earlier
-reviewed profiles. As of the inlined parser proof it has 33 source, 48 Wasm,
-18 contract and 44 store profiles. Review changes using
-`python3 -m trusted.reference` before adding an entry. Preserve earlier
-entries for historical replay. To select a specific historical semantics,
-check the actual profile hashes as well as the format number.
+reviewed profiles of the source, contract and store groups. It holds only
+the current Wasm profile. Earlier Wasm interpreters ran some counted loops
+in a separate state without checking that every instruction in the loop
+could be repeated there. A receipt that uses one of them needs a new proof.
+Review changes using `python3 -m trusted.reference` before adding an
+entry. Preserve earlier entries for historical replay unless a flaw in
+them lets a proof describe other behavior. To select a specific historical
+semantics, check the actual profile hashes as well as the format number.
 
 Full replay followed by detached checking passed on the 188-function
 checkpoint's `lex_hex` (checkout `875208b`, source profile `af78cfd8…`)

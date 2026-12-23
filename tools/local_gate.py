@@ -85,8 +85,9 @@ def find(folder, stem):
 
 
 def tar(entries):
+    # A compiler shard has more than 500 MB of mostly repetitive proof text.
     data = io.BytesIO()
-    with tarfile.open(fileobj=data, mode="w") as out:
+    with tarfile.open(fileobj=data, mode="w:gz", compresslevel=1) as out:
         for path, name in entries:
             out.add(path, name)
     return data.getvalue()
@@ -249,13 +250,32 @@ class Gate:
         output.unlink(missing_ok=True)
         passed = self.run(shard, ["python3", "tools/ci_gate.py", "run", lane, shard],
                           dict(self.binding, RUNNER_TEMP=str(temp), GITHUB_OUTPUT=str(output)))
-        if passed:
-            publish(self.results, f"{shard}.", tar([(temp / "outgoing", "outgoing"), (output, "output")]))
-        else:
-            self.results.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(self.args.logs / f"{shard}.log", self.results / f"{shard}.failed.log")
+        try:
+            if passed:
+                publish(self.results, f"{shard}.", tar([(temp / "outgoing", "outgoing"), (output, "output")]))
+            else:
+                self.results.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(self.args.logs / f"{shard}.log", self.results / f"{shard}.failed.log")
+        except OSError as error:
+            print(f"Couldn't share the result of {shard}: {error}", flush=True)
+            passed = False
         shutil.rmtree(temp)
         return passed
+
+    def shards(self, lane, chosen):
+        """Run the chosen shards that nobody finished yet."""
+        failed = []
+
+        def work(shard):
+            if self.finished(shard) is not None:
+                self.others.append(shard)
+            elif not (self.args.stop and failed) and not self.shard(lane[shard], shard):
+                failed.append(shard)
+
+        # Many stages of a regression shard keep only one or two cores busy.
+        with ThreadPoolExecutor(self.args.jobs) as pool:
+            list(pool.map(work, chosen))
+        return not failed
 
     def final(self, lane, shards):
         """Check the set of results the way the hosted Compiler and Regression jobs do."""
@@ -313,7 +333,7 @@ def execute(args, gate):
         if unknown := set(chosen) - lane.keys():
             raise SystemExit(f"unknown shards {sorted(unknown)}")
         print(f"This machine runs {', '.join(chosen)}", flush=True)
-        return all([gate.finished(s) is not None or gate.shard(lane[s], s) for s in chosen]), ", ".join(chosen)
+        return gate.shards(lane, chosen), ", ".join(chosen)
     passed = gate.quick() and gate.run("smoke", ["make", "wasm"])
     if not passed and args.stop:
         return False, None
@@ -325,13 +345,10 @@ def execute(args, gate):
             print(f"Still missing after {args.wait} minutes: {', '.join(missing)}")
             return False, None
         gate.others = list(lane)
-    for shard in lane if args.wait is None else ():
-        if gate.finished(shard) is not None:
-            gate.others.append(shard)
-        elif not gate.shard(lane[shard], shard):
-            passed = False
-            if args.stop:
-                return False, None
+    else:
+        passed = gate.shards(lane, lane) and passed
+        if not passed and args.stop:
+            return False, None
     for name, shards in gate.lanes.items():
         passed = gate.final(name, shards) and passed
     return passed, None
@@ -355,6 +372,8 @@ def main():
     parser.add_argument("--commit", default="HEAD", help="the commit to test")
     parser.add_argument("--base", default="origin/main", help="the main commit to merge into")
     parser.add_argument("--fresh", action="store_true", help="look up no verdict or earlier result")
+    parser.add_argument("--jobs", type=int, default=1, metavar="N",
+                        help="run N shards at once, which needs about 7 GB of memory each")
     parser.add_argument("--stop", action="store_true", help="stop at the first failure")
     parser.add_argument("--shared", type=Path, default=Path(os.environ.get("GOOXEDO_GATE", SHARED)))
     parser.add_argument("--cache", type=Path, default=Path.home() / ".cache/gooxedo-gate")

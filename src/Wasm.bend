@@ -2864,26 +2864,40 @@ type Line is Data:
   Check{tail: Line}
   Invalid{}
 
+# These values carry their own contents. A record, a row or an address
+# in the frame depends on stores that the private iteration cannot see.
+def settled(value: Slot, tail: Line) -> Line:
+  match value:
+    case Length{n}: Immediate{Length{n}, tail}
+    case Region{base, at, n, data}: Immediate{Region{base, at, n, data}, tail}
+    case Address{base, at, data}: Immediate{Address{base, at, data}, tail}
+    case Pointer{base, data}: Immediate{Pointer{base, data}, tail}
+    case _: Invalid{}
+
+# List every instruction that a byte scanner may repeat. Each result
+# depends only on the stack and the changing local, never on the state
+# that the loop discards. An instruction outside this list is a fault.
 def resolve_op(i: Instr, +tail: Line, index: Nat, ls: Locals) -> Line:
   match i:
     case Get{+j}:
-      Bool.pick(Line, Nat.is_eq(index, j), Do{Get{0n}, tail}, Immediate{get(ls, j), tail})
+      Bool.pick(Line, Nat.is_eq(index, j), Do{Get{0n}, tail}, settled(get(ls, j), tail))
     case Set{j}:
       Bool.pick(Line, Nat.is_eq(index, j), Do{Set{0n}, tail}, Invalid{})
-    case Tee{j}:
+    case Count64{}: Do{Count64{}, tail}
+    case Const64{n}: Do{Const64{n}, tail}
+    case Shr64{}: Do{Shr64{}, tail}
+    case Add64{}: Do{Add64{}, tail}
+    case GeS64{}: Do{GeS64{}, tail}
+    case Ge64{}: Do{Ge64{}, tail}
+    case Wrap64{}: Do{Wrap64{}, tail}
+    case Add32{}: Do{Add32{}, tail}
+    case Load8{}: Do{Load8{}, tail}
+    case False32{}: Do{False32{}, tail}
+    case Eq32{}: Do{Eq32{}, tail}
+    case Br{d}: Do{Br{d}, tail}
+    case BrIf{d}: Do{BrIf{d}, tail}
+    case _:
       Invalid{}
-    case WriteSP{}:
-      Invalid{}
-    case ReadSP{}:
-      Invalid{}
-    case Store64{}:
-      Invalid{}
-    case Load64{}:
-      Invalid{}
-    case Sub64{}:
-      Invalid{}
-    case op:
-      Do{op, tail}
 
 def resolve(code: Code, +index: Nat, +ls: Locals) -> Line:
   match code:
@@ -4028,6 +4042,64 @@ def search(code: Code, ls: Locals, m: Nat, target: Immediate, table: List<&2,Lis
   start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
   observe(exec(descend(1n+S.rows(table),1n+S.rows(links),target,code),start,m))
 
+# An unrolled backedge is an empty loop. Repeat the current values of the
+# low locals there, as resume_locals does for a counted loop, so a visit
+# does not depend on the assignments of the visits before it. Loops that
+# were not unrolled belong to the address resolver.
+def relinked(first: Flow) -> Flow:
+  match first:
+    case Run{ls,EmptyStack{},state}: Run{prefix(16n,ls),EmptyStack{},state}
+    case _: Trap{}
+
+def revisit(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
+  match body:
+    case End{}: relinked(first)
+    case other: bounded(other,ls,state,first,m,limit)
+
+# The function cuts off its own depth argument. Every nested call, in the
+# loop or in a tail expression, gets a fresh budget for its own loop.
+def nested_exec(code: Code, f: Flow, m: Nat) -> Flow:
+  machine(~revisit,code,f,m,10n,10n,scratch())
+
+def nested_calls(code: Code, ls: Locals, m: Nat, target: Immediate, +arity: Nat, limit: Nat,
+                 +links: List<&2,List<&2,Nat>>) -> S.Value:
+  +ls = ls
+  start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
+  observe(nested_exec(descend_as(S.paced(1n+S.rows(links),limit),1n+S.rows(links),target,arity,code),start,m))
+
+def entry_loop(root: Bool, body: Code, tail: Code) -> Code:
+  match root:
+    case True{}: Block{exhausted(),tail}
+    case False{}: Loop{body,tail}
+
+# Give every call of the search the same linked copies, also one in the
+# body of another callee. The root has no budget for a loop of its own, so
+# such a loop traps. Callees, such as the address resolver, keep theirs.
+def search_entries(c: Code, +target: Immediate, +arity: Nat, +child: Code, +root: Bool) -> Code:
+  match c:
+    case End{}: End{}
+    case Step{op,t}: Step{op,search_entries(t,target,arity,child,root)}
+    case Block{b,t}: Block{search_entries(b,target,arity,child,root),search_entries(t,target,arity,child,root)}
+    case Loop{b,t}: entry_loop(root,search_entries(b,target,arity,child,root),search_entries(t,target,arity,child,root))
+    case Call{+i,+n,b,t}:
+      Call{i,n,Bool.pick(Code,same_index(i,target),Bool.pick(Code,Nat.is_eq(n,arity),child,exhausted()),
+        search_entries(b,target,arity,child,False{})),search_entries(t,target,arity,child,root)}
+    case IfVoid{b,t}: IfVoid{search_entries(b,target,arity,child,root),search_entries(t,target,arity,child,root)}
+    case IfElse{x,y,t}:
+      IfElse{search_entries(x,target,arity,child,root),search_entries(y,target,arity,child,root),search_entries(t,target,arity,child,root)}
+    case If32{x,y,t}:
+      If32{search_entries(x,target,arity,child,root),search_entries(y,target,arity,child,root),search_entries(t,target,arity,child,root)}
+    case If64{x,y,t}:
+      If64{search_entries(x,target,arity,child,root),search_entries(y,target,arity,child,root),search_entries(t,target,arity,child,root)}
+
+# A caller of such a function gives each entry the budgets of a root call.
+def nested_entry(code: Code, ls: Locals, m: Nat, +target: Immediate, callee: Code, +arity: Nat, limit: Nat,
+                 +links: List<&2,List<&2,Nat>>) -> S.Value:
+  +ls = ls
+  start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
+  child : Code = descend_as(S.paced(1n+S.rows(links),limit),1n+S.rows(links),target,arity,callee)
+  observe(nested_exec(search_entries(code,target,arity,child,True{}),start,m))
+
 def recursive(code: Code, ls: Locals, m: Nat, target: Immediate, table: List<&2,List<&2,Nat>>,
               key: Nat, record: S.Value, links: List<&2,List<&2,Nat>>) -> S.Value:
   +rows = table
@@ -4073,6 +4145,53 @@ def walk_framed(code: Code, ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>, ke
   +ops = code
   start : Flow = Run{ls,EmptyStack{},Revising{Saved{},table,0n,Unknown{}}}
   revision_result(limited_in(ops,start,m,1n+S.rows(links),allowance(ops)),key,record)
+
+# A predicate evaluated below a walk that later writes one table. Keep
+# only the borrowed tables in its view of the record. A read through
+# the exclusive table has no field and traps, so the callee can never
+# observe the rows that were current when the walk started.
+def borrowed(fields: Slot) -> Slot:
+  match fields:
+    case Cell{at,Header{h,Rows{d,stride,ReadOnly{cols},xs}},rest}:
+      Cell{at,Header{h,Rows{d,stride,cols,xs}},borrowed(rest)}
+    case Cell{at,Header{h,Packed{d,n,xs}},rest}: Cell{at,Header{h,Packed{d,n,xs}},borrowed(rest)}
+    case Cell{at,_,rest}: borrowed(rest)
+    case _: Unknown{}
+
+# As in predicate_call, the complete quoted callee runs with its own
+# counted loops. It cannot write, so the revised rows are unchanged.
+def framed_call(body: Code, arity: Nat, stack: Stack, state: State, ls: Locals, m: Nat, normal: Flow) -> Flow:
+  match arity stack state:
+    case 3n Push{Long{j},Push{Long{i},Push{Record{ptr,0n,fields},EmptyStack{}}}} Revising{Saved{},rows,0n,Unknown{}}:
+      +body = body
+      +ls = ls
+      args : Locals = SetAt{2n,Long{j},SetAt{1n,Long{i},SetAt{0n,Record{ptr,0n,borrowed(fields)},shared(ls)}}}
+      Bool.pick(Flow,reads_only(body),
+        return_bit(run_with(body,args,m,10n),ls,Revising{Saved{},rows,0n,Unknown{}}),Trap{})
+    case _ _ _: normal
+
+def framed_iteration(body: Code, ls: Locals, state: State, m: Nat) -> Flow:
+  dispatch(~advance_step,~nested,~framed_call,body,Run{ls,EmptyStack{},state},m,0n,0n,0n)
+
+def framed_step(n: Nat, body: Code, ls: Locals, state: State, m: Nat) -> Flow:
+  match n:
+    case 0n: framed_iteration(body,ls,state,m)
+    case 1n+_: framed_iteration(body,ls,state,m)
+
+def framed_loop(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
+  match body:
+    case Step{Get{i},Step{False32{},Step{LtS32{},rest}}}:
+      rounds_by(~framed_step,limit,Step{Get{i},Step{False32{},Step{LtS32{},rest}}},Jump{0n,ls,state},m)
+    case other: bounded(other,ls,state,first,m,limit)
+
+# A cursor walk can stop at a row and write after the loop. Every
+# predicate in the loop reads only borrowed tables.
+def search_framed(code: Code, ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>, key: Nat, record: S.Value,
+                  links: List<&2,List<&2,Nat>>) -> S.Value:
+  +ops = code
+  +limit : Nat = 1n+S.rows(links)
+  start : Flow = Run{ls,EmptyStack{},Revising{Saved{},table,0n,Unknown{}}}
+  revision_result(machine(~framed_loop,ops,start,m,limit,limit,allowance(ops)),key,record)
 
 def run_framed(code: Code, ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>, key: Nat, record: S.Value) -> S.Value:
   +xs = table
@@ -5100,6 +5219,8 @@ def enlarge_step(+inst: Instr, +stack: Stack, +ls: Locals, +sp: Slot, +fields: S
       run_field(grown_cell(field(fields,key),i,Nat.add(at,off)),sp,fields,ls,s)
     case Store32{off} Push{v,Push{Existing{i,RowData{stride,Growable{key,cols}},at},s}}:
       assign_row(edit32(v,cols,Nat.add(at,off),i),fields,key,sp,ls,s)
+    case WriteSP{} Push{Saved{},s}: Run{ls,s,Editing{Saved{},fields}}
+    case WriteSP{} s: Trap{}
     # A view of static data that is not listed would be an unknown value.
     case StaticView{low,mid,high,width} s: Trap{}
     case i s: step_with(i,s,ls,Editing{sp,fields},m,budget)
@@ -5173,12 +5294,25 @@ def filled(current: Bool, +rows: S.Value, +i: Nat, ls: Locals, key: Nat, sp: Slo
 # the same missing elements behind the current rows. The visits see the
 # base only as the value that was checked here, so another cursor kept in
 # some other local cannot take its place.
-def fill_array(owner: Slot, body: Code, +i: Nat, c: Nat, b: Nat, +count: Nat, +key: Nat, at: Nat, agreed: Bool, length: Nat, size: Nat, +ls: Locals, sp: Slot, fields: Slot, m: Nat) -> Flow:
+def dword_columns(cols: Slot, +n: Nat, count: Nat) -> Bool:
+  match cols:
+    case Column{at,key,Dword{},more}:
+      Bool.and(Bool.and(Nat.is_eq(at,Nat.mul(4n,n)),Nat.is_eq(key,n)),dword_columns(more,1n+n,count))
+    case Unknown{}: Nat.is_eq(n,count)
+    case _: False{}
+
+def filled_by(value: Slot, count: Nat) -> Bool:
+  match value:
+    case Inline{Rows{ptr,stride,Growable{key,cols},xs}}: dword_columns(cols,0n,count)
+    case _: False{}
+
+def fill_array(+owner: Slot, body: Code, +i: Nat, c: Nat, b: Nat, +count: Nat, +key: Nat, at: Nat, agreed: Bool, length: Nat, size: Nat, +ls: Locals, sp: Slot, fields: Slot, m: Nat) -> Flow:
   match owner:
-    case Inline{Rows{ptr,+stride,cols,+xs}}:
+    case Inline{Rows{ptr,+stride,+cols,+xs}}:
       frame : Locals = SetAt{2n+i,Unknown{},SetAt{1n+i,Unknown{},SetAt{c,Enlarge{FillBound{}},SetAt{b,Enlarge{FillBase{key,stride}},ls}}}}
       current = Bool.and(agreed,Bool.and(Nat.is_eq(at,S.rows(xs)),Bool.and(Nat.is_eq(length,S.rows(xs)),Nat.is_eq(size,count))))
-      filled(current,fill_steps(count,body,i,frame,key,stride,m),i,ls,key,sp,fields)
+      whole = Bool.and(Nat.is_eq(stride,4n),filled_by(Inline{Rows{0n,stride,cols,Nil{}}},1n))
+      Fork{whole,filled(current,fill_steps(count,body,i,frame,key,stride,m),i,ls,key,sp,fields),Trap{}}
     case _: Trap{}
 
 def fill_loop(counter: Slot, bound: Slot, base: Slot, body: Code, i: Nat, c: Nat, b: Nat, ls: Locals, state: State, m: Nat) -> Flow:
@@ -5257,18 +5391,6 @@ def stride_of(value: Slot) -> Nat:
 
 # Consecutive i32 stores fill a row only if every column is an i32 at
 # its own place in declaration order.
-def dword_columns(cols: Slot, +n: Nat, count: Nat) -> Bool:
-  match cols:
-    case Column{at,key,Dword{},more}:
-      Bool.and(Bool.and(Nat.is_eq(at,Nat.mul(4n,n)),Nat.is_eq(key,n)),dword_columns(more,1n+n,count))
-    case Unknown{}: Nat.is_eq(n,count)
-    case _: False{}
-
-def filled_by(value: Slot, count: Nat) -> Bool:
-  match value:
-    case Inline{Rows{ptr,stride,Growable{key,cols},xs}}: dword_columns(cols,0n,count)
-    case _: False{}
-
 # Copy exactly one complete row to the current cursor of the array that
 # it belongs to, after the free space there was checked for one row.
 def copy_draft(draft: Slot, +key: Nat, +at: Nat, +size: Nat, fields: Slot, ls: Locals, s: Stack) -> Flow:
@@ -5288,7 +5410,7 @@ def copy_draft(draft: Slot, +key: Nat, +at: Nat, +size: Nat, fields: Slot, ls: L
 # address stays valid, and an array can only get longer. An i32 load of
 # a column with another width is unknown.
 def current_field(value: Slot, i: Nat, cols: Slot, at: Nat, sp: Slot, fields: Slot, ls: Locals, s: Stack) -> Flow:
-  push(loaded32(field(project(cols,S.row_at(rows_in(value),i)),at)),ls,s,Editing{sp,fields})
+  run_field(grown_cell(value,i,at),sp,fields,ls,s)
 
 def list_step(+inst: Instr, +stack: Stack, +ls: Locals, +sp: Slot, +fields: Slot, m: Nat, budget: Nat) -> Flow:
   match inst stack:
@@ -5332,7 +5454,7 @@ def answered(stack: Stack) -> S.Value:
 
 def answer_of(f: Flow) -> S.Value:
   match f:
-    case Run{ls,stack,Editing{sp,fields}}: answered(stack)
+    case Run{ls,stack,Editing{sp,Entry{off,key,value,rest}}}: answered(stack)
     case Fork{b,y,n}: S.choose(S.bit(b),answer_of(y),answer_of(n))
     case _: S.Fault{}
 
@@ -5437,9 +5559,9 @@ def onward(cursor: Slot) -> Visit:
 def visited(f: Flow, +cursor: Nat) -> Visit:
   match f:
     case Fork{b,yes,no}: Bool.pick(Visit,b,visited(yes,cursor),visited(no,cursor))
-    case Jump{0n,ls,state}: onward(get(ls,cursor))
-    case Jump{1n,ls,state}: Past{}
-    case Jump{2n,ls,state}: Found{}
+    case Jump{0n,ls,Editing{sp,Entry{off,key,value,rest}}}: onward(get(ls,cursor))
+    case Jump{1n,ls,Editing{sp,Entry{off,key,value,rest}}}: Past{}
+    case Jump{2n,ls,Editing{sp,Entry{off,key,value,rest}}}: Found{}
     case _: Stray{}
 
 def visit_list(body: Code, +cursor: Nat, at: Slot, ls: Locals, state: State, m: Nat) -> Visit:

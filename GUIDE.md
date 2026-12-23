@@ -916,9 +916,47 @@ The statements after the loop may be immutable locals and guards with
 a single return. They see the cursor where the loop stopped. Both laws
 hold for every table and start, including a missing row or a cycle.
 
+[`check_resolve_component`](examples/checker/resolve-component) stops
+at a match with a `break`, then writes to a table. It looks for the
+first field with the name of a component symbol. On a match it binds
+the symbol to the field, copies the type and clears the mutable flag of
+a constant field. The [law](examples/checker/resolve-component/LAWS.bend)
+gives the answer and the complete program afterwards, so no other row
+or column can change. It holds for every input, including those that
+fault. The [entry condition](examples/checker/resolve-component/conditions.json)
+rules out faults. For an owner of a structure type with a declaration,
+the chain of fields must be acyclic and every token must have a valid
+span, even if another check ends the call before the search.
+
+After such a loop the function may assign i32, u32 and i64 columns of
+one table, either directly or in a guard with no `else`. An i64 column
+also accepts an i32 value or `&=` with a complemented mask.
+
+[`validation_contains_binding`](examples/tables/nested) calls itself for
+every sibling in a list of children, then for three more children in
+its final `return`. It looks for a variable with a given symbol and
+stops at nested functions and imports. The
+[law](examples/tables/nested/LAWS.bend) covers every table, row, symbol
+and depth, but it allows only 130 nested calls. A negative depth can
+need more, and the law then promises no answer.
+The function cuts off its own depth above 128. That bounds the nesting,
+but a cycle of siblings can still run forever. The
+[condition](examples/tables/nested/conditions.json) therefore asks for a
+nonnegative depth and finite lists of children, and a
+[separate proof](src/NestTotal.bend) shows that every such call answers.
+
+[`validation_fresh_local`](examples/tables/fresh) checks a name's symbol
+and type, then starts that search from another node. Its
+[law](examples/tables/fresh/LAWS.bend) covers every input, and a missing
+row is a fault. The [condition](examples/tables/fresh/conditions.json)
+asks for the expression's row, an optional owner and finite lists of
+children. Only a name needs its symbol and type rows.
+It also proves that this call, and every recursive call below it,
+meets the [condition of the search](src/NestGuard.bend).
+
 ### Check the iteration limit
 
-Except for the last two, the table walks above include a `cutoff` law. With the stated
+Except for the last five, the table walks above include a `cutoff` law. With the stated
 input conditions, any finite run that returns a value agrees with the
 verified result. Once the number of visits exceeds the number of rows,
 all larger budgets also agree. The [counting proof](src/PathBound.bend)
@@ -1581,6 +1619,19 @@ token ID 40. Otherwise it is the unchanged value of `kind`. Inspect
 `signature.projected.observed` in the receipt for the input names, field
 ordinals, type IDs and byte offsets. The [memory proof](src/Records.bend)
 relates these loads to reads of the corresponding bytes in linear memory.
+
+### Pass a growing array
+
+A leading `const T[>..]&` works like a record with one table field. The
+model takes the elements as a list, followed by the other arguments:
+
+```sh
+./gooxedo verify ../goose-to-wasm/selfhost/main.goose life_set_kept examples/lifetimes/kept \
+  --module ../goose-to-wasm/selfhost/checker_lifetimes.goose --wasm -O2
+```
+
+This checks `Model.run(marked, set)`. The array can be read and measured
+but not changed. See [what the proof assumes](docs/trust.md#passing-a-growing-array).
 
 ### Pass several borrowed records
 
@@ -2774,6 +2825,8 @@ checked definitions, retaining every use, type and body. To review a
 library change, run `python3 -m trusted.reference` and compare the
 candidate entries with `trusted/reference.json`. Keep earlier entries
 when adding a reviewed version so existing receipts remain replayable.
+Remove them only when a flaw lets a proof describe other behavior, as for
+the Wasm interpreters before the current one.
 
 ### Captured program and inputs
 

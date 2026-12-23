@@ -72,12 +72,15 @@ class Layout:
         return {"initial": initial, "maximum": maximum}
 
     def check_pages(self):
+        self.check_globals(9, (6, 8))
+
+    def check_globals(self, count, zeros):
         # Imports are functions only. Count globals from zero in the
         # definition section. Validate the runtime's initial image, too.
-        expect(not self.has_start, "implicit start could change page resolver globals")
+        expect(not self.has_start, "implicit start could change runtime globals")
         r = Reader(self.globals)
-        expect(r.u32() >= 9, "missing page resolver globals")
-        for i in range(9):
+        expect(r.u32() >= count, "missing runtime globals")
+        for i in range(count):
             expect(r.take(3) == bytes([0x7f, 1, 0x41]), "expected mutable i32 runtime globals")
             # An i32.const can use five signed LEB groups, even for
             # negative values. Only the exact zero case matters here.
@@ -88,8 +91,9 @@ class Layout:
                 if group < 128:
                     break
             expect(group < 128 and r.byte() == 11, "invalid runtime global initializer")
-            if i in (6, 8):
-                expect(zero, f"page resolver global {i} must start at zero")
+            if i in zeros:
+                kind = "page resolver" if i < 9 else "forwarding list"
+                expect(zero, f"{kind} global {i} must start at zero")
 
     def active_segments(self):
         r = Reader(self.data)

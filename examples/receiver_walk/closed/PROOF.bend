@@ -4,7 +4,7 @@ import ./Edges.bend as B
 import ./Goose.bend as G
 import ./LAWS.bend as L
 import ./MarkTail.bend as K
-import ./MarkTailSource.bend as P
+import ./MarkTailRoot.bend as P
 import ./Model.bend as Model
 import ./Requires.bend as E
 import ./Safety.bend as Safety

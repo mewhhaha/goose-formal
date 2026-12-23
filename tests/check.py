@@ -1225,6 +1225,9 @@ def compiler_runtime(name, folder):
         assert record["checks"]["encoded_callees_sha256"] == {"3069": holder_cell.RESOLVER}
         assert target["calls"] == [[3069, 2]] * 7
         holder_cell.controls(cap, record, path)
+    elif name == "life_set_kept":
+        import array_argument
+        array_argument.check(folder)
     elif name in control_words.NAMES:
         control_words.check(folder)
     elif name == "cg_ws_pack_hflags":
@@ -1303,6 +1306,15 @@ def compiler_runtime(name, folder):
     elif name == "parse_find_ns_alias":
         import ns_alias
         ns_alias.check(folder)
+    elif name == "check_resolve_component":
+        import resolve_component
+        resolve_component.check(folder)
+    elif name == "validation_contains_binding":
+        import nested_calls
+        nested_calls.check(folder)
+    elif name == "validation_fresh_local":
+        import nested_entry
+        nested_entry.check(folder)
     elif name == "cc_region_width":
         import region_capture
         import region_conditions
@@ -1392,12 +1404,24 @@ def compiler_runtime(name, folder):
     elif name in ("cg_scan_edge", "cg_scan_capture_edge"):
         import scan_edge
         scan_edge.check(folder)
+    elif name == "cg_frame_owner":
+        import frame_owner
+        frame_owner.check(folder)
+    elif name == "cg_record_image":
+        import record_image_proof
+        record_image_proof.check(folder)
+        # Run the functions that call this recursion on fixed tables.
+        import image_callers
+        for caller in image_callers.CALLERS:
+            output = run(CLI, "goals", SELFHOST / "main.goose", caller,
+                         "--module", SELFHOST / "codegen.goose", "--wasm", "-O2")
+            image_callers.check(output.decode().splitlines()[-1])
     elif name == "cg_byte_record":
         import byte_record
         byte_record.check(folder)
-        # Two callers have no complete proof, so replay their generated goals
-        # on fixed tables. One queries this predicate in a loop of its own
-        # and the other before a recursive call.
+        # Replay the generated goals of two callers on fixed tables. One
+        # queries this predicate in a loop of its own and has a general
+        # proof too. The other asks before a recursive call.
         import receiver_walk
         import record_image
 
@@ -3978,9 +4002,14 @@ def core_checks(work):
     import hash_type
     import record_answers
     import root_writer
+    import condition_effects
     import defaults
+    import forged_operands
+    import private_loops
     wasm_immediates.check(work)
     wasm_control.check(work)
+    forged_operands.check(work)
+    private_loops.verify()
     select = work / "select"
     shutil.copytree(ROOT / "examples/select", select)
     mistranslation(work, verify(select / "select.goose", "select", select))
@@ -4012,6 +4041,7 @@ def core_checks(work):
     table_budgets.verify(GOOSEW)
     record_transfer.verify(work, GOOSEW)
     scan_flags.examples()
+    condition_effects.verify()
     scan_flags.unsupported(work, GOOSEW)
     hash_type.embedded()
     record_answers.verify(work, GOOSEW)
@@ -4099,6 +4129,12 @@ def writer_checks(work):
     after_walk.fixture(GOOSEW)
     import cached_search
     cached_search.check(GOOSEW)
+    import resolve_component
+    resolve_component.fixture(GOOSEW)
+    import nested_calls
+    nested_calls.fixture(GOOSEW)
+    import nested_entry
+    nested_entry.fixture()
     checked_casts(work)
     import list_links
     list_links.fixture(work)
