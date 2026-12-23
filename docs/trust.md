@@ -883,7 +883,9 @@ and the order of calls.
 ### Procedures on one record
 
 [`cg_end`](../examples/events/end/LAWS.bend) writes the end of a block and
-drops the innermost label. Such a function takes one exclusive record and
+drops the innermost label. [`cg_begin`](../examples/events/begin/LAWS.bend)
+opens one, stores a new number for it and returns that number. Such a
+function takes one exclusive record and
 runs its statements in order. A statement may be a call that writes code,
 a push or a pop of an i64 table, an update of a scalar field, an
 immutable i64 name or a branch. The function may return early, and it may
@@ -921,7 +923,10 @@ compile edited sources that both readers must refuse, [hide
 effects](../tests/procedure_attacks.py) from the runner, change the audited
 evidence and single instructions, and run
 [compiled bodies with wrong plans](../tests/ProcedureCases.bend) beside
-the same bodies with an honest plan.
+the same bodies with an honest plan. For [random
+procedures](../tests/procedure_sources.py) the captured source must give
+the record that the compiled program prints. That test covers the capture,
+not the second reader.
 
 ### Passing a growing array
 

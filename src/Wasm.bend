@@ -1170,8 +1170,8 @@ def store64(stack: Stack, ls: Locals, state: State) -> Flow:
       write_cell(index,at,cols,8n,S.Scalar{x},ls,s,st)
     case Push{Long{x},Push{Frame{at},s}} Writing{sp,buf,ys,n,pos,cap,area}:
       stage(at,8n,S.Scalar{x},ls,s,Writing{sp,buf,ys,n,pos,cap,area})
-    case Push{Long{x},Push{Frontier{0n,8n},s}} Writing{sp,Nil{},Nil{},0n,0n,8n,Area{0n,mem,Building{8n,1n,layout,Column{0n,0n,Word{},Unknown{}},xs,Nil{},False{},Nil{}}}}:
-      area : Workspace = Area{0n,mem,Building{8n,1n,layout,Unknown{},xs,[S.Scalar{x}],True{},Nil{}}}
+    case Push{Long{x},Push{Frontier{0n,8n},s}} Writing{sp,Nil{},Nil{},0n,0n,8n,Area{top,mem,Building{8n,1n,layout,Column{0n,0n,Word{},Unknown{}},xs,Nil{},False{},Nil{}}}}:
+      area : Workspace = Area{top,mem,Building{8n,1n,layout,Unknown{},xs,[S.Scalar{x}],True{},Nil{}}}
       Run{ls,s,Writing{sp,Nil{},Nil{},0n,0n,8n,area}}
     case Push{v, Push{Dest{addr, 0n}, s}} Returning{base, out, scratch, top}:
       Run{ls, s, Returning{base, SetAt{0n, v, out}, scratch, top}}

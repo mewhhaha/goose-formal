@@ -1530,7 +1530,7 @@ def compiler_runtime(name, folder):
     elif name in ("cg_wire_advance", "cg_sp_node_ptr"):
         import emission_calls
         emission_calls.check(folder)
-    elif name == "cg_end":
+    elif name in ("cg_begin", "cg_end"):
         import procedures
         procedures.check(folder)
     elif name in decimal_compiled.CASES:
@@ -4260,6 +4260,8 @@ def writer_checks(work):
     procedures.bodies()
     import procedure_attacks
     procedure_attacks.verify()
+    import procedure_sources
+    procedure_sources.check(GOOSEW)
     import record_output
     record_output.shapes(GOOSEW)
     import resolve_component

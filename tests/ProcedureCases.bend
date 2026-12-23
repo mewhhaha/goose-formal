@@ -143,3 +143,21 @@ def frames_refused() ->
 def frames_honest() ->
   {frames(96n) == S.Good{S.Field{0n,S.Buffer{[],[]},S.EmptyRecord{}}} : S.Value}:
   {==}
+
+# A number may be stored in a new row while a scratch frame is open. The
+# frame stays open after the store, so a body that keeps it has to fault.
+def pushed(last: List<&2,W.Instr>, kept: Nat) -> S.Value:
+  W.run_procedure(0n,
+    steps([W.ReadFrame{},W.Tee{2n},W.Small32{16n},W.Add32{},W.WriteFrame{},W.Get{0n},W.Load32{0n},W.Tee{4n},W.Load32{8n},W.Tee{6n},
+      W.Load32{0n},W.Const64{9n},W.Store64{},W.Get{6n},W.Get{6n},W.Load32{0n},W.Const64{8n},W.Wrap64{},W.Add32{},W.Store32{0n},
+      W.Get{4n},W.Get{4n},W.Load32{4n},W.True32{},W.Add32{},W.Store32{4n}],alone(last)),
+    receiver(W.Cell{0n,W.Header{2000n,W.Rows{3000n,8n,W.Reserved{W.Column{0n,0n,W.Word{},W.Unknown{}}},[[42n]]}},W.Unknown{}}),0n,
+    W.Switch{W.Growing{0n},W.Keep{kept,W.Arrived{}}},[0n],8n,48n)
+
+def pushed_refused() ->
+  {pushed(Nil{},26n) == S.Fault{} : S.Value}:
+  {==}
+
+def pushed_honest() ->
+  {pushed([W.Get{2n},W.WriteFrame{}],28n) == S.Good{S.Field{0n,S.Table{[[42n],[9n]]},S.EmptyRecord{}}} : S.Value}:
+  {==}

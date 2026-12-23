@@ -3195,7 +3195,8 @@ class Projection:
                     "expected scalar names or literals in emission call")
             result = [5] if role == "local" else []
             call = self.call(node, scope, results=result, effect=not result, emission=role, prior=prior, owner=entry)
-            callee = self.functions[row(self.symbols, node["symbol"])["node"]]
+            callee = self.functions.get(row(self.symbols, node["symbol"])["node"])
+            require(callee, "expected a direct emission call")
             require(callee["params"][1:] and all(ty == 5 for ty in callee["params"][1:])
                     and node["type_id"] == (5 if result else 0), "invalid emission call type")
             return call, callee

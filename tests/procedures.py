@@ -53,6 +53,9 @@ REFUSED = [
     ([(FIRST, "    defer control(f, 11);")], "expected a direct emission call"),
     ([("record(f, opcode, 0);", "record(f, opcode, f.depth);")], "expected scalar names or literals"),
     ([(BRANCH, "if kind == 3 { target(f, 4); }"), ("fn target", "recursive fn target")], "table access in an update"),
+    ([(BRANCH, "let at = saved(f, kind);"),
+      ("fn target(", "inline fn saved(f: Body&, value: i64) -> i64 {\n    let at = f.code.len; record(f, value, 0);\n"
+                     "    byte(f.code, value); return at;\n}\nfn target(")], "expected a direct emission call"),
 ]
 # One changed instruction each, and the lemma that has to fail.
 CHANGES = {"cg_end": {
@@ -60,7 +63,14 @@ CHANGES = {"cg_end": {
     "silent": [("written byte", "410b2103", "410c2103"), ("longer list", "200341016b21034208210a", "200341016a21034208210a"),
                ("another row size", "4208210a20022802082802002204ad", "4207210a20022802082802002204ad"),
                ("another field", "41156a410410fd17", "41096a410410fd17")],
+}, "cg_begin": {
+    "logged": [("event opcode", "2005a741ff0171210c", "2005a741fe0171210c"), ("event operand", "4100210c2008", "4101210c2008")],
+    "silent": [("written byte", "20022104", "20012104"), ("next serial", "42017c2104", "42027c2104"),
+               ("another table", "41156a410410fd17", "41096a410410fd17"),
+               ("another result", "41fb006a410810fd17410810fd1729030021030c00", "41f3006a410810fd17410810fd1729030021030c00")],
 }}
+# The statement that changes the labels.
+LABELS = {"cg_end": 1, "cg_begin": 3}
 
 
 def edited(changes):
@@ -128,9 +138,10 @@ def audited(folder, receipt):
     audit(evidence, target)
     effect = evidence["functions"][0]["emission"]
     events, code = effect["events"], effect["code"]
-    popped, = effect["pops"]
-    for key, value in [("allocates", True), ("procedure", 1), ("code", events), ("events", code), ("code", popped),
-                       ("pops", []), ("pops", [popped, events]), ("pushes", [popped]), ("stores", [code]), ("rows", []),
+    pops, pushes = effect["pops"], effect["pushes"]
+    moved, = pops + pushes
+    for key, value in [("allocates", True), ("procedure", 1), ("code", events), ("events", code), ("code", moved),
+                       ("pops", pushes), ("pops", [moved, events]), ("pushes", pops), ("stores", [code]), ("rows", []),
                        ("rows", [[events, 0]]), ("rows", [[events, 1], [code, 1]]), ("rows", [[events, 1], [events, 1]]),
                        ("calls", None), ("extra", 1)]:
         changed = copy.deepcopy(evidence)
@@ -142,7 +153,7 @@ def audited(folder, receipt):
         refused("invalid call in an emission procedure", changed, target)
     plan = target["procedure"]
     for key, value in [("depth", -1), ("depth", 256), ("room", plan["room"] + 1), ("stack", -1), ("stack", 8192),
-                       ("rows", [[21, 1]]), ("rows", [[0, 0]]), ("rows", [[0, 256]]), ("rows", [[0, 1], [0, 1]]), ("extra", 1)]:
+                       ("rows", [[5, 1]]), ("rows", [[0, 0]]), ("rows", [[0, 256]]), ("rows", [[0, 1], [0, 1]]), ("extra", 1)]:
         refused("invalid reservation", evidence, {**target, "procedure": {**plan, key: value}})
     for key, value in [("spare_bytes", 0), ("spare_lengths", []), ("reserved_rows", 1), ("emission_sites", []), ("procedure", None)]:
         refused("invalid reservation", evidence, {**target, key: value})
@@ -156,7 +167,7 @@ def check(folder):
     nodes = ir["nodes"]
     statements = list(capture.chain(capture.ReadTable(nodes), nodes[nodes[root]["right"]]["first"]))
     fields = body.projected["fields"]
-    labels = nodes[statements[-1]["first"]]
+    labels = nodes[statements[LABELS[receipt["function"]]]["first"]]
     call = nodes[statements[0]["first"]]
     # Another field of the same type, a dropped statement, another record.
     reject_ir(ir, root, [(labels, "symbol", fields[body.emission["code"]]), (labels, "left", labels["id"]),
