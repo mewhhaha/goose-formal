@@ -13,6 +13,7 @@ from .capture import Selector, chain, row
 from .contracts import parse_contracts
 from .kernel import digest
 from .layout import checked_indices, layout
+from .linkage import check as check_calls
 from .wasm import decode
 
 
@@ -194,6 +195,10 @@ def inventory(folder, wasm, tree=None, complete=True):
             same(target, {**projected_target, "optimization": optimization, "flags": flags}, "Wasm body")
             entry["function_index"] = target["function_index"]
         result["functions"].append(entry)
+    if wasm:
+        # The receipts bind single bodies to indices. The calls between
+        # all bodies show that no two functions traded places.
+        check_calls(ir, binary, bindings, result["optimization"])
     return result
 
 

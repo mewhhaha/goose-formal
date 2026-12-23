@@ -1,0 +1,8 @@
+[
+  {
+    "function": "parse_rebase_index",
+    "requires": ["&&", ["<", "index", 4294967296],
+      ["&&", ["<", "base", 4294967296],
+        ["if", ["signed>=", "index", 0], ["defined", ["i32.add", "index", "base"]], true]]]
+  }
+]

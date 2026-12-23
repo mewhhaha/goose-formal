@@ -173,7 +173,7 @@ def fixed_bounds(runs):
     return sorted(bounds)
 
 
-LIBRARIES = ("Arguments.bend", "Guards.bend", *shift.LIBRARIES, "Division.bend", "Quotient.bend")
+LIBRARIES = ("Arguments.bend", "Guards.bend", "FactFlow.bend", *shift.LIBRARIES, "Division.bend", "Quotient.bend")
 
 
 def divisors(runs):
@@ -186,7 +186,7 @@ def proofs(arities, counts=(), bounds=(), divisions=()):
     if divisions:
         lines.extend(["import ./Quotient.bend as Q", ""])
     if counts or bounds:
-        lines.extend(["import ./Guards.bend as G", "",
+        lines.extend(["import ./Guards.bend as G", "import ./FactFlow.bend as B", "",
                       "def whole(+n: Nat, +s: Nat) -> G.Whole(n,s):", "  G.whole(n,s)", "",
                       "def join_guard(+t: Bool, +a: Bool, +b: Bool, +yes: G.Exit, +no: G.Exit) ->",
                       "  G.Join(t,a,b,yes,no):", "  G.join(a,b,t,yes,no)", "",
@@ -199,7 +199,15 @@ def proofs(arities, counts=(), bounds=(), divisions=()):
                       "def counted_guard(~reads: Nat -> Nat -> Nat -> Bool, ~step: Nat -> Nat -> Nat -> G.Exit,",
                       "                  +turns: Nat, +count: Nat, +i: Nat, +n: Nat, +r: G.Exit) ->",
                       "  G.Counted(~reads,~step,turns,count,i,n,r):",
-                      "  G.counted(~reads,~step,turns,count,i,n,r)", ""])
+                      "  G.counted(~reads,~step,turns,count,i,n,r)", "",
+                      "def flow_guard(~ok: Nat -> Bool, ~step: Nat -> G.Exit, ~facts: Nat -> Bool,",
+                      "               +count: Nat, +r: G.Exit, start: {B.kept(~facts,r) == True{} : Bool},",
+                      "               +rules: {B.sound(~ok,~step,~facts,count,r) == True{} : Bool}) -> B.Same(~ok,~step,count,r):",
+                      "  B.flow(~ok,~step,~facts,count,r,start,rules)", "",
+                      "def flow_chain(+x: Nat, +y: Nat, +z: Nat) -> B.Chain(x,y,z):", "  B.chain(x,y,z)", "",
+                      "def flow_under(+x: Nat, +y: Nat, +z: Nat) -> B.Under(x,y,z):", "  B.under(x,y,z)", "",
+                      "def flow_step(+x: Nat, +n: Nat) -> B.Step(x,n):", "  B.step(x,n)", "",
+                      "def flow_grow(+x: Nat, +n: Nat, +more: Nat) -> B.Grow(x,n,more):", "  B.grow(x,n,more)", ""])
         for maximum in bounds:
             lines.extend([f"def fixed{maximum}(+extra: Nat, +i: Nat, +s: Nat) -> G.Fixed({maximum}n,extra,i,s):",
                           f"  G.fixed({maximum}n,extra,i,s)", ""])
@@ -251,6 +259,15 @@ def audit(arities, proof, counts=(), bounds=(), divisions=()):
                  "(Guards_3a_Paired +x0 +x1 +x2 +x3) =") in statements, "wrong kernel paired guard")
         require(("counted__guard.qvv : ∀+x0 : Nat -> ∀+x1 : Nat -> ∀+x2 : Nat -> ∀+x3 : Nat -> "
                  "∀+x4 : Guards_3a_Exit -> (Guards_3a_Counted.qvv +x0 +x1 +x2 +x3 +x4) =") in statements, "wrong kernel counted loop")
+        require(("flow__guard.qvvv : ∀+x0 : Nat -> ∀+x1 : Guards_3a_Exit -> "
+                 "∀x2 : {(FactFlow_3a_kept.qv_1 x1) == (.True, ()) : Bool} -> "
+                 "∀+x3 : {(FactFlow_3a_sound.qvvv x0 x1) == (.True, ()) : Bool} -> "
+                 "(FactFlow_3a_Same.qvv +x0 +x1) =") in statements, "wrong kernel control flow law")
+        for law, count in (("Chain", 3), ("Under", 3), ("Step", 2), ("Grow", 3)):
+            args = "".join(f"∀+x{i} : Nat -> " for i in range(count))
+            term = " ".join(f"+x{i}" for i in range(count))
+            require(f"flow__{law.lower()} : {args}(FactFlow_3a_{law} {term}) =" in statements,
+                    f"wrong kernel fact law {law}")
         for maximum in bounds:
             expected = (f"fixed{maximum} : ∀+x0 : Nat -> ∀+x1 : Nat -> ∀+x2 : Nat -> "
                         f"(Guards_3a_Fixed +{nat(maximum)} +x0 +x1 +x2) =")

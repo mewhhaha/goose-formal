@@ -99,7 +99,7 @@ law {law}:
     if target:
         imports += "import ./Wasm.bend as W\n"
         for i, t in enumerate(capture.parameters):
-            if t == 12 or t in capture.slice_tables:
+            if t == 12 or capture.slice_input(i, t):
                 names.append(f"ptr{i}")
                 context += f"  for +ptr{i}: Nat\n"
         for pointer in capture.record_pointers + capture.table_pointers:

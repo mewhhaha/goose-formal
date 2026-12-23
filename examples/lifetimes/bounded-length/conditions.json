@@ -1,0 +1,10 @@
+[
+  {
+    "function": "life_isl_get_len",
+    "requires": ["&&", ["signed>=", "pos", 0], ["add-safe", "pos", 4]]
+  },
+  {
+    "function": "cache_get_u32",
+    "requires": ["&&", ["signed>=", "pos", 0], ["add-safe", "pos", 4]]
+  }
+]

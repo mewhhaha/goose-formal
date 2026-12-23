@@ -126,6 +126,8 @@ def visit(+e: G.Expr, +env: G.Env, +inside: Bool, +lo: Cmp, +hi: Cmp) -> S.Value
       S.invert(visit(x,env,inside,lo,hi))
     case G.Widen32{x}:
       S.widen32(visit(x,env,inside,lo,hi))
+    case G.Widen8{x}:
+      S.widen8(visit(x,env,inside,lo,hi))
     case G.Widen16{x}:
       S.widen16(visit(x,env,inside,lo,hi))
     case G.WrapI16{x}:

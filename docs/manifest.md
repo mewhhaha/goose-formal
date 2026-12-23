@@ -870,6 +870,15 @@ direct pairs, plus 15 via verified specializations. The Wasm build
 reproduced the native build's checked IR, 3,161 ordered function
 bindings and all 12,213,657 bytes of the compiler library.
 
+`type_link` joined later. It inserts a row into the ordered chain of its
+hash bucket and is the first proof that stores to two tables in one run. The
+numbers above predate it.
+
+`type_index_sync` calls it to rebuild and extend a hash index. This is the
+first proof of a loop that calls a function with stores to several tables,
+and the first in which one table is cleared, enlarged and assigned in the
+same run.
+
 ## Compiler events and node links
 
 Full replay at `c2c4e89` checked **273 of 2,803** functions (9.74%).
@@ -1346,11 +1355,53 @@ The check derives indices in the pinned compiler's collection order
 from checked, reachable, non-generic, non-extern function nodes. It
 does not consult `Stats.json`. It also compares the indices in a saved
 module receipt when supplied. This relies on the IR flags, order and
-the Wasm section reader. A private body with a matching signature
-could still implement the wrong behavior. Captures, alternate aggregate
+the Wasm section reader. The [next check](#calls-between-functions)
+looks for private functions in the wrong place. Captures, alternate aggregate
 return conventions and Wasm64 are outside this profile. Each build
 also has 44 imports, 175 ordinary bodies outside the selected tree
 and 28 additional bodies outside this signature comparison.
+
+### Calls between functions
+
+`--wasm` and every module or coverage receipt also [compare the direct
+calls](../trusted/linkage.py) of all function bodies with the checked
+source, whether or not a proof covers them. The checker walks each body
+with its own opcode table and rejects any encoding outside it. At `-O0` a
+body must call the source functions and host imports in source order. It
+matched all 34,507 calls of the 3,021 selfhost functions. At `-O1` and
+`-O2` inlining moves calls to other bodies. There a body may call only
+what its source can reach, and a missing call goes unnoticed. This holds
+for all 25,092 remaining calls at `-O2`. Each build takes about two seconds.
+
+Runtime helpers may not call source functions or externs. The exception is
+the `_start` wrapper, which may call only the global initializers and then
+`main`. Their order is not checked. Every exported source function must
+have its own name and an `export` modifier. A start section, an unknown
+runtime import and an extern without its import are rejected, except for
+the listed externs that become instructions or helpers.
+
+This compares the text of the bodies, not their execution. A call can sit
+in code that never runs, and a changed condition or a changed helper goes
+unnoticed. Only a body proof covers what a function does.
+
+The 3,021 functions form 97,597 pairs with equal signatures. At `-O0` the
+check notices an exchange of any pair with at least one caller, even if
+all calls are updated to match and the bodies are otherwise unchanged. The other 22 pairs have no callers. At
+`-O2` it misses 2,156 pairs that involve 769 functions, and another 4,876
+pairs have no callers after inlining. This counts exchanges of two
+functions, not longer cycles. A body proof still compares the function
+with its own source.
+
+[The tests](../tests/linkage.py) redirect calls, hide them in helpers and
+exchange private functions in modules that still validate and keep all
+signatures and exports. The check does not match calls to the 27 runtime
+helpers, calls to the runtime's own imports or externs that become
+instructions. A module with an indirect call is rejected. So are some
+valid programs. At `-O0` the compiler can repeat, move or drop a call, for
+example when it converts an array argument element by element. A helper
+can call a source function in programs with threads or function values. Of
+the 1,312 compiler fixtures and examples that build as libraries, 75 are
+rejected at `-O0` and 19 at `-O2`.
 
 ### Integer conversions
 
