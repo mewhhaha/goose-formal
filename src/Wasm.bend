@@ -2209,6 +2209,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     case Copy{} Push{Offset{n}, Push{Pointer{ptr, +data}, Push{Frontier{pos, spare}, s}}}:
       copied = write_bytes(Parcel{data}, Frontier{pos, spare}, ls, s, state)
       Fork{Nat.is_eq(n,S.count(data)), copied, Trap{}}
+    # A part of an input array. It ends inside the array, as its slice did.
+    case Copy{} Push{Offset{+n}, Push{Address{base, +at, +data}, Push{Frontier{pos, spare}, s}}}:
+      copied = write_bytes(Parcel{S.take_bytes(n,S.drop_bytes(at,data))}, Frontier{pos, spare}, ls, s, state)
+      Fork{Nat.is_le(Nat.add(at,n),S.count(data)), copied, Trap{}}
     case Copy{} Push{Offset{n}, Push{Frame{at}, Push{Frontier{pos, spare}, s}}}:
       write_bytes(block_load(n, Frame{at}, state), Frontier{pos, spare}, ls, s, state)
     case Add32{} Push{Flag{True{}}, Push{Used{+n, +spare}, s}}:
@@ -2763,6 +2767,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     case Ne32{} Push{Pattern{bits},Push{Full32{x},s}}:
       Run{ls,Push{Flag{Bool.not(B.matches(B.truncate(32n,bits),x))},s},state}
     case Wrap64{} Push{Long{n}, s}:
+      Run{ls, Push{Offset{n}, s}, state}
+    case Wrap64{} Push{Length{n}, s}:
       Run{ls, Push{Offset{n}, s}, state}
     case Wrap64{} Push{Index{i, limit}, s}:
       Run{ls, Push{Offset{i}, s}, state}
