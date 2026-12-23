@@ -607,6 +607,9 @@ def check_syntax(evidence, rows, data, target=None):
     checked = Checked(evidence, rows, sources)
     functions = evidence["functions"]
     exports = [checked.check_function(f, target is not None) for f in functions]
+    # An inlined array helper has no function of its own in the capture.
+    for f in evidence.get("inlined", []):
+        checked.check_function(f)
     if target is not None:
         # audit_layout independently reads each export list from Module.wasm.
         # Inlining can remove callees. Only compare bodies still present.

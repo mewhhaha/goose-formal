@@ -1293,6 +1293,14 @@ def compiler_runtime(name, folder):
     elif name == "check_add_root":
         import root_append
         root_append.check(folder)
+    elif name in ("life_par_sr_set", "life_par_ss_set"):
+        import paged_writer
+        paged_writer.check(folder)
+    elif name == "life_par_set_wl_r2s":
+        import array_helpers
+        import source_map
+        source_map.check(folder)
+        array_helpers.check()
     elif name == "parse_find_ns_alias":
         import ns_alias
         ns_alias.check(folder)

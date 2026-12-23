@@ -505,8 +505,66 @@ def receiver_member(member, nodes, record, owners):
             and member["type_id"] == nodes[member["symbol"]]["type_id"])
 
 
-def array_calls(name, field, nodes, tokens):
-    """Find calls of a built-in array operation on a field.
+def siblings(head, nodes):
+    items = []
+    while head != -1:
+        items.append(nodes[head])
+        if len(items) > len(nodes):
+            raise ValueError("cyclic node list")
+        head = items[-1]["next"]
+    return items
+
+
+def array_views(capture, nodes, types):
+    """Map each array parameter of an inlined helper to the field it borrows."""
+    views = {}
+    inlined = capture.get("inlined", [])
+    if len(inlined) > 1 or inlined and "resized" not in capture["functions"][0]:
+        raise ValueError("expected one inlined array update")
+    for helper in inlined:
+        fn, call = nodes[helper["root"]], nodes[helper["call"]]
+        if (fn["kind"] != 3 or call["kind"] != 20 or call["symbol"] != fn["symbol"] or fn["left"] != -1
+                or call["type_id"] != 0 or any(f["root"] == fn["id"] for f in capture["functions"])):
+            raise ValueError("invalid inlined array update")
+        params, args = siblings(fn["first"], nodes), siblings(call["first"], nodes)
+        if [p["type_id"] for p in params] != helper["params"] or [a["type_id"] for a in args] != helper["params"]:
+            raise ValueError("wrong arguments of an inlined array update")
+        borrowed = []
+        for i, (param, arg) in enumerate(zip(params, args, strict=True)):
+            if param["type_id"] in TYPES:
+                continue
+            ref = types[param["type_id"]]
+            array = types[ref["element"]]
+            source = nodes[arg["left"]] if arg["left"] in nodes else {}
+            if (i != len(borrowed) or (ref["kind"], ref["flags"], ref["size"], ref["storage"]) != (7, 0, 4, 0)
+                    or tuple(array[k] for k in ("kind", "array_kind", "element", "flags", "storage")) != (5, 3, 4, 0, 0)
+                    or (arg["kind"], arg["integer"]) != (18, 49) or source.get("kind") != 21
+                    or source["type_id"] != ref["element"] or source["symbol"] in borrowed):
+                raise ValueError("expected distinct embedded array arguments")
+            borrowed.append(source["symbol"])
+            views[param["symbol"]] = source["symbol"], param["type_id"]
+        if helper["arrays"] != sorted({p["type_id"] for p in params[:len(borrowed)]}):
+            raise ValueError("wrong array parameters of an inlined update")
+        if not borrowed or [capture["functions"][0]["projected"]["fields"].index(f) for f in borrowed] != helper["fields"]:
+            raise ValueError("wrong fields of an inlined array update")
+    return views
+
+
+def field_access(node, field, views):
+    """Whether a node names a field, or a parameter that borrows it.
+
+    A borrow has the reference type of its array, not the field's own type.
+    """
+    if node["kind"] == 17 and node["symbol"] in views:
+        target, ty = views[node["symbol"]]
+        if node["type_id"] != ty:
+            raise ValueError("inconsistent array parameter")
+        return target == field
+    return node["kind"] == 21 and node["symbol"] == field
+
+
+def array_calls(name, nodes, tokens, field=None, views=None):
+    """Find calls of a built-in array operation, on one field if given.
 
     A user function may have the same name. Its declaration is archived with
     the call, while a built-in symbol has none.
@@ -521,14 +579,29 @@ def array_calls(name, field, nodes, tokens):
                 or n["first"] not in nodes):
             raise ValueError(f"invalid {name} of an array")
         receiver = nodes[n["first"]]
-        if (receiver["kind"], receiver["symbol"]) == (21, field):
+        if field is None or field_access(receiver, field, views or {}):
             calls.append(n)
     return calls
 
 
-def enlarged_array(field, mode, ty, nodes, tokens):
-    """Check every resize of a field. The fill is always the literal -1."""
-    calls = array_calls("resize", field, nodes, tokens)
+def enlarged_array(field, mode, ty, nodes, tokens, views):
+    """Check every resize of a field. The fill is always the literal -1.
+
+    An array that is only assigned belongs to the same profile when the
+    function enlarges another array.
+    """
+    resizes = array_calls("resize", nodes, tokens)
+    calls = array_calls("resize", nodes, tokens, field, views)
+    if resizes and not calls:
+        for change in nodes.values():
+            if change["kind"] != 36 or nodes[change["left"]]["kind"] != 22:
+                continue
+            ref = nodes[nodes[change["left"]]["left"]]
+            base = nodes[ref["left"]] if ref["kind"] == 18 and ref["integer"] == 23 else ref
+            if field_access(base, field, views):
+                if mode != "inline" or ty != 4:
+                    raise ValueError("unsupported array assignment")
+                return True
     for call in calls:
         target = nodes[nodes[call["first"]]["next"]]
         fill = nodes[target["next"]]
@@ -540,8 +613,10 @@ def enlarged_array(field, mode, ty, nodes, tokens):
     return bool(calls)
 
 
-def table_layout(field, nodes, tokens, types, writable=False, revision=False, record_owner=None, owners=(), enlarged=False):
+def table_layout(field, nodes, tokens, types, writable=False, revision=False, record_owner=None, owners=(),
+                 enlarged=False, views=None):
     """Derive stride, offsets and column ordinals from archived declarations."""
+    views = views or {}
     outer = types[nodes[field]["type_id"]]
     if writable and (outer["kind"] != 7 or outer["flags"]):
         raise ValueError("expected an exclusive table reference")
@@ -559,7 +634,7 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
             raise ValueError("invalid mutable row type")
     else:
         raise ValueError("invalid table reference")
-    append = bool(array_calls("push", field, nodes, tokens))
+    append = bool(array_calls("push", nodes, tokens, field, views))
     record = types[array["element"]]
     if record["id"] == 6:
         if (mode == "slice" or tuple(record[k] for k in ("kind", "count", "flags", "size")) != (3, 8, 1, 1)
@@ -583,9 +658,9 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
                 continue
             ref = nodes[index["left"]]
             base = nodes[ref["left"]] if ref["kind"] == 18 and ref["integer"] == 23 else ref
-            if base["kind"] != 21 or base["symbol"] != field:
+            if not field_access(base, field, views):
                 continue
-            if base["type_id"] != outer["id"] or ref["type_id"] != array["id"]:
+            if base["kind"] == 21 and base["type_id"] != outer["id"] or ref["type_id"] != array["id"]:
                 raise ValueError("inconsistent integer table reference")
             if index["kind"] == 23:
                 if mode != "inline" or ref["kind"] != 21:
@@ -595,7 +670,7 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
             elif index["type_id"] != ty or nodes[index["right"]]["type_id"] not in (4, 5):
                 raise ValueError("inconsistent integer table element")
             columns = [{"ordinal": 0, "offset": 0, "type": ty, "name": "value"}]
-        if enlarged_array(field, mode, ty, nodes, tokens):
+        if enlarged_array(field, mode, ty, nodes, tokens, views):
             if append or outer["flags"]:
                 raise ValueError("expected one kind of array update")
             return {"mode": mode, "row": ty, "stride": stride, "fields": [], "grow": True,
@@ -854,6 +929,7 @@ def projected_fields(capture, record, stored=None):
     offsets = []
     widest = 4
     current = decl["first"]
+    views = array_views(capture, nodes, components)
     used = {n["symbol"] for n in nodes.values() if n["kind"] == 21}
     for i, (field, size) in enumerate(zip(record["fields"], record["sizes"], strict=True)):
         node = nodes[field]
@@ -886,7 +962,7 @@ def projected_fields(capture, record, stored=None):
                             raise ValueError("invalid slice parameter")
                         owners.add(param["symbol"])
                 info["table"] = table_layout(field, nodes, tokens, components, writable, revision, record, owners,
-                                             "resized" in capture["functions"][0])
+                                             "resized" in capture["functions"][0], views)
                 if stored is not None:
                     # A written record holds its tables behind exclusive
                     # headers. Bytes and appends need a different machine.
