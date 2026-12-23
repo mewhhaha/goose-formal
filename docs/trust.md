@@ -78,6 +78,31 @@ The [replay check](../trusted/kernel.py) reconstructs that list directly
 from the module. Calls, frame limits and peak scratch space still have
 separate proofs. Fixed byte reservations can reach 8,191 bytes. The
 interpreter checks actual writes against the reserved space.
+
+The encoder writes operands as the proof gives them. A group above 127
+can join the next opcode to its number, and a missing sign byte can turn
+a constant negative. The byte lists still match while a Wasm engine
+reads another program. The replay check therefore follows the proved
+code term and requires a literal operand inside the range that the
+encoder writes faithfully. It rejects computed operands and unknown
+instructions with operands. A new instruction needs its range in the
+`OPERANDS` table.
+
+A call in the proof also carries the body that the interpreter runs. The
+replay check requires the list of calls and callees in the receipt and
+compares each body with the module.
+
+Three rules of the decoder protect assumptions of the interpreter, and
+the replay check repeats them. Only the page resolver may return early.
+A recursive call stands for its own function, and one nested query
+cannot call another. A body that reads the forwarding list needs global
+11 to start at zero. Outside a writer the receipt must also set
+`empty_channels`.
+
+These checks rely on the interpreter fingerprints and on the interpreter
+itself. Receipts before format 8 have no fingerprints. Pass `--require-
+current` to refuse them.
+
 A successful encoding alone says nothing about which bytes the
 function will write when it runs.
 
