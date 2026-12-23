@@ -5304,6 +5304,20 @@ class Projection:
             op = t["text"]
             left = row(nodes, n["left"])["type_id"]
             right = row(nodes, n["right"])["type_id"]
+            if op in ("==", "!=") and n["aux"] == left == 4 and right == 5:
+                # The checker compares at i32 but leaves the negated
+                # literal at i64. Keep its low word as a bit pattern.
+                neg = row(nodes, n["right"])
+                token = self.record(neg)
+                magnitude = row(nodes, neg["left"])
+                self.record(magnitude)
+                require(sym == -1 and ty == 1 and n["integer"] == t["kind"] == (37 if op == "==" else 38)
+                        and neg["kind"] == 18 and neg["integer"] == token["kind"] == 22
+                        and magnitude["kind"] == 12 and magnitude["type_id"] == 5
+                        and all(m["symbol"] == m["coerced_type"] == m["captures"] == -1 for m in (neg, magnitude))
+                        and 0 < magnitude["integer"] <= 1 << 31, "expected a negated i32 literal")
+                word = payloads((1 << 32) - magnitude["integer"])
+                return f"G.Binary{{S.{OPS[op]}{{}}, {term(n['left'])}, G.Literal32{{{word}}}}}"
             if op == ">=" and n["aux"] == left == 4 and right == 5:
                 # The checker leaves a negated i32 literal at type i64.
                 # Compare the sign-extended left operand at that width.

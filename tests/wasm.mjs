@@ -3729,6 +3729,16 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     assert.equal(call(a, b), Number((a === b) === (name === "same_flag")));
   }
   console.log(name, "passed its four-entry truth table");
+} else if (["is_sentinel", "is_set", "is_lowest"].includes(name)) {
+  const expected = {
+    is_sentinel: x => x === -3,
+    is_set: x => x !== -1,
+    is_lowest: x => x === -2147483648,
+  }[name];
+  const cases = [0, 1, 3, 0x7ffffffd, 0x7fffffff, -2147483648, -2147483647, -65536, -4, -3, -2, -1];
+  for (let bit = 0; bit < 32; bit++) cases.push(1 << bit, ~(1 << bit), -3 ^ (1 << bit));
+  for (const x of cases) assert.equal(call(x), Number(expected(x)), `${name}(${x})`);
+  console.log(name, "passed", cases.length, "signed comparisons");
 } else if (name === "life_alt_same") {
   const {p, c, bytes, readOnly} = programTables([], [], []);
   const fields = [0, 4, 8, 12, 20];

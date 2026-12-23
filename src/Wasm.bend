@@ -2277,6 +2277,19 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Address{base, offset, data}, s}, state}
     case Wrap64{} Push{Limit{True{},0n},s}:
       Run{ls,Push{AllOnes32{},s},state}
+    # A negative i64 literal keeps its low word as a compact pattern.
+    case Wrap64{} Push{Limit{True{},k},s}:
+      Run{ls,Push{Pattern{B.truncate(32n,B.endpoint(True{},k))},s},state}
+    case Wrap64{} Push{Pattern{bits},s}:
+      Run{ls,Push{Pattern{B.truncate(32n,bits)},s},state}
+    case Eq32{} Push{AllOnes32{},Push{Full32{x},s}}:
+      Run{ls,Push{Flag{B.matches(B.expand([127n,127n,127n,127n,15n],32n),x)},s},state}
+    case Ne32{} Push{AllOnes32{},Push{Full32{x},s}}:
+      Run{ls,Push{Flag{Bool.not(B.matches(B.expand([127n,127n,127n,127n,15n],32n),x))},s},state}
+    case Eq32{} Push{Pattern{bits},Push{Full32{x},s}}:
+      Run{ls,Push{Flag{B.matches(B.truncate(32n,bits),x)},s},state}
+    case Ne32{} Push{Pattern{bits},Push{Full32{x},s}}:
+      Run{ls,Push{Flag{Bool.not(B.matches(B.truncate(32n,bits),x))},s},state}
     case Wrap64{} Push{Long{n}, s}:
       Run{ls, Push{Offset{n}, s}, state}
     case Wrap64{} Push{Index{i, limit}, s}:

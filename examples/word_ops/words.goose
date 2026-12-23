@@ -29,3 +29,15 @@ fn same_flag(a: bool, b: bool) -> bool {
 fn different_flag(a: bool, b: bool) -> bool {
     return a != b;
 }
+
+fn is_sentinel(x: i32) -> bool {
+    return x == -3;
+}
+
+fn is_set(x: i32) -> bool {
+    return x != -1;
+}
+
+fn is_lowest(x: i32) -> bool {
+    return x == -2147483648;
+}

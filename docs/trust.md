@@ -427,6 +427,18 @@ that number in unary. At exponent 34, Bend checks that the expression
 tree equals the original capture. The execution theorem compares that
 capture with the decoded Wasm using the concrete flag.
 
+### Negative constants in i32 comparisons
+
+The checker compares an i32 with a negated literal at width i32 but
+leaves the literal itself typed i64. For `==` and `!=`, both captures
+use the comparison width from the checked operation and keep the low
+32 bits of the constant as a bit pattern. The Wasm rule for
+`i32.wrap_i64` keeps the same low word. Three
+[examples](../examples/word_ops/words.goose) cover -3, -1 and the lowest
+i32. Their checks reject a changed constant and an operand which is zero
+extended for an i64 comparison. For `>=`, the capture sign extends the
+operand instead. The other orderings remain unsupported.
+
 ### Unsigned sums
 
 The [word examples](../examples/word_ops/plan.json) prove each result
