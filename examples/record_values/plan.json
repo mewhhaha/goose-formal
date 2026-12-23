@@ -1,0 +1,7 @@
+[
+  {"function":"weight","returns":["if",["field","it","on"],["field","it","weight"],"extra"]},
+  {"function":"first","returns":["if",["field","it","on"],["field","it","weight"],["field","t","base"]]},
+  {"function":"level","contracts":"level.json","returns":["if",["field","it","on"],["==",["widen",["cell",["field","t","rows"],["field","it","row"],"depth"]],1],false]},
+  {"function":"heavy","contracts":"heavy.json","returns":["if",["field","it","on"],["cell",["field","t","rows"],["field","it","row"],"weight"],["field","it","weight"]]},
+  {"function":"same","returns":["&&",["==",["field","a","row"],["field","b","row"]],["==",["field","a","weight"],["field","b","weight"]]]}
+]

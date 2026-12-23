@@ -709,6 +709,20 @@ slice still need the record as the first parameter. The compiler's
 `cg_inline_array_receiver` reads a second record behind an `i64`. Its
 proof covers the exact answer for every type table and both type IDs.
 
+A function with a result can also take a record by value. The compiler
+passes the address of a complete record, as it does for a `const`
+reference, and that address can be the caller's own row. A copy and the
+original can't be told apart as long as nothing writes, so the capture and
+the kernel refuse every write beside such a parameter, in the function
+and in its callees. A [record that is appended](../examples/row_push/arguments)
+has its own profile. The [examples](../examples/record_values/records.goose) and
+[tests](../tests/record_values.py) cover values before and behind a
+reference, two values at the same address, and forged receipts. A
+function that hands its value on to another function copies it into its
+frame first. The interpreter has no rule for that copy, so such a proof
+does not close. The compiler's `life_place_holds`, `life_is_global_bound`
+and `check_constant_fits` take their record this way.
+
 ## Record tables
 
 An observed table field in a record is a packed slice, a 24-byte dynamic

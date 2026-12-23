@@ -1,0 +1,132 @@
+"""Prove, run and change functions that take a record by value."""
+import copy
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+from changes import checked_rows, reject_wasm
+from record_positions import reject
+from trusted import capture, kernel
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = ROOT / "examples/record_values"
+WASM = {
+    "weight": [("read another field", "200041096a", "200041016a")],
+    "first": [("read the other record", "20011011", "20001011"), ("read another field", "200041096a", "200041016a")],
+    "level": [("test the table", "20012d0000", "20002d0000"), ("compare with zero", "2e0100410146", "2e0100410046")],
+    "heavy": [("read another column", "101141026a", "101141006a"), ("read another field", "200141096a", "200141016a")],
+    "same": [("compare a record with itself", "200141016a", "200041016a")],
+}
+
+
+def archives(folder, receipt):
+    """The kernel tells a value from a reference and refuses writes beside a value."""
+    signature = receipt["signature"]
+    text = (folder / "Proof.bendtt").read_text()
+    archived = json.loads((folder / "capture.json").read_bytes())
+
+    def audit(change=lambda record, cap: None, both=True):
+        cap, sig = copy.deepcopy(archived), copy.deepcopy(signature)
+        change(cap["functions"][0]["projected"], cap)
+        if both:
+            sig["projected"] = copy.deepcopy(cap["functions"][0]["projected"])
+        return lambda: kernel.audit_inputs(text, sig, cap, receipt["function"], receipt["wasm"])
+
+    audit()()
+    records = capture.projected_records(archived["functions"][0])
+    values = [i for i, r in enumerate(records) if capture.by_value(r)]
+    assert values and all(capture.read_only(records[i]) for i in values)
+
+    def at(record, i):
+        return [record, *record.get("others", [])][i]
+
+    for i in range(len(records)):
+        def renamed(record, cap):
+            item = at(record, i)
+            item["name"] = item["name"].removesuffix("&") if item["name"].endswith("&") else item["name"] + "&"
+
+        def relinked(record, cap):
+            item = at(record, i)
+            item["id"] = item["element"] + 1 if i in values else item["element"]
+        reject("differs from how it is passed", audit(renamed))
+        reject("", audit(relinked))
+        reject("", audit(renamed, both=False))
+    for key in capture.WRITES:
+        reject("", audit(lambda record, cap: cap["functions"][0].update({key: []})))
+    # The kernel also looks at the functions that this one calls.
+    reject("beside a record passed by value",
+           audit(lambda record, cap: cap["functions"].append({**copy.deepcopy(cap["functions"][0]), "stores": [0]})))
+    print(receipt["function"], "rejected forged records passed by value")
+
+
+def verify():
+    for level in ("-O0", "-O2"):
+        output = subprocess.check_output(
+            [ROOT / "gooxedo", "batch", SOURCE / "records.goose", SOURCE / "plan.json", "--wasm", level,
+             "--complete", "--check-calls"], text=True)
+        module = Path(output.splitlines()[-1])
+        rows = json.loads(module.read_bytes())["functions"]
+        assert len(rows) == len(WASM)
+        for row in rows:
+            folder = module.parent / f"function-{row['root']}"
+            receipt = json.loads((folder / "receipt.json").read_bytes())
+            subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
+            if level == "-O0":
+                continue
+            checked_rows(folder)
+            archives(folder, receipt)
+            name = receipt["function"]
+            # The law is named by its module when the proof sits in another file.
+            reject_wasm(folder, receipt, WASM[name], "execution" if name in ("weight", "first") else "Target.execution")
+    subprocess.run([ROOT / "gooxedo", "replay", module, "--require-current", "--check-calls"], check=True)
+
+
+def unsupported(work, compiler):
+    """Writes, copies and results of record type stay outside the profile."""
+    bad = work / "values.goose"
+    bad.write_text("""struct Item { on: bool, row: i64, weight: i64 }
+struct State { current: i64, extra: i64 }
+fn put(it: Item, s: State&) -> bool { s.current = it.weight; return true; }
+fn keep(it: Item, s: State&) { s.current = it.weight; }
+fn set(s: State&, w: i64) -> bool { s.current = w; return true; }
+fn late(s: State&, it: Item) -> bool { return set(s, it.weight); }
+fn copied(it: Item) -> Item { return it; }
+fn weight(it: Item, extra: i64) -> i64 { return if it.on { it.weight } else { extra }; }
+fn handed(it: Item, extra: i64) -> i64 { return weight(it, extra) + 0; }
+fn wide(a: i16, b: i16) -> bool { return a + b == 2; }
+""")
+    ir = json.loads(subprocess.check_output([compiler, "--library", "-O2", "--check", "--dump-ir", bad]))
+
+    def root(name):
+        found, = [n["id"] for n in ir["nodes"] if n["kind"] == 3 and ir["tokens"][n["token"]]["text"] == name
+                  and ir["sources"][ir["tokens"][n["token"]]["source"]] == str(bad)]
+        return found
+    for name in ("put", "keep", "late", "copied", "wide"):
+        reject("", lambda: capture.capture_root(ir, root(name)))
+        run = subprocess.run([ROOT / "gooxedo", "goals", bad, name, "--module", bad, "--wasm", "-O2"], capture_output=True, text=True)
+        assert run.returncode == 1 and "Traceback" not in run.stderr, (name, run.stderr)
+    print("rejected writes and results beside a record passed by value")
+
+
+def conditions(work):
+    """The row bound is needed, and a wrong answer is not accepted."""
+    plan = {item["function"]: item for item in json.loads((SOURCE / "plan.json").read_text())}
+    item = plan["level"]
+    free = work / "free.json"
+    free.write_text(json.dumps([{"function": "level", "requires": True}]))
+    flipped = ["!", item["returns"]]
+    for contract, answer in ((free, item["returns"]), (SOURCE / item["contracts"], flipped)):
+        run = subprocess.run([ROOT / "gooxedo", "verify", SOURCE / "records.goose", "level", "--contracts", contract,
+                              "--returns", json.dumps(answer)], capture_output=True, text=True)
+        assert run.returncode == 1 and "Traceback" not in run.stderr, run.stderr
+        assert "could not prove the remaining branch" in run.stderr, run.stderr
+    print("rejected a missing row bound and a wrong answer")
+
+
+if __name__ == "__main__":
+    verify()
+    with tempfile.TemporaryDirectory() as folder:
+        unsupported(Path(folder), sys.argv[1])
+        conditions(Path(folder))
