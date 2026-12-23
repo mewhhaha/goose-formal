@@ -53,13 +53,15 @@ def reject_bindings(folder, record):
         case = Path(shutil.copytree(folder, Path(work) / "changed"))
         # Globals add explicit proof arguments before the physical addresses.
         n = len(record["signature"].get("globals", []))
+        # A recursive query also names its own function before the rows.
+        call = "Target_3a_recursion " if "recursive" in record["wasm"] else ""
         cases = [
             ("Target_3a_inputs", f"Wasm_3a_Header, (x{7+n}", f"Wasm_3a_Header, (x{5+n}", "Target.inputs"),
             ("Target_3a_inputs", "Wasm_3a_ReadOnly", "Wasm_3a_Reserved", "Target.inputs"),
-            ("Target_3a_execution", f"x{8+n} x1 (", f"x{8+n} x0 (", "Target_3a_execution"),
+            ("Target_3a_execution", f"x{8+n} {call}x1 (", f"x{8+n} {call}x0 (", "Target_3a_execution"),
             ("Target_3a_execution", "(Semantics_3a_table x0)", "(Semantics_3a_table x1)", "Target_3a_execution"),
         ]
-        if record["function"].startswith("visit_") or record["function"] in ("cg_byte_record", "mark_chain"):
+        if record["function"].startswith("visit_") or record["function"] in ("cg_byte_record", "mark_chain", "closed"):
             cases.append(("Target_3a_execution", "Semantics_3a_blank)) x0)",
                           "Semantics_3a_blank)) x1)", "Target_3a_execution"))
         for label, old, new, error in cases:

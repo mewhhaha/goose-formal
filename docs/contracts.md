@@ -962,6 +962,23 @@ goals=$(./gooxedo goals "$src/main.goose" cg_record_image \
 python3 tests/record_image.py "$goals"
 ```
 
+A [smaller query](../examples/receiver_walk/tail.goose) with the same
+shape has a proof for every input. It returns a cached answer, answers
+for a row without a tail, or asks about the tail and caches the result.
+The [laws](../examples/receiver_walk/closed/LAWS.bend) give the answer
+and every row of the final table. They also show that the inner call's
+write is still there after the caller's own write. The
+[machine proof](../src/MarkTailMachine.bend) carries the child's table
+through each return of the optimized call. The entry condition asks for
+links that run strictly backwards in both tables and at least as many
+nodes as types. This query has no loop, so the recursive call is the only
+one that needs a budget.
+
+```sh
+d=examples/receiver_walk
+./gooxedo batch "$d/tail.goose" "$d/tail-plan.json" --wasm -O2 --complete --check-calls
+```
+
 The source projection of `cg_image_owner`, `cg_region_value` and
 `cg_named_array_mode` now succeeds. Their optimized code calls the
 recursive function from another function, and the linker does not accept

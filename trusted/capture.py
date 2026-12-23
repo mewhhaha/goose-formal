@@ -1631,6 +1631,12 @@ class Projection:
             # Every level enters one row of the revised table. The nested
             # field loops keep the link table's own budget.
             plan = entry["descent_query"]
+            if "walk" not in entry:
+                # Without a nested loop, the child's link names the table.
+                others = [f["ordinal"] for f in projected["observed"]
+                          if "table" in f and f["ordinal"] != entry["revision"]]
+                require(len(others) == 1, "expected one link table")
+                entry["walk"] = [entry["slots"][0], others[0]]
             require("fold" not in entry and "descent" not in entry and tree.count("G.Recur{}") == 1
                     and entry.get("walk", [None])[0] == entry["slots"][0] and entry["walk"][1] != entry["revision"],
                     "expected one recursive edge between separate key and link tables")

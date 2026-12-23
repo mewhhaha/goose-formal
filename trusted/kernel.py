@@ -89,11 +89,18 @@ def audit_encoding(kernel, module, target, callee=None):
 def audit_queries(kernel, target, callees):
     """Bind each recursive leaf and both budgets independently of the quote generator."""
     nested = target.get("nested", [])
+    descent = target.get("descent", False)
+    if descent and (descent is not True or target.get("recursive") is not True or "cursor" in target or "scan" in target
+                    or target["results"] != ["bool"] or len(target["parameters"]) != 2):
+        raise ValueError("invalid recursive receiver query binding")
     if not nested:
         if "nested" in target:
             raise ValueError("empty nested query binding")
-        if "cursor" in target or "descent" in target:
-            raise ValueError("receiver walk or recursion without a nested query")
+        if "cursor" in target:
+            raise ValueError("receiver walk without a nested query")
+        # Another query would need a loop budget of its own.
+        if descent and not all(callee.get("runtime") for callee in callees.values()):
+            raise ValueError("unbound query in a recursive receiver query")
         return {}
     if (target.get("index_encoding") != "uleb2"
             or "scratch_bytes" in target or target.get("result_abi")
@@ -106,10 +113,6 @@ def audit_queries(kernel, target, callees):
     cursor = target.get("cursor", False)
     if cursor and (cursor is not True or "recursive" in target or "scan" in target or target["results"] != ["bool"]):
         raise ValueError("invalid receiver walk binding")
-    descent = target.get("descent", False)
-    if descent and (descent is not True or target.get("recursive") is not True or cursor or "scan" in target
-                    or target["results"] != ["bool"] or len(target["parameters"]) != 2):
-        raise ValueError("invalid recursive receiver query binding")
     looping = cursor or descent
     for i in nested:
         callee = callees.get(i)

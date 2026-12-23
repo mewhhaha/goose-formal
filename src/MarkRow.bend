@@ -76,3 +76,31 @@ def restored(+order: Cmp, +zs: List<&2,List<&2,Nat>>) ->
     case LT{}: {==}
     case EQ{}: {==}
     case GT{}: {==}
+
+# A setter that also returns the flag it stored.
+def kept(ys: List<&2,List<&2,Nat>>, i: Nat, +b: Bool) -> S.Atom:
+  S.Pair{S.Bit{b},owner(S.replaced(ys,i,1n,Bool.pick(Nat,b,2n,1n)))}
+
+def keep(+ys: List<&2,List<&2,Nat>>, +i: Nat, +b: Bool) -> S.Value:
+  S.chain(store(ys,i,Bool.pick(Nat,b,2n,1n)),+v => S.apply(~S.pair,S.bit(b),v))
+
+def paired(+ok: Bool, +b: Bool, zs: List<&2,List<&2,Nat>>) ->
+  {S.chain(S.within(ok,S.Good{owner(zs)}),+v => S.apply(~S.pair,S.bit(b),v)) == S.within(ok,S.Good{S.Pair{S.Bit{b},owner(zs)}}) : S.Value}:
+  match ok:
+    case True{}: {==}
+    case False{}: {==}
+
+def keeps(+ys: List<&2,List<&2,Nat>>, +i: Nat, +b: Bool) ->
+  {keep(ys,i,b) == S.within(Nat.is_lt(i,S.rows(ys)),S.Good{kept(ys,i,b)}) : S.Value}:
+  +w = Bool.pick(Nat,b,2n,1n)
+  +ok = Nat.is_lt(i,S.rows(ys))
+  +zs = S.replaced(ys,i,1n,w)
+  %Equal.sym(S.Value,store(ys,i,w),S.within(ok,S.Good{owner(zs)}),written(ys,i,w)) :
+    {S.chain(_,+v => S.apply(~S.pair,S.bit(b),v)) == S.within(ok,S.Good{S.Pair{S.Bit{b},owner(zs)}}) : S.Value}
+  paired(ok,b,zs)
+
+def once(+order: Cmp, +v: S.Value) -> {Q.load(1n,order,v) == S.within(Cmp.is_lt(order),v) : S.Value}:
+  match order:
+    case LT{}: {==}
+    case EQ{}: {==}
+    case GT{}: {==}
