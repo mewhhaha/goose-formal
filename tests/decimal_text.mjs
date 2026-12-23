@@ -26,7 +26,7 @@ const UNITS = { K: 10n, M: 20n, G: 30n, T: 40n };
 function size(bytes) {
   const word = Buffer.from(bytes).toString("latin1").replace(/[Bb]$/, "");
   const parts = /^([0-9]{1,18})([KMGTkmgt]?)$/.exec(word);
-  if (!parts || /\n/.test(word)) return [0n, 0];
+  if (!parts) return [0n, 0];
   const value = BigInt(parts[1]) << (UNITS[parts[2].toUpperCase()] ?? 0n);
   return value > TOP ? [0n, 0] : [value, 1];
 }

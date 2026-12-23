@@ -82,6 +82,7 @@ def check_size(folder, receipt):
         (first, "next", -1), (first, "type_id", 1), (first, "symbol", second["symbol"]),
         (second, "type_id", 5), (second, "symbol", first["symbol"]), (second, "next", first["id"]),
         (call, "type_id", 5), (text, "type_id", 5), (text, "third", text["left"]),
+        (nodes[text["left"]], "symbol", nodes[text["third"]]["symbol"]),
     ])
     reject_wasm(folder, receipt, [
         ("ignored letter", "41c200460d00", "41c300460d00"),
