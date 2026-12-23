@@ -45,7 +45,9 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      hit: ${{ steps.find.outputs.hit }}
+      # Only a run on main can save tools that every PR may restore. Run the
+      # complete gate there once whenever the pins change.
+      hit: ${{ steps.find.outputs.hit == 'true' && steps.tools.outputs.cache-hit == 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -57,6 +59,24 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 tools/ci_proven.py
+      - &pins
+        name: Name the pinned tool builds by their inputs
+        id: pins
+        run: |
+          set -euo pipefail
+          inputs=$({ "$CC" --version; cat tools/ci-bend.sh tools/ci_bootstrap.sh; } | sha256sum | cut -d ' ' -f 1)
+          echo "key=tools-$ImageOS-$GOOSE_REVISION-$inputs" >> "$GITHUB_OUTPUT"
+      - name: Look for the pinned tool builds saved by main
+        id: tools
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ steps.pins.outputs.key }}
+          path: &tool_paths |
+            ${{ runner.temp }}/bend
+            ${{ runner.temp }}/bendtt
+            goose-to-wasm/build/bin
+            goose-to-wasm/build/toolchain.json
+          lookup-only: true
 
   readiness:
     name: Readiness
@@ -96,12 +116,7 @@ jobs:
           python3 tests/ci_gate.py
           python3 tests/ci_proven.py
           python3 tools/ci_gate.py plan
-      - name: Name the pinned tool builds by their inputs
-        id: pins
-        run: |
-          set -euo pipefail
-          inputs=$({ "$CC" --version; cat tools/ci-bend.sh tools/ci_bootstrap.sh; } | sha256sum | cut -d ' ' -f 1)
-          echo "key=tools-$ImageOS-$GOOSE_REVISION-$inputs" >> "$GITHUB_OUTPUT"
+      - *pins
       # Only runs on main can write a cache that other branches can read.
       - name: Restore the pinned kernel and compiler builds
         id: tools
@@ -109,11 +124,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           key: ${{ steps.pins.outputs.key }}
-          path: &tool_paths |
-            ${{ runner.temp }}/bend
-            ${{ runner.temp }}/bendtt
-            goose-to-wasm/build/bin
-            goose-to-wasm/build/toolchain.json
+          path: *tool_paths
       - name: Build or recheck the pinned kernel and Goosew fixed point
         env:
           CI_TOOLS_CACHED: ${{ steps.tools.outputs.cache-hit }}
