@@ -1620,6 +1620,19 @@ token ID 40. Otherwise it is the unchanged value of `kind`. Inspect
 ordinals, type IDs and byte offsets. The [memory proof](src/Records.bend)
 relates these loads to reads of the corresponding bytes in linear memory.
 
+### Pass a growing array
+
+A leading `const T[>..]&` works like a record with one table field. The
+model takes the elements as a list, followed by the other arguments:
+
+```sh
+./gooxedo verify ../goose-to-wasm/selfhost/main.goose life_set_kept examples/lifetimes/kept \
+  --module ../goose-to-wasm/selfhost/checker_lifetimes.goose --wasm -O2
+```
+
+This checks `Model.run(marked, set)`. The array can be read and measured
+but not changed. See [what the proof assumes](docs/trust.md#passing-a-growing-array).
+
 ### Pass several borrowed records
 
 ```sh

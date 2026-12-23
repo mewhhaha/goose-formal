@@ -1225,6 +1225,9 @@ def compiler_runtime(name, folder):
         assert record["checks"]["encoded_callees_sha256"] == {"3069": holder_cell.RESOLVER}
         assert target["calls"] == [[3069, 2]] * 7
         holder_cell.controls(cap, record, path)
+    elif name == "life_set_kept":
+        import array_argument
+        array_argument.check(folder)
     elif name in control_words.NAMES:
         control_words.check(folder)
     elif name == "cg_ws_pack_hflags":

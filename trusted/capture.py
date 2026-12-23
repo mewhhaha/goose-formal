@@ -197,7 +197,7 @@ def described(record):
     """Name every input with its address for the receipt's assumptions."""
     inner = nested_field(record)
     prefix = inner["name"] + "." if inner else ""
-    return ", ".join(f"{prefix}{f['name']} at byte {f['offset']}" for f in leaves(record))
+    return ", ".join(f"{prefix}{f['name'] or 'the array header'} at byte {f['offset']}" for f in leaves(record))
 
 
 def record_output(function):
@@ -960,6 +960,8 @@ class Projection:
         ref = row(self.types, ty)
         require(ref["kind"] == 7 and ref["flags"] in (0, 4), "unsupported reference flags")
         table = row(self.types, ref["element"])
+        if table["kind"] == 5:
+            return self.array_reference(ref, table)
         decl, fields, sizes, offsets, offset, _ = self.record_layout(table)
         owner = bool(decl["flags"] & (1 << 43))
         prefix = "const " if ref["flags"] == 4 else ""
@@ -972,6 +974,34 @@ class Projection:
             **({"frame_offsets": offsets} if owner else {}),
         }
         return self.records[ty]
+
+    def array_reference(self, ref, array):
+        """A borrowed growing array is a record whose only field is its header."""
+        require(ref["size"] == 4 and ref["storage"] == 0 and array["kind"] == 5, "expected an array reference")
+        table = self.table_layout(array["id"])
+        self.components[ref["id"]] = ref
+        self.memory = True
+        item = row(self.types, array["element"])
+        name = (self.record(row(self.nodes, item["declaration"]))["text"] if item["kind"] == 8 else TYPES[item["id"]][0])
+        self.records[ref["id"]] = {
+            "id": ref["id"], "name": ("const " if ref["flags"] == 4 else "") + name + "[>..]&",
+            "element": array["id"], "declaration": -1, "bytes": 24, "fields": [array["id"]], "sizes": [24],
+            "observed": self.observed.setdefault(array["id"], [
+                {"ordinal": 0, "type": array["id"], "name": "", "offset": 0, "table": table}]),
+        }
+        return self.records[ref["id"]]
+
+    def array_name(self, n, scope):
+        """A name of a borrowed array, or None. The array is field zero of its slot."""
+        if n["kind"] != 17 or n["symbol"] not in scope:
+            return None
+        ref = row(self.types, n["type_id"])
+        if ref["kind"] != 7 or row(self.types, ref["element"])["kind"] != 5:
+            return None
+        slot, ref = self.ref_name(n, scope)
+        for user in self.active:
+            self.field_uses[user].add(0)
+        return slot, ref["observed"][0]["table"]
 
     def global_size(self, item):
         """Reconstruct Wasm32 cg_collect layout before the last observed flag."""
@@ -1241,6 +1271,8 @@ class Projection:
             require(base["type_id"] == ty and base["coerced_type"] == base["captures"] == -1,
                     "wrong array parameter")
             return f"G.Member{{{slot}n, {key}n}}", table
+        if borrowed := self.array_name(base, scope):
+            return f"G.Member{{{borrowed[0]}n, 0n}}", borrowed[1]
         return self.member(base, scope, indexed=True)
 
     def row_index(self, index, scope, scalar=False):
