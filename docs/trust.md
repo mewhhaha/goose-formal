@@ -397,11 +397,14 @@ record that the rebuild leaves behind.
 The interpreter runs the caller with `W.run_rebuilt` and the callee alone,
 with `W.run_index`, on the record that the caller holds. The caller may load
 but not store. After the call only its i64 values and the address of the
-record remain. Every header, row and row address that it had before becomes
-unknown, so a body that uses one of them later has no result. The operand
-stack has to be empty at the call. In the source, a row borrowed before the
-call is the row at that index in the current table, as in memory while the
-arrays stay in place.
+record remain. Every header, row and row address in its locals becomes
+unknown, so a body that uses one of them later has no result, and its operand
+stack has to be empty at the call. This does not cover the locals of an outer
+caller or operands below an enclosing block. Those addresses still give
+the right result, because every load through one reads the length or the row
+that the record has now, as memory does while the arrays stay in place. The
+receipt assumes that they do. In the source, too, a row borrowed before the
+call is the row at that index in the current table.
 
 ### Updating a record at every row of a list
 

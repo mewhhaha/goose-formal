@@ -72,6 +72,27 @@ def callers():
     print("Rejected", len(CALLERS) - len(models), "callers and distinguished", len(models))
 
 
+def numbering():
+    """A helper that the rebuild called first keeps its slots. Arguments of a later call must not read them."""
+    helper = SMALL.replace("return s.rows[id];", "return sub(s.rows[id], id);")
+    count = 24
+    params = "".join(f", a{i}: i64" for i in range(count))
+    with tempfile.TemporaryDirectory() as work:
+        path = Path(work) / "numbering.goose"
+        verdicts = []
+        for i in range(1, count - 1):
+            path.write_text(f"fn sub(a: i64, b: i64) -> i64 {{ return a ^ b; }}\n{helper}"
+                            f"fn sync(s: State&) {{ {GROW + SCAN} }}\n"
+                            f"fn find(s: State&{params}) -> i64 {{ sync(s); return s.heads[sub(a{i + 1}, a{i}) & 1].head; }}\n")
+            run = subprocess.run([TESTS.parent / "gooxedo", "model", "--library", path, "find"],
+                                 capture_output=True, text=True)
+            assert run.returncode == 0 or "an argument reads a slot that the call binds" in run.stderr, run.stderr[-600:]
+            verdicts.append(run.returncode)
+    # One of the calls reads its own first parameter as the second argument.
+    assert verdicts.count(1) == 1, verdicts
+    print("Rejected the one call among", len(verdicts), "that would read a slot of its callee")
+
+
 def signature(folder, receipt):
     """The kernel derives the roles of the tables again from the archived rows."""
     raw = (folder / "capture.json").read_bytes()
@@ -174,6 +195,7 @@ def check(folder):
     source(folder)
     signature(folder, receipt)
     callers()
+    numbering()
     bodies(folder, receipt)
     subprocess.run(["node", TESTS / "type_index.mjs", folder], check=True)
     with ThreadPoolExecutor(3) as pool:
