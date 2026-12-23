@@ -1714,6 +1714,11 @@ def audit_procedure(capture, root, emission, groups, fields, target):
     tables = {k: f["table"] for k, f in observed.items() if "table" in f}
     code, events, calls = emission["code"], emission.get("events"), emission["calls"]
     grown = [k for k, n in emission["rows"]]
+    # The reported assumptions name the tables that lose a row.
+    nodes = {n["id"]: n for n in capture["nodes"]}
+    tokens = {t["id"]: t["text"] for t in capture["tokens"]}
+    members = root["projected"]["fields"]
+    taken = [k for k in tables if any(array_calls("pop", nodes, tokens, members[k]))]
     if (set(emission) != {"allocates", "procedure", "calls", "pushes", "pops", "stores", "events", "code", "rows"}
             or emission["allocates"] is not False or emission["procedure"] is not True
             or len(groups) != 1 or root["results"] not in ([], [5]) or code == events
@@ -1724,7 +1729,9 @@ def audit_procedure(capture, root, emission, groups, fields, target):
             or not isinstance(calls, list) or grown != sorted(set(grown))
             or any(k == code or k not in tables or type(n) is not int or n < 1 for k, n in emission["rows"])
             or any(k not in grown for k, t in tables.items() if t.get("append"))
-            or any(k not in tables or tables[k]["row"] != 5 for k in emission["pops"] + emission["pushes"])
+            or any(tables[k]["row"] != 5 for k in emission["pushes"] if k in tables)
+            or sorted(set(emission["pushes"])) != [k for k, t in tables.items() if t.get("append") and k != events]
+            or sorted(set(emission["pops"])) != taken
             or any(k not in observed or k in tables for k in emission["stores"])):
         raise ValueError("invalid emission procedure")
     for item in calls:
@@ -1738,9 +1745,10 @@ def audit_procedure(capture, root, emission, groups, fields, target):
     plan = target.get("procedure")
     free = plan.get("rows") if isinstance(plan, dict) else None
     offsets = {f["offset"]: k for k, f in observed.items()}
-    if (not isinstance(plan, dict) or set(plan) != {"plan", "depth", "room", "rows"}
+    if (not isinstance(plan, dict) or set(plan) != {"plan", "depth", "room", "rows", "stack"}
             or type(plan["depth"]) is not int or not 0 <= plan["depth"] < 256
             or type(plan["room"]) is not int or not 0 <= plan["room"] <= 8191
+            or type(plan["stack"]) is not int or not 0 <= plan["stack"] <= 8191
             or target.get("spare_bytes") != plan["room"]
             or not isinstance(free, list) or [k for k, n in free] != sorted({k for k, n in free})
             or any(offsets.get(k) not in grown or type(n) is not int or not 0 < n < 256 for k, n in free)
@@ -1753,7 +1761,7 @@ def procedure_call(slots, m, observed, wasm):
     """The execution of a procedure along the plan in its target."""
     keys = vector(nat(f["ordinal"], 8191) for f in observed)
     return (f"(Wasm_3a_run__procedure +{nat(wasm['procedure']['depth'])} +Target_3a_code +{slots} +x{m} "
-            f"+Target_3a_plan +{keys} +{nat(wasm['spare_bytes'], 8191)})")
+            f"+Target_3a_plan +{keys} +{nat(wasm['spare_bytes'], 8191)} +{nat(wasm['procedure']['stack'], 8191)})")
 
 
 def emission_call(slots, m, observed, wasm):

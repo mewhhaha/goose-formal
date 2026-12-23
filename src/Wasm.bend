@@ -6548,6 +6548,8 @@ def buffer_bytes(fields: Slot) -> List<&2,Nat>:
 # pointers get their new contents, and every other address is dropped.
 def renewed(v: Slot, record: Slot, out: Slot) -> Slot:
   match v:
+    # The address of a table row is not the record.
+    case Record{_,0n,RowData{_,_}}: Unknown{}
     case Record{r,0n,fields}: record
     case Output{h,xs,room,image}: out
     case Long{x}: Long{x}
@@ -6617,6 +6619,7 @@ def lend(site: Site, +arity: Nat, fn: Code, stack: Stack, ls: Locals, r: Nat, +f
   match site:
     case Events{i,want,+room}:
       match arity stack:
+        case 2n Push{Long{x},Push{Record{_,0n,RowData{_,_}},EmptyStack{}}}: S.Fault{}
         case 2n Push{Long{x},Push{Record{at,0n,_},EmptyStack{}}}:
           emit(fn,SetAt{1n,Long{x},SetAt{0n,Record{at,0n,lent_fields(fields,want)},BaseLocals{}}},m,room)
         case _ _: S.Fault{}
@@ -6910,6 +6913,11 @@ def drop_step(i: Instr, stack: Stack, +ls: Locals, +sp: Slot, rows: List<&2,List
     # The removed element is free memory now. Its value is not known.
     case Load64{} Push{Ending{Element{}},s} xs Position{}:
       Run{ls,Push{Unknown{},s},Linking{Plain{sp},Unknown{},xs,Position{}}}
+    # The state of this part does not know how much of the frame is live.
+    case ReadFrame{} s xs stage: Trap{}
+    case WriteFrame{} s xs stage: Trap{}
+    case ReadSP{} s xs stage: Trap{}
+    case WriteSP{} s xs stage: Trap{}
     # Any other access to the header or the cursor is not modeled.
     case Load32{20n} Push{Header{h,Pool{}},s} xs stage:
       Run{ls,Push{Flag{False{}},s},Linking{Plain{sp},Unknown{},xs,stage}}
@@ -7080,7 +7088,8 @@ type Phase is Data:
   Broken{}
 
 type Route is Data:
-  Route{code: Code, plan: Plan}
+  # The operands below a block come back when it is left.
+  Route{code: Code, plan: Plan, below: Stack}
 
 type Walk is Data:
   Walk{phase: Phase, code: Code, plan: Plan, rest: List<&2,Route>}
@@ -7129,17 +7138,20 @@ def buffer_only(r: Nat, fields: Slot) -> Slot:
 
 def event_input(args: Stack, r: Nat, fields: Slot) -> Locals:
   match args:
+    case Push{Long{x},Push{Record{_,0n,RowData{_,_}},EmptyStack{}}}: BaseLocals{}
     case Push{Long{x},Push{Record{_,0n,_},EmptyStack{}}}: SetAt{1n,Long{x},SetAt{0n,Record{r,0n,fields},BaseLocals{}}}
     case _: BaseLocals{}
 
 def choice_input(args: Stack, record: Slot) -> Locals:
   match args:
+    case Push{Long{x},Push{Long{w},Push{Record{_,0n,RowData{_,_}},EmptyStack{}}}}: BaseLocals{}
     case Push{Long{x},Push{Long{w},Push{Record{_,0n,_},EmptyStack{}}}}:
       SetAt{2n,Long{x},SetAt{1n,Long{w},SetAt{0n,record,BaseLocals{}}}}
     case _: BaseLocals{}
 
 def whole_slot(v: Slot, record: Slot) -> Slot:
   match v:
+    case Record{_,0n,RowData{_,_}}: Unknown{}
     case Record{_,0n,_}: record
     case Long{x}: Long{x}
     case Flag{b}: Flag{b}
@@ -7204,6 +7216,23 @@ def lend_to(plan: Plan, code: Code, more: List<&2,Route>, +s: Stack, +ls: Locals
       Walk{Starting{call,fn,input,opened_stack(below(n,s)),ls,top,Nat.sub(room,k)},tail,rest,more}
     case _ _: broken()
 
+# Inside a block other parts may open, so the operands below it keep
+# only their numbers. A block leaves nothing of its own on the stack.
+def numbers(s: Stack) -> Stack:
+  opened_stack(s)
+
+def left_empty(s: Stack, walk: Walk) -> Walk:
+  match s:
+    case EmptyStack{}: walk
+    case Push{v,rest}: broken()
+
+# The bytes of stack that a function may use on its own or through its
+# callees. A body without a prologue needs none. Otherwise its runner
+# allows at least the scratch size.
+def stack_need(code: Code) -> Nat:
+  +most = peak(stack_frames(code))
+  Bool.pick(Nat,Nat.is_eq(most,0n),0n,larger(scratch(),most))
+
 def lent_room(plan: Plan) -> Nat:
   match plan:
     case LendEvents{want,k,rest}: k
@@ -7214,35 +7243,43 @@ def lent_room(plan: Plan) -> Nat:
     case LendWhole{want,keys,free,k,plan,rest}: k
     case _: 0n
 
+def lend_fits(plan: Plan, code: Code, top: Nat, room: Nat, limit: Nat) -> Bool:
+  match code:
+    case Call{i,n,fn,tail}: Bool.and(Nat.is_le(lent_room(plan),room),Nat.is_le(Nat.add(top,stack_need(fn)),limit))
+    case _: False{}
+
 # Nothing is open, and every write so far is part of the fields.
 def resting_step(+plan: Plan, +code: Code, +more: List<&2,Route>, +s: Stack, +ls: Locals, +top: Nat, +room: Nat,
-                 +r: Nat, +fields: Slot, +m: Nat) -> Walk:
+                 +r: Nat, +fields: Slot, +m: Nat, limit: Nat) -> Walk:
   match plan code more:
-    case Arrived{} End{} Route{next,then} <> others: Walk{Resting{s,ls,top,room},next,then,others}
+    case Arrived{} End{} Route{next,then,under} <> others: left_empty(s,Walk{Resting{under,ls,top,room},next,then,others})
     case Switch{+part,rest} code more:
       record = open_record(part,r,fields,room)
       f : Flow = Run{opened_locals(ls,record,open_output(part,fields,room)),opened_stack(s),open_state(part,fields,top,room)}
       Walk{Active{f,part,top,room},code,rest,more}
-    case Within{inside,rest} Block{body,tail} more: Walk{Resting{s,ls,top,room},body,inside,Route{tail,rest} <> more}
+    case Within{inside,rest} Block{body,tail} more:
+      Walk{Resting{EmptyStack{},ls,top,room},body,inside,Route{tail,rest,numbers(s)} <> more}
     case plan code more:
-      Bool.pick(Walk,Nat.is_le(lent_room(plan),room),lend_to(plan,code,more,s,ls,top,room,r,fields,m),broken())
+      Bool.pick(Walk,lend_fits(plan,code,top,room,limit),lend_to(plan,code,more,s,ls,top,room,r,fields,m),broken())
 
 def active_step(plan: Plan, +code: Code, more: List<&2,Route>, +part: Section, +ls: Locals, +s: Stack, +st: State,
                 +top: Nat, +room: Nat, +m: Nat) -> Walk:
   match plan code more:
     case Keep{+n,rest} code more:
       Walk{Active{dropping_exec(part,first_nodes(n,code),Run{ls,s,st},m),part,top,room},next_nodes(n,code),rest,more}
-    case Arrived{} End{} Route{next,then} <> others: Walk{Active{Run{ls,s,st},part,top,room},next,then,others}
+    case Arrived{} End{} Route{next,then,under} <> others:
+      left_empty(s,Walk{Active{Run{ls,under,st},part,top,room},next,then,others})
     case Within{inside,rest} Block{body,tail} more:
-      Walk{Active{Run{ls,s,st},part,top,room},body,inside,Route{tail,rest} <> more}
+      Walk{Active{Run{ls,EmptyStack{},st},part,top,room},body,inside,Route{tail,rest,numbers(s)} <> more}
     case Within{inside,rest} IfVoid{yes,tail} more:
-      Walk{Active{Run{ls,s,st},part,top,room},Step{Eqz32{},Step{BrIf{0n},yes}},inside,Route{tail,rest} <> more}
+      Walk{Active{Run{ls,operands(1n,s),st},part,top,room},Step{Eqz32{},Step{BrIf{0n},yes}},inside,
+        Route{tail,rest,numbers(below(1n,s))} <> more}
     case plan code more: Walk{Settling{settle_part(part,st,top,room),part,s,ls},code,plan,more}
 
 def active_jump(depth: Nat, more: List<&2,Route>, part: Section, ls: Locals, st: State, top: Nat, room: Nat) -> Walk:
   match depth more:
-    case 0n Route{next,then} <> others: Walk{Active{Run{ls,EmptyStack{},st},part,top,room},next,then,others}
-    case 1n+d Route{next,then} <> others: Walk{Active{Jump{d,ls,st},part,top,room},End{},Arrived{},others}
+    case 0n Route{next,then,under} <> others: Walk{Active{Run{ls,under,st},part,top,room},next,then,others}
+    case 1n+d Route{next,then,under} <> others: Walk{Active{Jump{d,ls,st},part,top,room},End{},Arrived{},others}
     case _ Nil{}: broken()
 
 # An upper bound of the visits. Every instruction can fork at most once.
@@ -7272,35 +7309,40 @@ def plan_size(plan: Plan) -> Nat:
     case LendChoice{rest}: 4n+plan_size(rest)
     case LendWhole{want,keys,free,k,plan,rest}: 4n+plan_size(rest)
 
-def procedure_run(depth: Nat, fuel: Nat, walk: Walk, +r: Nat, +fields: Slot, +keys: List<&2,Nat>, +m: Nat) -> S.Value:
+def procedure_run(depth: Nat, fuel: Nat, walk: Walk, +r: Nat, +fields: Slot, +keys: List<&2,Nat>, +m: Nat, +limit: Nat) -> S.Value:
   match depth fuel walk:
     case _ _ Walk{Resting{s,ls,0n,room},End{},Arrived{},Nil{}}: procedure_result(s,fields,keys)
     case +depth 1n++n Walk{Active{Fork{b,yes,no},+part,+top,+room},+code,+plan,+rest}:
-      S.choose(S.bit(b),procedure_run(depth,n,Walk{Active{yes,part,top,room},code,plan,rest},r,fields,keys,m),
-        procedure_run(depth,n,Walk{Active{no,part,top,room},code,plan,rest},r,fields,keys,m))
+      S.choose(S.bit(b),procedure_run(depth,n,Walk{Active{yes,part,top,room},code,plan,rest},r,fields,keys,m,limit),
+        procedure_run(depth,n,Walk{Active{no,part,top,room},code,plan,rest},r,fields,keys,m,limit))
     case depth 1n+n Walk{Active{Run{ls,s,st},part,top,room},code,plan,rest}:
-      procedure_run(depth,n,active_step(plan,code,rest,part,ls,s,st,top,room,m),r,fields,keys,m)
+      procedure_run(depth,n,active_step(plan,code,rest,part,ls,s,st,top,room,m),r,fields,keys,m,limit)
     case depth 1n+n Walk{Active{Jump{d,ls,st},part,top,room},code,plan,rest}:
-      procedure_run(depth,n,active_jump(d,rest,part,ls,st,top,room),r,fields,keys,m)
+      procedure_run(depth,n,active_jump(d,rest,part,ls,st,top,room),r,fields,keys,m,limit)
     case depth 1n+n Walk{Settling{Contents{S.Good{a},top,room},part,s,ls},code,plan,rest}:
-      procedure_run(depth,n,Walk{Resting{s,ls,top,room},code,plan,rest},r,settled_fields(part,fields,a),keys,m)
+      procedure_run(depth,n,Walk{Resting{s,ls,top,room},code,plan,rest},r,settled_fields(part,fields,a),keys,m,limit)
     case depth 1n+n Walk{Settling{Values{entries,top,room},part,s,ls},code,plan,rest}:
-      procedure_run(depth,n,Walk{Resting{s,ls,top,room},code,plan,rest},r,from_entries(fields,entries),keys,m)
+      procedure_run(depth,n,Walk{Resting{s,ls,top,room},code,plan,rest},r,from_entries(fields,entries),keys,m,limit)
     case depth 1n+n Walk{Resting{s,ls,top,room},code,plan,rest}:
-      procedure_run(depth,n,resting_step(plan,code,rest,s,ls,top,room,r,fields,m),r,fields,keys,m)
+      procedure_run(depth,n,resting_step(plan,code,rest,s,ls,top,room,r,fields,m,limit),r,fields,keys,m,limit)
     case depth 1n+n Walk{Back{Landed{new,s},ls,top,room},code,plan,rest}:
-      procedure_run(depth,n,Walk{Resting{s,ls,top,room},code,plan,rest},r,new,keys,m)
-    case 1n++depth 1n+n Walk{Starting{LendWhole{+want,inner,+free,k,+plan,_},+fn,input,s,ls,top,room},code,after,rest}:
+      procedure_run(depth,n,Walk{Resting{s,ls,top,room},code,plan,rest},r,new,keys,m,limit)
+    case 1n++depth 1n+n Walk{Starting{LendWhole{+want,inner,+free,k,+plan,_},+fn,input,s,ls,+top,room},code,after,rest}:
       result = procedure_run(depth,Nat.add(code_size(fn),plan_size(plan)),
-        Walk{Resting{EmptyStack{},input,0n,k},fn,plan,Nil{}},r,borrowed_fields(fields,want,free),inner,m)
-      procedure_run(1n+depth,n,Walk{Back{land_whole(result,fields,want,free,s),ls,top,room},code,after,rest},r,fields,keys,m)
+        Walk{Resting{EmptyStack{},input,0n,k},fn,plan,Nil{}},r,borrowed_fields(fields,want,free),inner,m,Nat.sub(limit,top))
+      procedure_run(1n+depth,n,Walk{Back{land_whole(result,fields,want,free,s),ls,top,room},code,after,rest},r,fields,keys,m,limit)
     case _ _ _: S.Fault{}
 
-def procedure_open(+depth: Nat, +code: Code, +ls: Locals, base: Slot, +m: Nat, +plan: Plan, +keys: List<&2,Nat>, room: Nat) -> S.Value:
+def procedure_open(+depth: Nat, +code: Code, +ls: Locals, base: Slot, +m: Nat, +plan: Plan, +keys: List<&2,Nat>,
+                   room: Nat, +limit: Nat) -> S.Value:
   match base:
+    case Record{_,0n,RowData{_,_}}: S.Fault{}
     case Record{r,0n,fields}:
-      procedure_run(depth,Nat.add(code_size(code),plan_size(plan)),Walk{Resting{EmptyStack{},ls,0n,room},code,plan,Nil{}},r,fields,keys,m)
+      S.within(Nat.is_le(stack_need(code),limit),
+        procedure_run(depth,Nat.add(code_size(code),plan_size(plan)),Walk{Resting{EmptyStack{},ls,0n,room},code,plan,Nil{}},r,fields,keys,m,limit))
     case _: S.Fault{}
 
-def run_procedure(+depth: Nat, +code: Code, +ls: Locals, +m: Nat, +plan: Plan, +keys: List<&2,Nat>, +room: Nat) -> S.Value:
-  procedure_open(depth,code,ls,get(ls,0n),m,plan,keys,room)
+# The room and the limit are assumptions of the statement: free bytes in
+# the buffer, and bytes of stack for the function and all its callees.
+def run_procedure(+depth: Nat, +code: Code, +ls: Locals, +m: Nat, +plan: Plan, +keys: List<&2,Nat>, +room: Nat, +limit: Nat) -> S.Value:
+  procedure_open(depth,code,ls,get(ls,0n),m,plan,keys,room,limit)

@@ -1161,8 +1161,11 @@ def scratch_literal(size):
     return f"{size}n" if size < 256 else f"W.number({groups(size)})"
 
 
-def frame_reservation(bodies, main):
-    """Sum simultaneously live frames. Siblings reuse the callee region."""
+def frame_peaks(bodies, main):
+    """Each body's own frame, and its simultaneously live frames in total.
+
+    Siblings reuse the callee region.
+    """
     prologue = re.compile(r"W\.Step\{W\.ReadFrame\{\},W\.Step\{W\.Tee\{[0-9]+n\},"
                           r"W\.Step\{W\.(?:Small32\{([0-9]+)n\},W\.Step\{W\.Add32\{\},"
                           r"|FrameAdd\{W\.Groups\{([0-9]+)n,([0-9]+)n\}\},)")
@@ -1173,7 +1176,7 @@ def frame_reservation(bodies, main):
             return int(small)
         return frame_amount(int(low), int(high))
 
-    sizes = {}
+    own, sizes = {}, {}
     active = set()
 
     def peak(index):
@@ -1182,14 +1185,19 @@ def frame_reservation(bodies, main):
         expect(index not in active, "recursive scratch reservation")
         active.add(index)
         code = "".join(bodies[index].code.split())
-        local = max(map(amount, prologue.findall(code)), default=0)
+        local = own[index] = max(map(amount, prologue.findall(code)), default=0)
         calls = set(map(int, re.findall(r"callee([0-9]+)\(\)", code)))
         child = max(map(peak, calls), default=0)
         active.remove(index)
         sizes[index] = local + child
         return sizes[index]
 
-    return max(48, peak(main))
+    peak(main)
+    return own, sizes
+
+
+def frame_reservation(bodies, main):
+    return max(48, frame_peaks(bodies, main)[1][main])
 
 
 def decode(ir, captured, source, indices, module):
@@ -1415,7 +1423,7 @@ def decode(ir, captured, source, indices, module):
             expect(not lengths and spare == room, "unsupported byte reservation")
         if emission.get("procedure"):
             meta["procedure"] = procedure.plan(captured, bodies, located, indices, main,
-                                               lambda index: writer_space(ir, functions, index))
+                                               lambda index: writer_space(ir, functions, index), frame_peaks(bodies, main))
             meta["spare_bytes"] = meta["procedure"]["room"]
         else:
             meta["spare_bytes"] = sum(spaces) if "calls" in emission else emission["capacity"]
