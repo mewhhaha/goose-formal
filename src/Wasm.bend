@@ -6746,12 +6746,12 @@ type Plan is Data:
   Within{inside: Plan, rest: Plan}
   # Run a callee alone, on the fields that it borrows. The room is the
   # number of bytes that it may append.
-  LendEvents{want: List<&2,Nat>, events: Nat, room: Nat, rest: Plan}
-  LendSaved{want: List<&2,Nat>, events: Nat, locals: Nat, room: Nat, rest: Plan}
+  LendEvents{want: List<&2,Nat>, room: Nat, rest: Plan}
+  LendSaved{want: List<&2,Nat>, room: Nat, rest: Plan}
   LendLocal{locals: Nat, rest: Plan}
   LendBytes{room: Nat, rest: Plan}
   LendConstant{room: Nat, rest: Plan}
-  LendChoice{code: Nat, rest: Plan}
+  LendChoice{rest: Plan}
   # A callee of the same kind. It also gets a number of free rows for
   # each field, and it follows a plan of its own.
   LendWhole{want: List<&2,Nat>, keys: List<&2,Nat>, free: List<&2,Nat>, room: Nat, plan: Plan, rest: Plan}
@@ -6824,7 +6824,7 @@ def growing_field(value: Slot) -> Slot:
 # are kept in the state, so an old copy of the header cannot supply them.
 def dropping_field(value: Slot) -> Slot:
   match value:
-    case Header{h,Rows{p,8n,layout,xs}}: Header{h,Rows{p,8n,Pool{},Nil{}}}
+    case Header{h,Rows{p,8n,layout,xs}}: Header{h,Pool{}}
     case _: Unknown{}
 
 def set_part(fields: Slot, +at: Nat, +new: Slot) -> Slot:
@@ -6837,12 +6837,15 @@ def as_entries(fields: Slot) -> Slot:
     case Cell{+off,value,rest}: Entry{off,off,shut_field(value),as_entries(rest)}
     case _: Unknown{}
 
-# Only scalar fields can change while they are open.
+# Only scalar fields can change while they are open. No table survives
+# a store to the place of its header.
 def scalar_field(old: Slot, new: Slot) -> Slot:
-  match old:
-    case Header{h,value}: Header{h,value}
-    case Inline{value}: Inline{value}
-    case _: new
+  match old new:
+    case Header{h,value} Header{_,_}: Header{h,value}
+    case Header{h,value} _: Unknown{}
+    case Inline{value} Inline{_}: Inline{value}
+    case Inline{value} _: Unknown{}
+    case _ value: value
 
 def from_entries(fields: Slot, entries: Slot) -> Slot:
   match fields entries:
@@ -6876,11 +6879,11 @@ def row_state(value: Slot, top: Nat) -> State:
 # marks refer to the array before that, so every use of them ends there.
 def drop_step(i: Instr, stack: Stack, +ls: Locals, +sp: Slot, rows: List<&2,List<&2,Nat>>, stage: Slot, m: Nat, budget: Nat) -> Flow:
   match i stack rows stage:
-    case Load32{4n} Push{Header{h,Rows{p,8n,Pool{},_}},s} xs Flag{f}:
+    case Load32{4n} Push{Header{h,Pool{}},s} xs Flag{f}:
       Run{ls,Push{Ending{Whole{}},s},Linking{Plain{sp},Unknown{},xs,Flag{f}}}
-    case Load32{8n} Push{Header{h,Rows{p,8n,Pool{},_}},s} xs Flag{f}:
+    case Load32{8n} Push{Header{h,Pool{}},s} xs Flag{f}:
       Run{ls,Push{Pool{},s},Linking{Plain{sp},Unknown{},xs,Flag{f}}}
-    case Load32{0n} Push{Header{h,Rows{p,8n,Pool{},_}},s} xs Flag{f}:
+    case Load32{0n} Push{Header{h,Pool{}},s} xs Flag{f}:
       Run{ls,Push{Ending{Origin{}},s},Linking{Plain{sp},Unknown{},xs,Flag{f}}}
     # The array ends at the cursor of its arena until that cursor moves.
     case Load32{0n} Push{Pool{},s} xs Flag{False{}}:
@@ -6902,11 +6905,17 @@ def drop_step(i: Instr, stack: Stack, +ls: Locals, +sp: Slot, rows: List<&2,List
       Run{ls,Push{Ending{Shorter{}},s},Linking{Plain{sp},Unknown{},x <> xs,Flag{f}}}
     case Store32{0n} Push{Ending{Element{}},Push{Pool{},s}} xs Flag{False{}}:
       Run{ls,s,Linking{Plain{sp},Unknown{},xs,Flag{True{}}}}
-    case Store32{4n} Push{Ending{Shorter{}},Push{Header{h,Rows{p,8n,Pool{},_}},s}} x <> xs Flag{True{}}:
+    case Store32{4n} Push{Ending{Shorter{}},Push{Header{h,Pool{}},s}} x <> xs Flag{True{}}:
       Run{ls,s,Linking{Plain{sp},Unknown{},S.front(xs,x),Position{}}}
     # The removed element is free memory now. Its value is not known.
     case Load64{} Push{Ending{Element{}},s} xs Position{}:
       Run{ls,Push{Unknown{},s},Linking{Plain{sp},Unknown{},xs,Position{}}}
+    # Any other access to the header or the cursor is not modeled.
+    case Load32{20n} Push{Header{h,Pool{}},s} xs stage:
+      Run{ls,Push{Flag{False{}},s},Linking{Plain{sp},Unknown{},xs,stage}}
+    case Load32{_} Push{Header{h,Pool{}},s} xs stage: Trap{}
+    case Load32{_} Push{Pool{},s} xs stage: Trap{}
+    case Load64{} Push{Header{h,Pool{}},s} xs stage: Trap{}
     case op s xs stage: retain(shared_result(step_with(op,s,ls,Plain{sp},m,budget)),Unknown{},xs,stage)
 
 def drop_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
@@ -7112,10 +7121,10 @@ def land_whole(result: S.Value, fields: Slot, want: List<&2,Nat>, free: List<&2,
     case S.Fault{}: NoLanding{}
 
 # Only the code buffer of the record is passed on, as in the callee's own proof.
-def buffer_only(at: Nat, r: Nat, fields: Slot) -> Slot:
+def buffer_only(r: Nat, fields: Slot) -> Slot:
   match fields:
     case Cell{off,Header{h,Packed{p,n,xs}},rest}: Record{r,0n,Cell{off,Header{h,Packed{p,n,xs}},Unknown{}}}
-    case Cell{off,value,rest}: buffer_only(at,r,rest)
+    case Cell{off,value,rest}: buffer_only(r,rest)
     case _: Unknown{}
 
 def event_input(args: Stack, r: Nat, fields: Slot) -> Locals:
@@ -7141,10 +7150,18 @@ def whole_input(n: Nat, args: Stack, +record: Slot) -> Locals:
     case 1n++n Push{v,rest}: SetAt{n,whole_slot(v,record),whole_input(n,rest,record)}
     case _ _: BaseLocals{}
 
+# A frame address of the caller means nothing in the callee.
 def buffer_slot(v: Slot, out: Slot) -> Slot:
   match v:
     case Output{h,xs,room,image}: out
-    case other: callee_word(other)
+    case Long{x}: Wide{x}
+    case Wide{x}: Wide{x}
+    case Small{x}: Small{x}
+    case Flag{b}: Flag{b}
+    case Limit{sign,n}: Limit{sign,n}
+    case Power{n}: Power{n}
+    case Pattern{bits}: Pattern{bits}
+    case _: Unknown{}
 
 def buffer_input(n: Nat, args: Stack, +out: Slot, base: Locals) -> Locals:
   match n args:
@@ -7152,15 +7169,23 @@ def buffer_input(n: Nat, args: Stack, +out: Slot, base: Locals) -> Locals:
     case 0n EmptyStack{}: base
     case _ _: BaseLocals{}
 
+# The event table comes first in every callee that records an event. A
+# table of locals follows the event table, its flag and the code.
+def wanted(n: Nat, fields: List<&2,Nat>) -> Nat:
+  match n fields:
+    case 0n at <> rest: at
+    case 1n+n at <> rest: wanted(n,rest)
+    case _ Nil{}: 0n
+
 def lend_to(plan: Plan, code: Code, more: List<&2,Route>, +s: Stack, +ls: Locals, top: Nat, +room: Nat,
             +r: Nat, +fields: Slot, +m: Nat) -> Walk:
   match plan code:
-    case LendEvents{want,events,+k,rest} Call{i,+n,fn,tail}:
+    case LendEvents{+want,+k,rest} Call{i,+n,fn,tail}:
       result = emit(fn,event_input(operands(n,s),r,lent_fields(fields,want)),m,k)
-      Walk{Back{land_events(result,fields,events,opened_stack(below(n,s))),ls,top,Nat.sub(room,k)},tail,rest,more}
-    case LendSaved{want,events,locals,+k,rest} Call{i,+n,fn,tail}:
+      Walk{Back{land_events(result,fields,wanted(0n,want),opened_stack(below(n,s))),ls,top,Nat.sub(room,k)},tail,rest,more}
+    case LendSaved{+want,+k,rest} Call{i,+n,fn,tail}:
       result = emit(fn,event_input(operands(n,s),r,lent_fields(fields,want)),m,k)
-      Walk{Back{land_saved(result,fields,events,locals,opened_stack(below(n,s))),ls,top,Nat.sub(room,k)},tail,rest,more}
+      Walk{Back{land_saved(result,fields,wanted(0n,want),wanted(3n,want),opened_stack(below(n,s))),ls,top,Nat.sub(room,k)},tail,rest,more}
     case LendLocal{+locals,rest} Call{i,+n,fn,tail}:
       result = run(fn,event_input(operands(n,s),r,lent_fields(fields,[locals])),m)
       Walk{Back{land_local(result,fields,locals,opened_stack(below(n,s))),ls,top,room},tail,rest,more}
@@ -7170,8 +7195,8 @@ def lend_to(plan: Plan, code: Code, more: List<&2,Route>, +s: Stack, +ls: Locals
     case LendConstant{+k,rest} Call{i,+n,fn,tail}:
       result = signed_const(fn,buffer_input(n,operands(n,s),open_buffer(fields,k),shared_inputs(ls)),m)
       Walk{Back{land_bytes(result,fields,opened_stack(below(n,s))),ls,top,Nat.sub(room,k)},tail,rest,more}
-    case LendChoice{at,rest} Call{i,+n,fn,tail}:
-      result = field_const(fn,choice_input(operands(n,s),buffer_only(at,r,fields)),m)
+    case LendChoice{rest} Call{i,+n,fn,tail}:
+      result = field_const(fn,choice_input(operands(n,s),buffer_only(r,fields)),m)
       Walk{Back{land_bytes(result,fields,opened_stack(below(n,s))),ls,top,Nat.sub(room,11n)},tail,rest,more}
     case LendWhole{+want,keys,+free,+k,plan,+rest} Call{i,+n,fn,tail}:
       input = whole_input(n,operands(n,s),Record{r,0n,borrowed_fields(fields,want,free)})
@@ -7181,11 +7206,11 @@ def lend_to(plan: Plan, code: Code, more: List<&2,Route>, +s: Stack, +ls: Locals
 
 def lent_room(plan: Plan) -> Nat:
   match plan:
-    case LendEvents{want,events,k,rest}: k
-    case LendSaved{want,events,locals,k,rest}: k
+    case LendEvents{want,k,rest}: k
+    case LendSaved{want,k,rest}: k
     case LendBytes{k,rest}: k
     case LendConstant{k,rest}: k
-    case LendChoice{at,rest}: 11n
+    case LendChoice{rest}: 11n
     case LendWhole{want,keys,free,k,plan,rest}: k
     case _: 0n
 
@@ -7239,12 +7264,12 @@ def plan_size(plan: Plan) -> Nat:
     case Keep{n,rest}: 1n+plan_size(rest)
     case Switch{part,rest}: 3n+plan_size(rest)
     case Within{inside,rest}: 1n+Nat.add(plan_size(inside),plan_size(rest))
-    case LendEvents{want,events,k,rest}: 4n+plan_size(rest)
-    case LendSaved{want,events,locals,k,rest}: 4n+plan_size(rest)
+    case LendEvents{want,k,rest}: 4n+plan_size(rest)
+    case LendSaved{want,k,rest}: 4n+plan_size(rest)
     case LendLocal{locals,rest}: 4n+plan_size(rest)
     case LendBytes{k,rest}: 4n+plan_size(rest)
     case LendConstant{k,rest}: 4n+plan_size(rest)
-    case LendChoice{at,rest}: 4n+plan_size(rest)
+    case LendChoice{rest}: 4n+plan_size(rest)
     case LendWhole{want,keys,free,k,plan,rest}: 4n+plan_size(rest)
 
 def procedure_run(depth: Nat, fuel: Nat, walk: Walk, +r: Nat, +fields: Slot, +keys: List<&2,Nat>, +m: Nat) -> S.Value:

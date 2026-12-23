@@ -399,11 +399,10 @@ def plan(captured, bodies, located, indices, main, space):
         if kind in ("record", "events", "saved"):
             events = offsets[part["events"]]
             rows[events] = 1
-            operands = [vector(want), natural(events)]
+            operands = [vector(want)]
             if kind == "saved":
                 locals_ = offsets[part["locals"]]
                 rows[locals_] = 1
-                operands.append(natural(locals_))
             operands.append(natural(capacity(item, callee)))
             name = "LendSaved" if kind == "saved" else "LendEvents"
         elif kind == "local":
@@ -413,7 +412,7 @@ def plan(captured, bodies, located, indices, main, space):
             name = "LendBytes" if kind == "bytes" else "LendConstant"
             operands = [natural(capacity(item, callee))]
         elif kind == "choice":
-            name, operands = "LendChoice", [natural(offsets[part["code"]])]
+            name, operands = "LendChoice", []
         else:
             steps, room, rows, depth = effect(callee, index)
             depth += 1

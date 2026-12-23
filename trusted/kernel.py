@@ -1720,6 +1720,7 @@ def audit_procedure(capture, root, emission, groups, fields, target):
             or not {code, events} <= set(tables) or any(t["mode"] != "dynamic" for t in tables.values())
             or tables[code]["row"] != 6 or tables[code].get("append")
             or tables[events]["stride"] != 9
+            or any(t["row"] == 6 for k, t in tables.items() if k != code)
             or not isinstance(calls, list) or grown != sorted(set(grown))
             or any(k == code or k not in tables or type(n) is not int or n < 1 for k, n in emission["rows"])
             or any(k not in grown for k, t in tables.items() if t.get("append"))
