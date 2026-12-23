@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from changes import checked_rows, reject_ir, reject_wasm
@@ -63,25 +64,76 @@ def source(folder, capture):
     assert capture_root(ir, root).modules()["Capture.bend"] == tree
 
 
-def signature(folder):
-    # The kernel derives the append role again. A receipt cannot omit it,
-    # name the slice, or let a callee claim the reservation of the entry.
-    cap = json.loads((folder / "capture.json").read_bytes())
-    layout = cap["functions"][0]["projected"]
-    kernel.projected_fields(cap, layout)
-    table = next(f["table"] for f in layout["observed"] if f.get("table", {}).get("append"))
-    stride = table["stride"]
-    for key, wrong in (("append", None), ("stride", stride + 4), ("revise", True)):
-        prior = dict(table)
-        table.pop(key) if wrong is None else table.__setitem__(key, wrong)
+def signature(folder, receipt, ordinal):
+    """The kernel derives the append role again from the archived rows."""
+    raw = (folder / "capture.json").read_bytes()
+    proof = (folder / "Proof.bendtt").read_text()
+
+    def audit(change=None):
+        cap, sig = json.loads(raw), json.loads(json.dumps(receipt["signature"]))
+        target = json.loads(json.dumps(receipt["wasm"]))
+        if change:
+            change(cap["functions"], sig, target)
+        kernel.audit_inputs(proof, sig, cap, receipt["function"], target)
+
+    def table(functions):
+        return next(f["table"] for f in functions[0]["projected"]["observed"] if f["ordinal"] == ordinal)
+
+    def name(value):
+        def change(functions, sig, _):
+            functions[0]["edit_append"] = sig["edit_append"] = value
+        return change
+
+    def omit(functions, sig, _):
+        del functions[0]["edit_append"], sig["edit_append"]
+
+    audit()
+    changes = [
+        ("omitted role", omit),
+        ("role missing from the receipt", lambda f, s, t: s.pop("edit_append")),
+        ("role missing from the capture", lambda f, s, t: f[0].pop("edit_append")),
+        ("append to the slice", name(9)), ("append to another field", name(2)), ("Boolean role", name(True)),
+        ("append in the callee", lambda f, s, t: f[1].update(edit_append=ordinal)),
+        ("missing row reservation", lambda f, s, t: t.pop("reserved_row_bytes")),
+        ("wrong row reservation", lambda f, s, t: t.update(reserved_row_bytes=t["reserved_row_bytes"] + 4)),
+        ("missing append flag", lambda f, s, t: table(f).pop("append")),
+        ("wrong stride", lambda f, s, t: table(f).update(stride=table(f)["stride"] + 4)),
+        ("revised array", lambda f, s, t: table(f).update(revise=True)),
+    ]
+    for label, change in changes:
         try:
-            kernel.projected_fields(cap, layout)
+            audit(change)
         except ValueError:
             pass
         else:
-            raise AssertionError(f"accepted a changed {key}")
-        table.clear()
-        table.update(prior)
+            raise AssertionError(f"accepted {label}")
+    print("Rejected", len(changes), "changes to the append role")
+
+
+SMALL = """struct Patch { packed: i64 }
+struct State { rows: Patch[:], own: Patch[>..]&, small: i32[>..]&, other: i32[>..]&, n: i64 }
+fn append(s: State&, x: i64) { s.small.push(x as i32); }
+"""
+SHAPES = [
+    ("s.rows[s.n].packed = x; s.small.push(x as i32);", "", None),
+    ("s.rows[s.n].packed = x; append(s, x);", "", "expected a push to a separate table in the entry"),
+    ("s.rows[s.n].packed = x; s.small.push(x as i32); s.other.push(x as i32);", "", "expected pushes to one table"),
+    ("s.own[s.n].packed = x; s.small.push(x as i32);", "", "expected a mutable slice beside the push"),
+    ("let i = s.small.len; s.small.push(x as i32); return i;", " -> i64", "a narrowed push cannot return its index"),
+]
+
+
+def shapes():
+    """Capture only the combination of effects that the kernel can audit."""
+    with tempfile.TemporaryDirectory() as work:
+        path = Path(work) / "shapes.goose"
+        for body, result, reason in SHAPES:
+            path.write_text(f"{SMALL}fn edit(s: State&, x: i64){result} {{ {body} }}\n")
+            run = subprocess.run([TESTS.parent / "gooxedo", "model", "--library", path, "edit"],
+                                 capture_output=True, text=True)
+            if (run.returncode == 0) != (reason is None) or (reason and reason not in run.stderr):
+                raise AssertionError(f"{body}: {run.stdout[-300:]}{run.stderr[-600:]}")
+    print("Rejected", len(SHAPES) - 1, "unsupported pushes")
 
 
 def mutations(folder, receipt, capture):
@@ -113,7 +165,9 @@ def check(folder):
     receipt = json.loads((folder / "receipt.json").read_bytes())
     capture = receipt["function"] == "cg_scan_capture_edge"
     source(folder, capture)
-    signature(folder)
+    signature(folder, receipt, 1 if capture else 3)
+    if not capture:
+        shapes()
     subprocess.run(["node", TESTS / "scan_edge.mjs", folder], check=True)
     mutations(folder, receipt, capture)
 

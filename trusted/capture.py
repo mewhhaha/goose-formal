@@ -1550,6 +1550,8 @@ class Projection:
                 if None in edited or any(f["table"]["mode"] == "mutable" for f in tables):
                     require(len(tables) == 1 and tables[0]["table"]["mode"] == "mutable",
                             "scalar edits require a single writable record slice")
+                require(output not in self.pushes or tables[0]["table"]["mode"] == "mutable",
+                        "expected a mutable slice beside the push")
         elif writer and (buf["element"] != 6 or
                          (len(statements) == 1 and statements[0]["kind"] == 33 and statements[0]["first"] >= 0
                           and row(self.nodes, statements[0]["first"])["kind"] == 28)):
@@ -2001,6 +2003,7 @@ class Projection:
                 and row(self.types, receiver["type_id"])["flags"] == 0
                 and result["kind"] == 7 and result["element"] == table["row"] and result["flags"] == 0,
                 "push must update the mutable table whose length was saved")
+        require(table["row"] != 4, "a narrowed push cannot return its index")
         payload = self.push_item(item, table, scope, entry)
         # Bind every destination column, even when the source never reads it.
         entry["append_field"] = entry["projected"]["fields"].index(receiver["symbol"])
