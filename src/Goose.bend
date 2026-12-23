@@ -40,6 +40,10 @@ type Expr is Data:
   # A search that keeps the index before the current one.
   Trail{record: Nat, field: Nat, key: Nat, below: Bool, limit: Nat, previous: Nat, at: Nat}
   Walk{record: Nat, field: Nat, slot: Nat, test: Expr, stop: Expr, found: Expr, step: Expr, finish: Expr}
+  # A loop whose step returns the next version of a record. One i64 local
+  # counts passes. The rows of one table of an earlier record version bound
+  # them, and a longer run faults.
+  Rounds{record: Nat, extent: Nat, field: Nat, slot: Nat, test: Expr, step: Expr, next: Expr}
   Span{source: Nat, slot: Nat, stop: Expr, found: Expr, finish: Expr}
   Endpoint{left: Expr, right: Expr}
   Limit{view: Expr, sum: Expr}
@@ -57,6 +61,7 @@ type Expr is Data:
   PushRow{table: Expr, row: Expr}
   Revise{table: Expr, change: Expr}
   Resize{table: Expr, change: Expr}
+  Clear{table: Expr}
   Push{buffer: Expr, byte: Expr}
   StoreByte{buffer: Expr, change: Expr}
   Unsigned{operand: Expr}
@@ -150,6 +155,13 @@ def walk(fuel: Nat, +slot: Nat, +test: Expr, +stop: Expr, +found: Expr, +step: E
       Abort{}
     case 1n+n:
       If{test,If{stop,found,Let{slot,step,walk(n,slot,test,stop,found,step,finish)}},finish}
+
+def passes(fuel: Nat, +record: Nat, +slot: Nat, +test: Expr, +step: Expr, +next: Expr) -> Expr:
+  match fuel:
+    case 0n:
+      Abort{}
+    case 1n+n:
+      If{test,Let{record,step,Let{slot,next,passes(n,record,slot,test,step,next)}},Name{record}}
 
 # A continuing step returns ((accumulator, receiver), next). Bind the
 # step once, replace all three inputs, and retest the signed cursor.
@@ -280,6 +292,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.ranked_image(shape,arrays,S.member(owner,nodes),S.member(owner,types),lookup(env,key))
     case Walk{record, field, slot, test, stop, found, step, finish}:
       S.Fault{}
+    case Rounds{record,extent,field,slot,test,step,next}:
+      S.Fault{}
     case Span{source,slot,stop,found,finish}:
       S.Fault{}
     case Step{out, state, body, rest}:
@@ -377,6 +391,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.apply(~S.revise, execute(x, env, policy), execute(y, env, policy))
     case Resize{x, y}:
       S.apply(~S.resize, execute(x, env, policy), execute(y, env, policy))
+    case Clear{x}:
+      S.clear(execute(x, env, policy))
     case Push{x, y}:
       S.apply(~S.push, execute(x, env, policy), execute(y, env, policy))
     case StoreByte{x, y}:
@@ -472,6 +488,8 @@ def needs_expansion(e: Expr, +fixed: Bool) -> Bool:
       needs_expansion(start,fixed)
     case Walk{record, field, slot, test, stop, found, step, finish}:
       True{}
+    case Rounds{record,extent,field,slot,test,step,next}:
+      True{}
     case Span{source,slot,stop,found,finish}:
       True{}
     case Loop{limit, out, state, body}:
@@ -512,6 +530,8 @@ def needs_expansion(e: Expr, +fixed: Bool) -> Bool:
       Bool.or(needs_expansion(x,fixed),needs_expansion(y,fixed))
     case Resize{x, y}:
       Bool.or(needs_expansion(x,fixed),needs_expansion(y,fixed))
+    case Clear{x}:
+      needs_expansion(x,fixed)
     case Push{buffer, byte}:
       Bool.or(needs_expansion(buffer,fixed),needs_expansion(byte,fixed))
     case StoreByte{buffer, change}:
@@ -688,6 +708,9 @@ def expand(e: Expr, +env: Env) -> Expr:
     case Walk{record, field, slot, test, stop, found, step, finish}:
       fuel = S.visits(S.member(lookup(env,record),field))
       walk(fuel,slot,expand(test,env),expand(stop,env),expand(found,env),expand(step,env),expand(finish,env))
+    case Rounds{record, extent, field, slot, test, step, next}:
+      fuel = S.visits(S.member(lookup(env,extent),field))
+      passes(fuel,record,slot,expand(test,env),expand(step,env),expand(next,env))
     # A signed half-open range over an immutable slice parameter.
     # The extent bounds the expansion. The signed guard, individual
     # loads and checked increment are still ordinary expressions.
@@ -741,6 +764,8 @@ def expand(e: Expr, +env: Env) -> Expr:
       Revise{expand(x,env), expand(y,env)}
     case Resize{x, y}:
       Resize{expand(x,env), expand(y,env)}
+    case Clear{x}:
+      Clear{expand(x,env)}
     case Push{buffer, byte}:
       Push{expand(buffer,env), expand(byte,env)}
     case StoreByte{buffer, change}:

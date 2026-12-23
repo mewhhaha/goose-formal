@@ -7,6 +7,7 @@ Bend interpreter resolves the symbols and executes the captured operations.
 
 from dataclasses import dataclass
 import json
+import re
 
 from .numeral import integer
 
@@ -2394,13 +2395,138 @@ class Projection:
                 require(a["type_id"] in TYPES and not a["flags"] & (1 << 23)
                         and value["type_id"] == a["type_id"], "expected an unconverted scalar binding in the branch")
                 initial = self.term(value["id"], inner)
-                parts.append((self.bind(self.active_function(inner), a, 10, inner), initial))
+                local = self.bind(self.active_function(inner), a, 10, inner, mutable=bool(a["flags"] & 1))
+                parts.append(f"G.Let{{{local}n, {initial},")
+            elif a["kind"] == 28 and self.scalar_loop(a):
+                parts.append(self.doubling(a, inner, slot))
             else:
-                parts.append((slot, self.edit_action(a, inner, slot)))
+                parts.append(f"G.Let{{{slot}n, {self.edit_action(a, inner, slot)},")
         body = self.edit_action(actions[-1], inner, slot)
-        for local, value in reversed(parts):
-            body = f"G.Let{{{local}n, {value}, {body}}}"
+        for prefix in reversed(parts):
+            body = f"{prefix} {body}}}"
         return body
+
+    def scalar_loop(self, loop):
+        """Whether a loop only assigns one local. Its body is checked later."""
+        block = row(self.nodes, loop["right"])
+        steps = list(chain(self.nodes, block["first"]))
+        return len(steps) == 1 and self.local_edit(steps[0])
+
+    def loop_parts(self, n, kind, text):
+        """The body of a loop without a result. Its own token has no other meaning."""
+        block = row(self.nodes, n["right"])
+        for node, tag, word in ((n, kind, text), (block, 11, "{")):
+            require(node["kind"] == tag and node["type_id"] == 0 and self.record(node)["text"] == word
+                    and node["coerced_type"] == node["captures"] == node["symbol"] == node["third"] == -1,
+                    "expected an ordinary loop")
+        actions = list(chain(self.nodes, block["first"]))
+        require(actions, "empty loop")
+        return actions
+
+    def effect_slot(self, node, fn):
+        """Reserve a slot without a source name."""
+        slot = len(self.bindings)
+        self.bindings[-1-node["id"]] = {"slot": slot, "type": "effect", "owner": fn["id"], "name": None,
+                                        "node": node["id"]}
+        return slot
+
+    def loop_extent(self, side, scope, slot):
+        """The table whose length limits a loop. Its rows at entry bound the passes."""
+        entry = self.functions[next(iter(self.functions))]
+        require(len(self.active) == 1 and slot == entry["slots"][0], "expected a record loop in the entry")
+        value = self.term(side["id"], scope)
+        found = re.fullmatch(rf"(?:G\.Compute\{{S\.Times\{{\}}, False\{{\}}, G\.Integer\{{2n\}}, )?"
+                             rf"G\.Length\{{G\.Member\{{{slot}n, (\d+)n\}}\}}\}}?", value)
+        require(found and value.count("{") == value.count("}"), "expected a table length as the loop bound")
+        field = int(found[1])
+        extent = entry.setdefault("extent", {"field": field})
+        require(extent["field"] == field, "expected one table to bound every loop")
+        if "slot" not in extent:
+            extent["slot"] = self.effect_slot(side, row(self.nodes, entry["root"]))
+        return extent["slot"], field
+
+    def doubling(self, loop, scope, slot):
+        """Double one local until it reaches a multiple of a table length."""
+        step, = self.loop_parts(loop, 28, "while")
+        test = row(self.nodes, loop["left"])
+        extent, field = self.loop_extent(row(self.nodes, test["right"]), scope, slot)
+        name = row(self.nodes, step["left"])
+        require(name["kind"] == 17 and name["symbol"] in scope, "expected a local size")
+        size = self.bindings[name["symbol"]]["slot"]
+        condition = self.term(test["id"], scope)
+        require(test["type_id"] == 1 and condition.startswith(f"G.Binary{{S.SignedLt{{}}, G.Name{{{size}n}}, "),
+                "expected a signed size test")
+        local, value = self.local_assign(step, scope)
+        require((local, value) == (size, f"G.Binary{{S.ShiftLeft{{64n}}, G.Name{{{size}n}}, G.Integer{{1n}}}}"),
+                "expected the size to double")
+        return (f"G.Walk{{{extent}n, {field}n, {size}n, {condition}, G.Boolean{{False{{}}}}, G.Name{{{size}n}}, "
+                f"{value},")
+
+    def record_loop(self, n, scope, slot):
+        """Repeat a record update while the test holds or over a range of indices."""
+        fn = self.active_function(scope)
+        inner = scope.copy()
+        require(slot in self.editable, "expected an exclusive receiver")
+        if n["kind"] == 28:
+            actions = self.loop_parts(n, 28, "while")
+            test = row(self.nodes, n["left"])
+            require(test["type_id"] == 1, "expected a boolean loop test")
+            extent, field = self.loop_extent(row(self.nodes, test["right"]), inner, slot)
+            condition = self.term(test["id"], inner)
+            counter = self.effect_slot(n, fn)
+            step = self.edit_block(actions, inner, slot)
+            return (f"G.Let{{{counter}n, G.Integer{{0n}}, G.Rounds{{{slot}n, {extent}n, {field}n, {counter}n, "
+                    f"{condition}, {step}, G.Name{{{counter}n}}}}}}")
+        actions = self.loop_parts(n, 29, "for")
+        extent = self.functions[next(iter(self.functions))].get("extent", {})
+        require("slot" in extent, "expected an earlier loop over a table length")
+        span = row(self.nodes, n["left"])
+        self.record(span)
+        ends = [row(self.nodes, span[k]) for k in ("left", "right")]
+        require(span["kind"] == 46 and span["integer"] == 17 and span["type_id"] == 5
+                and span["coerced_type"] == span["captures"] == -1
+                and all(e["type_id"] == 5 and e["coerced_type"] == e["captures"] == -1 for e in ends),
+                "expected a half-open i64 range")
+        start, end = (self.term(e["id"], inner) for e in ends)
+        item = row(self.nodes, n["first"])
+        require(item["next"] == item["right"] == -1 and item["type_id"] == 5, "expected one loop index")
+        at = self.bind(fn, item, 48, inner)
+        limit = self.effect_slot(n, fn)
+        step = self.edit_block(actions, inner, slot)
+        self.arithmetic = True
+        return (f"G.Let{{{at}n, {start}, G.Let{{{limit}n, {end}, G.Rounds{{{slot}n, {extent['slot']}n, {extent['field']}n, "
+                f"{at}n, G.Binary{{S.SignedLt{{}}, G.Name{{{at}n}}, G.Name{{{limit}n}}}}, {step}, "
+                f"G.Compute{{S.Plus{{}}, False{{}}, G.Name{{{at}n}}, G.Integer{{1n}}}}}}}}}}")
+
+    def table_reset(self, call, scope, slot):
+        """Remove every row of a table, or give an array its default rows."""
+        name = self.record(call)["text"]
+        self.record(row(self.nodes, call["left"]))
+        args = list(chain(self.nodes, call["first"]))
+        require(call["third"] == call["right"] == -1 and len(args) == (1 if name == "clear" else 3),
+                "expected an array update")
+        tab, table = self.member(args[0], scope, indexed=True)
+        fields = self.functions[next(iter(self.functions))]["projected"]["fields"]
+        key = fields.index(args[0]["symbol"])
+        require(tab == f"G.Member{{{slot}n, {key}n}}" and slot in self.editable and table["mode"] == "dynamic"
+                and table["fields"] and row(self.types, args[0]["type_id"])["flags"] == 0,
+                "expected a mutable array of records")
+        self.edits.setdefault(slot, set()).add(key)
+        entry = self.functions[next(iter(self.functions))]
+        require(len(self.active) == 1, "expected an array update in the entry")
+        if name == "clear":
+            table["clear"] = True
+            return f"G.Update{{{slot}n, {key}n, G.Clear{{{tab}}}}}"
+        require(table.get("clear"), "expected a cleared array")
+        table["refill"] = True
+        target = args[1]
+        require(target["type_id"] == 5 and target["captures"] == target["coerced_type"] == -1,
+                "expected an i64 array length")
+        length = self.term(target["id"], scope)
+        cells = self.push_item(args[2], table, scope, entry)
+        for part in chain(self.nodes, args[2]["first"]):
+            self.observe_column(part, table)
+        return f"G.Update{{{slot}n, {key}n, G.Resize{{{tab}, G.Pair{{{length}, {cells}}}}}}}"
 
     def active_function(self, scope):
         """The function whose parameters are in scope owns any new local."""
@@ -2497,6 +2623,13 @@ class Projection:
             no = (self.edit_action(row(self.nodes, n["third"]), scope, slot)
                   if n["third"] != -1 else f"G.Name{{{slot}n}}")
             return f"G.If{{{guard}, {yes}, {no}}}"
+        if n["kind"] in (28, 29):
+            return self.record_loop(n, scope, slot)
+        if n["kind"] == 20 and (self.builtin(n, "clear") or self.builtin(n, "resize")
+                                and len(list(chain(self.nodes, n["first"]))) == 3
+                                and row(self.nodes, row(self.nodes, n["first"])["next"])["next"] >= 0
+                                and row(self.nodes, row(self.nodes, row(self.nodes, n["first"])["next"])["next"])["kind"] == 26):
+            return self.table_reset(n, scope, slot)
         if n["kind"] == 20 and self.builtin(n, "resize"):
             return self.resize_table(n, scope, slot)
         if n["kind"] == 20:

@@ -376,6 +376,12 @@ def resize_rows(+xs: List<&2,List<&2,Nat>>, +target: Nat, +cells: List<&2,Cell>)
   within(enlarges(n,target),
     table(join_rows(xs,repeated_cells(shortfall(n,target),cells))))
 
+# Removing every row keeps the array, so a later resize starts at zero.
+def clear(array: Value) -> Value:
+  match array:
+    case Good{Table{xs}}: table(Nil{})
+    case _: Fault{}
+
 def resize(array: Atom, change: Atom) -> Value:
   match array change:
     case Table{xs} Pair{Word{target},PendingRow{cells}}: resize_rows(xs,target,cells)
