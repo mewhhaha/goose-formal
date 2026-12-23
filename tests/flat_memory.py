@@ -1,4 +1,5 @@
 """Check the byte memory laws, compare them with an engine and break them."""
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import shutil
 import subprocess
@@ -174,21 +175,32 @@ def bend(folder, name, *flags):
     return subprocess.run(["bend", name, *flags], cwd=folder, stdin=subprocess.DEVNULL, capture_output=True, text=True)
 
 
-with tempfile.TemporaryDirectory() as work:
-    folder = Path(work)
+def copy(folder):
+    folder.mkdir()
     for path in SOURCES.glob("*.bend"):
         shutil.copyfile(path, folder / path.name)
+    return folder
+
+
+def reject(work, number, name, old, new, law):
+    """Break one definition and expect its law to fail."""
+    folder = copy(work / str(number))
+    source = (folder / f"{name}.bend").read_text()
+    assert source.count(old) == 1, old
+    (folder / f"{name}.bend").write_text(source.replace(old, new))
+    target = "FlatMemory" if name == "FlatMemory" else "TableMemory" if law in LAST else "FrameMemory"
+    result = bend(folder, f"{target}.bend")
+    assert result.returncode and f"Location: {law}\n" in result.stdout + result.stderr, (old, result)
+
+
+with tempfile.TemporaryDirectory() as work:
+    folder = copy(Path(work) / "good")
     (folder / "Example.bend").write_text(EXAMPLE)
-    for name in ("FlatMemory", "RecordMemory", "FrameMemory", "TableMemory", "Example"):
-        result = bend(folder, name + ".bend", "--verdict")
-        assert not result.returncode and result.stdout.strip() == "ALL PROOFS CHECK", result
-    for name, old, new, law in MUTANTS:
-        source = (SOURCES / f"{name}.bend").read_text()
-        assert source.count(old) == 1, old
-        (folder / f"{name}.bend").write_text(source.replace(old, new))
-        result = bend(folder, "FlatMemory.bend" if name == "FlatMemory" else "TableMemory.bend" if law in LAST else "FrameMemory.bend")
-        assert result.returncode and f"Location: {law}\n" in result.stdout + result.stderr, (old, result)
-        (folder / f"{name}.bend").write_text(source)
+    # The example imports the four files, and the kernel checks them too.
+    result = bend(folder, "Example.bend", "--verdict")
+    assert not result.returncode and result.stdout.strip() == "ALL PROOFS CHECK", result
+    with ThreadPoolExecutor(3) as pool:
+        list(pool.map(lambda job: reject(Path(work), job[0], *job[1]), enumerate(MUTANTS)))
     print(f"Checked four files and an example, and rejected {len(MUTANTS)} broken variants.")
     result = bend(folder, "FlatMemory.bend", "-o", "memory.mjs")
     assert not result.returncode, result
