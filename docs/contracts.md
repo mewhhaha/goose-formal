@@ -683,6 +683,25 @@ reaches may hold anything. A route can be followed more often than the
 query does. Here the first one also covers a block that a jump can leave
 early, for which the query answers without a call.
 
+A query of this kind needs no handwritten proof when its condition is a
+single `ends`, it calls only itself and the plan gives no expected
+result. With `"auto": true` in the plan
+or `--auto`, the [recursive proof generator](../proof_recursion.py)
+writes the laws for all levels of calls by induction on their number:
+
+```sh
+./gooxedo verify "$src/main.goose" cg_replayable \
+  --module "$src/codegen.goose" --wasm -O2 --auto \
+  --contracts examples/codegen/recursive/replayable.json
+```
+
+It proves definedness and compilation, as for other automatic proofs.
+[Recursion.bend](../src/Recursion.bend) holds the lemmas on replies and
+routes that every such proof uses. The generator runs outside the trusted
+part. When it finds no proof, for example because the condition leaves
+out a link that the query follows, it names the tests on the way to the
+fault it could not exclude.
+
 ### Descending links
 
 The [scope lookup](../examples/tables/ancestors/lin.json) uses

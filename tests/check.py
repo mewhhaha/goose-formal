@@ -1282,6 +1282,9 @@ def compiler_runtime(name, folder):
     elif name == "check_bottom":
         import bottom
         bottom.check(folder)
+    elif name in ("cc_loop_path", "cg_replayable"):
+        import recursive_queries
+        recursive_queries.check(folder)
     elif name == "check_literal_tree":
         import literal_tree
         literal_tree.check(folder)

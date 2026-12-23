@@ -900,6 +900,8 @@
    "contracts": "optimizer/float-value/conditions.json"},
   {"function": "check_bottom", "module": "checker.goose", "proofs": "checker/bottom",
    "contracts": "checker/bottom/conditions.json"},
+  {"function": "cc_loop_path", "module": "codegen_c.goose", "auto": true, "contracts": "codegen/recursive/loop-path.json"},
+  {"function": "cg_replayable", "module": "codegen.goose", "auto": true, "contracts": "codegen/recursive/replayable.json"},
   {"function": "check_literal_tree", "module": "checker.goose", "proofs": "checker/literal-tree",
    "contracts": "checker/literal-tree/conditions.json"},
   {"function": "check_float_constant_tree", "module": "checker.goose", "proofs": "checker/float-constant-tree",

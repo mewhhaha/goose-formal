@@ -18,6 +18,7 @@ from threading import Lock
 import checkpoints
 import proof_machine
 import proof_paths
+import proof_recursion
 import proof_search
 import proof_writers
 from tools import ci_timing, extractor
@@ -226,7 +227,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "SlotAppend.bend", "SlotSource.bend", "SlotRows.bend", "SlotSafety.bend", "SlotCalls.bend", "SlotLaws.bend", "SlotMachine.bend",
                      "LastMark.bend", "MarkSearch.bend", "MarkMachine.bend",
                      "NumericRange.bend", "NumericWalk.bend", "NumericForm.bend", "NumericModel.bend", "NumericChoice.bend",
-                     "LiteralTree.bend", "LiteralResult.bend", "LiteralCall.bend", "LiteralScalar.bend", "FloatTreeCall.bend", "Visits.bend", "BottomTree.bend", "BottomResult.bend", "DepthCall.bend", "FloatTree.bend", "FloatTreeResult.bend", "NumericWord.bend",
+                     "LiteralTree.bend", "LiteralResult.bend", "LiteralCall.bend", "LiteralScalar.bend", "FloatTreeCall.bend", "Visits.bend", "BottomTree.bend", "BottomResult.bend", "DepthCall.bend", "Recursion.bend", "FloatTree.bend", "FloatTreeResult.bend", "NumericWord.bend",
                      "CallResult.bend", "NumericBound.bend", "NumericState.bend", "NumericLoop.bend", "NumericMachine.bend",
                      "NumericBranches.bend", "NumericResult.bend", "FloatCast.bend", "FloatSource.bend",
                      "ArrayCalls.bend", "ArrayCompare.bend", "ArrayFrame.bend", "ArrayGuard.bend",
@@ -588,7 +589,9 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
     # statement is unchanged and is checked independently in the kernel.
     proof = (proofs / "PROOF.bend") if proofs is not None else None
     manual = proof and proof.is_file() and re.search(r"^def\s+translation\s*\(", proof.read_text(), re.M)
-    modules = captured.modules(manual_translation=bool(manual))
+    # A recursive query has a generated proof by induction on its calls.
+    recursive = (proofs is None or proofs.is_file()) and proof_recursion.eligible(captured)
+    modules = captured.modules(manual_translation=bool(manual) or recursive)
     if version >= 6:
         modules["CheckedRows.json"] = captured.rows_json()
     kinds = {n["kind"] for n in captured.evidence["nodes"]}
@@ -614,7 +617,7 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
             shutil.copyfile(proofs / "CALLS.bend", folder / "CALLS.bend")
     post = receipt.get("returns")
     expected = render(return_value(post, captured.evidence)) if post is not None else None
-    split = generate and proof_paths.eligible(captured, contracts)
+    split = generate and (recursive or proof_paths.eligible(captured, contracts))
     if target is not None:
         quoted, wasm = target
         (folder / "Module.wasm").write_bytes(wasm)
@@ -666,8 +669,12 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
             modules["Verify.bend"] = "import ./Product.bend as Product\n" + modules["Verify.bend"]
     if split:
         try:
-            proof, backend = proof_paths.propose(bend, run, ROOT / "src", modules, captured,
-                                                 contracts, expected, supplied_laws)
+            if recursive:
+                proof, backend = proof_recursion.propose(bend, run, ROOT / "src", modules, model.decode(), captured,
+                                                         contracts, expected, supplied_laws)
+            else:
+                proof, backend = proof_paths.propose(bend, run, ROOT / "src", modules, captured,
+                                                     contracts, expected, supplied_laws)
         except proof_paths.Unsupported as error:
             if not draft:
                 raise
