@@ -543,7 +543,7 @@ def unsized(+guard: Bool) -> G.Expr:
   G.Let{0n,G.Share{G.Update{0n,16n,G.Clear{G.Member{0n,16n}}}},
   G.Let{0n,G.Share{G.Update{0n,16n,G.Resize{G.Member{0n,16n},G.Pair{G.Name{1n},G.RowCell{G.MaskWord{64n},G.RowCell{G.MaskWord{64n},G.EmptyRow{}}}}}}},
   G.Let{3n,G.Integer{0n},G.Let{4n,G.Member{0n,18n},
-    G.Rounds{0n,2n,5n,3n,G.Binary{S.SignedLt{},G.Name{3n},G.Name{4n}},relink(guard),later(3n)}}}}}
+    G.Passes{0n,2n,5n,3n,G.Binary{S.SignedLt{},G.Name{3n},G.Name{4n}},relink(guard),later(3n)}}}}}
 
 def extent(+env: G.Env) -> Nat:
   S.visits(S.member(G.lookup(env,2n),5n))

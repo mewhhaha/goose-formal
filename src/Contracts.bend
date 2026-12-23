@@ -87,8 +87,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
     case G.Walk{record, field, slot, test, stop, found, step, finish}:
       G.Walk{record,field,slot,enforce(test,rules),enforce(stop,rules),enforce(found,rules),
         enforce(step,rules),enforce(finish,rules)}
-    case G.Rounds{record, extent, field, slot, test, step, next}:
-      G.Rounds{record,extent,field,slot,enforce(test,rules),enforce(step,rules),enforce(next,rules)}
+    case G.Passes{record, extent, field, slot, test, step, next}:
+      G.Passes{record,extent,field,slot,enforce(test,rules),enforce(step,rules),enforce(next,rules)}
     case G.Span{source,slot,stop,found,finish}:
       G.Span{source,slot,enforce(stop,rules),enforce(found,rules),enforce(finish,rules)}
     case G.Across{source,body}:

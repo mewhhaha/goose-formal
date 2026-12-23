@@ -47,7 +47,7 @@ type Expr is Data:
   # A loop whose step returns the next version of a record. One i64 local
   # counts passes. The rows of one table of an earlier record version bound
   # them, and a longer run faults.
-  Rounds{record: Nat, extent: Nat, field: Nat, slot: Nat, test: Expr, step: Expr, next: Expr}
+  Passes{record: Nat, extent: Nat, field: Nat, slot: Nat, test: Expr, step: Expr, next: Expr}
   Span{source: Nat, slot: Nat, stop: Expr, found: Expr, finish: Expr}
   # A loop over a byte slice that can update several locals. Its body
   # continues through Recur after rebinding them, or leaves the function.
@@ -321,7 +321,7 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.ranked_image(shape,arrays,S.member(owner,nodes),S.member(owner,types),lookup(env,key))
     case Walk{record, field, slot, test, stop, found, step, finish}:
       S.Fault{}
-    case Rounds{record,extent,field,slot,test,step,next}:
+    case Passes{record,extent,field,slot,test,step,next}:
       S.Fault{}
     case Span{source,slot,stop,found,finish}:
       S.Fault{}
@@ -541,7 +541,7 @@ def expands(e: Expr, +fixed: Bool, +tables: Bool) -> Bool:
       Bool.or(tables,Bool.or(expands(test,fixed,tables),Bool.or(expands(stop,fixed,tables),
         Bool.or(expands(found,fixed,tables),Bool.or(expands(step,fixed,tables),expands(finish,fixed,tables))))))
     # Its step can bind the record that bounds it, so size it in scope.
-    case Rounds{record,extent,field,slot,test,step,next}:
+    case Passes{record,extent,field,slot,test,step,next}:
       True{}
     case Span{source,slot,stop,found,finish}:
       True{}
@@ -761,10 +761,10 @@ def unfold(+n: Nat, +scoped: Bool, e: Expr, +env: Env) -> Expr:
       Bool.pick(Expr,dynamic_walk(test,stop,found,step,finish),
         unfold(k,True{},walk(fuel,slot,test,stop,found,step,finish),env),
         walk(fuel,slot,unfold(1n+k,scoped,test,env),unfold(1n+k,scoped,stop,env),unfold(1n+k,scoped,found,env),unfold(1n+k,scoped,step,env),unfold(1n+k,scoped,finish,env)))
-    case 0n Rounds{_,_,_,_,_,_,_}:
+    case 0n Passes{_,_,_,_,_,_,_}:
       Abort{}
     # The step names the record of its own visit, so size it there.
-    case 1n+ +k Rounds{+record, extent, field, +slot, +test, +step, +next}:
+    case 1n+ +k Passes{+record, extent, field, +slot, +test, +step, +next}:
       +fuel = S.visits(S.member(lookup(env,extent),field))
       Bool.pick(Expr,Bool.or(expands(test,False{},False{}),Bool.or(expands(step,False{},False{}),expands(next,False{},False{}))),
         unfold(k,True{},passes(fuel,record,slot,test,step,next),env),

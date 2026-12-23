@@ -3156,7 +3156,7 @@ class Projection:
             condition = self.term(test["id"], inner)
             counter = self.effect_slot(n, fn)
             step = self.edit_block(actions, inner, slot)
-            return (f"G.Let{{{counter}n, G.Integer{{0n}}, G.Rounds{{{slot}n, {extent}n, {field}n, {counter}n, "
+            return (f"G.Let{{{counter}n, G.Integer{{0n}}, G.Passes{{{slot}n, {extent}n, {field}n, {counter}n, "
                     f"{condition}, {step}, G.Name{{{counter}n}}}}}}")
         actions = self.loop_parts(n, 29, "for")
         extent = self.functions[next(iter(self.functions))].get("extent", {})
@@ -3175,7 +3175,7 @@ class Projection:
         limit = self.effect_slot(n, fn)
         step = self.edit_block(actions, inner, slot)
         self.arithmetic = True
-        return (f"G.Let{{{at}n, {start}, G.Let{{{limit}n, {end}, G.Rounds{{{slot}n, {extent['slot']}n, {extent['field']}n, "
+        return (f"G.Let{{{at}n, {start}, G.Let{{{limit}n, {end}, G.Passes{{{slot}n, {extent['slot']}n, {extent['field']}n, "
                 f"{at}n, G.Binary{{S.SignedLt{{}}, G.Name{{{at}n}}, G.Name{{{limit}n}}}}, {step}, "
                 f"G.Compute{{S.Plus{{}}, False{{}}, G.Name{{{at}n}}, G.Integer{{1n}}}}}}}}}}")
 
