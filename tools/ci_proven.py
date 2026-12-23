@@ -54,6 +54,7 @@ def main():
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
         print(message, file=summary)
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+        print(f"run={run or ''}", file=output)
         print(f"hit={'true' if run else 'false'}", file=output)
 
 
